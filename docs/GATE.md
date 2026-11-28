@@ -86,6 +86,29 @@ locally before sending, holds the handle redacted until serialization, sends `ma
 returns a stamped v3 record hash. A `--authorized` flag beside `--mandate` is stored as context
 only, while `--authorized` without `--mandate` ignores `ERIS_MANDATE`. The handle is never echoed.
 
+### Cutover off prose skip authority
+
+An org can set a cutover instant after which a skip is authorized only by a gateway-stamped mandate
+use. The receipt listing names it as `prose_cutover_at` (an ISO timestamp; absent or `null` means
+no cutover for the org). Past it:
+
+- the store refuses a SKIPPED that carries no `mandate_handle` with 422 `prose_authority_retired`,
+  so `skip --authorized '<name> asked: ...'` and `skip --authorized doctrine:<posture>` exit 3
+  ([`gate-skip-prose-retired`](ERRORS.md#gate-skip-prose-retired)) and store nothing; `--mandate`
+  stores `gate-receipt@v3` as before;
+- `check` reads a SKIPPED created (by the store's time) at or after the instant as
+  `unauthorized-skip` unless it is v3-stamped; one created before it keeps the verdict it had;
+- `check --profile` no longer records a doctrine skip for an `off` gate with no receipt: it prints
+  `<gate>\tskipped\torg policy <posture> sets gates.<gate>: off` and records nothing, since the org's
+  hosted policy is the authority for turning a gate off.
+
+`repo:no-eris-yaml` on `define-future` (the only gate it pre-authorizes) is unaffected: its skips
+are still written and judged as before; on any other gate it is refused like a prose grant.
+
+An instant that cannot be checked never keeps a prose skip passing. A listing whose `prose_cutover_at`
+or any receipt's `created_at` is not a timestamp is refused (`gate-contract-mismatch`, exit 3), and the
+gateway answers 503 rather than "no cutover" when it cannot read the org's cutover setting.
+
 ## check
 
 Reads the issue's receipts and prints one row per gate, `<gate>\t<status>\t<verdict>`; the latest
@@ -107,7 +130,7 @@ receipt per gate, by the store's time, decides. Exit 0 when every row passes, 3 
 | `review-stale` | a review report's skill or vocabulary moved on `main` (or could not be verified) and the receipt carries no human grant | no |
 | `unresolved` | the artifact's repo has no checkout here, in `~/.eris/clones.json` or the harness clone, and no stored copy verifies | no |
 | `drift` | the artifact or review-report target changed after it passed | no |
-| `unauthorized-skip` | SKIPPED with no grant | no |
+| `unauthorized-skip` | SKIPPED with no grant, or an unstamped one created after the org's [prose cutover](#cutover-off-prose-skip-authority) | no |
 | `doctrine-stale` | a doctrine or `repo:no-eris-yaml` skip the posture or repo no longer bears out | no |
 | `forbidden` | a profile's forbidden gate that has a receipt | no |
 
