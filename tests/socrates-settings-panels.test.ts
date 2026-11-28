@@ -431,6 +431,13 @@ describe("settings projects", () => {
     const refused = await drive(["settings", "projects"]);
     expect(refused.rc).not.toBe(0);
     expect(refused.stdout).toBe("");
+    // C1 as well: 8-bit CSI and OSC would otherwise reach a terminal.
+    for (const url of ["https://tracker.example.com/x\u009b2Jy", "https://tracker.example.com/x\u009d8;;https://evil.test"]) {
+      projectsBody = { projects: [{ id: "p-1", name: "Held", url, enrolled: false, source: null, readable: true }], contract_version: "1.0.0" };
+      const c1 = await drive(["settings", "projects"]);
+      expect(c1.rc).not.toBe(0);
+      expect(c1.stdout).toBe("");
+    }
   });
 
   // admits: boundary-io: the operator reads the empty line, the unreadable marker and the enrol hint to decide the next step; each is a branch a mutation can drop.
