@@ -89,6 +89,7 @@ import { rebuildDiff, resolveArtifact, resolveTargetHead, targetRoot } from "./a
 import { type BurdenRubric, burdenOf, type EvidenceKind, owedBy, unmet } from "./burden";
 import { precondition, stop, unwrap } from "./failure";
 import { effectiveClass } from "./floor";
+import { frontendTouch } from "./frontend";
 import { FIRST_CONTACT, INGRESS_LINE, shapeGap } from "./shape";
 import { type Git, repoRoot } from "./git";
 import type { GateReviews } from "./index";
@@ -710,6 +711,21 @@ export async function checkGates(input: CheckInput): Promise<void> {
       // A declared ingress owes one real delivery from the real sender, whatever the class.
       const ingress = (c.input.issueReceipts ?? []).some((r) => r.evidence.some((e) => e.kind === "text" && e.content.split("\n").some((l) => INGRESS_LINE.test(l.trim()))));
       const required = [...requirementsFor(cls, raise), ...(ingress ? [FIRST_CONTACT] : [])];
+      // A page change owes a driven page: a log alone cannot show a browser ran.
+      const e2e = latest.get("e2e")?.receipt;
+      if (required.includes("e2e") && e2e !== undefined && passing.has("e2e") && !e2e.evidence.some(isGateMediaEvidence)) {
+        const touch = await frontendTouch(input.g, input.cwd, input.head?.base ?? "origin/main");
+        if (touch.paths.length > 0) {
+          const more = touch.paths.length > 3 ? ", ..." : "";
+          const why =
+            `the change touches frontend root(s) ${touch.roots.join(", ")} (${touch.paths.slice(0, 3).join(", ")}${more}); ` +
+            "record e2e again from a browser run, with its --screenshot or --video";
+          passing.delete("e2e");
+          statuses.set("e2e", "incomplete");
+          whys.set("e2e", why);
+          input.warn(`WARN e2e: incomplete: ${why}`);
+        }
+      }
       for (const req of required) if (!input.gates.includes(req)) input.out(`${req}\t${statuses.get(req)}\t${latest.get(req)?.receipt.verdict ?? "-"}`);
       const lacking = required.filter((req) => !passing.has(req));
       input.out(`@floor\t${lacking.length === 0 ? "pass" : "unmet"}\t${cls}`);

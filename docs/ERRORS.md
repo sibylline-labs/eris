@@ -1728,6 +1728,14 @@ changes, the checkout has no root `eris.yaml`, the root opts nothing into discov
 `eris.yaml` files under the root (this build resolves surfaces from the root's claims only, so a
 leaf's narrower claim could own a changed path). Exit 3.
 
+### gate-frontend-unresolved
+
+`eris gate check` could not say whether the change touches a frontend root, which decides whether the
+floor's `e2e` row needs a browser run: the root `eris.yaml` cannot be read or is not YAML,
+`repo.frontend_roots` is not a list of repo-relative directories, git could not list the changes, or
+roots are listed and the base (`--base`, the PR's base under `gate ci`, else `origin/main`) names no
+commit sharing history with HEAD. Fetch the base branch, or fix the list. Exit 3.
+
 ### gate-ladder-invalid
 
 The door-class ladder `eris gate check` reads (`--ladder`, or the build's) cannot be read, is not
