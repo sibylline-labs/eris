@@ -434,12 +434,17 @@ async function judge(c: Checking, latest: Latest | undefined, doctrine: Doctrine
 
 /**
  * The cutover instant a SKIPPED falls under, or null: created (by the store's time) at or after the
- * org's prose cutover with neither a v3 mandate stamp nor the `repo:no-eris-yaml` grant.
+ * org's prose cutover with neither a v3 mandate stamp nor `repo:no-eris-yaml` on `define-future`
+ * (the only gate that grant pre-authorizes). A time that does not parse, on either side, falls under
+ * the cutover: an unverifiable instant never keeps a prose skip passing.
  */
 function proseRetiredAt(r: GateReceipt, at: string, cutover: string | undefined): string | null {
   if (cutover === undefined || r.verdict !== "SKIPPED") return null;
-  if ((r.schema === GATE_RECEIPT_SCHEMA_V3 && r.mandate !== undefined) || r.authorized === NO_ERIS_YAML_GRANT) return null;
-  return Date.parse(at) >= Date.parse(cutover) ? cutover : null;
+  if (r.schema === GATE_RECEIPT_SCHEMA_V3 && r.mandate !== undefined) return null;
+  if (r.gate === DEFINE_FUTURE_GATE && r.authorized === NO_ERIS_YAML_GRANT) return null;
+  const atMs = Date.parse(at);
+  const cutMs = Date.parse(cutover);
+  return Number.isNaN(atMs) || Number.isNaN(cutMs) || atMs >= cutMs ? cutover : null;
 }
 
 /** Why a human sign-off receipt does not hold, or null: it exists, passes, and carries a human grant. */
@@ -510,7 +515,8 @@ const CHECK_FIX =
   "doctrine-stale: the active posture no longer turns the gate off; run the gate and record it.\n" +
   "review-stale: the review skill or surface vocabulary moved on main after the report was written (or could not be verified);\n" +
   "  re-run the review on main's skill and vocabulary and record it, or record with a human --authorized grant.\n" +
-  "unauthorized-skip: re-record the skip with 'eris gate skip <gate> --reason <why> --authorized <grant>'.\n" +
+  "unauthorized-skip: re-record the skip with 'eris gate skip <gate> --reason <why> --mandate <handle>'; before the org's\n" +
+  "  prose cutover a human '--authorized <grant>' also records it.\n" +
   "forbidden: this profile must not run that gate; re-recording never clears it. Check the issue with the profile\n" +
   "  that runs it (close: next, not terminus), or a human deletes the receipt comment if the run was wrong.\n" +
   "floor unmet: run the work skill's floor-evidence stage: record a PASS for each named requirement gate on its artifact\n" +

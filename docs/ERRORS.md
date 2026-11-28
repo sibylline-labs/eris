@@ -1704,7 +1704,7 @@ sent. Exit 3.
 `eris gate skip` (or any SKIPPED write) without a mandate: the gate receipt store refused it with
 `prose_authority_retired` (422). The org has passed its cutover off prose skip authority, so a skip
 granted only by `--authorized` text or a `doctrine:<posture>` grant no longer authorizes anything;
-only a gateway-stamped mandate use does (`repo:no-eris-yaml` is unaffected). Nothing was stored.
+only a gateway-stamped mandate use does (`repo:no-eris-yaml` on `define-future` is unaffected). Nothing was stored.
 Exit 3. Fix: skip with a mandate that covers `gate:skip` for this gate and issue, `--mandate
 <handle>` or `ERIS_MANDATE`. See [GATE.md](GATE.md#cutover-off-prose-skip-authority).
 

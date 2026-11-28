@@ -65,7 +65,7 @@ const problem = (status: number, code: string) =>
 const at = () => new Date(Date.UTC(2026, 10, 18, 12, 0, clock++)).toISOString();
 
 function handlePost(body: { comment_id: string; issue: string; receipt: Record<string, unknown>; mandate_handle?: string }): Response {
-  if (refuseProse && body.receipt.verdict === "SKIPPED" && body.mandate_handle === undefined && body.receipt.authorized !== NO_ERIS_YAML_GRANT) {
+  if (refuseProse && body.receipt.verdict === "SKIPPED" && body.mandate_handle === undefined && !(body.receipt.gate === "define-future" && body.receipt.authorized === NO_ERIS_YAML_GRANT)) {
     return problem(422, "prose_authority_retired");
   }
   const payload: Record<string, unknown> =
@@ -229,6 +229,46 @@ describe("eris gate check after the cutover", () => {
   });
 });
 
+describe("the receipt listing's times", () => {
+  // admits: boundary-io: a prose_cutover_at or created_at the client cannot parse would switch the rule off (NaN compares false); the listing must be refused at the HTTP decode, observed through a real loopback reply.
+  it.each([
+    ["a prose_cutover_at that is not a timestamp", () => void (cutoverAt = "not-a-timestamp")],
+    ["a receipt created_at that is not a timestamp", () => void (store[ISSUE]![0]!.created_at = "not-a-timestamp")],
+  ])("refuses %s as gate-contract-mismatch (exit 3), never reading the skip as skipped", async (_label, corrupt) => {
+    expect((await run(skipArgs(["--authorized", "alice asked: skip e2e here"]))).rc).toBe(0);
+    cutoverAt = BEFORE_ROWS;
+    corrupt();
+    const r = await run(["check", "--issue", ISSUE, "--gates", "e2e"]);
+    expect(r.rc).toBe(3);
+    expect(r.stderr).toContain("slug: gate-contract-mismatch");
+    expect(r.stdout).not.toContain("skipped");
+  });
+});
+
+describe("--profile before a scheduled cutover", () => {
+  // admits: integration: a cutover instant still in the future must not stop the doctrine skip write (that would leave every off gate unrecorded until the instant); observed at the fixture's POST log.
+  it("writes the doctrine skip while prose_cutover_at is after now", async () => {
+    const file = doctrineFile("    e2e: off");
+    const profiles = join(workdir, "profiles.yaml");
+    writeFileSync(profiles, "quick: [e2e]\n");
+    cutoverAt = new Date(NOW.getTime() + 60_000).toISOString();
+    const r = await run(["check", "--issue", ISSUE, "--profile", "quick", "--profiles", profiles, "--doctrine", file]);
+    expect({ rc: r.rc, stdout: r.stdout }).toEqual({ rc: 0, stdout: "e2e\tskipped\tSKIPPED\n" });
+    expect(posts().map((p) => JSON.parse(p.body).receipt.authorized)).toEqual(["doctrine:fast"]);
+  });
+
+  // admits: integration: the cutover instant itself is past (<=, not <): at exactly now the org policy row replaces the write.
+  it("reads the org policy row with no write when prose_cutover_at is exactly now", async () => {
+    const file = doctrineFile("    e2e: off");
+    const profiles = join(workdir, "profiles.yaml");
+    writeFileSync(profiles, "quick: [e2e]\n");
+    cutoverAt = NOW.toISOString();
+    const r = await run(["check", "--issue", ISSUE, "--profile", "quick", "--profiles", profiles, "--doctrine", file]);
+    expect({ rc: r.rc, stdout: r.stdout }).toEqual({ rc: 0, stdout: "e2e\tskipped\torg policy fast sets gates.e2e: off\n" });
+    expect(posts()).toEqual([]);
+  });
+});
+
 const receipt = (over: Record<string, unknown>): GateReceipt =>
   ({
     schema: "gate-receipt@v2",
@@ -256,6 +296,8 @@ describe("statusOf: the cutover rule", () => {
     ["doctrine grant the posture bears out, created before", { authorized: "doctrine:fast" }, "e2e", AFTER_ROWS, "skipped"],
     ["v3 mandate stamp, created after", { schema: GATE_RECEIPT_SCHEMA_V3, mandate: STAMP }, "e2e", BEFORE_ROWS, "skipped"],
     ["repo:no-eris-yaml, created after", { authorized: NO_ERIS_YAML_GRANT, gate: "define-future" }, "define-future", BEFORE_ROWS, "skipped"],
+    ["repo:no-eris-yaml on a gate other than define-future, created after", { authorized: NO_ERIS_YAML_GRANT }, "e2e", BEFORE_ROWS, "unauthorized-skip"],
+    ["prose grant, an instant that does not parse", { authorized: "alice asked: skip" }, "e2e", "not-a-timestamp", "unauthorized-skip"],
     ["no grant, created before", {}, "e2e", AFTER_ROWS, "unauthorized-skip"],
   ] as const)("%s", async (_name, over, gate, cutover, status) => {
     const repo = realpathSync(mkdtempSync(join(sandbox, "repo-")));
@@ -267,6 +309,29 @@ describe("statusOf: the cutover rule", () => {
     const doctrine = readDoctrine(`active: fast\n\n## fast\n\nThe fast posture.\n\n\`\`\`yaml\npolicy:\n  gates:\n    e2e: off\n\`\`\`\n`);
     const judged = await statusOf(c, { receipt: receipt({ ...over, gate }), version: "v2", at: "2026-11-18T12:00:05.000Z" }, doctrine);
     expect(judged.status).toBe(status);
+  });
+});
+
+describe("statusOf: an unparseable store time", () => {
+  // admits: algorithmic: a created_at that does not parse compares false against any instant, so the rule would fall through to the prose grant and pass (fail open); no type sees the string's content.
+  it("reads a prose skip whose created_at does not parse as unauthorized-skip under a cutover", async () => {
+    const repo = realpathSync(mkdtempSync(join(sandbox, "repo-")));
+    expect(Bun.spawnSync(["git", "init", "-q", repo], { env: { PATH: process.env.PATH, HOME: home } }).exitCode).toBe(0);
+    const ep = gatesEndpoint(`http://127.0.0.1:${server.port}`, LOGIN);
+    if (!ep.ok) throw new Error(ep.failure.what);
+    const c: Checking = { input: { ep: ep.value, g: memoReads(liveGit(baseEnv())), cwd: repo, issue: ISSUE, proseCutoverAt: BEFORE_ROWS }, digests: new Map(), gitRepos: [] };
+    const judged = await statusOf(c, { receipt: receipt({ authorized: "alice asked: skip" }), version: "v2", at: "not-a-timestamp" }, null);
+    expect(judged.status).toBe("unauthorized-skip");
+  });
+  // admits: algorithmic: repo:no-eris-yaml past the cutover on another gate must be judged by the cutover rule (the store refuses it on that ground), not left to the repo-grant branch that a later change could relax.
+  it("judges repo:no-eris-yaml on a gate other than define-future by the cutover, naming the instant", async () => {
+    const repo = realpathSync(mkdtempSync(join(sandbox, "repo-")));
+    expect(Bun.spawnSync(["git", "init", "-q", repo], { env: { PATH: process.env.PATH, HOME: home } }).exitCode).toBe(0);
+    const ep = gatesEndpoint(`http://127.0.0.1:${server.port}`, LOGIN);
+    if (!ep.ok) throw new Error(ep.failure.what);
+    const c: Checking = { input: { ep: ep.value, g: memoReads(liveGit(baseEnv())), cwd: repo, issue: ISSUE, proseCutoverAt: BEFORE_ROWS }, digests: new Map(), gitRepos: [] };
+    const judged = await statusOf(c, { receipt: receipt({ authorized: NO_ERIS_YAML_GRANT }), version: "v2", at: AFTER_ROWS }, null);
+    expect(judged).toEqual({ status: "unauthorized-skip", why: `prose skip authority retired at ${BEFORE_ROWS} on this org; skip with --mandate` });
   });
 });
 

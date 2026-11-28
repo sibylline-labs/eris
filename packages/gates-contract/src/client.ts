@@ -683,6 +683,9 @@ export async function listReceipts(ep: GatesEndpoint, issue: string): Promise<Ou
   const cutover = d.value.prose_cutover_at;
   // An instant that does not parse would turn the cutover rule off silently: refuse the listing instead.
   if (typeof cutover === "string" && Number.isNaN(Date.parse(cutover))) return fail(mismatch(`${a.value.url} answered ${what} with a prose_cutover_at that is not a timestamp`));
+  // Receipts are ordered and judged by the store's time; one that does not parse would sort and judge wrongly.
+  const undated = d.value.receipts.find((r) => Number.isNaN(Date.parse(r.created_at)));
+  if (undated !== undefined) return fail(mismatch(`${a.value.url} answered ${what} with a receipt whose created_at is not a timestamp (${undated.comment_id})`));
   return succeed({
     receipts: d.value.receipts.map((r) => ({ id: r.comment_id, createdAt: r.created_at, version: r.marker_version, payload: r.payload })),
     invalid: d.value.invalid,
@@ -728,7 +731,7 @@ export function mandateRefused(code: MandateStoreCode): ContractFailure {
     `the gate receipt store refused the mandate (${code}): ${entry.what}; no receipt was stored`,
     code === "mandate_unavailable"
       ? "Re-run once the mandate service answers; the same comment id spends no second use."
-      : "Ask the mandate's holder for a handle that covers this act from this session, or record with --authorized.",
+      : "Ask the mandate's holder for a handle that covers this act from this session, or, before the org's prose cutover, record with --authorized.",
   );
 }
 

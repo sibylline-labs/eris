@@ -102,7 +102,12 @@ no cutover for the org). Past it:
   `<gate>\tskipped\torg policy <posture> sets gates.<gate>: off` and records nothing, since the org's
   hosted policy is the authority for turning a gate off.
 
-`repo:no-eris-yaml` is unaffected: its skips are still written and judged as before.
+`repo:no-eris-yaml` on `define-future` (the only gate it pre-authorizes) is unaffected: its skips
+are still written and judged as before; on any other gate it is refused like a prose grant.
+
+An instant that cannot be checked never keeps a prose skip passing. A listing whose `prose_cutover_at`
+or any receipt's `created_at` is not a timestamp is refused (`gate-contract-mismatch`, exit 3), and the
+gateway answers 503 rather than "no cutover" when it cannot read the org's cutover setting.
 
 ## check
 
