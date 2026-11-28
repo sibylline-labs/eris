@@ -1699,6 +1699,15 @@ that is not exactly `repo:no-eris-yaml` on `define-future` in a git repo with no
 Run the gate, or skip it on a human grant (`--authorized '<name> asked: <request>'`). Nothing was
 sent. Exit 3.
 
+### gate-skip-prose-retired
+
+`eris gate skip` (or any SKIPPED write) without a mandate: the gate receipt store refused it with
+`prose_authority_retired` (422). The org has passed its cutover off prose skip authority, so a skip
+granted only by `--authorized` text or a `doctrine:<posture>` grant no longer authorizes anything;
+only a gateway-stamped mandate use does (`repo:no-eris-yaml` is unaffected). Nothing was stored.
+Exit 3. Fix: skip with a mandate that covers `gate:skip` for this gate and issue, `--mandate
+<handle>` or `ERIS_MANDATE`. See [GATE.md](GATE.md#cutover-off-prose-skip-authority).
+
 ### gate-receipt-unseen
 
 `eris gate check --expect <ids>` re-read the issue's receipts (about 30 s) and no listing held every

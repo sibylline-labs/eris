@@ -1,0 +1,341 @@
+/**
+ * The cutover off prose skip authority, at the CLI verb seam and `statusOf`, against a loopback
+ * gateway. After the org's cutover instant (`prose_cutover_at` on `GET /v1/gates/receipts`) the
+ * store refuses a SKIPPED with no mandate handle (422 `prose_authority_retired`), `eris gate skip`
+ * exits 3 on it, `eris gate check` reads an unstamped skip created at or after the instant as
+ * `unauthorized-skip`, and `--profile` reads an `off` gate from the org policy without writing.
+ *
+ * Every request crosses real HTTP. Tokens and handles are assembled at runtime so no literal trips
+ * a secret scanner. Git repos and files live under the gitignored `.scratch/`.
+ */
+
+import { afterAll, beforeAll, beforeEach, describe, expect, it, setDefaultTimeout } from "bun:test";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { GATE_RECEIPT_SCHEMA_V3, type GateReceipt, gatesEndpoint, NO_ERIS_YAML_GRANT, RUNGS, readDoctrine, sha256Hex } from "eris/gates-contract";
+import { type Checking, statusOf } from "../plugins/gate/check";
+import { GateFailure } from "../plugins/gate/failure";
+import { gateHandler } from "../plugins/gate/gate";
+import { liveGit, memoReads } from "../plugins/gate/git";
+import { checkUnlock } from "../plugins/gate/unlock";
+import { CliExit } from "../src/cli/ts-verb";
+
+setDefaultTimeout(60_000);
+
+const REPO = resolve(import.meta.dir, "..");
+const ORG = "01JZ8K3M4N5P6Q7R8S9T0V1W2Z";
+const LOGIN = ["sib", ORG, "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-_AbCdE"].join("_");
+const HANDLE = ["mnd", ORG, "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-_AbCdE"].join("_");
+const ISSUE = "ABC-9";
+const SESSION = "session:ses_cutover_a";
+const NOW = new Date("2026-11-18T12:00:00Z");
+/** Store rows are created from 12:00:00 on; one instant sits before them all, one after. */
+const BEFORE_ROWS = "2026-11-18T11:00:00.000Z";
+const AFTER_ROWS = "2026-11-18T13:00:00.000Z";
+const AUTO = RUNGS[2];
+
+interface StoredRow {
+  comment_id: string;
+  created_at: string;
+  marker_version: "v2";
+  payload: Record<string, unknown>;
+  record_sha256: string;
+}
+
+interface Seen {
+  method: string;
+  path: string;
+  body: string;
+}
+
+let sandbox: string;
+let home: string;
+let workdir: string;
+let server: ReturnType<typeof Bun.serve>;
+let store: Record<string, StoredRow[]>;
+let seen: Seen[];
+let clock: number;
+/** What the listing reports as `prose_cutover_at`: absent when undefined. */
+let cutoverAt: string | null | undefined;
+/** Whether the store refuses an unstamped SKIPPED (the server side of the cutover). */
+let refuseProse: boolean;
+
+const problem = (status: number, code: string) =>
+  Response.json({ type: "about:blank", status, code, detail: "prose skip authority is retired on this org; skip with a mandate" }, { status, headers: { "content-type": "application/problem+json" } });
+const at = () => new Date(Date.UTC(2026, 10, 18, 12, 0, clock++)).toISOString();
+
+function handlePost(body: { comment_id: string; issue: string; receipt: Record<string, unknown>; mandate_handle?: string }): Response {
+  if (refuseProse && body.receipt.verdict === "SKIPPED" && body.mandate_handle === undefined && body.receipt.authorized !== NO_ERIS_YAML_GRANT) {
+    return problem(422, "prose_authority_retired");
+  }
+  const payload: Record<string, unknown> =
+    body.mandate_handle === undefined
+      ? body.receipt
+      : {
+          ...body.receipt,
+          schema: GATE_RECEIPT_SCHEMA_V3,
+          mandate: {
+            id: "01JZ8K3M4N5P6Q7R8S9T0V1W3A",
+            use_id: "01JZ8K3M4N5P6Q7R8S9T0V1W01",
+            root_id: "01JZ8K3M4N5P6Q7R8S9T0V1W3R",
+            scope: `sr:us:mandate:gate:skip?gate=${String(body.receipt.gate)}&work_ref=linear:${body.issue}`,
+            chain_digest: "A".repeat(43),
+            attestation: "aa.bb.cc",
+          },
+        };
+  const row: StoredRow = { comment_id: body.comment_id, created_at: at(), marker_version: "v2", payload, record_sha256: sha256Hex(JSON.stringify(payload)) };
+  (store[body.issue] ??= []).push(row);
+  return Response.json(
+    { comment_id: row.comment_id, issue: body.issue, gate: String(body.receipt.gate), created_at: row.created_at, record_sha256: row.record_sha256, contract_version: "gates-contract/v1" },
+    { status: 201 },
+  );
+}
+
+beforeAll(() => {
+  mkdirSync(join(REPO, ".scratch"), { recursive: true });
+  sandbox = realpathSync(mkdtempSync(join(REPO, ".scratch", "gate-prose-cutover-")));
+  server = Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    async fetch(req) {
+      const url = new URL(req.url);
+      const s: Seen = { method: req.method, path: url.pathname, body: await req.text() };
+      seen.push(s);
+      if (s.method === "GET" && s.path === "/v1/gates/receipts") {
+        const issue = url.searchParams.get("issue") ?? "";
+        const receipts = (store[issue] ?? []).map((r) => ({ comment_id: r.comment_id, created_at: r.created_at, marker_version: r.marker_version, payload: r.payload, source: "olympus", record_sha256: r.record_sha256 }));
+        return Response.json({ issue, receipts, invalid: 0, ...(cutoverAt !== undefined ? { prose_cutover_at: cutoverAt } : {}), contract_version: "gates-contract/v1" });
+      }
+      if (s.method === "POST" && s.path === "/v1/gates/receipts") return handlePost(JSON.parse(s.body));
+      if (s.method === "GET" && s.path === "/v1/asks") return Response.json({ asks: [] });
+      return Response.json({ status: 404, code: "not_found" }, { status: 404, headers: { "content-type": "application/problem+json" } });
+    },
+  });
+});
+
+afterAll(() => {
+  server.stop(true);
+  rmSync(sandbox, { recursive: true, force: true });
+});
+
+beforeEach(() => {
+  home = realpathSync(mkdtempSync(join(sandbox, "home-")));
+  workdir = realpathSync(mkdtempSync(join(sandbox, "work-")));
+  writeFileSync(join(workdir, "plan.md"), "# plan\n");
+  store = {};
+  seen = [];
+  clock = 0;
+  cutoverAt = undefined;
+  refuseProse = false;
+});
+
+const baseEnv = () => ({ PATH: process.env.PATH, HOME: home, GIT_CEILING_DIRECTORIES: sandbox, ERIS_CLONES_FILE: join(home, "none.json") });
+
+async function run(args: string[]): Promise<{ rc: number; stdout: string; stderr: string }> {
+  let stdout = "";
+  let stderr = "";
+  const handler = gateHandler({}, { cwd: workdir, home, now: () => NOW, sleep: async () => undefined, jitter: () => 0 });
+  let rc: number;
+  try {
+    rc = await handler(args, {
+      erisDir: REPO,
+      env: { ...baseEnv(), ERIS_YAKS_TOKEN: LOGIN, ERIS_YAKS_URL: `http://127.0.0.1:${server.port}` },
+      stdout: { write: (s: string) => ((stdout += s), true) },
+      stderr: { write: (s: string) => ((stderr += s), true) },
+      format: "text",
+    });
+  } catch (e) {
+    if (!(e instanceof CliExit)) throw e;
+    rc = e.code;
+  }
+  return { rc, stdout, stderr };
+}
+
+const posts = () => seen.filter((s) => s.method === "POST" && s.path === "/v1/gates/receipts");
+const doctrineFile = (gates: string) => {
+  const file = join(workdir, "doctrine.md");
+  writeFileSync(file, `active: fast\n\n## fast\n\nThe fast posture.\n\n\`\`\`yaml\npolicy:\n  gates:\n${gates}\n\`\`\`\n`);
+  return file;
+};
+const skipArgs = (extra: string[], actor = "op@example.com") => ["skip", "e2e", "--issue", ISSUE, "--reason", "covered by the parent run on this issue", "--artifact", "plan.md", "--actor", actor, ...extra];
+
+describe("eris gate skip after the cutover", () => {
+  // admits: integration: a store refusal of prose skip authority must reach the operator as exit 3 with its own slug and nothing on stdout, and the mandate the fix names must still store; verb -> client -> real loopback HTTP, no type sees the 422 body.
+  it("exits 3 gate-skip-prose-retired for a prose or doctrine: grant, and stores a --mandate skip as v3 that check reads as skipped", async () => {
+    refuseProse = true;
+    const prose = await run(skipArgs(["--authorized", "alice asked: skip e2e here"]));
+    expect({ rc: prose.rc, stdout: prose.stdout }).toEqual({ rc: 3, stdout: "" });
+    expect(prose.stderr).toContain("slug: gate-skip-prose-retired");
+    expect(prose.stderr).toContain("--mandate");
+
+    const file = doctrineFile("    e2e: off");
+    const doctrine = await run(skipArgs(["--authorized", "doctrine:fast", "--doctrine", file]));
+    expect({ rc: doctrine.rc, stdout: doctrine.stdout }).toEqual({ rc: 3, stdout: "" });
+    expect(doctrine.stderr).toContain("slug: gate-skip-prose-retired");
+    // Both reached the store and were refused there: nothing was stored.
+    expect(posts().length).toBe(2);
+    expect(store[ISSUE]).toBeUndefined();
+
+    const stamped = await run(skipArgs(["--mandate", HANDLE], SESSION));
+    expect(stamped.rc).toBe(0);
+    expect(store[ISSUE]!.map((r) => r.payload.schema)).toEqual([GATE_RECEIPT_SCHEMA_V3]);
+
+    cutoverAt = BEFORE_ROWS;
+    const c = await run(["check", "--issue", ISSUE, "--gates", "e2e"]);
+    expect({ rc: c.rc, stdout: c.stdout }).toEqual({ rc: 0, stdout: "e2e\tskipped\tSKIPPED\n" });
+    expect(`${prose.stderr}${doctrine.stderr}${stamped.stdout}${stamped.stderr}${c.stderr}`).not.toContain(HANDLE);
+  });
+});
+
+describe("eris gate check after the cutover", () => {
+  // admits: integration: a prose SKIPPED created at or after the listing's prose_cutover_at must fail check (exit 3) while one created before it keeps passing; ordered by the store's created_at over real HTTP.
+  it("reads a prose skip created after the instant as unauthorized-skip and one created before it as skipped", async () => {
+    const recorded = await run(skipArgs(["--authorized", "alice asked: skip e2e here"]));
+    expect(recorded.rc).toBe(0);
+
+    cutoverAt = AFTER_ROWS;
+    const before = await run(["check", "--issue", ISSUE, "--gates", "e2e"]);
+    expect({ rc: before.rc, stdout: before.stdout }).toEqual({ rc: 0, stdout: "e2e\tskipped\tSKIPPED\n" });
+
+    cutoverAt = BEFORE_ROWS;
+    const after = await run(["check", "--issue", ISSUE, "--gates", "e2e"]);
+    expect({ rc: after.rc, stdout: after.stdout }).toEqual({ rc: 3, stdout: "e2e\tunauthorized-skip\tSKIPPED\n" });
+    expect(after.stderr).toContain(`prose skip authority retired at ${BEFORE_ROWS}`);
+
+    cutoverAt = null;
+    const none = await run(["check", "--issue", ISSUE, "--gates", "e2e"]);
+    expect({ rc: none.rc, stdout: none.stdout }).toEqual({ rc: 0, stdout: "e2e\tskipped\tSKIPPED\n" });
+  });
+
+  // admits: integration: past the cutover, --profile must stop writing a doctrine: skip for an off gate (the store would refuse it) and read it skipped from the org policy; without a cutover the write happens as before; observed at the rows and the fixture's POST log.
+  it("--profile reads an off gate skipped from the org policy and writes nothing after the cutover, and writes the doctrine skip without one", async () => {
+    const file = doctrineFile("    e2e: off");
+    const profiles = join(workdir, "profiles.yaml");
+    writeFileSync(profiles, "quick: [e2e]\n");
+    const args = ["check", "--issue", ISSUE, "--profile", "quick", "--profiles", profiles, "--doctrine", file];
+
+    refuseProse = true;
+    cutoverAt = BEFORE_ROWS;
+    const cut = await run(args);
+    expect({ rc: cut.rc, stdout: cut.stdout }).toEqual({ rc: 0, stdout: "e2e\tskipped\torg policy fast sets gates.e2e: off\n" });
+    expect(seen.some((s) => s.method === "GET" && s.path === "/v1/gates/receipts")).toBe(true);
+    expect(posts()).toEqual([]);
+
+    refuseProse = false;
+    cutoverAt = undefined;
+    const legacy = await run(args);
+    expect({ rc: legacy.rc, stdout: legacy.stdout }).toEqual({ rc: 0, stdout: "e2e\tskipped\tSKIPPED\n" });
+    expect(posts().map((p) => JSON.parse(p.body).receipt.authorized)).toEqual(["doctrine:fast"]);
+  });
+});
+
+const receipt = (over: Record<string, unknown>): GateReceipt =>
+  ({
+    schema: "gate-receipt@v2",
+    gate: "e2e",
+    issue: ISSUE,
+    verdict: "SKIPPED",
+    artifact: { _tag: "file", path: "plan.md", sha256: sha256Hex("# plan\n") },
+    actor: "op@example.com",
+    evidence: [],
+    reason: "covered by the parent run on this issue",
+    recorded_at: "2026-11-18T12:00:00.000Z",
+    ...over,
+  }) as unknown as GateReceipt;
+
+const STAMP = { id: "01JZ8K3M4N5P6Q7R8S9T0V1W3A", use_id: "01JZ8K3M4N5P6Q7R8S9T0V1W01", root_id: "01JZ8K3M4N5P6Q7R8S9T0V1W3R", scope: "x", chain_digest: "A".repeat(43), attestation: "aa.bb.cc" };
+
+describe("statusOf: the cutover rule", () => {
+  // admits: algorithmic: the grant x instant table (prose, doctrine, v3 stamp, repo grant, no grant; before, at, after, no cutover) is a branch order in statusOf no type sees.
+  it.each([
+    ["prose grant, created after", { authorized: "alice asked: skip" }, "e2e", BEFORE_ROWS, "unauthorized-skip"],
+    ["prose grant, created at the instant", { authorized: "alice asked: skip" }, "e2e", "2026-11-18T12:00:05.000Z", "unauthorized-skip"],
+    ["prose grant, created before", { authorized: "alice asked: skip" }, "e2e", AFTER_ROWS, "skipped"],
+    ["prose grant, no cutover", { authorized: "alice asked: skip" }, "e2e", undefined, "skipped"],
+    ["doctrine grant the posture bears out, created after", { authorized: "doctrine:fast" }, "e2e", BEFORE_ROWS, "unauthorized-skip"],
+    ["doctrine grant the posture bears out, created before", { authorized: "doctrine:fast" }, "e2e", AFTER_ROWS, "skipped"],
+    ["v3 mandate stamp, created after", { schema: GATE_RECEIPT_SCHEMA_V3, mandate: STAMP }, "e2e", BEFORE_ROWS, "skipped"],
+    ["repo:no-eris-yaml, created after", { authorized: NO_ERIS_YAML_GRANT, gate: "define-future" }, "define-future", BEFORE_ROWS, "skipped"],
+    ["no grant, created before", {}, "e2e", AFTER_ROWS, "unauthorized-skip"],
+  ] as const)("%s", async (_name, over, gate, cutover, status) => {
+    const repo = realpathSync(mkdtempSync(join(sandbox, "repo-")));
+    const g = memoReads(liveGit(baseEnv()));
+    expect(Bun.spawnSync(["git", "init", "-q", repo], { env: { PATH: process.env.PATH, HOME: home } }).exitCode).toBe(0);
+    const ep = gatesEndpoint(`http://127.0.0.1:${server.port}`, LOGIN);
+    if (!ep.ok) throw new Error(ep.failure.what);
+    const c: Checking = { input: { ep: ep.value, g, cwd: repo, issue: ISSUE, proseCutoverAt: cutover }, digests: new Map(), gitRepos: [] };
+    const doctrine = readDoctrine(`active: fast\n\n## fast\n\nThe fast posture.\n\n\`\`\`yaml\npolicy:\n  gates:\n    e2e: off\n\`\`\`\n`);
+    const judged = await statusOf(c, { receipt: receipt({ ...over, gate }), version: "v2", at: "2026-11-18T12:00:05.000Z" }, doctrine);
+    expect(judged.status).toBe(status);
+  });
+});
+
+describe("check --unlock merge after the cutover", () => {
+  function git(cwd: string, ...args: string[]): string {
+    const r = Bun.spawnSync(["git", "-c", "user.email=t@example.com", "-c", "user.name=T", "-c", "commit.gpgsign=false", ...args], { cwd, env: { PATH: process.env.PATH, HOME: home } });
+    if (r.exitCode !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr.toString()}`);
+    return r.stdout.toString().trim();
+  }
+  function write(dir: string, rel: string, body: string): void {
+    mkdirSync(join(dir, rel, ".."), { recursive: true });
+    writeFileSync(join(dir, rel), body);
+  }
+
+  // admits: integration: a post-cutover prose SKIPPED define-future must not waive the merge door to the class rung; through checkUnlock's judgeOn over the real listing's prose_cutover_at.
+  it("reads a prose define-future skip created after the instant as one-way unauthorized-skip, and before it as deferring to the class", async () => {
+    const d = realpathSync(mkdtempSync(join(sandbox, "shop-")));
+    write(d, ".claude/surfaces.yml", "surfaces:\n  auth:\n    paths:\n      - src/auth/**\n    one_way_unlock:\n      merge: [adversarial-review]\n    ledger: ABC-90\n");
+    write(d, "src/auth/login.ts", "export const a = 1;\n");
+    git(d, "init", "-q", "-b", "main");
+    git(d, "remote", "add", "origin", "git@github.com:acme/shop.git");
+    git(d, "add", "-A");
+    git(d, "commit", "-q", "-m", "base");
+    git(d, "checkout", "-q", "-b", "feat");
+    write(d, "src/auth/login.ts", "export const a = 2;\n");
+    git(d, "add", "-A");
+    git(d, "commit", "-q", "-m", "change");
+    const head = git(d, "rev-parse", "HEAD");
+    store = {
+      [ISSUE]: [
+        {
+          comment_id: "c-df",
+          created_at: at(),
+          marker_version: "v2",
+          payload: receipt({ gate: "define-future", authorized: "alice asked: skip the target", user_impact: "U1" }) as unknown as Record<string, unknown>,
+          record_sha256: "",
+        },
+      ],
+    };
+    const ep = gatesEndpoint(`http://127.0.0.1:${server.port}`, LOGIN);
+    if (!ep.ok) throw new Error(ep.failure.what);
+    const unlock = async () => {
+      let stdout = "";
+      try {
+        await checkUnlock({
+          ep: ep.value,
+          issue: ISSUE,
+          action: "merge",
+          base: "main",
+          headSha: head,
+          registry: ".claude/surfaces.yml",
+          cwd: d,
+          g: memoReads(liveGit(baseEnv())),
+          doctrine: { file: "doctrine.md", read: readDoctrine("active: bau\n\n## bau\nDefault\n- Default.\n```yaml\npolicy:\n  signoff: { one-way: human, two-way: self }\n```\n") },
+          now: NOW,
+          readRetry: { delaysMs: [], maxWaitMs: 0, sleep: async () => {}, jitter: () => 0 },
+          out: (l) => void (stdout += `${l}\n`),
+          warn: () => {},
+        });
+        return { rc: 0, door: stdout.split("\n")[0] };
+      } catch (e) {
+        if (e instanceof GateFailure) return { rc: e.failure.exit, door: stdout.split("\n")[0] };
+        throw e;
+      }
+    };
+
+    cutoverAt = AFTER_ROWS;
+    expect(await unlock()).toEqual({ rc: 0, door: `@door\ttwo-way\trung ${AUTO} (U1:auth)` });
+    cutoverAt = BEFORE_ROWS;
+    expect(await unlock()).toEqual({ rc: 3, door: "@door\tone-way\tdefine-future unauthorized-skip" });
+  });
+});

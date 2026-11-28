@@ -396,6 +396,7 @@ export async function humanSignoff(input: Pick<UnlockInput, "ep" | "g" | "cwd" |
         reviews: input.reviews,
         issueReceipts: receiptsOfListing(listing.receipts),
         mandateActive: listing.mandateActive,
+        proseCutoverAt: listing.proseCutoverAt,
       },
       digests: new Map(),
       fresh: new Map(),
@@ -469,7 +470,7 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
     issue: string,
     at?: CheckInput["head"],
     requiredEffort?: GateReviewEffort,
-    extra?: { readonly issueReceipts?: ReadonlyArray<GateReceipt>; readonly mandateActive?: boolean | undefined },
+    extra?: { readonly issueReceipts?: ReadonlyArray<GateReceipt>; readonly mandateActive?: boolean | undefined; readonly proseCutoverAt?: string | undefined },
   ): Checking => ({
     input: {
       ep: input.ep,
@@ -480,6 +481,7 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
       reviews: input.reviews,
       reviewSkills,
       mandateActive: extra?.mandateActive ?? listing.mandateActive,
+      proseCutoverAt: extra?.proseCutoverAt ?? listing.proseCutoverAt,
       ...(at !== undefined ? { head: at } : {}),
       ...(requiredEffort !== undefined ? { requiredEffort } : {}),
       ...(extra?.issueReceipts !== undefined ? { issueReceipts: extra.issueReceipts } : issue === input.issue ? { issueReceipts } : {}),
@@ -609,7 +611,7 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
     const judged =
       audit === undefined
         ? undefined
-        : await statusOf(judgeOn(ledger, undefined, undefined, { issueReceipts: receiptsOfListing(ledgerReceipts), mandateActive: ledgerListing?.mandateActive }), audit, read);
+        : await statusOf(judgeOn(ledger, undefined, undefined, { issueReceipts: receiptsOfListing(ledgerReceipts), mandateActive: ledgerListing?.mandateActive, proseCutoverAt: ledgerListing?.proseCutoverAt }), audit, read);
     const age = audit === undefined ? Infinity : input.now.getTime() - Date.parse(audit.at);
     const baseline = audit === undefined ? "missing" : judged?.status !== "pass" ? "failing" : age > ttlMs(ttl) ? "stale" : "fresh";
     input.out(`@baseline\t${baseline}\t${name}`);
