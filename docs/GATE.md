@@ -154,6 +154,14 @@ After the gate rows, in this order:
   none: U0/U1 at the auto rung and U2/U3 at the human-after rung), lifted by the posture's `lifts`
   on a bleed-reducing fix and capped by its `ceilings`. At the human-before rung the check fails
   unless a `door-signoff` receipt passes with a human grant.
+- A change under a frontend root needs a browser run for its `e2e` row. The roots are
+  `repo.frontend_roots` (a list of repo-relative directories) in the checkout's root `eris.yaml`,
+  read from both the working tree and the merge-base, so a change cannot drop its own. When the class
+  owes `e2e` and a changed or untracked path since the base (`--base`, the PR's base under `gate ci`,
+  else `origin/main`) sits under one, a passing `e2e` receipt with no `--screenshot` or `--video`
+  reads `incomplete`: a log alone, such as an API-only run, does not show that a page was driven. An
+  unreadable list, or listed roots with no diffable base, fails the check
+  (`gate-frontend-unresolved`). A check run outside a git checkout reads no change.
 - `@remediate\t<ok|pending|violated|hand-off>\tround <n>/<max>` when the issue has a `remediate`
   receipt: partitions review reports into rounds chronologically, checks actor separation (a
   remediator is never the original author; a re-reviewer never authored any round `0..k` and never

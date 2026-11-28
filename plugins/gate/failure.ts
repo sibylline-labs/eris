@@ -21,6 +21,7 @@ export type GateSlug =
   | "gate-check-failed"
   | "gate-burden-unreadable"
   | "gate-burden-unresolved"
+  | "gate-frontend-unresolved"
   | "gate-ladder-invalid"
   | "gate-ci-event-invalid"
   | "gate-issue-missing"
