@@ -1810,7 +1810,7 @@ and the side (`merge-base` or `working tree`). Fix the file, or list only existi
 reason: the hosted posture holds two-way merges (`signoff.two-way: human`) or does not set
 `signoff.unlock: on` for a one-way merge; a bar gate is missing, failing or not bound to the PR head
 (`stale-head`, including a review naming no commit, which is not re-dispatched), or its qualifier is
-not met (`no-report`, `not-clean`) or is one this build does not judge (`unjudged`); the surface does
+not met (`no-report`, `not-clean`; a review gate, one with `review` as a kebab segment, reads `no-report` without a `review-report@1` even unqualified) or is one this build does not judge (`unjudged`); the surface does
 not list `merge` under `one_way_unlock`; it is not on the base registry yet; its ledger has no fresh
 passing `audit-surfaces` baseline, the change budget since it is spent, or no `unlocked-merge`
 announcement names this head; the surface is locked; or the diff touches a governance file (the

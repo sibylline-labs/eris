@@ -34,7 +34,7 @@ export const SeverityFloor = Schema.Literals(SEVERITY_FLOORS).annotate(severityF
 export type SeverityFloor = typeof SeverityFloor.Type;
 
 const unlockGateDescribed = described(
-  "A gate name, optionally with a qualifier, whose passing receipt is required. An effort qualifier (adversarial-review:max) passes only on a review-report@1 for this surface at that effort or above; :clean passes only on a PASS, not AMENDED; any other qualifier never unlocks.",
+  "A gate name, optionally with a qualifier, whose passing receipt is required. A gate with review as a kebab segment (adversarial-review) passes only on a review-report@1 for this surface; an effort qualifier (adversarial-review:max) also requires that effort or above; :clean passes only on a PASS, not AMENDED; any other qualifier never unlocks.",
 );
 export const UnlockGate = Schema.String.annotate(unlockGateDescribed).check(
   Schema.isPattern(UNLOCK_GATE, { expected: "a kebab-case gate name with optional :qualifier (e.g. adversarial-review:max)" }),
