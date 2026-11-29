@@ -1689,6 +1689,10 @@ declare their own verdict; `eris gate check` derives pass). Fix the frontmatter 
 bytes are not committed at HEAD, or HEAD is not pushed to `origin`. The receipt would name a commit no
 other checkout can read. Commit and push, then record again. Nothing was sent. Exit 3.
 
+The push check fetches nothing. When no local `origin/*` ref holds HEAD, it asks `git ls-remote origin`
+and compares only against tips this checkout already holds, so an origin it cannot reach within 60
+seconds, or a descendant tip this checkout lacks, also reads as not pushed.
+
 ### gate-skip-unauthorized
 
 `eris gate skip` was given a grant that reads as a machine grant but does not hold: a `doctrine`
