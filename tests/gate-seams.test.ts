@@ -338,6 +338,7 @@ describe("GateDefaults seams", () => {
   it("judges a commit's push state in a partial clone without fetching the tips it lacks", async () => {
     const bare = join(sandbox, "partial-origin.git");
     git(sandbox, ["init", "--bare", bare]);
+    git(bare, ["symbolic-ref", "HEAD", "refs/heads/main"]);
     git(bare, ["config", "uploadpack.allowFilter", "true"]);
     git(bare, ["config", "uploadpack.allowAnySHA1InWant", "true"]);
     const seed = join(sandbox, "partial-seed");
