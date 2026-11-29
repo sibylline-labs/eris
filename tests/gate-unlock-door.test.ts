@@ -341,6 +341,8 @@ describe("checkUnlock merge: the door decides the bar", () => {
     const r = await unlock(d, { ...green, issue: [...green.issue, oneWay] });
     expect(r.stdout).toContain("adversarial-review\tno-report\tPASS\n");
     expect(r.stdout).toContain("posture-check\tpass\tPASS\n");
+    expect(r.stderr).toContain("with a review-report@1 for surface auth");
+    expect(r.stderr).not.toContain("fix its findings");
     expect({ rc: r.rc, last: r.stdout.split("\n").at(-2) }).toEqual({ rc: 3, last: "@unlock\thuman\tmerge" });
   });
 

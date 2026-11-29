@@ -597,7 +597,8 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
         const moved = l === undefined || (namedCommit && !(await boundToHead(g, top, a, head)).bound);
         if (moved) dispatch = true;
         else if (l !== undefined && !namedCommit) reasons.push(`${name}: ${gate} names no commit, so it is not re-dispatched here: re-record it over the PR head (a git artifact)`);
-        else reasons.push(`${name}: ${gate} was recorded at this head: fix its findings in a builder pass at a new head; it is not re-dispatched here`);
+        // `no-report` names its own fix (record the report at this head): there are no findings to build.
+        else if (status !== "no-report") reasons.push(`${name}: ${gate} was recorded at this head: fix its findings in a builder pass at a new head; it is not re-dispatched here`);
       }
       if (status === "pass" && !barUsed.some((b) => b.gate === gate)) barUsed.push({ gate, id: l?.id, receipt: l?.receipt });
     }
