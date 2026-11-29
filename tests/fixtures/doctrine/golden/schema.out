@@ -218,7 +218,7 @@
                   "type": "array",
                   "items": {
                     "type": "string",
-                    "description": "A gate name, optionally with a qualifier, whose passing receipt is required. An effort qualifier (adversarial-review:max) passes only on a review-report@1 for this surface at that effort or above; :clean passes only on a PASS, not AMENDED; any other qualifier never unlocks."
+                    "description": "A gate name, optionally with a qualifier, whose passing receipt is required. A gate with review as a kebab segment (adversarial-review) passes only on a review-report@1 for this surface; an effort qualifier (adversarial-review:max) also requires that effort or above; :clean passes only on a PASS, not AMENDED; any other qualifier never unlocks."
                   },
                   "description": "Extra gates the posture adds to a surface's one_way_unlock.merge bar before an agent may merge a one-way change without a human. Guards against an agent being able to merge a one-way change under this posture with only the repo's baseline gates. Stricter: The agent must pass more gates before it may merge a one-way change alone. Looser: Fewer posture-added gates; the repo's own one_way_unlock.merge bar still holds.",
                   "minItems": 1,
@@ -233,7 +233,7 @@
                   "type": "array",
                   "items": {
                     "type": "string",
-                    "description": "A gate name, optionally with a qualifier, whose passing receipt is required. An effort qualifier (adversarial-review:max) passes only on a review-report@1 for this surface at that effort or above; :clean passes only on a PASS, not AMENDED; any other qualifier never unlocks."
+                    "description": "A gate name, optionally with a qualifier, whose passing receipt is required. A gate with review as a kebab segment (adversarial-review) passes only on a review-report@1 for this surface; an effort qualifier (adversarial-review:max) also requires that effort or above; :clean passes only on a PASS, not AMENDED; any other qualifier never unlocks."
                   },
                   "description": "Extra gates the posture adds to a surface's one_way_unlock.deploy bar before an agent may deploy a one-way change without a human. Guards against an agent being able to deploy a one-way change under this posture with only the repo's baseline gates. Stricter: The agent must pass more gates before it may deploy a one-way change alone. Looser: Fewer posture-added gates; the repo's own one_way_unlock.deploy bar still holds.",
                   "minItems": 1,
@@ -248,7 +248,7 @@
                   "type": "array",
                   "items": {
                     "type": "string",
-                    "description": "A gate name, optionally with a qualifier, whose passing receipt is required. An effort qualifier (adversarial-review:max) passes only on a review-report@1 for this surface at that effort or above; :clean passes only on a PASS, not AMENDED; any other qualifier never unlocks."
+                    "description": "A gate name, optionally with a qualifier, whose passing receipt is required. A gate with review as a kebab segment (adversarial-review) passes only on a review-report@1 for this surface; an effort qualifier (adversarial-review:max) also requires that effort or above; :clean passes only on a PASS, not AMENDED; any other qualifier never unlocks."
                   },
                   "description": "Extra gates the posture adds to a surface's one_way_unlock.effect bar before an agent may run a one-way side effect without a human. Guards against an agent being able to run a one-way side effect under this posture with only the repo's baseline gates. Stricter: The agent must pass more gates before it may run a one-way side effect alone. Looser: Fewer posture-added gates; the repo's own one_way_unlock.effect bar still holds.",
                   "minItems": 1,

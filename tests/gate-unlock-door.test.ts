@@ -21,6 +21,8 @@ import { DEFAULT_RUNGS, doorRung } from "../plugins/gate/ladder";
 import { checkUnlock, oneWayDoorLine, reviewDispatch } from "../plugins/gate/unlock";
 import { CliExit } from "../src/cli/ts-verb";
 
+import { freshReviews, REVIEW_SKILLS, reviewed } from "./helpers/reviewed";
+
 setDefaultTimeout(60_000);
 
 const REPO = resolve(import.meta.dir, "..");
@@ -119,7 +121,7 @@ const REGISTRY = (extra = "") => `surfaces:
       merge: [adversarial-review]
     ledger: ${LEDGER}
     change_budget: 2
-${extra}`;
+${extra}${REVIEW_SKILLS}`;
 
 function shop(registry = REGISTRY(), change: (d: string) => void = (d) => write(d, "src/auth/login.ts", "export const a = 2;\n")) {
   const d = realpathSync(mkdtempSync(join(sandbox, "repo-")));
@@ -247,6 +249,7 @@ async function unlock(
       g,
       doctrine: { file: "doctrine.md", read: readDoctrine(doctrineText) },
       now: NOW,
+      reviews: freshReviews,
       readRetry: { delaysMs: [], maxWaitMs: 0, sleep: async () => {}, jitter: () => 0 },
       out: (l) => void (stdout += `${l}\n`),
       warn: (l) => void (stderr += `${l}\n`),
@@ -322,11 +325,23 @@ describe("checkUnlock merge: the door decides the bar", () => {
 
   // admits: integration: a one-way door with a passing bar unlocks without human sign-off and prints no @dispatch row.
   it("a one-way door with a passing review unlocks without a human, and dispatches nothing", async () => {
-    const { d, head } = shop();
+    const { d, head, base } = shop();
     const green = UNLOCKED(head);
-    const r = await unlock(d, { ...green, issue: [...green.issue, defineFuture(head, ["door: one-way (+0 -1 ~0)"], { authorized: "Pat asked: drop it" })] });
+    const review = reviewed(bound("adversarial-review", head), { dir: d, base, head, surface: "auth" });
+    const r = await unlock(d, { ...green, issue: [review, bound("posture-check", head), defineFuture(head, ["door: one-way (+0 -1 ~0)"], { authorized: "Pat asked: drop it" })] });
     expect({ rc: r.rc, last: r.stdout.split("\n").at(-2) }).toEqual({ rc: 0, last: "@unlock\tunlocked\tmerge" });
     expect(r.stdout).not.toContain("@dispatch");
+  });
+
+  // admits: integration: a bare PASS on an unqualified review bar gate skipped every report check, so an unreviewed change passed the door; gate names are runtime strings no type sees.
+  it("an unqualified review bar gate refuses a PASS that carries no review report", async () => {
+    const { d, head } = shop();
+    const oneWay = defineFuture(head, ["door: one-way (+0 -1 ~0)"], { authorized: "Pat asked: drop it" });
+    const green = UNLOCKED(head);
+    const r = await unlock(d, { ...green, issue: [...green.issue, oneWay] });
+    expect(r.stdout).toContain("adversarial-review\tno-report\tPASS\n");
+    expect(r.stdout).toContain("posture-check\tpass\tPASS\n");
+    expect({ rc: r.rc, last: r.stdout.split("\n").at(-2) }).toEqual({ rc: 3, last: "@unlock\thuman\tmerge" });
   });
 
   // admits: integration: a two-way door must never waive a governance diff (registry, vocabulary, or review skill edit).
@@ -495,9 +510,10 @@ describe("checkUnlock merge: the door decides the bar", () => {
 
   // admits: integration: a passing review whose artifact names no commit must read stale-head without re-dispatching on an unchanged head.
   it("a passing review whose artifact names no commit is not re-dispatched", async () => {
-    const { d, head } = shop();
+    const { d, head, base } = shop();
     const oneWay = defineFuture(head, ["door: one-way (+0 -1 ~0)"], { authorized: "Pat asked: drop it" });
-    const r = await unlock(d, { issue: [oneWay, bound("posture-check", head), fileReceipt("adversarial-review", ISSUE, { verdict: "PASS" })] });
+    const noCommit = reviewed(fileReceipt("adversarial-review", ISSUE, { verdict: "PASS" }), { dir: d, base, head, surface: "auth" });
+    const r = await unlock(d, { issue: [oneWay, bound("posture-check", head), noCommit] });
     expect(r.rc).toBe(3);
     expect(r.stdout).toContain("adversarial-review\tstale-head\tPASS\n");
     expect(r.stdout).not.toContain("@dispatch");

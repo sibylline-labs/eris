@@ -10,8 +10,9 @@
  *   the posture sets `signoff.unlock: on`;
  *   every bar gate's latest receipt passes and is bound to the PR head: its `git` artifact's commit is
  *     the head, or an ancestor of it with only gate notes changed since (git.ts `commitBoundToHead`);
- *     a qualifier this build cannot judge never passes, and review-report evidence reads blocking
- *     unless `reviews` is supplied;
+ *     a review gate (`isReviewGate`) passes only on a review-report@1, qualified or not; a qualifier
+ *     this build cannot judge never passes, and review-report evidence reads blocking unless `reviews`
+ *     is supplied;
  *   the surface's ledger issue holds a passing `audit-surfaces` receipt younger than `audit_ttl`, fewer
  *     than `change_budget` `unlocked-<action>` receipts since it, and an announcement for this head
  *     (or `--announce` writes it now, re-reading the lock first);
@@ -352,10 +353,14 @@ function reportsFor(receipt: GateReceipt, surface: Pick<MatchedSurface, "name" |
   return receipt.evidence.filter(isGateReviewReportEvidence).filter((e) => e.report.surface === surface.name && e.report.reviewer.vocabulary.path === surface.class_taxonomy);
 }
 
+/** A gate named for a review: `review` is one of its kebab segments (`adversarial-review`). */
+const isReviewGate = (gate: string): boolean => gate.split("-").includes("review");
+
 /**
- * One bar gate's status before head binding. `:<effort>` passes only on a receipt carrying a
- * review-report@1 for this surface at that effort or above; `:clean` only on a `PASS`; any other
- * qualifier never passes. A receipt that carries reports must carry one for this surface and its
+ * One bar gate's status before head binding. A review gate, and any `:<effort>` qualifier, passes
+ * only on a receipt carrying a review-report@1 for this surface (at that effort or above): the
+ * skill, reviewer-identity and freshness checks run only on a report, so a bare verdict would skip
+ * them all. `:clean` passes only on a `PASS`; any other qualifier never passes. A receipt that carries reports must carry one for this surface and its
  * vocabulary, qualified or not.
  */
 async function judgeBarGate(
@@ -373,7 +378,7 @@ async function judgeBarGate(
   if (judged.status !== "pass" || latest === undefined) return judged;
   const reviewed = latest.receipt.evidence.some(isGateReviewReportEvidence);
   const fix = `record ${gate} with a review-report@1 for surface ${surface.name} (vocabulary ${surface.class_taxonomy})${effort !== undefined ? ` at effort ${effort} or above` : ""}`;
-  if (effort !== undefined && !reviewed) return { status: "no-report", why: `the receipt carries no review-report@1; ${fix}` };
+  if ((effort !== undefined || isReviewGate(gate)) && !reviewed) return { status: "no-report", why: `the receipt carries no review-report@1; ${fix}` };
   if (reviewed && reportsFor(latest.receipt, surface).length === 0) {
     return { status: "wrong-surface", why: `no review-report@1 on the receipt names surface ${surface.name} and vocabulary ${surface.class_taxonomy}; ${fix}` };
   }

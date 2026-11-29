@@ -18,6 +18,8 @@ import { classifyMonotone, type Dim, type MonotoneSide } from "../plugins/gate/m
 import { validateSurfacesYaml } from "../plugins/gate/registry";
 import { CliExit } from "../src/cli/ts-verb";
 
+import { freshReviews, REVIEW_SKILLS, reviewed } from "./helpers/reviewed";
+
 setDefaultTimeout(60_000);
 
 const REPO = resolve(import.meta.dir, "..");
@@ -119,7 +121,7 @@ const REGISTRY = `surfaces:
       merge: [adversarial-review]
     ledger: ABC-9
     change_budget: 2
-`;
+${REVIEW_SKILLS}`;
 
 /**
  * `acme/shop` on `main` with the auth surface registered, checked out on `feat`, whose one commit runs
@@ -209,7 +211,7 @@ async function gateCi(cwd: string, ev: string): Promise<Ran> {
     format: "text" as const,
   };
   try {
-    return { code: await gateHandler({}, { home, cwd, now: () => NOW, sleep: async () => {}, jitter: () => 0 })(["ci", "--event", ev], ctx), out, err };
+    return { code: await gateHandler({ reviews: freshReviews }, { home, cwd, now: () => NOW, sleep: async () => {}, jitter: () => 0 })(["ci", "--event", ev], ctx), out, err };
   } catch (e) {
     if (e instanceof CliExit) return { code: e.code, out, err };
     throw e;
@@ -240,7 +242,7 @@ describe("eris gate ci: a ticketed PR", () => {
   it("prints the policy, issue and leg rows for the fixture event, reads an off gate as skipped and sends only GETs", async () => {
     const { d, head, base } = shop();
     put("ABC-1", bound("plan-review", head));
-    put("ABC-1", bound("adversarial-review", head));
+    put("ABC-1", reviewed(bound("adversarial-review", head), { dir: d, base, head, surface: "auth" }));
     put("ABC-1", bound("posture-check", head));
     put("ABC-1", signoff(head));
     ledger(head);
@@ -273,7 +275,7 @@ describe("eris gate ci: a ticketed PR", () => {
       },
     };
     put("ABC-1", bound("plan-review", head));
-    put("ABC-1", bound("adversarial-review", head));
+    put("ABC-1", reviewed(bound("adversarial-review", head), { dir: d, base, head, surface: "auth" }));
     put("ABC-1", bound("posture-check", head));
     ledger(head);
     const r = await gateCi(d, event(head, base));
@@ -308,7 +310,7 @@ describe("eris gate ci: a ticketed PR", () => {
       },
     };
     put("ABC-1", bound("plan-review", head));
-    put("ABC-1", bound("adversarial-review", head));
+    put("ABC-1", reviewed(bound("adversarial-review", head), { dir: d, base, head, surface: "auth" }));
     put("ABC-1", bound("posture-check", head));
     ledger(head);
     const missing = await gateCi(d, event(head, base));
