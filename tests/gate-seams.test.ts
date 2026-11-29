@@ -334,6 +334,57 @@ describe("GateDefaults seams", () => {
     await expect(locateArtifact(withRemote(join(sandbox, "does-not-exist.git")), detached, "plan.md", sha)).rejects.toThrow(/not pushed to origin/);
   });
 
+  // admits: boundary-io: in a blobless clone git fetches any absent object it is asked about, so a push check that probes each advertised tip fetches once per remote ref and hangs on an unpushed commit; only a real partial clone shows it.
+  it("judges a commit's push state in a partial clone without fetching the tips it lacks", async () => {
+    const bare = join(sandbox, "partial-origin.git");
+    git(sandbox, ["init", "--bare", bare]);
+    git(bare, ["config", "uploadpack.allowFilter", "true"]);
+    git(bare, ["config", "uploadpack.allowAnySHA1InWant", "true"]);
+    const seed = join(sandbox, "partial-seed");
+    git(sandbox, ["clone", bare, seed]);
+    writeFileSync(join(seed, "plan.md"), "# plan\n");
+    git(seed, ["add", "plan.md"]);
+    git(seed, ["commit", "-m", "add plan"]);
+    git(seed, ["push", "origin", "HEAD:refs/heads/main"]);
+    const clone = join(sandbox, "partial-clone");
+    git(sandbox, ["clone", "--filter=blob:none", `file://${bare}`, clone]);
+    // Pushed after the clone, so the clone holds none of these tips.
+    const absent = ["one", "two"].map((name) => {
+      git(seed, ["commit", "--allow-empty", "-m", name]);
+      git(seed, ["push", "origin", `HEAD:refs/heads/${name}`]);
+      return git(seed, ["rev-parse", "HEAD"]);
+    });
+
+    const env = { PATH: process.env.PATH, HOME: home, GIT_CEILING_DIRECTORIES: sandbox };
+    const live = liveGit(env);
+    // The receipt's slug needs a hosted URL; every other read, ls-remote and lazy fetch uses the real bare origin.
+    const g: Git = {
+      env,
+      run: (argv, opts) =>
+        argv.includes("get-url")
+          ? Promise.resolve({ kind: "ok", code: 0, stdout: Buffer.from("https://github.com/acme/widgets.git\n"), stderr: Buffer.alloc(0) })
+          : live.run(argv, opts),
+    };
+    const localCommits = () => git(clone, ["cat-file", "--batch-all-objects", "--batch-check=%(objectname)"]);
+
+    git(clone, ["commit", "--allow-empty", "-m", "unpushed"]);
+    const sha = sha256Hex("# plan\n");
+    await expect(locateArtifact(g, clone, "plan.md", sha)).rejects.toThrow(/not pushed to origin/);
+    for (const tip of absent) expect(localCommits()).not.toContain(tip);
+
+    // Pushed, then buried under a later tip the clone holds, with no tracking ref left: still pushed.
+    git(clone, ["push", "origin", "HEAD:refs/heads/mine"]);
+    const pushed = git(clone, ["rev-parse", "HEAD"]);
+    git(clone, ["commit", "--allow-empty", "-m", "later"]);
+    git(clone, ["push", "origin", "HEAD:refs/heads/mine"]);
+    git(clone, ["checkout", "--detach", pushed]);
+    for (const ref of git(clone, ["for-each-ref", "--format=%(refname)", "refs/remotes/origin"]).split("\n").filter(Boolean)) {
+      git(clone, ["update-ref", "--no-deref", "-d", ref]);
+    }
+    expect(await locateArtifact(g, clone, "plan.md", sha)).toMatchObject({ _tag: "git", commit: pushed });
+    for (const tip of absent) expect(localCommits()).not.toContain(tip);
+  });
+
   // admits: boundary-io: an oversized final-gates.diff with final-gates.base beside it must record diff-rebuild: evidence and re-derive matching bytes in `check` after the diff file is removed.
   it("records diff-rebuild: evidence for oversized final-gates.diff and re-derives it on check once deleted", async () => {
     const repo = join(sandbox, "rebuild-repo");

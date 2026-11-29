@@ -49,22 +49,43 @@ async function isAncestor(g: Git, dir: string, ancestor: string, descendant: str
 
 const statusArgs = (path: string) => ["-c", "core.quotePath=false", "status", "--porcelain", "--untracked-files=all", "--", path];
 
+/** The push check's deadline per git call: past it the commit reads as not pushed. */
+const PUSH_CHECK_TIMEOUT_MS = 60_000;
+/** Tips per `rev-list` call, so its argv stays under the OS limit. */
+const TIPS_PER_CALL = 1000;
+
 /**
  * Whether `origin` holds `commit`. Local `refs/remotes/origin/*` refs answer first; a detached
  * worktree built from a sibling's object store can hold a pushed commit while none of them does, so
  * only then `git ls-remote origin` is queried (read-only, no fetch): a tip equal to `commit`, or a
  * tip present locally that descends from it. An unreachable origin or a tip this checkout lacks
  * proves nothing, so it reads as not pushed.
+ *
+ * A tip is never named to git before the local object list shows it is present: in a partial clone,
+ * git fetches an absent object it is asked about, and an origin can advertise thousands of tips. The
+ * number of git calls therefore does not grow with each tip.
  */
 async function pushedToOrigin(g: Git, root: string, commit: string): Promise<boolean> {
   const local = await run(g, root, ["for-each-ref", `--contains=${commit}`, "--format=%(refname)", "refs/remotes/origin"]);
   if (ok(local) && local.stdout.toString("utf8").trim() !== "") return true;
-  const remote = await run(g, root, ["ls-remote", "origin"]);
+  const bounded = (args: readonly string[]) => g.run(["git", "-C", root, ...args], { timeoutMs: PUSH_CHECK_TIMEOUT_MS });
+  const remote = await bounded(["ls-remote", "origin"]);
   if (!ok(remote)) return false;
   const tips = new Set(remote.stdout.toString("utf8").split("\n").map((l) => l.split("\t")[0]!.trim()).filter((sha) => sha !== ""));
   if (tips.has(commit)) return true;
-  for (const tip of tips) {
-    if ((await revParse(g, tip, root)) !== null && (await isAncestor(g, root, commit, tip))) return true;
+  // Lists only the objects this checkout (and its alternates) already holds.
+  const held = await bounded(["cat-file", "--batch-all-objects", "--unordered", "--batch-check=%(objectname) %(objecttype)"]);
+  if (!ok(held)) return false;
+  const heldTips = new Set<string>();
+  for (const line of held.stdout.toString("utf8").split("\n")) {
+    const [sha, type] = line.split(" ");
+    if (type === "commit" && tips.has(sha!)) heldTips.add(sha!);
+  }
+  const candidates = [...heldTips];
+  for (let i = 0; i < candidates.length; i += TIPS_PER_CALL) {
+    // Prints `commit` unless one of these tips reaches it.
+    const unreached = await bounded(["rev-list", "--max-count=1", commit, "--not", ...candidates.slice(i, i + TIPS_PER_CALL)]);
+    if (ok(unreached) && unreached.stdout.toString("utf8").trim() === "") return true;
   }
   return false;
 }
