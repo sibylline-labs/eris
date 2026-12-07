@@ -27,7 +27,7 @@ const problem = (status: number, code: string) =>
 let sandbox: string;
 let home: string;
 let server: ReturnType<typeof Bun.serve>;
-let linear: { status: string; cause?: string };
+let linear: { status: string; cause?: string } | null;
 /** Polls of `me` left before the stand-in browser has finished the install; Infinity never finishes. */
 let pollsUntilConnected: number;
 let minted: boolean;
@@ -47,7 +47,7 @@ beforeAll(() => {
       const path = new URL(req.url).pathname;
       seen.push({ method: req.method, path, auth: req.headers.get("authorization") });
       if (req.method === "GET" && path === "/v1/org/me") {
-        if (minted && linear.status !== "connected" && --pollsUntilConnected <= 0) linear = { status: "connected" };
+        if (minted && linear?.status !== "connected" && --pollsUntilConnected <= 0) linear = { status: "connected" };
         return Response.json(me());
       }
       if (req.method === "POST" && path === "/v1/org/linear/connect") {
@@ -122,6 +122,18 @@ describe("eris org connect-linear", () => {
     const r = await run(["connect-linear"]);
     expect(r.code).toBe(0);
     expect(r.stdout).toBe("already connected\n");
+    expect(r.opened).toEqual([]);
+    expect(seen.map((s) => s.method)).toEqual(["GET"]);
+  });
+
+  // admits: boundary-io: an org that signed up without Linear answers `linear: null`; read as a broken body, its admin is told to update eris instead of where to connect a workspace.
+  it("sends an org with no Linear workspace to the dashboard, and mints nothing", async () => {
+    linear = null;
+    const r = await run(["connect-linear"]);
+    expect(r.code).toBe(1);
+    expect(r.stdout).toBe("");
+    expect(r.stderr).toContain("slug: org-linear-workspace-missing");
+    expect(r.stderr).toContain("Connect Linear workspace");
     expect(r.opened).toEqual([]);
     expect(seen.map((s) => s.method)).toEqual(["GET"]);
   });

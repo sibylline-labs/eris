@@ -192,7 +192,7 @@ when it is a token for that org ([`org-token-mismatch`](ERRORS.md#org-token-mism
 `eris whoami` prints the org the current directory acts as, why that org was
 chosen, where its token comes from (the file or `ERIS_YAKS_TOKEN`), the url, and
 every org the machine is signed in to. It then asks the org (`GET /v1/org/me`)
-for your role, its tier, its Linear connection and its entitlements. `--output json` prints that answer exactly as the server sent
+for your role, its tier, its Linear connection (`no workspace` for an org that has none) and its entitlements. `--output json` prints that answer exactly as the server sent
 it. It never prints a token, and exits 1 (`yak-unauthorized` when the bearer is
 rejected, `yak-admin-unavailable` when the endpoint does not answer) rather than
 print a guess. `eris logout` signs out only the org the
@@ -223,7 +223,9 @@ role. A revoke that would leave the org no other active admin is refused
 
 Linear's install is browser-only, so the verb hands off to the browser the way device-code login does.
 It reads the org (`GET /v1/org/me`); an org whose Linear is already `connected` prints `already connected`
-and exits 0 without minting anything. Otherwise the org's bearer mints a short-lived, single-use link bound to
+and exits 0 without minting anything, and an org with no Linear workspace yet is refused with
+[`org-linear-workspace-missing`](ERRORS.md#org-linear-workspace-missing), which names the dashboard page that
+links one. Otherwise the org's bearer mints a short-lived, single-use link bound to
 that org (`POST /v1/org/linear/connect`, 10 minutes), the link is opened in the browser (printed on stderr
 either way, and only printed under `--no-browser`), and the verb polls the org every two seconds until
 Linear reads `connected` (stdout `connected`, exit 0). The wait ends at the link's expiry with

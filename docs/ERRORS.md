@@ -692,6 +692,13 @@ connect_unconfigured`: the platform has no dashboard address to build the instal
 links on, so nothing was minted or opened. This is the
 platform's setup, not this machine's: tell the platform's operator. Exit 1.
 
+### org-linear-workspace-missing
+
+`eris org connect-linear` ran for an org that has no Linear workspace, such as one created by signing in
+with GitHub. The command connects a workspace the org already has, so nothing was minted or opened. An org
+admin opens the dashboard's Settings page and chooses **Connect Linear workspace**, which links the workspace
+and connects it. Until then `eris whoami` prints `linear: no workspace`. Exit 1.
+
 ### org-connect-timeout
 
 `eris org connect-linear` opened (or printed) the install link and waited, but the org never

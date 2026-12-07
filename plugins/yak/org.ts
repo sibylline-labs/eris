@@ -48,7 +48,7 @@ import { defaultOpenBrowser } from "./login";
 import { problemCode } from "./yak-admin";
 
 // A `…Slug`-named union: `tests/errors-doc.test.ts` harvests its members.
-export type OrgSlug = "org-unauthorized" | "org-admin-required" | "org-member-not-found" | "org-cannot-deactivate-self" | "org-unavailable" | "org-unknown-verb" | "org-member-id-missing" | "org-scope-denied" | "org-delete-flags" | "org-confirmation-mismatch" | "org-workspace-name-unknown" | "org-tokens-revoked" | "org-connect-unconfigured" | "org-connect-timeout" | "org-admin-action-invalid" | "org-last-admin" | "org-github-unconfigured" | "org-github-account-invalid" | "org-gh-unavailable" | "org-github-not-owner" | "org-github-timeout" | "org-github-unproven" | "org-github-bound-elsewhere" | "org-github-org-bound" | "org-bus-lapsed" | "org-billing-unavailable" | "org-billing-nothing-to-bill";
+export type OrgSlug = "org-unauthorized" | "org-admin-required" | "org-member-not-found" | "org-cannot-deactivate-self" | "org-unavailable" | "org-unknown-verb" | "org-member-id-missing" | "org-scope-denied" | "org-delete-flags" | "org-confirmation-mismatch" | "org-workspace-name-unknown" | "org-tokens-revoked" | "org-connect-unconfigured" | "org-connect-timeout" | "org-linear-workspace-missing" | "org-admin-action-invalid" | "org-last-admin" | "org-github-unconfigured" | "org-github-account-invalid" | "org-gh-unavailable" | "org-github-not-owner" | "org-github-timeout" | "org-github-unproven" | "org-github-bound-elsewhere" | "org-github-org-bound" | "org-bus-lapsed" | "org-billing-unavailable" | "org-billing-nothing-to-bill";
 
 const ORG_TIMEOUT_MS = 15_000;
 
@@ -69,8 +69,8 @@ const Deactivated = z.object({ memberId: z.string(), status: z.string() }).passt
 const Scheduled = z.object({ dueAt: z.string(), cause: z.string() }).passthrough();
 const OrgProfile = z.record(z.string(), z.unknown());
 const OrgTokens = z.object({ tokens: z.array(z.record(z.string(), z.unknown())) }).passthrough();
-// passthrough: --output json prints the org's body as sent; only the connection's state is read here.
-const OrgMe = z.object({ linear: z.object({ status: z.string(), cause: z.string().optional() }).passthrough() }).passthrough();
+// passthrough: --output json prints the org's body as sent; only the connection's state is read here. A null `linear` is an org with no Linear workspace.
+const OrgMe = z.object({ linear: z.object({ status: z.string(), cause: z.string().optional() }).passthrough().nullable() }).passthrough();
 const ConnectLink = z.object({ url: z.string(), expires_at: z.string() }).passthrough();
 
 /** How often the org is asked whether Linear is connected yet, and how many consecutive failed asks end the wait. */
@@ -129,7 +129,8 @@ export const CONNECT_USAGE = `Usage: eris org connect-linear [--no-browser]
 Connect (or reconnect) the Linear workspace of the org this directory acts as. An org
 admin's bearer mints a short-lived, single-use link bound to the org; this opens it in the
 browser (or only prints it under --no-browser), then waits until the org reports Linear as
-connected. An org that is already connected says so and mints nothing. Anyone but an org
+connected. An org that is already connected says so and mints nothing, and one with no Linear
+workspace yet is sent to the dashboard's Settings (org-linear-workspace-missing). Anyone but an org
 admin is refused before the browser is opened (org-admin-required). The link stops working
 after 10 minutes; run the command again for a new one. 'eris --output json org connect-linear'
 prints the org's own body once connected.
@@ -534,6 +535,13 @@ async function runConnectLinear(noBrowser: boolean, ctx: VerbContext, deps: OrgD
 
   const first = await request("GET", "/v1/org/me", OrgMe, ctx, deps, { action: "connect Linear" });
   if (!first.ok) return fail(ctx, first.failure);
+  if (first.value.linear === null) {
+    return fail(ctx, {
+      slug: "org-linear-workspace-missing",
+      what: "this org has no Linear workspace yet, and this command only connects (or reconnects) one it already has; nothing was opened",
+      fix: "an org admin opens the dashboard's Settings page and chooses Connect Linear workspace, which links and connects it",
+    });
+  }
   if (first.value.linear.status === "connected") return done(first.value, "already connected\n");
 
   // The server decides who may connect: a member is refused here, before any link exists to open.
@@ -567,7 +575,7 @@ async function runConnectLinear(noBrowser: boolean, ctx: VerbContext, deps: OrgD
       return fail(ctx, polled.failure);
     }
     transient = 0;
-    if (polled.value.linear.status === "connected") return done(polled.value, "connected\n");
+    if (polled.value.linear?.status === "connected") return done(polled.value, "connected\n");
   }
 }
 
