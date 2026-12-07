@@ -1,7 +1,7 @@
 {
   "name": "@sibylline-labs/eris",
   "version": "0.0.0",
-  "description": "A plugin-composed command-line tool in TypeScript on Bun, shipping eris yak",
+  "description": "The command line for Gates, Yaks, Socrates, asks, mandates, the event bus and cloud agent runs, plugin-composed in TypeScript on Bun",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
@@ -22,7 +22,8 @@
     "./socrates-core": "./packages/socrates-core/src/index.ts",
     "./yak-redact": "./packages/outbound-scan/src/redact.ts",
     "./outbound-scan": "./packages/outbound-scan/src/index.ts",
-    "./gates-contract": "./packages/gates-contract/src/index.ts"
+    "./gates-contract": "./packages/gates-contract/src/index.ts",
+    "./bus-contract": "./packages/bus-contract/src/index.ts"
   },
   "files": [
     "bin",
@@ -39,6 +40,8 @@
     "packages/socrates-core/package.json",
     "packages/gates-contract/src",
     "packages/gates-contract/package.json",
+    "packages/bus-contract/src",
+    "packages/bus-contract/package.json",
     "testing",
     "ts",
     "docs",
@@ -60,6 +63,8 @@
     "ci": "bun scripts/ci-local.ts"
   },
   "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "@sibylline-labs/hera": "0.2.3",
     "effect": "4.0.6",
     "yaml": "2.9.1",
     "zod": "^3.23.0"

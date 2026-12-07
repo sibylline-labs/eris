@@ -2,6 +2,7 @@ id: plugin-imports-sdk-only
 valid:
   - import { definePlugin, readArgs } from "../../src/cli/plugin";
   - import type { VerbHandler } from "../../../../src/cli/plugin";
+  - import { loginBearer } from "../../src/cli/gateway";
   # The plugin's own files, packages and node builtins.
   - import plugin from "./index";
   - import { helper } from "./lib/helper";
@@ -34,6 +35,8 @@ invalid:
   - import { PLUGINS } from "../index";
   # A path that merely ends in the SDK's name is not the SDK.
   - import { definePlugin } from "../../ts/src/cli/plugin";
+  - import { x } from "../../src/cli/gateway/deep";
+  - import { x } from "../../ts/src/cli/gateway";
   # A dynamic import escapes the dir like a static one.
   - const m = await import("../../harness");
   - const m = await import("../../src/cli/registry");

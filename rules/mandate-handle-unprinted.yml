@@ -3,7 +3,8 @@
 #
 # Two rules hold this invariant:
 #  1. `mandate-handle-unprinted` (active everywhere, including client.ts): flags a handle-named
-#     value (`mandateHandle`, `mandate_handle`, `mandate`) in templates, string concatenations,
+#     value (`mandateHandle`, `mandate_handle`, `mandate`, `parentMandateHandle`, and the one-time
+#     `claimToken`, `claim_token`) in templates, string concatenations,
 #     error-message assignments, `.join(...)`, and arguments of logging/printing/error-building
 #     calls. Public stamp subfields (`r.mandate.use_id`, etc.) and object-literal property keys
 #     (`{ mandateHandle: safe }`) are allowed.
@@ -25,7 +26,7 @@ rule:
         - kind: identifier
         - kind: property_identifier
         - kind: shorthand_property_identifier
-    - regex: ^(mandateHandle|mandate_handle|mandate)$
+    - regex: ^(mandateHandle|mandate_handle|mandate|parentMandateHandle|claimToken|claim_token)$
     # Allow object-literal key names (`{ mandateHandle: safe }`) while still catching `{ mandate }` shorthand and `{ h: mandateHandle }` values.
     - not:
         all:
@@ -120,7 +121,7 @@ rule:
         - kind: identifier
         - kind: property_identifier
         - kind: shorthand_property_identifier
-    - regex: ^(mandateHandle|mandate_handle|mandate)$
+    - regex: ^(mandateHandle|mandate_handle|mandate|parentMandateHandle|claimToken|claim_token)$
     - not:
         all:
           - kind: property_identifier

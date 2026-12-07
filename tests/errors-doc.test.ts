@@ -26,6 +26,7 @@
 import { describe, expect, it } from "bun:test";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
+import { MANDATE_REQUEST_CODES, MANDATE_USE_CODES, type MandateRequestCode, mandateRequestRefusalSlug, type MandateUseCode, mandateUseRefusalSlug } from "../plugins/mandate/contract";
 
 const REPO = resolve(import.meta.dir, "..");
 const KEBAB = "[a-z0-9]+(?:-[a-z0-9]+)+";
@@ -47,6 +48,8 @@ export function harvestSlugs(sources: readonly Source[]): Set<string> {
     if (path.endsWith(".ts")) {
       add(new RegExp(`slug: "(${KEBAB})"`, "g"), text);
       add(new RegExp(`\\bfail\\(\\s*"(${KEBAB})"`, "g"), text);
+      add(new RegExp(`\\b(?:ErisError\\.\\w+|precondition|refuse)\\(\\s*"(${KEBAB})",`, "g"), text);
+      add(new RegExp(`\\bconst \\w*SLUG = "(${KEBAB})"`, "g"), text);
       for (const u of text.matchAll(/type \w*Slug\w*\s*=([^;]*);/g)) add(new RegExp(`"(${KEBAB})"`, "g"), u[1]!);
       add(new RegExp(`renderWarnLines\\([^;]*?,\\s*"(${KEBAB})"\\s*\\)`, "g"), text);
       if (LONE_LITERAL_FILES.has(path)) add(new RegExp(`^\\s*"(${KEBAB})",?\\s*$`, "gm"), text);
@@ -96,6 +99,9 @@ describe("docs/ERRORS.md covers every shipped slug", () => {
     const { bash, ts } = repoSources();
     const fromBash = harvestSlugs(bash);
     const fromTs = harvestSlugs(ts);
+    // The mandate refusals' slugs are derived from the service's codes, so no literal names them.
+    for (const c of Object.keys(MANDATE_USE_CODES) as MandateUseCode[]) fromTs.add(mandateUseRefusalSlug(c));
+    for (const c of Object.keys(MANDATE_REQUEST_CODES) as MandateRequestCode[]) fromTs.add(mandateRequestRefusalSlug(c));
     const md = readFileSync(join(REPO, "docs/ERRORS.md"), "utf8");
     expect(undocumented(new Set([...fromBash, ...fromTs]), md)).toEqual([]);
     /** When a slug's raiser is deleted and its heading stays, ERRORS.md documents a failure nothing can print: observed as a `### <slug>` heading no harvested raiser matches. */
@@ -112,11 +118,12 @@ describe("docs/ERRORS.md covers every shipped slug", () => {
       { path: "src/cli/commands/x.ts", text: 'die({ slug: "made-up-one", what: "w", fix: "f" });' },
       { path: "ts/lib/x.ts", text: 'export type XSlug =\n  | "made-up-two"\n  | "made-up-three";\nconst y: Mode = "not-a-slug";' },
       { path: "ts/lib/y.ts", text: 'stderr.write(renderWarnLines(reason, "made-up-four"));' },
+      { path: "plugins/x/a.ts", text: 'yield* ErisError.precondition("made-up-six", { what });\nconst SLUG = "made-up-seven";' },
       { path: "eris", text: "printf 'slug: %s\\n' made-up-five" },
     ];
     const slugs = harvestSlugs(sources);
-    expect([...slugs].sort()).toEqual(["made-up-five", "made-up-four", "made-up-one", "made-up-three", "made-up-two"]);
-    expect(undocumented(slugs, "### made-up-one\n### made-up-two\n")).toEqual(["made-up-five", "made-up-four", "made-up-three"]);
+    expect([...slugs].sort()).toEqual(["made-up-five", "made-up-four", "made-up-one", "made-up-seven", "made-up-six", "made-up-three", "made-up-two"]);
+    expect(undocumented(slugs, "### made-up-one\n### made-up-two\n")).toEqual(["made-up-five", "made-up-four", "made-up-seven", "made-up-six", "made-up-three"]);
   });
 
   it("a heading with no raiser is reported, and a raiser clears it", () => {

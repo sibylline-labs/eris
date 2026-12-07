@@ -1,0 +1,148 @@
+/**
+ * The live `DemeterAdapter`: the gateway's `/v1/demeter` rows over HeraHttp, signed in with
+ * the `eris login` bearer, plus the label catalog on `/v1/yaks/discovery`.
+ *
+ * Invariants:
+ *  - Redirects are never followed (`redirect: "error"`): the bearer reaches only the login's host.
+ *  - One attempt per call.
+ *  - Only a 2xx that decodes is a success.
+ *  - The attach password is wrapped `Redacted` as it is decoded and never reaches a message.
+ */
+
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
+import * as Result from "effect/Result";
+import type * as Schema from "effect/Schema";
+import { type ErisError, HeraHttp, RateLimitedError } from "@sibylline-labs/hera/cli";
+import { authorization, type LoginBearer } from "../../src/cli/gateway";
+import {
+  DemeterAttachReply,
+  DemeterGithubView,
+  DemeterInstallStart,
+  DemeterRun,
+  DemeterRunPage,
+  DemeterTemplate,
+  DemeterTemplateList,
+  DemeterTriggerDeleted,
+  DemeterTriggerList,
+  DemeterTriggerRecord,
+  LinearLabelCatalog,
+  SERVER_CODE,
+  demeterContractMismatch,
+  demeterEntitlementLapsed,
+  demeterForbidden,
+  demeterLabelLookup,
+  demeterLoginRequired,
+  demeterRateLimited,
+  demeterRefused,
+  demeterUnreachable,
+} from "./contract";
+import { DemeterAdapter, type DemeterAdapterShape } from "./service";
+
+export const DEMETER_PATH = "/v1/demeter";
+/** The one Linear label catalog the `eris login` bearer reaches; the yak product's route, on the same host. */
+const LABEL_CATALOG_PATH = "/v1/yaks/discovery";
+const TIMEOUT_MS = 30_000;
+const REPLY_MAX_BYTES = 1024 * 1024;
+
+export interface GatewayDemeterOptions {
+  readonly baseUrl: string;
+  readonly auth: LoginBearer;
+  readonly fetch?: typeof globalThis.fetch | undefined;
+}
+
+type HttpFailure = RateLimitedError | Exclude<Parameters<typeof ErisError.fromHttpError>[0], RateLimitedError>;
+
+/** The problem+json `code`, else the router's `error.code`, when it has a code's shape; else `http_<status>`. */
+function serverCode(body: string | undefined, status: number): string {
+  const parsed = Result.try(() => JSON.parse(body ?? "") as { code?: unknown; error?: { code?: unknown } | null } | null);
+  if (Result.isSuccess(parsed)) {
+    for (const code of [parsed.success?.code, parsed.success?.error?.code]) {
+      if (typeof code === "string" && SERVER_CODE.test(code)) return code;
+    }
+  }
+  return `http_${status}`;
+}
+
+function mapFailure(op: string, err: HttpFailure): ErisError {
+  if (RateLimitedError.is(err)) return demeterRateLimited(op, err.retryAfterSeconds == null ? null : err.retryAfterSeconds * 1000);
+  if (err.reason === "Timeout" || err.reason === "NetworkError") return demeterUnreachable(`cannot reach the Demeter API for ${op} (${err.reason})`);
+  if (err.reason !== "HttpStatusError") return demeterContractMismatch(`the Demeter API answered ${op} with an unexpected body (${err.reason})`);
+  const status = err.status ?? 0;
+  const code = serverCode(err.body, status);
+  if (status === 401) return demeterLoginRequired(code);
+  if (status === 402) return demeterEntitlementLapsed(op, code);
+  if (status === 403) return demeterForbidden(op, code);
+  if (status >= 500) return demeterUnreachable(`the Demeter API failed ${op} (HTTP ${status}, ${code})`);
+  if (status >= 400) return demeterRefused(op, status, code);
+  return demeterContractMismatch(`the Demeter API answered ${op} with HTTP ${status}`);
+}
+
+/** A label lookup is a read of another product: its refusals never name Demeter's entitlement or a write. */
+function mapLookupFailure(err: HttpFailure): ErisError {
+  if (RateLimitedError.is(err) || err.reason !== "HttpStatusError") {
+    return RateLimitedError.is(err) ? mapFailure("label lookup", err) : demeterLabelLookup(err.reason);
+  }
+  const status = err.status ?? 0;
+  const code = serverCode(err.body, status);
+  return status === 401 ? demeterLoginRequired(code) : demeterLabelLookup(`HTTP ${status}, ${code}`);
+}
+
+function gatewayShape(opts: GatewayDemeterOptions): DemeterAdapterShape {
+  const origin = opts.baseUrl.replace(/\/+$/, "");
+  const base = `${origin}${DEMETER_PATH}`;
+  const common = {
+    headers: { authorization: authorization(opts.auth), accept: "application/json, application/problem+json" },
+    timeoutMs: TIMEOUT_MS,
+    maxBytes: REPLY_MAX_BYTES,
+    redirect: "error",
+    fetch: opts.fetch,
+  } as const;
+  const send = <A>(op: string, call: Effect.Effect<{ readonly data: A }, HttpFailure>): Effect.Effect<A, ErisError> =>
+    Effect.mapBoth(call, { onFailure: (e) => mapFailure(op, e), onSuccess: (r) => r.data });
+  const get = <S extends Schema.Top>(op: string, path: string, schema: S) => send(op, HeraHttp.get(`${base}${path}`, { ...common, schema }));
+  const post = <S extends Schema.Top>(op: string, path: string, schema: S, body: object = {}) =>
+    send(op, HeraHttp.post(`${base}${path}`, { ...common, body: { ...body }, schema }));
+  const id = encodeURIComponent;
+
+  return {
+    github: () => get("connect-github status", "/github", DemeterGithubView),
+    githubInstallStart: (mode) => post("connect-github start", "/github/install/start", DemeterInstallStart, mode === undefined ? {} : { mode }),
+    githubInstallExchange: (body) => post("connect-github exchange", "/github/install/exchange", DemeterGithubView, body),
+    githubSetRepos: (repos) => post("connect-github repos", "/github/repos", DemeterGithubView, { repos }),
+    githubUnbind: () => post("connect-github unbind", "/github/installation/unbind", DemeterGithubView),
+    listTemplates: () => get("templates list", "/templates", DemeterTemplateList),
+    warmTemplate: (repo) => post("templates warm", "/templates/warm", DemeterTemplate, { repo }),
+    refreshTemplate: (repo) => post("templates refresh", "/templates/refresh", DemeterTemplate, { repo }),
+    listTriggers: () => get("triggers list", "/triggers", DemeterTriggerList),
+    labelCatalog: (teamId) =>
+      HeraHttp.get(`${origin}${LABEL_CATALOG_PATH}${teamId === undefined ? "" : `?team_id=${id(teamId)}`}`, { ...common, schema: LinearLabelCatalog }).pipe(
+        Effect.mapBoth({ onFailure: mapLookupFailure, onSuccess: (r) => r.data }),
+      ),
+    createTrigger: (spec) => post("triggers create", "/triggers", DemeterTriggerRecord, spec),
+    replaceTrigger: (triggerId, spec) =>
+      send("triggers replace", HeraHttp.put(`${base}/triggers/${id(triggerId)}`, { ...common, body: { ...spec }, schema: DemeterTriggerRecord })),
+    deleteTrigger: (triggerId) => send("triggers delete", HeraHttp.delete(`${base}/triggers/${id(triggerId)}`, { ...common, schema: DemeterTriggerDeleted })),
+    startRun: (body) => post("run", "/runs", DemeterRun, body),
+    listRuns: (query) => {
+      const qs = new URLSearchParams();
+      if (query.status !== undefined) qs.set("status", query.status);
+      if (query.limit !== undefined) qs.set("limit", String(query.limit));
+      if (query.cursor !== undefined) qs.set("cursor", query.cursor);
+      const q = qs.toString();
+      return get("runs", q === "" ? "/runs" : `/runs?${q}`, DemeterRunPage);
+    },
+    cancelRun: (runId) => post("cancel", `/runs/${id(runId)}/cancel`, DemeterRun),
+    attachRun: (runId) =>
+      Effect.map(post("attach", `/runs/${id(runId)}/attach`, DemeterAttachReply), (reply) => ({
+        password: Redacted.make(reply.token),
+        expiresAt: reply.expires_at,
+        serverUrl: `${base}/runs/${id(runId)}/opencode`,
+      })),
+  };
+}
+
+export function gatewayDemeter(opts: GatewayDemeterOptions): Layer.Layer<DemeterAdapter> {
+  return Layer.succeed(DemeterAdapter, gatewayShape(opts));
+}

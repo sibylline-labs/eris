@@ -1,0 +1,414 @@
+/**
+ * `bus-envelope@1` and the bus subject grammar: the record the gateway
+ * and the asks store put on the EVENTS queue for the bus, which is archived, the hub
+ * logs, and eris delivers to agent sessions. This is a vendored copy of the
+ * service's contract; it imports only `effect` and `@sibylline-labs/hera/core` (the Hera root loads
+ * `cloudflare:workers`).
+ *
+ * Design invariants it encodes:
+ *  - No field carries prose. Every leaf is a literal, a boolean, a bounded integer, or a string
+ *    checked by an anchored, bounded, whitespace-free pattern. Agents fetch the prose themselves
+ *    through `gh` or the Linear MCP, so the archive and the daemon's SQLite hold no workspace
+ *    content.
+ *  - Emitters decode with `decodeBusEnvelope`, which refuses a key the schema does not declare at
+ *    any depth; a reader that must survive an added optional fact decodes with
+ *    `Schema.decodeUnknownResult(BusEnvelope)`, which strips it.
+ *  - A new required field, a removed field or a removed literal is `bus-envelope@2`, never an edit
+ *    to `@1`. An added optional fact or an added literal stays `@1`, and is a PR here
+ *    plus a new copy here.
+ *  - Closed vocabularies are copied from their source, never guessed: GitHub's from
+ *    docs.github.com/en/webhooks/webhook-events-and-payloads (read Nov-03-2026), Linear's from the
+ *    recorded deliveries in `testing/linear-webhooks.ts` and `linear/linear` `schema.graphql`
+ *    (`DocumentWebhookPayload`), an ask's from `ask@1` (`ask.ts` `AskState`,
+ *    `Door`, `Via`), which a contract test holds equal because this file imports nothing local,
+ *    and Logfire's from the alert delivery captured Nov-12-2026: the envelope keeps the
+ *    alert and run ids and a row count, never the alert's name, description or result rows.
+ *  - A `linear.issue` event carries the issue's label ids (`label_ids`), never their names:
+ *    a consumer matching a label holds its id, which a rename does not change.
+ *  - A `linear.comment` event carries its class as `comment_kind` (and `gate_verdict` for a
+ *    receipt or review), each a closed literal the gateway derives from the body; the body stays out.
+ *  - An `ask` event names the ask by id and its enumerated shape only: the question,
+ *    option labels, free-text answer and names stay in the asks store, read by id.
+ *  - A subject is one of ten forms (`yak:observation:<id>` among them). GitHub `owner/repo` is lowercase, so matching never folds
+ *    case; the normaliser lowercases. A pattern is a subject, or a prefix plus one trailing `*`
+ *    rooted at `gh:`, `linear:`, `logfire:` or `yak:`; the glob is a raw string prefix, not a segment match.
+ *  - `delivery_id` is the source's own delivery id (Linear `webhookId` delivery, GitHub
+ *    `X-GitHub-Delivery`, Logfire `logfire:<alertRunId>`), the per-org dedupe key.
+ */
+
+import * as Schema from "effect/Schema";
+import type * as Result from "effect/Result";
+import { HeraSchema } from "@sibylline-labs/hera/core";
+import type { HeraSchemaError } from "@sibylline-labs/hera/core";
+
+export const BUS_ENVELOPE_SCHEMA = "bus-envelope@1";
+
+/** An ISO 8601 UTC datetime: a real calendar date (leap years included), `HH:MM` with optional
+ *  seconds and fraction, and `Z`. Shared with the event catalogue (`events.ts`), whose archived
+ *  payloads were all accepted under it, so it is neither tightened nor loosened. */
+export const ISO_UTC_DATETIME =
+  /^((\d\d[2468][048]|\d\d[13579][26]|\d\d0[48]|[02468][048]00|[13579][26]00)-02-29|\d{4}-((0[13578]|1[02])-(0[1-9]|[12]\d|3[01])|(0[469]|11)-(0[1-9]|[12]\d|30)|(02)-(0[1-9]|1\d|2[0-8])))T([01]\d|2[0-3]):[0-5]\d(:[0-5]\d(\.\d+)?)?Z$/;
+
+// ---------------------------------------------------------------------------
+// Vocabularies
+// ---------------------------------------------------------------------------
+
+/** Each source type and the actions it emits. */
+export const BUS_ACTIONS = {
+  "linear.issue": ["create", "update", "remove"],
+  "linear.comment": ["create", "update", "remove"],
+  "linear.document": ["create", "update", "remove"],
+  "gh.pull_request": [
+    "assigned",
+    "auto_merge_disabled",
+    "auto_merge_enabled",
+    "closed",
+    "converted_to_draft",
+    "demilestoned",
+    "dequeued",
+    "edited",
+    "enqueued",
+    "labeled",
+    "locked",
+    "milestoned",
+    "opened",
+    "ready_for_review",
+    "reopened",
+    "review_request_removed",
+    "review_requested",
+    "stacked",
+    "synchronize",
+    "unassigned",
+    "unlabeled",
+    "unlocked",
+  ],
+  "gh.pull_request_review": ["dismissed", "edited", "submitted"],
+  "gh.pull_request_review_comment": ["created", "deleted", "edited"],
+  "gh.issue_comment": ["created", "deleted", "edited", "pinned", "unpinned"],
+  "gh.check_suite": ["completed", "requested", "rerequested"],
+  "gh.workflow_run": ["completed", "in_progress", "requested"],
+  ask: ["created", "answered", "withdrawn"],
+  "logfire.alert": ["fired", "cleared", "errored"],
+  // A fix loop's checkpoint on a vendor report: `yak.ts` `YAK_CHECKPOINT_STAGES`, copied because this
+  // file imports nothing local; a contract test holds the two equal.
+  "yak.checkpoint": ["triaged", "fix-started", "pr-open", "merged", "released", "fixed", "wont-fix"],
+} as const;
+
+export type BusType = keyof typeof BUS_ACTIONS;
+export type BusAction = (typeof BUS_ACTIONS)[BusType][number];
+
+export const BUS_TYPES = Object.keys(BUS_ACTIONS) as readonly BusType[];
+const ALL_ACTIONS: readonly BusAction[] = [...new Set(Object.values(BUS_ACTIONS).flat())];
+
+/** Who acted, as the gateway classifies them: the operator, one of our own apps or bots, or
+ *  anyone else. */
+export const ACTOR_TRUST = ["operator", "ours", "external"] as const;
+export type ActorTrust = (typeof ACTOR_TRUST)[number];
+
+/** Linear `WorkflowState.type`. */
+export const LINEAR_STATE_TYPES = ["triage", "backlog", "unstarted", "started", "completed", "canceled"] as const;
+
+/** The Linear issue fields an update can name as changed (from `updatedFrom` key names, mapped). */
+export const LINEAR_CHANGED_FIELDS = [
+  "assignee",
+  "cycle",
+  "delegate",
+  "description",
+  "due_date",
+  "estimate",
+  "labels",
+  "parent",
+  "priority",
+  "project",
+  "project_milestone",
+  "state",
+  "title",
+] as const;
+
+/** GitHub check suite and workflow run `status`. */
+export const GH_STATUSES = ["queued", "in_progress", "completed", "requested", "waiting", "pending"] as const;
+
+/** GitHub check suite and workflow run `conclusion`. */
+export const GH_CONCLUSIONS = [
+  "success",
+  "failure",
+  "neutral",
+  "cancelled",
+  "skipped",
+  "timed_out",
+  "action_required",
+  "stale",
+  "startup_failure",
+] as const;
+
+/** `ask@1`'s door (`ask.ts` `Door`). */
+export const ASK_DOORS = ["one-way", "two-way"] as const;
+
+/** `ask@1`'s answer channel (`ask.ts` `Via`). */
+export const ASK_VIAS = ["slack", "cli", "dash", "timeout"] as const;
+
+/** GitHub pull request review `state`. */
+export const GH_REVIEW_STATES = ["approved", "changes_requested", "commented", "dismissed"] as const;
+
+/** What a Linear comment is, as the gateway classifies its body: an eris gate receipt, a
+ *  doctrine broadcast, a close-out ledger, a claim notice, a deploy wait marker, an adversarial
+ *  review, or a loop hand-back. A comment that is none of them (a person writing) carries no kind. */
+export const COMMENT_KINDS = [
+  "gate_receipt",
+  "doctrine",
+  "close_ledger",
+  "claim_notice",
+  "deploy_wait",
+  "review_verdict",
+  "handback",
+] as const;
+export type CommentKind = (typeof COMMENT_KINDS)[number];
+
+/** A gate receipt's or review's verdict, folded: `PASS`, `AMENDED` and `SKIPPED` pass. */
+export const GATE_VERDICTS = ["pass", "fail", "blocking"] as const;
+export type GateVerdict = (typeof GATE_VERDICTS)[number];
+
+// ---------------------------------------------------------------------------
+// Subject grammar
+// ---------------------------------------------------------------------------
+
+/** The longest subject or pattern. */
+export const SUBJECT_MAX = 255;
+/** The most subjects one envelope carries. */
+export const SUBJECTS_MAX = 16;
+
+/** A GitHub `owner/name` in lowercase: the repo grammar of the `gh:` subjects, shared with `ask@1` `binds.repo`. */
+export const GH_REPO_PATTERN = "[a-z0-9][a-z0-9-]{0,38}/[a-z0-9._-]{1,100}";
+const REPO = GH_REPO_PATTERN;
+const LINEAR_KEY = "[A-Z0-9]{2,10}-[1-9][0-9]*";
+
+const GH_CHECK_RE = new RegExp(`^gh:check:(${REPO})@([0-9a-f]{40})$`);
+const GH_PR_RE = new RegExp(`^gh:pr:(${REPO})#([1-9][0-9]{0,9})$`);
+const GH_REPO_RE = new RegExp(`^gh:repo:(${REPO})$`);
+const LINEAR_ISSUE_RE = new RegExp(`^linear:issue:(${LINEAR_KEY})$`);
+const LINEAR_PROJECT_RE = /^linear:project:([a-z0-9]+(?:-[a-z0-9]+)*)$/;
+const LINEAR_DOCUMENT_RE = /^linear:document:([a-z0-9]+(?:-[a-z0-9]+)*)$/;
+const LINEAR_TEAM_RE = /^linear:team:([A-Z0-9]{2,10})$/;
+const LOGFIRE_ALERT_RE = /^logfire:alert:([0-9a-f-]{36})$/;
+const LOGFIRE_PROJECT_RE = /^logfire:project:([a-z0-9][a-z0-9-]{0,62})$/;
+/** A vendor report by its observation id, a ULID. */
+const YAK_OBSERVATION_RE = /^yak:observation:([0-9A-HJKMNP-TV-Z]{26})$/;
+
+/** Every subject form at once: the schema's pattern. `parseSubject` is the per-form reading. */
+const SUBJECT_RE = new RegExp(
+  [
+    GH_CHECK_RE,
+    GH_PR_RE,
+    GH_REPO_RE,
+    LINEAR_ISSUE_RE,
+    LINEAR_PROJECT_RE,
+    LINEAR_DOCUMENT_RE,
+    LINEAR_TEAM_RE,
+    LOGFIRE_ALERT_RE,
+    LOGFIRE_PROJECT_RE,
+    YAK_OBSERVATION_RE,
+  ]
+    .map((re) => `(?:${re.source})`)
+    .join("|"),
+);
+
+export type ParsedSubject =
+  | { readonly kind: "gh:check"; readonly repo: string; readonly sha: string }
+  | { readonly kind: "gh:pr"; readonly repo: string; readonly number: number }
+  | { readonly kind: "gh:repo"; readonly repo: string }
+  | { readonly kind: "linear:issue"; readonly key: string }
+  | { readonly kind: "linear:project"; readonly slug: string }
+  | { readonly kind: "linear:document"; readonly slug: string }
+  | { readonly kind: "linear:team"; readonly key: string }
+  | { readonly kind: "logfire:alert"; readonly id: string }
+  | { readonly kind: "logfire:project"; readonly slug: string }
+  | { readonly kind: "yak:observation"; readonly id: string };
+
+/** Read a subject into its parts, or `null` when it is not exactly one of the ten forms. Total over
+ *  `unknown`. */
+export function parseSubject(raw: unknown): ParsedSubject | null {
+  if (typeof raw !== "string" || raw.length > SUBJECT_MAX) return null;
+  let m: RegExpExecArray | null;
+  if ((m = GH_CHECK_RE.exec(raw))) return { kind: "gh:check", repo: m[1]!, sha: m[2]! };
+  if ((m = GH_PR_RE.exec(raw))) return { kind: "gh:pr", repo: m[1]!, number: Number(m[2]) };
+  if ((m = GH_REPO_RE.exec(raw))) return { kind: "gh:repo", repo: m[1]! };
+  if ((m = LINEAR_ISSUE_RE.exec(raw))) return { kind: "linear:issue", key: m[1]! };
+  if ((m = LINEAR_PROJECT_RE.exec(raw))) return { kind: "linear:project", slug: m[1]! };
+  if ((m = LINEAR_DOCUMENT_RE.exec(raw))) return { kind: "linear:document", slug: m[1]! };
+  if ((m = LINEAR_TEAM_RE.exec(raw))) return { kind: "linear:team", key: m[1]! };
+  if ((m = LOGFIRE_ALERT_RE.exec(raw))) return { kind: "logfire:alert", id: m[1]! };
+  if ((m = LOGFIRE_PROJECT_RE.exec(raw))) return { kind: "logfire:project", slug: m[1]! };
+  if ((m = YAK_OBSERVATION_RE.exec(raw))) return { kind: "yak:observation", id: m[1]! };
+  return null;
+}
+
+/** The subject string for its parts; `parseSubject(formatSubject(p))` equals `p` for every part
+ *  set the grammar admits. */
+export function formatSubject(subject: ParsedSubject): string {
+  switch (subject.kind) {
+    case "gh:check":
+      return `gh:check:${subject.repo}@${subject.sha}`;
+    case "gh:pr":
+      return `gh:pr:${subject.repo}#${subject.number}`;
+    case "gh:repo":
+      return `gh:repo:${subject.repo}`;
+    case "linear:issue":
+      return `linear:issue:${subject.key}`;
+    case "linear:project":
+      return `linear:project:${subject.slug}`;
+    case "linear:document":
+      return `linear:document:${subject.slug}`;
+    case "linear:team":
+      return `linear:team:${subject.key}`;
+    case "logfire:alert":
+      return `logfire:alert:${subject.id}`;
+    case "logfire:project":
+      return `logfire:project:${subject.slug}`;
+    case "yak:observation":
+      return `yak:observation:${subject.id}`;
+  }
+}
+
+/** A subscription pattern: an exact subject, or a prefix that ends in the only `*`. */
+export type SubjectPattern =
+  | { readonly kind: "exact"; readonly subject: string }
+  | { readonly kind: "prefix"; readonly prefix: string };
+
+const PREFIX_RE = /^(?:gh|linear|logfire|yak):[!-)+-~]*$/;
+
+/** Read a subscription pattern, or `null`. A glob's prefix is printable ASCII with no whitespace
+ *  and no other `*`, and starts at `gh:`, `linear:`, `logfire:` or `yak:`, so `*` alone and `g*` are refused. */
+export function parseSubjectPattern(raw: unknown): SubjectPattern | null {
+  if (typeof raw !== "string" || raw.length > SUBJECT_MAX) return null;
+  if (raw.endsWith("*")) {
+    const prefix = raw.slice(0, -1);
+    return PREFIX_RE.test(prefix) ? { kind: "prefix", prefix } : null;
+  }
+  return parseSubject(raw) ? { kind: "exact", subject: raw } : null;
+}
+
+/** Whether a subscription pattern selects a subject: equal, or the glob's prefix starts it. */
+export function matchSubject(pattern: SubjectPattern, subject: string): boolean {
+  return pattern.kind === "exact" ? pattern.subject === subject : subject.startsWith(pattern.prefix);
+}
+
+// ---------------------------------------------------------------------------
+// Schema
+// ---------------------------------------------------------------------------
+
+export const BusSubject = Schema.String.check(
+  Schema.isMaxLength(SUBJECT_MAX),
+  Schema.isPattern(SUBJECT_RE, { expected: "a bus subject" }),
+).pipe(Schema.brand("BusSubject"));
+export type BusSubject = typeof BusSubject.Type;
+
+/** A Linear user or app id, or a GitHub login (`name[bot]` included). */
+const ActorRef = Schema.String.check(
+  Schema.isPattern(/^[A-Za-z0-9][A-Za-z0-9._:[\]-]{0,127}$/, { expected: "an actor ref" }),
+);
+
+/** The source's delivery id. */
+const DeliveryId = Schema.String.check(
+  Schema.isPattern(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/, { expected: "a delivery id" }),
+);
+
+const DASH_REPORT = "https://dash.sibylline.group/yak/support/".replaceAll(".", "\\.");
+const SOURCE_URL =
+  /https:\/\/linear\.app\/[a-z0-9-]{1,64}\/(?:issue\/[A-Z0-9]{2,10}-[1-9][0-9]*(?:#comment-[0-9a-f-]{8,36})?|project\/[a-z0-9]+(?:-[a-z0-9]+)*|document\/[a-z0-9]+(?:-[a-z0-9]+)*)|https:\/\/github\.com\/[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}(?:\/[A-Za-z0-9._-]{1,100}){0,6}(?:#[A-Za-z0-9_-]{1,64})?|https:\/\/logfire-(?:us|eu)\.pydantic\.dev\/[a-z0-9][a-z0-9-]{0,62}\/[a-z0-9][a-z0-9-]{0,62}\/alerts\/[0-9a-f-]{36}(?:\?alertRunId=[0-9a-f-]{36})?/;
+const BUS_URL = new RegExp(`^(?:${SOURCE_URL.source}|${DASH_REPORT}[0-9A-HJKMNP-TV-Z]{26})$`);
+
+/** A Linear issue, comment, project or document link without the title slug, a GitHub link, a Logfire alert
+ *  link (`logfire-us` or `logfire-eu`, an optional `alertRunId` query and nothing else), or a vendor
+ *  report's page on the dash (`/yak/support/<observation id>`). */
+const BusUrl = Schema.String.check(
+  Schema.isMaxLength(512),
+  Schema.isPattern(
+    BUS_URL,
+    { expected: "a Linear, GitHub, Logfire alert or dash vendor-report link with no title slug" },
+  ),
+);
+
+/** Logfire's alert row count, capped so a customer's result-set size stays a small bounded number. */
+const LOGFIRE_ROWS_MAX = 10_000;
+
+const Timestamp = Schema.String.check(Schema.isPattern(ISO_UTC_DATETIME, { expected: "an ISO 8601 UTC datetime" }));
+
+/** A Linear label id: Linear's lowercase UUID, an opaque pointer, never the label's name. */
+export const LinearLabelId = Schema.String.check(
+  Schema.isPattern(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/, { expected: "a Linear label id" }),
+);
+/** The most label ids one `linear.issue` envelope carries. */
+export const LINEAR_LABEL_IDS_MAX = 64;
+
+/** Linear issue priority, 0 (none) to 4 (low). */
+const LinearPriority = Schema.Number.check(Schema.isInt(), Schema.isBetween({ minimum: 0, maximum: 4 }));
+
+/** The enumerated facts. Every key is optional: absent means the source did not state it. */
+export const BusFacts = Schema.Struct({
+  state_type: Schema.optionalKey(Schema.Literals(LINEAR_STATE_TYPES)),
+  from_state_type: Schema.optionalKey(Schema.Literals(LINEAR_STATE_TYPES)),
+  changed: Schema.optionalKey(
+    Schema.Array(Schema.Literals(LINEAR_CHANGED_FIELDS)).check(
+      Schema.isMaxLength(LINEAR_CHANGED_FIELDS.length),
+      Schema.isUnique(),
+    ),
+  ),
+  priority: Schema.optionalKey(LinearPriority),
+  merged: Schema.optionalKey(Schema.Boolean),
+  draft: Schema.optionalKey(Schema.Boolean),
+  head_sha: Schema.optionalKey(
+    Schema.String.check(Schema.isPattern(/^[0-9a-f]{40}$/, { expected: "a 40-hex commit sha" })),
+  ),
+  status: Schema.optionalKey(Schema.Literals(GH_STATUSES)),
+  conclusion: Schema.optionalKey(Schema.Literals(GH_CONCLUSIONS)),
+  review_state: Schema.optionalKey(Schema.Literals(GH_REVIEW_STATES)),
+  ask_id: Schema.optionalKey(
+    Schema.String.check(Schema.isPattern(/^[0-9A-HJKMNP-TV-Z]{26}$/, { expected: "a ULID ask id" })),
+  ),
+  option: Schema.optionalKey(
+    Schema.String.check(Schema.isPattern(/^[a-z0-9][a-z0-9_-]{0,39}$/, { expected: "an ask option id" })),
+  ),
+  door: Schema.optionalKey(Schema.Literals(ASK_DOORS)),
+  blocking: Schema.optionalKey(Schema.Boolean),
+  via: Schema.optionalKey(Schema.Literals(ASK_VIAS)),
+  comment_kind: Schema.optionalKey(Schema.Literals(COMMENT_KINDS)),
+  gate_verdict: Schema.optionalKey(Schema.Literals(GATE_VERDICTS)),
+  rows: Schema.optionalKey(
+    Schema.Number.check(Schema.isInt(), Schema.isBetween({ minimum: 0, maximum: LOGFIRE_ROWS_MAX })),
+  ),
+  label_ids: Schema.optionalKey(
+    Schema.Array(LinearLabelId).check(Schema.isMinLength(1), Schema.isMaxLength(LINEAR_LABEL_IDS_MAX), Schema.isUnique()),
+  ),
+});
+export type BusFacts = typeof BusFacts.Type;
+
+const actionFitsType = Schema.makeFilter(
+  (e: { readonly type: BusType; readonly action: BusAction }) =>
+    (BUS_ACTIONS[e.type] as readonly BusAction[]).includes(e.action),
+  { expected: "an action the envelope's type emits" },
+);
+
+export const BusEnvelope = Schema.Struct({
+  envelope: Schema.Literal(BUS_ENVELOPE_SCHEMA),
+  type: Schema.Literals(BUS_TYPES),
+  action: Schema.Literals(ALL_ACTIONS),
+  subjects: Schema.Array(BusSubject).check(
+    Schema.isMinLength(1),
+    Schema.isMaxLength(SUBJECTS_MAX),
+    Schema.isUnique(),
+  ),
+  actor: ActorRef,
+  actor_trust: Schema.Literals(ACTOR_TRUST),
+  url: BusUrl,
+  occurred_at: Timestamp,
+  delivery_id: DeliveryId,
+  facts: BusFacts,
+}).check(actionFitsType);
+export type BusEnvelope = typeof BusEnvelope.Type;
+
+/** Decode an envelope, refusing any key the schema does not declare at any depth. Synchronous, so
+ *  it runs inside a Durable Object's SQLite transaction; the error's issues are value-stripped.
+ * */
+export function decodeBusEnvelope(raw: unknown): Result.Result<BusEnvelope, HeraSchemaError> {
+  return HeraSchema.decodeResultStrict(BusEnvelope, raw);
+}

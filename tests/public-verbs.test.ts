@@ -1,0 +1,76 @@
+/**
+ * The product verbs this build promises: every command path below answers `--help` from the program
+ * under test (the checkout's shim, or a compiled binary under ERIS_BIN), names its flags there, and
+ * reaches its own handler when it is called without them.
+ *
+ * The list is written by hand on purpose. It is the contract other repositories and CI jobs call this
+ * CLI by, so deriving it from the registry would let a dropped row delete its own assertion.
+ */
+
+import { afterAll, describe, expect, it, setDefaultTimeout } from "bun:test";
+import { sandbox } from "./helpers/blackbox";
+
+setDefaultTimeout(60_000);
+
+const box = sandbox();
+afterAll(() => box.cleanup());
+
+/** Command path, then the flags its help must name. */
+const VERBS: ReadonlyArray<readonly [path: string, flags: readonly string[]]> = [
+  ["gates init", ["--org", "--apply-ruleset", "--dry-run"]],
+  ["gate monotone", ["--base", "--registry", "--issue"]],
+  ["gate schema", []],
+  ["gate remediate", ["--issue", "--on", "--doctrine", "--cwd", "--actor"]],
+  ["gate check", ["--unlock"]],
+  ["gate record", ["--review-report", "--mandate"]],
+  ["gate skip", ["--mandate"]],
+  ["org-skills install", ["--project", "--switch-global"]],
+  ["ask", ["--issue", "--option", "--recommend", "--blocking", "--door"]],
+  ["ask wait", ["--timeout"]],
+  ["ask list", ["--open", "--issue"]],
+  ["ask withdraw", ["--note"]],
+  ["ask stats", ["--since"]],
+  ["mandate use", ["--scope", "--mandate", "--session"]],
+  ["mandate request", ["--scope", "--wait", "--timeout"]],
+  ["mandate mint", ["--scope", "--parent"]],
+  ["mandate revoke", ["--mandate", "--session"]],
+  ["mandate inspect", ["--mandate", "--session"]],
+  ["bus run", ["--detach", "--replace"]],
+  ["bus status", []],
+  ["bus subscribe", ["--from-now", "--where", "--exclude", "--preset"]],
+  ["bus unsubscribe", ["--member"]],
+  ["bus unwatch", ["--all"]],
+  ["bus pending", ["--channel-session"]],
+  ["bus pull", ["--since", "--limit"]],
+  ["bus lease", ["--subscribe", "--publish", "--ttl"]],
+  ["bus send", ["--to", "--kind"]],
+  ["bus roster", ["--active-within"]],
+  ["bus channel", ["--session"]],
+  ["bus ack", ["--all"]],
+  ["demeter connect-github", []],
+  ["demeter templates", []],
+  ["demeter triggers", []],
+  ["demeter run", ["--repo", "--issue", "--prompt"]],
+  ["demeter runs", ["--status", "--limit"]],
+  ["demeter cancel", []],
+  ["demeter attach", []],
+];
+
+const UNKNOWN = /unknown (?:\S+ )?command/i;
+
+describe("the public command surface", () => {
+  it.each(VERBS.map(([path, flags]) => [path, flags] as const))("eris %s --help resolves and names its flags", async (path, flags) => {
+    /** When a verb or flag another repository calls is dropped from a plugin's rows, or its plugin is left out of the build, the caller's job fails on "Unknown command": observed at the help document of the program under test. */
+    const r = await box.run([...path.split(" "), "--help", "--json"]);
+    expect({ path, status: r.status, unknown: UNKNOWN.test(r.stderr) }).toEqual({ path, status: 0, unknown: false });
+    const doc = JSON.parse(r.stdout) as { path: string; flags: { name: string }[] };
+    expect(doc.path).toBe(path);
+    expect(doc.flags.map((f) => f.name)).toEqual(expect.arrayContaining([...flags]));
+  });
+
+  it.each(["gates", "org-skills", "ask", "mandate", "bus", "demeter"])("eris %s reaches its own handler", async (group) => {
+    /** When a group's rows ship but its handler module cannot load (a missing package, a file left out of the binary), help served from the rows still passes: observed by running the bare group, which prints the handler's own usage text. */
+    const r = await box.run([group]);
+    expect({ group, status: r.status, usage: r.stdout.startsWith(`Usage: eris ${group}`) }).toEqual({ group, status: 0, usage: true });
+  });
+});

@@ -11,7 +11,10 @@
 // lift-candidate: git-read-helpers — checkout top, rev-parse, merge-base, changed paths, worktree-for-branch, remote slug
 
 import { readFileSync, statSync } from "node:fs";
+import { remoteSlug } from "../../src/cli/gateway";
 import { runCommand, type RunResult } from "../../src/cli/plugin";
+
+export { remoteSlug };
 
 export type Env = Record<string, string | undefined>;
 
@@ -132,24 +135,6 @@ export function repoName(raw: string): string {
   s = s.slice(s.lastIndexOf("/") + 1);
   s = s.slice(s.lastIndexOf(":") + 1);
   return s.replace(/[A-Z]/g, (c) => c.toLowerCase());
-}
-
-/**
- * `owner/name` from a hosted remote URL (https, ssh://, scp-like `[user@]host:`), or null. The path
- * must be exactly `owner/name`, or end `/git/owner/name` (a git proxy); a local path has no owner.
- */
-export function remoteSlug(url: string): string | null {
-  const u = url.trim();
-  const path = /^(?:https?|ssh|git):\/\/[^/]+\/(.+)$/.exec(u)?.[1] ?? /^(?:[^/@\s]+@)?[^/:\s]+:([^/].*)$/.exec(u)?.[1];
-  if (path === undefined) return null;
-  const parts = path
-    .replace(/\/+$/, "")
-    .replace(/\.git$/, "")
-    .split("/")
-    .filter((p) => p !== "");
-  if (parts.length !== 2 && !(parts.length > 2 && parts[parts.length - 3] === "git")) return null;
-  const slug = parts.slice(-2).join("/");
-  return /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(slug) ? slug : null;
 }
 
 const isCheckout = (p: string): boolean => {

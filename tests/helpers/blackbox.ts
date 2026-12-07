@@ -147,9 +147,28 @@ const STRIP_ENV = [
   "FORCE_COLOR",
   "CLICOLOR_FORCE",
   "BUN_CONFIG_VERBOSE_FETCH",
+  // `bun test --no-orphans` exports this, and every bun below it exits with its parent: a daemon
+  // `eris bus` detaches would die with its starter.
+  "BUN_FEATURE_FLAG_NO_ORPHANS",
   // A developer's own Yaks credentials: a sandboxed `eris yak` must never file a real report.
   "ERIS_YAKS_URL",
   "ERIS_YAKS_TOKEN",
+  // The bus directory: a test's daemon lives under its own HOME, never the machine's.
+  "ERIS_BUS_DIR",
+  "ERIS_BUS_DIRECT",
+  "ERIS_BUS_LEASE",
+  "ERIS_BUS_URL",
+  "_ERIS_BUS_REPLACE_PID",
+  // The org a shell acts as would move a test's bus directory and bearer.
+  "ERIS_ORG",
+  // A suite run inside an agent: its session would be bound by bus verbs, and its handle spent.
+  "ERIS_BUS_SESSION_KEY",
+  "ERIS_MANDATE",
+  "ERIS_MANDATE_ID",
+  "CLAUDECODE",
+  "CLAUDE_CODE_SESSION_ID",
+  "OPENCODE",
+  "OPENCODE_SESSION_ID",
   // The dead proxy below must apply to every https host.
   "NO_PROXY",
   "no_proxy",

@@ -40,6 +40,23 @@ surfaces:
       - plugins/loop/stop.ts
       - plugins/loop/resume.ts
       - plugins/loop/reap.ts
+      - src/cli/gateway.ts
+      - plugins/ask/gateway.ts
+      - plugins/mandate/**
+      - plugins/demeter/gateway.ts
+      - plugins/demeter/labels.ts
+      - plugins/demeter/opencode.ts
+      - plugins/org-skills/org-skills.ts
+      - plugins/org-skills/checkout.ts
+      - plugins/bus/hub.ts
+      - plugins/bus/direct.ts
+      - plugins/bus/singleton.ts
+      - plugins/bus/verb-run.ts
+      - plugins/bus/verb-lease.ts
+      - plugins/bus/verb-publish.ts
+      - plugins/bus/verb-pull.ts
+      - plugins/bus/verb-unsubscribe.ts
+      - packages/bus-contract/src/channel.ts
       - scripts/vendor-gitleaks.ts
       - tests/yak-redact.test.ts
       - tests/tokens.test.ts
@@ -64,6 +81,11 @@ surfaces:
       - tests/loop-hand-back.test.ts
       - tests/loop-stop-resume.test.ts
       - tests/loop-reap.test.ts
+      - tests/gateway-egress.test.ts
+      - tests/mandate-use.test.ts
+      - tests/mandate-issue.test.ts
+      - tests/mandate-inspect.test.ts
+      - tests/mandate-wire.test.ts
     class_taxonomy: docs/dev/surfaces/secrets.md
     description: |
       Client-side secret scanning and redaction for `eris yak` and `eris
@@ -82,5 +104,10 @@ surfaces:
       Redacted mandate handle into `POST /v1/gates/receipts`), doctrine/pull.ts, doctrine/push.ts and doctrine/set.ts (the same bearer, over PUT and POST) and gate/store.ts, gate/mandate.ts (the single reader of `ERIS_MANDATE` and `--mandate`, wrapping validated handles in `effect/Redacted`), gate/record.ts (which passes the redacted handle to the client and fails closed when a gateway does not stamp v3), gate/ci-verb.ts (which carries
       the bearer GET-only: `eris gate ci` builds its one endpoint on a fetch
       that refuses any other method before the network), loop/deps.ts, loop/claims.ts, loop/target.ts, loop/launch.ts, loop/hand-back.ts, loop/stop.ts, loop/resume.ts and loop/reap.ts carry it to the /v1/linear and yak routes (deps.ts also keeps it out of every loop child's env), tokens.ts mints and prints a service token's secret once, discover.ts strips a remote url's
-      credentials before keeping it; the test files
+      credentials before keeping it; cli/gateway.ts pairs the login bearer with its host for ask, mandate,
+      demeter, org-skills and bus, which send it only there, plugins/mandate reads, sends and hands over
+      mandate handles and claim tokens, demeter/opencode.ts passes an attach password in a child's
+      environment, org-skills strips eris credentials from the git it runs, bus/verb-lease.ts mints and
+      prints a lease once, bus/direct.ts sends it, and bus-contract's channel.ts refuses a credential in a
+      message body; the test files
       pin each class and each secret shape.

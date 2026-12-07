@@ -1,0 +1,24 @@
+# `emitBearerLine` and `emitBearerJson` (plugins/mandate/handoff.ts) are the one print of a mandate
+# bearer, the payload of `eris mandate request` and `mint`. They print to the verb's stdout only:
+# the first argument is the verb's own `hctx`, never a stream or a callback a caller built, so a
+# bearer cannot be steered to stderr or a log.
+#
+# Known escape: an object named `hctx` whose `stdout` is rebuilt to point at a stderr stream.
+id: mandate-handoff-stdout-only
+language: typescript
+severity: error
+message: A bearer is printed only to the verb's stdout. Pass the verb's `hctx` as the first argument.
+note: plugins/mandate/handoff.ts
+files:
+  - plugins/**/*.ts
+  - src/**/*.ts
+ignores:
+  - plugins/mandate/handoff.ts
+rule:
+  any:
+    - pattern: emitBearerLine($CTX, $$$ARGS)
+    - pattern: emitBearerJson($CTX, $$$ARGS)
+constraints:
+  CTX:
+    not:
+      regex: ^hctx$

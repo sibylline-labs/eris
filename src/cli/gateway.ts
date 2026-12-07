@@ -1,0 +1,238 @@
+/**
+ * gateway.ts — the handler SDK: what a plugin's handler code shares when it calls the gateway on the
+ * `eris login` bearer. It carries the plugin SDK (src/cli/plugin.ts) and adds the login credential as
+ * an Effect, the `HeraCli` run ctx, argv helpers bound to a plugin's rows, the diagnostics, the
+ * subprocess runner and a few git reads.
+ *
+ * Invariants:
+ *  - Only handler modules import this. It loads `@sibylline-labs/hera`, so a manifest
+ *    (`<plugin>/index.ts`), which is read at shell start, imports src/cli/plugin instead
+ *    (`plugin-manifest-lazy-handlers`).
+ *  - A bearer is resolved by `resolveOrgBearer` alone: the org this directory acts as, its own URL,
+ *    `https:` or loopback `http:` only. No failure falls back to another org's bearer.
+ *  - `heraCtx` is the one run ctx: `isJson` always follows the global `--output`.
+ */
+
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
+import * as Schema from "effect/Schema";
+import { ErisError, fn, type HeraCliCtxInput } from "@sibylline-labs/hera/cli";
+import type { ContractFailure } from "eris/gates-contract";
+import { identity, isCompiled } from "../runtime/home";
+import type { Runner, RunResult } from "../runtime/process";
+import { usageLine } from "./args";
+import { type ArgSinks, groupArgs, type OrgSelection, readArgs, type ReadOptions, RESOLVER_OWN_HEADING_SLUGS, resolveOrgBearer, type Row, tokenOrg, type VerbContext } from "./plugin";
+
+export * from "./plugin";
+export { sanitizeDisplay } from "./output";
+export { info, ok, warn } from "../runtime/logging";
+export { BUILD_ID, isCompiled, VERSION } from "../runtime/home";
+export { childEnv, nodeRunner } from "../runtime/process";
+export type { Runner } from "../runtime/process";
+export { lintSkills } from "../runtime/skills-lint";
+export { acquireDirLock, type DirLock, releaseDirLock } from "../../ts/lib/dir-lock";
+
+type Env = Readonly<Record<string, string | undefined>>;
+
+// --- argv ----------------------------------------------------------------------------------------
+
+type Rows = Readonly<Record<string, Row>>;
+
+/** The direct subs of group `G` in rows `R`. */
+export type SubIn<R extends Rows, G extends string> = {
+  [K in keyof R & string]: K extends `${G} ${infer S}` ? (S extends `${string} ${string}` ? never : S) : never;
+}[keyof R & string];
+
+/** A group's first word: none, help, one of its subs, or anything else. */
+export type BoundGroupArgs<R extends Rows, G extends string> =
+  | { readonly kind: "bare" }
+  | { readonly kind: "help" }
+  | { readonly kind: "sub"; readonly sub: SubIn<R, G>; readonly rest: string[] }
+  | { readonly kind: "unknown"; readonly sub: string };
+
+/** The argv helpers over one plugin's rows, typed from their literal declarations. */
+export function bindRows<const R extends Rows>(rows: R) {
+  return {
+    readVerbArgs: <P extends keyof R & string>(path: P, argv: readonly string[], io: ArgSinks, opts: ReadOptions = {}) => readArgs(rows, path, argv, io, opts),
+    usageLine: (path: keyof R & string): string => usageLine(path, rows[path]!),
+    groupArgs: <G extends keyof R & string>(group: G, argv: readonly string[]) => groupArgs(rows, group as never, argv) as BoundGroupArgs<R, G>,
+  };
+}
+
+/** `HeraCli.verb(...).run`'s ctx for `ctx`, rooted at `cwd`. */
+export function heraCtx(ctx: VerbContext, cwd: string = process.cwd()): HeraCliCtxInput {
+  return {
+    cwd,
+    env: ctx.env,
+    stdout: (t: string) => void ctx.stdout.write(t),
+    stderr: (t: string) => void ctx.stderr.write(t),
+    isJson: ctx.format === "json",
+    erisHome: ctx.erisDir,
+    docsBase: identity().docsBase,
+  };
+}
+
+/** A contract client's outcome as an Effect: its value, or its failure under the same slug, text and exit. */
+export function fromOutcome<A>(o: { readonly ok: true; readonly value: A } | { readonly ok: false; readonly failure: ContractFailure }): Effect.Effect<A, ErisError> {
+  if (o.ok) return Effect.succeed(o.value);
+  const { slug, what, fix, docs, exit } = o.failure;
+  return Effect.fail(exit === 2 ? ErisError.usage(slug, { what, fix, docs }) : ErisError.precondition(slug, { what, fix, docs }));
+}
+
+const UNIT_MS = { s: 1000, m: 60_000, h: 3_600_000 } as const;
+
+/** `90s`, `30m`, `2h` as milliseconds; anything else is null. */
+export function parseDuration(raw: string): number | null {
+  const m = /^([1-9][0-9]*)(s|m|h)$/.exec(raw);
+  return m === null ? null : Number(m[1]) * UNIT_MS[m[2] as keyof typeof UNIT_MS];
+}
+
+// --- the login bearer ----------------------------------------------------------------------------
+
+/** The credential a gateway call presents: the `eris login` token, or the service token from the environment. */
+export const LoginBearer = Schema.TaggedStruct("LoginBearer", { token: Schema.Redacted(Schema.String) });
+export type LoginBearer = typeof LoginBearer.Type;
+
+export const loginBearer = (token: string): LoginBearer => LoginBearer.make({ token: Redacted.make(token) });
+
+/** The `authorization` header for a credential: the one place the login token is unwrapped. */
+export function authorization(auth: LoginBearer): string {
+  // ast-grep-ignore: mandate-handle-confined
+  return `Bearer ${Redacted.value(auth.token)}`;
+}
+
+/** No login, an unreadable credentials file, or a token the gateway rejected (401). */
+export function loginRequired(what: string): ErisError {
+  return ErisError.precondition("eris-login-required", {
+    what,
+    fix: "Run 'eris login' once on this machine (or set ERIS_YAKS_TOKEN to a sib_ service token), then re-run.",
+    docs: "docs/ERRORS.md#eris-login-required",
+  });
+}
+
+export interface LoginCredential {
+  readonly token: string;
+  readonly url: string;
+  /** The org the bearer acts as; `null` when the bearer carries no org id. */
+  readonly org: string | null;
+  /** Whether that org is the machine's default. */
+  readonly isDefault: boolean;
+  readonly selection: OrgSelection;
+}
+
+/** The bearer and host for the org `cwd` acts as, or the resolver's own refusal. */
+export const loginCredential = fn("Login.credential")(function* (env: Env, home: string, cwd: string = process.cwd()) {
+  const bearer = yield* Effect.promise(() => resolveOrgBearer({ home, env: { ...env }, cwd }));
+  if ("reason" in bearer) {
+    if (RESOLVER_OWN_HEADING_SLUGS.has(bearer.slug)) {
+      return yield* ErisError.precondition(bearer.slug, { what: bearer.reason, fix: bearer.fix, docs: `docs/ERRORS.md#${bearer.slug}` });
+    }
+    return yield* loginRequired(bearer.reason);
+  }
+  const { token, url, org, isDefault, selection } = bearer.value;
+  return { token, url, org, isDefault, selection } satisfies LoginCredential;
+});
+
+/**
+ * A layer built on the login credential, read when the verb's layer is built: a verb decodes and
+ * refuses its arguments before any credential is read.
+ */
+export function loginLayer<A>(env: Env, home: string, build: (login: LoginCredential) => Layer.Layer<A>, cwd: string = process.cwd()): Layer.Layer<A, ErisError> {
+  return Layer.unwrap(Effect.map(loginCredential(env, home, cwd), build));
+}
+
+/** `rate-limited (retry after 30s)`, whole seconds rounded up; no window is invented when the server named none. */
+export function rateLimitedText(r: { readonly retryAfterMs: number | null }): string {
+  return r.retryAfterMs === null ? "rate-limited (no usable Retry-After)" : `rate-limited (retry after ${Math.ceil(r.retryAfterMs / 1000)}s)`;
+}
+
+const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
+/** Why a bearer may not go to `url` (named `label` in the text), or null when it may: `https:`, or `http:` on a loopback host. */
+export function bearerOriginProblem(url: string, label: string): string | null {
+  if (!URL.canParse(url)) return `${label} is not an absolute URL, so the token is not sent`;
+  const parsed = new URL(url);
+  if (parsed.protocol === "https:" || (parsed.protocol === "http:" && LOOPBACK_HOSTS.has(parsed.hostname))) return null;
+  if (parsed.protocol === "http:") return `${label} is plain http on ${parsed.hostname}, which is not a loopback host, so the token is not sent in cleartext`;
+  return `${label}'s scheme is ${parsed.protocol}; the token goes only to https, or http on localhost, 127.0.0.1 or [::1]`;
+}
+
+// --- this program --------------------------------------------------------------------------------
+
+/** What `env` holds that can spend or approve something: a mandate handle, a policy approval, a bus lease. */
+const CAPABILITY_ENV = new Set(["ERIS_MANDATE", "ERIS_GATES_APPROVAL", "ERIS_BUS_LEASE"]);
+
+/** `env` without a capability its holder alone may spend: what a process that outlives or serves another session gets. */
+export function withoutCapabilities(env: Env): Record<string, string | undefined> {
+  return Object.fromEntries(Object.entries(env).filter(([k]) => !CAPABILITY_ENV.has(k)));
+}
+
+/** `env` without any eris or gateway bearer: what a program with credentials of its own (git, gh, opencode) runs with. */
+export function withoutBearers(env: Env): Record<string, string | undefined> {
+  return Object.fromEntries(Object.entries(withoutCapabilities(env)).filter(([k]) => !/^(ERIS|OLYMPUS)_.*(TOKEN|SECRET|KEY)$/.test(k)));
+}
+
+/** The org an env bearer names, never the bearer: null when `ERIS_YAKS_TOKEN` is unset, empty or names none. */
+export function envTokenOrg(env: Env): string | null {
+  // ast-grep-ignore: yaks-token-single-resolver
+  const token = env.ERIS_YAKS_TOKEN;
+  return token === undefined || token === "" ? null : tokenOrg(token);
+}
+
+/** The argv that starts this eris again, before its verb: the binary, or this bun on the same entry with no env file or config. */
+export function selfArgv(): string[] {
+  return isCompiled ? [process.execPath] : [process.execPath, "--no-env-file", "--config=/dev/null", Bun.main];
+}
+
+/** The file this eris runs from: the binary when compiled, else the entry script. */
+export function selfExe(): string {
+  return isCompiled ? process.execPath : Bun.main;
+}
+
+// --- git -----------------------------------------------------------------------------------------
+
+export interface GitCtx {
+  readonly runner: Runner;
+  readonly env: Env;
+}
+
+const GIT_TIMEOUT_MS = 600_000;
+const captured = (b: Buffer): string => b.toString("utf8").replace(/\n+$/, "");
+
+/** `git -C <dir> …`, or plain `git …` for an empty dir. */
+export function runGit(g: GitCtx, dir: string, args: readonly string[]): Promise<RunResult> {
+  return g.runner.run(dir !== "" ? ["git", "-C", dir, ...args] : ["git", ...args], { timeoutMs: GIT_TIMEOUT_MS, env: { ...g.env } });
+}
+
+/** The enclosing checkout's top level, or null. */
+export const repoRoot = fn("Git.repoRoot")(function* (g: GitCtx, dir: string = ".") {
+  const r = yield* Effect.promise(() => runGit(g, dir, ["rev-parse", "--show-toplevel"]));
+  return r.kind === "ok" ? captured(r.stdout) : null;
+});
+
+/** `git status --porcelain`'s lines, untracked files included; null when git failed. */
+export const statusPorcelain = fn("Git.statusPorcelain")(function* (g: GitCtx, dir: string) {
+  const r = yield* Effect.promise(() => runGit(g, dir, ["-c", "core.quotePath=false", "status", "--porcelain", "--untracked-files=all"]));
+  if (r.kind !== "ok") return null;
+  const out = captured(r.stdout);
+  return out === "" ? [] : out.split("\n");
+});
+
+/**
+ * `owner/name` from a hosted remote URL (https, ssh://, scp-like `[user@]host:`), or null. The path
+ * must be exactly `owner/name`, or end `/git/owner/name` (a git proxy); a local path has no owner.
+ */
+export function remoteSlug(url: string): string | null {
+  const u = url.trim();
+  const path = /^(?:https?|ssh|git):\/\/[^/]+\/(.+)$/.exec(u)?.[1] ?? /^(?:[^/@\s]+@)?[^/:\s]+:([^/].*)$/.exec(u)?.[1];
+  if (path === undefined) return null;
+  const parts = path
+    .replace(/\/+$/, "")
+    .replace(/\.git$/, "")
+    .split("/")
+    .filter((p) => p !== "");
+  if (parts.length !== 2 && !(parts.length > 2 && parts[parts.length - 3] === "git")) return null;
+  const slug = parts.slice(-2).join("/");
+  return /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(slug) ? slug : null;
+}

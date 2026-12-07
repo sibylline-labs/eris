@@ -1,0 +1,30 @@
+# `eris mandate mint --parent <mnd_ handle>` carries a mandate handle in a flag. Its raw value is read
+# and shape-checked only in plugins/mandate/handle.ts (`mandateParentFromInput`), which holds it
+# `Redacted`. `mandate-handle-single-reader` guards `--mandate` repo-wide; `--parent` is a common flag
+# name, so this rule covers the mandate plugin alone.
+#
+# A bare test against `undefined` is allowed. Known escape: a flag name built at run time.
+id: mandate-parent-flag-confined
+language: typescript
+severity: error
+message: The --parent flag of eris mandate mint is a mandate handle. Read it only through mandateParentFromInput in plugins/mandate/handle.ts.
+note: plugins/mandate/handle.ts
+files:
+  - plugins/mandate/**/*.ts
+ignores:
+  - plugins/mandate/handle.ts
+rule:
+  all:
+    - any:
+        - kind: subscript_expression
+          has:
+            field: index
+            regex: '^["'']--parent["'']$'
+        - kind: pair_pattern
+          has:
+            field: key
+            regex: '^["'']--parent["'']$'
+    - not:
+        inside:
+          kind: binary_expression
+          regex: "!== undefined$"

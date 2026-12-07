@@ -21,7 +21,8 @@ src/                    # The TS program the shim and the bin run
 │                       #   (router table, json allow-list) every plane reads
 ├── cli/compose.ts      #   core rows + plugin rows → table, allow-list, handlers, json fix text;
 │                       #   collision and completion-slot refusals; the menu option; entitlement locks
-├── cli/plugin.ts       #   the plugin SDK: the one core module a plugin imports
+├── cli/plugin.ts       #   the plugin SDK: what a plugin's manifest and handlers import
+├── cli/gateway.ts      #   the SDK plus what a handler calling a hosted service needs (login bearer, Hera ctx, git)
 ├── cli/router.ts       #   the per-verb route, from the derived table
 ├── cli/args.ts         #   the registry-driven argv parser, the global --output/--json pre-pass, help as JSON
 ├── cli/output.ts       #   the --output json allow-list and its refusal block
@@ -57,7 +58,7 @@ plugins/loop/           # `eris loop list|resolve|launch|status|resume|stop|reap
                         #   (the header), claude.ts (the background-job runtime: ~/.claude/jobs, claude --bg, stop, agents),
                         #   transitions.ts (In Progress and Todo moves), launch.ts, hand-back.ts, stop.ts, resume.ts, status.ts
                         #   (a job's state, in-flight calls, newest message), reap.ts and reap-worktrees.ts (docs/LOOP.md)
-plugins/gate/           # `eris gate record|skip|check|ci`: index.ts (the manifest, and gatePlugin(defaults): the ladder file and the
+plugins/gate/           # `eris gate record|skip|check|monotone|schema|remediate|ci`: index.ts (the manifest, and gatePlugin(defaults): the ladder file and the
                         #   org's pulled tree a build supplies), gate.ts (the command line and the one failure render), record.ts
                         #   (record and skip), check.ts (the statuses and the derived rows), artifact.ts and git.ts (where an
                         #   artifact lives, read through git), floor.ts, ladder.ts, burden.ts, surfaces.ts (the floor, the door rung,
@@ -67,7 +68,24 @@ plugins/gate/           # `eris gate record|skip|check|ci`: index.ts (the manife
                         #   the route, the GET-only fetch), ci-verb.ts (the verb and its legs), registry.ts (.claude/surfaces.yml read
                         #   and matched), monotone.ts (the monotone leg), unlock.ts (the unlock leg), ledger.ts (lock and budget
                         #   reads off a surface's ledger) (docs/GATE.md); `eris surface lock|unlock|digest`: surface-verb.ts (the command
-                        #   line), surface-lock.ts (a lock and its lift as ledger receipts), surface-digest.ts (the roll-up)
+                        #   line), surface-lock.ts (a lock and its lift as ledger receipts), surface-digest.ts (the roll-up);
+                        #   subcommands.ts (monotone, schema, remediate, composed through GateDefaults.subcommands) and
+                        #   remediate-run.ts (one bounded round: plan, launch, record)
+plugins/gates/          # `eris gates init`: index.ts, gates.ts (the group), init.ts, init-templates.ts (the files it
+                        #   writes), replace.ts (docs/GATES.md)
+plugins/ask/            # `eris ask`: index.ts (askPlugin(defaults): the asker and the pulled doctrine a build supplies),
+                        #   ask.ts (the verbs), contract.ts (ask@1 and its failures), gateway.ts (HTTP), service.ts,
+                        #   adapter.ts (docs/ASK.md)
+plugins/mandate/        # `eris mandate`: mandate.ts (the group and `use`), issue.ts (request, mint, revoke), inspect.ts,
+                        #   handle.ts (the one reader of a handle), handoff.ts (the one print of a bearer), gateway.ts (HTTP),
+                        #   contract.ts (refusals), wire.ts (the vendored service contract) (docs/MANDATE.md)
+plugins/bus/            # `eris bus`: bus.ts (the group), verb-<name>.ts (one per verb), daemon.ts (`eris bus run`), hub.ts
+                        #   (the gateway socket), store.ts (bus.sqlite), local-wire.ts (the bus.sock protocol), singleton.ts (one daemon per org),
+                        #   direct.ts (a lease with no daemon) (docs/BUS.md)
+plugins/demeter/        # `eris demeter`: demeter.ts (the verbs), contract.ts, gateway.ts, labels.ts (label names to ids),
+                        #   opencode.ts (attach) (docs/DEMETER.md)
+plugins/org-skills/     # `eris org-skills install`: org-skills.ts, checkout.ts (the skills repo through your git), wire.ts
+                        #   (the links), binding.ts (which org a home is linked to), exclude.ts (docs/ORG-SKILLS.md)
 plugins/socrates/       # `eris socrates submit|classify|resolve|discover|consult|status|policy|evidence|settings`: index.ts (the manifest), submit.ts
                         #   (submit, its unfit and stamp rules, and the group dispatch), client.ts (the credentialed GET,
                         #   POST or PUT every endpoint verb shares), classify.ts (local rubric scoring, HAL override
@@ -106,6 +124,8 @@ packages/gates-contract/ # the doctrine policy: contract, `eris/gates-contract`:
                         #   src/bundle.ts (the hosted policy bundle, bundle_sha, its files), src/client.ts (the
                         #   hosted gates API client, docs/dev/GATES-CLIENT.md), src/linear.ts (the /v1/linear and
                         #   yak lookup replies), src/retry.ts (the bounded 429 retry the verbs share)
+packages/bus-contract/  # the event bus wire contract, `eris/bus-contract`: src/envelope.ts (events, subjects and globs),
+                        #   src/wire.ts (hub frames), src/channel.ts (session messages, leases, the credential screen)
 packages/socrates-core/ # Socrates living-doc surgery, `eris/socrates-core`: src/doc-surgery.ts (applyOps, the pure
                         #   splices and guards; writeDoc, the fetch-splice-check-write-verify pipe over an injected
                         #   LinearDocPort; ensureDoc; parseTitle). Web APIs only: its tsconfig has no Bun/Node types.
@@ -137,11 +157,13 @@ rules/                  #   adhoc-argv-parse (one argv parser), env-read-own-pro
 rule-tests/             #   are read through readEnv), plugin-manifest-lazy-handlers + plugin-imports-sdk-only
                         #   (the plugin contract), distribution-imports-sdk-only (eris/sdk alone),
                         #   runtime-imports-no-testing (the program never imports testing/),
+                        #   mandate-handle-* and mandate-* (a mandate bearer is read, sent and printed in named files only),
                         #   regex-no-lookbehind (the pinned bun interprets a lookbehind pattern)
 tests/                  # `bun test ./tests` — the whole suite. helpers/blackbox.ts drives the real
                         #   `./eris` in a physical per-test sandbox (PATH fakes, hideReal); helpers/plugins/
                         #   holds a tripwire plugin; helpers/release-fixture.ts is GitHub's releases API
                         #   on loopback, for eris update; helpers/socrates-fake.ts is a fake Socrates endpoint
-                        #   (the SocratesDeps.fetch seam) and a temp HOME, for the socrates verbs
+                        #   (the SocratesDeps.fetch seam) and a temp HOME, for the socrates verbs; helpers/loopback.ts records requests for the asks,
+                        #   mandate and org-skills suites, and helpers/bus-hub.ts is a loopback bus hub
 docs/                   # ARCHITECTURE.md, OUTPUT-CONTRACT.md, ERRORS.md, the verb docs, dev/
 ```

@@ -1,0 +1,189 @@
+/**
+ * wire.ts — `mandate-contract/v1`, the part `eris mandate` sends and decodes.
+ *
+ * A vendored copy: the service's own contract is the source of truth, and this file mirrors its field
+ * shapes. tests/mandate-wire.test.ts holds the required keys of every reply this client reads.
+ *
+ * Invariants:
+ *  - A scope on the wire is canonical: params in key order, no wildcard, and no value holding a bearer
+ *    prefix (`mnd_` or `mct_`, any case), since a scope is shown and stored where a bearer must not be.
+ *  - The handle `mnd_<org ULID>_<43 base64url>` and the claim token `mct_<43 base64url>` are bearers.
+ *    Nothing here echoes one into an error: malformed input answers `null`.
+ *  - The org id inside a handle is a claim, so it stays a plain string.
+ */
+
+import * as Schema from "effect/Schema";
+import { brandedId, MemberId, Ulid } from "@sibylline-labs/hera/schema";
+
+/** The public id of a mandate, a use, or a root request: a ULID, never secret. */
+export const MandateId = Ulid;
+export type MandateId = typeof MandateId.Type;
+
+export const MandateDigest = Schema.String.check(
+  Schema.isPattern(/^[A-Za-z0-9_-]{43}$/, { identifier: "MandateDigest", expected: "43-character base64url SHA-256 digest" }),
+);
+
+/** A harness session id (`session:<id>`, or a bare runtime id). */
+export const MandateSessionId = Schema.String.check(
+  Schema.isPattern(/^[A-Za-z0-9_:.-]{1,128}$/, { identifier: "MandateSessionId", expected: "1-128 characters of [A-Za-z0-9_:.-]" }),
+);
+export type MandateSessionId = typeof MandateSessionId.Type;
+
+/** Seconds since the epoch, as an integer. */
+export const MandateNumericDate = Schema.Number.check(
+  Schema.isInt({ identifier: "MandateNumericDate", expected: "integer seconds" }),
+  Schema.isBetween({ minimum: 0, maximum: 253402300799 }),
+);
+
+/** Hops a mandate may still delegate; 0 is execute-only. */
+export const MandateMaxDepth = Schema.Number.check(Schema.isInt(), Schema.isBetween({ minimum: 0, maximum: 16 }));
+/** Uses a mandate and its descendants may spend together. */
+export const MandateMaxUses = Schema.Number.check(Schema.isInt(), Schema.isBetween({ minimum: 1, maximum: 10_000 }));
+
+// --- scopes --------------------------------------------------------------------------------------
+
+const SCOPE_PREFIX = "sr:us:mandate:";
+const SCOPE_MAX_LENGTH = 512;
+const SCOPE_MAX_PARAMS = 16;
+const SEGMENT_RE = /^[a-z][a-z0-9_]*$/;
+const ACTION_RE = /^[a-z][a-z0-9_]*(?:@[1-9][0-9]*)?$/;
+/** Values may hold `:`, `/` and `,` (a set's separator), but no `*`, `%`, `&`, `=`, `?` or space. */
+const VALUE_RE = /^[A-Za-z0-9._:/,-]+$/;
+
+/** The canonical form of a scope literal (`sr:us:mandate:<domain>:<action>[?k=v(&k=v)*]`, keys sorted), or null. */
+export function canonicalMandateScope(raw: unknown): string | null {
+  if (typeof raw !== "string" || raw.length > SCOPE_MAX_LENGTH || !raw.startsWith(SCOPE_PREFIX)) return null;
+  const rest = raw.slice(SCOPE_PREFIX.length);
+  const q = rest.indexOf("?");
+  const verb = q === -1 ? rest : rest.slice(0, q);
+  const segments = verb.split(":");
+  if (segments.length !== 2 || !SEGMENT_RE.test(segments[0]!) || !ACTION_RE.test(segments[1]!)) return null;
+  if (q === -1) return `${SCOPE_PREFIX}${verb}`;
+  const pairs = rest.slice(q + 1).split("&");
+  if (pairs.length > SCOPE_MAX_PARAMS) return null;
+  const params = new Map<string, string>();
+  for (const pair of pairs) {
+    const eq = pair.indexOf("=");
+    if (eq === -1) return null;
+    const key = pair.slice(0, eq);
+    const value = pair.slice(eq + 1);
+    if (!SEGMENT_RE.test(key) || !VALUE_RE.test(value) || /(?:mnd|mct)_/i.test(value) || params.has(key)) return null;
+    params.set(key, value);
+  }
+  const sorted = [...params].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  return `${SCOPE_PREFIX}${verb}?${sorted.map(([k, v]) => `${k}=${v}`).join("&")}`;
+}
+
+/** A scope literal on the wire. Only the canonical form decodes. */
+export const MandateScope = Schema.String.check(
+  Schema.makeFilter((s: string) => canonicalMandateScope(s) === s, { identifier: "MandateScope", expected: "canonical sr:us:mandate:{domain}:{action}?{params} scope" }),
+);
+export type MandateScope = typeof MandateScope.Type;
+
+/** One to sixteen canonical scopes. */
+const MandateScopes = Schema.NonEmptyArray(MandateScope).check(Schema.isMaxLength(16, { identifier: "MandateScopes", expected: "at most 16 scopes" }));
+
+// --- bearers -------------------------------------------------------------------------------------
+
+const HANDLE_RE = /^mnd_([0-9A-HJKMNP-TV-Z]{26})_([A-Za-z0-9_-]{43})$/;
+
+const MandateHandle = brandedId("MandateHandle", HANDLE_RE, { title: "Mandate handle", description: "Bearer capability; never written to a receipt, event or log" });
+const MandateClaimToken = brandedId("MandateClaimToken", /^mct_[A-Za-z0-9_-]{43}$/, { title: "Mandate claim token", description: "One-time bearer; never written to a view, event or log" });
+
+/** Split a raw handle into the org it claims and its secret, or null. Total over `unknown`. */
+export function parseMandateHandle(raw: unknown): { readonly orgId: string; readonly secret: string } | null {
+  const m = typeof raw === "string" ? HANDLE_RE.exec(raw) : null;
+  return m === null ? null : { orgId: m[1]!, secret: m[2]! };
+}
+
+/** The header a claim presents its token in: never a URL, so it stays out of access logs. */
+export const MANDATE_CLAIM_TOKEN_HEADER = "mandate-claim-token";
+
+// --- nodes ---------------------------------------------------------------------------------------
+
+/** Who a mandate is pinned to: the member who signed or minted it, or the agent session that did. */
+export const MandatePrincipal = Schema.Union([
+  Schema.TaggedStruct("member", { member_id: MemberId }),
+  Schema.TaggedStruct("session", { session_id: MandateSessionId }),
+]);
+export type MandatePrincipal = typeof MandatePrincipal.Type;
+
+export const MandateNodeClaims = Schema.Struct({
+  id: MandateId,
+  /** `null` on a root. */
+  parent: Schema.NullOr(Schema.Struct({ id: MandateId, digest: MandateDigest })),
+  root_id: MandateId,
+  iat: MandateNumericDate,
+  exp: MandateNumericDate,
+  max_depth: MandateMaxDepth,
+  max_uses: MandateMaxUses,
+  scopes: MandateScopes,
+  principal: MandatePrincipal,
+  /** The one session allowed to present this mandate's handle; `null` until its first call. */
+  holder_session: Schema.NullOr(MandateSessionId),
+});
+export type MandateNodeClaims = typeof MandateNodeClaims.Type;
+
+/** What a parent holder asks for when minting a child. */
+export const MandateChildTerms = Schema.Struct({
+  exp: MandateNumericDate,
+  max_depth: MandateMaxDepth,
+  max_uses: MandateMaxUses,
+  scopes: MandateScopes,
+  principal: MandatePrincipal,
+});
+export type MandateChildTerms = typeof MandateChildTerms.Type;
+
+/** A minted mandate, returned once to its holder: the only reply that carries a handle. */
+export const MandateMinted = Schema.TaggedStruct("minted", { mandate_id: MandateId, handle: MandateHandle, digest: MandateDigest, claims: MandateNodeClaims });
+
+/** `GET /v1/mandates/:id` and `POST /v1/mandates/leaf`: one mandate and what it has spent. */
+export const MandateNodeRead = Schema.Struct({
+  claims: MandateNodeClaims,
+  digest: MandateDigest,
+  revoked: Schema.Boolean,
+  uses_spent: Schema.Number,
+  /** Newest first, as the service bounds them. */
+  uses: Schema.Array(Schema.Struct({ use_id: MandateId, mandate_id: MandateId, scope: Schema.String, used_at: Schema.String })),
+});
+export type MandateNodeRead = typeof MandateNodeRead.Type;
+
+// --- requests ------------------------------------------------------------------------------------
+
+/** What a requested root grants: the signer sees exactly this. */
+export const MandateRequestTerms = Schema.Struct({ exp: MandateNumericDate, max_depth: MandateMaxDepth, max_uses: MandateMaxUses, scopes: MandateScopes });
+export type MandateRequestTerms = typeof MandateRequestTerms.Type;
+
+export const MandateRequestCreate = Schema.Struct({ terms: MandateRequestTerms });
+
+/** Where a signer opens a request: an https origin and a plain path, holding no query, escape or bearer prefix. */
+export const MandateSignUrl = Schema.String.check(
+  Schema.isPattern(
+    /^(?![\s\S]*(?:[mM][nN][dD]|[mM][cC][tT])_)https:\/\/[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?(?::[0-9]{1,5})?(?:\/[A-Za-z0-9._~\/-]*)?$/,
+    { identifier: "MandateSignUrl", expected: "an https origin and a plain path holding no bearer" },
+  ),
+  Schema.isMaxLength(2048),
+);
+export type MandateSignUrl = typeof MandateSignUrl.Type;
+
+export const MandateRequestCreated = Schema.Struct({ request_id: MandateId, sign_url: MandateSignUrl, claim_token: MandateClaimToken, expires_at: MandateNumericDate });
+
+/** A claim before the request is signed: poll again before `expires_at`. */
+export const MandateClaimPending = Schema.TaggedStruct("pending", { request_id: MandateId, expires_at: MandateNumericDate });
+
+// --- uses ----------------------------------------------------------------------------------------
+
+/** A granted use: public ids, digests and the signed attestation, and when it was spent. */
+export const MandateUseGranted = Schema.TaggedStruct("granted", {
+  id: MandateId,
+  use_id: MandateId,
+  root_id: MandateId,
+  scope: MandateScope,
+  chain_digest: MandateDigest,
+  attestation: Schema.String.check(
+    Schema.isPattern(/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/, { expected: "compact JWS header.payload.signature" }),
+    Schema.isMaxLength(4096),
+  ),
+  used_at: MandateNumericDate,
+});
+export type MandateUseGranted = typeof MandateUseGranted.Type;
