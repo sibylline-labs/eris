@@ -1,5 +1,7 @@
 # A plugin is registry rows plus handlers, and reaches eris core through one
-# module: the SDK, src/cli/plugin.ts. Anything else outside the plugin's own
+# of two modules: the SDK, src/cli/plugin.ts, and src/cli/gateway.ts, which is the SDK plus what a
+# handler calling a hosted service needs (a manifest never imports it: it loads Effect and Hera).
+# Anything else outside the plugin's own
 # directory is a core internal (src/, ts/, or a root-level file such as
 # harness.ts or gcp.ts) or another plugin, and a plugin that imports it couples
 # to a file a core refactor can move silently; the public/internal split could
@@ -18,7 +20,7 @@
 id: plugin-imports-sdk-only
 language: typescript
 severity: error
-message: A plugin imports eris core only through src/cli/plugin (the plugin SDK), and its own files with ./ . Ask for what you need to be exported there, or keep it inside the plugin.
+message: A plugin imports eris core only through src/cli/plugin (the plugin SDK) or src/cli/gateway (its handler half), and its own files with ./ . Ask for what you need to be exported there, or keep it inside the plugin.
 note: docs/dev/PLUGINS.md#what-a-plugin-may-import
 files:
   - plugins/**/*.ts
@@ -48,9 +50,9 @@ utils:
   # Starts at core's roots or at `/`, or climbs out of the importing file's directory.
   reaches-core:
     regex: ^["'`](/|(src|ts)/)|(^["'`]|/)\.\.(/|["'`]$)
-  # The SDK, and only the SDK: nothing else may precede `src/cli/plugin`.
+  # The SDK's two modules, and only those: nothing else may precede `src/cli/`.
   is-sdk:
-    regex: ^["'`](\.\./)+src/cli/plugin["'`]$
+    regex: ^["'`](\.\./)+src/cli/(plugin|gateway)["'`]$
 rule:
   any:
     - kind: string

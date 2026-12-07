@@ -203,7 +203,7 @@ interface Exchange {
   readonly body?: string | Uint8Array;
   /** Who is unreachable when the exchange fails: the gates store (default) or the asks API. */
   readonly unreachable?: (what: string) => ContractFailure;
-  /** `manual`: a 3xx is the answer, never followed, so the bearer cannot be carried to the host it names. */
+  /** `manual`: a 3xx is the answer, never followed. Every request with a body is sent so, since a 307 would re-post it (a mandate handle included) to the host the reply names. */
   readonly redirect?: "manual";
 }
 
@@ -220,7 +220,7 @@ async function exchange(ep: GatesEndpoint, x: Exchange): Promise<Outcome<Answer>
       headers: { authorization: `Bearer ${ep.token}`, accept: "application/json, application/problem+json", ...x.headers },
       ...(x.body !== undefined ? { body: typeof x.body === "string" ? x.body : new Uint8Array(x.body) } : {}),
       signal: AbortSignal.timeout(x.timeoutMs ?? ep.timeoutMs),
-      ...(x.redirect !== undefined ? { redirect: x.redirect } : {}),
+      ...(x.redirect !== undefined || x.body !== undefined ? { redirect: "manual" as const } : {}),
     });
     status = res.status;
     headers = res.headers;

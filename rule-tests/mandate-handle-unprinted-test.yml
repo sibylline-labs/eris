@@ -28,6 +28,8 @@ invalid:
   - |
     console.log(mandate);
   - |
+    ctx.stderr.write(opened.claimToken);
+  - |
     console.error(append.mandateHandle);
   - |
     console.warn({ mandate });

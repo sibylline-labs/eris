@@ -6,11 +6,21 @@ parsing, the output contract (`--output text|json`, slugged failure blocks)
 and shell completion; every verb group beyond that is a plugin composed in at
 build time.
 
-This build ships one plugin, `eris yak`, which AI coding agents (and people)
-use to file observations about their own tooling: a broken command, a
-misleading doc, a missing capability. A yak is redacted, given a dedup key and
-sent in one bounded request to a Yaks endpoint you configure. It never fails
-the task that filed it.
+This build is the command line for a team running AI coding agents:
+
+| Commands | What they do |
+|---|---|
+| [`eris yak`](docs/YAK.md) | File an observation about the tooling itself: a broken command, a misleading doc, a missing capability |
+| `eris socrates` | Read the team's living docs and submit a decision for review |
+| [`eris doctrine`](docs/DOCTRINE.md), [`eris gate`](docs/GATE.md), [`eris gates init`](docs/GATES.md) | The org's review policy, the receipts that show each gate ran, and the CI check that requires them |
+| [`eris loop`](docs/LOOP.md) | Run an issue as a background agent session that holds the issue's claim |
+| [`eris ask`](docs/ASK.md) | Put a question to the operator and wait for the answer |
+| [`eris mandate`](docs/MANDATE.md) | Request, delegate, spend, inspect and revoke a signed, bounded permission |
+| [`eris bus`](docs/BUS.md) | Subscribe an agent session to tracker, pull request and alert events, and message other sessions |
+| [`eris demeter`](docs/DEMETER.md) | Start, list, attach to and trigger cloud agent runs |
+| [`eris org-skills install`](docs/ORG-SKILLS.md) | Install your org's skills repo for your coding agents |
+
+`eris login` signs in to a hosted service; each command's doc says what it needs.
 
 ## Install
 

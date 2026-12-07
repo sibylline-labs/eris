@@ -1,0 +1,212 @@
+/**
+ * The `/v1/demeter` and `/v1/demeter/github` wire as eris reads it. `GET /runs` answers `{ runs, next_cursor }`.
+ *
+ * Invariants:
+ *  - A status or code the server may grow decodes as a string: a new run state never turns a
+ *    working call into a contract mismatch.
+ *  - A trigger spec keeps every field the server sent, so replacing it loses none.
+ *  - Errors are `ErisError` preconditions (exit 3). No message carries a response body: only a
+ *    server code that matches `SERVER_CODE` is quoted.
+ */
+
+import * as Schema from "effect/Schema";
+import { ErisError } from "@sibylline-labs/hera/cli";
+import { HeraSchema } from "@sibylline-labs/hera/schema";
+import { rateLimitedText } from "../../src/cli/gateway";
+
+export const DEMETER_PROMPT_MAX = 32_768;
+/** The start-run door caps the whole body in bytes, so a prompt within its character cap can still be too big. */
+export const DEMETER_API_BODY_MAX_BYTES = 64 * 1024;
+export const DEMETER_SUBJECT_MAX = 255;
+export const DEMETER_SUBJECTS_MAX = 16;
+export const DEMETER_LABELS_MAX = 16;
+export const DEMETER_ACTIONS_MAX = 8;
+export const DEMETER_RUN_BUDGET_MAX_USD = 100;
+export const DEMETER_RUNS_LIMIT_MAX = 50;
+export const DEMETER_IDEMPOTENCY_KEY_MAX = 128;
+export const DEMETER_COOLDOWN_MIN_S = 60;
+export const DEMETER_COOLDOWN_MAX_S = 86_400;
+export const DEMETER_COOLDOWN_DEFAULT_S = 900;
+
+export const DEMETER_RUN_STATUSES = [
+  "queued",
+  "forking",
+  "granting",
+  "running",
+  "waiting_human",
+  "paused",
+  "budget_exceeded",
+  "cancelled",
+  "settling",
+  "succeeded",
+  "failed",
+] as const;
+
+export const DEMETER_TRIGGER_EVENT_TYPES = ["linear.issue", "logfire.alert"] as const;
+export type DemeterTriggerEventType = (typeof DEMETER_TRIGGER_EVENT_TYPES)[number];
+export const DEMETER_TRIGGER_PRESETS = ["yak-backlog-pickup", "logfire-alert-triage"] as const;
+export type DemeterTriggerPreset = (typeof DEMETER_TRIGGER_PRESETS)[number];
+/** What a preset fills when the matching flag is absent. Labels are names here, resolved to ids before the create. */
+export const PRESET_DEFAULTS: Readonly<
+  Record<
+    DemeterTriggerPreset,
+    {
+      readonly name: string;
+      readonly event_type: DemeterTriggerEventType;
+      readonly actions: ReadonlyArray<string>;
+      readonly labels_any: ReadonlyArray<string>;
+      readonly labels_none: ReadonlyArray<string>;
+    }
+  >
+> = {
+  "yak-backlog-pickup": {
+    name: "Yak backlog pickup",
+    event_type: "linear.issue",
+    actions: ["create"],
+    labels_any: ["Yak"],
+    labels_none: ["routine:skip"],
+  },
+  "logfire-alert-triage": { name: "Logfire alert triage", event_type: "logfire.alert", actions: ["fired"], labels_any: [], labels_none: [] },
+};
+
+/** `GET /v1/yaks/discovery[?team_id=]`, the fields label resolution reads: the teams, and the chosen team's team and workspace labels. */
+export const LinearLabelCatalog = Schema.Struct({
+  teams: Schema.Array(Schema.Struct({ id: Schema.String, key: Schema.String, name: Schema.String })),
+  team_id: Schema.NullOr(Schema.String),
+  labels: Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.String, isGroup: Schema.Boolean })),
+});
+export type LinearLabelCatalog = typeof LinearLabelCatalog.Type;
+
+/** A bare ULID, as the Demeter wire writes member ids (`HeraSchema.MemberId` requires `mem_`). */
+const BareUlid = Schema.String.check(Schema.isPattern(/^[0-9A-HJKMNP-TV-Z]{26}$/, { expected: "a bare ULID" }));
+
+export const DemeterRun = Schema.Struct({
+  run_id: Schema.String,
+  org_id: HeraSchema.OrgId,
+  repo: Schema.String,
+  status: Schema.String,
+  member_id: Schema.NullOr(BareUlid),
+  budget_micro_usd: Schema.Number,
+  spent_micro_usd: Schema.Number,
+  inference_micro_usd: Schema.Number,
+  compute_micro_usd: Schema.Number,
+  error_code: Schema.NullOr(Schema.String),
+  created_at: Schema.String,
+  updated_at: Schema.String,
+});
+export type DemeterRun = typeof DemeterRun.Type;
+
+export const DemeterRunPage = Schema.Struct({ runs: Schema.Array(DemeterRun), next_cursor: Schema.NullOr(Schema.String) });
+export type DemeterRunPage = typeof DemeterRunPage.Type;
+
+export const DemeterTriggerSpec = Schema.StructWithRest(
+  Schema.Struct({ name: Schema.String, repo: Schema.String, preset: Schema.String, enabled: Schema.Boolean }),
+  [Schema.Record(Schema.String, Schema.Unknown)],
+);
+export type DemeterTriggerSpec = typeof DemeterTriggerSpec.Type;
+
+export const DemeterTriggerRecord = Schema.Struct({
+  trigger_id: Schema.String,
+  trigger: DemeterTriggerSpec,
+  created_at: Schema.String,
+  updated_at: Schema.String,
+});
+export type DemeterTriggerRecord = typeof DemeterTriggerRecord.Type;
+export const DemeterTriggerList = Schema.Array(DemeterTriggerRecord);
+
+export const DemeterTriggerDeleted = Schema.Struct({ deleted: Schema.Boolean });
+
+export const DemeterTemplate = Schema.Struct({
+  template_id: Schema.String,
+  repo: Schema.String,
+  status: Schema.String,
+  step: Schema.NullOr(Schema.String),
+  error_code: Schema.NullOr(Schema.String),
+  warmed_at: Schema.NullOr(Schema.String),
+  created_at: Schema.String,
+  updated_at: Schema.String,
+});
+export type DemeterTemplate = typeof DemeterTemplate.Type;
+export const DemeterTemplateList = Schema.Array(DemeterTemplate);
+
+export const DemeterGithubView = Schema.Struct({
+  installation: Schema.NullOr(
+    Schema.Struct({
+      installation_id: Schema.Number,
+      account: Schema.String,
+      bound_at: Schema.String,
+      suspended: Schema.Boolean,
+      installed_repos: Schema.Array(Schema.String),
+      allowed_repos: Schema.Array(Schema.String),
+    }),
+  ),
+});
+export type DemeterGithubView = typeof DemeterGithubView.Type;
+
+export const DemeterInstallStart = Schema.Struct({ authorize_url: Schema.String, state: Schema.String });
+
+/** `POST /runs/:id/attach`: the password is wrapped `Redacted` at the gateway, the one place it is read. */
+export const DemeterAttachReply = Schema.Struct({
+  token: Schema.String.check(Schema.isPattern(/^[\x21-\x7e]{16,512}$/, { expected: "a printable attach token" })),
+  expires_at: Schema.String.check(Schema.isPattern(/^\d{4}-\d{2}-\d{2}T[0-9:.+Z-]{1,24}$/, { expected: "an ISO-8601 time" })),
+});
+
+/** The only shape of a server error code a message may quote. */
+export const SERVER_CODE = /^[a-z][a-z0-9_]{0,63}$/;
+
+const precondition = (slug: string, what: string, fix: string): ErisError =>
+  ErisError.precondition(slug, { what, fix, docs: `docs/ERRORS.md#${slug}` });
+
+export const demeterLoginRequired = (code: string): ErisError =>
+  precondition("eris-login-required", `the Demeter API rejected the stored login token (${code})`, "Run 'eris login' to sign in.");
+
+export const demeterEntitlementLapsed = (op: string, code: string): ErisError =>
+  precondition(
+    "demeter-entitlement-lapsed",
+    `the Demeter API refused ${op}: the org's demeter entitlement does not admit it (HTTP 402, ${code})`,
+    "Enable or renew the org's Demeter entitlement. If Demeter was never enabled ('none'), all calls including reads return 402; if it lapsed after being enabled, reads, cancel, triggers delete and connect-github unbind stay open.",
+  );
+
+export const demeterForbidden = (op: string, code: string): ErisError =>
+  precondition(
+    "demeter-forbidden",
+    `the Demeter API forbade ${op} (HTTP 403, ${code})`,
+    "Sign in with 'eris login' as a human member; GitHub, trigger and template verbs need the admin role.",
+  );
+
+export const demeterRefused = (op: string, status: number, code: string): ErisError =>
+  precondition(
+    "demeter-refused",
+    `the Demeter API refused ${op} (HTTP ${status}, ${code})`,
+    "Check the arguments and the code against docs/DEMETER.md; a 404 can also mean the route is not deployed yet.",
+  );
+
+export const demeterRateLimited = (op: string, retryAfterMs: number | null): ErisError =>
+  precondition("demeter-rate-limited", `the Demeter API rate-limited ${op} (HTTP 429, ${rateLimitedText({ retryAfterMs })})`, "Wait, then run the command again.");
+
+export const demeterUnreachable = (what: string): ErisError =>
+  precondition(
+    "demeter-unreachable",
+    what,
+    "Check connectivity to the gateway and retry. A write may have reached the server: read the state back first (for run, 'eris demeter runs').",
+  );
+
+export const demeterContractMismatch = (what: string): ErisError =>
+  precondition("demeter-contract-mismatch", what, "Upgrade eris, or check the deployed Demeter version against docs/DEMETER.md.");
+
+export const demeterTriggerNotFound = (id: string): ErisError =>
+  precondition("demeter-refused", `no trigger ${id} in this org (trigger_not_found)`, "Run 'eris demeter triggers list' to see the trigger ids.");
+
+export const demeterLabelLookup = (what: string): ErisError =>
+  precondition(
+    "demeter-label-lookup",
+    `the Linear label lookup failed: ${what}. No trigger was created`,
+    "Check 'eris yak discover labels --team <KEY>' (it needs an admin and the org's Eris Yaks Linear connection), or pass label ids with no --team.",
+  );
+
+export const demeterLabelUnresolved = (what: string): ErisError =>
+  precondition(
+    "demeter-label-unresolved",
+    `${what}. No trigger was created`,
+    "Run 'eris yak discover labels --team <KEY>', then pass a name that matches one label, or the label's id.",
+  );

@@ -1,0 +1,12 @@
+id: mandate-handoff-stdout-only
+valid:
+  - 'yield* emitBearerLine(hctx, [minted.mandateHandle]);'
+  - 'yield* emitBearerJson(hctx, { handle: minted.mandateHandle });'
+  - 'emitBearerLine(hctx, fields);'
+  - 'const emit = (x) => emitSomethingElse(ctx.stderr, x);'
+invalid:
+  - 'yield* emitBearerLine((s) => ctx.stderr.write(s), [opened.claimToken]);'
+  - 'yield* emitBearerLine(ctx.stderr.write, [opened.claimToken]);'
+  - 'yield* emitBearerJson(ctx, { handle: minted.mandateHandle });'
+  - 'emitBearerLine(sink, fields);'
+  - 'emitBearerJson({ stdout: (s) => ctx.stderr.write(s) }, record);'

@@ -3,9 +3,10 @@
 eris is a TypeScript CLI run under bun. A POSIX `sh` shim (`eris`) execs the router
 (`src/main.ts`), which routes every command line. Core supplies the registry, argv parsing, the
 output contract and shell completion; verb groups are plugins composed at build time
-(`plugins/index.ts`). This build ships two plugins, `plugins/yak/` (`eris yak`, and `eris login` /
-`eris logout` for its token) and `plugins/socrates/` (`eris socrates submit`), and one workspace package, `packages/yak-contract/` (the Yaks wire
-contract v2).
+(`plugins/index.ts`). This build's plugins are yak
+(which also holds `eris login` and `eris logout`), socrates, doctrine, org-skills, gates, gate, loop, ask,
+mandate, bus and demeter. `packages/` holds the workspace packages other repositories import, the wire
+contracts among them.
 
 ## Commands
 
@@ -37,7 +38,8 @@ on PATH (`tests/required-tools.txt`).
 - **The registry names every verb.** A handler reads its flags and operands from its row through
   the parser (`readVerbArgs` in core, `readArgs` from the SDK in a plugin), never from argv by
   hand. The `adhoc-argv-parse` rule holds this.
-- **A plugin imports core only through the SDK**, `src/cli/plugin.ts`. Its manifest
+- **A plugin imports core only through the SDK**, `src/cli/plugin.ts`, or from handler code its
+  Hera-loading half, `src/cli/gateway.ts`. Its manifest
   (`index.ts`) is data plus lazy handler thunks, because it loads on every command line,
   completion included. The `plugin-imports-sdk-only` and `plugin-manifest-lazy-handlers` rules
   hold this.
@@ -58,6 +60,10 @@ on PATH (`tests/required-tools.txt`).
   a denylist file kept outside the repo (`--denylist <file>`). A test fixture that needs a
   token-shaped value assembles it at runtime (`"ghp" + "_…"`), so no literal trips a secret
   scanner.
+- **A mandate handle is a bearer.** It is read, sent and printed only in the files the `mandate-*` rules
+  name; everywhere else it is `Redacted`.
+- **Tests never touch the machine's bus.** A bus test runs its daemon under its own `HOME` or
+  `ERIS_BUS_DIR`; `tests/helpers/blackbox.ts` strips the caller's.
 - **Tests sit at seams and pass the value gate**: each test's leading comment names the failure
   that turns it red and where that failure is observed. Loopback HTTP comes from a real
   `Bun.serve` in the test, never a PATH `curl` fake for code that calls `fetch()`. Scratch
@@ -79,4 +85,6 @@ Read the file for the area you are touching before you change it:
 | Output contract | `docs/OUTPUT-CONTRACT.md` |
 | Error slugs | `docs/ERRORS.md` |
 | `eris yak` | `docs/YAK.md` |
+| `eris ask`, `mandate`, `bus`, `demeter` | `docs/ASK.md`, `docs/MANDATE.md`, `docs/BUS.md`, `docs/DEMETER.md` |
+| `eris gates init`, `eris org-skills` | `docs/GATES.md`, `docs/ORG-SKILLS.md` |
 | `eris --version`, `eris update` | `docs/UPDATE.md` |

@@ -1,21 +1,24 @@
 # A mandate handle (`mnd_<org>_<secret>`) is a bearer capability: whoever holds the raw string can
-# spend the mandate. eris reads the raw string in one place (`plugins/gate/mandate.ts`), validates
-# its shape, wraps it in `effect/Redacted`, and unwraps it in one place
-# (`packages/gates-contract/src/client.ts`) when serializing the `POST /v1/gates/receipts` body.
+# spend the mandate. Each plugin that takes one reads the raw string in one file
+# (`plugins/gate/mandate.ts`, `plugins/mandate/handle.ts`), validates its shape and wraps it in
+# `effect/Redacted`. It is unwrapped where it leaves: `packages/gates-contract/src/client.ts` (the
+# receipt body), `plugins/mandate/handoff.ts` (the stdout payload of `eris mandate request` and
+# `mint`), and the request bodies of `plugins/mandate/gateway.ts`, each with its own ignore comment.
+# `plugins/mandate/handle.ts` also unwraps one to check that a reply does not echo it.
 #
 # Two rules keep the raw string confined:
 #  1. `mandate-handle-confined`: forbids unwrapping `Redacted.value`, aliasing `effect/Redacted`,
-#     re-exporting it, dynamic-importing it, or barrel-importing `effect` outside `client.ts`.
+#     re-exporting it, dynamic-importing it, or barrel-importing `effect` outside those files.
 #  2. `mandate-handle-single-reader`: forbids reading `ERIS_MANDATE`, `MANDATE_ENV`, or `"--mandate"`
-#     outside `plugins/gate/mandate.ts`.
+#     outside the two reader files.
 #
 # Its sibling `rules/mandate-handle-unprinted.yml` keeps handle-named values out of every print,
 # log, error, template, concatenation, and JSON serialization.
 id: mandate-handle-confined
 language: typescript
 severity: error
-message: A mandate handle is unwrapped or effect/Redacted is aliased outside packages/gates-contract/src/client.ts.
-note: Keep the handle wrapped in effect/Redacted until appendReceipt serializes mandate_handle.
+message: A mandate handle is unwrapped or effect/Redacted is aliased outside the files that send or hand over one.
+note: Keep the handle wrapped in effect/Redacted until the request body or the stdout payload that carries it.
 files:
   - packages/**/*.ts
   - plugins/**/*.ts
@@ -23,6 +26,8 @@ files:
   - ts/**/*.ts
 ignores:
   - packages/gates-contract/src/client.ts
+  - plugins/mandate/handle.ts
+  - plugins/mandate/handoff.ts
 rule:
   any:
     # Redacted.value(...) / Redacted.value<T>(...) / Redacted.value?.(...) / const fn = Redacted.value / E.Redacted.value
@@ -121,8 +126,8 @@ rule:
 id: mandate-handle-single-reader
 language: typescript
 severity: error
-message: ERIS_MANDATE or --mandate is read outside plugins/gate/mandate.ts. Resolve the handle through resolveMandateSkip or resolveMandateRecord.
-note: Only plugins/gate/mandate.ts reads ERIS_MANDATE and flags["--mandate"].
+message: ERIS_MANDATE or --mandate is read outside plugins/gate/mandate.ts and plugins/mandate/handle.ts. Resolve the handle through the plugin's own reader.
+note: Those two files alone read ERIS_MANDATE and flags["--mandate"].
 files:
   - packages/**/*.ts
   - plugins/**/*.ts
@@ -130,6 +135,7 @@ files:
   - ts/**/*.ts
 ignores:
   - plugins/gate/mandate.ts
+  - plugins/mandate/handle.ts
 rule:
   all:
     - any:

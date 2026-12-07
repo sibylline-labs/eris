@@ -1940,7 +1940,8 @@ session, or record the skip with `--authorized`. The handle is never printed. Se
 `unknown_mandate` (404): no mandate matches the handle (a mistyped handle, or one minted in another
 environment). No receipt was stored. Exit status 3. Fix: ask the mandate's holder for a handle that
 covers this act from this session, or record the skip with `--authorized`. The handle is never
-printed. See [GATE.md](GATE.md#skip).
+printed. See [GATE.md](GATE.md#skip). `eris mandate inspect` and `revoke` also raise it for an id this
+login may not see: the service answers an unknown id and a hidden one alike.
 
 ### mandate-revoked
 
@@ -2015,6 +2016,659 @@ nothing. On `skip` with no `--authorized` beside it, `eris gate check` reads it 
 handle is not `mnd_<org ULID>_<43 base64url>`. Nothing was sent, and the handle is never printed.
 Exit status 3. Fix: pass the handle the mandate's holder gave you, unchanged, in `--mandate` or
 `ERIS_MANDATE`.
+
+### ask-budget-exceeded
+
+The asking session already holds its budget of open asks (`policy.ask.session_budget`
+in the org's pulled `doctrine.md`, default 5, max 20), so the service
+refused the create (409 `ask_budget_exceeded`). The `ERROR` line lists each open
+ask as `<id> <issue> <question>`. Exit status 3. Fix: wait for an open ask to be
+answered (`eris ask list --open`), withdraw a superseded ask (`eris ask withdraw <id>`),
+or batch related questions before asking another.
+
+### ask-closed
+
+The ask is no longer open. From `eris ask wait`: it was withdrawn
+before anyone answered, so there is no answer to return. From `eris ask
+withdraw`: it was already answered or withdrawn (409); an answer
+stands. Exit status 3. Fix: read the record with `eris ask list --issue <KEY>`;
+raise a new ask if the question still stands.
+
+### ask-human-required
+
+`eris ask withdraw` on a one-way ask from a service token: the service lets only a
+person (a `user` principal) withdraw, or answer, a one-way ask (403
+`human_required`). Nothing changed. Exit status 3. Fix: leave the
+ask for the operator, or have a person signed in with `eris login` withdraw it.
+
+### ask-not-found
+
+The asks API holds no ask with that id for your org (404). Exit status 3. Fix:
+use the id `eris ask` printed, or find it with `eris ask list --issue <KEY>`.
+
+### ask-usage
+
+`eris ask` refused its arguments before any request: a blank question, an
+`--issue` that is not a Linear key, a single `--option` (an ask has none, for
+free text, or at least two), an option id that is not lowercase letters, digits,
+`-` or `_` (at most 40) or a label that is not one line, two options with one id,
+a `--recommend` that is not one of the option ids, a `--door` other than
+`one-way` or `two-way`, a `--pr` that is not a positive integer, a `wait` or
+`withdraw` with no id, or a `wait --timeout` that is not `<n>s`, `<n>m` or `<n>h`.
+The block's `what` names the argument and what it expected. The refusal comes
+from decoding the arguments, before the login is read or anything is sent. Exit
+status 2. Fix: `eris ask --help` documents every flag (docs/ASK.md).
+
+### ask-wait-timeout
+
+`eris ask wait --timeout` elapsed while the ask was still open. The ask stays
+open and can still be answered; nothing was changed. Exit status 124. Fix: wait
+again (`eris ask wait <id>`), or withdraw it (`eris ask withdraw <id>`).
+
+### bus-already-running
+
+Another `eris bus run` holds `bus.lock` in the bus directory (`$ERIS_BUS_DIR`,
+else `~/.eris`; the lock is stale only when its holder PID is dead). The daemon
+API returns it to its caller. `eris bus run` itself never exits with it: it names the
+running daemon on stderr and exits 0. Nothing was changed: the running one keeps
+its socket and its hub connection. Fix: use the running one (`eris bus status`),
+or replace it with this eris: `eris bus run --replace --detach`.
+
+### bus-bad-pattern
+
+The daemon refused the pattern: it is neither a bus subject
+(`linear:issue:ABC-1`, `linear:document:<slug>`, `logfire:project:<slug>`) nor a
+`gh:`, `linear:` or `logfire:` prefix ending in its only `*`
+(`linear:issue:*`, `linear:document:*`, `logfire:alert:*`). `*` alone and `g*` are refused. Exit status 3. Fix: pass a
+subject or a glob ([BUS.md](BUS.md#patterns)).
+
+### bus-channel-unbound
+
+`eris bus pending --channel-session <id>` or `eris bus ack c<seq>` named a
+session the bus daemon holds no channel binding for: it was never bound, or its
+binding expired 24 h after its last `eris bus bind`. Exit status 3.
+Fix: bind it with `eris bus bind --channel-session <id>` (a prompt hook can run it
+on every prompt), then retry.
+
+### bus-channels-disabled
+
+`eris bus send` got HTTP 404 from the gateway's publish route: fleet channels are
+not enabled for the org, or the gateway has no bus bound. Nothing was published.
+Exit status 3. Fix: ask the org admin to enable bus channels for the org.
+
+### bus-direct-env-invalid
+
+`ERIS_BUS_DIRECT` is set to something other than `1` or `0`. Nothing was opened.
+Exit status 3. Fix: set `ERIS_BUS_DIRECT=1` to connect straight to the gateway with a
+lease, or `0` (or unset it) to use the local bus daemon.
+
+### bus-direct-mode
+
+`ERIS_BUS_DIRECT=1` connects straight to the gateway with a lease and runs no local
+bus daemon, and the command you ran talks to one (`subscribe`, `unwatch`, `ack`,
+`pending`, `run --detach`). No daemon was started. Exit status 3. Fix: unset
+`ERIS_BUS_DIRECT` to use the local daemon, or use a command that speaks the direct
+transport.
+
+### bus-direct-url-required
+
+`ERIS_BUS_LEASE` is set but `ERIS_BUS_URL` is missing, or it is not an https URL
+(http is allowed only on `localhost`, `127.0.0.1` or `[::1]`). The lease goes only to
+the host that URL names, never to a default host, so nothing was sent. Exit status 3.
+Fix: set `ERIS_BUS_URL` to the gateway's https URL the lease was minted against.
+
+### bus-handover-failed
+
+`eris bus run --replace` could not get the running daemon to let go of the bus
+directory, for one of two reasons:
+
+- it still held `bus.lock` 10 s after the `handover` request or after SIGTERM,
+  for example a daemon that holds the lock with nothing listening on its socket,
+  which is never signalled;
+- the lock names a PID whose command line is not an `eris bus run`, so nothing
+  was signalled.
+
+Exit status 3. Fix: if the PID named in the message is the bus daemon, stop it
+yourself (`kill <pid>`), then run `eris bus run --detach`.
+
+### bus-hub-unreachable
+
+`eris bus pull`, `eris bus unsubscribe`, `eris bus lease` or `eris bus send` could not finish a call to the hub: the connection did not open
+(or the gateway answered with a status this verb has no fix for: for `eris bus pull`
+anything other than 401, 402, 403 or 404, for `eris bus unsubscribe` anything other than 401, 402 or 403,
+such as a 404, a 429 or a 5xx), the hub sent nothing for 10 s, it closed the socket before the replay
+ended, another `eris bus pull` on this host took over the connection, or it
+sent a replay page this eris cannot use. The pull tries once and retries
+nothing. Exit status 3 (1 for `eris bus send`, for anything but 400, 401, 402,
+403, 404, 413 or 429; the publish may or may not have been taken). Fix: re-run
+in a moment (`eris bus send` with the same `--id`, which the hub delivers once). The daemon and the other bus
+verbs are unaffected; if it persists, check the gateway's status.
+
+### bus-lease-forbidden
+
+`eris bus lease` called the gateway's lease route and was refused with HTTP 402 or
+403: the login has no `bus` write scope or entitlement, or it is a service token (a
+lease is minted by a member). Nothing was minted. Exit status 3. Fix: sign in as a
+member of an org entitled to the bus (`eris login`), or ask the org admin to grant it.
+
+### bus-lease-invalid
+
+A direct-mode command found no usable `ERIS_BUS_LEASE`: it is unset, or it is not an
+`obl_<org>_<secret>` lease. Nothing was sent. Exit status 3. Fix: mint one with
+`eris bus lease --subscribe <pattern>` and export it as `ERIS_BUS_LEASE`.
+
+### bus-lease-unavailable
+
+`eris bus lease` called the gateway's lease route and got HTTP 404: fleet channels
+are not enabled for the org, or the gateway has no bus bound. Nothing was minted.
+Exit status 3. Fix: ask the org admin to enable bus channels for the org.
+
+### bus-limit
+
+A bound was reached: the daemon holds 64 sessions, or the session holds 32
+patterns. Nothing was added. Exit status 3. Fix: drop finished patterns with
+`eris bus unwatch <subject|glob>...` (or `--all`), use a broader glob in place
+of several patterns, or close sessions you no longer need.
+
+### bus-lock-failed
+
+`eris bus run` could not create `~/.eris` or `~/.eris/bus.lock`: `~/.eris` is a
+file, or is not a directory you own and can write, or `$HOME` is not writable. Nothing was started. Exit status 3. Fix: check it with
+`ls -ld ~/.eris`, make it writable by you, and run `eris bus run` again.
+
+### bus-no-session
+
+No session is attached under `--session`'s PID, or under any PID in the
+caller's process ancestry, with the caller's session key (`--session-key`, or
+none). A session is a connection on `bus.sock` that sent `attach` and stays open.
+The Claude Code shim attaches keyless under its parent PID. A multi-session host
+(`opencode serve`) attaches each session under its own key, and only that key
+finds it. Exit status 3. Fix: run the command from inside the session, or pass
+`--session <pid>` (and `--session-key <key>` for a keyed session) for an attached
+session.
+
+### bus-not-running
+
+Nothing answered on the bus directory's `bus.sock`: no daemon listens there, it
+did not answer within 5 s, or it closed the connection first. `eris bus status`
+reports this, because it never starts a daemon. `subscribe`, `ack`, `pending`
+and `channel` start one themselves, so they report it only when a daemon they
+found went away between the check and the request. Nothing was registered. Exit
+status 3. Fix: start the daemon, `eris bus run --detach`.
+
+### bus-protocol
+
+The running `eris bus run` and this eris disagree on the `bus.sock` protocol:
+the daemon answered with a line this eris cannot read, answered a different
+operation, or refused the request line. Usually a daemon started from an older
+or newer eris, including one from before `eris bus status` existed. Exit status
+3. Fix: replace the running daemon with this eris, `eris bus run --replace
+--detach`.
+
+### bus-pull-forbidden
+
+`eris bus pull` connected to the gateway's bus route and was refused with HTTP
+402, 403 or 404: the login has no `bus` read scope or entitlement, the token is
+a service token (the bus serves members), or the gateway has no bus bound for
+the org. Nothing was read. Exit status 3. Fix: sign in as a member of an org
+entitled to the bus (`eris login`), or ask the org admin to grant it.
+
+### bus-send-forbidden
+
+`eris bus send` was refused by the gateway with HTTP 402 or 403: the login may not
+publish to that subject (`scope_denied`), may not wake the recipient or invite its
+reply (`wake_forbidden`), or is not a member of an org entitled to the bus
+(`member_required`, or a service token). Nothing was published. Exit status 3.
+Fix: send to a subject your login may reach, or ask the org admin for the bus
+write grant.
+
+### bus-send-invalid
+
+`eris bus send` or `eris bus duck` built a message that is not a valid `bus-channel@1` message: no
+`--to`, a `--to` that is not a channel subject, a `--kind` or `--delivery` outside
+the listed values (`duck.context` only as `context`), a malformed `--reply-to` or
+`--id`, or a body that is empty, over 2048 UTF-8 bytes or holds a control
+character; or the hub refused the message with HTTP 400 or 413 (over the org's
+message size limit). Nothing was published. Exit status 2. Fix: correct the flags
+or the body; see `eris bus send --help`.
+
+### bus-send-rate-limited
+
+`eris bus send` was refused with HTTP 429: this sender passed the org's channel
+publish rate (`dials_bus.publish_rate_per_min`). The message names the wait the
+hub sent in `Retry-After`. Nothing was published. Exit status 1. Fix: wait that
+long and send again with the same `--id`, which the hub delivers once.
+
+### bus-send-secret
+
+`eris bus send` found a credential prefix (`ghp_`, `github_pat_`, `sk_`, `sib_`,
+`sibdc_`, `oly_`, `obl_`, `lin_api_`, `mnd_`, `mct_`) in the body and refused it before reading the
+login or sending anything. The message names the prefix, never the body. Exit
+status 2. Fix: remove the credential from the body (the bus carries no secrets),
+and rotate it if it was shared anywhere else.
+
+### bus-socket-path
+
+The bus socket path (`<bus directory>/bus.sock`: `$ERIS_BUS_DIR`, else
+`$HOME/.eris`, for the default org, and `orgs/<org id>` under it for another
+org, which adds 32 bytes) is longer than 103 bytes, the longest unix socket path
+macOS accepts. The daemon refuses before it takes the lock or opens the store; a
+detached start has already created the (empty) bus directory. Exit status 3.
+Fix: use a shorter `HOME` or `ERIS_BUS_DIR`.
+
+### bus-start-failed
+
+The `eris bus run` that a bus verb started in the background exited non-zero
+before it answered on `bus.sock`. Usually the store was refused
+(`bus-store-version`, `bus-store-corrupt`) or the bus directory is not writable
+(`bus-lock-failed`). Its own failure block is at the end of `bus.log` in the bus
+directory. Exit status 3. Fix: read the end of `bus.log`, fix what it names, and
+run the command again.
+
+### bus-store-corrupt
+
+`~/.eris/bus.sqlite` holds a `meta.machine_id` that is not a bus machine id, so
+the daemon cannot tell the hub which machine it is. Nothing was connected. Exit
+status 3. Fix: move `bus.sqlite` aside to start a fresh store, which mints a new
+machine id; the hub starts a new machine's cursor at the head, so events the old
+store had not acked are not pushed again.
+
+### bus-store-version
+
+`~/.eris/bus.sqlite` carries a schema version newer than this eris knows: a
+newer eris wrote it. Nothing was migrated. Exit status 3. Fix: upgrade eris
+(`eris update`), or move `bus.sqlite` aside to start a fresh store. A fresh
+store mints a new machine id, and the hub starts a new machine's cursor at the
+head, so events the old store had not acked are not pushed again.
+
+### bus-hub-refused
+
+The gateway refused `eris bus run`'s hub upgrade with a 401 or 403 (the
+`eris login` token is expired or revoked, or was minted before the org's bus
+entitlement and carries no bus scope: problem `code` `invalid_token`,
+`scope_denied`, …). The same token would be refused again, so the daemon stops
+reconnecting, stays up, and reports it: a `bus.hub_refused {status,
+problem_code, fix}` line on its log, and in `eris bus status` as `hub  refused`
+with a `refused  <status> <code>` row and the fix. Other refusals (402, 429,
+5xx) and an unreachable host keep the capped reconnect backoff and log their
+`status` and `problem_code` on `bus.connect_failed`. Not a failure block: the
+daemon and `eris bus status` exit 0. Fix: re-run `eris login`, then
+`eris bus run --replace` (add `--detach` to keep it in the background).
+
+### bus-roster-unavailable
+
+`eris bus roster` has no live roster to show: no bus daemon answers on this
+directory's `bus.sock` (or it took more than 2 s, or it predates the roster op),
+the daemon's hub connection is not `connected`, or the hub has sent no roster
+since the daemon last connected. Nothing is printed: no answer is never an empty
+roster. Exit status 1. Fix: start the daemon (`eris bus run --detach`), check its
+hub link with `eris bus status`, and run `eris bus roster` again once it is
+connected; replace a daemon from an older eris with `eris bus run --replace --detach`.
+
+### bus-unknown-event
+
+`eris bus ack` named an id the bus store does not hold (every such id is
+listed; the known ids of the same call were marked), or a `c<seq>` the bound
+session's channel store does not hold. The id is the event
+line's `id` (the hub `seq`); the store holds only what the hub pushed to this
+machine's `eris bus run`. Exit status 3. Fix: ack an id a session received.
+
+### bus-unresponsive
+
+A daemon holds `bus.lock` (its PID is alive) but nothing answered on `bus.sock`
+before the deadline, or nothing listens there at all (`eris bus status`). It is still starting, it is wedged, or the PID was reused
+by another process after the daemon died without releasing the lock. Nothing
+was changed. Exit status 3. Fix: `eris bus run --replace --detach`, which asks
+the holder to hand over, and stops it with SIGTERM only when its command line is
+an `eris bus run`.
+
+### bus-unsubscribe-forbidden
+
+`eris bus unsubscribe` called the gateway's bus machines route and was refused
+with HTTP 402 or 403: the login has no `bus` write scope or entitlement, the
+token is a service token (the bus serves members), or the machine belongs to
+another member and the login is not an org admin. Nothing was removed. Exit
+status 3. Fix: sign in as a member of an org entitled to the bus (`eris login`);
+removing another member's machine needs an org admin.
+
+### bus-usage
+
+`eris bus` refused its arguments before opening the socket: a subcommand it
+does not have, no pattern, a pattern longer than 255 characters, both patterns
+and `--all` (or neither) on `eris bus unwatch`, no id, an id
+that is not a positive integer, a `--session` that is not a positive PID, or, for
+`eris bus pull`, a `--limit` outside 1 to 200, a `--since` that is neither a seq nor a
+duration, or a `--type` or `--action` the bus does not emit. The
+block's `what` names the argument. Exit status 2. Fix: `eris bus --help`,
+`eris bus subscribe --help`, `eris bus unwatch --help` or `eris bus ack --help` ([BUS.md](BUS.md)).
+
+### demeter-contract-mismatch
+
+The Demeter API answered a 2xx whose body eris does not understand. Exit 3.
+
+Fix: Upgrade eris, or check the deployed Demeter version against [DEMETER.md](DEMETER.md).
+
+### demeter-entitlement-lapsed
+
+The Demeter API answered HTTP 402: the org's `demeter` entitlement does not admit this operation (`none`: never enabled, so all calls including reads return 402; `lapsed`: previously enabled, so entitled writes return 402 while reads, `cancel`, `triggers delete` and `connect-github unbind` stay open). Exit 3.
+
+Fix: Enable or renew the org's `demeter` entitlement. If Demeter was never enabled, every endpoint (reads included) is gated; once enabled and later lapsed, reads, `cancel`, `triggers delete` and `connect-github unbind` stay open.
+
+### demeter-forbidden
+
+The Demeter API answered HTTP 403 (for example `admin_required`, `human_required` or `not_run_owner`). Exit 3.
+
+Fix: Sign in with `eris login` as a human member; GitHub, trigger and template verbs need the admin role.
+
+### demeter-label-lookup
+
+`demeter triggers create --team` could not read the Linear label catalog (`GET /v1/yaks/discovery`): a refusal, a failure, a redirect or an unexpected body. No trigger was created. Exit 3.
+
+Fix: Check `eris yak discover labels --team <KEY>` (it needs an admin and the org's Eris Yaks Linear connection), or pass label ids with no `--team`.
+
+### demeter-label-unresolved
+
+A `--label`, `--labels-none` or `--team` value did not name exactly one label or team, or one label was in both lists. No trigger was created. Exit 3.
+
+Fix: Run `eris yak discover labels --team <KEY>`, then pass a name that matches one label, or the label's id.
+
+### demeter-opencode-missing
+
+`eris demeter attach` could not start `opencode`. When it is not on `PATH`, no attach password is minted. Exit 3.
+
+Fix: Install OpenCode V2 and run the command again.
+
+### demeter-rate-limited
+
+The Demeter API answered HTTP 429. eris does not retry. Exit 3.
+
+Fix: Wait for the window the message names, then run the command again.
+
+### demeter-refused
+
+The Demeter API refused the call with another 4xx (the code is in the message), no trigger has the id given, or a delete reported that nothing was deleted. A 404 can also mean the route is not deployed. Exit 3.
+
+Fix: Check the arguments and the code against [DEMETER.md](DEMETER.md).
+
+### demeter-unreachable
+
+The Demeter API could not be reached, timed out, answered a 5xx, or redirected. Exit 3.
+
+Fix: Check connectivity to the gateway. A write may have reached the server: read the state back before repeating it.
+
+### demeter-usage
+
+An `eris demeter` argument did not match what the verb takes: a repository that is not `owner/repo`, an id that is not a ULID, a budget, limit or status out of range, or a destructive verb without `--yes`. Nothing was sent. Exit 2.
+
+Fix: Run `eris demeter <command> --help` and pass the arguments it names.
+
+### gate-remediate-exhausted
+
+`eris gate remediate` found that round `max_rounds` was re-reviewed and still
+has open `blocking`/`major` findings. It recorded a `remediate` `BLOCKING`
+receipt that lists every round's report, or found one already recorded, and
+launched nothing. Exit status 3. Fix: a human reads the rounds and signs off
+with `eris gate record remediate --issue <KEY> --verdict PASS --artifact <note>
+--authorized "<name> asked: <request>"`. See [GATE.md](GATE.md#remediate).
+
+### gate-remediate-launch-failed
+
+`eris gate remediate` could not start the round: its in-process
+`eris loop launch` failed (the launch's own slug and line are quoted, for example
+`loop-launch-failed` or `linear-issue-claimed`), or the working directory is not a
+git checkout. Nothing was recorded, and a claim the launch reserved was released,
+so the round is not used up. Exit status 3. Fix: fix what the quoted line names
+and run it again. See [GATE.md](GATE.md#remediate).
+
+### gate-remediate-raced
+
+Another `eris gate remediate` on the same issue holds its lock
+(`<git-common-dir>/eris/remediate-<KEY>.lock`, taken over after 10 minutes).
+Nothing was launched. Exit status 3. Fix: run it again once the other caller
+finishes; it then reports the open round as `pending`.
+
+### gates-init-eris-yaml-invalid
+
+`eris gates init` found an `eris.yaml` it cannot add `repo.org` to without
+rewriting it: the file is not valid YAML, its top level is not a mapping, or its
+`repo` key is not a mapping. Exit status 3, nothing written. Fix: repair
+`eris.yaml` (or move it aside so a minimal one is created), then run again.
+
+### gates-init-not-a-repo
+
+`eris gates init` ran outside a git checkout. It scaffolds one repo (the files
+sit at its root), so it will not guess a directory to write into. Exit status 3,
+nothing written. Fix: run it from inside the repo.
+
+### gates-init-org-conflict
+
+`eris.yaml` already names a different `repo.org` than the one `eris gates init`
+resolved (from `--org`, or the sign-in). Re-pointing a repo at another org
+re-routes its policy and tokens, so the verb refuses before writing any file.
+Exit status 3. Fix: run without `--org` to keep the org `eris.yaml` names, or
+change `repo.org` in `eris.yaml` yourself if the repo really moves orgs.
+
+### gates-init-org-unknown
+
+`eris gates init` could not tell which org to write as `repo.org`: no `--org`
+was given and `eris login` names no org for this directory (not signed in, a
+legacy token with no `sib_<org>_...` claim, or an org this machine holds no
+bearer for), or `--org` is not an org id (26 Crockford base32 characters, as
+`eris whoami` prints). An existing `repo.org` in `eris.yaml` stands in when the
+sign-in cannot answer. Exit status 3, nothing written. Fix: pass `--org <ulid>`,
+or run `eris login`.
+
+### gates-init-ruleset-failed
+
+`eris gates init --apply-ruleset` could not create the repository ruleset that
+requires the `gates` check. Either the `origin` remote is absent or not a GitHub
+repository, or `gh api` failed: `gh` is not installed or signed in, the token
+lacks admin rights on the repo's rulesets, or the call timed out. The failure
+text carries `gh`'s first stderr line. A failure before the files are written
+(the remote, the ruleset listing) writes nothing; a failure creating the
+ruleset leaves the files written. Exit status 3. Fix: `gh auth login` with an
+account that can administer the repo, then run with `--apply-ruleset` again; the
+verb is idempotent and an existing `gates` ruleset is left as is.
+
+### gates-init-unwritable
+
+`eris gates init` could not write one of its files (a read-only path, or a path
+component that is a file). Files written before it stay; the verb is idempotent.
+Exit status 3. Fix: make the path writable and run again.
+
+### gates-init-usage
+
+`eris gates init` was handed arguments its row does not accept. Exit status 2,
+nothing written. Fix: `eris gates init [--org <ulid>] [--apply-ruleset]
+[--dry-run]`; see [GATES.md](GATES.md).
+
+### mandate-already-claimed
+
+`eris mandate request --wait`: the request's handle was already claimed
+(`already_claimed`, 409). A handle is shown once, so a claim whose answer was
+lost cannot be repeated. Exit status 3. Fix: request again. See
+[MANDATE.md](MANDATE.md#request).
+
+### mandate-already-signed
+
+`eris mandate request`: the service answered `already_signed` (409): the request
+was already signed. Exit status 3. Fix: claim it with the token printed when it
+was opened, or request again. See [MANDATE.md](MANDATE.md#request).
+
+### mandate-contract-mismatch
+
+`eris mandate use`, `request`, `mint`, `revoke` or `inspect`: the Mandate API answered with an unexpected HTTP status or a
+body `mandate-contract/v1` does not describe, or with a body that carried a mandate
+bearer (a handle or claim token) it was not built to return; nothing is printed.
+Exit status 3. Fix: update eris (`eris update`); if it persists, the service and this
+client disagree on `mandate-contract/v1`. See [MANDATE.md](MANDATE.md).
+
+### mandate-handle-missing
+
+The verb needs a handle, and neither its flag (`--mandate`, or `--parent` on
+`eris mandate mint`) nor `ERIS_MANDATE` carried one.
+Nothing was sent. Exit status 3. Fix: pass `--mandate <mnd_ handle>` or export
+`ERIS_MANDATE` and re-run. See [MANDATE.md](MANDATE.md).
+
+### mandate-invalidate-unsupported
+
+`eris mandate revoke --invalidate`: the Mandate service has no invalidate mode
+(it ends a mandate and its live children, `mode=end`), so the flag is refused
+before anything is sent. Exit status 3. Fix: run `eris mandate revoke
+<mandate_id>` without `--invalidate`. See [MANDATE.md](MANDATE.md#revoke).
+
+### mandate-rate-limited
+
+`eris mandate use`, `request`, `mint`, `revoke` or `inspect`: the gateway rate-limited the call (HTTP 429). These verbs never retry,
+so no second use can be spent. Exit
+status 3. Fix: wait for the `Retry-After` window named in the error and re-run.
+See [MANDATE.md](MANDATE.md).
+
+### mandate-request-expired
+
+`eris mandate request --wait`: the request was not signed and claimed before it
+expired (`request_expired`, 409). Nothing was minted. Exit status 3. Fix: run
+`eris mandate request` again and have the signer approve it before `expires_at`.
+See [MANDATE.md](MANDATE.md#request).
+
+### mandate-request-timeout
+
+`eris mandate request --wait` ended (`--timeout`, or the request's own expiry)
+before the signer approved. Nothing was minted; the request lapses on its own.
+Exit status 124. Fix: have the signer open the sign URL (printed on stderr) and
+approve it, then run the request again. See [MANDATE.md](MANDATE.md#request).
+
+### mandate-role-version-unadopted
+
+`eris mandate use`: the mandate service refused the use with
+`role_version_unadopted` (403): the role version is wider than the organisation
+has adopted. Nothing was spent. Exit status 3. Fix: sign a
+`registry:widen` root to adopt the role version, or present a mandate covering
+an adopted scope. See [MANDATE.md](MANDATE.md).
+
+### mandate-root-request-stale
+
+`eris mandate request`: the Mandate service answered `root_request_stale` (422):
+the request's expiry is outside the lifetime a root may have (at most 30 days).
+Nothing was opened. Exit status 3. Fix: shorten `--expires` and run the request
+again. See [MANDATE.md](MANDATE.md#request).
+
+### mandate-root-terms-exceeded
+
+`eris mandate request`: the Mandate service answered `root_terms_exceeded` (422).
+A root carrying `secret:read` must be execute-only (`max_depth` 0) and single-use
+(`max_uses` 1), and it must expire within the verb's window (15 minutes, the
+registry's `defaults.exp_seconds`). The service also refuses such a request when it
+is signed. Nothing was opened. Exit status 3. Fix: request the `secret:read` scope
+alone with `--max-depth 0 --max-uses 1 --expires 15m`. See [MANDATE.md](MANDATE.md#request).
+
+### mandate-scope-unregistered
+
+`eris mandate request`: the Mandate service answered `scope_unregistered` (422): a
+scope names a verb the service does not mint. Nothing was opened. Exit status 3.
+Fix: request scopes the service mints, for example
+`sr:us:mandate:gate:skip?gate=<gate>&work_ref=linear:<KEY>`. See
+[MANDATE.md](MANDATE.md#request).
+
+### mandate-store-forbidden
+
+`eris mandate use`, `request`, `mint`, `revoke` or `inspect`: the gateway refused the login token (402 or 403): the org is
+not entitled to `mandate`, or the token lacks `mandate:write`. Nothing was spent or
+printed. Exit status 3. Fix: sign in with an entitled org (`eris login`) or use a token
+carrying `mandate:write`. See [MANDATE.md](MANDATE.md).
+
+### mandate-store-unreachable
+
+`eris mandate use`, `request`, `mint`, `revoke` or `inspect`: the gateway could not be reached (timeout, network failure,
+or 5xx other than `503 mandate_unavailable`). Exit status 3. Fix: re-run once
+the gateway answers; note a timed-out call may already have spent one use on the
+chain. See [MANDATE.md](MANDATE.md).
+
+### mandate-unknown-request
+
+`eris mandate request --wait`: the Mandate service answered `unknown_request`
+(404): no request has that id, or the claim token does not match it (the two
+answer alike so a token cannot be probed). Exit status 3. Fix: run `eris mandate
+request` again. The claim token is never printed. See [MANDATE.md](MANDATE.md#request).
+
+### mandate-usage
+
+`eris mandate`: invalid arguments, missing or non-canonical `--scope`, invalid
+`--session`, or unknown subcommand. Nothing was sent. Exit status 2. Fix: pass a
+valid `sr:us:mandate:<domain>:<action>[?k=v]` scope (no `mnd_` value inside
+params); run `eris mandate use --help`. See [MANDATE.md](MANDATE.md).
+
+### org-skills-binding-unreadable
+
+The binding file (`~/.eris/skills/links.json`, or a project's
+`.claude/.eris-org-skills.json`) does not decode. eris will not overwrite it. Exit
+status 3. Fix: move the file aside (the links it lists stay in place), then run the
+install again.
+
+### org-skills-bound-elsewhere
+
+Your home (or this repository's `.claude/`) is linked to another org's skills, per
+`~/.eris/skills/links.json` (or `<repo>/.claude/.eris-org-skills.json`), and this
+directory acts as a different org. eris never re-points a home at another org silently.
+Exit status 3. Fix: `eris org-skills install --project` installs this org's skills into
+this repository's `.claude/` only; `eris org-skills install --switch-global` re-points
+your home at this org.
+
+### org-skills-busy
+
+Another `eris org-skills install` holds `~/.eris/skills/.install.lock`. Nothing was
+changed. Exit status 3. Fix: wait for it to finish and run the install again.
+
+### org-skills-checkout-dirty
+
+The skills checkout at `~/.eris/skills/<orgId>/` has local changes (or exists and is not
+a git checkout). A reinstall resets it to the remote's default branch, so it refuses
+rather than discard them. Exit status 3. Fix: commit the changes to your skills repo
+(or stash them, or move the directory aside), then run the install again.
+
+### org-skills-clone-failed
+
+`git` could not clone or fetch the org's skills repo (`https://github.com/<owner>/<repo>.git`,
+or under `ERIS_SKILLS_REMOTE_BASE`). eris uses your own git and its credentials, never your
+eris login, so a private repo needs read access for you. Exit status 3. Fix: check
+`git clone <url>` works for you, then run the install again.
+
+### org-skills-flags-exclusive
+
+`--project` and `--switch-global` name different link roots. Exit status 3. Fix: pass
+one of them.
+
+### org-skills-lint-failed
+
+The fetched skills repo breaks the `eris skills lint` kind contract, so nothing was
+linked. The block names the first findings. Exit status 3. Fix: run
+`eris skills lint ~/.eris/skills/<orgId>` to list them all, fix them in the skills
+repo, then run the install again.
+
+### org-skills-no-repo
+
+`eris org-skills install --project` was run outside a git repository, so there is
+no repository `.claude/` to link into. Exit status 3. Fix: run it from inside the
+repository, or drop `--project` to install into your home.
+
+### org-skills-org-unresolved
+
+`eris org-skills install` found no org to install for: the `eris login` bearer for
+this directory names no org, or its org id is not an org id. Nothing was fetched.
+Exit status 3. Fix: run `eris login` again, or set `ERIS_ORG`.
+
+### org-skills-project-is-home
+
+`eris org-skills install --project` was run where the repository is your home (a dotfiles repo),
+or where its `.claude/` resolves to your home's `.claude/`. A project install there would link
+into the home's targets without the home binding's org check. Nothing was changed. Exit status 3.
+Fix: run it from the project repository, or drop `--project` (with `--switch-global` to re-point
+your home at this org).
+
+### org-skills-target-occupied
+
+The links were made but the binding could not be recorded, so every link was undone.
+Exit status 3. Fix: make the binding's directory writable, then run the install again.
 
 ## Adding a new slug
 

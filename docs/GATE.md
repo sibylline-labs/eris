@@ -10,6 +10,9 @@ eris gate record <gate> --issue <KEY> [--verdict PASS|AMENDED|BLOCKING] [--artif
 eris gate skip   <gate> --issue <KEY> --reason <why> (--authorized <grant> | --mandate <handle>) --artifact <path>
 eris gate check  --issue <KEY> (--gates <a,b,...> | --profile <name> | --unlock merge|deploy|effect [--base <ref>]) [--expect <id,...>] [--effort <level>] [--head-sha <sha>] [--diff-sha256 <sha256>]
 eris gate ci     [--event <file>] [--registry <path>]
+eris gate monotone  --base <ref> [--registry <file>] [--issue <KEY>]
+eris gate schema    [profiles|ladder|review-report|surfaces]
+eris gate remediate --issue <KEY> --on final-gates-fail|unlock-gate-fail [--doctrine <file>] [--cwd <dir>] [--actor <who>]
 
 eris surface lock   <name> --reason <why> --authorized <grant> [--registry <path>]
 eris surface unlock <name> --authorized <grant> [--reason <why>] [--registry <path>]
@@ -218,6 +221,139 @@ human, against `.claude/surfaces.yml` at the merge-base of `--base` (default `or
 The store's reads lag its writes by seconds to about a minute. `--expect <id,...>` (the ids
 `record` printed) makes `check` re-read, about 30 s in all, until one listing holds every id, and
 fail closed (`gate-receipt-unseen`) if none does.
+
+## remediate
+
+```
+eris gate remediate --issue <KEY> --on final-gates-fail|unlock-gate-fail [--doctrine <file>] [--cwd <dir>] [--actor <who>]
+```
+
+The doctrine remediation loop. Run it after `eris gate check` exits 3, when `eris doctrine gates` prints an
+`@remediate on` row naming the failure. It reads the active posture's
+`policy.remediate` ([DOCTRINE.md](DOCTRINE.md)) and the issue's
+receipts, then does exactly one of:
+
+| stdout | When | Exit |
+|---|---|---|
+| `remediate off <why>` | no `remediate` block, `--on` not in `remediate.on`, or a human signed off a hand-off | 0 |
+| `remediate nothing <why>` | the latest `review-report@1` has no `open` `blocking`/`major` finding | 0 |
+| `remediate pending <n>/<max> <session>` | round `n` has no review report yet on a head other than its launch head | 0 |
+| `remediate launched <n>/<max> <session> <comment-id>` | it launched the round in process as `eris loop launch <loop> <KEY> --report-to <KEY>` ([LOOP.md](LOOP.md)): round 1 on `runtime.default`, later rounds on `runtime.escalate`. This build runs `claude` only, and `runtime.default` is `opencode/vertex` unless the posture sets it, so set `remediate.runtime.default: claude`; any other runtime fails the launch (`gate-remediate-launch-failed`) unless a distribution supplies it | 0 |
+| `remediate hand-off <max>/<max> <comment-id>` | round `max_rounds` was reviewed and still has open findings | 3, [`gate-remediate-exhausted`](ERRORS.md#gate-remediate-exhausted) |
+
+A launch writes the one-line brief (finding ids, severities, classes and
+`file:line` only; never the reviewer's evidence prose) to
+`<git-dir>/eris/remediate-round-<n>.md` and records a `remediate` `AMENDED`
+receipt on it. Its `remediate-round` evidence item holds the round as JSON
+(`round`, `max_rounds`, `loop`, `runtime`, `session`, `head`, `findings`,
+`report`). A hand-off writes `<git-dir>/eris/remediate-handoff.md`, listing
+every round's report (comment, head, reviewer, author, open findings), and
+records a `remediate` `BLOCKING` receipt on it. Only a later `remediate` `PASS`
+with a non-doctrine `--authorized` grant clears it: a bare or doctrine-granted
+`PASS`, or a later launch receipt, leaves it standing. One caller at a time holds
+`<git-common-dir>/eris/remediate-<KEY>.lock` from planning to recording, so two
+callers in one clone never launch one round twice. A lock older than 10 minutes
+is taken over. A round whose launch returned a session is always recorded, with
+that session.
+
+Rounds are read from receipts. Round 0 is every review report recorded before
+the first launch, and round k is every report recorded after the k-th launch.
+When the issue has any `remediate` receipt, `eris gate check` prints
+`@remediate <ok|pending|violated|hand-off> round <n>/<max>`. `violated` and
+`hand-off` fail the check. `violated` means one of these:
+
+- a round's reviewer authored this or an earlier round;
+- a round's reviewer already reviewed an earlier round;
+- a round's author is round 0's author (the remediator must be someone else);
+- a round's report is bound to the round's launch head, so it is not fresh;
+- the remediation diff (round 1's launch head to the latest report's head)
+  widens a surface. The bar is conservative: any change to
+  `.claude/surfaces.yml` or under a `skills/*review*/` directory counts as
+  widening, as does a diff that git cannot compute. A human signs it.
+  `eris gate monotone` compares field by field.
+
+`gate check` never launches anything.
+
+## schema
+
+```bash
+eris gate schema                 # = eris gate schema profiles
+eris gate schema ladder
+eris gate schema review-report
+eris gate schema surfaces
+```
+
+Prints a file contract as a JSON Schema (draft 2020-12) document, generated from the schema the verbs decode
+with: `profiles` is the `--profiles` file, `ladder` the `--ladder` file, `review-report` the frontmatter of a
+`--review-report` file, and `surfaces` is `.claude/surfaces.yml`. The last three add an `x-eris-<name>` key with
+the patterns, defaults and limits JSON Schema cannot state. It needs no login or network.
+
+## monotone: tighter allowed, wider needs a human
+
+```bash
+eris gate monotone --base origin/main [--registry .claude/surfaces.yml] [--issue <KEY>]
+```
+
+The surface bar is monotone: any actor may tighten
+a surface, and anything wider, on any dimension and even when another dimension tightens, needs a
+human. `monotone` compares `.claude/surfaces.yml`, each surface's vocabulary (its resolved
+`class_taxonomy`, default `thoughts/vocabulary/<name>.md`), each registered review skill and each
+JSON file the root `eris.yaml` lists under `ratchets:` at the
+merge-base of `--base` and `HEAD` against the working tree, untracked files included. It prints
+one `<surface|vocabulary|review-skill|ratchet>\t<subject>\t<field>\t<tighter|wider>\t<detail>` row per
+changed dimension (unchanged ones print nothing; a `monotone:` summary goes to stderr) and exits 3
+(`gate-monotone-wider`) when any row is `wider`.
+
+| Dimension | Tighter | Wider |
+|---|---|---|
+| a surface | added | removed (a rename is both); the whole registry deleted |
+| `paths` | patterns added | any pattern removed or rewritten (strings, so a broadening rewrite reads wider too) |
+| `one_way_unlock.<action>` | the action removed (human-signed again); gates added; an effort qualifier raised (`low < medium < high < xhigh < max`) | the action added, `[]` included; a gate dropped; an effort lowered; another qualifier changed |
+| `audit_ttl` (default `30d`) | shorter (compared in hours, so `30d` = `720h`) | longer |
+| `change_budget` (default 10) | lower | higher |
+| `severity_floor` (default `low`) | lower | higher |
+| `class_taxonomy` | — | the resolved path changes |
+| `ledger` | — | added, removed or re-pointed |
+| a vocabulary | new class sections only | anything else |
+| `review_skills.<name>` | registered | unregistered; `checklist` re-pointed |
+| a `ratchets:` file (`ratchet\t<file>#<json pointer>`) | a number lowered; a number key or string-list member removed; the file first declared | a number raised; a number key or string-list member (an `exempt` glob) added; the file deleted or dropped from `ratchets:`; any other change. A file that is not JSON fails closed (`gate-ratchet-invalid`). See [Ratchets](#ratchets). |
+| `skills/<name>/` | its checklist, by the vocabulary rule | any other file changed, added, removed or chmod'd; the directory itself replaced (a symlink or a file) |
+
+`description` is never compared. A vocabulary or class checklist tightens only by addition: after
+CRLF and trailing-newline normalisation the base text is a prefix of the head, the tail starts at
+a class heading (`## <ID> — `, `## <ID>:` or `## Class <ID> — `, outside fenced blocks), every `#` or `##`
+heading in the tail opens a class (a `###` sub-heading may sit inside one), and no class ID
+repeats. An edit, a reorder, a demoted or re-dashed heading, a class inserted mid-file, or a
+symlink on either side is wider. A review skill is one the registry names:
+
+```yaml
+review_skills:
+  code-quality-review:
+    checklist: references/code-quality-classes.md   # inside skills/<name>/, no '..'
+```
+
+Both sides' names count, so unregistering a skill does not hide an edit to it. No registry on
+either side prints nothing and exits 0; a malformed one on either side exits 3
+(`gate-surfaces-invalid`, naming the side).
+
+A widening is a human's write. The human saves the rows, records a
+`surface-widen` receipt on them with a human grant, and the check passes with `--issue`:
+
+```bash
+eris gate monotone --base origin/main > widen.tsv   # exits 3
+git add widen.tsv && git commit -m "docs(widen): <KEY>" && git push
+eris gate record surface-widen --issue <KEY> --verdict PASS \
+  --artifact widen.tsv --authorized "<name> asked: <request>"
+eris gate monotone --base origin/main --issue <KEY>                                    # exits 0
+```
+
+With `--issue`, a wider diff passes only when the issue's latest `surface-widen` receipt passes
+(its artifact has not drifted), carries an `--authorized` grant that is not `doctrine:` (the rule
+`door-signoff` uses for a human-only door), and its artifact holds every current wider row verbatim. A later
+widening adds a row the artifact lacks, so one grant never covers it: a wider row over file content
+(a vocabulary, a checklist, a review skill file) names the head content (`head sha256:<12 hex>`,
+`deleted` or `symlink -> <target>`), so another edit of the same file is another row. Rows sort by code point, so
+the artifact matches on any host.
 
 ## ci
 

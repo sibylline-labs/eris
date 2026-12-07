@@ -1,0 +1,16 @@
+id: mandate-adapter-no-print
+valid:
+  - 'HeraHttp.post(url, { headers, body });'
+  - 'const kebab = code.replaceAll("_", "-");'
+  - 'return Effect.map(call, (r) => r.data.handle);'
+  - 'const log = "console.log";'
+invalid:
+  - 'console.log(r.data.handle);'
+  - 'console.error(err);'
+  - 'process.stderr.write(text);'
+  - 'process.stdout.write(text);'
+  - 'ctx.stderr.write(text);'
+  - 'opts.stdout.write(text);'
+  - 'logger.info(r.data.claim_token);'
+  - 'ok(r.data.handle, stream);'
+  - 'warn(r.data.handle);'

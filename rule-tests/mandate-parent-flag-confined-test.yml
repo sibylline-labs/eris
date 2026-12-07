@@ -1,0 +1,11 @@
+id: mandate-parent-flag-confined
+valid:
+  - 'if (f["--parent"] !== undefined) return;'
+  - 'const usage = "--parent <mnd_ handle>";'
+  - 'const read = mandateParentFromInput(f, ctx.env);'
+  - 'const m = f["--mandate"];'
+invalid:
+  - 'const p = f["--parent"];'
+  - 'const { "--parent": p } = f;'
+  - 'const raw = { parent: f["--parent"] };'
+  - "const p = f['--parent'];"

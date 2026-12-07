@@ -1,0 +1,25 @@
+{
+  "name": "@sibylline-labs/bus-contract",
+  "version": "0.1.0",
+  "description": "The bus wire contract: the event envelope and subject grammar, the WebSocket frames, and the channel messages and leases",
+  "license": "Apache-2.0",
+  "private": false,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "files": [
+    "src"
+  ],
+  "scripts": {
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "dependencies": {
+    "@sibylline-labs/hera": "0.2.3",
+    "effect": "4.0.6"
+  },
+  "devDependencies": {
+    "bun-types": "1.4.4",
+    "typescript": "^6.0.3"
+  }
+}

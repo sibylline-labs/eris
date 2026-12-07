@@ -116,7 +116,7 @@ export const runWidgets: VerbHandler = async (args, ctx) => {
 
 ## What a plugin may import
 
-The SDK, `src/cli/plugin.ts`, plus the plugin's own files (reached with `./`),
+The SDK, `src/cli/plugin.ts`, plus its handler half `src/cli/gateway.ts`, the plugin's own files (reached with `./`),
 packages, and `node:` builtins. Nothing else is allowed: not `src/` or `ts/`,
 not a root-level core file, and not another plugin or
 `plugins/index.ts`. Those are core internals or neighbours that can change
@@ -127,6 +127,11 @@ any `..` climb that does not land on the SDK is an error, as is a specifier
 starting at `src/`, `ts/` or `/`. Keep a plugin's files importing each other
 with `./`; subfolders of any name (`./src/helper`) are the plugin's own. If a plugin needs something from
 core, export it from the SDK on purpose.
+
+`src/cli/gateway.ts` re-exports the SDK and adds what a handler that calls a hosted service needs: the
+`eris login` bearer bound to its host (`loginBearer`), the Hera context (`heraCtx`), git and process
+helpers. It loads Effect and Hera, so import it from handler code only, never from `index.ts`: a manifest
+loads on every command line.
 
 ## `--output json`
 

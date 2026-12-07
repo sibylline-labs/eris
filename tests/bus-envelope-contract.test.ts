@@ -1,0 +1,172 @@
+/**
+ * When `packages/bus-contract` stops matching what the hub sends: a required envelope key eris does not
+ * handle, or a reader that refuses an envelope carrying a key it does not know. Observed by decoding the
+ * envelopes the hub delivers. The hub's source is not in this repo, so nothing here compares the two.
+ */
+
+import { describe, expect, it, setDefaultTimeout } from "bun:test";
+import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
+import * as SchemaAST from "effect/SchemaAST";
+import {
+  BusEnvelope,
+  matchSubject,
+  parseSubjectPattern,
+} from "eris/bus-contract";
+
+/** The tracker host an envelope URL must name; `acme` is no real workspace. */
+const TRACKER = "https://linear.app";
+setDefaultTimeout(60_000);
+
+/** The envelope keys eris reads (`eris bus run`). A new required key upstream is a decision
+ *  for eris, so it is listed here by hand, never derived. */
+const ERIS_REQUIRED = [
+  "envelope",
+  "type",
+  "action",
+  "subjects",
+  "actor",
+  "actor_trust",
+  "url",
+  "occurred_at",
+  "delivery_id",
+  "facts",
+] as const;
+
+const SHA = "a".repeat(40);
+const ALERT_ID = "8f2c1a8e-6f0b-4b7e-9c3d-2a1b0c9d8e7f";
+const RUN_ID = "1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed";
+
+/** The envelopes eris expects to read, plus one key it does not know (the tolerant reader strips it). */
+const LABEL_ID = "7a7f8cb3-a638-433d-b0a4-1585e4250eb6";
+
+const FIXTURES = [
+  {
+    envelope: "bus-envelope@1",
+    type: "linear.issue",
+    action: "update",
+    subjects: ["linear:issue:ABC-3602", "linear:team:ABC"],
+    actor: "cbeb2b49-4949-432d-83ac-e03c02c91079",
+    actor_trust: "operator",
+    url: `${TRACKER}/acme/issue/ABC-3602`,
+    occurred_at: "2026-11-03T13:42:56.182Z",
+    delivery_id: "8f2c1a8e-6f0b-4b7e-9c3d-2a1b0c9d8e7f",
+    facts: { state_type: "started", from_state_type: "unstarted", changed: ["state"], label_ids: [LABEL_ID] },
+  },
+  {
+    envelope: "bus-envelope@1",
+    type: "linear.issue",
+    action: "update",
+    subjects: ["linear:issue:ABC-4137", "linear:team:ABC"],
+    actor: "cbeb2b49-4949-432d-83ac-e03c02c91079",
+    actor_trust: "operator",
+    url: `${TRACKER}/acme/issue/ABC-4137`,
+    occurred_at: "2026-11-11T17:16:39.038Z",
+    delivery_id: "1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed",
+    facts: { state_type: "started", changed: ["assignee", "delegate"] },
+  },
+  {
+    envelope: "bus-envelope@1",
+    type: "gh.check_suite",
+    action: "completed",
+    subjects: [`gh:check:acme/app@${SHA}`, "gh:pr:acme/app#273"],
+    actor: "github-actions[bot]",
+    actor_trust: "ours",
+    url: "https://github.com/acme/app/pull/273",
+    occurred_at: "2026-11-03T14:00:00Z",
+    delivery_id: "72d3162e-cc78-11e3-81ab-4c9367dc0958",
+    facts: { head_sha: SHA, status: "completed", conclusion: "success", added_later: true },
+  },
+  {
+    envelope: "bus-envelope@1",
+    type: "logfire.alert",
+    action: "fired",
+    subjects: [`logfire:alert:${ALERT_ID}`, "logfire:project:acme-prod"],
+    actor: "logfire",
+    actor_trust: "ours",
+    url: `https://logfire-us.pydantic.dev/acme/prod/alerts/${ALERT_ID}?alertRunId=${RUN_ID}`,
+    occurred_at: "2026-11-12T20:30:00.000Z",
+    delivery_id: RUN_ID,
+    facts: { rows: 3, added_later: true },
+  },
+  {
+    envelope: "bus-envelope@1",
+    type: "linear.document",
+    action: "update",
+    subjects: ["linear:document:abcdefabcdef"],
+    actor: "cbeb2b49-4949-432d-83ac-e03c02c91079",
+    actor_trust: "external",
+    url: `${TRACKER}/acme/document/abcdefabcdef`,
+    occurred_at: "2026-11-14T08:00:00.000Z",
+    delivery_id: "9c1e2d3f-0000-4000-8000-000000000003",
+    facts: { added_later: true },
+  },
+] as const;
+
+describe("bus-envelope@1 contract", () => {
+  // admits: the hub adds a required envelope field and eris copies it without handling it; the AST is a value
+  it("requires exactly the keys eris reads", () => {
+    const required = (BusEnvelope.ast as SchemaAST.Objects).propertySignatures
+      .filter((p) => !SchemaAST.isOptional(p.type))
+      .map((p) => String(p.name));
+    expect(required).toEqual([...ERIS_REQUIRED]);
+  });
+
+  // admits: an upstream change makes the envelopes eris expects undecodable; a runtime decode property
+  it("decodes the envelopes eris expects, stripping a fact it does not know", () => {
+    const decode = Schema.decodeUnknownResult(BusEnvelope);
+    for (const fixture of FIXTURES) {
+      const result = decode(fixture);
+      expect(Result.isSuccess(result)).toBe(true);
+      expect(Object.keys(Result.getOrThrow(result).facts)).not.toContain("added_later");
+    }
+  });
+
+  // admits: boundary-io: a linear.issue envelope off the wire keeps its label ids; a copy that lost the fact would strip it silently
+  it("keeps facts.label_ids on a linear.issue envelope", () => {
+    const decoded = Result.getOrThrow(Schema.decodeUnknownResult(BusEnvelope)(FIXTURES[0]));
+    expect(decoded.facts.label_ids).toEqual([LABEL_ID]);
+  });
+
+  // admits: eris's matcher reading disagrees with the hub's; string semantics are runtime-only
+  it("matches the subjects eris subscribes to", () => {
+    const pr = parseSubjectPattern("gh:pr:acme/app#*");
+    const issue = parseSubjectPattern("linear:issue:ABC-3602");
+    if (!pr || !issue) throw new Error("the vendored grammar refused eris's own patterns");
+    expect(matchSubject(pr, "gh:pr:acme/app#273")).toBe(true);
+    expect(matchSubject(pr, `gh:check:acme/app@${SHA}`)).toBe(false);
+    expect(matchSubject(issue, "linear:issue:ABC-3602")).toBe(true);
+    expect(matchSubject(issue, "linear:issue:ABC-36020")).toBe(false);
+  });
+
+  // admits: the vendored grammar refuses a logfire pattern the CLI help advertises, or accepts a malformed one; string semantics are runtime-only
+  it("matches the logfire subjects and refuses a malformed logfire pattern", () => {
+    const glob = parseSubjectPattern("logfire:*");
+    const alerts = parseSubjectPattern("logfire:alert:*");
+    const project = parseSubjectPattern("logfire:project:acme-prod");
+    if (!glob || !alerts || !project) throw new Error("the vendored grammar refused a logfire pattern");
+    expect(matchSubject(glob, `logfire:alert:${ALERT_ID}`)).toBe(true);
+    expect(matchSubject(alerts, `logfire:alert:${ALERT_ID}`)).toBe(true);
+    expect(matchSubject(alerts, "logfire:project:acme-prod")).toBe(false);
+    expect(matchSubject(project, "logfire:project:acme-prod")).toBe(true);
+    expect(matchSubject(project, "logfire:project:acme-prod2")).toBe(false);
+    expect(matchSubject(glob, "linear:issue:ABC-1")).toBe(false);
+    for (const bad of ["logfire:", "logfire:alert:not-a-uuid", "logfire:project:Bad_Slug", "logfire:**"]) {
+      expect(parseSubjectPattern(bad)).toBeNull();
+    }
+  });
+
+  // admits: the vendored grammar refuses a linear:document exact subject or accepts a malformed one; string semantics are runtime-only
+  it("matches linear:document subjects and refuses malformed document patterns", () => {
+    const glob = parseSubjectPattern("linear:document:*");
+    const doc = parseSubjectPattern("linear:document:runbook-1");
+    if (!glob || !doc) throw new Error("the vendored grammar refused a linear:document pattern");
+    expect(matchSubject(glob, "linear:document:abcdefabcdef")).toBe(true);
+    expect(matchSubject(doc, "linear:document:runbook-1")).toBe(true);
+    expect(matchSubject(doc, "linear:document:runbook-12")).toBe(false);
+    expect(matchSubject(glob, "linear:issue:ABC-1")).toBe(false);
+    for (const bad of ["linear:document:", "linear:document:Bad_Slug", "linear:document:-abc", "linear:document:a--b"]) {
+      expect(parseSubjectPattern(bad)).toBeNull();
+    }
+  });
+});

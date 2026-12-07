@@ -104,7 +104,8 @@ describe("every path answers --help with its own usage", () => {
   });
 
   // admits: a group whose `--help` wins over a sub it does not have answers a typo with exit 0, so a script never learns the command does not exist; observed at the exit code of every group.
-  it.each(groups)("eris %p <unknown sub> exits non-zero", async (group) => {
+  // A group that takes an operand of its own (`eris ask "<question>"`) reads the word as that operand, so it has no unknown sub.
+  it.each(groups.filter((g) => (CLI.registry[g]?.pos ?? []).length === 0))("eris %p <unknown sub> exits non-zero", async (group) => {
     for (const argv of [[...words(group), "no-such-command"], [...words(group), "no-such-command", "--help"]]) {
       const r = await run(argv);
       expect({ argv, failed: r.rc !== 0, stdout: r.stdout }).toEqual({ argv, failed: true, stdout: "" });

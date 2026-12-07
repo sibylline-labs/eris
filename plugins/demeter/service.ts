@@ -1,0 +1,71 @@
+/** `DemeterAdapter`: one method per `/v1/demeter` route eris calls, and the label catalog a trigger create resolves names in. */
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
+import type { ErisError } from "@sibylline-labs/hera/cli";
+import type {
+  DemeterGithubView,
+  DemeterInstallStart,
+  DemeterRun,
+  DemeterRunPage,
+  DemeterTemplate,
+  DemeterTriggerDeleted,
+  DemeterTriggerRecord,
+  LinearLabelCatalog,
+} from "./contract";
+
+export interface DemeterStartRunBody {
+  readonly repo: string;
+  readonly prompt: string;
+  readonly budget_micro_usd?: number | undefined;
+  readonly idempotency_key?: string | undefined;
+}
+
+export interface DemeterExchangeBody {
+  readonly code: string;
+  readonly state: string;
+  readonly cookie_state: string;
+  readonly installation_id?: number | undefined;
+}
+
+export interface DemeterRunsQuery {
+  readonly status?: string | undefined;
+  readonly limit?: number | undefined;
+  readonly cursor?: string | undefined;
+}
+
+export interface DemeterAttach {
+  readonly password: Redacted.Redacted<string>;
+  readonly expiresAt: string;
+  /** The run's `opencode serve`, on the same origin as the login. */
+  readonly serverUrl: string;
+}
+
+type Call<A> = Effect.Effect<A, ErisError>;
+
+export interface DemeterAdapterShape {
+  readonly github: () => Call<DemeterGithubView>;
+  readonly githubInstallStart: (mode?: "install" | "authorize") => Call<typeof DemeterInstallStart.Type>;
+  readonly githubInstallExchange: (body: DemeterExchangeBody) => Call<DemeterGithubView>;
+  readonly githubSetRepos: (repos: ReadonlyArray<string>) => Call<DemeterGithubView>;
+  readonly githubUnbind: () => Call<DemeterGithubView>;
+  readonly listTemplates: () => Call<ReadonlyArray<DemeterTemplate>>;
+  readonly warmTemplate: (repo: string) => Call<DemeterTemplate>;
+  readonly refreshTemplate: (repo: string) => Call<DemeterTemplate>;
+  readonly listTriggers: () => Call<ReadonlyArray<DemeterTriggerRecord>>;
+  /** The org's Linear teams and one team's labels; the first team's when `teamId` is absent. */
+  readonly labelCatalog: (teamId?: string) => Call<LinearLabelCatalog>;
+  readonly createTrigger: (spec: Readonly<Record<string, unknown>>) => Call<DemeterTriggerRecord>;
+  readonly replaceTrigger: (id: string, spec: Readonly<Record<string, unknown>>) => Call<DemeterTriggerRecord>;
+  readonly deleteTrigger: (id: string) => Call<typeof DemeterTriggerDeleted.Type>;
+  readonly startRun: (body: DemeterStartRunBody) => Call<DemeterRun>;
+  readonly listRuns: (query: DemeterRunsQuery) => Call<DemeterRunPage>;
+  readonly cancelRun: (runId: string) => Call<DemeterRun>;
+  readonly attachRun: (runId: string) => Call<DemeterAttach>;
+}
+
+export class DemeterAdapter extends Context.Service<DemeterAdapter, DemeterAdapterShape>()("eris/adapters/DemeterAdapter") {
+  static get current(): Effect.Effect<DemeterAdapterShape, never, DemeterAdapter> {
+    return Effect.service(DemeterAdapter);
+  }
+}

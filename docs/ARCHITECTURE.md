@@ -10,8 +10,9 @@ belongs to the change that moved the code.
 
 Eris is a TypeScript program run by bun, behind a POSIX `sh` shim: a small core (the router, the
 verb registry, the output contract, the plugin host and its SDK, shell completion and the top-level
-usage) plus the plugins a build composes in. This build's plugin is `eris yak`
-([YAK.md](YAK.md)).
+usage) plus the plugins a build composes in. This build composes yak,
+socrates, doctrine, org-skills, gates, gate, loop, ask, mandate, bus and demeter, in that order
+(`plugins/index.ts`); each verb's doc is listed in [README.md](README.md).
 
 - **`eris`** finds bun and execs `src/main.ts`. Nothing else.
 - **`bin/eris.ts`** is the same entry for an installed package: the `eris` command that `npm i -g
@@ -20,7 +21,7 @@ usage) plus the plugins a build composes in. This build's plugin is `eris yak`
 - **`src/main.ts`** routes every command line.
 - **`plugins/index.ts`** lists the plugins this build compiles in.
 - **`src/sdk.ts`** is `eris/sdk`, the one module through which another repository reaches core
-  (the `exports` map names `eris/sdk/testing`, `eris/yak-contract`, `eris/outbound-scan`, `eris/yak-redact`, `eris/socrates-core` and `eris/gates-contract` beside it,
+  (the `exports` map names `eris/sdk/testing`, `eris/yak-contract`, `eris/outbound-scan`, `eris/yak-redact`, `eris/socrates-core`, `eris/gates-contract` and `eris/bus-contract` beside it,
   nothing deeper).
   A **distribution** depends on this package, composes core with this build's plugins and its own,
   and compiles its own binary with `build()` ([`dev/PLUGINS.md`](dev/PLUGINS.md#distributions)).
@@ -43,6 +44,15 @@ usage) plus the plugins a build composes in. This build's plugin is `eris yak`
   (`eris gate`, [`GATE.md`](GATE.md)) are its CLI, and `plugins/loop` (`eris loop`, [`LOOP.md`](LOOP.md))
   claims, comments on and moves tracker issues through its `/v1/linear` routes, reading loop bodies
   only from the doctrine plugin's pulled tree, which `plugins/index.ts` hands it (`loopPlugin({ policy })`).
+- **`packages/bus-contract`** is the event bus's wire contract, a bun workspace package exported as
+  `eris/bus-contract`: the event envelope, the hub's frames and the channel messages, as Effect schemas
+  with strict decoders, the subject grammar, and the check that refuses a credential in a message body.
+  `plugins/bus` is its client ([`BUS.md`](BUS.md)): one daemon per org and machine (`eris bus run`) holds the hub
+  connection, stores each event in SQLite before it acks it, and serves sessions on a local socket.
+
+`ask`, `mandate`, `bus` and `demeter` call hosted services through
+[Hera](https://www.npmjs.com/package/@sibylline-labs/hera), the Effect-based client and CLI library, and
+`plugins/mandate/wire.ts` is a vendored copy of the mandate service's contract.
 
 eris installs from npm only (`npx`, `bunx`, `bun add -g @sibylline-labs/eris`); the package's
 `bin/eris.ts` is the command. A checkout needs `bun install --frozen-lockfile` and no build step:
@@ -78,12 +88,12 @@ its own repository, after checking it ([`UPDATE.md`](UPDATE.md)). The release is
    └─ src/main.ts             settings fill → route → handler (lazy import) | unknown
        ├─ src/sdk.ts          eris/sdk: what a distribution imports · src/build.ts: build()
        ├─ src/cli/            registry.ts (core's verbs) · compose.ts (core + plugins) · plugin.ts
-       │                      (the SDK) · router.ts · args.ts (argv + the global --output/--json pre-pass)
+       │                      (the SDK) · gateway.ts (its handler half) · router.ts · args.ts (argv + the global --output/--json pre-pass)
        │                      · output.ts (the json allow-list) · ts-verb.ts
        ├─ src/cli/commands/   completion/ · usage.ts · version.ts · update.ts + update/
        ├─ src/runtime/        logging · process · settings · env · home
        ├─ ts/lib/eris-fail.ts the failure block
-       └─ plugins/            index.ts (the build's list) · yak/
+       └─ plugins/            index.ts (the build's list) · one directory per plugin
 ```
 
 ### The shim
@@ -152,8 +162,11 @@ it is not a verb, but it renders JSON under `--output` and reads no file from th
 
 ## 3. Dependency direction
 
-- **A plugin imports the SDK and nothing else of core.** `src/cli/plugin.ts` is the one core module
-  under `plugins/` may import (`plugin-imports-sdk-only`, in `rules/`).
+- **A plugin imports the SDK and nothing else of core.** It is two modules: `src/cli/plugin.ts`, and
+  `src/cli/gateway.ts`, which adds what a handler that calls a hosted service needs (the login bearer, the
+  Hera context, git) and loads Effect, so only code behind a handler thunk imports it
+  (`plugin-imports-sdk-only`, in `rules/`). Plugins never import each other: what one needs of another,
+  `plugins/index.ts` hands it.
 - **A distribution imports `eris/sdk` and nothing else of core.** The `exports` map refuses a
   deeper path; `distribution-imports-sdk-only` holds the example distribution to it. Its suites
   may also import `eris/sdk/testing` (`testing/`), which no source the binary bundles imports

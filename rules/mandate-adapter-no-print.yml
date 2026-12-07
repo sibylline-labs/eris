@@ -1,0 +1,20 @@
+# plugins/mandate/gateway.ts holds the raw reply of calls that return a handle or a claim token
+# (`r.data.handle`, `r.data.claim_token`) before it is wrapped `Redacted`. It prints nothing at all:
+# `mandate-handle-unprinted` matches names and cannot see a bearer held under a reply's field name.
+# Output belongs to the verbs, which hold the value only as `Redacted`.
+#
+# Known escape: a printer under another name (`const p = console.log; p(x)`).
+id: mandate-adapter-no-print
+language: typescript
+severity: error
+message: The mandate adapter prints nothing. Return the value to the verb, which holds it Redacted.
+note: plugins/mandate/gateway.ts
+files:
+  - plugins/mandate/gateway.ts
+  - plugins/mandate/adapter.ts
+  - plugins/mandate/service.ts
+rule:
+  kind: call_expression
+  has:
+    field: function
+    regex: ^(console\.\w+|process\.(stdout|stderr)\.write|ok|warn|.*\.(stdout|stderr|write|log|info|warn|error|debug))$

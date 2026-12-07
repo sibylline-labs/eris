@@ -1,0 +1,314 @@
+/**
+ * When `eris gate monotone | schema | remediate` judges or launches wrongly: a widened surface that
+ * exits 0, a contract the verb cannot print, a remediation round launched twice, past its bound, or
+ * recorded when its launch failed. Observed at the composed gate handler over real git and loopback
+ * HTTP, and once through the real entrypoint with a fake `claude` on PATH.
+ */
+
+import { afterAll, afterEach, describe, expect, it, setDefaultTimeout } from "bun:test";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { sha256Hex } from "eris/gates-contract";
+import { gateHandler } from "../plugins/gate/gate";
+import { GATE_SUBCOMMAND_ROWS, type GateDefaults } from "../plugins/gate/index";
+import { gateSubcommands, type LaunchRound, type RoundLaunch } from "../plugins/gate/subcommands";
+import { CliExit } from "../src/cli/ts-verb";
+import { sandbox } from "./helpers/blackbox";
+import { type Answer, type Recorded, type Registry, startRegistry } from "./helpers/loopback";
+import { loopWorld, stopServer } from "./helpers/loop-fixture";
+
+setDefaultTimeout(60_000);
+
+const REPO = resolve(import.meta.dir, "..");
+const ISSUE = "ABC-9";
+const V1 = "gates-contract/v1";
+const DOCTRINE = (policy: string) => `active: bau\n\n## bau\nB\n- x\n\n\`\`\`yaml\npolicy:\n  ${policy}\n\`\`\`\n`;
+
+const cleanups: Array<() => unknown> = [];
+afterEach(async () => {
+  for (const c of cleanups.splice(0).reverse()) await c();
+});
+afterAll(stopServer);
+
+function git(cwd: string, ...args: string[]): string {
+  const r = Bun.spawnSync(["git", "-C", cwd, "-c", "user.email=t@example.test", "-c", "user.name=t", "-c", "commit.gpgsign=false", ...args]);
+  if (r.exitCode !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr.toString()}`);
+  return r.stdout.toString().trim();
+}
+
+/** A repo with `files` committed on main and a branch checked out. */
+function repo(files: Record<string, string>): string {
+  const d = realpathSync(mkdtempSync(join(tmpdir(), "eris-gate-sub-")));
+  cleanups.push(() => rmSync(d, { recursive: true, force: true }));
+  put(d, files);
+  git(d, "init", "-q", "-b", "main");
+  git(d, "add", ...Object.keys(files));
+  git(d, "commit", "-qm", "base");
+  git(d, "checkout", "-qb", "feat");
+  return d;
+}
+
+function put(d: string, files: Record<string, string>): void {
+  for (const [name, text] of Object.entries(files)) {
+    mkdirSync(join(d, name, ".."), { recursive: true });
+    writeFileSync(join(d, name), text);
+  }
+}
+
+interface StoredReceipt {
+  comment_id: string;
+  created_at: string;
+  payload: { gate: string; verdict: string };
+}
+
+/** The receipts routes: an append-only list per gateway. */
+function receiptsAnswer(store: StoredReceipt[]): (r: Recorded) => Answer {
+  return (r) => {
+    const json = (status: number, body: unknown): Answer => ({ status, body: JSON.stringify(body) });
+    if (!r.path.startsWith("/v1/gates/receipts")) return json(404, { code: "not_found" });
+    if (r.method === "GET") return json(200, { issue: ISSUE, receipts: store.map((x) => ({ ...x, marker_version: "v2", source: "marker" })), invalid: 0, contract_version: V1 });
+    const body = JSON.parse(r.body) as { comment_id: string; receipt: StoredReceipt["payload"] };
+    append(store, body.receipt, body.comment_id);
+    return json(201, { comment_id: body.comment_id, issue: ISSUE, gate: body.receipt.gate, created_at: store.at(-1)!.created_at, contract_version: V1 });
+  };
+}
+
+function append(store: StoredReceipt[], payload: unknown, id = crypto.randomUUID() as string): void {
+  store.push({ comment_id: id, created_at: new Date(Date.UTC(2026, 10, 18, 12, 0, store.length)).toISOString(), payload: payload as StoredReceipt["payload"] });
+}
+
+const receipt = (gate: string, verdict: string, over: Record<string, unknown> = {}) => ({
+  schema: "gate-receipt@v2",
+  gate,
+  issue: ISSUE,
+  verdict,
+  artifact: { _tag: "file", path: "x", sha256: "0".repeat(64) },
+  actor: "session:caller",
+  evidence: [],
+  recorded_at: "2026-11-18T00:00:00Z",
+  ...over,
+});
+
+const review = (head: string, reviewer: string, author: string, open: boolean) =>
+  receipt("final-gates", "BLOCKING", {
+    evidence: [
+      {
+        kind: "review-report",
+        sha256: "1".repeat(64),
+        report: {
+          target: { head_sha: head },
+          reviewer: { actor: reviewer },
+          author: { actor: author },
+          findings: [{ id: "finding-1", severity: "blocking", class: "secret-in-argv", file: "src/a.ts", line: 3, status: open ? "open" : "fixed" }],
+        },
+      },
+    ],
+  });
+
+interface Ran {
+  rc: number;
+  stdout: string;
+  stderr: string;
+}
+
+/** Run `eris gate <args>` on a build whose three subcommands launch rounds through `launch`. */
+async function gate(cwd: string, reg: Registry, args: string[], launch: LaunchRound): Promise<Ran> {
+  const deps = { cwd, home: cwd, sleep: async () => undefined, jitter: () => 0 };
+  const base: GateDefaults = {};
+  const run = gateSubcommands(base, launch, deps);
+  const defaults: GateDefaults = {
+    subcommands: {
+      monotone: { row: GATE_SUBCOMMAND_ROWS["gate monotone"], run: run.monotone },
+      schema: { row: GATE_SUBCOMMAND_ROWS["gate schema"], run: run.schema },
+      remediate: { row: GATE_SUBCOMMAND_ROWS["gate remediate"], run: run.remediate },
+    },
+  };
+  let stdout = "";
+  let stderr = "";
+  let rc: number;
+  try {
+    rc = await gateHandler(defaults, deps)(args, {
+      erisDir: REPO,
+      env: { PATH: process.env.PATH, HOME: cwd, ERIS_YAKS_TOKEN: "tok", ERIS_YAKS_URL: reg.url, CLAUDE_CODE_SESSION_ID: "caller" },
+      format: "text",
+      stdout: { write: (s: string) => ((stdout += s), true) },
+      stderr: { write: (s: string) => ((stderr += s), true) },
+    });
+  } catch (e) {
+    if (!(e instanceof CliExit)) throw e;
+    rc = e.code;
+  }
+  return { rc, stdout, stderr };
+}
+
+const noLaunch: LaunchRound = async () => {
+  throw new Error("this command launches nothing");
+};
+
+async function gateway(store: StoredReceipt[] = []): Promise<Registry> {
+  const reg = await startRegistry(receiptsAnswer(store));
+  cleanups.push(() => reg.close());
+  return reg;
+}
+
+describe("eris gate schema", () => {
+  it("prints each file contract as JSON Schema and refuses an unknown one", async () => {
+    /** When a contract's schema cannot be rendered, or an unknown name prints one: JSON on stdout, or a usage block and none. */
+    const d = repo({ "README.md": "x\n" });
+    const reg = await gateway();
+    for (const [name, marker] of [["profiles", undefined], ["ladder", "x-eris-ladder"], ["review-report", "x-eris-review-report"], ["surfaces", "x-eris-surfaces"]] as const) {
+      const r = await gate(d, reg, ["schema", name], noLaunch);
+      expect([name, r.rc, r.stderr]).toEqual([name, 0, ""]);
+      const doc = JSON.parse(r.stdout) as Record<string, unknown>;
+      expect(doc).toHaveProperty("schema");
+      if (marker !== undefined) expect(doc).toHaveProperty(marker);
+    }
+    const bad = await gate(d, reg, ["schema", "nope"], noLaunch);
+    expect([bad.rc, bad.stdout]).toEqual([1, ""]);
+    expect(bad.stderr).toContain("slug: gate-usage");
+    expect(reg.requests).toEqual([]);
+  });
+});
+
+describe("eris gate monotone", () => {
+  const SURFACES = "surfaces:\n  auth:\n    paths:\n      - src/auth/**\n    audit_ttl: 30d\n    change_budget: 10\n";
+  const ROW = "surface\tauth\tchange_budget\twider\t10 -> 50";
+  const wideRepo = () => {
+    const d = repo({ ".claude/surfaces.yml": SURFACES });
+    put(d, { ".claude/surfaces.yml": SURFACES.replace("change_budget: 10", "change_budget: 50") });
+    return d;
+  };
+
+  it("exits 0 on a tighter registry, 3 on a wider or unreadable one, and 1 with no --base", async () => {
+    /** When the bar reads a widening as fine, a tightening as a failure, or a broken registry as a pass. */
+    const reg = await gateway();
+    const d = repo({ ".claude/surfaces.yml": SURFACES });
+    put(d, { ".claude/surfaces.yml": SURFACES.replace("30d", "7d") });
+    const tighter = await gate(d, reg, ["monotone", "--base", "main"], noLaunch);
+    expect([tighter.rc, tighter.stdout]).toEqual([0, "surface\tauth\taudit_ttl\ttighter\t30d -> 7d\n"]);
+
+    const wider = await gate(wideRepo(), reg, ["monotone", "--base", "main"], noLaunch);
+    expect([wider.rc, wider.stdout]).toEqual([3, `${ROW}\n`]);
+    expect(wider.stderr).toContain("slug: gate-monotone-wider");
+
+    put(d, { ".claude/surfaces.yml": "surfaces:\n  auth:\n    globs:\n      - x\n" });
+    const broken = await gate(d, reg, ["monotone", "--base", "main"], noLaunch);
+    expect(broken.rc).toBe(3);
+    expect(broken.stderr).toContain("slug: gate-surfaces-invalid");
+
+    const noBase = await gate(d, reg, ["monotone"], noLaunch);
+    expect([noBase.rc, noBase.stdout]).toEqual([1, ""]);
+    expect(noBase.stderr).toContain("missing --base");
+  });
+
+  it("passes a wider row only under a surface-widen receipt a human granted", async () => {
+    /** When a widening passes on an approval no human gave: only the receipt's grant differs between the two runs. */
+    const d = wideRepo();
+    put(d, { "widen.md": `${ROW}\n` });
+    const artifact = { _tag: "file", path: "widen.md", sha256: sha256Hex(`${ROW}\n`) };
+    const run = async (over: Record<string, unknown>) => {
+      const store: StoredReceipt[] = [];
+      append(store, receipt("surface-widen", "PASS", { artifact, ...over }));
+      return gate(d, await gateway(store), ["monotone", "--base", "main", "--issue", ISSUE], noLaunch);
+    };
+    expect((await run({ authorized: "Ana asked: raise the budget" })).rc).toBe(0);
+    const ungranted = await run({});
+    expect(ungranted.rc).toBe(3);
+    expect(ungranted.stderr).toContain("slug: gate-monotone-wider");
+  });
+});
+
+describe("eris gate remediate", () => {
+  const ON = DOCTRINE("remediate: { on: [final-gates-fail] }");
+  const world = async (doctrine = ON) => {
+    const d = repo({ "src/a.ts": "export const x = 0;\n" });
+    put(d, { "doctrine.md": doctrine });
+    const store: StoredReceipt[] = [];
+    const reg = await gateway(store);
+    const launches: RoundLaunch[] = [];
+    const launch: LaunchRound = async (_ctx, input) => {
+      launches.push(input);
+      await Bun.sleep(100); // long enough that a second caller overlaps the first
+      return { session: `ses_${launches.length}` };
+    };
+    const run = (l: LaunchRound = launch) => gate(d, reg, ["remediate", "--issue", ISSUE, "--on", "final-gates-fail", "--doctrine", join(d, "doctrine.md")], l);
+    return { d, store, launches, run };
+  };
+  const head = (n: number) => String(n).repeat(40);
+
+  it("launches one round per failing review up to max_rounds, then hands off and exits 3", async () => {
+    /** When the bound fails: a round launched while one is open, a third round, or no hand-off once the rounds are spent. */
+    const w = await world();
+    append(w.store, review(head(1), "session:rev1", "session:author", true));
+    const first = await w.run();
+    expect([first.rc, first.stdout.split("\t").slice(0, 4)]).toEqual([0, ["remediate", "launched", "1/2", "ses_1"]]);
+    expect(w.launches[0]!.context).toContain("finding-1 blocking secret-in-argv src/a.ts:3;");
+    expect((await w.run()).stdout).toBe("remediate\tpending\t1/2\tses_1\n");
+
+    append(w.store, review(head(2), "session:rev2", "session:ses_1", true));
+    expect((await w.run()).stdout).toStartWith("remediate\tlaunched\t2/2\tses_2\t");
+    append(w.store, review(head(3), "session:rev3", "session:ses_2", true));
+    const spent = await w.run();
+    expect(spent.rc).toBe(3);
+    expect(spent.stdout).toStartWith("remediate\thand-off\t2/2\t");
+    expect(spent.stderr).toContain("slug: gate-remediate-exhausted");
+    expect(w.launches).toHaveLength(2);
+    expect(w.store.at(-1)!.payload).toMatchObject({ gate: "remediate", verdict: "BLOCKING" });
+  });
+
+  it("two concurrent calls launch one round; the other is refused as raced", async () => {
+    /** When two callers both see the failing review and each launches a session for the same round. */
+    const w = await world();
+    append(w.store, review(head(1), "session:rev1", "session:author", true));
+    const runs = await Promise.all([w.run(), w.run()]);
+    expect(runs.filter((r) => r.stdout.startsWith("remediate\tlaunched\t1/2"))).toHaveLength(1);
+    expect(runs.filter((r) => r.rc === 3 && r.stderr.includes("slug: gate-remediate-raced"))).toHaveLength(1);
+    expect(w.launches).toHaveLength(1);
+  });
+
+  it("launches nothing when the posture is off and records nothing when the launch fails", async () => {
+    /** When a posture without remediation launches, or a failed launch is recorded and burns a round. */
+    const off = await world(DOCTRINE("profile_default: deep"));
+    append(off.store, review(head(1), "session:rev1", "session:author", true));
+    expect((await off.run()).stdout).toBe("remediate\toff\tthe active posture has no remediate block\n");
+    expect(off.launches).toEqual([]);
+
+    const w = await world();
+    append(w.store, review(head(1), "session:rev1", "session:author", true));
+    const failed = await w.run(async () => {
+      throw new Error("the daemon is down");
+    });
+    expect([failed.rc, failed.stdout]).toEqual([3, ""]);
+    expect(failed.stderr).toContain("slug: gate-remediate-launch-failed");
+    expect(failed.stderr).toContain("the daemon is down");
+    expect(w.store).toHaveLength(1);
+    expect((await w.run()).stdout).toStartWith("remediate\tlaunched\t1/2\t");
+  });
+
+  it("starts the org's loop through the real entrypoint and records the round", async () => {
+    /** When the build's own wiring breaks: the round must claim the issue and start the org's loop, as `eris loop launch` does. */
+    const w = await loopWorld();
+    cleanups.push(() => w.close());
+    w.issues.set(ISSUE, { state: { name: "Todo", type: "unstarted" } });
+    const store: StoredReceipt[] = [];
+    append(store, review(head(1), "session:rev1", "session:author", true));
+    const answer = receiptsAnswer(store);
+    for (const method of ["GET", "POST"]) {
+      w.refuse.set(`${method} /v1/gates/receipts`, () => {
+        const a = answer({ method, path: "/v1/gates/receipts", body: JSON.stringify(w.seen.at(-1)!.body ?? {}), authorization: "", contentType: "" });
+        return new Response(a.body, { status: a.status, headers: { "content-type": "application/json" } });
+      });
+    }
+    git(w.repo, "init", "-q", "-b", "main");
+    put(w.dir, { "doctrine.md": DOCTRINE("remediate: { on: [final-gates-fail], loop: fixer, runtime: { default: claude, escalate: claude } }") });
+    const sb = sandbox("eris-remediate-bb-");
+    cleanups.push(() => sb.cleanup());
+    const r = await sb.run(["gate", "remediate", "--issue", ISSUE, "--on", "final-gates-fail", "--doctrine", join(w.dir, "doctrine.md")], { cwd: w.repo, env: w.env });
+    expect([r.status, r.stdout.split("\t").slice(0, 3), r.stderr.includes("slug:")]).toEqual([0, ["remediate", "launched", "1/2"], false]);
+    const bg = w.calls().find((c) => c[0] === "--bg")!;
+    expect(bg.join(" ")).toContain("finding-1 blocking secret-in-argv src/a.ts:3;");
+    expect(w.claims.get(ISSUE)?.loop).toBe("fixer");
+    expect(store.at(-1)!.payload).toMatchObject({ gate: "remediate", verdict: "AMENDED" });
+  });
+});

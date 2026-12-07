@@ -145,6 +145,27 @@ const r = <const N extends `--${string}`>(name: N) => ({ name, takesValue: true,
 const rf = <const N extends `--${string}`>(name: N) => ({ name, takesValue: true, repeatable: true, file: true }) as const;
 const b = <const N extends `--${string}`>(name: N) => ({ name, takesValue: false }) as const;
 
+/** The rows of `eris gate monotone`, `schema` and `remediate`, which a build composes through `GateDefaults.subcommands`; their code is subcommands.ts. */
+export const GATE_SUBCOMMAND_ROWS = {
+  "gate monotone": {
+    summary: "Exit 3 when the surfaces.yml diff, a surface vocabulary or a review skill widens the bar (tighter passes)",
+    flags: [v("--base"), v("--registry"), v("--issue")],
+    usage: "--base <ref> [--registry <file>] [--issue <KEY>]",
+  },
+  "gate schema": {
+    summary: "Print the --profiles (default), ladder, review-report or surfaces file contract as JSON Schema",
+    pos: ["contract?"],
+    usage: "[profiles|ladder|review-report|surfaces]",
+  },
+  "gate remediate": {
+    summary: "Launch the doctrine's bounded remediation round for a failing gate, or hand off at max_rounds",
+    flags: [v("--issue"), v("--on"), v("--doctrine"), v("--cwd"), v("--actor")],
+    usage: "--issue <KEY> --on final-gates-fail|unlock-gate-fail [--doctrine <file>] [--cwd <dir>] [--actor <who>]",
+  },
+} as const;
+
+export type GateSubcommandPath = keyof typeof GATE_SUBCOMMAND_ROWS;
+
 const ROWS = {
   gate: { impl: "ts", summary: "Gate receipts on tracker issues (record, skip, check, ci); not feature flags" },
   surface: { impl: "ts", summary: "The per-surface kill switch and the unlock roll-up (lock, unlock, digest)" },
