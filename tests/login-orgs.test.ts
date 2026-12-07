@@ -32,6 +32,8 @@ let mint: string;
 /** What `GET /v1/org/me` answers for the bearer it is sent: the org its prefix names, or a refusal. */
 let meStatus = 200;
 let meEntitlements: Record<string, string> | null = null;
+/** Whether the org has no Linear workspace, which `me` answers as `linear: null`. */
+let meNoLinear = false;
 const ME_TAIL = {
   entitlements: { accounts: "active", yak: "trialing" },
   features: {},
@@ -57,7 +59,7 @@ beforeAll(() => {
       if (path === "/v1/org/me") {
         if (meStatus !== 200) return Response.json({ error: { code: "unauthorized" } }, { status: meStatus });
         const org = req.headers.get("authorization")?.split("_")[1] ?? "";
-        return Response.json({ orgId: org, memberId: "mem_1", role: "admin", ...ME_TAIL, ...(meEntitlements ? { entitlements: meEntitlements } : {}) });
+        return Response.json({ orgId: org, memberId: "mem_1", role: "admin", ...ME_TAIL, ...(meEntitlements ? { entitlements: meEntitlements } : {}), ...(meNoLinear ? { linear: null } : {}) });
       }
       if (path === "/v1/device/token") return Response.json({ access_token: mint, token_type: "Bearer", token_id: "tok_1", name: "laptop (eris)", scopes: [] });
       return new Response("not found", { status: 404 });
@@ -71,6 +73,7 @@ afterAll(() => {
 beforeEach(() => {
   meStatus = 200;
   meEntitlements = null;
+  meNoLinear = false;
   root = realpathSync(mkdtempSync(join(sandbox, "t-")));
   home = join(root, "home");
   mkdirSync(home);
@@ -207,6 +210,16 @@ describe("eris whoami", () => {
     meEntitlements = { accounts: "active", gates: "active", bus: "active" };
     const ok = await drive(runWhoami as never, [], { cwd: a });
     expect(ok.stdout).not.toContain("needs bus");
+  });
+
+  // admits: boundary-io: an org that signed up without Linear answers `linear: null`; a whoami that drops the line reads as a server that did not say.
+  it("says when the org has no Linear workspace", async () => {
+    const a = checkout("a");
+    await login(ORG_A, a);
+    meNoLinear = true;
+    const t = await drive(runWhoami as never, [], { cwd: a });
+    expect(t.rc).toBe(0);
+    expect(t.stdout).toContain("\nlinear: no workspace (an admin can connect one in the dashboard's Settings)\n");
   });
 
   // admits: whoami printing a guess when the org cannot be asked; the server's status is runtime

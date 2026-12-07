@@ -41,12 +41,14 @@ function why(selection: OrgSelection): string {
   return "this machine's default org";
 }
 
-/** The lines the org's own answer adds: the caller's role, the org's tier, Linear connection and entitlements. A field the server does not send is left out. */
+/** The lines the org's own answer adds: the caller's role, the org's tier, Linear connection and entitlements. A field the server does not send is left out; a null `linear` is an org with no Linear workspace. */
 function serverLines(me: Record<string, unknown>): string[] {
   const lines = [`role: ${String(me.role)}`];
   if (typeof me.tier === "string") lines.push(`tier: ${me.tier}`);
   const linear = me.linear;
-  if (typeof linear === "object" && linear !== null) {
+  if (linear === null) {
+    lines.push("linear: no workspace (an admin can connect one in the dashboard's Settings)");
+  } else if (typeof linear === "object") {
     const { status, cause } = linear as { status?: unknown; cause?: unknown };
     lines.push(`linear: ${String(status)}${typeof cause === "string" ? ` (${cause})` : ""}`);
   }
