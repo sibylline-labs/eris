@@ -24,6 +24,7 @@ const SUBJECT: Record<BusType, string> = {
   "gh.workflow_run": "gh:repo:acme/app",
   ask: "linear:issue:ABC-7",
   "logfire.alert": "logfire:project:acme-prod",
+  "executor.event": "executor:event:tracker.issue.opened",
   "yak.checkpoint": "yak:observation:01M7BNXMF3T18TZRA2RYDT3A2A",
 };
 

@@ -29,9 +29,12 @@
  *    receipt or review), each a closed literal the gateway derives from the body; the body stays out.
  *  - An `ask` event names the ask by id and its enumerated shape only: the question,
  *    option labels, free-text answer and names stay in the asks store, read by id.
- *  - A subject is one of ten forms (`yak:observation:<id>` among them). GitHub `owner/repo` is lowercase, so matching never folds
+ *  - An `executor.event` names the app, the declared event, the source event id and the
+ *    subscription id, each a bounded identifier. The payload the app emitted stays in Executor. Its
+ *    `url` is the one Executor Cloud origin, because a delivery names no host.
+ *  - A subject is one of twelve forms (`yak:observation:<id>` and the two `executor:` forms among them). GitHub `owner/repo` is lowercase, so matching never folds
  *    case; the normaliser lowercases. A pattern is a subject, or a prefix plus one trailing `*`
- *    rooted at `gh:`, `linear:`, `logfire:` or `yak:`; the glob is a raw string prefix, not a segment match.
+ *    rooted at `gh:`, `linear:`, `logfire:`, `yak:` or `executor:`; the glob is a raw string prefix, not a segment match.
  *  - `delivery_id` is the source's own delivery id (Linear `webhookId` delivery, GitHub
  *    `X-GitHub-Delivery`, Logfire `logfire:<alertRunId>`), the per-org dedupe key.
  */
@@ -89,6 +92,7 @@ export const BUS_ACTIONS = {
   "gh.workflow_run": ["completed", "in_progress", "requested"],
   ask: ["created", "answered", "withdrawn"],
   "logfire.alert": ["fired", "cleared", "errored"],
+  "executor.event": ["emitted"],
   // A fix loop's checkpoint on a vendor report: `yak.ts` `YAK_CHECKPOINT_STAGES`, copied because this
   // file imports nothing local; a contract test holds the two equal.
   "yak.checkpoint": ["triaged", "fix-started", "pr-open", "merged", "released", "fixed", "wont-fix"],
@@ -194,6 +198,13 @@ const LOGFIRE_PROJECT_RE = /^logfire:project:([a-z0-9][a-z0-9-]{0,62})$/;
 /** A vendor report by its observation id, a ULID. */
 const YAK_OBSERVATION_RE = /^yak:observation:([0-9A-HJKMNP-TV-Z]{26})$/;
 
+/** An Executor app slug: no dot, so `<app>.<event>` splits at its first one. */
+export const EXECUTOR_APP_PATTERN = "[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?";
+/** A declared Executor event name: dotted lower-case words, at most 64 characters. */
+export const EXECUTOR_EVENT_PATTERN = "(?=[a-z0-9._-]{1,64}$)[a-z0-9]+(?:[._-][a-z0-9]+)*";
+const EXECUTOR_APP_RE = new RegExp(`^executor:app:(${EXECUTOR_APP_PATTERN})$`);
+const EXECUTOR_EVENT_RE = new RegExp(`^executor:event:(${EXECUTOR_APP_PATTERN})\\.(${EXECUTOR_EVENT_PATTERN})$`);
+
 /** Every subject form at once: the schema's pattern. `parseSubject` is the per-form reading. */
 const SUBJECT_RE = new RegExp(
   [
@@ -207,6 +218,8 @@ const SUBJECT_RE = new RegExp(
     LOGFIRE_ALERT_RE,
     LOGFIRE_PROJECT_RE,
     YAK_OBSERVATION_RE,
+    EXECUTOR_APP_RE,
+    EXECUTOR_EVENT_RE,
   ]
     .map((re) => `(?:${re.source})`)
     .join("|"),
@@ -222,9 +235,11 @@ export type ParsedSubject =
   | { readonly kind: "linear:team"; readonly key: string }
   | { readonly kind: "logfire:alert"; readonly id: string }
   | { readonly kind: "logfire:project"; readonly slug: string }
-  | { readonly kind: "yak:observation"; readonly id: string };
+  | { readonly kind: "yak:observation"; readonly id: string }
+  | { readonly kind: "executor:app"; readonly app: string }
+  | { readonly kind: "executor:event"; readonly app: string; readonly event: string };
 
-/** Read a subject into its parts, or `null` when it is not exactly one of the ten forms. Total over
+/** Read a subject into its parts, or `null` when it is not exactly one of the twelve forms. Total over
  *  `unknown`. */
 export function parseSubject(raw: unknown): ParsedSubject | null {
   if (typeof raw !== "string" || raw.length > SUBJECT_MAX) return null;
@@ -239,6 +254,8 @@ export function parseSubject(raw: unknown): ParsedSubject | null {
   if ((m = LOGFIRE_ALERT_RE.exec(raw))) return { kind: "logfire:alert", id: m[1]! };
   if ((m = LOGFIRE_PROJECT_RE.exec(raw))) return { kind: "logfire:project", slug: m[1]! };
   if ((m = YAK_OBSERVATION_RE.exec(raw))) return { kind: "yak:observation", id: m[1]! };
+  if ((m = EXECUTOR_APP_RE.exec(raw))) return { kind: "executor:app", app: m[1]! };
+  if ((m = EXECUTOR_EVENT_RE.exec(raw))) return { kind: "executor:event", app: m[1]!, event: m[2]! };
   return null;
 }
 
@@ -266,6 +283,10 @@ export function formatSubject(subject: ParsedSubject): string {
       return `logfire:project:${subject.slug}`;
     case "yak:observation":
       return `yak:observation:${subject.id}`;
+    case "executor:app":
+      return `executor:app:${subject.app}`;
+    case "executor:event":
+      return `executor:event:${subject.app}.${subject.event}`;
   }
 }
 
@@ -274,10 +295,10 @@ export type SubjectPattern =
   | { readonly kind: "exact"; readonly subject: string }
   | { readonly kind: "prefix"; readonly prefix: string };
 
-const PREFIX_RE = /^(?:gh|linear|logfire|yak):[!-)+-~]*$/;
+const PREFIX_RE = /^(?:gh|linear|logfire|yak|executor):[!-)+-~]*$/;
 
 /** Read a subscription pattern, or `null`. A glob's prefix is printable ASCII with no whitespace
- *  and no other `*`, and starts at `gh:`, `linear:`, `logfire:` or `yak:`, so `*` alone and `g*` are refused. */
+ *  and no other `*`, and starts at `gh:`, `linear:`, `logfire:`, `yak:` or `executor:`, so `*` alone and `g*` are refused. */
 export function parseSubjectPattern(raw: unknown): SubjectPattern | null {
   if (typeof raw !== "string" || raw.length > SUBJECT_MAX) return null;
   if (raw.endsWith("*")) {
@@ -314,17 +335,17 @@ const DeliveryId = Schema.String.check(
 
 const DASH_REPORT = "https://dash.sibylline.group/yak/support/".replaceAll(".", "\\.");
 const SOURCE_URL =
-  /https:\/\/linear\.app\/[a-z0-9-]{1,64}\/(?:issue\/[A-Z0-9]{2,10}-[1-9][0-9]*(?:#comment-[0-9a-f-]{8,36})?|project\/[a-z0-9]+(?:-[a-z0-9]+)*|document\/[a-z0-9]+(?:-[a-z0-9]+)*)|https:\/\/github\.com\/[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}(?:\/[A-Za-z0-9._-]{1,100}){0,6}(?:#[A-Za-z0-9_-]{1,64})?|https:\/\/logfire-(?:us|eu)\.pydantic\.dev\/[a-z0-9][a-z0-9-]{0,62}\/[a-z0-9][a-z0-9-]{0,62}\/alerts\/[0-9a-f-]{36}(?:\?alertRunId=[0-9a-f-]{36})?/;
+  /https:\/\/linear\.app\/[a-z0-9-]{1,64}\/(?:issue\/[A-Z0-9]{2,10}-[1-9][0-9]*(?:#comment-[0-9a-f-]{8,36})?|project\/[a-z0-9]+(?:-[a-z0-9]+)*|document\/[a-z0-9]+(?:-[a-z0-9]+)*)|https:\/\/github\.com\/[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}(?:\/[A-Za-z0-9._-]{1,100}){0,6}(?:#[A-Za-z0-9_-]{1,64})?|https:\/\/logfire-(?:us|eu)\.pydantic\.dev\/[a-z0-9][a-z0-9-]{0,62}\/[a-z0-9][a-z0-9-]{0,62}\/alerts\/[0-9a-f-]{36}(?:\?alertRunId=[0-9a-f-]{36})?|https:\/\/app\.executor\.sh/;
 const BUS_URL = new RegExp(`^(?:${SOURCE_URL.source}|${DASH_REPORT}[0-9A-HJKMNP-TV-Z]{26})$`);
 
 /** A Linear issue, comment, project or document link without the title slug, a GitHub link, a Logfire alert
- *  link (`logfire-us` or `logfire-eu`, an optional `alertRunId` query and nothing else), or a vendor
- *  report's page on the dash (`/yak/support/<observation id>`). */
+ *  link (`logfire-us` or `logfire-eu`, an optional `alertRunId` query and nothing else), an Executor Cloud
+ *  origin link, or a vendor report's page on the dash (`/yak/support/<observation id>`). */
 const BusUrl = Schema.String.check(
   Schema.isMaxLength(512),
   Schema.isPattern(
     BUS_URL,
-    { expected: "a Linear, GitHub, Logfire alert or dash vendor-report link with no title slug" },
+    { expected: "a Linear, GitHub, Logfire alert, dash vendor-report or Executor link with no title slug" },
   ),
 );
 
@@ -342,6 +363,12 @@ export const LINEAR_LABEL_IDS_MAX = 64;
 
 /** Linear issue priority, 0 (none) to 4 (low). */
 const LinearPriority = Schema.Number.check(Schema.isInt(), Schema.isBetween({ minimum: 0, maximum: 4 }));
+
+/** An Executor event or subscription id: bounded and whitespace-free. The emitting app chooses an event
+ *  id, so it is held to 64 characters. */
+export const ExecutorId = Schema.String.check(
+  Schema.isPattern(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/, { expected: "an Executor id" }),
+);
 
 /** The enumerated facts. Every key is optional: absent means the source did not state it. */
 export const BusFacts = Schema.Struct({
@@ -376,6 +403,14 @@ export const BusFacts = Schema.Struct({
   rows: Schema.optionalKey(
     Schema.Number.check(Schema.isInt(), Schema.isBetween({ minimum: 0, maximum: LOGFIRE_ROWS_MAX })),
   ),
+  app: Schema.optionalKey(
+    Schema.String.check(Schema.isPattern(new RegExp(`^${EXECUTOR_APP_PATTERN}$`), { expected: "an Executor app slug" })),
+  ),
+  event: Schema.optionalKey(
+    Schema.String.check(Schema.isPattern(new RegExp(`^${EXECUTOR_EVENT_PATTERN}$`), { expected: "an Executor event name" })),
+  ),
+  event_id: Schema.optionalKey(ExecutorId),
+  subscription_id: Schema.optionalKey(ExecutorId),
   label_ids: Schema.optionalKey(
     Schema.Array(LinearLabelId).check(Schema.isMinLength(1), Schema.isMaxLength(LINEAR_LABEL_IDS_MAX), Schema.isUnique()),
   ),

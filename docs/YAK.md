@@ -293,6 +293,20 @@ for an org whose bus product is not active is refused ([`org-bus-lapsed`](ERRORS
 `--output json` prints `{url, path, generation, last_delivery}`, where `last_delivery` is `{at, status}`, null before the first
 delivery, and absent when it could not be read.
 
+### `eris org webhooks executor`: the Executor MCP Events webhook URL and signing secret
+
+`eris org webhooks executor` prints the webhook URL (`GET /v1/org/webhooks/executor`) and Standard Webhooks
+signing secret (`whsec_...`) that post this org's Executor MCP Events onto its bus: the server's path joined
+to the org's url, plus `secret`. Pass both to Executor's `events/subscribe` (`delivery.url` and `delivery.secret`).
+Treat both as credentials and keep them out of chat and logs. `eris org webhooks executor rotate`
+(`POST /v1/org/webhooks/executor/rotate`) issues a new signing secret on the same URL while keeping the previous
+secret valid for 5 minutes during rotation overlap. `eris org webhooks executor revoke`
+(`POST /v1/org/webhooks/executor/revoke`) immediately invalidates both the URL and signing secret and prints a new pair.
+`eris org webhooks executor delivery` (`GET /v1/org/webhooks/executor/delivery`) reads the last delivery stamp directly.
+All four are an org admin's ([`org-admin-required`](ERRORS.md#org-admin-required)); `rotate` and `revoke` require an
+active bus product ([`org-bus-lapsed`](ERRORS.md#org-bus-lapsed)). `--output json` prints `{url, path, secret,
+generation, secretGeneration, last_delivery?}` (or `{last}` for `delivery`).
+
 ### `eris org delete`: export data and delete the org immediately
 
 `eris org delete --export` exports this org's profile, members and token metadata as

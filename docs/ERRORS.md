@@ -773,7 +773,8 @@ bound. Run `eris org disconnect-github`, then connect the other. Exit 1.
 
 An `eris org` command that needs the org's bus product was refused with `402 entitlement_lapsed`: the
 bus product is not active. That is `eris org webhooks logfire revoke` (no new Logfire webhook URL is
-issued) and `eris org github`, `connect-github` and `disconnect-github`. Nothing changed. Get the bus
+issued), `eris org webhooks executor rotate|revoke` (no new Executor webhook credential is issued) and
+`eris org github`, `connect-github` and `disconnect-github`. Nothing changed. Get the bus
 product for the org with `eris org billing checkout`; where billing is off on the platform, ask its
 operator to grant it. Then run it again. Exit 1.
 
@@ -787,7 +788,7 @@ be cancelled; if the org is not being deleted, run `eris login`. Exit 1.
 
 `eris org` or `eris org members` was given a word that is not one of its
 commands. `eris org --help` lists them (`members`, `delete`, `connect-linear`, `github`,
-`connect-github`, `disconnect-github`, `webhooks logfire [revoke]`). Exit 1.
+`connect-github`, `disconnect-github`, `webhooks logfire [revoke]`, `webhooks executor [rotate|revoke|delivery]`). Exit 1.
 
 ### org-unavailable
 

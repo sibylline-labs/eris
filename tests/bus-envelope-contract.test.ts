@@ -101,6 +101,24 @@ const FIXTURES = [
     delivery_id: "9c1e2d3f-0000-4000-8000-000000000003",
     facts: { added_later: true },
   },
+  {
+    envelope: "bus-envelope@1",
+    type: "executor.event",
+    action: "emitted",
+    subjects: ["executor:event:tracker.issue.opened", "executor:app:tracker"],
+    actor: "executor",
+    actor_trust: "external",
+    url: "https://app.executor.sh",
+    occurred_at: "2026-12-07T20:00:00.000Z",
+    delivery_id: "executor:AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-_AbCdE",
+    facts: {
+      app: "tracker",
+      event: "issue.opened",
+      event_id: "evt_01J00000000000000000000001",
+      subscription_id: "sub_01J00000000000000000000001",
+      added_later: true,
+    },
+  },
 ] as const;
 
 describe("bus-envelope@1 contract", () => {
@@ -166,6 +184,41 @@ describe("bus-envelope@1 contract", () => {
     expect(matchSubject(doc, "linear:document:runbook-12")).toBe(false);
     expect(matchSubject(glob, "linear:issue:ABC-1")).toBe(false);
     for (const bad of ["linear:document:", "linear:document:Bad_Slug", "linear:document:-abc", "linear:document:a--b"]) {
+      expect(parseSubjectPattern(bad)).toBeNull();
+    }
+  });
+
+  // admits: boundary-io: an executor.event envelope off the wire must preserve app, event, event_id and subscription_id facts; a stale vendored copy would strip them or refuse the envelope
+  it("keeps Executor facts on an executor.event envelope", () => {
+    const decoded = Result.getOrThrow(Schema.decodeUnknownResult(BusEnvelope)(FIXTURES[5]));
+    expect(decoded.type).toBe("executor.event");
+    expect(decoded.action).toBe("emitted");
+    expect(decoded.url).toBe("https://app.executor.sh");
+    expect(decoded.facts).toEqual({
+      app: "tracker",
+      event: "issue.opened",
+      event_id: "evt_01J00000000000000000000001",
+      subscription_id: "sub_01J00000000000000000000001",
+    });
+  });
+
+  // admits: algorithmic: executor subject and glob boundaries (dotted event names, hyphenated app slugs, refused bad globs) are runtime regex semantics
+  it("matches executor subjects and globs and refuses malformed executor patterns", () => {
+    const glob = parseSubjectPattern("executor:*");
+    const appGlob = parseSubjectPattern("executor:app:*");
+    const app = parseSubjectPattern("executor:app:tracker");
+    const evt = parseSubjectPattern("executor:event:tracker.issue.opened");
+    if (!glob || !appGlob || !app || !evt) throw new Error("the vendored grammar refused an executor pattern");
+    expect(matchSubject(glob, "executor:event:tracker.issue.opened")).toBe(true);
+    expect(matchSubject(glob, "executor:app:tracker")).toBe(true);
+    expect(matchSubject(appGlob, "executor:app:tracker")).toBe(true);
+    expect(matchSubject(appGlob, "executor:event:tracker.issue.opened")).toBe(false);
+    expect(matchSubject(app, "executor:app:tracker")).toBe(true);
+    expect(matchSubject(app, "executor:app:tracker2")).toBe(false);
+    expect(matchSubject(evt, "executor:event:tracker.issue.opened")).toBe(true);
+    expect(matchSubject(evt, "executor:event:tracker.issue.closed")).toBe(false);
+    expect(matchSubject(glob, "linear:issue:ABC-1")).toBe(false);
+    for (const bad of ["executor:", "executor:**", "executor:app:Bad_App", "executor:app:has.dot", "executor:event:tracker", "executor:event:tracker..opened"]) {
       expect(parseSubjectPattern(bad)).toBeNull();
     }
   });

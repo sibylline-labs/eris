@@ -192,11 +192,11 @@ export function yakPlugin(opts: YakPluginOptions = {}) {
         example: "eris org billing portal",
       },
       "org webhooks": {
-        summary: "Print this org's Logfire alert webhook URL, or revoke it for a new one (an org admin's)",
+        summary: "Print, rotate or revoke this org's Logfire or Executor webhook credentials (an org admin's)",
         json: true,
         pos: ["source", "action?"],
-        usage: "logfire [revoke]",
-        complete: [["logfire"], ["revoke"]],
+        usage: "logfire [revoke] | executor [rotate|revoke|delivery]",
+        complete: [["logfire", "executor"], ["rotate", "revoke", "delivery"]],
         example: "eris org webhooks logfire",
       },
       "org delete": {
@@ -322,6 +322,8 @@ export function yakPlugin(opts: YakPluginOptions = {}) {
   eris org disconnect-github               the same body, installation null
   eris org billing checkout|portal         {url}
   eris org webhooks logfire [revoke]       {url, path, generation, last_delivery} (url is the webhook address; last_delivery {at, status} | null, read only)
+  eris org webhooks executor [rotate|revoke|delivery]
+                                           {url, path, secret, generation, secretGeneration, last_delivery?} (delivery prints {last})
   eris slack link <link-url>               {slackUserId, slackTeamId, realName, displayName} (binds nothing)
   eris slack link <link-url> --confirm     {linked, slackUserId, slackTeamId}
   eris slack unlink                        {unlinked}
