@@ -212,7 +212,6 @@ export function createSessionSync<C>(options: SessionSyncOptions<C>): SessionSyn
     clearExpiry(session);
     held.delete(session);
     owed.delete(session);
-    store.dropUnhandledFrames(session);
     log.info("bus.session_handed_over", { session });
   };
   /** Take the session back: forget what this daemon thought it was owed, restore its patterns, attach. */

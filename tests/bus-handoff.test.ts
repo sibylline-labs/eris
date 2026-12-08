@@ -215,6 +215,13 @@ describe("a session moving between machines", () => {
     push(3);
     await until(() => s.events.length === 2, "the owed and the new event");
     expect(s.events).toEqual([2, 3]);
+    await call({ op: "ack_all", ancestry: [process.pid], session_key: S });
+    // The log also brings one the hub does not owe the session: it is neither delivered nor pending.
+    const seq = hub.push(busEnvelope(4), { deliver: false });
+    hub.sendRaw(JSON.stringify({ t: "event", seq, envelope: busEnvelope(4) }));
+    await hub.until(() => hub.cursor() === seq, "the log ack");
+    expect(await call({ op: "pending", ancestry: [process.pid], session_key: S })).toMatchObject({ events: [], more: 0 });
+    expect(s.events).toEqual([2, 3]);
   });
 
   // admits: algorithmic: the hub's acks are cumulative and local acks are not; sending the highest acked id settles an event or message the session never handled, and the next owner never sees it
@@ -228,6 +235,10 @@ describe("a session moving between machines", () => {
     await ack(1);
     await ack(3);
     await call({ op: "channel_ack", session: S, c_seqs: [2] });
+    // A later frame on the same socket: every ack sent before it has reached the hub.
+    await subscribe("executor:*");
+    expect(hub.eventSession(S)?.cursor).toBe(1);
+    expect(hub.memberFrames.filter((f) => f.t === "channel_ack")).toEqual([]);
     await ack(2);
     await call({ op: "channel_ack", session: S, c_seqs: [1] });
     await hub.until(() => hub.memberFrames.some((f) => f.t === "channel_ack"), "the message ack");
