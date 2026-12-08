@@ -81,7 +81,7 @@ plugins/mandate/        # `eris mandate`: mandate.ts (the group and `use`), issu
                         #   contract.ts (refusals), wire.ts (the vendored service contract) (docs/MANDATE.md)
 plugins/bus/            # `eris bus`: bus.ts (the group), verb-<name>.ts (one per verb), daemon.ts (`eris bus run`), hub.ts
                         #   (the gateway socket), store.ts (bus.sqlite), local-wire.ts (the bus.sock protocol), singleton.ts (one daemon per org),
-                        #   direct.ts (a lease with no daemon) (docs/BUS.md)
+                        #   session-sync.ts (a session's hub mirror and its handoff between machines), direct.ts (a lease with no daemon) (docs/BUS.md)
 plugins/demeter/        # `eris demeter`: demeter.ts (the verbs), contract.ts, gateway.ts, labels.ts (label names to ids),
                         #   opencode.ts (attach) (docs/DEMETER.md)
 plugins/org-skills/     # `eris org-skills install`: org-skills.ts, checkout.ts (the skills repo through your git), wire.ts

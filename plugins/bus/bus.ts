@@ -9,6 +9,7 @@
  *   eris bus pending [--session] [--session-key] [--channel-session [--new|--wakes]]  stdout: this session's unhandled events and channel messages
  *   eris bus bind --channel-session <id> [--runtime] [--cwd] [--agent] [--repo] [--issue] [--lane] [--caller-session]  stdout: the session id
  *   eris bus register --agent <name> [--lane] [--channel-session] [--runtime] [--cwd]  stdout: the session id (from the env)
+ *   eris bus pause|resume --channel-session <id>  stdout: <session>\t<state> (text or JSON)
  *   eris bus pull [<subject|glob>] [--since] [--limit] [--type] [--action]  stdout: recent hub events, read-only
  *   eris bus unsubscribe <machine> [--member <id>]  stdout: <machine>\tremoved|not_found\t<closed>
  *   eris bus lease --subscribe <patterns> [--publish <patterns>] [--caller <s>] [--ttl <n>]  stdout: the lease
@@ -97,6 +98,12 @@ Commands:
   register --agent <name> [--lane <slug>] [--channel-session <id>] [--runtime <r>]
                           Register this runtime session (from its env) on the
                           channel as agent:<name>; its later plain binds keep it
+  pause --channel-session <id>
+                          Stop delivering to a bound session so another machine
+                          can take it; print <session><TAB><state>
+  resume --channel-session <id>
+                          Deliver to it again, or take it back from the machine
+                          that holds it; print <session><TAB><state>
   channel [--session <pid>]
                           Serve this Claude Code session's events as a channel
                           over stdio; Claude Code runs it (the eris-bus plugin)
@@ -135,6 +142,10 @@ export async function runBus(args: string[], ctx: VerbContext): Promise<number> 
           return (await import("./verb-bind")).runBusBind(g.rest, ctx);
         case "register":
           return (await import("./verb-register")).runBusRegister(g.rest, ctx);
+        case "pause":
+          return (await import("./verb-handoff")).runBusPause(g.rest, ctx);
+        case "resume":
+          return (await import("./verb-handoff")).runBusResume(g.rest, ctx);
         case "pull":
           return (await import("./verb-pull")).runBusPull(g.rest, ctx);
         case "unsubscribe":

@@ -149,6 +149,9 @@ export const LocalRequest = Schema.Union([
   }),
   Schema.Struct({ op: Schema.Literal("channel_pending"), session: BusSessionId, filter: ChannelPendingFilter }),
   Schema.Struct({ op: Schema.Literal("channel_ack"), session: BusSessionId, c_seqs: CSeqs }),
+  /** Stop delivering to a bound session so another machine can take it, and take it back; both answered `session_state`. */
+  Schema.Struct({ op: Schema.Literal("session_pause"), session: BusSessionId }),
+  Schema.Struct({ op: Schema.Literal("session_resume"), session: BusSessionId }),
   Schema.Struct({ op: Schema.Literal("handover") }),
 ]);
 export type LocalRequest = typeof LocalRequest.Type;
@@ -185,6 +188,11 @@ export const LocalSessionStatus = Schema.Struct({ pid: PositiveId, session_key: 
 /** One live channel binding, as `status` reports it. */
 export const LocalChannelBindingStatus = Schema.Struct({ session: BusSessionId, runtime: Schema.Literals(BUS_SESSION_RUNTIMES) });
 
+/** Where a session stands between this machine and another: delivered here, held while it moves, or held elsewhere. */
+export const LocalHandoffState = Schema.Literals(["local", "paused", "away"]);
+/** One session that is not `local`, as `status` reports it. */
+export const LocalHandoff = Schema.Struct({ session: BusSessionId, state: LocalHandoffState });
+
 /** The refusal that stopped the hub retries (`refused`): the gateway's HTTP status, its problem `code` when it sent one, and when. */
 export const LocalHubRefusal = Schema.Struct({
   status: PositiveId,
@@ -205,6 +213,8 @@ export const LocalStatus = Schema.Struct({
   sessions: Schema.Array(LocalSessionStatus),
   /** Absent from an older daemon: never read as "no bindings". */
   channel_sessions: Schema.optionalKey(Schema.Array(LocalChannelBindingStatus)),
+  /** The paused and away sessions; absent when there are none, and from an older daemon. */
+  handoffs: Schema.optionalKey(Schema.Array(LocalHandoff)),
 });
 export type LocalStatus = typeof LocalStatus.Type;
 
@@ -270,6 +280,7 @@ export const LocalReply = Schema.Union([
   LocalRoster,
   Schema.Struct({ op: Schema.Literal("handing_over"), pid: PositiveId }),
   Schema.Struct({ op: Schema.Literal("channel_bound"), session: BusSessionId }),
+  Schema.Struct({ op: Schema.Literal("session_state"), ...LocalHandoff.fields }),
   Schema.Struct({
     op: Schema.Literal("channel_subscribed"),
     session: BusSessionId,

@@ -68,13 +68,16 @@
  *    channel message. A `channel_event` for a bound session is stored once per `c_seq`; only a newly
  *    stored one is pushed to the binding's local connection (when the bind named one) and, for a
  *    `claude-code` binding with a waking delivery, handed to the Claude waker (wake.ts).
- *    A frame for no binding is dropped. A local `channel_ack` marks the frame handled before the
- *    advisory hub `channel_ack` is sent: the hub reads `acked` on no delivery path.
+ *    A frame for no binding is dropped. A local `channel_ack` marks the frame handled before the hub's is sent.
  *  - A bind inherits each identity field (agent, repo, issue, lane, caller) it omits from the live
  *    stored binding, so a hook's plain per-prompt bind keeps a registered `agent:`.
  *  - A binding's `last_active_at` is real activity (a bind, a local `channel_ack`), never a reconnect's
  *    re-attach. It rides the `session_attach` only on a hub connection whose `roster` carried the key
  *    (an older hub refuses the frame); the first such roster re-sends every live binding's attach.
+ *  - A paused or away session (session-sync.ts) is never attached on the hub, whatever path asks: `sendAttach` is the
+ *    one sender of `session_attach`. Its channel frames wake nothing and its dead push PID drops nothing.
+ *  - The hub's `channel_ack` settles every message up to its `c_seq`, so the one sent is the highest handled
+ *    with none unhandled below it (`store.channelAckable`).
  *  - On each hub open, a binding whose recorded push PID no longer runs is dropped with its frames
  *    (`bus.channel_pruned`) and never attached. A Claude Code hook bind records no PID and is never
  *    pruned this way: a parked Claude session must stay attached to be woken.
@@ -102,6 +105,8 @@ import { nodeRunner } from "../../src/cli/gateway";
 import type { Runner } from "../../src/cli/gateway";
 import { decodeBusClientFrameV3 } from "eris/bus-contract";
 import type { BusChannelClientFrame } from "eris/bus-contract";
+import { createSessionSync } from "./session-sync";
+import type { SessionSync } from "./session-sync";
 import { createClaudeWaker, decodeClaudeSessionId } from "./wake";
 import type { ClaudeSessionId, ClaudeWaker } from "./wake";
 import type { ChannelBindRequest, LocalChannelFrame } from "./local-wire";
@@ -259,6 +264,8 @@ export interface StartBusOptions {
   readonly claudeRunner?: Runner | undefined;
   /** The wake bridge's recheck and hold bounds (wake.ts defaults when absent). */
   readonly wake?: { readonly recheckMs?: number; readonly holdMaxMs?: number } | undefined;
+  /** How long a paused session waits for another machine to take it (session-sync.ts default when absent). */
+  readonly pauseMaxMs?: number | undefined;
   /** Retention of `bus.sqlite`; `EVENTS_KEEP`, `EVENTS_MAX_AGE_MS` and `PRUNE_EVERY` when absent. */
   readonly retention?: { readonly keep?: number; readonly maxAgeMs?: number; readonly every?: number } | undefined;
 }
@@ -321,8 +328,12 @@ export interface SessionTable<C> {
   unwatch(ref: SessionRef, pattern: TermLike): "ok" | "absent" | "no_session";
   /** Remove every pattern from `ref`'s session and return those removed, or `"no_session"` when unattached. */
   unwatchAll(ref: SessionRef): string[] | "no_session";
-  /** The connections to send `seq` to, each marked as sent it. */
-  dispatch(seq: number, envelope: BusEnvelope, handled: boolean): C[];
+  /** The connections to send `seq` to, each marked as sent it; a session `quiet` names is left out. */
+  dispatch(seq: number, envelope: BusEnvelope, handled: boolean, quiet?: (ref: SessionRef) => boolean): C[];
+  /** `ref`'s connection, marked as sent `seq`; null when it was sent it before or has no session. */
+  offer(ref: SessionRef, seq: number): C | null;
+  /** The session attached under `key`, whatever its PID, or null. */
+  keyed(key: string): SessionRef | null;
   /** The sessions a subject term of which selects `envelope` but whose filter drops it, and that were not sent it. */
   filteredOut(seq: number, envelope: BusEnvelope): SessionRef[];
   /** The events of `events` that `pattern` selects, the session's filter passes and `ref`'s session
@@ -446,11 +457,23 @@ export function createSessionTable<C>(): SessionTable<C> {
       return removed;
     },
 
-    dispatch(seq, envelope, handled) {
+    offer(ref, seq) {
+      const session = sessions.get(idOf(ref));
+      if (session === undefined || session.sent.has(seq)) return null;
+      session.sent.add(seq);
+      return session.conn;
+    },
+
+    keyed(key) {
+      for (const session of sessions.values()) if (session.ref.key === key) return session.ref;
+      return null;
+    },
+
+    dispatch(seq, envelope, handled, quiet) {
       if (handled) return [];
       const targets: C[] = [];
       for (const session of sessions.values()) {
-        if (session.sent.has(seq)) continue;
+        if (session.sent.has(seq) || quiet?.(session.ref) === true) continue;
         if (!accepts(session.patterns.values(), envelope)) continue;
         session.sent.add(seq);
         targets.push(session.conn);
@@ -791,14 +814,49 @@ function run(options: StartBusOptions, paths: BusPaths, lock: DirLockHandle): Bu
     let hubTracksActivity = false;
     // When each session's local `channel_ack` last re-sent its attach, in ms; cleared on each hub open.
     const touchResentAt = new Map<string, number>();
-    /** Send `binding`'s attach on the live hub socket, stamped with its activity when the hub tracks it; false when no socket is open. */
+    /** Send `binding`'s attach on the live hub socket, stamped with its activity when the hub tracks it; false when no socket is open or its session is paused or away. */
     const sendAttach = (binding: ChannelBinding): boolean =>
+      sync.attachable(binding.attach.session) &&
       hub.send(hubTracksActivity && binding.lastActiveAt !== null ? { ...binding.attach, last_active_at: binding.lastActiveAt } : binding.attach);
     /** Attach `binding` on the live hub socket, then subscribe its patterns; a closed socket re-sends on its next open. */
     const attachOnHub = (binding: ChannelBinding): void => {
       if (!sendAttach(binding)) return;
       if (binding.patterns.length > 0) hub.send({ t: "subscribe", session: binding.attach.session, patterns: [...binding.patterns] });
+      sync.attached(binding.attach.session);
     };
+    /** Push `session`'s stored channel frames that were never shown, oldest first, to the connection its bind named. */
+    const pushUnshown = (session: string): void => {
+      const target = pushTargets.get(session);
+      const conn = target === undefined ? null : sessions.connectionOf(target);
+      if (conn === null) return;
+      for (const frame of store.unshownFrames(session)) {
+        send(conn, { op: "channel_event", ...frame });
+        store.markChannelSurfaced(session, frame.c_seq, clock().toISOString());
+      }
+    };
+    const sync: SessionSync = createSessionSync<Conn>({
+      store,
+      sessions,
+      log,
+      send: (frame) => hub.send(frame),
+      refOf: (session) => sessions.keyed(session) ?? store.storedSession([], session, restoreFrom()),
+      bound: (session) => store.channelBinding(session) !== null,
+      attach: (session) => {
+        const kept = store.channelBinding(session);
+        if (kept === null) return;
+        // A long absence must not expire the binding the moment it is back.
+        store.bindChannel(kept.attach, kept.cwd, clock().toISOString(), kept.pid);
+        attachOnHub(kept);
+      },
+      catchUp: (session, ref) => {
+        if (!sync.quiet(ref)) for (const pattern of sessions.patternsOf(ref)) catchUp(ref, pattern);
+        pushUnshown(session);
+      },
+      logCursor: () => acked,
+      push,
+      now: clock,
+      pauseMaxMs: options.pauseMaxMs,
+    });
     const isAlive = options.isAlive ?? pidAlive;
     const claudeSession = (binding: ChannelBinding): ClaudeSessionId | null =>
       binding.attach.runtime === "claude-code" ? decodeClaudeSessionId(binding.attach.session) : null;
@@ -827,10 +885,12 @@ function run(options: StartBusOptions, paths: BusPaths, lock: DirLockHandle): Bu
     /** A frame the hub pushed: store it once; a new one is pushed to its local session and may wake it. */
     const onChannelFrame = (frame: LocalChannelFrame): void => {
       const binding = liveBinding(frame.session);
-      if (binding === null) return;
+      const state = sync.state(frame.session);
+      if (binding === null || state === "away") return;
       const { inserted } = store.insertChannelFrame(frame, clock().toISOString());
       if (!inserted) return;
       log.info("bus.channel_frame", { session: frame.session, c_seq: frame.c_seq, delivery: frame.message.delivery });
+      if (state === "paused") return;
       const target = pushTargets.get(frame.session);
       const conn = target === undefined ? null : sessions.connectionOf(target);
       if (conn !== null) {
@@ -859,6 +919,7 @@ function run(options: StartBusOptions, paths: BusPaths, lock: DirLockHandle): Bu
     };
     const status = (): LocalStatus => {
       const refusal = hub.refusal();
+      const handoffs = store.handoffs();
       return {
         op: "status",
         pid: process.pid,
@@ -870,6 +931,7 @@ function run(options: StartBusOptions, paths: BusPaths, lock: DirLockHandle): Bu
         ...(refusal === null ? {} : { hub_refusal: refusal }),
         sessions: sessions.list().map(({ pid, key, patterns }) => ({ pid, ...keyField(key), patterns })),
         channel_sessions: store.channelBindings(channelSince()).map((b) => ({ session: b.attach.session, runtime: b.attach.runtime })),
+        ...(handoffs.length === 0 ? {} : { handoffs }),
       };
     };
     // The last `roster` the hub pushed on the live connection, and when; null until one arrives. Each
@@ -889,6 +951,7 @@ function run(options: StartBusOptions, paths: BusPaths, lock: DirLockHandle): Bu
       // The new daemon's connect can replace the hub socket at any moment: nothing waits from here.
       guarded(undefined, () => void flushAck());
       waker.stop();
+      sync.stop();
       log.info("bus.handover_started", {});
       server?.drain();
       rmSync(paths.socket, { force: true });
@@ -1018,7 +1081,8 @@ function run(options: StartBusOptions, paths: BusPaths, lock: DirLockHandle): Bu
       if (inserted) {
         // A session whose filter drops the event has it marked handled: no push, no pending.
         for (const ref of sessions.filteredOut(seq, envelope)) store.markHandled(seq, ref);
-        for (const conn of sessions.dispatch(seq, envelope, false)) push(conn, seq, envelope);
+        for (const conn of sessions.dispatch(seq, envelope, false, sync.quiet)) push(conn, seq, envelope);
+        sync.stored(seq, envelope);
       }
       if (inserted) sincePrune++;
       return prefix;
@@ -1057,7 +1121,9 @@ function run(options: StartBusOptions, paths: BusPaths, lock: DirLockHandle): Bu
           }
           log.info("bus.session_attached", { pid: ref.pid, ...logSession(ref.key), replaced: result.replaced !== undefined, restored: restored.length });
           sweep(ref);
-          for (const pattern of subjectPatternsOf(restored)) catchUp(ref, pattern);
+          if (sync.quiet(ref)) sync.reattached(ref);
+          else for (const pattern of subjectPatternsOf(restored)) catchUp(ref, pattern);
+          sync.mirror(ref);
           return;
         }
         case "subscribe": {
@@ -1073,9 +1139,12 @@ function run(options: StartBusOptions, paths: BusPaths, lock: DirLockHandle): Bu
           sessions.subscribe(ref, term);
           // Filter first, then catch up: a dropped event is marked handled before any push.
           sweep(ref);
-          const due = term.kind === "subject" && request.from_now !== true ? dueFor(ref, term.pattern) : [];
+          const held = ref.key !== null && !sync.attachable(ref.key);
+          const due = term.kind === "subject" && request.from_now !== true && !held ? dueFor(ref, term.pattern) : [];
           send(conn, { op: "subscribed", pid: ref.pid, ...keyField(ref.key), pattern: written, ...(due.length > 0 ? { replayed: due.length } : {}), ...hubNote() });
           pushAll(ref, due);
+          sync.mirror(ref);
+          sync.settle(ref);
           return;
         }
         case "unwatch": {
@@ -1090,6 +1159,7 @@ function run(options: StartBusOptions, paths: BusPaths, lock: DirLockHandle): Bu
             store.clearPatterns(ref);
             const res = live ? sessions.unwatchAll(ref) : stored;
             removed = res === "no_session" ? [] : res;
+            sync.dropOnHub(ref);
           } else {
             const term = parseTerm("pattern" in request ? request.pattern : "");
             if (term === null) return refuse(conn, "bad_pattern");
@@ -1099,7 +1169,9 @@ function run(options: StartBusOptions, paths: BusPaths, lock: DirLockHandle): Bu
             const stored = store.removePattern(ref, written);
             if (live) sessions.unwatch(ref, term);
             removed = held === "ok" || stored ? [written] : [];
+            if (term.kind === "subject") sync.dropOnHub(ref, [written]);
           }
+          if (live) sync.mirror(ref);
           send(conn, { op: "unwatched", pid: ref.pid, ...keyField(ref.key), removed, ...hubNote() });
           return;
         }
@@ -1108,7 +1180,7 @@ function run(options: StartBusOptions, paths: BusPaths, lock: DirLockHandle): Bu
           if (ref === null) return refuse(conn, "no_session");
           // Read-only: nothing here marks an event sent or handled, so catch-up and ack are unaffected.
           // One query over every pattern; only the rows shown are decoded.
-          const patterns = sessions.patternsOf(ref);
+          const patterns = ref.key !== null && sync.state(ref.key) === "away" ? [] : sessions.patternsOf(ref);
           const shown = store.unhandledMatching(patterns, PENDING_MAX, ref);
           const total = store.countUnhandled(patterns, ref);
           send(conn, {
@@ -1126,6 +1198,7 @@ function run(options: StartBusOptions, paths: BusPaths, lock: DirLockHandle): Bu
           const state = store.markHandled(request.id, ref);
           if (state === "unknown") return refuse(conn, "unknown_event");
           sessions.acked(ref, request.id);
+          sync.settle(ref);
           send(conn, { op: "acked", id: request.id, state });
           return;
         }
@@ -1143,6 +1216,7 @@ function run(options: StartBusOptions, paths: BusPaths, lock: DirLockHandle): Bu
             else if (state === "already") already += 1;
             else unknown.push(id);
           }
+          sync.settle(ref);
           send(conn, { op: "acked_many", handled, already, unknown });
           return;
         }
@@ -1155,6 +1229,7 @@ function run(options: StartBusOptions, paths: BusPaths, lock: DirLockHandle): Bu
           const seqs = store.unhandledMatching(subjectPatternsOf(terms), Number.MAX_SAFE_INTEGER, ref).map((e) => e.seq);
           const handled = store.markHandledMany(seqs, ref);
           for (const seq of seqs) sessions.acked(ref, seq);
+          sync.settle(ref);
           send(conn, { op: "acked_many", handled, already: 0, unknown: [] });
           return;
         }
@@ -1191,12 +1266,14 @@ function run(options: StartBusOptions, paths: BusPaths, lock: DirLockHandle): Bu
           const patterns = [...new Set([...binding.patterns, ...request.patterns])];
           if (patterns.length > PATTERNS_PER_SESSION_MAX) return refuse(conn, "too_many_patterns");
           store.setChannelPatterns(request.session, patterns);
-          hub.send({ t: "subscribe", session: request.session, patterns: [...request.patterns] });
+          if (sync.state(request.session) !== "away") hub.send({ t: "subscribe", session: request.session, patterns: [...request.patterns] });
           send(conn, { op: "channel_subscribed", session: request.session, patterns });
           return;
         }
         case "channel_pending": {
           if (liveBinding(request.session) === null) return refuse(conn, "unbound");
+          // A paused or away session is shown nothing here: its next owner gets what it has not acked.
+          if (!sync.attachable(request.session)) return send(conn, { op: "channel_pending", frames: [], more: 0 });
           const { frames, total } = store.channelPending(request.session, request.filter, PENDING_MAX, clock().toISOString());
           send(conn, { op: "channel_pending", frames, more: Math.max(0, total - frames.length) });
           return;
@@ -1205,7 +1282,6 @@ function run(options: StartBusOptions, paths: BusPaths, lock: DirLockHandle): Bu
           if (liveBinding(request.session) === null) return refuse(conn, "unbound");
           let handled = 0;
           let already = 0;
-          let highest = 0;
           const unknown: number[] = [];
           for (const cSeq of request.c_seqs) {
             const state = store.markChannelHandled(request.session, cSeq, clock().toISOString());
@@ -1215,10 +1291,9 @@ function run(options: StartBusOptions, paths: BusPaths, lock: DirLockHandle): Bu
             }
             if (state === "handled") handled += 1;
             else already += 1;
-            highest = Math.max(highest, cSeq);
           }
-          // Advisory: the hub reads `acked` on no delivery path, so a closed socket loses nothing.
-          if (highest > 0) hub.send({ t: "channel_ack", session: request.session, c_seq: highest });
+          const settled = store.channelAckable(request.session);
+          if (settled !== null && handled + already > 0 && sync.state(request.session) !== "away") hub.send({ t: "channel_ack", session: request.session, c_seq: settled });
           // An ack is the session's activity: stored now, told to a hub that tracks it at most once per CHANNEL_TOUCH_RESEND_MS.
           const at = clock();
           store.touchChannel(request.session, at.toISOString());
@@ -1230,6 +1305,14 @@ function run(options: StartBusOptions, paths: BusPaths, lock: DirLockHandle): Bu
           send(conn, { op: "channel_acked", handled, already, unknown });
           return;
         }
+        case "session_pause": {
+          if (store.channelBinding(request.session) === null) return refuse(conn, "unbound");
+          send(conn, { op: "session_state", session: request.session, state: sync.pause(request.session) });
+          return;
+        }
+        case "session_resume":
+          send(conn, { op: "session_state", session: request.session, state: sync.resume(request.session) });
+          return;
         case "status":
           send(conn, status());
           return;
@@ -1336,9 +1419,10 @@ function run(options: StartBusOptions, paths: BusPaths, lock: DirLockHandle): Bu
         // A new connection may reach another hub (a rollback): its roster says again whether it tracks activity.
         hubTracksActivity = false;
         touchResentAt.clear();
+        sync.opened();
         try {
           for (const binding of store.channelBindings(channelSince())) {
-            if (binding.pid !== null && !isAlive(binding.pid)) {
+            if (binding.pid !== null && !isAlive(binding.pid) && sync.attachable(binding.attach.session)) {
               store.dropChannelBinding(binding.attach.session);
               pushTargets.delete(binding.attach.session);
               log.info("bus.channel_pruned", { session: binding.attach.session, pid: binding.pid });
@@ -1357,8 +1441,11 @@ function run(options: StartBusOptions, paths: BusPaths, lock: DirLockHandle): Bu
           log.error("bus.store_failed", { c_seq: frame.c_seq, error: errorName(err) });
         }
       },
+      onSessionEvent: (frame) => guarded(frame.seq, () => sync.onSessionEvent(frame)),
+      onSessionHandover: ({ session }) => guarded(undefined, () => sync.onHandover(session)),
       onRoster: ({ sessions }) => {
         roster = { sessions, received_at: clock().toISOString() };
+        guarded(undefined, () => sync.onRoster(new Set(sessions.map((s) => s.session))));
         if (hubTracksActivity || !sessions.some((s) => s.last_active_at !== undefined)) return;
         hubTracksActivity = true;
         try {
@@ -1394,6 +1481,7 @@ function run(options: StartBusOptions, paths: BusPaths, lock: DirLockHandle): Bu
           stopped = true;
           guarded(undefined, () => void flushAck());
           waker.stop();
+          sync.stop();
           await hub.stop();
           server?.stop();
           store.close();

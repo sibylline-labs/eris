@@ -50,13 +50,23 @@
  *    admitted only on a member socket. `c_seq` is the channel log's position, separate from the
  *    envelope `seq`, and moves a session's channel cursor only through `channel_ack`.
  *  - A `roster` names sessions by id, agent slug, runtime and bindings, never a person.
+ *  - A session's event subscriptions live on the hub: `event_subscribe` and
+ *    `event_unsubscribe` change them, `session_event` carries one owed envelope to the socket that holds
+ *    the session, and `event_ack` settles every seq up to its own. They are separate from the machine's
+ *    `event`/`ack` cursor. Within one ownership `session_event` seqs ascend and an un-acked one can
+ *    repeat after a re-attach or an `event_subscribe` without `from_now`, so a client dedupes on `seq`.
+ *    The hub sends at most `BUS_REPLAY_PAGE` stored events before it waits for an `event_ack`.
+ *  - A session has one owner. A `session_attach` from another socket acting for the same member takes
+ *    it over, and the previous owner gets `session_handover`: it stops acting for the session and does
+ *    not attach it again unless its user brings the session back.
+ *  - New frames are appended to the unions: a reader may index `BusServerFrameV3.members`.
  */
 
 import * as Schema from "effect/Schema";
 import type * as Result from "effect/Result";
 import { HeraSchema } from "@sibylline-labs/hera/core";
 import type { HeraSchemaError } from "@sibylline-labs/hera/core";
-import { BusEnvelope, ISO_UTC_DATETIME } from "./envelope";
+import { BUS_TYPES, BusEnvelope, ISO_UTC_DATETIME, SUBJECT_MAX, parseSubjectPattern } from "./envelope";
 import {
   BUS_CHANNEL_SUBS_MAX,
   BUS_SESSION_RUNTIMES,
@@ -121,6 +131,11 @@ export const BUS_REPLAY_PAGE = 100;
 export const BUS_CHANNEL_FRAME_MAX_BYTES = 16_384;
 /** The most sessions one `roster` lists: the `bus-max-sockets-per-org` fallback. */
 export const BUS_ROSTER_MAX = 256;
+/** The most event patterns one session holds on the hub. */
+export const BUS_EVENT_SUBS_MAX = 32;
+/** The named event filters a subscription may ask for. */
+export const BUS_EVENT_PRESETS = ["tpm"] as const;
+export type BusEventPreset = (typeof BUS_EVENT_PRESETS)[number];
 /** The widest `active_within_seconds` a publish may ask for: seven days. */
 export const BUS_ACTIVE_WITHIN_MAX_SECONDS = 604_800;
 
@@ -234,12 +249,62 @@ const ChannelAckFrame = Schema.Struct({
   c_seq: Seq,
 });
 
+/** An envelope subject or a prefix glob over the envelope forms (`linear:issue:*`), never a channel subject. */
+export const EventSubjectPattern = Schema.String.check(
+  Schema.isMaxLength(SUBJECT_MAX),
+  Schema.isPattern(/^(?:gh|linear|logfire|yak|executor):[!-~]+$/, { expected: "an envelope subject form" }),
+  Schema.makeFilter((raw: string) => parseSubjectPattern(raw) !== null, { expected: "a bus subject or a prefix glob" }),
+);
+const EventPatterns = Schema.Array(EventSubjectPattern).check(Schema.isMinLength(1), Schema.isMaxLength(BUS_EVENT_SUBS_MAX), Schema.isUnique());
+/** Add event patterns to an attached session, or replace the filter of ones it has. `from_now` starts them
+ *  at the head; without it they start at the session's cursor (the log's floor for its first patterns). */
+const EventSubscribeFrame = Schema.Struct({
+  t: Schema.Literal("event_subscribe"),
+  session: BusSessionId,
+  patterns: EventPatterns,
+  preset: Schema.optionalKey(Schema.Literals(BUS_EVENT_PRESETS)),
+  exclude_types: Schema.optionalKey(Schema.Array(Schema.Literals(BUS_TYPES)).check(Schema.isMaxLength(BUS_TYPES.length), Schema.isUnique())),
+  from_now: Schema.optionalKey(Schema.Boolean),
+});
+/** Drop event patterns from an attached session; no `patterns` drops all of them and the session's cursor. */
+const EventUnsubscribeFrame = Schema.Struct({
+  t: Schema.Literal("event_unsubscribe"),
+  session: BusSessionId,
+  patterns: Schema.optionalKey(EventPatterns),
+});
+/** Settle every event up to `seq` for an attached session. */
+const EventAckFrame = Schema.Struct({
+  t: Schema.Literal("event_ack"),
+  session: BusSessionId,
+  seq: Seq,
+});
+
 /** The channel half of the `@3` client frames. */
-export const BusChannelClientFrame = Schema.Union([SessionAttachFrame, SessionDetachFrame, SubscribeFrame, PublishFrame, ChannelAckFrame]);
+export const BusChannelClientFrame = Schema.Union([
+  SessionAttachFrame,
+  SessionDetachFrame,
+  SubscribeFrame,
+  PublishFrame,
+  ChannelAckFrame,
+  EventSubscribeFrame,
+  EventUnsubscribeFrame,
+  EventAckFrame,
+]);
 export type BusChannelClientFrame = typeof BusChannelClientFrame.Type;
 
 /** Every `bus-wire@3` client frame: the `@2` frames and the channel frames. */
-export const BusClientFrameV3 = Schema.Union([AckFrame, ReplayFrame, SessionAttachFrame, SessionDetachFrame, SubscribeFrame, PublishFrame, ChannelAckFrame]);
+export const BusClientFrameV3 = Schema.Union([
+  AckFrame,
+  ReplayFrame,
+  SessionAttachFrame,
+  SessionDetachFrame,
+  SubscribeFrame,
+  PublishFrame,
+  ChannelAckFrame,
+  EventSubscribeFrame,
+  EventUnsubscribeFrame,
+  EventAckFrame,
+]);
 export type BusClientFrameV3 = typeof BusClientFrameV3.Type;
 
 /** The `@3` refusal codes: the `@2` ones and the channel's , plus
@@ -291,8 +356,32 @@ const ErrorFrameV3 = Schema.Struct({
   ref: Schema.optionalKey(BusPublishId),
 });
 
+/** One envelope owed to one attached session by its event subscriptions. */
+const SessionEventFrame = Schema.Struct({
+  t: Schema.Literal("session_event"),
+  session: BusSessionId,
+  seq: Seq,
+  envelope: BusEnvelope,
+});
+/** Another socket of the same member took the session: this one no longer holds it. */
+const SessionHandoverFrame = Schema.Struct({
+  t: Schema.Literal("session_handover"),
+  session: BusSessionId,
+  new_owner_machine: BusMachineId,
+});
+
 /** Every `bus-wire@3` server frame: the `@2` frames, an error with the widened codes, and the channel frames. */
-export const BusServerFrameV3 = Schema.Union([HelloFrame, EventFrame, AckedFrame, ReplayedFrame, ErrorFrameV3, ChannelEventFrame, RosterFrame]);
+export const BusServerFrameV3 = Schema.Union([
+  HelloFrame,
+  EventFrame,
+  AckedFrame,
+  ReplayedFrame,
+  ErrorFrameV3,
+  ChannelEventFrame,
+  RosterFrame,
+  SessionEventFrame,
+  SessionHandoverFrame,
+]);
 export type BusServerFrameV3 = typeof BusServerFrameV3.Type;
 
 /** Decode a client frame, refusing any key the schema does not declare. Synchronous, so it runs

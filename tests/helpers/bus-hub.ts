@@ -24,6 +24,13 @@
  * A member socket's `bus-wire@3` channel frames are recorded in `memberFrames` and
  * answered with nothing; a test pushes a `channel_event` to the member socket with `sendRaw`.
  *
+ * Session events follow the hub's ownership rules: `session_attach` makes the member socket the session's
+ * owner and, when it was not, re-sends every owed event above the session's cursor; `event_subscribe` adds
+ * patterns (the first at the head with `from_now`, else at the floor); a push also goes out as `session_event`
+ * after its `event`; `event_ack` moves the cursor and a frame for a session the socket does not own answers
+ * `session_unknown`. `takeSession` is another machine's attach: the socket gets `session_handover` and the
+ * owed seqs are returned; `ackAway` is that machine's ack.
+ *
  * `prune(n)` deletes the log's rows at or below `n` (a retention delete), so the floor is `n`.
  *
  * `push` appends an envelope at the next seq and sends it to the live socket (or, with
@@ -34,7 +41,7 @@
  */
 
 import type { Server, ServerWebSocket, Socket } from "bun";
-import { BUS_REPLAY_PAGE } from "eris/bus-contract";
+import { BUS_REPLAY_PAGE, matchSubject, parseSubjectPattern } from "eris/bus-contract";
 
 interface SocketData {
   readonly machine: string;
@@ -82,6 +89,12 @@ export interface BusHub {
   readonly acks: number[];
   /** Every `bus-wire@3` channel frame a member socket sent (`session_attach`, `subscribe`, `channel_ack`, …), parsed, in order. */
   readonly memberFrames: Array<Record<string, unknown>>;
+  /** Attach `session` as another machine of the same member: the owed seqs it is sent. */
+  takeSession(session: string): number[];
+  /** Ack `seq` for `session` as that other machine. */
+  ackAway(session: string, seq: number): void;
+  /** A session's patterns and cursor as the hub holds them. */
+  eventSession(session: string): { readonly patterns: string[]; readonly cursor: number; readonly owner: "member" | "other" | "none" } | null;
   /** Every client frame a lease socket sent, parsed, in order. */
   readonly leaseFrames: Array<Record<string, unknown>>;
   /** Close every lease socket `1008`, as a lease revoke or expiry does. */
@@ -147,6 +160,46 @@ export function startBusHub(): BusHub {
   const send = (frame: unknown): void => {
     for (const ws of live.values()) if (!replaying.has(ws)) ws.send(JSON.stringify(frame));
   };
+  interface EventSession {
+    patterns: string[];
+    cursor: number;
+    owner: "member" | "other" | "none";
+  }
+  const eventSessions = new Map<string, EventSession>();
+  const owedSeqs = (s: EventSession): number[] =>
+    [...log].filter(([seq, envelope]) => seq > s.cursor && selected(s, envelope)).map(([seq]) => seq).sort((a, b) => a - b);
+  const selected = (s: EventSession, envelope: unknown): boolean =>
+    s.patterns.some((written) => {
+      const pattern = parseSubjectPattern(written);
+      return pattern !== null && (envelope as { subjects: string[] }).subjects.some((subject) => matchSubject(pattern, subject));
+    });
+  const sendOwed = (ws: ServerWebSocket<SocketData>, session: string, s: EventSession): void => {
+    for (const seq of owedSeqs(s)) ws.send(JSON.stringify({ t: "session_event", session, seq, envelope: log.get(seq) }));
+  };
+  /** The hub's answer to one member frame about a session's ownership or events. */
+  const sessionFrame = (ws: ServerWebSocket<SocketData>, frame: Record<string, unknown>): void => {
+    const id = String(frame.session);
+    const s = eventSessions.get(id) ?? { patterns: [], cursor: 0, owner: "none" as const };
+    if (frame.t === "session_attach") {
+      const resumes = s.owner !== "member";
+      eventSessions.set(id, { ...s, owner: "member" });
+      if (resumes) sendOwed(ws, id, s);
+      return;
+    }
+    if (frame.t !== "event_subscribe" && frame.t !== "event_unsubscribe" && frame.t !== "event_ack") return;
+    if (s.owner !== "member") return void ws.send(JSON.stringify({ t: "error", code: "session_unknown" }));
+    if (frame.t === "event_ack") s.cursor = Math.max(s.cursor, frame.seq as number);
+    else if (frame.t === "event_unsubscribe") s.patterns = frame.patterns === undefined ? [] : s.patterns.filter((p) => !(frame.patterns as string[]).includes(p));
+    else {
+      const first = s.patterns.length === 0;
+      s.patterns = [...new Set([...s.patterns, ...(frame.patterns as string[])])];
+      if (first) s.cursor = frame.from_now === true ? head : floor();
+      if (first && frame.from_now !== true) sendOwed(ws, id, s);
+    }
+  };
+  const pushOwed = (seq: number): void => {
+    for (const [session, s] of eventSessions) if (s.owner === "member" && selected(s, log.get(seq))) send({ t: "session_event", session, seq, envelope: log.get(seq) });
+  };
   const floor = (): number => (log.size === 0 ? 0 : Math.min(...log.keys()) - 1);
 
   const server: Server<SocketData> = Bun.serve<SocketData>({
@@ -206,6 +259,7 @@ export function startBusHub(): BusHub {
         const frame = JSON.parse(String(message)) as { t: string; seq: number; after: number };
         if (frame.t !== "replay" && frame.t !== "ack") {
           hub.memberFrames.push(frame as unknown as Record<string, unknown>);
+          sessionFrame(ws, frame as unknown as Record<string, unknown>);
           changed();
           return;
         }
@@ -239,7 +293,10 @@ export function startBusHub(): BusHub {
       close(ws, code) {
         leaseLive.delete(ws);
         leaseSubs.delete(ws);
-        if (live.get(ws.data.machine) === ws) live.delete(ws.data.machine);
+        if (live.get(ws.data.machine) === ws) {
+          live.delete(ws.data.machine);
+          for (const s of eventSessions.values()) if (s.owner === "member") s.owner = "none";
+        }
         replaying.delete(ws);
         hub.closes.push(code);
         changed();
@@ -341,6 +398,21 @@ export function startBusHub(): BusHub {
     revokeLeases() {
       for (const ws of leaseLive) ws.close(1008, "lease revoked");
     },
+    takeSession(session) {
+      const s = eventSessions.get(session);
+      if (s === undefined) throw new Error(`fixture: ${session} was never attached`);
+      if (s.owner === "member") send({ t: "session_handover", session, new_owner_machine: "other-machine" });
+      s.owner = "other";
+      return owedSeqs(s);
+    },
+    ackAway(session, seq) {
+      const s = eventSessions.get(session);
+      if (s !== undefined) s.cursor = Math.max(s.cursor, seq);
+    },
+    eventSession(session) {
+      const s = eventSessions.get(session);
+      return s === undefined ? null : { patterns: [...s.patterns], cursor: s.cursor, owner: s.owner };
+    },
     closes: [],
     pings: [],
     head: () => head,
@@ -351,7 +423,10 @@ export function startBusHub(): BusHub {
     connected: () => live.size,
     push(envelope, options = {}) {
       const seq = append(envelope);
-      if (options.deliver !== false) send({ t: "event", seq, envelope });
+      if (options.deliver !== false) {
+        send({ t: "event", seq, envelope });
+        pushOwed(seq);
+      }
       return seq;
     },
     pushRaw(envelope) {

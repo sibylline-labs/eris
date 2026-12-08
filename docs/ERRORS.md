@@ -2093,7 +2093,7 @@ subject or a glob ([BUS.md](BUS.md#patterns)).
 
 ### bus-channel-unbound
 
-`eris bus pending --channel-session <id>` or `eris bus ack c<seq>` named a
+`eris bus pending --channel-session <id>`, `eris bus pause` or `eris bus ack c<seq>` named a
 session the bus daemon holds no channel binding for: it was never bound, or its
 binding expired 24 h after its last `eris bus bind`. Exit status 3.
 Fix: bind it with `eris bus bind --channel-session <id>` (a prompt hook can run it
