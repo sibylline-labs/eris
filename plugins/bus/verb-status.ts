@@ -22,7 +22,7 @@ for the default org; orgs/<org id> under it for another org): its pid, eris vers
 started, whether its hub connection is up (connected, connecting, refused
 by the gateway with its HTTP status and problem code, unsubscribed after the
 hub removed this machine, or handing_over to a replacing daemon), and each attached session with its
-patterns. It never starts a daemon.
+patterns, then the channel sessions and any that are paused or away. It never starts a daemon.
 
 Exit status: 0 a daemon answered; 3 none is running (bus-not-running), one
 holds the lock but does not answer (bus-unresponsive), or one too old to
@@ -100,7 +100,9 @@ export async function runBusStatus(args: string[], ctx: VerbContext): Promise<nu
               .join("");
             const bound = status.channel_sessions ?? [];
             const channels = bound.length === 0 ? "" : `channels ${bound.length}\n${bound.map((c) => `  ${c.session}\t${c.runtime}\n`).join("")}`;
-            hctx.stdout(out + sessions + channels);
+            const moved = status.handoffs ?? [];
+            const handoffs = moved.length === 0 ? "" : `handoffs ${moved.length}\n${moved.map((h) => `  ${h.session}\t${h.state}\n`).join("")}`;
+            hctx.stdout(out + sessions + channels + handoffs);
             return;
           }
         }

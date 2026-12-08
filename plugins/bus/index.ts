@@ -15,7 +15,7 @@ const v = <const N extends `--${string}`>(name: N) => ({ name, takesValue: true 
 export default definePlugin({
   name: "bus",
   rows: {
-    bus: { impl: "ts", summary: "The machine's event bus: run the hub client, subscribe or unwatch a session's subjects, ack an event, list a session's pending events, bind or register a session on the channel, print recent hub events, mint a sandbox lease, send a channel message, list the live channel sessions, show the daemon, serve a Claude Code channel" },
+    bus: { impl: "ts", summary: "The machine's event bus: run the hub client, subscribe or unwatch a session's subjects, ack an event, list a session's pending events, bind or register a session on the channel, pause or resume a session that moves between machines, print recent hub events, mint a sandbox lease, send a channel message, list the live channel sessions, show the daemon, serve a Claude Code channel" },
     "bus run": {
       summary: "Run the machine's bus daemon (one per bus directory; exit 0 when one already runs)",
       flags: [b("--detach"), b("--replace")],
@@ -54,6 +54,18 @@ export default definePlugin({
       summary: "Register this runtime session (ERIS_SESSION_ID, OPENCODE_SESSION_ID or CLAUDE_CODE_SESSION_ID) on the org's channel as an agent, kept across its plain rebinds; prints the session id",
       flags: [v("--agent"), v("--lane"), v("--channel-session"), v("--runtime"), v("--cwd")],
       usage: "--agent <name> [--lane <slug>] [--channel-session <id>] [--runtime claude-code|opencode|sdk] [--cwd <dir>]",
+    },
+    "bus pause": {
+      summary: "Stop delivering to a bound session so another machine can take it (it stays on the roster until then); prints <session><TAB><state>",
+      json: true,
+      flags: [v("--channel-session")],
+      usage: "--channel-session <id>",
+    },
+    "bus resume": {
+      summary: "Deliver to a paused session again, or take back one another machine holds; prints <session><TAB><state>",
+      json: true,
+      flags: [v("--channel-session")],
+      usage: "--channel-session <id>",
     },
     "bus pull": {
       summary: "Print recent bus events from the hub and exit (read-only: no daemon, session or ack)",

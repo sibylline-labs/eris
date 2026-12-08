@@ -395,6 +395,46 @@ inherited, and the session's later plain binds keep the agent. stdout is the
 session id. Exit `2` (`bus-usage`) when no flag or variable names a session, or
 a flag is refused; `3` as `bind`.
 
+### pause and resume
+
+```bash
+eris bus pause --channel-session <id> [--output json]
+eris bus resume --channel-session <id> [--output json]
+```
+
+For a tool that moves a live session to another machine of the same member and back. stdout is
+`<session><TAB><state>`, or `{"session":"…","state":"…"}`. `eris bus status` lists every session that is not
+`local` (`handoffs`).
+
+| State | Meaning |
+|---|---|
+| `local` | delivered here |
+| `paused` | delivered nowhere; still on the roster as this machine's, with its agent, issue, repo and lane |
+| `away` | another machine attached it (the hub's `session_handover`); this daemon does nothing for it |
+
+1. Run `pause` before copying the session. What arrives from then on is kept for the next owner.
+2. Start the copy. When it attaches, the state becomes `away`. If the copy failed, run `resume`: the session gets
+   what was held.
+3. When the session is back here, run `resume`. It gets what the other owner did not ack, once, and then new events.
+
+Any attach takes a session from its owner, so a paused or away session is never attached by a bind, an ack or a
+reconnect. A pause with no new owner ends after 15 minutes, unless the hub connection dropped meanwhile: then
+another machine may hold the session, and it stays `paused` until `resume`.
+
+This works because the daemon mirrors a session to the hub when its `--session-key` is also its bound channel
+session (an OpenCode session). The hub gets its patterns, and its cursor moves to the highest event with no
+un-acked one below it. Two consequences:
+
+- The next owner also gets an event you acked out of order, above one you did not ack.
+- The hub applies `--preset tpm` and `--exclude-type`. It has no other filter, so another owner can get events that
+  `--where`, `--exclude` or `!subject` dropped here.
+
+After a session has been away once, only events the hub says it is owed are delivered to it. Patterns the other
+owner added keep delivering, and `eris bus unwatch` removes them too.
+
+`pause` exits `3` with `bus-not-running` when no daemon runs, and with `bus-channel-unbound` when the session was
+never bound. `resume` starts a daemon when none runs.
+
 ### unsubscribe
 
 ```bash
@@ -759,8 +799,9 @@ refused): any local process can write to the socket.
 | `{"op":"unwatch","ancestry":[<pid>…],"session_key"?:"<k>","pattern":"<p>"}` or `"all":true` | `{"op":"unwatched","pid":<pid>,"session_key"?:"<k>","removed":[<p>…],"stale_ms"?:<ms>,"hub_terminal"?:"refused"\|"unsubscribed"}` |
 | `{"op":"ack","ancestry":[<pid>…],"session_key"?:"<k>","id":<seq>}` | `{"op":"acked","id":<seq>,"state":"handled"\|"already"}` |
 | `{"op":"pending","ancestry":[<pid>…],"session_key"?:"<k>"}` | `{"op":"pending","events":[{"id":<seq>,"envelope":{…}}…],"more":<n>,"stale_ms"?:<ms>,"hub_terminal"?:"refused"\|"unsubscribed"}` (at most 8 events, `more` older ones not listed) |
-| `{"op":"status"}` | `{"op":"status","pid","version","build","exe","started_at","hub","sessions":[{"pid","session_key"?,"patterns":[…]}]}` (a line of at most 1 MiB) |
+| `{"op":"status"}` | `{"op":"status","pid","version","build","exe","started_at","hub","sessions":[{"pid","session_key"?,"patterns":[…]}],"handoffs"?:[{"session","state"}]}` (a line of at most 1 MiB) |
 | `{"op":"roster"}` | `{"op":"roster","hub","received_at":"…"\|null,"sessions":[…]\|null}`: the hub's last `roster` on the current connection, null until one arrives (a line of at most 512 KiB) |
+| `{"op":"session_pause","session":"<id>"}` or `session_resume` | `{"op":"session_state","session":"<id>","state":"local"\|"paused"\|"away"}` ([pause and resume](#pause-and-resume)) |
 | `{"op":"handover"}` | `{"op":"handing_over","pid":<pid>}`, then the daemon closes every connection and the socket ([Replacing the daemon](#replacing-the-daemon)) |
 | (pushed to an attached session) | `{"op":"event","id":<seq>,"envelope":{…}}` |
 | any refusal | `{"op":"error","code":"no_session"\|"bad_pattern"\|"unknown_event"\|"bad_request"\|"too_many_sessions"\|"too_many_patterns"}` |

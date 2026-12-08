@@ -248,7 +248,7 @@ export function ask<Op extends LocalReply["op"]>(
 }
 
 /** One request to the daemon on `sock`, its reply checked as `op`. */
-function askAt<Op extends LocalReply["op"]>(
+export function askAt<Op extends LocalReply["op"]>(
   sock: string,
   request: LocalRequest,
   op: Op,

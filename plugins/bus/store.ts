@@ -49,6 +49,11 @@
  *    `last_active_at` (its last real activity: a bind or a channel ack) are columns added by a guarded
  *    `ALTER TABLE` outside `MIGRATIONS` for the same reason. `last_active_at` never moves
  *    back, and the stored attach never carries it: the daemon adds it to the frame it sends.
+ *  - What the hub knows of a session (`session_sync`, `hub_patterns`, `hub_settled`) is keyed by its bus
+ *    session id, outlives its process, and is created outside `MIGRATIONS` as `skipped` is. A session with
+ *    no `session_sync` row is `local` and not driven. `hub_settled` names the handled marks this daemon
+ *    set because the hub did not owe the event, never an ack: `reopen` removes only those.
+ *  - A binding whose session is paused or away does not expire: its identity is what a resume attaches.
  *  - `meta.schema` is the applied migration count; a store a newer eris migrated is refused
  *    (`bus-store-version`), and a stored machine id that is not one is refused (`bus-store-corrupt`).
  */
@@ -101,7 +106,45 @@ export interface ChannelBinding {
 /** How long a channel binding outlives its last bind, and a channel frame its arrival (the hub keeps channel messages 24 h). */
 export const CHANNEL_RETENTION_MS = 24 * 60 * 60_000;
 
+/** Where a session stands between this machine and another owner of the same member: `local` (delivered
+ *  here), `paused` (held on the hub, delivered nowhere) or `away` (another machine holds it). */
+export type HandoffState = "local" | "paused" | "away";
+
+/** What the store keeps about a session's hub side. */
+export interface SessionSync {
+  readonly state: HandoffState;
+  /** The session has been away: only events the hub says it is owed are delivered. */
+  readonly driven: boolean;
+  /** The hub filter last sent for its patterns, as JSON; null before the first. */
+  readonly filter: string | null;
+}
+
 export interface BusStore {
+  sessionSync(session: string): SessionSync;
+  /** Merge `change` into `session`'s hub side. */
+  setSessionSync(session: string, change: Partial<SessionSync>): void;
+  /** Every session that is paused or away. */
+  handoffs(): { readonly session: string; readonly state: Exclude<HandoffState, "local"> }[];
+  /** Every session that has been away. */
+  drivenSessions(): string[];
+  /** The event patterns the hub was given for `session`, each with the newest seq stored here at that time. */
+  hubPatterns(session: string): ReadonlyMap<string, number>;
+  saveHubPatterns(session: string, patterns: readonly string[], from: number): void;
+  dropHubPatterns(session: string, patterns: readonly string[]): void;
+  /** Mark `seqs` handled for `ref` because the hub does not owe them to `session`; a seq already handled is untouched. */
+  settleByHub(session: string, ref: SessionRef, seqs: readonly number[]): void;
+  /** Undo `settleByHub` for `seq`: the hub does owe it. False when it was not settled that way. */
+  reopen(session: string, ref: SessionRef, seq: number): boolean;
+  isHandled(seq: number, ref: SessionRef): boolean;
+  hasEvent(seq: number): boolean;
+  /** The highest stored seq, 0 when none. */
+  newestSeq(): number;
+  /** `session`'s channel frames that are neither handled nor shown, ascending. */
+  unshownFrames(session: string): LocalChannelFrame[];
+  /** Forget `session`'s unhandled channel frames: the hub re-sends those it was not told were acked. */
+  dropUnhandledFrames(session: string): void;
+  /** The highest handled `c_seq` of `session` with no unhandled frame below it, or null. */
+  channelAckable(session: string): number | null;
   /**
    * Keep `attach` as its session's binding, seen and active at `at`; a repeat replaces the attach (and
    * `cwd` and `pid`, when given) and keeps the patterns.
@@ -301,6 +344,27 @@ const CHANNEL_TABLES = [
   "CREATE INDEX IF NOT EXISTS channel_frames_received_at ON channel_frames (received_at)",
 ];
 
+const SYNC_TABLES = [
+  `CREATE TABLE IF NOT EXISTS session_sync (
+     session_id TEXT PRIMARY KEY,
+     state TEXT NOT NULL DEFAULT 'local',
+     driven INTEGER NOT NULL DEFAULT 0,
+     filter TEXT
+   )`,
+  `CREATE TABLE IF NOT EXISTS hub_patterns (
+     session_id TEXT NOT NULL,
+     pattern TEXT NOT NULL,
+     from_seq INTEGER NOT NULL,
+     PRIMARY KEY (session_id, pattern)
+   )`,
+  `CREATE TABLE IF NOT EXISTS hub_settled (
+     session_id TEXT NOT NULL,
+     seq INTEGER NOT NULL,
+     PRIMARY KEY (session_id, seq)
+   ) WITHOUT ROWID`,
+  "CREATE INDEX IF NOT EXISTS hub_settled_seq ON hub_settled (seq)",
+];
+
 /** Columns added to `channel_bindings`, each by a guarded `ALTER TABLE` outside `MIGRATIONS` for the same reason as `skipped`. */
 const CHANNEL_BINDING_COLUMNS = [
   ["pid", "INTEGER"],
@@ -403,7 +467,7 @@ function migrate(db: Database, path: string): void {
   writing(db, () => {
     for (const sql of MIGRATIONS.slice(applied)) db.run(sql);
     db.run(SKIPPED_TABLE);
-    for (const sql of CHANNEL_TABLES) db.run(sql);
+    for (const sql of [...CHANNEL_TABLES, ...SYNC_TABLES]) db.run(sql);
     addChannelBindingColumns(db);
     db.run("INSERT INTO meta (k, v) VALUES ('schema', ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v", [
       String(MIGRATIONS.length),
@@ -465,7 +529,7 @@ export function openBusStore(path: string, options: OpenBusStoreOptions = {}): B
          AND NOT EXISTS (SELECT 1 FROM handled h WHERE h.pid = p.pid AND h.session_key = p.session_key AND h.seq = e.seq))
      ORDER BY e.seq`,
   );
-  const pruneRows = (["events", "event_subjects", "handled"] as const).map((t) =>
+  const pruneRows = (["events", "event_subjects", "handled", "hub_settled"] as const).map((t) =>
     db.query<null, [string]>(`DELETE FROM ${t} WHERE seq IN (SELECT value FROM json_each(?))`),
   );
   const unindex = db.query<null, [number]>("DELETE FROM event_subjects WHERE seq = ?");
@@ -565,8 +629,37 @@ export function openBusStore(path: string, options: OpenBusStoreOptions = {}): B
   const newestWakeQuery = db.query<{ c_seq: number | null }, [string]>(
     "SELECT MAX(c_seq) AS c_seq FROM channel_frames WHERE session_id = ? AND wakes = 1 AND handled_at IS NULL",
   );
-  const staleBindings = db.query<{ session_id: string }, [string]>("DELETE FROM channel_bindings WHERE seen_at < ? RETURNING session_id");
+  const staleBindings = db.query<{ session_id: string }, [string]>(`DELETE FROM channel_bindings WHERE seen_at < ?
+     AND session_id NOT IN (SELECT session_id FROM session_sync WHERE state <> 'local') RETURNING session_id`);
   const staleFrames = db.query<null, [string]>("DELETE FROM channel_frames WHERE received_at < ?");
+  type SyncRow = { state: string; driven: number; filter: string | null };
+  const getSync = db.query<SyncRow, [string]>("SELECT state, driven, filter FROM session_sync WHERE session_id = ?");
+  const putSync = db.query<null, [string, string, number, string | null]>(
+    `INSERT INTO session_sync (session_id, state, driven, filter) VALUES (?, ?, ?, ?)
+     ON CONFLICT (session_id) DO UPDATE SET state = excluded.state, driven = excluded.driven, filter = excluded.filter`,
+  );
+  const handoffRows = db.query<{ session_id: string; state: string }, []>("SELECT session_id, state FROM session_sync WHERE state <> 'local' ORDER BY session_id");
+  const drivenRows = db.query<{ session_id: string }, []>("SELECT session_id FROM session_sync WHERE driven = 1 ORDER BY session_id");
+  const hubPatternRows = db.query<{ pattern: string; from_seq: number }, [string]>("SELECT pattern, from_seq FROM hub_patterns WHERE session_id = ? ORDER BY rowid");
+  const putHubPattern = db.query<null, [string, string, number]>("INSERT OR IGNORE INTO hub_patterns (session_id, pattern, from_seq) VALUES (?, ?, ?)");
+  const deleteHubPattern = db.query<null, [string, string]>("DELETE FROM hub_patterns WHERE session_id = ? AND pattern = ?");
+  const putSettled = db.query<null, [string, number]>("INSERT OR IGNORE INTO hub_settled (session_id, seq) VALUES (?, ?)");
+  const deleteSettled = db.query<null, [string, number]>("DELETE FROM hub_settled WHERE session_id = ? AND seq = ?");
+  const unmark = db.query<null, [number, string, number]>("DELETE FROM handled WHERE pid = ? AND session_key = ? AND seq = ?");
+  const isMarked = db.query<{ seq: number }, [number, string, number]>("SELECT seq FROM handled WHERE pid = ? AND session_key = ? AND seq = ?");
+  const unshown = db.query<{ frame: string }, [string]>(
+    "SELECT frame FROM channel_frames WHERE session_id = ? AND handled_at IS NULL AND surfaced_at IS NULL ORDER BY c_seq",
+  );
+  const deleteUnhandled = db.query<null, [string]>("DELETE FROM channel_frames WHERE session_id = ? AND handled_at IS NULL");
+  const ackableFrame = db.query<{ c_seq: number | null }, [string, string]>(
+    `SELECT MAX(c_seq) AS c_seq FROM channel_frames WHERE session_id = ? AND handled_at IS NOT NULL
+     AND c_seq < COALESCE((SELECT MIN(c_seq) FROM channel_frames WHERE session_id = ? AND handled_at IS NULL), 9007199254740991)`,
+  );
+  const stateOf = (raw: string): HandoffState => (raw === "paused" || raw === "away" ? raw : "local");
+  const readSync = (session: string): SessionSync => {
+    const row = getSync.get(session);
+    return row === null ? { state: "local", driven: false, filter: null } : { state: stateOf(row.state), driven: row.driven === 1, filter: row.filter };
+  };
   const bindingOf = (row: BindingRow | null): ChannelBinding | null => {
     if (row === null) return null;
     const attach = decodeStoredAttach(row.attach, row.session_id);
@@ -576,6 +669,77 @@ export function openBusStore(path: string, options: OpenBusStoreOptions = {}): B
   };
 
   return {
+    sessionSync: readSync,
+
+    setSessionSync(session, change) {
+      writing(db, () => {
+        const next = { ...readSync(session), ...change };
+        putSync.run(session, next.state, next.driven ? 1 : 0, next.filter);
+      });
+    },
+
+    handoffs() {
+      return handoffRows.all().flatMap((row) => {
+        const state = stateOf(row.state);
+        return state === "local" ? [] : [{ session: row.session_id, state }];
+      });
+    },
+
+    drivenSessions() {
+      return drivenRows.all().map((row) => row.session_id);
+    },
+
+    hubPatterns(session) {
+      return new Map(hubPatternRows.all(session).map((row) => [row.pattern, row.from_seq]));
+    },
+
+    saveHubPatterns(session, patterns, from) {
+      writing(db, () => patterns.forEach((pattern) => putHubPattern.run(session, pattern, from)));
+    },
+
+    dropHubPatterns(session, patterns) {
+      writing(db, () => patterns.forEach((pattern) => deleteHubPattern.run(session, pattern)));
+    },
+
+    settleByHub(session, ref, seqs) {
+      writing(db, () => {
+        const stamp = now().toISOString();
+        for (const seq of seqs) if (markEvent.run(ref.pid, sqlKey(ref), stamp, seq).changes === 1) putSettled.run(session, seq);
+      });
+    },
+
+    reopen(session, ref, seq) {
+      return writing(db, () => {
+        if (deleteSettled.run(session, seq).changes === 0) return false;
+        unmark.run(ref.pid, sqlKey(ref), seq);
+        return true;
+      });
+    },
+
+    isHandled(seq, ref) {
+      return isMarked.get(ref.pid, sqlKey(ref), seq) !== null;
+    },
+
+    hasEvent(seq) {
+      return eventExists.get(seq) !== null;
+    },
+
+    newestSeq() {
+      return maxSeq.get()?.seq ?? 0;
+    },
+
+    unshownFrames(session) {
+      return unshown.all(session).flatMap((row) => decodeStoredFrame(row.frame) ?? []);
+    },
+
+    dropUnhandledFrames(session) {
+      deleteUnhandled.run(session);
+    },
+
+    channelAckable(session) {
+      return ackableFrame.get(session, session)?.c_seq ?? null;
+    },
+
     bindChannel(attach, cwd, at, pid) {
       const { last_active_at: _activity, ...stored } = attach;
       upsertBinding.run(attach.session, JSON.stringify(stored), cwd, at, pid, at, at, at);

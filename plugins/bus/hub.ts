@@ -159,10 +159,16 @@ export interface HubHandlers {
   readonly onError?: (code: BusWireV3ErrorCode, ref?: string) => void;
   readonly onChannelEvent?: (frame: ChannelEventFrame) => void;
   readonly onRoster?: (frame: RosterFrame) => void;
+  readonly onSessionEvent?: (frame: SessionEventFrame) => void;
+  readonly onSessionHandover?: (frame: SessionHandoverFrame) => void;
 }
 
 /** A `channel_event` frame without its tag. */
 export type ChannelEventFrame = Omit<Extract<BusServerFrameV3, { readonly t: "channel_event" }>, "t">;
+/** A `session_event` frame without its tag. */
+export type SessionEventFrame = Omit<Extract<BusServerFrameV3, { readonly t: "session_event" }>, "t">;
+/** A `session_handover` frame without its tag. */
+export type SessionHandoverFrame = Omit<Extract<BusServerFrameV3, { readonly t: "session_handover" }>, "t">;
 /** A `roster` frame without its tag. */
 export type RosterFrame = Omit<Extract<BusServerFrameV3, { readonly t: "roster" }>, "t">;
 
@@ -316,6 +322,16 @@ export function connectHub(options: ConnectHubOptions): HubLink {
       case "roster": {
         const { t: _t, ...rest } = frame;
         options.onRoster?.(rest);
+        return;
+      }
+      case "session_event": {
+        const { t: _t, ...rest } = frame;
+        options.onSessionEvent?.(rest);
+        return;
+      }
+      case "session_handover": {
+        const { t: _t, ...rest } = frame;
+        options.onSessionHandover?.(rest);
         return;
       }
     }
