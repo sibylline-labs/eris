@@ -179,8 +179,8 @@ const REFUSALS: Record<LocalErrorCode, (req: LocalRequest) => ErisError> = {
     }),
   bad_pattern: () =>
     ErisError.precondition("bus-bad-pattern", {
-      what: "the daemon refused the pattern: it is neither a bus subject nor a gh:/linear:/logfire: prefix ending in its only *",
-      fix: "Pass a subject (linear:issue:ABC-1, linear:document:<slug>, logfire:project:<slug>) or a glob (linear:issue:*, linear:document:*, logfire:alert:*); see docs/BUS.md#patterns.",
+      what: "the daemon refused the pattern: it is neither a bus subject nor a gh:/linear:/logfire:/yak:/executor: prefix ending in its only *",
+      fix: "Pass a subject (linear:issue:ABC-1, linear:document:<slug>, logfire:project:<slug>, executor:app:<slug>, executor:event:<app>.<event>) or a glob (linear:issue:*, linear:document:*, logfire:alert:*, executor:*); see docs/BUS.md#patterns.",
       docs: docs("bus-bad-pattern"),
     }),
   unknown_event: (req) => unknownEventRefusal("id" in req ? [req.id] : []),

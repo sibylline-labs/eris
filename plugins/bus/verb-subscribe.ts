@@ -20,8 +20,8 @@ const HELP = `Usage: ${usageLine("bus subscribe")}
 
 Subscribe a session to one or more subjects or globs, in order; the first refusal
 stops the run and terms bound before it stay bound. A subject is exact
-(linear:issue:ABC-1, logfire:project:<slug>); a glob is a gh:, linear: or
-logfire: prefix ending in its only * (linear:issue:*, logfire:alert:*). The session then receives every stored event that matches and
+(linear:issue:ABC-1, logfire:project:<slug>, executor:app:<slug>, executor:event:<app>.<event>); a glob is a gh:, linear:,
+logfire:, yak: or executor: prefix ending in its only * (linear:issue:*, logfire:alert:*, executor:*). The session then receives every stored event that matches and
 has not been acked (the newest 100), and every new one, until its connection
 closes. Prints <pid><TAB><term> per term for the session it bound to.
 
@@ -38,6 +38,8 @@ What a subject delivers (every action of each type, unless a filter drops it):
   gh:pr:<repo>#<n>     the PR, its reviews and comments, and every check_suite and
                        workflow_run on it (a burst per push)
   logfire:alert:*      every alert fired, cleared or errored
+  executor:app:<slug>  every event emitted by that Executor app
+  executor:event:<app>.<event>  one declared Executor app event
 
 Filters (kept with the session and applied by eris bus run before any push; an
 event a filter drops is marked handled for this session, so it never wakes it

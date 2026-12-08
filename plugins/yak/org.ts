@@ -19,6 +19,11 @@
  * `eris org webhooks logfire` prints the org's Logfire alert webhook URL (`GET
  * /v1/org/webhooks/logfire`), and `eris org webhooks logfire revoke` replaces it with a new one
  * (`POST /v1/org/webhooks/logfire/revoke`); the old URL stops working at once.
+ * `eris org webhooks executor` prints the org's Executor MCP Events webhook URL and Standard
+ * Webhooks signing secret (`GET /v1/org/webhooks/executor`), `rotate` issues a new signing secret
+ * on the same URL with a 5-minute overlap (`POST /v1/org/webhooks/executor/rotate`), `revoke`
+ * replaces both URL and secret at once (`POST /v1/org/webhooks/executor/revoke`), and `delivery`
+ * reads the last delivery stamp (`GET /v1/org/webhooks/executor/delivery`).
  *
  * The routes answer success as plain JSON and every refusal as problem+json
  * with a top-level `code` (`admin_required`, `member_not_found`,
@@ -102,6 +107,8 @@ Commands:
   billing checkout               Print a Stripe Checkout URL for this org's subscription (an org admin's)
   billing portal                 Print a Stripe Billing Portal URL for this org (an org admin's)
   webhooks logfire [revoke]      Print this org's Logfire alert webhook URL, or replace it (an org admin's)
+  webhooks executor [rotate|revoke|delivery]
+                                 Print this org's Executor webhook URL and signing secret, rotate, revoke, or check last delivery (an org admin's)
 
 The org is the one this directory acts as ('eris whoami').
 `;
@@ -176,20 +183,23 @@ short-lived session. 'eris --output json org billing portal' prints the server's
 with billing off answers org-billing-unavailable.
 `;
 
-export const WEBHOOKS_USAGE = `Usage: eris org webhooks logfire [revoke]
+export const WEBHOOKS_USAGE = `Usage: eris org webhooks logfire [revoke] | executor [rotate|revoke|delivery]
 
-Print the webhook URL that posts this org's Logfire alerts onto its bus: paste it as the
-webhook of a Logfire alert channel. The URL is a credential: anyone holding it can post
-alerts to this org, so keep it out of chat and logs.
+Print the webhook credentials that post this org's Logfire alerts or Executor MCP Events
+onto its bus. Treat printed URLs and signing secrets as credentials: keep them out of chat
+and logs.
 
-  eris org webhooks logfire revoke   replace the URL with a new one and print it. The old URL
-  stops working at once, so update every Logfire channel that uses it.
+  eris org webhooks logfire          print the Logfire alert webhook URL and last delivery
+  eris org webhooks logfire revoke   replace the Logfire URL at once and print the new one
+  eris org webhooks executor         print the Executor webhook URL and whsec_ signing secret
+  eris org webhooks executor rotate  issue a new signing secret on the same URL (5-min overlap)
+  eris org webhooks executor revoke  replace both Executor URL and signing secret immediately
+  eris org webhooks executor delivery  print the latest Executor webhook delivery status
 
-Both are an org admin's (org-admin-required otherwise); the dashboard's Webhooks section shows
-the same URL. 'eris org webhooks logfire' also reports when this org's Logfire alert last
-reached it, and what became of it, so you can confirm a channel is wired. 'eris --output json
-org webhooks logfire' prints {url, path, generation, last_delivery} (last_delivery is {at, status}
-or null; it is absent when it could not be read).
+All are an org admin's (org-admin-required otherwise); the dashboard's Webhooks section shows
+the same credentials. 'eris --output json org webhooks logfire' prints {url, path, generation,
+last_delivery}; 'eris --output json org webhooks executor' prints {url, path, secret, generation,
+secretGeneration, last_delivery} (last_delivery is absent when the server does not report it).
 `;
 
 export const GITHUB_USAGE = `Usage: eris org github
@@ -254,7 +264,7 @@ export interface Failure {
 /** A success carries the org's url (`base`, no trailing slash) the request went to. */
 type Outcome<T> = { ok: true; value: T; base: string } | { ok: false; failure: Failure };
 
-type Action = "grant admin" | "revoke admin" | "deactivate a member" | "delete the org" | "export org data" | "connect Linear" | "connect GitHub" | "disconnect GitHub" | "read the Logfire webhook URL" | "revoke the Logfire webhook URL" | "open Stripe billing";
+type Action = "grant admin" | "revoke admin" | "deactivate a member" | "delete the org" | "export org data" | "connect Linear" | "connect GitHub" | "disconnect GitHub" | "read the Logfire webhook URL" | "revoke the Logfire webhook URL" | "read the Executor webhook credentials" | "rotate the Executor webhook signing secret" | "revoke the Executor webhook URL" | "read the Executor webhook delivery status" | "open Stripe billing";
 
 /** The way to get the bus product, for a refusal that names its absence. */
 const BUS_FIX = "get the bus product for this org: eris org billing checkout   (if billing is off on this platform, ask the platform's operator to grant it), then run it again";
@@ -286,6 +296,8 @@ function refusal(status: number, code: string | undefined, target: string, actio
             ? `ask an org admin to run: eris org ${action === "connect GitHub" ? "connect-github" : "disconnect-github"}`
             : action === "read the Logfire webhook URL" || action === "revoke the Logfire webhook URL"
             ? `ask an org admin to run: eris org webhooks logfire${action === "revoke the Logfire webhook URL" ? " revoke" : ""}   (or to use the dashboard's Webhooks section)`
+            : action === "read the Executor webhook credentials" || action === "rotate the Executor webhook signing secret" || action === "revoke the Executor webhook URL" || action === "read the Executor webhook delivery status"
+            ? `ask an org admin to run: eris org webhooks executor${action === "rotate the Executor webhook signing secret" ? " rotate" : action === "revoke the Executor webhook URL" ? " revoke" : action === "read the Executor webhook delivery status" ? " delivery" : ""}   (or to use the dashboard's Webhooks section)`
             : "ask an org admin to run it, or to use the dashboard's Danger zone",
     };
   }
@@ -309,7 +321,12 @@ function refusal(status: number, code: string | undefined, target: string, actio
   }
   if (status === 402 && code === "entitlement_lapsed") {
     // The GitHub verbs reach a row verified for bus, so they meet this refusal too: say what was refused per action.
-    const refused = action === "revoke the Logfire webhook URL" ? "no new webhook URL is issued" : `this org cannot ${action}`;
+    const refused =
+      action === "revoke the Logfire webhook URL"
+        ? "no new webhook URL is issued"
+        : action === "rotate the Executor webhook signing secret" || action === "revoke the Executor webhook URL"
+        ? "no new webhook credential is issued"
+        : `this org cannot ${action}`;
     return { slug: "org-bus-lapsed", what: `${answered}: this org's bus product is not active, so ${refused}; nothing changed`, fix: BUS_FIX };
   }
   if (status === 503 && code === "github_app_unconfigured") {
@@ -329,7 +346,16 @@ function refusal(status: number, code: string | undefined, target: string, actio
     return { slug: "org-github-org-bound", what: `${answered}: this org already has another GitHub App installation bound`, fix: "unbind it first: eris org disconnect-github" };
   }
   if (status === 403 && code === "scope_denied") {
-    if (action === "connect GitHub" || action === "disconnect GitHub") {
+    if (
+      action === "connect GitHub" ||
+      action === "disconnect GitHub" ||
+      action === "read the Logfire webhook URL" ||
+      action === "revoke the Logfire webhook URL" ||
+      action === "read the Executor webhook credentials" ||
+      action === "rotate the Executor webhook signing secret" ||
+      action === "revoke the Executor webhook URL" ||
+      action === "read the Executor webhook delivery status"
+    ) {
       return { slug: "org-scope-denied", what: `${answered}: this token does not carry the bus scope. A login carries every product the org has, so the org lacks the bus product ('eris whoami' shows \`bus none\`); a second login cannot add it`, fix: BUS_FIX };
     }
     return { slug: "org-scope-denied", what: `${answered}: this token does not carry the accounts scope`, fix: "run: eris login   (a CLI login carries it; a service token without the accounts scope does not)" };
@@ -660,11 +686,24 @@ async function runGithub(ctx: VerbContext, deps: OrgDeps): Promise<number> {
 /** `/v1/webhooks/logfire/<org ULID>/<token>`: the token is 32 MAC bytes as unpadded base64url. */
 const LOGFIRE_WEBHOOK_PATH = /^\/v1\/webhooks\/logfire\/[0-9A-HJKMNP-TV-Z]{26}\/[A-Za-z0-9_-]{43}$/;
 const LogfireUrl = z.object({ path: z.string(), generation: z.number().int().nonnegative() }).passthrough();
-/** `GET /v1/org/webhooks/logfire/delivery`: the org's latest authentic delivery (`at` an ISO time, `status` the outcome), or null. */
-const LogfireDelivery = z.object({ last: z.object({ at: z.string(), status: z.string() }).passthrough().nullable() }).passthrough();
+/** `/v1/webhooks/executor/<org ULID>/<token>`: the token is 32 MAC bytes as unpadded base64url. */
+const EXECUTOR_WEBHOOK_PATH = /^\/v1\/webhooks\/executor\/[0-9A-HJKMNP-TV-Z]{26}\/[A-Za-z0-9_-]{43}$/;
+/** Standard Webhooks signing secret (`whsec_` followed by base64 of 24-64 raw bytes). */
+const EXECUTOR_WEBHOOK_SECRET = /^whsec_[A-Za-z0-9+/=]{32,128}$/;
+// passthrough: --output json prints the server's body; the platform's `ExecutorHookViewSchema` (`{path, secret, generation, secretGeneration}`).
+const ExecutorHook = z
+  .object({
+    path: z.string(),
+    secret: z.string(),
+    generation: z.number().int().nonnegative(),
+    secretGeneration: z.number().int().nonnegative(),
+  })
+  .passthrough();
+/** `GET /v1/org/webhooks/<source>/delivery`: the org's latest authentic delivery (`at` an ISO time, `status` the outcome), or null. */
+const WebhookDelivery = z.object({ last: z.object({ at: z.string(), status: z.string() }).passthrough().nullable() }).passthrough();
 
 /** A printed webhook URL delivers nothing while the org's bus product is inactive (deliveries answer 402): say so on stderr. A lookup that fails says nothing. */
-async function warnIfBusInactive(ctx: VerbContext, deps: OrgDeps): Promise<void> {
+async function warnIfBusInactive(ctx: VerbContext, deps: OrgDeps, label: "Logfire" | "Executor" = "Logfire"): Promise<void> {
   const bearer = await resolveOrgBearer({ home: deps.home ?? ctx.env.HOME ?? homedir(), env: ctx.env, cwd: deps.cwd ?? process.cwd() });
   if ("reason" in bearer) return;
   const { readOrgMe } = await import("./yak-admin");
@@ -672,11 +711,67 @@ async function warnIfBusInactive(ctx: VerbContext, deps: OrgDeps): Promise<void>
   if (!me.ok) return;
   const state = (me.value as { entitlements?: Record<string, unknown> }).entitlements?.bus;
   if (state === undefined || state === "active" || state === "trialing") return;
-  ctx.stderr.write(`WARN this org's bus product is ${plain(String(state))}: Logfire deliveries to this URL answer 402 and reach nothing. Get it: eris org billing checkout   (if billing is off on this platform, ask the platform's operator)\n`);
+  ctx.stderr.write(`WARN this org's bus product is ${plain(String(state))}: ${label} deliveries to this URL answer 402 and reach nothing. Get it: eris org billing checkout   (if billing is off on this platform, ask the platform's operator)\n`);
 }
 
 async function runWebhooks(source: string | undefined, action: string | undefined, ctx: VerbContext, deps: OrgDeps): Promise<number> {
-  if (source !== "logfire") return unknown(ctx, `webhooks${source === undefined ? "" : ` ${source}`}`, "webhooks logfire, webhooks logfire revoke");
+  if (source !== "logfire" && source !== "executor") {
+    return unknown(
+      ctx,
+      `webhooks${source === undefined ? "" : ` ${source}`}`,
+      "webhooks logfire [revoke], webhooks executor [rotate|revoke|delivery]",
+    );
+  }
+  if (source === "executor") {
+    if (action !== undefined && action !== "rotate" && action !== "revoke" && action !== "delivery") {
+      return unknown(ctx, `webhooks executor ${action}`, "webhooks executor, webhooks executor rotate, webhooks executor revoke, webhooks executor delivery");
+    }
+    if (action === "delivery") {
+      const got = await request("GET", "/v1/org/webhooks/executor/delivery", WebhookDelivery, ctx, deps, { action: "read the Executor webhook delivery status" });
+      if (!got.ok) return fail(ctx, got.failure);
+      if (ctx.format === "json") {
+        ctx.stdout.write(`${JSON.stringify(got.value)}\n`);
+        return 0;
+      }
+      ctx.stdout.write(got.value.last === null ? "no delivery yet\n" : `${plain(got.value.last.at)} (${plain(got.value.last.status)})\n`);
+      return 0;
+    }
+    const got =
+      action === "rotate"
+        ? await request("POST", "/v1/org/webhooks/executor/rotate", ExecutorHook, ctx, deps, { action: "rotate the Executor webhook signing secret" })
+        : action === "revoke"
+          ? await request("POST", "/v1/org/webhooks/executor/revoke", ExecutorHook, ctx, deps, { action: "revoke the Executor webhook URL" })
+          : await request("GET", "/v1/org/webhooks/executor", ExecutorHook, ctx, deps, { action: "read the Executor webhook credentials" });
+    if (!got.ok) return fail(ctx, got.failure);
+    if (!EXECUTOR_WEBHOOK_PATH.test(got.value.path)) {
+      return fail(ctx, { slug: "org-unavailable", what: "the org endpoint answered a webhook path outside /v1/webhooks/executor/; nothing was printed", fix: "update eris: eris update   (or tell the platform's operator)" });
+    }
+    if (!EXECUTOR_WEBHOOK_SECRET.test(got.value.secret)) {
+      return fail(ctx, { slug: "org-unavailable", what: "the org endpoint answered an Executor signing secret outside the whsec_ format; nothing was printed", fix: "update eris: eris update   (or tell the platform's operator)" });
+    }
+    const url = `${got.base}${got.value.path}`;
+    const delivery = action === undefined ? await request("GET", "/v1/org/webhooks/executor/delivery", WebhookDelivery, ctx, deps) : undefined;
+    const lastDelivery = delivery?.ok ? { last_delivery: delivery.value.last === null ? null : { at: delivery.value.last.at, status: delivery.value.last.status } } : {};
+    // `url` last: a server field of the same name never replaces the address joined to the org's own url.
+    ctx.stdout.write(
+      ctx.format === "json"
+        ? `${JSON.stringify({ ...got.value, ...lastDelivery, url })}\n`
+        : `url: ${plain(url)}\nsecret: ${plain(got.value.secret)}\n`,
+    );
+    if (action === "rotate") {
+      ctx.stderr.write("INFO signing secret rotated (the previous secret stays valid for 5 minutes during overlap); re-subscribe in Executor with the same URL and new secret\n");
+    } else if (action === "revoke") {
+      ctx.stderr.write("INFO the previous URL and signing secret no longer work; re-subscribe in Executor with the new URL and secret\n");
+    } else {
+      if (delivery !== undefined) {
+        if (!delivery.ok) ctx.stderr.write(`INFO could not read the last delivery: ${plain(delivery.failure.what)}\n`);
+        else if (delivery.value.last === null) ctx.stderr.write("INFO no delivery yet: subscribe an Executor app to this URL, then run this again\n");
+        else ctx.stderr.write(`INFO last delivery: ${plain(delivery.value.last.at)} (${plain(delivery.value.last.status)})\n`);
+      }
+      await warnIfBusInactive(ctx, deps, "Executor");
+    }
+    return 0;
+  }
   if (action !== undefined && action !== "revoke") return unknown(ctx, `webhooks logfire ${action}`, "webhooks logfire, webhooks logfire revoke");
   const revoke = action === "revoke";
   const got = revoke
@@ -692,7 +787,7 @@ async function runWebhooks(source: string | undefined, action: string | undefine
   const url = `${got.base}${got.value.path}`;
   // The last delivery confirms the alert channel is wired. It is a second read after the URL is known good, so a
   // failure to read it (an older platform, a timeout) is a stderr line and never costs the admin the URL.
-  const delivery = revoke ? undefined : await request("GET", "/v1/org/webhooks/logfire/delivery", LogfireDelivery, ctx, deps);
+  const delivery = revoke ? undefined : await request("GET", "/v1/org/webhooks/logfire/delivery", WebhookDelivery, ctx, deps);
   const lastDelivery = delivery?.ok ? { last_delivery: delivery.value.last === null ? null : { at: delivery.value.last.at, status: delivery.value.last.status } } : {};
   // `url` last: a server field of the same name never replaces the address joined to the org's own url.
   ctx.stdout.write(ctx.format === "json" ? `${JSON.stringify({ ...got.value, ...lastDelivery, url })}\n` : `${plain(url)}\n`);
@@ -702,7 +797,7 @@ async function runWebhooks(source: string | undefined, action: string | undefine
     if (!delivery.ok) ctx.stderr.write(`INFO could not read the last delivery: ${plain(delivery.failure.what)}\n`);
     else if (delivery.value.last === null) ctx.stderr.write("INFO no delivery yet: fire a Logfire alert at this URL, then run this again\n");
     else ctx.stderr.write(`INFO last delivery: ${plain(delivery.value.last.at)} (${plain(delivery.value.last.status)})\n`);
-    await warnIfBusInactive(ctx, deps);
+    await warnIfBusInactive(ctx, deps, "Logfire");
   }
   return 0;
 }

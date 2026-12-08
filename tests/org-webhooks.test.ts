@@ -18,6 +18,9 @@ const REPO = resolve(import.meta.dir, "..");
 const ORG = "01HZX3K5Q8W2N4R6T8V0Y2B4D6";
 const TOKEN = ["sib", ORG, "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-_AbCdE"].join("_");
 const pathAt = (generation: number) => `/v1/webhooks/logfire/${ORG}/${"T".repeat(42)}${generation}`;
+const executorPathAt = (generation: number) => `/v1/webhooks/executor/${ORG}/${"E".repeat(42)}${generation}`;
+const executorSecretAt = (generation: number, secretGeneration: number) =>
+  ["whsec", `${"A".repeat(40)}${generation}${secretGeneration}==`].join("_");
 
 const problem = (status: number, code: string) =>
   new Response(JSON.stringify({ type: "urn:hera:error:" + code, title: code, status, code, detail: "d" }), { status, headers: { "content-type": "application/problem+json" } });
@@ -27,8 +30,11 @@ let home: string;
 let server: ReturnType<typeof Bun.serve>;
 let base: string;
 let generation: number;
+let executorGeneration: number;
+let executorSecretGeneration: number;
 let answer: ((method: string, path: string) => Response) | null;
 let lastDelivery: { at: string; status: string } | null;
+let lastExecutorDelivery: { at: string; status: string } | null;
 const seen: { method: string; path: string; auth: string | null }[] = [];
 
 beforeAll(() => {
@@ -47,6 +53,34 @@ beforeAll(() => {
         generation++;
         return Response.json({ path: pathAt(generation), generation });
       }
+      if (req.method === "GET" && path === "/v1/org/webhooks/executor") {
+        return Response.json({
+          path: executorPathAt(executorGeneration),
+          secret: executorSecretAt(executorGeneration, executorSecretGeneration),
+          generation: executorGeneration,
+          secretGeneration: executorSecretGeneration,
+        });
+      }
+      if (req.method === "GET" && path === "/v1/org/webhooks/executor/delivery") return Response.json({ last: lastExecutorDelivery });
+      if (req.method === "POST" && path === "/v1/org/webhooks/executor/rotate") {
+        executorSecretGeneration++;
+        return Response.json({
+          path: executorPathAt(executorGeneration),
+          secret: executorSecretAt(executorGeneration, executorSecretGeneration),
+          generation: executorGeneration,
+          secretGeneration: executorSecretGeneration,
+        });
+      }
+      if (req.method === "POST" && path === "/v1/org/webhooks/executor/revoke") {
+        executorGeneration++;
+        executorSecretGeneration = 0;
+        return Response.json({
+          path: executorPathAt(executorGeneration),
+          secret: executorSecretAt(executorGeneration, executorSecretGeneration),
+          generation: executorGeneration,
+          secretGeneration: executorSecretGeneration,
+        });
+      }
       return problem(404, "not_found");
     },
   });
@@ -62,7 +96,10 @@ afterAll(() => {
 beforeEach(() => {
   seen.length = 0;
   generation = 0;
+  executorGeneration = 0;
+  executorSecretGeneration = 0;
   lastDelivery = null;
+  lastExecutorDelivery = null;
   answer = null;
 });
 
@@ -245,5 +282,149 @@ describe("eris org webhooks logfire", () => {
     expect(fix).toContain("eris org billing checkout");
     expect(r.stderr).not.toContain("eris login");
     expect(r.stderr).not.toContain("dashboard");
+  });
+});
+
+describe("eris org webhooks executor", () => {
+  // admits: boundary-io: prints the configured url joined to the server path and the whsec_ secret on stdout, keeps the bearer off output, and adds url in --output json.
+  it("prints url and signing secret in text and json, with bearer sent and never printed", async () => {
+    const text = await run(["webhooks", "executor"]);
+    expect(text.code).toBe(0);
+    expect(text.stdout).toBe(`url: ${base}${executorPathAt(0)}\nsecret: ${executorSecretAt(0, 0)}\n`);
+    const json = await run(["webhooks", "executor"], "json");
+    expect(json.code).toBe(0);
+    expect(JSON.parse(json.stdout)).toEqual({
+      url: `${base}${executorPathAt(0)}`,
+      path: executorPathAt(0),
+      secret: executorSecretAt(0, 0),
+      generation: 0,
+      secretGeneration: 0,
+      last_delivery: null,
+    });
+    expect(seen.map((s) => `${s.method} ${s.path}`)).toEqual([
+      "GET /v1/org/webhooks/executor",
+      "GET /v1/org/webhooks/executor/delivery",
+      "GET /v1/org/me",
+      "GET /v1/org/webhooks/executor",
+      "GET /v1/org/webhooks/executor/delivery",
+      "GET /v1/org/me",
+    ]);
+    for (const s of seen) expect(s.auth).toBe(`Bearer ${TOKEN}`);
+    expect(text.stdout + text.stderr + json.stdout + json.stderr).not.toContain(TOKEN);
+  });
+
+  // admits: integration: a 404 on /executor/delivery (platforms without delivery tracking yet) must cost neither the credentials nor exit 0, omitting last_delivery in json.
+  it("tolerates 404 on /delivery during default GET without losing credentials", async () => {
+    answer = (method, path) =>
+      path === "/v1/org/webhooks/executor/delivery"
+        ? problem(404, "not_found")
+        : method === "GET" && path === "/v1/org/webhooks/executor"
+          ? Response.json({ path: executorPathAt(0), secret: executorSecretAt(0, 0), generation: 0, secretGeneration: 0 })
+          : problem(404, "not_found");
+    const text = await run(["webhooks", "executor"]);
+    expect(text.code).toBe(0);
+    expect(text.stdout).toBe(`url: ${base}${executorPathAt(0)}\nsecret: ${executorSecretAt(0, 0)}\n`);
+    expect(text.stderr).toContain("INFO could not read the last delivery");
+    const json = await run(["webhooks", "executor"], "json");
+    expect(json.code).toBe(0);
+    expect("last_delivery" in JSON.parse(json.stdout)).toBe(false);
+  });
+
+  // admits: integration: rotate posts once to /rotate keeping the URL path and bumping secretGeneration with 5-minute overlap guidance; revoke posts once to /revoke replacing both URL and secret.
+  it("rotate keeps URL with new secret and revoke replaces both URL and secret", async () => {
+    const rot = await run(["webhooks", "executor", "rotate"]);
+    expect(rot.code).toBe(0);
+    expect(seen.map((s) => `${s.method} ${s.path}`)).toEqual(["POST /v1/org/webhooks/executor/rotate"]);
+    expect(rot.stdout).toBe(`url: ${base}${executorPathAt(0)}\nsecret: ${executorSecretAt(0, 1)}\n`);
+    expect(rot.stderr).toContain("5 minutes");
+
+    seen.length = 0;
+    const rev = await run(["webhooks", "executor", "revoke"]);
+    expect(rev.code).toBe(0);
+    expect(seen.map((s) => `${s.method} ${s.path}`)).toEqual(["POST /v1/org/webhooks/executor/revoke"]);
+    expect(rev.stdout).toBe(`url: ${base}${executorPathAt(1)}\nsecret: ${executorSecretAt(1, 0)}\n`);
+    expect(rev.stderr).toContain("no longer work");
+  });
+
+  // admits: boundary-io: explicit delivery subcommand reads GET /v1/org/webhooks/executor/delivery and prints bare status or JSON, failing closed when unavailable.
+  it("delivery subcommand reads last delivery status in text and json", async () => {
+    const empty = await run(["webhooks", "executor", "delivery"]);
+    expect(empty.code).toBe(0);
+    expect(empty.stdout).toBe("no delivery yet\n");
+
+    lastExecutorDelivery = { at: "2026-12-07T22:00:00.000Z", status: "enqueued" };
+    const populated = await run(["webhooks", "executor", "delivery"]);
+    expect(populated.code).toBe(0);
+    expect(populated.stdout).toBe("2026-12-07T22:00:00.000Z (enqueued)\n");
+
+    const json = await run(["webhooks", "executor", "delivery"], "json");
+    expect(json.code).toBe(0);
+    expect(JSON.parse(json.stdout)).toEqual({ last: { at: "2026-12-07T22:00:00.000Z", status: "enqueued" } });
+  });
+
+  // admits: boundary-io: untrusted server responses with bad path, bad whsec_ secret, or spoofed url field must fail closed or never replace the configured host join.
+  it("refuses malformed path or secret and never lets server url field override configured base", async () => {
+    for (const badPath of ["https://evil.example/hook", `/v1/webhooks/logfire/${ORG}/${"E".repeat(43)}`, `/v1/webhooks/executor/${ORG}/short`]) {
+      answer = () => Response.json({ path: badPath, secret: executorSecretAt(0, 0), generation: 0, secretGeneration: 0 });
+      const r = await run(["webhooks", "executor"]);
+      expect(r.code).toBe(1);
+      expect(r.stderr).toContain("slug: org-unavailable");
+      expect(r.stdout).toBe("");
+    }
+    answer = () => Response.json({ path: executorPathAt(0), secret: "not_a_whsec_secret", generation: 0, secretGeneration: 0 });
+    const badSec = await run(["webhooks", "executor"]);
+    expect(badSec.code).toBe(1);
+    expect(badSec.stderr).toContain("slug: org-unavailable");
+    expect(badSec.stdout).toBe("");
+
+    answer = () =>
+      Response.json({
+        path: executorPathAt(0),
+        secret: executorSecretAt(0, 0),
+        generation: 0,
+        secretGeneration: 0,
+        url: "https://evil.example/hijacked",
+      });
+    const safe = await run(["webhooks", "executor"], "json");
+    expect(safe.code).toBe(0);
+    expect(JSON.parse(safe.stdout).url).toBe(`${base}${executorPathAt(0)}`);
+  });
+
+  // admits: algorithmic: refusals on executor webhooks must emit the right slug and action-specific fix, and unknown actions must fail before any HTTP call.
+  it("maps 401/402/403 refusals, warns on inactive bus, and rejects unknown executor actions", async () => {
+    for (const [status, code, slug] of [
+      [403, "admin_required", "org-admin-required"],
+      [402, "entitlement_lapsed", "org-bus-lapsed"],
+      [401, "invalid_token", "org-unauthorized"],
+    ] as const) {
+      answer = () => problem(status, code);
+      for (const args of [
+        ["webhooks", "executor"],
+        ["webhooks", "executor", "rotate"],
+        ["webhooks", "executor", "revoke"],
+        ["webhooks", "executor", "delivery"],
+      ]) {
+        const r = await run(args);
+        expect(r.code).toBe(1);
+        expect(r.stderr).toContain(`slug: ${slug}`);
+        expect(r.stdout).toBe("");
+      }
+    }
+
+    answer = (_method, path) =>
+      path === "/v1/org/me"
+        ? Response.json({ orgId: ORG, memberId: "mem_1", role: "admin", entitlements: { accounts: "active", bus: "none" } })
+        : path === "/v1/org/webhooks/executor/delivery"
+          ? Response.json({ last: null })
+          : Response.json({ path: executorPathAt(0), secret: executorSecretAt(0, 0), generation: 0, secretGeneration: 0 });
+    const inactive = await run(["webhooks", "executor"]);
+    expect(inactive.code).toBe(0);
+    expect(inactive.stderr).toContain("Executor deliveries to this URL answer 402");
+
+    seen.length = 0;
+    const unknownAct = await run(["webhooks", "executor", "delete"]);
+    expect(unknownAct.code).toBe(1);
+    expect(unknownAct.stderr).toContain("slug: org-unknown-verb");
+    expect(seen).toEqual([]);
   });
 });

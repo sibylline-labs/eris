@@ -28,7 +28,7 @@ export default definePlugin({
       usage: "",
     },
     "bus subscribe": {
-      summary: "Subscribe the calling session to subjects or globs (gh:, linear:issue:*, linear:document:*, logfire:alert:*, logfire:project:<slug>), with negative (!) subjects and filters (--where, --exclude, --preset tpm); prints <pid><TAB><term> per term",
+      summary: "Subscribe the calling session to subjects or globs (gh:, linear:issue:*, linear:document:*, logfire:alert:*, logfire:project:<slug>, executor:app:<slug>, executor:event:<app>.<event>, executor:*), with negative (!) subjects and filters (--where, --exclude, --preset tpm); prints <pid><TAB><term> per term",
       // `rd`: workbench's `--exclude` completes a domain, and the completion script keeps one set of value flags.
       flags: [v("--session"), v("--session-key"), b("--from-now"), r("--where"), r("--exclude"), r("--type"), r("--exclude-type"), r("--preset")],
       pos: ["pattern?", "more..."],
