@@ -1715,8 +1715,9 @@ it is a comment on this issue (`eris gate record` printed it). Exit 3.
 ### gate-check-failed
 
 At least one gate `eris gate check` judged does not pass: a row reads `missing`, `bad-digest`,
-`blocking`, `review-stale`, `unresolved`, `drift`, `unauthorized-skip`, `doctrine-stale` or
-`forbidden`, the `burden` row reads `unmet`, the user-impact floor is `unmet` or `unclassified`, a
+`blocking`, `incomplete`, `review-stale`, `unresolved`, `drift`, `unauthorized-skip`, `doctrine-stale`
+or `forbidden`, the `burden` row reads `unmet`, a `deployed` check on a declared ingress has no passing
+`first-contact`, the user-impact floor is `unmet` or `unclassified`, a
 door at the first rung has no human sign-off, `@remediate` reads `violated` or `hand-off`, or
 `@asks` reads `open`. The block names each, and its `fix:` says what clears each status
 ([GATE.md](GATE.md#statuses)). Exit 3.

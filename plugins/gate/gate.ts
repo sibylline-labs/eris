@@ -196,6 +196,8 @@ Naming final-gates or user-impact also checks the user-impact floor and prints
 class (U1 revert-path; U2 + zero-downtime, e2e; U3 + rollback-rehearsal) needs
 a passing receipt for the gate of that name, and prints as its own gate row
 before '@floor'. SKIPPED never meets the floor. Then '@door\\t<rung>\\t<class>'.
+An issue whose receipts declare an ingress ('ingress: <name>') also prints a
+first-contact row: deferred here until it passes, and owed by --gates deployed.
 An issue with a remediate receipt prints '@remediate\\t<ok|pending|violated|hand-off>\\tround <n>/<max>':
 violated (broken actor separation, reused launch head, or a remediation diff
 widening a surface) and hand-off (max_rounds reached without a human-granted

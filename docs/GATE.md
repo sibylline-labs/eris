@@ -101,7 +101,7 @@ receipt per gate, by the store's time, decides. Exit 0 when every row passes, 3 
 |---|---|---|
 | `pass` | PASS or AMENDED, and the artifact (or its verified stored copy) hashes as recorded | yes |
 | `skipped` | SKIPPED on a grant that still holds | yes |
-| `deferred` | the posture runs the gate `once-at-end`, and `final-gates` is not being checked | yes |
+| `deferred` | the posture runs the gate `once-at-end`, and `final-gates` is not being checked; or a declared ingress's `first-contact` has not passed, and the check names neither it nor `deployed` | yes |
 | `absent` | a profile's forbidden gate with no receipt | yes |
 | `missing` | no receipt | no |
 | `incomplete` | it would pass, but its evidence lacks the lines its gate's shape names ([Evidence shapes](#evidence-shapes)); the WARN names each missing line | no |
@@ -127,9 +127,14 @@ backticks ignored, keys matched case-insensitively at the start of a line:
 | `deployed` | `merge: <sha>`, one `version: <unit> <sha>` per deployed unit, each SHA the merge's (either a prefix of the other), and `smoke: pass <what ran>`. Or, for a repo with no deploy step, one `deploy: none <why>`. |
 
 Any receipt on the issue whose evidence carries an `ingress: <name>` line declares a new public
-ingress (a webhook, an OAuth callback, a vendor push), and the floor then owes `first-contact`
-whatever the class. `deployed` is the issue's last door: `eris gate check --issue <KEY> --gates deployed`
-passes once what merged is what runs.
+ingress (a webhook, an OAuth callback, a vendor push), and the issue then owes `first-contact`
+whatever its class. It is owed after the deploy, because a real delivery needs the ingress live: a
+check that names a floor gate (as `--profile` and `gate ci` do) reads it `deferred` until it passes,
+and a check that names `deployed` (or `first-contact` itself) fails until it passes; `SKIPPED` never
+meets it.
+
+`deployed` is the issue's last door: `eris gate check --issue <KEY> --gates deployed` passes once what
+merged is what runs, and a declared ingress has accepted a real delivery.
 
 ### Profiles and doctrine
 
@@ -150,8 +155,10 @@ After the gate rows, in this order:
   claim wins), and the passing receipts must carry every evidence kind the rubric says those surfaces
   owe. An estate with leaf `eris.yaml` files is refused (`gate-burden-unresolved`): this build reads
   the root's claims only.
+- `first-contact\t<status>\t<verdict>` when a receipt declares an ingress and the check names a floor
+  gate or `deployed` ([Evidence shapes](#evidence-shapes)).
 - Naming a floor gate (`final-gates`, `user-impact`): one row per requirement of the issue's
-  user-impact class (plus `first-contact` when a receipt declares an ingress), then
+  user-impact class, then
   `@floor\t<pass|unmet|unclassified>\t<class>`, then
   `@door\t<rung>\t<class>`. The door's rung comes from the ladder file (`--ladder`, or the build's;
   none: U0/U1 at the auto rung and U2/U3 at the human-after rung), lifted by the posture's `lifts`
