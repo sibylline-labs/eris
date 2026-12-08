@@ -143,7 +143,18 @@ npx skills add sibylline-labs/eris -g --skill socrates-resolve
 ```
 
 With eris installed, `eris skills install eris-socrates socrates-consult socrates-capture socrates-resolve` writes the
-same files without npm. `eris docs --json` prints every verb with its flags and summary, for an agent
+same files without npm.
+
+[`skills/eris-bus`](skills/eris-bus/SKILL.md) teaches coding agents how to arm `eris bus` quietly,
+filter noisy tracker and CI chatter at the daemon, re-arm a noisy session cleanly, and manage the
+local bus daemon and channels. Install it globally with `-g`:
+
+```bash
+npx skills add sibylline-labs/eris -g --skill eris-bus
+```
+
+With eris installed, `eris skills install eris-bus` (or bare `eris skills install` for every bundled
+skill) writes the same files without npm. `eris docs --json` prints every verb with its flags and summary, for an agent
 that needs the reference ([docs/SKILLS.md](docs/SKILLS.md)).
 
 ## Writing a plugin
