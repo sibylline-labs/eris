@@ -10,7 +10,9 @@
  * judged on its verdict alone.
  */
 
-/** The gate a declared ingress owes, whatever the user-impact class. */
+/** The gate that says what merged is what runs: the issue's last door. */
+export const DEPLOYED = "deployed";
+/** The gate a declared ingress owes at the `deployed` door, whatever the user-impact class. */
 export const FIRST_CONTACT = "first-contact";
 /** The evidence line that declares a new public ingress on any receipt of the issue. */
 export const INGRESS_LINE = /^ingress:\s*\S/i;
@@ -78,7 +80,7 @@ function deployed(lines: ReadonlyArray<string>): string[] {
 const SHAPES: Readonly<Record<string, (lines: ReadonlyArray<string>) => string[]>> = {
   "zero-downtime": zeroDowntime,
   [FIRST_CONTACT]: firstContact,
-  deployed,
+  [DEPLOYED]: deployed,
 };
 
 /** Why a passing receipt for `gate` lacks its shape, or null (met, or the gate has no shape). */

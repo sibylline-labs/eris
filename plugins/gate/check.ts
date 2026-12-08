@@ -18,10 +18,12 @@
  * The live artifact decides when it can be read; only when it is unresolved or gone does a stored
  * copy answer (the receipt's own, else the store's under its sha256), and only when its bytes re-hash.
  *
- * Then, in order: forbidden gates (`absent`/`forbidden`), the `burden` line, the user-impact floor
- * (each requirement as a row, then `@floor`, then `@door` with its rung), `@remediate` when the
- * issue has a remediation receipt (`ok`, `pending`, `violated`, or `hand-off`), and `@asks` for a
- * terminal gate. Any failing row fails the check with one `gate-check-failed` block.
+ * Then, in order: forbidden gates (`absent`/`forbidden`), the `burden` line, `first-contact` for a
+ * declared ingress (owed when `deployed` is checked, `deferred` at a floor gate: a real delivery needs
+ * a deploy, so a pre-merge check can never owe one), the user-impact floor (each requirement as a row,
+ * then `@floor`, then `@door` with its rung), `@remediate` when the issue has a remediation receipt
+ * (`ok`, `pending`, `violated`, or `hand-off`), and `@asks` for a terminal gate. Any failing row fails
+ * the check with one `gate-check-failed` block.
  *
  * With `applyModes` (`--profile`) each gate's mode comes from the active posture: an `off` gate with
  * no receipt (or a doctrine-stale one) gets a doctrine SKIPPED written by `skipGate`, a `once-at-end`
@@ -90,7 +92,7 @@ import { type BurdenRubric, burdenOf, type EvidenceKind, owedBy, unmet } from ".
 import { precondition, stop, unwrap } from "./failure";
 import { effectiveClass } from "./floor";
 import { frontendTouch } from "./frontend";
-import { FIRST_CONTACT, INGRESS_LINE, shapeGap } from "./shape";
+import { DEPLOYED, FIRST_CONTACT, INGRESS_LINE, shapeGap } from "./shape";
 import { type Git, repoRoot } from "./git";
 import type { GateReviews } from "./index";
 import { BLEED_REDUCING, type DoorLadder, DOOR_SIGNOFF, doorRung, RUNG_MEANS } from "./ladder";
@@ -500,6 +502,8 @@ const CHECK_FIX =
   "floor unmet: run the work skill's floor-evidence stage: record a PASS for each named requirement gate on its artifact\n" +
   "  ('eris gate record revert-path --issue <KEY> --verdict PASS --artifact <note>'; SKIPPED never meets the floor),\n" +
   "  or lower the class with a receipt carrying --authorized <grant>.\n" +
+  "first-contact: record one real delivery from the real sender, after the deploy (--evidence 'delivery: <id>', 'status: <code>',\n" +
+  "  'log: <line>', 'effect: <downstream effect>'); SKIPPED never meets it.\n" +
   "unclassified: apply user-impact@1 and record a gate (understand-scope) with --impact U0|U1|U2|U3.\n" +
   "@remediate violated: a re-review broke actor separation, reused the launch head, or the remediation diff widened a\n" +
   "  surface; a different reviewer re-reviews the new head, or a human signs the widening. hand-off: max_rounds reached;\n" +
@@ -547,8 +551,9 @@ export async function checkGates(input: CheckInput): Promise<void> {
   }
   const latest = new Map<string, Latest>();
   const floorChecked = input.gates.some((g) => (FLOOR_GATES as readonly string[]).includes(g));
+  const contactOwed = input.gates.includes(DEPLOYED) || input.gates.includes(FIRST_CONTACT);
   const forbid = input.forbid ?? [];
-  const wanted = new Set<string>([...input.gates, ...forbid, ...(floorChecked ? [...REQUIREMENTS, FIRST_CONTACT, DOOR_SIGNOFF, BLEED_REDUCING] : [])]);
+  const wanted = new Set<string>([...input.gates, ...forbid, ...(contactOwed || floorChecked ? [FIRST_CONTACT] : []), ...(floorChecked ? [...REQUIREMENTS, DOOR_SIGNOFF, BLEED_REDUCING] : [])]);
   const classed: { receipt: GateReceipt; at: string }[] = [];
   const issueReceipts: GateReceipt[] = [];
   const gitRepos = new Set<string>();
@@ -689,6 +694,18 @@ export async function checkGates(input: CheckInput): Promise<void> {
     if (miss.length > 0) failing.push(`burden (unmet: ${miss.join(", ")})`);
   }
 
+  // Keyed on the gate the caller checks, not on whether a deploy happened: the fix for a rejected
+  // delivery, or a second change on a live issue, must also merge before it can record a good one.
+  const ingress = (c.input.issueReceipts ?? []).some((r) => r.evidence.some((e) => e.kind === "text" && e.content.split("\n").some((l) => INGRESS_LINE.test(l.trim()))));
+  if (ingress && (contactOwed || floorChecked)) {
+    const contact = latest.get(FIRST_CONTACT);
+    const judged = await statusOf(c, contact, doctrine);
+    const status = judged.status === "pass" || contactOwed ? judged.status : "deferred";
+    if (!input.gates.includes(FIRST_CONTACT)) input.out(`${FIRST_CONTACT}\t${status}\t${contact?.receipt.verdict ?? "-"}`);
+    if (status === "deferred") input.warn(`${FIRST_CONTACT}: owed after the deploy; 'eris gate check --issue ${input.issue} --gates ${DEPLOYED}' fails until it passes`);
+    else if (status !== "pass") failing.push(`declared ingress: ${FIRST_CONTACT} (${status}${judged.why !== undefined ? `: ${judged.why}` : ""})`);
+  }
+
   if (floorChecked) {
     classed.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
     const { cls, ignored } = effectiveClass(classed.map((x) => x.receipt));
@@ -700,7 +717,7 @@ export async function checkGates(input: CheckInput): Promise<void> {
       const passing = new Set<string>();
       const statuses = new Map<string, GateStatus>();
       const whys = new Map<string, string>();
-      for (const req of [...REQUIREMENTS, FIRST_CONTACT]) {
+      for (const req of REQUIREMENTS) {
         const judged = await statusOf(c, latest.get(req), doctrine);
         statuses.set(req, judged.status);
         if (judged.status === "incomplete" && judged.why !== undefined) whys.set(req, judged.why);
@@ -708,9 +725,7 @@ export async function checkGates(input: CheckInput): Promise<void> {
       }
       // Each requirement of the class reads as its own row; one already named in the gates printed above.
       const raise = posture?.policy?.user_impact?.[cls];
-      // A declared ingress owes one real delivery from the real sender, whatever the class.
-      const ingress = (c.input.issueReceipts ?? []).some((r) => r.evidence.some((e) => e.kind === "text" && e.content.split("\n").some((l) => INGRESS_LINE.test(l.trim()))));
-      const required = [...requirementsFor(cls, raise), ...(ingress ? [FIRST_CONTACT] : [])];
+      const required = requirementsFor(cls, raise);
       // A page change owes a driven page: a log alone cannot show a browser ran.
       const e2e = latest.get("e2e")?.receipt;
       if (required.includes("e2e") && e2e !== undefined && passing.has("e2e") && !e2e.evidence.some(isGateMediaEvidence)) {

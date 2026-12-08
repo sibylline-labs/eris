@@ -457,6 +457,7 @@ describe("evidence shapes: merged is not live", () => {
   const passing = (gate: string, lines: string[] = [], over: Record<string, unknown> = {}) =>
     receipt({ gate, evidence: lines.map(text), artifact: { _tag: "file", path: "/nowhere/plan.md", sha256: sha256Hex("plan"), copy: { encoding: "gzip+base64", content: gzipSync(Buffer.from("plan")).toString("base64"), bytes: 4 } }, ...over });
   const rows = (out: string) => out.split("\n").filter((l) => l !== "");
+  const DELIVERY = ["delivery: 7f3c-real-delivery", "status: 202", "log: accepted push event", "effect: bus frame appended"];
 
   // admits: integration: a PASS zero-downtime that probes one skew direction (old caller, new callee) and names no enforcement passed the U2 floor and a deploy then broke the other direction; observed at the zero-downtime and @floor rows.
   it("holds zero-downtime to both skew directions and a named enforcement", async () => {
@@ -477,20 +478,39 @@ describe("evidence shapes: merged is not live", () => {
     expect(rows(both.out)).toContain("@floor\tpass\tU2");
   });
 
-  // admits: integration: a change declaring a new public ingress closed on in-process fixtures with no real delivery accepted; observed at the first-contact and @floor rows.
-  it("owes first-contact once any receipt declares an ingress, and passes on a shaped delivery", async () => {
+  // admits: integration: an undeployed ingress has no real delivery to record, so a floor that owes first-contact (or holds a rejected one against its own fix) can never pass before merge; observed at the first-contact and @floor rows and exit code.
+  it("defers first-contact at final-gates, whatever its receipt says, until one passes", async () => {
     put(passing("understand-scope", ["ingress: github webhook receiver"], { user_impact: "U1" }));
     put(passing("final-gates"));
     put(passing("revert-path"));
-    put(passing("e2e", ["in-process workerd run against hand-signed fixtures"]));
-    const owed = await gate(["check", "--issue", ISSUE, "--gates", "final-gates"]);
-    expect(owed.code).toBe(3);
-    expect(rows(owed.out)).toContain("first-contact\tmissing\t-");
-    expect(rows(owed.out)).toContain("@floor\tunmet\tU1");
+    const derived = async () => {
+      const r = await gate(["check", "--issue", ISSUE, "--gates", "final-gates"]);
+      return { code: r.code, rows: rows(r.out).filter((l) => /^(first-contact|@floor)/.test(l)) };
+    };
+    expect(await derived()).toEqual({ code: 0, rows: ["first-contact\tdeferred\t-", "@floor\tpass\tU1"] });
+    put(passing("first-contact", [], { verdict: "BLOCKING" }));
+    expect(await derived()).toEqual({ code: 0, rows: ["first-contact\tdeferred\tBLOCKING", "@floor\tpass\tU1"] });
+    put(passing("first-contact", DELIVERY));
+    expect(await derived()).toEqual({ code: 0, rows: ["first-contact\tpass\tPASS", "@floor\tpass\tU1"] });
+  });
 
-    put(passing("first-contact", ["delivery: 7f3c-real-delivery", "status: 202", "log: accepted push event", "effect: bus frame appended"]));
-    const met = await gate(["check", "--issue", ISSUE, "--gates", "final-gates"]);
-    expect({ code: met.code, floor: rows(met.out).filter((l) => l.startsWith("first-contact") || l.startsWith("@floor")) }).toEqual({ code: 0, floor: ["first-contact\tpass\tPASS", "@floor\tpass\tU1"] });
+  // admits: integration: a change declaring a new public ingress closed on in-process fixtures with no real delivery accepted; the deployed door must owe one, and a skip must not stand in for it; observed at the first-contact row and exit code.
+  it("owes first-contact at the deployed door once any receipt declares an ingress", async () => {
+    put(passing("understand-scope", ["ingress: github webhook receiver"], { user_impact: "U1" }));
+    put(passing("deployed", ["deploy: none (the repo has no deploy step)"]));
+    const owed = await gate(["check", "--issue", ISSUE, "--gates", "deployed"]);
+    expect({ code: owed.code, out: owed.out }).toEqual({ code: 3, out: "deployed\tpass\tPASS\nfirst-contact\tmissing\t-\n" });
+
+    put(passing("first-contact", [], { verdict: "SKIPPED", authorized: "Ada asked: skip it" }));
+    expect((await gate(["check", "--issue", ISSUE, "--gates", "deployed,first-contact"])).code).toBe(3);
+
+    put(passing("first-contact", DELIVERY.slice(1)));
+    const short = await gate(["check", "--issue", ISSUE, "--gates", "deployed"]);
+    expect(short.code).toBe(3);
+    expect(short.err).toContain("first-contact (incomplete: no 'delivery:' line)");
+
+    put(passing("first-contact", DELIVERY));
+    expect(await gate(["check", "--issue", ISSUE, "--gates", "deployed"])).toMatchObject({ code: 0, out: "deployed\tpass\tPASS\nfirst-contact\tpass\tPASS\n" });
   });
 
   // admits: integration: an issue read as done at merge while prod ran an older version; the deployed door must tie every version to the merge and a smoke; observed at the deployed row and exit code.
