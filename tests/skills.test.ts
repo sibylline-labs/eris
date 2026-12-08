@@ -8,6 +8,7 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import bus from "../plugins/bus/index";
 import socrates from "../plugins/socrates/index";
 import yak from "../plugins/yak/index";
 
@@ -267,5 +268,62 @@ describe("the Yaks usage skill", () => {
     expect(step7.search(/global|user-level|user's/i)).toBeLessThan(step7.search(/repo's|per-repo/i));
     expect(step8.indexOf("~/.claude/settings.json")).toBeGreaterThanOrEqual(0);
     expect(step8.indexOf("~/.claude/settings.json")).toBeLessThan(step8.search(/repo's\s+`\.claude\/settings\.json`/));
+  });
+});
+
+const BUS_ROWS = bus.rows as Record<string, Row>;
+
+/** Every `eris bus ...` command in a markdown body: inline code spans and fenced lines, `$ ` stripped. */
+function busInvocations(markdown: string): string[] {
+  return socratesInvocations(markdown.replace(/eris bus/g, "eris socrates")).map((c) => c.replace(/^eris socrates/, "eris bus"));
+}
+
+describe("the Bus usage skill", () => {
+  const busSkill = () => join(SKILLS, "eris-bus", "SKILL.md");
+
+  // admits: a bus skill that cannot trigger never fires when a session gets noisy; only frontmatter decides.
+  test("eris-bus fires on bus arming, re-arming and noise triage", () => {
+    expect(existsSync(busSkill())).toBe(true);
+    const f = frontmatterOf(readFileSync(busSkill(), "utf8"));
+    expect(f["disable-model-invocation"]).toBeUndefined();
+    expect(f.description).toMatch(/re-arm|nois(e|y)/i);
+    expect(f.description).toMatch(/subscrib/i);
+  });
+
+  // admits: a verb or flag renamed in plugins/bus/index.ts leaves the skill naming a broken command; no type checks markdown spans.
+  test("eris-bus names only verbs and flags the bus registry has and stays thin", () => {
+    const text = readFileSync(busSkill(), "utf8");
+    const bad: string[] = [];
+    const commands = busInvocations(text);
+    for (const cmd of commands) {
+      const tokens = cmd
+        .split(/\s+/)
+        .map((t) => t.replace(/^[[('"]+|(?:[\])'"]+|\.{3})+$/g, ""))
+        .filter((t) => t && !t.startsWith("<"));
+      const verb = tokens[2] && !tokens[2].startsWith("-") ? `bus ${tokens[2]}` : "bus";
+      const row = BUS_ROWS[verb];
+      if (!row) {
+        bad.push(`${cmd}: no registry row "${verb}"`);
+        continue;
+      }
+      const known = new Set([...(row.flags ?? []).map((f) => f.name), "--help", "--output"]);
+      for (const t of tokens) if (t.startsWith("--") && !known.has(t)) bad.push(`${cmd}: ${t} is not a flag of "${verb}"`);
+    }
+    expect(commands.length).toBeGreaterThan(0);
+    expect(bad).toEqual([]);
+    expect(text.split("\n").length).toBeLessThanOrEqual(90);
+    for (const required of ["--from-now", "--preset tpm", "--exclude", "unwatch --all", "ack --all", "status", "run --replace --detach"]) {
+      expect(text).toContain(required);
+    }
+  });
+
+  // admits: a project-scope install writes .agents/ and .claude/skills into the repo; no type sees a doc line.
+  test("every documented `npx skills add` of eris-bus is global", () => {
+    const lines = [README, skillText("eris-bus")]
+      .flatMap((t) => t.match(/npx skills add[^\n]*/g) ?? [])
+      .filter((l) => /--skill eris-bus\b/.test(l));
+    expect(lines.length).toBeGreaterThanOrEqual(2);
+    expect(lines.filter((l) => !/\s-g\b/.test(l))).toEqual([]);
+    expect(skillText("eris-bus")).toMatch(/project scope|working tree/i);
   });
 });
