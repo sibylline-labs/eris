@@ -18,7 +18,12 @@ export const SCHEMA_FILE = fileURLToPath(new URL("../schema/yak-v2.schema.json",
 
 export function buildJsonSchema(): string {
   const defs = { YakSubmission, YakReceipt, YakObservation, YakCluster };
-  const definitions = Object.fromEntries(Object.entries(defs).map(([name, schema]) => [name, JsonSchema.toDocumentDraft07(Schema.toJsonSchemaDocument(schema)).schema]));
+  const definitions: Record<string, unknown> = {};
+  for (const [name, schema] of Object.entries(defs)) {
+    // A named leaf (a Hera id) is emitted as a `$ref` beside its own definition, so both are kept.
+    const doc = JsonSchema.toDocumentDraft07(Schema.toJsonSchemaDocument(schema));
+    Object.assign(definitions, doc.definitions, { [name]: doc.schema });
+  }
   return `${JSON.stringify({ $schema: JsonSchema.META_SCHEMA_URI_DRAFT_07, title: "Eris Yaks wire contract v2", $ref: "#/definitions/YakSubmission", definitions }, null, 2)}\n`;
 }
 

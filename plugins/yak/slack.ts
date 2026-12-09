@@ -19,7 +19,7 @@
 
 import { CliExit, groupArgs, readArgs, renderFailureBlock, type VerbContext } from "../../src/cli/plugin";
 import * as Schema from "effect/Schema";
-import { openStruct } from "eris/yak-contract";
+import { openStruct } from "./open-struct";
 import { type Failure, type OrgDeps, fail, plain, request } from "./org";
 import plugin from "./index";
 

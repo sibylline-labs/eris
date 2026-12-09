@@ -43,9 +43,12 @@
  *    value.
  */
 
+import { HeraSchema } from "@sibylline-labs/hera/schema";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { openStruct } from "./open";
+
+/** The keys an open object does not name: kept, where a plain `Schema.Struct` drops them. */
+const Unnamed = Schema.Record(Schema.String, Schema.Unknown);
 
 /** The single version the service EMITS on every receipt: the version a fresh
  *  client should send. Separate from the ingest endpoint's own version. */
@@ -188,23 +191,23 @@ export const YakRepoHint = nonEmpty(YAK_REPO_HINT_MAX_LENGTH);
 /** The `repo` category of provenance: free-form like the rest, with one typed
  *  key. `target_repos` is an array even for one hint, for a report that spans
  *  repos. */
-export const YakRepoProvenance = openStruct({
+export const YakRepoProvenance = Schema.StructWithRest(Schema.Struct({
   target_repos: Schema.optionalKey(Schema.Array(YakRepoHint).check(Schema.isMaxLength(YAK_REPO_HINTS_MAX_COUNT, { expected: `at most ${YAK_REPO_HINTS_MAX_COUNT} entries` }))),
-});
+}), [Unnamed]);
 export type YakRepoProvenance = typeof YakRepoProvenance.Type;
 
 /** The `execution` category of provenance: session facts the client read, with
  *  one typed key, the rung that produced `execution_id`. */
-export const YakExecutionProvenance = openStruct({
+export const YakExecutionProvenance = Schema.StructWithRest(Schema.Struct({
   rung: Schema.optionalKey(YakExecutionIdRung),
-});
+}), [Unnamed]);
 export type YakExecutionProvenance = typeof YakExecutionProvenance.Type;
 
 /**
  * Best-effort submission metadata. Six categories the client MAY populate when
  * it knows them; each is a permissive record because the shape of "what a
  * harness knows about its own process" varies by caller and this contract
- * deliberately does not gate on it. `.catchall()` additionally accepts unknown
+ * deliberately does not gate on it. The open struct additionally accepts unknown
  * top-level keys, so a client that learns an unforeseen provenance category does
  * not have to wait on a contract change to send it.
  *
@@ -215,14 +218,14 @@ export type YakExecutionProvenance = typeof YakExecutionProvenance.Type;
  * `provenance` entirely absent is still a fully valid `YakSubmission`. This
  * exists to enrich triage, not to constrain ingress.
  */
-export const YakProvenance = openStruct({
+export const YakProvenance = Schema.StructWithRest(Schema.Struct({
   process: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
   device: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
   harness: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
   repo: Schema.optionalKey(YakRepoProvenance),
   git: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
   execution: Schema.optionalKey(YakExecutionProvenance),
-});
+}), [Unnamed]);
 export type YakProvenance = typeof YakProvenance.Type;
 
 // ---------------------------------------------------------------------------
@@ -291,7 +294,7 @@ export const YakObservation = Schema.Struct({
   received_at: UtcDatetime,
   status: YakObservationStatus,
   /** Absent until the drain assigns this observation to a cluster. */
-  cluster_id: Schema.optionalKey(Schema.String),
+  cluster_id: Schema.optionalKey(HeraSchema.Ulid),
   attempts: Count,
   /** Absent unless a prior attempt failed and this row is backing off. */
   next_attempt_at: Schema.optionalKey(UtcDatetime),

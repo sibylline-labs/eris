@@ -50,7 +50,7 @@ import { CliExit, exitForSlug, groupArgs, readArgs, renderFailureBlock, resolveO
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import { HeraSchema } from "@sibylline-labs/hera/schema";
-import { openStruct } from "eris/yak-contract";
+import { openStruct } from "./open-struct";
 import plugin from "./index";
 import { defaultOpenBrowser } from "./login";
 import { problemCode } from "./yak-admin";

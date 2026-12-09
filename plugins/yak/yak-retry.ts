@@ -15,7 +15,7 @@
 
 import { readArgs, type VerbContext } from "../../src/cli/plugin";
 import * as Schema from "effect/Schema";
-import { openStruct } from "eris/yak-contract";
+import { openStruct } from "./open-struct";
 import { emitJson, fail, home, request, resolveEndpoint, type AdminDeps, type Failure } from "./yak-admin";
 import plugin from "./index";
 

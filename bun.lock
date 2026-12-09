@@ -61,6 +61,7 @@
       "name": "@sibylline-labs/yak-contract",
       "version": "0.1.0",
       "dependencies": {
+        "@sibylline-labs/hera": "0.2.3",
         "effect": "4.0.6",
       },
       "devDependencies": {

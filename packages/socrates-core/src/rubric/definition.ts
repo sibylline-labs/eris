@@ -161,6 +161,7 @@ export interface ScoreOptions<R extends RubricDefinition> {
 }
 
 /** The answers schema for untyped input: each question's enum, no other key. */
+// lift-candidate: closed-struct — a struct that refuses keys it does not name, nested or not
 export function answersSchema<R extends RubricDefinition>(rubric: R): Schema.Codec<Answers<R>, unknown> {
   const named = new Set(Object.keys(rubric.questions));
   const fields = Object.fromEntries(Object.entries(rubric.questions).map(([id, q]) => [id, Schema.Literals(q.answers)]));

@@ -34,7 +34,6 @@ import { homedir } from "node:os";
 import { exitForSlug, httpAnswer, jsonOf, readArgs, renderFailureBlock, resolveOrgBearer, type VerbContext } from "../../src/cli/gateway";
 import {
   LinearId,
-  openStruct,
   YakConfigRead,
   YakDiscovery,
   YakStatus,
@@ -45,6 +44,7 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import { HeraSchema } from "@sibylline-labs/hera/schema";
 import plugin from "./index";
+import { openStruct } from "./open-struct";
 
 // A `…Slug`-named union: `tests/errors-doc.test.ts` harvests its members.
 export type YakAdminSlug =
