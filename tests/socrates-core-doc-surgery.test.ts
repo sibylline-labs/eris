@@ -592,3 +592,34 @@ describe("an entry render accepts is an entry applyOps accepts", () => {
     expect(parseEntryTitleLine(`\`foo\` ${"x".repeat(ENTRY_TITLE_MAX_LENGTH - 5)}`)).toMatchObject({ ok: false, refusal: { reason: "too-long" } });
   });
 });
+
+describe("a reviewed decision entry", () => {
+  const rendered: EntryIdentity = { entryId: (block) => /^- `([A-Z][A-Z0-9-]*\d)` /m.exec(block)?.[1] ?? null };
+  const src = { label: "eris#42", url: "https://github.com/acme/app/pull/42" };
+  const reviewed = { issue: { label: "ABC-42", url: "https://docs.example.com/acme/issue/ABC-42" }, approvedBy: "Priya Shah" };
+  const mk = (id: string, extra: { supersededBy?: string } = {}) =>
+    renderDecision({ handle: { id }, title: `Decision ${id}`, statement: "s", scope: "org", source: src, date: { date: "2026-11-02" }, reviewed, ...extra });
+  const doc = "# Test - Load-Bearing Decisions\n\n## Current\n\n(no entries yet)\n\n## Superseded\n\n(no entries yet)\n";
+
+  // admits: doc-surgery append/supersede/write preservation of the nested reviewed bullet is runtime markdown splicing that tsc and ast-grep cannot check.
+  it("appends, supersedes and writes with the reviewed line intact", async () => {
+    /** Red when append, supersede or write drops, reflows or rejects the nested reviewed bullet, observed as the body the port ends up holding. */
+    const { port } = fakePort({ doc });
+    const first = mk("ACME-K1");
+    const next = mk("ACME-K2");
+    expect(await writeDoc(port, "doc", [{ op: "append_entry", section: "## Current", entryMd: first }], rendered)).toMatchObject({ ok: true });
+    const res = await writeDoc(port, "doc", [{ op: "supersede_entry", targetId: "ACME-K1", newEntryMd: next, supersededEntryMd: mk("ACME-K1", { supersededBy: "ACME-K2" }) }], rendered);
+    expect(res).toMatchObject({ ok: true });
+    const stored = (await port.fetch("doc")) as FetchedDoc;
+    expect(stored.body.match(/^ {2}- reviewed: .*$/gm)).toHaveLength(2);
+    expect(stored.body).toContain("  - reviewed: [ABC-42](https://docs.example.com/acme/issue/ABC-42) · approved by Priya Shah");
+  });
+
+  // admits: canonicalizeLinear reversal of Linear link-escaping on the reviewed bullet is runtime regex normalization that tsc and ast-grep cannot check.
+  it("canonicalizes a Linear-rewritten reviewed line back to the rendered one", () => {
+    /** Red when a chip-style rewrite of the issue link (bare URL, escaped brackets) is not reversed, so the stored entry stops matching the rendered one. */
+    const md = mk("ACME-K1");
+    const chipped = md.replace("[ABC-42](https://docs.example.com/acme/issue/ABC-42)", "\\[ABC-42\\](https://docs.example.com/acme/issue/ABC-42)");
+    expect(canonicalizeLinear(chipped)).toBe(canonicalizeLinear(md));
+  });
+});

@@ -32,9 +32,15 @@ export type DecisionEntry = {
   date: EntryDate;
   /** The handle of the entry that replaced this one; rendered as `-` when absent. */
   supersededBy?: string;
+  /**
+   * Where the decision was reviewed: the review issue's link and, when known, the human approver. Rendered as one
+   * `reviewed:` bullet directly after `source:`. `approvedBy` follows `singleLine`: one line, trimmed, and refused
+   * when empty or whitespace-only (omit it instead). Practices carry no review, so `PracticeEntry` omits this.
+   */
+  reviewed?: { issue: Link; approvedBy?: string };
 };
 
-export type PracticeEntry = Omit<DecisionEntry, "scope">;
+export type PracticeEntry = Omit<DecisionEntry, "scope" | "reviewed">;
 
 export type PrdEntry = {
   prd: Link;
@@ -69,6 +75,7 @@ export type EntryRenderReason =
   | "title-too-long"
   | "title-autolinkable"
   | "field-multiline"
+  | "field-empty"
   | "bad-link"
   | "bad-date"
   | "bad-handle"
@@ -111,14 +118,14 @@ const ANSWER_HERE = "Answer on this issue. A comment here is authoritative, and 
 // ---------------------------------------------------------------------------
 
 export function renderDecision(entry: DecisionEntry): string {
-  return renderDocEntry(entry, [`scope: ${singleLine("scope", entry.scope)}`]);
+  return renderDocEntry(entry, [`scope: ${singleLine("scope", entry.scope)}`], entry.reviewed);
 }
 
 export function renderPractice(entry: PracticeEntry): string {
   return renderDocEntry(entry, []);
 }
 
-function renderDocEntry(entry: PracticeEntry, kindFields: readonly string[]): string {
+function renderDocEntry(entry: PracticeEntry, kindFields: readonly string[], reviewed?: DecisionEntry["reviewed"]): string {
   const title = checkTitle(entry.title);
   const handle = checkHandle(entry.handle);
   const titleLine = entryTitleLine("id" in handle ? handle.id : null, title);
@@ -126,11 +133,20 @@ function renderDocEntry(entry: PracticeEntry, kindFields: readonly string[]): st
     singleLine("statement", entry.statement),
     ...kindFields,
     `source: ${renderSourceLink(entry.source)}`,
+    ...(reviewed === undefined ? [] : [renderReviewed(reviewed)]),
     formatEntryDate(entry.date),
     `superseded-by: ${entry.supersededBy === undefined ? "-" : singleLine("supersededBy", entry.supersededBy)}`,
     ...("hash" in handle ? [`hash: ${handle.hash}`] : []),
   ];
   return [titleLine, ...fields.map((field) => `  - ${field}`)].join("\n");
+}
+
+function renderReviewed({ issue, approvedBy }: NonNullable<DecisionEntry["reviewed"]>): string {
+  const link = renderSourceLink(issue);
+  if (approvedBy === undefined) return `reviewed: ${link}`;
+  const approver = singleLine("reviewed.approvedBy", approvedBy);
+  if (approver === "") throw new EntryRenderError("field-empty", "reviewed.approvedBy must not be empty; omit it when the approver is unknown");
+  return `reviewed: ${link} · approved by ${approver}`;
 }
 
 // ---------------------------------------------------------------------------
