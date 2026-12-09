@@ -23,7 +23,7 @@ import { bindClaim, heldClaim, releaseClaim, type Reserved, reserveClaim, RUNTIM
 import { claudeOnPath, liveSessions, spawnClaude } from "./claude";
 import { endpoint, type Run, runtimeEnv, treeOf } from "./deps";
 import { LoopFailure, unwrap, usage } from "./failure";
-import { checkCwd, HAND_BACK_MAX, normaliseCaller, normaliseContext, normaliseModel, normaliseReportTo, normaliseSlug, sessionName } from "./names";
+import { checkCwd, HAND_BACK_MAX, normaliseCaller, normaliseContext, normaliseModel, normaliseReportTo, normaliseSlug, sessionName, sessionRoot } from "./names";
 import { type ComposePromptInput, composePrompt } from "./prompt";
 import type { LoopRuntime, LoopRuntimeFlags } from "./runtime";
 import { resolveTarget } from "./target";
@@ -93,6 +93,8 @@ export async function launchLoop(run: Run, input: LaunchInput): Promise<Launched
   if (input.cwd === undefined) usage("launch requires --cwd <abs>: the target repo the session runs in");
   const slug = normaliseSlug(input.loop);
   const cwd = checkCwd(input.cwd, run.home);
+  // Where the session starts (repo.session_root); the org, policy, origin and env still read the repo, `cwd`.
+  const root = sessionRoot(cwd, run.home);
   const context = normaliseContext(input.context);
   const reportTo = normaliseReportTo(input.reportTo);
   const caller = normaliseCaller(input.caller);
@@ -126,10 +128,10 @@ export async function launchLoop(run: Run, input: LaunchInput): Promise<Launched
   try {
     const tree = await treeOf(run.defaults, run, { cwd, claimSha: reserved?.bundleSha });
     const body = readLoopBody(tree, slug);
-    const header: ComposePromptInput = { slug, issue, body, context, yak, reportTo, caller, model, claimId };
+    const header: ComposePromptInput = { slug, issue, body, context, yak, reportTo, caller, model, claimId, ...(root !== cwd ? { repo: cwd, root } : {}) };
     const prompt = composePrompt(header, run.defaults.promptLines?.({ ...header, cwd }) ?? []);
     const env = run.defaults.launchEnv === undefined ? {} : unwrap(await run.defaults.launchEnv(run.ctx, { issue, slug, cwd, runtime }));
-    session = rt === null ? await spawnClaude(run, { claude: claude!, prompt, name, cwd, model, env }) : await rt.spawn(runtimeEnv(run, cwd, env), { prompt, name, cwd, model, flags });
+    session = rt === null ? await spawnClaude(run, { claude: claude!, prompt, name, cwd: root, model, env }) : await rt.spawn(runtimeEnv(run, cwd, env), { prompt, name, cwd: root, model, flags });
   } catch (e) {
     if (ep !== undefined && claimId !== undefined) {
       const why = e instanceof LoopFailure ? e.failure.what : String(e);

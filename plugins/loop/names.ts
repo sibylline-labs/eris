@@ -11,8 +11,8 @@
  *    loop started under an older name is still found by its issue; nothing is ever named with one.
  */
 
-import { realpathSync, statSync } from "node:fs";
-import { isAbsolute } from "node:path";
+import { readFileSync, realpathSync, statSync } from "node:fs";
+import { dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { usage } from "./failure";
 
 /** A loop body's cap. The prompt is one argv word; macOS caps argv plus environ at 1 MiB. */
@@ -110,6 +110,68 @@ export function checkCwd(raw: string, home: string): string {
   }
   if (same) usage("--cwd must be the target repo, never $HOME (an untrusted workspace there fails the session)");
   return raw;
+}
+
+/** The main checkout a repo dir belongs to: a worktree's `.git` file names `<main>/.git/worktrees/<n>`; anything else is its own. */
+function mainCheckout(repo: string): string {
+  let git: string;
+  try {
+    if (!statSync(join(repo, ".git")).isFile()) return repo;
+    git = readFileSync(join(repo, ".git"), "utf8");
+  } catch {
+    return repo;
+  }
+  const m = /^gitdir:\s*(.+)$/m.exec(git);
+  if (m === null) return repo;
+  const gitdir = resolve(repo, m[1]!.trim());
+  const at = gitdir.lastIndexOf(`${sep}.git${sep}worktrees${sep}`);
+  return at < 0 ? repo : gitdir.slice(0, at);
+}
+
+/**
+ * The directory a loop session starts in: `repo.session_root` in `<repo>/eris.yaml`, else `repo`.
+ * A relative value resolves against the repo's main checkout (so `..` names one dir from a worktree
+ * too), `~/` against `home`. The root must exist, must be the main checkout or an ancestor of it, and
+ * must sit below `home` (never `home` or above it): a repo's manifest cannot move a session out of its
+ * own tree.
+ */
+export function sessionRoot(repo: string, home: string): string {
+  const manifest = join(repo, "eris.yaml");
+  let raw: string;
+  try {
+    raw = readFileSync(manifest, "utf8");
+  } catch {
+    return repo;
+  }
+  let parsed: unknown;
+  try {
+    parsed = Bun.YAML.parse(raw);
+  } catch (e) {
+    return usage(`${manifest} cannot be parsed to read repo.session_root: ${(e as Error).message}`, `Fix ${manifest}, then re-run.`);
+  }
+  const block = parsed !== null && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>).repo : undefined;
+  if (block === null || typeof block !== "object" || Array.isArray(block) || !Object.hasOwn(block, "session_root")) return repo;
+  const value = (block as Record<string, unknown>).session_root;
+  const fix = `Set repo.session_root in ${manifest} to the repo's checkout or a directory above it (below $HOME), or remove it.`;
+  if (typeof value !== "string" || value.trim() === "") return usage(`repo.session_root in ${manifest} must be a path`, fix);
+  const main = mainCheckout(repo);
+  const v = value.trim();
+  const root = v === "~" ? home : v.startsWith("~/") ? join(home, v.slice(2)) : resolve(main, v);
+  let real: string;
+  let realMain: string;
+  let realHome: string;
+  try {
+    if (!statSync(root).isDirectory()) throw new Error("not a directory");
+    real = realpathSync(root);
+    realMain = realpathSync(main);
+    realHome = realpathSync(home);
+  } catch {
+    return usage(`repo.session_root ${JSON.stringify(v)} in ${manifest} is not an existing directory (${root})`, fix);
+  }
+  const within = (child: string, parent: string): boolean => child === parent || child.startsWith(parent.endsWith(sep) ? parent : parent + sep);
+  if (!within(realMain, real)) return usage(`repo.session_root ${root} in ${manifest} is not ${main} or a directory above it`, fix);
+  if (!within(real, realHome) || real === realHome) return usage(`repo.session_root ${root} in ${manifest} is $HOME or above it (an untrusted workspace there fails the session)`, fix);
+  return root;
 }
 
 /** The loop's session name: `eris-loop-<slug>-<issue lower>`. */

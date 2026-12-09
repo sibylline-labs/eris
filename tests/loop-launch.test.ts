@@ -9,7 +9,7 @@
  */
 
 import { afterAll, afterEach, beforeEach, describe, expect, it, setDefaultTimeout } from "bun:test";
-import { readdirSync, readFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { readClaim } from "../plugins/loop/claims";
 import { LOOP_DEFAULTS } from "../plugins/index";
@@ -57,6 +57,23 @@ describe("eris loop launch", () => {
     expect(call![1]).toContain(`\nContext: one line\nClaim: ${record.claim_id} `);
     expect(call![1]).toEndWith(`\n\n${BUNDLE.loops!["one-shot"]}`);
     expect(w.childEnvs()).toEqual([{ cwd: w.repo, CLAUDECODE: null, CLAUDE_CODE_ENTRYPOINT: null, ERIS_YAKS_TOKEN: null }]);
+  });
+
+  it("starts the session in repo.session_root, names the repo in the prompt, and refuses a bad root before any request", async () => {
+    /** When the session starts in --cwd despite repo.session_root, a loop runs without the workspace's hooks and skills; when the prompt omits the repo, it works in the wrong dir; when a bad root is checked late, the issue is claimed with no session: observed on the fake claude's cwd, the prompt and the empty request log. */
+    const ws = join(w.home, "dev", "org");
+    const repo = join(ws, "repo");
+    mkdirSync(repo, { recursive: true });
+    writeFileSync(join(repo, "eris.yaml"), "repo:\n  session_root: nope\n");
+    const bad = await loop(w, ["launch", "one-shot", "abc-7", "--cwd", repo, "--model", "sonnet"], { cwd: repo });
+    expect([bad.rc, slugOf(bad.stderr), bad.stdout]).toEqual([2, "loop-usage", ""]);
+    expect(w.seen).toEqual([]);
+    expect(w.calls()).toEqual([]);
+    writeFileSync(join(repo, "eris.yaml"), "repo:\n  session_root: ..\n");
+    const r = await loop(w, ["launch", "one-shot", "abc-7", "--cwd", repo, "--model", "sonnet"], { cwd: repo });
+    expect([r.rc, r.stderr]).toEqual([0, ""]);
+    expect(w.childEnvs()[0]!.cwd).toBe(ws);
+    expect(w.calls()[0]![1]).toContain(`\nModel: sonnet\nRepo: ${repo} — this session starts in ${ws} (repo.session_root); do the issue's work in the repo.\n`);
   });
 
   it("keeps eris's bearer out of the session's env, and prints the launch as JSON", async () => {
