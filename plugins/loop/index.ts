@@ -102,10 +102,11 @@ const ROWS = {
       REPORT_TO,
       v("--caller", "The launching session's name, for the loop to message", "name"),
       v("--context", "One line of context for the loop, at most 1024 characters", "text"),
+      v("--stack-on", "An open PR in the --cwd repo the loop branches from and opens its PR against", "PR"),
       b("--force", "Launch beside a live session; release the prior claim"),
       UNCLAIMED,
     ],
-    usage: "<loop> <ISSUE|YAK-ID> --cwd <abs> --model <m> [--runtime <name>] [--report-to <KEY>] [--caller <name>] [--context <text>] [--force] [--unclaimed]",
+    usage: "<loop> <ISSUE|YAK-ID> --cwd <abs> --model <m> [--runtime <name>] [--report-to <KEY>] [--caller <name>] [--context <text>] [--stack-on <PR>] [--force] [--unclaimed]",
   },
   "loop resume": {
     summary: "Continue a finished loop session, holding its claim again",

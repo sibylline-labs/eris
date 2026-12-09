@@ -1647,6 +1647,14 @@ matched it. The `ERROR` line names the rule ids, never the text. Nothing was sen
 held and no comment was posted. This check cannot be overridden. Remove the secret from the hand-back
 and run it again. Exit 2.
 
+### loop-stack-on-unresolved
+
+`eris loop launch --stack-on <PR>` could not stack on that pull request: the `gh` CLI is not on PATH,
+`gh pr view` failed or timed out in the `--cwd` repo, it printed no usable head and base branch, the PR
+is merged or closed, or its head is on a fork. The block says which. Nothing was claimed or spawned.
+Stack on an open pull request whose branch is in this repo, fix `gh` (`gh auth status`), or launch
+without `--stack-on`. Exit 2.
+
 ### asks-store-unreachable
 
 The asks API (`GET /v1/asks`) gave no answer within the deadline, the network failed, or it answered

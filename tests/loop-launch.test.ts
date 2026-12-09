@@ -204,3 +204,51 @@ describe("eris loop launch", () => {
     expect(r.stderr).toContain("WARN eris loop: could not move ABC-1 to In Progress: linear-state-not-found");
   });
 });
+
+describe("eris loop launch --stack-on", () => {
+  // A fake gh on PATH (as loop-reap pins one): it logs its argv and cwd, prints FAKE_GH_OUT, exits FAKE_GH_RC.
+  const ghLog = () => join(w.dir, "gh.log");
+  const fakeGh = (out: Record<string, unknown> | string, rc = 0) => {
+    writeFileSync(join(w.dir, "bin", "gh"), `#!/bin/sh\nprintf '%s|%s\\n' "$PWD" "$*" >> "${ghLog()}"\nprintf '%s' '${typeof out === "string" ? out : JSON.stringify(out)}'\nexit ${rc}\n`, { mode: 0o755 });
+  };
+  const PR = { number: 41, state: "OPEN", headRefName: "slice-a", baseRefName: "main", url: "https://github.com/o/r/pull/41", isCrossRepository: false };
+
+  it("reads the PR in --cwd with gh, tells the loop to branch from its head and open its PR against it, and names the stack in the receipt", async () => {
+    /** When --stack-on is dropped, read in the wrong repo, or left out of the header, the loop branches from main and its PR re-carries the blocker's diff: observed on gh's argv and cwd, the prompt's Stack on: line, and both receipts. */
+    fakeGh(PR);
+    const r = await launch(["--stack-on", "#41"]);
+    expect(r).toEqual({ rc: 0, stdout: "delegated ABC-7 → loop one-shot · job00001 · model sonnet · stacked on #41\n", stderr: "" });
+    expect(readFileSync(ghLog(), "utf8")).toBe(`${w.repo}|pr view 41 --json number,state,headRefName,baseRefName,url,isCrossRepository\n`);
+    expect(w.calls()[0]![1]).toContain(
+      '\nModel: sonnet\nStack on: #41 https://github.com/o/r/pull/41 — branch from origin/slice-a, open your PR with `gh pr create --base slice-a`, and write "Stacked on #41" in its body; once #41 merges, rebase onto main and retarget your PR to main.\nClaim: ',
+    );
+    w.claims.clear();
+    const j = await launch(["--stack-on", "41", "--force"], { format: "json" });
+    expect(JSON.parse(j.stdout).stackOn).toEqual({ pr: 41, head: "slice-a", base: "main", url: PR.url });
+  });
+
+  it("refuses a PR it cannot stack on before any claim, request or spawn", async () => {
+    /** When a merged, closed, fork or unreadable PR is let through, or checked after the reserve, the issue is claimed and a loop builds on a head that is gone or off origin: observed on the exit, the slug, and the empty gateway log and claude calls. */
+    const cases: Array<[string, () => void, string[], number, string]> = [
+      ["merged", () => fakeGh({ ...PR, state: "MERGED" }), ["--stack-on", "41"], 2, "loop-stack-on-unresolved"],
+      ["fork", () => fakeGh({ ...PR, isCrossRepository: true }), ["--stack-on", "41"], 2, "loop-stack-on-unresolved"],
+      ["gh fails", () => fakeGh("no pull requests found", 1), ["--stack-on", "41"], 2, "loop-stack-on-unresolved"],
+      ["not JSON", () => fakeGh("oops"), ["--stack-on", "41"], 2, "loop-stack-on-unresolved"],
+      ["not a number", () => fakeGh(PR), ["--stack-on", "slice-a"], 2, "loop-usage"],
+    ];
+    for (const [name, arm, args, rc, slug] of cases) {
+      arm();
+      const r = await launch(args);
+      expect([name, r.rc, slugOf(r.stderr), r.stdout]).toEqual([name, rc, slug, ""]);
+    }
+    expect(w.seen).toEqual([]);
+    expect(w.calls()).toEqual([]);
+  });
+
+  it("refuses when gh is not on PATH", async () => {
+    /** When a missing gh is read as an empty reply, the launch fails late or stacks on nothing: observed on the slug and the empty gateway log. */
+    const r = await launch(["--stack-on", "41"], { env: { PATH: join(w.dir, "bin") } });
+    expect([r.rc, slugOf(r.stderr)]).toEqual([2, "loop-stack-on-unresolved"]);
+    expect(w.seen).toEqual([]);
+  });
+});

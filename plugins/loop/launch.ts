@@ -4,7 +4,7 @@
  *
  * Order: normalise every operand, `--runtime` and its flags included, the runtime's `prepare` last
  * (refusals before any request or spawn) → resolve a yak id → `claude` on PATH (the built-in runtime)
- * → the live-session check over every runtime (unless `--force`) → `--force` releases the ledger's
+ * → the `--stack-on` PR, read with `gh` in `--cwd` → the live-session check over every runtime (unless `--force`) → `--force` releases the ledger's
  * prior claim → reserve the claim (unless `--unclaimed` or a claimless slug) → the org's tree, pulled
  * when the claim names a newer bundle → the loop body → the prompt (the build's lines after the
  * `Hand-back:` line) → spawn → bind → In Progress → the receipt.
@@ -14,7 +14,8 @@
  *  - an unclaimed launch writes no tracker state: the In Progress move follows the claim;
  *  - a runtime flag is accepted only with the runtime that declares it;
  *  - the ledger and the receipt name the runtime the session runs on;
- *  - the receipt is `delegated <ISSUE>[ (yak <8>)] → loop <slug> · <session>[ · model <model>]`.
+ *  - a `--stack-on` PR that is not open in the `--cwd` repo is refused before the live check and the claim;
+ *  - the receipt is `delegated <ISSUE>[ (yak <8>)] → loop <slug> · <session>[ · model <model>][ · stacked on #<n>]`.
  */
 
 import type { GatesEndpoint } from "eris/gates-contract";
@@ -26,6 +27,7 @@ import { LoopFailure, unwrap, usage } from "./failure";
 import { checkCwd, HAND_BACK_MAX, normaliseCaller, normaliseContext, normaliseModel, normaliseReportTo, normaliseSlug, sessionName, sessionRoot } from "./names";
 import { type ComposePromptInput, composePrompt } from "./prompt";
 import type { LoopRuntime, LoopRuntimeFlags } from "./runtime";
+import { normaliseStackOn, resolveStackOn, type StackOn } from "./stack";
 import { resolveTarget } from "./target";
 import { startIssue } from "./transitions";
 
@@ -39,6 +41,8 @@ export interface LaunchInput {
   readonly context: string | undefined;
   readonly force: boolean;
   readonly unclaimed: boolean;
+  /** `--stack-on`: the open PR, in the `--cwd` repo, the loop branches from. */
+  readonly stackOn?: string | undefined;
   /** `--runtime`: `claude` (the default) or a runtime the build supplies. */
   readonly runtime?: string | undefined;
   /** The runtime-declared launch flags, by name (`--pool`), as passed (absent: undefined). */
@@ -54,11 +58,12 @@ export interface Launched {
   readonly model: string;
   readonly claimId?: string;
   readonly yak?: string;
+  readonly stackOn?: StackOn;
 }
 
-/** `delegated <ISSUE>[ (yak <8>)] → loop <slug> · <session>[ · model <model>]`. */
+/** `delegated <ISSUE>[ (yak <8>)] → loop <slug> · <session>[ · model <model>][ · stacked on #<n>]`. */
 export const launchReceipt = (r: Launched): string =>
-  `delegated ${r.issue}${r.yak !== undefined ? ` (yak ${r.yak.slice(0, 8)})` : ""} → loop ${r.slug} · ${r.session}${r.model !== "" ? ` · model ${r.model}` : ""}`;
+  `delegated ${r.issue}${r.yak !== undefined ? ` (yak ${r.yak.slice(0, 8)})` : ""} → loop ${r.slug} · ${r.session}${r.model !== "" ? ` · model ${r.model}` : ""}${r.stackOn !== undefined ? ` · stacked on #${r.stackOn.pr}` : ""}`;
 
 /** A reserve refused for any reason but another holder says the launch can run unclaimed. */
 function withUnclaimedFix(e: unknown): never {
@@ -98,6 +103,7 @@ export async function launchLoop(run: Run, input: LaunchInput): Promise<Launched
   const context = normaliseContext(input.context);
   const reportTo = normaliseReportTo(input.reportTo);
   const caller = normaliseCaller(input.caller);
+  const stackPr = normaliseStackOn(input.stackOn);
   const runtime = input.runtime ?? RUNTIME;
   const rt = runtimeNamed(run, input.runtime);
   const flags = flagsFor(run, runtime, rt, input.runtimeFlags ?? {});
@@ -105,6 +111,7 @@ export async function launchLoop(run: Run, input: LaunchInput): Promise<Launched
   const claude = rt === null ? claudeOnPath(run) : null;
   const unclaimed = input.unclaimed || (run.defaults.claimless ?? []).includes(slug);
   const { issue, yak } = await resolveTarget(run, input.issue, cwd);
+  const stackOn = stackPr === undefined ? undefined : await resolveStackOn(run, stackPr, cwd);
   if (!input.force) {
     // An unclaimed follow-on loop only collides with its own slug; a claimed launch with any loop on the issue.
     const only = unclaimed ? slug : undefined;
@@ -128,7 +135,7 @@ export async function launchLoop(run: Run, input: LaunchInput): Promise<Launched
   try {
     const tree = await treeOf(run.defaults, run, { cwd, claimSha: reserved?.bundleSha });
     const body = readLoopBody(tree, slug);
-    const header: ComposePromptInput = { slug, issue, body, context, yak, reportTo, caller, model, claimId, ...(root !== cwd ? { repo: cwd, root } : {}) };
+    const header: ComposePromptInput = { slug, issue, body, context, yak, reportTo, caller, model, claimId, stackOn, ...(root !== cwd ? { repo: cwd, root } : {}) };
     const prompt = composePrompt(header, run.defaults.promptLines?.({ ...header, cwd }) ?? []);
     const env = run.defaults.launchEnv === undefined ? {} : unwrap(await run.defaults.launchEnv(run.ctx, { issue, slug, cwd, runtime }));
     session = rt === null ? await spawnClaude(run, { claude: claude!, prompt, name, cwd: root, model, env }) : await rt.spawn(runtimeEnv(run, cwd, env), { prompt, name, cwd: root, model, flags });
@@ -143,5 +150,5 @@ export async function launchLoop(run: Run, input: LaunchInput): Promise<Launched
     await bindClaim(ep, { ledger: run.ledger, issue, claimId, slug, runtime, session, sleep: run.sleep, warn: run.warn });
     await startIssue(ep, issue, run.warn);
   }
-  return { issue, slug, session, runtime, model, ...(claimId !== undefined ? { claimId } : {}), ...(yak !== undefined ? { yak } : {}) };
+  return { issue, slug, session, runtime, model, ...(claimId !== undefined ? { claimId } : {}), ...(yak !== undefined ? { yak } : {}), ...(stackOn !== undefined ? { stackOn } : {}) };
 }

@@ -16,8 +16,8 @@ Commands:
   list                    The loops the org's policy carries
   resolve <ISSUE|YAK-ID>  The issue key an operand names
   launch <loop> <ISSUE|YAK-ID> --cwd <abs> --model <m> [--runtime <name>]
-         [--report-to <KEY>] [--caller <name>] [--context <text>] [--force]
-         [--unclaimed]
+         [--report-to <KEY>] [--caller <name>] [--context <text>]
+         [--stack-on <PR>] [--force] [--unclaimed]
                           Claim the issue and start the loop; prints
                           'delegated <ISSUE> → loop <slug> · <session> · model <m>'
   status <ref>            A session's state, detail, claim and newest message
@@ -66,8 +66,8 @@ Flags:
 
 ${EXIT}`,
   launch: `Usage: eris loop launch <loop> <ISSUE|YAK-ID> --cwd <abs> --model <m> [--runtime <name>]
-         [--report-to <KEY>] [--caller <name>] [--context <text>] [--force]
-         [--unclaimed] [--output json]
+         [--report-to <KEY>] [--caller <name>] [--context <text>]
+         [--stack-on <PR>] [--force] [--unclaimed] [--output json]
 
 Claim the issue, pull the org's policy when the claim names a newer one, read
 the loop's body from it, and start the loop as a background Claude Code session
@@ -76,7 +76,9 @@ the issue (and an unstarted parent) to In Progress. A failure after the claim
 releases it. Refused while a local session is still at work on the issue,
 unless --force (which also releases this machine's prior claim on it). With
 --unclaimed only a session of the same loop counts, so follow-on loops run in
-parallel on distinct names.
+parallel on distinct names. --stack-on reads an open PR in --cwd's repo with gh
+before anything is claimed, and tells the loop to branch from its head, open
+its own PR against that head, and write "Stacked on #<n>" in the body.
 
 Flags:
   --cwd          The target repo (absolute, not $HOME); its org's policy is used
@@ -86,10 +88,11 @@ Flags:
   --report-to    An issue key the hand-back is also posted on
   --caller       The launching session's name, for the loop to message
   --context      One line of context for the loop (at most 1024 characters)
+  --stack-on     An open PR (123 or #123) in the --cwd repo the loop stacks on
   --force        Launch beside a live session; release the prior claim
   --unclaimed    Run with no claim and no status write
   --output json  Print {"issue", "slug", "session", "runtime", "model",
-                 "claimId"?, "yak"?}
+                 "claimId"?, "yak"?, "stackOn"?: {"pr", "head", "base", "url"}}
 
 ${EXIT}`,
   resume: `Usage: eris loop resume <ref> | --all [--prompt <text>] [--unclaimed] [--output json]

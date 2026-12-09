@@ -4,7 +4,7 @@
  * runners, what a PR body cites) belongs in the org's loop body, never in this header.
  *
  * Header order: `Loop <slug> · target issue <ISSUE>`, then `Yak:`, `Report to:`, `Caller:`, `Model:`,
- * `Repo:` (when `repo.session_root` starts the session outside the repo), `Context:`, `Claim:` (each when given), then the `Hand-back:` line, the lines a build supplies
+ * `Repo:` (when `repo.session_root` starts the session outside the repo), `Stack on:` (`--stack-on`), `Context:`, `Claim:` (each when given), then the `Hand-back:` line, the lines a build supplies
  * (`LoopDefaults.promptLines`, none in this build), a blank line, and the body. The build's lines come
  * after the `Hand-back:` line, so the generic contract reads the same whatever a build adds, and they
  * count toward the prompt's cap.
@@ -13,6 +13,7 @@
 import { RUNTIME } from "./claims";
 import { usage } from "./failure";
 import { BODY_MAX_BYTES } from "./names";
+import { type StackOn, stackLine } from "./stack";
 
 /** The header line that hands a loop its own claim id, the value its hand-back releases. */
 export const claimLine = (issue: string, claimId: string): string => `Claim: ${claimId} — this loop holds ${issue}'s claim until its hand-back.`;
@@ -38,19 +39,22 @@ export interface ComposePromptInput {
   /** The target repo, given only when the session starts elsewhere (`root`, from `repo.session_root`). */
   readonly repo?: string | undefined;
   readonly root?: string | undefined;
+  /** The open PR the loop stacks on (`--stack-on`). */
+  readonly stackOn?: StackOn | undefined;
 }
 
 const given = (s: string | undefined): s is string => s !== undefined && s !== "";
 
 /** The loop's prompt, with `extra` (a build's lines) after the `Hand-back:` line; over `BODY_MAX_BYTES` (one argv word) it is refused with `loop-usage`. */
 export function composePrompt(input: ComposePromptInput, extra: ReadonlyArray<string> = []): string {
-  const { slug, issue, body, context, yak, reportTo, caller, model, claimId, repo, root } = input;
+  const { slug, issue, body, context, yak, reportTo, caller, model, claimId, repo, root, stackOn } = input;
   const header = [`Loop ${slug} · target issue ${issue}`];
   if (given(yak)) header.push(`Yak: ${yak}`);
   if (given(reportTo)) header.push(`Report to: ${reportTo} — the hand-back command below also posts your hand-back on ${reportTo}.`);
   if (given(caller)) header.push(`Caller: ${caller}`);
   if (given(model)) header.push(`Model: ${model}`);
   if (given(repo)) header.push(`Repo: ${repo} — this session starts in ${root ?? repo} (repo.session_root); do the issue's work in the repo.`);
+  if (stackOn !== undefined) header.push(stackLine(stackOn));
   if (given(context)) header.push(`Context: ${context}`);
   if (given(claimId)) header.push(claimLine(issue, claimId));
   header.push(handBackLine(handBackArgs(issue, claimId, reportTo), issue), ...extra);

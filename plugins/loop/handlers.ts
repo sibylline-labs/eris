@@ -62,6 +62,7 @@ async function runLaunch(ROWS: LoopRows, args: string[], ctx: VerbContext, defau
     reportTo: f["--report-to"],
     caller: f["--caller"],
     context: f["--context"],
+    stackOn: f["--stack-on"],
     force: f["--force"],
     unclaimed: f["--unclaimed"],
     runtime: f["--runtime"],
