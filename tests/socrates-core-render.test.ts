@@ -99,6 +99,20 @@ describe("doc-entry shape", () => {
     );
   });
 
+  // admits: renderDecision line order and approver separator are runtime string formatting that tsc and ast-grep cannot check.
+  test("a reviewed decision gets one reviewed bullet after source; without it the bytes are unchanged", () => {
+    /** Red when the reviewed line moves, loses the approver separator, or leaks into an entry that has no review. */
+    const issue = { label: "ABC-42", url: "https://docs.example.com/acme/issue/ABC-42" };
+    const base = renderDecision(decision).split("\n");
+    const at = base.findIndex((l) => l.startsWith("  - source:")) + 1;
+    const withLine = (line: string) => [...base.slice(0, at), line, ...base.slice(at)].join("\n");
+    expect(renderDecision({ ...decision, reviewed: { issue, approvedBy: " Priya Shah " } })).toBe(
+      withLine("  - reviewed: [ABC-42](https://docs.example.com/acme/issue/ABC-42) · approved by Priya Shah"),
+    );
+    expect(renderDecision({ ...decision, reviewed: { issue } })).toBe(withLine("  - reviewed: [ABC-42](https://docs.example.com/acme/issue/ABC-42)"));
+    expect(renderDecision({ ...decision, reviewed: undefined })).toBe(base.join("\n"));
+  });
+
   test("a practice carries no scope, and a date without a cycle has no cycle label", () => {
     expect(renderPractice(practice)).toBe(
       [
@@ -367,6 +381,10 @@ describe("inputs that would break an entry's shape are refused, not rewritten", 
     ["an empty title", () => renderPractice({ ...practice, title: "   " }), "title-too-long"],
     ["a title Linear would autolink", () => renderDecision({ ...decision, title: "Adopt payload.source as the key" }), "title-autolinkable"],
     ["a conflict title Linear would autolink", () => renderConflictEntry({ ...conflict, title: "install.sh disagrees with the docs" }), "title-autolinkable"],
+    ["a reviewed issue with a bad url", () => renderDecision({ ...decision, reviewed: { issue: { label: "A-1", url: "not a url" } } }), "bad-link"],
+    ["a reviewed issue with a bracketed label", () => renderDecision({ ...decision, reviewed: { issue: { label: "[A-1]", url: source.url } } }), "bad-link"],
+    ["a multiline approver", () => renderDecision({ ...decision, reviewed: { issue: source, approvedBy: "a\nb" } }), "field-multiline"],
+    ["a whitespace-only approver", () => renderDecision({ ...decision, reviewed: { issue: source, approvedBy: "  " } }), "field-empty"],
     ["a statement with a line break", () => renderPractice({ ...practice, statement: "a\nb" }), "field-multiline"],
     ["a scope with a line break", () => renderDecision({ ...decision, scope: "org\r\n- hash: deadbeef" }), "field-multiline"],
     ["a scope with a Unicode line separator", () => renderDecision({ ...decision, scope: "org\u2028- hash: deadbeef" }), "field-multiline"],
