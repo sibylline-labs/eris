@@ -262,7 +262,8 @@ function filingGuide(): string {
   return (
     "Yaks are on for this session. When your tooling fights back, file a yak in the same turn, before you report back, then carry on with the task. Tooling is any command, script, hook, skill or doc you work through, in this repo or your harness: it errors, blocks something legal, names a flag or file that doesn't exist, or fails silently. Filing is the expected response, not an escalation, and a yak never blocks the task.\n" +
     verbs +
-    'Each takes --summary "<one line>" and --body "<what happened, what you expected>"; add --repro "<command>" when one shows it. Filing is deduplicated, so a repeat adds weight to an existing report.\n'
+    'Each takes --summary "<one line>" and --body "<what happened, what you expected>"; add --repro "<command>" when one shows it. Filing is deduplicated, so a repeat adds weight to an existing report.\n' +
+    "A yak about eris itself or its shared harness (a skill, rule, hook, agent or any eris verb) also takes --vendor, which files it into the maintainers' tracker instead of this org's workspace. A yak about this repo's own tooling takes the default route, with no --vendor.\n"
   );
 }
 
