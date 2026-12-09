@@ -125,7 +125,7 @@ describe.skipIf(checkoutOnly("the eris shim; a binary has none"))("shim → rout
     // When `eris config list` ran against a node_modules a pull left stale, it printed
     // `ERROR ResolveMessage: Cannot find package 'yaml' from …/parse.ts` with no slug and
     // no fix; this goes red — observed at the shim, the one place the operator sees it.
-    // `eris yak` is this build's verb whose handler loads a package (zod); it names the
+    // `eris yak` is this build's verb whose handler loads a package (effect); it names the
     // fix in a block and still exits 0, because reporting a broken harness must not stop
     // the caller (plugins/yak/handlers.ts). The core's own block for any other verb,
     // `eris-deps-not-installed`, is classified in tests/ts-verb-deps.test.ts.

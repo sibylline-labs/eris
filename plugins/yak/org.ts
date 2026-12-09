@@ -46,8 +46,11 @@
  */
 
 import { homedir } from "node:os";
-import { CliExit, exitForSlug, groupArgs, readArgs, renderFailureBlock, resolveOrgBearer, type VerbContext } from "../../src/cli/plugin";
-import { z } from "zod";
+import { CliExit, exitForSlug, groupArgs, readArgs, renderFailureBlock, resolveOrgBearer, type VerbContext, httpAnswer, jsonOf } from "../../src/cli/gateway";
+import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
+import { HeraSchema } from "@sibylline-labs/hera/schema";
+import { openStruct } from "eris/yak-contract";
 import plugin from "./index";
 import { defaultOpenBrowser } from "./login";
 import { problemCode } from "./yak-admin";
@@ -56,27 +59,26 @@ import { problemCode } from "./yak-admin";
 export type OrgSlug = "org-unauthorized" | "org-admin-required" | "org-member-not-found" | "org-cannot-deactivate-self" | "org-unavailable" | "org-unknown-verb" | "org-member-id-missing" | "org-scope-denied" | "org-delete-flags" | "org-confirmation-mismatch" | "org-workspace-name-unknown" | "org-tokens-revoked" | "org-connect-unconfigured" | "org-connect-timeout" | "org-linear-workspace-missing" | "org-admin-action-invalid" | "org-last-admin" | "org-github-unconfigured" | "org-github-account-invalid" | "org-gh-unavailable" | "org-github-not-owner" | "org-github-timeout" | "org-github-unproven" | "org-github-bound-elsewhere" | "org-github-org-bound" | "org-bus-lapsed" | "org-billing-unavailable" | "org-billing-nothing-to-bill";
 
 const ORG_TIMEOUT_MS = 15_000;
+const ORG_REPLY_MAX_BYTES = 4 * 1024 * 1024;
 
-const Member = z
-  .object({
-  memberId: z.string(),
-  name: z.string().nullable(),
-  email: z.string().nullable(),
-  role: z.string(),
-  status: z.string(),
-  seats: z.array(z.string()),
-  })
-  .passthrough();
+const Member = openStruct({
+  memberId: Schema.String,
+  name: Schema.NullOr(Schema.String),
+  email: Schema.NullOr(Schema.String),
+  role: Schema.String,
+  status: Schema.String,
+  seats: Schema.Array(Schema.String),
+  });
 // passthrough: --output json prints the server's body, fields this build does not know included.
-const Members = z.object({ members: z.array(Member) }).passthrough();
-const AdminGrant = z.object({ memberId: z.string(), role: z.string(), roleSource: z.string().nullable().optional() }).passthrough();
-const Deactivated = z.object({ memberId: z.string(), status: z.string() }).passthrough();
-const Scheduled = z.object({ dueAt: z.string(), cause: z.string() }).passthrough();
-const OrgProfile = z.record(z.string(), z.unknown());
-const OrgTokens = z.object({ tokens: z.array(z.record(z.string(), z.unknown())) }).passthrough();
+const Members = openStruct({ members: Schema.Array(Member) });
+const AdminGrant = openStruct({ memberId: Schema.String, role: Schema.String, roleSource: Schema.optional(Schema.NullOr(Schema.String)) });
+const Deactivated = openStruct({ memberId: Schema.String, status: Schema.String });
+const Scheduled = openStruct({ dueAt: Schema.String, cause: Schema.String });
+const OrgProfile = Schema.Record(Schema.String, Schema.Unknown);
+const OrgTokens = openStruct({ tokens: Schema.Array(Schema.Record(Schema.String, Schema.Unknown)) });
 // passthrough: --output json prints the org's body as sent; only the connection's state is read here. A null `linear` is an org with no Linear workspace.
-const OrgMe = z.object({ linear: z.object({ status: z.string(), cause: z.string().optional() }).passthrough().nullable() }).passthrough();
-const ConnectLink = z.object({ url: z.string(), expires_at: z.string() }).passthrough();
+const OrgMe = openStruct({ linear: Schema.NullOr(openStruct({ status: Schema.String, cause: Schema.optional(Schema.String) })) });
+const ConnectLink = openStruct({ url: Schema.String, expires_at: Schema.String });
 
 /** How often the org is asked whether Linear is connected yet, and how many consecutive failed asks end the wait. */
 const POLL_MS = 2_000;
@@ -375,56 +377,42 @@ function refusal(status: number, code: string | undefined, target: string, actio
 }
 
 /** One bounded request with the org's bearer; the body parsed against `schema`. */
-export async function request<S extends z.ZodTypeAny>(
+export async function request<S extends Schema.Top>(
   method: "GET" | "POST" | "DELETE",
   path: string,
   schema: S,
   ctx: VerbContext,
   deps: OrgDeps,
   opts: { body?: unknown; action?: Action; refuse?: (status: number, code: string | undefined, target: string, retryAfter: string | null) => Failure | null } = {},
-): Promise<Outcome<z.infer<S>>> {
+): Promise<Outcome<S["Type"]>> {
   const bearer = await resolveOrgBearer({ home: deps.home ?? ctx.env.HOME ?? homedir(), env: ctx.env, cwd: deps.cwd ?? process.cwd() });
   if ("reason" in bearer) return { ok: false, failure: { slug: bearer.slug, what: bearer.reason, fix: bearer.fix } };
   const base = bearer.value.url.replace(/\/+$/, "");
   const target = `${method} ${base}${path}`;
   const timeoutMs = deps.timeoutMs ?? ORG_TIMEOUT_MS;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    let response: Response;
-    let parsed: unknown;
-    try {
-      response = await (deps.fetchImpl ?? fetch)(`${base}${path}`, {
-        method,
-        headers: { authorization: `Bearer ${bearer.value.token}`, ...(opts.body !== undefined ? { "content-type": "application/json" } : {}) },
-        ...(opts.body !== undefined ? { body: JSON.stringify(opts.body) } : {}),
-        // A redirect would re-send the body (a GitHub token, on a bind) to whatever host it names.
-        redirect: "error",
-        signal: controller.signal,
-      });
-      const text = await response.text();
-      try {
-        parsed = text.length > 0 ? JSON.parse(text) : undefined;
-      } catch {
-        parsed = undefined;
-      }
-    } catch (err) {
-      const name = (err as { name?: string }).name;
-      const what = name === "AbortError" || name === "TimeoutError" ? `the org endpoint did not answer within ${timeoutMs}ms (${target})` : `cannot reach the org endpoint (${target}): ${(err as Error).message}`;
-      return { ok: false, failure: { slug: "org-unavailable", what, fix: "check the network, and ERIS_YAKS_URL or the url in ~/.eris/yaks.json" } };
-    }
-    if (!response.ok) {
-      const code = problemCode(parsed);
-      return { ok: false, failure: opts.refuse?.(response.status, code, target, response.headers.get("retry-after")) ?? refusal(response.status, code, target, opts.action) };
-    }
-    const shaped = schema.safeParse(parsed);
-    if (!shaped.success) {
-      return { ok: false, failure: { slug: "org-unavailable", what: `the org endpoint answered ${response.status} with a body that does not match the contract (${target})`, fix: "update eris: eris update" } };
-    }
-    return { ok: true, value: shaped.data, base };
-  } finally {
-    clearTimeout(timer);
+  const got = await httpAnswer({
+    method,
+    url: `${base}${path}`,
+    headers: { authorization: `Bearer ${bearer.value.token}`, ...(opts.body !== undefined ? { "content-type": "application/json" } : {}) },
+    body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+    timeoutMs,
+    maxBytes: ORG_REPLY_MAX_BYTES,
+    fetch: deps.fetchImpl,
+  });
+  if (got.kind !== "answer") {
+    const what = got.kind === "timeout" ? `the org endpoint did not answer within ${timeoutMs}ms (${target})` : `cannot reach the org endpoint (${target}): ${got.message}`;
+    return { ok: false, failure: { slug: "org-unavailable", what, fix: "check the network, and ERIS_YAKS_URL or the url in ~/.eris/yaks.json" } };
   }
+  const parsed = jsonOf(got.text);
+  if (got.status < 200 || got.status > 299) {
+    const code = problemCode(parsed);
+    return { ok: false, failure: opts.refuse?.(got.status, code, target, got.headers.get("retry-after")) ?? refusal(got.status, code, target, opts.action) };
+  }
+  const shaped = HeraSchema.decodeResult(schema, parsed);
+  if (Result.isFailure(shaped)) {
+    return { ok: false, failure: { slug: "org-unavailable", what: `the org endpoint answered ${got.status} with a body that does not match the contract (${target})`, fix: "update eris: eris update" } };
+  }
+  return { ok: true, value: shaped.success, base };
 }
 
 export function fail(ctx: VerbContext, failure: Failure): number {
@@ -442,7 +430,7 @@ function table(rows: readonly (readonly string[])[]): string {
 }
 
 /** What a person is called: their name, else the part of their email before the `@` (the dash's rule). */
-function displayName(m: z.infer<typeof Member>): string {
+function displayName(m: typeof Member.Type): string {
   if (m.name !== null && m.name.trim() !== "") return m.name;
   const local = m.email?.split("@")[0];
   return local === undefined || local === "" ? "Unnamed member" : local;
@@ -554,7 +542,7 @@ async function runConnectLinear(noBrowser: boolean, ctx: VerbContext, deps: OrgD
   const sleep = deps.sleep ?? ((ms: number) => Bun.sleep(ms));
   const openBrowser = deps.openBrowser ?? defaultOpenBrowser;
   const pollMs = deps.pollMs ?? POLL_MS;
-  const done = (body: z.infer<typeof OrgMe>, text: string): number => {
+  const done = (body: typeof OrgMe.Type, text: string): number => {
     ctx.stdout.write(ctx.format === "json" ? `${JSON.stringify(body)}\n` : text);
     return 0;
   };
@@ -605,10 +593,10 @@ async function runConnectLinear(noBrowser: boolean, ctx: VerbContext, deps: OrgD
   }
 }
 
-const GithubInstallation = z.object({ installation_id: z.number(), bound_at: z.string() }).passthrough();
-const GithubApp = z.object({ id: z.number(), slug: z.string(), install_url: z.string() }).passthrough();
+const GithubInstallation = openStruct({ installation_id: Schema.Number, bound_at: Schema.String });
+const GithubApp = openStruct({ id: Schema.Number, slug: Schema.String, install_url: Schema.String });
 // passthrough: --output json prints the server's body, fields this build does not know included.
-const GithubView = z.object({ installation: GithubInstallation.nullable(), app: GithubApp.nullable() }).passthrough();
+const GithubView = openStruct({ installation: Schema.NullOr(GithubInstallation), app: Schema.NullOr(GithubApp) });
 
 /** A GitHub organization login; anything else never reaches `gh` or the server. */
 const GITHUB_LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
@@ -631,7 +619,7 @@ async function defaultRunGh(args: readonly string[], env: VerbContext["env"], ti
   }
 }
 
-const BillingRedirect = z.object({ url: z.string() }).passthrough();
+const BillingRedirect = openStruct({ url: Schema.String });
 
 /** The canonical href of a Stripe-hosted page, or null: `https` on `stripe.com` or one of its subdomains,
  *  no userinfo, no port, and no control or whitespace character anywhere in the text the server sent (the
@@ -665,7 +653,7 @@ async function runBilling(kind: "checkout" | "portal", ctx: VerbContext, deps: O
   return 0;
 }
 
-const describeGithub = (view: z.infer<typeof GithubView>): string =>
+const describeGithub = (view: typeof GithubView.Type): string =>
   view.installation === null
     ? "no GitHub App installation is bound\n"
     : `bound: installation ${view.installation.installation_id} since ${plain(view.installation.bound_at)}\n`;
@@ -685,22 +673,20 @@ async function runGithub(ctx: VerbContext, deps: OrgDeps): Promise<number> {
 // passthrough: --output json prints the server's body; the platform's `LogfireUrlViewSchema` (`{path, generation}`).
 /** `/v1/webhooks/logfire/<org ULID>/<token>`: the token is 32 MAC bytes as unpadded base64url. */
 const LOGFIRE_WEBHOOK_PATH = /^\/v1\/webhooks\/logfire\/[0-9A-HJKMNP-TV-Z]{26}\/[A-Za-z0-9_-]{43}$/;
-const LogfireUrl = z.object({ path: z.string(), generation: z.number().int().nonnegative() }).passthrough();
+const LogfireUrl = openStruct({ path: Schema.String, generation: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)) });
 /** `/v1/webhooks/executor/<org ULID>/<token>`: the token is 32 MAC bytes as unpadded base64url. */
 const EXECUTOR_WEBHOOK_PATH = /^\/v1\/webhooks\/executor\/[0-9A-HJKMNP-TV-Z]{26}\/[A-Za-z0-9_-]{43}$/;
 /** Standard Webhooks signing secret (`whsec_` followed by base64 of 24-64 raw bytes). */
 const EXECUTOR_WEBHOOK_SECRET = /^whsec_[A-Za-z0-9+/=]{32,128}$/;
 // passthrough: --output json prints the server's body; the platform's `ExecutorHookViewSchema` (`{path, secret, generation, secretGeneration}`).
-const ExecutorHook = z
-  .object({
-    path: z.string(),
-    secret: z.string(),
-    generation: z.number().int().nonnegative(),
-    secretGeneration: z.number().int().nonnegative(),
-  })
-  .passthrough();
+const ExecutorHook = openStruct({
+    path: Schema.String,
+    secret: Schema.String,
+    generation: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+    secretGeneration: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  });
 /** `GET /v1/org/webhooks/<source>/delivery`: the org's latest authentic delivery (`at` an ISO time, `status` the outcome), or null. */
-const WebhookDelivery = z.object({ last: z.object({ at: z.string(), status: z.string() }).passthrough().nullable() }).passthrough();
+const WebhookDelivery = openStruct({ last: Schema.NullOr(openStruct({ at: Schema.String, status: Schema.String })) });
 
 /** A printed webhook URL delivers nothing while the org's bus product is inactive (deliveries answer 402): say so on stderr. A lookup that fails says nothing. */
 async function warnIfBusInactive(ctx: VerbContext, deps: OrgDeps, label: "Logfire" | "Executor" = "Logfire"): Promise<void> {

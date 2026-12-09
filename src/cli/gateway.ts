@@ -11,13 +11,15 @@
  *  - A bearer is resolved by `resolveOrgBearer` alone: the org this directory acts as, its own URL,
  *    `https:` or loopback `http:` only. No failure falls back to another org's bearer.
  *  - `heraCtx` is the one run ctx: `isJson` always follows the global `--output`.
+ *  - `httpAnswer` never follows a redirect: a 307 would send the request again, body included, to
+ *    whatever host the reply names.
  */
 
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
-import { ErisError, fn, type HeraCliCtxInput } from "@sibylline-labs/hera/cli";
+import { ErisError, fn, type HeraCliCtxInput, HeraHttp, RateLimitedError } from "@sibylline-labs/hera/cli";
 import type { ContractFailure } from "eris/gates-contract";
 import { identity, isCompiled } from "../runtime/home";
 import type { Runner, RunResult } from "../runtime/process";
@@ -155,6 +157,53 @@ export function bearerOriginProblem(url: string, label: string): string | null {
   if (parsed.protocol === "https:" || (parsed.protocol === "http:" && LOOPBACK_HOSTS.has(parsed.hostname))) return null;
   if (parsed.protocol === "http:") return `${label} is plain http on ${parsed.hostname}, which is not a loopback host, so the token is not sent in cleartext`;
   return `${label}'s scheme is ${parsed.protocol}; the token goes only to https, or http on localhost, 127.0.0.1 or [::1]`;
+}
+
+// --- HTTP ----------------------------------------------------------------------------------------
+
+export interface HttpAsk {
+  readonly method: "GET" | "POST" | "PUT" | "DELETE";
+  readonly url: string;
+  readonly headers: Readonly<Record<string, string>>;
+  readonly body?: string | undefined;
+  /** The whole exchange: connect, headers and body. */
+  readonly timeoutMs: number;
+  readonly maxBytes: number;
+  /** The fetch under the request: a test's; the global one when absent. */
+  readonly fetch?: typeof globalThis.fetch | undefined;
+}
+
+/** A reply of any status, or why there was none. `truncated`: the body passed `maxBytes` and `text` is its start. */
+export type HttpAnswer =
+  | { readonly kind: "answer"; readonly status: number; readonly statusText: string; readonly headers: Headers; readonly text: string; readonly truncated: boolean }
+  | { readonly kind: "timeout" }
+  | { readonly kind: "unreachable"; readonly message: string };
+
+/** One request through `HeraHttp`, for a caller that maps refusals itself: every status is an answer. Never throws. */
+export async function httpAnswer(ask: HttpAsk): Promise<HttpAnswer> {
+  const send = ask.fetch ?? globalThis.fetch;
+  // HeraHttp's failure for a non-2xx carries the status and body but no headers, so the reply is kept here.
+  let reply: Response | undefined;
+  const kept = (async (input: Parameters<typeof send>[0], init?: Parameters<typeof send>[1]) => (reply = await send(input, init))) as typeof globalThis.fetch;
+  const answer = (status: number, text: string, truncated: boolean): HttpAnswer => ({ kind: "answer", status, statusText: reply?.statusText ?? "", headers: reply?.headers ?? new Headers(), text, truncated });
+  const { method, url, headers, body, timeoutMs, maxBytes } = ask;
+  const sent = await Effect.runPromise(Effect.result(HeraHttp.request({ method, url, headers, body, timeoutMs, maxBytes, onMaxBytes: "truncate", redirect: "error", fetch: kept })));
+  if (sent._tag === "Success") return answer(sent.success.status, sent.success.text, sent.success.truncated);
+  const failed = sent.failure;
+  if (RateLimitedError.is(failed)) return answer(429, failed.body ?? "", false);
+  if (failed.reason === "HttpStatusError" && failed.status !== undefined) return answer(failed.status, failed.body ?? "", false);
+  const cause = failed.cause instanceof Error ? failed.cause : undefined;
+  if (failed.reason === "Timeout" || cause?.name === "AbortError" || cause?.name === "TimeoutError") return { kind: "timeout" };
+  return { kind: "unreachable", message: cause?.message ?? failed.message };
+}
+
+/** `text` as JSON, or undefined when it is not. */
+export function jsonOf(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
 }
 
 // --- this program --------------------------------------------------------------------------------

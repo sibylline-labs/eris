@@ -23,7 +23,7 @@
  */
 
 import { readArgs, type VerbContext } from "../../src/cli/plugin";
-import { z } from "zod";
+import * as Schema from "effect/Schema";
 import { emitJson, fail, home, request, resolveEndpoint, table, type AdminDeps, type Failure } from "./yak-admin";
 import plugin from "./index";
 
@@ -32,38 +32,36 @@ export type YakReportsSlug = "yak-reports-forbidden" | "yak-reports-unavailable"
 
 const REPORTS_PATH = "/v1/yaks/vendor-reports";
 
-const VendorReports = z.object({
-  reports: z.array(
-    z.object({
-      id: z.string(),
-      summary: z.string(),
-      issue_identifier: z.string(),
-      issue_url: z.string(),
-      state: z.object({ name: z.string(), type: z.string() }),
-      submitted_at: z.string(),
-    }),
-  ),
+const VendorReports = Schema.Struct({
+  reports: Schema.Array(Schema.Struct({
+      id: Schema.String,
+      summary: Schema.String,
+      issue_identifier: Schema.String,
+      issue_url: Schema.String,
+      state: Schema.Struct({ name: Schema.String, type: Schema.String }),
+      submitted_at: Schema.String,
+    })),
 });
 
 /** A checkpoint on a vendor report, as `GET /v1/yaks/vendor-reports/:id` and the checkpoint POST answer it. */
-export const Checkpoint = z.object({
-  id: z.string(),
-  stage: z.string(),
-  note: z.string(),
-  release: z.string().optional(),
-  command: z.string().optional(),
-  reason: z.string().optional(),
-  created_at: z.string(),
+export const Checkpoint = Schema.Struct({
+  id: Schema.String,
+  stage: Schema.String,
+  note: Schema.String,
+  release: Schema.optional(Schema.String),
+  command: Schema.optional(Schema.String),
+  reason: Schema.optional(Schema.String),
+  created_at: Schema.String,
 });
 
-const VendorReport = z.object({
-  id: z.string(),
-  summary: z.string(),
-  issue_identifier: z.string().nullable(),
-  issue_url: z.string().nullable(),
-  state: z.object({ name: z.string(), type: z.string() }),
-  submitted_at: z.string(),
-  checkpoints: z.array(Checkpoint),
+const VendorReport = Schema.Struct({
+  id: Schema.String,
+  summary: Schema.String,
+  issue_identifier: Schema.NullOr(Schema.String),
+  issue_url: Schema.NullOr(Schema.String),
+  state: Schema.Struct({ name: Schema.String, type: Schema.String }),
+  submitted_at: Schema.String,
+  checkpoints: Schema.Array(Checkpoint),
 });
 
 /** The shape of an id `eris yak issue --vendor` prints. */

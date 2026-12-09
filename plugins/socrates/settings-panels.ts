@@ -21,11 +21,12 @@
 import { scanStrings } from "eris/outbound-scan";
 import { readArgs, type VerbContext } from "../../src/cli/plugin";
 import { fail, postSocrates, printable, type SocratesDeps, type SocratesEndpoint, socratesEndpoint } from "./client";
+import { decode } from "./decode";
 import plugin from "./index";
 import { SOCRATES_CONTRACT_VERSION, type SocratesProblem } from "./socrates-contract.v1";
 import { SOCRATES_ROUTES, SocratesPolicy, SocratesSettingsCanonRequest, SocratesSettingsEnrolmentRequest, SocratesSettingsEnrolmentResponse, SocratesSettingsPolicyRequest, SocratesSettingsProjectsResponse, SocratesSettingsResponse, type SocratesSettingsResult, SocratesSettingsWriteResponse } from "./socrates-contract.v1.verbs";
 
-type Policy = ReturnType<typeof SocratesPolicy.parse>;
+type Policy = typeof SocratesPolicy.Type;
 
 export const POLICY_USAGE = `Usage: eris socrates settings policy [--threshold <n>] [--verbosity <v>] [--escalation <e>]
                                    [--reporting <r>] [--auto-resolve on|off]
@@ -168,14 +169,14 @@ const enrolFix = (status: number, problem: SocratesProblem): string | undefined 
 
 /** The enrol or unenrol write both verbs share. */
 async function writeEnrolment(project: string, enrolled: boolean, usage: string, ctx: VerbContext, deps: SocratesDeps): Promise<number> {
-  const parsed = SocratesSettingsEnrolmentRequest.safeParse({ schema_version: SOCRATES_CONTRACT_VERSION, project, enrolled });
-  if (!parsed.success) fail(ctx, "socrates-flag-required", `not a project name or id: ${printable(parsed.error.issues.map((i) => i.message).join(", "))}`, usage);
-  const leaked = scanStrings(parsed.data);
+  const parsed = decode(SocratesSettingsEnrolmentRequest, { schema_version: SOCRATES_CONTRACT_VERSION, project, enrolled });
+  if (!parsed.ok) fail(ctx, "socrates-flag-required", `not a project name or id: ${printable(parsed.issues.map((i) => i.message).join(", "))}`, usage);
+  const leaked = scanStrings(parsed.value);
   if (leaked.length > 0) fail(ctx, "socrates-secret-detected", `a secret was found in the arguments (${leaked.map((h) => h.rule).join(", ")}); nothing was sent`, "pass the project's name or id; this check cannot be overridden");
   const receipt = await postSocrates(ctx, deps, await socratesEndpoint(ctx, deps), {
     path: SOCRATES_ROUTES.settings_enrolment.path,
     method: "PUT",
-    body: parsed.data,
+    body: parsed.value,
     decoder: SocratesSettingsEnrolmentResponse,
     subject: "the enrolment change",
     refusalFix: enrolFix,
@@ -243,7 +244,7 @@ export async function runEnrol(args: string[], ctx: VerbContext, deps: SocratesD
 }
 
 /** The Linear scopes row, in the dash Health panel's three states: unread, none missing, or what is missing and the fix. */
-function scopesLine(scopes: { granted: string[]; missing: string[] } | null): string {
+function scopesLine(scopes: { readonly granted: readonly string[]; readonly missing: readonly string[] } | null): string {
   if (scopes === null) return "linear scopes: not checked yet";
   if (scopes.missing.length === 0) return scopes.granted.length === 0 ? "linear scopes: all granted" : `linear scopes: all granted (${scopes.granted.map(printable).join(", ")})`;
   return `linear scopes: ${scopes.missing.length} missing (${scopes.missing.map(printable).join(", ")}); a Linear workspace admin can re-install the app to grant them`;
@@ -365,9 +366,9 @@ function draftPolicy(ctx: VerbContext, served: Policy, flags: Record<string, unk
     gates[key]!.enabled = v === "on";
   }
   for (const [key, v] of gateOperands(ctx, "--weight", flags["--weight"], served, (s) => Number(s))) gates[key]!.weight = v as number;
-  const parsed = SocratesPolicy.safeParse(draft);
-  if (!parsed.success) fail(ctx, "socrates-flag-required", `not a valid policy: ${printable(parsed.error.issues.map((i) => `${i.path.join(".")} ${i.message}`).join("; "))}`, POLICY_FIX);
-  return parsed.data;
+  const parsed = decode(SocratesPolicy, draft);
+  if (!parsed.ok) fail(ctx, "socrates-flag-required", `not a valid policy: ${printable(parsed.issues.map((i) => `${i.path.join(".")} ${i.message}`).join("; "))}`, POLICY_FIX);
+  return parsed.value;
 }
 
 /** `settings policy`. */
@@ -401,14 +402,14 @@ export async function runPolicy(args: string[], ctx: VerbContext, deps: Socrates
     return 0;
   }
 
-  const parsed = SocratesSettingsPolicyRequest.safeParse({ schema_version: SOCRATES_CONTRACT_VERSION, rubric_version: view.rubric_version, policy: draft, expected_version: view.version });
-  if (!parsed.success) fail(ctx, "socrates-flag-required", `not a valid policy request: ${printable(parsed.error.issues.map((i) => i.path.join(".")).join(", "))}`, POLICY_FIX);
-  const leaked = scanStrings(parsed.data);
+  const parsed = decode(SocratesSettingsPolicyRequest, { schema_version: SOCRATES_CONTRACT_VERSION, rubric_version: view.rubric_version, policy: draft, expected_version: view.version });
+  if (!parsed.ok) fail(ctx, "socrates-flag-required", `not a valid policy request: ${printable(parsed.issues.map((i) => i.path.join(".")).join(", "))}`, POLICY_FIX);
+  const leaked = scanStrings(parsed.value);
   if (leaked.length > 0) fail(ctx, "socrates-secret-detected", `a secret was found in the arguments (${leaked.map((h) => h.rule).join(", ")}); nothing was sent`, "pass policy values only; this check cannot be overridden");
   const receipt = await postSocrates(ctx, deps, endpoint, {
     path: SOCRATES_ROUTES.settings_policy.path,
     method: "PUT",
-    body: parsed.data,
+    body: parsed.value,
     decoder: SocratesSettingsWriteResponse,
     subject: "the policy change",
     refusalFix: writeFix,
@@ -438,14 +439,14 @@ export async function runCanon(args: string[], ctx: VerbContext, deps: SocratesD
     return 0;
   }
 
-  const parsed = SocratesSettingsCanonRequest.safeParse({ schema_version: SOCRATES_CONTRACT_VERSION, doc: clear ? null : doc });
-  if (!parsed.success) fail(ctx, "socrates-flag-required", `not a document id: ${printable(parsed.error.issues.map((i) => i.message).join(", "))}`, usage);
-  const leaked = scanStrings(parsed.data);
+  const parsed = decode(SocratesSettingsCanonRequest, { schema_version: SOCRATES_CONTRACT_VERSION, doc: clear ? null : doc });
+  if (!parsed.ok) fail(ctx, "socrates-flag-required", `not a document id: ${printable(parsed.issues.map((i) => i.message).join(", "))}`, usage);
+  const leaked = scanStrings(parsed.value);
   if (leaked.length > 0) fail(ctx, "socrates-secret-detected", `a secret was found in the arguments (${leaked.map((h) => h.rule).join(", ")}); nothing was sent`, "pass the document's id; this check cannot be overridden");
   const receipt = await postSocrates(ctx, deps, endpoint, {
     path: SOCRATES_ROUTES.settings_canon.path,
     method: "PUT",
-    body: parsed.data,
+    body: parsed.value,
     decoder: SocratesSettingsWriteResponse,
     subject: "the Canon change",
     refusalFix: writeFix,

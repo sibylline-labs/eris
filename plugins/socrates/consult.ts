@@ -22,13 +22,13 @@
  */
 
 import { scanStrings } from "eris/outbound-scan";
-import type { z } from "zod";
 import { readArgs, renderWarnLines, type VerbContext } from "../../src/cli/plugin";
 import { fail, printable, printableMarkdown, refuse, type SocratesCall, type SocratesDeps, type SocratesEndpoint, sendSocrates, socratesEndpoint } from "./client";
+import { decode } from "./decode";
 import plugin from "./index";
 import { SOCRATES_ROUTES, SocratesConsultRequest, SocratesConsultResponse, type SocratesConsultResult, type SocratesDocKind } from "./socrates-contract.v1.verbs";
 
-type DocKind = z.infer<typeof SocratesDocKind>;
+type DocKind = typeof SocratesDocKind.Type;
 
 /** WARN lines this module prints; each has a docs/ERRORS.md heading. */
 export type SocratesWarnSlug = "socrates-doc-unavailable";
@@ -91,9 +91,9 @@ export async function runConsult(args: string[], ctx: VerbContext, deps: Socrate
   const brief = docs.length > 1;
 
   const requests = docs.map((doc) => {
-    const parsed = SocratesConsultRequest.safeParse({ doc, ...(typeof project === "string" ? { project } : {}) });
-    if (!parsed.success) fail(ctx, "socrates-flag-required", `not a project name: ${printable(parsed.error.issues.map((i) => i.message).join(", "))}`, usage);
-    return parsed.data;
+    const parsed = decode(SocratesConsultRequest, { doc, ...(typeof project === "string" ? { project } : {}) });
+    if (!parsed.ok) fail(ctx, "socrates-flag-required", `not a project name: ${printable(parsed.issues.map((i) => i.message).join(", "))}`, usage);
+    return parsed.value;
   });
   const leaked = scanStrings(requests[0]);
   if (leaked.length > 0) fail(ctx, "socrates-secret-detected", `a secret was found in the arguments (${leaked.map((h) => h.rule).join(", ")}); nothing was sent`, "pass the project's name; this check cannot be overridden");

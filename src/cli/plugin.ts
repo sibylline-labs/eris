@@ -65,8 +65,8 @@ export {
 } from "../runtime/credentials";
 export { CliExit, flagLabel } from "./args";
 export { sanitizeDisplay } from "./output";
-/** The bounded pool a plugin fans work out through (`ts/lib/pool.ts` imports nothing, so the completion path stays light). */
-export { resolveConcurrency, runPool } from "../../ts/lib/pool";
+/** The bounded pool a plugin fans work out through (`src/runtime/batch.ts` loads Hera on the first batch, so the completion path stays light). */
+export { resolveConcurrency, runPool } from "../runtime/batch";
 export type { RunResult } from "../runtime/process";
 export type { ArgSinks, CliContext, CompletionDomain, Flag, FlagName, GroupArgs, ReadOptions, Row, RowArgs, SlotWord, VerbContext, VerbHandler };
 

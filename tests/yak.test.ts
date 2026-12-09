@@ -18,6 +18,7 @@ import { mkdtemp, rm, writeFile, chmod, mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { YakSubmission, YAKS_CONTRACT_VERSION } from "eris/yak-contract";
+import { acceptsExactly } from "./helpers/schema";
 import { parseArgv, runYak, type RunYakOptions } from "../plugins/yak/yak";
 
 setDefaultTimeout(60_000);
@@ -959,7 +960,7 @@ describe("runYak — the ingress contract v2 (202 + v2 receipt, route workspace)
   it("text mode: a 202 prints the receipt id on stdout, and the one POST strict-parses as a workspace submission", async () => {
     // When the client posts a body the v2 contract refuses, or treats the ingress's 202 as a
     // failure, an agent's report is dropped or reported as undelivered — observed at the CLI
-    // seam as the receipt id missing from stdout, or the captured body failing `YakSubmission.strict()`.
+    // seam as the receipt id missing from stdout, or the captured body failing `YakSubmission` decoded strictly.
     const home = await freshHome();
     const { server, requests } = acceptingIngress();
     try {
@@ -976,7 +977,7 @@ describe("runYak — the ingress contract v2 (202 + v2 receipt, route workspace)
       expect(result.stdout).toBe("recorded: obs-v2\n");
       // positive: exactly one request reached the ingress, at the v2 path
       expect(requests.map((r) => r.path)).toEqual(["/v1/yaks"]);
-      expect(YakSubmission.strict().safeParse(requests[0]!.body).success).toBe(true);
+      expect(acceptsExactly(YakSubmission, requests[0]!.body)).toBe(true);
       expect(requests[0]!.body).toMatchObject({ schema_version: "2.0.0", route: "workspace" });
       expect("reporter" in (requests[0]!.body as object)).toBe(false);
     } finally {
@@ -1005,7 +1006,7 @@ describe("runYak — the ingress contract v2 (202 + v2 receipt, route workspace)
       const record = JSON.parse(result.stdout);
       expect(record).toMatchObject({ verb: "issue", delivered: true, id: "obs-v2", contract_version: "2.0.0", replay: false });
       expect(requests).toHaveLength(1);
-      expect(YakSubmission.strict().safeParse(requests[0]!.body).success).toBe(true);
+      expect(acceptsExactly(YakSubmission, requests[0]!.body)).toBe(true);
     } finally {
       server.stop(true);
       await rm(home, { recursive: true, force: true });
@@ -1034,10 +1035,8 @@ describe("runYak — the ingress refuses the report (401, 402, 413 each warn on 
     expect(requests).toHaveLength(1);
     expect(requests[0]!.method).toBe("POST");
     expect(requests[0]!.path).toBe("/v1/yaks");
-    const parsed = YakSubmission.strict().safeParse(requests[0]!.body);
-    expect(parsed.success).toBe(true);
-    if (!parsed.success) throw new Error("unreachable");
-    expect(parsed.data.route).toBe("workspace");
+    expect(acceptsExactly(YakSubmission, requests[0]!.body)).toBe(true);
+    expect((requests[0]!.body as YakSubmission).route).toBe("workspace");
   }
 
   const RUNGS = [

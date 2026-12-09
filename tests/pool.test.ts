@@ -1,11 +1,11 @@
 /**
- * Tests for ts/lib/pool.ts — the ERIS_BATCH_CONCURRENCY /
+ * Tests for src/runtime/batch.ts — the ERIS_BATCH_CONCURRENCY /
  * ERIS_BATCH_TIMEOUT env resolution (an invalid value clamps, never disables
  * the bound) and the in-process bounded concurrency runner.
  */
 
 import { describe, it, expect } from "bun:test";
-import { resolveConcurrency, resolveDeadlineMs, runPool } from "../ts/lib/pool";
+import { resolveConcurrency, resolveDeadlineMs, runPool } from "../src/runtime/batch";
 
 describe("resolveConcurrency", () => {
   it("defaults to 8 when unset", () => {

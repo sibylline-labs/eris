@@ -82,7 +82,15 @@ plugin), never from argv by hand; the `adhoc-argv-parse` rule holds it.
 **Nothing is backgrounded to render progress, and fan-out is bounded.** A leaked
 descendant holding a capture pipe makes the reader wait forever. Subprocesses go
 through the runner in `src/runtime/process.ts` with a deadline; concurrency is
-capped by `ERIS_BATCH_CONCURRENCY` (`ts/lib/pool.ts`).
+capped by `ERIS_BATCH_CONCURRENCY` (`src/runtime/batch.ts`).
+
+**HTTP goes through `HeraHttp`, and shapes are Effect Schemas.** One deadline covers the
+whole exchange, a reply has a byte cap, and a request with the login bearer follows no
+redirect. A handler that maps refusals itself calls `httpAnswer` (`src/cli/gateway.ts`).
+`no-raw-fetch-outside-hera` and `no-zod-imports` hold both. Hera and Effect load inside
+handlers only: `tests/startup-budget.test.ts` holds `eris --version` and `eris completion`
+under 50 ms on the binary. `Schema.Record` drops an entry whose key fails its key schema,
+so a key rule that must refuse is a filter over the whole map.
 
 **Every bun eris launches carries `--no-env-file --config=/dev/null`**, so a
 directory's `.env` and `bunfig.toml` never load.

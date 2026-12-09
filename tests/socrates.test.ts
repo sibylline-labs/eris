@@ -17,9 +17,10 @@ import { runSocrates } from "../plugins/socrates/submit";
 import { REDACTION_CLASSES } from "../packages/outbound-scan/src/index";
 import * as Verbs from "../plugins/socrates/socrates-contract.v1.verbs";
 import { RUBRICS } from "../packages/socrates-core/src/index";
-import type { ZodTypeAny } from "zod";
+import type * as Schema from "effect/Schema";
 import { CliExit } from "../src/cli/ts-verb";
 import { expectFailBlock, type Sandbox, sandbox } from "./helpers/blackbox";
+import { accepts } from "./helpers/schema";
 import { answers, H1, ORG_POLICY, PASSING, policyResult } from "./helpers/socrates-fake";
 
 setDefaultTimeout(60_000);
@@ -38,20 +39,20 @@ const fixtures = JSON.parse(readFileSync(join(import.meta.dir, "fixtures", "socr
 describe("the submit contract v1, against the shared golden file", () => {
   it("accepts every accepted request and refuses every rejected one", () => {
     /** When this copy loosens or tightens a field the source contract does not, the client sends what the endpoint refuses, or refuses what it takes. */
-    for (const raw of fixtures.request.accept) expect(SocratesSubmitRequest.safeParse(raw).success).toBe(true);
-    for (const raw of fixtures.request.reject) expect({ raw, ok: SocratesSubmitRequest.safeParse(raw).success }).toEqual({ raw, ok: false });
+    for (const raw of fixtures.request.accept) expect(accepts(SocratesSubmitRequest, raw)).toBe(true);
+    for (const raw of fixtures.request.reject) expect({ raw, ok: accepts(SocratesSubmitRequest, raw) }).toEqual({ raw, ok: false });
   });
 
   it("decodes a response only as a receipt or a problem+json error", () => {
     /** When anything else decodes, untyped JSON reaches the output as if it were a receipt. */
-    for (const raw of fixtures.response.receipt) expect(SocratesSubmitReceipt.safeParse(raw).success).toBe(true);
-    for (const raw of fixtures.response.problem) expect(SocratesProblem.safeParse(raw).success).toBe(true);
-    for (const raw of fixtures.response.reject) expect({ raw, ok: SocratesSubmitResponse.safeParse(raw).success }).toEqual({ raw, ok: false });
+    for (const raw of fixtures.response.receipt) expect(accepts(SocratesSubmitReceipt, raw)).toBe(true);
+    for (const raw of fixtures.response.problem) expect(accepts(SocratesProblem, raw)).toBe(true);
+    for (const raw of fixtures.response.reject) expect({ raw, ok: accepts(SocratesSubmitResponse, raw) }).toEqual({ raw, ok: false });
   });
 });
 
 /** Every route beyond submit: its request (where it takes one) and its response union. */
-const MESSAGES: Record<string, { request?: ZodTypeAny; response: ZodTypeAny }> = {
+const MESSAGES: Record<string, { request?: Schema.Top; response: Schema.Top }> = {
   classify: { request: Verbs.SocratesClassifyRequest, response: Verbs.SocratesClassifyResponse },
   policy: { response: Verbs.SocratesPolicyResponse },
   evidence_create: { request: Verbs.SocratesEvidenceCreateRequest, response: Verbs.SocratesEvidenceCreateResponse },
@@ -81,8 +82,8 @@ describe("the contract v1 routes beyond submit, against the shared golden file",
         const set = fixtures.messages[name]?.[side];
         expect(set === undefined).toBe(schema === undefined);
         if (!schema || !set) continue;
-        for (const raw of set.accept) expect({ raw, ok: schema.safeParse(raw).success }).toEqual({ raw, ok: true });
-        for (const raw of set.reject) expect({ raw, ok: schema.safeParse(raw).success }).toEqual({ raw, ok: false });
+        for (const raw of set.accept) expect({ raw, ok: accepts(schema, raw) }).toEqual({ raw, ok: true });
+        for (const raw of set.reject) expect({ raw, ok: accepts(schema, raw) }).toEqual({ raw, ok: false });
       }
     });
   }
@@ -101,11 +102,11 @@ describe("the contract v1 routes beyond submit, against the shared golden file",
     const withEpicProject = (project: string) => ({ ...status, open_epics: [{ ...status.open_epics[0], project }] });
     const withEnrolledName = (n: string) => ({ ...settings, enrolment: { projects: [{ ...settings.enrolment.projects[0], name: n }] } });
     for (const [len, ok] of [[201, true], [255, true], [256, false]] as const) {
-      expect([len, SocratesSubmitRequest.safeParse(submit(name(len))).success]).toEqual([len, ok]);
-      expect([len, Verbs.SocratesConsultRequest.safeParse({ doc: "canon", project: name(len) }).success]).toEqual([len, ok]);
-      expect([len, Verbs.SocratesSettingsTeamRequest.safeParse({ schema_version: "1.0.0", project: name(len), team: "t" }).success]).toEqual([len, ok]);
-      expect([len, Verbs.SocratesStatusResponse.safeParse(withEpicProject(name(len))).success]).toEqual([len, ok]);
-      expect([len, Verbs.SocratesSettingsResponse.safeParse(withEnrolledName(name(len))).success]).toEqual([len, ok]);
+      expect([len, accepts(SocratesSubmitRequest, submit(name(len)))]).toEqual([len, ok]);
+      expect([len, accepts(Verbs.SocratesConsultRequest, { doc: "canon", project: name(len) })]).toEqual([len, ok]);
+      expect([len, accepts(Verbs.SocratesSettingsTeamRequest, { schema_version: "1.0.0", project: name(len), team: "t" })]).toEqual([len, ok]);
+      expect([len, accepts(Verbs.SocratesStatusResponse, withEpicProject(name(len)))]).toEqual([len, ok]);
+      expect([len, accepts(Verbs.SocratesSettingsResponse, withEnrolledName(name(len)))]).toEqual([len, ok]);
     }
   });
 
@@ -116,7 +117,7 @@ describe("the contract v1 routes beyond submit, against the shared golden file",
       for (const [gate, question] of Object.entries(rubric.questions)) {
         for (const answer of question.answers) {
           const raw = { schema_version: "1.0.0", rubric_version: version, candidate, answers: { [gate]: answer } };
-          expect({ version, gate, answer, ok: Verbs.SocratesClassifyRequest.safeParse(raw).success }).toEqual({ version, gate, answer, ok: true });
+          expect({ version, gate, answer, ok: accepts(Verbs.SocratesClassifyRequest, raw) }).toEqual({ version, gate, answer, ok: true });
         }
       }
     }

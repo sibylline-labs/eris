@@ -40,6 +40,8 @@ import {
   YAK_REQUEST_MAX_BYTES,
   YAK_SUMMARY_MAX_LENGTH,
 } from "eris/yak-contract";
+import { HeraSchema } from "@sibylline-labs/hera/schema";
+import { acceptsExactly } from "./helpers/schema";
 
 // ============================================================================
 // resolveTextInputs
@@ -1323,7 +1325,7 @@ describe("submitYak — response-shape outcomes over a real Bun.serve listener",
 
   it("a receipt with a contract_version newer than this CLI's package (e.g. 2.1.0) is still DELIVERED, not a false failure", async () => {
     // `YakReceipt.contract_version` in the contract package is
-    // `z.literal(YAKS_CONTRACT_VERSION)` — a bare literal. An Actor that
+    // the literal `YAKS_CONTRACT_VERSION` — a bare literal. An Actor that
     // ships a version bump before this CLI's package catches up must not
     // turn every one of its now-durably-stored deliveries into a reported
     // delivered:false; only `id`/`idempotency_key`/`replay` are load-bearing
@@ -1380,7 +1382,7 @@ describe("submitYak — response-shape outcomes over a real Bun.serve listener",
     // When the client posts a body the v2 contract refuses (the v1 schema_version, no route, a
     // leftover reporter) or a key the server's derivation disagrees with, ingest answers 400 or
     // files the report twice and the yak is lost — observed as the body the loopback listener
-    // receives failing `YakSubmission.strict()` or its key differing from `deriveIdempotencyKey`.
+    // receives failing `YakSubmission` decoded strictly or its key differing from `deriveIdempotencyKey`.
     let sent: Record<string, unknown> | undefined;
     const server = Bun.serve({
       port: 0,
@@ -1400,13 +1402,12 @@ describe("submitYak — response-shape outcomes over a real Bun.serve listener",
       expect(result.status).toBe("delivered");
       // positive: the listener really received a body, so the checks below never pass on nothing
       expect(sent).toBeDefined();
-      const parsed = YakSubmission.strict().safeParse(sent);
-      expect(parsed.success).toBe(true);
+      expect(acceptsExactly(YakSubmission, sent)).toBe(true);
       expect(sent).toMatchObject({ schema_version: "2.0.0", route: "workspace", verb: "issue" });
       expect("reporter" in sent!).toBe(false);
       // `route` is not an input to the derivation: the same submission on the vendor route
       // derives the same key the workspace body carried.
-      const asVendor = YakSubmission.parse({ ...sent, route: "vendor" });
+      const asVendor = HeraSchema.decodeSync(YakSubmission, { ...sent, route: "vendor" });
       expect(sent!.idempotency_key).toBe(await deriveIdempotencyKey(asVendor));
       expect(sent!.idempotency_key).toBe(
         await deriveIdempotencyKey({
@@ -1542,7 +1543,7 @@ describe("submitYak — transport failure outcomes (real network conditions, no 
 
 describe("toOutputRecord", () => {
   it("delivered: carries id, idempotency_key, replay, contract_version, redactions, key_mismatch — no error field", () => {
-    const receipt = YakReceipt.parse(freshReceipt({ idempotency_key: "k" }));
+    const receipt = HeraSchema.decodeSync(YakReceipt, freshReceipt({ idempotency_key: "k" }));
     const record = toOutputRecord("issue", {
       status: "delivered",
       receipt,
@@ -1571,7 +1572,7 @@ describe("toOutputRecord", () => {
   // locally-derived one the mismatch is measured against, so there was no
   // other way for a machine caller to detect it.
   it("delivered with a key mismatch: key_mismatch is true, still delivered:true", () => {
-    const receipt = YakReceipt.parse(freshReceipt({ idempotency_key: "server-derived" }));
+    const receipt = HeraSchema.decodeSync(YakReceipt, freshReceipt({ idempotency_key: "server-derived" }));
     const record = toOutputRecord("issue", {
       status: "delivered",
       receipt,

@@ -16,7 +16,7 @@
  *  - IDs are opaque bounded strings. The policy hash names a policy, never an entry.
  */
 
-import { z } from "zod";
+import * as Schema from "effect/Schema";
 import {
   SocratesAnswer as Answer,
   SocratesCandidate,
@@ -43,7 +43,9 @@ import {
   uniqueGates,
   Url,
   Version,
+  keyed,
   nonBlank,
+  upTo,
 } from "./socrates-contract.v1";
 
 export { SocratesDocKind, SocratesOverride } from "./socrates-contract.v1";
@@ -72,98 +74,89 @@ export const SOCRATES_DOC_MAX_LENGTH = 1_000_000;
 export const SOCRATES_ID_MAX_LENGTH = 200;
 export const SOCRATES_PROJECT_MAX_LENGTH = 255;
 
-export const SocratesGateKind = z.enum(["hard", "soft"]);
-export const SocratesGateOutcome = z.enum(["pass", "fail", "off", "overridden"]);
-export const SocratesVerbosity = z.enum(["spine", "load_bearing", "considered", "chatty", "everything"]);
-export const SocratesEscalation = z.enum(["off", "evidence", "connected_repos"]);
-export const SocratesReporting = z.enum(["pulse", "epic_comment", "none"]);
-export const SocratesResolveOutcome = z.enum(["resolved", "queued"]);
+export const SocratesGateKind = Schema.Literals(["hard", "soft"]);
+export const SocratesGateOutcome = Schema.Literals(["pass", "fail", "off", "overridden"]);
+export const SocratesVerbosity = Schema.Literals(["spine", "load_bearing", "considered", "chatty", "everything"]);
+export const SocratesEscalation = Schema.Literals(["off", "evidence", "connected_repos"]);
+export const SocratesReporting = Schema.Literals(["pulse", "epic_comment", "none"]);
+export const SocratesResolveOutcome = Schema.Literals(["resolved", "queued"]);
 
-const IsoDatetime = z
-  .string()
-  .regex(
-    /^\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/,
-    "must be an ISO 8601 datetime with an offset",
-  );
+export const IsoDatetime = Schema.String.check(Schema.isPattern(/^\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/, { expected: "must be an ISO 8601 datetime with an offset" }));
 const Id = nonBlank(SOCRATES_ID_MAX_LENGTH);
 const ProjectHint = nonBlank(SOCRATES_PROJECT_MAX_LENGTH);
 const LinearScope = nonBlank(SOCRATES_KEY_MAX_LENGTH);
-const NonNegativeInt = z.number().int().min(0);
+const NonNegativeInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 
 // --- classify ---------------------------------------------------------------
 
-export const SocratesClassifyRequest = z.object({
+export const SocratesClassifyRequest = Schema.Struct({
   schema_version: Version,
   rubric_version: RubricVersion,
   candidate: SocratesCandidate,
   answers: SocratesRubricAnswers,
-  overrides: SocratesOverrides.optional(),
-  repo_policy: SocratesRepoPolicy.optional(),
+  overrides: Schema.optional(SocratesOverrides),
+  repo_policy: Schema.optional(SocratesRepoPolicy),
 });
-export type SocratesClassifyRequest = z.infer<typeof SocratesClassifyRequest>;
+export type SocratesClassifyRequest = typeof SocratesClassifyRequest.Type;
 
-export const SocratesGateResult = z
-  .object({ gate: Key, kind: SocratesGateKind, outcome: SocratesGateOutcome, reason: nonBlank(SOCRATES_GATE_REASON_MAX_LENGTH).optional() })
-  .refine((g) => g.outcome !== "fail" || g.reason !== undefined, "a failed gate carries a reason");
+export const SocratesGateResult = Schema.Struct({ gate: Key, kind: SocratesGateKind, outcome: SocratesGateOutcome, reason: Schema.optional(nonBlank(SOCRATES_GATE_REASON_MAX_LENGTH)) }).check(Schema.makeFilter((g) => g.outcome !== "fail" || g.reason !== undefined, { expected: "a failed gate carries a reason" }));
 
-export const SocratesOverrideLink = z.object({ href: Url, method: z.literal("POST"), gate: Key, title: z.string().optional() });
+export const SocratesOverrideLink = Schema.Struct({ href: Url, method: Schema.Literal("POST"), gate: Key, title: Schema.optional(Schema.String) });
 
-export const SocratesClassifyResult = z
-  .object({
-    verdict: SocratesVerdict,
-    rubric_version: RubricVersion,
-    policy_hash: PolicyHash,
-    score: NonNegativeNumber,
-    threshold: NonNegativeNumber,
-    gates: z.array(SocratesGateResult).min(1),
-    meta: z.object({ _links: z.object({ override: z.array(SocratesOverrideLink).optional() }) }),
-    contract_version: Version,
-  })
-  .refine((r) => {
+export const SocratesClassifyResult = Schema.Struct({
+  verdict: SocratesVerdict,
+  rubric_version: RubricVersion,
+  policy_hash: PolicyHash,
+  score: NonNegativeNumber,
+  threshold: NonNegativeNumber,
+  gates: Schema.Array(SocratesGateResult).check(Schema.isMinLength(1, { expected: "at least 1 entry" })),
+  meta: Schema.Struct({ _links: Schema.Struct({ override: Schema.optional(Schema.Array(SocratesOverrideLink)) }) }),
+  contract_version: Version,
+}).check(Schema.makeFilter((r) => {
     const links = r.meta._links.override ?? [];
     if (r.verdict === "pass") return links.length === 0;
     const failedHard = new Set(r.gates.filter((g) => g.kind === "hard" && g.outcome === "fail").map((g) => g.gate));
     return links.every((l) => failedHard.has(l.gate)) && uniqueGates(links);
-  }, "override links name failed hard gates, and a pass offers none");
-export type SocratesClassifyResult = z.infer<typeof SocratesClassifyResult>;
+  }, { expected: "override links name failed hard gates, and a pass offers none" }));
+export type SocratesClassifyResult = typeof SocratesClassifyResult.Type;
 
-export const SocratesClassifyResponse = z.union([SocratesClassifyResult, SocratesProblem]);
+export const SocratesClassifyResponse = Schema.Union([SocratesClassifyResult, SocratesProblem]);
 
 // --- policy -----------------------------------------------------------------
 
-export const SocratesPolicy = z.object({
-  gates: z.record(Key, z.object({ enabled: z.boolean(), weight: NonNegativeNumber })),
+export const SocratesPolicy = Schema.Struct({
+  gates: keyed(Schema.Struct({ enabled: Schema.Boolean, weight: NonNegativeNumber })),
   threshold: NonNegativeNumber,
   verbosity: SocratesVerbosity,
   escalation: SocratesEscalation,
-  auto_resolve: z.boolean(),
+  auto_resolve: Schema.Boolean,
   reporting: SocratesReporting,
 });
 
-export const SocratesPolicyResult = z.object({ rubric_version: RubricVersion, policy_hash: PolicyHash, policy: SocratesPolicy, contract_version: Version });
-export type SocratesPolicyResult = z.infer<typeof SocratesPolicyResult>;
+export const SocratesPolicyResult = Schema.Struct({ rubric_version: RubricVersion, policy_hash: PolicyHash, policy: SocratesPolicy, contract_version: Version });
+export type SocratesPolicyResult = typeof SocratesPolicyResult.Type;
 
-export const SocratesPolicyResponse = z.union([SocratesPolicyResult, SocratesProblem]);
+export const SocratesPolicyResponse = Schema.Union([SocratesPolicyResult, SocratesProblem]);
 
 // --- evidence ---------------------------------------------------------------
 
-export const SocratesEvidenceCreateRequest = z.object({
+export const SocratesEvidenceCreateRequest = Schema.Struct({
   schema_version: Version,
-  candidate_id: Id.optional(),
+  candidate_id: Schema.optional(Id),
   kind: SocratesEvidenceKind,
   provenance: Provenance,
   content: EvidenceContent,
 });
-export type SocratesEvidenceCreateRequest = z.infer<typeof SocratesEvidenceCreateRequest>;
+export type SocratesEvidenceCreateRequest = typeof SocratesEvidenceCreateRequest.Type;
 
-export const SocratesEvidenceReceipt = z.object({ fragment_id: Id, candidate_id: Id.optional(), expires_at: IsoDatetime, contract_version: Version });
-export const SocratesEvidenceCreateResponse = z.union([SocratesEvidenceReceipt, SocratesProblem]);
+export const SocratesEvidenceReceipt = Schema.Struct({ fragment_id: Id, candidate_id: Schema.optional(Id), expires_at: IsoDatetime, contract_version: Version });
+export const SocratesEvidenceCreateResponse = Schema.Union([SocratesEvidenceReceipt, SocratesProblem]);
 
-export const SocratesEvidenceGetRequest = z.object({ fragment_id: Id });
+export const SocratesEvidenceGetRequest = Schema.Struct({ fragment_id: Id });
 
-export const SocratesEvidenceFragment = z.object({
+export const SocratesEvidenceFragment = Schema.Struct({
   fragment_id: Id,
-  candidate_id: Id.optional(),
+  candidate_id: Schema.optional(Id),
   kind: SocratesEvidenceKind,
   provenance: Provenance,
   content: EvidenceContent,
@@ -171,22 +164,22 @@ export const SocratesEvidenceFragment = z.object({
   expires_at: IsoDatetime,
   contract_version: Version,
 });
-export const SocratesEvidenceGetResponse = z.union([SocratesEvidenceFragment, SocratesProblem]);
+export const SocratesEvidenceGetResponse = Schema.Union([SocratesEvidenceFragment, SocratesProblem]);
 
 // --- consult ----------------------------------------------------------------
 
-export const SocratesConsultRequest = z.object({ doc: SocratesDocKind, project: ProjectHint.optional() });
+export const SocratesConsultRequest = Schema.Struct({ doc: SocratesDocKind, project: Schema.optional(ProjectHint) });
 
-export const SocratesConsultResult = z.object({
+export const SocratesConsultResult = Schema.Struct({
   doc: SocratesDocKind,
   title: nonBlank(SOCRATES_DOC_TITLE_MAX_LENGTH),
   url: Url,
-  markdown: z.string().max(SOCRATES_DOC_MAX_LENGTH),
+  markdown: upTo(SOCRATES_DOC_MAX_LENGTH),
   fetched_at: IsoDatetime,
   contract_version: Version,
 });
-export type SocratesConsultResult = z.infer<typeof SocratesConsultResult>;
-export const SocratesConsultResponse = z.union([SocratesConsultResult, SocratesProblem]);
+export type SocratesConsultResult = typeof SocratesConsultResult.Type;
+export const SocratesConsultResponse = Schema.Union([SocratesConsultResult, SocratesProblem]);
 
 // --- resolve and status -----------------------------------------------------
 
@@ -196,155 +189,148 @@ export const SOCRATES_AMEND_TARGETS = ["lbd", "ka", "practices"] as const;
 export const SOCRATES_RESOLVE_AMENDMENTS_MAX = 250;
 
 /** What an amendment may change on a Done child: at least one of its title, statement or target. */
-export const SocratesAmendmentFields = z.object({
-  title: nonBlank(SOCRATES_TITLE_MAX_LENGTH).optional(),
-  statement: nonBlank(SOCRATES_STATEMENT_MAX_LENGTH).optional(),
-  target: z.enum(SOCRATES_AMEND_TARGETS).optional(),
-  source_comment: Id.optional(),
+export const SocratesAmendmentFields = Schema.Struct({
+  title: Schema.optional(nonBlank(SOCRATES_TITLE_MAX_LENGTH)),
+  statement: Schema.optional(nonBlank(SOCRATES_STATEMENT_MAX_LENGTH)),
+  target: Schema.optional(Schema.Literals(SOCRATES_AMEND_TARGETS)),
+  source_comment: Schema.optional(Id),
 });
 
 /** An edit to one Done child before resolve writes it. It carries no verdict: the child's Linear
  *  state, set by a person, stays the only one. */
-export const SocratesResolveAmendment = SocratesAmendmentFields.extend({ child: Id }).refine(
-  (a) => a.title !== undefined || a.statement !== undefined || a.target !== undefined,
-  { message: "an amendment changes the title, the statement or the target" },
-);
-export type SocratesResolveAmendment = z.infer<typeof SocratesResolveAmendment>;
+export const SocratesResolveAmendment = Schema.Struct({ ...SocratesAmendmentFields.fields, child: Id }).check(Schema.makeFilter((a) => a.title !== undefined || a.statement !== undefined || a.target !== undefined, { expected: "an amendment changes the title, the statement or the target" }));
+export type SocratesResolveAmendment = typeof SocratesResolveAmendment.Type;
 
-export const SocratesResolveRequest = z.object({
+export const SocratesResolveRequest = Schema.Struct({
   schema_version: Version,
   epic: Id,
-  amendments: z.array(SocratesResolveAmendment).max(SOCRATES_RESOLVE_AMENDMENTS_MAX).optional(),
+  amendments: Schema.optional(Schema.Array(SocratesResolveAmendment).check(Schema.isMaxLength(SOCRATES_RESOLVE_AMENDMENTS_MAX, { expected: `at most ${SOCRATES_RESOLVE_AMENDMENTS_MAX} entries` }))),
 });
 
-export const SocratesResolveReceipt = z.object({
+export const SocratesResolveReceipt = Schema.Struct({
   epic: Id,
   outcome: SocratesResolveOutcome,
-  applied: z.array(Id),
-  carried_over: z.array(Id),
-  carry_over_epic: Id.optional(),
+  applied: Schema.Array(Id),
+  carried_over: Schema.Array(Id),
+  carry_over_epic: Schema.optional(Id),
   /** The applied children whose entry was written as amended. */
-  amended: z.array(Id).optional(),
+  amended: Schema.optional(Schema.Array(Id)),
   reporting: SocratesReporting,
   contract_version: Version,
 });
-export const SocratesResolveResponse = z.union([SocratesResolveReceipt, SocratesProblem]);
+export const SocratesResolveResponse = Schema.Union([SocratesResolveReceipt, SocratesProblem]);
 
-export const SocratesStatusRequest = z.object({ candidate_id: Id.optional() });
+export const SocratesStatusRequest = Schema.Struct({ candidate_id: Schema.optional(Id) });
 
-export const SocratesStatusResult = z.object({
+export const SocratesStatusResult = Schema.Struct({
   rubric_version: RubricVersion,
   policy_hash: PolicyHash,
   pending_candidates: NonNegativeInt,
-  open_epics: z.array(z.object({ epic: Id, project: ProjectHint, url: Url, open_children: NonNegativeInt })),
-  candidate: z
-    .object({ candidate_id: Id, state: SocratesCandidateState, issue_url: Url.optional(), held_until: SocratesHeldUntil.optional(), held_reason: SocratesHeldReason.optional(), doc_url: Url.optional(), entry_id: Id.optional() })
-    .optional(),
+  open_epics: Schema.Array(Schema.Struct({ epic: Id, project: ProjectHint, url: Url, open_children: NonNegativeInt })),
+  candidate: Schema.optional(Schema.Struct({ candidate_id: Id, state: SocratesCandidateState, issue_url: Schema.optional(Url), held_until: Schema.optional(SocratesHeldUntil), held_reason: Schema.optional(SocratesHeldReason), doc_url: Schema.optional(Url), entry_id: Schema.optional(Id) })),
   contract_version: Version,
 });
-export type SocratesStatusResult = z.infer<typeof SocratesStatusResult>;
-export const SocratesStatusResponse = z.union([SocratesStatusResult, SocratesProblem]);
+export type SocratesStatusResult = typeof SocratesStatusResult.Type;
+export const SocratesStatusResponse = Schema.Union([SocratesStatusResult, SocratesProblem]);
 
 // --- settings team ----------------------------------------------------------
 
 /** `team` is a Linear team key, name or id, sent as typed and resolved by the server; `null` clears the override. */
-export const SocratesSettingsTeamRequest = z.object({ schema_version: Version, project: ProjectHint.optional(), team: Id.nullable() });
+export const SocratesSettingsTeamRequest = Schema.Struct({ schema_version: Version, project: Schema.optional(ProjectHint), team: Schema.NullOr(Id) });
 
-const TeamRef = z.object({ id: Id, key: Id });
-export const SocratesSettingsTeamReceipt = z.object({
+const TeamRef = Schema.Struct({ id: Id, key: Id });
+export const SocratesSettingsTeamReceipt = Schema.Struct({
   project: Id,
-  override: TeamRef.nullable(),
-  filing_team: z.object({ id: Id, key: Id, source: z.enum(["override", "lead", "first"]) }),
+  override: Schema.NullOr(TeamRef),
+  filing_team: Schema.Struct({ id: Id, key: Id, source: Schema.Literals(["override", "lead", "first"]) }),
   contract_version: Version,
 });
-export type SocratesSettingsTeamReceipt = z.infer<typeof SocratesSettingsTeamReceipt>;
-export const SocratesSettingsTeamResponse = z.union([SocratesSettingsTeamReceipt, SocratesProblem]);
+export type SocratesSettingsTeamReceipt = typeof SocratesSettingsTeamReceipt.Type;
+export const SocratesSettingsTeamResponse = Schema.Union([SocratesSettingsTeamReceipt, SocratesProblem]);
 
 // --- settings read model and the policy and Canon writes -------------------
 
 /** `rubric_version` must be the rubric the server scores with; `expected_version`, when sent, is the policy version the editor read. */
-export const SocratesSettingsPolicyRequest = z.object({
+export const SocratesSettingsPolicyRequest = Schema.Struct({
   schema_version: Version,
   rubric_version: RubricVersion,
   policy: SocratesPolicy,
-  expected_version: NonNegativeInt.optional(),
+  expected_version: Schema.optional(NonNegativeInt),
 });
-export type SocratesSettingsPolicyRequest = z.infer<typeof SocratesSettingsPolicyRequest>;
+export type SocratesSettingsPolicyRequest = typeof SocratesSettingsPolicyRequest.Type;
 
 /** `doc` is a Linear document id; `null` clears the Canon doc. */
-export const SocratesSettingsCanonRequest = z.object({ schema_version: Version, doc: Id.nullable(), expected_version: NonNegativeInt.optional() });
-export type SocratesSettingsCanonRequest = z.infer<typeof SocratesSettingsCanonRequest>;
+export const SocratesSettingsCanonRequest = Schema.Struct({ schema_version: Version, doc: Schema.NullOr(Id), expected_version: Schema.optional(NonNegativeInt) });
+export type SocratesSettingsCanonRequest = typeof SocratesSettingsCanonRequest.Type;
 
 /** `project` is a Linear project id or name, sent as typed and resolved by the server; `enrolled: false` removes it. */
-export const SocratesSettingsEnrolmentRequest = z.object({ schema_version: Version, project: ProjectHint, enrolled: z.boolean() });
-export type SocratesSettingsEnrolmentRequest = z.infer<typeof SocratesSettingsEnrolmentRequest>;
+export const SocratesSettingsEnrolmentRequest = Schema.Struct({ schema_version: Version, project: ProjectHint, enrolled: Schema.Boolean });
+export type SocratesSettingsEnrolmentRequest = typeof SocratesSettingsEnrolmentRequest.Type;
 
 /** The Linear id the project resolved to, and its enrolment state after the write. */
-export const SocratesSettingsEnrolmentReceipt = z.object({
+export const SocratesSettingsEnrolmentReceipt = Schema.Struct({
   project: Id,
-  enrolled: z.boolean(),
-  source: z.enum(["label", "stub"]).nullable(),
+  enrolled: Schema.Boolean,
+  source: Schema.NullOr(Schema.Literals(["label", "stub"])),
   contract_version: Version,
 });
-export type SocratesSettingsEnrolmentReceipt = z.infer<typeof SocratesSettingsEnrolmentReceipt>;
-export const SocratesSettingsEnrolmentResponse = z.union([SocratesSettingsEnrolmentReceipt, SocratesProblem]);
+export type SocratesSettingsEnrolmentReceipt = typeof SocratesSettingsEnrolmentReceipt.Type;
+export const SocratesSettingsEnrolmentResponse = Schema.Union([SocratesSettingsEnrolmentReceipt, SocratesProblem]);
 
 /** Every Linear project the app can read, and whether each is enrolled now and how (`null` when it is not). */
-export const SocratesSettingsProjectsResult = z.object({
-  projects: z.array(
-    z.object({
+export const SocratesSettingsProjectsResult = Schema.Struct({
+  projects: Schema.Array(Schema.Struct({
       id: Id,
       name: ProjectHint,
-      url: Url.nullable(),
-      enrolled: z.boolean(),
-      source: z.enum(["label", "stub"]).nullable(),
-      readable: z.boolean(),
-    }),
-  ),
+      url: Schema.NullOr(Url),
+      enrolled: Schema.Boolean,
+      source: Schema.NullOr(Schema.Literals(["label", "stub"])),
+      readable: Schema.Boolean,
+    })),
   contract_version: Version,
 });
-export type SocratesSettingsProjectsResult = z.infer<typeof SocratesSettingsProjectsResult>;
-export const SocratesSettingsProjectsResponse = z.union([SocratesSettingsProjectsResult, SocratesProblem]);
+export type SocratesSettingsProjectsResult = typeof SocratesSettingsProjectsResult.Type;
+export const SocratesSettingsProjectsResponse = Schema.Union([SocratesSettingsProjectsResult, SocratesProblem]);
 
 /** What every settings write answers: the version it stored and the hash that version carries. */
-export const SocratesSettingsReceipt = z.object({
+export const SocratesSettingsReceipt = Schema.Struct({
   rubric_version: RubricVersion,
   policy_version: NonNegativeInt,
   policy_hash: PolicyHash,
   policy: SocratesPolicy,
-  canon_doc_id: Id.nullable(),
+  canon_doc_id: Schema.NullOr(Id),
   contract_version: Version,
 });
-export type SocratesSettingsReceipt = z.infer<typeof SocratesSettingsReceipt>;
-export const SocratesSettingsWriteResponse = z.union([SocratesSettingsReceipt, SocratesProblem]);
+export type SocratesSettingsReceipt = typeof SocratesSettingsReceipt.Type;
+export const SocratesSettingsWriteResponse = Schema.Union([SocratesSettingsReceipt, SocratesProblem]);
 
-const Rate = z.number().finite().min(0).max(1);
+const Rate = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)).check(Schema.isLessThanOrEqualTo(1));
 
-export const SocratesSettingsResult = z.object({
-  policy: z.object({
+export const SocratesSettingsResult = Schema.Struct({
+  policy: Schema.Struct({
     rubric_version: RubricVersion,
     version: NonNegativeInt,
-    source: z.enum(["default", "org"]),
+    source: Schema.Literals(["default", "org"]),
     policy_hash: PolicyHash,
     policy: SocratesPolicy,
-    updated_at: IsoDatetime.nullable(),
+    updated_at: Schema.NullOr(IsoDatetime),
   }),
-  canon: z.object({ doc_id: Id.nullable() }),
-  enrolment: z.object({ projects: z.array(z.object({ id: Id, name: ProjectHint.nullable(), source: z.enum(["label", "stub"]), url: Url.nullable() })) }),
-  health: z.object({
-    install: z.object({ state: z.enum(["installed", "provisioned", "needs_labels", "uninstalled"]).nullable(), missing_labels: z.array(ProjectHint), checked_at: IsoDatetime.nullable(), scopes: z.object({ granted: z.array(LinearScope), missing: z.array(LinearScope) }).nullable().optional() }),
-    webhook: z.object({ last_delivery_at: IsoDatetime.nullable() }),
-    reconcile: z.object({ last_at: IsoDatetime.nullable(), watermark: IsoDatetime.nullable() }),
-    stuck: z.object({ retrying_writes: NonNegativeInt, oldest_retrying_at: IsoDatetime.nullable(), refused_entries: NonNegativeInt }),
+  canon: Schema.Struct({ doc_id: Schema.NullOr(Id) }),
+  enrolment: Schema.Struct({ projects: Schema.Array(Schema.Struct({ id: Id, name: Schema.NullOr(ProjectHint), source: Schema.Literals(["label", "stub"]), url: Schema.NullOr(Url) })) }),
+  health: Schema.Struct({
+    install: Schema.Struct({ state: Schema.NullOr(Schema.Literals(["installed", "provisioned", "needs_labels", "uninstalled"])), missing_labels: Schema.Array(ProjectHint), checked_at: Schema.NullOr(IsoDatetime), scopes: Schema.optional(Schema.NullOr(Schema.Struct({ granted: Schema.Array(LinearScope), missing: Schema.Array(LinearScope) }))) }),
+    webhook: Schema.Struct({ last_delivery_at: Schema.NullOr(IsoDatetime) }),
+    reconcile: Schema.Struct({ last_at: Schema.NullOr(IsoDatetime), watermark: Schema.NullOr(IsoDatetime) }),
+    stuck: Schema.Struct({ retrying_writes: NonNegativeInt, oldest_retrying_at: Schema.NullOr(IsoDatetime), refused_entries: NonNegativeInt }),
   }),
-  usage: z.object({
+  usage: Schema.Struct({
     window_days: NonNegativeInt,
-    entries: z.object({ total: NonNegativeInt, pending: NonNegativeInt, filed: NonNegativeInt, resolved: NonNegativeInt, rejected: NonNegativeInt, needs_input: NonNegativeInt }),
-    accept_rate: Rate.nullable(),
-    reject_rate: Rate.nullable(),
-    classifications: z.object({ total: NonNegativeInt, passed: NonNegativeInt, failed: NonNegativeInt, overridden: NonNegativeInt, overrides: NonNegativeInt }),
+    entries: Schema.Struct({ total: NonNegativeInt, pending: NonNegativeInt, filed: NonNegativeInt, resolved: NonNegativeInt, rejected: NonNegativeInt, needs_input: NonNegativeInt }),
+    accept_rate: Schema.NullOr(Rate),
+    reject_rate: Schema.NullOr(Rate),
+    classifications: Schema.Struct({ total: NonNegativeInt, passed: NonNegativeInt, failed: NonNegativeInt, overridden: NonNegativeInt, overrides: NonNegativeInt }),
   }),
   contract_version: Version,
 });
-export type SocratesSettingsResult = z.infer<typeof SocratesSettingsResult>;
-export const SocratesSettingsResponse = z.union([SocratesSettingsResult, SocratesProblem]);
+export type SocratesSettingsResult = typeof SocratesSettingsResult.Type;
+export const SocratesSettingsResponse = Schema.Union([SocratesSettingsResult, SocratesProblem]);

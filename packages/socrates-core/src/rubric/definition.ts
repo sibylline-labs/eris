@@ -10,7 +10,7 @@
  * is a new `rubric@vN`.
  */
 
-import { z } from "zod";
+import * as Schema from "effect/Schema";
 import type { MatchCandidate } from "../match";
 
 export type RubricVersion = `rubric@v${number}`;
@@ -161,10 +161,13 @@ export interface ScoreOptions<R extends RubricDefinition> {
 }
 
 /** The answers schema for untyped input: each question's enum, no other key. */
-export function answersSchema<R extends RubricDefinition>(rubric: R): z.ZodType<Answers<R>> {
-  const shape: Record<string, z.ZodEnum<[string, ...string[]]>> = {};
-  for (const [id, q] of Object.entries(rubric.questions)) shape[id] = z.enum([...q.answers]);
-  return z.object(shape).strict() as unknown as z.ZodType<Answers<R>>;
+export function answersSchema<R extends RubricDefinition>(rubric: R): Schema.Codec<Answers<R>, unknown> {
+  const named = new Set(Object.keys(rubric.questions));
+  const fields = Object.fromEntries(Object.entries(rubric.questions).map(([id, q]) => [id, Schema.Literals(q.answers)]));
+  // Open plus a filter, not a plain struct: a struct drops an unknown key, and an answer to a question the rubric does not ask is refused.
+  return Schema.StructWithRest(Schema.Struct(fields), [Schema.Record(Schema.String, Schema.Unknown)]).check(
+    Schema.makeFilter((o: object) => Object.keys(o).every((k) => named.has(k)), { expected: `must answer no question but ${[...named].join(", ")}` }),
+  ) as unknown as Schema.Codec<Answers<R>, unknown>;
 }
 
 /** Runs each of the rubric's mechanical checks on the statement. */

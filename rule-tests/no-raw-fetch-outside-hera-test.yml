@@ -1,0 +1,44 @@
+id: no-raw-fetch-outside-hera
+valid:
+  - |
+    const r = yield* HeraHttp.request({ url, fetch: deps.fetchImpl });
+  - |
+    const base = deps.fetch ?? globalThis.fetch;
+  - |
+    interface Deps { readonly fetch?: typeof globalThis.fetch }
+  # The living-doc port's read, not HTTP.
+  - |
+    const base = await port.fetch(docId);
+  - |
+    const bundle = await fetchOrgPolicy(ep);
+  - |
+    run(["fetch", "--quiet", "origin"]);
+  - |
+    const ep = gatesEndpoint(url, token, { fetch: getOnlyFetch(inner, onRefuse) });
+invalid:
+  - |
+    const res = await fetch(url);
+  - |
+    const res = await fetchImpl(`${ep.url}${path}`, { method });
+  - |
+    const res = await deps.fetchImpl(url);
+  - |
+    const res = await (deps.fetch ?? fetch)(url, { ...init });
+  - |
+    const res = await (deps.fetchImpl ?? fetch)(url);
+  - |
+    const res = await ep.fetch(url, { method: "GET" });
+  - |
+    const res = await globalThis.fetch(url);
+  - |
+    const res = await globalThis["fetch"](url);
+  - |
+    const res = await deps.fetch!(url);
+  - |
+    const res = await (fetchFn as typeof fetch)(url);
+  - |
+    const res = await fetch.call(globalThis, url);
+  - |
+    const bound = globalThis.fetch.bind(globalThis);
+  - |
+    fetch(url).then((r) => r.json());

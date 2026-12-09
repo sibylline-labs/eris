@@ -22,6 +22,7 @@
 import { scanStrings } from "eris/outbound-scan";
 import { groupArgs, readArgs, renderFailureBlock, CliExit, type VerbContext } from "../../src/cli/plugin";
 import { fail, postSocrates, printable, type SocratesDeps, socratesEndpoint } from "./client";
+import { decode } from "./decode";
 import plugin from "./index";
 import { SOCRATES_CONTRACT_VERSION } from "./socrates-contract.v1";
 import { SOCRATES_ROUTES, SocratesSettingsTeamRequest, SocratesSettingsTeamResponse } from "./socrates-contract.v1.verbs";
@@ -106,21 +107,21 @@ async function runTeam(args: string[], ctx: VerbContext, deps: SocratesDeps): Pr
   if (team === undefined && !clear) fail(ctx, "socrates-flag-required", "missing <team> (or --clear)", usage);
   const project = a.flags["--project"];
 
-  const parsed = SocratesSettingsTeamRequest.safeParse({
+  const parsed = decode(SocratesSettingsTeamRequest, {
     schema_version: SOCRATES_CONTRACT_VERSION,
     ...(typeof project === "string" ? { project } : {}),
     team: clear ? null : team,
   });
-  if (!parsed.success) fail(ctx, "socrates-flag-required", `not a team or project name: ${printable(parsed.error.issues.map((i) => i.path.join(".")).join(", "))}`, usage);
+  if (!parsed.ok) fail(ctx, "socrates-flag-required", `not a team or project name: ${printable(parsed.issues.map((i) => i.path.join(".")).join(", "))}`, usage);
 
-  const leaked = scanStrings(parsed.data);
+  const leaked = scanStrings(parsed.value);
   if (leaked.length > 0) fail(ctx, "socrates-secret-detected", `a secret was found in the arguments (${leaked.map((h) => h.rule).join(", ")}); nothing was sent`, "pass the team's key; this check cannot be overridden");
 
   const endpoint = await socratesEndpoint(ctx, deps);
   const receipt = await postSocrates(ctx, deps, endpoint, {
     path: SOCRATES_ROUTES.settings_team.path,
     method: "PUT",
-    body: parsed.data,
+    body: parsed.value,
     decoder: SocratesSettingsTeamResponse,
     subject: "the filing-team change",
     refusalFix,

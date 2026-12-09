@@ -61,15 +61,21 @@
 
 import { isRedactionClass, prepareOutbound, REDACTION_CLASSES, redact, type Override, type RedactionClass, type SecretHit, scanSecrets, scanStrings } from "eris/outbound-scan";
 import { CURRENT_RUBRIC, extractFeatures, issueEntryOf, rubricFor, type RubricVersion } from "eris/socrates-core";
+import * as Schema from "effect/Schema";
+import { HeraSchema } from "@sibylline-labs/hera/schema";
 import { groupArgs, readArgs, renderWarnLines, runErisVerb, type VerbContext } from "../../src/cli/plugin";
 import { ANSWER_FIX, answersOf, checkCandidateStatement, checkCandidateTitle, issues, OVERRIDE_FIX, overridesOf, pairs } from "./answers";
 import { fail, heldLine, postSocrates, printable, refuse, sendSocrates, type SocratesDeps, type SocratesEndpoint, socratesEndpoint } from "./client";
+import { decode } from "./decode";
 import plugin from "./index";
 import { localPolicy, readFreshPolicy, readRepoPolicy, refreshPolicyAfterSubmit, stampedPolicyHash, type PolicyCache } from "./policy";
 import { readFragments } from "./fragment";
 import { SOCRATES_CONTRACT_VERSION, SOCRATES_SUBMIT_PATH, SOCRATES_UNFIT_EVIDENCE_MAX_ENTRIES, type SocratesClassificationStamp, SocratesSubmitRequest, SocratesSubmitResponse, SocratesUnfit, type SocratesUnfitEvidence } from "./socrates-contract.v1";
 import { SOCRATES_ROUTES, SocratesEvidenceCreateRequest, SocratesEvidenceCreateResponse } from "./socrates-contract.v1.verbs";
 import { readEvidenceFile } from "./unfit";
+
+/** What the caller writes of an unfit stamp; eris adds the rubric version and the policy hash. */
+const UnfitText = Schema.Struct({ hypothesis: SocratesUnfit.fields.hypothesis, evidence: SocratesUnfit.fields.evidence });
 
 export { type SocratesDeps } from "./client";
 
@@ -300,7 +306,7 @@ export async function runSocrates(args: string[], ctx: VerbContext, deps: Socrat
   if (outbound.kind === "secret") secretFound(ctx, outbound.hits);
   const clean = outbound.fields;
 
-  const parsed = SocratesSubmitRequest.safeParse({
+  const parsed = decode(SocratesSubmitRequest, {
     schema_version: SOCRATES_CONTRACT_VERSION,
     candidate: {
       kind: kind ?? "decision",
@@ -315,11 +321,11 @@ export async function runSocrates(args: string[], ctx: VerbContext, deps: Socrat
     },
     ...(now ? { now: true } : {}),
   });
-  if (!parsed.success) {
-    const problems = parsed.error.issues.map((i) => `${i.path.slice(1).join(".") || "candidate"}: ${i.message}`).join("; ");
+  if (!parsed.ok) {
+    const problems = parsed.issues.map((i) => `${i.path.slice(1).join(".") || "candidate"}: ${i.message}`).join("; ");
     fail(ctx, "socrates-candidate-invalid", `the candidate does not match the contract (${problems})`, "run 'eris socrates submit --help' for each flag's bounds");
   }
-  const candidate = checkCandidateTitle(ctx, parsed.data.candidate);
+  const candidate = checkCandidateTitle(ctx, parsed.value.candidate);
   checkCandidateStatement(ctx, candidate);
   if (candidate.kind === "prd" || candidate.kind === "conflict") {
     const entry = issueEntryOf({ ...candidate, kind: candidate.kind });
@@ -329,35 +335,35 @@ export async function runSocrates(args: string[], ctx: VerbContext, deps: Socrat
     const stamps = candidate.kind === "decision" ? "--answer or --unfit, and this one carries neither" : "--answer, and this one does not";
     fail(ctx, "socrates-stamp-required", `a ${candidate.kind} carries ${stamps}; nothing was sent`, STAMP_FIX[candidate.kind]);
   }
-  let body = parsed.data;
+  let body = parsed.value;
   let endpoint: SocratesEndpoint | undefined;
   let held: PolicyCache | undefined;
   if (answerArgs.length > 0) {
     endpoint = await socratesEndpoint(ctx, deps);
     const { classification, cache } = await stamp(ctx, deps, endpoint, candidate.statement, answerPairs, overridePairs);
     held = cache;
-    const stamped = SocratesSubmitRequest.safeParse({ ...parsed.data, classification });
-    if (!stamped.success) fail(ctx, "socrates-answers-invalid", `the classification stamp does not match the contract (${printable(stamped.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; "))})`, ANSWER_FIX);
-    body = stamped.data;
+    const stamped = decode(SocratesSubmitRequest, { ...parsed.value, classification });
+    if (!stamped.ok) fail(ctx, "socrates-answers-invalid", `the classification stamp does not match the contract (${printable(stamped.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; "))})`, ANSWER_FIX);
+    body = stamped.value;
   } else if (asUnfit) {
-    const text = SocratesUnfit.pick({ hypothesis: true, evidence: true }).safeParse({
+    const text = decode(UnfitText, {
       hypothesis: clean.hypothesis,
       evidence: entries.map((e, i) => ({ kind: e.kind, provenance: clean[`evidence.${i}.provenance`], content: clean[`evidence.${i}`] })),
     });
-    if (!text.success) fail(ctx, "socrates-unfit-invalid", `the unfit does not match the contract (${printable(issues(text.error, "unfit"))})`, UNFIT_FIX);
+    if (!text.ok) fail(ctx, "socrates-unfit-invalid", `the unfit does not match the contract (${printable(issues(text.issues, "unfit"))})`, UNFIT_FIX);
     endpoint = await socratesEndpoint(ctx, deps);
     held = await readFreshPolicy(ctx, deps, endpoint);
-    const stamped = SocratesSubmitRequest.safeParse({ ...parsed.data, unfit: { rubric_version: CURRENT_RUBRIC.version, policy_hash: stampedPolicyHash(CURRENT_RUBRIC, held), ...text.data } });
-    if (!stamped.success) fail(ctx, "socrates-unfit-invalid", `the unfit stamp does not match the contract (${printable(issues(stamped.error, "unfit"))})`, UNFIT_FIX);
-    body = stamped.data;
+    const stamped = decode(SocratesSubmitRequest, { ...parsed.value, unfit: { rubric_version: CURRENT_RUBRIC.version, policy_hash: stampedPolicyHash(CURRENT_RUBRIC, held), ...text.value } });
+    if (!stamped.ok) fail(ctx, "socrates-unfit-invalid", `the unfit stamp does not match the contract (${printable(issues(stamped.issues, "unfit"))})`, UNFIT_FIX);
+    body = stamped.value;
   }
   const leaked = scanStrings(body);
   if (leaked.length > 0) secretFound(ctx, leaked);
   // Each linked fragment as the evidence route takes it, scanned and checked before anything is sent.
   const linkedClean: SocratesUnfitEvidence[] = linked.map((e, i) => ({ kind: e.kind, provenance: clean[`evidence.${i}.provenance`] ?? "", content: clean[`evidence.${i}`] ?? "" }));
   for (const [i, e] of linkedClean.entries()) {
-    const checked = SocratesEvidenceCreateRequest.safeParse({ schema_version: SOCRATES_CONTRACT_VERSION, ...e });
-    if (!checked.success) fail(ctx, "socrates-evidence-invalid", `--fragment '${printable(linked[i]!.provenance)}' does not match the contract (${printable(issues(checked.error, "evidence"))})`, "run 'eris socrates submit --help' for the bounds of --evidence");
+    const checked = decode(SocratesEvidenceCreateRequest, { schema_version: SOCRATES_CONTRACT_VERSION, ...e });
+    if (!checked.ok) fail(ctx, "socrates-evidence-invalid", `--fragment '${printable(linked[i]!.provenance)}' does not match the contract (${printable(issues(checked.issues, "evidence"))})`, "run 'eris socrates submit --help' for the bounds of --evidence");
   }
 
   if (outbound.redactions.count > 0) {
@@ -431,7 +437,7 @@ const fragmentRefusalFix = (status: number): string | undefined =>
 async function postFragments(ctx: VerbContext, deps: SocratesDeps, endpoint: SocratesEndpoint, candidateId: string, fragments: readonly SocratesUnfitEvidence[]): Promise<{ fragment_id: string; provenance: string; expires_at: string }[]> {
   const stored: { fragment_id: string; provenance: string; expires_at: string }[] = [];
   for (const f of fragments) {
-    const body = SocratesEvidenceCreateRequest.parse({ schema_version: SOCRATES_CONTRACT_VERSION, candidate_id: candidateId, ...f });
+    const body = HeraSchema.decodeSync(SocratesEvidenceCreateRequest, { schema_version: SOCRATES_CONTRACT_VERSION, candidate_id: candidateId, ...f });
     const leaked = scanStrings(body);
     if (leaked.length > 0) secretFound(ctx, leaked);
     const outcome = await sendSocrates(ctx, deps, endpoint, { path: SOCRATES_ROUTES.evidence_create.path, body, decoder: SocratesEvidenceCreateResponse, subject: "the evidence" });

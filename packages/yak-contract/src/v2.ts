@@ -43,7 +43,9 @@
  *    value.
  */
 
-import { z } from "zod";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import { openStruct } from "./open";
 
 /** The single version the service EMITS on every receipt: the version a fresh
  *  client should send. Separate from the ingest endpoint's own version. */
@@ -51,7 +53,7 @@ export const YAKS_CONTRACT_VERSION = "2.0.0";
 
 /**
  * The write plane's version window. A tuple, not a bare
- * `z.literal(YAKS_CONTRACT_VERSION)`, even with one member: a bare literal bump
+ * literal of `YAKS_CONTRACT_VERSION`, even with one member: a bare literal bump
  * rejects every in-flight submission from a client that has not yet upgraded, the
  * instant the new version deploys.
  *
@@ -62,7 +64,15 @@ export const ACCEPTED_YAKS_VERSIONS = ["2.0.0"] as const;
 
 /** The write plane's version check. A response (`YakReceipt.contract_version`)
  *  keeps a literal: a receipt carries the one version that produced it. */
-export const AcceptedYaksVersion = z.enum(ACCEPTED_YAKS_VERSIONS);
+export const AcceptedYaksVersion = Schema.Literals(ACCEPTED_YAKS_VERSIONS);
+
+/** A string of at most `max` characters. */
+const upTo = (max: number) => Schema.String.check(Schema.isMaxLength(max, { expected: `at most ${max} characters` }));
+/** A string of 1 to `max` characters. */
+const nonEmpty = (max: number) => Schema.String.check(Schema.isMinLength(1, { expected: "at least 1 character" }), Schema.isMaxLength(max, { expected: `at most ${max} characters` }));
+/** An ISO 8601 instant in UTC, written with `Z`. */
+const UtcDatetime = Schema.String.check(Schema.isPattern(/^\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?Z$/, { expected: "an ISO 8601 UTC datetime", format: "date-time" }));
+const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 
 // ---------------------------------------------------------------------------
 // Closed vocabularies
@@ -73,16 +83,16 @@ export const AcceptedYaksVersion = z.enum(ACCEPTED_YAKS_VERSIONS);
  *   suggest : an improvement to the harness (missing capability, better default)
  *   fatal   : the harness itself is broken; clusters SEPARATELY from
  *             issue/suggest */
-export const YakVerb = z.enum(["issue", "suggest", "fatal"]);
-export type YakVerb = z.infer<typeof YakVerb>;
+export const YakVerb = Schema.Literals(["issue", "suggest", "fatal"]);
+export type YakVerb = typeof YakVerb.Type;
 
 /** Where a submission files. `workspace` is the caller's own tenant. `vendor` is
  *  a report about eris itself, which flows into the vendor's tenant and never
  *  out of it. Required on the wire: a client always
  *  knows which it means, and a missing route is a client bug to refuse, not to
  *  default. */
-export const YakRoute = z.enum(["workspace", "vendor"]);
-export type YakRoute = z.infer<typeof YakRoute>;
+export const YakRoute = Schema.Literals(["workspace", "vendor"]);
+export type YakRoute = typeof YakRoute.Type;
 
 /**
  * The rung of the client's `execution_id` ladder that produced the value. The
@@ -99,21 +109,21 @@ export type YakRoute = z.infer<typeof YakRoute>;
  * The order of this list is not the ladder's order.
  */
 export const YAK_EXECUTION_ID_RUNGS = ["override", "session", "host-session", "shell-session", "shell", "ai-agent", "codex", "cursor"] as const;
-export const YakExecutionIdRung = z.enum(YAK_EXECUTION_ID_RUNGS);
-export type YakExecutionIdRung = z.infer<typeof YakExecutionIdRung>;
+export const YakExecutionIdRung = Schema.Literals(YAK_EXECUTION_ID_RUNGS);
+export type YakExecutionIdRung = typeof YakExecutionIdRung.Type;
 
 /** Processing state of a stored observation. The `data` blob (the original
  *  `YakSubmission`) never changes; this is the only part of an observation row
  *  that does. */
-export const YakObservationStatus = z.enum(["pending", "processed", "failed"]);
-export type YakObservationStatus = z.infer<typeof YakObservationStatus>;
+export const YakObservationStatus = Schema.Literals(["pending", "processed", "failed"]);
+export type YakObservationStatus = typeof YakObservationStatus.Type;
 
 /** A cluster's kind mirrors the verb partition it exists for: `fatal` clusters
  *  never merge with `report` clusters (the `issue`/`suggest` pool), because only
  *  `fatal` escalates and a shared lineage would have to pick one behaviour for
  *  both. */
-export const YakClusterKind = z.enum(["fatal", "report"]);
-export type YakClusterKind = z.infer<typeof YakClusterKind>;
+export const YakClusterKind = Schema.Literals(["fatal", "report"]);
+export type YakClusterKind = typeof YakClusterKind.Type;
 
 // ---------------------------------------------------------------------------
 // Bounded free text
@@ -173,26 +183,22 @@ export const YAK_REQUEST_MAX_BYTES = 256 * 1024;
  * remotes. Bounded in length only. A shape check would turn a hint the client
  * could not normalize into a refused report, and a hint is never worth that.
  */
-export const YakRepoHint = z.string().min(1).max(YAK_REPO_HINT_MAX_LENGTH);
+export const YakRepoHint = nonEmpty(YAK_REPO_HINT_MAX_LENGTH);
 
 /** The `repo` category of provenance: free-form like the rest, with one typed
  *  key. `target_repos` is an array even for one hint, for a report that spans
  *  repos. */
-export const YakRepoProvenance = z
-  .object({
-    target_repos: z.array(YakRepoHint).max(YAK_REPO_HINTS_MAX_COUNT).optional(),
-  })
-  .catchall(z.unknown());
-export type YakRepoProvenance = z.infer<typeof YakRepoProvenance>;
+export const YakRepoProvenance = openStruct({
+  target_repos: Schema.optionalKey(Schema.Array(YakRepoHint).check(Schema.isMaxLength(YAK_REPO_HINTS_MAX_COUNT, { expected: `at most ${YAK_REPO_HINTS_MAX_COUNT} entries` }))),
+});
+export type YakRepoProvenance = typeof YakRepoProvenance.Type;
 
 /** The `execution` category of provenance: session facts the client read, with
  *  one typed key, the rung that produced `execution_id`. */
-export const YakExecutionProvenance = z
-  .object({
-    rung: YakExecutionIdRung.optional(),
-  })
-  .catchall(z.unknown());
-export type YakExecutionProvenance = z.infer<typeof YakExecutionProvenance>;
+export const YakExecutionProvenance = openStruct({
+  rung: Schema.optionalKey(YakExecutionIdRung),
+});
+export type YakExecutionProvenance = typeof YakExecutionProvenance.Type;
 
 /**
  * Best-effort submission metadata. Six categories the client MAY populate when
@@ -209,17 +215,15 @@ export type YakExecutionProvenance = z.infer<typeof YakExecutionProvenance>;
  * `provenance` entirely absent is still a fully valid `YakSubmission`. This
  * exists to enrich triage, not to constrain ingress.
  */
-export const YakProvenance = z
-  .object({
-    process: z.record(z.string(), z.unknown()).optional(),
-    device: z.record(z.string(), z.unknown()).optional(),
-    harness: z.record(z.string(), z.unknown()).optional(),
-    repo: YakRepoProvenance.optional(),
-    git: z.record(z.string(), z.unknown()).optional(),
-    execution: YakExecutionProvenance.optional(),
-  })
-  .catchall(z.unknown());
-export type YakProvenance = z.infer<typeof YakProvenance>;
+export const YakProvenance = openStruct({
+  process: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
+  device: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
+  harness: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
+  repo: Schema.optionalKey(YakRepoProvenance),
+  git: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
+  execution: Schema.optionalKey(YakExecutionProvenance),
+});
+export type YakProvenance = typeof YakProvenance.Type;
 
 // ---------------------------------------------------------------------------
 // Ingress
@@ -230,41 +234,41 @@ export type YakProvenance = z.infer<typeof YakProvenance>;
  * derives the authoritative idempotency key, and persists the observation. No
  * tracker work happens on this path.
  */
-export const YakSubmission = z.object({
+export const YakSubmission = Schema.Struct({
   schema_version: AcceptedYaksVersion,
   verb: YakVerb,
   route: YakRoute,
-  summary: z.string().min(1).max(YAK_SUMMARY_MAX_LENGTH),
-  body: z.string().min(1).max(YAK_BODY_MAX_LENGTH),
-  evidence: z.string().max(YAK_EVIDENCE_MAX_LENGTH).optional(),
-  device_id: z.string().min(1).max(YAK_ID_MAX_LENGTH),
-  execution_id: z.string().min(1).max(YAK_ID_MAX_LENGTH),
+  summary: nonEmpty(YAK_SUMMARY_MAX_LENGTH),
+  body: nonEmpty(YAK_BODY_MAX_LENGTH),
+  evidence: Schema.optionalKey(upTo(YAK_EVIDENCE_MAX_LENGTH)),
+  device_id: nonEmpty(YAK_ID_MAX_LENGTH),
+  execution_id: nonEmpty(YAK_ID_MAX_LENGTH),
   /** Client-derived, advisory only. The server always re-derives via
    *  `deriveIdempotencyKey` below and that value, never this one, is
    *  authoritative and is what the receipt reports. A mismatch is the server's
    *  concern to report and log, not this contract's. */
-  idempotency_key: z.string().max(YAK_IDEMPOTENCY_KEY_MAX_LENGTH).optional(),
-  provenance: YakProvenance.optional(),
+  idempotency_key: Schema.optionalKey(upTo(YAK_IDEMPOTENCY_KEY_MAX_LENGTH)),
+  provenance: Schema.optionalKey(YakProvenance),
 });
-export type YakSubmission = z.infer<typeof YakSubmission>;
+export type YakSubmission = typeof YakSubmission.Type;
 
 /** What ingress returns for an accepted submission, whether newly accepted or a
  *  replay of one already seen (a replay returns the ORIGINAL receipt, not a
  *  fresh one). */
-export const YakReceipt = z.object({
+export const YakReceipt = Schema.Struct({
   /** The stable id of the stored `YakObservation`. */
-  id: z.string(),
+  id: Schema.String,
   /** The server-derived, authoritative idempotency key: see
    *  `deriveIdempotencyKey` below. Always present, whether or not the client
    *  sent its own on the submission. */
-  idempotency_key: z.string(),
+  idempotency_key: Schema.String,
   /** True when this insert lost a uniqueness race on the idempotency key to an
    *  already-stored observation, and the receipt describes that EARLIER
    *  observation, not a new one. */
-  replay: z.boolean(),
-  contract_version: z.literal(YAKS_CONTRACT_VERSION),
+  replay: Schema.Boolean,
+  contract_version: Schema.Literal(YAKS_CONTRACT_VERSION),
 });
-export type YakReceipt = z.infer<typeof YakReceipt>;
+export type YakReceipt = typeof YakReceipt.Type;
 
 // ---------------------------------------------------------------------------
 // Stored shapes: the read surface
@@ -276,40 +280,40 @@ export type YakReceipt = z.infer<typeof YakReceipt>;
  * `next_attempt_at` and `last_error` are the only fields that change as the
  * drain processes the row.
  */
-export const YakObservation = z.object({
-  id: z.string(),
-  idempotency_key: z.string(),
+export const YakObservation = Schema.Struct({
+  id: Schema.String,
+  idempotency_key: Schema.String,
   verb: YakVerb,
-  summary: z.string(),
+  summary: Schema.String,
   /** Identity of the ingesting caller, stamped by the service from the bearer
    *  token, never from the payload. */
-  source: z.string(),
-  received_at: z.string().datetime(),
+  source: Schema.String,
+  received_at: UtcDatetime,
   status: YakObservationStatus,
   /** Absent until the drain assigns this observation to a cluster. */
-  cluster_id: z.string().optional(),
-  attempts: z.number().int().nonnegative(),
+  cluster_id: Schema.optionalKey(Schema.String),
+  attempts: Count,
   /** Absent unless a prior attempt failed and this row is backing off. */
-  next_attempt_at: z.string().datetime().optional(),
-  last_error: z.string().optional(),
+  next_attempt_at: Schema.optionalKey(UtcDatetime),
+  last_error: Schema.optionalKey(Schema.String),
   /** The immutable submission this observation was created from. */
   data: YakSubmission,
 });
-export type YakObservation = z.infer<typeof YakObservation>;
+export type YakObservation = typeof YakObservation.Type;
 
 /** One point in a cluster's issue-linkage history. A cluster accumulates one of
  *  these each time it is linked to a tracker issue, including every time a
  *  closed predecessor forces a NEW issue plus a relation (relate, never reopen)
  *  rather than reusing the old one. */
-export const YakClusterIssueLink = z.object({
-  issue_id: z.string(),
-  issue_identifier: z.string(), //  e.g. "ABC-123"
-  linked_at: z.string().datetime(),
+export const YakClusterIssueLink = Schema.Struct({
+  issue_id: Schema.String,
+  issue_identifier: Schema.String, //  e.g. "ABC-123"
+  linked_at: UtcDatetime,
   /** Set once the drain observes this issue as closed (the trigger for minting
    *  the NEXT link in the history). Absent while the linked issue is open. */
-  closed_observed_at: z.string().datetime().optional(),
+  closed_observed_at: Schema.optionalKey(UtcDatetime),
 });
-export type YakClusterIssueLink = z.infer<typeof YakClusterIssueLink>;
+export type YakClusterIssueLink = typeof YakClusterIssueLink.Type;
 
 /**
  * A persistent cluster of observations. `current_issue_id` /
@@ -318,24 +322,24 @@ export type YakClusterIssueLink = z.infer<typeof YakClusterIssueLink>;
  * linked to, in order, so closing an issue never loses the connection between
  * the old filing and the new one.
  */
-export const YakCluster = z.object({
-  id: z.string(),
+export const YakCluster = Schema.Struct({
+  id: Schema.String,
   kind: YakClusterKind,
-  canonical_summary: z.string(),
-  keywords: z.array(z.string()).default([]),
-  observation_count: z.number().int().nonnegative(),
-  first_seen: z.string().datetime(),
-  last_seen: z.string().datetime(),
+  canonical_summary: Schema.String,
+  keywords: Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
+  observation_count: Count,
+  first_seen: UtcDatetime,
+  last_seen: UtcDatetime,
   /** Absent only in the brief window between cluster creation and its first
    *  successful issue creation: every persisted cluster is expected to reach
    *  one. */
-  current_issue_id: z.string().optional(),
-  current_issue_identifier: z.string().optional(),
+  current_issue_id: Schema.optionalKey(Schema.String),
+  current_issue_identifier: Schema.optionalKey(Schema.String),
   /** The full linkage history: see `YakClusterIssueLink`. Defaults to `[]` for
    *  a brand-new cluster not yet linked to anything. */
-  issue_history: z.array(YakClusterIssueLink).default([]),
+  issue_history: Schema.Array(YakClusterIssueLink).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
 });
-export type YakCluster = z.infer<typeof YakCluster>;
+export type YakCluster = typeof YakCluster.Type;
 
 // ---------------------------------------------------------------------------
 // Idempotency-key derivation: the load-bearing rule, unchanged from v1

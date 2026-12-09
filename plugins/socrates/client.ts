@@ -22,8 +22,10 @@
  */
 
 import { homedir } from "node:os";
-import type { ZodType } from "zod";
-import { CliExit, exitForSlug, renderFailureBlock, renderWarnLines, resolveOrgBearer, type OrgSlug, type VerbContext } from "../../src/cli/plugin";
+import * as Result from "effect/Result";
+import type * as Schema from "effect/Schema";
+import { HeraSchema } from "@sibylline-labs/hera/schema";
+import { CliExit, exitForSlug, httpAnswer, jsonOf, renderFailureBlock, renderWarnLines, resolveOrgBearer, type OrgSlug, type VerbContext } from "../../src/cli/gateway";
 import type { SocratesProblem } from "./socrates-contract.v1";
 
 /** The `docs/ERRORS.md` slugs the socrates plugin raises (`tests/errors-doc.test.ts`). */
@@ -54,6 +56,8 @@ export type SocratesSlug =
   | "socrates-amend-ignored";
 
 const REQUEST_TIMEOUT_MS = 30_000;
+/** A consulted doc holds up to 1,000,000 characters; escaped JSON of one stays under this. */
+const REPLY_MAX_BYTES = 8 * 1024 * 1024;
 
 export interface SocratesDeps {
   home?: string;
@@ -101,7 +105,7 @@ export function fail(ctx: VerbContext, slug: SocratesSlug | OrgSlug | "yak-confi
 interface SocratesCallBase<T> {
   path: string;
   /** The route's response union: its reply, or the gateway's problem+json. */
-  decoder: ZodType<T | SocratesProblem>;
+  decoder: Schema.Codec<T | SocratesProblem, unknown>;
   /** What the endpoint refused, for the failure line: "the candidate". */
   subject: string;
   /** The `fix:` line for a refusal that is neither 401 nor 402, by HTTP status. */
@@ -175,30 +179,24 @@ export async function socratesEndpoint(ctx: VerbContext, deps: SocratesDeps): Pr
 export async function sendSocrates<T extends object>(ctx: VerbContext, deps: SocratesDeps, endpoint: SocratesEndpoint, call: SocratesCall<T>): Promise<SocratesOutcome<T>> {
   const query = call.method === "GET" ? new URLSearchParams(call.query).toString() : "";
   const url = `${endpoint.base}${call.path}${query === "" ? "" : `?${query}`}`;
-  const headers: Record<string, string> = { accept: "application/json, application/problem+json", authorization: `Bearer ${endpoint.token}` };
-  const init: RequestInit = call.method === "GET" ? { method: "GET", headers } : { method: call.method ?? "POST", headers: { ...headers, "content-type": "application/json" }, body: JSON.stringify(call.body) };
-
-  let status: number;
-  let body: unknown;
-  try {
-    const res = await (deps.fetch ?? fetch)(url, { ...init, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
-    status = res.status;
-    const text = await res.text();
-    try {
-      body = JSON.parse(text);
-    } catch {
-      body = text;
-    }
-  } catch (err) {
-    const name = (err as { name?: string }).name;
-    const why = name === "TimeoutError" || name === "AbortError" ? `no answer within ${REQUEST_TIMEOUT_MS / 1000}s` : printable((err as Error).message);
+  const headers = { accept: "application/json, application/problem+json", authorization: `Bearer ${endpoint.token}` };
+  const sent = await httpAnswer({
+    ...(call.method === "GET" ? { method: "GET", headers } : { method: call.method ?? "POST", headers: { ...headers, "content-type": "application/json" }, body: JSON.stringify(call.body) }),
+    url,
+    timeoutMs: REQUEST_TIMEOUT_MS,
+    maxBytes: REPLY_MAX_BYTES,
+    fetch: deps.fetch,
+  });
+  if (sent.kind !== "answer") {
+    const why = sent.kind === "timeout" ? `no answer within ${REQUEST_TIMEOUT_MS / 1000}s` : printable(sent.message);
     fail(ctx, "socrates-unreachable", `cannot reach ${url}: ${why}`, "check the url and your connection, then run the command again");
   }
+  const { status } = sent;
 
   const fallbackFix = "check the url points at a Socrates endpoint";
-  const decoded = call.decoder.safeParse(body);
-  if (!decoded.success) fail(ctx, "socrates-bad-response", `${url} answered HTTP ${status} with a body that is neither a receipt nor a problem+json error`, call.badResponseFix?.(status) ?? fallbackFix);
-  const reply = decoded.data;
+  const decoded = HeraSchema.decodeResult(call.decoder, jsonOf(sent.text));
+  if (Result.isFailure(decoded)) fail(ctx, "socrates-bad-response", `${url} answered HTTP ${status} with a body that is neither a receipt nor a problem+json error`, call.badResponseFix?.(status) ?? fallbackFix);
+  const reply = decoded.success;
   if ("type" in reply) return { kind: "problem", problem: reply as SocratesProblem };
   if (status < 200 || status > 299) fail(ctx, "socrates-bad-response", `${url} answered HTTP ${status} with a receipt`, fallbackFix);
   return { kind: "reply", reply: reply as T };

@@ -13,6 +13,7 @@
 import type { VerbContext } from "../../src/cli/plugin";
 import { issues } from "./answers";
 import { fail, printable, type SocratesDeps } from "./client";
+import { decode } from "./decode";
 import { SocratesUnfitEvidenceList, type SocratesUnfitEvidence } from "./socrates-contract.v1";
 
 const FIX = "pass a JSON array of at most 5 {kind, provenance, content} entries: kind is code, doc or session_utterance, provenance an http(s) URL or repo@sha:path#L<n>";
@@ -24,7 +25,7 @@ async function readStdinText(): Promise<string> {
 }
 
 /** The evidence entries in `path` (`-` is stdin), as the contract decodes them. */
-export async function readEvidenceFile(ctx: VerbContext, deps: SocratesDeps, path: string): Promise<SocratesUnfitEvidence[]> {
+export async function readEvidenceFile(ctx: VerbContext, deps: SocratesDeps, path: string): Promise<readonly SocratesUnfitEvidence[]> {
   const from = path === "-" ? "stdin" : printable(path);
   let text: string;
   if (path === "-") {
@@ -49,7 +50,7 @@ export async function readEvidenceFile(ctx: VerbContext, deps: SocratesDeps, pat
   } catch {
     fail(ctx, "socrates-evidence-file-invalid", `${from} is not JSON`, FIX);
   }
-  const parsed = SocratesUnfitEvidenceList.safeParse(raw);
-  if (!parsed.success) fail(ctx, "socrates-evidence-file-invalid", `${from} does not match the contract (${printable(issues(parsed.error, "evidence"))})`, FIX);
-  return parsed.data;
+  const parsed = decode(SocratesUnfitEvidenceList, raw);
+  if (!parsed.ok) fail(ctx, "socrates-evidence-file-invalid", `${from} does not match the contract (${printable(issues(parsed.issues, "evidence"))})`, FIX);
+  return parsed.value;
 }

@@ -1,0 +1,33 @@
+id: no-zod-imports
+valid:
+  - |
+    import * as Schema from "effect/Schema";
+  - |
+    const name = "zod";
+  - |
+    import { x } from "./zod";
+  - |
+    import { x } from "zodiac";
+  - |
+    log("zod");
+invalid:
+  - |
+    import { z } from "zod";
+  - |
+    import type { ZodType } from 'zod';
+  - |
+    import * as z from "zod/v4";
+  - |
+    import "zod";
+  - |
+    export { z } from "zod";
+  - |
+    export * from "zod";
+  - |
+    const { z } = await import("zod");
+  - |
+    const z = require("zod");
+  - |
+    import { zodToJsonSchema } from "zod-to-json-schema";
+  - |
+    type T = import("zod").ZodType;

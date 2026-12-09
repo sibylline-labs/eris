@@ -31,16 +31,19 @@
  */
 
 import { homedir } from "node:os";
-import { exitForSlug, readArgs, renderFailureBlock, resolveOrgBearer, type VerbContext } from "../../src/cli/plugin";
+import { exitForSlug, httpAnswer, jsonOf, readArgs, renderFailureBlock, resolveOrgBearer, type VerbContext } from "../../src/cli/gateway";
 import {
   LinearId,
+  openStruct,
   YakConfigRead,
   YakDiscovery,
   YakStatus,
   YakStoredConfig,
   type YakConfigPatch,
 } from "eris/yak-contract";
-import { z } from "zod";
+import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
+import { HeraSchema } from "@sibylline-labs/hera/schema";
 import plugin from "./index";
 
 // A `…Slug`-named union: `tests/errors-doc.test.ts` harvests its members.
@@ -55,6 +58,7 @@ export type YakAdminSlug =
   | "yak-discover-unknown-kind";
 
 const ADMIN_TIMEOUT_MS = 15_000;
+const ADMIN_REPLY_MAX_BYTES = 4 * 1024 * 1024;
 /** `ready` runs at every session start, so a dead endpoint costs at most this. */
 const READY_TIMEOUT_MS = 3_000;
 
@@ -131,7 +135,7 @@ function refusal(status: number, code: string | undefined, target: string): Fail
 }
 
 /** One bounded request; the body parsed against `schema`. */
-export async function request<S extends z.ZodTypeAny>(
+export async function request<S extends Schema.Top>(
   ep: Endpoint,
   method: "GET" | "PUT" | "POST" | "DELETE",
   path: string,
@@ -139,42 +143,29 @@ export async function request<S extends z.ZodTypeAny>(
   deps: AdminDeps,
   body?: unknown,
   refuse: (status: number, code: string | undefined, target: string) => Failure = refusal,
-): Promise<Outcome<z.infer<S>>> {
-  const fetchImpl = deps.fetchImpl ?? fetch;
+): Promise<Outcome<S["Type"]>> {
   const timeoutMs = deps.timeoutMs ?? ADMIN_TIMEOUT_MS;
   const target = `${method} ${ep.url}${path}`;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    let response: Response;
-    let parsed: unknown;
-    try {
-      response = await fetchImpl(`${ep.url}${path}`, {
-        method,
-        headers: { authorization: `Bearer ${ep.token}`, ...(body === undefined ? {} : { "content-type": "application/json" }) },
-        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-        signal: controller.signal,
-      });
-      const text = await response.text();
-      try {
-        parsed = text.length > 0 ? JSON.parse(text) : undefined;
-      } catch {
-        parsed = undefined;
-      }
-    } catch (err) {
-      const name = (err as { name?: string }).name;
-      const what = name === "AbortError" || name === "TimeoutError" ? `the yaks endpoint did not answer within ${timeoutMs}ms (${target})` : `cannot reach the yaks endpoint (${target}): ${(err as Error).message}`;
-      return failed({ slug: "yak-admin-unavailable", what, fix: "check the network, and ERIS_YAKS_URL or the url in ~/.eris/yaks.json" });
-    }
-    if (!response.ok) return failed(refuse(response.status, problemCode(parsed), target));
-    const shaped = schema.safeParse(parsed);
-    if (!shaped.success) {
-      return failed({ slug: "yak-admin-unavailable", what: `the yaks endpoint answered ${response.status} with a body that does not match the contract (${target})`, fix: "update eris: eris update" });
-    }
-    return { ok: true, value: shaped.data };
-  } finally {
-    clearTimeout(timer);
+  const got = await httpAnswer({
+    method,
+    url: `${ep.url}${path}`,
+    headers: { authorization: `Bearer ${ep.token}`, ...(body === undefined ? {} : { "content-type": "application/json" }) },
+    body: body === undefined ? undefined : JSON.stringify(body),
+    timeoutMs,
+    maxBytes: ADMIN_REPLY_MAX_BYTES,
+    fetch: deps.fetchImpl,
+  });
+  if (got.kind !== "answer") {
+    const what = got.kind === "timeout" ? `the yaks endpoint did not answer within ${timeoutMs}ms (${target})` : `cannot reach the yaks endpoint (${target}): ${got.message}`;
+    return failed({ slug: "yak-admin-unavailable", what, fix: "check the network, and ERIS_YAKS_URL or the url in ~/.eris/yaks.json" });
   }
+  const parsed = jsonOf(got.text);
+  if (got.status < 200 || got.status > 299) return failed(refuse(got.status, problemCode(parsed), target));
+  const shaped = HeraSchema.decodeResult(schema, parsed);
+  if (Result.isFailure(shaped)) {
+    return failed({ slug: "yak-admin-unavailable", what: `the yaks endpoint answered ${got.status} with a body that does not match the contract (${target})`, fix: "update eris: eris update" });
+  }
+  return { ok: true, value: shaped.success };
 }
 
 /** Where the verbs write: the payload, the block, the exit code. */
@@ -209,8 +200,8 @@ export async function readStatus(url: string, token: string, deps: AdminDeps): P
 }
 
 /** `GET /v1/org/me`: the caller's member and org, read through the same bounded request as the admin verbs. Fields beyond the three named pass through untouched, so `--output json` can print the body as-is. */
-const OrgMe = z.object({ orgId: z.string(), memberId: z.string(), role: z.string() }).passthrough();
-export type OrgMe = z.infer<typeof OrgMe>;
+const OrgMe = openStruct({ orgId: Schema.String, memberId: Schema.String, role: Schema.String });
+export type OrgMe = typeof OrgMe.Type;
 
 export async function readOrgMe(url: string, token: string, deps: AdminDeps): Promise<Outcome<OrgMe>> {
   return request({ url: url.replace(/\/+$/, ""), token }, "GET", "/v1/org/me", OrgMe, deps);
@@ -376,7 +367,7 @@ const named = (x: { id: string; name: string }) => `${x.name}  ${x.id}`;
 /** Discovery for the team `team` names (id, key or name); the first team's when absent. */
 async function discoverFor(ep: Endpoint, team: string | undefined, deps: AdminDeps): Promise<Outcome<YakDiscovery>> {
   // A UUID goes straight to `?team_id=`, which the server answers 404 for a team it does not list.
-  const first = await request(ep, "GET", discoveryPath(team !== undefined && LinearId.safeParse(team).success ? team : undefined), YakDiscovery, deps);
+  const first = await request(ep, "GET", discoveryPath(team !== undefined && Result.isSuccess(HeraSchema.decodeResult(LinearId, team)) ? team : undefined), YakDiscovery, deps);
   if (!first.ok || team === undefined || first.value.team_id === team) return first;
   const chosen = pick("team", team, first.value.teams, (t) => [t.key, t.name], teamLabel);
   if (!chosen.ok) return chosen;
@@ -465,7 +456,7 @@ export async function runConfigSet(args: string[], ctx: VerbContext, deps: Admin
 
   const needsLookup = team !== undefined || (project !== undefined && project !== NONE) || (state !== undefined && state !== NONE) || labels.length > 0;
 
-  const patch: YakConfigPatch = {};
+  const patch: { -readonly [K in keyof YakConfigPatch]: YakConfigPatch[K] } = {};
   if (needsLookup) {
     // Names resolve against the team being set, else the one already stored.
     let scope = team;

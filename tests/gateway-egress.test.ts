@@ -38,11 +38,25 @@ describe("a redirected call", () => {
     [["bus", "unsubscribe", "m1"]],
     [["demeter", "runs"]],
     [["mandate", "inspect", "01JZ8K3M4N5P6Q7R8S9T0V1W2X"]],
+    [["org", "members"]],
+    [["yak", "status"]],
+    [["socrates", "status"]],
+    [["socrates", "resolve", "ABC-1"]],
+    [["login", "--url", "<gateway>"]],
   ])("eris %p reaches no other origin", async (argv) => {
     /** When a 307 is followed, the request body (a question, a message) is posted to whatever host the reply named. */
-    const r = await sb.run(argv, { env: { ERIS_YAKS_TOKEN: ["sib", ORG, "A".repeat(43)].join("_"), ERIS_YAKS_URL: gateway.url } });
+    const r = await sb.run(argv.map((a) => (a === "<gateway>" ? gateway.url : a)), { env: { ERIS_YAKS_TOKEN: ["sib", ORG, "A".repeat(43)].join("_"), ERIS_YAKS_URL: gateway.url } });
     expect([r.status === 0, r.stdout, gateway.requests.length, other.requests.length]).toEqual([false, "", 1, 0]);
     expect(r.stderr).toContain("slug: ");
+  });
+});
+
+describe("a redirected yak", () => {
+  it("is reported undelivered, and its text reaches no other origin", async () => {
+    /** When a 307 is followed, the report's summary and body are posted to whatever host the reply named, and its 200 reads as a delivery. Observed at the second origin and the JSON record. */
+    const r = await sb.run(["--output", "json", "yak", "issue", "--summary", "s", "--body", "b"], { env: { ERIS_YAKS_TOKEN: ["sib", ORG, "A".repeat(43)].join("_"), ERIS_YAKS_URL: gateway.url } });
+    const record = JSON.parse(r.stdout) as { delivered: boolean; error?: { slug: string } };
+    expect([record.delivered, record.error?.slug, gateway.requests.length, other.requests.length]).toEqual([false, "yak-unreachable", 1, 0]);
   });
 });
 

@@ -18,7 +18,8 @@
  */
 
 import { CliExit, groupArgs, readArgs, renderFailureBlock, type VerbContext } from "../../src/cli/plugin";
-import { z } from "zod";
+import * as Schema from "effect/Schema";
+import { openStruct } from "eris/yak-contract";
 import { type Failure, type OrgDeps, fail, plain, request } from "./org";
 import plugin from "./index";
 
@@ -30,9 +31,9 @@ const CODE_MAX = 64;
 const CODE_RE = /^[A-Za-z0-9_-]+$/;
 
 // passthrough: --output json prints the server's body as sent; only the fields shown are read.
-const Preview = z.object({ slackUserId: z.string(), slackTeamId: z.string(), realName: z.string(), displayName: z.string() }).passthrough();
-const Linked = z.object({ linked: z.literal(true), slackUserId: z.string(), slackTeamId: z.string() }).passthrough();
-const Unlinked = z.object({ unlinked: z.number() }).passthrough();
+const Preview = openStruct({ slackUserId: Schema.String, slackTeamId: Schema.String, realName: Schema.String, displayName: Schema.String });
+const Linked = openStruct({ linked: Schema.Literal(true), slackUserId: Schema.String, slackTeamId: Schema.String });
+const Unlinked = openStruct({ unlinked: Schema.Number });
 
 export const SLACK_USAGE = `Usage: eris slack <command>
 
@@ -106,7 +107,7 @@ function refuse(status: number, code: string | undefined, target: string, retryA
   return null;
 }
 
-const sayWho = (p: z.infer<typeof Preview>): string => {
+const sayWho = (p: typeof Preview.Type): string => {
   const names = [plain(p.realName), p.displayName === "" ? "" : `@${plain(p.displayName)}`].filter((n) => n !== "").join(" ");
   return `${names === "" ? "an unnamed Slack account" : names} (${plain(p.slackUserId)} in ${plain(p.slackTeamId)})`;
 };
