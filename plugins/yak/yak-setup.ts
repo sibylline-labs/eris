@@ -21,9 +21,10 @@
  */
 
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { homedir, hostname } from "node:os";
 import { join } from "node:path";
+import { writeFileAtomic } from "@sibylline-labs/hera/cli/fs";
 import { readArgs, readYaksFileConfigSync } from "../../src/cli/plugin";
 import { resolveUrl } from "./yak-identity";
 
@@ -33,9 +34,9 @@ const ROWS = {
   "yak-setup": {
     summary: "Mint this machine's Yaks bearer",
     flags: [
-      { name: "--slug", takesValue: true },
-      { name: "--url", takesValue: true },
-      { name: "--force", takesValue: false },
+      { name: "--slug", takesValue: true, summary: "The source slug the endpoint's operator registers for this machine" },
+      { name: "--url", takesValue: true, summary: "The Yaks endpoint the bearer is for" },
+      { name: "--force", takesValue: false, summary: "Overwrite an existing yaks.json" },
     ],
   },
 } as const;
@@ -104,21 +105,13 @@ export function main(
     );
   }
 
-  // 256 bits. The temp file is CREATED at 0600 (never chmod-after-write, which
-  // leaves a readable window on credential material), then renamed so a reader
-  // never sees a half-written file.
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  // 256 bits. The temp file is created at 0600 and renamed into place, so the
+  // credential is never readable by others and never half-written.
   const token = randomBytes(32).toString("hex");
   // --force replaces the default slot only: other orgs' sign-ins (`orgs`) survive the rewrite.
   const existing = force ? readYaksFileConfigSync(home) : { value: {} };
   const orgs = "value" in existing ? existing.value.orgs : undefined;
-  const tmp = `${dest}.tmp.${process.pid}`;
-  try {
-    writeFileSync(tmp, `${JSON.stringify(orgs !== undefined ? { url, token, orgs } : { url, token }, null, 2)}\n`, { mode: 0o600, flag: "wx" });
-    renameSync(tmp, dest);
-  } finally {
-    rmSync(tmp, { force: true });
-  }
+  writeFileAtomic(dest, `${JSON.stringify(orgs !== undefined ? { url, token, orgs } : { url, token }, null, 2)}\n`, { mode: 0o600, mkdir: { mode: 0o700 } });
 
   process.stdout.write(
     `wrote ${dest} (${modeString(dest)})

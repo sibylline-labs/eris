@@ -155,7 +155,7 @@ describe("eris yak — the group dispatcher", () => {
   it("an uninstalled dependency warns and exits 0 — text block, or the json record", async () => {
     /** When a stale node_modules crashes `eris yak` (or exits 1), the command whose job is to report a broken harness becomes one more thing that stops the agent. */
     const load = async () => {
-      throw Object.assign(new Error("Cannot find package 'zod'"), { code: "ERR_MODULE_NOT_FOUND", specifier: "zod" });
+      throw Object.assign(new Error("Cannot find package 'effect'"), { code: "ERR_MODULE_NOT_FOUND", specifier: "effect" });
     };
     const what = "eris's node_modules is missing (or incomplete) — 'eris yak' cannot run its TypeScript core without it";
     const text = await call(["issue", "--summary", "s"], { deps: { load } });

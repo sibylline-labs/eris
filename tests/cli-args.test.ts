@@ -16,9 +16,9 @@ describe("the grammar", () => {
   const row: Row = {
     summary: "s",
     flags: [
-      { name: "--yes", takesValue: false, alias: "-y" },
-      { name: "--issue", takesValue: true },
-      { name: "--skip", takesValue: true, repeatable: true },
+      { name: "--yes", takesValue: false, alias: "-y", summary: "A test flag" },
+      { name: "--issue", takesValue: true, summary: "A test flag" },
+      { name: "--skip", takesValue: true, repeatable: true, summary: "A test flag" },
     ],
     pos: ["env", "name?"],
   };
@@ -80,16 +80,16 @@ describe("the grammar", () => {
  *  each fix landed. The verbs themselves are not in this build; the grammar
  *  that refused each command line is. */
 const SHARED_FLAGS = [
-  { name: "--issue", takesValue: true },
-  { name: "--no-issue", takesValue: false },
-  { name: "--force", takesValue: false },
-  { name: "--token-env", takesValue: true },
-  { name: "--yes", takesValue: false, alias: "-y" },
+  { name: "--issue", takesValue: true, summary: "A test flag" },
+  { name: "--no-issue", takesValue: false, summary: "A test flag" },
+  { name: "--force", takesValue: false, summary: "A test flag" },
+  { name: "--token-env", takesValue: true, summary: "A test flag" },
+  { name: "--yes", takesValue: false, alias: "-y", summary: "A test flag" },
 ] as const;
 const ROWS: Readonly<Record<string, Row>> = {
   "widget set": {
     summary: "Set one key's value",
-    flags: [...SHARED_FLAGS, { name: "--from", takesValue: true, deferredValue: true, file: true }],
+    flags: [...SHARED_FLAGS, { name: "--from", takesValue: true, deferredValue: true, file: true, summary: "A test flag" }],
     pos: ["env?", "assignment..."],
     usage: "<env> [KEY=value | --from <file>] [--yes]",
   },
@@ -104,9 +104,9 @@ const ROWS: Readonly<Record<string, Row>> = {
   "note add": {
     summary: "Attach a note to a node or edge",
     flags: [
-      { name: "--edge", takesValue: true },
-      { name: "--scope", takesValue: true },
-      { name: "--token-env", takesValue: true },
+      { name: "--edge", takesValue: true, summary: "A test flag" },
+      { name: "--scope", takesValue: true, summary: "A test flag" },
+      { name: "--token-env", takesValue: true, summary: "A test flag" },
     ],
     pos: ["node?", "statement?"],
     usage: '<node> "<statement>" [--edge <edge_id>] [--scope <scope>] [--token-env NAME]',
@@ -115,8 +115,8 @@ const ROWS: Readonly<Record<string, Row>> = {
   "note ls": {
     summary: "List a node's (or one edge's) notes",
     flags: [
-      { name: "--edge", takesValue: true },
-      { name: "--token-env", takesValue: true },
+      { name: "--edge", takesValue: true, summary: "A test flag" },
+      { name: "--token-env", takesValue: true, summary: "A test flag" },
     ],
     pos: ["node?"],
     usage: "<node> [--edge <edge_id>] [--token-env NAME]",
@@ -124,18 +124,18 @@ const ROWS: Readonly<Record<string, Row>> = {
   "gadget rollback": {
     summary: "Undo a previous install, or list them",
     flags: [
-      { name: "--to", takesValue: true },
-      { name: "--list", takesValue: false },
+      { name: "--to", takesValue: true, summary: "A test flag" },
+      { name: "--list", takesValue: false, summary: "A test flag" },
     ],
   },
   "queue drain": {
     summary: "Post journal entries to the server and delete each once dispatched",
     flags: [
-      { name: "--dry-run", takesValue: false },
-      { name: "--yes", takesValue: false, alias: "-y" },
-      { name: "--skip", takesValue: true, repeatable: true },
-      { name: "--max-nodes", takesValue: true },
-      { name: "--token-env", takesValue: true },
+      { name: "--dry-run", takesValue: false, summary: "A test flag" },
+      { name: "--yes", takesValue: false, alias: "-y", summary: "A test flag" },
+      { name: "--skip", takesValue: true, repeatable: true, summary: "A test flag" },
+      { name: "--max-nodes", takesValue: true, summary: "A test flag" },
+      { name: "--token-env", takesValue: true, summary: "A test flag" },
     ],
     usage: "[--dry-run] [--yes] [--skip <journal-id>]... [--max-nodes N] [--token-env NAME]",
   },
@@ -200,8 +200,8 @@ describe("the words", () => {
     /** When generated usage drifts from the row, help and refusals advertise a shape the parser does not accept. */
     expect(usageLine("gadget delete", rowAt("gadget delete"))).toBe("eris gadget delete <page-name>");
     expect(usageLine("gadget rollback", rowAt("gadget rollback"))).toBe("eris gadget rollback [--to <value>] [--list]");
-    expect(helpText("queue drain", rowAt("queue drain"))).toContain("  --skip <value>   (repeatable)\n");
-    expect(helpText("queue drain", rowAt("queue drain"))).toContain("  --yes, -y\n");
+    expect(helpText("queue drain", rowAt("queue drain"))).toContain("  --skip <value>   (repeatable)   A test flag\n");
+    expect(helpText("queue drain", rowAt("queue drain"))).toContain("  --yes, -y                       A test flag\n");
   });
 
   it("readVerbArgs prints help and returns null, or refuses with exit 1", () => {

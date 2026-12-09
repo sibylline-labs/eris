@@ -120,7 +120,7 @@ export type { ComposePromptInput } from "../plugins/loop/prompt";
 export type { LoopRuntime, LoopRuntimeEnv, LoopRuntimeFlag, LoopRuntimeFlags, LoopRuntimeSession } from "../plugins/loop/runtime";
 export type { RunJob, RunOptions, RunResult, Runner } from "./runtime/process";
 export { childEnv, nodeRunner, runMany, signalTree } from "./runtime/process";
-export { resolveConcurrency, resolveDeadlineMs, runPool } from "../ts/lib/pool";
+export { resolveConcurrency, resolveDeadlineMs, runPool } from "./runtime/batch";
 export { info, ok, warn } from "./runtime/logging";
 export type { DistributionIdentity } from "./runtime/home";
 export { BUILD_ID, installRoot, installRootIsUnwritten, isCompiled, releaseRepo, VERSION } from "./runtime/home";

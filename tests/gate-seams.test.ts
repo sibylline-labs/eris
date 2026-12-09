@@ -256,7 +256,7 @@ describe("GateDefaults seams", () => {
       gateSummary: "Gate receipts (custom)",
       subcommands: {
         custom: {
-          row: { summary: "Custom gate subcommand", flags: [{ name: "--flag", takesValue: true }], usage: "--flag <v>" },
+          row: { summary: "Custom gate subcommand", flags: [{ name: "--flag", takesValue: true, summary: "A test flag" }], usage: "--flag <v>" },
           usageLine: "custom --flag <v>\n                          Custom gate subcommand",
           run: async (args, ctx) => {
             received.push(args);

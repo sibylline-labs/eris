@@ -19,6 +19,7 @@
 import { scanStrings } from "eris/outbound-scan";
 import { readArgs, type VerbContext } from "../../src/cli/plugin";
 import { fail, postSocrates, printable, printableMarkdown, type SocratesDeps, socratesEndpoint } from "./client";
+import { decode } from "./decode";
 import plugin from "./index";
 import { SOCRATES_ROUTES, SocratesEvidenceGetRequest, SocratesEvidenceGetResponse } from "./socrates-contract.v1.verbs";
 
@@ -51,14 +52,14 @@ export async function runEvidence(args: string[], ctx: VerbContext, deps: Socrat
   if (a === null) return 0;
   const [asked] = a.pos;
   if (asked === undefined) fail(ctx, "socrates-flag-required", "missing <fragment-id>", ID_FIX);
-  const parsed = SocratesEvidenceGetRequest.safeParse({ fragment_id: asked });
+  const parsed = decode(SocratesEvidenceGetRequest, { fragment_id: asked });
   // A bare dot segment survives percent-encoding, and fetch resolves it to another route.
-  if (!parsed.success || asked === "." || asked === "..") fail(ctx, "socrates-flag-required", `not a fragment id: '${printable(asked)}'`, ID_FIX);
-  const leaked = scanStrings(parsed.data);
+  if (!parsed.ok || asked === "." || asked === "..") fail(ctx, "socrates-flag-required", `not a fragment id: '${printable(asked)}'`, ID_FIX);
+  const leaked = scanStrings(parsed.value);
   if (leaked.length > 0) fail(ctx, "socrates-secret-detected", `a secret was found in <fragment-id> (${leaked.map((h) => h.rule).join(", ")}); nothing was sent`, "pass the fragment's id; this check cannot be overridden");
 
   const endpoint = await socratesEndpoint(ctx, deps);
-  const { fragment_id } = parsed.data;
+  const { fragment_id } = parsed.value;
   const reply = await postSocrates(ctx, deps, endpoint, {
     method: "GET",
     path: SOCRATES_ROUTES.evidence_get.path.replace("{fragment_id}", encodeURIComponent(fragment_id)),

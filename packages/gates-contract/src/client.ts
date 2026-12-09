@@ -16,8 +16,10 @@
  *   - No failure carries the bearer.
  */
 
+import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
+import { HeraHttp, RateLimitedError } from "@sibylline-labs/hera/http";
 import { bundleChanges, computeGatesBundleSha, GATES_POLICY_CONTRACT_VERSION, GatesBundleSha, type GatesOrgBundle, GatesPolicyReply, GatesSettings, GatesSettingsReply } from "./bundle";
 import { decodeResult } from "./decode";
 import {
@@ -211,31 +213,33 @@ interface Exchange {
 async function exchange(ep: GatesEndpoint, x: Exchange): Promise<Outcome<Answer>> {
   const url = `${ep.base}${x.path}`;
   const down = x.unreachable ?? unreachable;
+  const timeoutMs = x.timeoutMs ?? ep.timeoutMs;
+  // HeraHttp's failure for a non-2xx carries the status and body but no headers, so the reply is kept here.
+  let reply: Response | undefined;
+  const send = ep.fetch;
+  const kept = (async (input: Parameters<typeof send>[0], init?: Parameters<typeof send>[1]) => (reply = await send(input, init))) as typeof globalThis.fetch;
+  const sent = await Effect.runPromise(
+    Effect.result(
+      HeraHttp.request({
+        method: x.method,
+        url,
+        headers: { authorization: `Bearer ${ep.token}`, accept: "application/json, application/problem+json", ...x.headers },
+        body: x.body,
+        timeoutMs,
+        maxBytes: x.maxBytes,
+        ...(x.redirect !== undefined || x.body !== undefined ? { redirect: "manual" as const } : {}),
+        fetch: kept,
+      }),
+    ),
+  );
   let status: number;
   let text: string;
-  let headers: Headers;
-  try {
-    const res = await ep.fetch(url, {
-      method: x.method,
-      headers: { authorization: `Bearer ${ep.token}`, accept: "application/json, application/problem+json", ...x.headers },
-      ...(x.body !== undefined ? { body: typeof x.body === "string" ? x.body : new Uint8Array(x.body) } : {}),
-      signal: AbortSignal.timeout(x.timeoutMs ?? ep.timeoutMs),
-      ...(x.redirect !== undefined || x.body !== undefined ? { redirect: "manual" as const } : {}),
-    });
-    status = res.status;
-    headers = res.headers;
-    const declared = Number(res.headers.get("content-length") ?? "0");
-    if (declared > x.maxBytes) {
-      await res.body?.cancel();
-      return fail(mismatch(`${url} answered ${x.what} with ${declared} bytes, over the ${x.maxBytes}-byte cap`));
-    }
-    text = await res.text();
-  } catch (err) {
-    const name = (err as { name?: unknown }).name;
-    const why = name === "TimeoutError" || name === "AbortError" ? `no answer within ${(x.timeoutMs ?? ep.timeoutMs) / 1000}s` : "a network error";
-    return fail(down(`cannot reach ${url} for ${x.what} (${why})`));
-  }
-  if (new TextEncoder().encode(text).length > x.maxBytes) return fail(mismatch(`${url} answered ${x.what} with a reply over the ${x.maxBytes}-byte cap`));
+  if (sent._tag === "Success") ({ status, text } = sent.success);
+  else if (RateLimitedError.is(sent.failure)) [status, text] = [429, sent.failure.body ?? ""];
+  else if (sent.failure.reason === "PayloadTooLarge") return fail(mismatch(`${url} answered ${x.what} with a reply over the ${x.maxBytes}-byte cap`));
+  else if (sent.failure.reason === "HttpStatusError" && sent.failure.status !== undefined) [status, text] = [sent.failure.status, sent.failure.body ?? ""];
+  else return fail(down(`cannot reach ${url} for ${x.what} (${sent.failure.reason === "Timeout" ? `no answer within ${timeoutMs / 1000}s` : "a network error"})`));
+  const headers = reply?.headers ?? new Headers();
   let body: unknown;
   try {
     body = JSON.parse(text);

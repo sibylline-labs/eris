@@ -19,6 +19,7 @@
 import { scanStrings } from "eris/outbound-scan";
 import { readArgs, type VerbContext } from "../../src/cli/plugin";
 import { fail, heldLine, postSocrates, printable, type SocratesDeps, socratesEndpoint } from "./client";
+import { decode } from "./decode";
 import plugin from "./index";
 import { SOCRATES_ROUTES, SocratesStatusRequest, SocratesStatusResponse } from "./socrates-contract.v1.verbs";
 
@@ -50,13 +51,13 @@ export async function runStatus(args: string[], ctx: VerbContext, deps: Socrates
   const a = readArgs(plugin.rows, "socrates status", args, ctx, { help: STATUS_USAGE });
   if (a === null) return 0;
   const asked = a.flags["--candidate"];
-  const parsed = SocratesStatusRequest.safeParse(asked === undefined ? {} : { candidate_id: asked });
-  if (!parsed.success) fail(ctx, "socrates-flag-required", `not a candidate id: '${printable(asked ?? "")}'`, "eris socrates status --candidate <id>: 'eris socrates submit' prints the id");
-  const leaked = scanStrings(parsed.data);
+  const parsed = decode(SocratesStatusRequest, asked === undefined ? {} : { candidate_id: asked });
+  if (!parsed.ok) fail(ctx, "socrates-flag-required", `not a candidate id: '${printable(asked ?? "")}'`, "eris socrates status --candidate <id>: 'eris socrates submit' prints the id");
+  const leaked = scanStrings(parsed.value);
   if (leaked.length > 0) fail(ctx, "socrates-secret-detected", `a secret was found in --candidate (${leaked.map((h) => h.rule).join(", ")}); nothing was sent`, "pass the candidate's id; this check cannot be overridden");
 
   const endpoint = await socratesEndpoint(ctx, deps);
-  const { candidate_id } = parsed.data;
+  const { candidate_id } = parsed.value;
   const reply = await postSocrates(ctx, deps, endpoint, {
     method: "GET",
     path: SOCRATES_ROUTES.status.path,

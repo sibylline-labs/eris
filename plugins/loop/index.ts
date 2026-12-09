@@ -80,8 +80,12 @@ export interface LoopDefaults {
   readonly afterHandBack?: (ctx: VerbContext, input: { readonly issue: string }) => Promise<void>;
 }
 
-const v = <const N extends `--${string}`>(name: N) => ({ name, takesValue: true }) as const;
-const b = <const N extends `--${string}`>(name: N) => ({ name, takesValue: false }) as const;
+const v = <const N extends `--${string}`>(name: N, summary: string, valueName?: string) =>
+  ({ name, takesValue: true, summary, ...(valueName ? { valueName } : {}) }) as const;
+const b = <const N extends `--${string}`>(name: N, summary: string) => ({ name, takesValue: false, summary }) as const;
+
+const REPORT_TO = v("--report-to", "An issue key the hand-back is also posted on", "KEY");
+const UNCLAIMED = b("--unclaimed", "Run with no claim and no status write");
 
 const ROWS = {
   loop: { impl: "ts", summary: "Run the org's loops as background Claude Code sessions that hold an issue's claim" },
@@ -91,21 +95,37 @@ const ROWS = {
     summary: "Claim an issue and start a loop on it as a background session",
     json: true,
     pos: ["loop", "issue"],
-    flags: [v("--cwd"), v("--model"), v("--runtime"), v("--report-to"), v("--caller"), v("--context"), b("--force"), b("--unclaimed")],
+    flags: [
+      v("--cwd", "The target repo (absolute, not $HOME); its org's policy is used", "abs"),
+      v("--model", "Claude's model: an alias such as sonnet or opus, or a full name", "m"),
+      v("--runtime", "The runtime the session runs on: claude (the default), or one this build supplies", "name"),
+      REPORT_TO,
+      v("--caller", "The launching session's name, for the loop to message", "name"),
+      v("--context", "One line of context for the loop, at most 1024 characters", "text"),
+      b("--force", "Launch beside a live session; release the prior claim"),
+      UNCLAIMED,
+    ],
     usage: "<loop> <ISSUE|YAK-ID> --cwd <abs> --model <m> [--runtime <name>] [--report-to <KEY>] [--caller <name>] [--context <text>] [--force] [--unclaimed]",
   },
   "loop resume": {
     summary: "Continue a finished loop session, holding its claim again",
     json: true,
     pos: ["ref?"],
-    flags: [b("--all"), v("--prompt"), b("--unclaimed")],
+    flags: [
+      b("--all", "Resume every failed loop session on an open issue"),
+      v("--prompt", "The continuation prompt, one line, at most 1024 characters", "text"),
+      b("--unclaimed", "Reserve no claim"),
+    ],
     usage: "<ref> | --all [--prompt <text>] [--unclaimed]",
   },
   "loop status": { summary: "A loop session's state, detail, claim, in-flight calls and newest message", pos: ["ref"], usage: "<ref>" },
   "loop reap": {
     summary: "Stop finished loop sessions, release their claims, remove clean finished worktrees",
     json: true,
-    flags: [b("--dry-run"), { name: "--repo", takesValue: true, repeatable: true }],
+    flags: [
+      b("--dry-run", "Print what would be done; change nothing"),
+      { name: "--repo", takesValue: true, repeatable: true, valueName: "abs", summary: "A repo whose worktrees are reaped, repeated for each; the known clones by default" },
+    ],
     usage: "[--dry-run] [--repo <abs>]...",
   },
   "loop stop": { summary: "Stop a loop session, release its claim, move an In Progress issue to Todo", json: true, pos: ["ref"], usage: "<ref>" },
@@ -113,7 +133,7 @@ const ROWS = {
     summary: "Post a loop's hand-back (stdin) as the claim's release response, else a comment",
     json: true,
     pos: ["issue"],
-    flags: [v("--claim"), v("--report-to"), v("--outcome")],
+    flags: [v("--claim", "The claim id from the loop's Claim: line", "id"), REPORT_TO, v("--outcome", "handed_back (default) or aborted", "handed_back|aborted")],
     usage: "<ISSUE> [--claim <id>] [--report-to <KEY>] [--outcome handed_back|aborted] < body",
   },
 } as const;
@@ -147,7 +167,7 @@ export function runtimesOf(defaults: LoopDefaults): ReadonlyArray<readonly [stri
 /** Each launch flag the build's runtimes declare, once. */
 export function runtimeFlagsOf(defaults: LoopDefaults): ReadonlyArray<LoopRuntimeFlag> {
   const seen = new Map<string, LoopRuntimeFlag>();
-  for (const [, rt] of runtimesOf(defaults)) for (const f of rt.flags ?? []) if (!seen.has(f.name)) seen.set(f.name, { name: f.name, takesValue: true, ...(f.summary !== undefined ? { summary: f.summary } : {}) });
+  for (const [, rt] of runtimesOf(defaults)) for (const f of rt.flags ?? []) if (!seen.has(f.name)) seen.set(f.name, { name: f.name, takesValue: true, summary: f.summary });
   return [...seen.values()];
 }
 

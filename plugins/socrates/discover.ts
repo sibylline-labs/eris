@@ -28,12 +28,14 @@
  *   - A remote url's credentials never reach the cursor file or the output.
  */
 
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { z } from "zod";
+import * as Schema from "effect/Schema";
+import { writeFileAtomic } from "@sibylline-labs/hera/cli/fs";
 import { readArgs, renderWarnLines, runCommand, type VerbContext } from "../../src/cli/plugin";
 import { fail, printable, type SocratesDeps } from "./client";
+import { decode } from "./decode";
 import plugin from "./index";
 
 /** WARN lines this module prints; each has a docs/ERRORS.md heading. */
@@ -70,8 +72,8 @@ const SHA = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
 /** A field separator git's `%x1f` writes and no commit subject carries. */
 const FS = "\u001f";
 
-const CursorFile = z.object({ version: z.literal(1), repos: z.record(z.string(), z.string().regex(SHA)) });
-type CursorFile = z.infer<typeof CursorFile>;
+const CursorFile = Schema.Struct({ version: Schema.Literal(1), repos: Schema.Record(Schema.String, Schema.String.check(Schema.isPattern(SHA))) });
+type CursorFile = typeof CursorFile.Type;
 
 interface Source {
   kind: "commit";
@@ -133,23 +135,18 @@ async function readCursors(ctx: VerbContext, file: string): Promise<CursorFile> 
   } catch {
     parsed = undefined;
   }
-  const decoded = CursorFile.safeParse(parsed);
-  if (!decoded.success) fail(ctx, "socrates-cursor-invalid", `${file} is not a cursor file`, "remove it to start over; the next discover lists from the last commits");
-  return decoded.data;
+  const decoded = decode(CursorFile, parsed);
+  if (!decoded.ok) fail(ctx, "socrates-cursor-invalid", `${file} is not a cursor file`, "remove it to start over; the next discover lists from the last commits");
+  return decoded.value;
 }
 
 async function writeCursor(ctx: VerbContext, file: string, key: string, sha: string): Promise<void> {
   // Read again right before the write, so another repo's cursor written meanwhile is kept.
   const cursors = await readCursors(ctx, file);
   const next: CursorFile = { version: 1, repos: { ...cursors.repos, [key]: sha } };
-  const dir = join(file, "..");
-  const tmp = `${file}.${process.pid}.tmp`;
   try {
-    await mkdir(dir, { recursive: true, mode: 0o700 });
-    await writeFile(tmp, `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600 });
-    await rename(tmp, file);
+    writeFileAtomic(file, `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600, mkdir: { mode: 0o700 } });
   } catch (err) {
-    await rm(tmp, { force: true }).catch(() => undefined);
     fail(ctx, "socrates-cursor-invalid", `cannot write ${file}: ${printable((err as Error).message)}`, "fix the directory's permissions, then run the command again");
   }
 }

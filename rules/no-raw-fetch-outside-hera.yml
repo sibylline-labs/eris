@@ -1,0 +1,73 @@
+# HTTP goes through `HeraHttp`: one deadline over connect, headers and body, a byte
+# cap on the reply, and typed failures. Code here never calls fetch itself, under
+# any of the spellings it reaches the source in: `fetch(…)`, an injected
+# `fetchImpl(…)` / `fetchFn(…)`, `deps.fetch(…)`, `globalThis["fetch"](…)`,
+# `(deps.fetch ?? fetch)(…)`, or `fetch.call|apply|bind(…)`.
+#
+# Passing a fetch as a value (`HeraHttp.request({ fetch: deps.fetchImpl })`) is how a
+# test injects one, and is not matched. Nor is `port.fetch(docId)`, the living-doc
+# port's read (packages/socrates-core/src/doc-surgery.ts), which is not HTTP.
+#
+# Blind spot: a fetch aliased to a name that does not say so (`const send = fetch`).
+id: no-raw-fetch-outside-hera
+language: typescript
+severity: error
+message: >-
+  This calls fetch directly. Send the request with HeraHttp
+  (@sibylline-labs/hera/cli) and pass an injected fetch as its `fetch` option.
+note: |
+  `httpAnswer` (src/cli/gateway.ts) is `HeraHttp.request` with every status as an
+  answer, for a caller that maps refusals itself.
+files:
+  - bin/**/*.ts
+  - src/**/*.ts
+  - ts/**/*.ts
+  - plugins/**/*.ts
+  - packages/*/src/**/*.ts
+ignores:
+  # `eris update` streams a release binary to disk under an idle deadline that
+  # restarts on every chunk; HeraHttp buffers a body under one fixed deadline.
+  - src/cli/commands/update/github.ts
+utils:
+  fetch-name:
+    kind: identifier
+    regex: ^fetch(Impl|Fn)?$
+  fetch-value:
+    any:
+      - matches: fetch-name
+      - kind: member_expression
+        all:
+          - has:
+              field: property
+              regex: ^fetch(Impl|Fn)?$
+          - not:
+              has:
+                field: object
+                regex: ^port$
+      - kind: subscript_expression
+        has:
+          field: index
+          regex: ^["'`]fetch["'`]$
+rule:
+  kind: call_expression
+  has:
+    field: function
+    any:
+      - matches: fetch-value
+      # `(deps.fetch ?? fetch)(url)`, `(fetchImpl as typeof fetch)(url)`.
+      - kind: parenthesized_expression
+        has:
+          stopBy: end
+          matches: fetch-value
+      # `deps.fetch!(url)`.
+      - kind: non_null_expression
+        has:
+          matches: fetch-value
+      - kind: member_expression
+        all:
+          - has:
+              field: object
+              matches: fetch-value
+          - has:
+              field: property
+              regex: ^(call|apply|bind)$

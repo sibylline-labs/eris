@@ -43,7 +43,7 @@ export interface Flag {
    *  after it. Read from the composed rows, so a plugin declares its own. */
   readonly file?: boolean;
   /** What the flag does, in one line: the help and `eris-help/1` text. */
-  readonly summary?: string;
+  readonly summary: string;
   /** What help calls a value flag's value (`id|name` prints `<id|name>`); `value` when absent. */
   readonly valueName?: string;
 }

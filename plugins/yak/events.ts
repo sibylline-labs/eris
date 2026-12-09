@@ -17,7 +17,8 @@
  */
 
 import { CliExit, groupArgs, readArgs, renderFailureBlock, type VerbContext } from "../../src/cli/plugin";
-import { z } from "zod";
+import * as Schema from "effect/Schema";
+import { openStruct } from "./open-struct";
 import { emitJson, fail, home, request, resolveEndpoint, table, type AdminDeps, type Failure } from "./yak-admin";
 import plugin from "./index";
 
@@ -30,12 +31,10 @@ const LIMIT_MAX = 500;
 export const EVENT_PRODUCTS = ["accounts", "yak", "graph", "socrates", "linear-proxy", "gates", "bus", "mandate"] as const;
 const PRODUCT_LIST = EVENT_PRODUCTS.join(", ");
 
-const EventRecord = z
-  .object({ event_id: z.string(), product: z.string(), stream: z.string(), seq: z.number(), type: z.string(), occurred_at: z.string() })
-  .passthrough();
-const EventsPage = z.object({ events: z.array(EventRecord), next_cursor: z.string().nullable() }).passthrough();
-const ParkedLine = z.object({ message_id: z.string(), enqueued_at: z.string(), attempts: z.number().optional() }).passthrough();
-const ParkedPage = z.object({ lines: z.array(ParkedLine), next_cursor: z.string().nullable() }).passthrough();
+const EventRecord = openStruct({ event_id: Schema.String, product: Schema.String, stream: Schema.String, seq: Schema.Number, type: Schema.String, occurred_at: Schema.String });
+const EventsPage = openStruct({ events: Schema.Array(EventRecord), next_cursor: Schema.NullOr(Schema.String) });
+const ParkedLine = openStruct({ message_id: Schema.String, enqueued_at: Schema.String, attempts: Schema.optional(Schema.Number) });
+const ParkedPage = openStruct({ lines: Schema.Array(ParkedLine), next_cursor: Schema.NullOr(Schema.String) });
 
 export const EVENTS_USAGE = `Usage: eris events <command>
 

@@ -66,8 +66,7 @@
     "@modelcontextprotocol/sdk": "1.32.2",
     "@sibylline-labs/hera": "0.2.3",
     "effect": "4.0.6",
-    "yaml": "2.9.1",
-    "zod": "^3.23.0"
+    "yaml": "2.9.1"
   },
   "devDependencies": {
     "@types/node": "26.6.5",

@@ -19,7 +19,7 @@
  */
 
 import { readArgs, type VerbContext } from "../../src/cli/plugin";
-import { z } from "zod";
+import * as Schema from "effect/Schema";
 import { emitJson, fail, home, request, resolveEndpoint, type AdminDeps, type Failure } from "./yak-admin";
 import { Checkpoint, oneLine, REPORT_ID, reportNotFound } from "./yak-reports";
 import plugin from "./index";
@@ -34,7 +34,7 @@ const isStage = (s: string): s is Stage => (CHECKPOINT_STAGES as readonly string
 /** Each text flag's longest accepted value, as the server caps it. */
 const LIMITS = { "--note": 500, "--release": 80, "--command": 200, "--reason": 500 } as const;
 
-const Recorded = z.object({ checkpoint: Checkpoint, replay: z.boolean() });
+const Recorded = Schema.Struct({ checkpoint: Checkpoint, replay: Schema.Boolean });
 
 const USE = "use: eris yak checkpoint <id> --stage <stage> --note <text> [--release <v>] [--command <cmd>] [--reason <text>]";
 

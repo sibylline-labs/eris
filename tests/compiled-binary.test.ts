@@ -47,7 +47,7 @@ describe.skipIf(binaryOnly("a compiled binary's own startup and refusals"))("a c
   });
 
   it("runs a verb that loads a package with no bun on PATH and no node_modules above the cwd", async () => {
-    /** When a verb spawns bun or resolves a package at runtime, a host that installs only the binary fails: `eris yak` loads zod, and with it unresolvable it reports yak-deps-not-installed instead of its outcome. */
+    /** When a verb spawns bun or resolves a package at runtime, a host that installs only the binary fails: `eris yak` loads effect, and with it unresolvable it reports yak-deps-not-installed instead of its outcome. */
     sb.hideReal("bun");
     const r = await sb.run(["--output", "json", ...YAK]);
     expect({ status: r.status, stderr: r.stderr }).toEqual({ status: 3, stderr: "" });

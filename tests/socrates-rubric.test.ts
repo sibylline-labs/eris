@@ -26,6 +26,8 @@ import {
   score,
   type Verdict,
 } from "../packages/socrates-core/src/index";
+import { HeraSchema } from "@sibylline-labs/hera/schema";
+import { accepts } from "./helpers/schema";
 
 const PACKAGE_DIR = resolve(import.meta.dir, "../packages/socrates-core");
 
@@ -93,11 +95,11 @@ describe("rubric@v1: the answer types carry no number", () => {
     // @ts-expect-error an answer is one of its question's enum values, never a number
     const numericAnswer: Answers<RubricV1> = { ...PASSING, reversal_reach: 4 };
     const schema = answersSchema(RUBRIC_V1);
-    expect(schema.safeParse(withConfidence).success).toBe(false);
-    expect(schema.safeParse(numericAnswer).success).toBe(false);
-    expect(schema.safeParse({ ...PASSING, scope: "everywhere" }).success).toBe(false);
+    expect(accepts(schema, withConfidence)).toBe(false);
+    expect(accepts(schema, numericAnswer)).toBe(false);
+    expect(accepts(schema, { ...PASSING, scope: "everywhere" })).toBe(false);
     // PAIRED: the enum answers alone parse, so the refusals above are about the extra or numeric value.
-    expect(schema.parse(PASSING)).toEqual(PASSING);
+    expect(HeraSchema.decodeSync(schema, PASSING)).toEqual(PASSING);
   });
 });
 
@@ -233,13 +235,13 @@ describe("socrates-core: what a server imports", () => {
     for (const file of new Bun.Glob("src/**/*.ts").scanSync({ cwd: PACKAGE_DIR, absolute: true })) {
       for (const { path } of transpiler.scanImports(readFileSync(file, "utf8"))) {
         seen.add(path);
-        const inside = path.startsWith(".") ? resolve(dirname(file), path).startsWith(`${PACKAGE_DIR}/`) : declared.has(path);
+        const inside = path.startsWith(".") ? resolve(dirname(file), path).startsWith(`${PACKAGE_DIR}/`) : declared.has(path.split("/")[0]!);
         if (!inside) stray.push(`${relative(PACKAGE_DIR, file)} imports ${path}`);
       }
     }
     expect(stray).toEqual([]);
     // The scan sees real imports: a scanner that returned nothing would pass the check above for free.
-    expect([...seen]).toEqual(expect.arrayContaining(["zod", "./definition"]));
+    expect([...seen]).toEqual(expect.arrayContaining(["effect/Schema", "./definition"]));
   });
 });
 

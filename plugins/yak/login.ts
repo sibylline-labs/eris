@@ -46,7 +46,7 @@
  */
 
 import { hostname as osHostname } from "node:os";
-import { isOrgId, readArgs, renderFailureBlock, renderWarnLines, tokenOrg, type VerbContext } from "../../src/cli/plugin";
+import { httpAnswer, isOrgId, jsonOf, readArgs, renderFailureBlock, renderWarnLines, tokenOrg, type VerbContext } from "../../src/cli/gateway";
 import plugin from "./index";
 import {
   addOrgLogin,
@@ -82,6 +82,7 @@ const SLOW_DOWN_STEP_MS = 5_000;
 const MAX_TRANSIENT = 3;
 /** One request's whole exchange, headers and body. */
 const REQUEST_TIMEOUT_MS = 15_000;
+const REPLY_MAX_BYTES = 64 * 1024;
 /** The gateway caps a device label at 128 characters. */
 const MAX_LABEL = 128;
 
@@ -166,24 +167,18 @@ function errorCode(status: number, body: unknown): string {
 }
 
 async function post(url: string, form: Record<string, string>): Promise<Exchange> {
-  try {
-    const res = await fetch(url, {
-      method: "POST",
-      headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" },
-      body: new URLSearchParams(form).toString(),
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-    });
-    let body: unknown = null;
-    try {
-      body = await res.json();
-    } catch {
-      // A body that is not JSON reads as no body; the status still decides.
-    }
-    return { kind: "response", status: res.status, headers: res.headers, body };
-  } catch (err) {
-    const name = (err as { name?: string }).name;
-    return { kind: "unreachable", reason: name === "TimeoutError" ? `no answer within ${REQUEST_TIMEOUT_MS / 1000}s` : printable((err as Error).message) };
-  }
+  const got = await httpAnswer({
+    method: "POST",
+    url,
+    headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" },
+    body: new URLSearchParams(form).toString(),
+    timeoutMs: REQUEST_TIMEOUT_MS,
+    maxBytes: REPLY_MAX_BYTES,
+  });
+  if (got.kind === "timeout") return { kind: "unreachable", reason: `no answer within ${REQUEST_TIMEOUT_MS / 1000}s` };
+  if (got.kind === "unreachable") return { kind: "unreachable", reason: printable(got.message) };
+  // A body that is not JSON reads as no body; the status still decides.
+  return { kind: "response", status: got.status, headers: got.headers, body: jsonOf(got.text) ?? null };
 }
 
 function readGrant(body: unknown): Grant | null {

@@ -26,8 +26,9 @@ import { scanStrings } from "eris/outbound-scan";
 import { readArgs, type VerbContext } from "../../src/cli/plugin";
 import { checkEntryStatement, checkEntryTitle } from "./answers";
 import { fail, postSocrates, printable, type SocratesDeps, socratesEndpoint } from "./client";
+import { decode } from "./decode";
 import plugin from "./index";
-import { SOCRATES_CONTRACT_VERSION } from "./socrates-contract.v1";
+import { closedStruct, SOCRATES_CONTRACT_VERSION } from "./socrates-contract.v1";
 import {
   SOCRATES_AMEND_TARGETS,
   SOCRATES_ROUTES,
@@ -36,6 +37,9 @@ import {
   SocratesResolveResponse,
   type SocratesResolveAmendment,
 } from "./socrates-contract.v1.verbs";
+
+/** An `--amend` file: the amendment's fields and no other key. */
+const AmendmentFile = closedStruct(SocratesAmendmentFields.fields);
 
 export const RESOLVE_USAGE = `Usage: eris socrates resolve <epic> [--amend <child>=<path>]...
 
@@ -104,18 +108,18 @@ async function readAmendments(ctx: VerbContext, deps: SocratesDeps, args: readon
     } catch {
       fail(ctx, "socrates-amend-invalid", `${printable(path)} is not JSON`, AMEND_FIX);
     }
-    const fields = SocratesAmendmentFields.strict().safeParse(raw);
-    if (!fields.success) {
-      const why = fields.error.issues.map((i) => `${i.path.join(".") || "file"}: ${i.message}`).join("; ");
+    const fields = decode(AmendmentFile, raw);
+    if (!fields.ok) {
+      const why = fields.issues.map((i) => `${i.path.join(".") || "file"}: ${i.message}`).join("; ");
       fail(ctx, "socrates-amend-invalid", `${printable(path)} is not an amendment (${printable(why)})`, AMEND_FIX);
     }
-    if (fields.data.title !== undefined) {
-      checkEntryTitle(ctx, fields.data.title, "socrates-amend-invalid", `${printable(path)}: `);
+    if (fields.value.title !== undefined) {
+      checkEntryTitle(ctx, fields.value.title, "socrates-amend-invalid", `${printable(path)}: `);
     }
-    if (fields.data.statement !== undefined) {
-      checkEntryStatement(ctx, fields.data.statement, "socrates-amend-invalid", `${printable(path)}: `);
+    if (fields.value.statement !== undefined) {
+      checkEntryStatement(ctx, fields.value.statement, "socrates-amend-invalid", `${printable(path)}: `);
     }
-    amendments.push({ child, ...fields.data });
+    amendments.push({ child, ...fields.value });
   }
   return amendments;
 }
@@ -125,28 +129,28 @@ export async function runResolve(args: string[], ctx: VerbContext, deps: Socrate
   if (a === null) return 0;
   const [epic] = a.pos;
   if (epic === undefined) fail(ctx, "socrates-flag-required", "missing <epic>", "eris socrates resolve <epic>: the closed Epic's Socrates comment prints the exact command");
-  if (SocratesResolveRequest.shape.epic.safeParse(epic).success === false) {
+  if (!decode(SocratesResolveRequest.fields.epic, epic).ok) {
     fail(ctx, "socrates-flag-required", `not an Epic identifier: '${printable(epic)}'`, "eris socrates resolve <epic>: the closed Epic's Socrates comment prints the exact command");
   }
 
   const amendments = await readAmendments(ctx, deps, a.flags["--amend"] ?? []);
-  const parsed = SocratesResolveRequest.safeParse({
+  const parsed = decode(SocratesResolveRequest, {
     schema_version: SOCRATES_CONTRACT_VERSION,
     epic,
     ...(amendments.length === 0 ? {} : { amendments }),
   });
-  if (!parsed.success) {
-    const why = parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ");
+  if (!parsed.ok) {
+    const why = parsed.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ");
     fail(ctx, "socrates-amend-invalid", `the amendments do not fit the contract (${printable(why)})`, AMEND_FIX);
   }
 
-  const leaked = scanStrings(parsed.data);
+  const leaked = scanStrings(parsed.value);
   if (leaked.length > 0) fail(ctx, "socrates-secret-detected", `a secret was found in the resolve request (${leaked.map((h) => h.rule).join(", ")}); nothing was sent`, "remove it from <epic> or the --amend files; this check cannot be overridden");
 
   const endpoint = await socratesEndpoint(ctx, deps);
   const receipt = await postSocrates(ctx, deps, endpoint, {
     path: SOCRATES_ROUTES.resolve.path,
-    body: parsed.data,
+    body: parsed.value,
     decoder: SocratesResolveResponse,
     subject: `the resolve of ${printable(epic)}`,
     refusalFix,

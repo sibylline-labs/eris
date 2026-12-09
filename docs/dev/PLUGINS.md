@@ -33,7 +33,7 @@ export default definePlugin({
   name: "widgets",
   rows: {
     widgets: { impl: "ts", summary: "Ping and count widgets (ping, count)" },
-    "widgets ping": { summary: "Reply with a pong", json: true, flags: [{ name: "--name", takesValue: true }] },
+    "widgets ping": { summary: "Reply with a pong", json: true, flags: [{ name: "--name", takesValue: true, summary: "Who to greet" }] },
     "widgets count": { summary: "Print N widgets", pos: ["n?"], usage: "<n>" },
   },
   handlers: {
@@ -46,7 +46,7 @@ export default definePlugin({
   header for the fields (`flags`, `pos`, `usage`, `json`, `extraHint`). The
   group row (one word) says `impl: "ts"`. Each sub row hangs off a row the
   plugin declares. A value flag whose value is a file name says `file: true`,
-  and tab completion offers file names after it. A flag's `summary` is its line in
+  and tab completion offers file names after it. A flag's `summary` is required: its line in
   `--help`, `eris docs` and the help JSON, and `valueName` is what they call its
   value. A row's positional slots
   complete what its `complete` lists ([Completion domains](#completion-domains)).

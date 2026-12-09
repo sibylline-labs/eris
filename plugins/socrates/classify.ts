@@ -36,14 +36,16 @@
 
 import { homedir } from "node:os";
 import { CURRENT_RUBRIC, extractFeatures, issueEntryOf, type RejectGateId, rubricFor, scoreUnderPolicy, type Title, type Verdict } from "eris/socrates-core";
-import { z } from "zod";
+import * as Schema from "effect/Schema";
+import { HeraSchema } from "@sibylline-labs/hera/schema";
 import { readArgs, readYaksFileConfig, resolveOrgSelection, resolveUrl, selectOrgConfig, type VerbContext } from "../../src/cli/plugin";
 import { ANSWER_FIX, answersOf, checkCandidateStatement, checkCandidateTitle, issues, OVERRIDE_FIX, type Override, overridesOf, pairs, type Rubric } from "./answers";
 import plugin from "./index";
 import { type LocalPolicy, localPolicy, policyLine, readPolicyCache, readRepoPolicy } from "./policy";
-import { SocratesCandidate, SocratesPolicyHash, SocratesRepoPolicy } from "./socrates-contract.v1";
+import { closedStruct, SocratesCandidate, SocratesPolicyHash, SocratesRepoPolicy } from "./socrates-contract.v1";
 import { SOCRATES_ROUTES, SocratesOverride, SocratesOverrideLink } from "./socrates-contract.v1.verbs";
 import { fail, printable, type SocratesDeps } from "./client";
+import { decode } from "./decode";
 
 export const CLASSIFY_USAGE = `Usage: eris socrates classify --title <text> --statement <text> --source <url> [--kind <kind>] [--project <name>]
                               --answer <question>=<answer>... [--override <gate>=<reason>]...
@@ -113,29 +115,27 @@ A conflict statement:
   Proposed resolution:                     optional, then its text
 `;
 
-const RubricVersion = z.string().regex(/^rubric@v[1-9][0-9]*$/);
+const RubricVersion = Schema.String.check(Schema.isPattern(/^rubric@v[1-9][0-9]*$/));
 
 /** The JSON record this verb prints. */
-const ClassifyReport = z
-  .object({
-    verdict: z.enum(["load-bearing", "not-load-bearing", "rejected", "rerouted", "practice", "prd", "conflict"]),
-    rubric_version: RubricVersion,
-    score: z.number().optional(),
-    threshold: z.number().optional(),
-    breakdown: z.record(z.string(), z.number()).optional(),
-    gate: z.string().optional(),
-    answer: z.string().optional(),
-    feature: z.string().optional(),
-    route: z.enum(["key-assumption", "practices-doc", "review-issue"]).optional(),
-    reason: z.string().optional(),
-    overrides: z.array(SocratesOverride),
-    policy_hash: SocratesPolicyHash.nullable().optional(),
-    repo_policy: SocratesRepoPolicy.nullable().optional(),
-    next: z.string().min(1),
-    meta: z.object({ _links: z.object({ override: z.array(SocratesOverrideLink).min(1).optional() }) }),
-  })
-  .strict();
-type ClassifyReport = z.infer<typeof ClassifyReport>;
+const ClassifyReport = closedStruct({
+  verdict: Schema.Literals(["load-bearing", "not-load-bearing", "rejected", "rerouted", "practice", "prd", "conflict"]),
+  rubric_version: RubricVersion,
+  score: Schema.optional(Schema.Number),
+  threshold: Schema.optional(Schema.Number),
+  breakdown: Schema.optional(Schema.Record(Schema.String, Schema.Number)),
+  gate: Schema.optional(Schema.String),
+  answer: Schema.optional(Schema.String),
+  feature: Schema.optional(Schema.String),
+  route: Schema.optional(Schema.Literals(["key-assumption", "practices-doc", "review-issue"])),
+  reason: Schema.optional(Schema.String),
+  overrides: Schema.Array(SocratesOverride),
+  policy_hash: Schema.optional(Schema.NullOr(SocratesPolicyHash)),
+  repo_policy: Schema.optional(Schema.NullOr(SocratesRepoPolicy)),
+  next: Schema.String.check(Schema.isMinLength(1, { expected: "at least 1 character" })),
+  meta: Schema.Struct({ _links: Schema.Struct({ override: Schema.optional(Schema.Array(SocratesOverrideLink).check(Schema.isMinLength(1, { expected: "at least 1 entry" }))) }) }),
+});
+type ClassifyReport = typeof ClassifyReport.Type;
 type Unsteered = Omit<ClassifyReport, "next">;
 
 const SAME = "with the same flags and answers";
@@ -162,7 +162,7 @@ function nextStep(r: Unsteered): string {
   }
 }
 
-const steered = (r: Unsteered): ClassifyReport => ClassifyReport.parse({ ...r, next: nextStep(r) });
+const steered = (r: Unsteered): ClassifyReport => HeraSchema.decodeSync(ClassifyReport, { ...r, next: nextStep(r) });
 
 interface ClassifyInput {
   readonly rubricVersion: unknown;
@@ -197,8 +197,8 @@ function fromRequest(ctx: VerbContext, text: string): ClassifyInput {
 }
 
 function rubricOf(ctx: VerbContext, version: unknown): Rubric {
-  const parsed = RubricVersion.safeParse(version);
-  const rubric = parsed.success ? rubricFor(parsed.data as Rubric["version"]) : undefined;
+  const parsed = decode(RubricVersion, version);
+  const rubric = parsed.ok ? rubricFor(parsed.value as Rubric["version"]) : undefined;
   if (rubric === undefined) fail(ctx, "socrates-candidate-invalid", `rubric_version ${printable(String(version))} is not one this build scores`, `use ${CURRENT_RUBRIC.version}, or leave rubric_version out`);
   return rubric as unknown as Rubric;
 }
@@ -209,7 +209,7 @@ function why(rubric: Rubric, gate: string, answer: string, feature: string | und
   return `${(rubric.questions as Readonly<Record<string, { prompt: string }>>)[gate]!.prompt} Answered ${answer}.`;
 }
 
-function report(rubric: Rubric, verdict: Verdict<Rubric>, overrides: Override[], local: LocalPolicy, href: string): Unsteered {
+function report(rubric: Rubric, verdict: Verdict<Rubric>, overrides: readonly Override[], local: LocalPolicy, href: string): Unsteered {
   const base = { rubric_version: verdict.rubric, overrides, policy_hash: local.policy_hash, repo_policy: local.repo_policy };
   switch (verdict.kind) {
     case "load-bearing":
@@ -278,9 +278,9 @@ export async function runClassify(args: string[], ctx: VerbContext, deps: Socrat
   }
 
   const rubric = rubricOf(ctx, input.rubricVersion);
-  const parsedCandidate = SocratesCandidate.safeParse(input.candidate);
-  if (!parsedCandidate.success) fail(ctx, "socrates-candidate-invalid", `the candidate does not match the contract (${printable(issues(parsedCandidate.error, "candidate"))})`, "run 'eris socrates classify --help' for each flag's bounds");
-  const candidate = checkCandidateTitle(ctx, parsedCandidate.data);
+  const parsedCandidate = decode(SocratesCandidate, input.candidate);
+  if (!parsedCandidate.ok) fail(ctx, "socrates-candidate-invalid", `the candidate does not match the contract (${printable(issues(parsedCandidate.issues, "candidate"))})`, "run 'eris socrates classify --help' for each flag's bounds");
+  const candidate = checkCandidateTitle(ctx, parsedCandidate.value);
   checkCandidateStatement(ctx, candidate);
   const { kind } = candidate;
   if (kind === "prd" || kind === "conflict") return issueVerdict(ctx, rubric, { ...candidate, kind }, input);

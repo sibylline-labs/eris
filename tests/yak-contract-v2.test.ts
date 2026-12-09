@@ -1,7 +1,7 @@
 /**
  * packages/yak-contract, the Yaks wire contract v2.
  *
- * Seams: `YakSubmission.parse` on the package's public entry (what the server
+ * Seams: the `YakSubmission` Schema on the package's public entry (what the server
  * imports), the committed JSON Schema read from disk and run through ajv (what a
  * non-TypeScript consumer validates against), and v0's own behaviour as the oracle
  * for "unchanged": frozen idempotency-key vectors computed once from the v1
@@ -25,6 +25,8 @@ import {
   YAK_SUMMARY_MAX_LENGTH,
   YakSubmission,
 } from "../packages/yak-contract/src/index";
+import { HeraSchema } from "@sibylline-labs/hera/schema";
+import { accepts, acceptsExactly } from "./helpers/schema";
 import { resolveExecutionId } from "../plugins/yak/yak-identity";
 
 const PACKAGE_DIR = resolve(import.meta.dir, "../packages/yak-contract");
@@ -54,9 +56,9 @@ const withRung = (rung: string): Payload => withProvenance({ execution: { rung }
 const withTargetRepos = (target_repos: unknown): Payload => withProvenance({ repo: { target_repos } });
 
 const ajvValidate = new Ajv({ strict: false, validateFormats: false }).compile(JSON.parse(readFileSync(SCHEMA_FILE, "utf8")));
-const parse = (payload: Payload): Payload => YakSubmission.parse(payload);
-/** What each consumer says about a payload: the Zod schema, and the emitted JSON Schema. */
-const verdicts = (payload: Payload) => ({ zod: YakSubmission.safeParse(payload).success, jsonSchema: ajvValidate(payload) as boolean });
+const parse = (payload: Payload): Payload => HeraSchema.decodeSync(YakSubmission, payload);
+/** What each consumer says about a payload: the Schema, and the emitted JSON Schema. */
+const verdicts = (payload: Payload) => ({ schema: accepts(YakSubmission, payload), jsonSchema: ajvValidate(payload) as boolean });
 
 /** The rungs v0 can emit, by running its ladder: one env per rung. */
 const V0_RUNGS = [{ ERIS_YAK_EXECUTION_ID: "x" }, { CLAUDE_CODE_SESSION_ID: "s" }, { CLAUDE_CODE_HOST_SESSION_ID: "h" }, { ERIS_YAK_SHELL_ID: "1" }, {}].map((env) => resolveExecutionId(env, 42).rung);
@@ -67,20 +69,20 @@ describe("yak-contract v2: what a client may send", () => {
   it("accepts a full submission, and the same under either route", () => {
     /** When the schema rejects or rewrites a field a v2 client legitimately sends, ingest answers 400 and the yak is lost: observed at parse and at the emitted JSON Schema. */
     expect(parse(SUBMISSION)).toEqual(SUBMISSION);
-    for (const route of ["workspace", "vendor"]) expect({ route, ...verdicts({ ...SUBMISSION, route }) }).toEqual({ route, zod: true, jsonSchema: true });
+    for (const route of ["workspace", "vendor"]) expect({ route, ...verdicts({ ...SUBMISSION, route }) }).toEqual({ route, schema: true, jsonSchema: true });
   });
 
   it("accepts every v0 execution rung and the generic ones v2 adds", () => {
     /** When a rung a client may report is missing from the vocabulary, ingest answers 400 for every report that rode that rung. */
     expect(new Set(V0_RUNGS).size).toBe(5);
-    for (const rung of [...V0_RUNGS, ...V2_RUNGS]) expect({ rung, ...verdicts(withRung(rung)) }).toEqual({ rung, zod: true, jsonSchema: true });
+    for (const rung of [...V0_RUNGS, ...V2_RUNGS]) expect({ rung, ...verdicts(withRung(rung)) }).toEqual({ rung, schema: true, jsonSchema: true });
   });
 
-  it("drops `reporter` and a tenant at the door, in both Zod and JSON Schema", () => {
+  it("drops `reporter` and a tenant at the door, in both the Schema and the JSON Schema", () => {
     /** When v2 keeps a client-sent `reporter` or tenant, a git identity is stored as the reporter or a caller names a tenant: the server derives both from the token, so a stale client's fields must vanish, not be refused. */
     const stale = { ...SUBMISSION, reporter: { name: "Ada", email: "ada@example.com" }, tenant_id: "ws:another-tenant" };
     expect(parse(stale)).toEqual(SUBMISSION);
-    expect(verdicts(stale)).toEqual({ zod: true, jsonSchema: true });
+    expect(verdicts(stale)).toEqual({ schema: true, jsonSchema: true });
   });
 });
 
@@ -98,16 +100,16 @@ describe("yak-contract v2: what ingest refuses", () => {
     ["a target_repos entry over 200 characters", withTargetRepos([`acme/${"r".repeat(200)}`])],
   ];
 
-  it("refuses each of them, in both Zod and JSON Schema", () => {
+  it("refuses each of them, in both the Schema and the JSON Schema", () => {
     /** When the two schemas disagree on a refusal, a TypeScript caller is turned away that a non-TypeScript one is not, or the reverse: observed as differing verdicts on one payload. */
-    for (const [name, payload] of REFUSED) expect({ name, ...verdicts(payload) }).toEqual({ name, zod: false, jsonSchema: false });
+    for (const [name, payload] of REFUSED) expect({ name, ...verdicts(payload) }).toEqual({ name, schema: false, jsonSchema: false });
   });
 
   it("accepts the largest target_repos list the bounds allow", () => {
     /** When the bounds are tightened past what the v0 client emits (20 hints, 200 characters each), reports spanning many repos are lost. */
     const edge = Array.from({ length: 20 }, (_, i) => `acme/${"r".repeat(195 - String(i).length)}${i}`);
     expect(edge.every((r) => r.length === 200)).toBe(true);
-    expect(verdicts(withTargetRepos(edge))).toEqual({ zod: true, jsonSchema: true });
+    expect(verdicts(withTargetRepos(edge))).toEqual({ schema: true, jsonSchema: true });
   });
 });
 
@@ -132,7 +134,7 @@ describe("yak-contract v2: idempotency is v1's, byte for byte", () => {
 
 describe("yak-contract v2: the committed JSON Schema", () => {
   it("is what the emitter produces now", () => {
-    /** When the Zod contract changes and schema/yak-v2.schema.json is not re-emitted (`bun run emit-schema` in packages/yak-contract), non-TypeScript consumers validate against a stale contract: observed as the committed file differing from a fresh emit. */
+    /** When the contract changes and schema/yak-v2.schema.json is not re-emitted (`bun run emit-schema` in packages/yak-contract), non-TypeScript consumers validate against a stale contract: observed as the committed file differing from a fresh emit. */
     expect({ stale: readFileSync(SCHEMA_FILE, "utf8") !== buildJsonSchema() }).toEqual({ stale: false });
   });
 });
@@ -155,7 +157,7 @@ describe("yak-contract v2: standalone", () => {
     }
     expect(stray).toEqual([]);
     // The scan sees real imports: a scanner that returned nothing would pass the check above for free.
-    expect([...seen]).toEqual(expect.arrayContaining(["zod", "zod-to-json-schema", "./v2", "../src/index"]));
+    expect([...seen]).toEqual(expect.arrayContaining(["effect/Schema", "effect/JsonSchema", "./v2", "../src/index"]));
   });
 });
 
@@ -178,7 +180,7 @@ describe("yak-contract v2: the whole-body byte cap", () => {
       idempotency_key: worst(YAK_IDEMPOTENCY_KEY_MAX_LENGTH),
       provenance: { repo: { target_repos: Array.from({ length: YAK_REPO_HINTS_MAX_COUNT }, () => worst(YAK_REPO_HINT_MAX_LENGTH)) } },
     };
-    expect(YakSubmission.strict().safeParse(submission).success).toBe(true);
+    expect(acceptsExactly(YakSubmission, submission)).toBe(true);
     const wire = new TextEncoder().encode(JSON.stringify(submission)).byteLength;
     expect(wire).toBeGreaterThan(172_368);
     expect(wire).toBeLessThanOrEqual(YAK_REQUEST_MAX_BYTES);

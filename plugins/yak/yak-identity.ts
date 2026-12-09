@@ -39,6 +39,7 @@
 import { promises as fs } from "node:fs";
 import { join } from "node:path";
 import { homedir } from "node:os";
+import { writeFileAtomic } from "@sibylline-labs/hera/cli/fs";
 
 // --- Slugs ----------------------------------------------------------------
 
@@ -96,17 +97,12 @@ export function deviceIdPath(home: string = homedir()): string {
 
 /**
  * Read `~/.eris/device-id`, minting it once (uuid4, `0600`) if absent.
- * Written via temp-file-in-the-same-dir + rename (the atomic-install idiom),
- * so a
- * reader never observes a partially-written id, and the mode is set with an
- * explicit `chmod` after creation rather than trusted to `open()`'s mode
- * argument (which is still subject to umask at the syscall level) or to the
- * directory's `0755`.
+ * Replaced atomically, so a reader never observes a partially-written id, and
+ * `0600` whatever the umask or the directory's mode.
  */
 export async function resolveDeviceId(
   home: string = homedir(),
 ): Promise<IdentityOutcome<string, "yak-device-id-unwritable">> {
-  const dir = join(home, ".eris");
   const finalPath = deviceIdPath(home);
 
   try {
@@ -122,14 +118,9 @@ export async function resolveDeviceId(
   }
 
   const minted = crypto.randomUUID();
-  const tmpPath = join(dir, `.device-id.tmp-${process.pid}-${crypto.randomUUID()}`);
   try {
-    await fs.mkdir(dir, { recursive: true });
-    await fs.writeFile(tmpPath, `${minted}\n`, { mode: 0o600 });
-    await fs.chmod(tmpPath, 0o600); // explicit — never rely on umask or the 0755 directory mode
-    await fs.rename(tmpPath, finalPath);
+    writeFileAtomic(finalPath, `${minted}\n`, { mode: 0o600, mkdir: true });
   } catch (err) {
-    await fs.rm(tmpPath, { force: true }).catch(() => undefined);
     return {
       reason: `cannot mint device id at ${finalPath}: ${(err as Error).message}`,
       slug: "yak-device-id-unwritable",

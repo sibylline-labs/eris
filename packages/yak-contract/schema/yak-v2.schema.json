@@ -7,9 +7,13 @@
       "type": "object",
       "properties": {
         "schema_version": {
-          "type": "string",
-          "enum": [
-            "2.0.0"
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "2.0.0"
+              ]
+            }
           ]
         },
         "verb": {
@@ -59,35 +63,36 @@
           "type": "object",
           "properties": {
             "process": {
-              "type": "object",
-              "additionalProperties": {}
+              "type": "object"
             },
             "device": {
-              "type": "object",
-              "additionalProperties": {}
+              "type": "object"
             },
             "harness": {
-              "type": "object",
-              "additionalProperties": {}
+              "type": "object"
             },
             "repo": {
               "type": "object",
               "properties": {
                 "target_repos": {
                   "type": "array",
+                  "maxItems": 20,
                   "items": {
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 200
-                  },
-                  "maxItems": 20
+                  }
                 }
               },
-              "additionalProperties": {}
+              "allOf": [
+                {
+                  "type": "object",
+                  "additionalProperties": {}
+                }
+              ]
             },
             "git": {
-              "type": "object",
-              "additionalProperties": {}
+              "type": "object"
             },
             "execution": {
               "type": "object",
@@ -106,10 +111,20 @@
                   ]
                 }
               },
-              "additionalProperties": {}
+              "allOf": [
+                {
+                  "type": "object",
+                  "additionalProperties": {}
+                }
+              ]
             }
           },
-          "additionalProperties": {}
+          "allOf": [
+            {
+              "type": "object",
+              "additionalProperties": {}
+            }
+          ]
         }
       },
       "required": [
@@ -137,7 +152,9 @@
         },
         "contract_version": {
           "type": "string",
-          "const": "2.0.0"
+          "enum": [
+            "2.0.0"
+          ]
         }
       },
       "required": [
@@ -147,6 +164,11 @@
         "contract_version"
       ],
       "additionalProperties": true
+    },
+    "Ulid": {
+      "type": "string",
+      "title": "ULID",
+      "description": "26-character uppercase Crockford Base32 ULID"
     },
     "YakObservation": {
       "type": "object",
@@ -173,7 +195,11 @@
         },
         "received_at": {
           "type": "string",
-          "format": "date-time"
+          "allOf": [
+            {
+              "format": "date-time"
+            }
+          ]
         },
         "status": {
           "type": "string",
@@ -184,15 +210,20 @@
           ]
         },
         "cluster_id": {
-          "type": "string"
+          "$ref": "#/definitions/Ulid"
         },
         "attempts": {
           "type": "integer",
-          "minimum": 0
+          "minimum": 0,
+          "maximum": 9007199254740991
         },
         "next_attempt_at": {
           "type": "string",
-          "format": "date-time"
+          "allOf": [
+            {
+              "format": "date-time"
+            }
+          ]
         },
         "last_error": {
           "type": "string"
@@ -201,9 +232,13 @@
           "type": "object",
           "properties": {
             "schema_version": {
-              "type": "string",
-              "enum": [
-                "2.0.0"
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "2.0.0"
+                  ]
+                }
               ]
             },
             "verb": {
@@ -253,35 +288,36 @@
               "type": "object",
               "properties": {
                 "process": {
-                  "type": "object",
-                  "additionalProperties": {}
+                  "type": "object"
                 },
                 "device": {
-                  "type": "object",
-                  "additionalProperties": {}
+                  "type": "object"
                 },
                 "harness": {
-                  "type": "object",
-                  "additionalProperties": {}
+                  "type": "object"
                 },
                 "repo": {
                   "type": "object",
                   "properties": {
                     "target_repos": {
                       "type": "array",
+                      "maxItems": 20,
                       "items": {
                         "type": "string",
                         "minLength": 1,
                         "maxLength": 200
-                      },
-                      "maxItems": 20
+                      }
                     }
                   },
-                  "additionalProperties": {}
+                  "allOf": [
+                    {
+                      "type": "object",
+                      "additionalProperties": {}
+                    }
+                  ]
                 },
                 "git": {
-                  "type": "object",
-                  "additionalProperties": {}
+                  "type": "object"
                 },
                 "execution": {
                   "type": "object",
@@ -300,10 +336,20 @@
                       ]
                     }
                   },
-                  "additionalProperties": {}
+                  "allOf": [
+                    {
+                      "type": "object",
+                      "additionalProperties": {}
+                    }
+                  ]
                 }
               },
-              "additionalProperties": {}
+              "allOf": [
+                {
+                  "type": "object",
+                  "additionalProperties": {}
+                }
+              ]
             }
           },
           "required": [
@@ -351,20 +397,28 @@
           "type": "array",
           "items": {
             "type": "string"
-          },
-          "default": []
+          }
         },
         "observation_count": {
           "type": "integer",
-          "minimum": 0
+          "minimum": 0,
+          "maximum": 9007199254740991
         },
         "first_seen": {
           "type": "string",
-          "format": "date-time"
+          "allOf": [
+            {
+              "format": "date-time"
+            }
+          ]
         },
         "last_seen": {
           "type": "string",
-          "format": "date-time"
+          "allOf": [
+            {
+              "format": "date-time"
+            }
+          ]
         },
         "current_issue_id": {
           "type": "string"
@@ -385,11 +439,19 @@
               },
               "linked_at": {
                 "type": "string",
-                "format": "date-time"
+                "allOf": [
+                  {
+                    "format": "date-time"
+                  }
+                ]
               },
               "closed_observed_at": {
                 "type": "string",
-                "format": "date-time"
+                "allOf": [
+                  {
+                    "format": "date-time"
+                  }
+                ]
               }
             },
             "required": [
@@ -398,8 +460,7 @@
               "linked_at"
             ],
             "additionalProperties": true
-          },
-          "default": []
+          }
         }
       },
       "required": [

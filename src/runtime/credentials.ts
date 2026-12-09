@@ -197,18 +197,16 @@ export async function writeYaksFileConfig(
   home: string = homedir(),
 ): Promise<CredentialOutcome<string, "yak-config-unwritable">> {
   const path = yaksConfigPath(home);
-  const tmp = join(home, ".eris", `.yaks.json.tmp-${process.pid}-${crypto.randomUUID()}`);
   const body: YaksFileConfig = {};
   if (config.url !== undefined) body.url = config.url;
   if (config.token !== undefined) body.token = config.token;
   if (config.orgs !== undefined && Object.keys(config.orgs).length > 0) body.orgs = config.orgs;
   try {
-    await fs.mkdir(join(home, ".eris"), { recursive: true, mode: 0o700 });
-    await fs.writeFile(tmp, `${JSON.stringify(body, null, 2)}\n`, { mode: 0o600, flag: "wx" });
-    await fs.rename(tmp, path);
+    // Loaded here: this module is on the start-up path, and only a login or logout writes.
+    const { writeFileAtomic } = await import("@sibylline-labs/hera/cli/fs");
+    writeFileAtomic(path, `${JSON.stringify(body, null, 2)}\n`, { mode: 0o600, mkdir: { mode: 0o700 } });
     return { value: path };
   } catch (err) {
-    await fs.rm(tmp, { force: true }).catch(() => undefined);
     return { reason: `cannot write ${path}: ${(err as NodeJS.ErrnoException).code ?? "error"}`, slug: "yak-config-unwritable" };
   }
 }

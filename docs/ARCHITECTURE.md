@@ -33,7 +33,7 @@ socrates, doctrine, org-skills, gates, gate, loop, ask, mandate, bus and demeter
   splice, check, write, verify), and it holds the versioned rubrics (`rubric@v1`, `rubric@v2`, `rubric@v3`, `rubric@v4`: enum-answer gate
   and soft questions, mechanically checked features, a pure scorer; a published version is frozen
   and a change is a new one beside it), so a server reclassifies a
-  stamped submission with the client's own definition. It imports nothing but `zod`; its tsconfig
+  stamped submission with the client's own definition. It imports nothing but `effect`; its tsconfig
   carries no Bun or Node types, because its consumer is a Cloudflare Worker.
 - **`packages/gates-contract`** is the doctrine `policy:` contract, a bun workspace package exported
   as `eris/gates-contract`: the Effect Schema with each knob's plain-English explanation, the
@@ -177,7 +177,7 @@ it is not a verb, but it renders JSON under `--output` and reads no file from th
   `src/redact.ts` is also exported as `eris/yak-redact`, so a server that redacts a submission runs
   the client's rules; it imports nothing (`tests/distribution.test.ts`).
   `eris/socrates-core` is the workspace package `packages/socrates-core`, which imports nothing
-  but `zod` (`bunx tsc --noEmit -p packages/socrates-core`, a CI step; `tests/socrates-rubric.test.ts`).
+  but `effect` (`bunx tsc --noEmit -p packages/socrates-core`, a CI step; `tests/socrates-rubric.test.ts`).
   `eris/gates-contract` is the workspace package `packages/gates-contract`, which imports nothing of
   core (`tests/doctrine.test.ts`).
 - **Completion imports the registry and nothing else.** `source <(eris completion bash)` runs on

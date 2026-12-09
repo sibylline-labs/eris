@@ -25,7 +25,7 @@
  */
 
 import { CliExit, groupArgs, readArgs, renderFailureBlock, type VerbContext } from "../../src/cli/plugin";
-import { z } from "zod";
+import * as Schema from "effect/Schema";
 import { emitJson, fail, home, request, resolveEndpoint, table, type AdminDeps, type Failure } from "./yak-admin";
 import plugin from "./index";
 
@@ -49,31 +49,31 @@ const MAX_NAME = 128;
 const MAX_SCOPES = 16;
 const SCOPE = /^([a-z][a-z0-9-]*):(read|write|admin)$/;
 
-const Scope = z.object({ product: z.string(), access: z.string() });
-const TokenView = z.object({
-  id: z.string(),
-  name: z.string(),
-  kind: z.string(),
-  scopes: z.array(Scope),
-  memberId: z.string().optional(),
-  device: z.string().optional(),
-  createdAt: z.string(),
-  lastUsedAt: z.string().nullable(),
-  expiresAt: z.string().optional(),
+const Scope = Schema.Struct({ product: Schema.String, access: Schema.String });
+const TokenView = Schema.Struct({
+  id: Schema.String,
+  name: Schema.String,
+  kind: Schema.String,
+  scopes: Schema.Array(Scope),
+  memberId: Schema.optional(Schema.String),
+  device: Schema.optional(Schema.String),
+  createdAt: Schema.String,
+  lastUsedAt: Schema.NullOr(Schema.String),
+  expiresAt: Schema.optional(Schema.String),
 });
-const TokensList = z.object({
-  tokens: z.array(TokenView),
-  entitled: z.array(z.string()),
-  serviceTokens: z.object({ live: z.number(), limit: z.union([z.number(), z.literal("unlimited")]) }),
+const TokensList = Schema.Struct({
+  tokens: Schema.Array(TokenView),
+  entitled: Schema.Array(Schema.String),
+  serviceTokens: Schema.Struct({ live: Schema.Number, limit: Schema.Union([Schema.Number, Schema.Literal("unlimited")]) }),
 });
-const Minted = z.object({
-  token: z.string().startsWith("sib_"),
-  tokenId: z.string(),
-  name: z.string(),
-  scopes: z.array(Scope),
-  expiresAt: z.string().optional(),
+const Minted = Schema.Struct({
+  token: Schema.String.check(Schema.isStartingWith("sib_")),
+  tokenId: Schema.String,
+  name: Schema.String,
+  scopes: Schema.Array(Scope),
+  expiresAt: Schema.optional(Schema.String),
 });
-const RevokeAck = z.object({ tokenId: z.string() });
+const RevokeAck = Schema.Struct({ tokenId: Schema.String });
 
 export const TOKENS_USAGE = `Usage: eris tokens <command>
 
@@ -114,7 +114,7 @@ function refusal(status: number, c: string | undefined, target: string): Failure
 }
 
 /** One bounded request through the shared admin client, with this verb's refusals. */
-const call = <S extends z.ZodTypeAny>(ep: Awaited<ReturnType<typeof resolveEndpoint>> & { ok: true }, method: "GET" | "POST" | "DELETE", path: string, schema: S, deps: AdminDeps, body?: unknown) =>
+const call = <S extends Schema.Top>(ep: Awaited<ReturnType<typeof resolveEndpoint>> & { ok: true }, method: "GET" | "POST" | "DELETE", path: string, schema: S, deps: AdminDeps, body?: unknown) =>
   request(ep.value, method, path, schema, deps, body, refusal);
 
 const scopeText = (scopes: readonly { product: string; access: string }[]) => (scopes.length === 0 ? "none" : scopes.map((s) => `${s.product}:${s.access}`).join(","));

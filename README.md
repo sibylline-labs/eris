@@ -172,7 +172,7 @@ worked example is [`examples/distribution/`](examples/distribution)).
 ## The Yaks wire contract
 
 [`packages/yak-contract`](packages/yak-contract) is `@sibylline-labs/yak-contract`:
-the Yaks submission contract v2 as Zod schemas, their inferred TypeScript
+the Yaks submission contract v2 as Effect Schemas, their TypeScript
 types, and the JSON Schema they emit (`schema/yak-v2.schema.json`) for
 consumers in other languages. A repository that depends on this one (a git
 dependency pinned to a merge commit on `main`) imports the TypeScript contract

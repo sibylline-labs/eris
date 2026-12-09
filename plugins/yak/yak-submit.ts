@@ -30,7 +30,7 @@
  *        so treating an empty upload the same as no upload at all is what
  *        keeps two submissions of "no evidence" deduping against each
  *        other
- *     5. validate locally against the contract package's zod schema BEFORE the
+ *     5. validate locally against the contract package's schema BEFORE the
  *        request (an over-bound field is a local, actionable
  *        exit-1 error naming the field/length/max — never a silent
  *        server-side truncation, which would desync the stored payload
@@ -38,7 +38,7 @@
  *        serialised body's UTF-8 bytes against the contract's
  *        `YAK_REQUEST_MAX_BYTES`: an over-cap body is the endpoint's 413
  *        rung (`yak-payload-too-large`, WARN) taken locally, with nothing sent
- *     6. one bounded `fetch` POST (30s), no retry — a retry loop is
+ *     6. one bounded POST through `HeraHttp` (30s), no retry — a retry loop is
  *        latency an agent pays mid-task
  *     7. compare our derived key against the receipt's `idempotency_key`
  *        and flag a mismatch — the ONLY drift signal available, since the
@@ -55,14 +55,21 @@
  * module only classifies.
  */
 
-import { z, type ZodIssue } from "zod";
+import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
+import { HeraSchema, type HeraSchemaIssue } from "@sibylline-labs/hera/schema";
+import { httpAnswer, jsonOf } from "../../src/cli/gateway";
 import {
   YakSubmission,
   YakReceipt,
   YAKS_CONTRACT_VERSION,
+  YAK_BODY_MAX_LENGTH,
+  YAK_EVIDENCE_MAX_LENGTH,
+  YAK_ID_MAX_LENGTH,
   YAK_REPO_HINT_MAX_LENGTH,
   YAK_REPO_HINTS_MAX_COUNT,
   YAK_REQUEST_MAX_BYTES,
+  YAK_SUMMARY_MAX_LENGTH,
   deriveIdempotencyKey,
   type YakVerb,
   type YakProvenance,
@@ -80,27 +87,27 @@ import type { IdentityOutcome } from "./yak-identity";
  * currently emits.
  *
  * `YakReceipt.contract_version` is
- * `z.literal(YAKS_CONTRACT_VERSION)`. The REQUEST side already avoids this
+ * the literal `YAKS_CONTRACT_VERSION`. The REQUEST side already avoids this
  * trap — `ACCEPTED_YAKS_VERSIONS` is a tuple specifically so a version bump
  * is additive, per that file's own comment. The RESPONSE side has
  * no such tuple, because a receipt "carries the one version that produced
  * it" (same file) — that's a true statement about the SERVER's write, but
  * this CLIENT re-parses that same literal on READ. The moment an Actor ships
  * 2.1.0, every successful, DURABLY-STORED delivery would fail
- * `YakReceipt.safeParse` here and report `delivered: false` — turning a
+ * the `YakReceipt` decode here and report `delivered: false` — turning a
  * contract_version bump into a false failure for every observation already
  * accepted server-side. Leniency belongs on the reader, not the contract:
  * this widens only the one field a version bump changes, and
  * changes nothing else `YakReceipt` already validates (`id`,
  * `idempotency_key`, `replay` all stay exactly as strict).
  */
-const LenientYakReceipt = YakReceipt.extend({ contract_version: z.string() });
+const LenientYakReceipt = Schema.Struct({ ...YakReceipt.fields, contract_version: Schema.String });
 
 /** The shape `submitYak` actually returns on delivery — `YakReceipt` with
  *  `contract_version` widened to `string` (see `LenientYakReceipt` above).
  *  Structurally compatible with the package's `YakReceipt` everywhere a
  *  `string` is expected, which is everywhere this repo reads the field. */
-export type YakReceiptResponse = z.infer<typeof LenientYakReceipt>;
+export type YakReceiptResponse = typeof LenientYakReceipt.Type;
 
 // ---------------------------------------------------------------------------
 // Input resolution
@@ -322,6 +329,8 @@ function summarizeRedactionCounts(
 /** One bounded request, no retry: 30s, the same bound as a
  *  `curl --max-time 30` call to the endpoint. */
 export const DEFAULT_SUBMIT_TIMEOUT_MS = 30_000;
+/** A receipt is four short fields. */
+const RECEIPT_MAX_BYTES = 64 * 1024;
 
 const YAKS_INGRESS_PATH = "/v1/yaks";
 
@@ -329,7 +338,7 @@ const YAKS_INGRESS_PATH = "/v1/yaks";
  *  agent's fault, so `yak.ts` maps every one of these to `WARN` + exit 0,
  *  never the exit-1 failure block). The network-outcome ones come from a fetch outcome this module
  *  observes directly. `yak-identity-id-too-long` and `yak-redaction-overflow`
- *  are both `too_big` zod failures on
+ *  are both over-length failures on
  *  step 5, and both were previously misclassified as agent misuse even
  *  though neither is caused by anything the `eris yak` invocation itself
  *  controls — `device_id`/`execution_id` are resolved from an env var or a
@@ -462,7 +471,7 @@ export type SubmitResult =
       reason: string;
       fix?: string;
       /** Always present: every `SubmitMisuseSlug` this module raises is a
-       *  zod validation failure on step 5, which runs AFTER key
+       *  validation failure on step 5, which runs AFTER key
        *  derivation (step 3) — the key exists, it just describes a
        *  payload the schema rejected. */
       idempotencyKey: string;
@@ -494,7 +503,7 @@ export interface SubmitParams {
    *  the `YakSubmission` shape — the wire contract is the workspace package
    *  `@sibylline-labs/yak-contract`, which this CLI consumes and does not
    *  extend on its own — so it rides inside `provenance`
-   *  instead, which `YakProvenance.catchall(z.unknown())` was built to carry
+   *  instead, which `YakProvenance`'s open struct was built to carry
    *  exactly this kind of forward-compatible, not-yet-contracted field (see
    *  that type's own docstring: "a CLI that learns an unforeseen provenance
    *  category does not have to wait on a contract bump to send it"). Lands on
@@ -556,7 +565,7 @@ export interface SubmitParams {
   timeoutMs?: number;
 }
 
-/** The pre-redaction raw values a `too_big` validation failure might name —
+/** The pre-redaction raw values an over-length failure might name —
  *  needed to tell "the caller's own text was already too long" (misuse)
  *  apart from "our own resolution/redaction grew an in-bounds value past
  *  the limit" (warn). `device_id`/`execution_id` are never redacted, so
@@ -573,8 +582,17 @@ type ValidationFailureOutcome =
   | { status: "misuse"; slug: SubmitMisuseSlug; reason: string }
   | { status: "warn"; slug: SubmitWarnSlug; reason: string };
 
+/** The submission's length-bounded fields; an over-length one is told apart from any other failure by these. */
+const MAX_LENGTH: ReadonlyMap<string, number> = new Map([
+  ["summary", YAK_SUMMARY_MAX_LENGTH],
+  ["body", YAK_BODY_MAX_LENGTH],
+  ["evidence", YAK_EVIDENCE_MAX_LENGTH],
+  ["device_id", YAK_ID_MAX_LENGTH],
+  ["execution_id", YAK_ID_MAX_LENGTH],
+]);
+
 function classifyValidationFailure(
-  issues: ZodIssue[],
+  issues: readonly HeraSchemaIssue[],
   raw: ValidationRawInputs,
   redactedSummary: string,
   redactedBody: string,
@@ -583,8 +601,9 @@ function classifyValidationFailure(
   const issue = issues[0]!;
   const field = String(issue.path[0] ?? "(root)");
 
-  if (issue.code === "too_big") {
-    const max = typeof issue.maximum === "number" ? issue.maximum : Number(issue.maximum);
+  const sentLength = { summary: redactedSummary, body: redactedBody, evidence: redactedEvidence ?? "", device_id: raw.deviceId, execution_id: raw.executionId }[field]?.length;
+  const max = MAX_LENGTH.get(field);
+  if (max !== undefined && sentLength !== undefined && sentLength > max) {
 
     // device_id/execution_id: resolved from `~/.eris/device-id` or
     // CLAUDE_CODE_SESSION_ID/CLAUDE_CODE_HOST_SESSION_ID/the shell ppid
@@ -844,7 +863,6 @@ function resolveTargetRepoHints(
  * back as a typed `SubmitResult`.
  */
 export async function submitYak(params: SubmitParams): Promise<SubmitResult> {
-  const fetchImpl = params.fetchImpl ?? fetch;
   const timeoutMs = params.timeoutMs ?? DEFAULT_SUBMIT_TIMEOUT_MS;
 
   // --- step 2: redact (BEFORE key derivation) ------------------------------
@@ -957,7 +975,7 @@ export async function submitYak(params: SubmitParams): Promise<SubmitResult> {
   // `repro` is not a field the contract's `YakSubmission` (or
   // `YakProvenance`'s own typed categories) knows about — it rides in as an
   // extra top-level provenance key, preserved on the wire by
-  // `YakProvenance.catchall(z.unknown())` (see `SubmitParams.repro`'s
+  // `YakProvenance`'s open struct (see `SubmitParams.repro`'s
   // docstring). Merged in AFTER `redactedProvenance` is computed, using the
   // ALREADY-redacted `finalRepro` from above — not a second `redactDeep`
   // pass over it, which would be redundant (a marker never re-matches any
@@ -998,10 +1016,10 @@ export async function submitYak(params: SubmitParams): Promise<SubmitResult> {
   };
 
   // --- step 5: validate locally BEFORE the request ------------------------
-  const parsed = YakSubmission.safeParse(submission);
-  if (!parsed.success) {
+  const parsed = HeraSchema.decodeResult(YakSubmission, submission);
+  if (Result.isFailure(parsed)) {
     const failure = classifyValidationFailure(
-      parsed.error.issues,
+      parsed.failure.issues,
       { summary: params.summary, body: params.body, evidence: params.evidence, deviceId: params.deviceId, executionId: params.executionId },
       redactedSummary,
       redactedBody,
@@ -1017,17 +1035,17 @@ export async function submitYak(params: SubmitParams): Promise<SubmitResult> {
   // request body below. The ingress refuses strictly more than the cap.
   // An extension adds fields. They are scrubbed like every other field, and the contract's own are
   // spread last, so the key still names what is sent.
-  const extended = params.hook === undefined ? undefined : await params.hook(YAK_SUBMISSION, parsed.data);
+  const extended = params.hook === undefined ? undefined : await params.hook(YAK_SUBMISSION, parsed.success);
   if (extended !== undefined && !extended.ok) {
     return { status: "misuse", slug: extended.failure.slug, reason: extended.failure.what, fix: extended.failure.fix, idempotencyKey, redaction };
   }
-  let added: Readonly<Record<string, unknown>> = Object.fromEntries(Object.entries(extended?.value ?? {}).filter(([k]) => !Object.hasOwn(parsed.data, k)));
+  let added: Readonly<Record<string, unknown>> = Object.fromEntries(Object.entries(extended?.value ?? {}).filter(([k]) => !Object.hasOwn(parsed.success, k)));
   if (!params.noRedact) {
     const addedR = redactDeep(added);
     added = addedR.value;
     redaction = summarizeRedactionCounts(mergeRedactionCounts([redactionCounts, addedR.counts]), false);
   }
-  const wire = JSON.stringify({ ...added, ...parsed.data });
+  const wire = JSON.stringify({ ...added, ...parsed.success });
   const wireBytes = new TextEncoder().encode(wire).byteLength;
   if (wireBytes > YAK_REQUEST_MAX_BYTES) {
     return {
@@ -1039,120 +1057,44 @@ export async function submitYak(params: SubmitParams): Promise<SubmitResult> {
     };
   }
 
-  // --- step 6: one bounded POST, no retry -----------------------------------
-  //
-  // The deadline covers the WHOLE exchange — connect, headers, AND body — not
-  // just the `fetchImpl()` call. `fetch()` in Bun/undici/browsers resolves as
-  // soon as headers arrive; `response.json()` then does a SEPARATE, unbounded
-  // read of the body stream. A `finally` that cleared the timer right after
-  // `fetchImpl()` (the original shape here) stopped covering the exchange the
-  // instant headers landed — a server that sends headers with a
-  // `content-length` and then never finishes the body would hang forever
-  // past `timeoutMs`, the exact shape ("a command that never returns
-  // mid-task") this file's own header promises `docs/YAK.md` does
-  // not happen. `clearTimeout` now lives in a `finally` that wraps BOTH
-  // awaits, so the same abort that would have covered only the headers phase
-  // now also fires mid-`response.json()` and is caught by the second
-  // try/catch below.
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  // --- step 6: one bounded POST, no retry. The deadline covers the whole exchange, body included:
+  // a server that sends headers and never finishes the body ends at `timeoutMs` like one that never answers.
   const url = `${params.url.replace(/\/+$/, "")}${YAKS_INGRESS_PATH}`;
-
-  try {
-    let response: Response;
-    try {
-      response = await fetchImpl(url, {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          authorization: `Bearer ${params.token}`,
-        },
-        body: wire,
-        signal: controller.signal,
-      });
-    } catch (err) {
-      const name = (err as { name?: string }).name;
-      if (name === "AbortError" || name === "TimeoutError") {
-        return {
-          status: "warn",
-          slug: "yak-timeout",
-          reason: `yaks endpoint did not respond within ${timeoutMs}ms (${url})`,
-          redaction,
-          idempotencyKey,
-        };
-      }
-      return {
-        status: "warn",
-        slug: "yak-unreachable",
-        reason: `cannot reach yaks endpoint at ${url}: ${(err as Error).message}`,
-        redaction,
-        idempotencyKey,
-      };
-    }
-
-    if (!response.ok) {
-      const refusal = REFUSAL_BY_STATUS.get(response.status);
-      return {
-        status: "warn",
-        slug: refusal?.slug ?? "yak-transport-error",
-        reason: `yaks endpoint responded ${response.status}${response.statusText ? ` ${response.statusText}` : ""} for ${url}${refusal ? ` — ${refusal.remedy}` : ""}`,
-        redaction,
-        idempotencyKey,
-      };
-    }
-
-    let receiptJson: unknown;
-    try {
-      receiptJson = await response.json();
-    } catch (err) {
-      const name = (err as { name?: string }).name;
-      if (name === "AbortError" || name === "TimeoutError") {
-        return {
-          status: "warn",
-          slug: "yak-timeout",
-          reason: `yaks endpoint did not finish sending its response body within ${timeoutMs}ms (${url})`,
-          redaction,
-          idempotencyKey,
-        };
-      }
-      return {
-        status: "warn",
-        slug: "yak-transport-error",
-        reason: `yaks endpoint returned an unparseable ${response.status}: ${(err as Error).message}`,
-        redaction,
-        idempotencyKey,
-      };
-    }
-
-    // LenientYakReceipt, not the package's YakReceipt directly — a
-    // contract_version the package's literal doesn't know about (a bump the
-    // server shipped before this CLI's package caught up) must not turn an
-    // accepted, durably-stored delivery into a reported failure.
-    const receiptParsed = LenientYakReceipt.safeParse(receiptJson);
-    if (!receiptParsed.success) {
-      return {
-        status: "warn",
-        slug: "yak-transport-error",
-        reason: `yaks endpoint returned a ${response.status} that does not match the receipt contract`,
-        redaction,
-        idempotencyKey,
-      };
-    }
-
-    // --- step 7: compare our derived key against the receipt's -------------
-    const keyMismatch = receiptParsed.data.idempotency_key !== idempotencyKey;
-
-    return {
-      status: "delivered",
-      receipt: receiptParsed.data,
-      rawReceipt: receiptJson,
-      idempotencyKey,
-      keyMismatch,
-      redaction,
-    };
-  } finally {
-    clearTimeout(timer);
+  const sent = await httpAnswer({
+    method: "POST",
+    url,
+    headers: { "content-type": "application/json", authorization: `Bearer ${params.token}` },
+    body: wire,
+    timeoutMs,
+    maxBytes: RECEIPT_MAX_BYTES,
+    fetch: params.fetchImpl,
+  });
+  const undelivered = (slug: SubmitWarnSlug, reason: string): SubmitResult => ({ status: "warn", slug, reason, redaction, idempotencyKey });
+  if (sent.kind === "timeout") return undelivered("yak-timeout", `yaks endpoint did not respond within ${timeoutMs}ms (${url})`);
+  if (sent.kind === "unreachable") return undelivered("yak-unreachable", `cannot reach yaks endpoint at ${url}: ${sent.message}`);
+  if (sent.status < 200 || sent.status > 299) {
+    const refusal = REFUSAL_BY_STATUS.get(sent.status);
+    return undelivered(refusal?.slug ?? "yak-transport-error", `yaks endpoint responded ${sent.status}${sent.statusText ? ` ${sent.statusText}` : ""} for ${url}${refusal ? ` — ${refusal.remedy}` : ""}`);
   }
+  const receiptJson = jsonOf(sent.text);
+  if (receiptJson === undefined) return undelivered("yak-transport-error", `yaks endpoint returned an unparseable ${sent.status} for ${url}`);
+
+  // LenientYakReceipt, not the package's YakReceipt directly — a
+  // contract_version the package's literal doesn't know about (a bump the
+  // server shipped before this CLI's package caught up) must not turn an
+  // accepted, durably-stored delivery into a reported failure.
+  const receipt = HeraSchema.decodeResult(LenientYakReceipt, receiptJson);
+  if (Result.isFailure(receipt)) return undelivered("yak-transport-error", `yaks endpoint returned a ${sent.status} that does not match the receipt contract`);
+
+  // --- step 7: compare our derived key against the receipt's -------------
+  return {
+    status: "delivered",
+    receipt: receipt.success,
+    rawReceipt: receiptJson,
+    idempotencyKey,
+    keyMismatch: receipt.success.idempotency_key !== idempotencyKey,
+    redaction,
+  };
 }
 
 // ---------------------------------------------------------------------------

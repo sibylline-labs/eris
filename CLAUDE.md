@@ -45,6 +45,9 @@ on PATH (`tests/required-tools.txt`).
   hold this.
 - **Read an env var by a computed name only through `readEnv`.** `env[name]` resolves
   `__proto__` and `constructor` to inherited values. The `env-read-own-property` rule holds this.
+- **HTTP goes through `HeraHttp`, and shapes are `effect/Schema`.** The
+  `no-raw-fetch-outside-hera` and `no-zod-imports` rules hold this. Neither Hera nor Effect loads
+  before a handler runs (`tests/startup-budget.test.ts`).
 - **The shell surface is frozen.** New logic goes to TypeScript, never into the shim. `tests/source-is-text.test.ts` ratchets that surface down-only against
   `tests/fixtures/ratchet-baseline.json`: growth fails, and a shrink fails until you lower the
   baseline in the same change.

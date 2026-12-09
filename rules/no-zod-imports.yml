@@ -1,0 +1,31 @@
+# Schemas are Effect Schemas, decoded through Hera (`HeraSchema`). A second schema
+# library means two error shapes, two ways to strip an unknown key and a second
+# runtime in every install, so nothing in the tree imports zod or an adapter for it.
+#
+# Matches a static import, a re-export, `import type`, a dynamic `import()` and a
+# `require()` of `zod`, any `zod/…` subpath, and `zod-to-json-schema`.
+id: no-zod-imports
+language: typescript
+severity: error
+message: >-
+  This loads zod. Declare the shape with effect/Schema and decode it with
+  HeraSchema (@sibylline-labs/hera/schema).
+files:
+  - "**/*.ts"
+rule:
+  kind: string
+  regex: ^["'](zod|zod/.*|zod-to-json-schema)["']$
+  any:
+    - inside:
+        kind: import_statement
+        field: source
+    - inside:
+        kind: export_statement
+        field: source
+    - inside:
+        kind: arguments
+        inside:
+          kind: call_expression
+          has:
+            field: function
+            regex: ^(import|require|require\.resolve|import\.meta\.resolve)$

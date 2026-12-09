@@ -22,7 +22,7 @@ src/                    # The TS program the shim and the bin run
 ├── cli/compose.ts      #   core rows + plugin rows → table, allow-list, handlers, json fix text;
 │                       #   collision and completion-slot refusals; the menu option; entitlement locks
 ├── cli/plugin.ts       #   the plugin SDK: what a plugin's manifest and handlers import
-├── cli/gateway.ts      #   the SDK plus what a handler calling a hosted service needs (login bearer, Hera ctx, git)
+├── cli/gateway.ts      #   the SDK plus what a handler calling a hosted service needs (login bearer, httpAnswer, Hera ctx, git)
 ├── cli/router.ts       #   the per-verb route, from the derived table
 ├── cli/args.ts         #   the registry-driven argv parser, the global --output/--json pre-pass, help as JSON
 ├── cli/output.ts       #   the --output json allow-list and its refusal block
@@ -37,7 +37,7 @@ src/                    # The TS program the shim and the bin run
 │                       #   replace.ts the staged rename and its restore, semver.ts), docs.ts (eris docs:
 │                       #   the verb reference from the composed rows), skills.ts + skills/install.ts
 │                       #   + skills/lint.ts (eris skills install|lint, docs/SKILLS.md)
-└── runtime/            #   logging, process (the one spawn adapter), settings (~/.eris/settings.json),
+└── runtime/            #   logging, process (the one spawn adapter), batch (the ERIS_BATCH_* limits and the bounded fan-out), settings (~/.eris/settings.json),
                         #   env (readEnv), credentials (~/.eris/yaks.json and the url/token
                         #   resolvers every bearer client shares), home (the install root: the checkout, a distribution's own root
                         #   when its entry names one, or a compiled binary's
@@ -45,7 +45,6 @@ src/                    # The TS program the shim and the bin run
                         #   and installing one where `npx skills add -g` does), skills-lint (the
                         #   skill-kind contract check, exported from the SDK)
 ts/lib/eris-fail.ts     # the ERROR/slug/fix/docs failure block, and the WARN lines
-ts/lib/pool.ts          # the bounded-concurrency runner process.ts's runMany uses
 plugins/index.ts        # the plugins this build compiles in, composed by src/main.ts (docs/dev/PLUGINS.md)
 plugins/doctrine/       # `eris doctrine check|schema|gates|effect|pull|path`: index.ts (the manifest, and doctrinePlugin(defaults), the
                         #   same plugin reading a distribution's doctrine and profiles files), doctrine.ts (the
@@ -112,7 +111,7 @@ packages/outbound-scan/ # what runs over text before it leaves the machine, `eri
                         #   src/scan.ts (the secret scan, never overridable, and prepareOutbound)
 packages/yak-contract/  # the Yaks wire contract v2, a bun workspace package that builds standalone;
                         #   `eris/yak-contract` (package.json exports) is its src/index.ts.
-                        #   src/v2.ts (Zod + inferred types), scripts/emit-json-schema.ts →
+                        #   src/v2.ts (Effect Schemas + their types), scripts/emit-json-schema.ts →
                         #   schema/yak-v2.schema.json (committed; `bun run emit-schema` in the package re-emits)
 packages/gates-contract/ # the doctrine policy: contract, `eris/gates-contract`: src/doctrine.ts (the base Schema and
                         #   the gate-mode, gate-map, requirement, lift and remediation evaluators), src/policy.ts
@@ -158,6 +157,7 @@ rule-tests/             #   are read through readEnv), plugin-manifest-lazy-hand
                         #   (the plugin contract), distribution-imports-sdk-only (eris/sdk alone),
                         #   runtime-imports-no-testing (the program never imports testing/),
                         #   mandate-handle-* and mandate-* (a mandate bearer is read, sent and printed in named files only),
+                        #   no-raw-fetch-outside-hera + no-zod-imports (HTTP through HeraHttp, shapes as Effect Schemas),
                         #   regex-no-lookbehind (the pinned bun interprets a lookbehind pattern)
 tests/                  # `bun test ./tests` — the whole suite. helpers/blackbox.ts drives the real
                         #   `./eris` in a physical per-test sandbox (PATH fakes, hideReal); helpers/plugins/

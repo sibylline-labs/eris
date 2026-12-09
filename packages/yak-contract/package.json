@@ -1,7 +1,7 @@
 {
   "name": "@sibylline-labs/yak-contract",
   "version": "0.1.0",
-  "description": "The Eris Yaks wire contract, v2: Zod schemas, inferred types and the JSON Schema they emit",
+  "description": "The Eris Yaks wire contract, v2: Effect Schemas, their types and the JSON Schema they emit",
   "license": "Apache-2.0",
   "private": false,
   "type": "module",
@@ -18,11 +18,11 @@
     "typecheck": "tsc --noEmit -p ."
   },
   "dependencies": {
-    "zod": "^3.23.0"
+    "@sibylline-labs/hera": "0.2.3",
+    "effect": "4.0.6"
   },
   "devDependencies": {
     "bun-types": "1.4.4",
-    "typescript": "^6.0.3",
-    "zod-to-json-schema": "3.23.5"
+    "typescript": "^6.0.3"
   }
 }

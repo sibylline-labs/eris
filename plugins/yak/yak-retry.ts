@@ -14,7 +14,8 @@
  */
 
 import { readArgs, type VerbContext } from "../../src/cli/plugin";
-import { z } from "zod";
+import * as Schema from "effect/Schema";
+import { openStruct } from "./open-struct";
 import { emitJson, fail, home, request, resolveEndpoint, type AdminDeps, type Failure } from "./yak-admin";
 import plugin from "./index";
 
@@ -22,7 +23,7 @@ import plugin from "./index";
 export type YakRetrySlug = "yak-retry-missing-id" | "yak-retry-not-found" | "yak-retry-admin-required" | "yak-retry-unavailable";
 
 // passthrough: --output json prints the body as sent.
-const Retried = z.object({ requeued: z.boolean(), status: z.string() }).passthrough();
+const Retried = openStruct({ requeued: Schema.Boolean, status: Schema.String });
 
 const OBSERVATION_ID = /^[A-Za-z0-9_-]{1,64}$/;
 

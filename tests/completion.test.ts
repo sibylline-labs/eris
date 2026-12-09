@@ -265,9 +265,9 @@ describe("tab presses: the tree from the registry", () => {
 });
 
 describe("the emitter: one registry edit is the whole change", () => {
-  const b = (name: FlagName) => ({ name, takesValue: false });
-  const v = (name: FlagName) => ({ name, takesValue: true });
-  const f = (name: FlagName) => ({ name, takesValue: true, file: true });
+  const b = (name: FlagName) => ({ name, takesValue: false, summary: "A test flag" });
+  const v = (name: FlagName) => ({ name, takesValue: true, summary: "A test flag" });
+  const f = (name: FlagName) => ({ name, takesValue: true, file: true, summary: "A test flag" });
   const reg: Record<string, Row> = {
     ...REGISTRY,
     frob: { impl: "ts", summary: "test verb", flags: [v("--zing"), f("--manifest")] },
@@ -350,7 +350,7 @@ describe("the emitter: one registry edit is the whole change", () => {
     /** When the emitter reads `takesValue` alone, a flag a plugin marks `completeValue: false` still waits for a value at a tab press (and a `file` one still offers file names): observed on the emitted bash. */
     const quiet: Record<string, Row> = {
       ...REGISTRY,
-      frob: { impl: "ts", summary: "test verb", flags: [{ name: "--hush", takesValue: true, completeValue: false, file: true }, v("--zing")] },
+      frob: { impl: "ts", summary: "test verb", flags: [{ name: "--hush", takesValue: true, completeValue: false, file: true, summary: "A test flag" }, v("--zing")] },
     };
     const script = join(tmp, "complete-value.bash");
     writeFileSync(script, emitScript("bash", quiet));
@@ -363,7 +363,7 @@ describe("the emitter: one registry edit is the whole change", () => {
     /** When the emitter ignores `completeValue` on a non-value flag, a plugin cannot opt a flag into value completion: the next word completes as a flag instead of a value. */
     const loud: Record<string, Row> = {
       ...REGISTRY,
-      frob: { impl: "ts", summary: "test verb", flags: [{ name: "--hold", takesValue: false, completeValue: true }] },
+      frob: { impl: "ts", summary: "test verb", flags: [{ name: "--hold", takesValue: false, completeValue: true, summary: "A test flag" }] },
     };
     const script = join(tmp, "complete-value-true.bash");
     writeFileSync(script, emitScript("bash", loud));

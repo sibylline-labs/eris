@@ -20,6 +20,7 @@
 
 import { runCommand, type VerbContext } from "../../src/cli/plugin";
 import { fail, printable, type SocratesDeps } from "./client";
+import { decode } from "./decode";
 import { SOCRATES_EVIDENCE_MAX_LENGTH, SocratesProvenance, type SocratesUnfitEvidence } from "./socrates-contract.v1";
 
 const GIT_TIMEOUT_MS = 10_000;
@@ -139,7 +140,7 @@ export async function readFragments(ctx: VerbContext, deps: SocratesDeps, refs: 
     if (content.trim() === "") fail(ctx, "socrates-evidence-invalid", `${where}: the lines are blank`, "pass a range that holds the evidence");
     if (content.length > SOCRATES_EVIDENCE_MAX_LENGTH) fail(ctx, "socrates-evidence-invalid", `${where}: the range is ${content.length} characters, over ${SOCRATES_EVIDENCE_MAX_LENGTH}`, "pass a shorter range");
     const provenance = `${repo}@${sha}:${full}#L${from}${to === from ? "" : `-L${to}`}`;
-    if (!SocratesProvenance.safeParse(provenance).success) fail(ctx, "socrates-evidence-invalid", `${where}: the provenance '${printable(provenance)}' is not a repo@sha:path#L<n> link`, "pass a path of letters, digits and . _ / - only");
+    if (!decode(SocratesProvenance, provenance).ok) fail(ctx, "socrates-evidence-invalid", `${where}: the provenance '${printable(provenance)}' is not a repo@sha:path#L<n> link`, "pass a path of letters, digits and . _ / - only");
     out.push({ kind: kindOf(full), provenance, content });
   }
   return out;

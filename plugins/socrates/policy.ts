@@ -23,23 +23,25 @@
 import { createHash } from "node:crypto";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { readFile, rm } from "node:fs/promises";
 import { defaultPolicy, mergeRepoPolicy, type RubricDefinition, type ScoringPolicy } from "eris/socrates-core";
-import { z } from "zod";
+import * as Schema from "effect/Schema";
+import { writeFileAtomic } from "@sibylline-labs/hera/cli/fs";
 import { CliExit, nearestErisYaml, type VerbContext } from "../../src/cli/plugin";
 import { fail, postSocrates, printable, type SocratesDeps, type SocratesEndpoint } from "./client";
-import { SocratesRepoPolicy } from "./socrates-contract.v1";
-import { SOCRATES_ROUTES, SocratesPolicyResponse, SocratesPolicyResult } from "./socrates-contract.v1.verbs";
+import { decode } from "./decode";
+import { closedStruct, SocratesRepoPolicy } from "./socrates-contract.v1";
+import { IsoDatetime, SOCRATES_ROUTES, SocratesPolicyResponse, SocratesPolicyResult } from "./socrates-contract.v1.verbs";
 
 /** How long a cached policy is stamped as it stands; older is fetched again first. */
 export const POLICY_CACHE_TTL_MS = 60 * 60 * 1000;
 
 /** What `~/.eris/socrates-policy.json` holds: the endpoint's policy answer and when it was fetched. */
-export const PolicyCache = SocratesPolicyResult.extend({ fetched_at: z.string().datetime({ offset: true }) });
-export type PolicyCache = z.infer<typeof PolicyCache>;
+export const PolicyCache = Schema.Struct({ ...SocratesPolicyResult.fields, fetched_at: IsoDatetime });
+export type PolicyCache = typeof PolicyCache.Type;
 
 /** The `socrates` block of an `eris.yaml`: only `policy`. */
-const ErisYamlSocrates = z.object({ policy: SocratesRepoPolicy.optional() }).strict();
+const ErisYamlSocrates = closedStruct({ policy: Schema.optional(SocratesRepoPolicy) });
 
 /** The repo layer and the file it came from. */
 export interface RepoLayer {
@@ -67,12 +69,12 @@ export async function readRepoPolicy(ctx: VerbContext, cwd: string): Promise<Rep
   if (!found.ok) fail(ctx, "socrates-repo-policy-invalid", `${found.path}: ${printable(found.error)}`, "fix the eris.yaml so it parses, then run the command again");
   const { path, value } = found;
   if (value === null || typeof value !== "object" || Array.isArray(value) || !Object.hasOwn(value, "socrates")) return undefined;
-  const parsed = ErisYamlSocrates.safeParse((value as Record<string, unknown>).socrates);
-  if (!parsed.success) {
-    const why = parsed.error.issues.map((i) => `${["socrates", ...i.path].join(".")}: ${i.message}${i.code === "unrecognized_keys" ? ` (${i.keys.join(", ")})` : ""}`).join("; ");
+  const parsed = decode(ErisYamlSocrates, (value as Record<string, unknown>).socrates);
+  if (!parsed.ok) {
+    const why = parsed.issues.map((i) => `${["socrates", ...i.path].join(".")}: ${i.message}`).join("; ");
     fail(ctx, "socrates-repo-policy-invalid", `${path}: ${printable(why)}`, "socrates.policy may only set gates.<gate>.enabled: true, threshold: <number >= 0> and auto_resolve: false");
   }
-  return parsed.data.policy === undefined ? undefined : { path, policy: parsed.data.policy };
+  return parsed.value.policy === undefined ? undefined : { path, policy: parsed.value.policy };
 }
 
 /** The cached org policy, or undefined when the file is missing, unreadable or not a cache. */
@@ -83,8 +85,8 @@ export async function readPolicyCache(ctx: VerbContext, deps: SocratesDeps): Pro
   } catch {
     return undefined;
   }
-  const parsed = PolicyCache.safeParse(raw);
-  return parsed.success ? parsed.data : undefined;
+  const parsed = decode(PolicyCache, raw);
+  return parsed.ok ? parsed.value : undefined;
 }
 
 /** A fetched policy, and the hash the cache held before it replaced it (absent when it held none). */
@@ -98,15 +100,10 @@ export async function refreshPolicy(ctx: VerbContext, deps: SocratesDeps, endpoi
   const previous_hash = (await readPolicyCache(ctx, deps))?.policy_hash;
   const reply = await postSocrates(ctx, deps, endpoint, { path: SOCRATES_ROUTES.policy.path, method: "GET", query: {}, decoder: SocratesPolicyResponse, subject: "the policy request" });
   const cache: PolicyCache = { ...reply, fetched_at: new Date().toISOString() };
-  const file = policyCachePath(ctx, deps);
-  const tmp = `${file}.${process.pid}.tmp`;
   try {
-    await mkdir(join(file, ".."), { recursive: true, mode: 0o700 });
-    await writeFile(tmp, `${JSON.stringify(cache, null, 2)}\n`, { mode: 0o644 });
-    await rename(tmp, file);
+    writeFileAtomic(policyCachePath(ctx, deps), `${JSON.stringify(cache, null, 2)}\n`, { mode: 0o644, mkdir: { mode: 0o700 } });
   } catch {
     // An unwritten cache is refetched by the next submit; the policy in hand is still current.
-    await rm(tmp, { force: true }).catch(() => undefined);
   }
   return { cache, previous_hash };
 }

@@ -62,7 +62,7 @@ export async function gatherProvenance(opts: ProvenanceOptions = {}): Promise<Ya
   const ppid = opts.ppid ?? process.ppid;
   const run = opts.run ?? runBounded;
 
-  const provenance: YakProvenance = {};
+  const provenance: { -readonly [K in keyof YakProvenance]: YakProvenance[K] } = {};
 
   const categories: Array<[keyof YakProvenance, Promise<Record<string, unknown> | undefined>]> = [
     ["execution", Promise.resolve(safeRecord(() => gatherExecution(env)))],

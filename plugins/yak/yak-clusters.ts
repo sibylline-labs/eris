@@ -21,7 +21,7 @@
  */
 
 import { readArgs, type VerbContext } from "../../src/cli/plugin";
-import { z } from "zod";
+import * as Schema from "effect/Schema";
 import { emitJson, fail, home, request, resolveEndpoint, table, type AdminDeps, type Failure } from "./yak-admin";
 import type { ApplyHook, HookOutcome } from "./extension";
 import plugin from "./index";
@@ -36,43 +36,43 @@ const OBSERVATIONS_PATH = "/v1/yaks/observations";
 const WINDOWS = ["7", "30"] as const;
 const LIMIT_MAX = 50;
 
-const Ranked = z.object({
-  id: z.string(),
-  kind: z.string(),
-  summary: z.string(),
-  recent_count: z.number().int(),
-  total_count: z.number().int(),
-  last_seen: z.string(),
-  issue_identifier: z.string().nullable(),
-  recent_by_status: z.object({ filed: z.number().int(), pending: z.number().int(), failed: z.number().int() }),
+const Ranked = Schema.Struct({
+  id: Schema.String,
+  kind: Schema.String,
+  summary: Schema.String,
+  recent_count: Schema.Int,
+  total_count: Schema.Int,
+  last_seen: Schema.String,
+  issue_identifier: Schema.NullOr(Schema.String),
+  recent_by_status: Schema.Struct({ filed: Schema.Int, pending: Schema.Int, failed: Schema.Int }),
 });
-const Ranking = z.object({ days: z.number().int(), clusters: z.array(Ranked) });
+const Ranking = Schema.Struct({ days: Schema.Int, clusters: Schema.Array(Ranked) });
 
-const ClusterDetail = z.object({
-  id: z.string(),
-  kind: z.string(),
-  canonical_summary: z.string(),
-  observation_count: z.number().int(),
-  first_seen: z.string(),
-  last_seen: z.string(),
-  current_issue_identifier: z.string().nullish(),
-  issue_history: z.array(z.object({ issue_identifier: z.string(), linked_at: z.string(), closed_observed_at: z.string().nullish() })),
-  observations: z.array(z.object({ id: z.string(), verb: z.string(), summary: z.string(), source: z.string(), received_at: z.string(), status: z.string() })),
+const ClusterDetail = Schema.Struct({
+  id: Schema.String,
+  kind: Schema.String,
+  canonical_summary: Schema.String,
+  observation_count: Schema.Int,
+  first_seen: Schema.String,
+  last_seen: Schema.String,
+  current_issue_identifier: Schema.optional(Schema.NullOr(Schema.String)),
+  issue_history: Schema.Array(Schema.Struct({ issue_identifier: Schema.String, linked_at: Schema.String, closed_observed_at: Schema.optional(Schema.NullOr(Schema.String)) })),
+  observations: Schema.Array(Schema.Struct({ id: Schema.String, verb: Schema.String, summary: Schema.String, source: Schema.String, received_at: Schema.String, status: Schema.String })),
 });
 
-const ObservationDetail = z.object({
-  id: z.string(),
-  verb: z.string(),
-  route: z.string(),
-  summary: z.string(),
-  source: z.string(),
-  received_at: z.string(),
-  status: z.string(),
-  cluster_id: z.string().nullish(),
-  delivered_at: z.string().nullish(),
-  attempts: z.number().int(),
-  last_error: z.string().nullish(),
-  data: z.object({ body: z.string().optional(), evidence: z.string().optional(), repro: z.string().optional() }).nullish(),
+const ObservationDetail = Schema.Struct({
+  id: Schema.String,
+  verb: Schema.String,
+  route: Schema.String,
+  summary: Schema.String,
+  source: Schema.String,
+  received_at: Schema.String,
+  status: Schema.String,
+  cluster_id: Schema.optional(Schema.NullOr(Schema.String)),
+  delivered_at: Schema.optional(Schema.NullOr(Schema.String)),
+  attempts: Schema.Int,
+  last_error: Schema.optional(Schema.NullOr(Schema.String)),
+  data: Schema.optional(Schema.NullOr(Schema.Struct({ body: Schema.optional(Schema.String), evidence: Schema.optional(Schema.String), repro: Schema.optional(Schema.String) }))),
 });
 
 /** The server's problem `code` when it is a short snake_case word: anything else is not echoed. */

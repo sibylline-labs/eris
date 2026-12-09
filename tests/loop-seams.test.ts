@@ -48,7 +48,7 @@ function fakeRuntime(): FakeRuntime {
   return {
     sessions,
     calls,
-    flags: [{ name: "--pool", takesValue: true }],
+    flags: [{ name: "--pool", takesValue: true, summary: "A test flag" }],
     prepare: async (env, input) => {
       calls.push({ op: "prepare", arg: input, env });
       if (input.flags["--pool"] === "nope") throw new LoopFailure({ slug: "loop-usage", what: "--pool nope is not a pool", fix: "Name a pool.", docs: "docs/ERRORS.md#loop-usage", exit: 2 });
