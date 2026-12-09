@@ -10,7 +10,7 @@ the verbs make is a request to the gateway on the `eris login` bearer
 eris loop list                    [--output json]
 eris loop resolve <ISSUE|YAK-ID>   [--output json]
 eris loop launch <loop> <ISSUE|YAK-ID> --cwd <abs> --model <m> [--runtime <name>] [--report-to <KEY>]
-                 [--caller <name>] [--context <text>] [--force] [--unclaimed] [--output json]
+                 [--caller <name>] [--context <text>] [--stack-on <PR>] [--force] [--unclaimed] [--output json]
 eris loop status <ref>
 eris loop resume <ref> | --all [--prompt <text>] [--unclaimed] [--output json]
 eris loop stop <ref>               [--output json]
@@ -185,6 +185,7 @@ Report to: <KEY> — the hand-back command below also posts your hand-back on <K
 Caller: <name>                             (--caller)
 Model: <model>                             (--model)
 Repo: <--cwd> — this session starts in <root> (repo.session_root); do the issue's work in the repo.
+Stack on: #<n> <url> — branch from origin/<head>, open your PR with `gh pr create --base <head>`, ... (--stack-on)
 Context: <one line>                        (--context)
 Claim: <id> — this loop holds <ISSUE>'s claim until its hand-back.
 Hand-back: post your hand-back once, with `eris loop hand-back <ISSUE> --claim <id> [--report-to <KEY>] < <file>` (the body on stdin): ...
@@ -192,6 +193,18 @@ Hand-back: post your hand-back once, with `eris loop hand-back <ISSUE> --claim <
 
 Each line but the first and the last appears only when its value was given. The whole prompt is one
 argv word, so it is capped at 256 KiB (`loop-usage`).
+
+## Stacking on an open pull request
+
+`--stack-on <PR>` (`123` or `#123`) starts a loop on top of a pull request that is still open, so
+a slice blocked by another slice's PR need not wait for it to merge. Before the live check and the
+claim, the verb reads the PR in the `--cwd` repo with
+`gh pr view <n> --json number,state,headRefName,baseRefName,url,isCrossRepository`. A PR that is not
+open, comes from a fork, or cannot be read is refused with `loop-stack-on-unresolved` (exit 2), and
+nothing is claimed. The prompt's `Stack on:` line tells the loop to branch from `origin/<head>`, open
+its pull request with `gh pr create --base <head>`, write `Stacked on #<n>` in its body, and rebase onto
+`<base>` and retarget once `#<n>` merges. The receipt ends ` · stacked on #<n>`, and JSON adds
+`"stackOn": {"pr", "head", "base", "url"}`.
 
 ## Distribution seams
 

@@ -19,7 +19,8 @@ export type LoopSlug =
   | "loop-session-not-found"
   | "loop-session-ambiguous"
   | "loop-claim-ledger-unwritable"
-  | "loop-secret-detected";
+  | "loop-secret-detected"
+  | "loop-stack-on-unresolved";
 
 /** A slugged failure with the loop's wider exit range (the client's are 2 or 3). */
 export interface LoopBlock extends Omit<ContractFailure, "exit"> {
