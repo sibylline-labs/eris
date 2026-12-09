@@ -133,6 +133,10 @@ export const BUS_CHANNEL_FRAME_MAX_BYTES = 16_384;
 export const BUS_ROSTER_MAX = 256;
 /** The most event patterns one session holds on the hub. */
 export const BUS_EVENT_SUBS_MAX = 32;
+/** The most sessions with event subscriptions one member holds on the hub; one more drops their longest-parked. */
+export const BUS_EVENT_SESSIONS_MAX = 256;
+/** The most un-acked channel messages a session's new owner is sent, the newest of them. */
+export const BUS_SESSION_INBOX_MAX = 500;
 /** The named event filters a subscription may ask for. */
 export const BUS_EVENT_PRESETS = ["tpm"] as const;
 export type BusEventPreset = (typeof BUS_EVENT_PRESETS)[number];

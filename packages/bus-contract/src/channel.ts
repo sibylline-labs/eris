@@ -279,8 +279,21 @@ export const LeaseHash = Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/, 
 const PatternList = (min: number) =>
   Schema.Array(ChannelSubjectPattern).check(Schema.isMinLength(min), Schema.isMaxLength(BUS_CHANNEL_SUBS_MAX), Schema.isUnique());
 
-/** A member's request for a sandbox lease: the subjects it may subscribe to and publish on, the
- *  session it reports to, and a TTL the hub caps with its dials. */
+/** What a lease acts as. `sandbox`, the default, hears and says only its channel grant.
+ *  `member_session` acts for its issuer inside the sessions `can_subscribe` names exactly: it may take
+ *  them over, subscribe them to events and read the roster, and never exceeds the issuer. */
+export const BUS_LEASE_MODES = ["sandbox", "member_session"] as const;
+export type BusLeaseMode = (typeof BUS_LEASE_MODES)[number];
+
+/** A `member_session` lease that names no exact `session:<id>` could attach nothing, so its mint is refused. */
+const namesItsSession = Schema.makeFilter(
+  (input: { readonly mode?: BusLeaseMode; readonly can_subscribe: readonly string[] }) =>
+    input.mode !== "member_session" || input.can_subscribe.some((pattern) => parseChannelSubject(pattern)?.kind === "session"),
+  { expected: "a member_session lease naming its session exactly" },
+);
+
+/** A member's request for a lease: the subjects it may subscribe to and publish on, the
+ *  session it reports to, a TTL the hub caps with its dials, and its mode. */
 export const BusLeaseMintInput = Schema.Struct({
   can_subscribe: PatternList(1),
   can_publish: PatternList(0),
@@ -288,7 +301,8 @@ export const BusLeaseMintInput = Schema.Struct({
   ttl_seconds: Schema.optionalKey(
     Schema.Number.check(Schema.isInt(), Schema.isBetween({ minimum: BUS_LEASE_TTL_MIN_SECONDS, maximum: BUS_LEASE_TTL_MAX_SECONDS })),
   ),
-});
+  mode: Schema.optionalKey(Schema.Literals(BUS_LEASE_MODES)),
+}).check(namesItsSession);
 export type BusLeaseMintInput = typeof BusLeaseMintInput.Type;
 
 /** The mint's answer: the plaintext lease, returned once and never stored. */
