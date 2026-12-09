@@ -237,6 +237,8 @@ describe("eris yak ready", () => {
     expect(r.stderr).toBe("");
     expect(r.stdout.split("\n")[0]).toBe("yaks: ready (last filed ABC-123)");
     for (const verb of ["eris yak issue", "eris yak suggest", "eris yak fatal", "--summary", "--body"]) expect(r.stdout).toContain(verb);
+    /** When the guide omits --vendor, an org's harness and eris yaks file into its own workspace and never reach the maintainers: observed on stdout. */
+    expect(r.stdout).toContain("--vendor");
     expect(requests).toEqual([expect.objectContaining({ method: "GET", path: "/v1/yaks/status", auth: "Bearer tok" })]);
   });
 

@@ -23,6 +23,11 @@ eris yak issue --summary "<one line>" --body "<what happened, what you expected>
 `--repro` is optional: add it when one command shows the problem. Filing is deduplicated, so a
 repeat adds weight to an existing report. Speak in the first person.
 
+Add `--vendor` when the yak is about eris itself or its shared harness (a skill, rule, hook, agent
+or any `eris` verb): it files into the maintainers' tracker. Without it, the yak lands in your
+own org's workspace, which is right for your repo's own tooling and wrong for a harness or eris
+problem.
+
 ## 3. Check the machine can file
 
 ```sh
