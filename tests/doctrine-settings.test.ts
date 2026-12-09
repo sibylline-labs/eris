@@ -112,7 +112,7 @@ describe("eris doctrine settings", () => {
   it("show prints one key per line, an absent optional as '-', and reads only", async () => {
     const r = await doctrine(["settings"]);
     expect(r.rc).toBe(0);
-    expect(r.stdout).toBe("skills_repo\t-\nstaleness\tsoft\nci.check_profile_in_ci\ton\nci.untracked_prs\tblock\nci.bot_allowlist\tdependabot[bot]\nspend_cap_calls\t-\n");
+    expect(r.stdout).toBe("skills_repo\t-\nstaleness\tsoft\nci.check_profile_in_ci\ton\nci.untracked_prs\tblock\nci.bot_allowlist\tdependabot[bot]\nspend_cap_calls\t-\napproval_ttl_seconds\t-\n");
     expect(hits.some((h) => h.startsWith("PUT"))).toBe(false);
   });
 
@@ -138,10 +138,18 @@ describe("eris doctrine settings", () => {
   it("set reads each key's value: list, cap, enum, and 'unset' drops an optional", async () => {
     await doctrine(["settings", "set", "ci.bot_allowlist", "renovate[bot], dependabot[bot]"]);
     await doctrine(["settings", "set", "spend_cap_calls", "5000"]);
+    await doctrine(["settings", "set", "approval_ttl_seconds", "15m"]);
     await doctrine(["settings", "set", "staleness", "hard"]);
-    expect(latest().settings).toEqual({ staleness: "hard", ci: { check_profile_in_ci: "on", untracked_prs: "block", bot_allowlist: ["renovate[bot]", "dependabot[bot]"] }, spend_cap_calls: 5000 });
+    expect(latest().settings).toEqual({
+      staleness: "hard",
+      ci: { check_profile_in_ci: "on", untracked_prs: "block", bot_allowlist: ["renovate[bot]", "dependabot[bot]"] },
+      spend_cap_calls: 5000,
+      approval_ttl_seconds: 900,
+    });
     await doctrine(["settings", "set", "spend_cap_calls", "unset"]);
+    await doctrine(["settings", "set", "approval_ttl_seconds", "unset"]);
     expect("spend_cap_calls" in latest().settings).toBe(false);
+    expect("approval_ttl_seconds" in latest().settings).toBe(false);
   });
 
   // admits: a no-op set that still saves burns a version and a Mandate approval.
@@ -154,7 +162,7 @@ describe("eris doctrine settings", () => {
 
   // admits: a bad key or value reaching the gateway as a save; observed as no PUT and exit 2.
   it("refuses an unknown key, a bad enum, a bad repo and a bad cap before any save", async () => {
-    for (const args of [["bogus", "x"], ["staleness", "firm"], ["skills_repo", "not a repo"], ["spend_cap_calls", "-3"], ["spend_cap_calls", "1.5"], ["ci.bot_allowlist", "bad login"]]) {
+    for (const args of [["bogus", "x"], ["staleness", "firm"], ["skills_repo", "not a repo"], ["spend_cap_calls", "-3"], ["spend_cap_calls", "1.5"], ["approval_ttl_seconds", "30"], ["approval_ttl_seconds", "7200"], ["approval_ttl_seconds", "2h"], ["approval_ttl_seconds", "nope"], ["ci.bot_allowlist", "bad login"]]) {
       const r = await doctrine(["settings", "set", ...args]);
       expect(r.rc).toBe(2);
       expect(slugOf(r.stderr)).toBe("doctrine-usage");

@@ -80,12 +80,25 @@ export const GatesCiSettings = Schema.Struct({
 });
 export type GatesCiSettings = typeof GatesCiSettings.Type;
 
+/** Bounds and default for the org's CLI passkey approval lifetime (`approval_ttl_seconds`). */
+export const GATES_APPROVAL_TTL_MIN_S = 60;
+export const GATES_APPROVAL_TTL_MAX_S = 3600;
+export const GATES_APPROVAL_TTL_DEFAULT_S = 300;
+
 /** The org's Gates settings. */
 export const GatesSettings = Schema.Struct({
   skills_repo: Schema.optionalKey(Schema.String.check(Schema.isPattern(GITHUB_REPO, { expected: "owner/repo" }))),
   staleness: Schema.Literals(["soft", "hard"]),
   ci: GatesCiSettings,
   spend_cap_calls: Schema.optionalKey(Schema.Number.check(Schema.makeFilter((n) => Number.isSafeInteger(n) && n > 0, { expected: "a positive integer" }))),
+  approval_ttl_seconds: Schema.optionalKey(
+    Schema.Number.check(
+      Schema.makeFilter(
+        (n) => Number.isSafeInteger(n) && n >= GATES_APPROVAL_TTL_MIN_S && n <= GATES_APPROVAL_TTL_MAX_S,
+        { expected: `an integer between ${GATES_APPROVAL_TTL_MIN_S} and ${GATES_APPROVAL_TTL_MAX_S}` },
+      ),
+    ),
+  ),
 });
 export type GatesSettings = typeof GatesSettings.Type;
 

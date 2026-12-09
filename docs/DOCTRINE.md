@@ -227,8 +227,9 @@ eris doctrine settings set spend_cap_calls unset      # drop an optional key
 
 Keys: `skills_repo` (`owner/repo`, or `unset`), `staleness` (`soft` | `hard`),
 `ci.check_profile_in_ci` (`on` | `off`), `ci.untracked_prs` (`block` | `warn` | `allow`),
-`ci.bot_allowlist` (comma-separated GitHub logins, or `none`) and `spend_cap_calls` (a positive
-integer, or `unset`).
+`ci.bot_allowlist` (comma-separated GitHub logins, or `none`), `spend_cap_calls` (a positive
+integer, or `unset`), and `approval_ttl_seconds` (default CLI passkey approval lifetime in
+seconds, `60`–`3600` or `5m`/`15m`/`30m`/`1h`, or `unset` for the 5-minute default).
 
 - A `set` edits the settings of the newest stored version and sends them with that version as
   `expected_version`; a save that landed in between is `doctrine-push-stale`, never overwritten.

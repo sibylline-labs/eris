@@ -43,13 +43,14 @@ PUT /v1/gates/settings on the 'eris login' bearer of an org admin. Keys:
   ci.untracked_prs          block | warn | allow
   ci.bot_allowlist          comma-separated GitHub logins ('dependabot[bot]'), or 'none'
   spend_cap_calls           most Gates API calls a month (a positive integer), or 'unset'
+  approval_ttl_seconds      default CLI passkey approval lifetime in seconds (60-3600, or 5m/15m/30m/1h), or 'unset'
 
 When the org has a Mandate, a save that loosens its settings needs a passkey
 approval: get one at ${GATES_APPROVE_URL} and rerun with
-ERIS_GATES_APPROVAL=<handle> eris doctrine settings set <key> <value> (it lasts
-5 minutes and covers one save, and is never printed). Setting a key to the value
-it holds saves nothing. A save changes the org's bundle_sha: run
-'eris doctrine pull' before the next 'eris doctrine push'.
+ERIS_GATES_APPROVAL=<handle> eris doctrine settings set <key> <value> (defaults
+to 5 minutes unless approval_ttl_seconds is set, covers one save, and is never
+printed). Setting a key to the value it holds saves nothing. A save changes the
+org's bundle_sha: run 'eris doctrine pull' before the next 'eris doctrine push'.
 
 Show prints '<key>\\t<value>' per key; JSON: { org, bundle_sha, settings }.
 Set prints '<orgId>\\t<bundle_sha>\\t<version|unchanged>', then on stderr
@@ -67,8 +68,18 @@ who saved it (cli, portal_admin, mandate_passkey or seed). JSON: { org, versions
 bundle_sha, saved_at, widened, reasons, auth_mode, settings }] }.
 `;
 
-const KEYS = ["skills_repo", "staleness", "ci.check_profile_in_ci", "ci.untracked_prs", "ci.bot_allowlist", "spend_cap_calls"] as const;
+const KEYS = ["skills_repo", "staleness", "ci.check_profile_in_ci", "ci.untracked_prs", "ci.bot_allowlist", "spend_cap_calls", "approval_ttl_seconds"] as const;
 type Key = (typeof KEYS)[number];
+
+/** Parse integer seconds or shorthand (`5m`, `15m`, `30m`, `1h`, `90s`) into whole seconds, or `NaN`. */
+function parseApprovalTtlSeconds(raw: string): number {
+  const m = /^(\d+)(s|m|h)?$/.exec(raw);
+  if (!m) return Number.NaN;
+  const n = Number(m[1]);
+  const unit = m[2] ?? "s";
+  const mult = unit === "h" ? 3600 : unit === "m" ? 60 : 1;
+  return n * mult;
+}
 
 const usage = (what: string): ContractFailure => ({
   slug: "doctrine-usage",
@@ -98,6 +109,8 @@ function shown(s: GatesSettings, key: Key): string {
       return s.ci.bot_allowlist.length === 0 ? "-" : s.ci.bot_allowlist.join(",");
     case "spend_cap_calls":
       return s.spend_cap_calls === undefined ? "-" : String(s.spend_cap_calls);
+    case "approval_ttl_seconds":
+      return s.approval_ttl_seconds === undefined ? "-" : String(s.approval_ttl_seconds);
   }
 }
 
@@ -115,6 +128,10 @@ export function applySetting(settings: GatesSettings, key: string, value: string
     case "spend_cap_calls":
       if (clear) delete next.spend_cap_calls;
       else next.spend_cap_calls = /^\d+$/.test(value) ? Number(value) : Number.NaN;
+      break;
+    case "approval_ttl_seconds":
+      if (clear) delete next.approval_ttl_seconds;
+      else next.approval_ttl_seconds = parseApprovalTtlSeconds(value);
       break;
     case "staleness":
       next.staleness = value;
