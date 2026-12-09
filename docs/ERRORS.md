@@ -336,6 +336,13 @@ A value-taking flag (`--summary`, `--body`, `--body-file`, `--evidence`,
 `--evidence-file`, `--repro`) was the last token on the command line, with
 nothing after it. Fix: pass the value, or drop the flag.
 
+### yak-flag-invalid
+
+A flag this build's distribution adds to a yak verb was given a value its
+declaration refuses (a word outside its choices, text over its length, not a
+number). Nothing was read or sent. The line names the flag; `eris yak <verb>
+--help` says what it takes.
+
 ### yak-summary-required
 
 `--summary` is required and was missing or empty. Fix: pass `--summary
@@ -572,6 +579,13 @@ endpoint must derive identically from the same redacted payload). Printed as a
 upstream if seen. Under `--output json` this WARN is suppressed like every
 other diagnostic — the record's `key_mismatch` field carries the
 same fact instead.
+
+### yak-extension-failed
+
+Code this build's distribution adds to a yak verb crashed. Before the request,
+nothing was sent and the exit is 1. After a delivery it is a `WARN` beside the
+receipt and the exit is 0: the yak is stored, so filing it again is not needed.
+`eris update` fetches a build without the defect, when there is one.
 
 ### yak-no-redact
 

@@ -10,7 +10,8 @@
  * data, and the handler module loads only when `eris yak` dispatches.
  */
 
-import { definePlugin, type VerbContext } from "../../src/cli/plugin";
+import { definePlugin, extendRow, type Row, type VerbContext, type VerbHandler } from "../../src/cli/plugin";
+import type { YakExtendedPath, YakExtensions } from "./points";
 
 /**
  * What runs after a successful `eris login`, given the login's context. It never changes the login's
@@ -22,23 +23,50 @@ export type AfterLogin = (ctx: VerbContext) => Promise<void>;
 export interface YakPluginOptions {
   /** Loaded on dispatch only, like a handler, so the manifest stays data plus thunks. */
   readonly afterLogin?: () => Promise<AfterLogin>;
+  /**
+   * Flags and hooks this build adds to the filing verbs and `yak clusters`, each a
+   * `HeraCli.extension` spec (docs/dev/PLUGINS.md#extending-the-yak-verbs). Its hooks load on dispatch.
+   */
+  readonly extends?: YakExtensions;
 }
 
 /** The one grammar the three verbs share. */
 const YAK_FLAGS = [
-  { name: "--summary", takesValue: true },
-  { name: "--body", takesValue: true },
-  { name: "--body-file", takesValue: true, file: true },
-  { name: "--evidence", takesValue: true },
-  { name: "--evidence-file", takesValue: true, file: true },
-  { name: "--repro", takesValue: true },
-  { name: "--repo", takesValue: true, repeatable: true },
-  { name: "--no-redact", takesValue: false },
-  { name: "--vendor", takesValue: false },
+  { name: "--summary", takesValue: true, valueName: "text", summary: "Required, <= 200 chars: the report in one line" },
+  { name: "--body", takesValue: true, valueName: "text", summary: "What happened; required unless --body-file is given" },
+  { name: "--body-file", takesValue: true, file: true, valueName: "path|-", summary: "The body from a file, or from stdin with -" },
+  { name: "--evidence", takesValue: true, valueName: "text", summary: "Supporting output, <= 20000 chars" },
+  { name: "--evidence-file", takesValue: true, file: true, valueName: "path|-", summary: "The evidence from a file, or from stdin with -" },
+  { name: "--repro", takesValue: true, valueName: "command", summary: "A command that reproduces this, <= 2000 chars, stored with the cluster" },
+  { name: "--repo", takesValue: true, repeatable: true, valueName: "owner/name", summary: "A repo this report concerns; derived from the git remote when omitted" },
+  { name: "--no-redact", takesValue: false, summary: "Skip the secret-scrub pass (loud warning)" },
+  { name: "--vendor", takesValue: false, summary: "File a report about eris itself into the vendor's tracker, not your workspace" },
 ] as const;
 
-/** The yak plugin, running `opts.afterLogin` after a successful `eris login`. */
+/** The yak plugin, running `opts.afterLogin` after a successful `eris login`, its verbs extended by `opts.extends`. */
 export function yakPlugin(opts: YakPluginOptions = {}) {
+  const base = basePlugin(opts);
+  if (opts.extends === undefined) return base;
+  const { extends: specs } = opts;
+  const rows: Record<string, Row> = { ...base.rows };
+  for (const path of Object.keys(specs) as YakExtendedPath[]) {
+    const spec = specs[path];
+    if (spec !== undefined) rows[path] = extendRow(path, base.rows[path], spec);
+  }
+  return {
+    ...base,
+    rows: rows as typeof base.rows,
+    handlers: {
+      ...base.handlers,
+      yak: async (): Promise<VerbHandler> => {
+        const { runYakVerb } = await import("./handlers");
+        return (args: string[], ctx: VerbContext) => runYakVerb(args, ctx, { extended: { rows: rows as typeof base.rows, specs } });
+      },
+    },
+  };
+}
+
+function basePlugin(opts: YakPluginOptions) {
   return definePlugin({
     name: "yak",
     rows: {
@@ -78,9 +106,9 @@ export function yakPlugin(opts: YakPluginOptions = {}) {
         json: true,
         usage: "[--days 7|30] [--limit <1..50>] [--min-sightings <n>]",
         flags: [
-          { name: "--days", takesValue: true },
-          { name: "--limit", takesValue: true },
-          { name: "--min-sightings", takesValue: true },
+          { name: "--days", takesValue: true, valueName: "7|30", summary: "The window to rank over, in days" },
+          { name: "--limit", takesValue: true, valueName: "1..50", summary: "The most clusters to read" },
+          { name: "--min-sightings", takesValue: true, valueName: "n", summary: "Keep clusters with at least n sightings in the window" },
         ],
         example: "eris yak clusters --days 7 --min-sightings 6",
       },

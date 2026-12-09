@@ -25,7 +25,6 @@ import { usageLine } from "./args";
 import { type ArgSinks, groupArgs, type OrgSelection, readArgs, type ReadOptions, RESOLVER_OWN_HEADING_SLUGS, resolveOrgBearer, type Row, tokenOrg, type VerbContext } from "./plugin";
 
 export * from "./plugin";
-export { sanitizeDisplay } from "./output";
 export { info, ok, warn } from "../runtime/logging";
 export { BUILD_ID, isCompiled, VERSION } from "../runtime/home";
 export { childEnv, nodeRunner } from "../runtime/process";

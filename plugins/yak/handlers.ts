@@ -22,8 +22,17 @@
  */
 
 import { homedir } from "node:os";
-import { CliExit, groupArgs, renderFailureBlock, type VerbContext } from "../../src/cli/plugin";
+import { CliExit, type Flag, groupArgs, renderFailureBlock, type VerbContext } from "../../src/cli/plugin";
+import type { HookOutcome, ApplyHook } from "./extension";
 import plugin from "./index";
+import type { YakExtendedPath, YakExtensions } from "./points";
+import { flagLines } from "./usage";
+
+/** What `yakPlugin({ extends })` hands its handler: the extended rows and the specs behind them. */
+export interface YakExtended {
+  readonly rows: typeof plugin.rows;
+  readonly specs: YakExtensions;
+}
 
 type RunYak = typeof import("./yak").runYak;
 
@@ -33,6 +42,13 @@ export interface YakVerbDeps {
   cwd?: string;
   /** Loads the core. Injected to exercise an uninstalled dependency. */
   load?: () => Promise<RunYak>;
+  extended?: YakExtended;
+}
+
+/** The hooks on `path` for the flags a command line gave, or undefined when nothing extends it. */
+function binder(extended: YakExtended | undefined, path: YakExtendedPath, ctx: VerbContext): ((flags: Readonly<Record<string, unknown>>) => Promise<HookOutcome<ApplyHook>>) | undefined {
+  const spec = extended?.specs[path];
+  return spec === undefined ? undefined : async (flags) => (await import("./extension")).bindExtension(path, spec, flags, ctx);
 }
 
 /** The group usage's flag block: each spelling, then its description lines. */
@@ -47,9 +63,10 @@ const USAGE_FLAGS: readonly (readonly [string, ...string[]])[] = [
 
 /** Every description starts two columns past the longest spelling. */
 const USAGE_COLUMN = Math.max(...USAGE_FLAGS.map(([flag]) => flag.length)) + 2;
-const USAGE_FLAG_BLOCK = USAGE_FLAGS.flatMap(([flag, ...lines]) => lines.map((line, i) => `  ${(i === 0 ? flag : "").padEnd(USAGE_COLUMN)}${line}\n`)).join("");
+const usageLines = ([flag, ...lines]: readonly [string, ...string[]]): string => lines.map((line, i) => `  ${(i === 0 ? flag : "").padEnd(USAGE_COLUMN)}${line}\n`).join("");
 
-export const YAK_USAGE = `Usage: eris yak <command>
+/** The group usage, `added` (an extension's flag lines) ahead of `--no-redact`. */
+const yakUsage = (added = ""): string => `Usage: eris yak <command>
 
 Commands:
   issue     A harness/tooling defect, confirmed or suspected
@@ -69,7 +86,7 @@ Commands:
   discover  The Linear teams, projects, states and labels it can file into
   config    Read or set that destination (get, set)
 
-${USAGE_FLAG_BLOCK}
+${USAGE_FLAGS.slice(0, -1).map(usageLines).join("")}${added}${usageLines(USAGE_FLAGS.at(-1)!)}
 Setup: 'eris login' writes ~/.eris/yaks.json ({"url", "token"}, mode 0600;
 the url defaults to https://api.sibylline.group); or export ERIS_YAKS_URL /
 ERIS_YAKS_TOKEN. Until an admin sets a destination ('eris yak config set
@@ -78,10 +95,12 @@ ERIS_YAKS_TOKEN. Until an admin sets a destination ('eris yak config set
 Run 'eris yak <command> --help' for the full flag reference.
 `;
 
+export const YAK_USAGE = yakUsage();
+
 /** The admin verbs (./yak-admin.ts and its siblings): `status`, `ready`, `reports`, `clusters`, `show`,
  *  `retry`, `checkpoint`, `discover`, `config get|set`.
  *  Null for a filing verb. A bare or unknown `config` word answers here. */
-async function adminHandler(verb: string, rest: string[], ctx: VerbContext): Promise<((deps: YakVerbDeps) => Promise<number>) | null> {
+async function adminHandler(verb: string, rest: string[], ctx: VerbContext, extended: YakExtended | undefined): Promise<((deps: YakVerbDeps) => Promise<number>) | null> {
   if (verb !== "status" && verb !== "ready" && verb !== "reports" && verb !== "clusters" && verb !== "show" && verb !== "retry" && verb !== "checkpoint" && verb !== "discover" && verb !== "config") return null;
   let admin: typeof import("./yak-admin");
   try {
@@ -94,7 +113,7 @@ async function adminHandler(verb: string, rest: string[], ctx: VerbContext): Pro
   if (verb === "status") return async (deps) => admin.runStatus(rest, ctx, adminDeps(deps));
   if (verb === "ready") return async (deps) => admin.runReady(rest, ctx, adminDeps(deps));
   if (verb === "reports") return async (deps) => (await import("./yak-reports")).runReports(rest, ctx, adminDeps(deps));
-  if (verb === "clusters") return async (deps) => (await import("./yak-clusters")).runClusters(rest, ctx, adminDeps(deps));
+  if (verb === "clusters") return async (deps) => (await import("./yak-clusters")).runClusters(rest, ctx, { ...adminDeps(deps), rows: extended?.rows, bind: binder(extended, "yak clusters", ctx) });
   if (verb === "show") return async (deps) => (await import("./yak-clusters")).runShow(rest, ctx, adminDeps(deps));
   if (verb === "retry") return async (deps) => (await import("./yak-retry")).runRetry(rest, ctx, adminDeps(deps));
   if (verb === "checkpoint") return async (deps) => (await import("./yak-checkpoint")).runCheckpoint(rest, ctx, adminDeps(deps));
@@ -155,10 +174,13 @@ function depsMissing(verb: string, ctx: VerbContext): number {
   return 0;
 }
 
+/** The flags an extension added to `path`: those its row has past the public one's. */
+const addedFlags = (extended: YakExtended, path: YakExtendedPath): readonly Flag[] => (extended.rows[path].flags as readonly Flag[]).slice(plugin.rows[path].flags.length);
+
 export async function runYakVerb(args: string[], ctx: VerbContext, deps: YakVerbDeps = {}): Promise<number> {
   const g = groupArgs(plugin.rows, "yak", args);
   if (g.kind === "bare" || g.kind === "help") {
-    ctx.stdout.write(YAK_USAGE);
+    ctx.stdout.write(deps.extended === undefined ? YAK_USAGE : yakUsage(flagLines(addedFlags(deps.extended, "yak issue"), USAGE_COLUMN)));
     return 0;
   }
   if (g.kind === "unknown") {
@@ -171,9 +193,10 @@ export async function runYakVerb(args: string[], ctx: VerbContext, deps: YakVerb
     throw new CliExit(1);
   }
   const verb = g.sub;
-  const admin = await adminHandler(verb, g.rest, ctx);
+  const admin = await adminHandler(verb, g.rest, ctx, deps.extended);
   if (admin !== null) return admin(deps);
 
+  const path = `yak ${verb}` as YakExtendedPath;
   let runYak: RunYak;
   try {
     runYak = await (deps.load ?? (async () => (await import("./yak")).runYak))();
@@ -192,6 +215,7 @@ export async function runYakVerb(args: string[], ctx: VerbContext, deps: YakVerb
     },
     home: ctx.env.HOME ?? homedir(),
     cwd: deps.cwd,
+    ...(deps.extended === undefined ? {} : { extension: { rows: deps.extended.rows, added: addedFlags(deps.extended, path), bind: binder(deps.extended, path, ctx) } }),
   });
   if (result.stdout.length > 0) ctx.stdout.write(result.stdout);
   if (result.stderr.length > 0) ctx.stderr.write(result.stderr);

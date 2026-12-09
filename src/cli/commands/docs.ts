@@ -12,7 +12,7 @@
 
 import type { VerbHandler } from "../../main";
 import { VERSION } from "../../runtime/home";
-import { type HelpJson, helpJson, readVerbArgs, usageLine } from "../args";
+import { flagLabel, type HelpJson, helpJson, readVerbArgs, usageLine } from "../args";
 import { REGISTRY, type Row } from "../registry";
 
 const USAGE = `Usage: eris docs
@@ -41,7 +41,7 @@ export function docsJson(rows: Readonly<Record<string, Row>>): DocsJson {
 function docsText(rows: Readonly<Record<string, Row>>): string {
   return Object.entries(rows)
     .map(([path, row]) => {
-      const flags = (row.flags ?? []).map((f) => `    ${f.name}${f.takesValue ? " <value>" : ""}${f.repeatable === true ? "   (repeatable)" : ""}\n`).join("");
+      const flags = (row.flags ?? []).map((f) => `    ${flagLabel(f)}${f.repeatable === true ? "   (repeatable)" : ""}${f.summary !== undefined ? `   ${f.summary}` : ""}\n`).join("");
       return `${usageLine(path, row)}\n  ${row.summary}\n${flags}`;
     })
     .join("\n");

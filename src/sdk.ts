@@ -74,7 +74,6 @@ export type { VerbPath } from "./cli/registry";
 export { flagsOf, REGISTRY, rowsOfGroup } from "./cli/registry";
 export type { ArgError, HelpJson, HelpJsonFlag, SubOf } from "./cli/args";
 export { argErrorWhat, asksForHelp, GlobalFlagError, helpJson, helpText, parseGlobal, readVerbArgs, refuseArg, resolveHelpPath, usageLine } from "./cli/args";
-export { sanitizeDisplay } from "./cli/output";
 export type { SecretHit } from "eris/outbound-scan";
 export { scanStrings, secretRules } from "eris/outbound-scan";
 export { onPath } from "./cli/ts-verb";
@@ -84,6 +83,10 @@ export { composeCli, NO_ENTITLEMENTS, PluginCompositionError } from "./cli/compo
 export type { MainOptions, ProgramOptions } from "./main";
 export { HANDLERS, main, runProgram } from "./main";
 export { PLUGINS } from "../plugins";
+export type { YakPluginOptions } from "../plugins/yak";
+export { yakPlugin } from "../plugins/yak";
+export type { YakClustersView, YakExtendedPath, YakExtensions, YakRankedCluster, YakReceiptView } from "../plugins/yak/points";
+export { YAK_CLUSTERS, YAK_FILING, YAK_RECEIPT, YAK_SUBMISSION } from "../plugins/yak/points";
 export type { DoctrineDefaults, DoctrineDefaultsSource } from "../plugins/doctrine";
 export { doctrinePlugin } from "../plugins/doctrine";
 export type { PullDeps } from "../plugins/doctrine/pull";

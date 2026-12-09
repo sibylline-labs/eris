@@ -1546,6 +1546,7 @@ describe("toOutputRecord", () => {
     const record = toOutputRecord("issue", {
       status: "delivered",
       receipt,
+      rawReceipt: receipt,
       idempotencyKey: "k",
       keyMismatch: false,
       redaction: { count: 1, classes: ["aws-key"], skipped: false },
@@ -1574,6 +1575,7 @@ describe("toOutputRecord", () => {
     const record = toOutputRecord("issue", {
       status: "delivered",
       receipt,
+      rawReceipt: receipt,
       idempotencyKey: "locally-derived",
       keyMismatch: true,
       redaction: { count: 0, classes: [], skipped: false },

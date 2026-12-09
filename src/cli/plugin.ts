@@ -24,6 +24,7 @@
  * only modules that path already loads.
  */
 
+import type { HeraCliExtensionSpec } from "@sibylline-labs/hera/cli/manifest";
 import type { CliContext, VerbContext, VerbHandler } from "../main";
 import type { RunResult } from "../runtime/process";
 import { type ArgSinks, type GroupArgs, groupArgsIn, type ReadOptions, readRowArgs, type RowArgs } from "./args";
@@ -62,7 +63,8 @@ export {
   type YaksTokenSource,
   type YaksUrlSource,
 } from "../runtime/credentials";
-export { CliExit } from "./args";
+export { CliExit, flagLabel } from "./args";
+export { sanitizeDisplay } from "./output";
 /** The bounded pool a plugin fans work out through (`ts/lib/pool.ts` imports nothing, so the completion path stays light). */
 export { resolveConcurrency, runPool } from "../../ts/lib/pool";
 export type { RunResult } from "../runtime/process";
@@ -118,6 +120,32 @@ export function readArgs<R extends Rows, P extends keyof R & string>(
  *  `unknown`. `group` is a group or a sub with subs of its own (`"yak config"`). */
 export function groupArgs<R extends Rows>(rows: R, group: GroupsOf<R> | (keyof R & `${string} ${string}`), argv: readonly string[]) {
   return groupArgsIn(rows, group, argv);
+}
+
+/** An extension spec's flag key as the flag typed on the command line (`noRedact` is `--no-redact`), as Hera names it. */
+export const extensionFlagName = (key: string): FlagName => `--${key.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}`;
+
+/**
+ * `row` with the flags of a `HeraCli.extension` spec, so the flags join the row's parse, help, help
+ * JSON and completion from the one declaration. A flag the row already has is refused: two owners
+ * would read one value. The spec's `completeValue` words are not offered: a row completes operands,
+ * not flag values.
+ */
+export function extendRow<R extends Row>(path: string, row: R, spec: HeraCliExtensionSpec<any>): R {
+  const own = row.flags ?? [];
+  const added = Object.entries(spec.flags as HeraCliExtensionSpec["flags"]).map(([key, f]): Flag => ({
+    name: extensionFlagName(key),
+    takesValue: f.kind !== "boolean",
+    summary: f.summary,
+    ...(f.repeatable ? { repeatable: true } : {}),
+    ...(f.alias !== undefined ? { alias: f.alias } : {}),
+    ...(f.valueName !== undefined ? { valueName: f.valueName } : {}),
+  }));
+  for (const f of added) {
+    if (own.some((o) => o.name === f.name || (f.alias !== undefined && o.alias === f.alias))) throw new Error(`an extension of 'eris ${path}' declares ${f.name}, which the command already has`);
+  }
+  const usage = row.usage === undefined ? {} : { usage: [row.usage, ...added.map((f) => `[${f.name}${f.takesValue ? ` <${f.valueName ?? "value"}>` : ""}]`)].join(" ") };
+  return { ...row, ...usage, flags: [...own, ...added] };
 }
 
 /**

@@ -344,7 +344,7 @@ function operandWords(row: Row): string {
 }
 
 function flagWords(row: Row): string {
-  return (row.flags ?? []).map((f) => `[${f.name}${f.takesValue ? " <value>" : ""}]${f.repeatable === true ? "..." : ""}`).join(" ");
+  return (row.flags ?? []).map((f) => `[${flagLabel(f)}]${f.repeatable === true ? "..." : ""}`).join(" ");
 }
 
 /** `eris <path> <usage>`: the row's own line, else one generated from it. */
@@ -400,11 +400,14 @@ export function argErrorText(path: string, e: ArgError, home: string, row: Row =
   }
 }
 
+/** `--project <id|name>`, or the bare name of a flag that takes no value. */
+export const flagLabel = (f: Flag): string => `${f.name}${f.takesValue ? ` <${f.valueName ?? "value"}>` : ""}`;
+
 /** The help a row generates: its usage line, summary, flags, and its example when it has one. */
 export function helpText(path: string, row: Row = rowOf(path)): string {
-  const flags = (row.flags ?? []).map(
-    (f) => `  ${f.name}${f.takesValue ? " <value>" : ""}${f.alias !== undefined ? `, ${f.alias}` : ""}${f.repeatable === true ? "   (repeatable)" : ""}\n`,
-  );
+  const labels = (row.flags ?? []).map((f) => `  ${flagLabel(f)}${f.alias !== undefined ? `, ${f.alias}` : ""}${f.repeatable === true ? "   (repeatable)" : ""}`);
+  const column = Math.max(0, ...labels.map((l) => l.length)) + 3;
+  const flags = (row.flags ?? []).map((f, i) => `${f.summary !== undefined ? `${labels[i]!.padEnd(column)}${f.summary}` : labels[i]!}\n`);
   const example = row.example !== undefined ? `\nExample:\n  ${row.example}\n` : "";
   return `Usage: ${usageLine(path, row)}\n\n${row.summary}\n\nFlags:\n${flags.join("")}  --help, -h   Print this usage text\n${example}`;
 }
@@ -465,7 +468,8 @@ export function helpJson(path: string, row: Row | undefined, rows: Readonly<Reco
   const flags = (row.flags ?? []).map(
     (f): HelpJsonFlag => ({
       name: f.name,
-      ...(f.takesValue ? { arg: "value" } : {}),
+      ...(f.takesValue ? { arg: f.valueName ?? "value" } : {}),
+      ...(f.summary !== undefined ? { summary: f.summary } : {}),
       ...(f.repeatable === true ? { repeatable: true as const } : {}),
       ...(f.alias !== undefined ? { alias: f.alias } : {}),
     }),

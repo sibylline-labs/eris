@@ -69,6 +69,8 @@ import {
   type YakRoute,
 } from "eris/yak-contract";
 import { redact, redactDeep, type RedactionClass } from "eris/outbound-scan";
+import type { ApplyHook } from "./extension";
+import { YAK_SUBMISSION } from "./points";
 import type { IdentityOutcome } from "./yak-identity";
 
 /**
@@ -432,6 +434,8 @@ export type SubmitResult =
   | {
       status: "delivered";
       receipt: YakReceiptResponse;
+      /** The receipt's JSON before the schema dropped what it does not know, for `YAK_RECEIPT`. */
+      rawReceipt: unknown;
       idempotencyKey: string;
       /** True when our LOCALLY-derived key disagrees with the receipt's
        *  authoritative one — the only canonicalization-drift signal this
@@ -453,8 +457,10 @@ export type SubmitResult =
     }
   | {
       status: "misuse";
-      slug: SubmitMisuseSlug;
+      /** This module's own, or the slug an extension's `YAK_SUBMISSION` hook failed with. */
+      slug: SubmitMisuseSlug | (string & {});
       reason: string;
+      fix?: string;
       /** Always present: every `SubmitMisuseSlug` this module raises is a
        *  zod validation failure on step 5, which runs AFTER key
        *  derivation (step 3) — the key exists, it just describes a
@@ -545,6 +551,8 @@ export interface SubmitParams {
   token: string;
   /** Injectable for tests — defaults to the global `fetch`. */
   fetchImpl?: typeof fetch;
+  /** A distribution's extension hooks (./points.ts); absent when nothing extends the verb. */
+  hook?: ApplyHook;
   timeoutMs?: number;
 }
 
@@ -1007,7 +1015,12 @@ export async function submitYak(params: SubmitParams): Promise<SubmitResult> {
 
   // The bytes measured are the bytes sent: `wire` is serialised once and is the
   // request body below. The ingress refuses strictly more than the cap.
-  const wire = JSON.stringify(parsed.data);
+  // An extension adds fields; the contract's own are spread last, so the key still names what is sent.
+  const extended = params.hook === undefined ? undefined : await params.hook(YAK_SUBMISSION, parsed.data);
+  if (extended !== undefined && !extended.ok) {
+    return { status: "misuse", slug: extended.failure.slug, reason: extended.failure.what, fix: extended.failure.fix, idempotencyKey, redaction };
+  }
+  const wire = JSON.stringify({ ...extended?.value, ...parsed.data });
   const wireBytes = new TextEncoder().encode(wire).byteLength;
   if (wireBytes > YAK_REQUEST_MAX_BYTES) {
     return {
@@ -1125,6 +1138,7 @@ export async function submitYak(params: SubmitParams): Promise<SubmitResult> {
     return {
       status: "delivered",
       receipt: receiptParsed.data,
+      rawReceipt: receiptJson,
       idempotencyKey,
       keyMismatch,
       redaction,
