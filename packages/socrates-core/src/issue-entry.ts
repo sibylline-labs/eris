@@ -28,14 +28,14 @@
  *
  * Invariants:
  *  - Parsing is strict: a line the grammar does not place is refused with the reason, never dropped.
- *  - Every site ID is a register ID (`DECISION_ID`) or an 8-hex legacy entry ID, the shapes the resolver reads back.
+ *  - Every site ID is a register ID (`REGISTER_SITE_ID`) or an 8-hex legacy entry ID, the shapes the resolver reads back.
  *  - The answer-here footer is the renderer's: a statement that carries it is refused.
  */
 
 import {
   type ConflictEntry,
   type ConflictSite,
-  DECISION_ID,
+  REGISTER_SITE_ID,
   EntryRenderError,
   type IssueEntry,
   LEGACY_ENTRY_ID,
@@ -51,8 +51,8 @@ export type IssueEntryCandidate = { kind: IssueEntryKind; title: string; stateme
 
 export type Parsed<T> = { ok: true; value: T } | { ok: false; reason: string };
 
-const ID = `\`(${DECISION_ID})\``;
-const SITE_ID = `\`(${DECISION_ID}|${LEGACY_ENTRY_ID})\``;
+const ID = `\`(${REGISTER_SITE_ID})\``;
+const SITE_ID = `\`(${REGISTER_SITE_ID}|${LEGACY_ENTRY_ID})\``;
 const LINK = String.raw`\[([^\]\r\n]+)\]\((\S+)\)`;
 const DECISIONS_LINE = new RegExp(String.raw`^Decisions:\s*${ID}(?:\s*(?:–|-|\.\.)\s*${ID})?\s*$`);
 const CONFIRMED_LINE = /^Confirmed by:\s*@?(\S.*?)\s*$/;
@@ -64,9 +64,9 @@ const SITE_LINE = new RegExp(String.raw`^[-*+]\s+(?:(${SITE_ID}(?:\s*,\s*${SITE_
 const BACKTICKED = /`([^`]+)`/g;
 const FOOTER = /^Answer on this issue\./;
 
-/** `ACME-K11` as its prefix `ACME-K` and number 11. */
+/** `ACME-K11` as its prefix `ACME-K` and number 11; `M-036` as `M-` and 36. */
 function idParts(id: string): { prefix: string; n: number } {
-  const m = /^(.*?)([1-9][0-9]*)$/.exec(id)!;
+  const m = /^(.*?)(0*[1-9][0-9]*)$/.exec(id)!;
   return { prefix: m[1]!, n: Number(m[2]) };
 }
 

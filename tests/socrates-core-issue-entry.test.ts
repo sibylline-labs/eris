@@ -272,6 +272,42 @@ describe("a conflict links every site, on one thread", () => {
   });
 });
 
+describe("brownfield single-prefix and zero-padded register IDs", () => {
+  // admits: When SITE_LINE and DECISIONS_LINE only accept DECISION_ID, a team's single-prefix register IDs are refused as "not a site", so their existing decision log cannot be linked; the grammar is a runtime regex tsc and ast-grep cannot see.
+  test("a conflict site cites single-prefix IDs beside multi-segment IDs and a legacy hash, and round-trips", () => {
+    /** When a single-prefix ID is refused on a site line, the Conflict cannot name the register row the resolver must patch. */
+    const [m, d, q] = [["M", "036"], ["D", "008"], ["QG", "001"]].map((parts) => parts.join("-"));
+    const multi = ["ACME-BILL-K4", ["NFR", "AUTHZ", "1"].join("-"), "0123" + "abcd"];
+    const statement = [
+      "The register row and the PRD disagree.",
+      "",
+      "Authoritative sites:",
+      `- \`${m}\`, \`${d}\`, \`${q}\` in [Register](https://docs.example.com/acme/document/register)`,
+      `- \`${multi.join("\`, \`")}\` in [PRD](https://docs.example.com/acme/document/prd)`,
+    ].join("\n");
+    const parsed = parseConflictStatement(statement, "t");
+    expect(parsed.ok && parsed.value.sites.map((s) => s.decisions)).toEqual([[m, d, q], multi]);
+    expect(issueEntryOf({ kind: "conflict", title: "t", statement, source: PRD_URL })).toEqual({ ok: true, value: { title: "t", description: `${statement}\n\n${ANSWER_HERE}` } });
+  });
+
+  // admits: When idParts splits only [1-9][0-9]* at the tail, M-001 and M-036 yield prefixes M-00 and M-0, so a zero-padded range refuses as "different registers"; the split is a runtime regex tsc and ast-grep cannot see.
+  test("a zero-padded range M-001–M-072 files, and M-036 sits inside it", () => {
+    /** When zero-padded IDs split into mismatched prefixes, a team's PRD range cannot be filed at all. */
+    const statement = ["Decisions: `M-001`–`M-072`", "Confirmed by: @dana", "", "Decisions that touch other projects:", "- `M-036`: [Accounts](https://docs.example.com/acme/project/accounts)"].join("\n");
+    const parsed = parsePrdStatement(statement, { label: "Register", url: PRD_URL });
+    expect(parsed.ok && parsed.value.decisions).toEqual({ first: "M-001", last: "M-072" });
+    expect(issueEntryOf({ kind: "prd", title: "Register", statement, source: PRD_URL }).ok).toBe(true);
+  });
+
+  test("a zero-padded cross-project ID outside the range, or a range across registers, is refused", () => {
+    /** When the range check compares zero-padded IDs as strings or loses the prefix, an out-of-range decision is filed under the wrong PRD. */
+    const cross = (id: string) => ["Decisions: `M-001`–`M-072`", "Confirmed by: @dana", "", "Decisions that touch other projects:", `- \`${id}\`: [Accounts](https://docs.example.com/acme/project/accounts)`].join("\n");
+    expect(parsePrdStatement(cross("M-073"), { label: "R", url: PRD_URL }).ok).toBe(false);
+    expect(parsePrdStatement(cross("D-036"), { label: "R", url: PRD_URL }).ok).toBe(false);
+    expect(parsePrdStatement("Decisions: `M-001`–`D-072`\nConfirmed by: @dana", { label: "R", url: PRD_URL }).ok).toBe(false);
+  });
+});
+
 describe("a statement the grammar cannot place is refused with the reason", () => {
   const prd = (statement: string) => issueEntryOf({ kind: "prd", title: "PRD", statement, source: PRD_URL });
   const conflict = (statement: string) => issueEntryOf({ kind: "conflict", title: "t", statement, source: PRD_URL });
@@ -293,7 +329,7 @@ describe("a statement the grammar cannot place is refused with the reason", () =
     ["a site that is not a link", () => conflict(`S.\n\n${sites}\n- the writer module`), /is not a site/],
     ["a site listed twice", () => conflict(`S.\n\n${sites}\n- [A](https://a.example.com/x)`), /listed twice/],
     ["a site ID that is not a register ID", () => conflict(`S.\n\n${sites}\n- \`acme\` in [C](https://c.example.com/z)`), /is not a site/],
-    ["a two-segment tracker key as a site ID", () => conflict(`S.\n\n${sites}\n- \`ABC-1\` in [C](https://c.example.com/z)`), /is not a site/],
+    ["a zero-numbered single-prefix ID as a site ID", () => conflict(`S.\n\n${sites}\n- \`ABC-000\` in [C](https://c.example.com/z)`), /is not a site/],
     ["a zero-numbered NFR site ID", () => conflict(`S.\n\n${sites}\n- \`NFR-FAILCLOSED-0\` in [C](https://c.example.com/z)`), /is not a site/],
     ["an empty proposal", () => conflict(`S.\n\n${sites}\n\nProposed resolution:\n\n`), /is empty/],
     ["a conflict that carries the footer", () => conflict(`S.\n\n${sites}\n\n${ANSWER_HERE}`), /footer/],

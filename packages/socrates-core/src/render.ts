@@ -99,9 +99,17 @@ const HANDLE_ID_EXACT = new RegExp(`^${ENTRY_HANDLE_ID}$`);
 export const DECISION_ID = "[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*-[A-Z]+-?[1-9][0-9]*";
 const DECISION_ID_EXACT = new RegExp(`^${DECISION_ID}$`);
 
+/**
+ * A register ID as a structured site or range line cites it: any `DECISION_ID`, or a single-prefix register ID that
+ * may be zero-padded (a short letter prefix, a dash, `0*<n>`). Wider than `DECISION_ID` on purpose: bare prose is scanned with
+ * `DECISION_ID`, where a tracker key must not read as a register ID, while a line that is
+ * structurally a site or range line has no such ambiguity.
+ */
+export const REGISTER_SITE_ID = `(?:${DECISION_ID}|[A-Z][A-Z0-9]*-0*[1-9][0-9]*)`;
+
 /** A v3 doc's entry hash: 8 lowercase hex characters. Legacy hashes stay readable as IDs, so a conflict site may cite one. */
 export const LEGACY_ENTRY_ID = "[0-9a-f]{8}";
-const SITE_ID_EXACT = new RegExp(`^(?:${DECISION_ID}|${LEGACY_ENTRY_ID})$`);
+const SITE_ID_EXACT = new RegExp(`^(?:${REGISTER_SITE_ID}|${LEGACY_ENTRY_ID})$`);
 
 /** Single-line review footer for issue entries: the reply lands on this issue, never on a linked one. */
 const ANSWER_HERE = "Answer on this issue. A comment here is authoritative, and Socrates carries it to every linked site.";
