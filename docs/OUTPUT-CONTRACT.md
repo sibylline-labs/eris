@@ -216,7 +216,7 @@ One schema across the tree, `eris-help/1`; the type is `HelpJson`, exported by
 | `usage` | string | the usage line, starting `eris <path>`; a group with subs reads `eris <path> <command>` |
 | `summary` | string | the row's summary |
 | `commands` | `[{name, summary}]` | the path's direct subs, in registry order; at the top level, every composed group; `[]` for a leaf |
-| `flags` | `[{name, arg?, summary?, repeatable?, alias?}]` | the row's flags then `--help` (alias `-h`); `arg` is present on a flag that takes a value, `repeatable` (`true`) on one that may be given more than once. At the top level, the global flags |
+| `flags` | `[{name, arg?, summary?, repeatable?, alias?}]` | the row's flags then `--help` (alias `-h`); `arg` is present on a flag that takes a value and names that value, `summary` on one whose row says what it does, `repeatable` (`true`) on one that may be given more than once. At the top level, the global flags |
 | `output_schema` | string, optional | where the verb's `--output json` shape is documented, present only when its row names one |
 
 The document is one bare record, like every machine surface (§3.1).

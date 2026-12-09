@@ -23,7 +23,9 @@
 import { readArgs, type VerbContext } from "../../src/cli/plugin";
 import { z } from "zod";
 import { emitJson, fail, home, request, resolveEndpoint, table, type AdminDeps, type Failure } from "./yak-admin";
+import type { ApplyHook, HookOutcome } from "./extension";
 import plugin from "./index";
+import { YAK_CLUSTERS, type YakClustersView } from "./points";
 
 // `…Slug`-named unions: `tests/errors-doc.test.ts` harvests their members.
 export type YakClustersSlug = "yak-clusters-invalid" | "yak-clusters-unavailable";
@@ -101,8 +103,15 @@ function wholeNumber(text: string, min: number, max: number): number | null {
   return n >= min && n <= max ? n : null;
 }
 
-export async function runClusters(args: string[], ctx: VerbContext, deps: AdminDeps = {}): Promise<number> {
-  const p = readArgs(plugin.rows, "yak clusters", args, ctx);
+export interface ClustersDeps extends AdminDeps {
+  /** The rows to parse with, when an extension added to them. */
+  rows?: typeof plugin.rows;
+  /** The extension's hooks, bound to the flags this command line gave. */
+  bind?: (flags: Readonly<Record<string, unknown>>) => Promise<HookOutcome<ApplyHook>>;
+}
+
+export async function runClusters(args: string[], ctx: VerbContext, deps: ClustersDeps = {}): Promise<number> {
+  const p = readArgs(deps.rows ?? plugin.rows, "yak clusters", args, ctx);
   if (p === null) return 0;
   const days = p.flags["--days"];
   const limit = p.flags["--limit"];
@@ -117,19 +126,24 @@ export async function runClusters(args: string[], ctx: VerbContext, deps: AdminD
   if (minSightings === null) {
     return fail(ctx, invalid(`--min-sightings ${oneLine(String(min))} is not a whole number`, "use: --min-sightings <n>"));
   }
+  const bound = await deps.bind?.(p.flags);
+  if (bound?.ok === false) return fail(ctx, bound.failure);
   const ep = await resolveEndpoint(ctx.env, home(ctx, deps), deps.cwd ?? process.cwd());
   if (!ep.ok) return fail(ctx, ep.failure);
   const query = [typeof days === "string" ? `days=${days}` : "", typeof limit === "string" ? `limit=${limit}` : ""].filter((q) => q !== "").join("&");
   const got = await request(ep.value, "GET", `${CLUSTERS_PATH}${query === "" ? "" : `?${query}`}`, Ranking, deps, undefined, clustersRefusal);
   if (!got.ok) return fail(ctx, got.failure);
-  const kept = { days: got.value.days, clusters: got.value.clusters.filter((c) => c.recent_count >= minSightings) };
-  if (ctx.format === "json") return emitJson(ctx, kept);
-  if (kept.clusters.length === 0) {
-    ctx.stderr.write("INFO no clusters in this window\n");
+  const read: YakClustersView = { days: got.value.days, clusters: got.value.clusters.filter((c) => c.recent_count >= minSightings), columns: [], empty: "no clusters in this window" };
+  const seen = bound === undefined ? { ok: true as const, value: read } : await bound.value(YAK_CLUSTERS, read);
+  if (!seen.ok) return fail(ctx, seen.failure);
+  const { days: window, clusters, columns, empty } = seen.value;
+  if (ctx.format === "json") return emitJson(ctx, { days: window, clusters });
+  if (clusters.length === 0) {
+    ctx.stderr.write(`INFO ${oneLine(empty)}\n`);
     return 0;
   }
-  const rows = kept.clusters.map((c) => [oneLine(c.issue_identifier ?? "-"), String(c.recent_count), String(c.total_count), oneLine(c.last_seen), oneLine(c.summary)]);
-  ctx.stdout.write(table([["issue", "recent", "total", "last_seen", "summary"], ...rows]));
+  const rows = clusters.map((c, i) => [oneLine(c.issue_identifier ?? "-"), ...columns.map((col) => oneLine(col.cells[i] ?? "-")), String(c.recent_count), String(c.total_count), oneLine(c.last_seen), oneLine(c.summary)]);
+  ctx.stdout.write(table([["issue", ...columns.map((c) => c.title), "recent", "total", "last_seen", "summary"], ...rows]));
   return 0;
 }
 

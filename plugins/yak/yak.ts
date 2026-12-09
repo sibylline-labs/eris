@@ -38,7 +38,7 @@ import {
   resolveDeviceId,
   resolveExecutionId,
 } from "./yak-identity";
-import { erisHome, exitForSlug, groupArgs, readArgs, renderFailureBlock, renderWarnLines } from "../../src/cli/plugin";
+import { erisHome, exitForSlug, type Flag, groupArgs, readArgs, renderFailureBlock, renderWarnLines, sanitizeDisplay } from "../../src/cli/plugin";
 import plugin from "./index";
 import { gatherProvenance } from "./yak-context";
 import {
@@ -52,6 +52,9 @@ import {
   type YakOutputRecord,
 } from "./yak-submit";
 import { DASH_CONFIG_PAGE, readStatus } from "./yak-admin";
+import type { ApplyHook, HookOutcome } from "./extension";
+import { YAK_FILING, YAK_RECEIPT, type YakReceiptView } from "./points";
+import { flagLines } from "./usage";
 import { formatRedactionSummary } from "eris/outbound-scan";
 import type { YakVerb } from "eris/yak-contract";
 
@@ -115,6 +118,15 @@ export interface ParsedFlags {
   noRedact: boolean;
   /** `--vendor`: file into the vendor's tenant, a report about eris itself. */
   vendor: boolean;
+  /** The values of the flags an extension added, by flag name. Absent when nothing extends the verb. */
+  added?: Readonly<Record<string, unknown>>;
+}
+
+/** A distribution's extension of the filing verb that is running (./points.ts). */
+export interface FilingExtension {
+  readonly rows: typeof plugin.rows;
+  readonly added: readonly Flag[];
+  readonly bind: ((flags: Readonly<Record<string, unknown>>) => Promise<HookOutcome<ApplyHook>>) | undefined;
 }
 
 export type ArgvOutcome =
@@ -146,8 +158,9 @@ export type ArgvOutcome =
  * nothing on the one path that matters (through `eris`) while working only
  * when yak.ts is invoked directly — worse than refusing it as unknown.
  */
-export function parseArgv(argv: string[]): ArgvOutcome {
-  const g = groupArgs(plugin.rows, "yak", argv);
+export function parseArgv(argv: string[], extension?: FilingExtension): ArgvOutcome {
+  const rows = extension?.rows ?? plugin.rows;
+  const g = groupArgs(rows, "yak", argv);
   if (g.kind === "bare" || g.kind === "help") return { kind: "help" };
   if (g.kind === "unknown" || !isVerb(g.sub)) {
     return {
@@ -159,7 +172,7 @@ export function parseArgv(argv: string[]): ArgvOutcome {
   const verbArg = g.sub;
   let p;
   try {
-    p = readArgs(plugin.rows, `yak ${verbArg}`, g.rest, DISCARD, {
+    p = readArgs(rows, `yak ${verbArg}`, g.rest, DISCARD, {
       refuse: (e, what) => {
         // A bare word is the most common first guess (`eris yak issue "text"`), so it names
         // the two flags the text has to ride on rather than reading as an unknown flag.
@@ -190,6 +203,7 @@ export function parseArgv(argv: string[]): ArgvOutcome {
   if (f["--evidence-file"] !== undefined) flags.evidenceFile = f["--evidence-file"];
   if (f["--repro"] !== undefined) flags.repro = f["--repro"];
   if (f["--repo"].length > 0) flags.repoHints = [...f["--repo"]];
+  if (extension !== undefined) flags.added = Object.fromEntries(extension.added.map(({ name }) => [name, (f as Readonly<Record<string, unknown>>)[name]]));
   return { kind: "ok", verb: verbArg, flags };
 }
 
@@ -203,7 +217,8 @@ const VERB_LIST = `verbs:
   fatal     the harness itself is broken
 `;
 
-const FLAGS = `flags:
+/** The filing verbs' flag block, `added` (an extension's flag lines) ahead of `--no-redact`. */
+const flagBlock = (added = ""): string => `flags:
   --summary <text>             required, <= 200 chars
   --body <text>                required (mutually exclusive with --body-file)
   --body-file <path|->         required (mutually exclusive with --body); - reads stdin
@@ -214,7 +229,7 @@ const FLAGS = `flags:
   --repo <owner/name>          optional, repeatable, <= 200 chars each, <= 20 total — a
                                target repo this report concerns; auto-derived from this
                                process's own git remote when omitted
-  --no-redact                  skip the secret-scrub pass (loud warning)
+${added}  --no-redact                  skip the secret-scrub pass (loud warning)
   --vendor                     file a report about eris itself into the vendor's tracker,
                                not your workspace
   --help, -h                   show this message
@@ -226,12 +241,15 @@ ERIS_YAKS_TOKEN.
 `;
 
 /** The three verbs' shared usage, for an argv that names no verb. */
-const USAGE = `usage: eris yak <issue|suggest|fatal> [flags]\n\n${ABOUT}\n${VERB_LIST}\n${FLAGS}\n${SETUP}`;
+const USAGE = `usage: eris yak <issue|suggest|fatal> [flags]\n\n${ABOUT}\n${VERB_LIST}\n${flagBlock()}\n${SETUP}`;
+
+/** Where the flag block's descriptions start, past its two-space indent. */
+const FLAG_COLUMN = 29;
 
 /** One verb's usage: its own line, its row's summary and example, and the flags the three share. */
-function verbUsage(verb: YakVerb): string {
+function verbUsage(verb: YakVerb, added: readonly Flag[] = []): string {
   const row = plugin.rows[`yak ${verb}`];
-  return `usage: eris yak ${verb} [flags]\n\n${row.summary}.\n\n${ABOUT}\n${FLAGS}\nexample:\n  ${row.example}\n\n${SETUP}`;
+  return `usage: eris yak ${verb} [flags]\n\n${row.summary}.\n\n${ABOUT}\n${flagBlock(flagLines(added, FLAG_COLUMN))}\nexample:\n  ${row.example}\n\n${SETUP}`;
 }
 
 // ---------------------------------------------------------------------------
@@ -252,6 +270,7 @@ export interface RunYakOptions {
   isStdinTTY?: TextInputDeps["isStdinTTY"];
   readStdin?: TextInputDeps["readStdin"];
   readFile?: TextInputDeps["readFile"];
+  extension?: FilingExtension;
 }
 
 export interface RunYakResult {
@@ -356,10 +375,10 @@ export async function runYak(opts: RunYakOptions): Promise<RunYakResult> {
   const erisHomeDir = erisHome(env);
   const home = opts.home ?? homedir();
 
-  const parsed = parseArgv(opts.argv);
+  const parsed = parseArgv(opts.argv, opts.extension);
 
   if (parsed.kind === "help") {
-    return { stdout: parsed.verb === undefined ? USAGE : verbUsage(parsed.verb), stderr: "", exitCode: 0 };
+    return { stdout: parsed.verb === undefined ? USAGE : verbUsage(parsed.verb, opts.extension?.added), stderr: "", exitCode: 0 };
   }
   if (parsed.kind === "misuse") {
     return misuseResult(parsed.slug, parsed.reason, erisHomeDir, "", jsonOutput, parsed.verb, undefined, false, parsed.fix);
@@ -372,6 +391,15 @@ export async function runYak(opts: RunYakOptions): Promise<RunYakResult> {
         "yak-no-redact",
       )
     : "";
+
+  // An extension refuses its own flags here, before any input, credential or network read.
+  let hook: ApplyHook | undefined;
+  if (opts.extension?.bind !== undefined) {
+    const bound = await opts.extension.bind(flags.added ?? {});
+    const filing = bound.ok ? await bound.value(YAK_FILING, { verb }) : bound;
+    if (!filing.ok) return misuseResult(filing.failure.slug, filing.failure.what, erisHomeDir, "", jsonOutput, verb, undefined, flags.noRedact, filing.failure.fix);
+    if (bound.ok) hook = bound.value;
+  }
 
   const rawInputs: RawTextInputs = {
     summary: flags.summary,
@@ -436,10 +464,11 @@ export async function runYak(opts: RunYakOptions): Promise<RunYakResult> {
     token: bearer.token,
     fetchImpl: opts.fetchImpl,
     timeoutMs: opts.timeoutMs,
+    hook,
   });
 
   if (result.status === "misuse") {
-    return misuseResult(result.slug, result.reason, erisHomeDir, noRedactWarning, jsonOutput, verb, result.redaction);
+    return misuseResult(result.slug, result.reason, erisHomeDir, noRedactWarning, jsonOutput, verb, result.redaction, flags.noRedact, result.fix);
   }
 
   if (result.status === "warn") {
@@ -470,11 +499,17 @@ export async function runYak(opts: RunYakOptions): Promise<RunYakResult> {
     ? null
     : await readStatus(bearer.url, bearer.token, { fetchImpl: opts.fetchImpl, timeoutMs: Math.min(opts.timeoutMs ?? STATUS_TIMEOUT_MS, STATUS_TIMEOUT_MS) });
   const configured = status?.configured;
+  let view: YakReceiptView = { receipt: result.rawReceipt, record: {}, warnings: [] };
+  if (hook !== undefined) {
+    const seen = await hook(YAK_RECEIPT, view);
+    // The yak is stored, so a hook that fails says so and the delivery stands.
+    view = seen.ok ? seen.value : { ...view, warnings: [{ slug: seen.failure.slug, what: seen.failure.what }] };
+  }
   let stdout: string;
   if (jsonOutput) {
-    stdout = `${JSON.stringify({ ...toOutputRecord(verb, result), ...(configured === undefined ? {} : { configured }) })}\n`;
+    stdout = `${JSON.stringify({ ...view.record, ...toOutputRecord(verb, result), ...(configured === undefined ? {} : { configured }) })}\n`;
   } else {
-    stdout = `${result.receipt.replay ? "already recorded" : "recorded"}: ${result.receipt.id}\n`;
+    stdout = `${result.receipt.replay ? "already recorded" : "recorded"}: ${result.receipt.id}${view.note === undefined ? "" : ` (${sanitizeDisplay(view.note)})`}\n`;
   }
   // output-contract fix: `stderr` is EMPTY under `--output json`.
   // The `--no-redact` WARN is recoverable from `redactions.skipped`, the
@@ -501,6 +536,7 @@ export async function runYak(opts: RunYakOptions): Promise<RunYakResult> {
         "yak-parked-unconfigured" satisfies ParkedSlug,
       );
     }
+    for (const w of view.warnings) stderr += renderWarnLines(sanitizeDisplay(w.what), w.slug);
   }
   return { stdout, stderr, exitCode: 0 };
 }

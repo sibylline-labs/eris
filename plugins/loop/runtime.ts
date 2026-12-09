@@ -44,6 +44,8 @@ export interface LoopRuntimeEnv {
 export interface LoopRuntimeFlag {
   readonly name: `--${string}`;
   readonly takesValue: true;
+  /** What the flag does, in one line, for help. */
+  readonly summary?: string;
 }
 
 /** A runtime's launch flags, by name, as the operator passed them (absent: undefined). */

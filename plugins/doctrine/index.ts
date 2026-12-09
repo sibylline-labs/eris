@@ -20,14 +20,17 @@ export interface DoctrineDefaults {
 /** Defaults fixed at composition, or resolved per command line (from its environment, say). */
 export type DoctrineDefaultsSource = DoctrineDefaults | ((ctx: VerbContext) => DoctrineDefaults | Promise<DoctrineDefaults>);
 
+const DOCTRINE_FILE = { name: "--file", takesValue: true, file: true, valueName: "path", summary: "The doctrine file to read or change; the org's pulled one when a build supplies it" } as const;
+const PROFILES = { name: "--profiles", takesValue: true, file: true, valueName: "file", summary: "A YAML map of profile name to gate list; the org's pulled one when a build supplies it" } as const;
+
 const ROWS = {
   doctrine: { impl: "ts", summary: "Gates: the org's doctrine policy and settings (check, schema, gates, effect, set, pull, push, settings, history, path); the U2/U3 floor cannot be waived" },
   "doctrine check": {
     summary: "Validate every posture's policy: block in a doctrine file",
     json: true,
     flags: [
-      { name: "--file", takesValue: true, file: true },
-      { name: "--cite", takesValue: false },
+      DOCTRINE_FILE,
+      { name: "--cite", takesValue: false, summary: "Print only the active posture's citation" },
     ],
     usage: "[--file <path>] [--cite]",
   },
@@ -35,16 +38,16 @@ const ROWS = {
   "doctrine gates": {
     summary: "Print the active posture's effective gate map (profile, gate, mode)",
     flags: [
-      { name: "--file", takesValue: true, file: true },
-      { name: "--profiles", takesValue: true, file: true },
-      { name: "--explain", takesValue: false },
+      DOCTRINE_FILE,
+      PROFILES,
+      { name: "--explain", takesValue: false, summary: "Follow each row with lines that say what it means" },
     ],
     usage: "[--file <path>] [--profiles <file>] [--explain]",
   },
   "doctrine effect": {
     summary: "Read a before/after policy or surfaces pair on stdin; print one plain-English sentence per changed knob",
     json: true,
-    flags: [{ name: "--profiles", takesValue: true, file: true }],
+    flags: [PROFILES],
     usage: '[--profiles <file>] < {"contract": "policy"|"surfaces", "before": ..., "after": ...}',
   },
   "doctrine pull": { summary: "Fetch the org's hosted policy on the eris login bearer and write it to ~/.eris/doctrine/<orgId>/", json: true },
@@ -60,11 +63,11 @@ const ROWS = {
   "doctrine set": {
     summary: "Switch a doctrine file's active posture and have the gateway comment every impacted open issue",
     flags: [
-      { name: "--reason", takesValue: true },
-      { name: "--file", takesValue: true, file: true },
-      { name: "--profiles", takesValue: true, file: true },
-      { name: "--actor", takesValue: true },
-      { name: "--issues", takesValue: true },
+      { name: "--reason", takesValue: true, valueName: "why", summary: "Why the doctrine is changing (required)" },
+      DOCTRINE_FILE,
+      PROFILES,
+      { name: "--actor", takesValue: true, valueName: "who", summary: "Who changed the doctrine" },
+      { name: "--issues", takesValue: true, valueName: "KEY,...", summary: "Evaluate these issues instead of every open one" },
     ],
     pos: ["posture?"],
     usage: "<posture> --reason <why> --file <path> [--profiles <file>] [--actor <who>] [--issues <KEY,KEY>]",

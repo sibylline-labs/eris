@@ -46,7 +46,9 @@ export default definePlugin({
   header for the fields (`flags`, `pos`, `usage`, `json`, `extraHint`). The
   group row (one word) says `impl: "ts"`. Each sub row hangs off a row the
   plugin declares. A value flag whose value is a file name says `file: true`,
-  and tab completion offers file names after it. A row's positional slots
+  and tab completion offers file names after it. A flag's `summary` is its line in
+  `--help`, `eris docs` and the help JSON, and `valueName` is what they call its
+  value. A row's positional slots
   complete what its `complete` lists ([Completion domains](#completion-domains)).
 - **`handlers`** has one thunk per group. The type checker requires a thunk for
   every group the rows declare. A thunk must `await import()` its module.
@@ -370,6 +372,51 @@ and runs. Copy its shape.
 5. **Test** by driving `main(argv, env, { cli })` with the distribution's
    composition, and by running the binary `build()` writes
    ([below](#testing-a-distribution)).
+
+### Extending the yak verbs
+
+A distribution adds flags to `eris yak issue|suggest|fatal` and `eris yak clusters` without
+wrapping them. Declare the flags and a lazy module once, as a Hera extension spec, and compose the
+plugin `yakPlugin` returns in place of the one in `PLUGINS`:
+
+```ts
+import { defineArgs, defineExtension, flag } from "@sibylline-labs/hera/cli/manifest";
+import { yakPlugin } from "eris/sdk";
+
+export const teamArgs = defineArgs({ flags: { team: flag.string({ summary: "The team to file for", valueName: "key" }) } });
+const TEAM = defineExtension({
+  flags: teamArgs.flags,
+  load: async () => (await import("./team-hooks")).hooks,
+});
+const yak = yakPlugin({ extends: { "yak issue": TEAM } });
+```
+
+```ts
+// team-hooks.ts: loaded only when the verb runs
+import * as Effect from "effect/Effect";
+import { HeraCli } from "@sibylline-labs/hera/cli";
+import { YAK_SUBMISSION } from "eris/sdk";
+import { teamArgs } from "./manifest";
+
+export const hooks = HeraCli.extensionHooks(teamArgs, [
+  HeraCli.on(YAK_SUBMISSION, (body, { team }) => Effect.succeed(team === undefined ? body : { ...body, team })),
+]);
+```
+
+The hooks are typed against the args, not the spec, which would be a type cycle through `load`.
+The flags join the verb's parse, help, help JSON and completion. The hooks run at the points
+`plugins/yak/points.ts` declares:
+
+| Point | Runs | A hook that fails |
+|---|---|---|
+| `YAK_FILING` | argv is parsed, nothing else has happened | refuses the command, exit 1 |
+| `YAK_SUBMISSION` | the body is redacted, keyed and valid | nothing is sent, exit 1 |
+| `YAK_RECEIPT` | the yak is delivered | a `WARN`; the exit stays 0 |
+| `YAK_CLUSTERS` | the ranking is read | no ranking is printed, exit 1 |
+
+A `YAK_SUBMISSION` hook adds fields. The contract's own fields are written last, so it cannot change
+what the idempotency key names. What it adds goes through the same secret scrub as the rest of the
+body, unless the caller passed `--no-redact`.
 
 ### Starting without node_modules
 
