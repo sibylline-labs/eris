@@ -8,12 +8,14 @@
  */
 import { describe, expect, test } from "bun:test";
 import {
+  DECISION_ID,
   EntryRenderError,
   type EntryRenderReason,
   formatEntryDate,
   renderConflictEntry,
   renderDecision,
   renderPractice,
+  REGISTER_SITE_ID,
   renderPrdEntry,
 } from "../packages/socrates-core/src/index";
 
@@ -164,6 +166,29 @@ describe("issue-entry shape", () => {
       `- \`ACME-K11\`, \`ACME-BILL-K4\`, \`${nfrAuthz}\`, \`NFR-FAILCLOSED-1\` in [Practices](https://docs.example.com/acme/document/practices)`,
       "- [LBD](https://docs.example.com/acme/document/lbd)",
     ]);
+  });
+});
+
+describe("single-prefix and zero-padded register IDs", () => {
+  // admits: When renderSite only accepts DECISION_ID, a brownfield single-prefix register ID throws bad-decision and the Conflict cannot link its site; the pattern is a runtime regex tsc and ast-grep cannot see.
+  test("a conflict site renders single-prefix IDs beside the multi-segment IDs", () => {
+    /** When the site grammar drops single-prefix IDs, a team's existing decision log cannot be linked from a Conflict. */
+    const [m, d, q] = [["M", "036"], ["D", "008"], ["QG", "001"]].map((parts) => parts.join("-"));
+    const ids = [m!, d!, q!, "ACME-K11"];
+    const sites = [{ ...conflict.sites[0]!, decisions: ids }, conflict.sites[1]!];
+    expect(renderConflictEntry({ ...conflict, sites }).description.split("\n")[3]).toBe(
+      `- \`${m}\`, \`${d}\`, \`${q}\`, \`ACME-K11\` in [Practices](https://docs.example.com/acme/document/practices)`,
+    );
+  });
+
+  // admits: When DECISION_ID itself is widened to single-prefix IDs, bare-prose Canon scanning matches issue keys such as ABC-123 and fans out spurious lookups; the pattern is a runtime regex tsc and ast-grep cannot see.
+  test("DECISION_ID keeps refusing a single-prefix ID, so prose scanning never reads an issue key as a register ID", () => {
+    /** When DECISION_ID matches a single-prefix ID, every tracker key in prose becomes a Canon lookup. */
+    const m = ["M", "036"].join("-");
+    expect(new RegExp(`^${DECISION_ID}$`).test(m)).toBe(false);
+    expect(new RegExp(`^${DECISION_ID}$`).test("ABC-123")).toBe(false);
+    expect(new RegExp(`^${REGISTER_SITE_ID}$`).test(m)).toBe(true);
+    expect(new RegExp(`^${REGISTER_SITE_ID}$`).test("ACME-K11")).toBe(true);
   });
 });
 
@@ -356,7 +381,7 @@ describe("inputs that would break an entry's shape are refused, not rewritten", 
     ["a 7-hex hash", () => renderPractice({ ...practice, handle: { hash: HASH.slice(1) } }), "bad-handle"],
     ["a conflict with one site", () => renderConflictEntry({ ...conflict, sites: conflict.sites.slice(0, 1) }), "too-few-sites"],
     ["a conflict site ID that is not a register ID", () => renderConflictEntry({ ...conflict, sites: [{ ...conflict.sites[0]!, decisions: ["acme-k1"] }, conflict.sites[1]!] }), "bad-decision"],
-    ["a two-segment tracker key as a conflict site ID", () => renderConflictEntry({ ...conflict, sites: [{ ...conflict.sites[0]!, decisions: ["ABC-1"] }, conflict.sites[1]!] }), "bad-decision"],
+    ["a zero-numbered single-prefix conflict site ID", () => renderConflictEntry({ ...conflict, sites: [{ ...conflict.sites[0]!, decisions: ["ABC-000"] }, conflict.sites[1]!] }), "bad-decision"],
     ["a zero-numbered NFR conflict site ID", () => renderConflictEntry({ ...conflict, sites: [{ ...conflict.sites[0]!, decisions: ["NFR-FAILCLOSED-0"] }, conflict.sites[1]!] }), "bad-decision"],
     ["a PRD whose title would exceed 80 characters", () => renderPrdEntry({ ...prd, prd: { ...prd.prd, label: "x".repeat(70) } }), "title-too-long"],
   ];

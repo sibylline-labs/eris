@@ -295,6 +295,14 @@ describe("splices", () => {
     expect(after[changed[0]!]).toBe(row);
   });
 
+  it("replaces a register row keyed by a single-prefix zero-padded ID and keeps the other rows", () => {
+    /** When ROW_KEY_RE or the row lookup stops at a single-prefix key, a Conflict resolution cannot reach a brownfield register row; observed as the one changed line. */
+    const register = "| ID | Decision |\n| -- | -- |\n| \\`M-035\\` | Before. |\n| \\`M-036\\` | Old. |\n| \\`M-037\\` | After. |\n";
+    const result = applyOps(register, [{ op: "replace_register_row", decisionId: "M-036", rowMd: "| `M-036` | Resolved. |" }], identity);
+    if (!result.ok) throw new Error(result.refusal.kind);
+    expect(result.body).toBe("| ID | Decision |\n| -- | -- |\n| \\`M-035\\` | Before. |\n| `M-036` | Resolved. |\n| \\`M-037\\` | After. |\n");
+  });
+
   it("refuses a row whose key does not match the decision ID it replaces", () => {
     /** When the replacement row carries another ID, the target decision disappears and a duplicate appears; observed as `bad-row`. */
     const result = applyOps(REGISTER, [{ op: "replace_register_row", decisionId: "ABC-102", rowMd: "| `ABC-103` | x |" }], identity);
