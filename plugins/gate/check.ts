@@ -6,6 +6,8 @@
  *   an evidence digest that does not hold        → bad-digest        (fails)
  *   review-report evidence                       → blocking (public default with no reviews seam), or judged via reviews (blocking / drift / review-stale / pass)
  *   BLOCKING                                     → blocking          (fails)
+ *   SKIPPED created at or after the org's prose cutover, not v3-stamped and not `repo:no-eris-yaml`
+ *                                                → unauthorized-skip (fails)
  *   SKIPPED on a `doctrine:<posture>` grant      → skipped, or doctrine-stale when the posture no longer bears it out
  *   SKIPPED on `repo:no-eris-yaml`               → skipped, or doctrine-stale once the repo gains an eris.yaml
  *   SKIPPED stamped with a mandate (v3)          → skipped
@@ -26,7 +28,8 @@
  * the check with one `gate-check-failed` block.
  *
  * With `applyModes` (`--profile`) each gate's mode comes from the active posture: an `off` gate with
- * no receipt (or a doctrine-stale one) gets a doctrine SKIPPED written by `skipGate`, a `once-at-end`
+ * no receipt (or a doctrine-stale one) gets a doctrine SKIPPED written by `skipGate` (past the org's
+ * prose cutover it reads skipped from the org policy and nothing is written), a `once-at-end`
  * gate reads `deferred` until `final-gates` is checked, and `define-future` with no receipt in a repo
  * with no root eris.yaml gets a `repo:no-eris-yaml` SKIPPED. `readOnly` (`--dry-run`) prints those
  * skips and writes nothing.
@@ -167,6 +170,8 @@ export interface CheckInput {
   readonly issueReceipts?: ReadonlyArray<GateReceipt> | undefined;
   /** Whether the org has Mandate active (from `GET /v1/gates/receipts` `mandate_active`); under Mandate, prose human refutations fail closed. */
   readonly mandateActive?: boolean | undefined;
+  /** The org's prose cutover instant (from `GET /v1/gates/receipts` `prose_cutover_at`): an unstamped skip created at or after it is unauthorized. */
+  readonly proseCutoverAt?: string | undefined;
   readonly now: Date;
   readonly asks?: { readonly pr?: number | undefined; readonly json?: boolean | undefined } | undefined;
   /** The remediation surface bar (default: `gitSurfaceBar(g, cwd)`). */
@@ -191,7 +196,7 @@ export interface Judged {
 type DigestCache = Map<string, AssetDigest>;
 
 /** What judging one issue's receipts reads: the store, git, the directory, the issue, and optional review-report config. */
-export type JudgeOn = Pick<CheckInput, "ep" | "g" | "cwd" | "issue" | "reviews" | "reviewSkills" | "requiredEffort" | "head" | "issueReceipts" | "mandateActive"> & {
+export type JudgeOn = Pick<CheckInput, "ep" | "g" | "cwd" | "issue" | "reviews" | "reviewSkills" | "requiredEffort" | "head" | "issueReceipts" | "mandateActive" | "proseCutoverAt"> & {
   readonly warn?: ((line: string) => void) | undefined;
 };
 
@@ -372,6 +377,8 @@ async function judge(c: Checking, latest: Latest | undefined, doctrine: Doctrine
     accepted.push(...stale);
   }
   if (r.verdict === "BLOCKING") return { status: "blocking" };
+  const retired = proseRetiredAt(r, latest.at, c.input.proseCutoverAt);
+  if (retired !== null) return { status: "unauthorized-skip", why: `prose skip authority retired at ${retired} on this org; skip with --mandate` };
   if (r.verdict === "SKIPPED" && r.authorized !== undefined && doctrineShaped(r.authorized)) {
     const posture = doctrineGrantPosture(r.authorized);
     if (posture === null) return { status: "unauthorized-skip", why: `--authorized ${r.authorized} is not doctrine:<posture>; re-record the skip with 'eris gate skip'` };
@@ -426,6 +433,21 @@ async function judge(c: Checking, latest: Latest | undefined, doctrine: Doctrine
     return { status: "pass", why: `read from the stored copy (${live.why})${acceptance !== undefined ? `; ${acceptance}` : ""}`, bytes };
   }
   return { status: live.status, why: `${live.why}; the stored copy did not verify` };
+}
+
+/**
+ * The cutover instant a SKIPPED falls under, or null: created (by the store's time) at or after the
+ * org's prose cutover with neither a v3 mandate stamp nor `repo:no-eris-yaml` on `define-future`
+ * (the only gate that grant pre-authorizes). A time that does not parse, on either side, falls under
+ * the cutover: an unverifiable instant never keeps a prose skip passing.
+ */
+function proseRetiredAt(r: GateReceipt, at: string, cutover: string | undefined): string | null {
+  if (cutover === undefined || r.verdict !== "SKIPPED") return null;
+  if (r.schema === GATE_RECEIPT_SCHEMA_V3 && r.mandate !== undefined) return null;
+  if (r.gate === DEFINE_FUTURE_GATE && r.authorized === NO_ERIS_YAML_GRANT) return null;
+  const atMs = Date.parse(at);
+  const cutMs = Date.parse(cutover);
+  return Number.isNaN(atMs) || Number.isNaN(cutMs) || atMs >= cutMs ? cutover : null;
 }
 
 /** Why a human sign-off receipt does not hold, or null: it exists, passes, and carries a human grant. */
@@ -496,7 +518,8 @@ const CHECK_FIX =
   "doctrine-stale: the active posture no longer turns the gate off; run the gate and record it.\n" +
   "review-stale: the review skill or surface vocabulary moved on main after the report was written (or could not be verified);\n" +
   "  re-run the review on main's skill and vocabulary and record it, or record with a human --authorized grant.\n" +
-  "unauthorized-skip: re-record the skip with 'eris gate skip <gate> --reason <why> --authorized <grant>'.\n" +
+  "unauthorized-skip: re-record the skip with 'eris gate skip <gate> --reason <why> --mandate <handle>'; before the org's\n" +
+  "  prose cutover a human '--authorized <grant>' also records it.\n" +
   "forbidden: this profile must not run that gate; re-recording never clears it. Check the issue with the profile\n" +
   "  that runs it (close: next, not terminus), or a human deletes the receipt comment if the run was wrong.\n" +
   "floor unmet: run the work skill's floor-evidence stage: record a PASS for each named requirement gate on its artifact\n" +
@@ -574,7 +597,9 @@ export async function checkGates(input: CheckInput): Promise<void> {
     if (prev === undefined || row.createdAt >= prev.at) latest.set(r.gate, { receipt: r, version: parsed.version, at: row.createdAt, id: row.id });
   }
   const mandateActive = input.mandateActive ?? listing.mandateActive;
-  const c: Checking = { input: { ...input, issueReceipts: input.issueReceipts ?? issueReceipts, mandateActive }, digests: new Map(), fresh: new Map(), skills: {}, gitRepos: [...gitRepos] };
+  const proseCutoverAt = input.proseCutoverAt ?? listing.proseCutoverAt;
+  const cutOver = proseCutoverAt !== undefined && Date.parse(proseCutoverAt) <= input.now.getTime();
+  const c: Checking = { input: { ...input, issueReceipts: input.issueReceipts ?? issueReceipts, mandateActive, proseCutoverAt }, digests: new Map(), fresh: new Map(), skills: {}, gitRepos: [...gitRepos] };
   if (invalid > 0) input.warn(`WARN ${invalid} comment(s) on ${input.issue} carry a gate-receipt marker that does not decode; ignored`);
 
   const needsDoctrine = input.applyModes === true || floorChecked || [...latest.values()].some((l) => l.receipt.authorized !== undefined && doctrineGrantPosture(l.receipt.authorized) !== null);
@@ -599,7 +624,13 @@ export async function checkGates(input: CheckInput): Promise<void> {
     let l = latest.get(gate);
     let s = await statusOf(c, l, doctrine);
     if (mode === "off" && posture !== undefined && input.doctrine !== undefined && (s.status === "missing" || s.status === "doctrine-stale")) {
-      const reason = `doctrine ${posture.slug} sets ${modeSource(posture.policy, gate)?.key ?? `gates.${gate}`}: off`;
+      const key = modeSource(posture.policy, gate)?.key ?? `gates.${gate}`;
+      // Past the cutover the store refuses a doctrine: skip; the org's policy is the authority.
+      if (cutOver) {
+        input.out(`${gate}\tskipped\torg policy ${posture.slug} sets ${key}: off`);
+        continue;
+      }
+      const reason = `doctrine ${posture.slug} sets ${key}: off`;
       if (input.readOnly === true) {
         input.out(`${gate}\tskipped\t${reason}`);
         continue;

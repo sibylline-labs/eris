@@ -128,7 +128,8 @@ export type GatesClientSlug =
   | "mandate-act-unsupported"
   | "mandate-handle-in-receipt"
   | "mandate-client-supplied"
-  | "mandate-unavailable";
+  | "mandate-unavailable"
+  | "gate-skip-prose-retired";
 
 const failure = (slug: GatesClientSlug, what: string, fix: string): ContractFailure => ({ slug, what, fix, docs: `docs/ERRORS.md#${slug}`, exit: 3 });
 
@@ -620,6 +621,7 @@ const ReceiptListing = Schema.Struct({
   ),
   invalid: Schema.Number,
   mandate_active: Schema.optionalKey(Schema.Boolean),
+  prose_cutover_at: Schema.optionalKey(Schema.NullOr(Schema.String)),
   contract_version: Schema.Literal(GATES_RECEIPTS_CONTRACT_VERSION),
 });
 
@@ -657,6 +659,8 @@ export interface ReceiptListingRead {
   readonly invalid: number;
   /** Whether the org has Mandate active, when reported by the gateway. */
   readonly mandateActive?: boolean | undefined;
+  /** The org's cutover off prose skip authority (ISO UTC), when the gateway names one: an unstamped skip created at or after it grants nothing. */
+  readonly proseCutoverAt?: string | undefined;
 }
 
 /** The headers a receipt route sends: the bearer's, plus the pulled bundle's sha when there is one. */
@@ -680,10 +684,17 @@ export async function listReceipts(ep: GatesEndpoint, issue: string): Promise<Ou
   noteStale(ep, a.value.headers);
   const d = decoded(a.value, what, ReceiptListing);
   if (!d.ok) return d;
+  const cutover = d.value.prose_cutover_at;
+  // An instant that does not parse would turn the cutover rule off silently: refuse the listing instead.
+  if (typeof cutover === "string" && Number.isNaN(Date.parse(cutover))) return fail(mismatch(`${a.value.url} answered ${what} with a prose_cutover_at that is not a timestamp`));
+  // Receipts are ordered and judged by the store's time; one that does not parse would sort and judge wrongly.
+  const undated = d.value.receipts.find((r) => Number.isNaN(Date.parse(r.created_at)));
+  if (undated !== undefined) return fail(mismatch(`${a.value.url} answered ${what} with a receipt whose created_at is not a timestamp (${undated.comment_id})`));
   return succeed({
     receipts: d.value.receipts.map((r) => ({ id: r.comment_id, createdAt: r.created_at, version: r.marker_version, payload: r.payload })),
     invalid: d.value.invalid,
     ...(d.value.mandate_active !== undefined ? { mandateActive: d.value.mandate_active } : {}),
+    ...(typeof cutover === "string" ? { proseCutoverAt: cutover } : {}),
   });
 }
 
@@ -724,9 +735,17 @@ export function mandateRefused(code: MandateStoreCode): ContractFailure {
     `the gate receipt store refused the mandate (${code}): ${entry.what}; no receipt was stored`,
     code === "mandate_unavailable"
       ? "Re-run once the mandate service answers; the same comment id spends no second use."
-      : "Ask the mandate's holder for a handle that covers this act from this session, or record with --authorized.",
+      : "Ask the mandate's holder for a handle that covers this act from this session, or, before the org's prose cutover, record with --authorized.",
   );
 }
+
+/** The store refused a skip on prose authority (exit 3): past the org's cutover only a mandate grants one. */
+const proseRetired = (): ContractFailure =>
+  failure(
+    "gate-skip-prose-retired",
+    "the gate receipt store refused the skip: prose authority (an --authorized text or a doctrine: grant) is retired on this org since its cutover; nothing was stored",
+    "Skip with a mandate that covers this gate and issue: --mandate <handle> or ERIS_MANDATE.",
+  );
 
 /** What `appendReceipt` sends: the caller's comment id (the gateway dedupes a retried write on it), the receipt, its prose, and an optional redacted mandate handle. */
 export interface ReceiptAppend {
@@ -768,6 +787,7 @@ export async function appendReceipt(ep: GatesEndpoint, append: ReceiptAppend): P
     if (append.mandateHandle !== undefined && isMandateStoreCode(a.value.code) && MANDATE_STORE_CODES[a.value.code].status === a.value.status) {
       return fail(mandateRefused(a.value.code));
     }
+    if (a.value.status === 422 && a.value.code === "prose_authority_retired") return fail(proseRetired());
     return fail(storeRefusal(a.value, what, { receipt: true, issue: true }));
   }
   noteStale(ep, a.value.headers);
