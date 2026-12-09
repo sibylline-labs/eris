@@ -9,9 +9,13 @@
 import type { GateActor, Outcome } from "eris/gates-contract";
 import { definePlugin, type VerbContext } from "../../src/cli/plugin";
 
-const b = <const N extends `--${string}`>(name: N) => ({ name, takesValue: false }) as const;
-const r = <const N extends `--${string}`>(name: N) => ({ name, takesValue: true, repeatable: true }) as const;
-const v = <const N extends `--${string}`>(name: N) => ({ name, takesValue: true }) as const;
+const b = <const N extends `--${string}`>(name: N, summary: string) => ({ name, takesValue: false, summary }) as const;
+const r = <const N extends `--${string}`>(name: N, summary: string, valueName?: string) =>
+  ({ name, takesValue: true, repeatable: true, summary, ...(valueName ? { valueName } : {}) }) as const;
+const v = <const N extends `--${string}`>(name: N, summary: string, valueName?: string) =>
+  ({ name, takesValue: true, summary, ...(valueName ? { valueName } : {}) }) as const;
+
+const ISSUE = v("--issue", "The Linear issue the ask binds (required)", "KEY");
 
 /** Who is asking: the stable key and the display metadata beside it. */
 export interface AskActor {
@@ -30,31 +34,41 @@ export const ASK_ROWS = {
   ask: {
     impl: "ts",
     summary: "Ask the operator a question as a tracked record (wait, list, withdraw, stats); prints the ask id",
-    flags: [v("--issue"), r("--option"), v("--recommend"), b("--blocking"), v("--door"), v("--pr"), r("--link"), v("--sign-url"), v("--actor")],
+    flags: [
+      ISSUE,
+      r("--option", "One answer choice, repeated for each; none means a free-text answer"),
+      v("--recommend", "The option you recommend, by id", "id"),
+      b("--blocking", "Block the gates, closes and merges bound to the issue or PR until answered"),
+      v("--door", "one-way or two-way (default); a one-way ask is never answered by a timeout", "one-way|two-way"),
+      v("--pr", "The PR the ask binds, beside the issue", "N"),
+      r("--link", "A link the operator can follow, repeated for each", "https-url"),
+      v("--sign-url", "The Dash Mandate request to sign, shown as a button on the Slack card", "https-url"),
+      v("--actor", "Who is asking; the actor gate receipts resolve by default", "who"),
+    ],
     pos: ["question?"],
     usage: '"<question>" --issue <KEY> [--option <id>[=<label>]]... [--recommend <id>] [--blocking] [--door one-way|two-way] [--pr <N>] [--link <https-url>]... [--sign-url <https-url>] [--actor <who>]',
   },
   "ask wait": {
     summary: "Block until an ask is answered; print the option id or text (exit 3 withdrawn, 124 on --timeout)",
-    flags: [v("--timeout")],
+    flags: [v("--timeout", "Stop waiting after this long; the ask stays open")],
     pos: ["id?"],
     usage: "<id> [--timeout <n>s|<n>m|<n>h]",
   },
   "ask list": {
     summary: "List asks, one tab-separated row each",
-    flags: [b("--open"), v("--issue")],
+    flags: [b("--open", "Keep open asks only"), v("--issue", "Keep the asks bound to this issue", "KEY")],
     usage: "[--open] [--issue <KEY>]",
   },
   "ask withdraw": {
     summary: "Withdraw an open ask; --note is posted in the withdrawal reply on its Linear issue",
-    flags: [v("--note")],
+    flags: [v("--note", "A note posted in the withdrawal reply, at most 2000 characters", "text")],
     pos: ["id?"],
     usage: "<id> [--note <text>]",
   },
   "ask stats": {
     summary: "Ask counts, joins, states, time-to-answer and timeouts per issue",
     json: true,
-    flags: [v("--since")],
+    flags: [v("--since", "Count asks from this far back: <n>h or <n>d, up to 90d (default 7d)")],
     usage: "[--since <n>d|<n>h]",
   },
 } as const;

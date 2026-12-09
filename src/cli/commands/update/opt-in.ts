@@ -20,8 +20,8 @@ export const RELEASE_UPDATE_ROW = {
   json: true,
   usage: "[--check] [--to <tag>]",
   flags: [
-    { name: "--check", takesValue: false },
-    { name: "--to", takesValue: true },
+    { name: "--check", takesValue: false, summary: "Say whether an update is available and change nothing" },
+    { name: "--to", takesValue: true, valueName: "tag", summary: "Install that release instead: a pre-release, or an older one" },
   ],
 } as const satisfies Row;
 

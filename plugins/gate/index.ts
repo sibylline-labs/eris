@@ -139,17 +139,18 @@ export interface GateDefaults {
   readonly gateSummary?: string;
 }
 
-const v = <const N extends `--${string}`>(name: N) => ({ name, takesValue: true }) as const;
-const f = <const N extends `--${string}`>(name: N) => ({ name, takesValue: true, file: true }) as const;
-const r = <const N extends `--${string}`>(name: N) => ({ name, takesValue: true, repeatable: true }) as const;
-const rf = <const N extends `--${string}`>(name: N) => ({ name, takesValue: true, repeatable: true, file: true }) as const;
-const b = <const N extends `--${string}`>(name: N) => ({ name, takesValue: false }) as const;
+const named = (valueName: string | undefined) => (valueName ? { valueName } : {});
+const v = <const N extends `--${string}`>(name: N, summary: string, valueName?: string) => ({ name, takesValue: true, summary, ...named(valueName) }) as const;
+const f = <const N extends `--${string}`>(name: N, summary: string, valueName?: string) => ({ name, takesValue: true, file: true, summary, ...named(valueName) }) as const;
+const r = <const N extends `--${string}`>(name: N, summary: string, valueName?: string) => ({ name, takesValue: true, repeatable: true, summary, ...named(valueName) }) as const;
+const rf = <const N extends `--${string}`>(name: N, summary: string, valueName?: string) => ({ name, takesValue: true, repeatable: true, file: true, summary, ...named(valueName) }) as const;
+const b = <const N extends `--${string}`>(name: N, summary: string) => ({ name, takesValue: false, summary }) as const;
 
 /** The rows of `eris gate monotone`, `schema` and `remediate`, which a build composes through `GateDefaults.subcommands`; their code is subcommands.ts. */
 export const GATE_SUBCOMMAND_ROWS = {
   "gate monotone": {
     summary: "Exit 3 when the surfaces.yml diff, a surface vocabulary or a review skill widens the bar (tighter passes)",
-    flags: [v("--base"), v("--registry"), v("--issue")],
+    flags: [v("--base", "The ref to compare against, at its merge-base with HEAD", "ref"), v("--registry", "The surfaces registry file; .claude/surfaces.yml by default", "file"), v("--issue", "The issue whose passing surface-widen receipt lets a wider diff through", "KEY")],
     usage: "--base <ref> [--registry <file>] [--issue <KEY>]",
   },
   "gate schema": {
@@ -159,7 +160,7 @@ export const GATE_SUBCOMMAND_ROWS = {
   },
   "gate remediate": {
     summary: "Launch the doctrine's bounded remediation round for a failing gate, or hand off at max_rounds",
-    flags: [v("--issue"), v("--on"), v("--doctrine"), v("--cwd"), v("--actor")],
+    flags: [v("--issue", "The issue whose gate failed", "KEY"), v("--on", "Which failure to remediate: final-gates-fail or unlock-gate-fail", "final-gates-fail|unlock-gate-fail"), v("--doctrine", "The doctrine file; the pulled org doctrine when a build supplies it", "file"), v("--cwd", "The directory the remediation round runs in", "dir"), v("--actor", "Who is recording the round", "who")],
     usage: "--issue <KEY> --on final-gates-fail|unlock-gate-fail [--doctrine <file>] [--cwd <dir>] [--actor <who>]",
   },
 } as const;
@@ -172,22 +173,22 @@ const ROWS = {
   "gate record": {
     summary: "Append a gate-receipt@v2 comment to an issue (or gate-receipt@v3 when stamped with --mandate)",
     flags: [
-      v("--issue"),
-      v("--verdict"),
-      f("--artifact"),
-      r("--rubric"),
-      f("--doctrine"),
-      v("--impact"),
-      v("--authorized"),
-      v("--mandate"),
-      r("--evidence"),
-      rf("--log"),
-      rf("--test-run"),
-      rf("--e2e"),
-      rf("--review-report"),
-      rf("--screenshot"),
-      rf("--video"),
-      v("--actor"),
+      v("--issue", "The issue the receipt is appended to (required)", "KEY"),
+      v("--verdict", "PASS, AMENDED or BLOCKING; derived from a review report when omitted"),
+      f("--artifact", "The file the receipt hashes and names", "path"),
+      r("--rubric", "A rubric the artifact was judged against, repeated for each", "name@version"),
+      f("--doctrine", "The doctrine file whose active posture the receipt snapshots", "path"),
+      v("--impact", "Propose the issue's user-impact class"),
+      v("--authorized", "The grant behind the receipt; the only way to lower a U2 or U3 class", "grant"),
+      v("--mandate", "A signed mandate handle; ERIS_MANDATE when --authorized is absent", "handle"),
+      r("--evidence", "A line of supporting evidence, repeated for each", "text"),
+      rf("--log", "A log file carried as evidence, repeated for each"),
+      rf("--test-run", "A test-run file carried as evidence, repeated for each"),
+      rf("--e2e", "An end-to-end run file carried as evidence, repeated for each"),
+      rf("--review-report", "A review-report@1 file carried as evidence, repeated for each"),
+      rf("--screenshot", "A screenshot uploaded as evidence, repeated for each"),
+      rf("--video", "A video uploaded as evidence, repeated for each"),
+      v("--actor", "Who is recording the receipt; resolved from the session by default", "who"),
     ],
     pos: ["gate?"],
     usage:
@@ -195,57 +196,57 @@ const ROWS = {
   },
   "gate skip": {
     summary: "Append a SKIPPED gate receipt that names its reason and the grant (human, doctrine, repo, or signed mandate) behind it",
-    flags: [v("--issue"), v("--reason"), v("--authorized"), v("--mandate"), f("--artifact"), f("--doctrine"), v("--impact"), v("--actor")],
+    flags: [v("--issue", "The issue the skip is recorded on (required)", "KEY"), v("--reason", "Why the gate is not run, 12 characters or more", "why"), v("--authorized", "The grant behind the skip: a human grant, doctrine:<posture> or repo:no-eris-yaml", "grant"), v("--mandate", "A signed mandate handle; ERIS_MANDATE when --authorized is absent", "handle"), f("--artifact", "The file the skip receipt hashes and names (required)", "path"), f("--doctrine", "The doctrine file a doctrine grant is read against", "path"), v("--impact", "Propose the issue's user-impact class"), v("--actor", "Who is recording the skip; resolved from the session by default", "who")],
     pos: ["gate?"],
     usage: "<gate> --issue <KEY> --reason <why> (--authorized <grant> | --mandate <handle>) --artifact <path> [--doctrine <path>] [--impact U0|U1|U2|U3] [--actor <who>]",
   },
   "gate ci": {
     summary: "The required PR check: route a pull_request event by issue key and run the gate legs under the org's hosted policy, GET-only",
-    flags: [f("--event"), v("--registry")],
+    flags: [f("--event", "The pull_request event file; $GITHUB_EVENT_PATH by default", "file"), v("--registry", "The surfaces registry file; .claude/surfaces.yml by default", "path")],
     usage: "[--event <file>] [--registry <path>]",
   },
   "gate check": {
     summary: "Exit non-zero unless every named gate's latest receipt passes, or (--unlock) a one-way action is unlocked or human-signed",
     flags: [
-      v("--issue"),
-      v("--gates"),
-      v("--profile"),
-      f("--profiles"),
-      f("--doctrine"),
-      f("--ladder"),
-      v("--expect"),
-      f("--burden"),
-      v("--base"),
-      v("--pr"),
-      b("--asks"),
-      b("--dry-run"),
-      v("--effort"),
-      v("--head-sha"),
-      v("--diff-sha256"),
-      v("--unlock"),
-      v("--registry"),
-      v("--target"),
-      v("--effect-kind"),
-      b("--announce"),
+      v("--issue", "The issue whose receipts are read (required)", "KEY"),
+      v("--gates", "The gates that must pass"),
+      v("--profile", "A work profile whose required gates must pass", "name"),
+      f("--profiles", "A YAML map of profile name to gate list, instead of the org's", "file"),
+      f("--doctrine", "The doctrine file; the pulled org doctrine when a build supplies it", "file"),
+      f("--ladder", "The rung ladder file; the build's own by default", "file"),
+      v("--expect", "Re-read until a listing holds every one of these comment ids"),
+      f("--burden", "A rubric of the evidence the changed surfaces owe (needs --base)", "rubric.yaml"),
+      v("--base", "The ref changes are measured from; origin/main for an unlock", "ref"),
+      v("--pr", "Also read the open blocking asks bound to this pull request", "N"),
+      b("--asks", "Print the open blocking asks bound to the issue"),
+      b("--dry-run", "Print the skips a profile would record and record nothing"),
+      v("--effort", "The least review effort a report must record", "low|medium|high|max"),
+      v("--head-sha", "The commit a review report's target must match", "sha"),
+      v("--diff-sha256", "The diff digest a review report's target must match", "sha256"),
+      v("--unlock", "Check that a one-way action is unlocked or human-signed", "merge|deploy|effect"),
+      v("--registry", "The surfaces registry file; .claude/surfaces.yml by default", "file"),
+      v("--target", "The repo a deploy unlock is for", "owner/repo"),
+      v("--effect-kind", "The kind of effect an effect unlock is for", "kind"),
+      b("--announce", "Record idempotent unlocked-<action> receipts on each crossed ledger"),
     ],
     usage:
       "--issue <KEY> (--gates <a,b,...> | --profile <name> [--profiles <file>] | --unlock merge|deploy|effect [--base <ref>] [--head-sha <sha>] [--registry <file>] [--target <owner/repo>] [--effect-kind <kind>] [--announce]) [--doctrine <file>] [--ladder <file>] [--expect <comment-id,...>] [--burden <rubric.yaml> --base <ref>] [--pr <N>] [--asks] [--dry-run] [--effort low|medium|high|max] [--head-sha <sha>] [--diff-sha256 <sha256>]",
   },
   "surface lock": {
     summary: "Stop a surface from unlocking any one-way action: a human write, recorded on the surface's ledger issue",
-    flags: [v("--reason"), v("--authorized"), f("--registry"), v("--actor")],
+    flags: [v("--reason", "Why the surface is locked", "why"), v("--authorized", "The human grant behind the lock", "grant"), f("--registry", "The surfaces registry file; .claude/surfaces.yml by default", "path"), v("--actor", "Who is recording the lock; resolved from the session by default", "who")],
     pos: ["name?"],
     usage: "<name> --reason <why> --authorized <grant> [--registry <path>] [--actor <who>]",
   },
   "surface unlock": {
     summary: "Lift a surface lock: a human write, recorded on the surface's ledger issue",
-    flags: [v("--reason"), v("--authorized"), f("--registry"), v("--actor")],
+    flags: [v("--reason", "Why the lock is lifted", "why"), v("--authorized", "The human grant behind lifting the lock", "grant"), f("--registry", "The surfaces registry file; .claude/surfaces.yml by default", "path"), v("--actor", "Who is recording the unlock; resolved from the session by default", "who")],
     pos: ["name?"],
     usage: "<name> --authorized <grant> [--reason <why>] [--registry <path>] [--actor <who>]",
   },
   "surface digest": {
     summary: "One row per registry surface of the unlocked one-way actions in a window, then one '@digest' line",
-    flags: [v("--since"), f("--registry")],
+    flags: [v("--since", "The window to count unlocks over, <n>h or <n>d (24h by default)"), f("--registry", "The surfaces registry file; .claude/surfaces.yml by default", "path")],
     usage: "[--since <n>h|<n>d] [--registry <path>]",
   },
 } as const;

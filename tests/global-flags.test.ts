@@ -22,7 +22,7 @@ const own = definePlugin({
   name: "own",
   rows: {
     own: { impl: "ts", summary: "A fixture whose verb declares --json" },
-    "own lint": { summary: "Print whether --json was passed to the verb", flags: [{ name: "--json", takesValue: false }] },
+    "own lint": { summary: "Print whether --json was passed to the verb", flags: [{ name: "--json", takesValue: false, summary: "A test flag" }] },
   },
   handlers: {
     own: async () => ownHandler,

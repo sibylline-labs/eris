@@ -12,7 +12,7 @@ export default definePlugin({
   rows: {
     widgets: { impl: "ts", summary: "Example plugin: ping and count widgets (ping, count)" },
     "widgets count": { summary: "Print N widgets", pos: ["n?"], usage: "<n>" },
-    "widgets ping": { summary: "Reply with a pong", json: true, flags: [{ name: "--name", takesValue: true }] },
+    "widgets ping": { summary: "Reply with a pong", json: true, flags: [{ name: "--name", takesValue: true, summary: "Who to greet" }] },
   },
   handlers: {
     widgets: async () => (await import("./handlers")).runWidgets,

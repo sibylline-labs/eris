@@ -234,7 +234,7 @@ describe("entitlement gating: a product the workspace has not bought renders as 
     const help = await run(["widgets", "ping", "--help"], { cli: pro, entitlements: new Set() });
     expect(help).toEqual({
       rc: 0,
-      stdout: "Usage: eris widgets ping [--name <value>]\n\nReply with a pong\n\nFlags:\n  --name <value>\n  --help, -h   Print this usage text\n\nLocked: part of the 'widgets-pro' product, which this workspace has not bought.\n",
+      stdout: "Usage: eris widgets ping [--name <value>]\n\nReply with a pong\n\nFlags:\n  --name <value>   Who to greet\n  --help, -h   Print this usage text\n\nLocked: part of the 'widgets-pro' product, which this workspace has not bought.\n",
       stderr: "",
     });
 
