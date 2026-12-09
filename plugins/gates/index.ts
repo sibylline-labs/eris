@@ -9,9 +9,9 @@ export default definePlugin({
     "gates init": {
       summary: "Scaffold the repo's Gates CI check: repo.org, .claude/surfaces.yml, .github/workflows/gates.yml (idempotent)",
       flags: [
-        { name: "--org", takesValue: true },
-        { name: "--apply-ruleset", takesValue: false },
-        { name: "--dry-run", takesValue: false },
+        { name: "--org", takesValue: true, valueName: "ulid", summary: "The org id; the signed-in org when omitted" },
+        { name: "--apply-ruleset", takesValue: false, summary: "Also create a repository ruleset requiring the 'gates' check" },
+        { name: "--dry-run", takesValue: false, summary: "Print what would be written or created; change nothing" },
       ],
       usage: "[--org <ulid>] [--apply-ruleset] [--dry-run]",
     },

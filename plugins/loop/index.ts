@@ -147,7 +147,7 @@ export function runtimesOf(defaults: LoopDefaults): ReadonlyArray<readonly [stri
 /** Each launch flag the build's runtimes declare, once. */
 export function runtimeFlagsOf(defaults: LoopDefaults): ReadonlyArray<LoopRuntimeFlag> {
   const seen = new Map<string, LoopRuntimeFlag>();
-  for (const [, rt] of runtimesOf(defaults)) for (const f of rt.flags ?? []) if (!seen.has(f.name)) seen.set(f.name, { name: f.name, takesValue: true });
+  for (const [, rt] of runtimesOf(defaults)) for (const f of rt.flags ?? []) if (!seen.has(f.name)) seen.set(f.name, { name: f.name, takesValue: true, ...(f.summary !== undefined ? { summary: f.summary } : {}) });
   return [...seen.values()];
 }
 
