@@ -45,6 +45,10 @@ const teamHooks = HeraCli.extensionHooks(teamArgs, [
   ),
 ]);
 
+const noteArgs = defineArgs({ flags: { tokenNote: flag.string({ summary: "Free text" }) } });
+const REMARK = defineExtension({ flags: noteArgs.flags, load: async () => noteHooks });
+const noteHooks = HeraCli.extensionHooks(noteArgs, [HeraCli.on(YAK_SUBMISSION, (body, a) => Effect.succeed({ ...body, note: a.tokenNote }))]);
+
 const openArgs = defineArgs({ flags: { only: flag.string({ summary: "Keep one issue" }) } });
 const OPEN = defineExtension({ flags: openArgs.flags, load: async () => openHooks });
 const openHooks = HeraCli.extensionHooks(openArgs, [
@@ -54,7 +58,7 @@ const openHooks = HeraCli.extensionHooks(openArgs, [
   }),
 ]);
 
-const cli = composeCli(REGISTRY, HANDLERS, [yakPlugin({ extends: { "yak issue": TEAM, "yak clusters": OPEN } })]);
+const cli = composeCli(REGISTRY, HANDLERS, [yakPlugin({ extends: { "yak issue": TEAM, "yak suggest": REMARK, "yak clusters": OPEN } })]);
 
 const cluster = (id: string, issue: string | null) => ({ id, kind: "report", summary: `about ${id}`, recent_count: 3, total_count: 4, last_seen: "2026-01-01T00:00:00Z", issue_identifier: issue, recent_by_status: { filed: 3, pending: 0, failed: 0 } });
 
@@ -101,6 +105,16 @@ describe("an extended filing verb", () => {
     const json = await run("--output", "json", "yak", "issue", "--summary", "s", "--body", "b", "--team", "ops");
     expect(json.stderr).toBe("");
     expect(JSON.parse(json.stdout)).toMatchObject({ delivered: true, id: "obs-1", team_seen: "ops" });
+  });
+
+  it("scrubs a secret out of the field a hook adds, and counts it", async () => {
+    /** When an added field skips the scrub, a token pasted into an extension's flag leaves the machine in the one field nothing redacts: observed in the POST body and the record's redaction count. */
+    const secret = `ghp${"_"}${"a1B2".repeat(9)}`;
+    const r = await run("--json", "yak", "suggest", "--summary", "s", "--body", "b", "--token-note", secret);
+    expect(bodies).toHaveLength(1);
+    expect(JSON.stringify(bodies[0])).not.toContain(secret);
+    expect(String(bodies[0]!.note)).toContain("redacted");
+    expect(JSON.parse(r.stdout).redactions).toMatchObject({ count: 1, skipped: false });
   });
 
   it("a refusal or a crash before the request sends nothing and exits 1, with nothing but the record on --output json", async () => {

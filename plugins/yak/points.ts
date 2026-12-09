@@ -56,7 +56,7 @@ const point = <T>(name: string): HeraCliHookPoint<T> => ({ _tag: "HeraCliHookPoi
 
 /** A filing verb's argv is parsed and nothing else has happened: a failure refuses the command as misuse, exit 1. */
 export const YAK_FILING = point<{ readonly verb: YakVerb }>("yak.filing");
-/** The wire body, redacted, keyed and validated. An added field is sent; a changed contract field is not. */
+/** The wire body, redacted, keyed and validated. An added field is scrubbed and sent; a changed contract field is not. */
 export const YAK_SUBMISSION = point<Readonly<Record<string, unknown>>>("yak.submission");
 /** The yak is delivered. A failure here is a `WARN`: the yak is stored, so the exit stays 0. */
 export const YAK_RECEIPT = point<YakReceiptView>("yak.receipt");

@@ -885,7 +885,7 @@ export async function submitYak(params: SubmitParams): Promise<SubmitResult> {
     ]);
   }
 
-  const redaction = summarizeRedactionCounts(redactionCounts, params.noRedact);
+  let redaction = summarizeRedactionCounts(redactionCounts, params.noRedact);
 
   // --- step 4: omit `evidence`/`repro` entirely when the (redacted) bytes
   // are empty — applied here, before derivation, so step 3 below already
@@ -1015,12 +1015,19 @@ export async function submitYak(params: SubmitParams): Promise<SubmitResult> {
 
   // The bytes measured are the bytes sent: `wire` is serialised once and is the
   // request body below. The ingress refuses strictly more than the cap.
-  // An extension adds fields; the contract's own are spread last, so the key still names what is sent.
+  // An extension adds fields. They are scrubbed like every other field, and the contract's own are
+  // spread last, so the key still names what is sent.
   const extended = params.hook === undefined ? undefined : await params.hook(YAK_SUBMISSION, parsed.data);
   if (extended !== undefined && !extended.ok) {
     return { status: "misuse", slug: extended.failure.slug, reason: extended.failure.what, fix: extended.failure.fix, idempotencyKey, redaction };
   }
-  const wire = JSON.stringify({ ...extended?.value, ...parsed.data });
+  let added: Readonly<Record<string, unknown>> = Object.fromEntries(Object.entries(extended?.value ?? {}).filter(([k]) => !Object.hasOwn(parsed.data, k)));
+  if (!params.noRedact) {
+    const addedR = redactDeep(added);
+    added = addedR.value;
+    redaction = summarizeRedactionCounts(mergeRedactionCounts([redactionCounts, addedR.counts]), false);
+  }
+  const wire = JSON.stringify({ ...added, ...parsed.data });
   const wireBytes = new TextEncoder().encode(wire).byteLength;
   if (wireBytes > YAK_REQUEST_MAX_BYTES) {
     return {

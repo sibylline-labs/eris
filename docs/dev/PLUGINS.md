@@ -415,8 +415,8 @@ The flags join the verb's parse, help, help JSON and completion. The hooks run a
 | `YAK_CLUSTERS` | the ranking is read | no ranking is printed, exit 1 |
 
 A `YAK_SUBMISSION` hook adds fields. The contract's own fields are written last, so it cannot change
-what the idempotency key names. An added field is sent as the hook returns it: the secret scrub has
-already run.
+what the idempotency key names. What it adds goes through the same secret scrub as the rest of the
+body, unless the caller passed `--no-redact`.
 
 ### Starting without node_modules
 
