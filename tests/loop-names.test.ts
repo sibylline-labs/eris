@@ -7,10 +7,10 @@
  */
 
 import { afterAll, describe, expect, it } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { LoopFailure } from "../plugins/loop/failure";
-import { checkCwd, normaliseCaller, normaliseContext, normaliseIssue, normaliseModel, normaliseReportTo, normaliseResumePrompt, normaliseSlug, sessionName, SESSION_RE } from "../plugins/loop/names";
+import { checkCwd, sessionRoot, normaliseCaller, normaliseContext, normaliseIssue, normaliseModel, normaliseReportTo, normaliseResumePrompt, normaliseSlug, sessionName, SESSION_RE } from "../plugins/loop/names";
 
 const REPO = resolve(import.meta.dir, "..");
 mkdirSync(join(REPO, "data", "scratch"), { recursive: true });
@@ -77,5 +77,36 @@ describe("checkCwd", () => {
     expect(run(() => checkCwd(join(SCRATCH, "nope"), home))).toBe("loop-usage/2");
     expect(run(() => checkCwd(home, home))).toBe("loop-usage/2");
     expect(run(() => checkCwd(join(SCRATCH, "home-link"), home))).toBe("loop-usage/2");
+  });
+});
+
+describe("sessionRoot", () => {
+  it("starts in repo.session_root: relative to the main checkout (from a worktree too), ~/, and refuses a root outside the repo's ancestry or at or above HOME", () => {
+    /** When the root resolves against a worktree, or may leave the repo's ancestry or reach HOME, a loop starts with the wrong project's settings or in an untrusted workspace after its claim was taken: observed on the resolved dir and each refusal's slug. */
+    const home = join(SCRATCH, "sr-home");
+    const ws = join(home, "dev", "org");
+    const repo = join(ws, "repo");
+    const wt = join(repo, ".claude", "worktrees", "x");
+    mkdirSync(wt, { recursive: true });
+    mkdirSync(join(home, "elsewhere"));
+    writeFileSync(join(wt, ".git"), `gitdir: ${join(repo, ".git", "worktrees", "x")}\n`);
+    const at = (dir: string, value: string | null) => {
+      writeFileSync(join(dir, "eris.yaml"), value === null ? "service: x\nrepo:\n  github: x\n" : `repo:\n  session_root: ${value}\n`);
+      return run(() => sessionRoot(dir, home));
+    };
+    expect(run(() => sessionRoot(join(home, "elsewhere"), home))).toBe(join(home, "elsewhere"));
+    expect(at(repo, null)).toBe(repo);
+    expect(at(repo, "..")).toBe(ws);
+    expect(at(wt, "..")).toBe(ws);
+    expect(at(repo, "~/dev")).toBe(join(home, "dev"));
+    expect(at(repo, ws)).toBe(ws);
+    expect(at(repo, ".")).toBe(repo);
+    expect(at(repo, "../../../elsewhere")).toBe("loop-usage/2");
+    expect(at(repo, "~")).toBe("loop-usage/2");
+    expect(at(repo, "../../../..")).toBe("loop-usage/2");
+    expect(at(repo, "./nope")).toBe("loop-usage/2");
+    expect(at(repo, "[a]")).toBe("loop-usage/2");
+    writeFileSync(join(repo, "eris.yaml"), "repo: [unclosed\n");
+    expect(run(() => sessionRoot(repo, home))).toBe("loop-usage/2");
   });
 });

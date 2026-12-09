@@ -71,6 +71,8 @@ successor's entry survives its predecessor's late hand-back.
 
 1. Normalise every operand. A refusal here (`loop-usage`, exit 2) has claimed, requested and spawned
    nothing. `--cwd` must be an absolute directory that is not `$HOME`; `--model` is required.
+   `repo.session_root` in `--cwd`'s `eris.yaml`, when set, is resolved here too (see
+   [Session root](#session-root)).
    `--runtime` is `claude` (the default) or a runtime the build supplies; anything else is refused.
 2. The `claude` CLI on PATH, then a yak id resolved to its issue.
 3. Unless `--force`: refuse while a local loop session on the issue is still at work. With
@@ -80,10 +82,29 @@ successor's entry survives its predecessor's late hand-back.
    is `linear-issue-claimed` (exit 3), naming the holder.
 6. The org's tree for `--cwd`'s org, pulled when the claim names a newer bundle; the loop's body; the
    prompt.
-7. `claude --bg <prompt> --name eris-loop-<slug>-<issue> --model <m>` in `--cwd`.
+7. `claude --bg <prompt> --name eris-loop-<slug>-<issue> --model <m>` in the session root (`--cwd`
+   unless `repo.session_root` names another).
 8. Bind the claim to the session (once more after 3 s when the gateway opened no agent session), then
    move the issue, and its parent, to In Progress while each is unstarted. A closed issue is never
    reopened; a failed move only warns.
+
+### Session root
+
+Claude Code takes its project settings, hooks and skills from the directory a session starts in. When
+an org keeps those in a workspace directory above its repos (a non-git `~/Development/<org>/.claude`),
+the repo says so in its `eris.yaml`:
+
+```yaml
+repo:
+  session_root: ..        # relative to the main checkout; also absolute or ~/…
+```
+
+`--cwd` stays the repo: the org, its tree, the origin and the build's env still read it. Only the
+session starts in the root, and its prompt gains a `Repo:` line naming the repo to work in. A relative
+value resolves against the repo's main checkout, so a worktree `--cwd` (whose `.git` file names the main
+checkout) resolves `..` to the same directory. The root must exist, must be the main checkout or a
+directory above it, and must sit below `$HOME`; anything else, or an `eris.yaml` that does not parse,
+is `loop-usage` before any claim. With no key the session starts in `--cwd`.
 
 Any failure during or after step 5 releases the reserved claim (`aborted`, best-effort by its claim id)
 before the verb stops, except `linear-issue-claimed` (another holder owns the issue).
@@ -163,6 +184,7 @@ Yak: <id>                                  (when launched from a yak id)
 Report to: <KEY> — the hand-back command below also posts your hand-back on <KEY>.
 Caller: <name>                             (--caller)
 Model: <model>                             (--model)
+Repo: <--cwd> — this session starts in <root> (repo.session_root); do the issue's work in the repo.
 Context: <one line>                        (--context)
 Claim: <id> — this loop holds <ISSUE>'s claim until its hand-back.
 Hand-back: post your hand-back once, with `eris loop hand-back <ISSUE> --claim <id> [--report-to <KEY>] < <file>` (the body on stdin): ...
