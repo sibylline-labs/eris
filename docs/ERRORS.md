@@ -1234,6 +1234,19 @@ The endpoint answered with a problem+json error carrying a subscribe link
 entitlement has lapsed. The `fix:` line is the link. Fix: subscribe through
 it, then run the command again.
 
+### socrates-export-refused
+
+`eris socrates export-review` wrote nothing: a doc has no `## Current` section,
+or the `--out` file cannot be read as UTF-8 or written, or its
+`socrates-review` markers are unpaired, repeated or out of order. The `fix:`
+line says which to repair.
+
+### socrates-export-truncated
+
+A warning. The `REVIEW.md` block reached its size limit and the later entries
+are not listed in it; the line says how many. `--output json` still carries
+every entry, split across criteria.
+
 ### socrates-refused
 
 The endpoint answered with a problem+json error and no subscribe link. The

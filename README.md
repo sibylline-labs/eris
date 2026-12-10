@@ -11,7 +11,7 @@ This build is the command line for a team running AI coding agents:
 | Commands | What they do |
 |---|---|
 | [`eris yak`](docs/YAK.md) | File an observation about the tooling itself: a broken command, a misleading doc, a missing capability |
-| `eris socrates` | Read the team's living docs and submit a decision for review |
+| `eris socrates` | Read the team's living docs, submit a decision for review, and [export them as review criteria](docs/SOCRATES-REVIEW.md) |
 | [`eris doctrine`](docs/DOCTRINE.md), [`eris gate`](docs/GATE.md), [`eris gates init`](docs/GATES.md) | The org's review policy, the receipts that show each gate ran, and the CI check that requires them |
 | [`eris loop`](docs/LOOP.md) | Run an issue as a background agent session that holds the issue's claim |
 | [`eris ask`](docs/ASK.md) | Put a question to the operator and wait for the answer |

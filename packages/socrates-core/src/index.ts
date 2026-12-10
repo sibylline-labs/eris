@@ -26,6 +26,7 @@ export * from "./entry-id";
 export * from "./issue-entry";
 export * from "./match";
 export * from "./render";
+export * from "./review-export";
 
 export * from "./rubric/definition";
 export * from "./rubric/policy";
