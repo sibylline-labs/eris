@@ -1504,6 +1504,24 @@ function run(options: StartBusOptions, paths: BusPaths, lock: DirLockHandle): Bu
  * anything when the socket path is too long for a unix socket, `bus-already-running` when another
  * daemon holds the home's lock, `bus-store-version` when a newer eris migrated `bus.sqlite`, and
  * `bus-store-corrupt` when its stored machine id is not one.
+ *
+ * @pragma:consumes
+ *   from: bus
+ *   consumes:
+ *     - linear.issue
+ *     - linear.comment
+ *     - linear.document
+ *     - gh.pull_request
+ *     - gh.pull_request_review
+ *     - gh.pull_request_review_comment
+ *     - gh.issue_comment
+ *     - gh.check_suite
+ *     - gh.workflow_run
+ *     - ask
+ *     - logfire.alert
+ *     - executor.event
+ *     - yak.checkpoint
+ *   role: handle
  */
 export const startBus = fn("Bus.start")(function* (options: StartBusOptions) {
   const paths = busPaths(options.dir);
