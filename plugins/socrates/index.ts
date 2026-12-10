@@ -1,6 +1,6 @@
 /**
  * The socrates plugin's manifest: `eris socrates submit`, `classify`,
- * `resolve`, `discover`, `consult`, `status`, `policy` and `evidence` as registry rows plus
+ * `resolve`, `discover`, `consult`, `export-review`, `status`, `policy` and `evidence` as registry rows plus
  * a handler thunk (docs/dev/PLUGINS.md).
  *
  * No `product`: every install has the verbs, and the endpoint answers an
@@ -133,6 +133,15 @@ export default definePlugin({
         { name: "--project", takesValue: true, valueName: "name", summary: "The enrolled project; required when the org enrols several" },
       ],
     },
+    "socrates export-review": {
+      summary: "Compile Canon and the project's decisions into review criteria",
+      json: true,
+      usage: "[--project <name>] [--out <path>]",
+      flags: [
+        { name: "--project", takesValue: true, valueName: "name", summary: "The enrolled project; required when the org enrols several" },
+        { name: "--out", takesValue: true, file: true, valueName: "path", summary: "Write the block into this file, such as REVIEW.md" },
+      ],
+    },
     "socrates status": {
       summary: "Print the pending count, the open review Epics and one candidate's state",
       json: true,
@@ -166,6 +175,7 @@ export default definePlugin({
   eris socrates consult                    {docs: [{doc, title, url, markdown, fetched_at,
                                             contract_version}], unavailable: [{doc, status, code,
                                             detail, settings?}], contract_version}
+  eris socrates export-review              {criteria: [{name, instructions}], omitted}
   eris socrates settings team              {project, override: {id, key}?, filing_team: {id, key,
                                             source}, contract_version}
   eris socrates settings policy            {policy: {rubric_version, version, source, policy_hash, policy,

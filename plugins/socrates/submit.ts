@@ -80,7 +80,7 @@ const UnfitText = Schema.Struct({ hypothesis: SocratesUnfit.fields.hypothesis, e
 export { type SocratesDeps } from "./client";
 
 /** WARN lines this module prints; each has a docs/ERRORS.md heading. */
-export type SocratesWarnSlug = "socrates-redacted" | "socrates-override-unused" | "socrates-override-unreported" | "socrates-reclassified";
+export type SocratesWarnSlug = "socrates-export-truncated" | "socrates-redacted" | "socrates-override-unused" | "socrates-override-unreported" | "socrates-reclassified";
 
 /** The vendor yak's own POST is bounded at 30s; this covers bun's start on top. */
 const YAK_TIMEOUT_MS = 40_000;
@@ -93,6 +93,8 @@ Commands:
   discover  List the commits in this repo since the processed-source cursor
   enrol     Enrol a Linear project in Socrates, or unenrol it (an org admin's)
   evidence  Print one stored evidence fragment, by the id submit printed
+  export-review
+            Compile Canon and the project's decisions into review criteria
   policy    Print the org's scoring policy, and refresh the cached copy
   resolve   Resolve a closed review Epic on the server and print what it did
   settings  Read and change the org's Socrates settings (policy, enrolment, health, usage, Canon, team)
@@ -251,9 +253,10 @@ export async function runSocrates(args: string[], ctx: VerbContext, deps: Socrat
     ctx.stdout.write(SOCRATES_USAGE);
     return 0;
   }
-  if (g.kind === "unknown") fail(ctx, "socrates-unknown-verb", `unknown socrates command '${g.sub}'`, "use: classify, consult, discover, enrol, evidence, policy, resolve, settings, status, submit\nrun 'eris socrates --help' for the command list");
+  if (g.kind === "unknown") fail(ctx, "socrates-unknown-verb", `unknown socrates command '${g.sub}'`, "use: classify, consult, discover, enrol, evidence, export-review, policy, resolve, settings, status, submit\nrun 'eris socrates --help' for the command list");
   if (g.sub === "classify") return (await import("./classify")).runClassify(g.rest, ctx, deps);
   if (g.sub === "consult") return (await import("./consult")).runConsult(g.rest, ctx, deps);
+  if (g.sub === "export-review") return (await import("./export-review")).runExportReview(g.rest, ctx, deps);
   if (g.sub === "resolve") return (await import("./resolve")).runResolve(g.rest, ctx, deps);
   if (g.sub === "discover") return (await import("./discover")).runDiscover(g.rest, ctx, deps);
   if (g.sub === "settings") return (await import("./settings")).runSettings(g.rest, ctx, deps);

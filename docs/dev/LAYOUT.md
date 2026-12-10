@@ -85,7 +85,7 @@ plugins/demeter/        # `eris demeter`: demeter.ts (the verbs), contract.ts, g
                         #   opencode.ts (attach) (docs/DEMETER.md)
 plugins/org-skills/     # `eris org-skills install`: org-skills.ts, checkout.ts (the skills repo through your git), wire.ts
                         #   (the links), binding.ts (which org a home is linked to), exclude.ts (docs/ORG-SKILLS.md)
-plugins/socrates/       # `eris socrates submit|classify|resolve|discover|consult|status|policy|evidence|settings`: index.ts (the manifest), submit.ts
+plugins/socrates/       # `eris socrates submit|classify|resolve|discover|consult|export-review|status|policy|evidence|settings`: index.ts (the manifest), submit.ts
                         #   (submit, its unfit and stamp rules, and the group dispatch), client.ts (the credentialed GET,
                         #   POST or PUT every endpoint verb shares), classify.ts (local rubric scoring, HAL override
                         #   links), answers.ts (the --answer/--override parsers classify and submit share), policy.ts
@@ -97,7 +97,8 @@ plugins/socrates/       # `eris socrates submit|classify|resolve|discover|consul
                         #   repo@sha:path#L provenance), evidence.ts (`evidence`: one stored fragment, read back),
                         #   resolve.ts (a closed review Epic, resolved on the server), discover.ts (first-parent
                         #   commits after the per-repo cursor in ~/.eris/socrates/cursors.json), consult.ts (a living
-                        #   doc, or a brief of six, read whole over the consult route), settings.ts (`settings team`, and the group's routing) and
+                        #   doc, or a brief of six, read whole over the consult route), export-review.ts (`export-review`: Canon and the
+                        #   decisions compiled into review criteria, docs/SOCRATES-REVIEW.md), settings.ts (`settings team`, and the group's routing) and
                         #   settings-panels.ts (`settings policy|enrolment|projects|health|usage|canon` over the settings read model, and `enrol`),
                         #   socrates-contract.v1.ts (the vendored submit contract, unfit included) and
                         #   socrates-contract.v1.verbs.ts (classify, policy, evidence, consult, resolve,
@@ -127,7 +128,7 @@ packages/bus-contract/  # the event bus wire contract, `eris/bus-contract`: src/
                         #   src/wire.ts (hub frames), src/channel.ts (session messages, leases, the credential screen)
 packages/socrates-core/ # Socrates living-doc surgery, `eris/socrates-core`: src/doc-surgery.ts (applyOps, the pure
                         #   splices and guards; writeDoc, the fetch-splice-check-write-verify pipe over an injected
-                        #   LinearDocPort; ensureDoc; parseTitle). Web APIs only: its tsconfig has no Bun/Node types.
+                        #   LinearDocPort; ensureDoc; parseTitle), src/review-export.ts (the review-criteria compiler). Web APIs only: its tsconfig has no Bun/Node types.
                         #   src/rubric/definition.ts (the rubric shape, answers schema, pure scorer), v1.ts, v2.ts, v3.ts (rubric@v1, @v2, @v3);
                         #   src/index.ts also serves RUBRICS / rubricFor(version)
                         # `eris skills install` (src/runtime/skills.ts) writes them where the skills CLI does;

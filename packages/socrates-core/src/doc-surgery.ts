@@ -224,7 +224,7 @@ interface Block {
   end: number;
 }
 
-function sections(lines: string[]): Section[] {
+export function sections(lines: string[]): Section[] {
   const heads = lines.flatMap((line, i) => {
     const m = H2_RE.exec(line);
     return m ? [{ name: `## ${m[1]}`, header: i }] : [];
@@ -242,7 +242,7 @@ function sections(lines: string[]): Section[] {
 }
 
 /** Entry blocks in `[start, end)`: an optional anchor line, a top-level bullet, and every indented or comment line after it. */
-function blocks(lines: string[], start: number, end: number): Block[] {
+export function blocks(lines: string[], start: number, end: number): Block[] {
   const out: Block[] = [];
   let cur: (Block & { anchorOnly: boolean }) | null = null;
   const close = () => {

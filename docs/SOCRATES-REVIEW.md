@@ -1,0 +1,39 @@
+# `eris socrates export-review`
+
+Turns the org's Canon and a project's Load-Bearing Decisions into criteria a PR reviewer checks. No
+model is involved: the same docs give the same text.
+
+```bash
+eris socrates export-review --project "<name>" --out REVIEW.md   # write the block into REVIEW.md
+eris socrates export-review --project "<name>"                    # print the block
+eris socrates export-review --project "<name>" --output json      # criteria records
+```
+
+An entry is exported when it is under `## Current` and its `superseded-by:` is `-`. Its title, hash and
+statement are exported; sources, scope and dates are not. A statement over 2000 characters is cut and
+says so; a block over 100000 characters leaves the later entries out and says how many.
+
+Only the lines between `<!-- socrates-review:begin -->` and `<!-- socrates-review:end -->` are
+rewritten. A file without them gets the block appended. Unpaired or repeated markers are refused.
+
+The exported text is your org's own. Read it before committing it to a repo that is more widely readable
+than the docs are.
+
+## Linear review criteria: GraphQL or MCP?
+
+A probe of Linear's public GraphQL endpoint: the schema has no review-criterion query or mutation.
+`reviewCriterionCreate`, `reviewCriterionUpdate`, `saveReviewCriterion` and `reviewCriteria` each fail
+validation, and schema introspection lists no such field. The probe was unauthenticated; no
+`actor=app` token was tried, and the SDK's published `schema.graphql` has no match either. Linear's
+hosted MCP server is the way in, through `save_review_criterion` and `list_review_criteria`.
+
+So eris does not call Linear. To sync, an agent with the Linear MCP server:
+
+1. runs the `--output json` form,
+2. calls `list_review_criteria`, and
+3. calls `save_review_criterion` for each record, passing the `id` of the criterion with the same
+   `name` when there is one. A numbered criterion that the output no longer has (such as `Org Canon 3`)
+   is disabled with `enabled: false`.
+
+A criterion takes a name of up to 80 characters and instructions of up to 10000, and the records fit
+both. A workspace holds a limited number of criteria (`list_review_criteria` reports `maxCriteria`).
