@@ -84,6 +84,23 @@ describe("eris loop resume", () => {
     expect(w.childEnvs().at(-1)).toMatchObject({ ERIS_CALLER_SESSION: "tpm-2" });
   });
 
+  it("replaces an earlier launch's identity settings on resume, and keeps a session's own --settings alone", async () => {
+    /** When the job's respawn flags carry the last launch's identity settings, a resume wakes the last caller; when ours is added beside a session's own --settings, one replaces the other: observed on the --resume argv. */
+    await launch();
+    const settingsOf = (): string[] => {
+      const argv = w.calls().at(-1)!;
+      return argv.flatMap((a, i) => (a === "--settings" ? [argv[i + 1]!] : []));
+    };
+    w.setJob("job00001", { state: "done", respawnFlags: ["--settings", '{"env":{"ERIS_CALLER_SESSION":"stale"}}', "--model", "sonnet"] });
+    const defaults: LoopDefaults = { ...LOOP_DEFAULTS, launchEnv: async () => ({ ok: true, value: { ERIS_CALLER_SESSION: "tpm-2" } }) };
+    expect((await loop(w, ["resume", "ABC-7"], { defaults })).rc).toBe(0);
+    expect(settingsOf()).toHaveLength(1);
+    expect(JSON.parse(settingsOf()[0]!)).toMatchObject({ env: { ERIS_CALLER_SESSION: "tpm-2" } });
+    w.setJob("job00002", { state: "done", respawnFlags: ["--settings", "own.json"] });
+    expect((await loop(w, ["resume", "job00002"], { defaults })).rc).toBe(0);
+    expect(settingsOf()).toEqual(["own.json"]);
+  });
+
   it("re-binds the claim this session holds to the resumed session, and tells it the claim again", async () => {
     /** When a resume reserves anew although its own claim is held (or does not re-bind it), the claim is held by a dead session or refused by itself: observed on the claim requests, the ledger and the continuation prompt. */
     await launch();
