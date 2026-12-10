@@ -12,11 +12,14 @@
  *  - `completed` is returned only for a decoded, validated payload whose `headSha` is the target head;
  *    a review of another head is never a pass (`not-requested`, or `in-progress` while a trigger waits).
  *  - The visible `**Linear Review** · N open` header, when present, must equal `findings.length`.
- *  - Anything this module cannot read (malformed base64 or JSON, an unknown `version`, a payload past
- *    `METADATA_MAX_CHARS`, an unrecognised state) is `unknown`, never a pass.
+ *  - Anything this module cannot read (malformed base64 or JSON, a payload `ReviewMetadata` does not
+ *    decode, a payload past `METADATA_MAX_CHARS`, an unrecognised state) is `unknown`, never a pass.
  *  - A receipt binds to a head only through exactly one `pr: <N> @ <40-hex>` evidence line.
  */
 
+import { HeraSchema } from "@sibylline-labs/hera/schema";
+import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
 import type { GateReceipt } from "./receipt";
 
 /** The gate a Linear Review receipt is recorded under. */
@@ -91,8 +94,6 @@ export type DecodedMetadata =
       readonly findings: ReadonlyArray<LinearReviewFinding> | null;
     };
 
-const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
-
 /** Strict base64 to UTF-8 text, or null: standard or URL-safe alphabet, optional padding, never a dangling sextet. */
 function strictBase64(b64: string): string | null {
   if (b64.length === 0 || b64.length > METADATA_MAX_CHARS) return null;
@@ -107,18 +108,33 @@ function strictBase64(b64: string): string | null {
   }
 }
 
-/** The finding list, validated; null when any entry is not a finding. */
-function findingsOf(raw: unknown): LinearReviewFinding[] | null {
-  if (!Array.isArray(raw)) return null;
-  const out: LinearReviewFinding[] = [];
-  for (const f of raw) {
-    if (!isRecord(f) || typeof f.id !== "string" || f.id === "") return null;
-    const title = typeof f.title === "string" ? f.title.replace(/\s+/g, " ").trim().slice(0, TITLE_MAX) : "";
-    const severity = typeof f.severity === "string" && /^[a-z-]{1,20}$/.test(f.severity) ? f.severity : "unknown";
-    out.push({ id: f.id, title, severity });
-  }
-  return out;
-}
+const Sha40 = Schema.String.check(Schema.isPattern(SHA40, { expected: "a 40-hex commit sha" }));
+
+/** One finding as Linear Review writes it; only the fields a receipt names are read. */
+const ReviewFinding = Schema.Struct({
+  id: Schema.String.check(Schema.isMinLength(1)),
+  title: Schema.optionalKey(Schema.String),
+  severity: Schema.optionalKey(Schema.String),
+});
+
+/** The `linear:sourceMetadata` payload: version 1 of `pullRequestReviewMetadata`; other keys are stripped. */
+export const ReviewMetadata = Schema.Struct({
+  pullRequestReviewMetadata: Schema.Struct({
+    version: Schema.Literal(1),
+    runState: Schema.optionalKey(Schema.String),
+    headSha: Schema.optionalKey(Sha40),
+    findings: Schema.optionalKey(Schema.Array(ReviewFinding)),
+  }),
+});
+
+const decodeReviewMetadata = HeraSchema.decodeResult(ReviewMetadata);
+
+/** A decoded finding with its title bounded and an unknown severity named so. */
+const findingOf = (f: typeof ReviewFinding.Type): LinearReviewFinding => ({
+  id: f.id,
+  title: (f.title ?? "").replace(/\s+/g, " ").trim().slice(0, TITLE_MAX),
+  severity: f.severity !== undefined && /^[a-z-]{1,20}$/.test(f.severity) ? f.severity : "unknown",
+});
 
 /** The `linear:sourceMetadata` payload of a comment body: none, invalid (why), or its review fields. */
 export function decodeSourceMetadata(body: string): DecodedMetadata {
@@ -132,22 +148,10 @@ export function decodeSourceMetadata(body: string): DecodedMetadata {
   } catch {
     return { kind: "invalid", why: "the sourceMetadata payload is not JSON" };
   }
-  if (!isRecord(parsed) || !isRecord(parsed.pullRequestReviewMetadata)) return { kind: "invalid", why: "the sourceMetadata payload has no pullRequestReviewMetadata" };
-  const prm = parsed.pullRequestReviewMetadata;
-  if (prm.version !== 1) return { kind: "invalid", why: `pullRequestReviewMetadata.version ${JSON.stringify(prm.version)} is not 1` };
-  const runState = typeof prm.runState === "string" ? prm.runState : null;
-  if (prm.runState !== undefined && runState === null) return { kind: "invalid", why: "runState is not a string" };
-  let headSha: string | null = null;
-  if (prm.headSha !== undefined) {
-    if (typeof prm.headSha !== "string" || !SHA40.test(prm.headSha)) return { kind: "invalid", why: "headSha is not a 40-hex commit sha" };
-    headSha = prm.headSha;
-  }
-  let findings: LinearReviewFinding[] | null = null;
-  if (prm.findings !== undefined) {
-    findings = findingsOf(prm.findings);
-    if (findings === null) return { kind: "invalid", why: "findings is not a list of findings" };
-  }
-  return { kind: "ok", runState, headSha, findings };
+  const decoded = decodeReviewMetadata(parsed);
+  if (Result.isFailure(decoded)) return { kind: "invalid", why: `the sourceMetadata payload is not pullRequestReviewMetadata v1: ${decoded.failure.message}` };
+  const prm = decoded.success.pullRequestReviewMetadata;
+  return { kind: "ok", runState: prm.runState ?? null, headSha: prm.headSha ?? null, findings: prm.findings === undefined ? null : prm.findings.map(findingOf) };
 }
 
 /** The Linear review link a comment body names, or null. */
