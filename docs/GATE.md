@@ -245,12 +245,67 @@ human, against `.claude/surfaces.yml` at the merge-base of `--base` (default `or
 - `--announce` records idempotent `unlocked-<action>` receipts on each crossed ledger (and on the
   issue itself) using a deterministic comment id derived from `(ledger, action, head, baseline)` and
   re-reading each surface's lock state immediately before writing.
+- `--pr <N>` names the pull request in a `linear-review` dispatch row (`<N>` when absent).
+
+#### External review gates (`linear-review`)
+
+A bar gate may be an external review: `linear-review` (or `linear-review:clean`) in a surface's
+`one_way_unlock.<action>` or the posture's `signoff.raise`. Its evidence is a review a third party
+ran, so it carries no `review-report@1` and is never judged as one. It passes when its latest
+receipt passes (`:clean` needs `PASS`; any other qualifier, such as `:max`, never passes) and is
+bound to the head through its one `pr: <N> @ <sha>` evidence line: the sha is the head, or an
+ancestor with only gate notes changed since. A receipt with no such line, or two that differ, reads
+`stale-head`.
+
+On a one-way merge whose bar holds `linear-review` without a passing head-bound receipt, the human
+path prints `@dispatch\tlinear-review\teris gate linear-review --issue <KEY> --pr <N>` beside any
+`adversarial-review` row. A receipt already recorded at the head (BLOCKING) is not re-dispatched:
+its findings go to a builder at a new head. A two-way merge prints no dispatch (`@unlock
+not-needed`), so no review is bought for it.
 
 ### Read lag
 
 The store's reads lag its writes by seconds to about a minute. `--expect <id,...>` (the ids
 `record` printed) makes `check` re-read, about 30 s in all, until one listing holds every id, and
 fail closed (`gate-receipt-unseen`) if none does.
+
+## linear-review
+
+```
+eris gate linear-review --issue <KEY> --pr <N> [--repo <owner/repo>] [--wait|--no-wait] [--timeout <sec>] [--poll <sec>] [--dry-run] [--actor <who>]
+```
+
+Requests a Linear Review (Manual mode) of pull request `<N>`'s head, waits for it, and records the
+`linear-review` receipt. It reads the PR's head and comments through `gh` (signed in, with read and
+comment access; `--repo` defaults to this checkout's `origin`) and posts `@linear review` at most
+once per head, since each run bills:
+
+| What the comments say for the head | What it does |
+|---|---|
+| a completed review of this head | records it, posting nothing |
+| a `@linear review` comment newer than every Linear Review comment | waits for it, posting nothing |
+| no review, or only a review of an older head | posts `@linear review` (an open PR only), then waits |
+| the latest review stopped (`review-stopped.svg`) | `gate-linear-review-stopped`, exit 3 |
+| the workspace is out of review credits | `gate-linear-review-credits`, exit 3 |
+| anything it cannot read (bad metadata, a count that disagrees, a new format) | `gate-linear-review-unknown`, exit 3 |
+
+A completed review is the Linear Review comment whose `<!-- linear:sourceMetadata:<base64> -->`
+payload names `pullRequestReviewMetadata.headSha` equal to the PR head, with its `findings[]`; when
+the comment shows `**Linear Review** · N open`, `N` must equal the findings listed. A review of
+another head is never read as this head's.
+
+It polls every `--poll` seconds (default 15) up to `--timeout` (default 600;
+`gate-linear-review-timeout`), and stops if the PR head moves meanwhile
+(`gate-linear-review-head-moved`). `--no-wait` reads once and exits 3 (`gate-linear-review-pending`)
+unless a completed review is already there. `--dry-run` prints the state and whether it would post,
+and records nothing.
+
+The receipt's artifact is a summary at `<git-dir>/eris/linear-review-<sha12>.md` (a file artifact;
+its copy rides in the record). Its verdict is `PASS` with no open finding and `BLOCKING` otherwise,
+and its evidence lines are `pr: <N> @ <headSha>` (the head binding `--unlock` reads), `review:
+<url>`, `findings: <n> open`, and one `finding: <severity> <id> <title>` per finding. stdout is one
+row, `linear-review\t<PASS|BLOCKING>\t<headSha>\t<n> open\t<receipt comment id>`, or one JSON
+object with `--output json`.
 
 ## remediate
 

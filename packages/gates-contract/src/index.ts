@@ -10,7 +10,7 @@
  *   - the effect-sentence engine (effect.ts) and the JSON Schema document (schema.ts);
  *   - `decodeResult` / `decodeResultStrict`, the value-stripping decode every problem line uses;
  *   - the `/v1/linear` and yak lookup replies (linear.ts), and the bounded 429 retry the verbs share
- *     (retry.ts);
+ *     (retry.ts), and the Linear Review comment parser and its external review gates (linear-review.ts);
  *   - the hosted org policy bundle (bundle.ts): its Schema, `bundle_sha`, and the files it is written
  *     to disk as; and the client for the hosted gates API (client.ts, docs/dev/GATES-CLIENT.md).
  *
@@ -42,3 +42,4 @@ export * from "./monotone";
 export * from "./ratchet";
 export * from "./ladder";
 export * from "./remediate";
+export * from "./linear-review";

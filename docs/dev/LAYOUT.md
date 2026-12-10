@@ -57,7 +57,7 @@ plugins/loop/           # `eris loop list|resolve|launch|status|resume|stop|reap
                         #   (the header), claude.ts (the background-job runtime: ~/.claude/jobs, claude --bg, stop, agents),
                         #   transitions.ts (In Progress and Todo moves), launch.ts, hand-back.ts, stop.ts, resume.ts, status.ts
                         #   (a job's state, in-flight calls, newest message), reap.ts and reap-worktrees.ts (docs/LOOP.md)
-plugins/gate/           # `eris gate record|skip|check|monotone|schema|remediate|ci`: index.ts (the manifest, and gatePlugin(defaults): the ladder file and the
+plugins/gate/           # `eris gate record|skip|check|monotone|schema|remediate|linear-review|ci`: index.ts (the manifest, and gatePlugin(defaults): the ladder file and the
                         #   org's pulled tree a build supplies), gate.ts (the command line and the one failure render), record.ts
                         #   (record and skip), check.ts (the statuses and the derived rows), artifact.ts and git.ts (where an
                         #   artifact lives, read through git), floor.ts, ladder.ts, burden.ts, surfaces.ts (the floor, the door rung,
@@ -69,7 +69,8 @@ plugins/gate/           # `eris gate record|skip|check|monotone|schema|remediate
                         #   reads off a surface's ledger) (docs/GATE.md); `eris surface lock|unlock|digest`: surface-verb.ts (the command
                         #   line), surface-lock.ts (a lock and its lift as ledger receipts), surface-digest.ts (the roll-up);
                         #   subcommands.ts (monotone, schema, remediate, composed through GateDefaults.subcommands) and
-                        #   remediate-run.ts (one bounded round: plan, launch, record)
+                        #   remediate-run.ts (one bounded round: plan, launch, record); linear-review.ts (`eris gate linear-review`:
+                        #   request a Linear Review of a PR head once, wait, record the head-bound receipt)
 plugins/gates/          # `eris gates init`: index.ts, gates.ts (the group), init.ts, init-templates.ts (the files it
                         #   writes), replace.ts (docs/GATES.md)
 plugins/ask/            # `eris ask`: index.ts (askPlugin(defaults): the asker and the pulled doctrine a build supplies),
@@ -123,7 +124,8 @@ packages/gates-contract/ # the doctrine policy: contract, `eris/gates-contract`:
                         #   src/schema.ts (the JSON Schema document), src/decode.ts (value-stripping decode),
                         #   src/bundle.ts (the hosted policy bundle, bundle_sha, its files), src/client.ts (the
                         #   hosted gates API client, docs/dev/GATES-CLIENT.md), src/linear.ts (the /v1/linear and
-                        #   yak lookup replies), src/retry.ts (the bounded 429 retry the verbs share)
+                        #   yak lookup replies), src/retry.ts (the bounded 429 retry the verbs share), src/linear-review.ts (the Linear Review comment
+                        #   parser and the external review gates)
 packages/bus-contract/  # the event bus wire contract, `eris/bus-contract`: src/envelope.ts (events, subjects and globs),
                         #   src/wire.ts (hub frames), src/channel.ts (session messages, leases, the credential screen)
 packages/socrates-core/ # Socrates living-doc surgery, `eris/socrates-core`: src/doc-surgery.ts (applyOps, the pure
