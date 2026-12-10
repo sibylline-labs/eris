@@ -117,6 +117,7 @@ export type { LoopDeps } from "../plugins/loop/deps";
 export { LoopFailure } from "../plugins/loop/failure";
 export type { Launched, LaunchInput } from "../plugins/loop/launch";
 export type { ComposePromptInput } from "../plugins/loop/prompt";
+export type { Multiplexer, RexCoords } from "../plugins/loop/rex";
 export type { LoopRuntime, LoopRuntimeEnv, LoopRuntimeFlag, LoopRuntimeFlags, LoopRuntimeSession } from "../plugins/loop/runtime";
 export type { RunJob, RunOptions, RunResult, Runner } from "./runtime/process";
 export { childEnv, nodeRunner, runMany, signalTree } from "./runtime/process";

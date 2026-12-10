@@ -1,34 +1,39 @@
 /**
- * reap.ts — `eris loop reap [--dry-run] [--repo <abs>]...`: stop finished loop sessions, release their
- * claims and orphaned reservations, then remove finished worktrees (reap-worktrees.ts). The last stdout
- * line is the `reap:` summary.
+ * reap.ts — `eris loop reap [--dry-run] [--repo <abs>]...`: stop finished loop sessions (legacy
+ * Claude jobs and Rex-hosted windows), release their claims and orphaned reservations, then remove
+ * finished worktrees (reap-worktrees.ts). The last stdout line is the `reap:` summary.
  *
  * Invariants:
- *  - only a background loop session (`eris-loop-<slug>-<issue>`, or a build's legacy prefix) in `done`
- *    or `blocked` is stopped; a working one is kept, and a session that is not a loop's is never touched;
- *  - a session-bound claim is released only when `claude agents` was read and its session is done,
- *    blocked or absent: a listing that could not be read releases nothing; an unbound reservation is
- *    released once its ledger `claimed_at` is `ORPHAN_RESERVATION_MS` old, so a launch between its
- *    reserve and its bind keeps its claim;
+ *  - only a background loop session (`eris-loop-<slug>-<issue>`, or a build's legacy prefix) in
+ *    `done` or `blocked` is stopped; for Rex sessions, only an exited/closed block or a live block
+ *    reporting `done`/`idle` with no claim bound to it is closed and dropped; a working one is kept
+ *    and its cwd protects its worktree, and a session that is not a loop's is never touched;
+ *  - a legacy session-bound claim is released only when `claude agents` was read and its session is
+ *    done, blocked or absent; a Rex-hosted Claude claim (`record.rex` / `multiplexer: "rex"`) is
+ *    released only when its Rex block is `exited` or `closed` (never on `live` or `unknown`);
+ *    an unbound reservation is released once its ledger `claimed_at` is `ORPHAN_RESERVATION_MS` old;
  *  - every ledger directory is walked (the primary, then a build's legacy ones) and each file is its
  *    own record, so a stale legacy record beside a fresh primary one is reaped on its own merits;
  *  - a `--repo` that is not an absolute directory refuses (`loop-usage`) before any child runs;
- *  - `--dry-run` runs no stop, release, remove or prune: it prints and counts what it would do.
+ *  - `--dry-run` runs no stop, close, release, remove or prune: it prints and counts what it would do.
  */
 
 import { readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import type { GatesEndpoint } from "eris/gates-contract";
-import { readClaimIn, recordPath, releaseClaim, RUNTIME } from "./claims";
+import { heldClaim, readClaimIn, recordPath, releaseClaim, RUNTIME } from "./claims";
 import { type AgentRow, claudeAgents, jobsDir, trimmed } from "./claude";
 import { endpoint, type Run, runChild, which } from "./deps";
+import { LoopFailure } from "./failure";
 import { checkCwd, loopOf } from "./names";
 import { busyProcessCwds, discoverRepoRoots, realpathOr, reapWorktrees } from "./reap-worktrees";
+import { dropRexRecord, listRexRecords, type RexBlockState, rexBlockState, rexClose, type RexRecord, rexStateWord } from "./rex";
 import { COMMAND_BUDGET_MS, inFlightCalls } from "./status";
 
 /** A reservation older than this whose launch never bound a session is orphaned. */
 export const ORPHAN_RESERVATION_MS = 15 * 60 * 1000;
 const REAPED_AGENT_STATES: ReadonlySet<string> = new Set(["done", "blocked"]);
+const REAPED_REX_PROGRAMS: ReadonlySet<string> = new Set(["done", "idle"]);
 
 interface SessionReap {
   stopped: number;
@@ -39,43 +44,83 @@ interface SessionReap {
   rows: ReadonlyArray<AgentRow>;
   /** False when `claude agents --json` could not be read: no row then proves nothing. */
   listed: boolean;
+  /** Observed Rex block state per indexed session id, reused by `reapClaims`. */
+  readonly rexStates: Map<string, RexBlockState>;
 }
 
-async function reapSessions(run: Run, dryRun: boolean, out: string[]): Promise<SessionReap> {
-  const n: SessionReap = { stopped: 0, failed: 0, kept_working: 0, stalled: 0, working_cwds: [], rows: [], listed: false };
-  const claude = which("claude", run.env);
-  const agents = await claudeAgents(run);
-  if (!agents.listed || claude === null) return n;
-  n.rows = agents.rows;
-  n.listed = true;
-  const budgetM = COMMAND_BUDGET_MS / 60_000;
-  for (const row of agents.rows) {
-    const [sid, name, state, kind, cwd] = [trimmed(row.id), trimmed(row.name), trimmed(row.state), trimmed(row.kind) || "background", trimmed(row.cwd)];
-    if (state === "working") {
+async function reapRexSessions(run: Run, records: ReadonlyArray<RexRecord>, dryRun: boolean, out: string[], n: SessionReap): Promise<void> {
+  for (const rec of records) {
+    const l = loopOf(rec.name, run.legacyPrefixes);
+    if (l === null) continue;
+    const state = await rexBlockState(run, rec.rex);
+    n.rexStates.set(rec.id, state);
+    if (state.kind === "unknown") {
+      if (rec.cwd !== "") n.working_cwds.push(realpathOr(rec.cwd));
+      continue;
+    }
+    const held = heldClaim(run.ledger, l.issue);
+    const claimBound = held !== null && held.record.session_id === rec.id;
+    const finishedLive = state.kind === "live" && state.program !== null && REAPED_REX_PROGRAMS.has(state.program) && !claimBound;
+    if (state.kind === "live" && !finishedLive) {
       n.kept_working += 1;
-      if (cwd !== "") n.working_cwds.push(realpathOr(cwd));
-      const stalled = sid === "" ? undefined : inFlightCalls(join(jobsDir(run.home), sid), run.now()).find((c) => c.stalled);
-      if (stalled !== undefined) {
-        n.stalled += 1;
-        out.push(`stalled session ${sid} (${name || "(unnamed)"}): ${stalled.kind} running ${Math.floor(stalled.elapsedS / 60)}m (exceeds ${budgetM}m budget): ${stalled.label}`);
-      }
+      if (rec.cwd !== "") n.working_cwds.push(realpathOr(rec.cwd));
       continue;
     }
-    if (kind !== "background" || sid === "" || !REAPED_AGENT_STATES.has(state) || loopOf(name, run.legacyPrefixes) === null) continue;
+    const word = rexStateWord(state);
     if (dryRun) {
-      out.push(`dry-run: stop session ${sid} (${name}, ${state})`);
+      out.push(`dry-run: stop Rex session ${rec.id} (${rec.name}, ${word})`);
       n.stopped += 1;
       continue;
     }
-    const stop = await runChild(run, [claude, "stop", sid]);
-    if (stop.kind === "exited" && stop.code === 0) {
-      out.push(`stopped session ${sid} (${name}, ${state})`);
+    try {
+      if (state.kind !== "closed") await rexClose(run, rec.rex);
+      dropRexRecord(run.home, rec.id);
+      out.push(`stopped Rex session ${rec.id} (${rec.name}, ${word})`);
       n.stopped += 1;
-    } else {
+    } catch (e) {
       n.failed += 1;
-      run.warn(`eris loop: could not stop session ${sid}: ${(stop.kind === "exited" ? stop.stderr.trim() : stop.why).slice(0, 200)}`);
+      run.warn(`eris loop: could not stop Rex session ${rec.id}: ${(e instanceof LoopFailure ? e.failure.what : (e as Error).message).slice(0, 200)}`);
     }
   }
+}
+
+async function reapSessions(run: Run, rexRecords: ReadonlyArray<RexRecord>, dryRun: boolean, out: string[]): Promise<SessionReap> {
+  const n: SessionReap = { stopped: 0, failed: 0, kept_working: 0, stalled: 0, working_cwds: [], rows: [], listed: false, rexStates: new Map() };
+  const claude = which("claude", run.env);
+  const agents = await claudeAgents(run);
+  if (agents.listed && claude !== null) {
+    n.rows = agents.rows;
+    n.listed = true;
+    const budgetM = COMMAND_BUDGET_MS / 60_000;
+    for (const row of agents.rows) {
+      const [sid, name, state, kind, cwd] = [trimmed(row.id), trimmed(row.name), trimmed(row.state), trimmed(row.kind) || "background", trimmed(row.cwd)];
+      if (state === "working") {
+        n.kept_working += 1;
+        if (cwd !== "") n.working_cwds.push(realpathOr(cwd));
+        const stalled = sid === "" ? undefined : inFlightCalls(join(jobsDir(run.home), sid), run.now()).find((c) => c.stalled);
+        if (stalled !== undefined) {
+          n.stalled += 1;
+          out.push(`stalled session ${sid} (${name || "(unnamed)"}): ${stalled.kind} running ${Math.floor(stalled.elapsedS / 60)}m (exceeds ${budgetM}m budget): ${stalled.label}`);
+        }
+        continue;
+      }
+      if (kind !== "background" || sid === "" || !REAPED_AGENT_STATES.has(state) || loopOf(name, run.legacyPrefixes) === null) continue;
+      if (dryRun) {
+        out.push(`dry-run: stop session ${sid} (${name}, ${state})`);
+        n.stopped += 1;
+        continue;
+      }
+      const stop = await runChild(run, [claude, "stop", sid]);
+      if (stop.kind === "exited" && stop.code === 0) {
+        out.push(`stopped session ${sid} (${name}, ${state})`);
+        n.stopped += 1;
+      } else {
+        n.failed += 1;
+        run.warn(`eris loop: could not stop session ${sid}: ${(stop.kind === "exited" ? stop.stderr.trim() : stop.why).slice(0, 200)}`);
+      }
+    }
+  }
+  if (rexRecords.length > 0) await reapRexSessions(run, rexRecords, dryRun, out, n);
   return n;
 }
 
@@ -118,6 +163,10 @@ async function reapClaims(run: Run, sess: SessionReap, dryRun: boolean, out: str
       const at = claimedAt(dir, issue, record.claimed_at);
       if (at === null || run.now() - at < ORPHAN_RESERVATION_MS) continue;
       why = "its launch never bound a session";
+    } else if (record.rex !== undefined || record.multiplexer === "rex") {
+      const state = sess.rexStates.get(record.session_id) ?? (record.rex !== undefined ? await rexBlockState(run, record.rex) : undefined);
+      if (state === undefined || (state.kind !== "exited" && state.kind !== "closed")) continue;
+      why = `its Rex session ${record.session_id} is ${rexStateWord(state)}`;
     } else {
       if (!sess.listed) continue;
       const row = agentRowFor(record.session_id, sess.rows);
@@ -144,9 +193,15 @@ async function reapClaims(run: Run, sess: SessionReap, dryRun: boolean, out: str
 export async function reapLoops(run: Run, opts: { readonly dryRun: boolean; readonly repos: ReadonlyArray<string> }): Promise<ReadonlyArray<string>> {
   const repos = opts.repos.map((raw) => checkCwd(raw, run.home));
   const out: string[] = [];
-  const sess = await reapSessions(run, opts.dryRun, out);
+  const rexRecords = listRexRecords(run.home);
+  const sess = await reapSessions(run, rexRecords, opts.dryRun, out);
   const [claimsReleased, claimsFailed] = await reapClaims(run, sess, opts.dryRun, out);
-  const roots = discoverRepoRoots(run, repos, sess.rows);
+  const roots = discoverRepoRoots(
+    run,
+    repos,
+    sess.rows,
+    rexRecords.map((r) => r.cwd),
+  );
   const busy = await busyProcessCwds(run);
   const w = await reapWorktrees(run, { roots, busy, working: sess.working_cwds, dryRun: opts.dryRun, out });
   out.push(

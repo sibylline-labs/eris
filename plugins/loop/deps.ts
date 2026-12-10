@@ -142,16 +142,21 @@ const DETAIL_MAX = 2000;
 /** A child's outcome: it exited (any code), or it never produced one. */
 export type ChildRun = { readonly kind: "exited"; readonly code: number; readonly stdout: string; readonly stderr: string } | { readonly kind: "failed"; readonly why: string };
 
-/** Run `argv` to completion, stdin closed, under a deadline; never throws. */
+/** Run `argv` to completion, stdin closed unless `input` is given, under a deadline; never throws. */
 export async function runChild(
   run: Run,
   argv: readonly string[],
-  opts: { cwd?: string; timeoutMs?: number; extraEnv?: Readonly<Record<string, string>> } = {},
+  opts: { cwd?: string; timeoutMs?: number; extraEnv?: Readonly<Record<string, string>>; input?: string } = {},
 ): Promise<ChildRun> {
   const timeoutMs = opts.timeoutMs ?? CHILD_TIMEOUT_MS;
   let res;
   try {
-    res = await runCommand(argv, { env: { ...childEnv(run.env, run.scrub), ...opts.extraEnv }, timeoutMs, ...(opts.cwd !== undefined ? { cwd: opts.cwd } : {}) });
+    res = await runCommand(argv, {
+      env: { ...childEnv(run.env, run.scrub), ...opts.extraEnv },
+      timeoutMs,
+      ...(opts.cwd !== undefined ? { cwd: opts.cwd } : {}),
+      ...(opts.input !== undefined ? { input: opts.input } : {}),
+    });
   } catch (e) {
     return { kind: "failed", why: `could not run ${argv[0] ?? ""}: ${(e as Error).message}` };
   }

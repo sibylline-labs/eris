@@ -99,6 +99,8 @@ const ROWS = {
       v("--cwd", "The target repo (absolute, not $HOME); its org's policy is used", "abs"),
       v("--model", "Claude's model: an alias such as sonnet or opus, or a full name", "m"),
       v("--runtime", "The runtime the session runs on: claude (the default), or one this build supplies", "name"),
+      v("--multiplexer", "Where the session runs: auto (Rex >= 1.0 else legacy), rex, or legacy", "auto|rex|legacy"),
+      v("--rex-session", "The Rex session label to open loop windows in (default: eris-loops)", "label"),
       REPORT_TO,
       v("--caller", "The launching session's name, for the loop to message", "name"),
       v("--context", "One line of context for the loop, at most 1024 characters", "text"),
@@ -106,8 +108,10 @@ const ROWS = {
       b("--force", "Launch beside a live session; release the prior claim"),
       UNCLAIMED,
     ],
-    usage: "<loop> <ISSUE|YAK-ID> --cwd <abs> --model <m> [--runtime <name>] [--report-to <KEY>] [--caller <name>] [--context <text>] [--stack-on <PR>] [--force] [--unclaimed]",
+    usage: "<loop> <ISSUE|YAK-ID> --cwd <abs> --model <m> [--runtime <name>] [--multiplexer <auto|rex|legacy>] [--rex-session <label>] [--report-to <KEY>] [--caller <name>] [--context <text>] [--stack-on <PR>] [--force] [--unclaimed]",
   },
+  "loop open": { summary: "Focus a Rex loop's block and select its window in the connected Rex app", json: true, pos: ["ref"], usage: "<ref>" },
+  "loop attach": { summary: "Alias for 'loop open': focus a Rex loop's block and select its window in Rex", json: true, pos: ["ref"], usage: "<ref>" },
   "loop resume": {
     summary: "Continue a finished loop session, holding its claim again",
     json: true,
@@ -141,7 +145,8 @@ const ROWS = {
 
 const JSON_FIX = `  eris loop list                           {loops}
   eris loop resolve                        {issue, yak?}
-  eris loop launch                         {issue, slug, session, runtime, model, claimId?, yak?}
+  eris loop launch                         {issue, slug, session, runtime, model, claimId?, yak?, stackOn?, rex?}
+  eris loop open|attach                    {session, name, rex}
   eris loop resume|stop|reap               {lines}
   eris loop hand-back                      {lines, failed}
 `;

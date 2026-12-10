@@ -20,6 +20,7 @@ import { type LoopDefaults, type LoopRows, loopRows, runtimeFlagsOf, runtimesOf 
 import { handBack } from "./hand-back";
 import { launchLoop, launchReceipt } from "./launch";
 import { normaliseIssue } from "./names";
+import { openLoop, openReceipt } from "./open";
 import { reapLoops } from "./reap";
 import { resumeLoop } from "./resume";
 import { loopStatus } from "./status";
@@ -67,8 +68,27 @@ async function runLaunch(ROWS: LoopRows, args: string[], ctx: VerbContext, defau
     unclaimed: f["--unclaimed"],
     runtime: f["--runtime"],
     runtimeFlags,
+    multiplexer: f["--multiplexer"],
+    rexSession: f["--rex-session"],
   });
   ctx.stdout.write(ctx.format === "json" ? `${JSON.stringify(r)}\n` : `${launchReceipt(r)}\n`);
+  return 0;
+}
+
+async function runOpen(
+  ROWS: LoopRows,
+  verb: "open" | "attach",
+  args: string[],
+  ctx: VerbContext,
+  defaults: LoopDefaults,
+  deps: LoopDeps,
+): Promise<number> {
+  const path = verb === "open" ? "loop open" : "loop attach";
+  const a = readArgs(ROWS, path, args, ctx, { help: verb === "open" ? HELP.open : HELP.attach });
+  if (a === null) return 0;
+  const run = runOf(ctx, defaults, deps);
+  const r = await openLoop(run, a.pos[0]);
+  ctx.stdout.write(ctx.format === "json" ? `${JSON.stringify(r)}\n` : `${openReceipt(r, run.legacyPrefixes)}\n`);
   return 0;
 }
 
@@ -149,6 +169,10 @@ export function loopHandler(defaults: LoopDefaults = {}, deps: LoopDeps = {}): V
           return await runList(ROWS, g.rest, ctx, defaults, deps);
         case "launch":
           return await runLaunch(ROWS, g.rest, ctx, defaults, deps);
+        case "open":
+          return await runOpen(ROWS, "open", g.rest, ctx, defaults, deps);
+        case "attach":
+          return await runOpen(ROWS, "attach", g.rest, ctx, defaults, deps);
         case "resume":
           return await runResume(ROWS, g.rest, ctx, defaults, deps);
         case "stop":

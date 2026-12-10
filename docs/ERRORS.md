@@ -1613,9 +1613,10 @@ spawned. Pass the issue key instead, or re-run once the yak has an issue. Exit 2
 
 An `eris loop` operand was refused before anything was claimed, requested or spawned: a loop name with
 `/`, `\` or `..`, an issue that is not a key, a `--cwd` that is relative, missing or `$HOME`, a missing
-`--model`, a `--context` or `--prompt` over 1,024 characters, a blank or oversized hand-back, a loop body
-off its caps, or the `claude` CLI not on PATH. The block names the operand. Correct it and re-run
-(`eris loop <command> --help`). Exit 2.
+`--model`, an invalid `--multiplexer` or `--rex-session`, a `--context` or `--prompt` over 1,024
+characters, a blank or oversized hand-back, a loop body off its caps, `loop open` on a headless session
+with no Rex coordinates, or the `claude` CLI not on PATH. The block names the operand. Correct it and
+re-run (`eris loop <command> --help`). Exit 2.
 
 ### loop-unknown
 
@@ -1625,10 +1626,13 @@ re-run. Exit 2.
 
 ### loop-launch-failed
 
-The `claude` CLI failed to start or stop a background session: it exited non-zero, printed no
-`backgrounded · <id> · <name>` receipt, timed out, or could not run. A launch that had claimed the issue
-released the claim (`aborted`, the reason as its body) before failing. Fix what the detail names (the
-CLI, its background daemon, the working directory) and re-run. Exit 1.
+The runtime or Rex multiplexer failed to start, open, send to, or stop a session: `claude` exited
+non-zero, printed no `backgrounded · <id> · <name>` receipt, timed out, or could not run; or
+`--multiplexer rex` was asked while `rex` was absent, `< 1.0.0`, stopped, or the selected runtime had
+no attach command; or a `rex` control call (`session.create`, `session.new_window`, `send --submit`,
+`block close`, `focus`, `do session.select`) failed. A launch that had claimed the issue released the
+claim (`aborted`, the reason as its body) before failing. Fix what the detail names (the runtime CLI,
+Rex server or app, the working directory) and re-run. Exit 1.
 
 ### loop-hand-back-failed
 
@@ -1639,8 +1643,9 @@ target that got nothing. Exit 1.
 
 ### loop-session-not-found
 
-A `<ref>` (a session id, its exact name, or the issue key of a loop session) names no background
-session under `~/.claude/jobs/`. `claude agents` lists the sessions there. Exit 2.
+A `<ref>` (a session id, a Rex block id, its exact name, or the issue key of a loop session) names no
+session under `~/.claude/jobs/`, `~/.eris/loop/rex/sessions/`, or any supplied runtime. `claude agents`
+and `rex session ls` list active sessions. Exit 2.
 
 ### loop-session-ambiguous
 
