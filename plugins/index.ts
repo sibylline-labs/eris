@@ -32,11 +32,15 @@ const gateSub =
 /** The gate verbs read the org's pulled, verified tree for their doctrine, profiles and policy sha. */
 const GATE_DEFAULTS: GateDefaults = {
   pulled: async (ctx, req) => (await import("./doctrine/pull")).pulledTree(ctx, req),
-  gateSummary: "Gate receipts on tracker issues (record, skip, check, monotone, schema, remediate, ci); not feature flags",
+  gateSummary: "Gate receipts on tracker issues (record, skip, check, monotone, schema, remediate, linear-review, ci); not feature flags",
   subcommands: {
     monotone: { row: GATE_SUBCOMMAND_ROWS["gate monotone"], run: gateSub("monotone") },
     schema: { row: GATE_SUBCOMMAND_ROWS["gate schema"], run: gateSub("schema") },
     remediate: { row: GATE_SUBCOMMAND_ROWS["gate remediate"], run: gateSub("remediate") },
+    "linear-review": {
+      row: GATE_SUBCOMMAND_ROWS["gate linear-review"],
+      run: async (args, ctx) => (await import("./gate/linear-review")).linearReviewHandler(GATE_DEFAULTS)(args, ctx),
+    },
   },
 };
 

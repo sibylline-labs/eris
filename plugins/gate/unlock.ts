@@ -12,7 +12,9 @@
  *     the head, or an ancestor of it with only gate notes changed since (git.ts `commitBoundToHead`);
  *     a review gate (`isReviewGate`) passes only on a review-report@1, qualified or not; a qualifier
  *     this build cannot judge never passes, and review-report evidence reads blocking unless `reviews`
- *     is supplied;
+ *     is supplied; an external review gate (`EXTERNAL_REVIEW_GATES`, `linear-review`) carries no
+ *     report: it binds to the head through its one `pr: <N> @ <sha>` evidence line, and takes only
+ *     the `:clean` qualifier;
  *   the surface's ledger issue holds a passing `audit-surfaces` receipt younger than `audit_ttl`, fewer
  *     than `change_budget` `unlocked-<action>` receipts since it, and an announcement for this head
  *     (or `--announce` writes it now, re-reading the lock first);
@@ -29,7 +31,8 @@
  * surface is locked, or the posture holds two-way doors for a human. A one-way merge whose
  * `adversarial-review` has no receipt bound to the head prints, on the human path only, the
  * `@dispatch` row that launches that review loop (`REVIEW_DISPATCH`), so the merging actor runs it;
- * a review already recorded at the head, or naming no commit, is never re-dispatched.
+ * likewise a bar `linear-review` prints the `eris gate linear-review` row (`LINEAR_REVIEW_DISPATCH`).
+ * A review already recorded at the head, or naming no commit, is never re-dispatched.
  *
  * Anything short of that falls back to a human: the issue's latest `door-signoff` signs it when it
  * passes with a human `--authorized` grant (never `doctrine:`), is bound to the PR head as a bar gate
@@ -44,6 +47,7 @@ import {
   DEFAULT_CHANGE_BUDGET,
   DEFINE_FUTURE_GATE,
   type DoctrinePolicy,
+  EXTERNAL_REVIEW_GATES,
   type DoctrineRead,
   GATE_INLINE_KINDS,
   GATE_REVIEW_EFFORTS,
@@ -54,6 +58,8 @@ import {
   type GatesEndpoint,
   decodePayload,
   isGateReviewReportEvidence,
+  LINEAR_REVIEW_GATE,
+  linearReviewHead,
   type ListedReceipt,
   listReceipts,
   policyHash,
@@ -98,6 +104,14 @@ export const DEFINE_FUTURE = DEFINE_FUTURE_GATE;
 
 /** The review loop a one-way merge dispatches when its bar lacks it. */
 export const REVIEW_DISPATCH = { gate: "adversarial-review", loop: "adversarial-review", runtime: "opencode", pool: "neon" } as const;
+
+/** The external Linear Review a one-way merge dispatches when its bar holds `linear-review` without a passing head-bound receipt. */
+export const LINEAR_REVIEW_DISPATCH = { gate: LINEAR_REVIEW_GATE } as const;
+
+/** The `eris gate linear-review` command a missing Linear Review on a one-way merge dispatches; `<N>` when the PR is not known. */
+export function linearReviewDispatch(issue: string, pr: number | undefined): string {
+  return `eris gate linear-review --issue ${issue} --pr ${pr ?? "<N>"}`;
+}
 
 export interface MergeDoor {
   readonly door: "one-way" | "two-way";
@@ -183,6 +197,8 @@ export interface UnlockInput {
   readonly base: string;
   /** The PR head the receipts must be bound to: omitted defaults to the checkout's HEAD. */
   readonly headSha?: string | undefined;
+  /** The pull request number, named in a `linear-review` dispatch row (`<N>` when absent). */
+  readonly pr?: number | undefined;
   /** The registry path, relative to the repo root. */
   readonly registry: string;
   /** For `deploy`: the `owner/repo` that owns the deployed system (hard rule: must match origin). */
@@ -300,6 +316,21 @@ function boundToHead(g: Git, top: string, artifact: GateArtifact, head: string):
   return commitBoundToHead(g, top, artifact.commit, head);
 }
 
+/** The commit a bar receipt was recorded at: an external review's `pr: <N> @ <sha>` line, else its git artifact's commit. */
+function receiptCommit(gate: string, receipt: GateReceipt): string | undefined {
+  if (EXTERNAL_REVIEW_GATES.has(gate)) return linearReviewHead(receipt)?.headSha;
+  const a = receipt.artifact;
+  return a._tag === "git" ? a.commit : undefined;
+}
+
+/** Whether a bar receipt is bound to `head` (`receiptCommit` at it, or an ancestor with only gate notes since). */
+function barBoundToHead(g: Git, top: string, gate: string, receipt: GateReceipt, head: string): Promise<CommitBound> {
+  if (!EXTERNAL_REVIEW_GATES.has(gate)) return boundToHead(g, top, receipt.artifact, head);
+  const sha = receiptCommit(gate, receipt);
+  if (sha === undefined) return Promise.resolve({ bound: false, why: "the receipt carries no single 'pr: <N> @ <sha>' evidence line" });
+  return commitBoundToHead(g, top, sha, head);
+}
+
 /** Whether `receipt` carries a text evidence line exactly `line`. */
 const carriesLine = (receipt: GateReceipt, line: string): boolean => receipt.evidence.some((e) => e.kind === "text" && "content" in e && e.content.split("\n").includes(line));
 
@@ -353,8 +384,8 @@ function reportsFor(receipt: GateReceipt, surface: Pick<MatchedSurface, "name" |
   return receipt.evidence.filter(isGateReviewReportEvidence).filter((e) => e.report.surface === surface.name && e.report.reviewer.vocabulary.path === surface.class_taxonomy);
 }
 
-/** A gate named for a review: `review` is one of its kebab segments (`adversarial-review`). */
-const isReviewGate = (gate: string): boolean => gate.split("-").includes("review");
+/** A gate named for a review: `review` is one of its kebab segments (`adversarial-review`); an external review gate is judged apart. */
+const isReviewGate = (gate: string): boolean => !EXTERNAL_REVIEW_GATES.has(gate) && gate.split("-").includes("review");
 
 /**
  * One bar gate's status before head binding. A review gate, and any `:<effort>` qualifier, passes
@@ -370,6 +401,16 @@ async function judgeBarGate(
   latest: Latest | undefined,
   judge: (requiredEffort: GateReviewEffort | undefined) => Promise<Judged>,
 ): Promise<{ readonly status: string; readonly why?: string | undefined }> {
+  if (EXTERNAL_REVIEW_GATES.has(gate)) {
+    // An external review carries no review-report@1, so it has no effort to judge: only `:clean` is read.
+    if (qualifier !== undefined && qualifier !== CLEAN_QUALIFIER) {
+      return { status: "unjudged", why: `the :${qualifier} qualifier is not one eris judges on the external ${gate} gate (only :${CLEAN_QUALIFIER}), so it never unlocks` };
+    }
+    const judged = await judge(undefined);
+    if (judged.status !== "pass" || latest === undefined) return judged;
+    if (qualifier === CLEAN_QUALIFIER && latest.receipt.verdict !== "PASS") return { status: "not-clean", why: `the latest receipt is ${latest.receipt.verdict}, not PASS; re-run it clean and record PASS` };
+    return judged;
+  }
   const effort = (GATE_REVIEW_EFFORTS as readonly string[]).includes(qualifier ?? "") ? (qualifier as GateReviewEffort) : undefined;
   if (qualifier !== undefined && effort === undefined && qualifier !== CLEAN_QUALIFIER) {
     return { status: "unjudged", why: `the :${qualifier} qualifier is not one eris judges (${[...GATE_REVIEW_EFFORTS, CLEAN_QUALIFIER].join(", ")}), so it never unlocks` };
@@ -551,6 +592,7 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
     reasons.push(`doctrine ${posture?.slug ?? "(none)"} does not set signoff.unlock: on`);
   }
   let dispatch = false;
+  let dispatchLinear = false;
   const barUsed: { readonly gate: string; readonly id: string | undefined; readonly receipt: GateReceipt | undefined }[] = [];
   const crossed: AnnouncedSurface[] = [];
 
@@ -581,7 +623,7 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
       const judged = await judgeBarGate(surface, gateName, qualifier, l, (requiredEffort) => statusOf(judgeOn(input.issue, atHead, requiredEffort), l, read));
       let status = judged.status;
       if (status === "pass" && l !== undefined) {
-        const b = await boundToHead(g, top, l.receipt.artifact, head);
+        const b = await barBoundToHead(g, top, gateName, l.receipt, head);
         if (!b.bound) {
           status = "stale-head";
           reasons.push(`${name}: ${gate}: ${b.why}`);
@@ -601,6 +643,15 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
         else if (l !== undefined && !namedCommit) reasons.push(`${name}: ${gate} names no commit, so it is not re-dispatched here: re-record it over the PR head (a git artifact)`);
         // `no-report` names its own fix (record the report at this head): there are no findings to build.
         else if (status !== "no-report") reasons.push(`${name}: ${gate} was recorded at this head: fix its findings in a builder pass at a new head; it is not re-dispatched here`);
+      }
+      if (gateName === LINEAR_REVIEW_DISPATCH.gate && status !== "pass" && door?.door === "one-way") {
+        // As for adversarial-review: only a review the code has moved past is dispatched, so a run is
+        // never bought twice for one head. One at this head goes back to a builder (or is re-recorded).
+        const at = l === undefined ? undefined : receiptCommit(gateName, l.receipt);
+        const moved = l === undefined || (at !== undefined && !(await commitBoundToHead(g, top, at, head)).bound);
+        if (moved) dispatchLinear = true;
+        else if (l !== undefined && at === undefined) reasons.push(`${name}: ${gate} names no 'pr: <N> @ <sha>' line, so it is not re-dispatched here: re-record it with 'eris gate linear-review'`);
+        else reasons.push(`${name}: ${gate} was recorded at this head: fix its findings in a builder pass at a new head; it is not re-dispatched here`);
       }
       if (status === "pass" && !barUsed.some((b) => b.gate === gate)) barUsed.push({ gate, id: l?.id, receipt: l?.receipt });
     }
@@ -715,6 +766,7 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
   }
   if (signoff !== undefined && held.status !== "pass") reasons.push(`${DOOR_SIGNOFF}: ${held.status === "wrong-action" ? held.why : `${held.status}${held.why !== undefined ? ` (${held.why})` : ""}`}`);
   if (dispatch) input.out(`@dispatch\t${REVIEW_DISPATCH.gate}\t${reviewDispatch(input.issue, await mainClone(g, top))}`);
+  if (dispatchLinear) input.out(`@dispatch\t${LINEAR_REVIEW_DISPATCH.gate}\t${linearReviewDispatch(input.issue, input.pr)}`);
   input.out(`@unlock\t${never !== null ? "never" : "human"}\t${input.action}`);
   const all = never !== null ? [never, ...reasons] : reasons;
   return precondition(

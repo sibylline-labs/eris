@@ -224,6 +224,7 @@ async function unlock(
     doctrineText?: string;
     base?: string;
     headSha?: string;
+    pr?: number;
   } = {},
 ): Promise<{ rc: number; stdout: string; stderr: string }> {
   store = {};
@@ -244,6 +245,7 @@ async function unlock(
       action: "merge",
       base,
       headSha,
+      ...(opts.pr !== undefined ? { pr: opts.pr } : {}),
       registry: ".claude/surfaces.yml",
       cwd,
       g,
@@ -677,5 +679,89 @@ describe("burden, ladder defaults, and blank SKIPPED grants", () => {
     put(ISSUE, fileReceipt("sdk-check", ISSUE, { verdict: "SKIPPED", authorized: "   ", reason: "not needed here" }));
     const r = await runGate(["check", "--issue", ISSUE, "--gates", "sdk-check"]);
     expect({ code: r.code, out: r.out }).toEqual({ code: 3, out: "sdk-check\tunauthorized-skip\tSKIPPED\n" });
+  });
+});
+
+describe("checkUnlock merge: linear-review, the external review gate", () => {
+  const LR_REGISTRY = (bar: string) => REGISTRY().replace("merge: [adversarial-review]", `merge: [${bar}]`);
+  const ONE_WAY = (head: string) => defineFuture(head, ["door: one-way (+0 -1 ~0)"], { authorized: "Pat asked: drop it" });
+  const linearReview = (headSha: string, over: Record<string, unknown> = {}) => fileReceipt("linear-review", ISSUE, { evidence: [line(`pr: 7 @ ${headSha}`), line("findings: 0 open")], ...over });
+  const green = (head: string, extra: Record<string, unknown>[] = [], signoff = "{ one-way: human, two-way: self, unlock: on }") => ({
+    doctrineText: POSTURE(signoff),
+    issue: [ONE_WAY(head), bound("posture-check", head), ...extra],
+    ledger: UNLOCKED(head).ledger,
+  });
+
+  // admits: integration: a one-way merge whose bar holds linear-review without a receipt bought no review: it must print the gate's dispatch row naming the PR.
+  it("a one-way merge missing linear-review prints its dispatch, with the PR", async () => {
+    const { d, head } = shop(LR_REGISTRY("linear-review"));
+    const r = await unlock(d, { ...green(head), pr: 7 });
+    expect(r.rc).toBe(3);
+    expect(r.stdout).toContain("linear-review\tmissing\t-\n");
+    expect(r.stdout).toContain(`@dispatch\tlinear-review\teris gate linear-review --issue ${ISSUE} --pr 7\n`);
+    expect(r.stdout).not.toContain("@dispatch\tadversarial-review");
+    const unnamed = await unlock(d, green(head));
+    expect(unnamed.stdout).toContain(`@dispatch\tlinear-review\teris gate linear-review --issue ${ISSUE} --pr <N>\n`);
+  });
+
+  // admits: integration: a two-way merge must spend nothing on a paid external review: no dispatch, not-needed.
+  it("a two-way merge dispatches no linear-review", async () => {
+    const { d, head } = shop(LR_REGISTRY("linear-review"));
+    const r = await unlock(d, { issue: [defineFuture(head, ["door: two-way (+1 -0 ~0)"])], pr: 7 });
+    expect({ rc: r.rc, dispatch: r.stdout.includes("@dispatch"), last: r.stdout.split("\n").at(-2) }).toEqual({ rc: 0, dispatch: false, last: "@unlock\tnot-needed\tmerge" });
+  });
+
+  // admits: boundary-io: before this gate, a *-review gate demanded a review-report@1 and a git artifact, so a head-bound Linear Review receipt could never unlock.
+  it("a PASS bound to the head by its pr line unlocks with no review-report and a file artifact", async () => {
+    const { d, head } = shop(LR_REGISTRY("linear-review"));
+    const r = await unlock(d, green(head, [linearReview(head)]));
+    expect({ rc: r.rc, row: r.stdout.includes("linear-review\tpass\tPASS\n"), last: r.stdout.split("\n").at(-2) }).toEqual({ rc: 0, row: true, last: "@unlock\tunlocked\tmerge" });
+  });
+
+  // admits: boundary-io: a review of an older head, or one with no single pr line, must never pass as this head's; the older one is re-dispatched, the unbound one is not.
+  it("a review of an older head reads stale-head and is re-dispatched; one with no pr line is not", async () => {
+    const { d, head, base } = shop(LR_REGISTRY("linear-review"));
+    const old = await unlock(d, { ...green(head, [linearReview(base)]), pr: 7 });
+    expect(old.rc).toBe(3);
+    expect(old.stdout).toContain("linear-review\tstale-head\tPASS\n");
+    expect(old.stdout).toContain("@dispatch\tlinear-review\t");
+    const twoLines = await unlock(d, { ...green(head, [linearReview(head, { evidence: [line(`pr: 7 @ ${head}`), line(`pr: 7 @ ${base}`)] })]), pr: 7 });
+    expect(twoLines.stdout).toContain("linear-review\tstale-head\tPASS\n");
+    expect(twoLines.stdout).not.toContain("@dispatch\tlinear-review");
+  });
+
+  // admits: integration: a BLOCKING review at this head goes to a builder; dispatching again would buy a second review of the same code.
+  it("a BLOCKING review at this head is not re-dispatched", async () => {
+    const { d, head } = shop(LR_REGISTRY("linear-review"));
+    const r = await unlock(d, { ...green(head, [linearReview(head, { verdict: "BLOCKING" })]), pr: 7 });
+    expect(r.rc).toBe(3);
+    expect(r.stdout).toContain("linear-review\tblocking\tBLOCKING\n");
+    expect(r.stdout).not.toContain("@dispatch\tlinear-review");
+    expect(r.stderr).toContain("linear-review was recorded at this head");
+  });
+
+  // admits: boundary-io: :clean must hold an AMENDED pass back, and an effort qualifier has no meaning on an external review so it must never pass.
+  it("linear-review:clean needs PASS; linear-review:max never passes", async () => {
+    const clean = shop(LR_REGISTRY("linear-review:clean"));
+    const amended = await unlock(clean.d, green(clean.head, [linearReview(clean.head, { verdict: "AMENDED" })]));
+    expect({ rc: amended.rc, row: amended.stdout.includes("linear-review:clean\tnot-clean\tAMENDED\n") }).toEqual({ rc: 3, row: true });
+    const passed = await unlock(clean.d, green(clean.head, [linearReview(clean.head)]));
+    expect(passed.stdout.split("\n").at(-2)).toBe("@unlock\tunlocked\tmerge");
+    const max = shop(LR_REGISTRY("linear-review:max"));
+    const r = await unlock(max.d, green(max.head, [linearReview(max.head)]));
+    expect({ rc: r.rc, row: r.stdout.includes("linear-review:max\tunjudged\tPASS\n") }).toEqual({ rc: 3, row: true });
+  });
+
+  // admits: integration: a posture's signoff.raise must add linear-review to a surface bar the registry does not list it in.
+  it("signoff.raise adds linear-review to the bar", async () => {
+    const { d, head, base } = shop();
+    const review = reviewed(bound("adversarial-review", head), { dir: d, base, head, surface: "auth" });
+    const raised = green(head, [review], "{ one-way: human, two-way: self, unlock: on, raise: { auth: { merge: [linear-review] } } }");
+    const r = await unlock(d, { ...raised, pr: 7 });
+    expect(r.rc).toBe(3);
+    expect(r.stdout).toContain("linear-review\tmissing\t-\n");
+    expect(r.stdout).toContain(`@dispatch\tlinear-review\teris gate linear-review --issue ${ISSUE} --pr 7\n`);
+    const done = await unlock(d, green(head, [review, linearReview(head)], "{ one-way: human, two-way: self, unlock: on, raise: { auth: { merge: [linear-review] } } }"));
+    expect(done.stdout.split("\n").at(-2)).toBe("@unlock\tunlocked\tmerge");
   });
 });

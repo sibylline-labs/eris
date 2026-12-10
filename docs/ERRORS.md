@@ -1894,6 +1894,46 @@ parent (`HEAD^2`) of a two-parent merge onto the base tip whose tree is their cl
 and head share no merge-base, or git could not list the changed paths or read the registry at a
 commit. Check out the PR with `fetch-depth: 0` ([GATE.md](GATE.md#ci)). Exit 3.
 
+### gate-linear-review-gh
+
+`eris gate linear-review` could not read the pull request or its comments through `gh`, `gh` named
+no 40-hex head, the comment listing was not the JSON it asked for, the PR is not open when a review
+would be requested, or git could not name the checkout's git dir for the summary. Check
+`gh auth status`, the PR number and `--repo` ([GATE.md](GATE.md#linear-review)). Exit 3.
+
+### gate-linear-review-stopped
+
+The latest Linear Review comment on the pull request says the review was stopped
+(`review-stopped.svg`). The verb does not buy another run on its own: a human comments
+`@linear review` on the PR, then re-runs the command, which waits for that run. Exit 3.
+
+### gate-linear-review-credits
+
+The Linear Review comment says the workspace is out of review credits. Top up the credits, comment
+`@linear review` on the PR, then re-run. Exit 3.
+
+### gate-linear-review-unknown
+
+A Linear Review comment on the pull request could not be read: its `linear:sourceMetadata` payload is
+not valid base64 or JSON, names an unknown `version` or a malformed head, its visible open count
+disagrees with the findings it lists, or it matches no known state. Nothing is recorded, since an
+unread review is never a pass. Exit 3.
+
+### gate-linear-review-pending
+
+`--no-wait` read the pull request once and its Linear Review of the head had not completed. Re-run
+without `--no-wait`, or later. Exit 3.
+
+### gate-linear-review-timeout
+
+The Linear Review of the head did not complete within `--timeout`. Re-run later: the run waits on the
+same request and never posts a second `@linear review` for the head. Exit 3.
+
+### gate-linear-review-head-moved
+
+The pull request's head moved while its review was pending, so the review in flight is of a stale
+head. Re-run at the new head. Exit 3.
+
 ### asks-listing-truncated
 
 The asks API answered `eris gate check`'s read of open blocking asks with a full page. The route has

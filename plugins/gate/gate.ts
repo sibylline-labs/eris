@@ -511,6 +511,8 @@ async function runCheck(rows: GateRows, args: string[], ctx: VerbContext, defaul
     if (!(UNLOCK_ACTIONS as readonly string[]).includes(action)) refuse(rows, ctx, `gate check: --unlock ${action}: not merge, deploy or effect`, "gate check");
     if (action === "deploy" && fl["--target"] === undefined) refuse(rows, ctx, "gate check: --unlock deploy needs --target <owner/repo> (the repo that owns the deployed system)", "gate check");
     if (action === "effect" && fl["--effect-kind"] === undefined) refuse(rows, ctx, "gate check: --unlock effect needs --effect-kind <kind>", "gate check");
+    const unlockPr = fl["--pr"];
+    if (unlockPr !== undefined && !/^[1-9][0-9]{0,9}$/.test(unlockPr)) refuse(rows, ctx, `gate check: --pr takes a pull request number, got '${unlockPr}'`, "gate check");
     const v = await verbFor(ctx, defaults, deps);
     const g = memoReads(v.g);
     const doctrineFile = fl["--doctrine"] ?? v.pulled?.doctrineFile;
@@ -533,6 +535,7 @@ async function runCheck(rows: GateRows, args: string[], ctx: VerbContext, defaul
       action: action as UnlockAction,
       base: fl["--base"] ?? "origin/main",
       ...(fl["--head-sha"] !== undefined ? { headSha: fl["--head-sha"] } : {}),
+      ...(unlockPr !== undefined ? { pr: Number(unlockPr) } : {}),
       registry: fl["--registry"] ?? ".claude/surfaces.yml",
       ...(fl["--target"] !== undefined ? { target: fl["--target"] } : {}),
       ...(fl["--effect-kind"] !== undefined ? { effectKind: fl["--effect-kind"] } : {}),

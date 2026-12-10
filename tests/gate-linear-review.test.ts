@@ -1,0 +1,209 @@
+/**
+ * `eris gate linear-review` and its parser (`packages/gates-contract/src/linear-review.ts`,
+ * `plugins/gate/linear-review.ts`): a Linear Review comment is read fail closed, a review of another
+ * head never passes, and the `@linear review` trigger is posted at most once per head, since each
+ * run bills.
+ *
+ * Comment bodies follow the shapes Linear Review writes (a completed review carries
+ * `linear:sourceMetadata` with `headSha` and `findings[]`; a stopped one `runState: "stopped"` and
+ * the stopped badge). `gh` and the gate store are fakes behind `LinearReviewIo`.
+ */
+
+import { describe, expect, it } from "bun:test";
+import { classifyLinearReview, decodeSourceMetadata, type LinearReviewComment, linearReviewEvidence, linearReviewHead } from "eris/gates-contract";
+import { GateFailure } from "../plugins/gate/failure";
+import { linearReview, type LinearReviewInput, type LinearReviewIo } from "../plugins/gate/linear-review";
+import type { RunResult } from "../src/cli/plugin";
+
+const HEAD = "a".repeat(40);
+const OLD = "b".repeat(40);
+const BOT = "linear-code[bot]";
+/** The tracker host, assembled so no literal workspace URL sits in the tree. */
+const HOST = `https://${["linear", "app"].join(".")}`;
+const URL = `${HOST}/acme/review/feat-thing-0123456789ab#comment-1`;
+
+const b64 = (o: unknown) => Buffer.from(JSON.stringify(o)).toString("base64");
+const meta = (prm: Record<string, unknown>) => `<!-- linear:isThreadRoot -->\n<!-- linear:sourceMetadata:${b64({ id: "x", type: "ai", pullRequestReviewMetadata: { version: 1, ...prm } })} -->`;
+const finding = (id: string, title = `finding ${id}`) => ({ id, title, severity: "medium", kind: "behavior", origin: "introduced" });
+const completedBody = (headSha: string, findings: ReturnType<typeof finding>[], header = true) =>
+  `${header ? `**Linear Review** · ${findings.length} open · [Open in Linear](${URL})\n\n` : ""}${meta({ headSha, findings, followUps: [] })}`;
+const stoppedBody = () => `<a href="${URL}"><img src="${HOST}/static/review/light/review-stopped.svg" alt="Linear Review: Review stopped"></a>\n\n${meta({ runState: "stopped" })}`;
+
+let seq = 0;
+const at = (min: number) => new Date(Date.UTC(2026, 11, 10, 12, min)).toISOString();
+const comment = (author: string, body: string, created: number, updated = created): LinearReviewComment => ({ id: String(++seq), author, body, createdAt: at(created), updatedAt: at(updated) });
+const linkback = () => comment(BOT, `<!-- linear-linkback -->\n<p><a href="${HOST}/acme/issue/ABC-1">ABC-1</a></p>\n<!-- linear-review-link -->\n<p><a href="${URL}">Review in Linear</a></p>`, 0);
+
+describe("decodeSourceMetadata", () => {
+  // admits: boundary-io: untrusted base64 must decode only when well formed and versioned; anything else must read invalid, never a review.
+  it("reads a valid payload and refuses bad base64, non-JSON, an unknown version and a bad head", () => {
+    expect(decodeSourceMetadata(completedBody(HEAD, [finding("f1")]))).toMatchObject({ kind: "ok", headSha: HEAD, findings: [{ id: "f1", severity: "medium" }] });
+    expect(decodeSourceMetadata("no metadata here")).toEqual({ kind: "none" });
+    expect(decodeSourceMetadata("<!-- linear:sourceMetadata:eyJh -->").kind).toBe("invalid");
+    expect(decodeSourceMetadata("<!-- linear:sourceMetadata:abcde -->").kind).toBe("invalid");
+    expect(decodeSourceMetadata(`<!-- linear:sourceMetadata:${Buffer.from("not json").toString("base64")} -->`).kind).toBe("invalid");
+    expect(decodeSourceMetadata(`<!-- linear:sourceMetadata:${b64({ pullRequestReviewMetadata: { version: 2, headSha: HEAD, findings: [] } })} -->`).kind).toBe("invalid");
+    expect(decodeSourceMetadata(`<!-- linear:sourceMetadata:${b64({ pullRequestReviewMetadata: { version: 1, headSha: "abc", findings: [] } })} -->`).kind).toBe("invalid");
+    const urlSafe = Buffer.from(JSON.stringify({ pullRequestReviewMetadata: { version: 1, headSha: HEAD, findings: [{ id: "f", title: "a>?b" }] } })).toString("base64url");
+    expect(decodeSourceMetadata(`<!-- linear:sourceMetadata:${urlSafe} -->`)).toMatchObject({ kind: "ok", headSha: HEAD });
+  });
+});
+
+describe("classifyLinearReview", () => {
+  // admits: boundary-io: the completed state must carry the head, link and findings that the receipt records, and only for the target head.
+  it("reads a completed review of the head, with its findings and link", () => {
+    const s = classifyLinearReview({ headSha: HEAD, comments: [linkback(), comment(BOT, completedBody(HEAD, [finding("f1"), finding("f2")]), 1, 2)] });
+    expect(s).toMatchObject({ state: "completed", headSha: HEAD, openCount: 2, reviewUrl: URL });
+    const clean = classifyLinearReview({ headSha: HEAD, comments: [comment(BOT, completedBody(HEAD, [], false), 1)] });
+    expect(clean).toMatchObject({ state: "completed", openCount: 0 });
+  });
+
+  // admits: boundary-io: a review of an older head, a stopped run, a credit stop or an unreadable comment must never classify as completed.
+  it("never reads a stale head, a stopped run, credits or a bad comment as completed", () => {
+    expect(classifyLinearReview({ headSha: HEAD, comments: [comment(BOT, completedBody(OLD, []), 1)] })).toEqual({ state: "not-requested", staleHead: OLD });
+    expect(classifyLinearReview({ headSha: HEAD, comments: [comment(BOT, stoppedBody(), 1)] }).state).toBe("stopped");
+    expect(classifyLinearReview({ headSha: HEAD, comments: [comment(BOT, "Linear Review could not run: your workspace is out of review credits.", 1)] }).state).toBe("credits-exhausted");
+    expect(classifyLinearReview({ headSha: HEAD, comments: [comment(BOT, "<!-- linear:sourceMetadata:!!! -->", 1)] }).state).toBe("unknown");
+    const mismatch = classifyLinearReview({ headSha: HEAD, comments: [comment(BOT, completedBody(HEAD, [finding("f1")]).replace("1 open", "0 open"), 1)] });
+    expect(mismatch.state).toBe("unknown");
+    expect(classifyLinearReview({ headSha: HEAD, comments: [comment(BOT, meta({ runState: "running" }), 1)] }).state).toBe("in-progress");
+    expect(classifyLinearReview({ headSha: HEAD, comments: [comment("someone", completedBody(HEAD, []), 1)] }).state).toBe("not-requested");
+  });
+
+  // admits: boundary-io: a branch named for credits in a link must not read as a credit stop (the linkback comment carries the review URL slug).
+  it("ignores a credits word that only appears in a link", () => {
+    const c = comment(BOT, `<!-- linear-review-link -->\n<p><a href="${HOST}/acme/review/fix-out-of-credits-banner-1234">Review in Linear</a></p>`, 1);
+    expect(classifyLinearReview({ headSha: HEAD, comments: [c] }).state).toBe("not-requested");
+  });
+
+  // admits: integration: a trigger newer than every review comment is a request in flight, which the verb waits on instead of posting again.
+  it("reads a trigger newer than the latest review as in flight, and an older one as spent", () => {
+    const stale = comment(BOT, completedBody(OLD, []), 1, 3);
+    expect(classifyLinearReview({ headSha: HEAD, comments: [stale, comment("dev", "@linear review", 5)] }).state).toBe("in-progress");
+    expect(classifyLinearReview({ headSha: HEAD, comments: [comment("dev", "@linear review", 0), stale] }).state).toBe("not-requested");
+    expect(classifyLinearReview({ headSha: HEAD, comments: [comment(BOT, stoppedBody(), 1), comment("dev", "@Linear Review please", 2)] }).state).toBe("in-progress");
+  });
+});
+
+describe("linearReviewHead", () => {
+  // admits: boundary-io: the unlock check binds the receipt to the head through this line; two differing lines must bind nothing.
+  it("reads exactly one pr line, and nothing from two that differ", () => {
+    const t = (content: string) => ({ kind: "text" as const, content, sha256: "0".repeat(64) });
+    expect(linearReviewHead({ evidence: [t(`pr: 7 @ ${HEAD}`), t("findings: 0 open")] })).toEqual({ pr: 7, headSha: HEAD });
+    expect(linearReviewHead({ evidence: [t(`pr: 7 @ ${HEAD}`), t(`pr: 7 @ ${OLD}`)] })).toBeNull();
+    expect(linearReviewHead({ evidence: [t("findings: 0 open")] })).toBeNull();
+    const s = classifyLinearReview({ headSha: HEAD, comments: [comment(BOT, completedBody(HEAD, [finding("f1", "Bad | thing")]), 1)] });
+    if (s.state !== "completed") throw new Error(s.state);
+    expect(linearReviewEvidence(7, s)).toEqual([`pr: 7 @ ${HEAD}`, `review: ${URL}`, "findings: 1 open", "finding: medium f1 Bad | thing"]);
+  });
+});
+
+/** A fake PR: its head, its comments, and every gh call and record made against it. */
+function fakePr(start: { head?: string; comments?: LinearReviewComment[]; open?: boolean } = {}) {
+  const pr = { head: start.head ?? HEAD, comments: [...(start.comments ?? [])], open: start.open ?? true, calls: [] as string[][], records: [] as { verdict: string; evidence: readonly string[]; summary: string }[], clock: 0 };
+  /** Called on each sleep: lets a test advance the PR (Linear answers, the head moves). */
+  let onSleep: (n: number) => void = () => {};
+  let sleeps = 0;
+  const res = (stdout: string): RunResult => ({ kind: "ok", code: 0, stdout: Buffer.from(stdout), stderr: Buffer.alloc(0) });
+  const io: LinearReviewIo = {
+    gh: async (args) => {
+      pr.calls.push([...args]);
+      if (args[0] === "pr" && args[1] === "view") return res(JSON.stringify({ headRefOid: pr.head, state: pr.open ? "OPEN" : "MERGED" }));
+      if (args[0] === "api") return res(pr.comments.map((c) => JSON.stringify(c)).join("\n"));
+      if (args[0] === "pr" && args[1] === "comment") {
+        pr.comments.push(comment("dev", args[args.indexOf("--body") + 1]!, 10 + pr.calls.length));
+        return res("");
+      }
+      throw new Error(`unexpected gh ${args.join(" ")}`);
+    },
+    sleep: async (ms) => {
+      pr.clock += ms;
+      onSleep(++sleeps);
+    },
+    now: () => pr.clock,
+    note: () => {},
+    record: async (r) => {
+      pr.records.push({ verdict: r.verdict, evidence: r.evidence, summary: r.summary });
+      return `rec-${pr.records.length}`;
+    },
+  };
+  return { pr, io, on: (f: (n: number) => void) => void (onSleep = f), posts: () => pr.calls.filter((c) => c[0] === "pr" && c[1] === "comment").length };
+}
+
+const INPUT: LinearReviewInput = { issue: "ABC-1", pr: 7, repo: "acme/shop", wait: true, timeoutS: 60, pollS: 15, dryRun: false };
+
+async function failure(p: Promise<unknown>): Promise<string> {
+  try {
+    await p;
+  } catch (e) {
+    if (e instanceof GateFailure) return e.failure.slug;
+    throw e;
+  }
+  throw new Error("expected a gate failure");
+}
+
+describe("linearReview: the verb", () => {
+  // admits: integration: a review already completed for the head must be recorded without buying another run.
+  it("records a completed review of the head and posts nothing", async () => {
+    const f = fakePr({ comments: [linkback(), comment(BOT, completedBody(HEAD, []), 1, 2)] });
+    const out = await linearReview(f.io, INPUT);
+    expect(out).toMatchObject({ kind: "recorded", verdict: "PASS", headSha: HEAD, openCount: 0, triggered: false, commentId: "rec-1" });
+    expect(f.posts()).toBe(0);
+    expect(f.pr.records[0]!.evidence[0]).toBe(`pr: 7 @ ${HEAD}`);
+  });
+
+  // admits: integration: the core double-billing guard: one trigger per head, however many polls and runs, then BLOCKING on open findings.
+  it("posts once for an unreviewed head, waits, and records BLOCKING; a second run never posts again", async () => {
+    const f = fakePr({ comments: [comment(BOT, completedBody(OLD, []), 1)] });
+    f.on((n) => {
+      if (n === 3) f.pr.comments[0] = { ...f.pr.comments[0]!, body: completedBody(HEAD, [finding("f1"), finding("f2")]), updatedAt: at(40) };
+    });
+    const out = await linearReview(f.io, INPUT);
+    expect(out).toMatchObject({ kind: "recorded", verdict: "BLOCKING", openCount: 2, triggered: true });
+    expect(f.posts()).toBe(1);
+    expect(f.pr.calls.find((c) => c[1] === "comment")).toEqual(["pr", "comment", "7", "-R", "acme/shop", "--body", "@linear review"]);
+    expect(f.pr.records[0]!.summary).toContain("| medium | f2 | finding f2 |");
+    await linearReview(f.io, INPUT);
+    expect(f.posts()).toBe(1);
+  });
+
+  // admits: integration: a request already in flight (a re-run after a timeout, or a human's trigger) must be waited on, never re-posted.
+  it("waits on a request in flight without posting, and times out without posting", async () => {
+    const f = fakePr({ comments: [comment("dev", "@linear review", 5)] });
+    expect(await failure(linearReview(f.io, { ...INPUT, timeoutS: 30 }))).toBe("gate-linear-review-timeout");
+    expect(f.posts()).toBe(0);
+    expect(await failure(linearReview(f.io, { ...INPUT, wait: false }))).toBe("gate-linear-review-pending");
+    expect(f.posts()).toBe(0);
+  });
+
+  // admits: boundary-io: a stopped, credit-exhausted or unreadable review must stop the run fail closed, with no trigger and no receipt.
+  it("stops on stopped, credits and unknown, posting and recording nothing", async () => {
+    for (const [body, slug] of [
+      [stoppedBody(), "gate-linear-review-stopped"],
+      ["Linear Review is paused: out of review credits.", "gate-linear-review-credits"],
+      ["<!-- linear:sourceMetadata:%%% -->", "gate-linear-review-unknown"],
+    ] as const) {
+      const f = fakePr({ comments: [comment(BOT, body, 1)] });
+      expect(await failure(linearReview(f.io, INPUT))).toBe(slug);
+      expect({ posts: f.posts(), records: f.pr.records.length }).toEqual({ posts: 0, records: 0 });
+    }
+  });
+
+  // admits: integration: a push during the wait makes the pending review stale; recording it would bind a review of old code to the new head.
+  it("stops when the head moves while waiting", async () => {
+    const f = fakePr();
+    f.on(() => void (f.pr.head = OLD));
+    expect(await failure(linearReview(f.io, INPUT))).toBe("gate-linear-review-head-moved");
+    expect({ posts: f.posts(), records: f.pr.records.length }).toEqual({ posts: 1, records: 0 });
+  });
+
+  // admits: integration: --dry-run must neither post nor record; a closed PR is read but never asked for a review.
+  it("dry-run posts and records nothing; a closed PR is never triggered", async () => {
+    const f = fakePr();
+    expect(await linearReview(f.io, { ...INPUT, dryRun: true })).toEqual({ kind: "dry-run", state: "not-requested", headSha: HEAD, wouldTrigger: true });
+    expect({ posts: f.posts(), records: f.pr.records.length }).toEqual({ posts: 0, records: 0 });
+    const closed = fakePr({ open: false });
+    expect(await failure(linearReview(closed.io, INPUT))).toBe("gate-linear-review-gh");
+    expect(closed.posts()).toBe(0);
+  });
+});
