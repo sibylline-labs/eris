@@ -174,6 +174,8 @@ function identitySettings(run: Run, extraEnv: Readonly<Record<string, string>>):
 /** A job's respawn flags less an earlier launch's identity settings. */
 function respawnFlags(job: ClaudeJob): string[] {
   const flags = (job.state.respawnFlags ?? []).filter((f): f is string => typeof f === "string");
+  // Claude's saved flags, not a verb's argv: there is no registry row to declare them on.
+  // ast-grep-ignore: adhoc-argv-parse
   const ours = (i: number): boolean => flags[i] === "--settings" && (flags[i + 1]?.startsWith('{"env":{"ERIS_') ?? false);
   return flags.filter((_, i) => !ours(i) && !ours(i - 1));
 }
@@ -196,6 +198,7 @@ export async function resumeClaude(run: Run, job: ClaudeJob, prompt: string, fal
   const session = trimmed(job.state.resumeSessionId) || trimmed(job.state.sessionId) || job.id;
   const kept = respawnFlags(job);
   // A session's own --settings stays the only one: a second would replace it.
+  // ast-grep-ignore: adhoc-argv-parse
   const flags = kept.includes("--settings") ? kept : [...kept, ...identitySettings(run, extraEnv)];
   const raw = trimmed(job.state.cwd);
   let cwd = fallbackCwd;
