@@ -5,6 +5,11 @@
  * on PATH that keeps real job directories under `$HOME/.claude/jobs/<id>/state.json` and answers
  * `--bg`, `stop` and `agents --json` from them.
  *
+ * The default PATH strips any host directory containing a real `rex` binary (preserving shared tools
+ * like `bun`, `git`, `sh`, `bash`, `zsh` via symlinks) so the suite stays hermetic on machines with
+ * Rex installed. Tests that exercise Rex call `w.installRex(...)`, which installs a stateful fake
+ * `rex` executable in `w.dir/bin/rex`.
+ *
  * Everything lives under the gitignored `data/scratch/` (never the system temp dir). The gateway keeps
  * one claim per issue as the real one does, records every request, and lets a test refuse any route.
  * The fake records each `claude` call's argv in `calls.log` (fields `\x1f`, records `\x1e`), and each
@@ -12,7 +17,7 @@
  * is assembled at runtime so no literal trips a secret scanner.
  */
 
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { computeGatesBundleSha, type GatesOrgBundle, type GatesSettings } from "eris/gates-contract";
 import { LOOP_DEFAULTS } from "../../plugins/index";
@@ -55,6 +60,56 @@ export interface Seen {
   auth: string | null;
 }
 
+export interface FakeRexConfig {
+  endpoint: string;
+  version: string;
+  cliVersion: string;
+  whoamiRc: number;
+  whoamiErr: string;
+  doFail: boolean;
+  blockCallFail: boolean;
+  /** When true, `session.create` / `session.new_window` actually executes the block's `command` in `cwd`. */
+  runCommand: boolean;
+  /** Extra env simulating variables inherited from the Rex server's own process when `runCommand` is true. */
+  serverEnv?: Record<string, string>;
+}
+
+export interface FakeRexBlock {
+  session_id: string;
+  window_id: string;
+  window_label: string;
+  block_id: string;
+  options: Record<string, unknown>;
+  last_exit: { exit_code: number } | null;
+  program: string | null;
+  closed: boolean;
+  sent: string[];
+  keys: string[];
+  commandExitCode?: number | null;
+}
+
+export interface FakeRexState {
+  nextId: number;
+  sessions: Array<{ session_id: string; label: string }>;
+  blocks: Record<string, FakeRexBlock>;
+  idempotency: Record<string, unknown>;
+  focused: Array<{ session_id: string; block_id: string }>;
+  selected: Array<{ session_id: string; window_id: string | null }>;
+}
+
+export interface FakeRexCall {
+  args: string[];
+  stdin: string;
+}
+
+export interface FakeRex {
+  readonly endpoint: string;
+  calls(): FakeRexCall[];
+  state(): FakeRexState;
+  setConfig(patch: Partial<FakeRexConfig>): void;
+  setBlock(blockId: string, patch: Partial<Pick<FakeRexBlock, "last_exit" | "program" | "closed">>): void;
+}
+
 const problem = (status: number, code: string, extra: Record<string, unknown> = {}, headers: Record<string, string> = {}) =>
   Response.json({ type: "about:blank", status, code, ...extra }, { status, headers: { "content-type": "application/problem+json", ...headers } });
 
@@ -92,6 +147,227 @@ if (args[0] === "--bg") {
 }
 `;
 
+/** Stateful fake `rex` executable implementing the Rex 1.0.2 control surface used by `plugins/loop/rex.ts`. */
+const FAKE_REX = `#!/usr/bin/env -S bun --no-env-file --config=/dev/null
+const { spawnSync } = require("node:child_process");
+const { appendFileSync, readFileSync, writeFileSync } = require("node:fs");
+const cfgPath = process.env.FAKE_REX_CONFIG;
+const statePath = process.env.FAKE_REX_STATE;
+const logPath = process.env.FAKE_REX_LOG;
+const rawArgs = process.argv.slice(2);
+const stdin = readFileSync(0, "utf8");
+appendFileSync(logPath, JSON.stringify({ args: rawArgs, stdin }) + "\\n");
+const cfg = JSON.parse(readFileSync(cfgPath, "utf8"));
+const state = JSON.parse(readFileSync(statePath, "utf8"));
+const save = () => writeFileSync(statePath, JSON.stringify(state));
+
+// Strip global options (-S <server>, --autostart=false, --autostart)
+const args = [];
+let serverArg = null;
+for (let i = 0; i < rawArgs.length; i++) {
+  const a = rawArgs[i];
+  if (a === "-S" || a === "--server") { serverArg = rawArgs[++i]; continue; }
+  if (a.startsWith("--autostart")) continue;
+  args.push(a);
+}
+
+const flagOf = (arr, name) => { const i = arr.indexOf(name); return i < 0 ? undefined : arr[i + 1]; };
+const nextUuid = (prefix) => {
+  state.nextId += 1;
+  return prefix + ":00000000-0000-0000-0000-" + String(state.nextId).padStart(12, "0");
+};
+
+const runBlockCommand = (block, sid) => {
+  if (!cfg.runCommand) return;
+  const cmd = block.options?.command;
+  if (!Array.isArray(cmd) || cmd.length === 0) return;
+  const res = spawnSync(cmd[0], cmd.slice(1), {
+    cwd: typeof block.options?.cwd === "string" ? block.options.cwd : process.cwd(),
+    env: { PATH: process.env.PATH, HOME: process.env.HOME, REX_SESSION: sid, TERM: "xterm-256color", ...(cfg.serverEnv ?? {}) },
+    encoding: "utf8",
+  });
+  block.commandExitCode = res.status;
+};
+
+if (args[0] === "version") {
+  process.stdout.write(cfg.cliVersion + "\\n");
+  process.exit(0);
+}
+if (args[0] === "whoami") {
+  if (cfg.whoamiRc !== 0) {
+    process.stderr.write(cfg.whoamiErr + "\\n");
+    process.exit(cfg.whoamiRc);
+  }
+  const reply = { endpoint: cfg.endpoint, ...(cfg.version !== "" ? { rex_version: cfg.version } : {}) };
+  process.stdout.write(JSON.stringify(reply) + "\\n");
+  process.exit(0);
+}
+if (cfg.whoamiRc !== 0 && args[0] !== "block") {
+  process.stderr.write(cfg.whoamiErr + "\\n");
+  process.exit(cfg.whoamiRc);
+}
+if (args[0] === "session" && args[1] === "ls") {
+  process.stdout.write(JSON.stringify({ sessions: state.sessions }) + "\\n");
+  process.exit(0);
+}
+if (args[0] === "api" && args[1] === "call") {
+  const method = args[2];
+  const payload = JSON.parse(args[3] === "-" ? stdin : args[3]);
+  const key = payload.idempotency_key ? method + ":" + payload.idempotency_key : null;
+  if (key && Object.hasOwn(state.idempotency, key)) {
+    process.stdout.write(JSON.stringify(state.idempotency[key]) + "\\n");
+    process.exit(0);
+  }
+  if (method === "session.create") {
+    const sid = nextUuid("session");
+    state.sessions.push({ session_id: sid, label: payload.label ?? "" });
+    const initial_windows = [];
+    for (const w of payload.initial_windows ?? []) {
+      const wid = nextUuid("window");
+      const bid = nextUuid("block");
+      const block = { session_id: sid, window_id: wid, window_label: w.window_label ?? "", block_id: bid, options: w.layout?.block?.options ?? {}, last_exit: null, program: null, closed: false, sent: [], keys: [] };
+      state.blocks[bid] = block;
+      runBlockCommand(block, sid);
+      initial_windows.push({ window_id: wid, block_ids: [bid], revision: 1 });
+    }
+    const resp = { session_id: sid, initial_windows };
+    if (key) state.idempotency[key] = resp;
+    save();
+    process.stdout.write(JSON.stringify(resp) + "\\n");
+    process.exit(0);
+  }
+  if (method === "session.new_window") {
+    const sid = payload.session_id;
+    if (!state.sessions.some((s) => s.session_id === sid)) {
+      process.stderr.write("Error: session_not_found\\n");
+      process.exit(3);
+    }
+    const wid = nextUuid("window");
+    const bid = nextUuid("block");
+    const block = { session_id: sid, window_id: wid, window_label: payload.window_label ?? "", block_id: bid, options: payload.layout?.block?.options ?? {}, last_exit: null, program: null, closed: false, sent: [], keys: [] };
+    state.blocks[bid] = block;
+    runBlockCommand(block, sid);
+    const resp = { window_id: wid, block_ids: [bid], revision: 2 };
+    if (key) state.idempotency[key] = resp;
+    save();
+    process.stdout.write(JSON.stringify(resp) + "\\n");
+    process.exit(0);
+  }
+}
+if (args[0] === "block" && args[1] === "call") {
+  if (cfg.blockCallFail) {
+    process.stderr.write("Error: server unavailable\\n");
+    process.exit(4);
+  }
+  const bid = flagOf(args, "-b");
+  const method = args[args.length - 1];
+  const block = state.blocks[bid];
+  if (!block || block.closed) {
+    process.stderr.write('Error: block target "' + bid + '" not found\\n');
+    process.exit(3);
+  }
+  if (method === "process") {
+    process.stdout.write(JSON.stringify({ last_exit: block.last_exit }) + "\\n");
+    process.exit(0);
+  }
+  if (method === "program_status") {
+    const records = block.program !== null ? [{ state: block.program, updated_at: "2026-11-17T12:00:00Z" }] : [];
+    process.stdout.write(JSON.stringify({ records }) + "\\n");
+    process.exit(0);
+  }
+}
+if (args[0] === "send") {
+  const bid = flagOf(args, "-b");
+  const block = state.blocks[bid];
+  if (!block || block.closed) {
+    process.stderr.write('Error: block target "' + bid + '" not found\\n');
+    process.exit(3);
+  }
+  block.sent.push(stdin);
+  save();
+  process.exit(0);
+}
+if (args[0] === "send-key") {
+  const bid = flagOf(args, "-b");
+  const block = state.blocks[bid];
+  if (!block || block.closed) {
+    process.stderr.write('Error: block target "' + bid + '" not found\\n');
+    process.exit(3);
+  }
+  block.keys.push(args[args.length - 1]);
+  save();
+  process.exit(0);
+}
+if (args[0] === "block" && args[1] === "close") {
+  const bid = args[args.length - 1];
+  const block = state.blocks[bid];
+  if (!block || block.closed) {
+    process.stderr.write('Error: block target "' + bid + '" not found\\n');
+    process.exit(3);
+  }
+  block.closed = true;
+  save();
+  process.exit(0);
+}
+if (args[0] === "focus") {
+  const bid = args[1];
+  const sid = flagOf(args, "-s");
+  const block = state.blocks[bid];
+  if (!block || block.closed || block.session_id !== sid) {
+    process.stderr.write('Error: block target "' + bid + '" not found\\n');
+    process.exit(3);
+  }
+  state.focused.push({ session_id: sid, block_id: bid });
+  save();
+  process.exit(0);
+}
+if (args[0] === "do" && args[1] === "session.select") {
+  if (cfg.doFail) {
+    process.stderr.write("Error: no app client offers session.select\\n");
+    process.exit(1);
+  }
+  const sidArg = args.find((a) => a.startsWith("session_id="))?.slice("session_id=".length) ?? "";
+  const widArg = args.find((a) => a.startsWith("window_id="))?.slice("window_id=".length) ?? null;
+  if (!state.sessions.some((s) => s.session_id === sidArg)) {
+    process.stderr.write("Error: SessionNotFoundOnServerError\\n");
+    process.exit(1);
+  }
+  state.selected.push({ session_id: sidArg, window_id: widArg });
+  save();
+  process.exit(0);
+}
+process.stderr.write("fake rex: unexpected args " + JSON.stringify(rawArgs) + "\\n");
+process.exit(2);
+`;
+
+const ESSENTIAL_TOOLS = ["bun", "git", "sh", "bash", "zsh"] as const;
+
+/** Build a hermetic PATH that drops any host directory holding a real `rex` binary while keeping essential tools reachable. */
+function pathWithoutHostRex(dir: string, bin: string): string {
+  const kept: string[] = [bin];
+  const shims = join(dir, "host-tools");
+  let madeShims = false;
+  for (const seg of (process.env.PATH ?? "").split(":")) {
+    if (seg === "") continue;
+    if (existsSync(join(seg, "rex"))) {
+      for (const tool of ESSENTIAL_TOOLS) {
+        const src = join(seg, tool);
+        if (!existsSync(src)) continue;
+        if (!madeShims) {
+          mkdirSync(shims, { recursive: true });
+          madeShims = true;
+        }
+        const dst = join(shims, tool);
+        if (!existsSync(dst)) symlinkSync(src, dst);
+      }
+      continue;
+    }
+    kept.push(seg);
+  }
+  if (madeShims) kept.push(shims);
+  return kept.join(":");
+}
+
 export interface LoopWorld {
   readonly home: string;
   readonly dir: string;
@@ -106,6 +382,8 @@ export interface LoopWorld {
   bundle: GatesOrgBundle;
   liveSha: string;
   setBundle(b: GatesOrgBundle): Promise<void>;
+  /** Install a stateful fake `rex` on PATH in this world. */
+  installRex(opts?: Partial<FakeRexConfig>): FakeRex;
   /** Every `claude` call's argv, in order. */
   calls(): string[][];
   /** Each `claude` call's working directory and the session markers and bearer its env carried. */
@@ -136,11 +414,12 @@ export async function loopWorld(): Promise<LoopWorld> {
   const log = join(dir, "calls.log");
   writeFileSync(log, "");
   writeFileSync(`${log}.env`, "");
+  const env: Record<string, string | undefined> = { PATH: pathWithoutHostRex(dir, bin), HOME: home, FAKE_CLAUDE_LOG: log, FAKE_CLAUDE_DIR: dir };
   const world: LoopWorld = {
     home,
     dir,
     repo,
-    env: { PATH: `${bin}:${process.env.PATH}`, HOME: home, FAKE_CLAUDE_LOG: log, FAKE_CLAUDE_DIR: dir },
+    env,
     seen,
     claims,
     issues,
@@ -150,6 +429,52 @@ export async function loopWorld(): Promise<LoopWorld> {
     setBundle: async (b) => {
       world.bundle = b;
       world.liveSha = await computeGatesBundleSha(b, SETTINGS);
+    },
+    installRex: (opts = {}) => {
+      const cfgPath = join(dir, "rex-config.json");
+      const statePath = join(dir, "rex-state.json");
+      const rexLog = join(dir, "rex-calls.jsonl");
+      const endpoint = opts.endpoint ?? `unix://${join(dir, "rex.sock")}`;
+      const cfg: FakeRexConfig = {
+        endpoint,
+        version: opts.version ?? "1.0.2-preview.2",
+        cliVersion: opts.cliVersion ?? "rex 1.0.2-preview.2",
+        whoamiRc: opts.whoamiRc ?? 0,
+        whoamiErr: opts.whoamiErr ?? "Error: no Rex server is running, and autostart is disabled",
+        doFail: opts.doFail ?? false,
+        blockCallFail: opts.blockCallFail ?? false,
+        runCommand: opts.runCommand ?? false,
+        ...(opts.serverEnv !== undefined ? { serverEnv: opts.serverEnv } : {}),
+      };
+      const initial: FakeRexState = { nextId: 0, sessions: [], blocks: {}, idempotency: {}, focused: [], selected: [] };
+      writeFileSync(cfgPath, JSON.stringify(cfg));
+      writeFileSync(statePath, JSON.stringify(initial));
+      writeFileSync(rexLog, "");
+      writeFileSync(join(bin, "rex"), FAKE_REX, { mode: 0o755 });
+      chmodSync(join(bin, "rex"), 0o755);
+      env.FAKE_REX_CONFIG = cfgPath;
+      env.FAKE_REX_STATE = statePath;
+      env.FAKE_REX_LOG = rexLog;
+      return {
+        endpoint,
+        calls: () =>
+          readFileSync(rexLog, "utf8")
+            .split("\n")
+            .filter((l) => l !== "")
+            .map((l) => JSON.parse(l) as FakeRexCall),
+        state: () => JSON.parse(readFileSync(statePath, "utf8")) as FakeRexState,
+        setConfig: (patch) => {
+          const cur = JSON.parse(readFileSync(cfgPath, "utf8")) as FakeRexConfig;
+          writeFileSync(cfgPath, JSON.stringify({ ...cur, ...patch }));
+        },
+        setBlock: (blockId, patch) => {
+          const cur = JSON.parse(readFileSync(statePath, "utf8")) as FakeRexState;
+          const b = cur.blocks[blockId];
+          if (b === undefined) throw new Error(`fake rex: unknown block ${blockId}`);
+          cur.blocks[blockId] = { ...b, ...patch };
+          writeFileSync(statePath, JSON.stringify(cur));
+        },
+      };
     },
     childEnvs: () =>
       readFileSync(`${log}.env`, "utf8")

@@ -74,10 +74,15 @@ const Clones = Schema.Struct({ clones: Schema.optionalKey(Schema.Record(Schema.S
 
 /**
  * The primary repos to reap: the (already checked) `--repo` dirs when given, else the clones eris
- * recorded (`~/.eris/clones.json`) and the repos of every job's and agent's cwd. Sorted, deduplicated
- * by real path.
+ * recorded (`~/.eris/clones.json`) and the repos of every job's, agent's and Rex session's cwd.
+ * Sorted, deduplicated by real path.
  */
-export function discoverRepoRoots(run: Run, explicit: ReadonlyArray<string>, rows: ReadonlyArray<AgentRow>): ReadonlyArray<string> {
+export function discoverRepoRoots(
+  run: Run,
+  explicit: ReadonlyArray<string>,
+  rows: ReadonlyArray<AgentRow>,
+  extraCwds: ReadonlyArray<string> = [],
+): ReadonlyArray<string> {
   if (explicit.length > 0) return [...new Set(explicit.map(realpathOr))].sort();
   const roots = new Set<string>();
   const add = (p: unknown) => {
@@ -93,6 +98,7 @@ export function discoverRepoRoots(run: Run, explicit: ReadonlyArray<string>, row
   for (const p of Object.values(decodeOr(Clones, clones)?.clones ?? {})) add(p);
   for (const job of listJobs(run.home)) add(job.state.cwd);
   for (const row of rows) add(row.cwd);
+  for (const p of extraCwds) add(p);
   return [...roots].sort();
 }
 

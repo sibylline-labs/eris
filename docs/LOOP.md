@@ -1,16 +1,20 @@
-# `eris loop` — the org's loops as background sessions
+# `eris loop` — the org's loops as managed sessions
 
 A **loop** is an org-authored runbook: a markdown body the org keeps in its Gates settings, beside its
-doctrine and profiles. `eris loop` runs one on a tracker issue as a detached Claude Code background
-session, and the session holds the issue's **claim** until it hands back. Every tracker read and write
-the verbs make is a request to the gateway on the `eris login` bearer
+doctrine and profiles. `eris loop` runs one on a tracker issue — by default inside a dedicated Rex
+window when a Rex server (`>= 1.0.0`) is running, or as a detached Claude Code background session
+otherwise — and the session holds the issue's **claim** until it hands back. Every tracker read and
+write the verbs make is a request to the gateway on the `eris login` bearer
 ([dev/GATES-CLIENT.md](dev/GATES-CLIENT.md)): eris holds no tracker credential.
 
 ```
 eris loop list                    [--output json]
 eris loop resolve <ISSUE|YAK-ID>   [--output json]
-eris loop launch <loop> <ISSUE|YAK-ID> --cwd <abs> --model <m> [--runtime <name>] [--report-to <KEY>]
+eris loop launch <loop> <ISSUE|YAK-ID> --cwd <abs> --model <m> [--runtime <name>]
+                 [--multiplexer <auto|rex|legacy>] [--rex-session <label>] [--report-to <KEY>]
                  [--caller <name>] [--context <text>] [--stack-on <PR>] [--force] [--unclaimed] [--output json]
+eris loop open <ref>               [--output json]
+eris loop attach <ref>             [--output json]
 eris loop status <ref>
 eris loop resume <ref> | --all [--prompt <text>] [--unclaimed] [--output json]
 eris loop stop <ref>               [--output json]
@@ -18,12 +22,14 @@ eris loop reap [--dry-run] [--repo <abs>]... [--output json]
 eris loop hand-back <ISSUE> [--claim <id>] [--report-to <KEY>] [--outcome handed_back|aborted] [--output json] < body
 ```
 
-A `<ref>` is a session id (the job id `claude --bg` printed, or its session id), the session's exact
-name, or the issue key of a loop session. A loop session is named `eris-loop-<slug>-<issue>`.
+A `<ref>` is a session id (the job id `claude --bg` printed, Claude's `--session-id` UUID on Rex, or
+a supplied runtime's session id), a Rex block id, the session's exact name, or the issue key of a
+loop session. A loop session is named `eris-loop-<slug>-<issue>`.
 
-The runtime is Claude Code: a session is a `claude --bg` background job, kept under
-`~/.claude/jobs/<id>/state.json`. Every `claude` child runs under a deadline, with the caller's env less
-its Claude Code session markers (`CLAUDECODE`, `CLAUDE_CODE_*`) and eris's bearer (`ERIS_YAKS_TOKEN`).
+The built-in runtime is Claude Code: on Rex it runs interactively (`claude --session-id <uuid>`) in
+its own kept-open window; in legacy headless mode it runs as a `claude --bg` background job under
+`~/.claude/jobs/<id>/state.json`. Every child runs under a deadline, with the caller's env less its
+Claude Code session markers (`CLAUDECODE`, `CLAUDE_CODE_*`) and eris's bearer (`ERIS_YAKS_TOKEN`).
 A build can add other runtimes and older names beside these ([Distribution seams](#distribution-seams));
 this build adds none.
 
@@ -74,19 +80,73 @@ successor's entry survives its predecessor's late hand-back.
    `repo.session_root` in `--cwd`'s `eris.yaml`, when set, is resolved here too (see
    [Session root](#session-root)).
    `--runtime` is `claude` (the default) or a runtime the build supplies; anything else is refused.
-2. The `claude` CLI on PATH, then a yak id resolved to its issue.
-3. Unless `--force`: refuse while a local loop session on the issue is still at work. With
-   `--unclaimed`, only a session of the same loop counts.
+   `--multiplexer` is `auto` (the default), `rex`, or `legacy`; `--rex-session` is a single line of
+   1–128 characters (`eris-loops` by default).
+2. The `claude` CLI on PATH (for the built-in runtime), multiplexer resolution (refusing
+   `--multiplexer rex` with `loop-launch-failed` before any claim when Rex is unavailable or a
+   supplied runtime offers no `attach` command), then a yak id resolved to its issue.
+3. Unless `--force`: refuse while a local loop session (legacy, Rex, or supplied runtime) on the
+   issue is still at work. With `--unclaimed`, only a session of the same loop counts.
 4. With `--force`: release this machine's prior claim on the issue (`aborted`).
 5. Unless `--unclaimed`: reserve the claim (`POST /v1/linear/issues/<key>/claim`). Another loop's claim
    is `linear-issue-claimed` (exit 3), naming the holder.
 6. The org's tree for `--cwd`'s org, pulled when the claim names a newer bundle; the loop's body; the
    prompt.
-7. `claude --bg <prompt> --name eris-loop-<slug>-<issue> --model <m>` in the session root (`--cwd`
-   unless `repo.session_root` names another).
-8. Bind the claim to the session (once more after 3 s when the gateway opened no agent session), then
+7. Start the session in the session root (`--cwd` unless `repo.session_root` names another): on Rex,
+   open a dedicated window labelled `<slug>-<issue>` in `--rex-session` running interactive
+   `claude --session-id <uuid> --name <name> --model <m> <prompt>` (or the supplied runtime's
+   `attach` command after `spawn`), and persist its immutable coordinates; otherwise run headless
+   (`claude --bg <prompt> --name eris-loop-<slug>-<issue> --model <m>`).
+8. Bind the claim to the session (persisting `multiplexer: "rex"` and `rex` coordinates in the local
+   ledger when on Rex; re-sending once after 3 s when the gateway opened no agent session), then
    move the issue, and its parent, to In Progress while each is unstarted. A closed issue is never
    reopened; a failed move only warns.
+
+## Rex
+
+When `--multiplexer auto` (the default) or `--multiplexer rex` runs, `eris loop launch` probes `rex`
+on the scrubbed `PATH`, calls `rex whoami --autostart=false --json` (never auto-starting a stopped
+server), and checks that the server's `rex_version` (falling back to `rex version` when `whoami`
+names none) is `>= 1.0.0` in semver order.
+
+- Under `auto`: a healthy Rex `>= 1.0.0` runs the loop in Rex. When `rex` is absent on `PATH`, the
+  launch falls back silently to headless; when `rex` is present but `< 1.0.0` or its server is
+  stopped/unreachable, it prints one `WARN` line on stderr and falls back to headless with exit 0.
+- Under `rex`: any unusable Rex (absent, `< 1.0.0`, stopped, or a supplied runtime with no `attach`
+  command) fails closed with `loop-launch-failed` (exit 1) before claiming the issue.
+- Under `legacy`: always launches headless without probing `rex`.
+
+The bus remains the sole structured wake and hand-back plane; Rex owns the PTY, visibility and
+interactive intervention only.
+
+### Immutable coordinates and env passing
+
+Each Rex loop window is created through `rex -S <server> --autostart=false api call`
+(`session.create` when `--rex-session` does not exist yet, else `session.new_window` with
+`focus: false`), using Rex 1.0 `idempotency_key`, `shell: "none"`, `login: false`, and
+`exit: { on_completion: false }` (equivalent to `--keep-open`).
+
+Immutable coordinates `{server, session_id, window_id, block_id}` are written owner-only (`0700`
+directory, `0600` file, temp file + rename) to `~/.eris/loop/rex/sessions/<id>.json` and, for
+claimed loops, to `~/.eris/loop/claims/<ISSUE>.json` (`multiplexer: "rex"`, `rex: {...}`). Every
+later verb (`open`, `status`, `resume`, `stop`, `reap`) addresses the block by those full UUIDs and
+`-S <server>`, never by mutable label. When the Rex index is empty, no verb invokes `rex`.
+
+Because Rex's persistent `options.env` is stored with the terminal and is not for secrets, the child's
+scrubbed environment (plus any names `LoopDefaults.launchEnv` supplies) is written to an owner-only
+file under `~/.eris/loop/rex/env/<random>.env`. The terminal starts `/bin/sh -c` with a wrapper that
+sources the file, removes it (`rm -f`), and `exec`s the command — never placing secrets in argv or
+Rex options, and explicitly `unset`ting scrubbed names so the Rex server's own environment cannot
+leak through. `REX_*`, `TERM*`, `COLORTERM`, `PWD`, `OLDPWD`, `SHLVL` and `_` are left to Rex.
+
+## open (alias `attach`)
+
+`eris loop open <ref>` (and its alias `eris loop attach <ref>`) focuses the loop's Rex block on its
+server (`rex -S <server> --autostart=false focus <block_id> -s <session_id>`) and dispatches GUI
+selection (`rex -S <server> --autostart=false do session.select session_id=<sid> window_id=<wid>`)
+so the connected Rex app switches straight to that window. Text output:
+`opened <ISSUE> → loop <slug> · <session> · <block_id>`; JSON: `{"session", "name", "rex"}`. A
+headless session with no Rex coordinates refuses with `loop-usage` (exit 2).
 
 ### Session root
 
@@ -122,33 +182,40 @@ over 65,536 characters. Each write is tried once, and again (bounded, waiting th
 
 ## stop
 
-`eris loop stop <ref>` stops the session (`claude stop`). When this machine's claim on its issue is
-bound to that very session, it releases the claim (`aborted`) and moves the issue back to Todo, but only
-while it is In Progress: In Review, Blocked and every other state stand. A session that holds no claim
-touches neither. The receipt is `stopped <ISSUE> → loop <slug> · <id>`.
+`eris loop stop <ref>` stops the session: for a Rex-hosted session it interrupts cleanly
+(`rex send-key ctrl+c`) and closes the block (`rex block close`), removing its Rex index record; for
+a legacy Claude job it runs `claude stop`; for a supplied runtime it calls the runtime's `stop` (and
+closes any attached Rex block). When this machine's claim on its issue is bound to that very
+session, it releases the claim (`aborted`) and moves the issue back to Todo, but only while it is In
+Progress: In Review, Blocked and every other state stand. A session that holds no claim touches
+neither. The receipt is `stopped <ISSUE> → loop <slug> · <id>`.
 
 ## status
 
 `eris loop status <ref>` prints `<id> · <name> · <state>`, then, each when present, `detail:`,
 `needs:`, `claim:` (this machine's ledger: the claim id's first 8 characters, the issue, the bound
-session, since when), `also:` (the other sessions the ref names), one `in-flight:` line per running tool
-call (from the job's `fan`, else the transcript's unanswered tool calls), a `stalled:` line for a call
-running past the 25-minute budget or a Claude job whose `state.json` says `working` while
+session, since when), `also:` (the other sessions the ref names), `rex:` (for a Rex-hosted or
+Rex-attached session: `<session_id> · <window_id> · <block_id> · <state>`, read from
+`rex block call process` and `program_status`), one `in-flight:` line per running tool call (from
+the job's `fan`, else the transcript's unanswered tool calls), a `stalled:` line for a call running
+past the 25-minute budget or a Claude job whose `state.json` says `working` while
 `claude agents --json` reports `idle` for 10 minutes (a resumed session waiting on a background shell
 completion is never woken, which is why a Claude resume prompt forbids `run_in_background`), and the
-newest message (its last 4,000 characters). When a ref names several sessions it shows the one working,
-else the newest; two working is `loop-session-ambiguous`. Text only.
+newest message (its last 4,000 characters). When a ref names several sessions it shows the one
+working, else the newest; two working is `loop-session-ambiguous`. Text only.
 
 ## reap
 
 `eris loop reap` tidies up after finished loops:
 
-- It stops each background loop session in `done` or `blocked` (`claude stop`). A working session is
-  kept, and a session that is not a loop's is never touched.
-- It releases (`aborted`) each ledger claim whose session is done, blocked or gone, but only when
-  `claude agents --json` was read: a listing that failed releases nothing. A reservation a launch never
-  bound is released once its `claimed_at` is 15 minutes old, so a launch between its reserve and its bind
-  keeps its claim.
+- It stops each background loop session in `done` or `blocked` (`claude stop`), and closes and drops
+  each Rex-hosted loop window whose block has exited, is already closed, or is live reporting
+  `done`/`idle` with no claim bound to it. Working sessions are kept (protecting their worktrees),
+  and sessions that are not loops are never touched.
+- It releases (`aborted`) each ledger claim for `claude` whose legacy session is done, blocked or
+  gone (only when `claude agents --json` was read) or whose Rex block is `exited` or `closed` (never
+  when `live` or `unknown`). A reservation a launch never bound is released once its `claimed_at` is
+  15 minutes old, so a launch between its reserve and its bind keeps its claim.
 - It removes each worktree of the repos (`--repo`, repeatable; default the clones in
   `~/.eris/clones.json` and every session's repo) that is a directory no process has its cwd in, no
   working loop runs in, `git status --porcelain` shows clean, has no open pull request, and is merged (a
@@ -162,15 +229,24 @@ with `· stalled=<n>` when a working session has a call past its budget.
 
 ## resume
 
-`eris loop resume <ref> [--prompt <text>]` continues a finished session (`claude --bg --resume`). A
-working session is refused. The session holds its issue's claim again: this machine's claim is re-bound
-to the resumed session when it is bound to this very session; otherwise a fresh claim is reserved
-first (refused while another loop holds the issue, unless `--unclaimed`), and released if the resume
-fails. A resumed Claude session's continuation prompt appends a foreground-only instruction forbidding
-Bash `run_in_background=true` (supplied runtimes' prompts are unchanged), plus the claim's `Claim:`
-and `Hand-back:` lines when a claim is held. `--all` resumes
-every failed loop session whose issue is open, reading every issue before resuming any. The receipt is
-`resumed <ISSUE> → loop <slug> · <id>`.
+`eris loop resume <ref> [--prompt <text>]` continues a session:
+
+- For a live Rex-hosted Claude session, it dispatches the continuation prompt directly into the block
+  via `rex send --submit` (on stdin). If the Rex block has exited or closed, it opens a new Rex
+  window running `claude --resume <id> <prompt>`, updates the Rex index record, closes the old exited
+  block, and re-binds the claim with the new coordinates.
+- For a legacy Claude job (`claude --bg --resume`) or supplied runtime, a working session is refused;
+  a finished session resumes through its owning runtime (re-opening an exited Rex attachment when
+  Rex is healthy and the runtime offers `attach`).
+
+The session holds its issue's claim again: this machine's claim is re-bound to the resumed session
+when it is bound to this very session; otherwise a fresh claim is reserved first (refused while
+another loop holds the issue, unless `--unclaimed`), and released if the resume fails. A resumed
+Claude session's continuation prompt appends a foreground-only instruction forbidding Bash
+`run_in_background=true` (supplied runtimes' prompts are unchanged), plus the claim's `Claim:` and
+`Hand-back:` lines when a claim is held. `--all` resumes every failed loop session (including
+non-zero exited or errored Rex Claude sessions) whose issue is open, reading every issue before
+resuming any. The receipt is `resumed <ISSUE> → loop <slug> · <id>`.
 
 ## The prompt
 
@@ -214,7 +290,7 @@ supplies none behaves exactly as this one.
 
 | `LoopDefaults` field | What it does |
 |---|---|
-| `runtimes` | Runtimes beside the built-in `claude`, keyed by the name `--runtime` takes. Each implements `LoopRuntime`: `prepare` (normalise the model and its flags before any request, refusing with `loop-usage`), `spawn`, `live`, `find`, `stop`, `resume`, `failed`, `status` and `working`. Its `flags` join the `loop launch` row, and each is refused unless that runtime is selected. A runtime named `claude`, or a flag that is a built-in launch flag, is a build error. |
+| `runtimes` | Runtimes beside the built-in `claude`, keyed by the name `--runtime` takes. Each implements `LoopRuntime`: `prepare` (normalise the model and its flags before any request, refusing with `loop-usage`), `spawn`, `live`, `find`, `stop`, `resume`, `failed`, `status`, `working`, and optionally `attach` (an argv to open in a Rex window after `spawn` or `resume` when Rex is active; omitting it keeps the runtime headless under `auto` and refuses under `--multiplexer rex`). Its `flags` join the `loop launch` row, and each is refused unless that runtime is selected. A runtime named `claude`, or a flag that is a built-in launch flag, is a build error. |
 | `promptLines` | Lines the launch prompt carries after its `Hand-back:` line, before the blank line and the body. It is handed the header's values and `--cwd`. The lines count toward the 256 KiB cap. |
 | `legacy` | Older session-name prefixes (`<prefix><slug>-<issue>`) and claim-ledger directories. Status, stop, resume, reap and the live check read them beside `eris-loop-` and `~/.eris/loop/claims`. Nothing is named or written with them: a re-bound claim moves to the primary ledger, and a released one is removed from whichever directory held it. Reap treats each ledger file as its own record. |
 | `claimless` | Loop slugs that launch and resume as if `--unclaimed`: no claim, no status write, and only a session of the same loop counts in the live check. |

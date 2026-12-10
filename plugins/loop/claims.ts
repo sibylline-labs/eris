@@ -36,6 +36,15 @@ export const BIND_SESSION_WAIT_MS = 3000;
 /** The built-in runtime, the one a claim records unless the launch names another. */
 export const RUNTIME = "claude";
 
+/** Immutable Rex terminal coordinates persisted in the claim ledger and Rex session index. */
+export const RexCoords = Schema.Struct({
+  server: Schema.String,
+  session_id: Schema.String,
+  window_id: Schema.String,
+  block_id: Schema.String,
+});
+export type RexCoords = typeof RexCoords.Type;
+
 export const ClaimRecord = Schema.Struct({
   issue: Schema.String,
   claim_id: Schema.String.check(Schema.isPattern(CLAIM_ID_RE, { expected: "a claim id of 8-64 letters, digits or dashes" })),
@@ -43,6 +52,8 @@ export const ClaimRecord = Schema.Struct({
   runtime: Schema.String,
   session_id: Schema.NullOr(Schema.String),
   claimed_at: Schema.String,
+  multiplexer: Schema.optionalKey(Schema.Literals(["rex", "legacy"])),
+  rex: Schema.optionalKey(RexCoords),
 });
 export type ClaimRecord = typeof ClaimRecord.Type;
 
@@ -181,12 +192,29 @@ export async function reserveClaim(ep: GatesEndpoint, input: { ledger: Ledger; i
  */
 export async function bindClaim(
   ep: GatesEndpoint,
-  input: { ledger: Ledger; issue: string; claimId: string; slug: string; runtime: string; session: string; sleep: (ms: number) => Promise<void>; warn: Warn },
+  input: {
+    ledger: Ledger;
+    issue: string;
+    claimId: string;
+    slug: string;
+    runtime: string;
+    session: string;
+    multiplexer?: "rex" | "legacy" | undefined;
+    rex?: RexCoords | undefined;
+    sleep: (ms: number) => Promise<void>;
+    warn: Warn;
+  },
 ): Promise<void> {
   const held = heldClaim(input.ledger, input.issue);
   if (held !== null && held.record.claim_id === input.claimId) {
     try {
-      writeClaimIn(input.ledger.dirs[0], { ...held.record, session_id: input.session });
+      const next: ClaimRecord = {
+        ...held.record,
+        session_id: input.session,
+        ...(input.multiplexer !== undefined ? { multiplexer: input.multiplexer } : {}),
+        ...(input.rex !== undefined ? { rex: input.rex } : {}),
+      };
+      writeClaimIn(input.ledger.dirs[0], next);
       if (held.dir !== input.ledger.dirs[0]) dropClaimIn(held.dir, input.issue, input.claimId);
     } catch (e) {
       input.warn(`eris loop: ${(e as Error).message}`);

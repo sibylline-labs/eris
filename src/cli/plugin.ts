@@ -169,9 +169,17 @@ export async function runErisVerb(argv: readonly string[], opts: { env: Record<s
  * a tool here instead of spawning it (`plugin-imports-sdk-only`). The adapter
  * loads on the first call, not at shell start.
  */
-export async function runCommand(argv: readonly string[], opts: { env: Record<string, string | undefined>; timeoutMs: number; cwd?: string }): Promise<RunResult> {
+export async function runCommand(
+  argv: readonly string[],
+  opts: { env: Record<string, string | undefined>; timeoutMs: number; cwd?: string; input?: string | Buffer },
+): Promise<RunResult> {
   const { nodeRunner } = await import("../runtime/process");
-  return nodeRunner.run(argv, { timeoutMs: opts.timeoutMs, env: opts.env, ...(opts.cwd !== undefined ? { cwd: opts.cwd } : {}) });
+  return nodeRunner.run(argv, {
+    timeoutMs: opts.timeoutMs,
+    env: opts.env,
+    ...(opts.cwd !== undefined ? { cwd: opts.cwd } : {}),
+    ...(opts.input !== undefined ? { input: opts.input } : {}),
+  });
 }
 
 /** A checkout never nests this deep; the bound keeps a symlink cycle from making the walk unbounded. */

@@ -76,4 +76,10 @@ export interface LoopRuntime {
   status(env: LoopRuntimeEnv, session: LoopRuntimeSession, lines: { readonly claim: string | null; readonly also: ReadonlyArray<string> }): Promise<string>;
   /** Whether the session is working now: status shows the working match, and resume refuses it. */
   working(session: LoopRuntimeSession): boolean;
+  /**
+   * Optional command argv to attach an interactive terminal (such as a Rex window) to a spawned
+   * session. Returning `null` (or omitting the method) leaves the session headless; under
+   * `--multiplexer rex`, a runtime that offers no attach command is refused (`loop-launch-failed`).
+   */
+  attach?(env: LoopRuntimeEnv, session: { readonly id: string; readonly cwd: string }): readonly string[] | null;
 }

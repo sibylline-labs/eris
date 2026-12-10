@@ -7,22 +7,27 @@ import type { LoopRuntime } from "./runtime";
 
 export const USAGE = `Usage: eris loop <command>
 
-Launch and tend the org's loops: each runs as a background Claude Code session
-on one tracker issue and holds the issue's claim until its hand-back. Loop
-bodies come only from the org's policy, pulled to ~/.eris/doctrine/<orgId>/loops/
-(author them in the org's Gates settings).
+Launch and tend the org's loops: each runs in a Rex window (default when Rex >=
+1.0 is healthy) or as a background Claude Code session on one tracker issue and
+holds the issue's claim until its hand-back. Loop bodies come only from the
+org's policy, pulled to ~/.eris/doctrine/<orgId>/loops/ (author them in the
+org's Gates settings).
 
 Commands:
   list                    The loops the org's policy carries
   resolve <ISSUE|YAK-ID>  The issue key an operand names
   launch <loop> <ISSUE|YAK-ID> --cwd <abs> --model <m> [--runtime <name>]
+         [--multiplexer <auto|rex|legacy>] [--rex-session <label>]
          [--report-to <KEY>] [--caller <name>] [--context <text>]
          [--stack-on <PR>] [--force] [--unclaimed]
                           Claim the issue and start the loop; prints
                           'delegated <ISSUE> → loop <slug> · <session> · model <m>'
-  status <ref>            A session's state, detail, claim and newest message
+  open <ref>              Focus a Rex loop's block and select its window in Rex
+  attach <ref>            Alias for 'open'
+  status <ref>            A session's state, detail, claim, Rex coordinates and
+                          newest message
   resume <ref> | --all [--prompt <text>] [--unclaimed]
-                          Continue a finished session, holding its claim again
+                          Continue a session, holding its claim again
   stop <ref>              Stop a session, release its claim, move an In Progress
                           issue to Todo
   reap [--dry-run] [--repo <abs>]...
@@ -31,16 +36,16 @@ Commands:
   hand-back <ISSUE> [--claim <id>] [--report-to <KEY>] [--outcome <o>] < body
                           Post a loop's hand-back as the org's app
 
-A <ref> is a session id, its exact name, or the issue key of a loop session.
+A <ref> is a session id, a Rex block id, its exact name, or the issue key of a loop session.
 
 Config: 'eris login' (the claim, the policy pull, a yak lookup). See docs/LOOP.md.
 `;
 
-const EXIT = `Exit status: 0 done; 1 the runtime failed to start or stop (loop-launch-failed);
-2 an operand was refused before anything was claimed or spawned (loop-usage,
-loop-unknown, loop-session-not-found, loop-session-ambiguous); 3 a precondition
-(not signed in, the issue claimed by another loop, the org's policy tree edited).
-See docs/LOOP.md.
+const EXIT = `Exit status: 0 done; 1 the runtime or multiplexer failed to start, open or stop
+(loop-launch-failed); 2 an operand was refused before anything was claimed or
+spawned (loop-usage, loop-unknown, loop-session-not-found,
+loop-session-ambiguous); 3 a precondition (not signed in, the issue claimed by
+another loop, the org's policy tree edited). See docs/LOOP.md.
 `;
 
 export const HELP = {
@@ -66,25 +71,34 @@ Flags:
 
 ${EXIT}`,
   launch: `Usage: eris loop launch <loop> <ISSUE|YAK-ID> --cwd <abs> --model <m> [--runtime <name>]
+         [--multiplexer <auto|rex|legacy>] [--rex-session <label>]
          [--report-to <KEY>] [--caller <name>] [--context <text>]
          [--stack-on <PR>] [--force] [--unclaimed] [--output json]
 
 Claim the issue, pull the org's policy when the claim names a newer one, read
-the loop's body from it, and start the loop as a background Claude Code session
-named eris-loop-<slug>-<issue> in --cwd. Bind the claim to the session and move
-the issue (and an unstarted parent) to In Progress. A failure after the claim
-releases it. Refused while a local session is still at work on the issue,
-unless --force (which also releases this machine's prior claim on it). With
---unclaimed only a session of the same loop counts, so follow-on loops run in
-parallel on distinct names. --stack-on reads an open PR in --cwd's repo with gh
-before anything is claimed, and tells the loop to branch from its head, open
-its own PR against that head, and write "Stacked on #<n>" in the body.
+the loop's body from it, and start the loop named eris-loop-<slug>-<issue> in
+--cwd. Under --multiplexer auto (the default), a healthy Rex server (>= 1.0.0)
+opens an interactive session in a dedicated Rex window under --rex-session
+(default: eris-loops) and persists its immutable coordinates; otherwise it
+falls back to the headless launch (silently when rex is absent, or with one
+WARN line when Rex is too old or stopped). --multiplexer rex fails closed
+before claiming if Rex is unavailable; --multiplexer legacy forces headless.
+Bind the claim to the session and move the issue (and an unstarted parent) to
+In Progress. A failure after the claim releases it. Refused while a local
+session is still at work on the issue, unless --force (which also releases this
+machine's prior claim on it). With --unclaimed only a session of the same loop
+counts, so follow-on loops run in parallel on distinct names. --stack-on reads
+an open PR in --cwd's repo with gh before anything is claimed, and tells the
+loop to branch from its head, open its own PR against that head, and write
+"Stacked on #<n>" in the body.
 
 Flags:
   --cwd          The target repo (absolute, not $HOME); its org's policy is used
   --model        Claude's model (an alias such as sonnet or opus, or a full name)
   --runtime      The runtime the session runs on: claude (the default), or one
                  this build supplies
+  --multiplexer  Where the session runs: auto (default), rex, or legacy
+  --rex-session  The Rex session label loop windows open in (default: eris-loops)
   --report-to    An issue key the hand-back is also posted on
   --caller       The launching session's name, for the loop to message
   --context      One line of context for the loop (at most 1024 characters)
@@ -92,17 +106,42 @@ Flags:
   --force        Launch beside a live session; release the prior claim
   --unclaimed    Run with no claim and no status write
   --output json  Print {"issue", "slug", "session", "runtime", "model",
-                 "claimId"?, "yak"?, "stackOn"?: {"pr", "head", "base", "url"}}
+                 "claimId"?, "yak"?, "stackOn"?: {"pr", "head", "base", "url"},
+                 "rex"?: {"server", "session_id", "window_id", "block_id"}}
+
+${EXIT}`,
+  open: `Usage: eris loop open <ref> [--output json]
+
+Focus the loop's Rex block on its server and dispatch GUI selection
+('rex do session.select') so the connected Rex app switches to that window.
+Refuses a headless session with loop-usage.
+
+Flags:
+  --output json  Print {"session", "name", "rex": {"server", "session_id", "window_id", "block_id"}}
+
+${EXIT}`,
+  attach: `Usage: eris loop attach <ref> [--output json]
+
+Alias for 'eris loop open': focus the loop's Rex block on its server and
+dispatch GUI selection ('rex do session.select') so the connected Rex app
+switches to that window. Refuses a headless session with loop-usage.
+
+Flags:
+  --output json  Print {"session", "name", "rex": {"server", "session_id", "window_id", "block_id"}}
 
 ${EXIT}`,
   resume: `Usage: eris loop resume <ref> | --all [--prompt <text>] [--unclaimed] [--output json]
 
-Continue a finished session with --prompt (default: carry on from where it left
-off). A loop session holds its issue's claim again: this machine's claim is
-re-bound to it only when that claim is bound to this very session, else a fresh
-one is reserved (refused while another loop holds the issue, unless
---unclaimed). --all resumes every failed loop session whose issue is open.
-Prints 'resumed <ISSUE> → loop <slug> · <id>' per session.
+Continue a session with --prompt (default: carry on from where it left off).
+For a live Rex-hosted Claude session, sends the continuation via
+'rex send --submit'; for an exited or closed Rex session, opens a new Rex
+window ('claude --resume <id>') and updates its coordinates. For a legacy
+background session, continues a finished job. A loop session holds its issue's
+claim again: this machine's claim is re-bound to it only when that claim is
+bound to this very session, else a fresh one is reserved (refused while another
+loop holds the issue, unless --unclaimed). --all resumes every failed loop
+session whose issue is open. Prints 'resumed <ISSUE> → loop <slug> · <id>' per
+session.
 
 Flags:
   --all          Every failed loop session on an open issue
@@ -114,14 +153,16 @@ ${EXIT}`,
   status: `Usage: eris loop status <ref>
 
 Print '<id> · <name> · <state>', then detail:, needs:, claim: (this machine's
-ledger), also: (the other sessions the ref names), one in-flight: line per
+ledger), also: (the other sessions the ref names), rex: (the Rex session,
+window, block ids and block state when hosted in Rex), one in-flight: line per
 running tool call (stalled: past the 25-minute budget), and the session's newest
 message. Text only: --output json is refused.
 
 ${EXIT}`,
   reap: `Usage: eris loop reap [--dry-run] [--repo <abs>]... [--output json]
 
-Stop loop sessions that are done or blocked, release their claims and
+Stop finished loop sessions (done or blocked background jobs, and exited,
+closed, or unclaimed done/idle Rex windows), release their claims and
 reservations a launch never bound (after 15 minutes), and remove worktrees that
 are clean, idle, unused by a working loop, and merged (a closed or merged pull
 request, or HEAD on main). Never --force. The last line is a summary.
@@ -135,7 +176,8 @@ Flags:
 ${EXIT}`,
   stop: `Usage: eris loop stop <ref> [--output json]
 
-Stop the session. When this machine's claim on its issue is bound to this very
+Stop the session (interrupting with Ctrl+C and closing the Rex block when
+hosted in Rex). When this machine's claim on its issue is bound to this very
 session, release it (aborted) and move the issue to Todo only while it is In
 Progress (In Review, Blocked and the rest stand). A session holding no claim
 touches neither. Prints 'stopped <ISSUE> → loop <slug> · <id>'.

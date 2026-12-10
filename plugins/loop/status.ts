@@ -26,6 +26,7 @@ import { claudeAgents, type ClaudeJob, readJobState, sessionAmbiguous, trimmed }
 import { type Run, runtimeEnv } from "./deps";
 import { usage } from "./failure";
 import { loopOf, oneLine } from "./names";
+import { rexLine, rexStateWord } from "./rex";
 import { isWorking, type LoopSession, matchSessions, notFound, sessionIdOf, sessionNameOf, sessionStateOf } from "./sessions";
 
 /** Longest message `status` prints; the tail is kept. */
@@ -156,7 +157,12 @@ function lastMessage(job: ClaudeJob): string | null {
 
 const field = (name: string, v: string | null | undefined): ReadonlyArray<string> => (v !== null && v !== undefined && v !== "" ? [`${name}: ${v}`] : []);
 const jobTime = (job: ClaudeJob): number => isoMs(job.state.updatedAt) ?? isoMs(job.state.createdAt) ?? 0;
-const sessionTime = (s: LoopSession): number => (s.kind === "claude" ? jobTime(s.job) : (s.session.updatedAt ?? 0));
+const sessionTime = (s: LoopSession): number =>
+  s.kind === "claude"
+    ? jobTime(s.job)
+    : s.kind === "rex"
+      ? (isoMs(s.rec.created_at) ?? 0)
+      : (s.session.updatedAt ?? (s.rex !== undefined ? (isoMs(s.rex.rec.created_at) ?? 0) : 0));
 
 /** The session a read of several matches shows: the single working one, else the newest. */
 function pick(ref: string, matches: ReadonlyArray<LoopSession>): LoopSession {
@@ -192,8 +198,18 @@ export async function loopStatus(run: Run, ref: string | undefined): Promise<str
   const claim = record === null ? null : `${record.claim_id.slice(0, 8)} · ${record.issue} · session ${record.session_id || "reserved, no session bound"} · since ${record.claimed_at || "unknown"}`;
   const also = matches.filter((m) => m !== s).map((m) => `${sessionIdOf(m)} ${sessionStateOf(m)}`);
   if (s.kind === "runtime") {
-    const text = await s.rt.status(runtimeEnv(run), s.session, { claim, also });
-    return text.endsWith("\n") ? text : `${text}\n`;
+    const raw = await s.rt.status(runtimeEnv(run), s.session, { claim, also });
+    const text = raw.endsWith("\n") ? raw : `${raw}\n`;
+    return s.rex !== undefined ? `${text}${rexLine(s.rex.rec.rex, s.rex.state)}\n` : text;
+  }
+  if (s.kind === "rex") {
+    const lines = [
+      `${s.rec.id} · ${name || "(unnamed)"} · ${rexStateWord(s.state)}`,
+      ...field("claim", claim),
+      ...field("also", also.join(", ")),
+      rexLine(s.rec.rex, s.state),
+    ];
+    return `${lines.join("\n")}\n`;
   }
   const job = s.job;
   const budgetM = COMMAND_BUDGET_MS / 60_000;
