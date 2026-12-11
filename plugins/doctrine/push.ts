@@ -23,8 +23,8 @@ const ROWS = plugin.rows;
 export const PUSH_USAGE = `Usage: eris doctrine push [--output json]
 
 Save the org's policy as you edited it under ~/.eris/doctrine/<orgId>/
-(doctrine.md, profiles.yaml, loops/<slug>.md; manifest.json is read for the
-base only) with PUT /v1/gates/policy on the 'eris login' bearer of an org
+(doctrine.md, profiles.yaml, overrides.yaml, loops/<slug>.md; manifest.json
+is read for the base only) with PUT /v1/gates/policy on the 'eris login' bearer of an org
 admin, then replace the tree with the saved bundle, verified (so 'eris doctrine
 check' passes). The saved files are re-rendered from the bundle, so YAML
 comments and layout are normalized. An unedited tree saves nothing.

@@ -135,6 +135,27 @@ const edit = () => {
 };
 
 describe("eris doctrine push", () => {
+  // admits: boundary-io: a scoped layer the org saved must survive pull -> disk -> offline verify -> push; a tree that drops it refuses every pull (gate-contract-mismatch), which only the real disk round trip shows.
+  it("an org policy with overrides pulls to a verified tree, and an edited layer pushes", async () => {
+    live = { ...BUNDLE, overrides: { "repo:acme/app": { policy: { gates: { "sdk-check": "on" } } } } };
+    liveSha = await computeGatesBundleSha(live, SETTINGS);
+    expect((await doctrine(["pull"])).rc).toBe(0);
+    expect((await doctrine(["path"])).rc).toBe(0);
+    const file = join(linked(), "overrides.yaml");
+    const pulled = readFileSync(file, "utf8");
+
+    writeFileSync(file, pulled.replace("sdk-check: on", "sdk-check: on\n    waive: true"));
+    expect(slugOf((await doctrine(["push"])).stderr)).toBe("doctrine-push-invalid");
+    expect(puts).toHaveLength(0);
+
+    writeFileSync(file, pulled.replace("sdk-check: on", "sdk-check: lite"));
+    const res = await doctrine(["push"]);
+    expect(res.rc).toBe(0);
+    expect(res.stdout + res.stderr).toContain("override repo:acme/app changed");
+    expect((puts[0]!.body as { bundle: GatesOrgBundle }).bundle.overrides?.["repo:acme/app"]?.policy?.gates).toEqual({ "sdk-check": "lite" });
+    expect((await doctrine(["path"])).rc).toBe(0);
+  });
+
   it("saves nothing for an unedited tree: no PUT, the same tree, 'unchanged'", async () => {
     /** When push sends the tree it just pulled, every no-op push mints a policy version (and may widen it): observed on the PUT count and the tree bytes. */
     expect((await doctrine(["pull"])).rc).toBe(0);

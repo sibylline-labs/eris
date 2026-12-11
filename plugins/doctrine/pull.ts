@@ -29,7 +29,8 @@ export const PULL_USAGE = `Usage: eris doctrine pull [--output json]
 Fetch the org's policy (GET /v1/gates/policy and /settings, gates-contract/v1.5)
 on the 'eris login' bearer of the org this directory acts as (ERIS_ORG, else
 repo.org in eris.yaml, else the default org), check its bundle_sha, and write
-~/.eris/doctrine/<orgId>/{manifest.json,doctrine.md,profiles.yaml,loops/*.md}.
+~/.eris/doctrine/<orgId>/{manifest.json,doctrine.md,profiles.yaml,loops/*.md},
+plus overrides.yaml when the org scopes policy per repo or SRN.
 The new tree is verified on disk before it replaces the old one, so a failed
 pull leaves the previous copy in place. Prints '<orgId>\\t<bundle_sha>'; JSON:
 { org, bundle_sha, dir }.
