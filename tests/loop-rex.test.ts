@@ -192,6 +192,25 @@ describe("Rex multiplexer resolution and launch", () => {
     expect(rexCallText).not.toContain("tpm-rex");
   });
 
+  // admits: integration: a loop inside the shared container can rename it, so a launch that finds it by label alone creates a duplicate session; observed on the second launch's coordinates, the fake rex session list and the replacement after the container is gone.
+  it("reuses the remembered container session after a rename, and replaces it once it is gone", async () => {
+    /** When the container is looked up by label only, every rename fragments loops into another session: observed on rex.state().sessions. */
+    const rex = w.installRex();
+    const statePath = join(w.dir, "rex-state.json");
+    const edit = (sessions: Array<{ session_id: string; label: string }>) => writeFileSync(statePath, JSON.stringify({ ...rex.state(), sessions }));
+    const go = async (extra: string[] = []) => (JSON.parse((await launch(extra, { format: "json" })).stdout) as { rex: { session_id: string } }).rex.session_id;
+
+    const first = await go();
+    edit([{ session_id: first, label: "renamed-by-a-loop" }]);
+    expect(await go(["--force"])).toBe(first);
+    expect(rex.state().sessions).toHaveLength(1);
+
+    edit([]);
+    const replacement = await go(["--force"]);
+    expect(replacement).not.toBe(first);
+    expect(rex.state().sessions).toEqual([{ session_id: replacement, label: "eris-loops" }]);
+  });
+
   // admits: boundary-io: multiplexer probe interacts with PATH, semver ordering and live subprocess exit codes; auto must fall back silently when absent, warn once when < 1.0 or stopped, read `rex version` when whoami omits rex_version, and `--multiplexer rex` must fail closed before claiming.
   it("handles auto fallback (absent, < 1.0, stopped), version fallback, --multiplexer legacy, and fail-closed --multiplexer rex before claiming", async () => {
     /** When auto fails instead of falling back, or --multiplexer rex claims the issue before refusing, operators without Rex are broken and explicit Rex failures orphan claims: observed on exit codes, stderr warnings, gateway request logs and legacy spawns. */

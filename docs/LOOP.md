@@ -119,10 +119,18 @@ names none) is `>= 1.0.0` in semver order.
 The bus remains the sole structured wake and hand-back plane; Rex owns the PTY, visibility and
 interactive intervention only.
 
+### The container session
+
+`--rex-session` names the Rex session that loop windows share. Its id is remembered per server and
+label under `~/.eris/loop/rex/containers/` (owner-only), so renaming the session, for example from
+inside a loop running in it, does not split later launches into a second one. While the remembered
+session is still listed it is used, whatever it is now called; otherwise the session with that label
+is used, and one is created when there is none.
+
 ### Immutable coordinates and env passing
 
 Each Rex loop window is created through `rex -S <server> --autostart=false api call`
-(`session.create` when `--rex-session` does not exist yet, else `session.new_window` with
+(`session.create` when no container session exists yet, else `session.new_window` with
 `focus: false`), using Rex 1.0 `idempotency_key`, `shell: "none"`, `login: false`, and
 `exit: { on_completion: false }` (equivalent to `--keep-open`).
 

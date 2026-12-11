@@ -13,6 +13,10 @@
  * immutable coordinates `{server, session_id, window_id, block_id}`: every later verb addresses the
  * block by those full ids, never by a mutable label.
  *
+ * The container session loops open their windows in is remembered by id per (server, label), in
+ * `~/.eris/loop/rex/containers/<hash>.json`, because anything running inside it can rename it. The
+ * label finds it only when the remembered id is absent or no longer listed.
+ *
  * Invariants:
  *  - every `rex` call goes through `runChild` (a deadline, the scrubbed env), passes
  *    `--autostart=false` so probing or reading never boots a stopped server, and names the server
@@ -27,7 +31,7 @@
  *  - with an empty index no verb runs `rex`, so an operator without Rex never meets it.
  */
 
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { chmodSync, closeSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import * as Schema from "effect/Schema";
@@ -183,6 +187,32 @@ const envDir = (home: string): string => join(rexDir(home), "env");
 /** A record's file: the id with anything but `[A-Za-z0-9._-]` replaced, so it is one path segment. */
 const recordFile = (home: string, id: string): string => join(sessionsDir(home), `${id.replace(/[^A-Za-z0-9._-]/g, "_")}.json`);
 
+const Container = Schema.Struct({ server: Schema.String, label: Schema.String, session_id: Schema.String });
+
+const containerDir = (home: string): string => join(rexDir(home), "containers");
+const containerFile = (home: string, server: string, label: string): string =>
+  join(containerDir(home), `${createHash("sha256").update(JSON.stringify([server, label])).digest("hex")}.json`);
+
+/** The session id last used for `label` on `server`, or null. */
+function rememberedContainer(home: string, server: string, label: string): string | null {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(readFileSync(containerFile(home, server, label), "utf8"));
+  } catch {
+    return null;
+  }
+  return decodeOr(Container, raw)?.session_id ?? null;
+}
+
+/** Remember the container session; a failure only warns (the next launch looks it up by label). */
+function rememberContainer(run: Run, server: string, label: string, sessionId: string): void {
+  try {
+    writeOwnerOnly(containerDir(run.home), containerFile(run.home, server, label), JSON.stringify({ server, label, session_id: sessionId }));
+  } catch (e) {
+    run.warn(`eris loop: could not remember the Rex session for ${JSON.stringify(label)}: ${(e as Error).message}`);
+  }
+}
+
 function writeOwnerOnly(dir: string, path: string, text: string): void {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   chmodSync(dir, 0o700);
@@ -330,7 +360,8 @@ export interface RexOpen {
 }
 
 /**
- * Open a window running `argv` in the session labelled `sessionLabel` (created when absent), kept
+ * Open a window running `argv` in the container session for `sessionLabel` (the remembered one, else
+ * the one so labelled, else a new one), kept
  * open after the program exits (`exit.on_completion: false`), started directly (`shell: "none"`,
  * `login: false`), unfocused (`focus: false`), and idempotent (`idempotency_key`); returns the
  * immutable coordinates `{server, session_id, window_id, block_id}`.
@@ -359,13 +390,16 @@ export async function openRexWindow(run: Run, o: RexOpen): Promise<RexCoords> {
   const { bin, server } = o.host;
   try {
     const listed = decodeOr(SessionList, parseJson(await rexCall(run, bin, server, ["session", "ls", "--json"], "session ls")));
-    const existing = listed?.sessions.find((s) => (s.label ?? "") === o.sessionLabel);
+    const remembered = rememberedContainer(run.home, server, o.sessionLabel);
+    const existing =
+      listed?.sessions.find((s) => s.session_id === remembered) ?? listed?.sessions.find((s) => (s.label ?? "") === o.sessionLabel);
     if (existing !== undefined) {
       const payload = JSON.stringify({ session_id: existing.session_id, window_label: windowLabel, focus: false, idempotency_key: key, layout });
       const out = decodeOr(Created, parseJson(await rexCall(run, bin, server, ["api", "call", "session.new_window", "-"], "api call session.new_window", payload)));
       const windowId = out?.window_id;
       const blockId = out?.block_ids?.[0];
       if (typeof windowId !== "string" || typeof blockId !== "string") return launchFailed("rex session.new_window named no window or block");
+      rememberContainer(run, server, o.sessionLabel, existing.session_id);
       return { server, session_id: existing.session_id, window_id: windowId, block_id: blockId };
     }
     const payload = JSON.stringify({ label: o.sessionLabel, idempotency_key: key, initial_windows: [{ window_label: windowLabel, layout }] });
@@ -374,6 +408,7 @@ export async function openRexWindow(run: Run, o: RexOpen): Promise<RexCoords> {
     const windowId = win?.window_id;
     const blockId = win?.block_ids?.[0];
     if (out === null || typeof windowId !== "string" || typeof blockId !== "string") return launchFailed("rex session.create named no session, window or block");
+    rememberContainer(run, server, o.sessionLabel, out.session_id);
     return { server, session_id: out.session_id, window_id: windowId, block_id: blockId };
   } catch (e) {
     rmSync(envFile, { force: true });
