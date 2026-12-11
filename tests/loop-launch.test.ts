@@ -220,7 +220,7 @@ describe("eris loop launch --stack-on", () => {
     expect(r).toEqual({ rc: 0, stdout: "delegated ABC-7 → loop one-shot · job00001 · model sonnet · stacked on #41\n", stderr: "" });
     expect(readFileSync(ghLog(), "utf8")).toBe(`${w.repo}|pr view 41 --json number,state,headRefName,baseRefName,url,isCrossRepository\n`);
     expect(w.calls()[0]![1]).toContain(
-      '\nModel: sonnet\nStack on: #41 https://github.com/o/r/pull/41 — branch from origin/slice-a, open your PR with `gh pr create --base slice-a`, and write "Stacked on #41" in its body; once #41 merges, rebase onto main and retarget your PR to main.\nClaim: ',
+      '\nModel: sonnet\nStack on: #41 https://github.com/o/r/pull/41 — branch from origin/slice-a, open your PR with `gh pr create --base slice-a`, and write "Stacked on #41" in its body; once #41 merges, retarget your PR to main if GitHub has not already, and merge origin/main into your branch only if the PR is not mergeable or still shows #41\'s changes (never rebase or force-push after recording a gate receipt).\nClaim: ',
     );
     w.claims.clear();
     const j = await launch(["--stack-on", "41", "--force"], { format: "json" });

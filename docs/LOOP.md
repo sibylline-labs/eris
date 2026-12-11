@@ -286,8 +286,10 @@ claim, the verb reads the PR in the `--cwd` repo with
 `gh pr view <n> --json number,state,headRefName,baseRefName,url,isCrossRepository`. A PR that is not
 open, comes from a fork, or cannot be read is refused with `loop-stack-on-unresolved` (exit 2), and
 nothing is claimed. The prompt's `Stack on:` line tells the loop to branch from `origin/<head>`, open
-its pull request with `gh pr create --base <head>`, write `Stacked on #<n>` in its body, and rebase onto
-`<base>` and retarget once `#<n>` merges. The receipt ends ` · stacked on #<n>`, and JSON adds
+its pull request with `gh pr create --base <head>`, write `Stacked on #<n>` in its body, and, once
+`#<n>` merges, retarget to `<base>`, merging `origin/<base>` in only when the pull request is not
+mergeable or still shows `#<n>`'s changes. It never rebases or force-pushes after recording a gate
+receipt, because receipts link commits by SHA. The receipt ends ` · stacked on #<n>`, and JSON adds
 `"stackOn": {"pr", "head", "base", "url"}`.
 
 ## Distribution seams
