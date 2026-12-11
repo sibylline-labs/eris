@@ -60,4 +60,4 @@ export async function resolveStackOn(run: Run, pr: number, cwd: string): Promise
 
 /** The header line that tells a loop how to stack its branch and PR. */
 export const stackLine = (s: StackOn): string =>
-  `Stack on: #${s.pr} ${s.url} — branch from origin/${s.head}, open your PR with \`gh pr create --base ${s.head}\`, and write "Stacked on #${s.pr}" in its body; once #${s.pr} merges, rebase onto ${s.base} and retarget your PR to ${s.base}.`;
+  `Stack on: #${s.pr} ${s.url} — branch from origin/${s.head}, open your PR with \`gh pr create --base ${s.head}\`, and write "Stacked on #${s.pr}" in its body; once #${s.pr} merges, retarget your PR to ${s.base} if GitHub has not already, and merge origin/${s.base} into your branch only if the PR is not mergeable or still shows #${s.pr}'s changes (never rebase or force-push after recording a gate receipt).`;
