@@ -530,15 +530,16 @@ in place of this build's gate plugin:
   `review-report@1` evidence;
 - `ladderFile` (a static path or `(ctx) => string | undefined`) is the door-class ladder `check`
   reads with no `--ladder` (without it U0/U1 read the auto rung and U2/U3 read the human-after rung);
-- `resolveActor` overrides actor resolution across `record`, `skip`, `surface lock|unlock`, and
+- `resolveActor` overrides actor resolution across `record`, `skip`, `linear-review`, `surface lock|unlock`, and
   `check --unlock --announce`;
 - `burdenSurfaces` overrides `--burden` surface resolution (for multi-leaf estates);
 - `receiptLink` renders an optional permalink inside receipt comments (`{link}` template slot) and
   notes it on stderr;
-- `subcommands` adds distribution-only `eris gate <sub>` verbs (colliding with `record`, `skip`,
-  `check` or `ci` is refused by `gateRows`), with `recordGateReceipt`, `listGateReceipts`,
-  `gateHumanSignoff`, `judgeGateMonotone`, `readGateLadder`, `renderGateProse`, `gateHandler`,
-  `surfaceHandler`, and `GateFailure` exported from `eris/sdk` and pure evaluators exported from
-  `eris/gates-contract`.
+- `subcommands` adds or overrides `eris gate <sub>` verbs (`monotone`, `schema`, and `linear-review`
+  are included by default and receive the distribution's `GateDefaults`, while colliding with the
+  built-in `record`, `skip`, `check` or `ci` is refused by `gateRows`), with `recordGateReceipt`,
+  `listGateReceipts`, `gateHumanSignoff`, `judgeGateMonotone`, `readGateLadder`, `renderGateProse`,
+  `gateHandler`, `surfaceHandler`, `linearReviewHandler`, and `GateFailure` exported from `eris/sdk`
+  and pure evaluators exported from `eris/gates-contract`.
 
 `loopPlugin` and `freshTree` compose the loop verbs the same way, and `examples/distribution` composes all three.

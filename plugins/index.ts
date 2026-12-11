@@ -6,7 +6,7 @@
  * the order of the plugin groups in `eris --help`. docs/dev/PLUGINS.md.
  */
 
-import type { ErisPlugin, VerbHandler } from "../src/cli/plugin";
+import type { ErisPlugin } from "../src/cli/plugin";
 import { askPlugin } from "./ask";
 import bus from "./bus";
 import demeter from "./demeter";
@@ -23,23 +23,14 @@ import { yakPlugin } from "./yak";
 /** `eris login` pulls the signed-in org's policy once the token is written (a WARN when it cannot). */
 const yak = yakPlugin({ afterLogin: async () => (await import("./doctrine/pull")).seedAfterLogin() });
 
-/** One of `eris gate monotone|schema|remediate`, its code loaded on dispatch. */
-const gateSub =
-  (sub: "monotone" | "schema" | "remediate"): VerbHandler =>
-  async (args, ctx) =>
-    (await import("./gate/subcommands")).gateSubcommands(GATE_DEFAULTS, launchRound)[sub](args, ctx);
-
-/** The gate verbs read the org's pulled, verified tree for their doctrine, profiles and policy sha. */
+/** The gate verbs read the org's pulled, verified tree for their doctrine, profiles and policy sha; `monotone`, `schema` and `linear-review` come from `gatePlugin` by default. */
 const GATE_DEFAULTS: GateDefaults = {
   pulled: async (ctx, req) => (await import("./doctrine/pull")).pulledTree(ctx, req),
   gateSummary: "Gate receipts on tracker issues (record, skip, check, monotone, schema, remediate, linear-review, ci); not feature flags",
   subcommands: {
-    monotone: { row: GATE_SUBCOMMAND_ROWS["gate monotone"], run: gateSub("monotone") },
-    schema: { row: GATE_SUBCOMMAND_ROWS["gate schema"], run: gateSub("schema") },
-    remediate: { row: GATE_SUBCOMMAND_ROWS["gate remediate"], run: gateSub("remediate") },
-    "linear-review": {
-      row: GATE_SUBCOMMAND_ROWS["gate linear-review"],
-      run: async (args, ctx) => (await import("./gate/linear-review")).linearReviewHandler(GATE_DEFAULTS)(args, ctx),
+    remediate: {
+      row: GATE_SUBCOMMAND_ROWS["gate remediate"],
+      run: async (args, ctx) => (await import("./gate/subcommands")).remediateHandler(GATE_DEFAULTS, launchRound)(args, ctx),
     },
   },
 };

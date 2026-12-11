@@ -128,6 +128,7 @@ describe("the package's exports", () => {
       "isOrgId",
       "judgeGateMonotone",
       "launchLoopSession",
+      "linearReviewHandler",
       "lintSkills",
       "listGateReceipts",
       "loopPlugin",
@@ -279,7 +280,7 @@ describe("the package's exports", () => {
 describe("this build's composition", () => {
   it("is core's rows plus its eleven plugins', exactly", () => {
     /** When a distribution's plugin or the example plugins leak into this build's list, the public binary ships verbs it neither documents nor tests: observed at the composed registry and at the top-level help of the program under test. */
-    expect(Object.keys(defaultCli().registry).sort()).toEqual([...Object.keys(REGISTRY), ...Object.keys(yak.rows), ...Object.keys(socrates.rows), ...Object.keys(doctrine.rows), ...Object.keys(gate.rows), ...Object.keys(loop.rows), ...[orgSkills, gates, mandate, bus, demeter].flatMap((p) => Object.keys(p.rows)), ...Object.keys(ASK_ROWS), ...Object.keys(GATE_SUBCOMMAND_ROWS)].sort());
+    expect(Object.keys(defaultCli().registry).sort()).toEqual([...new Set([...Object.keys(REGISTRY), ...Object.keys(yak.rows), ...Object.keys(socrates.rows), ...Object.keys(doctrine.rows), ...Object.keys(gate.rows), ...Object.keys(loop.rows), ...[orgSkills, gates, mandate, bus, demeter].flatMap((p) => Object.keys(p.rows)), ...Object.keys(ASK_ROWS), ...Object.keys(GATE_SUBCOMMAND_ROWS)])].sort());
     expect(defaultCli().groups.map((g) => [g.group, g.plugin])).toEqual([
       ["yak", "yak"],
       ["login", "yak"],

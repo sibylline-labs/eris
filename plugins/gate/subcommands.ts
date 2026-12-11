@@ -188,15 +188,17 @@ const CONTRACTS: Record<string, () => Record<string, unknown>> = {
   surfaces: surfacesJsonSchema,
 };
 
-/** The three handlers, with what the build supplies; `deps` is what a test substitutes. */
-export function gateSubcommands(defaults: GateDefaults, launch: LaunchRound, deps: GateDeps = {}): Readonly<Record<"monotone" | "schema" | "remediate", VerbHandler>> {
-  // An edited policy tree refuses here too, so no gate verb runs past `doctrine-local-modified`.
-  const checkOfflineTree = fn("Gate.checkOfflineTree")(function* (ctx: VerbContext) {
+/** Shared check for an edited offline policy tree so no subcommand runs past `doctrine-local-modified`. */
+const checkOfflineTree = (defaults: GateDefaults, deps: GateDeps) =>
+  fn("Gate.checkOfflineTree")(function* (ctx: VerbContext) {
     if (defaults.pulled === undefined) return null;
     const req = { ...(deps.cwd !== undefined ? { cwd: deps.cwd } : {}), ...(deps.home !== undefined ? { home: deps.home } : {}) };
     return yield* fromOutcome(yield* Effect.promise(() => defaults.pulled!(ctx, req)));
   });
 
+/** `eris gate remediate`, with what the build supplies; `deps` is what a test substitutes. */
+export function remediateHandler(defaults: GateDefaults, launch: LaunchRound, deps: GateDeps = {}): VerbHandler {
+  const offline = checkOfflineTree(defaults, deps);
   const remediateEff = fn("Gate.remediate")(function* (args: string[], ctx: VerbContext) {
     const a = readArgs(GATE_SUBCOMMAND_ROWS, "gate remediate", args, ctx, { help: REMEDIATE_USAGE });
     if (a === null) return 0;
@@ -211,7 +213,7 @@ export function gateSubcommands(defaults: GateDefaults, launch: LaunchRound, dep
         docs: "docs/ERRORS.md#gate-usage",
       });
     }
-    const pulled = yield* checkOfflineTree(ctx);
+    const pulled = yield* offline(ctx);
     const cwd = resolve(deps.cwd ?? process.cwd(), f["--cwd"] ?? ".");
     const home = deps.home ?? ctx.env.HOME ?? homedir();
     const who = yield* Effect.promise(() => resolveActorWith(defaults, { flag: f["--actor"], g: liveGit(ctx.env), cwd }));
@@ -252,24 +254,34 @@ export function gateSubcommands(defaults: GateDefaults, launch: LaunchRound, dep
         });
     }
   });
+  return (args, ctx) => runForGate(remediateEff(args, ctx));
+}
 
+/** `eris gate schema`, with what the build supplies; `deps` is what a test substitutes. */
+export function schemaHandler(defaults: GateDefaults = {}, deps: GateDeps = {}): VerbHandler {
+  const offline = checkOfflineTree(defaults, deps);
   const schemaEff = fn("Gate.schema")(function* (args: string[], ctx: VerbContext) {
     const a = readArgs(GATE_SUBCOMMAND_ROWS, "gate schema", args, ctx, { help: SCHEMA_USAGE });
     if (a === null) return 0;
-    yield* checkOfflineTree(ctx);
+    yield* offline(ctx);
     const [name = "profiles"] = a.pos;
     const contract = CONTRACTS[name];
     if (contract === undefined) return refuseUsage(ctx, `gate schema: no contract '${name}' (profiles, ladder, review-report, surfaces)`, "gate schema");
     ctx.stdout.write(`${JSON.stringify(contract(), null, 2)}\n`);
     return 0;
   });
+  return (args, ctx) => runForGate(schemaEff(args, ctx));
+}
 
+/** `eris gate monotone`, with what the build supplies; `deps` is what a test substitutes. */
+export function monotoneHandler(defaults: GateDefaults = {}, deps: GateDeps = {}): VerbHandler {
+  const offline = checkOfflineTree(defaults, deps);
   const monotoneEff = fn("Gate.monotone")(function* (args: string[], ctx: VerbContext) {
     const a = readArgs(GATE_SUBCOMMAND_ROWS, "gate monotone", args, ctx, { help: MONOTONE_USAGE });
     if (a === null) return 0;
     const f = a.flags;
     if (f["--base"] === undefined) return refuseUsage(ctx, "gate monotone: missing --base", "gate monotone");
-    yield* checkOfflineTree(ctx);
+    yield* offline(ctx);
     yield* Effect.tryPromise({
       try: () =>
         judgeGateMonotone(
@@ -288,10 +300,14 @@ export function gateSubcommands(defaults: GateDefaults, launch: LaunchRound, dep
     }).pipe(Effect.catch((err) => (err instanceof GateFailure ? Effect.fail(toErisError(err.failure)) : Effect.die(err))));
     return 0;
   });
+  return (args, ctx) => runForGate(monotoneEff(args, ctx));
+}
 
+/** The three handlers, with what the build supplies; `deps` is what a test substitutes. */
+export function gateSubcommands(defaults: GateDefaults, launch: LaunchRound, deps: GateDeps = {}): Readonly<Record<"monotone" | "schema" | "remediate", VerbHandler>> {
   return {
-    monotone: (args, ctx) => runForGate(monotoneEff(args, ctx)),
-    schema: (args, ctx) => runForGate(schemaEff(args, ctx)),
-    remediate: (args, ctx) => runForGate(remediateEff(args, ctx)),
+    monotone: monotoneHandler(defaults, deps),
+    schema: schemaHandler(defaults, deps),
+    remediate: remediateHandler(defaults, launch, deps),
   };
 }

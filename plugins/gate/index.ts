@@ -8,17 +8,21 @@
  * and profiles are read when `--doctrine` and `--profiles` are absent and whose bundle sha the receipt
  * routes send, `reviews` (review-skill registry and freshness reader), `resolveActor` (custom actor
  * attribution), `burdenSurfaces` (whole-estate surface crossing resolver), `receiptLink` (optional
- * permalink rendered in receipt comments), and `subcommands` (distribution-only `eris gate <sub>`
- * verbs). The default export has none of them.
+ * permalink rendered in receipt comments), and `subcommands` (distribution `eris gate <sub>` verbs,
+ * layered over the default overridable subcommands `monotone`, `schema`, and `linear-review`). The
+ * default export has no distribution overrides.
  *
  * Invariants:
  *  - `gateRows(defaults)` is the one place the rows are built: the manifest composes them and the
- *    handler parses with them, so every subcommand a distribution adds is parsed by the same row;
- *  - no distribution subcommand shadows a built-in gate subcommand (`record`, `skip`, `check`, `ci`).
+ *    handler parses with them, so every subcommand (default or distribution) is parsed by the same row;
+ *  - no distribution subcommand shadows a built-in gate subcommand (`record`, `skip`, `check`, `ci`);
+ *  - `monotone`, `schema`, and `linear-review` are included by default and run with the build's
+ *    `GateDefaults`, while a distribution may override any of them through `GateDefaults.subcommands`.
  */
 
 import type { ContractFailure, GateActor, GateReviewReport, ReviewMainState } from "eris/gates-contract";
 import { definePlugin, type Row, type VerbContext, type VerbHandler } from "../../src/cli/plugin";
+import type { LinearReviewDeps } from "./linear-review";
 
 /** The org's pulled tree, verified: its doctrine and profiles files, and the bundle sha they hash to. */
 export interface PulledTree {
@@ -146,8 +150,8 @@ const r = <const N extends `--${string}`>(name: N, summary: string, valueName?: 
 const rf = <const N extends `--${string}`>(name: N, summary: string, valueName?: string) => ({ name, takesValue: true, repeatable: true, file: true, summary, ...named(valueName) }) as const;
 const b = <const N extends `--${string}`>(name: N, summary: string) => ({ name, takesValue: false, summary }) as const;
 
-/** The rows of `eris gate monotone`, `schema` and `remediate`, which a build composes through `GateDefaults.subcommands`; their code is subcommands.ts. */
-export const GATE_SUBCOMMAND_ROWS = {
+/** Public `eris gate` subcommands included by default on every `gatePlugin(defaults)` and overridable through `GateDefaults.subcommands`. */
+export const DEFAULT_GATE_SUBCOMMAND_ROWS = {
   "gate monotone": {
     summary: "Exit 3 when the surfaces.yml diff, a surface vocabulary or a review skill widens the bar (tighter passes)",
     flags: [v("--base", "The ref to compare against, at its merge-base with HEAD", "ref"), v("--registry", "The surfaces registry file; .claude/surfaces.yml by default", "file"), v("--issue", "The issue whose passing surface-widen receipt lets a wider diff through", "KEY")],
@@ -174,6 +178,11 @@ export const GATE_SUBCOMMAND_ROWS = {
     ],
     usage: "--issue <KEY> --pr <N> [--repo <owner/repo>] [--wait|--no-wait] [--timeout <sec>] [--poll <sec>] [--dry-run] [--actor <who>]",
   },
+} as const;
+
+/** The rows of `eris gate monotone`, `schema`, `linear-review` and `remediate` (`monotone`, `schema` and `linear-review` are included by default and overridable; `remediate` composes through `GateDefaults.subcommands`). */
+export const GATE_SUBCOMMAND_ROWS = {
+  ...DEFAULT_GATE_SUBCOMMAND_ROWS,
   "gate remediate": {
     summary: "Launch the doctrine's bounded remediation round for a failing gate, or hand off at max_rounds",
     flags: [v("--issue", "The issue whose gate failed", "KEY"), v("--on", "Which failure to remediate: final-gates-fail or unlock-gate-fail", "final-gates-fail|unlock-gate-fail"), v("--doctrine", "The doctrine file; the pulled org doctrine when a build supplies it", "file"), v("--cwd", "The directory the remediation round runs in", "dir"), v("--actor", "Who is recording the round", "who")],
@@ -184,7 +193,7 @@ export const GATE_SUBCOMMAND_ROWS = {
 export type GateSubcommandPath = keyof typeof GATE_SUBCOMMAND_ROWS;
 
 const ROWS = {
-  gate: { impl: "ts", summary: "Gate receipts on tracker issues (record, skip, check, ci); not feature flags" },
+  gate: { impl: "ts", summary: "Gate receipts on tracker issues (record, skip, check, monotone, schema, linear-review, ci); not feature flags" },
   surface: { impl: "ts", summary: "The per-surface kill switch and the unlock roll-up (lock, unlock, digest)" },
   "gate record": {
     summary: "Append a gate-receipt@v2 comment to an issue (or gate-receipt@v3 when stamped with --mandate)",
@@ -267,19 +276,23 @@ const ROWS = {
   },
 } as const;
 
-export type GateRows = typeof ROWS;
+const DEFAULT_ROWS = { ...ROWS, ...DEFAULT_GATE_SUBCOMMAND_ROWS } as const;
+
+export type GateRows = typeof DEFAULT_ROWS;
 
 /** Built-in `eris gate` subcommands that no distribution subcommand may shadow. */
 const BUILT_IN_GATE_SUBS: ReadonlySet<string> = new Set(["record", "skip", "check", "ci"]);
 
 /**
- * The plugin's rows for what the build supplies: public rows plus any distribution subcommands and
- * optional group summary override. Throws on a subcommand colliding with a built-in gate verb.
+ * The plugin's rows for what the build supplies: built-in rows and default overridable subcommands
+ * (`monotone`, `schema`, `linear-review`), plus any distribution subcommands (which may override the
+ * defaults) and optional group summary override. Throws on a subcommand colliding with a built-in
+ * gate verb.
  */
 export function gateRows(defaults: Pick<GateDefaults, "subcommands" | "gateSummary"> = {}): GateRows {
   const subs = Object.entries(defaults.subcommands ?? {});
-  if (subs.length === 0 && defaults.gateSummary === undefined) return ROWS;
-  const rows: Record<string, Row> = { ...ROWS };
+  if (subs.length === 0 && defaults.gateSummary === undefined) return DEFAULT_ROWS;
+  const rows: Record<string, Row> = { ...DEFAULT_ROWS };
   if (defaults.gateSummary !== undefined) rows.gate = { ...ROWS.gate, summary: defaults.gateSummary };
   for (const [sub, def] of subs) {
     if (BUILT_IN_GATE_SUBS.has(sub)) throw new Error(`gate subcommand '${sub}' is built in and cannot be replaced`);
@@ -287,6 +300,11 @@ export function gateRows(defaults: Pick<GateDefaults, "subcommands" | "gateSumma
     rows[`gate ${sub}`] = def.row;
   }
   return rows as unknown as GateRows;
+}
+
+/** `eris gate linear-review`'s handler with distribution defaults and optional test deps; its code loads on the first call. */
+export function linearReviewHandler(defaults: GateDefaults = {}, deps: LinearReviewDeps = {}): VerbHandler {
+  return async (args, ctx) => (await import("./linear-review")).linearReviewHandler(defaults, deps)(args, ctx);
 }
 
 /** The gate plugin, with what the build supplies. */

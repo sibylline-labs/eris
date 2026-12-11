@@ -21,15 +21,16 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   classifyLinearReview,
+  type ContractFailure,
   LINEAR_REVIEW_GATE,
   LINEAR_REVIEW_TRIGGER,
   type LinearReviewComment,
   linearReviewEvidence,
   type LinearReviewState,
 } from "eris/gates-contract";
-import { readArgs, type RunResult, type VerbContext, type VerbHandler } from "../../src/cli/plugin";
-import { precondition, usage } from "./failure";
-import { type GateDeps, resolveActorWith, verbFor, writeRun } from "./gate";
+import { readArgs, renderFailureBlock, type RunResult, type VerbContext, type VerbHandler } from "../../src/cli/plugin";
+import { GateFailure, precondition, usage } from "./failure";
+import { type GateDeps, linkNote, resolveActorWith, verbFor, writeRun } from "./gate";
 import { type Git, ok, remoteSlug, run } from "./git";
 import { GATE_SUBCOMMAND_ROWS, type GateDefaults } from "./index";
 import { recordGate } from "./record";
@@ -222,9 +223,13 @@ async function originRepo(g: Git, cwd: string): Promise<string> {
   return slug ?? usage(`${ROW}: this checkout has no hosted origin to name the repository`, "Pass --repo <owner/repo>.");
 }
 
+/** What a test substitutes for `linearReviewHandler` (the gate deps plus optional `gh`, clock or record fakes). */
+export type LinearReviewDeps = GateDeps & { readonly io?: Partial<LinearReviewIo> };
+
 /** The handler, with what the build supplies; `deps` is what a test substitutes. */
-export function linearReviewHandler(defaults: GateDefaults, deps: GateDeps & { readonly io?: Partial<LinearReviewIo> } = {}): VerbHandler {
+export function linearReviewHandler(defaults: GateDefaults = {}, deps: LinearReviewDeps = {}): VerbHandler {
   return async (args: string[], ctx: VerbContext) => {
+    try {
       const a = readArgs(GATE_SUBCOMMAND_ROWS, ROW, args, ctx, { help: USAGE });
       if (a === null) return 0;
       const f = a.flags;
@@ -257,6 +262,7 @@ export function linearReviewHandler(defaults: GateDefaults, deps: GateDeps & { r
           const path = join(dir, `linear-review-${rec.short}.md`);
           writeFileSync(path, rec.summary);
           const who = await resolveActorWith(defaults, { flag: f["--actor"], g: v.g, cwd: v.cwd });
+          const link = defaults.receiptLink?.(ctx) ?? null;
           const res = await recordGate(await writeRun(v), {
             gate: LINEAR_REVIEW_GATE,
             issue: input.issue,
@@ -266,9 +272,9 @@ export function linearReviewHandler(defaults: GateDefaults, deps: GateDeps & { r
             evidence: rec.evidence.map((content) => ({ kind: "text" as const, content })),
             actor: who.actor,
             actorInfo: who.actorInfo,
-            receiptLink: defaults.receiptLink?.(ctx) ?? null,
+            receiptLink: link,
           });
-          ctx.stderr.write(`INFO ✓ recorded ${LINEAR_REVIEW_GATE} ${res.receipt.verdict} on ${input.issue} (artifact sha256 ${res.receipt.artifact.sha256.slice(0, 12)})\n`);
+          ctx.stderr.write(`INFO ✓ recorded ${LINEAR_REVIEW_GATE} ${res.receipt.verdict} on ${input.issue} (artifact sha256 ${res.receipt.artifact.sha256.slice(0, 12)}${linkNote(link, res)})\n`);
           return res.commentId;
         },
         ...deps.io,
@@ -282,5 +288,11 @@ export function linearReviewHandler(defaults: GateDefaults, deps: GateDeps & { r
         ctx.stdout.write(`${LINEAR_REVIEW_GATE}\t${out.verdict}\t${out.headSha}\t${out.openCount} open\t${out.commentId}\n`);
       }
       return 0;
+    } catch (e) {
+      if (!(e instanceof GateFailure)) throw e;
+      const f: ContractFailure = e.failure;
+      ctx.stderr.write(renderFailureBlock({ slug: f.slug, what: f.what, fix: f.fix, docs: f.docs }, ctx.erisDir));
+      return f.exit;
+    }
   };
 }

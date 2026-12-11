@@ -20,6 +20,7 @@ const VERBS: ReadonlyArray<readonly [path: string, flags: readonly string[]]> = 
   ["gates init", ["--org", "--apply-ruleset", "--dry-run"]],
   ["gate monotone", ["--base", "--registry", "--issue"]],
   ["gate schema", []],
+  ["gate linear-review", ["--issue", "--pr", "--repo", "--wait", "--no-wait", "--dry-run", "--actor"]],
   ["gate remediate", ["--issue", "--on", "--doctrine", "--cwd", "--actor"]],
   ["gate check", ["--unlock"]],
   ["gate record", ["--review-report", "--mandate"]],
