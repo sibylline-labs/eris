@@ -41,7 +41,9 @@
  *     distribution points `eris doctrine` at its organisation's doctrine file
  *     (docs/DOCTRINE.md#a-distributions-defaults);
  *   - the gate plugin (`gatePlugin`, with `GateDefaults`: the door-class ladder file, the pulled
- *     tree, and `reviews`, the `GateReviews` skill registry and freshness reader) and the loop plugin
+ *     tree, `reviews`, `resolveActor`, `burdenSurfaces`, `receiptLink`, and `subcommands` layered
+ *     over the default overridable subcommands `monotone`, `schema`, and `linear-review`, plus
+ *     lazy `gateHandler`, `surfaceHandler`, and `linearReviewHandler`) and the loop plugin
  *     (`loopPlugin`, with `LoopDefaults`), and the readers of the org's pulled, verified policy tree
  *     they take as defaults (`pulledTree`, `freshTree`, loaded on their first call), so a distribution
  *     composes the public gate, doctrine and loop verbs from here alone;
@@ -105,9 +107,10 @@ export type {
   ReviewFreshness,
   ReviewFreshnessRequest,
 } from "../plugins/gate";
-export { gatePlugin, gateRows } from "../plugins/gate";
+export { gatePlugin, gateRows, linearReviewHandler } from "../plugins/gate";
 export { GateFailure } from "../plugins/gate/failure";
 export type { GateDeps } from "../plugins/gate/gate";
+export type { LinearReviewDeps, LinearReviewIo } from "../plugins/gate/linear-review";
 export type { EvidenceInput as GateEvidenceInput, Recorded as GateRecorded } from "../plugins/gate/record";
 export type { GateMonotoneInput, GateRecordReceiptInput } from "../plugins/gate/sdk-helpers";
 export type { GateReviewReport, ReviewMainState } from "eris/gates-contract";

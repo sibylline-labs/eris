@@ -68,8 +68,9 @@ plugins/gate/           # `eris gate record|skip|check|monotone|schema|remediate
                         #   and matched), monotone.ts (the monotone leg), unlock.ts (the unlock leg), ledger.ts (lock and budget
                         #   reads off a surface's ledger) (docs/GATE.md); `eris surface lock|unlock|digest`: surface-verb.ts (the command
                         #   line), surface-lock.ts (a lock and its lift as ledger receipts), surface-digest.ts (the roll-up);
-                        #   subcommands.ts (monotone, schema, remediate, composed through GateDefaults.subcommands) and
-                        #   remediate-run.ts (one bounded round: plan, launch, record); linear-review.ts (`eris gate linear-review`:
+                        #   subcommands.ts (monotone, schema included by default and overridable; remediate composed through GateDefaults.subcommands) and
+                        #   remediate-run.ts (one bounded round: plan, launch, record); linear-review.ts (`eris gate linear-review`,
+                        #   included by default and overridable, also exported via `linearReviewHandler` on `eris/sdk`:
                         #   request a Linear Review of a PR head once, wait, record the head-bound receipt)
 plugins/gates/          # `eris gates init`: index.ts, gates.ts (the group), init.ts, init-templates.ts (the files it
                         #   writes), replace.ts (docs/GATES.md)

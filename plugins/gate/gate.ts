@@ -31,13 +31,13 @@ import {
   type RetryOpts,
   UNLOCK_ACTIONS,
 } from "eris/gates-contract";
-import { CliExit, groupArgs, readArgs, renderFailureBlock, type VerbContext, type VerbHandler } from "../../src/cli/plugin";
+import { CliExit, groupArgs, readArgs, renderFailureBlock, type Row, type VerbContext, type VerbHandler } from "../../src/cli/plugin";
 import { resolveActor } from "./actor";
 import { readBurdenRubric } from "./burden";
 import { checkGates } from "./check";
 import { GateFailure, stop, usage } from "./failure";
 import { type Git, liveGit, memoReads } from "./git";
-import { type GateDefaults, type GateRows, gateRows, type PulledTree, type ReceiptLink, type ResolvedGateActor } from "./index";
+import { DEFAULT_GATE_SUBCOMMAND_ROWS, type GateDefaults, type GateRows, gateRows, type PulledTree, type ReceiptLink, type ResolvedGateActor } from "./index";
 import { readLadder } from "./ladder";
 import type { UnlockAction } from "./ledger";
 import { resolveMandateRecord, resolveMandateSkip } from "./mandate";
@@ -62,7 +62,12 @@ export interface GateDeps {
 const NO_ORG_POLICY = "(no org policy pulled)";
 
 function gateUsage(defaults: GateDefaults): string {
-  const extra = Object.entries(defaults.subcommands ?? {}).map(([sub, def]) =>
+  const defaultSubs: Record<string, { readonly row: Row; readonly usageLine?: string | undefined }> = {
+    monotone: { row: DEFAULT_GATE_SUBCOMMAND_ROWS["gate monotone"] },
+    schema: { row: DEFAULT_GATE_SUBCOMMAND_ROWS["gate schema"] },
+    "linear-review": { row: DEFAULT_GATE_SUBCOMMAND_ROWS["gate linear-review"] },
+  };
+  const extra = Object.entries({ ...defaultSubs, ...(defaults.subcommands ?? {}) }).map(([sub, def]) =>
     def.usageLine !== undefined ? `  ${def.usageLine}` : `  ${sub.padEnd(7)} ${def.row.usage ?? ""}\n                          ${def.row.summary}`,
   );
   return `Usage: eris gate <command>
@@ -647,8 +652,11 @@ export function gateHandler(defaults: GateDefaults = {}, deps: GateDeps = {}): V
       if (g.sub === "skip") return await runSkip(rows, g.rest, ctx, defaults, deps);
       if (g.sub === "ci") return await (await import("./ci-verb")).runCi(g.rest, ctx, defaults, deps);
       if (g.sub === "check") return await runCheck(rows, g.rest, ctx, defaults, deps);
-      const custom = defaults.subcommands?.[g.sub];
+      const custom = defaults.subcommands !== undefined && Object.hasOwn(defaults.subcommands, g.sub) ? defaults.subcommands[g.sub] : undefined;
       if (custom !== undefined) return await custom.run(g.rest, ctx);
+      if (g.sub === "linear-review") return await (await import("./linear-review")).linearReviewHandler(defaults, deps)(g.rest, ctx);
+      if (g.sub === "monotone") return await (await import("./subcommands")).monotoneHandler(defaults, deps)(g.rest, ctx);
+      if (g.sub === "schema") return await (await import("./subcommands")).schemaHandler(defaults, deps)(g.rest, ctx);
       ctx.stderr.write(`ERROR Unknown gate command: ${g.sub}\n`);
       return 1;
     } catch (e) {
