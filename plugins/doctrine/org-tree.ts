@@ -1,6 +1,6 @@
 /**
  * org-tree.ts — an org's pulled policy bundle on this machine:
- * `~/.eris/doctrine/<orgId>/{manifest.json,doctrine.md,profiles.yaml,loops/<slug>.md}`
+ * `~/.eris/doctrine/<orgId>/{manifest.json,doctrine.md,profiles.yaml,overrides.yaml,loops/<slug>.md}`
  * (docs/dev/GATES-CLIENT.md#the-pulled-tree).
  *
  * Invariants:
@@ -188,7 +188,7 @@ export async function readLocalBundle(dir: string, org: string): Promise<Outcome
     return invalid("its files are unreadable");
   }
   const stray = present.find((p) => !isBundleFile(p));
-  if (stray !== undefined) return invalid(`${stray} is not part of a policy bundle (doctrine.md, profiles.yaml, loops/<slug>.md)`);
+  if (stray !== undefined) return invalid(`${stray} is not part of a policy bundle (doctrine.md, profiles.yaml, overrides.yaml, loops/<slug>.md)`);
   const files: Record<string, string> = {};
   for (const rel of present) {
     try {

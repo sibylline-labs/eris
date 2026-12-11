@@ -156,9 +156,11 @@ An organisation keeps its doctrine in the hosted gates service. `pull` fetches i
 
 ```
 ~/.eris/doctrine/<orgId>/manifest.json   { contract, org, bundle_sha, settings, files, pulled_at }
-                        doctrine.md profiles.yaml loops/<slug>.md
+                        doctrine.md profiles.yaml overrides.yaml loops/<slug>.md
 ```
 
+- `overrides.yaml` is written only when the org scopes policy per `repo:<owner/name>` or `srn:...`.
+  No verb applies a layer yet: every verb reads the org default.
 - The client recomputes the bundle's `bundle_sha` from the values it decoded; a bundle whose sha
   does not match is refused (`gate-contract-mismatch`).
 - The new tree is written beside the old one, read back and verified, and only then swapped in, so a
@@ -190,7 +192,7 @@ eris doctrine check --file "$(eris doctrine path)"   # the same file, named
   tree exactly as you left it.
 - A tree whose files decode to the live bundle saves nothing: no request is sent, the tree is
   re-pulled, and the verb prints `unchanged`.
-- A file a bundle does not carry (anything but `doctrine.md`, `profiles.yaml` and `loops/<slug>.md`),
+- A file a bundle does not carry (anything but `doctrine.md`, `profiles.yaml`, `overrides.yaml` and `loops/<slug>.md`),
   an unsupported policy or profile key the bundle contract cannot carry (named in the refusal), or a
   file that no longer decodes, is `doctrine-push-invalid` before any request.
 - The save is sent once, and judged as a save from the org's Gates settings is. The gateway refuses
