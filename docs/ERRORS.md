@@ -1658,6 +1658,16 @@ The claim ledger, `~/.eris/loop/claims/`, could not be written. A launch or resu
 claim released it (`aborted`) first, so no claim is held that this machine cannot name. Make the
 directory writable by you (it is created 0700) and re-run. Exit 3.
 
+### loop-claim-active
+
+A Linear Workbench `eris-loop` session was sent a prompt naming an issue that a loop on this machine
+already holds: `~/.eris/loop/claims/<ISSUE>.json` names a claim whose Rex block is still running, whose
+loop has no Rex block, or whose Rex block `rex` could not answer for. The prompt was not run, so nothing
+raced the other loop's branch. Attach to the holder with `eris loop open <ISSUE>`, or take over with
+`eris loop stop <ISSUE>` (a finished loop's claim is freed by `eris loop reap`) and send the prompt
+again. The session's record is left without an issue, so it is checked again on its next prompt. Raised
+by the agent to its host as an error reply, not as a verb's failure block.
+
 ### loop-secret-detected
 
 `eris loop hand-back` found a secret in the body: a vendored gitleaks rule (`packages/outbound-scan`)

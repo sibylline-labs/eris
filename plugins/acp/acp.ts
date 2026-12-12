@@ -24,6 +24,7 @@ import { type ContextInput, loadContext, loadDoctrine, signedIn } from "./contex
 import { type Door, recordSignoff } from "./doors";
 import plugin, { type AcpDefaults } from "./index";
 import { runProxy } from "./proxy";
+import { workbenchRegistry } from "./registry";
 import { findRuntime } from "./runtime";
 import { AcpSanitizer } from "./sanitizer";
 import { workspaceOf } from "./tpm";
@@ -114,6 +115,7 @@ const session = fn("Acp.session")(function* (a: typeof Args.Type, ctx: VerbConte
     workspace: (dir) => workspaceOf(git, dir, known),
     recordDoor: (door: Door, dir: string) => recordSignoff({ door, cwd: dir, git, env: ctx.env }),
     warn: (line) => note("WARN", line),
+    registry: workbenchRegistry({ home, role: a.role, runtime: runtime.name, env: ctx.env, runner: nodeRunner, now: () => Date.now() }),
     trace,
   }).pipe(Effect.ensuring(Effect.sync(() => void process.stdin.destroy())));
 });

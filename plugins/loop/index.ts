@@ -123,7 +123,7 @@ const ROWS = {
     ],
     usage: "<ref> | --all [--prompt <text>] [--unclaimed]",
   },
-  "loop status": { summary: "A loop session's state, detail, claim, in-flight calls and newest message", pos: ["ref"], usage: "<ref>" },
+  "loop status": { summary: "Every loop session and its cockpit, or one session's state, claim, in-flight calls and newest message", pos: ["ref"], usage: "[ref]" },
   "loop reap": {
     summary: "Stop finished loop sessions, release their claims, remove clean finished worktrees",
     json: true,

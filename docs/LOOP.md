@@ -200,7 +200,11 @@ neither. The receipt is `stopped <ISSUE> → loop <slug> · <id>`.
 
 ## status
 
-`eris loop status <ref>` prints `<id> · <name> · <state>`, then, each when present, `detail:`,
+`eris loop status` with no ref lists every session this machine knows, one per line, ending in its
+cockpit: `rex` (a Rex window), `workbench` (a Linear Workbench session, see
+[Workbench sessions](#workbench-sessions)) or `headless` (a working background job).
+
+`eris loop status <ref>` prints `<id> · <name> · <state>`, then `cockpit:`, then, each when present, `detail:`,
 `needs:`, `claim:` (this machine's ledger: the claim id's first 8 characters, the issue, the bound
 session, since when), `also:` (the other sessions the ref names), `rex:` (for a Rex-hosted or
 Rex-attached session: `<session_id> · <window_id> · <block_id> · <state>`, read from
@@ -211,6 +215,25 @@ past the 25-minute budget or a Claude job whose `state.json` says `working` whil
 completion is never woken, which is why a Claude resume prompt forbids `run_in_background`), and the
 newest message (its last 4,000 characters). When a ref names several sessions it shows the one
 working, else the newest; two working is `loop-session-ambiguous`. Text only.
+
+## Workbench sessions
+
+`eris acp` records each Linear Workbench session it runs in `~/.eris/workbench/sessions/<id>.json`
+(session id, role, the issue its first prompt names, directory, runtime, created and last-prompt times;
+dir 0700, file 0600). The record ends when the host closes the session (`session/close`), on
+`eris workbench uninstall`, or after seven days without a prompt (pruned when any agent starts and by
+`eris loop reap`).
+
+- `eris loop status` lists these sessions as `cockpit: workbench`; a ref naming one prints its record, its
+  checkout and the claim this machine holds for its issue.
+- `eris loop open <ref>` on a ref that names only a Workbench session opens a new Rex window at its
+  checkout: the path `linear-local-coding-worker sessions checkout <id>` names, else the directory the
+  record holds. It needs Rex (`--multiplexer rex` rules) and never touches the Workbench session.
+- `eris loop reap` keeps the worktree of every registered session (the record's directory and the
+  worker's checkout), counted in `kept_working_loop`.
+- A Workbench `eris-loop` prompt naming an issue that a loop on this machine holds is refused with
+  [`loop-claim-active`](ERRORS.md#loop-claim-active), unless the holder's Rex block is gone. The guard reads
+  the primary claim ledger directory only.
 
 ## reap
 

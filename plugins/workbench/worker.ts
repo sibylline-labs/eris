@@ -20,11 +20,11 @@ import { ErisError, fn } from "@sibylline-labs/hera/cli";
 import { HeraSchema } from "@sibylline-labs/hera/schema";
 import * as Result from "effect/Result";
 import type { AcpRole } from "eris/gates-contract";
-import { readEnv, type Runner, sanitizeDisplay } from "../../src/cli/gateway";
+import { findWorker, readEnv, type Runner, sanitizeDisplay, WORKER_BIN } from "../../src/cli/gateway";
 
 type Env = Readonly<Record<string, string | undefined>>;
 
-export const WORKER_BIN = "linear-local-coding-worker";
+export { findWorker, WORKER_BIN };
 /** `agents status` starts every enabled agent to ask it; the others answer at once. */
 const STATUS_TIMEOUT_MS = 120_000;
 const CALL_TIMEOUT_MS = 30_000;
@@ -69,15 +69,6 @@ export function knownCheckouts(env: Env): ReadonlyArray<string> {
 }
 
 export const targetName = (role: AcpRole): `eris-${AcpRole}` => `eris-${role}`;
-
-/** The worker's CLI on this machine, or null: PATH first, then where the desktop app installs it. */
-export function findWorker(env: Env): string | null {
-  const home = readEnv(env, "HOME") ?? homedir();
-  const onPath = Bun.which(WORKER_BIN, { PATH: readEnv(env, "PATH") ?? "" });
-  if (onPath !== null) return onPath;
-  const app = join("Linear Coding Worker.app", "Contents", "MacOS", WORKER_BIN);
-  return [join(home, "Applications", app), join("/Applications", app)].find((p) => existsSync(p)) ?? null;
-}
 
 export const workerMissing = (): ErisError =>
   ErisError.precondition("workbench-worker-missing", {
