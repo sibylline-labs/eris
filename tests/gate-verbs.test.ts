@@ -192,7 +192,7 @@ describe("record and check round trip", () => {
     const [post] = posts();
     expect(rec.out).toBe(`${post!.comment_id}\n`);
     expect(post!.receipt.artifact).toMatchObject({ _tag: "git", repo: "o/r", ref: "main", path: "plan.md", sha256: sha256Hex("# plan\n"), copy: { encoding: "gzip+base64" } });
-    expect(post!.prose).toContain("+++ Gate receipt — plan-review: PASS");
+    expect(post!.prose).toBe("");
 
     const ok = await gate(["check", "--issue", ISSUE, "--gates", "plan-review", "--expect", post!.comment_id], { cwd: dir });
     expect({ code: ok.code, out: ok.out }).toEqual({ code: 0, out: "plan-review\tpass\tPASS\n" });

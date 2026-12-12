@@ -154,7 +154,6 @@ describe("the package's exports", () => {
       "releaseRepo",
       "removeOrgLogin",
       "renderFailureBlock",
-      "renderGateProse",
       "renderWarnLines",
       "resolveConcurrency",
       "resolveDeadlineMs",

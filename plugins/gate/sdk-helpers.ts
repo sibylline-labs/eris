@@ -14,7 +14,6 @@ import type { GateDefaults } from "./index";
 import { readLadder } from "./ladder";
 import { judgeMonotone, type Signoff } from "./monotone";
 import { recordGate, type Recorded, type RecordInput } from "./record";
-import { renderProse } from "./render";
 import { humanSignoff } from "./unlock";
 
 /** Input for programmatic `recordGateReceipt` (actor and receiptLink default from `GateDefaults`). */
@@ -103,8 +102,3 @@ export async function judgeGateMonotone(ctx: VerbContext, defaults: GateDefaults
 
 /** Read and validate a door-class ladder YAML file, or null when the file does not exist (`GateFailure` on invalid). */
 export { readLadder as readGateLadder };
-
-/** Render one receipt's comment prose (with optional prior receipts for unchanged-field omission and optional link line). */
-export function renderGateProse(r: GateReceipt, priors: ReadonlyArray<GateReceipt> = [], link = ""): string {
-  return renderProse(r, priors, link);
-}
