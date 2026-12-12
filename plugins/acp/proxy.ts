@@ -85,6 +85,16 @@ const readSessionId = HeraSchema.decodeResult(SessionIdParams);
 const readSetOption = HeraSchema.decodeResult(SetConfigOptionParams);
 const readUpdate = HeraSchema.decodeResult(SessionUpdateParams);
 
+/** Where a session is recorded for `eris loop` to see (src/runtime/workbench-sessions.ts), and the check that keeps two loops off one issue. */
+export interface ProxyRegistry {
+  /** A session opened in `cwd`. */
+  readonly opened: (sessionId: string, cwd: string) => void;
+  /** The host closed (archived) the session. */
+  readonly closed: (sessionId: string) => void;
+  /** A prompt arrived with `text`: the refusal to answer it with (`loop-claim-active`), or null to run it. */
+  readonly prompted: (sessionId: string, text: string) => Effect.Effect<string | null>;
+}
+
 export interface ProxyInput {
   readonly role: AcpRole;
   readonly version: string;
@@ -101,6 +111,7 @@ export interface ProxyInput {
   /** Record `door-signoff` for a door the operator approved; the line to tell the agent. */
   readonly recordDoor: (door: Door, cwd: string) => Effect.Effect<string>;
   readonly warn: (line: string) => void;
+  readonly registry?: ProxyRegistry;
   /** Sees every line each way, as it was sent. */
   readonly trace: (direction: "host>eris" | "eris>runtime" | "runtime>eris" | "eris>host", line: string) => void;
 }
@@ -252,6 +263,8 @@ export const runProxy = fn("Acp.proxy")(function* (io: ProxyInput) {
     for (const d of [...opening.values()]) yield* Effect.timeoutOption(Deferred.await(d), SETTING_TIMEOUT_MS);
     const s = sessions.get(sessionId) ?? newSession(process.cwd(), []);
     sessions.set(sessionId, s);
+    const refusal = io.registry === undefined ? null : yield* io.registry.prompted(sessionId, params.prompt.filter((b) => b.type === "text").at(-1)?.text ?? "");
+    if (refusal !== null) return refuse(frame.id, ACP_ERRORS.internal, refusal);
     const read = yield* Effect.result(io.context(s.cwd));
     if (Result.isFailure(read)) return refuse(frame.id, ACP_ERRORS.internal, `${read.failure.slug}: ${read.failure.what} ${read.failure.fix}`);
     const c = read.success;
@@ -350,6 +363,10 @@ export const runProxy = fn("Acp.proxy")(function* (io: ProxyInput) {
         }
       }
     }
+    if (frame.method === "session/close") {
+      const closing = okOr(readSessionId(frame.params))?.sessionId;
+      if (closing !== undefined) io.registry?.closed(closing);
+    }
     if (OPENS.has(frame.method)) opening.set(frame.id, yield* Deferred.make<void>());
     if (frame.method === "session/prompt") {
       const params = okOr(readPrompt(frame.params));
@@ -383,6 +400,7 @@ export const runProxy = fn("Acp.proxy")(function* (io: ProxyInput) {
       s = newSession(opened.cwd, opened.mcpServers.map((m) => m.name));
       s.repos = workspaces.get(req.id);
       sessions.set(sessionId, s);
+      io.registry?.opened(sessionId, opened.cwd);
     }
     workspaces.delete(req.id);
     if (options === null || s === undefined) return result;

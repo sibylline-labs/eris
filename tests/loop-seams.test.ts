@@ -108,7 +108,7 @@ describe("a supplied runtime", () => {
 
     const status = await loop(w, ["status", "abc-7"], { defaults });
     const claim = readClaim(w.home, "ABC-7")!;
-    expect(status).toEqual({ rc: 0, stdout: `rt-1 · eris-loop-one-shot-abc-7 · working\nclaim: ${claim.claim_id.slice(0, 8)} · ABC-7 · session rt-1 · since 2026-11-17T12:00:00+00:00\n`, stderr: "" });
+    expect(status).toEqual({ rc: 0, stdout: `rt-1 · eris-loop-one-shot-abc-7 · working\nclaim: ${claim.claim_id.slice(0, 8)} · ABC-7 · session rt-1 · since 2026-11-17T12:00:00+00:00\ncockpit: headless\n`, stderr: "" });
 
     const stopped = await loop(w, ["stop", "ABC-7"], { defaults });
     expect(stopped).toEqual({ rc: 0, stdout: "stopped ABC-7 → loop one-shot · rt-1\n", stderr: "" });
@@ -202,7 +202,7 @@ describe("legacy names and ledger directories", () => {
     expect([unseen.rc, slugOf(unseen.stderr)]).toEqual([2, "loop-session-not-found"]);
 
     const status = await loop(w, ["status", "ABC-7"], { defaults });
-    expect(status.stdout.split("\n").slice(0, 2)).toEqual(["job00042 · old-loop-one-shot-abc-7 · working", "claim: legacy-c · ABC-7 · session job00042 · since 2026-11-17T11:00:00+00:00"]);
+    expect(status.stdout.split("\n").slice(0, 3)).toEqual(["job00042 · old-loop-one-shot-abc-7 · working", "cockpit: headless", "claim: legacy-c · ABC-7 · session job00042 · since 2026-11-17T11:00:00+00:00"]);
 
     const beside = await loop(w, ["launch", "fixer", "ABC-7", "--cwd", w.repo, "--model", "sonnet"], { defaults });
     expect([beside.rc, slugOf(beside.stderr)]).toEqual([2, "loop-usage"]);

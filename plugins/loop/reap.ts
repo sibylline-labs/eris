@@ -14,6 +14,9 @@
  *    an unbound reservation is released once its ledger `claimed_at` is `ORPHAN_RESERVATION_MS` old;
  *  - every ledger directory is walked (the primary, then a build's legacy ones) and each file is its
  *    own record, so a stale legacy record beside a fresh primary one is reaped on its own merits;
+ *  - a registered Linear Workbench session's checkout (its record's directory and the one the worker's
+ *    `sessions checkout` names) protects its worktree like a working loop's, and expired records are
+ *    pruned (workbench.ts);
  *  - a `--repo` that is not an absolute directory refuses (`loop-usage`) before any child runs;
  *  - `--dry-run` runs no stop, close, release, remove or prune: it prints and counts what it would do.
  */
@@ -25,7 +28,9 @@ import { heldClaim, readClaimIn, recordPath, releaseClaim, RUNTIME } from "./cla
 import { type AgentRow, claudeAgents, jobsDir, trimmed } from "./claude";
 import { endpoint, type Run, runChild, which } from "./deps";
 import { LoopFailure } from "./failure";
+import { pruneWorkbenchSessions } from "../../src/cli/gateway";
 import { checkCwd, loopOf } from "./names";
+import { workbenchCheckouts } from "./workbench";
 import { busyProcessCwds, discoverRepoRoots, realpathOr, reapWorktrees } from "./reap-worktrees";
 import { dropRexRecord, listRexRecords, type RexBlockState, rexBlockState, rexClose, type RexRecord, rexStateWord } from "./rex";
 import { COMMAND_BUDGET_MS, inFlightCalls } from "./status";
@@ -196,14 +201,11 @@ export async function reapLoops(run: Run, opts: { readonly dryRun: boolean; read
   const rexRecords = listRexRecords(run.home);
   const sess = await reapSessions(run, rexRecords, opts.dryRun, out);
   const [claimsReleased, claimsFailed] = await reapClaims(run, sess, opts.dryRun, out);
-  const roots = discoverRepoRoots(
-    run,
-    repos,
-    sess.rows,
-    rexRecords.map((r) => r.cwd),
-  );
+  if (!opts.dryRun) pruneWorkbenchSessions(run.home, run.now());
+  const workbench = await workbenchCheckouts(run);
+  const roots = discoverRepoRoots(run, repos, sess.rows, [...rexRecords.map((r) => r.cwd), ...workbench]);
   const busy = await busyProcessCwds(run);
-  const w = await reapWorktrees(run, { roots, busy, working: sess.working_cwds, dryRun: opts.dryRun, out });
+  const w = await reapWorktrees(run, { roots, busy, working: [...sess.working_cwds, ...workbench.map(realpathOr)], dryRun: opts.dryRun, out });
   out.push(
     `reap: sessions stopped=${sess.stopped} failed=${sess.failed} kept_working=${sess.kept_working}` +
       ` · worktrees removed=${w.removed} failed=${w.failed} pruned_missing=${w.pruned_missing} kept_dirty=${w.kept_dirty} kept_open_pr=${w.kept_open_pr}` +

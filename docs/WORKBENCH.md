@@ -100,6 +100,13 @@ a runtime in words ("use claude") cannot move a running session; the session say
 The worker remembers an agent's model list from when it first saw it, so an agent whose runtime changes
 should be registered again (`eris workbench uninstall`, then `setup`).
 
+## Seeing sessions from the terminal
+
+Each session is recorded under `~/.eris/workbench/sessions/` so `eris loop status`, `eris loop open` and
+`eris loop reap` treat Workbench and Rex loops as one set (docs/LOOP.md#workbench-sessions). An `eris-loop`
+prompt that names an issue a loop on this machine already holds is refused with `loop-claim-active`.
+`eris workbench uninstall` removes the records of the agents it removes.
+
 ## `eris-tpm`
 
 `eris acp tpm` coordinates work from a folder you own, which may be one repository or a folder of them. It

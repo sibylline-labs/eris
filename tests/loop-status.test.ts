@@ -43,6 +43,7 @@ describe("eris loop status", () => {
       rc: 0,
       stdout: [
         "job00001 · eris-loop-one-shot-abc-7 · working",
+        "cockpit: headless",
         "detail: running the tests",
         `claim: ${claim.claim_id.slice(0, 8)} · ABC-7 · session job00001 · since 2026-11-17T12:00:00+00:00`,
         "in-flight: Bash (30m 0s): bun test ./tests",

@@ -305,6 +305,7 @@ describe("Rex lifecycle verbs: open/attach, status, resume, stop, reap", () => {
       rc: 0,
       stdout: [
         `${launched.session} · eris-loop-one-shot-abc-7 · working`,
+        "cockpit: rex",
         `claim: ${launched.claimId.slice(0, 8)} · ABC-7 · session ${launched.session} · since 2026-11-17T12:00:00+00:00`,
         `rex: ${launched.rex.session_id} · ${launched.rex.window_id} · ${launched.rex.block_id} · working`,
         "",

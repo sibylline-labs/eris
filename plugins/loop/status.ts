@@ -8,6 +8,9 @@
  * supplied runtime's session is rendered by its runtime, handed the `claim:` and `also:` values.
  *
  * Invariants:
+ *  - `status` with no ref lists every session and its cockpit (`rex`, `workbench` or `headless`); a
+ *    ref prints a `cockpit:` line, and a ref naming only a registered Workbench session prints its
+ *    record, the checkout the worker names and the claim the ledger holds for its issue;
  *  - several sessions matching one ref show the single working one, else the newest (`updatedAt`, then
  *    `createdAt`, then the later id), across runtimes; more than one working is `loop-session-ambiguous`;
  *  - elapsed time is the verb's clock against the job's own timestamps;
@@ -22,12 +25,14 @@ import { join } from "node:path";
 import * as Schema from "effect/Schema";
 import { decodeResult } from "eris/gates-contract";
 import { heldClaim } from "./claims";
-import { claudeAgents, type ClaudeJob, readJobState, sessionAmbiguous, trimmed } from "./claude";
+import { claudeAgents, type ClaudeJob, listJobs, readJobState, sessionAmbiguous, trimmed } from "./claude";
 import { type Run, runtimeEnv } from "./deps";
 import { usage } from "./failure";
 import { loopOf, oneLine } from "./names";
-import { rexLine, rexStateWord } from "./rex";
-import { isWorking, type LoopSession, matchSessions, notFound, sessionIdOf, sessionNameOf, sessionStateOf } from "./sessions";
+import { listRexRecords, rexBlockState, rexLine, rexStateWord } from "./rex";
+import { isWorking, type LoopSession, matchSessions, notFound, rexCoordsOf, sessionIdOf, sessionNameOf, sessionStateOf } from "./sessions";
+import { checkoutOf, workbenchMatches, workbenchName, workbenchSessions } from "./workbench";
+import type { WorkbenchSession } from "../../src/cli/gateway";
 
 /** Longest message `status` prints; the tail is kept. */
 export const STATUS_TEXT_MAX = 4000;
@@ -185,26 +190,67 @@ async function idleStall(run: Run, job: ClaudeJob): Promise<ReadonlyArray<string
   ];
 }
 
-/** The status text for the session `ref` names (ends with a newline). */
+/** The cockpit a session is worked in: `rex` when a Rex block runs it, `workbench` when Linear Workbench does, else `headless`. */
+const cockpitOf = (s: LoopSession): "rex" | "headless" => (rexCoordsOf(s) !== undefined ? "rex" : "headless");
+
+const stamped = (iso: string): string => iso || "unknown";
+
+/** One line per Workbench session the registry holds beside `ref`'s loop sessions: `<id> workbench`. */
+const workbenchAlso = (ws: ReadonlyArray<WorkbenchSession>): ReadonlyArray<string> => ws.map((w) => `${w.session_id} workbench`);
+
+/** A registered Workbench session's status: its record, the checkout the worker names and the claim this machine holds for its issue. */
+async function workbenchStatus(run: Run, matches: ReadonlyArray<WorkbenchSession>): Promise<string> {
+  const w = matches[0]!;
+  const checkout = await checkoutOf(run, w);
+  const claim = w.issue === null ? null : heldClaim(run.ledger, w.issue)?.record ?? null;
+  const lines = [
+    `${w.session_id} · ${workbenchName(w)} · registered`,
+    "cockpit: workbench",
+    `role: ${w.role} · runtime: ${w.runtime}`,
+    ...field("issue", w.issue),
+    `checkout: ${checkout ?? `${w.cwd} (not a directory on this machine)`}`,
+    `since: ${stamped(w.created_at)} · last prompt: ${stamped(w.updated_at)}`,
+    ...field("claim", claim === null ? null : `${claim.claim_id.slice(0, 8)} · ${claim.issue} · session ${claim.session_id || "reserved, no session bound"} · since ${claim.claimed_at || "unknown"}`),
+    ...field("also", workbenchAlso(matches.slice(1)).join(", ")),
+  ];
+  return `${lines.join("\n")}\n`;
+}
+
+/** Every loop session this machine knows, one per line, each with its cockpit: Rex sessions, registered Workbench sessions and working headless jobs. */
+async function loopOverview(run: Run): Promise<string> {
+  const rex = await Promise.all(
+    listRexRecords(run.home).map(async (rec) => `${rec.id} · ${rec.name.trim() || "(unnamed)"} · ${rexStateWord(await rexBlockState(run, rec.rex))} · cockpit: rex`),
+  );
+  const workbench = workbenchSessions(run).map((w) => `${w.session_id} · ${workbenchName(w)} · registered · cockpit: workbench · ${w.cwd}`);
+  const headless = listJobs(run.home)
+    .filter((j) => j.state.state === "working")
+    .map((j) => `${j.id} · ${trimmed(j.state.name) || "(unnamed)"} · working · cockpit: headless`);
+  return [...rex, ...workbench, ...headless].map((l) => `${l}\n`).join("");
+}
+
+/** The status text for the session `ref` names (ends with a newline); with no `ref`, every session and its cockpit. */
 export async function loopStatus(run: Run, ref: string | undefined): Promise<string> {
   const clean = ref?.trim() ?? "";
-  if (clean === "") usage("status requires <session id|name|ISSUE>");
+  if (clean === "") return loopOverview(run);
   const matches = await matchSessions(run, clean);
+  const workbench = workbenchMatches(run, clean);
+  if (matches.length === 0 && workbench.length > 0) return workbenchStatus(run, workbench);
   if (matches.length === 0) notFound(run, clean);
   const s = pick(clean, matches);
   const name = sessionNameOf(s);
   const l = loopOf(name, run.legacyPrefixes);
   const record = l === null ? null : (heldClaim(run.ledger, l.issue)?.record ?? null);
   const claim = record === null ? null : `${record.claim_id.slice(0, 8)} · ${record.issue} · session ${record.session_id || "reserved, no session bound"} · since ${record.claimed_at || "unknown"}`;
-  const also = matches.filter((m) => m !== s).map((m) => `${sessionIdOf(m)} ${sessionStateOf(m)}`);
+  const also = [...matches.filter((m) => m !== s).map((m) => `${sessionIdOf(m)} ${sessionStateOf(m)}`), ...workbenchAlso(workbench)];
   if (s.kind === "runtime") {
     const raw = await s.rt.status(runtimeEnv(run), s.session, { claim, also });
     const text = raw.endsWith("\n") ? raw : `${raw}\n`;
-    return s.rex !== undefined ? `${text}${rexLine(s.rex.rec.rex, s.rex.state)}\n` : text;
+    return `${text}cockpit: ${cockpitOf(s)}\n${s.rex !== undefined ? `${rexLine(s.rex.rec.rex, s.rex.state)}\n` : ""}`;
   }
   if (s.kind === "rex") {
     const lines = [
       `${s.rec.id} · ${name || "(unnamed)"} · ${rexStateWord(s.state)}`,
+      "cockpit: rex",
       ...field("claim", claim),
       ...field("also", also.join(", ")),
       rexLine(s.rec.rex, s.state),
@@ -223,6 +269,7 @@ export async function loopStatus(run: Run, ref: string | undefined): Promise<str
   const message = text === null || text === "" ? [] : ["", "last message:", chars.length > STATUS_TEXT_MAX ? `…${chars.slice(-STATUS_TEXT_MAX).join("")}` : text];
   const lines = [
     `${job.id} · ${name || "(unnamed)"} · ${job.state.state || "unknown"}`,
+    "cockpit: headless",
     ...field("detail", job.state.detail),
     ...field("needs", job.state.needs),
     ...field("claim", claim),

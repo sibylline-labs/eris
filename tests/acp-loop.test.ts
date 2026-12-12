@@ -5,7 +5,7 @@
  */
 
 import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from "bun:test";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { matchModel } from "../plugins/acp/routing";
 import { StageFilter } from "../plugins/acp/stages";
@@ -106,5 +106,32 @@ describe("routing words", () => {
       const c = f.flush();
       expect([a.text + b.text + c.text, [...a.stages, ...b.stages, ...c.stages]]).toEqual(["Starting.\neris-stage is a word here\nend", ["implement", "done"]]);
     }
+  });
+});
+
+describe("eris acp loop, the Workbench session registry", () => {
+  const record = () => join(sb.home, ".eris", "workbench", "sessions", "fake_1.json");
+  const ledger = () => join(sb.home, ".eris", "loop", "claims", "ABC-9.json");
+  const prompt = (text: string) => [frame(1, "initialize", { protocolVersion: 1 }), frame(2, "session/new", { cwd: repo, mcpServers: [] }), frame(3, "session/prompt", { sessionId: "fake_1", prompt: [{ type: "text", text }] })].join("\n") + "\n";
+
+  // admits: integration: a loop session must be recorded when it opens, refused (loop-claim-active) when its first prompt names an issue this machine's ledger holds, admitted once the claim is gone, and forgotten when the host closes it; observed on the error frame, the record file and the end_turn.
+  it("records the session, refuses an issue a loop holds, and forgets a closed session", async () => {
+    /** When the guard is missing a Workbench loop races a held loop's branch silently; when the record is missing or outlives the close, `eris loop status/open/reap` miss or wrongly keep a session: observed on the frames and the registry file. */
+    mkdirSync(join(sb.home, ".eris", "loop", "claims"), { recursive: true });
+    writeFileSync(ledger(), JSON.stringify({ issue: "ABC-9", claim_id: "abcd1234-0000", loop: "one-shot", runtime: "claude", session_id: "job1", claimed_at: "2026-11-17T12:00:00+00:00" }));
+    const held = await sb.run(["acp", "loop"], { cwd: repo, stdin: prompt("Fix ABC-9 now") });
+    const refused = parse(held.stdout).find((f) => f.id === 3);
+    expect(refused.error.message).toContain("loop-claim-active: ABC-9 is held by a loop on this machine");
+    expect(refused.error.message).toContain("eris loop open ABC-9");
+    expect(JSON.parse(readFileSync(record(), "utf8"))).toMatchObject({ session_id: "fake_1", role: "loop", issue: null, cwd: repo });
+
+    rmSync(ledger());
+    const free = await sb.run(["acp", "loop"], { cwd: repo, stdin: prompt("Fix ABC-9 now") });
+    expect(parse(free.stdout).find((f) => f.id === 3).result.stopReason).toBe("end_turn");
+    expect(JSON.parse(readFileSync(record(), "utf8")).issue).toBe("ABC-9");
+
+    const closed = await sb.run(["acp", "loop"], { cwd: repo, stdin: prompt("Fix ABC-9 now") + frame(4, "session/close", { sessionId: "fake_1" }) + "\n" });
+    expect(closed.status).toBe(0);
+    expect(existsSync(record())).toBe(false);
   });
 });

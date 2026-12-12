@@ -27,6 +27,27 @@ import { usageLine } from "./args";
 import { type ArgSinks, groupArgs, type OrgSelection, readArgs, type ReadOptions, RESOLVER_OWN_HEADING_SLUGS, resolveOrgBearer, type Row, tokenOrg, type VerbContext } from "./plugin";
 
 export * from "./plugin";
+export {
+  claimActiveText,
+  clearWorkbenchSessions,
+  findWorker,
+  heldLoopClaim,
+  matchWorkbenchSessions,
+  openWorkbenchSession,
+  pruneWorkbenchSessions,
+  readWorkbenchSessions,
+  removeWorkbenchSession,
+  rexBlockAlive,
+  SESSION_IDLE_MS,
+  sessionsDir,
+  touchWorkbenchSession,
+  WORKER_BIN,
+  workerCheckout,
+  type Exec,
+  type HeldLoopClaim,
+  type WorkbenchSession,
+} from "../runtime/workbench-sessions";
+
 export { info, ok, warn } from "../runtime/logging";
 export { BUILD_ID, isCompiled, VERSION } from "../runtime/home";
 export { childEnv, nodeRunner } from "../runtime/process";

@@ -9,13 +9,14 @@
  * `eris skills lint` prints its findings); 2 on bad arguments; 3 with a failure block otherwise.
  */
 
+import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { createInterface } from "node:readline";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { ErisError, fn, HeraCli } from "@sibylline-labs/hera/cli";
 import { ACP_ROLES, type AcpRole } from "eris/gates-contract";
-import { bindRows, heraCtx, nodeRunner, type Runner, sanitizeDisplay, selfArgv, type VerbContext, type VerbHandler } from "../../src/cli/gateway";
+import { bindRows, clearWorkbenchSessions, heraCtx, readEnv, nodeRunner, type Runner, sanitizeDisplay, selfArgv, type VerbContext, type VerbHandler } from "../../src/cli/gateway";
 import plugin, { type WorkbenchDefaults } from "./index";
 import { type AcpTarget, addFolder, agentsStatus, droppedKeys, findWorker, readTargets, setTarget, targetName, unsetTarget, type Worker, workerMissing, workerStatus } from "./worker";
 
@@ -136,6 +137,7 @@ const uninstall = fn("Workbench.uninstall")(function* (roles: ReadonlyArray<AcpR
       done.push({ name, state: "removed" });
     }
   }
+  clearWorkbenchSessions(readEnv(ctx.env, "HOME") ?? homedir(), roles);
   write(ctx, done.map((d) => [d.state, d.name]), { targets: done });
 });
 

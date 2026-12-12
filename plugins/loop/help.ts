@@ -114,7 +114,9 @@ ${EXIT}`,
 
 Focus the loop's Rex block on its server and dispatch GUI selection
 ('rex do session.select') so the connected Rex app switches to that window.
-Refuses a headless session with loop-usage.
+A ref naming a Linear Workbench session opens a new Rex window at its checkout
+(the one 'linear-local-coding-worker sessions checkout' names, else the directory
+it opened in). Refuses a headless session with loop-usage.
 
 Flags:
   --output json  Print {"session", "name", "rex": {"server", "session_id", "window_id", "block_id"}}
@@ -150,13 +152,17 @@ Flags:
   --output json  Print {"lines": [...]}
 
 ${EXIT}`,
-  status: `Usage: eris loop status <ref>
+  status: `Usage: eris loop status [<ref>]
 
-Print '<id> · <name> · <state>', then detail:, needs:, claim: (this machine's
+With no ref, print one line per session this machine knows, ending in its
+cockpit: rex (a Rex window), workbench (a Linear Workbench session eris acp
+registered) or headless (a background job). With a ref, print
+'<id> · <name> · <state>', then cockpit:, detail:, needs:, claim: (this machine's
 ledger), also: (the other sessions the ref names), rex: (the Rex session,
 window, block ids and block state when hosted in Rex), one in-flight: line per
 running tool call (stalled: past the 25-minute budget), and the session's newest
-message. Text only: --output json is refused.
+message. A ref naming only a Workbench session prints its record, checkout and
+the claim held for its issue. Text only: --output json is refused.
 
 ${EXIT}`,
   reap: `Usage: eris loop reap [--dry-run] [--repo <abs>]... [--output json]
