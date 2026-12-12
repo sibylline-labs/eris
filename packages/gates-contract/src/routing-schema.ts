@@ -144,14 +144,23 @@ const reviewExplained = explained({
   raise: "Stronger mechanisms run more reviews before a merge.",
   lower: "Lighter mechanisms merge sooner; a one-way door, a U2 or U3 change, or a raised surface still gets its review.",
 });
+const OneWayMechanism = ReviewMechanismSchema.annotate(oneWayMechanismExplained).check(
+  Schema.makeFilter((m) => m !== "none", { expected: "a review for one-way doors: adversarial-review, linear-review or both, never none" }),
+);
 /** `policy.review`: the default review mechanism and the one for one-way doors. */
 export const ReviewPolicy = Schema.Struct({
   mechanism: Schema.optionalKey(ReviewMechanismSchema.annotate(defaultMechanismExplained)),
-  "one-way": Schema.optionalKey(
-    ReviewMechanismSchema.annotate(oneWayMechanismExplained).check(
-      Schema.makeFilter((m) => m !== "none", { expected: "a review for one-way doors: adversarial-review, linear-review or both, never none" }),
-    ),
-  ),
+  "one-way": Schema.optionalKey(OneWayMechanism),
 }).annotate(reviewExplained);
 export type ReviewPolicy = typeof ReviewPolicy.Type;
 
+/** What `parseRoutingOverride` may return: every field in range, so a parsed sentence can never carry a value the policy Schema refuses. */
+export const RoutingOverrideSchema = Schema.Struct({
+  runtime: Schema.optionalKey(RoutingRuntimeSchema),
+  model: Schema.optionalKey(RoutingModel),
+  effort: Schema.optionalKey(RoutingEffortSchema),
+  profile: Schema.optionalKey(Schema.Literals(ROUTING_PROFILES)),
+  review: Schema.optionalKey(ReviewMechanismSchema),
+  selfSignoff: Schema.optionalKey(Schema.Boolean),
+  waive: Schema.optionalKey(Schema.Array(Schema.Literals(["revert-path", "zero-downtime", "e2e", "rollback-rehearsal"]))),
+});

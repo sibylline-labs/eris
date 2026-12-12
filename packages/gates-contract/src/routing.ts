@@ -19,6 +19,8 @@
  *  - Every refused part of an override is returned in `refused`, so the caller can say why.
  */
 
+import { HeraSchema } from "@sibylline-labs/hera/schema";
+import * as Result from "effect/Result";
 import {
   type AcpRole,
   ADVERSARIAL_REVIEW_GATE,
@@ -32,6 +34,7 @@ import {
   type RoutingPolicy,
   type RoutingProfile,
   type RoutingRuntime,
+  RoutingOverrideSchema,
 } from "./routing-schema";
 import { type GateRequirementLiteral, type GateUClass, GATE_GUARDED_CLASSES } from "./explains";
 import { gateRequirementsFor } from "./doctrine";
@@ -251,5 +254,10 @@ export function parseRoutingOverride(text: string, known: { readonly models?: Re
     if (re.test(t)) waive.push(req);
   }
   if (waive.length > 0) out.waive = waive;
-  return out;
+  const checked = decodeOverride(out);
+  if (Result.isSuccess(checked)) return checked.success;
+  const { model: _dropped, ...rest } = out;
+  return rest;
 }
+
+const decodeOverride = HeraSchema.decodeResult(RoutingOverrideSchema);
