@@ -74,6 +74,8 @@ plugins/gate/           # `eris gate record|skip|check|monotone|schema|remediate
                         #   request a Linear Review of a PR head once, wait, record the head-bound receipt)
 plugins/gates/          # `eris gates init`: index.ts, gates.ts (the group), init.ts, init-templates.ts (the files it
                         #   writes), replace.ts (docs/GATES.md)
+plugins/acp/            # the Agent Client Protocol contract (no verb yet): contract.ts (frames, sessions, Workbench form
+                        #   subset, door sign-off), sanitizer.ts (AcpSanitizer), fakes.ts (FakeAcpClient, FakeAcpBackend)
 plugins/ask/            # `eris ask`: index.ts (askPlugin(defaults): the asker and the pulled doctrine a build supplies),
                         #   ask.ts (the verbs), contract.ts (ask@1 and its failures), gateway.ts (HTTP), service.ts,
                         #   adapter.ts (docs/ASK.md)
