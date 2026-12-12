@@ -96,6 +96,14 @@ describe("routing words", () => {
     expect(matchModel("the", cat, undefined)).toBeUndefined();
   });
 
+  // admits: algorithmic: a loop's message that quotes the review protocol must reach the host whole; only a reviewer's filter takes those lines.
+  it("leaves finding lines in a message that is not a review's", () => {
+    const text = 'eris-finding: {"severity":"nit"}\neris-review: done\n';
+    const loop = new StageFilter().push(text);
+    const review = new StageFilter(true).push(text);
+    expect([loop.text, loop.findings, review.text, review.findings.length, review.reviewed]).toEqual([text, [], "", 1, true]);
+  });
+
   // admits: algorithmic: a stage line split at every byte must still be taken out, and every other byte must reach the host in order.
   it("takes stage lines out of text however it is chunked", () => {
     const text = "Starting.\neris-stage: implement\n`eris-stage: done`\neris-stage is a word here\nend";

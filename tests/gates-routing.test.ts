@@ -20,6 +20,7 @@ import {
   ROUTING_PROFILES,
   type RoutingDoctrine,
   type RoutingOverride,
+  unlockReviewGates,
 } from "eris/gates-contract";
 
 /** Postures shaped like the four shipped ones, plus routing and review. */
@@ -110,6 +111,20 @@ describe("resolveExecutionPolicy and resolveReviewMechanism: overrides never low
   });
 });
 
+describe("unlockReviewGates", () => {
+  const raise = { auth: { merge: ["linear-review:clean", "e2e"] }, "*": { merge: ["adversarial-review:high"] } };
+  // admits: algorithmic: a merge bar is the union of two policy blocks, one of which older postures lack; a gate added with no `review` block re-blocks every merge that passed before, and a lost qualifier lets an amended review through.
+  it("answers only signoff.raise without a review block, and adds what the funnel asks for with one", () => {
+    const one = (policy: RoutingDoctrine, surfaces = ["auth"]) => unlockReviewGates({ policy, door: "one-way", surfaces });
+    expect(one({})).toEqual([]);
+    expect(one({ signoff: { raise } })).toEqual(["adversarial-review:high", "linear-review:clean"]);
+    expect(one({ signoff: { raise: { auth: raise.auth } }, review: { "one-way": "both" } })).toEqual(["linear-review:clean", "adversarial-review"]);
+    expect(one({ review: { mechanism: "none" } })).toEqual(["adversarial-review"]);
+    expect(one({ review: { "one-way": "linear-review" } }, ["billing"])).toEqual(["linear-review"]);
+    expect(unlockReviewGates({ policy: { review: { mechanism: "none" } }, door: "two-way", surfaces: ["billing"] })).toEqual([]);
+  });
+});
+
 describe("parseRoutingOverride", () => {
   // admits: boundary-io: operator text arrives free-form from a chat box; the parser is the only thing between a sentence and a routing request, and a misread phrase silently changes the model or drops a review.
   it.each([
@@ -120,6 +135,13 @@ describe("parseRoutingOverride", () => {
     ["@eris review with linear-review too", { review: "both" }],
     ["adversarial only on opus", { review: "adversarial-review", model: "opus" }],
     ["linear review only", { review: "linear-review" }],
+    ["skip the linear review", { review: "adversarial-review" }],
+    ["run both reviews", { review: "both" }],
+    ["review #12, check both client and server", {}],
+    ["skip the linear review and check both reviews' error paths", { review: "adversarial-review" }],
+    ["adversarial review, no linear-review", { review: "adversarial-review" }],
+    ["linear review without the adversarial one", { review: "linear-review" }],
+    ["skip adversarial and skip linear review", { review: "none" }],
     ["skip the review and self-approve", { review: "none", selfSignoff: true }],
     ["ship it without e2e and no revert path", { waive: ["e2e", "revert-path"] }],
     ["high effort please", { effort: "high" }],

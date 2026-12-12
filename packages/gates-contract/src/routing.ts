@@ -16,6 +16,8 @@
  *    nothing moves `deep` to `spine`.
  *  - A review is never dropped where a floor needs one: a one-way door, a U2 or U3 class, or a
  *    surface whose `signoff.raise` names a review gate resolves to a mechanism that runs it.
+ *  - `unlockReviewGates` only adds to a merge bar: with no `policy.review` it answers the review gates
+ *    `signoff.raise` names and nothing else, so a posture written before that block keeps its bar.
  *  - Every refused part of an override is returned in `refused`, so the caller can say why.
  */
 
@@ -169,18 +171,11 @@ function mechanismFor(gates: ReadonlySet<string>): ReviewMechanism {
   return a && l ? "both" : l ? "linear-review" : a ? "adversarial-review" : "none";
 }
 
-/** The review gates `raise` adds for `surfaces` on merge (`*` covers every surface). */
-function raisedReviewGates(raise: UnlockRaise | undefined, surfaces: ReadonlyArray<string>): Set<string> {
-  const out = new Set<string>();
-  if (raise === undefined) return out;
-  const keys = surfaces.length > 0 ? [RAISE_ALL, ...surfaces] : [];
-  for (const k of keys) {
-    for (const g of raise[k]?.merge ?? []) {
-      const b = baseGate(g);
-      if (b === ADVERSARIAL_REVIEW_GATE || b === LINEAR_REVIEW_GATE) out.add(b);
-    }
-  }
-  return out;
+/** The review gates `raise` adds for `surfaces` on merge (`*` covers every surface), as written, qualifier included. */
+function raisedReviewGates(raise: UnlockRaise | undefined, surfaces: ReadonlyArray<string>): string[] {
+  if (raise === undefined || surfaces.length === 0) return [];
+  const tokens = [RAISE_ALL, ...surfaces].flatMap((k) => raise[k]?.merge ?? []);
+  return [...new Set(tokens)].filter((g) => GATES_OF.both.includes(baseGate(g)));
 }
 
 /** The review a pull request gets: the posture's choice or the override, never below the floors. */
@@ -193,7 +188,7 @@ export function resolveReviewMechanism(input: ReviewInput): ReviewResolution {
   const have = new Set(GATES_OF[start]);
   const reasons: string[] = [];
 
-  const raised = [...raisedReviewGates(input.policy?.signoff?.raise, input.surfaces ?? [])].filter((g) => !have.has(g));
+  const raised = [...new Set(raisedReviewGates(input.policy?.signoff?.raise, input.surfaces ?? []).map(baseGate))].filter((g) => !have.has(g));
   if (raised.length > 0) reasons.push(`signoff.raise names ${raised.join(", ")} for a crossed surface`);
   for (const g of raised) have.add(g);
 
@@ -208,6 +203,18 @@ export function resolveReviewMechanism(input: ReviewInput): ReviewResolution {
   const refused: RefusedOverride[] = asked !== undefined && asked !== mechanism ? [{ field: "review", asked, kept: mechanism, why: reasons.join("; ") }] : [];
   const source = reasons.length > 0 ? `floor: ${reasons.join("; ")}` : asked !== undefined ? "override" : configured !== undefined ? "policy" : "default";
   return { mechanism, gates: GATES_OF[mechanism], source, refused };
+}
+
+/**
+ * The review gates a merge's unlock bar holds on top of the repository's own: those `signoff.raise` names
+ * for the crossed surfaces, qualifiers kept, and, once the posture has a `review` block, every gate
+ * `resolveReviewMechanism` answers that none of those already covers.
+ */
+export function unlockReviewGates(input: Omit<ReviewInput, "override">): ReadonlyArray<string> {
+  const raised = raisedReviewGates(input.policy?.signoff?.raise, input.surfaces ?? []);
+  if (input.policy?.review === undefined) return raised;
+  const held = new Set(raised.map(baseGate));
+  return [...raised, ...resolveReviewMechanism(input).gates.filter((g) => !held.has(g))];
 }
 
 const WORD = (s: string): RegExp => new RegExp(`(?:^|[^a-z0-9-])${s}(?=$|[^a-z0-9-])`, "i");
@@ -235,13 +242,19 @@ export function parseRoutingOverride(text: string, known: { readonly models?: Re
   if (m !== undefined && m !== out.runtime && !ROUTING_EFFORTS.includes(m as RoutingEffort)) out.model = m;
 
   const noReview = new RegExp(`${NEG} (?:the |any )?(?:review|reviews)`).test(t);
-  const adv = /adversarial/.test(t);
-  const lin = /linear[- ]review/.test(t);
+  // "skip the linear review" refuses that one review: it must not read as asking for it, which would bill a run.
+  const refuses = (what: string): boolean => new RegExp(`(?:^|[^a-z])${NEG} (?:the |an? |any )?${what}`).test(t);
+  const noLin = refuses("linear[- ]review");
+  const noAdv = refuses("adversarial");
+  const adv = /adversarial/.test(t) && !noAdv;
+  const lin = /linear[- ]review/.test(t) && !noLin;
   const only = /\bonly\b/.test(t);
   if (noReview) out.review = "none";
-  else if ((adv && lin) || /\bboth\b/.test(t)) out.review = "both";
+  // "both" alone is a word ("check both paths"): it asks for both reviews only when it says reviews and refuses neither.
+  else if ((adv && lin) || (!noLin && !noAdv && /\bboth (?:of )?(?:the )?reviews?\b/.test(t))) out.review = "both";
   else if (lin) out.review = !only && /\btoo\b|\balso\b|\bplus\b/.test(t) ? "both" : "linear-review";
-  else if (adv) out.review = "adversarial-review";
+  else if (adv || (noLin && !noAdv)) out.review = "adversarial-review";
+  else if (noAdv) out.review = "none";
 
   if (/self[- ]?(?:approve|sign)|(?:skip|no|without) (?:the )?(?:human )?(?:sign[- ]?off|approval)/.test(t)) out.selfSignoff = true;
   const waive: GateRequirementLiteral[] = [];

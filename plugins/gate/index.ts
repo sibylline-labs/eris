@@ -171,10 +171,11 @@ export const DEFAULT_GATE_SUBCOMMAND_ROWS = {
       b("--no-wait", "Read once: record a completed review, else exit 3"),
       v("--timeout", "Seconds to wait (600 by default)", "sec"),
       v("--poll", "Seconds between reads (15 by default)", "sec"),
+      b("--no-request", "Never post the request: wait for a run asked for another way"),
       b("--dry-run", "Say what it would do; post and record nothing"),
       v("--actor", "Who is recording the receipt", "who"),
     ],
-    usage: "--issue <KEY> --pr <N> [--repo <owner/repo>] [--wait|--no-wait] [--timeout <sec>] [--poll <sec>] [--dry-run] [--actor <who>]",
+    usage: "--issue <KEY> --pr <N> [--repo <owner/repo>] [--wait|--no-wait] [--timeout <sec>] [--poll <sec>] [--no-request] [--dry-run] [--actor <who>]",
   },
 } as const;
 

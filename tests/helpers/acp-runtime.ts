@@ -6,7 +6,8 @@
  * `high`; it takes `additionalDirectories`. A turn answers with one line of JSON naming the model the
  * session is on, how many blocks the prompt had, any extra directories it was opened with and any
  * `CLAUDE_CODE_EXECUTABLE` it runs under, then `eris-stage: implement` split across chunks mid-word,
- * then `done.` It exits once stdin ends and every request has an answer.
+ * then `done.` With `FAKE_ACP_SAY` set it says that instead, in 7-character chunks, and runs `FAKE_ACP_RUN`
+ * first when that is set too; with `FAKE_ACP_ECHO` it first says each `[eris turn]` block it was sent. It exits once stdin ends and every request has an answer.
  */
 
 import { createInterface } from "node:readline";
@@ -22,6 +23,13 @@ const backend = new FakeAcpBackend({
     const s = backend.sessions.get(t.sessionId)!;
     const current = (id: string) => s.configOptions.find((o) => o.id === id)!.currentValue;
     const say = (text: string) => t.update({ sessionUpdate: "agent_message_chunk", messageId: "m1", content: { type: "text", text } });
+    const scripted = process.env.FAKE_ACP_SAY;
+    if (scripted !== undefined) {
+      if (process.env.FAKE_ACP_ECHO !== undefined) for (const b of t.prompt.prompt) if (b.text?.startsWith("[eris turn]")) say(`${b.text}\n`);
+      if (process.env.FAKE_ACP_RUN !== undefined) Bun.spawnSync(["sh", "-c", process.env.FAKE_ACP_RUN]);
+      for (let at = 0; at < scripted.length; at += 7) say(scripted.slice(at, at + 7));
+      return "end_turn";
+    }
     const dirs = s.opened.additionalDirectories;
     say(`${JSON.stringify({ model: current("model"), effort: current("effort"), blocks: t.prompt.prompt.length, first: t.prompt.prompt[0]?.text?.slice(0, 15), dirs, cce: process.env.CLAUDE_CODE_EXECUTABLE })}\n`);
     for (const piece of ["eris-st", "age: impl", "ement\n", "done."]) say(piece);

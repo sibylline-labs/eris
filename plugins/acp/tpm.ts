@@ -38,7 +38,8 @@ const inside = (dir: string, root: string): boolean => {
   return r === "" || (!r.startsWith("..") && !r.startsWith(sep) && r !== "..");
 };
 
-const originOf = fn("Acp.originOf")(function* (git: GitCtx, dir: string) {
+/** The `owner/name` of a checkout's origin, or null. */
+export const originOf = fn("Acp.originOf")(function* (git: GitCtx, dir: string) {
   const r = yield* Effect.promise(() => runGit(git, dir, ["remote", "get-url", "origin"]));
   return r.kind === "ok" ? remoteSlug(r.stdout.toString("utf8").trim()) : null;
 });
@@ -90,6 +91,11 @@ export function initiativeRefs(text: string): string[] {
   const refs = [...raw.matchAll(INITIATIVE_URL)].map((m) => m[0]);
   for (const m of raw.matchAll(INITIATIVE_KEY)) refs.push(m[1]!);
   return [...new Set(refs)].slice(0, INITIATIVES_MAX);
+}
+
+/** The issue the operator named, the first when several. A URL's path never reads as one. */
+export function issueIn(text: string): string | undefined {
+  return unescapeMarkdown(text).replace(/https?:\/\/\S+/g, " ").match(ISSUE_KEY)?.[0];
 }
 
 export interface ChildRouting {

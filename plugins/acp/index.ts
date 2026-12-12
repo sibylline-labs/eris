@@ -34,7 +34,7 @@ const ROWS = {
   acp: { impl: "ts", summary: "The Eris agents a Linear Workbench worker runs over stdio (loop, tpm, review); 'eris workbench setup' registers them" },
   "acp loop": { summary: "Work one issue: the doctrine picks the model and profile, and its plan streams to the host", flags: FLAGS, usage: USAGE },
   "acp tpm": { summary: "Coordinate a project's work in the folder the session opened", flags: FLAGS, usage: USAGE },
-  "acp review": { summary: "Review a pull request without changing it", flags: FLAGS, usage: USAGE },
+  "acp review": { summary: "Review a pull request without changing it: the doctrine picks an adversarial review, a Linear Review, both or none", flags: FLAGS, usage: USAGE },
 } as const;
 
 export function acpPlugin(defaults: AcpDefaults = {}) {

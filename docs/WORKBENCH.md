@@ -7,7 +7,7 @@ registers three Eris agents with that worker, so Workbench offers them in its ag
 |---|---|---|
 | `eris-loop` | `eris acp loop` | Work one issue to a pull request, with the doctrine choosing the model and the work profile |
 | `eris-tpm` | `eris acp tpm` | Coordinate a project's work from a folder |
-| `eris-review` | `eris acp review` | Review a pull request without changing it |
+| `eris-review` | `eris acp review` | Review a pull request without changing it: your doctrine picks an adversarial review, a Linear Review, both or none |
 
 Each agent runs its sessions on a coding agent installed on this machine, its runtime (see
 [Runtimes](#runtimes)): [OpenCode](https://opencode.ai) (`opencode acp`), or Claude Code through its ACP adapter. No eris login is needed: signed out, the agents read the repository's own `doctrine.md`, or the
@@ -133,6 +133,45 @@ never commits, discards or stashes what is in that folder. On top of what every 
   phone stays quiet. When the worker reports that a child stopped with an error or waits on you, eris takes
   the marker out of that reply, so it always notifies you. A child that hangs without reporting is not
   detected.
+
+## `eris-review`
+
+`eris acp review` reviews one pull request and changes nothing. It reviews the one you name (its GitHub URL,
+or `#12` in this repository), else the current branch's, and reads it with `gh`, so `gh` must be signed in.
+
+**Which review.** `resolveReviewMechanism` (`eris/gates-contract`), the funnel `eris gate check --unlock merge`
+reads too, decides from the posture's `policy.review` and `signoff.raise` (`docs/DOCTRINE.md`) and the paths
+the pull request changes:
+
+| It answers | What happens |
+|---|---|
+| `adversarial-review` (the default) | The session's agent looks for defects and eris posts them |
+| `linear-review` | The agent asks for one Linear Review: `request_linear_review` on the session's `linear` server, else `eris gate linear-review`, else (signed out, or no issue named) an `@linear review` comment |
+| `both` | Both of the above |
+| `none` | eris says why there is no review and runs no agent; ask for one by name to get it anyway |
+
+A pull request that crosses a surface registered in `.claude/surfaces.yml` counts as a one-way door. So does
+one eris cannot place: another repository's, one that edits the surfaces file, or one whose changed files
+could not all be read. Your words choose too ("with linear-review too", "adversarial only", "skip the linear
+review") and hold for the session, but never drop a review a one-way door or a `signoff.raise` gate needs.
+
+**What is posted.** The agent writes each finding as an `eris-finding: {json}` line and ends with
+`eris-review: done`; eris takes those lines out of the chat and posts one GitHub review, as the account `gh`
+is signed in to. It is a comment, never an approval, bound to the commit that was reviewed, with each finding
+on its line (in the body when GitHub refuses the line). It carries a `linear:extension` block (described in
+Linear's Reviews docs), so Linear shows:
+
+- `riskScore`: an area per crossed surface (High, or Very high with a blocking finding in it), one for
+  findings elsewhere (blocking is Very high, major High, minor Typical, nit Low), and the highest overall;
+- `onBehalfOf`: the runtime and model that wrote it.
+
+Everything posted passes the credential scan first: one hit posts nothing and names the finding and rule. A
+finding line that does not read posts nothing either. If the checkout changed while the review ran, the
+message says so.
+
+**Receipt.** Signed in, with an issue key in your words, eris records `eris-review` on that issue: `BLOCKING`
+when a finding is blocking or major, else `PASS`. It is not an `adversarial-review` receipt: a surface's
+unlock bar takes only one carrying a `review-report@1`.
 
 ## One-way doors
 

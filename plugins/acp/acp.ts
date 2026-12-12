@@ -24,6 +24,8 @@ import { type ContextInput, loadContext, loadDoctrine, signedIn } from "./contex
 import { type Door, recordSignoff } from "./doors";
 import plugin, { type AcpDefaults } from "./index";
 import { runProxy } from "./proxy";
+import { reviewScope } from "./pull-request";
+import { publishReview, treeState } from "./review";
 import { workbenchRegistry } from "./registry";
 import { findRuntime } from "./runtime";
 import { AcpSanitizer } from "./sanitizer";
@@ -39,7 +41,7 @@ registers them; you do not start one by hand. See docs/WORKBENCH.md.
 Commands:
   loop     Work one issue to a pull request
   tpm      Coordinate a project's work
-  review   Review a pull request without changing it
+  review   Review a pull request without changing it; the doctrine picks the kind
 `;
 
 /** How long the runtime has to leave by itself once the session is over. */
@@ -114,6 +116,11 @@ const session = fn("Acp.session")(function* (a: typeof Args.Type, ctx: VerbConte
     signedIn: login,
     workspace: (dir) => workspaceOf(git, dir, known),
     recordDoor: (door: Door, dir: string) => recordSignoff({ door, cwd: dir, git, env: ctx.env }),
+    reviewer: {
+      scope: (dir, ref, c) => reviewScope({ runner: nodeRunner, env: ctx.env, git, cwd: dir }, ref, c),
+      tree: (dir) => treeState({ git, cwd: dir }),
+      publish: (dir, p) => publishReview({ runner: nodeRunner, env: ctx.env, git, cwd: dir }, p),
+    },
     warn: (line) => note("WARN", line),
     registry: workbenchRegistry({ home, role: a.role, runtime: runtime.name, env: ctx.env, runner: nodeRunner, now: () => Date.now() }),
     trace,

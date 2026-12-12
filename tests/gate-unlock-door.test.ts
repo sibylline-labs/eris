@@ -764,4 +764,21 @@ describe("checkUnlock merge: linear-review, the external review gate", () => {
     const done = await unlock(d, green(head, [review, linearReview(head)], "{ one-way: human, two-way: self, unlock: on, raise: { auth: { merge: [linear-review] } } }"));
     expect(done.stdout.split("\n").at(-2)).toBe("@unlock\tunlocked\tmerge");
   });
+
+  // admits: integration: policy.review must reach the real unlock decision on a one-way merge, dispatch what it adds, and leave a two-way merge and a posture without the block as they were.
+  it("policy.review adds its gate to a one-way bar and prints @review; a two-way merge stays not-needed", async () => {
+    const { d, head, base } = shop();
+    const review = reviewed(bound("adversarial-review", head), { dir: d, base, head, surface: "auth" });
+    const both = (text: string) => text.replace("policy:\n", "policy:\n  review: { mechanism: none, one-way: both }\n");
+    const g = green(head, [review]);
+    const r = await unlock(d, { ...g, doctrineText: both(g.doctrineText), pr: 7 });
+    expect(r.rc).toBe(3);
+    expect(r.stdout).toContain("@review\tboth\tpolicy\n");
+    expect(r.stdout).toContain("linear-review\tmissing\t-\n");
+    expect(r.stdout).toContain(`@dispatch\tlinear-review\teris gate linear-review --issue ${ISSUE} --pr 7\n`);
+    const unset = await unlock(d, g);
+    expect({ rc: unset.rc, review: unset.stdout.includes("@review") }).toEqual({ rc: 0, review: false });
+    const twoWay = await unlock(d, { doctrineText: both(POSTURE()), issue: [defineFuture(head, ["door: two-way (+1 -0 ~0)"])] });
+    expect({ rc: twoWay.rc, review: twoWay.stdout.includes("@review\tnone\tpolicy\n"), last: twoWay.stdout.split("\n").at(-2) }).toEqual({ rc: 0, review: true, last: "@unlock\tnot-needed\tmerge" });
+  });
 });
