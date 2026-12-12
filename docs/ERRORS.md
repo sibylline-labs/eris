@@ -2871,3 +2871,56 @@ asks routes need. Run `eris login`; `eris whoami` lists what the token carries. 
 
 The Slack link was refused with `429`: the org's asks budget is spent. Nothing changed. Wait the
 `Retry-After` seconds the message names (a minute when it names none) and run the command again. Exit 1.
+
+### acp-usage
+
+`eris acp <role>` was given arguments it does not take. The roles are `loop`, `tpm` and `review`, with
+`--doctrine <file>` and `--trace <file>`. Exit 2. See [WORKBENCH.md](WORKBENCH.md).
+
+### acp-runtime-missing
+
+`eris acp` (or `eris workbench setup`) found no coding agent to run sessions on: `opencode` is not on PATH
+or in `~/.opencode/bin`, `~/.bun/bin`, `~/.local/bin`, `/opt/homebrew/bin` or `/usr/local/bin`, or it would
+not start. Install OpenCode and run `opencode auth login`. Exit 3.
+
+### acp-doctrine-invalid
+
+The doctrine a session runs under does not read: the file `--doctrine` names is missing, or the doctrine
+(the org's pulled tree, or `doctrine.md` at the repository root) or its profiles fail to parse, or the
+pulled tree was edited since the pull. With `--doctrine`, the verb exits 3 before it starts. Otherwise
+the session stays open and each prompt is answered with a JSON-RPC error starting
+`acp-doctrine-invalid:` until the file reads; `eris doctrine check --file <path>` names the line.
+
+### acp-trace-unwritable
+
+`--trace <file>` names a file eris cannot create or append to. Pass a path in a directory you can write,
+or leave it out. Exit 3.
+
+### acp-runtime-exited
+
+OpenCode exited, or closed its output, while the session was still open. Every request the worker was
+still waiting on is answered with this error, and the verb exits 3. Run `opencode acp` in the same
+directory to see why it stops; `opencode auth list` shows whether it is signed in.
+
+### workbench-usage
+
+`eris workbench` was given an argument it does not take: `--targets` names something other than `tpm`,
+`loop` and `review`, say. Exit 2.
+
+### workbench-worker-missing
+
+The Linear coding worker is not installed: there is no `linear-local-coding-worker` on PATH or in the
+Linear Coding Worker app (`~/Applications` or `/Applications`). Install it from Linear Desktop (Settings >
+Workbench > This device), then re-run. Exit 3.
+
+### workbench-worker-failed
+
+The worker's CLI did not answer in a form eris reads, timed out, refused a settings change, or its
+settings file is not valid JSON. Nothing after the failing step was written. `linear-local-coding-worker
+status` shows the worker's own view; `eris workbench doctor` checks the rest. Exit 3.
+
+### workbench-confirm-required
+
+`eris workbench setup` would change which commands the worker runs and was not confirmed: either the
+answer was not `y`, or there was no terminal to ask at and `--yes` was not passed. Nothing was written.
+Exit 3.

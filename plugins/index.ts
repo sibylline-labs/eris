@@ -7,6 +7,7 @@
  */
 
 import type { ErisPlugin } from "../src/cli/plugin";
+import { type AcpDefaults, acpPlugin } from "./acp";
 import { askPlugin } from "./ask";
 import bus from "./bus";
 import demeter from "./demeter";
@@ -18,6 +19,7 @@ import { type LoopDefaults, loopPlugin } from "./loop";
 import mandate from "./mandate";
 import orgSkills from "./org-skills";
 import socrates from "./socrates";
+import { workbenchPlugin } from "./workbench";
 import { yakPlugin } from "./yak";
 
 /** `eris login` pulls the signed-in org's policy once the token is written (a WARN when it cannot). */
@@ -59,4 +61,16 @@ export const LOOP_DEFAULTS: LoopDefaults = {
 
 const loop = loopPlugin(LOOP_DEFAULTS);
 
-export const PLUGINS: readonly ErisPlugin[] = [yak, socrates, doctrine, orgSkills, gates, gate, loop, ask, mandate, bus, demeter];
+/** `eris acp` reads the org's pulled, verified tree for its doctrine and profiles, never pulling one itself. */
+const ACP_DEFAULTS: AcpDefaults = { pulled: async (ctx, req) => (await import("./doctrine/pull")).pulledTree(ctx, req) };
+const acp = acpPlugin(ACP_DEFAULTS);
+
+/** `eris workbench` checks the runtime and the doctrine the way `eris acp` reads them. */
+const workbench = workbenchPlugin({
+  agents: {
+    runtime: async (env) => (await import("./acp/checks")).workbenchChecks(ACP_DEFAULTS).runtime(env),
+    doctrine: async (ctx, cwd) => (await import("./acp/checks")).workbenchChecks(ACP_DEFAULTS).doctrine(ctx, cwd),
+  },
+});
+
+export const PLUGINS: readonly ErisPlugin[] = [yak, socrates, doctrine, orgSkills, gates, gate, loop, ask, mandate, bus, demeter, acp, workbench];
