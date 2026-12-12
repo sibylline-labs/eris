@@ -110,6 +110,8 @@ export interface TurnContext {
 export interface FakeBackendOptions {
   readonly name?: string;
   readonly configOptions?: ReadonlyArray<ConfigOption>;
+  /** Extra `sessionCapabilities` the backend advertises (`additionalDirectories: {}`, say). */
+  readonly sessionCapabilities?: Readonly<Record<string, unknown>>;
   /** The turn: defaults to one `agent_message_chunk` echoing the prompt, then `end_turn`. */
   readonly onPrompt?: (ctx: TurnContext) => Promise<PromptResult["stopReason"]>;
 }
@@ -117,7 +119,9 @@ export interface FakeBackendOptions {
 /** The agent side: answers `initialize`, `session/*`, and runs a scripted turn per prompt. */
 export class FakeAcpBackend {
   readonly peer: Peer;
-  readonly sessions = new Map<string, { configOptions: ConfigOption[]; closed: boolean }>();
+  readonly sessions = new Map<string, { configOptions: ConfigOption[]; closed: boolean; opened: Record<string, unknown> }>();
+  /** Every prompt the backend was sent, in order. */
+  readonly prompts: PromptParams[] = [];
   private count = 0;
 
   constructor(private readonly opts: FakeBackendOptions = {}) {
@@ -128,11 +132,11 @@ export class FakeAcpBackend {
     const p = (params ?? {}) as Record<string, any>;
     switch (method) {
       case "initialize":
-        return { protocolVersion: ACP_PROTOCOL_VERSION, agentCapabilities: { loadSession: false, mcpCapabilities: { http: true }, sessionCapabilities: { close: {}, delete: {} } }, agentInfo: { name: this.opts.name ?? "fake", version: "0" } };
+        return { protocolVersion: ACP_PROTOCOL_VERSION, agentCapabilities: { loadSession: false, mcpCapabilities: { http: true }, sessionCapabilities: { close: {}, delete: {}, ...this.opts.sessionCapabilities } }, agentInfo: { name: this.opts.name ?? "fake", version: "0" } };
       case "session/new": {
         const sessionId = `fake_${++this.count}`;
         const configOptions = (this.opts.configOptions ?? []).map((o) => ({ ...o, options: [...o.options] }));
-        this.sessions.set(sessionId, { configOptions, closed: false });
+        this.sessions.set(sessionId, { configOptions, closed: false, opened: p });
         return { sessionId, configOptions };
       }
       case "session/set_config_option": {
@@ -145,6 +149,7 @@ export class FakeAcpBackend {
       case "session/prompt": {
         const prompt = p as PromptParams;
         this.session(prompt.sessionId);
+        this.prompts.push(prompt);
         const ctx: TurnContext = {
           sessionId: prompt.sessionId,
           prompt,

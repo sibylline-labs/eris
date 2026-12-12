@@ -9,8 +9,8 @@ registers three Eris agents with that worker, so Workbench offers them in its ag
 | `eris-tpm` | `eris acp tpm` | Coordinate a project's work from a folder |
 | `eris-review` | `eris acp review` | Review a pull request without changing it |
 
-Each agent runs its sessions on [OpenCode](https://opencode.ai) (`opencode acp`), which must be installed and
-signed in. No eris login is needed: signed out, the agents read the repository's own `doctrine.md`, or the
+Each agent runs its sessions on a coding agent installed on this machine, its runtime (see
+[Runtimes](#runtimes)): [OpenCode](https://opencode.ai) (`opencode acp`), or Claude Code through its ACP adapter. No eris login is needed: signed out, the agents read the repository's own `doctrine.md`, or the
 built-in defaults, and record no gate receipts.
 
 ## `eris workbench setup`
@@ -49,7 +49,7 @@ All three take `--output json`.
 
 ## What a session does
 
-`eris acp loop` sits between the worker and OpenCode, passing every frame through, with four changes:
+`eris acp loop` sits between the worker and its runtime, passing every frame through, with these changes:
 
 - **`Auto (Doctrine)`** is the model list's first entry and the default. It picks the model and effort from
   the posture's `policy.routing` (`docs/DOCTRINE.md`), else the runtime's own default. The label is fixed,
@@ -80,4 +80,67 @@ leaves the session open, so fixing the file is enough.
 
 stdout carries ACP frames only. The verb exits 0 when the worker closes its stdin. It exits 3 with
 `acp-runtime-missing`, `acp-doctrine-invalid` (a `--doctrine` that does not read), `acp-trace-unwritable` or
-`acp-runtime-exited` (OpenCode stopped first; every open request is answered with that error).
+`acp-runtime-exited` (the runtime stopped first; every open request is answered with that error).
+
+## Runtimes
+
+The runtime is chosen once, when the worker starts the agent: `--runtime claude|opencode` on the target's
+command, else the doctrine's `routing.roles.<role>.runtime`, then `routing.runtime` (`docs/DOCTRINE.md`), for
+the directory the worker started it in, else the first installed of OpenCode and Claude Code. A runtime that
+is named and not installed is `acp-runtime-missing`: eris never switches to the other one quietly. Asking for
+a runtime in words ("use claude") cannot move a running session; the session says so.
+
+- **OpenCode**: `opencode`, installed and signed in (`opencode auth login`).
+- **Claude Code**: `claude-agent-acp` from `@agentclientprotocol/claude-agent-acp`, which you install yourself
+  (`npm install -g @agentclientprotocol/claude-agent-acp`), with Claude Code installed and signed in. eris
+  does not ship it: the adapter pulls in Anthropic's agent SDK, which is under Anthropic's own terms and
+  about 470 MB. eris starts it with `CLAUDE_CODE_EXECUTABLE` set to the `claude` on PATH, unless you set
+  that variable yourself.
+
+The worker remembers an agent's model list from when it first saw it, so an agent whose runtime changes
+should be registered again (`eris workbench uninstall`, then `setup`).
+
+## `eris-tpm`
+
+`eris acp tpm` coordinates work from a folder you own, which may be one repository or a folder of them. It
+never commits, discards or stashes what is in that folder. On top of what every session does:
+
+- **Repositories.** The brief lists the repositories under the folder (or the folder's own), with the
+  `owner/name` each one's origin names. A session in a folder also gets the worker's known checkouts
+  outside it (`vcs.knownCheckouts` in the worker's settings) as `additionalDirectories`, when the runtime
+  takes them.
+- **Initiatives.** Name an initiative in your words (`I-44`, or its Linear URL) and the agent is told to read
+  it and its projects with the session's `linear` server, then each project's Socrates brief when you are
+  signed in. eris itself makes no Linear call.
+- **Child loops.** Each issue that will open its own pull request goes to a child: `linear_workbench`'s
+  `spawn_agent` with `target: "eris-loop"`, `relation: "child"`, `worktree: "new"` and
+  `repository: "<owner/name>"`. A repository with hooks or MCP settings waits once per device for you to
+  trust it in Workbench.
+- **Your words, per child.** A clause that names an issue is for that child only: "dispatch ABC-1 and run
+  ABC-2 deep on opus" leaves the TPM on its own model, puts "run ABC-2 deep on opus" at the end of ABC-2's
+  task, and passes the catalogue's opus id as its `model`. The child's own `eris-loop` reads those words
+  through the same funnels, so they can raise its profile but never lower a floor. Clauses that name no
+  issue route the TPM itself.
+- **Quiet reports.** A child's routine report is answered with only `<!-- linear:status:quiet -->`, so your
+  phone stays quiet. When the worker reports that a child stopped with an error or waits on you, eris takes
+  the marker out of that reply, so it always notifies you. A child that hangs without reporting is not
+  detected.
+
+## One-way doors
+
+Before a step that cannot be undone, the agent writes `eris-door: <ISSUE-KEY> <the step>` on a line by
+itself (with `sign: <url>` when a Mandate request needs a passkey signature) and ends its turn. eris takes
+the line out of the message and, once the turn is over:
+
+- asks Workbench with a form: one required choice, Approve or Deny, with the step and any sign link in its
+  message;
+- on **Approve**, records `door-signoff` on the issue when you are signed in (its artifact is a note under
+  the repository's git directory, its grant `Workbench operator asked: approve <the step>`), then tells the
+  agent in a follow-up prompt, whose end ends your prompt;
+- on **Deny**, records nothing and tells the agent not to take the step;
+- when the form goes unanswered (you typed in the chat instead, cancelled the prompt, or ten minutes
+  passed), or Workbench cannot show forms, records nothing and puts the question in the chat. Your reply
+  there reaches the agent as a new prompt; it is not a recorded sign-off.
+
+Only an exact Approve records anything; the agent is told never to record a door-signoff itself. At most
+three forms are asked in one prompt.

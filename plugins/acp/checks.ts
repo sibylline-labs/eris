@@ -13,10 +13,10 @@ import { loadContext } from "./context";
 import type { AcpDefaults } from "./index";
 import { findRuntime } from "./runtime";
 
-/** The runtime's path, or null. */
+/** The runtime a session would run on when none is named, or null. */
 export const runtimePath = fn("Acp.runtimePath")(function* (env: VerbContext["env"]) {
   const r = yield* Effect.result(findRuntime(env));
-  return Result.isFailure(r) ? null : r.success.path;
+  return Result.isFailure(r) ? null : { name: r.success.name, path: r.success.path };
 });
 
 /** The doctrine a session in `cwd` runs under, or why it does not read. */

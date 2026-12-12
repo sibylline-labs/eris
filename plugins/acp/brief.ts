@@ -6,12 +6,15 @@
  *  - it names an MCP tool only when the session was handed that tool's server, and gives a fallback for
  *    one a host may not carry (a Workbench worker's `linear` server had no `submit_diff_evidence`);
  *  - it asks for gate receipts only when a login resolves; signed out, it says not to;
- *  - a one-way door is always left for a human to answer in the chat.
+ *  - a one-way door is always left for a human to answer: the agent names it on an `eris-door:` line and
+ *    stops, and eris asks the user (doors.ts);
+ *  - a TPM is told to end a routine child report quietly and never one that needs the user.
  */
 
 import type { AcpRole, ExecutionPolicy, SurfacesFile } from "eris/gates-contract";
-import { DONE, type Stage } from "./stages";
 import { acpTargetName } from "./contract";
+import { DONE, QUIET_MARKER, type Stage } from "./stages";
+import type { ChildRouting, WorkspaceRepo } from "./tpm";
 
 export interface BriefInput {
   readonly exec: ExecutionPolicy;
@@ -21,6 +24,8 @@ export interface BriefInput {
   /** The MCP servers the host gave the session, by name. */
   readonly servers: ReadonlyArray<string>;
   readonly signedIn: boolean;
+  /** The repositories a TPM coordinates; empty for the other roles. */
+  readonly repos?: ReadonlyArray<WorkspaceRepo>;
 }
 
 /** The most surfaces, and globs of one surface, a brief lists. */
@@ -62,15 +67,50 @@ function loopLines(i: BriefInput): string[] {
   ];
 }
 
+function tpmLines(i: BriefInput): string[] {
+  const repos = i.repos ?? [];
+  const has = (server: string): boolean => i.servers.includes(server);
+  return [
+    ...(repos.length === 0
+      ? ["No repository was found in this folder."]
+      : ["The repositories you coordinate (path, and the `owner/name` a child's new worktree checks out):", ...repos.map((r) => `  - ${r.path}${r.repository === null ? " (no GitHub remote: a child cannot open a new worktree of it)" : `: ${r.repository}`}`)]),
+    has("linear_workbench")
+      ? [
+          "Give each issue that will open its own pull request to its own child: call the `linear_workbench` server's `spawn_agent` with",
+          '`target: "eris-loop"`, `relation: "child"`, `worktree: "new"`, `repository: "<owner/name>"` from the list above, a short `name`, and a complete `task` that starts with the issue key (the child does not see this conversation).',
+          "Leave `model` out unless a line below names one for that issue; the child's own doctrine chooses it. Put any routing words a line below gives for an issue on the last line of that child's task, word for word.",
+          "A repository with hooks or MCP settings waits once per device for the user to trust it: if a child stops on that, tell the user which repository and wait.",
+        ].join("\n")
+      : "This session has no `linear_workbench` server, so you cannot start child agents: say so if the user asks for one.",
+    `A child's report reaches you as a message. When it finished routine work and needs nothing from the user, reply with only \`${QUIET_MARKER}\` on its own line.`,
+    "When a child stopped with an error, waits on the user, names a step that cannot be undone, or its pull request is ready to merge, reply without that marker, so the user is told.",
+  ];
+}
+
+const ROUTE_LINES_MAX = 10;
+
+/** What this prompt adds on top of the brief: initiatives to load and words for children. Empty when it adds nothing. */
+export function turnNote(input: { readonly initiatives: ReadonlyArray<string>; readonly children: ReadonlyArray<ChildRouting>; readonly signedIn: boolean }): string {
+  const lines = [
+    ...(input.initiatives.length === 0
+      ? []
+      : [
+          `The user named ${input.initiatives.length === 1 ? "an initiative" : "initiatives"}: ${input.initiatives.join(", ")}. Before you plan, read ${input.initiatives.length === 1 ? "it" : "each"} with the \`linear\` server, list its projects and their open issues${input.signedIn ? ", and run `eris socrates consult --brief --project <name>` for each project (a project that is not enrolled is skipped with a WARN)" : ""}.`,
+        ]),
+    ...input.children.slice(0, ROUTE_LINES_MAX).map((c) => `For ${c.issue}: end its task with the line "${c.words.replaceAll('"', "'")}"${c.model === undefined ? "" : ` and pass \`model: "${c.model}"\` to \`spawn_agent\``}.`),
+  ];
+  return lines.length === 0 ? "" : ["[eris turn]", ...lines, "[end of eris turn]"].join("\n");
+}
+
 /** The brief as a prompt's first text block. */
 export function brief(i: BriefInput): string {
   return [
     "[eris session]",
     `Agent: ${acpTargetName(i.exec.role)}. ${ROLE[i.exec.role]}`,
     `Doctrine: ${i.doctrine}. Work profile: ${i.exec.profile}.`,
-    ...(i.exec.role === "loop" ? loopLines(i) : []),
-    i.exec.doorSignoff === "human"
-      ? "Before a step that cannot be undone (a production deploy, a destructive migration, a public contract), stop and ask the user in the chat. Only their explicit yes is a sign-off."
+    ...(i.exec.role === "loop" ? loopLines(i) : i.exec.role === "tpm" ? tpmLines(i) : []),
+    i.exec.role !== "review" && i.exec.doorSignoff === "human"
+      ? "Before a step that cannot be undone (a production deploy, a destructive migration, a public contract, a merge that needs a human), write `eris-door: <ISSUE-KEY> <the step>` on a line by itself, adding `sign: <url>` when a Mandate request needs signing, and end your turn. Eris asks the user and tells you their answer; only that answer is a sign-off. Never record a door-signoff receipt yourself."
       : "Name each step that cannot be undone before you take it.",
     "[end of eris session]",
   ].join("\n");

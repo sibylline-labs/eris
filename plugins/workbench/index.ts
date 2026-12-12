@@ -12,8 +12,8 @@ import { definePlugin, type VerbContext } from "../../src/cli/plugin";
 
 /** What the agents themselves need, checked by the plugin that runs them. */
 export interface WorkbenchAgentChecks {
-  /** The runtime's path, or null when there is none. */
-  readonly runtime: (env: VerbContext["env"]) => Promise<string | null>;
+  /** The runtime a session would run on, or null when there is none. */
+  readonly runtime: (env: VerbContext["env"]) => Promise<{ readonly name: string; readonly path: string } | null>;
   /** The doctrine a session in `cwd` would run under, or why it does not read. */
   readonly doctrine: (ctx: VerbContext, cwd: string) => Promise<{ readonly ok: true; readonly doctrine: string } | { readonly ok: false; readonly what: string; readonly fix: string }>;
 }

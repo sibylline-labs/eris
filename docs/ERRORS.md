@@ -2875,13 +2875,16 @@ The Slack link was refused with `429`: the org's asks budget is spent. Nothing c
 ### acp-usage
 
 `eris acp <role>` was given arguments it does not take. The roles are `loop`, `tpm` and `review`, with
-`--doctrine <file>` and `--trace <file>`. Exit 2. See [WORKBENCH.md](WORKBENCH.md).
+`--doctrine <file>`, `--trace <file>` and `--runtime claude|opencode`. Exit 2. See [WORKBENCH.md](WORKBENCH.md).
 
 ### acp-runtime-missing
 
-`eris acp` (or `eris workbench setup`) found no coding agent to run sessions on: `opencode` is not on PATH
-or in `~/.opencode/bin`, `~/.bun/bin`, `~/.local/bin`, `/opt/homebrew/bin` or `/usr/local/bin`, or it would
-not start. Install OpenCode and run `opencode auth login`. Exit 3.
+`eris acp` (or `eris workbench setup`) found no coding agent to run sessions on: neither `opencode` nor
+`claude-agent-acp` is on PATH or in `~/.opencode/bin`, `~/.bun/bin`, `~/.local/bin`, `~/.npm-global/bin`,
+`/opt/homebrew/bin` or `/usr/local/bin`; or the runtime `--runtime` or the doctrine's `routing` names is not
+installed; or it would not start. Install OpenCode and run `opencode auth login`, or install Claude Code and
+its adapter (`npm install -g @agentclientprotocol/claude-agent-acp`). eris never falls back to the other
+runtime when one is named. Exit 3.
 
 ### acp-doctrine-invalid
 
@@ -2898,9 +2901,10 @@ or leave it out. Exit 3.
 
 ### acp-runtime-exited
 
-OpenCode exited, or closed its output, while the session was still open. Every request the worker was
-still waiting on is answered with this error, and the verb exits 3. Run `opencode acp` in the same
-directory to see why it stops; `opencode auth list` shows whether it is signed in.
+The runtime (OpenCode or the Claude Code adapter) exited, or closed its output, while the session was still
+open. Every request the worker was still waiting on is answered with this error, and the verb exits 3. Start
+the runtime by hand in the same directory to see why it stops, and check it is signed in (`opencode auth
+list`, or `claude` for Claude Code).
 
 ### workbench-usage
 

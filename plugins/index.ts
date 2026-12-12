@@ -61,8 +61,11 @@ export const LOOP_DEFAULTS: LoopDefaults = {
 
 const loop = loopPlugin(LOOP_DEFAULTS);
 
-/** `eris acp` reads the org's pulled, verified tree for its doctrine and profiles, never pulling one itself. */
-const ACP_DEFAULTS: AcpDefaults = { pulled: async (ctx, req) => (await import("./doctrine/pull")).pulledTree(ctx, req) };
+/** `eris acp` reads the org's pulled, verified tree for its doctrine and profiles, never pulling one itself, and the worker's known checkouts for `eris-tpm`. */
+const ACP_DEFAULTS: AcpDefaults = {
+  pulled: async (ctx, req) => (await import("./doctrine/pull")).pulledTree(ctx, req),
+  checkouts: async (env) => (await import("./workbench/worker")).knownCheckouts(env),
+};
 const acp = acpPlugin(ACP_DEFAULTS);
 
 /** `eris workbench` checks the runtime and the doctrine the way `eris acp` reads them. */

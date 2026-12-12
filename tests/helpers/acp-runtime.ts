@@ -3,9 +3,10 @@
  * `FakeAcpBackend` (plugins/acp/fakes.ts) with its peer on this process's stdin and stdout.
  *
  * Its model list is `vendor/fast-1` (current), `vendor/deep-2` and `other/deep-2`; efforts `low` and
- * `high`. A turn answers with one line of JSON naming the model the session is on and how many
- * blocks the prompt had, then `eris-stage: implement` split across chunks mid-word, then `done.`
- * It exits once stdin ends and every request has an answer.
+ * `high`; it takes `additionalDirectories`. A turn answers with one line of JSON naming the model the
+ * session is on, how many blocks the prompt had, any extra directories it was opened with and any
+ * `CLAUDE_CODE_EXECUTABLE` it runs under, then `eris-stage: implement` split across chunks mid-word,
+ * then `done.` It exits once stdin ends and every request has an answer.
  */
 
 import { createInterface } from "node:readline";
@@ -16,11 +17,13 @@ const option = (id: string, category: string, values: string[]) => ({ id, name: 
 const backend = new FakeAcpBackend({
   name: "fake-runtime",
   configOptions: [option("model", "model", ["vendor/fast-1", "vendor/deep-2", "other/deep-2"]), option("effort", "thought_level", ["low", "high"])],
+  sessionCapabilities: { additionalDirectories: {} },
   onPrompt: async (t) => {
     const s = backend.sessions.get(t.sessionId)!;
     const current = (id: string) => s.configOptions.find((o) => o.id === id)!.currentValue;
     const say = (text: string) => t.update({ sessionUpdate: "agent_message_chunk", messageId: "m1", content: { type: "text", text } });
-    say(`${JSON.stringify({ model: current("model"), effort: current("effort"), blocks: t.prompt.prompt.length, first: t.prompt.prompt[0]?.text?.slice(0, 15) })}\n`);
+    const dirs = s.opened.additionalDirectories;
+    say(`${JSON.stringify({ model: current("model"), effort: current("effort"), blocks: t.prompt.prompt.length, first: t.prompt.prompt[0]?.text?.slice(0, 15), dirs, cce: process.env.CLAUDE_CODE_EXECUTABLE })}\n`);
     for (const piece of ["eris-st", "age: impl", "ement\n", "done."]) say(piece);
     return "end_turn";
   },

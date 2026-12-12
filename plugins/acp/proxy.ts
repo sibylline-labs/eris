@@ -1,13 +1,20 @@
 /**
- * proxy.ts — the session between a host (a Workbench coding worker) and a runtime (`opencode acp`).
+ * proxy.ts — the session between a host (a Workbench coding worker) and a runtime (`opencode acp`, or
+ * Claude Code's ACP adapter).
  *
- * Every frame passes through. Four things are changed on the way:
+ * Every frame passes through. These things are changed on the way:
  *  - `initialize`'s answer names the Eris agent;
+ *  - a TPM's `session/new` gains the known checkouts outside its folder as `additionalDirectories`, when
+ *    the runtime takes them;
  *  - any `configOptions` gain `Auto (Doctrine)` as the model list's first entry, current until the
  *    operator picks a model;
  *  - a prompt is routed (model, effort and profile from the doctrine and the operator's words) and,
  *    when its brief is new, carries it;
- *  - an `eris-stage:` line in the agent's message becomes a `plan` update.
+ *  - an `eris-stage:` line in the agent's message becomes a `plan` update;
+ *  - an `eris-door:` line ends in a form to the host once the turn is over, and the answer goes back to
+ *    the agent in a follow-up prompt before the host's prompt is answered (doors.ts);
+ *  - the worker's quiet marker is taken out of the message and put back at the end, unless the prompt
+ *    was a child's error or question report.
  *
  * Invariants:
  *  - a line nothing changed is forwarded as it came, so a field the contract does not know survives;
@@ -15,7 +22,9 @@
  *    the host;
  *  - every request the host sent is answered: by the runtime, by the proxy, or with an error when the
  *    runtime ends first;
- *  - the proxy asks the host for nothing, so an agent being discovered never opens a form;
+ *  - the proxy asks the host only for a door the agent named during a prompt, so an agent being
+ *    discovered never opens a form; its requests to the host carry ids starting `eris:`, and their
+ *    answers never reach the runtime;
  *  - the profile only rises within a session;
  *  - a doctrine that does not read fails the prompt, not the session: it is read again on the next one.
  */
@@ -29,8 +38,9 @@ import { ErisError, fn } from "@sibylline-labs/hera/cli";
 import { HeraSchema } from "@sibylline-labs/hera/schema";
 import { type AcpRole, parseRoutingOverride, resolveExecutionPolicy, type RoutingProfile } from "eris/gates-contract";
 import { type Duplex, eachLine, type Line } from "../../src/cli/gateway";
-import { brief } from "./brief";
+import { brief, turnNote } from "./brief";
 import { escalation, type SessionContext } from "./context";
+import { chatQuestion, type Door, DOOR_FORM_TIMEOUT_MS, DOORS_PER_PROMPT, followUp, formMessage, parseDoor } from "./doors";
 import {
   ACP_ERRORS,
   ACP_FRAME_MAX_BYTES,
@@ -38,8 +48,12 @@ import {
   acpTargetName,
   type ConfigOption,
   decodeFrame,
+  type DoorSignoff,
+  doorSignoffForm,
+  InitializeParams,
   encodeFrame,
   InitializeResult,
+  isNotification,
   isRequest,
   isResponse,
   type JsonRpcFailure,
@@ -48,12 +62,16 @@ import {
   type JsonRpcSuccess,
   NewSessionParams,
   PromptParams,
+  promptText,
+  readDoorSignoff,
   SessionIdParams,
+  supportsFormElicitation,
   SessionUpdateParams,
   SetConfigOptionParams,
 } from "./contract";
 import { AUTO_MODEL, configOptionsOf, effortOption, hostOptions, matchModel, modelOption, operatorText, pathsIn } from "./routing";
-import { planUpdate, type Stage, StageFilter, stagesOf } from "./stages";
+import { planUpdate, QUIET_MARKER, type Stage, StageFilter, stagesOf, type Taken } from "./stages";
+import { childReport, initiativeRefs, splitWords, type Workspace, type WorkspaceRepo } from "./tpm";
 
 /** The requests that open a session. */
 const OPENS = new Set(["session/new", "session/load", "session/resume", "session/fork"]);
@@ -61,6 +79,7 @@ const OPENS = new Set(["session/new", "session/load", "session/resume", "session
 const SETTING_TIMEOUT_MS = 15_000;
 
 const readInitialize = HeraSchema.decodeResult(InitializeResult);
+const readInitializeParams = HeraSchema.decodeResult(InitializeParams);
 const readNewSession = HeraSchema.decodeResult(NewSessionParams);
 const readPrompt = HeraSchema.decodeResult(PromptParams);
 const readSessionId = HeraSchema.decodeResult(SessionIdParams);
@@ -70,6 +89,7 @@ const readUpdate = HeraSchema.decodeResult(SessionUpdateParams);
 export interface ProxyInput {
   readonly role: AcpRole;
   readonly version: string;
+  readonly runtimeName: string;
   readonly runtimeLabel: string;
   readonly host: Readable;
   readonly toHost: (line: string) => void;
@@ -77,6 +97,10 @@ export interface ProxyInput {
   /** What a prompt in `cwd` is answered under; read again for each prompt. */
   readonly context: (cwd: string) => Effect.Effect<SessionContext, ErisError>;
   readonly signedIn: boolean;
+  /** A TPM's repositories and the checkouts outside its folder. */
+  readonly workspace: (cwd: string) => Effect.Effect<Workspace>;
+  /** Record `door-signoff` for a door the operator approved; the line to tell the agent. */
+  readonly recordDoor: (door: Door, cwd: string) => Effect.Effect<string>;
   readonly warn: (line: string) => void;
   /** Sees every line each way, as it was sent. */
   readonly trace: (direction: "host>eris" | "eris>runtime" | "runtime>eris" | "eris>host", line: string) => void;
@@ -101,6 +125,13 @@ interface Session {
   /** The last message chunk's other fields, for text let go after it. */
   lastChunk: Readonly<Record<string, unknown>>;
   briefed: string | null;
+  repos: ReadonlyArray<WorkspaceRepo> | undefined;
+  /** This turn's doors, as the agent wrote them. */
+  doors: string[];
+  /** This turn's message carried the quiet marker. */
+  quiet: boolean;
+  /** Why this turn must notify the operator, when it must. */
+  loud: string | null;
 }
 
 const newSession = (cwd: string, servers: ReadonlyArray<string>): Session => ({
@@ -118,6 +149,10 @@ const newSession = (cwd: string, servers: ReadonlyArray<string>): Session => ({
   filter: new StageFilter(),
   lastChunk: {},
   briefed: null,
+  repos: undefined,
+  doors: [],
+  quiet: false,
+  loud: null,
 });
 
 const okOr = <A, E>(r: Result.Result<A, E>): A | null => (Result.isFailure(r) ? null : r.success);
@@ -134,7 +169,17 @@ export const runProxy = fn("Acp.proxy")(function* (io: ProxyInput) {
   const own = new Map<JsonRpcId, Deferred.Deferred<JsonRpcSuccess | JsonRpcFailure>>();
   /** Sessions being opened: a prompt waits for them, so it never runs before its session's options are known. */
   const opening = new Map<JsonRpcId, Deferred.Deferred<void>>();
+  /** A TPM's repositories, found when its session was asked for, by that request's id. */
+  const workspaces = new Map<JsonRpcId, ReadonlyArray<WorkspaceRepo>>();
+  /** The proxy's own requests to the host (door forms), by id. */
+  const hostOwn = new Map<JsonRpcId, Deferred.Deferred<JsonRpcSuccess | JsonRpcFailure>>();
+  /** The door forms waiting on each session, so a cancel ends them. */
+  const doorWaits = new Map<string, Deferred.Deferred<void>>();
+  /** The proxy's own prompts to the runtime, by id: their session's text is flushed when they end. */
+  const ownPrompts = new Map<JsonRpcId, string>();
   let nextOwn = 1;
+  let hostForms = false;
+  let runtimeDirs = false;
 
   const hostLine = (line: string): void => {
     io.trace("eris>host", line);
@@ -172,6 +217,34 @@ export const runProxy = fn("Acp.proxy")(function* (io: ProxyInput) {
     return null;
   });
 
+  /** Send the runtime a prompt of the proxy's own; its answer frame. */
+  const ownPrompt = fn("Acp.ownPrompt")(function* (sessionId: string, text: string) {
+    const id = `eris:${nextOwn++}`;
+    const reply = yield* Deferred.make<JsonRpcSuccess | JsonRpcFailure>();
+    own.set(id, reply);
+    ownPrompts.set(id, sessionId);
+    runtimeLine(encodeFrame({ jsonrpc: "2.0", id, method: "session/prompt", params: { sessionId, prompt: [{ type: "text", text }] } }));
+    const got = yield* Deferred.await(reply);
+    own.delete(id);
+    return got;
+  });
+
+  /** Ask the host to sign a door; `cancelled` on any answer that is not a decision, a timeout or a cancel. */
+  const askDoor = fn("Acp.askDoor")(function* (sessionId: string, door: Door) {
+    const id = `eris:${nextOwn++}`;
+    const reply = yield* Deferred.make<JsonRpcSuccess | JsonRpcFailure>();
+    const cancelled = yield* Deferred.make<void>();
+    hostOwn.set(id, reply);
+    doorWaits.set(sessionId, cancelled);
+    toHost({ jsonrpc: "2.0", id, method: "elicitation/create", params: doorSignoffForm(sessionId, formMessage(door)) });
+    const got = yield* Effect.raceFirst(Deferred.await(reply).pipe(Effect.map((r) => ("error" in r ? null : r.result))), Deferred.await(cancelled).pipe(Effect.as(null))).pipe(
+      Effect.timeoutOption(DOOR_FORM_TIMEOUT_MS),
+    );
+    hostOwn.delete(id);
+    doorWaits.delete(sessionId);
+    return got._tag === "None" ? ("cancelled" as DoorSignoff) : readDoorSignoff(got.value);
+  });
+
   // --- prompts -----------------------------------------------------------------------------------
 
   /** Route a prompt, then send it on with its brief. */
@@ -183,8 +256,14 @@ export const runProxy = fn("Acp.proxy")(function* (io: ProxyInput) {
     const read = yield* Effect.result(io.context(s.cwd));
     if (Result.isFailure(read)) return refuse(frame.id, ACP_ERRORS.internal, `${read.failure.slug}: ${read.failure.what} ${read.failure.fix}`);
     const c = read.success;
-    const said = operatorText(params);
+    s.doors = [];
+    s.quiet = false;
+    const report = childReport(promptText(params));
+    s.loud = report === null ? null : `${report.name} ${report.kind === "error" ? "stopped with an error" : "waits on the user"}`;
     const models = modelOption(s.options)?.options.map((o) => o.value) ?? [];
+    const words = operatorText(params);
+    const split = io.role === "tpm" ? splitWords(words, models, s.runtimeModel) : { own: words, children: [] };
+    const said = split.own;
     const override = parseRoutingOverride(said, { models });
     const why = escalation(c, pathsIn(said));
     const exec = resolveExecutionPolicy({ policy: c.policy, role: io.role, escalated: why !== null || s.profile === "deep", override });
@@ -197,7 +276,7 @@ export const runProxy = fn("Acp.proxy")(function* (io: ProxyInput) {
     const routed = override.model === undefined ? exec.model : (c.policy?.routing?.roles?.[io.role]?.model ?? c.policy?.routing?.model);
     const fromDoctrine = matchModel(routed, models, s.runtimeModel);
     if (routed !== undefined && fromDoctrine === undefined) notes.push(`the doctrine's model ${routed} is not in ${io.runtimeLabel}'s list`);
-    if (exec.runtime !== undefined && exec.runtime !== "opencode") notes.push(`${exec.runtime} cannot run a session here yet, so this runs on ${io.runtimeLabel}`);
+    if (exec.runtime !== undefined && exec.runtime !== io.runtimeName) notes.push(`the doctrine or your words ask for ${exec.runtime}, but this session runs on ${io.runtimeLabel}: a runtime is chosen when the agent starts`);
     const model = s.spokenModel ?? s.pickedModel ?? fromDoctrine ?? s.runtimeModel;
     const option = modelOption(s.options);
     if (option !== undefined && model !== undefined && model !== option.currentValue) {
@@ -213,18 +292,25 @@ export const runProxy = fn("Acp.proxy")(function* (io: ProxyInput) {
     }
 
     const stages = io.role === "loop" ? stagesOf(c.profiles[exec.profile]?.require ?? [], c.policy) : [];
-    const text = brief({ exec, doctrine: c.doctrine, stages, surfaces: c.surfaces, servers: s.servers, signedIn: io.signedIn });
+    if (io.role === "tpm" && s.repos === undefined) s.repos = (yield* io.workspace(s.cwd)).repos;
+    const text = brief({ exec, doctrine: c.doctrine, stages, surfaces: c.surfaces, servers: s.servers, signedIn: io.signedIn, ...(s.repos === undefined ? {} : { repos: s.repos }) });
+    const note = io.role === "tpm" ? turnNote({ initiatives: initiativeRefs(params.prompt.filter((b) => b.type === "text").at(-1)?.text ?? ""), children: split.children, signedIn: io.signedIn }) : "";
     const fresh = text !== s.briefed;
+    if (split.children.length > 0) notes.push(...split.children.map((ch) => `${ch.issue}: ${ch.words}`));
+    if (s.loud !== null) notes.push(`${s.loud}, so this turn will notify you`);
     if (fresh || notes.length > 0) {
       const running = modelOption(s.options)?.currentValue;
       const because = why !== null && rose ? ` (${why})` : "";
       thought(sessionId, [`Eris: ${c.doctrine}, ${exec.profile} profile${because}${running === undefined ? "" : `, ${running}`}.`, ...notes].join("\n"));
     }
-    if (!fresh) return runtimeLine(line);
-    s.briefed = text;
-    s.stages = stages;
-    if (stages.length > 0 && !s.runtimePlans) update(sessionId, planUpdate(stages, s.stage));
-    runtimeLine(encodeFrame({ ...frame, params: { ...params, prompt: [{ type: "text", text }, ...params.prompt] } }));
+    if (!fresh && note === "") return runtimeLine(line);
+    const added = [...(fresh ? [text] : []), ...(note === "" ? [] : [note])].map((t) => ({ type: "text", text: t }));
+    if (fresh) {
+      s.briefed = text;
+      s.stages = stages;
+      if (stages.length > 0 && !s.runtimePlans) update(sessionId, planUpdate(stages, s.stage));
+    }
+    runtimeLine(encodeFrame({ ...frame, params: { ...params, prompt: [...added, ...params.prompt] } }));
   });
 
   // --- host to runtime ---------------------------------------------------------------------------
@@ -237,8 +323,33 @@ export const runProxy = fn("Acp.proxy")(function* (io: ProxyInput) {
     const decoded = decodeFrame(l.text);
     if (Result.isFailure(decoded)) return refuse(idIn(l.text.slice(0, 512)), ACP_ERRORS.invalidRequest, decoded.failure);
     const frame = decoded.success;
+    if (isResponse(frame) && typeof frame.id === "string" && frame.id.startsWith("eris:")) {
+      const waiting = hostOwn.get(frame.id);
+      return void (waiting === undefined ? undefined : yield* Deferred.succeed(waiting, frame));
+    }
+    if (isNotification(frame) && frame.method === "session/cancel") {
+      const sessionId = okOr(readSessionId(frame.params))?.sessionId;
+      const waiting = sessionId === undefined ? undefined : doorWaits.get(sessionId);
+      if (waiting !== undefined) yield* Deferred.succeed(waiting, undefined);
+    }
     if (!isRequest(frame)) return runtimeLine(line);
     asked.set(frame.id, frame);
+    if (frame.method === "initialize") {
+      const init = okOr(readInitializeParams(frame.params));
+      hostForms = init !== null && supportsFormElicitation(init);
+    }
+    if (frame.method === "session/new" && io.role === "tpm") {
+      const params = okOr(readNewSession(frame.params));
+      if (params !== null) {
+        const ws = yield* io.workspace(params.cwd);
+        workspaces.set(frame.id, ws.repos);
+        const dirs = [...new Set([...(params.additionalDirectories ?? []), ...ws.extra])];
+        if (runtimeDirs && dirs.length > (params.additionalDirectories ?? []).length) {
+          opening.set(frame.id, yield* Deferred.make<void>());
+          return runtimeLine(encodeFrame({ ...frame, params: { ...(frame.params as object), additionalDirectories: dirs } }));
+        }
+      }
+    }
     if (OPENS.has(frame.method)) opening.set(frame.id, yield* Deferred.make<void>());
     if (frame.method === "session/prompt") {
       const params = okOr(readPrompt(frame.params));
@@ -270,8 +381,10 @@ export const runProxy = fn("Acp.proxy")(function* (io: ProxyInput) {
     let s = sessions.get(sessionId);
     if (s === undefined && opened !== null) {
       s = newSession(opened.cwd, opened.mcpServers.map((m) => m.name));
+      s.repos = workspaces.get(req.id);
       sessions.set(sessionId, s);
     }
+    workspaces.delete(req.id);
     if (options === null || s === undefined) return result;
     s.options = options;
     s.runtimeModel ??= modelOption(options)?.currentValue;
@@ -285,10 +398,44 @@ export const runProxy = fn("Acp.proxy")(function* (io: ProxyInput) {
     }
   };
   /** Send the text a filter let go, in the shape of the chunk it came in, then move the live plan. */
-  const release = (sessionId: string, s: Session, got: { readonly text: string; readonly stages: ReadonlyArray<string> }): void => {
+  const release = (sessionId: string, s: Session, got: Taken): void => {
     if (got.text !== "") update(sessionId, { ...s.lastChunk, sessionUpdate: "agent_message_chunk", content: { type: "text", text: got.text } });
     moveTo(sessionId, s, got.stages);
+    s.doors.push(...got.doors);
+    if (got.quiet) s.quiet = true;
   };
+  const say = (sessionId: string, s: Session, text: string): void => update(sessionId, { ...s.lastChunk, sessionUpdate: "agent_message_chunk", content: { type: "text", text } });
+
+  /** The end of a host prompt's turn: the quiet marker back when the turn may end quietly, then the answer. */
+  const endTurn = (req: JsonRpcRequest, sessionId: string, s: Session, frame: JsonRpcSuccess | JsonRpcFailure): void => {
+    if (s.quiet && s.loud === null) say(sessionId, s, `\n\n${QUIET_MARKER}\n`);
+    s.quiet = false;
+    if ("error" in frame) return refuse(req.id, frame.error.code, frame.error.message);
+    answer(req.id, frame.result);
+  };
+
+  /** Ask the host about each door the turn named, tell the agent the answer, and end the host's prompt. */
+  const doorRound = fn("Acp.doorRound")(function* (req: JsonRpcRequest, sessionId: string, s: Session, first: JsonRpcSuccess | JsonRpcFailure) {
+    let last = first;
+    for (let n = 0; !("error" in last) && s.doors.length > 0; n++) {
+      const door = parseDoor(s.doors[0]!);
+      s.doors = [];
+      s.loud = s.loud ?? "a step that cannot be undone waits on you";
+      if (!hostForms || n >= DOORS_PER_PROMPT) {
+        say(sessionId, s, chatQuestion(door, hostForms ? "too many forms in one turn" : "this app cannot show a form"));
+        break;
+      }
+      const decision = yield* askDoor(sessionId, door);
+      thought(sessionId, `Eris: ${door.what}: ${decision}.`);
+      if (decision === "cancelled") {
+        say(sessionId, s, chatQuestion(door, "the form was not answered"));
+        break;
+      }
+      const recorded = decision !== "approved" ? "" : io.signedIn ? yield* io.recordDoor(door, s.cwd) : "Nobody is signed in to eris here, so no door-signoff receipt was recorded.";
+      last = yield* ownPrompt(sessionId, followUp(door, decision, recorded));
+    }
+    endTurn(req, sessionId, s, last);
+  });
 
   const sessionUpdate = (params: SessionUpdateParams, line: string): void => {
     const { sessionId, update: u } = params;
@@ -316,6 +463,7 @@ export const runProxy = fn("Acp.proxy")(function* (io: ProxyInput) {
     if ("error" in frame) return hostLine(line);
     if (req.method === "initialize") {
       const r = okOr(readInitialize(frame.result));
+      runtimeDirs = r?.agentCapabilities?.sessionCapabilities?.additionalDirectories !== undefined;
       return r === null ? hostLine(line) : toHost({ ...frame, result: { ...r, agentInfo: { name: acpTargetName(io.role), version: io.version } } });
     }
     const result = withOptions(req, frame.result);
@@ -337,6 +485,12 @@ export const runProxy = fn("Acp.proxy")(function* (io: ProxyInput) {
     const frame = decoded.success;
     if (isResponse(frame)) {
       const waiting = frame.id === null ? undefined : own.get(frame.id);
+      const ownSession = frame.id === null ? undefined : ownPrompts.get(frame.id);
+      if (ownSession !== undefined) {
+        ownPrompts.delete(frame.id!);
+        const s = sessions.get(ownSession);
+        if (s !== undefined) release(ownSession, s, s.filter.flush());
+      }
       if (waiting !== undefined) return void (yield* Deferred.succeed(waiting, frame));
       if (typeof frame.id === "string" && frame.id.startsWith("eris:")) return;
       const req = frame.id === null ? undefined : asked.get(frame.id);
@@ -346,7 +500,11 @@ export const runProxy = fn("Acp.proxy")(function* (io: ProxyInput) {
       if (req.method === "session/prompt") {
         const sessionId = okOr(readSessionId(req.params))?.sessionId;
         const s = sessionId === undefined ? undefined : sessions.get(sessionId);
-        if (s !== undefined) release(sessionId!, s, s.filter.flush());
+        if (s !== undefined) {
+          release(sessionId!, s, s.filter.flush());
+          if (s.doors.length > 0) return void (yield* Effect.forkChild(doorRound(req, sessionId!, s, frame)));
+          if (s.quiet) return endTurn(req, sessionId!, s, frame);
+        }
       }
       asked.delete(req.id);
       answered(req, frame, line);
@@ -376,7 +534,7 @@ export const runProxy = fn("Acp.proxy")(function* (io: ProxyInput) {
   for (const id of [...asked.keys()]) refuse(id, ACP_ERRORS.internal, `acp-runtime-exited: ${io.runtimeLabel} ${how}`);
   return yield* ErisError.precondition("acp-runtime-exited", {
     what: `${io.runtimeLabel} ${how} while the session was open`,
-    fix: "Run 'opencode acp' in the same directory to see why it stops; 'opencode auth list' shows whether it is signed in.",
+    fix: `Start ${io.runtimeLabel} by hand in the same directory to see why it stops, and check it is signed in ('opencode auth list', or 'claude' for Claude Code).`,
     docs: "docs/ERRORS.md#acp-runtime-exited",
   });
 });
