@@ -67,8 +67,9 @@ All three take `--output json`.
 - **A live plan.** The prompt carries a short brief (the doctrine, the profile, the stages, how to hand back
   evidence), and the stages stream to Workbench as its plan. The agent marks each stage it starts with
   an `eris-stage: <id>` line, which eris removes from the message. Once the pull request is open, the brief
-  asks the agent to call `linear`'s `submit_diff_evidence` and `linear_workbench`'s `monitor_pull_request`,
-  naming each tool only when the session has its server.
+  asks the agent to call `linear`'s `submit_diff_evidence` (or, where that server has no such tool, to put
+  the evidence in the pull request's description) and `linear_workbench`'s `monitor_pull_request`, naming
+  each tool only when the session has its server.
 
 The doctrine is the first of `--doctrine <file>`, the org's pulled tree (`eris doctrine pull`, read as
 pulled, never fetched), `doctrine.md` at the repository root, then the built-in `spine` and `deep`. It is

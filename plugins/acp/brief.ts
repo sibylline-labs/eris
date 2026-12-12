@@ -3,7 +3,8 @@
  * profile in force, the stages to work through, and how to hand the evidence back.
  *
  * Invariants:
- *  - it names an MCP tool only when the session was handed that tool's server;
+ *  - it names an MCP tool only when the session was handed that tool's server, and gives a fallback for
+ *    one a host may not carry (a Workbench worker's `linear` server had no `submit_diff_evidence`);
  *  - it asks for gate receipts only when a login resolves; signed out, it says not to;
  *  - a one-way door is always left for a human to answer in the chat.
  */
@@ -43,7 +44,7 @@ const listed = (surfaces: SurfacesFile): string[] => {
 function loopLines(i: BriefInput): string[] {
   const has = (server: string): boolean => i.servers.includes(server);
   const evidence = [
-    ...(has("linear") ? ["call the `linear` server's `submit_diff_evidence` tool with what you ran and what it showed"] : []),
+    ...(has("linear") ? ["if the `linear` server has a `submit_diff_evidence` tool, call it with what you ran and what it showed; if it has none, put that evidence in the pull request's description"] : []),
     ...(has("linear_workbench") ? ["call the `linear_workbench` server's `monitor_pull_request` tool with the pull request's URL"] : []),
   ];
   return [
