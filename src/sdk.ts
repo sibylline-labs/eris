@@ -203,7 +203,3 @@ export async function readGateLadder(file: string): Promise<DoorLadder | null> {
   return (await import("../plugins/gate/sdk-helpers")).readGateLadder(file);
 }
 
-/** Render one receipt's comment prose (with optional prior receipts and optional `{link}` line); loads on first call. */
-export async function renderGateProse(r: GateReceipt, priors: ReadonlyArray<GateReceipt> = [], link = ""): Promise<string> {
-  return (await import("../plugins/gate/sdk-helpers")).renderGateProse(r, priors, link);
-}

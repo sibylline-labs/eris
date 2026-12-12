@@ -101,12 +101,10 @@ export interface BurdenSurfacesRequest {
   readonly env: Readonly<Record<string, string | undefined>>;
 }
 
-/** Optional permalink rendered inside a receipt comment (`{link}` template slot) and noted on stderr. */
+/** Optional permalink noted on stderr after a receipt records. */
 export interface ReceiptLink {
   /** Builds the link URL for the receipt's record sha256. */
   readonly url: (recordSha256: string) => string;
-  /** Renders the markdown line inserted at the `{link}` template slot. */
-  readonly line: (recordSha256: string, url: string) => string;
   /** Optional stderr INFO suffix (for example `, View <url>`). */
   readonly note?: ((url: string) => string) | undefined;
   /** Called when the store replied with a different `recordSha256` than predicted. */
@@ -135,7 +133,7 @@ export interface GateDefaults {
   readonly resolveActor?: (req: GateActorRequest) => Promise<ResolvedGateActor>;
   /** Whole-estate surface resolver for `gate check --burden`; absent reads root `eris.yaml` only. */
   readonly burdenSurfaces?: (req: BurdenSurfacesRequest) => Promise<BurdenCrossed>;
-  /** Optional receipt permalink renderer; absent omits the `{link}` template line. */
+  /** Optional receipt permalink renderer; absent records with no link. */
   readonly receiptLink?: (ctx: VerbContext) => ReceiptLink | null;
   /** Extra `gate <sub>` verbs composed under `eris gate`; keys are bare subcommand names (`demote`, `remediate`, ...). */
   readonly subcommands?: Readonly<Record<string, GateSubcommand>>;

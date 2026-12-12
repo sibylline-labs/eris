@@ -533,12 +533,11 @@ in place of this build's gate plugin:
 - `resolveActor` overrides actor resolution across `record`, `skip`, `linear-review`, `surface lock|unlock`, and
   `check --unlock --announce`;
 - `burdenSurfaces` overrides `--burden` surface resolution (for multi-leaf estates);
-- `receiptLink` renders an optional permalink inside receipt comments (`{link}` template slot) and
-  notes it on stderr;
+- `receiptLink` builds an optional permalink for a receipt and notes it on stderr;
 - `subcommands` adds or overrides `eris gate <sub>` verbs (`monotone`, `schema`, and `linear-review`
   are included by default and receive the distribution's `GateDefaults`, while colliding with the
   built-in `record`, `skip`, `check` or `ci` is refused by `gateRows`), with `recordGateReceipt`,
-  `listGateReceipts`, `gateHumanSignoff`, `judgeGateMonotone`, `readGateLadder`, `renderGateProse`,
+  `listGateReceipts`, `gateHumanSignoff`, `judgeGateMonotone`, `readGateLadder`,
   `gateHandler`, `surfaceHandler`, `linearReviewHandler`, and `GateFailure` exported from `eris/sdk`
   and pure evaluators exported from `eris/gates-contract`.
 

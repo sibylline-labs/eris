@@ -1,7 +1,7 @@
 /**
  * Distribution seams and parity behaviours on `gatePlugin(defaults)` and `eris/sdk`:
  * `resolveActor`, `burdenSurfaces`, `pulled(ctx, { cwd, home })`, function-form `ladderFile`,
- * `receiptLink` (`{link}` template slot, stderr note, store sha mismatch), `subcommands` dispatch
+ * `receiptLink` (stderr note, store sha mismatch), `subcommands` dispatch
  * & built-in collision guard, `--asks` output on receipt listing failure, detached-worktree
  * `ls-remote` push fallback (and fail-closed on unreachable origin), oversized `final-gates.diff`
  * `diff-rebuild:` recording & re-derivation, and the lazy SDK programmatic helpers.
@@ -27,7 +27,6 @@ import {
   listGateReceipts,
   readGateLadder,
   recordGateReceipt,
-  renderGateProse,
   surfaceHandler,
 } from "eris/sdk";
 
@@ -209,24 +208,22 @@ describe("GateDefaults seams", () => {
     expect(actorCalls).toEqual(["(auto)", "(auto)", "(auto)"]);
   });
 
-  // admits: boundary-io: receiptLink must inject `{link}` into rendered prose, append stderr note, report store sha256 mismatch, and leave prose clean with no blank line when unset; observed across HTTP POST payload and stderr.
-  it("renders {link} with receiptLink, warns on store sha mismatch, and omits {link} cleanly when unset", async () => {
+  // admits: boundary-io: receiptLink must append its stderr note and report a store sha256 mismatch, while the posted prose stays empty with or without it; observed across HTTP POST payload and stderr.
+  it("notes receiptLink on stderr, warns on store sha mismatch, and posts empty prose either way", async () => {
     const work = realpathSync(mkdtempSync(join(sandbox, "link-")));
     const note = join(work, "plan.md");
     writeFileSync(note, "# plan\n");
 
-    // Unset: no link line and no extra blank line before closing `+++`.
+    // Unset: empty prose.
     const plain = await runGate(["record", "plan-review", "--issue", ISSUE, "--verdict", "PASS", "--artifact", note], {}, { cwd: work });
     expect(plain.code).toBe(0);
-    expect(store[ISSUE]![0]!.prose).not.toContain("View:");
-    expect(store[ISSUE]![0]!.prose).not.toContain("\n\n\n+++");
+    expect(store[ISSUE]![0]!.prose).toBe("");
 
-    // Set: link line rendered before closing `+++` and note printed on stderr.
+    // Set: note printed on stderr; prose still empty.
     const mismatches: Array<{ url: string; storeSha: string | undefined }> = [];
     const linkDefaults: GateDefaults = {
       receiptLink: () => ({
         url: (sha) => `https://viewer.example.com/receipt/${sha}`,
-        line: (sha, url) => `- View: [receipt \`${sha.slice(0, 12)}\`](${url})`,
         note: (url) => `, View ${url}`,
         onMismatch: (url, storeSha) => mismatches.push({ url, storeSha }),
       }),
@@ -234,7 +231,7 @@ describe("GateDefaults seams", () => {
     const linked = await runGate(["record", "premise-gate", "--issue", ISSUE, "--verdict", "PASS", "--artifact", note], linkDefaults, { cwd: work });
     expect(linked.code).toBe(0);
     const sha = sha256Hex(JSON.stringify(store[ISSUE]![1]!.payload));
-    expect(store[ISSUE]![1]!.prose).toContain(`- View: [receipt \`${sha.slice(0, 12)}\`](https://viewer.example.com/receipt/${sha})\n\n+++`);
+    expect(store[ISSUE]![1]!.prose).toBe("");
     expect(linked.err).toContain(`, View https://viewer.example.com/receipt/${sha}`);
     expect(mismatches).toEqual([]);
 
@@ -290,7 +287,7 @@ describe("GateDefaults seams", () => {
     }
   });
 
-  // admits: integration: a distribution that sets GateDefaults.subcommands without listing public subcommands must still inherit linear-review, monotone, and schema bound to its own resolveActor, receiptLink (prose, stderr note, onMismatch), and pulled defaults.
+  // admits: integration: a distribution that sets GateDefaults.subcommands without listing public subcommands must still inherit linear-review, monotone, and schema bound to its own resolveActor, receiptLink (stderr note, onMismatch), and pulled defaults.
   it("merges default public subcommands with GateDefaults.subcommands and threads resolveActor and receiptLink into linear-review", async () => {
     const work = realpathSync(mkdtempSync(join(sandbox, "merge-subs-")));
     mkdirSync(join(work, ".claude"), { recursive: true });
@@ -321,7 +318,6 @@ describe("GateDefaults seams", () => {
       resolveActor: async () => ({ actor: "session:dist-loop", actorInfo: { kind: "session", runtime: "opencode", name: "dist-worker" } }),
       receiptLink: () => ({
         url: (sha) => `https://viewer.example.com/receipt/${sha}`,
-        line: (sha, url) => `- View: [receipt \`${sha.slice(0, 12)}\`](${url})`,
         note: (url) => `, View ${url}`,
         onMismatch: (url, storeSha) => mismatches.push({ url, storeSha }),
       }),
@@ -354,7 +350,7 @@ describe("GateDefaults seams", () => {
     const sha = sha256Hex(JSON.stringify(rec.payload));
     expect(rec.payload.actor).toBe("session:dist-loop");
     expect(rec.payload.actor_info).toEqual({ kind: "session", runtime: "opencode", name: "dist-worker" });
-    expect(rec.prose).toContain(`- View: [receipt \`${sha.slice(0, 12)}\`](https://viewer.example.com/receipt/${sha})\n\n+++`);
+    expect(rec.prose).toBe("");
     expect(lr.err).toContain(`, View https://viewer.example.com/receipt/${sha}`);
     expect(mismatches).toEqual([]);
 
@@ -419,7 +415,6 @@ describe("GateDefaults seams", () => {
       resolveActor: async () => ({ actor: "session:sdk-lr" }),
       receiptLink: () => ({
         url: (sha) => `https://viewer.example.com/lr/${sha}`,
-        line: (_sha, url) => `- Link: ${url}`,
         note: (url) => `, Link ${url}`,
       }),
     };
@@ -447,7 +442,7 @@ describe("GateDefaults seams", () => {
     const rec = store[ISSUE]![0]!;
     const sha = sha256Hex(JSON.stringify(rec.payload));
     expect(rec.payload.actor).toBe("session:sdk-lr");
-    expect(rec.prose).toContain(`- Link: https://viewer.example.com/lr/${sha}\n\n+++`);
+    expect(rec.prose).toBe("");
     expect(okRun.err()).toContain(`, Link https://viewer.example.com/lr/${sha}`);
 
     // Standalone failure: missing --pr renders gate-usage block and exits 2 without throwing uncaught GateFailure.
@@ -595,7 +590,7 @@ describe("GateDefaults seams", () => {
     expect(chk.out).toContain("final-gates\tpass\tPASS\n");
   });
 
-  // admits: integration: lazy SDK helpers (recordGateReceipt, listGateReceipts, gateHumanSignoff, judgeGateMonotone, readGateLadder, renderGateProse) must compose end-to-end with GateDefaults without duplicating engine logic.
+  // admits: integration: lazy SDK helpers (recordGateReceipt, listGateReceipts, gateHumanSignoff, judgeGateMonotone, readGateLadder) must compose end-to-end with GateDefaults without duplicating engine logic.
   it("exposes lazy programmatic gate helpers on eris/sdk", async () => {
     const work = realpathSync(mkdtempSync(join(sandbox, "sdk-helpers-")));
     const note = join(work, "artifact.md");
@@ -608,7 +603,6 @@ describe("GateDefaults seams", () => {
       resolveActor: async () => ({ actor: "session:sdk-1" }),
       receiptLink: () => ({
         url: (sha) => `https://viewer.example.com/${sha}`,
-        line: (_sha, url) => `- Link: ${url}`,
       }),
     };
     const rec = await recordGateReceipt(
@@ -630,9 +624,6 @@ describe("GateDefaults seams", () => {
     const loadedLadder = await readGateLadder(ladder);
     expect(loadedLadder?.classes.U2).toBe(HUMAN_BEFORE);
     expect(await readGateLadder(join(work, "missing.yaml"))).toBeNull();
-
-    const prose = await renderGateProse(rec.receipt, [], "- Link: https://viewer.example.com/x");
-    expect(prose).toContain("- Link: https://viewer.example.com/x\n\n+++");
 
     // judgeGateMonotone on a clean git repo with no widening passes.
     const repo = join(sandbox, "mono-repo");

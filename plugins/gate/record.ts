@@ -77,7 +77,6 @@ import { locateArtifact, rebuildEvidence } from "./artifact";
 import { precondition, stop, unwrap, usage } from "./failure";
 import { type Git, repoRoot } from "./git";
 import type { ReceiptLink } from "./index";
-import { renderProse } from "./render";
 
 /** What a write needs from its run: the store, git, where relative paths resolve from, the clock and the 429 policy. */
 export interface WriteRun {
@@ -269,6 +268,9 @@ function snapshotDoctrine(path: string, bytes: Buffer): GateDoctrine {
   };
 }
 
+/** The gates store renders every receipt comment from the stored record; its contract still requires the `prose` string. */
+const NO_PROSE = "";
+
 interface PriorListing {
   readonly receipts: GateReceipt[];
   readonly mandateActive?: boolean | undefined;
@@ -326,7 +328,7 @@ export interface RecordInput {
   readonly mandate?: Redacted.Redacted<MandateHandle> | undefined;
   /** Extracted `review:endorse` finding context when `mandate` accompanies `gate record --review-report`. */
   readonly mandateEndorsement?: MandateRecordEndorsement | undefined;
-  /** Optional permalink rendered inside the receipt prose (`{link}` template slot). */
+  /** Optional permalink noted on stderr and checked against the store's record hash. */
   readonly receiptLink?: ReceiptLink | null | undefined;
   /** Internal only: permits recording `unlocked-<action>` announcements from the unlock engine. */
   readonly allowReservedGate?: boolean | undefined;
@@ -384,7 +386,7 @@ export async function recordGate(run: WriteRun, input: RecordInput): Promise<Rec
   const reports = read.filter((e): e is Extract<ReadEvidence, { readonly kind: "review-report" }> => e.kind === "review-report");
   // A derived verdict judges each report as check will: bound to this record's actor, with the issue's known actors.
   const derive = reports.length > 0 && input.verdict === undefined;
-  // One listing serves the derived verdict's known actors and the prose's unchanged-field omission.
+  // One listing serves the derived verdict's known actors.
   let priorMemo: PriorListing | undefined;
   const loadPrior = async (): Promise<PriorListing> => (priorMemo ??= await priorReceipts(run, input.issue));
   let activeMandate = input.mandate;
@@ -492,12 +494,10 @@ export async function recordGate(run: WriteRun, input: RecordInput): Promise<Rec
   };
   const sha = sha256Hex(JSON.stringify(receipt));
   const linkUrl = input.receiptLink != null ? input.receiptLink.url(sha) : undefined;
-  const linkLine = input.receiptLink != null && linkUrl !== undefined ? input.receiptLink.line(sha, linkUrl) : "";
-  const prose = renderProse(receipt, (await loadPrior()).receipts, linkLine);
   const commentId = input.commentId ?? randomUUID();
   const comment = unwrap(
     await retryRateLimited(
-      () => appendReceipt(run.ep, { commentId, issue: input.issue, receipt, prose, ...(activeMandate !== undefined ? { mandateHandle: activeMandate } : {}) }),
+      () => appendReceipt(run.ep, { commentId, issue: input.issue, receipt, prose: NO_PROSE, ...(activeMandate !== undefined ? { mandateHandle: activeMandate } : {}) }),
       run.retry,
     ),
   );
@@ -551,7 +551,7 @@ export interface SkipInput {
   readonly actorInfo?: GateActor | undefined;
   /** Validated, redacted mandate handle: the store spends one use and stamps v3, so `authorized` becomes optional context. */
   readonly mandate?: Redacted.Redacted<MandateHandle> | undefined;
-  /** Optional permalink rendered inside the receipt prose (`{link}` template slot). */
+  /** Optional permalink noted on stderr and checked against the store's record hash. */
   readonly receiptLink?: ReceiptLink | null | undefined;
 }
 

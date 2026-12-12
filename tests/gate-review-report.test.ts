@@ -562,8 +562,8 @@ describe("gate record --review-report, gate check, and gatePlugin({ reviews }) s
     }),
   });
 
-  // admits: integration: record --review-report must refuse bad reports before any HTTP call, default --artifact, derive PASS/BLOCKING using exactly one GET listing, store canonical sha256, and render summary/findings/prose.
-  it("records --review-report with derived verdict from one listing, canonical digest, rich prose, and fails invalid reports before sending", async () => {
+  // admits: integration: record --review-report must refuse bad reports before any HTTP call, default --artifact, derive PASS/BLOCKING using exactly one GET listing, and store canonical sha256 with empty prose.
+  it("records --review-report with derived verdict from one listing, canonical digest, empty prose, and fails invalid reports before sending", async () => {
     const dir = mkdtempSync(join(sandbox, "rec-"));
     const badPath = join(dir, "bad.md");
     writeFileSync(badPath, formatReviewReport(makeReport()).replace("effort: high", "effort: high\nverdict: PASS"));
@@ -585,9 +585,7 @@ describe("gate record --review-report, gate check, and gatePlugin({ reviews }) s
     expect(rec.verdict).toBe("PASS");
     expect(rec.evidence[0]!.kind).toBe("review-report");
     expect(rec.evidence[0]!.sha256).toBe(reviewReportDigest(cleanReport, longBody));
-    expect(stored.prose).toContain("Findings: 0 open blocking/major (1 total)");
-    expect(stored.prose).toContain("Line 1 of review prose.");
-    expect(stored.prose).toContain("… 4 more line(s) in the stored record");
+    expect(stored.prose).toBe("");
 
     // Recording actor != reviewer.actor derives BLOCKING.
     const wrongActor = await runGate(["record", "adversarial-review", "--issue", ISSUE, "--review-report", cleanPath, "--actor", "session:someone-else"]);
