@@ -42,6 +42,8 @@ export interface WorkbenchDeps {
   readonly cwd?: string;
 }
 
+const INSTALL_RUNTIME = "Install OpenCode (https://opencode.ai/docs) and run 'opencode auth login', or install Claude Code and its ACP adapter ('npm install -g @agentclientprotocol/claude-agent-acp')";
+
 const Roles = Schema.Array(Schema.Literals(ACP_ROLES)).check(Schema.makeFilter((a) => a.length > 0, { expected: "--targets as one or more of tpm, loop, review" }));
 /** `--targets`' words, each once; the Schema judges them. */
 const rolesIn = (flag: string | undefined): string[] => [...new Set((flag ?? ACP_ROLES.join(",")).split(",").map((r) => r.trim()).filter((r) => r !== ""))];
@@ -89,8 +91,8 @@ const setup = fn("Workbench.setup")(function* (a: typeof SetupArgs.Type, ctx: Ve
   const w = yield* openWorker(ctx, deps);
   if (defaults.agents !== undefined && (yield* Effect.promise(() => defaults.agents!.runtime(ctx.env))) === null) {
     return yield* ErisError.precondition("acp-runtime-missing", {
-      what: "no coding agent for the Eris agents to run on: 'opencode' is not on PATH or in its usual install directories",
-      fix: "Install OpenCode (https://opencode.ai/docs), run 'opencode auth login', then re-run.",
+      what: "no coding agent for the Eris agents to run on: neither 'opencode' nor 'claude-agent-acp' is on PATH or in their usual install directories",
+      fix: `${INSTALL_RUNTIME}, then re-run.`,
       docs: "docs/ERRORS.md#acp-runtime-missing",
     });
   }
@@ -154,10 +156,10 @@ const look = fn("Workbench.look")(function* (ctx: VerbContext, defaults: Workben
 
 const statusVerb = fn("Workbench.statusVerb")(function* (ctx: VerbContext, defaults: WorkbenchDefaults, deps: WorkbenchDeps) {
   const { w, status, runtime, targets } = yield* look(ctx, defaults, deps);
-  const rt = runtime === undefined ? "unchecked" : (runtime ?? "missing");
-  write(ctx, [["worker", w.bin, status.buildId, status.running ? "running" : "stopped"], ["runtime", "opencode", rt], ...targets.map((t) => [t.name, t.state])], {
+  const rt = runtime === undefined ? "unchecked" : (runtime?.path ?? "missing");
+  write(ctx, [["worker", w.bin, status.buildId, status.running ? "running" : "stopped"], ["runtime", runtime?.name ?? "-", rt], ...targets.map((t) => [t.name, t.state])], {
     worker: { path: w.bin, build: status.buildId, running: status.running, config: status.configPath },
-    runtime: runtime === undefined ? null : { name: "opencode", path: runtime },
+    runtime: runtime === undefined || runtime === null ? null : { name: runtime.name, path: runtime.path },
     targets: targets.map(({ name, state }) => ({ name, state })),
   });
 });
@@ -172,7 +174,7 @@ interface Check {
 const doctor = fn("Workbench.doctor")(function* (ctx: VerbContext, defaults: WorkbenchDefaults, deps: WorkbenchDeps) {
   const { w, status, runtime, targets } = yield* look(ctx, defaults, deps);
   const checks: Check[] = [{ check: "worker", ok: status.running, detail: `${w.bin} ${status.buildId} ${status.running ? "running" : "stopped"}`, fix: "Open Linear Desktop (Workbench) to start the worker." }];
-  if (runtime !== undefined) checks.push({ check: "runtime", ok: runtime !== null, detail: runtime ?? "opencode not found", fix: "Install OpenCode (https://opencode.ai/docs), then run 'opencode auth login'." });
+  if (runtime !== undefined) checks.push({ check: "runtime", ok: runtime !== null, detail: runtime === null ? "neither opencode nor claude-agent-acp found" : `${runtime.name} ${runtime.path}`, fix: `${INSTALL_RUNTIME}.` });
   const registered = targets.filter((t) => t.state !== "absent");
   for (const t of targets) if (t.state !== "registered") checks.push({ check: t.name, ok: t.state === "absent" && registered.length > 0, detail: t.state === "absent" ? "not registered" : "registered with another eris command", fix: "Run 'eris workbench setup'." });
   if (registered.length > 0) {
@@ -180,7 +182,7 @@ const doctor = fn("Workbench.doctor")(function* (ctx: VerbContext, defaults: Wor
     for (const t of registered) {
       const a = agents[t.name];
       const ok = a?.signedIn === true && a.error === undefined;
-      checks.push({ check: `${t.name} handshake`, ok, detail: ok ? "answers the worker" : (a?.error ?? (a === undefined ? "the worker does not list it" : "not ready")), fix: "Run 'eris workbench doctor' again once 'opencode auth login' succeeds; '--trace <file>' on the target's command records the frames." });
+      checks.push({ check: `${t.name} handshake`, ok, detail: ok ? "answers the worker" : (a?.error ?? (a === undefined ? "the worker does not list it" : "not ready")), fix: "Run 'eris workbench doctor' again once the runtime is signed in ('opencode auth login', or 'claude' for Claude Code); '--trace <file>' on the target's command records the frames." });
     }
   }
   if (defaults.agents !== undefined) {

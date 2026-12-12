@@ -49,6 +49,25 @@ const Agents = Schema.Struct({ agents: Schema.Record(Schema.String, Agent) });
 export type AgentState = typeof Agent.Type;
 const Folders = Schema.Array(Schema.String);
 
+/** The most known checkouts read from the worker's settings. */
+const CHECKOUTS_MAX = 50;
+const Checkouts = Schema.Struct({ vcs: Schema.optionalKey(Schema.Struct({ knownCheckouts: Schema.optionalKey(Schema.Array(Schema.String)) })) });
+const readCheckouts = HeraSchema.decodeResult(Checkouts);
+
+/**
+ * The repositories the worker knows on this machine (`vcs.knownCheckouts` in its settings file, where the
+ * desktop app keeps it), read without starting the worker; empty when there is none or it does not read.
+ */
+export function knownCheckouts(env: Env): ReadonlyArray<string> {
+  const file = join(readEnv(env, "HOME") ?? homedir(), ".linear", "local-coding-worker", "config.json");
+  try {
+    const r = readCheckouts(JSON.parse(readFileSync(file, "utf8")));
+    return Result.isFailure(r) ? [] : (r.success.vcs?.knownCheckouts ?? []).filter((p) => p.startsWith("/")).slice(0, CHECKOUTS_MAX);
+  } catch {
+    return [];
+  }
+}
+
 export const targetName = (role: AcpRole): `eris-${AcpRole}` => `eris-${role}`;
 
 /** The worker's CLI on this machine, or null: PATH first, then where the desktop app installs it. */

@@ -73,10 +73,12 @@ plugins/gate/           # `eris gate record|skip|check|monotone|schema|remediate
                         #   request a Linear Review of a PR head once, wait, record the head-bound receipt)
 plugins/gates/          # `eris gates init`: index.ts, gates.ts (the group), init.ts, init-templates.ts (the files it
                         #   writes), replace.ts (docs/GATES.md)
-plugins/acp/            # `eris acp <loop|tpm|review>` (docs/WORKBENCH.md): index.ts (acpPlugin(defaults): the pulled tree),
-                        #   acp.ts (the verb), proxy.ts (the session between worker and runtime), context.ts (doctrine,
-                        #   surfaces, sign-in), routing.ts (Auto, operator text, model matching), stages.ts (the live plan and
-                        #   stage lines), brief.ts, runtime.ts (opencode), checks.ts (for workbench); contract.ts (frames,
+plugins/acp/            # `eris acp <loop|tpm|review>` (docs/WORKBENCH.md): index.ts (acpPlugin(defaults): the pulled tree,
+                        #   known checkouts), acp.ts (the verb), proxy.ts (the session between worker and runtime), context.ts
+                        #   (doctrine, surfaces, sign-in), routing.ts (Auto, operator text, model matching), stages.ts (the
+                        #   live plan; stage, door and quiet lines), brief.ts, tpm.ts (workspace, initiatives, per-child words,
+                        #   child reports), doors.ts (door forms and door-signoff), runtime.ts (opencode, the Claude Code
+                        #   adapter), checks.ts (for workbench); contract.ts (frames,
                         #   sessions, Workbench form subset, door sign-off), sanitizer.ts (AcpSanitizer), fakes.ts
 plugins/ask/            # `eris ask`: index.ts (askPlugin(defaults): the asker and the pulled doctrine a build supplies),
                         #   ask.ts (the verbs), contract.ts (ask@1 and its failures), gateway.ts (HTTP), service.ts,

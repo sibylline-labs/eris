@@ -1,6 +1,10 @@
 /**
- * acp.ts — `eris acp <tpm|loop|review>`: an ACP agent on stdio that runs its sessions on OpenCode
- * (proxy.ts, docs/WORKBENCH.md).
+ * acp.ts — `eris acp <tpm|loop|review>`: an ACP agent on stdio that runs its sessions on OpenCode or
+ * Claude Code (runtime.ts, proxy.ts, docs/WORKBENCH.md).
+ *
+ * The runtime is chosen once, when the agent starts: `--runtime`, else the doctrine's routing for the
+ * role (`routing.roles.<role>.runtime`, then `routing.runtime`) for the directory the worker started it
+ * in, else the first installed.
  *
  * stdout carries ACP frames only. The verb ends 0 when its host closes stdin; 3 with a failure block
  * when there is no runtime, the named doctrine does not read, or the runtime ends first. Signed out it
@@ -11,15 +15,18 @@ import { appendFileSync, chmodSync, closeSync, openSync } from "node:fs";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
 import * as Effect from "effect/Effect";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import { ErisError, fn, HeraCli } from "@sibylline-labs/hera/cli";
-import { ACP_ROLES, type AcpRole } from "eris/gates-contract";
-import { bindRows, heraCtx, nodeRunner, openDuplex, readEnv, sanitizeDisplay, VERSION, type VerbContext, type VerbHandler, withoutBearers } from "../../src/cli/gateway";
-import { loadContext, loadDoctrine, signedIn } from "./context";
+import { ACP_ROLES, type AcpRole, ROUTING_RUNTIMES } from "eris/gates-contract";
+import { bindRows, heraCtx, nodeRunner, openDuplex, readEnv, repoRoot, sanitizeDisplay, VERSION, type VerbContext, type VerbHandler, withoutBearers } from "../../src/cli/gateway";
+import { type ContextInput, loadContext, loadDoctrine, signedIn } from "./context";
+import { type Door, recordSignoff } from "./doors";
 import plugin, { type AcpDefaults } from "./index";
 import { runProxy } from "./proxy";
 import { findRuntime } from "./runtime";
 import { AcpSanitizer } from "./sanitizer";
+import { workspaceOf } from "./tpm";
 
 const { readVerbArgs, groupArgs } = bindRows(plugin.rows);
 
@@ -41,6 +48,16 @@ const Args = Schema.Struct({
   role: Schema.Literals(ACP_ROLES),
   doctrine: Schema.optionalKey(Schema.String),
   trace: Schema.optionalKey(Schema.String),
+  runtime: Schema.optionalKey(Schema.Literals(ROUTING_RUNTIMES)),
+});
+
+/** The runtime the doctrine routes `role` to, for the directory the agent started in; none when it does not read. */
+const routedRuntime = fn("Acp.routedRuntime")(function* (input: ContextInput, role: AcpRole) {
+  const root = (yield* repoRoot(input.git, input.cwd)) ?? input.cwd;
+  const read = yield* Effect.result(loadDoctrine(input, root));
+  if (Result.isFailure(read)) return undefined;
+  const routing = read.success.policy?.routing;
+  return routing?.roles?.[role]?.runtime ?? routing?.runtime;
 });
 
 /** Open the trace file owner-only before anything is written to it. */
@@ -66,19 +83,20 @@ const session = fn("Acp.session")(function* (a: typeof Args.Type, ctx: VerbConte
   const home = readEnv(ctx.env, "HOME") ?? homedir();
   const cwd = process.cwd();
   const note = (level: "INFO" | "WARN", line: string): void => void ctx.stderr.write(`${level} ${sanitizeDisplay(line)}\n`);
-  const runtime = yield* findRuntime(ctx.env);
   const git = { runner: nodeRunner, env: ctx.env };
   const doctrineFlag = a.doctrine === undefined ? undefined : resolve(cwd, a.doctrine);
   const input = { ctx, defaults, git, home, doctrineFlag };
   if (doctrineFlag !== undefined) yield* loadDoctrine({ ...input, cwd }, cwd);
+  const runtime = yield* findRuntime(ctx.env, a.runtime ?? (yield* routedRuntime({ ...input, cwd }, a.role)));
+  const known = a.role === "tpm" && defaults.checkouts !== undefined ? yield* Effect.promise(() => defaults.checkouts!(ctx.env)) : [];
   const trace = a.trace === undefined ? () => {} : yield* openTrace(resolve(cwd, a.trace));
   const login = yield* signedIn(ctx.env, home, cwd);
   if (!login) note("INFO", "standalone: nobody is signed in to eris, so no gate receipts are recorded ('eris login' turns them on)");
-  const child = yield* openDuplex(runtime.argv, { cwd, env: withoutBearers(ctx.env), graceMs: CLOSE_GRACE_MS }).pipe(
+  const child = yield* openDuplex(runtime.argv, { cwd, env: { ...withoutBearers(ctx.env), ...runtime.env }, graceMs: CLOSE_GRACE_MS }).pipe(
     Effect.mapError((e) =>
       ErisError.precondition("acp-runtime-missing", {
         what: `${runtime.path} could not be started (${e.errno})`,
-        fix: "Run 'opencode --version'; reinstall OpenCode if it does not answer (https://opencode.ai/docs).",
+        fix: `Run '${runtime.path}' by hand to see why; reinstall ${runtime.label} if it does not start.`,
         docs: "docs/ERRORS.md#acp-runtime-missing",
       }),
     ),
@@ -86,20 +104,30 @@ const session = fn("Acp.session")(function* (a: typeof Args.Type, ctx: VerbConte
   yield* runProxy({
     role: a.role,
     version: VERSION,
+    runtimeName: runtime.name,
     runtimeLabel: runtime.label,
     host: process.stdin,
     toHost: (line) => void ctx.stdout.write(line),
     runtime: child,
     context: (dir) => loadContext({ ...input, cwd: dir }),
     signedIn: login,
+    workspace: (dir) => workspaceOf(git, dir, known),
+    recordDoor: (door: Door, dir: string) => recordSignoff({ door, cwd: dir, git, env: ctx.env }),
     warn: (line) => note("WARN", line),
     trace,
   }).pipe(Effect.ensuring(Effect.sync(() => void process.stdin.destroy())));
 });
 
-const run = (role: AcpRole, flags: { readonly "--doctrine"?: string | undefined; readonly "--trace"?: string | undefined }, ctx: VerbContext, defaults: AcpDefaults): Promise<number> =>
+type Flags = { readonly "--doctrine"?: string | undefined; readonly "--trace"?: string | undefined; readonly "--runtime"?: string | undefined };
+
+const run = (role: AcpRole, flags: Flags, ctx: VerbContext, defaults: AcpDefaults): Promise<number> =>
   HeraCli.verb({ name: `eris acp ${role}`, slug: "acp-usage", args: Args, handler: (a) => Effect.scoped(session(a, ctx, defaults)) }).run(
-    { role, ...(flags["--doctrine"] === undefined ? {} : { doctrine: flags["--doctrine"] }), ...(flags["--trace"] === undefined ? {} : { trace: flags["--trace"] }) },
+    {
+      role,
+      ...(flags["--doctrine"] === undefined ? {} : { doctrine: flags["--doctrine"] }),
+      ...(flags["--trace"] === undefined ? {} : { trace: flags["--trace"] }),
+      ...(flags["--runtime"] === undefined ? {} : { runtime: flags["--runtime"] }),
+    } as never,
     heraCtx(ctx),
   );
 

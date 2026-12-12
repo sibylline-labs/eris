@@ -19,13 +19,16 @@ export interface AcpPolicyTree {
 export interface AcpDefaults {
   /** The pulled tree of the org `cwd` acts as; null when no org resolves or none is pulled. Never fetches. */
   readonly pulled?: (ctx: VerbContext, req: { readonly cwd: string; readonly home: string }) => Promise<Outcome<AcpPolicyTree | null>>;
+  /** The repositories the Linear coding worker already knows on this machine (its known checkouts); empty when unknown. */
+  readonly checkouts?: (env: VerbContext["env"]) => Promise<ReadonlyArray<string>>;
 }
 
 const FLAGS = [
   { name: "--doctrine", takesValue: true, file: true, valueName: "file", summary: "Read this doctrine file instead of the org's or the repository's" },
   { name: "--trace", takesValue: true, file: true, valueName: "file", summary: "Append every frame to this file, credentials removed" },
+  { name: "--runtime", takesValue: true, valueName: "claude|opencode", summary: "Run sessions on this coding agent instead of the one the doctrine or the machine picks" },
 ] as const;
-const USAGE = "[--doctrine <file>] [--trace <file>]";
+const USAGE = "[--doctrine <file>] [--trace <file>] [--runtime claude|opencode]";
 
 const ROWS = {
   acp: { impl: "ts", summary: "The Eris agents a Linear Workbench worker runs over stdio (loop, tpm, review); 'eris workbench setup' registers them" },

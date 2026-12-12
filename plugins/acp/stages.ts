@@ -4,11 +4,13 @@
  *
  * The runtime sends no plan of its own, so the agent is asked to write `eris-stage: <id>` on a line by
  * itself when it starts a stage. The line is taken out of the message and moves the live plan. It is what
- * the agent says, shown to the operator; a gate receipt is what proves a stage.
+ * the agent says, shown to the operator; a gate receipt is what proves a stage. The same filter takes out
+ * `eris-door: <what>` lines (doors.ts) and the worker's quiet marker, which the proxy puts back only
+ * when the turn may end quietly.
  *
  * Invariants:
- *  - text that is not a stage line reaches the host whole and in order, however it was split into
- *    chunks; only a line that may still become one is held, and `flush` lets go of it;
+ *  - text that is not a line the filter takes reaches the host whole and in order, however it was split
+ *    into chunks; only a line that may still become one is held, and `flush` lets go of it;
  *  - a plan starts with every entry pending: nothing is shown as begun before the agent says so.
  */
 
@@ -55,58 +57,92 @@ export function planUpdate(stages: ReadonlyArray<Stage>, current: string | null)
 
 const StageId = HeraSchema.decodeResult(Schema.String.check(Schema.isPattern(/^[a-z0-9]+(-[a-z0-9]+)*$/, { expected: "a stage id" })));
 const PREFIX = "eris-stage:";
-/** Longer than any stage line: a held line past this is prose. */
-const LINE_MAX = 120;
+const DOOR_PREFIX = "eris-door:";
+/** The worker's marker that finishes a reply without notifying anyone. */
+export const QUIET_MARKER = "<!-- linear:status:quiet -->";
+/** Longer than any line the filter takes out: a held line past this is prose. */
+const LINE_MAX = 600;
+/** The longest door a line may name; the rest is cut. */
+export const DOOR_TEXT_MAX = 500;
+
+const bare = (line: string): string => line.trim().replaceAll("`", "").replaceAll("*", "");
 
 /** The stage a whole line names, or null when it is not a stage line. */
 function stageOn(line: string): string | null {
-  const bare = line.trim().replaceAll("`", "").replaceAll("*", "");
-  if (!bare.startsWith(PREFIX)) return null;
-  const id = StageId(bare.slice(PREFIX.length).trim());
+  const b = bare(line);
+  if (!b.startsWith(PREFIX)) return null;
+  const id = StageId(b.slice(PREFIX.length).trim());
   return Result.isFailure(id) ? null : id.success;
 }
 
-const mayBeStage = (partial: string): boolean => {
-  const bare = partial.trimStart().replace(/^[`*]+/, "");
-  return partial.length <= LINE_MAX && (PREFIX.startsWith(bare) || bare.startsWith(PREFIX));
+/** The door a whole line asks about, or null. */
+function doorOn(line: string): string | null {
+  const b = bare(line);
+  if (!b.startsWith(DOOR_PREFIX)) return null;
+  const what = b.slice(DOOR_PREFIX.length).trim().slice(0, DOOR_TEXT_MAX);
+  return what === "" ? null : what;
+}
+
+const isQuiet = (line: string): boolean => line.trim() === QUIET_MARKER;
+
+const mayBeTaken = (partial: string): boolean => {
+  const b = partial.trimStart().replace(/^[`*]+/, "");
+  return partial.length <= LINE_MAX && [PREFIX, DOOR_PREFIX, QUIET_MARKER].some((p) => p.startsWith(b) || b.startsWith(p));
 };
 
-/** Takes stage lines out of one message's streamed text. */
+export interface Taken {
+  readonly text: string;
+  readonly stages: ReadonlyArray<string>;
+  readonly doors: ReadonlyArray<string>;
+  /** The message held the quiet marker on a line of its own. */
+  readonly quiet: boolean;
+}
+
+/** Takes stage lines, door lines and the quiet marker out of one message's streamed text. */
 export class StageFilter {
   private held = "";
   private lineStart = true;
 
-  push(text: string): { readonly text: string; readonly stages: ReadonlyArray<string> } {
-    const stages: string[] = [];
-    let out = "";
+  push(text: string): Taken {
+    const out: { text: string; stages: string[]; doors: string[]; quiet: boolean } = { text: "", stages: [], doors: [], quiet: false };
     let rest = this.held + text;
     this.held = "";
     while (rest !== "") {
       const nl = rest.indexOf("\n");
       if (nl === -1) {
-        if (this.lineStart && mayBeStage(rest)) this.held = rest;
+        if (this.lineStart && mayBeTaken(rest)) this.held = rest;
         else {
-          out += rest;
+          out.text += rest;
           this.lineStart = false;
         }
         break;
       }
       const line = rest.slice(0, nl);
-      const stage = this.lineStart ? stageOn(line) : null;
-      if (stage === null) out += rest.slice(0, nl + 1);
-      else stages.push(stage);
+      if (!this.take(line, out)) out.text += rest.slice(0, nl + 1);
       this.lineStart = true;
       rest = rest.slice(nl + 1);
     }
-    return { text: out, stages };
+    return out;
   }
 
-  /** What was held when the message ended: a stage line with no newline, or text to show. */
-  flush(): { readonly text: string; readonly stages: ReadonlyArray<string> } {
+  /** What was held when the message ended: a line to take out with no newline, or text to show. */
+  flush(): Taken {
     const held = this.held;
     this.held = "";
+    const wasStart = this.lineStart;
     this.lineStart = true;
-    const stage = stageOn(held);
-    return stage === null ? { text: held, stages: [] } : { text: "", stages: [stage] };
+    const out = { text: "", stages: [] as string[], doors: [] as string[], quiet: false };
+    if (!(wasStart && this.take(held, out))) out.text = held;
+    return out;
+  }
+
+  private take(line: string, out: { stages: string[]; doors: string[]; quiet: boolean }): boolean {
+    if (!this.lineStart) return false;
+    const stage = stageOn(line);
+    if (stage !== null) return (out.stages.push(stage), true);
+    const door = doorOn(line);
+    if (door !== null) return (out.doors.push(door), true);
+    if (isQuiet(line)) return (out.quiet = true);
+    return false;
   }
 }
