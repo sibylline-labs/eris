@@ -167,7 +167,7 @@ export class StageFilter {
     if (door !== null) return (out.doors.push(door), true);
     const finding = findingOn(line);
     if (finding !== null) return (out.findings.push(finding), true);
-    if (bare(line) === REVIEW_DONE) return (out.reviewed = true);
+    if (bare(line.trim().replace(LEAD, "")) === REVIEW_DONE) return (out.reviewed = true);
     if (isQuiet(line)) return (out.quiet = true);
     return false;
   }

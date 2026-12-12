@@ -27,6 +27,8 @@
  *  - the proxy asks the host only for a door the agent named during a prompt, so an agent being
  *    discovered never opens a form; its requests to the host carry ids starting `eris:`, and their
  *    answers never reach the runtime;
+ *  - a review being posted is finished, and its prompt answered, before the proxy ends, whichever side
+ *    closed first: cut off, it would leave a review posted and nobody told;
  *  - the profile only rises within a session;
  *  - a doctrine that does not read fails the prompt, not the session: it is read again on the next one.
  */
@@ -217,6 +219,8 @@ export const runProxy = fn("Acp.proxy")(function* (io: ProxyInput) {
   const doorWaits = new Map<string, Deferred.Deferred<void>>();
   /** The proxy's own prompts to the runtime, by id: their session's text is flushed when they end. */
   const ownPrompts = new Map<JsonRpcId, string>();
+  /** Reviews being posted. They outlive the runtime's stream, so they are forked detached and awaited at the end. */
+  const publishing = new Set<Fiber.Fiber<void>>();
   let nextOwn = 1;
   let hostForms = false;
   let runtimeDirs = false;
@@ -589,7 +593,11 @@ export const runProxy = fn("Acp.proxy")(function* (io: ProxyInput) {
         const s = sessionId === undefined ? undefined : sessions.get(sessionId);
         if (s !== undefined) {
           release(sessionId!, s, s.filter.flush());
-          if (s.reviewed && s.reviewing !== null && !("error" in frame)) return void (yield* Effect.forkChild(publishRound(req, sessionId!, s, frame, s.reviewing)));
+          if (s.reviewed && s.reviewing !== null && !("error" in frame)) return void publishing.add(yield* Effect.forkDetach(publishRound(req, sessionId!, s, frame, s.reviewing)));
+          if (s.findings.length > 0) {
+            say(sessionId!, s, `\n\n**No review was posted**: the agent named ${s.findings.length} finding${s.findings.length === 1 ? "" : "s"} but did not finish the review. Ask it to finish.\n`);
+            s.findings = [];
+          }
           if (s.doors.length > 0) return void (yield* Effect.forkChild(doorRound(req, sessionId!, s, frame)));
           if (s.quiet) return endTurn(req, sessionId!, s, frame);
         }
@@ -615,9 +623,11 @@ export const runProxy = fn("Acp.proxy")(function* (io: ProxyInput) {
     // What the runtime still says after its input closes belongs to the host.
     io.runtime.closeInput();
     yield* Effect.timeoutOption(Fiber.join(inbound), SETTING_TIMEOUT_MS);
+    yield* Fiber.awaitAll(publishing);
     return;
   }
   const end = yield* Effect.timeoutOption(Effect.promise(() => io.runtime.ended), SETTING_TIMEOUT_MS);
+  yield* Fiber.awaitAll(publishing);
   const how = end._tag === "None" ? "closed its output" : end.value.signal !== null ? `was ended by ${end.value.signal}` : `exited with status ${end.value.code}`;
   for (const id of [...asked.keys()]) refuse(id, ACP_ERRORS.internal, `acp-runtime-exited: ${io.runtimeLabel} ${how}`);
   return yield* ErisError.precondition("acp-runtime-exited", {

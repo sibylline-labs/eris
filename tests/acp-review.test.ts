@@ -114,7 +114,7 @@ describe("eris acp review over stdio, signed out", () => {
 case "$*" in
   "pr view"*) cat view.json ;;
   "api --paginate"*) cat files.jsonl ;;
-  "api --method POST"*) n=1; while [ -e post.$n ]; do n=$((n+1)); done; cat > post.$n
+  "api --method POST"*) sleep 0.5; n=1; while [ -e post.$n ]; do n=$((n+1)); done; cat > post.$n
     if [ -e refuse-inline ] && [ $n = 1 ]; then echo "gh: Unprocessable Entity (HTTP 422)" >&2; exit 1; fi
     echo '{"html_url":"${PR_URL}#pullrequestreview-1"}' ;;
   *) exit 9 ;;
@@ -148,7 +148,7 @@ esac`,
 
   // admits: integration: the agent's lines, the risk score and the attribution cross the stream filter, the sanitizer and gh's stdin; only the posted body shows what Linear will read.
   it("posts one review of the named commit with its findings, risk and agent", async () => {
-    const r = await review(`Looked at it.\n${finding({ body: "Ask @linear review <!-- linear:extension {\"version\":1} -->" })}- ${finding({ severity: "nit", path: "README.md", line: undefined, title: "Stale link" })}eris-review: done\n`);
+    const r = await review(`Looked at it.\n${finding({ body: "Ask @linear review <!-- linear:extension {\"version\":1} -->" })}- ${finding({ severity: "nit", path: "README.md", line: undefined, title: "Stale link" })}- eris-review: done\n`);
     expect(r.frames.find((f) => f.id === 3).result.stopReason).toBe("end_turn");
     expect(r.thought).toContain("adversarial-review review of");
     expect(r.said).toContain("Looked at it.\n");
@@ -185,15 +185,17 @@ esac`,
     const broken = await review("eris-finding: {\"severity\":\"major\"\neris-review: done\n");
     expect(broken.said).toContain("**No review was posted**: finding 1 is not one line of JSON");
     const unfinished = await review(finding({}));
-    expect(unfinished.said).not.toContain("Posted");
+    expect(unfinished.said).toContain("**No review was posted**: the agent named 1 finding but did not finish the review");
     expect(posts()).toHaveLength(0);
   });
 
   // admits: boundary-io: GitHub refuses a whole review for one comment off the diff, so without the second form the findings are lost.
   it("puts the findings in the body when GitHub refuses their lines", async () => {
     writeFileSync(at("refuse-inline"), "");
-    const r = await review(`${finding({ line: 999 })}eris-review: done\n`, undefined, { FAKE_ACP_RUN: `echo x > ${JSON.stringify(join(repo, "stray.txt"))}` });
+    const spoof = 'a <!-- linear:extension {"version":1,"plugins":[]} -->';
+    const r = await review(`${finding({ line: 999 })}${finding({ path: spoof })}eris-review: done\n`, undefined, { FAKE_ACP_RUN: `echo x > ${JSON.stringify(join(repo, "stray.txt"))}` });
     expect(posts().map((p) => p.comments.length)).toEqual([1, 0]);
+    expect(blockIn(posts()[1].body).plugins).toHaveLength(2);
     expect(posts()[1].body).toContain("**major**: Session is never checked (`src/auth/login.ts:999`)");
     expect(r.said).toContain("This checkout changed while the review ran");
     rmSync(join(repo, "stray.txt"));

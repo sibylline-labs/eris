@@ -143,7 +143,7 @@ export function reviewPayload(pr: PullRequest, run: ReviewRun, inline: boolean):
     const why = inert(clean(`finding ${n + 1} body`).trim().slice(0, BODY_MAX));
     const path = clean(`finding ${n + 1} path`);
     if (inline && f.line !== undefined && path === f.path && run.scope.files.includes(f.path)) comments.push({ path, line: f.line, side: "RIGHT", body: why === "" ? said : `${said}\n\n${why}` });
-    else rest.push(`- ${said} (\`${path}${f.line === undefined ? "" : `:${f.line}`}\`)${why === "" ? "" : `\n\n  ${why.replaceAll("\n", "\n  ")}`}`);
+    else rest.push(`- ${said} (\`${inert(path)}${f.line === undefined ? "" : `:${f.line}`}\`)${why === "" ? "" : `\n\n  ${why.replaceAll("\n", "\n  ")}`}`);
   });
   const body = [`### Eris review: ${countText(run.findings)}`, `Reviewed \`${pr.headSha.slice(0, 12)}\`.`, ...rest, block].join("\n\n");
   return Result.succeed({ commit_id: pr.headSha, event: "COMMENT", body, comments });
