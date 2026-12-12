@@ -12,6 +12,7 @@
  */
 
 import { statSync } from "node:fs";
+import * as Effect from "effect/Effect";
 import { findWorker, matchWorkbenchSessions, readEnv, readWorkbenchSessions, type Exec, type WorkbenchSession, workerCheckout } from "../../src/cli/gateway";
 import { childEnv, type Run, runChild } from "./deps";
 import { launchFailed, usage } from "./failure";
@@ -50,7 +51,7 @@ export const workbenchName = (s: WorkbenchSession): string => (s.role === "loop"
 /** The session's checkout on this machine, or null. */
 export async function checkoutOf(run: Run, s: WorkbenchSession): Promise<string | null> {
   const bin = findWorker(run.env);
-  const named = bin === null ? null : await workerCheckout(execOf(run), bin, s.session_id);
+  const named = bin === null ? null : await Effect.runPromise(workerCheckout(execOf(run), bin, s.session_id));
   for (const p of [named, s.cwd]) if (p !== null && isDir(p)) return p;
   return null;
 }
@@ -61,7 +62,7 @@ export async function workbenchCheckouts(run: Run): Promise<ReadonlyArray<string
   const bin = findWorker(run.env);
   for (const s of workbenchSessions(run).slice(0, REAP_SESSIONS_MAX)) {
     if (isDir(s.cwd)) out.add(s.cwd);
-    const named = bin === null ? null : await workerCheckout(execOf(run), bin, s.session_id);
+    const named = bin === null ? null : await Effect.runPromise(workerCheckout(execOf(run), bin, s.session_id));
     if (named !== null && isDir(named)) out.add(named);
   }
   return [...out];

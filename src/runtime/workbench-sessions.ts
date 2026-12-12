@@ -20,6 +20,11 @@ import { createHash, randomBytes } from "node:crypto";
 import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import * as Effect from "effect/Effect";
+import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
+import { fn } from "@sibylline-labs/hera/cli";
+import { HeraSchema } from "@sibylline-labs/hera/schema";
 import { type EnvLike, readEnv } from "./env";
 
 /** How long a session may sit untouched before its record expires. */
@@ -27,33 +32,23 @@ export const SESSION_IDLE_MS = 7 * 24 * 60 * 60 * 1000;
 
 export const WORKER_BIN = "linear-local-coding-worker";
 
-export interface WorkbenchSession {
+export const WorkbenchSession = Schema.Struct({
   /** The ACP session id the runtime gave the session. */
-  readonly session_id: string;
+  session_id: Schema.String,
   /** The agent's role: `loop`, `tpm` or `review`. */
-  readonly role: string;
+  role: Schema.String,
   /** The issue the session works, once its first prompt names one. */
-  readonly issue: string | null;
+  issue: Schema.NullOr(Schema.String),
   /** The directory the session opened in. */
-  readonly cwd: string;
+  cwd: Schema.String,
   /** The coding agent running the session. */
-  readonly runtime: string;
-  readonly created_at: string;
-  readonly updated_at: string;
-}
+  runtime: Schema.String,
+  created_at: Schema.String,
+  updated_at: Schema.String,
+});
+export type WorkbenchSession = typeof WorkbenchSession.Type;
 
-const rec = (v: unknown): Record<string, unknown> | null => (v !== null && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null);
-const str = (o: Record<string, unknown>, k: string): string | null => (typeof o[k] === "string" ? (o[k] as string) : null);
-
-/** A record read from disk as a session, or null when any field is missing or mistyped. */
-function decodeSession(raw: unknown): WorkbenchSession | null {
-  const o = rec(raw);
-  if (o === null) return null;
-  const [session_id, role, cwd, runtime, created_at, updated_at] = ["session_id", "role", "cwd", "runtime", "created_at", "updated_at"].map((k) => str(o, k));
-  const issue = o.issue === null ? null : str(o, "issue");
-  if (session_id === null || role === null || cwd === null || runtime === null || created_at === null || updated_at === null || (issue === null && o.issue !== null)) return null;
-  return { session_id, role, issue, cwd, runtime, created_at, updated_at };
-}
+const decodeSession = HeraSchema.decodeResult(WorkbenchSession);
 
 export const sessionsDir = (home: string): string => join(home, ".eris", "workbench", "sessions");
 
@@ -101,7 +96,7 @@ function readAll(home: string): ReadonlyArray<WorkbenchSession> {
     .flatMap((n) => {
       try {
         const d = decodeSession(JSON.parse(readFileSync(join(dir, n), "utf8")));
-        return d === null ? [] : [d];
+        return Result.isSuccess(d) ? [d.success] : [];
       } catch {
         return [];
       }
@@ -178,12 +173,15 @@ export function findWorker(env: EnvLike): string | null {
 /** Runs an argv under the caller's deadline; null when it did not finish. */
 export type Exec = (argv: readonly string[]) => Promise<{ readonly code: number; readonly stdout: string } | null>;
 
+const Checkout = Schema.Struct({ found: Schema.Boolean, path: Schema.optionalKey(Schema.String), checkoutPath: Schema.optionalKey(Schema.String) });
+const decodeCheckout = HeraSchema.decodeResult(Checkout);
+
 /**
  * The checkout `linear-local-coding-worker sessions checkout <id>` names for a session, or null when the
  * worker is absent, did not answer, does not know the session, or named a path that is not absolute.
  */
-export async function workerCheckout(exec: Exec, bin: string, sessionId: string): Promise<string | null> {
-  const r = await exec([bin, "sessions", "checkout", sessionId]);
+export const workerCheckout = fn("Workbench.workerCheckout")(function* (exec: Exec, bin: string, sessionId: string) {
+  const r = yield* Effect.promise(() => exec([bin, "sessions", "checkout", sessionId]));
   if (r === null || r.code !== 0) return null;
   for (const line of r.stdout.split("\n")) {
     let parsed: unknown;
@@ -192,43 +190,33 @@ export async function workerCheckout(exec: Exec, bin: string, sessionId: string)
     } catch {
       continue;
     }
-    const o = rec(parsed);
-    if (o === null || typeof o.found !== "boolean") continue;
-    const path = o.found ? (str(o, "path") ?? str(o, "checkoutPath")) : null;
-    return path !== null && path.startsWith("/") ? path : null;
+    const d = decodeCheckout(parsed);
+    if (Result.isFailure(d)) continue;
+    const path = d.success.found ? (d.success.path ?? d.success.checkoutPath) : undefined;
+    return path !== undefined && path.startsWith("/") ? path : null;
   }
   return null;
-}
+});
 
 // ------------------------------------------------------------------------- the loop claim ledger
 
-export interface RexCoordsRecord {
-  readonly server: string;
-  readonly session_id: string;
-  readonly window_id: string;
-  readonly block_id: string;
-}
-export interface HeldLoopClaim {
-  readonly issue: string;
-  readonly claim_id: string;
-  readonly loop: string;
-  readonly session_id: string | null;
-  readonly claimed_at: string;
-  readonly rex?: RexCoordsRecord;
-}
+const LedgerRex = Schema.Struct({ server: Schema.String, session_id: Schema.String, window_id: Schema.String, block_id: Schema.String });
+const LedgerClaim = Schema.Struct({
+  issue: Schema.String,
+  claim_id: Schema.String,
+  loop: Schema.String,
+  session_id: Schema.NullOr(Schema.String),
+  claimed_at: Schema.String,
+  rex: Schema.optionalKey(LedgerRex),
+});
+export type HeldLoopClaim = typeof LedgerClaim.Type;
+const decodeClaim = HeraSchema.decodeResult(LedgerClaim);
 
 /** The claim this machine's loop ledger holds for `issue`, or null. */
 export function heldLoopClaim(home: string, issue: string): HeldLoopClaim | null {
   try {
-    const o = rec(JSON.parse(readFileSync(join(home, ".eris", "loop", "claims", `${issue}.json`), "utf8")));
-    if (o === null) return null;
-    const [i, claim_id, loop, claimed_at] = ["issue", "claim_id", "loop", "claimed_at"].map((k) => str(o, k));
-    const session_id = o.session_id === null ? null : str(o, "session_id");
-    if (i === null || claim_id === null || loop === null || claimed_at === null || (session_id === null && o.session_id !== null)) return null;
-    const r = rec(o.rex);
-    const coords = r === null ? null : (["server", "session_id", "window_id", "block_id"] as const).map((k) => str(r, k));
-    const rex = coords !== null && coords.every((c) => c !== null) ? { server: coords[0]!, session_id: coords[1]!, window_id: coords[2]!, block_id: coords[3]! } : undefined;
-    return { issue: i, claim_id, loop, session_id, claimed_at, ...(rex !== undefined ? { rex } : {}) };
+    const d = decodeClaim(JSON.parse(readFileSync(join(home, ".eris", "loop", "claims", `${issue}.json`), "utf8")));
+    return Result.isSuccess(d) ? d.success : null;
   } catch {
     return null;
   }
@@ -238,17 +226,17 @@ export function heldLoopClaim(home: string, issue: string): HeldLoopClaim | null
  * Whether a Rex block still runs: `gone` when Rex says there is no such block or the program has exited,
  * `unknown` when Rex did not answer, else `live`.
  */
-export async function rexBlockAlive(exec: Exec, bin: string, rex: RexCoordsRecord): Promise<"live" | "gone" | "unknown"> {
-  const r = await exec([bin, "-S", rex.server, "--autostart=false", "block", "call", "-s", rex.session_id, "-b", rex.block_id, "process"]);
-  if (r === null) return "unknown";
-  if (r.code !== 0) return /not found/i.test(r.stdout) ? "gone" : "unknown";
+export const rexBlockAlive = fn("Workbench.rexBlockAlive")(function* (exec: Exec, bin: string, rex: NonNullable<HeldLoopClaim["rex"]>) {
+  const r = yield* Effect.promise(() => exec([bin, "-S", rex.server, "--autostart=false", "block", "call", "-s", rex.session_id, "-b", rex.block_id, "process"]));
+  if (r === null) return "unknown" as const;
+  if (r.code !== 0) return /not found/i.test(r.stdout) ? ("gone" as const) : ("unknown" as const);
   try {
     const last = (JSON.parse(r.stdout) as { last_exit?: unknown }).last_exit;
-    return last !== undefined && last !== null ? "gone" : "live";
+    return last !== undefined && last !== null ? ("gone" as const) : ("live" as const);
   } catch {
-    return "unknown";
+    return "unknown" as const;
   }
-}
+});
 
 export const CLAIM_ACTIVE_SLUG = "loop-claim-active";
 

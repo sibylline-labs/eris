@@ -56,7 +56,7 @@ export function workbenchRegistry(i: RegistryInput): ProxyRegistry {
   const blocks = async (claim: NonNullable<ReturnType<typeof heldLoopClaim>>): Promise<boolean> => {
     if (claim.rex === undefined) return true;
     const rex = Bun.which("rex", { PATH: readEnv(i.env, "PATH") ?? "" });
-    return rex === null || (await rexBlockAlive(exec, rex, claim.rex)) !== "gone";
+    return rex === null || (await Effect.runPromise(rexBlockAlive(exec, rex, claim.rex))) !== "gone";
   };
   return {
     opened: (sessionId, cwd) => openWorkbenchSession(i.home, { sessionId, role: i.role, cwd, runtime: i.runtime, nowMs: i.now() }),
