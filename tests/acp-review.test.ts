@@ -158,6 +158,7 @@ esac`,
     const [post] = posts();
     expect(post).toMatchObject({ commit_id: HEAD, event: "COMMENT", comments: [{ path: "src/auth/login.ts", line: 3, side: "RIGHT" }] });
     expect(post.comments[0].body).not.toMatch(/@linear|<!--/);
+    expect(r.said).toContain("- **major**: Session is never checked (`src/auth/login.ts:3`)");
     expect(post.body).toContain("**nit**: Stale link (`README.md`)");
     expect(blockIn(post.body)).toEqual({
       version: 1,
@@ -186,6 +187,9 @@ esac`,
     expect(broken.said).toContain("**No review was posted**: finding 1 is not one line of JSON");
     const unfinished = await review(finding({}));
     expect(unfinished.said).toContain("**No review was posted**: the agent named 1 finding but did not finish the review");
+    // The agent saw its findings once and may answer only `done`: it must be told to write them again.
+    const resumed = await review(finding({}), [`Review ${PR_URL}`, "finish it"], { FAKE_ACP_ECHO: "1" });
+    expect(resumed.said).toContain("Your last turn named 1 finding and no `eris-review: done`, so nothing was posted. Write every finding line again");
     expect(posts()).toHaveLength(0);
   });
 

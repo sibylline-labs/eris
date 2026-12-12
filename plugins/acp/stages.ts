@@ -124,6 +124,8 @@ const nothing = (): Taking => ({ text: "", stages: [], doors: [], findings: [], 
 /** Takes stage lines, door lines and the quiet marker out of one message's streamed text. */
 export class StageFilter {
   private held = "";
+  /** `review`: also take a reviewer's finding lines and the line that ends them; no other role's text loses them. */
+  constructor(private readonly review = false) {}
   private lineStart = true;
 
   push(text: string): Taken {
@@ -165,9 +167,9 @@ export class StageFilter {
     if (stage !== null) return (out.stages.push(stage), true);
     const door = doorOn(line);
     if (door !== null) return (out.doors.push(door), true);
-    const finding = findingOn(line);
+    const finding = this.review ? findingOn(line) : null;
     if (finding !== null) return (out.findings.push(finding), true);
-    if (bare(line.trim().replace(LEAD, "")) === REVIEW_DONE) return (out.reviewed = true);
+    if (this.review && bare(line.trim().replace(LEAD, "")) === REVIEW_DONE) return (out.reviewed = true);
     if (isQuiet(line)) return (out.quiet = true);
     return false;
   }

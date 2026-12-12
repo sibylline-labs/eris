@@ -167,9 +167,11 @@ interface Session {
   skipped: string | null;
   findings: string[];
   reviewed: boolean;
+  /** Findings the last turn named and never finished: the agent is told on the next prompt to write them again. */
+  dropped: number;
 }
 
-const newSession = (cwd: string, servers: ReadonlyArray<string>): Session => ({
+const newSession = (cwd: string, servers: ReadonlyArray<string>, role: AcpRole): Session => ({
   cwd,
   servers,
   options: [],
@@ -181,7 +183,7 @@ const newSession = (cwd: string, servers: ReadonlyArray<string>): Session => ({
   stages: [],
   stage: null,
   runtimePlans: false,
-  filter: new StageFilter(),
+  filter: new StageFilter(role === "review"),
   lastChunk: {},
   briefed: null,
   repos: undefined,
@@ -195,6 +197,7 @@ const newSession = (cwd: string, servers: ReadonlyArray<string>): Session => ({
   skipped: null,
   findings: [],
   reviewed: false,
+  dropped: 0,
 });
 
 const okOr = <A, E>(r: Result.Result<A, E>): A | null => (Result.isFailure(r) ? null : r.success);
@@ -309,7 +312,7 @@ export const runProxy = fn("Acp.proxy")(function* (io: ProxyInput) {
   const prompt = fn("Acp.prompt")(function* (frame: JsonRpcRequest, params: PromptParams, line: string) {
     const { sessionId } = params;
     for (const d of [...opening.values()]) yield* Effect.timeoutOption(Deferred.await(d), SETTING_TIMEOUT_MS);
-    const s = sessions.get(sessionId) ?? newSession(process.cwd(), []);
+    const s = sessions.get(sessionId) ?? newSession(process.cwd(), [], io.role);
     sessions.set(sessionId, s);
     const refusal = io.registry === undefined ? null : yield* io.registry.prompted(sessionId, params.prompt.filter((b) => b.type === "text").at(-1)?.text ?? "");
     if (refusal !== null) return refuse(frame.id, ACP_ERRORS.internal, refusal);
@@ -368,7 +371,10 @@ export const runProxy = fn("Acp.proxy")(function* (io: ProxyInput) {
     const stages = io.role === "loop" ? stagesOf(c.profiles[exec.profile]?.require ?? [], c.policy) : [];
     if (io.role === "tpm" && s.repos === undefined) s.repos = (yield* io.workspace(s.cwd)).repos;
     const text = brief({ exec, doctrine: c.doctrine, stages, surfaces: c.surfaces, servers: s.servers, signedIn: io.signedIn, ...(s.repos === undefined ? {} : { repos: s.repos }), ...(review === undefined ? {} : { review }) });
-    const note = io.role === "tpm" ? turnNote({ initiatives: initiativeRefs(params.prompt.filter((b) => b.type === "text").at(-1)?.text ?? ""), children: split.children, signedIn: io.signedIn }) : "";
+    const redo =
+      s.dropped === 0 ? "" : `[eris turn]\nYour last turn named ${s.dropped} finding${s.dropped === 1 ? "" : "s"} and no \`eris-review: done\`, so nothing was posted. Write every finding line again in this turn before \`eris-review: done\`.\n[end of eris turn]`;
+    s.dropped = 0;
+    const note = redo !== "" ? redo : io.role === "tpm" ? turnNote({ initiatives: initiativeRefs(params.prompt.filter((b) => b.type === "text").at(-1)?.text ?? ""), children: split.children, signedIn: io.signedIn }) : "";
     const fresh = text !== s.briefed;
     if (split.children.length > 0) notes.push(...split.children.map((ch) => `${ch.issue}: ${ch.words}`));
     if (s.loud !== null) notes.push(`${s.loud}, so this turn will notify you`);
@@ -458,7 +464,7 @@ export const runProxy = fn("Acp.proxy")(function* (io: ProxyInput) {
     if (sessionId === undefined) return result;
     let s = sessions.get(sessionId);
     if (s === undefined && opened !== null) {
-      s = newSession(opened.cwd, opened.mcpServers.map((m) => m.name));
+      s = newSession(opened.cwd, opened.mcpServers.map((m) => m.name), io.role);
       s.repos = workspaces.get(req.id);
       sessions.set(sessionId, s);
       io.registry?.opened(sessionId, opened.cwd);
@@ -594,10 +600,11 @@ export const runProxy = fn("Acp.proxy")(function* (io: ProxyInput) {
         if (s !== undefined) {
           release(sessionId!, s, s.filter.flush());
           if (s.reviewed && s.reviewing !== null && !("error" in frame)) return void publishing.add(yield* Effect.forkDetach(publishRound(req, sessionId!, s, frame, s.reviewing)));
-          if (s.findings.length > 0) {
-            say(sessionId!, s, `\n\n**No review was posted**: the agent named ${s.findings.length} finding${s.findings.length === 1 ? "" : "s"} but did not finish the review. Ask it to finish.\n`);
-            s.findings = [];
+          if (s.findings.length > 0 && s.reviewing !== null) {
+            say(sessionId!, s, `\n\n**No review was posted**: the agent named ${s.findings.length} finding${s.findings.length === 1 ? "" : "s"} but did not finish the review. Ask it to finish; it will be told to write them all again.\n`);
+            s.dropped = s.findings.length;
           }
+          s.findings = [];
           if (s.doors.length > 0) return void (yield* Effect.forkChild(doorRound(req, sessionId!, s, frame)));
           if (s.quiet) return endTurn(req, sessionId!, s, frame);
         }

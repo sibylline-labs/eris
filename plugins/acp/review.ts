@@ -99,6 +99,8 @@ export interface ReviewRun {
 }
 
 export interface ReviewPayload {
+  /** One line per finding for the operator, from the scanned text. Not sent to GitHub. */
+  readonly summary: ReadonlyArray<string>;
   readonly commit_id: string;
   readonly event: "COMMENT";
   readonly body: string;
@@ -138,21 +140,23 @@ export function reviewPayload(pr: PullRequest, run: ReviewRun, inline: boolean):
 
   const comments: ReviewPayload["comments"][number][] = [];
   const rest: string[] = [];
+  const summary: string[] = [];
   run.findings.forEach((f, n) => {
     const said = `**${f.severity}**: ${inert(oneLine(clean(`finding ${n + 1} title`), TITLE_MAX))}`;
     const why = inert(clean(`finding ${n + 1} body`).trim().slice(0, BODY_MAX));
     const path = clean(`finding ${n + 1} path`);
+    summary.push(`- ${said} (\`${inert(path)}${f.line === undefined ? "" : `:${f.line}`}\`)`);
     if (inline && f.line !== undefined && path === f.path && run.scope.files.includes(f.path)) comments.push({ path, line: f.line, side: "RIGHT", body: why === "" ? said : `${said}\n\n${why}` });
     else rest.push(`- ${said} (\`${inert(path)}${f.line === undefined ? "" : `:${f.line}`}\`)${why === "" ? "" : `\n\n  ${why.replaceAll("\n", "\n  ")}`}`);
   });
   const body = [`### Eris review: ${countText(run.findings)}`, `Reviewed \`${pr.headSha.slice(0, 12)}\`.`, ...rest, block].join("\n\n");
-  return Result.succeed({ commit_id: pr.headSha, event: "COMMENT", body, comments });
+  return Result.succeed({ summary, commit_id: pr.headSha, event: "COMMENT", body, comments });
 }
 
 const Posted = Schema.Struct({ html_url: Schema.String });
 const readPosted = HeraSchema.decodeResult(Posted);
 
-const postOnce = fn("Acp.postReview")(function* (i: PullInput, pr: PullRequest, payload: ReviewPayload) {
+const postOnce = fn("Acp.postReview")(function* (i: PullInput, pr: PullRequest, payload: Omit<ReviewPayload, "summary">) {
   const r = yield* Effect.promise(() =>
     i.runner.run(["gh", "api", "--method", "POST", `repos/${pr.repo}/pulls/${pr.number}/reviews`, "--input", "-"], { timeoutMs: POST_TIMEOUT_MS, cwd: i.cwd, env: { ...i.env }, input: JSON.stringify(payload) }),
   );
@@ -219,14 +223,15 @@ export const publishReview = fn("Acp.publishReview")(function* (i: PullInput, p:
   const run: ReviewRun = { scope: p.scope, findings: findings.success, agent: p.agent, model: p.model };
   let payload = reviewPayload(pr, run, true);
   if (Result.isFailure(payload)) return none(payload.failure);
-  let posted = yield* postOnce(i, pr, payload.success);
+  const send = (p: ReviewPayload) => postOnce(i, pr, { commit_id: p.commit_id, event: p.event, body: p.body, comments: p.comments });
+  let posted = yield* send(payload.success);
   if (posted.kind === "refused" && payload.success.comments.length > 0) {
     payload = reviewPayload(pr, run, false);
     if (Result.isFailure(payload)) return none(payload.failure);
-    posted = yield* postOnce(i, pr, payload.success);
+    posted = yield* send(payload.success);
   }
   if (posted.kind !== "posted") return none(`GitHub did not take it; check 'gh auth status' and that the account can comment on ${pr.repo}`);
-  const said = [`Posted the review on ${pr.url} (${countText(run.findings)}): ${posted.url}`, ...run.findings.map((f) => `- **${f.severity}** \`${f.path}${f.line === undefined ? "" : `:${f.line}`}\`: ${oneLine(f.title, TITLE_MAX)}`)];
+  const said = [`Posted the review on ${pr.url} (${countText(run.findings)}): ${posted.url}`, ...payload.success.summary];
   if (p.issue !== undefined) said.push("", yield* recordReview(i, pr, p.issue, run, payload.success, posted.url));
   if ((yield* treeState(i)) !== p.before) said.push("", "**This checkout changed while the review ran**, and a review changes nothing: look at `git status` and the last commits.");
   return said.join("\n");

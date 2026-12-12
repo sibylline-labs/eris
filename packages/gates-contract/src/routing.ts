@@ -250,7 +250,8 @@ export function parseRoutingOverride(text: string, known: { readonly models?: Re
   const lin = /linear[- ]review/.test(t) && !noLin;
   const only = /\bonly\b/.test(t);
   if (noReview) out.review = "none";
-  else if ((adv && lin) || /\bboth\b/.test(t)) out.review = "both";
+  // "both" alone is a word ("check both paths"): it asks for both reviews only when it says reviews and refuses neither.
+  else if ((adv && lin) || (!noLin && !noAdv && /\bboth (?:of )?(?:the )?reviews?\b/.test(t))) out.review = "both";
   else if (lin) out.review = !only && /\btoo\b|\balso\b|\bplus\b/.test(t) ? "both" : "linear-review";
   else if (adv || (noLin && !noAdv)) out.review = "adversarial-review";
   else if (noAdv) out.review = "none";
