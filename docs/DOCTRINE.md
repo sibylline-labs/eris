@@ -77,6 +77,8 @@ builder or form reads both from there; nothing restates them.
 | `ceilings` | The highest autonomy rung (`R0` human first, `R1` review after, `R2` automatic) a door class may reach. |
 | `lifts` | The rung a bleed-reducing fix of a low-risk class is raised to. |
 | `remediate` | Hands a failing review to a bounded agent loop: which failures, the loop, the runtimes, the round cap. |
+| `routing` | The runtime (`claude`, `opencode`), model and effort a session runs on, with per-role entries under `roles` (`tpm`, `loop`, `review`). |
+| `review` | How pull requests are reviewed: `mechanism` (`adversarial-review`, `linear-review`, `both`, `none`) and `one-way`, the review for one-way doors (never `none`). |
 | `ask` | Ask volume controls: the two-way timeout, the digest cadence, the per-session budget. |
 | `user_impact` | Evidence each user-impact class (U0 to U3) owes on top of its floor. |
 
@@ -90,6 +92,10 @@ in the JSON Schema under `x-eris-floor` as data a builder can show:
 - `final-gates` and `user-impact` are never `off` (they may run `lite` or `once-at-end`).
 - `lifts` names only U0 and U1 classes, at `R1` or `R2`.
 - U3 is capped at `R1` in `ceilings`.
+- An operator's override (`resolveExecutionPolicy`, `resolveReviewMechanism` in `eris/gates-contract`) may
+  pick a runtime or model and raise the profile or the review; it never lowers the profile, never
+  removes evidence a class owes, never signs a human-signed one-way door, and never drops a review
+  that a one-way door, a U2 or U3 change, or a `signoff.raise` gate needs.
 - `signoff.raise` only adds gates (an empty list is refused, since it reads as a waiver), and a
   `signoff.waive` key is refused outright.
 

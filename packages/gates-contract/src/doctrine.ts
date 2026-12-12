@@ -7,6 +7,7 @@
 
 import * as Schema from "effect/Schema";
 import * as Explains from "./explains";
+import { ReviewPolicy, RoutingPolicy } from "./routing-schema";
 import { GateSignoffPolicy } from "./signoff";
 
 export * from "./signoff";
@@ -159,6 +160,8 @@ export const GateDoctrinePolicy = Schema.Struct({
   ceilings: Schema.optionalKey(Ceilings),
   lifts: Schema.optionalKey(GateDoorLifts),
   remediate: Schema.optionalKey(GateRemediate),
+  routing: Schema.optionalKey(RoutingPolicy),
+  review: Schema.optionalKey(ReviewPolicy),
   user_impact: Schema.optionalKey(UserImpact),
 }).annotate(Explains.policyDescribed);
 export type GateDoctrinePolicy = typeof GateDoctrinePolicy.Type;
