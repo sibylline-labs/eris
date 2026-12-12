@@ -112,7 +112,7 @@ describe("eris acp tpm", () => {
     const h = await drive({
       role: "tpm",
       forms: true,
-      prompts: ["Dispatch ABC-1 and run ABC-2 deep on deep-2", 'Child agent "api" (ses_1) stopped with an error:\n\nboom'],
+      prompts: ["Dispatch ABC-1 and run ABC-2 deep on deep-2", 'Child agent "api" (ses_1) stopped with an error:\n\nboom', 'Child agent "web" (ses_2) finished its turn:\n\nWork profile: deep, on opus.'],
       turn: async (ctx) => reply(ctx, `noted\n${QUIET_MARKER}\n`),
     });
     expect(h.backend.sessions.get("fake_1")!.opened.additionalDirectories).toEqual(["/elsewhere/lib"]);
@@ -129,6 +129,9 @@ describe("eris acp tpm", () => {
     expect(second!.prompt.at(-1)!.text).toStartWith('Child agent "api"');
     expect(said(h, 3, 4)).toBe("noted\n");
     expect(JSON.stringify(h.frames)).toContain("api stopped with an error, so this turn will notify you");
+    // A child's routine report stays quiet, and its words do not route the TPM: no new brief, no profile change.
+    expect(said(h, 4, 5)).toBe(`noted\n\n\n${QUIET_MARKER}\n`);
+    expect(h.backend.prompts[2]!.prompt.map((b) => b.text?.slice(0, 13))).toEqual(["Host instructi", 'Child agent "w'].map((t) => t.slice(0, 13)));
   });
 });
 

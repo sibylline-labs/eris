@@ -5,7 +5,8 @@
  *
  * Invariants:
  *  - a clause that names an issue key routes that issue's child, never the TPM's own session;
- *  - a child report the worker marks as an error or a question is never answered quietly;
+ *  - a child report the worker marks as an error or a question is never answered quietly, and no child
+ *    report is read as the operator's words;
  *  - every list here is bounded, so a folder of thousands of repositories cannot bloat a prompt.
  */
 
@@ -128,12 +129,13 @@ export function splitWords(text: string, models: ReadonlyArray<string>, current:
 
 // --- child reports -------------------------------------------------------------------------------
 
-export type ChildReport = { readonly kind: "error" | "question"; readonly name: string };
+export type ChildReport = { readonly kind: "result" | "error" | "question"; readonly name: string };
 
-const REPORT = /^Child agent "([^"\n]{1,64})" \([A-Za-z0-9_-]{1,200}\) (stopped with an error|needs the user to answer)/m;
+const REPORT = /^Child agent "([^"\n]{1,64})" \([A-Za-z0-9_-]{1,200}\) (finished|stopped with an error|needs the user to answer)/;
+const KIND = { finished: "result", "stopped with an error": "error", "needs the user to answer": "question" } as const;
 
-/** A worker report that a child stopped with an error or waits on the user; null for anything else. */
+/** A worker report of a child's turn, when the prompt is one: the operator did not write it. */
 export function childReport(text: string): ChildReport | null {
   const m = REPORT.exec(text);
-  return m === null ? null : { kind: m[2]!.startsWith("stopped") ? "error" : "question", name: m[1]! };
+  return m === null ? null : { kind: KIND[m[2] as keyof typeof KIND], name: m[1]! };
 }

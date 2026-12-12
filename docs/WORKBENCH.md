@@ -120,7 +120,8 @@ never commits, discards or stashes what is in that folder. On top of what every 
   ABC-2 deep on opus" leaves the TPM on its own model, puts "run ABC-2 deep on opus" at the end of ABC-2's
   task, and passes the catalogue's opus id as its `model`. The child's own `eris-loop` reads those words
   through the same funnels, so they can raise its profile but never lower a floor. Clauses that name no
-  issue route the TPM itself.
+  issue route the TPM itself. A child's report is the worker's text, not yours, so nothing in it routes
+  the TPM.
 - **Quiet reports.** A child's routine report is answered with only `<!-- linear:status:quiet -->`, so your
   phone stays quiet. When the worker reports that a child stopped with an error or waits on you, eris takes
   the marker out of that reply, so it always notifies you. A child that hangs without reporting is not

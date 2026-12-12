@@ -62,7 +62,6 @@ import {
   type JsonRpcSuccess,
   NewSessionParams,
   PromptParams,
-  promptText,
   readDoorSignoff,
   SessionIdParams,
   supportsFormElicitation,
@@ -258,10 +257,11 @@ export const runProxy = fn("Acp.proxy")(function* (io: ProxyInput) {
     const c = read.success;
     s.doors = [];
     s.quiet = false;
-    const report = childReport(promptText(params));
-    s.loud = report === null ? null : `${report.name} ${report.kind === "error" ? "stopped with an error" : "waits on the user"}`;
+    const report = childReport(params.prompt.filter((b) => b.type === "text").at(-1)?.text ?? "");
+    s.loud = report === null || report.kind === "result" ? null : `${report.name} ${report.kind === "error" ? "stopped with an error" : "waits on the user"}`;
     const models = modelOption(s.options)?.options.map((o) => o.value) ?? [];
-    const words = operatorText(params);
+    // A child's report is the worker's text, not the operator's: nothing in it routes this session.
+    const words = report === null ? operatorText(params) : "";
     const split = io.role === "tpm" ? splitWords(words, models, s.runtimeModel) : { own: words, children: [] };
     const said = split.own;
     const override = parseRoutingOverride(said, { models });
