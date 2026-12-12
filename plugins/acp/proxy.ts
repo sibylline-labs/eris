@@ -10,6 +10,8 @@
  *    operator picks a model;
  *  - a prompt is routed (model, effort and profile from the doctrine and the operator's words) and,
  *    when its brief is new, carries it;
+ *  - a reviewer's prompt is routed to a review mechanism too (`resolveReviewMechanism`): `none` is answered
+ *    here with the reason, once per commit, and what its agent finds is posted when the turn ends (review.ts);
  *  - an `eris-stage:` line in the agent's message becomes a `plan` update;
  *  - an `eris-door:` line ends in a form to the host once the turn is over, and the answer goes back to
  *    the agent in a follow-up prompt before the host's prompt is answered (doors.ts);
@@ -36,7 +38,7 @@ import * as Fiber from "effect/Fiber";
 import * as Result from "effect/Result";
 import { ErisError, fn } from "@sibylline-labs/hera/cli";
 import { HeraSchema } from "@sibylline-labs/hera/schema";
-import { type AcpRole, parseRoutingOverride, resolveExecutionPolicy, type RoutingProfile } from "eris/gates-contract";
+import { type AcpRole, ADVERSARIAL_REVIEW_GATE, parseRoutingOverride, resolveExecutionPolicy, resolveReviewMechanism, type ReviewMechanism, type RoutingProfile } from "eris/gates-contract";
 import { type Duplex, eachLine, type Line } from "../../src/cli/gateway";
 import { brief, turnNote } from "./brief";
 import { escalation, type SessionContext } from "./context";
@@ -69,8 +71,10 @@ import {
   SetConfigOptionParams,
 } from "./contract";
 import { AUTO_MODEL, configOptionsOf, effortOption, hostOptions, matchModel, modelOption, operatorText, pathsIn } from "./routing";
+import { type PullRef, pullRefIn, type ReviewScope } from "./pull-request";
+import type { PublishInput } from "./review";
 import { planUpdate, QUIET_MARKER, type Stage, StageFilter, stagesOf, type Taken } from "./stages";
-import { childReport, initiativeRefs, splitWords, type Workspace, type WorkspaceRepo } from "./tpm";
+import { childReport, initiativeRefs, issueIn, splitWords, type Workspace, type WorkspaceRepo } from "./tpm";
 
 /** The requests that open a session. */
 const OPENS = new Set(["session/new", "session/load", "session/resume", "session/fork"]);
@@ -95,6 +99,15 @@ export interface ProxyRegistry {
   readonly prompted: (sessionId: string, text: string) => Effect.Effect<string | null>;
 }
 
+/** What a review session reads and posts (pull-request.ts, review.ts). */
+export interface ProxyReviewer {
+  readonly scope: (cwd: string, ref: PullRef | undefined, c: SessionContext) => Effect.Effect<ReviewScope>;
+  /** The checkout's state, to tell whether the review changed it. */
+  readonly tree: (cwd: string) => Effect.Effect<string>;
+  /** Post the finished review; the message for the operator. */
+  readonly publish: (cwd: string, p: PublishInput) => Effect.Effect<string>;
+}
+
 export interface ProxyInput {
   readonly role: AcpRole;
   readonly version: string;
@@ -110,6 +123,7 @@ export interface ProxyInput {
   readonly workspace: (cwd: string) => Effect.Effect<Workspace>;
   /** Record `door-signoff` for a door the operator approved; the line to tell the agent. */
   readonly recordDoor: (door: Door, cwd: string) => Effect.Effect<string>;
+  readonly reviewer: ProxyReviewer;
   readonly warn: (line: string) => void;
   readonly registry?: ProxyRegistry;
   /** Sees every line each way, as it was sent. */
@@ -142,6 +156,15 @@ interface Session {
   quiet: boolean;
   /** Why this turn must notify the operator, when it must. */
   loud: string | null;
+  /** A reviewer's session: what the operator named, the review under way, and this turn's findings. */
+  pull: PullRef | undefined;
+  issue: string | undefined;
+  askedReview: ReviewMechanism | undefined;
+  reviewing: { readonly scope: ReviewScope; readonly before: string } | null;
+  /** The commit the operator was told gets no review. */
+  skipped: string | null;
+  findings: string[];
+  reviewed: boolean;
 }
 
 const newSession = (cwd: string, servers: ReadonlyArray<string>): Session => ({
@@ -163,6 +186,13 @@ const newSession = (cwd: string, servers: ReadonlyArray<string>): Session => ({
   doors: [],
   quiet: false,
   loud: null,
+  pull: undefined,
+  issue: undefined,
+  askedReview: undefined,
+  reviewing: null,
+  skipped: null,
+  findings: [],
+  reviewed: false,
 });
 
 const okOr = <A, E>(r: Result.Result<A, E>): A | null => (Result.isFailure(r) ? null : r.success);
@@ -255,6 +285,20 @@ export const runProxy = fn("Acp.proxy")(function* (io: ProxyInput) {
     return got._tag === "None" ? ("cancelled" as DoorSignoff) : readDoorSignoff(got.value);
   });
 
+  /** The review this prompt gets: what it is of, the mechanism, and the checkout as it was. */
+  const reviewFor = fn("Acp.reviewFor")(function* (s: Session, c: SessionContext, raw: string, asked: ReviewMechanism | undefined) {
+    const named = pullRefIn(raw);
+    if (named !== null) s.pull = named;
+    s.issue = issueIn(raw) ?? s.issue;
+    s.askedReview = asked ?? s.askedReview;
+    const scope = yield* io.reviewer.scope(s.cwd, s.pull, c);
+    const resolution = resolveReviewMechanism({ policy: c.policy, door: scope.door, surfaces: scope.surfaces.map((x) => x.name), override: { review: s.askedReview } });
+    s.findings = [];
+    s.reviewed = false;
+    s.reviewing = resolution.gates.includes(ADVERSARIAL_REVIEW_GATE) ? { scope, before: yield* io.reviewer.tree(s.cwd) } : null;
+    return { scope, resolution, issue: s.issue };
+  });
+
   // --- prompts -----------------------------------------------------------------------------------
 
   /** Route a prompt, then send it on with its brief. */
@@ -270,7 +314,8 @@ export const runProxy = fn("Acp.proxy")(function* (io: ProxyInput) {
     const c = read.success;
     s.doors = [];
     s.quiet = false;
-    const report = childReport(params.prompt.filter((b) => b.type === "text").at(-1)?.text ?? "");
+    const raw = params.prompt.filter((b) => b.type === "text").at(-1)?.text ?? "";
+    const report = childReport(raw);
     s.loud = report === null || report.kind === "result" ? null : `${report.name} ${report.kind === "error" ? "stopped with an error" : "waits on the user"}`;
     const models = modelOption(s.options)?.options.map((o) => o.value) ?? [];
     // A child's report is the worker's text, not the operator's: nothing in it routes this session.
@@ -283,6 +328,18 @@ export const runProxy = fn("Acp.proxy")(function* (io: ProxyInput) {
     const rose = exec.profile !== s.profile;
     s.profile = exec.profile;
     const notes = exec.refused.map((r) => `${r.field}: kept ${r.kept}, not ${r.asked} (${r.why})`);
+
+    const review = io.role === "review" ? yield* reviewFor(s, c, report === null ? raw : "", override.review) : undefined;
+    if (review !== undefined) {
+      notes.push(...review.resolution.refused.map((r) => `${r.field}: kept ${r.kept}, not ${r.asked} (${r.why})`));
+      const { pr } = review.scope;
+      if (review.resolution.mechanism === "none" && pr !== null && s.skipped !== pr.headSha) {
+        s.skipped = pr.headSha;
+        say(sessionId, s, `No review of ${pr.url} at ${pr.headSha.slice(0, 12)}: ${review.resolution.source === "override" ? "you asked for none" : `${c.doctrine} asks for none on a reversible change`}, and ${review.scope.why}. Ask for an adversarial review or a Linear Review to run one anyway.\n`);
+        return answer(frame.id, { stopReason: "end_turn" });
+      }
+      if (pr !== null) notes.push(`${review.resolution.mechanism} review of ${pr.url} (${review.resolution.source}; ${review.scope.why})`);
+    }
 
     const spoken = matchModel(override.model, models, s.runtimeModel);
     if (spoken !== undefined) s.spokenModel = spoken;
@@ -306,7 +363,7 @@ export const runProxy = fn("Acp.proxy")(function* (io: ProxyInput) {
 
     const stages = io.role === "loop" ? stagesOf(c.profiles[exec.profile]?.require ?? [], c.policy) : [];
     if (io.role === "tpm" && s.repos === undefined) s.repos = (yield* io.workspace(s.cwd)).repos;
-    const text = brief({ exec, doctrine: c.doctrine, stages, surfaces: c.surfaces, servers: s.servers, signedIn: io.signedIn, ...(s.repos === undefined ? {} : { repos: s.repos }) });
+    const text = brief({ exec, doctrine: c.doctrine, stages, surfaces: c.surfaces, servers: s.servers, signedIn: io.signedIn, ...(s.repos === undefined ? {} : { repos: s.repos }), ...(review === undefined ? {} : { review }) });
     const note = io.role === "tpm" ? turnNote({ initiatives: initiativeRefs(params.prompt.filter((b) => b.type === "text").at(-1)?.text ?? ""), children: split.children, signedIn: io.signedIn }) : "";
     const fresh = text !== s.briefed;
     if (split.children.length > 0) notes.push(...split.children.map((ch) => `${ch.issue}: ${ch.words}`));
@@ -420,6 +477,8 @@ export const runProxy = fn("Acp.proxy")(function* (io: ProxyInput) {
     if (got.text !== "") update(sessionId, { ...s.lastChunk, sessionUpdate: "agent_message_chunk", content: { type: "text", text: got.text } });
     moveTo(sessionId, s, got.stages);
     s.doors.push(...got.doors);
+    s.findings.push(...got.findings);
+    if (got.reviewed) s.reviewed = true;
     if (got.quiet) s.quiet = true;
   };
   const say = (sessionId: string, s: Session, text: string): void => update(sessionId, { ...s.lastChunk, sessionUpdate: "agent_message_chunk", content: { type: "text", text } });
@@ -453,6 +512,16 @@ export const runProxy = fn("Acp.proxy")(function* (io: ProxyInput) {
       last = yield* ownPrompt(sessionId, followUp(door, decision, recorded));
     }
     endTurn(req, sessionId, s, last);
+  });
+
+  /** Post the review the turn finished, say so, and end the host's prompt. */
+  const publishRound = fn("Acp.publishRound")(function* (req: JsonRpcRequest, sessionId: string, s: Session, frame: JsonRpcSuccess, reviewing: NonNullable<Session["reviewing"]>) {
+    const lines = s.findings;
+    s.findings = [];
+    s.reviewed = false;
+    const said = yield* io.reviewer.publish(s.cwd, { ...reviewing, lines, agent: io.runtimeName, model: modelOption(s.options)?.currentValue, issue: io.signedIn ? s.issue : undefined });
+    say(sessionId, s, `\n\n${said}\n`);
+    endTurn(req, sessionId, s, frame);
   });
 
   const sessionUpdate = (params: SessionUpdateParams, line: string): void => {
@@ -520,6 +589,7 @@ export const runProxy = fn("Acp.proxy")(function* (io: ProxyInput) {
         const s = sessionId === undefined ? undefined : sessions.get(sessionId);
         if (s !== undefined) {
           release(sessionId!, s, s.filter.flush());
+          if (s.reviewed && s.reviewing !== null && !("error" in frame)) return void (yield* Effect.forkChild(publishRound(req, sessionId!, s, frame, s.reviewing)));
           if (s.doors.length > 0) return void (yield* Effect.forkChild(doorRound(req, sessionId!, s, frame)));
           if (s.quiet) return endTurn(req, sessionId!, s, frame);
         }

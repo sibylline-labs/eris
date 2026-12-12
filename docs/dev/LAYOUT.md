@@ -77,8 +77,9 @@ plugins/acp/            # `eris acp <loop|tpm|review>` (docs/WORKBENCH.md): inde
                         #   known checkouts), acp.ts (the verb), proxy.ts (the session between worker and runtime), context.ts
                         #   (doctrine, surfaces, sign-in), routing.ts (Auto, operator text, model matching), stages.ts (the
                         #   live plan; stage, door and quiet lines), brief.ts, tpm.ts (workspace, initiatives, per-child words,
-                        #   child reports), doors.ts (door forms and door-signoff), runtime.ts (opencode, the Claude Code
-                        #   adapter), checks.ts (for workbench); contract.ts (frames,
+                        #   child reports), doors.ts (door forms and door-signoff), pull-request.ts (the PR under
+                        #   review and its door), review.ts (findings, risk, the posted review and its receipt),
+                        #   linear-extension.ts (riskScore, onBehalfOf), runtime.ts (opencode, the Claude Code adapter), checks.ts (for workbench); contract.ts (frames,
                         #   sessions, Workbench form subset, door sign-off), sanitizer.ts (AcpSanitizer), fakes.ts
 plugins/ask/            # `eris ask`: index.ts (askPlugin(defaults): the asker and the pulled doctrine a build supplies),
                         #   ask.ts (the verbs), contract.ts (ask@1 and its failures), gateway.ts (HTTP), service.ts,

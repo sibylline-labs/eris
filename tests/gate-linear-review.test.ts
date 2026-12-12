@@ -176,6 +176,16 @@ describe("linearReview: the verb", () => {
     expect(f.posts()).toBe(0);
   });
 
+  // admits: integration: a run asked for through Linear leaves no trigger comment, so without --no-request the verb would buy a second run of the same head.
+  it("waits for a run requested another way without posting under noRequest", async () => {
+    const f = fakePr({ comments: [linkback()] });
+    f.on((n) => {
+      if (n === 2) f.pr.comments.push(comment(BOT, completedBody(HEAD, []), 20));
+    });
+    expect(await linearReview(f.io, { ...INPUT, noRequest: true })).toMatchObject({ kind: "recorded", verdict: "PASS", triggered: false });
+    expect(f.posts()).toBe(0);
+  });
+
   // admits: boundary-io: a stopped, credit-exhausted or unreadable review must stop the run fail closed, with no trigger and no receipt.
   it("stops on stopped, credits and unknown, posting and recording nothing", async () => {
     for (const [body, slug] of [

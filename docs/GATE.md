@@ -247,6 +247,15 @@ human, against `.claude/surfaces.yml` at the merge-base of `--base` (default `or
   re-reading each surface's lock state immediately before writing.
 - `--pr <N>` names the pull request in a `linear-review` dispatch row (`<N>` when absent).
 
+#### Reviews the posture asks for (`policy.review`)
+
+When the posture has a `review` block, a merge that crosses a surface prints
+`@review\t<mechanism>\t<source>`, what `resolveReviewMechanism` answers for its door, and a one-way merge's
+bar gains each gate that mechanism runs which the bar does not already hold (an existing
+`adversarial-review:high` covers `adversarial-review`). A posture with no `review` block prints no row and
+keeps the bar `one_way_unlock` and `signoff.raise` give it. A two-way merge carries no review bar either way:
+there the row says which review the posture wants and blocks nothing.
+
 #### External review gates (`linear-review`)
 
 A bar gate may be an external review: `linear-review` (or `linear-review:clean`) in a surface's
@@ -272,7 +281,7 @@ fail closed (`gate-receipt-unseen`) if none does.
 ## linear-review
 
 ```
-eris gate linear-review --issue <KEY> --pr <N> [--repo <owner/repo>] [--wait|--no-wait] [--timeout <sec>] [--poll <sec>] [--dry-run] [--actor <who>]
+eris gate linear-review --issue <KEY> --pr <N> [--repo <owner/repo>] [--wait|--no-wait] [--timeout <sec>] [--poll <sec>] [--no-request] [--dry-run] [--actor <who>]
 ```
 
 Requests a Linear Review (Manual mode) of pull request `<N>`'s head, waits for it, and records the
@@ -297,7 +306,9 @@ another head is never read as this head's.
 It polls every `--poll` seconds (default 15) up to `--timeout` (default 600;
 `gate-linear-review-timeout`), and stops if the PR head moves meanwhile
 (`gate-linear-review-head-moved`). `--no-wait` reads once and exits 3 (`gate-linear-review-pending`)
-unless a completed review is already there. `--dry-run` prints the state and whether it would post,
+unless a completed review is already there. `--no-request` never posts `@linear review`: it waits for a run
+asked for another way (Linear's `request_linear_review` tool leaves no comment, so without the flag a second
+run would be bought). `--dry-run` prints the state and whether it would post,
 and records nothing.
 
 The receipt's artifact is a summary at `<git-dir>/eris/linear-review-<sha12>.md` (a file artifact;

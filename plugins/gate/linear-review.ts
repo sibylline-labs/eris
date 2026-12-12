@@ -58,6 +58,8 @@ receipt bound to that head: PASS with no open finding, BLOCKING otherwise.
   --no-wait      Read once: record a completed review, else exit 3
   --timeout      Seconds to wait (default ${DEFAULT_TIMEOUT_S})
   --poll         Seconds between reads (default ${DEFAULT_POLL_S})
+  --no-request   Never post the request: wait for a run asked for another way
+                 (Linear's own request_linear_review tool, say)
   --dry-run      Say what it would do; post and record nothing
   --actor        Who is recording the receipt (default: session:<id>)
 
@@ -85,6 +87,8 @@ export interface LinearReviewInput {
   readonly timeoutS: number;
   readonly pollS: number;
   readonly dryRun: boolean;
+  /** The run was requested some other way: post no trigger, wait for its comment. */
+  readonly noRequest?: boolean | undefined;
 }
 
 export type LinearReviewOutcome =
@@ -175,10 +179,10 @@ export async function linearReview(io: LinearReviewIo, input: LinearReviewInput)
   const { head, open } = await headOf(io, input);
   let state = classifyLinearReview({ comments: await commentsOf(io, input), headSha: head });
   if (state.state !== "completed") refuseTerminal(state, input, head);
-  if (input.dryRun) return { kind: "dry-run", state: state.state, headSha: head, wouldTrigger: state.state === "not-requested" };
+  if (input.dryRun) return { kind: "dry-run", state: state.state, headSha: head, wouldTrigger: state.state === "not-requested" && input.noRequest !== true };
 
   let triggered = false;
-  if (state.state === "not-requested") {
+  if (state.state === "not-requested" && input.noRequest !== true) {
     if (!open) return precondition("gate-linear-review-gh", `pull request #${input.pr} on ${input.repo} is not open, so no review is requested on it`, "Request a review only on an open pull request.");
     const r = await io.gh(["pr", "comment", String(input.pr), "-R", input.repo, "--body", LINEAR_REVIEW_TRIGGER]);
     if (!ok(r)) return ghFailed(`gh could not post '${LINEAR_REVIEW_TRIGGER}' on pull request #${input.pr}`, r);
@@ -201,7 +205,7 @@ export async function linearReview(io: LinearReviewIo, input: LinearReviewInput)
       return precondition("gate-linear-review-head-moved", `pull request #${input.pr} moved from ${head.slice(0, 12)} to ${now.slice(0, 12)} while its review was pending`, `Re-run at the new head: eris gate linear-review --issue ${input.issue} --pr ${input.pr}`);
     }
     state = classifyLinearReview({ comments: await commentsOf(io, input), headSha: head });
-    if (state.state === "not-requested" && triggered) state = { state: "in-progress", why: "awaiting the review comment" };
+    if (state.state === "not-requested" && (triggered || input.noRequest === true)) state = { state: "in-progress", why: "awaiting the review comment" };
     if (state.state !== "completed") refuseTerminal(state, input, head);
   }
 
@@ -248,6 +252,7 @@ export function linearReviewHandler(defaults: GateDefaults = {}, deps: LinearRev
         timeoutS: positive(f["--timeout"], "--timeout", DEFAULT_TIMEOUT_S),
         pollS: positive(f["--poll"], "--poll", DEFAULT_POLL_S),
         dryRun: f["--dry-run"] === true,
+        noRequest: f["--no-request"] === true,
       };
       const io: LinearReviewIo = {
         gh: (ghArgs) => v.g.run(["gh", ...ghArgs], { timeoutMs: GH_TIMEOUT_MS }),

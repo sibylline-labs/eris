@@ -6,7 +6,8 @@
  * itself when it starts a stage. The line is taken out of the message and moves the live plan. It is what
  * the agent says, shown to the operator; a gate receipt is what proves a stage. The same filter takes out
  * `eris-door: <what>` lines (doors.ts) and the worker's quiet marker, which the proxy puts back only
- * when the turn may end quietly.
+ * when the turn may end quietly. From a reviewer it also takes `eris-finding: {json}` lines and the
+ * `eris-review: done` that ends them (review.ts).
  *
  * Invariants:
  *  - text that is not a line the filter takes reaches the host whole and in order, however it was split
@@ -60,11 +61,17 @@ const PREFIX = "eris-stage:";
 const DOOR_PREFIX = "eris-door:";
 /** The worker's marker that finishes a reply without notifying anyone. */
 export const QUIET_MARKER = "<!-- linear:status:quiet -->";
+const FINDING_PREFIX = "eris-finding:";
+const REVIEW_DONE = "eris-review: done";
 /** Longer than any line the filter takes out: a held line past this is prose. */
 const LINE_MAX = 600;
+/** The same for a finding, which carries its explanation. */
+const FINDING_LINE_MAX = 1_000_000;
 /** The longest door a line may name; the rest is cut. */
 export const DOOR_TEXT_MAX = 500;
 
+/** The markdown an agent may put before a line the filter takes: a list mark, a quote, emphasis, a code tick. */
+const LEAD = /^(?:[-*>`]+\s*)+/;
 const bare = (line: string): string => line.trim().replaceAll("`", "").replaceAll("*", "");
 
 /** The stage a whole line names, or null when it is not a stage line. */
@@ -83,20 +90,36 @@ function doorOn(line: string): string | null {
   return what === "" ? null : what;
 }
 
+/** The JSON a whole finding line carries, or null. Its own backticks and asterisks are kept: they are code. */
+function findingOn(line: string): string | null {
+  const b = line.trim().replace(LEAD, "");
+  if (!b.startsWith(FINDING_PREFIX)) return null;
+  const json = b.slice(FINDING_PREFIX.length).trim();
+  return json.endsWith("}") ? json : json.replace(/[`*]+$/, "");
+}
+
 const isQuiet = (line: string): boolean => line.trim() === QUIET_MARKER;
 
 const mayBeTaken = (partial: string): boolean => {
-  const b = partial.trimStart().replace(/^[`*]+/, "");
-  return partial.length <= LINE_MAX && [PREFIX, DOOR_PREFIX, QUIET_MARKER].some((p) => p.startsWith(b) || b.startsWith(p));
+  const b = partial.trimStart().replace(LEAD, "");
+  if (b.startsWith(FINDING_PREFIX)) return partial.length <= FINDING_LINE_MAX;
+  return partial.length <= LINE_MAX && [PREFIX, DOOR_PREFIX, QUIET_MARKER, FINDING_PREFIX, REVIEW_DONE].some((p) => p.startsWith(b) || b.startsWith(p));
 };
 
 export interface Taken {
   readonly text: string;
   readonly stages: ReadonlyArray<string>;
   readonly doors: ReadonlyArray<string>;
+  /** The JSON of each finding line. */
+  readonly findings: ReadonlyArray<string>;
+  /** The message held the line that ends a review. */
+  readonly reviewed: boolean;
   /** The message held the quiet marker on a line of its own. */
   readonly quiet: boolean;
 }
+
+type Taking = { text: string; stages: string[]; doors: string[]; findings: string[]; reviewed: boolean; quiet: boolean };
+const nothing = (): Taking => ({ text: "", stages: [], doors: [], findings: [], reviewed: false, quiet: false });
 
 /** Takes stage lines, door lines and the quiet marker out of one message's streamed text. */
 export class StageFilter {
@@ -104,7 +127,7 @@ export class StageFilter {
   private lineStart = true;
 
   push(text: string): Taken {
-    const out: { text: string; stages: string[]; doors: string[]; quiet: boolean } = { text: "", stages: [], doors: [], quiet: false };
+    const out = nothing();
     let rest = this.held + text;
     this.held = "";
     while (rest !== "") {
@@ -131,17 +154,20 @@ export class StageFilter {
     this.held = "";
     const wasStart = this.lineStart;
     this.lineStart = true;
-    const out = { text: "", stages: [] as string[], doors: [] as string[], quiet: false };
+    const out = nothing();
     if (!(wasStart && this.take(held, out))) out.text = held;
     return out;
   }
 
-  private take(line: string, out: { stages: string[]; doors: string[]; quiet: boolean }): boolean {
+  private take(line: string, out: Taking): boolean {
     if (!this.lineStart) return false;
     const stage = stageOn(line);
     if (stage !== null) return (out.stages.push(stage), true);
     const door = doorOn(line);
     if (door !== null) return (out.doors.push(door), true);
+    const finding = findingOn(line);
+    if (finding !== null) return (out.findings.push(finding), true);
+    if (bare(line) === REVIEW_DONE) return (out.reviewed = true);
     if (isQuiet(line)) return (out.quiet = true);
     return false;
   }

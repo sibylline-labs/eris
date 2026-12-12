@@ -4,7 +4,8 @@
  *
  * The bar for each crossed surface is the repo's `one_way_unlock.<action>`, read from the registry at
  * the merge-base so a PR never sets its own bar, ∪ the active posture's `signoff.raise` (doctrine
- * only raises) ∪ `posture-check`. A surface that does not list `<action>` stays human-signed, whatever
+ * only raises) ∪, for a merge under a posture with a `review` block, the review gates
+ * `unlockReviewGates` resolves (the funnel `eris acp review` uses too) ∪ `posture-check`. A surface that does not list `<action>` stays human-signed, whatever
  * the posture raises. It unlocks when:
  *
  *   the posture sets `signoff.unlock: on`;
@@ -66,7 +67,9 @@ import {
   RAISE_ALL,
   type SurfacesFile,
   type RetryOpts,
+  resolveReviewMechanism,
   retryRateLimited,
+  unlockReviewGates,
 } from "eris/gates-contract";
 import { targetChanges } from "./burden";
 import { type CheckInput, type Checking, humanGrantGap, type Judged, type Latest, readListing, receiptsOfListing, recordedBytes, statusOf } from "./check";
@@ -233,15 +236,23 @@ export interface UnlockInput {
 
 export type Decision = "unlocked" | "human-signed" | "not-needed";
 
-/** The bar's gates for one surface and action, and whether the surface does not list the action at all. */
+const baseOf = (gate: string): string => gate.split(":", 1)[0]!;
+
+/**
+ * The bar's gates for one surface and action, and whether the surface does not list the action at all.
+ * `review` is what the posture's review funnel asks for; a gate the bar already holds, qualified or not, is not added twice.
+ */
 export function unlockBar(
   surface: Pick<MatchedSurface, "name" | "one_way_unlock">,
   action: UnlockAction,
   raise: Readonly<Record<string, Partial<Record<UnlockAction, ReadonlyArray<string>>>>> | undefined,
+  review: ReadonlyArray<string> = [],
 ): { readonly gates: readonly string[]; readonly unlisted: boolean } {
   const repo = surface.one_way_unlock?.[action];
   const raised = [...(raise?.[surface.name]?.[action] ?? []), ...(raise?.[RAISE_ALL]?.[action] ?? [])];
-  return { gates: [...new Set([...(repo ?? []), ...raised, ...ALWAYS_UNLOCK_GATES])], unlisted: repo === undefined };
+  const own = [...(repo ?? []), ...raised];
+  const held = new Set(own.map(baseOf));
+  return { gates: [...new Set([...own, ...review.filter((g) => !held.has(baseOf(g))), ...ALWAYS_UNLOCK_GATES])], unlisted: repo === undefined };
 }
 
 /** The hard rule that keeps this action with a human whatever the evidence, or null. */
@@ -584,6 +595,12 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
   // A two-way merge crossing a tier-1 surface merges on its own gates, with no review bar;
   // it still honours each surface's lock and a posture that holds two-way doors for a human.
   const twoWay = door?.door === "two-way" && governed.length === 0;
+  const uClass = door === undefined ? undefined : effectiveClass(classedOf(input.issue, listing.receipts)).cls;
+  const reviewed = { policy: posture?.policy, door: twoWay ? "two-way" : "one-way", uClass } as const;
+  if (door !== undefined && posture?.policy?.review !== undefined) {
+    const r = resolveReviewMechanism({ ...reviewed, surfaces: names });
+    input.out(`@review\t${r.mechanism}\t${r.source}`);
+  }
   if (twoWay && posture?.policy?.signoff?.["two-way"] === "human") {
     reasons.push(`doctrine ${posture.slug} sets signoff.two-way: human, so a two-way merge is human-signed`);
   }
@@ -615,7 +632,7 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
       continue;
     }
     if (twoWay) continue;
-    const bar = unlockBar(surface, input.action, raise);
+    const bar = unlockBar(surface, input.action, raise, input.action === "merge" ? unlockReviewGates({ ...reviewed, surfaces: [name] }) : []);
     if (bar.unlisted) reasons.push(`${name}: one_way_unlock.${input.action} is not listed, so ${input.action} stays human-signed`);
     for (const gate of bar.gates) {
       const [gateName, qualifier] = gate.split(":") as [string, string | undefined];
