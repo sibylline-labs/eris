@@ -36,7 +36,7 @@ class Peer {
   private readonly waiting = new Map<string | number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
   /** Every line this side sent, in order: what a trace of the wire would hold. */
   readonly sent: string[] = [];
-  other: Peer | undefined;
+  other: { receive(line: string): Promise<void> } | undefined;
 
   constructor(
     private readonly handle: Handler,
@@ -63,7 +63,8 @@ class Peer {
     queueMicrotask(() => void to.receive(line.trimEnd()));
   }
 
-  private async receive(line: string): Promise<void> {
+  /** Take one line from the other side. */
+  async receive(line: string): Promise<void> {
     const r = decodeFrame(line);
     if (Result.isFailure(r)) throw new Error(`fake ACP peer received a bad frame: ${r.failure}`);
     const f = r.success;

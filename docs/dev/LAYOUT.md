@@ -74,8 +74,11 @@ plugins/gate/           # `eris gate record|skip|check|monotone|schema|remediate
                         #   request a Linear Review of a PR head once, wait, record the head-bound receipt)
 plugins/gates/          # `eris gates init`: index.ts, gates.ts (the group), init.ts, init-templates.ts (the files it
                         #   writes), replace.ts (docs/GATES.md)
-plugins/acp/            # the Agent Client Protocol contract (no verb yet): contract.ts (frames, sessions, Workbench form
-                        #   subset, door sign-off), sanitizer.ts (AcpSanitizer), fakes.ts (FakeAcpClient, FakeAcpBackend)
+plugins/acp/            # `eris acp <loop|tpm|review>` (docs/WORKBENCH.md): index.ts (acpPlugin(defaults): the pulled tree),
+                        #   acp.ts (the verb), proxy.ts (the session between worker and runtime), context.ts (doctrine,
+                        #   surfaces, sign-in), routing.ts (Auto, operator text, model matching), stages.ts (the live plan and
+                        #   stage lines), brief.ts, runtime.ts (opencode), checks.ts (for workbench); contract.ts (frames,
+                        #   sessions, Workbench form subset, door sign-off), sanitizer.ts (AcpSanitizer), fakes.ts
 plugins/ask/            # `eris ask`: index.ts (askPlugin(defaults): the asker and the pulled doctrine a build supplies),
                         #   ask.ts (the verbs), contract.ts (ask@1 and its failures), gateway.ts (HTTP), service.ts,
                         #   adapter.ts (docs/ASK.md)
@@ -87,6 +90,8 @@ plugins/bus/            # `eris bus`: bus.ts (the group), verb-<name>.ts (one pe
                         #   session-sync.ts (a session's hub mirror and its handoff between machines), direct.ts (a lease with no daemon) (docs/BUS.md)
 plugins/demeter/        # `eris demeter`: demeter.ts (the verbs), contract.ts, gateway.ts, labels.ts (label names to ids),
                         #   opencode.ts (attach) (docs/DEMETER.md)
+plugins/workbench/      # `eris workbench setup|status|uninstall|doctor` (docs/WORKBENCH.md): workbench.ts (the verbs),
+                        #   worker.ts (the Linear coding worker's CLI and settings file)
 plugins/org-skills/     # `eris org-skills install`: org-skills.ts, checkout.ts (the skills repo through your git), wire.ts
                         #   (the links), binding.ts (which org a home is linked to), exclude.ts (docs/ORG-SKILLS.md)
 plugins/socrates/       # `eris socrates submit|classify|resolve|discover|consult|export-review|status|policy|evidence|settings`: index.ts (the manifest), submit.ts

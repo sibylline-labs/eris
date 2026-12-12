@@ -18,6 +18,7 @@ This build is the command line for a team running AI coding agents:
 | [`eris mandate`](docs/MANDATE.md) | Request, delegate, spend, inspect and revoke a signed, bounded permission |
 | [`eris bus`](docs/BUS.md) | Subscribe an agent session to tracker, pull request and alert events, and message other sessions |
 | [`eris demeter`](docs/DEMETER.md) | Start, list, attach to and trigger cloud agent runs |
+| [`eris workbench`](docs/WORKBENCH.md), `eris acp` | Run Eris agents in Linear Workbench: the doctrine picks the model and profile, and the live plan streams to Workbench |
 | [`eris org-skills install`](docs/ORG-SKILLS.md) | Install your org's skills repo for your coding agents |
 
 `eris login` signs in to a hosted service; each command's doc says what it needs.

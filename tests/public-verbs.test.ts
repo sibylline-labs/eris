@@ -55,6 +55,11 @@ const VERBS: ReadonlyArray<readonly [path: string, flags: readonly string[]]> = 
   ["demeter runs", ["--status", "--limit"]],
   ["demeter cancel", []],
   ["demeter attach", []],
+  ["workbench setup", ["--targets", "--workspace-root", "--yes"]],
+  ["workbench status", []],
+  ["workbench uninstall", ["--targets"]],
+  ["workbench doctor", []],
+  ["acp loop", ["--doctrine", "--trace"]],
 ];
 
 const UNKNOWN = /unknown (?:\S+ )?command/i;

@@ -114,6 +114,10 @@ export type { LinearReviewDeps, LinearReviewIo } from "../plugins/gate/linear-re
 export type { EvidenceInput as GateEvidenceInput, Recorded as GateRecorded } from "../plugins/gate/record";
 export type { GateMonotoneInput, GateRecordReceiptInput } from "../plugins/gate/sdk-helpers";
 export type { GateReviewReport, ReviewMainState } from "eris/gates-contract";
+export type { AcpDefaults, AcpPolicyTree } from "../plugins/acp";
+export { acpPlugin } from "../plugins/acp";
+export type { WorkbenchAgentChecks, WorkbenchDefaults } from "../plugins/workbench";
+export { workbenchPlugin } from "../plugins/workbench";
 export type { LoopDefaults, LoopLegacy, LoopTree, PolicyRequest } from "../plugins/loop";
 export { loopPlugin } from "../plugins/loop";
 export type { LoopDeps } from "../plugins/loop/deps";
