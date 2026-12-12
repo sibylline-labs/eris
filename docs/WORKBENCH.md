@@ -13,6 +13,10 @@ Each agent runs its sessions on a coding agent installed on this machine, its ru
 [Runtimes](#runtimes)): [OpenCode](https://opencode.ai) (`opencode acp`), or Claude Code through its ACP adapter. No eris login is needed: signed out, the agents read the repository's own `doctrine.md`, or the
 built-in defaults, and record no gate receipts.
 
+## From `eris gates init`
+
+`eris gates init` offers this setup when it finds the worker installed (see [GATES.md](GATES.md)); answer once and it runs `eris workbench setup --yes` for you. `--no-workbench` turns the offer off.
+
 ## `eris workbench setup`
 
 ```bash

@@ -10,7 +10,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSy
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { parse } from "yaml";
-import { CliExit } from "../src/cli/gateway";
+import { CliExit, nodeRunner, type Runner } from "../src/cli/gateway";
 import { runGatesInit } from "../plugins/gates/init";
 import { validateSurfacesYaml } from "eris/gates-contract";
 
@@ -87,6 +87,8 @@ interface Opts {
   /** The org of the signed-in bearer, or none. */
   readonly login?: string | null;
   readonly cwd?: string;
+  readonly runner?: Runner;
+  readonly confirm?: (question: string) => Promise<boolean>;
 }
 
 async function init(d: string, args: string[], s: Stub, o: Opts = {}) {
@@ -110,7 +112,7 @@ async function init(d: string, args: string[], s: Stub, o: Opts = {}) {
   };
   let rc: number;
   try {
-    rc = await runGatesInit(args, ctx, { cwd: o.cwd ?? d });
+    rc = await runGatesInit(args, ctx, { cwd: o.cwd ?? d, runner: o.runner, confirm: o.confirm });
   } catch (e) {
     if (!(e instanceof CliExit)) throw e;
     rc = e.code;
@@ -310,5 +312,70 @@ describe("eris gates init --apply-ruleset", () => {
     expect(r.stderr).toContain("slug: gates-init-ruleset-failed");
     expect(r.stdout).toBe("");
     for (const f of FILES) expect(existsSync(join(d, f))).toBe(false);
+  });
+});
+
+/** A `linear-local-coding-worker` on the verb's PATH, and a runner that answers the two `eris workbench` calls. */
+function withWorker(s: Stub, registered: boolean, setupCode = 0) {
+  writeFileSync(join(s.bin, "linear-local-coding-worker"), "#!/bin/sh\nexit 0\n");
+  chmodSync(join(s.bin, "linear-local-coding-worker"), 0o755);
+  const calls: string[] = [];
+  const buf = (t: string) => Buffer.from(t);
+  const runner: Runner = {
+    async run(argv, opts) {
+      if (!argv.includes("workbench")) return nodeRunner.run(argv, opts);
+      const verb = argv.slice(argv.indexOf("workbench") + 1).join(" ");
+      calls.push(verb);
+      if (verb.startsWith("status")) return { kind: "ok", code: 0, stdout: buf(JSON.stringify({ targets: ["tpm", "loop", "review"].map((r) => ({ name: `eris-${r}`, state: registered ? "registered" : "absent" })) })), stderr: buf("") } as never;
+      if (setupCode === 0) return { kind: "ok", code: 0, stdout: buf("added\teris-tpm\nadded\teris-loop\nadded\teris-review\n"), stderr: buf("") } as never;
+      return { kind: "exit", code: setupCode, stdout: buf(""), stderr: buf("ERROR no coding agent to run on") } as never;
+    },
+  };
+  return { runner, calls };
+}
+
+describe("eris gates init: the workbench offer", () => {
+  // admits: the offer is the whole feature; a wrong worker probe or a skipped confirm either never offers
+  // setup or rewrites the worker's settings unasked, and only a run with a worker on PATH shows which.
+  it("asks once when the worker is installed and runs 'workbench setup' on a yes", async () => {
+    const s = stub();
+    const w = withWorker(s, false);
+    const asked: string[] = [];
+    const r = await init(shop(), ["--org", ORG], s, { runner: w.runner, confirm: async (q) => (asked.push(q), true) });
+    expect(r.rc).toBe(0);
+    expect(asked).toHaveLength(1);
+    expect(w.calls).toEqual(["status --output json", "setup --yes"]);
+    expect(r.lines.slice(-3)).toEqual(["added\teris-tpm", "added\teris-loop", "added\teris-review"]);
+  });
+
+  // admits: a declined or unanswerable question must leave the worker alone and still say how to opt in later.
+  it("changes nothing on a no, or with no terminal, and prints the hint on stderr", async () => {
+    const s = stub();
+    const w = withWorker(s, false);
+    const no = await init(shop(), ["--org", ORG], s, { runner: w.runner, confirm: async () => false });
+    expect(w.calls).toEqual(["status --output json"]);
+    expect(no.stderr).toContain("eris workbench setup");
+    expect(no.lines).toHaveLength(3);
+  });
+
+  // admits: re-running init in an onboarded repo must stay quiet, or every run nags.
+  it("stays silent when every agent is already registered, and under --no-workbench", async () => {
+    const s = stub();
+    const done = withWorker(s, true);
+    const a = await init(shop(), ["--org", ORG], s, { runner: done.runner, confirm: async () => { throw new Error("asked"); } });
+    expect(a.stderr).toBe("");
+    const skipped = withWorker(s, false);
+    await init(shop(), ["--org", ORG, "--no-workbench"], s, { runner: skipped.runner });
+    expect(skipped.calls).toEqual([]);
+  });
+
+  // admits: a failed setup must not turn a written scaffold into a failed init.
+  it("reports a failed setup as a warning and still exits 0", async () => {
+    const s = stub();
+    const w = withWorker(s, false, 3);
+    const r = await init(shop(), ["--org", ORG], s, { runner: w.runner, confirm: async () => true });
+    expect(r.rc).toBe(0);
+    expect(r.stderr).toContain("WARN the workbench setup did not finish");
+    expect(r.stderr).toContain("no coding agent");
   });
 });
