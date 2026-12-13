@@ -6,6 +6,11 @@ repo:
     commit_subject_key: none
     test_intent_comment: when-docblock
 
+# Source the pragma graph reads: the bus daemon declares the event types it consumes.
+discover:
+  language: typescript
+  paths: [plugins/bus]
+
 # The local stand-in for .github/workflows/ci.yml: scripts/ci-local.ts runs one
 # gate per CI job, and `eris baseline record|diff` runs each gate below.
 ci:
