@@ -147,7 +147,8 @@ Commands:
   get     Show where this org's yaks are filed
   set     Set where this org's yaks are filed (an org admin's):
           --team <id|key|name> [--project <id|name|none>] [--state <id|name|none>]
-          [--labels <id|name,...>]
+          [--labels <id|name,...>] [--auto-route-projects <true|false>]
+          [--component-label-group <id|name|none>]
 
 Names resolve against 'eris yak discover'. An org's first set needs --team.
 `;
