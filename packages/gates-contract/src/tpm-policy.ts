@@ -7,7 +7,7 @@
  */
 
 import * as Schema from "effect/Schema";
-import { explained } from "./explain";
+import { described, explained } from "./explain";
 
 /** The longest any day threshold may be. */
 export const TPM_DAYS_MAX = 90;
@@ -43,7 +43,7 @@ const HarmonizeMinChildren = Schema.Number.annotate(
   }),
 ).check(Schema.makeFilter((n) => Number.isInteger(n) && n >= 1 && n <= TPM_CHILDREN_MAX, { expected: `an integer from 1 to ${TPM_CHILDREN_MAX}` }));
 
-const Label = Schema.String.check(Schema.makeFilter((s) => s.trim().length > 0 && s.length <= TPM_LABEL_MAX, { expected: `a label name of 1 to ${TPM_LABEL_MAX} characters` }));
+const Label = Schema.String.annotate(described("A container label name.")).check(Schema.makeFilter((s) => s.trim().length > 0 && s.length <= TPM_LABEL_MAX, { expected: `a label name of 1 to ${TPM_LABEL_MAX} characters` }));
 const ExemptLabels = Schema.Array(Label)
   .annotate(
     explained({
