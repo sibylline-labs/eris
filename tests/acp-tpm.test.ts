@@ -36,6 +36,7 @@ interface Host {
  */
 async function drive(opts: {
   readonly role: "tpm" | "loop";
+  readonly servers?: ReadonlyArray<string>;
   readonly forms: boolean;
   readonly prompts: ReadonlyArray<string>;
   readonly turn: (ctx: TurnContext, n: number) => Promise<"end_turn">;
@@ -90,7 +91,7 @@ async function drive(opts: {
     }),
   );
   await request(1, "initialize", { protocolVersion: 1, clientCapabilities: opts.forms ? { elicitation: { form: {} } } : {} });
-  await request(2, "session/new", { cwd: "/w", mcpServers: [{ type: "http", name: "linear_workbench", url: "http://127.0.0.1:9/mcp", headers: [] }] });
+  await request(2, "session/new", { cwd: "/w", mcpServers: (opts.servers ?? ["linear_workbench"]).map((name) => ({ type: "http", name, url: "http://127.0.0.1:9/mcp", headers: [] })) });
   for (const [i, text] of opts.prompts.entries()) await request(3 + i, "session/prompt", { sessionId: "fake_1", prompt: [{ type: "text", text: "Host instructions." }, { type: "text", text }] });
   host.end();
   await proxy;
@@ -133,6 +134,87 @@ describe("eris acp tpm", () => {
     // A child's routine report stays quiet, and its words do not route the TPM: no new brief, no profile change.
     expect(said(h, 4, 5)).toBe(`noted\n\n\n${QUIET_MARKER}\n`);
     expect(h.backend.prompts[2]!.prompt.map((b) => b.text?.slice(0, 13))).toEqual(["Host instructi", 'Child agent "w'].map((t) => t.slice(0, 13)));
+  });
+});
+
+describe("eris acp tpm reflexes", () => {
+  const childFinished = (body: string): string => `Child agent "api" (ses_1) finished its turn:\n\n${body}`;
+
+  // admits: integration: the first prompt a TPM session sends the runtime must carry the audit instruction (with the criteria step only when the host gave a `linear` server) and the zero-comment rule, because the agent has nothing else telling it to audit.
+  it("tells a TPM to audit before it plans, and to pass review criteria only when it can read them", async () => {
+    const withLinear = await drive({ role: "tpm", forms: true, servers: ["linear_workbench", "linear"], prompts: ["Plan the initiative I-28"], turn: async (ctx) => reply(ctx, "ok\n") });
+    const brief = withLinear.backend.prompts[0]!.prompt[0]!.text ?? "";
+    expect(brief).toContain("run `eris tpm audit --output json`");
+    expect(brief).toContain("--review-criteria <file>");
+    expect(brief).toContain("`tpm-apply` is yours to repair, `operator-harmonize` and `operator-decision` are the user's");
+    expect(brief).toContain("Post no comment on a Linear project, initiative or issue about an audit finding.");
+    expect(withLinear.backend.prompts[0]!.prompt[1]!.text).toContain("eris tpm audit --initiative <ref> --output json");
+    const without = await drive({ role: "tpm", forms: true, prompts: ["hello"], turn: async (ctx) => reply(ctx, "ok\n") });
+    expect(without.backend.prompts[0]!.prompt[0]!.text).toContain("run `eris tpm audit --output json`");
+    expect(without.backend.prompts[0]!.prompt[0]!.text).not.toContain("--review-criteria <file>");
+  });
+
+  // admits: integration: a child's clean finish must stay quiet while a turn that names a debt check must notify, whatever marker the agent wrote; the guard is in the proxy so a drifting prompt cannot unmute it.
+  it("breaks quiet when a child's report leaves an audit check that needs the user", async () => {
+    const h = await drive({
+      role: "tpm",
+      forms: true,
+      prompts: [childFinished("done"), childFinished("done too"), childFinished("done three"), childFinished("done four")],
+      turn: async (ctx, n) => reply(ctx, [`clean\n${QUIET_MARKER}\n`, `Repaired a missing capture.\n${QUIET_MARKER}\n`, `container-complete-unclosed: the project is 100% done.\n${QUIET_MARKER}\n`, `stale-session on a child.\n${QUIET_MARKER}\n`][n]!),
+    });
+    expect(said(h, 2, 3)).toContain(QUIET_MARKER);
+    expect(said(h, 3, 4)).toContain(QUIET_MARKER);
+    expect(said(h, 4, 5)).not.toContain(QUIET_MARKER);
+    expect(said(h, 4, 5)).toContain("container-complete-unclosed");
+    expect(said(h, 5, 6)).not.toContain(QUIET_MARKER);
+    expect(JSON.stringify(h.frames)).toContain("the audit found container-complete-unclosed");
+  });
+});
+
+describe("receipt-free choices", () => {
+  const ask = (...lines: string[]) => async (ctx: TurnContext, n: number) => reply(ctx, n === 0 ? `${lines.join("\n")}\n` : `${ctx.prompt.prompt[0]!.text}\n`);
+  const approve = () => ({ action: "accept", content: { choice: "approve" } });
+
+  // admits: integration: a choice line must end in a two-button form, the answer must reach the agent before the host's prompt is answered, and no answer may record a receipt (the proxy's `recordDoor` stays unused); this spans both peers.
+  it("asks Approve/Skip, tells the agent the answer and records nothing", async () => {
+    const yes = await drive({ role: "tpm", forms: true, prompts: ["go"], turn: ask("eris-choice: Resolve the empty review Epic?"), answer: approve });
+    expect(yes.forms).toHaveLength(1);
+    expect(yes.forms[0].message).toContain("Resolve the empty review Epic?");
+    expect(yes.forms[0].requestedSchema.properties.choice.oneOf.map((o: any) => o.title)).toEqual(["Approve", "Skip"]);
+    expect(yes.backend.prompts[1]!.prompt[0]!.text).toContain("The user approved it in a form");
+    expect(yes.backend.prompts[1]!.prompt[0]!.text).toContain("records no gate receipt");
+    expect(yes.recorded).toEqual([]);
+    expect(said(yes, 2, 3)).not.toContain("eris-choice");
+    expect(yes.frames.find((f) => f.id === 3).result.stopReason).toBe("end_turn");
+
+    const skip = await drive({ role: "tpm", forms: true, prompts: ["go"], turn: ask("eris-choice: Run the harmonize?"), answer: () => ({ action: "accept", content: { choice: "skip" } }) });
+    expect(skip.backend.prompts[1]!.prompt[0]!.text).toContain("The user skipped it");
+    expect(skip.recorded).toEqual([]);
+
+    const ignored = await drive({ role: "tpm", forms: true, prompts: ["go"], turn: ask("eris-choice: Run the harmonize?"), answer: () => ({ action: "cancel" }) });
+    expect(said(ignored, 2, 3)).toContain("Needs your answer** (the form was not answered)");
+    expect(ignored.recorded).toEqual([]);
+  });
+
+  // admits: boundary: more than three questions in a turn must not open more than three forms, a multi-way pick must not open one at all (the U4 default), and a host with no forms must get chat only; each of those breaks a different host.
+  it("caps forms at three a turn and puts picks and form-less hosts in the chat", async () => {
+    const five = await drive({ role: "tpm", forms: true, prompts: ["go"], turn: ask("eris-choice: one?", "eris-choice: two?", "eris-choice: three?", "eris-choice: four?", "eris-choice: pick | alpha | beta | gamma"), answer: approve });
+    expect(five.forms).toHaveLength(3);
+    expect(said(five, 2, 3)).toContain("(too many forms in one turn): four?");
+    expect(said(five, 2, 3)).toContain("(a pick among several): pick\n  1. alpha\n  2. beta\n  3. gamma");
+    expect(five.recorded).toEqual([]);
+
+    const none = await drive({ role: "tpm", forms: false, prompts: ["go"], turn: ask("eris-choice: one?") });
+    expect([none.forms, none.recorded]).toEqual([[], []]);
+    expect(said(none, 2, 3)).toContain("(this app cannot show a form): one?");
+  });
+
+  // admits: boundary: a question carrying a credential must be refused before it reaches the host or the chat, since both are outbound text.
+  it("does not show a question that holds a credential", async () => {
+    const token = `${"ghp"}_${"a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8"}`;
+    const h = await drive({ role: "tpm", forms: true, prompts: ["go"], turn: ask(`eris-choice: Use ${token} to push?`), answer: approve });
+    expect(h.forms).toEqual([]);
+    expect(JSON.stringify(h.frames)).not.toContain(token);
   });
 });
 

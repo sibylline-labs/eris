@@ -145,3 +145,12 @@ export function childReport(text: string): ChildReport | null {
   const m = REPORT.exec(text);
   return m === null ? null : { kind: KIND[m[2] as keyof typeof KIND], name: m[1]! };
 }
+
+/**
+ * The audit checks (plugins/tpm/contract.ts ids) that need the operator after a child's report: a TPM turn
+ * whose own text names one is never answered quietly, whatever marker the agent wrote.
+ */
+export const QUIET_BREAKERS = ["container-complete-unclosed", "socrates-harmonize-owed", "stale-session"] as const;
+
+/** The check a turn's text names that must reach the operator, or null. */
+export const breakerIn = (text: string): string | null => QUIET_BREAKERS.find((id) => text.includes(id)) ?? null;

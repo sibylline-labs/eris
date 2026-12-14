@@ -59,6 +59,7 @@ export function planUpdate(stages: ReadonlyArray<Stage>, current: string | null)
 const StageId = HeraSchema.decodeResult(Schema.String.check(Schema.isPattern(/^[a-z0-9]+(-[a-z0-9]+)*$/, { expected: "a stage id" })));
 const PREFIX = "eris-stage:";
 const DOOR_PREFIX = "eris-door:";
+const CHOICE_PREFIX = "eris-choice:";
 /** The worker's marker that finishes a reply without notifying anyone. */
 export const QUIET_MARKER = "<!-- linear:status:quiet -->";
 const FINDING_PREFIX = "eris-finding:";
@@ -90,6 +91,14 @@ function doorOn(line: string): string | null {
   return what === "" ? null : what;
 }
 
+/** The choice a whole line asks about, or null. */
+function choiceOn(line: string): string | null {
+  const b = bare(line);
+  if (!b.startsWith(CHOICE_PREFIX)) return null;
+  const what = b.slice(CHOICE_PREFIX.length).trim();
+  return what === "" ? null : what;
+}
+
 /** The JSON a whole finding line carries, or null. Its own backticks and asterisks are kept: they are code. */
 function findingOn(line: string): string | null {
   const b = line.trim().replace(LEAD, "");
@@ -103,13 +112,15 @@ const isQuiet = (line: string): boolean => line.trim() === QUIET_MARKER;
 const mayBeTaken = (partial: string): boolean => {
   const b = partial.trimStart().replace(LEAD, "");
   if (b.startsWith(FINDING_PREFIX)) return partial.length <= FINDING_LINE_MAX;
-  return partial.length <= LINE_MAX && [PREFIX, DOOR_PREFIX, QUIET_MARKER, FINDING_PREFIX, REVIEW_DONE].some((p) => p.startsWith(b) || b.startsWith(p));
+  return partial.length <= LINE_MAX && [PREFIX, DOOR_PREFIX, CHOICE_PREFIX, QUIET_MARKER, FINDING_PREFIX, REVIEW_DONE].some((p) => p.startsWith(b) || b.startsWith(p));
 };
 
 export interface Taken {
   readonly text: string;
   readonly stages: ReadonlyArray<string>;
   readonly doors: ReadonlyArray<string>;
+  /** The text of each `eris-choice:` line. */
+  readonly choices: ReadonlyArray<string>;
   /** The JSON of each finding line. */
   readonly findings: ReadonlyArray<string>;
   /** The message held the line that ends a review. */
@@ -118,8 +129,8 @@ export interface Taken {
   readonly quiet: boolean;
 }
 
-type Taking = { text: string; stages: string[]; doors: string[]; findings: string[]; reviewed: boolean; quiet: boolean };
-const nothing = (): Taking => ({ text: "", stages: [], doors: [], findings: [], reviewed: false, quiet: false });
+type Taking = { text: string; stages: string[]; doors: string[]; choices: string[]; findings: string[]; reviewed: boolean; quiet: boolean };
+const nothing = (): Taking => ({ text: "", stages: [], doors: [], choices: [], findings: [], reviewed: false, quiet: false });
 
 /** Takes stage lines, door lines and the quiet marker out of one message's streamed text. */
 export class StageFilter {
@@ -167,6 +178,8 @@ export class StageFilter {
     if (stage !== null) return (out.stages.push(stage), true);
     const door = doorOn(line);
     if (door !== null) return (out.doors.push(door), true);
+    const choice = choiceOn(line);
+    if (choice !== null) return (out.choices.push(choice), true);
     const finding = this.review ? findingOn(line) : null;
     if (finding !== null) return (out.findings.push(finding), true);
     if (this.review && bare(line.trim().replace(LEAD, "")) === REVIEW_DONE) return (out.reviewed = true);

@@ -137,6 +137,22 @@ never commits, discards or stashes what is in that folder. On top of what every 
   phone stays quiet. When the worker reports that a child stopped with an error or waits on you, eris takes
   the marker out of that reply, so it always notifies you. A child that hangs without reporting is not
   detected.
+- **Audit first.** The TPM's brief tells it to run `eris tpm audit --output json` before it plans or
+  dispatches (with `--initiative` or `--project` for a scope you named, and `--review-criteria` from the
+  session's `linear` server when there is one), to repair the `tpm-apply` findings itself, to give you the
+  `operator-harmonize` and `operator-decision` findings as one short list, and to post no comment on a Linear
+  project, initiative or issue about any of them. After a child's `eris-loop` finishes it audits that
+  child's project the same way. The audit only reads (`docs/TPM.md`).
+- **Debt breaks quiet.** If a TPM turn's own text names `container-complete-unclosed`,
+  `socrates-harmonize-owed` or `stale-session`, eris takes the quiet marker out of that reply, whatever the
+  agent wrote, so it notifies you.
+- **Routine choices.** For a yes/no (apply a repair, run a harmonize) the TPM writes `eris-choice: <question>`
+  on a line by itself. eris takes the line out and asks Workbench with a form of two buttons, Approve and
+  Skip, then tells the agent the answer. At most three forms a prompt; a pick among several
+  (`eris-choice: <question> | <option> | <option>`), a host that cannot show forms and a form left unanswered
+  go to the chat. An answer is permission for that step only: eris records no gate receipt and no
+  `door-signoff` for it, and the agent is told never to use a choice for a step that cannot be undone
+  (that is `eris-door:`).
 
 ## `eris-review`
 

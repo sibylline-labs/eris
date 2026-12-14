@@ -10,14 +10,16 @@
  *    stops, and eris asks the user (doors.ts);
  *  - a reviewer is told to change and post nothing: eris posts its findings (review.ts). It asks for a
  *    Linear Review once, through the session's `linear` server when there is one, since each run bills;
- *  - a TPM is told to end a routine child report quietly and never one that needs the user.
+ *  - a TPM is told to run `eris tpm audit` before it plans, to end a routine child report quietly and never
+ *    one that needs the user, and to put a routine yes/no to the user as an `eris-choice:` line, which
+ *    records nothing.
  */
 
 import { ADVERSARIAL_REVIEW_GATE, type AcpRole, type ExecutionPolicy, GATE_FINDING_SEVERITIES, LINEAR_REVIEW_GATE, LINEAR_REVIEW_TRIGGER, type ReviewResolution, type SurfacesFile } from "eris/gates-contract";
 import { acpTargetName } from "./contract";
 import type { ReviewScope } from "./pull-request";
 import { DONE, QUIET_MARKER, type Stage } from "./stages";
-import type { ChildRouting, WorkspaceRepo } from "./tpm";
+import { QUIET_BREAKERS, type ChildRouting, type WorkspaceRepo } from "./tpm";
 
 export interface BriefInput {
   readonly exec: ExecutionPolicy;
@@ -79,6 +81,14 @@ function loopLines(i: BriefInput): string[] {
   ];
 }
 
+/** How a TPM audits before it plans: the deterministic read, and what it does with the buckets. */
+function auditLines(hasLinear: boolean): string[] {
+  return [
+    `Before you plan or dispatch anything, run \`eris tpm audit --output json\` (add \`--initiative <ref>\` or \`--project <ref>\` for the scope the user named)${hasLinear ? ", passing `--review-criteria <file>`: call the `linear` server's `list_review_criteria`, write its result to a file outside the repositories and outside /tmp" : ""}. It only reads. Its findings come in three buckets: \`tpm-apply\` is yours to repair, \`operator-harmonize\` and \`operator-decision\` are the user's: summarize them in one short list for the user.`,
+    "Post no comment on a Linear project, initiative or issue about an audit finding.",
+  ];
+}
+
 function tpmLines(i: BriefInput): string[] {
   const repos = i.repos ?? [];
   const has = (server: string): boolean => i.servers.includes(server);
@@ -94,8 +104,11 @@ function tpmLines(i: BriefInput): string[] {
           "A repository with hooks or MCP settings waits once per device for the user to trust it: if a child stops on that, tell the user which repository and wait.",
         ].join("\n")
       : "This session has no `linear_workbench` server, so you cannot start child agents: say so if the user asks for one.",
+    ...auditLines(i.servers.includes("linear")),
     `A child's report reaches you as a message. When it finished routine work and needs nothing from the user, reply with only \`${QUIET_MARKER}\` on its own line.`,
     "When a child stopped with an error, waits on the user, names a step that cannot be undone, or its pull request is ready to merge, reply without that marker, so the user is told.",
+    `When a child's \`eris-loop\` finished, run \`eris tpm audit --project <the child's project, by id or exact name> --output json\` before you reply. Repair what is \`tpm-apply\` yourself and say nothing of it (a missing Socrates capture; a review Epic with no children left, resolved): a finish with nothing else left is answered with only the quiet marker. If any finding is ${QUIET_BREAKERS.map((c) => `\`${c}\``).join(", ")}, name it in your reply and leave the quiet marker out, so the user is told.`,
+    "To put a routine yes/no to the user (apply a repair that edits Linear, run a Socrates harmonize), write `eris-choice: <the question>` on a line by itself and end your turn; eris shows Approve and Skip buttons and tells you the answer. For a pick among several, write `eris-choice: <the question> | <option> | <option>`: that is asked in the chat. At most three buttons a turn. An answer is permission for that step only: never use it for a step that cannot be undone (that is `eris-door:`).",
   ];
 }
 
@@ -142,7 +155,7 @@ export function turnNote(input: { readonly initiatives: ReadonlyArray<string>; r
     ...(input.initiatives.length === 0
       ? []
       : [
-          `The user named ${input.initiatives.length === 1 ? "an initiative" : "initiatives"}: ${input.initiatives.join(", ")}. Before you plan, read ${input.initiatives.length === 1 ? "it" : "each"} with the \`linear\` server, list its projects and their open issues${input.signedIn ? ", and run `eris socrates consult --brief --project <name>` for each project (a project that is not enrolled is skipped with a WARN)" : ""}.`,
+          `The user named ${input.initiatives.length === 1 ? "an initiative" : "initiatives"}: ${input.initiatives.join(", ")}. Before you plan, run \`eris tpm audit --initiative <ref> --output json\` for ${input.initiatives.length === 1 ? "it" : "each"} (with \`--review-criteria <file>\` when the \`linear\` server gave you the criteria), summarize its three buckets, post no comment on a Linear container about them, then read ${input.initiatives.length === 1 ? "it" : "each"} with the \`linear\` server, list its projects and their open issues${input.signedIn ? ", and run `eris socrates consult --brief --project <name>` for each project (a project that is not enrolled is skipped with a WARN)" : ""}.`,
         ]),
     ...input.children.slice(0, ROUTE_LINES_MAX).map((c) => `For ${c.issue}: end its task with the line "${c.words.replaceAll('"', "'")}"${c.model === undefined ? "" : ` and pass \`model: "${c.model}"\` to \`spawn_agent\``}.`),
   ];
