@@ -15,8 +15,11 @@
  *  - an `eris-stage:` line in the agent's message becomes a `plan` update;
  *  - an `eris-door:` line ends in a form to the host once the turn is over, and the answer goes back to
  *    the agent in a follow-up prompt before the host's prompt is answered (doors.ts);
+ *  - an `eris-choice:` line becomes a two-button form like a door, but nothing is recorded: the answer only
+ *    goes back to the agent (choices.ts);
  *  - the worker's quiet marker is taken out of the message and put back at the end, unless the prompt
- *    was a child's error or question report.
+ *    was a child's error or question report, or a TPM's own text names an audit check that needs the
+ *    operator (`QUIET_BREAKERS`).
  *
  * Invariants:
  *  - a line nothing changed is forwarded as it came, so a field the contract does not know survives;
@@ -44,6 +47,7 @@ import { type AcpRole, ADVERSARIAL_REVIEW_GATE, parseRoutingOverride, resolveExe
 import { type Duplex, eachLine, type Line } from "../../src/cli/gateway";
 import { brief, turnNote } from "./brief";
 import { escalation, type SessionContext } from "./context";
+import { chatChoice, type Choice, CHOICE_FORM_TIMEOUT_MS, choiceFollowUp, choiceForm, CHOICES_PER_PROMPT, isBinary, parseChoice, readChoice, shown, type ChoiceAnswer } from "./choices";
 import { chatQuestion, type Door, DOOR_FORM_TIMEOUT_MS, DOORS_PER_PROMPT, followUp, formMessage, parseDoor } from "./doors";
 import {
   ACP_ERRORS,
@@ -76,7 +80,7 @@ import { AUTO_MODEL, configOptionsOf, effortOption, hostOptions, matchModel, mod
 import { type PullRef, pullRefIn, type ReviewScope } from "./pull-request";
 import type { PublishInput } from "./review";
 import { planUpdate, QUIET_MARKER, type Stage, StageFilter, stagesOf, type Taken } from "./stages";
-import { childReport, initiativeRefs, issueIn, splitWords, type Workspace, type WorkspaceRepo } from "./tpm";
+import { breakerIn, childReport, initiativeRefs, issueIn, splitWords, type Workspace, type WorkspaceRepo } from "./tpm";
 
 /** The requests that open a session. */
 const OPENS = new Set(["session/new", "session/load", "session/resume", "session/fork"]);
@@ -154,6 +158,10 @@ interface Session {
   repos: ReadonlyArray<WorkspaceRepo> | undefined;
   /** This turn's doors, as the agent wrote them. */
   doors: string[];
+  /** This turn's choices, as the agent wrote them. */
+  choices: string[];
+  /** This turn's text so far, to tell whether a quiet turn may stay quiet. */
+  said: string;
   /** This turn's message carried the quiet marker. */
   quiet: boolean;
   /** Why this turn must notify the operator, when it must. */
@@ -188,6 +196,8 @@ const newSession = (cwd: string, servers: ReadonlyArray<string>, role: AcpRole):
   briefed: null,
   repos: undefined,
   doors: [],
+  choices: [],
+  said: "",
   quiet: false,
   loud: null,
   pull: undefined,
@@ -199,6 +209,9 @@ const newSession = (cwd: string, servers: ReadonlyArray<string>, role: AcpRole):
   reviewed: false,
   dropped: 0,
 });
+
+/** How much of a turn's text is kept to look for a check that breaks quiet. */
+const SAID_MAX = 64_000;
 
 const okOr = <A, E>(r: Result.Result<A, E>): A | null => (Result.isFailure(r) ? null : r.success);
 /** The id of a request too long to read, from its first bytes. */
@@ -218,7 +231,7 @@ export const runProxy = fn("Acp.proxy")(function* (io: ProxyInput) {
   const workspaces = new Map<JsonRpcId, ReadonlyArray<WorkspaceRepo>>();
   /** The proxy's own requests to the host (door forms), by id. */
   const hostOwn = new Map<JsonRpcId, Deferred.Deferred<JsonRpcSuccess | JsonRpcFailure>>();
-  /** The door forms waiting on each session, so a cancel ends them. */
+  /** The door and choice forms waiting on each session, so a cancel ends them. */
   const doorWaits = new Map<string, Deferred.Deferred<void>>();
   /** The proxy's own prompts to the runtime, by id: their session's text is flushed when they end. */
   const ownPrompts = new Map<JsonRpcId, string>();
@@ -292,6 +305,22 @@ export const runProxy = fn("Acp.proxy")(function* (io: ProxyInput) {
     return got._tag === "None" ? ("cancelled" as DoorSignoff) : readDoorSignoff(got.value);
   });
 
+  /** Ask the host a yes/no choice; `cancelled` on any answer that is not a decision, a timeout or a cancel. */
+  const askChoice = fn("Acp.askChoice")(function* (sessionId: string, choice: Choice) {
+    const id = `eris:${nextOwn++}`;
+    const reply = yield* Deferred.make<JsonRpcSuccess | JsonRpcFailure>();
+    const cancelled = yield* Deferred.make<void>();
+    hostOwn.set(id, reply);
+    doorWaits.set(sessionId, cancelled);
+    toHost({ jsonrpc: "2.0", id, method: "elicitation/create", params: choiceForm(sessionId, choice) });
+    const got = yield* Effect.raceFirst(Deferred.await(reply).pipe(Effect.map((r) => ("error" in r ? null : r.result))), Deferred.await(cancelled).pipe(Effect.as(null))).pipe(
+      Effect.timeoutOption(CHOICE_FORM_TIMEOUT_MS),
+    );
+    hostOwn.delete(id);
+    doorWaits.delete(sessionId);
+    return got._tag === "None" ? ("cancelled" as ChoiceAnswer) : readChoice(got.value);
+  });
+
   /** The review this prompt gets: what it is of, the mechanism, and the checkout as it was. */
   const reviewFor = fn("Acp.reviewFor")(function* (s: Session, c: SessionContext, raw: string, asked: ReviewMechanism | undefined) {
     const named = pullRefIn(raw);
@@ -320,6 +349,8 @@ export const runProxy = fn("Acp.proxy")(function* (io: ProxyInput) {
     if (Result.isFailure(read)) return refuse(frame.id, ACP_ERRORS.internal, `${read.failure.slug}: ${read.failure.what} ${read.failure.fix}`);
     const c = read.success;
     s.doors = [];
+    s.choices = [];
+    s.said = "";
     s.quiet = false;
     const raw = params.prompt.filter((b) => b.type === "text").at(-1)?.text ?? "";
     const report = childReport(raw);
@@ -487,6 +518,8 @@ export const runProxy = fn("Acp.proxy")(function* (io: ProxyInput) {
     if (got.text !== "") update(sessionId, { ...s.lastChunk, sessionUpdate: "agent_message_chunk", content: { type: "text", text: got.text } });
     moveTo(sessionId, s, got.stages);
     s.doors.push(...got.doors);
+    s.choices.push(...got.choices);
+    s.said = (s.said + got.text).slice(-SAID_MAX);
     s.findings.push(...got.findings);
     if (got.reviewed) s.reviewed = true;
     if (got.quiet) s.quiet = true;
@@ -495,16 +528,29 @@ export const runProxy = fn("Acp.proxy")(function* (io: ProxyInput) {
 
   /** The end of a host prompt's turn: the quiet marker back when the turn may end quietly, then the answer. */
   const endTurn = (req: JsonRpcRequest, sessionId: string, s: Session, frame: JsonRpcSuccess | JsonRpcFailure): void => {
+    if (s.quiet && s.loud === null && io.role === "tpm") {
+      const breaker = breakerIn(s.said);
+      if (breaker !== null) {
+        s.loud = `the audit found ${breaker}`;
+        thought(sessionId, `Eris: ${s.loud}, so this turn will notify you.`);
+      }
+    }
     if (s.quiet && s.loud === null) say(sessionId, s, `\n\n${QUIET_MARKER}\n`);
     s.quiet = false;
     if ("error" in frame) return refuse(req.id, frame.error.code, frame.error.message);
     answer(req.id, frame.result);
   };
 
-  /** Ask the host about each door the turn named, tell the agent the answer, and end the host's prompt. */
+  /** Ask the host about each door and choice the turn named, tell the agent the answer, and end the host's prompt. */
   const doorRound = fn("Acp.doorRound")(function* (req: JsonRpcRequest, sessionId: string, s: Session, first: JsonRpcSuccess | JsonRpcFailure) {
     let last = first;
-    for (let n = 0; !("error" in last) && s.doors.length > 0; n++) {
+    for (let n = 0; !("error" in last) && (s.doors.length > 0 || s.choices.length > 0); n++) {
+      if (s.doors.length === 0) {
+        const text = yield* choiceRound(sessionId, s);
+        if (text === null) break;
+        last = yield* ownPrompt(sessionId, text);
+        continue;
+      }
       const door = parseDoor(s.doors[0]!);
       s.doors = [];
       s.loud = s.loud ?? "a step that cannot be undone waits on you";
@@ -522,6 +568,33 @@ export const runProxy = fn("Acp.proxy")(function* (io: ProxyInput) {
       last = yield* ownPrompt(sessionId, followUp(door, decision, recorded));
     }
     endTurn(req, sessionId, s, last);
+  });
+
+  /** Put each choice the turn named to the host, or the chat; the agent's follow-up prompt text, or null when none was asked. */
+  const choiceRound = fn("Acp.choiceRound")(function* (sessionId: string, s: Session) {
+    const batch = s.choices.map(parseChoice);
+    s.choices = [];
+    s.loud = s.loud ?? "a choice waits on you";
+    const answered: Array<{ choice: Choice; answer: ChoiceAnswer | "chat" }> = [];
+    let forms = 0;
+    for (const raw of batch) {
+      const choice = shown(raw);
+      if (choice === null) {
+        say(sessionId, s, "\n\nThe agent asked a question that looked like it held a credential, so it was not shown.\n");
+        continue;
+      }
+      if (!hostForms || !isBinary(choice) || forms >= CHOICES_PER_PROMPT) {
+        say(sessionId, s, chatChoice(choice, !hostForms ? "this app cannot show a form" : !isBinary(choice) ? "a pick among several" : "too many forms in one turn"));
+        answered.push({ choice, answer: "chat" });
+        continue;
+      }
+      forms++;
+      const answer = yield* askChoice(sessionId, choice);
+      thought(sessionId, `Eris: ${choice.question}: ${answer}.`);
+      if (answer === "cancelled") say(sessionId, s, chatChoice(choice, "the form was not answered"));
+      answered.push({ choice, answer: answer === "cancelled" ? "chat" : answer });
+    }
+    return answered.length === 0 ? null : choiceFollowUp(answered);
   });
 
   /** Post the review the turn finished, say so, and end the host's prompt. */
@@ -605,7 +678,7 @@ export const runProxy = fn("Acp.proxy")(function* (io: ProxyInput) {
             s.dropped = s.findings.length;
           }
           s.findings = [];
-          if (s.doors.length > 0) return void (yield* Effect.forkChild(doorRound(req, sessionId!, s, frame)));
+          if (s.doors.length > 0 || s.choices.length > 0) return void (yield* Effect.forkChild(doorRound(req, sessionId!, s, frame)));
           if (s.quiet) return endTurn(req, sessionId!, s, frame);
         }
       }
