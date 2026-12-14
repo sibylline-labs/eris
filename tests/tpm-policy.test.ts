@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it, setDefaultTimeout } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import * as Result from "effect/Result";
-import { decodeResult, DoctrinePolicy, effectiveTpmPolicy, TPM_POLICY_DEFAULTS } from "eris/gates-contract";
+import { decodeResult, DoctrinePolicy, effectiveTpmPolicy, TPM_POLICY_DEFAULTS, TpmPolicy, undocumented } from "eris/gates-contract";
 import { REPO, type Sandbox, sandbox } from "./helpers/blackbox";
 
 setDefaultTimeout(60_000);
@@ -68,5 +68,10 @@ describe("policy.tpm", () => {
     expect(effectiveTpmPolicy(undefined)).toEqual(TPM_POLICY_DEFAULTS);
     expect(effectiveTpmPolicy({ tpm: { pulse_days: 3 } })).toEqual({ ...TPM_POLICY_DEFAULTS, pulse_days: 3 });
     expect(TPM_POLICY_DEFAULTS).toEqual({ pulse_days: 7, harmonize_days: 3, harmonize_min_children: 5, stale_wip_days: 5, capture_days: 7, exempt_labels: [] });
+  });
+
+  // admits: a field with no description ships an unexplained control (a consumer's explain lint fails on a pin bump); annotations are runtime AST values no type sees.
+  it("explains every field, array items included", () => {
+    expect(undocumented(TpmPolicy, "policy.tpm")).toEqual([]);
   });
 });
