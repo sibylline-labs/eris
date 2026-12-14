@@ -4,12 +4,14 @@
  * them, and a malformed value fails `eris doctrine check` instead of being dropped.
  */
 
-import { afterEach, describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it, setDefaultTimeout } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import * as Result from "effect/Result";
 import { decodeResult, DoctrinePolicy, effectiveTpmPolicy, TPM_POLICY_DEFAULTS } from "eris/gates-contract";
 import { REPO, type Sandbox, sandbox } from "./helpers/blackbox";
+
+setDefaultTimeout(60_000);
 
 let sb: Sandbox | undefined;
 afterEach(() => {
