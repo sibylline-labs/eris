@@ -1036,7 +1036,8 @@
           "exempt_labels": {
             "type": "array",
             "items": {
-              "type": "string"
+              "type": "string",
+              "description": "A container label name."
             },
             "description": "Container labels exempt from pulse cadence checks (at most 50). Guards against intake or archive containers that never take status updates flooding the audit. Stricter: Fewer exemptions: every container is held to the pulse cadence. Looser: More exemptions: labelled containers can go quiet without a finding.",
             "x-eris-explain": {
