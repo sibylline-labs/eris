@@ -1248,6 +1248,31 @@ block differs from the one compiled now, the file has no block, or it is
 missing. Nothing was written. Fix: run the same command without `--check` and
 commit the file it writes.
 
+### tpm-audit-bad-input
+
+`eris tpm audit` could not read its input: a `--snapshot` file that is missing,
+not JSON or not a `tpm-audit/v1` snapshot; a `--review-criteria` file it cannot
+read; a `--repo` that is not a git checkout; a reference that names no
+initiative or project; an unreadable doctrine file; or two scope flags at once.
+Nothing was audited, and the exit is 2, never a clean 0. Fix: pass the one scope
+and a readable file the line names (docs/TPM.md).
+
+### tpm-audit-truncated
+
+`eris tpm audit` reached one of its ceilings: more than 20 initiatives under the
+one named, more pages of projects or of one project's issues than an audit
+reads, more than 100 projects, or more findings than one report holds. Part of a
+scope is never audited as the whole of it, so nothing was printed and the exit
+is 2. Fix: narrow the scope (`--project`, or a sub-initiative).
+
+### tpm-audit-leg-failed
+
+A read `eris tpm audit` needs for its scope failed: the gateway was unreachable,
+answered an error, or answered with a shape the audit cannot decode. An optional
+leg (Socrates, gh, Review Criteria) that fails is listed in `skipped_legs`
+instead; this slug is only for the scope's own read. Exit 3. Fix: re-run once
+the gateway answers; if the line names a shape, update eris.
+
 ### socrates-export-refused
 
 `eris socrates export-review` wrote nothing: a doc has no `## Current` section,

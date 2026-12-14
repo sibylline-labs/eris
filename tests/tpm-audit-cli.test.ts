@@ -1,0 +1,174 @@
+/**
+ * `eris tpm audit` as an outside caller sees it: exit status, stdout and stderr, and the requests a
+ * loopback gateway received. Pins the exit contract (0 clean, 1 findings, 2 unreadable input,
+ * truncation or a strict skip, 3 a failed required read), the standalone mode with no login and no
+ * network, and that the audit only ever reads.
+ */
+
+import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from "bun:test";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import * as Result from "effect/Result";
+import { decodeTpmAuditReport } from "../plugins/tpm/contract";
+import { fakeProject, fakeSnapshot } from "../plugins/tpm/fakes";
+import { sandbox } from "./helpers/blackbox";
+import { TOKEN } from "./helpers/socrates-fake";
+
+setDefaultTimeout(60_000);
+
+const report = (stdout: string) => {
+  const r = decodeTpmAuditReport(JSON.parse(stdout));
+  if (Result.isFailure(r)) throw new Error(r.failure.message);
+  return r.success;
+};
+
+function gitRepo(dir: string, opts: { reviewed: boolean }) {
+  mkdirSync(dir, { recursive: true });
+  spawnSync("git", ["init", "-q", dir]);
+  if (opts.reviewed) {
+    writeFileSync(join(dir, ".gitattributes"), "src/** review-core\n");
+    writeFileSync(join(dir, "REVIEW.md"), "# Review\n");
+  }
+}
+
+describe("eris tpm audit: standalone, no login, no network", () => {
+  // admits: boundary-io: signed out, the audit must still run every local check, name the legs it skipped, and never exit 0 under --strict; observed as exit codes and skipped_legs in the JSON report.
+  it("audits a local repo, lists the skipped legs and promotes them under --strict", async () => {
+    const sb = sandbox("eris-tpm-");
+    const repo = join(sb.dir, "repo");
+    gitRepo(repo, { reviewed: true });
+    const clean = await sb.run(["tpm", "audit", "--output", "json"], { cwd: repo });
+    expect(clean.status).toBe(0);
+    const r = report(clean.stdout);
+    expect(r.findings).toEqual([]);
+    expect(r.skipped_legs.map((l) => l.leg)).toEqual(["linear", "socrates"]);
+    expect(clean.stderr).toContain("WARN tpm audit skipped linear");
+
+    const strict = await sb.run(["tpm", "audit", "--strict", "--output", "json"], { cwd: repo });
+    expect(strict.status).toBe(2);
+    expect(report(strict.stdout).exit).toBe(2);
+
+    const bare = join(sb.dir, "bare");
+    gitRepo(bare, { reviewed: false });
+    const found = await sb.run(["tpm", "audit"], { cwd: bare });
+    expect(found.status).toBe(1);
+    expect(found.stdout).toContain("review-md-missing");
+    expect(found.stdout).toContain("review-gitattributes-missing");
+  });
+
+  // admits: boundary-io: a Linear scope with no login must fail closed (exit 3), never fall back to a local-only audit that reads as clean.
+  it("refuses a Linear scope without a login", async () => {
+    const sb = sandbox("eris-tpm-");
+    const r = await sb.run(["tpm", "audit", "--project", "p1"]);
+    expect(r.status).toBe(3);
+    expect(r.stderr).toContain("slug: eris-login-required");
+    expect(r.stdout).toBe("");
+  });
+
+  // admits: boundary-io: an unreadable or malformed --snapshot (or two scopes) must exit 2 with the slug, never audit an empty snapshot as clean.
+  it("fails closed on bad input", async () => {
+    const sb = sandbox("eris-tpm-");
+    writeFileSync(join(sb.dir, "bad.json"), "{not json");
+    writeFileSync(join(sb.dir, "wrong.json"), JSON.stringify({ ...fakeSnapshot(), version: "tpm-audit/v9" }));
+    for (const args of [
+      ["--snapshot", "missing.json"],
+      ["--snapshot", "bad.json"],
+      ["--snapshot", "wrong.json"],
+      ["--snapshot", "wrong.json", "--project", "p1"],
+    ]) {
+      const r = await sb.run(["tpm", "audit", ...args]);
+      expect(r.status).toBe(2);
+      expect(r.stderr).toContain("slug: tpm-audit-bad-input");
+      expect(r.stdout).toBe("");
+    }
+  });
+
+  // admits: integration: a saved snapshot is audited offline at its own taken_at, so the same file always gives the same findings and exit; observed as a decoded report.
+  it("audits a saved snapshot deterministically", async () => {
+    const sb = sandbox("eris-tpm-");
+    const snap = fakeSnapshot({ projects: [fakeProject({ updates: 0, last_update_at: null, issues: { triage: 0, backlog: 0, unstarted: 0, started: 0, done: 4, canceled: 1 } })] });
+    writeFileSync(join(sb.dir, "snap.json"), JSON.stringify(snap));
+    const a = await sb.run(["tpm", "audit", "--snapshot", "snap.json", "--output", "json"]);
+    const b = await sb.run(["tpm", "audit", "--snapshot", "snap.json", "--output", "json"]);
+    expect(a.status).toBe(1);
+    expect(a.stdout).toBe(b.stdout);
+    expect(report(a.stdout).findings.map((f) => f.id)).toEqual(["container-complete-unclosed", "pulse-missing"]);
+  });
+});
+
+describe("eris tpm audit: signed in, against a loopback gateway", () => {
+  const seen: string[] = [];
+  let truncate = false;
+  let server: ReturnType<typeof Bun.serve>;
+  const page = (key: string, nodes: unknown[], more = false) => Response.json({ [key]: { nodes, pageInfo: { hasNextPage: more, endCursor: more ? "next" : null } }, contract_version: "linear-contract/v1" });
+  const project = {
+    id: "11111111-1111-1111-1111-111111111111",
+    name: "Example project",
+    url: "https://tracker.example/project/example",
+    description: "summary",
+    priority: 2,
+    progress: 1,
+    startedAt: "2026-11-01T00:00:00.000Z",
+    lastUpdate: { createdAt: "2026-12-10T00:00:00.000Z" },
+    lead: { id: "u1" },
+    status: { type: "started", name: "In Progress" },
+    labels: { nodes: [], pageInfo: { hasNextPage: false } },
+  };
+  const issue = (key: string, type: string) => ({
+    identifier: key,
+    title: `ship ${key}`,
+    url: `https://tracker.example/issue/${key}`,
+    createdAt: "2026-11-01T00:00:00.000Z",
+    updatedAt: "2026-12-01T00:00:00.000Z",
+    priority: 2,
+    state: { name: type === "completed" ? "Done" : "Backlog", type },
+    project: { id: project.id, name: project.name },
+    labels: { nodes: [], pageInfo: { hasNextPage: false } },
+  });
+
+  beforeAll(() => {
+    server = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      fetch(req) {
+        const url = new URL(req.url);
+        seen.push(`${req.method} ${url.pathname}`);
+        if (url.pathname === "/v1/linear/projects") return page("projects", [project], truncate);
+        if (url.pathname === "/v1/linear/issues") return page("issues", [issue("ABC-1", "completed"), issue("ABC-2", "completed")]);
+        if (url.pathname === "/v1/socrates/settings") return Response.json({ enrolment: { projects: [{ id: project.id }] } });
+        if (url.pathname === "/v1/socrates/status") return Response.json({ pending_candidates: 0, open_epics: [{ epic: "ABC-9", project: project.name, open_children: 0 }] });
+        return new Response("no", { status: 404 });
+      },
+    });
+  });
+  afterAll(() => server.stop(true));
+
+  const signedIn = () => ({ ERIS_YAKS_URL: `http://127.0.0.1:${server.port}`, ERIS_YAKS_TOKEN: TOKEN });
+
+  // admits: integration: the gateway legs map Linear and Socrates replies onto the snapshot the engine reads, and the audit only ever sends GET; observed as findings and the recorded request methods.
+  it("reads a project and its Socrates state, with GET only", async () => {
+    const sb = sandbox("eris-tpm-");
+    seen.length = 0;
+    truncate = false;
+    const r = await sb.run(["tpm", "audit", "--project", project.id, "--output", "json"], { env: signedIn() });
+    expect(r.stderr).toBe("");
+    expect(r.status).toBe(1);
+    const ids = report(r.stdout).findings.map((f) => `${f.id} ${f.ref}`);
+    expect(ids).toContain("container-complete-unclosed Example project");
+    expect(ids).toContain("socrates-epic-ready-to-resolve ABC-9");
+    expect(ids).toContain("socrates-graduation-pending Example project");
+    expect(seen.length).toBeGreaterThan(0);
+    expect(seen.every((s) => s.startsWith("GET "))).toBe(true);
+  });
+
+  // admits: boundary-io: a walk past its page ceiling must fail closed as truncated (exit 2), never audit the pages it read as the whole scope.
+  it("fails closed past the page ceiling", async () => {
+    const sb = sandbox("eris-tpm-");
+    truncate = true;
+    const r = await sb.run(["tpm", "audit", "--project", project.id], { env: signedIn() });
+    expect(r.status).toBe(2);
+    expect(r.stderr).toContain("slug: tpm-audit-truncated");
+    expect(r.stdout).toBe("");
+  });
+});

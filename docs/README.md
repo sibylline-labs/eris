@@ -26,6 +26,7 @@ Start with the [repo README](../README.md) for install and quickstart; come here
 | [ORG-SKILLS.md](ORG-SKILLS.md) | `eris org-skills install` | Install the org's skills repo for Claude Code and OpenCode |
 | [COMPLETION.md](COMPLETION.md) | `eris completion bash\|zsh` | Shell tab completion: install and the derived command tree |
 | [SKILLS.md](SKILLS.md) | `eris skills install`, `eris skills lint`, `eris docs` | Install the agent skills this build publishes; check skills against their kind's contract; print the verb reference (`--json` for agents) |
+| [TPM.md](TPM.md) | `eris tpm audit` | A read-only hygiene audit of initiatives, projects, Socrates capture and review setup |
 | [UPDATE.md](UPDATE.md) | `eris --version`, `eris update` | Which build this is, and replacing a binary with the newest release after checking it |
 
 ## Developing Eris

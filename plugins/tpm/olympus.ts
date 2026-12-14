@@ -1,0 +1,346 @@
+/**
+ * olympus.ts — the optional signed-in read adapter: initiatives, projects and their issues from the
+ * gateway's `/v1/linear` reads, and enrolment and review Epics from `/v1/socrates`, mapped onto the
+ * audit snapshot. Every call is a GET on the `eris login` bearer.
+ *
+ * Invariants:
+ *  - reads only: this module sends GET and nothing else;
+ *  - every reply is decoded through a Schema before it is used; a reply that does not decode is a
+ *    failed leg (`bad-reply`), never an empty one;
+ *  - every walk is bounded (`PAGE_CEILINGS`): past a ceiling the leg fails as `truncated`, so part of
+ *    an initiative is never audited as the whole of it;
+ *  - issue rows are read only for projects that are not completed or canceled.
+ */
+
+import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
+import { decodeResult } from "eris/gates-contract";
+import { httpAnswer, jsonOf } from "../../src/cli/gateway";
+import { TPM_INITIATIVE_STATUSES, TPM_LIMITS, TPM_PROJECT_STATES, type TpmInitiative, type TpmIssue, type TpmProject, type TpmReviewEpic, type TpmSocrates } from "./contract";
+
+/** The page ceilings one audit may spend: at most 20 initiative reads, 10 project pages, 40 issue pages per project. */
+export const PAGE_CEILINGS = { initiatives: 20, projectPages: 10, issuePagesPerProject: 40 } as const;
+
+export interface Gateway {
+  readonly url: string;
+  readonly token: string;
+  readonly fetch?: typeof globalThis.fetch | undefined;
+}
+
+export type LegFailure = { readonly kind: "unauthorized" | "unreachable" | "bad-reply" | "not-found" | "truncated"; readonly what: string };
+export type Leg<A> = { readonly ok: true; readonly value: A } | { readonly ok: false; readonly failure: LegFailure };
+
+const PageInfo = Schema.Struct({ hasNextPage: Schema.Boolean, endCursor: Schema.optionalKey(Schema.NullOr(Schema.String)) });
+const connection = <S extends Schema.Top>(node: S) => Schema.Struct({ nodes: Schema.Array(node), pageInfo: PageInfo });
+const Opt = Schema.optionalKey(Schema.NullOr(Schema.String));
+const Named = Schema.Struct({ name: Schema.String });
+const UpdateRef = Schema.Struct({ createdAt: Schema.String });
+
+const WireInitiative = Schema.Struct({
+  id: Schema.String,
+  name: Schema.String,
+  url: Schema.String,
+  status: Schema.String,
+  health: Opt,
+  healthUpdatedAt: Opt,
+  priority: Schema.optionalKey(Schema.Number),
+  targetDate: Opt,
+  startedAt: Opt,
+  completedAt: Opt,
+  lastUpdate: Schema.optionalKey(Schema.NullOr(UpdateRef)),
+  subInitiatives: connection(Schema.Struct({ id: Schema.String, status: Schema.String })),
+  projects: connection(Schema.Struct({ id: Schema.String })),
+  initiativeUpdates: connection(UpdateRef),
+});
+const InitiativesReply = Schema.Struct({ initiatives: connection(WireInitiative) });
+
+const WireProject = Schema.Struct({
+  id: Schema.String,
+  name: Schema.String,
+  url: Schema.String,
+  description: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  targetDate: Opt,
+  priority: Schema.optionalKey(Schema.Number),
+  progress: Schema.optionalKey(Schema.Number),
+  startedAt: Opt,
+  completedAt: Opt,
+  canceledAt: Opt,
+  lastUpdate: Schema.optionalKey(Schema.NullOr(UpdateRef)),
+  lead: Schema.optionalKey(Schema.NullOr(Schema.Struct({ id: Schema.String }))),
+  status: Schema.Struct({ type: Schema.String, name: Schema.String }),
+  labels: connection(Named),
+  initiatives: Schema.optionalKey(connection(Schema.Struct({ id: Schema.String }))),
+});
+const ProjectsReply = Schema.Struct({ projects: connection(WireProject) });
+
+const Key = Schema.Struct({ identifier: Schema.String });
+const WireIssue = Schema.Struct({
+  identifier: Schema.String,
+  title: Schema.String,
+  url: Schema.String,
+  description: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  createdAt: Schema.String,
+  updatedAt: Schema.String,
+  estimate: Schema.optionalKey(Schema.NullOr(Schema.Number)),
+  priority: Schema.optionalKey(Schema.Number),
+  completedAt: Opt,
+  projectMilestone: Schema.optionalKey(Schema.NullOr(Named)),
+  state: Schema.Struct({ name: Schema.String, type: Schema.String }),
+  project: Schema.optionalKey(Schema.NullOr(Schema.Struct({ id: Schema.String, name: Schema.String }))),
+  parent: Schema.optionalKey(Schema.NullOr(Schema.Struct({ identifier: Schema.String }))),
+  labels: connection(Named),
+  relations: Schema.optionalKey(connection(Schema.Struct({ type: Schema.String, relatedIssue: Key }))),
+  inverseRelations: Schema.optionalKey(connection(Schema.Struct({ type: Schema.String, issue: Key }))),
+  comments: Schema.optionalKey(connection(Schema.Struct({ createdAt: Schema.String, body: Schema.String }))),
+});
+const IssuesReply = Schema.Struct({ issues: connection(WireIssue) });
+
+const SettingsReply = Schema.Struct({ enrolment: Schema.Struct({ projects: Schema.Array(Schema.Struct({ id: Schema.String })) }) });
+const StatusReply = Schema.Struct({
+  pending_candidates: Schema.Number,
+  oldest_pending_at: Opt,
+  open_epics: Schema.Array(Schema.Struct({ epic: Schema.String, project: Schema.optionalKey(Schema.NullOr(Schema.String)), project_id: Opt, day: Opt, open_children: Schema.Number })),
+});
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** One GET, decoded; any non-2xx, unreachable host or undecodable body is a failed leg. */
+async function get<S extends Schema.Top>(gw: Gateway, path: string, query: Record<string, string>, schema: S, what: string): Promise<Leg<S["Type"]>> {
+  const url = new URL(path, gw.url);
+  for (const [k, v] of Object.entries(query)) url.searchParams.set(k, v);
+  const got = await httpAnswer({ method: "GET", url: url.toString(), headers: { authorization: `Bearer ${gw.token}`, accept: "application/json" }, timeoutMs: 60_000, maxBytes: 16 * 1024 * 1024, fetch: gw.fetch });
+  if (got.kind !== "answer") return { ok: false, failure: { kind: "unreachable", what: `${what}: ${got.kind === "timeout" ? "timed out" : got.message}` } };
+  if (got.status === 401) return { ok: false, failure: { kind: "unauthorized", what: `${what}: the gateway refused the login (401)` } };
+  if (got.status === 404) return { ok: false, failure: { kind: "not-found", what: `${what}: not found (404)` } };
+  if (got.status < 200 || got.status > 299) return { ok: false, failure: { kind: "bad-reply", what: `${what}: HTTP ${got.status}` } };
+  if (got.truncated) return { ok: false, failure: { kind: "truncated", what: `${what}: the reply passed the size cap` } };
+  const decoded = decodeResult(schema, jsonOf(got.text));
+  return Result.isSuccess(decoded) ? { ok: true, value: decoded.success } : { ok: false, failure: { kind: "bad-reply", what: `${what}: ${decoded.failure.message}` } };
+}
+
+const legFail = <A>(kind: LegFailure["kind"], what: string): Leg<A> => ({ ok: false, failure: { kind, what } });
+
+const instant = (s: string | null | undefined): string | null => {
+  if (s === null || s === undefined) return null;
+  const ms = Date.parse(s);
+  return Number.isNaN(ms) ? null : new Date(ms).toISOString();
+};
+const day = (s: string | null | undefined): string | null => (s != null && /^\d{4}-\d{2}-\d{2}/.test(s) ? s.slice(0, 10) : null);
+const priority = (n: number | undefined): number => (n !== undefined && Number.isInteger(n) && n >= 0 && n <= 4 ? n : 0);
+
+// --- Linear -------------------------------------------------------------------------------------
+
+type WireInit = typeof WireInitiative.Type;
+
+function initiativeOf(w: WireInit): TpmInitiative | string {
+  const status = (TPM_INITIATIVE_STATUSES as readonly string[]).includes(w.status) ? (w.status as TpmInitiative["status"]) : null;
+  if (status === null) return `initiative ${w.name}: unknown status '${w.status}'`;
+  if (w.projects.pageInfo.hasNextPage || w.subInitiatives.pageInfo.hasNextPage) return `initiative ${w.name}: more projects or sub-initiatives than one read holds`;
+  const last = instant(w.lastUpdate?.createdAt ?? w.initiativeUpdates.nodes[0]?.createdAt);
+  return {
+    id: w.id,
+    name: w.name,
+    url: w.url,
+    status,
+    priority: priority(w.priority),
+    health: w.health ?? null,
+    target_date: day(w.targetDate),
+    started_at: instant(w.startedAt),
+    completed_at: instant(w.completedAt),
+    health_updated_at: instant(w.healthUpdatedAt),
+    last_update_at: last,
+    updates: w.initiativeUpdates.nodes.length > 0 ? w.initiativeUpdates.nodes.length : last !== null ? 1 : 0,
+    project_ids: w.projects.nodes.map((p) => p.id),
+    sub_initiative_ids: w.subInitiatives.nodes.filter((s) => s.status !== "Completed").map((s) => s.id),
+    labels: [],
+  };
+}
+
+/** The initiative `ref` and every sub-initiative under it, breadth first, at most `PAGE_CEILINGS.initiatives` reads. */
+export async function readInitiatives(gw: Gateway, ref: string): Promise<Leg<TpmInitiative[]>> {
+  const out: TpmInitiative[] = [];
+  const queue = [ref];
+  const seen = new Set<string>();
+  let reads = 0;
+  while (queue.length > 0) {
+    const id = queue.shift() as string;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    if (++reads > PAGE_CEILINGS.initiatives) return legFail("truncated", `initiative ${ref}: more than ${PAGE_CEILINGS.initiatives} initiatives under it`);
+    const got = await get(gw, "/v1/linear/initiatives", { id }, InitiativesReply, `initiative ${id}`);
+    if (!got.ok) return got;
+    const node = got.value.initiatives.nodes[0];
+    if (node === undefined) return legFail("not-found", `initiative ${id}: not found`);
+    seen.add(node.id);
+    const mapped = initiativeOf(node);
+    if (typeof mapped === "string") return legFail(mapped.includes("more") ? "truncated" : "bad-reply", mapped);
+    out.push(mapped);
+    queue.push(...mapped.sub_initiative_ids);
+  }
+  return { ok: true, value: out };
+}
+
+type WireProj = typeof WireProject.Type;
+
+function projectOf(w: WireProj, issues: readonly TpmIssue[]): TpmProject | string {
+  const state = (TPM_PROJECT_STATES as readonly string[]).includes(w.status.type) ? (w.status.type as TpmProject["state"]) : null;
+  if (state === null) return `project ${w.name}: unknown status type '${w.status.type}'`;
+  const counts = { triage: 0, backlog: 0, unstarted: 0, started: 0, done: 0, canceled: 0 };
+  for (const i of issues) {
+    const t = i.state.type;
+    if (t === "completed") counts.done++;
+    else if (t === "canceled" || t === "duplicate") counts.canceled++;
+    else if (t === "triage" || t === "backlog" || t === "unstarted" || t === "started") counts[t]++;
+  }
+  const last = instant(w.lastUpdate?.createdAt);
+  return {
+    id: w.id,
+    name: w.name,
+    url: w.url,
+    state,
+    priority: priority(w.priority),
+    progress: Math.min(1, Math.max(0, w.progress ?? 0)),
+    lead_id: w.lead?.id ?? null,
+    has_summary: (w.description ?? "").trim() !== "",
+    target_date: day(w.targetDate),
+    started_at: instant(w.startedAt),
+    completed_at: instant(w.completedAt),
+    canceled_at: instant(w.canceledAt),
+    health_updated_at: last,
+    last_update_at: last,
+    updates: last !== null ? 1 : 0,
+    transitions: [],
+    initiative_ids: w.initiatives?.nodes.map((i) => i.id) ?? [],
+    labels: w.labels.nodes.map((l) => l.name).slice(0, TPM_LIMITS.labels),
+    issues: counts,
+  };
+}
+
+function issueOf(w: typeof WireIssue.Type): TpmIssue {
+  return {
+    key: w.identifier,
+    title: w.title,
+    url: w.url,
+    state: { name: w.state.name, type: w.state.type },
+    priority: priority(w.priority),
+    estimate: w.estimate ?? null,
+    labels: w.labels.nodes.map((l) => l.name).slice(0, TPM_LIMITS.labels),
+    created_at: instant(w.createdAt) ?? new Date(0).toISOString(),
+    updated_at: instant(w.updatedAt) ?? new Date(0).toISOString(),
+    completed_at: instant(w.completedAt),
+    parent: w.parent?.identifier ?? null,
+    project_id: w.project?.id ?? null,
+    project_name: w.project?.name ?? null,
+    milestone: w.projectMilestone?.name ?? null,
+    description: w.description == null ? null : w.description.slice(0, TPM_LIMITS.body),
+    relations: (w.relations?.nodes ?? []).map((r) => ({ type: r.type, key: r.relatedIssue.identifier })),
+    inverse_relations: (w.inverseRelations?.nodes ?? []).map((r) => ({ type: r.type, key: r.issue.identifier })),
+    comments: (w.comments?.nodes ?? []).map((c) => ({ created_at: instant(c.createdAt) ?? new Date(0).toISOString(), body: c.body.slice(0, TPM_LIMITS.body) })),
+  };
+}
+
+/** Every page of one project's issues, with descriptions, relations and the first page of comments. */
+async function readIssues(gw: Gateway, projectId: string): Promise<Leg<TpmIssue[]>> {
+  const out: TpmIssue[] = [];
+  let after: string | null = null;
+  for (let page = 0; ; page++) {
+    if (page >= PAGE_CEILINGS.issuePagesPerProject) return legFail("truncated", `project ${projectId}: more than ${PAGE_CEILINGS.issuePagesPerProject} pages of issues`);
+    const got: Leg<typeof IssuesReply.Type> = await get(gw, "/v1/linear/issues", { project: projectId, include: "description,relations,comments", ...(after !== null ? { after } : {}) }, IssuesReply, `issues of project ${projectId}`);
+    if (!got.ok) return got;
+    out.push(...got.value.issues.nodes.map(issueOf));
+    const info: typeof PageInfo.Type = got.value.issues.pageInfo;
+    if (!info.hasNextPage) return { ok: true, value: out };
+    if (info.endCursor == null) return legFail("bad-reply", `issues of project ${projectId}: a next page with no cursor`);
+    after = info.endCursor;
+  }
+}
+
+/** Every project page, at most `PAGE_CEILINGS.projectPages`. */
+async function readAllProjects(gw: Gateway): Promise<Leg<WireProj[]>> {
+  const out: WireProj[] = [];
+  let after: string | null = null;
+  for (let page = 0; ; page++) {
+    if (page >= PAGE_CEILINGS.projectPages) return legFail("truncated", `more than ${PAGE_CEILINGS.projectPages} pages of projects`);
+    const got: Leg<typeof ProjectsReply.Type> = await get(gw, "/v1/linear/projects", after !== null ? { after } : {}, ProjectsReply, "projects");
+    if (!got.ok) return got;
+    out.push(...got.value.projects.nodes);
+    const info: typeof PageInfo.Type = got.value.projects.pageInfo;
+    if (!info.hasNextPage) return { ok: true, value: out };
+    if (info.endCursor == null) return legFail("bad-reply", "projects: a next page with no cursor");
+    after = info.endCursor;
+  }
+}
+
+export interface LinearRead {
+  readonly initiatives: TpmInitiative[];
+  readonly projects: TpmProject[];
+  readonly issues: TpmIssue[];
+}
+
+/** The projects `want` names (by id, or by exact name when `byName`), with issue rows for each open one. */
+async function readProjects(gw: Gateway, want: (p: WireProj) => boolean, label: string): Promise<Leg<{ projects: TpmProject[]; issues: TpmIssue[] }>> {
+  const all = await readAllProjects(gw);
+  if (!all.ok) return all;
+  const chosen = all.value.filter(want);
+  if (chosen.length === 0) return legFail("not-found", `${label}: no such project`);
+  if (chosen.length > TPM_LIMITS.projects) return legFail("truncated", `${label}: more than ${TPM_LIMITS.projects} projects`);
+  const projects: TpmProject[] = [];
+  const issues: TpmIssue[] = [];
+  for (const w of chosen) {
+    let rows: TpmIssue[] = [];
+    if (w.status.type !== "completed" && w.status.type !== "canceled") {
+      const got = await readIssues(gw, w.id);
+      if (!got.ok) return got;
+      rows = got.value;
+    }
+    const p = projectOf(w, rows);
+    if (typeof p === "string") return legFail("bad-reply", p);
+    projects.push(p);
+    issues.push(...rows);
+    if (issues.length > TPM_LIMITS.issues) return legFail("truncated", `${label}: more than ${TPM_LIMITS.issues} issues`);
+  }
+  return { ok: true, value: { projects, issues } };
+}
+
+export async function readLinearProject(gw: Gateway, ref: string): Promise<Leg<LinearRead>> {
+  const byId = UUID.test(ref);
+  const got = await readProjects(gw, (p) => (byId ? p.id === ref : p.name === ref || p.url.endsWith(`-${ref}`)), `project ${ref}`);
+  return got.ok ? { ok: true, value: { initiatives: [], ...got.value } } : got;
+}
+
+export async function readLinearInitiative(gw: Gateway, ref: string): Promise<Leg<LinearRead>> {
+  const inits = await readInitiatives(gw, ref);
+  if (!inits.ok) return inits;
+  const ids = new Set(inits.value.flatMap((i) => i.project_ids));
+  if (ids.size === 0) return { ok: true, value: { initiatives: inits.value, projects: [], issues: [] } };
+  const got = await readProjects(gw, (p) => ids.has(p.id), `initiative ${ref}`);
+  if (!got.ok) return got;
+  const missing = [...ids].filter((id) => !got.value.projects.some((p) => p.id === id));
+  if (missing.length > 0) return legFail("truncated", `initiative ${ref}: ${missing.length} of its projects were not in the project list`);
+  return { ok: true, value: { initiatives: inits.value, ...got.value } };
+}
+
+// --- Socrates -----------------------------------------------------------------------------------
+
+export async function readSocrates(gw: Gateway): Promise<Leg<TpmSocrates>> {
+  const settings = await get(gw, "/v1/socrates/settings", {}, SettingsReply, "socrates settings");
+  if (!settings.ok) return settings;
+  const status = await get(gw, "/v1/socrates/status", {}, StatusReply, "socrates status");
+  if (!status.ok) return status;
+  const epics: TpmReviewEpic[] = status.value.open_epics.slice(0, TPM_LIMITS.epics).map((e) => ({
+    issue: e.epic,
+    project_id: e.project_id ?? (e.project != null && UUID.test(e.project) ? e.project : null),
+    project: e.project ?? null,
+    day: day(e.day),
+    open_children: Math.max(0, Math.trunc(e.open_children)),
+  }));
+  return {
+    ok: true,
+    value: {
+      enrolled_project_ids: settings.value.enrolment.projects.map((p) => p.id).slice(0, TPM_LIMITS.ids),
+      epics,
+      pending_candidates: Math.max(0, Math.trunc(status.value.pending_candidates)),
+      oldest_pending_at: instant(status.value.oldest_pending_at),
+    },
+  };
+}
