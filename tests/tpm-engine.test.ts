@@ -1,0 +1,164 @@
+/**
+ * The TPM audit engine's own checks — the container, pulse, review, Socrates Epic and execution
+ * checks the retired scripts never had (their cases live in tpm-parity.test.ts). Each case is one
+ * snapshot on each side of a check's condition; a condition that drifts turns a case red. Also pins
+ * the engine's report-level rules: family order, one finding per id and ref, and refusal past the
+ * findings bound.
+ */
+
+import { describe, expect, it } from "bun:test";
+import { TPM_POLICY_DEFAULTS } from "eris/gates-contract";
+import { TPM_LIMITS, type TpmAuditSnapshot, type TpmIssue } from "../plugins/tpm/contract";
+import { auditTpm } from "../plugins/tpm/engine";
+import { fakeInitiative, fakeProject, fakeRepo, fakeSnapshot } from "../plugins/tpm/fakes";
+
+const NOW = new Date("2026-12-14T12:00:00.000Z");
+const ids = (s: TpmAuditSnapshot, policy = TPM_POLICY_DEFAULTS): string[] => {
+  const out = auditTpm(s, policy, NOW);
+  if (!out.ok) throw new Error("truncated");
+  return out.report.findings.map((f) => `${f.id} ${f.ref}`);
+};
+const issue = (key: string, over: Partial<TpmIssue> = {}): TpmIssue => ({
+  key,
+  title: "ship it",
+  url: null,
+  state: { name: "Todo", type: "unstarted" },
+  priority: 2,
+  estimate: null,
+  labels: [],
+  created_at: "2026-12-01T00:00:00.000Z",
+  updated_at: "2026-12-13T00:00:00.000Z",
+  completed_at: null,
+  parent: null,
+  project_id: "project-1",
+  project_name: "Example project",
+  milestone: null,
+  description: null,
+  relations: [],
+  inverse_relations: [],
+  comments: [],
+  ...over,
+});
+const fresh = { last_update_at: "2026-12-13T00:00:00.000Z", started_at: "2026-11-01T00:00:00.000Z" };
+const DONE = { name: "Done", type: "completed" };
+
+describe("container and pulse checks", () => {
+  // admits: algorithmic: each container condition (all done but open, Planned with work, no priority, missing lead/summary/target) is a branch on runtime Linear state.
+  it.each([
+    ["container-complete-unclosed", fakeProject({ ...fresh, issues: { triage: 1, backlog: 0, unstarted: 0, started: 0, done: 3, canceled: 0 } }), true],
+    ["container-complete-unclosed", fakeProject({ ...fresh, issues: { triage: 0, backlog: 0, unstarted: 1, started: 0, done: 3, canceled: 0 } }), false],
+    ["container-status-work-mismatch", fakeProject({ ...fresh, state: "planned", issues: { triage: 0, backlog: 1, unstarted: 0, started: 1, done: 0, canceled: 0 } }), true],
+    ["container-status-work-mismatch", fakeProject({ ...fresh, state: "planned", issues: { triage: 0, backlog: 2, unstarted: 0, started: 0, done: 0, canceled: 0 } }), false],
+    ["container-no-priority", fakeProject({ ...fresh, priority: 0 }), true],
+    ["container-no-priority", fakeProject({ ...fresh, state: "completed", priority: 0 }), false],
+    ["container-missing-metadata", fakeProject({ ...fresh, lead_id: null }), true],
+    ["container-missing-metadata", fakeProject({ ...fresh, target_date: "2026-12-01" }), true],
+    ["container-missing-metadata", fakeProject({ ...fresh, target_date: "2026-12-30" }), false],
+  ])("%s on %#", (id, project, expected) => {
+    expect(ids(fakeSnapshot({ projects: [project] })).some((f) => f.startsWith(`${id} `))).toBe(expected);
+  });
+
+  // admits: algorithmic: pulse cadence (none, stale past pulse_days, a transition newer than the last update) and the exempt-label escape are date arithmetic no type holds.
+  it.each([
+    ["pulse-missing", fakeProject({ updates: 0, last_update_at: null }), true],
+    ["pulse-stale", fakeProject({ ...fresh, last_update_at: "2026-12-06T00:00:00.000Z" }), true],
+    ["pulse-stale", fakeProject({ ...fresh, last_update_at: "2026-12-08T00:00:00.000Z" }), false],
+    ["pulse-missing-after-transition", fakeProject({ ...fresh, started_at: "2026-12-13T12:00:00.000Z" }), true],
+    ["pulse-missing-after-transition", fakeProject({ state: "completed", completed_at: "2026-12-12T00:00:00.000Z", last_update_at: "2026-12-01T00:00:00.000Z" }), true],
+    ["pulse-missing-after-transition", fakeProject({ state: "completed", completed_at: "2026-11-01T00:00:00.000Z", last_update_at: "2026-10-01T00:00:00.000Z" }), false],
+    ["pulse-missing-after-transition", fakeProject({ ...fresh, transitions: [{ to: "paused", at: "2026-12-13T12:00:00.000Z" }] }), true],
+    ["pulse-missing", fakeProject({ updates: 0, last_update_at: null, labels: ["Maintenance"] }), false],
+  ])("%s on %#", (id, project, expected) => {
+    const policy = { ...TPM_POLICY_DEFAULTS, exempt_labels: ["maintenance"] };
+    expect(ids(fakeSnapshot({ projects: [project] }), policy).some((f) => f.startsWith(`${id} `))).toBe(expected);
+  });
+
+  // admits: algorithmic: an Active initiative is checked for pulse, priority and closure over its projects' states; a Planned one is not.
+  it("checks Active initiatives", () => {
+    const init = fakeInitiative({ priority: 0, updates: 0, last_update_at: null, project_ids: ["project-1"] });
+    const got = ids(fakeSnapshot({ initiatives: [init], projects: [fakeProject({ ...fresh, state: "completed" })] }));
+    expect(got).toEqual(expect.arrayContaining(["container-complete-unclosed Example initiative", "container-no-priority Example initiative", "pulse-missing Example initiative"]));
+    expect(ids(fakeSnapshot({ initiatives: [{ ...init, status: "Planned" }], projects: [] }))).toEqual([]);
+  });
+});
+
+describe("review checks", () => {
+  const criteria = [{ name: "core", enabled: true, repos: ["example-org/example"] }];
+  // admits: algorithmic: the review matrix (mechanism x visibility x criteria) decides each finding; a wrong branch either nags a public repo for criteria or misses a private one.
+  it.each([
+    [fakeRepo({ gitattributes_review: false }), null, ["review-gitattributes-missing"]],
+    [fakeRepo({ review_mechanism: "none", gitattributes_review: false, review_md: false }), null, []],
+    [fakeRepo({ review_md_in_sync: false }), null, ["review-md-drifted"]],
+    [fakeRepo({ visibility: "public", review_mechanism: "linear-review" }), null, ["review-policy-visibility-mismatch"]],
+    [fakeRepo({ review_mechanism: "linear-review" }), [], ["review-criteria-gap"]],
+    [fakeRepo({ review_mechanism: "both" }), [{ ...criteria[0], enabled: false }], ["review-criteria-gap"]],
+    [fakeRepo({ review_mechanism: "both" }), criteria, []],
+    [fakeRepo({ review_mechanism: "both", visibility: "public" }), [], []],
+  ] as const)("repo %# yields %j", (repo, crit, expected) => {
+    const got = ids(fakeSnapshot({ projects: [], repos: [repo], review_criteria: crit === null ? null : [...crit] }));
+    expect(got.map((f) => f.split(" ")[0])).toEqual([...expected]);
+  });
+});
+
+describe("Socrates Epic checks", () => {
+  const soc = (over: Partial<NonNullable<TpmAuditSnapshot["socrates"]>>) => ({ enrolled_project_ids: ["project-1"], epics: [], pending_candidates: 0, oldest_pending_at: null, ...over });
+  const epic = (over: object) => ({ issue: "ABC-1", project_id: "project-1", day: "2026-12-13", open_children: 1, ...over });
+  // admits: algorithmic: harmonize age and width thresholds, the empty-Epic resolve, stuck candidates and unenrolled started projects are runtime-state branches.
+  it.each([
+    [soc({ epics: [epic({ day: "2026-12-10" })] }), "socrates-harmonize-owed ABC-1"],
+    [soc({ epics: [epic({ open_children: 5 })] }), "socrates-harmonize-owed ABC-1"],
+    [soc({ epics: [epic({ open_children: 0 })] }), "socrates-epic-ready-to-resolve ABC-1"],
+    [soc({ epics: [epic({ day: null, project_id: null, project: "Example project", open_children: 6 })] }), "socrates-harmonize-owed ABC-1"],
+    [soc({ pending_candidates: 2, oldest_pending_at: "2026-12-14T09:00:00.000Z" }), "socrates-candidates-stuck socrates"],
+    [soc({ enrolled_project_ids: [] }), "socrates-not-enrolled Example project"],
+  ])("case %# raises %s", (s, expected) => {
+    expect(ids(fakeSnapshot({ projects: [fakeProject(fresh)], socrates: s }))).toContain(expected);
+  });
+
+  // admits: algorithmic: a young, narrow Epic and a fresh pending candidate stay quiet; an Epic for a project outside the scope is not this audit's.
+  it("stays quiet below the thresholds and outside the scope", () => {
+    const s = soc({ epics: [epic({}), epic({ issue: "ABC-2", project_id: "other", open_children: 9 })], pending_candidates: 1, oldest_pending_at: "2026-12-14T11:30:00.000Z" });
+    expect(ids(fakeSnapshot({ projects: [fakeProject(fresh)], socrates: s }))).toEqual([]);
+  });
+});
+
+describe("execution checks", () => {
+  // admits: algorithmic: a parent with children carrying an estimate, and an Epic held open only by Triage/Backlog stragglers, are tree branches over runtime issue rows.
+  it("flags estimated parents and straggler-held Epics", () => {
+    const issues = [
+      issue("ABC-1", { estimate: 3, state: { name: "In Progress", type: "started" } }),
+      issue("ABC-2", { parent: "ABC-1", state: DONE }),
+      issue("ABC-3", { parent: "ABC-1", state: { name: "Triage", type: "triage" } }),
+      issue("ABC-4", { estimate: 2 }),
+      issue("ABC-5", { parent: "ABC-4" }),
+      issue("ABC-6", { parent: "ABC-4", state: DONE }),
+    ];
+    const got = ids(fakeSnapshot({ projects: [], socrates: null, issues }));
+    expect(got.filter((f) => f.startsWith("parent-") || f.startsWith("epic-"))).toEqual(["parent-has-estimate ABC-1", "epic-straggler-held ABC-1", "parent-has-estimate ABC-4"]);
+  });
+
+  // admits: algorithmic: a Workbench session untouched past stale_wip_days wakes the operator; a recent one does not.
+  it("flags a stale Workbench session", () => {
+    const sessions = [
+      { id: "s-old", role: "loop", issue: "ABC-1", cwd: "/w", updated_at: "2026-12-08T00:00:00.000Z" },
+      { id: "s-new", role: "tpm", issue: null, cwd: "/w", updated_at: "2026-12-13T00:00:00.000Z" },
+    ];
+    expect(ids(fakeSnapshot({ projects: [], socrates: null, sessions }))).toEqual(["stale-session s-old"]);
+  });
+});
+
+describe("report rules", () => {
+  // admits: integration: findings arrive in family order with one row per id and ref, whatever order the checks ran; a consumer groups on that order.
+  it("orders by family and dedupes", () => {
+    const got = ids(fakeSnapshot({ projects: [fakeProject({ updates: 0, last_update_at: null, priority: 0 })], repos: [fakeRepo({ review_md: false })] }));
+    expect(got).toEqual(["container-no-priority Example project", "pulse-missing Example project", "review-md-missing example-org/example"]);
+  });
+
+  // admits: boundary-io: past the findings bound the report is refused as truncated, never cut, so no caller prints part of an audit as the whole.
+  it("refuses a report past the findings bound", () => {
+    const sessions = Array.from({ length: TPM_LIMITS.sessions }, (_, n) => ({ id: `s${n}`, role: "loop", issue: null, cwd: "/w", updated_at: "2026-11-01T00:00:00.000Z" }));
+    const issues = Array.from({ length: TPM_LIMITS.findings }, (_, n) => issue(`AB-${n}`, { priority: 0, title: "lint gate" }));
+    const out = auditTpm(fakeSnapshot({ projects: [], socrates: null, sessions, issues }), TPM_POLICY_DEFAULTS, NOW);
+    expect(out.ok).toBe(false);
+  });
+});
