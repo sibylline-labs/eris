@@ -76,6 +76,14 @@ export const TPM_LIMITS = {
   findings: 1000,
   text: 2000,
   transitions: 100,
+  issues: 5000,
+  comments: 250,
+  relations: 250,
+  body: 65_536,
+  prs: 500,
+  sessions: 200,
+  criteria: 200,
+  unresolved: 1000,
 } as const;
 
 /** Linear's project states, by state type. */
@@ -93,6 +101,8 @@ const Count = Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(
 const Priority = Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0), Schema.isLessThanOrEqualTo(4));
 const bounded = <S extends Schema.Top>(item: S, max: number) => Schema.Array(item).check(Schema.isMaxLength(max));
 const Ids = bounded(Text, TPM_LIMITS.ids);
+/** Free text a person wrote (an issue description, a comment): longer than `Text`, still bounded. */
+const Body = Schema.String.check(Schema.isMaxLength(TPM_LIMITS.body));
 const Labels = bounded(Text, TPM_LIMITS.labels);
 
 export const TpmProjectState = Schema.Literals(TPM_PROJECT_STATES);
@@ -173,7 +183,10 @@ export type TpmRepo = typeof TpmRepo.Type;
 export const TpmReviewEpic = Schema.Struct({
   issue: Text,
   project_id: Schema.NullOr(Text),
-  day: Day,
+  /** The project's name as the endpoint reports it, when it reports one. */
+  project: Schema.optionalKey(Schema.NullOr(Text)),
+  /** The day the Epic opened; null when the endpoint does not say (a carried-over or detached Epic). */
+  day: Schema.NullOr(Day),
   open_children: Count,
 });
 export type TpmReviewEpic = typeof TpmReviewEpic.Type;
@@ -185,6 +198,57 @@ export const TpmSocrates = Schema.Struct({
   oldest_pending_at: Schema.NullOr(Instant),
 });
 export type TpmSocrates = typeof TpmSocrates.Type;
+
+/** A workflow state: its name and Linear's state type (`triage`, `backlog`, `unstarted`, `started`, `completed`, `canceled`, `duplicate`). */
+export const TpmState = Schema.Struct({ name: Text, type: Text });
+
+/** One relation edge from an issue to another, by key. */
+export const TpmRelation = Schema.Struct({ type: Text, key: Text });
+
+export const TpmComment = Schema.Struct({ created_at: Instant, body: Body });
+
+/** One issue as the execution and capture checks read it. `comments` holds the first page the reader saw. */
+export const TpmIssue = Schema.Struct({
+  key: Text,
+  title: Body,
+  url: Schema.NullOr(Text),
+  state: TpmState,
+  priority: Priority,
+  estimate: Schema.NullOr(Schema.Number),
+  labels: Labels,
+  created_at: Instant,
+  updated_at: Instant,
+  completed_at: Schema.NullOr(Instant),
+  parent: Schema.NullOr(Text),
+  project_id: Schema.NullOr(Text),
+  project_name: Schema.NullOr(Text),
+  milestone: Schema.NullOr(Text),
+  description: Schema.NullOr(Body),
+  relations: bounded(TpmRelation, TPM_LIMITS.relations),
+  inverse_relations: bounded(TpmRelation, TPM_LIMITS.relations),
+  comments: bounded(TpmComment, TPM_LIMITS.comments),
+});
+export type TpmIssue = typeof TpmIssue.Type;
+
+/** An open pull request in a repo in scope. `mergeable` is GitHub's word (`MERGEABLE`, `CONFLICTING`, `UNKNOWN`). */
+export const TpmPullRequest = Schema.Struct({
+  repo: Text,
+  number: Count,
+  url: Schema.NullOr(Text),
+  created_at: Instant,
+  draft: Schema.Boolean,
+  mergeable: Schema.NullOr(Text),
+  labels: Labels,
+});
+export type TpmPullRequest = typeof TpmPullRequest.Type;
+
+/** A local Workbench session record, by the time it was last touched. */
+export const TpmSession = Schema.Struct({ id: Text, role: Text, issue: Schema.NullOr(Text), cwd: Text, updated_at: Instant });
+export type TpmSession = typeof TpmSession.Type;
+
+/** A workspace Review Criterion as Linear MCP `list_review_criteria` lists it, reduced to what the gap check reads. */
+export const TpmReviewCriterion = Schema.Struct({ name: Text, enabled: Schema.Boolean, repos: Labels, body: Schema.optionalKey(Body) });
+export type TpmReviewCriterion = typeof TpmReviewCriterion.Type;
 
 export const TpmSkippedLeg = Schema.Struct({ leg: Schema.Literals(TPM_LEGS), reason: Text });
 export type TpmSkippedLeg = typeof TpmSkippedLeg.Type;
@@ -202,6 +266,12 @@ export const TpmAuditSnapshot = Schema.Struct({
   repos: bounded(TpmRepo, TPM_LIMITS.repos),
   socrates: Schema.NullOr(TpmSocrates),
   skipped_legs: bounded(TpmSkippedLeg, TPM_LEGS.length),
+  /** Issue rows of the projects in scope; absent when the reader loaded none. */
+  issues: Schema.optionalKey(bounded(TpmIssue, TPM_LIMITS.issues)),
+  prs: Schema.optionalKey(bounded(TpmPullRequest, TPM_LIMITS.prs)),
+  sessions: Schema.optionalKey(bounded(TpmSession, TPM_LIMITS.sessions)),
+  /** The workspace's Review Criteria; null or absent when `--review-criteria` was not given. */
+  review_criteria: Schema.optionalKey(Schema.NullOr(bounded(TpmReviewCriterion, TPM_LIMITS.criteria))),
 });
 export type TpmAuditSnapshot = typeof TpmAuditSnapshot.Type;
 
@@ -234,11 +304,16 @@ export function tpmAuditExit(r: { readonly findings: readonly unknown[]; readonl
   return r.findings.length > 0 ? 1 : 0;
 }
 
+/** A reference a check could not follow because its target was not in the snapshot; listed, never counted as a finding. */
+export const TpmUnresolved = Schema.Struct({ ref: Text, missing: Text, why: Text });
+export type TpmUnresolved = typeof TpmUnresolved.Type;
+
 export const TpmAuditReport = Schema.Struct({
   version: Schema.Literal(TPM_AUDIT_VERSION),
   taken_at: Instant,
   scope: TpmScope,
   findings: bounded(TpmFinding, TPM_LIMITS.findings),
+  unresolved: Schema.optionalKey(bounded(TpmUnresolved, TPM_LIMITS.unresolved)),
   skipped_legs: bounded(TpmSkippedLeg, TPM_LEGS.length),
   strict: Schema.Boolean,
   exit: Schema.Literals(TPM_AUDIT_EXITS),
