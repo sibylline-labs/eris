@@ -154,12 +154,14 @@ function basePlugin(opts: YakPluginOptions) {
       "yak config set": {
         summary: "Set where this org's yaks are filed (an org admin's)",
         json: true,
-        usage: "--team <id|key|name> [--project <id|name|none>] [--state <id|name|none>] [--labels <id|name,...>]",
+        usage: "--team <id|key|name> [--project <id|name|none>] [--state <id|name|none>] [--labels <id|name,...>] [--auto-route-projects <true|false>] [--component-label-group <id|name|none>]",
         flags: [
           { name: "--team", takesValue: true, valueName: "id|key|name", summary: "The Linear team yaks are filed into" },
           { name: "--project", takesValue: true, valueName: "id|name|none", summary: "The project to file into; none clears it" },
           { name: "--state", takesValue: true, valueName: "id|name|none", summary: "The state a filed yak starts in; none clears it" },
           { name: "--labels", takesValue: true, repeatable: true, valueName: "id|name,...", summary: "Labels to put on a filed yak; none clears them" },
+          { name: "--auto-route-projects", takesValue: true, valueName: "true|false", summary: "Route a founding yak with no explicit project across the team's open projects" },
+          { name: "--component-label-group", takesValue: true, valueName: "id|name|none", summary: "The label group whose one child may be put on a founding yak; none clears it" },
         ],
       },
       login: {

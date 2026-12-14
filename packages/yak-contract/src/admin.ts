@@ -29,6 +29,8 @@ export const YakConfigPatch = Schema.Struct({
   project_id: Schema.optionalKey(Schema.NullOr(LinearId)),
   state_id: Schema.optionalKey(Schema.NullOr(LinearId)),
   label_ids: Schema.optionalKey(Schema.Array(LinearId)),
+  auto_route_projects: Schema.optionalKey(Schema.Boolean),
+  component_label_group_id: Schema.optionalKey(Schema.NullOr(LinearId)),
 });
 export type YakConfigPatch = typeof YakConfigPatch.Type;
 
@@ -39,6 +41,10 @@ export const YakConfig = Schema.StructWithRest(Schema.Struct({
   project_id: Schema.NullOr(Schema.String),
   state_id: Schema.NullOr(Schema.String),
   label_ids: Schema.Array(Schema.String),
+  /** Whether a founding yak with no explicit project is routed across the team's open projects. Absent from a server that predates it. */
+  auto_route_projects: Schema.optionalKey(Schema.Boolean),
+  /** The Linear label group whose one child may be put on a founding yak; null applies none. Absent from a server that predates it. */
+  component_label_group_id: Schema.optionalKey(Schema.NullOr(Schema.String)),
 }), [Unnamed]);
 export type YakConfig = typeof YakConfig.Type;
 
@@ -47,6 +53,8 @@ export const YakStoredConfig = Schema.StructWithRest(Schema.Struct({
   config: YakConfig,
   updated_at: Schema.String,
   updated_by: Schema.StructWithRest(Schema.Struct({ kind: Schema.String, id: Schema.String, name: Schema.String }), [Unnamed]),
+  /** Display names for the ids in `config`, when the server sends them: label id to name. */
+  names: Schema.optionalKey(Schema.StructWithRest(Schema.Struct({ labels: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)) }), [Unnamed])),
 }), [Unnamed]);
 export type YakStoredConfig = typeof YakStoredConfig.Type;
 

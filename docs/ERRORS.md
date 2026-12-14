@@ -903,7 +903,13 @@ lists. Exit 1.
 ### yak-config-set-empty
 
 `eris yak config set` was given no flag, so there was nothing to set. Pass
-`--team`, and optionally `--project`, `--state` and `--labels`. Exit 1.
+`--team`, and optionally `--project`, `--state`, `--labels`, `--auto-route-projects`
+and `--component-label-group`. Exit 1.
+
+### yak-config-bad-value
+
+A `eris yak config set` flag got a value it cannot take: `--auto-route-projects` accepts
+only `true` or `false`. Exit 1.
 
 ### yak-config-no-match
 

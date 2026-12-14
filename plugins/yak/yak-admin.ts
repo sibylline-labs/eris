@@ -55,6 +55,7 @@ export type YakAdminSlug =
   | "yak-config-invalid"
   | "yak-config-set-empty"
   | "yak-config-no-match"
+  | "yak-config-bad-value"
   | "yak-discover-unknown-kind";
 
 const ADMIN_TIMEOUT_MS = 15_000;
@@ -387,7 +388,13 @@ function renderDiscovery(d: YakDiscovery, kind: DiscoverKind | undefined): strin
     const states = [...d.workflow_states].sort((a, b) => a.position - b.position);
     sections.push(`states${of}:\n${table(states.map((s) => [s.name, s.type, s.id, s.id === d.default_state_id ? "(default)" : ""]))}`);
   }
-  if (show("labels")) sections.push(`labels${of}:\n${table(d.labels.filter((l) => !l.isGroup).map((l) => [l.name, l.teamId === null ? "workspace" : "team", l.id]))}`);
+  if (show("labels")) {
+    const scope = (l: { teamId: string | null }) => (l.teamId === null ? "workspace" : "team");
+    sections.push(`labels${of}:\n${table(d.labels.filter((l) => !l.isGroup).map((l) => [l.name, scope(l), l.id]))}`);
+    const groups = d.labels.filter((l) => l.isGroup);
+    // Groups are not usable as --labels; they are what --component-label-group takes.
+    if (groups.length > 0) sections.push(`label groups${of}:\n${table(groups.map((l) => [l.name, scope(l), l.id]))}`);
+  }
   return sections.join("\n");
 }
 
@@ -411,13 +418,24 @@ export async function runDiscover(args: string[], ctx: VerbContext, deps: AdminD
 // config get | set
 // ---------------------------------------------------------------------------
 
+/** The component label group as `name  id`, the id alone when the server sent no name, or `none`. */
+function groupText(c: YakStoredConfig): string {
+  const id = c.config.component_label_group_id;
+  if (id === undefined || id === null) return "none";
+  const name = c.names?.labels?.[id];
+  return name === undefined ? id : `${name}  ${id}`;
+}
+
 function renderConfig(c: YakStoredConfig): string {
   const cfg = c.config;
+  const routing = cfg.auto_route_projects === undefined ? [] : [["auto-route projects:", cfg.auto_route_projects ? "on" : "off"]];
   return table([
     ["team:", cfg.team_id],
     ["project:", cfg.project_id ?? "none (team default)"],
     ["state:", cfg.state_id ?? "none (team default)"],
     ["labels:", cfg.label_ids.length > 0 ? cfg.label_ids.join(", ") : "none"],
+    ...routing,
+    ...(cfg.component_label_group_id === undefined ? [] : [["component group:", groupText(c)]]),
     ["updated:", `${c.updated_at} by ${c.updated_by.name}`],
   ]);
 }
@@ -439,6 +457,7 @@ export async function runConfigGet(args: string[], ctx: VerbContext, deps: Admin
 }
 
 const NONE = "none";
+const SET_USAGE = "eris yak config set --team <id|key|name> [--project <id|name|none>] [--state <id|name|none>] [--labels <id|name,...>] [--auto-route-projects <true|false>] [--component-label-group <id|name|none>]";
 
 export async function runConfigSet(args: string[], ctx: VerbContext, deps: AdminDeps = {}): Promise<number> {
   const p = readArgs(plugin.rows, "yak config set", args, ctx);
@@ -448,14 +467,19 @@ export async function runConfigSet(args: string[], ctx: VerbContext, deps: Admin
   const state = p.flags["--state"];
   const labels = p.flags["--labels"].flatMap((v) => v.split(",")).map((v) => v.trim()).filter((v) => v.length > 0 && v !== NONE);
   const labelsGiven = p.flags["--labels"].length > 0;
-  if (team === undefined && project === undefined && state === undefined && !labelsGiven) {
-    return fail(ctx, { slug: "yak-config-set-empty", what: "eris yak config set was given nothing to set", fix: "eris yak config set --team <id|key|name> [--project <id|name|none>] [--state <id|name|none>] [--labels <id|name,...>]" });
+  const autoRoute = p.flags["--auto-route-projects"];
+  const group = p.flags["--component-label-group"];
+  if (team === undefined && project === undefined && state === undefined && !labelsGiven && autoRoute === undefined && group === undefined) {
+    return fail(ctx, { slug: "yak-config-set-empty", what: "eris yak config set was given nothing to set", fix: SET_USAGE });
+  }
+  if (autoRoute !== undefined && autoRoute !== "true" && autoRoute !== "false") {
+    return fail(ctx, { slug: "yak-config-bad-value", what: `--auto-route-projects takes true or false, got '${autoRoute}'`, fix: "eris yak config set --auto-route-projects true|false" });
   }
 
   const ep = await resolveEndpoint(ctx.env, home(ctx, deps), deps.cwd ?? process.cwd());
   if (!ep.ok) return fail(ctx, ep.failure);
 
-  const needsLookup = team !== undefined || (project !== undefined && project !== NONE) || (state !== undefined && state !== NONE) || labels.length > 0;
+  const needsLookup = team !== undefined || (project !== undefined && project !== NONE) || (state !== undefined && state !== NONE) || labels.length > 0 || (group !== undefined && group !== NONE);
 
   const patch: { -readonly [K in keyof YakConfigPatch]: YakConfigPatch[K] } = {};
   if (needsLookup) {
@@ -492,11 +516,19 @@ export async function runConfigSet(args: string[], ctx: VerbContext, deps: Admin
       }
       patch.label_ids = ids;
     }
+    if (group !== undefined && group !== NONE) {
+      // Only a label group can be the component group: a plain label is refused, as a group is refused for --labels.
+      const hit = pick("label group", group, d.labels.filter((x) => x.isGroup), (x) => [x.name], named);
+      if (!hit.ok) return fail(ctx, hit.failure);
+      patch.component_label_group_id = hit.value.id;
+    }
   } else if (labelsGiven) {
     patch.label_ids = [];
   }
   if (project === NONE) patch.project_id = null;
   if (state === NONE) patch.state_id = null;
+  if (group === NONE) patch.component_label_group_id = null;
+  if (autoRoute !== undefined) patch.auto_route_projects = autoRoute === "true";
 
   const set = await request(ep.value, "PUT", "/v1/yaks/config", YakStoredConfig, deps, patch);
   if (!set.ok) return fail(ctx, set.failure);

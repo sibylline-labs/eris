@@ -22,6 +22,7 @@ eris yak status
 eris yak discover [teams|projects|states|labels] [--team <id|key|name>]
 eris yak config get
 eris yak config set --team <id|key|name> [--project <id|name|none>] [--state <id|name|none>] [--labels <id|name,…>]
+                    [--auto-route-projects <true|false>] [--component-label-group <id|name|none>]
 ```
 
 ## Which verb
@@ -626,7 +627,7 @@ receipt does not carry it). A vendor yak reads no status.
 | `eris yak status` | `GET /v1/yaks/status` | any token | `configured`, `observations`, `pending`, `oldest pending`, `last filed` | `{configured, observation_count, last_filed_issue_identifier, pending_count?, oldest_pending_received_at?}` (the last two are absent from an older server) |
 | `eris yak ready` | `GET /v1/yaks/status` | any token | one readiness line, then when to file (below) | `{ready, signed_in, endpoint, configured, last_filed_issue_identifier, fix}` |
 | `eris yak discover [kind]` | `GET /v1/yaks/discovery[?team_id=]` | org admin | the teams (the chosen one starred), and that team's projects, states (the Triage default marked) and labels, each with its id | `{teams, team_id, projects, workflow_states, labels, default_state_id}` |
-| `eris yak config get` | `GET /v1/yaks/config` | any token | `configured: no`, or the team, project, state, labels and last writer | `{configured: false}` or `{configured: true, config, updated_at, updated_by}` |
+| `eris yak config get` | `GET /v1/yaks/config` | any token | `configured: no`, or the team, project, state, labels, project routing, component label group and last writer | `{configured: false}` or `{configured: true, config, updated_at, updated_by}` |
 | `eris yak config set …` | `PUT /v1/yaks/config` | org admin | the stored config | `{config, updated_at, updated_by}` |
 
 `config set` sends only the keys it is given; the server merges them over the
@@ -637,7 +638,14 @@ name, a project, state or label by name. A name must match exactly one entry
 Every value is checked against discovery, a UUID included, so a set never
 stores an id the workspace does not list, or a group label. `--project none` and
 `--state none` clear the value back to the team's default, and `--labels none`
-clears the labels. `--labels` takes a comma list and may repeat. Names on a set without `--team` resolve against the stored team.
+clears the labels. `--labels` takes a comma list and may repeat.
+`--auto-route-projects true|false` turns intelligent project routing on or off for a yak with no
+explicit project (`--project` is the floor it falls back to; anything else is
+[`yak-config-bad-value`](ERRORS.md#yak-config-bad-value)). `--component-label-group` names a label
+*group*, which `eris yak discover labels` lists under `label groups`; a plain label is refused,
+and `none` clears it. `config get` prints
+them as `auto-route projects: on|off` and `component group: <name>  <id>` (the id alone when the
+server sends no name). Names on a set without `--team` resolve against the stored team.
 
 "Org admin" means a user token whose member is an admin: a person who is a
 Linear admin of the workspace approved its `eris login`. A service token or a
