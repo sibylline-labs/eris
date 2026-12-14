@@ -915,6 +915,148 @@
           "lower": "Lighter mechanisms merge sooner; a one-way door, a U2 or U3 change, or a raised surface still gets its review."
         }
       },
+      "tpm": {
+        "type": "object",
+        "properties": {
+          "pulse_days": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string",
+                "enum": [
+                  "Infinity",
+                  "-Infinity",
+                  "NaN"
+                ]
+              }
+            ],
+            "description": "Days a started project or active initiative may go without a status update (an integer from 1 to 90). Guards against a project going quiet without anyone noticing. Stricter: Fewer days: the audit flags sooner, with more findings to clear. Looser: More days: the audit flags later, and drift sits longer unseen.",
+            "x-eris-explain": {
+              "summary": "Days a started project or active initiative may go without a status update (an integer from 1 to 90).",
+              "protects": "a project going quiet without anyone noticing.",
+              "raise": "Fewer days: the audit flags sooner, with more findings to clear.",
+              "lower": "More days: the audit flags later, and drift sits longer unseen.",
+              "stricter": "less"
+            }
+          },
+          "harmonize_days": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string",
+                "enum": [
+                  "Infinity",
+                  "-Infinity",
+                  "NaN"
+                ]
+              }
+            ],
+            "description": "Days an open Socrates review Epic may wait before the operator is nudged to harmonize (an integer from 1 to 90). Guards against review Epics piling up unharmonized. Stricter: Fewer days: the audit flags sooner, with more findings to clear. Looser: More days: the audit flags later, and drift sits longer unseen.",
+            "x-eris-explain": {
+              "summary": "Days an open Socrates review Epic may wait before the operator is nudged to harmonize (an integer from 1 to 90).",
+              "protects": "review Epics piling up unharmonized.",
+              "raise": "Fewer days: the audit flags sooner, with more findings to clear.",
+              "lower": "More days: the audit flags later, and drift sits longer unseen.",
+              "stricter": "less"
+            }
+          },
+          "harmonize_min_children": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string",
+                "enum": [
+                  "Infinity",
+                  "-Infinity",
+                  "NaN"
+                ]
+              }
+            ],
+            "description": "Open children on a review Epic that trigger a harmonize nudge at once, whatever its age (an integer from 1 to 100). Guards against a review Epic growing too large to harmonize in one sitting. Stricter: A lower count: the operator is nudged sooner, on smaller Epics. Looser: A higher count: Epics grow larger before anyone is nudged.",
+            "x-eris-explain": {
+              "summary": "Open children on a review Epic that trigger a harmonize nudge at once, whatever its age (an integer from 1 to 100).",
+              "protects": "a review Epic growing too large to harmonize in one sitting.",
+              "raise": "A lower count: the operator is nudged sooner, on smaller Epics.",
+              "lower": "A higher count: Epics grow larger before anyone is nudged.",
+              "stricter": "less"
+            }
+          },
+          "stale_wip_days": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string",
+                "enum": [
+                  "Infinity",
+                  "-Infinity",
+                  "NaN"
+                ]
+              }
+            ],
+            "description": "Days an in-progress issue or open pull request may sit without activity (an integer from 1 to 90). Guards against work stalling silently mid-flight. Stricter: Fewer days: the audit flags sooner, with more findings to clear. Looser: More days: the audit flags later, and drift sits longer unseen.",
+            "x-eris-explain": {
+              "summary": "Days an in-progress issue or open pull request may sit without activity (an integer from 1 to 90).",
+              "protects": "work stalling silently mid-flight.",
+              "raise": "Fewer days: the audit flags sooner, with more findings to clear.",
+              "lower": "More days: the audit flags later, and drift sits longer unseen.",
+              "stricter": "less"
+            }
+          },
+          "capture_days": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string",
+                "enum": [
+                  "Infinity",
+                  "-Infinity",
+                  "NaN"
+                ]
+              }
+            ],
+            "description": "Days back the audit looks for completed issues missing a Socrates capture (an integer from 1 to 90). Guards against decisions shipping without being captured. Stricter: Fewer days: the audit flags sooner, with more findings to clear. Looser: More days: the audit flags later, and drift sits longer unseen.",
+            "x-eris-explain": {
+              "summary": "Days back the audit looks for completed issues missing a Socrates capture (an integer from 1 to 90).",
+              "protects": "decisions shipping without being captured.",
+              "raise": "Fewer days: the audit flags sooner, with more findings to clear.",
+              "lower": "More days: the audit flags later, and drift sits longer unseen.",
+              "stricter": "less"
+            }
+          },
+          "exempt_labels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Container labels exempt from pulse cadence checks (at most 50). Guards against intake or archive containers that never take status updates flooding the audit. Stricter: Fewer exemptions: every container is held to the pulse cadence. Looser: More exemptions: labelled containers can go quiet without a finding.",
+            "x-eris-explain": {
+              "summary": "Container labels exempt from pulse cadence checks (at most 50).",
+              "protects": "intake or archive containers that never take status updates flooding the audit.",
+              "raise": "Fewer exemptions: every container is held to the pulse cadence.",
+              "lower": "More exemptions: labelled containers can go quiet without a finding.",
+              "stricter": "less"
+            }
+          }
+        },
+        "additionalProperties": true,
+        "description": "The TPM hygiene audit's thresholds: pulse cadence, harmonize nudges, stale work, capture lookback and exempt labels. It never changes a gate, a sign-off or a floor. Guards against a hygiene audit running on thresholds nobody chose. Stricter: Tighter thresholds: more findings, raised sooner. Looser: Looser thresholds: fewer findings, and drift is seen later.",
+        "x-eris-explain": {
+          "summary": "The TPM hygiene audit's thresholds: pulse cadence, harmonize nudges, stale work, capture lookback and exempt labels. It never changes a gate, a sign-off or a floor.",
+          "protects": "a hygiene audit running on thresholds nobody chose.",
+          "raise": "Tighter thresholds: more findings, raised sooner.",
+          "lower": "Looser thresholds: fewer findings, and drift is seen later."
+        }
+      },
       "ask": {
         "type": "object",
         "properties": {

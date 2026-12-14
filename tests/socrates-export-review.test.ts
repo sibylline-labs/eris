@@ -1,7 +1,7 @@
 /** `eris socrates export-review`, driven in-process against the fake Socrates endpoint. */
 
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { socratesFake, type SocratesFake } from "./helpers/socrates-fake";
 
@@ -47,5 +47,39 @@ describe("eris socrates export-review", () => {
     serve(consult("canon", MARKDOWN), consult("lbd", "## Current\n\n(none)\n"));
     const r = await fake.drive(["export-review"], { format: "json" });
     expect(JSON.parse(r.stdout)).toEqual({ criteria: [{ name: "Org Canon", instructions: expect.stringContaining("Use problem+json") }], omitted: 0 });
+  });
+
+  // admits: boundary-io: a CI drift check that writes the file, or passes on a stale or missing REVIEW.md, lets criteria drift from Canon unnoticed; observed at the exit code, the slug and the file's bytes on disk.
+  it("--check exits 0 on a fresh file, 1 socrates-export-drifted on a stale or missing one, and never writes", async () => {
+    const args = ["export-review", "--project", "P", "--out", "REVIEW.md", "--check"];
+    serve(consult("canon", MARKDOWN), consult("lbd", MARKDOWN));
+    expect(await fake.drive(args.slice(0, -1))).toMatchObject({ rc: 0 });
+    const path = join(fake.cwd, "REVIEW.md");
+    const fresh = readFileSync(path, "utf8");
+    serve(consult("canon", MARKDOWN), consult("lbd", MARKDOWN));
+    expect(await fake.drive(args)).toMatchObject({ rc: 0, stdout: "", stderr: "fresh REVIEW.md\n" });
+
+    const stale = fresh.replace("Every error body is RFC 7807.", "Every error body is plain text.");
+    writeFileSync(path, stale);
+    serve(consult("canon", MARKDOWN), consult("lbd", MARKDOWN));
+    expect(await fake.drive(args)).toMatchObject({ rc: 1, stdout: "", slug: "socrates-export-drifted" });
+    expect(readFileSync(path, "utf8")).toBe(stale);
+
+    const unmarked = "Human rule only.\n";
+    writeFileSync(path, unmarked);
+    serve(consult("canon", MARKDOWN), consult("lbd", MARKDOWN));
+    expect(await fake.drive(args)).toMatchObject({ rc: 1, slug: "socrates-export-drifted" });
+    expect(readFileSync(path, "utf8")).toBe(unmarked);
+
+    rmSync(path);
+    serve(consult("canon", MARKDOWN), consult("lbd", MARKDOWN));
+    expect(await fake.drive(args)).toMatchObject({ rc: 1, slug: "socrates-export-drifted" });
+    expect(existsSync(path)).toBe(false);
+  });
+
+  // admits: boundary-io: --check with nothing to compare against prints the block and exits 0, which a CI step reads as in sync; observed as the usage failure before any request.
+  it("--check without --out is refused before any request", async () => {
+    expect(await fake.drive(["export-review", "--check"])).toMatchObject({ rc: 1, stdout: "", slug: "socrates-flag-required" });
+    expect(fake.calls).toHaveLength(0);
   });
 });

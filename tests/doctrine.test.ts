@@ -9,7 +9,7 @@
  * implementation these verbs were ported from, run on the same synthetic fixtures. Its output is
  * stored with one change applied: a few explanation strings that cited internal planning
  * documents or product names were reworded for this public tree, and schema.out also carries the
- * `routing` and `review` blocks this tree added after the port. Everything else is byte for byte
+ * `routing`, `review` and `tpm` blocks this tree added after the port. Everything else is byte for byte
  * what the reference printed.
  */
 

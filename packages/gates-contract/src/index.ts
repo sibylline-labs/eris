@@ -45,3 +45,4 @@ export * from "./remediate";
 export * from "./linear-review";
 export * from "./routing-schema";
 export * from "./routing";
+export * from "./tpm-policy";
