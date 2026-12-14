@@ -54,7 +54,8 @@ export type SocratesSlug =
   | "socrates-ref-ambiguous"
   | "socrates-amend-invalid"
   | "socrates-amend-ignored"
-  | "socrates-export-refused";
+  | "socrates-export-refused"
+  | "socrates-export-drifted";
 
 const REQUEST_TIMEOUT_MS = 30_000;
 /** A consulted doc holds up to 1,000,000 characters; escaped JSON of one stays under this. */

@@ -79,6 +79,7 @@ builder or form reads both from there; nothing restates them.
 | `remediate` | Hands a failing review to a bounded agent loop: which failures, the loop, the runtimes, the round cap. |
 | `routing` | The runtime (`claude`, `opencode`), model and effort a session runs on, with per-role entries under `roles` (`tpm`, `loop`, `review`). |
 | `review` | How pull requests are reviewed: `mechanism` (`adversarial-review`, `linear-review`, `both`, `none`) and `one-way`, the review for one-way doors (never `none`). |
+| `tpm` | The TPM hygiene audit's thresholds: `pulse_days` (7), `harmonize_days` (3), `harmonize_min_children` (5), `stale_wip_days` (5), `capture_days` (7) and `exempt_labels` (none). Every key is optional and defaults as shown; none of them reaches a gate, a sign-off or a floor. |
 | `ask` | Ask volume controls: the two-way timeout, the digest cadence, the per-session budget. |
 | `user_impact` | Evidence each user-impact class (U0 to U3) owes on top of its floor. |
 

@@ -96,6 +96,8 @@ plugins/workbench/      # `eris workbench setup|status|uninstall|doctor` (docs/W
                         #   worker.ts (the Linear coding worker's CLI and settings file)
 plugins/org-skills/     # `eris org-skills install`: org-skills.ts, checkout.ts (the skills repo through your git), wire.ts
                         #   (the links), binding.ts (which org a home is linked to), exclude.ts (docs/ORG-SKILLS.md)
+plugins/tpm/            # the TPM hygiene audit's typed seam, no verb yet: contract.ts (the snapshot, finding and report
+                        #   Schemas, the check catalogue and the exit rule), fakes.ts (builders for tests only)
 plugins/socrates/       # `eris socrates submit|classify|resolve|discover|consult|export-review|status|policy|evidence|settings`: index.ts (the manifest), submit.ts
                         #   (submit, its unfit and stamp rules, and the group dispatch), client.ts (the credentialed GET,
                         #   POST or PUT every endpoint verb shares), classify.ts (local rubric scoring, HAL override
@@ -135,7 +137,7 @@ packages/gates-contract/ # the doctrine policy: contract, `eris/gates-contract`:
                         #   src/bundle.ts (the hosted policy bundle, bundle_sha, its files), src/client.ts (the
                         #   hosted gates API client, docs/dev/GATES-CLIENT.md), src/linear.ts (the /v1/linear and
                         #   yak lookup replies), src/retry.ts (the bounded 429 retry the verbs share), src/linear-review.ts (the Linear Review comment
-                        #   parser and the external review gates)
+                        #   parser and the external review gates), src/tpm-policy.ts (policy.tpm, the hygiene audit's thresholds)
 packages/bus-contract/  # the event bus wire contract, `eris/bus-contract`: src/envelope.ts (events, subjects and globs),
                         #   src/wire.ts (hub frames), src/channel.ts (session messages, leases, the credential screen)
 packages/socrates-core/ # Socrates living-doc surgery, `eris/socrates-core`: src/doc-surgery.ts (applyOps, the pure

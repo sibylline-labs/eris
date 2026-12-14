@@ -1234,6 +1234,14 @@ The endpoint answered with a problem+json error carrying a subscribe link
 entitlement has lapsed. The `fix:` line is the link. Fix: subscribe through
 it, then run the command again.
 
+### socrates-export-drifted
+
+`eris socrates export-review --check --out <path>` found the file out of step
+with Canon and the project's Load-Bearing Decisions: its `socrates-review`
+block differs from the one compiled now, the file has no block, or it is
+missing. Nothing was written. Fix: run the same command without `--check` and
+commit the file it writes.
+
 ### socrates-export-refused
 
 `eris socrates export-review` wrote nothing: a doc has no `## Current` section,
