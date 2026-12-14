@@ -19,6 +19,7 @@ import { type LoopDefaults, loopPlugin } from "./loop";
 import mandate from "./mandate";
 import orgSkills from "./org-skills";
 import socrates from "./socrates";
+import { tpmPlugin } from "./tpm";
 import { workbenchPlugin } from "./workbench";
 import { yakPlugin } from "./yak";
 
@@ -76,4 +77,7 @@ const workbench = workbenchPlugin({
   },
 });
 
-export const PLUGINS: readonly ErisPlugin[] = [yak, socrates, doctrine, orgSkills, gates, gate, loop, ask, mandate, bus, demeter, acp, workbench];
+/** `eris tpm audit` reads the org's pulled, verified doctrine for its thresholds and review routing, never pulling one itself. */
+const tpm = tpmPlugin({ pulled: async (ctx, req) => (await import("./doctrine/pull")).pulledTree(ctx, req) });
+
+export const PLUGINS: readonly ErisPlugin[] = [yak, socrates, doctrine, orgSkills, gates, gate, loop, ask, mandate, bus, demeter, acp, workbench, tpm];
