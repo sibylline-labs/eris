@@ -96,8 +96,13 @@ plugins/workbench/      # `eris workbench setup|status|uninstall|doctor` (docs/W
                         #   worker.ts (the Linear coding worker's CLI and settings file)
 plugins/org-skills/     # `eris org-skills install`: org-skills.ts, checkout.ts (the skills repo through your git), wire.ts
                         #   (the links), binding.ts (which org a home is linked to), exclude.ts (docs/ORG-SKILLS.md)
-plugins/tpm/            # the TPM hygiene audit's typed seam, no verb yet: contract.ts (the snapshot, finding and report
-                        #   Schemas, the check catalogue and the exit rule), fakes.ts (builders for tests only)
+plugins/tpm/            # `eris tpm audit` (docs/TPM.md): index.ts (the manifest), audit.ts (the verb: scope, legs, exit,
+                        #   rendering), contract.ts (the snapshot, finding and report Schemas, the check catalogue and
+                        #   the exit rule), engine.ts (`auditTpm`: every family over one snapshot), containers.ts
+                        #   (container and pulse checks), socrates.ts, review.ts, execution.ts and starvation.ts (the
+                        #   other families), shared.ts (the finding builder and thresholds), olympus.ts (the signed-in
+                        #   /v1/linear and /v1/socrates reads), local.ts (repos, gh PRs, Workbench sessions),
+                        #   fakes.ts (builders for tests only)
 plugins/socrates/       # `eris socrates submit|classify|resolve|discover|consult|export-review|status|policy|evidence|settings`: index.ts (the manifest), submit.ts
                         #   (submit, its unfit and stamp rules, and the group dispatch), client.ts (the credentialed GET,
                         #   POST or PUT every endpoint verb shares), classify.ts (local rubric scoring, HAL override

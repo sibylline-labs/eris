@@ -249,9 +249,9 @@ describe("parity: Socrates capture", () => {
       cIssue("A-6466", { comments: [["2026-12-10T18:31:00Z", "| socrates | n/a | socrates: not run, Platform MCP & Skills not Socrates-enrolled |"]] }),
       cIssue("A-6465", { comments: [["2026-12-10T14:50:00Z", "PR merged."]] }),
       cIssue("A-6330", { comments: [["2026-12-10T15:00:00Z", "Submitted: `submitted: cand_01M9E1ZF8C86XS7Y6NE21WNZF9`"]] }),
-      cIssue("AB-6467", { comments: [["2026-12-10T19:31:00Z", "| socrates | n/a | socrates: not run |"]] }),
-      cIssue("A-6498", { labels: ["Load-Bearing Decision"], stateType: "backlog", stateName: "Backlog", completedAt: null, description: "Evidence: Merged in PR #1186 (AB-6467)." }),
-      cIssue("A-6462", { title: "[EPIC] M1", labels: ["Epic"] }),
+      cIssue("ABC-6467", { comments: [["2026-12-10T19:31:00Z", "| socrates | n/a | socrates: not run |"]] }),
+      cIssue("A-6498", { labels: ["Load-Bearing Decision"], stateType: "backlog", stateName: "Backlog", completedAt: null, description: "Evidence: merged with (ABC-6467)." }),
+      cIssue("A-6462", { title: "[EPIC] wave one", labels: ["Epic"] }),
       cIssue("A-6489", { title: "Socrates review · Dec-10", labels: ["Harmonize"] }),
       cIssue("A-100", { completedAt: "2026-11-01T00:00:00Z" }),
     ]);

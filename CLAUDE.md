@@ -5,7 +5,7 @@ eris is a TypeScript CLI run under bun. A POSIX `sh` shim (`eris`) execs the rou
 output contract and shell completion; verb groups are plugins composed at build time
 (`plugins/index.ts`). This build's plugins are yak
 (which also holds `eris login` and `eris logout`), socrates, doctrine, org-skills, gates, gate, loop, ask,
-mandate, bus, demeter, acp and workbench. `packages/` holds the workspace packages other repositories import, the wire
+mandate, bus, demeter, acp, workbench and tpm. `packages/` holds the workspace packages other repositories import, the wire
 contracts among them.
 
 ## Commands
@@ -90,5 +90,6 @@ Read the file for the area you are touching before you change it:
 | `eris yak` | `docs/YAK.md` |
 | `eris ask`, `mandate`, `bus`, `demeter` | `docs/ASK.md`, `docs/MANDATE.md`, `docs/BUS.md`, `docs/DEMETER.md` |
 | `eris workbench`, `eris acp` | `docs/WORKBENCH.md` |
+| `eris tpm audit` | `docs/TPM.md` |
 | `eris gates init`, `eris org-skills` | `docs/GATES.md`, `docs/ORG-SKILLS.md` |
 | `eris --version`, `eris update` | `docs/UPDATE.md` |

@@ -1,0 +1,69 @@
+# `eris tpm audit`
+
+A read-only hygiene audit of TPM work: Linear initiatives and projects (lifecycle, priority,
+pulses), their Socrates loop (enrolment, candidate capture, review Epics), the review setup of the
+repositories that serve them, and the execution signals in their issues (starved preventive
+controls, stale work, stranded pull requests, idle Workbench sessions). It writes nothing anywhere:
+no Linear comment, no gate receipt, no git or GitHub change.
+
+```
+eris tpm audit [--initiative <ref> | --project <ref> | --repo <path> | --snapshot <file>]
+               [--review-criteria <file>] [--closing-project <ref>]... [--strict] [--output json]
+```
+
+| Scope | What is read |
+|---|---|
+| `--initiative <ref>` | the initiative (UUID, slug or a short key such as `I-28`), every sub-initiative under it, their projects, and the issues of each project still open; Socrates enrolment and review Epics; the local repos |
+| `--project <ref>` | one project (UUID or exact name) and its issues; Socrates; the local repos |
+| `--repo <path>` | one local checkout. With no scope flag, the enclosing checkout, or the repositories directly under the current folder |
+| `--snapshot <file>` | a saved `tpm-audit/v1` snapshot, audited offline at its own `taken_at` |
+
+`--initiative` and `--project` read through the gateway on your `eris login`. Signed out, a repo
+audit still runs every local check and lists `linear` and `socrates` under `skipped_legs`.
+
+## Findings
+
+Each finding carries an `id`, a `family`, a `bucket`, the `ref` it is about, its evidence and the
+fix. The bucket says who acts: `tpm-apply` (the TPM fixes it), `operator-harmonize` (a harmonize
+nudge) or `operator-decision` (the operator decides).
+
+| Family | Checks |
+|---|---|
+| container | `container-complete-unclosed`, `container-status-work-mismatch`, `container-no-priority`, `container-missing-metadata` |
+| pulse | `pulse-missing`, `pulse-stale`, `pulse-missing-after-transition` |
+| socrates | `socrates-not-enrolled`, `socrates-capture-missing`, `socrates-capture-silent`, `socrates-capture-suspect`, `socrates-harmonize-owed`, `socrates-epic-ready-to-resolve`, `socrates-candidates-stuck`, `socrates-graduation-pending` |
+| review | `review-gitattributes-missing`, `review-md-missing`, `review-md-drifted`, `review-criteria-gap`, `review-policy-visibility-mismatch` |
+| execution | `parent-has-estimate`, `epic-straggler-held`, `stale-wip`, `stale-pr`, `stale-session`, `starvation-blocker-cleared`, `starvation-tail-idle`, `starvation-deferral-untriggered`, `starvation-deferral-expired`, `starvation-close-guard`, `starvation-triage-unabsorbed`, `starvation-priority-floor` |
+
+A reference a check could not follow (a blocker or revisit key outside the scope) is listed under
+`unresolved`, never counted as a finding. `--closing-project` names a project about to be marked
+Completed, so Triage and deferred controls inside it are flagged before they are stranded.
+
+Thresholds come from the active doctrine posture's `policy.tpm` block (`pulse_days`,
+`harmonize_days`, `harmonize_min_children`, `stale_wip_days`, `capture_days`, `exempt_labels`;
+docs/DOCTRINE.md), from the org's pulled doctrine when signed in, else `./doctrine.md`. The review
+mechanism each repo is held to is the one that doctrine's `policy.review` routes a routine change to.
+
+## Review Criteria
+
+Workspace Review Criteria are not in Linear's GraphQL API, so they come in as a file: save what
+Linear MCP `list_review_criteria` returns and pass `--review-criteria <file>`. A JSON array, or an
+object with a `criteria` list, each item with a `name`, an `enabled` (or `isEnabled` / `disabled`)
+flag and the `repos` it covers. Without the file, a private repo under `linear-review` or `both`
+lists `review-criteria` under `skipped_legs`.
+
+## Exit
+
+| Exit | Meaning |
+|---|---|
+| 0 | no findings |
+| 1 | findings |
+| 2 | unreadable input (`tpm-audit-bad-input`), a ceiling reached (`tpm-audit-truncated`), or a skipped leg under `--strict` |
+| 3 | the scope's own read failed (`tpm-audit-leg-failed`, `eris-login-required`) |
+
+An optional leg that is not read (Socrates, gh, Review Criteria, or Linear on a signed-out repo
+audit) is listed in `skipped_legs` with one `WARN` line on stderr; `--strict` makes that exit 2.
+A scope is never partly audited: past a page ceiling the audit stops with `tpm-audit-truncated`.
+
+`--output json` prints the report: `{version, taken_at, scope, findings, unresolved?, skipped_legs,
+strict, exit}` (`plugins/tpm/contract.ts`).
