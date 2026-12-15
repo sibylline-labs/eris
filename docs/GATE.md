@@ -296,7 +296,7 @@ once per head, since each run bills:
 | no review, or only a review of an older head | posts `@linear review` (an open PR only), then waits |
 | the latest review stopped (`review-stopped.svg`) | `gate-linear-review-stopped`, exit 3 |
 | the workspace is out of review credits | `gate-linear-review-credits`, exit 3 |
-| anything it cannot read (bad metadata, a count that disagrees, a new format) | `gate-linear-review-unknown`, exit 3 |
+| anything it cannot read (bad review metadata, a count that disagrees, a new format) | `gate-linear-review-unknown`, exit 3 |
 
 A completed review is the Linear Review comment whose `<!-- linear:sourceMetadata:<base64> -->`
 payload names `pullRequestReviewMetadata.headSha` equal to the PR head, with its `findings[]`; when

@@ -35,6 +35,14 @@ const comment = (author: string, body: string, created: number, updated = create
 const linkback = () => comment(BOT, `<!-- linear-linkback -->\n<p><a href="${HOST}/acme/issue/ABC-1">ABC-1</a></p>\n<!-- linear-review-link -->\n<p><a href="${URL}">Review in Linear</a></p>`, 0);
 
 describe("decodeSourceMetadata", () => {
+  // admits: boundary-io: a Linear Agent acknowledgement (aiMetadata, no pullRequestReviewMetadata) must be skipped, not read unknown; red if the gate errors while a review is still pending.
+  it("a non-review Linear Agent comment is skipped and the pending trigger still waits", () => {
+    const ack = `<!-- linear:sourceMetadata:${b64({ type: "ai", aiMetadata: { source: "linear-agent", sourceType: "pullRequestComment" } })} -->`;
+    expect(decodeSourceMetadata(ack).kind).toBe("none");
+    const s = classifyLinearReview({ headSha: HEAD, comments: [comment("alice", "@linear review", 1), comment(BOT, ack, 2)] });
+    expect(s.state).toBe("in-progress");
+  });
+
   // admits: boundary-io: untrusted base64 must decode only when well formed and versioned; anything else must read invalid, never a review.
   it("reads a valid payload and refuses bad base64, non-JSON, an unknown version and a bad head", () => {
     expect(decodeSourceMetadata(completedBody(HEAD, [finding("f1")]))).toMatchObject({ kind: "ok", headSha: HEAD, findings: [{ id: "f1", severity: "medium" }] });
