@@ -34,7 +34,7 @@ const SKIPPED_ROW_RE = /\|\s*socrates\s*\|\s*(n\/a|held|fault|started)\s*\|\s*([
 const ISSUE_KEY_RE = /\b[A-Z]{2,}-\d+\b/g;
 
 const labelsOf = (i: TpmIssue): Set<string> => new Set(i.labels.map(lower));
-const isNonShipping = (i: TpmIssue): boolean => [...labelsOf(i)].some((l) => NON_SHIPPING_LABELS.has(l)) || lower(i.title).startsWith("[epic]") || lower(i.title).startsWith("socrates review");
+export const isNonShipping = (i: TpmIssue): boolean => [...labelsOf(i)].some((l) => NON_SHIPPING_LABELS.has(l)) || lower(i.title).startsWith("[epic]") || lower(i.title).startsWith("socrates review");
 
 /** Issue keys cited in the descriptions of Socrates review sub-issues in the snapshot. */
 function citedByReviews(issues: readonly TpmIssue[]): Set<string> {

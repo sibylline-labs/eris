@@ -47,6 +47,7 @@ describe("container and pulse checks", () => {
   it.each([
     ["container-complete-unclosed", fakeProject({ ...fresh, issues: { triage: 1, backlog: 0, unstarted: 0, started: 0, done: 3, canceled: 0 } }), true],
     ["container-complete-unclosed", fakeProject({ ...fresh, issues: { triage: 0, backlog: 0, unstarted: 1, started: 0, done: 3, canceled: 0 } }), false],
+    ["container-complete-unclosed", fakeProject({ ...fresh, state: "planned", issues: { triage: 0, backlog: 0, unstarted: 0, started: 0, done: 3, canceled: 0 } }), false],
     ["container-status-work-mismatch", fakeProject({ ...fresh, state: "planned", issues: { triage: 0, backlog: 1, unstarted: 0, started: 1, done: 0, canceled: 0 } }), true],
     ["container-status-work-mismatch", fakeProject({ ...fresh, state: "planned", issues: { triage: 0, backlog: 2, unstarted: 0, started: 0, done: 0, canceled: 0 } }), false],
     ["container-no-priority", fakeProject({ ...fresh, priority: 0 }), true],

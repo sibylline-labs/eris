@@ -1,8 +1,8 @@
 /**
  * containers.ts — the container and pulse families over initiatives and projects.
  *
- *   container-complete-unclosed      a project whose non-canceled work is all done (Triage / Backlog stragglers
- *                                    aside) that is not Completed; an Active initiative whose projects are all terminal
+ *   container-complete-unclosed      a started project whose non-canceled work is all done (Triage / Backlog
+ *                                    stragglers aside); a Planned one reports the mismatch below instead; an Active initiative whose projects are all terminal
  *   container-status-work-mismatch   a Planned project with started or done issues
  *   container-no-priority            an active project (planned, started, paused) or Active initiative at priority 0
  *   container-missing-metadata       an active project with no lead or no summary, or an active container open past
@@ -37,7 +37,7 @@ function projects(list: readonly TpmProject[], nowMs: number, t: TpmThresholds):
   for (const p of list) {
     const c = p.issues;
     const active = ACTIVE_PROJECT.has(p.state);
-    if (!TERMINAL_PROJECT.has(p.state) && workAllDone(p)) {
+    if (p.state === "started" && workAllDone(p)) {
       const stragglers = c.triage + c.backlog > 0 ? `; stragglers: ${c.triage} triage, ${c.backlog} backlog` : "";
       out.findings.push(found("container-complete-unclosed", p.name, `${p.state}; ${c.done}/${c.done + c.triage + c.backlog} non-canceled issues done${stragglers}`, "route the stragglers, then mark the project Completed", p.url));
     }

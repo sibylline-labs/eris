@@ -98,6 +98,8 @@ describe("eris tpm audit: standalone, no login, no network", () => {
 });
 
 describe("eris tpm audit: signed in, against a loopback gateway", () => {
+  const ROOT = "22222222-2222-2222-2222-222222222222";
+  const CHILD = "33333333-3333-3333-3333-333333333333";
   const seen: string[] = [];
   let truncate = false;
   let server: ReturnType<typeof Bun.serve>;
@@ -134,7 +136,17 @@ describe("eris tpm audit: signed in, against a loopback gateway", () => {
       fetch(req) {
         const url = new URL(req.url);
         seen.push(`${req.method} ${url.pathname}`);
-        if (url.pathname === "/v1/linear/projects") return page("projects", [project], truncate);
+        if (url.pathname === "/v1/linear/initiatives") {
+          const q = url.searchParams;
+          const wire = (id: string, over: object) => ({ id, name: id, url: `https://tracker.example/initiative/${id}`, status: "Active", priority: 2, lastUpdate: { createdAt: "2026-12-10T00:00:00.000Z" }, subInitiatives: none, projects: none, initiativeUpdates: none, ...over });
+          const none = { nodes: [], pageInfo: { hasNextPage: false } };
+          if (q.has("id")) return page("initiatives", [wire(ROOT, { projects: { nodes: [{ id: project.id }], pageInfo: { hasNextPage: true, endCursor: "x" } } })]);
+          return q.get("after") === "next" ? page("initiatives", [wire(CHILD, { parentInitiative: { id: ROOT } })]) : page("initiatives", [wire(ROOT, {})], true);
+        }
+        if (url.pathname === "/v1/linear/projects") {
+          const owned = url.searchParams.get("include") === "initiatives" ? { ...project, initiatives: { nodes: [{ id: CHILD }], pageInfo: { hasNextPage: false } } } : project;
+          return page("projects", [owned], truncate);
+        }
         if (url.pathname === "/v1/linear/issues") return page("issues", [issue("ABC-1", "completed"), issue("ABC-2", "completed")]);
         if (url.pathname === "/v1/socrates/settings") return Response.json({ enrolment: { projects: [{ id: project.id }] } });
         if (url.pathname === "/v1/socrates/status") return Response.json({ pending_candidates: 0, open_epics: [{ epic: "ABC-9", project: project.name, open_children: 0 }] });
@@ -159,6 +171,19 @@ describe("eris tpm audit: signed in, against a loopback gateway", () => {
     expect(ids).toContain("socrates-epic-ready-to-resolve ABC-9");
     expect(ids).toContain("socrates-graduation-pending Example project");
     expect(seen.length).toBeGreaterThan(0);
+    expect(seen.every((s) => s.startsWith("GET "))).toBe(true);
+  });
+
+  // admits: integration: an initiative whose nested projects overflow one read is resolved from the paginated initiative and project lists, observed as a project finding under a sub-initiative and GET-only requests.
+  it("resolves a large initiative from the paginated lists", async () => {
+    const sb = sandbox("eris-tpm-");
+    seen.length = 0;
+    truncate = false;
+    const r = await sb.run(["tpm", "audit", "--initiative", ROOT, "--output", "json"], { env: signedIn() });
+    expect(r.stderr).toBe("");
+    expect(r.status).toBe(1);
+    expect(report(r.stdout).findings.map((f) => `${f.id} ${f.ref}`)).toContain("container-complete-unclosed Example project");
+    expect(seen.filter((s) => s === "GET /v1/linear/initiatives").length).toBe(3);
     expect(seen.every((s) => s.startsWith("GET "))).toBe(true);
   });
 

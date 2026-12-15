@@ -8,7 +8,7 @@
  *   deferral-expired      a deferred preventive control whose revisit issue is terminal or whose date passed
  *   close-guard           a Triage / deferred preventive control inside a `--closing-project`
  *   triage-unabsorbed     a Triage preventive control a later wave (>= `wave_min` issues) carved past
- *   priority-floor        an open preventive control below P2 (priority 0, 3 or 4)
+ *   priority-floor        an open shipping preventive control below P2 (priority 0, 3 or 4); Socrates review issues never count
  *
  * Invariants:
  *  - a blocker or revisit key absent from the snapshot is listed as unresolved, never guessed terminal;
@@ -17,6 +17,7 @@
  */
 
 import type { TpmIssue } from "./contract";
+import { isNonShipping } from "./socrates";
 import { type CheckResult, childrenOf, found, HOUR_MS, isDismissed, isTerminal, lower, ms, stateName, type TpmThresholds, unresolved } from "./shared";
 
 const WAKE_STATES = new Set(["backlog", "todo", "blocked"]);
@@ -36,7 +37,8 @@ const PREVENTIVE_RE = new RegExp(
   ].join(""),
   "i",
 );
-const REVISIT_RE = /^\s*revisit:\s*(\S+)/im;
+/** `revisit: KEY`, or the `[KEY](url)` form Linear writes when it links a pasted key. */
+const REVISIT_RE = /^\s*revisit:\s*(?:\[([^\]\s]+)\]\([^)\s]*\)|(\S+))/im;
 const KEY_RE = /^[A-Z][A-Z0-9]*-\d+$/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -98,7 +100,7 @@ type Revisit = { readonly status: "none" } | { readonly status: "expired" | "liv
 function revisitOf(i: TpmIssue, index: ReadonlyMap<string, TpmIssue>, nowMs: number): Revisit {
   const m = REVISIT_RE.exec(i.description ?? "");
   if (m === null) return { status: "none" };
-  const ref = (m[1] as string).replace(/[.,;)]+$/, "");
+  const ref = (m[1] ?? (m[2] as string)).replace(/[.,;)]+$/, "");
   if (DATE_RE.test(ref)) {
     const endOfDay = Date.parse(`${ref}T00:00:00Z`) + 24 * HOUR_MS;
     if (!Number.isNaN(endOfDay)) return { status: nowMs >= endOfDay ? "expired" : "live", ref };
@@ -147,7 +149,7 @@ function c16(issues: readonly TpmIssue[], t: TpmThresholds): CheckResult {
   const out: CheckResult = { findings: [], unresolved: [] };
   for (const i of issues) {
     if (isTerminal(i) || !isPreventive(i)) continue;
-    if (!PRIORITY_FLOOR.has(i.priority)) {
+    if (!PRIORITY_FLOOR.has(i.priority) && !isNonShipping(i)) {
       out.findings.push(found("starvation-priority-floor", i.key, `P${i.priority} ${i.state.name}`, "raise to P2 and route to the cross-cutting hardening lane", i.url));
     }
     if (i.state.type !== "triage") continue;

@@ -37,7 +37,7 @@ function sIssue(key: string, state: string, type: string, kw: Row = {}): Row {
     title: kw.title ?? "core: lint gate",
     state: { name: state, type },
     priority: kw.priority ?? 2,
-    labels: [],
+    labels: ((kw.labels as string[] | undefined) ?? []).map((name) => ({ name })),
     createdAt: kw.createdAt ?? "2026-11-01T00:00:00Z",
     updatedAt: kw.updatedAt ?? "2026-11-01T00:00:00Z",
     parent: kw.parent ?? null,
@@ -123,6 +123,28 @@ describe("parity: starvation sweep", () => {
     expect(shape("revisit: D-2", [sIssue("D-2", "Canceled", "canceled", { title: "x" })])).toEqual(["deferral-expired"]);
     expect(shape("revisit: D-2", [sIssue("D-2", "Todo", "unstarted", { title: "x" })])).toEqual([]);
     expect(shape("Revisit: D-3")).toEqual([]);
+  });
+
+  // admits: boundary-io: Linear writes a pasted key into a description as `[KEY](url)`; the trigger must read as KEY, observed as an expired or live finding and no unresolved ref.
+  it("a revisit trigger written as a Linear link reads as its key", () => {
+    const link = (key: string) => `revisit: [${key}](https://tracker.example/issue/${key})`;
+    const at = (desc: string, extra: Row[]) => run(legacySnapshot([sIssue("D-1", "Deprioritised", "unstarted", { description: desc }), ...extra]), RETRO_NOW);
+    const done = [sIssue("D-2", "Canceled", "canceled", { title: "x" })];
+    const open = [sIssue("D-2", "Todo", "unstarted", { title: "x" })];
+    expect(at(link("D-2"), done).findings.some((f) => f.ref === "D-1" && f.id === "starvation-deferral-expired")).toBe(true);
+    expect(at(link("D-2"), open).findings.some((f) => f.ref === "D-1" && f.id.startsWith("starvation-deferral"))).toBe(false);
+    expect(at(link("D-2"), open).unresolved ?? []).toEqual([]);
+    expect((at(link("D-9"), open).unresolved ?? []).map((u) => u.missing)).toEqual(["D-9"]);
+  });
+
+  // admits: algorithmic: a Socrates review issue is not shipping work, so a low priority on one is never a priority-floor finding while a shipping control still is.
+  it("priority-floor skips Socrates review issues", () => {
+    const floor = (labels: string[], title = "core: lint gate") =>
+      pairs(run(legacySnapshot([sIssue("R-1", "Todo", "unstarted", { priority: 4, labels, title })]), RETRO_NOW), "starvation-priority-floor").length;
+    expect(floor([])).toBe(1);
+    expect(floor(["Load-Bearing Decision"])).toBe(0);
+    expect(floor(["PRD"])).toBe(0);
+    expect(floor([], "Socrates review: lint gate")).toBe(0);
   });
 
   // admits: algorithmic: only a related/blocks/parent edge to a later wave issue absorbs a Triage control; a duplicate edge or a canceled wave does not count.
