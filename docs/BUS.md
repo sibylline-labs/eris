@@ -752,9 +752,10 @@ harness, so a command run from inside the session finds it without `--session`.
 
 A pattern is an exact subject (`linear:issue:ABC-1`, `linear:document:<slug>`,
 `gh:pr:owner/repo#12`, `logfire:alert:<alert uuid>`, `logfire:project:<slug>`,
-`executor:app:<slug>`, `executor:event:<app>.<event>`), or
-a glob: a `gh:`, `linear:`, `logfire:`, `yak:` or `executor:` prefix ending in its only `*`
-(`linear:issue:*`, `linear:document:*`, `logfire:alert:*`, `logfire:*`, `executor:*`).
+`executor:app:<slug>`, `executor:event:<app>.<event>`, `demeter:run:<ulid>`,
+`demeter:template:<ulid>`, `gates:policy:<slug>`), or
+a glob: a `gh:`, `linear:`, `logfire:`, `yak:`, `executor:`, `demeter:` or `gates:` prefix ending in its only `*`
+(`linear:issue:*`, `linear:document:*`, `logfire:alert:*`, `logfire:*`, `executor:*`, `demeter:*`, `gates:*`).
 `*` alone and `g*` are refused (`bus-bad-pattern`). A glob is a plain prefix
 match: `linear:issue:ABC-1*` also selects `linear:issue:ABC-12`. An event reaches
 a session when any of its subjects matches any of the session's patterns, once.

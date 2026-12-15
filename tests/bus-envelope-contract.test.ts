@@ -34,6 +34,7 @@ const ERIS_REQUIRED = [
 ] as const;
 
 const SHA = "a".repeat(40);
+const BUNDLE_SHA = "b".repeat(12);
 const ALERT_ID = "8f2c1a8e-6f0b-4b7e-9c3d-2a1b0c9d8e7f";
 const RUN_ID = "1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed";
 
@@ -118,6 +119,63 @@ const FIXTURES = [
       subscription_id: "sub_01J00000000000000000000001",
       added_later: true,
     },
+  },
+  {
+    envelope: "bus-envelope@1",
+    type: "demeter.run",
+    action: "succeeded",
+    subjects: ["demeter:run:01J00000000000000000000001", "gh:repo:acme/app", "linear:issue:ABC-42"],
+    actor: "demeter",
+    actor_trust: "ours",
+    url: "https://dash.sibylline.group/demeter/runs/01J00000000000000000000001",
+    occurred_at: "2026-12-15T18:00:00.000Z",
+    delivery_id: "demeter:run:01J00000000000000000000001:succeeded",
+    facts: {
+      run_id: "01J00000000000000000000001",
+      exported: true,
+      has_pr: true,
+      added_later: true,
+    },
+  },
+  {
+    envelope: "bus-envelope@1",
+    type: "demeter.template",
+    action: "failed",
+    subjects: ["demeter:template:01J00000000000000000000002", "gh:repo:acme/app"],
+    actor: "demeter",
+    actor_trust: "ours",
+    url: "https://dash.sibylline.group/demeter/templates",
+    occurred_at: "2026-12-15T18:01:00.000Z",
+    delivery_id: "demeter:template:01J00000000000000000000002:failed",
+    facts: {
+      template_id: "01J00000000000000000000002",
+      error_code: "install_failed",
+      added_later: true,
+    },
+  },
+  {
+    envelope: "bus-envelope@1",
+    type: "linear.agent_session",
+    action: "created",
+    subjects: ["linear:issue:ABC-42", "linear:team:ABC", "linear:project:acme-bus"],
+    actor: "cbeb2b49-4949-432d-83ac-e03c02c91079",
+    actor_trust: "operator",
+    url: `${TRACKER}/acme/issue/ABC-42`,
+    occurred_at: "2026-12-15T18:02:00.000Z",
+    delivery_id: "linear-agent-session-1",
+    facts: { added_later: true },
+  },
+  {
+    envelope: "bus-envelope@1",
+    type: "gates.policy",
+    action: "updated",
+    subjects: ["gates:policy:org"],
+    actor: "01J00000000000000000000003",
+    actor_trust: "operator",
+    url: "https://dash.sibylline.group/gates/doctrines",
+    occurred_at: "2026-12-15T18:03:00.000Z",
+    delivery_id: `gates:policy:org:${BUNDLE_SHA}`,
+    facts: { bundle_sha: BUNDLE_SHA, added_later: true },
   },
 ] as const;
 
@@ -219,6 +277,29 @@ describe("bus-envelope@1 contract", () => {
     expect(matchSubject(evt, "executor:event:tracker.issue.closed")).toBe(false);
     expect(matchSubject(glob, "linear:issue:ABC-1")).toBe(false);
     for (const bad of ["executor:", "executor:**", "executor:app:Bad_App", "executor:app:has.dot", "executor:event:tracker", "executor:event:tracker..opened"]) {
+      expect(parseSubjectPattern(bad)).toBeNull();
+    }
+  });
+
+  // admits: algorithmic: demeter and gates subject and glob boundaries (ULID length/alphabet, policy slug grammar) are runtime regex semantics
+  it("matches demeter and gates subjects and globs and refuses malformed patterns", () => {
+    const demeterGlob = parseSubjectPattern("demeter:*");
+    const run = parseSubjectPattern("demeter:run:01J00000000000000000000001");
+    const tmpl = parseSubjectPattern("demeter:template:01J00000000000000000000002");
+    const gatesGlob = parseSubjectPattern("gates:*");
+    const policy = parseSubjectPattern("gates:policy:org");
+    if (!demeterGlob || !run || !tmpl || !gatesGlob || !policy) {
+      throw new Error("the vendored grammar refused a demeter or gates pattern");
+    }
+    expect(matchSubject(demeterGlob, "demeter:run:01J00000000000000000000001")).toBe(true);
+    expect(matchSubject(demeterGlob, "demeter:template:01J00000000000000000000002")).toBe(true);
+    expect(matchSubject(run, "demeter:run:01J00000000000000000000001")).toBe(true);
+    expect(matchSubject(run, "demeter:template:01J00000000000000000000001")).toBe(false);
+    expect(matchSubject(tmpl, "demeter:template:01J00000000000000000000002")).toBe(true);
+    expect(matchSubject(gatesGlob, "gates:policy:org")).toBe(true);
+    expect(matchSubject(policy, "gates:policy:org")).toBe(true);
+    expect(matchSubject(policy, "gates:policy:other")).toBe(false);
+    for (const bad of ["demeter:", "demeter:**", "demeter:run:short", "demeter:template:not-ulid", "gates:", "gates:policy:Bad_Slug"]) {
       expect(parseSubjectPattern(bad)).toBeNull();
     }
   });

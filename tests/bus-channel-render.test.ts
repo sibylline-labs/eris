@@ -26,6 +26,10 @@ const SUBJECT: Record<BusType, string> = {
   "logfire.alert": "logfire:project:acme-prod",
   "executor.event": "executor:event:tracker.issue.opened",
   "yak.checkpoint": "yak:observation:01M7BNXMF3T18TZRA2RYDT3A2A",
+  "demeter.run": "demeter:run:01J00000000000000000000001",
+  "demeter.template": "demeter:template:01J00000000000000000000002",
+  "linear.agent_session": "linear:issue:ABC-7",
+  "gates.policy": "gates:policy:org",
 };
 
 function envelope(type: BusType, facts: BusFacts = {}, subjects: string[] = [SUBJECT[type]]): BusEnvelope {

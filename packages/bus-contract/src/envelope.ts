@@ -27,14 +27,22 @@
  *    a consumer matching a label holds its id, which a rename does not change.
  *  - A `linear.comment` event carries its class as `comment_kind` (and `gate_verdict` for a
  *    receipt or review), each a closed literal the gateway derives from the body; the body stays out.
+ *  - A `gh.issue_comment` or `gh.pull_request` event carries `review_request` only when the ingest
+ *    service admitted a review request from a linked, active org member; the comment's words stay on
+ *    GitHub, read by the consumer through `url`.
  *  - An `ask` event names the ask by id and its enumerated shape only: the question,
  *    option labels, free-text answer and names stay in the asks store, read by id.
  *  - An `executor.event` names the app, the declared event, the source event id and the
  *    subscription id, each a bounded identifier. The payload the app emitted stays in Executor. Its
  *    `url` is the one Executor Cloud origin, because a delivery names no host.
- *  - A subject is one of twelve forms (`yak:observation:<id>` and the two `executor:` forms among them). GitHub `owner/repo` is lowercase, so matching never folds
+ *  - A `demeter.run` or `demeter.template` event names the run or template by id and carries
+ *    booleans and a stable error code: the prompt, the summary and the PR link stay in Demeter. A
+ *    `linear.agent_session` event carries no fact at all, and a `gates.policy` event only the saved
+ *    bundle's sha.
+ *  - A subject is one of fifteen forms (`yak:observation:<id>`, the two `executor:` forms, the two
+ *    `demeter:` forms and `gates:policy:<slug>` among them). GitHub `owner/repo` is lowercase, so matching never folds
  *    case; the normaliser lowercases. A pattern is a subject, or a prefix plus one trailing `*`
- *    rooted at `gh:`, `linear:`, `logfire:`, `yak:` or `executor:`; the glob is a raw string prefix, not a segment match.
+ *    rooted at `gh:`, `linear:`, `logfire:`, `yak:`, `executor:`, `demeter:` or `gates:`; the glob is a raw string prefix, not a segment match.
  *  - `delivery_id` is the source's own delivery id (Linear `webhookId` delivery, GitHub
  *    `X-GitHub-Delivery`, Logfire `logfire:<alertRunId>`), the per-org dedupe key.
  */
@@ -96,7 +104,37 @@ export const BUS_ACTIONS = {
   // A fix loop's checkpoint on a vendor report: `yak.ts` `YAK_CHECKPOINT_STAGES`, copied because this
   // file imports nothing local; a contract test holds the two equal.
   "yak.checkpoint": ["triaged", "fix-started", "pr-open", "merged", "released", "fixed", "wont-fix"],
+  // A cloud run's lifecycle. `exported` is its session captured for `teleport local`, beside the one
+  // terminal action (`succeeded`, `failed`, `cancelled` or `budget_exceeded`) sent when it has settled.
+  "demeter.run": ["queued", "running", "waiting_human", "succeeded", "failed", "cancelled", "budget_exceeded", "exported"],
+  "demeter.template": ["warmed", "failed"],
+  // Linear delivers `created` and `prompted`; `stopped` is a prompt whose activity signal is `stop`.
+  "linear.agent_session": ["created", "prompted", "stopped"],
+  "gates.policy": ["updated"],
 } as const;
+
+/** The subject forms (`ParsedSubject["kind"]`) an event of each type can carry. A
+ *  `linear.comment` or `linear.agent_session` is emitted with issue and team only; the bus log
+ *  stamps its project on append. */
+export const BUS_SUBJECTS = {
+  "linear.issue": ["linear:issue", "linear:team", "linear:project"],
+  "linear.comment": ["linear:issue", "linear:team", "linear:project"],
+  "linear.document": ["linear:document"],
+  "gh.pull_request": ["gh:pr", "gh:repo", "linear:issue"],
+  "gh.pull_request_review": ["gh:pr", "gh:repo", "linear:issue"],
+  "gh.pull_request_review_comment": ["gh:pr", "gh:repo", "linear:issue"],
+  "gh.issue_comment": ["gh:pr", "gh:repo", "linear:issue"],
+  "gh.check_suite": ["gh:check", "gh:pr", "gh:repo"],
+  "gh.workflow_run": ["gh:check", "gh:pr", "gh:repo"],
+  ask: ["linear:issue", "linear:team", "gh:pr"],
+  "logfire.alert": ["logfire:alert", "logfire:project"],
+  "executor.event": ["executor:event", "executor:app"],
+  "yak.checkpoint": ["yak:observation"],
+  "demeter.run": ["demeter:run", "gh:repo", "linear:issue"],
+  "demeter.template": ["demeter:template", "gh:repo"],
+  "linear.agent_session": ["linear:issue", "linear:team", "linear:project"],
+  "gates.policy": ["gates:policy"],
+} as const satisfies Record<keyof typeof BUS_ACTIONS, readonly ParsedSubject["kind"][]>;
 
 export type BusType = keyof typeof BUS_ACTIONS;
 export type BusAction = (typeof BUS_ACTIONS)[BusType][number];
@@ -154,6 +192,12 @@ export const ASK_VIAS = ["slack", "cli", "dash", "timeout"] as const;
 /** GitHub pull request review `state`. */
 export const GH_REVIEW_STATES = ["approved", "changes_requested", "commented", "dismissed"] as const;
 
+/** How an admitted pull request review request was made: a `@eris review` line in a new PR comment,
+ *  or the configured reviewer login requested on the PR. Set only after verifying a linked, active
+ *  org member within the caps; never the words that followed, which the consumer reads from `url`. */
+export const GH_REVIEW_REQUESTS = ["comment", "reviewer"] as const;
+export type GhReviewRequest = (typeof GH_REVIEW_REQUESTS)[number];
+
 /** What a Linear comment is, as the gateway classifies its body: an eris gate receipt, a
  *  doctrine broadcast, a close-out ledger, a claim notice, a deploy wait marker, an adversarial
  *  review, or a loop hand-back. A comment that is none of them (a person writing) carries no kind. */
@@ -198,6 +242,12 @@ const LOGFIRE_PROJECT_RE = /^logfire:project:([a-z0-9][a-z0-9-]{0,62})$/;
 /** A vendor report by its observation id, a ULID. */
 const YAK_OBSERVATION_RE = /^yak:observation:([0-9A-HJKMNP-TV-Z]{26})$/;
 
+/** A Demeter run or template by its ULID. */
+const DEMETER_RUN_RE = /^demeter:run:([0-9A-HJKMNP-TV-Z]{26})$/;
+const DEMETER_TEMPLATE_RE = /^demeter:template:([0-9A-HJKMNP-TV-Z]{26})$/;
+/** A Doctrine policy by its scope inside the org, `org` for the org's own. */
+const GATES_POLICY_RE = /^gates:policy:([a-z0-9][a-z0-9-]{0,62})$/;
+
 /** An Executor app slug: no dot, so `<app>.<event>` splits at its first one. */
 export const EXECUTOR_APP_PATTERN = "[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?";
 /** A declared Executor event name: dotted lower-case words, at most 64 characters. */
@@ -220,6 +270,9 @@ const SUBJECT_RE = new RegExp(
     YAK_OBSERVATION_RE,
     EXECUTOR_APP_RE,
     EXECUTOR_EVENT_RE,
+    DEMETER_RUN_RE,
+    DEMETER_TEMPLATE_RE,
+    GATES_POLICY_RE,
   ]
     .map((re) => `(?:${re.source})`)
     .join("|"),
@@ -237,9 +290,12 @@ export type ParsedSubject =
   | { readonly kind: "logfire:project"; readonly slug: string }
   | { readonly kind: "yak:observation"; readonly id: string }
   | { readonly kind: "executor:app"; readonly app: string }
-  | { readonly kind: "executor:event"; readonly app: string; readonly event: string };
+  | { readonly kind: "executor:event"; readonly app: string; readonly event: string }
+  | { readonly kind: "demeter:run"; readonly id: string }
+  | { readonly kind: "demeter:template"; readonly id: string }
+  | { readonly kind: "gates:policy"; readonly slug: string };
 
-/** Read a subject into its parts, or `null` when it is not exactly one of the twelve forms. Total over
+/** Read a subject into its parts, or `null` when it is not exactly one of the fifteen forms. Total over
  *  `unknown`. */
 export function parseSubject(raw: unknown): ParsedSubject | null {
   if (typeof raw !== "string" || raw.length > SUBJECT_MAX) return null;
@@ -256,6 +312,9 @@ export function parseSubject(raw: unknown): ParsedSubject | null {
   if ((m = YAK_OBSERVATION_RE.exec(raw))) return { kind: "yak:observation", id: m[1]! };
   if ((m = EXECUTOR_APP_RE.exec(raw))) return { kind: "executor:app", app: m[1]! };
   if ((m = EXECUTOR_EVENT_RE.exec(raw))) return { kind: "executor:event", app: m[1]!, event: m[2]! };
+  if ((m = DEMETER_RUN_RE.exec(raw))) return { kind: "demeter:run", id: m[1]! };
+  if ((m = DEMETER_TEMPLATE_RE.exec(raw))) return { kind: "demeter:template", id: m[1]! };
+  if ((m = GATES_POLICY_RE.exec(raw))) return { kind: "gates:policy", slug: m[1]! };
   return null;
 }
 
@@ -287,6 +346,12 @@ export function formatSubject(subject: ParsedSubject): string {
       return `executor:app:${subject.app}`;
     case "executor:event":
       return `executor:event:${subject.app}.${subject.event}`;
+    case "demeter:run":
+      return `demeter:run:${subject.id}`;
+    case "demeter:template":
+      return `demeter:template:${subject.id}`;
+    case "gates:policy":
+      return `gates:policy:${subject.slug}`;
   }
 }
 
@@ -295,10 +360,10 @@ export type SubjectPattern =
   | { readonly kind: "exact"; readonly subject: string }
   | { readonly kind: "prefix"; readonly prefix: string };
 
-const PREFIX_RE = /^(?:gh|linear|logfire|yak|executor):[!-)+-~]*$/;
+const PREFIX_RE = /^(?:gh|linear|logfire|yak|executor|demeter|gates):[!-)+-~]*$/;
 
 /** Read a subscription pattern, or `null`. A glob's prefix is printable ASCII with no whitespace
- *  and no other `*`, and starts at `gh:`, `linear:`, `logfire:`, `yak:` or `executor:`, so `*` alone and `g*` are refused. */
+ *  and no other `*`, and starts at one of the source roots `PREFIX_RE` lists, so `*` alone and `g*` are refused. */
 export function parseSubjectPattern(raw: unknown): SubjectPattern | null {
   if (typeof raw !== "string" || raw.length > SUBJECT_MAX) return null;
   if (raw.endsWith("*")) {
@@ -333,19 +398,22 @@ const DeliveryId = Schema.String.check(
   Schema.isPattern(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/, { expected: "a delivery id" }),
 );
 
-const DASH_REPORT = "https://dash.sibylline.group/yak/support/".replaceAll(".", "\\.");
+const DASH_ORIGIN = "https://dash.sibylline.group/".replaceAll(".", "\\.");
 const SOURCE_URL =
   /https:\/\/linear\.app\/[a-z0-9-]{1,64}\/(?:issue\/[A-Z0-9]{2,10}-[1-9][0-9]*(?:#comment-[0-9a-f-]{8,36})?|project\/[a-z0-9]+(?:-[a-z0-9]+)*|document\/[a-z0-9]+(?:-[a-z0-9]+)*)|https:\/\/github\.com\/[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}(?:\/[A-Za-z0-9._-]{1,100}){0,6}(?:#[A-Za-z0-9_-]{1,64})?|https:\/\/logfire-(?:us|eu)\.pydantic\.dev\/[a-z0-9][a-z0-9-]{0,62}\/[a-z0-9][a-z0-9-]{0,62}\/alerts\/[0-9a-f-]{36}(?:\?alertRunId=[0-9a-f-]{36})?|https:\/\/app\.executor\.sh/;
-const BUS_URL = new RegExp(`^(?:${SOURCE_URL.source}|${DASH_REPORT}[0-9A-HJKMNP-TV-Z]{26})$`);
+const BUS_URL = new RegExp(
+  `^(?:${SOURCE_URL.source}|${DASH_ORIGIN}(?:(?:yak/support|demeter/runs)/[0-9A-HJKMNP-TV-Z]{26}|demeter/templates|gates/doctrines))$`,
+);
 
 /** A Linear issue, comment, project or document link without the title slug, a GitHub link, a Logfire alert
  *  link (`logfire-us` or `logfire-eu`, an optional `alertRunId` query and nothing else), an Executor Cloud
- *  origin link, or a vendor report's page on the dash (`/yak/support/<observation id>`). */
+ *  origin link, or a page on the dash: a vendor report's (`/yak/support/<observation id>`), a Demeter run's
+ *  (`/demeter/runs/<run id>`), the Demeter templates' or the Doctrines'. */
 const BusUrl = Schema.String.check(
   Schema.isMaxLength(512),
   Schema.isPattern(
     BUS_URL,
-    { expected: "a Linear, GitHub, Logfire alert, dash vendor-report or Executor link with no title slug" },
+    { expected: "a Linear, GitHub, Logfire alert, dash or Executor link with no title slug" },
   ),
 );
 
@@ -370,6 +438,9 @@ export const ExecutorId = Schema.String.check(
   Schema.isPattern(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/, { expected: "an Executor id" }),
 );
 
+/** A Demeter run or template id. */
+const DemeterId = Schema.String.check(Schema.isPattern(/^[0-9A-HJKMNP-TV-Z]{26}$/, { expected: "a ULID" }));
+
 /** The enumerated facts. Every key is optional: absent means the source did not state it. */
 export const BusFacts = Schema.Struct({
   state_type: Schema.optionalKey(Schema.Literals(LINEAR_STATE_TYPES)),
@@ -389,6 +460,7 @@ export const BusFacts = Schema.Struct({
   status: Schema.optionalKey(Schema.Literals(GH_STATUSES)),
   conclusion: Schema.optionalKey(Schema.Literals(GH_CONCLUSIONS)),
   review_state: Schema.optionalKey(Schema.Literals(GH_REVIEW_STATES)),
+  review_request: Schema.optionalKey(Schema.Literals(GH_REVIEW_REQUESTS)),
   ask_id: Schema.optionalKey(
     Schema.String.check(Schema.isPattern(/^[0-9A-HJKMNP-TV-Z]{26}$/, { expected: "a ULID ask id" })),
   ),
@@ -413,6 +485,16 @@ export const BusFacts = Schema.Struct({
   subscription_id: Schema.optionalKey(ExecutorId),
   label_ids: Schema.optionalKey(
     Schema.Array(LinearLabelId).check(Schema.isMinLength(1), Schema.isMaxLength(LINEAR_LABEL_IDS_MAX), Schema.isUnique()),
+  ),
+  run_id: Schema.optionalKey(DemeterId),
+  template_id: Schema.optionalKey(DemeterId),
+  exported: Schema.optionalKey(Schema.Boolean),
+  has_pr: Schema.optionalKey(Schema.Boolean),
+  error_code: Schema.optionalKey(
+    Schema.String.check(Schema.isPattern(/^[a-z][a-z0-9_]{0,63}$/, { expected: "a stable error code" })),
+  ),
+  bundle_sha: Schema.optionalKey(
+    Schema.String.check(Schema.isPattern(/^[0-9a-f]{12}$/, { expected: "a 12-hex bundle sha" })),
   ),
 });
 export type BusFacts = typeof BusFacts.Type;
