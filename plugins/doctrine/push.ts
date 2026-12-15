@@ -88,7 +88,7 @@ const notPulled = (org: string): ContractFailure => ({
 const stale = (org: string, base: string, live: string): ContractFailure => ({
   slug: "doctrine-push-stale",
   what: `~/.eris/doctrine/${org}/ was edited on policy ${base}, but the org's live policy is now ${live}; pushing would revert that save`,
-  fix: "Copy your edited files out of ~/.eris/doctrine/<orgId>/, run 'eris doctrine pull', re-apply them, then 'eris doctrine push'.",
+  fix: "Copy your edited files out of ~/.eris/doctrine/<orgId>/, run 'eris doctrine pull --force', re-apply them, then 'eris doctrine push'.",
   docs: "docs/ERRORS.md#doctrine-push-stale",
   exit: 3,
 });

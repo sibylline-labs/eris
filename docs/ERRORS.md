@@ -1508,14 +1508,21 @@ org's link onto it. The block names the path and the system's reason. Nothing wa
 previous tree, if any, is still the org's. Make `~/.eris/doctrine` writable by you (a pull creates it
 `0700`), then pull again. Exit 3.
 
+### doctrine-pull-would-discard
+
+`eris doctrine pull` found edits in the org's pulled tree under `~/.eris/doctrine/<orgId>/` (a file
+differs from the manifest), and replacing the tree would discard them. Nothing was fetched or
+swapped. Run `eris doctrine push` to save the edits as the org's policy, or `eris doctrine pull
+--force` to discard them. Exit 3.
+
 ### doctrine-local-modified
 
 The org's pulled tree under `~/.eris/doctrine/<orgId>/` no longer matches what was pulled: a file was
 edited, added or removed, the manifest does not decode, or the files no longer hash to the manifest's
 `bundle_sha`. The block names the first difference. Every verb that reads the tree checks it first
-(`eris doctrine path` does), so an edited policy is never read as the org's. Run `eris doctrine pull`
-to restore it; it replaces the tree without reading it. To keep the edit instead, `eris doctrine
-push` saves it as the org's policy. Exit 3.
+(`eris doctrine path` does), so an edited policy is never read as the org's. Run `eris doctrine pull
+--force` to restore it; it replaces the tree without reading it. To keep the edit instead, `eris
+doctrine push` saves it as the org's policy. Exit 3.
 
 ### eris-login-required
 
