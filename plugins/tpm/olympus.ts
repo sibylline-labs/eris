@@ -9,7 +9,9 @@
  *    failed leg (`bad-reply`), never an empty one;
  *  - every walk is bounded (`PAGE_CEILINGS`): past a ceiling the leg fails as `truncated`, so part of
  *    an initiative is never audited as the whole of it;
- *  - issue rows are read only for projects that are not completed or canceled.
+ *  - issue rows are read only for projects that are not completed or canceled;
+ *  - an initiative whose nested projects or sub-initiatives overflow one read is resolved from the
+ *    paginated initiative and project lists instead, under the same ceilings.
  */
 
 import * as Result from "effect/Result";
@@ -48,6 +50,7 @@ const WireInitiative = Schema.Struct({
   startedAt: Opt,
   completedAt: Opt,
   lastUpdate: Schema.optionalKey(Schema.NullOr(UpdateRef)),
+  parentInitiative: Schema.optionalKey(Schema.NullOr(Schema.Struct({ id: Schema.String }))),
   subInitiatives: connection(Schema.Struct({ id: Schema.String, status: Schema.String })),
   projects: connection(Schema.Struct({ id: Schema.String })),
   initiativeUpdates: connection(UpdateRef),
@@ -132,10 +135,13 @@ const priority = (n: number | undefined): number => (n !== undefined && Number.i
 
 type WireInit = typeof WireInitiative.Type;
 
-function initiativeOf(w: WireInit): TpmInitiative | string {
+const overflows = (w: WireInit): boolean => w.projects.pageInfo.hasNextPage || w.subInitiatives.pageInfo.hasNextPage;
+
+/** `members` replaces the nested connections when the lists resolved them; absent, the nested read is the whole answer. */
+function initiativeOf(w: WireInit, members?: { readonly project_ids: string[]; readonly sub_initiative_ids: string[] }): TpmInitiative | string {
   const status = (TPM_INITIATIVE_STATUSES as readonly string[]).includes(w.status) ? (w.status as TpmInitiative["status"]) : null;
   if (status === null) return `initiative ${w.name}: unknown status '${w.status}'`;
-  if (w.projects.pageInfo.hasNextPage || w.subInitiatives.pageInfo.hasNextPage) return `initiative ${w.name}: more projects or sub-initiatives than one read holds`;
+  if (members === undefined && overflows(w)) return `initiative ${w.name}: more projects or sub-initiatives than one read holds`;
   const last = instant(w.lastUpdate?.createdAt ?? w.initiativeUpdates.nodes[0]?.createdAt);
   return {
     id: w.id,
@@ -150,8 +156,8 @@ function initiativeOf(w: WireInit): TpmInitiative | string {
     health_updated_at: instant(w.healthUpdatedAt),
     last_update_at: last,
     updates: w.initiativeUpdates.nodes.length > 0 ? w.initiativeUpdates.nodes.length : last !== null ? 1 : 0,
-    project_ids: w.projects.nodes.map((p) => p.id),
-    sub_initiative_ids: w.subInitiatives.nodes.filter((s) => s.status !== "Completed").map((s) => s.id),
+    project_ids: members?.project_ids ?? w.projects.nodes.map((p) => p.id),
+    sub_initiative_ids: members?.sub_initiative_ids ?? w.subInitiatives.nodes.filter((s) => s.status !== "Completed").map((s) => s.id),
     labels: [],
   };
 }
@@ -172,8 +178,9 @@ export async function readInitiatives(gw: Gateway, ref: string): Promise<Leg<Tpm
     const node = got.value.initiatives.nodes[0];
     if (node === undefined) return legFail("not-found", `initiative ${id}: not found`);
     seen.add(node.id);
+    if (overflows(node)) return readInitiativeTree(gw, ref, node);
     const mapped = initiativeOf(node);
-    if (typeof mapped === "string") return legFail(mapped.includes("more") ? "truncated" : "bad-reply", mapped);
+    if (typeof mapped === "string") return legFail("bad-reply", mapped);
     out.push(mapped);
     queue.push(...mapped.sub_initiative_ids);
   }
@@ -181,6 +188,57 @@ export async function readInitiatives(gw: Gateway, ref: string): Promise<Leg<Tpm
 }
 
 type WireProj = typeof WireProject.Type;
+
+/** Every page of `/v1/linear/initiatives`, at most `PAGE_CEILINGS.initiatives`. */
+async function readAllInitiatives(gw: Gateway): Promise<Leg<WireInit[]>> {
+  const out: WireInit[] = [];
+  let after: string | null = null;
+  for (let page = 0; ; page++) {
+    if (page >= PAGE_CEILINGS.initiatives) return legFail("truncated", `more than ${PAGE_CEILINGS.initiatives} pages of initiatives`);
+    const got: Leg<typeof InitiativesReply.Type> = await get(gw, "/v1/linear/initiatives", after !== null ? { after } : {}, InitiativesReply, "initiatives");
+    if (!got.ok) return got;
+    out.push(...got.value.initiatives.nodes);
+    const info: typeof PageInfo.Type = got.value.initiatives.pageInfo;
+    if (!info.hasNextPage) return { ok: true, value: out };
+    if (info.endCursor == null) return legFail("bad-reply", "initiatives: a next page with no cursor");
+    after = info.endCursor;
+  }
+}
+
+/**
+ * The tree under `root` when one read cannot hold its nested projects or sub-initiatives: children come from each
+ * initiative's `parentInitiative`, projects from the project list's `initiatives`, both read in full.
+ */
+async function readInitiativeTree(gw: Gateway, ref: string, root: WireInit): Promise<Leg<TpmInitiative[]>> {
+  const all = await readAllInitiatives(gw);
+  if (!all.ok) return all;
+  const projects = await readAllProjects(gw, true);
+  if (!projects.ok) return projects;
+  const children = new Map<string, WireInit[]>();
+  for (const w of all.value) {
+    const parent = w.parentInitiative?.id;
+    if (parent != null) children.set(parent, [...(children.get(parent) ?? []), w]);
+  }
+  const owned = new Map<string, string[]>();
+  for (const p of projects.value) {
+    if (p.initiatives?.pageInfo.hasNextPage) return legFail("truncated", `project ${p.name}: more initiatives than one read holds`);
+    for (const i of p.initiatives?.nodes ?? []) owned.set(i.id, [...(owned.get(i.id) ?? []), p.id]);
+  }
+  const out: TpmInitiative[] = [];
+  const seen = new Set<string>();
+  const queue: WireInit[] = [root];
+  while (queue.length > 0) {
+    const w = queue.shift() as WireInit;
+    if (seen.has(w.id)) continue;
+    seen.add(w.id);
+    const kids = children.get(w.id) ?? [];
+    const mapped = initiativeOf(w, { project_ids: owned.get(w.id) ?? [], sub_initiative_ids: kids.filter((k) => k.status !== "Completed").map((k) => k.id) });
+    if (typeof mapped === "string") return legFail("bad-reply", mapped);
+    out.push(mapped);
+    queue.push(...kids);
+  }
+  return { ok: true, value: out };
+}
 
 function projectOf(w: WireProj, issues: readonly TpmIssue[]): TpmProject | string {
   const state = (TPM_PROJECT_STATES as readonly string[]).includes(w.status.type) ? (w.status.type as TpmProject["state"]) : null;
@@ -255,13 +313,13 @@ async function readIssues(gw: Gateway, projectId: string): Promise<Leg<TpmIssue[
   }
 }
 
-/** Every project page, at most `PAGE_CEILINGS.projectPages`. */
-async function readAllProjects(gw: Gateway): Promise<Leg<WireProj[]>> {
+/** Every project page, at most `PAGE_CEILINGS.projectPages`; `withInitiatives` asks for each project's initiatives. */
+async function readAllProjects(gw: Gateway, withInitiatives = false): Promise<Leg<WireProj[]>> {
   const out: WireProj[] = [];
   let after: string | null = null;
   for (let page = 0; ; page++) {
     if (page >= PAGE_CEILINGS.projectPages) return legFail("truncated", `more than ${PAGE_CEILINGS.projectPages} pages of projects`);
-    const got: Leg<typeof ProjectsReply.Type> = await get(gw, "/v1/linear/projects", after !== null ? { after } : {}, ProjectsReply, "projects");
+    const got: Leg<typeof ProjectsReply.Type> = await get(gw, "/v1/linear/projects", { ...(withInitiatives ? { include: "initiatives" } : {}), ...(after !== null ? { after } : {}) }, ProjectsReply, "projects");
     if (!got.ok) return got;
     out.push(...got.value.projects.nodes);
     const info: typeof PageInfo.Type = got.value.projects.pageInfo;
