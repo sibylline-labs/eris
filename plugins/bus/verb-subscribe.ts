@@ -20,8 +20,8 @@ const HELP = `Usage: ${usageLine("bus subscribe")}
 
 Subscribe a session to one or more subjects or globs, in order; the first refusal
 stops the run and terms bound before it stay bound. A subject is exact
-(linear:issue:ABC-1, logfire:project:<slug>, executor:app:<slug>, executor:event:<app>.<event>); a glob is a gh:, linear:,
-logfire:, yak: or executor: prefix ending in its only * (linear:issue:*, logfire:alert:*, executor:*). The session then receives every stored event that matches and
+(linear:issue:ABC-1, logfire:project:<slug>, executor:app:<slug>, executor:event:<app>.<event>, demeter:run:<ulid>, demeter:template:<ulid>, gates:policy:<slug>); a glob is a gh:, linear:,
+logfire:, yak:, executor:, demeter: or gates: prefix ending in its only * (linear:issue:*, logfire:alert:*, executor:*, demeter:*, gates:*). The session then receives every stored event that matches and
 has not been acked (the newest 100), and every new one, until its connection
 closes. Prints <pid><TAB><term> per term for the session it bound to.
 
@@ -40,6 +40,9 @@ What a subject delivers (every action of each type, unless a filter drops it):
   logfire:alert:*      every alert fired, cleared or errored
   executor:app:<slug>  every event emitted by that Executor app
   executor:event:<app>.<event>  one declared Executor app event
+  demeter:run:<ulid>   a Demeter cloud run's lifecycle and export events
+  demeter:template:<ulid>  a Demeter warm template build's completion or failure
+  gates:policy:<slug>  a Doctrine policy change (org for the org-wide Doctrine)
 
 Filters (kept with the session and applied by eris bus run before any push; an
 event a filter drops is marked handled for this session, so it never wakes it
@@ -57,7 +60,8 @@ and never shows in pending; removing the filter does not bring it back):
                          assignee, cycle, delegate or labels
 Fields: type, action, actor_trust, and the facts comment_kind, gate_verdict,
 state_type, from_state_type, changed, merged, draft, blocking, conclusion,
-review_state, status, door, via (facts.<name> or the bare name). A field or value
+review_state, review_request, status, door, via, exported, has_pr (facts.<name>
+or the bare name). A field or value
 outside bus-envelope@1's vocabulary is refused. Remove a filter with
 'eris bus unwatch <term>' as status prints it.
 

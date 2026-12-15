@@ -33,6 +33,7 @@ import {
   COMMENT_KINDS,
   GATE_VERDICTS,
   GH_CONCLUSIONS,
+  GH_REVIEW_REQUESTS,
   GH_REVIEW_STATES,
   GH_STATUSES,
   LINEAR_CHANGED_FIELDS,
@@ -63,9 +64,12 @@ export const FILTER_FIELDS = {
   "facts.blocking": BOOLEANS,
   "facts.conclusion": GH_CONCLUSIONS,
   "facts.review_state": GH_REVIEW_STATES,
+  "facts.review_request": GH_REVIEW_REQUESTS,
   "facts.status": GH_STATUSES,
   "facts.door": ASK_DOORS,
   "facts.via": ASK_VIAS,
+  "facts.exported": BOOLEANS,
+  "facts.has_pr": BOOLEANS,
 } as const satisfies Record<string, readonly string[]>;
 
 export type FilterField = keyof typeof FILTER_FIELDS;

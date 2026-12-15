@@ -1521,6 +1521,10 @@ function run(options: StartBusOptions, paths: BusPaths, lock: DirLockHandle): Bu
  *     - logfire.alert
  *     - executor.event
  *     - yak.checkpoint
+ *     - demeter.run
+ *     - demeter.template
+ *     - linear.agent_session
+ *     - gates.policy
  *   role: handle
  */
 export const startBus = fn("Bus.start")(function* (options: StartBusOptions) {
