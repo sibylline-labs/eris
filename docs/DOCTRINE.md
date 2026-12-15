@@ -15,7 +15,7 @@ eris doctrine check  [--file <path>] [--cite] [--output json]
 eris doctrine schema
 eris doctrine gates  [--file <path>] [--profiles <file>] [--explain]
 eris doctrine effect [--profiles <file>] [--output json] < {"contract": ..., "before": ..., "after": ...}
-eris doctrine pull   [--output json]
+eris doctrine pull   [--force] [--output json]
 eris doctrine push   [--output json]
 eris doctrine settings [show | set <key> <value>] [--output json]
 eris doctrine history [--output json]
@@ -174,8 +174,12 @@ An organisation keeps its doctrine in the hosted gates service. `pull` fetches i
   failed pull leaves the previous tree in place.
 - `<orgId>` is a link to the current tree; `path` prints the doctrine through it,
   `~/.eris/doctrine/<orgId>/doctrine.md`, after checking every file against the manifest. A tree
-  edited by hand fails `doctrine-local-modified`; `pull` restores it, and [`push`](#push) saves the
-  edit as the org's policy.
+  edited by hand fails `doctrine-local-modified`; [`push`](#push) saves the edit as the org's policy,
+  and `pull --force` discards it.
+- `pull` does not replace a tree you edited (`doctrine-pull-would-discard`), so a pull another
+  session runs cannot throw away edits waiting to be pushed; `--force` replaces it anyway.
+- A swap leaves the tree it replaced on disk for ten minutes, so a reader that resolved the link
+  just before the swap still reads a whole tree; the next swap removes trees older than that.
 
 - `eris login` runs a pull once the token is written. A pull that fails there is one `WARN` naming
   its slug; the login still exits 0, and `eris doctrine pull` retries it.

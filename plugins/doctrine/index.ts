@@ -50,7 +50,12 @@ const ROWS = {
     flags: [PROFILES],
     usage: '[--profiles <file>] < {"contract": "policy"|"surfaces", "before": ..., "after": ...}',
   },
-  "doctrine pull": { summary: "Fetch the org's hosted policy on the eris login bearer and write it to ~/.eris/doctrine/<orgId>/", json: true },
+  "doctrine pull": {
+    summary: "Fetch the org's hosted policy on the eris login bearer and write it to ~/.eris/doctrine/<orgId>/; an edited tree is kept unless --force",
+    json: true,
+    flags: [{ name: "--force", takesValue: false, summary: "Replace a tree you edited, discarding the edits" }],
+    usage: "[--force]",
+  },
   "doctrine push": { summary: "Save the org's edited policy tree as its hosted policy (PUT /v1/gates/policy); an unedited tree saves nothing", json: true },
   "doctrine settings": {
     summary: "Show the org's Gates settings, or set one (skills repo, staleness, ci.*, spend cap; an org admin's)",

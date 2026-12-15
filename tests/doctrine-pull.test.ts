@@ -10,10 +10,11 @@
  */
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it, setDefaultTimeout } from "bun:test";
-import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { computeGatesBundleSha, gatesEndpoint, type GatesOrgBundle, type GatesSettings } from "eris/gates-contract";
 import { doctrineHandler } from "../plugins/doctrine/doctrine";
+import { GRACE_MS } from "../plugins/doctrine/org-tree";
 import { seedAfterLogin } from "../plugins/doctrine/pull";
 import { CliExit } from "../src/cli/ts-verb";
 
@@ -126,8 +127,8 @@ describe("eris doctrine pull", () => {
     expect(JSON.parse(r.stdout)).toEqual({ org: ORG, bundle_sha: sha, dir: realpathSync(linked()) });
   });
 
-  it("is the fix for an edited tree: path refuses it, pull replaces it without reading it, path accepts the new one", async () => {
-    /** When pull verifies the old tree first, doctrine-local-modified's own fix ('run eris doctrine pull') can never succeed; when path skips verification, an edited doctrine is trusted: observed on the exit codes and slugs. */
+  it("refuses to replace an edited tree; --force replaces it without reading it, and path accepts the new one", async () => {
+    /** When pull replaces an edited tree unasked, another session's pull discards edits waiting to be pushed; when --force verifies the old tree first, doctrine-local-modified's own fix can never succeed; when path skips verification, an edited doctrine is trusted: observed on the exit codes, slugs and the file's bytes. */
     expect((await doctrine(["pull"])).rc).toBe(0);
     appendFileSync(join(linked(), "doctrine.md"), "- an edit\n");
     const edited = await doctrine(["path"]);
@@ -135,8 +136,28 @@ describe("eris doctrine pull", () => {
     expect(edited.stdout).toBe("");
     expect(slugOf(edited.stderr)).toBe("doctrine-local-modified");
     expect(edited.stderr).toContain("doctrine.md was edited");
-    expect((await doctrine(["pull"])).rc).toBe(0);
+    hits = [];
+    const refused = await doctrine(["pull"]);
+    expect({ rc: refused.rc, stdout: refused.stdout, slug: slugOf(refused.stderr), requests: hits.length }).toEqual({ rc: 3, stdout: "", slug: "doctrine-pull-would-discard", requests: 0 });
+    expect(readFileSync(join(linked(), "doctrine.md"), "utf8")).toContain("- an edit");
+    expect((await doctrine(["pull", "--force"])).rc).toBe(0);
     expect((await doctrine(["path"])).rc).toBe(0);
+    expect(readFileSync(join(linked(), "doctrine.md"), "utf8")).not.toContain("- an edit");
+  });
+
+  it("keeps the replaced tree for a reader that resolved it before the swap, and prunes it once it is old", async () => {
+    /** When a swap removes the previous tree at once, a gate check that resolved the link just before reads files that vanish (gate-file-unreadable); when nothing ever prunes, abandoned staging directories pile up: observed on the old tree's files after a second pull and on the directory listing after the grace period. */
+    expect((await doctrine(["pull"])).rc).toBe(0);
+    const first = realpathSync(linked());
+    routes["GET /v1/gates/policy"] = () => policyReply();
+    expect((await doctrine(["pull"])).rc).toBe(0);
+    const second = realpathSync(linked());
+    expect(second).not.toBe(first);
+    expect(readFileSync(join(first, "doctrine.md"), "utf8").length).toBeGreaterThan(0);
+    const old = new Date(Date.now() - 2 * GRACE_MS);
+    utimesSync(first, old, old);
+    expect((await doctrine(["pull"])).rc).toBe(0);
+    expect(existsSync(first)).toBe(false);
   });
 
   it("refuses a bundle whose sha the values do not hash to, and keeps the tree it had", async () => {

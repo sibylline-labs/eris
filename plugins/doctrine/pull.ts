@@ -3,7 +3,8 @@
  * gates client (docs/dev/GATES-CLIENT.md) on the `eris login` bearer of the org this directory acts
  * as, and the verified tree it is written to (org-tree.ts).
  *
- * `pull` never reads the old tree, so it is the fix for an edited one. `path` verifies the tree
+ * `pull` refuses to replace a tree whose files were edited unless `--force`, so a pull another session runs
+ * cannot discard edits waiting to be pushed. `path` verifies the tree
  * before it names it, so a path it prints is one the offline verbs can trust.
  */
 
@@ -12,7 +13,7 @@ import { join } from "node:path";
 import { BUNDLE_DOCTRINE_FILE, BUNDLE_PROFILES_FILE, type ContractFailure, fail, fetchOrgPolicy, gatesEndpoint, type Outcome, succeed } from "eris/gates-contract";
 import { CliExit, readArgs, renderFailureBlock, renderWarnLines, RESOLVER_OWN_HEADING_SLUGS, resolveOrgBearer, type VerbContext } from "../../src/cli/plugin";
 import plugin from "./index";
-import { linkedDoctrineFile, localModified, materialize, orgPath, orgTree } from "./org-tree";
+import { linkedDoctrineFile, localModified, materialize, orgPath, orgTree, treeIsEdited } from "./org-tree";
 
 const ROWS = plugin.rows;
 
@@ -22,9 +23,11 @@ export interface PullDeps {
   readonly cwd?: string;
   readonly fetch?: typeof globalThis.fetch;
   readonly now?: () => Date;
+  /** Replace an edited tree instead of refusing (`pull --force`). */
+  readonly force?: boolean;
 }
 
-export const PULL_USAGE = `Usage: eris doctrine pull [--output json]
+export const PULL_USAGE = `Usage: eris doctrine pull [--force] [--output json]
 
 Fetch the org's policy (GET /v1/gates/policy and /settings, gates-contract/v1.5)
 on the 'eris login' bearer of the org this directory acts as (ERIS_ORG, else
@@ -32,7 +35,9 @@ repo.org in eris.yaml, else the default org), check its bundle_sha, and write
 ~/.eris/doctrine/<orgId>/{manifest.json,doctrine.md,profiles.yaml,loops/*.md},
 plus overrides.yaml when the org scopes policy per repo or SRN.
 The new tree is verified on disk before it replaces the old one, so a failed
-pull leaves the previous copy in place. Prints '<orgId>\\t<bundle_sha>'; JSON:
+pull leaves the previous copy in place. A tree you edited is not replaced
+(doctrine-pull-would-discard): 'eris doctrine push' saves the edits, or --force
+discards them. Prints '<orgId>\\t<bundle_sha>'; JSON:
 { org, bundle_sha, dir }.
 `;
 
@@ -93,6 +98,15 @@ export async function pullOrg(ctx: VerbContext, deps: PullDeps = {}): Promise<Ou
   const resolved = await resolveOrg(ctx, deps, "there is no org policy to pull");
   if (!resolved.ok) return resolved;
   const { org, home: h, bearer } = resolved.value;
+  if (deps.force !== true && (await treeIsEdited(h, org))) {
+    return fail({
+      slug: "doctrine-pull-would-discard",
+      what: `~/.eris/doctrine/${org}/ holds edits that a pull would discard`,
+      fix: "Run 'eris doctrine push' to save the edits as the org's policy, or 'eris doctrine pull --force' to discard them.",
+      docs: "docs/ERRORS.md#doctrine-pull-would-discard",
+      exit: 3,
+    });
+  }
   const ep = gatesEndpoint(bearer.url, bearer.token, { fetch: deps.fetch });
   if (!ep.ok) return ep;
   const pulled = await fetchOrgPolicy(ep.value);
@@ -106,7 +120,7 @@ export async function pullOrg(ctx: VerbContext, deps: PullDeps = {}): Promise<Ou
 export async function runPull(args: string[], ctx: VerbContext, deps: PullDeps = {}): Promise<number> {
   const a = readArgs(ROWS, "doctrine pull", args, ctx, { help: PULL_USAGE });
   if (a === null) return 0;
-  const pulled = await pullOrg(ctx, deps);
+  const pulled = await pullOrg(ctx, { ...deps, force: a.flags["--force"] === true });
   if (!pulled.ok) stop(ctx, pulled.failure);
   const { org, bundle_sha, dir } = pulled.value;
   if (ctx.format === "json") ctx.stdout.write(`${JSON.stringify({ org, bundle_sha, dir })}\n`);
@@ -198,7 +212,7 @@ export async function freshTree(ctx: VerbContext, claimSha: string | undefined, 
   let tree = await orgTree(h, org);
   if (!tree.ok) {
     const f = tree.failure;
-    return f.slug === "doctrine-local-modified" ? fail({ ...f, fix: `Run 'eris doctrine push' to save the edits as the org's policy, or 'eris doctrine pull' to discard them, then re-run.` }) : tree;
+    return f.slug === "doctrine-local-modified" ? fail({ ...f, fix: `Run 'eris doctrine push' to save the edits as the org's policy, or 'eris doctrine pull --force' to discard them, then re-run.` }) : tree;
   }
   if (tree.value === null || (claimSha !== undefined && claimSha !== tree.value.manifest.bundle_sha)) {
     const pulled = await pullOrg(ctx, deps);
