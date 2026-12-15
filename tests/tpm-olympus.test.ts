@@ -9,11 +9,11 @@ import { readLinearProject } from "../plugins/tpm/olympus";
 
 const NOW = Date.parse("2026-12-15T12:00:00Z");
 const DAY = 86_400_000;
-const PID = "61192c72-219b-4148-91c0-f2bce5f698cb";
+const PID = "11111111-1111-4111-8111-111111111111";
 const PAGE = 15;
 const TRACKER = "https://linear.app";
 
-interface Row { key: string; type: string; ageDays: number; parent?: string }
+interface Row { key: string; type: string; ageDays: number; completedAgeDays?: number; parent?: string }
 
 function gateway(rows: readonly Row[]) {
   const calls: URL[] = [];
@@ -23,7 +23,7 @@ function gateway(rows: readonly Row[]) {
     url: `${TRACKER}/acme/issue/${r.key}`,
     createdAt: new Date(NOW - 400 * DAY).toISOString(),
     updatedAt: new Date(NOW - r.ageDays * DAY).toISOString(),
-    completedAt: r.type === "completed" ? new Date(NOW - r.ageDays * DAY).toISOString() : null,
+    completedAt: r.type === "completed" ? new Date(NOW - (r.completedAgeDays ?? r.ageDays) * DAY).toISOString() : null,
     state: { name: r.type, type: r.type },
     project: { id: PID, name: "Big" },
     parent: r.parent === undefined ? null : { identifier: r.parent },
@@ -109,6 +109,22 @@ describe("readLinearProject on a project with a long closed history", () => {
     expect(keys).toContain("P-1b");
     expect(keys).not.toContain("P-1c");
     expect(new Set(keys).size).toBe(keys.length);
+  });
+
+  // admits: an old completed issue commented on today landing at the tail of page 0 and stopping pagination early on completed_at instead of updated_at, silently dropping recently completed issues on page 1; observed on the returned completed keys.
+  it("keeps paging past an old completed issue whose updatedAt is recent", async () => {
+    const rows = [
+      ...many(14, (i) => ({ key: `R-${i}`, type: "completed", ageDays: 1 })),
+      { key: "OLD-TOUCHED", type: "completed", ageDays: 2, completedAgeDays: 90 },
+      { key: "R-NEXT", type: "completed", ageDays: 3, completedAgeDays: 3 },
+      ...many(20, (i) => ({ key: `C-${i}`, type: "completed", ageDays: 90 + i })),
+    ];
+    const { leg } = await read(rows);
+    expect(leg.ok).toBe(true);
+    if (!leg.ok) return;
+    const keys = leg.value.issues.map((i) => i.key);
+    expect(keys).toContain("R-NEXT");
+    expect(keys).not.toContain("OLD-TOUCHED");
   });
 
   // admits: a large healthy project (~650 open issues, over the old 600-issue cap) hitting the same truncation wall; observed on the leg result.

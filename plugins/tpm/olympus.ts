@@ -22,9 +22,9 @@ import { TPM_INITIATIVE_STATUSES, TPM_LIMITS, TPM_PROJECT_STATES, type TpmInitia
 
 /**
  * The page ceilings one audit may spend: at most 20 initiative reads, 10 project pages, per project 80 pages of open
- * issues, 10 of recently completed ones and 40 reads of an open parent's children.
+ * issues, 40 of recently completed ones and 40 reads of an open parent's children.
  */
-export const PAGE_CEILINGS = { initiatives: 20, projectPages: 10, issuePagesPerProject: 80, completedPagesPerProject: 10, parentReads: 40 } as const;
+export const PAGE_CEILINGS = { initiatives: 20, projectPages: 10, issuePagesPerProject: 80, completedPagesPerProject: 40, parentReads: 40 } as const;
 
 export interface Gateway {
   readonly url: string;
@@ -336,7 +336,7 @@ async function readIssues(gw: Gateway, projectId: string, captureDays: number, n
     { project: projectId, include: FULL, order_by: "updatedAt", exclude_state_type: [...["canceled", "duplicate"], ...OPEN_TYPES] },
     PAGE_CEILINGS.completedPagesPerProject,
     "completed issues",
-    (page) => page.length > 0 && doneAt(page[page.length - 1]!) < cutoff,
+    (page) => page.length > 0 && Date.parse(page[page.length - 1]!.updated_at) < cutoff,
   );
   if (!done.ok) return done;
   const recent = done.value.filter((i) => doneAt(i) >= cutoff);
