@@ -14,7 +14,7 @@ eris tpm audit [--initiative <ref> | --project <ref> | --repo <path> | --snapsho
 | Scope | What is read |
 |---|---|
 | `--initiative <ref>` | the initiative (UUID, slug or a short key such as `I-28`), every sub-initiative under it, their projects, and the issues of each project still open; Socrates enrolment and review Epics; the local repos |
-| `--project <ref>` | one project (UUID or exact name) and its issues; Socrates; the local repos |
+| `--project <ref>` | one project (UUID, Linear URL or slug, or exact name; not its short `P-` key) and its issues; Socrates; the local repos |
 | `--repo <path>` | one local checkout. With no scope flag, the enclosing checkout, or the repositories directly under the current folder |
 | `--snapshot <file>` | a saved `tpm-audit/v1` snapshot, audited offline at its own `taken_at` |
 
