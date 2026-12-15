@@ -104,11 +104,21 @@ a runtime in words ("use claude") cannot move a running session; the session say
 The worker remembers an agent's model list from when it first saw it, so an agent whose runtime changes
 should be registered again (`eris workbench uninstall`, then `setup`).
 
+## Linear references in replies
+
+Once a prompt carries a Linear URL, eris rewrites the issue keys an agent writes (`ABC-12`, or `` `ABC-12` ``)
+to that workspace's plain issue URL, which Workbench shows as a clickable chip. Fenced code, longer inline
+code spans and keys already inside a link or URL are left as written. The brief also tells the agent not to
+put a Linear reference in backticks.
+
 ## Seeing sessions from the terminal
 
 Each session is recorded under `~/.eris/workbench/sessions/` so `eris loop status`, `eris loop open` and
 `eris loop reap` treat Workbench and Rex loops as one set (docs/LOOP.md#workbench-sessions). An `eris-loop`
 prompt that names an issue a loop on this machine already holds is refused with `loop-claim-active`.
+When you are signed in to eris, the first issue an `eris-loop` session names is also moved to In Progress
+while it is unstarted, as `eris loop launch` does; a failed move warns once and the turn goes on, and a
+signed-out session changes nothing on the tracker.
 `eris workbench uninstall` removes the records of the agents it removes.
 
 ## `eris-tpm`
@@ -142,7 +152,8 @@ never commits, discards or stashes what is in that folder. On top of what every 
   session's `linear` server when there is one), to repair the `tpm-apply` findings itself, to give you the
   `operator-harmonize` and `operator-decision` findings as one short list, and to post no comment on a Linear
   project, initiative or issue about any of them. After a child's `eris-loop` finishes it audits that
-  child's project the same way. The audit only reads (`docs/TPM.md`).
+  child's project the same way. A project you attach (`Context: <Linear project URL>`) is audited on that
+  turn by the slug in its URL. The audit only reads (`docs/TPM.md`).
 - **Debt breaks quiet.** If a TPM turn's own text names `container-complete-unclosed`,
   `socrates-harmonize-owed` or `stale-session`, eris takes the quiet marker out of that reply, whatever the
   agent wrote, so it notifies you.
