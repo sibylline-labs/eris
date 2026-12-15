@@ -195,16 +195,31 @@ export function subjectPatternsOf(terms: Iterable<SubscriptionTerm>): SubjectPat
   return out;
 }
 
+const GATE_NOISE =
+  "exclude:facts.comment_kind=gate_receipt,doctrine,close_ledger,claim_notice,deploy_wait|unless:facts.gate_verdict=fail,blocking";
+const CI_NOISE = "exclude:type=gh.check_suite,gh.workflow_run";
+
 /** Named filter sets `eris bus subscribe --preset` expands, as written terms. */
 export const PRESETS = {
   /** A TPM wakes on hand-backs, human comments, blocking or failing verdicts, state changes, reviews,
    *  merges and alerts, never on passing gate receipts, broadcasts, claim notices, close ledgers,
-   *  deploy waits or CI runs. */
+   *  deploy waits or CI runs, nor on a Linear update that only moved the assignee, cycle, delegate
+   *  or labels: an update that also changed any other field (`changed=[cycle,state]`) still wakes it. */
   tpm: [
-    "exclude:facts.comment_kind=gate_receipt,doctrine,close_ledger,claim_notice,deploy_wait|unless:facts.gate_verdict=fail,blocking",
-    "exclude:type=gh.check_suite,gh.workflow_run",
+    GATE_NOISE,
+    CI_NOISE,
+    "exclude:facts.changed=assignee,cycle,delegate,labels|unless:facts.changed=description,due_date,estimate,parent,priority,project,project_milestone,state,title",
   ],
 } as const satisfies Record<string, readonly string[]>;
+
+/** Earlier expansions of a preset, still stored in `session_patterns` by sessions that subscribed before it grew. */
+const PRIOR_PRESETS: Record<PresetName, readonly (readonly string[])[]> = {
+  tpm: [[GATE_NOISE, CI_NOISE]],
+};
+
+/** Whether `written` (canonical terms) holds a preset whole, in its current or any earlier expansion. */
+export const holdsPreset = (name: PresetName, written: ReadonlySet<string>): boolean =>
+  [PRESETS[name], ...PRIOR_PRESETS[name]].some((terms) => terms.every((term) => written.has(term)));
 
 export type PresetName = keyof typeof PRESETS;
 

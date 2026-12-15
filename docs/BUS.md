@@ -233,12 +233,16 @@ the subjects and `unwatch <term>` removes.
 ```
 exclude:facts.comment_kind=gate_receipt,doctrine,close_ledger,claim_notice,deploy_wait|unless:facts.gate_verdict=fail,blocking
 exclude:type=gh.check_suite,gh.workflow_run
+exclude:facts.changed=assignee,cycle,delegate,labels|unless:facts.changed=description,due_date,estimate,parent,priority,project,project_milestone,state,title
 ```
 
 so it is woken by hand-backs, human comments, failing or blocking verdicts,
 state changes, PR reviews and merges and alerts, and never by a passing gate
-receipt, a doctrine broadcast, a claim notice, a close ledger, a deploy wait or a
-CI run. `comment_kind` and `gate_verdict` are set by the gateway from the comment
+receipt, a doctrine broadcast, a claim notice, a close ledger, a deploy wait, a
+CI run, or a Linear update that only changed the assignee, cycle, delegate or
+labels. An update that also changed any other field (`changed: [cycle, state]`)
+still wakes it. A session subscribed under an earlier expansion keeps that
+expansion's terms until it subscribes again. `comment_kind` and `gate_verdict` are set by the gateway from the comment
 body; a person's comment carries neither.
 
 An event a filter drops is marked handled for that session alone, as it arrives
@@ -426,7 +430,7 @@ session (an OpenCode session). The hub gets its patterns, and its cursor moves t
 un-acked one below it. Two consequences:
 
 - The next owner also gets an event you acked out of order, above one you did not ack.
-- The hub applies `--preset tpm` and `--exclude-type`. It has no other filter, so another owner can get events that
+- The hub applies `--preset tpm` (its expansion on the hub, however many terms the session holds locally) and `--exclude-type`. It has no other filter, so another owner can get events that
   `--where`, `--exclude` or `!subject` dropped here.
 
 After a session has been away once, only events the hub says it is owed are delivered to it. Patterns the other

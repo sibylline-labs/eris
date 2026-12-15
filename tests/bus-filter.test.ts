@@ -58,6 +58,24 @@ function comment(n: number, facts: BusFacts, issue = "ABC-9", type: BusEnvelope[
   );
 }
 
+/** A Linear issue update naming the fields it `changed`. */
+function issueUpdate(n: number, changed: BusFacts["changed"]): BusEnvelope {
+  return Result.getOrThrow(
+    decodeBusEnvelope({
+      envelope: "bus-envelope@1",
+      type: "linear.issue",
+      action: "update",
+      subjects: ["linear:issue:ABC-9"],
+      actor: "cbeb2b49-4949-432d-83ac-e03c02c91079",
+      actor_trust: "external",
+      url: `${TRACKER}/acme/issue/ABC-9`,
+      occurred_at: "2026-11-25T10:00:00Z",
+      delivery_id: `delivery-${n}`,
+      facts: { changed },
+    }),
+  );
+}
+
 const RECEIPT_PASS = { comment_kind: "gate_receipt", gate_verdict: "pass" } as const;
 const RECEIPT_BLOCKING = { comment_kind: "gate_receipt", gate_verdict: "blocking" } as const;
 const HANDBACK = { comment_kind: "handback" } as const;
@@ -152,6 +170,18 @@ describe("subscription terms (pure)", () => {
     expect(accepts([term("linear:issue:*"), term("where:type=linear.comment"), term("where:comment_kind=handback")], comment(9, HANDBACK))).toBe(true);
     expect(accepts([term("linear:issue:*"), term("where:type=linear.comment"), term("where:comment_kind=handback")], comment(10, {}))).toBe(false);
     expect(accepts([term("!linear:issue:*")], comment(11, HANDBACK))).toBe(false);
+  });
+
+  // admits: algorithmic: the tracker-churn exclude drops a mixed update (`cycle` with `state`) or lets a pure `delegate`/`cycle`/`labels`/`assignee` update wake a TPM.
+  it("--preset tpm drops a Linear update that only changed churn fields, never one that also changed a real field", () => {
+    const tpm = [term("linear:issue:*"), ...PRESETS.tpm.map(term)];
+    for (const noise of [["delegate"], ["cycle"], ["labels", "assignee"], ["assignee", "cycle", "delegate", "labels"]] as const) {
+      expect(accepts(tpm, issueUpdate(20, [...noise]))).toBe(false);
+    }
+    for (const real of [["cycle", "state"], ["labels", "title"], ["delegate", "priority"], ["state"], ["description"]] as const) {
+      expect(accepts(tpm, issueUpdate(21, [...real]))).toBe(true);
+    }
+    expect(accepts(tpm, comment(22, HANDBACK))).toBe(true);
   });
 
   // admits: boundary-io: a typo'd field or value accepted as a filter that matches nothing (fail open), or two spellings of one filter kept twice.

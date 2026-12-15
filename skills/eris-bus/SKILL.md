@@ -16,14 +16,16 @@ When background loops already report back to one coordinator issue or send chann
 subscribe to that coordinator issue only — never every child issue.
 
 ```sh
-eris bus subscribe --from-now --preset tpm --exclude changed=delegate linear:issue:ABC-1
+eris bus subscribe --from-now --preset tpm linear:issue:ABC-1
 eris bus subscribe --from-now 'executor:event:my-app.job.done'
 ```
 
 - Always pass `--from-now` when you have already read the current state so stored backlog does not replay.
 - Coordinator and orchestrator sessions always pass `--preset tpm` (drops routine gate receipts,
-  doctrine notices, claim notices, check suites and workflow runs while keeping FAIL/BLOCKING verdicts).
-- Add `--exclude changed=delegate` to drop tracker delegate churn at the daemon before it reaches the session.
+  doctrine notices, claim notices, check suites, workflow runs and Linear updates that only changed the
+  assignee, cycle, delegate or labels, while keeping FAIL/BLOCKING verdicts and any update that also changed
+  another field such as `state`).
+- Add `--exclude <field=v,...>` (for example `--exclude changed=description`) to drop any other noisy field at the daemon.
 - Exclude a noisy item under a broader subject with `'!linear:issue:ABC-2'`.
 - For read-only inspection without subscribing or spending wake turns, use `eris bus pull linear:issue:ABC-1 --since 15m`.
 
@@ -35,7 +37,7 @@ events, and re-subscribe only the live set:
 ```sh
 eris bus unwatch --all
 eris bus ack --all
-eris bus subscribe --from-now --preset tpm --exclude changed=delegate linear:issue:ABC-1
+eris bus subscribe --from-now --preset tpm linear:issue:ABC-1
 ```
 
 If your host runs an optional bus-filter sidecar (such as `/bus-filter`), cycle it off and back on

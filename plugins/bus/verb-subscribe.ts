@@ -52,8 +52,9 @@ and never shows in pending; removing the filter does not bring it back):
   --exclude-type <t,...> --exclude type=<t,...>
   --preset tpm           drop passing gate receipts, doctrine broadcasts, claim
                          notices, close ledgers and deploy waits (a FAIL or
-                         BLOCKING verdict still wakes) and every check_suite and
-                         workflow_run
+                         BLOCKING verdict still wakes), every check_suite and
+                         workflow_run, and Linear updates that only changed the
+                         assignee, cycle, delegate or labels
 Fields: type, action, actor_trust, and the facts comment_kind, gate_verdict,
 state_type, from_state_type, changed, merged, draft, blocking, conclusion,
 review_state, status, door, via (facts.<name> or the bare name). A field or value
