@@ -11,6 +11,7 @@ This build is the command line for a team running AI coding agents:
 | Commands | What they do |
 |---|---|
 | [`eris yak`](docs/YAK.md) | File an observation about the tooling itself: a broken command, a misleading doc, a missing capability |
+| [`eris doctor`](docs/DOCTOR.md) | Local checkup over Claude usage, quota burn, prompts and agent setup (no account or Linear required), plus signed-in org/repo checks |
 | `eris socrates` | Read the team's living docs, submit a decision for review, and [export them as review criteria](docs/SOCRATES-REVIEW.md) |
 | [`eris doctrine`](docs/DOCTRINE.md), [`eris gate`](docs/GATE.md), [`eris gates init`](docs/GATES.md) | The org's review policy, the receipts that show each gate ran, and the CI check that requires them |
 | [`eris loop`](docs/LOOP.md) | Run an issue as a background agent session that holds the issue's claim |
@@ -152,6 +153,12 @@ local bus daemon and channels. Install it globally with `-g`:
 
 ```bash
 npx skills add sibylline-labs/eris -g --skill eris-bus
+```
+
+[`skills/eris-doctor`](skills/eris-doctor/SKILL.md) audits recent Claude Code and Claude Desktop usage locally (no account and no Linear required), spots what is burning quota or causing retry loops, rewrites high-burn prompts, and installs tailored `CLAUDE.md` and local session-guard hooks with user confirmation:
+
+```bash
+npx skills add sibylline-labs/eris -g --skill eris-doctor
 ```
 
 With eris installed, `eris skills install eris-bus` (or bare `eris skills install` for every bundled
