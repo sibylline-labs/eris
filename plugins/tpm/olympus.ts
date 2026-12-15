@@ -360,9 +360,24 @@ async function readProjects(gw: Gateway, want: (p: WireProj) => boolean, label: 
   return { ok: true, value: { projects, issues } };
 }
 
+/** A Linear project's short key as the Linear API prints it (`P-ABC-12`): the audit's project rows carry no such key. */
+const SHORT_PROJECT_KEY = /^P-[A-Z][A-Z0-9]*-\d+$/i;
+const PROJECT_URL_SLUG = /^https:\/\/linear\.app\/[A-Za-z0-9_-]+\/project\/([A-Za-z0-9_-]+)(?:[/?#].*)?$/;
+
+/** Which projects `ref` names: by id, by Linear URL or slug (with or without its trailing id), or by exact name. */
+export function projectMatcher(ref: string): ((p: { readonly id: string; readonly name: string; readonly url: string }) => boolean) | LegFailure {
+  if (UUID.test(ref)) return (p) => p.id === ref;
+  if (SHORT_PROJECT_KEY.test(ref)) {
+    return { kind: "not-found", what: `project ${ref}: a short project key cannot be looked up; pass the project's Linear URL, slug, id or exact name` };
+  }
+  const slug = PROJECT_URL_SLUG.exec(ref)?.[1] ?? ref;
+  return (p) => p.name === ref || p.url.endsWith(`/project/${slug}`) || p.url.endsWith(`-${slug}`);
+}
+
 export async function readLinearProject(gw: Gateway, ref: string): Promise<Leg<LinearRead>> {
-  const byId = UUID.test(ref);
-  const got = await readProjects(gw, (p) => (byId ? p.id === ref : p.name === ref || p.url.endsWith(`-${ref}`)), `project ${ref}`);
+  const want = projectMatcher(ref);
+  if (typeof want !== "function") return { ok: false, failure: want };
+  const got = await readProjects(gw, want, `project ${ref}`);
   return got.ok ? { ok: true, value: { initiatives: [], ...got.value } } : got;
 }
 

@@ -10,6 +10,7 @@
  *    stops, and eris asks the user (doors.ts);
  *  - a reviewer is told to change and post nothing: eris posts its findings (review.ts). It asks for a
  *    Linear Review once, through the session's `linear` server when there is one, since each run bills;
+ *  - no role is told to wrap a Linear reference in backticks (it renders as dead code, not a chip);
  *  - a TPM is told to run `eris tpm audit` before it plans, to end a routine child report quietly and never
  *    one that needs the user, and to put a routine yes/no to the user as an `eris-choice:` line, which
  *    records nothing.
@@ -86,6 +87,7 @@ function auditLines(hasLinear: boolean): string[] {
   return [
     `Before you plan or dispatch anything, run \`eris tpm audit --output json\` (add \`--initiative <ref>\` or \`--project <ref>\` for the scope the user named)${hasLinear ? ", passing `--review-criteria <file>`: call the `linear` server's `list_review_criteria`, write its result to a file outside the repositories and outside /tmp" : ""}. It only reads. Its findings come in three buckets: \`tpm-apply\` is yours to repair, \`operator-harmonize\` and \`operator-decision\` are the user's: summarize them in one short list for the user.`,
     "Post no comment on a Linear project, initiative or issue about an audit finding.",
+    "`--project` takes a project's Linear URL, its slug, its id or its exact name: never its short `P-` key, which the audit cannot look up.",
   ];
 }
 
@@ -108,7 +110,7 @@ function tpmLines(i: BriefInput): string[] {
     `A child's report reaches you as a message. When it finished routine work and needs nothing from the user, reply with only \`${QUIET_MARKER}\` on its own line.`,
     "When a child stopped with an error, waits on the user, names a step that cannot be undone, or its pull request is ready to merge, reply without that marker, so the user is told.",
     `When a child's \`eris-loop\` finished, run \`eris tpm audit --project <the child's project, by id or exact name> --output json\` before you reply. Repair what is \`tpm-apply\` yourself and say nothing of it (a missing Socrates capture; a review Epic with no children left, resolved): a finish with nothing else left is answered with only the quiet marker. If any finding is ${QUIET_BREAKERS.map((c) => `\`${c}\``).join(", ")}, name it in your reply and leave the quiet marker out, so the user is told.`,
-    "To put a routine yes/no to the user (apply a repair that edits Linear, run a Socrates harmonize), write `eris-choice: <the question>` on a line by itself and end your turn; eris shows Approve and Skip buttons and tells you the answer. For a pick among several, write `eris-choice: <the question> | <option> | <option>`: that is asked in the chat. At most three buttons a turn. An answer is permission for that step only: never use it for a step that cannot be undone (that is `eris-door:`).",
+    "Whenever you would ask the user to approve, confirm or choose before a repair or other step (apply a repair that edits Linear, run a Socrates harmonize), you must write `eris-choice: <the question>` on a line by itself and end your turn: never ask in prose (\"say the word\", \"let me know\", \"if you'd like me to\"); eris shows Approve and Skip buttons and tells you the answer. For a pick among several, write `eris-choice: <the question> | <option> | <option>`: that is asked in the chat. At most three buttons a turn. An answer is permission for that step only: never use it for a step that cannot be undone (that is `eris-door:`).",
   ];
 }
 
@@ -150,12 +152,17 @@ function reviewLines(i: BriefInput): string[] {
 const ROUTE_LINES_MAX = 10;
 
 /** What this prompt adds on top of the brief: initiatives to load and words for children. Empty when it adds nothing. */
-export function turnNote(input: { readonly initiatives: ReadonlyArray<string>; readonly children: ReadonlyArray<ChildRouting>; readonly signedIn: boolean }): string {
+export function turnNote(input: { readonly initiatives: ReadonlyArray<string>; readonly projects: ReadonlyArray<string>; readonly children: ReadonlyArray<ChildRouting>; readonly signedIn: boolean }): string {
   const lines = [
     ...(input.initiatives.length === 0
       ? []
       : [
           `The user named ${input.initiatives.length === 1 ? "an initiative" : "initiatives"}: ${input.initiatives.join(", ")}. Before you plan, run \`eris tpm audit --initiative <ref> --output json\` for ${input.initiatives.length === 1 ? "it" : "each"} (with \`--review-criteria <file>\` when the \`linear\` server gave you the criteria), summarize its three buckets, post no comment on a Linear container about them, then read ${input.initiatives.length === 1 ? "it" : "each"} with the \`linear\` server, list its projects and their open issues${input.signedIn ? ", and run `eris socrates consult --brief --project <name>` for each project (a project that is not enrolled is skipped with a WARN)" : ""}.`,
+        ]),
+    ...(input.projects.length === 0
+      ? []
+      : [
+          `The user attached ${input.projects.length === 1 ? "a project" : "projects"}: ${input.projects.join(", ")}. Before you plan, run \`eris tpm audit --project <slug> --output json\` for ${input.projects.length === 1 ? "it" : "each"} (with \`--review-criteria <file>\` when the \`linear\` server gave you the criteria) and summarize its three buckets, posting no comment on a Linear container about them.`,
         ]),
     ...input.children.slice(0, ROUTE_LINES_MAX).map((c) => `For ${c.issue}: end its task with the line "${c.words.replaceAll('"', "'")}"${c.model === undefined ? "" : ` and pass \`model: "${c.model}"\` to \`spawn_agent\``}.`),
   ];
@@ -169,6 +176,7 @@ export function brief(i: BriefInput): string {
     `Agent: ${acpTargetName(i.exec.role)}. ${ROLE[i.exec.role]}`,
     `Doctrine: ${i.doctrine}. Work profile: ${i.exec.profile}.`,
     ...(i.exec.role === "loop" ? loopLines(i) : i.exec.role === "tpm" ? tpmLines(i) : reviewLines(i)),
+    "Write a Linear issue, project, document or initiative as its plain URL or its name, never in backticks: a reference in backticks shows as grey code in Linear, where a plain URL becomes a clickable chip.",
     i.exec.role !== "review" && i.exec.doorSignoff === "human"
       ? "Before a step that cannot be undone (a production deploy, a destructive migration, a public contract, a merge that needs a human), write `eris-door: <ISSUE-KEY> <the step>` on a line by itself, adding `sign: <url>` when a Mandate request needs signing, and end your turn. Eris asks the user and tells you their answer; only that answer is a sign-off. Never record a door-signoff receipt yourself."
       : "Name each step that cannot be undone before you take it.",
