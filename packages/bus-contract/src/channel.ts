@@ -143,9 +143,10 @@ export function patternCovers(grant: SubjectPattern, requested: SubjectPattern):
 // Secret guard
 // ---------------------------------------------------------------------------
 
-/** Credential prefixes a channel body may never carry. `sib_` is the member bearer and
- *  `sibdc_` its device code; `oly_` is an older spelling of the bearer. */
-export const BUS_SECRET_PREFIXES = ["github_pat_", "lin_api_", "sibdc_", "ghp_", "gho_", "ghu_", "ghs_", "ghr_", "obl_", "oly_", "sib_", "sk_"] as const;
+/** Credential prefixes a channel body may never carry. `sib_` is the member bearer,
+ *  `sibdc_` its device code, `sor_` the OAuth refresh token, `soc_` its authorization code,
+ *  and `oly_` an older spelling of the bearer. */
+export const BUS_SECRET_PREFIXES = ["github_pat_", "lin_api_", "sibdc_", "ghp_", "gho_", "ghu_", "ghs_", "ghr_", "obl_", "oly_", "sib_", "sk_", "sor_", "soc_"] as const;
 export type BusSecretPrefix = (typeof BUS_SECRET_PREFIXES)[number];
 
 /** The fewest credential characters after a prefix that count as a secret: `sk_` alone, or a prose
@@ -153,7 +154,7 @@ export type BusSecretPrefix = (typeof BUS_SECRET_PREFIXES)[number];
 const SECRET_TAIL_MIN = 8;
 /** A token starts at the text's start or after a non-alphanumeric: `_` does not shield a prefix, so a
  *  credential in Markdown `_..._` or after `FOO_` is still refused. */
-const SECRET_RE = new RegExp(`(?:^|[^A-Za-z0-9])(${BUS_SECRET_PREFIXES.join("|")})[A-Za-z0-9_-]{${SECRET_TAIL_MIN},}`);
+const SECRET_RE = new RegExp(`(?<![A-Za-z0-9])(${BUS_SECRET_PREFIXES.join("|")})[A-Za-z0-9_-]{${SECRET_TAIL_MIN},}`);
 
 export type SecretVerdict =
   | { readonly ok: true }
