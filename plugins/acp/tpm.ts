@@ -144,7 +144,12 @@ export function splitWords(text: string, models: ReadonlyArray<string>, current:
 
 // --- child reports -------------------------------------------------------------------------------
 
-export type ChildReport = { readonly kind: "result" | "error" | "question"; readonly name: string };
+export interface ChildReport {
+  readonly kind: "result" | "error" | "question";
+  readonly name: string;
+  /** A finished report with no text after its header: the child ended a turn (often waiting on a background job), it did not hand anything back. */
+  readonly empty: boolean;
+}
 
 const REPORT = /^Child agent "([^"\n]{1,64})" \([A-Za-z0-9_-]{1,200}\) (finished|stopped with an error|needs the user to answer)/;
 const KIND = { finished: "result", "stopped with an error": "error", "needs the user to answer": "question" } as const;
@@ -152,7 +157,9 @@ const KIND = { finished: "result", "stopped with an error": "error", "needs the 
 /** A worker report of a child's turn, when the prompt is one: the operator did not write it. */
 export function childReport(text: string): ChildReport | null {
   const m = REPORT.exec(text);
-  return m === null ? null : { kind: KIND[m[2] as keyof typeof KIND], name: m[1]! };
+  if (m === null) return null;
+  const kind = KIND[m[2] as keyof typeof KIND];
+  return { kind, name: m[1]!, empty: kind === "result" && text.slice(m[0].length).replace(/^[^\n]*/, "").trim() === "" };
 }
 
 /**
