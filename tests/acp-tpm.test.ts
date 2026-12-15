@@ -167,7 +167,7 @@ describe("eris acp tpm reflexes", () => {
   });
 
   // admits: an agent that asks "say the word" in prose instead of an Approve/Skip button, and one that backticks a Linear key into grey code; both are fixed by the brief, observed on the brief the runtime is sent.
-  it("briefs every role to ask by eris-choice and to leave Linear references out of backticks", async () => {
+  it("briefs a TPM to ask by eris-choice and to leave Linear references out of backticks", async () => {
     const h = await drive({ role: "tpm", forms: true, prompts: ["hello"], turn: async (ctx) => reply(ctx, "ok\n") });
     const brief = h.backend.prompts[0]!.prompt[0]!.text ?? "";
     expect(brief).toContain("you must write `eris-choice: <the question>`");
