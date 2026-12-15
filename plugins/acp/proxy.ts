@@ -70,17 +70,19 @@ import {
   type JsonRpcSuccess,
   NewSessionParams,
   PromptParams,
+  promptText,
   readDoorSignoff,
   SessionIdParams,
   supportsFormElicitation,
   SessionUpdateParams,
   SetConfigOptionParams,
 } from "./contract";
+import { LinearMentions, workspaceIn } from "./mentions";
 import { AUTO_MODEL, configOptionsOf, effortOption, hostOptions, matchModel, modelOption, operatorText, pathsIn } from "./routing";
 import { type PullRef, pullRefIn, type ReviewScope } from "./pull-request";
 import type { PublishInput } from "./review";
 import { planUpdate, QUIET_MARKER, type Stage, StageFilter, stagesOf, type Taken } from "./stages";
-import { breakerIn, childReport, initiativeRefs, issueIn, splitWords, type Workspace, type WorkspaceRepo } from "./tpm";
+import { breakerIn, childReport, initiativeRefs, issueIn, projectRefs, splitWords, type Workspace, type WorkspaceRepo } from "./tpm";
 
 /** The requests that open a session. */
 const OPENS = new Set(["session/new", "session/load", "session/resume", "session/fork"]);
@@ -152,6 +154,8 @@ interface Session {
   stage: string | null;
   runtimePlans: boolean;
   readonly filter: StageFilter;
+  /** Rewrites issue keys in the agent's text to Linear URLs once the workspace is known. */
+  readonly mentions: LinearMentions;
   /** The last message chunk's other fields, for text let go after it. */
   lastChunk: Readonly<Record<string, unknown>>;
   briefed: string | null;
@@ -192,6 +196,7 @@ const newSession = (cwd: string, servers: ReadonlyArray<string>, role: AcpRole):
   stage: null,
   runtimePlans: false,
   filter: new StageFilter(role === "review"),
+  mentions: new LinearMentions(),
   lastChunk: {},
   briefed: null,
   repos: undefined,
@@ -353,6 +358,7 @@ export const runProxy = fn("Acp.proxy")(function* (io: ProxyInput) {
     s.said = "";
     s.quiet = false;
     const raw = params.prompt.filter((b) => b.type === "text").at(-1)?.text ?? "";
+    s.mentions.setWorkspace(workspaceIn(promptText(params)));
     const report = childReport(raw);
     s.loud = report === null || report.kind === "result" ? null : `${report.name} ${report.kind === "error" ? "stopped with an error" : "waits on the user"}`;
     const models = modelOption(s.options)?.options.map((o) => o.value) ?? [];
@@ -405,7 +411,7 @@ export const runProxy = fn("Acp.proxy")(function* (io: ProxyInput) {
     const redo =
       s.dropped === 0 ? "" : `[eris turn]\nYour last turn named ${s.dropped} finding${s.dropped === 1 ? "" : "s"} and no \`eris-review: done\`, so nothing was posted. Write every finding line again in this turn before \`eris-review: done\`.\n[end of eris turn]`;
     s.dropped = 0;
-    const note = redo !== "" ? redo : io.role === "tpm" ? turnNote({ initiatives: initiativeRefs(params.prompt.filter((b) => b.type === "text").at(-1)?.text ?? ""), children: split.children, signedIn: io.signedIn, ...(report?.empty === true ? { emptyFinish: report.name } : {}) }) : "";
+    const note = redo !== "" ? redo : io.role === "tpm" ? turnNote({ initiatives: initiativeRefs(params.prompt.filter((b) => b.type === "text").at(-1)?.text ?? ""), projects: projectRefs(promptText(params)), children: split.children, signedIn: io.signedIn, ...(report?.empty === true ? { emptyFinish: report.name } : {}) }) : "";
     const fresh = text !== s.briefed;
     if (split.children.length > 0) notes.push(...split.children.map((ch) => `${ch.issue}: ${ch.words}`));
     if (s.loud !== null) notes.push(`${s.loud}, so this turn will notify you`);
@@ -514,8 +520,9 @@ export const runProxy = fn("Acp.proxy")(function* (io: ProxyInput) {
     }
   };
   /** Send the text a filter let go, in the shape of the chunk it came in, then move the live plan. */
-  const release = (sessionId: string, s: Session, got: Taken): void => {
-    if (got.text !== "") update(sessionId, { ...s.lastChunk, sessionUpdate: "agent_message_chunk", content: { type: "text", text: got.text } });
+  const release = (sessionId: string, s: Session, got: Taken, end = false): void => {
+    const shown = s.mentions.push(got.text) + (end ? s.mentions.flush() : "");
+    if (shown !== "") update(sessionId, { ...s.lastChunk, sessionUpdate: "agent_message_chunk", content: { type: "text", text: shown } });
     moveTo(sessionId, s, got.stages);
     s.doors.push(...got.doors);
     s.choices.push(...got.choices);
@@ -613,14 +620,14 @@ export const runProxy = fn("Acp.proxy")(function* (io: ProxyInput) {
     if (s === undefined) return hostLine(line);
     const content = u.content as { readonly type?: unknown; readonly text?: unknown } | undefined;
     if (u.sessionUpdate === "agent_message_chunk" && content?.type === "text" && typeof content.text === "string") {
-      if (u.messageId !== s.lastChunk.messageId) release(sessionId, s, s.filter.flush());
+      if (u.messageId !== s.lastChunk.messageId) release(sessionId, s, s.filter.flush(), true);
       s.lastChunk = u;
       const got = s.filter.push(content.text);
-      if (got.text === content.text) return hostLine(line);
+      if (got.text === content.text && !s.mentions.active) return hostLine(line);
       return release(sessionId, s, got);
     }
     // Usage and title updates arrive mid-message; anything else ends the text before it.
-    if (u.sessionUpdate !== "usage_update" && u.sessionUpdate !== "session_info_update") release(sessionId, s, s.filter.flush());
+    if (u.sessionUpdate !== "usage_update" && u.sessionUpdate !== "session_info_update") release(sessionId, s, s.filter.flush(), true);
     if (u.sessionUpdate === "plan") s.runtimePlans = true;
     const options = u.sessionUpdate === "config_option_update" ? configOptionsOf(u) : null;
     if (options === null) return hostLine(line);
@@ -659,7 +666,7 @@ export const runProxy = fn("Acp.proxy")(function* (io: ProxyInput) {
       if (ownSession !== undefined) {
         ownPrompts.delete(frame.id!);
         const s = sessions.get(ownSession);
-        if (s !== undefined) release(ownSession, s, s.filter.flush());
+        if (s !== undefined) release(ownSession, s, s.filter.flush(), true);
       }
       if (waiting !== undefined) return void (yield* Deferred.succeed(waiting, frame));
       if (typeof frame.id === "string" && frame.id.startsWith("eris:")) return;
@@ -671,7 +678,7 @@ export const runProxy = fn("Acp.proxy")(function* (io: ProxyInput) {
         const sessionId = okOr(readSessionId(req.params))?.sessionId;
         const s = sessionId === undefined ? undefined : sessions.get(sessionId);
         if (s !== undefined) {
-          release(sessionId!, s, s.filter.flush());
+          release(sessionId!, s, s.filter.flush(), true);
           if (s.reviewed && s.reviewing !== null && !("error" in frame)) return void publishing.add(yield* Effect.forkDetach(publishRound(req, sessionId!, s, frame, s.reviewing)));
           if (s.findings.length > 0 && s.reviewing !== null) {
             say(sessionId!, s, `\n\n**No review was posted**: the agent named ${s.findings.length} finding${s.findings.length === 1 ? "" : "s"} but did not finish the review. Ask it to finish; it will be told to write them all again.\n`);
