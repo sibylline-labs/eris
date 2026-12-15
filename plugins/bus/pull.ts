@@ -12,8 +12,8 @@
  *  - The token goes into the upgrade's `authorization` header and nowhere else.
  *  - Every server frame is `unknown` until `readFrame` decodes it as `BusServerFrame`, within
  *    `HUB_FRAME_MAX_BYTES`; one that does not is dropped.
- *  - It tries once. The scan is bounded: `PULL_SCAN_MAX` rows, one page request at a time, and a
- *    page that does not advance ends the run. The deadline resets on every server frame and the
+ *  - It tries once. The scan is bounded: `PULL_SCAN_MAX` rows, one page request at a time; the last
+ *    allowed page ends the run with the rows read, and a page that does not advance fails it. The deadline resets on every server frame and the
  *    socket closes on every exit path.
  */
 
@@ -162,7 +162,9 @@ export function pullFromHub(options: PullOptions): Promise<Result.Result<PullOk,
           // `floor` stays the log's own, from `hello`: a tenant may raise `replayed.floor` for withheld rows, which says
           // nothing about whether this scan reached the start of the log.
           if (!frame.more) return finish();
-          if (frame.through <= cursor || pages >= maxPages) return fail({ reason: "protocol" });
+          // At the page cap the scan ends with the rows it has; `verb-pull` notes the unsearched older rows.
+          if (pages >= maxPages) return finish();
+          if (frame.through <= cursor) return fail({ reason: "protocol" });
           return request(frame.through);
         case "acked":
           return;
