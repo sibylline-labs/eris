@@ -6,9 +6,10 @@
 import { describe, expect, it } from "bun:test";
 import { projectMatcher } from "../plugins/tpm/olympus";
 
+const TRACKER = "https://linear.app";
 const ROWS = [
-  { id: "250496c5-96cf-45d9-89bf-b188ed680dd3", name: "Eris TPM Hygiene", url: "https://linear.app/acme/project/eris-tpm-hygiene-49792b4ec84a" },
-  { id: "f538353a-b2c9-4e18-9391-bdcada79b557", name: "Poteto Rungs", url: "https://linear.app/acme/project/poteto-rungs-c6f7317ef046" },
+  { id: "250496c5-96cf-45d9-89bf-b188ed680dd3", name: "Eris TPM Hygiene", url: `${TRACKER}/acme/project/eris-tpm-hygiene-deafdeafdeaf` },
+  { id: "f538353a-b2c9-4e18-9391-bdcada79b557", name: "Poteto Rungs", url: `${TRACKER}/acme/project/poteto-rungs-beadbeadbead` },
 ];
 const pick = (ref: string): string[] => {
   const m = projectMatcher(ref);
@@ -21,10 +22,10 @@ describe("eris tpm audit --project", () => {
   it("accepts a UUID, a URL, a full slug, a slug id and an exact name", () => {
     const want = ["Poteto Rungs"];
     expect(pick(ROWS[1]!.id)).toEqual(want);
-    expect(pick("https://linear.app/acme/project/poteto-rungs-c6f7317ef046")).toEqual(want);
-    expect(pick("https://linear.app/acme/project/poteto-rungs-c6f7317ef046/overview")).toEqual(want);
-    expect(pick("poteto-rungs-c6f7317ef046")).toEqual(want);
-    expect(pick("c6f7317ef046")).toEqual(want);
+    expect(pick(`${TRACKER}/acme/project/poteto-rungs-beadbeadbead`)).toEqual(want);
+    expect(pick(`${TRACKER}/acme/project/poteto-rungs-beadbeadbead/overview`)).toEqual(want);
+    expect(pick("poteto-rungs-beadbeadbead")).toEqual(want);
+    expect(pick("beadbeadbead")).toEqual(want);
     expect(pick("Poteto Rungs")).toEqual(want);
     expect(pick("rungs")).toEqual([]);
   });

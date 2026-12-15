@@ -20,6 +20,7 @@ import { REPO, type Sandbox, sandbox } from "./helpers/blackbox";
 
 setDefaultTimeout(60_000);
 
+const TRACKER = "https://linear.app";
 const MODELS = ["vendor/fast-1", "vendor/deep-2", "other/deep-2"];
 const option = (id: string, category: string, values: string[]) => ({ id, name: id, category, type: "select", currentValue: values[0]!, options: values.map((value) => ({ value, name: value })) });
 
@@ -156,10 +157,10 @@ describe("eris acp tpm reflexes", () => {
 
   // admits: integration: the Workbench worker attaches a project as `Context: <url>` and the TPM skipped its Turn-1 audit because only initiatives were read; observed on the turn note the runtime is sent.
   it("tells a TPM to audit an attached project on its first turn, by the slug in the URL", async () => {
-    const h = await drive({ role: "tpm", forms: true, prompts: ["Review this\nContext: https://linear.app/acme/project/poteto-rungs-c6f7317ef046"], turn: async (ctx) => reply(ctx, "ok\n") });
+    const h = await drive({ role: "tpm", forms: true, prompts: [`Review this\nContext: ${TRACKER}/acme/project/poteto-rungs-beadbeadbead`], turn: async (ctx) => reply(ctx, "ok\n") });
     const blocks = h.backend.prompts[0]!.prompt.map((b) => b.text ?? "");
     expect(blocks[1]).toContain("eris tpm audit --project <slug> --output json");
-    expect(blocks[1]).toContain("poteto-rungs-c6f7317ef046");
+    expect(blocks[1]).toContain("poteto-rungs-beadbeadbead");
     expect(blocks[0]).toContain("never its short `P-` key");
     const bare = await drive({ role: "tpm", forms: true, prompts: ["hello"], turn: async (ctx) => reply(ctx, "ok\n") });
     expect(bare.backend.prompts[0]!.prompt.map((b) => b.text ?? "").join("")).not.toContain("--project <slug>");
@@ -179,13 +180,13 @@ describe("eris acp tpm reflexes", () => {
     const h = await drive({
       role: "tpm",
       forms: true,
-      prompts: ["See\nContext: https://linear.app/acme/issue/ABC-1"],
+      prompts: [`See\nContext: ${TRACKER}/acme/issue/ABC-1`],
       turn: async (ctx) => {
         for (const t of ["Next: `ABC", "-12` and ABC-13.\n```\nABC-", "2\n```\n"]) ctx.update({ sessionUpdate: "agent_message_chunk", messageId: "m", content: { type: "text", text: t } });
         return "end_turn";
       },
     });
-    expect(said(h, 2, 3)).toBe("Next: https://linear.app/acme/issue/ABC-12 and https://linear.app/acme/issue/ABC-13.\n```\nABC-2\n```\n");
+    expect(said(h, 2, 3)).toBe(`Next: ${TRACKER}/acme/issue/ABC-12 and ${TRACKER}/acme/issue/ABC-13.\n\`\`\`\nABC-2\n\`\`\`\n`);
   });
 
   // admits: integration: a child's clean finish must stay quiet while a turn that names a debt check must notify, whatever marker the agent wrote; the guard is in the proxy so a drifting prompt cannot unmute it.

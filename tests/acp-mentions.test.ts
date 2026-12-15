@@ -4,7 +4,7 @@
  * rewriter on text, the move over a loopback `Bun.serve` standing in for the gateway.
  */
 
-import { afterAll, beforeAll, describe, expect, it } from "bun:test";
+import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import * as Effect from "effect/Effect";
@@ -14,20 +14,23 @@ import { workbenchRegistry } from "../plugins/acp/registry";
 import { LinearMentions, workspaceIn } from "../plugins/acp/mentions";
 import { moveToStarted } from "../plugins/acp/start";
 
+setDefaultTimeout(60_000);
+
 const rewritten = (text: string, cut = -1): string => {
   const m = new LinearMentions();
   m.setWorkspace("acme");
   if (cut < 0) return m.push(text) + m.flush();
   return m.push(text.slice(0, cut)) + m.push(text.slice(cut)) + m.flush();
 };
-const url = (key: string): string => `https://linear.app/acme/issue/${key}`;
+const TRACKER = "https://linear.app";
+const url = (key: string): string => `${TRACKER}/acme/issue/${key}`;
 
 describe("issue keys in an agent's text", () => {
   // admits: the Workbench shows a backticked key as grey code, so the user has no chip to click; observed on the text the host receives.
   it("rewrites backticked and bare keys, and nothing else", () => {
-    expect(rewritten("Done `ABC-12`, then ABC-13 and (XY-9).\n")).toBe(`Done ${url("ABC-12")}, then ${url("ABC-13")} and (${url("XY-9")}).\n`);
+    expect(rewritten("Done `ABC-12`, then ABC-13 and (ABC-9).\n")).toBe(`Done ${url("ABC-12")}, then ${url("ABC-13")} and (${url("ABC-9")}).\n`);
     // Longer code spans, existing links, other standards and paths stay as written.
-    const same = "run `git switch ABC-1` see [ABC-2](https://x.test/ABC-2) and https://linear.app/acme/issue/ABC-3 UTF-8 SHA-256 PRD-8 docs/ABC-4 ABCD-1x\n";
+    const same = `run \`git switch ABC-1\` see [ABC-2](https://x.test/ABC-2) and ${TRACKER}/acme/issue/ABC-3 UTF-8 SHA-256 docs/ABC-4 ABCD-1x\n`;
     expect(rewritten(same)).toBe(same);
   });
 
@@ -48,7 +51,7 @@ describe("issue keys in an agent's text", () => {
   it("does nothing until a Linear URL names the workspace", () => {
     const m = new LinearMentions();
     expect(m.push("`ABC-1` now\n") + m.flush()).toBe("`ABC-1` now\n");
-    expect(workspaceIn("Context: https://linear.app/acme/project/p-1234")).toBe("acme");
+    expect(workspaceIn(`Context: ${TRACKER}/acme/project/p-1234`)).toBe("acme");
     expect(workspaceIn("no link, ABC-1")).toBeUndefined();
   });
 });

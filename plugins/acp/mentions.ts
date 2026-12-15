@@ -22,6 +22,7 @@ export function workspaceIn(text: string): string | undefined {
 /** Prefixes that read as an issue key and are not one. */
 const NOT_A_TEAM = new Set(["UTF", "SHA", "ISO", "RFC", "CVE", "AES", "RSA", "TLS", "SSL", "MD", "CRC", "GPT", "PRD", "NFR", "UTC", "GMT", "IPV", "ECMA", "BIP", "EIP", "ERC", "HTTP", "TCP", "UDP", "SQL", "ES"]);
 
+const TRACKER = "https://linear.app";
 const KEY = "[A-Z][A-Z0-9]{1,9}-\\d{1,7}";
 const CODE_SPAN = /`[^`\n]*`/g;
 const ONLY_KEY = new RegExp(`^\`(${KEY})\`$`);
@@ -91,7 +92,7 @@ export class LinearMentions {
   }
 
   private url(key: string): string | null {
-    return NOT_A_TEAM.has(key.slice(0, key.indexOf("-"))) ? null : `https://linear.app/${this.slug}/issue/${key}`;
+    return NOT_A_TEAM.has(key.slice(0, key.indexOf("-"))) ? null : `${TRACKER}/${this.slug}/issue/${key}`;
   }
 
   private rewrite(text: string): string {
