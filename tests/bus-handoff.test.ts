@@ -13,6 +13,7 @@ import { requestBus } from "../plugins/bus/client";
 import { startBus } from "../plugins/bus/daemon";
 import type { BusHandle, StartBusOptions } from "../plugins/bus/daemon";
 import type { LocalReply, LocalRequest } from "../plugins/bus/local-wire";
+import { PRESETS } from "../plugins/bus/subscription-filter";
 import { busEnvelope } from "./helpers/bus-fixtures";
 import { sandbox } from "./helpers/blackbox";
 import type { Sandbox } from "./helpers/blackbox";
@@ -280,6 +281,21 @@ describe("a session moving between machines", () => {
       { t: "event_subscribe", patterns: ["executor:*"], exclude_types: ["gh.check_suite"], from_now: true },
       { t: "event_unsubscribe", patterns: [GLOB] },
     ]);
+  });
+
+  // admits: integration: a session holding `--preset tpm` (as expanded when it subscribed, or as expanded now) is synced to the hub with an empty filter, so the next owner is woken by what the preset drops
+  it.each([
+    ["the current expansion", PRESETS.tpm],
+    ["an earlier expansion", PRESETS.tpm.slice(0, 2)],
+  ])("syncs preset tpm to the hub for %s, beside an --exclude it cannot apply", async (_label, terms) => {
+    await startDaemon();
+    await host();
+    for (const term of terms) await subscribe(term);
+    await subscribe("exclude:facts.changed=delegate");
+    await subscribe(GLOB);
+    await hub.until(() => hub.eventSession(S)?.patterns.join() === GLOB, "the pattern");
+    const frames = hub.memberFrames.filter((f) => f.t === "event_subscribe").map(({ session: _s, ...f }) => f);
+    expect(frames.at(-1)).toEqual({ t: "event_subscribe", patterns: [GLOB], preset: "tpm", exclude_types: ["gh.check_suite", "gh.workflow_run"], from_now: true });
   });
 
   // admits: boundary-io: the argv-to-socket path a mover runs: the state on stdout, and a slug it can tell "not on the bus" by
