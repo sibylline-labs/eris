@@ -1,0 +1,265 @@
+declare const _default: import("../../src/sdk").ErisPlugin<{
+    readonly demeter: {
+        readonly impl: "ts";
+        readonly summary: "Operate Demeter cloud agent runs (connect-github, templates, triggers, run, runs, cancel, attach)";
+    };
+    readonly "demeter connect-github": {
+        readonly summary: "Bind the Demeter GitHub App installation and choose its allowed repos";
+    };
+    readonly "demeter connect-github status": {
+        readonly summary: "Show the bound installation and its installed and allowed repos";
+        readonly json: true;
+        readonly usage: "[--output json]";
+    };
+    readonly "demeter connect-github start": {
+        readonly summary: "Print GitHub's install (or authorize) URL and the signed state to exchange";
+        readonly json: true;
+        readonly flags: readonly [{
+            readonly valueName?: string | undefined;
+            readonly name: "--mode";
+            readonly takesValue: true;
+            readonly summary: string;
+        }];
+        readonly usage: "[--mode install|authorize] [--output json]";
+    };
+    readonly "demeter connect-github exchange": {
+        readonly summary: "Finish the bind with the code and state GitHub's callback carried";
+        readonly json: true;
+        readonly flags: readonly [{
+            readonly valueName?: string | undefined;
+            readonly name: "--code";
+            readonly takesValue: true;
+            readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
+            readonly name: "--state";
+            readonly takesValue: true;
+            readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
+            readonly name: "--cookie-state";
+            readonly takesValue: true;
+            readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
+            readonly name: "--installation-id";
+            readonly takesValue: true;
+            readonly summary: string;
+        }];
+        readonly usage: "--code <code> --state <state> --cookie-state <state printed by start> [--installation-id <n>] [--output json]";
+    };
+    readonly "demeter connect-github repos": {
+        readonly summary: "Replace the allowed-repo list; with no repos, --yes clears it";
+        readonly json: true;
+        readonly flags: readonly [{
+            readonly name: "--yes";
+            readonly takesValue: false;
+            readonly alias: "-y";
+            readonly summary: "Confirm the change";
+        }];
+        readonly pos: readonly ["repos..."];
+        readonly usage: "<owner/repo>... | --yes [--output json]";
+    };
+    readonly "demeter connect-github unbind": {
+        readonly summary: "Unbind the installation and revoke its minted tokens";
+        readonly json: true;
+        readonly flags: readonly [{
+            readonly name: "--yes";
+            readonly takesValue: false;
+            readonly alias: "-y";
+            readonly summary: "Confirm the change";
+        }];
+        readonly usage: "--yes [--output json]";
+    };
+    readonly "demeter templates": {
+        readonly summary: "Manage the paused per-repo template checkpoints";
+    };
+    readonly "demeter templates list": {
+        readonly summary: "List the org's templates";
+        readonly json: true;
+        readonly usage: "[--output json]";
+    };
+    readonly "demeter templates warm": {
+        readonly summary: "Start a template for a repo, or answer the live one";
+        readonly json: true;
+        readonly pos: readonly ["repo"];
+        readonly usage: "<owner/repo> [--output json]";
+    };
+    readonly "demeter templates refresh": {
+        readonly summary: "Build a new template generation beside the warm one";
+        readonly json: true;
+        readonly pos: readonly ["repo"];
+        readonly usage: "<owner/repo> [--output json]";
+    };
+    readonly "demeter triggers": {
+        readonly summary: "Manage the bus triggers that start runs";
+    };
+    readonly "demeter triggers list": {
+        readonly summary: "List the org's triggers";
+        readonly json: true;
+        readonly usage: "[--output json]";
+    };
+    readonly "demeter triggers create": {
+        readonly summary: "Create a trigger from the yak-backlog-pickup or logfire-alert-triage preset";
+        readonly json: true;
+        readonly flags: readonly [{
+            readonly valueName?: string | undefined;
+            readonly name: "--name";
+            readonly takesValue: true;
+            readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
+            readonly name: "--repo";
+            readonly takesValue: true;
+            readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
+            readonly name: "--preset";
+            readonly takesValue: true;
+            readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
+            readonly name: "--event-type";
+            readonly takesValue: true;
+            readonly repeatable: true;
+            readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
+            readonly name: "--subject";
+            readonly takesValue: true;
+            readonly repeatable: true;
+            readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
+            readonly name: "--label";
+            readonly takesValue: true;
+            readonly repeatable: true;
+            readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
+            readonly name: "--labels-none";
+            readonly takesValue: true;
+            readonly repeatable: true;
+            readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
+            readonly name: "--team";
+            readonly takesValue: true;
+            readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
+            readonly name: "--project-slug";
+            readonly takesValue: true;
+            readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
+            readonly name: "--action";
+            readonly takesValue: true;
+            readonly repeatable: true;
+            readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
+            readonly name: "--cooldown-seconds";
+            readonly takesValue: true;
+            readonly summary: string;
+        }, {
+            readonly name: "--disabled";
+            readonly takesValue: false;
+            readonly summary: string;
+        }];
+        readonly usage: "--repo <owner/repo> --preset yak-backlog-pickup|logfire-alert-triage [--name <name>] [--team <KEY>] [--label <name|id>]... [--labels-none <name|id>]... [--project-slug <slug>] [--event-type linear.issue|logfire.alert]... [--subject <glob>]... [--action <name>]... [--cooldown-seconds <60-86400>] [--disabled] [--output json]";
+    };
+    readonly "demeter triggers enable": {
+        readonly summary: "Turn a trigger on";
+        readonly json: true;
+        readonly pos: readonly ["triggerId"];
+        readonly usage: "<triggerId> [--output json]";
+    };
+    readonly "demeter triggers disable": {
+        readonly summary: "Turn a trigger off";
+        readonly json: true;
+        readonly pos: readonly ["triggerId"];
+        readonly usage: "<triggerId> [--output json]";
+    };
+    readonly "demeter triggers delete": {
+        readonly summary: "Delete a trigger";
+        readonly json: true;
+        readonly flags: readonly [{
+            readonly name: "--yes";
+            readonly takesValue: false;
+            readonly alias: "-y";
+            readonly summary: "Confirm the change";
+        }];
+        readonly pos: readonly ["triggerId"];
+        readonly usage: "<triggerId> --yes [--output json]";
+    };
+    readonly "demeter run": {
+        readonly summary: "Dispatch a cloud agent run now";
+        readonly json: true;
+        readonly flags: readonly [{
+            readonly valueName?: string | undefined;
+            readonly name: "--repo";
+            readonly takesValue: true;
+            readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
+            readonly name: "--issue";
+            readonly takesValue: true;
+            readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
+            readonly name: "--profile";
+            readonly takesValue: true;
+            readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
+            readonly name: "--prompt";
+            readonly takesValue: true;
+            readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
+            readonly name: "--budget-usd";
+            readonly takesValue: true;
+            readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
+            readonly name: "--idempotency-key";
+            readonly takesValue: true;
+            readonly summary: string;
+        }];
+        readonly usage: "--repo <owner/repo> (--prompt <text> | --issue <KEY>) [--profile <name>] [--budget-usd <n>] [--idempotency-key <key>] [--output json]";
+    };
+    readonly "demeter runs": {
+        readonly summary: "List runs, newest first";
+        readonly json: true;
+        readonly flags: readonly [{
+            readonly valueName?: string | undefined;
+            readonly name: "--status";
+            readonly takesValue: true;
+            readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
+            readonly name: "--limit";
+            readonly takesValue: true;
+            readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
+            readonly name: "--cursor";
+            readonly takesValue: true;
+            readonly summary: string;
+        }];
+        readonly usage: "[--status <status>] [--limit <1-50>] [--cursor <cursor>] [--output json]";
+    };
+    readonly "demeter cancel": {
+        readonly summary: "Cancel a run";
+        readonly json: true;
+        readonly pos: readonly ["runId"];
+        readonly usage: "<runId> [--output json]";
+    };
+    readonly "demeter attach": {
+        readonly summary: "Mint a 15-minute password and open the run's OpenCode session";
+        readonly pos: readonly ["runId"];
+        readonly usage: "<runId>";
+    };
+}>;
+export default _default;

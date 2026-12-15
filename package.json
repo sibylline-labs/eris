@@ -15,19 +15,47 @@
     "eris": "bin/eris.ts"
   },
   "exports": {
-    ".": "./src/main.ts",
-    "./sdk": "./src/sdk.ts",
-    "./sdk/testing": "./testing/index.ts",
-    "./yak-contract": "./packages/yak-contract/src/index.ts",
-    "./socrates-core": "./packages/socrates-core/src/index.ts",
-    "./yak-redact": "./packages/outbound-scan/src/redact.ts",
-    "./outbound-scan": "./packages/outbound-scan/src/index.ts",
-    "./gates-contract": "./packages/gates-contract/src/index.ts",
-    "./bus-contract": "./packages/bus-contract/src/index.ts"
+    ".": {
+      "types": "./types/src/main.d.ts",
+      "default": "./src/main.ts"
+    },
+    "./sdk": {
+      "types": "./types/src/sdk.d.ts",
+      "default": "./src/sdk.ts"
+    },
+    "./sdk/testing": {
+      "types": "./types/testing/index.d.ts",
+      "default": "./testing/index.ts"
+    },
+    "./yak-contract": {
+      "types": "./types/packages/yak-contract/src/index.d.ts",
+      "default": "./packages/yak-contract/src/index.ts"
+    },
+    "./socrates-core": {
+      "types": "./types/packages/socrates-core/src/index.d.ts",
+      "default": "./packages/socrates-core/src/index.ts"
+    },
+    "./yak-redact": {
+      "types": "./types/packages/outbound-scan/src/redact.d.ts",
+      "default": "./packages/outbound-scan/src/redact.ts"
+    },
+    "./outbound-scan": {
+      "types": "./types/packages/outbound-scan/src/index.d.ts",
+      "default": "./packages/outbound-scan/src/index.ts"
+    },
+    "./gates-contract": {
+      "types": "./types/packages/gates-contract/src/index.d.ts",
+      "default": "./packages/gates-contract/src/index.ts"
+    },
+    "./bus-contract": {
+      "types": "./types/packages/bus-contract/src/index.d.ts",
+      "default": "./packages/bus-contract/src/index.ts"
+    }
   },
   "files": [
     "bin",
     "tsconfig.json",
+    "types",
     "src",
     "plugins",
     "packages/yak-contract/src",
@@ -58,6 +86,7 @@
     "packages/*"
   ],
   "scripts": {
+    "emit-types": "bun scripts/emit-types.ts",
     "typecheck": "bunx tsc --noEmit",
     "test": "bun test",
     "ci": "bun scripts/ci-local.ts"

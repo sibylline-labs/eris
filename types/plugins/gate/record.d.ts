@@ -1,0 +1,126 @@
+/**
+ * record.ts — `eris gate record` and `eris gate skip`: hash the artifact, snapshot the active doctrine
+ * posture, upload each media file, and append the receipt under a comment id this run chose.
+ *
+ * Invariants:
+ *  - Every evidence file is read and checked before the first upload, so a bad flag sends nothing.
+ *  - An upload the store recorded with other bytes posts no receipt.
+ *  - A PASS/AMENDED receipt carries a gzip copy of its artifact (check re-hashes it once the file is
+ *    gone), unless the bytes are not UTF-8 text, the secret scan matches, or it encodes past the cap:
+ *    a match drops the copy, never the receipt.
+ *  - `skipGate` is the only writer of SKIPPED. A doctrine-shaped grant holds only as
+ *    `doctrine:<posture>` that `--doctrine` bears out; a repo-shaped one only as `repo:no-eris-yaml` on
+ *    `define-future` in a repo with no root `eris.yaml`. A human grant is prose, recorded as given.
+ *  - The write is retried on a 429 with the same comment id, which the gateway dedupes on.
+ */
+import type * as Redacted from "effect/Redacted";
+import { type GateActor, type GateInlineKind, type GateMediaKind, type GateReceipt, type GateReceiptV2, type GateReviewFinding, type GateReviewReport, type GatesEndpoint, type GateUserImpact, type GateVerdict, type KnownActors, type MandateHandle, type ParsedGateReviewReport, type RetryOpts } from "../../packages/gates-contract/src/index";
+import { type Git } from "./git";
+import type { ReceiptLink } from "./index";
+/** What a write needs from its run: the store, git, where relative paths resolve from, the clock and the 429 policy. */
+export interface WriteRun {
+    readonly ep: GatesEndpoint;
+    readonly g: Git;
+    readonly cwd: string;
+    readonly now: Date;
+    readonly retry: RetryOpts;
+}
+/** Gate names and issue keys are checked before anything is hashed or sent. */
+export declare function validateTarget(gates: ReadonlyArray<string>, issue: string): void;
+/** A file's bytes, or `gate-file-unreadable` naming the path (never its bytes). */
+export declare function readFileFor(cwd: string, path: string, flag: string): Buffer;
+/** One `--evidence`/`--log`/... value: inline text, or a file of a kind. */
+export type EvidenceInput = {
+    readonly kind: "text";
+    readonly content: string;
+    readonly name?: string | undefined;
+} | {
+    readonly kind: Exclude<GateInlineKind, "text"> | GateMediaKind | "review-report";
+    readonly path: string;
+};
+/** Reads and strictly parses one `--review-report` file, failing with `gate-file-unreadable` or `gate-review-report-invalid`. */
+export declare function readReviewReportFile(cwd: string, path: string): ParsedGateReviewReport;
+/** What one receipt by `actor` vouches for: itself as a human on a human grant, and each report it reviewed itself. */
+export declare function vouchedBy(actor: string, authorized: string | undefined, reports: ReadonlyArray<GateReviewReport>): KnownActors;
+/**
+ * The actors `issue`'s receipts vouch for on `gate`: each review-report's reviewer, with its
+ * findings, on a receipt for `gate` that reviewer recorded; each human-grant receipt's actor; and
+ * each refuted blocking/major finding backed by a server-stamped direct-root (`id === root_id`)
+ * `review:endorse` `MandateStamp` on a passing `gate-receipt@v3` for `(issue, gate)`.
+ */
+export declare function knownActors(issue: string, gate: string, receipts: ReadonlyArray<GateReceipt>, also?: KnownActors): KnownActors;
+/** What became of a PASS/AMENDED artifact's copy. */
+export type CopyOutcome = "carried" | "not-copied" | "empty" | "not-text" | "secret" | "too-large";
+/** Local metadata for a `review:endorse` mandate accompanying `gate record --review-report`. */
+export type MandateRecordEndorsement = {
+    readonly mode: "explicit";
+    readonly finding: GateReviewFinding;
+    readonly findingId: string;
+    readonly scope: string;
+} | {
+    readonly mode: "env";
+    readonly resolveMandate: () => Redacted.Redacted<MandateHandle>;
+    readonly finding: GateReviewFinding;
+    readonly findingId: string;
+    readonly scope: string;
+};
+export interface RecordInput {
+    readonly gate: string;
+    readonly issue: string;
+    /** Optional when `--review-report` is given (derived from the report's findings and actor binding). */
+    readonly verdict?: GateVerdict | undefined;
+    readonly artifact: string;
+    readonly rubrics?: ReadonlyArray<string> | undefined;
+    readonly doctrine?: string | undefined;
+    /** The `--doctrine` bytes a grant check already judged, so the snapshot is of the same read. */
+    readonly doctrineBytes?: Buffer | undefined;
+    readonly impact?: GateUserImpact | undefined;
+    readonly authorized?: string | undefined;
+    readonly reason?: string | undefined;
+    readonly evidence: ReadonlyArray<EvidenceInput>;
+    /** Pre-parsed `--review-report` files already validated by `resolveMandateRecord` (eliminates TOCTOU). */
+    readonly parsedReports?: ReadonlyMap<string, ParsedGateReviewReport> | undefined;
+    readonly actor: string;
+    readonly actorInfo?: GateActor | undefined;
+    /** The comment id, when the caller keys the receipt itself (default: a fresh UUID). */
+    readonly commentId?: string | undefined;
+    /** Validated, redacted mandate handle for the store to spend one use and stamp Receipt v3. */
+    readonly mandate?: Redacted.Redacted<MandateHandle> | undefined;
+    /** Extracted `review:endorse` finding context when `mandate` accompanies `gate record --review-report`. */
+    readonly mandateEndorsement?: MandateRecordEndorsement | undefined;
+    /** Optional permalink noted on stderr and checked against the store's record hash. */
+    readonly receiptLink?: ReceiptLink | null | undefined;
+    /** Internal only: permits recording `unlocked-<action>` announcements from the unlock engine. */
+    readonly allowReservedGate?: boolean | undefined;
+}
+export interface Recorded {
+    readonly receipt: GateReceiptV2;
+    readonly commentId: string;
+    readonly recordSha256?: string | undefined;
+    /** True when the receipt was sent with a mandate handle and stamped by the store as v3. */
+    readonly mandateStamped?: true | undefined;
+    readonly copied: CopyOutcome;
+    readonly secretRules: ReadonlyArray<string>;
+    readonly linkUrl?: string | undefined;
+    readonly linkMismatch?: true | undefined;
+}
+/** Hash, snapshot, upload, and append one receipt. */
+export declare function recordGate(run: WriteRun, input: RecordInput): Promise<Recorded>;
+export interface SkipInput {
+    readonly gate: string;
+    readonly issue: string;
+    readonly artifact: string;
+    readonly reason: string;
+    /** A human grant (`'<name> asked: <request>'`), `doctrine:<posture>`, or `repo:no-eris-yaml`. */
+    readonly authorized?: string | undefined;
+    readonly doctrine?: string | undefined;
+    readonly impact?: GateUserImpact | undefined;
+    readonly actor: string;
+    readonly actorInfo?: GateActor | undefined;
+    /** Validated, redacted mandate handle: the store spends one use and stamps v3, so `authorized` becomes optional context. */
+    readonly mandate?: Redacted.Redacted<MandateHandle> | undefined;
+    /** Optional permalink noted on stderr and checked against the store's record hash. */
+    readonly receiptLink?: ReceiptLink | null | undefined;
+}
+/** Writes a SKIPPED receipt carrying why, on whose grant, and who recorded it. */
+export declare function skipGate(run: WriteRun, input: SkipInput): Promise<Recorded>;

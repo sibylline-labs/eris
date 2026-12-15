@@ -1,0 +1,153 @@
+/**
+ * sdk.ts — `eris/sdk`, the one module through which another repository reaches
+ * core: a distribution's entry, its plugins and the libraries they share
+ * (docs/dev/PLUGINS.md#distributions). The package's `exports` map names it,
+ * `eris/sdk/testing` (the test helpers, testing/, which this module does not
+ * export, so no binary carries them), `eris/yak-contract` (the Yaks wire
+ * contract, a workspace package of its own rather than core),
+ * `eris/outbound-scan` (the outbound secret scan and redaction pass, another
+ * workspace package), `eris/gates-contract` (the doctrine `policy:` contract,
+ * a workspace package with no CLI runtime), `eris/yak-redact` (that package's redaction pass,
+ * packages/outbound-scan/src/redact.ts, which imports nothing) and nothing deeper, so a core file can move without breaking a
+ * distribution.
+ *
+ * What it carries:
+ *
+ *   - the plugin SDK (src/cli/plugin.ts): `definePlugin`, `readArgs`,
+ *     `groupArgs` (over a plugin's own rows), `readEnv`, the failure block;
+ *   - composition: core's rows (`REGISTRY`) and handlers (`HANDLERS`), this
+ *     build's plugin list (`PLUGINS`), `composeCli` and its `menu` option, and
+ *     `RELEASE_UPDATE`, the in-place `eris update` a distribution that
+ *     publishes binaries composes in place of core's;
+ *   - the program: `runProgram({ cli })`, a distribution's process entry, and
+ *     `main`, the seam a test drives;
+ *   - argv and output helpers a handler shares with core's verbs, the global
+ *     `--output` / `--json` pre-pass (`parseGlobal`, `GlobalFlagError`) and the
+ *     help renderers (`helpText`, `helpJson`, `resolveHelpPath`, `asksForHelp`)
+ *     included;
+ *   - the outbound secret scan's rules and string scan (`secretRules`,
+ *     `scanStrings`, the vendored gitleaks set eris/outbound-scan owns), so a
+ *     distribution scans what it sends with the rules core sends under;
+ *   - the runtime: subprocesses (the only way eris spawns), the bounded pool
+ *     (`runPool`, and the `ERIS_BATCH_*` readers), the diagnostics, the
+ *     install root, and the build's identity (`BUILD_ID`, `releaseRepo()`, the
+ *     `DistributionIdentity` that `build()` and `runProgram` take, and `VERSION`,
+ *     the version `eris --version` prints);
+ *   - the skill-kind contract lint (`lintSkills`, `readSkillKind`,
+ *     `SKILL_KINDS`), the check `eris skills lint` runs, for a repository that
+ *     runs it over its own skills in-process;
+ *   - the doctrine plugin with a distribution's own defaults (`doctrinePlugin`)
+ *     and its handler (`doctrineHandler`, loaded on its first call), so a
+ *     distribution points `eris doctrine` at its organisation's doctrine file
+ *     (docs/DOCTRINE.md#a-distributions-defaults);
+ *   - the gate plugin (`gatePlugin`, with `GateDefaults`: the door-class ladder file, the pulled
+ *     tree, `reviews`, `resolveActor`, `burdenSurfaces`, `receiptLink`, and `subcommands` layered
+ *     over the default overridable subcommands `monotone`, `schema`, and `linear-review`, plus
+ *     lazy `gateHandler`, `surfaceHandler`, and `linearReviewHandler`) and the loop plugin
+ *     (`loopPlugin`, with `LoopDefaults`), and the readers of the org's pulled, verified policy tree
+ *     they take as defaults (`pulledTree`, `freshTree`, loaded on their first call), so a distribution
+ *     composes the public gate, doctrine and loop verbs from here alone;
+ *   - the loop plugin's distribution seams (docs/LOOP.md#distribution-seams): the runtime contract
+ *     (`LoopRuntime`, `LoopRuntimeEnv`, `LoopRuntimeSession`), the prompt-lines input
+ *     (`ComposePromptInput`), `LoopFailure` (how a runtime refuses), and `launchLoopSession`, a
+ *     launch without argv for a distribution verb that starts a loop itself (loaded on its first call);
+ *   - `build()`, which compiles a distribution (src/build.ts), loaded on its
+ *     first call so a plugin manifest importing this module stays light on the
+ *     completion path.
+ *
+ * This package's own plugins import src/cli/plugin.ts, not this module.
+ */
+import type { BuildOptions, BuildResult } from "./build";
+import type { VerbContext, VerbHandler } from "./cli/plugin";
+import type { DoctrineDefaultsSource } from "../plugins/doctrine";
+import type { PullDeps } from "../plugins/doctrine/pull";
+import type { GateDefaults } from "../plugins/gate";
+import type { GateDeps } from "../plugins/gate/gate";
+import type { Recorded } from "../plugins/gate/record";
+import type { GateMonotoneInput, GateRecordReceiptInput } from "../plugins/gate/sdk-helpers";
+import type { LoopDefaults } from "../plugins/loop";
+import type { LoopDeps } from "../plugins/loop/deps";
+import type { Launched, LaunchInput } from "../plugins/loop/launch";
+import type { DoorLadder, ListedReceipt, MonotoneSignoff } from "../packages/gates-contract/src/index";
+export * from "./cli/plugin";
+export type { VerbPath } from "./cli/registry";
+export { flagsOf, REGISTRY, rowsOfGroup } from "./cli/registry";
+export type { ArgError, HelpJson, HelpJsonFlag, SubOf } from "./cli/args";
+export { argErrorWhat, asksForHelp, GlobalFlagError, helpJson, helpText, parseGlobal, readVerbArgs, refuseArg, resolveHelpPath, usageLine } from "./cli/args";
+export type { SecretHit } from "../packages/outbound-scan/src/index";
+export { scanStrings, secretRules } from "../packages/outbound-scan/src/index";
+export { onPath } from "./cli/ts-verb";
+export { RELEASE_UPDATE } from "./cli/commands/update/opt-in";
+export type { Cli, ComposeOptions, Session } from "./cli/compose";
+export { composeCli, NO_ENTITLEMENTS, PluginCompositionError } from "./cli/compose";
+export type { MainOptions, ProgramOptions } from "./main";
+export { HANDLERS, main, runProgram } from "./main";
+export { PLUGINS } from "../plugins";
+export type { YakPluginOptions } from "../plugins/yak";
+export { yakPlugin } from "../plugins/yak";
+export type { YakClustersView, YakExtendedPath, YakExtensions, YakRankedCluster, YakReceiptView } from "../plugins/yak/points";
+export { YAK_CLUSTERS, YAK_FILING, YAK_RECEIPT, YAK_SUBMISSION } from "../plugins/yak/points";
+export type { DoctrineDefaults, DoctrineDefaultsSource } from "../plugins/doctrine";
+export { doctrinePlugin } from "../plugins/doctrine";
+export type { PullDeps } from "../plugins/doctrine/pull";
+export type { BurdenCrossed, BurdenSurfacesRequest, GateActorRequest, GateDefaults, GateReviews, GateRows, GateSubcommand, PulledTree, PulledTreeRequest, ReceiptLink, ResolvedGateActor, ReviewFreshness, ReviewFreshnessRequest, } from "../plugins/gate";
+export { gatePlugin, gateRows, linearReviewHandler } from "../plugins/gate";
+export { GateFailure } from "../plugins/gate/failure";
+export type { GateDeps } from "../plugins/gate/gate";
+export type { LinearReviewDeps, LinearReviewIo } from "../plugins/gate/linear-review";
+export type { EvidenceInput as GateEvidenceInput, Recorded as GateRecorded } from "../plugins/gate/record";
+export type { GateMonotoneInput, GateRecordReceiptInput } from "../plugins/gate/sdk-helpers";
+export type { GateReviewReport, ReviewMainState } from "../packages/gates-contract/src/index";
+export type { AcpDefaults, AcpPolicyTree } from "../plugins/acp";
+export { acpPlugin } from "../plugins/acp";
+export type { WorkbenchAgentChecks, WorkbenchDefaults } from "../plugins/workbench";
+export { workbenchPlugin } from "../plugins/workbench";
+export type { LoopDefaults, LoopLegacy, LoopTree, PolicyRequest } from "../plugins/loop";
+export { loopPlugin } from "../plugins/loop";
+export type { LoopDeps } from "../plugins/loop/deps";
+export { LoopFailure } from "../plugins/loop/failure";
+export type { Launched, LaunchInput } from "../plugins/loop/launch";
+export type { ComposePromptInput } from "../plugins/loop/prompt";
+export type { Multiplexer, RexCoords } from "../plugins/loop/rex";
+export type { LoopRuntime, LoopRuntimeEnv, LoopRuntimeFlag, LoopRuntimeFlags, LoopRuntimeSession } from "../plugins/loop/runtime";
+export type { RunJob, RunOptions, RunResult, Runner } from "./runtime/process";
+export { childEnv, nodeRunner, runMany, signalTree } from "./runtime/process";
+export { resolveConcurrency, resolveDeadlineMs, runPool } from "./runtime/batch";
+export { info, ok, warn } from "./runtime/logging";
+export type { DistributionIdentity } from "./runtime/home";
+export { BUILD_ID, installRoot, installRootIsUnwritten, isCompiled, releaseRepo, VERSION } from "./runtime/home";
+export type { SkillFinding, SkillKind, SkillKindRead } from "./runtime/skills-lint";
+export { lintSkills, readSkillKind, SKILL_KINDS } from "./runtime/skills-lint";
+export type { ErisFailureInput } from "../ts/lib/eris-fail";
+export type { BuildOptions, BuildResult, BuildStub } from "./build";
+/** Compile a distribution into one executable (src/build.ts). */
+export declare function build(opts: BuildOptions): Promise<BuildResult>;
+/** `eris doctrine`'s handler, reading `defaults` when a verb's file flag is absent; its code loads on the first call. */
+export declare function doctrineHandler(defaults?: DoctrineDefaultsSource): VerbHandler;
+/** The org's pulled, verified tree for `GateDefaults.pulled` (null: none pulled); its code loads on the first call. */
+export declare function pulledTree(ctx: VerbContext, deps?: PullDeps): ReturnType<NonNullable<GateDefaults["pulled"]>>;
+/** The org's tree, pulled again when `claimSha` names a newer bundle, for `LoopDefaults.policy`; its code loads on the first call. */
+export declare function freshTree(ctx: VerbContext, claimSha: string | undefined, deps?: PullDeps): ReturnType<NonNullable<LoopDefaults["policy"]>>;
+/**
+ * Launch a loop as `eris loop launch` does, from a distribution verb that has no argv for it: the same
+ * order, refusals and claim handling (plugins/loop/launch.ts), with `defaults` as the build supplies
+ * them. A failure is thrown as a `LoopFailure`; its code loads on the first call.
+ */
+export declare function launchLoopSession(ctx: VerbContext, defaults: LoopDefaults, input: LaunchInput, deps?: LoopDeps): Promise<Launched>;
+/** `eris gate`'s handler with distribution defaults and optional test deps; its code loads on the first call. */
+export declare function gateHandler(defaults?: GateDefaults, deps?: GateDeps): VerbHandler;
+/** `eris surface`'s handler with distribution defaults and optional test deps; its code loads on the first call. */
+export declare function surfaceHandler(defaults?: GateDefaults, deps?: GateDeps): VerbHandler;
+/** Record one gate receipt programmatically using `defaults`'s pulled tree, actor resolver, and receipt link; loads on first call. */
+export declare function recordGateReceipt(ctx: VerbContext, defaults: GateDefaults, input: GateRecordReceiptInput, deps?: GateDeps): Promise<Recorded>;
+/** List an issue's gate receipts programmatically with the gate plugin's store auth, policy-sha and 429 retry; loads on first call. */
+export declare function listGateReceipts(ctx: VerbContext, defaults: GateDefaults, issue: string, deps?: GateDeps): Promise<{
+    readonly receipts: ReadonlyArray<ListedReceipt>;
+    readonly invalid: number;
+}>;
+/** Read the latest passing human-granted receipt for `gate` on `issue`; loads on first call. */
+export declare function gateHumanSignoff(ctx: VerbContext, defaults: GateDefaults, issue: string, gate: string, deps?: GateDeps): Promise<MonotoneSignoff>;
+/** Run the monotone surface bar check against `input.base`, optionally verifying `surface-widen` on `input.issue`; loads on first call. */
+export declare function judgeGateMonotone(ctx: VerbContext, defaults: GateDefaults, input: GateMonotoneInput, deps?: GateDeps): Promise<void>;
+/** Read and validate a door-class ladder YAML file, or null when absent; loads on first call. */
+export declare function readGateLadder(file: string): Promise<DoorLadder | null>;

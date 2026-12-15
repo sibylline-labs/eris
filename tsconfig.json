@@ -30,5 +30,5 @@
   },
   "include": ["bin/**/*.ts", "packages/**/*.ts", "plugins/**/*.ts", "examples/**/*.ts", "src/**/*.ts", "ts/**/*.ts", "testing/**/*.ts", "tests/**/*.ts", "scripts/**/*.ts"],
   // tests/fixtures holds inputs the tests read or run as data, never import.
-  "exclude": ["node_modules", "dist", ".claude", "tests/fixtures"]
+  "exclude": ["node_modules", "dist", "types", ".claude", "tests/fixtures"]
 }
