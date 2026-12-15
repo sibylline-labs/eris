@@ -12,6 +12,8 @@
  *  - `completed` is returned only for a decoded, validated payload whose `headSha` is the target head;
  *    a review of another head is never a pass (`not-requested`, or `in-progress` while a trigger waits).
  *  - The visible `**Linear Review** · N open` header, when present, must equal `findings.length`.
+ *  - A sourceMetadata payload without a `pullRequestReviewMetadata` key belongs to some other Linear
+ *    Agent comment and is skipped, as a comment with no payload is.
  *  - Anything this module cannot read (malformed base64 or JSON, a payload `ReviewMetadata` does not
  *    decode, a payload past `METADATA_MAX_CHARS`, an unrecognised state) is `unknown`, never a pass.
  *  - A receipt binds to a head only through exactly one `pr: <N> @ <40-hex>` evidence line.
@@ -148,6 +150,8 @@ export function decodeSourceMetadata(body: string): DecodedMetadata {
   } catch {
     return { kind: "invalid", why: "the sourceMetadata payload is not JSON" };
   }
+  // A payload with no `pullRequestReviewMetadata` key is another Linear Agent comment (an acknowledgement, a confirmation prompt), not a review.
+  if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed) && !("pullRequestReviewMetadata" in parsed)) return { kind: "none" };
   const decoded = decodeReviewMetadata(parsed);
   if (Result.isFailure(decoded)) return { kind: "invalid", why: `the sourceMetadata payload is not pullRequestReviewMetadata v1: ${decoded.failure.message}` };
   const prm = decoded.success.pullRequestReviewMetadata;
