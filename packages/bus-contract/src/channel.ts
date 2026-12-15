@@ -154,7 +154,7 @@ export type BusSecretPrefix = (typeof BUS_SECRET_PREFIXES)[number];
 const SECRET_TAIL_MIN = 8;
 /** A token starts at the text's start or after a non-alphanumeric: `_` does not shield a prefix, so a
  *  credential in Markdown `_..._` or after `FOO_` is still refused. */
-const SECRET_RE = new RegExp(`(?<![A-Za-z0-9])(${BUS_SECRET_PREFIXES.join("|")})[A-Za-z0-9_-]{${SECRET_TAIL_MIN},}`);
+const SECRET_RE = new RegExp(`(?:^|[^A-Za-z0-9])(${BUS_SECRET_PREFIXES.join("|")})[A-Za-z0-9_-]{${SECRET_TAIL_MIN},}`);
 
 export type SecretVerdict =
   | { readonly ok: true }
