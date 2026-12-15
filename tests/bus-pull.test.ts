@@ -168,6 +168,21 @@ describe("eris bus pull", () => {
     expect(hub.replays).toHaveLength(20);
   }, 60_000);
 
+  // admits: a hub whose head moves while the scan pages leaves `more` true on the last allowed page; the pull must end
+  // there with the rows it has (exit 0) and not fail bus-hub-unreachable. Only a hub that grows its log mid-scan shows it.
+  it("ends a filtered scan cleanly when the hub still has more rows at the page cap", async () => {
+    seed(2100, (n) => envelope(n, { at: "2026-01-01T00:00:00Z" }));
+    hub.beforeReplay = () => {
+      if (hub.replays.length !== 20) return;
+      hub.beforeReplay = null;
+      hub.push(envelope(2101), { deliver: false });
+    };
+    const r = await sb.run(["bus", "pull", "gh:*", "--limit", "3"], { env: login(), timeoutMs: BOOT_MS });
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stderr).not.toContain("bus-hub-unreachable");
+    expect(hub.replays).toHaveLength(20);
+  }, 60_000);
+
   // admits: A tenant raising `replayed.floor` above the scan start (withheld rows) must not hide the hint that
   // older events were not searched; the hint keys off the log's own floor from `hello`, which only a hub that answers the two differently shows.
   it("still notes unsearched older events when replayed.floor is raised above the scan start", async () => {
