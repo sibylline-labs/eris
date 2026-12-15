@@ -15,7 +15,7 @@ import type { Door } from "../plugins/acp/doors";
 import { FakeAcpBackend, type TurnContext } from "../plugins/acp/fakes";
 import { runProxy } from "../plugins/acp/proxy";
 import { QUIET_MARKER } from "../plugins/acp/stages";
-import { splitWords } from "../plugins/acp/tpm";
+import { childReport, splitWords } from "../plugins/acp/tpm";
 import { REPO, type Sandbox, sandbox } from "./helpers/blackbox";
 
 setDefaultTimeout(60_000);
@@ -168,6 +168,36 @@ describe("eris acp tpm reflexes", () => {
     expect(said(h, 4, 5)).toContain("container-complete-unclosed");
     expect(said(h, 5, 6)).not.toContain(QUIET_MARKER);
     expect(JSON.stringify(h.frames)).toContain("the audit found container-complete-unclosed");
+  });
+});
+
+describe("empty child reports", () => {
+  const finished = (body: string): string => `Child agent "api" (ses_1) finished its turn:${body}`;
+
+  // admits: algorithmic: an empty finish and a substantive one share a header, so the split is the only thing telling a background wait from a hand-back; a body of whitespace must count as empty and an error or question must never.
+  it("tells an empty finished report from a substantive one", () => {
+    expect(childReport(finished(""))).toEqual({ kind: "result", name: "api", empty: true });
+    expect(childReport(finished("\n\n  \n"))).toEqual({ kind: "result", name: "api", empty: true });
+    expect(childReport(finished("\n\nOpened the pull request."))).toEqual({ kind: "result", name: "api", empty: false });
+    expect(childReport('Child agent "api" (ses_1) stopped with an error:')).toEqual({ kind: "error", name: "api", empty: false });
+  });
+
+  // admits: integration: the guard must reach the runtime in the prompt the TPM actually reads, only for an empty finish, and the brief must carry the standing rule; a quiet turn after it must still end with the quiet marker.
+  it("reminds the TPM to check list_agents on an empty finish, and only then", async () => {
+    const h = await drive({
+      role: "tpm",
+      forms: true,
+      prompts: [finished(""), finished("\n\nOpened the pull request.")],
+      turn: async (ctx) => reply(ctx, `waiting\n${QUIET_MARKER}\n`),
+    });
+    const [empty, full] = h.backend.prompts.map((p) => p.prompt.map((b) => b.text ?? ""));
+    expect(empty![0]).toContain("`list_agents`");
+    expect(empty![0]).toContain("never `message_agent`");
+    const guard = empty!.find((t) => t.startsWith("[eris turn]")) ?? "";
+    expect(guard).toContain("list_agents");
+    expect(guard).toContain("finished its turn with no text");
+    expect(full!.some((t) => t.includes("finished its turn with no text"))).toBe(false);
+    expect(said(h, 2, 3)).toContain(QUIET_MARKER);
   });
 });
 

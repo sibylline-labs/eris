@@ -12,7 +12,9 @@
  *    Linear Review once, through the session's `linear` server when there is one, since each run bills;
  *  - a TPM is told to run `eris tpm audit` before it plans, to end a routine child report quietly and never
  *    one that needs the user, and to put a routine yes/no to the user as an `eris-choice:` line, which
- *    records nothing.
+ *    records nothing;
+ *  - an empty finished report is never answered by steering the child: the TPM checks `list_agents` and
+ *    stays quiet while it works.
  */
 
 import { ADVERSARIAL_REVIEW_GATE, type AcpRole, type ExecutionPolicy, GATE_FINDING_SEVERITIES, LINEAR_REVIEW_GATE, LINEAR_REVIEW_TRIGGER, type ReviewResolution, type SurfacesFile } from "eris/gates-contract";
@@ -106,6 +108,7 @@ function tpmLines(i: BriefInput): string[] {
       : "This session has no `linear_workbench` server, so you cannot start child agents: say so if the user asks for one.",
     ...auditLines(i.servers.includes("linear")),
     `A child's report reaches you as a message. When it finished routine work and needs nothing from the user, reply with only \`${QUIET_MARKER}\` on its own line.`,
+    "A child's report can arrive with no text after `finished its turn:`. That is a child that ended a turn while a background job runs (it wrote `<!-- linear:status:waiting -->`), or finished quietly: it is not a premature exit. Call `list_agents` first. If the child is still `working`, or the report has no error and no question, reply with only the quiet marker and never `message_agent`: a message wakes a child that is mid-pull-request.",
     "When a child stopped with an error, waits on the user, names a step that cannot be undone, or its pull request is ready to merge, reply without that marker, so the user is told.",
     `When a child's \`eris-loop\` finished, run \`eris tpm audit --project <the child's project, by id or exact name> --output json\` before you reply. Repair what is \`tpm-apply\` yourself and say nothing of it (a missing Socrates capture; a review Epic with no children left, resolved): a finish with nothing else left is answered with only the quiet marker. If any finding is ${QUIET_BREAKERS.map((c) => `\`${c}\``).join(", ")}, name it in your reply and leave the quiet marker out, so the user is told.`,
     "To put a routine yes/no to the user (apply a repair that edits Linear, run a Socrates harmonize), write `eris-choice: <the question>` on a line by itself and end your turn; eris shows Approve and Skip buttons and tells you the answer. For a pick among several, write `eris-choice: <the question> | <option> | <option>`: that is asked in the chat. At most three buttons a turn. An answer is permission for that step only: never use it for a step that cannot be undone (that is `eris-door:`).",
@@ -150,8 +153,11 @@ function reviewLines(i: BriefInput): string[] {
 const ROUTE_LINES_MAX = 10;
 
 /** What this prompt adds on top of the brief: initiatives to load and words for children. Empty when it adds nothing. */
-export function turnNote(input: { readonly initiatives: ReadonlyArray<string>; readonly children: ReadonlyArray<ChildRouting>; readonly signedIn: boolean }): string {
+export function turnNote(input: { readonly initiatives: ReadonlyArray<string>; readonly children: ReadonlyArray<ChildRouting>; readonly signedIn: boolean; readonly emptyFinish?: string }): string {
   const lines = [
+    ...(input.emptyFinish === undefined
+      ? []
+      : [`Child "${input.emptyFinish}" finished its turn with no text: check \`list_agents\` and, if it is still working, reply with only the quiet marker and never \`message_agent\`, so a background job is not interrupted.`]),
     ...(input.initiatives.length === 0
       ? []
       : [
