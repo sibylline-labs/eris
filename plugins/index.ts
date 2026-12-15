@@ -11,6 +11,7 @@ import { type AcpDefaults, acpPlugin } from "./acp";
 import { askPlugin } from "./ask";
 import bus from "./bus";
 import demeter from "./demeter";
+import doctor from "./doctor";
 import doctrine from "./doctrine";
 import { GATE_SUBCOMMAND_ROWS, type GateDefaults, gatePlugin } from "./gate";
 import type { LaunchRound } from "./gate/subcommands";
@@ -80,4 +81,4 @@ const workbench = workbenchPlugin({
 /** `eris tpm audit` reads the org's pulled, verified doctrine for its thresholds and review routing, never pulling one itself. */
 const tpm = tpmPlugin({ pulled: async (ctx, req) => (await import("./doctrine/pull")).pulledTree(ctx, req) });
 
-export const PLUGINS: readonly ErisPlugin[] = [yak, socrates, doctrine, orgSkills, gates, gate, loop, ask, mandate, bus, demeter, acp, workbench, tpm];
+export const PLUGINS: readonly ErisPlugin[] = [yak, socrates, doctor, doctrine, orgSkills, gates, gate, loop, ask, mandate, bus, demeter, acp, workbench, tpm];

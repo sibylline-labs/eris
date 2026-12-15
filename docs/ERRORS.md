@@ -2977,3 +2977,20 @@ status` shows the worker's own view; `eris workbench doctor` checks the rest. Ex
 `eris workbench setup` would change which commands the worker runs and was not confirmed: either the
 answer was not `y`, or there was no terminal to ask at and `--yes` was not passed. Nothing was written.
 Exit 3.
+
+### doctor-checks-failed
+
+One or more `eris doctor` checks reported `fail`. The full report is printed to stdout first so both people
+and scripts can read every finding and fix line; this slug is then printed to stderr (in text mode) and the
+command exits `1`. Apply the listed fixes (or `eris doctor --fix` for safe local repairs) and re-run.
+
+### doctor-days-invalid
+
+`eris doctor --days` was given a value that is not a whole number between `1` and `365`. Pass a positive
+integer such as `--days 14`. Exit `1`.
+
+### doctor-repair-failed
+
+`eris doctor --fix` attempted a safe local repair (such as tightening `~/.eris/yaks.json` permissions to
+`0600`) and the filesystem operation failed or the target was no longer a regular file. The repair is recorded
+on that check's outcome without aborting the report. Apply the listed manual fix and re-run `eris doctor`.

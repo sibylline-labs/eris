@@ -15,6 +15,7 @@ Start with the [repo README](../README.md) for install and quickstart; come here
 | Doc | Commands | One-liner |
 |-----|----------|-----------|
 | [YAK.md](YAK.md) | `eris yak …`, `eris login`, `eris logout`, `eris whoami`, `eris tokens`, `eris org members`, `eris org connect-linear`, `eris org delete` | Land a durable, deduplicated observation with a Yaks endpoint |
+| [DOCTOR.md](DOCTOR.md) | `eris doctor` | Offline checkup over local Claude usage, quota burn, agent setup, and any signed-in org or `eris.yaml` repo |
 | [DOCTRINE.md](DOCTRINE.md) | `eris doctrine check\|schema\|gates\|effect` | Validate a doctrine file's postures, print the policy contract as JSON Schema, the active gate map, and a change as sentences |
 | [GATE.md](GATE.md) | `eris gate record\|skip\|check\|monotone\|schema\|remediate\|linear-review\|ci`, `eris surface lock\|unlock\|digest` | Record a gate receipt on an issue, skip a gate on a grant, and check that every gate a change owes passes |
 | [LOOP.md](LOOP.md) | `eris loop list\|resolve\|launch\|status\|resume\|stop\|reap\|hand-back` | Run the org's loops as background Claude Code sessions that hold an issue's claim until their hand-back |
