@@ -192,6 +192,8 @@ async function snapshotFor(ctx: VerbContext, defaults: TpmDefaults, deps: TpmDep
   const repos = await reposIn(runner, ctx.env, cwd, repo);
   const scope: TpmScope = initiative !== undefined ? { kind: "initiative", ref: initiative } : project !== undefined ? { kind: "project", ref: project } : { kind: "repo", ref: repos[0] ?? cwd };
 
+  const policy = await doctrinePolicy(ctx, defaults, cwd, home, repos);
+  const window = { captureDays: effectiveTpmPolicy(policy).capture_days, nowMs: now.getTime() };
   const bearer = await resolveOrgBearer({ home, env: { ...ctx.env }, cwd });
   const gw: Gateway | null = "reason" in bearer ? null : { url: bearer.value.url, token: bearer.value.token, fetch: deps.fetch };
   const skipped: TpmSkippedLeg[] = [];
@@ -202,7 +204,7 @@ async function snapshotFor(ctx: VerbContext, defaults: TpmDefaults, deps: TpmDep
     if (scope.kind !== "repo") throw { slug: "eris-login-required", what: `--${scope.kind} ${scope.ref} reads Linear, and no eris login resolves here`, fix: "Run 'eris login' once on this machine, or audit a saved --snapshot.", exit: 3 } satisfies Stop;
     skipped.push({ leg: "linear", reason: "not signed in (eris login)" }, { leg: "socrates", reason: "not signed in (eris login)" });
   } else if (scope.kind !== "repo") {
-    const read = scope.kind === "initiative" ? await readLinearInitiative(gw, scope.ref) : await readLinearProject(gw, scope.ref);
+    const read = scope.kind === "initiative" ? await readLinearInitiative(gw, scope.ref, window) : await readLinearProject(gw, scope.ref, window);
     if (!read.ok) throw legStop(read.failure);
     linear = read.value;
     const soc = await readSocrates(gw);
@@ -210,7 +212,6 @@ async function snapshotFor(ctx: VerbContext, defaults: TpmDefaults, deps: TpmDep
     else skipped.push({ leg: "socrates", reason: soc.failure.what.slice(0, TPM_LIMITS.text) });
   }
 
-  const policy = await doctrinePolicy(ctx, defaults, cwd, home, repos);
   const local = await readLocal({ runner, env: ctx.env, home, signedIn: gw !== null }, repos, policy, now.getTime());
   skipped.push(...local.skipped);
   if (criteria === null && local.repos.some((r) => r.visibility === "private" && (r.review_mechanism === "linear-review" || r.review_mechanism === "both"))) {
