@@ -25,6 +25,11 @@ eris bus subscribe --from-now 'executor:event:my-app.job.done'
   doctrine notices, claim notices, check suites, workflow runs and Linear updates that only changed the
   assignee, cycle, delegate or labels, while keeping FAIL/BLOCKING verdicts and any update that also changed
   another field such as `state`).
+- CI runs arrive as `ci.run` events (subject `ci:run:<id>`, also on the run's `gh:pr:` and `linear:issue:`
+  subjects; a branch push is `gh.push`). `--preset tpm` drops `queued`/`running` progress always, wakes on
+  `failed` (its `failed_gate` and link are in the event), and wakes on `passed`/`cancelled` only a session
+  that subscribed to a `gh:pr:` or `ci:run:` subject itself: `eris bus subscribe --from-now --preset tpm
+  gh:pr:<owner/repo>#<n>` to hear a PR's green run, `ci:run:*` for every run.
 - Add `--exclude <field=v,...>` (for example `--exclude changed=description`) to drop any other noisy field at the daemon.
 - Exclude a noisy item under a broader subject with `'!linear:issue:ABC-2'`.
 - For read-only inspection without subscribing or spending wake turns, use `eris bus pull linear:issue:ABC-1 --since 15m`.

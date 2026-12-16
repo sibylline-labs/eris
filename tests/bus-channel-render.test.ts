@@ -30,6 +30,8 @@ const SUBJECT: Record<BusType, string> = {
   "demeter.template": "demeter:template:01J00000000000000000000002",
   "linear.agent_session": "linear:issue:ABC-7",
   "gates.policy": "gates:policy:org",
+  "gh.push": "gh:repo:acme/app",
+  "ci.run": "ci:run:ci-run-7",
 };
 
 function envelope(type: BusType, facts: BusFacts = {}, subjects: string[] = [SUBJECT[type]]): BusEnvelope {
