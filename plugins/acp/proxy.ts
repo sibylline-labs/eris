@@ -36,6 +36,7 @@
  *  - a doctrine that does not read fails the prompt, not the session: it is read again on the next one.
  */
 
+import { createHash } from "node:crypto";
 import type { Readable } from "node:stream";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -105,6 +106,10 @@ export interface ProxyRegistry {
   readonly closed: (sessionId: string) => void;
   /** A prompt arrived with `text`: the refusal to answer it with (`loop-claim-active`), or null to run it. */
   readonly prompted: (sessionId: string, text: string) => Effect.Effect<string | null>;
+  /** The SHA-256 digest of the last `[eris session]` brief sent into `sessionId`, or null if none. */
+  readonly briefHash?: (sessionId: string) => string | null;
+  /** Persist the SHA-256 digest of the `[eris session]` brief just sent into `sessionId`. */
+  readonly briefed?: (sessionId: string, briefSha: string) => void;
 }
 
 /** What a review session reads and posts (pull-request.ts, review.ts). */
@@ -347,7 +352,10 @@ export const runProxy = fn("Acp.proxy")(function* (io: ProxyInput) {
     const { sessionId } = params;
     for (const d of [...opening.values()]) yield* Effect.timeoutOption(Deferred.await(d), SETTING_TIMEOUT_MS);
     const s = sessions.get(sessionId) ?? newSession(process.cwd(), [], io.role);
-    sessions.set(sessionId, s);
+    if (!sessions.has(sessionId)) {
+      s.briefed = io.registry?.briefHash?.(sessionId) ?? null;
+      sessions.set(sessionId, s);
+    }
     const refusal = io.registry === undefined ? null : yield* io.registry.prompted(sessionId, params.prompt.filter((b) => b.type === "text").at(-1)?.text ?? "");
     if (refusal !== null) return refuse(frame.id, ACP_ERRORS.internal, refusal);
     const read = yield* Effect.result(io.context(s.cwd));
@@ -411,8 +419,10 @@ export const runProxy = fn("Acp.proxy")(function* (io: ProxyInput) {
     const redo =
       s.dropped === 0 ? "" : `[eris turn]\nYour last turn named ${s.dropped} finding${s.dropped === 1 ? "" : "s"} and no \`eris-review: done\`, so nothing was posted. Write every finding line again in this turn before \`eris-review: done\`.\n[end of eris turn]`;
     s.dropped = 0;
-    const note = redo !== "" ? redo : io.role === "tpm" ? turnNote({ initiatives: initiativeRefs(promptText(params)), projects: projectRefs(promptText(params)), children: split.children, signedIn: io.signedIn, ...(report?.empty === true ? { emptyFinish: report.name } : {}) }) : "";
-    const fresh = text !== s.briefed;
+    const attached = report === null ? promptText(params) : "";
+    const note = redo !== "" ? redo : io.role === "tpm" ? turnNote({ initiatives: initiativeRefs(attached), projects: projectRefs(attached), children: split.children, signedIn: io.signedIn, ...(report?.empty === true ? { emptyFinish: report.name } : {}) }) : "";
+    const briefSha = createHash("sha256").update(text).digest("hex");
+    const fresh = briefSha !== s.briefed;
     if (split.children.length > 0) notes.push(...split.children.map((ch) => `${ch.issue}: ${ch.words}`));
     if (s.loud !== null) notes.push(`${s.loud}, so this turn will notify you`);
     if (fresh || notes.length > 0) {
@@ -423,7 +433,8 @@ export const runProxy = fn("Acp.proxy")(function* (io: ProxyInput) {
     if (!fresh && note === "") return runtimeLine(line);
     const added = [...(fresh ? [text] : []), ...(note === "" ? [] : [note])].map((t) => ({ type: "text", text: t }));
     if (fresh) {
-      s.briefed = text;
+      s.briefed = briefSha;
+      io.registry?.briefed?.(sessionId, briefSha);
       s.stages = stages;
       if (stages.length > 0 && !s.runtimePlans) update(sessionId, planUpdate(stages, s.stage));
     }
@@ -503,6 +514,9 @@ export const runProxy = fn("Acp.proxy")(function* (io: ProxyInput) {
     if (s === undefined && opened !== null) {
       s = newSession(opened.cwd, opened.mcpServers.map((m) => m.name), io.role);
       s.repos = workspaces.get(req.id);
+      if (req.method === "session/load" || req.method === "session/resume") {
+        s.briefed = io.registry?.briefHash?.(sessionId) ?? null;
+      }
       sessions.set(sessionId, s);
       io.registry?.opened(sessionId, opened.cwd);
     }

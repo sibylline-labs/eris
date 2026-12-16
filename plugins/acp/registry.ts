@@ -65,6 +65,10 @@ export function workbenchRegistry(i: RegistryInput): ProxyRegistry {
   return {
     opened: (sessionId, cwd) => openWorkbenchSession(i.home, { sessionId, role: i.role, cwd, runtime: i.runtime, nowMs: i.now() }),
     closed: (sessionId) => removeWorkbenchSession(i.home, sessionId),
+    briefHash: (sessionId) => readWorkbenchSessions(i.home, i.now()).find((s) => s.session_id === sessionId)?.brief_sha ?? null,
+    briefed: (sessionId, briefSha) => {
+      touchWorkbenchSession(i.home, sessionId, i.now(), undefined, briefSha);
+    },
     prompted: (sessionId, text) =>
       Effect.promise(async () => {
         const known = readWorkbenchSessions(i.home, i.now()).find((s) => s.session_id === sessionId);

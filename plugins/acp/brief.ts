@@ -103,7 +103,7 @@ function tpmLines(i: BriefInput): string[] {
     has("linear_workbench")
       ? [
           "Give each issue that will open its own pull request to its own child: call the `linear_workbench` server's `spawn_agent` with",
-          '`target: "eris-loop"`, `relation: "child"`, `worktree: "new"`, `repository: "<owner/name>"` from the list above, a short `name`, and a complete `task` that starts with the issue key (the child does not see this conversation).',
+          '`target: "eris-loop"`, `relation: "child"` (or `"sibling"` when you are yourself a child agent, since Workbench only offers `"sibling"` to children), `worktree: "new"`, `repository: "<owner/name>"` from the list above, a short `name`, and a complete `task` that starts with the issue key (the child does not see this conversation).',
           "Leave `model` out unless a line below names one for that issue; the child's own doctrine chooses it. Put any routing words a line below gives for an issue on the last line of that child's task, word for word.",
           "A repository with hooks or MCP settings waits once per device for the user to trust it: if a child stops on that, tell the user which repository and wait.",
         ].join("\n")
