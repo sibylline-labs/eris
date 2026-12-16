@@ -155,6 +155,15 @@ describe("eris acp tpm reflexes", () => {
     expect(without.backend.prompts[0]!.prompt[0]!.text).not.toContain("--review-criteria <file>");
   });
 
+  // admits: integration: a child stopped on the per-device repository trust question, which only its own session shows; the TPM must be told to name the repository, the child and the click path, or the user never learns where to answer. Observed on the brief the runtime is sent.
+  it("tells a TPM the child-session click path when a child stops on repository trust", async () => {
+    const h = await drive({ role: "tpm", forms: true, servers: ["linear_workbench"], prompts: ["hello"], turn: async (ctx) => reply(ctx, "ok\n") });
+    const brief = h.backend.prompts[0]!.prompt[0]!.text ?? "";
+    expect(brief).toContain("open that child's session in Workbench");
+    expect(brief).toContain("Trust all branches");
+    expect(brief).toContain("do not respawn the child");
+  });
+
   // admits: integration: the Workbench worker attaches a project as `Context: <url>` and the TPM skipped its Turn-1 audit because only initiatives were read; observed on the turn note the runtime is sent.
   it("tells a TPM to audit an attached project on its first turn, by the slug in the URL", async () => {
     const h = await drive({ role: "tpm", forms: true, prompts: [`Review this\nContext: ${TRACKER}/acme/project/poteto-rungs-beadbeadbead`], turn: async (ctx) => reply(ctx, "ok\n") });

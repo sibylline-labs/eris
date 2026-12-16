@@ -144,7 +144,11 @@ never commits, discards or stashes what is in that folder. On top of what every 
 - **Child loops.** Each issue that will open its own pull request goes to a child: `linear_workbench`'s
   `spawn_agent` with `target: "eris-loop"`, `relation: "child"`, `worktree: "new"` and
   `repository: "<owner/name>"`. A repository with hooks or MCP settings waits once per device for you to
-  trust it in Workbench.
+  trust it in Workbench, even when it is already in `vcs.knownCheckouts`. The question is asked inside each
+  child's own session, so it does not show in the TPM chat: the TPM names the repository and the child, and
+  you open that child's session and choose "Trust all branches" (one answer covers every other child on the
+  repository). `allowUntrustedRefs` is not a way around it: it only lets a custom agent run on a branch
+  you have not trusted, and `eris workbench setup` keeps it as you set it and never turns it on.
 - **Your words, per child.** A clause that names an issue is for that child only: "dispatch ABC-1 and run
   ABC-2 deep on opus" leaves the TPM on its own model, puts "run ABC-2 deep on opus" at the end of ABC-2's
   task, and passes the catalogue's opus id as its `model`. The child's own `eris-loop` reads those words
