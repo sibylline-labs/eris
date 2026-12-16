@@ -39,10 +39,12 @@
  *    booleans and a stable error code: the prompt, the summary and the PR link stay in Demeter. A
  *    `linear.agent_session` event carries no fact at all, and a `gates.policy` event only the saved
  *    bundle's sha.
- *  - A subject is one of fifteen forms (`yak:observation:<id>`, the two `executor:` forms, the two
- *    `demeter:` forms and `gates:policy:<slug>` among them). GitHub `owner/repo` is lowercase, so matching never folds
+ *  - A `gh.push` event names the pushed ref and commit: no commit message, author or diff. A
+ *    `ci.run` event names one run of a repo's CI script, its commit and the gate that failed: no log text.
+ *  - A subject is one of sixteen forms (`yak:observation:<id>`, the two `executor:` forms, the two
+ *    `demeter:` forms, `gates:policy:<slug>` and `ci:run:<id>` among them). GitHub `owner/repo` is lowercase, so matching never folds
  *    case; the normaliser lowercases. A pattern is a subject, or a prefix plus one trailing `*`
- *    rooted at `gh:`, `linear:`, `logfire:`, `yak:`, `executor:`, `demeter:` or `gates:`; the glob is a raw string prefix, not a segment match.
+ *    rooted at `gh:`, `linear:`, `logfire:`, `yak:`, `executor:`, `demeter:`, `gates:` or `ci:`; the glob is a raw string prefix, not a segment match.
  *  - `delivery_id` is the source's own delivery id (Linear `webhookId` delivery, GitHub
  *    `X-GitHub-Delivery`, Logfire `logfire:<alertRunId>`), the per-org dedupe key.
  */
@@ -96,6 +98,8 @@ export const BUS_ACTIONS = {
   "gh.pull_request_review": ["dismissed", "edited", "submitted"],
   "gh.pull_request_review_comment": ["created", "deleted", "edited"],
   "gh.issue_comment": ["created", "deleted", "edited", "pinned", "unpinned"],
+  // GitHub's `push` carries no action: the ingest derives it from whether the ref still points at a commit.
+  "gh.push": ["pushed", "deleted"],
   "gh.check_suite": ["completed", "requested", "rerequested"],
   "gh.workflow_run": ["completed", "in_progress", "requested"],
   ask: ["created", "answered", "withdrawn"],
@@ -111,6 +115,8 @@ export const BUS_ACTIONS = {
   // Linear delivers `created` and `prompted`; `stopped` is a prompt whose activity signal is `stop`.
   "linear.agent_session": ["created", "prompted", "stopped"],
   "gates.policy": ["updated"],
+  // One run of a repo's CI script on our own runners, told by whoever ran it (`POST /v1/bus/ci-events`).
+  "ci.run": ["queued", "running", "passed", "failed", "cancelled"],
 } as const;
 
 /** The subject forms (`ParsedSubject["kind"]`) an event of each type can carry. A
@@ -124,6 +130,7 @@ export const BUS_SUBJECTS = {
   "gh.pull_request_review": ["gh:pr", "gh:repo", "linear:issue"],
   "gh.pull_request_review_comment": ["gh:pr", "gh:repo", "linear:issue"],
   "gh.issue_comment": ["gh:pr", "gh:repo", "linear:issue"],
+  "gh.push": ["gh:repo", "gh:check"],
   "gh.check_suite": ["gh:check", "gh:pr", "gh:repo"],
   "gh.workflow_run": ["gh:check", "gh:pr", "gh:repo"],
   ask: ["linear:issue", "linear:team", "gh:pr"],
@@ -134,6 +141,7 @@ export const BUS_SUBJECTS = {
   "demeter.template": ["demeter:template", "gh:repo"],
   "linear.agent_session": ["linear:issue", "linear:team", "linear:project"],
   "gates.policy": ["gates:policy"],
+  "ci.run": ["ci:run", "gh:repo", "gh:pr", "gh:check", "linear:issue"],
 } as const satisfies Record<keyof typeof BUS_ACTIONS, readonly ParsedSubject["kind"][]>;
 
 export type BusType = keyof typeof BUS_ACTIONS;
@@ -247,6 +255,8 @@ const DEMETER_RUN_RE = /^demeter:run:([0-9A-HJKMNP-TV-Z]{26})$/;
 const DEMETER_TEMPLATE_RE = /^demeter:template:([0-9A-HJKMNP-TV-Z]{26})$/;
 /** A Doctrine policy by its scope inside the org, `org` for the org's own. */
 const GATES_POLICY_RE = /^gates:policy:([a-z0-9][a-z0-9-]{0,62})$/;
+/** One CI run by its runner's own id, such as a Kubernetes Job name. */
+const CI_RUN_RE = /^ci:run:([A-Za-z0-9][A-Za-z0-9._-]{0,63})$/;
 
 /** An Executor app slug: no dot, so `<app>.<event>` splits at its first one. */
 export const EXECUTOR_APP_PATTERN = "[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?";
@@ -273,6 +283,7 @@ const SUBJECT_RE = new RegExp(
     DEMETER_RUN_RE,
     DEMETER_TEMPLATE_RE,
     GATES_POLICY_RE,
+    CI_RUN_RE,
   ]
     .map((re) => `(?:${re.source})`)
     .join("|"),
@@ -293,9 +304,10 @@ export type ParsedSubject =
   | { readonly kind: "executor:event"; readonly app: string; readonly event: string }
   | { readonly kind: "demeter:run"; readonly id: string }
   | { readonly kind: "demeter:template"; readonly id: string }
-  | { readonly kind: "gates:policy"; readonly slug: string };
+  | { readonly kind: "gates:policy"; readonly slug: string }
+  | { readonly kind: "ci:run"; readonly id: string };
 
-/** Read a subject into its parts, or `null` when it is not exactly one of the fifteen forms. Total over
+/** Read a subject into its parts, or `null` when it is not exactly one of the sixteen forms. Total over
  *  `unknown`. */
 export function parseSubject(raw: unknown): ParsedSubject | null {
   if (typeof raw !== "string" || raw.length > SUBJECT_MAX) return null;
@@ -315,6 +327,7 @@ export function parseSubject(raw: unknown): ParsedSubject | null {
   if ((m = DEMETER_RUN_RE.exec(raw))) return { kind: "demeter:run", id: m[1]! };
   if ((m = DEMETER_TEMPLATE_RE.exec(raw))) return { kind: "demeter:template", id: m[1]! };
   if ((m = GATES_POLICY_RE.exec(raw))) return { kind: "gates:policy", slug: m[1]! };
+  if ((m = CI_RUN_RE.exec(raw))) return { kind: "ci:run", id: m[1]! };
   return null;
 }
 
@@ -352,6 +365,8 @@ export function formatSubject(subject: ParsedSubject): string {
       return `demeter:template:${subject.id}`;
     case "gates:policy":
       return `gates:policy:${subject.slug}`;
+    case "ci:run":
+      return `ci:run:${subject.id}`;
   }
 }
 
@@ -360,7 +375,7 @@ export type SubjectPattern =
   | { readonly kind: "exact"; readonly subject: string }
   | { readonly kind: "prefix"; readonly prefix: string };
 
-const PREFIX_RE = /^(?:gh|linear|logfire|yak|executor|demeter|gates):[!-)+-~]*$/;
+const PREFIX_RE = /^(?:gh|linear|logfire|yak|executor|demeter|gates|ci):[!-)+-~]*$/;
 
 /** Read a subscription pattern, or `null`. A glob's prefix is printable ASCII with no whitespace
  *  and no other `*`, and starts at one of the source roots `PREFIX_RE` lists, so `*` alone and `g*` are refused. */
@@ -442,7 +457,18 @@ export const ExecutorId = Schema.String.check(
 const DemeterId = Schema.String.check(Schema.isPattern(/^[0-9A-HJKMNP-TV-Z]{26}$/, { expected: "a ULID" }));
 
 /** The enumerated facts. Every key is optional: absent means the source did not state it. */
-export const BusFacts = Schema.Struct({
+export /** A pushed branch or tag, as git spells it: `refs/heads/` or `refs/tags/`, then path parts of git's safe
+ *  ASCII characters. No part starts or ends with a dot, ends in `.lock` or holds `..`, so prose, whitespace
+ *  and shell metacharacters have nowhere to sit. */
+const GitRef = Schema.String.check(
+  Schema.isMaxLength(255),
+  Schema.isPattern(
+    /^refs\/(?:heads|tags)(?:\/(?!\.)(?![A-Za-z0-9._@+#=-]*(?:\.\.|\.(?:lock)?(?:\/|$)))[A-Za-z0-9._@+#=-]+)+$/,
+    { expected: "a branch or tag ref" },
+  ),
+);
+
+const BusFacts = Schema.Struct({
   state_type: Schema.optionalKey(Schema.Literals(LINEAR_STATE_TYPES)),
   from_state_type: Schema.optionalKey(Schema.Literals(LINEAR_STATE_TYPES)),
   changed: Schema.optionalKey(
@@ -495,6 +521,13 @@ export const BusFacts = Schema.Struct({
   ),
   bundle_sha: Schema.optionalKey(
     Schema.String.check(Schema.isPattern(/^[0-9a-f]{12}$/, { expected: "a 12-hex bundle sha" })),
+  ),
+  ref: Schema.optionalKey(GitRef),
+  failed_gate: Schema.optionalKey(
+    Schema.String.check(Schema.isPattern(/^[a-z0-9][a-z0-9:._-]{0,63}$/, { expected: "a CI gate name" })),
+  ),
+  runner_size: Schema.optionalKey(
+    Schema.String.check(Schema.isPattern(/^[a-z0-9][a-z0-9-]{0,31}$/, { expected: "a runner size label" })),
   ),
 });
 export type BusFacts = typeof BusFacts.Type;

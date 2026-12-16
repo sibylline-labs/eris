@@ -1515,6 +1515,7 @@ function run(options: StartBusOptions, paths: BusPaths, lock: DirLockHandle): Bu
  *     - gh.pull_request_review
  *     - gh.pull_request_review_comment
  *     - gh.issue_comment
+ *     - gh.push
  *     - gh.check_suite
  *     - gh.workflow_run
  *     - ask
@@ -1525,6 +1526,7 @@ function run(options: StartBusOptions, paths: BusPaths, lock: DirLockHandle): Bu
  *     - demeter.template
  *     - linear.agent_session
  *     - gates.policy
+ *     - ci.run
  *   role: handle
  */
 export const startBus = fn("Bus.start")(function* (options: StartBusOptions) {

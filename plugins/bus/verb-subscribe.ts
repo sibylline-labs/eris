@@ -20,8 +20,8 @@ const HELP = `Usage: ${usageLine("bus subscribe")}
 
 Subscribe a session to one or more subjects or globs, in order; the first refusal
 stops the run and terms bound before it stay bound. A subject is exact
-(linear:issue:ABC-1, logfire:project:<slug>, executor:app:<slug>, executor:event:<app>.<event>, demeter:run:<ulid>, demeter:template:<ulid>, gates:policy:<slug>); a glob is a gh:, linear:,
-logfire:, yak:, executor:, demeter: or gates: prefix ending in its only * (linear:issue:*, logfire:alert:*, executor:*, demeter:*, gates:*). The session then receives every stored event that matches and
+(linear:issue:ABC-1, logfire:project:<slug>, executor:app:<slug>, executor:event:<app>.<event>, demeter:run:<ulid>, demeter:template:<ulid>, gates:policy:<slug>, ci:run:<id>); a glob is a gh:, linear:,
+logfire:, yak:, executor:, demeter:, gates: or ci: prefix ending in its only * (linear:issue:*, logfire:alert:*, executor:*, demeter:*, gates:*, ci:*). The session then receives every stored event that matches and
 has not been acked (the newest 100), and every new one, until its connection
 closes. Prints <pid><TAB><term> per term for the session it bound to.
 
@@ -43,6 +43,7 @@ What a subject delivers (every action of each type, unless a filter drops it):
   demeter:run:<ulid>   a Demeter cloud run's lifecycle and export events
   demeter:template:<ulid>  a Demeter warm template build's completion or failure
   gates:policy:<slug>  a Doctrine policy change (org for the org-wide Doctrine)
+  ci:run:<id>          one CI run's queued, running, passed, failed or cancelled events
 
 Filters (kept with the session and applied by eris bus run before any push; an
 event a filter drops is marked handled for this session, so it never wakes it
@@ -56,7 +57,9 @@ and never shows in pending; removing the filter does not bring it back):
   --preset tpm           drop passing gate receipts, doctrine broadcasts, claim
                          notices, close ledgers and deploy waits (a FAIL or
                          BLOCKING verdict still wakes), every check_suite and
-                         workflow_run, and Linear updates that only changed the
+                         workflow_run, ci.run progress (queued, running),
+                         ci.run passed or cancelled unless the session holds a
+                         gh:pr: or ci:run: subject (a failed run still wakes), and Linear updates that only changed the
                          assignee, cycle, delegate or labels
 Fields: type, action, actor_trust, and the facts comment_kind, gate_verdict,
 state_type, from_state_type, changed, merged, draft, blocking, conclusion,
