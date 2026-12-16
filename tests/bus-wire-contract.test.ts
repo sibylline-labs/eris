@@ -34,8 +34,8 @@ const ENVELOPE = {
   facts: { state_type: "started" },
 };
 
-// admits: boundary-io: eris and the hub disagree on the CI report route or the service-token header name; a literal only the exchange shows
 describe("ci wire constants", () => {
+  // admits: boundary-io: eris and the hub disagree on the CI report route or the service-token header name; a literal only the exchange shows
   it("names the CI report route and the service token header the gateway sets", () => {
     expect(BUS_CI_EVENTS_PATH).toBe("/v1/bus/ci-events");
     expect(BUS_SERVICE_TOKEN_HEADER).toBe("x-bus-service-token");
