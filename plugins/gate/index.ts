@@ -263,7 +263,7 @@ const ROWS = {
       f("--ladder", "The rung ladder file; the build's own by default", "file"),
       v("--expect", "Re-read until a listing holds every one of these comment ids"),
       f("--burden", "A rubric of the evidence the changed surfaces owe (needs --base)", "rubric.yaml"),
-      v("--base", "The ref changes are measured from; origin/main for an unlock", "ref"),
+      v("--base", "The ref changes are measured from (--burden, frontend roots, a computed impact); origin/main by default", "ref"),
       v("--pr", "Also read the open blocking asks bound to this pull request; with --unlock, named in a linear-review dispatch", "N"),
       b("--asks", "Print the open blocking asks bound to the issue"),
       b("--dry-run", "Print the skips a profile would record and record nothing"),
@@ -277,7 +277,7 @@ const ROWS = {
       b("--announce", "Record idempotent unlocked-<action> receipts on each crossed ledger"),
     ],
     usage:
-      "--issue <KEY> (--gates <a,b,...> | --profile <name> [--profiles <file>] | --unlock merge|deploy|effect [--base <ref>] [--head-sha <sha>] [--registry <file>] [--target <owner/repo>] [--effect-kind <kind>] [--announce]) [--doctrine <file>] [--ladder <file>] [--expect <comment-id,...>] [--burden <rubric.yaml> --base <ref>] [--pr <N>] [--asks] [--dry-run] [--effort low|medium|high|max] [--head-sha <sha>] [--diff-sha256 <sha256>]",
+      "--issue <KEY> (--gates <a,b,...> | --profile <name> [--profiles <file>] | --unlock merge|deploy|effect [--base <ref>] [--head-sha <sha>] [--registry <file>] [--target <owner/repo>] [--effect-kind <kind>] [--announce]) [--doctrine <file>] [--ladder <file>] [--expect <comment-id,...>] [--burden <rubric.yaml> --base <ref>] [--base <ref>] [--pr <N>] [--asks] [--dry-run] [--effort low|medium|high|max] [--head-sha <sha>] [--diff-sha256 <sha256>]",
   },
   "surface lock": {
     summary: "Stop a surface from unlocking any one-way action: a human write, recorded on the surface's ledger issue",

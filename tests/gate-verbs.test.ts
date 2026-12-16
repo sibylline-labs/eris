@@ -645,7 +645,15 @@ describe("a build that computes the change's impact", () => {
   // admits: integration: a door that lost its auth, or a reader that cannot tell, would merge if the report were only printed; check must fail on both; observed at the @impact row, the failure what, and the reader's own slug.
   it("fails a floor check on a refusal, and stops when the change cannot be read", async () => {
     put(receipt({ gate: "final-gates", user_impact: "U0", artifact: { _tag: "file", path: artifactFile(), sha256: sha256Hex("plan") } }));
-    const weak = await check("final-gates", impact({ refusals: [`auth-weakened: ${DOOR}\nslug: forged`] }));
+    const bases: string[] = [];
+    const weakening: GateDefaults = {
+      changeImpact: async (req) => {
+        bases.push(req.base);
+        return { ingress: [], refusals: [`auth-weakened: ${DOOR}\nslug: forged`] };
+      },
+    };
+    const weak = await gate(["check", "--issue", ISSUE, "--gates", "final-gates", "--base", "release"], { defaults: weakening });
+    expect(bases).toEqual(["release"]);
     expect(weak.code).toBe(3);
     expect(weak.out).toContain("@impact\trefused\t-\n");
     expect(weak.err).toContain(`refused: auth-weakened: ${DOOR} slug: forged`);

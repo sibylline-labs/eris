@@ -255,7 +255,8 @@ remediate PASS) exit 3; ok and pending exit 0.
                  discover.paths; check prints 'burden\\t<pass|unmet>\\t<kinds>'
                  and exits 3 unless the passing receipts carry every kind those
                  surfaces require
-  --base         The ref the change forked from; with --burden or --unlock
+  --base         The ref the change forked from (origin/main): what --burden,
+                 --unlock, the frontend roots and a computed impact measure
   --pr           With a terminal gate (final-gates): also read the open
                  blocking asks bound to this pull request number
   --asks         Read the asks whatever the gates, and print the result as one
@@ -582,7 +583,7 @@ async function runCheck(rows: GateRows, args: string[], ctx: VerbContext, defaul
 
   required(rows, ctx, "gate check", [...(fl["--issue"] === undefined ? ["--issue"] : []), ...(fl["--gates"] === undefined && fl["--profile"] === undefined ? ["--gates or --profile"] : [])]);
   if (fl["--gates"] !== undefined && fl["--profile"] !== undefined) refuse(rows, ctx, "gate check: --gates and --profile are exclusive", "gate check");
-  if ((fl["--burden"] === undefined) !== (fl["--base"] === undefined)) refuse(rows, ctx, "gate check: --burden and --base go together", "gate check");
+  if (fl["--burden"] !== undefined && fl["--base"] === undefined) refuse(rows, ctx, "gate check: --burden needs --base", "gate check");
   const prFlag = fl["--pr"];
   if (prFlag !== undefined && !/^[1-9][0-9]{0,9}$/.test(prFlag)) refuse(rows, ctx, `gate check: --pr takes a pull request number, got '${prFlag}'`, "gate check");
   const v = await verbFor(ctx, defaults, deps);
