@@ -26,7 +26,10 @@ are indented continuation lines), read `docs:` for depth. Error messages name
 the slot/path being resolved — never secret contents.
 
 Exit codes: `1` = hard failure (a failure block or a `die`). `2` = idempotent
-no-op where a command documents one.
+no-op where a command documents one (or a locally rejected argument in plugins that distinguish
+usage errors). `3` = precondition, refusal, or failed check (for example `eris-login-required` or
+`gate-check-failed`). `124` = wait timeout (`eris ask wait --timeout`,
+`eris mandate request --wait --timeout`).
 The full stream + exit-code contract is
 [OUTPUT-CONTRACT.md §1](OUTPUT-CONTRACT.md#1-the-stream-split).
 

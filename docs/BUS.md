@@ -532,8 +532,8 @@ publish gets no answer on success.
 - **The body**: the argument, else stdin; 1 to 2048 UTF-8 bytes with no control character but
   tab, newline and return. It is screened before the login is read or anything is sent: a body
   that does not decode under the vendored `bus-channel@1` contract is refused, and so is one
-  holding a credential prefix (`ghp_`, `github_pat_`, `sk_`, `sib_`, `sibdc_`, `oly_`, `obl_`,
-  `lin_api_`, `mnd_`, `mct_`). The refusal names the prefix, never the body.
+  holding a credential prefix (`ghp_`, `gho_`, `ghu_`, `ghs_`, `ghr_`, `github_pat_`, `sk_`,
+  `sib_`, `sibdc_`, `oly_`, `obl_`, `lin_api_`, `sor_`, `soc_`, `mnd_`, `mct_`). The refusal names the prefix, never the body.
 - **stdout**: `<c_seq><TAB><delivered>`, or with `--output json` `{"id":"…","c_seq":<n>,"delivered":<n>}`.
   `c_seq` is the message's place in the org's channel stream; `delivered` how many live sessions
   took it. `delivered` 0 (a repeat id, or no live session for the subject) prints a `WARN` on

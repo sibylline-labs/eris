@@ -41,11 +41,11 @@ folder). JSON: `{ targets: [{ name, state, command }], folder?: { path, state } 
 
 ## `eris workbench status`, `uninstall`, `doctor`
 
-- `status`: the worker (path, build, running or stopped), the runtime, and each agent as `registered`,
+- `eris workbench status`: the worker (path, build, running or stopped), the runtime, and each agent as `registered`,
   `stale` (registered with another eris command) or `absent`. Reads only: it starts nothing.
-- `uninstall [--targets ...]`: `settings unset /targets/eris-<role>` for each agent named; prints
+- `eris workbench uninstall [--targets ...]`: `settings unset /targets/eris-<role>` for each agent named; prints
   `<removed|absent>\t<name>`.
-- `doctor`: the same facts plus each registered agent's handshake (the worker starts it and reports
+- `eris workbench doctor`: the same facts plus each registered agent's handshake (the worker starts it and reports
   whether it answers) and whether the doctrine for this directory reads. Prints `ok` or `FAIL` per check,
   with a `fix:` line under each failure, and exits 1 when any check fails.
 
@@ -56,7 +56,7 @@ All three take `--output json`.
 `eris acp loop` sits between the worker and its runtime, passing every frame through, with these changes:
 
 - **`Auto (Doctrine)`** is the model list's first entry and the default. It picks the model and effort from
-  the posture's `policy.routing` (`docs/DOCTRINE.md`), else the runtime's own default. The label is fixed,
+  the posture's `policy.routing` ([DOCTRINE.md](DOCTRINE.md)), else the runtime's own default. The label is fixed,
   because the worker remembers an agent's model list from when it first saw it. Picking a model in
   Workbench overrides it until you pick Auto again.
 - **The work profile** is the posture's `profile_default`. It rises to `deep` when the posture escalates on
@@ -89,7 +89,7 @@ stdout carries ACP frames only. The verb exits 0 when the worker closes its stdi
 ## Runtimes
 
 The runtime is chosen once, when the worker starts the agent: `--runtime claude|opencode` on the target's
-command, else the doctrine's `routing.roles.<role>.runtime`, then `routing.runtime` (`docs/DOCTRINE.md`), for
+command, else the doctrine's `routing.roles.<role>.runtime`, then `routing.runtime` ([DOCTRINE.md](DOCTRINE.md)), for
 the directory the worker started it in, else the first installed of OpenCode and Claude Code. A runtime that
 is named and not installed is `acp-runtime-missing`: eris never switches to the other one quietly. Asking for
 a runtime in words ("use claude") cannot move a running session; the session says so.
@@ -114,7 +114,7 @@ put a Linear reference in backticks.
 ## Seeing sessions from the terminal
 
 Each session is recorded under `~/.eris/workbench/sessions/` so `eris loop status`, `eris loop open` and
-`eris loop reap` treat Workbench and Rex loops as one set (docs/LOOP.md#workbench-sessions). An `eris-loop`
+`eris loop reap` treat Workbench and Rex loops as one set ([LOOP.md](LOOP.md#workbench-sessions)). An `eris-loop`
 prompt that names an issue a loop on this machine already holds is refused with `loop-claim-active`.
 When you are signed in to eris, the first issue an `eris-loop` session names is also moved to In Progress
 while it is unstarted, as `eris loop launch` does; a failed move warns once and the turn goes on, and a
@@ -153,7 +153,7 @@ never commits, discards or stashes what is in that folder. On top of what every 
   `operator-harmonize` and `operator-decision` findings as one short list, and to post no comment on a Linear
   project, initiative or issue about any of them. After a child's `eris-loop` finishes it audits that
   child's project the same way. A project you attach (`Context: <Linear project URL>`) is audited on that
-  turn by the slug in its URL. The audit only reads (`docs/TPM.md`).
+  turn by the slug in its URL. The audit only reads ([TPM.md](TPM.md)).
 - **Debt breaks quiet.** If a TPM turn's own text names `container-complete-unclosed`,
   `socrates-harmonize-owed` or `stale-session`, eris takes the quiet marker out of that reply, whatever the
   agent wrote, so it notifies you.
@@ -171,7 +171,7 @@ never commits, discards or stashes what is in that folder. On top of what every 
 or `#12` in this repository), else the current branch's, and reads it with `gh`, so `gh` must be signed in.
 
 **Which review.** `resolveReviewMechanism` (`eris/gates-contract`), the funnel `eris gate check --unlock merge`
-reads too, decides from the posture's `policy.review` and `signoff.raise` (`docs/DOCTRINE.md`) and the paths
+reads too, decides from the posture's `policy.review` and `signoff.raise` ([DOCTRINE.md](DOCTRINE.md)) and the paths
 the pull request changes:
 
 | It answers | What happens |
