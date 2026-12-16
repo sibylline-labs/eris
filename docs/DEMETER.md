@@ -3,6 +3,31 @@
 Runs, triggers and templates of your org's cloud coding agents. It calls the gateway's
 `/v1/demeter` routes with the `eris login` bearer. `eris demeter --help` lists every verb with its flags.
 
+```
+eris demeter connect-github status   [--output json]
+eris demeter connect-github start    [--mode install|authorize] [--output json]
+eris demeter connect-github exchange --code <code> --state <state> --cookie-state <state> [--installation-id <n>] [--output json]
+eris demeter connect-github repos    <owner/repo>... | --yes [--output json]
+eris demeter connect-github unbind   --yes [--output json]
+eris demeter templates list          [--output json]
+eris demeter templates warm          <owner/repo> [--output json]
+eris demeter templates refresh       <owner/repo> [--output json]
+eris demeter triggers list           [--output json]
+eris demeter triggers create         --repo <owner/repo> --preset yak-backlog-pickup|logfire-alert-triage
+                                     [--name <name>] [--team <KEY>] [--label <name|id>]... [--labels-none <name|id>]...
+                                     [--project-slug <slug>] [--event-type linear.issue|logfire.alert]...
+                                     [--subject <glob>]... [--action <name>]...
+                                     [--cooldown-seconds <60-86400>] [--disabled] [--output json]
+eris demeter triggers enable         <triggerId> [--output json]
+eris demeter triggers disable        <triggerId> [--output json]
+eris demeter triggers delete         <triggerId> --yes [--output json]
+eris demeter run                     --repo <owner/repo> (--prompt <text> | --issue <KEY>)
+                                     [--profile <name>] [--budget-usd <n>] [--idempotency-key <key>] [--output json]
+eris demeter runs                    [--status <status>] [--limit <1-50>] [--cursor <cursor>] [--output json]
+eris demeter cancel                  <runId> [--output json]
+eris demeter attach                  <runId>
+```
+
 | Verb | Route (under `/v1/demeter`) | Who |
 |---|---|---|
 | `connect-github status`, `start`, `exchange`, `repos`, `unbind` | `/github`, `/github/install/start`, `/github/install/exchange`, `/github/repos`, `/github/installation/unbind` | admin member |
@@ -17,27 +42,39 @@ The server decides who may call and whether a lapsed entitlement admits; eris ap
 
 ## Connecting GitHub
 
-1. `eris demeter connect-github start` prints `authorize_url` and `state`. Open the URL.
-2. GitHub's callback carries a `code`. Run
-   `eris demeter connect-github exchange --code <code> --state <state from the callback> --cookie-state <state that start printed>`.
+1. `eris demeter connect-github status` inspects the current binding and allowed repositories.
+2. `eris demeter connect-github start [--mode install|authorize]` prints `authorize_url` and `state` (`--mode` defaults to `install`; pass `authorize` to re-authorize an existing installation). Open the URL.
+3. GitHub's callback carries a `code` (and optionally an `installation_id`). Run
+   `eris demeter connect-github exchange --code <code> --state <state from the callback> --cookie-state <state that start printed> [--installation-id <n>]`.
    Take `--cookie-state` from your own `start`, not from the callback: the server compares the two.
-3. `eris demeter connect-github repos <owner/repo>...` replaces the allowed list. With no repos, `--yes` clears it.
+4. `eris demeter connect-github repos <owner/repo>...` replaces the allowed list. With no repos, `--yes` clears it.
+5. `eris demeter connect-github unbind --yes` unbinds the installation and revokes its minted tokens.
+
+## Templates
+
+Paused per-repo template checkpoints speed up run startup:
+
+- `eris demeter templates list` lists the org's templates.
+- `eris demeter templates warm <owner/repo>` starts a template for a repo, or answers the live one.
+- `eris demeter templates refresh <owner/repo>` builds a new template generation beside the warm one.
 
 ## Runs
 
-`--issue` and `--profile` have no field in the start-run request, so eris writes them as the first lines of the
+Pass `--repo <owner/repo>` with either `--prompt <text>` or `--issue <KEY>` (or both). `--issue` and `--profile` have no separate fields in the start-run request, so eris writes them as the first lines of the
 prompt. `--issue` alone is a whole prompt. `--budget-usd` is at most 100; omitted, the server applies its default.
 
 `run` makes one attempt. After a failure that may have reached the server, either read `eris demeter runs`, or
 run it again with the same `--idempotency-key`, which answers the run it already started. Without a key, a second
 call starts a second run.
 
-`runs` prints one tab-separated row per run on stdout. When there are more, the next cursor goes to stderr
-(`next_cursor` under `--output json`).
+`eris demeter runs [--status <status>] [--limit <1-50>] [--cursor <cursor>]` prints one tab-separated row per run on stdout. When there are more, the next cursor goes to stderr
+(`next_cursor` under `--output json`). `eris demeter cancel <runId>` cancels an active run.
 
 ## Triggers
 
-`--preset` fills what you leave out. A flag you pass replaces that field's default. The cooldown is 900 seconds.
+`--preset` fills what you leave out. A flag you pass replaces that field's default. `--cooldown-seconds` sets the minimum seconds between runs (`60` to `86400`, default `900`), and `--disabled` creates the trigger turned off.
+
+Use `eris demeter triggers list` to inspect triggers, `enable <triggerId>` / `disable <triggerId>` to toggle them, and `delete <triggerId> --yes` to remove one.
 
 | Field | `yak-backlog-pickup` | `logfire-alert-triage` |
 |---|---|---|

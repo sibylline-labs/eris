@@ -21,8 +21,7 @@ stdout is one line per file, `<state>\t<path>`: `wrote`, `unchanged` (already by
 | `--org <ulid>` | The org id written as `repo.org` (the 26-character id `eris whoami` prints; `org_<ulid>` is accepted and stored bare). Without it: the org this directory acts as per `eris login` (`ERIS_ORG`, else `repo.org`, else the default sign-in); with no sign-in either, an existing `repo.org` stands in; else refused `gates-init-org-unknown` |
 | `--apply-ruleset` | Also creates a repository ruleset named `gates` that requires the `gates` status check on the default branch (`~DEFAULT_BRANCH`, enforcement `active`, no up-to-date-branch requirement). `origin` must be a GitHub remote. The ruleset list is read first (`GET repos/<o>/<r>/rulesets`): one already named `gates` prints `unchanged\truleset gates` and nothing is posted. Needs `gh` signed in with admin rights on the repo |
 | `--dry-run` | Prints `would-write` for what would be created, writes nothing, and with `--apply-ruleset` still reads the ruleset list but never posts |
-
-| `--no-workbench` | Skip the Linear Workbench offer below |
+| `--no-workbench` | Skip the Linear Workbench setup offer below ([WORKBENCH.md](WORKBENCH.md)) |
 
 After the files, when the Linear coding worker is installed and the three Eris agents are not all registered with this eris, `init` asks once whether to run [`eris workbench setup`](WORKBENCH.md). A yes runs it (its lines follow the file lines on stdout); a no, or no terminal, prints a one-line hint on stderr and changes nothing. A setup that fails prints a `WARN` and `init` still exits 0, because the scaffold is written. With no worker installed, with every agent already registered, under `--dry-run` or under `--no-workbench`, `init` does not look further.
 

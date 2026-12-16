@@ -6,12 +6,13 @@ grant), what it judged, and the evidence it relied on. `eris gate` writes receip
 through the hosted gates store and reads them back to decide whether a change may close.
 
 ```
-eris gate record <gate> --issue <KEY> [--verdict PASS|AMENDED|BLOCKING] [--artifact <path>] [evidence flags]
+eris gate record <gate> --issue <KEY> [--verdict PASS|AMENDED|BLOCKING] [--artifact <path>] [--rubric <name@version>]... [evidence flags]
 eris gate skip   <gate> --issue <KEY> --reason <why> (--authorized <grant> | --mandate <handle>) --artifact <path>
 eris gate check  --issue <KEY> (--gates <a,b,...> | --profile <name> | --unlock merge|deploy|effect [--base <ref>]) [--expect <id,...>] [--effort <level>] [--head-sha <sha>] [--diff-sha256 <sha256>]
 eris gate ci     [--event <file>] [--registry <path>]
 eris gate monotone  --base <ref> [--registry <file>] [--issue <KEY>]
 eris gate schema    [profiles|ladder|review-report|surfaces]
+eris gate linear-review --issue <KEY> --pr <N> [--repo <owner/repo>] [--wait|--no-wait] [--timeout <sec>] [--poll <sec>] [--no-request] [--dry-run] [--actor <who>]
 eris gate remediate --issue <KEY> --on final-gates-fail|unlock-gate-fail [--doctrine <file>] [--cwd <dir>] [--actor <who>]
 
 eris surface lock   <name> --reason <why> --authorized <grant> [--registry <path>]
@@ -68,6 +69,7 @@ file, and appends one `gate-receipt@v2` record. stdout is the new comment's id, 
   fresh context, and matching recording actor). A `--authorized` flag beside `--mandate` is stored
   as context only; `--authorized` without `--mandate` ignores `ERIS_MANDATE`. Clean or non-report
   records never spend an ambient `ERIS_MANDATE`.
+- `--rubric <name@version>` (repeatable) records each rubric the artifact was judged against.
 - `--impact U0|U1|U2|U3` proposes the issue's user-impact class; `--authorized <grant>` is the only
   way a later receipt may lower a U2 or U3 class.
 - A write the store rate-limits is retried a bounded number of times under the same comment id,

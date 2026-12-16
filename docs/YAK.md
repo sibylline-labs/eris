@@ -13,16 +13,23 @@ eris yak suggest --summary "…" --body-file -
 eris yak fatal   --summary "…" --body-file -
 ```
 
-Four more read and set where the org's yaks are filed. An org with no
+Additional `eris yak` subcommands read and set where the org's yaks are filed, inspect clusters,
+observations and vendor reports, retry failed deliveries, and check session readiness. An org with no
 destination accepts yaks and parks them; see
 [The destination](#the-destination-status-discover-config).
 
 ```
-eris yak status
-eris yak discover [teams|projects|states|labels] [--team <id|key|name>]
+eris yak status      [<vendor-report-id>]
+eris yak ready
+eris yak discover    [teams|projects|states|labels] [--team <id|key|name>]
 eris yak config get
-eris yak config set --team <id|key|name> [--project <id|name|none>] [--state <id|name|none>] [--labels <id|name,…>]
-                    [--auto-route-projects <true|false>] [--component-label-group <id|name|none>]
+eris yak config set  --team <id|key|name> [--project <id|name|none>] [--state <id|name|none>] [--labels <id|name,…>]
+                     [--auto-route-projects <true|false>] [--component-label-group <id|name|none>]
+eris yak reports
+eris yak clusters    [--days 7|30] [--limit <1..50>] [--min-sightings <n>]
+eris yak show        <cluster-or-observation-id>
+eris yak retry       <observation-id>
+eris yak checkpoint  <vendor-report-id> --stage <stage> --note <text> [--release <v>] [--command <cmd>] [--reason <text>]
 ```
 
 ## Which verb
@@ -247,9 +254,10 @@ account would bind that account to you, so read the name before you confirm. `er
 the link. Both need a person's `eris login`; a service token is refused (`slack-member-required`). The verb
 consumes the link and mints none: only a Slack-signed press writes a code.
 
-### `eris org connect-github`: bind a GitHub App installation
+### `eris org github`, `connect-github` and `disconnect-github`: bind a GitHub App installation
 
-`eris org connect-github --account <github-org>` connects the org's bus to a GitHub organization's pull
+`eris org github` shows the GitHub App installation currently bound to this org and the App's
+install link (`GET /v1/github`). `eris org connect-github --account <github-org>` connects the org's bus to a GitHub organization's pull
 request, review, comment and CI events. It reads the org's binding (`GET /v1/github`) and asks
 `gh api orgs/<github-org>/installations` whether the platform's App is installed there. An org already
 bound to that installation prints `already bound: …` and exits 0; one bound to any other installation is
@@ -472,8 +480,9 @@ imported by name rather than vendored as a copy. One call per report:
   answers `202` with a receipt `{id, idempotency_key, replay, contract_version}`;
   any `2xx` whose body is a receipt counts as delivered, whatever the
   `contract_version` string says.
-- `route` is always `"workspace"`: the report files into the caller's own
-  tenant. It is not an input to the idempotency key.
+- `route` is `"workspace"` by default (the report files into the caller's own
+  tenant), or `"vendor"` when `--vendor` is passed (filing into the eris
+  project's own tracker). It is not an input to the idempotency key.
 - There is no `reporter`. The ingress derives the tracker user from the bearer
   token, so the CLI sends no identity of its own.
 - `schema_version` is the package's `YAKS_CONTRACT_VERSION`. The body is
@@ -851,14 +860,11 @@ guide comes back after the context is compacted.
 
 ## Not built here
 
-`eris yak list` / `get` (one observation or cluster), a pending count in
-`status` (the server's status does not expose one), an offline queue for a machine with no network,
-automatic/hook-triggered reporting, and any agentic triage of what gets
-reported — all deliberately out of scope for v1. Reading cluster state,
-detecting a fix-mark, dispatching a sandboxed repro rerun, and recording
-pass/fail are server-side work — see [Repro](#repro) above. Rendering the
-`--repo` hint(s) onto the issue is likewise server-side — see [Target-repo
-hints](#target-repo-hints) above.
+An offline queue for a machine with no network, automatic/hook-triggered reporting, and any agentic
+triage of what gets reported are deliberately out of scope for the CLI. Clustering, detecting a
+fix-mark, dispatching a sandboxed repro rerun, and recording pass/fail are server-side work — see
+[Repro](#repro) above. Rendering the `--repo` hint(s) onto the issue is likewise server-side — see
+[Target-repo hints](#target-repo-hints) above.
 
 ## See also
 
