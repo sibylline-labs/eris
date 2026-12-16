@@ -166,13 +166,14 @@ describe("eris acp tpm reflexes", () => {
     expect(bare.backend.prompts[0]!.prompt.map((b) => b.text ?? "").join("")).not.toContain("--project <slug>");
   });
 
-  // admits: an agent that asks "say the word" in prose instead of an Approve/Skip button, and one that backticks a Linear key into grey code; both are fixed by the brief, observed on the brief the runtime is sent.
-  it("briefs a TPM to ask by eris-choice and to leave Linear references out of backticks", async () => {
+  // admits: an agent that asks "say the word" in prose instead of an Approve/Skip button, one that backticks a Linear key into grey code, or one that packs multiple full-title chips inline; all are fixed by the brief, observed on the brief the runtime is sent.
+  it("briefs a TPM to ask by eris-choice, leave Linear references out of backticks, and put multiple chips one per bullet", async () => {
     const h = await drive({ role: "tpm", forms: true, prompts: ["hello"], turn: async (ctx) => reply(ctx, "ok\n") });
     const brief = h.backend.prompts[0]!.prompt[0]!.text ?? "";
     expect(brief).toContain("you must write `eris-choice: <the question>`");
     expect(brief).toContain("never ask in prose");
     expect(brief).toContain("never in backticks");
+    expect(brief).toContain("put each on its own bullet item");
   });
 
   // admits: a Workbench reply that shows `ABC-1` as grey code, or a key split across streamed chunks that is lost; observed on the chunks the host receives.
