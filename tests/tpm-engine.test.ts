@@ -138,6 +138,25 @@ describe("execution checks", () => {
     expect(got.filter((f) => f.startsWith("parent-") || f.startsWith("epic-"))).toEqual(["parent-has-estimate ABC-1", "epic-straggler-held ABC-1", "parent-has-estimate ABC-4"]);
   });
 
+  // admits: algorithmic: C20 flags exactly the issues whose state type is triage, with age, priority and labels in the evidence; a scope with none stays clean, whatever the state's display name.
+  it("flags every Triage issue and nothing else", () => {
+    const triage = (key: string, over: Partial<TpmIssue> = {}) => issue(key, { state: { name: "Triage", type: "triage" }, ...over });
+    const issues = [
+      triage("ABC-1", { priority: 3, labels: ["Bug", "CLI"], created_at: "2026-12-04T12:00:00.000Z", url: "https://linear.example/ABC-1" }),
+      triage("ABC-2", { state: { name: "Inbox", type: "triage" }, title: "unrelated chore" }),
+      issue("ABC-3", { state: { name: "Backlog", type: "backlog" } }),
+      issue("ABC-4", { state: { name: "Triage review", type: "started" } }),
+    ];
+    const out = auditTpm(fakeSnapshot({ projects: [], socrates: null, issues }), TPM_POLICY_DEFAULTS, NOW);
+    if (!out.ok) throw new Error("truncated");
+    const c20 = out.report.findings.filter((f) => f.id === "triage-inbox-nonzero");
+    expect(c20.map((f) => f.ref)).toEqual(["ABC-1", "ABC-2"]);
+    expect(c20[0]).toMatchObject({ family: "execution", bucket: "tpm-apply", url: "https://linear.example/ABC-1" });
+    expect(c20[0]?.evidence).toBe("Triage for 10.0d; P3; labels Bug, CLI");
+    expect(c20[1]?.evidence).toContain("no labels");
+    expect(ids(fakeSnapshot({ projects: [], socrates: null, issues: [issues[2] as TpmIssue, issues[3] as TpmIssue] }))).toEqual([]);
+  });
+
   // admits: algorithmic: a Workbench session untouched past stale_wip_days wakes the operator; a recent one does not.
   it("flags a stale Workbench session", () => {
     const sessions = [
