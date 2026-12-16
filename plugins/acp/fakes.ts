@@ -139,6 +139,12 @@ export class FakeAcpBackend {
         this.sessions.set(sessionId, { configOptions, closed: false, opened: p });
         return { sessionId, configOptions };
       }
+      case "session/load": {
+        const sessionId = typeof p.sessionId === "string" ? p.sessionId : `fake_${++this.count}`;
+        const configOptions = (this.opts.configOptions ?? []).map((o) => ({ ...o, options: [...o.options] }));
+        this.sessions.set(sessionId, { configOptions, closed: false, opened: p });
+        return { configOptions };
+      }
       case "session/set_config_option": {
         const s = this.session(p.sessionId);
         const opt = s.configOptions.find((o) => o.id === p.configId);
