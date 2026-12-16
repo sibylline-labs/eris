@@ -19,6 +19,7 @@ export type GateSlug =
   | "gate-skip-unauthorized"
   | "gate-receipt-unseen"
   | "gate-check-failed"
+  | "gate-impact-below-floor"
   | "gate-burden-unreadable"
   | "gate-burden-unresolved"
   | "gate-frontend-unresolved"

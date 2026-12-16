@@ -51,6 +51,12 @@ file, and appends one `gate-receipt@v2` record. stdout is the new comment's id, 
 - With `--review-report`, `--artifact` defaults to the first report file and `--verdict` may be
   omitted: `record` derives `PASS` or `BLOCKING` from the report's findings, reviewer independence,
   actor binding, and refutation endorsements across the issue's prior receipts.
+- In a build that computes a change's impact ([A distribution's gate](#a-distributions-gate)), the
+  class and the external doors are read from the diff since `--base` (default `origin/main`): an
+  `--impact` below the computed floor is refused before anything is sent (`gate-impact-below-floor`)
+  unless `--authorized` carries a human grant, and a floor gate's receipt (`final-gates`,
+  `user-impact`) gains one `ingress: <door>` line per door the change adds or widens, so the `deployed`
+  check owes its `first-contact` after the merge.
 - `--mandate <handle>` (or `ERIS_MANDATE` when `--authorized` is absent and `--review-report` carries
   one unendorsed refuted `blocking`/`major` finding with no open `blocking`/`major` findings):
   validates handle shape, `session:<id>` actor, and canonical
@@ -180,6 +186,13 @@ After the gate rows, in this order:
   the root's claims only.
 - `first-contact\t<status>\t<verdict>` when a receipt declares an ingress and the check names a floor
   gate or `deployed` ([Evidence shapes](#evidence-shapes)).
+- `@impact\t<pass|refused|below|undeclared>\t<computed floor, or ->` when the check names a floor gate
+  and the build computes the change's impact from its diff since the base (`--base`, the PR's base
+  under `gate ci`, else `origin/main`). It fails as `refused` when the change breaks an external door
+  (one that lost its auth, say), `below` when the issue's class is under the computed floor and no
+  receipt at that class carries a human grant (the requirement rows are then the floor's), and
+  `undeclared` when the change adds a door no receipt names on an `ingress:` line; recording
+  `final-gates` again writes it. It never owes `first-contact` itself, which waits for `deployed`.
 - Naming a floor gate (`final-gates`, `user-impact`): one row per requirement of the issue's
   user-impact class, then
   `@floor\t<pass|unmet|unclassified>\t<class>`, then
@@ -532,7 +545,7 @@ counting the `unlocked-<action>` receipts on its ledger inside `--since` (defaul
 ## A distribution's gate
 
 A distribution composes these verbs from `eris/sdk` alone:
-`gatePlugin({ ladderFile, pulled, reviews, resolveActor, burdenSurfaces, receiptLink, subcommands, gateSummary })`
+`gatePlugin({ ladderFile, pulled, reviews, resolveActor, burdenSurfaces, changeImpact, receiptLink, subcommands, gateSummary })`
 in place of this build's gate plugin:
 
 - `pulled` (typically `pulledTree`) reads the org's verified policy tree;
@@ -544,6 +557,12 @@ in place of this build's gate plugin:
 - `resolveActor` overrides actor resolution across `record`, `skip`, `linear-review`, `surface lock|unlock`, and
   `check --unlock --announce`;
 - `burdenSurfaces` overrides `--burden` surface resolution (for multi-leaf estates);
+- `changeImpact` (`ChangeImpactRequest` → `ChangeImpact | null`) reports what the diff since `base`
+  owes by the external doors it reaches: the lowest class it may claim (`floor`, with a one-line
+  `reason`), the doors it adds or widens (`ingress`) and what it must not merge with (`refusals`).
+  `null` makes no claim. A reader that cannot tell throws `GateFailure`, which stops the verb: an
+  unreadable change is never a pass. Without it, the class is the agent's own and an ingress is
+  declared by hand;
 - `receiptLink` builds an optional permalink for a receipt and notes it on stderr;
 - `subcommands` adds or overrides `eris gate <sub>` verbs (`monotone`, `schema`, and `linear-review`
   are included by default and receive the distribution's `GateDefaults`, while colliding with the

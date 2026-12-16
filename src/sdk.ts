@@ -95,6 +95,8 @@ export type { PullDeps } from "../plugins/doctrine/pull";
 export type {
   BurdenCrossed,
   BurdenSurfacesRequest,
+  ChangeImpact,
+  ChangeImpactRequest,
   GateActorRequest,
   GateDefaults,
   GateReviews,

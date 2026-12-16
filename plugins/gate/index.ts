@@ -20,7 +20,7 @@
  *    `GateDefaults`, while a distribution may override any of them through `GateDefaults.subcommands`.
  */
 
-import type { ContractFailure, GateActor, GateReviewReport, ReviewMainState } from "eris/gates-contract";
+import type { ContractFailure, GateActor, GateReviewReport, ReviewMainState, UClass } from "eris/gates-contract";
 import { definePlugin, type Row, type VerbContext, type VerbHandler } from "../../src/cli/plugin";
 import type { LinearReviewDeps } from "./linear-review";
 
@@ -101,6 +101,26 @@ export interface BurdenSurfacesRequest {
   readonly env: Readonly<Record<string, string | undefined>>;
 }
 
+/** What a distribution's change-impact reader receives. */
+export interface ChangeImpactRequest {
+  readonly cwd: string;
+  /** The ref the change is measured from, at its merge-base with HEAD. */
+  readonly base: string;
+  readonly env: Readonly<Record<string, string | undefined>>;
+}
+
+/** What a change owes by the external doors (public APIs, webhooks, callbacks) it reaches. */
+export interface ChangeImpact {
+  /** The lowest user-impact class the change may claim without a human grant; absent: no claim. */
+  readonly floor?: UClass | undefined;
+  /** Why the floor holds, in one line (for example, the door that reaches the change). */
+  readonly reason?: string | undefined;
+  /** The doors the change adds or widens to outside callers: each owes `first-contact` at `deployed`. */
+  readonly ingress: ReadonlyArray<string>;
+  /** What the change must not merge with, one line each (for example, a door that lost its auth). */
+  readonly refusals: ReadonlyArray<string>;
+}
+
 /** Optional permalink noted on stderr after a receipt records. */
 export interface ReceiptLink {
   /** Builds the link URL for the receipt's record sha256. */
@@ -133,6 +153,8 @@ export interface GateDefaults {
   readonly resolveActor?: (req: GateActorRequest) => Promise<ResolvedGateActor>;
   /** Whole-estate surface resolver for `gate check --burden`; absent reads root `eris.yaml` only. */
   readonly burdenSurfaces?: (req: BurdenSurfacesRequest) => Promise<BurdenCrossed>;
+  /** What the change owes by the external doors it reaches, for `record` and a floor check; null: no claim. Absent reads none. */
+  readonly changeImpact?: (req: ChangeImpactRequest) => Promise<ChangeImpact | null>;
   /** Optional receipt permalink renderer; absent records with no link. */
   readonly receiptLink?: (ctx: VerbContext) => ReceiptLink | null;
   /** Extra `gate <sub>` verbs composed under `eris gate`; keys are bare subcommand names (`demote`, `remediate`, ...). */
@@ -203,6 +225,7 @@ const ROWS = {
       r("--rubric", "A rubric the artifact was judged against, repeated for each", "name@version"),
       f("--doctrine", "The doctrine file whose active posture the receipt snapshots", "path"),
       v("--impact", "Propose the issue's user-impact class"),
+      v("--base", "The ref a build that computes the change's impact measures it from; origin/main by default", "ref"),
       v("--authorized", "The grant behind the receipt; the only way to lower a U2 or U3 class", "grant"),
       v("--mandate", "A signed mandate handle; ERIS_MANDATE when --authorized is absent", "handle"),
       r("--evidence", "A line of supporting evidence, repeated for each", "text"),
@@ -216,7 +239,7 @@ const ROWS = {
     ],
     pos: ["gate?"],
     usage:
-      "<gate> --issue <KEY> [--verdict PASS|AMENDED|BLOCKING] [--artifact <path>] [--rubric <name@version>]... [--doctrine <path>] [--impact U0|U1|U2|U3] [--authorized <grant>] [--mandate <handle>] [--evidence <text>]... [--log|--test-run|--e2e|--review-report|--screenshot|--video <file>]... [--actor <who>]",
+      "<gate> --issue <KEY> [--verdict PASS|AMENDED|BLOCKING] [--artifact <path>] [--rubric <name@version>]... [--doctrine <path>] [--impact U0|U1|U2|U3] [--base <ref>] [--authorized <grant>] [--mandate <handle>] [--evidence <text>]... [--log|--test-run|--e2e|--review-report|--screenshot|--video <file>]... [--actor <who>]",
   },
   "gate skip": {
     summary: "Append a SKIPPED gate receipt that names its reason and the grant (human, doctrine, repo, or signed mandate) behind it",

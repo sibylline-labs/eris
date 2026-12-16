@@ -23,7 +23,8 @@
  * Then, in order: forbidden gates (`absent`/`forbidden`), the `burden` line, `first-contact` for a
  * declared ingress (owed when `deployed` is checked, `deferred` at a floor gate: a real delivery needs
  * a deploy, so a pre-merge check can never owe one), the user-impact floor (each requirement as a row,
- * then `@floor`, then `@door` with its rung), `@remediate` when the issue has a remediation receipt
+ * then `@floor`, then `@door` with its rung, all after an `@impact` row when the build reads the
+ * change's external doors), `@remediate` when the issue has a remediation receipt
  * (`ok`, `pending`, `violated`, or `hand-off`), and `@asks` for a terminal gate. Any failing row fails
  * the check with one `gate-check-failed` block.
  *
@@ -97,7 +98,8 @@ import { effectiveClass } from "./floor";
 import { frontendTouch } from "./frontend";
 import { DEPLOYED, FIRST_CONTACT, INGRESS_LINE, shapeGap } from "./shape";
 import { type Git, repoRoot } from "./git";
-import type { GateReviews } from "./index";
+import type { GateDefaults, GateReviews } from "./index";
+import { judgeImpact } from "./impact";
 import { BLEED_REDUCING, type DoorLadder, DOOR_SIGNOFF, doorRung, RUNG_MEANS } from "./ladder";
 import { knownActors, skipGate, validateTarget } from "./record";
 import { gitSurfaceBar, remediateRow, stateOf, type SurfaceBar } from "./remediate";
@@ -150,6 +152,8 @@ export interface CheckInput {
   /** The ladder's read (null: no file, every class R1); with a floor gate, adds the `@door` row. Absent: no `@door` row (`gate ci`). */
   readonly ladder?: { readonly read: () => DoorLadder | null } | undefined;
   readonly applyModes?: boolean | undefined;
+  /** The build's change-impact reader, read once when a floor gate is checked (base: `head.base`, else `origin/main`). */
+  readonly changeImpact?: GateDefaults["changeImpact"] | undefined;
   readonly readOnly?: true | undefined;
   /** Distribution review-report judging (`gatePlugin({ reviews })`); absent fails closed as `blocking`. */
   readonly reviews?: GateReviews | undefined;
@@ -525,6 +529,9 @@ const CHECK_FIX =
   "floor unmet: run the work skill's floor-evidence stage: record a PASS for each named requirement gate on its artifact\n" +
   "  ('eris gate record revert-path --issue <KEY> --verdict PASS --artifact <note>'; SKIPPED never meets the floor),\n" +
   "  or lower the class with a receipt carrying --authorized <grant>.\n" +
+  "@impact below: record the class again at the computed floor or above (--impact), or with a human --authorized grant.\n" +
+  "  undeclared: record final-gates again, which declares each added door so 'deployed' owes its first-contact.\n" +
+  "  refused: the change weakens or leaves ungoverned an external door; fix the door named.\n" +
   "first-contact: record one real delivery from the real sender, after the deploy (--evidence 'delivery: <id>', 'status: <code>',\n" +
   "  'log: <line>', 'effect: <downstream effect>'); SKIPPED never meets it.\n" +
   "unclassified: apply user-impact@1 and record a gate (understand-scope) with --impact U0|U1|U2|U3.\n" +
@@ -739,8 +746,15 @@ export async function checkGates(input: CheckInput): Promise<void> {
 
   if (floorChecked) {
     classed.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
-    const { cls, ignored } = effectiveClass(classed.map((x) => x.receipt));
+    const { cls: claimed, ignored } = effectiveClass(classed.map((x) => x.receipt));
     for (const i of ignored) input.warn(`WARN ${i.gate} receipt lowers ${input.issue} from ${i.from} to ${i.to} without --authorized; ignored`);
+    const change = (await input.changeImpact?.({ cwd: input.cwd, base: input.head?.base ?? "origin/main", env: input.g.env })) ?? null;
+    const impact = change === null ? undefined : judgeImpact(change, claimed, classed.map((x) => x.receipt), c.input.issueReceipts ?? []);
+    if (change !== null && impact !== undefined) {
+      input.out(`@impact\t${impact.status}\t${change.floor ?? "-"}`);
+      failing.push(...impact.failing);
+    }
+    const cls = impact === undefined ? claimed : impact.held;
     if (cls === undefined) {
       input.out("@floor\tunclassified\t-");
       failing.push("no user-impact class proposed (apply user-impact@1 and record understand-scope with --impact U0|U1|U2|U3)");

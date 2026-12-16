@@ -190,6 +190,7 @@ export async function runCi(args: string[], ctx: VerbContext, defaults: GateDefa
         applyModes: true,
         readOnly: true,
         ...(defaults.reviews !== undefined ? { reviews: defaults.reviews } : {}),
+        ...(defaults.changeImpact !== undefined ? { changeImpact: defaults.changeImpact } : {}),
         head: { headSha: pr.head.sha, base: pr.base.sha },
         now,
       });

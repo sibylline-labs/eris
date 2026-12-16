@@ -37,6 +37,7 @@ import { readBurdenRubric } from "./burden";
 import { checkGates } from "./check";
 import { GateFailure, stop, usage } from "./failure";
 import { type Git, liveGit, memoReads } from "./git";
+import { ingressEvidence, isFloorGate, refuseBelowFloor } from "./impact";
 import { DEFAULT_GATE_SUBCOMMAND_ROWS, type GateDefaults, type GateRows, gateRows, type PulledTree, type ReceiptLink, type ResolvedGateActor } from "./index";
 import { readLadder } from "./ladder";
 import type { UnlockAction } from "./ledger";
@@ -125,7 +126,9 @@ the receipt; no flag takes comment text.
   --rubric       A rubric the gate applied (name@version); repeat for several
   --doctrine     A doctrine file; its active posture is snapshotted (default:
                  the org's pulled doctrine.md, when one is pulled)
-  --impact       The user-impact class: U0, U1, U2 or U3
+  --impact       The user-impact class: U0, U1, U2 or U3. A build that computes
+                 the change's class refuses a lower one with no human grant
+  --base         The ref such a build measures the change from (origin/main)
   --authorized   The human grant behind this receipt ('<name> asked: ...'); the
                  only way a later receipt may lower a U2/U3 class. Beside
                  --mandate, recorded as context; the stamp authorizes.
@@ -420,8 +423,16 @@ async function runRecord(rows: GateRows, args: string[], ctx: VerbContext, defau
     readReports: readReportsOnce,
   });
   const link = defaults.receiptLink?.(ctx) ?? null;
+  const impact = impactOf(fl["--impact"]);
+  const given = fl["--evidence"] ?? [];
+  const change =
+    defaults.changeImpact !== undefined && (impact !== undefined || isFloorGate(gate))
+      ? await defaults.changeImpact({ cwd: v.cwd, base: fl["--base"] ?? "origin/main", env: ctx.env })
+      : null;
+  refuseBelowFloor(impact, change, fl["--authorized"]);
+  const texts = isFloorGate(gate) ? [...given, ...ingressEvidence(change, given)] : given;
   const evidence: EvidenceInput[] = [
-    ...(fl["--evidence"] ?? []).map((content): EvidenceInput => ({ kind: "text", content })),
+    ...texts.map((content): EvidenceInput => ({ kind: "text", content })),
     ...FILE_EVIDENCE.flatMap((kind) => (fl[`--${kind}`] ?? []).map((path): EvidenceInput => ({ kind, path }))),
   ];
   const res = await recordGate(await writeRun(v), {
@@ -431,7 +442,7 @@ async function runRecord(rows: GateRows, args: string[], ctx: VerbContext, defau
     artifact,
     rubrics: fl["--rubric"] ?? [],
     doctrine: fl["--doctrine"] ?? v.pulled?.doctrineFile,
-    impact: impactOf(fl["--impact"]),
+    impact,
     authorized: fl["--authorized"],
     evidence,
     ...(parsedReports.size > 0 ? { parsedReports } : {}),
@@ -623,6 +634,7 @@ async function runCheck(rows: GateRows, args: string[], ctx: VerbContext, defaul
     burden,
     ...(doctrineFile !== undefined ? { doctrine: { file: doctrineFile, read: doctrineRead(doctrineFile) } } : {}),
     ladder: { read: () => (ladderFile === undefined ? null : readLadder(ladderFile)) },
+    ...(defaults.changeImpact !== undefined ? { changeImpact: defaults.changeImpact } : {}),
     applyModes: profile !== undefined,
     ...(fl["--dry-run"] === true ? { readOnly: true as const } : {}),
     ...(defaults.reviews !== undefined ? { reviews: defaults.reviews } : {}),

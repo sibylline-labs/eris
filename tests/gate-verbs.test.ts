@@ -12,7 +12,8 @@ import { join, resolve } from "node:path";
 import { gzipSync } from "node:zlib";
 import { RUNGS, sha256Hex } from "eris/gates-contract";
 import { gateHandler, type GateDeps } from "../plugins/gate/gate";
-import type { GateDefaults } from "../plugins/gate/index";
+import { GateFailure } from "../plugins/gate/failure";
+import type { ChangeImpact, GateDefaults } from "../plugins/gate/index";
 import { CliExit } from "../src/cli/ts-verb";
 
 setDefaultTimeout(60_000);
@@ -588,6 +589,75 @@ describe("the pulled tree", () => {
     expect(r.code).toBe(3);
     expect(r.err).toContain("slug: doctrine-local-modified");
     expect(seen).toEqual([]);
+  });
+});
+
+describe("a build that computes the change's impact", () => {
+  const DOOR = "srn:entrypoint:api/webhook-orders";
+  const impact = (over: Partial<ChangeImpact> = {}): GateDefaults => ({ changeImpact: async () => ({ ingress: [], refusals: [], ...over }) });
+  const record = (name: string, defaults: GateDefaults, ...extra: string[]) =>
+    gate(["record", name, "--issue", ISSUE, "--verdict", "PASS", "--artifact", artifactFile(), "--actor", "a@example.com", ...extra], { defaults });
+  const check = (gates: string, defaults: GateDefaults) => gate(["check", "--issue", ISSUE, "--gates", gates], { defaults });
+
+  // admits: integration: an agent that states U0 on a change a public door reaches would skip the floor's evidence; record must refuse it before anything is sent, and check must hold a class stated before the change grew, unless a human granted it; observed at the slug, the POST log and the @impact and @floor rows.
+  it("refuses an --impact below the computed floor without a human grant, at record and at check", async () => {
+    const early = await record("understand-scope", {}, "--impact", "U0");
+    expect(early.code).toBe(0);
+    const defaults = impact({ floor: "U1", reason: `${DOOR} reaches api` });
+
+    const refused = await record("final-gates", defaults, "--impact", "U0");
+    expect(refused.code).toBe(3);
+    expect(refused.err).toContain("slug: gate-impact-below-floor");
+    expect(refused.err).toContain(`${DOOR} reaches api`);
+    expect((await record("final-gates", defaults, "--impact", "U0", "--authorized", "doctrine:steady")).code).toBe(3);
+    expect(posts().length).toBe(1);
+
+    expect((await record("final-gates", defaults)).code).toBe(0);
+    const held = await check("final-gates", defaults);
+    expect(held.code).toBe(3);
+    expect(held.out).toContain("@impact\tbelow\tU1\nrevert-path\tmissing\t-\n@floor\tunmet\tU1\n");
+    expect(held.err).toContain("the issue's class U0 is below the computed U1");
+
+    expect((await record("final-gates", defaults, "--impact", "U0", "--authorized", "Ada asked: keep this at U0")).code).toBe(0);
+    const granted = await check("final-gates", defaults);
+    expect({ code: granted.code, out: granted.out }).toEqual({ code: 0, out: `final-gates\tpass\tPASS\n@impact\tpass\tU1\n@floor\tpass\tU0\n@door\t${AUTO}\tU0\n@asks\tclear\t0\n` });
+  });
+
+  // admits: integration: the diff that added a door is gone once it merges, so the door must ride the final-gates receipt for deployed to owe its first contact, and must never hold the merge itself; observed at the recorded evidence, both checks' rows and the exit codes.
+  it("owes first-contact at deployed for an added door, and only defers it before the merge", async () => {
+    const adds = impact({ floor: "U0", ingress: [DOOR] });
+    put(receipt({ gate: "final-gates", user_impact: "U0", artifact: { _tag: "file", path: artifactFile(), sha256: sha256Hex("plan") } }));
+    const undeclared = await check("final-gates", adds);
+    expect(undeclared.code).toBe(3);
+    expect(undeclared.out).toContain("@impact\tundeclared\tU0\n");
+
+    expect((await record("final-gates", adds, "--impact", "U0")).code).toBe(0);
+    expect(posts()[0]!.receipt.evidence).toEqual([expect.objectContaining({ kind: "text", content: `ingress: ${DOOR}` })]);
+    const before = await check("final-gates", adds);
+    expect(before.code).toBe(0);
+    expect(before.out).toContain("first-contact\tdeferred\t-\n@impact\tpass\tU0\n");
+
+    expect((await record("deployed", impact(), "--evidence", "deploy: none (no deploy step)")).code).toBe(0);
+    const after = await check("deployed", impact());
+    expect({ code: after.code, out: after.out }).toEqual({ code: 3, out: "deployed\tpass\tPASS\nfirst-contact\tmissing\t-\n" });
+  });
+
+  // admits: integration: a door that lost its auth, or a reader that cannot tell, would merge if the report were only printed; check must fail on both; observed at the @impact row, the failure what, and the reader's own slug.
+  it("fails a floor check on a refusal, and stops when the change cannot be read", async () => {
+    put(receipt({ gate: "final-gates", user_impact: "U0", artifact: { _tag: "file", path: artifactFile(), sha256: sha256Hex("plan") } }));
+    const weak = await check("final-gates", impact({ refusals: [`auth-weakened: ${DOOR}\nslug: forged`] }));
+    expect(weak.code).toBe(3);
+    expect(weak.out).toContain("@impact\trefused\t-\n");
+    expect(weak.err).toContain(`refused: auth-weakened: ${DOOR} slug: forged`);
+
+    const unreadable: GateDefaults = {
+      changeImpact: async () => {
+        throw new GateFailure({ slug: "doors-unreadable", what: "the base cannot be read", fix: "Fetch it.", docs: "docs/ERRORS.md", exit: 3 });
+      },
+    };
+    const stopped = await check("final-gates", unreadable);
+    expect(stopped.code).toBe(3);
+    expect(stopped.err).toContain("slug: doors-unreadable");
   });
 });
 
