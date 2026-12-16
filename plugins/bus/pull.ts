@@ -97,8 +97,11 @@ export function pullFromHub(options: PullOptions): Promise<Result.Result<PullOk,
     let from = 0;
     let cursor = 0;
     let pages = 0;
-    const ws = new BunWebSocket(connectUrl(options.url, options.machine, { ephemeral: true }), {
+    const url = connectUrl(options.url, options.machine, { ephemeral: true });
+    const proxy = url.startsWith("wss:") ? (process.env.https_proxy ?? process.env.HTTPS_PROXY) : undefined;
+    const ws = new BunWebSocket(url, {
       headers: { authorization: `Bearer ${options.token}` },
+      ...(proxy ? { proxy } : {}),
     });
 
     const settle = (result: Result.Result<PullOk, PullFailure>): void => {

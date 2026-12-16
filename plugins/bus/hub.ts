@@ -339,8 +339,11 @@ export function connectHub(options: ConnectHubOptions): HubLink {
 
   const open = (): void => {
     timer = null;
-    const ws = new BunWebSocket(connectUrl(options.url, options.machine), {
+    const url = connectUrl(options.url, options.machine);
+    const proxy = url.startsWith("wss:") ? (process.env.https_proxy ?? process.env.HTTPS_PROXY) : undefined;
+    const ws = new BunWebSocket(url, {
       headers: { authorization: `Bearer ${options.token}` },
+      ...(proxy ? { proxy } : {}),
     });
     live = ws;
     let opened = false;
