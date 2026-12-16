@@ -140,7 +140,10 @@ describe("eris tpm audit: signed in, against a loopback gateway", () => {
           const q = url.searchParams;
           const wire = (id: string, over: object) => ({ id, name: id, url: `https://tracker.example/initiative/${id}`, status: "Active", priority: 2, lastUpdate: { createdAt: "2026-12-10T00:00:00.000Z" }, subInitiatives: none, projects: none, initiativeUpdates: none, ...over });
           const none = { nodes: [], pageInfo: { hasNextPage: false } };
-          if (q.has("id")) return page("initiatives", [wire(ROOT, { projects: { nodes: [{ id: project.id }], pageInfo: { hasNextPage: true, endCursor: "x" } } })]);
+          if (q.has("id")) {
+            if (q.get("id") !== ROOT) return new Response("bad id", { status: 400 });
+            return page("initiatives", [wire(ROOT, { projects: { nodes: [{ id: project.id }], pageInfo: { hasNextPage: true, endCursor: "x" } } })]);
+          }
           return q.get("after") === "next" ? page("initiatives", [wire(CHILD, { parentInitiative: { id: ROOT } })]) : page("initiatives", [wire(ROOT, {})], true);
         }
         if (url.pathname === "/v1/linear/projects") {
@@ -174,12 +177,13 @@ describe("eris tpm audit: signed in, against a loopback gateway", () => {
     expect(seen.every((s) => s.startsWith("GET "))).toBe(true);
   });
 
-  // admits: integration: an initiative whose nested projects overflow one read is resolved from the paginated initiative and project lists, observed as a project finding under a sub-initiative and GET-only requests.
-  it("resolves a large initiative from the paginated lists", async () => {
+  // admits: integration: an initiative whose nested projects overflow one read is resolved from the paginated initiative and project lists, observed as a project finding under a sub-initiative and GET-only requests; passing a full Linear initiative URL strips to the slug before querying the gateway.
+  it("resolves a large initiative from the paginated lists and accepts a full Linear initiative URL", async () => {
     const sb = sandbox("eris-tpm-");
     seen.length = 0;
     truncate = false;
-    const r = await sb.run(["tpm", "audit", "--initiative", ROOT, "--output", "json"], { env: signedIn() });
+    const tracker = "https://linear.app";
+    const r = await sb.run(["tpm", "audit", "--initiative", `${tracker}/acme/initiative/${ROOT}`, "--output", "json"], { env: signedIn() });
     expect(r.stderr).toBe("");
     expect(r.status).toBe(1);
     expect(report(r.stdout).findings.map((f) => `${f.id} ${f.ref}`)).toContain("container-complete-unclosed Example project");

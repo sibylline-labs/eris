@@ -411,7 +411,7 @@ export const runProxy = fn("Acp.proxy")(function* (io: ProxyInput) {
     const redo =
       s.dropped === 0 ? "" : `[eris turn]\nYour last turn named ${s.dropped} finding${s.dropped === 1 ? "" : "s"} and no \`eris-review: done\`, so nothing was posted. Write every finding line again in this turn before \`eris-review: done\`.\n[end of eris turn]`;
     s.dropped = 0;
-    const note = redo !== "" ? redo : io.role === "tpm" ? turnNote({ initiatives: initiativeRefs(params.prompt.filter((b) => b.type === "text").at(-1)?.text ?? ""), projects: projectRefs(promptText(params)), children: split.children, signedIn: io.signedIn, ...(report?.empty === true ? { emptyFinish: report.name } : {}) }) : "";
+    const note = redo !== "" ? redo : io.role === "tpm" ? turnNote({ initiatives: initiativeRefs(promptText(params)), projects: projectRefs(promptText(params)), children: split.children, signedIn: io.signedIn, ...(report?.empty === true ? { emptyFinish: report.name } : {}) }) : "";
     const fresh = text !== s.briefed;
     if (split.children.length > 0) notes.push(...split.children.map((ch) => `${ch.issue}: ${ch.words}`));
     if (s.loud !== null) notes.push(`${s.loud}, so this turn will notify you`);

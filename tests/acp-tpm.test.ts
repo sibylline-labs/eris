@@ -166,6 +166,20 @@ describe("eris acp tpm reflexes", () => {
     expect(bare.backend.prompts[0]!.prompt.map((b) => b.text ?? "").join("")).not.toContain("--project <slug>");
   });
 
+  // admits: integration: the Workbench worker attaches an initiative as a Linear URL (sometimes in an earlier context block) and the gateway rejects full URLs with HTTP 400; observed on the turn note the runtime is sent.
+  it("tells a TPM to audit an attached initiative URL by its slug across prompt blocks", async () => {
+    const h = await drive({
+      role: "tpm",
+      forms: true,
+      prompts: [`Context: ${TRACKER}/acme/initiative/cloud-launch-a1b2c3d4e5f6\n\nPlease close out the 90% projects.`],
+      turn: async (ctx) => reply(ctx, "ok\n"),
+    });
+    const blocks = h.backend.prompts[0]!.prompt.map((b) => b.text ?? "");
+    expect(blocks[1]).toContain("eris tpm audit --initiative <ref> --output json");
+    expect(blocks[1]).toContain("cloud-launch-a1b2c3d4e5f6");
+    expect(blocks[1]).not.toContain(`${TRACKER}/acme/initiative/cloud-launch-a1b2c3d4e5f6`);
+  });
+
   // admits: an agent that asks "say the word" in prose instead of an Approve/Skip button, one that backticks a Linear key into grey code, or one that packs multiple full-title chips inline; all are fixed by the brief, observed on the brief the runtime is sent.
   it("briefs a TPM to ask by eris-choice, leave Linear references out of backticks, and put multiple chips one per bullet", async () => {
     const h = await drive({ role: "tpm", forms: true, prompts: ["hello"], turn: async (ctx) => reply(ctx, "ok\n") });

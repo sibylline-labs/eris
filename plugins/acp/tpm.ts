@@ -83,15 +83,15 @@ export const workspaceOf = fn("Acp.workspaceOf")(function* (git: GitCtx, cwd: st
 
 const ISSUE_KEY = /\b[A-Z][A-Z0-9]{1,9}-\d{1,7}\b/g;
 const INITIATIVE_KEY = /(?:^|[^A-Za-z0-9-])(I-\d{1,6})(?![A-Za-z0-9-])/g;
-const INITIATIVE_URL = /https:\/\/linear\.app\/[A-Za-z0-9_-]{1,64}\/initiative\/[A-Za-z0-9_-]{1,200}/g;
+const INITIATIVE_URL = /https:\/\/linear\.app\/[A-Za-z0-9_-]{1,64}\/initiative\/([A-Za-z0-9_-]{1,200})/g;
 const PROJECT_URL = /https:\/\/linear\.app\/[A-Za-z0-9_-]{1,64}\/project\/([A-Za-z0-9_-]{1,200})/g;
 /** A clause ends at a sentence, a line, a semicolon, or an `and` that does not join two keys. */
 const CLAUSE = /[.;!?\n]+\s*|,\s*(?:and\s+)?|\s+and\s+(?![A-Z][A-Z0-9]{1,9}-\d)/;
 
-/** The initiatives the operator named, by key or by URL, from the whole prompt (attachments included). */
+/** The initiatives the operator named or attached, by short key or URL slug, from the whole prompt. */
 export function initiativeRefs(text: string): string[] {
   const raw = unescapeMarkdown(text);
-  const refs = [...raw.matchAll(INITIATIVE_URL)].map((m) => m[0]);
+  const refs = [...raw.matchAll(INITIATIVE_URL)].map((m) => m[1]!);
   for (const m of raw.matchAll(INITIATIVE_KEY)) refs.push(m[1]!);
   return [...new Set(refs)].slice(0, INITIATIVES_MAX);
 }
