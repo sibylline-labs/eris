@@ -24,17 +24,24 @@ eris workbench setup [--targets tpm,loop,review] [--workspace-root <dir>] [--yes
 ```
 
 Registers each agent as a custom ACP target: `/targets/eris-<role>` in the worker's settings, whose command
-is the absolute path of the eris you ran, `acp <role>`. It writes through the worker's own CLI
-(`linear-local-coding-worker settings set ... --confirmed`) and changes no other agent. Run it again after
-moving eris: an agent whose command changed reads `updated`, one that already matches reads `unchanged`, and
-a run with nothing to change writes nothing.
+is the resolved executable and entry path of the eris you ran (`selfArgv()`: the compiled binary, or `bun`
+with `--no-env-file --config=/dev/null` and the entry script), followed by `acp <role>`. Because that
+resolved path is written directly into the worker's config, run `eris workbench setup` from a persistent
+install — a global install (`bun add -g @sibylline-labs/eris@latest`) or a compiled binary — rather than
+ephemeral `bunx` or `npx`, whose temporary cache path can disappear later and break registered agents. It
+writes through the worker's own CLI (`linear-local-coding-worker settings set ... --confirmed`) and changes
+no other agent. Run it again after moving or reinstalling eris: an agent whose command changed reads
+`updated`, one that already matches reads `unchanged`, and a run with nothing to change writes nothing.
 
 It asks once before it writes, at a terminal; anywhere else pass `--yes`. The worker's CLI keeps a custom
 agent to `backend`, `executable`, `args` and `allowUntrustedRefs`, so setup keeps `allowUntrustedRefs` and
 warns about any other key it would drop (an `env` added by hand, say).
 
 `--workspace-root <dir>` also adds the folder to the worker's `/locations/folders`, so a session can open in
-a folder holding several repositories (`eris-tpm`'s usual place). Uninstall leaves the folder.
+a folder holding several repositories (`eris-tpm`'s usual place; sessions in a folder also inherit checkouts
+registered in the worker's `vcs.knownCheckouts`). Uninstall leaves the folder. Any repository containing
+hooks or MCP configuration still triggers Linear Workbench's one-time per-device trust prompt before a
+session can run in it.
 
 stdout is one line per agent, `<added|updated|unchanged>\t<name>` (and `<added|unchanged>\t<dir>` for the
 folder). JSON: `{ targets: [{ name, state, command }], folder?: { path, state } }`.
