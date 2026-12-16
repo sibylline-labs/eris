@@ -165,10 +165,12 @@ function initiativeOf(w: WireInit, members?: { readonly project_ids: string[]; r
   };
 }
 
-/** The initiative `ref` and every sub-initiative under it, breadth first, at most `PAGE_CEILINGS.initiatives` reads. */
+const INITIATIVE_URL_SLUG = /^https:\/\/linear\.app\/[A-Za-z0-9_-]+\/initiative\/([A-Za-z0-9_-]+)(?:[/?#].*)?$/;
+
+/** The initiative `ref` (UUID, short key `I-28`, slug or Linear initiative URL) and every sub-initiative under it, breadth first, at most `PAGE_CEILINGS.initiatives` reads. */
 export async function readInitiatives(gw: Gateway, ref: string): Promise<Leg<TpmInitiative[]>> {
   const out: TpmInitiative[] = [];
-  const queue = [ref];
+  const queue = [INITIATIVE_URL_SLUG.exec(ref)?.[1] ?? ref];
   const seen = new Set<string>();
   let reads = 0;
   while (queue.length > 0) {
@@ -381,6 +383,9 @@ export interface LinearRead {
   readonly issues: TpmIssue[];
 }
 
+/** Bounded parallel project issue fetches so large top-level initiatives do not stall serially. */
+const PROJECT_READ_CONCURRENCY = 5;
+
 /** The projects `want` names (by id, or by exact name when `byName`), with issue rows for each open one. */
 async function readProjects(gw: Gateway, want: (p: WireProj) => boolean, label: string, captureDays: number, nowMs: number): Promise<Leg<{ projects: TpmProject[]; issues: TpmIssue[] }>> {
   const all = await readAllProjects(gw);
@@ -388,19 +393,39 @@ async function readProjects(gw: Gateway, want: (p: WireProj) => boolean, label: 
   const chosen = all.value.filter(want);
   if (chosen.length === 0) return legFail("not-found", `${label}: no such project`);
   if (chosen.length > TPM_LIMITS.projects) return legFail("truncated", `${label}: more than ${TPM_LIMITS.projects} projects`);
+  const perProject: Array<Leg<{ readonly project: TpmProject; readonly rows: TpmIssue[] }> | undefined> = new Array(chosen.length);
+  let cursor = 0;
+  let failed: LegFailure | null = null;
+  const worker = async () => {
+    while (failed === null) {
+      const idx = cursor++;
+      if (idx >= chosen.length) return;
+      const w = chosen[idx]!;
+      let rows: TpmIssue[] = [];
+      if (w.status.type !== "completed" && w.status.type !== "canceled") {
+        const got = await readIssues(gw, w.id, captureDays, nowMs);
+        if (!got.ok) {
+          failed = got.failure;
+          return;
+        }
+        rows = got.value;
+      }
+      const p = projectOf(w, rows);
+      if (typeof p === "string") {
+        failed = { kind: "bad-reply", what: p };
+        return;
+      }
+      perProject[idx] = { ok: true, value: { project: p, rows } };
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(PROJECT_READ_CONCURRENCY, chosen.length) }, worker));
+  if (failed !== null) return { ok: false, failure: failed };
   const projects: TpmProject[] = [];
   const issues: TpmIssue[] = [];
-  for (const w of chosen) {
-    let rows: TpmIssue[] = [];
-    if (w.status.type !== "completed" && w.status.type !== "canceled") {
-      const got = await readIssues(gw, w.id, captureDays, nowMs);
-      if (!got.ok) return got;
-      rows = got.value;
-    }
-    const p = projectOf(w, rows);
-    if (typeof p === "string") return legFail("bad-reply", p);
-    projects.push(p);
-    issues.push(...rows);
+  for (const entry of perProject) {
+    if (entry === undefined || !entry.ok) return legFail("bad-reply", `${label}: missing project read`);
+    projects.push(entry.value.project);
+    issues.push(...entry.value.rows);
     if (issues.length > TPM_LIMITS.issues) return legFail("truncated", `${label}: more than ${TPM_LIMITS.issues} issues`);
   }
   return { ok: true, value: { projects, issues } };
