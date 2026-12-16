@@ -107,9 +107,10 @@ should be registered again (`eris workbench uninstall`, then `setup`).
 ## Linear references in replies
 
 Once a prompt carries a Linear URL, eris rewrites the issue keys an agent writes (`ABC-12`, or `` `ABC-12` ``)
-to that workspace's plain issue URL, which Workbench shows as a clickable chip. Fenced code, longer inline
+to that workspace's plain issue URL, which Workbench shows as a clickable chip carrying the full title. Fenced code, longer inline
 code spans and keys already inside a link or URL are left as written. The brief also tells the agent not to
-put a Linear reference in backticks.
+put a Linear reference in backticks, to place multiple Linear references one per bullet item rather than
+comma- or slash-separated inline, and not to repeat a chip's title beside it.
 
 ## Seeing sessions from the terminal
 

@@ -182,7 +182,7 @@ export function brief(i: BriefInput): string {
     `Agent: ${acpTargetName(i.exec.role)}. ${ROLE[i.exec.role]}`,
     `Doctrine: ${i.doctrine}. Work profile: ${i.exec.profile}.`,
     ...(i.exec.role === "loop" ? loopLines(i) : i.exec.role === "tpm" ? tpmLines(i) : reviewLines(i)),
-    "Write a Linear issue, project, document or initiative as its plain URL or its name, never in backticks: a reference in backticks shows as grey code in Linear, where a plain URL becomes a clickable chip.",
+    "Write a Linear issue, project, document or initiative as its plain URL or its name, never in backticks: a reference in backticks shows as grey code in Linear, where a plain URL becomes a clickable chip that expands to its full title. Whenever you list two or more Linear references, put each on its own bullet item (never comma- or slash-separated inline in a paragraph or single bullet), and do not repeat the title beside its chip.",
     i.exec.role !== "review" && i.exec.doorSignoff === "human"
       ? "Before a step that cannot be undone (a production deploy, a destructive migration, a public contract, a merge that needs a human), write `eris-door: <ISSUE-KEY> <the step>` on a line by itself, adding `sign: <url>` when a Mandate request needs signing, and end your turn. Eris asks the user and tells you their answer; only that answer is a sign-off. Never record a door-signoff receipt yourself."
       : "Name each step that cannot be undone before you take it.",
