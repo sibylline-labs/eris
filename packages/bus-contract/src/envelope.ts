@@ -98,10 +98,10 @@ export const BUS_ACTIONS = {
   "gh.pull_request_review": ["dismissed", "edited", "submitted"],
   "gh.pull_request_review_comment": ["created", "deleted", "edited"],
   "gh.issue_comment": ["created", "deleted", "edited", "pinned", "unpinned"],
-  // GitHub's `push` carries no action: the ingest derives it from whether the ref still points at a commit.
-  "gh.push": ["pushed", "deleted"],
   "gh.check_suite": ["completed", "requested", "rerequested"],
   "gh.workflow_run": ["completed", "in_progress", "requested"],
+  // GitHub's `push` carries no action: the ingest derives it from whether the ref still points at a commit.
+  "gh.push": ["pushed", "deleted"],
   ask: ["created", "answered", "withdrawn"],
   "logfire.alert": ["fired", "cleared", "errored"],
   "executor.event": ["emitted"],
@@ -130,9 +130,9 @@ export const BUS_SUBJECTS = {
   "gh.pull_request_review": ["gh:pr", "gh:repo", "linear:issue"],
   "gh.pull_request_review_comment": ["gh:pr", "gh:repo", "linear:issue"],
   "gh.issue_comment": ["gh:pr", "gh:repo", "linear:issue"],
-  "gh.push": ["gh:repo", "gh:check"],
   "gh.check_suite": ["gh:check", "gh:pr", "gh:repo"],
   "gh.workflow_run": ["gh:check", "gh:pr", "gh:repo"],
+  "gh.push": ["gh:repo", "gh:check"],
   ask: ["linear:issue", "linear:team", "gh:pr"],
   "logfire.alert": ["logfire:alert", "logfire:project"],
   "executor.event": ["executor:event", "executor:app"],
@@ -456,8 +456,7 @@ export const ExecutorId = Schema.String.check(
 /** A Demeter run or template id. */
 const DemeterId = Schema.String.check(Schema.isPattern(/^[0-9A-HJKMNP-TV-Z]{26}$/, { expected: "a ULID" }));
 
-/** The enumerated facts. Every key is optional: absent means the source did not state it. */
-export /** A pushed branch or tag, as git spells it: `refs/heads/` or `refs/tags/`, then path parts of git's safe
+/** A pushed branch or tag, as git spells it: `refs/heads/` or `refs/tags/`, then path parts of git's safe
  *  ASCII characters. No part starts or ends with a dot, ends in `.lock` or holds `..`, so prose, whitespace
  *  and shell metacharacters have nowhere to sit. */
 const GitRef = Schema.String.check(
@@ -468,7 +467,8 @@ const GitRef = Schema.String.check(
   ),
 );
 
-const BusFacts = Schema.Struct({
+/** The enumerated facts. Every key is optional: absent means the source did not state it. */
+export const BusFacts = Schema.Struct({
   state_type: Schema.optionalKey(Schema.Literals(LINEAR_STATE_TYPES)),
   from_state_type: Schema.optionalKey(Schema.Literals(LINEAR_STATE_TYPES)),
   changed: Schema.optionalKey(
