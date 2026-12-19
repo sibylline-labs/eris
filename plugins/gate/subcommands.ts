@@ -42,7 +42,7 @@ import {
 } from "eris/gates-contract";
 import { fromOutcome, nodeRunner, ok, readArgs, renderFailureBlock, type VerbContext, type VerbHandler } from "../../src/cli/gateway";
 import { GateFailure } from "./failure";
-import { type GateDeps, resolveActorWith } from "./gate";
+import { doctrineFileOf, type GateDeps, resolveActorWith } from "./gate";
 import { liveGit } from "./git";
 import { GATE_SUBCOMMAND_ROWS, type GateDefaults, type GateSubcommandPath } from "./index";
 import { remediateGate } from "./remediate-run";
@@ -68,6 +68,7 @@ export type LaunchRound = (ctx: VerbContext, input: RoundLaunch, where: { readon
 
 const toErisError = (f: ContractFailure): ErisError => {
   const fields = { what: f.what, fix: f.fix, docs: f.docs };
+  if (f.exit === 1) return ErisError.operational(f.slug, fields);
   return f.exit === 2 ? ErisError.usage(f.slug, fields) : ErisError.precondition(f.slug, fields);
 };
 
@@ -190,9 +191,9 @@ const CONTRACTS: Record<string, () => Record<string, unknown>> = {
 
 /** Shared check for an edited offline policy tree so no subcommand runs past `doctrine-local-modified`. */
 const checkOfflineTree = (defaults: GateDefaults, deps: GateDeps) =>
-  fn("Gate.checkOfflineTree")(function* (ctx: VerbContext) {
+  fn("Gate.checkOfflineTree")(function* (ctx: VerbContext, issue?: string) {
     if (defaults.pulled === undefined) return null;
-    const req = { ...(deps.cwd !== undefined ? { cwd: deps.cwd } : {}), ...(deps.home !== undefined ? { home: deps.home } : {}) };
+    const req = { ...(deps.cwd !== undefined ? { cwd: deps.cwd } : {}), ...(deps.home !== undefined ? { home: deps.home } : {}), ...(issue !== undefined ? { issue } : {}) };
     return yield* fromOutcome(yield* Effect.promise(() => defaults.pulled!(ctx, req)));
   });
 
@@ -213,7 +214,7 @@ export function remediateHandler(defaults: GateDefaults, launch: LaunchRound, de
         docs: "docs/ERRORS.md#gate-usage",
       });
     }
-    const pulled = yield* offline(ctx);
+    const pulled = yield* offline(ctx, f["--issue"]);
     const cwd = resolve(deps.cwd ?? process.cwd(), f["--cwd"] ?? ".");
     const home = deps.home ?? ctx.env.HOME ?? homedir();
     const who = yield* Effect.promise(() => resolveActorWith(defaults, { flag: f["--actor"], g: liveGit(ctx.env), cwd }));
@@ -221,7 +222,7 @@ export function remediateHandler(defaults: GateDefaults, launch: LaunchRound, de
     const out = yield* remediateGate({
       issue: f["--issue"]!,
       trigger: on as RemediateTrigger,
-      doctrine: f["--doctrine"] ?? pulled?.doctrineFile,
+      doctrine: doctrineFileOf(pulled, f["--doctrine"], cwd),
       cwd,
       git: { runner: nodeRunner, env: ctx.env },
       home,

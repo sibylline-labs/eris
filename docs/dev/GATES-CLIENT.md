@@ -43,7 +43,8 @@ The failure map, by what the gateway answered:
 
 | Route | Verb | Status |
 |---|---|---|
-| `GET /v1/gates/policy`, `GET /v1/gates/settings` | `doctrine pull`, `doctrine settings`, `gate ci` | served |
+| `GET /v1/gates/policy`, `GET /v1/gates/settings` | `doctrine pull`, `doctrine settings` | served |
+| `GET /v1/gates/policy/resolve?issue=&repo=`, `GET /v1/gates/settings` | `gate ci` (a 404 `not_found` reads `GET /v1/gates/policy` instead) | served |
 | `GET /v1/gates/policy/history` | `doctrine history`, `doctrine settings set` (the newest version's settings are the base) | served |
 | `GET /v1/gates/receipts?issue=` | `gate check`, `gate ci`, `surface digest` | served |
 | `POST /v1/gates/receipts` | `gate record`, `gate skip`, `surface lock\|unlock` | served |

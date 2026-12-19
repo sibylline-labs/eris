@@ -309,12 +309,13 @@ export const RECORD_RETRY_MAX_WAIT_MS = 15_000;
 export const CHECK_RATE_LIMIT_DELAYS_MS: ReadonlyArray<number> = [5000, 10_000, 20_000, 30_000, 30_000];
 export const CHECK_RATE_LIMIT_MAX_WAIT_MS = 60_000;
 
-export async function verbFor(ctx: VerbContext, defaults: GateDefaults, deps: GateDeps): Promise<Verb> {
+/** What a sub-verb shares; `issue` is the one it names, which a build that scopes policy resolves the tree by. */
+export async function verbFor(ctx: VerbContext, defaults: GateDefaults, deps: GateDeps, issue?: string): Promise<Verb> {
   const cwd = deps.cwd ?? process.cwd();
   const home = deps.home ?? ctx.env.HOME ?? homedir();
   let pulled: PulledTree | null = null;
   if (defaults.pulled !== undefined) {
-    const p = await defaults.pulled(ctx, { cwd, home });
+    const p = await defaults.pulled(ctx, { cwd, home, issue });
     if (!p.ok) stop(p.failure);
     pulled = p.value;
   }
@@ -343,7 +344,13 @@ export async function verbFor(ctx: VerbContext, defaults: GateDefaults, deps: Ga
   };
 }
 
-export const writeRun = async (v: Verb, g = v.g): Promise<WriteRun> => ({ ep: await v.endpoint(), g, cwd: v.cwd, now: v.now, retry: v.retry(RECORD_RETRY_DELAYS_MS, RECORD_RETRY_MAX_WAIT_MS) });
+/** The doctrine a verb reads: its `--doctrine`, else the pulled tree's. A flag naming the org's own policy means the resolved one. */
+export function doctrineFileOf(pulled: PulledTree | null, flag: string | undefined, cwd: string): string | undefined {
+  if (flag === undefined || pulled?.owns?.(resolve(cwd, flag)) === true) return pulled?.doctrineFile;
+  return flag;
+}
+
+export const writeRun = async (v: Verb, g = v.g): Promise<WriteRun> => ({ ep: await v.endpoint(), g, cwd: v.cwd, now: v.now, pulled: v.pulled, retry: v.retry(RECORD_RETRY_DELAYS_MS, RECORD_RETRY_MAX_WAIT_MS) });
 
 /** Resolve actor through `defaults.resolveActor` when supplied, else public `resolveActor`. */
 export async function resolveActorWith(defaults: GateDefaults, input: { readonly flag?: string | undefined; readonly g: Git; readonly cwd: string }): Promise<ResolvedGateActor> {
@@ -399,7 +406,7 @@ async function runRecord(rows: GateRows, args: string[], ctx: VerbContext, defau
     ...(fl["--verdict"] === undefined && reports.length === 0 ? ["--verdict"] : []),
     ...(fl["--artifact"] === undefined && reports.length === 0 ? ["--artifact"] : []),
   ]);
-  const v = await verbFor(ctx, defaults, deps);
+  const v = await verbFor(ctx, defaults, deps, fl["--issue"]);
   const verdict = fl["--verdict"] === undefined ? undefined : verdictOf(fl["--verdict"]);
   if (verdict === "SKIPPED") usage("gate record: --verdict SKIPPED is not recorded here", `A skip names its grant: ${line(rows, "gate skip")}`);
   const artifact = fl["--artifact"] ?? reports[0]!;
@@ -442,7 +449,7 @@ async function runRecord(rows: GateRows, args: string[], ctx: VerbContext, defau
     ...(verdict !== undefined ? { verdict } : {}),
     artifact,
     rubrics: fl["--rubric"] ?? [],
-    doctrine: fl["--doctrine"] ?? v.pulled?.doctrineFile,
+    doctrine: doctrineFileOf(v.pulled, fl["--doctrine"], v.cwd),
     impact,
     authorized: fl["--authorized"],
     evidence,
@@ -480,7 +487,7 @@ async function runSkip(rows: GateRows, args: string[], ctx: VerbContext, default
   const [gate = ""] = a.pos;
   const fl = a.flags;
   required(rows, ctx, "gate skip", [...(gate === "" ? ["<gate>"] : []), ...(["--issue", "--reason", "--artifact"] as const).filter((k) => fl[k] === undefined)]);
-  const v = await verbFor(ctx, defaults, deps);
+  const v = await verbFor(ctx, defaults, deps, fl["--issue"]);
   const who = await resolveActorWith(defaults, { flag: fl["--actor"], g: v.g, cwd: v.cwd });
   const impact = impactOf(fl["--impact"]);
   const mandate = resolveMandateSkip({ flags: fl, env: ctx.env, gate, issue: fl["--issue"]!, actor: who.actor });
@@ -491,7 +498,7 @@ async function runSkip(rows: GateRows, args: string[], ctx: VerbContext, default
     reason: fl["--reason"]!,
     authorized: fl["--authorized"],
     artifact: fl["--artifact"]!,
-    doctrine: fl["--doctrine"] ?? v.pulled?.doctrineFile,
+    doctrine: doctrineFileOf(v.pulled, fl["--doctrine"], v.cwd),
     impact,
     actor: who.actor,
     actorInfo: who.actorInfo,
@@ -530,9 +537,9 @@ async function runCheck(rows: GateRows, args: string[], ctx: VerbContext, defaul
     if (action === "effect" && fl["--effect-kind"] === undefined) refuse(rows, ctx, "gate check: --unlock effect needs --effect-kind <kind>", "gate check");
     const unlockPr = fl["--pr"];
     if (unlockPr !== undefined && !/^[1-9][0-9]{0,9}$/.test(unlockPr)) refuse(rows, ctx, `gate check: --pr takes a pull request number, got '${unlockPr}'`, "gate check");
-    const v = await verbFor(ctx, defaults, deps);
+    const v = await verbFor(ctx, defaults, deps, fl["--issue"]);
     const g = memoReads(v.g);
-    const doctrineFile = fl["--doctrine"] ?? v.pulled?.doctrineFile;
+    const doctrineFile = doctrineFileOf(v.pulled, fl["--doctrine"], v.cwd);
     let doctrineRead = null;
     if (doctrineFile !== undefined) {
       const read = readDoctrineFile(doctrineFile);
@@ -586,7 +593,7 @@ async function runCheck(rows: GateRows, args: string[], ctx: VerbContext, defaul
   if (fl["--burden"] !== undefined && fl["--base"] === undefined) refuse(rows, ctx, "gate check: --burden needs --base", "gate check");
   const prFlag = fl["--pr"];
   if (prFlag !== undefined && !/^[1-9][0-9]{0,9}$/.test(prFlag)) refuse(rows, ctx, `gate check: --pr takes a pull request number, got '${prFlag}'`, "gate check");
-  const v = await verbFor(ctx, defaults, deps);
+  const v = await verbFor(ctx, defaults, deps, fl["--issue"]);
   const profile = fl["--profile"];
   let chosen = { require: list(fl["--gates"]) as readonly string[], forbid: [] as readonly string[] };
   if (profile !== undefined) {
@@ -604,7 +611,7 @@ async function runCheck(rows: GateRows, args: string[], ctx: VerbContext, defaul
           rubric: readBurdenRubric(burdenFlag),
           crossing: () => (defaults.burdenSurfaces !== undefined ? defaults.burdenSurfaces({ cwd: v.cwd, base, env: g.env }) : discoverPathsSurfaces(g, v.cwd, base)),
         };
-  const doctrineFile = fl["--doctrine"] ?? v.pulled?.doctrineFile;
+  const doctrineFile = doctrineFileOf(v.pulled, fl["--doctrine"], v.cwd);
   const ladderFile = fl["--ladder"] !== undefined ? resolve(v.cwd, fl["--ladder"]) : defaultLadder(defaults, ctx);
   const doctrineRead = (file: string) => () => {
     const read = readDoctrineFile(file);
@@ -633,6 +640,7 @@ async function runCheck(rows: GateRows, args: string[], ctx: VerbContext, defaul
     ),
     writeRetry: v.retry(RECORD_RETRY_DELAYS_MS, RECORD_RETRY_MAX_WAIT_MS),
     burden,
+    pulled: v.pulled,
     ...(doctrineFile !== undefined ? { doctrine: { file: doctrineFile, read: doctrineRead(doctrineFile) } } : {}),
     ladder: { read: () => (ladderFile === undefined ? null : readLadder(ladderFile)) },
     ...(defaults.changeImpact !== undefined ? { changeImpact: defaults.changeImpact } : {}),

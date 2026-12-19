@@ -56,7 +56,7 @@ export class GateFailure extends Error {
 }
 
 /** The slugged block for `slug`, not yet thrown. */
-export const block = (slug: GateSlug, what: string, fix: string, exit: 2 | 3): ContractFailure => ({ slug, what, fix, docs: `docs/ERRORS.md#${slug}`, exit });
+export const block = (slug: GateSlug, what: string, fix: string, exit: ContractFailure["exit"]): ContractFailure => ({ slug, what, fix, docs: `docs/ERRORS.md#${slug}`, exit });
 
 /** Stop with `f` as it stands (a client failure, or one built here). */
 export function stop(f: ContractFailure): never {

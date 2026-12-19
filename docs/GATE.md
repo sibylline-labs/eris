@@ -469,15 +469,19 @@ the artifact matches on any host.
 ## ci
 
 The required check a repo's CI runs on a pull request. It reads the `pull_request` event (`--event`,
-default `$GITHUB_EVENT_PATH`), fetches the org's hosted policy and settings on the `eris login` bearer
-(`ERIS_YAKS_TOKEN` and `ERIS_YAKS_URL` on a runner), and decides under the live hosted posture: a
-locally pulled tree is never read. It records nothing. Every request it sends is a `GET`; the one
+default `$GITHUB_EVENT_PATH`), fetches the hosted policy that governs the PR and the org's settings on the
+`eris login` bearer (`ERIS_YAKS_TOKEN` and `ERIS_YAKS_URL` on a runner), and decides under that posture: a
+locally pulled tree is never read. The gateway picks the policy from the PR's issue and repository: the
+org's override for that project, team or repository when there is one, held to the org's floor, else the
+org default. A policy that carries a key this eris cannot enforce fails `gate-contract-mismatch`. It records nothing. Every request it sends is a `GET`; the one
 gateway client it builds refuses any other method before the network, and a refusal stops it with
 `gate-ci-write-refused`.
 
 stdout, in order:
 
 - `@policy\t<bundle_sha>\t<active posture>`
+- `@scope\t<scope key|org>\t<complete|layer|->\t<fields the floor holds|->`: how the gateway chose the
+  policy; absent from a gateway that resolves no scopes.
 - `@issue\t<KEY|->\t<ref|title|none>`: the issue key from the head ref (`<you>/abc-123-...`) first,
   then the title (`ABC-123: ...`).
 - each leg's rows, then `@ci\t<leg>\t<pass|fail|skipped>`.
@@ -550,7 +554,10 @@ A distribution composes these verbs from `eris/sdk` alone:
 `gatePlugin({ ladderFile, pulled, reviews, resolveActor, burdenSurfaces, changeImpact, receiptLink, subcommands, gateSummary })`
 in place of this build's gate plugin:
 
-- `pulled` (typically `pulledTree`) reads the org's verified policy tree;
+- `pulled` (typically `pulledTree`) reads the org's verified policy tree. It is given the `--issue` a verb
+  names, so a build can resolve a scoped policy: `resolution` is then stamped on each receipt's `doctrine`
+  (`scope`, `mode`, `clamped_count`), and `owns(file)` makes a `--doctrine` that names the org's own file read
+  the resolved one;
 - `reviews` (`GateReviews`) supplies the registered review skills and `main` skill/vocabulary
   freshness reader (`ReviewFreshness`); without it, `check` and `ci` fail closed as `blocking` on
   `review-report@1` evidence;

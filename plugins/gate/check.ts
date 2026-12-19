@@ -98,7 +98,7 @@ import { effectiveClass } from "./floor";
 import { frontendTouch } from "./frontend";
 import { DEPLOYED, FIRST_CONTACT, INGRESS_LINE, shapeGap } from "./shape";
 import { type Git, repoRoot } from "./git";
-import type { GateDefaults, GateReviews } from "./index";
+import type { GateDefaults, GateReviews, PulledTree } from "./index";
 import { judgeImpact } from "./impact";
 import { BLEED_REDUCING, type DoorLadder, DOOR_SIGNOFF, doorRung, RUNG_MEANS } from "./ladder";
 import { knownActors, skipGate, validateTarget } from "./record";
@@ -145,6 +145,8 @@ export interface CheckInput {
   readonly readRetry: RetryOpts;
   /** The 429 policy of a doctrine skip's write. */
   readonly writeRetry: RetryOpts;
+  /** The tree `doctrine` came from, so a doctrine skip records its scope. */
+  readonly pulled?: PulledTree | null | undefined;
   /** The burden: its rubric, and the crossing its surfaces are looked up in (resolved before the store is read). */
   readonly burden?: { readonly rubric: BurdenRubric; readonly crossing: () => Promise<Crossed> } | undefined;
   /** The doctrine file and its read (null: no file). Absent: no doctrine, so every `doctrine:` skip is stale. */
@@ -621,7 +623,7 @@ export async function checkGates(input: CheckInput): Promise<void> {
   const failing: string[] = [];
   const carried: GateEvidence[] = [];
   const owed: { gate: string; kinds: EvidenceKind[]; lacking: EvidenceKind[] }[] = [];
-  const writeRun = (cwd: string) => ({ ep: input.ep, g: input.g, cwd, now: input.now, retry: input.writeRetry });
+  const writeRun = (cwd: string) => ({ ep: input.ep, g: input.g, cwd, now: input.now, retry: input.writeRetry, pulled: input.pulled });
   for (const gate of input.gates) {
     const mode = gateMode(posture?.policy, gate);
     if (mode === "once-at-end" && gate !== "final-gates" && !finalChecked) {

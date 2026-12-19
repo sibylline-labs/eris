@@ -49,10 +49,12 @@ let sandbox: string;
 let home: string;
 let server: ReturnType<typeof Bun.serve>;
 let store: Record<string, StoredRow[]>;
-let seen: { method: string; path: string }[];
+let seen: { method: string; path: string; search: string }[];
 let clock: number;
 let settings: GatesSettings;
 let bundle: GatesOrgBundle;
+/** What `/policy/resolve` answers for its query; null: a gateway without the route. */
+let resolver: ((query: URLSearchParams) => { status?: number; body: Record<string, unknown> }) | null;
 
 const ci = (over: Partial<GatesSettings["ci"]> = {}): GatesSettings => ({
   staleness: "soft",
@@ -62,6 +64,10 @@ const ci = (over: Partial<GatesSettings["ci"]> = {}): GatesSettings => ({
 async function route(method: string, url: URL): Promise<Response> {
   const sha = await computeGatesBundleSha(bundle, settings);
   if (method === "GET" && url.pathname === "/v1/gates/policy") return Response.json({ contract: "gates-contract/v1.5", bundle, bundle_sha: sha });
+  if (method === "GET" && url.pathname === "/v1/gates/policy/resolve" && resolver !== null) {
+    const { status = 200, body } = resolver(url.searchParams);
+    return Response.json(status === 200 ? { contract: "gates-contract/v1.5", bundle_sha: sha, ...body } : body, { status });
+  }
   if (method === "GET" && url.pathname === "/v1/gates/settings") return Response.json({ contract: "gates-contract/v1.5", settings, bundle_sha: sha });
   if (method === "GET" && url.pathname === "/v1/gates/receipts") {
     const issue = url.searchParams.get("issue") ?? "";
@@ -79,7 +85,7 @@ beforeAll(() => {
     hostname: "127.0.0.1",
     async fetch(req) {
       const url = new URL(req.url);
-      seen.push({ method: req.method, path: url.pathname });
+      seen.push({ method: req.method, path: url.pathname, search: url.search });
       return route(req.method, url);
     },
   });
@@ -99,6 +105,7 @@ beforeEach(() => {
   clock = 0;
   settings = ci();
   bundle = BUNDLE;
+  resolver = null;
 });
 
 function git(cwd: string, ...args: string[]): string {
@@ -233,6 +240,50 @@ describe("issueKeyFrom", () => {
       ["feat", "no key here", { key: null, from: "none" }],
     ];
     expect(table.map(([ref, title]) => issueKeyFrom(ref, title))).toEqual(table.map(([, , want]) => want));
+  });
+});
+
+describe("eris gate ci: scoped policy", () => {
+  const SCOPE = "linear:project:11111111-2222-4333-8444-666666666666";
+  const resolution = { matched_scope: SCOPE, mode: "complete", active_posture: "strict", candidates_checked: [SCOPE], clamped_fields: ["gates.e2e"] };
+  const strict = { ...BUNDLE, active: "strict", postures: { strict: { ...BUNDLE.postures.ci!, policy: { profile_default: "ci" } } }, profiles: { ci: ["plan-review", "e2e"] } };
+
+  // admits: integration: the org default would pass this PR, so reading it in place of the resolved policy merges past the project's gates; seen on the rows, the exit and the query the gateway was sent.
+  it("runs the policy the gateway resolves for the PR's issue and repo, and names its scope", async () => {
+    const { d, head, base } = shop((x) => write(x, "src/other.ts", "y\n"));
+    put("ABC-1", bound("plan-review", head));
+    resolver = () => ({ body: { bundle: strict, resolution } });
+    const r = await gateCi(d, event(head, base));
+    expect(r.out).toStartWith(`${(await policyRow()).replace("\tci\n", "\tstrict\n")}@scope\t${SCOPE}\tcomplete\tgates.e2e\n@issue\tABC-1\tref\nplan-review\tpass\tPASS\ne2e\tmissing\t-\n@ci\tprofile\tfail\n`);
+    expect(r.code).toBe(3);
+    expect(seen.find((s) => s.path === "/v1/gates/policy/resolve")?.search).toBe("?issue=ABC-1&repo=acme%2Fshop");
+    expect(seen.some((s) => s.path === "/v1/gates/policy")).toBe(false);
+  });
+
+  // admits: boundary-io: each is a policy this build cannot enforce or a scope nobody could read; going on under the org default would be a silent pass.
+  it.each([
+    ["a resolved bundle with a key this build does not know", () => ({ body: { bundle: { ...strict, postures: { strict: { ...strict.postures.strict, policy: { profile_default: "ci", novel: 1 } } } }, resolution } }), "gate-contract-mismatch"],
+    ["an issue the tracker does not hold", () => ({ status: 404, body: { status: 404, code: "issue_not_found" } }), "linear-issue-not-found"],
+    ["a tracker read that failed", () => ({ status: 502, body: { status: 502, code: "linear_unavailable" } }), "gate-store-unreachable"],
+  ] as const)("refuses %s", async (_name, answer, slug) => {
+    const { d, head, base } = shop((x) => write(x, "src/other.ts", "y\n"));
+    put("ABC-1", bound("plan-review", head));
+    resolver = answer;
+    const r = await gateCi(d, event(head, base));
+    expect({ code: r.code, out: r.out }).toEqual({ code: 3, out: "" });
+    expect(r.err).toContain(`slug: ${slug}\n`);
+  });
+
+  // admits: boundary-io: a gateway without the route is read whole, so a floor it served would be dropped by the decode; only the sha comparison sees that.
+  it("refuses an org policy with a floor from a gateway that resolves no scopes", async () => {
+    const { d, head, base } = shop((x) => write(x, "src/other.ts", "y\n"));
+    put("ABC-1", bound("plan-review", head));
+    const clean = await gateCi(d, event(head, base));
+    expect(clean.code).toBe(0);
+    bundle = { ...BUNDLE, mandated: { gates: { e2e: "on" } } } as GatesOrgBundle;
+    const floored = await gateCi(d, event(head, base));
+    expect(floored.code).toBe(3);
+    expect(floored.err).toContain("slug: gate-contract-mismatch\n");
   });
 });
 

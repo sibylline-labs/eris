@@ -102,6 +102,7 @@ export type {
   GateReviews,
   GateRows,
   GateSubcommand,
+  PolicyResolution,
   PulledTree,
   PulledTreeRequest,
   ReceiptLink,
