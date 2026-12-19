@@ -1,0 +1,20 @@
+/**
+ * The live `DemeterAdapter`: the gateway's `/v1/demeter` rows over HeraHttp, signed in with
+ * the `eris login` bearer, plus the label catalog on `/v1/yaks/discovery`.
+ *
+ * Invariants:
+ *  - Redirects are never followed (`redirect: "error"`): the bearer reaches only the login's host.
+ *  - One attempt per call.
+ *  - Only a 2xx that decodes is a success.
+ *  - The attach password is wrapped `Redacted` as it is decoded and never reaches a message.
+ */
+import * as Layer from "effect/Layer";
+import { type LoginBearer } from "../../src/cli/gateway";
+import { DemeterAdapter } from "./service";
+export declare const DEMETER_PATH = "/v1/demeter";
+export interface GatewayDemeterOptions {
+    readonly baseUrl: string;
+    readonly auth: LoginBearer;
+    readonly fetch?: typeof globalThis.fetch | undefined;
+}
+export declare function gatewayDemeter(opts: GatewayDemeterOptions): Layer.Layer<DemeterAdapter>;

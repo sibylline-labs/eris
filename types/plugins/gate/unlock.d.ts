@@ -1,0 +1,181 @@
+/**
+ * unlock.ts — `eris gate check --unlock <merge|deploy|effect>` and `gate ci`'s unlock leg: whether
+ * a one-way action on the registered surfaces a change crosses may proceed without a human.
+ *
+ * The bar for each crossed surface is the repo's `one_way_unlock.<action>`, read from the registry at
+ * the merge-base so a PR never sets its own bar, ∪ the active posture's `signoff.raise` (doctrine
+ * only raises) ∪, for a merge under a posture with a `review` block, the review gates
+ * `unlockReviewGates` resolves (the funnel `eris acp review` uses too) ∪ `posture-check`. A surface that does not list `<action>` stays human-signed, whatever
+ * the posture raises. It unlocks when:
+ *
+ *   the posture sets `signoff.unlock: on`;
+ *   every bar gate's latest receipt passes and is bound to the PR head: its `git` artifact's commit is
+ *     the head, or an ancestor of it with only gate notes changed since (git.ts `commitBoundToHead`);
+ *     a review gate (`isReviewGate`) passes only on a review-report@1, qualified or not; a qualifier
+ *     this build cannot judge never passes, and review-report evidence reads blocking unless `reviews`
+ *     is supplied; an external review gate (`EXTERNAL_REVIEW_GATES`, `linear-review`) carries no
+ *     report: it binds to the head through its one `pr: <N> @ <sha>` evidence line, and takes only
+ *     the `:clean` qualifier;
+ *   the surface's ledger issue holds a passing `audit-surfaces` receipt younger than `audit_ttl`, fewer
+ *     than `change_budget` `unlocked-<action>` receipts since it, and an announcement for this head
+ *     (or `--announce` writes it now, re-reading the lock first);
+ *   the surface is not locked;
+ *   no hard rule applies: a deploy to a system another owner holds, or a data-destroying effect,
+ *     never unlocks (constants, never config);
+ *   the diff touches no governance file: the registry, a registered vocabulary or a registered review
+ *     skill (either side). Such a diff sets the bar itself, so it always reads human, and the monotone
+ *     rows against the merge-base are printed and named in the reason; a wider row no human
+ *     `surface-widen` receipt covers is its own reason.
+ *
+ * A merge first reads the change's door (`mergeDoor`): the bar is for one-way doors only. A two-way
+ * merge prints `@door two-way` and `@unlock not-needed` unless it is a governance diff, a crossed
+ * surface is locked, or the posture holds two-way doors for a human. A one-way merge whose
+ * `adversarial-review` has no receipt bound to the head prints, on the human path only, the
+ * `@dispatch` row that launches that review loop (`REVIEW_DISPATCH`), so the merging actor runs it;
+ * likewise a bar `linear-review` prints the `eris gate linear-review` row (`LINEAR_REVIEW_DISPATCH`).
+ * A review already recorded at the head, or naming no commit, is never re-dispatched.
+ *
+ * Anything short of that falls back to a human: the issue's latest `door-signoff` signs it when it
+ * passes with a human `--authorized` grant (never `doctrine:`), is bound to the PR head as a bar gate
+ * is, carries a `door: <action>` evidence line (plus `hard-rule: <id>` when overriding a hard rule);
+ * else `gate-unlock-human`, naming every reason.
+ */
+import { type DoctrinePolicy, type DoctrineRead, type GateActor, type GateReceipt, type GatesEndpoint, type SurfacesFile, type RetryOpts } from "../../packages/gates-contract/src/index";
+import { type Git } from "./git";
+import type { GateReviews, ReceiptLink } from "./index";
+import { UNLOCKED_GATES, type UnlockAction } from "./ledger";
+import { type Signoff } from "./monotone";
+import { type MatchedSurface } from "./registry";
+export { UNLOCKED_GATES, type UnlockAction };
+/** Every bar holds posture-check: the diff itself passed the surface posture gate. */
+export declare const ALWAYS_UNLOCK_GATES: readonly ["posture-check"];
+/** The gate an audit-surfaces baseline is recorded under, on the surface's ledger issue. */
+export declare const AUDIT_GATE = "audit-surfaces";
+/** An effect kind with any of these segments destroys data, so it never unlocks. */
+export declare const DATA_DESTROYING: readonly ["drop", "delete", "truncate", "destroy", "purge", "wipe"];
+/** The id a sign-off names to override the hard rule on `action` (`hard-rule: <id>`). */
+export declare const HARD_RULE_IDS: {
+    readonly deploy: "foreign-deploy";
+    readonly effect: "data-destroying-effect";
+};
+/** The qualifier that requires a strict `PASS`: an `AMENDED` pass is not clean. */
+export declare const CLEAN_QUALIFIER = "clean";
+/** The R0 gate whose human-granted artifact approves the wider monotone rows it carries verbatim. */
+export declare const SURFACE_WIDEN = "surface-widen";
+/** The gate whose receipt names the change's door (`door: one-way (+1 -0 ~1)`). */
+export declare const DEFINE_FUTURE = "define-future";
+/** The review loop a one-way merge dispatches when its bar lacks it. */
+export declare const REVIEW_DISPATCH: {
+    readonly gate: "adversarial-review";
+    readonly loop: "adversarial-review";
+    readonly runtime: "opencode";
+    readonly pool: "neon";
+};
+/** The external Linear Review a one-way merge dispatches when its bar holds `linear-review` without a passing head-bound receipt. */
+export declare const LINEAR_REVIEW_DISPATCH: {
+    readonly gate: "linear-review";
+};
+/** The `eris gate linear-review` command a missing Linear Review on a one-way merge dispatches; `<N>` when the PR is not known. */
+export declare function linearReviewDispatch(issue: string, pr: number | undefined): string;
+export interface MergeDoor {
+    readonly door: "one-way" | "two-way";
+    /** What decided it: `define-future`, `define-future <status>`, `rung <R> (<class>)` or `unclassified`. */
+    readonly source: string;
+}
+/**
+ * The door of a merge. Every signal can only close it, so it reads two-way only when all say
+ * two-way.
+ */
+export declare function mergeDoor(input: {
+    readonly defineFuture: {
+        readonly receipt: GateReceipt;
+        readonly status: string;
+        readonly bytes?: Uint8Array | undefined;
+    } | undefined;
+    /** Every define-future receipt on the issue, with the bytes it was recorded over (null: none verifies; a skip records none). */
+    readonly defineFutures?: ReadonlyArray<{
+        readonly receipt: GateReceipt;
+        readonly bytes: Uint8Array | null;
+    }> | undefined;
+    readonly classed: ReadonlyArray<GateReceipt>;
+    readonly policy: DoctrinePolicy | null | undefined;
+    readonly posture: string | undefined;
+    readonly crossings: ReadonlyArray<string>;
+}): MergeDoor;
+/**
+ * A define-future door line that names a one-way door: labelled `one-way`, or any of whose counts,
+ * wherever they sit on the line (`(+1 -1 ~0)`, `(+1 −1 ~0)`, `(edges +3 -1 ~0, nodes +0 -0 ~0)`),
+ * shows a removal or a change, whatever its label (`-`, `−` (U+2212), or `~` above 0).
+ */
+export declare function oneWayDoorLine(line: string): boolean;
+/** The `eris loop launch` command a missing review on a one-way merge dispatches; `cwd` is shell-quoted. */
+export declare function reviewDispatch(issue: string, cwd: string): string;
+/** The one action `gate ci` judges. */
+export type CiAction = "merge";
+export interface UnlockInput {
+    readonly ep: GatesEndpoint;
+    readonly issue: string;
+    readonly action: UnlockAction;
+    /** The PR's base ref or sha: the bar's registry is read at the merge-base of it and HEAD. */
+    readonly base: string;
+    /** The PR head the receipts must be bound to: omitted defaults to the checkout's HEAD. */
+    readonly headSha?: string | undefined;
+    /** The pull request number, named in a `linear-review` dispatch row (`<N>` when absent). */
+    readonly pr?: number | undefined;
+    /** The registry path, relative to the repo root. */
+    readonly registry: string;
+    /** For `deploy`: the `owner/repo` that owns the deployed system (hard rule: must match origin). */
+    readonly target?: string | undefined;
+    /** For `effect`: the effect kind (hard rule: never contains a data-destroying segment). */
+    readonly effectKind?: string | undefined;
+    /** Receipt comment ids that must be present in the issue's listing before judging (`--expect`). */
+    readonly expect?: ReadonlyArray<string> | undefined;
+    readonly expectDelaysMs?: ReadonlyArray<number> | undefined;
+    readonly sleep?: ((ms: number) => Promise<void>) | undefined;
+    readonly cwd: string;
+    readonly g: Git;
+    /** The posture's source: its name and its read. */
+    readonly doctrine: {
+        readonly file: string;
+        readonly read: DoctrineRead | null;
+    };
+    /** Distribution review-report judging (`gatePlugin({ reviews })`); absent fails closed as `blocking`. */
+    readonly reviews?: GateReviews | undefined;
+    readonly now: Date;
+    /** The 429 policy of the receipt reads. */
+    readonly readRetry: RetryOpts;
+    /** Set (`--announce`): an `unlocked` decision records its `unlocked-<action>` receipts. */
+    readonly announce?: {
+        readonly actor: string;
+        readonly actorInfo?: GateActor | undefined;
+        readonly writeRetry: RetryOpts;
+        readonly receiptLink?: ReceiptLink | null | undefined;
+    } | undefined;
+    readonly out: (line: string) => void;
+    readonly warn: (line: string) => void;
+}
+export type Decision = "unlocked" | "human-signed" | "not-needed";
+/**
+ * The bar's gates for one surface and action, and whether the surface does not list the action at all.
+ * `review` is what the posture's review funnel asks for; a gate the bar already holds, qualified or not, is not added twice.
+ */
+export declare function unlockBar(surface: Pick<MatchedSurface, "name" | "one_way_unlock">, action: UnlockAction, raise: Readonly<Record<string, Partial<Record<UnlockAction, ReadonlyArray<string>>>>> | undefined, review?: ReadonlyArray<string>): {
+    readonly gates: readonly string[];
+    readonly unlisted: boolean;
+};
+/** The hard rule that keeps this action with a human whatever the evidence, or null. */
+export declare function hardRule(action: UnlockAction, facts: {
+    readonly target?: string | undefined;
+    readonly effectKind?: string | undefined;
+    readonly origin: string | null;
+}): string | null;
+/** `30d` / `720h` in milliseconds. */
+export declare function ttlMs(ttl: string): number;
+/**
+ * The registry committed at `rev`, decoded; null only when `rev`'s tree has no such path. Any other git
+ * failure refuses (`gate-unlock-unresolved`): read as "no registry", it would pass a surface diff.
+ */
+export declare function registryAt(g: Git, top: string, rev: string, path: string): Promise<SurfacesFile | null>;
+/** The issue's latest receipt for `gate` and, when it is a passing human-granted one, its artifact bytes. */
+export declare function humanSignoff(input: Pick<UnlockInput, "ep" | "g" | "cwd" | "readRetry" | "reviews">, issue: string, gate: string): Promise<Signoff>;
+export declare function checkUnlock(input: UnlockInput): Promise<Decision>;
