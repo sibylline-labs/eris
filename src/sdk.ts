@@ -110,10 +110,11 @@ export type {
   ReviewFreshness,
   ReviewFreshnessRequest,
 } from "../plugins/gate";
-export { gatePlugin, gateRows, linearReviewHandler } from "../plugins/gate";
+export { gatePlugin, gateRows, linearReviewHandler, parityHandler } from "../plugins/gate";
 export { GateFailure } from "../plugins/gate/failure";
 export type { GateDeps } from "../plugins/gate/gate";
 export type { LinearReviewDeps, LinearReviewIo } from "../plugins/gate/linear-review";
+export type { ParityDelta, ParityDeps, ParityInputMode, ParityMode, ParityRecordResult, ParityReport } from "../plugins/gate/parity";
 export type { EvidenceInput as GateEvidenceInput, Recorded as GateRecorded } from "../plugins/gate/record";
 export type { GateMonotoneInput, GateRecordReceiptInput } from "../plugins/gate/sdk-helpers";
 export type { GateReviewReport, ReviewMainState } from "eris/gates-contract";

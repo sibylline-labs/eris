@@ -96,10 +96,10 @@ import { type BurdenRubric, burdenOf, type EvidenceKind, owedBy, unmet } from ".
 import { precondition, stop, unwrap } from "./failure";
 import { effectiveClass } from "./floor";
 import { frontendTouch } from "./frontend";
-import { DEPLOYED, FIRST_CONTACT, INGRESS_LINE, shapeGap } from "./shape";
+import { DEPLOYED, FIRST_CONTACT, INGRESS_LINE, PARITY, shapeGap } from "./shape";
 import { type Git, repoRoot } from "./git";
 import type { GateDefaults, GateReviews, PulledTree } from "./index";
-import { judgeImpact } from "./impact";
+import { activeReplaces, judgeImpact, undeclaredReplaces } from "./impact";
 import { BLEED_REDUCING, type DoorLadder, DOOR_SIGNOFF, doorRung, RUNG_MEANS } from "./ladder";
 import { knownActors, skipGate, validateTarget } from "./record";
 import { gitSurfaceBar, remediateRow, stateOf, type SurfaceBar } from "./remediate";
@@ -534,6 +534,8 @@ const CHECK_FIX =
   "@impact below: record the class again at the computed floor or above (--impact), or with a human --authorized grant.\n" +
   "  undeclared: record final-gates again, which declares each added door so 'deployed' owes its first-contact.\n" +
   "  refused: the change weakens or leaves ungoverned an external door; fix the door named.\n" +
+  "@parity undeclared: declare each replaced target with 'replaces: <ref>' (or record final-gates again), or clear false positives with 'replaces: none <reason>'.\n" +
+  "parity: run 'eris gate parity' and record a passing parity receipt carrying 'mode:', 'corpus:', 'diff:', 'waived:', 'tests-transferred:', and 'e2e:'; SKIPPED never meets it.\n" +
   "first-contact: record one real delivery from the real sender, after the deploy (--evidence 'delivery: <id>', 'status: <code>',\n" +
   "  'log: <line>', 'effect: <downstream effect>'); SKIPPED never meets it.\n" +
   "unclassified: apply user-impact@1 and record a gate (understand-scope) with --impact U0|U1|U2|U3.\n" +
@@ -585,7 +587,7 @@ export async function checkGates(input: CheckInput): Promise<void> {
   const floorChecked = input.gates.some((g) => (FLOOR_GATES as readonly string[]).includes(g));
   const contactOwed = input.gates.includes(DEPLOYED) || input.gates.includes(FIRST_CONTACT);
   const forbid = input.forbid ?? [];
-  const wanted = new Set<string>([...input.gates, ...forbid, ...(contactOwed || floorChecked ? [FIRST_CONTACT] : []), ...(floorChecked ? [...REQUIREMENTS, DOOR_SIGNOFF, BLEED_REDUCING] : [])]);
+  const wanted = new Set<string>([...input.gates, ...forbid, ...(contactOwed || floorChecked ? [FIRST_CONTACT] : []), ...(floorChecked ? [...REQUIREMENTS, PARITY, DOOR_SIGNOFF, BLEED_REDUCING] : [])]);
   const classed: { receipt: GateReceipt; at: string }[] = [];
   const issueReceipts: GateReceipt[] = [];
   const gitRepos = new Set<string>();
@@ -620,6 +622,8 @@ export async function checkGates(input: CheckInput): Promise<void> {
   const posture = input.applyModes === true ? activePosture(doctrine) : undefined;
   const finalChecked = input.gates.includes("final-gates");
 
+  const issueList = c.input.issueReceipts ?? [];
+  const parityOwed = activeReplaces(issueList).size > 0;
   const failing: string[] = [];
   const carried: GateEvidence[] = [];
   const owed: { gate: string; kinds: EvidenceKind[]; lacking: EvidenceKind[] }[] = [];
@@ -632,7 +636,7 @@ export async function checkGates(input: CheckInput): Promise<void> {
     }
     let l = latest.get(gate);
     let s = await statusOf(c, l, doctrine);
-    if (mode === "off" && posture !== undefined && input.doctrine !== undefined && (s.status === "missing" || s.status === "doctrine-stale")) {
+    if (mode === "off" && !(gate === PARITY && parityOwed) && posture !== undefined && input.doctrine !== undefined && (s.status === "missing" || s.status === "doctrine-stale")) {
       const key = modeSource(posture.policy, gate)?.key ?? `gates.${gate}`;
       // Past the cutover the store refuses a doctrine: skip; the org's policy is the authority.
       if (cutOver) {
@@ -751,20 +755,33 @@ export async function checkGates(input: CheckInput): Promise<void> {
     const { cls: claimed, ignored } = effectiveClass(classed.map((x) => x.receipt));
     for (const i of ignored) input.warn(`WARN ${i.gate} receipt lowers ${input.issue} from ${i.from} to ${i.to} without --authorized; ignored`);
     const change = (await input.changeImpact?.({ cwd: input.cwd, base: input.head?.base ?? "origin/main", env: input.g.env })) ?? null;
-    const impact = change === null ? undefined : judgeImpact(change, claimed, classed.map((x) => x.receipt), c.input.issueReceipts ?? []);
+    const impact = change === null ? undefined : judgeImpact(change, claimed, classed.map((x) => x.receipt), issueList);
     if (change !== null && impact !== undefined) {
       input.out(`@impact\t${impact.status}\t${change.floor ?? "-"}`);
       failing.push(...impact.failing);
     }
+    const undeclaredParity = change === null ? [] : undeclaredReplaces(change, issueList);
+    if (undeclaredParity.length > 0) {
+      input.out(`@parity\tundeclared\t${undeclaredParity.join(",")}`);
+      failing.push(`@parity undeclared: the change replaces target(s) no receipt declares: ${undeclaredParity.join(", ")}`);
+    }
     const cls = impact === undefined ? claimed : impact.held;
     if (cls === undefined) {
+      if (parityOwed) {
+        const judged = await statusOf(c, latest.get(PARITY), doctrine);
+        if (!input.gates.includes(PARITY)) input.out(`${PARITY}\t${judged.status}\t${latest.get(PARITY)?.receipt.verdict ?? "-"}`);
+        if (judged.status !== "pass") {
+          failing.push(`declared replacement: ${PARITY} (${judged.status}${judged.why !== undefined ? `: ${judged.why}` : ""})`);
+        }
+      }
       input.out("@floor\tunclassified\t-");
       failing.push("no user-impact class proposed (apply user-impact@1 and record understand-scope with --impact U0|U1|U2|U3)");
     } else {
       const passing = new Set<string>();
       const statuses = new Map<string, GateStatus>();
       const whys = new Map<string, string>();
-      for (const req of REQUIREMENTS) {
+      const candidates: readonly string[] = parityOwed ? [...REQUIREMENTS, PARITY] : REQUIREMENTS;
+      for (const req of candidates) {
         const judged = await statusOf(c, latest.get(req), doctrine);
         statuses.set(req, judged.status);
         if (judged.status === "incomplete" && judged.why !== undefined) whys.set(req, judged.why);
@@ -772,7 +789,7 @@ export async function checkGates(input: CheckInput): Promise<void> {
       }
       // Each requirement of the class reads as its own row; one already named in the gates printed above.
       const raise = posture?.policy?.user_impact?.[cls];
-      const required = requirementsFor(cls, raise);
+      const required: string[] = [...requirementsFor(cls, raise), ...(parityOwed ? [PARITY] : [])];
       // A page change owes a driven page: a log alone cannot show a browser ran.
       const e2e = latest.get("e2e")?.receipt;
       if (required.includes("e2e") && e2e !== undefined && passing.has("e2e") && !e2e.evidence.some(isGateMediaEvidence)) {

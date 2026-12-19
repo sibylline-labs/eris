@@ -1773,7 +1773,8 @@ number (each exit 1, before anything is read); or a value is wrong once read: an
 not `ABC-123`-shaped, a gate name that is not kebab-case, a `--verdict` other than `PASS`, `AMENDED` or
 `BLOCKING` (a skip is `eris gate skip`), an `--impact` other than `U0`-`U3`, an `--effort` other than
 `low`, `medium`, `high` or `max`, a blank `--authorized` or `--reason`, a `--reason` under 12
-characters, an unrecognised screenshot or video extension, or a reserved `unlocked-*` gate (exit 2).
+characters, an unrecognised screenshot or video extension, a reserved `unlocked-*` gate, or an invalid
+`eris gate parity` `--mode`, `--input-mode`, `--timeout`, or unquoted/blank command (exit 2).
 Nothing was sent. The block's `fix:` names the usage ([GATE.md](GATE.md)).
 
 ### gate-profile-unknown
@@ -1841,8 +1842,9 @@ it is a comment on this issue (`eris gate record` printed it). Exit 3.
 At least one gate `eris gate check` judged does not pass: a row reads `missing`, `bad-digest`,
 `blocking`, `incomplete`, `review-stale`, `unresolved`, `drift`, `unauthorized-skip`, `doctrine-stale`
 or `forbidden`, the `burden` row reads `unmet`, a `deployed` check on a declared ingress has no passing
-`first-contact`, `@impact` reads `refused`, `below` or `undeclared`, the user-impact floor is `unmet`
-or `unclassified`, a
+`first-contact`, `@impact` reads `refused`, `below` or `undeclared`, `@parity` reads `undeclared`,
+the user-impact floor is `unmet` (including a missing, skipped, or incomplete `parity` receipt when
+an active `replaces:` target is declared) or `unclassified`, a
 door at the first rung has no human sign-off, `@remediate` reads `violated` or `hand-off`, or
 `@asks` reads `open`. The block names each, and its `fix:` says what clears each status
 ([GATE.md](GATE.md#statuses)). Exit 3.
@@ -2011,6 +2013,32 @@ same request and never posts a second `@linear review` for the head. Exit 3.
 
 The pull request's head moved while its review was pending, so the review in flight is of a stale
 head. Re-run at the new head. Exit 3.
+
+### gate-parity-diff
+
+`eris gate parity --mode identical` found one or more deterministic differences between `--old` and
+`--new` across the corpus. If `--out` was given, the diff report was still written there for
+inspection. Fix the replacement so both outputs match, pass `--normalize <cmd>` for non-semantic
+differences (such as timestamps), or switch to `--mode redesign` and cite each intentional delta
+when recording the `parity` receipt ([GATE.md](GATE.md#parity)). Exit 3.
+
+### gate-parity-runner-failed
+
+`--old`, `--new`, or `--normalize` failed during `eris gate parity`: non-zero exit status, killed by
+a signal, exceeded `--timeout`, or failed to spawn. The check fails closed rather than comparing
+empty stdout from failing commands. Verify each command exits 0 on every corpus record and re-run.
+Exit 3.
+
+### gate-parity-corpus-invalid
+
+The `--corpus` file handed to `eris gate parity` held zero non-empty records. An empty corpus proves
+nothing and fails closed. Provide at least one JSON value or non-empty line in the corpus file and
+re-run. Exit 3.
+
+### gate-parity-output-unwritable
+
+`eris gate parity --out <path>` could not create or write the markdown artifact file. Pass a writable
+path to `--out` and re-run. Exit 3.
 
 ### asks-listing-truncated
 

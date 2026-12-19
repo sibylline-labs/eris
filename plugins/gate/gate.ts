@@ -26,23 +26,26 @@ import {
   type GateUserImpact,
   type GateVerdict,
   type GatesEndpoint,
+  listReceipts,
   readDoctrineFile,
   readProfiles,
   type RetryOpts,
+  retryRateLimited,
   UNLOCK_ACTIONS,
 } from "eris/gates-contract";
 import { CliExit, groupArgs, readArgs, renderFailureBlock, type Row, type VerbContext, type VerbHandler } from "../../src/cli/plugin";
 import { resolveActor } from "./actor";
 import { readBurdenRubric } from "./burden";
-import { checkGates } from "./check";
-import { GateFailure, stop, usage } from "./failure";
+import { checkGates, receiptsOfListing } from "./check";
+import { GateFailure, stop, unwrap, usage } from "./failure";
 import { type Git, liveGit, memoReads } from "./git";
-import { ingressEvidence, isFloorGate, refuseBelowFloor } from "./impact";
+import { ingressEvidence, isFloorGate, parseReplacesLines, refuseBelowFloor, replacesEvidence } from "./impact";
 import { DEFAULT_GATE_SUBCOMMAND_ROWS, type GateDefaults, type GateRows, gateRows, type PulledTree, type ReceiptLink, type ResolvedGateActor } from "./index";
 import { readLadder } from "./ladder";
 import type { UnlockAction } from "./ledger";
 import { resolveMandateRecord, resolveMandateSkip } from "./mandate";
 import { type EvidenceInput, readReviewReportFile, recordGate, skipGate, type WriteRun } from "./record";
+import { evidenceLines } from "./shape";
 import { storeEndpoint } from "./store";
 import { discoverPathsSurfaces } from "./surfaces";
 import { checkUnlock } from "./unlock";
@@ -67,6 +70,7 @@ function gateUsage(defaults: GateDefaults): string {
     monotone: { row: DEFAULT_GATE_SUBCOMMAND_ROWS["gate monotone"] },
     schema: { row: DEFAULT_GATE_SUBCOMMAND_ROWS["gate schema"] },
     "linear-review": { row: DEFAULT_GATE_SUBCOMMAND_ROWS["gate linear-review"] },
+    parity: { row: DEFAULT_GATE_SUBCOMMAND_ROWS["gate parity"] },
   };
   const extra = Object.entries({ ...defaultSubs, ...(defaults.subcommands ?? {}) }).map(([sub, def]) =>
     def.usageLine !== undefined ? `  ${def.usageLine}` : `  ${sub.padEnd(7)} ${def.row.usage ?? ""}\n                          ${def.row.summary}`,
@@ -438,7 +442,17 @@ async function runRecord(rows: GateRows, args: string[], ctx: VerbContext, defau
       ? await defaults.changeImpact({ cwd: v.cwd, base: fl["--base"] ?? "origin/main", env: ctx.env })
       : null;
   refuseBelowFloor(impact, change, fl["--authorized"]);
-  const texts = isFloorGate(gate) ? [...given, ...ingressEvidence(change, given)] : given;
+  let addedReplaces: string[] = [];
+  if (isFloorGate(gate) && (change?.replaces?.length ?? 0) > 0) {
+    const givenDecl = parseReplacesLines(evidenceLines(given));
+    if (!(givenDecl.noneDeclared && givenDecl.targets.size === 0)) {
+      const ep = await v.endpoint();
+      const listing = unwrap(await retryRateLimited(() => listReceipts(ep, fl["--issue"]!), v.retry(RECORD_RETRY_DELAYS_MS, RECORD_RETRY_MAX_WAIT_MS)));
+      const prior = receiptsOfListing(listing.receipts).filter((r) => r.issue === fl["--issue"]!);
+      addedReplaces = replacesEvidence(change, given, prior);
+    }
+  }
+  const texts = isFloorGate(gate) ? [...given, ...ingressEvidence(change, given), ...addedReplaces] : given;
   const evidence: EvidenceInput[] = [
     ...texts.map((content): EvidenceInput => ({ kind: "text", content })),
     ...FILE_EVIDENCE.flatMap((kind) => (fl[`--${kind}`] ?? []).map((path): EvidenceInput => ({ kind, path }))),
@@ -676,6 +690,7 @@ export function gateHandler(defaults: GateDefaults = {}, deps: GateDeps = {}): V
       const custom = defaults.subcommands !== undefined && Object.hasOwn(defaults.subcommands, g.sub) ? defaults.subcommands[g.sub] : undefined;
       if (custom !== undefined) return await custom.run(g.rest, ctx);
       if (g.sub === "linear-review") return await (await import("./linear-review")).linearReviewHandler(defaults, deps)(g.rest, ctx);
+      if (g.sub === "parity") return await (await import("./parity")).parityHandler(defaults, deps)(g.rest, ctx);
       if (g.sub === "monotone") return await (await import("./subcommands")).monotoneHandler(defaults, deps)(g.rest, ctx);
       if (g.sub === "schema") return await (await import("./subcommands")).schemaHandler(defaults, deps)(g.rest, ctx);
       ctx.stderr.write(`ERROR Unknown gate command: ${g.sub}\n`);

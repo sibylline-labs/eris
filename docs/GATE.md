@@ -13,6 +13,7 @@ eris gate ci     [--event <file>] [--registry <path>]
 eris gate monotone  --base <ref> [--registry <file>] [--issue <KEY>]
 eris gate schema    [profiles|ladder|review-report|surfaces]
 eris gate linear-review --issue <KEY> --pr <N> [--repo <owner/repo>] [--wait|--no-wait] [--timeout <sec>] [--poll <sec>] [--no-request] [--dry-run] [--actor <who>]
+eris gate parity    --old <cmd> --new <cmd> --corpus <file.jsonl> --mode identical|redesign [--normalize <cmd>] [--out <path>] [--input-mode stdin|arg] [--timeout <sec>]
 eris gate remediate --issue <KEY> --on final-gates-fail|unlock-gate-fail [--doctrine <file>] [--cwd <dir>] [--actor <who>]
 
 eris surface lock   <name> --reason <why> --authorized <grant> [--registry <path>]
@@ -53,11 +54,12 @@ file, and appends one `gate-receipt@v2` record. stdout is the new comment's id, 
   omitted: `record` derives `PASS` or `BLOCKING` from the report's findings, reviewer independence,
   actor binding, and refutation endorsements across the issue's prior receipts.
 - In a build that computes a change's impact ([A distribution's gate](#a-distributions-gate)), the
-  class and the external doors are read from the diff since `--base` (default `origin/main`): an
-  `--impact` below the computed floor is refused before anything is sent (`gate-impact-below-floor`)
-  unless `--authorized` carries a human grant, and a floor gate's receipt (`final-gates`,
-  `user-impact`) gains one `ingress: <door>` line per door the change adds or widens, so the `deployed`
-  check owes its `first-contact` after the merge.
+  class, external doors, and replaced targets are read from the diff since `--base` (default
+  `origin/main`): an `--impact` below the computed floor is refused before anything is sent
+  (`gate-impact-below-floor`) unless `--authorized` carries a human grant; a floor gate's receipt
+  (`final-gates`, `user-impact`) gains one `ingress: <door>` line per door the change adds or widens
+  (so `deployed` owes its `first-contact`), and one `replaces: <ref>` line per detected replacement
+  not already declared on the issue (unless `replaces: none <reason>` is explicitly declared).
 - `--mandate <handle>` (or `ERIS_MANDATE` when `--authorized` is absent and `--review-report` carries
   one unendorsed refuted `blocking`/`major` finding with no open `blocking`/`major` findings):
   validates handle shape, `session:<id>` actor, and canonical
@@ -147,15 +149,17 @@ receipt per gate, by the store's time, decides. Exit 0 when every row passes, 3 
 
 ### Evidence shapes
 
-A verdict alone does not show that a merged change is live. Three gates are held to the lines their
-receipt carries, read from its text evidence (`--evidence`) and its artifact, a leading `- ` and
-backticks ignored, keys matched case-insensitively at the start of a line:
+A verdict alone does not show that a merged change is live or that a replacement preserves incumbent
+behavior. Four gates are held to the lines their receipt carries, read from its text evidence
+(`--evidence`) and its artifact, a leading `- ` and backticks ignored, keys matched
+case-insensitively at the start of a line:
 
 | Gate | Lines a passing receipt carries |
 |---|---|
 | `zero-downtime` | `skew old->new: <result>` (an old caller against the new callee) and `skew new->old: <result>` (a new caller against the old callee), plus `enforced-by: preflight\|fallback\|atomic <how>`: the deploy path refuses the wrong order, the caller falls back when the new callee is absent, or both ship as one deploy unit. A stated order ("deploy A, then B") is not enforcement. |
 | `first-contact` | `delivery: <id>`, `status: <code>`, `log: <line>`, `effect: <downstream effect>`: one real delivery from the real sender, accepted. |
 | `deployed` | `merge: <sha>`, one `version: <unit> <sha>` per deployed unit, each SHA the merge's (either a prefix of the other), and `smoke: pass <what ran>`. Or, for a repo with no deploy step, one `deploy: none <why>`. |
+| `parity` | `mode: identical\|redesign`, `corpus: <N inputs, source>`, `diff: <0\|delta summary>`, `waived: <none\|delta -> ref>`, `tests-transferred: <summary>`, and `e2e: <run + observed output>`. In `identical` mode `diff` must be `0` or `none` and `waived` must be `none`; in `redesign` mode every non-zero diff requires an explicit `<delta> -> <decision/issue ref>` waiver (never `none` or uncited). |
 
 Any receipt on the issue whose evidence carries an `ingress: <name>` line declares a new public
 ingress (a webhook, an OAuth callback, a vendor push), and the issue then owes `first-contact`
@@ -163,6 +167,13 @@ whatever its class. It is owed after the deploy, because a real delivery needs t
 check that names a floor gate (as `--profile` and `gate ci` do) reads it `deferred` until it passes,
 and a check that names `deployed` (or `first-contact` itself) fails until it passes; `SKIPPED` never
 meets it.
+
+Any receipt on the issue whose evidence carries an active `replaces: <target>` line (anything other
+than an explicit non-replacement `replaces: none <reason>` or `replaces: none (<why>)`; bare
+`replaces: none` fails closed) declares a migration or replacement and adds `parity` to the required
+pre-merge floor whatever the class: a floor check (`final-gates`, `user-impact`, `--profile`) prints
+a `parity` row and fails until a passing shaped `parity` receipt is recorded; `SKIPPED` (doctrine or
+human) never meets it.
 
 `deployed` is the issue's last door: `eris gate check --issue <KEY> --gates deployed` passes once what
 merged is what runs, and a declared ingress has accepted a real delivery.
@@ -195,9 +206,13 @@ After the gate rows, in this order:
   receipt at that class carries a human grant (the requirement rows are then the floor's), and
   `undeclared` when the change adds a door no receipt names on an `ingress:` line; recording
   `final-gates` again writes it. It never owes `first-contact` itself, which waits for `deployed`.
+- `@parity\tundeclared\t<refs>` when the check names a floor gate and `changeImpact.replaces` names
+  one or more replaced targets that no receipt declares (and no receipt clears with
+  `replaces: none <reason>`). Recording `final-gates` again auto-appends each undeclared target as
+  `replaces: <ref>`, which then requires a passing `parity` receipt on the pre-merge floor.
 - Naming a floor gate (`final-gates`, `user-impact`): one row per requirement of the issue's
-  user-impact class, then
-  `@floor\t<pass|unmet|unclassified>\t<class>`, then
+  user-impact class (plus `parity` whenever any receipt declares an active `replaces: <target>`),
+  then `@floor\t<pass|unmet|unclassified>\t<class>`, then
   `@door\t<rung>\t<class>`. The door's rung comes from the ladder file (`--ladder`, or the build's;
   none: U0/U1 at the auto rung and U2/U3 at the human-after rung), lifted by the posture's `lifts`
   on a bleed-reducing fix and capped by its `ceilings`. At the human-before rung the check fails
@@ -332,6 +347,38 @@ and its evidence lines are `pr: <N> @ <headSha>` (the head binding `--unlock` re
 <url>`, `findings: <n> open`, and one `finding: <severity> <id> <title>` per finding. stdout is one
 row, `linear-review\t<PASS|BLOCKING>\t<headSha>\t<n> open\t<receipt comment id>`, or one JSON
 object with `--output json`.
+
+## parity
+
+```bash
+eris gate parity --old <cmd> --new <cmd> --corpus <file.jsonl> --mode identical|redesign \
+  [--normalize <cmd>] [--out <path>] [--input-mode stdin|arg] [--timeout <sec>]
+```
+
+An offline, ephemeral migration-time differential runner. Rather than committing permanent
+`old(x) == new(x)` shadow tests into `tests/`, run `eris gate parity` against a corpus of real
+inputs, write its report to `--out`, and record the `parity` floor receipt against that artifact.
+
+- Each non-empty line in `--corpus` (JSONL or plain text) is fed to `--old` and `--new` via stdin
+  by default, or as the trailing argv operand under `--input-mode arg`. Commands are split into argv
+  arrays without invoking a shell, run with eris bearer environment variables stripped, bounded
+  concurrency (`ERIS_BATCH_CONCURRENCY`), and a per-command timeout (`--timeout`, default 30 s).
+- Optional `--normalize <cmd>` pipes each command's stdout through a normalizer before diffing (for
+  example, stripping timestamps or non-semantic whitespace).
+- Comparison is deterministic: when both outputs parse as JSON, objects are compared structurally
+  with sorted keys and arrays by index; otherwise, outputs are compared line by line with explicit
+  highlighting of added or removed header and collapsible delimiter markers (`+++`, `>>>`, `---`,
+  `<details>`, `</details>`, `<summary>`, `#`, `<!--`).
+- Any command failure (non-zero exit, signal, timeout, or spawn failure) fails closed
+  (`gate-parity-runner-failed`, exit 3), and an empty corpus fails closed
+  (`gate-parity-corpus-invalid`, exit 3).
+- stdout is `parity\t<pass|diff>\tmode=<mode>\tcorpus=<N>\tmatched=<M>\tdiffs=<D>` followed by
+  concise diff lines, or one JSON report object under `--output json`.
+- `--out <path>` writes a ready-to-record markdown artifact carrying `mode:`, `corpus:`, `diff:`,
+  and (when 0 diffs) `waived: none`, even when `identical` mode exits 3 (`gate-parity-diff`). In
+  `redesign` mode, diffs exit 0 so the artifact can be recorded with explicit
+  `--evidence "waived: <delta> -> <ref>"`, `--evidence "tests-transferred: ..."`, and
+  `--evidence "e2e: ..."` lines.
 
 ## remediate
 
@@ -567,17 +614,18 @@ in place of this build's gate plugin:
   `check --unlock --announce`;
 - `burdenSurfaces` overrides `--burden` surface resolution (for multi-leaf estates);
 - `changeImpact` (`ChangeImpactRequest` → `ChangeImpact | null`) reports what the diff since `base`
-  owes by the external doors it reaches: the lowest class it may claim (`floor`, with a one-line
-  `reason`), the doors it adds or widens (`ingress`) and what it must not merge with (`refusals`).
+  owes by the external doors it reaches and the targets it replaces: the lowest class it may claim
+  (`floor`, with a one-line `reason`), the doors it adds or widens (`ingress`), what it must not
+  merge with (`refusals`), and optional replaced targets (`replaces`, defaulting absent/empty).
   `null` makes no claim. A reader that cannot tell throws `GateFailure`, which stops the verb: an
-  unreadable change is never a pass. Without it, the class is the agent's own and an ingress is
-  declared by hand;
+  unreadable change is never a pass. Without it, the class is the agent's own and ingress or
+  replacement declarations are written by hand;
 - `receiptLink` builds an optional permalink for a receipt and notes it on stderr;
-- `subcommands` adds or overrides `eris gate <sub>` verbs (`monotone`, `schema`, and `linear-review`
-  are included by default and receive the distribution's `GateDefaults`, while colliding with the
-  built-in `record`, `skip`, `check` or `ci` is refused by `gateRows`), with `recordGateReceipt`,
-  `listGateReceipts`, `gateHumanSignoff`, `judgeGateMonotone`, `readGateLadder`,
-  `gateHandler`, `surfaceHandler`, `linearReviewHandler`, and `GateFailure` exported from `eris/sdk`
-  and pure evaluators exported from `eris/gates-contract`.
+- `subcommands` adds or overrides `eris gate <sub>` verbs (`monotone`, `schema`, `linear-review`,
+  and `parity` are included by default and receive the distribution's `GateDefaults`, while colliding
+  with the built-in `record`, `skip`, `check` or `ci` is refused by `gateRows`), with
+  `recordGateReceipt`, `listGateReceipts`, `gateHumanSignoff`, `judgeGateMonotone`, `readGateLadder`,
+  `gateHandler`, `surfaceHandler`, `linearReviewHandler`, `parityHandler`, and `GateFailure` exported
+  from `eris/sdk` and pure evaluators exported from `eris/gates-contract`.
 
 `loopPlugin` and `freshTree` compose the loop verbs the same way, and `examples/distribution` composes all three.

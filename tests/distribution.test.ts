@@ -145,6 +145,7 @@ describe("the package's exports", () => {
       "nodeRunner",
       "ok",
       "onPath",
+      "parityHandler",
       "parseGlobal",
       "pulledTree",
       "readArgs",
