@@ -220,9 +220,14 @@ describe("eris socrates consult --brief", () => {
     expect(requests.map((q) => new URLSearchParams(q.search).get("doc"))).toEqual(BRIEF_ORDER);
   });
 
-  it("skips a doc the org does not have with a WARN and the settings link, and prints the rest", async () => {
-    /** When a missing Canon aborts the brief, a project with no Canon can never be briefed; when the skip is silent, the reader assumes Canon said nothing; observed on stdout and stderr. */
-    answer = (d) => (d === "canon" ? problem(409, "conflict", "Conflict", { _links: { settings: { href: SETTINGS } } }) : d === "ka" ? problem(404, "not_found", "The org has no such doc in Linear yet") : Response.json(doc(d)));
+  it("skips docs the org does not have, summarizing absent 404 docs in one WARN while keeping settings WARNs", async () => {
+    /** When a missing Canon aborts the brief, a project with no Canon can never be briefed; when absent optional docs each emit multi-line 404 warnings, every brief spams stderr; observed on stdout and stderr. */
+    answer = (d) =>
+      d === "canon"
+        ? problem(409, "conflict", "Conflict", { _links: { settings: { href: SETTINGS } } })
+        : d === "ka" || d === "retro" || d === "practices"
+          ? problem(404, "not_found", "The org has no such doc in Linear yet")
+          : Response.json(doc(d));
     const r = await drive(["consult", "--brief", "--project", "P"]);
     expect(r.rc).toBe(0);
     expect(r.stdout).not.toContain("consult: canon");
@@ -230,7 +235,8 @@ describe("eris socrates consult --brief", () => {
     expect(r.stdout).toContain("<!-- eris socrates consult: one_pager https://docs.example.com/one_pager -->");
     expect(r.slugs).toEqual(["socrates-doc-unavailable", "socrates-doc-unavailable"]);
     expect(r.stderr).toContain(`canon is unavailable (HTTP 409 conflict): open ${SETTINGS} to change the setting`);
-    expect(r.stderr).toContain("ka is unavailable (HTTP 404 not_found): The org has no such doc in Linear yet");
+    expect(r.stderr).toContain("absent docs (not created yet): ka, retro, practices");
+    expect(r.stderr).not.toContain("HTTP 404 not_found");
   });
 
   it("lists the skipped docs under unavailable in the JSON record", async () => {
