@@ -20,7 +20,7 @@
  *    `GateDefaults`, while a distribution may override any of them through `GateDefaults.subcommands`.
  */
 
-import type { ContractFailure, GateActor, GateReviewReport, ReviewMainState, UClass } from "eris/gates-contract";
+import type { ContractFailure, GateActor, GateDoctrine, GateReviewReport, ReviewMainState, UClass } from "eris/gates-contract";
 import { definePlugin, type Row, type VerbContext, type VerbHandler } from "../../src/cli/plugin";
 import type { LinearReviewDeps } from "./linear-review";
 
@@ -29,10 +29,19 @@ export interface PulledTree {
   readonly doctrineFile: string;
   readonly profilesFile: string;
   readonly bundleSha: string;
+  /** How a build that resolves scoped policy chose these files; a receipt recorded on them carries it. */
+  readonly resolution?: PolicyResolution | undefined;
+  /** Whether `file` is the org's own policy on this machine: a `--doctrine` naming one reads `doctrineFile`, so it cannot pick another scope's. */
+  readonly owns?: ((file: string) => boolean) | undefined;
 }
 
-/** Optional directory and home overrides handed to `GateDefaults.pulled`. */
+/** The scope whose policy governs, and how many of its dials the org's floor holds. */
+export type PolicyResolution = Required<Pick<GateDoctrine, "scope" | "clamped_count">> & Pick<GateDoctrine, "mode">;
+
+/** What `GateDefaults.pulled` is asked for: optional directory and home overrides, and the issue the verb names. */
 export interface PulledTreeRequest {
+  /** The issue the verb acts on, which decides the scope in a build that resolves one. */
+  readonly issue?: string | undefined;
   readonly cwd?: string | undefined;
   readonly home?: string | undefined;
 }

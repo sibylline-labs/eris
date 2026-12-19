@@ -1,6 +1,6 @@
 /**
  * Distribution seams and parity behaviours on `gatePlugin(defaults)` and `eris/sdk`:
- * `resolveActor`, `burdenSurfaces`, `pulled(ctx, { cwd, home })`, function-form `ladderFile`,
+ * `resolveActor`, `burdenSurfaces`, `pulled(ctx, { cwd, home, issue })`, function-form `ladderFile`,
  * `receiptLink` (stderr note, store sha mismatch), `subcommands` dispatch
  * & built-in collision guard, `--asks` output on receipt listing failure, detached-worktree
  * `ls-remote` push fallback (and fail-closed on unreachable origin), oversized `final-gates.diff`
@@ -206,6 +206,45 @@ describe("GateDefaults seams", () => {
     expect(lock.code).toBe(0);
     expect(store[LEDGER]![0]!.payload.actor).toBe("session:house-42");
     expect(actorCalls).toEqual(["(auto)", "(auto)", "(auto)"]);
+  });
+
+  // admits: integration: a verb that drops the issue, or honours a --doctrine naming the org's unscoped file, judges the change under another scope's policy and the receipt says nothing of it; seen on the grant's refusal and the posted doctrine.
+  it("resolves the tree by the verb's issue, reads an owned --doctrine as the resolved one and stamps its scope", async () => {
+    const work = realpathSync(mkdtempSync(join(sandbox, "scoped-")));
+    const file = (name: string, text: string) => {
+      writeFileSync(join(work, name), text);
+      return join(work, name);
+    };
+    const doctrine = (mode: string) => `active: ci\n\n## ci\nCI\n- x\n\n\`\`\`yaml\npolicy:\n  gates:\n    e2e: ${mode}\n\`\`\`\n`;
+    const note = file("plan.md", "# plan\n");
+    const org = file("org.md", doctrine("off"));
+    const scoped = file("scoped.md", doctrine("on"));
+    const other = file("other.md", doctrine("off"));
+    const issues: (string | undefined)[] = [];
+    const resolution = { scope: "linear:team:11111111-2222-4333-8444-555555555555", mode: "complete", clamped_count: 2 } as const;
+    const defaults: GateDefaults = {
+      pulled: async (_ctx, req) => {
+        issues.push(req?.issue);
+        return { ok: true, value: { doctrineFile: scoped, profilesFile: file("profiles.yaml", "spine: [e2e]\n"), bundleSha: "0".repeat(12), resolution, owns: (f) => f === org } };
+      },
+    };
+    const deps = { cwd: work };
+    const recorded = (i: number) => store[ISSUE]![i]!.payload.doctrine;
+
+    expect((await runGate(["record", "plan-review", "--issue", ISSUE, "--verdict", "PASS", "--artifact", note, "--doctrine", "org.md"], defaults, deps)).code).toBe(0);
+    expect(recorded(0)).toMatchObject({ path: scoped, ...resolution });
+    const dodge = await runGate(["skip", "e2e", "--issue", ISSUE, "--reason", "the posture turns it off", "--authorized", "doctrine:ci", "--artifact", note, "--doctrine", org], defaults, deps);
+    expect({ code: dodge.code, err: dodge.err }).toEqual({ code: 3, err: expect.stringContaining("gate-skip-unauthorized") });
+
+    // A file the org does not own is the operator's own choice, and no scope chose it.
+    expect((await runGate(["record", "plan-review", "--issue", ISSUE, "--verdict", "PASS", "--artifact", note, "--doctrine", other], defaults, deps)).code).toBe(0);
+    expect(recorded(1)).toMatchObject({ path: other });
+    expect(recorded(1)).not.toHaveProperty("scope");
+
+    await runGate(["check", "--issue", ISSUE, "--profile", "spine"], defaults, deps);
+    await recordGateReceipt(makeCtx().ctx, defaults, { gate: "e2e", issue: ISSUE, verdict: "PASS", artifact: note, evidence: [], actor: "op@example.com" }, { home, ...deps });
+    expect(recorded(2)).toMatchObject(resolution);
+    expect(issues).toEqual(Array(5).fill(ISSUE));
   });
 
   // admits: boundary-io: receiptLink must append its stderr note and report a store sha256 mismatch, while the posted prose stays empty with or without it; observed across HTTP POST payload and stderr.

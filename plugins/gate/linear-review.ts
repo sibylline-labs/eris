@@ -31,7 +31,7 @@ import {
 import { readArgs, renderFailureBlock, type RunResult, type VerbContext, type VerbHandler } from "../../src/cli/plugin";
 import { GateFailure, precondition, usage } from "./failure";
 import { type GateDeps, linkNote, resolveActorWith, verbFor, writeRun } from "./gate";
-import { type Git, ok, remoteSlug, run } from "./git";
+import { type Git, ok, originSlug, run } from "./git";
 import { GATE_SUBCOMMAND_ROWS, type GateDefaults } from "./index";
 import { recordGate } from "./record";
 
@@ -222,9 +222,7 @@ const positive = (raw: string | undefined, flag: string, dflt: number): number =
 
 /** The `origin` remote's `owner/repo`. */
 async function originRepo(g: Git, cwd: string): Promise<string> {
-  const r = await run(g, cwd, ["remote", "get-url", "origin"]);
-  const slug = ok(r) ? remoteSlug(captured(r.stdout)) : null;
-  return slug ?? usage(`${ROW}: this checkout has no hosted origin to name the repository`, "Pass --repo <owner/repo>.");
+  return (await originSlug(g, cwd)) ?? usage(`${ROW}: this checkout has no hosted origin to name the repository`, "Pass --repo <owner/repo>.");
 }
 
 /** What a test substitutes for `linearReviewHandler` (the gate deps plus optional `gh`, clock or record fakes). */
@@ -241,7 +239,7 @@ export function linearReviewHandler(defaults: GateDefaults = {}, deps: LinearRev
       if (missing.length > 0) usage(`${ROW}: missing ${missing.join(", ")}`, `usage: eris ${ROW} ${GATE_SUBCOMMAND_ROWS[ROW].usage}`);
       if (!/^[1-9][0-9]{0,9}$/.test(f["--pr"]!)) usage(`${ROW}: --pr ${f["--pr"]}: not a pull request number`, "Pass --pr <N>.");
       if (f["--wait"] === true && f["--no-wait"] === true) usage(`${ROW}: --wait and --no-wait are exclusive`, "Pass one of them.");
-      const v = await verbFor(ctx, defaults, deps);
+      const v = await verbFor(ctx, defaults, deps, f["--issue"]);
       const repo = f["--repo"] ?? (await originRepo(v.g, v.cwd));
       if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo)) usage(`${ROW}: --repo ${repo}: not owner/repo`, "Pass --repo <owner/repo>.");
       const input: LinearReviewInput = {

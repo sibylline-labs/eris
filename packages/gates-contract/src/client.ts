@@ -20,7 +20,7 @@ import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import { HeraHttp, RateLimitedError } from "@sibylline-labs/hera/http";
-import { bundleChanges, computeGatesBundleSha, GATES_POLICY_CONTRACT_VERSION, GatesBundleSha, type GatesOrgBundle, GatesPolicyReply, GatesSettings, GatesSettingsReply } from "./bundle";
+import { bundleChanges, computeGatesBundleSha, decodeOrgBundleStrict, GATES_POLICY_CONTRACT_VERSION, GatesBundleSha, type GatesOrgBundle, GatesPolicyReply, GatesResolveReply, GatesSettings, GatesSettingsReply } from "./bundle";
 import { decodeResult } from "./decode";
 import {
   LINEAR_PATH,
@@ -39,6 +39,8 @@ import { type ContractFailure, fail, type Outcome, succeed } from "./failure";
 
 export const POLICY_PATH = "/v1/gates/policy";
 export const SETTINGS_PATH = "/v1/gates/settings";
+/** The policy that governs one issue and repo: `?issue=&repo=`. */
+export const POLICY_RESOLVE_PATH = "/v1/gates/policy/resolve";
 export const RECEIPTS_PATH = "/v1/gates/receipts";
 export const DOCTRINE_COMMENTS_PATH = "/v1/gates/doctrine-comments";
 export const ASSETS_PATH = "/v1/gates/assets";
@@ -324,6 +326,53 @@ export async function fetchOrgPolicy(ep: GatesEndpoint): Promise<Outcome<PulledP
     return succeed({ bundle: policy.value.bundle, settings: settings.value.settings, bundle_sha: sha });
   }
   return fail(unreachable("the org's policy could not be read as one bundle"));
+}
+
+/** The policy that governs one change, and how the server chose it (null: a server that resolves no scopes). */
+export interface ResolvedPolicy extends PulledPolicy {
+  readonly resolution: GatesResolveReply["resolution"] | null;
+}
+
+/**
+ * The policy for `issue` in `repo` (`GET /v1/gates/policy/resolve`) and the org's settings, as one version:
+ * the server applies the winning scope's override and the org's floor, so this client needs neither's rules.
+ * `bundle_sha` names the whole org policy, which a resolved bundle does not hash to; the bundle is decoded
+ * strictly instead, so a key this client cannot enforce is refused, never dropped.
+ *
+ * A server without the route answers 404 `not_found` and is read through `fetchOrgPolicy`, whose sha check
+ * refuses a policy that holds a floor or a scope this client does not know.
+ */
+export async function fetchResolvedPolicy(ep: GatesEndpoint, at: { readonly issue?: string | undefined; readonly repo?: string | undefined }): Promise<Outcome<ResolvedPolicy>> {
+  const what = "the policy resolution";
+  const query = new URLSearchParams();
+  if (at.issue !== undefined) query.set("issue", at.issue);
+  if (at.repo !== undefined) query.set("repo", at.repo);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const [answer, settings] = await Promise.all([
+      exchange(ep, { method: "GET", path: `${POLICY_RESOLVE_PATH}?${query}`, what, maxBytes: POLICY_REPLY_MAX_BYTES }),
+      getJson(ep, SETTINGS_PATH, "the org settings read", GatesSettingsReply, POLICY_REPLY_MAX_BYTES),
+    ]);
+    if (!answer.ok) return answer;
+    if (answer.value.status === 404 && answer.value.code === "not_found") {
+      const org = await fetchOrgPolicy(ep);
+      return org.ok ? succeed({ ...org.value, resolution: null }) : org;
+    }
+    if (!ok2xx(answer.value)) return fail(storeRefusal(answer.value, what, { receipt: true, issue: true }));
+    if (!settings.ok) return settings;
+    const reply = decoded(answer.value, what, GatesResolveReply);
+    if (!reply.ok) return reply;
+    if (reply.value.bundle_sha !== settings.value.bundle_sha) {
+      if (attempt === 0) continue;
+      return fail(unreachable(`the org's policy changed while it was read (${reply.value.bundle_sha} then ${settings.value.bundle_sha}); re-run the command`));
+    }
+    const bundle = decodeOrgBundleStrict(reply.value.bundle);
+    if (!bundle.ok) {
+      const keys = bundle.unsupportedKeys.length > 0 ? ` (${bundle.unsupportedKeys.join(", ")})` : "";
+      return fail(mismatch(`the gateway resolved a policy this eris cannot enforce${keys}`));
+    }
+    return succeed({ bundle: bundle.bundle, settings: settings.value.settings, bundle_sha: reply.value.bundle_sha, resolution: reply.value.resolution });
+  }
+  return fail(unreachable("the org's policy could not be read as one version"));
 }
 
 // --- the policy save and the doctrine-comment routes ----------------------------------------------

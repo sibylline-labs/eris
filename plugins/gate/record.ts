@@ -76,7 +76,7 @@ import { scanStrings } from "eris/outbound-scan";
 import { locateArtifact, rebuildEvidence } from "./artifact";
 import { precondition, stop, unwrap, usage } from "./failure";
 import { type Git, repoRoot } from "./git";
-import type { ReceiptLink } from "./index";
+import type { PulledTree, ReceiptLink } from "./index";
 
 /** What a write needs from its run: the store, git, where relative paths resolve from, the clock and the 429 policy. */
 export interface WriteRun {
@@ -85,6 +85,8 @@ export interface WriteRun {
   readonly cwd: string;
   readonly now: Date;
   readonly retry: RetryOpts;
+  /** The pulled tree: a receipt whose doctrine is its file carries its `resolution`. */
+  readonly pulled?: PulledTree | null | undefined;
 }
 
 /** Gate names and issue keys are checked before anything is hashed or sent. */
@@ -381,7 +383,13 @@ export async function recordGate(run: WriteRun, input: RecordInput): Promise<Rec
   const artifactBytes = readFileFor(run.cwd, input.artifact, "--artifact");
   const artifactSha = sha256Hex(artifactBytes);
   const located = await locateArtifact(run.g, run.cwd, input.artifact, artifactSha);
-  const doctrine = input.doctrine === undefined ? undefined : snapshotDoctrine(input.doctrine, input.doctrineBytes ?? readFileFor(run.cwd, input.doctrine, "--doctrine"));
+  const doctrine =
+    input.doctrine === undefined
+      ? undefined
+      : {
+          ...snapshotDoctrine(input.doctrine, input.doctrineBytes ?? readFileFor(run.cwd, input.doctrine, "--doctrine")),
+          ...(input.doctrine === run.pulled?.doctrineFile ? run.pulled.resolution : {}),
+        };
   const read = readEvidence(run.cwd, input.evidence, input.parsedReports);
   const reports = read.filter((e): e is Extract<ReadEvidence, { readonly kind: "review-report" }> => e.kind === "review-report");
   // A derived verdict judges each report as check will: bound to this record's actor, with the issue's known actors.

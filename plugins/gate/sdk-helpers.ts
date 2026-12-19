@@ -8,7 +8,7 @@
 import { type GateReceipt, type ListedReceipt, listReceipts, retryRateLimited } from "eris/gates-contract";
 import type { VerbContext } from "../../src/cli/plugin";
 import { unwrap } from "./failure";
-import { CHECK_RATE_LIMIT_DELAYS_MS, CHECK_RATE_LIMIT_MAX_WAIT_MS, type GateDeps, resolveActorWith, verbFor, writeRun } from "./gate";
+import { CHECK_RATE_LIMIT_DELAYS_MS, CHECK_RATE_LIMIT_MAX_WAIT_MS, doctrineFileOf, type GateDeps, resolveActorWith, verbFor, writeRun } from "./gate";
 import { liveGit, memoReads } from "./git";
 import type { GateDefaults } from "./index";
 import { readLadder } from "./ladder";
@@ -38,7 +38,7 @@ export async function recordGateReceipt(
   input: GateRecordReceiptInput,
   deps: GateDeps = {},
 ): Promise<Recorded> {
-  const v = await verbFor(ctx, defaults, deps);
+  const v = await verbFor(ctx, defaults, deps, input.issue);
   const who =
     input.actor !== undefined && input.actorInfo !== undefined
       ? { actor: input.actor, actorInfo: input.actorInfo }
@@ -46,7 +46,7 @@ export async function recordGateReceipt(
   const link = defaults.receiptLink?.(ctx) ?? null;
   return recordGate(await writeRun(v), {
     ...input,
-    doctrine: input.doctrine ?? v.pulled?.doctrineFile,
+    doctrine: doctrineFileOf(v.pulled, input.doctrine, v.cwd),
     actor: who.actor,
     actorInfo: who.actorInfo,
     receiptLink: link,
@@ -60,7 +60,7 @@ export async function listGateReceipts(
   issue: string,
   deps: GateDeps = {},
 ): Promise<{ readonly receipts: ReadonlyArray<ListedReceipt>; readonly invalid: number }> {
-  const v = await verbFor(ctx, defaults, deps);
+  const v = await verbFor(ctx, defaults, deps, issue);
   const ep = await v.endpoint();
   const retry = v.retry(CHECK_RATE_LIMIT_DELAYS_MS, CHECK_RATE_LIMIT_MAX_WAIT_MS, (waitMs, attempt) =>
     ctx.stderr.write(`WARN rate-limited the receipt read; retry ${attempt}/${CHECK_RATE_LIMIT_DELAYS_MS.length} in ${Math.round(waitMs / 1000)}s\n`),
@@ -76,7 +76,7 @@ export async function gateHumanSignoff(
   gate: string,
   deps: GateDeps = {},
 ): Promise<Signoff> {
-  const v = await verbFor(ctx, defaults, deps);
+  const v = await verbFor(ctx, defaults, deps, issue);
   const ep = await v.endpoint();
   const retry = v.retry(CHECK_RATE_LIMIT_DELAYS_MS, CHECK_RATE_LIMIT_MAX_WAIT_MS, (waitMs, attempt) =>
     ctx.stderr.write(`WARN rate-limited the receipt read; retry ${attempt}/${CHECK_RATE_LIMIT_DELAYS_MS.length} in ${Math.round(waitMs / 1000)}s\n`),

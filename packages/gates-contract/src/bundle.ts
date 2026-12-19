@@ -151,6 +151,23 @@ export const GatesPolicyReply = Schema.Struct({
 });
 export type GatesPolicyReply = typeof GatesPolicyReply.Type;
 
+/** `GET /v1/gates/policy/resolve`: the bundle with one scope's override and the org's floor applied, decoded by the caller. */
+export const GatesResolveReply = Schema.Struct({
+  contract: Schema.Literal(GATES_POLICY_CONTRACT_VERSION),
+  bundle: Schema.Unknown,
+  bundle_sha: GatesBundleSha,
+  resolution: Schema.Struct({
+    /** The scope key whose override won, or `org`. */
+    matched_scope: Schema.String,
+    mode: Schema.optionalKey(Schema.Literals(["complete", "layer"])),
+    active_posture: Schema.String,
+    candidates_checked: Schema.Array(Schema.String),
+    /** The dials the org's floor holds, as paths (`gates.plan-review`). */
+    clamped_fields: Schema.Array(Schema.String),
+  }),
+});
+export type GatesResolveReply = typeof GatesResolveReply.Type;
+
 /** `GET /v1/gates/settings`. */
 export const GatesSettingsReply = Schema.Struct({
   contract: Schema.Literal(GATES_POLICY_CONTRACT_VERSION),
