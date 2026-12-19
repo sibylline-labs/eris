@@ -172,7 +172,8 @@ const usd = (micro: number): string => `$${(micro / 1_000_000).toFixed(2)}`;
 const rows = (lines: ReadonlyArray<ReadonlyArray<string>>): string => lines.map((cells) => `${cells.join("\t")}\n`).join("");
 
 const runRow = (r: DemeterRun): string[] => [r.run_id, r.status, r.repo, `${usd(r.spent_micro_usd)}/${usd(r.budget_micro_usd)}`, r.error_code ?? "-"];
-const templateRow = (t: DemeterTemplate): string[] => [t.repo, t.status, t.step ?? "-", t.error_code ?? "-", t.template_id];
+const freshness = (stale: boolean | undefined): string => (stale === undefined ? "-" : stale ? "stale" : "fresh");
+const templateRow = (t: DemeterTemplate): string[] => [t.repo, t.status, t.step ?? "-", t.error_code ?? "-", t.template_id, t.eris_version ?? "-", t.base_image_digest ?? "-", freshness(t.stale)];
 const triggerRow = (t: DemeterTriggerRecord): string[] => [t.trigger_id, t.trigger.enabled ? "enabled" : "disabled", t.trigger.preset, t.trigger.repo, t.trigger.name];
 
 const githubText = (view: DemeterGithubView): string => {
