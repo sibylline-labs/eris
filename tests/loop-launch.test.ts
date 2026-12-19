@@ -52,7 +52,7 @@ describe("eris loop launch", () => {
     expect(w.issues.get("ABC-1")!.state).toEqual({ name: "In Progress", type: "started" });
     const [call] = w.calls();
     expect(call!.slice(0, 1)).toEqual(["--bg"]);
-    expect(call!.slice(2)).toEqual(["--name", "eris-loop-one-shot-abc-7", "--model", "sonnet"]);
+    expect(call!.slice(2, 7)).toEqual(["--name", "eris-loop-one-shot-abc-7", "--model", "sonnet", "--settings"]);
     expect(call![1]).toStartWith("Loop one-shot · target issue ABC-7\nReport to: ABC-2");
     expect(call![1]).toContain(`\nContext: one line\nClaim: ${record.claim_id} `);
     expect(call![1]).toEndWith(`\n\n${BUNDLE.loops!["one-shot"]}`);
@@ -136,6 +136,22 @@ describe("eris loop launch", () => {
     expect(r.rc).toBe(0);
     expect(asked).toEqual([{ issue: "ABC-7", slug: "one-shot", cwd: w.repo, runtime: "claude" }]);
     expect(w.childEnvs()[0]).toMatchObject({ ERIS_CALLER_SESSION: "tpm-1", ERIS_BUS_LEASE: "minted-for-the-child", ERIS_YAKS_TOKEN: null });
+  });
+
+  it("restates the session's identity names over the claude daemon's env, without a secret's value", async () => {
+    /** When identity reaches `claude --bg` only through its process env, a running daemon hands the session an earlier launcher's caller and mandate, so its hand-back wakes the wrong session: observed on the fake claude's --settings argv. */
+    const defaults: LoopDefaults = {
+      ...LOOP_DEFAULTS,
+      scrubEnv: ["OPENCODE_SESSION_ID"],
+      launchEnv: async () => ({ ok: true, value: { ERIS_CALLER_SESSION: "tpm-1", ERIS_BUS_LEASE: "minted-for-the-child" } }),
+    };
+    const r = await launch([], { defaults, env: { OPENCODE_SESSION_ID: "ses_launcher" } });
+    expect(r.rc).toBe(0);
+    const argv = w.calls()[0]!;
+    const { env } = JSON.parse(argv[argv.indexOf("--settings") + 1]!) as { env: Record<string, string> };
+    expect(env).toMatchObject({ ERIS_CALLER_SESSION: "tpm-1", OPENCODE_SESSION_ID: "", ERIS_MANDATE: "" });
+    expect(env).not.toHaveProperty("ERIS_BUS_LEASE");
+    expect(argv.join(" ")).not.toContain("minted-for-the-child");
   });
 
   it("releases the claim and spawns nothing when the build's launchEnv fails", async () => {

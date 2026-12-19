@@ -96,7 +96,11 @@ successor's entry survives its predecessor's late hand-back.
    open a dedicated window labelled `<slug>-<issue>` in `--rex-session` running interactive
    `claude --session-id <uuid> --name <name> --model <m> <prompt>` (or the supplied runtime's
    `attach` command after `spawn`), and persist its immutable coordinates; otherwise run headless
-   (`claude --bg <prompt> --name eris-loop-<slug>-<issue> --model <m>`).
+   (`claude --bg <prompt> --name eris-loop-<slug>-<issue> --model <m>`). Claude Code's background
+   daemon starts a session from the env of whichever `claude --bg` started the daemon, so the headless
+   launch and resume also pass the session's identity names, and `launchEnv`'s, in `--settings` env,
+   blank when unset. A set secret (a lease, a mandate) is never put in argv, so on a daemon that is
+   already running it may not reach the session.
 8. Bind the claim to the session (persisting `multiplexer: "rex"` and `rex` coordinates in the local
    ledger when on Rex; re-sending once after 3 s when the gateway opened no agent session), then
    move the issue, and its parent, to In Progress while each is unstarted. A closed issue is never
