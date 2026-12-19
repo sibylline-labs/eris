@@ -26,7 +26,7 @@ export declare const readVerbArgs: <P extends "bus" | "bus run" | "bus status" |
         readonly usage: "";
     };
     readonly "bus subscribe": {
-        readonly summary: "Subscribe the calling session to subjects or globs (gh:, linear:issue:*, linear:document:*, logfire:alert:*, logfire:project:<slug>, executor:app:<slug>, executor:event:<app>.<event>, executor:*, demeter:run:<ulid>, demeter:template:<ulid>, demeter:*, gates:policy:<slug>), with negative (!) subjects and filters (--where, --exclude, --preset tpm); prints <pid><TAB><term> per term";
+        readonly summary: "Subscribe the calling session to subjects or globs (gh:, linear:issue:*, linear:document:*, logfire:alert:*, logfire:project:<slug>, executor:app:<slug>, executor:event:<app>.<event>, executor:*, demeter:run:<ulid>, demeter:template:<ulid>, demeter:*, gates:policy:<slug>, ci:run:<id>), with negative (!) subjects and filters (--where, --exclude, --preset tpm); prints <pid><TAB><term> per term";
         readonly flags: readonly [{
             readonly valueName?: string | undefined;
             readonly name: "--session";
@@ -430,7 +430,7 @@ export declare const readVerbArgs: <P extends "bus" | "bus run" | "bus status" |
         readonly usage: "";
     };
     readonly "bus subscribe": {
-        readonly summary: "Subscribe the calling session to subjects or globs (gh:, linear:issue:*, linear:document:*, logfire:alert:*, logfire:project:<slug>, executor:app:<slug>, executor:event:<app>.<event>, executor:*, demeter:run:<ulid>, demeter:template:<ulid>, demeter:*, gates:policy:<slug>), with negative (!) subjects and filters (--where, --exclude, --preset tpm); prints <pid><TAB><term> per term";
+        readonly summary: "Subscribe the calling session to subjects or globs (gh:, linear:issue:*, linear:document:*, logfire:alert:*, logfire:project:<slug>, executor:app:<slug>, executor:event:<app>.<event>, executor:*, demeter:run:<ulid>, demeter:template:<ulid>, demeter:*, gates:policy:<slug>, ci:run:<id>), with negative (!) subjects and filters (--where, --exclude, --preset tpm); prints <pid><TAB><term> per term";
         readonly flags: readonly [{
             readonly valueName?: string | undefined;
             readonly name: "--session";

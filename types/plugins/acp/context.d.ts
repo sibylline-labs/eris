@@ -3,8 +3,9 @@
  * its work profiles, the registered surfaces the change crosses, and whether anyone is signed in.
  *
  * Invariants:
- *  - nothing here reaches the network. The org's tree is read as it was pulled, and signed in means a
- *    login on this machine resolves;
+ *  - nothing here pulls: the org's tree is read as it was pulled, and the gateway is asked only when the
+ *    org holds a floor or an override that may govern the session. Signed in means a login on this
+ *    machine resolves;
  *  - the doctrine is the first of `--doctrine`, the org's pulled tree, `doctrine.md` at the repository
  *    root, the built-in defaults. One that exists and does not read is `acp-doctrine-invalid`, never
  *    skipped for the next;
@@ -24,6 +25,8 @@ export interface ContextInput {
     /** The session's directory. */
     readonly cwd: string;
     readonly doctrineFlag?: string | undefined;
+    /** The issue the session works, once a prompt has named it. */
+    readonly issue?: string | undefined;
 }
 export interface SessionContext {
     /** The posture's citation, or what stands in for one. */

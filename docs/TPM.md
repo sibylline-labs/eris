@@ -14,7 +14,7 @@ eris tpm audit [--initiative <ref> | --project <ref> | --repo <path> | --snapsho
 | Scope | What is read |
 |---|---|
 | `--initiative <ref>` | the initiative (UUID, slug or a short key such as `I-28`), every sub-initiative under it, their projects, and the issues of each project still open; Socrates enrolment and review Epics; the local repos |
-| `--project <ref>` | one project (UUID or exact name) and its issues; Socrates; the local repos |
+| `--project <ref>` | one project (UUID, Linear URL or slug, or exact name; not its short `P-` key) and its issues; Socrates; the local repos |
 | `--repo <path>` | one local checkout. With no scope flag, the enclosing checkout, or the repositories directly under the current folder |
 | `--snapshot <file>` | a saved `tpm-audit/v1` snapshot, audited offline at its own `taken_at` |
 
@@ -41,7 +41,10 @@ Completed, so Triage and deferred controls inside it are flagged before they are
 
 Thresholds come from the active doctrine posture's `policy.tpm` block (`pulse_days`,
 `harmonize_days`, `harmonize_min_children`, `stale_wip_days`, `capture_days`, `exempt_labels`;
-docs/DOCTRINE.md), from the org's pulled doctrine when signed in, else `./doctrine.md`. The review
+docs/DOCTRINE.md), from the org's pulled doctrine when signed in, else `./doctrine.md`. The org's is the
+policy that governs this checkout; with `--project`, the project's once its id is read (team overrides do
+not apply to a project). A policy the build cannot read or resolve stops the audit; `./doctrine.md` never
+stands in for it. The review
 mechanism each repo is held to is the one that doctrine's `policy.review` routes a routine change to.
 
 ## Review Criteria

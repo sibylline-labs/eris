@@ -53,7 +53,7 @@ export const HELP = {
 
 Print the loops the org this directory acts as carries in its policy, one slug
 per line (pulled first when this machine has no copy). An edited copy is refused
-(doctrine-local-modified): 'eris doctrine push' saves it, 'eris doctrine pull'
+(doctrine-local-modified): 'eris doctrine push' saves it, 'eris doctrine pull --force'
 restores the org's.
 
 Flags:

@@ -14,10 +14,11 @@ export interface AcpPolicyTree {
     readonly profilesFile: string;
 }
 export interface AcpDefaults {
-    /** The pulled tree of the org `cwd` acts as; null when no org resolves or none is pulled. Never fetches. */
+    /** The policy that governs `issue`, or the checkout when the session has none yet; null when no org resolves or none is pulled. Never pulls. */
     readonly pulled?: (ctx: VerbContext, req: {
         readonly cwd: string;
         readonly home: string;
+        readonly issue?: string | undefined;
     }) => Promise<Outcome<AcpPolicyTree | null>>;
     /** The repositories the Linear coding worker already knows on this machine (its known checkouts); empty when unknown. */
     readonly checkouts?: (env: VerbContext["env"]) => Promise<ReadonlyArray<string>>;

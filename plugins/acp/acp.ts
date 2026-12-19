@@ -18,8 +18,8 @@ import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import { ErisError, fn, HeraCli } from "@sibylline-labs/hera/cli";
-import { ACP_ROLES, type AcpRole, ROUTING_RUNTIMES } from "eris/gates-contract";
-import { bindRows, heraCtx, nodeRunner, openDuplex, readEnv, repoRoot, sanitizeDisplay, VERSION, type VerbContext, type VerbHandler, withoutBearers } from "../../src/cli/gateway";
+import { ACP_ROLES, type AcpRole, gatesEndpoint, ROUTING_RUNTIMES } from "eris/gates-contract";
+import { bindRows, heraCtx, nodeRunner, openDuplex, readEnv, repoRoot, resolveOrgBearer, sanitizeDisplay, VERSION, type VerbContext, type VerbHandler, withoutBearers } from "../../src/cli/gateway";
 import { type ContextInput, loadContext, loadDoctrine, signedIn } from "./context";
 import { type Door, recordSignoff } from "./doors";
 import plugin, { type AcpDefaults } from "./index";
@@ -28,6 +28,7 @@ import { reviewScope } from "./pull-request";
 import { publishReview, treeState } from "./review";
 import { workbenchRegistry } from "./registry";
 import { findRuntime } from "./runtime";
+import { moveToStarted } from "./start";
 import { AcpSanitizer } from "./sanitizer";
 import { workspaceOf } from "./tpm";
 
@@ -112,7 +113,7 @@ const session = fn("Acp.session")(function* (a: typeof Args.Type, ctx: VerbConte
     host: process.stdin,
     toHost: (line) => void ctx.stdout.write(line),
     runtime: child,
-    context: (dir) => loadContext({ ...input, cwd: dir }),
+    context: (dir, issue) => loadContext({ ...input, cwd: dir, issue }),
     signedIn: login,
     workspace: (dir) => workspaceOf(git, dir, known),
     recordDoor: (door: Door, dir: string) => recordSignoff({ door, cwd: dir, git, env: ctx.env }),
@@ -122,7 +123,25 @@ const session = fn("Acp.session")(function* (a: typeof Args.Type, ctx: VerbConte
       publish: (dir, p) => publishReview({ runner: nodeRunner, env: ctx.env, git, cwd: dir }, p),
     },
     warn: (line) => note("WARN", line),
-    registry: workbenchRegistry({ home, role: a.role, runtime: runtime.name, env: ctx.env, runner: nodeRunner, now: () => Date.now() }),
+    registry: workbenchRegistry({
+      home,
+      role: a.role,
+      runtime: runtime.name,
+      env: ctx.env,
+      runner: nodeRunner,
+      now: () => Date.now(),
+      ...(login
+        ? {
+            started: async (issue: string) => {
+              const bearer = await resolveOrgBearer({ home, env: { ...ctx.env }, cwd });
+              if ("reason" in bearer) return note("WARN", `could not move ${issue} to In Progress: ${bearer.reason}`);
+              const ep = gatesEndpoint(bearer.value.url, bearer.value.token);
+              if (!ep.ok) return note("WARN", `could not move ${issue} to In Progress: ${ep.failure.what}`);
+              await moveToStarted(ep.value, issue, (line) => note("WARN", line));
+            },
+          }
+        : {}),
+    }),
     trace,
   }).pipe(Effect.ensuring(Effect.sync(() => void process.stdin.destroy())));
 });

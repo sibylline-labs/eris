@@ -8,9 +8,10 @@
  *   `<subject|glob>`                          selects (the existing patterns)
  *   `!<subject|glob>`                         never deliver what it selects
  *   `where:<field>=<v>[,<v>…]`                deliver only when the field holds one of the values
- *   `exclude:<field>=<v>[,<v>…][|unless:<field>=<v>[,<v>…]]`
+ *   `exclude:<field>=<v>[,<v>…][|unless:<field>=<v>[,<v>…]][|unless-subscribed:<prefix>[,<prefix>…]]`
  *                                             never deliver when the field holds one, unless the
- *                                             `unless` predicate also holds
+ *                                             `unless` predicate also holds, or the session holds a
+ *                                             subject term written under one of the prefixes
  *
  * Invariants:
  *  - Deterministic: `accepts` reads only the envelope, never time or prose. An event is delivered when
@@ -26,8 +27,8 @@
 import type { BusEnvelope, SubjectPattern } from "../../packages/bus-contract/src/index";
 /** Every field a predicate may name, and the values it may hold. */
 export declare const FILTER_FIELDS: {
-    readonly type: readonly ("ask" | "linear.issue" | "linear.comment" | "linear.document" | "gh.pull_request" | "gh.pull_request_review" | "gh.pull_request_review_comment" | "gh.issue_comment" | "gh.check_suite" | "gh.workflow_run" | "logfire.alert" | "executor.event" | "yak.checkpoint" | "demeter.run" | "demeter.template" | "linear.agent_session" | "gates.policy")[];
-    readonly action: readonly ("fixed" | "cancelled" | "failed" | "update" | "edited" | "released" | "answered" | "withdrawn" | "deleted" | "cleared" | "completed" | "stopped" | "in_progress" | "closed" | "opened" | "create" | "errored" | "remove" | "assigned" | "auto_merge_disabled" | "auto_merge_enabled" | "converted_to_draft" | "demilestoned" | "dequeued" | "enqueued" | "labeled" | "locked" | "milestoned" | "ready_for_review" | "reopened" | "review_request_removed" | "review_requested" | "stacked" | "synchronize" | "unassigned" | "unlabeled" | "unlocked" | "dismissed" | "submitted" | "created" | "pinned" | "unpinned" | "requested" | "rerequested" | "fired" | "emitted" | "triaged" | "fix-started" | "pr-open" | "merged" | "wont-fix" | "queued" | "running" | "waiting_human" | "succeeded" | "budget_exceeded" | "exported" | "warmed" | "prompted" | "updated")[];
+    readonly type: readonly ("ask" | "linear.issue" | "linear.comment" | "linear.document" | "gh.pull_request" | "gh.pull_request_review" | "gh.pull_request_review_comment" | "gh.issue_comment" | "gh.check_suite" | "gh.workflow_run" | "gh.push" | "logfire.alert" | "executor.event" | "yak.checkpoint" | "demeter.run" | "demeter.template" | "linear.agent_session" | "gates.policy" | "ci.run")[];
+    readonly action: readonly ("fixed" | "cancelled" | "failed" | "update" | "edited" | "released" | "answered" | "withdrawn" | "deleted" | "cleared" | "completed" | "stopped" | "in_progress" | "closed" | "opened" | "create" | "errored" | "remove" | "assigned" | "auto_merge_disabled" | "auto_merge_enabled" | "converted_to_draft" | "demilestoned" | "dequeued" | "enqueued" | "labeled" | "locked" | "milestoned" | "ready_for_review" | "reopened" | "review_request_removed" | "review_requested" | "stacked" | "synchronize" | "unassigned" | "unlabeled" | "unlocked" | "dismissed" | "submitted" | "created" | "pinned" | "unpinned" | "requested" | "rerequested" | "pushed" | "fired" | "emitted" | "triaged" | "fix-started" | "pr-open" | "merged" | "wont-fix" | "queued" | "running" | "waiting_human" | "succeeded" | "budget_exceeded" | "exported" | "warmed" | "prompted" | "updated" | "passed")[];
     readonly actor_trust: readonly ["operator", "ours", "external"];
     readonly "facts.comment_kind": readonly ["gate_receipt", "doctrine", "close_ledger", "claim_notice", "deploy_wait", "review_verdict", "handback"];
     readonly "facts.gate_verdict": readonly ["pass", "fail", "blocking"];
@@ -64,6 +65,8 @@ export type SubscriptionTerm = {
     readonly kind: "exclude";
     readonly pred: Predicate;
     readonly unless?: Predicate;
+    /** Written subject prefixes (`gh:pr:`): a session holding a subject term under one is exempt. */
+    readonly unlessSubscribed?: readonly string[];
 };
 /** A field as typed: `type`, `action` and `actor_trust` stand alone; any other name is a fact. */
 export declare function fieldOf(raw: string): FilterField | null;
@@ -85,9 +88,11 @@ export declare function subjectPatternsOf(terms: Iterable<SubscriptionTerm>): Su
 export declare const PRESETS: {
     /** A TPM wakes on hand-backs, human comments, blocking or failing verdicts, state changes, reviews,
      *  merges and alerts, never on passing gate receipts, broadcasts, claim notices, close ledgers,
-     *  deploy waits or CI runs, nor on a Linear update that only moved the assignee, cycle, delegate
+     *  deploy waits or CI runs (a `ci.run` that only queued or started never wakes; one that failed
+     *  always does; one that passed or was cancelled wakes only a session subscribed to a `gh:pr:` or
+     *  `ci:run:` subject), nor on a Linear update that only moved the assignee, cycle, delegate
      *  or labels: an update that also changed any other field (`changed=[cycle,state]`) still wakes it. */
-    readonly tpm: readonly ["exclude:facts.comment_kind=gate_receipt,doctrine,close_ledger,claim_notice,deploy_wait|unless:facts.gate_verdict=fail,blocking", "exclude:type=gh.check_suite,gh.workflow_run", "exclude:facts.changed=assignee,cycle,delegate,labels|unless:facts.changed=description,due_date,estimate,parent,priority,project,project_milestone,state,title"];
+    readonly tpm: readonly ["exclude:facts.comment_kind=gate_receipt,doctrine,close_ledger,claim_notice,deploy_wait|unless:facts.gate_verdict=fail,blocking", "exclude:type=gh.check_suite,gh.workflow_run", "exclude:type=ci.run|unless:action=failed,cancelled,passed", "exclude:type=ci.run|unless:action=failed|unless-subscribed:gh:pr:,ci:run:", "exclude:facts.changed=assignee,cycle,delegate,labels|unless:facts.changed=description,due_date,estimate,parent,priority,project,project_milestone,state,title"];
 };
 /** Whether `written` (canonical terms) holds a preset whole, in its current or any earlier expansion. */
 export declare const holdsPreset: (name: PresetName, written: ReadonlySet<string>) => boolean;

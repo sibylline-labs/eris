@@ -67,19 +67,21 @@ function remote(remotes: string, slug: string, tree: Tree): void {
   git(remotes, "clone", "-q", "--bare", work, bare);
 }
 
+let liveBundle: GatesOrgBundle;
 const BUNDLE = {
   active: "business-as-usual",
   postures: { "business-as-usual": { name: "Business as usual", bullets: ["The default."], policy: { profile_default: "spine" } } },
   profiles: { spine: ["understand-scope", "final-gates"] },
   loops: {},
 } as unknown as GatesOrgBundle;
+liveBundle = BUNDLE;
 
 /** The two policy reads for an org whose skills live in `skillsRepo` (undefined: the org named none). */
 async function settingsAnswer(r: Recorded, skillsRepo: string | undefined): Promise<Answer> {
   const settings: GatesSettings = { staleness: "soft", ci: { check_profile_in_ci: "on", untracked_prs: "block", bot_allowlist: [] }, ...(skillsRepo === undefined ? {} : { skills_repo: skillsRepo }) };
-  const bundle_sha = await computeGatesBundleSha(BUNDLE, settings);
+  const bundle_sha = await computeGatesBundleSha(liveBundle, settings);
   const contract = "gates-contract/v1.5";
-  if (r.path === "/v1/gates/policy") return { status: 200, body: JSON.stringify({ contract, bundle: BUNDLE, bundle_sha }) };
+  if (r.path === "/v1/gates/policy") return { status: 200, body: JSON.stringify({ contract, bundle: liveBundle, bundle_sha }) };
   if (r.path === "/v1/gates/settings") return { status: 200, body: JSON.stringify({ contract, settings, bundle_sha }) };
   return { status: 404, body: "{}" };
 }
@@ -165,6 +167,19 @@ const target = (p: string): string => resolve(dirname(p), readlinkSync(p));
 const checkout = (w: World, org: string) => join(w.home, ".eris", "skills", org);
 
 describe("eris org-skills install", () => {
+  // admits: boundary-io: an org with a floor and Linear overrides must still install; a client that cannot decode that policy stops the install for every member.
+  it("installs for an org whose policy holds a floor and a Linear project override", async () => {
+    const w = await world();
+    liveBundle = { ...BUNDLE, mandated: { gates: { "plan-review": "on" } }, overrides: { "linear:project:11111111-2222-4333-8444-555555555555": { mode: "complete", loops: { fix: "# Fix\n" } } } } as unknown as GatesOrgBundle;
+    try {
+      const r = await install(w, w.a);
+      expect([r.rc, r.stderr]).toEqual([0, ""]);
+      expect(r.stdout).toStartWith(`${ORG_A}\tsibylline-labs/harness@`);
+    } finally {
+      liveBundle = BUNDLE;
+    }
+  });
+
   // admits: the default repo not being installed, or a link class (skills twice, agents, rules, playbooks, opencode) missing; a file tree no type sees.
   it("links a blank skills_repo's default template into home, with the user's own git", async () => {
     const w = await world();

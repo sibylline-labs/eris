@@ -19,6 +19,7 @@ export type GateSlug =
   | "gate-skip-unauthorized"
   | "gate-receipt-unseen"
   | "gate-check-failed"
+  | "gate-impact-below-floor"
   | "gate-burden-unreadable"
   | "gate-burden-unresolved"
   | "gate-frontend-unresolved"
@@ -40,6 +41,10 @@ export type GateSlug =
   | "gate-linear-review-pending"
   | "gate-linear-review-timeout"
   | "gate-linear-review-head-moved"
+  | "gate-parity-diff"
+  | "gate-parity-runner-failed"
+  | "gate-parity-corpus-invalid"
+  | "gate-parity-output-unwritable"
   | "surface-lock-unauthorized"
   | "asks-listing-truncated"
   | "mandate-handle-malformed"
@@ -55,7 +60,7 @@ export class GateFailure extends Error {
 }
 
 /** The slugged block for `slug`, not yet thrown. */
-export const block = (slug: GateSlug, what: string, fix: string, exit: 2 | 3): ContractFailure => ({ slug, what, fix, docs: `docs/ERRORS.md#${slug}`, exit });
+export const block = (slug: GateSlug, what: string, fix: string, exit: ContractFailure["exit"]): ContractFailure => ({ slug, what, fix, docs: `docs/ERRORS.md#${slug}`, exit });
 
 /** Stop with `f` as it stands (a client failure, or one built here). */
 export function stop(f: ContractFailure): never {

@@ -48,7 +48,10 @@ export declare const RECORD_RETRY_MAX_WAIT_MS = 15000;
 /** Fallback waits (ms) across 5 retries of a receipt read: about 95 s; at most 60 s each. */
 export declare const CHECK_RATE_LIMIT_DELAYS_MS: ReadonlyArray<number>;
 export declare const CHECK_RATE_LIMIT_MAX_WAIT_MS = 60000;
-export declare function verbFor(ctx: VerbContext, defaults: GateDefaults, deps: GateDeps): Promise<Verb>;
+/** What a sub-verb shares; `issue` is the one it names, which a build that scopes policy resolves the tree by. */
+export declare function verbFor(ctx: VerbContext, defaults: GateDefaults, deps: GateDeps, issue?: string): Promise<Verb>;
+/** The doctrine a verb reads: its `--doctrine`, else the pulled tree's. A flag naming the org's own policy means the resolved one. */
+export declare function doctrineFileOf(pulled: PulledTree | null, flag: string | undefined, cwd: string): string | undefined;
 export declare const writeRun: (v: Verb, g?: Git) => Promise<WriteRun>;
 /** Resolve actor through `defaults.resolveActor` when supplied, else public `resolveActor`. */
 export declare function resolveActorWith(defaults: GateDefaults, input: {

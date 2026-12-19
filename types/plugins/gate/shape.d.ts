@@ -15,8 +15,16 @@ export declare const DEPLOYED = "deployed";
 export declare const FIRST_CONTACT = "first-contact";
 /** The evidence line that declares a new public ingress on any receipt of the issue. */
 export declare const INGRESS_LINE: RegExp;
+/** The gate a declared replacement owes on the pre-merge floor, whatever the user-impact class. */
+export declare const PARITY = "parity";
+/** The evidence line that declares a replaced target (or `none <reason>`) on any receipt of the issue. */
+export declare const REPLACES_LINE: RegExp;
+/** Comparison modes accepted on a passing `parity` receipt. */
+export declare const PARITY_MODES: readonly ["identical", "redesign"];
 /** How a deploy order is enforced: a deploy-path preflight, a caller-side fallback, or one atomic deploy unit. */
 export declare const ENFORCEMENTS: readonly ["preflight", "fallback", "atomic"];
+/** Whether a `replaces:` value is an explicit non-replacement declaration (`none <reason>` or `none (<why>)`), never bare `none`. */
+export declare function isReplacesNone(value: string): boolean;
 /** Every candidate line: the text evidence, then the artifact's lines. */
 export declare function evidenceLines(texts: ReadonlyArray<string>, bytes?: Uint8Array): string[];
 /** Why a passing receipt for `gate` lacks its shape, or null (met, or the gate has no shape). */

@@ -13,13 +13,15 @@ import { BUILTIN_PROFILES } from "eris/gates-contract";
 import type { Duplex } from "../src/cli/gateway";
 import type { Door } from "../plugins/acp/doors";
 import { FakeAcpBackend, type TurnContext } from "../plugins/acp/fakes";
-import { runProxy } from "../plugins/acp/proxy";
+import { type ProxyRegistry, runProxy } from "../plugins/acp/proxy";
+import { workbenchRegistry } from "../plugins/acp/registry";
 import { QUIET_MARKER } from "../plugins/acp/stages";
-import { splitWords } from "../plugins/acp/tpm";
+import { childReport, splitWords } from "../plugins/acp/tpm";
 import { REPO, type Sandbox, sandbox } from "./helpers/blackbox";
 
 setDefaultTimeout(60_000);
 
+const TRACKER = "https://linear.app";
 const MODELS = ["vendor/fast-1", "vendor/deep-2", "other/deep-2"];
 const option = (id: string, category: string, values: string[]) => ({ id, name: id, category, type: "select", currentValue: values[0]!, options: values.map((value) => ({ value, name: value })) });
 
@@ -41,6 +43,12 @@ async function drive(opts: {
   readonly prompts: ReadonlyArray<string>;
   readonly turn: (ctx: TurnContext, n: number) => Promise<"end_turn">;
   readonly answer?: (form: any) => unknown;
+  readonly openMethod?: "session/new" | "session/load";
+  readonly sessionId?: string;
+  readonly doctrine?: string;
+  readonly registry?: ProxyRegistry;
+  /** Each prompt's issue, as the proxy asks for its context. */
+  readonly contexts?: Array<string | undefined>;
 }): Promise<Host> {
   let n = 0;
   const backend = new FakeAcpBackend({
@@ -81,18 +89,21 @@ async function drive(opts: {
         if (f.id !== undefined && f.method === undefined) waiting.get(f.id)?.();
       },
       runtime,
-      context: () => Effect.succeed({ doctrine: "Test (test@000000000000)", policy: null, profiles: BUILTIN_PROFILES, surfaces: null, surfacesProblem: null, changed: [] }),
+      context: (_cwd, issue) => (opts.contexts?.push(issue), Effect.succeed({ doctrine: opts.doctrine ?? "Test (test@000000000000)", policy: null, profiles: BUILTIN_PROFILES, surfaces: null, surfacesProblem: null, changed: [] })),
       signedIn: true,
       workspace: () => Effect.succeed({ repos: [{ path: "/w/api", repository: "acme/api" }, { path: "/w/web", repository: "acme/web" }], extra: ["/elsewhere/lib"] }),
       recordDoor: (door) => Effect.sync(() => (recorded.push(door), `A door-signoff receipt was recorded on ${door.issue}.`)),
       reviewer: { scope: () => Effect.die("a review is not this role's"), tree: () => Effect.succeed(""), publish: () => Effect.succeed("") },
+      ...(opts.registry === undefined ? {} : { registry: opts.registry }),
       warn: () => {},
       trace: () => {},
     }),
   );
+  const sid = opts.sessionId ?? "fake_1";
+  const mcpServers = (opts.servers ?? ["linear_workbench"]).map((name) => ({ type: "http", name, url: "http://127.0.0.1:9/mcp", headers: [] }));
   await request(1, "initialize", { protocolVersion: 1, clientCapabilities: opts.forms ? { elicitation: { form: {} } } : {} });
-  await request(2, "session/new", { cwd: "/w", mcpServers: (opts.servers ?? ["linear_workbench"]).map((name) => ({ type: "http", name, url: "http://127.0.0.1:9/mcp", headers: [] })) });
-  for (const [i, text] of opts.prompts.entries()) await request(3 + i, "session/prompt", { sessionId: "fake_1", prompt: [{ type: "text", text: "Host instructions." }, { type: "text", text }] });
+  await request(2, opts.openMethod ?? "session/new", opts.openMethod === "session/load" ? { sessionId: sid, cwd: "/w", mcpServers } : { cwd: "/w", mcpServers });
+  for (const [i, text] of opts.prompts.entries()) await request(3 + i, "session/prompt", { sessionId: sid, prompt: [{ type: "text", text: "Host instructions." }, { type: "text", text }] });
   host.end();
   await proxy;
   return { frames, forms, backend, recorded };
@@ -107,6 +118,23 @@ const said = (h: Host, from: number, to: number): string => {
     .join("");
 };
 const reply = (ctx: TurnContext, text: string): "end_turn" => (ctx.update({ sessionUpdate: "agent_message_chunk", messageId: "m", content: { type: "text", text } }), "end_turn");
+
+describe("eris acp: the issue a prompt's policy is read for", () => {
+  // admits: integration: a loop read under the checkout's policy, or under one a later prompt names, runs another scope's doctrine than its issue's; seen on what the proxy asks the context for.
+  it("reads a loop's policy for its first issue, or the one its record holds, and a TPM's for none", async () => {
+    const turn = async (ctx: TurnContext) => reply(ctx, "ok\n");
+    const loop: Array<string | undefined> = [];
+    await drive({ role: "loop", forms: false, prompts: ["Fix ABC-9 now", "and look at ABC-10 too"], turn, contexts: loop });
+    expect(loop).toEqual(["ABC-9", "ABC-9"]);
+    const resumed: Array<string | undefined> = [];
+    const registry: ProxyRegistry = { opened: () => {}, closed: () => {}, prompted: () => Effect.succeed(null), issueOf: () => "ABC-3" };
+    await drive({ role: "loop", forms: false, openMethod: "session/load", prompts: ["carry on with ABC-10"], turn, registry, contexts: resumed });
+    expect(resumed).toEqual(["ABC-3"]);
+    const tpm: Array<string | undefined> = [];
+    await drive({ role: "tpm", forms: false, prompts: ["Dispatch ABC-1"], turn, contexts: tpm });
+    expect(tpm).toEqual([undefined]);
+  });
+});
 
 describe("eris acp tpm", () => {
   // admits: integration: per-child routing, the TPM's own model, the extra directories and the quiet marker all cross the proxy's real framing between two peers; no unit sees the prompt the runtime is finally sent.
@@ -154,6 +182,55 @@ describe("eris acp tpm reflexes", () => {
     expect(without.backend.prompts[0]!.prompt[0]!.text).not.toContain("--review-criteria <file>");
   });
 
+  // admits: integration: the Workbench worker attaches a project as `Context: <url>` and the TPM skipped its Turn-1 audit because only initiatives were read; observed on the turn note the runtime is sent.
+  it("tells a TPM to audit an attached project on its first turn, by the slug in the URL", async () => {
+    const h = await drive({ role: "tpm", forms: true, prompts: [`Review this\nContext: ${TRACKER}/acme/project/poteto-rungs-beadbeadbead`], turn: async (ctx) => reply(ctx, "ok\n") });
+    const blocks = h.backend.prompts[0]!.prompt.map((b) => b.text ?? "");
+    expect(blocks[1]).toContain("eris tpm audit --project <slug> --output json");
+    expect(blocks[1]).toContain("poteto-rungs-beadbeadbead");
+    expect(blocks[0]).toContain("never its short `P-` key");
+    const bare = await drive({ role: "tpm", forms: true, prompts: ["hello"], turn: async (ctx) => reply(ctx, "ok\n") });
+    expect(bare.backend.prompts[0]!.prompt.map((b) => b.text ?? "").join("")).not.toContain("--project <slug>");
+  });
+
+  // admits: integration: the Workbench worker attaches an initiative as a Linear URL (sometimes in an earlier context block) and the gateway rejects full URLs with HTTP 400; observed on the turn note the runtime is sent.
+  it("tells a TPM to audit an attached initiative URL by its slug across prompt blocks", async () => {
+    const h = await drive({
+      role: "tpm",
+      forms: true,
+      prompts: [`Context: ${TRACKER}/acme/initiative/cloud-launch-a1b2c3d4e5f6\n\nPlease close out the 90% projects.`],
+      turn: async (ctx) => reply(ctx, "ok\n"),
+    });
+    const blocks = h.backend.prompts[0]!.prompt.map((b) => b.text ?? "");
+    expect(blocks[1]).toContain("eris tpm audit --initiative <ref> --output json");
+    expect(blocks[1]).toContain("cloud-launch-a1b2c3d4e5f6");
+    expect(blocks[1]).not.toContain(`${TRACKER}/acme/initiative/cloud-launch-a1b2c3d4e5f6`);
+  });
+
+  // admits: an agent that asks "say the word" in prose instead of an Approve/Skip button, one that backticks a Linear key into grey code, or one that packs multiple full-title chips inline; all are fixed by the brief, observed on the brief the runtime is sent.
+  it("briefs a TPM to ask by eris-choice, leave Linear references out of backticks, and put multiple chips one per bullet", async () => {
+    const h = await drive({ role: "tpm", forms: true, prompts: ["hello"], turn: async (ctx) => reply(ctx, "ok\n") });
+    const brief = h.backend.prompts[0]!.prompt[0]!.text ?? "";
+    expect(brief).toContain("you must write `eris-choice: <the question>`");
+    expect(brief).toContain("never ask in prose");
+    expect(brief).toContain("never in backticks");
+    expect(brief).toContain("put each on its own bullet item");
+  });
+
+  // admits: a Workbench reply that shows `ABC-1` as grey code, or a key split across streamed chunks that is lost; observed on the chunks the host receives.
+  it("streams the agent's issue keys to the host as Linear URLs, outside code fences", async () => {
+    const h = await drive({
+      role: "tpm",
+      forms: true,
+      prompts: [`See\nContext: ${TRACKER}/acme/issue/ABC-1`],
+      turn: async (ctx) => {
+        for (const t of ["Next: `ABC", "-12` and ABC-13.\n```\nABC-", "2\n```\n"]) ctx.update({ sessionUpdate: "agent_message_chunk", messageId: "m", content: { type: "text", text: t } });
+        return "end_turn";
+      },
+    });
+    expect(said(h, 2, 3)).toBe(`Next: ${TRACKER}/acme/issue/ABC-12 and ${TRACKER}/acme/issue/ABC-13.\n\`\`\`\nABC-2\n\`\`\`\n`);
+  });
+
   // admits: integration: a child's clean finish must stay quiet while a turn that names a debt check must notify, whatever marker the agent wrote; the guard is in the proxy so a drifting prompt cannot unmute it.
   it("breaks quiet when a child's report leaves an audit check that needs the user", async () => {
     const h = await drive({
@@ -168,6 +245,96 @@ describe("eris acp tpm reflexes", () => {
     expect(said(h, 4, 5)).toContain("container-complete-unclosed");
     expect(said(h, 5, 6)).not.toContain(QUIET_MARKER);
     expect(JSON.stringify(h.frames)).toContain("the audit found container-complete-unclosed");
+  });
+});
+
+describe("empty child reports", () => {
+  const finished = (body: string): string => `Child agent "api" (ses_1) finished its turn:${body}`;
+
+  // admits: algorithmic: an empty finish and a substantive one share a header, so the split is the only thing telling a background wait from a hand-back; a body of whitespace must count as empty and an error or question must never.
+  it("tells an empty finished report from a substantive one", () => {
+    expect(childReport(finished(""))).toEqual({ kind: "result", name: "api", empty: true });
+    expect(childReport(finished("\n\n  \n"))).toEqual({ kind: "result", name: "api", empty: true });
+    expect(childReport(finished("\n\nOpened the pull request."))).toEqual({ kind: "result", name: "api", empty: false });
+    expect(childReport('Child agent "api" (ses_1) stopped with an error:')).toEqual({ kind: "error", name: "api", empty: false });
+  });
+
+  // admits: integration: the guard must reach the runtime in the prompt the TPM actually reads, only for an empty finish, and the brief must carry the standing rule; a quiet turn after it must still end with the quiet marker.
+  it("reminds the TPM to check list_agents on an empty finish, and only then", async () => {
+    const h = await drive({
+      role: "tpm",
+      forms: true,
+      prompts: [finished(""), finished("\n\nOpened the pull request.")],
+      turn: async (ctx) => reply(ctx, `waiting\n${QUIET_MARKER}\n`),
+    });
+    const [empty, full] = h.backend.prompts.map((p) => p.prompt.map((b) => b.text ?? ""));
+    expect(empty![0]).toContain("`list_agents`");
+    expect(empty![0]).toContain("never `message_agent`");
+    const guard = empty!.find((t) => t.startsWith("[eris turn]")) ?? "";
+    expect(guard).toContain("list_agents");
+    expect(guard).toContain("finished its turn with no text");
+    expect(full!.some((t) => t.includes("finished its turn with no text"))).toBe(false);
+    expect(said(h, 2, 3)).toContain(QUIET_MARKER);
+  });
+
+  // admits: integration: project and initiative URLs inside a child agent's completion report must not trigger `[eris turn] The user attached ...` and force redundant re-audits in the parent TPM.
+  it("does not treat project or initiative URLs inside a child report as user-attached containers", async () => {
+    const report = finished(
+      `\n\nAudited ${TRACKER}/acme/project/alpha-111111111111 under ${TRACKER}/acme/initiative/road-222222222222.`,
+    );
+    const h = await drive({
+      role: "tpm",
+      forms: true,
+      prompts: [report],
+      turn: async (ctx) => reply(ctx, `ok\n${QUIET_MARKER}\n`),
+    });
+    const blocks = h.backend.prompts[0]!.prompt.map((b) => b.text ?? "");
+    expect(blocks.some((t) => t.includes("The user attached"))).toBe(false);
+    expect(blocks.some((t) => t.includes("The user named"))).toBe(false);
+    expect(blocks[0]).toContain('`relation: "child"` (or `"sibling"` when you are yourself a child agent');
+  });
+
+  // admits: integration: reloading a session via `session/load` in a fresh proxy process must not re-inject an unchanged `[eris session]` preamble, and must still re-brief when the doctrine changes.
+  it("skips duplicate [eris session] brief on session/load when unchanged, and re-briefs if doctrine changed", async () => {
+    const sb = sandbox("eris-acp-reload-");
+    try {
+      const makeReg = () =>
+        workbenchRegistry({
+          home: sb.dir,
+          role: "tpm",
+          runtime: "opencode",
+          env: {},
+          runner: { run: async () => ({ kind: "ok", code: 0, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0) }) },
+          now: () => 1_700_000_000_000,
+        });
+      const first = await drive({ role: "tpm", forms: true, prompts: ["initial turn"], turn: async (ctx) => reply(ctx, "ok"), registry: makeReg() });
+      expect(first.backend.prompts[0]!.prompt.some((b) => (b.text ?? "").startsWith("[eris session]"))).toBe(true);
+
+      const resumed = await drive({
+        role: "tpm",
+        forms: true,
+        openMethod: "session/load",
+        sessionId: "fake_1",
+        prompts: ["continue after reconnect"],
+        turn: async (ctx) => reply(ctx, "ok"),
+        registry: makeReg(),
+      });
+      expect(resumed.backend.prompts[0]!.prompt.some((b) => (b.text ?? "").startsWith("[eris session]"))).toBe(false);
+
+      const changed = await drive({
+        role: "tpm",
+        forms: true,
+        openMethod: "session/load",
+        sessionId: "fake_1",
+        doctrine: "Other (other@111111111111)",
+        prompts: ["after doctrine change"],
+        turn: async (ctx) => reply(ctx, "ok"),
+        registry: makeReg(),
+      });
+      expect(changed.backend.prompts[0]!.prompt.some((b) => (b.text ?? "").startsWith("[eris session]"))).toBe(true);
+    } finally {
+      sb.cleanup();
+    }
   });
 });
 

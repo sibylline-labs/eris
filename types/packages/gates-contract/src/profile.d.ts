@@ -12,6 +12,7 @@ import { type Outcome } from "./failure";
 /** The gates a run must record, and the gates it must never record. */
 export type Profile = GateProfile;
 export declare const BUILTIN_PROFILES: Readonly<Record<string, Profile>>;
+export declare const GateName: Schema.String;
 /** Work and close profiles: `<name>: [<gate>, ...]` or `<name>: { require, forbid }` (`--profiles`). */
 export declare const GateProfiles: Schema.$Record<Schema.String, Schema.Union<readonly [Schema.NonEmptyArray<Schema.String>, Schema.Struct<{
     readonly require: Schema.NonEmptyArray<Schema.String>;

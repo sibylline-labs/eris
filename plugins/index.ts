@@ -8,9 +8,10 @@
 
 import type { ErisPlugin } from "../src/cli/plugin";
 import { type AcpDefaults, acpPlugin } from "./acp";
-import { askPlugin } from "./ask";
+import { type AskDefaults, askPlugin } from "./ask";
 import bus from "./bus";
 import demeter from "./demeter";
+import doctor from "./doctor";
 import doctrine from "./doctrine";
 import { GATE_SUBCOMMAND_ROWS, type GateDefaults, gatePlugin } from "./gate";
 import type { LaunchRound } from "./gate/subcommands";
@@ -29,7 +30,7 @@ const yak = yakPlugin({ afterLogin: async () => (await import("./doctrine/pull")
 /** The gate verbs read the org's pulled, verified tree for their doctrine, profiles and policy sha; `monotone`, `schema` and `linear-review` come from `gatePlugin` by default. */
 const GATE_DEFAULTS: GateDefaults = {
   pulled: async (ctx, req) => (await import("./doctrine/pull")).pulledTree(ctx, req),
-  gateSummary: "Gate receipts on tracker issues (record, skip, check, monotone, schema, remediate, linear-review, ci); not feature flags",
+  gateSummary: "Gate receipts on tracker issues (record, skip, check, monotone, schema, remediate, linear-review, parity, ci); not feature flags",
   subcommands: {
     remediate: {
       row: GATE_SUBCOMMAND_ROWS["gate remediate"],
@@ -47,23 +48,24 @@ const launchRound: LaunchRound = async (ctx, input, where) => {
 };
 
 /** `eris ask` names its asker as a gate receipt names its actor, and reads its timeout and budget from the org's pulled doctrine. */
-const ask = askPlugin({
+export const ASK_DEFAULTS: AskDefaults = {
   resolveActor: async (ctx, req) => {
     const [{ resolveActor }, { liveGit }] = await Promise.all([import("./gate/actor"), import("./gate/git")]);
     return resolveActor({ flag: req.flag, g: liveGit(ctx.env), cwd: req.cwd });
   },
   pulled: async (ctx, req) => (await import("./doctrine/pull")).pulledTree(ctx, req),
-});
+};
+const ask = askPlugin(ASK_DEFAULTS);
 
 /** The loop verbs read loop bodies only from the org's pulled, verified tree, pulled again when a claim names a newer bundle. */
 export const LOOP_DEFAULTS: LoopDefaults = {
-  policy: async (ctx, req) => (await import("./doctrine/pull")).freshTree(ctx, req.claimSha, { home: req.home, cwd: req.cwd, ...(req.fetch !== undefined ? { fetch: req.fetch } : {}) }),
+  policy: async (ctx, req) => (await import("./doctrine/pull")).freshTree(ctx, req.claimSha, { home: req.home, cwd: req.cwd, issue: req.issue, ...(req.fetch !== undefined ? { fetch: req.fetch } : {}) }),
 };
 
 const loop = loopPlugin(LOOP_DEFAULTS);
 
-/** `eris acp` reads the org's pulled, verified tree for its doctrine and profiles, never pulling one itself, and the worker's known checkouts for `eris-tpm`. */
-const ACP_DEFAULTS: AcpDefaults = {
+/** `eris acp` reads the org's pulled, verified tree for its doctrine and profiles, never pulling one itself, and the Workbench worker's known checkouts for `eris-tpm`. */
+export const ACP_DEFAULTS: AcpDefaults = {
   pulled: async (ctx, req) => (await import("./doctrine/pull")).pulledTree(ctx, req),
   checkouts: async (env) => (await import("./workbench/worker")).knownCheckouts(env),
 };
@@ -80,4 +82,4 @@ const workbench = workbenchPlugin({
 /** `eris tpm audit` reads the org's pulled, verified doctrine for its thresholds and review routing, never pulling one itself. */
 const tpm = tpmPlugin({ pulled: async (ctx, req) => (await import("./doctrine/pull")).pulledTree(ctx, req) });
 
-export const PLUGINS: readonly ErisPlugin[] = [yak, socrates, doctrine, orgSkills, gates, gate, loop, ask, mandate, bus, demeter, acp, workbench, tpm];
+export const PLUGINS: readonly ErisPlugin[] = [yak, socrates, doctor, doctrine, orgSkills, gates, gate, loop, ask, mandate, bus, demeter, acp, workbench, tpm];

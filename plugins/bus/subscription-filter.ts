@@ -8,9 +8,10 @@
  *   `<subject|glob>`                          selects (the existing patterns)
  *   `!<subject|glob>`                         never deliver what it selects
  *   `where:<field>=<v>[,<v>…]`                deliver only when the field holds one of the values
- *   `exclude:<field>=<v>[,<v>…][|unless:<field>=<v>[,<v>…]]`
+ *   `exclude:<field>=<v>[,<v>…][|unless:<field>=<v>[,<v>…]][|unless-subscribed:<prefix>[,<prefix>…]]`
  *                                             never deliver when the field holds one, unless the
- *                                             `unless` predicate also holds
+ *                                             `unless` predicate also holds, or the session holds a
+ *                                             subject term written under one of the prefixes
  *
  * Invariants:
  *  - Deterministic: `accepts` reads only the envelope, never time or prose. An event is delivered when
@@ -83,10 +84,17 @@ export type SubscriptionTerm =
   | { readonly kind: "subject"; readonly pattern: SubjectPattern }
   | { readonly kind: "not"; readonly pattern: SubjectPattern }
   | { readonly kind: "where"; readonly pred: Predicate }
-  | { readonly kind: "exclude"; readonly pred: Predicate; readonly unless?: Predicate };
+  | {
+      readonly kind: "exclude";
+      readonly pred: Predicate;
+      readonly unless?: Predicate;
+      /** Written subject prefixes (`gh:pr:`): a session holding a subject term under one is exempt. */
+      readonly unlessSubscribed?: readonly string[];
+    };
 
 const TOP_LEVEL = new Set<string>(["type", "action", "actor_trust"]);
 const UNLESS = "|unless:";
+const UNLESS_SUBSCRIBED = "|unless-subscribed:";
 
 const isField = (name: string): name is FilterField => Object.hasOwn(FILTER_FIELDS, name);
 
@@ -108,6 +116,12 @@ export function parsePredicate(raw: string): Predicate | null {
   return { field, values: allowed.filter((value) => typed.includes(value)) };
 }
 
+/** Subject prefixes as written (`gh:pr:,ci:run:`), or null when one is not the root of a valid glob. */
+function parsePrefixes(raw: string): readonly string[] | null {
+  const prefixes = raw.split(",");
+  return prefixes.every((prefix) => prefix.length > 0 && parseSubjectPattern(`${prefix}*`)?.kind === "prefix") ? prefixes : null;
+}
+
 /** A written term as it arrives (a socket line, an argv word): a non-empty string within the subject bound. */
 const decodeWritten = HeraSchema.decodeResult(Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(SUBJECT_MAX)));
 
@@ -125,13 +139,21 @@ export function parseTerm(input: unknown): SubscriptionTerm | null {
     return pred === null ? null : { kind: "where", pred };
   }
   if (raw.startsWith("exclude:")) {
-    const body = raw.slice("exclude:".length);
+    let body = raw.slice("exclude:".length);
+    let unlessSubscribed: readonly string[] | undefined;
+    const sub = body.indexOf(UNLESS_SUBSCRIBED);
+    if (sub !== -1) {
+      const prefixes = parsePrefixes(body.slice(sub + UNLESS_SUBSCRIBED.length));
+      if (prefixes === null) return null;
+      unlessSubscribed = prefixes;
+      body = body.slice(0, sub);
+    }
     const at = body.indexOf(UNLESS);
     const pred = parsePredicate(at === -1 ? body : body.slice(0, at));
     if (pred === null) return null;
-    if (at === -1) return { kind: "exclude", pred };
-    const unless = parsePredicate(body.slice(at + UNLESS.length));
-    return unless === null ? null : { kind: "exclude", pred, unless };
+    const unless = at === -1 ? undefined : parsePredicate(body.slice(at + UNLESS.length));
+    if (unless === null) return null;
+    return { kind: "exclude", pred, ...(unless === undefined ? {} : { unless }), ...(unlessSubscribed === undefined ? {} : { unlessSubscribed }) };
   }
   const pattern = parseSubjectPattern(raw);
   return pattern === null ? null : { kind: "subject", pattern };
@@ -150,7 +172,7 @@ export function formatTerm(term: SubscriptionTerm): string {
     case "where":
       return `where:${formatPredicate(term.pred)}`;
     case "exclude":
-      return `exclude:${formatPredicate(term.pred)}${term.unless === undefined ? "" : `${UNLESS}${formatPredicate(term.unless)}`}`;
+      return `exclude:${formatPredicate(term.pred)}${term.unless === undefined ? "" : `${UNLESS}${formatPredicate(term.unless)}`}${term.unlessSubscribed === undefined ? "" : `${UNLESS_SUBSCRIBED}${term.unlessSubscribed.join(",")}`}`;
   }
 }
 
@@ -178,12 +200,21 @@ export function subscribed(terms: Iterable<SubscriptionTerm>, envelope: BusEnvel
 
 /** Whether the terms let a subscribed envelope through: no `!` selects it, every `where` holds, no `exclude` fires. */
 export function passes(terms: Iterable<SubscriptionTerm>, envelope: BusEnvelope): boolean {
-  for (const term of terms) {
+  const list = [...terms];
+  for (const term of list) {
     if (term.kind === "not" && selects(term.pattern, envelope)) return false;
     if (term.kind === "where" && !holds(term.pred, envelope)) return false;
-    if (term.kind === "exclude" && holds(term.pred, envelope) && (term.unless === undefined || !holds(term.unless, envelope))) return false;
+    if (term.kind === "exclude" && holds(term.pred, envelope) && !exempt(term, list, envelope)) return false;
   }
   return true;
+}
+
+/** Whether an `exclude` term's `unless` predicate holds, or the session holds a subject term under one of its prefixes. */
+function exempt(term: Extract<SubscriptionTerm, { kind: "exclude" }>, list: readonly SubscriptionTerm[], envelope: BusEnvelope): boolean {
+  if (term.unless !== undefined && holds(term.unless, envelope)) return true;
+  const prefixes = term.unlessSubscribed;
+  if (prefixes === undefined) return false;
+  return list.some((held) => held.kind === "subject" && prefixes.some((prefix) => formatPattern(held.pattern).startsWith(prefix)));
 }
 
 /** Whether a session holding `terms` is sent the envelope. */
@@ -202,23 +233,34 @@ export function subjectPatternsOf(terms: Iterable<SubscriptionTerm>): SubjectPat
 const GATE_NOISE =
   "exclude:facts.comment_kind=gate_receipt,doctrine,close_ledger,claim_notice,deploy_wait|unless:facts.gate_verdict=fail,blocking";
 const CI_NOISE = "exclude:type=gh.check_suite,gh.workflow_run";
+/** A `ci.run` that is only progress (`queued`, `running`) never wakes, even a session watching the PR. */
+const CI_RUN_PROGRESS = "exclude:type=ci.run|unless:action=failed,cancelled,passed";
+/** A settled `ci.run` that did not fail wakes only a session that subscribed to a PR or a run by name. */
+const CI_RUN_SETTLED = "exclude:type=ci.run|unless:action=failed|unless-subscribed:gh:pr:,ci:run:";
 
 /** Named filter sets `eris bus subscribe --preset` expands, as written terms. */
 export const PRESETS = {
   /** A TPM wakes on hand-backs, human comments, blocking or failing verdicts, state changes, reviews,
    *  merges and alerts, never on passing gate receipts, broadcasts, claim notices, close ledgers,
-   *  deploy waits or CI runs, nor on a Linear update that only moved the assignee, cycle, delegate
+   *  deploy waits or CI runs (a `ci.run` that only queued or started never wakes; one that failed
+   *  always does; one that passed or was cancelled wakes only a session subscribed to a `gh:pr:` or
+   *  `ci:run:` subject), nor on a Linear update that only moved the assignee, cycle, delegate
    *  or labels: an update that also changed any other field (`changed=[cycle,state]`) still wakes it. */
   tpm: [
     GATE_NOISE,
     CI_NOISE,
+    CI_RUN_PROGRESS,
+    CI_RUN_SETTLED,
     "exclude:facts.changed=assignee,cycle,delegate,labels|unless:facts.changed=description,due_date,estimate,parent,priority,project,project_milestone,state,title",
   ],
 } as const satisfies Record<string, readonly string[]>;
 
 /** Earlier expansions of a preset, still stored in `session_patterns` by sessions that subscribed before it grew. */
 const PRIOR_PRESETS: Record<PresetName, readonly (readonly string[])[]> = {
-  tpm: [[GATE_NOISE, CI_NOISE]],
+  tpm: [
+    [GATE_NOISE, CI_NOISE],
+    [GATE_NOISE, CI_NOISE, "exclude:facts.changed=assignee,cycle,delegate,labels|unless:facts.changed=description,due_date,estimate,parent,priority,project,project_milestone,state,title"],
+  ],
 };
 
 /** Whether `written` (canonical terms) holds a preset whole, in its current or any earlier expansion. */

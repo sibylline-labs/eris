@@ -53,6 +53,12 @@ export interface ProxyRegistry {
     readonly closed: (sessionId: string) => void;
     /** A prompt arrived with `text`: the refusal to answer it with (`loop-claim-active`), or null to run it. */
     readonly prompted: (sessionId: string, text: string) => Effect.Effect<string | null>;
+    /** The SHA-256 digest of the last `[eris session]` brief sent into `sessionId`, or null if none. */
+    readonly briefHash?: (sessionId: string) => string | null;
+    /** The issue a loop's session was recorded on, or null: it outlives this process. */
+    readonly issueOf?: (sessionId: string) => string | null;
+    /** Persist the SHA-256 digest of the `[eris session]` brief just sent into `sessionId`. */
+    readonly briefed?: (sessionId: string, briefSha: string) => void;
 }
 /** What a review session reads and posts (pull-request.ts, review.ts). */
 export interface ProxyReviewer {
@@ -70,8 +76,8 @@ export interface ProxyInput {
     readonly host: Readable;
     readonly toHost: (line: string) => void;
     readonly runtime: Duplex;
-    /** What a prompt in `cwd` is answered under; read again for each prompt. */
-    readonly context: (cwd: string) => Effect.Effect<SessionContext, ErisError>;
+    /** What a prompt in `cwd`, on `issue` when the session has one, is answered under; read again for each prompt. */
+    readonly context: (cwd: string, issue?: string) => Effect.Effect<SessionContext, ErisError>;
     readonly signedIn: boolean;
     /** A TPM's repositories and the checkouts outside its folder. */
     readonly workspace: (cwd: string) => Effect.Effect<Workspace>;

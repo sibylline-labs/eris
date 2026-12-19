@@ -20,19 +20,29 @@
  *    `GateDefaults`, while a distribution may override any of them through `GateDefaults.subcommands`.
  */
 
-import type { ContractFailure, GateActor, GateReviewReport, ReviewMainState } from "eris/gates-contract";
+import type { ContractFailure, GateActor, GateDoctrine, GateReviewReport, ReviewMainState, UClass } from "eris/gates-contract";
 import { definePlugin, type Row, type VerbContext, type VerbHandler } from "../../src/cli/plugin";
 import type { LinearReviewDeps } from "./linear-review";
+import type { ParityDeps } from "./parity";
 
 /** The org's pulled tree, verified: its doctrine and profiles files, and the bundle sha they hash to. */
 export interface PulledTree {
   readonly doctrineFile: string;
   readonly profilesFile: string;
   readonly bundleSha: string;
+  /** How a build that resolves scoped policy chose these files; a receipt recorded on them carries it. */
+  readonly resolution?: PolicyResolution | undefined;
+  /** Whether `file` is the org's own policy on this machine: a `--doctrine` naming one reads `doctrineFile`, so it cannot pick another scope's. */
+  readonly owns?: ((file: string) => boolean) | undefined;
 }
 
-/** Optional directory and home overrides handed to `GateDefaults.pulled`. */
+/** The scope whose policy governs, and how many of its dials the org's floor holds. */
+export type PolicyResolution = Required<Pick<GateDoctrine, "scope" | "clamped_count">> & Pick<GateDoctrine, "mode">;
+
+/** What `GateDefaults.pulled` is asked for: optional directory and home overrides, and the issue the verb names. */
 export interface PulledTreeRequest {
+  /** The issue the verb acts on, which decides the scope in a build that resolves one. */
+  readonly issue?: string | undefined;
   readonly cwd?: string | undefined;
   readonly home?: string | undefined;
 }
@@ -101,6 +111,28 @@ export interface BurdenSurfacesRequest {
   readonly env: Readonly<Record<string, string | undefined>>;
 }
 
+/** What a distribution's change-impact reader receives. */
+export interface ChangeImpactRequest {
+  readonly cwd: string;
+  /** The ref the change is measured from, at its merge-base with HEAD. */
+  readonly base: string;
+  readonly env: Readonly<Record<string, string | undefined>>;
+}
+
+/** What a change owes by the external doors (public APIs, webhooks, callbacks) it reaches. */
+export interface ChangeImpact {
+  /** The lowest user-impact class the change may claim without a human grant; absent: no claim. */
+  readonly floor?: UClass | undefined;
+  /** Why the floor holds, in one line (for example, the door that reaches the change). */
+  readonly reason?: string | undefined;
+  /** The doors the change adds or widens to outside callers: each owes `first-contact` at `deployed`. */
+  readonly ingress: ReadonlyArray<string>;
+  /** What the change must not merge with, one line each (for example, a door that lost its auth). */
+  readonly refusals: ReadonlyArray<string>;
+  /** Replaced or retired targets detected from the diff: each owes `replaces:` (or `replaces: none <reason>`) and `parity` when active. */
+  readonly replaces?: ReadonlyArray<string> | undefined;
+}
+
 /** Optional permalink noted on stderr after a receipt records. */
 export interface ReceiptLink {
   /** Builds the link URL for the receipt's record sha256. */
@@ -133,6 +165,8 @@ export interface GateDefaults {
   readonly resolveActor?: (req: GateActorRequest) => Promise<ResolvedGateActor>;
   /** Whole-estate surface resolver for `gate check --burden`; absent reads root `eris.yaml` only. */
   readonly burdenSurfaces?: (req: BurdenSurfacesRequest) => Promise<BurdenCrossed>;
+  /** What the change owes by the external doors it reaches, for `record` and a floor check; null: no claim. Absent reads none. */
+  readonly changeImpact?: (req: ChangeImpactRequest) => Promise<ChangeImpact | null>;
   /** Optional receipt permalink renderer; absent records with no link. */
   readonly receiptLink?: (ctx: VerbContext) => ReceiptLink | null;
   /** Extra `gate <sub>` verbs composed under `eris gate`; keys are bare subcommand names (`demote`, `remediate`, ...). */
@@ -177,6 +211,21 @@ export const DEFAULT_GATE_SUBCOMMAND_ROWS = {
     ],
     usage: "--issue <KEY> --pr <N> [--repo <owner/repo>] [--wait|--no-wait] [--timeout <sec>] [--poll <sec>] [--no-request] [--dry-run] [--actor <who>]",
   },
+  "gate parity": {
+    summary: "Run an ephemeral differential comparison of --old vs --new over a JSONL corpus and emit a parity artifact",
+    json: true,
+    flags: [
+      v("--old", "Command producing the incumbent output for each corpus record", "cmd"),
+      v("--new", "Command producing the replacement output for each corpus record", "cmd"),
+      f("--corpus", "JSONL or line-delimited corpus file (one record per non-empty line)", "file.jsonl"),
+      v("--mode", "Comparison mode: identical (exit 3 on diff) or redesign (report diffs for waiver)", "identical|redesign"),
+      v("--normalize", "Optional command normalizing both outputs via stdin before comparing", "cmd"),
+      f("--out", "Write a ready-to-record markdown parity artifact to this path", "path"),
+      v("--input-mode", "How each corpus record is fed to --old/--new: stdin (default) or arg", "stdin|arg"),
+      v("--timeout", "Per-command timeout in seconds (30 by default)", "sec"),
+    ],
+    usage: "--old <cmd> --new <cmd> --corpus <file.jsonl> --mode identical|redesign [--normalize <cmd>] [--out <path>] [--input-mode stdin|arg] [--timeout <sec>]",
+  },
 } as const;
 
 /** The rows of `eris gate monotone`, `schema`, `linear-review` and `remediate` (`monotone`, `schema` and `linear-review` are included by default and overridable; `remediate` composes through `GateDefaults.subcommands`). */
@@ -192,7 +241,7 @@ export const GATE_SUBCOMMAND_ROWS = {
 export type GateSubcommandPath = keyof typeof GATE_SUBCOMMAND_ROWS;
 
 const ROWS = {
-  gate: { impl: "ts", summary: "Gate receipts on tracker issues (record, skip, check, monotone, schema, linear-review, ci); not feature flags" },
+  gate: { impl: "ts", summary: "Gate receipts on tracker issues (record, skip, check, monotone, schema, linear-review, parity, ci); not feature flags" },
   surface: { impl: "ts", summary: "The per-surface kill switch and the unlock roll-up (lock, unlock, digest)" },
   "gate record": {
     summary: "Append a gate-receipt@v2 comment to an issue (or gate-receipt@v3 when stamped with --mandate)",
@@ -203,6 +252,7 @@ const ROWS = {
       r("--rubric", "A rubric the artifact was judged against, repeated for each", "name@version"),
       f("--doctrine", "The doctrine file whose active posture the receipt snapshots", "path"),
       v("--impact", "Propose the issue's user-impact class"),
+      v("--base", "The ref a build that computes the change's impact measures it from; origin/main by default", "ref"),
       v("--authorized", "The grant behind the receipt; the only way to lower a U2 or U3 class", "grant"),
       v("--mandate", "A signed mandate handle; ERIS_MANDATE when --authorized is absent", "handle"),
       r("--evidence", "A line of supporting evidence, repeated for each", "text"),
@@ -216,7 +266,7 @@ const ROWS = {
     ],
     pos: ["gate?"],
     usage:
-      "<gate> --issue <KEY> [--verdict PASS|AMENDED|BLOCKING] [--artifact <path>] [--rubric <name@version>]... [--doctrine <path>] [--impact U0|U1|U2|U3] [--authorized <grant>] [--mandate <handle>] [--evidence <text>]... [--log|--test-run|--e2e|--review-report|--screenshot|--video <file>]... [--actor <who>]",
+      "<gate> --issue <KEY> [--verdict PASS|AMENDED|BLOCKING] [--artifact <path>] [--rubric <name@version>]... [--doctrine <path>] [--impact U0|U1|U2|U3] [--base <ref>] [--authorized <grant>] [--mandate <handle>] [--evidence <text>]... [--log|--test-run|--e2e|--review-report|--screenshot|--video <file>]... [--actor <who>]",
   },
   "gate skip": {
     summary: "Append a SKIPPED gate receipt that names its reason and the grant (human, doctrine, repo, or signed mandate) behind it",
@@ -240,7 +290,7 @@ const ROWS = {
       f("--ladder", "The rung ladder file; the build's own by default", "file"),
       v("--expect", "Re-read until a listing holds every one of these comment ids"),
       f("--burden", "A rubric of the evidence the changed surfaces owe (needs --base)", "rubric.yaml"),
-      v("--base", "The ref changes are measured from; origin/main for an unlock", "ref"),
+      v("--base", "The ref changes are measured from (--burden, frontend roots, a computed impact); origin/main by default", "ref"),
       v("--pr", "Also read the open blocking asks bound to this pull request; with --unlock, named in a linear-review dispatch", "N"),
       b("--asks", "Print the open blocking asks bound to the issue"),
       b("--dry-run", "Print the skips a profile would record and record nothing"),
@@ -254,7 +304,7 @@ const ROWS = {
       b("--announce", "Record idempotent unlocked-<action> receipts on each crossed ledger"),
     ],
     usage:
-      "--issue <KEY> (--gates <a,b,...> | --profile <name> [--profiles <file>] | --unlock merge|deploy|effect [--base <ref>] [--head-sha <sha>] [--registry <file>] [--target <owner/repo>] [--effect-kind <kind>] [--announce]) [--doctrine <file>] [--ladder <file>] [--expect <comment-id,...>] [--burden <rubric.yaml> --base <ref>] [--pr <N>] [--asks] [--dry-run] [--effort low|medium|high|max] [--head-sha <sha>] [--diff-sha256 <sha256>]",
+      "--issue <KEY> (--gates <a,b,...> | --profile <name> [--profiles <file>] | --unlock merge|deploy|effect [--base <ref>] [--head-sha <sha>] [--registry <file>] [--target <owner/repo>] [--effect-kind <kind>] [--announce]) [--doctrine <file>] [--ladder <file>] [--expect <comment-id,...>] [--burden <rubric.yaml> --base <ref>] [--base <ref>] [--pr <N>] [--asks] [--dry-run] [--effort low|medium|high|max] [--head-sha <sha>] [--diff-sha256 <sha256>]",
   },
   "surface lock": {
     summary: "Stop a surface from unlocking any one-way action: a human write, recorded on the surface's ledger issue",
@@ -304,6 +354,11 @@ export function gateRows(defaults: Pick<GateDefaults, "subcommands" | "gateSumma
 /** `eris gate linear-review`'s handler with distribution defaults and optional test deps; its code loads on the first call. */
 export function linearReviewHandler(defaults: GateDefaults = {}, deps: LinearReviewDeps = {}): VerbHandler {
   return async (args, ctx) => (await import("./linear-review")).linearReviewHandler(defaults, deps)(args, ctx);
+}
+
+/** `eris gate parity`'s handler with distribution defaults and optional test deps; its code loads on the first call. */
+export function parityHandler(defaults: GateDefaults = {}, deps: ParityDeps = {}): VerbHandler {
+  return async (args, ctx) => (await import("./parity")).parityHandler(defaults, deps)(args, ctx);
 }
 
 /** The gate plugin, with what the build supplies. */

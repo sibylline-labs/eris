@@ -75,8 +75,14 @@ export declare function doctrinePlugin(defaults?: DoctrineDefaultsSource): impor
         readonly usage: "[--profiles <file>] < {\"contract\": \"policy\"|\"surfaces\", \"before\": ..., \"after\": ...}";
     };
     readonly "doctrine pull": {
-        readonly summary: "Fetch the org's hosted policy on the eris login bearer and write it to ~/.eris/doctrine/<orgId>/";
+        readonly summary: "Fetch the org's hosted policy on the eris login bearer and write it to ~/.eris/doctrine/<orgId>/; an edited tree is kept unless --force";
         readonly json: true;
+        readonly flags: readonly [{
+            readonly name: "--force";
+            readonly takesValue: false;
+            readonly summary: "Replace a tree you edited, discarding the edits";
+        }];
+        readonly usage: "[--force]";
     };
     readonly "doctrine push": {
         readonly summary: "Save the org's edited policy tree as its hosted policy (PUT /v1/gates/policy); an unedited tree saves nothing";
@@ -188,8 +194,14 @@ declare const _default: import("../../src/sdk").ErisPlugin<{
         readonly usage: "[--profiles <file>] < {\"contract\": \"policy\"|\"surfaces\", \"before\": ..., \"after\": ...}";
     };
     readonly "doctrine pull": {
-        readonly summary: "Fetch the org's hosted policy on the eris login bearer and write it to ~/.eris/doctrine/<orgId>/";
+        readonly summary: "Fetch the org's hosted policy on the eris login bearer and write it to ~/.eris/doctrine/<orgId>/; an edited tree is kept unless --force";
         readonly json: true;
+        readonly flags: readonly [{
+            readonly name: "--force";
+            readonly takesValue: false;
+            readonly summary: "Replace a tree you edited, discarding the edits";
+        }];
+        readonly usage: "[--force]";
     };
     readonly "doctrine push": {
         readonly summary: "Save the org's edited policy tree as its hosted policy (PUT /v1/gates/policy); an unedited tree saves nothing";

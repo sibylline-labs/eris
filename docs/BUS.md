@@ -219,6 +219,7 @@ terms, which `eris bus run` applies before it pushes anything:
 | `where:<field>=<v>,…` | `--where`, `--type` | deliver only when the field holds one of the values; every `where` must hold |
 | `exclude:<field>=<v>,…` | `--exclude`, `--exclude-type` | never deliver when the field holds one of the values |
 | `exclude:<p>\|unless:<q>` | `--preset` | as `exclude`, except when `<q>` also holds |
+| `exclude:<p>\|unless-subscribed:<prefix>,…` | `--preset` | as `exclude`, except when the session also holds a subject term written under one of the prefixes (`gh:pr:`, `ci:run:`); combines with `unless:` |
 
 Fields are `type`, `action`, `actor_trust` and the facts `comment_kind`,
 `gate_verdict`, `state_type`, `from_state_type`, `changed`, `merged`, `draft`,
@@ -233,13 +234,17 @@ the subjects and `unwatch <term>` removes.
 ```
 exclude:facts.comment_kind=gate_receipt,doctrine,close_ledger,claim_notice,deploy_wait|unless:facts.gate_verdict=fail,blocking
 exclude:type=gh.check_suite,gh.workflow_run
+exclude:type=ci.run|unless:action=failed,cancelled,passed
+exclude:type=ci.run|unless:action=failed|unless-subscribed:gh:pr:,ci:run:
 exclude:facts.changed=assignee,cycle,delegate,labels|unless:facts.changed=description,due_date,estimate,parent,priority,project,project_milestone,state,title
 ```
 
 so it is woken by hand-backs, human comments, failing or blocking verdicts,
 state changes, PR reviews and merges and alerts, and never by a passing gate
 receipt, a doctrine broadcast, a claim notice, a close ledger, a deploy wait, a
-CI run, or a Linear update that only changed the assignee, cycle, delegate or
+CI run (`gh.check_suite`, `gh.workflow_run`), a `ci.run` that only queued or started, a
+`ci.run` that passed or was cancelled (unless the session holds a `gh:pr:` or `ci:run:` subject
+term, which still wakes it), or a Linear update that only changed the assignee, cycle, delegate or
 labels. An update that also changed any other field (`changed: [cycle, state]`)
 still wakes it. A session subscribed under an earlier expansion keeps that
 expansion's terms until it subscribes again. `comment_kind` and `gate_verdict` are set by the gateway from the comment
@@ -527,8 +532,8 @@ publish gets no answer on success.
 - **The body**: the argument, else stdin; 1 to 2048 UTF-8 bytes with no control character but
   tab, newline and return. It is screened before the login is read or anything is sent: a body
   that does not decode under the vendored `bus-channel@1` contract is refused, and so is one
-  holding a credential prefix (`ghp_`, `github_pat_`, `sk_`, `sib_`, `sibdc_`, `oly_`, `obl_`,
-  `lin_api_`, `mnd_`, `mct_`). The refusal names the prefix, never the body.
+  holding a credential prefix (`ghp_`, `gho_`, `ghu_`, `ghs_`, `ghr_`, `github_pat_`, `sk_`,
+  `sib_`, `sibdc_`, `oly_`, `obl_`, `lin_api_`, `sor_`, `soc_`, `mnd_`, `mct_`). The refusal names the prefix, never the body.
 - **stdout**: `<c_seq><TAB><delivered>`, or with `--output json` `{"id":"…","c_seq":<n>,"delivered":<n>}`.
   `c_seq` is the message's place in the org's channel stream; `delivered` how many live sessions
   took it. `delivered` 0 (a repeat id, or no live session for the subject) prints a `WARN` on
@@ -753,9 +758,9 @@ harness, so a command run from inside the session finds it without `--session`.
 A pattern is an exact subject (`linear:issue:ABC-1`, `linear:document:<slug>`,
 `gh:pr:owner/repo#12`, `logfire:alert:<alert uuid>`, `logfire:project:<slug>`,
 `executor:app:<slug>`, `executor:event:<app>.<event>`, `demeter:run:<ulid>`,
-`demeter:template:<ulid>`, `gates:policy:<slug>`), or
-a glob: a `gh:`, `linear:`, `logfire:`, `yak:`, `executor:`, `demeter:` or `gates:` prefix ending in its only `*`
-(`linear:issue:*`, `linear:document:*`, `logfire:alert:*`, `logfire:*`, `executor:*`, `demeter:*`, `gates:*`).
+`demeter:template:<ulid>`, `gates:policy:<slug>`, `ci:run:<id>`), or
+a glob: a `gh:`, `linear:`, `logfire:`, `yak:`, `executor:`, `demeter:`, `gates:` or `ci:` prefix ending in its only `*`
+(`linear:issue:*`, `linear:document:*`, `logfire:alert:*`, `logfire:*`, `executor:*`, `demeter:*`, `gates:*`, `ci:*`).
 `*` alone and `g*` are refused (`bus-bad-pattern`). A glob is a plain prefix
 match: `linear:issue:ABC-1*` also selects `linear:issue:ABC-12`. An event reaches
 a session when any of its subjects matches any of the session's patterns, once.

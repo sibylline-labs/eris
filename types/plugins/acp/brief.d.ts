@@ -10,9 +10,12 @@
  *    stops, and eris asks the user (doors.ts);
  *  - a reviewer is told to change and post nothing: eris posts its findings (review.ts). It asks for a
  *    Linear Review once, through the session's `linear` server when there is one, since each run bills;
+ *  - no role is told to wrap a Linear reference in backticks (it renders as dead code, not a chip);
  *  - a TPM is told to run `eris tpm audit` before it plans, to end a routine child report quietly and never
  *    one that needs the user, and to put a routine yes/no to the user as an `eris-choice:` line, which
- *    records nothing.
+ *    records nothing;
+ *  - an empty finished report is never answered by steering the child: the TPM checks `list_agents` and
+ *    stays quiet while it works.
  */
 import { type ExecutionPolicy, type ReviewResolution, type SurfacesFile } from "../../packages/gates-contract/src/index";
 import type { ReviewScope } from "./pull-request";
@@ -40,8 +43,10 @@ export interface ReviewBrief {
 /** What this prompt adds on top of the brief: initiatives to load and words for children. Empty when it adds nothing. */
 export declare function turnNote(input: {
     readonly initiatives: ReadonlyArray<string>;
+    readonly projects: ReadonlyArray<string>;
     readonly children: ReadonlyArray<ChildRouting>;
     readonly signedIn: boolean;
+    readonly emptyFinish?: string;
 }): string;
 /** The brief as a prompt's first text block. */
 export declare function brief(i: BriefInput): string;

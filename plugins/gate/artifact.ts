@@ -126,6 +126,25 @@ const REBUILD_LINE = /^diff-rebuild: repo=(\S+) base=([0-9a-f]{40}) head=([0-9a-
 const GIT_DIFF_ARGS = ["diff", "--no-ext-diff", "--no-color"] as const;
 
 /**
+ * `git diff base head` whose bytes hash to `sha256`, or null. An abbreviated `index a..b` width follows
+ * the object count of the checkout (`core.abbrev=auto`), so the same diff reads differently across
+ * clones. Full-index bytes are width-independent and tried first; the checkout's default and every fixed
+ * width then cover receipts recorded with abbreviated hashes.
+ */
+async function diffMatching(g: Git, root: string, base: string, head: string, sha256: string): Promise<Buffer | null> {
+  const variants: ReadonlyArray<ReadonlyArray<string>> = [
+    ["--full-index"],
+    [],
+    ...Array.from({ length: 33 }, (_, i) => [`--abbrev=${7 + i}`]),
+  ];
+  for (const extra of variants) {
+    const diff = await run(g, root, [...GIT_DIFF_ARGS, ...extra, base, head]);
+    if (ok(diff) && sha256Hex(diff.stdout) === sha256) return diff.stdout;
+  }
+  return null;
+}
+
+/**
  * record's rebuild evidence for a `file` artifact named `final-gates.diff` with a `final-gates.base`
  * beside it: the `diff-rebuild:` line, or null when the base is absent, `origin` is not hosted, or
  * `git diff <base> HEAD` in the checkout does not match `sha256`.
@@ -140,8 +159,7 @@ export async function rebuildEvidence(g: Git, cwd: string, path: string, sha256:
   const slug = root === null ? null : await originSlug(g, root);
   const head = root === null ? null : await revParse(g, "HEAD", root);
   if (root === null || slug === null || head === null) return null;
-  const diff = await run(g, root, [...GIT_DIFF_ARGS, base, head]);
-  return ok(diff) && sha256Hex(diff.stdout) === sha256 ? `diff-rebuild: repo=${slug} base=${base} head=${head}` : null;
+  return (await diffMatching(g, root, base, head, sha256)) !== null ? `diff-rebuild: repo=${slug} base=${base} head=${head}` : null;
 }
 
 /**
@@ -154,8 +172,8 @@ export async function rebuildDiff(g: Git, cwd: string, evidence: ReadonlyArray<s
     const m = REBUILD_LINE.exec(line);
     if (m === null) continue;
     for (const root of await candidateRoots(g, cwd, m[1]!)) {
-      const diff = await run(g, root, [...GIT_DIFF_ARGS, m[2]!, m[3]!]);
-      if (ok(diff) && sha256Hex(diff.stdout) === sha256) return diff.stdout;
+      const diff = await diffMatching(g, root, m[2]!, m[3]!, sha256);
+      if (diff !== null) return diff;
     }
   }
   return null;

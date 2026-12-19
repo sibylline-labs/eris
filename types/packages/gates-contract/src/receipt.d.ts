@@ -55,6 +55,12 @@ export declare const GateDoctrine: Schema.Struct<{
         readonly content: Schema.String;
         readonly bytes: Schema.Number;
     }>>;
+    /** The policy scope that governed: a scope key, or `org` for the org default. */
+    readonly scope: Schema.optionalKey<Schema.String>;
+    /** How the scope's override applied; absent on the org default. */
+    readonly mode: Schema.optionalKey<Schema.Literals<readonly ["complete", "layer"]>>;
+    /** How many dials the org's floor held above what the scope chose. */
+    readonly clamped_count: Schema.optionalKey<Schema.Number>;
 }>;
 export type GateDoctrine = typeof GateDoctrine.Type;
 /** Actor display metadata frozen at record time; `actor` stays the raw key. */
@@ -236,6 +242,12 @@ export declare const GateReceiptV2: Schema.Struct<{
             readonly content: Schema.String;
             readonly bytes: Schema.Number;
         }>>;
+        /** The policy scope that governed: a scope key, or `org` for the org default. */
+        readonly scope: Schema.optionalKey<Schema.String>;
+        /** How the scope's override applied; absent on the org default. */
+        readonly mode: Schema.optionalKey<Schema.Literals<readonly ["complete", "layer"]>>;
+        /** How many dials the org's floor held above what the scope chose. */
+        readonly clamped_count: Schema.optionalKey<Schema.Number>;
     }>>;
     readonly user_impact: Schema.optionalKey<Schema.Literals<readonly ["U0", "U1", "U2", "U3"]>>;
     /** The human grant behind this receipt. */
@@ -375,6 +387,12 @@ export declare const GateReceiptV3: Schema.Struct<{
             readonly content: Schema.String;
             readonly bytes: Schema.Number;
         }>>;
+        /** The policy scope that governed: a scope key, or `org` for the org default. */
+        readonly scope: Schema.optionalKey<Schema.String>;
+        /** How the scope's override applied; absent on the org default. */
+        readonly mode: Schema.optionalKey<Schema.Literals<readonly ["complete", "layer"]>>;
+        /** How many dials the org's floor held above what the scope chose. */
+        readonly clamped_count: Schema.optionalKey<Schema.Number>;
     }>>;
     readonly user_impact: Schema.optionalKey<Schema.Literals<readonly ["U0", "U1", "U2", "U3"]>>;
     /** The human grant behind this receipt. */

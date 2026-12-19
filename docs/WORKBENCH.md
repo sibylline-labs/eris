@@ -24,28 +24,35 @@ eris workbench setup [--targets tpm,loop,review] [--workspace-root <dir>] [--yes
 ```
 
 Registers each agent as a custom ACP target: `/targets/eris-<role>` in the worker's settings, whose command
-is the absolute path of the eris you ran, `acp <role>`. It writes through the worker's own CLI
-(`linear-local-coding-worker settings set ... --confirmed`) and changes no other agent. Run it again after
-moving eris: an agent whose command changed reads `updated`, one that already matches reads `unchanged`, and
-a run with nothing to change writes nothing.
+is the resolved executable and entry path of the eris you ran (`selfArgv()`: the compiled binary, or `bun`
+with `--no-env-file --config=/dev/null` and the entry script), followed by `acp <role>`. Because that
+resolved path is written directly into the worker's config, run `eris workbench setup` from a persistent
+install — a global install (`bun add -g @sibylline-labs/eris@latest`) or a compiled binary — rather than
+ephemeral `bunx` or `npx`, whose temporary cache path can disappear later and break registered agents. It
+writes through the worker's own CLI (`linear-local-coding-worker settings set ... --confirmed`) and changes
+no other agent. Run it again after moving or reinstalling eris: an agent whose command changed reads
+`updated`, one that already matches reads `unchanged`, and a run with nothing to change writes nothing.
 
 It asks once before it writes, at a terminal; anywhere else pass `--yes`. The worker's CLI keeps a custom
 agent to `backend`, `executable`, `args` and `allowUntrustedRefs`, so setup keeps `allowUntrustedRefs` and
 warns about any other key it would drop (an `env` added by hand, say).
 
 `--workspace-root <dir>` also adds the folder to the worker's `/locations/folders`, so a session can open in
-a folder holding several repositories (`eris-tpm`'s usual place). Uninstall leaves the folder.
+a folder holding several repositories (`eris-tpm`'s usual place; sessions in a folder also inherit checkouts
+registered in the worker's `vcs.knownCheckouts`). Uninstall leaves the folder. Any repository containing
+hooks or MCP configuration still triggers Linear Workbench's one-time per-device trust prompt before a
+session can run in it.
 
 stdout is one line per agent, `<added|updated|unchanged>\t<name>` (and `<added|unchanged>\t<dir>` for the
 folder). JSON: `{ targets: [{ name, state, command }], folder?: { path, state } }`.
 
 ## `eris workbench status`, `uninstall`, `doctor`
 
-- `status`: the worker (path, build, running or stopped), the runtime, and each agent as `registered`,
+- `eris workbench status`: the worker (path, build, running or stopped), the runtime, and each agent as `registered`,
   `stale` (registered with another eris command) or `absent`. Reads only: it starts nothing.
-- `uninstall [--targets ...]`: `settings unset /targets/eris-<role>` for each agent named; prints
+- `eris workbench uninstall [--targets ...]`: `settings unset /targets/eris-<role>` for each agent named; prints
   `<removed|absent>\t<name>`.
-- `doctor`: the same facts plus each registered agent's handshake (the worker starts it and reports
+- `eris workbench doctor`: the same facts plus each registered agent's handshake (the worker starts it and reports
   whether it answers) and whether the doctrine for this directory reads. Prints `ok` or `FAIL` per check,
   with a `fix:` line under each failure, and exits 1 when any check fails.
 
@@ -56,7 +63,7 @@ All three take `--output json`.
 `eris acp loop` sits between the worker and its runtime, passing every frame through, with these changes:
 
 - **`Auto (Doctrine)`** is the model list's first entry and the default. It picks the model and effort from
-  the posture's `policy.routing` (`docs/DOCTRINE.md`), else the runtime's own default. The label is fixed,
+  the posture's `policy.routing` ([DOCTRINE.md](DOCTRINE.md)), else the runtime's own default. The label is fixed,
   because the worker remembers an agent's model list from when it first saw it. Picking a model in
   Workbench overrides it until you pick Auto again.
 - **The work profile** is the posture's `profile_default`. It rises to `deep` when the posture escalates on
@@ -76,8 +83,11 @@ All three take `--output json`.
   each tool only when the session has its server.
 
 The doctrine is the first of `--doctrine <file>`, the org's pulled tree (`eris doctrine pull`, read as
-pulled, never fetched), `doctrine.md` at the repository root, then the built-in `spine` and `deep`. It is
-read again for every prompt. One that does not read fails that prompt with `acp-doctrine-invalid` and
+pulled, never pulled here), `doctrine.md` at the repository root, then the built-in `spine` and `deep`. It is
+read again for every prompt. From the org's tree, a loop reads the policy that governs the first issue its
+prompts name (a resumed session, the one it was recorded on), a reviewer the last one named, and a TPM its
+folder's ([DOCTRINE.md](DOCTRINE.md#scoped-policy)). Which runtime the session starts on is read before any
+prompt, so it is the folder's. One that does not read fails that prompt with `acp-doctrine-invalid` and
 leaves the session open, so fixing the file is enough.
 
 `--trace <file>` appends every frame, with credentials removed (`AcpSanitizer`), to a file only you can read.
@@ -89,7 +99,7 @@ stdout carries ACP frames only. The verb exits 0 when the worker closes its stdi
 ## Runtimes
 
 The runtime is chosen once, when the worker starts the agent: `--runtime claude|opencode` on the target's
-command, else the doctrine's `routing.roles.<role>.runtime`, then `routing.runtime` (`docs/DOCTRINE.md`), for
+command, else the doctrine's `routing.roles.<role>.runtime`, then `routing.runtime` ([DOCTRINE.md](DOCTRINE.md)), for
 the directory the worker started it in, else the first installed of OpenCode and Claude Code. A runtime that
 is named and not installed is `acp-runtime-missing`: eris never switches to the other one quietly. Asking for
 a runtime in words ("use claude") cannot move a running session; the session says so.
@@ -104,11 +114,22 @@ a runtime in words ("use claude") cannot move a running session; the session say
 The worker remembers an agent's model list from when it first saw it, so an agent whose runtime changes
 should be registered again (`eris workbench uninstall`, then `setup`).
 
+## Linear references in replies
+
+Once a prompt carries a Linear URL, eris rewrites the issue keys an agent writes (`ABC-12`, or `` `ABC-12` ``)
+to that workspace's plain issue URL, which Workbench shows as a clickable chip carrying the full title. Fenced code, longer inline
+code spans and keys already inside a link or URL are left as written. The brief also tells the agent not to
+put a Linear reference in backticks, to place multiple Linear references one per bullet item rather than
+comma- or slash-separated inline, and not to repeat a chip's title beside it.
+
 ## Seeing sessions from the terminal
 
 Each session is recorded under `~/.eris/workbench/sessions/` so `eris loop status`, `eris loop open` and
-`eris loop reap` treat Workbench and Rex loops as one set (docs/LOOP.md#workbench-sessions). An `eris-loop`
+`eris loop reap` treat Workbench and Rex loops as one set ([LOOP.md](LOOP.md#workbench-sessions)). An `eris-loop`
 prompt that names an issue a loop on this machine already holds is refused with `loop-claim-active`.
+When you are signed in to eris, the first issue an `eris-loop` session names is also moved to In Progress
+while it is unstarted, as `eris loop launch` does; a failed move warns once and the turn goes on, and a
+signed-out session changes nothing on the tracker.
 `eris workbench uninstall` removes the records of the agents it removes.
 
 ## `eris-tpm`
@@ -142,7 +163,8 @@ never commits, discards or stashes what is in that folder. On top of what every 
   session's `linear` server when there is one), to repair the `tpm-apply` findings itself, to give you the
   `operator-harmonize` and `operator-decision` findings as one short list, and to post no comment on a Linear
   project, initiative or issue about any of them. After a child's `eris-loop` finishes it audits that
-  child's project the same way. The audit only reads (`docs/TPM.md`).
+  child's project the same way. A project you attach (`Context: <Linear project URL>`) is audited on that
+  turn by the slug in its URL. The audit only reads ([TPM.md](TPM.md)).
 - **Debt breaks quiet.** If a TPM turn's own text names `container-complete-unclosed`,
   `socrates-harmonize-owed` or `stale-session`, eris takes the quiet marker out of that reply, whatever the
   agent wrote, so it notifies you.
@@ -160,7 +182,7 @@ never commits, discards or stashes what is in that folder. On top of what every 
 or `#12` in this repository), else the current branch's, and reads it with `gh`, so `gh` must be signed in.
 
 **Which review.** `resolveReviewMechanism` (`eris/gates-contract`), the funnel `eris gate check --unlock merge`
-reads too, decides from the posture's `policy.review` and `signoff.raise` (`docs/DOCTRINE.md`) and the paths
+reads too, decides from the posture's `policy.review` and `signoff.raise` ([DOCTRINE.md](DOCTRINE.md)) and the paths
 the pull request changes:
 
 | It answers | What happens |

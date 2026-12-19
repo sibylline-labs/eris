@@ -84,7 +84,7 @@ export type { Cli, ComposeOptions, Session } from "./cli/compose";
 export { composeCli, NO_ENTITLEMENTS, PluginCompositionError } from "./cli/compose";
 export type { MainOptions, ProgramOptions } from "./main";
 export { HANDLERS, main, runProgram } from "./main";
-export { PLUGINS } from "../plugins";
+export { ACP_DEFAULTS, ASK_DEFAULTS, PLUGINS } from "../plugins";
 export type { YakPluginOptions } from "../plugins/yak";
 export { yakPlugin } from "../plugins/yak";
 export type { YakClustersView, YakExtendedPath, YakExtensions, YakRankedCluster, YakReceiptView } from "../plugins/yak/points";
@@ -95,11 +95,14 @@ export type { PullDeps } from "../plugins/doctrine/pull";
 export type {
   BurdenCrossed,
   BurdenSurfacesRequest,
+  ChangeImpact,
+  ChangeImpactRequest,
   GateActorRequest,
   GateDefaults,
   GateReviews,
   GateRows,
   GateSubcommand,
+  PolicyResolution,
   PulledTree,
   PulledTreeRequest,
   ReceiptLink,
@@ -107,15 +110,20 @@ export type {
   ReviewFreshness,
   ReviewFreshnessRequest,
 } from "../plugins/gate";
-export { gatePlugin, gateRows, linearReviewHandler } from "../plugins/gate";
+export { gatePlugin, gateRows, linearReviewHandler, parityHandler } from "../plugins/gate";
 export { GateFailure } from "../plugins/gate/failure";
 export type { GateDeps } from "../plugins/gate/gate";
 export type { LinearReviewDeps, LinearReviewIo } from "../plugins/gate/linear-review";
+export type { ParityDelta, ParityDeps, ParityInputMode, ParityMode, ParityRecordResult, ParityReport } from "../plugins/gate/parity";
 export type { EvidenceInput as GateEvidenceInput, Recorded as GateRecorded } from "../plugins/gate/record";
 export type { GateMonotoneInput, GateRecordReceiptInput } from "../plugins/gate/sdk-helpers";
 export type { GateReviewReport, ReviewMainState } from "eris/gates-contract";
 export type { AcpDefaults, AcpPolicyTree } from "../plugins/acp";
 export { acpPlugin } from "../plugins/acp";
+export type { AskActor, AskDefaults } from "../plugins/ask";
+export { askPlugin } from "../plugins/ask";
+export type { TpmDefaults } from "../plugins/tpm";
+export { tpmPlugin } from "../plugins/tpm";
 export type { WorkbenchAgentChecks, WorkbenchDefaults } from "../plugins/workbench";
 export { workbenchPlugin } from "../plugins/workbench";
 export type { LoopDefaults, LoopLegacy, LoopTree, PolicyRequest } from "../plugins/loop";

@@ -20,8 +20,11 @@ import { decodeResult } from "eris/gates-contract";
 import { httpAnswer, jsonOf } from "../../src/cli/gateway";
 import { TPM_INITIATIVE_STATUSES, TPM_LIMITS, TPM_PROJECT_STATES, type TpmInitiative, type TpmIssue, type TpmProject, type TpmReviewEpic, type TpmSocrates } from "./contract";
 
-/** The page ceilings one audit may spend: at most 20 initiative reads, 10 project pages, 40 issue pages per project. */
-export const PAGE_CEILINGS = { initiatives: 20, projectPages: 10, issuePagesPerProject: 40 } as const;
+/**
+ * The page ceilings one audit may spend: at most 20 initiative reads, 10 project pages, per project 80 pages of open
+ * issues, 40 of recently completed ones and 40 reads of an open parent's children.
+ */
+export const PAGE_CEILINGS = { initiatives: 20, projectPages: 10, issuePagesPerProject: 80, completedPagesPerProject: 40, parentReads: 40 } as const;
 
 export interface Gateway {
   readonly url: string;
@@ -108,9 +111,9 @@ const StatusReply = Schema.Struct({
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** One GET, decoded; any non-2xx, unreachable host or undecodable body is a failed leg. */
-async function get<S extends Schema.Top>(gw: Gateway, path: string, query: Record<string, string>, schema: S, what: string): Promise<Leg<S["Type"]>> {
+async function get<S extends Schema.Top>(gw: Gateway, path: string, query: Record<string, string | readonly string[]>, schema: S, what: string): Promise<Leg<S["Type"]>> {
   const url = new URL(path, gw.url);
-  for (const [k, v] of Object.entries(query)) url.searchParams.set(k, v);
+  for (const [k, v] of Object.entries(query)) for (const one of typeof v === "string" ? [v] : v) url.searchParams.append(k, one);
   const got = await httpAnswer({ method: "GET", url: url.toString(), headers: { authorization: `Bearer ${gw.token}`, accept: "application/json" }, timeoutMs: 60_000, maxBytes: 16 * 1024 * 1024, fetch: gw.fetch });
   if (got.kind !== "answer") return { ok: false, failure: { kind: "unreachable", what: `${what}: ${got.kind === "timeout" ? "timed out" : got.message}` } };
   if (got.status === 401) return { ok: false, failure: { kind: "unauthorized", what: `${what}: the gateway refused the login (401)` } };
@@ -162,10 +165,12 @@ function initiativeOf(w: WireInit, members?: { readonly project_ids: string[]; r
   };
 }
 
-/** The initiative `ref` and every sub-initiative under it, breadth first, at most `PAGE_CEILINGS.initiatives` reads. */
+const INITIATIVE_URL_SLUG = /^https:\/\/linear\.app\/[A-Za-z0-9_-]+\/initiative\/([A-Za-z0-9_-]+)(?:[/?#].*)?$/;
+
+/** The initiative `ref` (UUID, short key `I-28`, slug or Linear initiative URL) and every sub-initiative under it, breadth first, at most `PAGE_CEILINGS.initiatives` reads. */
 export async function readInitiatives(gw: Gateway, ref: string): Promise<Leg<TpmInitiative[]>> {
   const out: TpmInitiative[] = [];
-  const queue = [ref];
+  const queue = [INITIATIVE_URL_SLUG.exec(ref)?.[1] ?? ref];
   const seen = new Set<string>();
   let reads = 0;
   while (queue.length > 0) {
@@ -297,20 +302,57 @@ function issueOf(w: typeof WireIssue.Type): TpmIssue {
   };
 }
 
-/** Every page of one project's issues, with descriptions, relations and the first page of comments. */
-async function readIssues(gw: Gateway, projectId: string): Promise<Leg<TpmIssue[]>> {
+const FULL = "description,relations,comments";
+const OPEN_TYPES = ["triage", "backlog", "unstarted", "started"] as const;
+
+/** Every page of `/v1/linear/issues` for `query`, at most `ceiling` pages, stopping early once `stop` says a page is past what is wanted. */
+async function pagedIssues(gw: Gateway, projectId: string, query: Record<string, string | readonly string[]>, ceiling: number, what: string, stop?: (page: TpmIssue[]) => boolean): Promise<Leg<TpmIssue[]>> {
   const out: TpmIssue[] = [];
   let after: string | null = null;
   for (let page = 0; ; page++) {
-    if (page >= PAGE_CEILINGS.issuePagesPerProject) return legFail("truncated", `project ${projectId}: more than ${PAGE_CEILINGS.issuePagesPerProject} pages of issues`);
-    const got: Leg<typeof IssuesReply.Type> = await get(gw, "/v1/linear/issues", { project: projectId, include: "description,relations,comments", ...(after !== null ? { after } : {}) }, IssuesReply, `issues of project ${projectId}`);
+    if (page >= ceiling) return legFail("truncated", `project ${projectId}: more than ${ceiling} pages of ${what}`);
+    const got: Leg<typeof IssuesReply.Type> = await get(gw, "/v1/linear/issues", { ...query, ...(after !== null ? { after } : {}) }, IssuesReply, `${what} of project ${projectId}`);
     if (!got.ok) return got;
-    out.push(...got.value.issues.nodes.map(issueOf));
+    const rows = got.value.issues.nodes.map(issueOf);
+    out.push(...rows);
     const info: typeof PageInfo.Type = got.value.issues.pageInfo;
-    if (!info.hasNextPage) return { ok: true, value: out };
-    if (info.endCursor == null) return legFail("bad-reply", `issues of project ${projectId}: a next page with no cursor`);
+    if (!info.hasNextPage || (stop?.(rows) ?? false)) return { ok: true, value: out };
+    if (info.endCursor == null) return legFail("bad-reply", `${what} of project ${projectId}: a next page with no cursor`);
     after = info.endCursor;
   }
+}
+
+/**
+ * One project's issues without its closed history: every open issue, the completed ones inside `captureDays` (plus the newest
+ * one older, so the project still shows done work), and the completed children of each open parent that has open children.
+ * Canceled and duplicate issues are never read; the audit needs them only as blocker targets, which stay unresolved.
+ */
+async function readIssues(gw: Gateway, projectId: string, captureDays: number, nowMs: number): Promise<Leg<TpmIssue[]>> {
+  const open = await pagedIssues(gw, projectId, { project: projectId, include: FULL, exclude_state_type: ["completed", "canceled", "duplicate"] }, PAGE_CEILINGS.issuePagesPerProject, "open issues");
+  if (!open.ok) return open;
+  const cutoff = nowMs - captureDays * 86_400_000;
+  const doneAt = (i: TpmIssue): number => Date.parse(i.completed_at ?? i.updated_at);
+  const done = await pagedIssues(
+    gw,
+    projectId,
+    { project: projectId, include: FULL, order_by: "updatedAt", exclude_state_type: [...["canceled", "duplicate"], ...OPEN_TYPES] },
+    PAGE_CEILINGS.completedPagesPerProject,
+    "completed issues",
+    (page) => page.length > 0 && Date.parse(page[page.length - 1]!.updated_at) < cutoff,
+  );
+  if (!done.ok) return done;
+  const recent = done.value.filter((i) => doneAt(i) >= cutoff);
+  const rows = [...open.value, ...(recent.length > 0 ? recent : done.value.slice(0, 1))];
+  const have = new Set(rows.map((i) => i.key));
+  const openKeys = new Set(open.value.map((i) => i.key));
+  const parents = [...new Set(open.value.filter((i) => i.parent !== null && openKeys.has(i.parent)).map((i) => i.parent!))];
+  if (parents.length > PAGE_CEILINGS.parentReads) return legFail("truncated", `project ${projectId}: more than ${PAGE_CEILINGS.parentReads} open parents with open children`);
+  for (const parent of parents) {
+    const kids = await pagedIssues(gw, projectId, { parent, exclude_state_type: ["canceled", "duplicate", ...OPEN_TYPES] }, PAGE_CEILINGS.completedPagesPerProject, `completed children of ${parent}`);
+    if (!kids.ok) return kids;
+    for (const k of kids.value) if (!have.has(k.key)) { have.add(k.key); rows.push(k); }
+  }
+  return { ok: true, value: rows };
 }
 
 /** Every project page, at most `PAGE_CEILINGS.projectPages`; `withInitiatives` asks for each project's initiatives. */
@@ -329,49 +371,93 @@ async function readAllProjects(gw: Gateway, withInitiatives = false): Promise<Le
   }
 }
 
+/** How far back completed issues are read: `captureDays` before `nowMs`. */
+export interface IssueWindow {
+  readonly captureDays: number;
+  readonly nowMs: number;
+}
+
 export interface LinearRead {
   readonly initiatives: TpmInitiative[];
   readonly projects: TpmProject[];
   readonly issues: TpmIssue[];
 }
 
+/** Bounded parallel project issue fetches so large top-level initiatives do not stall serially. */
+const PROJECT_READ_CONCURRENCY = 5;
+
 /** The projects `want` names (by id, or by exact name when `byName`), with issue rows for each open one. */
-async function readProjects(gw: Gateway, want: (p: WireProj) => boolean, label: string): Promise<Leg<{ projects: TpmProject[]; issues: TpmIssue[] }>> {
+async function readProjects(gw: Gateway, want: (p: WireProj) => boolean, label: string, captureDays: number, nowMs: number): Promise<Leg<{ projects: TpmProject[]; issues: TpmIssue[] }>> {
   const all = await readAllProjects(gw);
   if (!all.ok) return all;
   const chosen = all.value.filter(want);
   if (chosen.length === 0) return legFail("not-found", `${label}: no such project`);
   if (chosen.length > TPM_LIMITS.projects) return legFail("truncated", `${label}: more than ${TPM_LIMITS.projects} projects`);
+  const perProject: Array<Leg<{ readonly project: TpmProject; readonly rows: TpmIssue[] }> | undefined> = new Array(chosen.length);
+  let cursor = 0;
+  let failed: LegFailure | null = null;
+  const worker = async () => {
+    while (failed === null) {
+      const idx = cursor++;
+      if (idx >= chosen.length) return;
+      const w = chosen[idx]!;
+      let rows: TpmIssue[] = [];
+      if (w.status.type !== "completed" && w.status.type !== "canceled") {
+        const got = await readIssues(gw, w.id, captureDays, nowMs);
+        if (!got.ok) {
+          failed = got.failure;
+          return;
+        }
+        rows = got.value;
+      }
+      const p = projectOf(w, rows);
+      if (typeof p === "string") {
+        failed = { kind: "bad-reply", what: p };
+        return;
+      }
+      perProject[idx] = { ok: true, value: { project: p, rows } };
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(PROJECT_READ_CONCURRENCY, chosen.length) }, worker));
+  if (failed !== null) return { ok: false, failure: failed };
   const projects: TpmProject[] = [];
   const issues: TpmIssue[] = [];
-  for (const w of chosen) {
-    let rows: TpmIssue[] = [];
-    if (w.status.type !== "completed" && w.status.type !== "canceled") {
-      const got = await readIssues(gw, w.id);
-      if (!got.ok) return got;
-      rows = got.value;
-    }
-    const p = projectOf(w, rows);
-    if (typeof p === "string") return legFail("bad-reply", p);
-    projects.push(p);
-    issues.push(...rows);
+  for (const entry of perProject) {
+    if (entry === undefined || !entry.ok) return legFail("bad-reply", `${label}: missing project read`);
+    projects.push(entry.value.project);
+    issues.push(...entry.value.rows);
     if (issues.length > TPM_LIMITS.issues) return legFail("truncated", `${label}: more than ${TPM_LIMITS.issues} issues`);
   }
   return { ok: true, value: { projects, issues } };
 }
 
-export async function readLinearProject(gw: Gateway, ref: string): Promise<Leg<LinearRead>> {
-  const byId = UUID.test(ref);
-  const got = await readProjects(gw, (p) => (byId ? p.id === ref : p.name === ref || p.url.endsWith(`-${ref}`)), `project ${ref}`);
+/** A Linear project's short key as the Linear API prints it (`P-ABC-12`): the audit's project rows carry no such key. */
+const SHORT_PROJECT_KEY = /^P-[A-Z][A-Z0-9]*-\d+$/i;
+const PROJECT_URL_SLUG = /^https:\/\/linear\.app\/[A-Za-z0-9_-]+\/project\/([A-Za-z0-9_-]+)(?:[/?#].*)?$/;
+
+/** Which projects `ref` names: by id, by Linear URL or slug (with or without its trailing id), or by exact name. */
+export function projectMatcher(ref: string): ((p: { readonly id: string; readonly name: string; readonly url: string }) => boolean) | LegFailure {
+  if (UUID.test(ref)) return (p) => p.id === ref;
+  if (SHORT_PROJECT_KEY.test(ref)) {
+    return { kind: "not-found", what: `project ${ref}: a short project key cannot be looked up; pass the project's Linear URL, slug, id or exact name` };
+  }
+  const slug = PROJECT_URL_SLUG.exec(ref)?.[1] ?? ref;
+  return (p) => p.name === ref || p.url.endsWith(`/project/${slug}`) || p.url.endsWith(`-${slug}`);
+}
+
+export async function readLinearProject(gw: Gateway, ref: string, window: IssueWindow): Promise<Leg<LinearRead>> {
+  const want = projectMatcher(ref);
+  if (typeof want !== "function") return { ok: false, failure: want };
+  const got = await readProjects(gw, want, `project ${ref}`, window.captureDays, window.nowMs);
   return got.ok ? { ok: true, value: { initiatives: [], ...got.value } } : got;
 }
 
-export async function readLinearInitiative(gw: Gateway, ref: string): Promise<Leg<LinearRead>> {
+export async function readLinearInitiative(gw: Gateway, ref: string, window: IssueWindow): Promise<Leg<LinearRead>> {
   const inits = await readInitiatives(gw, ref);
   if (!inits.ok) return inits;
   const ids = new Set(inits.value.flatMap((i) => i.project_ids));
   if (ids.size === 0) return { ok: true, value: { initiatives: inits.value, projects: [], issues: [] } };
-  const got = await readProjects(gw, (p) => ids.has(p.id), `initiative ${ref}`);
+  const got = await readProjects(gw, (p) => ids.has(p.id), `initiative ${ref}`, window.captureDays, window.nowMs);
   if (!got.ok) return got;
   const missing = [...ids].filter((id) => !got.value.projects.some((p) => p.id === id));
   if (missing.length > 0) return legFail("truncated", `initiative ${ref}: ${missing.length} of its projects were not in the project list`);

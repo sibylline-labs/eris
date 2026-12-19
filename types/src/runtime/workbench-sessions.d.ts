@@ -32,6 +32,8 @@ export declare const WorkbenchSession: Schema.Struct<{
     readonly cwd: Schema.String;
     /** The coding agent running the session. */
     readonly runtime: Schema.String;
+    /** SHA-256 hex digest of the last `[eris session]` brief sent into this session. */
+    readonly brief_sha: Schema.optionalKey<Schema.String>;
     readonly created_at: Schema.String;
     readonly updated_at: Schema.String;
 }>;
@@ -55,8 +57,8 @@ export declare function openWorkbenchSession(home: string, input: {
     runtime: string;
     nowMs: number;
 }): void;
-/** Refresh a session's `updated_at`, and set its issue when it names one; false when it has no record. */
-export declare function touchWorkbenchSession(home: string, sessionId: string, nowMs: number, issue?: string): boolean;
+/** Refresh a session's `updated_at`, and set its issue or brief digest when given; false when it has no record. */
+export declare function touchWorkbenchSession(home: string, sessionId: string, nowMs: number, issue?: string, briefSha?: string): boolean;
 /** The sessions `ref` names: a session id (or an id prefix of 8 or more characters), or an issue key in any case. */
 export declare function matchWorkbenchSessions(sessions: ReadonlyArray<WorkbenchSession>, ref: string): ReadonlyArray<WorkbenchSession>;
 /** The worker's CLI on this machine, or null: PATH first, then where the desktop app installs it. */

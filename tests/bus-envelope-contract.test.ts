@@ -177,6 +177,30 @@ const FIXTURES = [
     delivery_id: `gates:policy:org:${BUNDLE_SHA}`,
     facts: { bundle_sha: BUNDLE_SHA, added_later: true },
   },
+  {
+    envelope: "bus-envelope@1",
+    type: "gh.push",
+    action: "pushed",
+    subjects: ["gh:repo:acme/app", `gh:check:acme/app@${"b".repeat(40)}`],
+    actor: "octocat",
+    actor_trust: "external",
+    url: "https://github.com/acme/app/commit/bbbbbbbb",
+    occurred_at: "2026-12-16T09:00:00.000Z",
+    delivery_id: "gh-push-1",
+    facts: { ref: "refs/heads/feature/ci-events", head_sha: "b".repeat(40), added_later: true },
+  },
+  {
+    envelope: "bus-envelope@1",
+    type: "ci.run",
+    action: "failed",
+    subjects: ["ci:run:ci-run-7", "gh:repo:acme/app", "gh:pr:acme/app#12"],
+    actor: "ci-runner",
+    actor_trust: "ours",
+    url: "https://github.com/acme/app/pull/12",
+    occurred_at: "2026-12-16T09:05:00.000Z",
+    delivery_id: "ci-run-7:failed",
+    facts: { ref: "refs/heads/feature/ci-events", failed_gate: "typecheck", runner_size: "sib-8vcpu", added_later: true },
+  },
 ] as const;
 
 describe("bus-envelope@1 contract", () => {
@@ -279,6 +303,29 @@ describe("bus-envelope@1 contract", () => {
     for (const bad of ["executor:", "executor:**", "executor:app:Bad_App", "executor:app:has.dot", "executor:event:tracker", "executor:event:tracker..opened"]) {
       expect(parseSubjectPattern(bad)).toBeNull();
     }
+  });
+
+  // admits: boundary-io: a ci.run or gh.push envelope off the wire loses ref, failed_gate or runner_size, or an unsafe ref/gate passes the strict facts decode
+  it("keeps the ci.run and gh.push facts and refuses an unsafe ref or gate name", () => {
+    const decode = Schema.decodeUnknownResult(BusEnvelope);
+    const fixtures = FIXTURES.filter((f) => f.type === "ci.run" || f.type === "gh.push");
+    expect(fixtures).toHaveLength(2);
+    const failed = Result.getOrThrow(decode(fixtures[1]));
+    expect(failed.facts).toEqual({ ref: "refs/heads/feature/ci-events", failed_gate: "typecheck", runner_size: "sib-8vcpu" });
+    for (const facts of [{ ref: "refs/heads/a..b" }, { ref: "main" }, { ref: "refs/heads/x y" }, { failed_gate: "Type Check" }, { runner_size: "8 vcpu" }]) {
+      expect(Result.isFailure(decode({ ...fixtures[1], facts }))).toBe(true);
+    }
+  });
+
+  // admits: algorithmic: the ci: glob root and ci:run id grammar are runtime regex semantics
+  it("matches ci:run subjects and the ci: glob and refuses malformed ones", () => {
+    const glob = parseSubjectPattern("ci:*");
+    const run = parseSubjectPattern("ci:run:ci-run-7");
+    if (!glob || !run) throw new Error("the vendored grammar refused a ci pattern");
+    expect(matchSubject(glob, "ci:run:ci-run-7")).toBe(true);
+    expect(matchSubject(run, "ci:run:ci-run-7")).toBe(true);
+    expect(matchSubject(run, "ci:run:ci-run-8")).toBe(false);
+    for (const bad of ["ci:", "ci:run:", "ci:run:-bad", "ci:other:7"]) expect(parseSubjectPattern(bad)).toBeNull();
   });
 
   // admits: algorithmic: demeter and gates subject and glob boundaries (ULID length/alphabet, policy slug grammar) are runtime regex semantics

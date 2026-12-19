@@ -2,8 +2,8 @@
  * ci-verb.ts — `eris gate ci`: the one required check a repo's CI runs on a pull request. The routing
  * and its pure parts are ci.ts; this file wires the I/O.
  *
- * It reads the `pull_request` event (`--event`, default `$GITHUB_EVENT_PATH`), the org's hosted policy
- * and settings on the `eris login` bearer (`ERIS_YAKS_TOKEN` + `ERIS_YAKS_URL` on a runner), and decides
+ * It reads the `pull_request` event (`--event`, default `$GITHUB_EVENT_PATH`), the hosted policy that
+ * governs the PR's issue and repo (`fetchResolvedPolicy`) and the org's settings on the `eris login` bearer (`ERIS_YAKS_TOKEN` + `ERIS_YAKS_URL` on a runner), and decides
  * under the live hosted posture: a locally pulled tree is never read. One endpoint is built per run, on
  * `getOnlyFetch`, and every gateway call goes through it, so the verb writes nothing: an `off` gate
  * prints `skipped` (`CheckInput.readOnly`), never a receipt. A refused non-GET is held and stops the

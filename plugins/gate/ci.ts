@@ -2,7 +2,7 @@
  * ci.ts — the pure core of `eris gate ci`: one required check driven by the org's hosted policy and
  * settings, never by a local doctrine file.
  *
- *   - `PullRequestEvent`: the five fields of GitHub's `pull_request` event the check reads, decoded
+ *   - `PullRequestEvent`: the fields of GitHub's `pull_request` event the check reads, decoded
  *     strictly (extra keys allowed), so a malformed event fails closed (`gate-ci-event-invalid`).
  *   - `issueKeyFrom`: the PR's issue key, from the head ref first, then the title.
  *   - `decideCi`: the route. A key runs the ticketed legs (profile when `check_profile_in_ci: on`,
@@ -25,7 +25,7 @@ export const PullRequestEvent = Schema.Struct({
   pull_request: Schema.Struct({
     title: Schema.String,
     head: Schema.Struct({ ref: Schema.String, sha: Sha }),
-    base: Schema.Struct({ sha: Sha }),
+    base: Schema.Struct({ sha: Sha, repo: Schema.optionalKey(Schema.Struct({ full_name: Schema.String })) }),
     user: Schema.Struct({ login: Schema.String }),
   }),
 });

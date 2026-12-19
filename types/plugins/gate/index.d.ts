@@ -19,17 +19,26 @@
  *  - `monotone`, `schema`, and `linear-review` are included by default and run with the build's
  *    `GateDefaults`, while a distribution may override any of them through `GateDefaults.subcommands`.
  */
-import type { ContractFailure, GateActor, GateReviewReport, ReviewMainState } from "../../packages/gates-contract/src/index";
+import type { ContractFailure, GateActor, GateDoctrine, GateReviewReport, ReviewMainState, UClass } from "../../packages/gates-contract/src/index";
 import { type Row, type VerbContext, type VerbHandler } from "../../src/cli/plugin";
 import type { LinearReviewDeps } from "./linear-review";
+import type { ParityDeps } from "./parity";
 /** The org's pulled tree, verified: its doctrine and profiles files, and the bundle sha they hash to. */
 export interface PulledTree {
     readonly doctrineFile: string;
     readonly profilesFile: string;
     readonly bundleSha: string;
+    /** How a build that resolves scoped policy chose these files; a receipt recorded on them carries it. */
+    readonly resolution?: PolicyResolution | undefined;
+    /** Whether `file` is the org's own policy on this machine: a `--doctrine` naming one reads `doctrineFile`, so it cannot pick another scope's. */
+    readonly owns?: ((file: string) => boolean) | undefined;
 }
-/** Optional directory and home overrides handed to `GateDefaults.pulled`. */
+/** The scope whose policy governs, and how many of its dials the org's floor holds. */
+export type PolicyResolution = Required<Pick<GateDoctrine, "scope" | "clamped_count">> & Pick<GateDoctrine, "mode">;
+/** What `GateDefaults.pulled` is asked for: optional directory and home overrides, and the issue the verb names. */
 export interface PulledTreeRequest {
+    /** The issue the verb acts on, which decides the scope in a build that resolves one. */
+    readonly issue?: string | undefined;
     readonly cwd?: string | undefined;
     readonly home?: string | undefined;
 }
@@ -91,6 +100,26 @@ export interface BurdenSurfacesRequest {
     readonly base: string;
     readonly env: Readonly<Record<string, string | undefined>>;
 }
+/** What a distribution's change-impact reader receives. */
+export interface ChangeImpactRequest {
+    readonly cwd: string;
+    /** The ref the change is measured from, at its merge-base with HEAD. */
+    readonly base: string;
+    readonly env: Readonly<Record<string, string | undefined>>;
+}
+/** What a change owes by the external doors (public APIs, webhooks, callbacks) it reaches. */
+export interface ChangeImpact {
+    /** The lowest user-impact class the change may claim without a human grant; absent: no claim. */
+    readonly floor?: UClass | undefined;
+    /** Why the floor holds, in one line (for example, the door that reaches the change). */
+    readonly reason?: string | undefined;
+    /** The doors the change adds or widens to outside callers: each owes `first-contact` at `deployed`. */
+    readonly ingress: ReadonlyArray<string>;
+    /** What the change must not merge with, one line each (for example, a door that lost its auth). */
+    readonly refusals: ReadonlyArray<string>;
+    /** Replaced or retired targets detected from the diff: each owes `replaces:` (or `replaces: none <reason>`) and `parity` when active. */
+    readonly replaces?: ReadonlyArray<string> | undefined;
+}
 /** Optional permalink noted on stderr after a receipt records. */
 export interface ReceiptLink {
     /** Builds the link URL for the receipt's record sha256. */
@@ -127,6 +156,8 @@ export interface GateDefaults {
     readonly resolveActor?: (req: GateActorRequest) => Promise<ResolvedGateActor>;
     /** Whole-estate surface resolver for `gate check --burden`; absent reads root `eris.yaml` only. */
     readonly burdenSurfaces?: (req: BurdenSurfacesRequest) => Promise<BurdenCrossed>;
+    /** What the change owes by the external doors it reaches, for `record` and a floor check; null: no claim. Absent reads none. */
+    readonly changeImpact?: (req: ChangeImpactRequest) => Promise<ChangeImpact | null>;
     /** Optional receipt permalink renderer; absent records with no link. */
     readonly receiptLink?: (ctx: VerbContext) => ReceiptLink | null;
     /** Extra `gate <sub>` verbs composed under `eris gate`; keys are bare subcommand names (`demote`, `remediate`, ...). */
@@ -257,6 +288,96 @@ export declare const DEFAULT_GATE_SUBCOMMAND_ROWS: {
             readonly summary: string;
         }];
         readonly usage: "--issue <KEY> --pr <N> [--repo <owner/repo>] [--wait|--no-wait] [--timeout <sec>] [--poll <sec>] [--no-request] [--dry-run] [--actor <who>]";
+    };
+    readonly "gate parity": {
+        readonly summary: "Run an ephemeral differential comparison of --old vs --new over a JSONL corpus and emit a parity artifact";
+        readonly json: true;
+        readonly flags: readonly [{
+            readonly valueName: string;
+            readonly name: "--old";
+            readonly takesValue: true;
+            readonly summary: string;
+        } | {
+            readonly valueName?: undefined;
+            readonly name: "--old";
+            readonly takesValue: true;
+            readonly summary: string;
+        }, {
+            readonly valueName: string;
+            readonly name: "--new";
+            readonly takesValue: true;
+            readonly summary: string;
+        } | {
+            readonly valueName?: undefined;
+            readonly name: "--new";
+            readonly takesValue: true;
+            readonly summary: string;
+        }, {
+            readonly valueName: string;
+            readonly name: "--corpus";
+            readonly takesValue: true;
+            readonly file: true;
+            readonly summary: string;
+        } | {
+            readonly valueName?: undefined;
+            readonly name: "--corpus";
+            readonly takesValue: true;
+            readonly file: true;
+            readonly summary: string;
+        }, {
+            readonly valueName: string;
+            readonly name: "--mode";
+            readonly takesValue: true;
+            readonly summary: string;
+        } | {
+            readonly valueName?: undefined;
+            readonly name: "--mode";
+            readonly takesValue: true;
+            readonly summary: string;
+        }, {
+            readonly valueName: string;
+            readonly name: "--normalize";
+            readonly takesValue: true;
+            readonly summary: string;
+        } | {
+            readonly valueName?: undefined;
+            readonly name: "--normalize";
+            readonly takesValue: true;
+            readonly summary: string;
+        }, {
+            readonly valueName: string;
+            readonly name: "--out";
+            readonly takesValue: true;
+            readonly file: true;
+            readonly summary: string;
+        } | {
+            readonly valueName?: undefined;
+            readonly name: "--out";
+            readonly takesValue: true;
+            readonly file: true;
+            readonly summary: string;
+        }, {
+            readonly valueName: string;
+            readonly name: "--input-mode";
+            readonly takesValue: true;
+            readonly summary: string;
+        } | {
+            readonly valueName?: undefined;
+            readonly name: "--input-mode";
+            readonly takesValue: true;
+            readonly summary: string;
+        }, {
+            readonly valueName: string;
+            readonly name: "--timeout";
+            readonly takesValue: true;
+            readonly summary: string;
+        } | {
+            readonly valueName?: undefined;
+            readonly name: "--timeout";
+            readonly takesValue: true;
+            readonly summary: string;
+        }];
+        readonly usage: "--old <cmd> --new <cmd> --corpus <file.jsonl> --mode identical|redesign [--normalize <cmd>] [--out <path>] [--input-mode stdin|arg] [--timeout <sec>]";
     };
 };
 /** The rows of `eris gate monotone`, `schema`, `linear-review` and `remediate` (`monotone`, `schema` and `linear-review` are included by default and overridable; `remediate` composes through `GateDefaults.subcommands`). */
@@ -438,6 +559,96 @@ export declare const GATE_SUBCOMMAND_ROWS: {
         }];
         readonly usage: "--issue <KEY> --pr <N> [--repo <owner/repo>] [--wait|--no-wait] [--timeout <sec>] [--poll <sec>] [--no-request] [--dry-run] [--actor <who>]";
     };
+    readonly "gate parity": {
+        readonly summary: "Run an ephemeral differential comparison of --old vs --new over a JSONL corpus and emit a parity artifact";
+        readonly json: true;
+        readonly flags: readonly [{
+            readonly valueName: string;
+            readonly name: "--old";
+            readonly takesValue: true;
+            readonly summary: string;
+        } | {
+            readonly valueName?: undefined;
+            readonly name: "--old";
+            readonly takesValue: true;
+            readonly summary: string;
+        }, {
+            readonly valueName: string;
+            readonly name: "--new";
+            readonly takesValue: true;
+            readonly summary: string;
+        } | {
+            readonly valueName?: undefined;
+            readonly name: "--new";
+            readonly takesValue: true;
+            readonly summary: string;
+        }, {
+            readonly valueName: string;
+            readonly name: "--corpus";
+            readonly takesValue: true;
+            readonly file: true;
+            readonly summary: string;
+        } | {
+            readonly valueName?: undefined;
+            readonly name: "--corpus";
+            readonly takesValue: true;
+            readonly file: true;
+            readonly summary: string;
+        }, {
+            readonly valueName: string;
+            readonly name: "--mode";
+            readonly takesValue: true;
+            readonly summary: string;
+        } | {
+            readonly valueName?: undefined;
+            readonly name: "--mode";
+            readonly takesValue: true;
+            readonly summary: string;
+        }, {
+            readonly valueName: string;
+            readonly name: "--normalize";
+            readonly takesValue: true;
+            readonly summary: string;
+        } | {
+            readonly valueName?: undefined;
+            readonly name: "--normalize";
+            readonly takesValue: true;
+            readonly summary: string;
+        }, {
+            readonly valueName: string;
+            readonly name: "--out";
+            readonly takesValue: true;
+            readonly file: true;
+            readonly summary: string;
+        } | {
+            readonly valueName?: undefined;
+            readonly name: "--out";
+            readonly takesValue: true;
+            readonly file: true;
+            readonly summary: string;
+        }, {
+            readonly valueName: string;
+            readonly name: "--input-mode";
+            readonly takesValue: true;
+            readonly summary: string;
+        } | {
+            readonly valueName?: undefined;
+            readonly name: "--input-mode";
+            readonly takesValue: true;
+            readonly summary: string;
+        }, {
+            readonly valueName: string;
+            readonly name: "--timeout";
+            readonly takesValue: true;
+            readonly summary: string;
+        } | {
+            readonly valueName?: undefined;
+            readonly name: "--timeout";
+            readonly takesValue: true;
+            readonly summary: string;
+        }];
+        readonly usage: "--old <cmd> --new <cmd> --corpus <file.jsonl> --mode identical|redesign [--normalize <cmd>] [--out <path>] [--input-mode stdin|arg] [--timeout <sec>]";
+    };
 };
 export type GateSubcommandPath = keyof typeof GATE_SUBCOMMAND_ROWS;
 declare const DEFAULT_ROWS: {
@@ -563,9 +774,99 @@ declare const DEFAULT_ROWS: {
         }];
         readonly usage: "--issue <KEY> --pr <N> [--repo <owner/repo>] [--wait|--no-wait] [--timeout <sec>] [--poll <sec>] [--no-request] [--dry-run] [--actor <who>]";
     };
+    readonly "gate parity": {
+        readonly summary: "Run an ephemeral differential comparison of --old vs --new over a JSONL corpus and emit a parity artifact";
+        readonly json: true;
+        readonly flags: readonly [{
+            readonly valueName: string;
+            readonly name: "--old";
+            readonly takesValue: true;
+            readonly summary: string;
+        } | {
+            readonly valueName?: undefined;
+            readonly name: "--old";
+            readonly takesValue: true;
+            readonly summary: string;
+        }, {
+            readonly valueName: string;
+            readonly name: "--new";
+            readonly takesValue: true;
+            readonly summary: string;
+        } | {
+            readonly valueName?: undefined;
+            readonly name: "--new";
+            readonly takesValue: true;
+            readonly summary: string;
+        }, {
+            readonly valueName: string;
+            readonly name: "--corpus";
+            readonly takesValue: true;
+            readonly file: true;
+            readonly summary: string;
+        } | {
+            readonly valueName?: undefined;
+            readonly name: "--corpus";
+            readonly takesValue: true;
+            readonly file: true;
+            readonly summary: string;
+        }, {
+            readonly valueName: string;
+            readonly name: "--mode";
+            readonly takesValue: true;
+            readonly summary: string;
+        } | {
+            readonly valueName?: undefined;
+            readonly name: "--mode";
+            readonly takesValue: true;
+            readonly summary: string;
+        }, {
+            readonly valueName: string;
+            readonly name: "--normalize";
+            readonly takesValue: true;
+            readonly summary: string;
+        } | {
+            readonly valueName?: undefined;
+            readonly name: "--normalize";
+            readonly takesValue: true;
+            readonly summary: string;
+        }, {
+            readonly valueName: string;
+            readonly name: "--out";
+            readonly takesValue: true;
+            readonly file: true;
+            readonly summary: string;
+        } | {
+            readonly valueName?: undefined;
+            readonly name: "--out";
+            readonly takesValue: true;
+            readonly file: true;
+            readonly summary: string;
+        }, {
+            readonly valueName: string;
+            readonly name: "--input-mode";
+            readonly takesValue: true;
+            readonly summary: string;
+        } | {
+            readonly valueName?: undefined;
+            readonly name: "--input-mode";
+            readonly takesValue: true;
+            readonly summary: string;
+        }, {
+            readonly valueName: string;
+            readonly name: "--timeout";
+            readonly takesValue: true;
+            readonly summary: string;
+        } | {
+            readonly valueName?: undefined;
+            readonly name: "--timeout";
+            readonly takesValue: true;
+            readonly summary: string;
+        }];
+        readonly usage: "--old <cmd> --new <cmd> --corpus <file.jsonl> --mode identical|redesign [--normalize <cmd>] [--out <path>] [--input-mode stdin|arg] [--timeout <sec>]";
+    };
     readonly gate: {
         readonly impl: "ts";
-        readonly summary: "Gate receipts on tracker issues (record, skip, check, monotone, schema, linear-review, ci); not feature flags";
+        readonly summary: "Gate receipts on tracker issues (record, skip, check, monotone, schema, linear-review, parity, ci); not feature flags";
     };
     readonly surface: {
         readonly impl: "ts";
@@ -637,6 +938,16 @@ declare const DEFAULT_ROWS: {
         } | {
             readonly valueName?: undefined;
             readonly name: "--impact";
+            readonly takesValue: true;
+            readonly summary: string;
+        }, {
+            readonly valueName: string;
+            readonly name: "--base";
+            readonly takesValue: true;
+            readonly summary: string;
+        } | {
+            readonly valueName?: undefined;
+            readonly name: "--base";
             readonly takesValue: true;
             readonly summary: string;
         }, {
@@ -767,7 +1078,7 @@ declare const DEFAULT_ROWS: {
             readonly summary: string;
         }];
         readonly pos: readonly ["gate?"];
-        readonly usage: "<gate> --issue <KEY> [--verdict PASS|AMENDED|BLOCKING] [--artifact <path>] [--rubric <name@version>]... [--doctrine <path>] [--impact U0|U1|U2|U3] [--authorized <grant>] [--mandate <handle>] [--evidence <text>]... [--log|--test-run|--e2e|--review-report|--screenshot|--video <file>]... [--actor <who>]";
+        readonly usage: "<gate> --issue <KEY> [--verdict PASS|AMENDED|BLOCKING] [--artifact <path>] [--rubric <name@version>]... [--doctrine <path>] [--impact U0|U1|U2|U3] [--base <ref>] [--authorized <grant>] [--mandate <handle>] [--evidence <text>]... [--log|--test-run|--e2e|--review-report|--screenshot|--video <file>]... [--actor <who>]";
     };
     readonly "gate skip": {
         readonly summary: "Append a SKIPPED gate receipt that names its reason and the grant (human, doctrine, repo, or signed mandate) behind it";
@@ -1079,7 +1390,7 @@ declare const DEFAULT_ROWS: {
             readonly takesValue: false;
             readonly summary: string;
         }];
-        readonly usage: "--issue <KEY> (--gates <a,b,...> | --profile <name> [--profiles <file>] | --unlock merge|deploy|effect [--base <ref>] [--head-sha <sha>] [--registry <file>] [--target <owner/repo>] [--effect-kind <kind>] [--announce]) [--doctrine <file>] [--ladder <file>] [--expect <comment-id,...>] [--burden <rubric.yaml> --base <ref>] [--pr <N>] [--asks] [--dry-run] [--effort low|medium|high|max] [--head-sha <sha>] [--diff-sha256 <sha256>]";
+        readonly usage: "--issue <KEY> (--gates <a,b,...> | --profile <name> [--profiles <file>] | --unlock merge|deploy|effect [--base <ref>] [--head-sha <sha>] [--registry <file>] [--target <owner/repo>] [--effect-kind <kind>] [--announce]) [--doctrine <file>] [--ladder <file>] [--expect <comment-id,...>] [--burden <rubric.yaml> --base <ref>] [--base <ref>] [--pr <N>] [--asks] [--dry-run] [--effort low|medium|high|max] [--head-sha <sha>] [--diff-sha256 <sha256>]";
     };
     readonly "surface lock": {
         readonly summary: "Stop a surface from unlocking any one-way action: a human write, recorded on the surface's ledger issue";
@@ -1215,6 +1526,8 @@ export type GateRows = typeof DEFAULT_ROWS;
 export declare function gateRows(defaults?: Pick<GateDefaults, "subcommands" | "gateSummary">): GateRows;
 /** `eris gate linear-review`'s handler with distribution defaults and optional test deps; its code loads on the first call. */
 export declare function linearReviewHandler(defaults?: GateDefaults, deps?: LinearReviewDeps): VerbHandler;
+/** `eris gate parity`'s handler with distribution defaults and optional test deps; its code loads on the first call. */
+export declare function parityHandler(defaults?: GateDefaults, deps?: ParityDeps): VerbHandler;
 /** The gate plugin, with what the build supplies. */
 export declare function gatePlugin(defaults?: GateDefaults): import("../../src/sdk").ErisPlugin<{
     readonly "gate monotone": {
@@ -1339,9 +1652,99 @@ export declare function gatePlugin(defaults?: GateDefaults): import("../../src/s
         }];
         readonly usage: "--issue <KEY> --pr <N> [--repo <owner/repo>] [--wait|--no-wait] [--timeout <sec>] [--poll <sec>] [--no-request] [--dry-run] [--actor <who>]";
     };
+    readonly "gate parity": {
+        readonly summary: "Run an ephemeral differential comparison of --old vs --new over a JSONL corpus and emit a parity artifact";
+        readonly json: true;
+        readonly flags: readonly [{
+            readonly valueName: string;
+            readonly name: "--old";
+            readonly takesValue: true;
+            readonly summary: string;
+        } | {
+            readonly valueName?: undefined;
+            readonly name: "--old";
+            readonly takesValue: true;
+            readonly summary: string;
+        }, {
+            readonly valueName: string;
+            readonly name: "--new";
+            readonly takesValue: true;
+            readonly summary: string;
+        } | {
+            readonly valueName?: undefined;
+            readonly name: "--new";
+            readonly takesValue: true;
+            readonly summary: string;
+        }, {
+            readonly valueName: string;
+            readonly name: "--corpus";
+            readonly takesValue: true;
+            readonly file: true;
+            readonly summary: string;
+        } | {
+            readonly valueName?: undefined;
+            readonly name: "--corpus";
+            readonly takesValue: true;
+            readonly file: true;
+            readonly summary: string;
+        }, {
+            readonly valueName: string;
+            readonly name: "--mode";
+            readonly takesValue: true;
+            readonly summary: string;
+        } | {
+            readonly valueName?: undefined;
+            readonly name: "--mode";
+            readonly takesValue: true;
+            readonly summary: string;
+        }, {
+            readonly valueName: string;
+            readonly name: "--normalize";
+            readonly takesValue: true;
+            readonly summary: string;
+        } | {
+            readonly valueName?: undefined;
+            readonly name: "--normalize";
+            readonly takesValue: true;
+            readonly summary: string;
+        }, {
+            readonly valueName: string;
+            readonly name: "--out";
+            readonly takesValue: true;
+            readonly file: true;
+            readonly summary: string;
+        } | {
+            readonly valueName?: undefined;
+            readonly name: "--out";
+            readonly takesValue: true;
+            readonly file: true;
+            readonly summary: string;
+        }, {
+            readonly valueName: string;
+            readonly name: "--input-mode";
+            readonly takesValue: true;
+            readonly summary: string;
+        } | {
+            readonly valueName?: undefined;
+            readonly name: "--input-mode";
+            readonly takesValue: true;
+            readonly summary: string;
+        }, {
+            readonly valueName: string;
+            readonly name: "--timeout";
+            readonly takesValue: true;
+            readonly summary: string;
+        } | {
+            readonly valueName?: undefined;
+            readonly name: "--timeout";
+            readonly takesValue: true;
+            readonly summary: string;
+        }];
+        readonly usage: "--old <cmd> --new <cmd> --corpus <file.jsonl> --mode identical|redesign [--normalize <cmd>] [--out <path>] [--input-mode stdin|arg] [--timeout <sec>]";
+    };
     readonly gate: {
         readonly impl: "ts";
-        readonly summary: "Gate receipts on tracker issues (record, skip, check, monotone, schema, linear-review, ci); not feature flags";
+        readonly summary: "Gate receipts on tracker issues (record, skip, check, monotone, schema, linear-review, parity, ci); not feature flags";
     };
     readonly surface: {
         readonly impl: "ts";
@@ -1413,6 +1816,16 @@ export declare function gatePlugin(defaults?: GateDefaults): import("../../src/s
         } | {
             readonly valueName?: undefined;
             readonly name: "--impact";
+            readonly takesValue: true;
+            readonly summary: string;
+        }, {
+            readonly valueName: string;
+            readonly name: "--base";
+            readonly takesValue: true;
+            readonly summary: string;
+        } | {
+            readonly valueName?: undefined;
+            readonly name: "--base";
             readonly takesValue: true;
             readonly summary: string;
         }, {
@@ -1543,7 +1956,7 @@ export declare function gatePlugin(defaults?: GateDefaults): import("../../src/s
             readonly summary: string;
         }];
         readonly pos: readonly ["gate?"];
-        readonly usage: "<gate> --issue <KEY> [--verdict PASS|AMENDED|BLOCKING] [--artifact <path>] [--rubric <name@version>]... [--doctrine <path>] [--impact U0|U1|U2|U3] [--authorized <grant>] [--mandate <handle>] [--evidence <text>]... [--log|--test-run|--e2e|--review-report|--screenshot|--video <file>]... [--actor <who>]";
+        readonly usage: "<gate> --issue <KEY> [--verdict PASS|AMENDED|BLOCKING] [--artifact <path>] [--rubric <name@version>]... [--doctrine <path>] [--impact U0|U1|U2|U3] [--base <ref>] [--authorized <grant>] [--mandate <handle>] [--evidence <text>]... [--log|--test-run|--e2e|--review-report|--screenshot|--video <file>]... [--actor <who>]";
     };
     readonly "gate skip": {
         readonly summary: "Append a SKIPPED gate receipt that names its reason and the grant (human, doctrine, repo, or signed mandate) behind it";
@@ -1855,7 +2268,7 @@ export declare function gatePlugin(defaults?: GateDefaults): import("../../src/s
             readonly takesValue: false;
             readonly summary: string;
         }];
-        readonly usage: "--issue <KEY> (--gates <a,b,...> | --profile <name> [--profiles <file>] | --unlock merge|deploy|effect [--base <ref>] [--head-sha <sha>] [--registry <file>] [--target <owner/repo>] [--effect-kind <kind>] [--announce]) [--doctrine <file>] [--ladder <file>] [--expect <comment-id,...>] [--burden <rubric.yaml> --base <ref>] [--pr <N>] [--asks] [--dry-run] [--effort low|medium|high|max] [--head-sha <sha>] [--diff-sha256 <sha256>]";
+        readonly usage: "--issue <KEY> (--gates <a,b,...> | --profile <name> [--profiles <file>] | --unlock merge|deploy|effect [--base <ref>] [--head-sha <sha>] [--registry <file>] [--target <owner/repo>] [--effect-kind <kind>] [--announce]) [--doctrine <file>] [--ladder <file>] [--expect <comment-id,...>] [--burden <rubric.yaml> --base <ref>] [--base <ref>] [--pr <N>] [--asks] [--dry-run] [--effort low|medium|high|max] [--head-sha <sha>] [--diff-sha256 <sha256>]";
     };
     readonly "surface lock": {
         readonly summary: "Stop a surface from unlocking any one-way action: a human write, recorded on the surface's ledger issue";
@@ -2104,9 +2517,99 @@ declare const _default: import("../../src/sdk").ErisPlugin<{
         }];
         readonly usage: "--issue <KEY> --pr <N> [--repo <owner/repo>] [--wait|--no-wait] [--timeout <sec>] [--poll <sec>] [--no-request] [--dry-run] [--actor <who>]";
     };
+    readonly "gate parity": {
+        readonly summary: "Run an ephemeral differential comparison of --old vs --new over a JSONL corpus and emit a parity artifact";
+        readonly json: true;
+        readonly flags: readonly [{
+            readonly valueName: string;
+            readonly name: "--old";
+            readonly takesValue: true;
+            readonly summary: string;
+        } | {
+            readonly valueName?: undefined;
+            readonly name: "--old";
+            readonly takesValue: true;
+            readonly summary: string;
+        }, {
+            readonly valueName: string;
+            readonly name: "--new";
+            readonly takesValue: true;
+            readonly summary: string;
+        } | {
+            readonly valueName?: undefined;
+            readonly name: "--new";
+            readonly takesValue: true;
+            readonly summary: string;
+        }, {
+            readonly valueName: string;
+            readonly name: "--corpus";
+            readonly takesValue: true;
+            readonly file: true;
+            readonly summary: string;
+        } | {
+            readonly valueName?: undefined;
+            readonly name: "--corpus";
+            readonly takesValue: true;
+            readonly file: true;
+            readonly summary: string;
+        }, {
+            readonly valueName: string;
+            readonly name: "--mode";
+            readonly takesValue: true;
+            readonly summary: string;
+        } | {
+            readonly valueName?: undefined;
+            readonly name: "--mode";
+            readonly takesValue: true;
+            readonly summary: string;
+        }, {
+            readonly valueName: string;
+            readonly name: "--normalize";
+            readonly takesValue: true;
+            readonly summary: string;
+        } | {
+            readonly valueName?: undefined;
+            readonly name: "--normalize";
+            readonly takesValue: true;
+            readonly summary: string;
+        }, {
+            readonly valueName: string;
+            readonly name: "--out";
+            readonly takesValue: true;
+            readonly file: true;
+            readonly summary: string;
+        } | {
+            readonly valueName?: undefined;
+            readonly name: "--out";
+            readonly takesValue: true;
+            readonly file: true;
+            readonly summary: string;
+        }, {
+            readonly valueName: string;
+            readonly name: "--input-mode";
+            readonly takesValue: true;
+            readonly summary: string;
+        } | {
+            readonly valueName?: undefined;
+            readonly name: "--input-mode";
+            readonly takesValue: true;
+            readonly summary: string;
+        }, {
+            readonly valueName: string;
+            readonly name: "--timeout";
+            readonly takesValue: true;
+            readonly summary: string;
+        } | {
+            readonly valueName?: undefined;
+            readonly name: "--timeout";
+            readonly takesValue: true;
+            readonly summary: string;
+        }];
+        readonly usage: "--old <cmd> --new <cmd> --corpus <file.jsonl> --mode identical|redesign [--normalize <cmd>] [--out <path>] [--input-mode stdin|arg] [--timeout <sec>]";
+    };
     readonly gate: {
         readonly impl: "ts";
-        readonly summary: "Gate receipts on tracker issues (record, skip, check, monotone, schema, linear-review, ci); not feature flags";
+        readonly summary: "Gate receipts on tracker issues (record, skip, check, monotone, schema, linear-review, parity, ci); not feature flags";
     };
     readonly surface: {
         readonly impl: "ts";
@@ -2178,6 +2681,16 @@ declare const _default: import("../../src/sdk").ErisPlugin<{
         } | {
             readonly valueName?: undefined;
             readonly name: "--impact";
+            readonly takesValue: true;
+            readonly summary: string;
+        }, {
+            readonly valueName: string;
+            readonly name: "--base";
+            readonly takesValue: true;
+            readonly summary: string;
+        } | {
+            readonly valueName?: undefined;
+            readonly name: "--base";
             readonly takesValue: true;
             readonly summary: string;
         }, {
@@ -2308,7 +2821,7 @@ declare const _default: import("../../src/sdk").ErisPlugin<{
             readonly summary: string;
         }];
         readonly pos: readonly ["gate?"];
-        readonly usage: "<gate> --issue <KEY> [--verdict PASS|AMENDED|BLOCKING] [--artifact <path>] [--rubric <name@version>]... [--doctrine <path>] [--impact U0|U1|U2|U3] [--authorized <grant>] [--mandate <handle>] [--evidence <text>]... [--log|--test-run|--e2e|--review-report|--screenshot|--video <file>]... [--actor <who>]";
+        readonly usage: "<gate> --issue <KEY> [--verdict PASS|AMENDED|BLOCKING] [--artifact <path>] [--rubric <name@version>]... [--doctrine <path>] [--impact U0|U1|U2|U3] [--base <ref>] [--authorized <grant>] [--mandate <handle>] [--evidence <text>]... [--log|--test-run|--e2e|--review-report|--screenshot|--video <file>]... [--actor <who>]";
     };
     readonly "gate skip": {
         readonly summary: "Append a SKIPPED gate receipt that names its reason and the grant (human, doctrine, repo, or signed mandate) behind it";
@@ -2620,7 +3133,7 @@ declare const _default: import("../../src/sdk").ErisPlugin<{
             readonly takesValue: false;
             readonly summary: string;
         }];
-        readonly usage: "--issue <KEY> (--gates <a,b,...> | --profile <name> [--profiles <file>] | --unlock merge|deploy|effect [--base <ref>] [--head-sha <sha>] [--registry <file>] [--target <owner/repo>] [--effect-kind <kind>] [--announce]) [--doctrine <file>] [--ladder <file>] [--expect <comment-id,...>] [--burden <rubric.yaml> --base <ref>] [--pr <N>] [--asks] [--dry-run] [--effort low|medium|high|max] [--head-sha <sha>] [--diff-sha256 <sha256>]";
+        readonly usage: "--issue <KEY> (--gates <a,b,...> | --profile <name> [--profiles <file>] | --unlock merge|deploy|effect [--base <ref>] [--head-sha <sha>] [--registry <file>] [--target <owner/repo>] [--effect-kind <kind>] [--announce]) [--doctrine <file>] [--ladder <file>] [--expect <comment-id,...>] [--burden <rubric.yaml> --base <ref>] [--base <ref>] [--pr <N>] [--asks] [--dry-run] [--effort low|medium|high|max] [--head-sha <sha>] [--diff-sha256 <sha256>]";
     };
     readonly "surface lock": {
         readonly summary: "Stop a surface from unlocking any one-way action: a human write, recorded on the surface's ledger issue";

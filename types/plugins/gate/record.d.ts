@@ -16,7 +16,7 @@
 import type * as Redacted from "effect/Redacted";
 import { type GateActor, type GateInlineKind, type GateMediaKind, type GateReceipt, type GateReceiptV2, type GateReviewFinding, type GateReviewReport, type GatesEndpoint, type GateUserImpact, type GateVerdict, type KnownActors, type MandateHandle, type ParsedGateReviewReport, type RetryOpts } from "../../packages/gates-contract/src/index";
 import { type Git } from "./git";
-import type { ReceiptLink } from "./index";
+import type { PulledTree, ReceiptLink } from "./index";
 /** What a write needs from its run: the store, git, where relative paths resolve from, the clock and the 429 policy. */
 export interface WriteRun {
     readonly ep: GatesEndpoint;
@@ -24,6 +24,8 @@ export interface WriteRun {
     readonly cwd: string;
     readonly now: Date;
     readonly retry: RetryOpts;
+    /** The pulled tree: a receipt whose doctrine is its file carries its `resolution`. */
+    readonly pulled?: PulledTree | null | undefined;
 }
 /** Gate names and issue keys are checked before anything is hashed or sent. */
 export declare function validateTarget(gates: ReadonlyArray<string>, issue: string): void;

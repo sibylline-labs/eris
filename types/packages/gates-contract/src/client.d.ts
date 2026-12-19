@@ -17,11 +17,13 @@
  */
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
-import { GatesBundleSha, type GatesOrgBundle, GatesSettings } from "./bundle";
+import { GatesBundleSha, type GatesOrgBundle, GatesResolveReply, GatesSettings } from "./bundle";
 import { type LinearClaim, type TRANSITION_STATE_TYPES } from "./linear";
 import { type ContractFailure, type Outcome } from "./failure";
 export declare const POLICY_PATH = "/v1/gates/policy";
 export declare const SETTINGS_PATH = "/v1/gates/settings";
+/** The policy that governs one issue and repo: `?issue=&repo=`. */
+export declare const POLICY_RESOLVE_PATH = "/v1/gates/policy/resolve";
 export declare const RECEIPTS_PATH = "/v1/gates/receipts";
 export declare const DOCTRINE_COMMENTS_PATH = "/v1/gates/doctrine-comments";
 export declare const ASSETS_PATH = "/v1/gates/assets";
@@ -64,6 +66,8 @@ export interface GatesEndpointOptions {
 export type GatesClientSlug = "login-url-refused" | "eris-login-required" | "gate-store-forbidden" | "gate-store-unreachable" | "gate-contract-mismatch" | "doctrine-out-of-date" | "doctrine-push-refused" | "doctrine-push-needs-approval" | "doctrine-push-stale" | "doctrine-push-invalid" | "linear-issue-not-found" | "linear-issue-claimed" | "linear-state-not-found" | "linear-rate-limited" | "yak-unresolved" | "asks-store-forbidden" | "asks-store-unreachable" | "asks-contract-mismatch" | "asks-rate-limited" | "mandate-agent-root" | "mandate-widened" | "mandate-out-of-path" | "mandate-expired" | "mandate-not-covered" | "mandate-exhausted" | "mandate-unknown-mandate" | "mandate-revoked" | "mandate-org-mismatch" | "mandate-session-required" | "mandate-act-unsupported" | "mandate-handle-in-receipt" | "mandate-client-supplied" | "mandate-unavailable" | "gate-skip-prose-retired";
 /** The endpoint for `url` and `token`, or `login-url-refused` when the URL would carry the bearer in cleartext. */
 export declare function gatesEndpoint(url: string, token: string, opts?: GatesEndpointOptions): Outcome<GatesEndpoint>;
+/** The policy `scopes` may govern could not be resolved, so no policy is read: never the org default. */
+export declare const scopeUnresolved: (scopes: readonly string[], why: string, fix: string, exit?: ContractFailure["exit"]) => ContractFailure;
 /** The org's policy bundle and settings, as one sha-verified pair. */
 export interface PulledPolicy {
     readonly bundle: GatesOrgBundle;
@@ -77,6 +81,36 @@ export interface PulledPolicy {
  * (`gate-contract-mismatch`), so a bundle is never trusted on the server's word.
  */
 export declare function fetchOrgPolicy(ep: GatesEndpoint): Promise<Outcome<PulledPolicy>>;
+/** Where work runs: the issue or Linear project it is for, and the checkout's `owner/name`. */
+export interface GatesWorkplace {
+    readonly issue?: string | undefined;
+    /** The Linear project's UUID. */
+    readonly project?: string | undefined;
+    readonly repo?: string | undefined;
+}
+/**
+ * The parts of `bundle` that may govern work at `at` in place of the org default: `mandated`, then
+ * override keys. An issue's project and teams are Linear's to say, so with an issue named every
+ * `linear:` key may. Empty: the org default governs.
+ */
+export declare function governingScopes(bundle: GatesOrgBundle, at: GatesWorkplace): string[];
+/** The policy that governs one change, and how the server chose it (null: a server that resolves no scopes). */
+export interface ResolvedPolicy extends PulledPolicy {
+    readonly resolution: GatesResolveReply["resolution"] | null;
+}
+/**
+ * The policy for `issue` in `repo` (`GET /v1/gates/policy/resolve`) and the org's settings, as one version:
+ * the server applies the winning scope's override and the org's floor, so this client needs neither's rules.
+ * `bundle_sha` names the whole org policy, which a resolved bundle does not hash to; the bundle is decoded
+ * strictly instead, so a key this client cannot enforce is refused, never dropped.
+ *
+ * A server without the route answers 404 `not_found` and is read through `fetchOrgPolicy`: the org default
+ * when nothing scoped may govern `at`, else `doctrine-scope-unresolved` naming what may.
+ */
+export declare function fetchResolvedPolicy(ep: GatesEndpoint, at: {
+    readonly issue?: string | undefined;
+    readonly repo?: string | undefined;
+}): Promise<Outcome<ResolvedPolicy>>;
 /** The version a policy save made, how the gateway judged it, and the parts of the base it changed. */
 export interface SavedPolicy {
     readonly version: number;

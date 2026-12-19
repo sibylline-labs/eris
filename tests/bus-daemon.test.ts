@@ -12,6 +12,7 @@
 import { afterEach, beforeEach, describe, expect, it, setDefaultTimeout } from "bun:test";
 import { Database } from "bun:sqlite";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import * as Effect from "effect/Effect";
@@ -21,7 +22,8 @@ import type { BusSession } from "../plugins/bus/client";
 import { RESTORE_WINDOW_MS, bindPrivate, busPaths, startBus } from "../plugins/bus/daemon";
 import { replaceBus } from "../plugins/bus/singleton";
 import type { BusHandle, StartBusOptions } from "../plugins/bus/daemon";
-import { HUB_FRAME_MAX_BYTES, backoffMs, connectUrl } from "../plugins/bus/hub";
+import { HUB_FRAME_MAX_BYTES, backoffMs, connectHub, connectUrl } from "../plugins/bus/hub";
+import { createBusLog } from "../plugins/bus/log-events";
 import { runBusSubscribe } from "../plugins/bus/verb-subscribe";
 import type { VerbContext } from "../src/cli/gateway";
 import { BUS_REPLAY_PAGE } from "eris/bus-contract";
@@ -224,6 +226,104 @@ describe("hub client", () => {
     [100000, 0.5, 30000],
   ])("waits attempt %d (random %d) %d ms", (attempt, random, expected) => {
     expect(backoffMs(attempt, () => random)).toBeCloseTo(expected, 0);
+  });
+
+  // admits: Bun's WebSocket ignores https_proxy/HTTPS_PROXY unless passed explicitly as `proxy`,
+  // so a daemon or direct client in an egress-proxied sandbox fails to reach a wss:// hub, while
+  // omitting `proxy` when unset (or for ws://) keeps direct and loopback connections untouched.
+  it("tunnels wss:// through https_proxy / HTTPS_PROXY when set and omits proxy when unset or ws://", async () => {
+    const tunnels: string[] = [];
+    const proxy = createServer((socket) =>
+      socket.once("data", (d) => {
+        tunnels.push(d.toString().split("\r\n")[0] ?? "");
+        socket.end("HTTP/1.1 403 Forbidden\r\n\r\n");
+      }),
+    );
+    await new Promise<void>((resolve) => proxy.listen(0, "127.0.0.1", resolve));
+    const addr = proxy.address();
+    if (addr === null || typeof addr === "string") throw new Error("proxy has no port");
+    const proxyUrl = `http://127.0.0.1:${addr.port}`;
+
+    const saved = {
+      https_proxy: process.env.https_proxy,
+      HTTPS_PROXY: process.env.HTTPS_PROXY,
+      no_proxy: process.env.no_proxy,
+      NO_PROXY: process.env.NO_PROXY,
+    };
+    const restoreEnv = () => {
+      for (const [k, v] of Object.entries(saved)) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+    };
+    try {
+      delete process.env.no_proxy;
+      delete process.env.NO_PROXY;
+
+      for (const envVar of ["https_proxy", "HTTPS_PROXY"] as const) {
+        delete process.env.https_proxy;
+        delete process.env.HTTPS_PROXY;
+        process.env[envVar] = proxyUrl;
+        tunnels.length = 0;
+        const failedBefore = logs.lines("bus.connect_failed").length;
+        const link = connectHub({
+          url: "https://gw.example.invalid",
+          token: TOKEN,
+          machine: `mac-${envVar.toLowerCase()}`,
+          log: createBusLog(logs.write),
+          backoff: () => 10_000,
+        });
+        try {
+          await logs.until("bus.connect_failed", failedBefore + 1);
+          // Both the WebSocket upgrade and the HTTP refusal probe must hit the proxy (2 CONNECTs);
+          // before the fix, only the fetch probe reached the proxy (1 CONNECT).
+          expect(tunnels).toEqual([
+            "CONNECT gw.example.invalid:443 HTTP/1.1",
+            "CONNECT gw.example.invalid:443 HTTP/1.1",
+          ]);
+        } finally {
+          await link.stop();
+        }
+      }
+
+      // ws:// (plain http login URL) must not route through HTTPS_PROXY even when NO_PROXY is unset.
+      tunnels.length = 0;
+      const loopback = connectHub({
+        url: hub.url,
+        token: TOKEN,
+        machine: "mac-loopback",
+        log: createBusLog(logs.write),
+        backoff: () => 10_000,
+      });
+      try {
+        await hub.until(() => hub.connected() === 1, "loopback connected with HTTPS_PROXY set");
+        expect(tunnels).toEqual([]);
+      } finally {
+        await loopback.stop();
+        await hub.until(() => hub.connected() === 0, "loopback closed");
+      }
+
+      delete process.env.https_proxy;
+      delete process.env.HTTPS_PROXY;
+      tunnels.length = 0;
+      const failedBefore = logs.lines("bus.connect_failed").length;
+      const direct = connectHub({
+        url: "https://gw.example.invalid",
+        token: TOKEN,
+        machine: "mac-no-proxy",
+        log: createBusLog(logs.write),
+        backoff: () => 10_000,
+      });
+      try {
+        await logs.until("bus.connect_failed", failedBefore + 1);
+        expect(tunnels).toEqual([]);
+      } finally {
+        await direct.stop();
+      }
+    } finally {
+      restoreEnv();
+      proxy.close();
+    }
   });
 });
 

@@ -16,10 +16,26 @@ export const DEPLOYED = "deployed";
 export const FIRST_CONTACT = "first-contact";
 /** The evidence line that declares a new public ingress on any receipt of the issue. */
 export const INGRESS_LINE = /^ingress:\s*\S/i;
+/** The gate a declared replacement owes on the pre-merge floor, whatever the user-impact class. */
+export const PARITY = "parity";
+/** The evidence line that declares a replaced target (or `none <reason>`) on any receipt of the issue. */
+export const REPLACES_LINE = /^replaces:\s*\S/i;
+/** Comparison modes accepted on a passing `parity` receipt. */
+export const PARITY_MODES = ["identical", "redesign"] as const;
 /** How a deploy order is enforced: a deploy-path preflight, a caller-side fallback, or one atomic deploy unit. */
 export const ENFORCEMENTS = ["preflight", "fallback", "atomic"] as const;
 
 const HEX = /\b([0-9a-f]{7,40})\b/i;
+const KEY_REF = /\b[A-Z][A-Z0-9]{0,9}(?:-[A-Z0-9]*\d[A-Z0-9]*)+\b|\bD\d+\b/;
+const NAMED_REF = /\b(?:decision|adr|lbd|issue)\s+#?\d+\b|(?:^|[\s(])#\d+\b|https?:\/\/\S+/i;
+
+/** Whether a `replaces:` value is an explicit non-replacement declaration (`none <reason>` or `none (<why>)`), never bare `none`. */
+export function isReplacesNone(value: string): boolean {
+  const m = /^none(?:\s+(.+)|[:(](.+))$/i.exec(value.trim());
+  if (m === null) return false;
+  const reason = (m[1] ?? m[2] ?? "").replace(/[()]/g, "").trim();
+  return /[A-Za-z0-9]/.test(reason);
+}
 
 /** A line with its bullet, surrounding backticks and whitespace removed. */
 function clean(line: string): string {
@@ -77,10 +93,71 @@ function deployed(lines: ReadonlyArray<string>): string[] {
   return gaps;
 }
 
+function isZeroDiff(value: string): boolean {
+  const trimmed = value.trim();
+  if (/^0$/.test(trimmed)) return true;
+  if (/^0\/[1-9]\d*(?:\s+(?:diffs?|differences?|mismatches?|deltas?|matched))?(?:\s*\([^)]*\))?$/i.test(trimmed)) return true;
+  if (/^0\s+(?:diffs?|differences?|mismatches?|deltas?)(?:\s*\([^)]*\))?$/i.test(trimmed)) return true;
+  if (/^0\s*\([^)]*\)$/.test(trimmed)) return true;
+  return /^none(?:\s*\([^)]*\)|\s*$)/i.test(trimmed);
+}
+
+const isWaivedNone = (value: string): boolean => /^none(?:\s*\([^)]*\)|\s*$)/i.test(value.trim());
+
+function hasWaiverCitation(value: string): boolean {
+  const arrow = value.includes("->") ? "->" : value.includes("→") ? "→" : null;
+  if (arrow === null) return false;
+  const idx = value.indexOf(arrow);
+  const delta = value.slice(0, idx).trim();
+  const citation = value.slice(idx + arrow.length).trim();
+  if (delta === "" || citation === "") return false;
+  return KEY_REF.test(citation) || NAMED_REF.test(citation);
+}
+
+function parity(lines: ReadonlyArray<string>): string[] {
+  const gaps: string[] = [];
+  const modeVals = values(lines, "mode");
+  let mode: (typeof PARITY_MODES)[number] | undefined;
+  if (modeVals.length === 0) {
+    gaps.push(missing("mode"));
+  } else {
+    const parsed = new Set<string>();
+    const invalid: string[] = [];
+    for (const v of modeVals) {
+      const tok = v.split(/[\s(:,]/)[0]!.toLowerCase();
+      if ((PARITY_MODES as readonly string[]).includes(tok)) parsed.add(tok);
+      else invalid.push(v);
+    }
+    if (invalid.length > 0) gaps.push(`'mode:' must be one of ${PARITY_MODES.join(", ")}`);
+    else if (parsed.size > 1) gaps.push(`'mode:' names conflicting modes (${[...parsed].sort().join(", ")})`);
+    else mode = [...parsed][0] as (typeof PARITY_MODES)[number];
+  }
+  if (values(lines, "corpus").length === 0) gaps.push(missing("corpus"));
+  const diffVals = values(lines, "diff");
+  if (diffVals.length === 0) gaps.push(missing("diff"));
+  const nonZeroDiff = diffVals.some((v) => !isZeroDiff(v));
+  const waivedVals = values(lines, "waived");
+  if (waivedVals.length === 0) gaps.push(missing("waived"));
+  if (mode === "identical") {
+    if (nonZeroDiff) gaps.push("'diff:' must be 0 or none in identical mode");
+    if (waivedVals.some((v) => !isWaivedNone(v))) gaps.push("'waived:' must be none in identical mode");
+  } else if (mode === "redesign" && nonZeroDiff && waivedVals.length > 0) {
+    if (waivedVals.some(isWaivedNone)) {
+      gaps.push("'waived:' cannot be none when 'diff:' is non-zero in redesign mode");
+    } else if (waivedVals.some((v) => !hasWaiverCitation(v))) {
+      gaps.push("'waived:' must map each non-zero diff to a decision or issue reference ('<delta> -> <ref>')");
+    }
+  }
+  if (values(lines, "tests-transferred").length === 0) gaps.push(missing("tests-transferred"));
+  if (values(lines, "e2e").length === 0) gaps.push(missing("e2e"));
+  return gaps;
+}
+
 const SHAPES: Readonly<Record<string, (lines: ReadonlyArray<string>) => string[]>> = {
   "zero-downtime": zeroDowntime,
   [FIRST_CONTACT]: firstContact,
   [DEPLOYED]: deployed,
+  [PARITY]: parity,
 };
 
 /** Why a passing receipt for `gate` lacks its shape, or null (met, or the gate has no shape). */

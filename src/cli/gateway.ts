@@ -50,6 +50,7 @@ export {
 
 export { info, ok, warn } from "../runtime/logging";
 export { BUILD_ID, isCompiled, VERSION } from "../runtime/home";
+export { checkForUpdate, DOCTOR_TIMEOUT_MS, updateTarget, type UpdateStatus } from "./update-check";
 export { childEnv, nodeRunner } from "../runtime/process";
 export type { Runner } from "../runtime/process";
 export { eachLine, openDuplex, type Duplex, type Line } from "../runtime/duplex";

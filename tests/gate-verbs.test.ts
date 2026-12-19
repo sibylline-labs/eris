@@ -12,7 +12,8 @@ import { join, resolve } from "node:path";
 import { gzipSync } from "node:zlib";
 import { RUNGS, sha256Hex } from "eris/gates-contract";
 import { gateHandler, type GateDeps } from "../plugins/gate/gate";
-import type { GateDefaults } from "../plugins/gate/index";
+import { GateFailure } from "../plugins/gate/failure";
+import type { ChangeImpact, GateDefaults } from "../plugins/gate/index";
 import { CliExit } from "../src/cli/ts-verb";
 
 setDefaultTimeout(60_000);
@@ -530,6 +531,97 @@ describe("evidence shapes: merged is not live", () => {
     put(passing("deployed", ["deploy: none (the repo has no deploy step)"]));
     expect(await gate(["check", "--issue", ISSUE, "--gates", "deployed"])).toMatchObject({ code: 0, out: "deployed\tpass\tPASS\n" });
   });
+
+  // admits: algorithmic: parity shape semantics cross-check mode, diff, and waived citations plus non-empty corpus/tests-transferred/e2e; no static type or lint rule enforces these cross-field evidence invariants.
+  it("holds parity receipts to identical and redesign evidence shapes and fails closed on missing or invalid lines", async () => {
+    const base = [
+      "corpus: 12 inputs, fixtures/sample.jsonl",
+      "tests-transferred: 4 ported to tests/new.test.ts",
+      "e2e: ran cli render on live issue; observed collapsed block",
+    ];
+    put(passing("parity", ["mode: identical", "diff: 2 diffs: header changed", "waived: none", ...base]));
+    const nonZeroIdentical = await gate(["check", "--issue", ISSUE, "--gates", "parity"]);
+    expect({ code: nonZeroIdentical.code, out: nonZeroIdentical.out }).toEqual({ code: 3, out: "parity\tincomplete\tPASS\n" });
+    expect(nonZeroIdentical.err).toContain("'diff:' must be 0 or none in identical mode");
+
+    put(passing("parity", ["mode: identical", "diff: 0 (12/12 matched)", "waived: header -> ABC-123", ...base]));
+    const waivedIdentical = await gate(["check", "--issue", ISSUE, "--gates", "parity"]);
+    expect(waivedIdentical.code).toBe(3);
+    expect(waivedIdentical.err).toContain("'waived:' must be none in identical mode");
+
+    put(passing("parity", ["mode: identical", "diff: 0 (12/12 matched)", "waived: none", ...base]));
+    expect(await gate(["check", "--issue", ISSUE, "--gates", "parity"])).toMatchObject({ code: 0, out: "parity\tpass\tPASS\n" });
+
+    put(passing("parity", ["mode: redesign", "diff: 1/12 diffs (header renamed)", "waived: none", ...base]));
+    const unwaivedRedesign = await gate(["check", "--issue", ISSUE, "--gates", "parity"]);
+    expect(unwaivedRedesign.code).toBe(3);
+    expect(unwaivedRedesign.err).toContain("'waived:' cannot be none when 'diff:' is non-zero in redesign mode");
+
+    put(passing("parity", ["mode: redesign", "diff: 1/12 diffs (header renamed)", "waived: header renamed -> looks better", ...base]));
+    const uncitedRedesign = await gate(["check", "--issue", ISSUE, "--gates", "parity"]);
+    expect(uncitedRedesign.code).toBe(3);
+    expect(uncitedRedesign.err).toContain("'waived:' must map each non-zero diff to a decision or issue reference");
+
+    put(passing("parity", ["mode: redesign", "diff: 1/12 diffs (header renamed)", "waived: header renamed -> ABC-123", ...base]));
+    expect(await gate(["check", "--issue", ISSUE, "--gates", "parity"])).toMatchObject({ code: 0, out: "parity\tpass\tPASS\n" });
+
+    put(passing("parity", ["mode: identical", "diff: 0", "waived: none"]));
+    const missingKeys = await gate(["check", "--issue", ISSUE, "--gates", "parity"]);
+    expect(missingKeys.code).toBe(3);
+    expect(missingKeys.err).toContain("no 'corpus:' line");
+    expect(missingKeys.err).toContain("no 'tests-transferred:' line");
+    expect(missingKeys.err).toContain("no 'e2e:' line");
+  });
+
+  // admits: integration: active replaces: on any receipt must require a passing shaped parity receipt on the pre-merge floor (rejecting doctrine or human SKIPPED), while replaces: none <reason> clears it and bare replaces: none fails closed.
+  it("requires non-skippable parity on the pre-merge floor for active replaces:, and clears on replaces: none <reason>", async () => {
+    const doctrine = join(home, "parity-doctrine.md");
+    writeFileSync(doctrine, "active: fast\n\n## fast\n\n```yaml\npolicy:\n  gates:\n    parity: off\n```\n");
+
+    put(passing("understand-scope", ["replaces: none (purely additive command)"], { user_impact: "U0" }));
+    put(passing("final-gates"));
+    const cleared = await gate(["check", "--issue", ISSUE, "--gates", "final-gates", "--doctrine", doctrine]);
+    expect(cleared.code).toBe(0);
+    expect(rows(cleared.out)).not.toContain("parity\tmissing\t-");
+
+    // Bare `replaces: none` without a reason never clears the gate and fails closed.
+    store[ISSUE] = [];
+    put(passing("understand-scope", ["replaces: none"], { user_impact: "U0" }));
+    put(passing("final-gates"));
+    const bareNone = await gate(["check", "--issue", ISSUE, "--gates", "final-gates", "--doctrine", doctrine]);
+    expect(bareNone.code).toBe(3);
+    expect(rows(bareNone.out)).toContain("parity\tmissing\t-");
+
+    store[ISSUE] = [];
+    put(passing("understand-scope", ["replaces: legacy/render.ts"], { user_impact: "U0" }));
+    put(passing("final-gates"));
+    const missingParity = await gate(["check", "--issue", ISSUE, "--gates", "final-gates", "--doctrine", doctrine]);
+    expect(missingParity.code).toBe(3);
+    expect(rows(missingParity.out)).toContain("parity\tmissing\t-");
+    expect(rows(missingParity.out)).toContain("@floor\tunmet\tU0");
+
+    // Neither doctrine SKIPPED nor a human SKIPPED meets the parity floor requirement.
+    put(passing("parity", [], { verdict: "SKIPPED", authorized: "doctrine:fast" }));
+    const doctrineSkipped = await gate(["check", "--issue", ISSUE, "--gates", "final-gates", "--doctrine", doctrine]);
+    expect(doctrineSkipped.code).toBe(3);
+    expect(rows(doctrineSkipped.out)).toContain("parity\tskipped\tSKIPPED");
+    expect(rows(doctrineSkipped.out)).toContain("@floor\tunmet\tU0");
+
+    put(
+      passing("parity", [
+        "mode: identical",
+        "corpus: 5 inputs, fixtures/render.jsonl",
+        "diff: 0 (5/5 matched)",
+        "waived: none",
+        "tests-transferred: 2 ported to tests/render.test.ts",
+        "e2e: ran render on sample payload; observed +++ wrapper preserved",
+      ]),
+    );
+    const passed = await gate(["check", "--issue", ISSUE, "--gates", "final-gates", "--doctrine", doctrine]);
+    expect(passed.code).toBe(0);
+    expect(rows(passed.out)).toContain("parity\tpass\tPASS");
+    expect(rows(passed.out)).toContain("@floor\tpass\tU0");
+  });
 });
 
 describe("burden", () => {
@@ -588,6 +680,142 @@ describe("the pulled tree", () => {
     expect(r.code).toBe(3);
     expect(r.err).toContain("slug: doctrine-local-modified");
     expect(seen).toEqual([]);
+  });
+});
+
+describe("a build that computes the change's impact", () => {
+  const DOOR = "srn:entrypoint:api/webhook-orders";
+  const impact = (over: Partial<ChangeImpact> = {}): GateDefaults => ({ changeImpact: async () => ({ ingress: [], refusals: [], ...over }) });
+  const record = (name: string, defaults: GateDefaults, ...extra: string[]) =>
+    gate(["record", name, "--issue", ISSUE, "--verdict", "PASS", "--artifact", artifactFile(), "--actor", "a@example.com", ...extra], { defaults });
+  const check = (gates: string, defaults: GateDefaults) => gate(["check", "--issue", ISSUE, "--gates", gates], { defaults });
+
+  // admits: integration: an agent that states U0 on a change a public door reaches would skip the floor's evidence; record must refuse it before anything is sent, and check must hold a class stated before the change grew, unless a human granted it; observed at the slug, the POST log and the @impact and @floor rows.
+  it("refuses an --impact below the computed floor without a human grant, at record and at check", async () => {
+    const early = await record("understand-scope", {}, "--impact", "U0");
+    expect(early.code).toBe(0);
+    const defaults = impact({ floor: "U1", reason: `${DOOR} reaches api` });
+
+    const refused = await record("final-gates", defaults, "--impact", "U0");
+    expect(refused.code).toBe(3);
+    expect(refused.err).toContain("slug: gate-impact-below-floor");
+    expect(refused.err).toContain(`${DOOR} reaches api`);
+    expect((await record("final-gates", defaults, "--impact", "U0", "--authorized", "doctrine:steady")).code).toBe(3);
+    expect(posts().length).toBe(1);
+
+    expect((await record("final-gates", defaults)).code).toBe(0);
+    const held = await check("final-gates", defaults);
+    expect(held.code).toBe(3);
+    expect(held.out).toContain("@impact\tbelow\tU1\nrevert-path\tmissing\t-\n@floor\tunmet\tU1\n");
+    expect(held.err).toContain("the issue's class U0 is below the computed U1");
+
+    expect((await record("final-gates", defaults, "--impact", "U0", "--authorized", "Ada asked: keep this at U0")).code).toBe(0);
+    const granted = await check("final-gates", defaults);
+    expect({ code: granted.code, out: granted.out }).toEqual({ code: 0, out: `final-gates\tpass\tPASS\n@impact\tpass\tU1\n@floor\tpass\tU0\n@door\t${AUTO}\tU0\n@asks\tclear\t0\n` });
+  });
+
+  // admits: integration: the diff that added a door is gone once it merges, so the door must ride the final-gates receipt for deployed to owe its first contact, and must never hold the merge itself; observed at the recorded evidence, both checks' rows and the exit codes.
+  it("owes first-contact at deployed for an added door, and only defers it before the merge", async () => {
+    const adds = impact({ floor: "U0", ingress: [DOOR] });
+    put(receipt({ gate: "final-gates", user_impact: "U0", artifact: { _tag: "file", path: artifactFile(), sha256: sha256Hex("plan") } }));
+    const undeclared = await check("final-gates", adds);
+    expect(undeclared.code).toBe(3);
+    expect(undeclared.out).toContain("@impact\tundeclared\tU0\n");
+
+    expect((await record("final-gates", adds, "--impact", "U0")).code).toBe(0);
+    expect(posts()[0]!.receipt.evidence).toEqual([expect.objectContaining({ kind: "text", content: `ingress: ${DOOR}` })]);
+    const before = await check("final-gates", adds);
+    expect(before.code).toBe(0);
+    expect(before.out).toContain("first-contact\tdeferred\t-\n@impact\tpass\tU0\n");
+
+    expect((await record("deployed", impact(), "--evidence", "deploy: none (no deploy step)")).code).toBe(0);
+    const after = await check("deployed", impact());
+    expect({ code: after.code, out: after.out }).toEqual({ code: 3, out: "deployed\tpass\tPASS\nfirst-contact\tmissing\t-\n" });
+  });
+
+  // admits: integration: a door that lost its auth, or a reader that cannot tell, would merge if the report were only printed; check must fail on both; observed at the @impact row, the failure what, and the reader's own slug.
+  it("fails a floor check on a refusal, and stops when the change cannot be read", async () => {
+    put(receipt({ gate: "final-gates", user_impact: "U0", artifact: { _tag: "file", path: artifactFile(), sha256: sha256Hex("plan") } }));
+    const bases: string[] = [];
+    const weakening: GateDefaults = {
+      changeImpact: async (req) => {
+        bases.push(req.base);
+        return { ingress: [], refusals: [`auth-weakened: ${DOOR}\nslug: forged`] };
+      },
+    };
+    const weak = await gate(["check", "--issue", ISSUE, "--gates", "final-gates", "--base", "release"], { defaults: weakening });
+    expect(bases).toEqual(["release"]);
+    expect(weak.code).toBe(3);
+    expect(weak.out).toContain("@impact\trefused\t-\n");
+    expect(weak.err).toContain(`refused: auth-weakened: ${DOOR} slug: forged`);
+
+    const unreadable: GateDefaults = {
+      changeImpact: async () => {
+        throw new GateFailure({ slug: "doors-unreadable", what: "the base cannot be read", fix: "Fetch it.", docs: "docs/ERRORS.md", exit: 3 });
+      },
+    };
+    const stopped = await check("final-gates", unreadable);
+    expect(stopped.code).toBe(3);
+    expect(stopped.err).toContain("slug: doors-unreadable");
+  });
+
+  // admits: integration: ChangeImpact.replaces must fail closed with @parity undeclared until declared or cleared with replaces: none <reason>, auto-append replaces: on floor record without overriding an earlier replaces: none <reason>, and then require a shaped parity receipt.
+  it("reports @parity undeclared, auto-appends replaces: on floor record, and respects prior replaces: none <reason>", async () => {
+    const TARGET = "src/legacy/render.ts";
+    const replacing = impact({ floor: "U0", replaces: [TARGET] });
+    put(receipt({ gate: "final-gates", user_impact: "U0", artifact: { _tag: "file", path: artifactFile(), sha256: sha256Hex("plan") } }));
+
+    const undeclared = await check("final-gates", replacing);
+    expect(undeclared.code).toBe(3);
+    expect(undeclared.out).toContain(`@parity\tundeclared\t${TARGET}\n`);
+    expect(undeclared.err).toContain(`@parity undeclared: the change replaces target(s) no receipt declares: ${TARGET}`);
+
+    // Recording final-gates auto-appends `replaces: <ref>` when not yet declared.
+    expect((await record("final-gates", replacing, "--impact", "U0")).code).toBe(0);
+    expect(posts().at(-1)!.receipt.evidence).toContainEqual(expect.objectContaining({ kind: "text", content: `replaces: ${TARGET}` }));
+
+    // Now declared, so @parity undeclared clears, and parity is required on the pre-merge floor.
+    const needsParity = await check("final-gates", replacing);
+    expect(needsParity.code).toBe(3);
+    expect(needsParity.out).not.toContain("@parity\tundeclared");
+    expect(needsParity.out).toContain("parity\tmissing\t-\n");
+    expect(needsParity.out).toContain("@floor\tunmet\tU0\n");
+
+    expect(
+      (
+        await record(
+          "parity",
+          replacing,
+          "--evidence",
+          "mode: identical",
+          "--evidence",
+          "corpus: 4 inputs, fixtures/corpus.jsonl",
+          "--evidence",
+          "diff: 0 (4/4 matched)",
+          "--evidence",
+          "waived: none",
+          "--evidence",
+          "tests-transferred: 2 ported",
+          "--evidence",
+          "e2e: verified rendered output",
+        )
+      ).code,
+    ).toBe(0);
+    const done = await check("final-gates", replacing);
+    expect(done.code).toBe(0);
+    expect(done.out).toContain("parity\tpass\tPASS\n");
+    expect(done.out).toContain("@floor\tpass\tU0\n");
+
+    // False-positive escape: an earlier receipt declaring `replaces: none <reason>` suppresses auto-append and clears @parity undeclared.
+    store[ISSUE] = [];
+    expect((await record("understand-scope", replacing, "--impact", "U0", "--evidence", "replaces: none (renamed local helper only)")).code).toBe(0);
+    expect((await record("final-gates", replacing, "--impact", "U0")).code).toBe(0);
+    const finalEv = posts().at(-1)!.receipt.evidence as Array<{ content?: string }>;
+    expect(finalEv.some((e) => e.content === `replaces: ${TARGET}`)).toBe(false);
+    const cleared = await check("final-gates", replacing);
+    expect(cleared.code).toBe(0);
+    expect(cleared.out).not.toContain("@parity");
+    expect(cleared.out).not.toContain("parity\t");
   });
 });
 

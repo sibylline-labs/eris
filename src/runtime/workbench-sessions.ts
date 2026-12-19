@@ -43,6 +43,8 @@ export const WorkbenchSession = Schema.Struct({
   cwd: Schema.String,
   /** The coding agent running the session. */
   runtime: Schema.String,
+  /** SHA-256 hex digest of the last `[eris session]` brief sent into this session. */
+  brief_sha: Schema.optionalKey(Schema.String),
   created_at: Schema.String,
   updated_at: Schema.String,
 });
@@ -140,16 +142,23 @@ export function openWorkbenchSession(home: string, input: { sessionId: string; r
     issue: prior?.issue ?? null,
     cwd: input.cwd,
     runtime: input.runtime,
+    ...(prior?.brief_sha === undefined ? {} : { brief_sha: prior.brief_sha }),
     created_at: prior?.created_at ?? isoOf(input.nowMs),
     updated_at: isoOf(input.nowMs),
   });
 }
 
-/** Refresh a session's `updated_at`, and set its issue when it names one; false when it has no record. */
-export function touchWorkbenchSession(home: string, sessionId: string, nowMs: number, issue?: string): boolean {
+/** Refresh a session's `updated_at`, and set its issue or brief digest when given; false when it has no record. */
+export function touchWorkbenchSession(home: string, sessionId: string, nowMs: number, issue?: string, briefSha?: string): boolean {
   const prior = readAll(home).find((s) => s.session_id === sessionId);
   if (prior === undefined) return false;
-  return writeWorkbenchSession(home, { ...prior, issue: prior.issue ?? issue ?? null, updated_at: isoOf(nowMs) });
+  const sha = briefSha ?? prior.brief_sha;
+  return writeWorkbenchSession(home, {
+    ...prior,
+    issue: prior.issue ?? issue ?? null,
+    ...(sha === undefined ? {} : { brief_sha: sha }),
+    updated_at: isoOf(nowMs),
+  });
 }
 
 /** The sessions `ref` names: a session id (or an id prefix of 8 or more characters), or an issue key in any case. */

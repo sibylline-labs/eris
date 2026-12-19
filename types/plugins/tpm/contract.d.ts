@@ -566,15 +566,6 @@ export declare const decodeTpmAuditSnapshot: (input: unknown) => Result.Result<{
         readonly sub_initiative_ids: readonly string[];
         readonly labels: readonly string[];
     }[];
-    readonly repos: readonly {
-        readonly path: string;
-        readonly origin: string | null;
-        readonly visibility: "public" | "private" | "no-remote";
-        readonly review_mechanism: "both" | "none" | "adversarial-review" | "linear-review";
-        readonly gitattributes_review: boolean;
-        readonly review_md: boolean;
-        readonly review_md_in_sync: boolean | null;
-    }[];
     readonly projects: readonly {
         readonly id: string;
         readonly name: string;
@@ -606,6 +597,15 @@ export declare const decodeTpmAuditSnapshot: (input: unknown) => Result.Result<{
             readonly canceled: number;
         };
     }[];
+    readonly repos: readonly {
+        readonly path: string;
+        readonly origin: string | null;
+        readonly visibility: "public" | "private" | "no-remote";
+        readonly review_mechanism: "both" | "none" | "adversarial-review" | "linear-review";
+        readonly gitattributes_review: boolean;
+        readonly review_md: boolean;
+        readonly review_md_in_sync: boolean | null;
+    }[];
     readonly socrates: {
         readonly enrolled_project_ids: readonly string[];
         readonly epics: readonly {
@@ -619,7 +619,7 @@ export declare const decodeTpmAuditSnapshot: (input: unknown) => Result.Result<{
         readonly oldest_pending_at: string | null;
     } | null;
     readonly skipped_legs: readonly {
-        readonly leg: "linear" | "sessions" | "socrates" | "review-criteria" | "github";
+        readonly leg: "linear" | "sessions" | "github" | "socrates" | "review-criteria";
         readonly reason: string;
     }[];
     readonly taken_at: string;
@@ -705,7 +705,7 @@ export declare const decodeTpmAuditReport: (input: unknown) => Result.Result<{
     }[];
     readonly strict: boolean;
     readonly skipped_legs: readonly {
-        readonly leg: "linear" | "sessions" | "socrates" | "review-criteria" | "github";
+        readonly leg: "linear" | "sessions" | "github" | "socrates" | "review-criteria";
         readonly reason: string;
     }[];
     readonly taken_at: string;

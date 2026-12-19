@@ -7,7 +7,10 @@
  *  - Every posture's `policy` is a `GateDoctrinePolicy`, so decoding a bundle enforces the floor.
  *  - `active` names a posture; every `profile_default` names a profile; every posture's effective
  *    remediation loop names a loop; the loops total at most `GATES_LOOPS_MAX_BYTES` UTF-8 bytes.
- *  - An `overrides` layer holds the same floor and cross-references as the postures it layers over.
+ *  - A `layer` override holds the same floor and cross-references as the postures it layers over. What a
+ *    `complete` override or the org's floor (`mandated`) makes of the default is the gateway's to judge on
+ *    a save and to compute on a read: this package resolves no scope (client.ts names the ones that may
+ *    govern, `governingScopes`).
  *  - `bundle_sha` is taken over the decoded values, so keys a lax decode dropped never reach it.
  *  - `renderBundle` is a byte contract: every eris build writes the same files for the same bundle,
  *    so builds on one machine share one tree. `bundleFromFiles` reads those files back to the
@@ -94,8 +97,88 @@ export declare const GatesPosture: Schema.Struct<{
     }>;
 }>;
 export type GatesPosture = typeof GatesPosture.Type;
-/** One scope's layer: a partial policy applied to every posture, and profiles merged by name. */
+/**
+ * One scope's override. `complete` runs in place of the org default: what it sets replaces the org's.
+ * `layer` puts a partial `policy` over every posture and merges `profiles` by name. An absent `mode`
+ * reads as `isLayer` does.
+ */
 export declare const GatesScopeOverride: Schema.Struct<{
+    /** Display text; the key holds the identity. */
+    readonly label: Schema.optionalKey<Schema.String>;
+    readonly mode: Schema.optionalKey<Schema.Literals<readonly ["complete", "layer"]>>;
+    readonly active: Schema.optionalKey<Schema.String>;
+    readonly postures: Schema.optionalKey<Schema.$Record<Schema.String, Schema.Struct<{
+        readonly name: Schema.String;
+        readonly bullets: Schema.$Array<Schema.String>;
+        readonly policy: Schema.Struct<{
+            readonly profile_default: Schema.optionalKey<Schema.String>;
+            readonly escalate_on: Schema.optionalKey<Schema.$Array<Schema.Literals<readonly ["one-way-door", "cross-repo-seam", "U1", "U2", "U3"]>>>;
+            readonly gates: Schema.optionalKey<Schema.$Record<Schema.String, Schema.Literals<readonly ["on", "lite", "once-at-end", "off"]>>>;
+            readonly signoff: Schema.optionalKey<Schema.Struct<{
+                readonly "one-way": Schema.optionalKey<Schema.Literals<readonly ["human", "self"]>>;
+                readonly "two-way": Schema.optionalKey<Schema.Literals<readonly ["human", "self"]>>;
+                readonly unlock: Schema.optionalKey<Schema.Literals<readonly ["on", "off"]>>;
+                readonly raise: Schema.optionalKey<Schema.$Record<Schema.String, Schema.Struct<{
+                    readonly merge: Schema.optionalKey<Schema.$Array<Schema.String>>;
+                    readonly deploy: Schema.optionalKey<Schema.$Array<Schema.String>>;
+                    readonly effect: Schema.optionalKey<Schema.$Array<Schema.String>>;
+                }>>>;
+            }>>;
+            readonly close: Schema.optionalKey<Schema.$Record<Schema.String, Schema.Literals<readonly ["on", "file-only", "off"]>>>;
+            readonly ceilings: Schema.optionalKey<Schema.$Record<Schema.String, Schema.Literals<readonly ["R0", "R1", "R2"]>>>;
+            readonly lifts: Schema.optionalKey<Schema.$Record<Schema.String, Schema.Literals<readonly ["R1", "R2"]>>>;
+            readonly remediate: Schema.optionalKey<Schema.Struct<{
+                readonly on: Schema.$Array<Schema.Literals<readonly ["final-gates-fail", "unlock-gate-fail"]>>;
+                readonly loop: Schema.optionalKey<Schema.String>;
+                readonly runtime: Schema.optionalKey<Schema.Struct<{
+                    readonly default: Schema.optionalKey<Schema.String>;
+                    readonly escalate: Schema.optionalKey<Schema.String>;
+                }>>;
+                readonly max_rounds: Schema.optionalKey<Schema.Number>;
+                readonly scope: Schema.optionalKey<Schema.Literals<readonly ["findings-only"]>>;
+            }>>;
+            readonly routing: Schema.optionalKey<Schema.Struct<{
+                readonly runtime: Schema.optionalKey<Schema.Literals<readonly ["claude", "opencode"]>>;
+                readonly model: Schema.optionalKey<Schema.String>;
+                readonly effort: Schema.optionalKey<Schema.Literals<readonly ["low", "medium", "high", "xhigh", "max"]>>;
+                readonly roles: Schema.optionalKey<Schema.Struct<{
+                    readonly tpm: Schema.optionalKey<Schema.Struct<{
+                        readonly runtime: Schema.optionalKey<Schema.Literals<readonly ["claude", "opencode"]>>;
+                        readonly model: Schema.optionalKey<Schema.String>;
+                        readonly effort: Schema.optionalKey<Schema.Literals<readonly ["low", "medium", "high", "xhigh", "max"]>>;
+                    }>>;
+                    readonly loop: Schema.optionalKey<Schema.Struct<{
+                        readonly runtime: Schema.optionalKey<Schema.Literals<readonly ["claude", "opencode"]>>;
+                        readonly model: Schema.optionalKey<Schema.String>;
+                        readonly effort: Schema.optionalKey<Schema.Literals<readonly ["low", "medium", "high", "xhigh", "max"]>>;
+                    }>>;
+                    readonly review: Schema.optionalKey<Schema.Struct<{
+                        readonly runtime: Schema.optionalKey<Schema.Literals<readonly ["claude", "opencode"]>>;
+                        readonly model: Schema.optionalKey<Schema.String>;
+                        readonly effort: Schema.optionalKey<Schema.Literals<readonly ["low", "medium", "high", "xhigh", "max"]>>;
+                    }>>;
+                }>>;
+            }>>;
+            readonly review: Schema.optionalKey<Schema.Struct<{
+                readonly mechanism: Schema.optionalKey<Schema.Literals<readonly ["adversarial-review", "linear-review", "both", "none"]>>;
+                readonly "one-way": Schema.optionalKey<Schema.Literals<readonly ["adversarial-review", "linear-review", "both", "none"]>>;
+            }>>;
+            readonly tpm: Schema.optionalKey<Schema.Struct<{
+                readonly pulse_days: Schema.optionalKey<Schema.Number>;
+                readonly harmonize_days: Schema.optionalKey<Schema.Number>;
+                readonly harmonize_min_children: Schema.optionalKey<Schema.Number>;
+                readonly stale_wip_days: Schema.optionalKey<Schema.Number>;
+                readonly capture_days: Schema.optionalKey<Schema.Number>;
+                readonly exempt_labels: Schema.optionalKey<Schema.$Array<Schema.String>>;
+            }>>;
+            readonly user_impact: Schema.optionalKey<Schema.Struct<{
+                readonly U0: Schema.optionalKey<Schema.$Array<Schema.Literals<readonly ["revert-path", "zero-downtime", "e2e", "rollback-rehearsal"]>>>;
+                readonly U1: Schema.optionalKey<Schema.$Array<Schema.Literals<readonly ["revert-path", "zero-downtime", "e2e", "rollback-rehearsal"]>>>;
+                readonly U2: Schema.optionalKey<Schema.$Array<Schema.Literals<readonly ["revert-path", "zero-downtime", "e2e", "rollback-rehearsal"]>>>;
+                readonly U3: Schema.optionalKey<Schema.$Array<Schema.Literals<readonly ["revert-path", "zero-downtime", "e2e", "rollback-rehearsal"]>>>;
+            }>>;
+        }>;
+    }>>>;
     readonly policy: Schema.optionalKey<Schema.Struct<{
         readonly profile_default: Schema.optionalKey<Schema.String>;
         readonly escalate_on: Schema.optionalKey<Schema.$Array<Schema.Literals<readonly ["one-way-door", "cross-repo-seam", "U1", "U2", "U3"]>>>;
@@ -168,6 +251,7 @@ export declare const GatesScopeOverride: Schema.Struct<{
         readonly require: Schema.NonEmptyArray<Schema.String>;
         readonly forbid: Schema.optionalKey<Schema.$Array<Schema.String>>;
     }>]>>>;
+    readonly loops: Schema.optionalKey<Schema.$Record<Schema.String, Schema.String>>;
 }>;
 export type GatesScopeOverride = typeof GatesScopeOverride.Type;
 /** The org's versioned policy bundle. */
@@ -251,6 +335,82 @@ export declare const GatesOrgBundle: Schema.Struct<{
     }>]>>;
     readonly loops: Schema.$Record<Schema.String, Schema.String>;
     readonly overrides: Schema.optionalKey<Schema.$Record<Schema.String, Schema.Struct<{
+        /** Display text; the key holds the identity. */
+        readonly label: Schema.optionalKey<Schema.String>;
+        readonly mode: Schema.optionalKey<Schema.Literals<readonly ["complete", "layer"]>>;
+        readonly active: Schema.optionalKey<Schema.String>;
+        readonly postures: Schema.optionalKey<Schema.$Record<Schema.String, Schema.Struct<{
+            readonly name: Schema.String;
+            readonly bullets: Schema.$Array<Schema.String>;
+            readonly policy: Schema.Struct<{
+                readonly profile_default: Schema.optionalKey<Schema.String>;
+                readonly escalate_on: Schema.optionalKey<Schema.$Array<Schema.Literals<readonly ["one-way-door", "cross-repo-seam", "U1", "U2", "U3"]>>>;
+                readonly gates: Schema.optionalKey<Schema.$Record<Schema.String, Schema.Literals<readonly ["on", "lite", "once-at-end", "off"]>>>;
+                readonly signoff: Schema.optionalKey<Schema.Struct<{
+                    readonly "one-way": Schema.optionalKey<Schema.Literals<readonly ["human", "self"]>>;
+                    readonly "two-way": Schema.optionalKey<Schema.Literals<readonly ["human", "self"]>>;
+                    readonly unlock: Schema.optionalKey<Schema.Literals<readonly ["on", "off"]>>;
+                    readonly raise: Schema.optionalKey<Schema.$Record<Schema.String, Schema.Struct<{
+                        readonly merge: Schema.optionalKey<Schema.$Array<Schema.String>>;
+                        readonly deploy: Schema.optionalKey<Schema.$Array<Schema.String>>;
+                        readonly effect: Schema.optionalKey<Schema.$Array<Schema.String>>;
+                    }>>>;
+                }>>;
+                readonly close: Schema.optionalKey<Schema.$Record<Schema.String, Schema.Literals<readonly ["on", "file-only", "off"]>>>;
+                readonly ceilings: Schema.optionalKey<Schema.$Record<Schema.String, Schema.Literals<readonly ["R0", "R1", "R2"]>>>;
+                readonly lifts: Schema.optionalKey<Schema.$Record<Schema.String, Schema.Literals<readonly ["R1", "R2"]>>>;
+                readonly remediate: Schema.optionalKey<Schema.Struct<{
+                    readonly on: Schema.$Array<Schema.Literals<readonly ["final-gates-fail", "unlock-gate-fail"]>>;
+                    readonly loop: Schema.optionalKey<Schema.String>;
+                    readonly runtime: Schema.optionalKey<Schema.Struct<{
+                        readonly default: Schema.optionalKey<Schema.String>;
+                        readonly escalate: Schema.optionalKey<Schema.String>;
+                    }>>;
+                    readonly max_rounds: Schema.optionalKey<Schema.Number>;
+                    readonly scope: Schema.optionalKey<Schema.Literals<readonly ["findings-only"]>>;
+                }>>;
+                readonly routing: Schema.optionalKey<Schema.Struct<{
+                    readonly runtime: Schema.optionalKey<Schema.Literals<readonly ["claude", "opencode"]>>;
+                    readonly model: Schema.optionalKey<Schema.String>;
+                    readonly effort: Schema.optionalKey<Schema.Literals<readonly ["low", "medium", "high", "xhigh", "max"]>>;
+                    readonly roles: Schema.optionalKey<Schema.Struct<{
+                        readonly tpm: Schema.optionalKey<Schema.Struct<{
+                            readonly runtime: Schema.optionalKey<Schema.Literals<readonly ["claude", "opencode"]>>;
+                            readonly model: Schema.optionalKey<Schema.String>;
+                            readonly effort: Schema.optionalKey<Schema.Literals<readonly ["low", "medium", "high", "xhigh", "max"]>>;
+                        }>>;
+                        readonly loop: Schema.optionalKey<Schema.Struct<{
+                            readonly runtime: Schema.optionalKey<Schema.Literals<readonly ["claude", "opencode"]>>;
+                            readonly model: Schema.optionalKey<Schema.String>;
+                            readonly effort: Schema.optionalKey<Schema.Literals<readonly ["low", "medium", "high", "xhigh", "max"]>>;
+                        }>>;
+                        readonly review: Schema.optionalKey<Schema.Struct<{
+                            readonly runtime: Schema.optionalKey<Schema.Literals<readonly ["claude", "opencode"]>>;
+                            readonly model: Schema.optionalKey<Schema.String>;
+                            readonly effort: Schema.optionalKey<Schema.Literals<readonly ["low", "medium", "high", "xhigh", "max"]>>;
+                        }>>;
+                    }>>;
+                }>>;
+                readonly review: Schema.optionalKey<Schema.Struct<{
+                    readonly mechanism: Schema.optionalKey<Schema.Literals<readonly ["adversarial-review", "linear-review", "both", "none"]>>;
+                    readonly "one-way": Schema.optionalKey<Schema.Literals<readonly ["adversarial-review", "linear-review", "both", "none"]>>;
+                }>>;
+                readonly tpm: Schema.optionalKey<Schema.Struct<{
+                    readonly pulse_days: Schema.optionalKey<Schema.Number>;
+                    readonly harmonize_days: Schema.optionalKey<Schema.Number>;
+                    readonly harmonize_min_children: Schema.optionalKey<Schema.Number>;
+                    readonly stale_wip_days: Schema.optionalKey<Schema.Number>;
+                    readonly capture_days: Schema.optionalKey<Schema.Number>;
+                    readonly exempt_labels: Schema.optionalKey<Schema.$Array<Schema.String>>;
+                }>>;
+                readonly user_impact: Schema.optionalKey<Schema.Struct<{
+                    readonly U0: Schema.optionalKey<Schema.$Array<Schema.Literals<readonly ["revert-path", "zero-downtime", "e2e", "rollback-rehearsal"]>>>;
+                    readonly U1: Schema.optionalKey<Schema.$Array<Schema.Literals<readonly ["revert-path", "zero-downtime", "e2e", "rollback-rehearsal"]>>>;
+                    readonly U2: Schema.optionalKey<Schema.$Array<Schema.Literals<readonly ["revert-path", "zero-downtime", "e2e", "rollback-rehearsal"]>>>;
+                    readonly U3: Schema.optionalKey<Schema.$Array<Schema.Literals<readonly ["revert-path", "zero-downtime", "e2e", "rollback-rehearsal"]>>>;
+                }>>;
+            }>;
+        }>>>;
         readonly policy: Schema.optionalKey<Schema.Struct<{
             readonly profile_default: Schema.optionalKey<Schema.String>;
             readonly escalate_on: Schema.optionalKey<Schema.$Array<Schema.Literals<readonly ["one-way-door", "cross-repo-seam", "U1", "U2", "U3"]>>>;
@@ -323,7 +483,36 @@ export declare const GatesOrgBundle: Schema.Struct<{
             readonly require: Schema.NonEmptyArray<Schema.String>;
             readonly forbid: Schema.optionalKey<Schema.$Array<Schema.String>>;
         }>]>>>;
+        readonly loops: Schema.optionalKey<Schema.$Record<Schema.String, Schema.String>>;
     }>>>;
+    readonly mandated: Schema.optionalKey<Schema.Struct<{
+        readonly gates: Schema.optionalKey<Schema.$Record<Schema.String, Schema.Literals<readonly ["on", "once-at-end", "lite"]>>>;
+        readonly required_gates: Schema.optionalKey<Schema.$Array<Schema.String>>;
+        readonly signoff: Schema.optionalKey<Schema.Struct<{
+            readonly "one-way": Schema.optionalKey<Schema.Literal<"human">>;
+            readonly "two-way": Schema.optionalKey<Schema.Literal<"human">>;
+            readonly unlock: Schema.optionalKey<Schema.Literal<"off">>;
+            readonly raise: Schema.optionalKey<Schema.$Record<Schema.String, Schema.Struct<{
+                readonly merge: Schema.optionalKey<Schema.$Array<Schema.String>>;
+                readonly deploy: Schema.optionalKey<Schema.$Array<Schema.String>>;
+                readonly effect: Schema.optionalKey<Schema.$Array<Schema.String>>;
+            }>>>;
+        }>>;
+        readonly review: Schema.optionalKey<Schema.Struct<{
+            readonly mechanism: Schema.optionalKey<Schema.Literals<readonly ["adversarial-review", "linear-review", "both", "none"]>>;
+            readonly "one-way": Schema.optionalKey<Schema.Literals<readonly ["adversarial-review", "linear-review", "both", "none"]>>;
+        }>>;
+        readonly user_impact: Schema.optionalKey<Schema.Struct<{
+            readonly U0: Schema.optionalKey<Schema.$Array<Schema.Literals<readonly ["revert-path", "zero-downtime", "e2e", "rollback-rehearsal"]>>>;
+            readonly U1: Schema.optionalKey<Schema.$Array<Schema.Literals<readonly ["revert-path", "zero-downtime", "e2e", "rollback-rehearsal"]>>>;
+            readonly U2: Schema.optionalKey<Schema.$Array<Schema.Literals<readonly ["revert-path", "zero-downtime", "e2e", "rollback-rehearsal"]>>>;
+            readonly U3: Schema.optionalKey<Schema.$Array<Schema.Literals<readonly ["revert-path", "zero-downtime", "e2e", "rollback-rehearsal"]>>>;
+        }>>;
+        readonly close: Schema.optionalKey<Schema.$Record<Schema.String, Schema.Literals<readonly ["on", "file-only"]>>>;
+        readonly ceilings: Schema.optionalKey<Schema.$Record<Schema.String, Schema.Literals<readonly ["R0", "R1", "R2"]>>>;
+        readonly escalate_on: Schema.optionalKey<Schema.$Array<Schema.Literals<readonly ["one-way-door", "cross-repo-seam", "U1", "U2", "U3"]>>>;
+        readonly forbid_lifts: Schema.optionalKey<Schema.$Array<Schema.String>>;
+    }>>;
 }>;
 export type GatesOrgBundle = typeof GatesOrgBundle.Type;
 /** What CI does with a pull request: profile checks on or off, untracked PRs, and the bots exempt from an issue key. */
@@ -433,6 +622,82 @@ export declare const GatesPolicyReply: Schema.Struct<{
         }>]>>;
         readonly loops: Schema.$Record<Schema.String, Schema.String>;
         readonly overrides: Schema.optionalKey<Schema.$Record<Schema.String, Schema.Struct<{
+            /** Display text; the key holds the identity. */
+            readonly label: Schema.optionalKey<Schema.String>;
+            readonly mode: Schema.optionalKey<Schema.Literals<readonly ["complete", "layer"]>>;
+            readonly active: Schema.optionalKey<Schema.String>;
+            readonly postures: Schema.optionalKey<Schema.$Record<Schema.String, Schema.Struct<{
+                readonly name: Schema.String;
+                readonly bullets: Schema.$Array<Schema.String>;
+                readonly policy: Schema.Struct<{
+                    readonly profile_default: Schema.optionalKey<Schema.String>;
+                    readonly escalate_on: Schema.optionalKey<Schema.$Array<Schema.Literals<readonly ["one-way-door", "cross-repo-seam", "U1", "U2", "U3"]>>>;
+                    readonly gates: Schema.optionalKey<Schema.$Record<Schema.String, Schema.Literals<readonly ["on", "lite", "once-at-end", "off"]>>>;
+                    readonly signoff: Schema.optionalKey<Schema.Struct<{
+                        readonly "one-way": Schema.optionalKey<Schema.Literals<readonly ["human", "self"]>>;
+                        readonly "two-way": Schema.optionalKey<Schema.Literals<readonly ["human", "self"]>>;
+                        readonly unlock: Schema.optionalKey<Schema.Literals<readonly ["on", "off"]>>;
+                        readonly raise: Schema.optionalKey<Schema.$Record<Schema.String, Schema.Struct<{
+                            readonly merge: Schema.optionalKey<Schema.$Array<Schema.String>>;
+                            readonly deploy: Schema.optionalKey<Schema.$Array<Schema.String>>;
+                            readonly effect: Schema.optionalKey<Schema.$Array<Schema.String>>;
+                        }>>>;
+                    }>>;
+                    readonly close: Schema.optionalKey<Schema.$Record<Schema.String, Schema.Literals<readonly ["on", "file-only", "off"]>>>;
+                    readonly ceilings: Schema.optionalKey<Schema.$Record<Schema.String, Schema.Literals<readonly ["R0", "R1", "R2"]>>>;
+                    readonly lifts: Schema.optionalKey<Schema.$Record<Schema.String, Schema.Literals<readonly ["R1", "R2"]>>>;
+                    readonly remediate: Schema.optionalKey<Schema.Struct<{
+                        readonly on: Schema.$Array<Schema.Literals<readonly ["final-gates-fail", "unlock-gate-fail"]>>;
+                        readonly loop: Schema.optionalKey<Schema.String>;
+                        readonly runtime: Schema.optionalKey<Schema.Struct<{
+                            readonly default: Schema.optionalKey<Schema.String>;
+                            readonly escalate: Schema.optionalKey<Schema.String>;
+                        }>>;
+                        readonly max_rounds: Schema.optionalKey<Schema.Number>;
+                        readonly scope: Schema.optionalKey<Schema.Literals<readonly ["findings-only"]>>;
+                    }>>;
+                    readonly routing: Schema.optionalKey<Schema.Struct<{
+                        readonly runtime: Schema.optionalKey<Schema.Literals<readonly ["claude", "opencode"]>>;
+                        readonly model: Schema.optionalKey<Schema.String>;
+                        readonly effort: Schema.optionalKey<Schema.Literals<readonly ["low", "medium", "high", "xhigh", "max"]>>;
+                        readonly roles: Schema.optionalKey<Schema.Struct<{
+                            readonly tpm: Schema.optionalKey<Schema.Struct<{
+                                readonly runtime: Schema.optionalKey<Schema.Literals<readonly ["claude", "opencode"]>>;
+                                readonly model: Schema.optionalKey<Schema.String>;
+                                readonly effort: Schema.optionalKey<Schema.Literals<readonly ["low", "medium", "high", "xhigh", "max"]>>;
+                            }>>;
+                            readonly loop: Schema.optionalKey<Schema.Struct<{
+                                readonly runtime: Schema.optionalKey<Schema.Literals<readonly ["claude", "opencode"]>>;
+                                readonly model: Schema.optionalKey<Schema.String>;
+                                readonly effort: Schema.optionalKey<Schema.Literals<readonly ["low", "medium", "high", "xhigh", "max"]>>;
+                            }>>;
+                            readonly review: Schema.optionalKey<Schema.Struct<{
+                                readonly runtime: Schema.optionalKey<Schema.Literals<readonly ["claude", "opencode"]>>;
+                                readonly model: Schema.optionalKey<Schema.String>;
+                                readonly effort: Schema.optionalKey<Schema.Literals<readonly ["low", "medium", "high", "xhigh", "max"]>>;
+                            }>>;
+                        }>>;
+                    }>>;
+                    readonly review: Schema.optionalKey<Schema.Struct<{
+                        readonly mechanism: Schema.optionalKey<Schema.Literals<readonly ["adversarial-review", "linear-review", "both", "none"]>>;
+                        readonly "one-way": Schema.optionalKey<Schema.Literals<readonly ["adversarial-review", "linear-review", "both", "none"]>>;
+                    }>>;
+                    readonly tpm: Schema.optionalKey<Schema.Struct<{
+                        readonly pulse_days: Schema.optionalKey<Schema.Number>;
+                        readonly harmonize_days: Schema.optionalKey<Schema.Number>;
+                        readonly harmonize_min_children: Schema.optionalKey<Schema.Number>;
+                        readonly stale_wip_days: Schema.optionalKey<Schema.Number>;
+                        readonly capture_days: Schema.optionalKey<Schema.Number>;
+                        readonly exempt_labels: Schema.optionalKey<Schema.$Array<Schema.String>>;
+                    }>>;
+                    readonly user_impact: Schema.optionalKey<Schema.Struct<{
+                        readonly U0: Schema.optionalKey<Schema.$Array<Schema.Literals<readonly ["revert-path", "zero-downtime", "e2e", "rollback-rehearsal"]>>>;
+                        readonly U1: Schema.optionalKey<Schema.$Array<Schema.Literals<readonly ["revert-path", "zero-downtime", "e2e", "rollback-rehearsal"]>>>;
+                        readonly U2: Schema.optionalKey<Schema.$Array<Schema.Literals<readonly ["revert-path", "zero-downtime", "e2e", "rollback-rehearsal"]>>>;
+                        readonly U3: Schema.optionalKey<Schema.$Array<Schema.Literals<readonly ["revert-path", "zero-downtime", "e2e", "rollback-rehearsal"]>>>;
+                    }>>;
+                }>;
+            }>>>;
             readonly policy: Schema.optionalKey<Schema.Struct<{
                 readonly profile_default: Schema.optionalKey<Schema.String>;
                 readonly escalate_on: Schema.optionalKey<Schema.$Array<Schema.Literals<readonly ["one-way-door", "cross-repo-seam", "U1", "U2", "U3"]>>>;
@@ -505,11 +770,56 @@ export declare const GatesPolicyReply: Schema.Struct<{
                 readonly require: Schema.NonEmptyArray<Schema.String>;
                 readonly forbid: Schema.optionalKey<Schema.$Array<Schema.String>>;
             }>]>>>;
+            readonly loops: Schema.optionalKey<Schema.$Record<Schema.String, Schema.String>>;
         }>>>;
+        readonly mandated: Schema.optionalKey<Schema.Struct<{
+            readonly gates: Schema.optionalKey<Schema.$Record<Schema.String, Schema.Literals<readonly ["on", "once-at-end", "lite"]>>>;
+            readonly required_gates: Schema.optionalKey<Schema.$Array<Schema.String>>;
+            readonly signoff: Schema.optionalKey<Schema.Struct<{
+                readonly "one-way": Schema.optionalKey<Schema.Literal<"human">>;
+                readonly "two-way": Schema.optionalKey<Schema.Literal<"human">>;
+                readonly unlock: Schema.optionalKey<Schema.Literal<"off">>;
+                readonly raise: Schema.optionalKey<Schema.$Record<Schema.String, Schema.Struct<{
+                    readonly merge: Schema.optionalKey<Schema.$Array<Schema.String>>;
+                    readonly deploy: Schema.optionalKey<Schema.$Array<Schema.String>>;
+                    readonly effect: Schema.optionalKey<Schema.$Array<Schema.String>>;
+                }>>>;
+            }>>;
+            readonly review: Schema.optionalKey<Schema.Struct<{
+                readonly mechanism: Schema.optionalKey<Schema.Literals<readonly ["adversarial-review", "linear-review", "both", "none"]>>;
+                readonly "one-way": Schema.optionalKey<Schema.Literals<readonly ["adversarial-review", "linear-review", "both", "none"]>>;
+            }>>;
+            readonly user_impact: Schema.optionalKey<Schema.Struct<{
+                readonly U0: Schema.optionalKey<Schema.$Array<Schema.Literals<readonly ["revert-path", "zero-downtime", "e2e", "rollback-rehearsal"]>>>;
+                readonly U1: Schema.optionalKey<Schema.$Array<Schema.Literals<readonly ["revert-path", "zero-downtime", "e2e", "rollback-rehearsal"]>>>;
+                readonly U2: Schema.optionalKey<Schema.$Array<Schema.Literals<readonly ["revert-path", "zero-downtime", "e2e", "rollback-rehearsal"]>>>;
+                readonly U3: Schema.optionalKey<Schema.$Array<Schema.Literals<readonly ["revert-path", "zero-downtime", "e2e", "rollback-rehearsal"]>>>;
+            }>>;
+            readonly close: Schema.optionalKey<Schema.$Record<Schema.String, Schema.Literals<readonly ["on", "file-only"]>>>;
+            readonly ceilings: Schema.optionalKey<Schema.$Record<Schema.String, Schema.Literals<readonly ["R0", "R1", "R2"]>>>;
+            readonly escalate_on: Schema.optionalKey<Schema.$Array<Schema.Literals<readonly ["one-way-door", "cross-repo-seam", "U1", "U2", "U3"]>>>;
+            readonly forbid_lifts: Schema.optionalKey<Schema.$Array<Schema.String>>;
+        }>>;
     }>;
     readonly bundle_sha: Schema.String;
 }>;
 export type GatesPolicyReply = typeof GatesPolicyReply.Type;
+/** `GET /v1/gates/policy/resolve`: the bundle with one scope's override and the org's floor applied, decoded by the caller. */
+export declare const GatesResolveReply: Schema.Struct<{
+    readonly contract: Schema.Literal<"gates-contract/v1.5">;
+    readonly bundle: Schema.Unknown;
+    readonly bundle_sha: Schema.String;
+    readonly resolution: Schema.Struct<{
+        /** The scope key whose override won, or `org`. */
+        readonly matched_scope: Schema.String;
+        readonly mode: Schema.optionalKey<Schema.Literals<readonly ["complete", "layer"]>>;
+        readonly active_posture: Schema.String;
+        readonly candidates_checked: Schema.$Array<Schema.String>;
+        /** The dials the org's floor holds, as paths (`gates.plan-review`). */
+        readonly clamped_fields: Schema.$Array<Schema.String>;
+    }>;
+}>;
+export type GatesResolveReply = typeof GatesResolveReply.Type;
 /** `GET /v1/gates/settings`. */
 export declare const GatesSettingsReply: Schema.Struct<{
     readonly contract: Schema.Literal<"gates-contract/v1.5">;
@@ -533,7 +843,7 @@ export declare function canonicalJson(value: unknown): string;
 export declare function computeGatesBundleSha(bundle: GatesOrgBundle, settings: GatesSettings): Promise<GatesBundleSha>;
 /**
  * The parts of `base` that `next` changes, in bundle order: `active`, `posture <slug> added|removed|changed`,
- * `profiles`, `loop <slug> added|removed|edited`, `override <scope> added|removed|changed`. Key order is not a change; equal bundles answer `[]`.
+ * `profiles`, `loop <slug> added|removed|edited`, `override <scope> added|removed|changed`, `mandated`. Key order is not a change; equal bundles answer `[]`.
  */
 export declare function bundleChanges(base: GatesOrgBundle, next: GatesOrgBundle): string[];
 export declare const BUNDLE_DOCTRINE_FILE = "doctrine.md";
@@ -541,13 +851,17 @@ export declare const BUNDLE_PROFILES_FILE = "profiles.yaml";
 export declare const BUNDLE_LOOPS_DIR = "loops";
 /** Written only when the bundle carries `overrides`; an empty map still hashes, so it is kept. */
 export declare const BUNDLE_OVERRIDES_FILE = "overrides.yaml";
+/** Written only when the bundle carries `mandated`, as `overrides.yaml` is. */
+export declare const BUNDLE_MANDATED_FILE = "mandated.yaml";
+/** The files a bundle renders to, as a refusal lists them. */
+export declare const BUNDLE_FILES_TEXT = "doctrine.md, profiles.yaml, overrides.yaml, mandated.yaml, loops/<slug>.md";
 /** The files a bundle is written as, by path relative to the tree. */
 export declare function renderBundle(bundle: GatesOrgBundle): Record<string, string>;
-/** Whether `rel` is a path a bundle renders to: doctrine.md, profiles.yaml, overrides.yaml or loops/<slug>.md. */
+/** Whether `rel` is a path a bundle renders to (`BUNDLE_FILES_TEXT`). */
 export declare function isBundleFile(rel: string): boolean;
 /**
  * Decode an operator-edited bundle strictly, refusing any undeclared object key in `doctrine.md`
- * posture `policy:` blocks, `overrides.yaml` layers or `profiles.yaml` profile structs (plus any `extraKeys` from a fence
+ * posture `policy:` blocks, `overrides.yaml`, `mandated.yaml` or `profiles.yaml` profile structs (plus any `extraKeys` from a fence
  * root), returning each refused key path without echoing values.
  */
 export declare function decodeOrgBundleStrict(input: unknown, extraKeys?: readonly string[]): {

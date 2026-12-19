@@ -36,6 +36,7 @@
  *  - a doctrine that does not read fails the prompt, not the session: it is read again on the next one.
  */
 
+import { createHash } from "node:crypto";
 import type { Readable } from "node:stream";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -70,17 +71,19 @@ import {
   type JsonRpcSuccess,
   NewSessionParams,
   PromptParams,
+  promptText,
   readDoorSignoff,
   SessionIdParams,
   supportsFormElicitation,
   SessionUpdateParams,
   SetConfigOptionParams,
 } from "./contract";
+import { LinearMentions, workspaceIn } from "./mentions";
 import { AUTO_MODEL, configOptionsOf, effortOption, hostOptions, matchModel, modelOption, operatorText, pathsIn } from "./routing";
 import { type PullRef, pullRefIn, type ReviewScope } from "./pull-request";
 import type { PublishInput } from "./review";
 import { planUpdate, QUIET_MARKER, type Stage, StageFilter, stagesOf, type Taken } from "./stages";
-import { breakerIn, childReport, initiativeRefs, issueIn, splitWords, type Workspace, type WorkspaceRepo } from "./tpm";
+import { breakerIn, childReport, initiativeRefs, issueIn, projectRefs, splitWords, type Workspace, type WorkspaceRepo } from "./tpm";
 
 /** The requests that open a session. */
 const OPENS = new Set(["session/new", "session/load", "session/resume", "session/fork"]);
@@ -103,6 +106,12 @@ export interface ProxyRegistry {
   readonly closed: (sessionId: string) => void;
   /** A prompt arrived with `text`: the refusal to answer it with (`loop-claim-active`), or null to run it. */
   readonly prompted: (sessionId: string, text: string) => Effect.Effect<string | null>;
+  /** The SHA-256 digest of the last `[eris session]` brief sent into `sessionId`, or null if none. */
+  readonly briefHash?: (sessionId: string) => string | null;
+  /** The issue a loop's session was recorded on, or null: it outlives this process. */
+  readonly issueOf?: (sessionId: string) => string | null;
+  /** Persist the SHA-256 digest of the `[eris session]` brief just sent into `sessionId`. */
+  readonly briefed?: (sessionId: string, briefSha: string) => void;
 }
 
 /** What a review session reads and posts (pull-request.ts, review.ts). */
@@ -122,8 +131,8 @@ export interface ProxyInput {
   readonly host: Readable;
   readonly toHost: (line: string) => void;
   readonly runtime: Duplex;
-  /** What a prompt in `cwd` is answered under; read again for each prompt. */
-  readonly context: (cwd: string) => Effect.Effect<SessionContext, ErisError>;
+  /** What a prompt in `cwd`, on `issue` when the session has one, is answered under; read again for each prompt. */
+  readonly context: (cwd: string, issue?: string) => Effect.Effect<SessionContext, ErisError>;
   readonly signedIn: boolean;
   /** A TPM's repositories and the checkouts outside its folder. */
   readonly workspace: (cwd: string) => Effect.Effect<Workspace>;
@@ -152,6 +161,8 @@ interface Session {
   stage: string | null;
   runtimePlans: boolean;
   readonly filter: StageFilter;
+  /** Rewrites issue keys in the agent's text to Linear URLs once the workspace is known. */
+  readonly mentions: LinearMentions;
   /** The last message chunk's other fields, for text let go after it. */
   lastChunk: Readonly<Record<string, unknown>>;
   briefed: string | null;
@@ -168,6 +179,7 @@ interface Session {
   loud: string | null;
   /** A reviewer's session: what the operator named, the review under way, and this turn's findings. */
   pull: PullRef | undefined;
+  /** The issue under work: a reviewer's is the last one named, a loop's the first; a TPM has none. */
   issue: string | undefined;
   askedReview: ReviewMechanism | undefined;
   reviewing: { readonly scope: ReviewScope; readonly before: string } | null;
@@ -192,6 +204,7 @@ const newSession = (cwd: string, servers: ReadonlyArray<string>, role: AcpRole):
   stage: null,
   runtimePlans: false,
   filter: new StageFilter(role === "review"),
+  mentions: new LinearMentions(),
   lastChunk: {},
   briefed: null,
   repos: undefined,
@@ -325,7 +338,6 @@ export const runProxy = fn("Acp.proxy")(function* (io: ProxyInput) {
   const reviewFor = fn("Acp.reviewFor")(function* (s: Session, c: SessionContext, raw: string, asked: ReviewMechanism | undefined) {
     const named = pullRefIn(raw);
     if (named !== null) s.pull = named;
-    s.issue = issueIn(raw) ?? s.issue;
     s.askedReview = asked ?? s.askedReview;
     const scope = yield* io.reviewer.scope(s.cwd, s.pull, c);
     const resolution = resolveReviewMechanism({ policy: c.policy, door: scope.door, surfaces: scope.surfaces.map((x) => x.name), override: { review: s.askedReview } });
@@ -342,17 +354,23 @@ export const runProxy = fn("Acp.proxy")(function* (io: ProxyInput) {
     const { sessionId } = params;
     for (const d of [...opening.values()]) yield* Effect.timeoutOption(Deferred.await(d), SETTING_TIMEOUT_MS);
     const s = sessions.get(sessionId) ?? newSession(process.cwd(), [], io.role);
-    sessions.set(sessionId, s);
-    const refusal = io.registry === undefined ? null : yield* io.registry.prompted(sessionId, params.prompt.filter((b) => b.type === "text").at(-1)?.text ?? "");
+    if (!sessions.has(sessionId)) {
+      s.briefed = io.registry?.briefHash?.(sessionId) ?? null;
+      sessions.set(sessionId, s);
+    }
+    const raw = params.prompt.filter((b) => b.type === "text").at(-1)?.text ?? "";
+    const refusal = io.registry === undefined ? null : yield* io.registry.prompted(sessionId, raw);
     if (refusal !== null) return refuse(frame.id, ACP_ERRORS.internal, refusal);
-    const read = yield* Effect.result(io.context(s.cwd));
+    if (io.role === "review") s.issue = issueIn(raw) ?? s.issue;
+    if (io.role === "loop") s.issue ??= io.registry?.issueOf?.(sessionId) ?? issueIn(raw);
+    const read = yield* Effect.result(io.context(s.cwd, s.issue));
     if (Result.isFailure(read)) return refuse(frame.id, ACP_ERRORS.internal, `${read.failure.slug}: ${read.failure.what} ${read.failure.fix}`);
     const c = read.success;
     s.doors = [];
     s.choices = [];
     s.said = "";
     s.quiet = false;
-    const raw = params.prompt.filter((b) => b.type === "text").at(-1)?.text ?? "";
+    s.mentions.setWorkspace(workspaceIn(promptText(params)));
     const report = childReport(raw);
     s.loud = report === null || report.kind === "result" ? null : `${report.name} ${report.kind === "error" ? "stopped with an error" : "waits on the user"}`;
     const models = modelOption(s.options)?.options.map((o) => o.value) ?? [];
@@ -405,8 +423,10 @@ export const runProxy = fn("Acp.proxy")(function* (io: ProxyInput) {
     const redo =
       s.dropped === 0 ? "" : `[eris turn]\nYour last turn named ${s.dropped} finding${s.dropped === 1 ? "" : "s"} and no \`eris-review: done\`, so nothing was posted. Write every finding line again in this turn before \`eris-review: done\`.\n[end of eris turn]`;
     s.dropped = 0;
-    const note = redo !== "" ? redo : io.role === "tpm" ? turnNote({ initiatives: initiativeRefs(params.prompt.filter((b) => b.type === "text").at(-1)?.text ?? ""), children: split.children, signedIn: io.signedIn }) : "";
-    const fresh = text !== s.briefed;
+    const attached = report === null ? promptText(params) : "";
+    const note = redo !== "" ? redo : io.role === "tpm" ? turnNote({ initiatives: initiativeRefs(attached), projects: projectRefs(attached), children: split.children, signedIn: io.signedIn, ...(report?.empty === true ? { emptyFinish: report.name } : {}) }) : "";
+    const briefSha = createHash("sha256").update(text).digest("hex");
+    const fresh = briefSha !== s.briefed;
     if (split.children.length > 0) notes.push(...split.children.map((ch) => `${ch.issue}: ${ch.words}`));
     if (s.loud !== null) notes.push(`${s.loud}, so this turn will notify you`);
     if (fresh || notes.length > 0) {
@@ -417,7 +437,8 @@ export const runProxy = fn("Acp.proxy")(function* (io: ProxyInput) {
     if (!fresh && note === "") return runtimeLine(line);
     const added = [...(fresh ? [text] : []), ...(note === "" ? [] : [note])].map((t) => ({ type: "text", text: t }));
     if (fresh) {
-      s.briefed = text;
+      s.briefed = briefSha;
+      io.registry?.briefed?.(sessionId, briefSha);
       s.stages = stages;
       if (stages.length > 0 && !s.runtimePlans) update(sessionId, planUpdate(stages, s.stage));
     }
@@ -497,6 +518,9 @@ export const runProxy = fn("Acp.proxy")(function* (io: ProxyInput) {
     if (s === undefined && opened !== null) {
       s = newSession(opened.cwd, opened.mcpServers.map((m) => m.name), io.role);
       s.repos = workspaces.get(req.id);
+      if (req.method === "session/load" || req.method === "session/resume") {
+        s.briefed = io.registry?.briefHash?.(sessionId) ?? null;
+      }
       sessions.set(sessionId, s);
       io.registry?.opened(sessionId, opened.cwd);
     }
@@ -514,8 +538,9 @@ export const runProxy = fn("Acp.proxy")(function* (io: ProxyInput) {
     }
   };
   /** Send the text a filter let go, in the shape of the chunk it came in, then move the live plan. */
-  const release = (sessionId: string, s: Session, got: Taken): void => {
-    if (got.text !== "") update(sessionId, { ...s.lastChunk, sessionUpdate: "agent_message_chunk", content: { type: "text", text: got.text } });
+  const release = (sessionId: string, s: Session, got: Taken, end = false): void => {
+    const shown = s.mentions.push(got.text) + (end ? s.mentions.flush() : "");
+    if (shown !== "") update(sessionId, { ...s.lastChunk, sessionUpdate: "agent_message_chunk", content: { type: "text", text: shown } });
     moveTo(sessionId, s, got.stages);
     s.doors.push(...got.doors);
     s.choices.push(...got.choices);
@@ -613,14 +638,14 @@ export const runProxy = fn("Acp.proxy")(function* (io: ProxyInput) {
     if (s === undefined) return hostLine(line);
     const content = u.content as { readonly type?: unknown; readonly text?: unknown } | undefined;
     if (u.sessionUpdate === "agent_message_chunk" && content?.type === "text" && typeof content.text === "string") {
-      if (u.messageId !== s.lastChunk.messageId) release(sessionId, s, s.filter.flush());
+      if (u.messageId !== s.lastChunk.messageId) release(sessionId, s, s.filter.flush(), true);
       s.lastChunk = u;
       const got = s.filter.push(content.text);
-      if (got.text === content.text) return hostLine(line);
+      if (got.text === content.text && !s.mentions.active) return hostLine(line);
       return release(sessionId, s, got);
     }
     // Usage and title updates arrive mid-message; anything else ends the text before it.
-    if (u.sessionUpdate !== "usage_update" && u.sessionUpdate !== "session_info_update") release(sessionId, s, s.filter.flush());
+    if (u.sessionUpdate !== "usage_update" && u.sessionUpdate !== "session_info_update") release(sessionId, s, s.filter.flush(), true);
     if (u.sessionUpdate === "plan") s.runtimePlans = true;
     const options = u.sessionUpdate === "config_option_update" ? configOptionsOf(u) : null;
     if (options === null) return hostLine(line);
@@ -659,7 +684,7 @@ export const runProxy = fn("Acp.proxy")(function* (io: ProxyInput) {
       if (ownSession !== undefined) {
         ownPrompts.delete(frame.id!);
         const s = sessions.get(ownSession);
-        if (s !== undefined) release(ownSession, s, s.filter.flush());
+        if (s !== undefined) release(ownSession, s, s.filter.flush(), true);
       }
       if (waiting !== undefined) return void (yield* Deferred.succeed(waiting, frame));
       if (typeof frame.id === "string" && frame.id.startsWith("eris:")) return;
@@ -671,7 +696,7 @@ export const runProxy = fn("Acp.proxy")(function* (io: ProxyInput) {
         const sessionId = okOr(readSessionId(req.params))?.sessionId;
         const s = sessionId === undefined ? undefined : sessions.get(sessionId);
         if (s !== undefined) {
-          release(sessionId!, s, s.filter.flush());
+          release(sessionId!, s, s.filter.flush(), true);
           if (s.reviewed && s.reviewing !== null && !("error" in frame)) return void publishing.add(yield* Effect.forkDetach(publishRound(req, sessionId!, s, frame, s.reviewing)));
           if (s.findings.length > 0 && s.reviewing !== null) {
             say(sessionId!, s, `\n\n**No review was posted**: the agent named ${s.findings.length} finding${s.findings.length === 1 ? "" : "s"} but did not finish the review. Ask it to finish; it will be told to write them all again.\n`);

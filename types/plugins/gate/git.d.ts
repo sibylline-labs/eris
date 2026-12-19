@@ -46,6 +46,8 @@ export declare function knownFiles(g: Git, dir: string): Promise<string[] | null
 export declare function worktreeForBranch(g: Git, repo: string, branch: string): Promise<{
     readonly path: string;
 } | null>;
+/** The `origin` remote's `owner/repo`, or null when the checkout has no hosted origin. */
+export declare function originSlug(g: Git, cwd: string): Promise<string | null>;
 /** The last path component of a slug or remote URL, minus `.git`, lowercased. */
 export declare function repoName(raw: string): string;
 /** The recorded checkout of `slug` (its exact key, else the one entry with the same repo name), or null. */

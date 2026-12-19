@@ -26,7 +26,10 @@ are indented continuation lines), read `docs:` for depth. Error messages name
 the slot/path being resolved — never secret contents.
 
 Exit codes: `1` = hard failure (a failure block or a `die`). `2` = idempotent
-no-op where a command documents one.
+no-op where a command documents one (or a locally rejected argument in plugins that distinguish
+usage errors). `3` = precondition, refusal, or failed check (for example `eris-login-required` or
+`gate-check-failed`). `124` = wait timeout (`eris ask wait --timeout`,
+`eris mandate request --wait --timeout`).
 The full stream + exit-code contract is
 [OUTPUT-CONTRACT.md §1](OUTPUT-CONTRACT.md#1-the-stream-split).
 
@@ -1508,14 +1511,21 @@ org's link onto it. The block names the path and the system's reason. Nothing wa
 previous tree, if any, is still the org's. Make `~/.eris/doctrine` writable by you (a pull creates it
 `0700`), then pull again. Exit 3.
 
+### doctrine-pull-would-discard
+
+`eris doctrine pull` found edits in the org's pulled tree under `~/.eris/doctrine/<orgId>/` (a file
+differs from the manifest), and replacing the tree would discard them. Nothing was fetched or
+swapped. Run `eris doctrine push` to save the edits as the org's policy, or `eris doctrine pull
+--force` to discard them. Exit 3.
+
 ### doctrine-local-modified
 
 The org's pulled tree under `~/.eris/doctrine/<orgId>/` no longer matches what was pulled: a file was
 edited, added or removed, the manifest does not decode, or the files no longer hash to the manifest's
 `bundle_sha`. The block names the first difference. Every verb that reads the tree checks it first
-(`eris doctrine path` does), so an edited policy is never read as the org's. Run `eris doctrine pull`
-to restore it; it replaces the tree without reading it. To keep the edit instead, `eris doctrine
-push` saves it as the org's policy. Exit 3.
+(`eris doctrine path` does), so an edited policy is never read as the org's. Run `eris doctrine pull
+--force` to restore it; it replaces the tree without reading it. To keep the edit instead, `eris
+doctrine push` saves it as the org's policy. Exit 3.
 
 ### eris-login-required
 
@@ -1554,6 +1564,17 @@ contract), a reply over the size cap, or a policy bundle whose values do not has
 `bundle_sha` the server named. A pulled bundle that does not survive being written to disk and read
 back is also this slug. Nothing was written. Update eris (`eris update`); if it persists, the gateway
 and this client disagree on the gates contract. Exit 3.
+
+### doctrine-scope-unresolved
+
+The org's policy holds a floor (`mandated`) or an override that may govern this work (one keyed on
+the checkout's repository, a `linear:` team or project when an issue is named, or the Linear project
+`eris tpm audit --project` reads), and that policy could not be resolved. The `ERROR` line names the
+floor or the override keys. The gateway resolves the policy (`GET /v1/gates/policy/resolve`); this
+slug follows a gateway without that route, a refused or failed resolution (its own slug is in the
+line), no `eris login`, a git that could not name the checkout's `origin`, or a Linear project's own
+override, which the route does not resolve. Nothing ran on the org default in its place. Exit 1 when
+the resolution failed in flight, else 3.
 
 ### doctrine-push-refused
 
@@ -1752,7 +1773,8 @@ number (each exit 1, before anything is read); or a value is wrong once read: an
 not `ABC-123`-shaped, a gate name that is not kebab-case, a `--verdict` other than `PASS`, `AMENDED` or
 `BLOCKING` (a skip is `eris gate skip`), an `--impact` other than `U0`-`U3`, an `--effort` other than
 `low`, `medium`, `high` or `max`, a blank `--authorized` or `--reason`, a `--reason` under 12
-characters, an unrecognised screenshot or video extension, or a reserved `unlocked-*` gate (exit 2).
+characters, an unrecognised screenshot or video extension, a reserved `unlocked-*` gate, or an invalid
+`eris gate parity` `--mode`, `--input-mode`, `--timeout`, or unquoted/blank command (exit 2).
 Nothing was sent. The block's `fix:` names the usage ([GATE.md](GATE.md)).
 
 ### gate-profile-unknown
@@ -1820,10 +1842,19 @@ it is a comment on this issue (`eris gate record` printed it). Exit 3.
 At least one gate `eris gate check` judged does not pass: a row reads `missing`, `bad-digest`,
 `blocking`, `incomplete`, `review-stale`, `unresolved`, `drift`, `unauthorized-skip`, `doctrine-stale`
 or `forbidden`, the `burden` row reads `unmet`, a `deployed` check on a declared ingress has no passing
-`first-contact`, the user-impact floor is `unmet` or `unclassified`, a
+`first-contact`, `@impact` reads `refused`, `below` or `undeclared`, `@parity` reads `undeclared`,
+the user-impact floor is `unmet` (including a missing, skipped, or incomplete `parity` receipt when
+an active `replaces:` target is declared) or `unclassified`, a
 door at the first rung has no human sign-off, `@remediate` reads `violated` or `hand-off`, or
 `@asks` reads `open`. The block names each, and its `fix:` says what clears each status
 ([GATE.md](GATE.md#statuses)). Exit 3.
+
+### gate-impact-below-floor
+
+`eris gate record --impact <class>` names a class below the one this build computes from the external
+doors the change reaches. Nothing was recorded. Record the computed class or higher, or pass the
+human grant that accepts the lower one (`--authorized "<name> asked: <request>"`). Only a build that
+supplies `changeImpact` computes a class ([GATE.md](GATE.md#a-distributions-gate)). Exit 3.
 
 ### gate-burden-unreadable
 
@@ -1982,6 +2013,32 @@ same request and never posts a second `@linear review` for the head. Exit 3.
 
 The pull request's head moved while its review was pending, so the review in flight is of a stale
 head. Re-run at the new head. Exit 3.
+
+### gate-parity-diff
+
+`eris gate parity --mode identical` found one or more deterministic differences between `--old` and
+`--new` across the corpus. If `--out` was given, the diff report was still written there for
+inspection. Fix the replacement so both outputs match, pass `--normalize <cmd>` for non-semantic
+differences (such as timestamps), or switch to `--mode redesign` and cite each intentional delta
+when recording the `parity` receipt ([GATE.md](GATE.md#parity)). Exit 3.
+
+### gate-parity-runner-failed
+
+`--old`, `--new`, or `--normalize` failed during `eris gate parity`: non-zero exit status, killed by
+a signal, exceeded `--timeout`, or failed to spawn. The check fails closed rather than comparing
+empty stdout from failing commands. Verify each command exits 0 on every corpus record and re-run.
+Exit 3.
+
+### gate-parity-corpus-invalid
+
+The `--corpus` file handed to `eris gate parity` held zero non-empty records. An empty corpus proves
+nothing and fails closed. Provide at least one JSON value or non-empty line in the corpus file and
+re-run. Exit 3.
+
+### gate-parity-output-unwritable
+
+`eris gate parity --out <path>` could not create or write the markdown artifact file. Pass a writable
+path to `--out` and re-run. Exit 3.
 
 ### asks-listing-truncated
 
@@ -2977,3 +3034,20 @@ status` shows the worker's own view; `eris workbench doctor` checks the rest. Ex
 `eris workbench setup` would change which commands the worker runs and was not confirmed: either the
 answer was not `y`, or there was no terminal to ask at and `--yes` was not passed. Nothing was written.
 Exit 3.
+
+### doctor-checks-failed
+
+One or more `eris doctor` checks reported `fail`. The full report is printed to stdout first so both people
+and scripts can read every finding and fix line; this slug is then printed to stderr (in text mode) and the
+command exits `1`. Apply the listed fixes (or `eris doctor --fix` for safe local repairs) and re-run.
+
+### doctor-days-invalid
+
+`eris doctor --days` was given a value that is not a whole number between `1` and `365`. Pass a positive
+integer such as `--days 14`. Exit `1`.
+
+### doctor-repair-failed
+
+`eris doctor --fix` attempted a safe local repair (such as tightening `~/.eris/yaks.json` permissions to
+`0600`) and the filesystem operation failed or the target was no longer a regular file. The repair is recorded
+on that check's outcome without aborting the report. Apply the listed manual fix and re-run `eris doctor`.

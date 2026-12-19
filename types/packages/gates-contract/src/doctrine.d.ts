@@ -57,6 +57,7 @@ export declare const GATE_REMEDIATE_DEFAULTS: {
     readonly max_rounds: 2;
     readonly scope: "findings-only";
 };
+export declare const GateCeilings: Schema.$Record<Schema.String, Schema.Literals<readonly ["R0", "R1", "R2"]>>;
 /** The door-class ladder's `classes:` map: the same rungs and caps as `ceilings`, its own explanation. */
 export declare const GateLadderClasses: Schema.$Record<Schema.String, Schema.Literals<readonly ["R0", "R1", "R2"]>>;
 export declare const GateDoctrinePolicy: Schema.Struct<{

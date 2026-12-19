@@ -54,7 +54,7 @@ interface Stop {
   readonly slug: string;
   readonly what: string;
   readonly fix: string;
-  readonly exit: 2 | 3;
+  readonly exit: 1 | 2 | 3;
 }
 
 function stop(ctx: VerbContext, s: Stop): never {
@@ -134,11 +134,13 @@ async function reposIn(runner: Runner, env: VerbContext["env"], cwd: string, rep
     .slice(0, TPM_LIMITS.repos);
 }
 
-async function doctrinePolicy(ctx: VerbContext, defaults: TpmDefaults, cwd: string, home: string, repos: readonly string[]) {
+/** The active posture's policy for `project`, or the checkout without one. A policy the build refuses stops the audit: `./doctrine.md` stands in for an org with none, never for one that could not be read. */
+async function doctrinePolicy(ctx: VerbContext, defaults: TpmDefaults, cwd: string, home: string, repos: readonly string[], project?: string) {
   let file: string | null = null;
   if (defaults.pulled !== undefined) {
-    const p = await defaults.pulled(ctx, { cwd, home });
-    if (p.ok && p.value !== null) file = p.value.doctrineFile;
+    const p = await defaults.pulled(ctx, { cwd, home, project });
+    if (!p.ok) throw { slug: p.failure.slug, what: p.failure.what, fix: p.failure.fix, exit: p.failure.exit } satisfies Stop;
+    if (p.value !== null) file = p.value.doctrineFile;
   }
   file ??= [cwd, ...repos].map((d) => join(d, "doctrine.md")).find((f) => existsSync(f)) ?? null;
   if (file === null) return null;
@@ -178,7 +180,7 @@ async function snapshotFor(ctx: VerbContext, defaults: TpmDefaults, deps: TpmDep
     const decoded = decodeTpmAuditSnapshot(readJson(snapshotFile, "--snapshot"));
     if (Result.isFailure(decoded)) throw badInput(`--snapshot ${snapshotFile}: ${decoded.failure.message}`, `pass a ${TPM_AUDIT_VERSION} snapshot (docs/TPM.md)`);
     const snapshot = criteria !== null ? { ...decoded.success, review_criteria: criteria } : decoded.success;
-    const policy = await doctrinePolicy(ctx, defaults, process.cwd(), ctx.env.HOME ?? homedir(), []);
+    const policy = await doctrinePolicy(ctx, defaults, process.cwd(), ctx.env.HOME ?? homedir(), [], snapshot.scope.kind === "project" ? snapshot.projects[0]?.id : undefined);
     return { snapshot, now: new Date(snapshot.taken_at), policy };
   }
 
@@ -192,6 +194,8 @@ async function snapshotFor(ctx: VerbContext, defaults: TpmDefaults, deps: TpmDep
   const repos = await reposIn(runner, ctx.env, cwd, repo);
   const scope: TpmScope = initiative !== undefined ? { kind: "initiative", ref: initiative } : project !== undefined ? { kind: "project", ref: project } : { kind: "repo", ref: repos[0] ?? cwd };
 
+  let policy = await doctrinePolicy(ctx, defaults, cwd, home, repos);
+  const window = { captureDays: effectiveTpmPolicy(policy).capture_days, nowMs: now.getTime() };
   const bearer = await resolveOrgBearer({ home, env: { ...ctx.env }, cwd });
   const gw: Gateway | null = "reason" in bearer ? null : { url: bearer.value.url, token: bearer.value.token, fetch: deps.fetch };
   const skipped: TpmSkippedLeg[] = [];
@@ -202,15 +206,17 @@ async function snapshotFor(ctx: VerbContext, defaults: TpmDefaults, deps: TpmDep
     if (scope.kind !== "repo") throw { slug: "eris-login-required", what: `--${scope.kind} ${scope.ref} reads Linear, and no eris login resolves here`, fix: "Run 'eris login' once on this machine, or audit a saved --snapshot.", exit: 3 } satisfies Stop;
     skipped.push({ leg: "linear", reason: "not signed in (eris login)" }, { leg: "socrates", reason: "not signed in (eris login)" });
   } else if (scope.kind !== "repo") {
-    const read = scope.kind === "initiative" ? await readLinearInitiative(gw, scope.ref) : await readLinearProject(gw, scope.ref);
+    const read = scope.kind === "initiative" ? await readLinearInitiative(gw, scope.ref, window) : await readLinearProject(gw, scope.ref, window);
     if (!read.ok) throw legStop(read.failure);
     linear = read.value;
+    // A project's id is known only now; the capture window above is the checkout's.
+    const projectId = scope.kind === "project" ? linear.projects[0]?.id : undefined;
+    if (projectId !== undefined) policy = await doctrinePolicy(ctx, defaults, cwd, home, repos, projectId);
     const soc = await readSocrates(gw);
     if (soc.ok) socrates = soc.value;
     else skipped.push({ leg: "socrates", reason: soc.failure.what.slice(0, TPM_LIMITS.text) });
   }
 
-  const policy = await doctrinePolicy(ctx, defaults, cwd, home, repos);
   const local = await readLocal({ runner, env: ctx.env, home, signedIn: gw !== null }, repos, policy, now.getTime());
   skipped.push(...local.skipped);
   if (criteria === null && local.repos.some((r) => r.visibility === "private" && (r.review_mechanism === "linear-review" || r.review_mechanism === "both"))) {

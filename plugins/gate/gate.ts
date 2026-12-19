@@ -26,22 +26,26 @@ import {
   type GateUserImpact,
   type GateVerdict,
   type GatesEndpoint,
+  listReceipts,
   readDoctrineFile,
   readProfiles,
   type RetryOpts,
+  retryRateLimited,
   UNLOCK_ACTIONS,
 } from "eris/gates-contract";
 import { CliExit, groupArgs, readArgs, renderFailureBlock, type Row, type VerbContext, type VerbHandler } from "../../src/cli/plugin";
 import { resolveActor } from "./actor";
 import { readBurdenRubric } from "./burden";
-import { checkGates } from "./check";
-import { GateFailure, stop, usage } from "./failure";
+import { checkGates, receiptsOfListing } from "./check";
+import { GateFailure, stop, unwrap, usage } from "./failure";
 import { type Git, liveGit, memoReads } from "./git";
+import { ingressEvidence, isFloorGate, parseReplacesLines, refuseBelowFloor, replacesEvidence } from "./impact";
 import { DEFAULT_GATE_SUBCOMMAND_ROWS, type GateDefaults, type GateRows, gateRows, type PulledTree, type ReceiptLink, type ResolvedGateActor } from "./index";
 import { readLadder } from "./ladder";
 import type { UnlockAction } from "./ledger";
 import { resolveMandateRecord, resolveMandateSkip } from "./mandate";
 import { type EvidenceInput, readReviewReportFile, recordGate, skipGate, type WriteRun } from "./record";
+import { evidenceLines } from "./shape";
 import { storeEndpoint } from "./store";
 import { discoverPathsSurfaces } from "./surfaces";
 import { checkUnlock } from "./unlock";
@@ -66,6 +70,7 @@ function gateUsage(defaults: GateDefaults): string {
     monotone: { row: DEFAULT_GATE_SUBCOMMAND_ROWS["gate monotone"] },
     schema: { row: DEFAULT_GATE_SUBCOMMAND_ROWS["gate schema"] },
     "linear-review": { row: DEFAULT_GATE_SUBCOMMAND_ROWS["gate linear-review"] },
+    parity: { row: DEFAULT_GATE_SUBCOMMAND_ROWS["gate parity"] },
   };
   const extra = Object.entries({ ...defaultSubs, ...(defaults.subcommands ?? {}) }).map(([sub, def]) =>
     def.usageLine !== undefined ? `  ${def.usageLine}` : `  ${sub.padEnd(7)} ${def.row.usage ?? ""}\n                          ${def.row.summary}`,
@@ -125,7 +130,9 @@ the receipt; no flag takes comment text.
   --rubric       A rubric the gate applied (name@version); repeat for several
   --doctrine     A doctrine file; its active posture is snapshotted (default:
                  the org's pulled doctrine.md, when one is pulled)
-  --impact       The user-impact class: U0, U1, U2 or U3
+  --impact       The user-impact class: U0, U1, U2 or U3. A build that computes
+                 the change's class refuses a lower one with no human grant
+  --base         The ref such a build measures the change from (origin/main)
   --authorized   The human grant behind this receipt ('<name> asked: ...'); the
                  only way a later receipt may lower a U2/U3 class. Beside
                  --mandate, recorded as context; the stamp authorizes.
@@ -252,7 +259,8 @@ remediate PASS) exit 3; ok and pending exit 0.
                  discover.paths; check prints 'burden\\t<pass|unmet>\\t<kinds>'
                  and exits 3 unless the passing receipts carry every kind those
                  surfaces require
-  --base         The ref the change forked from; with --burden or --unlock
+  --base         The ref the change forked from (origin/main): what --burden,
+                 --unlock, the frontend roots and a computed impact measure
   --pr           With a terminal gate (final-gates): also read the open
                  blocking asks bound to this pull request number
   --asks         Read the asks whatever the gates, and print the result as one
@@ -305,12 +313,13 @@ export const RECORD_RETRY_MAX_WAIT_MS = 15_000;
 export const CHECK_RATE_LIMIT_DELAYS_MS: ReadonlyArray<number> = [5000, 10_000, 20_000, 30_000, 30_000];
 export const CHECK_RATE_LIMIT_MAX_WAIT_MS = 60_000;
 
-export async function verbFor(ctx: VerbContext, defaults: GateDefaults, deps: GateDeps): Promise<Verb> {
+/** What a sub-verb shares; `issue` is the one it names, which a build that scopes policy resolves the tree by. */
+export async function verbFor(ctx: VerbContext, defaults: GateDefaults, deps: GateDeps, issue?: string): Promise<Verb> {
   const cwd = deps.cwd ?? process.cwd();
   const home = deps.home ?? ctx.env.HOME ?? homedir();
   let pulled: PulledTree | null = null;
   if (defaults.pulled !== undefined) {
-    const p = await defaults.pulled(ctx, { cwd, home });
+    const p = await defaults.pulled(ctx, { cwd, home, issue });
     if (!p.ok) stop(p.failure);
     pulled = p.value;
   }
@@ -339,7 +348,13 @@ export async function verbFor(ctx: VerbContext, defaults: GateDefaults, deps: Ga
   };
 }
 
-export const writeRun = async (v: Verb, g = v.g): Promise<WriteRun> => ({ ep: await v.endpoint(), g, cwd: v.cwd, now: v.now, retry: v.retry(RECORD_RETRY_DELAYS_MS, RECORD_RETRY_MAX_WAIT_MS) });
+/** The doctrine a verb reads: its `--doctrine`, else the pulled tree's. A flag naming the org's own policy means the resolved one. */
+export function doctrineFileOf(pulled: PulledTree | null, flag: string | undefined, cwd: string): string | undefined {
+  if (flag === undefined || pulled?.owns?.(resolve(cwd, flag)) === true) return pulled?.doctrineFile;
+  return flag;
+}
+
+export const writeRun = async (v: Verb, g = v.g): Promise<WriteRun> => ({ ep: await v.endpoint(), g, cwd: v.cwd, now: v.now, pulled: v.pulled, retry: v.retry(RECORD_RETRY_DELAYS_MS, RECORD_RETRY_MAX_WAIT_MS) });
 
 /** Resolve actor through `defaults.resolveActor` when supplied, else public `resolveActor`. */
 export async function resolveActorWith(defaults: GateDefaults, input: { readonly flag?: string | undefined; readonly g: Git; readonly cwd: string }): Promise<ResolvedGateActor> {
@@ -395,7 +410,7 @@ async function runRecord(rows: GateRows, args: string[], ctx: VerbContext, defau
     ...(fl["--verdict"] === undefined && reports.length === 0 ? ["--verdict"] : []),
     ...(fl["--artifact"] === undefined && reports.length === 0 ? ["--artifact"] : []),
   ]);
-  const v = await verbFor(ctx, defaults, deps);
+  const v = await verbFor(ctx, defaults, deps, fl["--issue"]);
   const verdict = fl["--verdict"] === undefined ? undefined : verdictOf(fl["--verdict"]);
   if (verdict === "SKIPPED") usage("gate record: --verdict SKIPPED is not recorded here", `A skip names its grant: ${line(rows, "gate skip")}`);
   const artifact = fl["--artifact"] ?? reports[0]!;
@@ -420,8 +435,26 @@ async function runRecord(rows: GateRows, args: string[], ctx: VerbContext, defau
     readReports: readReportsOnce,
   });
   const link = defaults.receiptLink?.(ctx) ?? null;
+  const impact = impactOf(fl["--impact"]);
+  const given = fl["--evidence"] ?? [];
+  const change =
+    defaults.changeImpact !== undefined && (impact !== undefined || isFloorGate(gate))
+      ? await defaults.changeImpact({ cwd: v.cwd, base: fl["--base"] ?? "origin/main", env: ctx.env })
+      : null;
+  refuseBelowFloor(impact, change, fl["--authorized"]);
+  let addedReplaces: string[] = [];
+  if (isFloorGate(gate) && (change?.replaces?.length ?? 0) > 0) {
+    const givenDecl = parseReplacesLines(evidenceLines(given));
+    if (!(givenDecl.noneDeclared && givenDecl.targets.size === 0)) {
+      const ep = await v.endpoint();
+      const listing = unwrap(await retryRateLimited(() => listReceipts(ep, fl["--issue"]!), v.retry(RECORD_RETRY_DELAYS_MS, RECORD_RETRY_MAX_WAIT_MS)));
+      const prior = receiptsOfListing(listing.receipts).filter((r) => r.issue === fl["--issue"]!);
+      addedReplaces = replacesEvidence(change, given, prior);
+    }
+  }
+  const texts = isFloorGate(gate) ? [...given, ...ingressEvidence(change, given), ...addedReplaces] : given;
   const evidence: EvidenceInput[] = [
-    ...(fl["--evidence"] ?? []).map((content): EvidenceInput => ({ kind: "text", content })),
+    ...texts.map((content): EvidenceInput => ({ kind: "text", content })),
     ...FILE_EVIDENCE.flatMap((kind) => (fl[`--${kind}`] ?? []).map((path): EvidenceInput => ({ kind, path }))),
   ];
   const res = await recordGate(await writeRun(v), {
@@ -430,8 +463,8 @@ async function runRecord(rows: GateRows, args: string[], ctx: VerbContext, defau
     ...(verdict !== undefined ? { verdict } : {}),
     artifact,
     rubrics: fl["--rubric"] ?? [],
-    doctrine: fl["--doctrine"] ?? v.pulled?.doctrineFile,
-    impact: impactOf(fl["--impact"]),
+    doctrine: doctrineFileOf(v.pulled, fl["--doctrine"], v.cwd),
+    impact,
     authorized: fl["--authorized"],
     evidence,
     ...(parsedReports.size > 0 ? { parsedReports } : {}),
@@ -468,7 +501,7 @@ async function runSkip(rows: GateRows, args: string[], ctx: VerbContext, default
   const [gate = ""] = a.pos;
   const fl = a.flags;
   required(rows, ctx, "gate skip", [...(gate === "" ? ["<gate>"] : []), ...(["--issue", "--reason", "--artifact"] as const).filter((k) => fl[k] === undefined)]);
-  const v = await verbFor(ctx, defaults, deps);
+  const v = await verbFor(ctx, defaults, deps, fl["--issue"]);
   const who = await resolveActorWith(defaults, { flag: fl["--actor"], g: v.g, cwd: v.cwd });
   const impact = impactOf(fl["--impact"]);
   const mandate = resolveMandateSkip({ flags: fl, env: ctx.env, gate, issue: fl["--issue"]!, actor: who.actor });
@@ -479,7 +512,7 @@ async function runSkip(rows: GateRows, args: string[], ctx: VerbContext, default
     reason: fl["--reason"]!,
     authorized: fl["--authorized"],
     artifact: fl["--artifact"]!,
-    doctrine: fl["--doctrine"] ?? v.pulled?.doctrineFile,
+    doctrine: doctrineFileOf(v.pulled, fl["--doctrine"], v.cwd),
     impact,
     actor: who.actor,
     actorInfo: who.actorInfo,
@@ -518,9 +551,9 @@ async function runCheck(rows: GateRows, args: string[], ctx: VerbContext, defaul
     if (action === "effect" && fl["--effect-kind"] === undefined) refuse(rows, ctx, "gate check: --unlock effect needs --effect-kind <kind>", "gate check");
     const unlockPr = fl["--pr"];
     if (unlockPr !== undefined && !/^[1-9][0-9]{0,9}$/.test(unlockPr)) refuse(rows, ctx, `gate check: --pr takes a pull request number, got '${unlockPr}'`, "gate check");
-    const v = await verbFor(ctx, defaults, deps);
+    const v = await verbFor(ctx, defaults, deps, fl["--issue"]);
     const g = memoReads(v.g);
-    const doctrineFile = fl["--doctrine"] ?? v.pulled?.doctrineFile;
+    const doctrineFile = doctrineFileOf(v.pulled, fl["--doctrine"], v.cwd);
     let doctrineRead = null;
     if (doctrineFile !== undefined) {
       const read = readDoctrineFile(doctrineFile);
@@ -571,10 +604,10 @@ async function runCheck(rows: GateRows, args: string[], ctx: VerbContext, defaul
 
   required(rows, ctx, "gate check", [...(fl["--issue"] === undefined ? ["--issue"] : []), ...(fl["--gates"] === undefined && fl["--profile"] === undefined ? ["--gates or --profile"] : [])]);
   if (fl["--gates"] !== undefined && fl["--profile"] !== undefined) refuse(rows, ctx, "gate check: --gates and --profile are exclusive", "gate check");
-  if ((fl["--burden"] === undefined) !== (fl["--base"] === undefined)) refuse(rows, ctx, "gate check: --burden and --base go together", "gate check");
+  if (fl["--burden"] !== undefined && fl["--base"] === undefined) refuse(rows, ctx, "gate check: --burden needs --base", "gate check");
   const prFlag = fl["--pr"];
   if (prFlag !== undefined && !/^[1-9][0-9]{0,9}$/.test(prFlag)) refuse(rows, ctx, `gate check: --pr takes a pull request number, got '${prFlag}'`, "gate check");
-  const v = await verbFor(ctx, defaults, deps);
+  const v = await verbFor(ctx, defaults, deps, fl["--issue"]);
   const profile = fl["--profile"];
   let chosen = { require: list(fl["--gates"]) as readonly string[], forbid: [] as readonly string[] };
   if (profile !== undefined) {
@@ -592,7 +625,7 @@ async function runCheck(rows: GateRows, args: string[], ctx: VerbContext, defaul
           rubric: readBurdenRubric(burdenFlag),
           crossing: () => (defaults.burdenSurfaces !== undefined ? defaults.burdenSurfaces({ cwd: v.cwd, base, env: g.env }) : discoverPathsSurfaces(g, v.cwd, base)),
         };
-  const doctrineFile = fl["--doctrine"] ?? v.pulled?.doctrineFile;
+  const doctrineFile = doctrineFileOf(v.pulled, fl["--doctrine"], v.cwd);
   const ladderFile = fl["--ladder"] !== undefined ? resolve(v.cwd, fl["--ladder"]) : defaultLadder(defaults, ctx);
   const doctrineRead = (file: string) => () => {
     const read = readDoctrineFile(file);
@@ -621,8 +654,10 @@ async function runCheck(rows: GateRows, args: string[], ctx: VerbContext, defaul
     ),
     writeRetry: v.retry(RECORD_RETRY_DELAYS_MS, RECORD_RETRY_MAX_WAIT_MS),
     burden,
+    pulled: v.pulled,
     ...(doctrineFile !== undefined ? { doctrine: { file: doctrineFile, read: doctrineRead(doctrineFile) } } : {}),
     ladder: { read: () => (ladderFile === undefined ? null : readLadder(ladderFile)) },
+    ...(defaults.changeImpact !== undefined ? { changeImpact: defaults.changeImpact } : {}),
     applyModes: profile !== undefined,
     ...(fl["--dry-run"] === true ? { readOnly: true as const } : {}),
     ...(defaults.reviews !== undefined ? { reviews: defaults.reviews } : {}),
@@ -655,6 +690,7 @@ export function gateHandler(defaults: GateDefaults = {}, deps: GateDeps = {}): V
       const custom = defaults.subcommands !== undefined && Object.hasOwn(defaults.subcommands, g.sub) ? defaults.subcommands[g.sub] : undefined;
       if (custom !== undefined) return await custom.run(g.rest, ctx);
       if (g.sub === "linear-review") return await (await import("./linear-review")).linearReviewHandler(defaults, deps)(g.rest, ctx);
+      if (g.sub === "parity") return await (await import("./parity")).parityHandler(defaults, deps)(g.rest, ctx);
       if (g.sub === "monotone") return await (await import("./subcommands")).monotoneHandler(defaults, deps)(g.rest, ctx);
       if (g.sub === "schema") return await (await import("./subcommands")).schemaHandler(defaults, deps)(g.rest, ctx);
       ctx.stderr.write(`ERROR Unknown gate command: ${g.sub}\n`);

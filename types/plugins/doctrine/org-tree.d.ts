@@ -1,6 +1,6 @@
 /**
  * org-tree.ts — an org's pulled policy bundle on this machine:
- * `~/.eris/doctrine/<orgId>/{manifest.json,doctrine.md,profiles.yaml,overrides.yaml,loops/<slug>.md}`
+ * `~/.eris/doctrine/<orgId>/{manifest.json,doctrine.md,profiles.yaml,overrides.yaml,mandated.yaml,loops/<slug>.md}`
  * (docs/dev/GATES-CLIENT.md#the-pulled-tree).
  *
  * Invariants:
@@ -13,10 +13,13 @@
  *  - The org id is a bare ULID (`isOrgId`), so it is one safe path segment, before any path is joined.
  *  - The manifest's bytes and the files' bytes are a shared format: another eris build reading the
  *    same `~/.eris/doctrine` verifies a tree this one wrote.
- *  - Two pulls at once each stage their own directory; the link always names one complete tree. The
- *    pull that swaps second may leave the first's staging directory behind, and a reader that
- *    resolved the link just before a swap may find its tree removed and fail once with
- *    `doctrine-local-modified`; the next run reads the new tree.
+ *  - Two pulls at once each stage their own directory; the link always names one complete tree. A
+ *    swap never removes the tree it replaced at once: a reader that resolved the link just before
+ *    still reads it whole. Trees the link no longer names are removed once older than `GRACE_MS`, by
+ *    whichever pull swaps next, so an abandoned staging directory does not accumulate either.
+ *  - A pull never replaces a tree whose files differ from its manifest unless asked (`force`): the
+ *    edits are the operator's, and the pull that discards them cannot be told from the one that
+ *    saves them (`treeIsEdited`).
  */
 import * as Schema from "effect/Schema";
 import { type ContractFailure, GatesOrgBundle, type Outcome, type PulledPolicy } from "../../packages/gates-contract/src/index";
@@ -46,6 +49,8 @@ export interface OrgTree {
     readonly dir: string;
     readonly manifest: DoctrineManifest;
 }
+/** How long a tree the link no longer names stays on disk, so a reader that resolved it before the swap can finish. */
+export declare const GRACE_MS: number;
 export declare const doctrineRoot: (home: string) => string;
 /** The org's tree as a path (a symlink when pulled). */
 export declare const orgPath: (home: string, org: string) => string;
@@ -67,10 +72,12 @@ export interface LocalBundle {
 export declare function readLocalBundle(dir: string, org: string): Promise<Outcome<LocalBundle>>;
 /** The org's verified tree, null when it has none; `doctrine-local-modified` when it was edited. */
 export declare function orgTree(home: string, org: string): Promise<Outcome<OrgTree | null>>;
+/** Whether the org's linked tree exists and differs from its manifest: edits a pull would discard. A missing or dangling link holds none. */
+export declare function treeIsEdited(home: string, org: string): Promise<boolean>;
 /**
  * Write a pulled bundle as a new tree, verify it, and swap the org's link onto it. A tree that does
  * not reproduce `bundle_sha` is removed and refused (`gate-contract-mismatch`); the old tree stays.
- * The old tree's contents are never read, so a pull is the fix for an edited one.
+ * The old tree's contents are never read here; `pullOrg` decides whether an edited one may be replaced.
  */
 export declare function materialize(home: string, org: string, pulled: PulledPolicy, now: Date): Promise<Outcome<string>>;
 /** The doctrine file through the org's link, as `doctrine path` prints it. */

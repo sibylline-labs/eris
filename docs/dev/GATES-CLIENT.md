@@ -43,7 +43,8 @@ The failure map, by what the gateway answered:
 
 | Route | Verb | Status |
 |---|---|---|
-| `GET /v1/gates/policy`, `GET /v1/gates/settings` | `doctrine pull`, `doctrine settings`, `gate ci` | served |
+| `GET /v1/gates/policy`, `GET /v1/gates/settings` | `doctrine pull`, `doctrine settings` | served |
+| `GET /v1/gates/policy/resolve?issue=&repo=`, `GET /v1/gates/settings` | `gate ci` (a 404 `not_found` reads `GET /v1/gates/policy` instead) | served |
 | `GET /v1/gates/policy/history` | `doctrine history`, `doctrine settings set` (the newest version's settings are the base) | served |
 | `GET /v1/gates/receipts?issue=` | `gate check`, `gate ci`, `surface digest` | served |
 | `POST /v1/gates/receipts` | `gate record`, `gate skip`, `surface lock\|unlock` | served |
@@ -101,7 +102,7 @@ gateway enforces:
 ```
 ~/.eris/doctrine/<orgId>            -> .<orgId>.<bundle_sha>.<pid>.<hex>/   (a symlink)
 ~/.eris/doctrine/.<orgId>.<...>/manifest.json   { contract, org, bundle_sha, settings, files, pulled_at }
-                               doctrine.md profiles.yaml overrides.yaml loops/<slug>.md
+                               doctrine.md profiles.yaml overrides.yaml mandated.yaml loops/<slug>.md
 ```
 
 - The tree is written to a staging directory, read back and verified (every file's sha256 against the

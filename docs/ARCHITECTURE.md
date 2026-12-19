@@ -11,7 +11,7 @@ belongs to the change that moved the code.
 Eris is a TypeScript program run by bun, behind a POSIX `sh` shim: a small core (the router, the
 verb registry, the output contract, the plugin host and its SDK, shell completion and the top-level
 usage) plus the plugins a build composes in. This build composes yak,
-socrates, doctrine, org-skills, gates, gate, loop, ask, mandate, bus, demeter, acp, workbench and tpm, in that order
+socrates, doctor, doctrine, org-skills, gates, gate, loop, ask, mandate, bus, demeter, acp, workbench and tpm, in that order
 (`plugins/index.ts`); each verb's doc is listed in [README.md](README.md).
 
 - **`eris`** finds bun and execs `src/main.ts`. Nothing else.

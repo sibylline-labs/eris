@@ -95,4 +95,5 @@ export declare const readStdin: (deps: LoopDeps) => string;
 export declare function treeOf(defaults: LoopDefaults, run: Run, req: {
     cwd: string;
     claimSha?: string | undefined;
+    issue?: string | undefined;
 }): Promise<LoopTree>;

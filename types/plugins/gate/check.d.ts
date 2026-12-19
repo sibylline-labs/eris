@@ -23,7 +23,8 @@
  * Then, in order: forbidden gates (`absent`/`forbidden`), the `burden` line, `first-contact` for a
  * declared ingress (owed when `deployed` is checked, `deferred` at a floor gate: a real delivery needs
  * a deploy, so a pre-merge check can never owe one), the user-impact floor (each requirement as a row,
- * then `@floor`, then `@door` with its rung), `@remediate` when the issue has a remediation receipt
+ * then `@floor`, then `@door` with its rung, all after an `@impact` row when the build reads the
+ * change's external doors), `@remediate` when the issue has a remediation receipt
  * (`ok`, `pending`, `violated`, or `hand-off`), and `@asks` for a terminal gate. Any failing row fails
  * the check with one `gate-check-failed` block.
  *
@@ -40,7 +41,7 @@
 import { type AssetDigest, type DoctrineRead, type GateArtifact, type GateArtifactCopy, type GateReceipt, type GateReviewEffort, type GatesEndpoint, type ListedReceipt, type ReceiptListingRead, type ReviewHeadSource, type RetryOpts } from "../../packages/gates-contract/src/index";
 import { type BurdenRubric } from "./burden";
 import { type Git } from "./git";
-import type { GateReviews } from "./index";
+import type { GateDefaults, GateReviews, PulledTree } from "./index";
 import { type DoorLadder } from "./ladder";
 import { type SurfaceBar } from "./remediate";
 import type { Crossed } from "./surfaces";
@@ -65,6 +66,8 @@ export interface CheckInput {
     readonly readRetry: RetryOpts;
     /** The 429 policy of a doctrine skip's write. */
     readonly writeRetry: RetryOpts;
+    /** The tree `doctrine` came from, so a doctrine skip records its scope. */
+    readonly pulled?: PulledTree | null | undefined;
     /** The burden: its rubric, and the crossing its surfaces are looked up in (resolved before the store is read). */
     readonly burden?: {
         readonly rubric: BurdenRubric;
@@ -80,6 +83,8 @@ export interface CheckInput {
         readonly read: () => DoorLadder | null;
     } | undefined;
     readonly applyModes?: boolean | undefined;
+    /** The build's change-impact reader, read once when a floor gate is checked (base: `head.base`, else `origin/main`). */
+    readonly changeImpact?: GateDefaults["changeImpact"] | undefined;
     readonly readOnly?: true | undefined;
     /** Distribution review-report judging (`gatePlugin({ reviews })`); absent fails closed as `blocking`. */
     readonly reviews?: GateReviews | undefined;

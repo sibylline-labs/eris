@@ -2,8 +2,8 @@
  * ci-verb.ts — `eris gate ci`: the one required check a repo's CI runs on a pull request. The routing
  * and its pure parts are ci.ts; this file wires the I/O.
  *
- * It reads the `pull_request` event (`--event`, default `$GITHUB_EVENT_PATH`), the org's hosted policy
- * and settings on the `eris login` bearer (`ERIS_YAKS_TOKEN` + `ERIS_YAKS_URL` on a runner), and decides
+ * It reads the `pull_request` event (`--event`, default `$GITHUB_EVENT_PATH`), the hosted policy that
+ * governs the PR's issue and repo (`fetchResolvedPolicy`) and the org's settings on the `eris login` bearer (`ERIS_YAKS_TOKEN` + `ERIS_YAKS_URL` on a runner), and decides
  * under the live hosted posture: a locally pulled tree is never read. One endpoint is built per run, on
  * `getOnlyFetch`, and every gateway call goes through it, so the verb writes nothing: an `off` gate
  * prints `skipped` (`CheckInput.readOnly`), never a receipt. A refused non-GET is held and stops the
@@ -16,12 +16,12 @@
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
-import { activePosture, type ContractFailure, fetchOrgPolicy, gateProfilesOf, type GatesEndpoint, invalidDoctrine, type RetryOpts } from "eris/gates-contract";
+import { activePosture, type ContractFailure, fetchResolvedPolicy, gateProfilesOf, type GatesEndpoint, invalidDoctrine, type RetryOpts } from "eris/gates-contract";
 import { readArgs, type VerbContext } from "../../src/cli/plugin";
 import { checkGates } from "./check";
 import { decideCi, decodeEvent, eventInvalid, getOnlyFetch, issueKeyFrom, issueMissing, postureFromBundle, type PullRequestEvent, untrackedSurface, type WriteRefusal, writeRefused } from "./ci";
 import { GateFailure, stop, unwrap } from "./failure";
-import { changedPaths, type Git, liveGit, memoReads, mergeBase, repoRoot } from "./git";
+import { changedPaths, type Git, liveGit, memoReads, mergeBase, originSlug, repoRoot } from "./git";
 import plugin, { type GateDefaults } from "./index";
 import { judgeMonotone } from "./monotone";
 import { matchSurfaces } from "./registry";
@@ -42,8 +42,11 @@ const CI_USAGE = `Usage: eris gate ci ${plugin.rows["gate ci"].usage}
 
 The required CI check: read the pull_request event, fetch the org's hosted
 policy and settings on the eris login bearer (ERIS_YAKS_TOKEN + ERIS_YAKS_URL
-in CI), and run the legs the settings route the PR to. Every request is a GET;
+in CI), and run the legs the settings route the PR to. The policy is the one
+that governs the PR's issue and repo: the org's override for that project, team
+or repo when it has one, held to the org's floor. Every request is a GET;
 nothing is recorded. Prints '@policy\\t<bundle_sha>\\t<active posture>',
+'@scope\\t<scope key|org>\\t<complete|layer|->\\t<fields the floor holds|->',
 '@issue\\t<KEY|->\\t<ref|title|none>', each leg's rows, then
 '@ci\\t<leg>\\t<pass|fail|skipped>'. Exit 0 only when every leg passes.
 
@@ -128,20 +131,22 @@ export async function runCi(args: string[], ctx: VerbContext, defaults: GateDefa
   const ev = decodeEvent(eventFile, text);
 
   const { ep, held } = await getOnlyEndpoint({ home, env: ctx.env, cwd, fetch: deps.fetch });
-  const policy = await fetchOrgPolicy(ep);
+  const pr = ev.pull_request;
+  const { key, from } = issueKeyFrom(pr.head.ref, pr.title);
+  const g = memoReads(liveGit(ctx.env));
+  const policy = await fetchResolvedPolicy(ep, { issue: key ?? undefined, repo: pr.base.repo?.full_name ?? (await originSlug(g, cwd)) ?? undefined });
   held();
   const pulled = unwrap(policy);
-  const hostedName = `the org's hosted policy ${pulled.bundle_sha}`;
+  const { resolution } = pulled;
+  const hostedName = `the org's hosted policy ${pulled.bundle_sha}${resolution !== null && resolution.matched_scope !== "org" ? ` for ${resolution.matched_scope}` : ""}`;
   const read = postureFromBundle(pulled.bundle);
   const bad = invalidDoctrine(hostedName, read);
   if (bad !== null) stop(bad);
   const posture = activePosture(read);
   out(`@policy\t${pulled.bundle_sha}\t${posture?.slug ?? "-"}`);
-  const pr = ev.pull_request;
-  const { key, from } = issueKeyFrom(pr.head.ref, pr.title);
+  if (resolution !== null) out(`@scope\t${resolution.matched_scope}\t${resolution.mode ?? "-"}\t${resolution.clamped_fields.join(",") || "-"}`);
   out(`@issue\t${key ?? "-"}\t${from}`);
   const route = decideCi({ key, author: pr.user.login, ci: pulled.settings.ci });
-  const g = memoReads(liveGit(ctx.env));
   if (route.kind === "missing") return issueMissing(pr.head.ref, pr.title);
   if (route.kind === "untracked") {
     if (route.warn !== null) warn(route.warn);
@@ -190,6 +195,7 @@ export async function runCi(args: string[], ctx: VerbContext, defaults: GateDefa
         applyModes: true,
         readOnly: true,
         ...(defaults.reviews !== undefined ? { reviews: defaults.reviews } : {}),
+        ...(defaults.changeImpact !== undefined ? { changeImpact: defaults.changeImpact } : {}),
         head: { headSha: pr.head.sha, base: pr.base.sha },
         now,
       });

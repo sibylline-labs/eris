@@ -1,6 +1,6 @@
 /**
  * org-tree.ts — an org's pulled policy bundle on this machine:
- * `~/.eris/doctrine/<orgId>/{manifest.json,doctrine.md,profiles.yaml,overrides.yaml,loops/<slug>.md}`
+ * `~/.eris/doctrine/<orgId>/{manifest.json,doctrine.md,profiles.yaml,overrides.yaml,mandated.yaml,loops/<slug>.md}`
  * (docs/dev/GATES-CLIENT.md#the-pulled-tree).
  *
  * Invariants:
@@ -13,10 +13,13 @@
  *  - The org id is a bare ULID (`isOrgId`), so it is one safe path segment, before any path is joined.
  *  - The manifest's bytes and the files' bytes are a shared format: another eris build reading the
  *    same `~/.eris/doctrine` verifies a tree this one wrote.
- *  - Two pulls at once each stage their own directory; the link always names one complete tree. The
- *    pull that swaps second may leave the first's staging directory behind, and a reader that
- *    resolved the link just before a swap may find its tree removed and fail once with
- *    `doctrine-local-modified`; the next run reads the new tree.
+ *  - Two pulls at once each stage their own directory; the link always names one complete tree. A
+ *    swap never removes the tree it replaced at once: a reader that resolved the link just before
+ *    still reads it whole. Trees the link no longer names are removed once older than `GRACE_MS`, by
+ *    whichever pull swaps next, so an abandoned staging directory does not accumulate either.
+ *  - A pull never replaces a tree whose files differ from its manifest unless asked (`force`): the
+ *    edits are the operator's, and the pull that discards them cannot be told from the one that
+ *    saves them (`treeIsEdited`).
  */
 
 import { createHash, randomBytes } from "node:crypto";
@@ -25,6 +28,7 @@ import { basename, join } from "node:path";
 import * as Schema from "effect/Schema";
 import {
   BUNDLE_DOCTRINE_FILE,
+  BUNDLE_FILES_TEXT,
   BUNDLE_LOOPS_DIR,
   bundleFromFiles,
   computeGatesBundleSha,
@@ -64,6 +68,9 @@ export interface OrgTree {
 
 const MANIFEST = "manifest.json";
 
+/** How long a tree the link no longer names stays on disk, so a reader that resolved it before the swap can finish. */
+export const GRACE_MS = 10 * 60_000;
+
 export const doctrineRoot = (home: string): string => join(home, ".eris", "doctrine");
 
 /** The org's tree as a path (a symlink when pulled). */
@@ -73,7 +80,7 @@ export function localModified(org: string, what: string): ContractFailure {
   return {
     slug: "doctrine-local-modified",
     what: `~/.eris/doctrine/${org}/: ${what}, so it no longer matches the org's policy this machine pulled`,
-    fix: "Run 'eris doctrine pull' to restore the org's policy; change the policy in the org's Gates settings, not on disk.",
+    fix: "Run 'eris doctrine pull --force' to restore the org's policy (it discards the edits); change the policy in the org's Gates settings, not on disk.",
     docs: "docs/ERRORS.md#doctrine-local-modified",
     exit: 3,
   };
@@ -157,7 +164,7 @@ function pushUnsupportedKeys(org: string, keys: readonly string[]): ContractFail
   return {
     slug: "doctrine-push-invalid",
     what: `~/.eris/doctrine/${org}/: unsupported key(s) not carried by the policy bundle contract (${keys.join(", ")}) — pushing would drop them`,
-    fix: "Remove the unsupported key(s) from the named file, then run 'eris doctrine push' again; or run 'eris doctrine pull' to discard local edits.",
+    fix: "Remove the unsupported key(s) from the named file, then run 'eris doctrine push' again; or run 'eris doctrine pull --force' to discard local edits.",
     docs: "docs/ERRORS.md#doctrine-push-invalid",
     exit: 3,
   };
@@ -188,7 +195,7 @@ export async function readLocalBundle(dir: string, org: string): Promise<Outcome
     return invalid("its files are unreadable");
   }
   const stray = present.find((p) => !isBundleFile(p));
-  if (stray !== undefined) return invalid(`${stray} is not part of a policy bundle (doctrine.md, profiles.yaml, overrides.yaml, loops/<slug>.md)`);
+  if (stray !== undefined) return invalid(`${stray} is not part of a policy bundle (${BUNDLE_FILES_TEXT})`);
   const files: Record<string, string> = {};
   for (const rel of present) {
     try {
@@ -225,10 +232,34 @@ export async function orgTree(home: string, org: string): Promise<Outcome<OrgTre
   return verified.ok ? { ok: true, value: { org, dir, manifest: verified.value } } : verified;
 }
 
+/** Whether the org's linked tree exists and differs from its manifest: edits a pull would discard. A missing or dangling link holds none. */
+export async function treeIsEdited(home: string, org: string): Promise<boolean> {
+  const tree = await orgTree(home, org);
+  return !tree.ok && tree.failure.slug === "doctrine-local-modified" && !tree.failure.what.includes("its link names no tree");
+}
+
+/** Remove the org's staged, replaced and linking entries under `root` that are not `keep` and are older than `GRACE_MS`. */
+function pruneStale(root: string, org: string, keep: string, nowMs: number): void {
+  let names: string[];
+  try {
+    names = readdirSync(root);
+  } catch {
+    return;
+  }
+  for (const name of names) {
+    if (!name.startsWith(`.${org}.`) || name === keep || name === `${keep}.link` || name === `${keep}.replaced`) continue;
+    try {
+      if (nowMs - lstatSync(join(root, name)).mtimeMs > GRACE_MS) rmSync(join(root, name), { recursive: true, force: true });
+    } catch {
+      // another pull removed it first
+    }
+  }
+}
+
 /**
  * Write a pulled bundle as a new tree, verify it, and swap the org's link onto it. A tree that does
  * not reproduce `bundle_sha` is removed and refused (`gate-contract-mismatch`); the old tree stays.
- * The old tree's contents are never read, so a pull is the fix for an edited one.
+ * The old tree's contents are never read here; `pullOrg` decides whether an edited one may be replaced.
  */
 export async function materialize(home: string, org: string, pulled: PulledPolicy, now: Date): Promise<Outcome<string>> {
   const root = doctrineRoot(home);
@@ -280,19 +311,15 @@ export async function materialize(home: string, org: string, pulled: PulledPolic
   // lift-candidate: atomic-dir-swap — stage dir, verify, rename into place, keep previous on failure
   const link = orgPath(home, org);
   try {
-    let previous: string | null = null;
     try {
-      const st = lstatSync(link);
-      if (st.isSymbolicLink()) previous = readlinkSync(link);
-      else renameSync(link, `${staged}.replaced`);
+      if (!lstatSync(link).isSymbolicLink()) renameSync(link, `${staged}.replaced`);
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
     }
     const next = `${staged}.link`;
     symlinkSync(basename(staged), next);
     renameSync(next, link);
-    if (previous !== null && previous !== basename(staged)) rmSync(join(root, basename(previous)), { recursive: true, force: true });
-    rmSync(`${staged}.replaced`, { recursive: true, force: true });
+    pruneStale(root, org, basename(staged), Date.now());
   } catch (e) {
     return unwritable(e);
   }

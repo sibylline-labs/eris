@@ -91,6 +91,8 @@ export const BUS_CONNECT_PATH = "/v1/bus/connect";
 export const BUS_LEASES_PATH = "/v1/bus/leases";
 /** Where a member publishes a channel message as the operator: `POST`. */
 export const BUS_PUBLISH_PATH = "/v1/bus/publish";
+/** Where a `bus:write` token reports a CI run: `POST` one `ci.run` `bus-envelope@1`. */
+export const BUS_CI_EVENTS_PATH = "/v1/bus/ci-events";
 /** The query parameter carrying the client's `BusMachineId` on a connect. Not a header: the gateway
  *  reads no client-sent `x-bus-*` header, and builds the four below from verify and this value. */
 export const BUS_MACHINE_QUERY = "machine";
@@ -119,6 +121,9 @@ export const BUS_TOKEN_EXPIRES_AT_HEADER = "x-bus-token-expires-at";
 export const BUS_LEASE_ID_HEADER = "x-bus-lease-id";
 /** Set to `1` on a forwarded upgrade the gateway admitted with `ephemeral=1`; absent otherwise. */
 export const BUS_EPHEMERAL_HEADER = "x-bus-ephemeral";
+/** The id (never the plaintext) of the `service` token the gateway admitted a connect with, sent instead of the
+ *  member and token headers. Beside any of those, or a lease's, the connect is refused. */
+export const BUS_SERVICE_TOKEN_HEADER = "x-bus-service-token";
 
 /** The largest client frame, in UTF-8 bytes. An ack is about thirty. */
 export const BUS_FRAME_MAX_BYTES = 1024;

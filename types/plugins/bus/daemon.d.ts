@@ -287,6 +287,7 @@ export declare function takeLock(dir: string, isBusHolder?: BusHolderCheck): Eff
  *     - gh.pull_request_review
  *     - gh.pull_request_review_comment
  *     - gh.issue_comment
+ *     - gh.push
  *     - gh.check_suite
  *     - gh.workflow_run
  *     - ask
@@ -297,6 +298,7 @@ export declare function takeLock(dir: string, isBusHolder?: BusHolderCheck): Eff
  *     - demeter.template
  *     - linear.agent_session
  *     - gates.policy
+ *     - ci.run
  *   role: handle
  */
 export declare const startBus: (options: StartBusOptions) => Effect.Effect<BusHandle, ErisError, never>;

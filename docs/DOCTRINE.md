@@ -15,7 +15,7 @@ eris doctrine check  [--file <path>] [--cite] [--output json]
 eris doctrine schema
 eris doctrine gates  [--file <path>] [--profiles <file>] [--explain]
 eris doctrine effect [--profiles <file>] [--output json] < {"contract": ..., "before": ..., "after": ...}
-eris doctrine pull   [--output json]
+eris doctrine pull   [--force] [--output json]
 eris doctrine push   [--output json]
 eris doctrine settings [show | set <key> <value>] [--output json]
 eris doctrine history [--output json]
@@ -163,19 +163,24 @@ An organisation keeps its doctrine in the hosted gates service. `pull` fetches i
 
 ```
 ~/.eris/doctrine/<orgId>/manifest.json   { contract, org, bundle_sha, settings, files, pulled_at }
-                        doctrine.md profiles.yaml overrides.yaml loops/<slug>.md
+                        doctrine.md profiles.yaml overrides.yaml mandated.yaml loops/<slug>.md
 ```
 
-- `overrides.yaml` is written only when the org scopes policy per `repo:<owner/name>` or `srn:...`.
-  No verb applies a layer yet: every verb reads the org default.
+- `overrides.yaml` is written only when the org scopes policy per Linear team or project,
+  `repo:<owner/name>` or `srn:...`; `mandated.yaml` only when it sets a floor. Which of them governs a
+  verb is [scoped policy](#scoped-policy)'s to say.
 - The client recomputes the bundle's `bundle_sha` from the values it decoded; a bundle whose sha
   does not match is refused (`gate-contract-mismatch`).
 - The new tree is written beside the old one, read back and verified, and only then swapped in, so a
   failed pull leaves the previous tree in place.
 - `<orgId>` is a link to the current tree; `path` prints the doctrine through it,
   `~/.eris/doctrine/<orgId>/doctrine.md`, after checking every file against the manifest. A tree
-  edited by hand fails `doctrine-local-modified`; `pull` restores it, and [`push`](#push) saves the
-  edit as the org's policy.
+  edited by hand fails `doctrine-local-modified`; [`push`](#push) saves the edit as the org's policy,
+  and `pull --force` discards it.
+- `pull` does not replace a tree you edited (`doctrine-pull-would-discard`), so a pull another
+  session runs cannot throw away edits waiting to be pushed; `--force` replaces it anyway.
+- A swap leaves the tree it replaced on disk for ten minutes, so a reader that resolved the link
+  just before the swap still reads a whole tree; the next swap removes trees older than that.
 
 - `eris login` runs a pull once the token is written. A pull that fails there is one `WARN` naming
   its slug; the login still exits 0, and `eris doctrine pull` retries it.
@@ -189,6 +194,28 @@ eris doctrine check                                  # the pulled doctrine.md, v
 eris doctrine check --file "$(eris doctrine path)"   # the same file, named
 ```
 
+## Scoped policy
+
+An org can give a Linear team, a Linear project or a repository its own policy (an override in
+`overrides.yaml`), and hold every posture and override to a floor (`mandated.yaml`). Every verb that reads
+the pulled tree (`gate`, `doctrine check|gates|effect`, `ask`, `acp`, `tpm audit`, `loop`) reads the
+policy that governs its work instead of the org default:
+
+- The work is the issue the verb names (`gate --issue`, `ask --issue`, `loop launch`), the issue a
+  Workbench loop's first prompt names, or `ERIS_ISSUE` in a launched session; else this checkout,
+  through its `origin`. `tpm audit --project` reads for that project.
+- When the org holds no floor and no override that may govern the work (one on this checkout's
+  repository; any `linear:` one when an issue is named), the verb reads the org's tree, offline.
+- Otherwise the gateway resolves it (`GET /v1/gates/policy/resolve?issue=&repo=`): the winning override
+  held to the floor, the same resolver the hosted service runs. The answer is written under
+  `~/.eris/doctrine/.scoped/` and read from there; a receipt records the scope that won. A `--doctrine`
+  naming a file in the org's tree reads the governing policy.
+- A policy that cannot be resolved stops the verb (`doctrine-scope-unresolved`, naming the floor or the
+  overrides): a gateway without the route, a failed read, or a Linear project's own override for
+  `tpm audit`, which the route resolves only by issue. The org default is never read in its place.
+- A `complete` override may carry its own loops; `loop launch` runs the governing policy's body.
+- `doctrine path` still prints the org's own `doctrine.md`.
+
 ## `push`
 
 `push` saves your edits to the pulled tree as the org's policy, on the same bearer, with
@@ -199,7 +226,7 @@ eris doctrine check --file "$(eris doctrine path)"   # the same file, named
   tree exactly as you left it.
 - A tree whose files decode to the live bundle saves nothing: no request is sent, the tree is
   re-pulled, and the verb prints `unchanged`.
-- A file a bundle does not carry (anything but `doctrine.md`, `profiles.yaml`, `overrides.yaml` and `loops/<slug>.md`),
+- A file a bundle does not carry (anything but `doctrine.md`, `profiles.yaml`, `overrides.yaml`, `mandated.yaml` and `loops/<slug>.md`),
   an unsupported policy or profile key the bundle contract cannot carry (named in the refusal), or a
   file that no longer decodes, is `doctrine-push-invalid` before any request.
 - The save is sent once, and judged as a save from the org's Gates settings is. The gateway refuses
@@ -214,7 +241,7 @@ eris doctrine check --file "$(eris doctrine path)"   # the same file, named
   it only in the save's body as `mandate_handle`, and never prints it.
 - After a save, stderr names what it changed (`INFO changed: posture <name> changed, loop <slug>
   edited, ...`: `active`, `posture <name> added|removed|changed`, `profiles`,
-  `loop <slug> added|removed|edited`) and, for a widening, how it was authorised and why
+  `loop <slug> added|removed|edited`, `override <scope> added|removed|changed`, `mandated`) and, for a widening, how it was authorised and why
   (`INFO widened (<auth_mode>): <reasons>`). `--output json` carries the same as `changed`,
   `widened`, `reasons` and `auth_mode`.
 

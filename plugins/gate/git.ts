@@ -127,6 +127,12 @@ export async function worktreeForBranch(g: Git, repo: string, branch: string): P
   return hit ? { path } : null;
 }
 
+/** The `origin` remote's `owner/repo`, or null when the checkout has no hosted origin. */
+export async function originSlug(g: Git, cwd: string): Promise<string | null> {
+  const r = await run(g, cwd, ["remote", "get-url", "origin"]);
+  return ok(r) ? remoteSlug(r.stdout.toString("utf8").trim()) : null;
+}
+
 /** The last path component of a slug or remote URL, minus `.git`, lowercased. */
 export function repoName(raw: string): string {
   let s = raw.replace(/\/+$/, "");

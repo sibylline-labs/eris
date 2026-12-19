@@ -39,10 +39,12 @@
  *    booleans and a stable error code: the prompt, the summary and the PR link stay in Demeter. A
  *    `linear.agent_session` event carries no fact at all, and a `gates.policy` event only the saved
  *    bundle's sha.
- *  - A subject is one of fifteen forms (`yak:observation:<id>`, the two `executor:` forms, the two
- *    `demeter:` forms and `gates:policy:<slug>` among them). GitHub `owner/repo` is lowercase, so matching never folds
+ *  - A `gh.push` event names the pushed ref and commit: no commit message, author or diff. A
+ *    `ci.run` event names one run of a repo's CI script, its commit and the gate that failed: no log text.
+ *  - A subject is one of sixteen forms (`yak:observation:<id>`, the two `executor:` forms, the two
+ *    `demeter:` forms, `gates:policy:<slug>` and `ci:run:<id>` among them). GitHub `owner/repo` is lowercase, so matching never folds
  *    case; the normaliser lowercases. A pattern is a subject, or a prefix plus one trailing `*`
- *    rooted at `gh:`, `linear:`, `logfire:`, `yak:`, `executor:`, `demeter:` or `gates:`; the glob is a raw string prefix, not a segment match.
+ *    rooted at `gh:`, `linear:`, `logfire:`, `yak:`, `executor:`, `demeter:`, `gates:` or `ci:`; the glob is a raw string prefix, not a segment match.
  *  - `delivery_id` is the source's own delivery id (Linear `webhookId` delivery, GitHub
  *    `X-GitHub-Delivery`, Logfire `logfire:<alertRunId>`), the per-org dedupe key.
  */
@@ -65,6 +67,7 @@ export declare const BUS_ACTIONS: {
     readonly "gh.issue_comment": readonly ["created", "deleted", "edited", "pinned", "unpinned"];
     readonly "gh.check_suite": readonly ["completed", "requested", "rerequested"];
     readonly "gh.workflow_run": readonly ["completed", "in_progress", "requested"];
+    readonly "gh.push": readonly ["pushed", "deleted"];
     readonly ask: readonly ["created", "answered", "withdrawn"];
     readonly "logfire.alert": readonly ["fired", "cleared", "errored"];
     readonly "executor.event": readonly ["emitted"];
@@ -73,6 +76,7 @@ export declare const BUS_ACTIONS: {
     readonly "demeter.template": readonly ["warmed", "failed"];
     readonly "linear.agent_session": readonly ["created", "prompted", "stopped"];
     readonly "gates.policy": readonly ["updated"];
+    readonly "ci.run": readonly ["queued", "running", "passed", "failed", "cancelled"];
 };
 /** The subject forms (`ParsedSubject["kind"]`) an event of each type can carry. A
  *  `linear.comment` or `linear.agent_session` is emitted with issue and team only; the bus log
@@ -87,6 +91,7 @@ export declare const BUS_SUBJECTS: {
     readonly "gh.issue_comment": readonly ["gh:pr", "gh:repo", "linear:issue"];
     readonly "gh.check_suite": readonly ["gh:check", "gh:pr", "gh:repo"];
     readonly "gh.workflow_run": readonly ["gh:check", "gh:pr", "gh:repo"];
+    readonly "gh.push": readonly ["gh:repo", "gh:check"];
     readonly ask: readonly ["linear:issue", "linear:team", "gh:pr"];
     readonly "logfire.alert": readonly ["logfire:alert", "logfire:project"];
     readonly "executor.event": readonly ["executor:event", "executor:app"];
@@ -95,6 +100,7 @@ export declare const BUS_SUBJECTS: {
     readonly "demeter.template": readonly ["demeter:template", "gh:repo"];
     readonly "linear.agent_session": readonly ["linear:issue", "linear:team", "linear:project"];
     readonly "gates.policy": readonly ["gates:policy"];
+    readonly "ci.run": readonly ["ci:run", "gh:repo", "gh:pr", "gh:check", "linear:issue"];
 };
 export type BusType = keyof typeof BUS_ACTIONS;
 export type BusAction = (typeof BUS_ACTIONS)[BusType][number];
@@ -188,8 +194,11 @@ export type ParsedSubject = {
 } | {
     readonly kind: "gates:policy";
     readonly slug: string;
+} | {
+    readonly kind: "ci:run";
+    readonly id: string;
 };
-/** Read a subject into its parts, or `null` when it is not exactly one of the fifteen forms. Total over
+/** Read a subject into its parts, or `null` when it is not exactly one of the sixteen forms. Total over
  *  `unknown`. */
 export declare function parseSubject(raw: unknown): ParsedSubject | null;
 /** The subject string for its parts; `parseSubject(formatSubject(p))` equals `p` for every part
@@ -217,7 +226,6 @@ export declare const LINEAR_LABEL_IDS_MAX = 64;
 /** An Executor event or subscription id: bounded and whitespace-free. The emitting app chooses an event
  *  id, so it is held to 64 characters. */
 export declare const ExecutorId: Schema.String;
-/** The enumerated facts. Every key is optional: absent means the source did not state it. */
 export declare const BusFacts: Schema.Struct<{
     readonly state_type: Schema.optionalKey<Schema.Literals<readonly ["triage", "backlog", "unstarted", "started", "completed", "canceled"]>>;
     readonly from_state_type: Schema.optionalKey<Schema.Literals<readonly ["triage", "backlog", "unstarted", "started", "completed", "canceled"]>>;
@@ -249,12 +257,15 @@ export declare const BusFacts: Schema.Struct<{
     readonly has_pr: Schema.optionalKey<Schema.Boolean>;
     readonly error_code: Schema.optionalKey<Schema.String>;
     readonly bundle_sha: Schema.optionalKey<Schema.String>;
+    readonly ref: Schema.optionalKey<Schema.String>;
+    readonly failed_gate: Schema.optionalKey<Schema.String>;
+    readonly runner_size: Schema.optionalKey<Schema.String>;
 }>;
 export type BusFacts = typeof BusFacts.Type;
 export declare const BusEnvelope: Schema.Struct<{
     readonly envelope: Schema.Literal<"bus-envelope@1">;
-    readonly type: Schema.Literals<readonly ("ask" | "linear.issue" | "linear.comment" | "linear.document" | "gh.pull_request" | "gh.pull_request_review" | "gh.pull_request_review_comment" | "gh.issue_comment" | "gh.check_suite" | "gh.workflow_run" | "logfire.alert" | "executor.event" | "yak.checkpoint" | "demeter.run" | "demeter.template" | "linear.agent_session" | "gates.policy")[]>;
-    readonly action: Schema.Literals<readonly ("fixed" | "cancelled" | "failed" | "update" | "edited" | "released" | "answered" | "withdrawn" | "deleted" | "cleared" | "completed" | "stopped" | "in_progress" | "closed" | "opened" | "create" | "errored" | "remove" | "assigned" | "auto_merge_disabled" | "auto_merge_enabled" | "converted_to_draft" | "demilestoned" | "dequeued" | "enqueued" | "labeled" | "locked" | "milestoned" | "ready_for_review" | "reopened" | "review_request_removed" | "review_requested" | "stacked" | "synchronize" | "unassigned" | "unlabeled" | "unlocked" | "dismissed" | "submitted" | "created" | "pinned" | "unpinned" | "requested" | "rerequested" | "fired" | "emitted" | "triaged" | "fix-started" | "pr-open" | "merged" | "wont-fix" | "queued" | "running" | "waiting_human" | "succeeded" | "budget_exceeded" | "exported" | "warmed" | "prompted" | "updated")[]>;
+    readonly type: Schema.Literals<readonly ("ask" | "linear.issue" | "linear.comment" | "linear.document" | "gh.pull_request" | "gh.pull_request_review" | "gh.pull_request_review_comment" | "gh.issue_comment" | "gh.check_suite" | "gh.workflow_run" | "gh.push" | "logfire.alert" | "executor.event" | "yak.checkpoint" | "demeter.run" | "demeter.template" | "linear.agent_session" | "gates.policy" | "ci.run")[]>;
+    readonly action: Schema.Literals<readonly ("fixed" | "cancelled" | "failed" | "update" | "edited" | "released" | "answered" | "withdrawn" | "deleted" | "cleared" | "completed" | "stopped" | "in_progress" | "closed" | "opened" | "create" | "errored" | "remove" | "assigned" | "auto_merge_disabled" | "auto_merge_enabled" | "converted_to_draft" | "demilestoned" | "dequeued" | "enqueued" | "labeled" | "locked" | "milestoned" | "ready_for_review" | "reopened" | "review_request_removed" | "review_requested" | "stacked" | "synchronize" | "unassigned" | "unlabeled" | "unlocked" | "dismissed" | "submitted" | "created" | "pinned" | "unpinned" | "requested" | "rerequested" | "pushed" | "fired" | "emitted" | "triaged" | "fix-started" | "pr-open" | "merged" | "wont-fix" | "queued" | "running" | "waiting_human" | "succeeded" | "budget_exceeded" | "exported" | "warmed" | "prompted" | "updated" | "passed")[]>;
     readonly subjects: Schema.$Array<Schema.brand<Schema.String, "BusSubject">>;
     readonly actor: Schema.String;
     readonly actor_trust: Schema.Literals<readonly ["operator", "ours", "external"]>;
@@ -292,6 +303,9 @@ export declare const BusEnvelope: Schema.Struct<{
         readonly has_pr: Schema.optionalKey<Schema.Boolean>;
         readonly error_code: Schema.optionalKey<Schema.String>;
         readonly bundle_sha: Schema.optionalKey<Schema.String>;
+        readonly ref: Schema.optionalKey<Schema.String>;
+        readonly failed_gate: Schema.optionalKey<Schema.String>;
+        readonly runner_size: Schema.optionalKey<Schema.String>;
     }>;
 }>;
 export type BusEnvelope = typeof BusEnvelope.Type;

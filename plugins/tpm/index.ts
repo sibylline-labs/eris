@@ -9,8 +9,8 @@ import { definePlugin, type VerbContext } from "../../src/cli/plugin";
 
 /** What a build supplies: the org's pulled, verified doctrine. Without it, `./doctrine.md` in the repo is read. */
 export interface TpmDefaults {
-  /** The pulled tree of the org `cwd` acts as; null when no org resolves or none is pulled. Never fetches. */
-  readonly pulled?: (ctx: VerbContext, req: { readonly cwd: string; readonly home: string }) => Promise<Outcome<{ readonly doctrineFile: string } | null>>;
+  /** The policy that governs `project` (a UUID), or the checkout without one; null when no org resolves or none is pulled. Never pulls. */
+  readonly pulled?: (ctx: VerbContext, req: { readonly cwd: string; readonly home: string; readonly project?: string | undefined }) => Promise<Outcome<{ readonly doctrineFile: string } | null>>;
 }
 
 const ROWS = {

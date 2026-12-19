@@ -25,6 +25,7 @@ export * from "./plugin";
 export { claimActiveText, clearWorkbenchSessions, findWorker, heldLoopClaim, matchWorkbenchSessions, openWorkbenchSession, pruneWorkbenchSessions, readWorkbenchSessions, removeWorkbenchSession, rexBlockAlive, SESSION_IDLE_MS, sessionsDir, touchWorkbenchSession, WORKER_BIN, workerCheckout, type Exec, type HeldLoopClaim, type WorkbenchSession, } from "../runtime/workbench-sessions";
 export { info, ok, warn } from "../runtime/logging";
 export { BUILD_ID, isCompiled, VERSION } from "../runtime/home";
+export { checkForUpdate, DOCTOR_TIMEOUT_MS, updateTarget, type UpdateStatus } from "./update-check";
 export { childEnv, nodeRunner } from "../runtime/process";
 export type { Runner } from "../runtime/process";
 export { eachLine, openDuplex, type Duplex, type Line } from "../runtime/duplex";

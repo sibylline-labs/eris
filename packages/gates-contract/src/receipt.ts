@@ -61,6 +61,12 @@ export const GateDoctrine = Schema.Struct({
   posture: Schema.optionalKey(Schema.String),
   policy_hash: Schema.optionalKey(Schema.String),
   copy: Schema.optionalKey(GateArtifactCopy),
+  /** The policy scope that governed: a scope key, or `org` for the org default. */
+  scope: Schema.optionalKey(Schema.String),
+  /** How the scope's override applied; absent on the org default. */
+  mode: Schema.optionalKey(Schema.Literals(["complete", "layer"])),
+  /** How many dials the org's floor held above what the scope chose. */
+  clamped_count: Schema.optionalKey(Schema.Number),
 });
 export type GateDoctrine = typeof GateDoctrine.Type;
 

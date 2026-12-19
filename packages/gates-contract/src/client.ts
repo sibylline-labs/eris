@@ -20,7 +20,7 @@ import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import { HeraHttp, RateLimitedError } from "@sibylline-labs/hera/http";
-import { bundleChanges, computeGatesBundleSha, GATES_POLICY_CONTRACT_VERSION, GatesBundleSha, type GatesOrgBundle, GatesPolicyReply, GatesSettings, GatesSettingsReply } from "./bundle";
+import { bundleChanges, computeGatesBundleSha, decodeOrgBundleStrict, GATES_POLICY_CONTRACT_VERSION, GatesBundleSha, type GatesOrgBundle, GatesPolicyReply, GatesResolveReply, GatesSettings, GatesSettingsReply } from "./bundle";
 import { decodeResult } from "./decode";
 import {
   LINEAR_PATH,
@@ -39,6 +39,8 @@ import { type ContractFailure, fail, type Outcome, succeed } from "./failure";
 
 export const POLICY_PATH = "/v1/gates/policy";
 export const SETTINGS_PATH = "/v1/gates/settings";
+/** The policy that governs one issue and repo: `?issue=&repo=`. */
+export const POLICY_RESOLVE_PATH = "/v1/gates/policy/resolve";
 export const RECEIPTS_PATH = "/v1/gates/receipts";
 export const DOCTRINE_COMMENTS_PATH = "/v1/gates/doctrine-comments";
 export const ASSETS_PATH = "/v1/gates/assets";
@@ -167,6 +169,14 @@ export function gatesEndpoint(url: string, token: string, opts: GatesEndpointOpt
 
 const unreachable = (what: string) => failure("gate-store-unreachable", what, "Re-run once the gateway answers; ERIS_YAKS_URL (or yaks.json's url) names the host when it is not the default.");
 const mismatch = (what: string) => failure("gate-contract-mismatch", what, "Update eris ('eris update'); if it persists, the gateway and this client disagree on the gates contract.");
+/** The policy `scopes` may govern could not be resolved, so no policy is read: never the org default. */
+export const scopeUnresolved = (scopes: readonly string[], why: string, fix: string, exit: ContractFailure["exit"] = 3): ContractFailure => ({
+  slug: "doctrine-scope-unresolved",
+  what: `the org's policy holds ${scopes.slice(0, 5).join(", ")}${scopes.length > 5 ? ` and ${scopes.length - 5} more` : ""}, which may govern here, and ${why}`,
+  fix,
+  docs: "docs/ERRORS.md#doctrine-scope-unresolved",
+  exit,
+});
 const loginRequired = (what: string) => failure("eris-login-required", what, "Run 'eris login' once on this machine (or set ERIS_YAKS_TOKEN to a sib_ service token), then re-run.");
 
 /** The problem+json `code` of a refusal, else the router envelope's `error.code`, else `HTTP <status>`; never the body text itself. */
@@ -324,6 +334,76 @@ export async function fetchOrgPolicy(ep: GatesEndpoint): Promise<Outcome<PulledP
     return succeed({ bundle: policy.value.bundle, settings: settings.value.settings, bundle_sha: sha });
   }
   return fail(unreachable("the org's policy could not be read as one bundle"));
+}
+
+/** Where work runs: the issue or Linear project it is for, and the checkout's `owner/name`. */
+export interface GatesWorkplace {
+  readonly issue?: string | undefined;
+  /** The Linear project's UUID. */
+  readonly project?: string | undefined;
+  readonly repo?: string | undefined;
+}
+
+/**
+ * The parts of `bundle` that may govern work at `at` in place of the org default: `mandated`, then
+ * override keys. An issue's project and teams are Linear's to say, so with an issue named every
+ * `linear:` key may. Empty: the org default governs.
+ */
+export function governingScopes(bundle: GatesOrgBundle, at: GatesWorkplace): string[] {
+  const mine = new Set([...(at.repo === undefined ? [] : [`repo:${at.repo.toLowerCase()}`]), ...(at.project === undefined ? [] : [`linear:project:${at.project.toLowerCase()}`])]);
+  return [
+    ...(Object.keys(bundle.mandated ?? {}).length > 0 ? ["mandated"] : []),
+    ...Object.keys(bundle.overrides ?? {}).filter((key) => mine.has(key) || (at.issue !== undefined && key.startsWith("linear:"))),
+  ];
+}
+
+/** The policy that governs one change, and how the server chose it (null: a server that resolves no scopes). */
+export interface ResolvedPolicy extends PulledPolicy {
+  readonly resolution: GatesResolveReply["resolution"] | null;
+}
+
+/**
+ * The policy for `issue` in `repo` (`GET /v1/gates/policy/resolve`) and the org's settings, as one version:
+ * the server applies the winning scope's override and the org's floor, so this client needs neither's rules.
+ * `bundle_sha` names the whole org policy, which a resolved bundle does not hash to; the bundle is decoded
+ * strictly instead, so a key this client cannot enforce is refused, never dropped.
+ *
+ * A server without the route answers 404 `not_found` and is read through `fetchOrgPolicy`: the org default
+ * when nothing scoped may govern `at`, else `doctrine-scope-unresolved` naming what may.
+ */
+export async function fetchResolvedPolicy(ep: GatesEndpoint, at: { readonly issue?: string | undefined; readonly repo?: string | undefined }): Promise<Outcome<ResolvedPolicy>> {
+  const what = "the policy resolution";
+  const query = new URLSearchParams();
+  if (at.issue !== undefined) query.set("issue", at.issue);
+  if (at.repo !== undefined) query.set("repo", at.repo);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const [answer, settings] = await Promise.all([
+      exchange(ep, { method: "GET", path: `${POLICY_RESOLVE_PATH}?${query}`, what, maxBytes: POLICY_REPLY_MAX_BYTES }),
+      getJson(ep, SETTINGS_PATH, "the org settings read", GatesSettingsReply, POLICY_REPLY_MAX_BYTES),
+    ]);
+    if (!answer.ok) return answer;
+    if (answer.value.status === 404 && answer.value.code === "not_found") {
+      const org = await fetchOrgPolicy(ep);
+      if (!org.ok) return org;
+      const scopes = governingScopes(org.value.bundle, at);
+      return scopes.length === 0 ? succeed({ ...org.value, resolution: null }) : fail(scopeUnresolved(scopes, "this gateway does not resolve scoped policy", "Re-run once the gateway serves GET /v1/gates/policy/resolve; the org default is not used in its place."));
+    }
+    if (!ok2xx(answer.value)) return fail(storeRefusal(answer.value, what, { receipt: true, issue: true }));
+    if (!settings.ok) return settings;
+    const reply = decoded(answer.value, what, GatesResolveReply);
+    if (!reply.ok) return reply;
+    if (reply.value.bundle_sha !== settings.value.bundle_sha) {
+      if (attempt === 0) continue;
+      return fail(unreachable(`the org's policy changed while it was read (${reply.value.bundle_sha} then ${settings.value.bundle_sha}); re-run the command`));
+    }
+    const bundle = decodeOrgBundleStrict(reply.value.bundle);
+    if (!bundle.ok) {
+      const keys = bundle.unsupportedKeys.length > 0 ? ` (${bundle.unsupportedKeys.join(", ")})` : "";
+      return fail(mismatch(`the gateway resolved a policy this eris cannot enforce${keys}`));
+    }
+    return succeed({ bundle: bundle.bundle, settings: settings.value.settings, bundle_sha: reply.value.bundle_sha, resolution: reply.value.resolution });
+  }
+  return fail(unreachable("the org's policy could not be read as one version"));
 }
 
 // --- the policy save and the doctrine-comment routes ----------------------------------------------

@@ -32,8 +32,10 @@ export declare const workspaceOf: (git: GitCtx, cwd: string, known: readonly str
     repos: WorkspaceRepo[];
     extra: string[];
 }, never, never>;
-/** The initiatives the operator named, by key or by URL, from the whole prompt (attachments included). */
+/** The initiatives the operator named or attached, by short key or URL slug, from the whole prompt. */
 export declare function initiativeRefs(text: string): string[];
+/** The projects the operator attached or linked, by the slug in their Linear URL, from the whole prompt. */
+export declare function projectRefs(text: string): string[];
 /** The issue the operator named, the first when several. A URL's path never reads as one. */
 export declare function issueIn(text: string): string | undefined;
 export interface ChildRouting {
@@ -51,10 +53,12 @@ export interface SplitWords {
 }
 /** Split the operator's words into the TPM's own and each named child's. */
 export declare function splitWords(text: string, models: ReadonlyArray<string>, current: string | undefined): SplitWords;
-export type ChildReport = {
+export interface ChildReport {
     readonly kind: "result" | "error" | "question";
     readonly name: string;
-};
+    /** A finished report with no text after its header: the child ended a turn (often waiting on a background job), it did not hand anything back. */
+    readonly empty: boolean;
+}
 /** A worker report of a child's turn, when the prompt is one: the operator did not write it. */
 export declare function childReport(text: string): ChildReport | null;
 /**

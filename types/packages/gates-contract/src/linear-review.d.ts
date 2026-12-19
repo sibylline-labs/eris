@@ -12,6 +12,8 @@
  *  - `completed` is returned only for a decoded, validated payload whose `headSha` is the target head;
  *    a review of another head is never a pass (`not-requested`, or `in-progress` while a trigger waits).
  *  - The visible `**Linear Review** · N open` header, when present, must equal `findings.length`.
+ *  - A sourceMetadata payload without a `pullRequestReviewMetadata` key belongs to some other Linear
+ *    Agent comment and is skipped, as a comment with no payload is.
  *  - Anything this module cannot read (malformed base64 or JSON, a payload `ReviewMetadata` does not
  *    decode, a payload past `METADATA_MAX_CHARS`, an unrecognised state) is `unknown`, never a pass.
  *  - A receipt binds to a head only through exactly one `pr: <N> @ <40-hex>` evidence line.
