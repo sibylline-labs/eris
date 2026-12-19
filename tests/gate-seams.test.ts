@@ -590,6 +590,43 @@ describe("GateDefaults seams", () => {
     expect(chk.out).toContain("final-gates\tpass\tPASS\n");
   });
 
+  // admits: boundary-io: a final-gates.diff recorded at one index-hash width (abbreviated legacy, or --full-index) must still re-derive on a checkout whose core.abbrev differs; otherwise check reports false drift.
+  for (const [label, flags] of [["legacy abbrev=12", ["-c", "core.abbrev=12"]], ["full-index", ["--full-index"]]] as const) {
+    it(`re-derives a ${label} final-gates.diff on a checkout with a different core.abbrev`, async () => {
+      const repo = join(sandbox, `abbrev-${label.replace(/\W/g, "")}`);
+      mkdirSync(repo, { recursive: true });
+      git(repo, ["init"]);
+      git(repo, ["remote", "add", "origin", "https://github.com/acme/widgets.git"]);
+      writeFileSync(join(repo, "big.txt"), "seed\n");
+      git(repo, ["add", "big.txt"]);
+      git(repo, ["commit", "-m", "base"]);
+      const baseSha = git(repo, ["rev-parse", "HEAD"]);
+      const chunks: string[] = [];
+      for (let i = 0; i < 2400; i++) chunks.push(`${sha256Hex(`abbrev-${i}`)} ${i}`);
+      writeFileSync(join(repo, "big.txt"), `${chunks.join("\n")}\n`);
+      git(repo, ["add", "big.txt"]);
+      git(repo, ["commit", "-m", "big change"]);
+      const headSha = git(repo, ["rev-parse", "HEAD"]);
+
+      const scratch = join(sandbox, `abbrev-dir-${label.replace(/\W/g, "")}`);
+      mkdirSync(scratch, { recursive: true });
+      const diffPath = join(scratch, "final-gates.diff");
+      const recorded = spawnSync("git", [...flags.filter((f) => f === "-c" || f.startsWith("core")), "diff", ...flags.filter((f) => f.startsWith("--")), "--no-ext-diff", "--no-color", baseSha, headSha], { cwd: repo });
+      writeFileSync(diffPath, recorded.stdout);
+      writeFileSync(join(scratch, "final-gates.base"), `${baseSha}\n`);
+
+      // Record under the recording clone's width, then check under a clone that abbreviates differently.
+      git(repo, ["config", "core.abbrev", "12"]);
+      const rec = await runGate(["record", "final-gates", "--issue", ISSUE, "--verdict", "PASS", "--artifact", diffPath, "--impact", "U0"], {}, { cwd: repo });
+      expect(rec.code).toBe(0);
+      git(repo, ["config", "core.abbrev", "8"]);
+      unlinkSync(diffPath);
+      const chk = await runGate(["check", "--issue", ISSUE, "--gates", "final-gates"], {}, { cwd: repo });
+      expect(chk.code).toBe(0);
+      expect(chk.out).toContain("final-gates\tpass\tPASS\n");
+    });
+  }
+
   // admits: integration: lazy SDK helpers (recordGateReceipt, listGateReceipts, gateHumanSignoff, judgeGateMonotone, readGateLadder) must compose end-to-end with GateDefaults without duplicating engine logic.
   it("exposes lazy programmatic gate helpers on eris/sdk", async () => {
     const work = realpathSync(mkdtempSync(join(sandbox, "sdk-helpers-")));
