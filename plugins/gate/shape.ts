@@ -96,8 +96,8 @@ function deployed(lines: ReadonlyArray<string>): string[] {
 function isZeroDiff(value: string): boolean {
   const trimmed = value.trim();
   if (/^0$/.test(trimmed)) return true;
-  if (/^0\/[1-9]\d*(?:\s+\S.*)?$/.test(trimmed)) return true;
-  if (/^0\s+(?:diffs?|differences?|mismatches?|deltas?)(?:\b|$)/i.test(trimmed)) return true;
+  if (/^0\/[1-9]\d*(?:\s+(?:diffs?|differences?|mismatches?|deltas?|matched))?(?:\s*\([^)]*\))?$/i.test(trimmed)) return true;
+  if (/^0\s+(?:diffs?|differences?|mismatches?|deltas?)(?:\s*\([^)]*\))?$/i.test(trimmed)) return true;
   if (/^0\s*\([^)]*\)$/.test(trimmed)) return true;
   return /^none(?:\s*\([^)]*\)|\s*$)/i.test(trimmed);
 }

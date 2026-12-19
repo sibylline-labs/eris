@@ -70,6 +70,7 @@ function gateUsage(defaults: GateDefaults): string {
     monotone: { row: DEFAULT_GATE_SUBCOMMAND_ROWS["gate monotone"] },
     schema: { row: DEFAULT_GATE_SUBCOMMAND_ROWS["gate schema"] },
     "linear-review": { row: DEFAULT_GATE_SUBCOMMAND_ROWS["gate linear-review"] },
+    parity: { row: DEFAULT_GATE_SUBCOMMAND_ROWS["gate parity"] },
   };
   const extra = Object.entries({ ...defaultSubs, ...(defaults.subcommands ?? {}) }).map(([sub, def]) =>
     def.usageLine !== undefined ? `  ${def.usageLine}` : `  ${sub.padEnd(7)} ${def.row.usage ?? ""}\n                          ${def.row.summary}`,
@@ -689,6 +690,7 @@ export function gateHandler(defaults: GateDefaults = {}, deps: GateDeps = {}): V
       const custom = defaults.subcommands !== undefined && Object.hasOwn(defaults.subcommands, g.sub) ? defaults.subcommands[g.sub] : undefined;
       if (custom !== undefined) return await custom.run(g.rest, ctx);
       if (g.sub === "linear-review") return await (await import("./linear-review")).linearReviewHandler(defaults, deps)(g.rest, ctx);
+      if (g.sub === "parity") return await (await import("./parity")).parityHandler(defaults, deps)(g.rest, ctx);
       if (g.sub === "monotone") return await (await import("./subcommands")).monotoneHandler(defaults, deps)(g.rest, ctx);
       if (g.sub === "schema") return await (await import("./subcommands")).schemaHandler(defaults, deps)(g.rest, ctx);
       ctx.stderr.write(`ERROR Unknown gate command: ${g.sub}\n`);

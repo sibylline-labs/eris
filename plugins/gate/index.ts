@@ -23,6 +23,7 @@
 import type { ContractFailure, GateActor, GateDoctrine, GateReviewReport, ReviewMainState, UClass } from "eris/gates-contract";
 import { definePlugin, type Row, type VerbContext, type VerbHandler } from "../../src/cli/plugin";
 import type { LinearReviewDeps } from "./linear-review";
+import type { ParityDeps } from "./parity";
 
 /** The org's pulled tree, verified: its doctrine and profiles files, and the bundle sha they hash to. */
 export interface PulledTree {
@@ -210,6 +211,21 @@ export const DEFAULT_GATE_SUBCOMMAND_ROWS = {
     ],
     usage: "--issue <KEY> --pr <N> [--repo <owner/repo>] [--wait|--no-wait] [--timeout <sec>] [--poll <sec>] [--no-request] [--dry-run] [--actor <who>]",
   },
+  "gate parity": {
+    summary: "Run an ephemeral differential comparison of --old vs --new over a JSONL corpus and emit a parity artifact",
+    json: true,
+    flags: [
+      v("--old", "Command producing the incumbent output for each corpus record", "cmd"),
+      v("--new", "Command producing the replacement output for each corpus record", "cmd"),
+      f("--corpus", "JSONL or line-delimited corpus file (one record per non-empty line)", "file.jsonl"),
+      v("--mode", "Comparison mode: identical (exit 3 on diff) or redesign (report diffs for waiver)", "identical|redesign"),
+      v("--normalize", "Optional command normalizing both outputs via stdin before comparing", "cmd"),
+      f("--out", "Write a ready-to-record markdown parity artifact to this path", "path"),
+      v("--input-mode", "How each corpus record is fed to --old/--new: stdin (default) or arg", "stdin|arg"),
+      v("--timeout", "Per-command timeout in seconds (30 by default)", "sec"),
+    ],
+    usage: "--old <cmd> --new <cmd> --corpus <file.jsonl> --mode identical|redesign [--normalize <cmd>] [--out <path>] [--input-mode stdin|arg] [--timeout <sec>]",
+  },
 } as const;
 
 /** The rows of `eris gate monotone`, `schema`, `linear-review` and `remediate` (`monotone`, `schema` and `linear-review` are included by default and overridable; `remediate` composes through `GateDefaults.subcommands`). */
@@ -225,7 +241,7 @@ export const GATE_SUBCOMMAND_ROWS = {
 export type GateSubcommandPath = keyof typeof GATE_SUBCOMMAND_ROWS;
 
 const ROWS = {
-  gate: { impl: "ts", summary: "Gate receipts on tracker issues (record, skip, check, monotone, schema, linear-review, ci); not feature flags" },
+  gate: { impl: "ts", summary: "Gate receipts on tracker issues (record, skip, check, monotone, schema, linear-review, parity, ci); not feature flags" },
   surface: { impl: "ts", summary: "The per-surface kill switch and the unlock roll-up (lock, unlock, digest)" },
   "gate record": {
     summary: "Append a gate-receipt@v2 comment to an issue (or gate-receipt@v3 when stamped with --mandate)",
@@ -338,6 +354,11 @@ export function gateRows(defaults: Pick<GateDefaults, "subcommands" | "gateSumma
 /** `eris gate linear-review`'s handler with distribution defaults and optional test deps; its code loads on the first call. */
 export function linearReviewHandler(defaults: GateDefaults = {}, deps: LinearReviewDeps = {}): VerbHandler {
   return async (args, ctx) => (await import("./linear-review")).linearReviewHandler(defaults, deps)(args, ctx);
+}
+
+/** `eris gate parity`'s handler with distribution defaults and optional test deps; its code loads on the first call. */
+export function parityHandler(defaults: GateDefaults = {}, deps: ParityDeps = {}): VerbHandler {
+  return async (args, ctx) => (await import("./parity")).parityHandler(defaults, deps)(args, ctx);
 }
 
 /** The gate plugin, with what the build supplies. */
