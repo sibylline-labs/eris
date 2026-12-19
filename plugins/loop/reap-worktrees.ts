@@ -5,7 +5,12 @@
  *  - a worktree is removed only when it is a directory, no process has its cwd inside it, no working
  *    loop runs in it, `git status --porcelain` is clean, no pull request on its branch is open, and its
  *    branch has a closed or merged pull request or its HEAD is an ancestor of `origin/main` or `main`;
- *  - removal is `git worktree remove <path>`, never `--force`, so git itself refuses a dirty or locked tree;
+ *  - removal is `git worktree remove <path>` under a ten-minute deadline (a large tree outlives the
+ *    default child deadline, and a kill mid-removal leaves the tree half-deleted), so git itself refuses
+ *    a dirty or locked tree;
+ *  - a tree whose only status entries are unstaged deletions (` D`) is a removal an earlier deadline cut
+ *    short: every deleted file is still in `HEAD`, so nothing is lost, and removal resumes with a single
+ *    `--force` (which still refuses a locked tree) once the tree passes the same merged checks;
  *  - a worktree path that is gone is counted `pruned_missing` and pruned (`git worktree prune`), never removed;
  *  - per-worktree inspection runs through the SDK's bounded `runPool`; removals and prunes run one at a
  *    time, in listing order.
@@ -103,8 +108,8 @@ export function discoverRepoRoots(
 }
 
 /** A child's exit code and output; one that never ran reads as code 1 with its reason on stderr. */
-async function git(run: Run, argv: readonly string[], cwd?: string): Promise<{ code: number; stdout: string; stderr: string }> {
-  const r = await runChild(run, argv, cwd !== undefined ? { cwd } : {});
+async function git(run: Run, argv: readonly string[], cwd?: string, timeoutMs?: number): Promise<{ code: number; stdout: string; stderr: string }> {
+  const r = await runChild(run, argv, { ...(cwd !== undefined ? { cwd } : {}), ...(timeoutMs !== undefined ? { timeoutMs } : {}) });
   return r.kind === "exited" ? r : { code: 1, stdout: "", stderr: r.why };
 }
 
@@ -149,6 +154,15 @@ export function parseWorktreesPorcelain(text: string): ReadonlyArray<Readonly<Re
   return entries;
 }
 
+/** `git worktree remove` outlives `CHILD_TIMEOUT_MS` on a large tree; killing it mid-way is what leaves a tree half-deleted. */
+export const REMOVE_TIMEOUT_MS = 600_000;
+
+/** Every `git status --porcelain` line is an unstaged deletion: the footprint of a `git worktree remove` that was cut short. */
+export const isInterruptedRemoval = (porcelain: string): boolean => {
+  const lines = porcelain.split(/\r?\n/).filter((l) => l !== "");
+  return lines.length > 0 && lines.every((l) => l.startsWith(" D "));
+};
+
 const within = (candidate: string, root: string): boolean => candidate === root || candidate.startsWith(root + sep);
 const PrRow = Schema.Struct({ state: Schema.optionalKey(Schema.NullOr(Schema.String)) });
 
@@ -171,7 +185,7 @@ async function isAncestorOfMain(run: Run, wt: string): Promise<boolean> {
 }
 
 type Kept = Exclude<keyof WorktreeReapSummary, "removed" | "failed">;
-type Verdict = { readonly keep: Kept } | { readonly remove: string } | null;
+type Verdict = { readonly keep: Kept } | { readonly remove: string; readonly resume?: true } | null;
 
 interface InspectCtx {
   readonly gh: string | null;
@@ -191,11 +205,12 @@ async function inspect(run: Run, wt: Readonly<Record<string, string>>, ctx: Insp
   if (ctx.busy.some((b) => within(b, real))) return { keep: "kept_busy" };
   if (ctx.working.some((w) => within(w, real))) return { keep: "kept_working_loop" };
   const st = await git(run, ["git", "status", "--porcelain"], path);
-  if (st.code !== 0 || st.stdout.trim() !== "") return { keep: "kept_dirty" };
+  const resume = st.code === 0 && isInterruptedRemoval(st.stdout);
+  if (st.code !== 0 || (st.stdout.trim() !== "" && !resume)) return { keep: "kept_dirty" };
   const states = await prStates(run, ctx.gh, ctx.slug, (wt.branch ?? "").replace(/^refs\/heads\//, ""), ctx.root);
   if (states.includes("OPEN")) return { keep: "kept_open_pr" };
-  if (states.length > 0) return { remove: `pr:${states.join(",")}` };
-  return (await isAncestorOfMain(run, path)) ? { remove: "on-main" } : { keep: "kept_unmerged" };
+  if (states.length > 0) return { remove: `pr:${states.join(",")}`, ...(resume ? { resume: true as const } : {}) };
+  return (await isAncestorOfMain(run, path)) ? { remove: "on-main", ...(resume ? { resume: true as const } : {}) } : { keep: "kept_unmerged" };
 }
 
 /** Remove (or, dry-run, list) every finished worktree under `roots`; each action is a line on `out`. */
@@ -222,13 +237,13 @@ export async function reapWorktrees(
         continue;
       }
       const wt = wts[i]!;
-      const label = `${wt.worktree} (${(wt.branch ?? "").replace(/^refs\/heads\//, "") || "detached"}, ${v.remove})`;
+      const label = `${wt.worktree} (${(wt.branch ?? "").replace(/^refs\/heads\//, "") || "detached"}, ${v.remove}${v.resume ? ", resuming interrupted removal" : ""})`;
       if (input.dryRun) {
         input.out.push(`dry-run: remove worktree ${label}`);
         n.removed += 1;
         continue;
       }
-      const rm = await git(run, ["git", "worktree", "remove", wt.worktree!], root);
+      const rm = await git(run, ["git", "worktree", "remove", ...(v.resume ? ["--force"] : []), wt.worktree!], root, REMOVE_TIMEOUT_MS);
       if (rm.code === 0) {
         input.out.push(`removed worktree ${label}`);
         n.removed += 1;

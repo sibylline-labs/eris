@@ -111,6 +111,22 @@ describe("eris loop reap", () => {
     );
   });
 
+  // admits: boundary-io: the half-deleted tree is a real git worktree with files rm'd the way a killed `git worktree remove` leaves it; no cheaper rung reproduces git's own refusal of that tree.
+  it("resumes a removal an earlier deadline cut short, and keeps a tree with anything beyond deletions", async () => {
+    /** When a merged worktree left half-deleted by a killed `git worktree remove` stays `kept_dirty` forever, reap never frees it; when a deletion plus an untracked file is treated as interrupted, reap destroys work: observed on the worktree list and the directories. */
+    for (const name of ["wt-half", "wt-half-untracked"]) {
+      git(w.repo, "worktree", "add", "-q", wt(name), "-b", name);
+      rmSync(join(wt(name), "a.txt"));
+    }
+    writeFileSync(join(wt("wt-half-untracked"), "scratch.txt"), "uncommitted\n");
+    const r = await loop(w, ["reap", "--repo", w.repo]);
+    expect(r.rc).toBe(0);
+    expect(r.stdout).toContain(`removed worktree ${wt("wt-half")} (wt-half, on-main, resuming interrupted removal)\n`);
+    expect(existsSync(wt("wt-half"))).toBe(false);
+    expect(existsSync(wt("wt-half-untracked"))).toBe(true);
+    expect(worktrees()).toContain(wt("wt-half-untracked"));
+  });
+
   it("releases no session-bound claim when the session listing cannot be read", async () => {
     /** When an unreadable `claude agents` reads as "no sessions", reap frees the claim of every loop still working: observed on the gateway's claims. */
     await sessions();
