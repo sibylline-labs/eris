@@ -311,7 +311,7 @@ declare const _default: import("../../src/sdk").ErisPlugin<{
     readonly "socrates consult": {
         readonly summary: "Print a living doc, or a brief of several, from the Socrates endpoint";
         readonly json: true;
-        readonly usage: "[--canon | --practices | --brief] [--project <name>]";
+        readonly usage: "[--canon | --practices | --brief] [--project <name>] [--index | --raw] [--get <ref>...] [--query <text>] [--section <name>...]";
         readonly flags: readonly [{
             readonly name: "--canon";
             readonly takesValue: false;
@@ -329,6 +329,31 @@ declare const _default: import("../../src/sdk").ErisPlugin<{
             readonly takesValue: true;
             readonly valueName: "name";
             readonly summary: "The enrolled project; required when the org enrols several";
+        }, {
+            readonly name: "--index";
+            readonly takesValue: false;
+            readonly summary: "Print a one-line index of active entries (plus 1-Pager intact)";
+        }, {
+            readonly name: "--raw";
+            readonly takesValue: false;
+            readonly summary: "Print verbatim Linear markdown including sources, metadata and superseded entries";
+        }, {
+            readonly name: "--get";
+            readonly takesValue: true;
+            readonly repeatable: true;
+            readonly valueName: "ref";
+            readonly summary: "Fetch specific entries by ID or 8-hex hash (repeatable or comma-separated)";
+        }, {
+            readonly name: "--query";
+            readonly takesValue: true;
+            readonly valueName: "text";
+            readonly summary: "Filter active entries matching all whitespace-separated terms";
+        }, {
+            readonly name: "--section";
+            readonly takesValue: true;
+            readonly repeatable: true;
+            readonly valueName: "name";
+            readonly summary: "Filter active entries whose section heading contains this text";
         }];
     };
     readonly "socrates export-review": {

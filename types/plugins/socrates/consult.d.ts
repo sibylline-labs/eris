@@ -2,18 +2,23 @@
  * consult.ts — `eris socrates consult [--canon|--practices|--brief]`, loaded only when `eris socrates
  * consult` dispatches (./submit.ts routes the group).
  *
- * Reads living docs from the Socrates endpoint, whole, and prints their markdown for the local agent
- * to read or grep as it likes. `--canon` and `--practices` are one GET of the gateway's consult route
- * each; `--brief` is the client-side bundle of six (the route set has no brief route), and a bare
- * `consult` is a brief.
+ * Reads living docs from the Socrates endpoint and renders them for the local agent:
+ *   - Default (compact): active entries only (ID/hash, title, statement, active amendments, plus any
+ *     `## Open conflicts`), stripping `sources:`, dates, `scope:`, `superseded-by:`, and `## Superseded`.
+ *     Unstructured prose docs (`one_pager`) pass through intact.
+ *   - `--index`: one-line index per active entry (plus `one_pager` intact) for two-step discovery.
+ *   - `--get <ref>...`, `--query <text>`, `--section <name>...`: deterministic client-side selection
+ *     across the read docs.
+ *   - `--raw`: verbatim Linear markdown as stored (for provenance/audit).
  *
  * Invariants:
- *   - Nothing leaves the machine before `eris/outbound-scan` has run over the request: a gitleaks hit
- *     refuses it (`socrates-secret-detected`). The request is the contract's parse of `{doc, project?}`.
+ *   - Nothing leaves the machine before `eris/outbound-scan` has run over the request and filter
+ *     arguments: a gitleaks hit refuses it (`socrates-secret-detected`).
  *   - A consult is a read: a GET with a query and no body (./client.ts types the two apart), one
  *     attempt per doc, no retry, no state kept.
  *   - Doc text reaches stdout only through `renderSection`, which strips terminal controls
- *     (`printableMarkdown`). `--output json` carries the server's text unmodified, as JSON.
+ *     (`printableMarkdown`). Plain `--output json` (no view/filter flags) carries the server's text
+ *     unmodified, as JSON.
  *   - A reply must be the doc that was asked for; one that names another doc is `socrates-bad-response`.
  *   - Output is held back until every doc is read: a refusal that aborts a brief prints no half-brief.
  *   - A brief skips a doc only when the endpoint says it is not there (404, 409) and says so on stderr
@@ -25,9 +30,9 @@ import { type SocratesDeps } from "./client";
 import { type SocratesDocKind } from "./socrates-contract.v1.verbs";
 type DocKind = typeof SocratesDocKind.Type;
 /** WARN lines this module prints; each has a docs/ERRORS.md heading. */
-export type SocratesWarnSlug = "socrates-doc-unavailable";
+export type SocratesWarnSlug = "socrates-doc-unavailable" | "socrates-ref-not-found";
 /** The brief's docs, in the order they print: Canon outranks the project docs; Practices come last. */
 export declare const BRIEF_DOCS: readonly DocKind[];
-export declare const CONSULT_USAGE = "Usage: eris socrates consult [--canon | --practices | --brief] [--project <name>]\n\nRead living docs from the Socrates endpoint, whole, and print their markdown.\n\n  --canon            the org's Canon doc\n  --practices        the project's Practices doc\n  --brief            Canon, then the project's 1-Pager, Load-Bearing Decisions, Key Assumptions,\n                     Retro Findings and Practices, each under a '<!-- eris socrates consult: <doc>\n                     <url> -->' line (the default when no flag is given)\n  --project <name>   the enrolled project; required when the org enrols several\n\nA doc the org does not have is skipped in a brief with a WARN naming it (and the settings link when the\nendpoint sent one); a brief that read nothing fails. '--canon' with no Canon doc chosen fails with the\nlink to the setting. Doc text is shown with terminal control characters removed.\n\n--output json prints {docs: [{doc, title, url, markdown, fetched_at, contract_version}], unavailable:\n[{doc, status, code, detail, settings?}], contract_version}.\n\nSign in first with 'eris login'.\n";
+export declare const CONSULT_USAGE = "Usage: eris socrates consult [--canon | --practices | --brief] [--project <name>] [--index | --raw] [--get <ref>...] [--query <text>] [--section <name>...]\n\nRead living docs from the Socrates endpoint and print active entries (compact by default).\n\n  --canon              the org's Canon doc\n  --practices          the project's Practices doc\n  --brief              Canon, then the project's 1-Pager, Load-Bearing Decisions, Key Assumptions,\n                       Retro Findings and Practices, each under a '<!-- eris socrates consult: <doc>\n                       <url> -->' line (the default when no flag is given)\n  --project <name>     the enrolled project; required when the org enrols several\n  --index              one-line index per active entry (1-Pager intact) for progressive lookup\n  --raw                verbatim Linear markdown including sources, metadata and superseded entries\n  --get <ref>          fetch specific entries by ID or 8-hex hash (repeatable or comma-separated)\n  --query <text>       filter active entries matching all whitespace-separated terms\n  --section <name>     filter active entries whose section heading contains this text (repeatable)\n\nCompact text output omits '## Superseded' and metadata lines (sources, scope, dates) while keeping\nentry IDs/hashes, statements, active amendments and '## Open conflicts'. Combine '--get <ref>' with\n'--raw' to inspect full sources for one entry.\n\nA doc the org does not have is skipped in a brief with a WARN naming it (and the settings link when the\nendpoint sent one); a brief that read nothing fails. '--canon' with no Canon doc chosen fails with the\nlink to the setting. Doc text is shown with terminal control characters removed.\n\n--output json prints {docs: [{doc, title, url, markdown, fetched_at, contract_version}], unavailable:\n[{doc, status, code, detail, settings?}], contract_version}. With --index, --get, --query or --section,\neach doc carries its projected markdown and entries, plus view and missing_refs at top level.\n\nSign in first with 'eris login'.\n";
 export declare function runConsult(args: string[], ctx: VerbContext, deps?: SocratesDeps): Promise<number>;
 export {};

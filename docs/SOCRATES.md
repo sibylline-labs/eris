@@ -10,7 +10,8 @@ see [YAK.md](YAK.md#more-than-one-org-repoorg-and-eris-whoami)). `classify`, `di
 `policy --cached` run locally with no network request.
 
 ```
-eris socrates consult       [--canon | --practices | --brief] [--project <name>] [--output json]
+eris socrates consult       [--canon | --practices | --brief] [--project <name>] [--index | --raw]
+                            [--get <ref>...] [--query <text>] [--section <name>...] [--output json]
 eris socrates classify      (--title <text> --statement <text> --source <url> [--kind <kind>] [--project <name>]
                              --answer <q>=<a>... | --request <json>) [--override <gate>=<reason>]... [--output json]
 eris socrates submit        --title <text> --statement <text> --source <url> [--kind <kind>] [--project <name>]
@@ -34,11 +35,14 @@ for the exact bare JSON shapes.
 ## `consult`
 
 ```bash
-eris socrates consult [--canon | --practices | --brief] [--project <name>] [--output json]
+eris socrates consult [--canon | --practices | --brief] [--project <name>] \
+  [--index | --raw] [--get <ref>...] [--query <text>] [--section <name>...] [--output json]
 ```
 
-Reads living docs whole from the Socrates endpoint and prints their markdown (terminal control
-characters removed; newlines and tabs preserved):
+Reads living docs from the Socrates endpoint and prints active entries (terminal control characters
+removed; newlines and tabs preserved). Default text output is **compact**: entry handles, titles,
+statements, active amendments and `## Open conflicts` are kept while `sources:`, dates, `scope:` and
+`## Superseded` are omitted (prose docs such as the 1-Pager pass through intact):
 
 | Flag | What it prints |
 |---|---|
@@ -46,6 +50,11 @@ characters removed; newlines and tabs preserved):
 | `--canon` | The org's Canon document only; fails with a link to settings if no Canon doc is chosen |
 | `--practices` | The project's Practices document only |
 | `--project <name>` | The enrolled project; required when the org enrols more than one project |
+| `--index` | One-line index per active entry (`[ID \| hash] title`), with the 1-Pager intact, for progressive lookup |
+| `--raw` | Verbatim Linear markdown including `sources:`, metadata and `## Superseded` (combines with `--get` to inspect full provenance for specific entries) |
+| `--get <ref>` | Specific entries matching an ID or 8-hex hash (repeatable or comma-separated); unknown refs emit a `WARN` (`socrates-ref-not-found`) |
+| `--query <text>` | Active entries matching all whitespace-separated terms (case-insensitive across handle, section, title and statements) |
+| `--section <name>` | Active entries whose `##` section heading contains `<name>` (case-insensitive, repeatable) |
 
 In a `--brief`, a doc the org does not hold yet is skipped with a `WARN` on stderr (and listed under
 `unavailable` in `--output json`); the command exits `0` while at least one doc was read, and fails

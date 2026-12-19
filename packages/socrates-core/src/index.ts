@@ -22,6 +22,7 @@ export {
   type VerifiedBody,
   type WriteResult,
 } from "./doc-surgery";
+export * from "./consult-view";
 export * from "./entry-id";
 export * from "./issue-entry";
 export * from "./match";
