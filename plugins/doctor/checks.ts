@@ -299,6 +299,12 @@ const usageProjectScaffolding: Check = {
       const u = c.deps.usage();
       const missing = u.topProjects.filter((p) => p.path !== null && !p.hasClaudeMd);
       const bloated = u.topProjects.filter((p) => p.hasClaudeMd && p.claudeMdLines > 350);
+      const noGit = u.topProjects.filter((p) => p.path !== null && !p.hasGit && p.largestSourceLines > 0);
+      const noLintOrCheck = u.topProjects.filter(
+        (p) => p.path !== null && p.largestSourceLines > 0 && !p.hasLinter && !p.hasTypecheck && !p.hasVerifyScript,
+      );
+      const monoliths = u.topProjects.filter((p) => p.largestSourceLines >= 800 && p.largestSourceFile !== null);
+
       const evidence: string[] = [];
       for (const p of missing.slice(0, 3)) {
         evidence.push(`${p.name} (${p.quotaSharePct}% of burn) has no CLAUDE.md — every new chat re-discovers the codebase`);
@@ -306,17 +312,26 @@ const usageProjectScaffolding: Check = {
       for (const p of bloated.slice(0, 2)) {
         evidence.push(`${p.name} has a ${p.claudeMdLines}-line CLAUDE.md loaded on every single turn`);
       }
+      for (const p of noGit.slice(0, 2)) {
+        evidence.push(`${p.name} has no git repository — broken edits have no one-step rollback safety net`);
+      }
+      for (const p of noLintOrCheck.slice(0, 2)) {
+        evidence.push(`${p.name} has no linter, typecheck, or verify script — Claude relies on manual trial and error`);
+      }
+      for (const p of monoliths.slice(0, 2)) {
+        evidence.push(`${p.name}: ${p.largestSourceFile} is ${p.largestSourceLines} lines — giant files burn quota and invite regressions`);
+      }
       if (!u.settings.hasSessionGuardHook && u.sessionsScanned > 0) {
         evidence.push("no local session-guard hook installed in ~/.claude/settings.json to warn Claude before context bloats or loops");
       }
       if (evidence.length === 0) {
-        return pass("top projects have concise CLAUDE.md guidance and session guardrails are in place");
+        return pass("top projects have concise CLAUDE.md guidance, lint/verify harness, and session guardrails in place");
       }
       return {
         status: "warn",
-        summary: `${missing.length > 0 ? `${missing.length} top project(s) lack CLAUDE.md` : "agent guardrails can be tightened"}`,
+        summary: `${missing.length > 0 ? `${missing.length} top project(s) lack CLAUDE.md` : "project harness and agent guardrails can be tightened"}`,
         evidence,
-        fix: "Add a concise (<120-line) CLAUDE.md to your main project and install the local eris-doctor guard hook so Claude stays on track automatically.",
+        fix: "Add a concise (<100-line) CLAUDE.md, wire a fast lint/typecheck `check` command (plus git checkpoints), and install the local eris-doctor guard hook.",
       };
     }),
 };

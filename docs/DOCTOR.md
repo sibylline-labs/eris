@@ -27,7 +27,7 @@ through the outbound secret scrubber before truncation.
 | `usage.cache-churn` | Repeated mid-session cold cache rewrites (≥15k tokens), often from returning to large chats after an idle break |
 | `usage.context-tax` | High turn-1 baseline context (≥40k tokens), many enabled MCP servers, or oversized raw tool dumps (≥12k chars) |
 | `usage.thrash-loops` | Same file edited ≥5 times in one session, high tool error rates, or high user correction/retry rates |
-| `usage.project-scaffolding` | Top active projects missing a concise `CLAUDE.md`, oversized `CLAUDE.md` (>350 lines), or no local session-guard hook |
+| `usage.project-scaffolding` | Top active projects missing a concise `CLAUDE.md`, git repo, linter/typecheck/verify script, oversized `CLAUDE.md` (>350 lines), monolith source files (≥800 lines), or no local session-guard hook |
 
 ### Machine, org & repo health (`--usage` skips these)
 

@@ -92,6 +92,8 @@ describe("eris doctor --usage", () => {
     sb = sandbox("eris-doctor-usage-");
     const gameDir = join(sb.dir, "space-game");
     mkdirSync(gameDir, { recursive: true });
+    // 900-line monolith with no git, linter, typecheck or verify script.
+    writeFileSync(join(gameDir, "game.js"), Array.from({ length: 900 }, (_, i) => `const x${i} = ${i};`).join("\n"));
     const projDir = join(sb.home, ".claude", "projects", "-tmp-space-game");
     mkdirSync(projDir, { recursive: true });
     writeFileSync(
@@ -143,7 +145,16 @@ describe("eris doctor --usage", () => {
         thrash_sessions: number;
         remote_control_sessions: number;
         top_sessions: Array<{ sample_prompts: string[]; max_same_file_edits: number; thrashed_file: string }>;
-        top_projects: Array<{ name: string; has_claude_md: boolean }>;
+        top_projects: Array<{
+          name: string;
+          has_claude_md: boolean;
+          has_git: boolean;
+          has_linter: boolean;
+          has_typecheck: boolean;
+          has_verify_script: boolean;
+          largest_source_file: string | null;
+          largest_source_lines: number;
+        }>;
       };
     };
 
@@ -159,7 +170,16 @@ describe("eris doctor --usage", () => {
     expect(doc.usage.remote_control_sessions).toBe(1);
     expect(doc.usage.top_sessions[0]!.max_same_file_edits).toBe(6);
     expect(doc.usage.top_sessions[0]!.thrashed_file).toBe("player.ts");
-    expect(doc.usage.top_projects[0]).toMatchObject({ name: "space-game", has_claude_md: false });
+    expect(doc.usage.top_projects[0]).toMatchObject({
+      name: "space-game",
+      has_claude_md: false,
+      has_git: false,
+      has_linter: false,
+      has_typecheck: false,
+      has_verify_script: false,
+      largest_source_file: "game.js",
+      largest_source_lines: 900,
+    });
     expect(res.stdout).not.toContain(fakeSecret);
 
     const byId = new Map(doc.checks.map((c) => [c.id, c.status]));
@@ -258,13 +278,16 @@ describe("eris doctor flags and --fix", () => {
     const match = /python3 - <<'PY'\n([\s\S]*?)\nPY/.exec(skillMd);
     expect(match).not.toBeNull();
 
+    const gameDir = join(sb.dir, "vibe-game");
+    mkdirSync(gameDir, { recursive: true });
+    writeFileSync(join(gameDir, "main.ts"), Array.from({ length: 850 }, (_, i) => `export const v${i} = ${i};`).join("\n"));
     const projDir = join(sb.home, ".claude", "projects", "-tmp-vibe-game");
     mkdirSync(projDir, { recursive: true });
     const fakeSecret = ["sk", "-ant-secret1234567890abcdef"].join("");
     writeFileSync(
       join(projDir, "game.jsonl"),
       makeJsonl({
-        cwd: join(sb.dir, "vibe-game"),
+        cwd: gameDir,
         prompts: [`make the boss fight harder ${fakeSecret}`],
         turns: [{ id: "m1", model: "claude-fable-5-2", chunks: 3, cacheRead: 90_000, output: 200 }],
       }),
@@ -279,7 +302,33 @@ describe("eris doctor flags and --fix", () => {
     expect({ code: run.exitCode, stderr: run.stderr.toString("utf8") }).toEqual({ code: 0, stderr: "" });
     const stdout = run.stdout.toString("utf8");
     expect(stdout).not.toContain(fakeSecret);
-    const out = JSON.parse(stdout) as { usage: { sessions_scanned: number; total_turns: number; heavy_share_pct: number } };
+    const out = JSON.parse(stdout) as {
+      usage: {
+        sessions_scanned: number;
+        total_turns: number;
+        heavy_share_pct: number;
+        top_projects: Array<{
+          name: string;
+          has_git: boolean;
+          has_linter: boolean;
+          largest_source_file: string | null;
+          largest_source_lines: number;
+        }>;
+      };
+    };
     expect(out.usage).toMatchObject({ sessions_scanned: 1, total_turns: 1, heavy_share_pct: 100 });
+    expect(out.usage.top_projects[0]).toMatchObject({
+      name: "vibe-game",
+      has_git: false,
+      has_linter: false,
+      largest_source_file: "main.ts",
+      largest_source_lines: 850,
+    });
+
+    // Disclosed engineering-harness reference exists and is linked from SKILL.md (relative + URL fallback).
+    const harnessRef = readFileSync(join(REPO, "skills", "eris-doctor", "references", "agentic-harness.md"), "utf8");
+    expect(harnessRef).toContain("control ladder");
+    expect(skillMd).toContain("references/agentic-harness.md");
+    expect(skillMd).toContain("https://raw.githubusercontent.com/sibylline-labs/eris/main/skills/eris-doctor/references/agentic-harness.md");
   });
 });
