@@ -13,12 +13,15 @@ import { HeraCli, type ErisError } from "@sibylline-labs/hera/cli";
 import { HeraSchema } from "@sibylline-labs/hera/core";
 import {
   bindRows,
+  checkForUpdate,
+  DOCTOR_TIMEOUT_MS,
   erisHome,
   nearestErisYaml,
   readEnv,
   readYaksFileConfigSync,
   renderFailureBlock,
   runErisVerb,
+  updateTarget,
   type VerbHandler,
 } from "../../src/cli/gateway";
 import {
@@ -196,6 +199,10 @@ export const runDoctor: VerbHandler = async (args, ctx) => {
         now,
       });
       return cachedUsage;
+    },
+    update: () => {
+      const target = updateTarget(ctx.session?.cli.registry ?? {});
+      return checkForUpdate({ target, env: ctx.env, lookup: true, timeoutMs: DOCTOR_TIMEOUT_MS });
     },
     now: () => now,
     home,

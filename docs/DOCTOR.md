@@ -33,6 +33,7 @@ through the outbound secret scrubber before truncation.
 
 | Check | Scope | What it catches |
 |---|---|---|
+| `install.update-available` | `machine` | This eris build is behind the latest release (warns with the update command; looks up at most daily, see [UPDATE.md](UPDATE.md#the-update-notice)) |
 | `install.env-overrides` | `machine` | `ERIS_YAKS_TOKEN`, `ERIS_YAKS_URL`, or `ERIS_ORG` overriding a signed-in `~/.eris/yaks.json` |
 | `install.token-file-mode` | `machine` | Permissive `~/.eris/yaks.json` file mode (repaired by `--fix` to `0600`); passes cleanly in local-only mode when not signed in |
 | `identity.token` | `org` | Signed-in bearer verification via `eris whoami` (runs only for signed-in orgs) |

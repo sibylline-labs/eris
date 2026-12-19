@@ -125,7 +125,14 @@ export async function runTsVerb(
     const load = handlers[verb];
     if (!load) throw new Error(`no TypeScript handler for '${verb}'`);
     const handler = await load();
-    return await handler(parsed.argv.slice(1), { ...ctx, format: parsed.format, ...(session !== undefined ? { session } : {}) });
+    const rc = await handler(parsed.argv.slice(1), { ...ctx, format: parsed.format, ...(session !== undefined ? { session } : {}) });
+    // After the verb has written everything: the notice never delays or reorders its output.
+    // Loaded only for an interactive text run, so a piped or scripted command pays nothing.
+    if (parsed.format === "text" && rc === 0 && (ctx.stderr as { isTTY?: boolean }).isTTY === true) {
+      const { printUpdateNotice } = await import("./update-check");
+      await printUpdateNotice({ verb, format: parsed.format, rc, env: ctx.env, stderr: ctx.stderr, registry: rows, help: asksForHelp(parsed.argv) });
+    }
+    return rc;
   } catch (e) {
     if (e instanceof CliExit) return e.code;
     const block = missingDependencyBlock(e, ctx.erisDir);

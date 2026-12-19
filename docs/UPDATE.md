@@ -61,6 +61,31 @@ It reads nothing, fetches nothing, changes nothing, and exits `0`. It takes no f
 `eris --output json update` prints `{"current":"v0.3.0","commands":[…]}`: this build's
 version and the same three commands, in the same order.
 
+## The update notice
+
+An interactive run tells you when a newer release exists. After a command finishes
+successfully, eris prints one line to stderr:
+
+```
+eris v0.3.0 -> v0.4.0: a newer release is available. Update with: bun add -g @sibylline-labs/eris@latest
+```
+
+The latest release is looked up at most once every 24 hours and kept in
+`~/.eris/update-check.json`; every other run reads that file and makes no request. An npm
+build asks the npm registry. A distribution whose `update` is `RELEASE_UPDATE` asks the GitHub
+releases of its `releaseRepo` and names `eris update` as the command. A lookup runs after the
+command's own output, under a 1.5 second deadline, and a failed one is not repeated for an hour.
+
+No notice, and no request, when:
+
+- stderr is not a terminal, or `--output json` is set;
+- the command failed, asked for `--help`, or is `--version`, `completion`, `update` or `doctor`;
+- the build is `dev` or a `-local.*` build (a checkout has no release to compare with);
+- `CI` or `ERIS_NO_UPDATE_CHECK` is set to anything non-empty.
+
+`eris doctor` reports the same status as `install.update-available` (a warning with the
+update command when the build is behind), looking up when the cache is stale.
+
 ## The release `eris update` (distributions)
 
 A distribution that publishes compiled binaries to GitHub releases composes a second
