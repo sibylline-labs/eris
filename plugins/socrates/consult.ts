@@ -124,10 +124,18 @@ export async function runConsult(args: string[], ctx: VerbContext, deps: Socrate
   if (read.length === 0 && first !== undefined) refuse(ctx, first.problem, first.call);
 
   const slug: SocratesWarnSlug = "socrates-doc-unavailable";
+  const absent: DocKind[] = [];
   for (const { doc, problem } of skipped) {
     const settings = problem._links?.settings?.href;
+    if (brief && problem.status === 404 && problem.code === "not_found" && settings === undefined) {
+      absent.push(doc);
+      continue;
+    }
     const why = settings !== undefined ? `open ${printable(settings)} to change the setting` : printable(problem.detail);
     ctx.stderr.write(renderWarnLines(`${doc} is unavailable (HTTP ${problem.status} ${printable(problem.code)}): ${why}`, slug));
+  }
+  if (absent.length > 0) {
+    ctx.stderr.write(renderWarnLines(`absent docs (not created yet): ${absent.join(", ")}`, slug));
   }
 
   if (ctx.format === "json") {

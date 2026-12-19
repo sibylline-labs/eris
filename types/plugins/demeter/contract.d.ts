@@ -138,6 +138,15 @@ export declare const DemeterTemplateList: Schema.$Array<Schema.Struct<{
     readonly created_at: Schema.String;
     readonly updated_at: Schema.String;
 }>>;
+export declare const DemeterGithubInstallation: Schema.Struct<{
+    readonly installation_id: Schema.Number;
+    readonly account: Schema.String;
+    readonly bound_at: Schema.String;
+    readonly suspended: Schema.Boolean;
+    readonly installed_repos: Schema.$Array<Schema.String>;
+    readonly allowed_repos: Schema.$Array<Schema.String>;
+}>;
+export type DemeterGithubInstallation = typeof DemeterGithubInstallation.Type;
 export declare const DemeterGithubView: Schema.Struct<{
     readonly installation: Schema.NullOr<Schema.Struct<{
         readonly installation_id: Schema.Number;
@@ -147,8 +156,20 @@ export declare const DemeterGithubView: Schema.Struct<{
         readonly installed_repos: Schema.$Array<Schema.String>;
         readonly allowed_repos: Schema.$Array<Schema.String>;
     }>>;
+    readonly installations: Schema.optionalKey<Schema.$Array<Schema.Struct<{
+        readonly installation_id: Schema.Number;
+        readonly account: Schema.String;
+        readonly bound_at: Schema.String;
+        readonly suspended: Schema.Boolean;
+        readonly installed_repos: Schema.$Array<Schema.String>;
+        readonly allowed_repos: Schema.$Array<Schema.String>;
+    }>>>;
+    readonly installed_repos: Schema.optionalKey<Schema.$Array<Schema.String>>;
+    readonly allowed_repos: Schema.optionalKey<Schema.$Array<Schema.String>>;
 }>;
 export type DemeterGithubView = typeof DemeterGithubView.Type;
+/** Every bound GitHub App installation in `view`, falling back to `installation` for older servers. */
+export declare const githubInstallationsOf: (view: DemeterGithubView) => ReadonlyArray<DemeterGithubInstallation>;
 export declare const DemeterInstallStart: Schema.Struct<{
     readonly authorize_url: Schema.String;
     readonly state: Schema.String;

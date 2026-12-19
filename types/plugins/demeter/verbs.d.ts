@@ -7,10 +7,10 @@ export declare const readVerbArgs: <P extends "demeter" | "demeter connect-githu
         readonly summary: "Operate Demeter cloud agent runs (connect-github, templates, triggers, run, runs, cancel, attach)";
     };
     readonly "demeter connect-github": {
-        readonly summary: "Bind the Demeter GitHub App installation and choose its allowed repos";
+        readonly summary: "Bind Demeter GitHub App installations and choose allowed repos";
     };
     readonly "demeter connect-github status": {
-        readonly summary: "Show the bound installation and its installed and allowed repos";
+        readonly summary: "Show every bound installation and its installed and allowed repos";
         readonly json: true;
         readonly usage: "[--output json]";
     };
@@ -52,7 +52,7 @@ export declare const readVerbArgs: <P extends "demeter" | "demeter connect-githu
         readonly usage: "--code <code> --state <state> --cookie-state <state printed by start> [--installation-id <n>] [--output json]";
     };
     readonly "demeter connect-github repos": {
-        readonly summary: "Replace the allowed-repo list; with no repos, --yes clears it";
+        readonly summary: "Replace the allowed-repo list across every bound organization; with no repos, --yes clears it";
         readonly json: true;
         readonly flags: readonly [{
             readonly name: "--yes";
@@ -64,15 +64,20 @@ export declare const readVerbArgs: <P extends "demeter" | "demeter connect-githu
         readonly usage: "<owner/repo>... | --yes [--output json]";
     };
     readonly "demeter connect-github unbind": {
-        readonly summary: "Unbind the installation and revoke its minted tokens";
+        readonly summary: "Unbind one installation (--installation-id) or every bound installation and revoke its minted tokens";
         readonly json: true;
         readonly flags: readonly [{
+            readonly valueName?: string | undefined;
+            readonly name: "--installation-id";
+            readonly takesValue: true;
+            readonly summary: string;
+        }, {
             readonly name: "--yes";
             readonly takesValue: false;
             readonly alias: "-y";
             readonly summary: "Confirm the change";
         }];
-        readonly usage: "--yes [--output json]";
+        readonly usage: "--installation-id <n> | --yes [--output json]";
     };
     readonly "demeter templates": {
         readonly summary: "Manage the paused per-repo template checkpoints";
@@ -270,10 +275,10 @@ export declare const readVerbArgs: <P extends "demeter" | "demeter connect-githu
         readonly summary: "Operate Demeter cloud agent runs (connect-github, templates, triggers, run, runs, cancel, attach)";
     };
     readonly "demeter connect-github": {
-        readonly summary: "Bind the Demeter GitHub App installation and choose its allowed repos";
+        readonly summary: "Bind Demeter GitHub App installations and choose allowed repos";
     };
     readonly "demeter connect-github status": {
-        readonly summary: "Show the bound installation and its installed and allowed repos";
+        readonly summary: "Show every bound installation and its installed and allowed repos";
         readonly json: true;
         readonly usage: "[--output json]";
     };
@@ -315,7 +320,7 @@ export declare const readVerbArgs: <P extends "demeter" | "demeter connect-githu
         readonly usage: "--code <code> --state <state> --cookie-state <state printed by start> [--installation-id <n>] [--output json]";
     };
     readonly "demeter connect-github repos": {
-        readonly summary: "Replace the allowed-repo list; with no repos, --yes clears it";
+        readonly summary: "Replace the allowed-repo list across every bound organization; with no repos, --yes clears it";
         readonly json: true;
         readonly flags: readonly [{
             readonly name: "--yes";
@@ -327,15 +332,20 @@ export declare const readVerbArgs: <P extends "demeter" | "demeter connect-githu
         readonly usage: "<owner/repo>... | --yes [--output json]";
     };
     readonly "demeter connect-github unbind": {
-        readonly summary: "Unbind the installation and revoke its minted tokens";
+        readonly summary: "Unbind one installation (--installation-id) or every bound installation and revoke its minted tokens";
         readonly json: true;
         readonly flags: readonly [{
+            readonly valueName?: string | undefined;
+            readonly name: "--installation-id";
+            readonly takesValue: true;
+            readonly summary: string;
+        }, {
             readonly name: "--yes";
             readonly takesValue: false;
             readonly alias: "-y";
             readonly summary: "Confirm the change";
         }];
-        readonly usage: "--yes [--output json]";
+        readonly usage: "--installation-id <n> | --yes [--output json]";
     };
     readonly "demeter templates": {
         readonly summary: "Manage the paused per-repo template checkpoints";

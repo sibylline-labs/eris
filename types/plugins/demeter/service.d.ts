@@ -33,7 +33,7 @@ export interface DemeterAdapterShape {
     readonly githubInstallStart: (mode?: "install" | "authorize") => Call<typeof DemeterInstallStart.Type>;
     readonly githubInstallExchange: (body: DemeterExchangeBody) => Call<DemeterGithubView>;
     readonly githubSetRepos: (repos: ReadonlyArray<string>) => Call<DemeterGithubView>;
-    readonly githubUnbind: () => Call<DemeterGithubView>;
+    readonly githubUnbind: (installationId?: number) => Call<DemeterGithubView>;
     readonly listTemplates: () => Call<ReadonlyArray<DemeterTemplate>>;
     readonly warmTemplate: (repo: string) => Call<DemeterTemplate>;
     readonly refreshTemplate: (repo: string) => Call<DemeterTemplate>;

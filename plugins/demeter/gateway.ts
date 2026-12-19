@@ -111,7 +111,8 @@ function gatewayShape(opts: GatewayDemeterOptions): DemeterAdapterShape {
     githubInstallStart: (mode) => post("connect-github start", "/github/install/start", DemeterInstallStart, mode === undefined ? {} : { mode }),
     githubInstallExchange: (body) => post("connect-github exchange", "/github/install/exchange", DemeterGithubView, body),
     githubSetRepos: (repos) => post("connect-github repos", "/github/repos", DemeterGithubView, { repos }),
-    githubUnbind: () => post("connect-github unbind", "/github/installation/unbind", DemeterGithubView),
+    githubUnbind: (installationId) =>
+      post("connect-github unbind", "/github/installation/unbind", DemeterGithubView, installationId === undefined ? {} : { installation_id: installationId }),
     listTemplates: () => get("templates list", "/templates", DemeterTemplateList),
     warmTemplate: (repo) => post("templates warm", "/templates/warm", DemeterTemplate, { repo }),
     refreshTemplate: (repo) => post("templates refresh", "/templates/refresh", DemeterTemplate, { repo }),

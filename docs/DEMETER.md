@@ -8,7 +8,7 @@ eris demeter connect-github status   [--output json]
 eris demeter connect-github start    [--mode install|authorize] [--output json]
 eris demeter connect-github exchange --code <code> --state <state> --cookie-state <state> [--installation-id <n>] [--output json]
 eris demeter connect-github repos    <owner/repo>... | --yes [--output json]
-eris demeter connect-github unbind   --yes [--output json]
+eris demeter connect-github unbind   --installation-id <n> | --yes [--output json]
 eris demeter templates list          [--output json]
 eris demeter templates warm          <owner/repo> [--output json]
 eris demeter templates refresh       <owner/repo> [--output json]
@@ -42,13 +42,13 @@ The server decides who may call and whether a lapsed entitlement admits; eris ap
 
 ## Connecting GitHub
 
-1. `eris demeter connect-github status` inspects the current binding and allowed repositories.
+1. `eris demeter connect-github status` inspects every bound GitHub organization and its installed and allowed repositories.
 2. `eris demeter connect-github start [--mode install|authorize]` prints `authorize_url` and `state` (`--mode` defaults to `install`; pass `authorize` to re-authorize an existing installation). Open the URL.
 3. GitHub's callback carries a `code` (and optionally an `installation_id`). Run
    `eris demeter connect-github exchange --code <code> --state <state from the callback> --cookie-state <state that start printed> [--installation-id <n>]`.
    Take `--cookie-state` from your own `start`, not from the callback: the server compares the two.
-4. `eris demeter connect-github repos <owner/repo>...` replaces the allowed list. With no repos, `--yes` clears it.
-5. `eris demeter connect-github unbind --yes` unbinds the installation and revokes its minted tokens.
+4. `eris demeter connect-github repos <owner/repo>...` replaces the allowed list across every bound organization. With no repos, `--yes` clears it.
+5. `eris demeter connect-github unbind --installation-id <n>` unbinds that installation and revokes its minted tokens (leaving any other bound organizations intact); `unbind --yes` unbinds every installation.
 
 ## Templates
 
