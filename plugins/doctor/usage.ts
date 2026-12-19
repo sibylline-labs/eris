@@ -16,7 +16,7 @@
  */
 
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { basename, join } from "node:path";
+import { basename, join, relative } from "node:path";
 import { redact } from "eris/outbound-scan";
 
 export type ModelTier = "heavy" | "balanced" | "light" | "other";
@@ -65,6 +65,12 @@ export interface ProjectScaffold {
   readonly quotaSharePct: number;
   readonly hasClaudeMd: boolean;
   readonly claudeMdLines: number;
+  readonly hasGit: boolean;
+  readonly hasLinter: boolean;
+  readonly hasTypecheck: boolean;
+  readonly hasVerifyScript: boolean;
+  readonly largestSourceFile: string | null;
+  readonly largestSourceLines: number;
 }
 
 export interface ClaudeSettingsSummary {
@@ -534,21 +540,131 @@ function parseTranscript(file: TranscriptFile): ParsedSession | null {
 const round1 = (n: number): number => Math.round(n * 10) / 10;
 const pct = (part: number, whole: number): number => (whole <= 0 ? 0 : round1((part / whole) * 100));
 
-function inspectProjectScaffold(name: string, path: string | null, sessions: number, quotaSharePct: number): ProjectScaffold {
-  if (path === null || !existsSync(path)) {
-    return { name, path, sessions, quotaSharePct, hasClaudeMd: false, claudeMdLines: 0 };
-  }
-  const candidates = [join(path, "CLAUDE.md"), join(path, "AGENTS.md"), join(path, ".claude", "CLAUDE.md")];
-  for (const c of candidates) {
-    if (!existsSync(c)) continue;
-    try {
-      const lines = readFileSync(c, "utf8").split("\n").length;
-      return { name, path, sessions, quotaSharePct, hasClaudeMd: true, claudeMdLines: lines };
-    } catch {
-      return { name, path, sessions, quotaSharePct, hasClaudeMd: true, claudeMdLines: 0 };
+const SKIP_DIRS = new Set(["node_modules", ".git", "dist", "build", ".next", ".venv", "venv", "target", "vendor", ".turbo", "coverage"]);
+const SOURCE_EXTS = [".ts", ".tsx", ".js", ".jsx", ".mjs", ".py", ".rs", ".go", ".cs", ".gd", ".swift", ".java", ".cpp", ".c"];
+const LINT_CONFIGS = [
+  "biome.json",
+  "biome.jsonc",
+  "oxlint.json",
+  ".oxlintrc.json",
+  "eslint.config.js",
+  "eslint.config.mjs",
+  "eslint.config.ts",
+  ".eslintrc.json",
+  ".eslintrc.js",
+  "ruff.toml",
+  ".ruff.toml",
+  "sgconfig.yml",
+];
+const TYPECHECK_CONFIGS = ["tsconfig.json", "pyrightconfig.json", "mypy.ini", "Cargo.toml", "go.mod"];
+const MAX_SOURCE_SCAN = 150;
+
+function findLargestSourceFile(root: string): { readonly file: string | null; readonly lines: number } {
+  let largestFile: string | null = null;
+  let largestLines = 0;
+  let scanned = 0;
+  const queue: string[] = [root];
+
+  while (queue.length > 0 && scanned < MAX_SOURCE_SCAN) {
+    const dir = queue.shift()!;
+    for (const entry of safeReaddir(dir)) {
+      if (scanned >= MAX_SOURCE_SCAN) break;
+      if (entry.startsWith(".") || SKIP_DIRS.has(entry)) continue;
+      const full = join(dir, entry);
+      const st = safeStat(full);
+      if (st === null) continue;
+      if (st.isDir) {
+        queue.push(full);
+        continue;
+      }
+      if (!st.isFile || !SOURCE_EXTS.some((ext) => entry.endsWith(ext))) continue;
+      scanned += 1;
+      try {
+        const lines = readFileSync(full, "utf8").split("\n").length;
+        if (lines > largestLines) {
+          largestLines = lines;
+          largestFile = relative(root, full);
+        }
+      } catch {
+        // Ignore unreadable source files.
+      }
     }
   }
-  return { name, path, sessions, quotaSharePct, hasClaudeMd: false, claudeMdLines: 0 };
+  return { file: largestFile, lines: largestLines };
+}
+
+function inspectProjectScaffold(name: string, path: string | null, sessions: number, quotaSharePct: number): ProjectScaffold {
+  if (path === null || !existsSync(path)) {
+    return {
+      name,
+      path,
+      sessions,
+      quotaSharePct,
+      hasClaudeMd: false,
+      claudeMdLines: 0,
+      hasGit: false,
+      hasLinter: false,
+      hasTypecheck: false,
+      hasVerifyScript: false,
+      largestSourceFile: null,
+      largestSourceLines: 0,
+    };
+  }
+
+  let hasClaudeMd = false;
+  let claudeMdLines = 0;
+  for (const c of [join(path, "CLAUDE.md"), join(path, "AGENTS.md"), join(path, ".claude", "CLAUDE.md")]) {
+    if (!existsSync(c)) continue;
+    hasClaudeMd = true;
+    try {
+      claudeMdLines = readFileSync(c, "utf8").split("\n").length;
+    } catch {
+      claudeMdLines = 0;
+    }
+    break;
+  }
+
+  const hasGit = existsSync(join(path, ".git"));
+  let hasLinter = LINT_CONFIGS.some((f) => existsSync(join(path, f)));
+  let hasTypecheck = TYPECHECK_CONFIGS.some((f) => existsSync(join(path, f)));
+  let hasVerifyScript = existsSync(join(path, "Makefile"));
+
+  const pkg = readJsonFile(join(path, "package.json"));
+  const scripts = pkg?.scripts;
+  if (scripts !== null && typeof scripts === "object" && !Array.isArray(scripts)) {
+    const keys = Object.keys(scripts);
+    if (keys.some((k) => k === "check" || k === "verify" || k === "lint" || k === "typecheck" || k === "test")) {
+      hasVerifyScript = true;
+    }
+  }
+
+  const pyprojectPath = join(path, "pyproject.toml");
+  if (existsSync(pyprojectPath)) {
+    try {
+      const txt = readFileSync(pyprojectPath, "utf8");
+      if (txt.includes("[tool.ruff]")) hasLinter = true;
+      if (txt.includes("[tool.mypy]") || txt.includes("[tool.pyright]") || txt.includes("[tool.ty]")) hasTypecheck = true;
+      if (txt.includes("[tool.pytest")) hasVerifyScript = true;
+    } catch {
+      // Ignore unreadable pyproject.toml.
+    }
+  }
+
+  const largest = findLargestSourceFile(path);
+  return {
+    name,
+    path,
+    sessions,
+    quotaSharePct,
+    hasClaudeMd,
+    claudeMdLines,
+    hasGit,
+    hasLinter,
+    hasTypecheck,
+    hasVerifyScript,
+    largestSourceFile: largest.file,
+    largestSourceLines: largest.lines,
+  };
 }
 
 export interface AnalyzeUsageOpts {

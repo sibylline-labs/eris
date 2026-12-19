@@ -83,6 +83,12 @@ const ProjectScaffoldSchema = Schema.Struct({
   quota_share_pct: Schema.Number,
   has_claude_md: Schema.Boolean,
   claude_md_lines: Schema.Number,
+  has_git: Schema.Boolean,
+  has_linter: Schema.Boolean,
+  has_typecheck: Schema.Boolean,
+  has_verify_script: Schema.Boolean,
+  largest_source_file: Schema.NullOr(Schema.String),
+  largest_source_lines: Schema.Number,
 });
 
 const UsageSection = Schema.Struct({
@@ -208,6 +214,12 @@ function encodeUsage(u: UsageDigest): typeof UsageSection.Type {
       quota_share_pct: p.quotaSharePct,
       has_claude_md: p.hasClaudeMd,
       claude_md_lines: p.claudeMdLines,
+      has_git: p.hasGit,
+      has_linter: p.hasLinter,
+      has_typecheck: p.hasTypecheck,
+      has_verify_script: p.hasVerifyScript,
+      largest_source_file: p.largestSourceFile,
+      largest_source_lines: p.largestSourceLines,
     })),
   };
 }
