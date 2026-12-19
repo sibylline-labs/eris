@@ -35,7 +35,7 @@ this one, then this session (or the human), and the service appends the verified
 principal of the `eris login` token as the last hop. The session link, when
 there is one, goes in `context_links` for the operator to follow.
 
-`eris ask` also reads the active posture in the org's pulled `doctrine.md` (`eris doctrine path`; none pulled: no doctrine) ([DOCTRINE.md](DOCTRINE.md)):
+`eris ask` also reads the active posture of the policy that governs `--issue`, from the org's pulled tree (none pulled: no doctrine) ([DOCTRINE.md](DOCTRINE.md#scoped-policy)):
 
 - **Two-way timeout**: when `policy.ask.two_way_timeout` is `<n>h` (4–720 h) and
   the ask is `two-way` with a `--recommend`, `create` sends `timeout_hours: <n>`.

@@ -26,8 +26,8 @@ export interface AskActor {
 /** What a build supplies `eris ask`. */
 export interface AskDefaults {
   readonly resolveActor: (ctx: VerbContext, req: { readonly flag?: string | undefined; readonly cwd: string }) => Promise<AskActor>;
-  /** The org's pulled, verified doctrine (null: none pulled), whose `ask` block sets the timeout and the session budget. */
-  readonly pulled: (ctx: VerbContext, req: { readonly cwd: string }) => Promise<Outcome<{ readonly doctrineFile: string } | null>>;
+  /** The doctrine that governs `issue` (null: none pulled), whose `ask` block sets the timeout and the session budget. */
+  readonly pulled: (ctx: VerbContext, req: { readonly cwd: string; readonly issue?: string | undefined }) => Promise<Outcome<{ readonly doctrineFile: string } | null>>;
 }
 
 export const ASK_ROWS = {

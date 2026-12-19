@@ -113,7 +113,7 @@ const session = fn("Acp.session")(function* (a: typeof Args.Type, ctx: VerbConte
     host: process.stdin,
     toHost: (line) => void ctx.stdout.write(line),
     runtime: child,
-    context: (dir) => loadContext({ ...input, cwd: dir }),
+    context: (dir, issue) => loadContext({ ...input, cwd: dir, issue }),
     signedIn: login,
     workspace: (dir) => workspaceOf(git, dir, known),
     recordDoor: (door: Door, dir: string) => recordSignoff({ door, cwd: dir, git, env: ctx.env }),

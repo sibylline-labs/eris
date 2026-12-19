@@ -7,7 +7,10 @@
  *  - Every posture's `policy` is a `GateDoctrinePolicy`, so decoding a bundle enforces the floor.
  *  - `active` names a posture; every `profile_default` names a profile; every posture's effective
  *    remediation loop names a loop; the loops total at most `GATES_LOOPS_MAX_BYTES` UTF-8 bytes.
- *  - An `overrides` layer holds the same floor and cross-references as the postures it layers over.
+ *  - A `layer` override holds the same floor and cross-references as the postures it layers over. What a
+ *    `complete` override or the org's floor (`mandated`) makes of the default is the gateway's to judge on
+ *    a save and to compute on a read: this package resolves no scope (client.ts names the ones that may
+ *    govern, `governingScopes`).
  *  - `bundle_sha` is taken over the decoded values, so keys a lax decode dropped never reach it.
  *  - `renderBundle` is a byte contract: every eris build writes the same files for the same bundle,
  *    so builds on one machine share one tree. `bundleFromFiles` reads those files back to the
@@ -20,6 +23,7 @@ import type * as SchemaIssue from "effect/SchemaIssue";
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import { effectiveRemediate, GateDoctrinePolicy } from "./doctrine";
 import { readBundleSections } from "./file";
+import { GatesMandatedFloor } from "./mandated";
 import { GateProfiles } from "./profile";
 
 /** The policy surface's version. */
@@ -47,18 +51,43 @@ export type GatesPosture = typeof GatesPosture.Type;
 const utf8 = new TextEncoder();
 const loopBytes = (loops: Readonly<Record<string, string>>): number => Object.values(loops).reduce((n, body) => n + utf8.encode(body).length, 0);
 
-/** One scope's layer: a partial policy applied to every posture, and profiles merged by name. */
+const PostureSlug = kebab("a kebab-case posture slug");
+const Postures = kebabKeys(GatesPosture, "kebab-case posture slugs");
+const Loops = kebabKeys(Schema.String, "kebab-case loop slugs");
+
+/**
+ * One scope's override. `complete` runs in place of the org default: what it sets replaces the org's.
+ * `layer` puts a partial `policy` over every posture and merges `profiles` by name. An absent `mode`
+ * reads as `isLayer` does.
+ */
 export const GatesScopeOverride = Schema.Struct({
+  /** Display text; the key holds the identity. */
+  label: Schema.optionalKey(Schema.String),
+  mode: Schema.optionalKey(Schema.Literals(["complete", "layer"])),
+  active: Schema.optionalKey(PostureSlug),
+  postures: Schema.optionalKey(Postures),
   policy: Schema.optionalKey(GateDoctrinePolicy),
   profiles: Schema.optionalKey(GateProfiles),
-});
+  loops: Schema.optionalKey(Loops),
+}).check(
+  Schema.makeFilter((o) => o.mode !== "layer" || (o.active === undefined && o.postures === undefined && o.loops === undefined), {
+    expected: "mode: complete on an override that sets active, postures or loops",
+  }),
+);
 export type GatesScopeOverride = typeof GatesScopeOverride.Type;
 
-/** `repo:<owner/name>` in lowercase, or `srn:<prefix>:<locator>`. */
-const SCOPE_KEY = /^(repo:[a-z0-9](?:[a-z0-9-]{0,38})\/[a-z0-9._-]{1,100}|srn:[a-z_]+:\S+)$/;
+const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
+/** `repo:<owner/name>` or `linear:<team|project>:<uuid>` in lowercase, or `srn:<prefix>:<locator>`. */
+const SCOPE_KEY = new RegExp(`^(repo:[a-z0-9](?:[a-z0-9-]{0,38})/[a-z0-9._-]{1,100}|srn:[a-z_]+:\\S+|linear:(?:team|project):${UUID})$`);
+
+/** Whether an override layers over the org default; any other replaces it. */
+const isLayer = (key: string, o: GatesScopeOverride): boolean =>
+  o.mode === undefined ? !key.startsWith("linear:") && o.active === undefined && o.postures === undefined && o.loops === undefined : o.mode === "layer";
 
 const GatesOverrides = Schema.Record(Schema.String, GatesScopeOverride).check(
-  Schema.makeFilter((r) => Object.keys(r).every((k) => SCOPE_KEY.test(k)), { expected: "scope keys: repo:<owner/name> in lowercase, or srn:<prefix>:<locator>" }),
+  Schema.makeFilter((r) => Object.keys(r).every((k) => SCOPE_KEY.test(k)), {
+    expected: "scope keys: repo:<owner/name>, linear:team:<uuid> or linear:project:<uuid> in lowercase, or srn:<prefix>:<locator>",
+  }),
 );
 
 const MERGED_FIELDS = ["gates", "signoff", "close", "ceilings", "lifts", "user_impact"] as const;
@@ -80,19 +109,20 @@ type Layered = {
   readonly overrides?: Readonly<Record<string, GatesScopeOverride>>;
 };
 
-/** Whether `holds` for every posture's policy, as the org default and under each scope's layer. */
+/** Whether `holds` for every posture's policy, as the org default and under each `layer` override. */
 const everyPolicy = (b: Layered, holds: (policy: GateDoctrinePolicy, profiles: GateProfiles) => boolean): boolean =>
-  [{}, ...Object.values(b.overrides ?? {})].every((o: GatesScopeOverride) =>
+  [{}, ...Object.entries(b.overrides ?? {}).flatMap(([key, o]) => (isLayer(key, o) ? [o] : []))].every((o: GatesScopeOverride) =>
     Object.values(b.postures).every((p) => holds(layerPolicy(p.policy, o.policy), { ...b.profiles, ...o.profiles })),
   );
 
 /** The org's versioned policy bundle. */
 export const GatesOrgBundle = Schema.Struct({
-  active: kebab("a kebab-case posture slug"),
-  postures: kebabKeys(GatesPosture, "kebab-case posture slugs"),
+  active: PostureSlug,
+  postures: Postures,
   profiles: GateProfiles,
-  loops: kebabKeys(Schema.String, "kebab-case loop slugs"),
+  loops: Loops,
   overrides: Schema.optionalKey(GatesOverrides),
+  mandated: Schema.optionalKey(GatesMandatedFloor),
 }).check(
   Schema.makeFilter((b) => Object.hasOwn(b.postures, b.active), { expected: "an active posture that the postures map holds" }),
   Schema.makeFilter((b) => everyPolicy(b, (policy, profiles) => policy.profile_default === undefined || Object.hasOwn(profiles, policy.profile_default)), {
@@ -106,9 +136,10 @@ export const GatesOrgBundle = Schema.Struct({
       }),
     { expected: "every posture's remediation loop naming a loop in loops" },
   ),
-  Schema.makeFilter((b) => loopBytes(b.loops) <= GATES_LOOPS_MAX_BYTES, { expected: `loops totalling at most ${GATES_LOOPS_MAX_BYTES} UTF-8 bytes` }),
+  Schema.makeFilter((b) => [b, ...Object.values(b.overrides ?? {})].reduce((n, s) => n + loopBytes(s.loops ?? {}), 0) <= GATES_LOOPS_MAX_BYTES, { expected: `loops totalling at most ${GATES_LOOPS_MAX_BYTES} UTF-8 bytes` }),
 );
 export type GatesOrgBundle = typeof GatesOrgBundle.Type;
+
 
 const GITHUB_REPO = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/;
 const GITHUB_LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})(\[bot\])?$/;
@@ -209,7 +240,7 @@ function keyedChanges(label: string, edited: string, from: Readonly<Record<strin
 
 /**
  * The parts of `base` that `next` changes, in bundle order: `active`, `posture <slug> added|removed|changed`,
- * `profiles`, `loop <slug> added|removed|edited`, `override <scope> added|removed|changed`. Key order is not a change; equal bundles answer `[]`.
+ * `profiles`, `loop <slug> added|removed|edited`, `override <scope> added|removed|changed`, `mandated`. Key order is not a change; equal bundles answer `[]`.
  */
 export function bundleChanges(base: GatesOrgBundle, next: GatesOrgBundle): string[] {
   return [
@@ -218,6 +249,7 @@ export function bundleChanges(base: GatesOrgBundle, next: GatesOrgBundle): strin
     ...(canonicalJson(base.profiles) === canonicalJson(next.profiles) ? [] : ["profiles"]),
     ...keyedChanges("loop", "edited", base.loops, next.loops),
     ...keyedChanges("override", "changed", base.overrides ?? {}, next.overrides ?? {}),
+    ...(canonicalJson(base.mandated ?? null) === canonicalJson(next.mandated ?? null) ? [] : ["mandated"]),
   ];
 }
 
@@ -226,6 +258,11 @@ export const BUNDLE_PROFILES_FILE = "profiles.yaml";
 export const BUNDLE_LOOPS_DIR = "loops";
 /** Written only when the bundle carries `overrides`; an empty map still hashes, so it is kept. */
 export const BUNDLE_OVERRIDES_FILE = "overrides.yaml";
+/** Written only when the bundle carries `mandated`, as `overrides.yaml` is. */
+export const BUNDLE_MANDATED_FILE = "mandated.yaml";
+const OPTIONAL_FILES = { overrides: BUNDLE_OVERRIDES_FILE, mandated: BUNDLE_MANDATED_FILE } as const;
+/** The files a bundle renders to, as a refusal lists them. */
+export const BUNDLE_FILES_TEXT = "doctrine.md, profiles.yaml, overrides.yaml, mandated.yaml, loops/<slug>.md";
 
 /** The files a bundle is written as, by path relative to the tree. */
 export function renderBundle(bundle: GatesOrgBundle): Record<string, string> {
@@ -234,14 +271,14 @@ export function renderBundle(bundle: GatesOrgBundle): Record<string, string> {
     doc.push(`## ${slug}`, p.name, ...p.bullets.map((b) => `- ${b}`), "", "```yaml", stringifyYaml({ policy: p.policy }).trimEnd(), "```", "");
   }
   const files: Record<string, string> = { [BUNDLE_DOCTRINE_FILE]: doc.join("\n"), [BUNDLE_PROFILES_FILE]: stringifyYaml(bundle.profiles) };
-  if (bundle.overrides !== undefined) files[BUNDLE_OVERRIDES_FILE] = stringifyYaml(bundle.overrides);
+  for (const key of ["overrides", "mandated"] as const) if (bundle[key] !== undefined) files[OPTIONAL_FILES[key]] = stringifyYaml(bundle[key]);
   for (const [slug, body] of Object.entries(bundle.loops)) files[`${BUNDLE_LOOPS_DIR}/${slug}.md`] = body;
   return files;
 }
 
-/** Whether `rel` is a path a bundle renders to: doctrine.md, profiles.yaml, overrides.yaml or loops/<slug>.md. */
+/** Whether `rel` is a path a bundle renders to (`BUNDLE_FILES_TEXT`). */
 export function isBundleFile(rel: string): boolean {
-  return rel === BUNDLE_DOCTRINE_FILE || rel === BUNDLE_PROFILES_FILE || rel === BUNDLE_OVERRIDES_FILE || (rel.startsWith(`${BUNDLE_LOOPS_DIR}/`) && rel.endsWith(".md") && rel.length > BUNDLE_LOOPS_DIR.length + 4);
+  return rel === BUNDLE_DOCTRINE_FILE || rel === BUNDLE_PROFILES_FILE || rel === BUNDLE_OVERRIDES_FILE || rel === BUNDLE_MANDATED_FILE || (rel.startsWith(`${BUNDLE_LOOPS_DIR}/`) && rel.endsWith(".md") && rel.length > BUNDLE_LOOPS_DIR.length + 4);
 }
 
 const MAX_KEY_SEGMENT = 64;
@@ -282,6 +319,7 @@ function formatUnexpectedKeyPath(path: readonly string[]): string {
   if (path[0] === "overrides" && path[1] !== undefined && path.length > 2) {
     return `${BUNDLE_OVERRIDES_FILE}: ${safeKeySegment(path[1])}: ${path.slice(2).map(safeKeySegment).join(".")}`;
   }
+  if (path[0] === "mandated" && path.length > 1) return `${BUNDLE_MANDATED_FILE}: ${path.slice(1).map(safeKeySegment).join(".")}`;
   return path.map(safeKeySegment).join(".");
 }
 
@@ -289,7 +327,7 @@ const strictBundleDecoder = Schema.decodeUnknownResult(GatesOrgBundle, { errors:
 
 /**
  * Decode an operator-edited bundle strictly, refusing any undeclared object key in `doctrine.md`
- * posture `policy:` blocks, `overrides.yaml` layers or `profiles.yaml` profile structs (plus any `extraKeys` from a fence
+ * posture `policy:` blocks, `overrides.yaml`, `mandated.yaml` or `profiles.yaml` profile structs (plus any `extraKeys` from a fence
  * root), returning each refused key path without echoing values.
  */
 export function decodeOrgBundleStrict(
@@ -318,13 +356,14 @@ export function bundleFromFiles(files: Readonly<Record<string, string>>): { read
   } catch {
     return { bad: `${BUNDLE_PROFILES_FILE} is not YAML` };
   }
-  let overrides: { overrides?: unknown } = {};
-  const layers = files[BUNDLE_OVERRIDES_FILE];
-  if (layers !== undefined) {
+  const optional: { overrides?: unknown; mandated?: unknown } = {};
+  for (const key of ["overrides", "mandated"] as const) {
+    const text = files[OPTIONAL_FILES[key]];
+    if (text === undefined) continue;
     try {
-      overrides = { overrides: parseYaml(layers) as unknown };
+      optional[key] = parseYaml(text) as unknown;
     } catch {
-      return { bad: `${BUNDLE_OVERRIDES_FILE} is not YAML` };
+      return { bad: `${OPTIONAL_FILES[key]} is not YAML` };
     }
   }
   const loops: Record<string, string> = {};
@@ -333,5 +372,5 @@ export function bundleFromFiles(files: Readonly<Record<string, string>>): { read
   }
   const extraKeys = read.postures.flatMap((p) => p.extraKeys.map((k) => `${BUNDLE_DOCTRINE_FILE}: ${safeKeySegment(p.slug)}: ${safeKeySegment(k)}`));
   const postures = Object.fromEntries(read.postures.map((p) => [p.slug, { name: p.name, bullets: p.bullets, policy: p.policy }]));
-  return { value: { active: read.active, postures, profiles, loops, ...overrides }, extraKeys };
+  return { value: { active: read.active, postures, profiles, loops, ...optional }, extraKeys };
 }

@@ -36,6 +36,8 @@ export interface PolicyRequest {
   readonly home: string;
   /** The claim reply's `bundle_sha`: a tree that is not this one is pulled first. Absent: any verified tree serves. */
   readonly claimSha?: string | undefined;
+  /** The issue a launch is for: an override that governs it may carry its own loops. Absent: the checkout's policy. */
+  readonly issue?: string | undefined;
   readonly fetch?: typeof globalThis.fetch | undefined;
 }
 

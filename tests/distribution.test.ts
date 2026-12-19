@@ -83,6 +83,8 @@ describe("the package's exports", () => {
     // The package names itself `@sibylline-labs/eris`, which is how it reaches its own exports map from here; a dependent repository's key `eris` reaches the same map (tsconfig `paths` stands in for it in this tree).
     const sdk = await import("@sibylline-labs/eris/sdk");
     expect(Object.keys(sdk).sort()).toEqual([
+      "ACP_DEFAULTS",
+      "ASK_DEFAULTS",
       "BUILD_ID",
       "CliExit",
       "DEFAULT_YAKS_URL",
@@ -105,6 +107,7 @@ describe("the package's exports", () => {
       "acpPlugin",
       "addOrgLogin",
       "argErrorWhat",
+      "askPlugin",
       "asksForHelp",
       "build",
       "childEnv",
@@ -178,6 +181,7 @@ describe("the package's exports", () => {
       "signalTree",
       "surfaceHandler",
       "tokenOrg",
+      "tpmPlugin",
       "usageLine",
       "warn",
       "workbenchPlugin",

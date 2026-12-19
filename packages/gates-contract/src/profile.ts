@@ -27,7 +27,7 @@ const kebab = (expected: string) => Schema.String.check(Schema.isPattern(KEBAB, 
 const kebabKeys = <V extends Schema.Top>(value: V, expected: string) =>
   Schema.Record(Schema.String, value).check(Schema.makeFilter((r) => Object.keys(r).every((k) => KEBAB.test(k)), { expected }));
 
-const GateName = kebab("a kebab-case gate name");
+export const GateName = kebab("a kebab-case gate name");
 const Required = Schema.NonEmptyArray(GateName);
 const Guarded = Schema.Struct({ require: Required, forbid: Schema.optionalKey(Schema.Array(GateName)) }).check(
   Schema.makeFilter((p) => !(p.forbid ?? []).some((g) => p.require.includes(g)), { expected: "no gate both required and forbidden" }),

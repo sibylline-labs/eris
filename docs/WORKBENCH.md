@@ -83,8 +83,11 @@ All three take `--output json`.
   each tool only when the session has its server.
 
 The doctrine is the first of `--doctrine <file>`, the org's pulled tree (`eris doctrine pull`, read as
-pulled, never fetched), `doctrine.md` at the repository root, then the built-in `spine` and `deep`. It is
-read again for every prompt. One that does not read fails that prompt with `acp-doctrine-invalid` and
+pulled, never pulled here), `doctrine.md` at the repository root, then the built-in `spine` and `deep`. It is
+read again for every prompt. From the org's tree, a loop reads the policy that governs the first issue its
+prompts name (a resumed session, the one it was recorded on), a reviewer the last one named, and a TPM its
+folder's ([DOCTRINE.md](DOCTRINE.md#scoped-policy)). Which runtime the session starts on is read before any
+prompt, so it is the folder's. One that does not read fails that prompt with `acp-doctrine-invalid` and
 leaves the session open, so fixing the file is enough.
 
 `--trace <file>` appends every frame, with credentials removed (`AcpSanitizer`), to a file only you can read.

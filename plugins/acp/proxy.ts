@@ -108,6 +108,8 @@ export interface ProxyRegistry {
   readonly prompted: (sessionId: string, text: string) => Effect.Effect<string | null>;
   /** The SHA-256 digest of the last `[eris session]` brief sent into `sessionId`, or null if none. */
   readonly briefHash?: (sessionId: string) => string | null;
+  /** The issue a loop's session was recorded on, or null: it outlives this process. */
+  readonly issueOf?: (sessionId: string) => string | null;
   /** Persist the SHA-256 digest of the `[eris session]` brief just sent into `sessionId`. */
   readonly briefed?: (sessionId: string, briefSha: string) => void;
 }
@@ -129,8 +131,8 @@ export interface ProxyInput {
   readonly host: Readable;
   readonly toHost: (line: string) => void;
   readonly runtime: Duplex;
-  /** What a prompt in `cwd` is answered under; read again for each prompt. */
-  readonly context: (cwd: string) => Effect.Effect<SessionContext, ErisError>;
+  /** What a prompt in `cwd`, on `issue` when the session has one, is answered under; read again for each prompt. */
+  readonly context: (cwd: string, issue?: string) => Effect.Effect<SessionContext, ErisError>;
   readonly signedIn: boolean;
   /** A TPM's repositories and the checkouts outside its folder. */
   readonly workspace: (cwd: string) => Effect.Effect<Workspace>;
@@ -177,6 +179,7 @@ interface Session {
   loud: string | null;
   /** A reviewer's session: what the operator named, the review under way, and this turn's findings. */
   pull: PullRef | undefined;
+  /** The issue under work: a reviewer's is the last one named, a loop's the first; a TPM has none. */
   issue: string | undefined;
   askedReview: ReviewMechanism | undefined;
   reviewing: { readonly scope: ReviewScope; readonly before: string } | null;
@@ -335,7 +338,6 @@ export const runProxy = fn("Acp.proxy")(function* (io: ProxyInput) {
   const reviewFor = fn("Acp.reviewFor")(function* (s: Session, c: SessionContext, raw: string, asked: ReviewMechanism | undefined) {
     const named = pullRefIn(raw);
     if (named !== null) s.pull = named;
-    s.issue = issueIn(raw) ?? s.issue;
     s.askedReview = asked ?? s.askedReview;
     const scope = yield* io.reviewer.scope(s.cwd, s.pull, c);
     const resolution = resolveReviewMechanism({ policy: c.policy, door: scope.door, surfaces: scope.surfaces.map((x) => x.name), override: { review: s.askedReview } });
@@ -356,16 +358,18 @@ export const runProxy = fn("Acp.proxy")(function* (io: ProxyInput) {
       s.briefed = io.registry?.briefHash?.(sessionId) ?? null;
       sessions.set(sessionId, s);
     }
-    const refusal = io.registry === undefined ? null : yield* io.registry.prompted(sessionId, params.prompt.filter((b) => b.type === "text").at(-1)?.text ?? "");
+    const raw = params.prompt.filter((b) => b.type === "text").at(-1)?.text ?? "";
+    const refusal = io.registry === undefined ? null : yield* io.registry.prompted(sessionId, raw);
     if (refusal !== null) return refuse(frame.id, ACP_ERRORS.internal, refusal);
-    const read = yield* Effect.result(io.context(s.cwd));
+    if (io.role === "review") s.issue = issueIn(raw) ?? s.issue;
+    if (io.role === "loop") s.issue ??= io.registry?.issueOf?.(sessionId) ?? issueIn(raw);
+    const read = yield* Effect.result(io.context(s.cwd, s.issue));
     if (Result.isFailure(read)) return refuse(frame.id, ACP_ERRORS.internal, `${read.failure.slug}: ${read.failure.what} ${read.failure.fix}`);
     const c = read.success;
     s.doors = [];
     s.choices = [];
     s.said = "";
     s.quiet = false;
-    const raw = params.prompt.filter((b) => b.type === "text").at(-1)?.text ?? "";
     s.mentions.setWorkspace(workspaceIn(promptText(params)));
     const report = childReport(raw);
     s.loud = report === null || report.kind === "result" ? null : `${report.name} ${report.kind === "error" ? "stopped with an error" : "waits on the user"}`;
