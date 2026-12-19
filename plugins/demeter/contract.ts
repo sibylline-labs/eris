@@ -125,6 +125,12 @@ export const DemeterTemplate = Schema.Struct({
   warmed_at: Schema.NullOr(Schema.String),
   created_at: Schema.String,
   updated_at: Schema.String,
+  /** The digest of the base image the template was built from; absent or null until the build records it. */
+  base_image_digest: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  /** The eris version in that image. */
+  eris_version: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  /** Whether a newer base image is out; absent when the server could not tell. */
+  stale: Schema.optionalKey(Schema.Boolean),
 });
 export type DemeterTemplate = typeof DemeterTemplate.Type;
 export const DemeterTemplateList = Schema.Array(DemeterTemplate);

@@ -126,6 +126,12 @@ export declare const DemeterTemplate: Schema.Struct<{
     readonly warmed_at: Schema.NullOr<Schema.String>;
     readonly created_at: Schema.String;
     readonly updated_at: Schema.String;
+    /** The digest of the base image the template was built from; absent or null until the build records it. */
+    readonly base_image_digest: Schema.optionalKey<Schema.NullOr<Schema.String>>;
+    /** The eris version in that image. */
+    readonly eris_version: Schema.optionalKey<Schema.NullOr<Schema.String>>;
+    /** Whether a newer base image is out; absent when the server could not tell. */
+    readonly stale: Schema.optionalKey<Schema.Boolean>;
 }>;
 export type DemeterTemplate = typeof DemeterTemplate.Type;
 export declare const DemeterTemplateList: Schema.$Array<Schema.Struct<{
@@ -137,6 +143,12 @@ export declare const DemeterTemplateList: Schema.$Array<Schema.Struct<{
     readonly warmed_at: Schema.NullOr<Schema.String>;
     readonly created_at: Schema.String;
     readonly updated_at: Schema.String;
+    /** The digest of the base image the template was built from; absent or null until the build records it. */
+    readonly base_image_digest: Schema.optionalKey<Schema.NullOr<Schema.String>>;
+    /** The eris version in that image. */
+    readonly eris_version: Schema.optionalKey<Schema.NullOr<Schema.String>>;
+    /** Whether a newer base image is out; absent when the server could not tell. */
+    readonly stale: Schema.optionalKey<Schema.Boolean>;
 }>>;
 export declare const DemeterGithubInstallation: Schema.Struct<{
     readonly installation_id: Schema.Number;

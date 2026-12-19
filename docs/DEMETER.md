@@ -54,7 +54,10 @@ The server decides who may call and whether a lapsed entitlement admits; eris ap
 
 Paused per-repo template checkpoints speed up run startup:
 
-- `eris demeter templates list` lists the org's templates.
+- `eris demeter templates list` lists the org's templates, one tab-separated row each: repo, status, build step, error
+  code, template id, the eris version and digest of the base image it was built from, and `stale` when a newer base
+  image is out (`fresh` when not, `-` when the server could not tell). A stale template still serves runs; the next run
+  that uses it starts its replacement, or refresh it yourself.
 - `eris demeter templates warm <owner/repo>` starts a template for a repo, or answers the live one.
 - `eris demeter templates refresh <owner/repo>` builds a new template generation beside the warm one.
 
