@@ -129,19 +129,27 @@ export const DemeterTemplate = Schema.Struct({
 export type DemeterTemplate = typeof DemeterTemplate.Type;
 export const DemeterTemplateList = Schema.Array(DemeterTemplate);
 
+export const DemeterGithubInstallation = Schema.Struct({
+  installation_id: Schema.Number,
+  account: Schema.String,
+  bound_at: Schema.String,
+  suspended: Schema.Boolean,
+  installed_repos: Schema.Array(Schema.String),
+  allowed_repos: Schema.Array(Schema.String),
+});
+export type DemeterGithubInstallation = typeof DemeterGithubInstallation.Type;
+
 export const DemeterGithubView = Schema.Struct({
-  installation: Schema.NullOr(
-    Schema.Struct({
-      installation_id: Schema.Number,
-      account: Schema.String,
-      bound_at: Schema.String,
-      suspended: Schema.Boolean,
-      installed_repos: Schema.Array(Schema.String),
-      allowed_repos: Schema.Array(Schema.String),
-    }),
-  ),
+  installation: Schema.NullOr(DemeterGithubInstallation),
+  installations: Schema.optionalKey(Schema.Array(DemeterGithubInstallation)),
+  installed_repos: Schema.optionalKey(Schema.Array(Schema.String)),
+  allowed_repos: Schema.optionalKey(Schema.Array(Schema.String)),
 });
 export type DemeterGithubView = typeof DemeterGithubView.Type;
+
+/** Every bound GitHub App installation in `view`, falling back to `installation` for older servers. */
+export const githubInstallationsOf = (view: DemeterGithubView): ReadonlyArray<DemeterGithubInstallation> =>
+  view.installations ?? (view.installation === null ? [] : [view.installation]);
 
 export const DemeterInstallStart = Schema.Struct({ authorize_url: Schema.String, state: Schema.String });
 
