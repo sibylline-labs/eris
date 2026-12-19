@@ -47,6 +47,8 @@ async function drive(opts: {
   readonly sessionId?: string;
   readonly doctrine?: string;
   readonly registry?: ProxyRegistry;
+  /** Each prompt's issue, as the proxy asks for its context. */
+  readonly contexts?: Array<string | undefined>;
 }): Promise<Host> {
   let n = 0;
   const backend = new FakeAcpBackend({
@@ -87,7 +89,7 @@ async function drive(opts: {
         if (f.id !== undefined && f.method === undefined) waiting.get(f.id)?.();
       },
       runtime,
-      context: () => Effect.succeed({ doctrine: opts.doctrine ?? "Test (test@000000000000)", policy: null, profiles: BUILTIN_PROFILES, surfaces: null, surfacesProblem: null, changed: [] }),
+      context: (_cwd, issue) => (opts.contexts?.push(issue), Effect.succeed({ doctrine: opts.doctrine ?? "Test (test@000000000000)", policy: null, profiles: BUILTIN_PROFILES, surfaces: null, surfacesProblem: null, changed: [] })),
       signedIn: true,
       workspace: () => Effect.succeed({ repos: [{ path: "/w/api", repository: "acme/api" }, { path: "/w/web", repository: "acme/web" }], extra: ["/elsewhere/lib"] }),
       recordDoor: (door) => Effect.sync(() => (recorded.push(door), `A door-signoff receipt was recorded on ${door.issue}.`)),
@@ -116,6 +118,23 @@ const said = (h: Host, from: number, to: number): string => {
     .join("");
 };
 const reply = (ctx: TurnContext, text: string): "end_turn" => (ctx.update({ sessionUpdate: "agent_message_chunk", messageId: "m", content: { type: "text", text } }), "end_turn");
+
+describe("eris acp: the issue a prompt's policy is read for", () => {
+  // admits: integration: a loop read under the checkout's policy, or under one a later prompt names, runs another scope's doctrine than its issue's; seen on what the proxy asks the context for.
+  it("reads a loop's policy for its first issue, or the one its record holds, and a TPM's for none", async () => {
+    const turn = async (ctx: TurnContext) => reply(ctx, "ok\n");
+    const loop: Array<string | undefined> = [];
+    await drive({ role: "loop", forms: false, prompts: ["Fix ABC-9 now", "and look at ABC-10 too"], turn, contexts: loop });
+    expect(loop).toEqual(["ABC-9", "ABC-9"]);
+    const resumed: Array<string | undefined> = [];
+    const registry: ProxyRegistry = { opened: () => {}, closed: () => {}, prompted: () => Effect.succeed(null), issueOf: () => "ABC-3" };
+    await drive({ role: "loop", forms: false, openMethod: "session/load", prompts: ["carry on with ABC-10"], turn, registry, contexts: resumed });
+    expect(resumed).toEqual(["ABC-3"]);
+    const tpm: Array<string | undefined> = [];
+    await drive({ role: "tpm", forms: false, prompts: ["Dispatch ABC-1"], turn, contexts: tpm });
+    expect(tpm).toEqual([undefined]);
+  });
+});
 
 describe("eris acp tpm", () => {
   // admits: integration: per-child routing, the TPM's own model, the extra directories and the quiet marker all cross the proxy's real framing between two peers; no unit sees the prompt the runtime is finally sent.

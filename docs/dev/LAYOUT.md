@@ -48,7 +48,7 @@ ts/lib/eris-fail.ts     # the ERROR/slug/fix/docs failure block, and the WARN li
 plugins/index.ts        # the plugins this build compiles in, composed by src/main.ts (docs/dev/PLUGINS.md)
 plugins/doctrine/       # `eris doctrine check|schema|gates|effect|pull|path`: index.ts (the manifest, and doctrinePlugin(defaults), the
                         #   same plugin reading a distribution's doctrine and profiles files), doctrine.ts (the
-                        #   handlers), pull.ts (pull and path, and freshTree, the tree the loop verbs read), org-tree.ts (the pulled tree: write, verify, swap); the contract is packages/gates-contract, imported by name (docs/DOCTRINE.md)
+                        #   handlers), pull.ts (pull and path, and freshTree, the tree the loop verbs read), org-tree.ts (the pulled tree: write, verify, swap), governed.ts (the policy that governs a verb's work: the org's tree, or the gateway's resolution); the contract is packages/gates-contract, imported by name (docs/DOCTRINE.md)
 plugins/loop/           # `eris loop list|resolve|launch|status|resume|stop|reap|hand-back`: index.ts (the manifest, and loopPlugin(defaults): the org's verified
                         #   tree and the distribution seams a build supplies, and loopRows), runtime.ts (the LoopRuntime contract a
                         #   build's runtime implements), sessions.ts (a ref resolved over every runtime), handlers.ts (the dispatch and the one failure render), help.ts, deps.ts (the

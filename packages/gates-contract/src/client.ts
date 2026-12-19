@@ -20,7 +20,7 @@ import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import { HeraHttp, RateLimitedError } from "@sibylline-labs/hera/http";
-import { bundleChanges, computeGatesBundleSha, decodeOrgBundleStrict, GATES_POLICY_CONTRACT_VERSION, GatesBundleSha, type GatesOrgBundle, GatesPolicyReply, GatesResolveReply, GatesSettings, GatesSettingsReply } from "./bundle";
+import { bundleChanges, computeGatesBundleSha, decodeOrgBundleStrict, GATES_POLICY_CONTRACT_VERSION, GatesBundleSha, type GatesOrgBundle, GatesPolicyReply, GatesResolveReply, GatesSettings, GatesSettingsReply, governingScopes } from "./bundle";
 import { decodeResult } from "./decode";
 import {
   LINEAR_PATH,
@@ -169,6 +169,14 @@ export function gatesEndpoint(url: string, token: string, opts: GatesEndpointOpt
 
 const unreachable = (what: string) => failure("gate-store-unreachable", what, "Re-run once the gateway answers; ERIS_YAKS_URL (or yaks.json's url) names the host when it is not the default.");
 const mismatch = (what: string) => failure("gate-contract-mismatch", what, "Update eris ('eris update'); if it persists, the gateway and this client disagree on the gates contract.");
+/** The policy `scopes` may govern could not be resolved, so no policy is read: never the org default. */
+export const scopeUnresolved = (scopes: readonly string[], why: string, fix: string, exit: ContractFailure["exit"] = 3): ContractFailure => ({
+  slug: "doctrine-scope-unresolved",
+  what: `the org's policy holds ${scopes.slice(0, 5).join(", ")}${scopes.length > 5 ? ` and ${scopes.length - 5} more` : ""}, which may govern here, and ${why}`,
+  fix,
+  docs: "docs/ERRORS.md#doctrine-scope-unresolved",
+  exit,
+});
 const loginRequired = (what: string) => failure("eris-login-required", what, "Run 'eris login' once on this machine (or set ERIS_YAKS_TOKEN to a sib_ service token), then re-run.");
 
 /** The problem+json `code` of a refusal, else the router envelope's `error.code`, else `HTTP <status>`; never the body text itself. */
@@ -339,8 +347,8 @@ export interface ResolvedPolicy extends PulledPolicy {
  * `bundle_sha` names the whole org policy, which a resolved bundle does not hash to; the bundle is decoded
  * strictly instead, so a key this client cannot enforce is refused, never dropped.
  *
- * A server without the route answers 404 `not_found` and is read through `fetchOrgPolicy`, whose sha check
- * refuses a policy that holds a floor or a scope this client does not know.
+ * A server without the route answers 404 `not_found` and is read through `fetchOrgPolicy`: the org default
+ * when nothing scoped may govern `at`, else `doctrine-scope-unresolved` naming what may.
  */
 export async function fetchResolvedPolicy(ep: GatesEndpoint, at: { readonly issue?: string | undefined; readonly repo?: string | undefined }): Promise<Outcome<ResolvedPolicy>> {
   const what = "the policy resolution";
@@ -355,7 +363,9 @@ export async function fetchResolvedPolicy(ep: GatesEndpoint, at: { readonly issu
     if (!answer.ok) return answer;
     if (answer.value.status === 404 && answer.value.code === "not_found") {
       const org = await fetchOrgPolicy(ep);
-      return org.ok ? succeed({ ...org.value, resolution: null }) : org;
+      if (!org.ok) return org;
+      const scopes = governingScopes(org.value.bundle, at);
+      return scopes.length === 0 ? succeed({ ...org.value, resolution: null }) : fail(scopeUnresolved(scopes, "this gateway does not resolve scoped policy", "Re-run once the gateway serves GET /v1/gates/policy/resolve; the org default is not used in its place."));
     }
     if (!ok2xx(answer.value)) return fail(storeRefusal(answer.value, what, { receipt: true, issue: true }));
     if (!settings.ok) return settings;

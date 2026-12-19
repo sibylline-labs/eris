@@ -180,7 +180,7 @@ export const childDetail = (r: { readonly stdout: string; readonly stderr: strin
 export const readStdin = (deps: LoopDeps): string => deps.stdin ?? (isatty(0) ? "" : readFileSync(0, "utf8"));
 
 /** The org's verified tree for `req`, through what the build supplies; a build that supplies none refuses. */
-export async function treeOf(defaults: LoopDefaults, run: Run, req: { cwd: string; claimSha?: string | undefined }): Promise<LoopTree> {
+export async function treeOf(defaults: LoopDefaults, run: Run, req: { cwd: string; claimSha?: string | undefined; issue?: string | undefined }): Promise<LoopTree> {
   if (defaults.policy === undefined) {
     return stop({
       slug: "doctrine-file-missing",
@@ -190,5 +190,5 @@ export async function treeOf(defaults: LoopDefaults, run: Run, req: { cwd: strin
       exit: 3,
     });
   }
-  return unwrap(await defaults.policy(run.ctx, { cwd: req.cwd, home: run.home, claimSha: req.claimSha, fetch: run.fetch }));
+  return unwrap(await defaults.policy(run.ctx, { cwd: req.cwd, home: run.home, claimSha: req.claimSha, issue: req.issue, fetch: run.fetch }));
 }

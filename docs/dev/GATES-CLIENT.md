@@ -102,7 +102,7 @@ gateway enforces:
 ```
 ~/.eris/doctrine/<orgId>            -> .<orgId>.<bundle_sha>.<pid>.<hex>/   (a symlink)
 ~/.eris/doctrine/.<orgId>.<...>/manifest.json   { contract, org, bundle_sha, settings, files, pulled_at }
-                               doctrine.md profiles.yaml overrides.yaml loops/<slug>.md
+                               doctrine.md profiles.yaml overrides.yaml mandated.yaml loops/<slug>.md
 ```
 
 - The tree is written to a staging directory, read back and verified (every file's sha256 against the

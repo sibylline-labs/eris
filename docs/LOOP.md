@@ -36,7 +36,9 @@ this build adds none.
 ## Where a loop body comes from
 
 Only from the org's pulled, verified policy tree, `~/.eris/doctrine/<orgId>/loops/<slug>.md`
-([DOCTRINE.md](DOCTRINE.md#pull-and-path)). Nothing on this machine authors a loop:
+([DOCTRINE.md](DOCTRINE.md#pull-and-path)), or, when an override that carries its own loops governs the
+issue, from the policy the gateway resolves for it ([DOCTRINE.md](DOCTRINE.md#scoped-policy)). Nothing on
+this machine authors a loop:
 
 - With no tree on this machine, the verb pulls the org's policy first.
 - When a claim's reply names a policy (`bundle_sha`) other than the tree's, the verb pulls first, so a

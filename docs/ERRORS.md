@@ -1565,6 +1565,17 @@ contract), a reply over the size cap, or a policy bundle whose values do not has
 back is also this slug. Nothing was written. Update eris (`eris update`); if it persists, the gateway
 and this client disagree on the gates contract. Exit 3.
 
+### doctrine-scope-unresolved
+
+The org's policy holds a floor (`mandated`) or an override that may govern this work (one keyed on
+the checkout's repository, a `linear:` team or project when an issue is named, or the Linear project
+`eris tpm audit --project` reads), and that policy could not be resolved. The `ERROR` line names the
+floor or the override keys. The gateway resolves the policy (`GET /v1/gates/policy/resolve`); this
+slug follows a gateway without that route, a refused or failed resolution (its own slug is in the
+line), no `eris login`, a git that could not name the checkout's `origin`, or a Linear project's own
+override, which the route does not resolve. Nothing ran on the org default in its place. Exit 1 when
+the resolution failed in flight, else 3.
+
 ### doctrine-push-refused
 
 The gateway does not take a policy save on this bearer (HTTP 403 or 405 from `PUT /v1/gates/policy`):

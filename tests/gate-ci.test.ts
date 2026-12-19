@@ -274,7 +274,7 @@ describe("eris gate ci: scoped policy", () => {
     expect(r.err).toContain(`slug: ${slug}\n`);
   });
 
-  // admits: boundary-io: a gateway without the route is read whole, so a floor it served would be dropped by the decode; only the sha comparison sees that.
+  // admits: boundary-io: a gateway without the route serves only the org default, which a floor or a scope that may govern the PR would replace; going on under it would be a silent pass.
   it("refuses an org policy with a floor from a gateway that resolves no scopes", async () => {
     const { d, head, base } = shop((x) => write(x, "src/other.ts", "y\n"));
     put("ABC-1", bound("plan-review", head));
@@ -283,7 +283,8 @@ describe("eris gate ci: scoped policy", () => {
     bundle = { ...BUNDLE, mandated: { gates: { e2e: "on" } } } as GatesOrgBundle;
     const floored = await gateCi(d, event(head, base));
     expect(floored.code).toBe(3);
-    expect(floored.err).toContain("slug: gate-contract-mismatch\n");
+    expect(floored.err).toContain("slug: doctrine-scope-unresolved\n");
+    expect(floored.err).toContain("holds mandated");
   });
 });
 

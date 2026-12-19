@@ -448,6 +448,19 @@ describe("eris ask doctrine timeout, session budget, de-dup join, and stats", ()
     expect(JSON.parse(reg.requests.at(-1)!.body).timeout_hours).toBeUndefined();
   });
 
+  // admits: integration: an ask timed by the checkout's policy instead of its issue's runs another scope's timeout and budget; seen on what the build was asked for and what was sent.
+  it("reads the timeout from the policy that governs the ask's issue", async () => {
+    const { reg, env } = await loopback();
+    const h = home();
+    writeDoctrine(h, DOCTRINE_24H);
+    const asked: Array<string | undefined> = [];
+    const defaults = { ...NO_TREE, pulled: async (_ctx: VerbContext, req: { readonly cwd: string; readonly issue?: string | undefined }) => (asked.push(req.issue), succeed({ doctrineFile: join(h, "doctrine.md") })) };
+    const ctx = { erisDir: REPO, env: { PATH: process.env.PATH, HOME: h, ERIS_YAKS_TOKEN: "tok_live", ...env }, stdout: { write: () => true }, stderr: { write: () => true }, format: "text" as const };
+    expect(await runAsk(["Ship now?", "--issue", "ABC-7", "--option", "y", "--option", "n", "--recommend", "y", ...ACTOR], ctx, defaults, { cwd: h, pollMs: 1 })).toBe(0);
+    expect(asked).toEqual(["ABC-7"]);
+    expect(JSON.parse(reg.requests.at(-1)!.body).timeout_hours).toBe(24);
+  });
+
   // admits: an invalid doctrine file silently ignored as defaults during eris ask create
   it("an invalid doctrine file fails create with exit 3 doctrine-policy-invalid before sending any request", async () => {
     const { reg, env } = await loopback();

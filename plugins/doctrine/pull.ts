@@ -10,8 +10,9 @@
 
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { BUNDLE_DOCTRINE_FILE, BUNDLE_PROFILES_FILE, type ContractFailure, fail, fetchOrgPolicy, gatesEndpoint, type Outcome, succeed } from "eris/gates-contract";
+import { BUNDLE_PROFILES_FILE, type ContractFailure, fail, fetchOrgPolicy, gatesEndpoint, type Outcome, succeed } from "eris/gates-contract";
 import { CliExit, readArgs, renderFailureBlock, renderWarnLines, RESOLVER_OWN_HEADING_SLUGS, resolveOrgBearer, type VerbContext } from "../../src/cli/plugin";
+import { type GovernedTree, governedTree } from "./governed";
 import plugin from "./index";
 import { linkedDoctrineFile, localModified, materialize, orgPath, orgTree, treeIsEdited } from "./org-tree";
 
@@ -23,6 +24,10 @@ export interface PullDeps {
   readonly cwd?: string;
   readonly fetch?: typeof globalThis.fetch;
   readonly now?: () => Date;
+  /** The issue the caller's work is for, which decides the scope its policy is resolved at (governed.ts). */
+  readonly issue?: string | undefined;
+  /** The Linear project the caller reads, by UUID. */
+  readonly project?: string | undefined;
   /** Replace an edited tree instead of refusing (`pull --force`). */
   readonly force?: boolean;
 }
@@ -33,7 +38,8 @@ Fetch the org's policy (GET /v1/gates/policy and /settings, gates-contract/v1.5)
 on the 'eris login' bearer of the org this directory acts as (ERIS_ORG, else
 repo.org in eris.yaml, else the default org), check its bundle_sha, and write
 ~/.eris/doctrine/<orgId>/{manifest.json,doctrine.md,profiles.yaml,loops/*.md},
-plus overrides.yaml when the org scopes policy per repo or SRN.
+plus overrides.yaml when the org scopes policy per team, project, repo or SRN,
+and mandated.yaml when it sets a floor.
 The new tree is verified on disk before it replaces the old one, so a failed
 pull leaves the previous copy in place. A tree you edited is not replaced
 (doctrine-pull-would-discard): 'eris doctrine push' saves the edits, or --force
@@ -140,37 +146,43 @@ export function seedAfterLogin(deps: PullDeps = {}): (ctx: VerbContext) => Promi
   };
 }
 
-/**
- * The files the offline verbs read when no flag or build default names one: the pulled, verified tree
- * of the org this directory acts as, through the org's link. `{}` when no org resolves or none is
- * pulled; an edited tree is `doctrine-local-modified`, never read.
- */
-export async function pulledDefaults(ctx: VerbContext, deps: PullDeps = {}): Promise<Outcome<{ doctrineFile?: string; profilesFile?: string }>> {
+/** The governing policy of the org this directory acts as, from its verified tree; null when no org resolves or none is pulled. */
+async function governed(ctx: VerbContext, deps: PullDeps): Promise<Outcome<{ org: string; home: string; own: string; tree: GovernedTree } | null>> {
   const h = home(ctx, deps);
-  const bearer = await resolveOrgBearer({ home: h, env: ctx.env, cwd: deps.cwd ?? process.cwd() });
-  const org = "reason" in bearer ? null : bearer.value.org;
-  if (org === null) return succeed({});
-  const tree = await orgTree(h, org);
-  if (!tree.ok) return tree;
-  if (tree.value === null) return succeed({});
-  return succeed({ doctrineFile: linkedDoctrineFile(h, org), profilesFile: join(orgPath(h, org), BUNDLE_PROFILES_FILE) });
-}
-
-/**
- * The org's pulled tree as another verb group reads it (the gate verbs, composed in plugins/index.ts):
- * the verified tree's own doctrine and profiles files and the bundle sha they hash to. Null when no org
- * resolves or none is pulled; an edited tree is `doctrine-local-modified`.
- */
-export async function pulledTree(ctx: VerbContext, deps: PullDeps = {}): Promise<Outcome<{ doctrineFile: string; profilesFile: string; bundleSha: string } | null>> {
-  const h = home(ctx, deps);
-  const bearer = await resolveOrgBearer({ home: h, env: ctx.env, cwd: deps.cwd ?? process.cwd() });
+  const cwd = deps.cwd ?? process.cwd();
+  const bearer = await resolveOrgBearer({ home: h, env: ctx.env, cwd });
   const org = "reason" in bearer ? null : bearer.value.org;
   if (org === null) return succeed(null);
   const tree = await orgTree(h, org);
   if (!tree.ok) return tree;
   if (tree.value === null) return succeed(null);
-  const { dir, manifest } = tree.value;
-  return succeed({ doctrineFile: join(dir, BUNDLE_DOCTRINE_FILE), profilesFile: join(dir, BUNDLE_PROFILES_FILE), bundleSha: manifest.bundle_sha });
+  const at = await governedTree(ctx, tree.value, { home: h, cwd, issue: deps.issue, project: deps.project, fetch: deps.fetch });
+  return at.ok ? succeed({ org, home: h, own: tree.value.dir, tree: at.value }) : at;
+}
+
+/**
+ * The files the offline verbs read when no flag or build default names one: the governing policy of the
+ * org this directory acts as, through the org's link when that is the org default. `{}` when no org
+ * resolves or none is pulled; an edited tree is `doctrine-local-modified`, never read.
+ */
+export async function pulledDefaults(ctx: VerbContext, deps: PullDeps = {}): Promise<Outcome<{ doctrineFile?: string; profilesFile?: string }>> {
+  const g = await governed(ctx, deps);
+  if (!g.ok) return g;
+  if (g.value === null) return succeed({});
+  const { org, home: h, own, tree } = g.value;
+  if (tree.dir !== own) return succeed({ doctrineFile: tree.doctrineFile, profilesFile: tree.profilesFile });
+  return succeed({ doctrineFile: linkedDoctrineFile(h, org), profilesFile: join(orgPath(h, org), BUNDLE_PROFILES_FILE) });
+}
+
+/**
+ * The org's pulled tree as another verb group reads it (the gate verbs, composed in plugins/index.ts):
+ * the doctrine and profiles files of the policy that governs `deps.issue`, `deps.project` or the
+ * checkout, and the org policy's sha. Null when no org resolves or none is pulled; an edited tree is
+ * `doctrine-local-modified`, and a scope that cannot be resolved `doctrine-scope-unresolved`.
+ */
+export async function pulledTree(ctx: VerbContext, deps: PullDeps = {}): Promise<Outcome<GovernedTree | null>> {
+  const g = await governed(ctx, deps);
+  return g.ok ? succeed(g.value === null ? null : g.value.tree) : g;
 }
 
 /** `eris doctrine path`. */
@@ -195,15 +207,13 @@ export async function runPath(args: string[], ctx: VerbContext, deps: PullDeps =
   return 0;
 }
 
-/** A loop slug in a verified tree's manifest: `loops/<slug>.md`. */
-const LOOP_FILE = /^loops\/([^/]+)\.md$/;
-
 /**
  * The org's verified tree as the loop verbs read it (composed in plugins/index.ts): pulled first when
  * this machine has none, or when `claimSha` (the claim reply's view of the org's policy) names another
  * bundle; read as it is otherwise. An edited tree is refused (`doctrine-local-modified`), never pulled
  * over and never pushed: saving it is the operator's act. A pull that lands a bundle newer than the
- * claim's is used as it is.
+ * claim's is used as it is. The loops are the governing policy's: an override that carries its own
+ * (`deps.issue` decides which) replaces the org's.
  */
 export async function freshTree(ctx: VerbContext, claimSha: string | undefined, deps: PullDeps = {}): Promise<Outcome<{ org: string; dir: string; bundleSha: string; loops: string[] }>> {
   const resolved = await resolveOrg(ctx, deps, "there is no org policy to run a loop from");
@@ -221,12 +231,7 @@ export async function freshTree(ctx: VerbContext, claimSha: string | undefined, 
     if (!tree.ok) return tree;
     if (tree.value === null) return fail(localModified(org, "the pull reported success but left no tree"));
   }
-  const { dir, manifest } = tree.value;
-  const loops = Object.keys(manifest.files)
-    .flatMap((rel) => {
-      const m = LOOP_FILE.exec(rel);
-      return m === null ? [] : [m[1]!];
-    })
-    .sort();
-  return succeed({ org, dir, bundleSha: manifest.bundle_sha, loops });
+  const at = await governedTree(ctx, tree.value, { home: h, cwd: deps.cwd ?? process.cwd(), issue: deps.issue, fetch: deps.fetch });
+  if (!at.ok) return at;
+  return succeed({ org, dir: at.value.dir, bundleSha: at.value.bundleSha, loops: at.value.loops });
 }

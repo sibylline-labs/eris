@@ -9,7 +9,7 @@
  * with `gh` in `--cwd` → the live-session check over legacy Claude, Rex and every supplied runtime
  * (unless `--force`) → `--force` releases the ledger's prior claim → reserve the claim (unless
  * `--unclaimed` or a claimless slug) → the org's tree, pulled when the claim names a newer bundle →
- * the loop body → the prompt (the build's lines after the `Hand-back:` line) → spawn (in Rex or
+ * the body of the loop from the policy that governs the issue → the prompt (the build's lines after the `Hand-back:` line) → spawn (in Rex or
  * headless) → bind (persisting Rex coordinates when on Rex) → In Progress → the receipt.
  *
  * Invariants:
@@ -192,7 +192,7 @@ export async function launchLoop(run: Run, input: LaunchInput): Promise<Launched
   let session: string;
   let rex: RexCoords | undefined;
   try {
-    const tree = await treeOf(run.defaults, run, { cwd, claimSha: reserved?.bundleSha });
+    const tree = await treeOf(run.defaults, run, { cwd, claimSha: reserved?.bundleSha, issue });
     const body = readLoopBody(tree, slug);
     const header: ComposePromptInput = { slug, issue, body, context, yak, reportTo, caller, model, claimId, stackOn, ...(root !== cwd ? { repo: cwd, root } : {}) };
     const prompt = composePrompt(header, run.defaults.promptLines?.({ ...header, cwd }) ?? []);

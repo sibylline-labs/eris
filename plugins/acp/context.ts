@@ -3,8 +3,9 @@
  * its work profiles, the registered surfaces the change crosses, and whether anyone is signed in.
  *
  * Invariants:
- *  - nothing here reaches the network. The org's tree is read as it was pulled, and signed in means a
- *    login on this machine resolves;
+ *  - nothing here pulls: the org's tree is read as it was pulled, and the gateway is asked only when the
+ *    org holds a floor or an override that may govern the session. Signed in means a login on this
+ *    machine resolves;
  *  - the doctrine is the first of `--doctrine`, the org's pulled tree, `doctrine.md` at the repository
  *    root, the built-in defaults. One that exists and does not read is `acp-doctrine-invalid`, never
  *    skipped for the next;
@@ -42,6 +43,8 @@ export interface ContextInput {
   /** The session's directory. */
   readonly cwd: string;
   readonly doctrineFlag?: string | undefined;
+  /** The issue the session works, once a prompt has named it. */
+  readonly issue?: string | undefined;
 }
 
 export interface SessionContext {
@@ -67,7 +70,7 @@ export const signedIn = fn("Acp.signedIn")(function* (env: VerbContext["env"], h
 
 const policyFiles = fn("Acp.policyFiles")(function* (input: ContextInput, root: string) {
   if (input.doctrineFlag !== undefined) return { doctrine: input.doctrineFlag, profiles: undefined, named: true };
-  const pulled = input.defaults.pulled === undefined ? null : yield* Effect.promise(() => input.defaults.pulled!(input.ctx, { cwd: input.cwd, home: input.home }));
+  const pulled = input.defaults.pulled === undefined ? null : yield* Effect.promise(() => input.defaults.pulled!(input.ctx, { cwd: input.cwd, home: input.home, issue: input.issue }));
   if (pulled !== null && !pulled.ok) return yield* invalid(pulled.failure);
   if (pulled !== null && pulled.value !== null) return { doctrine: pulled.value.doctrineFile, profiles: pulled.value.profilesFile, named: true };
   return { doctrine: join(root, "doctrine.md"), profiles: undefined, named: false };

@@ -41,7 +41,10 @@ Completed, so Triage and deferred controls inside it are flagged before they are
 
 Thresholds come from the active doctrine posture's `policy.tpm` block (`pulse_days`,
 `harmonize_days`, `harmonize_min_children`, `stale_wip_days`, `capture_days`, `exempt_labels`;
-docs/DOCTRINE.md), from the org's pulled doctrine when signed in, else `./doctrine.md`. The review
+docs/DOCTRINE.md), from the org's pulled doctrine when signed in, else `./doctrine.md`. The org's is the
+policy that governs this checkout; with `--project`, the project's once its id is read (team overrides do
+not apply to a project). A policy the build cannot read or resolve stops the audit; `./doctrine.md` never
+stands in for it. The review
 mechanism each repo is held to is the one that doctrine's `policy.review` routes a routine change to.
 
 ## Review Criteria
