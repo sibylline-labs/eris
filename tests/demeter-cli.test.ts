@@ -109,6 +109,7 @@ const WIRE: Wire[] = [
   [["connect-github", "repos", "Acme/App"], "POST", "/github/repos", { repos: ["acme/app"] }],
   [["connect-github", "repos", "--yes"], "POST", "/github/repos", { repos: [] }],
   [["connect-github", "unbind", "--yes"], "POST", "/github/installation/unbind", {}],
+  [["connect-github", "unbind", "--installation-id", "9"], "POST", "/github/installation/unbind", { installation_id: 9 }],
   [["templates", "list"], "GET", "/templates", undefined],
   [["templates", "warm", "acme/app"], "POST", "/templates/warm", { repo: "acme/app" }],
   [["templates", "refresh", "acme/app"], "POST", "/templates/refresh", { repo: "acme/app" }],
@@ -140,6 +141,33 @@ describe("eris demeter wire", () => {
     expect(seen.map((s) => [s.method, s.path, s.body])).toEqual([[method, `/v1/demeter${path}`, body]]);
     expect(seen[0]!.authorization).toBe("Bearer sib_test");
     expect(JSON.parse(r.out)).toEqual(replyFor(seen[0]!) as never);
+  });
+
+  // admits: algorithmic: multi-installation status must print one block per org while older single-installation replies still decode and render cleanly
+  test("connect-github status renders every bound organization and decodes legacy single-installation replies", async () => {
+    const multi = {
+      installation: view.installation,
+      installations: [
+        view.installation,
+        { installation_id: 9, account: "labs", bound_at: AT, suspended: false, installed_repos: ["labs/cli"], allowed_repos: ["labs/cli"] },
+      ],
+      installed_repos: ["acme/app", "labs/cli"],
+      allowed_repos: ["labs/cli"],
+    };
+    answer = () => Response.json(multi);
+    const both = await eris(["connect-github", "status"]);
+    expect(both.code).toBe(0);
+    expect(both.out).toContain("account\tacme\ninstallation\t7\n");
+    expect(both.out).toContain("\naccount\tlabs\ninstallation\t9\nsuspended\tfalse\ninstalled\tlabs/cli\nallowed\tlabs/cli\n");
+
+    answer = () => Response.json(view);
+    const legacy = await eris(["connect-github", "status"]);
+    expect(legacy.code).toBe(0);
+    expect(legacy.out).toContain("account\tacme\ninstallation\t7\n");
+
+    answer = () => Response.json({ installation: null, installations: [], installed_repos: [], allowed_repos: [] });
+    const none = await eris(["connect-github", "status"]);
+    expect(none).toEqual({ code: 0, out: "not connected\n", err: "" });
   });
 
   // admits: algorithmic: text mode puts rows on stdout and the paging cursor on stderr, so a pipe reads rows only

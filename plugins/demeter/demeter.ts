@@ -37,6 +37,7 @@ import {
   type DemeterTemplate,
   type DemeterTriggerRecord,
   PRESET_DEFAULTS,
+  githubInstallationsOf,
   resolveLabels,
   type ResolvedLabel,
   demeterTriggerNotFound,
@@ -175,21 +176,24 @@ const templateRow = (t: DemeterTemplate): string[] => [t.repo, t.status, t.step 
 const triggerRow = (t: DemeterTriggerRecord): string[] => [t.trigger_id, t.trigger.enabled ? "enabled" : "disabled", t.trigger.preset, t.trigger.repo, t.trigger.name];
 
 const githubText = (view: DemeterGithubView): string => {
-  const i = view.installation;
-  if (i === null) return "not connected\n";
-  return rows([
-    ["account", i.account],
-    ["installation", String(i.installation_id)],
-    ["suspended", String(i.suspended)],
-    ["installed", i.installed_repos.join(",") || "-"],
-    ["allowed", i.allowed_repos.join(",") || "-"],
-  ]);
+  const list = githubInstallationsOf(view);
+  if (list.length === 0) return "not connected\n";
+  return list
+    .map((i) =>
+      rows([
+        ["account", i.account],
+        ["installation", String(i.installation_id)],
+        ["suspended", String(i.suspended)],
+        ["installed", i.installed_repos.join(",") || "-"],
+        ["allowed", i.allowed_repos.join(",") || "-"],
+      ]),
+    )
+    .join("\n");
 };
 
 // --- connect-github -------------------------------------------------------------------------
 
 const NoArgs = Schema.Struct({});
-const Confirmed = Schema.Struct({ yes: Schema.Literal(true) });
 
 async function runConnectGithub(sub: SubOf<"demeter connect-github">, rest: string[], ctx: VerbContext, deps: DemeterDeps): Promise<number> {
   switch (sub) {
@@ -255,9 +259,16 @@ async function runConnectGithub(sub: SubOf<"demeter connect-github">, rest: stri
       if (a === null) return 0;
       return call(ctx, deps, {
         path: "demeter connect-github unbind",
-        args: Confirmed,
-        raw: { yes: a.flags["--yes"] },
-        send: (api) => api.githubUnbind(),
+        args: Schema.Struct({
+          installationId: Schema.optionalKey(IntText("--installation-id", 1, Number.MAX_SAFE_INTEGER)),
+          yes: Schema.Boolean,
+        }).check(
+          Schema.makeFilter((p) => p.installationId !== undefined || p.yes, {
+            expected: "--installation-id <n> to unbind one installation, or --yes to unbind every installation",
+          }),
+        ),
+        raw: { installationId: a.flags["--installation-id"], yes: a.flags["--yes"] },
+        send: (api, p) => api.githubUnbind(p.installationId === undefined ? undefined : Number(p.installationId)),
         text: githubText,
       });
     }
