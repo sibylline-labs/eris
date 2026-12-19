@@ -9,6 +9,7 @@
  *  - Otherwise the gateway resolves (`GET /v1/gates/policy/resolve`): one resolver decides precedence
  *    and the floor, and this build holds no copy of it. A policy that cannot be resolved is
  *    `doctrine-scope-unresolved`, naming the scopes, never the org default.
+ *  - git runs with no eris bearer in its env.
  *  - The resolved files are derived output under the doctrine store, written again on every read, so an
  *    edit to one never takes effect.
  */
@@ -17,7 +18,7 @@ import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { writeFileAtomic } from "@sibylline-labs/hera/cli/fs";
 import { BUNDLE_DOCTRINE_FILE, BUNDLE_PROFILES_FILE, fail, fetchResolvedPolicy, gatesEndpoint, governingScopes, type Outcome, renderBundle, scopeUnresolved, succeed } from "eris/gates-contract";
-import { nodeRunner, remoteSlug, runGit } from "../../src/cli/gateway";
+import { nodeRunner, remoteSlug, runGit, withoutBearers } from "../../src/cli/gateway";
 import { readEnv, resolveOrgBearer, type VerbContext } from "../../src/cli/plugin";
 import { doctrineRoot, inDoctrineStore, type OrgTree, readLocalBundle } from "./org-tree";
 
@@ -50,7 +51,7 @@ export interface GovernedTree {
 
 /** The checkout's `owner/name`, null when it has no hosted `origin`; a git that could not answer is undefined. */
 async function originRepo(ctx: VerbContext, cwd: string): Promise<string | null | undefined> {
-  const r = await runGit({ runner: nodeRunner, env: ctx.env }, cwd, ["remote", "get-url", "origin"]);
+  const r = await runGit({ runner: nodeRunner, env: withoutBearers(ctx.env) }, cwd, ["remote", "get-url", "origin"]);
   if (r.kind === "ok") return remoteSlug(r.stdout.toString("utf8"));
   return r.kind === "exit" ? null : undefined;
 }
