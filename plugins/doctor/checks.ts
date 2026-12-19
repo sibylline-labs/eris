@@ -20,6 +20,7 @@ import {
   resolveOrgSelectionSync,
   type RunResult,
   tokenOrg,
+  type UpdateStatus,
   type YaksFileConfig,
   yaksTokenSource,
 } from "../../src/cli/gateway";
@@ -67,6 +68,8 @@ export interface DoctorDeps {
   readonly chmod: (path: string, mode: number) => void;
   readonly yaks: () => CredentialOutcome<YaksFileConfig, "yak-config-permissive" | "yak-config-malformed">;
   readonly usage: () => UsageDigest;
+  /** The update status of this build, looked up when the cache is stale. */
+  readonly update: () => Promise<UpdateStatus>;
   readonly now: () => Date;
   readonly home: string;
   readonly cwd: string;
@@ -340,6 +343,28 @@ const installEnvOverrides: Check = {
     }),
 };
 
+const installUpdateAvailable: Check = {
+  id: "install.update-available",
+  surface: "install",
+  scope: "machine",
+  run: (c) =>
+    Effect.promise(async (): Promise<Finding> => {
+      const s = await c.deps.update();
+      if (s.skipped === "dev-build" || s.skipped === "local-build") return pass(`eris ${s.current} is a source or local build; there is no release to compare it with`);
+      if (s.skipped !== null) return pass(`update check is off (${s.skipped === "ci" ? "CI is set" : "ERIS_NO_UPDATE_CHECK is set"})`);
+      if (s.available) {
+        return {
+          status: "warn",
+          summary: `eris ${s.current} is behind the latest release ${s.latest}`,
+          evidence: [`checked ${s.checkedAt}`],
+          fix: `Run: ${s.command}`,
+        };
+      }
+      if (s.latest === null) return pass(`could not learn the latest release (${s.error ?? "no answer"}); eris ${s.current} is not known to be stale`);
+      return pass(`eris ${s.current} is the latest release`);
+    }),
+};
+
 const installTokenFileMode: Check = {
   id: "install.token-file-mode",
   surface: "install",
@@ -485,6 +510,7 @@ export const USAGE_CHECKS: readonly Check[] = [
 ];
 
 export const INFRA_CHECKS: readonly Check[] = [
+  installUpdateAvailable,
   installEnvOverrides,
   installTokenFileMode,
   identityToken,
