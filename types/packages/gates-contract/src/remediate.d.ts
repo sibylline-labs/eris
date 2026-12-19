@@ -1,0 +1,108 @@
+/**
+ * remediate.ts — pure remediation-loop state machine: round partitioning, actor independence, span
+ * calculation, and `@remediate` row grading over `ListedReceipt[]`. Zero git or CLI runtime dependency.
+ */
+import * as Schema from "effect/Schema";
+import type { ListedReceipt } from "./client";
+import { type GateReceipt } from "./receipt";
+export declare const REMEDIATE_GATE = "remediate";
+/** The name of the inline text evidence item a launch receipt carries its round in. */
+export declare const ROUND_EVIDENCE = "remediate-round";
+/** The `review-report@1` fields remediation reads structurally. */
+export declare const ReviewReportLike: Schema.Struct<{
+    readonly target: Schema.Struct<{
+        readonly head_sha: Schema.String;
+    }>;
+    readonly reviewer: Schema.Struct<{
+        readonly actor: Schema.String;
+    }>;
+    readonly author: Schema.Struct<{
+        readonly actor: Schema.String;
+    }>;
+    readonly findings: Schema.$Array<Schema.Struct<{
+        readonly id: Schema.String;
+        readonly severity: Schema.String;
+        readonly class: Schema.String;
+        readonly file: Schema.String;
+        readonly line: Schema.Number;
+        readonly status: Schema.String;
+    }>>;
+}>;
+export type ReviewReportLike = typeof ReviewReportLike.Type;
+export type Finding = ReviewReportLike["findings"][number];
+/** What a launch receipt records about its round, as JSON in its `remediate-round` text evidence. */
+export declare const RoundRecord: Schema.Struct<{
+    readonly round: Schema.Number;
+    readonly max_rounds: Schema.Number;
+    readonly loop: Schema.String;
+    readonly runtime: Schema.String;
+    readonly session: Schema.String;
+    readonly head: Schema.String;
+    readonly findings: Schema.$Array<Schema.String>;
+    readonly report: Schema.String;
+}>;
+export type RoundRecord = typeof RoundRecord.Type;
+/** One review report and the receipt comment that carries it. */
+export interface DatedReport {
+    readonly report: ReviewReportLike;
+    readonly comment: string;
+    readonly at: string;
+}
+export interface Round {
+    /** 0 for the reviews before the first launch. */
+    readonly n: number;
+    /** The launch that opened this round (absent for round 0). */
+    readonly launch?: {
+        readonly record: RoundRecord;
+        readonly comment: string;
+        readonly at: string;
+    } | undefined;
+    readonly reports: readonly DatedReport[];
+}
+export interface RemediationState {
+    readonly rounds: readonly Round[];
+    /** The first `max_rounds` hand-off (a `remediate` BLOCKING), and the human-granted PASS that cleared it, if any. */
+    readonly handOff?: {
+        readonly comment: string;
+        readonly cleared?: string | undefined;
+    } | undefined;
+    /** Whether any `remediate` receipt exists (a launch, hand-off or clear). */
+    readonly any: boolean;
+}
+/** The review reports a record's evidence carries, read structurally (works on any receipt version). */
+export declare function reportsOf(payload: unknown): ReviewReportLike[];
+/** A launch receipt's round, or undefined when the receipt is not a launch. */
+export declare function roundOf(receipt: GateReceipt): RoundRecord | undefined;
+/** Partitions an issue's receipt records (any order) into rounds, oldest first. */
+export declare function stateOf(issue: string, records: ReadonlyArray<ListedReceipt>): RemediationState;
+export declare function latestReport(state: RemediationState): DatedReport | undefined;
+/** A hand-off stands until a later human-granted `remediate` PASS clears it. */
+export declare function handOffStands(state: RemediationState): boolean;
+/**
+ * Separation and freshness across rounds: each violation as one line. Round k >= 1's reviewer is
+ * none of the authors of rounds 0..k (the remediators and the original author) and none of the
+ * earlier reviewers; its author is not round 0's author (the remediator is a different actor); and
+ * its report is bound to a head other than the round's launch head.
+ */
+export declare function independence(state: RemediationState): string[];
+/** The base and head of the remediation diff: round 1's launch head and the latest report's head. */
+export declare function remediationSpan(state: RemediationState): {
+    readonly base: string;
+    readonly head: string;
+} | undefined;
+/** The surface bar a remediation diff is held to: `wider` names each path that widens a surface or edits a review skill. */
+export interface SurfaceBar {
+    readonly wider: (span: {
+        readonly base: string;
+        readonly head: string;
+    }) => Promise<readonly string[]>;
+}
+/** A path the conservative bar reads as wider: the surface registry, or a review skill's files. */
+export declare const WIDER_PATH: RegExp;
+export interface RemediateRow {
+    readonly status: "ok" | "pending" | "violated" | "hand-off";
+    readonly round: string;
+    readonly why: readonly string[];
+}
+/** The `@remediate` row `gate check` prints, or undefined when the issue has no `remediate` receipt. */
+export declare function remediateRow(state: RemediationState, bar: SurfaceBar): Promise<RemediateRow | undefined>;

@@ -1,0 +1,86 @@
+/**
+ * ledger.ts — what the unlock decision reads and writes off a surface's ledger issue (`ledger:` in
+ * the registry): whether the surface is locked, how much of its change budget is spent, which heads
+ * an `unlocked-<action>` announcement names, and `announceUnlocked` for `--unlock <action> --announce`.
+ *
+ * A lock is a `surface-lock` receipt on the ledger, and the latest one decides. It reads fail-closed:
+ * the lock reader never judges the receipt's artifact, only an `AMENDED` receipt carrying a human grant
+ * lifts it, and a payload that names the gate and ledger but does not decode is a lock nothing lifts.
+ *
+ * Announcements are idempotent two ways: a passing receipt since the ledger's baseline already
+ * carrying an `issue:`/`head:` line for this head (or a head bound to it) is skipped, and the comment
+ * id is derived from `(ledger, action, head, baseline)` via a name-based v5 UUID so two concurrent
+ * announces collapse at the store's replay rule instead of both spending the budget.
+ */
+import { type GateActor, type GateReceipt, type GatesEndpoint, type ListedReceipt, type RetryOpts, type UNLOCK_ACTIONS } from "../../packages/gates-contract/src/index";
+import { type Git } from "./git";
+import type { ReceiptLink } from "./index";
+/** The gate a lock or its lift is recorded under, on the surface's ledger. */
+export declare const SURFACE_LOCK_GATE = "surface-lock";
+export type UnlockAction = (typeof UNLOCK_ACTIONS)[number];
+/** The receipts an unlocked action records on the ledger; each one spends the change budget. */
+export declare const UNLOCKED_GATES: Readonly<Record<UnlockAction, string>>;
+export interface LockState {
+    readonly locked: boolean;
+    /** The store's timestamp of the deciding receipt; absent when the surface was never locked. */
+    readonly at?: string | undefined;
+    readonly actor?: string | undefined;
+    readonly reason?: string | undefined;
+}
+/** Whether `ledger`'s surface is locked: its latest `surface-lock` receipt by the store's time; none is open. */
+export declare function lockState(ledger: string, receipts: ReadonlyArray<ListedReceipt>): LockState;
+/** `Nov-09` (this year) or `Nov-09-2025`, the form a human reads a date in. */
+export declare function monDd(iso: string, now: Date): string;
+/** `unlocked-<action>` receipts on the ledger created after the baseline: the budget spent. */
+export declare function countUnlocked(ledger: string, receipts: ReadonlyArray<ListedReceipt>, since: string): number;
+/** `issue`'s `unlocked-<action>` announcements on `ledger` created after `since`, one entry of heads per receipt. */
+export declare function announcedHeads(receipts: ReadonlyArray<ListedReceipt>, ledger: string, action: UnlockAction, issue: string, since: string): string[][];
+/** A name-based (v5) UUID: the same `name` always yields the same comment id. */
+export declare function commentIdFor(name: string): string;
+export interface AnnouncedSurface {
+    readonly name: string;
+    readonly ledger: string;
+    readonly budget: number;
+    /** The store's timestamp of the ledger's `audit-surfaces` baseline: the budget counts from it. */
+    readonly baselineAt: string;
+}
+export interface AnnounceInput {
+    readonly ep: GatesEndpoint;
+    readonly action: UnlockAction;
+    readonly issue: string;
+    readonly head: string;
+    readonly surfaces: ReadonlyArray<AnnouncedSurface>;
+    /** Every bar gate that passed, with the latest receipt that passed it. */
+    readonly bar: ReadonlyArray<{
+        readonly gate: string;
+        readonly id: string | undefined;
+        readonly receipt: GateReceipt | undefined;
+    }>;
+    readonly posture: string;
+    /** The PR's registry, the artifact every announcement binds. */
+    readonly registryFile: string;
+    readonly actor: string;
+    readonly actorInfo?: GateActor | undefined;
+    readonly cwd: string;
+    /** The repo root, where an earlier announcement's head is checked for binding to `head`. */
+    readonly top: string;
+    readonly g: Git;
+    readonly now: Date;
+    readonly readRetry: RetryOpts;
+    readonly writeRetry: RetryOpts;
+    readonly receiptLink?: ReceiptLink | null | undefined;
+    readonly out: (line: string) => void;
+    readonly warn: (line: string) => void;
+}
+export type Announced = {
+    readonly kind: "recorded";
+} | {
+    readonly kind: "locked";
+    readonly names: ReadonlyArray<string>;
+};
+/**
+ * Records the announcement of an unlocked action. A lock recorded since the decision was read turns
+ * it back into a refusal before anything is written (`locked`). After each ledger record the budget
+ * is recounted: an overshoot (two checks both read n < budget) is warned, not undone.
+ */
+export declare function announceUnlocked(input: AnnounceInput): Promise<Announced>;

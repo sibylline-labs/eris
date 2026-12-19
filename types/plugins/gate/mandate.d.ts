@@ -1,0 +1,75 @@
+/**
+ * mandate.ts — local validation for `eris gate skip --mandate`, `eris gate record --review-report --mandate`,
+ * and `ERIS_MANDATE`.
+ *
+ * Invariants:
+ *  - This module never spends a mandate use and never calls a mandate service. The gates store
+ *    spends one use atomically with the Receipt v3 stamp when `POST /v1/gates/receipts` carries
+ *    `mandate_handle`.
+ *  - This is the single file that reads `ERIS_MANDATE` and `flags["--mandate"]` (enforced by
+ *    `mandate-handle-single-reader`).
+ *  - It validates only what is known locally: handle shape (`mnd_<26-ULID>_<43-b64url>`),
+ *    presenting session (`session:<id>`), and canonical `gate:skip` or `review:endorse` scope.
+ *  - The validated `MandateHandle` is immediately wrapped in `effect/Redacted` and unwrapped only in
+ *    `packages/gates-contract/src/client.ts` (enforced by `mandate-handle-confined`). No refusal
+ *    ever echoes the handle (enforced by `mandate-handle-unprinted`).
+ */
+import * as Redacted from "effect/Redacted";
+import { type GateReviewFinding, type GateReviewReport, type GateVerdict, type MandateHandle } from "../../packages/gates-contract/src/index";
+/** The authority verb `eris gate skip --mandate` presents. */
+export declare const MANDATE_VERB = "gate:skip";
+/** The authority verb `eris gate record --review-report --mandate` presents. */
+export declare const MANDATE_RECORD_VERB = "review:endorse";
+/** The env var a session hands its handle in when it passes no `--mandate` (and no `--authorized`). */
+export declare const MANDATE_ENV = "ERIS_MANDATE";
+/** Canonical mandate scope for skipping `gate` on `issue`, or null when the target cannot form one. */
+export declare function mandateScope(gate: string, issue: string): string | null;
+export interface MandateSkipInput {
+    readonly flags: {
+        readonly "--mandate"?: string | undefined;
+        readonly "--authorized"?: string | undefined;
+    };
+    readonly env: Readonly<Record<string, string | undefined>>;
+    readonly gate: string;
+    readonly issue: string;
+    readonly actor: string;
+}
+/**
+ * Resolve and locally validate the mandate handle for `eris gate skip`, returning a redacted
+ * `MandateHandle` when mandate mode applies or `undefined` otherwise.
+ *
+ * Precedence:
+ *  - Explicit `--mandate` always enters mandate mode (even when empty, which fails closed with
+ *    `mandate-handle-malformed`, and even beside `--authorized`, which becomes non-authoritative context).
+ *  - `ERIS_MANDATE` enters mandate mode only when `--authorized` is absent and the env value is
+ *    non-blank (an empty/whitespace `ERIS_MANDATE` is treated as unset).
+ */
+export declare function resolveMandateSkip(input: MandateSkipInput): Redacted.Redacted<MandateHandle> | undefined;
+export interface MandateRecordInput {
+    readonly flags: {
+        readonly "--mandate"?: string | undefined;
+        readonly "--authorized"?: string | undefined;
+    };
+    readonly env: Readonly<Record<string, string | undefined>>;
+    readonly issue: string;
+    readonly actor: string;
+    readonly verdict?: GateVerdict | undefined;
+    readonly hasReports: boolean;
+    /** Lazily reads and parses the `--review-report` files once, only when mandate resolution needs them. */
+    readonly readReports: () => ReadonlyArray<GateReviewReport>;
+}
+export type MandateRecordResolution = {
+    readonly mode: "explicit";
+    readonly mandate: Redacted.Redacted<MandateHandle>;
+    readonly finding: GateReviewFinding;
+    readonly findingId: string;
+    readonly scope: string;
+} | {
+    readonly mode: "env";
+    /** Deferred handle+session validator, invoked only after `recordGate` confirms the refutation is not already endorsed. */
+    readonly resolveMandate: () => Redacted.Redacted<MandateHandle>;
+    readonly finding: GateReviewFinding;
+    readonly findingId: string;
+    readonly scope: string;
+};
+export declare function resolveMandateRecord(input: MandateRecordInput): MandateRecordResolution | undefined;

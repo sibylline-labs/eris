@@ -170,6 +170,8 @@ testing/                # `eris/sdk/testing` (package.json exports): the test he
                         #   child bun, from a module exporting BUILD). Outside src/, so no binary carries it
 scripts/build.ts        # `bun scripts/build.ts` → dist/eris-<os>-<arch> (gitignored): this repo's binary,
                         #   through src/build.ts; exports its options as BUILD
+scripts/emit-types.ts   # `bun run emit-types` → types/: emits .d.ts declarations for all `exports` targets
+types/                  # emitted .d.ts declarations shipped in npm tarballs and git deps (`--check` in tests/package.test.ts)
 .github/workflows/      # ci.yml (the PR gates, the npm tarball's install-and-run included) · release.yml (tag → build, oracle, publish, npm)
 sgconfig.yml            # the code-quality rules over eris's OWN source (ruleDirs: rules; cases in rule-tests/):
 rules/                  #   adhoc-argv-parse (one argv parser), env-read-own-property(-plugin) (env names
