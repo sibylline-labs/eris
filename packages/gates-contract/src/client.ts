@@ -20,7 +20,7 @@ import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import { HeraHttp, RateLimitedError } from "@sibylline-labs/hera/http";
-import { bundleChanges, computeGatesBundleSha, decodeOrgBundleStrict, GATES_POLICY_CONTRACT_VERSION, GatesBundleSha, type GatesOrgBundle, GatesPolicyReply, GatesResolveReply, GatesSettings, GatesSettingsReply, governingScopes } from "./bundle";
+import { bundleChanges, computeGatesBundleSha, decodeOrgBundleStrict, GATES_POLICY_CONTRACT_VERSION, GatesBundleSha, type GatesOrgBundle, GatesPolicyReply, GatesResolveReply, GatesSettings, GatesSettingsReply } from "./bundle";
 import { decodeResult } from "./decode";
 import {
   LINEAR_PATH,
@@ -334,6 +334,27 @@ export async function fetchOrgPolicy(ep: GatesEndpoint): Promise<Outcome<PulledP
     return succeed({ bundle: policy.value.bundle, settings: settings.value.settings, bundle_sha: sha });
   }
   return fail(unreachable("the org's policy could not be read as one bundle"));
+}
+
+/** Where work runs: the issue or Linear project it is for, and the checkout's `owner/name`. */
+export interface GatesWorkplace {
+  readonly issue?: string | undefined;
+  /** The Linear project's UUID. */
+  readonly project?: string | undefined;
+  readonly repo?: string | undefined;
+}
+
+/**
+ * The parts of `bundle` that may govern work at `at` in place of the org default: `mandated`, then
+ * override keys. An issue's project and teams are Linear's to say, so with an issue named every
+ * `linear:` key may. Empty: the org default governs.
+ */
+export function governingScopes(bundle: GatesOrgBundle, at: GatesWorkplace): string[] {
+  const mine = new Set([...(at.repo === undefined ? [] : [`repo:${at.repo.toLowerCase()}`]), ...(at.project === undefined ? [] : [`linear:project:${at.project.toLowerCase()}`])]);
+  return [
+    ...(Object.keys(bundle.mandated ?? {}).length > 0 ? ["mandated"] : []),
+    ...Object.keys(bundle.overrides ?? {}).filter((key) => mine.has(key) || (at.issue !== undefined && key.startsWith("linear:"))),
+  ];
 }
 
 /** The policy that governs one change, and how the server chose it (null: a server that resolves no scopes). */

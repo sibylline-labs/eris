@@ -173,9 +173,9 @@ describe("a policy with a floor and Linear overrides", () => {
     expect(hits[0]).toBe("/v1/gates/policy/resolve?repo=acme%2Fshop");
   });
 
-  // admits: boundary-io: each is a scoped policy nobody could resolve; reading the org default in its place runs a looser policy than the org set, silently.
   const NO_ROUTE = (): typeof resolver => null;
   const FAILING = (): typeof resolver => () => problem(502, "linear_unavailable");
+  // admits: boundary-io: each is a scoped policy nobody could resolve; reading the org default in its place runs a looser policy than the org set, silently.
   it.each([
     ["a gateway without the resolve route", NO_ROUTE, "mandated, linear:project:"],
     ["a resolution that failed", FAILING, "gate-store-unreachable"],

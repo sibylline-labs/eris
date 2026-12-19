@@ -9,8 +9,8 @@
  *    remediation loop names a loop; the loops total at most `GATES_LOOPS_MAX_BYTES` UTF-8 bytes.
  *  - A `layer` override holds the same floor and cross-references as the postures it layers over. What a
  *    `complete` override or the org's floor (`mandated`) makes of the default is the gateway's to judge on
- *    a save and to compute on a read: this package resolves no scope, it names the ones that may govern
- *    (`governingScopes`).
+ *    a save and to compute on a read: this package resolves no scope (client.ts names the ones that may
+ *    govern, `governingScopes`).
  *  - `bundle_sha` is taken over the decoded values, so keys a lax decode dropped never reach it.
  *  - `renderBundle` is a byte contract: every eris build writes the same files for the same bundle,
  *    so builds on one machine share one tree. `bundleFromFiles` reads those files back to the
@@ -24,7 +24,7 @@ import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import { effectiveRemediate, GateDoctrinePolicy } from "./doctrine";
 import { readBundleSections } from "./file";
 import { GatesMandatedFloor } from "./mandated";
-import { GateProfiles, kebabKeys } from "./profile";
+import { GateProfiles } from "./profile";
 
 /** The policy surface's version. */
 export const GATES_POLICY_CONTRACT_VERSION = "gates-contract/v1.5" as const;
@@ -34,6 +34,8 @@ export const GATES_LOOPS_MAX_BYTES = 256 * 1024;
 
 const KEBAB = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 const kebab = (expected: string) => Schema.String.check(Schema.isPattern(KEBAB, { expected }));
+const kebabKeys = <V extends Schema.Top>(value: V, expected: string) =>
+  Schema.Record(Schema.String, value).check(Schema.makeFilter((r) => Object.keys(r).every((k) => KEBAB.test(k)), { expected }));
 
 export const GatesBundleSha = Schema.String.check(Schema.isPattern(/^[0-9a-f]{12}$/, { expected: "12 lowercase hex characters" }));
 export type GatesBundleSha = typeof GatesBundleSha.Type;
@@ -138,26 +140,6 @@ export const GatesOrgBundle = Schema.Struct({
 );
 export type GatesOrgBundle = typeof GatesOrgBundle.Type;
 
-/** Where work runs: the issue or Linear project it is for, and the checkout's `owner/name`. */
-export interface GatesWorkplace {
-  readonly issue?: string | undefined;
-  /** The Linear project's UUID. */
-  readonly project?: string | undefined;
-  readonly repo?: string | undefined;
-}
-
-/**
- * The parts of `bundle` that may govern work at `at` in place of the org default: `mandated`, then
- * override keys. An issue's project and teams are Linear's to say, so with an issue named every
- * `linear:` key may. Empty: the org default governs.
- */
-export function governingScopes(bundle: GatesOrgBundle, at: GatesWorkplace): string[] {
-  const mine = new Set([...(at.repo === undefined ? [] : [`repo:${at.repo.toLowerCase()}`]), ...(at.project === undefined ? [] : [`linear:project:${at.project.toLowerCase()}`])]);
-  return [
-    ...(Object.keys(bundle.mandated ?? {}).length > 0 ? ["mandated"] : []),
-    ...Object.keys(bundle.overrides ?? {}).filter((key) => mine.has(key) || (at.issue !== undefined && key.startsWith("linear:"))),
-  ];
-}
 
 const GITHUB_REPO = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/;
 const GITHUB_LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})(\[bot\])?$/;

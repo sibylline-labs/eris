@@ -24,8 +24,7 @@ export const BUILTIN_PROFILES: Readonly<Record<string, Profile>> = {
 
 const KEBAB = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 const kebab = (expected: string) => Schema.String.check(Schema.isPattern(KEBAB, { expected }));
-/** A record whose keys are all kebab-case. */
-export const kebabKeys = <V extends Schema.Top>(value: V, expected: string) =>
+const kebabKeys = <V extends Schema.Top>(value: V, expected: string) =>
   Schema.Record(Schema.String, value).check(Schema.makeFilter((r) => Object.keys(r).every((k) => KEBAB.test(k)), { expected }));
 
 export const GateName = kebab("a kebab-case gate name");
