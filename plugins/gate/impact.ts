@@ -11,7 +11,7 @@
 import { FLOOR_GATES, type GateReceipt, isHumanGrant, U_CLASSES, type UClass } from "eris/gates-contract";
 import { precondition } from "./failure";
 import type { ChangeImpact } from "./index";
-import { evidenceLines, INGRESS_LINE } from "./shape";
+import { evidenceLines, INGRESS_LINE, isReplacesNone, REPLACES_LINE } from "./shape";
 
 export const isFloorGate = (gate: string): boolean => (FLOOR_GATES as readonly string[]).includes(gate);
 
@@ -43,6 +43,67 @@ export function refuseBelowFloor(cls: UClass | undefined, impact: ChangeImpact |
 export function ingressEvidence(impact: ChangeImpact | null, given: ReadonlyArray<string>): string[] {
   const named = new Set(evidenceLines(given));
   return [...new Set((impact?.ingress ?? []).map((door) => `ingress: ${oneLine(door)}`))].filter((l) => !named.has(l));
+}
+
+export interface DeclaredReplaces {
+  /** Active replacement targets declared across receipts (excluding `replaces: none <reason>`). */
+  readonly targets: ReadonlySet<string>;
+  /** True when at least one receipt carries an explicit `replaces: none <reason>` declaration. */
+  readonly noneDeclared: boolean;
+}
+
+/** Parse `replaces:` declarations from already-cleaned evidence lines. */
+export function parseReplacesLines(lines: ReadonlyArray<string>): DeclaredReplaces {
+  const targets = new Set<string>();
+  let noneDeclared = false;
+  for (const l of lines) {
+    if (!REPLACES_LINE.test(l)) continue;
+    const val = oneLine(l.slice(l.indexOf(":") + 1));
+    if (val === "") continue;
+    if (isReplacesNone(val)) noneDeclared = true;
+    else targets.add(val);
+  }
+  return { targets, noneDeclared };
+}
+
+/** The replacement declarations across the issue's receipts (`e.kind === "text"`). */
+export function declaredReplaces(receipts: ReadonlyArray<GateReceipt>): DeclaredReplaces {
+  const texts = receipts.flatMap((r) => r.evidence.flatMap((e) => (e.kind === "text" ? [e.content] : [])));
+  return parseReplacesLines(evidenceLines(texts));
+}
+
+/** Active replacement targets declared across the issue's receipts (anything other than `replaces: none <reason>`). */
+export function activeReplaces(receipts: ReadonlyArray<GateReceipt>): ReadonlySet<string> {
+  return declaredReplaces(receipts).targets;
+}
+
+/**
+ * The `replaces: <ref>` evidence a floor gate's receipt adds for replacements `changeImpact`
+ * reports that neither `given` nor `prior` already declare. Suppressed when `given` (or `prior`,
+ * with no active replacements) explicitly declares `replaces: none <reason>`.
+ */
+export function replacesEvidence(
+  impact: ChangeImpact | null,
+  given: ReadonlyArray<string>,
+  prior: ReadonlyArray<GateReceipt> = [],
+): string[] {
+  const refs = [...new Set((impact?.replaces ?? []).map(oneLine).filter((r) => r !== ""))];
+  if (refs.length === 0) return [];
+  const givenDecl = parseReplacesLines(evidenceLines(given));
+  if (givenDecl.noneDeclared && givenDecl.targets.size === 0) return [];
+  const priorDecl = declaredReplaces(prior);
+  if (priorDecl.noneDeclared && givenDecl.targets.size === 0 && priorDecl.targets.size === 0) return [];
+  const known = new Set([...priorDecl.targets, ...givenDecl.targets]);
+  return refs.filter((ref) => !known.has(ref)).map((ref) => `replaces: ${ref}`);
+}
+
+/** Replacements reported by `changeImpact` that no receipt declares (nor clears with `replaces: none <reason>`). */
+export function undeclaredReplaces(impact: ChangeImpact, receipts: ReadonlyArray<GateReceipt>): string[] {
+  const refs = [...new Set((impact.replaces ?? []).map(oneLine).filter((r) => r !== ""))];
+  if (refs.length === 0) return [];
+  const decl = declaredReplaces(receipts);
+  if (decl.noneDeclared && decl.targets.size === 0) return [];
+  return refs.filter((ref) => !decl.targets.has(ref));
 }
 
 export interface ImpactVerdict {

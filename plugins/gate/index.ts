@@ -128,6 +128,8 @@ export interface ChangeImpact {
   readonly ingress: ReadonlyArray<string>;
   /** What the change must not merge with, one line each (for example, a door that lost its auth). */
   readonly refusals: ReadonlyArray<string>;
+  /** Replaced or retired targets detected from the diff: each owes `replaces:` (or `replaces: none <reason>`) and `parity` when active. */
+  readonly replaces?: ReadonlyArray<string> | undefined;
 }
 
 /** Optional permalink noted on stderr after a receipt records. */
