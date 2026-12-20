@@ -235,6 +235,35 @@ describe("subscription terms (pure)", () => {
     });
     expect(termsOf([], { preset: ["quiet"] })).toEqual({ refused: "preset:quiet" });
   });
+
+  // admits: algorithmic: parsing, canonical formatting, vocabulary refusal, and matching for facts.review_request are runtime filter semantics.
+  it("parses, formats and filters on facts.review_request", () => {
+    const filter = term("where:review_request=reviewer,comment,comment");
+    expect(formatTerm(filter)).toBe("where:facts.review_request=comment,reviewer");
+    expect(parseTerm("where:review_request=other")).toBeNull();
+
+    const ghEvent = (n: number, type: "gh.issue_comment" | "gh.pull_request", facts: BusFacts): BusEnvelope =>
+      Result.getOrThrow(
+        decodeBusEnvelope({
+          envelope: "bus-envelope@1",
+          type,
+          action: type === "gh.issue_comment" ? "created" : "review_requested",
+          subjects: ["gh:pr:acme/app#12", "gh:repo:acme/app"],
+          actor: "octocat",
+          actor_trust: "operator",
+          url: "https://github.com/acme/app/pull/12",
+          occurred_at: "2026-12-20T18:00:00Z",
+          delivery_id: `rr-${n}`,
+          facts,
+        }),
+      );
+
+    const sub = [term("gh:pr:acme/app#12"), filter];
+    expect(accepts(sub, ghEvent(1, "gh.issue_comment", { review_request: "comment" }))).toBe(true);
+    expect(accepts(sub, ghEvent(2, "gh.pull_request", { review_request: "reviewer" }))).toBe(true);
+    expect(accepts(sub, ghEvent(3, "gh.issue_comment", {}))).toBe(false);
+    expect(accepts(sub, ghEvent(4, "gh.pull_request", { draft: false }))).toBe(false);
+  });
 });
 
 describe("eris bus run filters", () => {
