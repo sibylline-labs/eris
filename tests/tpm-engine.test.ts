@@ -138,6 +138,16 @@ describe("execution checks", () => {
     expect(got.filter((f) => f.startsWith("parent-") || f.startsWith("epic-"))).toEqual(["parent-has-estimate ABC-1", "epic-straggler-held ABC-1", "parent-has-estimate ABC-4"]);
   });
 
+  // admits: a Socrates review Epic held by Backlog stragglers raising epic-straggler-held, whose fix (unparent and close) breaks Socrates auto-resolution; observed on the finding ids.
+  it("leaves Socrates review Epics to the Socrates family", () => {
+    const issues = [
+      issue("ABC-1", { title: "Socrates review · Dec-09", labels: ["Harmonize"] }),
+      issue("ABC-2", { parent: "ABC-1", state: DONE }),
+      issue("ABC-3", { parent: "ABC-1" }),
+    ];
+    expect(ids(fakeSnapshot({ projects: [], socrates: null, issues })).filter((f) => f.startsWith("epic-"))).toEqual([]);
+  });
+
   // admits: algorithmic: C20 flags exactly the issues whose state type is triage, with age, priority and labels in the evidence; a scope with none stays clean, whatever the state's display name.
   it("flags every Triage issue and nothing else", () => {
     const triage = (key: string, over: Partial<TpmIssue> = {}) => issue(key, { state: { name: "Triage", type: "triage" }, ...over });

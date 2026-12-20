@@ -36,6 +36,9 @@ const ISSUE_KEY_RE = /\b[A-Z]{2,}-\d+\b/g;
 const labelsOf = (i: TpmIssue): Set<string> => new Set(i.labels.map(lower));
 export const isNonShipping = (i: TpmIssue): boolean => [...labelsOf(i)].some((l) => NON_SHIPPING_LABELS.has(l)) || lower(i.title).startsWith("[epic]") || lower(i.title).startsWith("socrates review");
 
+/** A Socrates review Epic: carries the `harmonize` label or a `Socrates review` title. Socrates resolves it itself. */
+export const isReviewEpic = (i: TpmIssue): boolean => labelsOf(i).has("harmonize") || lower(i.title).startsWith("socrates review");
+
 /** Issue keys cited in the descriptions of Socrates review sub-issues in the snapshot. */
 function citedByReviews(issues: readonly TpmIssue[]): Set<string> {
   const cited = new Set<string>();
