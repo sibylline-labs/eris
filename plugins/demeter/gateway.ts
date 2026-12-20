@@ -7,6 +7,7 @@
  *  - One attempt per call.
  *  - Only a 2xx that decodes is a success.
  *  - The attach password is wrapped `Redacted` as it is decoded and never reaches a message.
+ *  - A connector's secret is unwrapped into the create or rotate body and nowhere else.
  */
 
 import * as Effect from "effect/Effect";
@@ -18,6 +19,10 @@ import { type ErisError, HeraHttp, RateLimitedError } from "@sibylline-labs/hera
 import { authorization, type LoginBearer } from "../../src/cli/gateway";
 import {
   DemeterAttachReply,
+  DemeterConnector,
+  DemeterConnectorList,
+  DemeterConnectorTest,
+  DemeterConnectorView,
   DemeterGithubView,
   DemeterInstallStart,
   DemeterRun,
@@ -29,6 +34,7 @@ import {
   DemeterTriggerRecord,
   LinearLabelCatalog,
   SERVER_CODE,
+  demeterConnectorBusy,
   demeterContractMismatch,
   demeterEntitlementLapsed,
   demeterForbidden,
@@ -74,6 +80,7 @@ function mapFailure(op: string, err: HttpFailure): ErisError {
   if (status === 401) return demeterLoginRequired(code);
   if (status === 402) return demeterEntitlementLapsed(op, code);
   if (status === 403) return demeterForbidden(op, code);
+  if (code === "connector_busy") return demeterConnectorBusy(op);
   if (status >= 500) return demeterUnreachable(`the Demeter API failed ${op} (HTTP ${status}, ${code})`);
   if (status >= 400) return demeterRefused(op, status, code);
   return demeterContractMismatch(`the Demeter API answered ${op} with HTTP ${status}`);
@@ -88,6 +95,13 @@ function mapLookupFailure(err: HttpFailure): ErisError {
   const code = serverCode(err.body, status);
   return status === 401 ? demeterLoginRequired(code) : demeterLabelLookup(`HTTP ${status}, ${code}`);
 }
+
+/** A connector secret as the one member of a request body that carries it. */
+const secretBody = (secret: Redacted.Redacted<string>): { readonly secret: string } => ({
+  // The org's own API key, not a mandate handle: its one unwrap, into the body that seals it.
+  // ast-grep-ignore: mandate-handle-confined
+  secret: Redacted.value(secret),
+});
 
 function gatewayShape(opts: GatewayDemeterOptions): DemeterAdapterShape {
   const origin = opts.baseUrl.replace(/\/+$/, "");
@@ -125,6 +139,13 @@ function gatewayShape(opts: GatewayDemeterOptions): DemeterAdapterShape {
     replaceTrigger: (triggerId, spec) =>
       send("triggers replace", HeraHttp.put(`${base}/triggers/${id(triggerId)}`, { ...common, body: { ...spec }, schema: DemeterTriggerRecord })),
     deleteTrigger: (triggerId) => send("triggers delete", HeraHttp.delete(`${base}/triggers/${id(triggerId)}`, { ...common, schema: DemeterTriggerDeleted })),
+    listConnectors: () => get("connectors list", "/connectors", DemeterConnectorList),
+    getConnector: (slug) => get("connectors get", `/connectors/${id(slug)}`, DemeterConnectorView),
+    createConnector: (spec, secret) => post("connectors create", "/connectors", DemeterConnector, secret === null ? spec : { ...spec, ...secretBody(secret) }),
+    rotateConnectorSecret: (slug, secret) =>
+      send("connectors rotate-secret", HeraHttp.put(`${base}/connectors/${id(slug)}/secret`, { ...common, body: secretBody(secret), schema: DemeterConnector })),
+    testConnector: (slug, repo) => post("connectors test", `/connectors/${id(slug)}/test`, DemeterConnectorTest, repo === undefined ? {} : { repo }),
+    deleteConnector: (slug) => send("connectors delete", HeraHttp.delete(`${base}/connectors/${id(slug)}`, { ...common, schema: DemeterTriggerDeleted })),
     startRun: (body) => post("run", "/runs", DemeterRun, body),
     listRuns: (query) => {
       const qs = new URLSearchParams();

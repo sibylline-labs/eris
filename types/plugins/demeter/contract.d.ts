@@ -182,6 +182,101 @@ export declare const DemeterGithubView: Schema.Struct<{
 export type DemeterGithubView = typeof DemeterGithubView.Type;
 /** Every bound GitHub App installation in `view`, falling back to `installation` for older servers. */
 export declare const githubInstallationsOf: (view: DemeterGithubView) => ReadonlyArray<DemeterGithubInstallation>;
+export declare const CONNECTOR_AUTHS: readonly ["gcp-wif", "oidc-bearer", "static-bearer", "static-header"];
+export declare const CONNECTOR_METHODS: readonly ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"];
+/** What starts a run: a person or a token, or a bus event a trigger matches. */
+export declare const DEMETER_RUN_TRIGGERS: readonly ["manual", "linear.issue", "logfire.alert", "gh.issue_comment", "gh.pull_request"];
+export declare const CONNECTOR_HOSTS_MAX = 8;
+export declare const CONNECTOR_PATHS_MAX = 16;
+export declare const CONNECTOR_REPOS_MAX = 64;
+export declare const CONNECTOR_ENV_MAX = 32;
+export declare const CONNECTOR_SECRET_MAX = 8192;
+export declare const DemeterConnector: Schema.Struct<{
+    connector_id: Schema.String;
+    slug: Schema.String;
+    /** Its kind, and the fields that kind has; a kind the server adds later still lists. */
+    auth: Schema.StructWithRest<Schema.Struct<{
+        readonly kind: Schema.String;
+    }>, readonly [Schema.$Record<Schema.String, Schema.Unknown>]>;
+    rules: Schema.$Array<Schema.Struct<{
+        readonly host: Schema.String;
+        readonly methods: Schema.$Array<Schema.String>;
+        readonly exact_paths: Schema.optionalKey<Schema.$Array<Schema.String>>;
+        readonly path_prefixes: Schema.$Array<Schema.String>;
+    }>>;
+    projection: Schema.optionalKey<Schema.$Record<Schema.String, Schema.Unknown>>;
+    repos: Schema.$Array<Schema.String>;
+    triggers: Schema.$Array<Schema.String>;
+    has_secret: Schema.Boolean;
+    secret_version: Schema.Number;
+    version: Schema.Number;
+    created_at: Schema.String;
+    updated_at: Schema.String;
+}>;
+export type DemeterConnector = typeof DemeterConnector.Type;
+export declare const DemeterConnectorList: Schema.$Array<Schema.Struct<{
+    connector_id: Schema.String;
+    slug: Schema.String;
+    /** Its kind, and the fields that kind has; a kind the server adds later still lists. */
+    auth: Schema.StructWithRest<Schema.Struct<{
+        readonly kind: Schema.String;
+    }>, readonly [Schema.$Record<Schema.String, Schema.Unknown>]>;
+    rules: Schema.$Array<Schema.Struct<{
+        readonly host: Schema.String;
+        readonly methods: Schema.$Array<Schema.String>;
+        readonly exact_paths: Schema.optionalKey<Schema.$Array<Schema.String>>;
+        readonly path_prefixes: Schema.$Array<Schema.String>;
+    }>>;
+    projection: Schema.optionalKey<Schema.$Record<Schema.String, Schema.Unknown>>;
+    repos: Schema.$Array<Schema.String>;
+    triggers: Schema.$Array<Schema.String>;
+    has_secret: Schema.Boolean;
+    secret_version: Schema.Number;
+    version: Schema.Number;
+    created_at: Schema.String;
+    updated_at: Schema.String;
+}>>;
+/** One connector, with what an OIDC kind's provider must accept (null for a static kind). */
+export declare const DemeterConnectorView: Schema.Struct<{
+    readonly trust: Schema.NullOr<Schema.Struct<{
+        readonly issuer: Schema.String;
+        readonly audience: Schema.String;
+        readonly subjects: Schema.$Array<Schema.String>;
+    }>>;
+    readonly connector_id: Schema.String;
+    readonly slug: Schema.String;
+    readonly auth: Schema.StructWithRest<Schema.Struct<{
+        readonly kind: Schema.String;
+    }>, readonly [Schema.$Record<Schema.String, Schema.Unknown>]>;
+    readonly rules: Schema.$Array<Schema.Struct<{
+        readonly host: Schema.String;
+        readonly methods: Schema.$Array<Schema.String>;
+        readonly exact_paths: Schema.optionalKey<Schema.$Array<Schema.String>>;
+        readonly path_prefixes: Schema.$Array<Schema.String>;
+    }>>;
+    readonly projection: Schema.optionalKey<Schema.$Record<Schema.String, Schema.Unknown>>;
+    readonly repos: Schema.$Array<Schema.String>;
+    readonly triggers: Schema.$Array<Schema.String>;
+    readonly has_secret: Schema.Boolean;
+    readonly secret_version: Schema.Number;
+    readonly version: Schema.Number;
+    readonly created_at: Schema.String;
+    readonly updated_at: Schema.String;
+}>;
+export type DemeterConnectorView = typeof DemeterConnectorView.Type;
+/** `POST /connectors/:slug/test`: the checks run in order and stop at the first that fails. */
+export declare const DemeterConnectorTest: Schema.Struct<{
+    readonly ok: Schema.Boolean;
+    readonly checks: Schema.$Array<Schema.Struct<{
+        readonly check: Schema.String;
+        readonly ok: Schema.Boolean;
+        readonly error_code: Schema.NullOr<Schema.String>;
+        readonly latency_ms: Schema.Number;
+    }>>;
+    readonly repo: Schema.String;
+    readonly hint: Schema.NullOr<Schema.String>;
+}>;
+export type DemeterConnectorTest = typeof DemeterConnectorTest.Type;
 export declare const DemeterInstallStart: Schema.Struct<{
     readonly authorize_url: Schema.String;
     readonly state: Schema.String;
@@ -203,3 +298,5 @@ export declare const demeterContractMismatch: (what: string) => ErisError;
 export declare const demeterTriggerNotFound: (id: string) => ErisError;
 export declare const demeterLabelLookup: (what: string) => ErisError;
 export declare const demeterLabelUnresolved: (what: string) => ErisError;
+export declare const demeterConnectorBusy: (op: string) => ErisError;
+export declare const demeterConnectorTestFailed: (slug: string, check: string, code: string) => ErisError;

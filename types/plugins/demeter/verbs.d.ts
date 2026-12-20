@@ -1,10 +1,10 @@
 /** verbs.ts — the argv helpers over this plugin's own rows. */
 import { type SubIn } from "../../src/cli/gateway";
 import plugin from "./index";
-export declare const readVerbArgs: <P extends "demeter" | "demeter connect-github" | "demeter connect-github status" | "demeter connect-github start" | "demeter connect-github exchange" | "demeter connect-github repos" | "demeter connect-github unbind" | "demeter templates" | "demeter templates list" | "demeter templates warm" | "demeter templates refresh" | "demeter triggers" | "demeter triggers list" | "demeter triggers create" | "demeter triggers enable" | "demeter triggers disable" | "demeter triggers delete" | "demeter run" | "demeter runs" | "demeter cancel" | "demeter attach">(path: P, argv: readonly string[], io: import("../../src/sdk").ArgSinks, opts?: import("../../src/sdk").ReadOptions) => import("../../src/sdk").RowArgs<{
+export declare const readVerbArgs: <P extends "demeter" | "demeter connect-github" | "demeter connect-github status" | "demeter connect-github start" | "demeter connect-github exchange" | "demeter connect-github repos" | "demeter connect-github unbind" | "demeter templates" | "demeter templates list" | "demeter templates warm" | "demeter templates refresh" | "demeter triggers" | "demeter triggers list" | "demeter triggers create" | "demeter triggers enable" | "demeter triggers disable" | "demeter triggers delete" | "demeter connectors" | "demeter connectors list" | "demeter connectors get" | "demeter connectors create" | "demeter connectors rotate-secret" | "demeter connectors test" | "demeter connectors delete" | "demeter run" | "demeter runs" | "demeter cancel" | "demeter attach">(path: P, argv: readonly string[], io: import("../../src/sdk").ArgSinks, opts?: import("../../src/sdk").ReadOptions) => import("../../src/sdk").RowArgs<{
     readonly demeter: {
         readonly impl: "ts";
-        readonly summary: "Operate Demeter cloud agent runs (connect-github, templates, triggers, run, runs, cancel, attach)";
+        readonly summary: "Operate Demeter cloud agent runs (connect-github, templates, triggers, connectors, run, runs, cancel, attach)";
     };
     readonly "demeter connect-github": {
         readonly summary: "Bind Demeter GitHub App installations and choose allowed repos";
@@ -200,6 +200,155 @@ export declare const readVerbArgs: <P extends "demeter" | "demeter connect-githu
         }];
         readonly pos: readonly ["triggerId"];
         readonly usage: "<triggerId> --yes [--output json]";
+    };
+    readonly "demeter connectors": {
+        readonly summary: "Manage the outside services runs may call, and how they sign in to each";
+    };
+    readonly "demeter connectors list": {
+        readonly summary: "List the org's connectors";
+        readonly json: true;
+        readonly usage: "[--output json]";
+    };
+    readonly "demeter connectors get": {
+        readonly summary: "Show a connector, with the trust its provider needs and, for Google Cloud, the commands that set it up";
+        readonly json: true;
+        readonly pos: readonly ["name"];
+        readonly usage: "<name> [--output json]";
+    };
+    readonly "demeter connectors create": {
+        readonly summary: "Add a connector; a static secret is read from stdin or a hidden prompt, never from an argument";
+        readonly json: true;
+        readonly pos: readonly ["name"];
+        readonly extraHint: "a secret is read from stdin or a hidden prompt, never from an argument";
+        readonly flags: readonly [{
+            readonly valueName?: string | undefined;
+            readonly name: "--auth";
+            readonly takesValue: true;
+            readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
+            readonly name: "--audience";
+            readonly takesValue: true;
+            readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
+            readonly name: "--service-account";
+            readonly takesValue: true;
+            readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
+            readonly name: "--scope";
+            readonly takesValue: true;
+            readonly repeatable: true;
+            readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
+            readonly name: "--ttl-seconds";
+            readonly takesValue: true;
+            readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
+            readonly name: "--header-name";
+            readonly takesValue: true;
+            readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
+            readonly name: "--host";
+            readonly takesValue: true;
+            readonly repeatable: true;
+            readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
+            readonly name: "--method";
+            readonly takesValue: true;
+            readonly repeatable: true;
+            readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
+            readonly name: "--path-prefix";
+            readonly takesValue: true;
+            readonly repeatable: true;
+            readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
+            readonly name: "--exact-path";
+            readonly takesValue: true;
+            readonly repeatable: true;
+            readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
+            readonly name: "--repo";
+            readonly takesValue: true;
+            readonly repeatable: true;
+            readonly summary: string;
+        }, {
+            readonly name: "--all-repos";
+            readonly takesValue: false;
+            readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
+            readonly name: "--trigger";
+            readonly takesValue: true;
+            readonly repeatable: true;
+            readonly summary: string;
+        }, {
+            readonly name: "--all-triggers";
+            readonly takesValue: false;
+            readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
+            readonly name: "--env";
+            readonly takesValue: true;
+            readonly repeatable: true;
+            readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
+            readonly name: "--kube-cluster";
+            readonly takesValue: true;
+            readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
+            readonly name: "--kube-host";
+            readonly takesValue: true;
+            readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
+            readonly name: "--kube-namespace";
+            readonly takesValue: true;
+            readonly summary: string;
+        }];
+        readonly usage: "<name> --auth gcp-wif|oidc-bearer|static-bearer|static-header --host <host>... --method <METHOD>... (--path-prefix </path> | --exact-path </path>)... (--repo <owner/repo>... | --all-repos) (--trigger <kind>... | --all-triggers) [--audience <audience>] [--service-account <email>] [--scope <url>]... [--ttl-seconds <30-300>] [--header-name <name>] [--env <NAME=value>]... [--kube-cluster <name>] [--kube-host <host>] [--kube-namespace <name>] [--output json]";
+    };
+    readonly "demeter connectors rotate-secret": {
+        readonly summary: "Replace a static connector's secret, read from stdin or a hidden prompt";
+        readonly json: true;
+        readonly pos: readonly ["name"];
+        readonly extraHint: "a secret is read from stdin or a hidden prompt, never from an argument";
+        readonly usage: "<name> [--output json]";
+    };
+    readonly "demeter connectors test": {
+        readonly summary: "Sign in as a run would and check each host answers; a failed check exits 3";
+        readonly json: true;
+        readonly pos: readonly ["name"];
+        readonly flags: readonly [{
+            readonly valueName?: string | undefined;
+            readonly name: "--repo";
+            readonly takesValue: true;
+            readonly summary: string;
+        }];
+        readonly usage: "<name> [--repo <owner/repo>] [--output json]";
+    };
+    readonly "demeter connectors delete": {
+        readonly summary: "Delete a connector and its sealed secret";
+        readonly json: true;
+        readonly flags: readonly [{
+            readonly name: "--yes";
+            readonly takesValue: false;
+            readonly alias: "-y";
+            readonly summary: "Confirm the change";
+        }];
+        readonly pos: readonly ["name"];
+        readonly usage: "<name> --yes [--output json]";
     };
     readonly "demeter run": {
         readonly summary: "Dispatch a cloud agent run now";
@@ -269,10 +418,10 @@ export declare const readVerbArgs: <P extends "demeter" | "demeter connect-githu
         readonly pos: readonly ["runId"];
         readonly usage: "<runId>";
     };
-}[P]> | null, usageLine: (path: "demeter" | "demeter connect-github" | "demeter connect-github status" | "demeter connect-github start" | "demeter connect-github exchange" | "demeter connect-github repos" | "demeter connect-github unbind" | "demeter templates" | "demeter templates list" | "demeter templates warm" | "demeter templates refresh" | "demeter triggers" | "demeter triggers list" | "demeter triggers create" | "demeter triggers enable" | "demeter triggers disable" | "demeter triggers delete" | "demeter run" | "demeter runs" | "demeter cancel" | "demeter attach") => string, groupArgs: <G extends "demeter" | "demeter connect-github" | "demeter connect-github status" | "demeter connect-github start" | "demeter connect-github exchange" | "demeter connect-github repos" | "demeter connect-github unbind" | "demeter templates" | "demeter templates list" | "demeter templates warm" | "demeter templates refresh" | "demeter triggers" | "demeter triggers list" | "demeter triggers create" | "demeter triggers enable" | "demeter triggers disable" | "demeter triggers delete" | "demeter run" | "demeter runs" | "demeter cancel" | "demeter attach">(group: G, argv: readonly string[]) => import("../../src/cli/gateway").BoundGroupArgs<{
+}[P]> | null, usageLine: (path: "demeter" | "demeter connect-github" | "demeter connect-github status" | "demeter connect-github start" | "demeter connect-github exchange" | "demeter connect-github repos" | "demeter connect-github unbind" | "demeter templates" | "demeter templates list" | "demeter templates warm" | "demeter templates refresh" | "demeter triggers" | "demeter triggers list" | "demeter triggers create" | "demeter triggers enable" | "demeter triggers disable" | "demeter triggers delete" | "demeter connectors" | "demeter connectors list" | "demeter connectors get" | "demeter connectors create" | "demeter connectors rotate-secret" | "demeter connectors test" | "demeter connectors delete" | "demeter run" | "demeter runs" | "demeter cancel" | "demeter attach") => string, groupArgs: <G extends "demeter" | "demeter connect-github" | "demeter connect-github status" | "demeter connect-github start" | "demeter connect-github exchange" | "demeter connect-github repos" | "demeter connect-github unbind" | "demeter templates" | "demeter templates list" | "demeter templates warm" | "demeter templates refresh" | "demeter triggers" | "demeter triggers list" | "demeter triggers create" | "demeter triggers enable" | "demeter triggers disable" | "demeter triggers delete" | "demeter connectors" | "demeter connectors list" | "demeter connectors get" | "demeter connectors create" | "demeter connectors rotate-secret" | "demeter connectors test" | "demeter connectors delete" | "demeter run" | "demeter runs" | "demeter cancel" | "demeter attach">(group: G, argv: readonly string[]) => import("../../src/cli/gateway").BoundGroupArgs<{
     readonly demeter: {
         readonly impl: "ts";
-        readonly summary: "Operate Demeter cloud agent runs (connect-github, templates, triggers, run, runs, cancel, attach)";
+        readonly summary: "Operate Demeter cloud agent runs (connect-github, templates, triggers, connectors, run, runs, cancel, attach)";
     };
     readonly "demeter connect-github": {
         readonly summary: "Bind Demeter GitHub App installations and choose allowed repos";
@@ -468,6 +617,155 @@ export declare const readVerbArgs: <P extends "demeter" | "demeter connect-githu
         }];
         readonly pos: readonly ["triggerId"];
         readonly usage: "<triggerId> --yes [--output json]";
+    };
+    readonly "demeter connectors": {
+        readonly summary: "Manage the outside services runs may call, and how they sign in to each";
+    };
+    readonly "demeter connectors list": {
+        readonly summary: "List the org's connectors";
+        readonly json: true;
+        readonly usage: "[--output json]";
+    };
+    readonly "demeter connectors get": {
+        readonly summary: "Show a connector, with the trust its provider needs and, for Google Cloud, the commands that set it up";
+        readonly json: true;
+        readonly pos: readonly ["name"];
+        readonly usage: "<name> [--output json]";
+    };
+    readonly "demeter connectors create": {
+        readonly summary: "Add a connector; a static secret is read from stdin or a hidden prompt, never from an argument";
+        readonly json: true;
+        readonly pos: readonly ["name"];
+        readonly extraHint: "a secret is read from stdin or a hidden prompt, never from an argument";
+        readonly flags: readonly [{
+            readonly valueName?: string | undefined;
+            readonly name: "--auth";
+            readonly takesValue: true;
+            readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
+            readonly name: "--audience";
+            readonly takesValue: true;
+            readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
+            readonly name: "--service-account";
+            readonly takesValue: true;
+            readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
+            readonly name: "--scope";
+            readonly takesValue: true;
+            readonly repeatable: true;
+            readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
+            readonly name: "--ttl-seconds";
+            readonly takesValue: true;
+            readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
+            readonly name: "--header-name";
+            readonly takesValue: true;
+            readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
+            readonly name: "--host";
+            readonly takesValue: true;
+            readonly repeatable: true;
+            readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
+            readonly name: "--method";
+            readonly takesValue: true;
+            readonly repeatable: true;
+            readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
+            readonly name: "--path-prefix";
+            readonly takesValue: true;
+            readonly repeatable: true;
+            readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
+            readonly name: "--exact-path";
+            readonly takesValue: true;
+            readonly repeatable: true;
+            readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
+            readonly name: "--repo";
+            readonly takesValue: true;
+            readonly repeatable: true;
+            readonly summary: string;
+        }, {
+            readonly name: "--all-repos";
+            readonly takesValue: false;
+            readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
+            readonly name: "--trigger";
+            readonly takesValue: true;
+            readonly repeatable: true;
+            readonly summary: string;
+        }, {
+            readonly name: "--all-triggers";
+            readonly takesValue: false;
+            readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
+            readonly name: "--env";
+            readonly takesValue: true;
+            readonly repeatable: true;
+            readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
+            readonly name: "--kube-cluster";
+            readonly takesValue: true;
+            readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
+            readonly name: "--kube-host";
+            readonly takesValue: true;
+            readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
+            readonly name: "--kube-namespace";
+            readonly takesValue: true;
+            readonly summary: string;
+        }];
+        readonly usage: "<name> --auth gcp-wif|oidc-bearer|static-bearer|static-header --host <host>... --method <METHOD>... (--path-prefix </path> | --exact-path </path>)... (--repo <owner/repo>... | --all-repos) (--trigger <kind>... | --all-triggers) [--audience <audience>] [--service-account <email>] [--scope <url>]... [--ttl-seconds <30-300>] [--header-name <name>] [--env <NAME=value>]... [--kube-cluster <name>] [--kube-host <host>] [--kube-namespace <name>] [--output json]";
+    };
+    readonly "demeter connectors rotate-secret": {
+        readonly summary: "Replace a static connector's secret, read from stdin or a hidden prompt";
+        readonly json: true;
+        readonly pos: readonly ["name"];
+        readonly extraHint: "a secret is read from stdin or a hidden prompt, never from an argument";
+        readonly usage: "<name> [--output json]";
+    };
+    readonly "demeter connectors test": {
+        readonly summary: "Sign in as a run would and check each host answers; a failed check exits 3";
+        readonly json: true;
+        readonly pos: readonly ["name"];
+        readonly flags: readonly [{
+            readonly valueName?: string | undefined;
+            readonly name: "--repo";
+            readonly takesValue: true;
+            readonly summary: string;
+        }];
+        readonly usage: "<name> [--repo <owner/repo>] [--output json]";
+    };
+    readonly "demeter connectors delete": {
+        readonly summary: "Delete a connector and its sealed secret";
+        readonly json: true;
+        readonly flags: readonly [{
+            readonly name: "--yes";
+            readonly takesValue: false;
+            readonly alias: "-y";
+            readonly summary: "Confirm the change";
+        }];
+        readonly pos: readonly ["name"];
+        readonly usage: "<name> --yes [--output json]";
     };
     readonly "demeter run": {
         readonly summary: "Dispatch a cloud agent run now";

@@ -21,6 +21,17 @@ eris demeter triggers create         --repo <owner/repo> --preset yak-backlog-pi
 eris demeter triggers enable         <triggerId> [--output json]
 eris demeter triggers disable        <triggerId> [--output json]
 eris demeter triggers delete         <triggerId> --yes [--output json]
+eris demeter connectors list         [--output json]
+eris demeter connectors get          <name> [--output json]
+eris demeter connectors create       <name> --auth gcp-wif|oidc-bearer|static-bearer|static-header
+                                     --host <host>... --method <METHOD>... (--path-prefix </path> | --exact-path </path>)...
+                                     (--repo <owner/repo>... | --all-repos) (--trigger <kind>... | --all-triggers)
+                                     [--audience <audience>] [--service-account <email>] [--scope <url>]...
+                                     [--ttl-seconds <30-300>] [--header-name <name>] [--env <NAME=value>]...
+                                     [--kube-cluster <name>] [--kube-host <host>] [--kube-namespace <name>] [--output json]
+eris demeter connectors rotate-secret <name> [--output json]
+eris demeter connectors test         <name> [--repo <owner/repo>] [--output json]
+eris demeter connectors delete       <name> --yes [--output json]
 eris demeter run                     --repo <owner/repo> (--prompt <text> | --issue <KEY>)
                                      [--profile <name>] [--budget-usd <n>] [--idempotency-key <key>] [--output json]
 eris demeter runs                    [--status <status>] [--limit <1-50>] [--cursor <cursor>] [--output json]
@@ -33,6 +44,7 @@ eris demeter attach                  <runId>
 | `connect-github status`, `start`, `exchange`, `repos`, `unbind` | `/github`, `/github/install/start`, `/github/install/exchange`, `/github/repos`, `/github/installation/unbind` | admin member |
 | `templates list`, `warm`, `refresh` | `/templates`, `/templates/warm`, `/templates/refresh` | admin member |
 | `triggers list`, `create`, `enable`, `disable`, `delete` | `/triggers`, `/triggers/:id` | admin member |
+| `connectors list`, `get`, `create`, `rotate-secret`, `test`, `delete` | `/connectors`, `/connectors/:slug`, `/connectors/:slug/secret`, `/connectors/:slug/test` | admin member |
 | `run` | `POST /runs` | any signed-in principal |
 | `runs` | `GET /runs?status&limit&cursor` | any signed-in principal |
 | `cancel` | `/runs/:id/cancel` | the member who started it, or an admin |
@@ -105,6 +117,49 @@ both label flags as ids.
 already holds that value. The API has no partial update, so an edit someone else makes between the two calls is
 overwritten.
 
+## Connectors
+
+A connector lets a run call a service of yours without a credential ever entering the sandbox. It names the exact hosts,
+methods and paths a run may reach, the repos and kinds of run it applies to, and how the run signs in:
+
+| `--auth` | Signs in with | Stored |
+|---|---|---|
+| `gcp-wif` | the sandbox's own identity, exchanged for a short-lived token of `--service-account` | nothing |
+| `oidc-bearer` | the sandbox's own identity, sent as the bearer token with `--audience` | nothing |
+| `static-bearer` | a token you give it | the secret, sealed |
+| `static-header` | a key you give it, in `--header-name` | the secret, sealed |
+
+Start with `gcp-wif` or `oidc-bearer`: there is no key to leak or rotate.
+
+```
+eris demeter connectors create gke-prod --auth gcp-wif \
+  --audience //iam.googleapis.com/projects/<number>/locations/global/workloadIdentityPools/<pool>/providers/<provider> \
+  --service-account <name>@<project>.iam.gserviceaccount.com \
+  --host <cluster DNS endpoint> --method GET --exact-path /api --exact-path /apis --path-prefix /api/v1/namespaces/web \
+  --repo acme/app --trigger manual --kube-cluster prod
+eris demeter connectors test gke-prod
+```
+
+`create` and `get` print what the provider must trust: the `issuer`, the `audience`, one `subject` per repo and, for
+`gcp-wif`, the `gcloud` commands that set it up (the `setup` rows). Skip the first two once the pool exists. Keep the
+provider's `--attribute-condition`: every org shares the issuer, and the condition is what admits only yours.
+
+A static secret is read from stdin, or typed at a prompt that shows nothing. There is no `--secret` flag, because an
+argument stays in the shell history and the process list. No verb prints a secret, and the service never returns one.
+
+```
+pass show logs-api | eris demeter connectors create logs-api --auth static-bearer \
+  --host logs.example.com --method GET --path-prefix /v1 --all-repos --trigger manual
+pass show logs-api-new | eris demeter connectors rotate-secret logs-api
+```
+
+`test` signs in as a run of `--repo` would (by default the connector's first repo) and checks that each host answers
+over TLS. It starts no sandbox and does not call your API with the credential. It prints one row per check and exits 3 when one
+failed, with what to change on stderr. The service allows 10 tests a minute.
+
+`delete` takes effect on the next request, runs already going included, and removes a stored secret for good. If it exits 3
+with `demeter-connector-busy`, the connector is gone and its secret's delete is finishing; run it again to confirm.
+
 ## Attach
 
 `eris demeter attach <runId>` checks that `opencode` (V2) is on `PATH`, mints a 15 minute attach password, and runs
@@ -126,6 +181,6 @@ drops the URL's path prefix.
 
 0: the server answered a 2xx that matches the contract. 2: a value eris rejects, nothing sent (`demeter-usage`).
 1: a command line the shared parser rejects, nothing sent (an unknown flag, an extra argument, a flag with no
-value, or `--output` on `attach`). 3: refused or failed, with nothing on stdout. Each slug is in [ERRORS.md](ERRORS.md).
+value, or `--output` on `attach`). 3: refused or failed, with nothing on stdout, except that a failed `connectors test` still prints its checks. Each slug is in [ERRORS.md](ERRORS.md).
 No call is retried and no redirect is followed. `--output json` prints the reply on every verb but `attach`, as the fields eris knows: a field a newer server
 adds is dropped, except inside a trigger's spec.
