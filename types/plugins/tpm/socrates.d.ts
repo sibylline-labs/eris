@@ -22,6 +22,8 @@
 import type { TpmIssue, TpmProject, TpmReviewEpic, TpmSocrates } from "./contract";
 import { type CheckResult, type TpmThresholds } from "./shared";
 export declare const isNonShipping: (i: TpmIssue) => boolean;
+/** A Socrates review Epic: carries the `harmonize` label or a `Socrates review` title. Socrates resolves it itself. */
+export declare const isReviewEpic: (i: TpmIssue) => boolean;
 /** Whether a project's non-canceled work is all done, Triage / Backlog stragglers aside. */
 export declare const workAllDone: (p: TpmProject) => boolean;
 /** The open review Epics this audit covers. */

@@ -2,7 +2,7 @@
  * execution.ts — the execution family over issue rows, open PRs and local Workbench sessions:
  *
  *   parent-has-estimate   an open parent (an issue with children in the snapshot) carrying an estimate
- *   epic-straggler-held   an open parent with done children whose only open children are Triage / Backlog
+ *   epic-straggler-held   an open parent with done children whose only open children are Triage / Backlog; a Socrates review Epic never counts
  *   stale-wip             an In Progress / In Review issue whose last qualifying comment is older than
  *                         `stale_wip_days` (no qualifying comment: its creation)
  *   stale-pr              an open PR created more than `stale_wip_days` ago (CONFLICTING and
