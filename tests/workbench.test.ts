@@ -8,6 +8,8 @@ import { afterAll, beforeEach, describe, expect, it, setDefaultTimeout } from "b
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expectFailBlock, REPO, type Sandbox, sandbox } from "./helpers/blackbox";
+import { workbenchHandler } from "../plugins/workbench/workbench";
+import type { VerbContext } from "../src/cli/gateway";
 
 setDefaultTimeout(60_000);
 
@@ -73,5 +75,26 @@ describe("eris workbench", () => {
     const r = await sb.run(["workbench", "status"]);
     expect(r.status).toBe(3);
     expectFailBlock({ ...r, status: 1 }, "workbench-worker-missing");
+  });
+
+  // admits: boundary-io: a build that mounts status under another row must see that name in the usage it prints and in a refusal, with the public row name never leaking through.
+  it("status names the row a build mounted it under", async () => {
+    const run = async (defaults: Parameters<typeof workbenchHandler>[0], argv: string[]) => {
+      let stdout = "";
+      let stderr = "";
+      const ctx = { erisDir: REPO, env: { PATH: process.env.PATH }, stdout: { write: (t: string) => ((stdout += t), true) }, stderr: { write: (t: string) => ((stderr += t), true) }, format: "text" as const } as unknown as VerbContext;
+      const rc = await workbenchHandler(defaults)(argv, ctx).catch((e: { code?: number }) => e.code ?? 1);
+      return { rc, stdout, stderr };
+    };
+    const renamed = await run({ statusRow: "workbench agents" }, ["status", "--help"]);
+    expect(renamed.rc).toBe(0);
+    expect(renamed.stdout).toContain("workbench agents");
+    expect(renamed.stdout).not.toContain("workbench status");
+    const plain = await run({}, ["status", "--help"]);
+    expect(plain.stdout).toContain("workbench status");
+    const refused = await run({ statusRow: "workbench agents" }, ["status", "--bogus"]);
+    expect(refused.rc).not.toBe(0);
+    expect(refused.stderr).toContain("workbench agents");
+    expect(refused.stderr).not.toContain("workbench status");
   });
 });
