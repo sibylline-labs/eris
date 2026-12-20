@@ -50,6 +50,7 @@ export const TPM_CHECKS = {
   "review-md-drifted": { family: "review", bucket: "tpm-apply" },
   "review-criteria-gap": { family: "review", bucket: "tpm-apply" },
   "review-policy-visibility-mismatch": { family: "review", bucket: "operator-decision" },
+  "repo-bootstrap-incomplete": { family: "review", bucket: "tpm-apply" },
   "parent-has-estimate": { family: "execution", bucket: "tpm-apply" },
   "epic-straggler-held": { family: "execution", bucket: "tpm-apply" },
   "stale-wip": { family: "execution", bucket: "tpm-apply" },
@@ -177,6 +178,8 @@ export const TpmRepo = Schema.Struct({
   gitattributes_review: Schema.Boolean,
   review_md: Schema.Boolean,
   review_md_in_sync: Schema.NullOr(Schema.Boolean),
+  /** The bootstrap parts the repo lacks, as a reader names them; absent when the reader did not look. */
+  bootstrap_missing: Schema.optionalKey(Labels),
 });
 export type TpmRepo = typeof TpmRepo.Type;
 

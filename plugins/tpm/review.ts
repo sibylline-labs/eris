@@ -7,6 +7,7 @@
  *   review-policy-visibility-mismatch   a public repo routed to `linear-review` alone
  *   review-criteria-gap                 with `--review-criteria`: a private repo under `linear-review` / `both` with no
  *                                       enabled workspace criterion naming it (or only disabled ones)
+ *   repo-bootstrap-incomplete           a repo, whatever its mechanism, lacking a part of the bootstrap loops rely on
  *
  * Invariant: a public repo is never asked for workspace criteria (Linear's review agent does not read it),
  * and a repo with no hosted origin is never matched against criteria.
@@ -27,6 +28,10 @@ export function reviewChecks(input: { readonly repos: readonly TpmRepo[]; readon
     if (r.review_md && r.review_md_in_sync === false) out.findings.push(found("review-md-drifted", ref, "REVIEW.md differs from `eris socrates export-review --check`", "run `eris socrates export-review --out REVIEW.md` and commit the change"));
     if (r.visibility === "public" && r.review_mechanism === "linear-review") {
       out.findings.push(found("review-policy-visibility-mismatch", ref, "public repo routed to linear-review alone; Linear's review agent does not read public repos", "route it to adversarial-review or both in doctrine policy.review"));
+    }
+    const missing = r.bootstrap_missing ?? [];
+    if (missing.length > 0) {
+      out.findings.push(found("repo-bootstrap-incomplete", ref, `missing ${missing.join(", ")}`, "add the missing parts before launching feature loops in this repo (docs/LOOP.md#repo-bootstrap); `eris gates init` writes a starter .claude/surfaces.yml"));
     }
     if (input.criteria === null || r.visibility !== "private" || r.origin === null || (r.review_mechanism !== "linear-review" && r.review_mechanism !== "both")) continue;
     const origin = lower(r.origin);

@@ -9,11 +9,12 @@
  */
 
 import { afterAll, afterEach, beforeEach, describe, expect, it, setDefaultTimeout } from "bun:test";
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { readClaim } from "../plugins/loop/claims";
 import { LOOP_DEFAULTS } from "../plugins/index";
 import type { LoopDefaults } from "../plugins/loop/index";
+import { bootstrapRepo } from "./helpers/bootstrap-repo";
 import { BUNDLE, LOGIN, loop, loopWorld, type LoopWorld, slugOf, stopServer } from "./helpers/loop-fixture";
 
 setDefaultTimeout(60_000);
@@ -64,16 +65,27 @@ describe("eris loop launch", () => {
     const ws = join(w.home, "dev", "org");
     const repo = join(ws, "repo");
     mkdirSync(repo, { recursive: true });
+    bootstrapRepo(repo);
     writeFileSync(join(repo, "eris.yaml"), "repo:\n  session_root: nope\n");
     const bad = await loop(w, ["launch", "one-shot", "abc-7", "--cwd", repo, "--model", "sonnet"], { cwd: repo });
     expect([bad.rc, slugOf(bad.stderr), bad.stdout]).toEqual([2, "loop-usage", ""]);
     expect(w.seen).toEqual([]);
     expect(w.calls()).toEqual([]);
-    writeFileSync(join(repo, "eris.yaml"), "repo:\n  session_root: ..\n");
+    writeFileSync(join(repo, "eris.yaml"), "ratchets: [size.json]\nrepo:\n  session_root: ..\n");
     const r = await loop(w, ["launch", "one-shot", "abc-7", "--cwd", repo, "--model", "sonnet"], { cwd: repo });
     expect([r.rc, r.stderr]).toEqual([0, ""]);
     expect(w.childEnvs()[0]!.cwd).toBe(ws);
     expect(w.calls()[0]![1]).toContain(`\nModel: sonnet\nRepo: ${repo} — this session starts in ${ws} (repo.session_root); do the issue's work in the repo.\n`);
+  });
+
+  it("warns once, on stderr, naming each bootstrap part the repo lacks, and still launches", async () => {
+    /** When the warning is lost, a feature loop starts in a repo with no guardrails and nobody is told; when it refuses, the loop that would add them cannot start; when it reaches stdout, the JSON receipt no longer parses: observed on the exit, stderr and the decoded stdout. */
+    rmSync(join(w.repo, "sgconfig.yml"));
+    writeFileSync(join(w.repo, "eris.yaml"), "ratchets: []\n");
+    const r = await launch([], { format: "json" });
+    expect(r.rc).toBe(0);
+    expect(JSON.parse(r.stdout)).toMatchObject({ issue: "ABC-7", session: "job00001" });
+    expect(r.stderr).toBe(`WARN eris loop: ${w.repo} lacks an ast-grep config (sgconfig.yml), a ratchet (ratchets: in eris.yaml); add them before feature loops run there (docs/LOOP.md#repo-bootstrap)\n`);
   });
 
   it("keeps eris's bearer out of the session's env, and prints the launch as JSON", async () => {

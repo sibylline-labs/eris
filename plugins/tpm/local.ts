@@ -1,7 +1,7 @@
 /**
  * local.ts — the standalone read adapter: what this machine can say without an eris login. Each repo
- * in scope (its origin, visibility, review rules, REVIEW.md and the review mechanism doctrine routes it
- * to), its open PRs through `gh`, and the local Workbench session records.
+ * in scope (its origin, visibility, review rules, REVIEW.md, missing bootstrap parts and the review
+ * mechanism doctrine routes it to), its open PRs through `gh`, and the local Workbench session records.
  *
  * Invariants:
  *  - reads only: git and gh are run with read verbs (`remote get-url`, `repo view`, `pr list`), each
@@ -15,7 +15,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { type ReviewMechanism, resolveReviewMechanism } from "eris/gates-contract";
-import { type Runner, readWorkbenchSessions, remoteSlug, runErisVerb, withoutBearers } from "../../src/cli/gateway";
+import { type Runner, readWorkbenchSessions, remoteSlug, repoBootstrapMissing, runErisVerb, withoutBearers } from "../../src/cli/gateway";
 import { TPM_LIMITS, type TpmPullRequest, type TpmRepo, type TpmSession, type TpmSkippedLeg } from "./contract";
 
 const DEADLINE_MS = 30_000;
@@ -113,6 +113,7 @@ export async function readLocal(deps: LocalDeps, paths: readonly string[], polic
       gitattributes_review: hasReviewRule(path),
       review_md: reviewMd,
       review_md_in_sync: reviewMd ? await reviewMdInSync(deps, path) : null,
+      bootstrap_missing: await repoBootstrapMissing(path),
     });
   }
   if (ghFailed) skipped.push({ leg: "github", reason: "gh is missing, signed out or refused a read: visibility and open PRs were not read" });

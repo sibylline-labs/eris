@@ -7,9 +7,9 @@
  * runtime's `prepare` last) → `claude` on PATH (built-in runtime) → resolve multiplexer (refusing
  * `--multiplexer rex` before any request or claim) → resolve a yak id → the `--stack-on` PR, read
  * with `gh` in `--cwd` → the live-session check over legacy Claude, Rex and every supplied runtime
- * (unless `--force`) → `--force` releases the ledger's prior claim → reserve the claim (unless
- * `--unclaimed` or a claimless slug) → the org's tree, pulled when the claim names a newer bundle →
- * the body of the loop from the policy that governs the issue → the prompt (the build's lines after the `Hand-back:` line) → spawn (in Rex or
+ * (unless `--force`) → one WARN naming the repo bootstrap parts `--cwd` lacks → `--force` releases
+ * the ledger's prior claim → reserve the claim (unless `--unclaimed` or a claimless slug) → the
+ * org's tree, pulled when the claim names a newer bundle → the body of the loop from the policy that governs the issue → the prompt (the build's lines after the `Hand-back:` line) → spawn (in Rex or
  * headless) → bind (persisting Rex coordinates when on Rex) → In Progress → the receipt.
  *
  * Invariants:
@@ -23,6 +23,7 @@
 
 import { randomUUID } from "node:crypto";
 import type { GatesEndpoint } from "eris/gates-contract";
+import { repoBootstrapMissing } from "../../src/cli/plugin";
 import { readLoopBody } from "./body";
 import { bindClaim, heldClaim, releaseClaim, type Reserved, reserveClaim, type RexCoords, RUNTIME } from "./claims";
 import { claudeOnPath, liveSessions, spawnClaude } from "./claude";
@@ -177,6 +178,9 @@ export async function launchLoop(run: Run, input: LaunchInput): Promise<Launched
     for (const [, r] of run.runtimes) live.push(...(await r.live(runtimeEnv(run, cwd), issue, only)));
     if (live.length > 0) usage(`${issue} already has a live loop session: ${live.join("; ")}`, "Message it, stop it ('eris loop stop <id>'), or relaunch with --force.");
   }
+  // A warning, never a refusal: the loop that adds the missing parts is launched here too.
+  const missing = await repoBootstrapMissing(cwd);
+  if (missing.length > 0) run.warn(`eris loop: ${cwd} lacks ${missing.join(", ")}; add them before feature loops run there (docs/LOOP.md#repo-bootstrap)`);
   let ep: GatesEndpoint | undefined;
   let reserved: Reserved | undefined;
   if (!unclaimed) {
