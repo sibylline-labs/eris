@@ -137,8 +137,3 @@ export type NearestErisYaml = {
     readonly error: string;
 };
 export declare function nearestErisYaml(startDir: string): Promise<NearestErisYaml | undefined>;
-/**
- * The parts of the repo bootstrap the repo at `root` lacks (src/runtime/repo-bootstrap.ts), each named
- * for a reader; empty when none is missing. The module loads on the first call, not at shell start.
- */
-export declare function repoBootstrapMissing(root: string): Promise<string[]>;

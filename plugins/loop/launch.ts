@@ -22,8 +22,9 @@
  */
 
 import { randomUUID } from "node:crypto";
+import * as Effect from "effect/Effect";
 import type { GatesEndpoint } from "eris/gates-contract";
-import { repoBootstrapMissing } from "../../src/cli/plugin";
+import { missingBootstrap } from "../../src/cli/gateway";
 import { readLoopBody } from "./body";
 import { bindClaim, heldClaim, releaseClaim, type Reserved, reserveClaim, type RexCoords, RUNTIME } from "./claims";
 import { claudeOnPath, liveSessions, spawnClaude } from "./claude";
@@ -179,7 +180,7 @@ export async function launchLoop(run: Run, input: LaunchInput): Promise<Launched
     if (live.length > 0) usage(`${issue} already has a live loop session: ${live.join("; ")}`, "Message it, stop it ('eris loop stop <id>'), or relaunch with --force.");
   }
   // A warning, never a refusal: the loop that adds the missing parts is launched here too.
-  const missing = await repoBootstrapMissing(cwd);
+  const missing = await Effect.runPromise(missingBootstrap(cwd));
   if (missing.length > 0) run.warn(`eris loop: ${cwd} lacks ${missing.join(", ")}; add them before feature loops run there (docs/LOOP.md#repo-bootstrap)`);
   let ep: GatesEndpoint | undefined;
   let reserved: Reserved | undefined;

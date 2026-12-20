@@ -9,5 +9,6 @@
  *    or parsed declares no ratchet;
  *  - presence is all that is judged: what a config turns on (type-aware rules, say) is not read.
  */
-/** The missing parts, each named with the file that supplies it, in a fixed order; empty when none is missing. */
-export declare function missingBootstrap(root: string): string[];
+import * as Effect from "effect/Effect";
+/** The missing parts of the repo at `root`, each named with the file that supplies it, in a fixed order; empty when none is missing. */
+export declare const missingBootstrap: (root: string) => Effect.Effect<string[], never, never>;

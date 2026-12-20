@@ -55,6 +55,7 @@ export { childEnv, nodeRunner } from "../runtime/process";
 export type { Runner } from "../runtime/process";
 export { eachLine, openDuplex, type Duplex, type Line } from "../runtime/duplex";
 export { lintSkills } from "../runtime/skills-lint";
+export { missingBootstrap } from "../runtime/repo-bootstrap";
 export { acquireDirLock, type DirLock, releaseDirLock } from "../../ts/lib/dir-lock";
 
 type Env = Readonly<Record<string, string | undefined>>;

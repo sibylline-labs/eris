@@ -230,11 +230,3 @@ export async function nearestErisYaml(startDir: string): Promise<NearestErisYaml
   }
   return undefined;
 }
-
-/**
- * The parts of the repo bootstrap the repo at `root` lacks (src/runtime/repo-bootstrap.ts), each named
- * for a reader; empty when none is missing. The module loads on the first call, not at shell start.
- */
-export async function repoBootstrapMissing(root: string): Promise<string[]> {
-  return (await import("../runtime/repo-bootstrap")).missingBootstrap(root);
-}
