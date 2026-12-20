@@ -1,6 +1,7 @@
 /**
  * tpm-policy.ts — the doctrine `policy.tpm` Schema: the thresholds a TPM hygiene audit reads (pulse
- * cadence, harmonize nudges, stale work, capture lookback, exempt labels). Every key is optional and
+ * cadence, harmonize nudges, stale work, capture lookback, exempt labels), and how long a TPM session's
+ * child may go without a report. Every key is optional and
  * `effectiveTpmPolicy` fills the defaults. The block sits beside the gates, sign-off and user-impact
  * floors and reaches none of them, so no value here can lower a floor. It imports nothing from
  * doctrine.ts, so the base policy can compose it.
@@ -13,6 +14,8 @@ import { described, explained } from "./explain";
 export const TPM_DAYS_MAX = 90;
 /** The largest open-children threshold. */
 export const TPM_CHILDREN_MAX = 100;
+/** The longest a child may go without a report: a day. */
+export const TPM_STALL_MINUTES_MAX = 1440;
 /** The most exempt labels, and the longest one. */
 export const TPM_EXEMPT_LABELS_MAX = 50;
 export const TPM_LABEL_MAX = 80;
@@ -43,6 +46,16 @@ const HarmonizeMinChildren = Schema.Number.annotate(
   }),
 ).check(Schema.makeFilter((n) => Number.isInteger(n) && n >= 1 && n <= TPM_CHILDREN_MAX, { expected: `an integer from 1 to ${TPM_CHILDREN_MAX}` }));
 
+const ChildStallMinutes = Schema.Number.annotate(
+  explained({
+    summary: `Minutes a TPM session's child may work without a report before the session checks on it (an integer from 1 to ${TPM_STALL_MINUTES_MAX}).`,
+    protects: "a child agent hanging without anyone being told.",
+    raise: "Fewer minutes: a hang is told sooner, and a long quiet step is checked on too.",
+    lower: "More minutes: a hung child sits longer before anyone is told.",
+    stricter: "less",
+  }),
+).check(Schema.makeFilter((n) => Number.isInteger(n) && n >= 1 && n <= TPM_STALL_MINUTES_MAX, { expected: `an integer from 1 to ${TPM_STALL_MINUTES_MAX}` }));
+
 const Label = Schema.String.annotate(described("A container label name.")).check(Schema.makeFilter((s) => s.trim().length > 0 && s.length <= TPM_LABEL_MAX, { expected: `a label name of 1 to ${TPM_LABEL_MAX} characters` }));
 const ExemptLabels = Schema.Array(Label)
   .annotate(
@@ -60,7 +73,7 @@ const ExemptLabels = Schema.Array(Label)
     }),
   );
 
-/** `policy.tpm`: the hygiene audit's thresholds. */
+/** `policy.tpm`: the hygiene audit's thresholds, and a TPM session's child deadline. */
 export const TpmPolicy = Schema.Struct({
   pulse_days: Schema.optionalKey(PulseDays),
   harmonize_days: Schema.optionalKey(HarmonizeDays),
@@ -68,6 +81,7 @@ export const TpmPolicy = Schema.Struct({
   stale_wip_days: Schema.optionalKey(StaleWipDays),
   capture_days: Schema.optionalKey(CaptureDays),
   exempt_labels: Schema.optionalKey(ExemptLabels),
+  child_stall_minutes: Schema.optionalKey(ChildStallMinutes),
 }).annotate(
   explained({
     summary: "The TPM hygiene audit's thresholds: pulse cadence, harmonize nudges, stale work, capture lookback and exempt labels. It never changes a gate, a sign-off or a floor.",
@@ -86,6 +100,7 @@ export interface EffectiveTpmPolicy {
   readonly stale_wip_days: number;
   readonly capture_days: number;
   readonly exempt_labels: readonly string[];
+  readonly child_stall_minutes: number;
 }
 
 /** What an unset key means. */
@@ -96,6 +111,7 @@ export const TPM_POLICY_DEFAULTS: EffectiveTpmPolicy = Object.freeze({
   stale_wip_days: 5,
   capture_days: 7,
   exempt_labels: Object.freeze([]) as readonly string[],
+  child_stall_minutes: 45,
 });
 
 /** The posture's `tpm` block with every unset key filled from `TPM_POLICY_DEFAULTS`. */

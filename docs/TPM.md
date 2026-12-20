@@ -46,7 +46,7 @@ Completed, so Triage and deferred controls inside it are flagged before they are
 
 Thresholds come from the active doctrine posture's `policy.tpm` block (`pulse_days`,
 `harmonize_days`, `harmonize_min_children`, `stale_wip_days`, `capture_days`, `exempt_labels`;
-docs/DOCTRINE.md), from the org's pulled doctrine when signed in, else `./doctrine.md`. The org's is the
+docs/DOCTRINE.md; its `child_stall_minutes` is read by `eris acp tpm`, not the audit), from the org's pulled doctrine when signed in, else `./doctrine.md`. The org's is the
 policy that governs this checkout; with `--project`, the project's once its id is read (team overrides do
 not apply to a project). A policy the build cannot read or resolve stops the audit; `./doctrine.md` never
 stands in for it. The review

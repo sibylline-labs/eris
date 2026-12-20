@@ -15,8 +15,8 @@ import type { Door } from "../plugins/acp/doors";
 import { FakeAcpBackend, type TurnContext } from "../plugins/acp/fakes";
 import { type ProxyRegistry, runProxy } from "../plugins/acp/proxy";
 import { workbenchRegistry } from "../plugins/acp/registry";
-import { QUIET_MARKER } from "../plugins/acp/stages";
-import { childReport, splitWords } from "../plugins/acp/tpm";
+import { QUIET_MARKER, WAITING_MARKER } from "../plugins/acp/stages";
+import { childReport, childReports, splitWords } from "../plugins/acp/tpm";
 import { REPO, type Sandbox, sandbox } from "./helpers/blackbox";
 
 setDefaultTimeout(60_000);
@@ -49,6 +49,9 @@ async function drive(opts: {
   readonly registry?: ProxyRegistry;
   /** Each prompt's issue, as the proxy asks for its context. */
   readonly contexts?: Array<string | undefined>;
+  readonly stall?: { readonly afterMs: number; readonly tickMs: number; readonly checkMs: number };
+  /** How long the host waits before its second prompt, its third, and so on. */
+  readonly gapsMs?: ReadonlyArray<number>;
 }): Promise<Host> {
   let n = 0;
   const backend = new FakeAcpBackend({
@@ -95,6 +98,7 @@ async function drive(opts: {
       recordDoor: (door) => Effect.sync(() => (recorded.push(door), `A door-signoff receipt was recorded on ${door.issue}.`)),
       reviewer: { scope: () => Effect.die("a review is not this role's"), tree: () => Effect.succeed(""), publish: () => Effect.succeed("") },
       ...(opts.registry === undefined ? {} : { registry: opts.registry }),
+      ...(opts.stall === undefined ? {} : { stall: opts.stall }),
       warn: () => {},
       trace: () => {},
     }),
@@ -103,7 +107,10 @@ async function drive(opts: {
   const mcpServers = (opts.servers ?? ["linear_workbench"]).map((name) => ({ type: "http", name, url: "http://127.0.0.1:9/mcp", headers: [] }));
   await request(1, "initialize", { protocolVersion: 1, clientCapabilities: opts.forms ? { elicitation: { form: {} } } : {} });
   await request(2, opts.openMethod ?? "session/new", opts.openMethod === "session/load" ? { sessionId: sid, cwd: "/w", mcpServers } : { cwd: "/w", mcpServers });
-  for (const [i, text] of opts.prompts.entries()) await request(3 + i, "session/prompt", { sessionId: sid, prompt: [{ type: "text", text: "Host instructions." }, { type: "text", text }] });
+  for (const [i, text] of opts.prompts.entries()) {
+    if (i > 0) await Bun.sleep(opts.gapsMs?.[i - 1] ?? 0);
+    await request(3 + i, "session/prompt", { sessionId: sid, prompt: [{ type: "text", text: "Host instructions." }, { type: "text", text }] });
+  }
   host.end();
   await proxy;
   return { frames, forms, backend, recorded };
@@ -253,13 +260,13 @@ describe("empty child reports", () => {
 
   // admits: algorithmic: an empty finish and a substantive one share a header, so the split is the only thing telling a background wait from a hand-back; a body of whitespace must count as empty and an error or question must never.
   it("tells an empty finished report from a substantive one", () => {
-    expect(childReport(finished(""))).toEqual({ kind: "result", name: "api", empty: true });
-    expect(childReport(finished("\n\n  \n"))).toEqual({ kind: "result", name: "api", empty: true });
-    expect(childReport(finished("\n\nOpened the pull request."))).toEqual({ kind: "result", name: "api", empty: false });
-    expect(childReport('Child agent "api" (ses_1) stopped with an error:')).toEqual({ kind: "error", name: "api", empty: false });
+    expect(childReport(finished(""))).toEqual({ kind: "result", name: "api", id: "ses_1", empty: true });
+    expect(childReport(finished("\n\n  \n"))).toEqual({ kind: "result", name: "api", id: "ses_1", empty: true });
+    expect(childReport(finished("\n\nOpened the pull request."))).toEqual({ kind: "result", name: "api", id: "ses_1", empty: false });
+    expect(childReport('Child agent "api" (ses_1) stopped with an error:')).toEqual({ kind: "error", name: "api", id: "ses_1", empty: false });
   });
 
-  // admits: integration: the guard must reach the runtime in the prompt the TPM actually reads, only for an empty finish, and the brief must carry the standing rule; a quiet turn after it must still end with the quiet marker.
+  // admits: integration: the guard must reach the runtime in the prompt the TPM actually reads, only for an empty finish, and the brief must carry the standing rule; a quiet turn after it must still notify nobody, on the marker that keeps the worker listening while that child is owed a report.
   it("reminds the TPM to check list_agents on an empty finish, and only then", async () => {
     const h = await drive({
       role: "tpm",
@@ -274,7 +281,8 @@ describe("empty child reports", () => {
     expect(guard).toContain("list_agents");
     expect(guard).toContain("finished its turn with no text");
     expect(full!.some((t) => t.includes("finished its turn with no text"))).toBe(false);
-    expect(said(h, 2, 3)).toContain(QUIET_MARKER);
+    expect(said(h, 2, 3)).toContain(WAITING_MARKER);
+    expect(said(h, 3, 4)).toContain(QUIET_MARKER);
   });
 
   // admits: integration: project and initiative URLs inside a child agent's completion report must not trigger `[eris turn] The user attached ...` and force redundant re-audits in the parent TPM.
@@ -458,5 +466,106 @@ describe("eris acp on Claude Code", () => {
     const text = r.stdout.split("\n").filter((l) => l !== "").map((l) => JSON.parse(l)).filter((f) => f.params?.update?.sessionUpdate === "agent_message_chunk").map((f) => f.params.update.content.text).join("");
     expect(JSON.parse(text.split("\n")[0]!).cce).toBe(join(sb.fakes, "claude"));
     expect(sb.argv("opencode")).toBe("");
+  });
+});
+
+describe("a child that stalls without reporting", () => {
+  const CLOSING = "If there is nothing for you to act on or say to the user, stay silent by responding with only `<!-- linear:status:quiet -->`.";
+  const STALL = { afterMs: 150, tickMs: 20, checkMs: 2_000 };
+  /** A turn that starts a child the way OpenCode reports it: a script's tool call, with the MCP calls it made beside its output. */
+  const spawn = (ctx: TurnContext, name: string): void =>
+    ctx.update({
+      sessionUpdate: "tool_call_update",
+      toolCallId: `call_${name}`,
+      status: "completed",
+      content: [],
+      rawOutput: { metadata: { toolCalls: [{ tool: "linear_workbench.spawn_agent", status: "completed", input: { target: "eris-loop", name, task: "ABC-1: fix it" } }] } },
+    });
+
+  // admits: algorithmic: the worker closes every report prompt with its own line and sends reports that ended together as one prompt (44 of 44 and 21 of 44 in recorded sessions); reading either as the child's text loses an empty finish or a second child.
+  it("reads every report in a prompt, past the worker's closing line", () => {
+    const text = `Child agent "api" (ses_1) finished its turn:\n\n\n\n${CLOSING}\nChild agent "web" (ses_2) stopped with an error: boom\n\n${CLOSING}`;
+    expect(childReports(text)).toEqual([
+      { kind: "result", name: "api", id: "ses_1", empty: true },
+      { kind: "error", name: "web", id: "ses_2", empty: false },
+    ]);
+    expect(childReports(`Please look at this:\n${text}`)).toEqual([]);
+  });
+
+  // admits: integration: a child started in one turn and silent past the deadline must bring the agent a check between prompts, the turn that started it must leave the worker listening, and a check that names the child must reach the user with no marker; seen on the frames the host gets.
+  it("checks on a silent child past the deadline and tells the user when it stalled", async () => {
+    const h = await drive({
+      role: "tpm",
+      forms: true,
+      stall: STALL,
+      gapsMs: [500],
+      prompts: ["Dispatch ABC-1", "thanks"],
+      turn: async (ctx, n) => {
+        if (n === 0) spawn(ctx, "abc-1-fix");
+        return reply(ctx, ["Started abc-1-fix.\n", '"abc-1-fix" is still working after 0 minutes with no report: it has stalled. I can message it.\n', "ok\n"][n]!);
+      },
+    });
+    const check = h.backend.prompts[1]!.prompt.map((b) => b.text ?? "").join("");
+    expect(check).toContain("Stall check");
+    expect(check).toContain('"abc-1-fix"');
+    expect(check).toContain("`list_agents`");
+    expect(said(h, 2, 3)).toContain(WAITING_MARKER);
+    const between = said(h, 3, 4);
+    expect(between).toContain("has stalled");
+    expect(between).not.toContain(QUIET_MARKER);
+    expect(between).not.toContain(WAITING_MARKER);
+    expect(h.backend.prompts).toHaveLength(3);
+  });
+
+  // admits: integration: a child that reports in time, or that list_agents shows idle, must cost no notification; a stall check whose agent wrote the quiet marker must stay quiet and leave the worker listening only while another child is watched.
+  it("stays quiet when the child reported in time, or the check finds it idle", async () => {
+    const h = await drive({
+      role: "tpm",
+      forms: true,
+      stall: { ...STALL, afterMs: 300 },
+      gapsMs: [50, 700],
+      prompts: ["Dispatch ABC-1 and ABC-2", `Child agent "abc-2" (ses_2) finished its turn:\n\nOpened the pull request.\n\n${CLOSING}`, "thanks"],
+      turn: async (ctx, n) => {
+        if (n === 0) (spawn(ctx, "abc-1"), spawn(ctx, "abc-2"));
+        return reply(ctx, [`Started both.\n`, `${QUIET_MARKER}\n`, `${QUIET_MARKER}\n`, "ok\n"][n]!);
+      },
+    });
+    const checks = h.backend.prompts.filter((p) => p.prompt.some((b) => b.text?.includes("Stall check")));
+    expect(checks).toHaveLength(1);
+    expect(checks[0]!.prompt[0]!.text).toContain('"abc-1"');
+    expect(checks[0]!.prompt[0]!.text).not.toContain('"abc-2"');
+    expect(said(h, 3, 4)).toContain(WAITING_MARKER);
+    expect(said(h, 4, 5)).toContain(QUIET_MARKER);
+    expect(said(h, 4, 5)).not.toContain(WAITING_MARKER);
+  });
+
+  // admits: integration: a turn that tells the user a child's news and starts the next one must still notify; a waiting marker added to it would hide that news. The proxy adds the marker, so only its output shows it.
+  it("adds no marker to a reply to a child's report that also starts a child", async () => {
+    const h = await drive({
+      role: "tpm",
+      forms: true,
+      prompts: [`Child agent "abc-1" (ses_1) finished its turn:\n\nOpened the pull request.\n\n${CLOSING}`],
+      turn: async (ctx) => (spawn(ctx, "abc-2"), reply(ctx, "ABC-1 is ready to merge. Started abc-2.\n")),
+    });
+    expect(said(h, 2, 3)).toBe("ABC-1 is ready to merge. Started abc-2.\n");
+  });
+
+  // admits: integration: a host prompt arriving mid-check must not interleave with it (two turns in one runtime session), and a check the agent never finishes must still reach the user; seen on prompt order and on eris's own notice.
+  it("holds a host prompt until the check ends, and tells the user itself when the check fails", async () => {
+    const h = await drive({
+      role: "tpm",
+      forms: true,
+      stall: { ...STALL, checkMs: 250 },
+      gapsMs: [220],
+      prompts: ["Dispatch ABC-1", "status?"],
+      turn: async (ctx, n) => {
+        if (n === 0) spawn(ctx, "abc-1");
+        if (n === 1) await Bun.sleep(600);
+        return reply(ctx, ["Started.\n", "late\n", "all good\n"][n]!);
+      },
+    });
+    expect(h.backend.prompts.map((p) => p.prompt.at(-1)!.text)).toEqual([expect.stringContaining("Dispatch"), expect.stringContaining("Stall check"), "status?"]);
+    expect(said(h, 3, 4)).toContain('No report from "abc-1"');
+    expect(said(h, 3, 4)).toContain("all good");
   });
 });

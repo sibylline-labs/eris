@@ -1047,6 +1047,29 @@
               "lower": "More exemptions: labelled containers can go quiet without a finding.",
               "stricter": "less"
             }
+          },
+          "child_stall_minutes": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string",
+                "enum": [
+                  "Infinity",
+                  "-Infinity",
+                  "NaN"
+                ]
+              }
+            ],
+            "description": "Minutes a TPM session's child may work without a report before the session checks on it (an integer from 1 to 1440). Guards against a child agent hanging without anyone being told. Stricter: Fewer minutes: a hang is told sooner, and a long quiet step is checked on too. Looser: More minutes: a hung child sits longer before anyone is told.",
+            "x-eris-explain": {
+              "summary": "Minutes a TPM session's child may work without a report before the session checks on it (an integer from 1 to 1440).",
+              "protects": "a child agent hanging without anyone being told.",
+              "raise": "Fewer minutes: a hang is told sooner, and a long quiet step is checked on too.",
+              "lower": "More minutes: a hung child sits longer before anyone is told.",
+              "stricter": "less"
+            }
           }
         },
         "additionalProperties": true,

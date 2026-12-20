@@ -125,6 +125,10 @@ export declare const TPM_CHECKS: {
         readonly family: "execution";
         readonly bucket: "tpm-apply";
     };
+    readonly "triage-inbox-nonzero": {
+        readonly family: "execution";
+        readonly bucket: "tpm-apply";
+    };
 };
 export type TpmCatalogedCheck = keyof typeof TPM_CHECKS;
 /** Read legs an audit may skip, each reported by name in `skipped_legs`. */
