@@ -23,7 +23,7 @@ import { readArgs, type VerbContext } from "../../src/cli/plugin";
 import { fail, postSocrates, printable, type SocratesDeps, type SocratesEndpoint, socratesEndpoint } from "./client";
 import { decode } from "./decode";
 import plugin from "./index";
-import { SOCRATES_CONTRACT_VERSION, type SocratesProblem } from "./socrates-contract.v1";
+import { SOCRATES_CONTRACT_VERSION, SOCRATES_TEAM_CANON_VERSION, type SocratesProblem } from "./socrates-contract.v1";
 import { SOCRATES_ROUTES, SocratesPolicy, SocratesSettingsCanonRequest, SocratesSettingsEnrolmentRequest, SocratesSettingsEnrolmentResponse, SocratesSettingsPolicyRequest, SocratesSettingsProjectsResponse, SocratesSettingsResponse, type SocratesSettingsResult, SocratesSettingsWriteResponse } from "./socrates-contract.v1.verbs";
 
 type Policy = typeof SocratesPolicy.Type;
@@ -119,16 +119,22 @@ rates, and classifications with their overrides.
 Sign in first with 'eris login'.
 `;
 
-export const CANON_USAGE = `Usage: eris socrates settings canon [--doc <id> | --clear]
+export const CANON_USAGE = `Usage: eris socrates settings canon [--team <key|id>] [--doc <id> | --clear]
 
-Show which Linear document is the org's Canon, or choose it (an org admin's). 'eris socrates
-consult --canon' reads the chosen document afterwards.
+Show which Linear documents are the Canon, or choose one (an org admin's): the org's, or with --team
+one Linear team's. A bare 'settings canon' lists the org's Canon and every team's. 'eris socrates
+consult --canon' reads them afterwards, a project's team Canon first and then the org's.
 
-  --doc <id>  the Linear document id to use as Canon
-  --clear     remove the choice
+  --team <key|id>  the Linear team whose Canon to show, choose or clear; omit it for the org's
+  --doc <id>       the Linear document id to use as Canon; it must belong to a Linear team or project
+  --clear          remove the choice
 
---output json prints {canon: {doc_id}, contract_version}; with --doc or --clear, the saved receipt
-{rubric_version, policy_version, policy_hash, policy, canon_doc_id, contract_version}.
+Prints 'canon: <id>' for the org and 'team <KEY>: <id>' for each team, with '(pin failed)' after a
+Canon whose Team Home pin did not land.
+
+--output json prints {canon: {doc_id, pinned?, teams?: [{team: {id, key}, doc_id, pinned, updated_at}]},
+contract_version}; with --doc or --clear, the saved receipt {rubric_version, policy_version,
+policy_hash, policy, canon_doc_id, team_canon?: {team, doc_id, url?, pinned?}, contract_version}.
 
 Sign in first with 'eris login'.
 `;
@@ -422,25 +428,41 @@ export async function runPolicy(args: string[], ctx: VerbContext, deps: Socrates
 
 // --- canon ------------------------------------------------------------------
 
+const pinNote = (pinned: boolean | null | undefined): string => (pinned === false ? " (pin failed)" : "");
+
 /** `settings canon`. */
 export async function runCanon(args: string[], ctx: VerbContext, deps: SocratesDeps): Promise<number> {
   const a = readArgs(plugin.rows, "socrates settings canon", args, ctx, { help: CANON_USAGE });
   if (a === null) return 0;
   const doc = a.flags["--doc"];
   const clear = a.flags["--clear"] === true;
-  const usage = "eris socrates settings canon [--doc <id> | --clear]";
+  const team = a.flags["--team"];
+  const usage = "eris socrates settings canon [--team <key|id>] [--doc <id> | --clear]";
   if (doc !== undefined && clear) fail(ctx, "socrates-flag-required", "pass either --doc <id> or --clear, not both", usage);
 
   const endpoint = await socratesEndpoint(ctx, deps);
   if (doc === undefined && !clear) {
     const r = await readSettings(ctx, deps, endpoint);
+    if (team !== undefined) {
+      const bound = (r.canon.teams ?? []).find((t) => t.team.id === team || t.team.key.toLowerCase() === team.toLowerCase());
+      if (ctx.format === "json") return json(ctx, { canon: { doc_id: r.canon.doc_id, teams: bound === undefined ? [] : [bound] }, contract_version: r.contract_version });
+      ctx.stdout.write(bound === undefined ? `no Canon doc is chosen for team ${printable(team)}\n` : `team ${printable(bound.team.key)}: ${printable(bound.doc_id)}${pinNote(bound.pinned)}\n`);
+      return 0;
+    }
     if (ctx.format === "json") return json(ctx, { canon: r.canon, contract_version: r.contract_version });
-    ctx.stdout.write(r.canon.doc_id === null ? "no Canon doc is chosen\n" : `canon: ${printable(r.canon.doc_id)}\n`);
+    const lines = [r.canon.doc_id === null ? "no Canon doc is chosen" : `canon: ${printable(r.canon.doc_id)}${pinNote(r.canon.pinned)}`];
+    for (const t of r.canon.teams ?? []) lines.push(`team ${printable(t.team.key)}: ${printable(t.doc_id)}${pinNote(t.pinned)}`);
+    ctx.stdout.write(`${lines.join("\n")}\n`);
     return 0;
   }
 
-  const parsed = decode(SocratesSettingsCanonRequest, { schema_version: SOCRATES_CONTRACT_VERSION, doc: clear ? null : doc });
-  if (!parsed.ok) fail(ctx, "socrates-flag-required", `not a document id: ${printable(parsed.issues.map((i) => i.message).join(", "))}`, usage);
+  // Only a team write sends the newer version: a server that predates team Canons refuses it rather than storing the doc as the org's.
+  const parsed = decode(SocratesSettingsCanonRequest, {
+    schema_version: team === undefined ? SOCRATES_CONTRACT_VERSION : SOCRATES_TEAM_CANON_VERSION,
+    doc: clear ? null : doc,
+    ...(team === undefined ? {} : { team }),
+  });
+  if (!parsed.ok) fail(ctx, "socrates-flag-required", `not a document id or team: ${printable(parsed.issues.map((i) => i.message).join(", "))}`, usage);
   const leaked = scanStrings(parsed.value);
   if (leaked.length > 0) fail(ctx, "socrates-secret-detected", `a secret was found in the arguments (${leaked.map((h) => h.rule).join(", ")}); nothing was sent`, "pass the document's id; this check cannot be overridden");
   const receipt = await postSocrates(ctx, deps, endpoint, {
@@ -453,6 +475,12 @@ export async function runCanon(args: string[], ctx: VerbContext, deps: SocratesD
     badResponseFix: badWriteFix(SOCRATES_ROUTES.settings_canon.path),
   });
   if (ctx.format === "json") return json(ctx, receipt);
+  if (team !== undefined) {
+    const t = receipt.team_canon;
+    const label = printable(t?.team.key ?? team);
+    ctx.stdout.write(t?.doc_id == null ? `team ${label} canon cleared\n` : `team ${label}: ${printable(t.doc_id)}${pinNote(t.pinned)}\n`);
+    return 0;
+  }
   ctx.stdout.write(receipt.canon_doc_id === null ? "canon cleared\n" : `canon: ${printable(receipt.canon_doc_id)}\n`);
   return 0;
 }

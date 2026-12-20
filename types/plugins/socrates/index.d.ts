@@ -273,10 +273,15 @@ declare const _default: import("../../src/sdk").ErisPlugin<{
         readonly usage: "";
     };
     readonly "socrates settings canon": {
-        readonly summary: "Show or choose the org's Canon doc (an org admin's)";
+        readonly summary: "Show or choose the org's Canon doc, or with --team a Linear team's (an org admin's)";
         readonly json: true;
-        readonly usage: "[--doc <id> | --clear]";
+        readonly usage: "[--team <key|id>] [--doc <id> | --clear]";
         readonly flags: readonly [{
+            readonly name: "--team";
+            readonly takesValue: true;
+            readonly valueName: "key|id";
+            readonly summary: "The Linear team whose Canon to show, choose or clear";
+        }, {
             readonly name: "--doc";
             readonly takesValue: true;
             readonly valueName: "id";
@@ -311,11 +316,11 @@ declare const _default: import("../../src/sdk").ErisPlugin<{
     readonly "socrates consult": {
         readonly summary: "Print a living doc, or a brief of several, from the Socrates endpoint";
         readonly json: true;
-        readonly usage: "[--canon | --practices | --brief] [--project <name>] [--index | --raw] [--get <ref>...] [--query <text>] [--section <name>...]";
+        readonly usage: "[--canon | --practices | --brief] [--project <name> | --team <key|id>] [--org-canon] [--index | --raw] [--get <ref>...] [--query <text>] [--section <name>...]";
         readonly flags: readonly [{
             readonly name: "--canon";
             readonly takesValue: false;
-            readonly summary: "Print the org's Canon doc";
+            readonly summary: "Print the Canon: the team's and the org's with --project or --team, else the org's";
         }, {
             readonly name: "--practices";
             readonly takesValue: false;
@@ -329,6 +334,15 @@ declare const _default: import("../../src/sdk").ErisPlugin<{
             readonly takesValue: true;
             readonly valueName: "name";
             readonly summary: "The enrolled project; required when the org enrols several";
+        }, {
+            readonly name: "--team";
+            readonly takesValue: true;
+            readonly valueName: "key|id";
+            readonly summary: "With --canon: that Linear team's Canon, then the org's";
+        }, {
+            readonly name: "--org-canon";
+            readonly takesValue: false;
+            readonly summary: "With --canon: the org's Canon only";
         }, {
             readonly name: "--index";
             readonly takesValue: false;

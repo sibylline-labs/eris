@@ -17,7 +17,7 @@ const REPO = resolve(import.meta.dir, "..");
 const TOKEN = ["sib", "01HZX3K5Q8W2N4R6T8V0Y2B4D6", "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-_AbCdE"].join("_");
 const PAT = ["ghp", "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8"].join("_");
 
-const BRIEF_ORDER = ["canon", "one_pager", "lbd", "ka", "retro", "practices"];
+const BRIEF_ORDER = ["one_pager", "lbd", "canon", "ka", "retro", "practices"];
 const SETTINGS = "https://dash.example.com/socrates";
 
 const doc = (name: string, markdown = `# ${name}\nbody of ${name}\n`) => ({
@@ -30,7 +30,7 @@ const doc = (name: string, markdown = `# ${name}\nbody of ${name}\n`) => ({
 });
 
 let server: ReturnType<typeof Bun.serve>;
-let answer: (doc: string, project: string | null) => Response;
+let answer: (doc: string, project: string | null, params: URLSearchParams) => Response;
 const requests: { method: string; path: string; search: string; auth: string | null; contentType: string | null; body: string }[] = [];
 
 const problem = (status: number, code: string, detail: string, extra: Record<string, unknown> = {}) =>
@@ -43,7 +43,7 @@ beforeAll(() => {
     async fetch(req) {
       const url = new URL(req.url);
       requests.push({ method: req.method, path: url.pathname, search: url.search, auth: req.headers.get("authorization"), contentType: req.headers.get("content-type"), body: await req.text() });
-      return answer(url.searchParams.get("doc") ?? "", url.searchParams.get("project"));
+      return answer(url.searchParams.get("doc") ?? "", url.searchParams.get("project"), url.searchParams);
     },
   });
 });
@@ -203,6 +203,79 @@ describe("eris socrates consult: refusals", () => {
   });
 });
 
+const canonDoc = (sources: { tier: "team" | "org"; team_key?: string }[]) => ({
+  ...doc("canon"),
+  sources: sources.map((src) => ({ ...src, title: `${src.tier} Canon`, url: `https://docs.example.com/${src.tier}-canon` })),
+});
+
+describe("eris socrates consult: two-tier Canon", () => {
+  it("sends scope=effective with --project or --team and scope=org with --org-canon, and nothing new on a bare --canon", async () => {
+    /** When the scope is not forwarded, the endpoint answers the org Canon alone and a project's team Canon is never read; when a bare --canon starts sending it, the v1 byte-for-byte reply is lost; observed in each request's query. */
+    answer = (d) => Response.json(d === "canon" ? canonDoc([{ tier: "team", team_key: "ENG" }, { tier: "org" }]) : doc(d));
+    expect(await drive(["consult", "--canon", "--project", "P"])).toMatchObject({ rc: 0, stderr: "" });
+    expect(await drive(["consult", "--canon", "--team", "ENG"])).toMatchObject({ rc: 0, stderr: "" });
+    expect(await drive(["consult", "--canon", "--org-canon"])).toMatchObject({ rc: 0 });
+    expect(await drive(["consult", "--canon"])).toMatchObject({ rc: 0 });
+    expect(requests.map((r) => r.search)).toEqual(["?doc=canon&project=P&scope=effective", "?doc=canon&team=ENG&scope=effective", "?doc=canon&scope=org", "?doc=canon"]);
+  });
+
+  it("sends the effective scope for the canon leg of a brief that names a project, and no scope for one that does not", async () => {
+    /** When a brief's Canon leg stays org-only, a project's team Canon never reaches the agent; observed in the canon request's query. */
+    await drive(["consult", "--brief", "--project", "P"]);
+    expect(requests.find((r) => r.search.startsWith("?doc=canon"))?.search).toBe("?doc=canon&project=P&scope=effective");
+    requests.length = 0;
+    await drive(["consult", "--brief"]);
+    expect(requests.find((r) => r.search.startsWith("?doc=canon"))?.search).toBe("?doc=canon");
+  });
+
+  it("refuses --team with --project, --org-canon with either, and either without --canon, sending nothing", async () => {
+    /** When the combination reaches the endpoint, it answers 400 (team and project) or a Canon the caller did not ask for; observed as the slug and an empty request log. */
+    for (const args of [["--canon", "--team", "ENG", "--project", "P"], ["--canon", "--org-canon", "--team", "ENG"], ["--canon", "--org-canon", "--project", "P"], ["--brief", "--team", "ENG"], ["--practices", "--org-canon"]]) {
+      expect(await drive(["consult", ...args])).toMatchObject({ rc: 1, slug: "socrates-flag-required" });
+    }
+    expect(requests).toEqual([]);
+  });
+
+  it("refuses a secret in --team and sends nothing", async () => {
+    /** When --team is not in the scanned request, a pasted token travels in the query string to the endpoint; observed as the slug and an empty request log. */
+    expect(await drive(["consult", "--canon", "--team", PAT])).toMatchObject({ rc: 1, slug: "socrates-secret-detected" });
+    expect(requests).toEqual([]);
+  });
+
+  it("serves the present leg with a WARN naming the unset one and exits 0", async () => {
+    /** When a missing team Canon fails the consult, a project whose team has no Canon loses the org Canon too; when it is silent, the agent does not know it read a partial Canon; observed on stdout, stderr's slug and the exit code. */
+    answer = (d) => Response.json(d === "canon" ? canonDoc([{ tier: "org" }]) : doc(d));
+    const noTeam = await drive(["consult", "--canon", "--project", "P"]);
+    expect(noTeam).toMatchObject({ rc: 0, stdout: "# canon\nbody of canon\n", slugs: ["socrates-canon-leg-unset"] });
+    expect(noTeam.stderr).toContain("the Canon for project P's team is not chosen: printing the org Canon alone");
+    answer = (d) => Response.json(d === "canon" ? canonDoc([{ tier: "team", team_key: "ENG" }]) : doc(d));
+    const noOrg = await drive(["consult", "--canon", "--team", "ENG"]);
+    expect(noOrg).toMatchObject({ rc: 0, slugs: ["socrates-canon-leg-unset"] });
+    expect(noOrg.stderr).toContain("the org Canon is not chosen: printing the team Canon alone");
+  });
+
+  it("is silent when both legs are present or the reply carries no sources, and fails when neither is chosen", async () => {
+    /** When the WARN fires on a full or an old-server reply, every consult spams stderr; when both legs unset exits 0, a script reads an empty Canon as success; observed on stderr and the exit code. */
+    answer = (d) => Response.json(d === "canon" ? canonDoc([{ tier: "team", team_key: "ENG" }, { tier: "org" }]) : doc(d));
+    expect(await drive(["consult", "--canon", "--project", "P"])).toMatchObject({ rc: 0, stderr: "" });
+    answer = (d) => Response.json(doc(d));
+    expect(await drive(["consult", "--canon", "--project", "P"])).toMatchObject({ rc: 0, stderr: "" });
+    answer = () => problem(409, "conflict", "This org has not chosen a Canon doc", { _links: { settings: { href: SETTINGS } } });
+    const none = await drive(["consult", "--canon", "--project", "P"]);
+    expect(none).toMatchObject({ rc: 1, stdout: "", slug: "socrates-refused" });
+    expect(none.stderr).toContain(SETTINGS);
+  });
+
+  it("carries the sources and a 1.1.0 contract_version through --output json", async () => {
+    /** When the decoder drops sources or rejects the newer contract_version a two-tier reply carries, a machine caller cannot tell which Canon it read; observed on stdout. */
+    const reply = { ...canonDoc([{ tier: "team", team_key: "ENG" }, { tier: "org" }]), contract_version: "1.1.0" };
+    answer = () => Response.json(reply);
+    const r = await drive(["consult", "--canon", "--project", "P"], { format: "json" });
+    expect(r.rc).toBe(0);
+    expect(JSON.parse(r.stdout).docs[0].sources.map((x: { tier: string }) => x.tier)).toEqual(["team", "org"]);
+  });
+});
+
 describe("eris socrates consult --brief", () => {
   it("reads the six docs in order and prints them under one marker line each", async () => {
     /** When the bundle changes order or drops a marker, an agent reading the brief cannot tell where Canon ends and the project docs begin; observed on stdout and in request order. */
@@ -244,7 +317,7 @@ describe("eris socrates consult --brief", () => {
     answer = (d) => (d === "canon" ? problem(409, "conflict", "Conflict", { _links: { settings: { href: SETTINGS } } }) : Response.json(doc(d)));
     const r = await drive(["consult", "--brief", "--project", "P"], { format: "json" });
     const record = JSON.parse(r.stdout);
-    expect(record.docs.map((d: { doc: string }) => d.doc)).toEqual(BRIEF_ORDER.slice(1));
+    expect(record.docs.map((d: { doc: string }) => d.doc)).toEqual(BRIEF_ORDER.filter((d) => d !== "canon"));
     expect(record.unavailable).toEqual([{ doc: "canon", status: 409, code: "conflict", detail: "Conflict", settings: SETTINGS }]);
   });
 
@@ -261,7 +334,7 @@ describe("eris socrates consult --brief", () => {
     answer = (d) => (d === "lbd" ? problem(402, "entitlement_lapsed", "not entitled", { _links: { subscribe: { href: "https://example.com/subscribe" } } }) : Response.json(doc(d)));
     const r = await drive(["consult", "--brief", "--project", "P"]);
     expect(r).toMatchObject({ rc: 1, stdout: "", slug: "socrates-not-entitled" });
-    expect(requests.map((q) => new URLSearchParams(q.search).get("doc"))).toEqual(["canon", "one_pager", "lbd"]);
+    expect(requests.map((q) => new URLSearchParams(q.search).get("doc"))).toEqual(["one_pager", "lbd"]);
   });
 });
 
@@ -379,8 +452,9 @@ describe("eris socrates consult: compact, index, raw and filters", () => {
     const json = await drive(["consult", "--brief", "--project", "P", "--index"], { format: "json" });
     const parsed = JSON.parse(json.stdout);
     expect(parsed.view).toBe("index");
-    expect(parsed.docs[0].superseded_omitted).toBe(1);
-    expect(parsed.docs[0].entries.map((e: { id?: string }) => e.id)).toEqual([C_AUTH, C_LIM]);
+    const canon = parsed.docs.find((d: { doc: string }) => d.doc === "canon");
+    expect(canon.superseded_omitted).toBe(1);
+    expect(canon.entries.map((e: { id?: string }) => e.id)).toEqual([C_AUTH, C_LIM]);
 
     expect(await drive(["consult", "--canon", "--index", "--raw"])).toMatchObject({ rc: 1, stdout: "", slug: "socrates-flag-required" });
     expect(await drive(["consult", "--canon", "--query", "   "])).toMatchObject({ rc: 1, stdout: "", slug: "socrates-flag-required" });

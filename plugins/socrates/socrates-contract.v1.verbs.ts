@@ -168,7 +168,25 @@ export const SocratesEvidenceGetResponse = Schema.Union([SocratesEvidenceFragmen
 
 // --- consult ----------------------------------------------------------------
 
-export const SocratesConsultRequest = Schema.Struct({ doc: SocratesDocKind, project: Schema.optional(ProjectHint) });
+/** Canon only: `effective` is the project's (or named team's) Canon then the org Canon; `team` or `org` reads one tier. */
+export const SocratesCanonScope = Schema.Literals(["effective", "team", "org"]);
+export type SocratesCanonScope = typeof SocratesCanonScope.Type;
+
+export const SocratesCanonTier = Schema.Literals(["team", "org"]);
+
+/** A Linear team's key or id, sent as typed. */
+const TeamHint = nonBlank(SOCRATES_ID_MAX_LENGTH);
+
+export const SocratesConsultRequest = Schema.Struct({
+  doc: SocratesDocKind,
+  project: Schema.optional(ProjectHint),
+  scope: Schema.optional(SocratesCanonScope),
+  team: Schema.optional(TeamHint),
+});
+
+/** One Canon a tiered consult served, in the order its markdown holds them. */
+export const SocratesConsultSource = Schema.Struct({ tier: SocratesCanonTier, team_key: Schema.optional(Id), title: nonBlank(SOCRATES_DOC_TITLE_MAX_LENGTH), url: Url });
+export type SocratesConsultSource = typeof SocratesConsultSource.Type;
 
 export const SocratesConsultResult = Schema.Struct({
   doc: SocratesDocKind,
@@ -176,6 +194,7 @@ export const SocratesConsultResult = Schema.Struct({
   url: Url,
   markdown: upTo(SOCRATES_DOC_MAX_LENGTH),
   fetched_at: IsoDatetime,
+  sources: Schema.optional(Schema.Array(SocratesConsultSource)),
   contract_version: Version,
 });
 export type SocratesConsultResult = typeof SocratesConsultResult.Type;
@@ -260,7 +279,7 @@ export const SocratesSettingsPolicyRequest = Schema.Struct({
 export type SocratesSettingsPolicyRequest = typeof SocratesSettingsPolicyRequest.Type;
 
 /** `doc` is a Linear document id; `null` clears the Canon doc. */
-export const SocratesSettingsCanonRequest = Schema.Struct({ schema_version: Version, doc: Schema.NullOr(Id), expected_version: Schema.optional(NonNegativeInt) });
+export const SocratesSettingsCanonRequest = Schema.Struct({ schema_version: Version, doc: Schema.NullOr(Id), expected_version: Schema.optional(NonNegativeInt), team: Schema.optional(TeamHint) });
 export type SocratesSettingsCanonRequest = typeof SocratesSettingsCanonRequest.Type;
 
 /** `project` is a Linear project id or name, sent as typed and resolved by the server; `enrolled: false` removes it. */
@@ -299,6 +318,12 @@ export const SocratesSettingsReceipt = Schema.Struct({
   policy_hash: PolicyHash,
   policy: SocratesPolicy,
   canon_doc_id: Schema.NullOr(Id),
+  team_canon: Schema.optional(Schema.Struct({
+    team: Schema.Struct({ id: Id, key: Id }),
+    doc_id: Schema.NullOr(Id),
+    url: Schema.optional(Url),
+    pinned: Schema.optional(Schema.NullOr(Schema.Boolean)),
+  })),
   contract_version: Version,
 });
 export type SocratesSettingsReceipt = typeof SocratesSettingsReceipt.Type;
@@ -315,7 +340,11 @@ export const SocratesSettingsResult = Schema.Struct({
     policy: SocratesPolicy,
     updated_at: Schema.NullOr(IsoDatetime),
   }),
-  canon: Schema.Struct({ doc_id: Schema.NullOr(Id) }),
+  canon: Schema.Struct({
+    doc_id: Schema.NullOr(Id),
+    pinned: Schema.optional(Schema.NullOr(Schema.Boolean)),
+    teams: Schema.optional(Schema.Array(Schema.Struct({ team: Schema.Struct({ id: Id, key: Id }), doc_id: Id, pinned: Schema.NullOr(Schema.Boolean), updated_at: IsoDatetime }))),
+  }),
   enrolment: Schema.Struct({ projects: Schema.Array(Schema.Struct({ id: Id, name: Schema.NullOr(ProjectHint), source: Schema.Literals(["label", "stub"]), url: Schema.NullOr(Url) })) }),
   health: Schema.Struct({
     install: Schema.Struct({ state: Schema.NullOr(Schema.Literals(["installed", "provisioned", "needs_labels", "uninstalled"])), missing_labels: Schema.Array(ProjectHint), checked_at: Schema.NullOr(IsoDatetime), scopes: Schema.optional(Schema.NullOr(Schema.Struct({ granted: Schema.Array(LinearScope), missing: Schema.Array(LinearScope) }))) }),
