@@ -1278,7 +1278,7 @@ the gateway answers; if the line names a shape, update eris.
 
 ### socrates-export-refused
 
-`eris socrates export-review` wrote nothing: a doc has no `## Current` section,
+`eris socrates export-review` wrote nothing: a doc has no section in force (no `##` section besides `## Superseded` and `## Open conflicts`),
 or the `--out` file cannot be read as UTF-8 or written, or its
 `socrates-review` markers are unpaired, repeated or out of order. The `fix:`
 line says which to repair.

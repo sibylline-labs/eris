@@ -62,7 +62,7 @@ Read living docs from the Socrates endpoint and print active entries (compact by
   --org-canon          with --canon: the org's Canon only (not with --project or --team)
   --index              one-line index per active entry (1-Pager intact) for progressive lookup
   --raw                verbatim Linear markdown including sources, metadata and superseded entries
-  --get <ref>          fetch specific entries by ID or 8-hex hash (repeatable or comma-separated)
+  --get <ref>          fetch specific entries by ID, 8-hex hash, or an ID the entry folded (repeatable or comma-separated)
   --query <text>       filter active entries matching all whitespace-separated terms
   --section <name>     filter active entries whose section heading contains this text (repeatable)
 

@@ -17,6 +17,8 @@ export interface ConsultEntry {
   id?: string;
   /** 8-hex content hash when present. */
   hash?: string;
+  /** Old entry IDs this entry folded (its `folds:` field), so a citation of one still resolves here. */
+  folds?: string[];
   /** Primary citation handle: `id ?? hash` (empty string when neither is present). */
   ref: string;
   /** Entry title with leading ID handle removed when present. */
@@ -41,7 +43,7 @@ export interface ParsedConsultDoc {
 }
 
 export interface ConsultFilter {
-  /** Exact case-insensitive entry IDs or 8-hex hashes. */
+  /** Exact case-insensitive entry IDs, 8-hex hashes, or IDs an entry folded (its `folds:` field). */
   refs?: readonly string[];
   /** Whitespace-tokenized case-insensitive AND search across ref, title, section, and statements. */
   query?: string;
@@ -109,6 +111,15 @@ function splitTitleId(rawTitle: string): { id?: string; title: string } {
   return { title: trimmed };
 }
 
+/** The entry IDs a `folds:` value names: the backticked IDs, or bare comma-separated IDs, before any `, with the amendments ...` tail. */
+function foldedIds(value: string): string[] {
+  const head = value.split(/,\s*with\b/i)[0]!;
+  const ticked = [...head.matchAll(/`([^`]+)`/g)].map((m) => m[1]!.trim());
+  const candidates = ticked.length > 0 ? ticked : head.split(/[,\s]+/);
+  const idRe = new RegExp(`^${ENTRY_ID_PATTERN}$`);
+  return candidates.filter((c) => idRe.test(c));
+}
+
 interface ParsedBlock {
   entry: ConsultEntry;
   superseded: boolean;
@@ -121,6 +132,7 @@ function parseBlock(blockLines: string[], section: string): ParsedBlock | null {
   const [head, ...nested] = kept;
   const { id, title } = splitTitleId(head!.replace(/^[-*+][ \t]+/, ""));
   let hash: string | undefined;
+  let folds: string[] = [];
   let superseded = false;
   let sawMetadata = false;
   const statements: string[] = [];
@@ -136,6 +148,7 @@ function parseBlock(blockLines: string[], section: string): ParsedBlock | null {
       const value = field[2]!.trim();
       if (key === "superseded-by") superseded = value !== "" && value !== "-" && value.toLowerCase() !== "none";
       else if (key === "hash" && HASH_RE.test(value)) hash = value.toLowerCase();
+      else if (key === "folds") folds = [...folds, ...foldedIds(value)];
     } else if (isNestedBullet && DATE_RE.test(text)) {
       sawMetadata = true;
     } else {
@@ -148,6 +161,7 @@ function parseBlock(blockLines: string[], section: string): ParsedBlock | null {
     entry: {
       ...(id === undefined ? {} : { id }),
       ...(hash === undefined ? {} : { hash }),
+      ...(folds.length === 0 ? {} : { folds }),
       ref,
       title,
       section,
@@ -285,7 +299,8 @@ function matchesFilter(entry: ConsultEntry, refs: ReadonlySet<string>, sectionNe
   if (refs.size > 0) {
     const idHit = entry.id !== undefined && refs.has(entry.id.toLowerCase());
     const hashHit = entry.hash !== undefined && refs.has(entry.hash.toLowerCase());
-    if (!idHit && !hashHit) return false;
+    const foldHit = entry.folds?.some((f) => refs.has(f.toLowerCase())) === true;
+    if (!idHit && !hashHit && !foldHit) return false;
   }
   if (sectionNeedles.length > 0) {
     const sec = entry.section.toLowerCase();
@@ -340,6 +355,7 @@ export function renderConsultDoc(markdown: string, options: ConsultViewOptions):
     for (const e of [...matchedEntries, ...matchedConflicts]) {
       if (e.id && refSet.has(e.id.toLowerCase())) matchedRefsSet.add(e.id.toLowerCase());
       if (e.hash && refSet.has(e.hash.toLowerCase())) matchedRefsSet.add(e.hash.toLowerCase());
+      for (const f of e.folds ?? []) if (refSet.has(f.toLowerCase())) matchedRefsSet.add(f.toLowerCase());
     }
   }
 

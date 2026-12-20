@@ -13,6 +13,8 @@ export interface ConsultEntry {
     id?: string;
     /** 8-hex content hash when present. */
     hash?: string;
+    /** Old entry IDs this entry folded (its `folds:` field), so a citation of one still resolves here. */
+    folds?: string[];
     /** Primary citation handle: `id ?? hash` (empty string when neither is present). */
     ref: string;
     /** Entry title with leading ID handle removed when present. */
@@ -35,7 +37,7 @@ export interface ParsedConsultDoc {
     supersededCount: number;
 }
 export interface ConsultFilter {
-    /** Exact case-insensitive entry IDs or 8-hex hashes. */
+    /** Exact case-insensitive entry IDs, 8-hex hashes, or IDs an entry folded (its `folds:` field). */
     refs?: readonly string[];
     /** Whitespace-tokenized case-insensitive AND search across ref, title, section, and statements. */
     query?: string;
