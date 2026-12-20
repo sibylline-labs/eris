@@ -15,7 +15,7 @@ const TRACKER = "https://linear.app";
 
 interface Row { key: string; type: string; ageDays: number; completedAgeDays?: number; parent?: string }
 
-function gateway(rows: readonly Row[]) {
+function gateway(rows: readonly Row[], projectStatus = "started") {
   const calls: URL[] = [];
   const wire = (r: Row) => ({
     identifier: r.key,
@@ -34,7 +34,7 @@ function gateway(rows: readonly Row[]) {
     calls.push(url);
     const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
     if (url.pathname === "/v1/linear/projects") {
-      return json({ projects: { nodes: [{ id: PID, name: "Big", url: `${TRACKER}/acme/project/big-abc`, status: { type: "started", name: "In Progress" }, labels: { nodes: [], pageInfo: { hasNextPage: false } } }], pageInfo: { hasNextPage: false } } });
+      return json({ projects: { nodes: [{ id: PID, name: "Big", url: `${TRACKER}/acme/project/big-abc`, status: { type: projectStatus, name: projectStatus }, labels: { nodes: [], pageInfo: { hasNextPage: false } } }], pageInfo: { hasNextPage: false } } });
     }
     const excluded = url.searchParams.getAll("exclude_state_type");
     const parent = url.searchParams.get("parent");
@@ -48,11 +48,22 @@ function gateway(rows: readonly Row[]) {
   return { gw: { url: "https://gw.example", token: "t", fetch }, calls };
 }
 
-const read = (rows: readonly Row[]) => {
-  const g = gateway(rows);
+const read = (rows: readonly Row[], projectStatus = "started") => {
+  const g = gateway(rows, projectStatus);
   return readLinearProject(g.gw, PID, { captureDays: 14, nowMs: NOW }).then((leg) => ({ leg, calls: g.calls }));
 };
 const many = (n: number, f: (i: number) => Row): Row[] => Array.from({ length: n }, (_, i) => f(i));
+
+describe("readLinearProject on a Completed project", () => {
+  // admits: a Completed project's recent shipped issues never read, so socrates-capture-missing stays silent on it; observed on the issue keys returned.
+  it("reads the completed issues inside the capture window, and reads nothing for a canceled project", async () => {
+    const rows = [...many(3, (i) => ({ key: `R-${i}`, type: "completed", ageDays: 2 })), ...many(5, (i) => ({ key: `C-${i}`, type: "completed", ageDays: 90 + i }))];
+    const done = await read(rows, "completed");
+    expect(done.leg.ok && done.leg.value.issues.filter((i) => i.key.startsWith("R-")).length).toBe(3);
+    const canceled = await read(rows, "canceled");
+    expect(canceled.leg.ok && canceled.leg.value.issues.length).toBe(0);
+  });
+});
 
 describe("readLinearProject on a project with a long closed history", () => {
   // admits: a project with 700 closed issues failing the whole audit as tpm-audit-truncated; observed on the leg result and on the issue reads that never name a closed state.
