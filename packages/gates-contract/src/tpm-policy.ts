@@ -73,6 +73,13 @@ const ExemptLabels = Schema.Array(Label)
     }),
   );
 
+const EXPLAINED = explained({
+  summary: "The TPM hygiene audit's thresholds (pulse cadence, harmonize nudges, stale work, capture lookback, exempt labels) and how long a TPM session's child may go without a report. It never changes a gate, a sign-off or a floor.",
+  protects: "a hygiene audit running on thresholds nobody chose.",
+  raise: "Tighter thresholds: more findings, raised sooner.",
+  lower: "Looser thresholds: fewer findings, and drift is seen later.",
+});
+
 /** `policy.tpm`: the hygiene audit's thresholds, and a TPM session's child deadline. */
 export const TpmPolicy = Schema.Struct({
   pulse_days: Schema.optionalKey(PulseDays),
@@ -82,14 +89,7 @@ export const TpmPolicy = Schema.Struct({
   capture_days: Schema.optionalKey(CaptureDays),
   exempt_labels: Schema.optionalKey(ExemptLabels),
   child_stall_minutes: Schema.optionalKey(ChildStallMinutes),
-}).annotate(
-  explained({
-    summary: "The TPM hygiene audit's thresholds: pulse cadence, harmonize nudges, stale work, capture lookback and exempt labels. It never changes a gate, a sign-off or a floor.",
-    protects: "a hygiene audit running on thresholds nobody chose.",
-    raise: "Tighter thresholds: more findings, raised sooner.",
-    lower: "Looser thresholds: fewer findings, and drift is seen later.",
-  }),
-);
+}).annotate(EXPLAINED);
 export type TpmPolicy = typeof TpmPolicy.Type;
 
 /** Every threshold, set. */

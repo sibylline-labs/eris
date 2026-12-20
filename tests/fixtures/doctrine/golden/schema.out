@@ -1073,9 +1073,9 @@
           }
         },
         "additionalProperties": true,
-        "description": "The TPM hygiene audit's thresholds: pulse cadence, harmonize nudges, stale work, capture lookback and exempt labels. It never changes a gate, a sign-off or a floor. Guards against a hygiene audit running on thresholds nobody chose. Stricter: Tighter thresholds: more findings, raised sooner. Looser: Looser thresholds: fewer findings, and drift is seen later.",
+        "description": "The TPM hygiene audit's thresholds (pulse cadence, harmonize nudges, stale work, capture lookback, exempt labels) and how long a TPM session's child may go without a report. It never changes a gate, a sign-off or a floor. Guards against a hygiene audit running on thresholds nobody chose. Stricter: Tighter thresholds: more findings, raised sooner. Looser: Looser thresholds: fewer findings, and drift is seen later.",
         "x-eris-explain": {
-          "summary": "The TPM hygiene audit's thresholds: pulse cadence, harmonize nudges, stale work, capture lookback and exempt labels. It never changes a gate, a sign-off or a floor.",
+          "summary": "The TPM hygiene audit's thresholds (pulse cadence, harmonize nudges, stale work, capture lookback, exempt labels) and how long a TPM session's child may go without a report. It never changes a gate, a sign-off or a floor.",
           "protects": "a hygiene audit running on thresholds nobody chose.",
           "raise": "Tighter thresholds: more findings, raised sooner.",
           "lower": "Looser thresholds: fewer findings, and drift is seen later."
