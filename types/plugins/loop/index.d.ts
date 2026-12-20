@@ -155,16 +155,27 @@ declare const ROWS: {
         readonly usage: "<loop> <ISSUE|YAK-ID> --cwd <abs> --model <m> [--runtime <name>] [--multiplexer <auto|rex|legacy>] [--rex-session <label>] [--report-to <KEY>] [--caller <name>] [--context <text>] [--stack-on <PR>] [--force] [--unclaimed]";
     };
     readonly "loop open": {
-        readonly summary: "Focus a Rex loop's block and select its window in the connected Rex app";
+        readonly summary: "Focus a Rex loop's block and select its window in the connected Rex app (or attach on demand)";
         readonly json: true;
         readonly pos: readonly ["ref"];
         readonly usage: "<ref>";
     };
     readonly "loop attach": {
-        readonly summary: "Alias for 'loop open': focus a Rex loop's block and select its window in Rex";
+        readonly summary: "Alias for 'loop open': focus a Rex loop's block and select its window in Rex (or attach on demand)";
         readonly json: true;
         readonly pos: readonly ["ref"];
         readonly usage: "<ref>";
+    };
+    readonly "loop close-ui": {
+        readonly summary: "Close detachable loop Rex TUI panes without stopping server sessions or touching PTY/TPM panes";
+        readonly json: true;
+        readonly pos: readonly ["ref?"];
+        readonly flags: readonly [{
+            readonly name: "--dry-run";
+            readonly takesValue: false;
+            readonly summary: string;
+        }];
+        readonly usage: "[<ref>] [--dry-run]";
     };
     readonly "loop resume": {
         readonly summary: "Continue a finished loop session, holding its claim again";
@@ -327,16 +338,27 @@ export declare function loopPlugin(defaults?: LoopDefaults): import("../../src/s
         readonly usage: "<loop> <ISSUE|YAK-ID> --cwd <abs> --model <m> [--runtime <name>] [--multiplexer <auto|rex|legacy>] [--rex-session <label>] [--report-to <KEY>] [--caller <name>] [--context <text>] [--stack-on <PR>] [--force] [--unclaimed]";
     };
     readonly "loop open": {
-        readonly summary: "Focus a Rex loop's block and select its window in the connected Rex app";
+        readonly summary: "Focus a Rex loop's block and select its window in the connected Rex app (or attach on demand)";
         readonly json: true;
         readonly pos: readonly ["ref"];
         readonly usage: "<ref>";
     };
     readonly "loop attach": {
-        readonly summary: "Alias for 'loop open': focus a Rex loop's block and select its window in Rex";
+        readonly summary: "Alias for 'loop open': focus a Rex loop's block and select its window in Rex (or attach on demand)";
         readonly json: true;
         readonly pos: readonly ["ref"];
         readonly usage: "<ref>";
+    };
+    readonly "loop close-ui": {
+        readonly summary: "Close detachable loop Rex TUI panes without stopping server sessions or touching PTY/TPM panes";
+        readonly json: true;
+        readonly pos: readonly ["ref?"];
+        readonly flags: readonly [{
+            readonly name: "--dry-run";
+            readonly takesValue: false;
+            readonly summary: string;
+        }];
+        readonly usage: "[<ref>] [--dry-run]";
     };
     readonly "loop resume": {
         readonly summary: "Continue a finished loop session, holding its claim again";
@@ -484,16 +506,27 @@ declare const _default: import("../../src/sdk").ErisPlugin<{
         readonly usage: "<loop> <ISSUE|YAK-ID> --cwd <abs> --model <m> [--runtime <name>] [--multiplexer <auto|rex|legacy>] [--rex-session <label>] [--report-to <KEY>] [--caller <name>] [--context <text>] [--stack-on <PR>] [--force] [--unclaimed]";
     };
     readonly "loop open": {
-        readonly summary: "Focus a Rex loop's block and select its window in the connected Rex app";
+        readonly summary: "Focus a Rex loop's block and select its window in the connected Rex app (or attach on demand)";
         readonly json: true;
         readonly pos: readonly ["ref"];
         readonly usage: "<ref>";
     };
     readonly "loop attach": {
-        readonly summary: "Alias for 'loop open': focus a Rex loop's block and select its window in Rex";
+        readonly summary: "Alias for 'loop open': focus a Rex loop's block and select its window in Rex (or attach on demand)";
         readonly json: true;
         readonly pos: readonly ["ref"];
         readonly usage: "<ref>";
+    };
+    readonly "loop close-ui": {
+        readonly summary: "Close detachable loop Rex TUI panes without stopping server sessions or touching PTY/TPM panes";
+        readonly json: true;
+        readonly pos: readonly ["ref?"];
+        readonly flags: readonly [{
+            readonly name: "--dry-run";
+            readonly takesValue: false;
+            readonly summary: string;
+        }];
+        readonly usage: "[<ref>] [--dry-run]";
     };
     readonly "loop resume": {
         readonly summary: "Continue a finished loop session, holding its claim again";

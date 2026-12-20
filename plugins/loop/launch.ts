@@ -164,6 +164,8 @@ export async function launchLoop(run: Run, input: LaunchInput): Promise<Launched
         ),
       );
     }
+  } else if (rt !== null && rt.defaultHeadless === true && multiplexer === "auto") {
+    host = null;
   } else {
     host = await resolveMultiplexer(run, multiplexer);
   }
