@@ -584,6 +584,7 @@ async function runCheck(rows: GateRows, args: string[], ctx: VerbContext, defaul
       g,
       doctrine: { file: doctrineFile ?? NO_ORG_POLICY, read: doctrineRead },
       ...(defaults.reviews !== undefined ? { reviews: defaults.reviews } : {}),
+      ...(defaults.changeImpact !== undefined ? { changeImpact: defaults.changeImpact } : {}),
       now: v.now,
       readRetry,
       ...(who !== undefined

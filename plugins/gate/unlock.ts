@@ -27,6 +27,12 @@
  *     rows against the merge-base are printed and named in the reason; a wider row no human
  *     `surface-widen` receipt covers is its own reason.
  *
+ * A surface that links external doors (`entrypoints:`, merge-base registry) is also crossed, on a merge, by
+ * a change one of its doors reaches (`GateDefaults.changeImpact`'s `doors`): it prints `@reach`, and on a
+ * one-way merge it adds that surface's bar and lock (its baseline and budget stay with changes to its own
+ * paths). A linked door the change removes or alters makes the merge one-way. A registry that links doors
+ * with no `changeImpact`, or a link no side declares, refuses (`gate-unlock-unresolved`).
+ *
  * A merge first reads the change's door (`mergeDoor`): the bar is for one-way doors only. A two-way
  * merge prints `@door two-way` and `@unlock not-needed` unless it is a governance diff, a crossed
  * surface is locked, or the posture holds two-way doors for a human. A one-way merge whose
@@ -76,7 +82,7 @@ import { type CheckInput, type Checking, humanGrantGap, type Judged, type Latest
 import { precondition, unwrap } from "./failure";
 import { effectiveClass } from "./floor";
 import { changedPaths, type CommitBound, commitBoundToHead, type Git, mergeBase, ok, remoteSlug, repoRoot, revParse, run, shellQuote, untrackedFiles } from "./git";
-import type { GateReviews, ReceiptLink } from "./index";
+import type { ChangeImpact, ChangeImpactRequest, GateReviews, ReceiptLink } from "./index";
 import { DOOR_SIGNOFF, doorRung } from "./ladder";
 import { type AnnouncedSurface, announcedHeads, announceUnlocked, countUnlocked, lockState, monDd, UNLOCKED_GATES, type UnlockAction } from "./ledger";
 import { classifyMonotone, type Dim, inSkillDir, named, readMonotoneSides, rowLine, type Signoff, uncovered } from "./monotone";
@@ -134,7 +140,10 @@ export function mergeDoor(input: {
   readonly policy: DoctrinePolicy | null | undefined;
   readonly posture: string | undefined;
   readonly crossings: ReadonlyArray<string>;
+  /** Linked external doors (`entrypoints:`) whose declaration the change removes or alters. */
+  readonly changedDoors?: ReadonlyArray<string> | undefined;
 }): MergeDoor {
+  if ((input.changedDoors ?? []).length > 0) return { door: "one-way", source: `entrypoint changed ${[...input.changedDoors!].sort().join(",")}` };
   const df = input.defineFuture?.status === "skipped" ? undefined : input.defineFuture;
   if (df !== undefined) {
     if (df.status !== "pass") return { door: "one-way", source: `${DEFINE_FUTURE} ${df.status}` };
@@ -218,6 +227,8 @@ export interface UnlockInput {
   readonly doctrine: { readonly file: string; readonly read: DoctrineRead | null };
   /** Distribution review-report judging (`gatePlugin({ reviews })`); absent fails closed as `blocking`. */
   readonly reviews?: GateReviews | undefined;
+  /** The build's door reader (`GateDefaults.changeImpact`), read on a merge when the registry links doors. */
+  readonly changeImpact?: ((req: ChangeImpactRequest) => Promise<ChangeImpact | null>) | undefined;
   readonly now: Date;
   /** The 429 policy of the receipt reads. */
   readonly readRetry: RetryOpts;
@@ -293,6 +304,56 @@ export async function registryAt(g: Git, top: string, rev: string, path: string)
   if (!ok(shown)) return unresolved(`git could not read ${path} at ${rev}`, "Re-run; check 'git show' works in this checkout.");
   const v = validateSurfacesYaml(shown.stdout.toString("utf8"));
   return v.ok ? v.value : surfacesInvalid(`${path} at ${rev === "HEAD" ? rev : rev.slice(0, 12)}`, issuesText(v.issues));
+}
+
+/** A linked door the change reaches, and the surface that links it. */
+export interface Reached {
+  readonly surface: string;
+  readonly door: string;
+  readonly via: string;
+}
+
+/** Each external door a registry links (`entrypoints:`), to the surface that links it. */
+export function linkedDoors(registry: SurfacesFile | null): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const [name, spec] of Object.entries(registry?.surfaces ?? {})) for (const id of spec.entrypoints ?? []) out.set(id, name);
+  return out;
+}
+
+/**
+ * What the change does to the doors `linked` names: the ones it reaches, and the ones whose declaration
+ * it removes or alters. A link with no reader, or naming a door neither side declares, refuses.
+ */
+export async function readLinkedDoors(
+  linked: ReadonlyMap<string, string>,
+  read: UnlockInput["changeImpact"],
+  req: ChangeImpactRequest,
+  registry: string,
+): Promise<{ readonly reached: Reached[]; readonly changed: string[] }> {
+  if (linked.size === 0) return { reached: [], changed: [] };
+  if (read === undefined) {
+    return unresolved(
+      `${registry} at the merge-base links external doors, and this build reads no door facts`,
+      "Run the build that reads the estate's doors (its gate plugin is given changeImpact), or remove the surfaces' entrypoints.",
+    );
+  }
+  const impact = await read(req);
+  const doors = new Map((impact?.doors ?? []).map((d) => [d.id, d]));
+  const dangling = [...linked.keys()].filter((id) => !doors.has(id)).sort();
+  if (dangling.length > 0) {
+    return unresolved(
+      `${registry} at the merge-base links door(s) neither side of the change declares: ${dangling.join(", ")}`,
+      "Link only doors the estate declares ('eris lint surfaces' names a dangling link), then re-run.",
+    );
+  }
+  const reached: Reached[] = [];
+  const changed: string[] = [];
+  for (const [id, surface] of [...linked].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
+    const d = doors.get(id)!;
+    if (d.reaches !== undefined) reached.push({ surface, door: id, via: d.reaches.replace(/\s+/g, " ").trim() });
+    if (d.change === "removed" || d.change === "changed") changed.push(id);
+  }
+  return { reached, changed };
 }
 
 /** Whether HEAD's tree is git's clean merge of `base` and `head` (`merge-tree --write-tree`); any conflict or error is no. */
@@ -494,7 +555,17 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
   const fromHead = headRegistry === null ? [] : matchSurfaces(headRegistry, changed);
   const names = [...new Set([...fromBase, ...fromHead].map((s) => s.name))].sort();
   const governed = governancePaths(input.registry, [baseRegistry, headRegistry], changed);
-  if (names.length === 0 && governed.length === 0) {
+  const doorFacts = await readLinkedDoors(
+    input.action === "merge" ? linkedDoors(baseRegistry) : new Map(),
+    input.changeImpact,
+    { cwd: input.cwd, base: input.base, env: g.env },
+    input.registry,
+  );
+  for (const r of doorFacts.reached) input.out(`@reach\t${r.surface}\t${r.door}\t${r.via}`);
+  // Surfaces a linked door crosses that no path does: they add a bar, never a baseline or budget.
+  const reachOnly = [...new Set(doorFacts.reached.map((r) => r.surface))].filter((s) => !names.includes(s)).sort();
+  const crossings = [...names, ...reachOnly];
+  if (crossings.length === 0 && governed.length === 0 && doorFacts.changed.length === 0) {
     input.out(`@unlock\tnot-needed\t${input.action}`);
     return "not-needed";
   }
@@ -573,24 +644,25 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
   }
 
   const df = latest.get(DEFINE_FUTURE);
-  const judgedDf = df === undefined || input.action !== "merge" || names.length === 0 ? undefined : await statusOf(judgeOn(input.issue), df, read);
+  const doored = input.action === "merge" && (crossings.length > 0 || doorFacts.changed.length > 0);
+  const judgedDf = df === undefined || !doored ? undefined : await statusOf(judgeOn(input.issue), df, read);
   const history: { receipt: GateReceipt; bytes: Uint8Array | null }[] = [];
-  if (input.action === "merge" && names.length > 0) {
+  if (doored) {
     for (const r of gateReceiptsOf(input.issue, DEFINE_FUTURE, listing.receipts)) {
       history.push({ receipt: r, bytes: r.verdict === "SKIPPED" ? new Uint8Array() : await recordedBytes(input.ep, g, input.cwd, input.issue, r.artifact, input.readRetry) });
     }
   }
-  const door =
-    input.action !== "merge" || names.length === 0
-      ? undefined
-      : mergeDoor({
-          defineFuture: df === undefined || judgedDf === undefined ? undefined : { receipt: df.receipt, status: judgedDf.status, bytes: judgedDf.bytes },
-          defineFutures: history,
-          classed: classedOf(input.issue, listing.receipts),
-          policy: posture?.policy,
-          posture: posture?.slug,
-          crossings: names,
-        });
+  const door = !doored
+    ? undefined
+    : mergeDoor({
+        defineFuture: df === undefined || judgedDf === undefined ? undefined : { receipt: df.receipt, status: judgedDf.status, bytes: judgedDf.bytes },
+        defineFutures: history,
+        classed: classedOf(input.issue, listing.receipts),
+        policy: posture?.policy,
+        posture: posture?.slug,
+        crossings,
+        changedDoors: doorFacts.changed,
+      });
   if (door !== undefined) input.out(`@door\t${door.door}\t${door.source}`);
   // A two-way merge crossing a tier-1 surface merges on its own gates, with no review bar;
   // it still honours each surface's lock and a posture that holds two-way doors for a human.
@@ -598,7 +670,7 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
   const uClass = door === undefined ? undefined : effectiveClass(classedOf(input.issue, listing.receipts)).cls;
   const reviewed = { policy: posture?.policy, door: twoWay ? "two-way" : "one-way", uClass } as const;
   if (door !== undefined && posture?.policy?.review !== undefined) {
-    const r = resolveReviewMechanism({ ...reviewed, surfaces: names });
+    const r = resolveReviewMechanism({ ...reviewed, surfaces: crossings });
     input.out(`@review\t${r.mechanism}\t${r.source}`);
   }
   if (twoWay && posture?.policy?.signoff?.["two-way"] === "human") {
@@ -613,6 +685,65 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
   const barUsed: { readonly gate: string; readonly id: string | undefined; readonly receipt: GateReceipt | undefined }[] = [];
   const crossed: AnnouncedSurface[] = [];
 
+  /** Read a surface's ledger and print its lock; a locked surface adds its reason. */
+  const readLock = async (name: string, ledger: string | undefined) => {
+    const ledgerListing = ledger === undefined ? undefined : unwrap(await retryRateLimited(() => listReceipts(input.ep, ledger), input.readRetry));
+    const ledgerReceipts = ledgerListing?.receipts;
+    const lock = ledger === undefined || ledgerReceipts === undefined ? { locked: false } : lockState(ledger, ledgerReceipts);
+    input.out(`@lock\t${lock.locked ? "locked" : "open"}\t${name}`);
+    if (lock.locked) {
+      const l = lock as { actor?: string; at?: string; reason?: string };
+      reasons.push(`${name}: locked${l.actor !== undefined ? ` by ${l.actor}` : ""}${l.at !== undefined ? ` on ${monDd(l.at, input.now)}` : ""}${l.reason !== undefined ? ` (${l.reason})` : ""}; 'eris surface unlock ${name}' lifts it`);
+    }
+    return { ledgerListing, ledgerReceipts, locked: lock.locked };
+  };
+  const judgedGates = new Set<string>();
+  /** Judge one bar gate owed to `name`; a review report passes for any surface of `pool`. */
+  const judgeGate = async (name: string, pool: ReadonlyArray<Pick<MatchedSurface, "name" | "class_taxonomy">>, gate: string) => {
+    judgedGates.add(gate);
+    const [gateName, qualifier] = gate.split(":") as [string, string | undefined];
+    const l = latest.get(gateName);
+    let judged: { readonly status: string; readonly why?: string | undefined } | undefined;
+    for (const s of pool) {
+      const one = await judgeBarGate(s, gateName, qualifier, l, (requiredEffort) => statusOf(judgeOn(input.issue, atHead, requiredEffort), l, read));
+      if (judged === undefined || one.status === "pass") judged = one;
+      if (one.status === "pass") break;
+    }
+    let status = judged!.status;
+    if (status === "pass" && l !== undefined) {
+      const b = await barBoundToHead(g, top, gateName, l.receipt, head);
+      if (!b.bound) {
+        status = "stale-head";
+        reasons.push(`${name}: ${gate}: ${b.why}`);
+      }
+    } else if (status !== "pass") {
+      reasons.push(`${name}: ${gate}: ${status}${judged!.why !== undefined ? ` (${judged!.why})` : ""}`);
+    }
+    input.out(`${gate}\t${status}\t${l?.receipt.verdict ?? "-"}`);
+    if (gateName === REVIEW_DISPATCH.gate && status !== "pass" && door?.door === "one-way") {
+      // Only a review the code has moved past is dispatched: none yet, or one recorded at an older commit.
+      // One at this head (BLOCKING, no report), or naming no commit, goes back to a builder, never to a
+      // second review on the same code (no verdict shopping).
+      const a = l?.receipt.artifact;
+      const namedCommit = a?._tag === "git" && a.commit !== undefined;
+      const moved = l === undefined || (namedCommit && !(await boundToHead(g, top, a, head)).bound);
+      if (moved) dispatch = true;
+      else if (l !== undefined && !namedCommit) reasons.push(`${name}: ${gate} names no commit, so it is not re-dispatched here: re-record it over the PR head (a git artifact)`);
+      // `no-report` names its own fix (record the report at this head): there are no findings to build.
+      else if (status !== "no-report") reasons.push(`${name}: ${gate} was recorded at this head: fix its findings in a builder pass at a new head; it is not re-dispatched here`);
+    }
+    if (gateName === LINEAR_REVIEW_DISPATCH.gate && status !== "pass" && door?.door === "one-way") {
+      // As for adversarial-review: only a review the code has moved past is dispatched, so a run is
+      // never bought twice for one head. One at this head goes back to a builder (or is re-recorded).
+      const at = l === undefined ? undefined : receiptCommit(gateName, l.receipt);
+      const moved = l === undefined || (at !== undefined && !(await commitBoundToHead(g, top, at, head)).bound);
+      if (moved) dispatchLinear = true;
+      else if (l !== undefined && at === undefined) reasons.push(`${name}: ${gate} names no 'pr: <N> @ <sha>' line, so it is not re-dispatched here: re-record it with 'eris gate linear-review'`);
+      else reasons.push(`${name}: ${gate} was recorded at this head: fix its findings in a builder pass at a new head; it is not re-dispatched here`);
+    }
+    if (status === "pass" && !barUsed.some((b) => b.gate === gate)) barUsed.push({ gate, id: l?.id, receipt: l?.receipt });
+  };
+
   for (const name of names) {
     const surface = fromBase.find((s) => s.name === name);
     const files = (surface ?? fromHead.find((s) => s.name === name))!.matched_files.length;
@@ -622,56 +753,12 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
       if (!twoWay) reasons.push(`${name}: not on the base registry yet (a surface the PR adds unlocks after it merges)`);
       continue;
     }
-    const ledgerListing = surface.ledger === undefined ? undefined : unwrap(await retryRateLimited(() => listReceipts(input.ep, surface.ledger!), input.readRetry));
-    const ledgerReceipts = ledgerListing?.receipts;
-    const lock = surface.ledger === undefined || ledgerReceipts === undefined ? { locked: false } : lockState(surface.ledger, ledgerReceipts);
-    input.out(`@lock\t${lock.locked ? "locked" : "open"}\t${name}`);
-    if (lock.locked) {
-      const l = lock as { actor?: string; at?: string; reason?: string };
-      reasons.push(`${name}: locked${l.actor !== undefined ? ` by ${l.actor}` : ""}${l.at !== undefined ? ` on ${monDd(l.at, input.now)}` : ""}${l.reason !== undefined ? ` (${l.reason})` : ""}; 'eris surface unlock ${name}' lifts it`);
-      continue;
-    }
+    const { ledgerListing, ledgerReceipts, locked } = await readLock(name, surface.ledger);
+    if (locked) continue;
     if (twoWay) continue;
     const bar = unlockBar(surface, input.action, raise, input.action === "merge" ? unlockReviewGates({ ...reviewed, surfaces: [name] }) : []);
     if (bar.unlisted) reasons.push(`${name}: one_way_unlock.${input.action} is not listed, so ${input.action} stays human-signed`);
-    for (const gate of bar.gates) {
-      const [gateName, qualifier] = gate.split(":") as [string, string | undefined];
-      const l = latest.get(gateName);
-      const judged = await judgeBarGate(surface, gateName, qualifier, l, (requiredEffort) => statusOf(judgeOn(input.issue, atHead, requiredEffort), l, read));
-      let status = judged.status;
-      if (status === "pass" && l !== undefined) {
-        const b = await barBoundToHead(g, top, gateName, l.receipt, head);
-        if (!b.bound) {
-          status = "stale-head";
-          reasons.push(`${name}: ${gate}: ${b.why}`);
-        }
-      } else if (status !== "pass") {
-        reasons.push(`${name}: ${gate}: ${status}${judged.why !== undefined ? ` (${judged.why})` : ""}`);
-      }
-      input.out(`${gate}\t${status}\t${l?.receipt.verdict ?? "-"}`);
-      if (gateName === REVIEW_DISPATCH.gate && status !== "pass" && door?.door === "one-way") {
-        // Only a review the code has moved past is dispatched: none yet, or one recorded at an older commit.
-        // One at this head (BLOCKING, no report), or naming no commit, goes back to a builder, never to a
-        // second review on the same code (no verdict shopping).
-        const a = l?.receipt.artifact;
-        const namedCommit = a?._tag === "git" && a.commit !== undefined;
-        const moved = l === undefined || (namedCommit && !(await boundToHead(g, top, a, head)).bound);
-        if (moved) dispatch = true;
-        else if (l !== undefined && !namedCommit) reasons.push(`${name}: ${gate} names no commit, so it is not re-dispatched here: re-record it over the PR head (a git artifact)`);
-        // `no-report` names its own fix (record the report at this head): there are no findings to build.
-        else if (status !== "no-report") reasons.push(`${name}: ${gate} was recorded at this head: fix its findings in a builder pass at a new head; it is not re-dispatched here`);
-      }
-      if (gateName === LINEAR_REVIEW_DISPATCH.gate && status !== "pass" && door?.door === "one-way") {
-        // As for adversarial-review: only a review the code has moved past is dispatched, so a run is
-        // never bought twice for one head. One at this head goes back to a builder (or is re-recorded).
-        const at = l === undefined ? undefined : receiptCommit(gateName, l.receipt);
-        const moved = l === undefined || (at !== undefined && !(await commitBoundToHead(g, top, at, head)).bound);
-        if (moved) dispatchLinear = true;
-        else if (l !== undefined && at === undefined) reasons.push(`${name}: ${gate} names no 'pr: <N> @ <sha>' line, so it is not re-dispatched here: re-record it with 'eris gate linear-review'`);
-        else reasons.push(`${name}: ${gate} was recorded at this head: fix its findings in a builder pass at a new head; it is not re-dispatched here`);
-      }
-      if (status === "pass" && !barUsed.some((b) => b.gate === gate)) barUsed.push({ gate, id: l?.id, receipt: l?.receipt });
-    }
+    for (const gate of bar.gates) await judgeGate(name, [surface], gate);
 
     if (surface.ledger === undefined || ledgerReceipts === undefined) {
       input.out(`@baseline\tno-ledger\t${name}`);
@@ -717,6 +804,25 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
           `${name}: no ${UNLOCKED_GATES[input.action]} announcement for head ${head.slice(0, 12)} on ${ledger}: the merging actor runs 'eris gate check --unlock ${input.action} --announce' at this head (it spends the budget and re-reads the lock)`,
         );
       }
+    }
+  }
+
+  // A surface crossed only through a door it links owes its bar and its lock on a one-way merge; its
+  // baseline and budget stay with changes to its own paths. A review report for any crossed surface passes.
+  if (!twoWay && reachOnly.length > 0 && baseRegistry !== null) {
+    const asBar = (name: string) => {
+      const spec = baseRegistry.surfaces[name]!;
+      return { name, class_taxonomy: vocabularyPath(name, spec), ...(spec.one_way_unlock !== undefined ? { one_way_unlock: spec.one_way_unlock } : {}) };
+    };
+    const pool = [...fromBase.filter((s) => names.includes(s.name)), ...reachOnly.map(asBar)];
+    for (const name of reachOnly) {
+      const via = doorFacts.reached.filter((r) => r.surface === name).map((r) => r.door);
+      const surface = asBar(name);
+      const { locked } = await readLock(name, baseRegistry.surfaces[name]!.ledger);
+      if (locked) continue;
+      const bar = unlockBar(surface, input.action, raise, unlockReviewGates({ ...reviewed, surfaces: [name] }));
+      if (bar.unlisted) reasons.push(`${name}: reached through ${via.join(", ")}; one_way_unlock.${input.action} is not listed, so ${input.action} stays human-signed`);
+      for (const gate of bar.gates) if (!judgedGates.has(gate)) await judgeGate(name, pool, gate);
     }
   }
 
