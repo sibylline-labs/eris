@@ -223,7 +223,8 @@ async function snapshotFor(ctx: VerbContext, defaults: TpmDefaults, deps: TpmDep
     else skipped.push({ leg: "socrates", reason: soc.failure.what.slice(0, TPM_LIMITS.text) });
   }
 
-  const local = await readLocal({ runner, env: ctx.env, home, signedIn: gw !== null }, repos, policy, now.getTime());
+  const socratesProject = scope.kind === "project" ? linear.projects[0]?.name : undefined;
+  const local = await readLocal({ runner, env: ctx.env, home, signedIn: gw !== null, ...(socratesProject !== undefined ? { socratesProject } : {}) }, repos, policy, now.getTime());
   skipped.push(...local.skipped);
   if (criteria === null && local.repos.some((r) => r.visibility === "private" && (r.review_mechanism === "linear-review" || r.review_mechanism === "both"))) {
     skipped.push({ leg: "review-criteria", reason: "no --review-criteria file: workspace criteria were not checked" });
