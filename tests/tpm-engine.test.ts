@@ -182,3 +182,42 @@ describe("report rules", () => {
     expect(out.ok).toBe(false);
   });
 });
+
+describe("narrowing the audit: --exclude-project and --skip-review-files", () => {
+  const noCapture = (project_id: string, project_name: string, key: string) =>
+    issue(key, { project_id, project_name, state: DONE, completed_at: "2026-12-13T00:00:00.000Z", updated_at: "2026-12-13T00:00:00.000Z" });
+  const base = (): TpmAuditSnapshot =>
+    fakeSnapshot({
+      projects: [fakeProject({ ...fresh, id: "project-1", name: "Mine" }), fakeProject({ ...fresh, id: "project-2", name: "Other lane", priority: 0 })],
+      initiatives: [fakeInitiative({ project_ids: ["project-1", "project-2"] })],
+      issues: [noCapture("project-1", "Mine", "A-1"), noCapture("project-2", "Other lane", "B-2")],
+      socrates: { enrolled_project_ids: ["project-1"], epics: [], pending_candidates: 0, oldest_pending_at: null },
+      repos: [fakeRepo({ gitattributes_review: false, review_md: false })],
+    });
+  const run = (s: TpmAuditSnapshot, opts: Parameters<typeof auditTpm>[3]) => {
+    const out = auditTpm(s, TPM_POLICY_DEFAULTS, NOW, opts);
+    if (!out.ok) throw new Error("truncated");
+    return out.report;
+  };
+
+  // admits: algorithmic: an excluded lane must vanish from every family at once (container, capture, execution) and a ref matching nothing must surface as unresolved; both are runtime joins over snapshot rows, observed in the report's findings and unresolved.
+  it("drops an excluded project's findings by name or id and reports a ref that matched nothing", () => {
+    const all = run(base(), {});
+    expect(all.findings.some((f) => f.evidence.includes("B-2") || f.ref.includes("Other lane") || f.ref === "project-2")).toBe(true);
+    const r = run(base(), { excludeProjects: ["other lane", "nope"] });
+    expect(r.findings.some((f) => f.evidence.includes("B-2") || f.ref.includes("Other lane") || f.ref === "project-2")).toBe(false);
+    expect(run(base(), { excludeProjects: ["project-2"] }).findings).toEqual(r.findings);
+    expect(r.unresolved?.map((u) => u.ref)).toEqual(["nope"]);
+  });
+
+  // admits: algorithmic: the three git-file review checks are filtered by id after the checks run, and the other review findings must survive; observed in the report's finding ids.
+  it("skips only the three git-file review findings", () => {
+    const s = { ...base(), repos: [fakeRepo({ gitattributes_review: false, review_md: false, visibility: "public", review_mechanism: "linear-review" })] };
+    const on = run(s, { skipReviewFiles: true }).findings.map((f) => f.id);
+    const off = run(s, {}).findings.map((f) => f.id);
+    expect(off).toEqual(expect.arrayContaining(["review-gitattributes-missing", "review-md-missing", "review-policy-visibility-mismatch"]));
+    expect(on).toContain("review-policy-visibility-mismatch");
+    expect(on).not.toContain("review-gitattributes-missing");
+    expect(on).not.toContain("review-md-missing");
+  });
+});
