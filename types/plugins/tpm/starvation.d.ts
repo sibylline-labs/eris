@@ -10,6 +10,10 @@
  *   triage-unabsorbed     a Triage preventive control a later wave (>= `wave_min` issues) carved past
  *   priority-floor        an open shipping preventive control below P2 (priority 0, 3 or 4); Socrates review issues never count
  *
+ * and one catalogued check beside them:
+ *
+ *   triage-inbox-nonzero  any open issue still in a Triage state (C20), whatever its title or labels
+ *
  * Invariants:
  *  - a blocker or revisit key absent from the snapshot is listed as unresolved, never guessed terminal;
  *  - a preventive control is recognised from its title and label names only, never its description;
@@ -19,5 +23,5 @@ import type { TpmIssue } from "./contract";
 import { type CheckResult, type TpmThresholds } from "./shared";
 export declare const isPreventive: (i: TpmIssue) => boolean;
 export declare const isDeferred: (i: TpmIssue) => boolean;
-/** C14, C15 then C16 over `issues`, in that order; a repeated key keeps its first position and its last row. */
+/** C14, C15, C16 then C20 over `issues`, in that order; a repeated key keeps its first position and its last row. */
 export declare function starvationChecks(issues: readonly TpmIssue[], nowMs: number, t: TpmThresholds): CheckResult;
