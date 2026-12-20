@@ -163,6 +163,7 @@ export interface MatchedSurface {
   readonly audit_ttl?: AuditTtl;
   readonly change_budget?: ChangeBudget;
   readonly ledger?: Ledger;
+  readonly entrypoints?: readonly string[];
 }
 
 /** The surfaces of `registry` that `changedFiles` cross, each with its matched files and the v1 defaults applied. */
@@ -181,6 +182,7 @@ export function matchSurfaces(registry: SurfacesFile, changedFiles: readonly str
       ...(spec.audit_ttl !== undefined ? { audit_ttl: spec.audit_ttl } : {}),
       ...(spec.change_budget !== undefined ? { change_budget: spec.change_budget } : {}),
       ...(spec.ledger !== undefined ? { ledger: spec.ledger } : {}),
+      ...(spec.entrypoints !== undefined ? { entrypoints: spec.entrypoints } : {}),
     });
   }
   return out;

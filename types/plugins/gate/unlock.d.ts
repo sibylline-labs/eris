@@ -27,6 +27,12 @@
  *     rows against the merge-base are printed and named in the reason; a wider row no human
  *     `surface-widen` receipt covers is its own reason.
  *
+ * A surface that links external doors (`entrypoints:`, merge-base registry) is also crossed, on a merge, by
+ * a change one of its doors reaches (`GateDefaults.changeImpact`'s `doors`): it prints `@reach`, and on a
+ * one-way merge it adds that surface's bar and lock (its baseline and budget stay with changes to its own
+ * paths). A linked door the change removes or alters makes the merge one-way. A registry that links doors
+ * with no `changeImpact`, or a link no side declares, refuses (`gate-unlock-unresolved`).
+ *
  * A merge first reads the change's door (`mergeDoor`): the bar is for one-way doors only. A two-way
  * merge prints `@door two-way` and `@unlock not-needed` unless it is a governance diff, a crossed
  * surface is locked, or the posture holds two-way doors for a human. A one-way merge whose
@@ -42,7 +48,7 @@
  */
 import { type DoctrinePolicy, type DoctrineRead, type GateActor, type GateReceipt, type GatesEndpoint, type SurfacesFile, type RetryOpts } from "../../packages/gates-contract/src/index";
 import { type Git } from "./git";
-import type { GateReviews, ReceiptLink } from "./index";
+import type { ChangeImpact, ChangeImpactRequest, GateReviews, ReceiptLink } from "./index";
 import { UNLOCKED_GATES, type UnlockAction } from "./ledger";
 import { type Signoff } from "./monotone";
 import { type MatchedSurface } from "./registry";
@@ -101,6 +107,8 @@ export declare function mergeDoor(input: {
     readonly policy: DoctrinePolicy | null | undefined;
     readonly posture: string | undefined;
     readonly crossings: ReadonlyArray<string>;
+    /** Linked external doors (`entrypoints:`) whose declaration the change removes or alters. */
+    readonly changedDoors?: ReadonlyArray<string> | undefined;
 }): MergeDoor;
 /**
  * A define-future door line that names a one-way door: labelled `one-way`, or any of whose counts,
@@ -141,6 +149,8 @@ export interface UnlockInput {
     };
     /** Distribution review-report judging (`gatePlugin({ reviews })`); absent fails closed as `blocking`. */
     readonly reviews?: GateReviews | undefined;
+    /** The build's door reader (`GateDefaults.changeImpact`), read on a merge when the registry links doors. */
+    readonly changeImpact?: ((req: ChangeImpactRequest) => Promise<ChangeImpact | null>) | undefined;
     readonly now: Date;
     /** The 429 policy of the receipt reads. */
     readonly readRetry: RetryOpts;
@@ -176,6 +186,22 @@ export declare function ttlMs(ttl: string): number;
  * failure refuses (`gate-unlock-unresolved`): read as "no registry", it would pass a surface diff.
  */
 export declare function registryAt(g: Git, top: string, rev: string, path: string): Promise<SurfacesFile | null>;
+/** A linked door the change reaches, and the surface that links it. */
+export interface Reached {
+    readonly surface: string;
+    readonly door: string;
+    readonly via: string;
+}
+/** Each external door a registry links (`entrypoints:`), to the surface that links it. */
+export declare function linkedDoors(registry: SurfacesFile | null): Map<string, string>;
+/**
+ * What the change does to the doors `linked` names: the ones it reaches, and the ones whose declaration
+ * it removes or alters. A link with no reader, or naming a door neither side declares, refuses.
+ */
+export declare function readLinkedDoors(linked: ReadonlyMap<string, string>, read: UnlockInput["changeImpact"], req: ChangeImpactRequest, registry: string): Promise<{
+    readonly reached: Reached[];
+    readonly changed: string[];
+}>;
 /** The issue's latest receipt for `gate` and, when it is a passing human-granted one, its artifact bytes. */
 export declare function humanSignoff(input: Pick<UnlockInput, "ep" | "g" | "cwd" | "readRetry" | "reviews">, issue: string, gate: string): Promise<Signoff>;
 export declare function checkUnlock(input: UnlockInput): Promise<Decision>;

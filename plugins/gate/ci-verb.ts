@@ -217,6 +217,7 @@ export async function runCi(args: string[], ctx: VerbContext, defaults: GateDefa
         issue: route.key,
         action: "merge",
         base: pr.base.sha,
+        ...(defaults.changeImpact !== undefined ? { changeImpact: defaults.changeImpact } : {}),
         headSha: pr.head.sha,
         registry,
         cwd,

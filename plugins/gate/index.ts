@@ -131,6 +131,21 @@ export interface ChangeImpact {
   readonly refusals: ReadonlyArray<string>;
   /** Replaced or retired targets detected from the diff: each owes `replaces:` (or `replaces: none <reason>`) and `parity` when active. */
   readonly replaces?: ReadonlyArray<string> | undefined;
+  /**
+   * Every external door declared on either side of the change, with what the change does to it; read by
+   * `check --unlock merge` when the registry links doors (`entrypoints:`). Absent: the build reports none.
+   */
+  readonly doors?: ReadonlyArray<ChangeDoor> | undefined;
+}
+
+/** One external door, as the change since `base` meets it. */
+export interface ChangeDoor {
+  /** The door's graph id, `srn:entrypoint:<host-service>/<door>`. */
+  readonly id: string;
+  /** Set when the door reaches a service owning a changed runtime file: that service and file, one line. */
+  readonly reaches?: string | undefined;
+  /** What the change does to the door's own declaration; absent: nothing. */
+  readonly change?: "added" | "removed" | "changed" | undefined;
 }
 
 /** Optional permalink noted on stderr after a receipt records. */

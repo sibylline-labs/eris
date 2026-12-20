@@ -10,6 +10,8 @@ import { described, explained, meant } from "./explain";
 export const SURFACE_NAME = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 export const UNLOCK_GATE = /^[a-z0-9]+(-[a-z0-9]+)*(:[a-z0-9]+(-[a-z0-9]+)*)?$/;
 export const AUDIT_TTL = /^[1-9]\d*[dh]$/;
+/** An external door's graph id: `srn:entrypoint:<host-service>/<door>` (pragma's grammar). */
+export const ENTRYPOINT_SRN = /^srn:entrypoint:[a-z0-9][a-z0-9_.-]*\/[A-Za-z0-9][A-Za-z0-9_.-]*$/;
 /** An issue-tracker key: a project prefix and a number. */
 export const LEDGER_KEY = /^[A-Z][A-Z0-9]*-[0-9]+$/;
 
@@ -133,6 +135,21 @@ const oneWayUnlockExplained = explained({
   lower: "Listing an action, or requiring fewer gates for it, lets the agent pass those doors alone.",
 });
 
+const entrypointDescribed = described("An external door's graph id, srn:entrypoint:<host-service>/<door>, that the estate graph must declare.");
+const EntrypointRef = Schema.String.annotate(entrypointDescribed).check(
+  Schema.isPattern(ENTRYPOINT_SRN, { expected: "an entrypoint id srn:entrypoint:<host-service>/<door>" }),
+);
+
+const entrypointsExplained = explained({
+  summary: "The external doors this surface owns, by graph id; a one-way merge whose change any of them reaches owes this surface's merge bar, and a change that removes or alters one is a one-way door.",
+  protects: "a change behind a sensitive door merging on a lighter bar because none of its files match this surface's paths.",
+  raise: "More doors are linked, so more changes they reach owe this surface's bar.",
+  lower: "Fewer doors are linked, so changes behind the dropped doors no longer owe this surface's bar.",
+});
+const Entrypoints = Schema.NonEmptyArray(EntrypointRef)
+  .annotate(entrypointsExplained)
+  .check(Schema.makeFilter((xs) => new Set(xs).size === xs.length, { expected: "distinct entrypoint ids" }));
+
 const surfaceEntryDescribed = described("One tier-1 surface: the paths it covers and how hard changes to them are gated.");
 export const SurfaceEntry = Schema.Struct({
   paths: Paths,
@@ -143,6 +160,7 @@ export const SurfaceEntry = Schema.Struct({
   audit_ttl: Schema.optionalKey(AuditTtl),
   change_budget: Schema.optionalKey(ChangeBudget),
   ledger: Schema.optionalKey(Ledger),
+  entrypoints: Schema.optionalKey(Entrypoints),
 }).annotate(surfaceEntryDescribed);
 export type SurfaceEntry = typeof SurfaceEntry.Type;
 
@@ -160,6 +178,15 @@ export const SurfacesMap = Schema.Record(Schema.String, SurfaceEntry)
     Schema.makeFilter((r) => Object.keys(r).every((k) => SURFACE_NAME.test(k)), {
       expected: "kebab-case surface names (e.g. auth, secrets, app-inbound-auth)",
     }),
+  )
+  .check(
+    Schema.makeFilter(
+      (r) => {
+        const doors = Object.values(r).flatMap((s) => s.entrypoints ?? []);
+        return new Set(doors).size === doors.length;
+      },
+      { expected: "each entrypoint linked by one surface only (a door's reach owes one surface's bar)" },
+    ),
   )
   .check(
     Schema.makeFilter(
