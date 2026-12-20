@@ -271,7 +271,8 @@ grant. Without `reviews` (the public default), any `review-report` evidence fail
 `eris gate check --issue <KEY> --unlock merge|deploy|effect [--base <ref>] [--head-sha <sha>] [--registry <path>] [--target <owner/repo>] [--effect-kind <kind>] [--announce]`
 evaluates whether a one-way action on the registered surfaces a change crosses may proceed without a
 human, against `.claude/surfaces.yml` at the merge-base of `--base` (default `origin/main`) and
-`HEAD`. It is exclusive with `--gates`, `--profile` and `--burden`.
+`HEAD`. It is exclusive with `--gates`, `--profile` and `--burden`, and refuses `--dry-run` (omit
+`--announce` to observe `--unlock` without writing).
 
 - `--unlock deploy` requires `--target <owner/repo>`: deploying to a system another owner holds
   (`foreign-deploy`) never unlocks automatically.

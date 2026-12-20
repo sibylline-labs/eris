@@ -8,7 +8,7 @@
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it, setDefaultTimeout } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { gzipSync } from "node:zlib";
 import { RUNGS, sha256Hex } from "eris/gates-contract";
 import { gateHandler, type GateDeps } from "../plugins/gate/gate";
@@ -439,6 +439,18 @@ describe("profiles and doctrine", () => {
     put(receipt({ gate: "remediate-launch" }));
     const forbidden = await gate(["check", "--issue", ISSUE, "--profile", "guarded", "--profiles", profiles]);
     expect({ code: forbidden.code, out: forbidden.out }).toEqual({ code: 3, out: "plan-review\tskipped\tSKIPPED\nremediate-launch\tforbidden\tPASS\n" });
+  });
+
+  // admits: integration: under --profile --dry-run, define-future in a git checkout with no root eris.yaml must print its repo:no-eris-yaml skip reason and record no receipt; observed at stdout, exit code and POST log.
+  it("observes the define-future repo:no-eris-yaml skip under --profile --dry-run without writing", async () => {
+    const repo = checkout("acme/no-eris", { "README.md": "hi\n" });
+    const file = join(home, "doctrine.md");
+    writeFileSync(file, doctrine("    define-future: on"));
+    const profiles = join(home, "profiles.yaml");
+    writeFileSync(profiles, "target: [define-future]\n");
+    const dry = await gate(["check", "--issue", ISSUE, "--profile", "target", "--profiles", profiles, "--doctrine", file, "--dry-run"], { cwd: repo });
+    expect({ code: dry.code, out: dry.out }).toEqual({ code: 0, out: `define-future\tskipped\trepo ${basename(repo)} has no root eris.yaml (no eris estate)\n` });
+    expect(posts()).toEqual([]);
   });
 
   // admits: boundary-io: a doctrine-shaped grant the doctrine does not bear out must be refused before anything is sent, and a human grant recorded as given; observed at the slug and the POST body.
