@@ -354,7 +354,7 @@ export function doctrineFileOf(pulled: PulledTree | null, flag: string | undefin
   return flag;
 }
 
-export const writeRun = async (v: Verb, g = v.g): Promise<WriteRun> => ({ ep: await v.endpoint(), g, cwd: v.cwd, now: v.now, pulled: v.pulled, retry: v.retry(RECORD_RETRY_DELAYS_MS, RECORD_RETRY_MAX_WAIT_MS) });
+export const writeRun = async (v: Verb, g = v.g): Promise<WriteRun> => ({ ep: await v.endpoint(), g, cwd: v.cwd, now: v.now, pulled: v.pulled, retry: v.retry(RECORD_RETRY_DELAYS_MS, RECORD_RETRY_MAX_WAIT_MS), progress: (line) => v.ctx.stderr.write(`${line}\n`) });
 
 /** Resolve actor through `defaults.resolveActor` when supplied, else public `resolveActor`. */
 export async function resolveActorWith(defaults: GateDefaults, input: { readonly flag?: string | undefined; readonly g: Git; readonly cwd: string }): Promise<ResolvedGateActor> {

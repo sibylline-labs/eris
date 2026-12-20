@@ -87,6 +87,29 @@ export interface WriteRun {
   readonly retry: RetryOpts;
   /** The pulled tree: a receipt whose doctrine is its file carries its `resolution`. */
   readonly pulled?: PulledTree | null | undefined;
+  /** Told, on stderr, of a step still running after `SLOW_STEP_MS`, so a slow record names what it waits on. */
+  readonly progress?: ((line: string) => void) | undefined;
+}
+
+/** How long a step runs before it is named on stderr. */
+export const SLOW_STEP_MS = 5000;
+
+/** Runs `fn`; when it outlasts `SLOW_STEP_MS`, says what it is waiting on, then how long it took. Quiet for a fast step. */
+export async function timedStep<A>(run: Pick<WriteRun, "progress">, label: string, fn: () => Promise<A>, slowMs = SLOW_STEP_MS): Promise<A> {
+  const say = run.progress;
+  if (say === undefined) return fn();
+  const t0 = Date.now();
+  let named = false;
+  const timer = setTimeout(() => {
+    named = true;
+    say(`gate record: waiting on ${label}...`);
+  }, slowMs);
+  try {
+    return await fn();
+  } finally {
+    clearTimeout(timer);
+    if (named) say(`gate record: ${label} took ${((Date.now() - t0) / 1000).toFixed(1)}s`);
+  }
 }
 
 /** Gate names and issue keys are checked before anything is hashed or sent. */
@@ -280,7 +303,7 @@ interface PriorListing {
 
 /** The issue's prior decoded receipts, oldest first, plus whether Mandate is active on the org. */
 async function priorReceipts(run: WriteRun, issue: string): Promise<PriorListing> {
-  const listing = unwrap(await retryRateLimited(() => listReceipts(run.ep, issue), run.retry));
+  const listing = unwrap(await timedStep(run, "the gateway receipt listing", () => retryRateLimited(() => listReceipts(run.ep, issue), run.retry)));
   const dated: { readonly receipt: GateReceipt; readonly at: string }[] = [];
   for (const c of listing.receipts) {
     const parsed = decodePayload(c.version, c.payload);
@@ -382,7 +405,7 @@ export async function recordGate(run: WriteRun, input: RecordInput): Promise<Rec
   if (authorized !== undefined && isBlankGrant(authorized)) usage("--authorized is blank", "Name the grant: '<name> asked: <request>', or doctrine:<posture>.");
   const artifactBytes = readFileFor(run.cwd, input.artifact, "--artifact");
   const artifactSha = sha256Hex(artifactBytes);
-  const located = await locateArtifact(run.g, run.cwd, input.artifact, artifactSha);
+  const located = await timedStep(run, `git checks on ${input.artifact} (is it committed and pushed to origin)`, () => locateArtifact(run.g, run.cwd, input.artifact, artifactSha));
   const doctrine =
     input.doctrine === undefined
       ? undefined
@@ -464,7 +487,7 @@ export async function recordGate(run: WriteRun, input: RecordInput): Promise<Rec
       evidence.push({ ...e, sha256: sha256Hex(e.content) });
       continue;
     }
-    const stored = unwrap(await uploadAsset(run.ep, { name: e.name, contentType: e.contentType, bytes: e.bytes }));
+    const stored = unwrap(await timedStep(run, `the asset upload of ${e.name} (${e.bytes.byteLength} bytes)`, () => uploadAsset(run.ep, { name: e.name, contentType: e.contentType, bytes: e.bytes })));
     const sha256 = sha256Hex(e.bytes);
     if (stored.sha256 !== sha256 || stored.bytes !== e.bytes.byteLength) {
       stop({
@@ -481,7 +504,7 @@ export async function recordGate(run: WriteRun, input: RecordInput): Promise<Rec
   const { copy: encoded, copied, secretRules } = copyOfBytes(artifactBytes, COPIED.has(verdict));
   const artifact = encoded !== undefined ? { ...located, copy: encoded } : located;
   // A diff too large to carry is bound to git instead: check re-derives it from the recorded base and head.
-  const rebuild = copied === "too-large" && located._tag === "file" ? await rebuildEvidence(run.g, run.cwd, input.artifact, artifactSha) : null;
+  const rebuild = copied === "too-large" && located._tag === "file" ? await timedStep(run, "the diff rebuild evidence", () => rebuildEvidence(run.g, run.cwd, input.artifact, artifactSha)) : null;
   if (rebuild !== null) evidence.push({ kind: "text", content: rebuild, sha256: sha256Hex(rebuild) });
   const [firstRubric, ...moreRubrics] = input.rubrics ?? [];
   const receipt: GateReceiptV2 = {
@@ -504,9 +527,11 @@ export async function recordGate(run: WriteRun, input: RecordInput): Promise<Rec
   const linkUrl = input.receiptLink != null ? input.receiptLink.url(sha) : undefined;
   const commentId = input.commentId ?? randomUUID();
   const comment = unwrap(
-    await retryRateLimited(
-      () => appendReceipt(run.ep, { commentId, issue: input.issue, receipt, prose: NO_PROSE, ...(activeMandate !== undefined ? { mandateHandle: activeMandate } : {}) }),
-      run.retry,
+    await timedStep(run, "the gateway to store the receipt and post its Linear comment", () =>
+      retryRateLimited(
+        () => appendReceipt(run.ep, { commentId, issue: input.issue, receipt, prose: NO_PROSE, ...(activeMandate !== undefined ? { mandateHandle: activeMandate } : {}) }),
+        run.retry,
+      ),
     ),
   );
   // The store stamps a mandate use into a v3 record whose hash differs from the v2 sent; the same
