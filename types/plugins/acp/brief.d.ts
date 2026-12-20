@@ -4,7 +4,8 @@
  *
  * Invariants:
  *  - it names an MCP tool only when the session was handed that tool's server, and gives a fallback for
- *    one a host may not carry (a Workbench worker's `linear` server had no `submit_diff_evidence`);
+ *    one a host may not carry; there is no evidence-card tool on a `linear` server (observed live): evidence reaches
+ *    Linear Reviews as the pull request's description, which `update_diff` writes;
  *  - it asks for gate receipts only when a login resolves; signed out, it says not to;
  *  - a one-way door is always left for a human to answer: the agent names it on an `eris-door:` line and
  *    stops, and eris asks the user (doors.ts);
