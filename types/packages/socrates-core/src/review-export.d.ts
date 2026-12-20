@@ -3,7 +3,8 @@
  * delimited block for a `REVIEW.md`, or `{name, instructions}` records for a review tool's own criteria.
  *
  * Pure and deterministic: the output depends on the docs' text only (doc order, no clock, no model).
- * An entry is active when it sits under `## Current` and its `superseded-by:` is `-` or absent.
+ * An entry is active when it sits under any `##` section but `## Superseded` and `## Open conflicts`
+ * (Canon split into domain sections keeps its entries in force) and its `superseded-by:` is `-` or absent.
  * Entry text is data: it cannot open or close the block's markers.
  */
 export declare const REVIEW_BEGIN = "<!-- socrates-review:begin -->";
@@ -29,7 +30,7 @@ export interface ReviewCriterion {
     name: string;
     instructions: string;
 }
-/** The active entries of one living doc, or null when it has no `## Current` section to read. */
+/** The active entries of one living doc, in document order, or null when it has no section in force to read. */
 export declare function activeEntries(markdown: string): ReviewEntry[] | null;
 /** The block between the markers, markers included, ending in a newline; `omitted` counts entries past the cap. */
 export declare function compileReviewSection(sources: ReviewSources): {

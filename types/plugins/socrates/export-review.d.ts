@@ -11,7 +11,7 @@
  *
  * Invariants:
  *   - `--check` never writes, and needs `--out`.
- *   - All or nothing: a doc that is refused, missing or has no `## Current` section writes and prints
+ *   - All or nothing: a doc that is refused, missing or has no section in force writes and prints
  *     nothing, so an outage never empties a repo's criteria.
  *   - Only the block between the markers of `--out` changes, and the file is written only when it does.
  *   - Doc text is stripped of terminal controls before it is compiled.

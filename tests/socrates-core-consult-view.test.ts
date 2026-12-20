@@ -200,4 +200,20 @@ describe("parseConsultDoc & renderConsultDoc", () => {
     expect(bySection.markdown).toContain("## Rate Limits");
     expect(bySection.markdown).not.toContain("Auth & Identity");
   });
+
+  // admits: a fold renames an entry and the old ID stops resolving, so a citation like an NFR ID goes dead; observed at --get's matched entries and matchedRefs.
+  it("resolves an ID a folded entry replaced through --get, from any section", () => {
+    const old = ID_AUTH;
+    const NEW_ID = ["ACME", "P7"].join("-");
+    const NEW_ID2 = ["ACME", "P8"].join("-");
+    const ISSUE_A = ["ABC", "1"].join("-");
+    const ISSUE_B = ["ABC", "2"].join("-");
+    const doc = `## Authz\n\n* \`${NEW_ID}\` Roles are derived\n  * Re-derive on sign-in.\n  * hash: ${H_ZERO}\n  * folds: \`${old}\`, with the amendments resolved on ${ISSUE_A}, ${ISSUE_B}\n\n## Errors\n\n* \`${NEW_ID2}\` Errors are typed\n  * Typed.\n`;
+    const got = renderConsultDoc(doc, { mode: "compact", refs: [old.toLowerCase()] });
+    expect(got.entries.map((e) => e.id)).toEqual([NEW_ID]);
+    expect(got.entries[0]!.folds).toEqual([old]);
+    expect(got.matchedRefs).toEqual([old.toLowerCase()]);
+    expect(got.markdown).not.toContain("folds:");
+    expect(renderConsultDoc(doc, { mode: "compact", refs: [ISSUE_A] }).entries).toEqual([]);
+  });
 });

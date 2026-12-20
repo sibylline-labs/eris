@@ -54,7 +54,7 @@ statements, active amendments and `## Open conflicts` are kept while `sources:`,
 | `--project <name>` | The enrolled project; required when the org enrols more than one project |
 | `--index` | One-line index per active entry (`[ID \| hash] title`), with the 1-Pager intact, for progressive lookup |
 | `--raw` | Verbatim Linear markdown including `sources:`, metadata and `## Superseded` (combines with `--get` to inspect full provenance for specific entries) |
-| `--get <ref>` | Specific entries matching an ID or 8-hex hash (repeatable or comma-separated); unknown refs emit a `WARN` (`socrates-ref-not-found`) |
+| `--get <ref>` | Specific entries matching an ID, an 8-hex hash, or an ID the entry folded (its `folds:` field), so a citation of a folded entry's old ID still resolves (repeatable or comma-separated); unknown refs emit a `WARN` (`socrates-ref-not-found`) |
 | `--query <text>` | Active entries matching all whitespace-separated terms (case-insensitive across handle, section, title and statements) |
 | `--section <name>` | Active entries whose `##` section heading contains `<name>` (case-insensitive, repeatable) |
 

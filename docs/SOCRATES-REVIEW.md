@@ -10,7 +10,7 @@ eris socrates export-review --project "<name>" --output json      # criteria rec
 eris socrates export-review --project "<name>" --out REVIEW.md --check   # CI: exit 1 when REVIEW.md is stale
 ```
 
-An entry is exported when it is under `## Current` and its `superseded-by:` is `-`. Its title, hash and
+An entry is exported when it sits under any `##` section but `## Superseded` and `## Open conflicts`, and its `superseded-by:` is `-`. Its title, hash and
 statement are exported; sources, scope and dates are not. A statement over 2000 characters is cut and
 says so; a block over 100000 characters leaves the later entries out and says how many.
 

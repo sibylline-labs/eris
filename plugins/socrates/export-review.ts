@@ -11,7 +11,7 @@
  *
  * Invariants:
  *   - `--check` never writes, and needs `--out`.
- *   - All or nothing: a doc that is refused, missing or has no `## Current` section writes and prints
+ *   - All or nothing: a doc that is refused, missing or has no section in force writes and prints
  *     nothing, so an outage never empties a repo's criteria.
  *   - Only the block between the markers of `--out` changes, and the file is written only when it does.
  *   - Doc text is stripped of terminal controls before it is compiled.
@@ -80,7 +80,7 @@ export async function runExportReview(args: string[], ctx: VerbContext, deps: So
     if (outcome.kind !== "reply") refuse(ctx, outcome.problem, call);
     if (outcome.reply.doc !== request.doc) fail(ctx, "socrates-bad-response", `asked for the ${request.doc} doc and the endpoint answered with the ${printable(outcome.reply.doc)} doc`, "check the url points at a Socrates endpoint");
     const entries = activeEntries(printableMarkdown(outcome.reply.markdown));
-    if (entries === null) fail(ctx, "socrates-export-refused", `the ${request.doc} doc has no '## Current' section; nothing was written`, "add the '## Current' heading to the doc in Linear");
+    if (entries === null) fail(ctx, "socrates-export-refused", `the ${request.doc} doc has no section in force (every '##' section is '## Superseded' or '## Open conflicts', or there is none); nothing was written`, "add a '##' section such as '## Current' to the doc in Linear");
     read.push(entries);
   }
 
