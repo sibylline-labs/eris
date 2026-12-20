@@ -1706,9 +1706,10 @@ spawned. Pass the issue key instead, or re-run once the yak has an issue. Exit 2
 An `eris loop` operand was refused before anything was claimed, requested or spawned: a loop name with
 `/`, `\` or `..`, an issue that is not a key, a `--cwd` that is relative, missing or `$HOME`, a missing
 `--model`, an invalid `--multiplexer` or `--rex-session`, a `--context` or `--prompt` over 1,024
-characters, a blank or oversized hand-back, a loop body off its caps, `loop open` on a headless session
-with no Rex coordinates, or the `claude` CLI not on PATH. The block names the operand. Correct it and
-re-run (`eris loop <command> --help`). Exit 2.
+characters, a blank or oversized hand-back, a loop body off its caps, `loop open` on a non-attachable
+headless session with no Rex coordinates, `loop close-ui <ref>` on a PTY-hosted session whose UI
+cannot be closed without stopping the session, or the `claude` CLI not on PATH. The block names the
+operand. Correct it and re-run (`eris loop <command> --help`). Exit 2.
 
 ### loop-unknown
 

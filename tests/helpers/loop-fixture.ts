@@ -69,6 +69,7 @@ export interface FakeRexConfig {
   whoamiErr: string;
   doFail: boolean;
   blockCallFail: boolean;
+  blockCloseFail?: boolean;
   /** When true, `session.create` / `session.new_window` actually executes the block's `command` in `cwd`. */
   runCommand: boolean;
   /** Extra env simulating variables inherited from the Rex server's own process when `runCommand` is true. */
@@ -300,6 +301,10 @@ if (args[0] === "send-key") {
   process.exit(0);
 }
 if (args[0] === "block" && args[1] === "close") {
+  if (cfg.blockCloseFail) {
+    process.stderr.write("Error: close refused\\n");
+    process.exit(4);
+  }
   const bid = args[args.length - 1];
   const block = state.blocks[bid];
   if (!block || block.closed) {

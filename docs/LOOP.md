@@ -15,7 +15,8 @@ eris loop launch <loop> <ISSUE|YAK-ID> --cwd <abs> --model <m> [--runtime <name>
                  [--caller <name>] [--context <text>] [--stack-on <PR>] [--force] [--unclaimed] [--output json]
 eris loop open <ref>               [--output json]
 eris loop attach <ref>             [--output json]
-eris loop status <ref>
+eris loop close-ui [<ref>]         [--dry-run] [--output json]
+eris loop status [<ref>]
 eris loop resume <ref> | --all [--prompt <text>] [--unclaimed] [--output json]
 eris loop stop <ref>               [--output json]
 eris loop reap [--dry-run] [--repo <abs>]... [--output json]
@@ -131,7 +132,9 @@ on the scrubbed `PATH`, calls `rex whoami --autostart=false --json` (never auto-
 server), and checks that the server's `rex_version` (falling back to `rex version` when `whoami`
 names none) is `>= 1.0.0` in semver order.
 
-- Under `auto`: a healthy Rex `>= 1.0.0` runs the loop in Rex. When `rex` is absent on `PATH`, the
+- Under `auto`: a healthy Rex `>= 1.0.0` runs the loop in Rex — unless the selected runtime sets
+  `defaultHeadless: true` (server-backed runtimes launch headlessly under `auto` without probing
+  Rex and attach on demand via `eris loop open <ref>`). When `rex` is absent on `PATH`, the
   launch falls back silently to headless; when `rex` is present but `< 1.0.0` or its server is
   stopped/unreachable, it prints one `WARN` line on stderr and falls back to headless with exit 0.
 - Under `rex`: any unusable Rex (absent, `< 1.0.0`, stopped, or a supplied runtime with no `attach`
@@ -174,9 +177,33 @@ leak through. `REX_*`, `TERM*`, `COLORTERM`, `PWD`, `OLDPWD`, `SHLVL` and `_` ar
 `eris loop open <ref>` (and its alias `eris loop attach <ref>`) focuses the loop's Rex block on its
 server (`rex -S <server> --autostart=false focus <block_id> -s <session_id>`) and dispatches GUI
 selection (`rex -S <server> --autostart=false do session.select session_id=<sid> window_id=<wid>`)
-so the connected Rex app switches straight to that window. Text output:
+so the connected Rex app switches straight to that window. When `<ref>` names a headless session of
+a runtime that offers `attach` (or one whose prior Rex pane was closed or exited), `open` resolves
+Rex (`--multiplexer rex` rules), opens a Rex window running the runtime's `attach` command under
+`eris-loops`, persists its immutable coordinates in `~/.eris/loop/rex/sessions/<id>.json`, cleans up
+any prior exited block best-effort, and focuses and selects the new window. Calling `open` while a
+live Rex block already exists reuses and focuses it without opening a duplicate. Text output:
 `opened <ISSUE> → loop <slug> · <session> · <block_id>`; JSON: `{"session", "name", "rex"}`. A
-headless session with no Rex coordinates refuses with `loop-usage` (exit 2).
+non-attachable headless session with no Rex coordinates refuses with `loop-usage` (exit 2).
+
+## close-ui
+
+`eris loop close-ui [<ref>] [--dry-run]` closes Rex TUI panes for detachable server-backed loop
+runtimes (`LoopRuntime.defaultHeadless === true`) without stopping their underlying server sessions,
+closing PTY-hosted loops (`claude`), or touching unrelated Rex sessions (such as TPM panes).
+
+- With no `<ref>`, it scans `~/.eris/loop/rex/sessions/` (invoking no `rex` process when the index
+  is empty), skips PTY-hosted and unknown runtimes (`skipped_pty`), closes each detachable block via
+  `rex block close` without `ctrl+c` and without calling `rt.stop()`, drops its Rex index record,
+  clears `rex` and `multiplexer` from any bound local claim ledger entry, and ends with
+  `close-ui: closed=<n> skipped_pty=<n> failed=<n>`. If any close fails (`failed > 0`), the index
+  record stays for retry and the verb exits 1 (`loop-launch-failed`) after printing the lines that
+  did close.
+- With `<ref>`, it resolves one session: a detachable runtime with an attached Rex pane closes that
+  pane; one already headless prints `already headless <ISSUE> → loop <slug> · <id>` and exits 0; a
+  PTY-hosted session (such as `claude`) refuses with `loop-usage` (exit 2) so closing UI can never
+  kill a live session.
+- `--dry-run` prints `dry-run: close UI …` lines and mutates nothing. JSON: `{"lines": [...]}`.
 
 ### Session root
 
@@ -345,7 +372,7 @@ supplies none behaves exactly as this one.
 
 | `LoopDefaults` field | What it does |
 |---|---|
-| `runtimes` | Runtimes beside the built-in `claude`, keyed by the name `--runtime` takes. Each implements `LoopRuntime`: `prepare` (normalise the model and its flags before any request, refusing with `loop-usage`), `spawn`, `live`, `find`, `stop`, `resume`, `failed`, `status`, `working`, and optionally `attach` (an argv to open in a Rex window after `spawn` or `resume` when Rex is active; omitting it keeps the runtime headless under `auto` and refuses under `--multiplexer rex`). Its `flags` join the `loop launch` row, and each is refused unless that runtime is selected. A runtime named `claude`, or a flag that is a built-in launch flag, is a build error. |
+| `runtimes` | Runtimes beside the built-in `claude`, keyed by the name `--runtime` takes. Each implements `LoopRuntime`: `prepare` (normalise the model and its flags before any request, refusing with `loop-usage`), `spawn`, `live`, `find`, `stop`, `resume`, `failed`, `status`, `working`, and optionally `defaultHeadless` (when `true`, `--multiplexer auto` launches headlessly without probing Rex, `resume` stays headless when no live Rex pane exists, and `close-ui` may close its Rex pane without stopping the session), `overview` (active sessions listed by bare `eris loop status` as `cockpit: headless`, deduplicated against Rex records), and `attach` (an argv to open in a Rex window on `--multiplexer rex`, `open`, or non-`defaultHeadless` `auto`/`resume`; omitting it keeps the runtime headless under `auto` and refuses under `--multiplexer rex`). Its `flags` join the `loop launch` row, and each is refused unless that runtime is selected. A runtime named `claude`, or a flag that is a built-in launch flag, is a build error. |
 | `promptLines` | Lines the launch prompt carries after its `Hand-back:` line, before the blank line and the body. It is handed the header's values and `--cwd`. The lines count toward the 256 KiB cap. |
 | `legacy` | Older session-name prefixes (`<prefix><slug>-<issue>`) and claim-ledger directories. Status, stop, resume, reap and the live check read them beside `eris-loop-` and `~/.eris/loop/claims`. Nothing is named or written with them: a re-bound claim moves to the primary ledger, and a released one is removed from whichever directory held it. Reap treats each ledger file as its own record. |
 | `claimless` | Loop slugs that launch and resume as if `--unclaimed`: no claim, no status write, and only a session of the same loop counts in the live check. |

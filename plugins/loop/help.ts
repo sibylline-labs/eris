@@ -23,7 +23,11 @@ Commands:
                           Claim the issue and start the loop; prints
                           'delegated <ISSUE> → loop <slug> · <session> · model <m>'
   open <ref>              Focus a Rex loop's block and select its window in Rex
+                          (attaches on demand for server-backed runtimes)
   attach <ref>            Alias for 'open'
+  close-ui [<ref>] [--dry-run]
+                          Close detachable loop Rex TUI panes without stopping
+                          server sessions or touching PTY/TPM panes
   status <ref>            A session's state, detail, claim, Rex coordinates and
                           newest message
   resume <ref> | --all [--prompt <text>] [--unclaimed]
@@ -79,10 +83,12 @@ Claim the issue, pull the org's policy when the claim names a newer one, read
 the loop's body from it, and start the loop named eris-loop-<slug>-<issue> in
 --cwd. Under --multiplexer auto (the default), a healthy Rex server (>= 1.0.0)
 opens an interactive session in a dedicated Rex window under --rex-session
-(default: eris-loops) and persists its immutable coordinates; otherwise it
-falls back to the headless launch (silently when rex is absent, or with one
-WARN line when Rex is too old or stopped). --multiplexer rex fails closed
-before claiming if Rex is unavailable; --multiplexer legacy forces headless.
+(default: eris-loops) and persists its immutable coordinates — unless the
+selected runtime defaults headless (server-backed runtimes attach on demand
+via 'eris loop open <ref>'); otherwise it falls back to the headless launch
+(silently when rex is absent, or with one WARN line when Rex is too old or
+stopped). --multiplexer rex fails closed before claiming if Rex is unavailable;
+--multiplexer legacy forces headless.
 Bind the claim to the session and move the issue (and an unstarted parent) to
 In Progress. A failure after the claim releases it. Refused while a local
 session is still at work on the issue, unless --force (which also releases this
@@ -114,9 +120,12 @@ ${EXIT}`,
 
 Focus the loop's Rex block on its server and dispatch GUI selection
 ('rex do session.select') so the connected Rex app switches to that window.
-A ref naming a Linear Workbench session opens a new Rex window at its checkout
-(the one 'linear-local-coding-worker sessions checkout' names, else the directory
-it opened in). Refuses a headless session with loop-usage.
+For a headless session whose runtime supports Rex attach (or whose prior Rex
+pane was closed or exited), opens a Rex window on demand, records its
+coordinates, and focuses it. A ref naming a Linear Workbench session opens a
+new Rex window at its checkout (the one 'linear-local-coding-worker sessions
+checkout' names, else the directory it opened in). Refuses a non-attachable
+headless session with loop-usage.
 
 Flags:
   --output json  Print {"session", "name", "rex": {"server", "session_id", "window_id", "block_id"}}
@@ -126,10 +135,25 @@ ${EXIT}`,
 
 Alias for 'eris loop open': focus the loop's Rex block on its server and
 dispatch GUI selection ('rex do session.select') so the connected Rex app
-switches to that window. Refuses a headless session with loop-usage.
+switches to that window, attaching on demand when the runtime supports it.
+Refuses a non-attachable headless session with loop-usage.
 
 Flags:
   --output json  Print {"session", "name", "rex": {"server", "session_id", "window_id", "block_id"}}
+
+${EXIT}`,
+  closeUi: `Usage: eris loop close-ui [<ref>] [--dry-run] [--output json]
+
+Close Rex TUI panes for detachable server-backed loop runtimes without stopping
+their server sessions, closing PTY-hosted loops (such as Claude), or touching
+unrelated Rex panes (such as TPM sessions). With <ref>, closes that loop's
+detachable pane (idempotent when already headless; refuses PTY-hosted sessions
+with loop-usage). With no <ref>, closes every detachable loop pane indexed
+under ~/.eris/loop/rex/sessions/ and prints a summary line.
+
+Flags:
+  --dry-run      Print which loop TUI panes would be closed; change nothing
+  --output json  Print {"lines": [...]}
 
 ${EXIT}`,
   resume: `Usage: eris loop resume <ref> | --all [--prompt <text>] [--unclaimed] [--output json]

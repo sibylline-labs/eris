@@ -77,6 +77,18 @@ export interface LoopRuntime {
   /** Whether the session is working now: status shows the working match, and resume refuses it. */
   working(session: LoopRuntimeSession): boolean;
   /**
+   * When `true`, `--multiplexer auto` leaves newly launched sessions headless instead of opening a
+   * Rex window up front (e.g. a server-backed runtime whose sessions run independently of any
+   * attached terminal). Explicit `--multiplexer rex` still attaches at launch, `open` attaches on
+   * demand, and `close-ui` may close the Rex window without stopping the session.
+   */
+  readonly defaultHeadless?: boolean;
+  /**
+   * Optional listing of active sessions for bare `eris loop status` (no ref), so headless sessions
+   * of a server-backed runtime remain visible beside Rex windows and legacy jobs.
+   */
+  overview?(env: LoopRuntimeEnv): Promise<ReadonlyArray<LoopRuntimeSession>>;
+  /**
    * Optional command argv to attach an interactive terminal (such as a Rex window) to a spawned
    * session. Returning `null` (or omitting the method) leaves the session headless; under
    * `--multiplexer rex`, a runtime that offers no attach command is refused (`loop-launch-failed`).

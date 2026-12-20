@@ -24,7 +24,7 @@
 import { randomBytes } from "node:crypto";
 import { statSync } from "node:fs";
 import type { GatesEndpoint } from "eris/gates-contract";
-import { bindClaim, heldClaim, releaseClaim, reserveClaim, type RexCoords, RUNTIME } from "./claims";
+import { bindClaim, clearClaimRex, heldClaim, releaseClaim, reserveClaim, type RexCoords, RUNTIME } from "./claims";
 import { claudeOnPath, listJobs, refuseWorking, resumeClaude, trimmed } from "./claude";
 import { childEnv, endpoint, type Run, runtimeEnv } from "./deps";
 import { launchFailed, LoopFailure, unwrap, usage } from "./failure";
@@ -166,6 +166,17 @@ async function resumeOne(run: Run, ep: () => Promise<GatesEndpoint>, s: LoopSess
         if (s.rex !== undefined) {
           if (s.rex.state.kind === "live" && session === s.session.id) {
             rex = s.rex.rec.rex;
+          } else if (s.rt.defaultHeadless === true) {
+            if (s.rex.state.kind === "exited") {
+              try {
+                await rexClose(run, s.rex.rec.rex);
+              } catch {
+                // old exited TUI block cleanup is best effort
+              }
+            }
+            dropRexRecord(run.home, s.session.id);
+            const l = loopOf(s.session.name, run.legacyPrefixes);
+            if (l !== null) clearClaimRex(run.ledger, l.issue, s.session.id, run.warn);
           } else if (s.rt.attach !== undefined) {
             const probe = await probeRex(run);
             const cwd = existingDir(s.session.cwd ?? s.rex.rec.cwd, run.cwd);

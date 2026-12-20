@@ -82,6 +82,13 @@ export declare const writeClaim: (home: string, record: ClaimRecord) => void;
 export declare const dropClaim: (home: string, issue: string, claimId: string) => void;
 /** Remove the entry naming `claimId` from every ledger directory that holds it. */
 export declare function dropHeldClaim(ledger: Ledger, issue: string, claimId: string): void;
+/**
+ * Strip `rex` and `multiplexer` from the local claim record for `issue` while it is bound to
+ * `sessionId`. Used when a detachable runtime's Rex UI pane is closed (`close-ui`) or stays
+ * headless on `resume`, so Workbench's claim guard never treats the closed Rex block as a dead
+ * loop. A write failure only warns.
+ */
+export declare function clearClaimRex(ledger: Ledger, issue: string, sessionId: string, warn?: Warn): void;
 export interface Reserved {
     readonly claimId: string;
     /** The org's live policy sha the claim reply carried, when it carried one. */

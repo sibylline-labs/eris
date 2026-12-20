@@ -112,8 +112,15 @@ const ROWS = {
     ],
     usage: "<loop> <ISSUE|YAK-ID> --cwd <abs> --model <m> [--runtime <name>] [--multiplexer <auto|rex|legacy>] [--rex-session <label>] [--report-to <KEY>] [--caller <name>] [--context <text>] [--stack-on <PR>] [--force] [--unclaimed]",
   },
-  "loop open": { summary: "Focus a Rex loop's block and select its window in the connected Rex app", json: true, pos: ["ref"], usage: "<ref>" },
-  "loop attach": { summary: "Alias for 'loop open': focus a Rex loop's block and select its window in Rex", json: true, pos: ["ref"], usage: "<ref>" },
+  "loop open": { summary: "Focus a Rex loop's block and select its window in the connected Rex app (or attach on demand)", json: true, pos: ["ref"], usage: "<ref>" },
+  "loop attach": { summary: "Alias for 'loop open': focus a Rex loop's block and select its window in Rex (or attach on demand)", json: true, pos: ["ref"], usage: "<ref>" },
+  "loop close-ui": {
+    summary: "Close detachable loop Rex TUI panes without stopping server sessions or touching PTY/TPM panes",
+    json: true,
+    pos: ["ref?"],
+    flags: [b("--dry-run", "Print which loop TUI panes would be closed; change nothing")],
+    usage: "[<ref>] [--dry-run]",
+  },
   "loop resume": {
     summary: "Continue a finished loop session, holding its claim again",
     json: true,
@@ -149,6 +156,7 @@ const JSON_FIX = `  eris loop list                           {loops}
   eris loop resolve                        {issue, yak?}
   eris loop launch                         {issue, slug, session, runtime, model, claimId?, yak?, stackOn?, rex?}
   eris loop open|attach                    {session, name, rex}
+  eris loop close-ui                       {lines}
   eris loop resume|stop|reap               {lines}
   eris loop hand-back                      {lines, failed}
 `;
