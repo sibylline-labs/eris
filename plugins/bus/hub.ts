@@ -270,6 +270,15 @@ function probeRefusal(options: ConnectHubOptions, signal: AbortSignal): Promise<
 }
 
 // bearer upgrade, decoded frames, capped-backoff reconnect
+/**
+ * The hub socket, opened on a login or a bus lease.
+ *
+ * @pragma:calls
+ *   calls: srn:entrypoint:olympus-gateway/bus
+ *   gated_by:
+ *     - srn:contract:olympus/object/token
+ *     - srn:contract:olympus/object/bus-lease
+ */
 export function connectHub(options: ConnectHubOptions): HubLink {
   const { log } = options;
   const backoff = options.backoff ?? ((attempt: number) => backoffMs(attempt));

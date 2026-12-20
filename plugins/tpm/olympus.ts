@@ -167,7 +167,13 @@ function initiativeOf(w: WireInit, members?: { readonly project_ids: string[]; r
 
 const INITIATIVE_URL_SLUG = /^https:\/\/linear\.app\/[A-Za-z0-9_-]+\/initiative\/([A-Za-z0-9_-]+)(?:[/?#].*)?$/;
 
-/** The initiative `ref` (UUID, short key `I-28`, slug or Linear initiative URL) and every sub-initiative under it, breadth first, at most `PAGE_CEILINGS.initiatives` reads. */
+/**
+ * The initiative `ref` (UUID, short key `I-28`, slug or Linear initiative URL) and every sub-initiative under it, breadth first, at most `PAGE_CEILINGS.initiatives` reads.
+ *
+ * @pragma:calls
+ *   calls: srn:entrypoint:olympus-gateway/linear
+ *   gated_by: srn:contract:olympus/object/token
+ */
 export async function readInitiatives(gw: Gateway, ref: string): Promise<Leg<TpmInitiative[]>> {
   const out: TpmInitiative[] = [];
   const queue = [INITIATIVE_URL_SLUG.exec(ref)?.[1] ?? ref];
@@ -466,6 +472,13 @@ export async function readLinearInitiative(gw: Gateway, ref: string, window: Iss
 
 // --- Socrates -----------------------------------------------------------------------------------
 
+/**
+ * Read the Socrates settings and status.
+ *
+ * @pragma:calls
+ *   calls: srn:entrypoint:olympus-gateway/socrates
+ *   gated_by: srn:contract:olympus/object/token
+ */
 export async function readSocrates(gw: Gateway): Promise<Leg<TpmSocrates>> {
   const settings = await get(gw, "/v1/socrates/settings", {}, SettingsReply, "socrates settings");
   if (!settings.ok) return settings;

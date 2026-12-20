@@ -158,4 +158,13 @@ export interface HubLink {
     /** Hold the live socket until the hub closes it, then never reconnect; `stop()` at `deadlineMs`. */
     release(deadlineMs: number): Promise<"closed" | "deadline">;
 }
+/**
+ * The hub socket, opened on a login or a bus lease.
+ *
+ * @pragma:calls
+ *   calls: srn:entrypoint:olympus-gateway/bus
+ *   gated_by:
+ *     - srn:contract:olympus/object/token
+ *     - srn:contract:olympus/object/bus-lease
+ */
 export declare function connectHub(options: ConnectHubOptions): HubLink;

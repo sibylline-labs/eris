@@ -116,6 +116,26 @@ export const runWidgets: VerbHandler = async (args, ctx) => {
   it) or a `.git` on the walk cannot be inspected (the path is that `.git`), or
   `undefined` when there is none. It never throws.
 
+### A handler that calls the hosted API
+
+Declare the call in the JSDoc of the function or constant that makes it, once per door a file calls:
+
+```ts
+/**
+ * The adapter over the asks routes.
+ *
+ * @pragma:calls
+ *   calls: srn:entrypoint:olympus-gateway/asks
+ *   gated_by: srn:contract:olympus/object/token
+ */
+```
+
+`calls` names the gateway door. `gated_by` names each credential the client presents there: the
+`eris login` token, or a bus lease. Leave it out only for a call made before any credential exists
+(the device-code login). `eris.yaml`'s `discover.paths` covers `src`, `plugins` and `packages`, so
+[pragma](https://github.com/sibylline-labs/pragma) reads every declaration, and the distribution that
+runs against the gateway checks each one against the doors it serves.
+
 ## What a plugin may import
 
 The SDK, `src/cli/plugin.ts`, plus its handler half `src/cli/gateway.ts`, the plugin's own files (reached with `./`),

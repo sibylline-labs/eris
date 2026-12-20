@@ -220,7 +220,13 @@ interface Exchange {
   readonly redirect?: "manual";
 }
 
-/** One request, its reply read under the cap and parsed; a timeout, network error or oversize reply is a failure. */
+/**
+ * One request, its reply read under the cap and parsed; a timeout, network error or oversize reply is a failure.
+ *
+ * @pragma:calls
+ *   calls: srn:entrypoint:olympus-gateway/gates
+ *   gated_by: srn:contract:olympus/object/token
+ */
 async function exchange(ep: GatesEndpoint, x: Exchange): Promise<Outcome<Answer>> {
   const url = `${ep.base}${x.path}`;
   const down = x.unreachable ?? unreachable;
@@ -989,7 +995,13 @@ const asksUnreachable = (what: string) =>
   failure("asks-store-unreachable", what, "Re-run once the asks API answers. A create that timed out may still have landed: list the issue's asks before asking again.");
 const asksMismatch = (what: string) => failure("asks-contract-mismatch", what, "Update eris ('eris update'); if it persists, the asks API and this client disagree on the ask@1 contract.");
 
-/** The asks matching `q` (`GET /v1/asks?issue=&state=&blocking=&limit=`). */
+/**
+ * The asks matching `q` (`GET /v1/asks?issue=&state=&blocking=&limit=`).
+ *
+ * @pragma:calls
+ *   calls: srn:entrypoint:olympus-gateway/asks
+ *   gated_by: srn:contract:olympus/object/token
+ */
 export async function listAsks(ep: GatesEndpoint, q: AskQuery): Promise<Outcome<ReadonlyArray<AskRow>>> {
   const what = "the asks listing";
   const params = new URLSearchParams();
@@ -1063,6 +1075,13 @@ export interface LinearStateTarget {
   readonly name?: string | undefined;
 }
 
+/**
+ * One issue's route under the Linear API.
+ *
+ * @pragma:calls
+ *   calls: srn:entrypoint:olympus-gateway/linear
+ *   gated_by: srn:contract:olympus/object/token
+ */
 const issuePath = (key: string) => `${LINEAR_PATH}/issues/${encodeURIComponent(key)}`;
 
 /** One `/v1/linear` POST: JSON body, never a followed redirect. */
@@ -1167,6 +1186,10 @@ const yakUnresolved = (what: string, fix: string): ContractFailure => ({ ...fail
  * names its cluster, and `GET /<v>/yaks/clusters/<cluster>` its current issue (a ULID reads `/v1`, a
  * UUID `/v0`). A redirect is never followed. The key comes back as the server wrote it; the caller
  * validates it as it would a typed one.
+ *
+ * @pragma:calls
+ *   calls: srn:entrypoint:olympus-gateway/yak
+ *   gated_by: srn:contract:olympus/object/token
  */
 export async function resolveYakIssue(ep: GatesEndpoint, id: string): Promise<Outcome<string>> {
   const prefix = YAK_ULID_RE.test(id) ? "/v1/yaks" : "/v0/yaks";

@@ -12,10 +12,24 @@
 import * as Layer from "effect/Layer";
 import { type LoginBearer } from "../../src/cli/gateway";
 import { DemeterAdapter } from "./service";
+/**
+ * The runs and connectors API.
+ *
+ * @pragma:calls
+ *   calls: srn:entrypoint:olympus-gateway/demeter
+ *   gated_by: srn:contract:olympus/object/token
+ */
 export declare const DEMETER_PATH = "/v1/demeter";
 export interface GatewayDemeterOptions {
     readonly baseUrl: string;
     readonly auth: LoginBearer;
     readonly fetch?: typeof globalThis.fetch | undefined;
 }
+/**
+ * The live adapter, the GitHub connection routes included.
+ *
+ * @pragma:calls
+ *   calls: srn:entrypoint:olympus-gateway/demeter-github
+ *   gated_by: srn:contract:olympus/object/token
+ */
 export declare function gatewayDemeter(opts: GatewayDemeterOptions): Layer.Layer<DemeterAdapter>;

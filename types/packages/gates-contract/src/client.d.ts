@@ -387,7 +387,13 @@ export interface AskQuery {
     readonly blocking?: boolean | undefined;
     readonly limit?: number | undefined;
 }
-/** The asks matching `q` (`GET /v1/asks?issue=&state=&blocking=&limit=`). */
+/**
+ * The asks matching `q` (`GET /v1/asks?issue=&state=&blocking=&limit=`).
+ *
+ * @pragma:calls
+ *   calls: srn:entrypoint:olympus-gateway/asks
+ *   gated_by: srn:contract:olympus/object/token
+ */
 export declare function listAsks(ep: GatesEndpoint, q: AskQuery): Promise<Outcome<ReadonlyArray<AskRow>>>;
 /** An issue as a loop reads it: its key, state and parent. */
 export interface LinearIssueState {
@@ -452,6 +458,10 @@ export declare function transitionIssue(ep: GatesEndpoint, key: string, to: Line
  * names its cluster, and `GET /<v>/yaks/clusters/<cluster>` its current issue (a ULID reads `/v1`, a
  * UUID `/v0`). A redirect is never followed. The key comes back as the server wrote it; the caller
  * validates it as it would a typed one.
+ *
+ * @pragma:calls
+ *   calls: srn:entrypoint:olympus-gateway/yak
+ *   gated_by: srn:contract:olympus/object/token
  */
 export declare function resolveYakIssue(ep: GatesEndpoint, id: string): Promise<Outcome<string>>;
 export {};

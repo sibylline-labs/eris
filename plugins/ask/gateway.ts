@@ -100,6 +100,13 @@ function mapFailure(id: string, what: string, err: HttpFailure): AsksError {
   return asksContractMismatch(`the asks API refused ${what} (HTTP ${status}, ${code})`);
 }
 
+/**
+ * The adapter over the asks routes.
+ *
+ * @pragma:calls
+ *   calls: srn:entrypoint:olympus-gateway/asks
+ *   gated_by: srn:contract:olympus/object/token
+ */
 function gatewayShape(opts: GatewayAsksOptions): AsksAdapterShape {
   const base = `${opts.baseUrl.replace(/\/+$/, "")}${ASKS_PATH}`;
   const headers = { authorization: authorization(opts.auth), accept: "application/json, application/problem+json" };

@@ -166,6 +166,12 @@ function errorCode(status: number, body: unknown): string {
   return `HTTP ${status}`;
 }
 
+/**
+ * Post one device-flow form; no credential exists yet.
+ *
+ * @pragma:calls
+ *   calls: srn:entrypoint:olympus-gateway/device
+ */
 async function post(url: string, form: Record<string, string>): Promise<Exchange> {
   const got = await httpAnswer({
     method: "POST",
