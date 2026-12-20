@@ -3,7 +3,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import type * as Redacted from "effect/Redacted";
 import type { ErisError } from "@sibylline-labs/hera/cli";
-import type { DemeterGithubView, DemeterInstallStart, DemeterRun, DemeterRunPage, DemeterTemplate, DemeterTriggerDeleted, DemeterTriggerRecord, LinearLabelCatalog } from "./contract";
+import type { DemeterConnector, DemeterConnectorTest, DemeterConnectorView, DemeterGithubView, DemeterInstallStart, DemeterRun, DemeterRunPage, DemeterTemplate, DemeterTriggerDeleted, DemeterTriggerRecord, LinearLabelCatalog } from "./contract";
 export interface DemeterStartRunBody {
     readonly repo: string;
     readonly prompt: string;
@@ -43,6 +43,13 @@ export interface DemeterAdapterShape {
     readonly createTrigger: (spec: Readonly<Record<string, unknown>>) => Call<DemeterTriggerRecord>;
     readonly replaceTrigger: (id: string, spec: Readonly<Record<string, unknown>>) => Call<DemeterTriggerRecord>;
     readonly deleteTrigger: (id: string) => Call<typeof DemeterTriggerDeleted.Type>;
+    readonly listConnectors: () => Call<ReadonlyArray<DemeterConnector>>;
+    readonly getConnector: (slug: string) => Call<DemeterConnectorView>;
+    /** `secret` is unwrapped into the request body alone. */
+    readonly createConnector: (spec: Readonly<Record<string, unknown>>, secret: Redacted.Redacted<string> | null) => Call<DemeterConnector>;
+    readonly rotateConnectorSecret: (slug: string, secret: Redacted.Redacted<string>) => Call<DemeterConnector>;
+    readonly testConnector: (slug: string, repo?: string) => Call<DemeterConnectorTest>;
+    readonly deleteConnector: (slug: string) => Call<typeof DemeterTriggerDeleted.Type>;
     readonly startRun: (body: DemeterStartRunBody) => Call<DemeterRun>;
     readonly listRuns: (query: DemeterRunsQuery) => Call<DemeterRunPage>;
     readonly cancelRun: (runId: string) => Call<DemeterRun>;

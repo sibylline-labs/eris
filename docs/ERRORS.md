@@ -2557,6 +2557,18 @@ duration, or a `--type` or `--action` the bus does not emit. The
 block's `what` names the argument. Exit status 2. Fix: `eris bus --help`,
 `eris bus subscribe --help`, `eris bus unwatch --help` or `eris bus ack --help` ([BUS.md](BUS.md)).
 
+### demeter-connector-busy
+
+The Demeter API answered `connector_busy`: an earlier secret of the connector is still being deleted. After `connectors delete` the connector is already gone and only its sealed secret is left. Exit 3.
+
+Fix: Run the same command again in half a minute. The service also finishes the delete on its own.
+
+### demeter-connector-test-failed
+
+`eris demeter connectors test` ran, and one of its checks failed. The checks are on stdout; the message names the failed one and its code. Exit 3.
+
+Fix: The `fix:` line says what to change for a known code (`wif_audience_rejected`, `wif_token_rejected`, `sa_impersonation_denied`, `connector_secret_missing`, `ssrf_blocked`, `host_not_allowed`, `egress_upstream_failed`). For any other, run the test again in a moment, then report the code.
+
 ### demeter-contract-mismatch
 
 The Demeter API answered a 2xx whose body eris does not understand. Exit 3.
@@ -2573,7 +2585,7 @@ Fix: Enable or renew the org's `demeter` entitlement. If Demeter was never enabl
 
 The Demeter API answered HTTP 403 (for example `admin_required`, `human_required` or `not_run_owner`). Exit 3.
 
-Fix: Sign in with `eris login` as a human member; GitHub, trigger and template verbs need the admin role.
+Fix: Sign in with `eris login` as a human member; GitHub, trigger, template and connector verbs need the admin role.
 
 ### demeter-label-lookup
 
@@ -2613,7 +2625,7 @@ Fix: Check connectivity to the gateway. A write may have reached the server: rea
 
 ### demeter-usage
 
-An `eris demeter` argument did not match what the verb takes: a repository that is not `owner/repo`, an id that is not a ULID, a budget, limit or status out of range, or a destructive verb without `--yes`. Nothing was sent. Exit 2.
+An `eris demeter` argument did not match what the verb takes: a repository that is not `owner/repo`, an id that is not a ULID, a budget, limit or status out of range, a connector secret that is missing or not one line, or a destructive verb without `--yes`. Nothing was sent. Exit 2.
 
 Fix: Run `eris demeter <command> --help` and pass the arguments it names.
 

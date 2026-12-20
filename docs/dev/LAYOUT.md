@@ -90,7 +90,8 @@ plugins/mandate/        # `eris mandate`: mandate.ts (the group and `use`), issu
 plugins/bus/            # `eris bus`: bus.ts (the group), verb-<name>.ts (one per verb), daemon.ts (`eris bus run`), hub.ts
                         #   (the gateway socket), store.ts (bus.sqlite), local-wire.ts (the bus.sock protocol), singleton.ts (one daemon per org),
                         #   session-sync.ts (a session's hub mirror and its handoff between machines), direct.ts (a lease with no daemon) (docs/BUS.md)
-plugins/demeter/        # `eris demeter`: demeter.ts (the verbs), contract.ts, gateway.ts, labels.ts (label names to ids),
+plugins/demeter/        # `eris demeter`: demeter.ts (the verbs), call.ts (the shape each verb takes), connectors.ts (`demeter connectors`),
+                        #   secret.ts (a connector's secret, from stdin or a hidden prompt), contract.ts, gateway.ts, labels.ts (label names to ids),
                         #   opencode.ts (attach) (docs/DEMETER.md)
 plugins/workbench/      # `eris workbench setup|status|uninstall|doctor` (docs/WORKBENCH.md): workbench.ts (the verbs),
                         #   worker.ts (the Linear coding worker's CLI and settings file)
