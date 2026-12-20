@@ -26,7 +26,13 @@ export interface WriteRun {
     readonly retry: RetryOpts;
     /** The pulled tree: a receipt whose doctrine is its file carries its `resolution`. */
     readonly pulled?: PulledTree | null | undefined;
+    /** Told, on stderr, of a step still running after `SLOW_STEP_MS`, so a slow record names what it waits on. */
+    readonly progress?: ((line: string) => void) | undefined;
 }
+/** How long a step runs before it is named on stderr. */
+export declare const SLOW_STEP_MS = 5000;
+/** Runs `fn`; when it outlasts `SLOW_STEP_MS`, says what it is waiting on, then how long it took. Quiet for a fast step. */
+export declare function timedStep<A>(run: Pick<WriteRun, "progress">, label: string, fn: () => Promise<A>, slowMs?: number): Promise<A>;
 /** Gate names and issue keys are checked before anything is hashed or sent. */
 export declare function validateTarget(gates: ReadonlyArray<string>, issue: string): void;
 /** A file's bytes, or `gate-file-unreadable` naming the path (never its bytes). */
