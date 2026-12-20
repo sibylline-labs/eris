@@ -36,6 +36,8 @@ const CANON_DOC = [
   `  * ${STAMP_A}`,
   "  * superseded-by: -",
   `  * hash: ${H_ROLL}`,
+  "  * demoted-from: [Org Canon](<https://example.com/doc/org>)",
+  "  * folds: `ABC-K9`, with the amendments resolved on ABC-11",
   `  * Resolved on ABC-12: Scope \`${H_ROLL}\` to hosted products only.`,
   `* ${ID_AUTH}: a role mirrored from an external system is derived, re-synced`,
   `  * ${ID_AUTH} (authz-role-derivation) house default: Treat a mirrored role as derived.`,
@@ -145,6 +147,7 @@ describe("parseConsultDoc & renderConsultDoc", () => {
     expect(res.markdown).not.toContain("https://example.com/");
     expect(res.markdown).not.toContain("scope: org");
     expect(res.markdown).not.toContain("superseded-by:");
+    expect(res.markdown).not.toMatch(/demoted-from:|folds:/);
     expect(res.markdown).not.toContain("Retired rule in Superseded section");
     expect(res.markdown).not.toContain("Inline superseded entry");
   });

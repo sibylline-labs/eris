@@ -76,7 +76,7 @@ const STRUCTURED_SECTION_RE = /^(?:current|superseded|open conflicts)$/i;
 
 const NESTED_BULLET_RE = /^[ \t]+[-*+][ \t]+/;
 const ANCHOR_OR_COMMENT_RE = /^\s*<(?:a id=|!--)/;
-const FIELD_RE = /^(scope|sources?|date|reviewed|superseded-by|hash):[ \t]*(.*)$/i;
+const FIELD_RE = /^(scope|sources?|date|reviewed|superseded-by|hash|demoted-from|folds):[ \t]*(.*)$/i;
 const DATE_RE = /^\d{4}-[A-Z]{3}-\d{2}(?:[ \t]+\[cycle \d+\])?$/;
 const HASH_RE = /^[0-9a-f]{8}$/i;
 
