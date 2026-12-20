@@ -9,6 +9,7 @@
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "bun:test";
 import * as Redacted from "effect/Redacted";
+import { canonicalMandateScope as wireCanonicalMandateScope } from "../plugins/mandate/wire";
 import {
   appendReceipt,
   artifactCopy,
@@ -205,11 +206,27 @@ describe("canonicalMandateScope", () => {
   it("normalizes valid scopes and rejects malformed or handle-carrying inputs", () => {
     expect(canonicalMandateScope("sr:us:mandate:gate:skip?work_ref=linear:ABC-1&gate=e2e")).toBe("sr:us:mandate:gate:skip?gate=e2e&work_ref=linear:ABC-1");
     expect(canonicalMandateScope("sr:us:mandate:gate:skip")).toBe("sr:us:mandate:gate:skip");
+    expect(canonicalMandateScope("sr:us:mandate:deploy:prod?apps=a,b")).toBe("sr:us:mandate:deploy:prod?apps=a,b");
     expect(canonicalMandateScope(`sr:us:mandate:gate:skip?gate=${MANDATE_RAW}`)).toBeNull();
     expect(canonicalMandateScope("sr:us:mandate:gate:skip?gate=a&gate=b")).toBeNull();
     expect(canonicalMandateScope("sr:us:mandate:gate:skip?" + Array.from({ length: 17 }, (_, i) => `k${i}=v`).join("&"))).toBeNull();
     expect(canonicalMandateScope(`sr:us:mandate:gate:skip?gate=${"a".repeat(500)}`)).toBeNull();
     expect(canonicalMandateScope("sr:us:mandate:gate:skip?gate=bad value")).toBeNull();
+  });
+
+  // admits: boundary-io: gates-contract and plugins/mandate/wire.ts keep separate copies of the scope parser; comma-separated set values must parse identically in both.
+  it("agrees with plugins/mandate/wire.ts on comma-separated scope literals and rejections", () => {
+    for (const sample of [
+      "sr:us:mandate:deploy:prod?apps=a,b",
+      "sr:us:mandate:deploy:prod?z=1,2&apps=a,b",
+      "sr:us:mandate:gate:skip?gate=e2e&work_ref=linear:ABC-1",
+      "sr:us:mandate:gate:skip",
+      "sr:us:mandate:deploy:prod?apps=a,*",
+      "sr:us:mandate:deploy:prod?apps=a,b%20c",
+      `sr:us:mandate:gate:skip?gate=${MANDATE_RAW}`,
+    ]) {
+      expect([sample, canonicalMandateScope(sample)]).toEqual([sample, wireCanonicalMandateScope(sample)]);
+    }
   });
 });
 

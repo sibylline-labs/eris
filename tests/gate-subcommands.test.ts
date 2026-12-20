@@ -9,9 +9,10 @@ import { afterAll, afterEach, describe, expect, it, setDefaultTimeout } from "bu
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { sha256Hex } from "eris/gates-contract";
+import { sha256Hex, stateOf } from "eris/gates-contract";
 import { gateHandler } from "../plugins/gate/gate";
 import { GATE_SUBCOMMAND_ROWS, type GateDefaults } from "../plugins/gate/index";
+import { planRound } from "../plugins/gate/remediate-run";
 import { gateSubcommands, type LaunchRound, type RoundLaunch } from "../plugins/gate/subcommands";
 import { CliExit } from "../src/cli/ts-verb";
 import { sandbox } from "./helpers/blackbox";
@@ -286,8 +287,8 @@ describe("eris gate remediate", () => {
     expect((await w.run()).stdout).toStartWith("remediate\tlaunched\t1/2\t");
   });
 
-  it("starts the org's loop through the real entrypoint and records the round", async () => {
-    /** When the build's own wiring breaks: the round must claim the issue and start the org's loop, as `eris loop launch` does. */
+  it("starts the org's loop through the real entrypoint with no runtime block and records claude", async () => {
+    /** When the build's own wiring breaks: an unset runtime.default falls back to claude on a claude-only build, warns on stderr, and records runtime: claude in the receipt. */
     const w = await loopWorld();
     cleanups.push(() => w.close());
     w.issues.set(ISSUE, { state: { name: "Todo", type: "unstarted" } });
@@ -301,14 +302,49 @@ describe("eris gate remediate", () => {
       });
     }
     git(w.repo, "init", "-q", "-b", "main");
-    put(w.dir, { "doctrine.md": DOCTRINE("remediate: { on: [final-gates-fail], loop: fixer, runtime: { default: claude, escalate: claude } }") });
+    put(w.dir, { "doctrine.md": DOCTRINE("remediate: { on: [final-gates-fail], loop: fixer }") });
     const sb = sandbox("eris-remediate-bb-");
     cleanups.push(() => sb.cleanup());
     const r = await sb.run(["gate", "remediate", "--issue", ISSUE, "--on", "final-gates-fail", "--doctrine", join(w.dir, "doctrine.md")], { cwd: w.repo, env: w.env });
     expect([r.status, r.stdout.split("\t").slice(0, 3), r.stderr.includes("slug:")]).toEqual([0, ["remediate", "launched", "1/2"], false]);
+    expect(r.stderr).toContain("WARN remediate.runtime.default is unset (opencode/vertex)");
     const bg = w.calls().find((c) => c[0] === "--bg")!;
     expect(bg.join(" ")).toContain("finding-1 blocking secret-in-argv src/a.ts:3;");
     expect(w.claims.get(ISSUE)?.loop).toBe("fixer");
-    expect(store.at(-1)!.payload).toMatchObject({ gate: "remediate", verdict: "AMENDED" });
+    const last = store.at(-1)!.payload as { gate: string; verdict: string; evidence: Array<{ name?: string; content?: string }> };
+    expect(last).toMatchObject({ gate: "remediate", verdict: "AMENDED" });
+    const round = JSON.parse(last.evidence.find((e) => e.name === "remediate-round")!.content!) as { runtime: string };
+    expect(round.runtime).toBe("claude");
+  });
+
+  // admits: algorithmic: four-branch fallback decision over unset vs explicit runtime.default and available build runtimes; no type or lint reads doctrine YAML at runtime.
+  it("falls back to claude only when runtime.default is unset, opencode is absent, and claude is available", () => {
+    const state = stateOf(ISSUE, [{ id: "c1", version: "v2", createdAt: "2026-01-01T00:00:00Z", payload: review(head(1), "session:rev1", "session:author", true) }]);
+    const eff = { on: ["final-gates-fail"] as const, loop: "fixer", runtime: { default: "opencode/vertex", escalate: "claude" }, max_rounds: 2, scope: "findings-only" as const };
+    const fellBack = planRound(eff, state, "final-gates-fail", { runtimes: ["claude"], runtimeDefaultExplicit: false });
+    expect(fellBack.kind === "launch" ? { runtime: fellBack.runtime, fallbackFrom: fellBack.fallbackFrom } : null).toEqual({
+      runtime: "claude",
+      fallbackFrom: "opencode/vertex",
+    });
+    const hasOpencode = planRound(eff, state, "final-gates-fail", { runtimes: ["claude", "opencode"], runtimeDefaultExplicit: false });
+    expect(hasOpencode.kind === "launch" ? { runtime: hasOpencode.runtime, fallbackFrom: hasOpencode.fallbackFrom } : null).toEqual({
+      runtime: "opencode/vertex",
+      fallbackFrom: undefined,
+    });
+    const explicit = planRound(eff, state, "final-gates-fail", { runtimes: ["claude"], runtimeDefaultExplicit: true });
+    expect(explicit.kind === "launch" ? { runtime: explicit.runtime, fallbackFrom: explicit.fallbackFrom } : null).toEqual({
+      runtime: "opencode/vertex",
+      fallbackFrom: undefined,
+    });
+    const noClaude = planRound(eff, state, "final-gates-fail", { runtimes: [], runtimeDefaultExplicit: false });
+    expect(noClaude.kind === "launch" ? { runtime: noClaude.runtime, fallbackFrom: noClaude.fallbackFrom } : null).toEqual({
+      runtime: "opencode/vertex",
+      fallbackFrom: undefined,
+    });
+    const unspecified = planRound(eff, state, "final-gates-fail");
+    expect(unspecified.kind === "launch" ? { runtime: unspecified.runtime, fallbackFrom: unspecified.fallbackFrom } : null).toEqual({
+      runtime: "opencode/vertex",
+      fallbackFrom: undefined,
+    });
   });
 });

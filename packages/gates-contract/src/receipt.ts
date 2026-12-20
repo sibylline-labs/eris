@@ -164,7 +164,8 @@ const MandateAttestation = Schema.String.check(
 const SCOPE_PREFIX = "sr:us:mandate:";
 const SCOPE_SEGMENT = /^[a-z][a-z0-9_]*$/;
 const SCOPE_ACTION = /^[a-z][a-z0-9_]*(?:@[1-9][0-9]*)?$/;
-const SCOPE_VALUE = /^[A-Za-z0-9._:/-]+$/;
+/** Values may hold `:`, `/` and `,` (a set's separator), but no `*`, `%`, `&`, `=`, `?` or space. */
+const SCOPE_VALUE = /^[A-Za-z0-9._:/,-]+$/;
 
 /** A harness session id (`session:<id>` or bare runtime id) a mandate can bind to. */
 export const MANDATE_SESSION_RE = /^[A-Za-z0-9_:.-]{1,128}$/;

@@ -417,7 +417,7 @@ receipts, then does exactly one of:
 | `remediate off <why>` | no `remediate` block, `--on` not in `remediate.on`, or a human signed off a hand-off | 0 |
 | `remediate nothing <why>` | the latest `review-report@1` has no `open` `blocking`/`major` finding | 0 |
 | `remediate pending <n>/<max> <session>` | round `n` has no review report yet on a head other than its launch head | 0 |
-| `remediate launched <n>/<max> <session> <comment-id>` | it launched the round in process as `eris loop launch <loop> <KEY> --report-to <KEY>` ([LOOP.md](LOOP.md)): round 1 on `runtime.default`, later rounds on `runtime.escalate`. This build runs `claude` only, and `runtime.default` is `opencode/vertex` unless the posture sets it, so set `remediate.runtime.default: claude`; any other runtime fails the launch (`gate-remediate-launch-failed`) unless a distribution supplies it | 0 |
+| `remediate launched <n>/<max> <session> <comment-id>` | it launched the round in process as `eris loop launch <loop> <KEY> --report-to <KEY>` ([LOOP.md](LOOP.md)): round 1 on `runtime.default`, later rounds on `runtime.escalate`. `runtime.default` defaults to `opencode/vertex`; when it is unset and this build lacks `opencode` (the public build runs `claude` only), round 1 falls back to `claude`, warns on stderr, and records `runtime: "claude"`. An explicit `remediate.runtime.default` naming an unavailable runtime still fails the launch (`gate-remediate-launch-failed`) | 0 |
 | `remediate hand-off <max>/<max> <comment-id>` | round `max_rounds` was reviewed and still has open findings | 3, [`gate-remediate-exhausted`](ERRORS.md#gate-remediate-exhausted) |
 
 A launch writes the one-line brief (finding ids, severities, classes and
