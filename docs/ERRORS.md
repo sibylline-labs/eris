@@ -346,6 +346,17 @@ declaration refuses (a word outside its choices, text over its length, not a
 number). Nothing was read or sent. The line names the flag; `eris yak <verb>
 --help` says what it takes.
 
+### yak-vendor-unowned
+
+`eris yak <verb> --vendor` was given a report that never names eris: the word
+`eris` appears in none of `--summary`, the body, the evidence or `--repro`.
+`--vendor` files into the eris vendor's tracker, so a report about a repo's own
+skill, prompt template, script or CLI filed there reaches people who cannot fix
+it. Nothing was read or sent. Fix: when the obstacle is your repo's own tooling,
+drop `--vendor` and the report files into your org's tracker; when it is an
+`eris` verb or a file under `~/.eris/harness`, name that verb or path in the
+summary or body and run the command again.
+
 ### yak-summary-required
 
 `--summary` is required and was missing or empty. Fix: pass `--summary
