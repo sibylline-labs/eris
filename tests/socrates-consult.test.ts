@@ -236,6 +236,12 @@ describe("eris socrates consult: two-tier Canon", () => {
     expect(requests).toEqual([]);
   });
 
+  it("refuses a secret in --team and sends nothing", async () => {
+    /** When --team is not in the scanned request, a pasted token travels in the query string to the endpoint; observed as the slug and an empty request log. */
+    expect(await drive(["consult", "--canon", "--team", PAT])).toMatchObject({ rc: 1, slug: "socrates-secret-detected" });
+    expect(requests).toEqual([]);
+  });
+
   it("serves the present leg with a WARN naming the unset one and exits 0", async () => {
     /** When a missing team Canon fails the consult, a project whose team has no Canon loses the org Canon too; when it is silent, the agent does not know it read a partial Canon; observed on stdout, stderr's slug and the exit code. */
     answer = (d) => Response.json(d === "canon" ? canonDoc([{ tier: "org" }]) : doc(d));
