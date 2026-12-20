@@ -98,6 +98,8 @@ export interface ProxyInput {
         readonly tickMs: number;
         readonly checkMs: number;
     };
+    /** How long a message the runtime started itself may stay silent before it counts as ended; absent, `UNPROMPTED_IDLE_MS`. */
+    readonly unpromptedIdleMs?: number;
     /** Sees every line each way, as it was sent. */
     readonly trace: (direction: "host>eris" | "eris>runtime" | "runtime>eris" | "eris>host", line: string) => void;
 }
