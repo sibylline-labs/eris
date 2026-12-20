@@ -27,6 +27,9 @@ import { yakPlugin } from "./yak";
 /** `eris login` pulls the signed-in org's policy once the token is written (a WARN when it cannot). */
 const yak = yakPlugin({ afterLogin: async () => (await import("./doctrine/pull")).seedAfterLogin() });
 
+/** Runtimes `eris gate remediate` can launch on this build's loop defaults (built-in `claude` plus supplied runtimes). */
+const loopRuntimes = (): readonly string[] => ["claude", ...Object.keys(LOOP_DEFAULTS.runtimes ?? {})];
+
 /** The gate verbs read the org's pulled, verified tree for their doctrine, profiles and policy sha; `monotone`, `schema` and `linear-review` come from `gatePlugin` by default. */
 const GATE_DEFAULTS: GateDefaults = {
   pulled: async (ctx, req) => (await import("./doctrine/pull")).pulledTree(ctx, req),
@@ -34,7 +37,7 @@ const GATE_DEFAULTS: GateDefaults = {
   subcommands: {
     remediate: {
       row: GATE_SUBCOMMAND_ROWS["gate remediate"],
-      run: async (args, ctx) => (await import("./gate/subcommands")).remediateHandler(GATE_DEFAULTS, launchRound)(args, ctx),
+      run: async (args, ctx) => (await import("./gate/subcommands")).remediateHandler(GATE_DEFAULTS, launchRound, {}, { runtimes: loopRuntimes() })(args, ctx),
     },
   },
 };
