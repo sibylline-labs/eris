@@ -55,6 +55,7 @@ export const TPM_CHECKS = {
   "stale-wip": { family: "execution", bucket: "tpm-apply" },
   "stale-pr": { family: "execution", bucket: "tpm-apply" },
   "stale-session": { family: "execution", bucket: "tpm-apply" },
+  "triage-inbox-nonzero": { family: "execution", bucket: "tpm-apply" },
 } as const satisfies Record<string, { readonly family: TpmFamily; readonly bucket: TpmBucket }>;
 export type TpmCatalogedCheck = keyof typeof TPM_CHECKS;
 

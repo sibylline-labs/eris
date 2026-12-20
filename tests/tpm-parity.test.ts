@@ -161,6 +161,18 @@ describe("parity: starvation sweep", () => {
   });
 });
 
+describe("parity: triage inbox", () => {
+  // admits: integration: a Triage row from a Linear-shaped export reaches C20 through decode-shaped rows -> index -> starvationChecks, alongside the C16 finding on the same row; a clean scope yields none.
+  it("a Triage issue is flagged by C20 even when C16 also flags it, and a clean scope is quiet", () => {
+    const triage = sIssue("T-1", "Triage", "triage", { labels: ["Improvement"] });
+    const waves = [1, 2, 3].map((n) => sIssue(`W-${n}`, "Done", "completed", { title: "x", createdAt: "2026-11-13T00:00:00Z" }));
+    const r = run(legacySnapshot([triage, ...waves]), RETRO_NOW);
+    expect(r.findings.filter((f) => f.ref === "T-1").map((f) => f.id)).toEqual(["starvation-triage-unabsorbed", "triage-inbox-nonzero"]);
+    expect(r.findings.some((f) => f.id === "triage-inbox-nonzero" && f.ref !== "T-1")).toBe(false);
+    expect(run(legacySnapshot(waves), RETRO_NOW).findings.some((f) => f.id === "triage-inbox-nonzero")).toBe(false);
+  });
+});
+
 // --- stale WIP and stranded PRs ---------------------------------------------------------------------
 
 const WIP_NOW = "2026-12-09T12:00:00Z";

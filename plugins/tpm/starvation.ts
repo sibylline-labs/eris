@@ -10,6 +10,10 @@
  *   triage-unabsorbed     a Triage preventive control a later wave (>= `wave_min` issues) carved past
  *   priority-floor        an open shipping preventive control below P2 (priority 0, 3 or 4); Socrates review issues never count
  *
+ * and one catalogued check beside them:
+ *
+ *   triage-inbox-nonzero  any open issue still in a Triage state (C20), whatever its title or labels
+ *
  * Invariants:
  *  - a blocker or revisit key absent from the snapshot is listed as unresolved, never guessed terminal;
  *  - a preventive control is recognised from its title and label names only, never its description;
@@ -18,7 +22,7 @@
 
 import type { TpmIssue } from "./contract";
 import { isNonShipping } from "./socrates";
-import { type CheckResult, childrenOf, found, HOUR_MS, isDismissed, isTerminal, lower, ms, stateName, type TpmThresholds, unresolved } from "./shared";
+import { type CheckResult, childrenOf, daysText, found, HOUR_MS, isDismissed, isTerminal, lower, ms, stateName, type TpmThresholds, unresolved } from "./shared";
 
 const WAKE_STATES = new Set(["backlog", "todo", "blocked"]);
 const DEFERRED_STATES = new Set(["deprioritised", "deferred"]);
@@ -173,7 +177,26 @@ function c16(issues: readonly TpmIssue[], t: TpmThresholds): CheckResult {
   return out;
 }
 
-/** C14, C15 then C16 over `issues`, in that order; a repeated key keeps its first position and its last row. */
+/** C20: every issue whose state type is `triage` is a finding; Triage is an inbox, so a non-empty one is never clean. */
+function c20(issues: readonly TpmIssue[], nowMs: number): CheckResult {
+  const out: CheckResult = { findings: [], unresolved: [] };
+  for (const i of issues) {
+    if (i.state.type !== "triage") continue;
+    const labels = i.labels.length === 0 ? "no labels" : `labels ${i.labels.join(", ")}`;
+    out.findings.push(
+      found(
+        "triage-inbox-nonzero",
+        i.key,
+        `${i.state.name} for ${daysText(nowMs - ms(i.created_at))}; P${i.priority}; ${labels}`,
+        "move it out of Triage to Todo, Backlog, Deprioritised, Duplicate or Canceled, with a one-line comment saying why",
+        i.url,
+      ),
+    );
+  }
+  return out;
+}
+
+/** C14, C15, C16 then C20 over `issues`, in that order; a repeated key keeps its first position and its last row. */
 export function starvationChecks(issues: readonly TpmIssue[], nowMs: number, t: TpmThresholds): CheckResult {
   const index = new Map<string, TpmIssue>();
   for (const i of issues) index.set(i.key, i);
@@ -181,5 +204,6 @@ export function starvationChecks(issues: readonly TpmIssue[], nowMs: number, t: 
   const a = c14(unique, index, nowMs, t);
   const b = c15(unique, index, nowMs, t);
   const c = c16(unique, t);
-  return { findings: [...a.findings, ...b.findings, ...c.findings], unresolved: [...a.unresolved, ...b.unresolved] };
+  const d = c20(unique, nowMs);
+  return { findings: [...a.findings, ...b.findings, ...c.findings, ...d.findings], unresolved: [...a.unresolved, ...b.unresolved] };
 }
