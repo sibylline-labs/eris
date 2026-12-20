@@ -1594,7 +1594,9 @@ The gateway answered with something this client's contract does not describe: a 
 does not answer with, a body that does not decode (an HTML page from a proxy, an older or newer
 contract), a reply over the size cap, or a policy bundle whose values do not hash to the
 `bundle_sha` the server named. A pulled bundle that does not survive being written to disk and read
-back is also this slug. Nothing was written. Update eris (`eris update`); if it persists, the gateway
+back is also this slug. So are org settings that need a newer settings version than this eris reads: the
+`ERROR` line names the version needed and, when a release reads it, the eris to update to; with none named,
+no release reads them yet. Nothing was written. Update eris (`eris update`); if it persists, the gateway
 and this client disagree on the gates contract. Exit 3.
 
 ### doctrine-scope-unresolved
