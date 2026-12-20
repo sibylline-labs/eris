@@ -89,6 +89,8 @@ successor's entry survives its predecessor's late hand-back.
    supplied runtime offers no `attach` command), then a yak id resolved to its issue.
 3. Unless `--force`: refuse while a local loop session (legacy, Rex, or supplied runtime) on the
    issue is still at work. With `--unclaimed`, only a session of the same loop counts.
+   Then one `WARN` names each part of the [repo bootstrap](#repo-bootstrap) `--cwd` lacks, if any; the
+   launch goes on.
 4. With `--force`: release this machine's prior claim on the issue (`aborted`).
 5. Unless `--unclaimed`: reserve the claim (`POST /v1/linear/issues/<key>/claim`). Another loop's claim
    is `linear-issue-claimed` (exit 3), naming the holder.
@@ -103,6 +105,24 @@ successor's entry survives its predecessor's late hand-back.
    ledger when on Rex; re-sending once after 3 s when the gateway opened no agent session), then
    move the issue, and its parent, to In Progress while each is unstarted. A closed issue is never
    reopened; a failed move only warns.
+
+### Repo bootstrap
+
+A loop is held to the repo's own guardrails, so a repo without them gives it nothing to be checked
+against. A launch reads these in `--cwd`, the repo's root, and warns on stderr naming each one that is
+missing:
+
+| Part | Found when `--cwd` holds |
+|---|---|
+| agent guide | `CLAUDE.md` or `AGENTS.md` |
+| ast-grep config | `sgconfig.yml` or `sgconfig.yaml` |
+| lint config | an oxlint, ESLint, Biome, Ruff, golangci-lint or Clippy config file, or `[tool.ruff]` in `pyproject.toml` |
+| surface registry | `.claude/surfaces.yml` (`eris gates init` writes a starter) |
+| ratchet | a non-empty `ratchets:` list in `eris.yaml` ([GATE.md](GATE.md#ratchets)) |
+
+Only presence is read: whether a lint config turns on type-aware rules is not checked. The launch is
+never refused, since the loop that adds the missing parts is launched the same way.
+`eris tpm audit` reports the same list as `repo-bootstrap-incomplete` ([TPM.md](TPM.md#findings)).
 
 ## Rex
 

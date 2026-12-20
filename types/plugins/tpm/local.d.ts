@@ -1,7 +1,7 @@
 /**
  * local.ts — the standalone read adapter: what this machine can say without an eris login. Each repo
- * in scope (its origin, visibility, review rules, REVIEW.md and the review mechanism doctrine routes it
- * to), its open PRs through `gh`, and the local Workbench session records.
+ * in scope (its origin, visibility, review rules, REVIEW.md, missing bootstrap parts and the review
+ * mechanism doctrine routes it to), its open PRs through `gh`, and the local Workbench session records.
  *
  * Invariants:
  *  - reads only: git and gh are run with read verbs (`remote get-url`, `repo view`, `pr list`), each

@@ -24,6 +24,7 @@ import { LOOP_DEFAULTS } from "../../plugins/index";
 import type { LoopDefaults } from "../../plugins/loop";
 import { loopHandler, type LoopDeps } from "../../plugins/loop/handlers";
 import { CliExit } from "../../src/cli/ts-verb";
+import { bootstrapRepo } from "./bootstrap-repo";
 
 export const REPO = resolve(import.meta.dir, "..", "..");
 export const ORG = "01HZX3K5Q8W2N4R6T8V0Y2B4D6";
@@ -405,6 +406,7 @@ export async function loopWorld(): Promise<LoopWorld> {
   const bin = join(dir, "bin");
   const repo = join(dir, "repo");
   for (const d of [home, bin, repo, join(home, ".eris")]) mkdirSync(d, { recursive: true, mode: 0o700 });
+  bootstrapRepo(repo);
   writeFileSync(join(bin, "claude"), FAKE_CLAUDE, { mode: 0o755 });
   chmodSync(join(bin, "claude"), 0o755);
   const seen: Seen[] = [];

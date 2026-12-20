@@ -33,13 +33,16 @@ nudge) or `operator-decision` (the operator decides).
 | container | `container-complete-unclosed`, `container-status-work-mismatch`, `container-no-priority`, `container-missing-metadata` |
 | pulse | `pulse-missing`, `pulse-stale`, `pulse-missing-after-transition` |
 | socrates | `socrates-not-enrolled`, `socrates-capture-missing`, `socrates-capture-silent`, `socrates-capture-suspect`, `socrates-capture-overfiled`, `socrates-prd-unregistered`, `socrates-harmonize-owed`, `socrates-epic-ready-to-resolve`, `socrates-candidates-stuck`, `socrates-graduation-pending` |
-| review | `review-gitattributes-missing`, `review-md-missing`, `review-md-drifted`, `review-criteria-gap`, `review-policy-visibility-mismatch` |
+| review | `review-gitattributes-missing`, `review-md-missing`, `review-md-drifted`, `review-criteria-gap`, `review-policy-visibility-mismatch`, `repo-bootstrap-incomplete` |
 | execution | `parent-has-estimate`, `epic-straggler-held`, `stale-wip`, `stale-pr`, `stale-session`, `triage-inbox-nonzero`, `starvation-blocker-cleared`, `starvation-tail-idle`, `starvation-deferral-untriggered`, `starvation-deferral-expired`, `starvation-close-guard`, `starvation-triage-unabsorbed`, `starvation-priority-floor` |
 
 `triage-inbox-nonzero` (C20) flags every open issue still in a Triage state in the audited scope,
 with its age, labels and priority. Triage is an inbox: move each issue out to Todo, Backlog,
 Deprioritised, Duplicate or Canceled with a one-line comment. A scope with no Triage issues
 raises nothing.
+
+`repo-bootstrap-incomplete` names each part of the [repo bootstrap](LOOP.md#repo-bootstrap) a local
+repo lacks, whatever its review mechanism. `eris loop launch` warns on the same list.
 
 `socrates-capture-overfiled` flags a review Epic holding more than two Load-Bearing Decision cards
 whose `Source` line names the same pull request: check the PRD is registered and re-read the capture

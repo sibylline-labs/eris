@@ -12,6 +12,7 @@ import { join } from "node:path";
 import * as Result from "effect/Result";
 import { decodeTpmAuditReport } from "../plugins/tpm/contract";
 import { fakeProject, fakeSnapshot } from "../plugins/tpm/fakes";
+import { bootstrapRepo } from "./helpers/bootstrap-repo";
 import { sandbox } from "./helpers/blackbox";
 import { TOKEN } from "./helpers/socrates-fake";
 
@@ -27,6 +28,7 @@ function gitRepo(dir: string, opts: { reviewed: boolean }) {
   mkdirSync(dir, { recursive: true });
   spawnSync("git", ["init", "-q", dir]);
   if (opts.reviewed) {
+    bootstrapRepo(dir);
     writeFileSync(join(dir, ".gitattributes"), "src/** review-core\n");
     writeFileSync(join(dir, "REVIEW.md"), "# Review\n");
   }
@@ -55,6 +57,8 @@ describe("eris tpm audit: standalone, no login, no network", () => {
     expect(found.status).toBe(1);
     expect(found.stdout).toContain("review-md-missing");
     expect(found.stdout).toContain("review-gitattributes-missing");
+    expect(found.stdout).toContain("repo-bootstrap-incomplete");
+    expect(found.stdout).toContain("missing an agent guide (CLAUDE.md or AGENTS.md), an ast-grep config (sgconfig.yml), a lint config (such as .oxlintrc.json), a surface registry (.claude/surfaces.yml), a ratchet (ratchets: in eris.yaml)");
   });
 
   // admits: boundary-io: a Linear scope with no login must fail closed (exit 3), never fall back to a local-only audit that reads as clean.
