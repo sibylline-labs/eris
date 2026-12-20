@@ -44,7 +44,7 @@ import { DEFAULT_GATE_SUBCOMMAND_ROWS, type GateDefaults, type GateRows, gateRow
 import { readLadder } from "./ladder";
 import type { UnlockAction } from "./ledger";
 import { resolveMandateRecord, resolveMandateSkip } from "./mandate";
-import { type EvidenceInput, readReviewReportFile, recordGate, skipGate, type WriteRun } from "./record";
+import { type EvidenceInput, readReviewReportFile, recordGate, skipGate, timedStep, type WriteRun } from "./record";
 import { evidenceLines } from "./shape";
 import { storeEndpoint } from "./store";
 import { discoverPathsSurfaces } from "./surfaces";
@@ -354,7 +354,10 @@ export function doctrineFileOf(pulled: PulledTree | null, flag: string | undefin
   return flag;
 }
 
-export const writeRun = async (v: Verb, g = v.g): Promise<WriteRun> => ({ ep: await v.endpoint(), g, cwd: v.cwd, now: v.now, pulled: v.pulled, retry: v.retry(RECORD_RETRY_DELAYS_MS, RECORD_RETRY_MAX_WAIT_MS), progress: (line) => v.ctx.stderr.write(`${line}\n`) });
+export const writeRun = async (v: Verb, g = v.g): Promise<WriteRun> => {
+  const progress = (line: string) => v.ctx.stderr.write(`${line}\n`);
+  return { ep: await timedStep({ progress }, "the gateway endpoint (credentials and discovery)", () => v.endpoint()), g, cwd: v.cwd, now: v.now, pulled: v.pulled, retry: v.retry(RECORD_RETRY_DELAYS_MS, RECORD_RETRY_MAX_WAIT_MS), progress };
+};
 
 /** Resolve actor through `defaults.resolveActor` when supplied, else public `resolveActor`. */
 export async function resolveActorWith(defaults: GateDefaults, input: { readonly flag?: string | undefined; readonly g: Git; readonly cwd: string }): Promise<ResolvedGateActor> {
@@ -410,11 +413,12 @@ async function runRecord(rows: GateRows, args: string[], ctx: VerbContext, defau
     ...(fl["--verdict"] === undefined && reports.length === 0 ? ["--verdict"] : []),
     ...(fl["--artifact"] === undefined && reports.length === 0 ? ["--artifact"] : []),
   ]);
-  const v = await verbFor(ctx, defaults, deps, fl["--issue"]);
+  const say = { progress: (l: string) => ctx.stderr.write(`${l}\n`) };
+  const v = await timedStep(say, "the org's pulled policy", () => verbFor(ctx, defaults, deps, fl["--issue"]));
   const verdict = fl["--verdict"] === undefined ? undefined : verdictOf(fl["--verdict"]);
   if (verdict === "SKIPPED") usage("gate record: --verdict SKIPPED is not recorded here", `A skip names its grant: ${line(rows, "gate skip")}`);
   const artifact = fl["--artifact"] ?? reports[0]!;
-  const who = await resolveActorWith(defaults, { flag: fl["--actor"], g: v.g, cwd: v.cwd });
+  const who = await timedStep(say, "the recording actor's identity", () => resolveActorWith(defaults, { flag: fl["--actor"], g: v.g, cwd: v.cwd }));
   const parsedReports = new Map<string, ReturnType<typeof readReviewReportFile>>();
   const readReportsOnce = () =>
     reports.map((p) => {
@@ -439,7 +443,7 @@ async function runRecord(rows: GateRows, args: string[], ctx: VerbContext, defau
   const given = fl["--evidence"] ?? [];
   const change =
     defaults.changeImpact !== undefined && (impact !== undefined || isFloorGate(gate))
-      ? await defaults.changeImpact({ cwd: v.cwd, base: fl["--base"] ?? "origin/main", env: ctx.env })
+      ? await timedStep(say, "the change-impact diff against the base", () => defaults.changeImpact!({ cwd: v.cwd, base: fl["--base"] ?? "origin/main", env: ctx.env }))
       : null;
   refuseBelowFloor(impact, change, fl["--authorized"]);
   let addedReplaces: string[] = [];
