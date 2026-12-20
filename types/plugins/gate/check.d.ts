@@ -38,7 +38,7 @@
  * The store's reads lag its writes: `expect` names comment ids that must all be in the listing check
  * evaluates, re-read on `expectDelaysMs`, else `gate-receipt-unseen`.
  */
-import { type AssetDigest, type DoctrineRead, type GateArtifact, type GateArtifactCopy, type GateReceipt, type GateReviewEffort, type GatesEndpoint, type ListedReceipt, type ReceiptListingRead, type ReviewHeadSource, type RetryOpts } from "../../packages/gates-contract/src/index";
+import { type AskRow, type AssetDigest, type DoctrineRead, type GateArtifact, type GateArtifactCopy, type GateReceipt, type GateReviewEffort, type GatesEndpoint, type ListedReceipt, type ReceiptListingRead, type ReviewHeadSource, type RetryOpts } from "../../packages/gates-contract/src/index";
 import { type BurdenRubric } from "./burden";
 import { type Git } from "./git";
 import type { GateDefaults, GateReviews, PulledTree } from "./index";
@@ -108,6 +108,7 @@ export interface CheckInput {
     readonly now: Date;
     readonly asks?: {
         readonly pr?: number | undefined;
+        readonly repo?: string | undefined;
         readonly json?: boolean | undefined;
     } | undefined;
     /** The remediation surface bar (default: `gitSurfaceBar(g, cwd)`). */
@@ -161,6 +162,17 @@ export declare function statusOf(c: Checking, latest: Latest | undefined, doctri
 export declare function humanGrantGap(latest: Latest | undefined, status: GateStatus): string | null;
 /** The issue's listing, re-read on `delays` until it holds every `expect` id, or `gate-receipt-unseen`. */
 export declare function readListing(input: Pick<CheckInput, "ep" | "issue" | "expect" | "expectDelaysMs" | "sleep" | "readRetry">): Promise<ReceiptListingRead>;
+/**
+ * Whether an open blocking ask applies to the check's target PR context.
+ * Without a target PR (issue-level check), every ask bound to the issue holds.
+ * With a target PR (`--pr <N>` or `gate ci`), asks scoped to another `binds.pr`
+ * (or another `binds.repo` when both repos are known) do not block sibling PRs,
+ * while issue-wide asks (no `binds.pr`) still hold.
+ */
+export declare function askMatchesPrContext(a: AskRow, target: {
+    readonly pr?: number | undefined;
+    readonly repo?: string | undefined;
+}): boolean;
 /** Judge every named gate, print one row each and the derived rows, and stop with `gate-check-failed` unless all pass. */
 export declare function checkGates(input: CheckInput): Promise<void>;
 export {};

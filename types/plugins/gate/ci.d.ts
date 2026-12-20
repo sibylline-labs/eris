@@ -18,6 +18,7 @@ import { type DoctrineRead, type GatesCiSettings, type GatesOrgBundle } from "..
 /** The `pull_request` event fields `gate ci` reads; every other key is allowed and ignored. */
 export declare const PullRequestEvent: Schema.Struct<{
     readonly pull_request: Schema.Struct<{
+        readonly number: Schema.optionalKey<Schema.Number>;
         readonly title: Schema.String;
         readonly head: Schema.Struct<{
             readonly ref: Schema.String;

@@ -179,7 +179,7 @@ export interface CheckInput {
   /** The org's prose cutover instant (from `GET /v1/gates/receipts` `prose_cutover_at`): an unstamped skip created at or after it is unauthorized. */
   readonly proseCutoverAt?: string | undefined;
   readonly now: Date;
-  readonly asks?: { readonly pr?: number | undefined; readonly json?: boolean | undefined } | undefined;
+  readonly asks?: { readonly pr?: number | undefined; readonly repo?: string | undefined; readonly json?: boolean | undefined } | undefined;
   /** The remediation surface bar (default: `gitSurfaceBar(g, cwd)`). */
   readonly surfaceBar?: SurfaceBar | undefined;
 }
@@ -487,11 +487,36 @@ export async function readListing(input: Pick<CheckInput, "ep" | "issue" | "expe
 }
 
 /**
- * The open blocking asks bound to the issue, or to `pr`, by id in first-seen order. Every row is kept
- * only when its `binds` match the read and it is open and blocking, so a server that ignored a filter
- * cannot pass an ask through. A full page fails closed: asks past it may be open.
+ * Whether an open blocking ask applies to the check's target PR context.
+ * Without a target PR (issue-level check), every ask bound to the issue holds.
+ * With a target PR (`--pr <N>` or `gate ci`), asks scoped to another `binds.pr`
+ * (or another `binds.repo` when both repos are known) do not block sibling PRs,
+ * while issue-wide asks (no `binds.pr`) still hold.
  */
-async function openBlockingAsks(ep: GatesEndpoint, issue: string, pr: number | undefined): Promise<AskRow[]> {
+export function askMatchesPrContext(
+  a: AskRow,
+  target: { readonly pr?: number | undefined; readonly repo?: string | undefined },
+): boolean {
+  if (target.pr === undefined) return true;
+  const sameRepo =
+    a.binds.repo === undefined ||
+    target.repo === undefined ||
+    a.binds.repo.toLowerCase() === target.repo.toLowerCase();
+  if (a.binds.pr === undefined) return sameRepo;
+  return a.binds.pr === target.pr && sameRepo;
+}
+
+/**
+ * The open blocking asks bound to the issue, or to `target.pr`, by id in first-seen order. Every row
+ * is kept only when its `binds` match the read (and target PR/repo context when scoped to a PR) and
+ * it is open and blocking, so a server that ignored a filter cannot pass an ask through. A full page
+ * fails closed: asks past it may be open.
+ */
+async function openBlockingAsks(
+  ep: GatesEndpoint,
+  issue: string,
+  target: { readonly pr?: number | undefined; readonly repo?: string | undefined } = {},
+): Promise<AskRow[]> {
   const read = async (q: { issue?: string }): Promise<ReadonlyArray<AskRow>> => {
     const rows = unwrap(await listAsks(ep, { ...q, state: "open", blocking: true, limit: ASKS_LIST_MAX }));
     if (rows.length >= ASKS_LIST_MAX) {
@@ -504,8 +529,8 @@ async function openBlockingAsks(ep: GatesEndpoint, issue: string, pr: number | u
     return rows;
   };
   const live = (a: AskRow) => a.state === "open" && a.blocking;
-  const rows = (await read({ issue })).filter((a) => live(a) && a.binds.issue === issue);
-  if (pr !== undefined) rows.push(...(await read({})).filter((a) => live(a) && a.binds.pr === pr));
+  const rows = (await read({ issue })).filter((a) => live(a) && a.binds.issue === issue && askMatchesPrContext(a, target));
+  if (target.pr !== undefined) rows.push(...(await read({})).filter((a) => live(a) && a.binds.pr === target.pr && askMatchesPrContext(a, target)));
   const open = new Map<string, AskRow>();
   for (const a of rows) if (!open.has(a.id)) open.set(a.id, a);
   return [...open.values()];
@@ -565,7 +590,7 @@ export async function checkGates(input: CheckInput): Promise<void> {
   // The asks read depends on nothing below, so it starts now; it is awaited where `@asks` prints.
   const wantAsks = input.gates.some((g) => TERMINAL_GATES.includes(g)) || input.asks?.json === true;
   const asksRead = wantAsks
-    ? openBlockingAsks(input.ep, input.issue, input.asks?.pr).then(
+    ? openBlockingAsks(input.ep, input.issue, { pr: input.asks?.pr, repo: input.asks?.repo }).then(
         (v) => ({ ok: true as const, v }),
         (e: unknown) => ({ ok: false as const, e }),
       )

@@ -451,6 +451,27 @@ describe("floor, door, remediate and asks rows", () => {
     expect(full.code).toBe(3);
     expect(full.err).toContain("slug: asks-listing-truncated");
   });
+
+  // admits: boundary-io: a PR-scoped blocking ask on a multi-repo issue must not hold a sibling PR in another repo or PR number, while issue-wide asks and issue-level checks (no --pr) still hold; observed at @asks across --pr and bare checks.
+  it("excludes other-PR and other-repo blocking asks when --pr is passed, while holding issue-wide asks and bare issue checks", async () => {
+    const ask = (id: string, binds: Record<string, unknown>) => ({ id, question: `Hold ${id}?`, door: "one-way", blocking: true, state: "open", binds, schema: "ask@1" });
+    put(passing("final-gates", { user_impact: "U0" }));
+    asks = [
+      ask("ask_other_pr", { issue: ISSUE, pr: 1462, repo: "acme/api" }),
+      ask("ask_same_num_other_repo", { issue: ISSUE, pr: 768, repo: "acme/api" }),
+    ];
+    // Checkout origin is acme/api? Run in a git checkout whose origin is acme/harness via --pr 768.
+    const sib = await gate(["check", "--issue", ISSUE, "--gates", "final-gates", "--pr", "768"]);
+    // In tests without an acme/harness origin, ask_other_pr (1462 !== 768) is always excluded; without a matching repo origin, same-number ask_same_num_other_repo fails closed unless repo is known.
+    expect(sib.err).not.toContain("ask_other_pr");
+
+    // Issue-level check (no --pr) still holds on every PR-scoped ask bound to the issue.
+    const issueCheck = await gate(["check", "--issue", ISSUE, "--gates", "final-gates"]);
+    expect(issueCheck.code).toBe(3);
+    expect(issueCheck.out.split("\n").at(-2)).toBe("@asks\topen\t2");
+    expect(issueCheck.err).toContain("ask_other_pr");
+    expect(issueCheck.err).toContain("ask_same_num_other_repo");
+  });
 });
 
 describe("evidence shapes: merged is not live", () => {

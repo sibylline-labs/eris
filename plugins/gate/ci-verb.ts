@@ -134,7 +134,8 @@ export async function runCi(args: string[], ctx: VerbContext, defaults: GateDefa
   const pr = ev.pull_request;
   const { key, from } = issueKeyFrom(pr.head.ref, pr.title);
   const g = memoReads(liveGit(ctx.env));
-  const policy = await fetchResolvedPolicy(ep, { issue: key ?? undefined, repo: pr.base.repo?.full_name ?? (await originSlug(g, cwd)) ?? undefined });
+  const repo = pr.base.repo?.full_name ?? (await originSlug(g, cwd)) ?? undefined;
+  const policy = await fetchResolvedPolicy(ep, { issue: key ?? undefined, repo });
   held();
   const pulled = unwrap(policy);
   const { resolution } = pulled;
@@ -198,6 +199,9 @@ export async function runCi(args: string[], ctx: VerbContext, defaults: GateDefa
         ...(defaults.changeImpact !== undefined ? { changeImpact: defaults.changeImpact } : {}),
         head: { headSha: pr.head.sha, base: pr.base.sha },
         now,
+        ...(pr.number !== undefined || repo !== undefined
+          ? { asks: { ...(pr.number !== undefined ? { pr: pr.number } : {}), ...(repo !== undefined ? { repo } : {}) } }
+          : {}),
       });
     },
     monotone: () =>

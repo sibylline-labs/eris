@@ -233,7 +233,11 @@ After the gate rows, in this order:
   `hand-off`, exit 3) until the violation is fixed or a human-granted `remediate` PASS clears the
   hand-off.
 - Naming `final-gates` (or with `--asks`): `@asks\t<clear|open>\t<n>`, the open blocking asks bound to
-  the issue (and, with `--pr <N>`, to that pull request). Any open one fails the check; an asks API
+  the issue (and, with `--pr <N>` or under `gate ci`, to that pull request). In a PR context (`--pr <N>`
+  or `gate ci` when the event carries `pull_request.number`), asks scoped to a different `binds.pr` (or
+  a different `binds.repo` when both repos are known) do not block sibling PRs on the same issue, while
+  issue-wide asks (no `binds.pr`) still block every PR and issue-level checks (no `--pr`) still hold on
+  every open blocking ask bound to the issue. Any matching open ask fails the check; an asks API
   that cannot be read fails it too, never reading as "no asks". `--asks` also prints the result as one
   JSON line.
 
