@@ -1722,7 +1722,7 @@ re-run. Exit 2.
 The runtime or Rex multiplexer failed to start, open, send to, or stop a session: `claude` exited
 non-zero, printed no `backgrounded · <id> · <name>` receipt, timed out, or could not run; or
 `--multiplexer rex` was asked while `rex` was absent, `< 1.0.0`, stopped, or the selected runtime had
-no attach command; or a `rex` control call (`session.create`, `session.new_window`, `send --submit`,
+no attach command; or a `rex` control call (`session.create`, `session.new_window`, `send`, `send-key enter`,
 `block close`, `focus`, `do session.select`) failed. A launch that had claimed the issue released the
 claim (`aborted`, the reason as its body) before failing. Fix what the detail names (the runtime CLI,
 Rex server or app, the working directory) and re-run. Exit 1.
