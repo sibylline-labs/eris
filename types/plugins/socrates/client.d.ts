@@ -24,7 +24,7 @@ import type * as Schema from "effect/Schema";
 import { type OrgSlug, type VerbContext } from "../../src/cli/gateway";
 import type { SocratesProblem } from "./socrates-contract.v1";
 /** The `docs/ERRORS.md` slugs the socrates plugin raises (`tests/errors-doc.test.ts`). */
-export type SocratesSlug = "socrates-unknown-verb" | "socrates-answers-invalid" | "socrates-flag-required" | "socrates-candidate-invalid" | "socrates-secret-detected" | "socrates-override-invalid" | "socrates-unreachable" | "socrates-not-entitled" | "socrates-refused" | "socrates-bad-response" | "socrates-not-a-repo" | "socrates-cursor-invalid" | "socrates-discover-invalid" | "socrates-repo-policy-invalid" | "socrates-repo-policy-looser" | "socrates-stamp-required" | "socrates-unfit-invalid" | "socrates-unfit-unsupported" | "socrates-evidence-file-invalid" | "socrates-evidence-invalid" | "socrates-policy-not-cached" | "socrates-ref-ambiguous" | "socrates-amend-invalid" | "socrates-amend-ignored" | "socrates-export-refused" | "socrates-export-drifted";
+export type SocratesSlug = "socrates-unknown-verb" | "socrates-answers-invalid" | "socrates-flag-required" | "socrates-candidate-invalid" | "socrates-secret-detected" | "socrates-override-invalid" | "socrates-unreachable" | "socrates-not-entitled" | "socrates-refused" | "socrates-bad-response" | "socrates-not-a-repo" | "socrates-cursor-invalid" | "socrates-discover-invalid" | "socrates-repo-policy-invalid" | "socrates-repo-policy-looser" | "socrates-stamp-required" | "socrates-unfit-invalid" | "socrates-unfit-unsupported" | "socrates-evidence-file-invalid" | "socrates-evidence-invalid" | "socrates-policy-not-cached" | "socrates-ref-ambiguous" | "socrates-amend-invalid" | "socrates-amend-ignored" | "socrates-export-refused" | "socrates-export-drifted" | "socrates-dream-failed" | "socrates-dream-pending";
 export interface SocratesDeps {
     home?: string;
     fetch?: typeof fetch;
@@ -36,6 +36,8 @@ export interface SocratesDeps {
     readStdin?: () => Promise<string>;
     /** Whether stdin is a terminal, checked before `--evidence-file -` reads it; `process.stdin.isTTY` when absent. */
     isStdinTTY?: () => boolean;
+    /** How `dream` waits between reads of a run; `Bun.sleep` when absent. */
+    sleep?: (ms: number) => Promise<void>;
 }
 /** Drop control characters, so text a server sent cannot drive the terminal. */
 export declare function printable(text: string): string;

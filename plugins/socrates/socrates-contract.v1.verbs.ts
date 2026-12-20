@@ -66,6 +66,8 @@ export const SOCRATES_ROUTES = {
   settings_canon: { method: "PUT", path: "/v1/socrates/settings/canon" },
   settings_enrolment: { method: "PUT", path: "/v1/socrates/settings/enrolment" },
   settings_projects: { method: "GET", path: "/v1/socrates/settings/projects" },
+  dream: { method: "POST", path: "/v1/socrates/dream" },
+  dream_get: { method: "GET", path: "/v1/socrates/dream/{run_id}" },
 } as const;
 
 export const SOCRATES_GATE_REASON_MAX_LENGTH = 500;
@@ -363,3 +365,47 @@ export const SocratesSettingsResult = Schema.Struct({
 });
 export type SocratesSettingsResult = typeof SocratesSettingsResult.Type;
 export const SocratesSettingsResponse = Schema.Union([SocratesSettingsResult, SocratesProblem]);
+
+// --- dream ------------------------------------------------------------------
+
+const EntryHash = Schema.String.check(Schema.isPattern(/^[0-9a-f]{8}$/, { expected: "8 lowercase hex characters" }));
+export const SocratesDreamAction = Schema.Literals(["retire", "demote", "fold"]);
+
+/** `dry_run` is required, so leaving it out never files. With `reset_tombstones` no audit runs. */
+export const SocratesDreamRequest = Schema.Struct({
+  schema_version: Version,
+  dry_run: Schema.Boolean,
+  team: Schema.optional(nonBlank(200)),
+  reset_tombstones: Schema.optional(Schema.Boolean),
+  hash: Schema.optional(EntryHash),
+}).check(Schema.makeFilter((r) => r.hash === undefined || r.reset_tombstones === true, { expected: "reset_tombstones with hash" }));
+export type SocratesDreamRequest = typeof SocratesDreamRequest.Type;
+
+export const SocratesDreamGetRequest = Schema.Struct({ run_id: Id });
+
+export const SocratesDreamProposal = Schema.Struct({
+  action: SocratesDreamAction,
+  entry: Id,
+  entry_hash: EntryHash,
+  doc: Schema.Struct({ tier: SocratesCanonTier, team_key: Schema.optional(Id), title: nonBlank(SOCRATES_DOC_TITLE_MAX_LENGTH), url: Url }),
+  to: Schema.optional(Schema.Struct({ kind: Schema.Literals(["canon", "lbd"]), name: nonBlank(SOCRATES_DOC_TITLE_MAX_LENGTH) })),
+  title: nonBlank(SOCRATES_TITLE_MAX_LENGTH),
+  statement: nonBlank(SOCRATES_STATEMENT_MAX_LENGTH),
+  reason: nonBlank(SOCRATES_STATEMENT_MAX_LENGTH),
+  evidence: Schema.Array(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(500))).check(Schema.isMaxLength(10)),
+  dormant: Schema.Boolean,
+  candidate_id: Schema.optional(Id),
+});
+
+export const SocratesDreamResult = Schema.Struct({
+  run_id: Schema.NullOr(Id),
+  status: Schema.Literals(["running", "done", "failed", "reset"]),
+  dry_run: Schema.Boolean,
+  code: Schema.optional(Key),
+  proposals: Schema.Array(SocratesDreamProposal).check(Schema.isMaxLength(100)),
+  suppressed: Schema.Array(Schema.Struct({ action: SocratesDreamAction, entry: Id, entry_hash: EntryHash, cooldown_until: IsoDatetime })).check(Schema.isMaxLength(500)),
+  tombstones_cleared: Schema.optional(NonNegativeInt),
+  contract_version: Version,
+});
+export type SocratesDreamResult = typeof SocratesDreamResult.Type;
+export const SocratesDreamResponse = Schema.Union([SocratesDreamResult, SocratesProblem]);

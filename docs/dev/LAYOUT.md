@@ -104,7 +104,7 @@ plugins/tpm/            # `eris tpm audit` (docs/TPM.md): index.ts (the manifest
                         #   other families), shared.ts (the finding builder and thresholds), olympus.ts (the signed-in
                         #   /v1/linear and /v1/socrates reads), local.ts (repos, gh PRs, Workbench sessions),
                         #   fakes.ts (builders for tests only)
-plugins/socrates/       # `eris socrates submit|classify|resolve|discover|consult|export-review|status|policy|evidence|settings`: index.ts (the manifest), submit.ts
+plugins/socrates/       # `eris socrates submit|classify|resolve|discover|consult|export-review|dream|status|policy|evidence|settings`: index.ts (the manifest), submit.ts
                         #   (submit, its unfit and stamp rules, and the group dispatch), client.ts (the credentialed GET,
                         #   POST or PUT every endpoint verb shares), classify.ts (local rubric scoring, HAL override
                         #   links), answers.ts (the --answer/--override parsers classify and submit share), policy.ts
