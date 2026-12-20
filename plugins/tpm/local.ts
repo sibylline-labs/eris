@@ -27,6 +27,8 @@ export interface LocalDeps {
   readonly home: string;
   /** Whether `eris socrates export-review --check` may run (it reads the signed-in org's Canon). */
   readonly signedIn: boolean;
+  /** The audited project's name, forwarded as `--project` so an org with several Socrates projects still checks. */
+  readonly socratesProject?: string;
 }
 
 export interface LocalRead {
@@ -60,7 +62,7 @@ async function visibilityOf(deps: LocalDeps, origin: string): Promise<TpmRepo["v
 
 async function reviewMdInSync(deps: LocalDeps, path: string): Promise<boolean | null> {
   if (!deps.signedIn) return null;
-  const r = await runErisVerb(["socrates", "export-review", "--out", join(path, "REVIEW.md"), "--check"], { env: { ...deps.env }, timeoutMs: DEADLINE_MS, cwd: path });
+  const r = await runErisVerb(["socrates", "export-review", ...(deps.socratesProject !== undefined ? ["--project", deps.socratesProject] : []), "--out", join(path, "REVIEW.md"), "--check"], { env: { ...deps.env }, timeoutMs: DEADLINE_MS, cwd: path });
   if (r.kind === "ok") return true;
   // Exit 1 also carries `socrates-refused` (several enrolled projects, no --project): that is a check
   // that did not run, never drift.

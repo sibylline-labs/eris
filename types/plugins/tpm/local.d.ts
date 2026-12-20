@@ -20,6 +20,8 @@ export interface LocalDeps {
     readonly home: string;
     /** Whether `eris socrates export-review --check` may run (it reads the signed-in org's Canon). */
     readonly signedIn: boolean;
+    /** The audited project's name, forwarded as `--project` so an org with several Socrates projects still checks. */
+    readonly socratesProject?: string;
 }
 export interface LocalRead {
     readonly repos: TpmRepo[];
