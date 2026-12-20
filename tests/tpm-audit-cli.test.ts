@@ -151,6 +151,7 @@ describe("eris tpm audit: signed in, against a loopback gateway", () => {
           return page("projects", [owned], truncate);
         }
         if (url.pathname === "/v1/linear/issues") return page("issues", [issue("ABC-1", "completed"), issue("ABC-2", "completed")]);
+        if (url.pathname === "/v1/socrates/consult") return Response.json({ type: "urn:hera:error:conflict", title: "conflict", status: 409, detail: "several projects are enrolled", code: "project_required" }, { status: 409, headers: { "content-type": "application/problem+json" } });
         if (url.pathname === "/v1/socrates/settings") return Response.json({ enrolment: { projects: [{ id: project.id }] } });
         if (url.pathname === "/v1/socrates/status") return Response.json({ pending_candidates: 0, open_epics: [{ epic: "ABC-9", project: project.name, open_children: 0 }] });
         return new Response("no", { status: 404 });
@@ -175,6 +176,17 @@ describe("eris tpm audit: signed in, against a loopback gateway", () => {
     expect(ids).toContain("socrates-graduation-pending Example project");
     expect(seen.length).toBeGreaterThan(0);
     expect(seen.every((s) => s.startsWith("GET "))).toBe(true);
+  });
+
+  // admits: boundary-io: an org with several Socrates projects refuses `export-review --check` (exit 1, socrates-refused); the audit must report that as an unchecked leg, never as review-md-drifted; observed as findings and skipped_legs in the JSON report.
+  it("does not report REVIEW.md drift when the export check was refused", async () => {
+    const sb = sandbox("eris-tpm-");
+    const repo = join(sb.dir, "repo");
+    gitRepo(repo, { reviewed: true });
+    const r = await sb.run(["tpm", "audit", "--project", project.id, "--output", "json"], { cwd: repo, env: signedIn() });
+    const out = report(r.stdout);
+    expect(out.findings.map((f) => f.id)).not.toContain("review-md-drifted");
+    expect(out.skipped_legs.map((l) => l.leg)).toContain("socrates");
   });
 
   // admits: integration: an initiative whose nested projects overflow one read is resolved from the paginated initiative and project lists, observed as a project finding under a sub-initiative and GET-only requests; passing a full Linear initiative URL strips to the slug before querying the gateway.

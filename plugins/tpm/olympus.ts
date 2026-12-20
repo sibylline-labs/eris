@@ -408,7 +408,8 @@ async function readProjects(gw: Gateway, want: (p: WireProj) => boolean, label: 
       if (idx >= chosen.length) return;
       const w = chosen[idx]!;
       let rows: TpmIssue[] = [];
-      if (w.status.type !== "completed" && w.status.type !== "canceled") {
+      // A Completed project keeps its recent shipped issues: the capture checks judge them after the project closes.
+      if (w.status.type !== "canceled") {
         const got = await readIssues(gw, w.id, captureDays, nowMs);
         if (!got.ok) {
           failed = got.failure;
