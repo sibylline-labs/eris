@@ -8,7 +8,8 @@ no Linear comment, no gate receipt, no git or GitHub change.
 
 ```
 eris tpm audit [--initiative <ref> | --project <ref> | --repo <path> | --snapshot <file>]
-               [--review-criteria <file>] [--closing-project <ref>]... [--strict] [--output json]
+               [--review-criteria <file>] [--closing-project <ref>]... [--exclude-project <ref>]... [--skip-review-files]
+               [--strict] [--output json]
 ```
 
 | Scope | What is read |
@@ -41,7 +42,11 @@ Deprioritised, Duplicate or Canceled with a one-line comment. A scope with no Tr
 raises nothing.
 
 A reference a check could not follow (a blocker or revisit key outside the scope) is listed under
-`unresolved`, never counted as a finding. `--closing-project` names a project about to be marked
+`unresolved`, never counted as a finding. `--exclude-project <ref>` (repeatable; a project id or exact name, case-insensitive) leaves out a lane another TPM owns:
+the project, its issues, its review Epics and its enrolment are removed before any check runs, so no
+finding about them is raised. A ref that matches nothing in the scope is listed under `unresolved`.
+`--skip-review-files` leaves out `review-gitattributes-missing`, `review-md-missing` and
+`review-md-drifted`, the review findings whose fix is an edit to a git file. `--closing-project` names a project about to be marked
 Completed, so Triage and deferred controls inside it are flagged before they are stranded.
 
 Thresholds come from the active doctrine posture's `policy.tpm` block (`pulse_days`,

@@ -5,6 +5,7 @@
  * Invariants:
  *  - findings come in family order (container, pulse, socrates, review, execution), each family in its
  *    checks' own order, and a finding repeated with the same id and ref is kept once;
+ *  - `excludeProjects` narrows the snapshot before any check reads it; `skipReviewFiles` filters the review findings after;
  *  - the Socrates family runs only when the snapshot carries a Socrates read;
  *  - a report past `TPM_LIMITS.findings` is refused (`truncated`), never cut, so a caller never prints
  *    part of an audit as the whole;
@@ -16,6 +17,10 @@ import { type TpmThresholds } from "./shared";
 export interface AuditOptions {
     readonly strict?: boolean;
     readonly closingProjects?: readonly string[];
+    /** Projects (id or exact name) whose findings are not wanted: another TPM owns the lane. */
+    readonly excludeProjects?: readonly string[];
+    /** Drop the review findings whose fix edits a git file (.gitattributes, REVIEW.md). */
+    readonly skipReviewFiles?: boolean;
 }
 export type AuditOutcome = {
     readonly ok: true;
@@ -26,4 +31,4 @@ export type AuditOutcome = {
     readonly findings: number;
 };
 export declare function thresholdsOf(policy: EffectiveTpmPolicy, opts?: AuditOptions): TpmThresholds;
-export declare function auditTpm(snapshot: TpmAuditSnapshot, policy: EffectiveTpmPolicy, now: Date, opts?: AuditOptions): AuditOutcome;
+export declare function auditTpm(input: TpmAuditSnapshot, policy: EffectiveTpmPolicy, now: Date, opts?: AuditOptions): AuditOutcome;

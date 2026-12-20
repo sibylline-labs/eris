@@ -60,11 +60,21 @@ export declare function tpmPlugin(defaults?: TpmDefaults): import("../../src/sdk
             readonly valueName: "ref";
             readonly summary: "A project about to be marked Completed (id or name); flags what would be stranded in it";
         }, {
+            readonly name: "--exclude-project";
+            readonly takesValue: true;
+            readonly repeatable: true;
+            readonly valueName: "ref";
+            readonly summary: "A project (id or exact name) another TPM owns; its issues, review Epics and findings are left out (repeatable)";
+        }, {
+            readonly name: "--skip-review-files";
+            readonly takesValue: false;
+            readonly summary: "Leave out the review findings that ask for git-file edits (.gitattributes, REVIEW.md)";
+        }, {
             readonly name: "--strict";
             readonly takesValue: false;
             readonly summary: "Exit 2 when any read leg was skipped";
         }];
-        readonly usage: "[--initiative <ref> | --project <ref> | --repo <path> | --snapshot <file>] [--review-criteria <file>] [--closing-project <ref>]... [--strict]";
+        readonly usage: "[--initiative <ref> | --project <ref> | --repo <path> | --snapshot <file>] [--review-criteria <file>] [--closing-project <ref>]... [--exclude-project <ref>]... [--skip-review-files] [--strict]";
     };
 }>;
 export declare const TPM_ROWS: {
@@ -110,11 +120,21 @@ export declare const TPM_ROWS: {
             readonly valueName: "ref";
             readonly summary: "A project about to be marked Completed (id or name); flags what would be stranded in it";
         }, {
+            readonly name: "--exclude-project";
+            readonly takesValue: true;
+            readonly repeatable: true;
+            readonly valueName: "ref";
+            readonly summary: "A project (id or exact name) another TPM owns; its issues, review Epics and findings are left out (repeatable)";
+        }, {
+            readonly name: "--skip-review-files";
+            readonly takesValue: false;
+            readonly summary: "Leave out the review findings that ask for git-file edits (.gitattributes, REVIEW.md)";
+        }, {
             readonly name: "--strict";
             readonly takesValue: false;
             readonly summary: "Exit 2 when any read leg was skipped";
         }];
-        readonly usage: "[--initiative <ref> | --project <ref> | --repo <path> | --snapshot <file>] [--review-criteria <file>] [--closing-project <ref>]... [--strict]";
+        readonly usage: "[--initiative <ref> | --project <ref> | --repo <path> | --snapshot <file>] [--review-criteria <file>] [--closing-project <ref>]... [--exclude-project <ref>]... [--skip-review-files] [--strict]";
     };
 };
 declare const _default: import("../../src/sdk").ErisPlugin<{
@@ -160,11 +180,21 @@ declare const _default: import("../../src/sdk").ErisPlugin<{
             readonly valueName: "ref";
             readonly summary: "A project about to be marked Completed (id or name); flags what would be stranded in it";
         }, {
+            readonly name: "--exclude-project";
+            readonly takesValue: true;
+            readonly repeatable: true;
+            readonly valueName: "ref";
+            readonly summary: "A project (id or exact name) another TPM owns; its issues, review Epics and findings are left out (repeatable)";
+        }, {
+            readonly name: "--skip-review-files";
+            readonly takesValue: false;
+            readonly summary: "Leave out the review findings that ask for git-file edits (.gitattributes, REVIEW.md)";
+        }, {
             readonly name: "--strict";
             readonly takesValue: false;
             readonly summary: "Exit 2 when any read leg was skipped";
         }];
-        readonly usage: "[--initiative <ref> | --project <ref> | --repo <path> | --snapshot <file>] [--review-criteria <file>] [--closing-project <ref>]... [--strict]";
+        readonly usage: "[--initiative <ref> | --project <ref> | --repo <path> | --snapshot <file>] [--review-criteria <file>] [--closing-project <ref>]... [--exclude-project <ref>]... [--skip-review-files] [--strict]";
     };
 }>;
 export default _default;

@@ -58,6 +58,8 @@ folder). JSON: `{ targets: [{ name, state, command }], folder?: { path, state } 
 
 All three take `--output json`.
 
+A build that mounts the status sub under another row name passes `statusRow` (`workbenchPlugin({ statusRow: "workbench agents" })`); its usage and refusals then name that row.
+
 ## What a session does
 
 `eris acp loop` sits between the worker and its runtime, passing every frame through, with these changes:

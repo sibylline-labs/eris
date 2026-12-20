@@ -20,6 +20,8 @@ export interface WorkbenchAgentChecks {
 
 export interface WorkbenchDefaults {
   readonly agents?: WorkbenchAgentChecks;
+  /** The row the `status` sub is mounted under when a build names it otherwise (`"workbench agents"`): usage and refusals say that name. */
+  readonly statusRow?: `workbench ${string}`;
 }
 
 const v = <const N extends `--${string}`>(name: N, summary: string, valueName: string) => ({ name, takesValue: true, summary, valueName }) as const;
