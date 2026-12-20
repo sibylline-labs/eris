@@ -31,7 +31,7 @@ nudge) or `operator-decision` (the operator decides).
 |---|---|
 | container | `container-complete-unclosed`, `container-status-work-mismatch`, `container-no-priority`, `container-missing-metadata` |
 | pulse | `pulse-missing`, `pulse-stale`, `pulse-missing-after-transition` |
-| socrates | `socrates-not-enrolled`, `socrates-capture-missing`, `socrates-capture-silent`, `socrates-capture-suspect`, `socrates-harmonize-owed`, `socrates-epic-ready-to-resolve`, `socrates-candidates-stuck`, `socrates-graduation-pending` |
+| socrates | `socrates-not-enrolled`, `socrates-capture-missing`, `socrates-capture-silent`, `socrates-capture-suspect`, `socrates-capture-overfiled`, `socrates-prd-unregistered`, `socrates-harmonize-owed`, `socrates-epic-ready-to-resolve`, `socrates-candidates-stuck`, `socrates-graduation-pending` |
 | review | `review-gitattributes-missing`, `review-md-missing`, `review-md-drifted`, `review-criteria-gap`, `review-policy-visibility-mismatch` |
 | execution | `parent-has-estimate`, `epic-straggler-held`, `stale-wip`, `stale-pr`, `stale-session`, `triage-inbox-nonzero`, `starvation-blocker-cleared`, `starvation-tail-idle`, `starvation-deferral-untriggered`, `starvation-deferral-expired`, `starvation-close-guard`, `starvation-triage-unabsorbed`, `starvation-priority-floor` |
 
@@ -39,6 +39,14 @@ nudge) or `operator-decision` (the operator decides).
 with its age, labels and priority. Triage is an inbox: move each issue out to Todo, Backlog,
 Deprioritised, Duplicate or Canceled with a one-line comment. A scope with no Triage issues
 raises nothing.
+
+`socrates-capture-overfiled` flags a review Epic holding more than two Load-Bearing Decision cards
+whose `Source` line names the same pull request: check the PRD is registered and re-read the capture
+brief. `socrates-prd-unregistered` flags an enrolled project with an Approved PRD and no issue titled
+`PRD authored: …`; file it once with `eris socrates submit --kind prd`. A snapshot carries Approved
+PRDs in `socrates.approved_prds`; without that field the check stays silent. `socrates-capture-suspect`
+does not fire when the `nothing to capture` comment cites a PRD id, since naming the PRD as owner is
+the normal result for a PR that implements a locked PRD.
 
 A reference a check could not follow (a blocker or revisit key outside the scope) is listed under
 `unresolved`, never counted as a finding. `--closing-project` names a project about to be marked

@@ -101,6 +101,30 @@ describe("review checks", () => {
   });
 });
 
+describe("Socrates over-filing and unregistered-PRD checks", () => {
+  const soc = (over: Partial<NonNullable<TpmAuditSnapshot["socrates"]>>) => ({ enrolled_project_ids: ["project-1"], epics: [], pending_candidates: 0, oldest_pending_at: null, ...over });
+  const card = (key: string, pr: string): TpmIssue =>
+    issue(key, { parent: "ABC-1", labels: ["Load-Bearing Decision"], description: `Body.\n\n* Kind: decision\n* Source: [github.com/o/r/pull/${pr}](<https://github.com/o/r/pull/${pr}>) · Evidence: x` });
+  const overfiled = (issues: TpmIssue[]) => ids(fakeSnapshot({ projects: [fakeProject(fresh)], socrates: soc({}), issues })).filter((f) => f.startsWith("socrates-capture-overfiled"));
+  const prd = { project_id: "project-1", title: "Example PRD", url: null };
+  const unregistered = (issues: TpmIssue[], approved = [prd]) => ids(fakeSnapshot({ projects: [fakeProject(fresh)], socrates: soc({ approved_prds: approved }), issues })).filter((f) => f.startsWith("socrates-prd-unregistered"));
+
+  // admits: algorithmic: the more-than-two-cards-from-one-PR threshold; three cards from one PR fire, two do not, and three cards across two PRs do not.
+  it("fires on a third decision card from one PR in one Epic only", () => {
+    expect(overfiled([card("A-1", "9"), card("A-2", "9"), card("A-3", "9")])).toEqual(["socrates-capture-overfiled ABC-1"]);
+    expect(overfiled([card("A-1", "9"), card("A-2", "9")])).toEqual([]);
+    expect(overfiled([card("A-1", "9"), card("A-2", "9"), card("A-3", "10")])).toEqual([]);
+  });
+
+  // admits: algorithmic: an Approved PRD with no `PRD authored:` issue fires and registering it clears it; no PRD read stays silent.
+  it("fires for an Approved PRD with no registered issue until one is filed", () => {
+    expect(unregistered([])).toEqual(["socrates-prd-unregistered Example project"]);
+    expect(unregistered([issue("A-9", { title: "PRD authored: Example", labels: ["PRD"] })])).toEqual([]);
+    expect(unregistered([], [])).toEqual([]);
+    expect(ids(fakeSnapshot({ projects: [fakeProject(fresh)], socrates: soc({}), issues: [] })).filter((f) => f.startsWith("socrates-prd-unregistered"))).toEqual([]);
+  });
+});
+
 describe("Socrates Epic checks", () => {
   const soc = (over: Partial<NonNullable<TpmAuditSnapshot["socrates"]>>) => ({ enrolled_project_ids: ["project-1"], epics: [], pending_candidates: 0, oldest_pending_at: null, ...over });
   const epic = (over: object) => ({ issue: "ABC-1", project_id: "project-1", day: "2026-12-13", open_children: 1, ...over });
