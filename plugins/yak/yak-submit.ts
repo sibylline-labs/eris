@@ -332,6 +332,13 @@ export const DEFAULT_SUBMIT_TIMEOUT_MS = 30_000;
 /** A receipt is four short fields. */
 const RECEIPT_MAX_BYTES = 64 * 1024;
 
+/**
+ * Where a yak is posted.
+ *
+ * @pragma:calls
+ *   calls: srn:entrypoint:olympus-gateway/yak
+ *   gated_by: srn:contract:olympus/object/token
+ */
 const YAKS_INGRESS_PATH = "/v1/yaks";
 
 /** Warn-class slugs (environment/config/transport — never the

@@ -153,6 +153,13 @@ const echoed = () => mandateContractMismatch("the mandate API answered with a bo
 /** An answer may carry only the one bearer it exists to return, in `field`; anything else naming a bearer is refused. */
 const withoutField = (data: object, field: string): unknown => Object.fromEntries(Object.entries(data).filter(([k]) => k !== field));
 
+/**
+ * The adapter over the mandate routes.
+ *
+ * @pragma:calls
+ *   calls: srn:entrypoint:olympus-gateway/mandate
+ *   gated_by: srn:contract:olympus/object/token
+ */
 function gatewayShape(opts: GatewayMandateOptions): MandateAdapterShape {
   const base = `${opts.baseUrl.replace(/\/+$/, "")}${MANDATES_PATH}`;
   const url = `${base}/use`;

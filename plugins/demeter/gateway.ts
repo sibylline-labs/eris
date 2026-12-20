@@ -46,8 +46,21 @@ import {
 } from "./contract";
 import { DemeterAdapter, type DemeterAdapterShape } from "./service";
 
+/**
+ * The runs and connectors API.
+ *
+ * @pragma:calls
+ *   calls: srn:entrypoint:olympus-gateway/demeter
+ *   gated_by: srn:contract:olympus/object/token
+ */
 export const DEMETER_PATH = "/v1/demeter";
-/** The one Linear label catalog the `eris login` bearer reaches; the yak product's route, on the same host. */
+/**
+ * The one Linear label catalog the `eris login` bearer reaches; the yak product's route, on the same host.
+ *
+ * @pragma:calls
+ *   calls: srn:entrypoint:olympus-gateway/yak
+ *   gated_by: srn:contract:olympus/object/token
+ */
 const LABEL_CATALOG_PATH = "/v1/yaks/discovery";
 const TIMEOUT_MS = 30_000;
 const REPLY_MAX_BYTES = 1024 * 1024;
@@ -103,6 +116,13 @@ const secretBody = (secret: Redacted.Redacted<string>): { readonly secret: strin
   secret: Redacted.value(secret),
 });
 
+/**
+ * The adapter's methods; the trigger and template routes are an org admin's.
+ *
+ * @pragma:calls
+ *   calls: srn:entrypoint:olympus-gateway/demeter-admin
+ *   gated_by: srn:contract:olympus/object/token
+ */
 function gatewayShape(opts: GatewayDemeterOptions): DemeterAdapterShape {
   const origin = opts.baseUrl.replace(/\/+$/, "");
   const base = `${origin}${DEMETER_PATH}`;
@@ -165,6 +185,13 @@ function gatewayShape(opts: GatewayDemeterOptions): DemeterAdapterShape {
   };
 }
 
+/**
+ * The live adapter, the GitHub connection routes included.
+ *
+ * @pragma:calls
+ *   calls: srn:entrypoint:olympus-gateway/demeter-github
+ *   gated_by: srn:contract:olympus/object/token
+ */
 export function gatewayDemeter(opts: GatewayDemeterOptions): Layer.Layer<DemeterAdapter> {
   return Layer.succeed(DemeterAdapter, gatewayShape(opts));
 }

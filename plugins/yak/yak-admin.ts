@@ -195,6 +195,13 @@ export const home = (ctx: VerbContext, deps: AdminDeps) => deps.home ?? ctx.env.
 
 /** The org's status, or null when it could not be read: the parked-yak check
  *  after a submit (./yak.ts) calls it and stays silent on null. */
+/**
+ * The org's intake status.
+ *
+ * @pragma:calls
+ *   calls: srn:entrypoint:olympus-gateway/yak
+ *   gated_by: srn:contract:olympus/object/token
+ */
 export async function readStatus(url: string, token: string, deps: AdminDeps): Promise<YakStatus | null> {
   const got = await request({ url: url.replace(/\/+$/, ""), token }, "GET", "/v1/yaks/status", YakStatus, deps);
   return got.ok ? got.value : null;
@@ -204,6 +211,13 @@ export async function readStatus(url: string, token: string, deps: AdminDeps): P
 const OrgMe = openStruct({ orgId: Schema.String, memberId: Schema.String, role: Schema.String });
 export type OrgMe = typeof OrgMe.Type;
 
+/**
+ * The signed-in org.
+ *
+ * @pragma:calls
+ *   calls: srn:entrypoint:olympus-gateway/org
+ *   gated_by: srn:contract:olympus/object/token
+ */
 export async function readOrgMe(url: string, token: string, deps: AdminDeps): Promise<Outcome<OrgMe>> {
   return request({ url: url.replace(/\/+$/, ""), token }, "GET", "/v1/org/me", OrgMe, deps);
 }

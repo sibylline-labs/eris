@@ -82,6 +82,13 @@ export function unsubscribeRefusal(err: HttpFailure): ErisError {
   });
 }
 
+/**
+ * Remove a machine's subscriber row.
+ *
+ * @pragma:calls
+ *   calls: srn:entrypoint:olympus-gateway/bus
+ *   gated_by: srn:contract:olympus/object/token
+ */
 export async function runBusUnsubscribe(args: string[], ctx: VerbContext): Promise<number> {
   const a = readVerbArgs("bus unsubscribe", args, ctx, { help: HELP });
   if (a === null) return 0;

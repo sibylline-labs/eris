@@ -19,6 +19,10 @@ export declare function leaseRefusal(err: HttpFailure): ErisError;
  * Mint one lease on the `eris login` bearer (`POST /v1/bus/leases`): the minted lease, its id and
  * expiry, and the gateway origin it was minted against (the only origin it may be
  * sent to).
+ *
+ * @pragma:calls
+ *   calls: srn:entrypoint:olympus-gateway/bus
+ *   gated_by: srn:contract:olympus/object/token
  */
 export declare const mintLease: (env: Readonly<Record<string, string | undefined>>, home: string, input: {
     readonly can_subscribe: readonly string[];

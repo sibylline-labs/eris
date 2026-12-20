@@ -112,6 +112,13 @@ export interface PublishOut {
   readonly stdout: (text: string) => void;
 }
 
+/**
+ * Publish one channel message.
+ *
+ * @pragma:calls
+ *   calls: srn:entrypoint:olympus-gateway/bus
+ *   gated_by: srn:contract:olympus/object/token
+ */
 export const publishChannel = fn("BusCli.publish")(function* (ctx: PublishCtx, out: PublishOut, msg: ChannelPublish) {
   const screened = screenPublish({
     channel: BUS_CHANNEL_SCHEMA,

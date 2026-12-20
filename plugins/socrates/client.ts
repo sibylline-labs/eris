@@ -181,7 +181,13 @@ export async function socratesEndpoint(ctx: VerbContext, deps: SocratesDeps): Pr
   return { base: bearer.value.url.replace(/\/+$/, ""), token: bearer.value.token };
 }
 
-/** Send the call (a POST unless the call says GET or PUT) with the endpoint's bearer and return the decoded outcome: the reply, or the gateway's refusal. */
+/**
+ * Send the call (a POST unless the call says GET or PUT) with the endpoint's bearer and return the decoded outcome: the reply, or the gateway's refusal.
+ *
+ * @pragma:calls
+ *   calls: srn:entrypoint:olympus-gateway/socrates
+ *   gated_by: srn:contract:olympus/object/token
+ */
 export async function sendSocrates<T extends object>(ctx: VerbContext, deps: SocratesDeps, endpoint: SocratesEndpoint, call: SocratesCall<T>): Promise<SocratesOutcome<T>> {
   const query = call.method === "GET" ? new URLSearchParams(call.query).toString() : "";
   const url = `${endpoint.base}${call.path}${query === "" ? "" : `?${query}`}`;

@@ -30,6 +30,13 @@ import plugin from "./index";
 // A `…Slug`-named union: `tests/errors-doc.test.ts` harvests its members.
 export type YakReportsSlug = "yak-reports-forbidden" | "yak-reports-unavailable" | "yak-reports-unconfigured" | "vendor-report-not-found";
 
+/**
+ * The vendor report routes.
+ *
+ * @pragma:calls
+ *   calls: srn:entrypoint:olympus-gateway/yak
+ *   gated_by: srn:contract:olympus/object/token
+ */
 const REPORTS_PATH = "/v1/yaks/vendor-reports";
 
 const VendorReports = Schema.Struct({
