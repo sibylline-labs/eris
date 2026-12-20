@@ -1243,6 +1243,21 @@ The endpoint answered with a problem+json error carrying a subscribe link
 entitlement has lapsed. The `fix:` line is the link. Fix: subscribe through
 it, then run the command again.
 
+### socrates-dream-failed
+
+`eris socrates dream` started, or read, a Canon dream that failed; the line
+carries the endpoint's code for it and nothing was filed. `agent_budget_tripped`
+is the org's daily limit on dreams: run it again tomorrow. `agent_disabled`
+means the org's inference is off. Fix: for any other code, run the command
+again; if it fails again, ask whoever runs the endpoint to read its logs for the
+run id.
+
+### socrates-dream-pending
+
+`eris socrates dream` waited 12 minutes and the run had not finished. The run
+goes on at the endpoint. Fix: run the `eris socrates dream --run <id>` the block
+prints, which reads that run and starts no other.
+
 ### socrates-export-drifted
 
 `eris socrates export-review --check --out <path>` found the file out of step

@@ -66,6 +66,8 @@ const MESSAGES: Record<string, { request?: Schema.Top; response: Schema.Top }> =
   settings_canon: { request: Verbs.SocratesSettingsCanonRequest, response: Verbs.SocratesSettingsWriteResponse },
   settings_enrolment: { request: Verbs.SocratesSettingsEnrolmentRequest, response: Verbs.SocratesSettingsEnrolmentResponse },
   settings_projects: { response: Verbs.SocratesSettingsProjectsResponse },
+  dream: { request: Verbs.SocratesDreamRequest, response: Verbs.SocratesDreamResponse },
+  dream_get: { request: Verbs.SocratesDreamGetRequest, response: Verbs.SocratesDreamResponse },
 };
 
 describe("the contract v1 routes beyond submit, against the shared golden file", () => {

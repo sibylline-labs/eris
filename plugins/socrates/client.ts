@@ -55,7 +55,9 @@ export type SocratesSlug =
   | "socrates-amend-invalid"
   | "socrates-amend-ignored"
   | "socrates-export-refused"
-  | "socrates-export-drifted";
+  | "socrates-export-drifted"
+  | "socrates-dream-failed"
+  | "socrates-dream-pending";
 
 const REQUEST_TIMEOUT_MS = 30_000;
 /** A consulted doc holds up to 1,000,000 characters; escaped JSON of one stays under this. */
@@ -72,6 +74,8 @@ export interface SocratesDeps {
   readStdin?: () => Promise<string>;
   /** Whether stdin is a terminal, checked before `--evidence-file -` reads it; `process.stdin.isTTY` when absent. */
   isStdinTTY?: () => boolean;
+  /** How `dream` waits between reads of a run; `Bun.sleep` when absent. */
+  sleep?: (ms: number) => Promise<void>;
 }
 
 /** Drop control characters, so text a server sent cannot drive the terminal. */
