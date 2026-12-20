@@ -576,7 +576,7 @@ describe("the parked-yak WARN on a delivered yak", () => {
 
   it("a vendor yak reads no status: the caller's config is not its destination", async () => {
     /** When a vendor report checks the caller's org, an unconfigured workspace gets a false parked WARN on a yak that files fine. */
-    const r = await yak([...FILE, "--vendor"]);
+    const r = await yak(["issue", "--summary", "eris yak status misreads a parked org", "--body", "b", "--vendor"]);
     expect(r).toEqual({ rc: 0, stdout: "recorded: obs-1\n", stderr: "" });
     expect(requests.map((q) => `${q.method} ${q.path}`)).toEqual(["POST /v1/yaks"]);
   });

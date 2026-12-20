@@ -80,7 +80,7 @@ export declare function yakPlugin(opts?: YakPluginOptions): import("../../src/sd
         }, {
             readonly name: "--vendor";
             readonly takesValue: false;
-            readonly summary: "File a report about eris itself into the vendor's tracker, not your workspace";
+            readonly summary: "File a report about eris itself (an eris verb or a file under ~/.eris/harness, named in the report) into the vendor's tracker, not your workspace";
         }];
         readonly example: "eris yak fatal --summary \"every eris command exits 1 before it runs\" --body \"eris --version prints a stack trace on this machine\"";
     };
@@ -132,7 +132,7 @@ export declare function yakPlugin(opts?: YakPluginOptions): import("../../src/sd
         }, {
             readonly name: "--vendor";
             readonly takesValue: false;
-            readonly summary: "File a report about eris itself into the vendor's tracker, not your workspace";
+            readonly summary: "File a report about eris itself (an eris verb or a file under ~/.eris/harness, named in the report) into the vendor's tracker, not your workspace";
         }];
         readonly example: "eris yak issue --summary \"a hook blocks a legal edit\" --body \"the pre-edit hook refused a change the rule allows\" --repro \"<the command>\"";
     };
@@ -184,7 +184,7 @@ export declare function yakPlugin(opts?: YakPluginOptions): import("../../src/sd
         }, {
             readonly name: "--vendor";
             readonly takesValue: false;
-            readonly summary: "File a report about eris itself into the vendor's tracker, not your workspace";
+            readonly summary: "File a report about eris itself (an eris verb or a file under ~/.eris/harness, named in the report) into the vendor's tracker, not your workspace";
         }];
         readonly example: "eris yak suggest --summary \"a --dry-run flag for eris yak\" --body \"I wanted to see the payload before it was sent\"";
     };
@@ -603,7 +603,7 @@ declare const _default: import("../../src/sdk").ErisPlugin<{
         }, {
             readonly name: "--vendor";
             readonly takesValue: false;
-            readonly summary: "File a report about eris itself into the vendor's tracker, not your workspace";
+            readonly summary: "File a report about eris itself (an eris verb or a file under ~/.eris/harness, named in the report) into the vendor's tracker, not your workspace";
         }];
         readonly example: "eris yak fatal --summary \"every eris command exits 1 before it runs\" --body \"eris --version prints a stack trace on this machine\"";
     };
@@ -655,7 +655,7 @@ declare const _default: import("../../src/sdk").ErisPlugin<{
         }, {
             readonly name: "--vendor";
             readonly takesValue: false;
-            readonly summary: "File a report about eris itself into the vendor's tracker, not your workspace";
+            readonly summary: "File a report about eris itself (an eris verb or a file under ~/.eris/harness, named in the report) into the vendor's tracker, not your workspace";
         }];
         readonly example: "eris yak issue --summary \"a hook blocks a legal edit\" --body \"the pre-edit hook refused a change the rule allows\" --repro \"<the command>\"";
     };
@@ -707,7 +707,7 @@ declare const _default: import("../../src/sdk").ErisPlugin<{
         }, {
             readonly name: "--vendor";
             readonly takesValue: false;
-            readonly summary: "File a report about eris itself into the vendor's tracker, not your workspace";
+            readonly summary: "File a report about eris itself (an eris verb or a file under ~/.eris/harness, named in the report) into the vendor's tracker, not your workspace";
         }];
         readonly example: "eris yak suggest --summary \"a --dry-run flag for eris yak\" --body \"I wanted to see the payload before it was sent\"";
     };

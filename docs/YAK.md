@@ -55,14 +55,34 @@ eris yak <issue|suggest|fatal>
   --repo <owner/name>                           optional, repeatable, ≤ 200 chars each,
                                                 ≤ 20 total — see below
   --no-redact                                   skip the secret-scrub pass (loud warning)
-  --vendor                                      file into the vendor's tracker, not your
-                                                workspace — see below
+  --vendor                                      file a report about an eris verb or a
+                                                ~/.eris/harness file into the vendor's
+                                                tracker, not your workspace — see below
 ```
 
 `--vendor` sends the submission with `route: "vendor"`: a report about eris
 itself, which files into the eris project's own tracker instead of the
 caller's workspace. `eris socrates submit --allow-redaction` uses it to report
 each redaction override. The route is not an input to the idempotency key.
+
+`--vendor` is for an obstacle eris owns: an `eris` verb, or a skill, rule, hook
+or agent file under `~/.eris/harness`. It is not for your repo's own tooling,
+even when that tooling is a skill or prompt that sits beside the harness:
+
+| The obstacle | Route |
+|---|---|
+| `eris config pull` errors; a skill under `~/.eris/harness/skills/` names a flag `eris` rejects | `--vendor` |
+| a repo-local skill (a `<repo>-mode` skill in the repo's `.claude/skills/`) names the wrong linter | no flag |
+| a repo prompt template names a slash command the repo never installed | no flag |
+| a repo helper CLI (a `wt` worktree script) puts a directory in the wrong place | no flag |
+
+Before it reads a credential, `eris yak` checks a `--vendor` report names eris:
+the word `eris` must appear in `--summary`, the body, the evidence or `--repro`
+(an `eris` verb, or a path under `~/.eris/`). A report that names none of them
+is refused, exit 1, slug
+[`yak-vendor-unowned`](ERRORS.md#yak-vendor-unowned), and nothing is sent.
+Check where the failing file or binary comes from; if it is eris's, name it in
+the report.
 
 `--body-file -` and `--evidence-file -` are mutually exclusive — there is only
 one stdin. `--body-file -` with no pipe fails immediately (`yak-stdin-is-a-tty`)
