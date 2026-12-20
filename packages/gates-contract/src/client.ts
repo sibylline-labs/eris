@@ -20,7 +20,7 @@ import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import { HeraHttp, RateLimitedError } from "@sibylline-labs/hera/http";
-import { bundleChanges, computeGatesBundleSha, decodeOrgBundleStrict, GATES_POLICY_CONTRACT_VERSION, GatesBundleSha, type GatesOrgBundle, GatesPolicyReply, GatesResolveReply, GatesSettings, GatesSettingsReply } from "./bundle";
+import { bundleChanges, computeGatesBundleSha, decodeOrgBundleStrict, GATES_POLICY_CONTRACT_VERSION, GATES_SETTINGS_VERSION_UNSUPPORTED, GatesBundleSha, type GatesOrgBundle, GatesPolicyReply, GatesResolveReply, GatesSettings, GatesSettingsWireReply, openGatesSettings } from "./bundle";
 import { decodeResult } from "./decode";
 import {
   LINEAR_PATH,
@@ -310,6 +310,26 @@ async function getJson<S extends Schema.Top>(ep: GatesEndpoint, path: string, wh
   return ok2xx(a.value) ? decoded(a.value, what, schema) : fail(storeRefusal(a.value, what));
 }
 
+/** The org settings read, opened: settings ahead of this build are refused naming the version and the eris that reads it. */
+async function getSettings(ep: GatesEndpoint): Promise<Outcome<{ readonly settings: GatesSettings; readonly bundle_sha: GatesBundleSha }>> {
+  const what = "the org settings read";
+  const reply = await getJson(ep, SETTINGS_PATH, what, GatesSettingsWireReply, POLICY_REPLY_MAX_BYTES);
+  if (!reply.ok) return reply;
+  const opened = openGatesSettings(reply.value.settings, reply.value.settings_version);
+  if (opened._tag === "current") return succeed({ settings: opened.settings, bundle_sha: reply.value.bundle_sha });
+  if (opened._tag === "ahead") {
+    const min = reply.value.min_eris;
+    return fail(
+      failure(
+        "gate-contract-mismatch",
+        `the org's Gates settings need settings version ${opened.needs}, and this eris reads up to ${opened.supports}${min === undefined ? "" : ` (eris ${min} or later reads version ${opened.needs})`}`,
+        min === undefined ? "No eris release reads these settings yet: ask the org admin to unset the newer setting, or wait for a release that reads it." : `Update eris to ${min} or later ('eris update').`,
+      ),
+    );
+  }
+  return fail(mismatch(`the gateway answered ${what} with settings the gates contract does not describe`));
+}
+
 /** The org's policy bundle and settings, as one sha-verified pair. */
 export interface PulledPolicy {
   readonly bundle: GatesOrgBundle;
@@ -327,7 +347,7 @@ export async function fetchOrgPolicy(ep: GatesEndpoint): Promise<Outcome<PulledP
   for (let attempt = 0; attempt < 2; attempt++) {
     const [policy, settings] = await Promise.all([
       getJson(ep, POLICY_PATH, "the org policy read", GatesPolicyReply, POLICY_REPLY_MAX_BYTES),
-      getJson(ep, SETTINGS_PATH, "the org settings read", GatesSettingsReply, POLICY_REPLY_MAX_BYTES),
+      getSettings(ep),
     ]);
     if (!policy.ok) return policy;
     if (!settings.ok) return settings;
@@ -385,7 +405,7 @@ export async function fetchResolvedPolicy(ep: GatesEndpoint, at: { readonly issu
   for (let attempt = 0; attempt < 2; attempt++) {
     const [answer, settings] = await Promise.all([
       exchange(ep, { method: "GET", path: `${POLICY_RESOLVE_PATH}?${query}`, what, maxBytes: POLICY_REPLY_MAX_BYTES }),
-      getJson(ep, SETTINGS_PATH, "the org settings read", GatesSettingsReply, POLICY_REPLY_MAX_BYTES),
+      getSettings(ep),
     ]);
     if (!answer.ok) return answer;
     if (answer.value.status === 404 && answer.value.code === "not_found") {
@@ -485,6 +505,13 @@ const SETTINGS_TARGET: SaveTarget = {
 function pushRefusal(a: Answer, sent: boolean, t: SaveTarget = POLICY_TARGET): ContractFailure | null {
   const { status, code } = a;
   const again = `rerun with ERIS_GATES_APPROVAL=<handle> ${t.cmd} (the approval lasts 5 minutes and covers one save)`;
+  if (code === GATES_SETTINGS_VERSION_UNSUPPORTED) {
+    return failure(
+      "doctrine-push-refused",
+      `the gateway refused the ${t.noun} save: the org's stored settings are newer than the gateway reads (HTTP ${status}, ${code})`,
+      "The gateway is running an older build than the settings the org stored. Retry once it is updated, or save the settings again from 'eris doctrine settings set'.",
+    );
+  }
   if (status === 403 && code === "policy_widening_requires_passkey") {
     return failure(
       "doctrine-push-needs-approval",

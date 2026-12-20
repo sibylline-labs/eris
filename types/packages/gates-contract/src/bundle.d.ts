@@ -12,6 +12,8 @@
  *    a save and to compute on a read: this package resolves no scope (client.ts names the ones that may
  *    govern, `governingScopes`).
  *  - `bundle_sha` is taken over the decoded values, so keys a lax decode dropped never reach it.
+ *  - Settings have versions: a stated `settings_version` only picks the wording of a refusal; a value is
+ *    accepted by a strict decode and a bundle by its recomputed `bundle_sha`.
  *  - `renderBundle` is a byte contract: every eris build writes the same files for the same bundle,
  *    so builds on one machine share one tree. `bundleFromFiles` reads those files back to the
  *    bundle they were rendered from.
@@ -532,8 +534,9 @@ export type GatesCiSettings = typeof GatesCiSettings.Type;
 export declare const GATES_APPROVAL_TTL_MIN_S = 60;
 export declare const GATES_APPROVAL_TTL_MAX_S = 3600;
 export declare const GATES_APPROVAL_TTL_DEFAULT_S = 300;
-/** The org's Gates settings. */
+/** The org's Gates settings: the newest shape. */
 export declare const GatesSettings: Schema.Struct<{
+    readonly approval_ttl_seconds: Schema.optionalKey<Schema.Number>;
     readonly skills_repo: Schema.optionalKey<Schema.String>;
     readonly staleness: Schema.Literals<readonly ["soft", "hard"]>;
     readonly ci: Schema.Struct<{
@@ -542,9 +545,44 @@ export declare const GatesSettings: Schema.Struct<{
         readonly bot_allowlist: Schema.$Array<Schema.String>;
     }>;
     readonly spend_cap_calls: Schema.optionalKey<Schema.Number>;
-    readonly approval_ttl_seconds: Schema.optionalKey<Schema.Number>;
 }>;
 export type GatesSettings = typeof GatesSettings.Type;
+export interface GatesSettingsShape {
+    readonly version: number;
+    readonly schema: Schema.Decoder<Partial<GatesSettings>>;
+    /** The first published eris that reads this version, or null while none does. */
+    readonly min_eris: string | null;
+}
+/** Every settings shape, oldest first. The last one is `GatesSettings`. */
+export declare const GATES_SETTINGS_VERSIONS: readonly [GatesSettingsShape, ...GatesSettingsShape[]];
+/** The newest settings version this build reads. */
+export declare const GATES_SETTINGS_VERSION: number;
+/** The refusal code a Gates server answers a policy save with when the stored settings are ahead of it. */
+export declare const GATES_SETTINGS_VERSION_UNSUPPORTED: "settings_version_unsupported";
+/** The lowest version whose shape holds every key `settings` sets. */
+export declare const gatesSettingsVersionOf: (settings: GatesSettings) => number;
+/** The fields a settings reply carries beside `settings`: the version it needs, and the eris that reads it when one is published. */
+export declare function gatesSettingsNeeds(settings: GatesSettings): {
+    readonly settings_version: number;
+    readonly min_eris?: string;
+};
+export type OpenedGatesSettings = 
+/** Every key is known. A client still checks `bundle_sha` over `settings`. */
+{
+    readonly _tag: "current";
+    readonly settings: GatesSettings;
+}
+/** The value needs a newer build. `known` is the part this build reads: never hash it, save it, or treat it as the org's whole settings. */
+ | {
+    readonly _tag: "ahead";
+    readonly needs: number;
+    readonly supports: number;
+    readonly known: GatesSettings;
+} | {
+    readonly _tag: "invalid";
+};
+/** Read `raw` settings from a reply, with the `settings_version` stated beside them. */
+export declare function openGatesSettings(raw: unknown, stated?: number | null): OpenedGatesSettings;
 /** `GET /v1/gates/policy`. */
 export declare const GatesPolicyReply: Schema.Struct<{
     readonly contract: Schema.Literal<"gates-contract/v1.5">;
@@ -829,10 +867,11 @@ export declare const GatesResolveReply: Schema.Struct<{
     }>;
 }>;
 export type GatesResolveReply = typeof GatesResolveReply.Type;
-/** `GET /v1/gates/settings`. */
+/** `GET /v1/gates/settings`, as a server sends it. */
 export declare const GatesSettingsReply: Schema.Struct<{
     readonly contract: Schema.Literal<"gates-contract/v1.5">;
     readonly settings: Schema.Struct<{
+        readonly approval_ttl_seconds: Schema.optionalKey<Schema.Number>;
         readonly skills_repo: Schema.optionalKey<Schema.String>;
         readonly staleness: Schema.Literals<readonly ["soft", "hard"]>;
         readonly ci: Schema.Struct<{
@@ -841,11 +880,25 @@ export declare const GatesSettingsReply: Schema.Struct<{
             readonly bot_allowlist: Schema.$Array<Schema.String>;
         }>;
         readonly spend_cap_calls: Schema.optionalKey<Schema.Number>;
-        readonly approval_ttl_seconds: Schema.optionalKey<Schema.Number>;
     }>;
+    /** The settings version the reply needs (`gatesSettingsNeeds`). Absent from a server that predates it. */
+    readonly settings_version: Schema.optionalKey<Schema.Number>;
+    /** The first published eris that reads `settings_version`. Absent while none does. */
+    readonly min_eris: Schema.optionalKey<Schema.String>;
     readonly bundle_sha: Schema.String;
 }>;
 export type GatesSettingsReply = typeof GatesSettingsReply.Type;
+/** `GET /v1/gates/settings`, as a client reads it: `settings` stays undecoded until `openGatesSettings` has judged it. */
+export declare const GatesSettingsWireReply: Schema.Struct<{
+    readonly contract: Schema.Literal<"gates-contract/v1.5">;
+    readonly settings: Schema.Unknown;
+    /** The settings version the reply needs (`gatesSettingsNeeds`). Absent from a server that predates it. */
+    readonly settings_version: Schema.optionalKey<Schema.Number>;
+    /** The first published eris that reads `settings_version`. Absent while none does. */
+    readonly min_eris: Schema.optionalKey<Schema.String>;
+    readonly bundle_sha: Schema.String;
+}>;
+export type GatesSettingsWireReply = typeof GatesSettingsWireReply.Type;
 /** Deterministic JSON: object keys sorted, `undefined` members dropped, `undefined` array slots as `null`. */
 export declare function canonicalJson(value: unknown): string;
 /** The 12-hex `bundle_sha`: SHA-256 over the canonical JSON of `{ bundle, settings }`, first 12 lowercase hex. */
