@@ -234,6 +234,29 @@ describe("record and check round trip", () => {
     expect(ids.length).toBe(2);
     expect(ids[0]).toBe(ids[1]!);
   });
+
+  // admits: boundary-io: a plain gate record without --artifact or --review-report must refuse before sending, and its help and fix synopsis must match that contract rather than advertising [--artifact <path>] as optional.
+  it("refuses a plain record missing --artifact and states the requirement in help and fix lines", async () => {
+    const synopsis = "(--artifact <path> | --review-report <file>...)";
+    const missing = await gate(["record", "revert-path", "--issue", ISSUE, "--verdict", "PASS", "--evidence", "revert passed"]);
+    expect(missing.code).toBe(1);
+    expect(missing.err).toContain("ERROR gate record: missing --artifact");
+    expect(missing.err).toContain("slug: gate-usage");
+    expect(missing.err).toContain(synopsis);
+    expect(missing.err).not.toContain("[--artifact <path>]");
+    expect(posts()).toEqual([]);
+
+    const groupHelp = await gate(["--help"]);
+    expect(groupHelp.code).toBe(0);
+    expect(groupHelp.out).toContain(synopsis);
+    expect(groupHelp.out).not.toContain("[--artifact <path>]");
+
+    const recordHelp = await gate(["record", "--help"]);
+    expect(recordHelp.code).toBe(0);
+    expect(recordHelp.out).toContain(synopsis);
+    expect(recordHelp.out).toContain("Required unless --review-report is passed (defaults to the first report).");
+    expect(recordHelp.out).not.toContain("[--artifact <path>]");
+  });
 });
 
 describe("check statuses", () => {
