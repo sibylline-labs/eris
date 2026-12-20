@@ -80,12 +80,19 @@ export type SurgeryOp =
     section: string | null;
     entryMd: string;
 }
-/** Move entry `targetId` from `## Current` to the top of `## Superseded` (optionally re-rendered), then append `newEntryMd` to Current. */
+/**
+ * Move entry `targetId` out of the active section that holds it to the top of `## Superseded`, re-rendered as
+ * `supersededEntryMd` when given, with its `superseded-by:` field set to `supersededBy` when given. `newEntryMd`,
+ * the entry that replaces it, goes to the top of `section` (the target's own section when omitted); without one the
+ * entry is retired, and an entry already under `## Superseded` is skipped.
+ */
  | {
     op: "supersede_entry";
     targetId: string;
-    newEntryMd: string;
+    newEntryMd?: string;
+    section?: string;
     supersededEntryMd?: string;
+    supersededBy?: string;
 }
 /** Replace the narrative under `section` (up to the next heading or `---`). */
  | {
@@ -207,6 +214,31 @@ interface Block {
 export declare function sections(lines: string[]): Section[];
 /** Entry blocks in `[start, end)`: an optional anchor line, a top-level bullet, and every indented or comment line after it. */
 export declare function blocks(lines: string[], start: number, end: number): Block[];
+/** An entry as a doc holds it: its block, the section it sits in, and whether it is in force there. */
+export interface HeldEntry {
+    readonly md: string;
+    readonly section: string;
+    readonly active: boolean;
+}
+/** The entry `id` names: the one in force, else the newest one under `## Superseded`, else null. An ID two active entries share is refused. */
+export declare function findEntry(body: string, id: string, identity: EntryIdentity): {
+    ok: true;
+    entry: HeldEntry | null;
+} | Refused;
+/**
+ * The copy of entry block `md` another doc takes: every field kept, in force again (`superseded-by: -`), and a
+ * `demoted-from:` field naming where it came from. `handleId` gives it a readable ID of the destination's, in place
+ * of any it had; without one it keeps its own. `from` is one line.
+ */
+export declare function demotedEntryMd(md: string, { from, handleId }: {
+    readonly from: string;
+    readonly handleId?: string;
+}): string;
+/** The entry `md` that folds the entry `foldedMd`, known as `foldedId`, into one: a `folds:` field names it and each issue an amendment on it was resolved on. */
+export declare function foldedEntryMd(md: string, folded: {
+    readonly id: string;
+    readonly md: string;
+}): string;
 /**
  * Apply `ops` to `body`, purely. A frozen or truncated body refuses before any op runs;
  * the result refuses if it lost an entry ID or a register-row key the input held.
