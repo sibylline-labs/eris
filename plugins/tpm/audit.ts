@@ -25,7 +25,8 @@ import { readLocal } from "./local";
 import { type Gateway, type LegFailure, type LinearRead, readLinearInitiative, readLinearProject, readSocrates } from "./olympus";
 
 const USAGE = `Usage: eris tpm audit [--initiative <ref> | --project <ref> | --repo <path> | --snapshot <file>]
-                      [--review-criteria <file>] [--closing-project <ref>]... [--strict]
+                      [--review-criteria <file>] [--closing-project <ref>]... [--exclude-project <ref>]...
+                      [--skip-review-files] [--strict]
 
 Audit TPM hygiene and print bucketed findings (tpm-apply, operator-harmonize, operator-decision).
 Reads only: nothing is written to Linear, GitHub or git.
@@ -37,6 +38,11 @@ Reads only: nothing is written to Linear, GitHub or git.
   --snapshot <file>         audit a saved tpm-audit/v1 snapshot offline, at its own taken_at
   --review-criteria <file>  workspace Review Criteria as JSON (Linear MCP list_review_criteria)
   --closing-project <ref>   a project about to be marked Completed (repeatable)
+  --exclude-project <ref>   a project (id or exact name) another TPM owns: its issues, review Epics
+                            and findings are left out (repeatable); a ref matching nothing is listed
+                            under unresolved
+  --skip-review-files       leave out review-gitattributes-missing, review-md-missing and
+                            review-md-drifted
   --strict                  exit 2 when any read leg was skipped
 
 --initiative and --project need 'eris login'; signed out, the Linear and Socrates legs are
@@ -249,7 +255,7 @@ export async function runAudit(args: string[], ctx: VerbContext, defaults: TpmDe
   try {
     if (scopes.length > 1) throw badInput(`${scopes.join(" and ")} name two scopes`, "pass one of --initiative, --project, --repo or --snapshot");
     const { snapshot, now, policy } = await snapshotFor(ctx, defaults, deps, f);
-    const out = auditTpm(snapshot, effectiveTpmPolicy(policy), now, { strict: f["--strict"] === true, closingProjects: (f["--closing-project"] as string[] | undefined) ?? [] });
+    const out = auditTpm(snapshot, effectiveTpmPolicy(policy), now, { strict: f["--strict"] === true, closingProjects: (f["--closing-project"] as string[] | undefined) ?? [], excludeProjects: (f["--exclude-project"] as string[] | undefined) ?? [], skipReviewFiles: f["--skip-review-files"] === true });
     if (!out.ok) throw { slug: "tpm-audit-truncated", what: `${out.findings} findings, past the report's ${TPM_LIMITS.findings}`, fix: "narrow the scope (--project, or a sub-initiative)", exit: 2 } satisfies Stop;
     const report = out.report;
     if (report.skipped_legs.length > 0) ctx.stderr.write(`WARN tpm audit skipped ${report.skipped_legs.map((l) => `${l.leg} (${sanitizeDisplay(l.reason)})`).join("; ")}\n`);
