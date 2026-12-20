@@ -140,6 +140,8 @@ export interface CheckInput {
   readonly warn: (line: string) => void;
   readonly expect?: ReadonlyArray<string> | undefined;
   readonly expectDelaysMs?: ReadonlyArray<number> | undefined;
+  /** Append each gate row's matched receipt comment id (or `-`) as a 4th TSV column (`--ids`). */
+  readonly ids?: boolean | undefined;
   readonly sleep: (ms: number) => Promise<void>;
   /** The 429 policy of the receipt reads. */
   readonly readRetry: RetryOpts;
@@ -628,10 +630,11 @@ export async function checkGates(input: CheckInput): Promise<void> {
   const carried: GateEvidence[] = [];
   const owed: { gate: string; kinds: EvidenceKind[]; lacking: EvidenceKind[] }[] = [];
   const writeRun = (cwd: string) => ({ ep: input.ep, g: input.g, cwd, now: input.now, retry: input.writeRetry, pulled: input.pulled });
+  const idCol = (id: string | undefined): string => (input.ids === true ? `\t${id ?? "-"}` : "");
   for (const gate of input.gates) {
     const mode = gateMode(posture?.policy, gate);
     if (mode === "once-at-end" && gate !== "final-gates" && !finalChecked) {
-      input.out(`${gate}\tdeferred\t-`);
+      input.out(`${gate}\tdeferred\t-${idCol(undefined)}`);
       continue;
     }
     let l = latest.get(gate);
@@ -640,12 +643,12 @@ export async function checkGates(input: CheckInput): Promise<void> {
       const key = modeSource(posture.policy, gate)?.key ?? `gates.${gate}`;
       // Past the cutover the store refuses a doctrine: skip; the org's policy is the authority.
       if (cutOver) {
-        input.out(`${gate}\tskipped\torg policy ${posture.slug} sets ${key}: off`);
+        input.out(`${gate}\tskipped\torg policy ${posture.slug} sets ${key}: off${idCol(undefined)}`);
         continue;
       }
       const reason = `doctrine ${posture.slug} sets ${key}: off`;
       if (input.readOnly === true) {
-        input.out(`${gate}\tskipped\t${reason}`);
+        input.out(`${gate}\tskipped\t${reason}${idCol(undefined)}`);
         continue;
       }
       const written = await skipGate(writeRun(input.cwd), {
@@ -658,7 +661,7 @@ export async function checkGates(input: CheckInput): Promise<void> {
         actor: doctrineActor(posture),
       });
       input.warn(`doctrine: recorded ${gate} SKIPPED as ${written.receipt.actor} (${written.commentId})`);
-      l = { receipt: written.receipt, version: "v2", at: written.receipt.recorded_at };
+      l = { receipt: written.receipt, version: "v2", at: written.receipt.recorded_at, id: written.commentId };
       latest.set(gate, l);
       s = await statusOf(c, l, doctrine);
     }
@@ -668,7 +671,7 @@ export async function checkGates(input: CheckInput): Promise<void> {
         const top = roots[0]!;
         const reason = `repo ${basename(top)} has no root eris.yaml (no eris estate)`;
         if (input.readOnly === true) {
-          input.out(`${gate}\tskipped\t${reason}`);
+          input.out(`${gate}\tskipped\t${reason}${idCol(undefined)}`);
           continue;
         }
         const doctrinePath =
@@ -687,13 +690,13 @@ export async function checkGates(input: CheckInput): Promise<void> {
           actor: NO_ERIS_YAML_GRANT,
         });
         input.warn(`profile: recorded ${gate} SKIPPED as ${written.receipt.actor} (${written.commentId})`);
-        l = { receipt: written.receipt, version: "v2", at: written.receipt.recorded_at };
+        l = { receipt: written.receipt, version: "v2", at: written.receipt.recorded_at, id: written.commentId };
         latest.set(gate, l);
         s = await statusOf(c, l, doctrine);
       }
     }
     const r = l?.receipt;
-    input.out(`${gate}\t${s.status}\t${r?.verdict ?? "-"}`);
+    input.out(`${gate}\t${s.status}\t${r?.verdict ?? "-"}${idCol(l?.id)}`);
     if (s.why !== undefined) input.warn(`WARN ${gate}: ${s.status}: ${s.why}`);
     if (FAILING.has(s.status)) failing.push(`${gate} (${s.status})`);
     if (s.status === "pass" && r !== undefined) {
@@ -703,8 +706,9 @@ export async function checkGates(input: CheckInput): Promise<void> {
     }
   }
   for (const gate of forbid) {
-    const r = latest.get(gate)?.receipt;
-    input.out(`${gate}\t${r === undefined ? "absent" : "forbidden"}\t${r?.verdict ?? "-"}`);
+    const l = latest.get(gate);
+    const r = l?.receipt;
+    input.out(`${gate}\t${r === undefined ? "absent" : "forbidden"}\t${r?.verdict ?? "-"}${idCol(l?.id)}`);
     if (r !== undefined) failing.push(`${gate} (forbidden: this profile never records it)`);
   }
 
@@ -745,7 +749,7 @@ export async function checkGates(input: CheckInput): Promise<void> {
     const contact = latest.get(FIRST_CONTACT);
     const judged = await statusOf(c, contact, doctrine);
     const status = judged.status === "pass" || contactOwed ? judged.status : "deferred";
-    if (!input.gates.includes(FIRST_CONTACT)) input.out(`${FIRST_CONTACT}\t${status}\t${contact?.receipt.verdict ?? "-"}`);
+    if (!input.gates.includes(FIRST_CONTACT)) input.out(`${FIRST_CONTACT}\t${status}\t${contact?.receipt.verdict ?? "-"}${idCol(contact?.id)}`);
     if (status === "deferred") input.warn(`${FIRST_CONTACT}: owed after the deploy; 'eris gate check --issue ${input.issue} --gates ${DEPLOYED}' fails until it passes`);
     else if (status !== "pass") failing.push(`declared ingress: ${FIRST_CONTACT} (${status}${judged.why !== undefined ? `: ${judged.why}` : ""})`);
   }
@@ -768,8 +772,9 @@ export async function checkGates(input: CheckInput): Promise<void> {
     const cls = impact === undefined ? claimed : impact.held;
     if (cls === undefined) {
       if (parityOwed) {
-        const judged = await statusOf(c, latest.get(PARITY), doctrine);
-        if (!input.gates.includes(PARITY)) input.out(`${PARITY}\t${judged.status}\t${latest.get(PARITY)?.receipt.verdict ?? "-"}`);
+        const parity = latest.get(PARITY);
+        const judged = await statusOf(c, parity, doctrine);
+        if (!input.gates.includes(PARITY)) input.out(`${PARITY}\t${judged.status}\t${parity?.receipt.verdict ?? "-"}${idCol(parity?.id)}`);
         if (judged.status !== "pass") {
           failing.push(`declared replacement: ${PARITY} (${judged.status}${judged.why !== undefined ? `: ${judged.why}` : ""})`);
         }
@@ -805,7 +810,11 @@ export async function checkGates(input: CheckInput): Promise<void> {
           input.warn(`WARN e2e: incomplete: ${why}`);
         }
       }
-      for (const req of required) if (!input.gates.includes(req)) input.out(`${req}\t${statuses.get(req)}\t${latest.get(req)?.receipt.verdict ?? "-"}`);
+      for (const req of required) {
+        if (input.gates.includes(req)) continue;
+        const reqLatest = latest.get(req);
+        input.out(`${req}\t${statuses.get(req)}\t${reqLatest?.receipt.verdict ?? "-"}${idCol(reqLatest?.id)}`);
+      }
       const lacking = required.filter((req) => !passing.has(req));
       input.out(`@floor\t${lacking.length === 0 ? "pass" : "unmet"}\t${cls}`);
       const raisedBy = requirementsFor(cls, raise).length > requirementsFor(cls).length ? ` (raised by doctrine ${posture?.slug})` : "";

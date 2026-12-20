@@ -61,6 +61,8 @@ export interface CheckInput {
     readonly warn: (line: string) => void;
     readonly expect?: ReadonlyArray<string> | undefined;
     readonly expectDelaysMs?: ReadonlyArray<number> | undefined;
+    /** Append each gate row's matched receipt comment id (or `-`) as a 4th TSV column (`--ids`). */
+    readonly ids?: boolean | undefined;
     readonly sleep: (ms: number) => Promise<void>;
     /** The 429 policy of the receipt reads. */
     readonly readRetry: RetryOpts;
