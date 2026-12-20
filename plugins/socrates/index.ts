@@ -123,6 +123,19 @@ export default definePlugin({
         { name: "--advance", takesValue: true, valueName: "rev", summary: "Move the cursor forward to this commit once its sources are processed" },
       ],
     },
+    "socrates dream": {
+      summary: "Audit the org's Canon and propose entries to retire, demote or fold (an org admin's); a dry run unless --apply",
+      json: true,
+      usage: "[--team <key|id>] [--dry-run | --apply] | --run <id> | --reset-tombstones [--hash <8hex>] [--team <key|id>] [--apply]",
+      flags: [
+        { name: "--team", takesValue: true, valueName: "key|id", summary: "Audit that Linear team's Canon only" },
+        { name: "--dry-run", takesValue: false, summary: "Propose and file nothing (the default)" },
+        { name: "--apply", takesValue: false, summary: "File each proposal for review, or with --reset-tombstones clear" },
+        { name: "--run", takesValue: true, valueName: "id", summary: "Wait for and print a run already started" },
+        { name: "--reset-tombstones", takesValue: false, summary: "Forget rejected proposals; without --apply, count them" },
+        { name: "--hash", takesValue: true, valueName: "8hex", summary: "With --reset-tombstones: only the entry with this hash" },
+      ],
+    },
     "socrates consult": {
       summary: "Print a living doc, or a brief of several, from the Socrates endpoint",
       json: true,
@@ -207,6 +220,8 @@ export default definePlugin({
   eris socrates discover                   {repo, cursor, head, sources: [{kind, sha, committed_at,
                                             subject}], truncated}
   eris socrates discover --advance         {repo, cursor}
+  eris socrates dream                      {run_id, status, dry_run, proposals, suppressed, tombstones_cleared?,
+                                            contract_version}
   eris socrates status                     {rubric_version, policy_hash, pending_candidates,
                                             open_epics: [{epic, project, url, open_children}],
                                             candidate?: {candidate_id, state, issue_url?, doc_url?, entry_id?},

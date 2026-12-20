@@ -313,6 +313,39 @@ declare const _default: import("../../src/sdk").ErisPlugin<{
             readonly summary: "Move the cursor forward to this commit once its sources are processed";
         }];
     };
+    readonly "socrates dream": {
+        readonly summary: "Audit the org's Canon and propose entries to retire, demote or fold (an org admin's); a dry run unless --apply";
+        readonly json: true;
+        readonly usage: "[--team <key|id>] [--dry-run | --apply] | --run <id> | --reset-tombstones [--hash <8hex>] [--team <key|id>] [--apply]";
+        readonly flags: readonly [{
+            readonly name: "--team";
+            readonly takesValue: true;
+            readonly valueName: "key|id";
+            readonly summary: "Audit that Linear team's Canon only";
+        }, {
+            readonly name: "--dry-run";
+            readonly takesValue: false;
+            readonly summary: "Propose and file nothing (the default)";
+        }, {
+            readonly name: "--apply";
+            readonly takesValue: false;
+            readonly summary: "File each proposal for review, or with --reset-tombstones clear";
+        }, {
+            readonly name: "--run";
+            readonly takesValue: true;
+            readonly valueName: "id";
+            readonly summary: "Wait for and print a run already started";
+        }, {
+            readonly name: "--reset-tombstones";
+            readonly takesValue: false;
+            readonly summary: "Forget rejected proposals; without --apply, count them";
+        }, {
+            readonly name: "--hash";
+            readonly takesValue: true;
+            readonly valueName: "8hex";
+            readonly summary: "With --reset-tombstones: only the entry with this hash";
+        }];
+    };
     readonly "socrates consult": {
         readonly summary: "Print a living doc, or a brief of several, from the Socrates endpoint";
         readonly json: true;

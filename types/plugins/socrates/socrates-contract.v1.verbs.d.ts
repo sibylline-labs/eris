@@ -75,6 +75,14 @@ export declare const SOCRATES_ROUTES: {
         readonly method: "GET";
         readonly path: "/v1/socrates/settings/projects";
     };
+    readonly dream: {
+        readonly method: "POST";
+        readonly path: "/v1/socrates/dream";
+    };
+    readonly dream_get: {
+        readonly method: "GET";
+        readonly path: "/v1/socrates/dream/{run_id}";
+    };
 };
 export declare const SOCRATES_GATE_REASON_MAX_LENGTH = 500;
 export declare const SOCRATES_DOC_TITLE_MAX_LENGTH = 500;
@@ -993,6 +1001,134 @@ export declare const SocratesSettingsResponse: Schema.Union<readonly [Schema.Str
             readonly overrides: Schema.Int;
         }>;
     }>;
+    readonly contract_version: Schema.Literals<readonly ["1.0.0", "1.1.0"]>;
+}>, Schema.Struct<{
+    readonly type: Schema.String;
+    readonly title: Schema.String;
+    readonly status: Schema.Int;
+    readonly detail: Schema.String;
+    readonly code: Schema.String;
+    readonly request_id: Schema.optional<Schema.String>;
+    readonly retry_after: Schema.optional<Schema.Number>;
+    readonly kind: Schema.optional<Schema.String>;
+    readonly candidates: Schema.optional<Schema.$Array<Schema.Struct<{
+        readonly id: Schema.String;
+        readonly name: Schema.String;
+    }>>>;
+    readonly _links: Schema.optional<Schema.Struct<{
+        readonly subscribe: Schema.optional<Schema.Struct<{
+            readonly href: Schema.String;
+            readonly title: Schema.optional<Schema.String>;
+        }>>;
+        readonly settings: Schema.optional<Schema.Struct<{
+            readonly href: Schema.String;
+            readonly title: Schema.optional<Schema.String>;
+        }>>;
+    }>>;
+}>]>;
+export declare const SocratesDreamAction: Schema.Literals<readonly ["retire", "demote", "fold"]>;
+/** `dry_run` is required, so leaving it out never files. With `reset_tombstones` no audit runs. */
+export declare const SocratesDreamRequest: Schema.Struct<{
+    readonly schema_version: Schema.Literals<readonly ["1.0.0", "1.1.0"]>;
+    readonly dry_run: Schema.Boolean;
+    readonly team: Schema.optional<Schema.String>;
+    readonly reset_tombstones: Schema.optional<Schema.Boolean>;
+    readonly hash: Schema.optional<Schema.String>;
+}>;
+export type SocratesDreamRequest = typeof SocratesDreamRequest.Type;
+export declare const SocratesDreamGetRequest: Schema.Struct<{
+    readonly run_id: Schema.String;
+}>;
+export declare const SocratesDreamProposal: Schema.Struct<{
+    readonly action: Schema.Literals<readonly ["retire", "demote", "fold"]>;
+    readonly entry: Schema.String;
+    readonly entry_hash: Schema.String;
+    readonly doc: Schema.Struct<{
+        readonly tier: Schema.Literals<readonly ["team", "org"]>;
+        readonly team_key: Schema.optional<Schema.String>;
+        readonly title: Schema.String;
+        readonly url: Schema.String;
+    }>;
+    readonly to: Schema.optional<Schema.Struct<{
+        readonly kind: Schema.Literals<readonly ["canon", "lbd"]>;
+        readonly name: Schema.String;
+    }>>;
+    readonly title: Schema.String;
+    readonly statement: Schema.String;
+    readonly reason: Schema.String;
+    readonly evidence: Schema.$Array<Schema.String>;
+    readonly dormant: Schema.Boolean;
+    readonly candidate_id: Schema.optional<Schema.String>;
+}>;
+export declare const SocratesDreamResult: Schema.Struct<{
+    readonly run_id: Schema.NullOr<Schema.String>;
+    readonly status: Schema.Literals<readonly ["running", "done", "failed", "reset"]>;
+    readonly dry_run: Schema.Boolean;
+    readonly code: Schema.optional<Schema.String>;
+    readonly proposals: Schema.$Array<Schema.Struct<{
+        readonly action: Schema.Literals<readonly ["retire", "demote", "fold"]>;
+        readonly entry: Schema.String;
+        readonly entry_hash: Schema.String;
+        readonly doc: Schema.Struct<{
+            readonly tier: Schema.Literals<readonly ["team", "org"]>;
+            readonly team_key: Schema.optional<Schema.String>;
+            readonly title: Schema.String;
+            readonly url: Schema.String;
+        }>;
+        readonly to: Schema.optional<Schema.Struct<{
+            readonly kind: Schema.Literals<readonly ["canon", "lbd"]>;
+            readonly name: Schema.String;
+        }>>;
+        readonly title: Schema.String;
+        readonly statement: Schema.String;
+        readonly reason: Schema.String;
+        readonly evidence: Schema.$Array<Schema.String>;
+        readonly dormant: Schema.Boolean;
+        readonly candidate_id: Schema.optional<Schema.String>;
+    }>>;
+    readonly suppressed: Schema.$Array<Schema.Struct<{
+        readonly action: Schema.Literals<readonly ["retire", "demote", "fold"]>;
+        readonly entry: Schema.String;
+        readonly entry_hash: Schema.String;
+        readonly cooldown_until: Schema.String;
+    }>>;
+    readonly tombstones_cleared: Schema.optional<Schema.Int>;
+    readonly contract_version: Schema.Literals<readonly ["1.0.0", "1.1.0"]>;
+}>;
+export type SocratesDreamResult = typeof SocratesDreamResult.Type;
+export declare const SocratesDreamResponse: Schema.Union<readonly [Schema.Struct<{
+    readonly run_id: Schema.NullOr<Schema.String>;
+    readonly status: Schema.Literals<readonly ["running", "done", "failed", "reset"]>;
+    readonly dry_run: Schema.Boolean;
+    readonly code: Schema.optional<Schema.String>;
+    readonly proposals: Schema.$Array<Schema.Struct<{
+        readonly action: Schema.Literals<readonly ["retire", "demote", "fold"]>;
+        readonly entry: Schema.String;
+        readonly entry_hash: Schema.String;
+        readonly doc: Schema.Struct<{
+            readonly tier: Schema.Literals<readonly ["team", "org"]>;
+            readonly team_key: Schema.optional<Schema.String>;
+            readonly title: Schema.String;
+            readonly url: Schema.String;
+        }>;
+        readonly to: Schema.optional<Schema.Struct<{
+            readonly kind: Schema.Literals<readonly ["canon", "lbd"]>;
+            readonly name: Schema.String;
+        }>>;
+        readonly title: Schema.String;
+        readonly statement: Schema.String;
+        readonly reason: Schema.String;
+        readonly evidence: Schema.$Array<Schema.String>;
+        readonly dormant: Schema.Boolean;
+        readonly candidate_id: Schema.optional<Schema.String>;
+    }>>;
+    readonly suppressed: Schema.$Array<Schema.Struct<{
+        readonly action: Schema.Literals<readonly ["retire", "demote", "fold"]>;
+        readonly entry: Schema.String;
+        readonly entry_hash: Schema.String;
+        readonly cooldown_until: Schema.String;
+    }>>;
+    readonly tombstones_cleared: Schema.optional<Schema.Int>;
     readonly contract_version: Schema.Literals<readonly ["1.0.0", "1.1.0"]>;
 }>, Schema.Struct<{
     readonly type: Schema.String;

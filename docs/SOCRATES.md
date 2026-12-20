@@ -25,6 +25,8 @@ eris socrates discover      --advance <rev> [--output json]
 eris socrates evidence      <fragment-id> [--output json]
 eris socrates policy        [--cached] [--output json]
 eris socrates export-review [--project <name>] [--out <path> [--check]] [--output json]
+eris socrates dream         [--team <key|id>] [--dry-run | --apply] [--output json]
+eris socrates dream         --run <id> | --reset-tombstones [--hash <8hex>] [--team <key|id>] [--apply] [--output json]
 eris socrates enrol         <project> [--remove] [--output json]
 eris socrates settings      policy|enrolment|projects|health|usage|canon|team ... [--output json]
 ```
@@ -172,6 +174,31 @@ eris socrates export-review [--project <name>] [--out <path> [--check]] [--outpu
 Deterministically compiles current Canon and project Load-Bearing Decisions into review criteria
 blocks (for `REVIEW.md` or Linear Review Criteria sync). See [SOCRATES-REVIEW.md](SOCRATES-REVIEW.md)
 for markers, length limits, `--check` drift enforcement, and Linear MCP sync steps.
+
+## `dream`
+
+```bash
+eris socrates dream [--team <key|id>] [--dry-run | --apply]
+eris socrates dream --run <id>
+eris socrates dream --reset-tombstones [--hash <8hex>] [--team <key|id>] [--apply]
+```
+
+Audits the org's Canon docs for entries that should move, and proposes one change for each. An org
+admin runs it.
+
+- **retire** — the rule no longer applies, for example because every project and team it names has
+  had no issue activity for weeks (`[idle]`).
+- **demote** — the rule belongs to one team's Canon or one project's decisions.
+- **fold** — the entry and its amendments become one entry.
+
+A bare `dream` is a dry run: it prints the proposals and files nothing. `--apply` files each one as a
+sub-issue of the day's review Epic. Canon changes only when a person marks a sub-issue Done and the
+Epic is resolved. One marked Canceled is withheld from later runs until its cooldown passes; the
+output lists it as `withheld:`. `--reset-tombstones` counts those rejections, and with `--apply`
+clears them, so the next run may propose the change again.
+
+A run can take a few minutes. The command waits and prints the run's id on stderr; `--run <id>` reads
+a run already started.
 
 ## `enrol` and `settings`
 

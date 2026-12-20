@@ -66,6 +66,7 @@ describe("router table", () => {
       "socrates classify": "ts",
       "socrates consult": "ts",
       "socrates discover": "ts",
+      "socrates dream": "ts",
       "socrates enrol": "ts",
       "socrates evidence": "ts",
       "socrates export-review": "ts",
@@ -284,7 +285,7 @@ describe("the --output json surfaces, from the registry", () => {
     expect(JSON_SURFACES).toEqual({
       "--version": true,
       slack: ["link", "unlink"],
-      socrates: ["submit", "classify", "resolve", "settings", "enrol", "discover", "consult", "export-review", "status", "evidence", "policy"],
+      socrates: ["submit", "classify", "resolve", "settings", "enrol", "discover", "dream", "consult", "export-review", "status", "evidence", "policy"],
       doctor: true,
       tokens: ["ls", "create", "revoke"],
       doctrine: ["check", "effect", "pull", "push", "settings", "history"],
