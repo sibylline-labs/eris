@@ -41,6 +41,8 @@ export const TPM_CHECKS = {
   "socrates-capture-missing": { family: "socrates", bucket: "tpm-apply" },
   "socrates-capture-silent": { family: "socrates", bucket: "tpm-apply" },
   "socrates-capture-suspect": { family: "socrates", bucket: "tpm-apply" },
+  "socrates-capture-overfiled": { family: "socrates", bucket: "operator-harmonize" },
+  "socrates-prd-unregistered": { family: "socrates", bucket: "tpm-apply" },
   "socrates-harmonize-owed": { family: "socrates", bucket: "operator-harmonize" },
   "socrates-epic-ready-to-resolve": { family: "socrates", bucket: "tpm-apply" },
   "socrates-candidates-stuck": { family: "socrates", bucket: "tpm-apply" },
@@ -192,8 +194,14 @@ export const TpmReviewEpic = Schema.Struct({
 });
 export type TpmReviewEpic = typeof TpmReviewEpic.Type;
 
+/** An Approved PRD document in an enrolled project, as a reader that can open documents reports it. */
+export const TpmApprovedPrd = Schema.Struct({ project_id: Text, title: Text, url: Schema.optionalKey(Schema.NullOr(Text)) });
+export type TpmApprovedPrd = typeof TpmApprovedPrd.Type;
+
 export const TpmSocrates = Schema.Struct({
   enrolled_project_ids: Ids,
+  /** The Approved PRDs the reader found; absent when it could not read documents, which keeps the unregistered-PRD check silent. */
+  approved_prds: Schema.optionalKey(bounded(TpmApprovedPrd, TPM_LIMITS.ids)),
   epics: bounded(TpmReviewEpic, TPM_LIMITS.epics),
   pending_candidates: Count,
   oldest_pending_at: Schema.NullOr(Instant),

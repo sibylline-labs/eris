@@ -7,7 +7,9 @@
  *   socrates-capture-missing        an enrolled project's completed shipping issue in the window with no submitted
  *                                   candidate, no review sub-issue citing it, no clean nothing-to-capture and no launch
  *   socrates-capture-silent         `socrates-capture: launched|spawned` older than `grace_minutes` with no result after
- *   socrates-capture-suspect        a nothing-to-capture citing owned-elsewhere alongside code/test/doc paths
+ *   socrates-capture-suspect        a nothing-to-capture citing owned-elsewhere alongside code/test/doc paths, and no PRD id
+ *   socrates-capture-overfiled      a review Epic holding more than `OVERFILED_MAX` decision cards whose Source is one PR
+ *   socrates-prd-unregistered       an enrolled project with an Approved PRD and no `PRD authored:` issue
  *   socrates-harmonize-owed         an open review Epic older than `harmonize_days`, or with >= `harmonize_min_children`
  *   socrates-epic-ready-to-resolve  an open review Epic with no open children
  *   socrates-candidates-stuck       pending candidates whose oldest waits past `candidate_grace_minutes`
@@ -21,6 +23,8 @@
  */
 import type { TpmIssue, TpmProject, TpmReviewEpic, TpmSocrates } from "./contract";
 import { type CheckResult, type TpmThresholds } from "./shared";
+/** A review Epic may hold this many decision cards from one PR before it reads as over-filed. */
+export declare const OVERFILED_MAX = 2;
 export declare const isNonShipping: (i: TpmIssue) => boolean;
 /** A Socrates review Epic: carries the `harmonize` label or a `Socrates review` title. Socrates resolves it itself. */
 export declare const isReviewEpic: (i: TpmIssue) => boolean;

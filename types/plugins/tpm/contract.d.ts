@@ -69,6 +69,14 @@ export declare const TPM_CHECKS: {
         readonly family: "socrates";
         readonly bucket: "tpm-apply";
     };
+    readonly "socrates-capture-overfiled": {
+        readonly family: "socrates";
+        readonly bucket: "operator-harmonize";
+    };
+    readonly "socrates-prd-unregistered": {
+        readonly family: "socrates";
+        readonly bucket: "tpm-apply";
+    };
     readonly "socrates-harmonize-owed": {
         readonly family: "socrates";
         readonly bucket: "operator-harmonize";
@@ -248,8 +256,21 @@ export declare const TpmReviewEpic: Schema.Struct<{
     readonly open_children: Schema.Number;
 }>;
 export type TpmReviewEpic = typeof TpmReviewEpic.Type;
+/** An Approved PRD document in an enrolled project, as a reader that can open documents reports it. */
+export declare const TpmApprovedPrd: Schema.Struct<{
+    readonly project_id: Schema.String;
+    readonly title: Schema.String;
+    readonly url: Schema.optionalKey<Schema.NullOr<Schema.String>>;
+}>;
+export type TpmApprovedPrd = typeof TpmApprovedPrd.Type;
 export declare const TpmSocrates: Schema.Struct<{
     readonly enrolled_project_ids: Schema.$Array<Schema.String>;
+    /** The Approved PRDs the reader found; absent when it could not read documents, which keeps the unregistered-PRD check silent. */
+    readonly approved_prds: Schema.optionalKey<Schema.$Array<Schema.Struct<{
+        readonly project_id: Schema.String;
+        readonly title: Schema.String;
+        readonly url: Schema.optionalKey<Schema.NullOr<Schema.String>>;
+    }>>>;
     readonly epics: Schema.$Array<Schema.Struct<{
         readonly issue: Schema.String;
         readonly project_id: Schema.NullOr<Schema.String>;
@@ -416,6 +437,12 @@ export declare const TpmAuditSnapshot: Schema.Struct<{
     }>>;
     readonly socrates: Schema.NullOr<Schema.Struct<{
         readonly enrolled_project_ids: Schema.$Array<Schema.String>;
+        /** The Approved PRDs the reader found; absent when it could not read documents, which keeps the unregistered-PRD check silent. */
+        readonly approved_prds: Schema.optionalKey<Schema.$Array<Schema.Struct<{
+            readonly project_id: Schema.String;
+            readonly title: Schema.String;
+            readonly url: Schema.optionalKey<Schema.NullOr<Schema.String>>;
+        }>>>;
         readonly epics: Schema.$Array<Schema.Struct<{
             readonly issue: Schema.String;
             readonly project_id: Schema.NullOr<Schema.String>;
@@ -611,7 +638,7 @@ export declare const decodeTpmAuditSnapshot: (input: unknown) => Result.Result<{
         readonly review_md_in_sync: boolean | null;
     }[];
     readonly socrates: {
-        readonly enrolled_project_ids: readonly string[];
+        readonly pending_candidates: number;
         readonly epics: readonly {
             readonly issue: string;
             readonly day: string | null;
@@ -619,8 +646,13 @@ export declare const decodeTpmAuditSnapshot: (input: unknown) => Result.Result<{
             readonly project_id: string | null;
             readonly project?: string | null | undefined;
         }[];
-        readonly pending_candidates: number;
         readonly oldest_pending_at: string | null;
+        readonly enrolled_project_ids: readonly string[];
+        readonly approved_prds?: readonly {
+            readonly title: string;
+            readonly project_id: string;
+            readonly url?: string | null | undefined;
+        }[] | undefined;
     } | null;
     readonly skipped_legs: readonly {
         readonly leg: "linear" | "sessions" | "github" | "socrates" | "review-criteria";
