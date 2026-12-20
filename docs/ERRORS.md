@@ -2006,6 +2006,12 @@ parent (`HEAD^2`) of a two-parent merge onto the base tip whose tree is their cl
 and head share no merge-base, or git could not list the changed paths or read the registry at a
 commit. Check out the PR with `fetch-depth: 0` ([GATE.md](GATE.md#ci)). Exit 3.
 
+`check --unlock merge` raises it too when the merge-base registry links external doors
+(`entrypoints:`) and the build supplies no door reader (`GateDefaults.changeImpact`), or a link names
+a door neither side of the change declares. A link nobody can check is never read as no link: fix
+the link, or run the build that reads the estate's doors
+([GATE.md](GATE.md#doors-a-surface-links-entrypoints)). Exit 3.
+
 ### gate-linear-review-gh
 
 `eris gate linear-review` could not read the pull request or its comments through `gh`, `gh` named
@@ -2115,7 +2121,7 @@ not a map of kebab-case profile names to a non-empty list of kebab-case gate nam
 `eris doctrine effect` with `"contract": "surfaces"` was given a `before` or `after` value that
 does not decode as a `.claude/surfaces.yml`: a missing or empty `surfaces:` map, a surface name
 that is not kebab-case, an unknown key at any level, a malformed `audit_ttl`, `change_budget`,
-`ledger` or unlock gate, or two surfaces sharing a ledger. The block names the side and the first
+`ledger` or unlock gate, an `entrypoints` id that is not `srn:entrypoint:<host>/<door>` or is repeated, or two surfaces sharing a ledger or a linked door. The block names the side and the first
 problem. From `eris gate ci`, the registry (`--registry`, default `.claude/surfaces.yml`) at the
 merge-base, the head or in the working tree is one of those, is not valid YAML, holds more than one
 document, an anchor, alias or merge key, or is a symlink; the block names the side and each line.

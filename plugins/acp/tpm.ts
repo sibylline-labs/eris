@@ -147,20 +147,33 @@ export function splitWords(text: string, models: ReadonlyArray<string>, current:
 export interface ChildReport {
   readonly kind: "result" | "error" | "question";
   readonly name: string;
+  /** The child's session id, which `message_agent` takes. */
+  readonly id: string;
   /** A finished report with no text after its header: the child ended a turn (often waiting on a background job), it did not hand anything back. */
   readonly empty: boolean;
 }
 
-const REPORT = /^Child agent "([^"\n]{1,64})" \([A-Za-z0-9_-]{1,200}\) (finished|stopped with an error|needs the user to answer)/;
+const REPORT = /^Child agent "([^"\n]{1,64})" \(([A-Za-z0-9_-]{1,200})\) (finished|stopped with an error|needs the user to answer)/gm;
+/** The worker's own last line of a report prompt, which the child did not write. */
+const CLOSING = /^If there is nothing for you to act on or say to the user,[^\n]*$/m;
 const KIND = { finished: "result", "stopped with an error": "error", "needs the user to answer": "question" } as const;
 
-/** A worker report of a child's turn, when the prompt is one: the operator did not write it. */
-export function childReport(text: string): ChildReport | null {
-  const m = REPORT.exec(text);
-  if (m === null) return null;
-  const kind = KIND[m[2] as keyof typeof KIND];
-  return { kind, name: m[1]!, empty: kind === "result" && text.slice(m[0].length).replace(/^[^\n]*/, "").trim() === "" };
+/** Every worker report in a prompt, in order: the worker sends the turns that ended together as one. Empty when the prompt is not a report. */
+export function childReports(text: string): ReadonlyArray<ChildReport> {
+  const found = [...text.matchAll(REPORT)];
+  if (found[0]?.index !== 0) return [];
+  return found.map((m, i) => {
+    const kind = KIND[m[3] as keyof typeof KIND];
+    const body = text.slice(m.index + m[0].length, found[i + 1]?.index).replace(/^[^\n]*/, "").replace(CLOSING, "");
+    return { kind, name: m[1]!, id: m[2]!, empty: kind === "result" && body.trim() === "" };
+  });
 }
+
+/** Whether the worker wrote the prompt (a child's report, a change on a pull request), so the operator may not be looking. */
+export const workerWrote = (text: string): boolean => text.startsWith("The worker noticed ") || childReports(text).length > 0;
+
+/** A worker report of a child's turn, when the prompt is one: the operator did not write it. */
+export const childReport = (text: string): ChildReport | null => childReports(text)[0] ?? null;
 
 /**
  * The audit checks (plugins/tpm/contract.ts ids) that need the operator after a child's report: a TPM turn

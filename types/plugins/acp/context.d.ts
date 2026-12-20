@@ -56,6 +56,7 @@ export declare const loadDoctrine: (input: ContextInput, root: string) => Effect
             readonly stale_wip_days?: number | undefined;
             readonly capture_days?: number | undefined;
             readonly exempt_labels?: readonly string[] | undefined;
+            readonly child_stall_minutes?: number | undefined;
         } | undefined;
         readonly review?: {
             readonly mechanism?: "both" | "none" | "adversarial-review" | "linear-review" | undefined;
@@ -148,6 +149,7 @@ export declare const loadContext: (input: ContextInput) => Effect.Effect<{
             readonly stale_wip_days?: number | undefined;
             readonly capture_days?: number | undefined;
             readonly exempt_labels?: readonly string[] | undefined;
+            readonly child_stall_minutes?: number | undefined;
         } | undefined;
         readonly review?: {
             readonly mechanism?: "both" | "none" | "adversarial-review" | "linear-review" | undefined;

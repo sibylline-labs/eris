@@ -8,7 +8,8 @@ no Linear comment, no gate receipt, no git or GitHub change.
 
 ```
 eris tpm audit [--initiative <ref> | --project <ref> | --repo <path> | --snapshot <file>]
-               [--review-criteria <file>] [--closing-project <ref>]... [--strict] [--output json]
+               [--review-criteria <file>] [--closing-project <ref>]... [--exclude-project <ref>]... [--skip-review-files]
+               [--strict] [--output json]
 ```
 
 | Scope | What is read |
@@ -31,7 +32,7 @@ nudge) or `operator-decision` (the operator decides).
 |---|---|
 | container | `container-complete-unclosed`, `container-status-work-mismatch`, `container-no-priority`, `container-missing-metadata` |
 | pulse | `pulse-missing`, `pulse-stale`, `pulse-missing-after-transition` |
-| socrates | `socrates-not-enrolled`, `socrates-capture-missing`, `socrates-capture-silent`, `socrates-capture-suspect`, `socrates-harmonize-owed`, `socrates-epic-ready-to-resolve`, `socrates-candidates-stuck`, `socrates-graduation-pending` |
+| socrates | `socrates-not-enrolled`, `socrates-capture-missing`, `socrates-capture-silent`, `socrates-capture-suspect`, `socrates-capture-overfiled`, `socrates-prd-unregistered`, `socrates-harmonize-owed`, `socrates-epic-ready-to-resolve`, `socrates-candidates-stuck`, `socrates-graduation-pending` |
 | review | `review-gitattributes-missing`, `review-md-missing`, `review-md-drifted`, `review-criteria-gap`, `review-policy-visibility-mismatch`, `repo-bootstrap-incomplete` |
 | execution | `parent-has-estimate`, `epic-straggler-held`, `stale-wip`, `stale-pr`, `stale-session`, `triage-inbox-nonzero`, `starvation-blocker-cleared`, `starvation-tail-idle`, `starvation-deferral-untriggered`, `starvation-deferral-expired`, `starvation-close-guard`, `starvation-triage-unabsorbed`, `starvation-priority-floor` |
 
@@ -43,13 +44,25 @@ raises nothing.
 `repo-bootstrap-incomplete` names each part of the [repo bootstrap](LOOP.md#repo-bootstrap) a local
 repo lacks, whatever its review mechanism. `eris loop launch` warns on the same list.
 
+`socrates-capture-overfiled` flags a review Epic holding more than two Load-Bearing Decision cards
+whose `Source` line names the same pull request: check the PRD is registered and re-read the capture
+brief. `socrates-prd-unregistered` flags an enrolled project with an Approved PRD and no issue titled
+`PRD authored: …`; file it once with `eris socrates submit --kind prd`. A snapshot carries Approved
+PRDs in `socrates.approved_prds`; without that field the check stays silent. `socrates-capture-suspect`
+does not fire when the `nothing to capture` comment cites a PRD id, since naming the PRD as owner is
+the normal result for a PR that implements a locked PRD.
+
 A reference a check could not follow (a blocker or revisit key outside the scope) is listed under
-`unresolved`, never counted as a finding. `--closing-project` names a project about to be marked
+`unresolved`, never counted as a finding. `--exclude-project <ref>` (repeatable; a project id or exact name, case-insensitive) leaves out a lane another TPM owns:
+the project, its issues, its review Epics and its enrolment are removed before any check runs, so no
+finding about them is raised. A ref that matches nothing in the scope is listed under `unresolved`.
+`--skip-review-files` leaves out `review-gitattributes-missing`, `review-md-missing` and
+`review-md-drifted`, the review findings whose fix is an edit to a git file. `--closing-project` names a project about to be marked
 Completed, so Triage and deferred controls inside it are flagged before they are stranded.
 
 Thresholds come from the active doctrine posture's `policy.tpm` block (`pulse_days`,
 `harmonize_days`, `harmonize_min_children`, `stale_wip_days`, `capture_days`, `exempt_labels`;
-docs/DOCTRINE.md), from the org's pulled doctrine when signed in, else `./doctrine.md`. The org's is the
+docs/DOCTRINE.md; its `child_stall_minutes` is read by `eris acp tpm`, not the audit), from the org's pulled doctrine when signed in, else `./doctrine.md`. The org's is the
 policy that governs this checkout; with `--project`, the project's once its id is read (team overrides do
 not apply to a project). A policy the build cannot read or resolve stops the audit; `./doctrine.md` never
 stands in for it. The review

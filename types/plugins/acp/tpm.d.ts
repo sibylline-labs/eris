@@ -56,11 +56,17 @@ export declare function splitWords(text: string, models: ReadonlyArray<string>, 
 export interface ChildReport {
     readonly kind: "result" | "error" | "question";
     readonly name: string;
+    /** The child's session id, which `message_agent` takes. */
+    readonly id: string;
     /** A finished report with no text after its header: the child ended a turn (often waiting on a background job), it did not hand anything back. */
     readonly empty: boolean;
 }
+/** Every worker report in a prompt, in order: the worker sends the turns that ended together as one. Empty when the prompt is not a report. */
+export declare function childReports(text: string): ReadonlyArray<ChildReport>;
+/** Whether the worker wrote the prompt (a child's report, a change on a pull request), so the operator may not be looking. */
+export declare const workerWrote: (text: string) => boolean;
 /** A worker report of a child's turn, when the prompt is one: the operator did not write it. */
-export declare function childReport(text: string): ChildReport | null;
+export declare const childReport: (text: string) => ChildReport | null;
 /**
  * The audit checks (plugins/tpm/contract.ts ids) that need the operator after a child's report: a TPM turn
  * whose own text names one is never answered quietly, whatever marker the agent wrote.

@@ -7,7 +7,9 @@
  *   socrates-capture-missing        an enrolled project's completed shipping issue in the window with no submitted
  *                                   candidate, no review sub-issue citing it, no clean nothing-to-capture and no launch
  *   socrates-capture-silent         `socrates-capture: launched|spawned` older than `grace_minutes` with no result after
- *   socrates-capture-suspect        a nothing-to-capture citing owned-elsewhere alongside code/test/doc paths
+ *   socrates-capture-suspect        a nothing-to-capture citing owned-elsewhere alongside code/test/doc paths, and no PRD id
+ *   socrates-capture-overfiled      a review Epic holding more than `OVERFILED_MAX` decision cards whose Source is one PR
+ *   socrates-prd-unregistered       an enrolled project with an Approved PRD and no `PRD authored:` issue
  *   socrates-harmonize-owed         an open review Epic older than `harmonize_days`, or with >= `harmonize_min_children`
  *   socrates-epic-ready-to-resolve  an open review Epic with no open children
  *   socrates-candidates-stuck       pending candidates whose oldest waits past `candidate_grace_minutes`
@@ -30,11 +32,19 @@ const LAUNCH_RE = /socrates-capture:\s*(?:launched|spawned)/i;
 const NOTHING_RE = /\bnothing to capture\b/i;
 const OWNED_ELSEWHERE_RE = /\b(?:owning_layer|owned-elsewhere)\b/i;
 const CODE_TEST_DOC_RE = /(?:\b(?:tests?|src|docs)\/|\.test\.)/i;
+const PRD_ID_RE = /\bPRD-[A-Z0-9]+(?:-[A-Z0-9]+)*\b/;
+const SOURCE_PR_RE = /^\s*[*-]\s*Source:.*?(github\.com\/[^/\s)\]>]+\/[^/\s)\]>]+\/pull\/\d+)/im;
+const PRD_AUTHORED_PREFIX = "prd authored:";
+/** A review Epic may hold this many decision cards from one PR before it reads as over-filed. */
+export const OVERFILED_MAX = 2;
 const SKIPPED_ROW_RE = /\|\s*socrates\s*\|\s*(n\/a|held|fault|started)\s*\|\s*([^|\n]+)/i;
 const ISSUE_KEY_RE = /\b[A-Z]{2,}-\d+\b/g;
 
 const labelsOf = (i: TpmIssue): Set<string> => new Set(i.labels.map(lower));
 export const isNonShipping = (i: TpmIssue): boolean => [...labelsOf(i)].some((l) => NON_SHIPPING_LABELS.has(l)) || lower(i.title).startsWith("[epic]") || lower(i.title).startsWith("socrates review");
+
+/** A Socrates review Epic: carries the `harmonize` label or a `Socrates review` title. Socrates resolves it itself. */
+export const isReviewEpic = (i: TpmIssue): boolean => labelsOf(i).has("harmonize") || lower(i.title).startsWith("socrates review");
 
 /** Issue keys cited in the descriptions of Socrates review sub-issues in the snapshot. */
 function citedByReviews(issues: readonly TpmIssue[]): Set<string> {
@@ -86,7 +96,7 @@ function capture(issues: readonly TpmIssue[], enrolled: ReadonlySet<string>, now
     }
     if (submitted) continue;
     if (lastNothing !== null && (launchAt === null || lastNothing.at >= launchAt)) {
-      if (OWNED_ELSEWHERE_RE.test(lastNothing.body) && CODE_TEST_DOC_RE.test(lastNothing.body)) {
+      if (OWNED_ELSEWHERE_RE.test(lastNothing.body) && CODE_TEST_DOC_RE.test(lastNothing.body) && !PRD_ID_RE.test(lastNothing.body)) {
         perIssue.push(
           found(
             "socrates-capture-suspect",
@@ -112,6 +122,37 @@ function capture(issues: readonly TpmIssue[], enrolled: ReadonlySet<string>, now
   }
   perIssue.sort((a, b) => (a.ref < b.ref ? -1 : a.ref > b.ref ? 1 : 0));
   return { unenrolled, perIssue };
+}
+
+/** Epics with more than `OVERFILED_MAX` Load-Bearing Decision cards that cite one PR as their Source. */
+function overfiledEpics(issues: readonly TpmIssue[]) {
+  const byEpicPr = new Map<string, { epic: string; pr: string; keys: string[] }>();
+  for (const i of issues) {
+    if (i.parent === null || !labelsOf(i).has("load-bearing decision")) continue;
+    const pr = SOURCE_PR_RE.exec(i.description ?? "")?.[1];
+    if (pr === undefined) continue;
+    const id = `${i.parent} ${pr}`;
+    const entry = byEpicPr.get(id) ?? { epic: i.parent, pr, keys: [] };
+    entry.keys.push(i.key);
+    byEpicPr.set(id, entry);
+  }
+  return [...byEpicPr.values()]
+    .filter((e) => e.keys.length > OVERFILED_MAX)
+    .sort((a, b) => (a.epic + a.pr < b.epic + b.pr ? -1 : 1))
+    .map((e) => found("socrates-capture-overfiled", e.epic, `${e.keys.length} decision cards cite ${e.pr} as their Source (limit ${OVERFILED_MAX})`, `check the PRD is registered (\`eris socrates submit --kind prd\`) and re-read the capture brief; fold or cancel the cards that restate the PRD`));
+}
+
+/** Enrolled projects whose Approved PRD has no `PRD authored:` issue. Silent when the reader found no PRD documents. */
+function unregisteredPrds(soc: TpmSocrates, projects: readonly TpmProject[], issues: readonly TpmIssue[]) {
+  const enrolled = new Set(soc.enrolled_project_ids);
+  const registered = new Set(issues.filter((i) => lower(i.title).startsWith(PRD_AUTHORED_PREFIX)).map((i) => i.project_id));
+  const out = [];
+  for (const prd of soc.approved_prds ?? []) {
+    if (!enrolled.has(prd.project_id) || registered.has(prd.project_id)) continue;
+    const name = projects.find((p) => p.id === prd.project_id)?.name ?? prd.project_id;
+    out.push(found("socrates-prd-unregistered", name, `Approved PRD '${prd.title}' has no 'PRD authored:' issue in the project`, "file it once with `eris socrates submit --kind prd`", prd.url ?? undefined));
+  }
+  return out;
 }
 
 const isActiveProject = (p: TpmProject): boolean => p.state === "started" || (p.state === "planned" && p.issues.started + p.issues.done > 0);
@@ -175,6 +216,9 @@ export function socratesChecks(input: { readonly socrates: TpmSocrates; readonly
     }
   }
 
+  const overfiled = overfiledEpics(issues);
+  const unregistered = unregisteredPrds(soc, projects, issues);
+
   const stuck = [];
   if (soc.pending_candidates > 0 && soc.oldest_pending_at !== null && nowMs - ms(soc.oldest_pending_at) > t.candidate_grace_minutes * 60_000) {
     stuck.push(found("socrates-candidates-stuck", "socrates", `${soc.pending_candidates} candidate(s) pending; oldest since ${soc.oldest_pending_at}`, "check `eris socrates settings` health (stuck writes, webhook delivery) and re-run classification"));
@@ -191,5 +235,5 @@ export function socratesChecks(input: { readonly socrates: TpmSocrates; readonly
     }
   }
 
-  return { findings: [...notEnrolled, ...perIssue, ...epicFindings, ...stuck, ...graduation], unresolved: [] };
+  return { findings: [...notEnrolled, ...perIssue, ...overfiled, ...unregistered, ...epicFindings, ...stuck, ...graduation], unresolved: [] };
 }

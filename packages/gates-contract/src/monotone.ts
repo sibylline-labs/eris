@@ -142,6 +142,8 @@ export function classifySurface(name: string, base: SurfaceEntry, head: SurfaceE
   const lB = base.ledger ?? "none";
   const lH = head.ledger ?? "none";
   rows.push(at("ledger", lB === lH ? "same" : "wider", lB === lH ? lB : `${lB} -> ${lH}`));
+  // A linked door owes the surface's bar to the changes it reaches: a link added tightens, one removed widens.
+  rows.push(setDim("surface", name, "entrypoints", base.entrypoints ?? [], head.entrypoints ?? []));
   return rows;
 }
 

@@ -277,6 +277,27 @@ human, against `.claude/surfaces.yml` at the merge-base of `--base` (default `or
   re-reading each surface's lock state immediately before writing.
 - `--pr <N>` names the pull request in a `linear-review` dispatch row (`<N>` when absent).
 
+#### Doors a surface links (`entrypoints:`)
+
+A surface may name the external doors it owns by graph id, `entrypoints: [srn:entrypoint:<host>/<door>]`
+(each id linked by one surface only). On `--unlock merge`, with any merge-base surface carrying links,
+check asks the build's `changeImpact` for its `doors` and prints one
+`@reach\t<surface>\t<door>\t<service> (<file>)` row per linked door that reaches a service owning a
+changed runtime file. Then:
+
+- a linked door whose declaration the change removes or alters makes the merge one-way
+  (`@door\tone-way\tentrypoint changed <door>`): its callers depend on it;
+- a surface crossed only through a door (no `paths:` glob matches) adds, on a one-way merge, its lock
+  and its bar (`one_way_unlock.merge`, the posture's raise and review gates, and `posture-check`; an
+  unlisted action stays human-signed). A bar gate another crossed surface already judged is not judged
+  twice, and a review report for any crossed or reached surface passes it. Its `audit-surfaces`
+  baseline and change budget stay with changes to its own paths, so an announcement spends no budget
+  on it;
+- a two-way merge gains nothing: reach never widens the review trigger, and prints `not-needed` as
+  before;
+- a build with no `changeImpact`, or a link no side of the change declares, refuses
+  ([`gate-unlock-unresolved`](ERRORS.md#gate-unlock-unresolved)).
+
 #### Reviews the posture asks for (`policy.review`)
 
 When the posture has a `review` block, a merge that crosses a surface prints
@@ -469,6 +490,7 @@ changed dimension (unchanged ones print nothing; a `monotone:` summary goes to s
 | `one_way_unlock.<action>` | the action removed (human-signed again); gates added; an effort qualifier raised (`low < medium < high < xhigh < max`) | the action added, `[]` included; a gate dropped; an effort lowered; another qualifier changed |
 | `audit_ttl` (default `30d`) | shorter (compared in hours, so `30d` = `720h`) | longer |
 | `change_budget` (default 10) | lower | higher |
+| `entrypoints` | a door linked | a door unlinked |
 | `severity_floor` (default `low`) | lower | higher |
 | `class_taxonomy` | — | the resolved path changes |
 | `ledger` | — | added, removed or re-pointed |
@@ -616,7 +638,9 @@ in place of this build's gate plugin:
 - `changeImpact` (`ChangeImpactRequest` → `ChangeImpact | null`) reports what the diff since `base`
   owes by the external doors it reaches and the targets it replaces: the lowest class it may claim
   (`floor`, with a one-line `reason`), the doors it adds or widens (`ingress`), what it must not
-  merge with (`refusals`), and optional replaced targets (`replaces`, defaulting absent/empty).
+  merge with (`refusals`), optional replaced targets (`replaces`, defaulting absent/empty), and every
+  external door on either side with what the change does to it (`doors`: `ChangeDoor` `id`, `reaches`,
+  `change`), which `check --unlock merge` reads when the registry links doors.
   `null` makes no claim. A reader that cannot tell throws `GateFailure`, which stops the verb: an
   unreadable change is never a pass. Without it, the class is the agent's own and ingress or
   replacement declarations are written by hand;

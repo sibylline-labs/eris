@@ -16,6 +16,7 @@ import { gatesEndpoint, readDoctrine, RUNGS, sha256Hex } from "eris/gates-contra
 import { owedBy, targetChanges } from "../plugins/gate/burden";
 import { GateFailure } from "../plugins/gate/failure";
 import { gateHandler, type GateDeps } from "../plugins/gate/gate";
+import type { ChangeDoor, ChangeImpact, ChangeImpactRequest } from "../plugins/gate/index";
 import { liveGit, memoReads } from "../plugins/gate/git";
 import { DEFAULT_RUNGS, doorRung } from "../plugins/gate/ladder";
 import { checkUnlock, oneWayDoorLine, reviewDispatch } from "../plugins/gate/unlock";
@@ -225,6 +226,7 @@ async function unlock(
     base?: string;
     headSha?: string;
     pr?: number;
+    changeImpact?: (req: ChangeImpactRequest) => Promise<ChangeImpact | null>;
   } = {},
 ): Promise<{ rc: number; stdout: string; stderr: string }> {
   store = {};
@@ -252,6 +254,7 @@ async function unlock(
       doctrine: { file: "doctrine.md", read: readDoctrine(doctrineText) },
       now: NOW,
       reviews: freshReviews,
+      ...(opts.changeImpact !== undefined ? { changeImpact: opts.changeImpact } : {}),
       readRetry: { delaysMs: [], maxWaitMs: 0, sleep: async () => {}, jitter: () => 0 },
       out: (l) => void (stdout += `${l}\n`),
       warn: (l) => void (stderr += `${l}\n`),
@@ -780,5 +783,84 @@ describe("checkUnlock merge: linear-review, the external review gate", () => {
     expect({ rc: unset.rc, review: unset.stdout.includes("@review") }).toEqual({ rc: 0, review: false });
     const twoWay = await unlock(d, { doctrineText: both(POSTURE()), issue: [defineFuture(head, ["door: two-way (+1 -0 ~0)"])] });
     expect({ rc: twoWay.rc, review: twoWay.stdout.includes("@review\tnone\tpolicy\n"), last: twoWay.stdout.split("\n").at(-2) }).toEqual({ rc: 0, review: true, last: "@unlock\tnot-needed\tmerge" });
+  });
+});
+
+const DOOR = "srn:entrypoint:shop-api/public";
+const LINKED = REGISTRY(`    entrypoints: [${DOOR}]\n`);
+/** A change outside every surface's paths, in a service the linked door reaches. */
+const behind = () => shop(LINKED, (d) => write(d, "src/other.ts", "y\n"));
+const doors =
+  (...ds: ChangeDoor[]) =>
+  async (): Promise<ChangeImpact> => ({ ingress: [], refusals: [], doors: ds });
+const reaching = doors({ id: DOOR, reaches: "srn:service:shop-db (src/other.ts)" });
+
+describe("checkUnlock merge: doors a surface links", () => {
+  // admits: integration: a change in a service behind a linked door merged on no bar because no path glob matched it; the registry link, the build's door facts and the receipts meet only in checkUnlock.
+  it("a one-way change a linked door reaches owes that surface's bar and lock, but not its baseline or budget", async () => {
+    const { d, head, base } = behind();
+    const oneWay = defineFuture(head, ["door: one-way (+0 -1 ~0)"], { authorized: "Pat asked: drop it" });
+    const missing = await unlock(d, { issue: [oneWay, bound("posture-check", head)], changeImpact: reaching });
+    expect(missing.rc).toBe(3);
+    expect(missing.stdout).toStartWith(`@reach\tauth\t${DOOR}\tsrn:service:shop-db (src/other.ts)\n@door\tone-way\tdefine-future\n`);
+    expect(missing.stdout).toContain("@lock\topen\tauth\nadversarial-review\tmissing\t-\n");
+    expect(missing.stdout).toContain("@dispatch\tadversarial-review\t");
+    const review = reviewed(bound("adversarial-review", head), { dir: d, base, head, surface: "auth" });
+    const green = await unlock(d, {
+      doctrineText: POSTURE("{ one-way: human, two-way: self, unlock: on }"),
+      issue: [review, bound("posture-check", head), oneWay],
+      changeImpact: reaching,
+    });
+    expect({ rc: green.rc, baseline: green.stdout.includes("@baseline"), last: green.stdout.split("\n").at(-2) }).toEqual({ rc: 0, baseline: false, last: "@unlock\tunlocked\tmerge" });
+    const lock = fileReceipt("surface-lock", LEDGER, { evidence: [line("locked auth: incident in flight")], authorized: "Pat asked: freeze auth" });
+    const locked = await unlock(d, { doctrineText: POSTURE("{ one-way: human, two-way: self, unlock: on }"), issue: [review, bound("posture-check", head), oneWay], ledger: [lock], changeImpact: reaching });
+    expect({ rc: locked.rc, lock: locked.stdout.includes("@lock\tlocked\tauth\n") }).toEqual({ rc: 3, lock: true });
+  });
+
+  // admits: integration: reach must never widen the review trigger: a two-way change behind a linked door still reads not-needed, and a door no change reaches crosses nothing.
+  it("a two-way change a linked door reaches needs nothing, and an unreached door crosses no surface", async () => {
+    const { d, head } = behind();
+    const twoWay = await unlock(d, { issue: [defineFuture(head, ["door: two-way (+1 -0 ~0)"])], changeImpact: reaching });
+    expect({ rc: twoWay.rc, stdout: twoWay.stdout }).toEqual({
+      rc: 0,
+      stdout: `@reach\tauth\t${DOOR}\tsrn:service:shop-db (src/other.ts)\n@door\ttwo-way\tdefine-future, rung ${AUTO} (U1:auth)\n@unlock\tnot-needed\tmerge\n`,
+    });
+    const quiet = await unlock(d, { changeImpact: doors({ id: DOOR }) });
+    expect({ rc: quiet.rc, stdout: quiet.stdout }).toEqual({ rc: 0, stdout: "@unlock\tnot-needed\tmerge\n" });
+  });
+
+  // admits: boundary-io: a change that removes or alters a linked door breaks its callers, so it is one-way whatever the define-future says; door ids are runtime strings no type sees.
+  it("a linked door the change removes or alters makes the merge one-way", async () => {
+    const { d, head } = shop(LINKED);
+    for (const change of ["removed", "changed"] as const) {
+      const r = await unlock(d, { issue: [defineFuture(head, ["door: two-way (+1 -0 ~0)"])], changeImpact: doors({ id: DOOR, change }) });
+      expect({ rc: r.rc, door: r.stdout.split("\n")[0] }).toEqual({ rc: 3, door: `@door\tone-way\tentrypoint changed ${DOOR}` });
+    }
+    const added = await unlock(d, { issue: [defineFuture(head, ["door: two-way (+1 -0 ~0)"])], changeImpact: doors({ id: DOOR, change: "added" }) });
+    expect({ rc: added.rc, last: added.stdout.split("\n").at(-2) }).toEqual({ rc: 0, last: "@unlock\tnot-needed\tmerge" });
+  });
+
+  // admits: boundary-io: a link nobody can check (no door reader, or a door neither side declares) must refuse, never read as a registry with no links.
+  it("refuses a linked registry with no door reader, or a link no side declares", async () => {
+    const { d, head } = behind();
+    const df = defineFuture(head, ["door: two-way (+1 -0 ~0)"]);
+    const blind = await unlock(d, { issue: [df] });
+    expect({ rc: blind.rc, why: blind.stderr.includes("links external doors, and this build reads no door facts") }).toEqual({ rc: 3, why: true });
+    const dangling = await unlock(d, { issue: [df], changeImpact: doors({ id: "srn:entrypoint:shop-api/other" }) });
+    expect({ rc: dangling.rc, why: dangling.stderr.includes(`neither side of the change declares: ${DOOR}`) }).toEqual({ rc: 3, why: true });
+    const none = await unlock(d, { issue: [df], changeImpact: async () => null });
+    expect(none.rc).toBe(3);
+  });
+
+  // admits: integration: an action a reached surface leaves out stays human-signed, as it does on a path crossing.
+  it("a reached surface that lists no merge bar keeps a one-way merge human", async () => {
+    const reg = `surfaces:\n  auth:\n    paths:\n      - src/auth/**\n    entrypoints: [${DOOR}]\n${REVIEW_SKILLS}`;
+    const { d, head } = shop(reg, (dir) => write(dir, "src/other.ts", "y\n"));
+    const r = await unlock(d, {
+      doctrineText: POSTURE("{ one-way: human, two-way: self, unlock: on }"),
+      issue: [defineFuture(head, ["door: one-way (+0 -1 ~0)"], { authorized: "Pat asked: drop it" }), bound("posture-check", head)],
+      changeImpact: reaching,
+    });
+    expect({ rc: r.rc, why: r.stderr.includes(`auth: reached through ${DOOR}; one_way_unlock.merge is not listed`) }).toEqual({ rc: 3, why: true });
   });
 });

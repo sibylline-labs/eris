@@ -554,6 +554,7 @@ describe("classifyMonotone", () => {
     ["severity_floor raised", edit("severity_floor: medium", "severity_floor: high"), "severity_floor", "wider"],
     ["a ledger added", edit("    severity_floor: medium\n", "    severity_floor: medium\n    ledger: ABC-9\n"), "ledger", "wider"],
     ["the registry deleted", null, "registry", "wider"],
+    ["an entrypoint linked", edit("    severity_floor: medium\n", "    severity_floor: medium\n    entrypoints: [srn:entrypoint:api/public]\n"), "entrypoints", "tighter"],
   ];
   for (const [name, head, field, want] of cases) {
     // admits: algorithmic: a dimension compared in the wrong direction lets a widening through unsigned; it spans two revisions of one YAML file, which no type or lint sees.
@@ -563,4 +564,20 @@ describe("classifyMonotone", () => {
       expect(rows.some((r) => r.verdict === "wider")).toBe(want === "wider");
     });
   }
+
+  // admits: algorithmic: a dropped door link frees the changes behind it from the surface's bar, so it must read wider; two revisions of one YAML file, which no type or lint sees.
+  it("an entrypoint unlinked: entrypoints reads wider", () => {
+    const linked = edit("    severity_floor: medium\n", "    severity_floor: medium\n    entrypoints: [srn:entrypoint:api/public]\n");
+    const rows: Dim[] = classifyMonotone(side(linked), side(BASE_YAML), []);
+    expect(rows.find((r) => r.field === "entrypoints")).toMatchObject({ verdict: "wider", detail: "removed srn:entrypoint:api/public" });
+  });
+
+  // admits: boundary-io: a malformed, repeated or doubly-owned door link must fail the registry decode, never read as linked to nothing.
+  it("refuses an entrypoint that is not a door id, repeats, or is linked by two surfaces", () => {
+    const reg = (a: string, b = "") => `surfaces:\n  a:\n    paths: [x/**]\n    entrypoints: [${a}]\n${b}`;
+    expect(validateSurfacesYaml(reg("srn:entrypoint:api/public")).ok).toBe(true);
+    for (const bad of [reg("srn:service:api"), reg("srn:entrypoint:api/public, srn:entrypoint:api/public"), reg("srn:entrypoint:api/public", "  b:\n    paths: [y/**]\n    entrypoints: [srn:entrypoint:api/public]\n")]) {
+      expect(validateSurfacesYaml(bad).ok).toBe(false);
+    }
+  });
 });

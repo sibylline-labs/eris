@@ -2,7 +2,7 @@
  * execution.ts — the execution family over issue rows, open PRs and local Workbench sessions:
  *
  *   parent-has-estimate   an open parent (an issue with children in the snapshot) carrying an estimate
- *   epic-straggler-held   an open parent with done children whose only open children are Triage / Backlog
+ *   epic-straggler-held   an open parent with done children whose only open children are Triage / Backlog; a Socrates review Epic never counts
  *   stale-wip             an In Progress / In Review issue whose last qualifying comment is older than
  *                         `stale_wip_days` (no qualifying comment: its creation)
  *   stale-pr              an open PR created more than `stale_wip_days` ago (CONFLICTING and
@@ -18,6 +18,7 @@
 
 import type { TpmIssue, TpmPullRequest, TpmSession } from "./contract";
 import { type CheckResult, childrenOf, DAY_MS, dateOf, daysText, found, isTerminal, merge, ms, stateName, type TpmThresholds } from "./shared";
+import { isReviewEpic } from "./socrates";
 import { starvationChecks } from "./starvation";
 
 const STARTED_STATES = new Set(["in progress", "in review"]);
@@ -46,7 +47,7 @@ function parents(issues: readonly TpmIssue[]): CheckResult {
     }
     const open = children.filter((c) => !isTerminal(c));
     const done = children.filter((c) => c.state.type === "completed");
-    if (open.length > 0 && done.length > 0 && open.every((c) => c.state.type === "triage" || c.state.type === "backlog")) {
+    if (open.length > 0 && done.length > 0 && open.every((c) => c.state.type === "triage" || c.state.type === "backlog") && !isReviewEpic(i)) {
       out.findings.push(
         found(
           "epic-straggler-held",

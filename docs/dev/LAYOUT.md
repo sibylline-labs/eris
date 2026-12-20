@@ -77,7 +77,7 @@ plugins/acp/            # `eris acp <loop|tpm|review>` (docs/WORKBENCH.md): inde
                         #   known checkouts), acp.ts (the verb), proxy.ts (the session between worker and runtime), context.ts
                         #   (doctrine, surfaces, sign-in), routing.ts (Auto, operator text, model matching), stages.ts (the
                         #   live plan; stage, door and quiet lines), brief.ts, tpm.ts (workspace, initiatives, per-child words,
-                        #   child reports), doors.ts (door forms and door-signoff), pull-request.ts (the PR under
+                        #   child reports), stall.ts (children owed a report, the stall check), doors.ts (door forms and door-signoff), pull-request.ts (the PR under
                         #   review and its door), review.ts (findings, risk, the posted review and its receipt),
                         #   linear-extension.ts (riskScore, onBehalfOf), runtime.ts (opencode, the Claude Code adapter), checks.ts (for workbench); contract.ts (frames,
                         #   sessions, Workbench form subset, door sign-off), sanitizer.ts (AcpSanitizer), fakes.ts
@@ -143,7 +143,7 @@ packages/gates-contract/ # the doctrine policy: contract, `eris/gates-contract`:
                         #   src/bundle.ts (the hosted policy bundle, bundle_sha, its files), src/client.ts (the
                         #   hosted gates API client, docs/dev/GATES-CLIENT.md), src/linear.ts (the /v1/linear and
                         #   yak lookup replies), src/retry.ts (the bounded 429 retry the verbs share), src/linear-review.ts (the Linear Review comment
-                        #   parser and the external review gates), src/tpm-policy.ts (policy.tpm, the hygiene audit's thresholds)
+                        #   parser and the external review gates), src/tpm-policy.ts (policy.tpm, the hygiene audit's thresholds, a TPM's child deadline)
 packages/bus-contract/  # the event bus wire contract, `eris/bus-contract`: src/envelope.ts (events, subjects and globs),
                         #   src/wire.ts (hub frames), src/channel.ts (session messages, leases, the credential screen)
 packages/socrates-core/ # Socrates living-doc surgery, `eris/socrates-core`: src/doc-surgery.ts (applyOps, the pure

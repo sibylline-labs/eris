@@ -7,6 +7,8 @@ import * as Schema from "effect/Schema";
 export declare const SURFACE_NAME: RegExp;
 export declare const UNLOCK_GATE: RegExp;
 export declare const AUDIT_TTL: RegExp;
+/** An external door's graph id: `srn:entrypoint:<host-service>/<door>` (pragma's grammar). */
+export declare const ENTRYPOINT_SRN: RegExp;
 /** An issue-tracker key: a project prefix and a number. */
 export declare const LEDGER_KEY: RegExp;
 export declare const SEVERITY_FLOORS: readonly ["critical", "high", "medium", "low"];
@@ -44,6 +46,7 @@ export declare const SurfaceEntry: Schema.Struct<{
     readonly audit_ttl: Schema.optionalKey<Schema.String>;
     readonly change_budget: Schema.optionalKey<Schema.Number>;
     readonly ledger: Schema.optionalKey<Schema.String>;
+    readonly entrypoints: Schema.optionalKey<Schema.NonEmptyArray<Schema.String>>;
 }>;
 export type SurfaceEntry = typeof SurfaceEntry.Type;
 export declare const SurfacesMap: Schema.$Record<Schema.String, Schema.Struct<{
@@ -59,6 +62,7 @@ export declare const SurfacesMap: Schema.$Record<Schema.String, Schema.Struct<{
     readonly audit_ttl: Schema.optionalKey<Schema.String>;
     readonly change_budget: Schema.optionalKey<Schema.Number>;
     readonly ledger: Schema.optionalKey<Schema.String>;
+    readonly entrypoints: Schema.optionalKey<Schema.NonEmptyArray<Schema.String>>;
 }>>;
 /** A path inside the skill directory: relative, `/`-separated, no `..` segment. */
 export declare const SKILL_RELATIVE_PATH: RegExp;
@@ -83,6 +87,7 @@ export declare const SurfacesFile: Schema.Struct<{
         readonly audit_ttl: Schema.optionalKey<Schema.String>;
         readonly change_budget: Schema.optionalKey<Schema.Number>;
         readonly ledger: Schema.optionalKey<Schema.String>;
+        readonly entrypoints: Schema.optionalKey<Schema.NonEmptyArray<Schema.String>>;
     }>>;
     readonly review_skills: Schema.optionalKey<Schema.$Record<Schema.String, Schema.Struct<{
         readonly checklist: Schema.String;

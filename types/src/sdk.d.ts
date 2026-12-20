@@ -90,7 +90,7 @@ export { YAK_CLUSTERS, YAK_FILING, YAK_RECEIPT, YAK_SUBMISSION } from "../plugin
 export type { DoctrineDefaults, DoctrineDefaultsSource } from "../plugins/doctrine";
 export { doctrinePlugin } from "../plugins/doctrine";
 export type { PullDeps } from "../plugins/doctrine/pull";
-export type { BurdenCrossed, BurdenSurfacesRequest, ChangeImpact, ChangeImpactRequest, GateActorRequest, GateDefaults, GateReviews, GateRows, GateSubcommand, PolicyResolution, PulledTree, PulledTreeRequest, ReceiptLink, ResolvedGateActor, ReviewFreshness, ReviewFreshnessRequest, } from "../plugins/gate";
+export type { BurdenCrossed, BurdenSurfacesRequest, ChangeDoor, ChangeImpact, ChangeImpactRequest, GateActorRequest, GateDefaults, GateReviews, GateRows, GateSubcommand, PolicyResolution, PulledTree, PulledTreeRequest, ReceiptLink, ResolvedGateActor, ReviewFreshness, ReviewFreshnessRequest, } from "../plugins/gate";
 export { gatePlugin, gateRows, linearReviewHandler, parityHandler } from "../plugins/gate";
 export { GateFailure } from "../plugins/gate/failure";
 export type { GateDeps } from "../plugins/gate/gate";
