@@ -264,3 +264,126 @@ describe("eris socrates consult --brief", () => {
     expect(requests.map((q) => new URLSearchParams(q.search).get("doc"))).toEqual(["canon", "one_pager", "lbd"]);
   });
 });
+
+const C_AUTH = ["REG", "AUTH", "1"].join("-");
+const C_LIM = ["REG", "LIM", "1"].join("-");
+const C_DEC = ["PROJ", "D", "14"].join("").replace("D", "-D");
+const C_MISS = ["MISS", "9"].join("-");
+const H_AUTH = ["057e", "6615"].join("");
+const H_LIM = ["99aa", "bbcc"].join("");
+const H_ZERO = ["0000", "1111"].join("");
+
+const STRUCTURED_CANON = [
+  "## Current",
+  "",
+  `* ${C_AUTH}: mirrored roles are derived`,
+  "  * Re-derive roles on every sign-in.",
+  "  * scope: org",
+  "  * sources: [House Register](<https://example.com/doc/reg>)",
+  "  * superseded-by: -",
+  `  * hash: ${H_AUTH}`,
+  "  * Resolved on ABC-12: Preserve derived role when linking a second provider.",
+  `* ${C_LIM}: ship loose defaults with an alert`,
+  "  * Alert on trip before tightening.",
+  "  * sources: [Limits](<https://example.com/doc/limits>)",
+  "  * superseded-by: -",
+  `  * hash: ${H_LIM}`,
+  "",
+  "## Superseded",
+  "",
+  "* Old auth rule",
+  "  * Replaced.",
+  `  * hash: ${H_ZERO}`,
+  "",
+].join("\n");
+
+const STRUCTURED_LBD = [
+  "## Current",
+  "",
+  `* \`${C_DEC}\` Effective role is derived admin OR a local grant`,
+  "  * Keep derived role alongside local grant metadata.",
+  "  * source: [change 400](<https://example.com/repo/pull/400>)",
+  "  * superseded-by: -",
+  "",
+].join("\n");
+
+describe("eris socrates consult: compact, index, raw and filters", () => {
+  beforeEach(() => {
+    answer = (d) =>
+      Response.json(
+        doc(
+          d,
+          d === "canon"
+            ? STRUCTURED_CANON
+            : d === "lbd"
+              ? STRUCTURED_LBD
+              : d === "one_pager"
+                ? "## What\n\nPlatform summary.\n\n## Current state\n\nLive in prod.\n"
+                : "## Current\n\n(no entries yet)\n",
+        ),
+      );
+  });
+
+  // admits: default text output must drop sources/Superseded while keeping active statements/amendments, and --raw must restore verbatim Linear markdown.
+  it("defaults to compact markdown and restores verbatim markdown under --raw", async () => {
+    const compact = await drive(["consult", "--canon"]);
+    expect(compact).toMatchObject({ rc: 0, stderr: "" });
+    expect(compact.stdout).toContain(`- [${C_AUTH} | ${H_AUTH}] mirrored roles are derived`);
+    expect(compact.stdout).toContain("Resolved on ABC-12: Preserve derived role when linking a second provider.");
+    expect(compact.stdout).not.toContain("sources:");
+    expect(compact.stdout).not.toContain("Old auth rule");
+
+    const raw = await drive(["consult", "--canon", "--raw"]);
+    expect(raw).toMatchObject({ rc: 0, stderr: "" });
+    expect(raw.stdout).toContain("sources: [House Register]");
+    expect(raw.stdout).toContain("Old auth rule");
+  });
+
+  // admits: --index must emit one-line handles for structured docs while keeping 1-Pager intact for progressive lookup.
+  it("prints a one-line index with --index while preserving 1-Pager prose", async () => {
+    const r = await drive(["consult", "--brief", "--project", "P", "--index"]);
+    expect(r).toMatchObject({ rc: 0, stderr: "" });
+    expect(r.stdout).toContain(`- [${C_AUTH} | ${H_AUTH}] mirrored roles are derived\n`);
+    expect(r.stdout).not.toContain("Re-derive roles on every sign-in.");
+    expect(r.stdout).toContain("Live in prod.");
+    expect(r.stdout).toContain(`- [${C_DEC}] Effective role is derived admin OR a local grant\n`);
+  });
+
+  // admits: --get must resolve IDs and hashes across docs, warn on missing refs, and pair with --raw for full sources.
+  it("fetches specific entries with --get across a brief, warns on unknown refs, and supports --raw provenance", async () => {
+    const r = await drive(["consult", "--brief", "--project", "P", "--get", `${C_AUTH},${C_DEC.toLowerCase()}`, "--get", C_MISS]);
+    expect(r.rc).toBe(0);
+    expect(r.stdout).toContain("<!-- eris socrates consult: canon https://docs.example.com/canon -->");
+    expect(r.stdout).toContain("<!-- eris socrates consult: lbd https://docs.example.com/lbd -->");
+    expect(r.stdout).not.toContain("consult: one_pager");
+    expect(r.stdout).not.toContain(C_LIM);
+    expect(r.slugs).toEqual(["socrates-ref-not-found"]);
+    expect(r.stderr).toContain(C_MISS);
+
+    const rawRef = await drive(["consult", "--canon", "--get", H_AUTH, "--raw"]);
+    expect(rawRef).toMatchObject({ rc: 0, stderr: "" });
+    expect(rawRef.stdout).toContain("sources: [House Register]");
+    expect(rawRef.stdout).not.toContain(C_LIM);
+  });
+
+  // admits: --query and --section must filter deterministically, report no matches cleanly, and project JSON when view/filter flags are passed.
+  it("filters with --query, prints structured JSON under view/filter flags, and refuses conflicting or secret-bearing flags", async () => {
+    const q = await drive(["consult", "--brief", "--project", "P", "--query", "alert tightening"]);
+    expect(q).toMatchObject({ rc: 0, stderr: "" });
+    expect(q.stdout).toContain(C_LIM);
+    expect(q.stdout).not.toContain(C_AUTH);
+
+    const miss = await drive(["consult", "--canon", "--query", "unmatchedterm"]);
+    expect(miss).toMatchObject({ rc: 0, stdout: "(no matching entries)\n", stderr: "" });
+
+    const json = await drive(["consult", "--brief", "--project", "P", "--index"], { format: "json" });
+    const parsed = JSON.parse(json.stdout);
+    expect(parsed.view).toBe("index");
+    expect(parsed.docs[0].superseded_omitted).toBe(1);
+    expect(parsed.docs[0].entries.map((e: { id?: string }) => e.id)).toEqual([C_AUTH, C_LIM]);
+
+    expect(await drive(["consult", "--canon", "--index", "--raw"])).toMatchObject({ rc: 1, stdout: "", slug: "socrates-flag-required" });
+    expect(await drive(["consult", "--canon", "--query", "   "])).toMatchObject({ rc: 1, stdout: "", slug: "socrates-flag-required" });
+    expect(await drive(["consult", "--canon", "--query", PAT])).toMatchObject({ rc: 1, stdout: "", slug: "socrates-secret-detected" });
+  });
+});

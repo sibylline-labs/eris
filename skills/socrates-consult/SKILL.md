@@ -8,20 +8,32 @@ description: Read the team's living docs and Canon from Socrates before you plan
 Socrates keeps the project's decisions, assumptions, practices and the org's Canon in the user's
 Linear. Read them first; a plan that contradicts them needs the user's say-so.
 
-## 1. Read the brief
+## 1. Start with the index (progressive lookup)
 
 ```sh
-eris socrates consult --brief
+eris socrates consult --brief --index
 ```
 
-It prints Canon, then the project's 1-Pager, decisions, key assumptions, retro findings and
-practices. An org that enrols several projects needs `--project <name>`; `--help` lists the flags.
+It prints the project's 1-Pager intact plus a one-line index (`[ID | hash] title`) of every active
+entry in Canon, decisions, key assumptions, retro findings and practices — plus any
+`## Open conflicts`. An org that enrols several projects needs `--project <name>`.
 
-## 2. Read Canon when the work touches a house rule
+## 2. Pull the entries that touch your work
+
+Fetch full statements and active amendments only for the rules relevant to your task:
 
 ```sh
-eris socrates consult --canon
+eris socrates consult --brief --get <id>,<hash>
+eris socrates consult --brief --query "rate limit"
+eris socrates consult --canon --section auth
 ```
+
+- Default output is **compact**: active statements and amendments with `sources:`, dates and
+  `## Superseded` omitted.
+- Use `eris socrates consult --brief` or `eris socrates consult --canon` without `--index` when you
+  genuinely need every active statement in full.
+- Add `--raw` (for example `--get <id> --raw`) only when you need source links or superseded
+  history.
 
 ## 3. Use what you read
 

@@ -1322,6 +1322,13 @@ doc and the refusal, and the settings link when the endpoint sent one. Fix:
 open the link or create the doc in Linear; a brief that read nothing fails with
 `socrates-refused` instead.
 
+### socrates-ref-not-found
+
+A `WARN`, not a failure, and the command exits `0`. One or more entry IDs or
+8-hex hashes passed to `eris socrates consult --get <ref>` did not match any
+active entry in the read doc(s). Fix: run `eris socrates consult --brief --index`
+to list active entry handles, or pass `--raw` to inspect superseded entries.
+
 ### socrates-ref-ambiguous
 
 A `WARN`, not a failure, and the command exits `0`. A Linear name the command

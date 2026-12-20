@@ -2,18 +2,23 @@
  * consult.ts — `eris socrates consult [--canon|--practices|--brief]`, loaded only when `eris socrates
  * consult` dispatches (./submit.ts routes the group).
  *
- * Reads living docs from the Socrates endpoint, whole, and prints their markdown for the local agent
- * to read or grep as it likes. `--canon` and `--practices` are one GET of the gateway's consult route
- * each; `--brief` is the client-side bundle of six (the route set has no brief route), and a bare
- * `consult` is a brief.
+ * Reads living docs from the Socrates endpoint and renders them for the local agent:
+ *   - Default (compact): active entries only (ID/hash, title, statement, active amendments, plus any
+ *     `## Open conflicts`), stripping `sources:`, dates, `scope:`, `superseded-by:`, and `## Superseded`.
+ *     Unstructured prose docs (`one_pager`) pass through intact.
+ *   - `--index`: one-line index per active entry (plus `one_pager` intact) for two-step discovery.
+ *   - `--get <ref>...`, `--query <text>`, `--section <name>...`: deterministic client-side selection
+ *     across the read docs.
+ *   - `--raw`: verbatim Linear markdown as stored (for provenance/audit).
  *
  * Invariants:
- *   - Nothing leaves the machine before `eris/outbound-scan` has run over the request: a gitleaks hit
- *     refuses it (`socrates-secret-detected`). The request is the contract's parse of `{doc, project?}`.
+ *   - Nothing leaves the machine before `eris/outbound-scan` has run over the request and filter
+ *     arguments: a gitleaks hit refuses it (`socrates-secret-detected`).
  *   - A consult is a read: a GET with a query and no body (./client.ts types the two apart), one
  *     attempt per doc, no retry, no state kept.
  *   - Doc text reaches stdout only through `renderSection`, which strips terminal controls
- *     (`printableMarkdown`). `--output json` carries the server's text unmodified, as JSON.
+ *     (`printableMarkdown`). Plain `--output json` (no view/filter flags) carries the server's text
+ *     unmodified, as JSON.
  *   - A reply must be the doc that was asked for; one that names another doc is `socrates-bad-response`.
  *   - Output is held back until every doc is read: a refusal that aborts a brief prints no half-brief.
  *   - A brief skips a doc only when the endpoint says it is not there (404, 409) and says so on stderr
@@ -22,6 +27,7 @@
  */
 
 import { scanStrings } from "eris/outbound-scan";
+import { renderConsultDoc, type ConsultViewMode, type ConsultViewOptions, type ConsultViewResult } from "eris/socrates-core";
 import { readArgs, renderWarnLines, type VerbContext } from "../../src/cli/plugin";
 import { fail, printable, printableMarkdown, refuse, type SocratesCall, type SocratesDeps, type SocratesEndpoint, sendSocrates, socratesEndpoint } from "./client";
 import { decode } from "./decode";
@@ -31,7 +37,7 @@ import { SOCRATES_ROUTES, SocratesConsultRequest, SocratesConsultResponse, type 
 type DocKind = typeof SocratesDocKind.Type;
 
 /** WARN lines this module prints; each has a docs/ERRORS.md heading. */
-export type SocratesWarnSlug = "socrates-doc-unavailable";
+export type SocratesWarnSlug = "socrates-doc-unavailable" | "socrates-ref-not-found";
 
 /** The brief's docs, in the order they print: Canon outranks the project docs; Practices come last. */
 export const BRIEF_DOCS: readonly DocKind[] = ["canon", "one_pager", "lbd", "ka", "retro", "practices"];
@@ -42,23 +48,33 @@ const DOCS_BY_FLAG = { "--canon": ["canon"], "--practices": ["practices"], "--br
 /** The statuses that mean "this org has no such doc": a brief skips it, any other refusal aborts. */
 const MISSING_DOC = new Set([404, 409]);
 
-export const CONSULT_USAGE = `Usage: eris socrates consult [--canon | --practices | --brief] [--project <name>]
+export const CONSULT_USAGE = `Usage: eris socrates consult [--canon | --practices | --brief] [--project <name>] [--index | --raw] [--get <ref>...] [--query <text>] [--section <name>...]
 
-Read living docs from the Socrates endpoint, whole, and print their markdown.
+Read living docs from the Socrates endpoint and print active entries (compact by default).
 
-  --canon            the org's Canon doc
-  --practices        the project's Practices doc
-  --brief            Canon, then the project's 1-Pager, Load-Bearing Decisions, Key Assumptions,
-                     Retro Findings and Practices, each under a '<!-- eris socrates consult: <doc>
-                     <url> -->' line (the default when no flag is given)
-  --project <name>   the enrolled project; required when the org enrols several
+  --canon              the org's Canon doc
+  --practices          the project's Practices doc
+  --brief              Canon, then the project's 1-Pager, Load-Bearing Decisions, Key Assumptions,
+                       Retro Findings and Practices, each under a '<!-- eris socrates consult: <doc>
+                       <url> -->' line (the default when no flag is given)
+  --project <name>     the enrolled project; required when the org enrols several
+  --index              one-line index per active entry (1-Pager intact) for progressive lookup
+  --raw                verbatim Linear markdown including sources, metadata and superseded entries
+  --get <ref>          fetch specific entries by ID or 8-hex hash (repeatable or comma-separated)
+  --query <text>       filter active entries matching all whitespace-separated terms
+  --section <name>     filter active entries whose section heading contains this text (repeatable)
+
+Compact text output omits '## Superseded' and metadata lines (sources, scope, dates) while keeping
+entry IDs/hashes, statements, active amendments and '## Open conflicts'. Combine '--get <ref>' with
+'--raw' to inspect full sources for one entry.
 
 A doc the org does not have is skipped in a brief with a WARN naming it (and the settings link when the
 endpoint sent one); a brief that read nothing fails. '--canon' with no Canon doc chosen fails with the
 link to the setting. Doc text is shown with terminal control characters removed.
 
 --output json prints {docs: [{doc, title, url, markdown, fetched_at, contract_version}], unavailable:
-[{doc, status, code, detail, settings?}], contract_version}.
+[{doc, status, code, detail, settings?}], contract_version}. With --index, --get, --query or --section,
+each doc carries its projected markdown and entries, plus view and missing_refs at top level.
 
 Sign in first with 'eris login'.
 `;
@@ -72,10 +88,21 @@ const refusalFix = (status: number): string | undefined => {
 const badResponseFix = (status: number): string | undefined =>
   status === 404 || status === 405 ? `this endpoint does not serve ${SOCRATES_ROUTES.consult.path}: update the server, or check the url points at a Socrates endpoint` : undefined;
 
+/** Split repeatable comma-delimited flags into trimmed, non-empty values. */
+function splitListFlag(rawValues: readonly string[], flagName: string, ctx: VerbContext, usage: string): string[] {
+  const out: string[] = [];
+  for (const raw of rawValues) {
+    const parts = raw.split(",").map((p) => p.trim());
+    if (parts.some((p) => p === "")) fail(ctx, "socrates-flag-required", `${flagName} requires a non-empty value`, usage);
+    out.push(...parts);
+  }
+  return out;
+}
+
 /** One section of the output: the markdown, with a marker line above it in a brief, ending in a newline. */
-function renderSection(result: SocratesConsultResult, marked: boolean): string {
-  const markdown = printableMarkdown(result.markdown);
-  const body = markdown === "" || markdown.endsWith("\n") ? markdown : `${markdown}\n`;
+function renderSection(result: SocratesConsultResult, markdown: string, marked: boolean): string {
+  const clean = printableMarkdown(markdown);
+  const body = clean === "" || clean.endsWith("\n") ? clean : `${clean}\n`;
   const marker = marked ? `<!-- eris socrates consult: ${result.doc} ${printable(result.url).replace(/>/g, "%3E")} -->\n` : "";
   return `${marker}${body}`;
 }
@@ -83,9 +110,22 @@ function renderSection(result: SocratesConsultResult, marked: boolean): string {
 export async function runConsult(args: string[], ctx: VerbContext, deps: SocratesDeps = {}): Promise<number> {
   const a = readArgs(plugin.rows, "socrates consult", args, ctx, { help: CONSULT_USAGE });
   if (a === null) return 0;
-  const usage = "eris socrates consult [--canon | --practices | --brief] [--project <name>]";
+  const usage = "eris socrates consult [--canon | --practices | --brief] [--project <name>] [--index | --raw] [--get <ref>...] [--query <text>] [--section <name>...]";
   const chosen = (Object.keys(DOCS_BY_FLAG) as (keyof typeof DOCS_BY_FLAG)[]).filter((f) => a.flags[f] === true);
   if (chosen.length > 1) fail(ctx, "socrates-flag-required", `pass one of --canon, --practices, --brief, not ${chosen.join(" and ")}`, usage);
+
+  const asIndex = a.flags["--index"] === true;
+  const asRaw = a.flags["--raw"] === true;
+  if (asIndex && asRaw) fail(ctx, "socrates-flag-required", "pass --index or --raw, not both", usage);
+  const mode: ConsultViewMode = asIndex ? "index" : asRaw ? "raw" : "compact";
+
+  const refs = splitListFlag(a.flags["--get"], "--get", ctx, usage);
+  const sections = splitListFlag(a.flags["--section"], "--section", ctx, usage);
+  const query = a.flags["--query"];
+  if (query !== undefined && query.trim() === "") fail(ctx, "socrates-flag-required", "--query requires non-empty text", usage);
+  const filtering = refs.length > 0 || sections.length > 0 || query !== undefined;
+  const explicitViewOrFilter = asIndex || asRaw || filtering;
+
   const project = a.flags["--project"];
   const docs: readonly DocKind[] = chosen[0] === undefined ? BRIEF_DOCS : DOCS_BY_FLAG[chosen[0]];
   const brief = docs.length > 1;
@@ -95,8 +135,8 @@ export async function runConsult(args: string[], ctx: VerbContext, deps: Socrate
     if (!parsed.ok) fail(ctx, "socrates-flag-required", `not a project name: ${printable(parsed.issues.map((i) => i.message).join(", "))}`, usage);
     return parsed.value;
   });
-  const leaked = scanStrings(requests[0]);
-  if (leaked.length > 0) fail(ctx, "socrates-secret-detected", `a secret was found in the arguments (${leaked.map((h) => h.rule).join(", ")}); nothing was sent`, "pass the project's name; this check cannot be overridden");
+  const leaked = scanStrings({ request: requests[0], refs, sections, ...(query === undefined ? {} : { query }) });
+  if (leaked.length > 0) fail(ctx, "socrates-secret-detected", `a secret was found in the arguments (${leaked.map((h) => h.rule).join(", ")}); nothing was sent`, "remove the secret from the arguments; this check cannot be overridden");
 
   const endpoint: SocratesEndpoint = await socratesEndpoint(ctx, deps);
   const read: SocratesConsultResult[] = [];
@@ -138,6 +178,25 @@ export async function runConsult(args: string[], ctx: VerbContext, deps: Socrate
     ctx.stderr.write(renderWarnLines(`absent docs (not created yet): ${absent.join(", ")}`, slug));
   }
 
+  const viewOptions: ConsultViewOptions = {
+    mode,
+    ...(refs.length > 0 ? { refs } : {}),
+    ...(sections.length > 0 ? { sections } : {}),
+    ...(query !== undefined ? { query } : {}),
+  };
+
+  const projected: { doc: SocratesConsultResult; view: ConsultViewResult }[] = read.map((d) => ({
+    doc: d,
+    view: renderConsultDoc(d.markdown, viewOptions),
+  }));
+
+  const matchedRefs = new Set<string>();
+  for (const p of projected) for (const r of p.view.matchedRefs) matchedRefs.add(r);
+  const missingRefs = refs.filter((r) => !matchedRefs.has(r.toLowerCase()));
+  if (missingRefs.length > 0) {
+    ctx.stderr.write(renderWarnLines(`requested ref(s) not found in active entries: ${missingRefs.map(printable).join(", ")}`, "socrates-ref-not-found"));
+  }
+
   if (ctx.format === "json") {
     const unavailable = skipped.map(({ doc, problem }) => ({
       doc,
@@ -146,9 +205,26 @@ export async function runConsult(args: string[], ctx: VerbContext, deps: Socrate
       detail: problem.detail,
       ...(problem._links?.settings === undefined ? {} : { settings: problem._links.settings.href }),
     }));
-    ctx.stdout.write(`${JSON.stringify({ docs: read, unavailable, contract_version: read[0]?.contract_version })}\n`);
+    if (!explicitViewOrFilter) {
+      ctx.stdout.write(`${JSON.stringify({ docs: read, unavailable, contract_version: read[0]?.contract_version })}\n`);
+      return 0;
+    }
+    const jsonDocs = projected
+      .filter((p) => !filtering || p.view.markdown !== "")
+      .map((p) => ({
+        ...p.doc,
+        markdown: p.view.markdown,
+        ...(p.view.structured ? { entries: p.view.entries.map(({ raw: _raw, ...rest }) => rest), open_conflicts: p.view.openConflicts.map(({ raw: _raw, ...rest }) => rest), superseded_omitted: p.view.supersededCount } : {}),
+      }));
+    ctx.stdout.write(`${JSON.stringify({ view: mode, docs: jsonDocs, unavailable, ...(missingRefs.length > 0 ? { missing_refs: missingRefs } : {}), contract_version: read[0]?.contract_version })}\n`);
     return 0;
   }
-  ctx.stdout.write(read.map((r) => renderSection(r, brief)).join(brief ? "\n" : ""));
+
+  const visible = filtering ? projected.filter((p) => p.view.markdown !== "") : projected;
+  if (visible.length === 0) {
+    ctx.stdout.write("(no matching entries)\n");
+    return 0;
+  }
+  ctx.stdout.write(visible.map((p) => renderSection(p.doc, p.view.markdown, brief)).join(brief ? "\n" : ""));
   return 0;
 }

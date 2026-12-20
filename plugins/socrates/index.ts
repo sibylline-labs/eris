@@ -125,12 +125,17 @@ export default definePlugin({
     "socrates consult": {
       summary: "Print a living doc, or a brief of several, from the Socrates endpoint",
       json: true,
-      usage: "[--canon | --practices | --brief] [--project <name>]",
+      usage: "[--canon | --practices | --brief] [--project <name>] [--index | --raw] [--get <ref>...] [--query <text>] [--section <name>...]",
       flags: [
         { name: "--canon", takesValue: false, summary: "Print the org's Canon doc" },
         { name: "--practices", takesValue: false, summary: "Print the project's Practices doc" },
         { name: "--brief", takesValue: false, summary: "Print Canon and the project's docs together (the default)" },
         { name: "--project", takesValue: true, valueName: "name", summary: "The enrolled project; required when the org enrols several" },
+        { name: "--index", takesValue: false, summary: "Print a one-line index of active entries (plus 1-Pager intact)" },
+        { name: "--raw", takesValue: false, summary: "Print verbatim Linear markdown including sources, metadata and superseded entries" },
+        { name: "--get", takesValue: true, repeatable: true, valueName: "ref", summary: "Fetch specific entries by ID or 8-hex hash (repeatable or comma-separated)" },
+        { name: "--query", takesValue: true, valueName: "text", summary: "Filter active entries matching all whitespace-separated terms" },
+        { name: "--section", takesValue: true, repeatable: true, valueName: "name", summary: "Filter active entries whose section heading contains this text" },
       ],
     },
     "socrates export-review": {
