@@ -8,7 +8,7 @@
  *  - immutable coordinate persistence in both `~/.eris/loop/rex/sessions/<id>.json` and the claim
  *    ledger (`~/.eris/loop/claims/<ISSUE>.json`);
  *  - supplied runtime `LoopRuntime.attach` seam (deduplicated across all verbs);
- *  - `open` / `attach`, `status`, `resume` (live `send --submit` and exited recreate), `stop`
+ *  - `open` / `attach`, `status`, `resume` (live `send` + `send-key enter` and exited recreate), `stop`
  *    (`send-key ctrl+c` + `block close`), `reap` (sessions, claims, worktrees) and revert safety.
  *
  * The seam is the loop handler over the loopback gateway, sandbox HOME, fake `claude` and stateful
@@ -335,20 +335,27 @@ describe("Rex lifecycle verbs: open/attach, status, resume, stop, reap", () => {
     expect([legacyStatus.rc, legacyStatus.stdout.split("\n")[0]]).toEqual([0, "job00001 · eris-loop-one-shot-abc-8 · working"]);
   });
 
-  // admits: integration: resume on a live Rex block must send the continuation atomically via `rex send --submit` (not refuse as working), while resume on an exited Rex block must open a new window running `claude --resume <id>`, update index + ledger coordinates, and close the old exited block; observed on fake rex sent prompts, new window payload, index and ledger.
-  it("resumes a live Rex session via `rex send --submit`, recreates an exited Rex window with `claude --resume`, and includes failed Rex sessions in `--all`", async () => {
-    /** When resume refuses live Rex blocks or forgets to re-bind new Rex coordinates after recreate, operators cannot nudge live loops or resume crashed ones: observed on rex.state(), index records, ledger and receipts. */
+  // admits: integration: resume on a live Rex block must send the continuation via `rex send` (no removed `--submit` flag) followed by `rex send-key enter` (not refuse as working), while resume on an exited Rex block must open a new window running `claude --resume <id>`, update index + ledger coordinates, and close the old exited block; observed on fake rex sent prompts, key events, call order, new window payload, index and ledger.
+  it("resumes a live Rex session via `rex send` + `rex send-key enter`, recreates an exited Rex window with `claude --resume`, and includes failed Rex sessions in `--all`", async () => {
+    /** When resume uses the removed `--submit` flag, forgets `send-key enter`, refuses live Rex blocks, or forgets to re-bind new Rex coordinates after recreate, operators cannot nudge live loops or resume crashed ones: observed on rex.calls(), rex.state(), index records, ledger and receipts. */
     const rex = w.installRex();
     const launched = JSON.parse((await launch([], { format: "json" })).stdout) as { session: string; claimId: string; rex: { session_id: string; window_id: string; block_id: string } };
 
-    // Live block -> `rex send --submit` on stdin with continuation + claim lines.
+    // Live block -> `rex send` on stdin with continuation + claim lines, then `rex send-key enter`.
     const liveResume = await loop(w, ["resume", "ABC-7", "--prompt", "Check the failing gate."]);
     expect(liveResume).toEqual({ rc: 0, stdout: `resumed ABC-7 → loop one-shot · ${launched.session}\n`, stderr: "" });
-    const sendCall = rex.calls().find((c) => c.args.includes("send") && c.args.includes("--submit"))!;
-    expect(sendCall).toBeDefined();
+    const calls = rex.calls();
+    const sendIdx = calls.findIndex((c) => c.args.includes("send"));
+    expect(sendIdx).toBeGreaterThanOrEqual(0);
+    const sendCall = calls[sendIdx]!;
+    expect(sendCall.args).not.toContain("--submit");
+    expect(sendCall.args).toEqual(["-S", expect.any(String), "--autostart=false", "send", "-s", launched.rex.session_id, "-b", launched.rex.block_id]);
     expect(sendCall.stdin).toContain("Check the failing gate.");
     expect(sendCall.stdin).toContain(`Claim: ${launched.claimId} `);
+    const enterCall = calls[sendIdx + 1];
+    expect(enterCall?.args).toEqual(["-S", expect.any(String), "--autostart=false", "send-key", "-s", launched.rex.session_id, "-b", launched.rex.block_id, "enter"]);
     expect(rex.state().blocks[launched.rex.block_id]!.sent).toHaveLength(1);
+    expect(rex.state().blocks[launched.rex.block_id]!.keys).toEqual(["enter"]);
 
     // Exited (non-zero) block -> `resume --all` recreates the Rex window with `claude --resume <id>`, updates coordinates, closes old block.
     rex.setBlock(launched.rex.block_id, { last_exit: { exit_code: 1 } });

@@ -312,7 +312,7 @@ with `· stalled=<n>` when a working session has a call past its budget.
 `eris loop resume <ref> [--prompt <text>]` continues a session:
 
 - For a live Rex-hosted Claude session, it dispatches the continuation prompt directly into the block
-  via `rex send --submit` (on stdin). If the Rex block has exited or closed, it opens a new Rex
+  via `rex send` (on stdin) followed by `rex send-key enter`. If the Rex block has exited or closed, it opens a new Rex
   window running `claude --resume <id> <prompt>`, updates the Rex index record, closes the old exited
   block, and re-binds the claim with the new coordinates.
 - For a legacy Claude job (`claude --bg --resume`) or supplied runtime, a working session is refused;

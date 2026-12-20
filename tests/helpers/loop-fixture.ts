@@ -279,6 +279,17 @@ if (args[0] === "block" && args[1] === "call") {
   }
 }
 if (args[0] === "send") {
+  for (let i = 1; i < args.length; i++) {
+    const a = args[i];
+    if (a === "-b" || a === "--block" || a === "-s" || a === "--session" || a === "-w" || a === "--window") {
+      i++;
+      continue;
+    }
+    if (a.startsWith("-")) {
+      process.stderr.write("Error: unknown flag: " + a.split("=")[0] + "\\n");
+      process.exit(2);
+    }
+  }
   const bid = flagOf(args, "-b");
   const block = state.blocks[bid];
   if (!block || block.closed) {
