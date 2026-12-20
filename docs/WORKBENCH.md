@@ -158,8 +158,16 @@ never commits, discards or stashes what is in that folder. On top of what every 
   the TPM.
 - **Quiet reports.** A child's routine report is answered with only `<!-- linear:status:quiet -->`, so your
   phone stays quiet. When the worker reports that a child stopped with an error or waits on you, eris takes
-  the marker out of that reply, so it always notifies you. A child that hangs without reporting is not
-  detected.
+  the marker out of that reply, so it always notifies you.
+- **Stalled children.** A child that hangs sends no report. eris times each child from the call that started
+  or messaged it, and again from each report that says it is still at work. When one has been silent for the
+  doctrine's `policy.tpm.child_stall_minutes` (45 unless set), eris has the TPM look with `list_agents`
+  between your prompts: a child that is still `working` is named in a reply that notifies you, and one that is
+  not costs you nothing. If the TPM cannot look within two minutes, eris tells you itself. Each silence is
+  told once, and nothing is messaged or archived for you. While a child is owed a report, a quiet turn, and
+  a turn of yours that started one, end on `<!-- linear:status:waiting -->`, which keeps Workbench listening; a reply
+  that notifies you carries no marker. The clock lives in the session's process, so a session that is
+  reloaded starts over, at the next report or child.
 - **Audit first.** The TPM's brief tells it to run `eris tpm audit --output json` before it plans or
   dispatches (with `--initiative` or `--project` for a scope you named, and `--review-criteria` from the
   session's `linear` server when there is one), to repair the `tpm-apply` findings itself, to give you the

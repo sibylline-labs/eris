@@ -19,7 +19,10 @@
  *    goes back to the agent (choices.ts);
  *  - the worker's quiet marker is taken out of the message and put back at the end, unless the prompt
  *    was a child's error or question report, or a TPM's own text names an audit check that needs the
- *    operator (`QUIET_BREAKERS`).
+ *    operator (`QUIET_BREAKERS`);
+ *  - a TPM's children are watched (stall.ts): while one is owed a report, a quiet turn, or an
+ *    operator's turn that started one, ends on the worker's waiting marker, so the worker keeps listening; past the
+ *    doctrine's deadline the proxy prompts the agent to look at it with `list_agents`.
  *
  * Invariants:
  *  - a line nothing changed is forwarded as it came, so a field the contract does not know survives;
@@ -33,6 +36,9 @@
  *  - a review being posted is finished, and its prompt answered, before the proxy ends, whichever side
  *    closed first: cut off, it would leave a review posted and nobody told;
  *  - the profile only rises within a session;
+ *  - a stall check never runs during a host prompt, and a host prompt that arrives during one waits for it;
+ *  - a stall check ends quiet only when the agent wrote the quiet marker and named none of the late
+ *    children; one that fails or times out is told to the operator by eris itself;
  *  - a doctrine that does not read fails the prompt, not the session: it is read again on the next one.
  */
 import type { Readable } from "node:stream";
@@ -86,6 +92,12 @@ export interface ProxyInput {
     readonly reviewer: ProxyReviewer;
     readonly warn: (line: string) => void;
     readonly registry?: ProxyRegistry;
+    /** A TPM's child deadline and how often it is looked at; absent, the doctrine's `policy.tpm.child_stall_minutes` and `STALL_TICK_MS`. */
+    readonly stall?: {
+        readonly afterMs: number;
+        readonly tickMs: number;
+        readonly checkMs: number;
+    };
     /** Sees every line each way, as it was sent. */
     readonly trace: (direction: "host>eris" | "eris>runtime" | "runtime>eris" | "eris>host", line: string) => void;
 }

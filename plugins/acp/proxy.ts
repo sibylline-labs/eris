@@ -19,7 +19,10 @@
  *    goes back to the agent (choices.ts);
  *  - the worker's quiet marker is taken out of the message and put back at the end, unless the prompt
  *    was a child's error or question report, or a TPM's own text names an audit check that needs the
- *    operator (`QUIET_BREAKERS`).
+ *    operator (`QUIET_BREAKERS`);
+ *  - a TPM's children are watched (stall.ts): while one is owed a report, a quiet turn, or an
+ *    operator's turn that started one, ends on the worker's waiting marker, so the worker keeps listening; past the
+ *    doctrine's deadline the proxy prompts the agent to look at it with `list_agents`.
  *
  * Invariants:
  *  - a line nothing changed is forwarded as it came, so a field the contract does not know survives;
@@ -33,6 +36,9 @@
  *  - a review being posted is finished, and its prompt answered, before the proxy ends, whichever side
  *    closed first: cut off, it would leave a review posted and nobody told;
  *  - the profile only rises within a session;
+ *  - a stall check never runs during a host prompt, and a host prompt that arrives during one waits for it;
+ *  - a stall check ends quiet only when the agent wrote the quiet marker and named none of the late
+ *    children; one that fails or times out is told to the operator by eris itself;
  *  - a doctrine that does not read fails the prompt, not the session: it is read again on the next one.
  */
 
@@ -44,7 +50,7 @@ import * as Fiber from "effect/Fiber";
 import * as Result from "effect/Result";
 import { ErisError, fn } from "@sibylline-labs/hera/cli";
 import { HeraSchema } from "@sibylline-labs/hera/schema";
-import { type AcpRole, ADVERSARIAL_REVIEW_GATE, parseRoutingOverride, resolveExecutionPolicy, resolveReviewMechanism, type ReviewMechanism, type RoutingProfile } from "eris/gates-contract";
+import { type AcpRole, ADVERSARIAL_REVIEW_GATE, effectiveTpmPolicy, parseRoutingOverride, resolveExecutionPolicy, resolveReviewMechanism, type ReviewMechanism, type RoutingProfile } from "eris/gates-contract";
 import { type Duplex, eachLine, type Line } from "../../src/cli/gateway";
 import { brief, turnNote } from "./brief";
 import { escalation, type SessionContext } from "./context";
@@ -82,8 +88,9 @@ import { LinearMentions, workspaceIn } from "./mentions";
 import { AUTO_MODEL, configOptionsOf, effortOption, hostOptions, matchModel, modelOption, operatorText, pathsIn } from "./routing";
 import { type PullRef, pullRefIn, type ReviewScope } from "./pull-request";
 import type { PublishInput } from "./review";
-import { planUpdate, QUIET_MARKER, type Stage, StageFilter, stagesOf, type Taken } from "./stages";
-import { breakerIn, childReport, initiativeRefs, issueIn, projectRefs, splitWords, type Workspace, type WorkspaceRepo } from "./tpm";
+import { planUpdate, QUIET_MARKER, type Stage, StageFilter, stagesOf, type Taken, WAITING_MARKER } from "./stages";
+import { type LateChild, STALL_CHECK_TIMEOUT_MS, STALL_TICK_MS, stallNotice, stallPrompt, StallWatch } from "./stall";
+import { breakerIn, childReports, initiativeRefs, issueIn, projectRefs, splitWords, type Workspace, type WorkspaceRepo, workerWrote } from "./tpm";
 
 /** The requests that open a session. */
 const OPENS = new Set(["session/new", "session/load", "session/resume", "session/fork"]);
@@ -141,6 +148,8 @@ export interface ProxyInput {
   readonly reviewer: ProxyReviewer;
   readonly warn: (line: string) => void;
   readonly registry?: ProxyRegistry;
+  /** A TPM's child deadline and how often it is looked at; absent, the doctrine's `policy.tpm.child_stall_minutes` and `STALL_TICK_MS`. */
+  readonly stall?: { readonly afterMs: number; readonly tickMs: number; readonly checkMs: number };
   /** Sees every line each way, as it was sent. */
   readonly trace: (direction: "host>eris" | "eris>runtime" | "runtime>eris" | "eris>host", line: string) => void;
 }
@@ -189,6 +198,17 @@ interface Session {
   reviewed: boolean;
   /** Findings the last turn named and never finished: the agent is told on the next prompt to write them again. */
   dropped: number;
+  /** A host prompt or one of the proxy's own is running. */
+  inTurn: boolean;
+  /** A TPM's children owed a report, and how long each may stay silent. */
+  readonly watch: StallWatch;
+  stallMs: number;
+  /** The operator wrote this turn's prompt, so a turn that started a child may end on the waiting marker. */
+  attended: boolean;
+  /** A stall check is running; a host prompt waits on it. */
+  checking: Deferred.Deferred<void> | undefined;
+  /** The host prompt waiting on that check. */
+  held: JsonRpcId | undefined;
 }
 
 const newSession = (cwd: string, servers: ReadonlyArray<string>, role: AcpRole): Session => ({
@@ -221,6 +241,12 @@ const newSession = (cwd: string, servers: ReadonlyArray<string>, role: AcpRole):
   findings: [],
   reviewed: false,
   dropped: 0,
+  inTurn: false,
+  watch: new StallWatch(),
+  stallMs: effectiveTpmPolicy(null).child_stall_minutes * 60_000,
+  attended: false,
+  checking: undefined,
+  held: undefined,
 });
 
 /** How much of a turn's text is kept to look for a check that breaks quiet. */
@@ -366,12 +392,17 @@ export const runProxy = fn("Acp.proxy")(function* (io: ProxyInput) {
     const read = yield* Effect.result(io.context(s.cwd, s.issue));
     if (Result.isFailure(read)) return refuse(frame.id, ACP_ERRORS.internal, `${read.failure.slug}: ${read.failure.what} ${read.failure.fix}`);
     const c = read.success;
+    s.watch.started = false;
+    s.attended = io.role === "tpm" && !workerWrote(raw);
+    s.stallMs = io.stall?.afterMs ?? effectiveTpmPolicy(c.policy).child_stall_minutes * 60_000;
     s.doors = [];
     s.choices = [];
     s.said = "";
     s.quiet = false;
     s.mentions.setWorkspace(workspaceIn(promptText(params)));
-    const report = childReport(raw);
+    const reports = childReports(raw);
+    const report = reports[0] ?? null;
+    if (io.role === "tpm") s.watch.reported(reports, Date.now());
     s.loud = report === null || report.kind === "result" ? null : `${report.name} ${report.kind === "error" ? "stopped with an error" : "waits on the user"}`;
     const models = modelOption(s.options)?.options.map((o) => o.value) ?? [];
     // A child's report is the worker's text, not the operator's: nothing in it routes this session.
@@ -445,6 +476,13 @@ export const runProxy = fn("Acp.proxy")(function* (io: ProxyInput) {
     runtimeLine(encodeFrame({ ...frame, params: { ...params, prompt: [...added, ...params.prompt] } }));
   });
 
+  /** Run a host prompt with its session marked busy from before its policy is read, so no stall check starts under it. */
+  const turn = fn("Acp.turn")(function* (frame: JsonRpcRequest, params: PromptParams, line: string, s: Session | undefined) {
+    if (s !== undefined) s.inTurn = true;
+    yield* prompt(frame, params, line);
+    if (s !== undefined && !asked.has(frame.id)) s.inTurn = false;
+  });
+
   // --- host to runtime ---------------------------------------------------------------------------
 
   const fromHost = fn("Acp.fromHost")(function* (l: Line) {
@@ -463,6 +501,12 @@ export const runProxy = fn("Acp.proxy")(function* (io: ProxyInput) {
       const sessionId = okOr(readSessionId(frame.params))?.sessionId;
       const waiting = sessionId === undefined ? undefined : doorWaits.get(sessionId);
       if (waiting !== undefined) yield* Deferred.succeed(waiting, undefined);
+      const held = sessionId === undefined ? undefined : sessions.get(sessionId);
+      if (held?.held !== undefined) {
+        answer(held.held, { stopReason: "cancelled" });
+        held.held = undefined;
+        return;
+      }
     }
     if (!isRequest(frame)) return runtimeLine(line);
     asked.set(frame.id, frame);
@@ -485,11 +529,16 @@ export const runProxy = fn("Acp.proxy")(function* (io: ProxyInput) {
     if (frame.method === "session/close") {
       const closing = okOr(readSessionId(frame.params))?.sessionId;
       if (closing !== undefined) io.registry?.closed(closing);
+      if (closing !== undefined) sessions.get(closing)?.watch.clear();
     }
     if (OPENS.has(frame.method)) opening.set(frame.id, yield* Deferred.make<void>());
     if (frame.method === "session/prompt") {
       const params = okOr(readPrompt(frame.params));
-      if (params !== null) return yield* prompt(frame, params, line);
+      if (params !== null) {
+        const s = sessions.get(params.sessionId);
+        if (s?.checking !== undefined) return void (yield* Effect.forkChild(heldPrompt(frame, params, line, s, s.checking)));
+        return yield* turn(frame, params, line, s);
+      }
     }
     if (frame.method === "session/set_config_option") {
       const params = okOr(readSetOption(frame.params));
@@ -553,18 +602,74 @@ export const runProxy = fn("Acp.proxy")(function* (io: ProxyInput) {
 
   /** The end of a host prompt's turn: the quiet marker back when the turn may end quietly, then the answer. */
   const endTurn = (req: JsonRpcRequest, sessionId: string, s: Session, frame: JsonRpcSuccess | JsonRpcFailure): void => {
-    if (s.quiet && s.loud === null && io.role === "tpm") {
+    s.inTurn = false;
+    const listens = s.attended && s.watch.started && !s.said.includes(WAITING_MARKER);
+    if ((s.quiet || listens) && s.loud === null && io.role === "tpm") {
       const breaker = breakerIn(s.said);
       if (breaker !== null) {
         s.loud = `the audit found ${breaker}`;
         thought(sessionId, `Eris: ${s.loud}, so this turn will notify you.`);
       }
     }
-    if (s.quiet && s.loud === null) say(sessionId, s, `\n\n${QUIET_MARKER}\n`);
+    if (s.loud === null && (s.quiet || listens)) say(sessionId, s, `\n\n${endMarker(s)}\n`);
     s.quiet = false;
     if ("error" in frame) return refuse(req.id, frame.error.code, frame.error.message);
     answer(req.id, frame.result);
   };
+
+  /** The marker a turn that may end quietly ends on: waiting while a child is owed a report, so the worker hears a stall check. */
+  const endMarker = (s: Session): string => (io.role === "tpm" && s.watch.size > 0 ? WAITING_MARKER : QUIET_MARKER);
+
+  /** Have the agent look at the children past their deadline, between host prompts, and end the check as it must. */
+  const stallCheck = fn("Acp.stallCheck")(function* (sessionId: string, s: Session, late: ReadonlyArray<LateChild>, done: Deferred.Deferred<void>) {
+    s.doors = [];
+    s.choices = [];
+    s.said = "";
+    s.quiet = false;
+    s.loud = null;
+    const got = yield* Effect.timeoutOption(ownPrompt(sessionId, stallPrompt(late, QUIET_MARKER)), io.stall?.checkMs ?? STALL_CHECK_TIMEOUT_MS);
+    if (got._tag === "None") runtimeLine(encodeFrame({ jsonrpc: "2.0", method: "session/cancel", params: { sessionId } }));
+    const failed = got._tag === "None" ? "it did not answer in time" : "error" in got.value ? got.value.error.message : !s.quiet && s.said.trim() === "" ? "it said nothing" : null;
+    for (const d of s.doors) say(sessionId, s, chatQuestion(parseDoor(d), "a stall check cannot show a form"));
+    for (const raw of s.choices) {
+      const choice = shown(parseChoice(raw));
+      if (choice !== null) say(sessionId, s, chatChoice(choice, "a stall check cannot show a form"));
+    }
+    const named = late.filter((l) => s.said.includes(l.name)).map((l) => l.name);
+    if (failed !== null) say(sessionId, s, `\n\n${stallNotice(late, failed)}\n`);
+    else if (s.quiet && named.length === 0 && s.doors.length === 0 && s.choices.length === 0) say(sessionId, s, `\n\n${endMarker(s)}\n`);
+    s.doors = [];
+    s.choices = [];
+    s.quiet = false;
+    s.inTurn = false;
+    s.checking = undefined;
+    yield* Deferred.succeed(done, undefined);
+  });
+
+  /** Look for a TPM's children past their deadline, every `tickMs`, and check each idle session that has one. */
+  const stallTicker = Effect.gen(function* () {
+    for (;;) {
+      yield* Effect.sleep(io.stall?.tickMs ?? STALL_TICK_MS);
+      for (const [sessionId, s] of sessions) {
+        // Nothing may yield between reading that the session is idle and marking it busy.
+        const done = yield* Deferred.make<void>();
+        if (s.inTurn) continue;
+        const late = s.watch.takeLate(Date.now(), s.stallMs);
+        if (late.length === 0) continue;
+        s.inTurn = true;
+        s.checking = done;
+        yield* stallCheck(sessionId, s, late, done);
+      }
+    }
+  });
+
+  /** A host prompt that arrived during a stall check: run it once the check is over, unless the host cancelled it meanwhile. */
+  const heldPrompt = fn("Acp.heldPrompt")(function* (frame: JsonRpcRequest, params: PromptParams, line: string, s: Session, busy: Deferred.Deferred<void>) {
+    s.held = frame.id;
+    yield* Deferred.await(busy);
+    if (s.held === frame.id) s.held = undefined;
+    if (asked.has(frame.id)) yield* turn(frame, params, line, s);
+  });
 
   /** Ask the host about each door and choice the turn named, tell the agent the answer, and end the host's prompt. */
   const doorRound = fn("Acp.doorRound")(function* (req: JsonRpcRequest, sessionId: string, s: Session, first: JsonRpcSuccess | JsonRpcFailure) {
@@ -641,12 +746,16 @@ export const runProxy = fn("Acp.proxy")(function* (io: ProxyInput) {
       if (u.messageId !== s.lastChunk.messageId) release(sessionId, s, s.filter.flush(), true);
       s.lastChunk = u;
       const got = s.filter.push(content.text);
-      if (got.text === content.text && !s.mentions.active) return hostLine(line);
+      if (got.text === content.text && !s.mentions.active) {
+        s.said = (s.said + got.text).slice(-SAID_MAX);
+        return hostLine(line);
+      }
       return release(sessionId, s, got);
     }
     // Usage and title updates arrive mid-message; anything else ends the text before it.
     if (u.sessionUpdate !== "usage_update" && u.sessionUpdate !== "session_info_update") release(sessionId, s, s.filter.flush(), true);
     if (u.sessionUpdate === "plan") s.runtimePlans = true;
+    if (io.role === "tpm" && (u.sessionUpdate === "tool_call" || u.sessionUpdate === "tool_call_update")) s.watch.saw(u, Date.now());
     const options = u.sessionUpdate === "config_option_update" ? configOptionsOf(u) : null;
     if (options === null) return hostLine(line);
     s.options = options;
@@ -704,7 +813,8 @@ export const runProxy = fn("Acp.proxy")(function* (io: ProxyInput) {
           }
           s.findings = [];
           if (s.doors.length > 0 || s.choices.length > 0) return void (yield* Effect.forkChild(doorRound(req, sessionId!, s, frame)));
-          if (s.quiet) return endTurn(req, sessionId!, s, frame);
+          if (s.quiet || s.watch.started) return endTurn(req, sessionId!, s, frame);
+          s.inTurn = false;
         }
       }
       asked.delete(req.id);
@@ -722,6 +832,7 @@ export const runProxy = fn("Acp.proxy")(function* (io: ProxyInput) {
   // --- the two directions ------------------------------------------------------------------------
 
   const inbound = yield* Effect.forkChild(eachLine(io.runtime.stdout, ACP_FRAME_MAX_BYTES, fromRuntime));
+  if (io.role === "tpm") yield* Effect.forkChild(stallTicker);
   const hostEnded = eachLine(io.host, ACP_FRAME_MAX_BYTES, fromHost).pipe(Effect.as("host" as const));
   const first = yield* Effect.raceFirst(hostEnded, Fiber.join(inbound).pipe(Effect.as("runtime" as const)));
   if (first === "host") {
