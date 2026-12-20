@@ -85,7 +85,7 @@ Commands:
                           Hash the artifact and append the receipt comment
   skip   <gate> --issue <KEY> --reason <why> (--authorized <grant> | --mandate <handle>) --artifact <path>
                           Append a SKIPPED receipt naming the grant or mandate behind it
-  check  --issue <KEY> --gates <a,b,...> | --profile <name> [--expect <id,...>]
+  check  --issue <KEY> --gates <a,b,...> | --profile <name> [--expect <id,...>] [--ids]
                           Exit 3 unless every gate's latest receipt passes
   check  --issue <KEY> --unlock merge|deploy|effect [--base <ref>]
                           Exit 3 unless the one-way action is unlocked or human-signed
@@ -254,6 +254,11 @@ remediate PASS) exit 3; ok and pending exit 0.
   --expect       Comment ids 'eris gate record' printed. The store's reads lag
                  its writes, so check re-reads (about 30 s) until one listing
                  holds every id, and exits 3 (gate-receipt-unseen) if none does
+  --ids          Append each gate row's matched receipt comment id (or '-') as
+                 a 4th TSV column ('<gate>\\t<status>\\t<verdict>\\t<id>'), so
+                 callers can rebuild --expect without listing comments.
+                 Meta rows (@floor, @door, @asks, burden, ...) are unchanged.
+                 Cannot be used with --unlock
   --burden       A rubric YAML ('surfaces:' map of surface to evidence kinds).
                  The paths changed since --base resolve to surfaces through
                  discover.paths; check prints 'burden\\t<pass|unmet>\\t<kinds>'
@@ -550,6 +555,9 @@ async function runCheck(rows: GateRows, args: string[], ctx: VerbContext, defaul
     if (fl["--gates"] !== undefined || fl["--profile"] !== undefined || fl["--burden"] !== undefined) {
       refuse(rows, ctx, "gate check: --unlock is exclusive with --gates, --profile and --burden", "gate check");
     }
+    if (fl["--ids"] === true) {
+      refuse(rows, ctx, "gate check: --ids cannot be used with --unlock", "gate check");
+    }
     if (!(UNLOCK_ACTIONS as readonly string[]).includes(action)) refuse(rows, ctx, `gate check: --unlock ${action}: not merge, deploy or effect`, "gate check");
     if (action === "deploy" && fl["--target"] === undefined) refuse(rows, ctx, "gate check: --unlock deploy needs --target <owner/repo> (the repo that owns the deployed system)", "gate check");
     if (action === "effect" && fl["--effect-kind"] === undefined) refuse(rows, ctx, "gate check: --unlock effect needs --effect-kind <kind>", "gate check");
@@ -653,6 +661,7 @@ async function runCheck(rows: GateRows, args: string[], ctx: VerbContext, defaul
     warn: (l) => ctx.stderr.write(`${l}\n`),
     expect: list(fl["--expect"]),
     expectDelaysMs: deps.expectDelaysMs,
+    ...(fl["--ids"] === true ? { ids: true } : {}),
     sleep: deps.sleep ?? ((ms: number) => Bun.sleep(ms)),
     readRetry: v.retry(delays, CHECK_RATE_LIMIT_MAX_WAIT_MS, (waitMs, attempt) =>
       ctx.stderr.write(`WARN rate-limited the receipt read; retry ${attempt}/${delays.length} in ${Math.round(waitMs / 1000)}s\n`),

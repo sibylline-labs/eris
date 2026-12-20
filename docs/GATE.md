@@ -8,7 +8,7 @@ through the hosted gates store and reads them back to decide whether a change ma
 ```
 eris gate record <gate> --issue <KEY> [--verdict PASS|AMENDED|BLOCKING] [--artifact <path>] [--rubric <name@version>]... [evidence flags]
 eris gate skip   <gate> --issue <KEY> --reason <why> (--authorized <grant> | --mandate <handle>) --artifact <path>
-eris gate check  --issue <KEY> (--gates <a,b,...> | --profile <name> | --unlock merge|deploy|effect [--base <ref>]) [--expect <id,...>] [--effort <level>] [--head-sha <sha>] [--diff-sha256 <sha256>]
+eris gate check  --issue <KEY> (--gates <a,b,...> | --profile <name> | --unlock merge|deploy|effect [--base <ref>]) [--expect <id,...>] [--ids] [--effort <level>] [--head-sha <sha>] [--diff-sha256 <sha256>]
 eris gate ci     [--event <file>] [--registry <path>]
 eris gate monotone  --base <ref> [--registry <file>] [--issue <KEY>]
 eris gate schema    [profiles|ladder|review-report|surfaces]
@@ -127,6 +127,14 @@ gateway answers 503 rather than "no cutover" when it cannot read the org's cutov
 Reads the issue's receipts and prints one row per gate, `<gate>\t<status>\t<verdict>`; the latest
 receipt per gate, by the store's time, decides. Exit 0 when every row passes, 3 otherwise
 (`gate-check-failed`).
+
+With `--ids` (opt-in; cannot be used with `--unlock`), each gate row (named gates, forbidden gates,
+derived `first-contact`, unclassified `parity`, and derived floor requirement rows) appends its
+matched receipt comment id — or `-` when no receipt exists — as a fourth tab-separated column:
+`<gate>\t<status>\t<verdict>\t<comment-id|->`. Auto-recorded doctrine and `repo:no-eris-yaml` skips
+emit the comment id they wrote. Summary and meta rows (`burden`, `@impact`, `@parity`, `@floor`,
+`@door`, `@remediate`, `@asks`) have no single receipt and keep their existing format. Callers can
+rebuild `--expect` from the fourth column of non-`@`, non-`burden` rows without listing comments.
 
 ### Statuses
 
