@@ -268,7 +268,8 @@ remediate PASS) exit 3; ok and pending exit 0.
   --dry-run      Observe only: with --profile, a gate the posture sets 'off' (or
                  define-future in a repo with no root eris.yaml) prints
                  '<gate>\\tskipped\\t<reason>' and passes, and no SKIPPED receipt
-                 is recorded
+                 is recorded. Refused with --unlock (omit --announce to observe
+                 --unlock without writing)
   --effort       Minimum effort required of review-report@1 evidence
                  (low, medium, high or max)
   --head-sha     PR head commit sha to check review-report@1 targets (or --unlock) against
@@ -549,6 +550,9 @@ async function runCheck(rows: GateRows, args: string[], ctx: VerbContext, defaul
     const action = fl["--unlock"];
     if (fl["--gates"] !== undefined || fl["--profile"] !== undefined || fl["--burden"] !== undefined) {
       refuse(rows, ctx, "gate check: --unlock is exclusive with --gates, --profile and --burden", "gate check");
+    }
+    if (fl["--dry-run"] === true) {
+      refuse(rows, ctx, "gate check: --dry-run observes a --gates or --profile check; omit --announce to observe --unlock without writing", "gate check");
     }
     if (!(UNLOCK_ACTIONS as readonly string[]).includes(action)) refuse(rows, ctx, `gate check: --unlock ${action}: not merge, deploy or effect`, "gate check");
     if (action === "deploy" && fl["--target"] === undefined) refuse(rows, ctx, "gate check: --unlock deploy needs --target <owner/repo> (the repo that owns the deployed system)", "gate check");
