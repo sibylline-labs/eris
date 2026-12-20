@@ -37,10 +37,10 @@ import { SOCRATES_ROUTES, SocratesConsultRequest, SocratesConsultResponse, type 
 type DocKind = typeof SocratesDocKind.Type;
 
 /** WARN lines this module prints; each has a docs/ERRORS.md heading. */
-export type SocratesWarnSlug = "socrates-doc-unavailable" | "socrates-ref-not-found";
+export type SocratesWarnSlug = "socrates-doc-unavailable" | "socrates-ref-not-found" | "socrates-canon-leg-unset";
 
-/** The brief's docs, in the order they print: Canon outranks the project docs; Practices come last. */
-export const BRIEF_DOCS: readonly DocKind[] = ["canon", "one_pager", "lbd", "ka", "retro", "practices"];
+/** The brief's docs, in the order they print: the project's own docs lead, Canon (team, then org) follows the Load-Bearing Decisions, and Practices come last. */
+export const BRIEF_DOCS: readonly DocKind[] = ["one_pager", "lbd", "canon", "ka", "retro", "practices"];
 
 /** What each selecting flag reads. */
 const DOCS_BY_FLAG = { "--canon": ["canon"], "--practices": ["practices"], "--brief": BRIEF_DOCS } as const satisfies Record<string, readonly DocKind[]>;
@@ -48,16 +48,18 @@ const DOCS_BY_FLAG = { "--canon": ["canon"], "--practices": ["practices"], "--br
 /** The statuses that mean "this org has no such doc": a brief skips it, any other refusal aborts. */
 const MISSING_DOC = new Set([404, 409]);
 
-export const CONSULT_USAGE = `Usage: eris socrates consult [--canon | --practices | --brief] [--project <name>] [--index | --raw] [--get <ref>...] [--query <text>] [--section <name>...]
+export const CONSULT_USAGE = `Usage: eris socrates consult [--canon | --practices | --brief] [--project <name> | --team <key|id>] [--org-canon] [--index | --raw] [--get <ref>...] [--query <text>] [--section <name>...]
 
 Read living docs from the Socrates endpoint and print active entries (compact by default).
 
-  --canon              the org's Canon doc
+  --canon              the Canon: with --project or --team, the team's Canon then the org's; alone, the org's
   --practices          the project's Practices doc
-  --brief              Canon, then the project's 1-Pager, Load-Bearing Decisions, Key Assumptions,
-                       Retro Findings and Practices, each under a '<!-- eris socrates consult: <doc>
-                       <url> -->' line (the default when no flag is given)
+  --brief              the project's 1-Pager, Load-Bearing Decisions, then Canon (the project's team Canon and
+                       the org's), Key Assumptions, Retro Findings and Practices, each under a
+                       '<!-- eris socrates consult: <doc> <url> -->' line (the default when no flag is given)
   --project <name>     the enrolled project; required when the org enrols several
+  --team <key|id>      with --canon: that Linear team's Canon then the org's (not with --project)
+  --org-canon          with --canon: the org's Canon only (not with --project or --team)
   --index              one-line index per active entry (1-Pager intact) for progressive lookup
   --raw                verbatim Linear markdown including sources, metadata and superseded entries
   --get <ref>          fetch specific entries by ID or 8-hex hash (repeatable or comma-separated)
@@ -70,10 +72,13 @@ entry IDs/hashes, statements, active amendments and '## Open conflicts'. Combine
 
 A doc the org does not have is skipped in a brief with a WARN naming it (and the settings link when the
 endpoint sent one); a brief that read nothing fails. '--canon' with no Canon doc chosen fails with the
-link to the setting. Doc text is shown with terminal control characters removed.
+link to the setting. When only one of the team and org Canons is chosen, that one is printed with a WARN
+naming the other; only when neither is chosen does it fail. Doc text is shown with terminal control
+characters removed.
 
---output json prints {docs: [{doc, title, url, markdown, fetched_at, contract_version}], unavailable:
-[{doc, status, code, detail, settings?}], contract_version}. With --index, --get, --query or --section,
+--output json prints {docs: [{doc, title, url, markdown, fetched_at, contract_version, sources?}],
+unavailable: [{doc, status, code, detail, settings?}], contract_version}; a Canon doc carries sources:
+[{tier, team_key?, title, url}] when the endpoint served it by tier. With --index, --get, --query or --section,
 each doc carries its projected markdown and entries, plus view and missing_refs at top level.
 
 Sign in first with 'eris login'.
@@ -110,7 +115,7 @@ function renderSection(result: SocratesConsultResult, markdown: string, marked: 
 export async function runConsult(args: string[], ctx: VerbContext, deps: SocratesDeps = {}): Promise<number> {
   const a = readArgs(plugin.rows, "socrates consult", args, ctx, { help: CONSULT_USAGE });
   if (a === null) return 0;
-  const usage = "eris socrates consult [--canon | --practices | --brief] [--project <name>] [--index | --raw] [--get <ref>...] [--query <text>] [--section <name>...]";
+  const usage = "eris socrates consult [--canon | --practices | --brief] [--project <name> | --team <key|id>] [--org-canon] [--index | --raw] [--get <ref>...] [--query <text>] [--section <name>...]";
   const chosen = (Object.keys(DOCS_BY_FLAG) as (keyof typeof DOCS_BY_FLAG)[]).filter((f) => a.flags[f] === true);
   if (chosen.length > 1) fail(ctx, "socrates-flag-required", `pass one of --canon, --practices, --brief, not ${chosen.join(" and ")}`, usage);
 
@@ -127,12 +132,24 @@ export async function runConsult(args: string[], ctx: VerbContext, deps: Socrate
   const explicitViewOrFilter = asIndex || asRaw || filtering;
 
   const project = a.flags["--project"];
+  const team = a.flags["--team"];
+  const orgCanon = a.flags["--org-canon"] === true;
+  if ((team !== undefined || orgCanon) && a.flags["--canon"] !== true) fail(ctx, "socrates-flag-required", `${team !== undefined ? "--team" : "--org-canon"} reads a Canon: pass --canon with it`, usage);
+  if (team !== undefined && project !== undefined) fail(ctx, "socrates-flag-required", "pass --project or --team, not both: a project's team Canon follows its Linear team", usage);
+  if (orgCanon && (team !== undefined || project !== undefined)) fail(ctx, "socrates-flag-required", "--org-canon reads the org Canon alone: drop --project and --team", usage);
   const docs: readonly DocKind[] = chosen[0] === undefined ? BRIEF_DOCS : DOCS_BY_FLAG[chosen[0]];
   const brief = docs.length > 1;
 
   const requests = docs.map((doc) => {
-    const parsed = decode(SocratesConsultRequest, { doc, ...(typeof project === "string" ? { project } : {}) });
-    if (!parsed.ok) fail(ctx, "socrates-flag-required", `not a project name: ${printable(parsed.issues.map((i) => i.message).join(", "))}`, usage);
+    // Canon alone names its tier: --org-canon the org's, --project or --team the team's then the org's. With neither, the field stays unsent and the endpoint answers the org Canon as before.
+    const tiered = doc === "canon" ? (orgCanon ? { scope: "org" } : project !== undefined || team !== undefined ? { scope: "effective" } : {}) : {};
+    const parsed = decode(SocratesConsultRequest, {
+      doc,
+      ...(typeof project === "string" && !orgCanon ? { project } : {}),
+      ...(typeof team === "string" ? { team } : {}),
+      ...tiered,
+    });
+    if (!parsed.ok) fail(ctx, "socrates-flag-required", `not a project or team name: ${printable(parsed.issues.map((i) => i.message).join(", "))}`, usage);
     return parsed.value;
   });
   const leaked = scanStrings({ request: requests[0], refs, sections, ...(query === undefined ? {} : { query }) });
@@ -145,7 +162,7 @@ export async function runConsult(args: string[], ctx: VerbContext, deps: Socrate
     const call: SocratesCall<SocratesConsultResult> = {
       method: "GET",
       path: SOCRATES_ROUTES.consult.path,
-      query: { doc: request.doc, ...(request.project === undefined ? {} : { project: request.project }) },
+      query: { doc: request.doc, ...(request.project === undefined ? {} : { project: request.project }), ...(request.team === undefined ? {} : { team: request.team }), ...(request.scope === undefined ? {} : { scope: request.scope }) },
       decoder: SocratesConsultResponse,
       subject: `the ${request.doc} doc`,
       refusalFix,
@@ -176,6 +193,16 @@ export async function runConsult(args: string[], ctx: VerbContext, deps: Socrate
   }
   if (absent.length > 0) {
     ctx.stderr.write(renderWarnLines(`absent docs (not created yet): ${absent.join(", ")}`, slug));
+  }
+
+  for (const result of read) {
+    const request = requests.find((r) => r.doc === result.doc);
+    if (result.doc !== "canon" || request?.scope !== "effective" || result.sources === undefined) continue;
+    const tiers = new Set(result.sources.map((src) => src.tier));
+    const subject = request.team !== undefined ? `team ${request.team}` : `project ${request.project ?? "(the enrolled project)"}`;
+    for (const [tier, label] of [["team", `the Canon for ${subject}'s team`], ["org", "the org Canon"]] as const) {
+      if (!tiers.has(tier)) ctx.stderr.write(renderWarnLines(`${label} is not chosen: printing the ${tier === "team" ? "org" : "team"} Canon alone`, "socrates-canon-leg-unset"));
+    }
   }
 
   const viewOptions: ConsultViewOptions = {

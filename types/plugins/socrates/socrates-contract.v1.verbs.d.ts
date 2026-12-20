@@ -89,7 +89,7 @@ export declare const SocratesReporting: Schema.Literals<readonly ["pulse", "epic
 export declare const SocratesResolveOutcome: Schema.Literals<readonly ["resolved", "queued"]>;
 export declare const IsoDatetime: Schema.String;
 export declare const SocratesClassifyRequest: Schema.Struct<{
-    readonly schema_version: Schema.Literal<"1.0.0">;
+    readonly schema_version: Schema.Literals<readonly ["1.0.0", "1.1.0"]>;
     readonly rubric_version: Schema.String;
     readonly candidate: Schema.Struct<{
         readonly kind: Schema.Literals<readonly ["decision", "practice", "prd", "conflict"]>;
@@ -150,7 +150,7 @@ export declare const SocratesClassifyResult: Schema.Struct<{
             }>>>;
         }>;
     }>;
-    readonly contract_version: Schema.Literal<"1.0.0">;
+    readonly contract_version: Schema.Literals<readonly ["1.0.0", "1.1.0"]>;
 }>;
 export type SocratesClassifyResult = typeof SocratesClassifyResult.Type;
 export declare const SocratesClassifyResponse: Schema.Union<readonly [Schema.Struct<{
@@ -175,7 +175,7 @@ export declare const SocratesClassifyResponse: Schema.Union<readonly [Schema.Str
             }>>>;
         }>;
     }>;
-    readonly contract_version: Schema.Literal<"1.0.0">;
+    readonly contract_version: Schema.Literals<readonly ["1.0.0", "1.1.0"]>;
 }>, Schema.Struct<{
     readonly type: Schema.String;
     readonly title: Schema.String;
@@ -225,7 +225,7 @@ export declare const SocratesPolicyResult: Schema.Struct<{
         readonly auto_resolve: Schema.Boolean;
         readonly reporting: Schema.Literals<readonly ["pulse", "epic_comment", "none"]>;
     }>;
-    readonly contract_version: Schema.Literal<"1.0.0">;
+    readonly contract_version: Schema.Literals<readonly ["1.0.0", "1.1.0"]>;
 }>;
 export type SocratesPolicyResult = typeof SocratesPolicyResult.Type;
 export declare const SocratesPolicyResponse: Schema.Union<readonly [Schema.Struct<{
@@ -242,7 +242,7 @@ export declare const SocratesPolicyResponse: Schema.Union<readonly [Schema.Struc
         readonly auto_resolve: Schema.Boolean;
         readonly reporting: Schema.Literals<readonly ["pulse", "epic_comment", "none"]>;
     }>;
-    readonly contract_version: Schema.Literal<"1.0.0">;
+    readonly contract_version: Schema.Literals<readonly ["1.0.0", "1.1.0"]>;
 }>, Schema.Struct<{
     readonly type: Schema.String;
     readonly title: Schema.String;
@@ -268,7 +268,7 @@ export declare const SocratesPolicyResponse: Schema.Union<readonly [Schema.Struc
     }>>;
 }>]>;
 export declare const SocratesEvidenceCreateRequest: Schema.Struct<{
-    readonly schema_version: Schema.Literal<"1.0.0">;
+    readonly schema_version: Schema.Literals<readonly ["1.0.0", "1.1.0"]>;
     readonly candidate_id: Schema.optional<Schema.String>;
     readonly kind: Schema.Literals<readonly ["code", "doc", "session_utterance"]>;
     readonly provenance: Schema.String;
@@ -279,13 +279,13 @@ export declare const SocratesEvidenceReceipt: Schema.Struct<{
     readonly fragment_id: Schema.String;
     readonly candidate_id: Schema.optional<Schema.String>;
     readonly expires_at: Schema.String;
-    readonly contract_version: Schema.Literal<"1.0.0">;
+    readonly contract_version: Schema.Literals<readonly ["1.0.0", "1.1.0"]>;
 }>;
 export declare const SocratesEvidenceCreateResponse: Schema.Union<readonly [Schema.Struct<{
     readonly fragment_id: Schema.String;
     readonly candidate_id: Schema.optional<Schema.String>;
     readonly expires_at: Schema.String;
-    readonly contract_version: Schema.Literal<"1.0.0">;
+    readonly contract_version: Schema.Literals<readonly ["1.0.0", "1.1.0"]>;
 }>, Schema.Struct<{
     readonly type: Schema.String;
     readonly title: Schema.String;
@@ -321,7 +321,7 @@ export declare const SocratesEvidenceFragment: Schema.Struct<{
     readonly content: Schema.String;
     readonly created_at: Schema.String;
     readonly expires_at: Schema.String;
-    readonly contract_version: Schema.Literal<"1.0.0">;
+    readonly contract_version: Schema.Literals<readonly ["1.0.0", "1.1.0"]>;
 }>;
 export declare const SocratesEvidenceGetResponse: Schema.Union<readonly [Schema.Struct<{
     readonly fragment_id: Schema.String;
@@ -331,7 +331,7 @@ export declare const SocratesEvidenceGetResponse: Schema.Union<readonly [Schema.
     readonly content: Schema.String;
     readonly created_at: Schema.String;
     readonly expires_at: Schema.String;
-    readonly contract_version: Schema.Literal<"1.0.0">;
+    readonly contract_version: Schema.Literals<readonly ["1.0.0", "1.1.0"]>;
 }>, Schema.Struct<{
     readonly type: Schema.String;
     readonly title: Schema.String;
@@ -356,17 +356,37 @@ export declare const SocratesEvidenceGetResponse: Schema.Union<readonly [Schema.
         }>>;
     }>>;
 }>]>;
+/** Canon only: `effective` is the project's (or named team's) Canon then the org Canon; `team` or `org` reads one tier. */
+export declare const SocratesCanonScope: Schema.Literals<readonly ["effective", "team", "org"]>;
+export type SocratesCanonScope = typeof SocratesCanonScope.Type;
+export declare const SocratesCanonTier: Schema.Literals<readonly ["team", "org"]>;
 export declare const SocratesConsultRequest: Schema.Struct<{
     readonly doc: Schema.Literals<readonly ["one_pager", "lbd", "ka", "retro", "canon", "practices"]>;
     readonly project: Schema.optional<Schema.String>;
+    readonly scope: Schema.optional<Schema.Literals<readonly ["effective", "team", "org"]>>;
+    readonly team: Schema.optional<Schema.String>;
 }>;
+/** One Canon a tiered consult served, in the order its markdown holds them. */
+export declare const SocratesConsultSource: Schema.Struct<{
+    readonly tier: Schema.Literals<readonly ["team", "org"]>;
+    readonly team_key: Schema.optional<Schema.String>;
+    readonly title: Schema.String;
+    readonly url: Schema.String;
+}>;
+export type SocratesConsultSource = typeof SocratesConsultSource.Type;
 export declare const SocratesConsultResult: Schema.Struct<{
     readonly doc: Schema.Literals<readonly ["one_pager", "lbd", "ka", "retro", "canon", "practices"]>;
     readonly title: Schema.String;
     readonly url: Schema.String;
     readonly markdown: Schema.String;
     readonly fetched_at: Schema.String;
-    readonly contract_version: Schema.Literal<"1.0.0">;
+    readonly sources: Schema.optional<Schema.$Array<Schema.Struct<{
+        readonly tier: Schema.Literals<readonly ["team", "org"]>;
+        readonly team_key: Schema.optional<Schema.String>;
+        readonly title: Schema.String;
+        readonly url: Schema.String;
+    }>>>;
+    readonly contract_version: Schema.Literals<readonly ["1.0.0", "1.1.0"]>;
 }>;
 export type SocratesConsultResult = typeof SocratesConsultResult.Type;
 export declare const SocratesConsultResponse: Schema.Union<readonly [Schema.Struct<{
@@ -375,7 +395,13 @@ export declare const SocratesConsultResponse: Schema.Union<readonly [Schema.Stru
     readonly url: Schema.String;
     readonly markdown: Schema.String;
     readonly fetched_at: Schema.String;
-    readonly contract_version: Schema.Literal<"1.0.0">;
+    readonly sources: Schema.optional<Schema.$Array<Schema.Struct<{
+        readonly tier: Schema.Literals<readonly ["team", "org"]>;
+        readonly team_key: Schema.optional<Schema.String>;
+        readonly title: Schema.String;
+        readonly url: Schema.String;
+    }>>>;
+    readonly contract_version: Schema.Literals<readonly ["1.0.0", "1.1.0"]>;
 }>, Schema.Struct<{
     readonly type: Schema.String;
     readonly title: Schema.String;
@@ -422,7 +448,7 @@ export declare const SocratesResolveAmendment: Schema.Struct<{
 }>;
 export type SocratesResolveAmendment = typeof SocratesResolveAmendment.Type;
 export declare const SocratesResolveRequest: Schema.Struct<{
-    readonly schema_version: Schema.Literal<"1.0.0">;
+    readonly schema_version: Schema.Literals<readonly ["1.0.0", "1.1.0"]>;
     readonly epic: Schema.String;
     readonly amendments: Schema.optional<Schema.$Array<Schema.Struct<{
         readonly child: Schema.String;
@@ -441,7 +467,7 @@ export declare const SocratesResolveReceipt: Schema.Struct<{
     /** The applied children whose entry was written as amended. */
     readonly amended: Schema.optional<Schema.$Array<Schema.String>>;
     readonly reporting: Schema.Literals<readonly ["pulse", "epic_comment", "none"]>;
-    readonly contract_version: Schema.Literal<"1.0.0">;
+    readonly contract_version: Schema.Literals<readonly ["1.0.0", "1.1.0"]>;
 }>;
 export declare const SocratesResolveResponse: Schema.Union<readonly [Schema.Struct<{
     readonly epic: Schema.String;
@@ -452,7 +478,7 @@ export declare const SocratesResolveResponse: Schema.Union<readonly [Schema.Stru
     /** The applied children whose entry was written as amended. */
     readonly amended: Schema.optional<Schema.$Array<Schema.String>>;
     readonly reporting: Schema.Literals<readonly ["pulse", "epic_comment", "none"]>;
-    readonly contract_version: Schema.Literal<"1.0.0">;
+    readonly contract_version: Schema.Literals<readonly ["1.0.0", "1.1.0"]>;
 }>, Schema.Struct<{
     readonly type: Schema.String;
     readonly title: Schema.String;
@@ -499,7 +525,7 @@ export declare const SocratesStatusResult: Schema.Struct<{
         readonly doc_url: Schema.optional<Schema.String>;
         readonly entry_id: Schema.optional<Schema.String>;
     }>>;
-    readonly contract_version: Schema.Literal<"1.0.0">;
+    readonly contract_version: Schema.Literals<readonly ["1.0.0", "1.1.0"]>;
 }>;
 export type SocratesStatusResult = typeof SocratesStatusResult.Type;
 export declare const SocratesStatusResponse: Schema.Union<readonly [Schema.Struct<{
@@ -521,7 +547,7 @@ export declare const SocratesStatusResponse: Schema.Union<readonly [Schema.Struc
         readonly doc_url: Schema.optional<Schema.String>;
         readonly entry_id: Schema.optional<Schema.String>;
     }>>;
-    readonly contract_version: Schema.Literal<"1.0.0">;
+    readonly contract_version: Schema.Literals<readonly ["1.0.0", "1.1.0"]>;
 }>, Schema.Struct<{
     readonly type: Schema.String;
     readonly title: Schema.String;
@@ -548,7 +574,7 @@ export declare const SocratesStatusResponse: Schema.Union<readonly [Schema.Struc
 }>]>;
 /** `team` is a Linear team key, name or id, sent as typed and resolved by the server; `null` clears the override. */
 export declare const SocratesSettingsTeamRequest: Schema.Struct<{
-    readonly schema_version: Schema.Literal<"1.0.0">;
+    readonly schema_version: Schema.Literals<readonly ["1.0.0", "1.1.0"]>;
     readonly project: Schema.optional<Schema.String>;
     readonly team: Schema.NullOr<Schema.String>;
 }>;
@@ -563,7 +589,7 @@ export declare const SocratesSettingsTeamReceipt: Schema.Struct<{
         readonly key: Schema.String;
         readonly source: Schema.Literals<readonly ["override", "lead", "first"]>;
     }>;
-    readonly contract_version: Schema.Literal<"1.0.0">;
+    readonly contract_version: Schema.Literals<readonly ["1.0.0", "1.1.0"]>;
 }>;
 export type SocratesSettingsTeamReceipt = typeof SocratesSettingsTeamReceipt.Type;
 export declare const SocratesSettingsTeamResponse: Schema.Union<readonly [Schema.Struct<{
@@ -577,7 +603,7 @@ export declare const SocratesSettingsTeamResponse: Schema.Union<readonly [Schema
         readonly key: Schema.String;
         readonly source: Schema.Literals<readonly ["override", "lead", "first"]>;
     }>;
-    readonly contract_version: Schema.Literal<"1.0.0">;
+    readonly contract_version: Schema.Literals<readonly ["1.0.0", "1.1.0"]>;
 }>, Schema.Struct<{
     readonly type: Schema.String;
     readonly title: Schema.String;
@@ -604,7 +630,7 @@ export declare const SocratesSettingsTeamResponse: Schema.Union<readonly [Schema
 }>]>;
 /** `rubric_version` must be the rubric the server scores with; `expected_version`, when sent, is the policy version the editor read. */
 export declare const SocratesSettingsPolicyRequest: Schema.Struct<{
-    readonly schema_version: Schema.Literal<"1.0.0">;
+    readonly schema_version: Schema.Literals<readonly ["1.0.0", "1.1.0"]>;
     readonly rubric_version: Schema.String;
     readonly policy: Schema.Struct<{
         readonly gates: Schema.$Record<Schema.String, Schema.Struct<{
@@ -622,14 +648,15 @@ export declare const SocratesSettingsPolicyRequest: Schema.Struct<{
 export type SocratesSettingsPolicyRequest = typeof SocratesSettingsPolicyRequest.Type;
 /** `doc` is a Linear document id; `null` clears the Canon doc. */
 export declare const SocratesSettingsCanonRequest: Schema.Struct<{
-    readonly schema_version: Schema.Literal<"1.0.0">;
+    readonly schema_version: Schema.Literals<readonly ["1.0.0", "1.1.0"]>;
     readonly doc: Schema.NullOr<Schema.String>;
     readonly expected_version: Schema.optional<Schema.Int>;
+    readonly team: Schema.optional<Schema.String>;
 }>;
 export type SocratesSettingsCanonRequest = typeof SocratesSettingsCanonRequest.Type;
 /** `project` is a Linear project id or name, sent as typed and resolved by the server; `enrolled: false` removes it. */
 export declare const SocratesSettingsEnrolmentRequest: Schema.Struct<{
-    readonly schema_version: Schema.Literal<"1.0.0">;
+    readonly schema_version: Schema.Literals<readonly ["1.0.0", "1.1.0"]>;
     readonly project: Schema.String;
     readonly enrolled: Schema.Boolean;
 }>;
@@ -639,14 +666,14 @@ export declare const SocratesSettingsEnrolmentReceipt: Schema.Struct<{
     readonly project: Schema.String;
     readonly enrolled: Schema.Boolean;
     readonly source: Schema.NullOr<Schema.Literals<readonly ["label", "stub"]>>;
-    readonly contract_version: Schema.Literal<"1.0.0">;
+    readonly contract_version: Schema.Literals<readonly ["1.0.0", "1.1.0"]>;
 }>;
 export type SocratesSettingsEnrolmentReceipt = typeof SocratesSettingsEnrolmentReceipt.Type;
 export declare const SocratesSettingsEnrolmentResponse: Schema.Union<readonly [Schema.Struct<{
     readonly project: Schema.String;
     readonly enrolled: Schema.Boolean;
     readonly source: Schema.NullOr<Schema.Literals<readonly ["label", "stub"]>>;
-    readonly contract_version: Schema.Literal<"1.0.0">;
+    readonly contract_version: Schema.Literals<readonly ["1.0.0", "1.1.0"]>;
 }>, Schema.Struct<{
     readonly type: Schema.String;
     readonly title: Schema.String;
@@ -681,7 +708,7 @@ export declare const SocratesSettingsProjectsResult: Schema.Struct<{
         readonly source: Schema.NullOr<Schema.Literals<readonly ["label", "stub"]>>;
         readonly readable: Schema.Boolean;
     }>>;
-    readonly contract_version: Schema.Literal<"1.0.0">;
+    readonly contract_version: Schema.Literals<readonly ["1.0.0", "1.1.0"]>;
 }>;
 export type SocratesSettingsProjectsResult = typeof SocratesSettingsProjectsResult.Type;
 export declare const SocratesSettingsProjectsResponse: Schema.Union<readonly [Schema.Struct<{
@@ -693,7 +720,7 @@ export declare const SocratesSettingsProjectsResponse: Schema.Union<readonly [Sc
         readonly source: Schema.NullOr<Schema.Literals<readonly ["label", "stub"]>>;
         readonly readable: Schema.Boolean;
     }>>;
-    readonly contract_version: Schema.Literal<"1.0.0">;
+    readonly contract_version: Schema.Literals<readonly ["1.0.0", "1.1.0"]>;
 }>, Schema.Struct<{
     readonly type: Schema.String;
     readonly title: Schema.String;
@@ -735,7 +762,16 @@ export declare const SocratesSettingsReceipt: Schema.Struct<{
         readonly reporting: Schema.Literals<readonly ["pulse", "epic_comment", "none"]>;
     }>;
     readonly canon_doc_id: Schema.NullOr<Schema.String>;
-    readonly contract_version: Schema.Literal<"1.0.0">;
+    readonly team_canon: Schema.optional<Schema.Struct<{
+        readonly team: Schema.Struct<{
+            readonly id: Schema.String;
+            readonly key: Schema.String;
+        }>;
+        readonly doc_id: Schema.NullOr<Schema.String>;
+        readonly url: Schema.optional<Schema.String>;
+        readonly pinned: Schema.optional<Schema.NullOr<Schema.Boolean>>;
+    }>>;
+    readonly contract_version: Schema.Literals<readonly ["1.0.0", "1.1.0"]>;
 }>;
 export type SocratesSettingsReceipt = typeof SocratesSettingsReceipt.Type;
 export declare const SocratesSettingsWriteResponse: Schema.Union<readonly [Schema.Struct<{
@@ -754,7 +790,16 @@ export declare const SocratesSettingsWriteResponse: Schema.Union<readonly [Schem
         readonly reporting: Schema.Literals<readonly ["pulse", "epic_comment", "none"]>;
     }>;
     readonly canon_doc_id: Schema.NullOr<Schema.String>;
-    readonly contract_version: Schema.Literal<"1.0.0">;
+    readonly team_canon: Schema.optional<Schema.Struct<{
+        readonly team: Schema.Struct<{
+            readonly id: Schema.String;
+            readonly key: Schema.String;
+        }>;
+        readonly doc_id: Schema.NullOr<Schema.String>;
+        readonly url: Schema.optional<Schema.String>;
+        readonly pinned: Schema.optional<Schema.NullOr<Schema.Boolean>>;
+    }>>;
+    readonly contract_version: Schema.Literals<readonly ["1.0.0", "1.1.0"]>;
 }>, Schema.Struct<{
     readonly type: Schema.String;
     readonly title: Schema.String;
@@ -800,6 +845,16 @@ export declare const SocratesSettingsResult: Schema.Struct<{
     }>;
     readonly canon: Schema.Struct<{
         readonly doc_id: Schema.NullOr<Schema.String>;
+        readonly pinned: Schema.optional<Schema.NullOr<Schema.Boolean>>;
+        readonly teams: Schema.optional<Schema.$Array<Schema.Struct<{
+            readonly team: Schema.Struct<{
+                readonly id: Schema.String;
+                readonly key: Schema.String;
+            }>;
+            readonly doc_id: Schema.String;
+            readonly pinned: Schema.NullOr<Schema.Boolean>;
+            readonly updated_at: Schema.String;
+        }>>>;
     }>;
     readonly enrolment: Schema.Struct<{
         readonly projects: Schema.$Array<Schema.Struct<{
@@ -852,7 +907,7 @@ export declare const SocratesSettingsResult: Schema.Struct<{
             readonly overrides: Schema.Int;
         }>;
     }>;
-    readonly contract_version: Schema.Literal<"1.0.0">;
+    readonly contract_version: Schema.Literals<readonly ["1.0.0", "1.1.0"]>;
 }>;
 export type SocratesSettingsResult = typeof SocratesSettingsResult.Type;
 export declare const SocratesSettingsResponse: Schema.Union<readonly [Schema.Struct<{
@@ -876,6 +931,16 @@ export declare const SocratesSettingsResponse: Schema.Union<readonly [Schema.Str
     }>;
     readonly canon: Schema.Struct<{
         readonly doc_id: Schema.NullOr<Schema.String>;
+        readonly pinned: Schema.optional<Schema.NullOr<Schema.Boolean>>;
+        readonly teams: Schema.optional<Schema.$Array<Schema.Struct<{
+            readonly team: Schema.Struct<{
+                readonly id: Schema.String;
+                readonly key: Schema.String;
+            }>;
+            readonly doc_id: Schema.String;
+            readonly pinned: Schema.NullOr<Schema.Boolean>;
+            readonly updated_at: Schema.String;
+        }>>>;
     }>;
     readonly enrolment: Schema.Struct<{
         readonly projects: Schema.$Array<Schema.Struct<{
@@ -928,7 +993,7 @@ export declare const SocratesSettingsResponse: Schema.Union<readonly [Schema.Str
             readonly overrides: Schema.Int;
         }>;
     }>;
-    readonly contract_version: Schema.Literal<"1.0.0">;
+    readonly contract_version: Schema.Literals<readonly ["1.0.0", "1.1.0"]>;
 }>, Schema.Struct<{
     readonly type: Schema.String;
     readonly title: Schema.String;

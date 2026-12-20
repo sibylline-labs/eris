@@ -15,8 +15,11 @@ eris socrates consult --brief --index
 ```
 
 It prints the project's 1-Pager intact plus a one-line index (`[ID | hash] title`) of every active
-entry in Canon, decisions, key assumptions, retro findings and practices — plus any
-`## Open conflicts`. An org that enrols several projects needs `--project <name>`.
+entry in the project's decisions first, then Canon (the project's team Canon, then the org's), key
+assumptions, retro findings and practices — plus any `## Open conflicts`. Project decisions lead so
+they are read before the broader Canon. An org that enrols several projects needs `--project <name>`.
+When only one of the team and org Canons is chosen, the other is named in a `WARN` and the command
+still succeeds.
 
 ## 2. Pull the entries that touch your work
 
@@ -26,6 +29,7 @@ Fetch full statements and active amendments only for the rules relevant to your 
 eris socrates consult --brief --get <id>,<hash>
 eris socrates consult --brief --query "rate limit"
 eris socrates consult --canon --section auth
+eris socrates consult --canon --project <name>   # the project's team Canon, then the org's
 ```
 
 - Default output is **compact**: active statements and amendments with `sources:`, dates and

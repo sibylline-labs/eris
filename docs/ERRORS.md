@@ -1322,6 +1322,16 @@ doc and the refusal, and the settings link when the endpoint sent one. Fix:
 open the link or create the doc in Linear; a brief that read nothing fails with
 `socrates-refused` instead.
 
+### socrates-canon-leg-unset
+
+A `WARN`, not a failure, and the command exits `0`. `eris socrates consult --canon
+--project <name>` (or `--team <key|id>`) reads the team's Canon and then the
+org's, and one of the two is not chosen. The line names the missing Canon and
+the one printed instead. Fix: an org admin runs `eris socrates settings canon
+--team <key> --doc <id>` for the team, or `eris socrates settings canon --doc
+<id>` for the org; with neither chosen the command fails with
+`socrates-refused` and the settings link instead.
+
 ### socrates-ref-not-found
 
 A `WARN`, not a failure, and the command exits `0`. One or more entry IDs or
