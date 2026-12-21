@@ -179,7 +179,7 @@ export declare function formatReviewReport(report: GateReviewReport, body?: stri
 export declare function reviewReportDigest(report: GateReviewReport, body?: string): string;
 export declare const effortRank: (effort: GateReviewEffort) => number;
 export declare const effortMeets: (actual: GateReviewEffort, required: GateReviewEffort) => boolean;
-/** Either sha may be an abbreviation (at least 7 hex chars) of the other. */
+/** Either sha may be an abbreviation (7–64 hex chars) of the other. */
 export declare function headMatches(reportHead: string, prHead: string): boolean;
 /** Two report actors name the same actor (NFKC-normalised, format/control stripped, trimmed, case-insensitive). */
 export declare const sameActor: (a: string, b: string) => boolean;

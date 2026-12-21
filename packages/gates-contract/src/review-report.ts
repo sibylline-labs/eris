@@ -53,8 +53,9 @@ export type GateFindingStatus = typeof GateFindingStatus.Type;
 const NonEmptyText = Schema.String.check(Schema.isPattern(/\S/));
 /** An integer ≥ 1 (a PR number, a line number). */
 const PositiveInt = Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(1));
+const GIT_SHA = /^[0-9a-f]{7,64}$/;
 /** A lowercase hex git object id, abbreviated (7) up to sha-256 (64). */
-const GitSha = Schema.String.check(Schema.isPattern(/^[0-9a-f]{7,64}$/));
+const GitSha = Schema.String.check(Schema.isPattern(GIT_SHA));
 /** A lowercase hex sha-256 digest. */
 const Sha256Hex = Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/));
 /** An actor id (`act_<ULID>`) or a session, email or handle string: at least one visible non-format character. */
@@ -207,11 +208,11 @@ export const effortMeets = (actual: GateReviewEffort, required: GateReviewEffort
   return a >= 0 && r >= 0 && a >= r;
 };
 
-/** Either sha may be an abbreviation (at least 7 hex chars) of the other. */
+/** Either sha may be an abbreviation (7–64 hex chars) of the other. */
 export function headMatches(reportHead: string, prHead: string): boolean {
   const r = reportHead.toLowerCase();
   const p = prHead.toLowerCase();
-  return r.length >= 7 && p.length >= 7 && (p === r || p.startsWith(r) || r.startsWith(p));
+  return GIT_SHA.test(r) && GIT_SHA.test(p) && (p === r || p.startsWith(r) || r.startsWith(p));
 }
 
 /** NFKC, all format/control characters dropped, trimmed, lower-cased, and `session:` whitespace canonicalised. */

@@ -203,10 +203,19 @@ describe("pure review-report@1 parsing, digest, and derivation", () => {
     expect(effortMeets("medium", "high")).toBe(false);
     expect(deriveReviewPass(base, { requiredEffort: "max" })).toMatchObject({ pass: false, status: "blocking", reason: "insufficient-effort" });
 
-    // Head and diff drift + short/empty sha fail-closed.
+    // Head and diff drift + short/empty/non-hex/over-long sha fail-closed.
     expect(headMatches("a".repeat(40), "a".repeat(7))).toBe(true);
+    expect(headMatches("A".repeat(40), "a".repeat(7))).toBe(true);
+    expect(headMatches("a".repeat(64), "a".repeat(64))).toBe(true);
     expect(headMatches("a".repeat(40), "")).toBe(false);
     expect(headMatches("a".repeat(40), "aaaaaa")).toBe(false);
+    expect(headMatches("zzzzzzz", "zzzzzzz")).toBe(false);
+    expect(headMatches("aaaaaaa", "aaaaaaa-evil")).toBe(false);
+    expect(headMatches("aaaaaaa-evil", "aaaaaaa")).toBe(false);
+    expect(headMatches("a".repeat(65), "a".repeat(40))).toBe(false);
+    expect(headMatches("a".repeat(40), "a".repeat(65))).toBe(false);
+    expect(headMatches(` ${"a".repeat(40)}`, "a".repeat(40))).toBe(false);
+    expect(headMatches("a".repeat(40), `${"a".repeat(40)}\n`)).toBe(false);
     expect(deriveReviewPass(base, { headSha: "d".repeat(40), headSource: "--head-sha" })).toMatchObject({
       pass: false,
       status: "drift",
@@ -558,6 +567,7 @@ describe("gate record --review-report, gate check, and gatePlugin({ reviews }) s
   let bundle: GatesOrgBundle;
   let settings: GatesSettings;
   let mandateActive: boolean | undefined;
+  let asks: Array<Record<string, unknown>> = [];
 
   beforeAll(() => {
     mkdirSync(join(REPO, ".scratch"), { recursive: true });
@@ -597,7 +607,10 @@ describe("gate record --review-report, gate check, and gatePlugin({ reviews }) s
             { status: 201 },
           );
         }
-        if (req.method === "GET" && url.pathname === "/v1/asks") return Response.json({ asks: [] });
+        if (req.method === "GET" && url.pathname === "/v1/asks") {
+          const issue = url.searchParams.get("issue");
+          return Response.json({ asks: issue === null ? asks : asks.filter((a) => (a.binds as { issue?: string }).issue === issue) });
+        }
         return Response.json({ status: 404, code: "not_found" }, { status: 404 });
       },
     });
@@ -616,6 +629,7 @@ describe("gate record --review-report, gate check, and gatePlugin({ reviews }) s
     seen = [];
     clock = 0;
     mandateActive = undefined;
+    asks = [];
     bundle = {
       active: "ci",
       postures: {
@@ -1911,5 +1925,81 @@ describe("gate record --review-report, gate check, and gatePlugin({ reviews }) s
     });
     expect(symCheck.code).toBe(3);
     expect(symCheck.out).toBe("adversarial-review\treview-stale\tPASS\n");
+  });
+
+  // admits: integration: standalone gate check --gates/--profile must enforce expectedRepo when --repo is passed, refuse invalid --repo slugs, preserve cross-repo checks when --repo is omitted, and scope --pr asks to --repo.
+  it("supports opt-in --repo binding on standalone gate check without breaking cross-repo checks", async () => {
+    /** When standalone gate check omits --repo, cross-repo checks with explicit --head-sha/--diff-sha256 still pass from another checkout; when --repo is supplied, invalid slugs exit 1 (gate-usage), mismatched target.repo fails blocking (repo-mismatch), and matching target.repo passes case-insensitively. */
+    const dir = mkdtempSync(join(sandbox, "standalone-repo-"));
+    const reportPath = join(dir, "report.md");
+    writeFileSync(reportPath, formatReviewReport(makeReport(), "Clean review."));
+    const rec = await runGate(["record", "adversarial-review", "--issue", ISSUE, "--review-report", reportPath], {
+      cwd: dir,
+      env: { CLAUDE_CODE_SESSION_ID: "reviewer-1" },
+    });
+    expect(rec.code).toBe(0);
+
+    // Checkout of a DIFFERENT repository: standalone check WITHOUT --repo still passes (cross-repo check preserved).
+    const otherCheckout = makeRepo("other-org/unrelated-repo", { "README.md": "hi\n" });
+    const targetFlags = ["--head-sha", "a".repeat(40), "--diff-sha256", "b".repeat(64)];
+    const crossRepo = await runGate(["check", "--issue", ISSUE, "--gates", "adversarial-review", ...targetFlags], {
+      cwd: otherCheckout.dir,
+      defaults: { reviews: freshReviews() },
+    });
+    expect({ code: crossRepo.code, out: crossRepo.out }).toEqual({ code: 0, out: "adversarial-review\tpass\tPASS\n" });
+
+    // Matching --repo (case-insensitive) passes on both --gates and --profile.
+    const matched = await runGate(["check", "--issue", ISSUE, "--gates", "adversarial-review", "--repo", "Example-Org/Example-Repo", ...targetFlags], {
+      cwd: otherCheckout.dir,
+      defaults: { reviews: freshReviews() },
+    });
+    expect({ code: matched.code, out: matched.out }).toEqual({ code: 0, out: "adversarial-review\tpass\tPASS\n" });
+
+    // Mismatched --repo fails closed as blocking (repo-mismatch).
+    const mismatched = await runGate(["check", "--issue", ISSUE, "--gates", "adversarial-review", "--repo", "other-org/unrelated-repo", ...targetFlags], {
+      cwd: otherCheckout.dir,
+      defaults: { reviews: freshReviews() },
+    });
+    expect({ code: mismatched.code, out: mismatched.out }).toEqual({ code: 3, out: "adversarial-review\tblocking\tPASS\n" });
+    expect(mismatched.err).toContain("does not match expected repo other-org/unrelated-repo");
+
+    // Empty --repo fails at argv parse (flag-value-missing, exit 1); malformed --repo slugs fail CLI validation (gate-usage, exit 1).
+    const emptyRepo = await runGate(["check", "--issue", ISSUE, "--gates", "adversarial-review", "--repo", "", ...targetFlags], {
+      cwd: otherCheckout.dir,
+      defaults: { reviews: freshReviews() },
+    });
+    expect(emptyRepo.code).toBe(1);
+    expect(emptyRepo.err).toContain("slug: flag-value-missing");
+
+    for (const badRepo of ["   ", "bare", "org/..", "org/.", "org/-repo", "../evil", "org/repo with space"]) {
+      const bad = await runGate(["check", "--issue", ISSUE, "--gates", "adversarial-review", "--repo", badRepo, ...targetFlags], {
+        cwd: otherCheckout.dir,
+        defaults: { reviews: freshReviews() },
+      });
+      expect(bad.code, JSON.stringify(badRepo)).toBe(1);
+      expect(bad.err, JSON.stringify(badRepo)).toContain("slug: gate-usage");
+    }
+
+    // With --pr and --repo from another checkout, --repo scopes asks to the target repo rather than the cwd's origin.
+    asks = [
+      { id: "ask_other_repo", question: "Hold other?", door: "one-way", blocking: true, state: "open", binds: { issue: ISSUE, pr: 17, repo: "other-org/unrelated-repo" }, schema: "ask@1" },
+    ];
+    const scopedAsksClear = await runGate(["check", "--issue", ISSUE, "--gates", "adversarial-review", "--pr", "17", "--asks", "--repo", "example-org/example-repo", ...targetFlags], {
+      cwd: otherCheckout.dir,
+      defaults: { reviews: freshReviews() },
+    });
+    expect(scopedAsksClear.code).toBe(0);
+    expect(scopedAsksClear.out).toContain("@asks\tclear\t0\n");
+
+    asks = [
+      { id: "ask_target_repo", question: "Hold target?", door: "one-way", blocking: true, state: "open", binds: { issue: ISSUE, pr: 17, repo: "example-org/example-repo" }, schema: "ask@1" },
+    ];
+    const scopedAsksHeld = await runGate(["check", "--issue", ISSUE, "--gates", "adversarial-review", "--pr", "17", "--asks", "--repo", "example-org/example-repo", ...targetFlags], {
+      cwd: otherCheckout.dir,
+      defaults: { reviews: freshReviews() },
+    });
+    expect(scopedAsksHeld.code).toBe(3);
+    expect(scopedAsksHeld.out).toContain("@asks\topen\t1\n");
+    expect(scopedAsksHeld.err).toContain("ask_target_repo");
   });
 });

@@ -498,7 +498,7 @@ async function resolvePrHead(g: Git, top: string, pr: number): Promise<string> {
  * git's clean merge of the two. Any other sha refuses, so the bar is never judged at a head that is not
  * the one checked out.
  */
-async function verifiedHeadSha(g: Git, top: string, headSha: string, checkout: string, tip: string, pr?: number): Promise<string> {
+export async function verifiedHeadSha(g: Git, top: string, headSha: string, checkout: string, tip: string, pr?: number): Promise<string> {
   if (!SHA_40.test(headSha)) return unresolved(`head ${headSha}: not a full 40-hex commit sha`);
   const named = await revParse(g, headSha.toLowerCase(), top);
   if (named !== null && named === checkout) return named;

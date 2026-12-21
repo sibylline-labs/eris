@@ -118,13 +118,13 @@ const classTaxonomyExplained = explained({
   lower: "Without its own vocabulary, only the universal defect classes are checked.",
 });
 const isCanonicalRelPath = (p: string): boolean => {
-  if (p.length === 0 || p.startsWith("/") || p.endsWith("/") || p.includes("\\")) return false;
+  if (p.length === 0 || p.startsWith("/") || p.endsWith("/") || p.includes("\\") || p.includes("\0")) return false;
   return p.split("/").every((seg) => seg !== "" && seg !== "." && seg !== "..");
 };
 
 const ClassTaxonomy = Schema.String.annotate(classTaxonomyExplained)
   .check(Schema.isMinLength(1, { expected: "a non-empty string" }))
-  .check(Schema.makeFilter(isCanonicalRelPath, { expected: "a canonical repo-relative path (no leading/trailing '/', './', '//', '..', or '\\')" }));
+  .check(Schema.makeFilter(isCanonicalRelPath, { expected: "a canonical repo-relative path (no leading/trailing '/', './', '//', '..', '\\', or NUL)" }));
 
 const severityFloorExplained = explained({
   summary: "The lowest severity a posture finding must reach to be reported on this surface (default low: everything).",
@@ -210,8 +210,8 @@ export const SurfacesMap = Schema.Record(Schema.String, SurfaceEntry)
     ),
   );
 
-/** A path inside the skill directory: relative, `/`-separated, no `..` segment. */
-export const SKILL_RELATIVE_PATH = /^(?!\/)(?!.*(?:^|\/)\.\.(?:\/|$))[^\0\\]+$/;
+/** A canonical relative path inside the skill directory: `/`-separated, no leading/trailing `/`, `.`, `..`, `//`, `\`, or NUL. */
+export const SKILL_RELATIVE_PATH = /^(?:(?!\.\.?(?:\/|$))[^/\\\0]+)(?:\/(?!\.\.?(?:\/|$))[^/\\\0]+)*$/;
 
 /** A review skill: `skills/<name>/` is human-edited only, except an addition-only change to its class checklist, which tightens. */
 const checklistExplained = explained({
@@ -222,9 +222,9 @@ const checklistExplained = explained({
 });
 const reviewSkillDescribed = described("One review skill: skills/<name>/ is human-edited only, except new classes appended to its checklist.");
 export const ReviewSkillEntry = Schema.Struct({
-  checklist: Schema.String.annotate(checklistExplained).check(
-    Schema.isPattern(SKILL_RELATIVE_PATH, { expected: "a path inside the skill directory, relative, with no '..' segment" }),
-  ),
+  checklist: Schema.String.annotate(checklistExplained)
+    .check(Schema.isPattern(SKILL_RELATIVE_PATH, { expected: "a canonical relative path inside the skill directory (no leading/trailing '/', './', '//', '..', '\\', or NUL)" }))
+    .check(Schema.makeFilter(isCanonicalRelPath, { expected: "a canonical relative path inside the skill directory (no leading/trailing '/', './', '//', '..', '\\', or NUL)" })),
 }).annotate(reviewSkillDescribed);
 export type ReviewSkillEntry = typeof ReviewSkillEntry.Type;
 

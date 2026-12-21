@@ -30,14 +30,50 @@ const ABSENT: RatchetFile = { kind: "absent" };
 
 type Json = null | boolean | number | string | Json[] | { [k: string]: Json };
 
-const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+const isObject = (v: unknown): v is Record<string, unknown> => {
+  if (typeof v !== "object" || v === null || Array.isArray(v)) return false;
+  const proto = Object.getPrototypeOf(v);
+  return proto === Object.prototype || proto === null;
+};
 const isStringArray = (v: unknown): v is string[] => Array.isArray(v) && v.every((m) => typeof m === "string");
+
+/** True only for acyclic JSON-representable values (finite numbers, strings, booleans, null, arrays, plain objects). */
+const isPlainJson = (v: unknown, ancestors = new Set<object>()): boolean => {
+  if (v === null || typeof v === "boolean" || typeof v === "string") return true;
+  if (typeof v === "number") return Number.isFinite(v);
+  if (typeof v !== "object") return false;
+  if (ancestors.has(v)) return false;
+  ancestors.add(v);
+  try {
+    if (Array.isArray(v)) return v.every((m) => isPlainJson(m, ancestors));
+    if (!isObject(v)) return false;
+    return Object.keys(v).every((k) => isPlainJson(v[k], ancestors));
+  } finally {
+    ancestors.delete(v);
+  }
+};
 
 /** One RFC 6901 reference token, with control characters escaped so a row stays one line. */
 const token = (k: string): string => k.replace(/~/g, "~0").replace(/\//g, "~1").replace(/[\u0000-\u001f\u007f]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
 
-/** A value as a row detail prints it: single-line JSON. */
-const shown = (v: unknown): string => JSON.stringify(v as Json) ?? "null";
+const singleLine = (s: string): string => s.replace(/[\u0000-\u001f\u007f]/g, " ");
+
+/** A value as a row detail prints it: single-line JSON for JSON values, else a safe single-line tag. */
+const shown = (v: unknown): string => {
+  if (v === undefined) return "undefined";
+  if (typeof v === "number") return Number.isFinite(v) ? JSON.stringify(v) : String(v);
+  if (typeof v === "bigint" || typeof v === "symbol" || typeof v === "function") return singleLine(String(v));
+  if (typeof v === "object" && v !== null && !Array.isArray(v) && !isObject(v)) {
+    if (v instanceof Date) return Number.isNaN(v.getTime()) ? "Date(Invalid Date)" : `Date(${v.toISOString()})`;
+    if (v instanceof RegExp) return singleLine(String(v));
+    return singleLine(Object.prototype.toString.call(v));
+  }
+  try {
+    return JSON.stringify(v as Json) ?? "null";
+  } catch {
+    return singleLine(Object.prototype.toString.call(v));
+  }
+};
 
 /** Every changed leaf between `base` and `head` under `pointer`. */
 function diff(file: string, pointer: string, base: unknown, head: unknown, rows: Dim[]): void {
@@ -45,7 +81,8 @@ function diff(file: string, pointer: string, base: unknown, head: unknown, rows:
     rows.push({ scope: "ratchet", subject: `${file}#${p}`, field, verdict, detail });
   };
   if (typeof base === "number" && typeof head === "number") {
-    if (base !== head) at(pointer, "value", head < base ? "tighter" : "wider", `${base} -> ${head}`);
+    if (!Number.isFinite(base) || !Number.isFinite(head)) at(pointer, "value", "wider", `${shown(base)} -> ${shown(head)}`);
+    else if (base !== head) at(pointer, "value", head < base ? "tighter" : "wider", `${base} -> ${head}`);
     return;
   }
   if (isObject(base) && isObject(head)) {
@@ -62,7 +99,7 @@ function diff(file: string, pointer: string, base: unknown, head: unknown, rows:
     for (const m of [...new Set(base)].filter((m) => !head.includes(m)).sort()) at(pointer, "member", "tighter", `removed ${shown(m)}`);
     return;
   }
-  if (shown(base) !== shown(head)) at(pointer, "value", "wider", `${shown(base)} -> ${shown(head)}`);
+  if (!isPlainJson(base) || !isPlainJson(head) || shown(base) !== shown(head)) at(pointer, "value", "wider", `${shown(base)} -> ${shown(head)}`);
 }
 
 /** A key present only at head. */
@@ -85,7 +122,7 @@ function gone(file: string, pointer: string, v: unknown, rows: Dim[]): void {
   } else if (isStringArray(v) && v.length > 0) {
     for (const m of [...new Set(v)].sort()) rows.push({ scope: "ratchet", subject, field: "member", verdict: "tighter", detail: `removed ${shown(m)}` });
   } else {
-    const tighter = typeof v === "number" || isObject(v) || isStringArray(v);
+    const tighter = (typeof v === "number" && Number.isFinite(v)) || isObject(v) || isStringArray(v);
     rows.push({ scope: "ratchet", subject, field: "key", verdict: tighter ? "tighter" : "wider", detail: `removed ${shown(v)}` });
   }
 }

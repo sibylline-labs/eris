@@ -1345,6 +1345,16 @@ declare const DEFAULT_ROWS: {
             readonly summary: string;
         }, {
             readonly valueName: string;
+            readonly name: "--repo";
+            readonly takesValue: true;
+            readonly summary: string;
+        } | {
+            readonly valueName?: undefined;
+            readonly name: "--repo";
+            readonly takesValue: true;
+            readonly summary: string;
+        }, {
+            readonly valueName: string;
             readonly name: "--head-sha";
             readonly takesValue: true;
             readonly summary: string;
@@ -1408,7 +1418,7 @@ declare const DEFAULT_ROWS: {
             readonly takesValue: false;
             readonly summary: string;
         }];
-        readonly usage: "--issue <KEY> (--gates <a,b,...> | --profile <name> [--profiles <file>] | --unlock merge|deploy|effect [--base <ref>] [--head-sha <sha>] [--registry <file>] [--target <owner/repo>] [--effect-kind <kind>] [--announce]) [--doctrine <file>] [--ladder <file>] [--expect <comment-id,...>] [--ids] [--burden <rubric.yaml> --base <ref>] [--base <ref>] [--pr <N>] [--asks] [--dry-run] [--effort low|medium|high|xhigh|max] [--head-sha <sha>] [--diff-sha256 <sha256>]";
+        readonly usage: "--issue <KEY> (--gates <a,b,...> | --profile <name> [--profiles <file>] | --unlock merge|deploy|effect [--base <ref>] [--repo <owner/repo>] [--head-sha <sha>] [--registry <file>] [--target <owner/repo>] [--effect-kind <kind>] [--announce]) [--doctrine <file>] [--ladder <file>] [--expect <comment-id,...>] [--ids] [--burden <rubric.yaml> --base <ref>] [--base <ref>] [--pr <N>] [--asks] [--dry-run] [--effort low|medium|high|xhigh|max] [--repo <owner/repo>] [--head-sha <sha>] [--diff-sha256 <sha256>]";
     };
     readonly "surface lock": {
         readonly summary: "Stop a surface from unlocking any one-way action: a human write, recorded on the surface's ledger issue";
@@ -2227,6 +2237,16 @@ export declare function gatePlugin(defaults?: GateDefaults): import("../../src/s
             readonly summary: string;
         }, {
             readonly valueName: string;
+            readonly name: "--repo";
+            readonly takesValue: true;
+            readonly summary: string;
+        } | {
+            readonly valueName?: undefined;
+            readonly name: "--repo";
+            readonly takesValue: true;
+            readonly summary: string;
+        }, {
+            readonly valueName: string;
             readonly name: "--head-sha";
             readonly takesValue: true;
             readonly summary: string;
@@ -2290,7 +2310,7 @@ export declare function gatePlugin(defaults?: GateDefaults): import("../../src/s
             readonly takesValue: false;
             readonly summary: string;
         }];
-        readonly usage: "--issue <KEY> (--gates <a,b,...> | --profile <name> [--profiles <file>] | --unlock merge|deploy|effect [--base <ref>] [--head-sha <sha>] [--registry <file>] [--target <owner/repo>] [--effect-kind <kind>] [--announce]) [--doctrine <file>] [--ladder <file>] [--expect <comment-id,...>] [--ids] [--burden <rubric.yaml> --base <ref>] [--base <ref>] [--pr <N>] [--asks] [--dry-run] [--effort low|medium|high|xhigh|max] [--head-sha <sha>] [--diff-sha256 <sha256>]";
+        readonly usage: "--issue <KEY> (--gates <a,b,...> | --profile <name> [--profiles <file>] | --unlock merge|deploy|effect [--base <ref>] [--repo <owner/repo>] [--head-sha <sha>] [--registry <file>] [--target <owner/repo>] [--effect-kind <kind>] [--announce]) [--doctrine <file>] [--ladder <file>] [--expect <comment-id,...>] [--ids] [--burden <rubric.yaml> --base <ref>] [--base <ref>] [--pr <N>] [--asks] [--dry-run] [--effort low|medium|high|xhigh|max] [--repo <owner/repo>] [--head-sha <sha>] [--diff-sha256 <sha256>]";
     };
     readonly "surface lock": {
         readonly summary: "Stop a surface from unlocking any one-way action: a human write, recorded on the surface's ledger issue";
@@ -3096,6 +3116,16 @@ declare const _default: import("../../src/sdk").ErisPlugin<{
             readonly summary: string;
         }, {
             readonly valueName: string;
+            readonly name: "--repo";
+            readonly takesValue: true;
+            readonly summary: string;
+        } | {
+            readonly valueName?: undefined;
+            readonly name: "--repo";
+            readonly takesValue: true;
+            readonly summary: string;
+        }, {
+            readonly valueName: string;
             readonly name: "--head-sha";
             readonly takesValue: true;
             readonly summary: string;
@@ -3159,7 +3189,7 @@ declare const _default: import("../../src/sdk").ErisPlugin<{
             readonly takesValue: false;
             readonly summary: string;
         }];
-        readonly usage: "--issue <KEY> (--gates <a,b,...> | --profile <name> [--profiles <file>] | --unlock merge|deploy|effect [--base <ref>] [--head-sha <sha>] [--registry <file>] [--target <owner/repo>] [--effect-kind <kind>] [--announce]) [--doctrine <file>] [--ladder <file>] [--expect <comment-id,...>] [--ids] [--burden <rubric.yaml> --base <ref>] [--base <ref>] [--pr <N>] [--asks] [--dry-run] [--effort low|medium|high|xhigh|max] [--head-sha <sha>] [--diff-sha256 <sha256>]";
+        readonly usage: "--issue <KEY> (--gates <a,b,...> | --profile <name> [--profiles <file>] | --unlock merge|deploy|effect [--base <ref>] [--repo <owner/repo>] [--head-sha <sha>] [--registry <file>] [--target <owner/repo>] [--effect-kind <kind>] [--announce]) [--doctrine <file>] [--ladder <file>] [--expect <comment-id,...>] [--ids] [--burden <rubric.yaml> --base <ref>] [--base <ref>] [--pr <N>] [--asks] [--dry-run] [--effort low|medium|high|xhigh|max] [--repo <owner/repo>] [--head-sha <sha>] [--diff-sha256 <sha256>]";
     };
     readonly "surface lock": {
         readonly summary: "Stop a surface from unlocking any one-way action: a human write, recorded on the surface's ledger issue";
