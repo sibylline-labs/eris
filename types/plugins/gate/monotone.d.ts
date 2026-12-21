@@ -9,11 +9,16 @@ import { type Git } from "./git";
 export { CLASS_HEADING, classIds, classifyClasses, classifyMonotone, classifySurface, contentTag, type Dim, EFFORTS, type FileState, inSkillDir, type MonotoneScope, type MonotoneSide, type MonotoneVerdict, named, neededPaths, rowLine, skillDir, uncovered, };
 export type Signoff = MonotoneSignoff;
 /**
- * True when a governance diff strictly tightens the bar: zero `wider` rows across every scope
- * (including `ratchet`) and at least one `tighter` row on a governance scope (`surface`,
- * `vocabulary`, or `review-skill`). A ratchet-only tighten or a no-op/comment edit returns false.
+ * True when a governance diff strictly tightens the bar for `--unlock`: zero `wider` rows across
+ * every scope (including `ratchet`), at least one `tighter` row on a governance scope (`surface`,
+ * `vocabulary`, or `review-skill`), no `review-skill` `entry` registration (review skills are
+ * human-registered), no newly added surface setting `one_way_unlock`, `ledger`, or thresholds
+ * looser than defaults, no newly created zero-class/non-class vocabulary or checklist, and only
+ * positive repo-relative added path globs. A ratchet-only tighten or no-op edit returns false.
  */
-export declare function isStrictlyTighterGovernance(rows: ReadonlyArray<Dim>): boolean;
+export declare function isStrictlyTighterGovernance(rows: ReadonlyArray<Dim>, sides?: Pick<MonotoneSides, "base" | "head">): boolean;
+/** Every path committed between `fromRev` and `toRev` (deletes and both sides of a rename), or null when git failed. */
+export declare function changedBetween(g: Git, top: string, fromRev: string, toRev: string): Promise<string[] | null>;
 export interface MonotoneSides {
     readonly top: string;
     readonly fork: string;
@@ -28,12 +33,14 @@ export interface MonotoneSides {
  */
 export declare function assertRegularGovernanceTree(g: Git, top: string, rev: string, label: string, registry: string, reg: SurfacesFile | null): Promise<void>;
 /**
- * The merge-base side (blobs at the fork of `base` and HEAD) and the working-tree side of the registry
- * and every file it points at, plus the changed paths.
+ * The merge-base side (blobs at the fork of `base` and `headRev ?? HEAD`) and the head side
+ * (committed git tree when `headRev` is supplied, else the working tree) of the registry and every
+ * file it points at, plus the changed paths.
  */
 export declare function readMonotoneSides(input: {
     readonly cwd: string;
     readonly base: string;
+    readonly headRev?: string | undefined;
     readonly registry: string;
     readonly registryExplicit?: boolean | undefined;
     readonly g: Git;

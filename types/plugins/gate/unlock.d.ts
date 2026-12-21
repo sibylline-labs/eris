@@ -23,11 +23,15 @@
  *   no hard rule applies: a deploy to a system another owner holds, or a data-destroying effect,
  *     never unlocks (constants, never config);
  *   the diff touches no governance file (the registry, a registered vocabulary or a registered review
- *     skill, either side) unless monotone proves it strictly tighter (zero wider rows across every
- *     scope and at least one tighter governance row on `surface`, `vocabulary`, or `review-skill`).
- *     The monotone rows against the merge-base are always printed; any wider row (with no human
- *     `surface-widen` receipt naming it as its own reason), or a governance edit with no strictly
- *     tighter governance row, keeps the action human-signed.
+ *     skill, either side) unless committed `HEAD` monotone proves it strictly tighter with no
+ *     uncommitted governance edits (zero wider rows across every scope, at least one tighter row on
+ *     `surface`, `vocabulary`, or `review-skill`, no `review-skill` `entry` registration, no newly
+ *     added surface configuring `one_way_unlock`, `ledger`, or thresholds looser than defaults, no
+ *     zero-class/non-class new vocabulary or checklist, and positive repo-relative added globs).
+ *     The monotone rows against the merge-base are always printed, and every affected base surface's
+ *     lock and `signoff.two-way: human` / readable doctrine still apply; any wider row (with no human
+ *     `surface-widen` receipt naming it as its own reason) or non-tighter governance edit keeps the
+ *     action human-signed.
  *
  * A surface that links external doors (`entrypoints:`, merge-base registry) is also crossed, on a merge, by
  * a change one of its doors reaches (`GateDefaults.changeImpact`'s `doors`): it prints `@reach`, and on a

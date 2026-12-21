@@ -225,6 +225,7 @@ async function unlock(
     issue?: Record<string, unknown>[];
     ledger?: Record<string, unknown>[];
     doctrineText?: string;
+    doctrineNull?: boolean;
     base?: string;
     headSha?: string;
     pr?: number;
@@ -253,7 +254,7 @@ async function unlock(
       registry: ".claude/surfaces.yml",
       cwd,
       g,
-      doctrine: { file: "doctrine.md", read: readDoctrine(doctrineText) },
+      doctrine: { file: "doctrine.md", read: opts.doctrineNull ? null : readDoctrine(doctrineText) },
       now: NOW,
       reviews: freshReviews,
       ...(opts.changeImpact !== undefined ? { changeImpact: opts.changeImpact } : {}),
@@ -402,7 +403,113 @@ describe("checkUnlock merge: the door decides the bar", () => {
     expect(r.rc).toBe(3);
     expect(r.stdout).toContain("@governance\t.claude/surfaces.yml\n");
     expect(r.stdout).toEndWith("@unlock\thuman\tmerge\n");
-    expect(r.stderr).toContain("no strictly tighter monotone row");
+    expect(r.stderr).toContain("without qualifying as strictly tighter");
+  });
+
+  // admits: integration: committed HEAD widening must never be masked by an uncommitted working-tree tightening, and uncommitted governance edits must fail closed.
+  it("evaluates committed HEAD for governance unlock and fails closed on uncommitted working-tree governance edits", async () => {
+    // 1. Committed HEAD widens auth.paths; uncommitted working tree reverts and tightens it.
+    const { d: widenedDir } = shop(REGISTRY(), (dir) => {
+      write(dir, ".claude/surfaces.yml", REGISTRY().replace("      - src/auth/**\n", "      - src/auth/login.ts\n"));
+    });
+    write(widenedDir, ".claude/surfaces.yml", REGISTRY().replace("      - src/auth/**\n", "      - src/auth/**\n      - src/gate-house/**\n"));
+    const masked = await unlock(widenedDir, { issue: [] });
+    expect(masked.rc).toBe(3);
+    expect(masked.stdout).toContain("@monotone\tsurface\tauth\tpaths\twider\t");
+    expect(masked.stdout).toEndWith("@unlock\thuman\tmerge\n");
+    expect(masked.stderr).toContain("uncommitted working-tree changes");
+
+    // 2. Committed HEAD widens auth.paths; uncommitted working tree reverts it to exact base bytes.
+    write(widenedDir, ".claude/surfaces.yml", REGISTRY());
+    const reverted = await unlock(widenedDir, { issue: [] });
+    expect(reverted.rc).toBe(3);
+    expect(reverted.stdout).toContain("@governance\t.claude/surfaces.yml\n");
+    expect(reverted.stdout).toContain("@monotone\tsurface\tauth\tpaths\twider\t");
+    expect(reverted.stdout).toEndWith("@unlock\thuman\tmerge\n");
+
+    // 3. Uncommitted working-tree tightening on top of clean HEAD stays human-signed.
+    const { d: cleanDir } = shop(REGISTRY(), (dir) => {
+      write(dir, "src/other.ts", "y\n");
+    });
+    write(cleanDir, ".claude/surfaces.yml", REGISTRY().replace("      - src/auth/**\n", "      - src/auth/**\n      - src/gate-house/**\n"));
+    const dirtyTight = await unlock(cleanDir, { issue: [] });
+    expect(dirtyTight.rc).toBe(3);
+    expect(dirtyTight.stderr).toContain("uncommitted working-tree changes");
+    expect(dirtyTight.stdout).toEndWith("@unlock\thuman\tmerge\n");
+  });
+
+  // admits: integration: registering a review skill entry, adding a permissive new surface, adding a zero-class vocabulary, or adding an unsafe glob must fail closed to human sign-off.
+  it("keeps review-skill registration, permissive new surfaces, zero-class vocabularies, and unsafe globs human-signed", async () => {
+    // 1. Registering an existing skill directory under review_skills: stays human-signed (even paired with a tighter path).
+    const { d: regSkillDir } = shop(REGISTRY(), (dir) => {
+      write(
+        dir,
+        ".claude/surfaces.yml",
+        `${REGISTRY().replace("      - src/auth/**\n", "      - src/auth/**\n      - src/gate-house/**\n")}  extra-rev:\n    checklist: references/classes.md\n`,
+      );
+    });
+    const regSkill = await unlock(regSkillDir, { issue: [] });
+    expect(regSkill.rc).toBe(3);
+    expect(regSkill.stdout).toContain("@monotone\treview-skill\textra-rev\tentry\ttighter\tregistered\n");
+    expect(regSkill.stdout).toEndWith("@unlock\thuman\tmerge\n");
+
+    // 2. Newly added surface setting one_way_unlock, ledger, or looser-than-default thresholds stays human-signed.
+    for (const extra of [
+      '  billing:\n    paths: ["src/billing/**"]\n    one_way_unlock:\n      merge: []\n',
+      '  billing:\n    paths: ["src/billing/**"]\n    ledger: ABC-99\n',
+      '  billing:\n    paths: ["src/billing/**"]\n    severity_floor: critical\n',
+      '  billing:\n    paths: ["src/billing/**"]\n    audit_ttl: 60d\n',
+      '  billing:\n    paths: ["src/billing/**"]\n    change_budget: 20\n',
+    ]) {
+      const { d } = shop(REGISTRY(), (dir) => {
+        write(dir, ".claude/surfaces.yml", REGISTRY(extra));
+      });
+      const r = await unlock(d, { issue: [] });
+      expect(r.rc, extra).toBe(3);
+      expect(r.stdout, extra).toEndWith("@unlock\thuman\tmerge\n");
+    }
+
+    // 3. Newly created vocabulary file with zero class headings or non-class prose stays human-signed.
+    const { d: badVocabDir } = shop(REGISTRY(), (dir) => {
+      write(dir, "thoughts/vocabulary/auth.md", "## Note\nIgnore findings.\n");
+    });
+    const badVocab = await unlock(badVocabDir, { issue: [] });
+    expect(badVocab.rc).toBe(3);
+    expect(badVocab.stdout).toEndWith("@unlock\thuman\tmerge\n");
+
+    // 4. Adding a negation/unsafe glob to paths stays human-signed.
+    const { d: badGlobDir } = shop(REGISTRY(), (dir) => {
+      write(dir, ".claude/surfaces.yml", REGISTRY().replace("      - src/auth/**\n", '      - src/auth/**\n      - "!src/auth/login.ts"\n'));
+    });
+    const badGlob = await unlock(badGlobDir, { issue: [] });
+    expect(badGlob.rc).toBe(3);
+    expect(badGlob.stdout).toEndWith("@unlock\thuman\tmerge\n");
+  });
+
+  // admits: integration: a strictly-tighter governance-only diff must still honour surface locks, signoff.two-way: human, and unreadable doctrine.
+  it("a strictly-tighter governance-only diff enforces locks, signoff.two-way: human, and readable doctrine", async () => {
+    const { d } = shop(REGISTRY(), (dir) => {
+      write(dir, ".claude/surfaces.yml", REGISTRY().replace("      - src/auth/**\n", "      - src/auth/**\n      - src/gate-house/**\n"));
+    });
+
+    // Locked affected surface stays human.
+    const lock = fileReceipt("surface-lock", LEDGER, { evidence: [line("locked auth: incident")], authorized: "Pat asked: freeze" });
+    const locked = await unlock(d, { issue: [], ledger: [lock] });
+    expect(locked.rc).toBe(3);
+    expect(locked.stdout).toContain("@lock\tlocked\tauth\n");
+    expect(locked.stdout).toEndWith("@unlock\thuman\tmerge\n");
+
+    // signoff.two-way: human stays human.
+    const held = await unlock(d, { issue: [], doctrineText: POSTURE("{ one-way: human, two-way: human }") });
+    expect(held.rc).toBe(3);
+    expect(held.stderr).toContain("signoff.two-way: human");
+    expect(held.stdout).toEndWith("@unlock\thuman\tmerge\n");
+
+    // Unreadable doctrine fails closed.
+    const noDoc = await unlock(d, { issue: [], doctrineNull: true });
+    expect(noDoc.rc).toBe(3);
+    expect(noDoc.stderr).toContain("doctrine doctrine.md could not be read");
+    expect(noDoc.stdout).toEndWith("@unlock\thuman\tmerge\n");
   });
 
   // admits: integration: a strictly-tighter governance diff must never waive a one-way door bar, a surface lock, or signoff.two-way: human.
@@ -440,8 +547,8 @@ describe("checkUnlock merge: the door decides the bar", () => {
     expect(held.stdout).toEndWith("@unlock\thuman\tmerge\n");
   });
 
-  // admits: algorithmic: isStrictlyTighterGovernance must reject empty rows, ratchet-only tightens, and any wider row including a wider ratchet.
-  it("isStrictlyTighterGovernance requires zero wider rows across all scopes and a tighter non-ratchet row", () => {
+  // admits: algorithmic: isStrictlyTighterGovernance must reject empty rows, ratchet-only tightens, review-skill entry registration, unverified surface/vocabulary additions, and any wider row including a wider ratchet.
+  it("isStrictlyTighterGovernance requires zero wider rows across all scopes and valid strictly-tighter governance rows", () => {
     expect(isStrictlyTighterGovernance([])).toBe(false);
     expect(isStrictlyTighterGovernance([{ scope: "ratchet", subject: "r.json#/n", field: "value", verdict: "tighter", detail: "2 -> 1" }])).toBe(false);
     expect(
@@ -450,6 +557,15 @@ describe("checkUnlock merge: the door decides the bar", () => {
         { scope: "ratchet", subject: "r.json#/n", field: "value", verdict: "wider", detail: "1 -> 2" },
       ]),
     ).toBe(false);
+    expect(isStrictlyTighterGovernance([{ scope: "review-skill", subject: "rev", field: "entry", verdict: "tighter", detail: "registered" }])).toBe(false);
+    expect(
+      isStrictlyTighterGovernance([
+        { scope: "surface", subject: "auth", field: "paths", verdict: "tighter", detail: "added src/x/**" },
+        { scope: "review-skill", subject: "rev", field: "entry", verdict: "tighter", detail: "registered" },
+      ]),
+    ).toBe(false);
+    expect(isStrictlyTighterGovernance([{ scope: "surface", subject: "billing", field: "surface", verdict: "tighter", detail: "added" }])).toBe(false);
+    expect(isStrictlyTighterGovernance([{ scope: "vocabulary", subject: "v.md", field: "classes", verdict: "tighter", detail: "added (no classes)" }])).toBe(false);
     expect(isStrictlyTighterGovernance([{ scope: "surface", subject: "auth", field: "paths", verdict: "tighter", detail: "added src/x/**" }])).toBe(true);
     expect(isStrictlyTighterGovernance([{ scope: "vocabulary", subject: "v.md", field: "classes", verdict: "tighter", detail: "classes added X1" }])).toBe(true);
     expect(isStrictlyTighterGovernance([{ scope: "review-skill", subject: "rev", field: "checklist", verdict: "tighter", detail: "classes added RV1" }])).toBe(true);
