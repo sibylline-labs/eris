@@ -5,7 +5,7 @@
  * file on both sides; anything it cannot read as declared stops with `gate-ratchet-invalid`.
  */
 
-import { lstatSync, readFileSync, readlinkSync } from "node:fs";
+import { lstatSync, readdirSync, readFileSync, readlinkSync } from "node:fs";
 import { join, posix } from "node:path";
 import {
   AUDIT_TTL,
@@ -99,7 +99,8 @@ function isStrictlyTighterAddedClasses(d: Dim, sides: Pick<MonotoneSides, "base"
   if (d.scope === "vocabulary") {
     file = sides.head.files.get(d.subject);
   } else if (d.scope === "review-skill") {
-    const checklist = sides.head.registry?.review_skills?.[d.subject]?.checklist;
+    const skills = sides.head.registry?.review_skills;
+    const checklist = skills !== undefined && Object.hasOwn(skills, d.subject) ? skills[d.subject]?.checklist : undefined;
     if (checklist !== undefined) file = sides.head.files.get(`${skillDir(d.subject)}${checklist}`);
   }
   if (file?.kind !== "text") return false;
@@ -120,11 +121,16 @@ export function isStrictlyTighterGovernance(rows: ReadonlyArray<Dim>, sides?: Pi
   for (const d of rows) {
     if (d.scope === "review-skill" && d.field === "entry") return false;
     if (d.scope === "surface" && d.field === "surface" && d.verdict === "tighter") {
-      if (!isStrictlyTighterAddedSurface(sides?.head.registry?.surfaces[d.subject])) return false;
+      const surfaces = sides?.head.registry?.surfaces;
+      const spec = surfaces !== undefined && Object.hasOwn(surfaces, d.subject) ? surfaces[d.subject] : undefined;
+      if (!isStrictlyTighterAddedSurface(spec)) return false;
     }
-    if (d.scope === "surface" && d.field === "paths" && d.verdict === "tighter" && sides !== undefined) {
-      const basePaths = new Set(sides.base.registry?.surfaces[d.subject]?.paths ?? []);
-      const headPaths = sides.head.registry?.surfaces[d.subject]?.paths;
+    if (d.scope === "surface" && d.field === "paths" && d.verdict === "tighter") {
+      if (sides === undefined) return false;
+      const baseSurfaces = sides.base.registry?.surfaces;
+      const headSurfaces = sides.head.registry?.surfaces;
+      const basePaths = new Set(baseSurfaces !== undefined && Object.hasOwn(baseSurfaces, d.subject) ? (baseSurfaces[d.subject]?.paths ?? []) : []);
+      const headPaths = headSurfaces !== undefined && Object.hasOwn(headSurfaces, d.subject) ? headSurfaces[d.subject]?.paths : undefined;
       if (headPaths === undefined) return false;
       const added = headPaths.filter((p) => !basePaths.has(p));
       if (added.length === 0 || !added.every(isSafeSurfaceGlob)) return false;
@@ -277,7 +283,7 @@ function isMissingFsError(e: unknown): boolean {
   return code === "ENOENT" || code === "ENOTDIR";
 }
 
-/** Refuse (`gate-surfaces-invalid`) when any ancestor prefix of a governance path in the working tree is a symlink. */
+/** Refuse (`gate-surfaces-invalid`) when any ancestor prefix or review-skill working-tree entry is a symlink or nested git repo. */
 function assertRegularWorkingTreeAncestors(top: string, registry: string, reg: SurfacesFile | null): void {
   const dirs = new Set<string>();
   const add = (p: string) => {
@@ -292,13 +298,48 @@ function assertRegularWorkingTreeAncestors(top: string, registry: string, reg: S
     }
   }
   for (const d of [...dirs].sort()) {
+    let isLink = false;
     try {
-      if (lstatSync(join(top, d)).isSymbolicLink()) {
-        surfacesInvalid(`${d} (working tree)`, "a symlink; governance paths and their parent directories must not be symlinks");
-      }
+      isLink = lstatSync(join(top, d)).isSymbolicLink();
     } catch (e) {
       if (!isMissingFsError(e)) unresolved(`cannot stat ${d} (working tree): ${e instanceof Error ? e.message : String(e)}`, "Fix filesystem permissions or symlink loops on governance paths and re-run.");
     }
+    if (isLink) {
+      surfacesInvalid(`${d} (working tree)`, "a symlink; governance paths and their parent directories must not be symlinks");
+    }
+    let hasDotGit = false;
+    try {
+      lstatSync(join(top, d, ".git"));
+      hasDotGit = true;
+    } catch (e) {
+      if (!isMissingFsError(e)) unresolved(`cannot stat ${d}/.git (working tree): ${e instanceof Error ? e.message : String(e)}`, "Fix filesystem permissions on governance paths and re-run.");
+    }
+    if (hasDotGit) {
+      surfacesInvalid(`${d} (working tree)`, "a gitlink/submodule; governance paths and their parent directories must be regular files/directories");
+    }
+  }
+  const walkSkill = (relDir: string, depth: number): void => {
+    if (depth > 32) unresolved(`review skill directory ${relDir} (working tree) exceeds maximum nesting depth`, "Flatten nested directories inside the registered review skill and re-run.");
+    let entries;
+    try {
+      entries = readdirSync(join(top, relDir), { withFileTypes: true });
+    } catch (e) {
+      if (isMissingFsError(e)) return;
+      unresolved(`cannot read ${relDir} (working tree): ${e instanceof Error ? e.message : String(e)}`, "Fix filesystem permissions on governance paths and re-run.");
+    }
+    for (const ent of entries) {
+      const rel = `${relDir}/${ent.name}`;
+      if (ent.isSymbolicLink()) {
+        surfacesInvalid(`${rel} (working tree)`, "a symlink inside a registered review skill; skill files must be regular files");
+      }
+      if (ent.name === ".git") {
+        surfacesInvalid(`${rel} (working tree)`, "a gitlink/submodule inside a registered review skill; skill files must be regular files");
+      }
+      if (ent.isDirectory()) walkSkill(rel, depth + 1);
+    }
+  };
+  for (const name of Object.keys(reg?.review_skills ?? {}).sort()) {
+    walkSkill(`skills/${name}`, 0);
   }
 }
 
@@ -417,10 +458,45 @@ export async function readMonotoneSides(input: {
   const headLabel = headRev ?? "working tree";
   const atHead = async (path: string): Promise<FileState> => (headRev !== undefined ? atRev(headRev, path) : atWorktree(path));
 
+  const assertRegularIndex = async (reg: SurfacesFile | null): Promise<void> => {
+    const { exact, skills } = governanceTreePaths(input.registry, reg);
+    if (exact.length > 0) {
+      const exactSet = new Set(exact);
+      const ls = await run(g, top, ["--literal-pathspecs", "ls-files", "--stage", "-z", "--", ...exact]);
+      if (!ok(ls)) return unresolved("git ls-files --stage failed", "Re-run; check 'git ls-files' works in this checkout.");
+      for (const rec of ls.stdout.toString("utf8").split("\0")) {
+        if (!rec.startsWith("120000 ") && !rec.startsWith("160000 ")) continue;
+        const tab = rec.indexOf("\t");
+        const path = tab === -1 ? rec : rec.slice(tab + 1);
+        if (!exactSet.has(path)) continue;
+        surfacesInvalid(
+          `${path} (${headLabel})`,
+          rec.startsWith("160000 ") ? "a gitlink/submodule; governance paths and their parent directories must be regular files/directories" : "a symlink; governance paths and their parent directories must not be symlinks",
+        );
+      }
+    }
+    for (const name of skills) {
+      const ls = await run(g, top, ["--literal-pathspecs", "ls-files", "--stage", "-z", "--", `skills/${name}`]);
+      if (!ok(ls)) return unresolved(`git ls-files --stage -- skills/${name} failed`, "Re-run; check 'git ls-files' works in this checkout.");
+      for (const rec of ls.stdout.toString("utf8").split("\0")) {
+        if (!rec.startsWith("120000 ") && !rec.startsWith("160000 ")) continue;
+        const tab = rec.indexOf("\t");
+        const path = tab === -1 ? rec : rec.slice(tab + 1);
+        surfacesInvalid(
+          `${path} (${headLabel})`,
+          rec.startsWith("160000 ") ? "a gitlink/submodule inside a registered review skill; skill files must be regular files" : "a symlink inside a registered review skill; skill files must be regular files",
+        );
+      }
+    }
+  };
+
   if (canonicalGitPath(input.registry) === null) return surfacesInvalid(input.registry, "must be a repo-relative path inside the checkout");
   await assertRegularGovernanceTree(g, top, fork, "merge-base", input.registry, null);
   if (headRev !== undefined) await assertRegularGovernanceTree(g, top, headRev, headLabel, input.registry, null);
-  else assertRegularWorkingTreeAncestors(top, input.registry, null);
+  else {
+    await assertRegularIndex(null);
+    assertRegularWorkingTreeAncestors(top, input.registry, null);
+  }
   const regBase = await atBase(input.registry);
   const regHead = await atHead(input.registry);
   if (regBase.kind === "symlink" || regHead.kind === "symlink") return surfacesInvalid(input.registry, "a symlink; the registry must be a regular file");
@@ -433,7 +509,10 @@ export async function readMonotoneSides(input: {
   if (baseReg !== null) await assertRegularGovernanceTree(g, top, fork, "merge-base", input.registry, baseReg);
   if (headReg !== null) {
     if (headRev !== undefined) await assertRegularGovernanceTree(g, top, headRev, headLabel, input.registry, headReg);
-    else assertRegularWorkingTreeAncestors(top, input.registry, headReg);
+    else {
+      await assertRegularIndex(headReg);
+      assertRegularWorkingTreeAncestors(top, input.registry, headReg);
+    }
   }
 
   const paths = [...new Set([...neededPaths(baseReg), ...neededPaths(headReg)])].sort();

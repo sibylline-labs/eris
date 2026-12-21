@@ -6,7 +6,7 @@
  */
 
 import { afterAll, afterEach, describe, expect, it, setDefaultTimeout } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { classifyClasses, classifyMonotone, EFFORTS, GATE_REVIEW_EFFORTS, sha256Hex, stateOf } from "eris/gates-contract";
@@ -313,7 +313,7 @@ describe("eris gate monotone", () => {
     expect(nonFileSlug).toBe("gate-monotone-unresolved");
     expect(nonFileWhat).toBe(".claude/surfaces.yml (working tree) is not a regular file");
 
-    // 5. Committed gitlink (160000 submodule entry) inside a registered review skill fails closed with gate-surfaces-invalid.
+    // 5. Committed gitlink (160000 submodule entry) inside a registered review skill fails closed with gate-surfaces-invalid on both committed HEAD and working-tree monotone reads.
     const subRepo = repo({
       ".claude/surfaces.yml": `${SURFACES}review_skills:\n  rev:\n    checklist: checklist.md\n`,
       "skills/rev/checklist.md": "## A1\n",
@@ -322,16 +322,53 @@ describe("eris gate monotone", () => {
     const subSha = git(fakeSub, "rev-parse", "HEAD");
     git(subRepo, "update-index", "--add", "--cacheinfo", `160000,${subSha},skills/rev/sub`);
     git(subRepo, "commit", "-qm", "add gitlink under skill");
-    let gitlinkSlug: string | undefined;
+    for (const headRev of ["HEAD", undefined] as const) {
+      let gitlinkSlug: string | undefined;
+      try {
+        await readMonotoneSides({ cwd: subRepo, base: "main", ...(headRev !== undefined ? { headRev } : {}), registry: ".claude/surfaces.yml", g: liveGit({ PATH: process.env.PATH, HOME: subRepo }) });
+      } catch (e) {
+        if (e instanceof GateFailure) gitlinkSlug = e.failure.slug;
+        else throw e;
+      }
+      expect(gitlinkSlug, `headRev=${String(headRev)}`).toBe("gate-surfaces-invalid");
+    }
+
+    // 6. Working-tree symlink or nested .git inside a registered review skill fails closed, while an unrelated symlink under .claude/ does not.
+    const wtRepo = repo({
+      ".claude/surfaces.yml": `${SURFACES}review_skills:\n  rev:\n    checklist: checklist.md\n`,
+      "skills/rev/checklist.md": "## A1\n",
+      "docs/note.md": "ok\n",
+    });
+    symlinkSync("../docs/note.md", join(wtRepo, ".claude", "unrelated-link.md"));
+    const unrelatedOk = await readMonotoneSides({ cwd: wtRepo, base: "main", registry: ".claude/surfaces.yml", g: liveGit({ PATH: process.env.PATH, HOME: wtRepo }) });
+    expect(unrelatedOk.head.registry?.review_skills?.rev?.checklist).toBe("checklist.md");
+
+    symlinkSync("../../docs/note.md", join(wtRepo, "skills", "rev", "extra.md"));
+    let wtSymSlug: string | undefined;
     try {
-      await readMonotoneSides({ cwd: subRepo, base: "main", headRev: "HEAD", registry: ".claude/surfaces.yml", g: liveGit({ PATH: process.env.PATH, HOME: subRepo }) });
+      await readMonotoneSides({ cwd: wtRepo, base: "main", registry: ".claude/surfaces.yml", g: liveGit({ PATH: process.env.PATH, HOME: wtRepo }) });
     } catch (e) {
-      if (e instanceof GateFailure) gitlinkSlug = e.failure.slug;
+      if (e instanceof GateFailure) wtSymSlug = e.failure.slug;
       else throw e;
     }
-    expect(gitlinkSlug).toBe("gate-surfaces-invalid");
+    expect(wtSymSlug).toBe("gate-surfaces-invalid");
 
-    // 6. Committed directory whose path literally contains " blob " must fail closed as not a regular file in atRevBytes.
+    // 7. Unstaged nested .git on a governance ancestor directory fails closed in working-tree mode.
+    const ancRepo = repo({
+      ".claude/surfaces.yml": `${SURFACES}review_skills:\n  rev:\n    checklist: checklist.md\n`,
+      "skills/rev/checklist.md": "## A1\n",
+    });
+    mkdirSync(join(ancRepo, "skills", ".git"));
+    let ancGitSlug: string | undefined;
+    try {
+      await readMonotoneSides({ cwd: ancRepo, base: "main", registry: ".claude/surfaces.yml", g: liveGit({ PATH: process.env.PATH, HOME: ancRepo }) });
+    } catch (e) {
+      if (e instanceof GateFailure) ancGitSlug = e.failure.slug;
+      else throw e;
+    }
+    expect(ancGitSlug).toBe("gate-surfaces-invalid");
+
+    // 8. Committed directory whose path literally contains " blob " must fail closed as not a regular file in atRevBytes.
     const blobDirRepo = repo({ "README.md": "x\n" });
     put(blobDirRepo, { ".claude/my blob dir/file.txt": "x\n" });
     git(blobDirRepo, "add", ".claude/my blob dir/file.txt");
@@ -349,7 +386,7 @@ describe("eris gate monotone", () => {
     expect(blobDirSlug).toBe("gate-monotone-unresolved");
     expect(blobDirWhat).toBe(".claude/my blob dir (HEAD) is not a regular file");
 
-    // 7. Trailing slash on a registry path fails closed with gate-surfaces-invalid instead of mapping to absent.
+    // 9. Trailing slash on a registry path fails closed with gate-surfaces-invalid instead of mapping to absent.
     let slashSlug: string | undefined;
     try {
       await readMonotoneSides({ cwd: d, base: "main", headRev: "HEAD", registry: ".claude/surfaces.yml/", g: liveGit({ PATH: process.env.PATH, HOME: d }) });

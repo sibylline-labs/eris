@@ -389,10 +389,10 @@ changed runtime file. Then:
   (`@door\tone-way\tentrypoint changed <door>`): its callers depend on it;
 - a surface crossed only through a door (no `paths:` glob matches) always checks its lock (even on a
   two-way merge), and on a one-way merge adds its bar (`one_way_unlock.merge`, the posture's raise and
-  review gates, and `posture-check`; an unlisted action stays human-signed). A bar gate another crossed
-  surface already judged is not judged twice, and a review report for any crossed or reached surface passes
-  it. Its `audit-surfaces` baseline and change budget stay with changes to its own paths, so an announcement
-  spends no budget on it;
+  review gates, and `posture-check`; an unlisted action stays human-signed). Each reached surface judges
+  every gate in its bar against its own surface name and `class_taxonomy` (a review report for a different
+  crossed surface does not satisfy it). Its `audit-surfaces` baseline and change budget stay with changes to
+  its own paths, so an announcement spends no budget on it;
 - a two-way merge gains no review bar: reach never widens the review trigger, and prints `not-needed` once
   the reached surface's lock reads open;
 - a build with no `changeImpact`, or a link no side of the change declares, refuses
