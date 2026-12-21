@@ -493,6 +493,8 @@ export const countsOpen = (f: GateReviewFinding, report: GateReviewReport, known
 export const CLASS_HEADING = /^##[ \t]+(?:Class[ \t]+)?([A-Z]+[0-9]+)(?:[ \t]+[—–-]|:)/;
 
 const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})(.*)$/;
+const SETEXT_UNDERLINE = /^ {0,3}(?:=+|-+)[ \t]*$/;
+const NON_SETEXT_PARA = /^(?:[ \t]*$| {4}|\t| {0,3}(?:#{1,6}(?:[ \t]|$)|(?:-[ \t]*){3,}$|(?:\*[ \t]*){3,}$|(?:_[ \t]*){3,}$))/;
 
 /** CommonMark §4.5 closing fence: 0–3 leading spaces, `>= minLen` copies of `char`, optional spaces/tabs only. */
 function isClosingFence(line: string, char: "`" | "~", minLen: number): boolean {
@@ -511,18 +513,23 @@ function isClosingFence(line: string, char: "`" | "~", minLen: number): boolean 
 export interface FenceScan {
   /** Lines outside CommonMark fenced code blocks, in document order. */
   readonly outside: readonly string[];
+  /** Paragraph lines outside fences immediately underlined by a CommonMark §4.3 Setext H1/H2 (`===` / `---`). */
+  readonly setextHeadings: readonly string[];
   /** True when the document ended while a fenced code block was still open. */
   readonly unclosed: boolean;
 }
 
 /**
  * Scans markdown lines outside CommonMark §4.5 fenced code blocks, tracking fence character
- * (`` ` `` vs `~`), opening length (`>= 3`), 0–3 space indent, backtick info-string rules, and
- * closing-fence rules (`>=` opening length with no trailing non-whitespace).
+ * (`` ` `` vs `~`), opening length (`>= 3`), 0–3 space indent, backtick info-string rules,
+ * closing-fence rules (`>=` opening length with no trailing non-whitespace), and CommonMark §4.3
+ * Setext H1/H2 headings.
  */
 export function scanOutsideFences(markdown: string): FenceScan {
   const outside: string[] = [];
+  const setextHeadings: string[] = [];
   let fence: { readonly char: "`" | "~"; readonly len: number } | null = null;
+  let prevParagraph: string | null = null;
   for (const line of markdown.split(/\r\n|\n|\r/)) {
     if (fence === null) {
       const open = FENCE_OPEN.exec(line);
@@ -532,15 +539,25 @@ export function scanOutsideFences(markdown: string): FenceScan {
         const char = seq[0] as "`" | "~";
         if (char === "~" || !info.includes("`")) {
           fence = { char, len: seq.length };
+          prevParagraph = null;
           continue;
         }
       }
       outside.push(line);
+      if (prevParagraph !== null && SETEXT_UNDERLINE.test(line)) {
+        setextHeadings.push(prevParagraph);
+        prevParagraph = null;
+      } else if (NON_SETEXT_PARA.test(line)) {
+        prevParagraph = null;
+      } else {
+        prevParagraph = line;
+      }
     } else if (isClosingFence(line, fence.char, fence.len)) {
       fence = null;
+      prevParagraph = null;
     }
   }
-  return { outside, unclosed: fence !== null };
+  return { outside, setextHeadings, unclosed: fence !== null };
 }
 
 /** The class IDs of a vocabulary or checklist, in order, duplicates kept; headings inside fenced blocks do not count. */

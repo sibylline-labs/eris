@@ -288,13 +288,16 @@ export declare const CLASS_HEADING: RegExp;
 export interface FenceScan {
     /** Lines outside CommonMark fenced code blocks, in document order. */
     readonly outside: readonly string[];
+    /** Paragraph lines outside fences immediately underlined by a CommonMark §4.3 Setext H1/H2 (`===` / `---`). */
+    readonly setextHeadings: readonly string[];
     /** True when the document ended while a fenced code block was still open. */
     readonly unclosed: boolean;
 }
 /**
  * Scans markdown lines outside CommonMark §4.5 fenced code blocks, tracking fence character
- * (`` ` `` vs `~`), opening length (`>= 3`), 0–3 space indent, backtick info-string rules, and
- * closing-fence rules (`>=` opening length with no trailing non-whitespace).
+ * (`` ` `` vs `~`), opening length (`>= 3`), 0–3 space indent, backtick info-string rules,
+ * closing-fence rules (`>=` opening length with no trailing non-whitespace), and CommonMark §4.3
+ * Setext H1/H2 headings.
  */
 export declare function scanOutsideFences(markdown: string): FenceScan;
 /** The class IDs of a vocabulary or checklist, in order, duplicates kept; headings inside fenced blocks do not count. */

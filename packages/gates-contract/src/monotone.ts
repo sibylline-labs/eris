@@ -156,11 +156,11 @@ export function classifySurface(name: string, base: SurfaceEntry, head: SurfaceE
   return rows;
 }
 
-/** The `#` and `##` heading lines outside CommonMark fenced blocks, plus whether a fence remained unclosed. */
+/** The `#` / `##` (ATX and Setext) heading lines outside CommonMark fenced blocks, plus whether a fence remained unclosed. */
 function topHeadings(markdown: string): { readonly headings: string[]; readonly unclosed: boolean } {
   const scan = scanOutsideFences(markdown);
   return {
-    headings: scan.outside.filter((line) => /^ {0,3}#{1,2}(?:[ \t]|$)/.test(line)),
+    headings: [...scan.outside.filter((line) => /^ {0,3}#{1,2}(?:[ \t]|$)/.test(line)), ...scan.setextHeadings],
     unclosed: scan.unclosed,
   };
 }
@@ -175,7 +175,10 @@ export function classifyClasses(base: FileState, head: FileState): { verdict: Mo
     if (head.kind === "absent") return { verdict: "same", detail: "absent" };
     const normHead = normalise(head.text);
     if (scanOutsideFences(normHead).unclosed) return wide("unclosed fenced block");
-    return { verdict: "tighter", detail: `added (${classIds(normHead).join(",") || "no classes"})` };
+    const ids = classIds(normHead);
+    const dup = ids.filter((id, i) => ids.indexOf(id) !== i);
+    if (dup.length > 0) return wide(`duplicate class ${[...new Set(dup)].join(",")}`);
+    return { verdict: "tighter", detail: `added (${ids.join(",") || "no classes"})` };
   }
   if (head.kind === "absent") return wide("deleted");
   const b = normalise(base.text);

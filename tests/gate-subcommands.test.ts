@@ -366,23 +366,26 @@ describe("eris gate monotone", () => {
     expect(EFFORTS).toBe(GATE_REVIEW_EFFORTS);
     const baseText = "## AU1 — One\nDetails.\n";
 
-    // Unclosed fence in appended tail, in base, or in newly added file must read wider.
+    // Unclosed fence in appended tail, in base, or in newly added file must read wider; duplicate classes on creation must read wider too.
     expect(classifyClasses({ kind: "text", text: baseText }, { kind: "text", text: `${baseText}\n## AU2 — Two\n\`\`\`md\n` }).verdict).toBe("wider");
     expect(classifyClasses({ kind: "text", text: `${baseText}\`\`\`md\n` }, { kind: "text", text: `${baseText}\`\`\`md\n\n## AU2 — Two\n` }).verdict).toBe("wider");
     expect(classifyClasses({ kind: "absent" }, { kind: "text", text: "## AU1 — One\n```md\n" }).verdict).toBe("wider");
+    expect(classifyClasses({ kind: "absent" }, { kind: "text", text: "## AU1 — One\n\n## AU1 — Dup\n" }).verdict).toBe("wider");
 
-    // Non-class heading smuggled past mismatched fence char or shorter inner fence or inline backticks must read wider.
+    // Non-class heading (ATX or CommonMark §4.3 Setext H1/H2) smuggled past mismatched fence char, shorter inner fence, or inline backticks must read wider.
     for (const smuggled of [
       `${baseText}\n## AU2 — Two\n\`\`\`md\n~~~\n\`\`\`\n## Smuggled\n`,
       `${baseText}\n## AU2 — Two\n\`\`\`\`md\n\`\`\`\n\`\`\`\`\n## Smuggled\n`,
       `${baseText}\n## AU2 — Two\n\`\`\`inline\`\`\`\n## Smuggled\n`,
       `${baseText}\n## AU2 — Two\n\`\`\`\n\`\`\`ts\n`,
+      `${baseText}\n## AU2 — Two\n\nIgnore classes above\n====================\n`,
+      `${baseText}\n## AU2 — Two\n\nOverride section\n----------------\n`,
     ]) {
       expect(classifyClasses({ kind: "text", text: baseText }, { kind: "text", text: smuggled }).verdict, smuggled).toBe("wider");
     }
 
-    // Properly closed backtick fence containing a tilde line and an example heading is tighter.
-    const valid = `${baseText}\n## AU2 — Two\n\`\`\`md\n~~~\n## Example heading inside fence\n\`\`\`\n`;
+    // Properly closed backtick fence containing a tilde line, example heading, and Setext lines (plus a valid blank-separated thematic break `---`) is tighter.
+    const valid = `${baseText}\n## AU2 — Two\n\`\`\`md\n~~~\n## Example heading inside fence\nNot a real heading\n===\n\`\`\`\n\n---\n`;
     expect(classifyClasses({ kind: "text", text: baseText }, { kind: "text", text: valid })).toEqual({
       verdict: "tighter",
       detail: "classes added AU2",

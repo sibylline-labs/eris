@@ -477,6 +477,7 @@ async function judge(c: Checking, latest: Latest | undefined, doctrine: Doctrine
       known: knownActors(c.input.issue, r.gate, c.input.issueReceipts ?? [], undefined, {
         reviewSkills: allowedSkills,
         requiredEffort: c.input.requiredEffort,
+        expectedRepo: c.input.head?.repo,
       }),
     });
     if (!derived.pass) return { status: derived.status, why: derived.why };

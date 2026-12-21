@@ -12,7 +12,7 @@ import { join, resolve } from "node:path";
 import { gatesEndpoint, sha256Hex, validateSurfacesYaml } from "eris/gates-contract";
 import { CliExit, type GateDefaults, type GateDeps, gateHandler } from "eris/sdk";
 import { liveGit } from "../plugins/gate/git";
-import { announcedHeads, announceUnlocked, commentIdFor } from "../plugins/gate/ledger";
+import { announcedHeads, announceUnlocked, commentIdFor, countUnlocked } from "../plugins/gate/ledger";
 import { surfaceHandler } from "../plugins/gate/surface-verb";
 import { hardRule, ttlMs } from "../plugins/gate/unlock";
 
@@ -449,6 +449,37 @@ describe("gate check --unlock", () => {
       const sharedWrites = store[LEDGER]!.filter((r) => r.payload.gate === "unlocked-merge");
       expect(sharedWrites.length).toBe(1);
       expect(sharedWrites[0]!.comment_id).toBe(commentIdFor(`${LEDGER}|merge|${f.headSha.toLowerCase()}|${sharedBaseline}`));
+
+      // Programmatic non-40-hex head in announceUnlocked fails closed before writing, and countUnlocked counts undecodable raw unlocked-* rows fail-closed.
+      await expect(
+        announceUnlocked({
+          ep: ep.value,
+          action: "merge",
+          issue: ISSUE,
+          head: "HEAD",
+          surfaces: [{ name: "auth", ledger: LEDGER, budget: 2, baselineAt: sharedBaseline }],
+          bar: [],
+          posture: "auto@test",
+          registryFile: join(f.repo, ".claude", "surfaces.yml"),
+          actor: "session:announcer",
+          cwd: f.repo,
+          top: f.repo,
+          g: liveGit({ PATH: process.env.PATH, HOME: home, GIT_CEILING_DIRECTORIES: sandbox }),
+          now: new Date("2026-11-17T12:00:00.000Z"),
+          readRetry: { delaysMs: [], maxWaitMs: 0, sleep: async () => {}, jitter: () => 0 },
+          writeRetry: { delaysMs: [], maxWaitMs: 0, sleep: async () => {}, jitter: () => 0 },
+          out: () => {},
+          warn: () => {},
+        }),
+      ).rejects.toThrow("not a full 40-hex commit sha");
+      expect(store[LEDGER]!.filter((r) => r.payload.gate === "unlocked-merge").length).toBe(1);
+      expect(
+        countUnlocked(
+          LEDGER,
+          [{ id: "c-bad-v4", createdAt: "2026-11-17T12:01:00.000Z", version: "v2", payload: { schema: "gate-receipt@v4", gate: "unlocked-merge", issue: LEDGER } }],
+          sharedBaseline,
+        ),
+      ).toBe(1);
     }
   });
 

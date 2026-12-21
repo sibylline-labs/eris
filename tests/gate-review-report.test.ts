@@ -483,6 +483,39 @@ describe("pure review-report@1 parsing, digest, and derivation", () => {
       status: "blocking",
       reason: "repo-mismatch",
     });
+
+    // knownActors must not vouch reviewers or v3 review:endorse stamps from receipts targeting another repository.
+    const foreignFinding = makeFinding({ id: "item-1", status: "refuted", raised_by: "session:reviewer-1", refuted_by: "session:rev-foreign" });
+    const foreignRep = makeReport({
+      target: { ...makeReport().target, repo: "other-org/unrelated-repo" },
+      reviewer: { ...makeReport().reviewer, actor: "session:rev-foreign" },
+      findings: [foreignFinding],
+    });
+    const rootId = "01JZ8K3M4N5P6Q7R8S9T0V1W9R";
+    const foreignV3 = {
+      schema: "gate-receipt@v3" as const,
+      gate: "adversarial-review",
+      issue: ISSUE,
+      verdict: "PASS" as const,
+      artifact: { _tag: "file" as const, path: "/tmp/x.md", sha256: "0".repeat(64) },
+      actor: "session:rev-foreign",
+      evidence: [{ kind: "review-report" as const, name: "f.md", report: foreignRep, sha256: reviewReportDigest(foreignRep) }],
+      recorded_at: "2026-11-20T09:00:00.000Z",
+      mandate: {
+        id: rootId,
+        use_id: "01JZ8K3M4N5P6Q7R8S9T0V1W91",
+        root_id: rootId,
+        scope: `sr:us:mandate:review:endorse?finding=item-1&work_ref=linear:${ISSUE}`,
+        chain_digest: "A".repeat(43),
+        attestation: "aa.bb.cc",
+      },
+    };
+    const filteredKnown = knownActors(ISSUE, "adversarial-review", [foreignV3], undefined, { expectedRepo: "example-org/example-repo" });
+    expect(filteredKnown.reviewed).toEqual([]);
+    expect(filteredKnown.endorsed).toBeUndefined();
+    const matchedKnown = knownActors(ISSUE, "adversarial-review", [foreignV3], undefined, { expectedRepo: "other-org/unrelated-repo" });
+    expect(matchedKnown.reviewed).toHaveLength(1);
+    expect(matchedKnown.endorsed).toHaveLength(1);
   });
 
   // admits: algorithmic: CommonMark §4.5 fenced code block parsing (mismatched fence chars, fence lengths, 0-3 vs 4 space indentation, inline backticks, non-closing info strings, unclosed fences) is a parser state machine no type or lint holds.

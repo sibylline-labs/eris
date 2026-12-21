@@ -558,6 +558,12 @@ describe("eris gate ci: an untracked PR", () => {
     expect(botTight.code).toBe(0);
     expect(botTight.out).toContain("@ci\tsurfaces\tpass\n");
     expect(botTight.out).toContain("@monotone\tratchet\tscripts/size.frozen.json#/baseline/src~1big.ts/lines\tvalue\ttighter\t1100 -> 900\n@ci\tmonotone\tpass\n");
+
+    // 5. Event base.repo disagreeing with checkout origin fails closed before running any leg.
+    const wrongRepo = await gateCi(ratchetTighten.d, event(ratchetTighten.head, ratchetTighten.base, { ref: "renovate/lib-2.x", title: "Shrink bundle", login: "renovate[bot]", repo: "other/repo" }));
+    expect(wrongRepo.code).toBe(3);
+    expect(wrongRepo.err).toContain("slug: gate-unlock-unresolved");
+    expect(wrongRepo.err).toContain("does not match checkout origin");
   });
 });
 

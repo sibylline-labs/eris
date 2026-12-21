@@ -143,7 +143,18 @@ export async function runCi(args: string[], ctx: VerbContext, defaults: GateDefa
   const pr = ev.pull_request;
   const { key, from } = issueKeyFrom(pr.head.ref, pr.title);
   const g = memoReads(liveGit(ctx.env));
-  const repo = pr.base.repo?.full_name ?? (await originSlug(g, cwd)) ?? undefined;
+  const localOrigin = await originSlug(g, cwd);
+  const eventRepo = pr.base.repo?.full_name;
+  if (eventRepo !== undefined && localOrigin !== null && eventRepo.toLowerCase() !== localOrigin.toLowerCase()) {
+    stop({
+      slug: "gate-unlock-unresolved",
+      what: `pull_request base repo ${eventRepo} does not match checkout origin ${localOrigin}`,
+      fix: "Check out the PR's own repository before running 'eris gate ci'.",
+      docs: "docs/ERRORS.md#gate-unlock-unresolved",
+      exit: 3,
+    });
+  }
+  const repo = eventRepo ?? localOrigin ?? undefined;
   const policy = await fetchResolvedPolicy(ep, { issue: key ?? undefined, repo });
   held();
   const pulled = unwrap(policy);
@@ -263,6 +274,7 @@ export async function runCi(args: string[], ctx: VerbContext, defaults: GateDefa
         issue: route.key,
         action: "merge",
         base: pr.base.sha,
+        ...(repo !== undefined ? { repo } : {}),
         ...(defaults.changeImpact !== undefined ? { changeImpact: defaults.changeImpact } : {}),
         headSha: pr.head.sha,
         ...(pr.number !== undefined ? { pr: pr.number, prHeadVerified: true } : {}),

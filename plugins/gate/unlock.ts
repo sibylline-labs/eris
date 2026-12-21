@@ -217,6 +217,8 @@ export interface UnlockInput {
   readonly action: UnlockAction;
   /** The PR's base ref or sha: the bar's registry is read at the merge-base of it and HEAD. */
   readonly base: string;
+  /** Expected `<owner>/<repo>` slug (e.g. from GitHub `pull_request.base.repo.full_name`); must agree with `origin` when both exist. */
+  readonly repo?: string | undefined;
   /** The PR head the receipts must be bound to: omitted defaults to the checkout's HEAD. */
   readonly headSha?: string | undefined;
   /** The pull request number: verifies HEAD matches the PR head via `gh` (unless `prHeadVerified` is set by a trusted CI event alongside `headSha`), binds `linear-review` receipts to this PR, and names it in dispatch rows (`<N>` when absent). */
@@ -698,6 +700,11 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
   const reasons: string[] = [];
   const originRes = await run(g, top, ["remote", "get-url", "origin"]);
   const origin = ok(originRes) ? remoteSlug(originRes.stdout.toString("utf8")) : null;
+  if (input.repo !== undefined && origin !== null && input.repo.toLowerCase() !== origin.toLowerCase()) {
+    return unresolved(`expected repo ${input.repo} does not match checkout origin ${origin}`, "Run check --unlock from a checkout of the target repository.");
+  }
+  // Empty string fails closed inside review-report judging when neither `input.repo` nor a hosted `origin` exists.
+  const expectedRepo = input.repo ?? origin ?? "";
   const never = hardRule(input.action, { target: input.target, effectKind: input.effectKind, origin });
   const read = input.doctrine.read;
   const listing =
@@ -719,7 +726,7 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
   // A review report counts only under a review skill the merge-base registry names, never one the PR registers.
   const reviewSkills = Object.keys(baseRegistry?.review_skills ?? {}).sort();
   const issueReceipts = receiptsOfListing(listing.receipts, input.issue);
-  const atHead: CheckInput["head"] = { headSha: head, headSource: "--head-sha", base: input.base, ...(origin !== null ? { repo: origin } : {}) };
+  const atHead: CheckInput["head"] = { headSha: head, headSource: "--head-sha", base: input.base, repo: expectedRepo };
   const judgeOn = (
     issue: string,
     at?: CheckInput["head"],
@@ -961,7 +968,7 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
       audit === undefined
         ? undefined
         : await statusOf(
-            judgeOn(ledger, origin !== null ? { repo: origin } : undefined, undefined, {
+            judgeOn(ledger, { repo: expectedRepo }, undefined, {
               issueReceipts: receiptsOfListing(ledgerReceipts, ledger),
               mandateActive: ledgerListing?.mandateActive,
               proseCutoverAt: ledgerListing?.proseCutoverAt,
@@ -1065,12 +1072,13 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
       input.out(`@unlock\tunlocked\t${input.action}`);
       return "unlocked";
     }
+    const recordedNote = announced.partial === true ? "announcement aborted after recording earlier surface(s)" : "nothing was recorded";
     if (announced.kind === "locked") {
-      for (const n of announced.names) reasons.push(`${n}: locked while the announcement was being recorded; nothing was recorded`);
+      for (const n of announced.names) reasons.push(`${n}: locked while the announcement was being recorded; ${recordedNote}`);
     } else {
       for (const s of announced.surfaces) {
         reasons.push(
-          `${s.name}: change budget exhausted while the announcement was being recorded (${s.spent} of ${s.budget} unlocked actions since the baseline on ${s.ledger}); nothing was recorded`,
+          `${s.name}: change budget exhausted while the announcement was being recorded (${s.spent} of ${s.budget} unlocked actions since the baseline on ${s.ledger}); ${recordedNote}`,
         );
       }
     }
