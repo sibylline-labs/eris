@@ -1019,7 +1019,8 @@ describe("gate record --review-report, gate check, and gatePlugin({ reviews }) s
       main: { skill: { sha256: "9".repeat(64), mainSha: "e".repeat(40) }, vocabulary: { sha256: VOCAB_SHA } },
       notes: ["WARN harness fetch failed; judging against local origin/main"],
     });
-    const staleCheck = await runGate(["check", "--issue", ISSUE, "--gates", "adversarial-review"], { defaults: { reviews: staleReviews } });
+    const targetFlags = ["--head-sha", "a".repeat(40), "--diff-sha256", "b".repeat(64)];
+    const staleCheck = await runGate(["check", "--issue", ISSUE, "--gates", "adversarial-review", ...targetFlags], { defaults: { reviews: staleReviews } });
     expect(staleCheck.code).toBe(3);
     expect(staleCheck.out).toBe("adversarial-review\treview-stale\tPASS\n");
     expect(staleCheck.err).toContain("WARN harness fetch failed");
@@ -1027,13 +1028,13 @@ describe("gate record --review-report, gate check, and gatePlugin({ reviews }) s
 
     // Re-record with a doctrine grant: still review-stale.
     await runGate(["record", "adversarial-review", "--issue", ISSUE, "--review-report", reportPath, "--authorized", "doctrine:ci"], { env: { CLAUDE_CODE_SESSION_ID: "reviewer-1" } });
-    const docGrant = await runGate(["check", "--issue", ISSUE, "--gates", "adversarial-review"], { defaults: { reviews: staleReviews } });
+    const docGrant = await runGate(["check", "--issue", ISSUE, "--gates", "adversarial-review", ...targetFlags], { defaults: { reviews: staleReviews } });
     expect(docGrant.code).toBe(3);
     expect(docGrant.out).toBe("adversarial-review\treview-stale\tPASS\n");
 
     // Re-record with a human grant: passes with acceptance WARN.
     await runGate(["record", "adversarial-review", "--issue", ISSUE, "--review-report", reportPath, "--authorized", "alice asked: accept stale skill"], { env: { CLAUDE_CODE_SESSION_ID: "reviewer-1" } });
-    const humanGrant = await runGate(["check", "--issue", ISSUE, "--gates", "adversarial-review"], { defaults: { reviews: staleReviews } });
+    const humanGrant = await runGate(["check", "--issue", ISSUE, "--gates", "adversarial-review", ...targetFlags], { defaults: { reviews: staleReviews } });
     expect(humanGrant.code).toBe(0);
     expect(humanGrant.out).toBe("adversarial-review\tpass\tPASS\n");
     expect(humanGrant.err).toContain('accepted by human grant "alice asked: accept stale skill"');
@@ -1044,6 +1045,72 @@ describe("gate record --review-report, gate check, and gatePlugin({ reviews }) s
     expect(unbound.code).toBe(3);
     expect(unbound.out).toBe("adversarial-review\tblocking\tPASS\n");
     expect(unbound.err).toContain("is not the recording actor session:impostor");
+  });
+
+  // admits: integration: judge() must fail closed as unresolved whenever target.repo has no resolvable checkout (or merge-base) and either --head-sha or --diff-sha256 is omitted, even with a human grant, and priorReceipts() in gate record must fail closed on undecodable prior rows and order by UTC epoch ms.
+  it("fails closed as unresolved when target head/diff cannot be resolved, and fails priorReceipts on undecodable rows", async () => {
+    const dir = mkdtempSync(join(sandbox, "unres-"));
+    const reportPath = join(dir, "report.md");
+    writeFileSync(reportPath, formatReviewReport(makeReport(), "Clean review."));
+    const rec = await runGate(["record", "adversarial-review", "--issue", ISSUE, "--review-report", reportPath, "--authorized", "alice asked: accept"], {
+      env: { CLAUDE_CODE_SESSION_ID: "reviewer-1" },
+    });
+    expect(rec.code).toBe(0);
+
+    // Uncloned target.repo with neither flag, head-only, or diff-only fails closed as unresolved (even with human grant).
+    for (const [label, extra] of [
+      ["no flags", []],
+      ["matching --head-sha only", ["--head-sha", "a".repeat(40)]],
+      ["matching --diff-sha256 only", ["--diff-sha256", "b".repeat(64)]],
+    ] as const) {
+      const res = await runGate(["check", "--issue", ISSUE, "--gates", "adversarial-review", ...extra], { cwd: dir, defaults: { reviews: freshReviews() } });
+      expect([label, res.code, res.out]).toEqual([label, 3, "adversarial-review\tunresolved\tPASS\n"]);
+      expect(res.err).toContain("cannot verify review-report target");
+    }
+
+    // Paired positive control: supplying both matching --head-sha and --diff-sha256 resolves and passes.
+    const both = await runGate(["check", "--issue", ISSUE, "--gates", "adversarial-review", "--head-sha", "a".repeat(40), "--diff-sha256", "b".repeat(64)], {
+      cwd: dir,
+      defaults: { reviews: freshReviews() },
+    });
+    expect({ code: both.code, out: both.out }).toEqual({ code: 0, out: "adversarial-review\tpass\tPASS\n" });
+
+    // Local checkout of target.repo lacking origin/main (merge-base fails -> resolved.diffSha256 undefined) fails closed as unresolved unless --diff-sha256 is given.
+    const noBaseDir = realpathSync(mkdtempSync(join(sandbox, "nobase-")));
+    git(noBaseDir, "init", "-q", "-b", "feat");
+    git(noBaseDir, "remote", "add", "origin", "git@github.com:example-org/no-base-repo.git");
+    write(noBaseDir, "src/x.ts", "export const x = 1;\n");
+    git(noBaseDir, "add", "src/x.ts");
+    git(noBaseDir, "commit", "-q", "-m", "only commit");
+    const onlySha = git(noBaseDir, "rev-parse", "HEAD");
+    const noBaseReportPath = join(dir, "nobase-report.md");
+    writeFileSync(
+      noBaseReportPath,
+      formatReviewReport(makeReport({ target: { repo: "example-org/no-base-repo", pr: 2, head_sha: onlySha, diff_sha256: "b".repeat(64) } }), "No base."),
+    );
+    store = {};
+    expect((await runGate(["record", "adversarial-review", "--issue", ISSUE, "--review-report", noBaseReportPath], { cwd: noBaseDir, env: { CLAUDE_CODE_SESSION_ID: "reviewer-1" } })).code).toBe(0);
+    const noBaseChk = await runGate(["check", "--issue", ISSUE, "--gates", "adversarial-review"], { cwd: noBaseDir, defaults: { reviews: freshReviews() } });
+    expect({ code: noBaseChk.code, out: noBaseChk.out }).toEqual({ code: 3, out: "adversarial-review\tunresolved\tPASS\n" });
+    expect(noBaseChk.err).toContain("diff_sha256");
+
+    // priorReceipts() in gate record --review-report fails closed on an undecodable structured receipt row with 0 POSTs.
+    store = {
+      [ISSUE]: [
+        {
+          comment_id: "c-v4-prior",
+          created_at: "2026-11-20T09:00:00Z",
+          marker_version: "v2",
+          payload: { schema: "gate-receipt@v4", gate: "adversarial-review", issue: ISSUE, verdict: "BLOCKING" },
+        },
+      ],
+    };
+    seen = [];
+    const badPrior = await runGate(["record", "adversarial-review", "--issue", ISSUE, "--review-report", reportPath], { cwd: dir, env: { CLAUDE_CODE_SESSION_ID: "reviewer-1" } });
+    expect(badPrior.code).toBe(3);
+    expect(badPrior.err).toContain("slug: gate-contract-mismatch");
+    expect(badPrior.err).toContain("unsupported schema gate-receipt@v4");
+    expect(seen.filter((s) => s.method === "POST")).toEqual([]);
   });
 
   // admits: boundary-io: real git checkout target head/diff resolution must keep thoughts/-only post-review commits bound, honour recorded merged-PR base, and fail closed as drift when explicit --head-sha cannot be diffed.
@@ -1248,6 +1315,39 @@ describe("gate record --review-report, gate check, and gatePlugin({ reviews }) s
 
     // Wrong surface/vocabulary on the report fails as wrong-surface (remove door-signoff so unlock fails visibly).
     store[ISSUE] = store[ISSUE]!.filter((r) => (r.payload as { gate: string }).gate !== "door-signoff");
+
+    // Misspelled/uncloned target.repo on the review-report fails closed as unresolved on unlock even though headSha matches (never skips diff binding).
+    const bogusRepoRep = makeReport({ target: { repo: "example-org/misspelled-repo", pr: 9, head_sha: headSha, diff_sha256: "0".repeat(64) } });
+    seed(ISSUE, {
+      gate: "adversarial-review",
+      evidence: [{ kind: "review-report", name: "bogus-repo.md", report: bogusRepoRep, sha256: reviewReportDigest(bogusRepoRep) }],
+    });
+    const bogusOut: string[] = [];
+    let bogusErr: GateFailure | undefined;
+    try {
+      await checkUnlock({
+        ep: ep.value,
+        issue: ISSUE,
+        action: "merge",
+        base: baseSha,
+        headSha,
+        registry: ".claude/surfaces.yml",
+        cwd: dir,
+        g: memoReads(liveGit({ HOME: home, PATH: process.env.PATH, GIT_CEILING_DIRECTORIES: sandbox })),
+        doctrine: { file: "doctrine.md", read: readDoctrine("active: auto\n\n## auto\n\nAuto posture.\n\n```yaml\npolicy:\n  signoff:\n    unlock: on\n```\n") },
+        reviews: distReviews,
+        now: new Date("2026-11-20T10:00:00.000Z"),
+        readRetry: { delaysMs: [], maxWaitMs: 0, sleep: async () => {}, jitter: () => 0 },
+        out: (l) => bogusOut.push(l),
+        warn: () => {},
+      });
+    } catch (e) {
+      if (e instanceof GateFailure) bogusErr = e;
+      else throw e;
+    }
+    expect(bogusErr?.failure.slug).toBe("gate-unlock-human");
+    expect(bogusOut).toContain("adversarial-review:high\tunresolved\tPASS");
+
     const wrongSurf = makeReport({ target: { repo: slug, pr: 9, head_sha: headSha, diff_sha256: prDiffSha }, surface: "other" });
     seed(ISSUE, {
       gate: "adversarial-review",

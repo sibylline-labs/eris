@@ -7,7 +7,7 @@ import * as Schema from "effect/Schema";
 import type { ListedReceipt } from "./client";
 import { decodeResult } from "./decode";
 import { isHumanGrant } from "./grants";
-import { decodePayload, type GateReceipt } from "./receipt";
+import { decodePayload, type GateReceipt, parseTimestampNs, safeCommentId } from "./receipt";
 
 export const REMEDIATE_GATE = "remediate";
 /** The name of the inline text evidence item a launch receipt carries its round in. */
@@ -57,8 +57,10 @@ export interface RemediationState {
   readonly rounds: readonly Round[];
   /** The first `max_rounds` hand-off (a `remediate` BLOCKING), and the human-granted PASS that cleared it, if any. */
   readonly handOff?: { readonly comment: string; readonly cleared?: string | undefined } | undefined;
-  /** Whether any `remediate` receipt exists (a launch, hand-off or clear). */
+  /** Whether any `remediate` receipt exists (a launch, hand-off or clear), or an unparseable timestamp was observed. */
   readonly any: boolean;
+  /** Sanitized comment ids of records whose `createdAt` failed strict ISO-8601 parsing (fail closed in `remediateRow`). */
+  readonly invalidTimestamps?: readonly string[] | undefined;
 }
 
 /** The review reports a record's evidence carries, read structurally (works on any receipt version). */
@@ -95,12 +97,24 @@ function humanGrant(r: GateReceipt): boolean {
   return r.verdict === "PASS" && isHumanGrant(r.authorized);
 }
 
-/** Partitions an issue's receipt records (any order) into rounds, oldest first. */
+/** Partitions an issue's receipt records (any order) into rounds, oldest first by UTC epoch ns (ties keep listing order); records with unparseable `createdAt` never fold and are flagged fail-closed. */
 export function stateOf(issue: string, records: ReadonlyArray<ListedReceipt>): RemediationState {
-  const sorted = [...records].sort((a, b) => (a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : 0));
+  const dated: Array<{ readonly row: ListedReceipt; readonly idx: number; readonly ns: bigint }> = [];
+  const invalidTimestamps: string[] = [];
+  for (const [idx, row] of records.entries()) {
+    const ns = parseTimestampNs(row.createdAt);
+    if (ns === null) {
+      invalidTimestamps.push(safeCommentId(row.id));
+      continue;
+    }
+    dated.push({ row, idx, ns });
+  }
+  const sorted = dated
+    .sort((a, b) => (a.ns < b.ns ? -1 : a.ns > b.ns ? 1 : a.idx - b.idx))
+    .map((x) => x.row);
   const rounds: { n: number; launch?: Round["launch"]; reports: DatedReport[] }[] = [{ n: 0, reports: [] }];
   let handOff: { comment: string; cleared?: string } | undefined;
-  let any = false;
+  let any = invalidTimestamps.length > 0;
   for (const c of sorted) {
     const parsed = decodePayload(c.version, c.payload);
     const receipt = parsed.kind === "receipt" ? parsed.receipt : undefined;
@@ -117,7 +131,7 @@ export function stateOf(issue: string, records: ReadonlyArray<ListedReceipt>): R
     if ((c.payload as { issue?: unknown } | null)?.issue !== issue) continue;
     for (const report of reportsOf(c.payload)) rounds[rounds.length - 1]!.reports.push({ report, comment: c.id, at: c.createdAt });
   }
-  return { rounds, handOff, any };
+  return { rounds, handOff, any, ...(invalidTimestamps.length > 0 ? { invalidTimestamps } : {}) };
 }
 
 export function latestReport(state: RemediationState): DatedReport | undefined {
@@ -200,7 +214,10 @@ export async function remediateRow(state: RemediationState, bar: SurfaceBar): Pr
   const max = launches[launches.length - 1]?.launch?.record.max_rounds;
   const round = `round ${launches.length}/${max ?? "-"}`;
   if (handOffStands(state)) return { status: "hand-off", round, why: [`max_rounds reached; a human signs off (${state.handOff!.comment})`] };
-  const why = independence(state);
+  const why = [
+    ...(state.invalidTimestamps ?? []).map((id) => `receipt comment ${id} has an unparseable created_at timestamp`),
+    ...independence(state),
+  ];
   const span = remediationSpan(state);
   if (span !== undefined) for (const p of await bar.wider(span)) why.push(`the remediation diff widens a surface: ${p} (a human signs it)`);
   if (why.length > 0) return { status: "violated", round, why };

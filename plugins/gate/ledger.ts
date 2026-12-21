@@ -23,6 +23,7 @@ import {
   isHumanGrant,
   type ListedReceipt,
   listReceipts,
+  parseTimestampNs,
   type RetryOpts,
   retryRateLimited,
   type UNLOCK_ACTIONS,
@@ -66,14 +67,16 @@ function lockReceiptOf(ledger: string, c: ListedReceipt): { readonly lifted: boo
   return typeof raw === "object" && raw !== null && raw.gate === SURFACE_LOCK_GATE && raw.issue === ledger ? { lifted: false } : undefined;
 }
 
-/** Whether `ledger`'s surface is locked: its latest `surface-lock` receipt by the store's time; none is open. */
+/** Whether `ledger`'s surface is locked: its latest `surface-lock` receipt by the store's UTC epoch ns; none is open; unparseable timestamps fail closed as locked. */
 export function lockState(ledger: string, receipts: ReadonlyArray<ListedReceipt>): LockState {
-  let latest: { readonly at: string; readonly lifted: boolean; readonly actor?: string; readonly reason?: string } | undefined;
+  let latest: { readonly at: string; readonly ns: bigint; readonly lifted: boolean; readonly actor?: string; readonly reason?: string } | undefined;
   for (const c of receipts) {
     const seen = lockReceiptOf(ledger, c);
     if (seen === undefined) continue;
+    const ns = parseTimestampNs(c.createdAt);
+    if (ns === null) return { locked: true, at: c.createdAt, actor: seen.actor, reason: seen.reason ?? "unparseable surface-lock timestamp" };
     // A tie on the store's timestamp reads locked: fail closed on the one order the store does not fix.
-    if (latest === undefined || c.createdAt > latest.at || (c.createdAt === latest.at && latest.lifted)) latest = { at: c.createdAt, ...seen };
+    if (latest === undefined || ns > latest.ns || (ns === latest.ns && latest.lifted)) latest = { at: c.createdAt, ns, ...seen };
   }
   if (latest === undefined) return { locked: false };
   return { locked: !latest.lifted, at: latest.at, actor: latest.actor, reason: latest.reason };
@@ -88,13 +91,16 @@ export function monDd(iso: string, now: Date): string {
   return d.getUTCFullYear() === now.getUTCFullYear() ? day : `${day}-${d.getUTCFullYear()}`;
 }
 
-/** `unlocked-<action>` receipts on the ledger created after the baseline: the budget spent. */
+/** `unlocked-<action>` receipts on the ledger created after the baseline: the budget spent (unparseable timestamps fail closed by counting). */
 export function countUnlocked(ledger: string, receipts: ReadonlyArray<ListedReceipt>, since: string): number {
   const spending = new Set(Object.values(UNLOCKED_GATES));
+  const sinceNs = parseTimestampNs(since);
   return receipts.filter((c) => {
-    if (c.createdAt <= since) return false;
     const parsed = decodePayload(c.version, c.payload);
-    return parsed.kind === "receipt" && parsed.receipt.issue === ledger && spending.has(parsed.receipt.gate);
+    if (parsed.kind !== "receipt" || parsed.receipt.issue !== ledger || !spending.has(parsed.receipt.gate)) return false;
+    if (sinceNs === null) return true;
+    const cNs = parseTimestampNs(c.createdAt);
+    return cNs === null || cNs > sinceNs;
   }).length;
 }
 
@@ -116,10 +122,17 @@ function headsOf(c: ListedReceipt, gate: string, issue: string, ledger: string):
 
 const carries = (c: ListedReceipt, gate: string, issue: string, ledger: string, head: string): boolean => headsOf(c, gate, issue, ledger).includes(head);
 
+const afterInstant = (createdAt: string, sinceNs: bigint | null): boolean => {
+  if (sinceNs === null) return false;
+  const cNs = parseTimestampNs(createdAt);
+  return cNs !== null && cNs > sinceNs;
+};
+
 /** `issue`'s `unlocked-<action>` announcements on `ledger` created after `since`, one entry of heads per receipt. */
 export function announcedHeads(receipts: ReadonlyArray<ListedReceipt>, ledger: string, action: UnlockAction, issue: string, since: string): string[][] {
+  const sinceNs = parseTimestampNs(since);
   return receipts.flatMap((c) => {
-    if (c.createdAt <= since) return [];
+    if (!afterInstant(c.createdAt, sinceNs)) return [];
     const heads = headsOf(c, UNLOCKED_GATES[action], issue, ledger);
     return heads.length > 0 ? [heads] : [];
   });
@@ -190,8 +203,9 @@ async function announcedAt(
   top: string,
   since: string | undefined,
 ): Promise<boolean> {
+  const sinceNs = since === undefined ? undefined : parseTimestampNs(since);
   for (const c of existing) {
-    if (since !== undefined && c.createdAt <= since) continue;
+    if (sinceNs !== undefined && !afterInstant(c.createdAt, sinceNs)) continue;
     for (const h of headsOf(c, gate, issue, ledger)) {
       if (h === head || (await commitBoundToHead(g, top, h, head)).bound) return true;
     }
@@ -241,7 +255,8 @@ export async function announceUnlocked(input: AnnounceInput): Promise<Announced>
     } catch (err) {
       // A concurrent announce at this head took the comment id with another timestamp: the store refuses the second as a conflict.
       const now = await readIssue(issue);
-      if (now.some((c) => (since === undefined || c.createdAt > since) && carries(c, gate, input.issue, issue, input.head))) return "already";
+      const sinceNs = since === undefined ? undefined : parseTimestampNs(since);
+      if (now.some((c) => (sinceNs === undefined || afterInstant(c.createdAt, sinceNs)) && carries(c, gate, input.issue, issue, input.head))) return "already";
       throw err;
     }
   };

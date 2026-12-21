@@ -37,6 +37,7 @@ import {
   YakObservationReply,
 } from "./linear";
 import { type ContractFailure, fail, type Outcome, succeed } from "./failure";
+import { parseTimestampMs, safeCommentId } from "./receipt";
 
 export const POLICY_PATH = "/v1/gates/policy";
 export const SETTINGS_PATH = "/v1/gates/settings";
@@ -852,7 +853,7 @@ const ReceiptListing = Schema.Struct({
       record_sha256: Schema.optionalKey(Schema.NullOr(Schema.String)),
     }),
   ),
-  invalid: Schema.Number,
+  invalid: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
   mandate_active: Schema.optionalKey(Schema.Boolean),
   prose_cutover_at: Schema.optionalKey(Schema.NullOr(Schema.String)),
   contract_version: Schema.Literal(GATES_RECEIPTS_CONTRACT_VERSION),
@@ -919,10 +920,10 @@ export async function listReceipts(ep: GatesEndpoint, issue: string): Promise<Ou
   if (!d.ok) return d;
   const cutover = d.value.prose_cutover_at;
   // An instant that does not parse would turn the cutover rule off silently: refuse the listing instead.
-  if (typeof cutover === "string" && Number.isNaN(Date.parse(cutover))) return fail(mismatch(`${a.value.url} answered ${what} with a prose_cutover_at that is not a timestamp`));
+  if (typeof cutover === "string" && parseTimestampMs(cutover) === null) return fail(mismatch(`${a.value.url} answered ${what} with a prose_cutover_at that is not a timestamp`));
   // Receipts are ordered and judged by the store's time; one that does not parse would sort and judge wrongly.
-  const undated = d.value.receipts.find((r) => Number.isNaN(Date.parse(r.created_at)));
-  if (undated !== undefined) return fail(mismatch(`${a.value.url} answered ${what} with a receipt whose created_at is not a timestamp (${undated.comment_id})`));
+  const undated = d.value.receipts.find((r) => parseTimestampMs(r.created_at) === null);
+  if (undated !== undefined) return fail(mismatch(`${a.value.url} answered ${what} with a receipt whose created_at is not a timestamp (${safeCommentId(undated.comment_id)})`));
   return succeed({
     receipts: d.value.receipts.map((r) => ({ id: r.comment_id, createdAt: r.created_at, version: r.marker_version, payload: r.payload })),
     invalid: d.value.invalid,

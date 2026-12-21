@@ -17,8 +17,9 @@
  */
 
 import { createHash } from "node:crypto";
+import { HeraSchema } from "@sibylline-labs/hera/schema";
 import * as Schema from "effect/Schema";
-import { decodeResult } from "./decode";
+import { type ContractFailure, fail, type Outcome, succeed } from "./failure";
 import { GateReviewReportEvidence, isGateReviewReportEvidence } from "./review-report";
 
 export const GATE_RECEIPT_SCHEMA = "gate-receipt@v2";
@@ -265,11 +266,136 @@ export type DecodedPayload = { readonly kind: "receipt"; readonly receipt: GateR
 /** A record's payload as a receipt of `version`, or invalid; the gateway lists a stamped v3 under version "v2". */
 export function decodePayload(version: "v1" | "v2", json: unknown): DecodedPayload {
   if (version === "v1") {
-    const v1 = decodeResult(GateReceiptV1, json);
+    const v1 = HeraSchema.decodeResult(GateReceiptV1, json);
     return v1._tag === "Success" ? { kind: "receipt", receipt: fromV1(v1.success), version: "v1" } : { kind: "invalid" };
   }
-  const v2 = decodeResult(GateReceiptV2, json);
+  const v2 = HeraSchema.decodeResult(GateReceiptV2, json);
   if (v2._tag === "Success") return { kind: "receipt", receipt: v2.success, version: "v2" };
-  const v3 = decodeResult(GateReceiptV3, json);
+  const v3 = HeraSchema.decodeResult(GateReceiptV3, json);
   return v3._tag === "Success" ? { kind: "receipt", receipt: v3.success, version: "v2" } : { kind: "invalid" };
+}
+
+const ISO_TIMESTAMP_RE = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?(?:Z|([+-])(\d{2}):?(\d{2}))$/i;
+const RECEIPT_SCHEMA_LABEL = /^gate-receipt@[A-Za-z0-9._-]{1,32}$/;
+const KNOWN_RECEIPT_SCHEMAS: ReadonlySet<string> = new Set([GATE_RECEIPT_SCHEMA_V1, GATE_RECEIPT_SCHEMA, GATE_RECEIPT_SCHEMA_V3]);
+const MAX_GATE_LABEL_LEN = 64;
+
+function parseIsoParts(raw: string): { readonly ms: number; readonly ns: bigint } | null {
+  if (raw.length > 64) return null;
+  const m = ISO_TIMESTAMP_RE.exec(raw);
+  if (m === null) return null;
+  const year = Number(m[1]);
+  const month = Number(m[2]);
+  const day = Number(m[3]);
+  const hour = Number(m[4]);
+  const minute = Number(m[5]);
+  const second = Number(m[6]);
+  const frac = m[7] ?? "";
+  const msPart = frac === "" ? 0 : Number(frac.slice(0, 3).padEnd(3, "0"));
+  const subMsNs = frac.length > 3 ? Number(frac.slice(3, 9).padEnd(6, "0")) : 0;
+  if (month < 1 || month > 12 || day < 1 || day > 31 || hour > 23 || minute > 59 || second > 59) return null;
+  const wallMs = Date.UTC(year, month - 1, day, hour, minute, second, msPart);
+  const check = new Date(wallMs);
+  if (check.getUTCFullYear() !== year || check.getUTCMonth() !== month - 1 || check.getUTCDate() !== day) return null;
+  let offsetMs = 0;
+  if (m[8] !== undefined) {
+    const offHour = Number(m[9]);
+    const offMin = Number(m[10]);
+    if (offHour > 23 || offMin > 59) return null;
+    const sign = m[8] === "+" ? 1 : -1;
+    offsetMs = sign * (offHour * 60 + offMin) * 60_000;
+  }
+  const utcMs = wallMs - offsetMs;
+  return { ms: utcMs, ns: BigInt(utcMs) * 1_000_000n + BigInt(subMsNs) };
+}
+
+/**
+ * Parse an ISO-8601 timestamp with an explicit timezone (`Z` or `±HH:MM` / `±HHMM`) into UTC
+ * epoch milliseconds, or `null` when malformed, timezone-less, or calendar-invalid (such as
+ * Feb 30). Never falls back to host local time or JS engine quirks like `Date.parse("0")`.
+ */
+export function parseTimestampMs(raw: string): number | null {
+  return parseIsoParts(raw)?.ms ?? null;
+}
+
+/**
+ * Parse an ISO-8601 timestamp with an explicit timezone (`Z` or `±HH:MM` / `±HHMM`) into UTC
+ * epoch nanoseconds (`bigint`), preserving sub-millisecond fractional digits up to 9 places
+ * for exact chronological ordering, or `null` when invalid.
+ */
+export function parseTimestampNs(raw: string): bigint | null {
+  return parseIsoParts(raw)?.ns ?? null;
+}
+
+/** A structured listing row whose `createdAt` parsed to UTC epoch ms/ns and whose payload decoded as a receipt. */
+export interface DecodedListedReceipt {
+  readonly receipt: GateReceipt;
+  readonly version: "v1" | "v2";
+  readonly at: string;
+  readonly atMs: number;
+  readonly atNs: bigint;
+  readonly id: string;
+}
+
+/** Sanitize an untrusted comment id before embedding it in a diagnostic line (strips control chars, caps at 128 chars). */
+export const safeCommentId = (id: string): string => id.replace(/[\r\n\t\p{Cc}]/gu, " ").trim().slice(0, 128) || "(unknown)";
+
+/**
+ * Build the fail-closed `gate-contract-mismatch` failure for an undecodable structured receipt
+ * row in a listing, distinguishing unknown `gate-receipt@*` schema versions from malformed
+ * records without echoing raw untrusted payload text.
+ */
+export function describeUndecodableReceipt(
+  row: { readonly id: string; readonly version: "v1" | "v2"; readonly payload: unknown },
+  issue: string,
+): ContractFailure {
+  const id = safeCommentId(row.id);
+  const raw =
+    typeof row.payload === "object" && row.payload !== null && !Array.isArray(row.payload)
+      ? (row.payload as Record<string, unknown>)
+      : null;
+  const rawSchema = raw !== null && Object.hasOwn(raw, "schema") ? raw.schema : undefined;
+  const schema = typeof rawSchema === "string" && RECEIPT_SCHEMA_LABEL.test(rawSchema) ? rawSchema : null;
+  if (schema !== null && !KNOWN_RECEIPT_SCHEMAS.has(schema)) {
+    return {
+      slug: "gate-contract-mismatch",
+      what: `receipt comment ${id} on ${issue} uses unsupported schema ${schema}; this eris reads ${GATE_RECEIPT_SCHEMA_V1}, ${GATE_RECEIPT_SCHEMA} and ${GATE_RECEIPT_SCHEMA_V3}`,
+      fix: "Update eris ('eris update'); if it persists, the gateway and this client disagree on the gates contract.",
+      docs: "docs/ERRORS.md#gate-contract-mismatch",
+      exit: 3,
+    };
+  }
+  const rawGate = raw !== null && Object.hasOwn(raw, "gate") ? raw.gate : undefined;
+  const gateNote = typeof rawGate === "string" && rawGate.length <= MAX_GATE_LABEL_LEN && GATE_NAME.test(rawGate) ? `, gate ${rawGate}` : "";
+  return {
+    slug: "gate-contract-mismatch",
+    what: `receipt comment ${id} on ${issue} (marker ${row.version}${gateNote}) does not decode under the gates contract`,
+    fix: `Update eris ('eris update'), or inspect comment ${id} on ${issue}; an undecodable receipt record is never ignored.`,
+    docs: "docs/ERRORS.md#gate-contract-mismatch",
+    exit: 3,
+  };
+}
+
+/**
+ * Decode one structured receipt listing row, failing closed (`gate-contract-mismatch`) on an
+ * unparseable `createdAt` timestamp, an unknown receipt schema version, or a malformed payload.
+ */
+export function decodeListedReceipt(
+  row: { readonly id: string; readonly createdAt: string; readonly version: "v1" | "v2"; readonly payload: unknown },
+  issue: string,
+): Outcome<DecodedListedReceipt> {
+  const parsedTime = parseIsoParts(row.createdAt);
+  if (parsedTime === null) {
+    const id = safeCommentId(row.id);
+    return fail({
+      slug: "gate-contract-mismatch",
+      what: `receipt comment ${id} on ${issue} has an unparseable created_at timestamp`,
+      fix: "Update eris ('eris update'); if it persists, the gateway and this client disagree on the gates contract.",
+      docs: "docs/ERRORS.md#gate-contract-mismatch",
+      exit: 3,
+    });
+  }
+  const parsed = decodePayload(row.version, row.payload);
+  if (parsed.kind === "invalid") return fail(describeUndecodableReceipt(row, issue));
+  return succeed({ receipt: parsed.receipt, version: parsed.version, at: row.createdAt, atMs: parsedTime.ms, atNs: parsedTime.ns, id: row.id });
 }
