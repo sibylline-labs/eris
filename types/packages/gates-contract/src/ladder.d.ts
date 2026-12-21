@@ -2,6 +2,8 @@
  * ladder.ts — the pure door-class ladder contract: `DoorLadder` Schema, default rungs, and
  * `doorRung` evaluation (R0 human-before, R1 human-after, R2 auto). Zero filesystem I/O.
  */
+import { type HeraSchemaError } from "@sibylline-labs/hera/schema";
+import type * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import { type DoctrinePolicy, type Rung, type UClass } from "./policy";
 export declare const DoorLadder: Schema.Struct<{
@@ -9,6 +11,8 @@ export declare const DoorLadder: Schema.Struct<{
     readonly classes: Schema.$Record<Schema.String, Schema.Literals<readonly ["R0", "R1", "R2"]>>;
 }>;
 export type DoorLadder = typeof DoorLadder.Type;
+/** Synchronously decode `input` against `DoorLadder` through `HeraSchema`. */
+export declare const decodeDoorLadder: (input: unknown) => Result.Result<DoorLadder, HeraSchemaError>;
 /** The rung of a door the ladder does not name and no U-class decides (`all`): human-after. */
 export declare const DEFAULT_RUNG: Rung;
 /**

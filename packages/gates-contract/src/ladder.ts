@@ -3,11 +3,16 @@
  * `doorRung` evaluation (R0 human-before, R1 human-after, R2 auto). Zero filesystem I/O.
  */
 
+import { HeraSchema, type HeraSchemaError } from "@sibylline-labs/hera/schema";
+import type * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import { type DoctrinePolicy, LadderClasses, type Rung, RUNGS, U_CLASS_CEILING, type UClass } from "./policy";
 
 export const DoorLadder = Schema.Struct({ ladder: Schema.optionalKey(Schema.String), classes: LadderClasses });
 export type DoorLadder = typeof DoorLadder.Type;
+
+/** Synchronously decode `input` against `DoorLadder` through `HeraSchema`. */
+export const decodeDoorLadder = (input: unknown): Result.Result<DoorLadder, HeraSchemaError> => HeraSchema.decodeResult(DoorLadder, input);
 
 /** The rung of a door the ladder does not name and no U-class decides (`all`): human-after. */
 export const DEFAULT_RUNG: Rung = "R1";
