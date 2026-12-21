@@ -10,8 +10,8 @@ import { described, explained, meant } from "./explain";
 export const SURFACE_NAME = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 export const UNLOCK_GATE = /^[a-z0-9]+(-[a-z0-9]+)*(:[a-z0-9]+(-[a-z0-9]+)*)?$/;
 export const AUDIT_TTL = /^[1-9]\d*[dh]$/;
-/** An external door's graph id: `srn:entrypoint:<host-service>/<door>` (pragma's grammar). */
-export const ENTRYPOINT_SRN = /^srn:entrypoint:[a-z0-9][a-z0-9_.-]*\/[A-Za-z0-9][A-Za-z0-9_.-]*$/;
+/** An external door's graph id: `srn:door:<host-service>/<door>` (or legacy `srn:entrypoint:<host-service>/<door>`). */
+export const ENTRYPOINT_SRN = /^srn:(?:door|entrypoint):[a-z0-9][a-z0-9_.-]*\/[A-Za-z0-9][A-Za-z0-9_.-]*$/;
 /** An issue-tracker key: a project prefix and a number. */
 export const LEDGER_KEY = /^[A-Z][A-Z0-9]*-[0-9]+$/;
 
@@ -142,9 +142,9 @@ const oneWayUnlockExplained = explained({
   lower: "Listing an action, or requiring fewer gates for it, lets the agent pass those doors alone.",
 });
 
-const entrypointDescribed = described("An external door's graph id, srn:entrypoint:<host-service>/<door>, that the estate graph must declare.");
+const entrypointDescribed = described("An external door's graph id, srn:door:<host-service>/<door> (or srn:entrypoint:<host-service>/<door>), that the estate graph must declare.");
 const EntrypointRef = Schema.String.annotate(entrypointDescribed).check(
-  Schema.isPattern(ENTRYPOINT_SRN, { expected: "an entrypoint id srn:entrypoint:<host-service>/<door>" }),
+  Schema.isPattern(ENTRYPOINT_SRN, { expected: "a door id srn:door:<host-service>/<door> or srn:entrypoint:<host-service>/<door>" }),
 );
 
 const entrypointsExplained = explained({

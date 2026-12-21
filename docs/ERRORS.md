@@ -2860,6 +2860,13 @@ expired (`request_expired`, 409). Nothing was minted. Exit status 3. Fix: run
 `eris mandate request` again and have the signer approve it before `expires_at`.
 See [MANDATE.md](MANDATE.md#request).
 
+### mandate-request-rejected
+
+`eris mandate request --wait`: the request was rejected by a signer
+(`request_rejected`, 409). Nothing was minted, and a rejected request cannot be
+signed or claimed. Exit status 3. Fix: run `eris mandate request` again if the
+mandate is still needed. See [MANDATE.md](MANDATE.md#request).
+
 ### mandate-request-timeout
 
 `eris mandate request --wait`, `eris doctrine push`, or `eris doctrine settings set` ended

@@ -714,7 +714,15 @@ describe("classifyMonotone", () => {
   it("refuses an entrypoint that is not a door id, repeats, or is linked by two surfaces", () => {
     const reg = (a: string, b = "") => `surfaces:\n  a:\n    paths: [x/**]\n    entrypoints: [${a}]\n${b}`;
     expect(validateSurfacesYaml(reg("srn:entrypoint:api/public")).ok).toBe(true);
-    for (const bad of [reg("srn:service:api"), reg("srn:entrypoint:api/public, srn:entrypoint:api/public"), reg("srn:entrypoint:api/public", "  b:\n    paths: [y/**]\n    entrypoints: [srn:entrypoint:api/public]\n")]) {
+    expect(validateSurfacesYaml(reg("srn:door:api/public")).ok).toBe(true);
+    for (const bad of [
+      reg("srn:service:api"),
+      reg("srn:svc:api"),
+      reg("srn:entrypoint:api/public, srn:entrypoint:api/public"),
+      reg("srn:door:api/public, srn:door:api/public"),
+      reg("srn:entrypoint:api/public", "  b:\n    paths: [y/**]\n    entrypoints: [srn:entrypoint:api/public]\n"),
+      reg("srn:door:api/public", "  b:\n    paths: [y/**]\n    entrypoints: [srn:door:api/public]\n"),
+    ]) {
       expect(validateSurfacesYaml(bad).ok).toBe(false);
     }
   });

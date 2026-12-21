@@ -140,7 +140,7 @@ export interface ChangeImpact {
 
 /** One external door, as the change since `base` meets it. */
 export interface ChangeDoor {
-  /** The door's graph id, `srn:entrypoint:<host-service>/<door>`. */
+  /** The door's graph id, `srn:door:<host-service>/<door>` (or `srn:entrypoint:<host-service>/<door>`). */
   readonly id: string;
   /** Set when the door reaches a service owning a changed runtime file: that service and file, one line. */
   readonly reaches?: string | undefined;
