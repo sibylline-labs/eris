@@ -326,4 +326,12 @@ describe("surface digest", () => {
     expect(lockedDigest.code).toBe(0);
     expect(lockedDigest.out).toContain("auth\tABC-9\t1\t0\t0\tlocked\n");
   });
+
+  // admits: boundary-io: CLI surface name lookup must use Object.hasOwn so constructor does not resolve Object.prototype.constructor.
+  it("refuses prototype property names such as constructor as unknown surfaces", async () => {
+    const r = await surface(["lock", "constructor", "--reason", "test", "--authorized", HUMAN]);
+    expect(r.code).toBe(2);
+    expect(r.err).toContain("constructor: not a surface in");
+    expect(r.err).not.toContain("has no ledger");
+  });
 });

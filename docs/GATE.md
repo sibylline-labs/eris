@@ -8,7 +8,7 @@ through the hosted gates store and reads them back to decide whether a change ma
 ```
 eris gate record <gate> --issue <KEY> [--verdict PASS|AMENDED|BLOCKING] (--artifact <path> | --review-report <file>...) [--rubric <name@version>]... [evidence flags]
 eris gate skip   <gate> --issue <KEY> --reason <why> (--authorized <grant> | --mandate <handle>) --artifact <path>
-eris gate check  --issue <KEY> (--gates <a,b,...> | --profile <name> | --unlock merge|deploy|effect [--base <ref>]) [--expect <id,...>] [--ids] [--effort <level>] [--head-sha <sha>] [--diff-sha256 <sha256>]
+eris gate check  --issue <KEY> (--gates <a,b,...> | --profile <name> | --unlock merge|deploy|effect [--base <ref>]) [--expect <id,...>] [--ids] [--effort <level>] [--repo <owner/repo>] [--head-sha <sha>] [--diff-sha256 <sha256>]
 eris gate ci     [--event <file>] [--registry <path>]
 eris gate monotone  --base <ref> [--registry <file>] [--issue <KEY>]
 eris gate schema    [profiles|ladder|review-report|surfaces]
@@ -318,7 +318,8 @@ context, `classes_checked` must cover every class in the vocabulary at `main` (o
 PR itself adds monotone-tighter class sections on top of `main`'s exact vocabulary bytes), `effort`
 must meet `--effort` (or a bar gate's `:<effort>` qualifier, over `low < medium < high < xhigh < max`,
 failing closed on any unknown rank), `target.repo` must be a valid `<owner>/<repo>` slug matching
-the checked repository when known (`--unlock` and `gate ci`), and `target.head_sha` /
+the checked repository when known (`--unlock`, `gate ci`, or standalone `--repo <owner/repo>`, which
+also scopes `--pr` asks context without breaking cross-repo checks when omitted), and `target.head_sha` /
 `target.diff_sha256` must match `--head-sha` / `--diff-sha256` (or the target checkout's `HEAD` and
 merge-base diff); if neither a local checkout of `target.repo` nor explicit `--head-sha` /
 `--diff-sha256` resolves both head and diff, the gate fails closed as `unresolved`. Unbound, subagent, self-reviewed, non-fresh, author-launched, bad-digest,
@@ -350,7 +351,7 @@ per-session identity or cryptographic reviewer attestations.
 
 ### Unlock (`--unlock`)
 
-`eris gate check --issue <KEY> --unlock merge|deploy|effect [--base <ref>] [--head-sha <sha>] [--registry <path>] [--target <owner/repo>] [--effect-kind <kind>] [--announce]`
+`eris gate check --issue <KEY> --unlock merge|deploy|effect [--base <ref>] [--repo <owner/repo>] [--head-sha <sha>] [--registry <path>] [--target <owner/repo>] [--effect-kind <kind>] [--announce]`
 evaluates whether a one-way action on the registered surfaces a change crosses may proceed without a
 human, against `.claude/surfaces.yml` at the merge-base of `--base` (default `origin/main`) and
 `HEAD`. It is exclusive with `--gates`, `--profile` and `--burden`, and refuses `--dry-run` (omit
@@ -647,10 +648,12 @@ eris gate record surface-widen --issue <KEY> --verdict PASS \
 eris gate monotone --base origin/main --issue <KEY>                                    # exits 0
 ```
 
-With `--issue`, a wider diff passes only when the issue's latest `surface-widen` receipt passes
-(its artifact has not drifted), carries an `--authorized` grant that is not `doctrine:` (the rule
-`door-signoff` uses for a human-only door), and its artifact holds every current wider row verbatim
-(in `eris gate ci` and `eris gate check --unlock`, the receipt must also be bound to the PR head). A later
+With `--issue`, a wider diff passes only when all governance changes are committed at `HEAD` (no
+uncommitted working-tree edits on governed files) and the issue's latest `surface-widen` receipt
+passes (its artifact has not drifted), carries an `--authorized` grant that is not `doctrine:` (the
+rule `door-signoff` uses for a human-only door), is bound to `HEAD` (a committed git artifact at
+`HEAD` or an ancestor with only `thoughts/` changed since, consistent with `eris gate ci` and
+`eris gate check --unlock`), and its artifact holds every current wider row verbatim. A later
 widening adds a row the artifact lacks, so one grant never covers it: a wider row over file content
 (a vocabulary, a checklist, a review skill file) names the head content (`head sha256:<12 hex>`,
 `deleted` or `symlink -> <target>`), so another edit of the same file is another row. Rows sort by code point, so
@@ -688,8 +691,12 @@ leg's failure:
 A PR with no key: under `settings.ci.untracked_prs: block` it fails (`gate-issue-missing`). An author
 on `settings.ci.bot_allowlist`, or `untracked_prs: warn` (one `WARN` line) or `allow`, runs the
 `surfaces` and `monotone` legs instead: `surfaces` prints one `@surface-path\t<path>` row per path
-the PR's merge-base diff changes on a registered surface (the registry at the fork or at the head)
-or the registry itself, failing (`gate-ci-bot-surface`) when there is any; `monotone` checks the
+the PR's merge-base diff changes on a registered surface (the registry at the fork, base tip, or head)
+or the registry itself, plus `@reach\t<surface>\t<door>\t<via>` and
+`@entrypoint-changed\t<surface>\t<door>` rows for any external door linked (`entrypoints:`) by the
+base-tip registry that the change reaches or removes/alters (failing closed with
+`gate-unlock-unresolved` if the checkout head disagrees or linked doors cannot be read), failing
+(`gate-ci-bot-surface`) when there is any; `monotone` checks the
 registry, vocabularies, registered review skills, and `eris.yaml`-declared ratchets with no
 `surface-widen` waiver, failing (`gate-monotone-wider`, `gate-surfaces-invalid`, or
 `gate-ratchet-invalid`) on any widening or malformed governance file. Both legs report

@@ -27,7 +27,7 @@ export function surfaceLedger(cwd: string, registry: string, name: string): { re
   }
   const v = validateSurfacesYaml(text);
   if (!v.ok) return usage(`${registry}: ${issuesText(v.issues)}`, "Fix each violation the line names; the registry is strict about unknown keys.");
-  const surface = v.value.surfaces[name];
+  const surface = Object.hasOwn(v.value.surfaces, name) ? v.value.surfaces[name] : undefined;
   if (surface === undefined) return usage(`${name}: not a surface in ${registry}`, `The registry names: ${Object.keys(v.value.surfaces).sort().join(", ")}.`);
   if (surface.ledger === undefined) {
     return usage(`${name}: has no ledger in ${registry}, so no action on it ever unlocks`, "A surface without a ledger is already human-signed; there is nothing to lock.");

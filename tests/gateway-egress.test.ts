@@ -9,7 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { browserEnv, mandateRequestGateway, withoutBearers, withoutCapabilities } from "../src/cli/gateway";
+import { browserEnv, fromOutcome, mandateRequestGateway, withoutBearers, withoutCapabilities } from "../src/cli/gateway";
 import { sandbox, type Sandbox } from "./helpers/blackbox";
 import { type Registry, startRegistry } from "./helpers/loopback";
 
@@ -152,5 +152,31 @@ describe("mandateRequestGateway origin guard", () => {
     expect(Result.isFailure(res)).toBe(true);
     if (Result.isFailure(res)) expect(String(res.failure.slug)).toBe("login-url-refused");
     expect(called).toBe(false);
+  });
+});
+
+describe("fromOutcome exit code mapping", () => {
+  // admits: algorithmic: ErisError factories share one return type so only runtime exitCode assertions pin exit 1 -> operational mapping alongside exits 2 and 3.
+  it("preserves exit codes 1, 2, and 3 and succeeds on ok outcomes", async () => {
+    const okRes = await Effect.runPromise(Effect.result(fromOutcome({ ok: true, value: "ready" })));
+    expect(Result.isSuccess(okRes)).toBe(true);
+    if (Result.isSuccess(okRes)) expect(okRes.success).toBe("ready");
+
+    for (const exit of [1, 2, 3] as const) {
+      const res = await Effect.runPromise(
+        Effect.result(
+          fromOutcome({
+            ok: false,
+            failure: { slug: `test-exit-${exit}`, what: `w${exit}`, fix: `f${exit}`, docs: `docs/ERRORS.md#test-exit-${exit}`, exit },
+          }),
+        ),
+      );
+      expect(Result.isFailure(res), `exit ${exit}`).toBe(true);
+      if (Result.isFailure(res)) {
+        expect(res.failure.exitCode, `exit ${exit}`).toBe(exit);
+        expect(String(res.failure.slug)).toBe(`test-exit-${exit}`);
+        expect(res.failure.what).toBe(`w${exit}`);
+      }
+    }
   });
 });

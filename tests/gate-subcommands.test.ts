@@ -219,8 +219,12 @@ describe("eris gate monotone", () => {
   it("passes a wider row only under a surface-widen receipt a human granted", async () => {
     /** When a widening passes on an approval no human gave: only the receipt's grant differs between the two runs. */
     const d = wideRepo();
+    git(d, "remote", "add", "origin", "https://github.com/acme/shop.git");
     put(d, { "widen.md": `${ROW}\n` });
-    const artifact = { _tag: "file", path: "widen.md", sha256: sha256Hex(`${ROW}\n`) };
+    git(d, "add", ".claude/surfaces.yml", "widen.md");
+    git(d, "commit", "-qm", "widen budget and record widen artifact");
+    const headSha = git(d, "rev-parse", "HEAD");
+    const artifact = { _tag: "git", repo: "acme/shop", ref: "feat", commit: headSha, path: "widen.md", sha256: sha256Hex(`${ROW}\n`) };
     const run = async (over: Record<string, unknown>) => {
       const store: StoredReceipt[] = [];
       append(store, receipt("surface-widen", "PASS", { artifact, ...over }));
@@ -230,6 +234,126 @@ describe("eris gate monotone", () => {
     const ungranted = await run({});
     expect(ungranted.rc).toBe(3);
     expect(ungranted.stderr).toContain("slug: gate-monotone-wider");
+  });
+
+  // admits: integration: judgeGateMonotone and gateHumanSignoff must enforce committed head binding and clean governance tree consistently with gate ci and --unlock; git ancestry and working-tree checks cannot be enforced by types.
+  it("head-binds surface-widen receipts in eris gate monotone and rejects file artifacts, stale commits, and uncommitted governance edits", async () => {
+    const d = wideRepo();
+    git(d, "remote", "add", "origin", "https://github.com/acme/shop.git");
+    put(d, { "widen.md": `${ROW}\n` });
+    git(d, "add", ".claude/surfaces.yml", "widen.md");
+    git(d, "commit", "-qm", "commit widening and artifact");
+    const headSha = git(d, "rev-parse", "HEAD");
+    const rowHash = sha256Hex(`${ROW}\n`);
+    const runWith = async (artifact: Record<string, unknown>) => {
+      const store: StoredReceipt[] = [];
+      append(store, receipt("surface-widen", "PASS", { artifact, authorized: "Ana asked: raise the budget" }));
+      return gate(d, await gateway(store), ["monotone", "--base", "main", "--issue", ISSUE], noLaunch);
+    };
+
+    // 1. Non-git file artifact fails closed as stale-head.
+    const fileRes = await runWith({ _tag: "file", path: "widen.md", sha256: rowHash });
+    expect(fileRes.rc).toBe(3);
+    expect(fileRes.stderr).toContain("stale-head");
+
+    // 2. Git artifact at HEAD passes; a subsequent thoughts/-only commit stays bound.
+    const gitArtifact = { _tag: "git", repo: "acme/shop", ref: "feat", commit: headSha, path: "widen.md", sha256: rowHash };
+    expect((await runWith(gitArtifact)).rc).toBe(0);
+    put(d, { "thoughts/note.md": "note\n" });
+    git(d, "add", "thoughts/note.md");
+    git(d, "commit", "-qm", "add thoughts note");
+    expect((await runWith(gitArtifact)).rc).toBe(0);
+
+    // 3. Uncommitted working-tree edit to a governed file fails closed even when surface-widen is bound to HEAD.
+    put(d, { ".claude/surfaces.yml": `${SURFACES.replace("change_budget: 10", "change_budget: 50")}    description: dirty\n` });
+    const dirtyRes = await runWith(gitArtifact);
+    expect(dirtyRes.rc).toBe(3);
+    expect(dirtyRes.stderr).toContain("uncommitted governance change");
+    git(d, "checkout", "--", ".claude/surfaces.yml");
+
+    // 3b. Gitignored untracked governance file (absent at HEAD, read from disk in working-tree mode) must still be caught by dirtyMonotoneGoverned.
+    const ignRepo = repo({
+      ".claude/surfaces.yml": SURFACES,
+      "thoughts/vocabulary/auth.md": "## A1 — One\n",
+    });
+    git(ignRepo, "remote", "add", "origin", "https://github.com/acme/shop.git");
+    put(ignRepo, {
+      ".claude/surfaces.yml": SURFACES.replace("change_budget: 10", "change_budget: 50"),
+      ".gitignore": "thoughts/vocabulary/auth.md\n",
+      "widen.md": `${ROW}\n`,
+    });
+    git(ignRepo, "rm", "-q", "thoughts/vocabulary/auth.md");
+    git(ignRepo, "add", ".claude/surfaces.yml", ".gitignore", "widen.md");
+    git(ignRepo, "commit", "-qm", "widen budget and delete gitignored vocab");
+    const ignHead = git(ignRepo, "rev-parse", "HEAD");
+    // Place an untracked copy of the deleted gitignored vocabulary back on disk to mask the deletion from working-tree reads.
+    put(ignRepo, { "thoughts/vocabulary/auth.md": "## A1 — One\n" });
+    const ignStore: StoredReceipt[] = [];
+    append(
+      ignStore,
+      receipt("surface-widen", "PASS", {
+        artifact: { _tag: "git", repo: "acme/shop", ref: "feat", commit: ignHead, path: "widen.md", sha256: rowHash },
+        authorized: "Ana asked: raise the budget",
+      }),
+    );
+    const ignRes = await gate(ignRepo, await gateway(ignStore), ["monotone", "--base", "main", "--issue", ISSUE], noLaunch);
+    expect(ignRes.rc).toBe(3);
+    expect(ignRes.stderr).toContain("uncommitted governance change");
+    expect(ignRes.stderr).toContain("thoughts/vocabulary/auth.md");
+
+    // 4. Subsequent non-thoughts code commit makes the earlier surface-widen stale-head.
+    put(d, { "src/app.ts": "export const x = 1;\n" });
+    git(d, "add", "src/app.ts");
+    git(d, "commit", "-qm", "code change after widen signoff");
+    const staleRes = await runWith(gitArtifact);
+    expect(staleRes.rc).toBe(3);
+    expect(staleRes.stderr).toContain("stale-head");
+  });
+
+  // admits: algorithmic: Object.hasOwn guards in classifyMonotone must prevent Object.prototype.constructor lookup crashes when a surface or review skill is named constructor.
+  it("guards prototype property names such as constructor in classifyMonotone", () => {
+    const base = { registry: { surfaces: { auth: { paths: ["src/auth/**"] as const } } }, files: new Map() };
+    const withCtorSurface = {
+      registry: {
+        surfaces: {
+          auth: { paths: ["src/auth/**"] as const },
+          constructor: { paths: ["src/ctor/**"] as const },
+        },
+      },
+      files: new Map(),
+    };
+    const addedSurf = classifyMonotone(base, withCtorSurface, []);
+    expect(addedSurf.find((r) => r.scope === "surface" && r.subject === "constructor")).toMatchObject({
+      field: "surface",
+      verdict: "tighter",
+      detail: "added",
+    });
+    const removedSurf = classifyMonotone(withCtorSurface, base, []);
+    expect(removedSurf.find((r) => r.scope === "surface" && r.subject === "constructor")).toMatchObject({
+      field: "surface",
+      verdict: "wider",
+      detail: "removed",
+    });
+
+    const withCtorSkill = {
+      registry: {
+        surfaces: { auth: { paths: ["src/auth/**"] as const } },
+        review_skills: { constructor: { checklist: "checklist.md" } },
+      },
+      files: new Map(),
+    };
+    const addedSkill = classifyMonotone(base, withCtorSkill, []);
+    expect(addedSkill.find((r) => r.scope === "review-skill" && r.subject === "constructor")).toMatchObject({
+      field: "entry",
+      verdict: "tighter",
+      detail: "registered",
+    });
+    const removedSkill = classifyMonotone(withCtorSkill, base, []);
+    expect(removedSkill.find((r) => r.scope === "review-skill" && r.subject === "constructor")).toMatchObject({
+      field: "entry",
+      verdict: "wider",
+      detail: "unregistered",
+    });
   });
 
   // admits: boundary-io: non-ENOENT working-tree stat/read errors (EACCES on dir or file) must fail closed with gate-monotone-unresolved instead of mapping to ABSENT or throwing a raw fs Error, while headRev reads committed HEAD cleanly.

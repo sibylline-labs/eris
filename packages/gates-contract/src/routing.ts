@@ -174,7 +174,7 @@ function mechanismFor(gates: ReadonlySet<string>): ReviewMechanism {
 /** The review gates `raise` adds for `surfaces` on merge (`*` covers every surface), as written, qualifier included. */
 function raisedReviewGates(raise: UnlockRaise | undefined, surfaces: ReadonlyArray<string>): string[] {
   if (raise === undefined || surfaces.length === 0) return [];
-  const tokens = [RAISE_ALL, ...surfaces].flatMap((k) => raise[k]?.merge ?? []);
+  const tokens = [RAISE_ALL, ...surfaces].flatMap((k) => (Object.hasOwn(raise, k) ? (raise[k]?.merge ?? []) : []));
   return [...new Set(tokens)].filter((g) => GATES_OF.both.includes(baseGate(g)));
 }
 

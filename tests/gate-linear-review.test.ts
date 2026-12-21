@@ -10,7 +10,7 @@
  */
 
 import { describe, expect, it } from "bun:test";
-import { classifyLinearReview, decodeSourceMetadata, type LinearReviewComment, linearReviewEvidence, linearReviewHead } from "eris/gates-contract";
+import { classifyLinearReview, decodeSourceMetadata, isLinearReviewAuthor, LINEAR_REVIEW_AUTHORS, type LinearReviewComment, linearReviewEvidence, linearReviewHead } from "eris/gates-contract";
 import { GateFailure } from "../plugins/gate/failure";
 import { linearReview, type LinearReviewInput, type LinearReviewIo } from "../plugins/gate/linear-review";
 import type { RunResult } from "../src/cli/plugin";
@@ -31,7 +31,14 @@ const stoppedBody = () => `<a href="${URL}"><img src="${HOST}/static/review/ligh
 
 let seq = 0;
 const at = (min: number) => new Date(Date.UTC(2026, 11, 10, 12, min)).toISOString();
-const comment = (author: string, body: string, created: number, updated = created): LinearReviewComment => ({ id: String(++seq), author, body, createdAt: at(created), updatedAt: at(updated) });
+const comment = (author: string, body: string, created: number, updated = created, authorType?: string): LinearReviewComment => ({
+  id: String(++seq),
+  author,
+  ...(authorType !== undefined ? { authorType } : {}),
+  body,
+  createdAt: at(created),
+  updatedAt: at(updated),
+});
 const linkback = () => comment(BOT, `<!-- linear-linkback -->\n<p><a href="${HOST}/acme/issue/ABC-1">ABC-1</a></p>\n<!-- linear-review-link -->\n<p><a href="${URL}">Review in Linear</a></p>`, 0);
 
 describe("decodeSourceMetadata", () => {
@@ -150,6 +157,75 @@ describe("classifyLinearReview", () => {
     expect(classifyLinearReview({ headSha: HEAD, comments: [stale, comment("dev", "@linear review", 5)] }).state).toBe("in-progress");
     expect(classifyLinearReview({ headSha: HEAD, comments: [comment("dev", "@linear review", 0), stale] }).state).toBe("not-requested");
     expect(classifyLinearReview({ headSha: HEAD, comments: [comment(BOT, stoppedBody(), 1), comment("dev", "@Linear Review please", 2)] }).state).toBe("in-progress");
+  });
+
+  // admits: boundary-io: GitHub REST comments from non-bot users or plain linear-code must never spoof Linear Review verdicts; runtime author and user.type validation cannot be held by types.
+  it("requires bot identity: rejects plain linear-code login and non-Bot authorType", () => {
+    expect(LINEAR_REVIEW_AUTHORS.has("linear-code")).toBe(false);
+    expect(LINEAR_REVIEW_AUTHORS.has(BOT)).toBe(true);
+    expect(isLinearReviewAuthor({ author: BOT, authorType: "Bot" })).toBe(true);
+    expect(isLinearReviewAuthor({ author: BOT, authorType: "User" })).toBe(false);
+    expect(isLinearReviewAuthor({ author: BOT, authorType: "" })).toBe(false);
+    expect(isLinearReviewAuthor({ author: "linear-code", authorType: "Bot" })).toBe(false);
+
+    expect(classifyLinearReview({ headSha: HEAD, comments: [comment("linear-code", completedBody(HEAD, []), 1, 1, "Bot")] }).state).toBe("not-requested");
+    expect(classifyLinearReview({ headSha: HEAD, comments: [comment("linear-code", completedBody(HEAD, []), 1)] }).state).toBe("not-requested");
+    expect(classifyLinearReview({ headSha: HEAD, comments: [comment(BOT, completedBody(HEAD, []), 1, 1, "User")] }).state).toBe("not-requested");
+    expect(classifyLinearReview({ headSha: HEAD, comments: [comment(BOT, completedBody(HEAD, []), 1, 1, "")] }).state).toBe("not-requested");
+    expect(classifyLinearReview({ headSha: HEAD, comments: [comment(BOT, completedBody(HEAD, []), 1, 1, "Bot")] })).toMatchObject({ state: "completed", openCount: 0 });
+  });
+
+  // admits: algorithmic: chronological sorting of triggers by createdAt vs updatedAt and nanosecond UTC comparison prevent trigger masking and format skew.
+  it("sorts triggers by createdAt so editing an older trigger cannot mask a newer request and fails closed on invalid review timestamps", () => {
+    const editedOlderTrigger = comment("dev", "@linear review", 1, 10);
+    const staleReview = comment(BOT, completedBody(OLD, []), 2, 3, "Bot");
+    const newerTrigger = comment("dev", "@linear review", 5, 5);
+    expect(classifyLinearReview({ headSha: HEAD, comments: [editedOlderTrigger, staleReview, newerTrigger] }).state).toBe("in-progress");
+
+    // Identical UTC instant formatted without vs with fractional seconds must not falsely treat trigger as newer.
+    const sameInstantReview: LinearReviewComment = {
+      id: "r1",
+      author: BOT,
+      authorType: "Bot",
+      body: completedBody(OLD, []),
+      createdAt: "2026-12-10T12:05:00.000Z",
+      updatedAt: "2026-12-10T12:05:00.000Z",
+    };
+    const sameInstantTrigger: LinearReviewComment = {
+      id: "t1",
+      author: "dev",
+      authorType: "User",
+      body: "@linear review",
+      createdAt: "2026-12-10T12:05:00Z",
+      updatedAt: "2026-12-10T12:05:00Z",
+    };
+    expect(classifyLinearReview({ headSha: HEAD, comments: [sameInstantReview, sameInstantTrigger] }).state).toBe("not-requested");
+
+    // Unparseable review updatedAt or trigger createdAt must fail closed to unknown rather than silently mis-sorting or dropping.
+    const badTimestamp: LinearReviewComment = {
+      id: "r2",
+      author: BOT,
+      authorType: "Bot",
+      body: completedBody(HEAD, []),
+      createdAt: "2026-12-10T12:05:00Z",
+      updatedAt: "not-a-timestamp",
+    };
+    expect(classifyLinearReview({ headSha: HEAD, comments: [badTimestamp] }).state).toBe("unknown");
+
+    const badTriggerTimestamp: LinearReviewComment = {
+      id: "t2",
+      author: "dev",
+      authorType: "User",
+      body: "@linear review",
+      createdAt: "not-a-timestamp",
+      updatedAt: "2026-12-10T12:05:00Z",
+    };
+    expect(classifyLinearReview({ headSha: HEAD, comments: [badTriggerTimestamp] }).state).toBe("unknown");
+
+    // Same-second updatedAt tie: an earlier-listed stopped/invalid review comment in the same second must still supersede completed.
+    const sameSecStopped = comment(BOT, stoppedBody(), 1, 5, "Bot");
+    const sameSecDone = comment(BOT, completedBody(HEAD, []), 5, 5, "Bot");
+    expect(classifyLinearReview({ headSha: HEAD, comments: [sameSecStopped, sameSecDone] }).state).toBe("stopped");
   });
 });
 
@@ -288,5 +364,24 @@ describe("linearReview: the verb", () => {
     const closed = fakePr({ open: false });
     expect(await failure(linearReview(closed.io, INPUT))).toBe("gate-linear-review-gh");
     expect(closed.posts()).toBe(0);
+  });
+
+  // admits: boundary-io: gh api commentsOf must forward authorType to reject non-Bot comments and fail closed on non-string authorType.
+  it("forwards authorType from gh api comments and refuses non-string authorType", async () => {
+    const nonBot = fakePr({ comments: [comment(BOT, completedBody(HEAD, []), 1, 1, "User")] });
+    expect(await linearReview(nonBot.io, { ...INPUT, dryRun: true })).toEqual({ kind: "dry-run", state: "not-requested", headSha: HEAD, wouldTrigger: true });
+
+    const res = (stdout: string): RunResult => ({ kind: "ok", code: 0, stdout: Buffer.from(stdout), stderr: Buffer.alloc(0) });
+    const badIo: LinearReviewIo = {
+      gh: async (args) => {
+        if (args[0] === "pr") return res(JSON.stringify({ headRefOid: HEAD, state: "OPEN" }));
+        return res(JSON.stringify({ id: "1", author: BOT, authorType: 123, body: completedBody(HEAD, []), createdAt: at(1), updatedAt: at(1) }));
+      },
+      sleep: async () => {},
+      now: () => 0,
+      note: () => {},
+      record: async () => "rec-1",
+    };
+    expect(await failure(linearReview(badIo, { ...INPUT, dryRun: true }))).toBe("gate-linear-review-gh");
   });
 });
