@@ -375,12 +375,12 @@ const SHA_40 = /^[0-9a-f]{40}$/i;
  * or the reply names no 40-hex `headRefOid`.
  */
 async function resolvePrHead(g: Git, top: string, pr: number): Promise<string> {
-  if (!Number.isInteger(pr) || pr <= 0) return unresolved(`--pr ${pr}: not a positive pull request number`, "Pass --pr <N> with a valid pull request number.");
+  if (!Number.isSafeInteger(pr) || pr <= 0) return unresolved(`--pr ${pr}: not a positive pull request number`, "Pass --pr <N> with a valid pull request number.");
   const slug = await originSlug(g, top);
   if (slug === null) {
     return unresolved(
       `--pr ${pr}: this checkout has no hosted origin to resolve pull request #${pr}`,
-      "Run from a checkout whose origin points to GitHub, or pass --head-sha <sha> from the PR head checkout.",
+      "Run from a checkout whose origin points to GitHub, or omit --pr and pass --head-sha <sha> from the PR head checkout.",
     );
   }
   const r = await g.run(["gh", "pr", "view", String(pr), "-R", slug, "--json", "headRefOid"], { timeoutMs: GH_TIMEOUT_MS });
@@ -608,10 +608,11 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
     expectedHead = prHead;
   }
   const head = expectedHead === undefined ? checkout : await verifiedHeadSha(g, top, expectedHead, checkout, tip, input.pr);
+  const committed = await changedPaths(g, top, `${fork}..HEAD`);
   const tracked = await changedPaths(g, top, fork);
   const untracked = await untrackedFiles(g, top);
-  if (tracked === null || untracked === null) return unresolved("git could not list the changes", "Re-run; check 'git status' works in this checkout.");
-  const changed = [...new Set([...tracked, ...untracked])].sort();
+  if (committed === null || tracked === null || untracked === null) return unresolved("git could not list the changes", "Re-run; check 'git status' works in this checkout.");
+  const changed = [...new Set([...committed, ...tracked, ...untracked])].sort();
 
   // Check registry + ancestor symlinks before decoding, so a symlinked registry never reads as YAML or "no registry".
   await assertRegularGovernanceTree(g, top, fork, "merge-base", input.registry, null);
