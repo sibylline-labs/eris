@@ -233,16 +233,40 @@ describe("record and check round trip", () => {
     expect(refusedDeploy.err).toContain("door: deploy");
     expect(posts()).toEqual([]);
 
+    const refusedEffect = await gate(["record", "door-signoff", "--issue", ISSUE, "--verdict", "PASS", "--artifact", outside, "--evidence", "door: effect", "--authorized", "Pat asked: run it", "--actor", "pat@example.com"]);
+    expect(refusedEffect.code).toBe(3);
+    expect(refusedEffect.err).toContain("slug: gate-artifact-uncommitted");
+    expect(refusedEffect.err).toContain("door: effect");
+    expect(posts()).toEqual([]);
+
+    const refusedCrlf = await gate(["record", "door-signoff", "--issue", ISSUE, "--verdict", "PASS", "--artifact", outside, "--evidence", "note\r\n door: merge \r\n", "--authorized", "Pat asked: merge it", "--actor", "pat@example.com"]);
+    expect(refusedCrlf.code).toBe(3);
+    expect(refusedCrlf.err).toContain("slug: gate-artifact-uncommitted");
+    expect(refusedCrlf.err).toContain("door: merge");
+    expect(posts()).toEqual([]);
+
+    const dir = checkout("o/r", { "signoff.md": "# sign-off\n" });
+    const gitDirNote = join(dir, ".git", "signoff.md");
+    writeFileSync(gitDirNote, "# sign-off under .git\n");
+    const refusedGitDir = await gate(["record", "door-signoff", "--issue", ISSUE, "--verdict", "PASS", "--artifact", gitDirNote, "--evidence", "door: merge", "--authorized", "Pat asked: merge it", "--actor", "pat@example.com"], { cwd: dir });
+    expect(refusedGitDir.code).toBe(3);
+    expect(refusedGitDir.err).toContain("slug: gate-artifact-uncommitted");
+    expect(refusedGitDir.err).toContain("door: merge");
+    expect(posts()).toEqual([]);
+
     const warned = await gate(["record", "door-signoff", "--issue", ISSUE, "--verdict", "PASS", "--artifact", outside, "--evidence", "door: publish", "--authorized", "Pat asked: publish it", "--actor", "pat@example.com"]);
     expect(warned.code).toBe(0);
     expect(warned.err).toContain("WARN door-signoff:");
     expect(warned.err).toContain("not a committed git file at HEAD");
 
+    const warnedBare = await gate(["record", "door-signoff", "--issue", ISSUE, "--verdict", "PASS", "--artifact", outside, "--authorized", "Pat asked: proceed", "--actor", "pat@example.com"]);
+    expect(warnedBare.code).toBe(0);
+    expect(warnedBare.err).toContain("WARN door-signoff:");
+
     const blocking = await gate(["record", "door-signoff", "--issue", ISSUE, "--verdict", "BLOCKING", "--artifact", outside, "--evidence", "door: merge", "--authorized", "Pat asked: hold", "--actor", "pat@example.com"]);
     expect(blocking.code).toBe(0);
     expect(blocking.err).not.toContain("WARN door-signoff:");
 
-    const dir = checkout("o/r", { "signoff.md": "# sign-off\n" });
     const committed = await gate(["record", "door-signoff", "--issue", ISSUE, "--verdict", "PASS", "--artifact", "signoff.md", "--evidence", "door: merge", "--authorized", "Pat asked: merge it", "--actor", "pat@example.com"], { cwd: dir });
     expect(committed.code).toBe(0);
     expect(committed.err).not.toContain("WARN door-signoff:");
