@@ -95,7 +95,7 @@ export function resolveLoopProfile(issue: string, posture: Posture | undefined, 
   if (triggers.length === 0) return null;
   const uClass = effectiveScopeImpact(issue, records);
   if (uClass === undefined) return null;
-  const escalated = triggers.includes(uClass);
+  const escalated = uClass !== "U0" && triggers.includes(uClass);
   const resolved = resolveExecutionPolicy({
     policy: { ...posture.policy, profile_default: "spine" },
     role: "loop",
