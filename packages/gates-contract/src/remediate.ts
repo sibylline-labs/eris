@@ -8,7 +8,15 @@ import type { ListedReceipt } from "./client";
 import { decodeResult } from "./decode";
 import { GATE_MAX_ROUNDS_CAP } from "./explains";
 import { isHumanGrant } from "./grants";
-import { decodePayload, type GateReceipt, parseTimestampNs, safeCommentId } from "./receipt";
+import {
+  decodePayload,
+  GATE_RECEIPT_SCHEMA_V3,
+  type GateReceipt,
+  hasValidDoorSignoffStamp,
+  isAtOrAfterCutover,
+  parseTimestampNs,
+  safeCommentId,
+} from "./receipt";
 
 export const REMEDIATE_GATE = "remediate";
 /** The name of the inline text evidence item a launch receipt carries its round in. */
@@ -111,13 +119,27 @@ export function roundOf(receipt: GateReceipt): RoundRecord | undefined {
   return found;
 }
 
-/** A `remediate` PASS carrying a human (non-doctrine, non-repo) `--authorized` grant: the only hand-off clear. */
-function humanGrant(r: GateReceipt): boolean {
-  return r.verdict === "PASS" && isHumanGrant(r.authorized);
+export interface RemediationStateOptions {
+  /** The org's prose cutover instant (`prose_cutover_at`): at or after it, un-stamped prose `PASS` receipts cannot clear a hand-off. */
+  readonly proseCutoverAt?: string | undefined;
+  /** Require a matching direct-root v3 `door:signoff` (`door=remediate`) `MandateStamp` regardless of `proseCutoverAt`. */
+  readonly requireMandate?: boolean | undefined;
+  /** Require a direct human passkey root (`id === root_id`) on a v3 `door:signoff` stamp (default: `true`). */
+  readonly directRootOnly?: boolean | undefined;
+}
+
+/** Whether a `remediate` `PASS` clears a standing hand-off: direct-root v3 `door:signoff` (`door=remediate`), or pre-cutover prose human grant. A v3 receipt carrying a mismatched or delegated `mandate` stamp always fails closed and never falls back to prose. */
+function clearsHandOff(issue: string, r: GateReceipt, createdAt: string, opts?: RemediationStateOptions): boolean {
+  if (r.verdict !== "PASS" || r.issue !== issue) return false;
+  if (r.schema === GATE_RECEIPT_SCHEMA_V3 && r.mandate !== undefined) {
+    return hasValidDoorSignoffStamp(r, REMEDIATE_GATE, issue, { directRootOnly: opts?.directRootOnly ?? true });
+  }
+  if (opts?.requireMandate === true || isAtOrAfterCutover(createdAt, opts?.proseCutoverAt)) return false;
+  return isHumanGrant(r.authorized);
 }
 
 /** Partitions an issue's receipt records (any order) into rounds, oldest first by UTC epoch ns (ties keep listing order); records with unparseable `createdAt` never fold and are flagged fail-closed. */
-export function stateOf(issue: string, records: ReadonlyArray<ListedReceipt>): RemediationState {
+export function stateOf(issue: string, records: ReadonlyArray<ListedReceipt>, opts?: RemediationStateOptions): RemediationState {
   const dated: Array<{ readonly row: ListedReceipt; readonly idx: number; readonly ns: bigint }> = [];
   const invalidTimestamps: string[] = [];
   for (const [idx, row] of records.entries()) {
@@ -153,11 +175,11 @@ export function stateOf(issue: string, records: ReadonlyArray<ListedReceipt>): R
     if (receipt.gate === REMEDIATE_GATE) {
       any = true;
       const record = roundOf(receipt);
-      // A launch never clears a hand-off, only a human-granted PASS does, and a subsequent BLOCKING after a clear opens a new hand-off.
+      // A launch never clears a hand-off, only a verified human/mandate PASS does, and a subsequent BLOCKING after a clear opens a new hand-off.
       if (record !== undefined) rounds.push({ n: rounds.length, launch: { record, comment: c.id, at: c.createdAt }, reports: [] });
       else if (hasRoundEvidence(receipt)) invalidRounds.push(safeCommentId(c.id));
       else if (receipt.verdict === "BLOCKING" && (handOff === undefined || handOff.cleared !== undefined)) handOff = { comment: c.id };
-      else if (handOff !== undefined && handOff.cleared === undefined && humanGrant(receipt)) handOff.cleared = c.id;
+      else if (handOff !== undefined && handOff.cleared === undefined && clearsHandOff(issue, receipt, c.createdAt, opts)) handOff.cleared = c.id;
       continue;
     }
     for (const report of reportsOf(c.payload)) rounds[rounds.length - 1]!.reports.push({ report, comment: c.id, at: c.createdAt });

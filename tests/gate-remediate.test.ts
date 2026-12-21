@@ -8,7 +8,15 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, setDefaultTimeou
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { formatReviewReport, GATE_REVIEW_REPORT_SCHEMA, type GateReviewReport, type ListedReceipt, sha256Hex } from "eris/gates-contract";
+import {
+  doorSignoffScope,
+  formatReviewReport,
+  GATE_RECEIPT_SCHEMA_V3,
+  GATE_REVIEW_REPORT_SCHEMA,
+  type GateReviewReport,
+  type ListedReceipt,
+  sha256Hex,
+} from "eris/gates-contract";
 import { gateHandler } from "../plugins/gate/gate";
 import { liveGit } from "../plugins/gate/git";
 import type { GateDefaults } from "../plugins/gate/index";
@@ -239,6 +247,55 @@ describe("remediate: stateOf, independence, and remediateRow (pure)", () => {
     expect(handOffStands(clearedAgain)).toBe(false);
     expect(clearedAgain.handOff).toEqual({ comment: "c5", cleared: "c6" });
     expect(await remediateRow(clearedAgain, noBar)).toEqual({ status: "ok", round: "round 1/2", why: [] });
+  });
+
+  // admits: algorithmic: post-cutover prose remediate PASS must not clear a max_rounds hand-off, delegated/mismatched v3 stamps must fail closed even pre-cutover, and only a direct-root v3 door:signoff (door=remediate) PASS clears it past proseCutoverAt.
+  it("retires post-cutover prose hand-off clears and requires direct-root v3 door:signoff (door=remediate) stamps", async () => {
+    const ROOT = "01JZ8K3M4N5P6Q7R8S9T0V1W3R";
+    const CHILD = "01JZ8K3M4N5P6Q7R8S9T0V1W3A";
+    const stamp = (scope: string, id = ROOT) => ({
+      id,
+      use_id: "01JZ8K3M4N5P6Q7R8S9T0V1W01",
+      root_id: ROOT,
+      scope,
+      chain_digest: "A".repeat(43),
+      attestation: "aa.bb.cc",
+    });
+    const r0 = reviewPayload(report(H0, "session:rev1", "session:author", true));
+    const l1 = launchPayload(roundRec(1, H0, "ses_rem1"));
+    const r1 = reviewPayload(report(H1, "session:rev2", "session:ses_rem1", false));
+    const hand = baseReceipt(REMEDIATE_GATE, "BLOCKING", []);
+    const proseClear = baseReceipt(REMEDIATE_GATE, "PASS", [], { authorized: "alice asked: clear hand-off" });
+
+    // records() assigns timestamps starting at 2026-11-18T00:00:00Z + i seconds.
+    const BEFORE_ALL = "2026-11-17T23:00:00.000Z";
+    const AFTER_ALL = "2026-11-18T01:00:00.000Z";
+
+    // Pre-cutover prose still clears; post-cutover prose (or requireMandate) leaves hand-off standing.
+    expect(handOffStands(stateOf(ISSUE, records(r0, l1, r1, hand, proseClear), { proseCutoverAt: AFTER_ALL }))).toBe(false);
+    expect(handOffStands(stateOf(ISSUE, records(r0, l1, r1, hand, proseClear), { requireMandate: true }))).toBe(true);
+    const postProse = stateOf(ISSUE, records(r0, l1, r1, hand, proseClear), { proseCutoverAt: BEFORE_ALL });
+    expect(handOffStands(postProse)).toBe(true);
+    expect((await remediateRow(postProse, noBar))?.status).toBe("hand-off");
+
+    // Unparseable proseCutoverAt fails closed.
+    expect(handOffStands(stateOf(ISSUE, records(r0, l1, r1, hand, proseClear), { proseCutoverAt: "not-a-timestamp" }))).toBe(true);
+
+    // Mismatched v3 scope (`door=merge`) or delegated child (`id !== root_id`) fails closed even pre-cutover with prose!
+    const wrongDoor = { ...proseClear, schema: GATE_RECEIPT_SCHEMA_V3, mandate: stamp(doorSignoffScope("merge", ISSUE)!) };
+    const delegated = { ...proseClear, schema: GATE_RECEIPT_SCHEMA_V3, mandate: stamp(doorSignoffScope(REMEDIATE_GATE, ISSUE)!, CHILD) };
+    expect(handOffStands(stateOf(ISSUE, records(r0, l1, r1, hand, wrongDoor), { proseCutoverAt: AFTER_ALL }))).toBe(true);
+    expect(handOffStands(stateOf(ISSUE, records(r0, l1, r1, hand, delegated), { proseCutoverAt: AFTER_ALL }))).toBe(true);
+
+    // Direct-root v3 door:signoff (`door=remediate`) PASS clears past cutover without prose authorized.
+    const validV3 = {
+      ...baseReceipt(REMEDIATE_GATE, "PASS", []),
+      schema: GATE_RECEIPT_SCHEMA_V3,
+      mandate: stamp(doorSignoffScope(REMEDIATE_GATE, ISSUE)!),
+    };
+    const cleared = stateOf(ISSUE, records(r0, l1, r1, hand, validV3), { proseCutoverAt: BEFORE_ALL });
+    expect(handOffStands(cleared)).toBe(false);
+    expect(await remediateRow(cleared, noBar)).toEqual({ status: "ok", round: "round 1/2", why: [] });
   });
 
   // admits: algorithmic: monotone governing max_rounds, positive-integer RoundRecord bounds, invalid-round fail-closed tracking, and launches.length > max_rounds enforcement without a BLOCKING hand-off.

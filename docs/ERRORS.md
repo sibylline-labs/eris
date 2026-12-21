@@ -2280,7 +2280,8 @@ session, or record the skip with `--authorized`. The handle is never printed. Se
 ### mandate-session-required
 
 `eris gate skip --mandate` or `eris gate record --review-report --mandate` (or `ERIS_MANDATE`): the
-receipt's actor is not `session:<id>`; a mandate is presented from a session (refused locally before
+receipt's actor is not a valid `session:<id>` (non-empty alphanumeric suffix, never punctuation-only,
+`subagent:`, or bearer-prefixed); a mandate is presented from a session (refused locally before
 sending, or by the store with `422 mandate_session_required`). No receipt was stored. Exit status 3.
 Fix: run the command from the agent session that holds the mandate (or pass `--actor session:<id>`),
 or record with `--authorized`. The handle is never printed. See [GATE.md](GATE.md#skip).

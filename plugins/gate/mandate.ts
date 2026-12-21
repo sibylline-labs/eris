@@ -25,6 +25,7 @@ import {
   type GateVerdict,
   gateSkipScope,
   independenceFailure,
+  isSubagentActor,
   MANDATE_SESSION_RE,
   type MandateHandle,
   parseMandateHandle,
@@ -58,13 +59,24 @@ function parseValidatedHandle(raw: string): MandateHandle {
   return parsed;
 }
 
+const SESSION_BEARER_TOKEN_RE = /(?:^|[:.-])(?:mnd|mct|sib)_|(?:mnd|mct|sib)_[0-9A-HJKMNP-TV-Z]{10,}/i;
+
 function requireSessionActor(actor: string, actLabel: string): void {
-  if (!actor.startsWith("session:") || actor.length <= "session:".length || !MANDATE_SESSION_RE.test(actor)) {
+  const suffix = actor.startsWith("session:") ? actor.slice("session:".length) : "";
+  if (
+    !actor.startsWith("session:") ||
+    suffix.length === 0 ||
+    !MANDATE_SESSION_RE.test(actor) ||
+    !/[A-Za-z0-9]/.test(suffix) ||
+    /^session:/i.test(suffix) ||
+    isSubagentActor(actor) ||
+    SESSION_BEARER_TOKEN_RE.test(suffix)
+  ) {
     const fix =
       actLabel === "record"
         ? "Run the record from the agent session that holds the mandate (with CLAUDE_CODE_SESSION_ID or OPENCODE_SESSION_ID set)."
         : `Run the ${actLabel} from the agent session that holds the mandate (or pass --actor session:<id>).`;
-    precondition("mandate-session-required", "a mandate is presented from a session, and the actor is not session:<id>", fix);
+    precondition("mandate-session-required", "a mandate is presented from a session, and the actor is not a valid session:<id>", fix);
   }
 }
 

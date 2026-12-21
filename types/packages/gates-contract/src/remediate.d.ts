@@ -77,8 +77,16 @@ export interface RemediationState {
 export declare function reportsOf(payload: unknown): ReviewReportLike[];
 /** A launch receipt's round, or undefined when the receipt is not a valid single-round launch. */
 export declare function roundOf(receipt: GateReceipt): RoundRecord | undefined;
+export interface RemediationStateOptions {
+    /** The org's prose cutover instant (`prose_cutover_at`): at or after it, un-stamped prose `PASS` receipts cannot clear a hand-off. */
+    readonly proseCutoverAt?: string | undefined;
+    /** Require a matching direct-root v3 `door:signoff` (`door=remediate`) `MandateStamp` regardless of `proseCutoverAt`. */
+    readonly requireMandate?: boolean | undefined;
+    /** Require a direct human passkey root (`id === root_id`) on a v3 `door:signoff` stamp (default: `true`). */
+    readonly directRootOnly?: boolean | undefined;
+}
 /** Partitions an issue's receipt records (any order) into rounds, oldest first by UTC epoch ns (ties keep listing order); records with unparseable `createdAt` never fold and are flagged fail-closed. */
-export declare function stateOf(issue: string, records: ReadonlyArray<ListedReceipt>): RemediationState;
+export declare function stateOf(issue: string, records: ReadonlyArray<ListedReceipt>, opts?: RemediationStateOptions): RemediationState;
 export declare function latestReport(state: RemediationState): DatedReport | undefined;
 /** A hand-off stands until a later human-granted `remediate` PASS clears it. */
 export declare function handOffStands(state: RemediationState): boolean;
