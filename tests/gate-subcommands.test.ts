@@ -352,6 +352,21 @@ describe("eris gate monotone", () => {
       else throw e;
     }
     expect(wtSymSlug).toBe("gate-surfaces-invalid");
+
+    // 7. Unstaged nested .git on a governance ancestor directory fails closed in working-tree mode.
+    const ancRepo = repo({
+      ".claude/surfaces.yml": `${SURFACES}review_skills:\n  rev:\n    checklist: checklist.md\n`,
+      "skills/rev/checklist.md": "## A1\n",
+    });
+    mkdirSync(join(ancRepo, "skills", ".git"));
+    let ancGitSlug: string | undefined;
+    try {
+      await readMonotoneSides({ cwd: ancRepo, base: "main", registry: ".claude/surfaces.yml", g: liveGit({ PATH: process.env.PATH, HOME: ancRepo }) });
+    } catch (e) {
+      if (e instanceof GateFailure) ancGitSlug = e.failure.slug;
+      else throw e;
+    }
+    expect(ancGitSlug).toBe("gate-surfaces-invalid");
   });
 
   // admits: algorithmic: malformed, precision-losing, or out-of-range audit_ttl, change_budget, and severity_floor values in monotone comparators must fail closed to wider (and never strictly tighter).

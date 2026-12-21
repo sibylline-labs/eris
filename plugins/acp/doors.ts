@@ -69,7 +69,7 @@ export function parseDoor(text: string): Door {
   const withoutSign = rest;
   const key = KEY.exec(rest);
   if (key !== null) rest = rest.slice(key[0].length).trim();
-  return { issue: key?.[1], what: rest === "" ? withoutSign : rest, signUrl: unsafeSign ? undefined : signUrl };
+  return { issue: key?.[1], what: key !== null ? rest : withoutSign, signUrl: unsafeSign ? undefined : signUrl };
 }
 
 /** The question the form asks. */
@@ -116,7 +116,7 @@ function unlockActionIn(what: string): string | undefined {
 
 /** Validate a Workbench door before showing it to the operator or recording a sign-off. */
 export function doorPreflight(d: Door): DoorPreflight {
-  const clean = AcpSanitizer.outbound({ what: d.what });
+  const clean = AcpSanitizer.outbound({ what: d.what, signUrl: d.signUrl });
   if (clean.kind !== "clean") return { kind: "credential" };
   const what = clean.fields.what ?? d.what;
   const action = unlockActionIn(what);
@@ -179,9 +179,8 @@ export const recordSignoff = fn("Acp.recordSignoff")(function* (i: RecordInput):
   if (dir.kind !== "ok") return { ok: false, message: "This folder is not a git repository, so no door-signoff receipt was recorded." };
   const currentHead = yield* headShaOf(i.git, i.cwd);
   if (i.expectedHead !== undefined) {
-    const want = i.expectedHead === null ? null : FULL_SHA.test(i.expectedHead) ? i.expectedHead.toLowerCase() : "invalid";
-    if (currentHead !== want) {
-      return { ok: false, message: "The repository HEAD changed while waiting for sign-off, so no door-signoff receipt was recorded." };
+    if (i.expectedHead === null || !FULL_SHA.test(i.expectedHead) || currentHead === null || currentHead !== i.expectedHead.toLowerCase()) {
+      return { ok: false, message: "The repository HEAD could not be verified or changed while waiting for sign-off, so no door-signoff receipt was recorded." };
     }
   }
   const at = new Date().toISOString();
@@ -196,7 +195,12 @@ export const recordSignoff = fn("Acp.recordSignoff")(function* (i: RecordInput):
   if (!wrote) return { ok: false, message: "The sign-off note could not be written, so no door-signoff receipt was recorded." };
   const argv = [...selfArgv(), "gate", "record", "door-signoff", "--issue", door.issue, "--verdict", "PASS", "--artifact", note, "--evidence", `door: ${what}`, "--authorized", `Workbench operator asked: approve ${what}`];
   const r = yield* Effect.promise(() => nodeRunner.run(argv, { timeoutMs: RECORD_TIMEOUT_MS, cwd: i.cwd, env: { ...i.env } }));
-  return r.kind === "ok"
-    ? { ok: true, message: `A door-signoff receipt was recorded on ${door.issue}.` }
-    : { ok: false, message: `Recording the door-signoff receipt on ${door.issue} failed.` };
+  if (r.kind !== "ok") return { ok: false, message: `Recording the door-signoff receipt on ${door.issue} failed.` };
+  if (i.expectedHead !== undefined) {
+    const postHead = yield* headShaOf(i.git, i.cwd);
+    if (postHead === null || postHead !== currentHead) {
+      return { ok: false, message: "The repository HEAD changed while recording the door-signoff receipt; do not take that step." };
+    }
+  }
+  return { ok: true, message: `A door-signoff receipt was recorded on ${door.issue}.` };
 });

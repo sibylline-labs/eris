@@ -298,12 +298,24 @@ function assertRegularWorkingTreeAncestors(top: string, registry: string, reg: S
     }
   }
   for (const d of [...dirs].sort()) {
+    let isLink = false;
     try {
-      if (lstatSync(join(top, d)).isSymbolicLink()) {
-        surfacesInvalid(`${d} (working tree)`, "a symlink; governance paths and their parent directories must not be symlinks");
-      }
+      isLink = lstatSync(join(top, d)).isSymbolicLink();
     } catch (e) {
       if (!isMissingFsError(e)) unresolved(`cannot stat ${d} (working tree): ${e instanceof Error ? e.message : String(e)}`, "Fix filesystem permissions or symlink loops on governance paths and re-run.");
+    }
+    if (isLink) {
+      surfacesInvalid(`${d} (working tree)`, "a symlink; governance paths and their parent directories must not be symlinks");
+    }
+    let hasDotGit = false;
+    try {
+      lstatSync(join(top, d, ".git"));
+      hasDotGit = true;
+    } catch (e) {
+      if (!isMissingFsError(e)) unresolved(`cannot stat ${d}/.git (working tree): ${e instanceof Error ? e.message : String(e)}`, "Fix filesystem permissions on governance paths and re-run.");
+    }
+    if (hasDotGit) {
+      surfacesInvalid(`${d} (working tree)`, "a gitlink/submodule; governance paths and their parent directories must be regular files/directories");
     }
   }
   const walkSkill = (relDir: string, depth: number): void => {
@@ -397,7 +409,9 @@ export async function readMonotoneSides(input: {
     if (!ok(ls)) return failed(`git ls-tree ${rev} -- ${norm} failed`);
     const entry = ls.stdout.toString("utf8").split("\0")[0] ?? "";
     if (entry === "") return { kind: "absent" };
-    if (!entry.includes(" blob ")) return failed(`${norm} (${rev}) is not a regular file`);
+    const tab = entry.indexOf("\t");
+    const header = tab === -1 ? entry : entry.slice(0, tab);
+    if (!/^(?:100[0-7]{3}|120000) blob /.test(header)) return failed(`${norm} (${rev}) is not a regular file`);
     const shownBlob = await run(g, top, ["show", `${rev}:${norm}`]);
     if (!ok(shownBlob)) return failed(`git show ${rev}:${norm} failed`);
     return entry.startsWith("120000 ") ? { kind: "symlink", target: shownBlob.stdout.toString("utf8") } : { kind: "bytes", bytes: shownBlob.stdout };
@@ -445,7 +459,7 @@ export async function readMonotoneSides(input: {
     const { exact, skills } = governanceTreePaths(input.registry, reg);
     if (exact.length > 0) {
       const exactSet = new Set(exact);
-      const ls = await run(g, top, ["ls-files", "--stage", "-z", "--", ...exact]);
+      const ls = await run(g, top, ["--literal-pathspecs", "ls-files", "--stage", "-z", "--", ...exact]);
       if (!ok(ls)) return unresolved("git ls-files --stage failed", "Re-run; check 'git ls-files' works in this checkout.");
       for (const rec of ls.stdout.toString("utf8").split("\0")) {
         if (!rec.startsWith("120000 ") && !rec.startsWith("160000 ")) continue;
@@ -459,7 +473,7 @@ export async function readMonotoneSides(input: {
       }
     }
     for (const name of skills) {
-      const ls = await run(g, top, ["ls-files", "--stage", "-z", "--", `skills/${name}`]);
+      const ls = await run(g, top, ["--literal-pathspecs", "ls-files", "--stage", "-z", "--", `skills/${name}`]);
       if (!ok(ls)) return unresolved(`git ls-files --stage -- skills/${name} failed`, "Re-run; check 'git ls-files' works in this checkout.");
       for (const rec of ls.stdout.toString("utf8").split("\0")) {
         if (!rec.startsWith("120000 ") && !rec.startsWith("160000 ")) continue;

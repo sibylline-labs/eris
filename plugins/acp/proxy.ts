@@ -211,10 +211,10 @@ interface Session {
   stallMs: number;
   /** The operator wrote this turn's prompt, so a turn that started a child may end on the waiting marker. */
   attended: boolean;
-  /** A stall check is running; a host prompt waits on it. */
+  /** A stall check or door round is running; host prompts queue behind it. */
   checking: Deferred.Deferred<void> | undefined;
-  /** The host prompt waiting on that check. */
-  held: JsonRpcId | undefined;
+  /** The host prompts currently queued behind `checking`, in arrival order. */
+  readonly held: JsonRpcId[];
 }
 
 const newSession = (cwd: string, servers: ReadonlyArray<string>, role: AcpRole): Session => ({
@@ -253,7 +253,7 @@ const newSession = (cwd: string, servers: ReadonlyArray<string>, role: AcpRole):
   stallMs: effectiveTpmPolicy(null).child_stall_minutes * 60_000,
   attended: false,
   checking: undefined,
-  held: undefined,
+  held: [],
 });
 
 /** How much of a turn's text is kept to look for a check that breaks quiet. */
@@ -514,9 +514,8 @@ export const runProxy = fn("Acp.proxy")(function* (io: ProxyInput) {
       const waiting = sessionId === undefined ? undefined : doorWaits.get(sessionId);
       if (waiting !== undefined) yield* Deferred.succeed(waiting, undefined);
       const held = sessionId === undefined ? undefined : sessions.get(sessionId);
-      if (held?.held !== undefined) {
-        answer(held.held, { stopReason: "cancelled" });
-        held.held = undefined;
+      if (held !== undefined && held.held.length > 0) {
+        for (const id of held.held.splice(0)) answer(id, { stopReason: "cancelled" });
         return;
       }
     }
@@ -548,7 +547,13 @@ export const runProxy = fn("Acp.proxy")(function* (io: ProxyInput) {
       const params = okOr(readPrompt(frame.params));
       if (params !== null) {
         const s = sessions.get(params.sessionId);
-        if (s?.checking !== undefined) return void (yield* Effect.forkChild(heldPrompt(frame, params, line, s, s.checking)));
+        if (s?.checking !== undefined) {
+          const prev = s.checking;
+          const next = Deferred.makeUnsafe<void>();
+          s.checking = next;
+          s.held.push(frame.id);
+          return void (yield* Effect.forkChild(heldPrompt(frame, params, line, s, prev, next)));
+        }
         return yield* turn(frame, params, line, s);
       }
     }
@@ -679,33 +684,40 @@ export const runProxy = fn("Acp.proxy")(function* (io: ProxyInput) {
 
   /** Have the agent look at the children past their deadline, between host prompts, and end the check as it must. */
   const stallCheck = fn("Acp.stallCheck")(function* (sessionId: string, s: Session, late: ReadonlyArray<LateChild>, done: Deferred.Deferred<void>) {
-    s.doors = [];
-    s.choices = [];
-    s.said = "";
-    s.quiet = false;
-    s.loud = null;
-    const got = yield* Effect.timeoutOption(ownPrompt(sessionId, stallPrompt(late, QUIET_MARKER)), io.stall?.checkMs ?? STALL_CHECK_TIMEOUT_MS);
-    if (got._tag === "None") runtimeLine(encodeFrame({ jsonrpc: "2.0", method: "session/cancel", params: { sessionId } }));
-    const failed = got._tag === "None" ? "it did not answer in time" : "error" in got.value ? got.value.error.message : !s.quiet && s.said.trim() === "" ? "it said nothing" : null;
-    for (const d of s.doors) {
-      const parsed = parseDoor(d);
-      const pf = doorPreflight(parsed);
-      if (pf.kind === "credential") say(sessionId, s, "\n\nThe agent named a step that looked like it held a credential, so it was not shown.\n");
-      else if (pf.kind === "ok" && pf.what.trim() !== "") say(sessionId, s, chatQuestion({ ...parsed, what: pf.what }, "a stall check cannot show a form"));
-    }
-    for (const raw of s.choices) {
-      const choice = shown(parseChoice(raw));
-      if (choice !== null) say(sessionId, s, chatChoice(choice, "a stall check cannot show a form"));
-    }
-    const named = late.filter((l) => s.said.includes(l.name)).map((l) => l.name);
-    if (failed !== null) say(sessionId, s, `\n\n${stallNotice(late, failed)}\n`);
-    else if (s.quiet && named.length === 0 && s.doors.length === 0 && s.choices.length === 0) say(sessionId, s, `\n\n${endMarker(s)}\n`);
-    s.doors = [];
-    s.choices = [];
-    s.quiet = false;
-    s.inTurn = false;
-    s.checking = undefined;
-    yield* Deferred.succeed(done, undefined);
+    yield* Effect.gen(function* () {
+      s.doors = [];
+      s.choices = [];
+      s.said = "";
+      s.quiet = false;
+      s.loud = null;
+      const got = yield* Effect.timeoutOption(ownPrompt(sessionId, stallPrompt(late, QUIET_MARKER)), io.stall?.checkMs ?? STALL_CHECK_TIMEOUT_MS);
+      if (got._tag === "None") runtimeLine(encodeFrame({ jsonrpc: "2.0", method: "session/cancel", params: { sessionId } }));
+      const failed = got._tag === "None" ? "it did not answer in time" : "error" in got.value ? got.value.error.message : !s.quiet && s.said.trim() === "" ? "it said nothing" : null;
+      for (const d of s.doors) {
+        const parsed = parseDoor(d);
+        const pf = doorPreflight(parsed);
+        if (pf.kind === "credential") say(sessionId, s, "\n\nThe agent named a step that looked like it held a credential, so it was not shown.\n");
+        else if (pf.kind === "ok" && pf.what.trim() !== "") say(sessionId, s, chatQuestion({ ...parsed, what: pf.what }, "a stall check cannot show a form"));
+      }
+      for (const raw of s.choices) {
+        const choice = shown(parseChoice(raw));
+        if (choice !== null) say(sessionId, s, chatChoice(choice, "a stall check cannot show a form"));
+      }
+      const named = late.filter((l) => s.said.includes(l.name)).map((l) => l.name);
+      if (failed !== null) say(sessionId, s, `\n\n${stallNotice(late, failed)}\n`);
+      else if (s.quiet && named.length === 0 && s.doors.length === 0 && s.choices.length === 0) say(sessionId, s, `\n\n${endMarker(s)}\n`);
+    }).pipe(
+      Effect.ensuring(
+        Effect.gen(function* () {
+          s.doors = [];
+          s.choices = [];
+          s.quiet = false;
+          s.inTurn = false;
+          if (s.checking === done) s.checking = undefined;
+          yield* Deferred.succeed(done, undefined);
+        }),
+      ),
+    );
   });
 
   /** Look for a TPM's children past their deadline, every `tickMs`, and check each idle session that has one. */
@@ -725,21 +737,50 @@ export const runProxy = fn("Acp.proxy")(function* (io: ProxyInput) {
     }
   });
 
-  /** A host prompt that arrived during a stall check: run it once the check is over, unless the host cancelled it meanwhile. */
-  const heldPrompt = fn("Acp.heldPrompt")(function* (frame: JsonRpcRequest, params: PromptParams, line: string, s: Session, busy: Deferred.Deferred<void>) {
-    s.held = frame.id;
-    yield* Deferred.await(busy);
-    if (s.held === frame.id) s.held = undefined;
-    if (asked.has(frame.id)) yield* turn(frame, params, line, s);
+  /** A host prompt that arrived during a stall check or door round: run it serially once earlier work finishes, unless cancelled meanwhile. */
+  const heldPrompt = fn("Acp.heldPrompt")(function* (
+    frame: JsonRpcRequest,
+    params: PromptParams,
+    line: string,
+    s: Session,
+    prev: Deferred.Deferred<void>,
+    next: Deferred.Deferred<void>,
+  ) {
+    yield* Effect.gen(function* () {
+      yield* Deferred.await(prev);
+      const idx = s.held.indexOf(frame.id);
+      if (idx !== -1) s.held.splice(idx, 1);
+      if (asked.has(frame.id)) yield* turn(frame, params, line, s);
+    }).pipe(
+      Effect.ensuring(
+        Effect.gen(function* () {
+          const idx = s.held.indexOf(frame.id);
+          if (idx !== -1) s.held.splice(idx, 1);
+          if (s.checking === next) s.checking = undefined;
+          yield* Deferred.succeed(next, undefined);
+        }),
+      ),
+    );
   });
 
   /** Ask the host about each door and choice the turn named, tell the agent the answer, and end the host's prompt. */
-  const doorRound = fn("Acp.doorRound")(function* (req: JsonRpcRequest, sessionId: string, s: Session, first: JsonRpcSuccess | JsonRpcFailure) {
-    endTurn(req, sessionId, s, yield* doorLoop(sessionId, s, first));
+  const doorRound = fn("Acp.doorRound")(function* (req: JsonRpcRequest, sessionId: string, s: Session, first: JsonRpcSuccess | JsonRpcFailure, done: Deferred.Deferred<void>) {
+    yield* doorLoop(sessionId, s, first).pipe(
+      Effect.map((last) => endTurn(req, sessionId, s, last)),
+      Effect.ensuring(
+        Effect.gen(function* () {
+          s.inTurn = false;
+          if (s.checking === done) s.checking = undefined;
+          yield* Deferred.succeed(done, undefined);
+        }),
+      ),
+    );
   });
 
   const loopIssueMismatch = (s: Session, door: Door): string | null => {
-    if (io.role !== "loop" || s.issue === undefined || door.issue === s.issue) return null;
+    if (io.role !== "loop") return null;
+    if (s.issue === undefined) return "This loop session is not bound to an issue yet; name the issue in a prompt before requesting a door sign-off.";
+    if (door.issue === s.issue) return null;
     return door.issue === undefined
       ? `This loop session is bound to ${s.issue}; name ${s.issue} on the eris-door: line to request a door sign-off.`
       : `This loop session is bound to ${s.issue}, not ${door.issue}; a loop session cannot sign a door on another issue.`;
@@ -760,6 +801,16 @@ export const runProxy = fn("Acp.proxy")(function* (io: ProxyInput) {
         }
         if (preflight.kind === "unlock" || preflight.what.trim() === "" || loopIssueMismatch(s, door) !== null) continue;
         say(sessionId, s, chatQuestion({ ...door, what: preflight.what }, why));
+      }
+    };
+    const drainChoicesToChat = (why: string): void => {
+      while (s.choices.length > 0) {
+        const choice = shown(parseChoice(s.choices.shift()!));
+        if (choice === null) {
+          say(sessionId, s, "\n\nThe agent asked a question that looked like it held a credential, so it was not shown.\n");
+          continue;
+        }
+        say(sessionId, s, chatChoice(choice, why));
       }
     };
     for (let step = 0; step < MAX_DOOR_STEPS && !("error" in last) && (s.doors.length > 0 || s.choices.length > 0); step++) {
@@ -805,13 +856,14 @@ export const runProxy = fn("Acp.proxy")(function* (io: ProxyInput) {
       if (decision === "cancelled") {
         say(sessionId, s, chatQuestion(cleanDoor, "the form was not answered"));
         drainDoorsToChat("the form was not answered");
+        drainChoicesToChat("the form was not answered");
         break;
       }
       let recorded: DoorRecordResult | undefined;
       if (decision === "approved") {
         const afterHead = io.snapshotHead === undefined ? undefined : yield* io.snapshotHead(s.cwd);
-        if (beforeHead !== undefined && afterHead !== beforeHead) {
-          recorded = { ok: false, message: "The repository HEAD changed while waiting for sign-off, so no door-signoff receipt was recorded." };
+        if (beforeHead !== undefined && (beforeHead === null || afterHead === null || afterHead !== beforeHead)) {
+          recorded = { ok: false, message: "The repository HEAD could not be verified or changed while waiting for sign-off, so no door-signoff receipt was recorded." };
         } else if (io.signedIn) {
           recorded = yield* io.recordDoor(cleanDoor, s.cwd, beforeHead);
         } else {
@@ -820,8 +872,9 @@ export const runProxy = fn("Acp.proxy")(function* (io: ProxyInput) {
       }
       last = yield* ownPrompt(sessionId, followUp(cleanDoor, decision, recorded));
     }
-    if (s.doors.length > 0) drainDoorsToChat("error" in last ? "the previous step failed" : "too many forms in one turn");
-    s.choices = [];
+    const drainWhy = "error" in last ? "the previous step failed" : "too many forms in one turn";
+    if (s.doors.length > 0) drainDoorsToChat(drainWhy);
+    if (s.choices.length > 0) drainChoicesToChat(drainWhy);
     return last;
   });
 
@@ -937,7 +990,11 @@ export const runProxy = fn("Acp.proxy")(function* (io: ProxyInput) {
             s.dropped = s.findings.length;
           }
           s.findings = [];
-          if (s.doors.length > 0 || s.choices.length > 0) return void (yield* Effect.forkChild(doorRound(req, sessionId!, s, frame)));
+          if (s.doors.length > 0 || s.choices.length > 0) {
+            const done = Deferred.makeUnsafe<void>();
+            s.checking = done;
+            return void (yield* Effect.forkChild(doorRound(req, sessionId!, s, frame, done)));
+          }
           if (s.quiet || s.watch.started) return endTurn(req, sessionId!, s, frame);
           s.inTurn = false;
         }
