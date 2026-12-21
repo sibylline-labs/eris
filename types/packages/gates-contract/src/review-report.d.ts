@@ -12,8 +12,9 @@
  *    reviewer independence and fresh context, vocabulary class coverage, minimum effort, head drift,
  *    and diff drift. Skill and vocabulary staleness (`staleness`) run after it in `gate check`.
  */
+import { type HeraSchemaError } from "@sibylline-labs/hera/schema";
+import type * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
-import { type DecodeResult } from "./decode";
 import { type Outcome } from "./failure";
 import type { GateActor, GateMandateStamp } from "./receipt";
 export declare const GATE_REVIEW_REPORT_SCHEMA = "review-report@1";
@@ -158,7 +159,7 @@ export interface ParsedGateReviewReport {
     readonly body: string;
 }
 /** Synchronously validates `input` against `GateReviewReportV1`, strictly refusing unknown keys and any `verdict` key. */
-export declare function decodeReviewReport(input: unknown): DecodeResult<GateReviewReport>;
+export declare function decodeReviewReport(input: unknown): Result.Result<GateReviewReport, HeraSchemaError>;
 /** Splits `---\n<yaml>\n---\n<body>` frontmatter, or treats bare YAML/JSON as frontmatter with an empty body. */
 export declare function splitFrontmatter(text: string): {
     readonly frontmatter: string;

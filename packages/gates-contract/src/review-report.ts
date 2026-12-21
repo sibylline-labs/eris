@@ -14,9 +14,10 @@
  */
 
 import { createHash } from "node:crypto";
+import { HeraSchema, type HeraSchemaError } from "@sibylline-labs/hera/schema";
+import type * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
-import { type DecodeResult, decodeResultStrict } from "./decode";
 import { type ContractFailure, fail, type Outcome, succeed } from "./failure";
 import { doctrineShaped, repoGrantShaped } from "./grants";
 import type { GateActor, GateMandateStamp } from "./receipt";
@@ -132,11 +133,11 @@ function invalidReport(source: string, why: string): ContractFailure {
 }
 
 /** Synchronously validates `input` against `GateReviewReportV1`, strictly refusing unknown keys and any `verdict` key. */
-export function decodeReviewReport(input: unknown): DecodeResult<GateReviewReport> {
+export function decodeReviewReport(input: unknown): Result.Result<GateReviewReport, HeraSchemaError> {
   if (typeof input === "object" && input !== null && !Array.isArray(input) && Object.hasOwn(input, "verdict")) {
-    return decodeResultStrict(GateReviewReportV1, { ...(input as Record<string, unknown>), verdict: (input as Record<string, unknown>).verdict ?? null });
+    return HeraSchema.decodeResultStrict(GateReviewReportV1, { ...(input as Record<string, unknown>), verdict: (input as Record<string, unknown>).verdict ?? null });
   }
-  return decodeResultStrict(GateReviewReportV1, input);
+  return HeraSchema.decodeResultStrict(GateReviewReportV1, input);
 }
 
 /** Splits `---\n<yaml>\n---\n<body>` frontmatter, or treats bare YAML/JSON as frontmatter with an empty body. */
