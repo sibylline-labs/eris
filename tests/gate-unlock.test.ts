@@ -12,6 +12,7 @@ import { join, resolve } from "node:path";
 import { sha256Hex, validateSurfacesYaml } from "eris/gates-contract";
 import { CliExit, type GateDefaults, type GateDeps, gateHandler } from "eris/sdk";
 import { commentIdFor } from "../plugins/gate/ledger";
+import { surfaceHandler } from "../plugins/gate/surface-verb";
 import { hardRule, ttlMs } from "../plugins/gate/unlock";
 
 setDefaultTimeout(60_000);
@@ -687,11 +688,11 @@ describe("gate check --unlock", () => {
     expect(noOrigin.err).toContain("omit --pr and pass --head-sha");
   });
 
-  // admits: algorithmic: NaN/Infinity float comparisons and unvalidated suffixes in ttlMs and baseline TTL evaluation previously failed open to baseline=fresh; TypeScript types cannot enforce finiteness or suffix validity at runtime.
-  it("fails closed to stale on NaN age, invalid audit_ttl suffixes, and overflowing audit_ttl", async () => {
+  // admits: algorithmic: NaN/Infinity float comparisons, precision-losing huge durations, future timestamps past clock skew, and unvalidated suffixes in ttlMs and baseline TTL evaluation previously failed open to baseline=fresh; TypeScript types cannot enforce finiteness or suffix validity at runtime.
+  it("fails closed to stale on NaN age, future baseline past clock skew, invalid audit_ttl suffixes, and overflowing audit_ttl", async () => {
     expect(ttlMs("30d")).toBe(30 * 86_400_000);
     expect(ttlMs("720h")).toBe(720 * 3_600_000);
-    for (const bad of ["30x", "abc", "0d", "-5d", "", "1.5d", " 30d", "30d ", `${"9".repeat(302)}d`, `${"9".repeat(305)}h`]) {
+    for (const bad of ["30x", "abc", "0d", "-5d", "", "1.5d", " 30d", "30d ", "1000000000000000000d", `${"9".repeat(302)}d`, `${"9".repeat(305)}h`]) {
       expect(Number.isNaN(ttlMs(bad)), bad).toBe(true);
     }
 
@@ -702,16 +703,36 @@ describe("gate check --unlock", () => {
       evidence: [{ kind: "text", content: `unlocked one-way: merge\nsurface: auth\nissue: ${ISSUE} head: ${f.headSha}`, sha256: sha256Hex(`unlocked one-way: merge\nsurface: auth\nissue: ${ISSUE} head: ${f.headSha}`) }],
     });
 
-    // Invalid clock (NaN age) must read @baseline stale (never fresh).
-    const nanClock = await runGate(
-      ["check", "--issue", ISSUE, "--unlock", "merge", "--base", f.baseSha, "--doctrine", f.doctrineFile],
-      {},
-      { cwd: f.repo, now: () => new Date(NaN) },
-    );
-    expect(nanClock.code).toBe(3);
-    expect(nanClock.out).toContain("@baseline\tstale\tauth\n");
-    expect(nanClock.out).not.toContain("@baseline\tfresh\tauth\n");
-    expect(nanClock.out).toContain("@unlock\thuman\tmerge\n");
+    // Invalid clock (NaN age) and clock > 5m behind baseline timestamp must read @baseline stale (never fresh).
+    for (const badNow of [new Date(NaN), new Date("2026-11-17T09:50:00.000Z")]) {
+      const staleClock = await runGate(
+        ["check", "--issue", ISSUE, "--unlock", "merge", "--base", f.baseSha, "--doctrine", f.doctrineFile],
+        {},
+        { cwd: f.repo, now: () => badNow },
+      );
+      expect(staleClock.code).toBe(3);
+      expect(staleClock.out).toContain("@baseline\tstale\tauth\n");
+      expect(staleClock.out).not.toContain("@baseline\tfresh\tauth\n");
+      expect(staleClock.out).toContain("@unlock\thuman\tmerge\n");
+    }
+
+    // `eris surface digest --since` exceeding JS Date span refuses cleanly with gate-usage instead of RangeError.
+    let digErr = "";
+    let digCode = 0;
+    try {
+      digCode = await surfaceHandler({}, { home, cwd: f.repo, now: () => new Date("2026-11-17T12:00:00.000Z") })(["digest", "--since", `${200_000_000}d`], {
+        erisDir: REPO,
+        env: { PATH: process.env.PATH, HOME: home, GIT_CEILING_DIRECTORIES: sandbox },
+        stdout: { write: () => true },
+        stderr: { write: (s: string) => ((digErr += s), true) },
+        format: "text" as const,
+      });
+    } catch (e) {
+      if (e instanceof CliExit) digCode = e.code;
+      else throw e;
+    }
+    expect(digCode).toBe(1);
+    expect(digErr).toContain("slug: gate-usage");
 
     // Overflowing audit_ttl in surfaces.yml (matches AUDIT_TTL regex but overflows finite ms) must read @baseline stale.
     const fOverflow = makeRepoWithSurface("ttl-overflow");
@@ -777,8 +798,27 @@ describe("gate check --unlock", () => {
       expect(hardRule("deploy", { target: blank, origin: "acme/widgets" }), `hardRule deploy ${JSON.stringify(blank)}`).toContain("(no --target)");
     }
 
-    // Padded destructive effectKind must still trip DATA_DESTROYING; padded safe effectKind / matching deploy target pass.
-    expect(hardRule("effect", { effectKind: " table-drop ", origin: "acme/widgets" })).toContain("table-drop");
+    // Embedded invisible chars must refuse at CLI validation too.
+    const invEffect = await runGate(
+      ["check", "--issue", ISSUE, "--unlock", "effect", "--base", f.baseSha, "--effect-kind", "\u200bdrop", "--doctrine", f.doctrineFile],
+      {},
+      { cwd: f.repo },
+    );
+    expect(invEffect.code).toBe(1);
+    expect(invEffect.err).toContain("slug: gate-usage");
+
+    const invDeploy = await runGate(
+      ["check", "--issue", ISSUE, "--unlock", "deploy", "--base", f.baseSha, "--target", "\u200bacme/widgets", "--doctrine", f.doctrineFile],
+      {},
+      { cwd: f.repo },
+    );
+    expect(invDeploy.code).toBe(1);
+    expect(invDeploy.err).toContain("slug: gate-usage");
+
+    // Padded, mixed-case, alternate-delimiter, camelCase, and invisible-char destructive effectKinds must trip DATA_DESTROYING.
+    for (const bad of [" table-drop ", "DROP-table", "drop_table", "db.truncate", "delete all", "wipeAll", "\u200bdrop", "d\u200brop-table", "delete\ufeff"]) {
+      expect(hardRule("effect", { effectKind: bad, origin: "acme/widgets" }), JSON.stringify(bad)).not.toBeNull();
+    }
     expect(hardRule("effect", { effectKind: " cache-warm ", origin: "acme/widgets" })).toBeNull();
     expect(hardRule("deploy", { target: " acme/widgets ", origin: "acme/widgets" })).toBeNull();
   });

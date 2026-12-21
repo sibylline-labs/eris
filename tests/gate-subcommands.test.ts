@@ -285,11 +285,52 @@ describe("eris gate monotone", () => {
         chmodSync(regDir, 0o755);
       }
     }
+
+    // 3. Escaping --registry path refuses with gate-surfaces-invalid rather than reading outside repo root.
+    let escapeSlug: string | undefined;
+    try {
+      await readMonotoneSides({ cwd: d, base: "main", registry: "../../outside.yml", g: liveGit({ PATH: process.env.PATH, HOME: d }) });
+    } catch (e) {
+      if (e instanceof GateFailure) escapeSlug = e.failure.slug;
+      else throw e;
+    }
+    expect(escapeSlug).toBe("gate-surfaces-invalid");
+
+    // 4. Non-regular entry (directory) sitting at a governance file path in working tree fails closed.
+    const dirRepo = repo({ ".claude/surfaces.yml": SURFACES });
+    rmSync(join(dirRepo, ".claude", "surfaces.yml"));
+    mkdirSync(join(dirRepo, ".claude", "surfaces.yml"));
+    let nonFileSlug: string | undefined;
+    try {
+      await readMonotoneSides({ cwd: dirRepo, base: "main", registry: ".claude/surfaces.yml", g: liveGit({ PATH: process.env.PATH, HOME: dirRepo }) });
+    } catch (e) {
+      if (e instanceof GateFailure) nonFileSlug = e.failure.slug;
+      else throw e;
+    }
+    expect(nonFileSlug).toBe("gate-monotone-unresolved");
+
+    // 5. Committed gitlink (160000 submodule entry) inside a registered review skill fails closed with gate-surfaces-invalid.
+    const subRepo = repo({
+      ".claude/surfaces.yml": `${SURFACES}review_skills:\n  rev:\n    checklist: checklist.md\n`,
+      "skills/rev/checklist.md": "## A1\n",
+    });
+    const fakeSub = repo({ "README.md": "sub\n" });
+    const subSha = git(fakeSub, "rev-parse", "HEAD");
+    git(subRepo, "update-index", "--add", "--cacheinfo", `160000,${subSha},skills/rev/sub`);
+    git(subRepo, "commit", "-qm", "add gitlink under skill");
+    let gitlinkSlug: string | undefined;
+    try {
+      await readMonotoneSides({ cwd: subRepo, base: "main", headRev: "HEAD", registry: ".claude/surfaces.yml", g: liveGit({ PATH: process.env.PATH, HOME: subRepo }) });
+    } catch (e) {
+      if (e instanceof GateFailure) gitlinkSlug = e.failure.slug;
+      else throw e;
+    }
+    expect(gitlinkSlug).toBe("gate-surfaces-invalid");
   });
 
-  // admits: algorithmic: malformed or overflowing audit_ttl strings in monotone comparators must fail closed to wider (and never strictly tighter) rather than comparing NaN/Infinity as tighter or same.
-  it("fails closed in classifyMonotone and isStrictlyTighterGovernance on malformed or overflowing audit_ttl", () => {
-    for (const bad of ["30x", "abc", "0d", `${"9".repeat(302)}d`]) {
+  // admits: algorithmic: malformed, precision-losing, or out-of-range audit_ttl, change_budget, and severity_floor values in monotone comparators must fail closed to wider (and never strictly tighter).
+  it("fails closed in classifyMonotone and isStrictlyTighterGovernance on malformed or overflowing audit_ttl, severity_floor, and change_budget", () => {
+    for (const bad of ["30x", "abc", "0d", "1000000000000000000d", `${"9".repeat(302)}d`]) {
       const rows = classifyMonotone(
         { registry: { surfaces: { auth: { paths: ["src/auth/**"], audit_ttl: "30d" } } }, files: new Map() },
         { registry: { surfaces: { auth: { paths: ["src/auth/**"], audit_ttl: bad as never } } }, files: new Map() },
@@ -306,6 +347,14 @@ describe("eris gate monotone", () => {
       );
       expect(strict, bad).toBe(false);
     }
+
+    const badSevBud = classifyMonotone(
+      { registry: { surfaces: { auth: { paths: ["src/auth/**"], severity_floor: "low", change_budget: 10 } } }, files: new Map() },
+      { registry: { surfaces: { auth: { paths: ["src/auth/**"], severity_floor: "unknown" as never, change_budget: 0 } } }, files: new Map() },
+      [".claude/surfaces.yml"],
+    );
+    expect(badSevBud.find((r) => r.field === "severity_floor")?.verdict).toBe("wider");
+    expect(badSevBud.find((r) => r.field === "change_budget")?.verdict).toBe("wider");
   });
 });
 

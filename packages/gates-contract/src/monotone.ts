@@ -76,8 +76,10 @@ export function neededPaths(reg: SurfacesFile | null): string[] {
 const ttlHours = (ttl: string): number => {
   if (!AUDIT_TTL.test(ttl)) return NaN;
   const ms = Number(ttl.slice(0, -1)) * (ttl.endsWith("d") ? 86_400_000 : 3_600_000);
-  return Number.isFinite(ms) && ms > 0 ? ms / 3_600_000 : NaN;
+  return Number.isSafeInteger(ms) && ms > 0 ? ms / 3_600_000 : NaN;
 };
+
+const validBudget = (b: number): number => (Number.isInteger(b) && b >= 1 ? b : NaN);
 
 const cmp = (base: number, head: number, lowerIsTighter: boolean): MonotoneVerdict => {
   if (!Number.isFinite(base) || !Number.isFinite(head)) return "wider";
@@ -135,11 +137,14 @@ export function classifySurface(name: string, base: SurfaceEntry, head: SurfaceE
   const ttlB = base.audit_ttl ?? DEFAULT_AUDIT_TTL;
   const ttlH = head.audit_ttl ?? DEFAULT_AUDIT_TTL;
   rows.push(at("audit_ttl", cmp(ttlHours(ttlB), ttlHours(ttlH), true), `${shown(base.audit_ttl, DEFAULT_AUDIT_TTL)} -> ${shown(head.audit_ttl, DEFAULT_AUDIT_TTL)}`));
-  const budB = base.change_budget ?? DEFAULT_CHANGE_BUDGET;
-  const budH = head.change_budget ?? DEFAULT_CHANGE_BUDGET;
+  const budB = validBudget(base.change_budget ?? DEFAULT_CHANGE_BUDGET);
+  const budH = validBudget(head.change_budget ?? DEFAULT_CHANGE_BUDGET);
   rows.push(at("change_budget", cmp(budB, budH, true), `${shown(base.change_budget, DEFAULT_CHANGE_BUDGET)} -> ${shown(head.change_budget, DEFAULT_CHANGE_BUDGET)}`));
   // SEVERITY_FLOORS runs critical..low, so a larger index is a lower floor, which grades more findings.
-  const rank = (s: string): number => (SEVERITY_FLOORS as readonly string[]).indexOf(s);
+  const rank = (s: string): number => {
+    const idx = (SEVERITY_FLOORS as readonly string[]).indexOf(s);
+    return idx < 0 ? NaN : idx;
+  };
   const sevB = rank(base.severity_floor ?? DEFAULT_SEVERITY_FLOOR);
   const sevH = rank(head.severity_floor ?? DEFAULT_SEVERITY_FLOOR);
   rows.push(at("severity_floor", cmp(sevB, sevH, false), `${shown(base.severity_floor, DEFAULT_SEVERITY_FLOOR)} -> ${shown(head.severity_floor, DEFAULT_SEVERITY_FLOOR)}`));

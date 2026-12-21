@@ -131,8 +131,9 @@ async function runDigest(args: string[], ctx: VerbContext, defaults: GateDefault
   const fl = a.flags;
   const since = fl["--since"] ?? "24h";
   const sinceMs = ttlMs(since);
-  if (!Number.isFinite(sinceMs)) refuse(ctx, `surface digest: --since ${since}: not <n>h or <n>d`, "surface digest");
+  if (!Number.isSafeInteger(sinceMs)) refuse(ctx, `surface digest: --since ${since}: not <n>h or <n>d`, "surface digest");
   const v = await verbFor(ctx, defaults, deps);
+  if (Number.isNaN(new Date(v.now.getTime() - sinceMs).getTime())) refuse(ctx, `surface digest: --since ${since}: exceeds supported date range`, "surface digest");
   const registry = fl["--registry"] ?? DEFAULT_REGISTRY;
   const file = resolve(v.cwd, registry);
   let text: string;

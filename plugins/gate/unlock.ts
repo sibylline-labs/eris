@@ -217,8 +217,10 @@ export interface UnlockInput {
   readonly base: string;
   /** The PR head the receipts must be bound to: omitted defaults to the checkout's HEAD. */
   readonly headSha?: string | undefined;
-  /** The pull request number: verifies HEAD matches the PR head via `gh`, and names it in a `linear-review` dispatch row (`<N>` when absent). */
+  /** The pull request number: verifies HEAD matches the PR head via `gh` (unless `prHeadVerified` is set by a trusted CI event alongside `headSha`), binds `linear-review` receipts to this PR, and names it in dispatch rows (`<N>` when absent). */
   readonly pr?: number | undefined;
+  /** True only when a trusted caller (e.g. `eris gate ci` reading GitHub's `pull_request` event) already coupled `pr` and `headSha`; `verifiedHeadSha` still verifies `headSha` against the checkout. */
+  readonly prHeadVerified?: boolean | undefined;
   /** The registry path, relative to the repo root. */
   readonly registry: string;
   /** True when `--registry` was passed explicitly; refuses instead of reading a missing path as "no registry". */
@@ -276,6 +278,12 @@ export function unlockBar(
   return { gates: [...new Set([...own, ...review.filter((g) => !held.has(baseOf(g))), ...ALWAYS_UNLOCK_GATES])], unlisted: repo === undefined };
 }
 
+/** Maximum allowed clock skew (5 min) when `audit.at` sits ahead of `now`; further future timestamps fail closed to `stale`. */
+const MAX_CLOCK_SKEW_MS = 300_000;
+
+/** Invisible format/control characters stripped before tokenizing an effect kind so embedded chars never split a destructive keyword. */
+const INVISIBLE_CHARS = /[\p{Cf}\p{Cc}\u034F]/gu;
+
 /** The hard rule that keeps this action with a human whatever the evidence, or null. */
 export function hardRule(action: UnlockAction, facts: { readonly target?: string | undefined; readonly effectKind?: string | undefined; readonly origin: string | null }): string | null {
   if (action === "deploy") {
@@ -285,27 +293,36 @@ export function hardRule(action: UnlockAction, facts: { readonly target?: string
     }
   }
   if (action === "effect") {
-    const kind = facts.effectKind?.trim();
-    const hit = (kind ?? "").split("-").find((seg) => (DATA_DESTROYING as readonly string[]).includes(seg));
-    if (kind === undefined || isBlankGrant(kind) || hit !== undefined) {
-      return `effect ${kind !== undefined && !isBlankGrant(kind) ? kind : "(no --effect-kind)"}: a data-destroying effect never unlocks`;
+    const raw = facts.effectKind?.trim();
+    const cleaned = raw === undefined ? undefined : raw.normalize("NFKC").replace(INVISIBLE_CHARS, "").trim();
+    const tokens =
+      cleaned === undefined
+        ? []
+        : cleaned
+            .replace(/([a-z0-9])([A-Z])/g, "$1-$2")
+            .toLowerCase()
+            .split(/[^a-z0-9]+/)
+            .filter(Boolean);
+    const hit = tokens.find((seg) => (DATA_DESTROYING as readonly string[]).includes(seg));
+    if (cleaned === undefined || cleaned === "" || hit !== undefined) {
+      return `effect ${cleaned !== undefined && cleaned !== "" ? cleaned : "(no --effect-kind)"}: a data-destroying effect never unlocks`;
     }
   }
   return null;
 }
 
-/** `30d` / `720h` in milliseconds, or `NaN` when `ttl` does not match `AUDIT_TTL` or overflows finite numbers. */
+/** `30d` / `720h` in milliseconds, or `NaN` when `ttl` does not match `AUDIT_TTL` or exceeds safe integer precision. */
 export function ttlMs(ttl: string): number {
   if (!AUDIT_TTL.test(ttl)) return NaN;
   const n = Number(ttl.slice(0, -1));
   const ms = n * (ttl.endsWith("h") ? 3_600_000 : 86_400_000);
-  return Number.isFinite(ms) && ms > 0 ? ms : NaN;
+  return Number.isSafeInteger(ms) && ms > 0 ? ms : NaN;
 }
 
-/** Whether `ageMs` exceeds `ttl` or either value is non-finite / malformed (fail-closed to stale). */
+/** Whether `ageMs` exceeds `ttl`, sits past allowed clock skew in the future, or either value is non-finite / malformed (fail-closed to stale). */
 function isAuditStale(ageMs: number, ttl: string): boolean {
   const limit = ttlMs(ttl);
-  return !Number.isFinite(ageMs) || !Number.isFinite(limit) || limit <= 0 || ageMs > limit;
+  return !Number.isFinite(ageMs) || ageMs < -MAX_CLOCK_SKEW_MS || !Number.isFinite(limit) || limit <= 0 || ageMs > limit;
 }
 
 function unresolved(what: string, fix = "Check out the PR with fetch-depth: 0 so its base and head commits are present."): never {
@@ -609,17 +626,24 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
   }
   let expectedHead = input.headSha;
   if (input.pr !== undefined) {
+    if (!Number.isSafeInteger(input.pr) || input.pr <= 0) {
+      return unresolved(`--pr ${input.pr}: not a positive pull request number`, "Pass --pr <N> with a valid pull request number.");
+    }
     if (input.headSha !== undefined && !SHA_40.test(input.headSha)) {
       return unresolved(`head ${input.headSha}: not a full 40-hex commit sha`);
     }
-    const prHead = await resolvePrHead(g, top, input.pr);
-    if (input.headSha !== undefined && input.headSha.toLowerCase() !== prHead) {
-      return unresolved(
-        `--head-sha ${input.headSha.slice(0, 12)} does not match PR #${input.pr} head ${prHead.slice(0, 12)}`,
-        `Run from the PR #${input.pr} head (gh pr checkout ${input.pr}) or omit --head-sha to verify against the PR head.`,
-      );
+    if (input.prHeadVerified === true && input.headSha !== undefined) {
+      expectedHead = input.headSha.toLowerCase();
+    } else {
+      const prHead = await resolvePrHead(g, top, input.pr);
+      if (input.headSha !== undefined && input.headSha.toLowerCase() !== prHead) {
+        return unresolved(
+          `--head-sha ${input.headSha.slice(0, 12)} does not match PR #${input.pr} head ${prHead.slice(0, 12)}`,
+          `Run from the PR #${input.pr} head (gh pr checkout ${input.pr}) or omit --head-sha to verify against the PR head.`,
+        );
+      }
+      expectedHead = prHead;
     }
-    expectedHead = prHead;
   }
   const head = expectedHead === undefined ? checkout : await verifiedHeadSha(g, top, expectedHead, checkout, tip, input.pr);
   const committed = await changedBetween(g, top, fork, "HEAD");

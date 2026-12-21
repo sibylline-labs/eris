@@ -134,8 +134,10 @@ export interface UnlockInput {
     readonly base: string;
     /** The PR head the receipts must be bound to: omitted defaults to the checkout's HEAD. */
     readonly headSha?: string | undefined;
-    /** The pull request number: verifies HEAD matches the PR head via `gh`, and names it in a `linear-review` dispatch row (`<N>` when absent). */
+    /** The pull request number: verifies HEAD matches the PR head via `gh` (unless `prHeadVerified` is set by a trusted CI event alongside `headSha`), binds `linear-review` receipts to this PR, and names it in dispatch rows (`<N>` when absent). */
     readonly pr?: number | undefined;
+    /** True only when a trusted caller (e.g. `eris gate ci` reading GitHub's `pull_request` event) already coupled `pr` and `headSha`; `verifiedHeadSha` still verifies `headSha` against the checkout. */
+    readonly prHeadVerified?: boolean | undefined;
     /** The registry path, relative to the repo root. */
     readonly registry: string;
     /** True when `--registry` was passed explicitly; refuses instead of reading a missing path as "no registry". */
@@ -187,7 +189,7 @@ export declare function hardRule(action: UnlockAction, facts: {
     readonly effectKind?: string | undefined;
     readonly origin: string | null;
 }): string | null;
-/** `30d` / `720h` in milliseconds, or `NaN` when `ttl` does not match `AUDIT_TTL` or overflows finite numbers. */
+/** `30d` / `720h` in milliseconds, or `NaN` when `ttl` does not match `AUDIT_TTL` or exceeds safe integer precision. */
 export declare function ttlMs(ttl: string): number;
 /**
  * The registry committed at `rev`, decoded; null only when `rev`'s tree has no such path. Any other git

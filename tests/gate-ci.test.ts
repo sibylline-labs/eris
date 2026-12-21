@@ -531,6 +531,38 @@ describe("eris gate ci: PR-scoped blocking asks", () => {
     expect(heldIssue.out).toContain("@asks\topen\t1\n");
     expect(heldIssue.err).toContain("ask_issue_wide");
   });
+
+  // admits: integration: eris gate ci must forward pull_request.number into checkUnlock so cross-PR linear-review receipts fail closed in CI and matching PR receipts unlock without calling gh.
+  it("enforces linear-review PR-number binding inside gate ci unlock leg using pull_request.number", async () => {
+    settings = ci({ check_profile_in_ci: "off" });
+    bundle = {
+      ...BUNDLE,
+      postures: {
+        ci: {
+          ...BUNDLE.postures.ci!,
+          policy: { ...BUNDLE.postures.ci!.policy, signoff: { "one-way": "human", "two-way": "self", unlock: "on", raise: { auth: { merge: ["linear-review"] } } } },
+        },
+      },
+    };
+    const { d, head, base } = shop();
+    put("ABC-1", reviewed(bound("adversarial-review", head), { dir: d, base, head, surface: "auth" }));
+    put("ABC-1", bound("posture-check", head));
+    put("ABC-1", fileReceipt("linear-review", "ABC-1", { evidence: [text(`pr: 7 @ ${head}`), text("findings: 0 open")] }));
+    ledger(head);
+
+    // Pull request 8 must reject pull request 7's linear-review receipt and dispatch for pull request 8.
+    const wrongPr = await gateCi(d, event(head, base, { number: 8, repo: "acme/shop" }));
+    expect(wrongPr.code).toBe(3);
+    expect(wrongPr.out).toContain("linear-review\tstale-head\tPASS\n");
+    expect(wrongPr.out).toContain("@dispatch\tlinear-review\teris gate linear-review --issue ABC-1 --pr 8\n");
+    expect(wrongPr.out).toContain("@ci\tunlock\tfail\n");
+
+    // Pull request 7 passes cleanly without invoking gh.
+    const rightPr = await gateCi(d, event(head, base, { number: 7, repo: "acme/shop" }));
+    expect(rightPr.code).toBe(0);
+    expect(rightPr.out).toContain("linear-review\tpass\tPASS\n");
+    expect(rightPr.out).toContain("@unlock\tunlocked\tmerge\n@ci\tunlock\tpass\n");
+  });
 });
 
 describe("the GET-only guard", () => {

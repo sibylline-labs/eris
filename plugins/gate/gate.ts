@@ -624,10 +624,11 @@ async function runCheck(rows: GateRows, args: string[], ctx: VerbContext, defaul
     if (!(UNLOCK_ACTIONS as readonly string[]).includes(action)) refuse(rows, ctx, `gate check: --unlock ${action}: not merge, deploy or effect`, "gate check");
     const target = fl["--target"]?.trim();
     const effectKind = fl["--effect-kind"]?.trim();
-    if (action === "deploy" && (target === undefined || isBlankGrant(target))) {
+    const hasInvisible = (s: string) => /[\p{Cf}\p{Cc}\u034F]/u.test(s);
+    if (action === "deploy" && (target === undefined || isBlankGrant(target) || hasInvisible(target))) {
       refuse(rows, ctx, "gate check: --unlock deploy needs --target <owner/repo> (the repo that owns the deployed system)", "gate check");
     }
-    if (action === "effect" && (effectKind === undefined || isBlankGrant(effectKind))) {
+    if (action === "effect" && (effectKind === undefined || isBlankGrant(effectKind) || hasInvisible(effectKind))) {
       refuse(rows, ctx, "gate check: --unlock effect needs --effect-kind <kind>", "gate check");
     }
     const unlockPr = fl["--pr"];
