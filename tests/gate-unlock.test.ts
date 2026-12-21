@@ -987,7 +987,23 @@ describe("gate check --unlock", () => {
     expect(digCode).toBe(1);
     expect(digErr).toContain("slug: gate-usage");
 
-    // Overflowing audit_ttl in surfaces.yml (matches AUDIT_TTL regex but overflows finite ms) must read @baseline stale.
+    // Schema-level AuditTtl safe-integer millisecond bound: accepts max safe days/hours and rejects overflow at decode.
+    const withTtl = (ttl: string) => `surfaces:\n  auth:\n    paths: ["src/auth/**"]\n    audit_ttl: ${ttl}\n`;
+    const maxDays = Math.floor(Number.MAX_SAFE_INTEGER / 86_400_000);
+    const maxHours = Math.floor(Number.MAX_SAFE_INTEGER / 3_600_000);
+    for (const okTtl of ["1h", "30d", "720h", `${maxDays}d`, `${maxHours}h`]) {
+      expect(validateSurfacesYaml(withTtl(okTtl)).ok, okTtl).toBe(true);
+    }
+    for (const badTtl of [`${maxDays + 1}d`, `${maxHours + 1}h`, "1000000000000000000d", `${"9".repeat(302)}d`, `${"9".repeat(305)}h`]) {
+      expect(validateSurfacesYaml(withTtl(badTtl)).ok, badTtl).toBe(false);
+    }
+    const withBudget = (b: string) => `surfaces:\n  auth:\n    paths: ["src/auth/**"]\n    change_budget: ${b}\n`;
+    expect(validateSurfacesYaml(withBudget(String(Number.MAX_SAFE_INTEGER))).ok).toBe(true);
+    for (const badBudget of [String(Number.MAX_SAFE_INTEGER + 1), "1e308", "0", "-1"]) {
+      expect(validateSurfacesYaml(withBudget(badBudget)).ok, badBudget).toBe(false);
+    }
+
+    // Overflowing audit_ttl in surfaces.yml now fails closed at schema decode (gate-surfaces-invalid) before reaching baseline evaluation.
     const fOverflow = makeRepoWithSurface("ttl-overflow");
     const hugeTtl = `${"9".repeat(302)}d`;
     git(fOverflow.repo, ["checkout", "main"]);
@@ -1002,23 +1018,13 @@ describe("gate check --unlock", () => {
     writeFileSync(join(fOverflow.repo, "src/auth/login.ts"), "export const v = 9;\n");
     git(fOverflow.repo, ["add", "src/auth/login.ts"]);
     git(fOverflow.repo, ["commit", "-m", "touch auth overflow"]);
-    const headOverflow = git(fOverflow.repo, ["rev-parse", "HEAD"]);
-    const regArt = { _tag: "git", repo: "acme/widgets", ref: "feat-overflow", commit: headOverflow, path: ".claude/surfaces.yml", sha256: sha256Hex(readFileSync(join(fOverflow.repo, ".claude", "surfaces.yml"))) };
-    const loginArt = { _tag: "git", repo: "acme/widgets", ref: "feat-overflow", commit: headOverflow, path: "src/auth/login.ts", sha256: sha256Hex(readFileSync(join(fOverflow.repo, "src/auth/login.ts"))) };
-    store = {};
-    clock = 0;
-    seedReceipt(LEDGER, "audit-surfaces", regArt);
-    seedReceipt(ISSUE, "posture-check", loginArt);
-    seedReceipt(LEDGER, "unlocked-merge", regArt, {
-      evidence: [{ kind: "text", content: `unlocked one-way: merge\nsurface: auth\nissue: ${ISSUE} head: ${headOverflow}`, sha256: sha256Hex(`unlocked one-way: merge\nsurface: auth\nissue: ${ISSUE} head: ${headOverflow}`) }],
-    });
     const overflowRes = await runGate(
       ["check", "--issue", ISSUE, "--unlock", "merge", "--base", baseOverflow, "--doctrine", fOverflow.doctrineFile],
       {},
       { cwd: fOverflow.repo },
     );
     expect(overflowRes.code).toBe(3);
-    expect(overflowRes.out).toContain("@baseline\tstale\tauth\n");
+    expect(overflowRes.err).toContain("slug: gate-surfaces-invalid");
     expect(overflowRes.out).not.toContain("@baseline\tfresh\tauth\n");
   });
 
@@ -1051,8 +1057,8 @@ describe("gate check --unlock", () => {
       expect(hardRule("deploy", { target: blank, origin: "acme/widgets" }), `hardRule deploy ${JSON.stringify(blank)}`).toContain("(no --target)");
     }
 
-    // Embedded invisible chars and punctuation-only effect kinds must refuse at CLI validation too.
-    for (const badCliEffect of ["\u200bdrop", "---", "___"]) {
+    // Embedded invisible/non-ASCII chars, Variation Selectors, Hangul fillers, homoglyphs, and punctuation-only effect kinds must refuse at CLI validation too.
+    for (const badCliEffect of ["\u200bdrop", "---", "___", "db\uFE0Fpurge", "d\u3164rop", "dr\u043ep", "drop\u0301table", "destroy\u0000data"]) {
       const invEffect = await runGate(
         ["check", "--issue", ISSUE, "--unlock", "effect", "--base", f.baseSha, "--effect-kind", badCliEffect, "--doctrine", f.doctrineFile],
         {},
@@ -1070,9 +1076,51 @@ describe("gate check --unlock", () => {
     expect(invDeploy.code).toBe(1);
     expect(invDeploy.err).toContain("slug: gate-usage");
 
-    // Padded, mixed-case, alternate-delimiter, camelCase, acronym+PascalCase, punctuation-only, combining-mark, and invisible-char effectKinds must fail closed.
-    for (const bad of [" table-drop ", "DROP-table", "drop_table", "db.truncate", "delete all", "wipeAll", "SQLDropTable", "DBDelete", "DROPTable", "---", "___", "\u200bdrop", "d\u200brop-table", "delete\ufeff", "d\u0301rop-table", "de\u0301lete", "d\u00e9lete", "w\u0300ipeAll"]) {
+    // Padded, mixed-case, alternate-delimiter, camelCase, acronym+PascalCase, punctuation-only, combining-mark, Variation Selector, Hangul/Braille filler, non-ASCII space, homoglyph, and invisible/control-char effectKinds must fail closed.
+    for (const bad of [
+      " table-drop ",
+      "DROP-table",
+      "drop_table",
+      "db.truncate",
+      "delete all",
+      "wipeAll",
+      "SQLDropTable",
+      "DBDelete",
+      "DROPTable",
+      "---",
+      "___",
+      "\u200bdrop",
+      "d\u200brop-table",
+      "delete\ufeff",
+      "d\u0301rop-table",
+      "de\u0301lete",
+      "d\u00e9lete",
+      "w\u0300ipeAll",
+      "db\u034Fpurge",
+      "destroy\u0000data",
+      "cache\u200Bwarm",
+      "cache\u034Fwarm",
+      "cache\nwarm",
+      "\uFEFFcache-warm",
+      "db\uFE0Fpurge",
+      "drop\uFE00table",
+      "drop\u{E0100}table",
+      "d\u3164rop",
+      "d\u115Frop",
+      "d\u1160rop",
+      "d\uFFA0rop",
+      "d\u2800rop",
+      "d\u200Arop",
+      "d\u00A0rop",
+      "drop\u0301table",
+      "drop\u17B4table",
+      "drop\u180Btable",
+      "dr\u043ep",
+    ]) {
       expect(hardRule("effect", { effectKind: bad, origin: "acme/widgets" }), JSON.stringify(bad)).not.toBeNull();
+    }
+    for (const badDeploy of ["\u200bacme/widgets", "acme/\u034Fwidgets", "acme/widgets\u0000", "\uFEFFacme/widgets"]) {
+      expect(hardRule("deploy", { target: badDeploy, origin: "acme/widgets" }), JSON.stringify(badDeploy)).not.toBeNull();
     }
     expect(hardRule("effect", { effectKind: " cache-warm ", origin: "acme/widgets" })).toBeNull();
     expect(hardRule("deploy", { target: " acme/widgets ", origin: "acme/widgets" })).toBeNull();
@@ -1172,12 +1220,21 @@ describe("gate check --unlock", () => {
     git(regRepo.repo, ["add", "README.md"]);
     git(regRepo.repo, ["commit", "-m", "docs only"]);
     const regSurfaceFree = await runGate(
-      ["check", "--issue", ISSUE, "--unlock", "effect", "--base", regRepo.baseSha, "--effect-kind", "d\u0301rop-table", "--doctrine", regRepo.doctrineFile],
+      ["check", "--issue", ISSUE, "--unlock", "effect", "--base", regRepo.baseSha, "--effect-kind", "drop-table", "--doctrine", regRepo.doctrineFile],
       {},
       { cwd: regRepo.repo },
     );
     expect(regSurfaceFree.code).toBe(3);
     expect(regSurfaceFree.out).toContain("@unlock\tnever\teffect\n");
     expect(regSurfaceFree.err).toContain("data-destroying-effect");
+
+    // Non-ASCII combining-mark effect kind is refused even earlier at CLI printable-ASCII validation (exit 1, gate-usage).
+    const regNonAscii = await runGate(
+      ["check", "--issue", ISSUE, "--unlock", "effect", "--base", regRepo.baseSha, "--effect-kind", "d\u0301rop-table", "--doctrine", regRepo.doctrineFile],
+      {},
+      { cwd: regRepo.repo },
+    );
+    expect(regNonAscii.code).toBe(1);
+    expect(regNonAscii.err).toContain("slug: gate-usage");
   });
 });

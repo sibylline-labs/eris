@@ -40,7 +40,7 @@ import {
   U_CLASS_CEILING,
   UNLOCK_GATE,
 } from "eris/gates-contract";
-import { fromOutcome, nodeRunner, ok, readArgs, renderFailureBlock, type VerbContext, type VerbHandler } from "../../src/cli/gateway";
+import { nodeRunner, ok, readArgs, renderFailureBlock, type VerbContext, type VerbHandler } from "../../src/cli/gateway";
 import { GateFailure } from "./failure";
 import { doctrineFileOf, type GateDeps, resolveActorWith } from "./gate";
 import { liveGit } from "./git";
@@ -79,7 +79,13 @@ async function runForGate<A>(eff: Effect.Effect<A, ErisError>): Promise<A> {
   const err = Cause.findErrorOption(exit.cause);
   if (err._tag !== "Some") throw Cause.squash(exit.cause);
   const e = err.value;
-  throw new GateFailure({ slug: String(e.slug), what: e.what, fix: e.fix ?? "", docs: e.docs ?? `docs/ERRORS.md#${String(e.slug)}`, exit: e.exitCode === 2 ? 2 : 3 });
+  throw new GateFailure({
+    slug: String(e.slug),
+    what: e.what,
+    fix: e.fix ?? "",
+    docs: e.docs ?? `docs/ERRORS.md#${String(e.slug)}`,
+    exit: e.exitCode === 1 ? 1 : e.exitCode === 2 ? 2 : 3,
+  });
 }
 
 /** The door-class ladder file as Draft 2020-12 JSON Schema, plus the class grammar and default rungs. */
@@ -173,7 +179,8 @@ Print a gate file contract as JSON Schema (Draft 2020-12).
 const MONOTONE_USAGE = `Usage: ${line("gate monotone")}
 
 Compare .claude/surfaces.yml, its vocabularies, its review skills and every
-JSON file the root eris.yaml lists under ratchets: at --base against HEAD.
+JSON file the root eris.yaml lists under ratchets: at the merge-base of
+--base and HEAD against the working tree (untracked files included).
 Tightening exits 0; widening exits 3 unless --issue has a passing
 human-granted surface-widen receipt naming the widened rows.
 
@@ -194,7 +201,8 @@ const checkOfflineTree = (defaults: GateDefaults, deps: GateDeps) =>
   fn("Gate.checkOfflineTree")(function* (ctx: VerbContext, issue?: string) {
     if (defaults.pulled === undefined) return null;
     const req = { ...(deps.cwd !== undefined ? { cwd: deps.cwd } : {}), ...(deps.home !== undefined ? { home: deps.home } : {}), ...(issue !== undefined ? { issue } : {}) };
-    return yield* fromOutcome(yield* Effect.promise(() => defaults.pulled!(ctx, req)));
+    const outcome = yield* Effect.promise(() => defaults.pulled!(ctx, req));
+    return outcome.ok ? outcome.value : yield* Effect.fail(toErisError(outcome.failure));
   });
 
 /** Build-level options for `remediateHandler`. */
@@ -292,7 +300,7 @@ export function monotoneHandler(defaults: GateDefaults = {}, deps: GateDeps = {}
     if (a === null) return 0;
     const f = a.flags;
     if (f["--base"] === undefined) return refuseUsage(ctx, "gate monotone: missing --base", "gate monotone");
-    yield* offline(ctx);
+    yield* offline(ctx, f["--issue"]);
     yield* Effect.tryPromise({
       try: () =>
         judgeGateMonotone(

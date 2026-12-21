@@ -307,7 +307,7 @@ const ROWS = {
       b("--ids", "Append each gate row's receipt comment id (or -) as a 4th TSV column"),
       f("--burden", "A rubric of the evidence the changed surfaces owe (needs --base)", "rubric.yaml"),
       v("--base", "The ref changes are measured from (--burden, frontend roots, a computed impact); origin/main by default", "ref"),
-      v("--pr", "Also read the open blocking asks bound to this pull request; with --unlock, verify HEAD matches the PR head and name it in a linear-review dispatch", "N"),
+      v("--pr", "Also read the open blocking asks bound to this pull request; with --unlock, verify HEAD matches the PR head and bind linear-review receipts (required when linear-review sits in the bar)", "N"),
       b("--asks", "Print the open blocking asks bound to the issue"),
       b("--dry-run", "Print the skips a profile would record and record nothing"),
       v("--effort", "The least review effort a report must record", "low|medium|high|xhigh|max"),

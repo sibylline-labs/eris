@@ -88,7 +88,7 @@ function isStrictlyTighterAddedSurface(spec: SurfaceEntry | undefined): boolean 
   const defaultTtl = ttlHours(DEFAULT_AUDIT_TTL);
   if (!Number.isFinite(addedTtl) || !Number.isFinite(defaultTtl) || addedTtl > defaultTtl) return false;
   const budget = spec.change_budget ?? DEFAULT_CHANGE_BUDGET;
-  if (!Number.isInteger(budget) || budget < 1 || budget > DEFAULT_CHANGE_BUDGET) return false;
+  if (!Number.isSafeInteger(budget) || budget < 1 || budget > DEFAULT_CHANGE_BUDGET) return false;
   return spec.paths.length > 0 && spec.paths.every(isSafeSurfaceGlob);
 }
 
@@ -359,7 +359,7 @@ export async function readMonotoneSides(input: {
   const failed = (what: string) => unresolved(what, "Re-run; check 'git status' works in this checkout.");
   const canonicalGitPath = (path: string): string | null => {
     const norm = posix.normalize(path);
-    return norm === "" || norm === "." || norm.startsWith("/") || norm === ".." || norm.startsWith("../") ? null : norm;
+    return norm === "" || norm === "." || norm.startsWith("/") || norm.endsWith("/") || norm === ".." || norm.startsWith("../") ? null : norm;
   };
   const atRevBytes = async (rev: string, path: string): Promise<{ readonly kind: "absent" } | { readonly kind: "symlink"; readonly target: string } | { readonly kind: "bytes"; readonly bytes: Buffer }> => {
     const norm = canonicalGitPath(path);
@@ -368,10 +368,15 @@ export async function readMonotoneSides(input: {
     if (!ok(ls)) return failed(`git ls-tree ${rev} -- ${norm} failed`);
     const entry = ls.stdout.toString("utf8").split("\0")[0] ?? "";
     if (entry === "") return { kind: "absent" };
-    if (!entry.includes(" blob ")) return failed(`${norm} (${rev}) is not a regular file`);
+    const tab = entry.indexOf("\t");
+    if (tab === -1) return failed(`unexpected git ls-tree output for ${norm} (${rev})`);
+    const header = entry.slice(0, tab);
+    if (!/^(?:100644|100755|120000) blob [0-9a-f]{40,}$/.test(header) || entry.slice(tab + 1) !== norm) {
+      return failed(`${norm} (${rev}) is not a regular file`);
+    }
     const shownBlob = await run(g, top, ["show", `${rev}:${norm}`]);
     if (!ok(shownBlob)) return failed(`git show ${rev}:${norm} failed`);
-    return entry.startsWith("120000 ") ? { kind: "symlink", target: shownBlob.stdout.toString("utf8") } : { kind: "bytes", bytes: shownBlob.stdout };
+    return header.startsWith("120000 ") ? { kind: "symlink", target: shownBlob.stdout.toString("utf8") } : { kind: "bytes", bytes: shownBlob.stdout };
   };
   const atRev = async (rev: string, path: string): Promise<FileState> => {
     const r = await atRevBytes(rev, path);
