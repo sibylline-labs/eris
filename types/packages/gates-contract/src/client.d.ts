@@ -377,6 +377,7 @@ export declare const AskRow: Schema.Struct<{
     readonly binds: Schema.Struct<{
         readonly issue: Schema.String;
         readonly pr: Schema.optionalKey<Schema.Number>;
+        readonly repo: Schema.optionalKey<Schema.String>;
     }>;
 }>;
 export type AskRow = typeof AskRow.Type;

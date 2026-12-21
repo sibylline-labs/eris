@@ -53,6 +53,8 @@ let seen: { method: string; path: string; search: string }[];
 let clock: number;
 let settings: GatesSettings;
 let bundle: GatesOrgBundle;
+/** What `/v1/asks` returns; filtered by `issue` query param when present. */
+let asks: Array<Record<string, unknown>> = [];
 /** What `/policy/resolve` answers for its query; null: a gateway without the route. */
 let resolver: ((query: URLSearchParams) => { status?: number; body: Record<string, unknown> }) | null;
 
@@ -73,7 +75,10 @@ async function route(method: string, url: URL): Promise<Response> {
     const issue = url.searchParams.get("issue") ?? "";
     return Response.json({ issue, receipts: store[issue] ?? [], invalid: 0, contract_version: "gates-contract/v1" });
   }
-  if (method === "GET" && url.pathname === "/v1/asks") return Response.json({ asks: [] });
+  if (method === "GET" && url.pathname === "/v1/asks") {
+    const issue = url.searchParams.get("issue");
+    return Response.json({ asks: issue === null ? asks : asks.filter((a) => (a.binds as { issue?: string }).issue === issue) });
+  }
   return Response.json({ status: 404, code: "not_found" }, { status: 404, headers: { "content-type": "application/problem+json" } });
 }
 
@@ -105,6 +110,7 @@ beforeEach(() => {
   clock = 0;
   settings = ci();
   bundle = BUNDLE;
+  asks = [];
   resolver = null;
 });
 
@@ -153,13 +159,21 @@ function shop(change: (d: string) => void = (d) => write(d, "src/auth/login.ts",
 }
 
 /** The recorded fixture event with the checkout's shas filled in, and `pr` overriding its fields. */
-function event(head: string, base: string, pr: { title?: string; ref?: string; login?: string } = {}): string {
+function event(head: string, base: string, pr: { title?: string; ref?: string; login?: string; number?: number; repo?: string } = {}): string {
   const ev = JSON.parse(readFileSync(join(REPO, "tests", "fixtures", "gate-ci", "pull_request.json"), "utf8"));
   ev.pull_request.head.sha = head;
   ev.pull_request.base.sha = base;
   if (pr.title !== undefined) ev.pull_request.title = pr.title;
   if (pr.ref !== undefined) ev.pull_request.head.ref = pr.ref;
   if (pr.login !== undefined) ev.pull_request.user.login = pr.login;
+  if (pr.number !== undefined) {
+    ev.number = pr.number;
+    ev.pull_request.number = pr.number;
+  }
+  if (pr.repo !== undefined) {
+    ev.pull_request.base.repo = { full_name: pr.repo };
+    ev.repository.full_name = pr.repo;
+  }
   const file = join(realpathSync(mkdtempSync(join(sandbox, "event-"))), "event.json");
   writeFileSync(file, JSON.stringify(ev));
   return file;
@@ -476,6 +490,40 @@ describe("eris gate ci: an untracked PR", () => {
     const r = await gateCi(d, event(head, base, { ref: "renovate/lib-2.x", title: "Update lib", login: "renovate[bot]" }));
     expect({ code: r.code, out: r.out }).toEqual({ code: 3, out: `${await policyRow()}@issue\t-\tnone\n@surface-path\tsrc/auth/login.ts\n` });
     expect(r.err).toContain("slug: gate-ci-bot-surface");
+  });
+});
+
+describe("eris gate ci: PR-scoped blocking asks", () => {
+  // admits: integration: a PR-scoped blocking ask on a multi-repo issue must not eject a sibling PR in another repo, while an ask for this PR or an issue-wide ask still blocks merge; observed through the full gate ci profile leg.
+  it("ignores blocking asks scoped to another PR or repo on the same issue, while holding on this PR's ask and issue-wide asks", async () => {
+    const { d, head, base } = shop((dir) => write(dir, "src/other.ts", "y\n"));
+    bundle = { ...BUNDLE, profiles: { ci: ["final-gates"] } };
+    put("ABC-1", bound("final-gates", head, "ABC-1", { user_impact: "U0" }));
+    const ask = (id: string, binds: Record<string, unknown>) => ({ id, question: `Hold ${id}?`, door: "one-way", blocking: true, state: "open", binds, schema: "ask@1" });
+    const ev = event(head, base, { number: 768, repo: "acme/shop" });
+
+    // Other PR number AND same PR number in another repo must not block acme/shop#768.
+    asks = [
+      ask("ask_other_pr", { issue: "ABC-1", pr: 1462, repo: "acme/api" }),
+      ask("ask_same_num_other_repo", { issue: "ABC-1", pr: 768, repo: "acme/api" }),
+    ];
+    const clear = await gateCi(d, ev);
+    expect(clear.code).toBe(0);
+    expect(clear.out).toContain("@asks\tclear\t0\n");
+
+    // Ask bound to this exact PR (acme/shop#768) blocks.
+    asks = [ask("ask_this_pr", { issue: "ABC-1", pr: 768, repo: "acme/shop" })];
+    const heldPr = await gateCi(d, ev);
+    expect(heldPr.code).toBe(3);
+    expect(heldPr.out).toContain("@asks\topen\t1\n");
+    expect(heldPr.err).toContain("ask_this_pr");
+
+    // Issue-wide ask (no binds.pr) blocks every PR on the issue.
+    asks = [ask("ask_issue_wide", { issue: "ABC-1" })];
+    const heldIssue = await gateCi(d, ev);
+    expect(heldIssue.code).toBe(3);
+    expect(heldIssue.out).toContain("@asks\topen\t1\n");
+    expect(heldIssue.err).toContain("ask_issue_wide");
   });
 });
 

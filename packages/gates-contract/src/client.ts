@@ -1036,6 +1036,7 @@ export const AskRow = Schema.Struct({
   binds: Schema.Struct({
     issue: Schema.String,
     pr: Schema.optionalKey(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(1))),
+    repo: Schema.optionalKey(Schema.String),
   }),
 });
 export type AskRow = typeof AskRow.Type;

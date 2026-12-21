@@ -23,6 +23,7 @@ const Sha = Schema.String.check(Schema.isPattern(/^[0-9a-f]{40}$/i, { expected: 
 /** The `pull_request` event fields `gate ci` reads; every other key is allowed and ignored. */
 export const PullRequestEvent = Schema.Struct({
   pull_request: Schema.Struct({
+    number: Schema.optionalKey(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(1))),
     title: Schema.String,
     head: Schema.Struct({ ref: Schema.String, sha: Sha }),
     base: Schema.Struct({ sha: Sha, repo: Schema.optionalKey(Schema.Struct({ full_name: Schema.String })) }),

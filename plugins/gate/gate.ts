@@ -38,7 +38,7 @@ import { resolveActor } from "./actor";
 import { readBurdenRubric } from "./burden";
 import { checkGates, receiptsOfListing } from "./check";
 import { GateFailure, stop, unwrap, usage } from "./failure";
-import { type Git, liveGit, memoReads } from "./git";
+import { type Git, liveGit, memoReads, originSlug } from "./git";
 import { ingressEvidence, isFloorGate, parseReplacesLines, refuseBelowFloor, replacesEvidence } from "./impact";
 import { DEFAULT_GATE_SUBCOMMAND_ROWS, type GateDefaults, type GateRows, gateRows, type PulledTree, type ReceiptLink, type ResolvedGateActor } from "./index";
 import { readLadder } from "./ladder";
@@ -682,7 +682,10 @@ async function runCheck(rows: GateRows, args: string[], ctx: VerbContext, defaul
     ...(requiredEffort !== undefined ? { requiredEffort } : {}),
     ...(headSha !== undefined || diffSha256 !== undefined || base !== undefined ? { head: { headSha, diffSha256, base } } : {}),
     now: v.now,
-    asks: { ...(prFlag !== undefined ? { pr: Number(prFlag) } : {}), json: fl["--asks"] === true },
+    asks: {
+      ...(prFlag !== undefined ? { pr: Number(prFlag), repo: (await originSlug(g, v.cwd)) ?? undefined } : {}),
+      json: fl["--asks"] === true,
+    },
   });
   return 0;
 }
