@@ -5,17 +5,25 @@
  *
  * Opens a single-use, non-delegable `sr:us:mandate:org:configure?surface=gates` root request via
  * `POST /v1/mandates/requests` with bearer-free context (`summary`, `session`, `rex_target`),
- * prints `sign_url` to stderr (launching a browser on a TTY unless `--no-open`), polls
- * `GET /v1/mandates/requests/:id/claim` with the `Redacted` `mct_` claim token in its header,
- * and returns the claimed `Redacted` `mnd_` handle in memory for a single resend PUT.
+ * verifies `sign_url` pins the expected `https:` origin before printing it to stderr (launching a
+ * detached browser on a local desktop TTY unless `--no-open`), polls
+ * `GET /v1/mandates/requests/:id/claim` with the `Redacted` `mct_` claim token in its header under
+ * a client-capped deadline, and returns the claimed `Redacted` `mnd_` handle in memory for a
+ * single resend PUT.
  *
  * Invariants:
  *  - Neither the `mct_` claim token nor the `mnd_` handle is ever unwrapped, printed, serialized,
  *    persisted, or placed in a URL here (`mandate-handle-confined`, `mandate-handle-unprinted`).
+ *  - `sign_url` must parse as a valid `https:` URL matching `expectedOrigin` (default
+ *    `new URL(GATES_APPROVE_URL).origin`) before it is printed or passed to a browser launcher.
+ *  - Poll wait time is bounded client-side by `startedAtMs + ttlSeconds * 1000` (with `ttlSeconds`
+ *    validated in `60..3600`) regardless of a server's `expires_at`.
  *  - A claim failure is never retried (only `pending` is polled).
- *  - A failure opening the request falls back to the manual `doctrine-push-needs-approval` refusal,
- *    except `mandate-contract-mismatch` (including an echoed bearer), which fails closed.
- *  - Browser launch runs best-effort with `withoutBearers(ctx.env)` and a 5 s deadline.
+ *  - Only an unavailable/unsupported request endpoint (`mandate-store-unreachable`,
+ *    `mandate-unavailable`) falls back to the manual `doctrine-push-needs-approval` refusal;
+ *    auth, entitlement, rate-limit, origin, and contract errors fail closed.
+ *  - Browser launch runs detached (`stdio: "ignore"`, `detached: true`, `unref`) with a minimal
+ *    allowlisted `browserEnv(ctx.env)` and skips SSH and headless Linux sessions.
  */
 import type * as Redacted from "effect/Redacted";
 import { type MandateScope, type VerbContext } from "../../src/cli/gateway";

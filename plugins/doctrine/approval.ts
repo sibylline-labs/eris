@@ -5,17 +5,25 @@
  *
  * Opens a single-use, non-delegable `sr:us:mandate:org:configure?surface=gates` root request via
  * `POST /v1/mandates/requests` with bearer-free context (`summary`, `session`, `rex_target`),
- * prints `sign_url` to stderr (launching a browser on a TTY unless `--no-open`), polls
- * `GET /v1/mandates/requests/:id/claim` with the `Redacted` `mct_` claim token in its header,
- * and returns the claimed `Redacted` `mnd_` handle in memory for a single resend PUT.
+ * verifies `sign_url` pins the expected `https:` origin before printing it to stderr (launching a
+ * detached browser on a local desktop TTY unless `--no-open`), polls
+ * `GET /v1/mandates/requests/:id/claim` with the `Redacted` `mct_` claim token in its header under
+ * a client-capped deadline, and returns the claimed `Redacted` `mnd_` handle in memory for a
+ * single resend PUT.
  *
  * Invariants:
  *  - Neither the `mct_` claim token nor the `mnd_` handle is ever unwrapped, printed, serialized,
  *    persisted, or placed in a URL here (`mandate-handle-confined`, `mandate-handle-unprinted`).
+ *  - `sign_url` must parse as a valid `https:` URL matching `expectedOrigin` (default
+ *    `new URL(GATES_APPROVE_URL).origin`) before it is printed or passed to a browser launcher.
+ *  - Poll wait time is bounded client-side by `startedAtMs + ttlSeconds * 1000` (with `ttlSeconds`
+ *    validated in `60..3600`) regardless of a server's `expires_at`.
  *  - A claim failure is never retried (only `pending` is polled).
- *  - A failure opening the request falls back to the manual `doctrine-push-needs-approval` refusal,
- *    except `mandate-contract-mismatch` (including an echoed bearer), which fails closed.
- *  - Browser launch runs best-effort with `withoutBearers(ctx.env)` and a 5 s deadline.
+ *  - Only an unavailable/unsupported request endpoint (`mandate-store-unreachable`,
+ *    `mandate-unavailable`) falls back to the manual `doctrine-push-needs-approval` refusal;
+ *    auth, entitlement, rate-limit, origin, and contract errors fail closed.
+ *  - Browser launch runs detached (`stdio: "ignore"`, `detached: true`, `unref`) with a minimal
+ *    allowlisted `browserEnv(ctx.env)` and skips SSH and headless Linux sessions.
  */
 
 import * as Duration from "effect/Duration";
@@ -23,14 +31,15 @@ import * as Effect from "effect/Effect";
 import type * as Redacted from "effect/Redacted";
 import * as Result from "effect/Result";
 import { type ErisError, fn } from "@sibylline-labs/hera/cli";
-import { GATES_APPROVAL_TTL_DEFAULT_S } from "eris/gates-contract";
+import { GATES_APPROVAL_TTL_DEFAULT_S, GATES_APPROVAL_TTL_MAX_S, GATES_APPROVAL_TTL_MIN_S, GATES_APPROVE_URL } from "eris/gates-contract";
 import {
+  browserEnv,
   buildMandateRequestContext,
   mandateRequestGateway,
   type MandateScope,
-  runCommand,
+  readEnv,
+  spawnDetached,
   type VerbContext,
-  withoutBearers,
 } from "../../src/cli/gateway";
 import type { PullDeps } from "./pull";
 
@@ -38,7 +47,9 @@ import type { PullDeps } from "./pull";
 export const GATES_CONFIGURE_SCOPE = "sr:us:mandate:org:configure?surface=gates" as MandateScope;
 
 const DEFAULT_POLL_MS = 2_000;
-const BROWSER_OPEN_TIMEOUT_MS = 5_000;
+const DEFAULT_SIGN_URL_ORIGIN = new URL(GATES_APPROVE_URL).origin;
+/** Request-opening failures that mean `/v1/mandates/requests` is unavailable/unsupported and may fall back to manual guidance. */
+const REQUEST_FALLBACK_SLUGS = new Set(["mandate-store-unreachable", "mandate-unavailable"]);
 
 /** A doctrine failure, including exit 124 when a passkey approval wait times out. */
 export interface ApprovalFailure {
@@ -74,10 +85,30 @@ function erisToApprovalFailure(err: ErisError): ApprovalFailure {
   };
 }
 
-function browserCommand(url: string): readonly string[] | null {
-  if (process.platform === "darwin") return ["open", url];
-  if (process.platform === "linux") return ["xdg-open", url];
+function validateSignUrl(signUrl: string, expectedOrigin: string): boolean {
+  let parsed: URL;
+  let expected: URL;
+  try {
+    parsed = new URL(signUrl);
+    expected = new URL(expectedOrigin);
+  } catch {
+    return false;
+  }
+  return parsed.protocol === "https:" && expected.protocol === "https:" && parsed.origin === expected.origin;
+}
+
+function browserCommand(url: string, platform: NodeJS.Platform): readonly string[] | null {
+  if (platform === "darwin") return ["open", url];
+  if (platform === "linux") return ["xdg-open", url];
   return null;
+}
+
+const nonEmptyEnv = (env: VerbContext["env"], key: string): boolean => (readEnv(env, key)?.trim() ?? "") !== "";
+
+function canAutoOpenBrowser(env: VerbContext["env"], platform: NodeJS.Platform): boolean {
+  if (nonEmptyEnv(env, "SSH_CONNECTION") || nonEmptyEnv(env, "SSH_CLIENT") || nonEmptyEnv(env, "SSH_TTY")) return false;
+  if (platform === "linux" && !nonEmptyEnv(env, "DISPLAY") && !nonEmptyEnv(env, "WAYLAND_DISPLAY")) return false;
+  return true;
 }
 
 const openApprovalBrowser = fn("Doctrine.openApprovalBrowser")(function* (
@@ -88,13 +119,16 @@ const openApprovalBrowser = fn("Doctrine.openApprovalBrowser")(function* (
   if (deps.noOpen === true) return;
   const tty = deps.isTTY !== undefined ? deps.isTTY() : Boolean(process.stderr.isTTY);
   if (!tty) return;
+  const platform = deps.platform ?? process.platform;
+  if (!canAutoOpenBrowser(ctx.env, platform)) return;
+  const env = browserEnv(ctx.env);
   if (deps.openBrowser !== undefined) {
-    yield* Effect.promise(() => deps.openBrowser!(url).catch(() => undefined));
+    yield* Effect.promise(() => Promise.resolve(deps.openBrowser!(url, env)).catch(() => undefined));
     return;
   }
-  const cmd = browserCommand(url);
+  const cmd = browserCommand(url, platform);
   if (cmd === null) return;
-  yield* Effect.promise(() => runCommand(cmd, { env: withoutBearers(ctx.env), timeoutMs: BROWSER_OPEN_TIMEOUT_MS }).catch(() => undefined));
+  spawnDetached(cmd, { env });
 });
 
 const obtainGatesApprovalEffect = fn("Doctrine.obtainGatesApproval")(function* (
@@ -104,13 +138,29 @@ const obtainGatesApprovalEffect = fn("Doctrine.obtainGatesApproval")(function* (
   const nowMs = () => (deps.now ?? (() => new Date()))().getTime();
   const pollMs = deps.pollMs ?? DEFAULT_POLL_MS;
   const ttlS = input.ttlSeconds ?? GATES_APPROVAL_TTL_DEFAULT_S;
+  if (!Number.isSafeInteger(ttlS) || ttlS < GATES_APPROVAL_TTL_MIN_S || ttlS > GATES_APPROVAL_TTL_MAX_S) {
+    return {
+      kind: "failed",
+      failure: {
+        slug: "mandate-contract-mismatch",
+        what: `passkey approval TTL must be an integer between ${GATES_APPROVAL_TTL_MIN_S} and ${GATES_APPROVAL_TTL_MAX_S} seconds`,
+        fix: `Set approval_ttl_seconds to an integer between ${GATES_APPROVAL_TTL_MIN_S} and ${GATES_APPROVAL_TTL_MAX_S} (or 'unset'), then re-run.`,
+        docs: "docs/ERRORS.md#mandate-contract-mismatch",
+        exit: 3,
+      },
+    } as const;
+  }
 
-  const [api, context] = yield* Effect.all([
-    mandateRequestGateway({ baseUrl: bearer.url, token: bearer.token, fetch: deps.fetch }),
-    buildMandateRequestContext({ summary: input.summary, fallbackSummary: input.fallbackSummary, env: ctx.env }),
-  ]);
+  const gw = yield* Effect.result(mandateRequestGateway({ baseUrl: bearer.url, token: bearer.token, fetch: deps.fetch }));
+  if (Result.isFailure(gw)) {
+    return { kind: "failed", failure: erisToApprovalFailure(gw.failure) } as const;
+  }
+  const api = gw.success;
+  const context = yield* buildMandateRequestContext({ summary: input.summary, fallbackSummary: input.fallbackSummary, env: ctx.env });
 
-  const exp = Math.floor(nowMs() / 1000) + ttlS;
+  const startedAtMs = nowMs();
+  const clientDeadlineMs = startedAtMs + ttlS * 1000;
+  const exp = Math.floor(startedAtMs / 1000) + ttlS;
   const opened = yield* Effect.result(
     api.requestRoot({
       terms: { exp, max_depth: 0, max_uses: 1, scopes: [GATES_CONFIGURE_SCOPE] },
@@ -119,14 +169,28 @@ const obtainGatesApprovalEffect = fn("Doctrine.obtainGatesApproval")(function* (
     }),
   );
   if (Result.isFailure(opened)) {
-    // Fail closed on echoed bearers or wire corruption; otherwise fall back to manual ERIS_GATES_APPROVAL guidance.
-    if (opened.failure.slug === "mandate-contract-mismatch") {
-      return { kind: "failed", failure: erisToApprovalFailure(opened.failure) } as const;
+    // Only fall back to manual guidance when `/v1/mandates/requests` is unavailable/unsupported; auth, entitlement, rate-limit and contract failures fail closed.
+    if (REQUEST_FALLBACK_SLUGS.has(opened.failure.slug)) {
+      return { kind: "fallback" } as const;
     }
-    return { kind: "fallback" } as const;
+    return { kind: "failed", failure: erisToApprovalFailure(opened.failure) } as const;
   }
 
   const req = opened.success;
+  const expectedOrigin = deps.signUrlOrigin ?? DEFAULT_SIGN_URL_ORIGIN;
+  if (!validateSignUrl(req.signUrl, expectedOrigin)) {
+    return {
+      kind: "failed",
+      failure: {
+        slug: "mandate-contract-mismatch",
+        what: `the mandate API returned a sign_url outside ${expectedOrigin}, so it was neither printed nor opened`,
+        fix: "Update eris ('eris update'); if it persists, the service and this client disagree on mandate-contract/v1.",
+        docs: "docs/ERRORS.md#mandate-contract-mismatch",
+        exit: 3,
+      },
+    } as const;
+  }
+
   ctx.stderr.write(`Passkey approval required. Open to sign:\n  ${req.signUrl}\nWaiting for approval...\n`);
   yield* openApprovalBrowser(req.signUrl, ctx, deps);
 
@@ -138,7 +202,7 @@ const obtainGatesApprovalEffect = fn("Doctrine.obtainGatesApproval")(function* (
     if (claimed.success._tag === "minted") {
       return { kind: "approved", mandateHandle: claimed.success.mandateHandle } as const;
     }
-    const deadlineMs = Math.min(req.expiresAt, claimed.success.expiresAt) * 1000;
+    const deadlineMs = Math.min(clientDeadlineMs, req.expiresAt * 1000, claimed.success.expiresAt * 1000);
     const remaining = deadlineMs - nowMs();
     if (remaining <= 0) {
       return {

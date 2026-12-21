@@ -13,6 +13,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, setDefaultTimeou
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { bundleChanges, computeGatesBundleSha, type GatesOrgBundle, type GatesSettings } from "eris/gates-contract";
+import { obtainGatesApproval } from "../plugins/doctrine/approval";
 import { doctrineHandler } from "../plugins/doctrine/doctrine";
 import { type PullDeps, pulledTree } from "../plugins/doctrine/pull";
 import { CliExit } from "../src/cli/ts-verb";
@@ -594,7 +595,7 @@ describe("eris doctrine push", () => {
     const nowS = Math.floor(Date.parse("2026-11-17T12:00:00.000Z") / 1000);
     liveSettings = { ...SETTINGS, approval_ttl_seconds: 900 };
     liveSha = await computeGatesBundleSha(live, liveSettings);
-    mandateFake = makeMandateFake({ orgId: ORG, now: () => nowS });
+    mandateFake = makeMandateFake({ orgId: ORG, now: () => nowS, signOrigin: "https://dash.sibylline.group" });
     mandateState = mandateGatewayState(ORG, mandateFake, LOGIN);
 
     expect((await doctrine(["pull"])).rc).toBe(0);
@@ -613,6 +614,7 @@ describe("eris doctrine push", () => {
       },
       {
         isTTY: () => true,
+        platform: "darwin",
         openBrowser: async (u) => {
           openedUrls.push(u);
         },
@@ -645,8 +647,8 @@ describe("eris doctrine push", () => {
       },
     ]);
     const req = mandateFake.requests()[0]!;
-    expect(openedUrls).toEqual([`https://dash.example/mandate/requests/${req.request_id}`]);
-    expect(r.stderr).toContain(`https://dash.example/mandate/requests/${req.request_id}`);
+    expect(openedUrls).toEqual([`https://dash.sibylline.group/mandate/requests/${req.request_id}`]);
+    expect(r.stderr).toContain(`https://dash.sibylline.group/mandate/requests/${req.request_id}`);
     expect(r.stdout).toBe(`org ${ORG}\tbundle_sha ${liveSha}\tversion 7\n`);
     expect(r.stderr).toContain("INFO widened (mandate_passkey):");
     expect(mandateState.claims.length).toBeGreaterThanOrEqual(2);
@@ -664,7 +666,7 @@ describe("eris doctrine push", () => {
   it("respects --no-open on a TTY, defaults TTL to 300s, uses OPENCODE_SESSION_ID and REX_SESSION fallbacks, and keeps --output json stdout pure JSON", async () => {
     /** When --no-open still launches a browser, default TTL drifts from 300s, or sign_url leaks into JSON stdout, scripts and headless terminals break: observed on opened URLs, request body and parsed stdout. */
     const nowS = Math.floor(Date.parse("2026-11-17T12:00:00.000Z") / 1000);
-    mandateFake = makeMandateFake({ orgId: ORG, now: () => nowS });
+    mandateFake = makeMandateFake({ orgId: ORG, now: () => nowS, signOrigin: "https://dash.sibylline.group" });
     mandateState = mandateGatewayState(ORG, mandateFake, LOGIN);
 
     expect((await doctrine(["pull"])).rc).toBe(0);
@@ -709,14 +711,14 @@ describe("eris doctrine push", () => {
     });
     const parsed = JSON.parse(r.stdout) as { pushed: boolean; auth_mode: string };
     expect(parsed).toMatchObject({ pushed: true, auth_mode: "mandate_passkey" });
-    expect(r.stderr).toContain("https://dash.example/mandate/requests/");
+    expect(r.stderr).toContain("https://dash.sibylline.group/mandate/requests/");
   });
 
   // admits: integration: verifies --no-wait skips POST /v1/mandates/requests, unavailable request endpoints fall back cleanly, timeout exits 124, hostile echoed bearers fail closed, and a refused resend PUT never loops.
   it("handles --no-wait, unavailable request fallback, timeout exit 124, hostile bearer echo, and refused resend without looping", async () => {
     /** When --no-wait still polls, an unavailable request service hides manual approval guidance, a hostile bearer echo falls back instead of failing closed, or a refused resend loops into a second request, operators lose control or secrets leak: observed across loopback request logs and exit codes. */
     const nowS = Math.floor(Date.parse("2026-11-17T12:00:00.000Z") / 1000);
-    mandateFake = makeMandateFake({ orgId: ORG, now: () => nowS });
+    mandateFake = makeMandateFake({ orgId: ORG, now: () => nowS, signOrigin: "https://dash.sibylline.group" });
     mandateState = mandateGatewayState(ORG, mandateFake, LOGIN);
 
     expect((await doctrine(["pull"])).rc).toBe(0);
@@ -730,14 +732,19 @@ describe("eris doctrine push", () => {
     expect(mandateRequestBodies).toHaveLength(0);
     expect(puts).toHaveLength(1);
 
-    // 2. Service unavailable (503) on POST /v1/mandates/requests falls back cleanly to manual refusal.
-    puts = [];
-    mandateState.fail = { status: 503, code: "mandate_unavailable" };
-    const unavailable = await doctrine(["push"]);
-    expect(unavailable.rc).toBe(3);
-    expect(slugOf(unavailable.stderr)).toBe("doctrine-push-needs-approval");
-    expect(unavailable.stderr).toContain("ERIS_GATES_APPROVAL=<handle> eris doctrine push");
-    expect(puts).toHaveLength(1);
+    // 2. Service unavailable (503) and 404 not_found on POST /v1/mandates/requests fall back cleanly to manual refusal.
+    for (const fail of [
+      { status: 503, code: "mandate_unavailable" },
+      { status: 404, code: "not_found" },
+    ]) {
+      puts = [];
+      mandateState.fail = fail;
+      const unavailable = await doctrine(["push"]);
+      expect(unavailable.rc).toBe(3);
+      expect(slugOf(unavailable.stderr)).toBe("doctrine-push-needs-approval");
+      expect(unavailable.stderr).toContain("ERIS_GATES_APPROVAL=<handle> eris doctrine push");
+      expect(puts).toHaveLength(1);
+    }
     mandateState.fail = null;
 
     // 3. Hostile server echoing claim_token inside sign_url fails closed with mandate-contract-mismatch.
@@ -773,6 +780,267 @@ describe("eris doctrine push", () => {
     expect(slugOf(refusedResend.stderr)).toBe("doctrine-push-needs-approval");
     expect(mandateRequestBodies).toHaveLength(1);
     expect(puts).toHaveLength(2);
+  });
+
+  // admits: integration: pins sign_url origin validation (default https://dash.sibylline.group, invalid port > 65535, and injectable signUrlOrigin) so hostile sign links are never printed, opened, or polled.
+  it("rejects hostile sign_url origins and invalid ports before printing, opening a browser, or polling", async () => {
+    const nowS = Math.floor(Date.parse("2026-11-17T12:00:00.000Z") / 1000);
+    expect((await doctrine(["pull"])).rc).toBe(0);
+    edit();
+    putAnswer = () => problem(403, "policy_widening_requires_passkey");
+
+    for (const badOrigin of ["https://evil.example", "https://dash.sibylline.group:99999"]) {
+      mandateFake = makeMandateFake({ orgId: ORG, now: () => nowS, signOrigin: badOrigin });
+      mandateState = mandateGatewayState(ORG, mandateFake, LOGIN);
+      const openedUrls: string[] = [];
+      const r = await doctrine(["push"], "text", {}, {
+        isTTY: () => true,
+        platform: "darwin",
+        openBrowser: async (u) => {
+          openedUrls.push(u);
+        },
+      });
+      expect(r.rc).toBe(3);
+      expect(r.stdout).toBe("");
+      expect(slugOf(r.stderr)).toBe("mandate-contract-mismatch");
+      expect(r.stderr).not.toContain(badOrigin);
+      expect(openedUrls).toEqual([]);
+      expect(mandateState.claims).toEqual([]);
+    }
+
+    // Injectable signUrlOrigin permits an alternate trusted origin in tests.
+    mandateFake = makeMandateFake({ orgId: ORG, now: () => nowS, signOrigin: "https://dash.staging.example" });
+    mandateState = mandateGatewayState(ORG, mandateFake, LOGIN);
+    putAnswer = (body) => (body.mandate_handle === undefined ? problem(403, "policy_widening_requires_passkey") : null);
+    const r = await doctrine(["push"], "text", {}, {
+      signUrlOrigin: "https://dash.staging.example",
+      sleep: async () => {
+        mandateFake!.signNext();
+      },
+    });
+    expect(r.rc).toBe(0);
+    expect(r.stderr).toContain("https://dash.staging.example/mandate/requests/");
+  });
+
+  // admits: algorithmic: verifies client-side poll deadline cap bounds a server returning year-9999 expires_at to ttlSeconds (exit 124) and invalid ttlSeconds fails closed before any network call.
+  it("caps poll deadline client-side against far-future server expires_at and rejects out-of-range ttlSeconds", async () => {
+    const nowS = Math.floor(Date.parse("2026-11-17T12:00:00.000Z") / 1000);
+    mandateFake = makeMandateFake({
+      orgId: ORG,
+      now: () => nowS,
+      signOrigin: "https://dash.sibylline.group",
+      expiresAtOverride: 253402300799,
+    });
+    mandateState = mandateGatewayState(ORG, mandateFake, LOGIN);
+
+    expect((await doctrine(["pull"])).rc).toBe(0);
+    edit();
+    putAnswer = () => problem(403, "policy_widening_requires_passkey");
+
+    let clockMs = nowS * 1000;
+    let totalSleptMs = 0;
+    const r = await doctrine(["push"], "text", {}, {
+      now: () => new Date(clockMs),
+      pollMs: 60_000,
+      sleep: async (ms) => {
+        totalSleptMs += ms;
+        clockMs += ms;
+      },
+    });
+    expect(r.rc).toBe(124);
+    expect(r.stdout).toBe("");
+    expect(slugOf(r.stderr)).toBe("mandate-request-timeout");
+    expect(totalSleptMs).toBe(300_000);
+
+    // Invalid ttlSeconds fails closed with mandate-contract-mismatch before any fetch.
+    for (const badTtl of [0, 59, 3601, Number.NaN, 120.5, -10]) {
+      let called = false;
+      const out = await obtainGatesApproval({
+        ctx: {
+          erisDir: REPO,
+          env: { PATH: process.env.PATH, HOME: home },
+          format: "text",
+          stdout: { write: () => true },
+          stderr: { write: () => true },
+        },
+        bearer: { url: `http://127.0.0.1:${server.port}`, token: LOGIN },
+        deps: {
+          fetch: (async () => {
+            called = true;
+            return new Response(null, { status: 500 });
+          }) as unknown as typeof globalThis.fetch,
+        },
+        summary: "Push Gates policy",
+        fallbackSummary: "Push Gates policy",
+        ttlSeconds: badTtl,
+      });
+      expect(out.kind).toBe("failed");
+      if (out.kind === "failed") expect(out.failure.slug).toBe("mandate-contract-mismatch");
+      expect(called).toBe(false);
+    }
+  });
+
+  // admits: integration: verifies SSH sessions and headless Linux suppress browser auto-open, while desktop sessions pass only an allowlisted env free of unrelated secrets.
+  it("suppresses browser auto-open over SSH and headless Linux, and passes only allowlisted env vars", async () => {
+    const nowS = Math.floor(Date.parse("2026-11-17T12:00:00.000Z") / 1000);
+    mandateFake = makeMandateFake({ orgId: ORG, now: () => nowS, signOrigin: "https://dash.sibylline.group" });
+    mandateState = mandateGatewayState(ORG, mandateFake, LOGIN);
+
+    const runWith = async (env: Record<string, string>, platform: NodeJS.Platform) => {
+      live = BUNDLE;
+      liveSha = await computeGatesBundleSha(live, SETTINGS);
+      expect((await doctrine(["pull"])).rc).toBe(0);
+      edit();
+      putAnswer = (body) => (body.mandate_handle === undefined ? problem(403, "policy_widening_requires_passkey") : null);
+      const calls: Array<{ url: string; env: Readonly<Record<string, string>> }> = [];
+      const r = await doctrine(["push"], "text", env, {
+        isTTY: () => true,
+        platform,
+        openBrowser: (url, childEnv) => {
+          calls.push({ url, env: childEnv });
+        },
+        sleep: async () => {
+          mandateFake!.signNext();
+        },
+      });
+      expect(r.rc).toBe(0);
+      return calls;
+    };
+
+    // SSH suppression on macOS desktop TTY
+    for (const sshEnv of [
+      { SSH_CONNECTION: "10.0.0.1 12345 10.0.0.2 22" },
+      { SSH_CLIENT: "10.0.0.1 12345 22" },
+      { SSH_TTY: "/dev/pts/0" },
+    ] as Record<string, string>[]) {
+      expect(await runWith(sshEnv, "darwin")).toEqual([]);
+    }
+
+    // Linux headless suppression (no DISPLAY and no WAYLAND_DISPLAY)
+    expect(await runWith({}, "linux")).toEqual([]);
+
+    // Linux desktop with DISPLAY opens and receives ONLY allowlisted env keys
+    const linuxCalls = await runWith(
+      {
+        DISPLAY: ":0",
+        WAYLAND_DISPLAY: "wayland-0",
+        LANG: "en_US.UTF-8",
+        LC_ALL: "en_US.UTF-8",
+        XDG_RUNTIME_DIR: "/run/user/1000",
+        DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/1000/bus",
+        BROWSER: "firefox",
+        TMPDIR: "/var/tmp/custom",
+        USER: "alice",
+        GH_TOKEN: "ghp_secret",
+        ERIS_MANDATE: APPROVAL,
+        AWS_SECRET_ACCESS_KEY: "aws_secret",
+        ANTHROPIC_API_KEY: "sk-ant-secret",
+        ERIS_YAKS_TOKEN: LOGIN,
+      },
+      "linux",
+    );
+    expect(linuxCalls).toHaveLength(1);
+    const passedEnv = linuxCalls[0]!.env;
+    expect(passedEnv.DISPLAY).toBe(":0");
+    expect(passedEnv.WAYLAND_DISPLAY).toBe("wayland-0");
+    expect(passedEnv.LANG).toBe("en_US.UTF-8");
+    expect(passedEnv.LC_ALL).toBe("en_US.UTF-8");
+    expect(passedEnv.XDG_RUNTIME_DIR).toBe("/run/user/1000");
+    expect(passedEnv.DBUS_SESSION_BUS_ADDRESS).toBe("unix:path=/run/user/1000/bus");
+    expect(passedEnv.BROWSER).toBe("firefox");
+    expect(passedEnv.TMPDIR).toBe("/var/tmp/custom");
+    expect(passedEnv.USER).toBe("alice");
+    expect(passedEnv.HOME).toBe(home);
+    for (const forbidden of ["GH_TOKEN", "ERIS_MANDATE", "AWS_SECRET_ACCESS_KEY", "ANTHROPIC_API_KEY", "ERIS_YAKS_TOKEN"]) {
+      expect(passedEnv[forbidden]).toBeUndefined();
+    }
+  });
+
+  // admits: integration: proves concurrent bundle_sha drift during passkey wait refuses doctrine-push-stale before sending a second PUT, 409 on resend maps to doctrine-push-stale, and successful post-wait materialize writes a fresh pulled_at timestamp.
+  it("refuses concurrent bundle_sha drift during passkey wait, maps resend 409 to doctrine-push-stale, and refreshes pulled_at after wait", async () => {
+    const nowS = Math.floor(Date.parse("2026-11-17T12:00:00.000Z") / 1000);
+    mandateFake = makeMandateFake({ orgId: ORG, now: () => nowS, signOrigin: "https://dash.sibylline.group" });
+    mandateState = mandateGatewayState(ORG, mandateFake, LOGIN);
+
+    // 1. Concurrent save lands while waiting for passkey -> re-fetch detects bundle_sha drift, refuses without a second PUT or handle leak.
+    expect((await doctrine(["pull"])).rc).toBe(0);
+    edit();
+    const beforeDrift = treeState();
+    putAnswer = (body) => (body.mandate_handle === undefined ? problem(403, "policy_widening_requires_passkey") : null);
+    const drifted = await doctrine(["push"], "text", {}, {
+      sleep: async () => {
+        live = { ...BUNDLE, active: "rapid-prototype" };
+        liveSha = await computeGatesBundleSha(live, SETTINGS);
+        mandateFake!.signNext();
+      },
+    });
+    expect(drifted.rc).toBe(3);
+    expect(slugOf(drifted.stderr)).toBe("doctrine-push-stale");
+    expect(puts).toHaveLength(1);
+    expect(treeState()).toEqual(beforeDrift);
+    expect(drifted.stdout + drifted.stderr).not.toContain("mnd_");
+
+    // 2. Race right at resend PUT (409 policy_version_conflict) -> doctrine-push-stale with approval-used note, no handle leak.
+    live = BUNDLE;
+    liveSha = await computeGatesBundleSha(live, SETTINGS);
+    expect((await doctrine(["pull", "--force"])).rc).toBe(0);
+    edit();
+    puts = [];
+    putAnswer = (body) =>
+      body.mandate_handle === undefined
+        ? problem(403, "policy_widening_requires_passkey")
+        : problem(409, "policy_version_conflict");
+    const conflicted = await doctrine(["push"], "text", {}, {
+      sleep: async () => {
+        mandateFake!.signNext();
+      },
+    });
+    expect(conflicted.rc).toBe(3);
+    expect(slugOf(conflicted.stderr)).toBe("doctrine-push-stale");
+    expect(conflicted.stderr).toContain("Your approval may have been used");
+    expect(puts).toHaveLength(2);
+    const claimed = String((puts[1]!.body as { mandate_handle?: string }).mandate_handle ?? "");
+    expect(conflicted.stdout + conflicted.stderr).not.toContain(claimed);
+    expect(conflicted.stdout + conflicted.stderr).not.toContain(claimed.slice(-43));
+
+    // 3. Successful post-wait retry refreshes manifest.json pulled_at with post-PUT clock time.
+    live = BUNDLE;
+    liveSha = await computeGatesBundleSha(live, SETTINGS);
+    expect((await doctrine(["pull", "--force"])).rc).toBe(0);
+    edit();
+    putAnswer = (body) => (body.mandate_handle === undefined ? problem(403, "policy_widening_requires_passkey") : null);
+    let clockMs = Date.parse("2026-11-17T12:00:00.000Z");
+    const fresh = await doctrine(["push"], "text", {}, {
+      now: () => new Date(clockMs),
+      sleep: async () => {
+        clockMs += 120_000;
+        mandateFake!.signNext();
+      },
+    });
+    expect(fresh.rc).toBe(0);
+    const manifest = JSON.parse(readFileSync(join(linked(), "manifest.json"), "utf8")) as { pulled_at: string };
+    expect(manifest.pulled_at).toBe("2026-11-17T12:02:00.000Z");
+  });
+
+  // admits: integration: proves auth, entitlement, rate-limit, and contract errors from POST /v1/mandates/requests fail closed instead of downgrading to manual approval fallback.
+  it.each([
+    [{ status: 401, code: "unauthorized" }, "eris-login-required"],
+    [{ status: 403, code: "forbidden" }, "mandate-store-forbidden"],
+    [{ status: 429, code: "rate_limited" }, "mandate-rate-limited"],
+  ] as const)("fails closed with %s when POST /v1/mandates/requests returns %o", async (fail, expectedSlug) => {
+    const nowS = Math.floor(Date.parse("2026-11-17T12:00:00.000Z") / 1000);
+    mandateFake = makeMandateFake({ orgId: ORG, now: () => nowS, signOrigin: "https://dash.sibylline.group" });
+    mandateState = mandateGatewayState(ORG, mandateFake, LOGIN);
+    expect((await doctrine(["pull"])).rc).toBe(0);
+    edit();
+    putAnswer = () => problem(403, "policy_widening_requires_passkey");
+    if (fail.status === 429) mandateState.rateLimited = true;
+    else mandateState.fail = { status: fail.status, code: fail.code };
+
+    const r = await doctrine(["push"]);
+    expect(r.rc).toBe(3);
+    expect(slugOf(r.stderr)).toBe(expectedSlug);
+    expect(puts).toHaveLength(1);
   });
 });
 

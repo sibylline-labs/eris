@@ -271,7 +271,7 @@ describe("eris doctrine settings", () => {
     const nowS = Math.floor(Date.parse("2026-11-18T12:00:00.000Z") / 1000);
     const withTtl: GatesSettings = { ...SEED, approval_ttl_seconds: 600 };
     versions = [{ version: 1, settings: withTtl, bundle_sha: await computeGatesBundleSha(BUNDLE, withTtl), auth_mode: "seed" }];
-    mandateFake = makeMandateFake({ orgId: ORG, now: () => nowS });
+    mandateFake = makeMandateFake({ orgId: ORG, now: () => nowS, signOrigin: "https://dash.sibylline.group" });
     mandateState = mandateGatewayState(ORG, mandateFake, LOGIN);
     putAnswer = (body) => (body.mandate_handle === undefined ? problem(403, "policy_widening_requires_passkey") : null);
 
@@ -294,6 +294,7 @@ describe("eris doctrine settings", () => {
       },
       {
         isTTY: () => true,
+        platform: "darwin",
         openBrowser: async (u) => {
           openedUrls.push(u);
         },
@@ -324,8 +325,8 @@ describe("eris doctrine settings", () => {
       },
     ]);
     const req = mandateFake.requests()[0]!;
-    expect(openedUrls).toEqual([`https://dash.example/mandate/requests/${req.request_id}`]);
-    expect(r.stderr).toContain(`https://dash.example/mandate/requests/${req.request_id}`);
+    expect(openedUrls).toEqual([`https://dash.sibylline.group/mandate/requests/${req.request_id}`]);
+    expect(r.stderr).toContain(`https://dash.sibylline.group/mandate/requests/${req.request_id}`);
     expect(r.stderr).toContain("INFO widened (mandate_passkey): ci.untracked_prs loosened");
     expect(mandateState.claims.every((c) => c.viaHeader && !c.viaQuery)).toBe(true);
     expect(hits.some((h) => h.includes("mct_") || h.includes("mnd_"))).toBe(false);

@@ -89,6 +89,8 @@ surfaces:
       - tests/mandate-issue.test.ts
       - tests/mandate-inspect.test.ts
       - tests/mandate-wire.test.ts
+      - tests/helpers/mandate-fake.ts
+      - tests/helpers/mandate-gateway-issue.ts
     class_taxonomy: docs/dev/surfaces/secrets.md
     description: |
       Client-side secret scanning and redaction for `eris yak` and `eris

@@ -33,7 +33,11 @@ export interface PullDeps {
     /** Whether stderr is treated as a TTY for browser auto-open (tests). */
     readonly isTTY?: (() => boolean) | undefined;
     /** Browser opener override for the passkey approval link (tests). */
-    readonly openBrowser?: ((url: string) => Promise<void>) | undefined;
+    readonly openBrowser?: ((url: string, env: Readonly<Record<string, string>>) => Promise<void> | void) | undefined;
+    /** Expected https origin for passkey approval sign_url (tests; defaults to GATES_APPROVE_URL's origin). */
+    readonly signUrlOrigin?: string | undefined;
+    /** Platform override for browser auto-open suppression (tests; defaults to process.platform). */
+    readonly platform?: NodeJS.Platform | undefined;
 }
 export declare const PULL_USAGE = "Usage: eris doctrine pull [--force] [--output json]\n\nFetch the org's policy (GET /v1/gates/policy and /settings, gates-contract/v1.5)\non the 'eris login' bearer of the org this directory acts as (ERIS_ORG, else\nrepo.org in eris.yaml, else the default org), check its bundle_sha, and write\n~/.eris/doctrine/<orgId>/{manifest.json,doctrine.md,profiles.yaml,loops/*.md},\nplus overrides.yaml when the org scopes policy per team, project, repo or SRN,\nand mandated.yaml when it sets a floor.\nThe new tree is verified on disk before it replaces the old one, so a failed\npull leaves the previous copy in place. A tree you edited is not replaced\n(doctrine-pull-would-discard): 'eris doctrine push' saves the edits, or --force\ndiscards them. Prints '<orgId>\\t<bundle_sha>'; JSON:\n{ org, bundle_sha, dir }.\n";
 export declare const PATH_USAGE = "Usage: eris doctrine path\n\nPrint the pulled doctrine.md of the org this directory acts as, through the\norg's link (~/.eris/doctrine/<orgId>/doctrine.md), after verifying the tree\noffline. No pulled policy exits 3 (doctrine-file-missing); a tree edited since\nthe pull exits 3 (doctrine-local-modified). Pass the path to the offline verbs:\neris doctrine check --file \"$(eris doctrine path)\".\n";

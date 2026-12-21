@@ -149,13 +149,18 @@ export async function pushOrg(ctx: VerbContext, deps: PullDeps = {}): Promise<Do
     });
     if (handoff.kind === "failed") return { ok: false, failure: handoff.failure };
     if (handoff.kind === "approved") {
+      const latest = await fetchOrgPolicy(ep.value);
+      if (!latest.ok) return latest;
+      if (latest.value.bundle_sha !== live.value.bundle_sha) {
+        return fail(stale(org, live.value.bundle_sha, latest.value.bundle_sha));
+      }
       saved = await putOrgPolicy(ep.value, local.value.bundle, { base: live.value.bundle, mandateHandle: handoff.mandateHandle });
     }
   }
   if (!saved.ok) return saved;
   const reread = await fetchOrgPolicy(ep.value);
   if (!reread.ok) return reread;
-  const swapped = await materialize(home, org, reread.value, now);
+  const swapped = await materialize(home, org, reread.value, (deps.now ?? (() => new Date()))());
   if (!swapped.ok) return swapped;
   const { version, saved_at, widened, reasons, auth_mode, changed } = saved.value;
   return succeed({ org, bundle_sha: reread.value.bundle_sha, version, saved_at, dir: swapped.value, pushed: true, widened, reasons, auth_mode, changed });

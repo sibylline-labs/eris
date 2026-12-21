@@ -10,7 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as SchemaAST from "effect/SchemaAST";
-import { loginBearer } from "../src/cli/gateway";
+import { buildMandateRequestContext, loginBearer } from "../src/cli/gateway";
 import { gatewayMandateShape } from "../plugins/mandate/gateway";
 import {
   canonicalMandateScope,
@@ -154,6 +154,62 @@ describe("mandate-contract/v1, as the client reads it", () => {
       expect(Object.keys(bodies[1]!)).toEqual(["terms"]);
     } finally {
       await reg.close();
+    }
+  });
+
+  // admits: algorithmic: verifies buildMandateRequestContext prevents session: double-prefixing, falls back when CLAUDE_CODE_SESSION_ID is invalid, avoids lone UTF-16 surrogates on truncation, and replaces mnd_/mct_ summaries with fallbackSummary.
+  it("buildMandateRequestContext normalizes session prefixes, falls back on invalid session, truncates safely across UTF-16 surrogates, and strips bearer summaries", async () => {
+    // 1. Does not double-prefix session: when already prefixed on CLAUDE_CODE_SESSION_ID or OPENCODE_SESSION_ID.
+    const c1 = await Effect.runPromise(
+      buildMandateRequestContext({
+        summary: "Push Gates policy",
+        fallbackSummary: "Fallback",
+        env: { CLAUDE_CODE_SESSION_ID: "session:ses_already_prefixed" },
+      }),
+    );
+    expect(c1?.session).toBe("session:ses_already_prefixed");
+
+    const c2 = await Effect.runPromise(
+      buildMandateRequestContext({
+        summary: "Push Gates policy",
+        fallbackSummary: "Fallback",
+        env: { OPENCODE_SESSION_ID: "session:ses_opencode_prefixed" },
+      }),
+    );
+    expect(c2?.session).toBe("session:ses_opencode_prefixed");
+
+    // 2. Invalid CLAUDE_CODE_SESSION_ID (spaces or bearer prefix) falls back to OPENCODE_SESSION_ID.
+    const c3 = await Effect.runPromise(
+      buildMandateRequestContext({
+        summary: "Push Gates policy",
+        fallbackSummary: "Fallback",
+        env: { CLAUDE_CODE_SESSION_ID: "invalid with spaces", OPENCODE_SESSION_ID: "ses_valid_fallback" },
+      }),
+    );
+    expect(c3?.session).toBe("session:ses_valid_fallback");
+
+    // 3. Summary truncation strips trailing lone UTF-16 high surrogate before appending ellipsis.
+    const rocketAtBoundary = `${"a".repeat(MANDATE_REQUEST_CONTEXT_SUMMARY_MAX - 2)}🚀tail`;
+    const c4 = await Effect.runPromise(
+      buildMandateRequestContext({
+        summary: rocketAtBoundary,
+        fallbackSummary: "Fallback",
+        env: {},
+      }),
+    );
+    expect(c4?.summary).toBe(`${"a".repeat(MANDATE_REQUEST_CONTEXT_SUMMARY_MAX - 2)}…`);
+    expect(/[\uD800-\uDFFF]/.test(c4?.summary ?? "")).toBe(false);
+
+    // 4. mnd_ or mct_ prefix (any case) in summary falls back to fallbackSummary.
+    for (const poisoned of ["Push mnd_01JZ8K3M4N5P6Q7R8S9T0V1W2Z_secret", "Push MCT_secret_token"]) {
+      const c5 = await Effect.runPromise(
+        buildMandateRequestContext({
+          summary: poisoned,
+          fallbackSummary: "Safe fallback summary",
+          env: {},
+        }),
+      );
+      expect(c5?.summary).toBe("Safe fallback summary");
     }
   });
 });

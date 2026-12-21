@@ -61,8 +61,9 @@ const secret = (): string => randomBytes(32).toString("base64url");
 
 export const SIGNER = { _tag: "member", member_id: "mem_01JZ8K3M4N5P6Q7R8S9T0V1W2Y" } as unknown as MandatePrincipal;
 
-export function makeMandateFake(opts: { readonly orgId: string; readonly now?: () => number }) {
+export function makeMandateFake(opts: { readonly orgId: string; readonly now?: () => number; readonly signOrigin?: string; readonly expiresAtOverride?: number }) {
   const now = opts.now ?? (() => Math.floor(Date.now() / 1000));
+  const signOrigin = (opts.signOrigin ?? "https://dash.example").replace(/\/+$/, "");
   const nodes = new Map<string, FakeNode>();
   const byHandle = new Map<string, string>();
   const requests: FakeRequest[] = [];
@@ -155,20 +156,20 @@ export function makeMandateFake(opts: { readonly orgId: string; readonly now?: (
       return { revoked: ended.map((n) => n.claims.id) };
     },
 
-    createRequest(terms: Terms, opts: { readonly ttl_seconds?: number | undefined; readonly context?: MandateRequestContext | undefined } = {}) {
-      const ttl = opts.ttl_seconds ?? 3_600;
-      const expires_at = Math.min(now() + ttl, terms.exp);
+    createRequest(terms: Terms, reqOpts: { readonly ttl_seconds?: number | undefined; readonly context?: MandateRequestContext | undefined } = {}) {
+      const ttl = reqOpts.ttl_seconds ?? 3_600;
+      const expires_at = opts.expiresAtOverride ?? Math.min(now() + ttl, terms.exp);
       const req: FakeRequest = {
         request_id: ulid(),
         terms,
-        ...(opts.ttl_seconds !== undefined ? { ttl_seconds: opts.ttl_seconds } : {}),
-        ...(opts.context !== undefined ? { context: { ...opts.context } } : {}),
+        ...(reqOpts.ttl_seconds !== undefined ? { ttl_seconds: reqOpts.ttl_seconds } : {}),
+        ...(reqOpts.context !== undefined ? { context: { ...reqOpts.context } } : {}),
         token: `mct_${secret()}`,
         expires_at,
         status: "pending",
       };
       requests.unshift(req);
-      return { request_id: req.request_id, sign_url: `https://dash.example/mandate/requests/${req.request_id}`, claim_token: req.token, expires_at: req.expires_at };
+      return { request_id: req.request_id, sign_url: `${signOrigin}/mandate/requests/${req.request_id}`, claim_token: req.token, expires_at: req.expires_at };
     },
 
     /** Sign the newest pending request, as its signer would. */

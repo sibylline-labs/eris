@@ -41,7 +41,11 @@ export interface PullDeps {
   /** Whether stderr is treated as a TTY for browser auto-open (tests). */
   readonly isTTY?: (() => boolean) | undefined;
   /** Browser opener override for the passkey approval link (tests). */
-  readonly openBrowser?: ((url: string) => Promise<void>) | undefined;
+  readonly openBrowser?: ((url: string, env: Readonly<Record<string, string>>) => Promise<void> | void) | undefined;
+  /** Expected https origin for passkey approval sign_url (tests; defaults to GATES_APPROVE_URL's origin). */
+  readonly signUrlOrigin?: string | undefined;
+  /** Platform override for browser auto-open suppression (tests; defaults to process.platform). */
+  readonly platform?: NodeJS.Platform | undefined;
 }
 
 export const PULL_USAGE = `Usage: eris doctrine pull [--force] [--output json]

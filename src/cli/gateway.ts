@@ -53,7 +53,7 @@ export {
 export { info, ok, warn } from "../runtime/logging";
 export { BUILD_ID, isCompiled, VERSION } from "../runtime/home";
 export { checkForUpdate, DOCTOR_TIMEOUT_MS, updateTarget, type UpdateStatus } from "./update-check";
-export { childEnv, nodeRunner } from "../runtime/process";
+export { childEnv, nodeRunner, spawnDetached } from "../runtime/process";
 export type { Runner } from "../runtime/process";
 export { eachLine, openDuplex, type Duplex, type Line } from "../runtime/duplex";
 export { lintSkills } from "../runtime/skills-lint";
@@ -120,13 +120,22 @@ export interface MandateRequestGateway {
 /**
  * Live mandate root-request and claim client over `plugins/mandate/gateway.ts`, loaded lazily so
  * plugins outside `plugins/mandate/` share its bearer confinement, echo checks and error mapping
- * without importing across plugin boundaries.
+ * without importing across plugin boundaries. Refuses any non-https, non-loopback `baseUrl`
+ * (`login-url-refused`) before a bearer can leave the process.
  */
 export const mandateRequestGateway = fn("Mandate.requestGateway")(function* (opts: {
   readonly baseUrl: string;
   readonly token: string;
   readonly fetch?: typeof globalThis.fetch | undefined;
-}): Effect.fn.Return<MandateRequestGateway> {
+}): Effect.fn.Return<MandateRequestGateway, ErisError> {
+  const originProblem = bearerOriginProblem(opts.baseUrl, "the mandate gateway URL");
+  if (originProblem !== null) {
+    return yield* ErisError.precondition("login-url-refused", {
+      what: originProblem,
+      fix: "Set ERIS_YAKS_URL to the gateway's https URL (http only for localhost, 127.0.0.1 or [::1]), or run eris login again.",
+      docs: "docs/ERRORS.md#login-url-refused",
+    });
+  }
   const [{ gatewayMandateShape }, { toErisError }] = yield* Effect.promise(() =>
     Promise.all([import("../../plugins/mandate/gateway"), import("../../plugins/mandate/contract")]),
   );
@@ -147,6 +156,12 @@ function rexCandidate(raw: string | undefined, prefix: "block" | "session"): str
   return REX_BARE_ID.test(trimmed) ? `${prefix}:${trimmed}` : undefined;
 }
 
+function sessionCandidate(raw: string | undefined): string | undefined {
+  const trimmed = raw?.trim() ?? "";
+  if (trimmed === "") return undefined;
+  return trimmed.startsWith("session:") ? trimmed : `session:${trimmed}`;
+}
+
 /**
  * Build a validated bearer-free `MandateRequestContext` from a pending change summary and the
  * caller's session/Rex environment (`CLAUDE_CODE_SESSION_ID` / `OPENCODE_SESSION_ID`, `REX_BLOCK` /
@@ -165,18 +180,23 @@ export const buildMandateRequestContext = fn("Mandate.requestContext")(function*
   const bounded =
     chosen.length <= wire.MANDATE_REQUEST_CONTEXT_SUMMARY_MAX
       ? chosen
-      : `${chosen.slice(0, wire.MANDATE_REQUEST_CONTEXT_SUMMARY_MAX - 1)}…`;
+      : `${chosen.slice(0, wire.MANDATE_REQUEST_CONTEXT_SUMMARY_MAX - 1).replace(/[\uD800-\uDBFF]$/, "")}…`;
   const summaryRes = decodeResult(wire.MandateRequestContextSummary, bounded);
 
-  const claudeId = readEnv(input.env, "CLAUDE_CODE_SESSION_ID")?.trim() ?? "";
-  const opencodeId = readEnv(input.env, "OPENCODE_SESSION_ID")?.trim() ?? "";
-  const rawSession = claudeId !== "" ? `session:${claudeId}` : opencodeId !== "" ? `session:${opencodeId}` : undefined;
-  const sessionRes = rawSession !== undefined ? decodeResult(wire.MandateRequestContextSession, rawSession) : null;
+  const claudeCandidate = sessionCandidate(readEnv(input.env, "CLAUDE_CODE_SESSION_ID"));
+  const opencodeCandidate = sessionCandidate(readEnv(input.env, "OPENCODE_SESSION_ID"));
+  const claudeRes = claudeCandidate !== undefined ? decodeResult(wire.MandateRequestContextSession, claudeCandidate) : null;
+  const sessionRes =
+    claudeRes !== null && claudeRes._tag === "Success"
+      ? claudeRes
+      : opencodeCandidate !== undefined
+        ? decodeResult(wire.MandateRequestContextSession, opencodeCandidate)
+        : null;
 
   const blockCandidate = rexCandidate(readEnv(input.env, "REX_BLOCK"), "block");
-  const sessionCandidate = rexCandidate(readEnv(input.env, "REX_SESSION"), "session");
+  const sessionRexCandidate = rexCandidate(readEnv(input.env, "REX_SESSION"), "session");
   const blockRes = blockCandidate !== undefined ? decodeResult(wire.MandateRexTarget, blockCandidate) : null;
-  const rexRes = blockRes !== null && blockRes._tag === "Success" ? blockRes : sessionCandidate !== undefined ? decodeResult(wire.MandateRexTarget, sessionCandidate) : null;
+  const rexRes = blockRes !== null && blockRes._tag === "Success" ? blockRes : sessionRexCandidate !== undefined ? decodeResult(wire.MandateRexTarget, sessionRexCandidate) : null;
 
   const ctxObj = {
     ...(summaryRes._tag === "Success" ? { summary: summaryRes.success } : {}),
@@ -326,6 +346,28 @@ export function withoutCapabilities(env: Env): Record<string, string | undefined
 /** `env` without any eris or gateway bearer: what a program with credentials of its own (git, gh, opencode) runs with. */
 export function withoutBearers(env: Env): Record<string, string | undefined> {
   return Object.fromEntries(Object.entries(withoutCapabilities(env)).filter(([k]) => !/^(ERIS|OLYMPUS)_.*(TOKEN|SECRET|KEY)$/.test(k)));
+}
+
+const BROWSER_ENV_EXACT = new Set([
+  "HOME",
+  "USER",
+  "PATH",
+  "LANG",
+  "DISPLAY",
+  "WAYLAND_DISPLAY",
+  "DBUS_SESSION_BUS_ADDRESS",
+  "BROWSER",
+  "TMPDIR",
+]);
+
+/** Minimal allowlisted env for launching a desktop browser (`open` / `xdg-open`): never inherits tokens or secrets. */
+export function browserEnv(env: Env): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(env)) {
+    if (v === undefined) continue;
+    if (BROWSER_ENV_EXACT.has(k) || k.startsWith("LC_") || k.startsWith("XDG_")) out[k] = v;
+  }
+  return out;
 }
 
 /** The org an env bearer names, never the bearer: null when `ERIS_YAKS_TOKEN` is unset, empty or names none. */

@@ -28,7 +28,7 @@ export { claimActiveText, clearWorkbenchSessions, findWorker, heldLoopClaim, mat
 export { info, ok, warn } from "../runtime/logging";
 export { BUILD_ID, isCompiled, VERSION } from "../runtime/home";
 export { checkForUpdate, DOCTOR_TIMEOUT_MS, updateTarget, type UpdateStatus } from "./update-check";
-export { childEnv, nodeRunner } from "../runtime/process";
+export { childEnv, nodeRunner, spawnDetached } from "../runtime/process";
 export type { Runner } from "../runtime/process";
 export { eachLine, openDuplex, type Duplex, type Line } from "../runtime/duplex";
 export { lintSkills } from "../runtime/skills-lint";
@@ -78,13 +78,14 @@ export interface MandateRequestGateway {
 /**
  * Live mandate root-request and claim client over `plugins/mandate/gateway.ts`, loaded lazily so
  * plugins outside `plugins/mandate/` share its bearer confinement, echo checks and error mapping
- * without importing across plugin boundaries.
+ * without importing across plugin boundaries. Refuses any non-https, non-loopback `baseUrl`
+ * (`login-url-refused`) before a bearer can leave the process.
  */
 export declare const mandateRequestGateway: (opts: {
     readonly baseUrl: string;
     readonly token: string;
     readonly fetch?: typeof globalThis.fetch | undefined;
-}) => Effect.Effect<MandateRequestGateway, never, never>;
+}) => Effect.Effect<MandateRequestGateway, ErisError, never>;
 /**
  * Build a validated bearer-free `MandateRequestContext` from a pending change summary and the
  * caller's session/Rex environment (`CLAUDE_CODE_SESSION_ID` / `OPENCODE_SESSION_ID`, `REX_BLOCK` /
@@ -173,6 +174,8 @@ export declare function jsonOf(text: string): unknown;
 export declare function withoutCapabilities(env: Env): Record<string, string | undefined>;
 /** `env` without any eris or gateway bearer: what a program with credentials of its own (git, gh, opencode) runs with. */
 export declare function withoutBearers(env: Env): Record<string, string | undefined>;
+/** Minimal allowlisted env for launching a desktop browser (`open` / `xdg-open`): never inherits tokens or secrets. */
+export declare function browserEnv(env: Env): Record<string, string>;
 /** The org an env bearer names, never the bearer: null when `ERIS_YAKS_TOKEN` is unset, empty or names none. */
 export declare function envTokenOrg(env: Env): string | null;
 /** The argv that starts this eris again, before its verb: the binary, or this bun on the same entry with no env file or config. */
