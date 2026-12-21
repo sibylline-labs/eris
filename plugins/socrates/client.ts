@@ -25,7 +25,7 @@ import { homedir } from "node:os";
 import * as Result from "effect/Result";
 import type * as Schema from "effect/Schema";
 import { HeraSchema } from "@sibylline-labs/hera/schema";
-import { CliExit, exitForSlug, httpAnswer, jsonOf, renderFailureBlock, renderWarnLines, resolveOrgBearer, type OrgSlug, type VerbContext } from "../../src/cli/gateway";
+import { bearerOriginProblem, CliExit, exitForSlug, httpAnswer, jsonOf, renderFailureBlock, renderWarnLines, resolveOrgBearer, type OrgSlug, type VerbContext } from "../../src/cli/gateway";
 import type { SocratesProblem } from "./socrates-contract.v1";
 
 /** The `docs/ERRORS.md` slugs the socrates plugin raises (`tests/errors-doc.test.ts`). */
@@ -189,8 +189,13 @@ export async function socratesEndpoint(ctx: VerbContext, deps: SocratesDeps): Pr
  *   gated_by: srn:contract:olympus/object/token
  */
 export async function sendSocrates<T extends object>(ctx: VerbContext, deps: SocratesDeps, endpoint: SocratesEndpoint, call: SocratesCall<T>): Promise<SocratesOutcome<T>> {
+  const originProblem = bearerOriginProblem(endpoint.base, "the Socrates URL");
+  if (originProblem !== null) {
+    fail(ctx, "login-url-refused", originProblem, "set ERIS_YAKS_URL to the gateway's https URL (http only for localhost, 127.0.0.1 or [::1]), or run 'eris login' again");
+  }
+  const base = endpoint.base.replace(/\/+$/, "");
   const query = call.method === "GET" ? new URLSearchParams(call.query).toString() : "";
-  const url = `${endpoint.base}${call.path}${query === "" ? "" : `?${query}`}`;
+  const url = `${base}${call.path}${query === "" ? "" : `?${query}`}`;
   const headers = { accept: "application/json, application/problem+json", authorization: `Bearer ${endpoint.token}` };
   const sent = await httpAnswer({
     ...(call.method === "GET" ? { method: "GET", headers } : { method: call.method ?? "POST", headers: { ...headers, "content-type": "application/json" }, body: JSON.stringify(call.body) }),

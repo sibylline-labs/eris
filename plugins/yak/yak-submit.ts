@@ -58,7 +58,7 @@
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import { HeraSchema, type HeraSchemaIssue } from "@sibylline-labs/hera/schema";
-import { httpAnswer, jsonOf } from "../../src/cli/gateway";
+import { bearerOriginProblem, httpAnswer, jsonOf } from "../../src/cli/gateway";
 import {
   YakSubmission,
   YakReceipt,
@@ -360,7 +360,8 @@ export type SubmitWarnSlug =
   | "yak-payload-too-large"
   | "yak-transport-error"
   | "yak-identity-id-too-long"
-  | "yak-redaction-overflow";
+  | "yak-redaction-overflow"
+  | "login-url-refused";
 
 /** What trims a body back under the whole-body cap: shared by the endpoint's 413
  *  row and the local pre-check, so both rungs give the same remedy. */
@@ -870,6 +871,10 @@ function resolveTargetRepoHints(
  * back as a typed `SubmitResult`.
  */
 export async function submitYak(params: SubmitParams): Promise<SubmitResult> {
+  const originProblem = bearerOriginProblem(params.url, "the Yaks URL");
+  if (originProblem !== null) {
+    return { status: "warn", slug: "login-url-refused", reason: originProblem };
+  }
   const timeoutMs = params.timeoutMs ?? DEFAULT_SUBMIT_TIMEOUT_MS;
 
   // --- step 2: redact (BEFORE key derivation) ------------------------------

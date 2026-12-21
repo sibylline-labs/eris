@@ -109,6 +109,7 @@ describe("the package's exports", () => {
       "argErrorWhat",
       "askPlugin",
       "asksForHelp",
+      "bearerUrlRefusal",
       "build",
       "childEnv",
       "composeCli",

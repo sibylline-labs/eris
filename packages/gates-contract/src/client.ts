@@ -1263,6 +1263,20 @@ export interface LinearStateTarget {
   readonly name?: string | undefined;
 }
 
+const LINEAR_ISSUE_KEY_RE = /^[A-Z0-9]{1,16}-[1-9][0-9]{0,8}$/;
+
+/** Bounded uppercase Linear issue key (`ABC-123`, `4U-12`): at least one letter, no whitespace, slashes, or control characters. */
+function validLinearIssueKey(key: string): boolean {
+  return LINEAR_ISSUE_KEY_RE.test(key) && /[A-Z]/.test(key);
+}
+
+const invalidIssueKey = (): ContractFailure =>
+  failure(
+    "gate-contract-mismatch",
+    "invalid issue key (expected an uppercase key such as ABC-123)",
+    "Pass a valid uppercase Linear issue key (e.g. ABC-123) with no whitespace or control characters.",
+  );
+
 /**
  * One issue's route under the Linear API.
  *
@@ -1287,6 +1301,7 @@ const issueState = (i: (typeof LinearIssueReply.Type)["issue"]): LinearIssueStat
 
 /** The issue's state and its parent's (`GET /v1/linear/issues/{key}`). */
 export async function getIssue(ep: GatesEndpoint, key: string): Promise<Outcome<LinearIssueState>> {
+  if (!validLinearIssueKey(key)) return fail(invalidIssueKey());
   const what = `the read of ${key}`;
   const a = await exchange(ep, { method: "GET", path: issuePath(key), what, maxBytes: LINEAR_REPLY_MAX_BYTES });
   if (!a.ok) return a;
@@ -1380,6 +1395,7 @@ function claimHolder(body: unknown): typeof LinearClaimHolder.Type | null {
  * naming the holder when its fields decode cleanly and reflect no bearer. One attempt.
  */
 export async function claimIssue(ep: GatesEndpoint, key: string, req: LinearClaimRequest): Promise<Outcome<ClaimedIssue>> {
+  if (!validLinearIssueKey(key)) return fail(invalidIssueKey());
   const what = `the claim of ${key}`;
   const a = await linearPost(ep, `${issuePath(key)}/claim`, what, {
     claim_id: req.claimId,
@@ -1415,6 +1431,7 @@ export async function claimIssue(ep: GatesEndpoint, key: string, req: LinearClai
 
 /** Release `claimId`'s claim on `key` (`POST .../release`); a stale id answers `released: false` with its reason. One attempt. */
 export async function releaseIssue(ep: GatesEndpoint, key: string, req: LinearReleaseRequest): Promise<Outcome<ReleasedClaim>> {
+  if (!validLinearIssueKey(key)) return fail(invalidIssueKey());
   const what = `the release of ${key}`;
   const a = await linearPost(ep, `${issuePath(key)}/release`, what, { claim_id: req.claimId, outcome: req.outcome, ...(req.body !== undefined ? { body: req.body } : {}) });
   if (!a.ok) return a;
@@ -1425,6 +1442,7 @@ export async function releaseIssue(ep: GatesEndpoint, key: string, req: LinearRe
 
 /** Post one comment on `key` as the org's app (`POST .../comments`). One attempt. */
 export async function commentIssue(ep: GatesEndpoint, key: string, body: string): Promise<Outcome<{ readonly id: string }>> {
+  if (!validLinearIssueKey(key)) return fail(invalidIssueKey());
   const what = `the comment on ${key}`;
   const a = await linearPost(ep, `${issuePath(key)}/comments`, what, { body });
   if (!a.ok) return a;
@@ -1435,6 +1453,7 @@ export async function commentIssue(ep: GatesEndpoint, key: string, body: string)
 
 /** Move `key` to a state of `to.type` (named `to.name` when given) (`POST .../transition`). A team with no such state is `linear-state-not-found`. */
 export async function transitionIssue(ep: GatesEndpoint, key: string, to: LinearStateTarget): Promise<Outcome<LinearIssueState>> {
+  if (!validLinearIssueKey(key)) return fail(invalidIssueKey());
   const what = `the state update of ${key}`;
   const a = await linearPost(ep, `${issuePath(key)}/transition`, what, { state_type: to.type, ...(to.name !== undefined ? { state: to.name } : {}) });
   if (!a.ok) return a;

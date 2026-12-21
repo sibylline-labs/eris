@@ -31,7 +31,7 @@
  */
 
 import { homedir } from "node:os";
-import { exitForSlug, httpAnswer, jsonOf, readArgs, renderFailureBlock, resolveOrgBearer, type VerbContext } from "../../src/cli/gateway";
+import { bearerOriginProblem, exitForSlug, httpAnswer, jsonOf, readArgs, renderFailureBlock, resolveOrgBearer, type VerbContext } from "../../src/cli/gateway";
 import {
   LinearId,
   YakConfigRead,
@@ -145,11 +145,20 @@ export async function request<S extends Schema.Top>(
   body?: unknown,
   refuse: (status: number, code: string | undefined, target: string) => Failure = refusal,
 ): Promise<Outcome<S["Type"]>> {
+  const originProblem = bearerOriginProblem(ep.url, "the Yaks URL");
+  if (originProblem !== null) {
+    return failed({
+      slug: "login-url-refused",
+      what: originProblem,
+      fix: "set ERIS_YAKS_URL to the gateway's https URL (http only for localhost, 127.0.0.1 or [::1]), or run 'eris login' again",
+    });
+  }
+  const base = ep.url.replace(/\/+$/, "");
   const timeoutMs = deps.timeoutMs ?? ADMIN_TIMEOUT_MS;
-  const target = `${method} ${ep.url}${path}`;
+  const target = `${method} ${base}${path}`;
   const got = await httpAnswer({
     method,
-    url: `${ep.url}${path}`,
+    url: `${base}${path}`,
     headers: { authorization: `Bearer ${ep.token}`, ...(body === undefined ? {} : { "content-type": "application/json" }) },
     body: body === undefined ? undefined : JSON.stringify(body),
     timeoutMs,

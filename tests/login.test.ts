@@ -306,3 +306,51 @@ describe("eris logout text", () => {
     expect(help.stdout).toContain("eris tokens revoke");
   });
 });
+
+describe("eris login URL guard", () => {
+  // admits: boundary-io: runLogin must validate the resolved URL with bearerUrlRefusal before any device-code HTTP call, browser launch, or yaks.json write, across --url, ERIS_YAKS_URL, and persisted yaks.json.
+  it("refuses cleartext non-loopback and malformed URLs with login-url-refused before any request or file write", async () => {
+    /** When runLogin skips bearerUrlRefusal, a cleartext http:// or malformed URL exchanges a live sib_ bearer over plain HTTP and persists the refused URL into yaks.json: observed on rc, stderr slug, loopback request count, browser opens, and yaks.json contents. */
+    const refusedUrls = [
+      "http://api.evil.example",
+      "http://10.0.0.1:8787",
+      "ftp://api.example",
+      "not-a-url",
+      "https://user:pw_never_echoed_99@api.example",
+      "https://@api.example",
+      "https://api.example/?q=1",
+      "https://api.example/#frag",
+      "https://api.example/\n",
+      " https://api.example",
+      "https:///api.example",
+      "https://api.example\\v1",
+    ];
+    for (const badUrl of refusedUrls) {
+      requests.length = 0;
+      const r = await drive(runLogin, ["--url", badUrl]);
+      expect({ badUrl, rc: r.rc, out: r.stdout, reqs: requests.length, opened: r.opened.length }).toEqual({
+        badUrl,
+        rc: 1,
+        out: "",
+        reqs: 0,
+        opened: 0,
+      });
+      expect(r.stderr, badUrl).toContain("slug: login-url-refused");
+      expect(r.stderr, badUrl).not.toContain("pw_never_echoed_99");
+      expect(r.stderr, badUrl).not.toContain("api.evil.example");
+      expect(existsSync(yaksJson()), badUrl).toBe(false);
+    }
+
+    // ERIS_YAKS_URL and an existing refused url in yaks.json are also rejected before any request or overwrite.
+    const envRefused = await drive(runLogin, [], { env: { PATH: process.env.PATH, HOME: home, ERIS_YAKS_URL: "http://api.evil.example" } });
+    expect([envRefused.rc, envRefused.stdout, requests.length, existsSync(yaksJson())]).toEqual([1, "", 0, false]);
+    expect(envRefused.stderr).toContain("slug: login-url-refused");
+
+    mkdirSync(join(home, ".eris"), { recursive: true });
+    const seed = JSON.stringify({ url: "http://api.evil.example" });
+    writeFileSync(yaksJson(), seed, { mode: 0o600 });
+    const fileRefused = await drive(runLogin, []);
+    expect([fileRefused.rc, fileRefused.stdout, requests.length, readFileSync(yaksJson(), "utf8")]).toEqual([1, "", 0, seed]);
+    expect(fileRefused.stderr).toContain("slug: login-url-refused");
+  });
+});

@@ -16,7 +16,7 @@ import * as Redacted from "effect/Redacted";
 import * as Result from "effect/Result";
 import type * as Schema from "effect/Schema";
 import { type ErisError, HeraHttp, RateLimitedError } from "@sibylline-labs/hera/cli";
-import { authorization, type LoginBearer } from "../../src/cli/gateway";
+import { authorization, bearerOriginProblem, loginUrlRefused, type LoginBearer } from "../../src/cli/gateway";
 import {
   DemeterAttachReply,
   DemeterConnector,
@@ -124,6 +124,35 @@ const secretBody = (secret: Redacted.Redacted<string>): { readonly secret: strin
  *   gated_by: srn:contract:olympus/object/token
  */
 function gatewayShape(opts: GatewayDemeterOptions): DemeterAdapterShape {
+  const originProblem = bearerOriginProblem(opts.baseUrl, "the Demeter gateway URL");
+  if (originProblem !== null) {
+    const refused = Effect.fail(loginUrlRefused(originProblem));
+    return {
+      github: () => refused,
+      githubInstallStart: () => refused,
+      githubInstallExchange: () => refused,
+      githubSetRepos: () => refused,
+      githubUnbind: () => refused,
+      listTemplates: () => refused,
+      warmTemplate: () => refused,
+      refreshTemplate: () => refused,
+      listTriggers: () => refused,
+      labelCatalog: () => refused,
+      createTrigger: () => refused,
+      replaceTrigger: () => refused,
+      deleteTrigger: () => refused,
+      listConnectors: () => refused,
+      getConnector: () => refused,
+      createConnector: () => refused,
+      rotateConnectorSecret: () => refused,
+      testConnector: () => refused,
+      deleteConnector: () => refused,
+      startRun: () => refused,
+      listRuns: () => refused,
+      cancelRun: () => refused,
+      attachRun: () => refused,
+    };
+  }
   const origin = opts.baseUrl.replace(/\/+$/, "");
   const base = `${origin}${DEMETER_PATH}`;
   const common = {

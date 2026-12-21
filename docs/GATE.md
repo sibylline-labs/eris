@@ -156,10 +156,10 @@ gateway answers 503 rather than "no cutover" when it cannot read the org's cutov
 Reads the issue's receipts and prints one row per gate, `<gate>\t<status>\t<verdict>`; the latest
 receipt per gate, ordered by the store's `created_at` UTC epoch milliseconds (ties go to the later
 row), decides. An undecodable structured receipt record in `listing.receipts` (unknown schema version
-or malformed receipt) or an unparseable/timezone-less `created_at` fails closed
-(`gate-contract-mismatch`, exit 3), while non-receipt comments are ignored (server-counted broken
-comment marker text in `listing.invalid` prints a `WARN`). Exit 0 when every row passes, 3 otherwise
-(`gate-check-failed`).
+or malformed receipt), an unparseable/timezone-less `created_at`, or any undecodable gate-receipt
+comment marker counted in `listing.invalid` (`listing.invalid > 0`) fails closed
+(`gate-contract-mismatch`, exit 3), while non-receipt comments are ignored. Exit 0 when every row
+passes, 3 otherwise (`gate-check-failed`).
 
 With `--ids` (opt-in; cannot be used with `--unlock`), each gate row (named gates, forbidden gates,
 derived `first-contact`, unclassified `parity`, and derived floor requirement rows) appends its

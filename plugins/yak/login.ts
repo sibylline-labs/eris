@@ -46,7 +46,7 @@
  */
 
 import { hostname as osHostname } from "node:os";
-import { httpAnswer, isOrgId, jsonOf, readArgs, renderFailureBlock, renderWarnLines, tokenOrg, type VerbContext } from "../../src/cli/gateway";
+import { bearerUrlRefusal, httpAnswer, isOrgId, jsonOf, readArgs, renderFailureBlock, renderWarnLines, tokenOrg, type VerbContext } from "../../src/cli/gateway";
 import plugin from "./index";
 import {
   addOrgLogin,
@@ -71,7 +71,8 @@ export type LoginSlug =
   | "login-expired"
   | "login-env-token-overrides"
   | "login-org-differs"
-  | "login-org-mismatch";
+  | "login-org-mismatch"
+  | "login-url-refused";
 
 const DEVICE_AUTHORIZATION_PATH = "/v1/device/code";
 const DEVICE_TOKEN_PATH = "/v1/device/token";
@@ -237,6 +238,15 @@ export async function runLogin(args: string[], ctx: VerbContext, deps: LoginDeps
     return fail(ctx, "org-selector-invalid", "--org is not an org id", "pass the id 'eris whoami' prints: 26 uppercase Crockford base32 characters");
   }
   const url = resolveUrl(file.value, ctx.env, a.flags["--url"]).value;
+  const urlRefusal = bearerUrlRefusal(url);
+  if (urlRefusal !== null) {
+    return fail(
+      ctx,
+      "login-url-refused",
+      urlRefusal,
+      "pass an https --url (http only for localhost, 127.0.0.1 or [::1]), set ERIS_YAKS_URL, or fix the url in ~/.eris/yaks.json",
+    );
+  }
   const base = url.replace(/\/+$/, "");
 
   // --- start -------------------------------------------------------------------
