@@ -2068,5 +2068,41 @@ describe("gate record --review-report, gate check, and gatePlugin({ reviews }) s
     expect(unclonedImpact.code).toBe(3);
     expect(impactCalled).toBe(false);
     expect(unclonedImpact.err).toContain("cannot compute change impact for --repo bogus-org/bogus-repo");
+
+    // --repo must also bind issueRoots so define-future repo:no-eris-yaml auto-skip (and skip verification) never falls back to an unrelated cwd lacking eris.yaml.
+    const profilesFile = join(dir, "profiles.yaml");
+    writeFileSync(profilesFile, "deep: [define-future]\n");
+    const unclonedProfile = await runGate(["check", "--issue", ISSUE, "--profile", "deep", "--profiles", profilesFile, "--dry-run", "--repo", "bogus-org/has-eris-yaml"], {
+      cwd: otherCheckout.dir,
+    });
+    expect(unclonedProfile.code).toBe(3);
+    expect(unclonedProfile.out).toBe("define-future\tmissing\t-\n");
+
+    const skipFile = join(dir, "skip-df.md");
+    writeFileSync(skipFile, "# skip\n");
+    store[ISSUE] = [
+      {
+        comment_id: "c-df-skip",
+        created_at: "2026-11-20T10:00:00.000Z",
+        marker_version: "v2",
+        payload: {
+          schema: "gate-receipt@v2",
+          gate: "define-future",
+          issue: ISSUE,
+          verdict: "SKIPPED",
+          reason: "no root eris.yaml",
+          authorized: "repo:no-eris-yaml",
+          artifact: { _tag: "file", path: skipFile, sha256: sha256Hex("# skip\n") },
+          actor: "repo:no-eris-yaml",
+          evidence: [],
+          recorded_at: "2026-11-20T10:00:00.000Z",
+        },
+      },
+    ];
+    const staleSkip = await runGate(["check", "--issue", ISSUE, "--gates", "define-future", "--repo", "bogus-org/has-eris-yaml"], {
+      cwd: otherCheckout.dir,
+    });
+    expect(staleSkip.code).toBe(3);
+    expect(staleSkip.out).toBe("define-future\tdoctrine-stale\tSKIPPED\n");
   });
 });

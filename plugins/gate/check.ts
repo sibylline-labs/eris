@@ -341,9 +341,11 @@ function gitMetadataArtifact(top: string): string {
 
 async function issueRoots(c: Checking): Promise<ReadonlyArray<string>> {
   if (c.roots !== undefined) return c.roots;
+  const repos = new Set<string>(c.gitRepos);
+  if (c.input.head?.repo !== undefined) repos.add(c.input.head.repo);
   const roots: string[] = [];
-  if (c.gitRepos.length > 0) {
-    for (const repo of c.gitRepos) {
+  if (repos.size > 0) {
+    for (const repo of repos) {
       const root = await targetRoot(c.input.g, c.input.cwd, repo);
       if (root === null) return (c.roots = []);
       if (!roots.includes(root)) roots.push(root);
