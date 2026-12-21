@@ -787,7 +787,8 @@ describe("Mandate scope builders, v3 stamp verifiers, and isAtOrAfterCutover", (
     expect(hasValidDoorSignoffStamp(directDoorV3, "U1:auth", "ABC-1")).toBe(true);
     expect(hasValidDoorSignoffStamp(makeV3({ gate: "door-signoff", verdict: "BLOCKING", mandate: baseStamp(doorScope) }), "U1:auth", "ABC-1")).toBe(false);
     expect(hasValidDoorSignoffStamp(makeV3({ gate: "door-signoff", verdict: "SKIPPED", mandate: baseStamp(doorScope) }), "U1:auth", "ABC-1")).toBe(false);
-    expect(hasValidDoorSignoffStamp(childDoorV3, "U1:auth", "ABC-1")).toBe(true);
+    expect(hasValidDoorSignoffStamp(childDoorV3, "U1:auth", "ABC-1")).toBe(false);
+    expect(hasValidDoorSignoffStamp(childDoorV3, "U1:auth", "ABC-1", { directRootOnly: false })).toBe(true);
     expect(hasValidDoorSignoffStamp(childDoorV3, "U1:auth", "ABC-1", { directRootOnly: true })).toBe(false);
     expect(hasValidDoorSignoffStamp(directDoorV3, "U1:auth", "ABC-1", { directRootOnly: true })).toBe(true);
     expect(hasValidDoorSignoffStamp(directDoorV3, "merge", "ABC-1")).toBe(false);

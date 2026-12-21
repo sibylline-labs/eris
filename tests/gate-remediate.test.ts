@@ -183,10 +183,24 @@ describe("remediate: stateOf, independence, and remediateRow (pure)", () => {
     const reused = independence(stateOf(ISSUE, records(r0, l1, reviewPayload(report(H0, "session:rev2", "session:ses_rem1", false)))));
     expect(reused[0]).toContain("is bound to the launch head");
 
-    // Uppercase, abbreviated prefix, whitespace, and non-hex variants of the launch head must never pass as fresh.
-    for (const variant of [H0.toUpperCase(), H0.slice(0, 12), H0.slice(0, 7), ` ${H0} `, "not-a-sha"]) {
+    // Abbreviated prefix variants of the launch head must never pass as fresh in independence; schema-invalid uppercase/whitespace/non-hex variants fail closed at decode in stateOf AND are rejected by independence directly.
+    for (const variant of [H0.slice(0, 12), H0.slice(0, 7)]) {
       const s = stateOf(ISSUE, records(r0, l1, reviewPayload(report(variant, "session:rev2", "session:ses_rem1", false))));
       expect(independence(s).length, variant).toBeGreaterThan(0);
+    }
+    for (const variant of [H0.toUpperCase(), ` ${H0} `, "not-a-sha"]) {
+      const s = stateOf(ISSUE, records(r0, l1, reviewPayload(report(variant, "session:rev2", "session:ses_rem1", false))));
+      expect(s.invalidRounds, variant).toEqual(["c2"]);
+      expect(
+        independence({
+          any: true,
+          rounds: [
+            { n: 0, reports: [{ report: report(H0, "session:rev1", "session:author", true), comment: "c0", at: "2026-11-18T00:00:00Z" }] },
+            { n: 1, launch: { record: roundRec(1, H0, "ses_rem1"), comment: "c1", at: "2026-11-18T00:00:01Z" }, reports: [{ report: report(variant, "session:rev2", "session:ses_rem1", false), comment: "c2", at: "2026-11-18T00:00:02Z" }] },
+          ],
+        }).length,
+        variant,
+      ).toBeGreaterThan(0);
     }
 
     // Round 2's reviewer may not be round 1's remediator.
@@ -361,12 +375,23 @@ describe("remediate: stateOf, independence, and remediateRow (pure)", () => {
     expect(dupState.invalidRounds).toEqual(["c1"]);
     expect((await remediateRow(dupState, noBar))?.status).toBe("violated");
 
-    // Undecodable remediate payload (e.g. unknown future schema) must fail closed, never silently disappear.
+    // Undecodable payloads (unknown schema, corrupted gate/issue, null, or undecodable non-remediate review payload) must all fail closed without calling reportsOf.
     const undecodable = { ...baseReceipt(REMEDIATE_GATE, "BLOCKING", []), schema: "gate-receipt@v4" };
     const undecState = stateOf(ISSUE, records(r0, undecodable));
     expect(undecState.any).toBe(true);
     expect(undecState.invalidRounds).toEqual(["c1"]);
     expect((await remediateRow(undecState, noBar))?.status).toBe("violated");
+
+    const badGateField = { ...baseReceipt(REMEDIATE_GATE, "BLOCKING", []), schema: "gate-receipt@v4", gate: 123 };
+    const badIssueField = { ...baseReceipt(REMEDIATE_GATE, "BLOCKING", []), schema: "gate-receipt@v4", issue: null };
+    const undecReview = { ...reviewPayload(report(H1, "session:rev2", "session:ses_rem1", false)), schema: "gate-receipt@v4" };
+    for (const malformed of [badGateField, badIssueField, null, undecReview]) {
+      const st = stateOf(ISSUE, [{ id: "c-bad", createdAt: "2026-11-18T12:00:05.000Z", version: "v2", payload: malformed }]);
+      expect(st.any).toBe(true);
+      expect(st.invalidRounds).toEqual(["c-bad"]);
+      expect(st.rounds[0]!.reports).toEqual([]);
+      expect((await remediateRow(st, noBar))?.status).toBe("violated");
+    }
   });
 });
 

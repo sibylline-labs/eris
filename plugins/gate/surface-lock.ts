@@ -9,7 +9,7 @@
 
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { type GateActor, isAtOrAfterCutover, isBlankGrant, isHumanGrant, listReceipts, retryRateLimited } from "eris/gates-contract";
+import { decodeListedReceipt, type GateActor, isAtOrAfterCutover, isBlankGrant, isHumanGrant, listReceipts, retryRateLimited } from "eris/gates-contract";
 import { precondition, unwrap, usage } from "./failure";
 import type { ReceiptLink } from "./index";
 import { lockState, SURFACE_LOCK_GATE } from "./ledger";
@@ -71,7 +71,11 @@ export async function setLock(run: WriteRun, input: SetLockInput): Promise<SetLo
   if (reason === "") return usage("--reason is blank", "Say why, in words the next reader can check.");
   const { file, ledger } = surfaceLedger(run.cwd, input.registry, input.name);
   const listing = unwrap(await retryRateLimited(() => listReceipts(run.ep, ledger), run.retry));
-  if (lockState(ledger, listing.receipts, { surface: input.name, proseCutoverAt: listing.proseCutoverAt }).locked === (input.to === "locked")) return { kind: "noop", ledger };
+  const state = lockState(ledger, listing.receipts, { surface: input.name, proseCutoverAt: listing.proseCutoverAt });
+  if (!state.locked) {
+    for (const row of listing.receipts) unwrap(decodeListedReceipt(row, ledger));
+  }
+  if (state.locked === (input.to === "locked")) return { kind: "noop", ledger };
   if (input.to === "open" && isAtOrAfterCutover(run.now.toISOString(), listing.proseCutoverAt)) {
     return precondition(
       "surface-lock-unauthorized",

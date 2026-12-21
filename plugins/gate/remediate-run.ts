@@ -326,6 +326,89 @@ function errCode(e: unknown): string | undefined {
     : undefined;
 }
 
+function tryEvictStaleReclaim(
+  reclaimLock: string,
+  reclaimTmp: string,
+  reclaimIno: number | bigint,
+  reclaimOwner: string,
+  staleIno: number | bigint,
+): { readonly acquired: boolean; readonly tmpConsumed: boolean } {
+  const evictLock = `${reclaimLock}.evict.${staleIno}.lock`;
+  const evictOwner = randomUUID();
+  let evictIno: number | undefined;
+  const openEvict = (): boolean => {
+    let efd: number | undefined;
+    try {
+      efd = openSync(evictLock, "wx", 0o600);
+      writeFileSync(efd, `${evictOwner}\n`, "utf8");
+      evictIno = fstatSync(efd).ino;
+      return true;
+    } catch (e) {
+      if (errCode(e) === "EEXIST") return false;
+      throw e;
+    } finally {
+      if (efd !== undefined) closeSync(efd);
+    }
+  };
+  let heldEvict = openEvict();
+  if (!heldEvict) {
+    let est: ReturnType<typeof lstatSync> | undefined;
+    try {
+      est = lstatSync(evictLock);
+    } catch (e) {
+      if (errCode(e) === "ENOENT") heldEvict = openEvict();
+      else throw e;
+    }
+    if (!heldEvict && est !== undefined) {
+      if (!est.isFile()) throw new Error(`${evictLock}: eviction lock is not a regular file`);
+      if (Date.now() - Number(est.mtimeMs) >= RECLAIM_STALE_MS) {
+        rmSync(evictLock, { force: true });
+        heldEvict = openEvict();
+      }
+    }
+  }
+  if (!heldEvict) return { acquired: false, tmpConsumed: false };
+  try {
+    let st2: ReturnType<typeof lstatSync>;
+    try {
+      st2 = lstatSync(reclaimLock);
+    } catch (e) {
+      if (errCode(e) === "ENOENT") {
+        try {
+          linkSync(reclaimTmp, reclaimLock);
+          return { acquired: true, tmpConsumed: false };
+        } catch (le) {
+          if (errCode(le) === "EEXIST") return { acquired: false, tmpConsumed: false };
+          throw le;
+        }
+      }
+      throw e;
+    }
+    if (!st2.isFile()) throw new Error(`${reclaimLock}: reclaim lock is not a regular file`);
+    if (st2.ino !== staleIno || Date.now() - Number(st2.mtimeMs) < RECLAIM_STALE_MS) {
+      return { acquired: false, tmpConsumed: false };
+    }
+    renameSync(reclaimTmp, reclaimLock);
+    let post: ReturnType<typeof lstatSync>;
+    try {
+      post = lstatSync(reclaimLock);
+    } catch {
+      return { acquired: false, tmpConsumed: true };
+    }
+    const won = post.isFile() && post.ino === reclaimIno && readFileSync(reclaimLock, "utf8").trim() === reclaimOwner;
+    return { acquired: won, tmpConsumed: true };
+  } finally {
+    try {
+      const st = lstatSync(evictLock);
+      if (st.isFile() && st.ino === evictIno && readFileSync(evictLock, "utf8").trim() === evictOwner) {
+        rmSync(evictLock, { force: true });
+      }
+    } catch {
+      // Best-effort verified cleanup of the eviction sentinel.
+    }
+  }
+}
+
 function withReclaimLock<T>(reclaimLock: string, action: () => T): { readonly acquired: true; readonly value: T } | { readonly acquired: false } {
   const reclaimOwner = randomUUID();
   const reclaimTmp = `${reclaimLock}.${reclaimOwner}.tmp`;
@@ -365,10 +448,10 @@ function withReclaimLock<T>(reclaimLock: string, action: () => T): { readonly ac
       }
       if (!acquired && st !== undefined) {
         if (!st.isFile()) throw new Error(`${reclaimLock}: reclaim lock is not a regular file`);
-        if (Date.now() - Number(st.mtimeMs) >= RECLAIM_STALE_MS) {
-          renameSync(reclaimTmp, reclaimLock);
-          tmpConsumed = true;
-          acquired = true;
+        if (Date.now() - Number(st.mtimeMs) >= RECLAIM_STALE_MS && reclaimIno !== undefined) {
+          const evicted = tryEvictStaleReclaim(reclaimLock, reclaimTmp, reclaimIno, reclaimOwner, st.ino);
+          tmpConsumed = evicted.tmpConsumed;
+          acquired = evicted.acquired;
         }
       }
     }
@@ -473,6 +556,14 @@ const withIssueLock = <A, E, R>(git: GitCtx, cwd: string, issue: string, body: (
             if (Date.now() - st2.mtimeMs < LOCK_STALE_MS) return "raced" as const;
             renameSync(tmp, lock);
             tmpConsumed = true;
+            try {
+              const post = lstatSync(lock);
+              if (!post.isFile() || post.ino !== myIno || readFileSync(lock, "utf8").trim() !== owner) {
+                return "raced" as const;
+              }
+            } catch {
+              return "raced" as const;
+            }
             return "acquired" as const;
           });
           return taken.acquired ? taken.value : ("raced" as const);
@@ -527,6 +618,13 @@ const remediateStep = fn("Remediate.run")(function* (input: RemediateInput, comm
     try: () => listGateReceipts(input.ctx, input.gateDefaults, input.issue, gateDeps),
     catch: fromGateFailure,
   });
+  if (listing.invalid > 0) {
+    return yield* ErisError.precondition("gate-contract-mismatch", {
+      what: `${input.issue}: ${listing.invalid} comment(s) carry a gate-receipt marker that does not decode; refusing to plan remediation fail-open`,
+      fix: `Inspect the malformed gate-receipt comment(s) on ${input.issue} before running 'eris gate remediate'.`,
+      docs: "docs/ERRORS.md#gate-contract-mismatch",
+    });
+  }
   const state = stateOf(input.issue, listing.receipts, { proseCutoverAt: listing.proseCutoverAt });
   const pendingPath = join(commonDir, "eris", `remediate-${lockSlug}.pending.json`);
   const pendingRead = yield* Effect.try({
@@ -566,6 +664,14 @@ const remediateStep = fn("Remediate.run")(function* (input: RemediateInput, comm
     });
   }
   if (pendingRead.kind === "ok") {
+    if ((state.invalidTimestamps?.length ?? 0) > 0 || (state.invalidRounds?.length ?? 0) > 0) {
+      const bad = [...(state.invalidTimestamps ?? []), ...(state.invalidRounds ?? [])].join(", ");
+      return yield* ErisError.precondition("gate-contract-mismatch", {
+        what: `${input.issue}: cannot reconcile pending remediation journal while receipt comment(s) fail validation (${bad})`,
+        fix: `Inspect the malformed receipt comment(s) on ${input.issue} before re-running 'eris gate remediate'.`,
+        docs: "docs/ERRORS.md#gate-contract-mismatch",
+      });
+    }
     const pending = pendingRead.value;
     const alreadyRecorded =
       listing.receipts.some((r) => r.id === pending.commentId) ||

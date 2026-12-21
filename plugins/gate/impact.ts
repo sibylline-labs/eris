@@ -48,10 +48,17 @@ function waivedFloorOf(r: GateReceipt): UClass | undefined {
   return min;
 }
 
-/** The doors the receipts declare with an `ingress: <name>` line. */
-function declaredIngress(receipts: ReadonlyArray<GateReceipt>): ReadonlySet<string> {
-  const texts = receipts.flatMap((r) => r.evidence.flatMap((e) => (e.kind === "text" ? [e.content] : [])));
-  return new Set(evidenceLines(texts).filter((l) => INGRESS_LINE.test(l)).map((l) => l.slice(l.indexOf(":") + 1).trim()));
+/** The doors declared by each gate's latest receipt (when `PASS` or `AMENDED`, ordered by server `created_at`) with an `ingress: <name>` line. */
+export function declaredIngress(receipts: ReadonlyArray<GateReceipt>, receiptAt: ReadonlyMap<GateReceipt, string>): ReadonlySet<string> {
+  const texts = latestReceiptsByGate(receipts, receiptAt)
+    .filter((r) => r.verdict === "PASS" || r.verdict === "AMENDED")
+    .flatMap((r) => r.evidence.flatMap((e) => (e.kind === "text" ? [e.content] : [])));
+  return new Set(
+    evidenceLines(texts)
+      .filter((l) => INGRESS_LINE.test(l))
+      .map((l) => oneLine(l.slice(l.indexOf(":") + 1)))
+      .filter((door) => door !== ""),
+  );
 }
 
 /**
@@ -129,27 +136,25 @@ export function parseReplacesLines(lines: ReadonlyArray<string>): DeclaredReplac
 }
 
 /**
- * Each gate's latest receipt, chosen by server `created_at` UTC epoch ns when `receiptAt` is
- * supplied (else `recorded_at`, ties go to the later item); fails closed (`gate-contract-mismatch`)
- * on any missing or unparseable timestamp. When `passingOnly` is true, only `PASS` and `AMENDED`
- * receipts compete so `BLOCKING`/`SKIPPED` never clear or erase an active declaration.
+ * Each gate's latest receipt, chosen strictly by server `created_at` UTC epoch ns from `receiptAt`
+ * (ties go to the later item); fails closed (`gate-contract-mismatch`) on any missing or
+ * unparseable server timestamp (never falling back to client-controlled `recorded_at`). When
+ * `passingOnly` is true, only `PASS` and `AMENDED` receipts compete so `BLOCKING`/`SKIPPED` never
+ * clear or erase an active declaration.
  */
 function latestReceiptsByGate(
   receipts: ReadonlyArray<GateReceipt>,
-  receiptAt?: ReadonlyMap<GateReceipt, string>,
+  receiptAt: ReadonlyMap<GateReceipt, string>,
   opts?: { readonly passingOnly?: boolean },
 ): GateReceipt[] {
   const latest = new Map<string, { readonly receipt: GateReceipt; readonly ns: bigint }>();
   for (const r of receipts) {
-    const rawTs = receiptAt !== undefined ? receiptAt.get(r) : r.recorded_at;
+    const rawTs = receiptAt?.get(r);
     const ns = rawTs === undefined ? null : parseTimestampNs(rawTs);
     if (ns === null) {
       stop({
         slug: "gate-contract-mismatch",
-        what:
-          receiptAt !== undefined
-            ? `receipt for gate ${r.gate} is missing or has an unparseable created_at timestamp`
-            : `receipt for gate ${r.gate} has an unparseable recorded_at timestamp`,
+        what: `receipt for gate ${r.gate} is missing or has an unparseable server created_at timestamp`,
         fix: "Update eris ('eris update'), or inspect the receipt's timestamp.",
         docs: "docs/ERRORS.md#gate-contract-mismatch",
         exit: 3,
@@ -162,16 +167,16 @@ function latestReceiptsByGate(
   return [...latest.values()].map((x) => x.receipt);
 }
 
-/** The replacement declarations across each gate's latest `PASS` / `AMENDED` receipt (`e.kind === "text"`). */
-export function declaredReplaces(receipts: ReadonlyArray<GateReceipt>, receiptAt?: ReadonlyMap<GateReceipt, string>): DeclaredReplaces {
+/** The replacement declarations across each gate's latest `PASS` / `AMENDED` receipt (`e.kind === "text"`), ordered strictly by server `created_at` (`receiptAt`). */
+export function declaredReplaces(receipts: ReadonlyArray<GateReceipt>, receiptAt: ReadonlyMap<GateReceipt, string>): DeclaredReplaces {
   const texts = latestReceiptsByGate(receipts, receiptAt, { passingOnly: true }).flatMap((r) =>
     r.evidence.flatMap((e) => (e.kind === "text" ? [e.content] : [])),
   );
   return parseReplacesLines(evidenceLines(texts));
 }
 
-/** Active replacement targets declared across each gate's latest `PASS` / `AMENDED` receipt (anything other than `replaces: none <reason>`). */
-export function activeReplaces(receipts: ReadonlyArray<GateReceipt>, receiptAt?: ReadonlyMap<GateReceipt, string>): ReadonlySet<string> {
+/** Active replacement targets declared across each gate's latest `PASS` / `AMENDED` receipt (anything other than `replaces: none <reason>`), ordered strictly by server `created_at` (`receiptAt`). */
+export function activeReplaces(receipts: ReadonlyArray<GateReceipt>, receiptAt: ReadonlyMap<GateReceipt, string>): ReadonlySet<string> {
   return declaredReplaces(receipts, receiptAt).targets;
 }
 
@@ -184,7 +189,7 @@ export function replacesEvidence(
   impact: ChangeImpact | null,
   given: ReadonlyArray<string>,
   prior: ReadonlyArray<GateReceipt> = [],
-  receiptAt?: ReadonlyMap<GateReceipt, string>,
+  receiptAt: ReadonlyMap<GateReceipt, string> = new Map(),
 ): string[] {
   const refs = [...new Set((impact?.replaces ?? []).map(oneLine).filter((r) => r !== ""))];
   if (refs.length === 0) return [];
@@ -196,11 +201,11 @@ export function replacesEvidence(
   return refs.filter((ref) => !known.has(ref)).map((ref) => `replaces: ${ref}`);
 }
 
-/** Replacements reported by `changeImpact` that no passing receipt declares (nor clears with `replaces: none <reason>`). */
+/** Replacements reported by `changeImpact` that no passing receipt declares (nor clears with `replaces: none <reason>`), ordered strictly by server `created_at` (`receiptAt`). */
 export function undeclaredReplaces(
   impact: ChangeImpact,
   receipts: ReadonlyArray<GateReceipt>,
-  receiptAt?: ReadonlyMap<GateReceipt, string>,
+  receiptAt: ReadonlyMap<GateReceipt, string>,
 ): string[] {
   const refs = [...new Set((impact.replaces ?? []).map(oneLine).filter((r) => r !== ""))];
   if (refs.length === 0) return [];
@@ -211,7 +216,7 @@ export function undeclaredReplaces(
 
 export interface ImpactVerdict {
   readonly status: "pass" | "refused" | "below" | "undeclared";
-  /** The class the floor requirements are read at: the issue's own, or the computed floor when that is higher and ungranted. */
+  /** The class the floor requirements are read at: the issue's own, or the computed floor when that is higher (or unset) and ungranted. */
   readonly held: UClass | undefined;
   readonly failing: ReadonlyArray<string>;
 }
@@ -225,18 +230,20 @@ export interface JudgeImpactOptions {
   readonly requireMandate?: boolean | undefined;
 }
 
-/** Hold an issue's class and declared doors to what its change computes to. `classed` are the receipts carrying class/grant state (ordered by server `created_at` via `receiptAt` when supplied, else `recorded_at`). */
+/** Hold an issue's class and declared doors to what its change computes to. Receipts are ordered strictly by server `created_at` via `receiptAt` (missing/unparseable timestamps fail closed). */
 export function judgeImpact(
   impact: ChangeImpact,
   cls: UClass | undefined,
   classed: ReadonlyArray<GateReceipt>,
   receipts: ReadonlyArray<GateReceipt>,
-  receiptAt?: ReadonlyMap<GateReceipt, string>,
+  receiptAt: ReadonlyMap<GateReceipt, string>,
   opts?: JudgeImpactOptions,
 ): ImpactVerdict {
   const refused = impact.refusals.map((r) => `refused: ${oneLine(r)}`);
   const floor = impact.floor;
-  const latestByGate = latestReceiptsByGate(classed, receiptAt);
+  const scopedClassed = opts?.issue === undefined ? classed : classed.filter((r) => r.issue === opts.issue);
+  const scopedReceipts = opts?.issue === undefined ? receipts : receipts.filter((r) => r.issue === opts.issue);
+  const latestByGate = latestReceiptsByGate(scopedClassed, receiptAt);
   const granted =
     cls !== undefined &&
     floor !== undefined &&
@@ -253,15 +260,21 @@ export function judgeImpact(
         }) === null
       );
     });
-  const under = cls !== undefined && floor !== undefined && below(cls, floor) && !granted;
-  const named = declaredIngress(receipts);
+  const under = floor !== undefined && (cls === undefined || (below(cls, floor) && !granted));
+  const named = declaredIngress(scopedReceipts, receiptAt);
   const undeclared = impact.ingress.map(oneLine).filter((door) => !named.has(door));
   return {
     status: refused.length > 0 ? "refused" : under ? "below" : undeclared.length > 0 ? "undeclared" : "pass",
     held: under ? floor : cls,
     failing: [
       ...refused,
-      ...(under ? [`the issue's class ${cls} is below the computed ${floor}${why(impact)} with no human grant`] : []),
+      ...(under
+        ? [
+            cls === undefined
+              ? `the issue has no user-impact class (below the computed ${floor}${why(impact)})`
+              : `the issue's class ${cls} is below the computed ${floor}${why(impact)} with no human grant`,
+          ]
+        : []),
       ...(undeclared.length > 0 ? [`the change adds external door(s) no receipt declares: ${undeclared.join(", ")}`] : []),
     ],
   };

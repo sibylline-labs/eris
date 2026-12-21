@@ -259,4 +259,58 @@ describe("surface digest", () => {
     expect(invalid.code).toBe(3);
     expect(invalid.err).toContain("gate-surfaces-invalid");
   });
+
+  // admits: integration: open ledgers in setLock and surfaceDigest must fail closed (gate-contract-mismatch) on undecodable rows via decodeListedReceipt, while locked ledgers keep counting undecodable unlocked-* rows and honour strict timezone offsets via parseTimestampNs.
+  it("validates open ledgers via decodeListedReceipt in setLock and surfaceDigest and counts undecodable unlocked-* rows on locked ledgers", async () => {
+    const undecUnlocked: StoredRow = {
+      comment_id: "c-undec-unlock",
+      created_at: "2026-11-17T10:00:00+02:00", // 08:00:00Z, inside 24h window from 2026-11-17T09:00:00Z
+      marker_version: "v2",
+      payload: { schema: "gate-receipt@v4", gate: "unlocked-merge", issue: LEDGER },
+    };
+    store[LEDGER] = [undecUnlocked];
+
+    const openDigest = await surface(["digest"]);
+    expect(openDigest.code).toBe(3);
+    expect(openDigest.err).toContain("slug: gate-contract-mismatch");
+
+    const openUnlock = await surface(["unlock", "auth", "--authorized", HUMAN, "--reason", "check"]);
+    expect(openUnlock.code).toBe(3);
+    expect(openUnlock.err).toContain("slug: gate-contract-mismatch");
+
+    const openLock = await lock();
+    expect(openLock.code).toBe(3);
+    expect(openLock.err).toContain("slug: gate-contract-mismatch");
+    expect(posts).toHaveLength(0);
+
+    // Once locked, surfaceDigest stays locked, counts the undecodable unlocked-merge row (inside window by UTC offset), and excludes out-of-window offsets.
+    store[LEDGER] = [
+      {
+        comment_id: "c-lock-1",
+        created_at: "2026-11-17T08:30:00.000Z",
+        marker_version: "v2",
+        payload: {
+          schema: "gate-receipt@v2",
+          gate: "surface-lock",
+          issue: LEDGER,
+          verdict: "PASS",
+          authorized: HUMAN,
+          artifact: { _tag: "file", path: "/x", sha256: sha256Hex("x") },
+          actor: "a",
+          evidence: [{ kind: "text", content: "locked auth: incident", sha256: sha256Hex("locked auth: incident") }],
+          recorded_at: "2026-11-17T08:30:00.000Z",
+        },
+      },
+      undecUnlocked,
+      {
+        comment_id: "c-old-offset",
+        created_at: "2026-11-16T10:30:00+02:00", // 08:30:00Z on Nov 16 -> outside 24h window starting 09:00:00Z Nov 16
+        marker_version: "v2",
+        payload: { schema: "gate-receipt@v4", gate: "unlocked-deploy", issue: LEDGER },
+      },
+    ];
+    const lockedDigest = await surface(["digest"]);
+    expect(lockedDigest.code).toBe(0);
+    expect(lockedDigest.out).toContain("auth\tABC-9\t1\t0\t0\tlocked\n");
+  });
 });
