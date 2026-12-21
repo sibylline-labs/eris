@@ -3,7 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { socratesFake, type SocratesFake } from "./helpers/socrates-fake";
+import { socratesFake, TOKEN, type SocratesFake } from "./helpers/socrates-fake";
 
 const consult = (doc: string, markdown: string) =>
   Response.json({ doc, title: doc, url: `https://docs.example.com/${doc}`, markdown, fetched_at: "2026-11-04T12:00:00.000Z", contract_version: "1.0.0" });
@@ -81,5 +81,135 @@ describe("eris socrates export-review", () => {
   it("--check without --out is refused before any request", async () => {
     expect(await fake.drive(["export-review", "--check"])).toMatchObject({ rc: 1, stdout: "", slug: "socrates-flag-required" });
     expect(fake.calls).toHaveLength(0);
+  });
+
+  // admits: boundary-io: a stub-enrolled project with no lbd doc in Linear yet returns HTTP 404 (socrates_doc_not_found) and previously aborted export-review with exit 1 instead of warning and exporting Canon; observed via a real loopback HTTP server across text, --out, --check, and json outputs, plus fail-closed refusals on missing canon and non-missing-doc errors.
+  it("warns and exports Canon alone over loopback HTTP when the lbd doc is not created yet, while failing closed otherwise", async () => {
+    const docNotFound = () =>
+      Response.json(
+        {
+          type: "urn:hera:error:not_found",
+          title: "not_found",
+          status: 404,
+          detail: "The org has no such doc in Linear yet (socrates_doc_not_found)",
+          code: "not_found",
+        },
+        { status: 404, headers: { "content-type": "application/problem+json" } },
+      );
+
+    let mode: "missing-lbd" | "missing-canon" | "lbd-503" | "lbd-code" = "missing-lbd";
+    const requests: string[] = [];
+    const server = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      fetch(req) {
+        const url = new URL(req.url);
+        requests.push(`${url.pathname}${url.search}`);
+        const doc = url.searchParams.get("doc");
+        if (mode === "missing-canon" && doc === "canon") return docNotFound();
+        if (mode === "missing-lbd" && doc === "lbd") return docNotFound();
+        if (mode === "lbd-code" && doc === "lbd") {
+          return Response.json(
+            {
+              type: "urn:hera:error:not_found",
+              title: "not_found",
+              status: 404,
+              detail: "The org has no such doc in Linear yet",
+              code: "socrates_doc_not_found",
+            },
+            { status: 404, headers: { "content-type": "application/problem+json" } },
+          );
+        }
+        if (mode === "lbd-503" && doc === "lbd") {
+          return Response.json(
+            {
+              type: "urn:hera:error:service_unavailable",
+              title: "service_unavailable",
+              status: 503,
+              detail: "Linear is temporarily unavailable",
+              code: "service_unavailable",
+            },
+            { status: 503, headers: { "content-type": "application/problem+json" } },
+          );
+        }
+        return consult(doc ?? "canon", MARKDOWN);
+      },
+    });
+    const baseUrl = `http://127.0.0.1:${server.port}`;
+    const env = { HOME: fake.home, ERIS_YAKS_URL: baseUrl, ERIS_YAKS_TOKEN: TOKEN };
+    try {
+      const args = ["export-review", "--project", "StubProject", "--out", "REVIEW.md"];
+      // Drive through runSocrates with real fetch against the loopback server.
+      const driveReal = async (cmdArgs: string[], format: "text" | "json" = "text") => {
+        let stdout = "";
+        let stderr = "";
+        const { runSocrates } = await import("../plugins/socrates/submit");
+        const { CliExit } = await import("../src/cli/ts-verb");
+        let rc: number;
+        try {
+          rc = await runSocrates(
+            cmdArgs,
+            {
+              erisDir: process.cwd(),
+              env,
+              format,
+              stdout: { write: (s: string) => ((stdout += s), true) },
+              stderr: { write: (s: string) => ((stderr += s), true) },
+            },
+            { home: fake.home, cwd: fake.cwd },
+          );
+        } catch (e) {
+          if (!(e instanceof CliExit)) throw e;
+          rc = e.code;
+        }
+        const slug = stderr.split("\n").find((l) => l.startsWith("slug: "))?.slice("slug: ".length);
+        return { rc, stdout, stderr, slug };
+      };
+
+      const written = await driveReal(args);
+      expect(written).toMatchObject({ rc: 0, stdout: "", slug: "socrates-doc-unavailable" });
+      expect(written.stderr).toContain("WARN lbd is unavailable");
+      expect(written.stderr).toContain("socrates_doc_not_found");
+      expect(written.stderr).toContain("wrote REVIEW.md\n");
+      const content = readFileSync(join(fake.cwd, "REVIEW.md"), "utf8");
+      expect(content).toContain("### Org Canon");
+      expect(content).toContain("- **Use problem+json**");
+      expect(content).toContain("### Load-bearing decisions\n\n(none)\n");
+
+      const checked = await driveReal([...args, "--check"]);
+      expect(checked).toMatchObject({ rc: 0, stdout: "", slug: "socrates-doc-unavailable" });
+      expect(checked.stderr).toContain("fresh REVIEW.md\n");
+
+      const json = await driveReal(["export-review", "--project", "StubProject"], "json");
+      expect(json).toMatchObject({ rc: 0, slug: "socrates-doc-unavailable" });
+      expect(JSON.parse(json.stdout)).toEqual({
+        criteria: [{ name: "Org Canon", instructions: expect.stringContaining("Use problem+json") }],
+        omitted: 0,
+      });
+
+      mode = "lbd-code";
+      const byCode = await driveReal(["export-review", "--project", "StubProject"]);
+      expect(byCode).toMatchObject({ rc: 0, slug: "socrates-doc-unavailable" });
+      expect(byCode.stdout).toContain("### Org Canon");
+      expect(byCode.stdout).toContain("### Load-bearing decisions\n\n(none)\n");
+
+      rmSync(join(fake.cwd, "REVIEW.md"));
+      mode = "missing-canon";
+      const noCanon = await driveReal(args);
+      expect(noCanon).toMatchObject({ rc: 1, stdout: "", slug: "socrates-refused" });
+      expect(existsSync(join(fake.cwd, "REVIEW.md"))).toBe(false);
+
+      mode = "lbd-503";
+      const outage = await driveReal(args);
+      expect(outage).toMatchObject({ rc: 1, stdout: "", slug: "socrates-refused" });
+      expect(existsSync(join(fake.cwd, "REVIEW.md"))).toBe(false);
+
+      expect(requests.slice(0, 2)).toEqual([
+        "/v1/socrates/consult?doc=canon&project=StubProject",
+        "/v1/socrates/consult?doc=lbd&project=StubProject",
+      ]);
+    } finally {
+      server.stop(true);
+    }
   });
 });
