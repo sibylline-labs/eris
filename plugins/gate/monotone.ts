@@ -6,7 +6,7 @@
  */
 
 import { lstatSync, readFileSync, readlinkSync } from "node:fs";
-import { join } from "node:path";
+import { join, posix } from "node:path";
 import {
   CLASS_HEADING,
   classIds,
@@ -121,11 +121,103 @@ function decodeSide(label: string, path: string, text: string | null): SurfacesF
   return v.ok ? v.value : surfacesInvalid(`${path} (${label})`, issuesText(v.issues));
 }
 
+/** Every ancestor directory prefix of a repo-relative path (`a/b/c` -> `["a", "a/b"]`). */
+function ancestorPrefixes(path: string): string[] {
+  const parts = posix.normalize(path).split("/").filter(Boolean);
+  const out: string[] = [];
+  for (let i = 1; i < parts.length; i++) out.push(parts.slice(0, i).join("/"));
+  return out;
+}
+
+/** Every governance path (registry, vocabularies, registered skill dirs/checklists) and their ancestor directories. */
+function governanceTreePaths(registry: string, reg: SurfacesFile | null): { readonly exact: string[]; readonly skills: string[] } {
+  const exact = new Set<string>();
+  const add = (p: string) => {
+    const n = posix.normalize(p);
+    if (n === "." || n === "") return;
+    for (const dir of ancestorPrefixes(n)) exact.add(dir);
+    exact.add(n);
+  };
+  add(registry);
+  if (reg !== null) {
+    for (const p of neededPaths(reg)) add(p);
+    for (const name of Object.keys(reg.review_skills ?? {})) add(`skills/${name}`);
+  }
+  return { exact: [...exact].sort(), skills: Object.keys(reg?.review_skills ?? {}).sort() };
+}
+
+/**
+ * Refuse (`gate-surfaces-invalid`) when `registry`, any vocabulary, any registered skill directory,
+ * any file under a registered skill, or any ancestor directory along those paths is a symlink in `rev`.
+ * Uses git tree entries only, so standing working-tree differences never trigger false positives.
+ */
+export async function assertRegularGovernanceTree(
+  g: Git,
+  top: string,
+  rev: string,
+  label: string,
+  registry: string,
+  reg: SurfacesFile | null,
+): Promise<void> {
+  const { exact, skills } = governanceTreePaths(registry, reg);
+  if (exact.length > 0) {
+    const ls = await run(g, top, ["ls-tree", "-z", rev, "--", ...exact]);
+    if (!ok(ls)) return unresolved(`git ls-tree ${rev} failed`, "Re-run; check 'git ls-tree' works in this checkout.");
+    for (const rec of ls.stdout.toString("utf8").split("\0")) {
+      if (!rec.startsWith("120000 ")) continue;
+      const tab = rec.indexOf("\t");
+      const path = tab === -1 ? rec : rec.slice(tab + 1);
+      surfacesInvalid(`${path} (${label})`, "a symlink; governance paths and their parent directories must not be symlinks");
+    }
+  }
+  for (const name of skills) {
+    const ls = await run(g, top, ["ls-tree", "-r", "-z", rev, "--", `skills/${name}`]);
+    if (!ok(ls)) return unresolved(`git ls-tree -r ${rev} -- skills/${name} failed`, "Re-run; check 'git ls-tree' works in this checkout.");
+    for (const rec of ls.stdout.toString("utf8").split("\0")) {
+      if (!rec.startsWith("120000 ")) continue;
+      const tab = rec.indexOf("\t");
+      const path = tab === -1 ? rec : rec.slice(tab + 1);
+      surfacesInvalid(`${path} (${label})`, "a symlink inside a registered review skill; skill files must be regular files");
+    }
+  }
+}
+
+/** Refuse (`gate-surfaces-invalid`) when any ancestor prefix of a governance path in the working tree is a symlink. */
+function assertRegularWorkingTreeAncestors(top: string, registry: string, reg: SurfacesFile | null): void {
+  const dirs = new Set<string>();
+  const add = (p: string) => {
+    for (const d of ancestorPrefixes(p)) dirs.add(d);
+  };
+  add(registry);
+  if (reg !== null) {
+    for (const p of neededPaths(reg)) add(p);
+    for (const name of Object.keys(reg.review_skills ?? {})) {
+      add(`skills/${name}`);
+      dirs.add(`skills/${name}`);
+    }
+  }
+  for (const d of [...dirs].sort()) {
+    try {
+      if (lstatSync(join(top, d)).isSymbolicLink()) {
+        surfacesInvalid(`${d} (working tree)`, "a symlink; governance paths and their parent directories must not be symlinks");
+      }
+    } catch {
+      // Missing directory is not a symlink.
+    }
+  }
+}
+
 /**
  * The merge-base side (blobs at the fork of `base` and HEAD) and the working-tree side of the registry
  * and every file it points at, plus the changed paths.
  */
-export async function readMonotoneSides(input: { readonly cwd: string; readonly base: string; readonly registry: string; readonly g: Git }): Promise<MonotoneSides> {
+export async function readMonotoneSides(input: {
+  readonly cwd: string;
+  readonly base: string;
+  readonly registry: string;
+  readonly registryExplicit?: boolean | undefined;
+  readonly g: Git;
+}): Promise<MonotoneSides> {
   const { g } = input;
   const top = await repoRoot(g, input.cwd);
   if (top === null) return unresolved(`${input.cwd} is not inside a git checkout`, "Run gate ci from a checkout of the changed repo.");
@@ -157,18 +249,30 @@ export async function readMonotoneSides(input: { readonly cwd: string; readonly 
     return { kind: "text", text: readFileSync(abs, "utf8") };
   };
 
+  await assertRegularGovernanceTree(g, top, fork, "merge-base", input.registry, null);
+  assertRegularWorkingTreeAncestors(top, input.registry, null);
   const regBase = await atBase(input.registry);
   const regHead = atHead(input.registry);
   if (regBase.kind === "symlink" || regHead.kind === "symlink") return surfacesInvalid(input.registry, "a symlink; the registry must be a regular file");
+  if (input.registryExplicit === true && regBase.kind === "absent" && regHead.kind === "absent") {
+    surfacesInvalid(input.registry, "does not exist in merge-base or working tree (explicit --registry must name a file)");
+  }
   const baseReg = decodeSide("merge-base", input.registry, regBase.kind === "text" ? regBase.text : null);
   const headReg = decodeSide("working tree", input.registry, regHead.kind === "text" ? regHead.text : null);
+
+  if (baseReg !== null) await assertRegularGovernanceTree(g, top, fork, "merge-base", input.registry, baseReg);
+  if (headReg !== null) assertRegularWorkingTreeAncestors(top, input.registry, headReg);
 
   const paths = [...new Set([...neededPaths(baseReg), ...neededPaths(headReg)])].sort();
   const baseFiles = new Map<string, FileState>();
   const headFiles = new Map<string, FileState>();
   for (const p of paths) {
-    baseFiles.set(p, await atBase(p));
-    headFiles.set(p, atHead(p));
+    const bf = await atBase(p);
+    const hf = atHead(p);
+    if (bf.kind === "symlink") surfacesInvalid(`${p} (merge-base)`, "a symlink; governance paths must be regular files");
+    if (hf.kind === "symlink") surfacesInvalid(`${p} (working tree)`, "a symlink; governance paths must be regular files");
+    baseFiles.set(p, bf);
+    headFiles.set(p, hf);
   }
   const declaredBase = declaredRatchets("merge-base", await atBase("eris.yaml"));
   const declaredHead = declaredRatchets("working tree", atHead("eris.yaml"));
@@ -212,6 +316,7 @@ export async function judgeMonotone(input: {
   readonly cwd: string;
   readonly base: string;
   readonly registry: string;
+  readonly registryExplicit?: boolean | undefined;
   readonly issue?: string | undefined;
   readonly g: Git;
   readonly out: (line: string) => void;

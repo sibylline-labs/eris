@@ -26,6 +26,7 @@ export type GateRecordReceiptInput = Omit<RecordInput, "actor" | "actorInfo" | "
 export interface GateMonotoneInput {
   readonly base: string;
   readonly registry: string;
+  readonly registryExplicit?: boolean | undefined;
   readonly issue?: string | undefined;
   readonly out: (line: string) => void;
   readonly err: (line: string) => void;
@@ -92,6 +93,7 @@ export async function judgeGateMonotone(ctx: VerbContext, defaults: GateDefaults
     cwd,
     base: input.base,
     registry: input.registry,
+    ...(input.registryExplicit !== undefined ? { registryExplicit: input.registryExplicit } : {}),
     ...(input.issue !== undefined ? { issue: input.issue } : {}),
     g,
     out: input.out,

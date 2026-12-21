@@ -132,6 +132,8 @@ export interface UnlockInput {
     readonly pr?: number | undefined;
     /** The registry path, relative to the repo root. */
     readonly registry: string;
+    /** True when `--registry` was passed explicitly; refuses instead of reading a missing path as "no registry". */
+    readonly registryExplicit?: boolean | undefined;
     /** For `deploy`: the `owner/repo` that owns the deployed system (hard rule: must match origin). */
     readonly target?: string | undefined;
     /** For `effect`: the effect kind (hard rule: never contains a data-destroying segment). */

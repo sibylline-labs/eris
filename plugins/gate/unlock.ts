@@ -85,7 +85,7 @@ import { changedPaths, type CommitBound, commitBoundToHead, type Git, mergeBase,
 import type { ChangeImpact, ChangeImpactRequest, GateReviews, ReceiptLink } from "./index";
 import { DOOR_SIGNOFF, doorRung } from "./ladder";
 import { type AnnouncedSurface, announcedHeads, announceUnlocked, countUnlocked, lockState, monDd, UNLOCKED_GATES, type UnlockAction } from "./ledger";
-import { classifyMonotone, type Dim, inSkillDir, named, readMonotoneSides, rowLine, type Signoff, uncovered } from "./monotone";
+import { assertRegularGovernanceTree, classifyMonotone, type Dim, inSkillDir, named, readMonotoneSides, rowLine, type Signoff, uncovered } from "./monotone";
 import { issuesText, type MatchedSurface, matchSurfaces, surfacesInvalid, validateSurfacesYaml, vocabularyPath } from "./registry";
 
 export { UNLOCKED_GATES, type UnlockAction };
@@ -213,6 +213,8 @@ export interface UnlockInput {
   readonly pr?: number | undefined;
   /** The registry path, relative to the repo root. */
   readonly registry: string;
+  /** True when `--registry` was passed explicitly; refuses instead of reading a missing path as "no registry". */
+  readonly registryExplicit?: boolean | undefined;
   /** For `deploy`: the `owner/repo` that owns the deployed system (hard rule: must match origin). */
   readonly target?: string | undefined;
   /** For `effect`: the effect kind (hard rule: never contains a data-destroying segment). */
@@ -548,9 +550,19 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
   if (tracked === null || untracked === null) return unresolved("git could not list the changes", "Re-run; check 'git status' works in this checkout.");
   const changed = [...new Set([...tracked, ...untracked])].sort();
 
+  // Check registry + ancestor symlinks before decoding, so a symlinked registry never reads as YAML or "no registry".
+  await assertRegularGovernanceTree(g, top, fork, "merge-base", input.registry, null);
+  await assertRegularGovernanceTree(g, top, "HEAD", "HEAD", input.registry, null);
   // The bar is the merge-base's registry; the head's is read only to find surfaces it adds.
   const baseRegistry = await registryAt(g, top, fork, input.registry);
   const headRegistry = await registryAt(g, top, "HEAD", input.registry);
+  if (input.registryExplicit === true && baseRegistry === null && headRegistry === null) {
+    surfacesInvalid(input.registry, "does not exist at merge-base or HEAD (explicit --registry must name a file)");
+  }
+  // Check vocabularies, registered skill dirs/files, and their ancestor dirs on every run —
+  // strictly against git tree entries so standing working-tree differences never break unrelated diffs.
+  if (baseRegistry !== null) await assertRegularGovernanceTree(g, top, fork, "merge-base", input.registry, baseRegistry);
+  if (headRegistry !== null) await assertRegularGovernanceTree(g, top, "HEAD", "HEAD", input.registry, headRegistry);
   const fromBase = baseRegistry === null ? [] : matchSurfaces(baseRegistry, changed);
   const fromHead = headRegistry === null ? [] : matchSurfaces(headRegistry, changed);
   const names = [...new Set([...fromBase, ...fromHead].map((s) => s.name))].sort();
@@ -626,7 +638,13 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
   if (governed.length > 0) {
     // Read only for a governance diff: the head side is the working tree, so a standing tree/disk
     // difference (an unchanged symlinked vocabulary) would otherwise cross on every diff.
-    const sides = await readMonotoneSides({ cwd: input.cwd, base: input.base, registry: input.registry, g });
+    const sides = await readMonotoneSides({
+      cwd: input.cwd,
+      base: input.base,
+      registry: input.registry,
+      ...(input.registryExplicit !== undefined ? { registryExplicit: input.registryExplicit } : {}),
+      g,
+    });
     const rows = classifyMonotone(sides.base, sides.head, sides.changed).filter((d) => d.verdict !== "same");
     for (const p of governed) input.out(`@governance\t${p}`);
     for (const d of rows) input.out(`@monotone\t${rowLine(d)}`);

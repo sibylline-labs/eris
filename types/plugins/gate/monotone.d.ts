@@ -4,7 +4,7 @@
  * (`judgeMonotone`). The reader also reads the root `eris.yaml`'s `ratchets:` and each declared JSON
  * file on both sides; anything it cannot read as declared stops with `gate-ratchet-invalid`.
  */
-import { CLASS_HEADING, classIds, classifyClasses, classifyMonotone, classifySurface, contentTag, type Dim, EFFORTS, type FileState, inSkillDir, type MonotoneScope, type MonotoneSide, type MonotoneSignoff, type MonotoneVerdict, named, neededPaths, rowLine, skillDir, uncovered } from "../../packages/gates-contract/src/index";
+import { CLASS_HEADING, classIds, classifyClasses, classifyMonotone, classifySurface, contentTag, type Dim, EFFORTS, type FileState, inSkillDir, type MonotoneScope, type MonotoneSide, type MonotoneSignoff, type MonotoneVerdict, named, neededPaths, rowLine, skillDir, type SurfacesFile, uncovered } from "../../packages/gates-contract/src/index";
 import { type Git } from "./git";
 export { CLASS_HEADING, classIds, classifyClasses, classifyMonotone, classifySurface, contentTag, type Dim, EFFORTS, type FileState, inSkillDir, type MonotoneScope, type MonotoneSide, type MonotoneVerdict, named, neededPaths, rowLine, skillDir, uncovered, };
 export type Signoff = MonotoneSignoff;
@@ -16,6 +16,12 @@ export interface MonotoneSides {
     readonly changed: ReadonlyArray<string>;
 }
 /**
+ * Refuse (`gate-surfaces-invalid`) when `registry`, any vocabulary, any registered skill directory,
+ * any file under a registered skill, or any ancestor directory along those paths is a symlink in `rev`.
+ * Uses git tree entries only, so standing working-tree differences never trigger false positives.
+ */
+export declare function assertRegularGovernanceTree(g: Git, top: string, rev: string, label: string, registry: string, reg: SurfacesFile | null): Promise<void>;
+/**
  * The merge-base side (blobs at the fork of `base` and HEAD) and the working-tree side of the registry
  * and every file it points at, plus the changed paths.
  */
@@ -23,6 +29,7 @@ export declare function readMonotoneSides(input: {
     readonly cwd: string;
     readonly base: string;
     readonly registry: string;
+    readonly registryExplicit?: boolean | undefined;
     readonly g: Git;
 }): Promise<MonotoneSides>;
 /**
@@ -33,6 +40,7 @@ export declare function judgeMonotone(input: {
     readonly cwd: string;
     readonly base: string;
     readonly registry: string;
+    readonly registryExplicit?: boolean | undefined;
     readonly issue?: string | undefined;
     readonly g: Git;
     readonly out: (line: string) => void;

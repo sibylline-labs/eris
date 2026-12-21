@@ -20,6 +20,7 @@ export type GateRecordReceiptInput = Omit<RecordInput, "actor" | "actorInfo" | "
 export interface GateMonotoneInput {
     readonly base: string;
     readonly registry: string;
+    readonly registryExplicit?: boolean | undefined;
     readonly issue?: string | undefined;
     readonly out: (line: string) => void;
     readonly err: (line: string) => void;

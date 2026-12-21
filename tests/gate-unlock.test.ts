@@ -7,9 +7,9 @@
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it, setDefaultTimeout } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { sha256Hex } from "eris/gates-contract";
+import { sha256Hex, validateSurfacesYaml } from "eris/gates-contract";
 import { CliExit, type GateDefaults, type GateDeps, gateHandler } from "eris/sdk";
 import { commentIdFor } from "../plugins/gate/ledger";
 
@@ -343,5 +343,150 @@ describe("gate check --unlock", () => {
     expect(racing.code).toBe(3);
     expect(racing.err).toContain("locked while the announcement was being recorded; nothing was recorded");
     expect(store[LEDGER]!.filter((r) => r.payload.gate === "unlocked-merge").length).toBe(0);
+  });
+
+  // admits: non-canonical class_taxonomy spellings bypass path matching and fail git show; schema decode must reject them before any unlock or lint run.
+  it("rejects non-canonical class_taxonomy paths at schema decode", () => {
+    const withTax = (tax: string) =>
+      `surfaces:\n  auth:\n    paths:\n      - src/auth/**\n    class_taxonomy: ${JSON.stringify(tax)}\n`;
+    expect(validateSurfacesYaml(withTax("docs/vocab/auth.md")).ok).toBe(true);
+    for (const bad of ["./docs/vocab.md", "docs//vocab.md", "docs/x/../vocab.md", "/docs/vocab.md", "docs/vocab.md/", "docs\\vocab.md"]) {
+      const res = validateSurfacesYaml(withTax(bad));
+      expect(res.ok).toBe(false);
+    }
+  });
+
+  // admits: when main holds a symlinked governance file or directory, a PR editing only the target escapes diff-path governance matching and reads not-needed.
+  it("refuses symlinked governance files and directories on --unlock even for target-only diffs", async () => {
+    const makeAndEditTarget = (setup: (repo: string) => void, targetRel: string) => {
+      const repo = realpathSync(mkdtempSync(join(sandbox, "sym-")));
+      const g = (args: string[]) => {
+        const res = spawnSync("git", args, { cwd: repo, encoding: "utf8", env: { ...process.env, GIT_CONFIG_NOSYSTEM: "1" } });
+        if (res.status !== 0) throw new Error(`git ${args.join(" ")} failed: ${res.stderr}`);
+        return res.stdout.trim();
+      };
+      g(["init", "-b", "main"]);
+      g(["config", "user.email", "test@example.com"]);
+      g(["config", "user.name", "Test"]);
+      mkdirSync(join(repo, ".claude"), { recursive: true });
+      mkdirSync(join(repo, "docs"), { recursive: true });
+      writeFileSync(join(repo, "docs/x.md"), "base\n");
+      setup(repo);
+      g(["add", "-A"]);
+      g(["commit", "-m", "base"]);
+      const baseSha = g(["rev-parse", "HEAD"]);
+      g(["checkout", "-b", "pr"]);
+      writeFileSync(join(repo, targetRel), "changed\n");
+      g(["add", "-A"]);
+      g(["commit", "-m", "edit target"]);
+      const doctrineFile = join(repo, "doctrine.md");
+      writeFileSync(doctrineFile, DOCTRINE_UNLOCK_ON);
+      return { repo, baseSha, doctrineFile };
+    };
+
+    const cases: Array<{ name: string; setup: (r: string) => void; target: string }> = [
+      {
+        name: "symlinked vocabulary file",
+        target: "docs/x.md",
+        setup: (r) => {
+          writeFileSync(join(r, ".claude/surfaces.yml"), "surfaces:\n  auth:\n    paths:\n      - src/auth/**\n    class_taxonomy: vocab/auth.md\n");
+          mkdirSync(join(r, "vocab"), { recursive: true });
+          symlinkSync("../docs/x.md", join(r, "vocab/auth.md"));
+        },
+      },
+      {
+        name: "symlinked vocabulary parent dir",
+        target: "docs/vocab/auth.md",
+        setup: (r) => {
+          mkdirSync(join(r, "docs/vocab"), { recursive: true });
+          writeFileSync(join(r, "docs/vocab/auth.md"), "## A1\n");
+          writeFileSync(join(r, ".claude/surfaces.yml"), "surfaces:\n  auth:\n    paths:\n      - src/auth/**\n    class_taxonomy: vocab/auth.md\n");
+          symlinkSync("docs/vocab", join(r, "vocab"));
+        },
+      },
+      {
+        name: "symlinked file inside registered review skill",
+        target: "docs/skill.md",
+        setup: (r) => {
+          writeFileSync(join(r, "docs/skill.md"), "base\n");
+          writeFileSync(
+            join(r, ".claude/surfaces.yml"),
+            "surfaces:\n  auth:\n    paths:\n      - src/auth/**\nreview_skills:\n  rev:\n    checklist: references/check.md\n",
+          );
+          mkdirSync(join(r, "skills/rev/references"), { recursive: true });
+          writeFileSync(join(r, "skills/rev/references/check.md"), "ok\n");
+          symlinkSync("../../docs/skill.md", join(r, "skills/rev/SKILL.md"));
+        },
+      },
+      {
+        name: "symlinked registered review skill dir",
+        target: "docs/shared-rev/SKILL.md",
+        setup: (r) => {
+          mkdirSync(join(r, "docs/shared-rev/references"), { recursive: true });
+          writeFileSync(join(r, "docs/shared-rev/SKILL.md"), "base\n");
+          writeFileSync(join(r, "docs/shared-rev/references/check.md"), "ok\n");
+          writeFileSync(
+            join(r, ".claude/surfaces.yml"),
+            "surfaces:\n  auth:\n    paths:\n      - src/auth/**\nreview_skills:\n  rev:\n    checklist: references/check.md\n",
+          );
+          mkdirSync(join(r, "skills"), { recursive: true });
+          symlinkSync("../docs/shared-rev", join(r, "skills/rev"));
+        },
+      },
+    ];
+
+    for (const c of cases) {
+      const f = makeAndEditTarget(c.setup, c.target);
+      const res = await runGate(["check", "--issue", ISSUE, "--unlock", "merge", "--base", f.baseSha, "--doctrine", f.doctrineFile], {}, { cwd: f.repo });
+      expect(res.code, c.name).toBe(3);
+      expect(res.err, c.name).toContain("gate-surfaces-invalid");
+      expect(res.err, c.name).toContain("symlink");
+    }
+
+    // Paired clean control: surface-free diff with no governance symlink still reads not-needed, exit 0.
+    const clean = makeAndEditTarget((r) => {
+      writeFileSync(join(r, ".claude/surfaces.yml"), "surfaces:\n  auth:\n    paths:\n      - src/auth/**\n    class_taxonomy: vocab/auth.md\n");
+      mkdirSync(join(r, "vocab"), { recursive: true });
+      writeFileSync(join(r, "vocab/auth.md"), "## A1\n");
+    }, "docs/x.md");
+    const okRes = await runGate(["check", "--issue", ISSUE, "--unlock", "merge", "--base", clean.baseSha, "--doctrine", clean.doctrineFile], {}, { cwd: clean.repo });
+    expect(okRes.code).toBe(0);
+    expect(okRes.out).toContain("@unlock\tnot-needed\tmerge\n");
+  });
+
+  // admits: a misspelt or trailing-slash explicit --registry silently reads as "no registry" and prints not-needed instead of failing closed.
+  it("refuses a missing explicit --registry while keeping default missing registry as not-needed", async () => {
+    const repo = realpathSync(mkdtempSync(join(sandbox, "noreg-")));
+    const g = (args: string[]) => {
+      const res = spawnSync("git", args, { cwd: repo, encoding: "utf8", env: { ...process.env, GIT_CONFIG_NOSYSTEM: "1" } });
+      if (res.status !== 0) throw new Error(`git ${args.join(" ")} failed: ${res.stderr}`);
+      return res.stdout.trim();
+    };
+    g(["init", "-b", "main"]);
+    g(["config", "user.email", "test@example.com"]);
+    g(["config", "user.name", "Test"]);
+    writeFileSync(join(repo, "README.md"), "base\n");
+    g(["add", "-A"]);
+    g(["commit", "-m", "base"]);
+    const baseSha = g(["rev-parse", "HEAD"]);
+    g(["checkout", "-b", "pr"]);
+    writeFileSync(join(repo, "README.md"), "changed\n");
+    g(["add", "-A"]);
+    g(["commit", "-m", "change"]);
+    const doctrineFile = join(repo, "doctrine.md");
+    writeFileSync(doctrineFile, DOCTRINE_UNLOCK_ON);
+
+    const defRes = await runGate(["check", "--issue", ISSUE, "--unlock", "merge", "--base", baseSha, "--doctrine", doctrineFile], {}, { cwd: repo });
+    expect(defRes.code).toBe(0);
+    expect(defRes.out).toContain("@unlock\tnot-needed\tmerge\n");
+
+    const expRes = await runGate(
+      ["check", "--issue", ISSUE, "--unlock", "merge", "--base", baseSha, "--registry", ".claude/missing.yml", "--doctrine", doctrineFile],
+      {},
+      { cwd: repo },
+    );
+    expect(expRes.code).toBe(3);
+    expect(expRes.err).toContain("gate-surfaces-invalid");
+    expect(expRes.err).toContain("explicit --registry");
   });
 });

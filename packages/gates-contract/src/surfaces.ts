@@ -112,7 +112,14 @@ const classTaxonomyExplained = explained({
   raise: "Pointing at a richer vocabulary checks more known failure shapes.",
   lower: "Without its own vocabulary, only the universal defect classes are checked.",
 });
-const ClassTaxonomy = Schema.String.annotate(classTaxonomyExplained).check(Schema.isMinLength(1, { expected: "a non-empty string" }));
+const isCanonicalRelPath = (p: string): boolean => {
+  if (p.length === 0 || p.startsWith("/") || p.endsWith("/") || p.includes("\\")) return false;
+  return p.split("/").every((seg) => seg !== "" && seg !== "." && seg !== "..");
+};
+
+const ClassTaxonomy = Schema.String.annotate(classTaxonomyExplained)
+  .check(Schema.isMinLength(1, { expected: "a non-empty string" }))
+  .check(Schema.makeFilter(isCanonicalRelPath, { expected: "a canonical repo-relative path (no leading/trailing '/', './', '//', '..', or '\\')" }));
 
 const severityFloorExplained = explained({
   summary: "The lowest severity a posture finding must reach to be reported on this surface (default low: everything).",
