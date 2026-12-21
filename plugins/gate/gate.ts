@@ -622,8 +622,14 @@ async function runCheck(rows: GateRows, args: string[], ctx: VerbContext, defaul
       refuse(rows, ctx, "gate check: --dry-run observes a --gates or --profile check; omit --announce to observe --unlock without writing", "gate check");
     }
     if (!(UNLOCK_ACTIONS as readonly string[]).includes(action)) refuse(rows, ctx, `gate check: --unlock ${action}: not merge, deploy or effect`, "gate check");
-    if (action === "deploy" && fl["--target"] === undefined) refuse(rows, ctx, "gate check: --unlock deploy needs --target <owner/repo> (the repo that owns the deployed system)", "gate check");
-    if (action === "effect" && fl["--effect-kind"] === undefined) refuse(rows, ctx, "gate check: --unlock effect needs --effect-kind <kind>", "gate check");
+    const target = fl["--target"]?.trim();
+    const effectKind = fl["--effect-kind"]?.trim();
+    if (action === "deploy" && (target === undefined || isBlankGrant(target))) {
+      refuse(rows, ctx, "gate check: --unlock deploy needs --target <owner/repo> (the repo that owns the deployed system)", "gate check");
+    }
+    if (action === "effect" && (effectKind === undefined || isBlankGrant(effectKind))) {
+      refuse(rows, ctx, "gate check: --unlock effect needs --effect-kind <kind>", "gate check");
+    }
     const unlockPr = fl["--pr"];
     if (unlockPr !== undefined && !/^[1-9][0-9]{0,9}$/.test(unlockPr)) refuse(rows, ctx, `gate check: --pr takes a pull request number, got '${unlockPr}'`, "gate check");
     const v = await verbFor(ctx, defaults, deps, fl["--issue"]);
@@ -651,8 +657,8 @@ async function runCheck(rows: GateRows, args: string[], ctx: VerbContext, defaul
       ...(unlockPr !== undefined ? { pr: Number(unlockPr) } : {}),
       registry: fl["--registry"] ?? ".claude/surfaces.yml",
       registryExplicit: fl["--registry"] !== undefined,
-      ...(fl["--target"] !== undefined ? { target: fl["--target"] } : {}),
-      ...(fl["--effect-kind"] !== undefined ? { effectKind: fl["--effect-kind"] } : {}),
+      ...(target !== undefined ? { target } : {}),
+      ...(effectKind !== undefined ? { effectKind } : {}),
       expect: list(fl["--expect"]),
       expectDelaysMs: deps.expectDelaysMs,
       sleep: deps.sleep ?? ((ms: number) => Bun.sleep(ms)),

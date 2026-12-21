@@ -130,7 +130,8 @@ async function runDigest(args: string[], ctx: VerbContext, defaults: GateDefault
   if (a === null) return 0;
   const fl = a.flags;
   const since = fl["--since"] ?? "24h";
-  if (!/^[1-9]\d*[dh]$/.test(since)) refuse(ctx, `surface digest: --since ${since}: not <n>h or <n>d`, "surface digest");
+  const sinceMs = ttlMs(since);
+  if (!Number.isFinite(sinceMs)) refuse(ctx, `surface digest: --since ${since}: not <n>h or <n>d`, "surface digest");
   const v = await verbFor(ctx, defaults, deps);
   const registry = fl["--registry"] ?? DEFAULT_REGISTRY;
   const file = resolve(v.cwd, registry);
@@ -145,7 +146,7 @@ async function runDigest(args: string[], ctx: VerbContext, defaults: GateDefault
   const retry = v.retry(CHECK_RATE_LIMIT_DELAYS_MS, CHECK_RATE_LIMIT_MAX_WAIT_MS, (waitMs, attempt) =>
     ctx.stderr.write(`WARN the store rate-limited the receipt read; retry ${attempt}/${CHECK_RATE_LIMIT_DELAYS_MS.length} in ${Math.round(waitMs / 1000)}s\n`),
   );
-  const d = await surfaceDigest(await v.endpoint(), retry, parsed.value, ttlMs(since), v.now);
+  const d = await surfaceDigest(await v.endpoint(), retry, parsed.value, sinceMs, v.now);
   for (const r of d.rows) ctx.stdout.write(`${r.name}\t${r.ledger ?? "-"}\t${r.counts.merge}\t${r.counts.deploy}\t${r.counts.effect}\t${r.lock}\n`);
   ctx.stdout.write(`@digest\t${d.line}\n`);
   return 0;

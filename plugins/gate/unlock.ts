@@ -56,6 +56,7 @@
 import { join, posix } from "node:path";
 import {
   activePosture,
+  AUDIT_TTL,
   DEFAULT_AUDIT_TTL,
   DEFAULT_CHANGE_BUDGET,
   DEFINE_FUTURE_GATE,
@@ -70,6 +71,7 @@ import {
   type GateReviewEffort,
   type GatesEndpoint,
   decodePayload,
+  isBlankGrant,
   isGateReviewReportEvidence,
   LINEAR_REVIEW_GATE,
   linearReviewHead,
@@ -277,23 +279,33 @@ export function unlockBar(
 /** The hard rule that keeps this action with a human whatever the evidence, or null. */
 export function hardRule(action: UnlockAction, facts: { readonly target?: string | undefined; readonly effectKind?: string | undefined; readonly origin: string | null }): string | null {
   if (action === "deploy") {
-    if (facts.origin === null || facts.target === undefined || facts.target.toLowerCase() !== facts.origin.toLowerCase()) {
-      return `deploy to ${facts.target ?? "(no --target)"}: a system another owner holds stays with that owner (this checkout is ${facts.origin ?? "not a hosted origin"})`;
+    const target = facts.target?.trim();
+    if (facts.origin === null || target === undefined || isBlankGrant(target) || target.toLowerCase() !== facts.origin.toLowerCase()) {
+      return `deploy to ${target !== undefined && !isBlankGrant(target) ? target : "(no --target)"}: a system another owner holds stays with that owner (this checkout is ${facts.origin ?? "not a hosted origin"})`;
     }
   }
   if (action === "effect") {
-    const hit = (facts.effectKind ?? "").split("-").find((seg) => (DATA_DESTROYING as readonly string[]).includes(seg));
-    if (facts.effectKind === undefined || hit !== undefined) {
-      return `effect ${facts.effectKind ?? "(no --effect-kind)"}: a data-destroying effect never unlocks`;
+    const kind = facts.effectKind?.trim();
+    const hit = (kind ?? "").split("-").find((seg) => (DATA_DESTROYING as readonly string[]).includes(seg));
+    if (kind === undefined || isBlankGrant(kind) || hit !== undefined) {
+      return `effect ${kind !== undefined && !isBlankGrant(kind) ? kind : "(no --effect-kind)"}: a data-destroying effect never unlocks`;
     }
   }
   return null;
 }
 
-/** `30d` / `720h` in milliseconds. */
+/** `30d` / `720h` in milliseconds, or `NaN` when `ttl` does not match `AUDIT_TTL` or overflows finite numbers. */
 export function ttlMs(ttl: string): number {
+  if (!AUDIT_TTL.test(ttl)) return NaN;
   const n = Number(ttl.slice(0, -1));
-  return n * (ttl.endsWith("h") ? 3_600_000 : 86_400_000);
+  const ms = n * (ttl.endsWith("h") ? 3_600_000 : 86_400_000);
+  return Number.isFinite(ms) && ms > 0 ? ms : NaN;
+}
+
+/** Whether `ageMs` exceeds `ttl` or either value is non-finite / malformed (fail-closed to stale). */
+function isAuditStale(ageMs: number, ttl: string): boolean {
+  const limit = ttlMs(ttl);
+  return !Number.isFinite(ageMs) || !Number.isFinite(limit) || limit <= 0 || ageMs > limit;
 }
 
 function unresolved(what: string, fix = "Check out the PR with fetch-depth: 0 so its base and head commits are present."): never {
@@ -445,19 +457,15 @@ function boundToHead(g: Git, top: string, artifact: GateArtifact, head: string):
   return commitBoundToHead(g, top, artifact.commit, head);
 }
 
-/** The commit a bar receipt was recorded at: an external review's `pr: <N> @ <sha>` line, else its git artifact's commit. */
-function receiptCommit(gate: string, receipt: GateReceipt): string | undefined {
-  if (EXTERNAL_REVIEW_GATES.has(gate)) return linearReviewHead(receipt)?.headSha;
-  const a = receipt.artifact;
-  return a._tag === "git" ? a.commit : undefined;
-}
-
-/** Whether a bar receipt is bound to `head` (`receiptCommit` at it, or an ancestor with only gate notes since). */
-function barBoundToHead(g: Git, top: string, gate: string, receipt: GateReceipt, head: string): Promise<CommitBound> {
+/** Whether a bar receipt is bound to `head` (and to `pr` when an external review runs with `--pr`). */
+function barBoundToHead(g: Git, top: string, gate: string, receipt: GateReceipt, head: string, pr?: number): Promise<CommitBound> {
   if (!EXTERNAL_REVIEW_GATES.has(gate)) return boundToHead(g, top, receipt.artifact, head);
-  const sha = receiptCommit(gate, receipt);
-  if (sha === undefined) return Promise.resolve({ bound: false, why: "the receipt carries no single 'pr: <N> @ <sha>' evidence line" });
-  return commitBoundToHead(g, top, sha, head);
+  const lr = linearReviewHead(receipt);
+  if (lr === null) return Promise.resolve({ bound: false, why: "the receipt carries no single 'pr: <N> @ <sha>' evidence line" });
+  if (pr !== undefined && lr.pr !== pr) {
+    return Promise.resolve({ bound: false, why: `the receipt was recorded for PR #${lr.pr}, not PR #${pr}` });
+  }
+  return commitBoundToHead(g, top, lr.headSha, head);
 }
 
 /** Whether `receipt` carries a text evidence line exactly `line`. */
@@ -847,7 +855,7 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
     }
     let status = judged!.status;
     if (status === "pass" && l !== undefined) {
-      const b = await barBoundToHead(g, top, gateName, l.receipt, head);
+      const b = await barBoundToHead(g, top, gateName, l.receipt, head, input.pr);
       if (!b.bound) {
         status = "stale-head";
         reasons.push(`${name}: ${gate}: ${b.why}`);
@@ -869,12 +877,14 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
       else if (status !== "no-report") reasons.push(`${name}: ${gate} was recorded at this head: fix its findings in a builder pass at a new head; it is not re-dispatched here`);
     }
     if (gateName === LINEAR_REVIEW_DISPATCH.gate && status !== "pass" && door?.door === "one-way") {
-      // As for adversarial-review: only a review the code has moved past is dispatched, so a run is
-      // never bought twice for one head. One at this head goes back to a builder (or is re-recorded).
-      const at = l === undefined ? undefined : receiptCommit(gateName, l.receipt);
-      const moved = l === undefined || (at !== undefined && !(await commitBoundToHead(g, top, at, head)).bound);
+      // As for adversarial-review: only a review the code has moved past (or one recorded for another PR)
+      // is dispatched, so a run is never bought twice for one PR head. One at this PR and head goes back to a builder.
+      const lr = l === undefined ? null : linearReviewHead(l.receipt);
+      const moved =
+        l === undefined ||
+        (lr !== null && ((input.pr !== undefined && lr.pr !== input.pr) || !(await commitBoundToHead(g, top, lr.headSha, head)).bound));
       if (moved) dispatchLinear = true;
-      else if (l !== undefined && at === undefined) reasons.push(`${name}: ${gate} names no 'pr: <N> @ <sha>' line, so it is not re-dispatched here: re-record it with 'eris gate linear-review'`);
+      else if (l !== undefined && lr === null) reasons.push(`${name}: ${gate} names no 'pr: <N> @ <sha>' line, so it is not re-dispatched here: re-record it with 'eris gate linear-review'`);
       else reasons.push(`${name}: ${gate} was recorded at this head: fix its findings in a builder pass at a new head; it is not re-dispatched here`);
     }
     if (status === "pass" && !barUsed.some((b) => b.gate === gate)) barUsed.push({ gate, id: l?.id, receipt: l?.receipt });
@@ -910,7 +920,7 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
         ? undefined
         : await statusOf(judgeOn(ledger, undefined, undefined, { issueReceipts: receiptsOfListing(ledgerReceipts), mandateActive: ledgerListing?.mandateActive, proseCutoverAt: ledgerListing?.proseCutoverAt }), audit, read);
     const age = audit === undefined ? Infinity : input.now.getTime() - Date.parse(audit.at);
-    const baseline = audit === undefined ? "missing" : judged?.status !== "pass" ? "failing" : age > ttlMs(ttl) ? "stale" : "fresh";
+    const baseline = audit === undefined ? "missing" : judged?.status !== "pass" ? "failing" : isAuditStale(age, ttl) ? "stale" : "fresh";
     input.out(`@baseline\t${baseline}\t${name}`);
     if (baseline !== "fresh") reasons.push(`${name}: audit-surfaces baseline on ${ledger} is ${baseline}${baseline === "stale" ? ` (older than audit_ttl ${ttl})` : ""}`);
     if (audit === undefined) {

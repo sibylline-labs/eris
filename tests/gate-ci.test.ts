@@ -438,6 +438,12 @@ describe("eris gate ci: a ticketed PR", () => {
     expect(r.out).toEndWith("@ci\tunlock\tfail\n");
     expect(r.err).toContain("slug: gate-monotone-wider");
     expect(r.err).not.toContain("gate monotone");
+
+    // An uncommitted working-tree revert of the widened registry must not mask the committed PR head in gate ci's monotone leg.
+    write(d, ".claude/surfaces.yml", REGISTRY);
+    const dirty = await gateCi(d, event(head, base));
+    expect(dirty.code).toBe(3);
+    expect(dirty.out).toContain("@monotone\tsurface\tauth\tpaths\twider\tremoved src/session.ts\n@ci\tmonotone\tfail\n");
   });
 
   // admits: integration: a keyed PR raising an eris.yaml-declared ratchet must fail the monotone leg with the ratchet row, read from the

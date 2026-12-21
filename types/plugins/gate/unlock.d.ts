@@ -187,7 +187,7 @@ export declare function hardRule(action: UnlockAction, facts: {
     readonly effectKind?: string | undefined;
     readonly origin: string | null;
 }): string | null;
-/** `30d` / `720h` in milliseconds. */
+/** `30d` / `720h` in milliseconds, or `NaN` when `ttl` does not match `AUDIT_TTL` or overflows finite numbers. */
 export declare function ttlMs(ttl: string): number;
 /**
  * The registry committed at `rev`, decoded; null only when `rev`'s tree has no such path. Any other git

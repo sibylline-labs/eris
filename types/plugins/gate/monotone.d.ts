@@ -52,6 +52,7 @@ export declare function readMonotoneSides(input: {
 export declare function judgeMonotone(input: {
     readonly cwd: string;
     readonly base: string;
+    readonly headRev?: string | undefined;
     readonly registry: string;
     readonly registryExplicit?: boolean | undefined;
     readonly issue?: string | undefined;

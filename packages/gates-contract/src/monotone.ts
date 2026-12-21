@@ -7,7 +7,7 @@
 
 import { createHash } from "node:crypto";
 import { CLASS_HEADING, classIds } from "./review-report";
-import { DEFAULT_AUDIT_TTL, DEFAULT_CHANGE_BUDGET, DEFAULT_SEVERITY_FLOOR, SEVERITY_FLOORS, type SurfaceEntry, type SurfacesFile, UNLOCK_ACTIONS } from "./surfaces";
+import { AUDIT_TTL, DEFAULT_AUDIT_TTL, DEFAULT_CHANGE_BUDGET, DEFAULT_SEVERITY_FLOOR, SEVERITY_FLOORS, type SurfaceEntry, type SurfacesFile, UNLOCK_ACTIONS } from "./surfaces";
 import { classifyRatchets, type RatchetSide } from "./ratchet";
 import { vocabularyPath } from "./surfaces-eval";
 
@@ -73,9 +73,16 @@ export function neededPaths(reg: SurfacesFile | null): string[] {
   return [...new Set([...vocab, ...lists])];
 }
 
-const ttlHours = (ttl: string): number => Number(ttl.slice(0, -1)) * (ttl.endsWith("d") ? 24 : 1);
+const ttlHours = (ttl: string): number => {
+  if (!AUDIT_TTL.test(ttl)) return NaN;
+  const ms = Number(ttl.slice(0, -1)) * (ttl.endsWith("d") ? 86_400_000 : 3_600_000);
+  return Number.isFinite(ms) && ms > 0 ? ms / 3_600_000 : NaN;
+};
 
-const cmp = (base: number, head: number, lowerIsTighter: boolean): MonotoneVerdict => (base === head ? "same" : head < base === lowerIsTighter ? "tighter" : "wider");
+const cmp = (base: number, head: number, lowerIsTighter: boolean): MonotoneVerdict => {
+  if (!Number.isFinite(base) || !Number.isFinite(head)) return "wider";
+  return base === head ? "same" : head < base === lowerIsTighter ? "tighter" : "wider";
+};
 
 const shown = (v: string | number | undefined, dflt: string | number): string => (v === undefined ? `${dflt} (default)` : String(v));
 
