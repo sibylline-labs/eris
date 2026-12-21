@@ -36,3 +36,6 @@ ci:
       npm-pack:
         run: bun scripts/ci-local.ts --only npm-pack
         failures: '^::error title=([^:]+)::'
+      gates:
+        run: bun scripts/ci-local.ts --only gates
+        failures: '^\(fail\) (.+?)(?: \[[\d.]+m?s\])?$'
