@@ -7,7 +7,7 @@
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it, setDefaultTimeout } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { sha256Hex, validateSurfacesYaml } from "eris/gates-contract";
 import { CliExit, type GateDefaults, type GateDeps, gateHandler } from "eris/sdk";
@@ -57,12 +57,12 @@ function git(dir: string, args: string[]): string {
   return r.stdout.trim();
 }
 
-async function runGate(args: string[], defaults: GateDefaults = {}, deps: GateDeps = {}) {
+async function runGate(args: string[], defaults: GateDefaults = {}, deps: GateDeps = {}, extraEnv: Record<string, string | undefined> = {}) {
   let out = "";
   let err = "";
   const ctx = {
     erisDir: REPO,
-    env: { PATH: process.env.PATH, HOME: home, GIT_CEILING_DIRECTORIES: sandbox },
+    env: { PATH: process.env.PATH, HOME: home, GIT_CEILING_DIRECTORIES: sandbox, ...extraEnv },
     stdout: { write: (s: string) => ((out += s), true) },
     stderr: { write: (s: string) => ((err += s), true) },
     isTty: false,
@@ -488,5 +488,201 @@ describe("gate check --unlock", () => {
     expect(expRes.code).toBe(3);
     expect(expRes.err).toContain("gate-surfaces-invalid");
     expect(expRes.err).toContain("explicit --registry");
+  });
+
+  // admits: boundary-io: --unlock --pr <n> run from an unrelated branch must never answer @unlock not-needed from cwd; it must resolve PR head via gh, accept exact PR head or clean CI merge, and fail closed on mismatch, gh errors, malformed output, or non-hosted origin.
+  it("verifies HEAD against PR head for --unlock --pr and fails closed otherwise", async () => {
+    const f = makeRepoWithSurface("pr-head");
+    // Unrelated clean branch off base that touches no surface.
+    git(f.repo, ["checkout", "-b", "unrelated", f.baseSha]);
+    writeFileSync(join(f.repo, "README.md"), "unrelated\n");
+    git(f.repo, ["add", "README.md"]);
+    git(f.repo, ["commit", "-m", "unrelated change"]);
+    const unrelatedSha = git(f.repo, ["rev-parse", "HEAD"]);
+
+    // Surface-free PR branch (to verify @unlock not-needed still passes when HEAD matches PR head).
+    git(f.repo, ["checkout", "-b", "docs-pr", f.baseSha]);
+    writeFileSync(join(f.repo, "README.md"), "docs\n");
+    git(f.repo, ["add", "README.md"]);
+    git(f.repo, ["commit", "-m", "docs change"]);
+    const docsPrSha = git(f.repo, ["rev-parse", "HEAD"]);
+
+    // Clean CI merge commit onto base for the surface-free PR.
+    git(f.repo, ["checkout", "-b", "ci-merge", f.baseSha]);
+    git(f.repo, ["merge", "--no-ff", "--no-edit", "docs-pr"]);
+
+    // Tampered 2-parent merge commit whose tree does not match git merge-tree(base, docs-pr).
+    git(f.repo, ["checkout", "-b", "tampered-merge", f.baseSha]);
+    git(f.repo, ["merge", "--no-ff", "--no-commit", "docs-pr"]);
+    writeFileSync(join(f.repo, "README.md"), "tampered\n");
+    git(f.repo, ["add", "README.md"]);
+    git(f.repo, ["commit", "-m", "tampered merge"]);
+
+    // Fake gh shim in sandbox (never /tmp) verifying exact argv and controlled by env vars.
+    const binDir = join(sandbox, "fake-gh-bin");
+    mkdirSync(binDir, { recursive: true });
+    const ghPath = join(binDir, "gh");
+    writeFileSync(
+      ghPath,
+      [
+        "#!/bin/sh",
+        'if [ "$1" != "pr" ] || [ "$2" != "view" ] || [ "$3" != "$FAKE_GH_EXPECT_PR" ] || [ "$4" != "-R" ] || [ "$5" != "acme/widgets" ] || [ "$6" != "--json" ] || [ "$7" != "headRefOid" ] || [ "$#" -ne 7 ]; then',
+        '  echo "unexpected gh argv: $*" >&2',
+        "  exit 2",
+        "fi",
+        'if [ -n "$FAKE_GH_EXIT" ]; then echo "fake gh error" >&2; exit "$FAKE_GH_EXIT"; fi',
+        'printf \'%s\' "$FAKE_GH_OUT"',
+        "",
+      ].join("\n"),
+    );
+    chmodSync(ghPath, 0o755);
+    const ghEnv = (pr: string, out: string, exit?: string) => ({
+      PATH: `${binDir}:${process.env.PATH ?? ""}`,
+      FAKE_GH_EXPECT_PR: pr,
+      FAKE_GH_OUT: out,
+      ...(exit !== undefined ? { FAKE_GH_EXIT: exit } : {}),
+    });
+
+    // 1. Unrelated branch + --pr 12 (whose head crosses `auth`) refuses instead of printing @unlock not-needed.
+    git(f.repo, ["checkout", "unrelated"]);
+    const wrongBranch = await runGate(
+      ["check", "--issue", ISSUE, "--unlock", "merge", "--base", f.baseSha, "--pr", "12", "--doctrine", f.doctrineFile],
+      {},
+      { cwd: f.repo },
+      ghEnv("12", JSON.stringify({ headRefOid: f.headSha })),
+    );
+    expect(wrongBranch.code).toBe(3);
+    expect(wrongBranch.err).toContain("slug: gate-unlock-unresolved");
+    expect(wrongBranch.err).toContain("PR " + "#12");
+    expect(wrongBranch.out).not.toContain("@unlock\tnot-needed");
+
+    // 2. Same pull request 12 run from its own head evaluates the `auth` surface (exits 3 with gate-unlock-human).
+    git(f.repo, ["checkout", "feat"]);
+    const onPrHead = await runGate(
+      ["check", "--issue", ISSUE, "--unlock", "merge", "--base", f.baseSha, "--pr", "12", "--doctrine", f.doctrineFile],
+      {},
+      { cwd: f.repo },
+      ghEnv("12", JSON.stringify({ headRefOid: f.headSha })),
+    );
+    expect(onPrHead.code).toBe(3);
+    expect(onPrHead.err).toContain("slug: gate-unlock-human");
+    expect(onPrHead.out).toContain("@surface\tauth\t");
+
+    // 2b. Uncommitted working-tree revert of a committed `auth` surface file at verified PR head still refuses (never @unlock not-needed).
+    git(f.repo, ["checkout", f.baseSha, "--", "src/auth/login.ts"]);
+    try {
+      const revertedWorktree = await runGate(
+        ["check", "--issue", ISSUE, "--unlock", "merge", "--base", f.baseSha, "--pr", "12", "--doctrine", f.doctrineFile],
+        {},
+        { cwd: f.repo },
+        ghEnv("12", JSON.stringify({ headRefOid: f.headSha })),
+      );
+      expect(revertedWorktree.code).toBe(3);
+      expect(revertedWorktree.err).toContain("slug: gate-unlock-human");
+      expect(revertedWorktree.out).toContain("@surface\tauth\t");
+      expect(revertedWorktree.out).not.toContain("@unlock\tnot-needed");
+    } finally {
+      git(f.repo, ["checkout", "HEAD", "--", "src/auth/login.ts"]);
+    }
+
+    // 3. Matching surface-free PR head returns @unlock not-needed, exit 0 (including with matching uppercase --head-sha).
+    git(f.repo, ["checkout", "docs-pr"]);
+    const cleanDocs = await runGate(
+      ["check", "--issue", ISSUE, "--unlock", "merge", "--base", f.baseSha, "--pr", "13", "--doctrine", f.doctrineFile],
+      {},
+      { cwd: f.repo },
+      ghEnv("13", JSON.stringify({ headRefOid: docsPrSha })),
+    );
+    expect(cleanDocs.code).toBe(0);
+    expect(cleanDocs.out).toContain("@unlock\tnot-needed\tmerge\n");
+
+    const matchingUpper = await runGate(
+      ["check", "--issue", ISSUE, "--unlock", "merge", "--base", f.baseSha, "--pr", "13", "--head-sha", docsPrSha.toUpperCase(), "--doctrine", f.doctrineFile],
+      {},
+      { cwd: f.repo },
+      ghEnv("13", JSON.stringify({ headRefOid: docsPrSha.toUpperCase() })),
+    );
+    expect(matchingUpper.code).toBe(0);
+    expect(matchingUpper.out).toContain("@unlock\tnot-needed\tmerge\n");
+
+    // 4. Clean CI merge commit onto base passes for pull request 13, while a tampered 2-parent merge refuses.
+    git(f.repo, ["checkout", "ci-merge"]);
+    const ciMerge = await runGate(
+      ["check", "--issue", ISSUE, "--unlock", "merge", "--base", f.baseSha, "--pr", "13", "--doctrine", f.doctrineFile],
+      {},
+      { cwd: f.repo },
+      ghEnv("13", JSON.stringify({ headRefOid: docsPrSha })),
+    );
+    expect(ciMerge.code).toBe(0);
+    expect(ciMerge.out).toContain("@unlock\tnot-needed\tmerge\n");
+
+    git(f.repo, ["checkout", "tampered-merge"]);
+    const tamperedMerge = await runGate(
+      ["check", "--issue", ISSUE, "--unlock", "merge", "--base", f.baseSha, "--pr", "13", "--doctrine", f.doctrineFile],
+      {},
+      { cwd: f.repo },
+      ghEnv("13", JSON.stringify({ headRefOid: docsPrSha })),
+    );
+    expect(tamperedMerge.code).toBe(3);
+    expect(tamperedMerge.err).toContain("slug: gate-unlock-unresolved");
+
+    // 5. Explicit --head-sha disagreeing with PR head and invalid CLI --pr values refuse.
+    git(f.repo, ["checkout", "docs-pr"]);
+    const mismatch = await runGate(
+      ["check", "--issue", ISSUE, "--unlock", "merge", "--base", f.baseSha, "--pr", "13", "--head-sha", unrelatedSha, "--doctrine", f.doctrineFile],
+      {},
+      { cwd: f.repo },
+      ghEnv("13", JSON.stringify({ headRefOid: docsPrSha })),
+    );
+    expect(mismatch.code).toBe(3);
+    expect(mismatch.err).toContain("slug: gate-unlock-unresolved");
+    expect(mismatch.err).toContain("does not match PR " + "#13");
+
+    for (const badPr of ["0", "abc"]) {
+      const invalidPr = await runGate(
+        ["check", "--issue", ISSUE, "--unlock", "merge", "--base", f.baseSha, "--pr", badPr, "--doctrine", f.doctrineFile],
+        {},
+        { cwd: f.repo },
+        ghEnv(badPr, JSON.stringify({ headRefOid: docsPrSha })),
+      );
+      expect(invalidPr.code).toBe(1);
+      expect(invalidPr.err).toContain("--pr takes a pull request number");
+    }
+
+    // 6. gh failure and malformed/missing/short/null headRefOid fail closed.
+    const ghErr = await runGate(
+      ["check", "--issue", ISSUE, "--unlock", "merge", "--base", f.baseSha, "--pr", "13", "--doctrine", f.doctrineFile],
+      {},
+      { cwd: f.repo },
+      ghEnv("13", "", "1"),
+    );
+    expect(ghErr.code).toBe(3);
+    expect(ghErr.err).toContain("slug: gate-unlock-unresolved");
+    expect(ghErr.err).toContain("gh could not read pull request #13");
+
+    for (const badPayload of ["not-json", "{}", JSON.stringify({ headRefOid: null }), JSON.stringify({ headRefOid: "abc123" })]) {
+      const badJson = await runGate(
+        ["check", "--issue", ISSUE, "--unlock", "merge", "--base", f.baseSha, "--pr", "13", "--doctrine", f.doctrineFile],
+        {},
+        { cwd: f.repo },
+        ghEnv("13", badPayload),
+      );
+      expect(badJson.code).toBe(3);
+      expect(badJson.err).toContain("slug: gate-unlock-unresolved");
+      expect(badJson.err).toContain("no 40-hex headRefOid");
+    }
+
+    // 7. Non-hosted origin refuses instead of skipping PR head verification.
+    git(f.repo, ["remote", "remove", "origin"]);
+    const noOrigin = await runGate(
+      ["check", "--issue", ISSUE, "--unlock", "merge", "--base", f.baseSha, "--pr", "13", "--doctrine", f.doctrineFile],
+      {},
+      { cwd: f.repo },
+      ghEnv("13", JSON.stringify({ headRefOid: docsPrSha })),
+    );
+    expect(noOrigin.code).toBe(3);
+    expect(noOrigin.err).toContain("slug: gate-unlock-unresolved");
+    expect(noOrigin.err).toContain("no hosted origin");
+    expect(noOrigin.err).toContain("omit --pr and pass --head-sha");
   });
 });

@@ -40,7 +40,7 @@
  */
 
 import { existsSync } from "node:fs";
-import { basename, join, resolve } from "node:path";
+import { basename, join, posix, resolve } from "node:path";
 import { gunzipSync } from "node:zlib";
 import {
   activePosture,
@@ -49,6 +49,7 @@ import {
   artifactCopy,
   assetDigest,
   type AssetDigest,
+  classifyClasses,
   DEFINE_FUTURE_GATE,
   DOCTRINE_GRANT,
   decodePayload,
@@ -82,6 +83,7 @@ import {
   REQUIREMENTS,
   type ReviewDiffSource,
   type ReviewHeadSource,
+  type ReviewMainState,
   repoGrantShaped,
   requirementsFor,
   reviewReportDigest,
@@ -90,6 +92,7 @@ import {
   staleness,
   type RetryOpts,
   retryRateLimited,
+  vocabularyClasses,
 } from "eris/gates-contract";
 import { rebuildDiff, resolveArtifact, resolveTargetHead, targetRoot } from "./artifact";
 import { type BurdenRubric, burdenOf, type EvidenceKind, owedBy, unmet } from "./burden";
@@ -97,7 +100,7 @@ import { precondition, stop, unwrap } from "./failure";
 import { effectiveClass } from "./floor";
 import { frontendTouch } from "./frontend";
 import { DEPLOYED, FIRST_CONTACT, INGRESS_LINE, PARITY, shapeGap } from "./shape";
-import { type Git, repoRoot } from "./git";
+import { type Git, ok, repoRoot, run } from "./git";
 import type { GateDefaults, GateReviews, PulledTree } from "./index";
 import { activeReplaces, judgeImpact, undeclaredReplaces } from "./impact";
 import { BLEED_REDUCING, type DoorLadder, DOOR_SIGNOFF, doorRung, RUNG_MEANS } from "./ladder";
@@ -246,6 +249,72 @@ function unboundReviewer(report: GateReviewReport, r: GateReceipt): string | nul
   return `review-report reviewer ${report.reviewer.actor} is not the recording actor ${r.actor} (not-independent): the reviewer records its own receipt`;
 }
 
+const VOCAB_PATH = /^(?!\/)(?!-)(?!.*(?:^|\/)\.{1,2}(?:\/|$))(?!.*\\)[^\u0000]+$/;
+
+/** Ancestor directories of a repo-relative POSIX path (`a/b/c` -> `["a", "a/b"]`). */
+function vocabAncestors(path: string): string[] {
+  const parts = posix.normalize(path).split("/").filter(Boolean);
+  const out: string[] = [];
+  for (let i = 1; i < parts.length; i++) out.push(parts.slice(0, i).join("/"));
+  return out;
+}
+
+/**
+ * Read a regular (non-symlink, no symlink ancestor) git blob at `rev:path`.
+ * Returns null when the path is invalid, missing, a symlink, or git fails.
+ */
+async function readRegularBlob(g: Git, root: string, rev: string, path: string): Promise<Buffer | null> {
+  if (!VOCAB_PATH.test(path) || rev === "" || /^-/.test(rev)) return null;
+  const normalized = posix.normalize(path);
+  const exact = [...vocabAncestors(normalized), normalized];
+  const ls = await run(g, root, ["ls-tree", "-z", rev, "--", ...exact]);
+  if (!ok(ls)) return null;
+  let isBlob = false;
+  for (const rec of ls.stdout.toString("utf8").split("\0")) {
+    if (rec === "") continue;
+    if (rec.startsWith("120000 ")) return null;
+    const tab = rec.indexOf("\t");
+    if (tab !== -1 && rec.slice(tab + 1) === normalized && rec.slice(0, tab).includes(" blob ")) isBlob = true;
+  }
+  if (!isBlob) return null;
+  const shown = await run(g, root, ["show", `${rev}:${normalized}`]);
+  return ok(shown) ? shown.stdout : null;
+}
+
+/**
+ * When a report's vocabulary differs from `main` only because `headRev` adds monotone-tighter
+ * class sections on top of `main`'s exact bytes, return `headRev`'s vocabulary sha256 and class
+ * list so `deriveReviewPass` verifies `classes_checked` against `headRev` and `staleness` does
+ * not report the review as behind `main`. Any mismatch, wider edit, symlink, moved `main`, or
+ * unreadable side returns null (fail closed to `main`).
+ */
+async function tighterHeadVocabulary(
+  c: Checking,
+  report: GateReviewReport,
+  mainVocab: ReviewMainState["vocabulary"],
+  headRev: string,
+): Promise<{ readonly sha256: string; readonly classes: string[] } | null> {
+  if ("why" in mainVocab) return null;
+  const reportSha = report.reviewer.vocabulary.sha256.toLowerCase();
+  const mainSha = mainVocab.sha256.toLowerCase();
+  if (reportSha === mainSha) return null;
+  const root = await targetRoot(c.input.g, c.input.cwd, report.target.repo);
+  if (root === null) return null;
+  const baseRef = c.input.head?.base ?? "origin/main";
+  const path = report.reviewer.vocabulary.path;
+  const baseBytes = await readRegularBlob(c.input.g, root, baseRef, path);
+  if (baseBytes === null || sha256Hex(baseBytes).toLowerCase() !== mainSha) return null;
+  const headBytes = await readRegularBlob(c.input.g, root, headRev, path);
+  if (headBytes === null) return null;
+  const headSha = sha256Hex(headBytes).toLowerCase();
+  if (headSha !== reportSha) return null;
+  const baseText = baseBytes.toString("utf8");
+  const headText = headBytes.toString("utf8");
+  if (classifyClasses({ kind: "text", text: baseText }, { kind: "text", text: headText }).verdict !== "tighter") return null;
+  const classes = vocabularyClasses(headText);
+  return classes.length > 0 ? { sha256: headSha, classes } : null;
+}
+
 function gitMetadataArtifact(top: string): string {
   const dotGit = join(top, ".git");
   const head = join(dotGit, "HEAD");
@@ -376,6 +445,8 @@ async function judge(c: Checking, latest: Latest | undefined, doctrine: Doctrine
       cache: c.fresh ?? new Map(),
     });
     for (const note of fresh.notes ?? []) c.input.warn?.(note);
+    const headRev = c.input.head?.headSha ?? "HEAD";
+    const tighterVocab = await tighterHeadVocabulary(c, e.report, fresh.main.vocabulary, headRev);
     const headSource: ReviewHeadSource = c.input.head?.headSource ?? (c.input.head?.headSha !== undefined ? "--head-sha" : "checkout HEAD");
     const diffSource: ReviewDiffSource = c.input.head?.diffSha256 !== undefined ? "--diff-sha256" : headSource;
     const derived = deriveReviewPass(e.report, {
@@ -384,14 +455,15 @@ async function judge(c: Checking, latest: Latest | undefined, doctrine: Doctrine
       headSource,
       diffSha256: c.input.head?.diffSha256 ?? resolved?.diffSha256,
       diffSource,
-      vocabularyClasses: fresh.classes,
+      vocabularyClasses: tighterVocab?.classes ?? fresh.classes,
       issue: c.input.issue,
       mandateActive: c.input.mandateActive,
       known: knownActors(c.input.issue, r.gate, c.input.issueReceipts ?? []),
     });
     if (!derived.pass) return { status: derived.status, why: derived.why };
     // A stale or unverifiable skill/vocabulary falls back to human approval, never to a pass.
-    const stale = staleness(e.report, fresh.main);
+    const effectiveMain: ReviewMainState = tighterVocab === null ? fresh.main : { ...fresh.main, vocabulary: { sha256: tighterVocab.sha256 } };
+    const stale = staleness(e.report, effectiveMain);
     if (stale.length === 0) continue;
     if (!isHumanGrant(r.authorized)) return { status: "review-stale", why: `${stale.join("; ")}; needs human approval` };
     accepted.push(...stale);

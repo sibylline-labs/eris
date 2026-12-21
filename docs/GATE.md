@@ -148,7 +148,7 @@ rebuild `--expect` from the fourth column of non-`@`, non-`burden` rows without 
 | `incomplete` | it would pass, but its evidence lacks the lines its gate's shape names ([Evidence shapes](#evidence-shapes)); the WARN names each missing line | no |
 | `bad-digest` | evidence no longer matches its sha256, or its stored asset is gone | no |
 | `blocking` | a BLOCKING verdict, a failing review report, or review-report evidence in a build with no registered review skills | no |
-| `review-stale` | a review report's skill or vocabulary moved on `main` (or could not be verified) and the receipt carries no human grant | no |
+| `review-stale` | a review report's skill or vocabulary moved on `main` (or could not be verified) and the receipt carries no human grant; a vocabulary edit on `HEAD` that is strictly monotone-tighter than `main` is judged against `HEAD` | no |
 | `unresolved` | the artifact's repo has no checkout here, in `~/.eris/clones.json` or the harness clone, and no stored copy verifies | no |
 | `drift` | the artifact or review-report target changed after it passed | no |
 | `unauthorized-skip` | SKIPPED with no grant, or an unstamped one created after the org's [prose cutover](#cutover-off-prose-skip-authority) | no |
@@ -259,7 +259,8 @@ evidence on a receipt: the review skill must be registered (against `reviews.ski
 and the merge-base `review_skills` during `ci` unlock), the recording actor must match
 `reviewer.actor`, no `blocking`/`major` finding may remain open or unendorsed-refuted, the reviewer
 must be independent of the author in a fresh context, `classes_checked` must cover every class in
-the vocabulary at `main`, `effort` must meet `--effort` (or a bar gate's `:<effort>` qualifier),
+the vocabulary at `main` (or at `HEAD` when the PR itself adds monotone-tighter class sections on
+top of `main`'s exact vocabulary bytes), `effort` must meet `--effort` (or a bar gate's `:<effort>` qualifier),
 and `target.head_sha` / `target.diff_sha256` must match `--head-sha` / `--diff-sha256` (or the
 target checkout's `HEAD` and merge-base diff). A `refuted` `blocking`/`major` finding holds when a
 second independent reviewer records its refutation on the same gate, when a passing `gate-receipt@v3`
@@ -268,10 +269,12 @@ on the same `(issue, gate)` carries a server-stamped direct-root (`id === root_i
 does not report `mandate_active: true`) when a human-grant receipt's actor agrees with it. When
 `mandate_active: true`, un-stamped human names fail closed (`self-refuted`), as do delegated child
 stamps (`id !== root_id`), wrong findings, wrong issues, and row swaps. If the skill or vocabulary
-moved on `main` (or could
-not be verified), the gate reads `review-stale` unless the receipt carries a human `--authorized`
-grant. Without `reviews` (the public default), any `review-report` evidence fails closed as
-`blocking`.
+moved on `main` (or could not be verified), the gate reads `review-stale` unless the receipt carries
+a human `--authorized` grant — except that when `HEAD` modifies the vocabulary strictly
+monotonically tighter than `main` (matching `main`'s exact bytes, no symlinks), the review is
+judged against `HEAD`'s vocabulary sha256 and class list while `skill` staleness and `@governance`
+human sign-off still apply. Without `reviews` (the public default), any `review-report` evidence
+fails closed as `blocking`.
 
 ### Unlock (`--unlock`)
 
@@ -291,7 +294,11 @@ human, against `.claude/surfaces.yml` at the merge-base of `--base` (default `or
 - `--announce` records idempotent `unlocked-<action>` receipts on each crossed ledger (and on the
   issue itself) using a deterministic comment id derived from `(ledger, action, head, baseline)` and
   re-reading each surface's lock state immediately before writing.
-- `--pr <N>` names the pull request in a `linear-review` dispatch row (`<N>` when absent).
+- `--pr <N>` resolves PR `#<N>`'s head commit through `gh` against the checkout's `origin` remote and
+  refuses (`gate-unlock-unresolved`, exit 3) if `gh` fails, `--head-sha` disagrees, or `HEAD` is
+  neither the PR head nor the clean two-parent merge of `--base` and the PR head — so running from an
+  unrelated branch never answers `@unlock not-needed`. It also names the pull request in a
+  `linear-review` dispatch row (`<N>` when absent).
 
 #### Doors a surface links (`entrypoints:`)
 
