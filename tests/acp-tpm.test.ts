@@ -55,7 +55,7 @@ async function drive(opts: {
   readonly signedIn?: boolean;
   readonly snapshotHead?: (cwd: string) => Effect.Effect<string | null>;
   readonly recordDoor?: (door: Door, cwd: string, expectedHead?: string | null) => Effect.Effect<DoorRecordResult>;
-  readonly onForm?: (send: (frame: unknown) => void, formIndex: number) => void;
+  readonly onForm?: (send: (frame: unknown) => void, formIndex: number, waitId: (id: number) => Promise<void>) => void;
 }): Promise<Host> {
   let n = 0;
   const backend = new FakeAcpBackend({
@@ -72,7 +72,13 @@ async function drive(opts: {
   const forms: any[] = [];
   const recorded: Door[] = [];
   const waiting = new Map<number, () => void>();
+  const extraWaits: Promise<void>[] = [];
   const send = (f: unknown): void => void host.write(`${JSON.stringify(f)}\n`);
+  const waitId = (id: number): Promise<void> => {
+    const p = new Promise<void>((done) => void waiting.set(id, done));
+    extraWaits.push(p);
+    return p;
+  };
   const request = (id: number, method: string, params: unknown): Promise<void> =>
     new Promise((done) => {
       waiting.set(id, done);
@@ -92,7 +98,7 @@ async function drive(opts: {
         if (f.method === "elicitation/create") {
           const idx = forms.length;
           forms.push(f.params);
-          opts.onForm?.(send, idx);
+          opts.onForm?.(send, idx, waitId);
           void Promise.resolve(opts.answer?.(f.params) ?? { action: "cancel" }).then((result) => send({ jsonrpc: "2.0", id: f.id, result }));
         }
         if (f.id !== undefined && f.method === undefined) waiting.get(f.id)?.();
@@ -119,6 +125,7 @@ async function drive(opts: {
     if (i > 0) await Bun.sleep(opts.gapsMs?.[i - 1] ?? 0);
     await request(3 + i, "session/prompt", { sessionId: sid, prompt: [{ type: "text", text: "Host instructions." }, { type: "text", text }] });
   }
+  await Promise.all(extraWaits);
   host.end();
   await proxy;
   return { frames, forms, backend, recorded };
@@ -731,14 +738,23 @@ describe("one-way doors", () => {
       "concurrent-host-prompt",
     ]);
 
-    // 5. Prompted doorRound holds s.checking so two concurrent host prompts queue serially (and do not wipe s.doors or interleave).
+    // 5. Prompted doorRound holds s.checking so two concurrent host prompts queue serially through their full turns (including doors emitted by queued-1) without interleaving or wiping s.doors.
     const promptedHold = await drive({
       role: "loop",
       forms: true,
       prompts: ["Fix ABC-1"],
-      turn: async (ctx, n) => reply(ctx, n === 0 ? "eris-door: ABC-1 publish one\neris-door: ABC-1 publish two\n" : `turn-${n}\n`),
-      onForm: (send, idx) => {
+      turn: async (ctx, n) => {
+        if (n === 0) return reply(ctx, "eris-door: ABC-1 publish one\neris-door: ABC-1 publish two\n");
+        if (n === 3) {
+          await Bun.sleep(40);
+          return reply(ctx, "eris-door: ABC-1 publish queued-1\n");
+        }
+        return reply(ctx, `turn-${n}\n`);
+      },
+      onForm: (send, idx, waitId) => {
         if (idx === 0) {
+          void waitId(901);
+          void waitId(902);
           send({ jsonrpc: "2.0", id: 901, method: "session/prompt", params: { sessionId: "fake_1", prompt: [{ type: "text", text: "queued-1" }] } });
           send({ jsonrpc: "2.0", id: 902, method: "session/prompt", params: { sessionId: "fake_1", prompt: [{ type: "text", text: "queued-2" }] } });
         }
@@ -748,13 +764,14 @@ describe("one-way doors", () => {
         return { action: "accept", content: { decision: "approve" } };
       },
     });
-    expect(promptedHold.forms).toHaveLength(2);
-    expect(promptedHold.recorded.map((d) => d.what)).toEqual(["publish one", "publish two"]);
+    expect(promptedHold.forms).toHaveLength(3);
+    expect(promptedHold.recorded.map((d) => d.what)).toEqual(["publish one", "publish two", "publish queued-1"]);
     expect(promptedHold.backend.prompts.map((p) => p.prompt.at(-1)!.text)).toEqual([
       "Fix ABC-1",
       expect.stringContaining("publish one"),
       expect.stringContaining("publish two"),
       "queued-1",
+      expect.stringContaining("publish queued-1"),
       "queued-2",
     ]);
   });

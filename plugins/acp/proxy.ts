@@ -283,6 +283,8 @@ export const runProxy = fn("Acp.proxy")(function* (io: ProxyInput) {
   const doorWaits = new Map<string, Deferred.Deferred<void>>();
   /** The proxy's own prompts to the runtime, by id: their session's text is flushed when they end. */
   const ownPrompts = new Map<JsonRpcId, string>();
+  /** Completion signals for held host prompts, resolved when their full turn (including any door/publish round) ends. */
+  const turnDone = new Map<JsonRpcId, Deferred.Deferred<void>>();
   /** Reviews being posted. They outlive the runtime's stream, so they are forked detached and awaited at the end. */
   const publishing = new Set<Fiber.Fiber<void>>();
   let nextOwn = 1;
@@ -290,6 +292,12 @@ export const runProxy = fn("Acp.proxy")(function* (io: ProxyInput) {
   let runtimeDirs = false;
   const services = yield* Effect.context<never>();
 
+  const finishTurn = (id: JsonRpcId): void => {
+    const done = turnDone.get(id);
+    if (done === undefined) return;
+    turnDone.delete(id);
+    Deferred.doneUnsafe(done, Effect.void);
+  };
   const hostLine = (line: string): void => {
     io.trace("eris>host", line);
     io.toHost(line);
@@ -302,10 +310,12 @@ export const runProxy = fn("Acp.proxy")(function* (io: ProxyInput) {
   const answer = (id: JsonRpcId, result: unknown): void => {
     asked.delete(id);
     toHost({ jsonrpc: "2.0", id, result });
+    finishTurn(id);
   };
   const refuse = (id: JsonRpcId | null, code: number, message: string): void => {
     if (id !== null) asked.delete(id);
     toHost({ jsonrpc: "2.0", id, error: { code, message } });
+    if (id !== null) finishTurn(id);
   };
   const update = (sessionId: string, u: Record<string, unknown> & { readonly sessionUpdate: string }): void => toHost({ jsonrpc: "2.0", method: "session/update", params: { sessionId, update: u } });
   const thought = (sessionId: string, text: string): void => update(sessionId, { sessionUpdate: "agent_thought_chunk", content: { type: "text", text: `${text}\n` } });
@@ -516,7 +526,8 @@ export const runProxy = fn("Acp.proxy")(function* (io: ProxyInput) {
       const held = sessionId === undefined ? undefined : sessions.get(sessionId);
       if (held !== undefined && held.held.length > 0) {
         for (const id of held.held.splice(0)) answer(id, { stopReason: "cancelled" });
-        return;
+        const runtimeBusy = [...ownPrompts.values()].includes(sessionId!);
+        if (!runtimeBusy) return;
       }
     }
     if (!isRequest(frame)) return runtimeLine(line);
@@ -737,7 +748,7 @@ export const runProxy = fn("Acp.proxy")(function* (io: ProxyInput) {
     }
   });
 
-  /** A host prompt that arrived during a stall check or door round: run it serially once earlier work finishes, unless cancelled meanwhile. */
+  /** A host prompt that arrived during a stall check or door round: run it serially through its full turn (including any door round) before waking the next queued prompt, unless cancelled meanwhile. */
   const heldPrompt = fn("Acp.heldPrompt")(function* (
     frame: JsonRpcRequest,
     params: PromptParams,
@@ -750,12 +761,17 @@ export const runProxy = fn("Acp.proxy")(function* (io: ProxyInput) {
       yield* Deferred.await(prev);
       const idx = s.held.indexOf(frame.id);
       if (idx !== -1) s.held.splice(idx, 1);
-      if (asked.has(frame.id)) yield* turn(frame, params, line, s);
+      if (!asked.has(frame.id)) return;
+      const done = Deferred.makeUnsafe<void>();
+      turnDone.set(frame.id, done);
+      yield* turn(frame, params, line, s);
+      if (asked.has(frame.id)) yield* Deferred.await(done);
     }).pipe(
       Effect.ensuring(
         Effect.gen(function* () {
           const idx = s.held.indexOf(frame.id);
           if (idx !== -1) s.held.splice(idx, 1);
+          turnDone.delete(frame.id);
           if (s.checking === next) s.checking = undefined;
           yield* Deferred.succeed(next, undefined);
         }),
@@ -764,14 +780,22 @@ export const runProxy = fn("Acp.proxy")(function* (io: ProxyInput) {
   });
 
   /** Ask the host about each door and choice the turn named, tell the agent the answer, and end the host's prompt. */
-  const doorRound = fn("Acp.doorRound")(function* (req: JsonRpcRequest, sessionId: string, s: Session, first: JsonRpcSuccess | JsonRpcFailure, done: Deferred.Deferred<void>) {
+  const doorRound = fn("Acp.doorRound")(function* (
+    req: JsonRpcRequest,
+    sessionId: string,
+    s: Session,
+    first: JsonRpcSuccess | JsonRpcFailure,
+    done: Deferred.Deferred<void> | undefined,
+  ) {
     yield* doorLoop(sessionId, s, first).pipe(
       Effect.map((last) => endTurn(req, sessionId, s, last)),
       Effect.ensuring(
         Effect.gen(function* () {
           s.inTurn = false;
-          if (s.checking === done) s.checking = undefined;
-          yield* Deferred.succeed(done, undefined);
+          if (done !== undefined) {
+            if (s.checking === done) s.checking = undefined;
+            yield* Deferred.succeed(done, undefined);
+          }
         }),
       ),
     );
@@ -991,8 +1015,8 @@ export const runProxy = fn("Acp.proxy")(function* (io: ProxyInput) {
           }
           s.findings = [];
           if (s.doors.length > 0 || s.choices.length > 0) {
-            const done = Deferred.makeUnsafe<void>();
-            s.checking = done;
+            const done = s.checking === undefined ? Deferred.makeUnsafe<void>() : undefined;
+            if (done !== undefined) s.checking = done;
             return void (yield* Effect.forkChild(doorRound(req, sessionId!, s, frame, done)));
           }
           if (s.quiet || s.watch.started) return endTurn(req, sessionId!, s, frame);
@@ -1001,6 +1025,7 @@ export const runProxy = fn("Acp.proxy")(function* (io: ProxyInput) {
       }
       asked.delete(req.id);
       answered(req, frame, line);
+      finishTurn(req.id);
       if (opened !== undefined) yield* Deferred.succeed(opened, undefined);
       return;
     }
