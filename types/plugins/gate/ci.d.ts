@@ -68,7 +68,14 @@ export declare function decideCi(input: {
     readonly ci: GatesCiSettings;
 }): CiRoute;
 export declare function issueMissing(ref: string, title: string): never;
-export declare function untrackedSurface(author: string, hits: readonly string[]): never;
+export interface UntrackedDoorHits {
+    readonly reached?: readonly {
+        readonly surface: string;
+        readonly door: string;
+    }[] | undefined;
+    readonly changed?: readonly string[] | undefined;
+}
+export declare function untrackedSurface(author: string, hits: readonly string[], doors?: UntrackedDoorHits): never;
 /** The hosted bundle's doctrine, read exactly as a pulled `doctrine.md` is. */
 export declare function postureFromBundle(bundle: GatesOrgBundle): DoctrineRead;
 /** A request the GET-only fetch refused: its method and its URL without the query. */

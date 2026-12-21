@@ -195,7 +195,7 @@ export interface CheckInput {
   /** The org's prose cutover instant (from `GET /v1/gates/receipts` `prose_cutover_at`): an unstamped skip, door-signoff, or review grant created at or after it fails closed. */
   readonly proseCutoverAt?: string | undefined;
   readonly now: Date;
-  readonly asks?: { readonly pr?: number | undefined; readonly repo?: string | undefined; readonly json?: boolean | undefined } | undefined;
+  readonly asks?: { readonly pr?: number | undefined; readonly repo?: string | undefined; readonly repoTrusted?: boolean | undefined; readonly json?: boolean | undefined } | undefined;
   /** The remediation surface bar (default: `gitSurfaceBar(g, cwd, registry ? { registry } : undefined)`). */
   readonly surfaceBar?: SurfaceBar | undefined;
   /** Repo-relative surfaces registry path for the remediation surface bar (default `.claude/surfaces.yml`). */
@@ -341,9 +341,11 @@ function gitMetadataArtifact(top: string): string {
 
 async function issueRoots(c: Checking): Promise<ReadonlyArray<string>> {
   if (c.roots !== undefined) return c.roots;
+  const repos = new Set<string>(c.gitRepos);
+  if (c.input.head?.repo !== undefined) repos.add(c.input.head.repo);
   const roots: string[] = [];
-  if (c.gitRepos.length > 0) {
-    for (const repo of c.gitRepos) {
+  if (repos.size > 0) {
+    for (const repo of repos) {
       const root = await targetRoot(c.input.g, c.input.cwd, repo);
       if (root === null) return (c.roots = []);
       if (!roots.includes(root)) roots.push(root);
@@ -752,25 +754,20 @@ export function askMatchesPrContext(
   target: { readonly pr?: number | undefined; readonly repo?: string | undefined },
 ): boolean {
   if (target.pr === undefined) return true;
+  if (a.binds.pr === undefined) return true;
   const sameRepo =
     a.binds.repo === undefined ||
     target.repo === undefined ||
     a.binds.repo.toLowerCase() === target.repo.toLowerCase();
-  if (a.binds.pr === undefined) return sameRepo;
   return a.binds.pr === target.pr && sameRepo;
 }
 
 /**
- * The open blocking asks bound to the issue, or to `target.pr`, by id in first-seen order. Every row
- * is kept only when its `binds` match the read (and target PR/repo context when scoped to a PR) and
- * it is open and blocking, so a server that ignored a filter cannot pass an ask through. A full page
- * fails closed: asks past it may be open.
+ * The open blocking asks bound to the issue, or to `targetPr`, by id in first-seen order. Every row
+ * is kept only when its `binds` match the read and it is open and blocking, so a server that ignored
+ * a filter cannot pass an ask through. A full page fails closed: asks past it may be open.
  */
-async function openBlockingAsks(
-  ep: GatesEndpoint,
-  issue: string,
-  target: { readonly pr?: number | undefined; readonly repo?: string | undefined } = {},
-): Promise<AskRow[]> {
+async function fetchOpenBlockingAsks(ep: GatesEndpoint, issue: string, targetPr?: number): Promise<AskRow[]> {
   const read = async (q: { issue?: string }): Promise<ReadonlyArray<AskRow>> => {
     const rows = unwrap(await listAsks(ep, { ...q, state: "open", blocking: true, limit: ASKS_LIST_MAX }));
     if (rows.length >= ASKS_LIST_MAX) {
@@ -783,12 +780,15 @@ async function openBlockingAsks(
     return rows;
   };
   const live = (a: AskRow) => a.state === "open" && a.blocking;
-  const rows = (await read({ issue })).filter((a) => live(a) && a.binds.issue === issue && askMatchesPrContext(a, target));
-  if (target.pr !== undefined) rows.push(...(await read({})).filter((a) => live(a) && a.binds.pr === target.pr && askMatchesPrContext(a, target)));
+  const rows = (await read({ issue })).filter((a) => live(a) && a.binds.issue === issue);
+  if (targetPr !== undefined) rows.push(...(await read({})).filter((a) => live(a) && a.binds.pr === targetPr));
   const open = new Map<string, AskRow>();
   for (const a of rows) if (!open.has(a.id)) open.set(a.id, a);
   return [...open.values()];
 }
+
+const filterBlockingAsks = (rows: ReadonlyArray<AskRow>, target: { readonly pr?: number | undefined; readonly repo?: string | undefined }): AskRow[] =>
+  rows.filter((a) => askMatchesPrContext(a, target));
 
 const CHECK_FIX =
   "missing: run the gate, then 'eris gate record <gate> --issue <KEY> --verdict <v> --artifact <path>'.\n" +
@@ -849,7 +849,7 @@ export async function checkGates(input: CheckInput): Promise<void> {
   // The asks read depends on nothing below, so it starts now; it is awaited where `@asks` prints.
   const wantAsks = input.gates.some((g) => TERMINAL_GATES.includes(g)) || input.asks?.json === true;
   const asksRead = wantAsks
-    ? openBlockingAsks(input.ep, input.issue, { pr: input.asks?.pr, repo: input.asks?.repo }).then(
+    ? fetchOpenBlockingAsks(input.ep, input.issue, input.asks?.pr).then(
         (v) => ({ ok: true as const, v }),
         (e: unknown) => ({ ok: false as const, e }),
       )
@@ -880,7 +880,7 @@ export async function checkGates(input: CheckInput): Promise<void> {
   } catch (err) {
     if (asksRead !== undefined && input.asks?.json === true) {
       const res = await asksRead;
-      if (res.ok) emitAsks(input, res.v);
+      if (res.ok) emitAsks(input, filterBlockingAsks(res.v, { pr: input.asks?.pr, repo: input.asks?.repoTrusted === true ? input.asks.repo : undefined }));
     }
     throw err;
   }
@@ -939,6 +939,13 @@ export async function checkGates(input: CheckInput): Promise<void> {
   const failing: string[] = [];
   const carried: GateEvidence[] = [];
   const owed: { gate: string; kinds: EvidenceKind[]; lacking: EvidenceKind[] }[] = [];
+  const asksRepoLower = input.asks?.repo?.toLowerCase();
+  let asksRepoVerified = input.asks?.repoTrusted === true;
+  let repoCwdPromise: Promise<string | null> | undefined;
+  const targetRepoCwd = (): Promise<string | null> =>
+    input.head?.repo === undefined
+      ? Promise.resolve(input.cwd)
+      : (repoCwdPromise ??= targetRoot(input.g, input.cwd, input.head.repo));
   const writeRun = (cwd: string) => ({ ep: input.ep, g: input.g, cwd, now: input.now, retry: input.writeRetry, pulled: input.pulled });
   const idCol = (id: string | undefined): string => (input.ids === true ? `\t${id ?? "-"}` : "");
   for (const gate of input.gates) {
@@ -1011,6 +1018,14 @@ export async function checkGates(input: CheckInput): Promise<void> {
     if (FAILING.has(s.status)) failing.push(`${gate} (${s.status})`);
     if (s.status === "pass" && r !== undefined) {
       carried.push(...r.evidence);
+      if (
+        asksRepoLower !== undefined &&
+        !asksRepoVerified &&
+        ((r.artifact._tag === "git" && r.artifact.repo.toLowerCase() === asksRepoLower) ||
+          r.evidence.some((e) => isGateReviewReportEvidence(e) && e.report.target.repo.toLowerCase() === asksRepoLower))
+      ) {
+        asksRepoVerified = true;
+      }
       const kinds = s.bytes === undefined ? [] : owedBy(gate, s.bytes);
       if (kinds.length > 0) owed.push({ gate, kinds, lacking: unmet(kinds, r.evidence) });
     }
@@ -1079,7 +1094,15 @@ export async function checkGates(input: CheckInput): Promise<void> {
             : "without --authorized";
       input.warn(`WARN ${i.gate} receipt lowers ${input.issue} from ${i.from} to ${i.to} ${whyIgnored}; ignored`);
     }
-    const change = (await input.changeImpact?.({ cwd: input.cwd, base: input.head?.base ?? "origin/main", env: input.g.env })) ?? null;
+    let change: Awaited<ReturnType<NonNullable<CheckInput["changeImpact"]>>> = null;
+    if (input.changeImpact !== undefined) {
+      const repoCwd = await targetRepoCwd();
+      if (repoCwd === null) {
+        failing.push(`@impact unresolved: cannot compute change impact for --repo ${input.head!.repo} (no checkout here or in ~/.eris/clones.json)`);
+      } else {
+        change = (await input.changeImpact({ cwd: repoCwd, base: input.head?.base ?? "origin/main", env: input.g.env })) ?? null;
+      }
+    }
     const impact =
       change === null
         ? undefined
@@ -1122,16 +1145,25 @@ export async function checkGates(input: CheckInput): Promise<void> {
       // A page change owes a driven page: a log alone cannot show a browser ran.
       const e2e = latest.get("e2e")?.receipt;
       if (required.includes("e2e") && e2e !== undefined && passing.has("e2e") && !e2e.evidence.some(isGateMediaEvidence)) {
-        const touch = await frontendTouch(input.g, input.cwd, input.head?.base ?? "origin/main");
-        if (touch.paths.length > 0) {
-          const more = touch.paths.length > 3 ? ", ..." : "";
-          const why =
-            `the change touches frontend root(s) ${touch.roots.join(", ")} (${touch.paths.slice(0, 3).join(", ")}${more}); ` +
-            "record e2e again from a browser run, with its --screenshot or --video";
+        const repoCwd = await targetRepoCwd();
+        if (repoCwd === null) {
+          const why = `cannot verify frontend roots for --repo ${input.head!.repo}: no checkout here or in ~/.eris/clones.json`;
           passing.delete("e2e");
-          statuses.set("e2e", "incomplete");
+          statuses.set("e2e", "unresolved");
           whys.set("e2e", why);
-          input.warn(`WARN e2e: incomplete: ${why}`);
+          input.warn(`WARN e2e: unresolved: ${why}`);
+        } else {
+          const touch = await frontendTouch(input.g, repoCwd, input.head?.base ?? "origin/main");
+          if (touch.paths.length > 0) {
+            const more = touch.paths.length > 3 ? ", ..." : "";
+            const why =
+              `the change touches frontend root(s) ${touch.roots.join(", ")} (${touch.paths.slice(0, 3).join(", ")}${more}); ` +
+              "record e2e again from a browser run, with its --screenshot or --video";
+            passing.delete("e2e");
+            statuses.set("e2e", "incomplete");
+            whys.set("e2e", why);
+            input.warn(`WARN e2e: incomplete: ${why}`);
+          }
         }
       }
       for (const req of required) {
@@ -1172,9 +1204,18 @@ export async function checkGates(input: CheckInput): Promise<void> {
     }
   }
 
+  const defaultSurfaceBar: SurfaceBar = {
+    wider: async (span) => {
+      const repoCwd = await targetRepoCwd();
+      if (repoCwd === null) {
+        return [`no checkout of ${input.head!.repo} here or in ~/.eris/clones.json; a human signs the remediation diff`];
+      }
+      return gitSurfaceBar(input.g, repoCwd, input.registry !== undefined ? { registry: input.registry } : undefined).wider(span);
+    },
+  };
   const remediation = await remediateRow(
     stateOf(input.issue, listing.receipts, { proseCutoverAt }),
-    input.surfaceBar ?? gitSurfaceBar(input.g, input.cwd, input.registry !== undefined ? { registry: input.registry } : undefined),
+    input.surfaceBar ?? defaultSurfaceBar,
   );
   if (remediation !== undefined) {
     input.out(`@remediate\t${remediation.status}\t${remediation.round}`);
@@ -1185,7 +1226,7 @@ export async function checkGates(input: CheckInput): Promise<void> {
   if (asksRead !== undefined) {
     const res = await asksRead;
     if (!res.ok) throw res.e;
-    const open = res.v;
+    const open = filterBlockingAsks(res.v, { pr: input.asks?.pr, repo: asksRepoVerified ? input.asks?.repo : undefined });
     emitAsks(input, open);
     if (open.length > 0) failing.push(`open blocking ask(s): ${open.map((a) => `${a.id} ${JSON.stringify(a.question)}`).join(", ")}`);
   }

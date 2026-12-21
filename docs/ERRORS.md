@@ -1996,8 +1996,9 @@ untracked PRs sets `untracked_prs` to `warn` or `allow` in its Gates settings
 
 `eris gate ci` ran the surfaces and monotone legs for an untracked pull request (no issue key, and an allowlisted
 bot author or `untracked_prs: warn|allow`), and the PR's merge-base diff changes a path on a
-registered surface, at the fork's registry or the head's, or the registry itself; the
-`@surface-path` rows name each. A surface change needs an issue so the ticketed legs (profile,
+registered surface, at the fork's, base tip's, or head's registry, the registry itself, or reaches/alters an
+external door linked (`entrypoints:`) by the base-tip registry; the
+`@surface-path`, `@reach`, and `@entrypoint-changed` rows name each. A surface change needs an issue so the ticketed legs (profile,
 monotone, unlock) judge it: put the issue key in the PR title or branch ([GATE.md](GATE.md#ci)).
 Exit 3.
 

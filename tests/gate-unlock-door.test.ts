@@ -1281,6 +1281,35 @@ describe("checkUnlock merge: doors a surface links", () => {
     }
     const added = await unlock(d, { issue: [defineFuture(head, ["door: two-way (+1 -0 ~0)"])], changeImpact: doors({ id: DOOR, change: "added" }) });
     expect({ rc: added.rc, last: added.stdout.split("\n").at(-2) }).toEqual({ rc: 0, last: "@unlock\tnot-needed\tmerge" });
+
+    // Removing or altering a linked door outside paths: (reaches undefined) under signoff.unlock: on must still enforce the owning surface's lock and merge bar (never auto-unlocking with zero gates).
+    const outside = behind();
+    const lock = fileReceipt("surface-lock", LEDGER, { evidence: [line("locked auth: incident")], authorized: "Pat asked: freeze" });
+    for (const change of ["removed", "changed"] as const) {
+      const bare = await unlock(outside.d, {
+        doctrineText: POSTURE("{ one-way: human, two-way: self, unlock: on }"),
+        issue: [defineFuture(outside.head, ["door: two-way (+1 -0 ~0)"])],
+        changeImpact: doors({ id: DOOR, change }),
+      });
+      expect(bare.rc, `outside ${change} bare`).toBe(3);
+      expect(bare.stdout, `outside ${change} bare`).toStartWith(`@door\tone-way\tentrypoint changed ${DOOR}\n`);
+      expect(bare.stdout, `outside ${change} bare`).toContain("@lock\topen\tauth\nadversarial-review\tmissing\t-\n");
+      expect(bare.stdout, `outside ${change} bare`).toEndWith("@unlock\thuman\tmerge\n");
+
+      const locked = await unlock(outside.d, {
+        doctrineText: POSTURE("{ one-way: human, two-way: self, unlock: on }"),
+        issue: [
+          reviewed(bound("adversarial-review", outside.head), { dir: outside.d, base: outside.base, head: outside.head, surface: "auth" }),
+          bound("posture-check", outside.head),
+          defineFuture(outside.head, ["door: two-way (+1 -0 ~0)"]),
+        ],
+        ledger: [lock],
+        changeImpact: doors({ id: DOOR, change }),
+      });
+      expect(locked.rc, `outside ${change} locked`).toBe(3);
+      expect(locked.stdout, `outside ${change} locked`).toContain("@lock\tlocked\tauth\n");
+      expect(locked.stdout, `outside ${change} locked`).toEndWith("@unlock\thuman\tmerge\n");
+    }
   });
 
   // admits: boundary-io: a link nobody can check (no door reader, or a door neither side declares) must refuse, never read as a registry with no links.

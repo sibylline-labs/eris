@@ -27,6 +27,7 @@ import {
   type GateVerdict,
   type GatesEndpoint,
   isBlankGrant,
+  isValidTargetRepo,
   listReceipts,
   readDoctrineFile,
   readProfiles,
@@ -37,6 +38,7 @@ import {
 } from "eris/gates-contract";
 import { CliExit, groupArgs, readArgs, renderFailureBlock, type Row, type VerbContext, type VerbHandler } from "../../src/cli/plugin";
 import { detectRuntimeSession, resolveActor } from "./actor";
+import { targetRoot } from "./artifact";
 import { readBurdenRubric } from "./burden";
 import { checkGates, listingReceiptsWithAt } from "./check";
 import { GateFailure, precondition, stop, unwrap, usage } from "./failure";
@@ -285,6 +287,10 @@ remediate PASS) exit 3; ok and pending exit 0.
                  --unlock without writing)
   --effort       Minimum effort required of review-report@1 evidence
                  (low, medium, high, xhigh or max)
+  --repo         Expected <owner>/<repo> slug to bind review-report@1 target.repo
+                 (and --pr asks context) on standalone --gates/--profile checks
+                 without affecting cross-repo checks when omitted; with --unlock,
+                 must match the checkout's hosted origin
   --head-sha     PR head commit sha to check review-report@1 targets (or --unlock) against
                  (default: checkout HEAD of the target repo)
   --diff-sha256  PR diff sha256 to check review-report@1 targets against
@@ -618,6 +624,10 @@ async function runCheck(rows: GateRows, args: string[], ctx: VerbContext, defaul
   if (a === null) return 0;
   const fl = a.flags;
   const list = (raw: string | undefined) => (raw ?? "").split(",").map((x) => x.trim()).filter((x) => x !== "");
+  const repoFlag = fl["--repo"];
+  if (repoFlag !== undefined && !isValidTargetRepo(repoFlag)) {
+    refuse(rows, ctx, `gate check: --repo takes a hosted <owner>/<repo> slug, got '${repoFlag}'`, "gate check");
+  }
   if (fl["--unlock"] !== undefined) {
     required(rows, ctx, "gate check", fl["--issue"] === undefined ? ["--issue"] : []);
     const action = fl["--unlock"];
@@ -645,6 +655,27 @@ async function runCheck(rows: GateRows, args: string[], ctx: VerbContext, defaul
     if (unlockPr !== undefined && !/^[1-9][0-9]{0,9}$/.test(unlockPr)) refuse(rows, ctx, `gate check: --pr takes a pull request number, got '${unlockPr}'`, "gate check");
     const v = await verbFor(ctx, defaults, deps, fl["--issue"]);
     const g = memoReads(v.g);
+    if (repoFlag !== undefined) {
+      const origin = await originSlug(g, v.cwd);
+      if (origin === null) {
+        stop({
+          slug: "gate-unlock-unresolved",
+          what: `--repo ${repoFlag}: this checkout has no hosted origin to verify against`,
+          fix: "Run check --unlock from a checkout whose origin points to the target repository.",
+          docs: "docs/ERRORS.md#gate-unlock-unresolved",
+          exit: 3,
+        });
+      }
+      if (origin.toLowerCase() !== repoFlag.toLowerCase()) {
+        stop({
+          slug: "gate-unlock-unresolved",
+          what: `expected repo ${repoFlag} does not match checkout origin ${origin}`,
+          fix: "Run check --unlock from a checkout of the target repository.",
+          docs: "docs/ERRORS.md#gate-unlock-unresolved",
+          exit: 3,
+        });
+      }
+    }
     const doctrineFile = doctrineFileOf(v.pulled, fl["--doctrine"], v.cwd);
     let doctrineRead = null;
     if (doctrineFile !== undefined) {
@@ -673,6 +704,7 @@ async function runCheck(rows: GateRows, args: string[], ctx: VerbContext, defaul
       issue: fl["--issue"]!,
       action: action as UnlockAction,
       base: fl["--base"] ?? "origin/main",
+      ...(repoFlag !== undefined ? { repo: repoFlag } : {}),
       ...(fl["--head-sha"] !== undefined ? { headSha: fl["--head-sha"] } : {}),
       ...(unlockPr !== undefined ? { pr: Number(unlockPr) } : {}),
       registry: fl["--registry"] ?? ".claude/surfaces.yml",
@@ -726,7 +758,23 @@ async function runCheck(rows: GateRows, args: string[], ctx: VerbContext, defaul
       ? undefined
       : {
           rubric: readBurdenRubric(burdenFlag),
-          crossing: () => (defaults.burdenSurfaces !== undefined ? defaults.burdenSurfaces({ cwd: v.cwd, base, env: g.env }) : discoverPathsSurfaces(g, v.cwd, base)),
+          crossing: async () => {
+            let burdenCwd = v.cwd;
+            if (repoFlag !== undefined) {
+              const resolved = await targetRoot(g, v.cwd, repoFlag);
+              if (resolved === null) {
+                precondition(
+                  "gate-burden-unresolved",
+                  `--repo ${repoFlag}: no checkout of ${repoFlag} here or in ~/.eris/clones.json`,
+                  "Run check --burden --repo from a checkout of that repository, or list its clone in ~/.eris/clones.json.",
+                );
+              }
+              burdenCwd = resolved;
+            }
+            return defaults.burdenSurfaces !== undefined
+              ? defaults.burdenSurfaces({ cwd: burdenCwd, base, env: g.env })
+              : discoverPathsSurfaces(g, burdenCwd, base);
+          },
         };
   const doctrineFile = doctrineFileOf(v.pulled, fl["--doctrine"], v.cwd);
   const ladderFile = fl["--ladder"] !== undefined ? resolve(v.cwd, fl["--ladder"]) : defaultLadder(defaults, ctx);
@@ -749,6 +797,7 @@ async function runCheck(rows: GateRows, args: string[], ctx: VerbContext, defaul
   const diffSha256 = fl["--diff-sha256"];
   const ep = await v.endpoint();
   const delays = CHECK_RATE_LIMIT_DELAYS_MS;
+  const asksOrigin = prFlag !== undefined ? await originSlug(g, v.cwd) : null;
   await checkGates({
     ep,
     issue: fl["--issue"]!,
@@ -775,11 +824,19 @@ async function runCheck(rows: GateRows, args: string[], ctx: VerbContext, defaul
     ...(fl["--dry-run"] === true ? { readOnly: true as const } : {}),
     ...(defaults.reviews !== undefined ? { reviews: defaults.reviews } : {}),
     ...(requiredEffort !== undefined ? { requiredEffort } : {}),
-    ...(headSha !== undefined || diffSha256 !== undefined || base !== undefined ? { head: { headSha, diffSha256, base } } : {}),
+    ...(headSha !== undefined || diffSha256 !== undefined || base !== undefined || repoFlag !== undefined
+      ? { head: { headSha, diffSha256, base, ...(repoFlag !== undefined ? { repo: repoFlag } : {}) } }
+      : {}),
     ...(fl["--registry"] !== undefined ? { registry: fl["--registry"] } : {}),
     now: v.now,
     asks: {
-      ...(prFlag !== undefined ? { pr: Number(prFlag), repo: (await originSlug(g, v.cwd)) ?? undefined } : {}),
+      ...(prFlag !== undefined
+        ? {
+            pr: Number(prFlag),
+            repo: repoFlag ?? asksOrigin ?? undefined,
+            repoTrusted: repoFlag === undefined || (asksOrigin !== null && asksOrigin.toLowerCase() === repoFlag.toLowerCase()),
+          }
+        : {}),
       json: fl["--asks"] === true,
     },
   });

@@ -230,6 +230,13 @@ export declare function readLinkedDoors(linked: ReadonlyMap<string, string>, rea
     readonly reached: Reached[];
     readonly changed: string[];
 }>;
+/**
+ * The event's head sha, resolved, when it is the checkout's HEAD or the PR parent of the merge commit
+ * CI checks out: `HEAD^2` of a two-parent merge whose first parent is the base tip and whose tree is
+ * git's clean merge of the two. Any other sha refuses, so the bar is never judged at a head that is not
+ * the one checked out.
+ */
+export declare function verifiedHeadSha(g: Git, top: string, headSha: string, checkout: string, tip: string, pr?: number): Promise<string>;
 /** Head binding target for `humanSignoff` / `gateHumanSignoff`: requires a git artifact bound to `headSha` (relative to `base`). */
 export interface HumanSignoffHead {
     readonly headSha: string;

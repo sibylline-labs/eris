@@ -483,14 +483,20 @@ describe("gate check --unlock", () => {
     }
   });
 
-  // admits: non-canonical class_taxonomy spellings bypass path matching and fail git show; schema decode must reject them before any unlock or lint run.
-  it("rejects non-canonical class_taxonomy paths at schema decode", () => {
+  // admits: algorithmic: non-canonical class_taxonomy and review_skills.*.checklist spellings bypass path matching and fail git show; schema decode must reject them before any unlock or lint run.
+  it("rejects non-canonical class_taxonomy and review_skills.checklist paths at schema decode", () => {
+    /** When class_taxonomy or review_skills.*.checklist accepts ./, //, trailing /, .., backslashes, or NUL bytes, path lookups diverge from git tree keys — observed directly on validateSurfacesYaml. */
     const withTax = (tax: string) =>
       `surfaces:\n  auth:\n    paths:\n      - src/auth/**\n    class_taxonomy: ${JSON.stringify(tax)}\n`;
+    const withChecklist = (checklist: string) =>
+      `surfaces:\n  auth:\n    paths:\n      - src/auth/**\nreview_skills:\n  rev:\n    checklist: ${JSON.stringify(checklist)}\n`;
     expect(validateSurfacesYaml(withTax("docs/vocab/auth.md")).ok).toBe(true);
-    for (const bad of ["./docs/vocab.md", "docs//vocab.md", "docs/x/../vocab.md", "/docs/vocab.md", "docs/vocab.md/", "docs\\vocab.md"]) {
-      const res = validateSurfacesYaml(withTax(bad));
-      expect(res.ok).toBe(false);
+    expect(validateSurfacesYaml(withChecklist("references/classes.md")).ok).toBe(true);
+    expect(validateSurfacesYaml(withChecklist("checklist.md")).ok).toBe(true);
+    expect(validateSurfacesYaml(withChecklist("references/.hidden.md")).ok).toBe(true);
+    for (const bad of ["./docs/vocab.md", "docs/./vocab.md", "docs/.", ".", "..", "docs//vocab.md", "docs/x/../vocab.md", "/docs/vocab.md", "docs/vocab.md/", "docs\\vocab.md", "docs/vocab\0.md", "docs/vocab\nfake.md", "docs/vocab\t.md", "docs/vocab\r.md", "docs/vocab\x7f.md"]) {
+      expect(validateSurfacesYaml(withTax(bad)).ok, `class_taxonomy ${JSON.stringify(bad)}`).toBe(false);
+      expect(validateSurfacesYaml(withChecklist(bad)).ok, `checklist ${JSON.stringify(bad)}`).toBe(false);
     }
   });
 
@@ -1236,5 +1242,58 @@ describe("gate check --unlock", () => {
     );
     expect(regNonAscii.code).toBe(1);
     expect(regNonAscii.err).toContain("slug: gate-usage");
+  });
+
+  // admits: integration: --unlock --repo must verify the checkout has a matching hosted origin (failing closed on mismatch, absent origin, or invalid slug) instead of silently ignoring --repo or relaxing the no-origin guard.
+  it("validates --repo against checkout origin on --unlock merge", async () => {
+    /** When --unlock ignores --repo or accepts --repo on a checkout lacking origin, callers lose repo-binding guarantees — observed across matching origin, mismatched origin, no origin, and invalid slugs. */
+    const repo = realpathSync(mkdtempSync(join(sandbox, "unlock-repo-flag-")));
+    git(repo, ["init", "-b", "main"]);
+    git(repo, ["remote", "add", "origin", "https://github.com/acme/widgets.git"]);
+    writeFileSync(join(repo, "README.md"), "base\n");
+    git(repo, ["add", "README.md"]);
+    git(repo, ["commit", "-m", "base"]);
+    const baseSha = git(repo, ["rev-parse", "HEAD"]);
+    git(repo, ["checkout", "-b", "feat"]);
+    writeFileSync(join(repo, "README.md"), "changed\n");
+    git(repo, ["add", "README.md"]);
+    git(repo, ["commit", "-m", "docs edit"]);
+    const doctrineFile = join(sandbox, "unlock-repo-doctrine.md");
+    writeFileSync(doctrineFile, DOCTRINE_UNLOCK_ON);
+
+    const okMatch = await runGate(
+      ["check", "--issue", ISSUE, "--unlock", "merge", "--base", baseSha, "--repo", "Acme/Widgets", "--doctrine", doctrineFile],
+      {},
+      { cwd: repo },
+    );
+    expect(okMatch.code).toBe(0);
+    expect(okMatch.out).toContain("@unlock\tnot-needed\tmerge\n");
+
+    const wrongRepo = await runGate(
+      ["check", "--issue", ISSUE, "--unlock", "merge", "--base", baseSha, "--repo", "other/repo", "--doctrine", doctrineFile],
+      {},
+      { cwd: repo },
+    );
+    expect(wrongRepo.code).toBe(3);
+    expect(wrongRepo.err).toContain("slug: gate-unlock-unresolved");
+    expect(wrongRepo.err).toContain("does not match checkout origin acme/widgets");
+
+    const badSlug = await runGate(
+      ["check", "--issue", ISSUE, "--unlock", "merge", "--base", baseSha, "--repo", "acme/..", "--doctrine", doctrineFile],
+      {},
+      { cwd: repo },
+    );
+    expect(badSlug.code).toBe(1);
+    expect(badSlug.err).toContain("slug: gate-usage");
+
+    git(repo, ["remote", "remove", "origin"]);
+    const noOrigin = await runGate(
+      ["check", "--issue", ISSUE, "--unlock", "merge", "--base", baseSha, "--repo", "acme/widgets", "--doctrine", doctrineFile],
+      {},
+      { cwd: repo },
+    );
+    expect(noOrigin.code).toBe(3);
+    expect(noOrigin.err).toContain("slug: gate-unlock-unresolved");
+    expect(noOrigin.err).toContain("no hosted origin");
   });
 });
