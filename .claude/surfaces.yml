@@ -8,6 +8,7 @@ surfaces:
     paths:
       - packages/outbound-scan/**
       - src/runtime/credentials.ts
+      - src/runtime/process.ts
       - plugins/yak/yak.ts
       - plugins/yak/yak-admin.ts
       - plugins/yak/tokens.ts
@@ -27,6 +28,8 @@ surfaces:
       - packages/gates-contract/src/client.ts
       - plugins/doctrine/pull.ts
       - plugins/doctrine/push.ts
+      - plugins/doctrine/settings.ts
+      - plugins/doctrine/approval.ts
       - plugins/doctrine/set.ts
       - plugins/gate/store.ts
       - plugins/gate/mandate.ts
@@ -68,6 +71,7 @@ surfaces:
       - tests/yak-reports.test.ts
       - tests/doctrine-pull.test.ts
       - tests/doctrine-push.test.ts
+      - tests/doctrine-settings.test.ts
       - tests/doctrine-set.test.ts
       - tests/doctrine-push-set-e2e.test.ts
       - tests/gates-client-receipts.test.ts
@@ -86,6 +90,8 @@ surfaces:
       - tests/mandate-issue.test.ts
       - tests/mandate-inspect.test.ts
       - tests/mandate-wire.test.ts
+      - tests/helpers/mandate-fake.ts
+      - tests/helpers/mandate-gateway-issue.ts
     class_taxonomy: docs/dev/surfaces/secrets.md
     description: |
       Client-side secret scanning and redaction for `eris yak` and `eris
@@ -95,13 +101,14 @@ surfaces:
       packages/outbound-scan holds the redaction pipeline (redact.ts), the
       vendored gitleaks rules and the scan that refuses on them (scan.ts);
       yak-submit.ts, yak-reports.ts and socrates/submit.ts, resolve.ts, consult.ts, settings.ts and settings-panels.ts are the call sites,
-      credentials.ts resolves the bearer and the URL it may go to, and
+      credentials.ts resolves the bearer and the URL it may go to, process.ts
+      sanitizes child process environments (`childEnv`, `spawnDetached`), and
       yak.ts, yak-admin.ts, org.ts, whoami.ts and client.ts carry it, handlers.ts
       forwards the caller's directory the bearer is resolved from, login.ts
       receives the bearer and writes it to yaks.json, as do the gates
       client (packages/gates-contract/src/client.ts, which also refuses a
       non-https, non-loopback URL and is the single boundary that unwraps a
-      Redacted mandate handle into `POST /v1/gates/receipts`), doctrine/pull.ts, doctrine/push.ts and doctrine/set.ts (the same bearer, over PUT and POST) and gate/store.ts, gate/mandate.ts (the single reader of `ERIS_MANDATE` and `--mandate`, wrapping validated handles in `effect/Redacted`), gate/record.ts (which passes the redacted handle to the client and fails closed when a gateway does not stamp v3), gate/ci-verb.ts (which carries
+      Redacted mandate handle into `POST /v1/gates/receipts`, `PUT /v1/gates/policy` and `PUT /v1/gates/settings`), doctrine/pull.ts, doctrine/push.ts, doctrine/settings.ts, doctrine/approval.ts and doctrine/set.ts (the same bearer, over PUT and POST, plus passkey approval request/claim handoff with Redacted claim tokens and handles) and gate/store.ts, gate/mandate.ts (the single reader of `ERIS_MANDATE` and `--mandate`, wrapping validated handles in `effect/Redacted`), gate/record.ts (which passes the redacted handle to the client and fails closed when a gateway does not stamp v3), gate/ci-verb.ts (which carries
       the bearer GET-only: `eris gate ci` builds its one endpoint on a fetch
       that refuses any other method before the network), loop/deps.ts, loop/claims.ts, loop/target.ts, loop/launch.ts, loop/hand-back.ts, loop/stop.ts, loop/resume.ts and loop/reap.ts carry it to the /v1/linear and yak routes (deps.ts also keeps it out of every loop child's env), tokens.ts mints and prints a service token's secret once, discover.ts strips a remote url's
       credentials before keeping it; cli/gateway.ts pairs the login bearer with its host for ask, mandate,

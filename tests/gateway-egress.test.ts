@@ -5,9 +5,11 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, setDefaultTimeout } from "bun:test";
+import * as Effect from "effect/Effect";
+import * as Result from "effect/Result";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { withoutBearers, withoutCapabilities } from "../src/cli/gateway";
+import { browserEnv, mandateRequestGateway, withoutBearers, withoutCapabilities } from "../src/cli/gateway";
 import { sandbox, type Sandbox } from "./helpers/blackbox";
 import { type Registry, startRegistry } from "./helpers/loopback";
 
@@ -88,5 +90,66 @@ describe("a child's environment", () => {
     /** When a new capability variable is read by a verb and not named here, a daemon or git inherits it. */
     expect(withoutCapabilities(env)).toEqual({ PATH: "/bin", ERIS_ORG: ORG, ERIS_YAKS_TOKEN: "t", GH_TOKEN: "gh" });
     expect(withoutBearers(env)).toEqual({ PATH: "/bin", ERIS_ORG: ORG, GH_TOKEN: "gh" });
+  });
+
+  // admits: algorithmic: browserEnv must keep only the minimal desktop allowlist so browser openers never inherit unrelated cloud/CLI secrets.
+  it("browserEnv keeps only desktop allowlist keys and strips unrelated secrets", () => {
+    expect(
+      browserEnv({
+        HOME: "/home/u",
+        USER: "u",
+        PATH: "/usr/bin",
+        LANG: "en_US.UTF-8",
+        LC_CTYPE: "UTF-8",
+        DISPLAY: ":0",
+        WAYLAND_DISPLAY: "wayland-0",
+        XDG_RUNTIME_DIR: "/run/user/1000",
+        XDG_CONFIG_HOME: "/home/u/.config",
+        XDG_API_KEY: "xdg_secret_1",
+        DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/1/bus",
+        BROWSER: "firefox",
+        TMPDIR: "/tmp/u",
+        GH_TOKEN: "ghp_1",
+        AWS_SECRET_ACCESS_KEY: "aws_1",
+        ANTHROPIC_API_KEY: "ant_1",
+        ERIS_MANDATE: "mnd_1",
+        ERIS_YAKS_TOKEN: "sib_1",
+      }),
+    ).toEqual({
+      HOME: "/home/u",
+      USER: "u",
+      PATH: "/usr/bin",
+      LANG: "en_US.UTF-8",
+      LC_CTYPE: "UTF-8",
+      DISPLAY: ":0",
+      WAYLAND_DISPLAY: "wayland-0",
+      XDG_RUNTIME_DIR: "/run/user/1000",
+      XDG_CONFIG_HOME: "/home/u/.config",
+      DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/1/bus",
+      BROWSER: "firefox",
+      TMPDIR: "/tmp/u",
+    });
+  });
+});
+
+describe("mandateRequestGateway origin guard", () => {
+  // admits: boundary-io: a non-loopback plain http:// or non-http(s) URL must fail closed with login-url-refused before any bearer leaves the process.
+  it.each(["http://api.evil.example", "http://10.0.0.1:8787", "ftp://api.example", "not-a-url"])("refuses %s with login-url-refused without calling fetch", async (badUrl) => {
+    let called = false;
+    const res = await Effect.runPromise(
+      Effect.result(
+        mandateRequestGateway({
+          baseUrl: badUrl,
+          token: ["sib", ORG, "A".repeat(43)].join("_"),
+          fetch: (async () => {
+            called = true;
+            return new Response(null, { status: 500 });
+          }) as unknown as typeof globalThis.fetch,
+        }),
+      ),
+    );
+    expect(Result.isFailure(res)).toBe(true);
+    if (Result.isFailure(res)) expect(String(res.failure.slug)).toBe("login-url-refused");
+    expect(called).toBe(false);
   });
 });

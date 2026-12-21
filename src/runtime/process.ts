@@ -92,6 +92,33 @@ export function childEnv(env: Record<string, string | undefined> = process.env):
   return out;
 }
 
+/**
+ * Spawn a fire-and-forget detached child (for example a desktop browser opener) using an argv
+ * array only, `shell: false`, `stdio: "ignore"`, `detached: true`, and `child.unref()`, so it
+ * never blocks the caller or inherits pipes/signals. Swallows spawn errors best-effort.
+ */
+export function spawnDetached(
+  argv: readonly string[],
+  opts: { readonly env?: Record<string, string | undefined>; readonly cwd?: string } = {},
+): boolean {
+  const [cmd, ...args] = argv;
+  if (!cmd) return false;
+  try {
+    const child = spawn(cmd, args, {
+      cwd: opts.cwd,
+      env: childEnv(opts.env ?? process.env),
+      stdio: "ignore",
+      detached: true,
+      shell: false,
+    });
+    child.on("error", () => {});
+    child.unref();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 // --- tree enumeration -------------------------------------------------------------
 
 interface PsRow {

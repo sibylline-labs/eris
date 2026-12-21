@@ -1641,10 +1641,15 @@ then run `eris doctrine pull --force`. `eris doctrine settings set` raises the s
 
 The save loosens the org's policy (any loop edit, a looser posture, and so on), and the org's
 Mandate requires a passkey approval for that: `PUT /v1/gates/policy` answered HTTP 403
-`policy_widening_requires_passkey`. Open <https://dash.sibylline.group/gates/approve>, approve with
-your passkey, then rerun with `ERIS_GATES_APPROVAL=<handle> eris doctrine push`. The approval lasts
-5 minutes and covers one save; the gateway spends it only on a save that needs it, and eris never
-prints it.
+`policy_widening_requires_passkey`. Unless `ERIS_GATES_APPROVAL` is set or `--no-wait` is passed,
+`eris doctrine push` and `eris doctrine settings set` open a one-use passkey request automatically,
+print the sign URL on stderr (opening a browser on a TTY unless `--no-open`), wait for the signature,
+and resend the save once with the claimed handle in memory. When `--no-wait` is passed or the request
+endpoint is unavailable, eris falls back to this refusal: open
+<https://dash.sibylline.group/gates/approve>, approve with your passkey, then rerun with
+`ERIS_GATES_APPROVAL=<handle> eris doctrine push`. The approval lasts 5 minutes by default (or the
+org's `approval_ttl_seconds`) and covers one save; the gateway spends it only on a save that needs
+it, and eris never prints it.
 
 The same slug covers an approval that cannot be used: `ERIS_GATES_APPROVAL` is set but is not an
 approval handle (`mnd_...`; refused before any request, without echoing the value), or the Mandate
@@ -2847,10 +2852,11 @@ See [MANDATE.md](MANDATE.md#request).
 
 ### mandate-request-timeout
 
-`eris mandate request --wait` ended (`--timeout`, or the request's own expiry)
-before the signer approved. Nothing was minted; the request lapses on its own.
-Exit status 124. Fix: have the signer open the sign URL (printed on stderr) and
-approve it, then run the request again. See [MANDATE.md](MANDATE.md#request).
+`eris mandate request --wait`, `eris doctrine push`, or `eris doctrine settings set` ended
+(`--timeout`, or the request's own expiry) before the signer approved. Nothing was minted or saved;
+the request lapses on its own. Exit status 124. Fix: have the signer open the sign URL (printed on
+stderr) and approve it, then run the command again (or pass `ERIS_GATES_APPROVAL=<handle>` for
+doctrine saves). See [MANDATE.md](MANDATE.md#request) and [DOCTRINE.md](DOCTRINE.md#push).
 
 ### mandate-role-version-unadopted
 
