@@ -279,6 +279,32 @@ describe("eris doctrine pull", () => {
     expect(called).toBe(0);
   });
 
+  // admits: algorithmic: gatesEndpoint must reject embedded userinfo (including bare @), query strings (including bare ?), fragments (including bare #), and control characters with login-url-refused without echoing raw URL parts, and normalize base.
+  it("refuses userinfo, query, fragment, and control chars in gatesEndpoint and normalizes base", () => {
+    const refused = [
+      ["userinfo with secret", "https://user:supersecret@gates.example.com", "supersecret"],
+      ["empty userinfo @", "https://@gates.example.com", "@gates"],
+      ["colon-only userinfo :@", "https://:@gates.example.com", ":@"],
+      ["query string", "https://gates.example.com/v1?token=leak", "token=leak"],
+      ["bare question mark", "https://gates.example.com/?", "?"],
+      ["fragment", "https://gates.example.com/#secretfrag", "secretfrag"],
+      ["bare hash", "https://gates.example.com/#", "#"],
+      ["embedded newline", "https://gates.example.com/\n", "\n"],
+    ] as const;
+    for (const [label, url, secret] of refused) {
+      const res = gatesEndpoint(url, LOGIN);
+      expect(res.ok, label).toBe(false);
+      if (!res.ok) {
+        expect(res.failure.slug, label).toBe("login-url-refused");
+        expect(`${res.failure.what} ${res.failure.fix}`, label).not.toContain(secret);
+      }
+    }
+    const norm1 = gatesEndpoint("https://GATES.EXAMPLE.COM:443/api///", LOGIN);
+    expect(norm1.ok ? norm1.value.base : null).toBe("https://gates.example.com/api");
+    const norm2 = gatesEndpoint("http://127.0.0.1:8080///", LOGIN);
+    expect(norm2.ok ? norm2.value.base : null).toBe("http://127.0.0.1:8080");
+  });
+
   it("with no login: pull asks for one, path says nothing is pulled", async () => {
     /** When a missing login surfaces as a raw resolver slug or a crash, the user is not told to run eris login; when path invents a default file, a verb reads doctrine nobody pulled: observed on the slugs. */
     rmSync(join(home, ".eris", "yaks.json"));

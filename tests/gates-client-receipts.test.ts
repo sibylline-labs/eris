@@ -644,6 +644,37 @@ describe("putOrgPolicy and putOrgSettings bearer echo and problemCode reflection
     }
     expect(seen).toEqual([]);
   });
+
+  // admits: boundary-io: a hostile gateway reflecting the Authorization sib_ token, its 43-char secret suffix, a slice of ep.token, or any unlisted error code on non-mandate requests must collapse to http_<status> and never echo into failure.what.
+  it.each([
+    ["full sib_ token in top-level code", { status: 403, code: TOKEN }, TOKEN],
+    ["43-char sib_ secret suffix in top-level code", { status: 401, code: TOKEN.slice(-43) }, TOKEN.slice(-43)],
+    ["nested error.code with sib_ prefix", { error: { code: "sib_leaked_fragment" } }, "sib_leaked_fragment"],
+    ["20-char slice of sib_ secret in top-level code", { status: 500, code: TOKEN.slice(-25, -5) }, TOKEN.slice(-25, -5)],
+    ["arbitrary unlisted upstream code", { status: 403, code: "custom_unlisted_probe" }, "custom_unlisted_probe"],
+  ] as const)("blocks reflected %s in problemCode on non-mandate requests", async (_, body, forbidden) => {
+    const status = "status" in body ? body.status : 403;
+    const reply = () => Response.json(body, { status, headers: { "content-type": "application/problem+json" } });
+    routes["GET /v1/gates/receipts"] = reply;
+    routes["GET /v1/gates/policy"] = reply;
+    routes["POST /v1/gates/receipts"] = reply;
+
+    const ep = endpoint();
+    const results = await Promise.all([
+      listReceipts(ep, "ABC-1"),
+      fetchOrgPolicy(ep),
+      appendReceipt(ep, { commentId: "k-sib", issue: "ABC-1", receipt: receiptV2(), prose: "p" }),
+    ]);
+    for (const res of results) {
+      expect(res.ok).toBe(false);
+      if (!res.ok) {
+        expect(res.failure.what).toContain(`http_${status}`);
+        expect(`${res.failure.what} ${res.failure.fix}`).not.toContain(forbidden);
+        expect(`${res.failure.what} ${res.failure.fix}`).not.toContain(TOKEN);
+        expect(`${res.failure.what} ${res.failure.fix}`).not.toContain(TOKEN.slice(-43));
+      }
+    }
+  });
 });
 
 describe("GET redirect refusal", () => {

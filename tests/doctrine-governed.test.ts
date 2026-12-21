@@ -188,6 +188,22 @@ describe("a policy with a floor and Linear overrides", () => {
     expect(got.failure.slug).toBe("doctrine-scope-unresolved");
     expect(got.failure.what).toContain(named);
   });
+
+  // admits: boundary-io: an org policy holding an srn:* override cannot be evaluated locally and must fail closed with doctrine-scope-unresolved on 404 fallback instead of silently falling back to the org default.
+  it("fails closed with doctrine-scope-unresolved when overrides contain an srn:* scope and resolve returns 404", async () => {
+    const srnBundle = {
+      ...PLAIN,
+      overrides: { "srn:service:payments": { policy: { gates: { "plan-review": "on" } } } },
+    } as unknown as GatesOrgBundle;
+    await pullScoped(srnBundle);
+    resolver = null; // 404 not_found on /v1/gates/policy/resolve
+    const got = await pulledTree(ctxOf().ctx, { home, cwd: checkout, issue: "ABC-7" });
+    expect(got.ok).toBe(false);
+    if (!got.ok) {
+      expect(got.failure.slug).toBe("doctrine-scope-unresolved");
+      expect(got.failure.what).toContain("srn:service:payments");
+    }
+  });
 });
 
 describe("eris tpm audit on a scoped policy", () => {
