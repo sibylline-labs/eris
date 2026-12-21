@@ -193,8 +193,9 @@ export async function sendSocrates<T extends object>(ctx: VerbContext, deps: Soc
   if (originProblem !== null) {
     fail(ctx, "login-url-refused", originProblem, "set ERIS_YAKS_URL to the gateway's https URL (http only for localhost, 127.0.0.1 or [::1]), or run 'eris login' again");
   }
+  const base = endpoint.base.replace(/\/+$/, "");
   const query = call.method === "GET" ? new URLSearchParams(call.query).toString() : "";
-  const url = `${endpoint.base}${call.path}${query === "" ? "" : `?${query}`}`;
+  const url = `${base}${call.path}${query === "" ? "" : `?${query}`}`;
   const headers = { accept: "application/json, application/problem+json", authorization: `Bearer ${endpoint.token}` };
   const sent = await httpAnswer({
     ...(call.method === "GET" ? { method: "GET", headers } : { method: call.method ?? "POST", headers: { ...headers, "content-type": "application/json" }, body: JSON.stringify(call.body) }),

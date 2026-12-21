@@ -333,4 +333,61 @@ describe("low-level plugin transport origin guards", () => {
 
     expect(fetchCalls).toBe(0);
   });
+
+  // admits: boundary-io: asks gateway problemCode must reject ANSI/control-char/bearer-prefixed error codes and handle JSON null bodies without throwing an unhandled TypeError defect, and direct transport URL joining must preserve path prefixes and avoid double slashes.
+  it("sanitizes upstream error codes in gatewayAsks and normalizes trailing slashes and path prefixes across direct transports", async () => {
+    /** When gatewayAsks reflects raw upstream error codes or accesses .code on JSON null, upstream bodies inject terminal escapes/bearers or crash with Die(TypeError); and unnormalized trailing slashes or root-relative URL joining break direct callers: observed on AsksError.what and requested URLs. */
+    const token = ["sib", ORG, "A".repeat(43)].join("_");
+    for (const [label, body, forbidden] of [
+      ["ANSI escape code", JSON.stringify({ code: "evil\x1b[31m_probe" }), "\x1b"],
+      ["bearer-prefixed code", JSON.stringify({ code: "sib_leaked_fragment" }), "sib_leaked_fragment"],
+      ["JSON null error body", "null", "TypeError"],
+    ] as const) {
+      const askErr = await Effect.runPromise(
+        Effect.result(
+          Effect.flatMap(AsksAdapter.current, (api) => api.list({})).pipe(
+            Effect.provide(
+              gatewayAsks({
+                baseUrl: "https://api.example",
+                auth: loginBearer(token),
+                fetch: (async () => new Response(body, { status: 401, headers: { "content-type": "application/problem+json" } })) as unknown as typeof globalThis.fetch,
+              }),
+            ),
+          ),
+        ),
+      );
+      expect(Result.isFailure(askErr), label).toBe(true);
+      if (Result.isFailure(askErr) && "what" in askErr.failure) {
+        expect(askErr.failure.what, label).toContain("http_401");
+        expect(askErr.failure.what, label).not.toContain(forbidden);
+      }
+    }
+
+    const seenUrls: string[] = [];
+    const recordFetch = (async (input: string | URL | Request) => {
+      seenUrls.push(String(input));
+      return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "content-type": "application/json" } });
+    }) as unknown as typeof globalThis.fetch;
+
+    await readSocrates({ url: "https://gw.example/prefix/", token, fetch: recordFetch });
+    await yakAdminRequest({ url: "https://gw.example/prefix/", token }, "GET", "/v1/yaks/status", Schema.Struct({ ok: Schema.Boolean }), { fetchImpl: recordFetch });
+    await sendSocrates(
+      {
+        erisDir: sb.dir,
+        env: {},
+        format: "text",
+        stdout: { write: () => true } as unknown as NodeJS.WriteStream,
+        stderr: { write: () => true } as unknown as NodeJS.WriteStream,
+      },
+      { fetch: recordFetch },
+      { base: "https://gw.example/prefix/", token },
+      { method: "GET", path: "/v1/socrates/status", query: {}, decoder: Schema.Struct({ ok: Schema.Boolean }) as never, subject: "status" },
+    );
+
+    expect(seenUrls).toEqual([
+      "https://gw.example/prefix/v1/socrates/settings",
+      "https://gw.example/prefix/v1/yaks/status",
+      "https://gw.example/prefix/v1/socrates/status",
+    ]);
+  });
 });

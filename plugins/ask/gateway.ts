@@ -65,12 +65,17 @@ const BudgetProblem = Schema.Struct({
 
 type HttpFailure = RateLimitedError | Exclude<Parameters<typeof ErisError.fromHttpError>[0], RateLimitedError>;
 
-/** The problem+json `code`, else the router envelope's `error.code`, else `http_<status>`. */
+const PROBLEM_CODE = /^[a-z][a-z0-9_]{0,63}$/;
+const BEARER_CODE_PREFIX = /^(?:sib|mnd|mct|obl|ghp|gho|ghu|ghs|ghr|npm|lin_api)_/;
+
+/** The problem+json `code`, else the router envelope's `error.code`, when it is a safe snake_case code with no bearer prefix; else `http_<status>`. */
 function problemCode(body: string | undefined, status: number): string {
-  const parsed = Result.try(() => JSON.parse(body ?? "") as { code?: unknown; error?: { code?: unknown } | null });
-  if (Result.isSuccess(parsed)) {
-    for (const code of [parsed.success.code, parsed.success.error?.code]) {
-      if (typeof code === "string" && code !== "") return code;
+  const parsed = Result.try(() => JSON.parse(body ?? "") as unknown);
+  if (Result.isSuccess(parsed) && typeof parsed.success === "object" && parsed.success !== null && !Array.isArray(parsed.success)) {
+    const obj = parsed.success as { code?: unknown; error?: unknown };
+    const errObj = typeof obj.error === "object" && obj.error !== null && !Array.isArray(obj.error) ? (obj.error as { code?: unknown }) : undefined;
+    for (const code of [obj.code, errObj?.code]) {
+      if (typeof code === "string" && PROBLEM_CODE.test(code) && !BEARER_CODE_PREFIX.test(code)) return code;
     }
   }
   return `http_${status}`;

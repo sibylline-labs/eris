@@ -115,7 +115,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 async function get<S extends Schema.Top>(gw: Gateway, path: string, query: Record<string, string | readonly string[]>, schema: S, what: string): Promise<Leg<S["Type"]>> {
   const originProblem = bearerOriginProblem(gw.url, "the eris login URL");
   if (originProblem !== null) return { ok: false, failure: { kind: "invalid-url", what: originProblem } };
-  const url = new URL(path, gw.url);
+  const url = new URL(`${gw.url.replace(/\/+$/, "")}${path}`);
   for (const [k, v] of Object.entries(query)) for (const one of typeof v === "string" ? [v] : v) url.searchParams.append(k, one);
   const got = await httpAnswer({ method: "GET", url: url.toString(), headers: { authorization: `Bearer ${gw.token}`, accept: "application/json" }, timeoutMs: 60_000, maxBytes: 16 * 1024 * 1024, fetch: gw.fetch });
   if (got.kind !== "answer") return { ok: false, failure: { kind: "unreachable", what: `${what}: ${got.kind === "timeout" ? "timed out" : got.message}` } };
