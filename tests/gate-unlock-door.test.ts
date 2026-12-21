@@ -725,10 +725,13 @@ describe("checkUnlock merge: the door decides the bar", () => {
     writeFileSync(join(sub, "a.txt"), "v2\n");
     git(sub, "add", ".");
     git(sub, "commit", "-qm", "sub v2");
+    const subV2 = git(sub, "rev-parse", "HEAD");
     git(join(repo, "src/auth/submod"), "pull", "-q", "--ff-only");
-    git(repo, "add", "src/auth/submod");
+    // Stage gitlink explicitly so newer git versions honor the commit even with `.gitmodules` `ignore = all`.
+    git(repo, "update-index", "--cacheinfo", `160000,${subV2},src/auth/submod`);
     git(repo, "commit", "-qm", "bump auth submodule");
     const headSha = git(repo, "rev-parse", "HEAD");
+    expect(git(repo, "rev-parse", "HEAD:src/auth/submod")).toBe(subV2);
 
     const g = liveGit({ ...process.env, HOME: home });
     expect(await changedPaths(g, repo, baseSha)).toContain("src/auth/submod");

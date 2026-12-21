@@ -1180,10 +1180,13 @@ describe("gate record --review-report, gate check, and gatePlugin({ reviews }) s
     write(sub, "x.txt", "v2\n");
     git(sub, "add", ".");
     git(sub, "commit", "-qm", "sub v2");
+    const subV2 = git(sub, "rev-parse", "HEAD");
     git(join(subMain, "vendor/sub"), "pull", "-q", "--ff-only");
-    git(subMain, "add", "vendor/sub");
+    // Stage gitlink explicitly so newer git versions commit the bump even with `.gitmodules` `ignore = all`.
+    git(subMain, "update-index", "--cacheinfo", `160000,${subV2},vendor/sub`);
     git(subMain, "commit", "-qm", "bump sub");
     const subHead = git(subMain, "rev-parse", "HEAD");
+    expect(git(subMain, "rev-parse", "HEAD:vendor/sub")).toBe(subV2);
     const subResolved = await resolveTargetHead(g, subMain, "example-org/sub-diff");
     expect(subResolved?.headSha).toBe(subHead);
     expect(subResolved?.diffSha256).toBeDefined();
