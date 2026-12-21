@@ -50,7 +50,7 @@ import { type EvidenceInput, readReviewReportFile, recordGate, skipGate, timedSt
 import { evidenceLines } from "./shape";
 import { storeEndpoint } from "./store";
 import { discoverPathsSurfaces } from "./surfaces";
-import { checkUnlock } from "./unlock";
+import { checkUnlock, INVISIBLE_CHARS } from "./unlock";
 
 /** What the network, the clock and the waits are in a test; the process's own when absent. */
 export interface GateDeps {
@@ -273,7 +273,9 @@ remediate PASS) exit 3; ok and pending exit 0.
   --pr           With a terminal gate (final-gates): also read the open
                  blocking asks bound to this pull request number. With
                  --unlock: verify HEAD matches the PR head via gh (refusing
-                 otherwise) and name the PR in a linear-review dispatch row
+                 otherwise), bind external PR-scoped review gates
+                 (linear-review) to this PR (required when linear-review sits
+                 in the bar), and name the PR in a linear-review dispatch row
   --asks         Read the asks whatever the gates, and print the result as one
                  JSON line ('{"asks":{...}}') after the rows
   --dry-run      Observe only: with --profile, a gate the posture sets 'off' (or
@@ -623,13 +625,14 @@ async function runCheck(rows: GateRows, args: string[], ctx: VerbContext, defaul
       refuse(rows, ctx, "gate check: --dry-run observes a --gates or --profile check; omit --announce to observe --unlock without writing", "gate check");
     }
     if (!(UNLOCK_ACTIONS as readonly string[]).includes(action)) refuse(rows, ctx, `gate check: --unlock ${action}: not merge, deploy or effect`, "gate check");
-    const target = fl["--target"]?.trim();
-    const effectKind = fl["--effect-kind"]?.trim();
-    const hasInvisible = (s: string) => /[\p{Cf}\p{Cc}\u034F]/u.test(s);
-    if (action === "deploy" && (target === undefined || isBlankGrant(target) || hasInvisible(target))) {
+    const rawTarget = fl["--target"];
+    const rawEffectKind = fl["--effect-kind"];
+    const target = rawTarget?.trim();
+    const effectKind = rawEffectKind?.trim();
+    if (action === "deploy" && (rawTarget === undefined || target === undefined || isBlankGrant(rawTarget) || INVISIBLE_CHARS.test(rawTarget))) {
       refuse(rows, ctx, "gate check: --unlock deploy needs --target <owner/repo> (the repo that owns the deployed system)", "gate check");
     }
-    if (action === "effect" && (effectKind === undefined || isBlankGrant(effectKind) || hasInvisible(effectKind) || !/[a-z0-9]/i.test(effectKind))) {
+    if (action === "effect" && (rawEffectKind === undefined || effectKind === undefined || isBlankGrant(rawEffectKind) || INVISIBLE_CHARS.test(rawEffectKind) || !/[a-z0-9]/i.test(effectKind))) {
       refuse(rows, ctx, "gate check: --unlock effect needs --effect-kind <kind>", "gate check");
     }
     const unlockPr = fl["--pr"];

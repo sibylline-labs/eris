@@ -14,8 +14,8 @@
  *     a review gate (`isReviewGate`) passes only on a review-report@1, qualified or not; a qualifier
  *     this build cannot judge never passes, and review-report evidence reads blocking unless `reviews`
  *     is supplied; an external review gate (`EXTERNAL_REVIEW_GATES`, `linear-review`) carries no
- *     report: it binds to the head through its one `pr: <N> @ <sha>` evidence line, and takes only
- *     the `:clean` qualifier;
+ *     report: it binds to the head and pull request through its one `pr: <N> @ <sha>` evidence line
+ *     (requiring `--pr <N>`), and takes only the `:clean` qualifier;
  *   the surface's ledger issue holds a passing `audit-surfaces` receipt younger than `audit_ttl`, fewer
  *     than `change_budget` `unlocked-<action>` receipts since it, and an announcement for this head
  *     (or `--announce` writes it now, re-reading the lock first);
@@ -144,7 +144,7 @@ export interface UnlockInput {
     readonly base: string;
     /** The PR head the receipts must be bound to: omitted defaults to the checkout's HEAD. */
     readonly headSha?: string | undefined;
-    /** The pull request number: verifies HEAD matches the PR head via `gh` (unless `prHeadVerified` is set by a trusted CI event alongside `headSha`), binds `linear-review` receipts to this PR, and names it in dispatch rows (`<N>` when absent). */
+    /** The pull request number: verifies HEAD matches the PR head via `gh` (unless `prHeadVerified` is set by a trusted CI event alongside `headSha`), binds `linear-review` receipts to this PR (required when an external PR-scoped review gate sits in the bar), and names it in dispatch rows (`<N>` when absent). */
     readonly pr?: number | undefined;
     /** True only when a trusted caller (e.g. `eris gate ci` reading GitHub's `pull_request` event) already coupled `pr` and `headSha`; `verifiedHeadSha` still verifies `headSha` against the checkout. */
     readonly prHeadVerified?: boolean | undefined;
@@ -193,6 +193,8 @@ export declare function unlockBar(surface: Pick<MatchedSurface, "name" | "one_wa
     readonly gates: readonly string[];
     readonly unlisted: boolean;
 };
+/** Invisible format/control characters (format chars, C0/C1 controls, U+034F CGJ) refused outright so embedded chars never hide or fuse tokens. */
+export declare const INVISIBLE_CHARS: RegExp;
 /** The hard rule that keeps this action with a human whatever the evidence, or null. */
 export declare function hardRule(action: UnlockAction, facts: {
     readonly target?: string | undefined;

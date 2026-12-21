@@ -14,8 +14,8 @@
  *     a review gate (`isReviewGate`) passes only on a review-report@1, qualified or not; a qualifier
  *     this build cannot judge never passes, and review-report evidence reads blocking unless `reviews`
  *     is supplied; an external review gate (`EXTERNAL_REVIEW_GATES`, `linear-review`) carries no
- *     report: it binds to the head through its one `pr: <N> @ <sha>` evidence line, and takes only
- *     the `:clean` qualifier;
+ *     report: it binds to the head and pull request through its one `pr: <N> @ <sha>` evidence line
+ *     (requiring `--pr <N>`), and takes only the `:clean` qualifier;
  *   the surface's ledger issue holds a passing `audit-surfaces` receipt younger than `audit_ttl`, fewer
  *     than `change_budget` `unlocked-<action>` receipts since it, and an announcement for this head
  *     (or `--announce` writes it now, re-reading the lock first);
@@ -232,7 +232,7 @@ export interface UnlockInput {
   readonly base: string;
   /** The PR head the receipts must be bound to: omitted defaults to the checkout's HEAD. */
   readonly headSha?: string | undefined;
-  /** The pull request number: verifies HEAD matches the PR head via `gh` (unless `prHeadVerified` is set by a trusted CI event alongside `headSha`), binds `linear-review` receipts to this PR, and names it in dispatch rows (`<N>` when absent). */
+  /** The pull request number: verifies HEAD matches the PR head via `gh` (unless `prHeadVerified` is set by a trusted CI event alongside `headSha`), binds `linear-review` receipts to this PR (required when an external PR-scoped review gate sits in the bar), and names it in dispatch rows (`<N>` when absent). */
   readonly pr?: number | undefined;
   /** True only when a trusted caller (e.g. `eris gate ci` reading GitHub's `pull_request` event) already coupled `pr` and `headSha`; `verifiedHeadSha` still verifies `headSha` against the checkout. */
   readonly prHeadVerified?: boolean | undefined;
@@ -315,29 +315,42 @@ export function unlockBar(
 /** Maximum allowed clock skew (5 min) when `audit.at` sits ahead of `now`; further future timestamps fail closed to `stale`. */
 const MAX_CLOCK_SKEW_MS = 300_000;
 
-/** Invisible format/control characters and combining diacritical marks stripped after NFKD normalization so embedded chars never split a destructive keyword. */
-const EFFECT_STRIP_CHARS = /[\p{Cf}\p{Cc}\p{Mn}\u034F]/gu;
+/** Invisible format/control characters (format chars, C0/C1 controls, U+034F CGJ) refused outright so embedded chars never hide or fuse tokens. */
+export const INVISIBLE_CHARS = /[\p{Cf}\p{Cc}\u034F]/u;
+/** Combining diacritical marks stripped after NFKD normalization so accented letters never hide a destructive keyword. */
+const COMBINING_MARKS = /\p{Mn}/gu;
 
 /** The hard rule that keeps this action with a human whatever the evidence, or null. */
 export function hardRule(action: UnlockAction, facts: { readonly target?: string | undefined; readonly effectKind?: string | undefined; readonly origin: string | null }): string | null {
   if (action === "deploy") {
-    const target = facts.target?.trim();
-    if (facts.origin === null || target === undefined || isBlankGrant(target) || target.toLowerCase() !== facts.origin.toLowerCase()) {
-      return `deploy to ${target !== undefined && !isBlankGrant(target) ? target : "(no --target)"}: a system another owner holds stays with that owner (this checkout is ${facts.origin ?? "not a hosted origin"})`;
+    const rawTarget = facts.target;
+    const target = rawTarget?.trim();
+    if (rawTarget === undefined || target === undefined || isBlankGrant(rawTarget)) {
+      return `deploy to (no --target): a system another owner holds stays with that owner (this checkout is ${facts.origin ?? "not a hosted origin"})`;
+    }
+    if (INVISIBLE_CHARS.test(rawTarget)) {
+      return `deploy to (invalid --target): invisible or control characters are not allowed (this checkout is ${facts.origin ?? "not a hosted origin"})`;
+    }
+    if (facts.origin === null || target.toLowerCase() !== facts.origin.toLowerCase()) {
+      return `deploy to ${target}: a system another owner holds stays with that owner (this checkout is ${facts.origin ?? "not a hosted origin"})`;
     }
   }
   if (action === "effect") {
-    const raw = facts.effectKind?.trim();
-    const cleaned = raw === undefined ? undefined : raw.normalize("NFKD").replace(EFFECT_STRIP_CHARS, "").trim();
-    const tokens =
-      cleaned === undefined
-        ? []
-        : cleaned
-            .replace(/([A-Z]+)([A-Z][a-z])/g, "$1-$2")
-            .replace(/([a-z0-9])([A-Z])/g, "$1-$2")
-            .toLowerCase()
-            .split(/[^a-z0-9]+/)
-            .filter(Boolean);
+    const rawEffect = facts.effectKind;
+    const raw = rawEffect?.trim();
+    if (rawEffect === undefined || raw === undefined || isBlankGrant(rawEffect)) {
+      return "effect (no --effect-kind): a data-destroying effect never unlocks";
+    }
+    if (INVISIBLE_CHARS.test(rawEffect)) {
+      return "effect (invalid --effect-kind): invisible or control characters are not allowed";
+    }
+    const cleaned = raw.normalize("NFKD").replace(COMBINING_MARKS, "").trim();
+    const tokens = cleaned
+      .replace(/([A-Z]+)([A-Z][a-z])/g, "$1-$2")
+      .replace(/([a-z0-9])([A-Z])/g, "$1-$2")
+      .toLowerCase()
+      .split(/[^a-z0-9]+/)
+      .filter(Boolean);
     const hit = tokens.find((seg) => (DATA_DESTROYING as readonly string[]).includes(seg));
     if (tokens.length === 0 || hit !== undefined) {
       return `effect ${tokens.length > 0 ? cleaned : "(no --effect-kind)"}: a data-destroying effect never unlocks`;
@@ -509,12 +522,15 @@ function boundToHead(g: Git, top: string, artifact: GateArtifact, head: string):
   return commitBoundToHead(g, top, artifact.commit, head);
 }
 
-/** Whether a bar receipt is bound to `head` (and to `pr` when an external review runs with `--pr`). */
+/** Whether a bar receipt is bound to `head` (and, for an external PR-scoped review gate, to `--pr <N>`). */
 function barBoundToHead(g: Git, top: string, gate: string, receipt: GateReceipt, head: string, pr?: number): Promise<CommitBound> {
   if (!EXTERNAL_REVIEW_GATES.has(gate)) return boundToHead(g, top, receipt.artifact, head);
   const lr = linearReviewHead(receipt);
   if (lr === null) return Promise.resolve({ bound: false, why: "the receipt carries no single 'pr: <N> @ <sha>' evidence line" });
-  if (pr !== undefined && lr.pr !== pr) {
+  if (pr === undefined || !Number.isSafeInteger(pr) || pr <= 0) {
+    return Promise.resolve({ bound: false, why: `PR-scoped ${gate} requires --pr <N> to verify PR-number binding (receipt names PR #${lr.pr})` });
+  }
+  if (lr.pr !== pr) {
     return Promise.resolve({ bound: false, why: `the receipt was recorded for PR #${lr.pr}, not PR #${pr}` });
   }
   return commitBoundToHead(g, top, lr.headSha, head);
@@ -1053,7 +1069,9 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
         (lr !== null && ((input.pr !== undefined && lr.pr !== input.pr) || !(await commitBoundToHead(g, top, lr.headSha, head)).bound));
       if (moved) dispatchLinear = true;
       else if (l !== undefined && lr === null) reasons.push(`${name}: ${gate} names no 'pr: <N> @ <sha>' line, so it is not re-dispatched here: re-record it with 'eris gate linear-review'`);
-      else reasons.push(`${name}: ${gate} was recorded at this head: fix its findings in a builder pass at a new head; it is not re-dispatched here`);
+      else if (l !== undefined && input.pr === undefined) {
+        if (status !== "stale-head") reasons.push(`${name}: ${gate} requires --pr <N> to verify PR-number binding (receipt names PR #${lr!.pr}); re-run with --pr <N>`);
+      } else reasons.push(`${name}: ${gate} was recorded at this head: fix its findings in a builder pass at a new head; it is not re-dispatched here`);
     }
     if (status === "pass" && !barUsed.some((b) => b.gate === gate)) barUsed.push({ gate, id: l?.id, receipt: l?.receipt });
   };

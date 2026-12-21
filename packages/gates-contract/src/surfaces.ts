@@ -66,9 +66,14 @@ const auditTtlExplained = explained({
   lower: "A longer window trusts an older audit.",
   stricter: "less",
 });
-export const AuditTtl = Schema.String.annotate(auditTtlExplained).check(
-  Schema.isPattern(AUDIT_TTL, { expected: "a positive duration in days or hours (e.g. 30d, 720h)" }),
-);
+const isSafeAuditTtl = (ttl: string): boolean => {
+  if (!AUDIT_TTL.test(ttl)) return false;
+  const ms = Number(ttl.slice(0, -1)) * (ttl.endsWith("h") ? 3_600_000 : 86_400_000);
+  return Number.isSafeInteger(ms) && ms > 0;
+};
+export const AuditTtl = Schema.String.annotate(auditTtlExplained)
+  .check(Schema.isPattern(AUDIT_TTL, { expected: "a positive duration in days or hours (e.g. 30d, 720h)" }))
+  .check(Schema.makeFilter(isSafeAuditTtl, { expected: "a duration whose millisecond representation is a safe positive integer" }));
 export type AuditTtl = typeof AuditTtl.Type;
 
 const changeBudgetExplained = explained({

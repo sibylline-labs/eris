@@ -159,14 +159,17 @@ function shop(change: (d: string) => void = (d) => write(d, "src/auth/login.ts",
 }
 
 /** The recorded fixture event with the checkout's shas filled in, and `pr` overriding its fields. */
-function event(head: string, base: string, pr: { title?: string; ref?: string; login?: string; number?: number; repo?: string } = {}): string {
+function event(head: string, base: string, pr: { title?: string; ref?: string; login?: string; number?: number | null; repo?: string } = {}): string {
   const ev = JSON.parse(readFileSync(join(REPO, "tests", "fixtures", "gate-ci", "pull_request.json"), "utf8"));
   ev.pull_request.head.sha = head;
   ev.pull_request.base.sha = base;
   if (pr.title !== undefined) ev.pull_request.title = pr.title;
   if (pr.ref !== undefined) ev.pull_request.head.ref = pr.ref;
   if (pr.login !== undefined) ev.pull_request.user.login = pr.login;
-  if (pr.number !== undefined) {
+  if (pr.number === null) {
+    delete ev.number;
+    delete ev.pull_request.number;
+  } else if (pr.number !== undefined) {
     ev.number = pr.number;
     ev.pull_request.number = pr.number;
   }
@@ -556,6 +559,13 @@ describe("eris gate ci: PR-scoped blocking asks", () => {
     expect(wrongPr.out).toContain("linear-review\tstale-head\tPASS\n");
     expect(wrongPr.out).toContain("@dispatch\tlinear-review\teris gate linear-review --issue ABC-1 --pr 8\n");
     expect(wrongPr.out).toContain("@ci\tunlock\tfail\n");
+
+    // Event omitting pull_request.number must also fail closed when linear-review sits in the bar.
+    const missingPr = await gateCi(d, event(head, base, { number: null, repo: "acme/shop" }));
+    expect(missingPr.code).toBe(3);
+    expect(missingPr.out).toContain("linear-review\tstale-head\tPASS\n");
+    expect(missingPr.out).toContain("@ci\tunlock\tfail\n");
+    expect(missingPr.err).toContain("requires --pr <N>");
 
     // Pull request 7 passes cleanly without invoking gh.
     const rightPr = await gateCi(d, event(head, base, { number: 7, repo: "acme/shop" }));
