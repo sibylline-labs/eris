@@ -358,6 +358,18 @@ const BROWSER_ENV_EXACT = new Set([
   "DBUS_SESSION_BUS_ADDRESS",
   "BROWSER",
   "TMPDIR",
+  "XDG_RUNTIME_DIR",
+  "XDG_CONFIG_HOME",
+  "XDG_CACHE_HOME",
+  "XDG_DATA_HOME",
+  "XDG_STATE_HOME",
+  "XDG_DATA_DIRS",
+  "XDG_CONFIG_DIRS",
+  "XDG_SESSION_TYPE",
+  "XDG_CURRENT_DESKTOP",
+  "XDG_SESSION_CLASS",
+  "XDG_SEAT",
+  "XDG_VTNR",
 ]);
 
 /** Minimal allowlisted env for launching a desktop browser (`open` / `xdg-open`): never inherits tokens or secrets. */
@@ -365,7 +377,7 @@ export function browserEnv(env: Env): Record<string, string> {
   const out: Record<string, string> = {};
   for (const [k, v] of Object.entries(env)) {
     if (v === undefined) continue;
-    if (BROWSER_ENV_EXACT.has(k) || k.startsWith("LC_") || k.startsWith("XDG_")) out[k] = v;
+    if (BROWSER_ENV_EXACT.has(k) || k.startsWith("LC_")) out[k] = v;
   }
   return out;
 }

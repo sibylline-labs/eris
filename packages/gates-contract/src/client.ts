@@ -185,6 +185,46 @@ const loginRequired = (what: string) => failure("eris-login-required", what, "Ru
 const MANDATE_SECRET_LEN = 43;
 const HAS_BEARER_PREFIX = /(?:mnd|mct)_/i;
 
+/** Closed allow-list of gates/mandate/gateway HTTP error codes accepted when a mandate handle was submitted, so upstream error bodies can never reflect handle slices into diagnostics. */
+const KNOWN_MANDATE_PATH_CODES = new Set<string>([
+  "policy_widening_requires_passkey",
+  "policy_version_conflict",
+  "policy_invalid",
+  GATES_SETTINGS_VERSION_UNSUPPORTED,
+  GATES_BUNDLE_VERSION_UNSUPPORTED,
+  "prose_authority_retired",
+  "doctrine_out_of_date",
+  "linear_disconnected",
+  "org_not_found",
+  "invalid_token",
+  "invalid_session",
+  "unauthorized",
+  "unauthenticated",
+  "forbidden",
+  "entitlement_required",
+  "entitlement_lapsed",
+  "signer_required",
+  "insufficient_scope",
+  "origin_denied",
+  "admin_required",
+  "not_found",
+  "method_not_allowed",
+  "rate_limited",
+  "rate_limiter_unavailable",
+  "invalid_request",
+  "bad_request",
+  "payload_too_large",
+  "accounts_unavailable",
+  "internal_error",
+  "service_unavailable",
+  "bad_gateway",
+  "gateway_timeout",
+  "gates_store_unavailable",
+  "issue_not_found",
+  "claim_conflict",
+  "receipt_invalid",
+]);
+
 /** Whether `text` contains the submitted `mnd_` handle or its 43-character secret suffix. */
 function containsMandateSecret(text: string, handle: MandateHandle): boolean {
   if (text.includes(handle)) return true;
@@ -192,20 +232,26 @@ function containsMandateSecret(text: string, handle: MandateHandle): boolean {
   return secret.length === MANDATE_SECRET_LEN && text.includes(secret);
 }
 
-/** The problem+json `code` of a refusal, else the router envelope's `error.code`, else `HTTP <status>`; never reflects a submitted bearer or the body text itself. */
+/** The problem+json `code` of a refusal, else the router envelope's `error.code`, else `HTTP <status>` (or `http_<status>` when a mandate handle was submitted); never reflects a submitted bearer or any slice of it. */
 function problemCode(body: unknown, status: number, submittedHandle?: MandateHandle): string {
-  if (body !== null && typeof body === "object") {
-    const b = body as { code?: unknown; error?: { code?: unknown } | null };
-    for (const code of [b.code, b.error?.code]) {
-      if (typeof code === "string" && /^[a-z0-9_.-]{1,64}$/i.test(code)) {
-        if (HAS_BEARER_PREFIX.test(code) || (submittedHandle !== undefined && containsMandateSecret(code, submittedHandle))) {
-          return `http_${status}`;
+  if (body !== null && typeof body === "object" && !Array.isArray(body)) {
+    const b = body as { code?: unknown; error?: unknown };
+    const errObj = b.error !== null && typeof b.error === "object" && !Array.isArray(b.error) ? (b.error as { code?: unknown }) : undefined;
+    for (const code of [b.code, errObj?.code]) {
+      if (typeof code !== "string") continue;
+      if (submittedHandle !== undefined) {
+        if (KNOWN_MANDATE_PATH_CODES.has(code) || MANDATE_REFUSALS.has(code) || isMandateStoreCode(code)) {
+          return code;
         }
+        continue;
+      }
+      if (/^[a-z0-9_.-]{1,64}$/i.test(code)) {
+        if (HAS_BEARER_PREFIX.test(code)) return `http_${status}`;
         return code;
       }
     }
   }
-  return `HTTP ${status}`;
+  return submittedHandle !== undefined ? `http_${status}` : `HTTP ${status}`;
 }
 
 /** `Retry-After` as milliseconds: delta-seconds or an HTTP date; null when absent or unreadable. */
@@ -607,8 +653,8 @@ export type ApprovalMandateHandle = MandateHandle | Redacted.Redacted<MandateHan
 /** Unwrap and shape-check an optional approval handle for a policy or settings PUT body, without echoing it. */
 function unwrapApprovalHandle(handle: ApprovalMandateHandle | undefined): Outcome<MandateHandle | undefined> {
   if (handle === undefined) return succeed(undefined);
-  if (!Redacted.isRedacted(handle)) return succeed(handle);
-  const parsed = parseMandateHandle(Redacted.value(handle));
+  const raw = Redacted.isRedacted(handle) ? Redacted.value(handle) : handle;
+  const parsed = parseMandateHandle(raw);
   return parsed === null
     ? fail(mismatch("the mandate approval handle returned for the save is not a mnd_<org>_<secret> handle"))
     : succeed(parsed);
@@ -982,6 +1028,9 @@ export async function appendReceipt(ep: GatesEndpoint, append: ReceiptAppend): P
   noteStale(ep, a.value.headers);
   const d = decoded(a.value, what, RecordReply);
   if (!d.ok) return d;
+  if (submittedHandle !== undefined && containsMandateSecret(JSON.stringify(a.value.body), submittedHandle)) {
+    return fail(mismatch(`${a.value.url} answered ${what} with a body that echoed the mandate handle`));
+  }
   return succeed({ id: d.value.comment_id, createdAt: d.value.created_at, ...(d.value.record_sha256 !== undefined ? { recordSha256: d.value.record_sha256 } : {}) });
 }
 

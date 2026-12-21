@@ -15,7 +15,8 @@
  *  - Neither the `mct_` claim token nor the `mnd_` handle is ever unwrapped, printed, serialized,
  *    persisted, or placed in a URL here (`mandate-handle-confined`, `mandate-handle-unprinted`).
  *  - `sign_url` must parse as a valid `https:` URL matching `expectedOrigin` (default
- *    `new URL(GATES_APPROVE_URL).origin`) before it is printed or passed to a browser launcher.
+ *    `new URL(GATES_APPROVE_URL).origin`), with no userinfo, query, or fragment and a
+ *    `/mandate/requests/` pathname, before it is printed or passed to a browser launcher.
  *  - Poll wait time is bounded client-side by `startedAtMs + ttlSeconds * 1000` (with `ttlSeconds`
  *    validated in `60..3600`) regardless of a server's `expires_at`.
  *  - A claim failure is never retried (only `pending` is polled).

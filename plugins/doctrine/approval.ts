@@ -15,7 +15,8 @@
  *  - Neither the `mct_` claim token nor the `mnd_` handle is ever unwrapped, printed, serialized,
  *    persisted, or placed in a URL here (`mandate-handle-confined`, `mandate-handle-unprinted`).
  *  - `sign_url` must parse as a valid `https:` URL matching `expectedOrigin` (default
- *    `new URL(GATES_APPROVE_URL).origin`) before it is printed or passed to a browser launcher.
+ *    `new URL(GATES_APPROVE_URL).origin`), with no userinfo, query, or fragment and a
+ *    `/mandate/requests/` pathname, before it is printed or passed to a browser launcher.
  *  - Poll wait time is bounded client-side by `startedAtMs + ttlSeconds * 1000` (with `ttlSeconds`
  *    validated in `60..3600`) regardless of a server's `expires_at`.
  *  - A claim failure is never retried (only `pending` is polled).
@@ -94,7 +95,16 @@ function validateSignUrl(signUrl: string, expectedOrigin: string): boolean {
   } catch {
     return false;
   }
-  return parsed.protocol === "https:" && expected.protocol === "https:" && parsed.origin === expected.origin;
+  return (
+    parsed.protocol === "https:" &&
+    expected.protocol === "https:" &&
+    parsed.origin === expected.origin &&
+    parsed.username === "" &&
+    parsed.password === "" &&
+    parsed.search === "" &&
+    parsed.hash === "" &&
+    parsed.pathname.startsWith("/mandate/requests/")
+  );
 }
 
 function browserCommand(url: string, platform: NodeJS.Platform): readonly string[] | null {
@@ -123,7 +133,7 @@ const openApprovalBrowser = fn("Doctrine.openApprovalBrowser")(function* (
   if (!canAutoOpenBrowser(ctx.env, platform)) return;
   const env = browserEnv(ctx.env);
   if (deps.openBrowser !== undefined) {
-    yield* Effect.promise(() => Promise.resolve(deps.openBrowser!(url, env)).catch(() => undefined));
+    yield* Effect.promise(() => Promise.resolve().then(() => deps.openBrowser!(url, env)).catch(() => undefined));
     return;
   }
   const cmd = browserCommand(url, platform);
@@ -183,7 +193,7 @@ const obtainGatesApprovalEffect = fn("Doctrine.obtainGatesApproval")(function* (
       kind: "failed",
       failure: {
         slug: "mandate-contract-mismatch",
-        what: `the mandate API returned a sign_url outside ${expectedOrigin}, so it was neither printed nor opened`,
+        what: `the mandate API returned a sign_url outside ${expectedOrigin}/mandate/requests/ (or with userinfo, query, or fragment), so it was neither printed nor opened`,
         fix: "Update eris ('eris update'); if it persists, the service and this client disagree on mandate-contract/v1.",
         docs: "docs/ERRORS.md#mandate-contract-mismatch",
         exit: 3,

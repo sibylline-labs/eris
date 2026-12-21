@@ -50,6 +50,8 @@ let putAnswer: ((body: Record<string, unknown>) => Response | null) | null;
 let mandateFake: MandateFake | null;
 let mandateState: MandateGatewayState | null;
 let mandateRequestBodies: Record<string, unknown>[];
+let signUrlOverride: string | null = null;
+let policyGetAnswer: (() => Response | null) | null = null;
 
 const problem = (status: number, code: string) => Response.json({ type: "about:blank", status, code }, { status, headers: { "content-type": "application/problem+json" } });
 
@@ -62,7 +64,11 @@ beforeAll(() => {
     async fetch(req) {
       const url = new URL(req.url);
       hits.push(`${req.method} ${url.pathname}${url.search}`);
-      if (req.method === "GET" && url.pathname === "/v1/gates/policy") return Response.json({ contract: "gates-contract/v1.5", bundle: live, bundle_sha: liveSha });
+      if (req.method === "GET" && url.pathname === "/v1/gates/policy") {
+        const forced = policyGetAnswer?.() ?? null;
+        if (forced !== null) return forced;
+        return Response.json({ contract: "gates-contract/v1.5", bundle: live, bundle_sha: liveSha });
+      }
       if (req.method === "GET" && url.pathname === "/v1/gates/settings") return Response.json({ contract: "gates-contract/v1.5", settings: liveSettings, bundle_sha: liveSha });
       if (req.method === "PUT" && url.pathname === "/v1/gates/policy") {
         const body = (await req.json()) as { bundle: GatesOrgBundle; mandate_handle?: string };
@@ -102,6 +108,10 @@ beforeAll(() => {
           headers,
         });
         if (ans === null) return new Response(null, { status: 502 });
+        if (req.method === "POST" && url.pathname === "/v1/mandates/requests" && signUrlOverride !== null && ans.status === 200) {
+          const parsed = JSON.parse(ans.body ?? "{}") as Record<string, unknown>;
+          return new Response(JSON.stringify({ ...parsed, sign_url: signUrlOverride }), { status: ans.status, headers: ans.headers });
+        }
         return new Response(ans.body ?? "", { status: ans.status, headers: ans.headers });
       }
       return problem(404, "not_found");
@@ -127,6 +137,8 @@ beforeEach(async () => {
   mandateFake = null;
   mandateState = null;
   mandateRequestBodies = [];
+  signUrlOverride = null;
+  policyGetAnswer = null;
 });
 
 async function doctrine(args: string[], format: "text" | "json" = "text", env: Record<string, string> = {}, extraDeps: Partial<PullDeps> = {}) {
@@ -808,12 +820,44 @@ describe("eris doctrine push", () => {
       expect(mandateState.claims).toEqual([]);
     }
 
-    // Injectable signUrlOrigin permits an alternate trusted origin in tests.
+    // Reject same-origin sign_url carrying userinfo, query, fragment, or a non-/mandate/requests/ pathname.
+    mandateFake = makeMandateFake({ orgId: ORG, now: () => nowS, signOrigin: "https://dash.sibylline.group" });
+    mandateState = mandateGatewayState(ORG, mandateFake, LOGIN);
+    for (const badSignUrl of [
+      ["https://user:pass", "dash.sibylline.group/mandate/requests/01JZ8K3M4N0000000000000001"].join("@"),
+      "https://dash.sibylline.group/mandate/requests/01JZ8K3M4N0000000000000001?next=https://evil.example",
+      "https://dash.sibylline.group/mandate/requests/01JZ8K3M4N0000000000000001#frag",
+      "https://dash.sibylline.group/gates/approve",
+    ]) {
+      signUrlOverride = badSignUrl;
+      const openedUrls: string[] = [];
+      const r = await doctrine(["push"], "text", {}, {
+        isTTY: () => true,
+        platform: "darwin",
+        openBrowser: async (u) => {
+          openedUrls.push(u);
+        },
+      });
+      expect(r.rc).toBe(3);
+      expect(r.stdout).toBe("");
+      expect(slugOf(r.stderr)).toBe("mandate-contract-mismatch");
+      expect(r.stderr).not.toContain(badSignUrl);
+      expect(openedUrls).toEqual([]);
+      expect(mandateState.claims).toEqual([]);
+    }
+    signUrlOverride = null;
+
+    // Injectable signUrlOrigin permits an alternate trusted origin in tests, and a sync throw in openBrowser is swallowed cleanly.
     mandateFake = makeMandateFake({ orgId: ORG, now: () => nowS, signOrigin: "https://dash.staging.example" });
     mandateState = mandateGatewayState(ORG, mandateFake, LOGIN);
     putAnswer = (body) => (body.mandate_handle === undefined ? problem(403, "policy_widening_requires_passkey") : null);
     const r = await doctrine(["push"], "text", {}, {
       signUrlOrigin: "https://dash.staging.example",
+      isTTY: () => true,
+      platform: "darwin",
+      openBrowser: () => {
+        throw new Error("sync browser launcher failure");
+      },
       sleep: async () => {
         mandateFake!.signNext();
       },
@@ -976,9 +1020,30 @@ describe("eris doctrine push", () => {
     });
     expect(drifted.rc).toBe(3);
     expect(slugOf(drifted.stderr)).toBe("doctrine-push-stale");
+    expect(drifted.stderr).toContain("claimed and discarded unspent");
     expect(puts).toHaveLength(1);
     expect(treeState()).toEqual(beforeDrift);
     expect(drifted.stdout + drifted.stderr).not.toContain("mnd_");
+
+    // 1b. Post-claim policy re-read fails (503) -> fails with gate-store-unreachable and notes the claimed approval was discarded unspent, no second PUT, no handle leak.
+    live = BUNDLE;
+    liveSha = await computeGatesBundleSha(live, SETTINGS);
+    expect((await doctrine(["pull", "--force"])).rc).toBe(0);
+    edit();
+    puts = [];
+    putAnswer = (body) => (body.mandate_handle === undefined ? problem(403, "policy_widening_requires_passkey") : null);
+    const postClaimDown = await doctrine(["push"], "text", {}, {
+      sleep: async () => {
+        policyGetAnswer = () => problem(503, "service_unavailable");
+        mandateFake!.signNext();
+      },
+    });
+    policyGetAnswer = null;
+    expect(postClaimDown.rc).toBe(3);
+    expect(slugOf(postClaimDown.stderr)).toBe("gate-store-unreachable");
+    expect(postClaimDown.stderr).toContain("claimed and discarded unspent");
+    expect(puts).toHaveLength(1);
+    expect(postClaimDown.stdout + postClaimDown.stderr).not.toContain("mnd_");
 
     // 2. Race right at resend PUT (409 policy_version_conflict) -> doctrine-push-stale with approval-used note, no handle leak.
     live = BUNDLE;

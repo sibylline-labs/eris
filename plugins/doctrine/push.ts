@@ -100,6 +100,14 @@ const notPulled = (org: string): ContractFailure => ({
   exit: 3,
 });
 
+const APPROVAL_DISCARDED_NOTE =
+  " The one-use passkey approval was claimed and discarded unspent (nothing was pushed); you will be asked to approve again on the next widening push.";
+
+const withDiscardedApproval = (f: ContractFailure): ContractFailure => ({
+  ...f,
+  fix: `${f.fix}${APPROVAL_DISCARDED_NOTE}`,
+});
+
 const stale = (org: string, base: string, live: string): ContractFailure => ({
   slug: "doctrine-push-stale",
   what: `~/.eris/doctrine/${org}/ was edited on policy ${base}, but the org's live policy is now ${live}; pushing would revert that save`,
@@ -150,9 +158,9 @@ export async function pushOrg(ctx: VerbContext, deps: PullDeps = {}): Promise<Do
     if (handoff.kind === "failed") return { ok: false, failure: handoff.failure };
     if (handoff.kind === "approved") {
       const latest = await fetchOrgPolicy(ep.value);
-      if (!latest.ok) return latest;
+      if (!latest.ok) return fail(withDiscardedApproval(latest.failure));
       if (latest.value.bundle_sha !== live.value.bundle_sha) {
-        return fail(stale(org, live.value.bundle_sha, latest.value.bundle_sha));
+        return fail(withDiscardedApproval(stale(org, live.value.bundle_sha, latest.value.bundle_sha)));
       }
       saved = await putOrgPolicy(ep.value, local.value.bundle, { base: live.value.bundle, mandateHandle: handoff.mandateHandle });
     }
