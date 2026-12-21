@@ -26,18 +26,20 @@ import {
   type GateUserImpact,
   type GateVerdict,
   type GatesEndpoint,
+  isBlankGrant,
   listReceipts,
   readDoctrineFile,
   readProfiles,
   type RetryOpts,
   retryRateLimited,
+  sameActor,
   UNLOCK_ACTIONS,
 } from "eris/gates-contract";
 import { CliExit, groupArgs, readArgs, renderFailureBlock, type Row, type VerbContext, type VerbHandler } from "../../src/cli/plugin";
-import { resolveActor } from "./actor";
+import { detectRuntimeSession, resolveActor } from "./actor";
 import { readBurdenRubric } from "./burden";
 import { checkGates, latestListingReceipts } from "./check";
-import { GateFailure, stop, unwrap, usage } from "./failure";
+import { GateFailure, precondition, stop, unwrap, usage } from "./failure";
 import { type Git, liveGit, memoReads, originSlug } from "./git";
 import { ingressEvidence, isFloorGate, parseReplacesLines, refuseBelowFloor, replacesEvidence } from "./impact";
 import { DEFAULT_GATE_SUBCOMMAND_ROWS, type GateDefaults, type GateRows, gateRows, type PulledTree, type ReceiptLink, type ResolvedGateActor } from "./index";
@@ -153,7 +155,8 @@ the receipt; no flag takes comment text.
                  .mov), at most 25 MiB, uploaded to the store's private asset
                  storage; 'check' re-reads the stored asset's digest
   --actor        Who ran the gate (default: the Claude Code or OpenCode
-                 session, else git's user.email)
+                 session, else git's user.email; refused with --review-report
+                 and whenever it differs from an active runtime session)
 
 stdout: the new comment's id.
 `;
@@ -367,10 +370,51 @@ export const writeRun = async (v: Verb, g = v.g): Promise<WriteRun> => {
   return { ep: await timedStep({ progress }, "the gateway endpoint (credentials and discovery)", () => v.endpoint()), g, cwd: v.cwd, now: v.now, pulled: v.pulled, retry: v.retry(RECORD_RETRY_DELAYS_MS, RECORD_RETRY_MAX_WAIT_MS), progress };
 };
 
-/** Resolve actor through `defaults.resolveActor` when supplied, else public `resolveActor`. */
+/**
+ * Resolve actor through `defaults.resolveActor` when supplied, else public `resolveActor`.
+ * Inside an active runtime session (`CLAUDE_CODE_SESSION_ID` or `OPENCODE_SESSION_ID`), refuses
+ * ambiguous dual-session environments, refuses any `--actor` that differs from the runtime session,
+ * canonicalises matching spellings to the live session identity, and verifies any custom
+ * `defaults.resolveActor` still resolves to the active runtime session.
+ */
 export async function resolveActorWith(defaults: GateDefaults, input: { readonly flag?: string | undefined; readonly g: Git; readonly cwd: string }): Promise<ResolvedGateActor> {
-  if (defaults.resolveActor !== undefined) return defaults.resolveActor({ flag: input.flag, cwd: input.cwd, env: input.g.env });
-  return resolveActor(input);
+  const detected = detectRuntimeSession(input.g.env);
+  if (detected.kind === "ambiguous") {
+    precondition(
+      "gate-actor-override",
+      "both CLAUDE_CODE_SESSION_ID and OPENCODE_SESSION_ID are set without a single active runtime marker",
+      "Unset the inherited session variable so exactly one runtime session is active, then re-run.",
+    );
+  }
+  const live = detected.kind === "claude" || detected.kind === "opencode" ? detected.actor : undefined;
+  let flag = input.flag;
+  if (flag !== undefined) {
+    const trimmed = flag.trim();
+    if (live !== undefined) {
+      if (isBlankGrant(trimmed) || !sameActor(trimmed, live)) {
+        precondition(
+          "gate-actor-override",
+          "--actor cannot differ from the active runtime session",
+          "Omit --actor to record as the active runtime session, or run the command from the actor's own session.",
+        );
+      }
+      flag = undefined;
+    } else if (isBlankGrant(trimmed)) {
+      usage("--actor is blank", "Pass a non-empty actor identity or omit --actor.");
+    }
+  }
+  if (defaults.resolveActor !== undefined) {
+    const resolved = await defaults.resolveActor({ flag, cwd: input.cwd, env: input.g.env });
+    if (live !== undefined && (isBlankGrant(resolved.actor) || !sameActor(resolved.actor, live))) {
+      precondition(
+        "gate-actor-override",
+        `resolved actor ${resolved.actor || "(blank)"} does not match the active runtime session ${live}`,
+        "Fix the distribution resolveActor hook so active runtime sessions resolve to the live session identity.",
+      );
+    }
+    return resolved;
+  }
+  return resolveActor({ ...input, flag });
 }
 
 /** Optional INFO-line suffix and mismatch notification for a `ReceiptLink`. */
@@ -421,6 +465,13 @@ async function runRecord(rows: GateRows, args: string[], ctx: VerbContext, defau
     ...(fl["--verdict"] === undefined && reports.length === 0 ? ["--verdict"] : []),
     ...(fl["--artifact"] === undefined && reports.length === 0 ? ["--artifact"] : []),
   ]);
+  if (reports.length > 0 && fl["--actor"] !== undefined) {
+    precondition(
+      "gate-actor-override",
+      "--actor cannot be passed with --review-report: a review report's recording actor is bound to the runtime session (or local user) that runs the command",
+      "Run 'eris gate record <gate> --issue <KEY> --review-report <file>' from the reviewer's own session without --actor.",
+    );
+  }
   const say = { progress: (l: string) => ctx.stderr.write(`${l}\n`) };
   const v = await timedStep(say, "the org's pulled policy", () => verbFor(ctx, defaults, deps, fl["--issue"]));
   const verdict = fl["--verdict"] === undefined ? undefined : verdictOf(fl["--verdict"]);
@@ -442,6 +493,7 @@ async function runRecord(rows: GateRows, args: string[], ctx: VerbContext, defau
     env: ctx.env,
     issue: fl["--issue"]!,
     actor: who.actor,
+    actorInfo: who.actorInfo,
     verdict,
     hasReports: reports.length > 0,
     readReports: readReportsOnce,

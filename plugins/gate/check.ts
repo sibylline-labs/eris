@@ -86,8 +86,8 @@ import {
   type ReviewMainState,
   repoGrantShaped,
   requirementsFor,
+  reviewReceiptBindingFailure,
   reviewReportDigest,
-  sameActor,
   sha256Hex,
   staleness,
   type RetryOpts,
@@ -243,12 +243,6 @@ export function latestListingReceipts(records: ReadonlyArray<ListedReceipt>, iss
   return [...latest.values()].map((x) => x.receipt);
 }
 
-/** Why a review-report on `r` is not bound to the receipt that records it, or null. */
-function unboundReviewer(report: GateReviewReport, r: GateReceipt): string | null {
-  if (sameActor(report.reviewer.actor, r.actor)) return null;
-  return `review-report reviewer ${report.reviewer.actor} is not the recording actor ${r.actor} (not-independent): the reviewer records its own receipt`;
-}
-
 const VOCAB_PATH = /^(?!\/)(?!-)(?!.*(?:^|\/)\.{1,2}(?:\/|$))(?!.*\\)[^\u0000]+$/;
 
 /** Ancestor directories of a repo-relative POSIX path (`a/b/c` -> `["a", "a/b"]`). */
@@ -314,7 +308,6 @@ async function tighterHeadVocabulary(
   const classes = vocabularyClasses(headText);
   return classes.length > 0 ? { sha256: headSha, classes } : null;
 }
-
 function gitMetadataArtifact(top: string): string {
   const dotGit = join(top, ".git");
   const head = join(dotGit, "HEAD");
@@ -424,17 +417,19 @@ async function judge(c: Checking, latest: Latest | undefined, doctrine: Doctrine
       const listed = c.input.reviewSkills.length > 0 ? c.input.reviewSkills.join(", ") : "none";
       return { status: "blocking", why: `review skill ${skill} is not a registered review skill (review_skills at the merge-base: ${listed}); a human registers it` };
     }
+    let registeredSkills: ReadonlyArray<string> | undefined;
     if (reviews.skills !== undefined) {
       const slot = c.skills ?? {};
       if (slot.value === undefined) {
         slot.value = typeof reviews.skills === "function" ? await reviews.skills({ cwd: c.input.cwd, env: c.input.g.env }) : reviews.skills;
       }
-      if (!slot.value.includes(skill)) {
-        const listed = slot.value.length > 0 ? slot.value.join(", ") : "none";
+      registeredSkills = slot.value;
+      if (!registeredSkills.includes(skill)) {
+        const listed = registeredSkills.length > 0 ? registeredSkills.join(", ") : "none";
         return { status: "blocking", why: `review skill ${skill} is not a registered review skill (registered: ${listed}); a human registers it` };
       }
     }
-    const unbound = unboundReviewer(e.report, r);
+    const unbound = reviewReceiptBindingFailure(e.report, r);
     if (unbound !== null) return { status: "blocking", why: unbound };
     const resolved = await resolveTargetHead(c.input.g, c.input.cwd, e.report.target.repo, c.input.head?.base, c.input.head?.headSha, e.report.target.head_sha, e.report.target.pr);
     const fresh = await reviews.freshness({
@@ -445,10 +440,14 @@ async function judge(c: Checking, latest: Latest | undefined, doctrine: Doctrine
       cache: c.fresh ?? new Map(),
     });
     for (const note of fresh.notes ?? []) c.input.warn?.(note);
-    const headRev = c.input.head?.headSha ?? "HEAD";
+    const headRev = resolved?.headSha ?? c.input.head?.headSha ?? "HEAD";
     const tighterVocab = await tighterHeadVocabulary(c, e.report, fresh.main.vocabulary, headRev);
     const headSource: ReviewHeadSource = c.input.head?.headSource ?? (c.input.head?.headSha !== undefined ? "--head-sha" : "checkout HEAD");
     const diffSource: ReviewDiffSource = c.input.head?.diffSha256 !== undefined ? "--diff-sha256" : headSource;
+    const allowedSkills =
+      c.input.reviewSkills !== undefined && registeredSkills !== undefined
+        ? c.input.reviewSkills.filter((s) => registeredSkills!.includes(s))
+        : (c.input.reviewSkills ?? registeredSkills);
     const derived = deriveReviewPass(e.report, {
       requiredEffort: c.input.requiredEffort,
       headSha: resolved?.headSha ?? c.input.head?.headSha,
@@ -457,8 +456,11 @@ async function judge(c: Checking, latest: Latest | undefined, doctrine: Doctrine
       diffSource,
       vocabularyClasses: tighterVocab?.classes ?? fresh.classes,
       issue: c.input.issue,
-      mandateActive: c.input.mandateActive,
-      known: knownActors(c.input.issue, r.gate, c.input.issueReceipts ?? []),
+      mandateActive: c.input.mandateActive === true || c.input.proseCutoverAt !== undefined,
+      known: knownActors(c.input.issue, r.gate, c.input.issueReceipts ?? [], undefined, {
+        reviewSkills: allowedSkills,
+        requiredEffort: c.input.requiredEffort,
+      }),
     });
     if (!derived.pass) return { status: derived.status, why: derived.why };
     // A stale or unverifiable skill/vocabulary falls back to human approval, never to a pass.
@@ -471,6 +473,8 @@ async function judge(c: Checking, latest: Latest | undefined, doctrine: Doctrine
   if (r.verdict === "BLOCKING") return { status: "blocking" };
   const retired = proseRetiredAt(r, latest.at, c.input.proseCutoverAt);
   if (retired !== null) return { status: "unauthorized-skip", why: `prose skip authority retired at ${retired} on this org; skip with --mandate` };
+  // A gateway-stamped mandate use is the skip's grant; a prose grant beside it is context.
+  if (r.verdict === "SKIPPED" && r.schema === GATE_RECEIPT_SCHEMA_V3 && r.mandate !== undefined) return { status: "skipped" };
   if (r.verdict === "SKIPPED" && r.authorized !== undefined && doctrineShaped(r.authorized)) {
     const posture = doctrineGrantPosture(r.authorized);
     if (posture === null) return { status: "unauthorized-skip", why: `--authorized ${r.authorized} is not doctrine:<posture>; re-record the skip with 'eris gate skip'` };
@@ -485,8 +489,6 @@ async function judge(c: Checking, latest: Latest | undefined, doctrine: Doctrine
     if (blocker === null) return { status: "skipped" };
     return { status: "doctrine-stale", why: `${r.authorized} no longer pre-authorizes skipping ${r.gate}: ${blocker}` };
   }
-  // A gateway-stamped mandate use is the skip's grant; a prose grant beside it is context.
-  if (r.verdict === "SKIPPED" && r.schema === GATE_RECEIPT_SCHEMA_V3 && r.mandate !== undefined) return { status: "skipped" };
   if (r.verdict === "SKIPPED") {
     // A v1 doctrine skip predates the grant field; it carried the grant as evidence prose.
     if (isHumanGrant(r.authorized) || (latest.version === "v1" && r.doctrine !== undefined)) return { status: "skipped" };
@@ -723,7 +725,8 @@ export async function checkGates(input: CheckInput): Promise<void> {
   }
   const mandateActive = input.mandateActive ?? listing.mandateActive;
   const proseCutoverAt = input.proseCutoverAt ?? listing.proseCutoverAt;
-  const cutOver = proseCutoverAt !== undefined && Date.parse(proseCutoverAt) <= input.now.getTime();
+  const cutMs = proseCutoverAt === undefined ? null : Date.parse(proseCutoverAt);
+  const cutOver = cutMs !== null && (Number.isNaN(cutMs) || cutMs <= input.now.getTime());
   const c: Checking = { input: { ...input, issueReceipts: input.issueReceipts ?? issueReceipts, mandateActive, proseCutoverAt }, digests: new Map(), fresh: new Map(), skills: {}, gitRepos: [...gitRepos] };
   if (invalid > 0) input.warn(`WARN ${invalid} comment(s) on ${input.issue} carry a gate-receipt marker that does not decode; ignored`);
 

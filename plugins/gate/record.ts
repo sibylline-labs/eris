@@ -44,16 +44,20 @@ import {
   type GateMediaKind,
   type GateReceipt,
   type GateReceiptV2,
+  type GateReviewEffort,
   type GateReviewFinding,
   type GateReviewReport,
   type GatesEndpoint,
   type GateUserImpact,
   type GateVerdict,
+  effortMeets,
   INLINE_MAX_BYTES,
+  independenceFailure,
   ISSUE_KEY,
   isGateReviewReportEvidence,
   isBlankGrant,
   isHumanGrant,
+  isNonReviewerActor,
   type KnownActors,
   listReceipts,
   type MandateHandle,
@@ -65,8 +69,8 @@ import {
   readDoctrine,
   repoGrantShaped,
   reviewEndorseScope,
+  reviewReceiptBindingFailure,
   reviewReportDigest,
-  sameActor,
   sha256Hex,
   uploadAsset,
   type RetryOpts,
@@ -198,28 +202,60 @@ function readEvidence(cwd: string, inputs: ReadonlyArray<EvidenceInput>, parsedR
   return read;
 }
 
-/** What one receipt by `actor` vouches for: itself as a human on a human grant, and each report it reviewed itself. */
-export function vouchedBy(actor: string, authorized: string | undefined, reports: ReadonlyArray<GateReviewReport>): KnownActors {
+/** What one receipt by `actor` vouches for: itself as a human on a human grant (excluding non-reviewer identities), and each independent report it reviewed itself. */
+export function vouchedBy(
+  actor: string,
+  authorized: string | undefined,
+  reports: ReadonlyArray<GateReviewReport>,
+  actorInfo?: GateActor,
+): KnownActors {
   return {
-    reviewed: reports.flatMap((report) => (sameActor(report.reviewer.actor, actor) ? [{ actor: report.reviewer.actor, findings: report.findings }] : [])),
-    humans: isHumanGrant(authorized) ? [actor] : [],
+    reviewed: reports.flatMap((report) =>
+      reviewReceiptBindingFailure(report, { actor, actor_info: actorInfo }) === null && independenceFailure(report) === null
+        ? [{ actor: report.reviewer.actor, findings: report.findings }]
+        : [],
+    ),
+    humans: isHumanGrant(authorized) && !isNonReviewerActor(actor) ? [actor] : [],
   };
 }
 
+export interface KnownActorsOptions {
+  /** When supplied, prior review-report receipts vouch into `reviewed` only if their skill is registered. */
+  readonly reviewSkills?: ReadonlyArray<string> | undefined;
+  /** When supplied, prior review-report receipts vouch into `reviewed` only if their effort meets the bar. */
+  readonly requiredEffort?: GateReviewEffort | undefined;
+}
+
 /**
- * The actors `issue`'s receipts vouch for on `gate`: each review-report's reviewer, with its
- * findings, on a receipt for `gate` that reviewer recorded; each human-grant receipt's actor; and
- * each refuted blocking/major finding backed by a server-stamped direct-root (`id === root_id`)
- * `review:endorse` `MandateStamp` on a passing `gate-receipt@v3` for `(issue, gate)`.
+ * The actors `issue`'s receipts vouch for on `gate`: each digest-verified review-report's reviewer,
+ * with its findings, on a receipt for `gate` that independent reviewer recorded (satisfying any
+ * supplied registered-skill / effort bar); each passing human-grant receipt's actor; and each
+ * refuted blocking/major finding backed by a server-stamped direct-root (`id === root_id`)
+ * `review:endorse` `MandateStamp` on a passing independent `gate-receipt@v3` for `(issue, gate)`.
  */
-export function knownActors(issue: string, gate: string, receipts: ReadonlyArray<GateReceipt>, also: KnownActors = { reviewed: [], humans: [] }): KnownActors {
+export function knownActors(
+  issue: string,
+  gate: string,
+  receipts: ReadonlyArray<GateReceipt>,
+  also: KnownActors = { reviewed: [], humans: [] },
+  opts?: KnownActorsOptions,
+): KnownActors {
   const reviewed = [...also.reviewed];
   const humans = [...also.humans];
   const endorsed: EndorsedFinding[] = [...(also.endorsed ?? [])];
   for (const r of receipts) {
     if (r.issue !== issue) continue;
-    const gateReports = r.gate === gate ? r.evidence.flatMap((e) => (isGateReviewReportEvidence(e) ? [e.report] : [])) : [];
-    const v = vouchedBy(r.actor, r.authorized, gateReports);
+    const gateReports =
+      r.gate === gate
+        ? r.evidence.flatMap((e) => (isGateReviewReportEvidence(e) && reviewReportDigest(e.report, e.body) === e.sha256 ? [e.report] : []))
+        : [];
+    const eligibleReports = gateReports.filter(
+      (report) =>
+        (opts?.reviewSkills === undefined || opts.reviewSkills.includes(report.reviewer.skill.name)) &&
+        (opts?.requiredEffort === undefined || effortMeets(report.effort, opts.requiredEffort)),
+    );
+    const humanAuth = r.verdict === "PASS" || r.verdict === "AMENDED" ? r.authorized : undefined;
+    const v = vouchedBy(r.actor, humanAuth, eligibleReports, r.actor_info);
     reviewed.push(...v.reviewed);
     humans.push(...v.humans);
     if (
@@ -230,6 +266,7 @@ export function knownActors(issue: string, gate: string, receipts: ReadonlyArray
       r.mandate.id === r.mandate.root_id
     ) {
       for (const report of gateReports) {
+        if (reviewReceiptBindingFailure(report, r) !== null || independenceFailure(report) !== null) continue;
         for (const f of report.findings) {
           if (f.status === "refuted" && reviewEndorseScope(f.id, issue) === r.mandate.scope) {
             endorsed.push({ finding: f, issue, stamp: r.mandate });
@@ -299,9 +336,10 @@ const NO_PROSE = "";
 interface PriorListing {
   readonly receipts: GateReceipt[];
   readonly mandateActive?: boolean | undefined;
+  readonly proseCutoverAt?: string | undefined;
 }
 
-/** The issue's prior decoded receipts, oldest first, plus whether Mandate is active on the org. */
+/** The issue's prior decoded receipts, oldest first, plus whether Mandate or prose cutover is active on the org. */
 async function priorReceipts(run: WriteRun, issue: string): Promise<PriorListing> {
   const listing = unwrap(await timedStep(run, "the gateway receipt listing", () => retryRateLimited(() => listReceipts(run.ep, issue), run.retry)));
   const dated: { readonly receipt: GateReceipt; readonly at: string }[] = [];
@@ -310,7 +348,7 @@ async function priorReceipts(run: WriteRun, issue: string): Promise<PriorListing
     if (parsed.kind === "receipt" && parsed.receipt.issue === issue) dated.push({ receipt: parsed.receipt, at: c.createdAt });
   }
   dated.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
-  return { receipts: dated.map((d) => d.receipt), mandateActive: listing.mandateActive };
+  return { receipts: dated.map((d) => d.receipt), mandateActive: listing.mandateActive, proseCutoverAt: listing.proseCutoverAt };
 }
 
 /** Local metadata for a `review:endorse` mandate accompanying `gate record --review-report`. */
@@ -425,25 +463,28 @@ export async function recordGate(run: WriteRun, input: RecordInput): Promise<Rec
   let verdict: GateVerdict | undefined = input.verdict;
   if (derive || endorsement !== undefined) {
     const prior = await loadPrior();
+    const mandateEnforced = prior.mandateActive === true || prior.proseCutoverAt !== undefined;
+    const recordingActor = { actor: input.actor, actor_info: input.actorInfo };
     const baseKnown = knownActors(
       input.issue,
       input.gate,
       prior.receipts,
       vouchedBy(
         input.actor,
-        authorized,
+        input.verdict === "BLOCKING" || input.verdict === "SKIPPED" ? undefined : authorized,
         reports.map((e) => e.report),
+        input.actorInfo,
       ),
     );
     if (endorsement !== undefined && endorsement.mode === "env") {
       // Do not validate or spend an ambient ERIS_MANDATE when the refutation already holds under the
       // gateway's mandate_active posture (e.g. second independent reviewer, prior direct-root stamp,
       // or a human-grant receipt when mandate_active is false/omitted).
-      const alreadyEndorsed = reports.every((e) => deriveReviewPass(e.report, { issue: input.issue, known: baseKnown, mandateActive: prior.mandateActive }).pass);
+      const alreadyEndorsed = reports.every((e) => deriveReviewPass(e.report, { issue: input.issue, known: baseKnown, mandateActive: mandateEnforced }).pass);
       if (!alreadyEndorsed) {
         const pendingKnown: KnownActors = { ...baseKnown, endorsed: [...(baseKnown.endorsed ?? []), pendingEndorsementOf(input.issue, endorsement)] };
         const wouldPass = reports.every(
-          (e) => sameActor(e.report.reviewer.actor, input.actor) && deriveReviewPass(e.report, { issue: input.issue, known: pendingKnown, mandateActive: prior.mandateActive }).pass,
+          (e) => reviewReceiptBindingFailure(e.report, recordingActor) === null && deriveReviewPass(e.report, { issue: input.issue, known: pendingKnown, mandateActive: mandateEnforced }).pass,
         );
         if (wouldPass) activeMandate = endorsement.resolveMandate();
       }
@@ -453,7 +494,7 @@ export async function recordGate(run: WriteRun, input: RecordInput): Promise<Rec
         ? { ...baseKnown, endorsed: [...(baseKnown.endorsed ?? []), pendingEndorsementOf(input.issue, endorsement)] }
         : baseKnown;
     const reportsPass = reports.every(
-      (e) => sameActor(e.report.reviewer.actor, input.actor) && deriveReviewPass(e.report, { issue: input.issue, known: deriveKnown, mandateActive: prior.mandateActive }).pass,
+      (e) => reviewReceiptBindingFailure(e.report, recordingActor) === null && deriveReviewPass(e.report, { issue: input.issue, known: deriveKnown, mandateActive: mandateEnforced }).pass,
     );
     if (derive) verdict = reportsPass ? "PASS" : "BLOCKING";
     if (activeMandate !== undefined && endorsement !== undefined && (verdict === "BLOCKING" || !reportsPass)) {

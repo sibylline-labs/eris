@@ -1,0 +1,64 @@
+[
+  {
+    "schema": "gate-receipt@v2",
+    "gate": "audit-surfaces",
+    "issue": "PR-272",
+    "verdict": "PASS",
+    "user_impact": "U1",
+    "actor": "audit-surfaces:pr-272",
+    "recorded_at": "2026-12-21T06:03:27.211Z",
+    "artifact": {
+      "_tag": "file",
+      "path": "audit-surfaces-PR-272.md",
+      "sha256": "01b05db309855ff142fc6e77f874330e5156176025b9af69d4a7cbd27d62d44d",
+      "copy": {
+        "encoding": "gzip+base64",
+        "content": "H4sIAAAAAAAAE3VVwXLcuBG96yu6ypeRajicGY1k7d7GsjbeSmy7VvamcmwCTbJLIMDqBkaebKUqH5EvzJfEADnyOJVcQIJoAO+97td8BfsU++oxSYuGYJ8sR/j3P/8Fn36rtq+3FxcVXF39RmNQjkGOP19dgXJzdI49VQ4brUlYS1TZSxZMGAaOOdLu2mZ7s7m7ow3ttu3Nzq7XeLe722yvt+ubZoO35qftmpqy/Q0qne29Xe9erze22e22+Lpp1ptru7FbvLm5tbT9yWyud9fUmGtT9p7gR/wafBiO5fJgtLZ0qHVa1BpT7FeDhcX+y2YJ+y/bPFznYZeHmzzc5uF1Hu4up6NNGCmfN6J5wo607jCSVib4KGhirWLqP4QOTM+V0BgkrqIuO0EfdRX1H4DewuhSx37aW/+BJgYpUd+m+Tmgt/Nri+ySlFdNjQlDXtM8FTJBbH4zPZmnfHZB+J5iH2yG+LkXIhhR0DlyoKmpZvKAOTkKaCSoQuwJxiQEJxZLKJhASINLkYOHZ+GYD4v9slAQMsRjhAkG+64+kHDLBks4+Y49LaENzoVnstAcQY8+9qSsSxAayPIUOiVZp2PPD1ldXLx6BR9TNGEgCH4uQnjLbXtxsXcO2FeaEwIaJZmYBB207DMchZmrBZuEfVdYFt7wTJmrC5pxURuEQAndFMT6wm2xhnvhyAbdEtbwjrs+P9+T5TRkDsg+bwq+HD7Ds9y2lz9PVtl/2cDiF2RXhZF8DkxeCC02jiAIJD8RLnP2Y4qXOXP3E7b2ZWMj6E1PCuzBhwdh/RsO7vGJxzcumCcSWNAwxiNICFGLkj746uHDx4cPn0EjRiCRIHq5BJPixwMJfMAP0KO3mfcScGi4SyEp2IQOJPnIA1VKqlM+D3BA0SU0Dv1Tzf7Ayhl1VU21ckCXaM7iKCGGeBwpv40k8QguhKc0ZvwdRgI1PQ24mkXawuI9mp59EaXcAMUygMbQmNsIKvRpQH+uD/tIwkHgi2cTLEEbZMBYlzIODkyPuZpJoDmOqDrp9+JFSP5ZcKxZ3+Qb/5S/LyGIJSELh2t4/POvnz49vIXZj1CMpoA9oYXQZnI6mYa+xnn15A6NwiYDf/Lh2a8KdoUYIANh35X8DDPpueD0pMc1LB4ObMkbAh8iNCF5mzdPN8tcY9+U2DvuPFmI3PWR5B2h/T0YbJJDOU7h5ybm2E/zA9lVXn3ssQAm3wbJZplaV27xEt9yRxp/8CSwV7Y0sdrnxL+A3sHiV29pJD8BN8E5HJVsAfpwuqBzoUH3/1KWZRvHrE+pdBnKHQXihKnMl6DHYaAsMcwVWo1CLX+FAWPWtDv1Nj6D9MvUTOsTxyL6m6lffF9rUyxU3wVndQn0NebtNvdP7MjHukH5bgxLkUwOX4JBpYq9kleOfCA4xRj0wecuwn8/iXjKwkzHJI1h+OEjjEFj9V/a/xDxV/7ejDvWSEK20id2rqa2DRLrZuIGLbvslEnV/5G6G1jc9+i7DDlqLrDctEWB8+zZQ4NSsvhJSEkOZF+q6OxumHSFAiErH8P5ZUAH8vDck4f7bBX23eoUqhAGjtkui5cEFss8cudD214uf6zS97Mjv2dLy8l0IDnZdW9KEoJMPr1PMRxI9jHf9o3mifvZLz4z/L0IThZyX62bZDuK9efPf1nCEHyIwdPstdL5TRjy/7XkMAPsUWwlydFkWRQmnX8UWQ80cfKgD+ct6Vvl22TIri7+A6mV1SmACQAA",
+        "bytes": 2432
+      }
+    },
+    "evidence": [
+      {
+        "kind": "text",
+        "content": "surface: auth (docs/dev/surfaces/auth.md, classes AU1-AU8); audited 604701db442a7bb013d1d2a556de29c1343ebc3c..d4fb25188e1e42f54d00a848123205b1a6c920eb",
+        "sha256": "fb291b2565e57d39dae09120aa493e9739f1ebc5208644b2544bbd4f9056e35c"
+      },
+      {
+        "kind": "text",
+        "content": "findings: 0 Critical, 0 High, 0 Medium remaining on PR-272 diff after remediation",
+        "sha256": "066b2fff41d1803863e4861778c421220582d918666755f2df4914841d87902c"
+      }
+    ]
+  },
+  {
+    "schema": "gate-receipt@v2",
+    "gate": "adversarial-review",
+    "issue": "PR-272",
+    "verdict": "PASS",
+    "user_impact": "U1",
+    "actor": "adversarial-review:pr-272",
+    "recorded_at": "2026-12-21T06:03:27.211Z",
+    "artifact": {
+      "_tag": "file",
+      "path": "adversarial-review-PR-272.md",
+      "sha256": "585d998229ea272b753901aec9fc7ccc67d9109d8d500e01a0586b0878dd0018",
+      "copy": {
+        "encoding": "gzip+base64",
+        "content": "H4sIAAAAAAAAE5VVwW7jNhC95ysGyGU3sGxbthPv9uSmLXbRIgnizV6LITmSuKZIl0M6UU/9iH5hv6QmJW+ShRdoLwNJnuF78+ZxfA4fraIdWUU2wFrtyTN6jQbuaa/pEf7562+4uy/Kq/LsrICLi3vaOdbB+e79xQWwFp0x2lJhUPCEvOactY5KB1IgXdvqkDLVohLlcrZa0YwWZbVcqOkUV4vVrJyX06WY4aV8V05J5PIfkelF7eV0cTWdKbFYlHglxHQ2VzNV4nJ5qah8J2fzxZyEnMtcu4m+QkkQ8MlZ13YZ3EmeKNpPuP+RJxhDM24VvFk/zEawfihTmKewSGGZwmUKVyms3g69J0nIpyP1C9kqT9wU0tlATwHwhYi+F9HtyUOtAyhdVf+5nfH4f4l2G4N0LSVyUxDGya229Qim0OIX56HSVmlbM6D0jhnWD7Ni/bAan52dn8O1QeZCdEV+gM/kdaUlBu1sP/b1wywdfLfebLIl9jmDFFSoTSGNY1LAAQOQ984zoFVA7S504J0LDNpC7dEGHgcewQ3egIzhNunSoFVG2zqlyIbkNmdgK3QdXWRQEU3BxKydBU9VZDT5OAzUpx6g3KMtdt7tyIcOWDbUIhjntnGXUjkK6doWrUrwsNcIRu8JfLRBtwQ77wTxeOi0PN2ptoG8dh603WvWwlAhG/QoA3nw9IVkSAydTXYLXluaeNq5iTBot0Pz38iwn8Pm1493dz//BIkchkSFJCmykr7R49DkDpmTUNbZokXZaEuwte7RjpvYomWotEkcey09SefVOHzta366r6DrJpD/QKg+O4kiGvQdRCYGT+zMntS4IVSbBl9Syowy+lqGNPFeAoaA7Y48qcH8RRLBJ+vXxIFPMlt8T/Gj0M6aDu7zQRntOOLBDiPgrm0peC1hcMrBDVTpp57uV9M/31pJv6A20dPEYLSyIfW76CbpvJBt/8EZxSN41IpssnYUWJMNE4GeigEDZLotX2/K6KjXQPGYhNZZLdHoP4e0aKWzSqcXNFAUmPOP1n7UoYGieKVeP38ZObj2NcrOcSh6xXoWR02XpzXNvk8XNfJt1Rs/I7oY4LqhvDTGvNXGMLxpMSSX1ZD9tdG1dVX1FjhoY4Bs5bzMLqk1hxcjh6Fe21cGSS3kvcQQ7XNRkbPhWXr+4ZnugSDTdQxpg66TiRiFIe6/v6w5tn35nbYPsCMQUdU0iPnp029gXK1lGkeDtiY1iNyvpbQYOHm5t1BedAzDpjtc8hu8OWJencZsnXXB2fxPtkOPaVyvsU5fPU9/RO2JgZOhwzErHazS+wGcnlAGEMgEogvPq2t1mkmDXt1HQxlUYcBCEQfvujRbqiqSAXw0eZYtaps3jHS20nX0KIbCaEWXVlD6MD77F4QuBNM6CAAA",
+        "bytes": 2106
+      }
+    },
+    "evidence": [
+      {
+        "kind": "text",
+        "content": "surface: auth (docs/dev/surfaces/auth.md, classes AU1-AU8); audited 604701db442a7bb013d1d2a556de29c1343ebc3c..d4fb25188e1e42f54d00a848123205b1a6c920eb",
+        "sha256": "fb291b2565e57d39dae09120aa493e9739f1ebc5208644b2544bbd4f9056e35c"
+      },
+      {
+        "kind": "text",
+        "content": "verdict: 0 blocking, 0 major findings across AU1-AU8; verified with live runtime probes",
+        "sha256": "637f5f7cb08d0ec085ba83e3acc42ba867649f018aedb77f153537a54227261e"
+      }
+    ]
+  }
+]

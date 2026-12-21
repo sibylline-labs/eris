@@ -12,6 +12,7 @@ import type { ContractFailure, Outcome } from "eris/gates-contract";
 /** The `docs/ERRORS.md` slugs the gate verbs raise themselves (`tests/errors-doc.test.ts`). */
 export type GateSlug =
   | "gate-usage"
+  | "gate-actor-override"
   | "gate-profile-unknown"
   | "gate-file-unreadable"
   | "gate-evidence-too-large"

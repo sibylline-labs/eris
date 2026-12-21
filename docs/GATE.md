@@ -50,9 +50,12 @@ file, and appends one `gate-receipt@v2` record. stdout is the new comment's id, 
   frontmatter with no `verdict` key plus prose body, strictly validated before anything is sent,
   stored with its canonical sha256, and rendered with a findings summary and prose preview),
   `--screenshot`, `--video` (up to 25 MiB, uploaded; `check` re-reads the stored asset's digest).
-- `--artifact <path>` is required for a plain `record`. With `--review-report`, `--artifact` defaults to the first report file and `--verdict` may be
+- `--artifact <path>` is required for a plain `record`. With `--review-report`, `--artifact` defaults to the first report file, `--actor` is refused ([`gate-actor-override`](ERRORS.md#gate-actor-override), exit 3, before any network call: the recording actor is bound to the runtime session or local user), and `--verdict` may be
   omitted: `record` derives `PASS` or `BLOCKING` from the report's findings, reviewer independence,
-  actor binding, and refutation endorsements across the issue's prior receipts.
+  actor binding, and refutation endorsements across the issue's prior receipts. Inside an active
+  runtime session (`CLAUDE_CODE_SESSION_ID` or `OPENCODE_SESSION_ID`), passing an `--actor` that
+  differs from that session is likewise refused (`gate-actor-override`, exit 3) on every gate and
+  surface verb.
 - In a build that computes a change's impact ([A distribution's gate](#a-distributions-gate)), the
   class, external doors, and replaced targets are read from the diff since `--base` (default
   `origin/main`): an `--impact` below the computed floor is refused before anything is sent
@@ -257,24 +260,36 @@ After the gate rows, in this order:
 When the build composes `gatePlugin({ reviews })`, `check` (and `ci`) judges `review-report@1`
 evidence on a receipt: the review skill must be registered (against `reviews.skills`, when supplied,
 and the merge-base `review_skills` during `ci` unlock), the recording actor must match
-`reviewer.actor`, no `blocking`/`major` finding may remain open or unendorsed-refuted, the reviewer
-must be independent of the author in a fresh context, `classes_checked` must cover every class in
-the vocabulary at `main` (or at `HEAD` when the PR itself adds monotone-tighter class sections on
-top of `main`'s exact vocabulary bytes), `effort` must meet `--effort` (or a bar gate's `:<effort>` qualifier),
-and `target.head_sha` / `target.diff_sha256` must match `--head-sha` / `--diff-sha256` (or the
-target checkout's `HEAD` and merge-base diff). A `refuted` `blocking`/`major` finding holds when a
-second independent reviewer records its refutation on the same gate, when a passing `gate-receipt@v3`
-on the same `(issue, gate)` carries a server-stamped direct-root (`id === root_id`) `review:endorse`
+`reviewer.actor` and must not be a subagent (`subagent:...`) or machine actor (`doctrine:...`,
+`repo:...`), when `actor_info` is present its `kind` must agree with the actor (`session:` iff
+`kind === "session"`) and `launched_by` must not name `author.actor`, no `blocking`/`major` finding
+may remain open or unendorsed-refuted, the reviewer must be independent of the author in a fresh
+context, `classes_checked` must cover every class in the vocabulary at `main` (or at `HEAD` when the
+PR itself adds monotone-tighter class sections on top of `main`'s exact vocabulary bytes), `effort`
+must meet `--effort` (or a bar gate's `:<effort>` qualifier), and `target.head_sha` /
+`target.diff_sha256` must match `--head-sha` / `--diff-sha256` (or the target checkout's `HEAD` and
+merge-base diff). Unbound, subagent, self-reviewed, non-fresh, author-launched, bad-digest,
+unregistered-skill, or below-effort receipts never enter the issue's known-reviewers set. A `refuted` `blocking`/`major` finding holds when a second
+independent reviewer records its refutation on the same gate, when a passing `gate-receipt@v3` on
+the same `(issue, gate)` carries a server-stamped direct-root (`id === root_id`) `review:endorse`
 `MandateStamp` matching `(finding, issue)` and the same finding row, or (when `GET /v1/gates/receipts`
-does not report `mandate_active: true`) when a human-grant receipt's actor agrees with it. When
-`mandate_active: true`, un-stamped human names fail closed (`self-refuted`), as do delegated child
-stamps (`id !== root_id`), wrong findings, wrong issues, and row swaps. If the skill or vocabulary
-moved on `main` (or could not be verified), the gate reads `review-stale` unless the receipt carries
-a human `--authorized` grant — except that when `HEAD` modifies the vocabulary strictly
-monotonically tighter than `main` (matching `main`'s exact bytes, no symlinks), the review is
-judged against `HEAD`'s vocabulary sha256 and class list while `skill` staleness still applies and
-non-tighter `@governance` edits still require human sign-off. Without `reviews` (the public default), any `review-report` evidence
-fails closed as `blocking`.
+reports neither `mandate_active: true` nor a `prose_cutover_at` timestamp) when a passing
+human-grant receipt's actor agrees with it. When `mandate_active: true` or `prose_cutover_at` is
+set, un-stamped human names fail closed (`self-refuted`), as do delegated child stamps
+(`id !== root_id`), wrong findings, wrong issues, and row swaps. If the skill or vocabulary moved on
+`main` (or could not be verified), the gate reads `review-stale` unless the receipt carries a human
+`--authorized` grant — except that when `HEAD` modifies the vocabulary strictly monotonically tighter
+than `main` (matching `main`'s exact bytes, no symlinks), the review is judged against `HEAD`'s
+vocabulary sha256 and class list while `skill` staleness still applies and non-tighter `@governance`
+edits still require human sign-off. Without `reviews` (the public default), any `review-report`
+evidence fails closed as `blocking`.
+
+Note on trust boundary: refusing `--actor` on `--review-report` and across active runtime sessions
+closes CLI-level actor spoofing, and Mandate `review:endorse` stamps (`gate-receipt@v3`) close
+prose-grant spoofing on Mandate-active orgs. Because `CLAUDE_CODE_SESSION_ID` and
+`OPENCODE_SESSION_ID` are local process environment variables, defending against a caller that
+forges its own process environment or posts directly to the receipt API requires server-authenticated
+per-session identity or cryptographic reviewer attestations.
 
 ### Unlock (`--unlock`)
 
