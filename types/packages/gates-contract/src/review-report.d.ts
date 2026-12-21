@@ -15,7 +15,7 @@
 import * as Schema from "effect/Schema";
 import { type DecodeResult } from "./decode";
 import { type Outcome } from "./failure";
-import type { GateMandateStamp } from "./receipt";
+import type { GateActor, GateMandateStamp } from "./receipt";
 export declare const GATE_REVIEW_REPORT_SCHEMA = "review-report@1";
 /** The evidence `kind` a review report rides under. */
 export declare const GATE_REVIEW_REPORT_KIND = "review-report";
@@ -178,12 +178,29 @@ export declare const effortMeets: (actual: GateReviewEffort, required: GateRevie
 export declare function headMatches(reportHead: string, prHead: string): boolean;
 /** Two report actors name the same actor (NFKC-normalised, trimmed, case-insensitive). */
 export declare const sameActor: (a: string, b: string) => boolean;
+/** Whether an actor names a subagent (`subagent:...`, `sub-agent:...`, in any case, wrapper or separator). */
+export declare function isSubagentActor(actor: string): boolean;
+/** Whether an actor names a runtime session (`session:<non-empty>`). */
+export declare function isSessionActor(actor: string): boolean;
+/** Whether an actor names a non-reviewer identity (`subagent:`, `doctrine:`, `repo:`, or bare `session:`). */
+export declare function isNonReviewerActor(actor: string): boolean;
 export type IndependenceFailure = {
     readonly reason: "not-independent" | "not-fresh";
     readonly why: string;
 };
 /** Why the reviewer is not independent of the author, or null. */
 export declare function independenceFailure(report: GateReviewReport): IndependenceFailure | null;
+/**
+ * Why a `review-report@1` on `receipt` is not bound to an independent recording actor, or null:
+ *  - neither the recording actor nor `report.reviewer.actor` may be a subagent or machine actor;
+ *  - `report.reviewer.actor` must equal `receipt.actor`;
+ *  - when `receipt.actor_info` is present, its `kind` must match `receipt.actor` (`session:` iff
+ *    `kind === "session"`) and `launched_by` must not name `report.author.actor`.
+ */
+export declare function reviewReceiptBindingFailure(report: GateReviewReport, receipt: {
+    readonly actor: string;
+    readonly actor_info?: GateActor | undefined;
+}): string | null;
 /**
  * A server-stamped `review:endorse` endorsement extracted from a `gate-receipt@v3` on `(issue, gate)`:
  * pairs the exact finding row carried on that stamped receipt with the receipt's issue and `MandateStamp`.

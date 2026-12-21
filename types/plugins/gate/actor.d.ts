@@ -9,12 +9,14 @@
  * `user.name`, then `$USER`. Every read is best effort: a name it cannot find falls back to a prefix of
  * the session id, never to a failure.
  */
-import type { GateActor } from "../../packages/gates-contract/src/index";
+import { type GateActor } from "../../packages/gates-contract/src/index";
 import { type Git } from "./git";
 export interface ResolvedActor {
     readonly actor: string;
     readonly actorInfo?: GateActor;
 }
+/** The active runtime session actor (`session:<id>`) from `CLAUDE_CODE_SESSION_ID` or `OPENCODE_SESSION_ID`, or undefined outside one. */
+export declare function runtimeSessionActor(env: Readonly<Record<string, string | undefined>>): string | undefined;
 /** The receipt's actor key and display metadata, from `--actor` or the environment. */
 export declare function resolveActor(input: {
     readonly flag?: string | undefined;

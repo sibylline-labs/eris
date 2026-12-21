@@ -14,7 +14,7 @@ import { Database } from "bun:sqlite";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import type { GateActor } from "eris/gates-contract";
+import { type GateActor, isNonReviewerActor } from "eris/gates-contract";
 import { type Git, ok } from "./git";
 
 export interface ResolvedActor {
@@ -156,16 +156,26 @@ async function gitConfig(g: Git, cwd: string, key: string): Promise<string> {
   return ok(r) ? r.stdout.toString("utf8").trim() : "";
 }
 
+/** The active runtime session actor (`session:<id>`) from `CLAUDE_CODE_SESSION_ID` or `OPENCODE_SESSION_ID`, or undefined outside one. */
+export function runtimeSessionActor(env: Readonly<Record<string, string | undefined>>): string | undefined {
+  const claudeId = nonEmpty(env.CLAUDE_CODE_SESSION_ID);
+  if (claudeId !== undefined) return `session:${claudeId}`;
+  const openCodeId = nonEmpty(env.OPENCODE_SESSION_ID);
+  if (openCodeId !== undefined) return `session:${openCodeId}`;
+  return undefined;
+}
+
 /** The receipt's actor key and display metadata, from `--actor` or the environment. */
 export async function resolveActor(input: { readonly flag?: string | undefined; readonly g: Git; readonly cwd: string }): Promise<ResolvedActor> {
   const env = input.g.env;
   const home = nonEmpty(env.HOME) ?? homedir();
   const flag = nonEmpty(input.flag);
   if (flag !== undefined) {
-    if (flag.startsWith("doctrine:")) return { actor: flag };
+    if (isNonReviewerActor(flag)) return { actor: flag };
     if (flag.startsWith("session:")) {
       const sid = flag.slice("session:".length).trim();
-      return { actor: flag, actorInfo: sid.startsWith("ses_") ? openCodeSession(home, sid) : claudeSession(home, sid, env.CLAUDE_CODE_BRIDGE_SESSION_ID) };
+      const bridgeEnv = sid === nonEmpty(env.CLAUDE_CODE_SESSION_ID) ? env.CLAUDE_CODE_BRIDGE_SESSION_ID : undefined;
+      return { actor: flag, actorInfo: sid.startsWith("ses_") ? openCodeSession(home, sid) : claudeSession(home, sid, bridgeEnv) };
     }
     return { actor: flag, actorInfo: { kind: "human", name: flag.replace(/^@+/, "").trim() || flag } };
   }

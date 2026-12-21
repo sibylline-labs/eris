@@ -31,13 +31,14 @@ import {
   readProfiles,
   type RetryOpts,
   retryRateLimited,
+  sameActor,
   UNLOCK_ACTIONS,
 } from "eris/gates-contract";
 import { CliExit, groupArgs, readArgs, renderFailureBlock, type Row, type VerbContext, type VerbHandler } from "../../src/cli/plugin";
-import { resolveActor } from "./actor";
+import { resolveActor, runtimeSessionActor } from "./actor";
 import { readBurdenRubric } from "./burden";
 import { checkGates, latestListingReceipts } from "./check";
-import { GateFailure, stop, unwrap, usage } from "./failure";
+import { GateFailure, precondition, stop, unwrap, usage } from "./failure";
 import { type Git, liveGit, memoReads, originSlug } from "./git";
 import { ingressEvidence, isFloorGate, parseReplacesLines, refuseBelowFloor, replacesEvidence } from "./impact";
 import { DEFAULT_GATE_SUBCOMMAND_ROWS, type GateDefaults, type GateRows, gateRows, type PulledTree, type ReceiptLink, type ResolvedGateActor } from "./index";
@@ -153,7 +154,8 @@ the receipt; no flag takes comment text.
                  .mov), at most 25 MiB, uploaded to the store's private asset
                  storage; 'check' re-reads the stored asset's digest
   --actor        Who ran the gate (default: the Claude Code or OpenCode
-                 session, else git's user.email)
+                 session, else git's user.email; refused with --review-report
+                 and whenever it differs from an active runtime session)
 
 stdout: the new comment's id.
 `;
@@ -365,10 +367,28 @@ export const writeRun = async (v: Verb, g = v.g): Promise<WriteRun> => {
   return { ep: await timedStep({ progress }, "the gateway endpoint (credentials and discovery)", () => v.endpoint()), g, cwd: v.cwd, now: v.now, pulled: v.pulled, retry: v.retry(RECORD_RETRY_DELAYS_MS, RECORD_RETRY_MAX_WAIT_MS), progress };
 };
 
-/** Resolve actor through `defaults.resolveActor` when supplied, else public `resolveActor`. */
+/**
+ * Resolve actor through `defaults.resolveActor` when supplied, else public `resolveActor`.
+ * Inside an active runtime session (`CLAUDE_CODE_SESSION_ID` or `OPENCODE_SESSION_ID`), refuses
+ * any `--actor` that differs from the runtime session and canonicalises matching spellings to the
+ * live session identity.
+ */
 export async function resolveActorWith(defaults: GateDefaults, input: { readonly flag?: string | undefined; readonly g: Git; readonly cwd: string }): Promise<ResolvedGateActor> {
-  if (defaults.resolveActor !== undefined) return defaults.resolveActor({ flag: input.flag, cwd: input.cwd, env: input.g.env });
-  return resolveActor(input);
+  const live = runtimeSessionActor(input.g.env);
+  let flag = input.flag;
+  if (flag !== undefined && live !== undefined) {
+    const trimmed = flag.trim();
+    if (trimmed === "" || !sameActor(trimmed, live)) {
+      precondition(
+        "gate-actor-override",
+        "--actor cannot differ from the active runtime session",
+        "Omit --actor to record as the active runtime session, or run the command from the actor's own session.",
+      );
+    }
+    flag = undefined;
+  }
+  if (defaults.resolveActor !== undefined) return defaults.resolveActor({ flag, cwd: input.cwd, env: input.g.env });
+  return resolveActor({ ...input, flag });
 }
 
 /** Optional INFO-line suffix and mismatch notification for a `ReceiptLink`. */
@@ -419,6 +439,13 @@ async function runRecord(rows: GateRows, args: string[], ctx: VerbContext, defau
     ...(fl["--verdict"] === undefined && reports.length === 0 ? ["--verdict"] : []),
     ...(fl["--artifact"] === undefined && reports.length === 0 ? ["--artifact"] : []),
   ]);
+  if (reports.length > 0 && fl["--actor"] !== undefined) {
+    precondition(
+      "gate-actor-override",
+      "--actor cannot be passed with --review-report: a review report's recording actor is bound to the runtime session (or local user) that runs the command",
+      "Run 'eris gate record <gate> --issue <KEY> --review-report <file>' from the reviewer's own session without --actor.",
+    );
+  }
   const say = { progress: (l: string) => ctx.stderr.write(`${l}\n`) };
   const v = await timedStep(say, "the org's pulled policy", () => verbFor(ctx, defaults, deps, fl["--issue"]));
   const verdict = fl["--verdict"] === undefined ? undefined : verdictOf(fl["--verdict"]);
@@ -440,6 +467,7 @@ async function runRecord(rows: GateRows, args: string[], ctx: VerbContext, defau
     env: ctx.env,
     issue: fl["--issue"]!,
     actor: who.actor,
+    actorInfo: who.actorInfo,
     verdict,
     hasReports: reports.length > 0,
     readReports: readReportsOnce,

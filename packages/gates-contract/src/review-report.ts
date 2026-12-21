@@ -18,7 +18,8 @@ import * as Schema from "effect/Schema";
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import { type DecodeResult, decodeResultStrict } from "./decode";
 import { type ContractFailure, fail, type Outcome, succeed } from "./failure";
-import type { GateMandateStamp } from "./receipt";
+import { doctrineShaped, repoGrantShaped } from "./grants";
+import type { GateActor, GateMandateStamp } from "./receipt";
 
 export const GATE_REVIEW_REPORT_SCHEMA = "review-report@1";
 /** The evidence `kind` a review report rides under. */
@@ -204,15 +205,77 @@ const normActor = (actor: string): string =>
 /** Two report actors name the same actor (NFKC-normalised, trimmed, case-insensitive). */
 export const sameActor = (a: string, b: string): boolean => normActor(a) === normActor(b);
 
+/** Leading whitespace, punctuation, symbols, format and control characters dropped after `normActor`. */
+const unwrapActor = (actor: string): string => normActor(actor).replace(/^[\s\p{P}\p{S}\p{Cf}\p{Cc}]+/u, "");
+
+/** Whether an actor names a subagent (`subagent:...`, `sub-agent:...`, in any case, wrapper or separator). */
+export function isSubagentActor(actor: string): boolean {
+  return /^sub-?agents?(?::|_|-|\/|\s|$)/i.test(unwrapActor(actor));
+}
+
+/** Whether an actor names a runtime session (`session:<non-empty>`). */
+export function isSessionActor(actor: string): boolean {
+  const clean = normActor(actor);
+  return clean.startsWith("session:") && clean.slice("session:".length).trim() !== "";
+}
+
+/** Whether an actor names a non-reviewer identity (`subagent:`, `doctrine:`, `repo:`, or bare `session:`). */
+export function isNonReviewerActor(actor: string): boolean {
+  const clean = normActor(actor);
+  return isSubagentActor(actor) || doctrineShaped(clean) || repoGrantShaped(clean) || /^session:\s*$/.test(clean);
+}
+
 export type IndependenceFailure = { readonly reason: "not-independent" | "not-fresh"; readonly why: string };
 
 /** Why the reviewer is not independent of the author, or null. */
 export function independenceFailure(report: GateReviewReport): IndependenceFailure | null {
+  if (isNonReviewerActor(report.reviewer.actor)) {
+    return { reason: "not-independent", why: `review-report reviewer ${report.reviewer.actor} is not an independent reviewer identity` };
+  }
   if (sameActor(report.reviewer.actor, report.author.actor)) {
     return { reason: "not-independent", why: `review-report reviewer ${report.reviewer.actor} is the author` };
   }
   if (!report.reviewer.fresh_context) {
     return { reason: "not-fresh", why: `review-report reviewer ${report.reviewer.actor} did not review in a fresh context` };
+  }
+  return null;
+}
+
+/**
+ * Why a `review-report@1` on `receipt` is not bound to an independent recording actor, or null:
+ *  - neither the recording actor nor `report.reviewer.actor` may be a subagent or machine actor;
+ *  - `report.reviewer.actor` must equal `receipt.actor`;
+ *  - when `receipt.actor_info` is present, its `kind` must match `receipt.actor` (`session:` iff
+ *    `kind === "session"`) and `launched_by` must not name `report.author.actor`.
+ */
+export function reviewReceiptBindingFailure(
+  report: GateReviewReport,
+  receipt: { readonly actor: string; readonly actor_info?: GateActor | undefined },
+): string | null {
+  if (isNonReviewerActor(receipt.actor)) {
+    return `review-report recording actor ${receipt.actor} is not an independent reviewer identity (not-independent)`;
+  }
+  if (isNonReviewerActor(report.reviewer.actor)) {
+    return `review-report reviewer ${report.reviewer.actor} is not an independent reviewer identity (not-independent)`;
+  }
+  if (!sameActor(report.reviewer.actor, receipt.actor)) {
+    return `review-report reviewer ${report.reviewer.actor} is not the recording actor ${receipt.actor} (not-independent): the reviewer records its own receipt`;
+  }
+  if (receipt.actor_info !== undefined) {
+    const sessionActor = isSessionActor(receipt.actor);
+    if (sessionActor && receipt.actor_info.kind !== "session") {
+      return `review-report recording actor ${receipt.actor} conflicts with actor_info.kind ${receipt.actor_info.kind} (not-independent)`;
+    }
+    if (!sessionActor && receipt.actor_info.kind === "session") {
+      return `review-report recording actor ${receipt.actor} conflicts with actor_info.kind session (not-independent)`;
+    }
+    const launchedBy = receipt.actor_info.launched_by;
+    if (
+      launchedBy !== undefined &&
+      (sameActor(launchedBy, report.author.actor) || (isSessionActor(report.author.actor) && sameActor(`session:${launchedBy}`, report.author.actor)))
+    ) {
+      return `review-report reviewer ${receipt.actor} was launched by author ${report.author.actor} (not-independent)`;
+    }
   }
   return null;
 }

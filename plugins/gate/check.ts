@@ -65,7 +65,6 @@ import {
   type GateEvidence,
   type GateReceipt,
   type GateReviewEffort,
-  type GateReviewReport,
   type GatesEndpoint,
   gateMode,
   invalidDoctrine,
@@ -84,8 +83,8 @@ import {
   type ReviewHeadSource,
   repoGrantShaped,
   requirementsFor,
+  reviewReceiptBindingFailure,
   reviewReportDigest,
-  sameActor,
   sha256Hex,
   staleness,
   type RetryOpts,
@@ -240,12 +239,6 @@ export function latestListingReceipts(records: ReadonlyArray<ListedReceipt>, iss
   return [...latest.values()].map((x) => x.receipt);
 }
 
-/** Why a review-report on `r` is not bound to the receipt that records it, or null. */
-function unboundReviewer(report: GateReviewReport, r: GateReceipt): string | null {
-  if (sameActor(report.reviewer.actor, r.actor)) return null;
-  return `review-report reviewer ${report.reviewer.actor} is not the recording actor ${r.actor} (not-independent): the reviewer records its own receipt`;
-}
-
 function gitMetadataArtifact(top: string): string {
   const dotGit = join(top, ".git");
   const head = join(dotGit, "HEAD");
@@ -365,7 +358,7 @@ async function judge(c: Checking, latest: Latest | undefined, doctrine: Doctrine
         return { status: "blocking", why: `review skill ${skill} is not a registered review skill (registered: ${listed}); a human registers it` };
       }
     }
-    const unbound = unboundReviewer(e.report, r);
+    const unbound = reviewReceiptBindingFailure(e.report, r);
     if (unbound !== null) return { status: "blocking", why: unbound };
     const resolved = await resolveTargetHead(c.input.g, c.input.cwd, e.report.target.repo, c.input.head?.base, c.input.head?.headSha, e.report.target.head_sha, e.report.target.pr);
     const fresh = await reviews.freshness({
@@ -386,7 +379,7 @@ async function judge(c: Checking, latest: Latest | undefined, doctrine: Doctrine
       diffSource,
       vocabularyClasses: fresh.classes,
       issue: c.input.issue,
-      mandateActive: c.input.mandateActive,
+      mandateActive: c.input.mandateActive === true || c.input.proseCutoverAt !== undefined,
       known: knownActors(c.input.issue, r.gate, c.input.issueReceipts ?? []),
     });
     if (!derived.pass) return { status: derived.status, why: derived.why };

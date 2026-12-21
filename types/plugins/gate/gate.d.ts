@@ -53,7 +53,12 @@ export declare function verbFor(ctx: VerbContext, defaults: GateDefaults, deps: 
 /** The doctrine a verb reads: its `--doctrine`, else the pulled tree's. A flag naming the org's own policy means the resolved one. */
 export declare function doctrineFileOf(pulled: PulledTree | null, flag: string | undefined, cwd: string): string | undefined;
 export declare const writeRun: (v: Verb, g?: Git) => Promise<WriteRun>;
-/** Resolve actor through `defaults.resolveActor` when supplied, else public `resolveActor`. */
+/**
+ * Resolve actor through `defaults.resolveActor` when supplied, else public `resolveActor`.
+ * Inside an active runtime session (`CLAUDE_CODE_SESSION_ID` or `OPENCODE_SESSION_ID`), refuses
+ * any `--actor` that differs from the runtime session and canonicalises matching spellings to the
+ * live session identity.
+ */
 export declare function resolveActorWith(defaults: GateDefaults, input: {
     readonly flag?: string | undefined;
     readonly g: Git;

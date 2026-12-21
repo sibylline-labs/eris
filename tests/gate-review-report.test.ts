@@ -23,8 +23,13 @@ import {
   type GatesOrgBundle,
   type GatesSettings,
   headMatches,
+  independenceFailure,
+  isNonReviewerActor,
+  isSessionActor,
+  isSubagentActor,
   parseReviewReport,
   reviewEndorseScope,
+  reviewReceiptBindingFailure,
   reviewReportDigest,
   sameActor,
   sha256Hex,
@@ -33,10 +38,13 @@ import {
   vocabularyClasses,
 } from "eris/gates-contract";
 import { composeCli, gatePlugin, type GateReviews, HANDLERS, main, PLUGINS, REGISTRY, type ReviewFreshness } from "eris/sdk";
+import { resolveActor } from "../plugins/gate/actor";
 import { gateHandler, type GateDeps } from "../plugins/gate/gate";
 import type { GateDefaults } from "../plugins/gate/index";
 import { liveGit, memoReads } from "../plugins/gate/git";
 import { GateFailure } from "../plugins/gate/failure";
+import { knownActors } from "../plugins/gate/record";
+import { surfaceHandler } from "../plugins/gate/surface-verb";
 import { checkUnlock, humanSignoff } from "../plugins/gate/unlock";
 import { CliExit } from "../src/cli/ts-verb";
 
@@ -533,7 +541,7 @@ describe("gate record --review-report, gate check, and gatePlugin({ reviews }) s
     return sha256Hex(r.stdout);
   }
 
-  async function runGate(args: string[], opts: { cwd?: string; defaults?: GateDefaults; env?: Record<string, string> } = {}): Promise<{ code: number; out: string; err: string }> {
+  async function runGate(args: string[], opts: { cwd?: string; defaults?: GateDefaults; env?: Record<string, string | undefined> } = {}): Promise<{ code: number; out: string; err: string }> {
     let out = "";
     let err = "";
     const ctx = {
@@ -562,12 +570,47 @@ describe("gate record --review-report, gate check, and gatePlugin({ reviews }) s
     }),
   });
 
+  // admits: algorithmic: actor classification (subagent/doctrine/repo/bare-session across NFKC, zero-width, case, and wrapper tricks), actor_info kind conflicts, and launched_by author matching cannot be enforced by types or Schema.
+  it("rejects subagent/machine reviewer actors, actor_info kind mismatches, and author-launched reviewers as not-independent", () => {
+    for (const sub of ["subagent:rev-1", "Subagent:rev-1", "\u200Bsubagent:rev-1", "sub\u00ADagent:rev-1", "sub-agent:rev-1", "subagent_1", "subagent/1", "subagent 1", "@subagent:1", "subagent"]) {
+      expect(isSubagentActor(sub)).toBe(true);
+      expect(isNonReviewerActor(sub)).toBe(true);
+      const rep = makeReport({ reviewer: { ...makeReport().reviewer, actor: sub } });
+      expect(independenceFailure(rep)).toMatchObject({ reason: "not-independent" });
+      expect(deriveReviewPass(rep)).toMatchObject({ pass: false, status: "blocking", reason: "not-independent" });
+      expect(reviewReceiptBindingFailure(rep, { actor: sub })).toContain("not-independent");
+    }
+    for (const machine of [`doctrine:rapid@${"a".repeat(12)}`, "Doctrine:ci", "repo:no-eris-yaml", "session:", "session:   "]) {
+      expect(isNonReviewerActor(machine)).toBe(true);
+      const rep = makeReport({ reviewer: { ...makeReport().reviewer, actor: machine } });
+      expect(independenceFailure(rep)).toMatchObject({ reason: "not-independent" });
+      expect(reviewReceiptBindingFailure(rep, { actor: machine })).toContain("not-independent");
+    }
+    expect(isSubagentActor("session:reviewer-1")).toBe(false);
+    expect(isSessionActor("session:reviewer-1")).toBe(true);
+    expect(isSessionActor("session:   ")).toBe(false);
+    expect(isSessionActor("reviewer@example.com")).toBe(false);
+
+    const rep = makeReport({ reviewer: { ...makeReport().reviewer, actor: "session:rev-1" }, author: { actor: "session:author-1" } });
+    // Matching session actor_info passes; kind mismatch or author launch fails closed.
+    expect(reviewReceiptBindingFailure(rep, { actor: "session:rev-1", actor_info: { kind: "session", name: "rev", runtime: "claude", launched_by: "session:tpm-1" } })).toBeNull();
+    expect(reviewReceiptBindingFailure(rep, { actor: "session:rev-1", actor_info: { kind: "human", name: "rev" } })).toContain("conflicts with actor_info.kind human");
+    expect(
+      reviewReceiptBindingFailure(makeReport({ reviewer: { ...makeReport().reviewer, actor: "rev@example.com" } }), {
+        actor: "rev@example.com",
+        actor_info: { kind: "session", name: "rev", runtime: "claude" },
+      }),
+    ).toContain("conflicts with actor_info.kind session");
+    expect(reviewReceiptBindingFailure(rep, { actor: "session:rev-1", actor_info: { kind: "session", name: "rev", runtime: "claude", launched_by: "session:author-1" } })).toContain("launched by author");
+    expect(reviewReceiptBindingFailure(rep, { actor: "session:rev-1", actor_info: { kind: "session", name: "rev", runtime: "claude", launched_by: "author-1" } })).toContain("launched by author");
+  });
+
   // admits: integration: record --review-report must refuse bad reports before any HTTP call, default --artifact, derive PASS/BLOCKING using exactly one GET listing, and store canonical sha256 with empty prose.
   it("records --review-report with derived verdict from one listing, canonical digest, empty prose, and fails invalid reports before sending", async () => {
     const dir = mkdtempSync(join(sandbox, "rec-"));
     const badPath = join(dir, "bad.md");
     writeFileSync(badPath, formatReviewReport(makeReport()).replace("effort: high", "effort: high\nverdict: PASS"));
-    const badRes = await runGate(["record", "adversarial-review", "--issue", ISSUE, "--review-report", badPath, "--actor", "session:reviewer-1"]);
+    const badRes = await runGate(["record", "adversarial-review", "--issue", ISSUE, "--review-report", badPath], { env: { CLAUDE_CODE_SESSION_ID: "reviewer-1" } });
     expect(badRes.code).toBe(3);
     expect(badRes.err).toContain("slug: gate-review-report-invalid");
     expect(seen).toHaveLength(0);
@@ -577,7 +620,7 @@ describe("gate record --review-report, gate check, and gatePlugin({ reviews }) s
     const longBody = Array.from({ length: 24 }, (_, i) => `Line ${i + 1} of review prose.`).join("\n");
     const cleanPath = join(dir, "clean.md");
     writeFileSync(cleanPath, formatReviewReport(cleanReport, longBody));
-    const okRes = await runGate(["record", "adversarial-review", "--issue", ISSUE, "--review-report", cleanPath, "--actor", "session:reviewer-1"]);
+    const okRes = await runGate(["record", "adversarial-review", "--issue", ISSUE, "--review-report", cleanPath], { env: { CLAUDE_CODE_SESSION_ID: "reviewer-1" } });
     expect(okRes.code).toBe(0);
     expect(seen.filter((s) => s.method === "GET" && s.path === "/v1/gates/receipts")).toHaveLength(1);
     const stored = store[ISSUE]![0]!;
@@ -588,7 +631,7 @@ describe("gate record --review-report, gate check, and gatePlugin({ reviews }) s
     expect(stored.prose).toBe("");
 
     // Recording actor != reviewer.actor derives BLOCKING.
-    const wrongActor = await runGate(["record", "adversarial-review", "--issue", ISSUE, "--review-report", cleanPath, "--actor", "session:someone-else"]);
+    const wrongActor = await runGate(["record", "adversarial-review", "--issue", ISSUE, "--review-report", cleanPath], { env: { CLAUDE_CODE_SESSION_ID: "someone-else" } });
     expect(wrongActor.code).toBe(0);
     expect((store[ISSUE]![1]!.payload as { verdict: string }).verdict).toBe("BLOCKING");
 
@@ -596,7 +639,7 @@ describe("gate record --review-report, gate check, and gatePlugin({ reviews }) s
     const openFinding = makeFinding({ status: "open" });
     const round1Path = join(dir, "round1.md");
     writeFileSync(round1Path, formatReviewReport(makeReport({ findings: [openFinding] })));
-    await runGate(["record", "adversarial-review", "--issue", ISSUE, "--review-report", round1Path, "--actor", "session:reviewer-1"]);
+    await runGate(["record", "adversarial-review", "--issue", ISSUE, "--review-report", round1Path], { env: { CLAUDE_CODE_SESSION_ID: "reviewer-1" } });
     expect((store[ISSUE]![2]!.payload as { verdict: string }).verdict).toBe("BLOCKING");
 
     const round2Path = join(dir, "round2.md");
@@ -609,8 +652,159 @@ describe("gate record --review-report, gate check, and gatePlugin({ reviews }) s
         }),
       ),
     );
-    await runGate(["record", "adversarial-review", "--issue", ISSUE, "--review-report", round2Path, "--actor", "session:reviewer-2"]);
+    await runGate(["record", "adversarial-review", "--issue", ISSUE, "--review-report", round2Path], { env: { CLAUDE_CODE_SESSION_ID: "reviewer-2" } });
     expect((store[ISSUE]![3]!.payload as { verdict: string }).verdict).toBe("PASS");
+  });
+
+  // admits: integration: Probes B, C, and D must fail closed at both record time (gate-actor-override, zero HTTP calls, no runtime flag restores them) and check/knownActors time (not-independent / blocking), and resolveActor must not leak bridge URLs or classify subagents as human.
+  it("closes Probes B (invented reviewer), D (subagent / author-launched), and C (in-session actor override and non-passing grants)", async () => {
+    const dir = mkdtempSync(join(sandbox, "probes-"));
+    const planPath = join(dir, "plan.md");
+    writeFileSync(planPath, "# plan\n");
+
+    // resolveActor hygiene: subagent/repo are never kind: "human", and bridge env never leaks onto another session.
+    const subActor = await resolveActor({ flag: "subagent:rev-1", g: liveGit({ HOME: home, PATH: process.env.PATH }), cwd: dir });
+    expect(subActor).toEqual({ actor: "subagent:rev-1" });
+    const otherSession = await resolveActor({
+      flag: "session:ghost",
+      g: liveGit({ HOME: home, PATH: process.env.PATH, CLAUDE_CODE_SESSION_ID: "author-1", CLAUDE_CODE_BRIDGE_SESSION_ID: "cse_author_secret" }),
+      cwd: dir,
+    });
+    expect(otherSession.actorInfo?.url).toBeUndefined();
+
+    // Probe B: author session (and non-session shell) passing --actor session:ghost with --review-report -> exit 3 gate-actor-override, 0 HTTP calls.
+    const ghostReport = makeReport({ reviewer: { ...makeReport().reviewer, actor: "session:ghost" }, author: { actor: "session:author-1" } });
+    const ghostPath = join(dir, "ghost.md");
+    writeFileSync(ghostPath, formatReviewReport(ghostReport, "Ghost review."));
+    for (const env of [{ CLAUDE_CODE_SESSION_ID: "author-1" }, { OPENCODE_SESSION_ID: "ses_author_1" }, {}]) {
+      const res = await runGate(["record", "adversarial-review", "--issue", ISSUE, "--review-report", ghostPath, "--actor", "session:ghost"], { cwd: dir, env });
+      expect(res.code).toBe(3);
+      expect(res.err).toContain("slug: gate-actor-override");
+    }
+    // Even passing --actor matching the live session is refused on --review-report (no runtime flag).
+    const sameFlag = await runGate(["record", "adversarial-review", "--issue", ISSUE, "--review-report", ghostPath, "--actor", "session:ghost"], {
+      cwd: dir,
+      env: { CLAUDE_CODE_SESSION_ID: "ghost" },
+    });
+    expect(sameFlag.code).toBe(3);
+    expect(sameFlag.err).toContain("slug: gate-actor-override");
+
+    // Probe D: --actor subagent:... with --review-report (inside or outside a session) -> exit 3 gate-actor-override, 0 HTTP calls.
+    const subReport = makeReport({ reviewer: { ...makeReport().reviewer, actor: "subagent:review-1" }, author: { actor: "session:author-1" } });
+    const subPath = join(dir, "sub.md");
+    writeFileSync(subPath, formatReviewReport(subReport, "Subagent review."));
+    for (const env of [{ CLAUDE_CODE_SESSION_ID: "author-1" }, {}]) {
+      const res = await runGate(["record", "adversarial-review", "--issue", ISSUE, "--review-report", subPath, "--actor", "subagent:review-1"], { cwd: dir, env });
+      expect(res.code).toBe(3);
+      expect(res.err).toContain("slug: gate-actor-override");
+    }
+
+    // Probe C at write time: inside a live session, --actor boss@x (and blank --actor) is refused across record, skip, surface lock, and custom resolveActor.
+    const customActorCalls: string[] = [];
+    const customDefaults: GateDefaults = {
+      resolveActor: async (req) => {
+        customActorCalls.push(req.flag ?? "(auto)");
+        return { actor: req.flag ?? "session:author-1", actorInfo: { kind: "session", name: "author", runtime: "claude" } };
+      },
+    };
+    const probeCRec = await runGate(
+      ["record", "plan-review", "--issue", ISSUE, "--verdict", "PASS", "--artifact", planPath, "--actor", "boss@x", "--authorized", "alice asked: ok"],
+      { cwd: dir, env: { CLAUDE_CODE_SESSION_ID: "author-1" }, defaults: customDefaults },
+    );
+    expect(probeCRec.code).toBe(3);
+    expect(probeCRec.err).toContain("slug: gate-actor-override");
+    expect(probeCRec.err).not.toContain("boss@x");
+    expect(customActorCalls).toEqual([]);
+
+    const probeCSkip = await runGate(
+      ["skip", "e2e", "--issue", ISSUE, "--reason", "trying to override actor", "--authorized", "alice asked: ok", "--artifact", planPath, "--actor", "boss@x"],
+      { cwd: dir, env: { OPENCODE_SESSION_ID: "ses_author_1" } },
+    );
+    expect(probeCSkip.code).toBe(3);
+    expect(probeCSkip.err).toContain("slug: gate-actor-override");
+
+    const blankInSession = await runGate(["record", "plan-review", "--issue", ISSUE, "--verdict", "PASS", "--artifact", planPath, "--actor", "   "], {
+      cwd: dir,
+      env: { CLAUDE_CODE_SESSION_ID: "author-1" },
+    });
+    expect(blankInSession.code).toBe(3);
+    expect(blankInSession.err).toContain("slug: gate-actor-override");
+
+    let surfErr = "";
+    const surfRc = await surfaceHandler(customDefaults, { home, cwd: dir, now: () => new Date("2026-11-20T10:00:00Z"), sleep: async () => {}, jitter: () => 0 })(
+      ["lock", "auth", "--reason", "freeze", "--authorized", "alice asked: lock", "--actor", "boss@x"],
+      {
+        erisDir: REPO,
+        env: { HOME: home, PATH: process.env.PATH, GIT_CEILING_DIRECTORIES: sandbox, CLAUDE_CODE_SESSION_ID: "author-1" },
+        stdout: { write: () => true },
+        stderr: { write: (s: string) => ((surfErr += s), true) },
+        format: "text",
+      },
+    );
+    expect(surfRc).toBe(3);
+    expect(surfErr).toContain("slug: gate-actor-override");
+    expect(seen).toHaveLength(0);
+
+    // Matching --actor on a non-report verb inside a live session canonicalises to the live session id (no zero-width leakage).
+    const matchingRec = await runGate(
+      ["record", "plan-review", "--issue", ISSUE, "--verdict", "PASS", "--artifact", planPath, "--actor", "session:AuthorOne\u200B"],
+      { cwd: dir, env: { CLAUDE_CODE_SESSION_ID: "authorone" } },
+    );
+    expect(matchingRec.code).toBe(0);
+    expect((store[ISSUE]![0]!.payload as { actor: string }).actor).toBe("session:authorone");
+
+    // Probe B without --actor inside author-1: records as session:author-1, derives BLOCKING, and fails check as not-independent.
+    store = {};
+    const unboundRec = await runGate(["record", "adversarial-review", "--issue", ISSUE, "--review-report", ghostPath], { cwd: dir, env: { CLAUDE_CODE_SESSION_ID: "author-1" } });
+    expect(unboundRec.code).toBe(0);
+    expect(store[ISSUE]![0]!.payload).toMatchObject({ actor: "session:author-1", verdict: "BLOCKING" });
+    const unboundChk = await runGate(["check", "--issue", ISSUE, "--gates", "adversarial-review"], { cwd: dir, defaults: { reviews: freshReviews() } });
+    expect(unboundChk.code).toBe(3);
+    expect(unboundChk.out).toBe("adversarial-review\tblocking\tBLOCKING\n");
+    expect(unboundChk.err).toContain("not-independent");
+
+    // Stored Probe D (subagent), actor_info.kind conflict, and author-launched receipts all fail check as blocking (not-independent) AND never enter knownActors.
+    const storedArtifact = { _tag: "file" as const, path: subPath, sha256: sha256Hex(formatReviewReport(subReport, "Subagent review.")) };
+    const cases: Array<[string, Record<string, unknown>]> = [
+      ["subagent actor", { actor: "subagent:review-1", actor_info: { kind: "human", name: "subagent:review-1" }, evidence: [{ kind: "review-report", name: "sub.md", report: subReport, sha256: reviewReportDigest(subReport) }] }],
+      ["actor_info kind conflict", { actor: "session:ghost", actor_info: { kind: "human", name: "ghost" }, evidence: [{ kind: "review-report", name: "ghost.md", report: ghostReport, sha256: reviewReportDigest(ghostReport) }] }],
+      ["launched by author", { actor: "session:ghost", actor_info: { kind: "session", name: "child", runtime: "claude", launched_by: "session:author-1" }, evidence: [{ kind: "review-report", name: "ghost.md", report: ghostReport, sha256: reviewReportDigest(ghostReport) }] }],
+    ];
+    for (const [label, extra] of cases) {
+      store[ISSUE] = [
+        {
+          comment_id: `stored-${label}`,
+          created_at: "2026-11-20T09:00:00.000Z",
+          marker_version: "v2",
+          payload: {
+            schema: "gate-receipt@v2",
+            gate: "adversarial-review",
+            issue: ISSUE,
+            verdict: "PASS",
+            artifact: storedArtifact,
+            recorded_at: "2026-11-20T09:00:00.000Z",
+            ...extra,
+          },
+        },
+      ];
+      const chk = await runGate(["check", "--issue", ISSUE, "--gates", "adversarial-review", "--head-sha", "a".repeat(40), "--diff-sha256", "b".repeat(64)], {
+        cwd: dir,
+        defaults: { reviews: freshReviews() },
+      });
+      expect([label, chk.code, chk.out]).toEqual([label, 3, "adversarial-review\tblocking\tPASS\n"]);
+      expect(chk.err).toContain("not-independent");
+      // Never enters known.reviewed even if it carries findings.
+      const known = knownActors(ISSUE, "adversarial-review", [store[ISSUE]![0]!.payload as never]);
+      expect(known.reviewed).toEqual([]);
+    }
+
+    // Non-passing (BLOCKING/SKIPPED) and subagent receipts with --authorized never enter known.humans.
+    const badHumanKnown = knownActors(ISSUE, "adversarial-review", [
+      { schema: "gate-receipt@v2", gate: "plan-review", issue: ISSUE, verdict: "BLOCKING", artifact: storedArtifact, actor: "boss@x", authorized: "alice asked: ok", evidence: [], recorded_at: "2026-11-20T09:00:00.000Z" },
+      { schema: "gate-receipt@v2", gate: "e2e", issue: ISSUE, verdict: "SKIPPED", artifact: storedArtifact, actor: "boss@x", authorized: "alice asked: ok", reason: "skip reason here", evidence: [], recorded_at: "2026-11-20T09:01:00.000Z" },
+      { schema: "gate-receipt@v2", gate: "plan-review", issue: ISSUE, verdict: "PASS", artifact: storedArtifact, actor: "subagent:boss", authorized: "alice asked: ok", evidence: [], recorded_at: "2026-11-20T09:02:00.000Z" },
+    ]);
+    expect(badHumanKnown.humans).toEqual([]);
   });
 
   // admits: integration: public default (no reviews seam) must fail closed as blocking; composed via eris/sdk with gatePlugin({ reviews }) must judge skill allowlists, unbound reviewer, effort, head/diff, staleness, and human-grant acceptance.
@@ -618,7 +812,7 @@ describe("gate record --review-report, gate check, and gatePlugin({ reviews }) s
     const dir = mkdtempSync(join(sandbox, "chk-"));
     const reportPath = join(dir, "report.md");
     writeFileSync(reportPath, formatReviewReport(makeReport(), "Clean review."));
-    const rec = await runGate(["record", "adversarial-review", "--issue", ISSUE, "--review-report", reportPath, "--actor", "session:reviewer-1"]);
+    const rec = await runGate(["record", "adversarial-review", "--issue", ISSUE, "--review-report", reportPath], { env: { CLAUDE_CODE_SESSION_ID: "reviewer-1" } });
     expect(rec.code).toBe(0);
 
     // Public default (no reviews seam): fails closed as blocking.
@@ -677,20 +871,20 @@ describe("gate record --review-report, gate check, and gatePlugin({ reviews }) s
     expect(staleCheck.err).toContain("needs human approval");
 
     // Re-record with a doctrine grant: still review-stale.
-    await runGate(["record", "adversarial-review", "--issue", ISSUE, "--review-report", reportPath, "--actor", "session:reviewer-1", "--authorized", "doctrine:ci"]);
+    await runGate(["record", "adversarial-review", "--issue", ISSUE, "--review-report", reportPath, "--authorized", "doctrine:ci"], { env: { CLAUDE_CODE_SESSION_ID: "reviewer-1" } });
     const docGrant = await runGate(["check", "--issue", ISSUE, "--gates", "adversarial-review"], { defaults: { reviews: staleReviews } });
     expect(docGrant.code).toBe(3);
     expect(docGrant.out).toBe("adversarial-review\treview-stale\tPASS\n");
 
     // Re-record with a human grant: passes with acceptance WARN.
-    await runGate(["record", "adversarial-review", "--issue", ISSUE, "--review-report", reportPath, "--actor", "session:reviewer-1", "--authorized", "alice asked: accept stale skill"]);
+    await runGate(["record", "adversarial-review", "--issue", ISSUE, "--review-report", reportPath, "--authorized", "alice asked: accept stale skill"], { env: { CLAUDE_CODE_SESSION_ID: "reviewer-1" } });
     const humanGrant = await runGate(["check", "--issue", ISSUE, "--gates", "adversarial-review"], { defaults: { reviews: staleReviews } });
     expect(humanGrant.code).toBe(0);
     expect(humanGrant.out).toBe("adversarial-review\tpass\tPASS\n");
     expect(humanGrant.err).toContain('accepted by human grant "alice asked: accept stale skill"');
 
     // Unbound reviewer (receipt actor != reviewer.actor) fails blocking even with explicit --verdict PASS.
-    await runGate(["record", "adversarial-review", "--issue", ISSUE, "--verdict", "PASS", "--review-report", reportPath, "--actor", "session:impostor"]);
+    await runGate(["record", "adversarial-review", "--issue", ISSUE, "--verdict", "PASS", "--review-report", reportPath], { env: { CLAUDE_CODE_SESSION_ID: "impostor" } });
     const unbound = await runGate(["check", "--issue", ISSUE, "--gates", "adversarial-review"], { defaults: { reviews: freshReviews() } });
     expect(unbound.code).toBe(3);
     expect(unbound.out).toBe("adversarial-review\tblocking\tPASS\n");
@@ -713,7 +907,7 @@ describe("gate record --review-report, gate check, and gatePlugin({ reviews }) s
     });
     const reportPath = join(home, "git-report.md");
     writeFileSync(reportPath, formatReviewReport(report, "Verified code change."));
-    const rec = await runGate(["record", "adversarial-review", "--issue", ISSUE, "--review-report", reportPath, "--actor", "session:reviewer-1"], { cwd: dir });
+    const rec = await runGate(["record", "adversarial-review", "--issue", ISSUE, "--review-report", reportPath], { cwd: dir, env: { CLAUDE_CODE_SESSION_ID: "reviewer-1" } });
     expect({ code: rec.code, err: rec.err }).toEqual({ code: 0, err: expect.stringContaining("recorded adversarial-review PASS") });
 
     // A thoughts/-only commit after review keeps the report bound to reviewedSha and passes.

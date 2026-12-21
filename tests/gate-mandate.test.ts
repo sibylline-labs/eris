@@ -93,6 +93,7 @@ let omitRecordSha: boolean;
 let mandateUnavailable: boolean;
 let rateLimitRemaining: number;
 let mandateActive: boolean | undefined;
+let proseCutoverAt: string | undefined;
 let allowDelegatedStamp: boolean;
 
 const problem = (status: number, code: string) =>
@@ -204,6 +205,7 @@ beforeAll(() => {
           receipts,
           invalid: 0,
           ...(mandateActive !== undefined ? { mandate_active: mandateActive } : {}),
+          ...(proseCutoverAt !== undefined ? { prose_cutover_at: proseCutoverAt } : {}),
           contract_version: "gates-contract/v1",
         });
       }
@@ -288,6 +290,7 @@ beforeEach(() => {
   mandateUnavailable = false;
   rateLimitRemaining = 0;
   mandateActive = undefined;
+  proseCutoverAt = undefined;
   allowDelegatedStamp = false;
 });
 
@@ -313,6 +316,7 @@ async function run(args: string[], env: Record<string, string | undefined> = {},
   const baseEnv: Record<string, string | undefined> = {
     PATH: process.env.PATH,
     HOME: home,
+    GIT_CONFIG_NOSYSTEM: "1",
     ...(withLogin ? { ERIS_YAKS_TOKEN: LOGIN, ERIS_YAKS_URL: `http://127.0.0.1:${server.port}` } : {}),
     ...env,
   };
@@ -545,12 +549,15 @@ function writeReport(name: string, report: GateReviewReport, body = "Reviewed re
   return path;
 }
 
+const SESSION_ENV = { OPENCODE_SESSION_ID: "ses_mnd_a" };
+const OTHER_SESSION_ENV = { OPENCODE_SESSION_ID: "ses_mnd_b" };
+
 describe("eris gate record --review-report --mandate", () => {
   // admits: integration: end-to-end gate record --review-report --mandate -> POST -> v3 stamp -> GET -> gate check flow across gate, mandate, record, check, and loopback HTTP; verifies omitted --verdict derivation, single spend, and zero handle leakage.
   it("stamps gate-receipt@v3 on record --review-report --mandate, derives PASS, passes check under mandate_active, and never echoes the handle", async () => {
     mandateActive = true;
     const reportPath = writeReport("refuted.md", makeEndorseReport());
-    const r = await run(["record", "adversarial-review", "--issue", ISSUE, "--review-report", reportPath, "--actor", SESSION, "--mandate", HANDLE_ROOT]);
+    const r = await run(["record", "adversarial-review", "--issue", ISSUE, "--review-report", reportPath, "--mandate", HANDLE_ROOT], SESSION_ENV);
     expect(r.rc).toBe(0);
     const stored = store[ISSUE]!;
     expect(stored).toHaveLength(1);
@@ -587,24 +594,26 @@ describe("eris gate record --review-report --mandate", () => {
     const mctInIdPath = writeReport("mct-id.md", makeEndorseReport({ findings: [makeEndorseFinding({ id: mctToken })] }));
     const newlineInIdPath = writeReport("newline-id.md", makeEndorseReport({ findings: [makeEndorseFinding({ id: "item-1\nslug: forged-slug" })] }));
     const selfReviewPath = writeReport("self.md", makeEndorseReport({ author: { actor: SESSION } }));
+    const subagentPath = writeReport("subagent.md", makeEndorseReport({ reviewer: { ...makeEndorseReport().reviewer, actor: "subagent:rev-1" } }));
 
     const badSecret = "mnd_not-a-handle-secret-value";
-    const bad = await run(["record", "adversarial-review", "--issue", ISSUE, "--review-report", refutedPath, "--actor", SESSION, "--mandate", badSecret], {}, false);
+    const bad = await run(["record", "adversarial-review", "--issue", ISSUE, "--review-report", refutedPath, "--mandate", badSecret], SESSION_ENV, false);
     expect(bad.rc).toBe(3);
     expect(bad.stderr).toContain("slug: mandate-handle-malformed");
     expect(bad.stderr).not.toContain("not-a-handle-secret-value");
 
-    const blank = await run(["record", "adversarial-review", "--issue", ISSUE, "--review-report", refutedPath, "--actor", SESSION, "--mandate", "   "], {}, false);
+    const blank = await run(["record", "adversarial-review", "--issue", ISSUE, "--review-report", refutedPath, "--mandate", "   "], SESSION_ENV, false);
     expect(blank.rc).toBe(3);
     expect(blank.stderr).toContain("slug: mandate-handle-malformed");
 
-    const human = await run(["record", "adversarial-review", "--issue", ISSUE, "--review-report", refutedPath, "--actor", "op@example.test", "--mandate", HANDLE_ROOT], {}, false);
+    const human = await run(["record", "adversarial-review", "--issue", ISSUE, "--review-report", refutedPath, "--mandate", HANDLE_ROOT], { USER: "op@example.test" }, false);
     expect(human.rc).toBe(3);
     expect(human.stderr).toContain("slug: mandate-session-required");
+    expect(human.stderr).not.toContain("--actor");
 
     const blocking = await run(
-      ["record", "adversarial-review", "--issue", ISSUE, "--verdict", "BLOCKING", "--review-report", refutedPath, "--actor", SESSION, "--mandate", HANDLE_ROOT],
-      {},
+      ["record", "adversarial-review", "--issue", ISSUE, "--verdict", "BLOCKING", "--review-report", refutedPath, "--mandate", HANDLE_ROOT],
+      SESSION_ENV,
       false,
     );
     expect(blocking.rc).toBe(3);
@@ -618,8 +627,8 @@ describe("eris gate record --review-report --mandate", () => {
     expect(noReport.rc).toBe(3);
     expect(noReport.stderr).toContain("slug: mandate-act-unsupported");
 
-    for (const reportFile of [openPath, cleanPath, multiPath, smuggledPath, mndInIdPath, mctInIdPath, newlineInIdPath, selfReviewPath]) {
-      const res = await run(["record", "adversarial-review", "--issue", ISSUE, "--review-report", reportFile, "--actor", SESSION, "--mandate", HANDLE_ROOT], {}, false);
+    for (const reportFile of [openPath, cleanPath, multiPath, smuggledPath, mndInIdPath, mctInIdPath, newlineInIdPath, selfReviewPath, subagentPath]) {
+      const res = await run(["record", "adversarial-review", "--issue", ISSUE, "--review-report", reportFile, "--mandate", HANDLE_ROOT], SESSION_ENV, false);
       expect(res.rc).toBe(3);
       expect(res.stderr).toContain("slug: mandate-act-unsupported");
       expect(res.stderr.match(/^slug: /gm)).toHaveLength(1);
@@ -627,6 +636,21 @@ describe("eris gate record --review-report --mandate", () => {
       expect(res.stderr).not.toContain(mctToken);
       expect(res.stderr).not.toContain("forged-slug");
     }
+
+    // Author-launched session fails reviewReceiptBindingFailure before any HTTP call or mandate spend.
+    const launchedByAuthor = await run(
+      ["record", "adversarial-review", "--issue", ISSUE, "--review-report", refutedPath, "--mandate", HANDLE_ROOT],
+      SESSION_ENV,
+      false,
+      {
+        resolveActor: async () => ({
+          actor: SESSION,
+          actorInfo: { kind: "session", runtime: "opencode", name: "child", launched_by: "author@example.com" },
+        }),
+      },
+    );
+    expect(launchedByAuthor.rc).toBe(3);
+    expect(launchedByAuthor.stderr).toContain("slug: mandate-act-unsupported");
 
     // gate skip --mandate also never echoes mnd_/newline in gate name on mandate-act-unsupported.
     const mndInGate = await run(skipArgs(["--mandate", HANDLE_A], SESSION, HANDLE_A), {}, false);
@@ -636,7 +660,7 @@ describe("eris gate record --review-report --mandate", () => {
 
     expect(seen).toEqual([]);
     expect(uses).toEqual([]);
-    expect(everything([bad, blank, human, blocking, noReport, mndInGate])).not.toContain(HANDLE_ROOT);
+    expect(everything([bad, blank, human, blocking, noReport, launchedByAuthor, mndInGate])).not.toContain(HANDLE_ROOT);
   });
 
   // admits: algorithmic: ERIS_MANDATE precedence and non-hijack matrix across clean reports, non-report records, --authorized override, and already-endorsed second-reviewer reports.
@@ -646,28 +670,28 @@ describe("eris gate record --review-report --mandate", () => {
     const cleanPath = writeReport("clean.md", makeEndorseReport({ findings: [] }));
 
     // 1. Clean report with ERIS_MANDATE: records v2 PASS, spends 0 uses.
-    const clean = await run(["record", "adversarial-review", "--issue", ISSUE, "--review-report", cleanPath, "--actor", SESSION], { ERIS_MANDATE: HANDLE_ROOT });
+    const clean = await run(["record", "adversarial-review", "--issue", ISSUE, "--review-report", cleanPath], { ...SESSION_ENV, ERIS_MANDATE: HANDLE_ROOT });
     expect(clean.rc).toBe(0);
     expect(store[ISSUE]![0]!.payload.schema).toBe("gate-receipt@v2");
     expect(uses).toHaveLength(0);
 
     // 2. Non-report gate record with ERIS_MANDATE: records v2 PASS, spends 0 uses.
-    const nonReport = await run(["record", "plan-review", "--issue", ISSUE, "--verdict", "PASS", "--artifact", "plan.md", "--actor", SESSION], { ERIS_MANDATE: HANDLE_ROOT });
+    const nonReport = await run(["record", "plan-review", "--issue", ISSUE, "--verdict", "PASS", "--artifact", "plan.md"], { ...SESSION_ENV, ERIS_MANDATE: HANDLE_ROOT });
     expect(nonReport.rc).toBe(0);
     expect(store[ISSUE]![1]!.payload.schema).toBe("gate-receipt@v2");
     expect(uses).toHaveLength(0);
 
     // 3. --authorized overrides ERIS_MANDATE (context only when explicit --mandate is passed).
     const authOverrides = await run(
-      ["record", "adversarial-review", "--issue", ISSUE, "--verdict", "PASS", "--review-report", refutedPath, "--actor", SESSION, "--authorized", "alice asked: record note"],
-      { ERIS_MANDATE: HANDLE_ROOT },
+      ["record", "adversarial-review", "--issue", ISSUE, "--verdict", "PASS", "--review-report", refutedPath, "--authorized", "alice asked: record note"],
+      { ...SESSION_ENV, ERIS_MANDATE: HANDLE_ROOT },
     );
     expect(authOverrides.rc).toBe(0);
     expect(store[ISSUE]![2]!.payload).toMatchObject({ schema: "gate-receipt@v2", authorized: "alice asked: record note" });
     expect(uses).toHaveLength(0);
 
     // 4. Unendorsed refuted finding with ERIS_MANDATE and no --authorized: spends 1 use and stamps v3.
-    const viaEnv = await run(["record", "adversarial-review", "--issue", ISSUE, "--review-report", refutedPath, "--actor", SESSION], { ERIS_MANDATE: HANDLE_ROOT });
+    const viaEnv = await run(["record", "adversarial-review", "--issue", ISSUE, "--review-report", refutedPath], { ...SESSION_ENV, ERIS_MANDATE: HANDLE_ROOT });
     expect(viaEnv.rc).toBe(0);
     expect(store[ISSUE]![3]!.payload.schema).toBe(GATE_RECEIPT_SCHEMA_V3);
     expect(uses).toHaveLength(1);
@@ -676,7 +700,7 @@ describe("eris gate record --review-report --mandate", () => {
     store = {};
     const openFinding = makeEndorseFinding({ status: "open" });
     const round1Path = writeReport("round1.md", makeEndorseReport({ reviewer: { ...makeEndorseReport().reviewer, actor: OTHER_SESSION }, findings: [openFinding] }));
-    const r1 = await run(["record", "adversarial-review", "--issue", ISSUE, "--review-report", round1Path, "--actor", OTHER_SESSION]);
+    const r1 = await run(["record", "adversarial-review", "--issue", ISSUE, "--review-report", round1Path], OTHER_SESSION_ENV);
     expect(r1.rc).toBe(0);
     const round2Path = writeReport(
       "round2.md",
@@ -685,7 +709,7 @@ describe("eris gate record --review-report --mandate", () => {
         findings: [{ ...openFinding, status: "refuted", raised_by: OTHER_SESSION, refuted_by: SESSION }],
       }),
     );
-    const r2 = await run(["record", "adversarial-review", "--issue", ISSUE, "--review-report", round2Path, "--actor", SESSION], { ERIS_MANDATE: HANDLE_ROOT });
+    const r2 = await run(["record", "adversarial-review", "--issue", ISSUE, "--review-report", round2Path], { ...SESSION_ENV, ERIS_MANDATE: HANDLE_ROOT });
     expect(r2.rc).toBe(0);
     expect(store[ISSUE]![1]!.payload).toMatchObject({ schema: "gate-receipt@v2", verdict: "PASS" });
     expect(uses).toHaveLength(1);
@@ -698,11 +722,11 @@ describe("eris gate record --review-report --mandate", () => {
         findings: [{ ...openFinding, status: "refuted", raised_by: OTHER_SESSION, refuted_by: "reviewer@example.com" }],
       }),
     );
-    const humanRev = await run(["record", "adversarial-review", "--issue", ISSUE, "--review-report", humanRevPath, "--actor", "reviewer@example.com"], { ERIS_MANDATE: HANDLE_A });
+    const humanRev = await run(["record", "adversarial-review", "--issue", ISSUE, "--review-report", humanRevPath], { USER: "reviewer@example.com", ERIS_MANDATE: HANDLE_A });
     expect(humanRev.rc).toBe(0);
     expect(store[ISSUE]![2]!.payload).toMatchObject({ schema: "gate-receipt@v2", verdict: "PASS" });
 
-    const staleEnvRev = await run(["record", "adversarial-review", "--issue", ISSUE, "--review-report", round2Path, "--actor", SESSION], { ERIS_MANDATE: "mnd_stale_malformed" });
+    const staleEnvRev = await run(["record", "adversarial-review", "--issue", ISSUE, "--review-report", round2Path], { ...SESSION_ENV, ERIS_MANDATE: "mnd_stale_malformed" });
     expect(staleEnvRev.rc).toBe(0);
     expect(store[ISSUE]![3]!.payload).toMatchObject({ schema: "gate-receipt@v2", verdict: "PASS" });
     expect(uses).toHaveLength(1);
@@ -727,18 +751,18 @@ describe("eris gate record --review-report --mandate", () => {
     const humanAgreedPath = writeReport("human-agreed.md", makeEndorseReport({ findings: [makeEndorseFinding({ agreed_by: ["human@example.com"] })] }));
 
     mandateActive = undefined;
-    const omittedActive = await run(["record", "adversarial-review", "--issue", ISSUE, "--review-report", humanAgreedPath, "--actor", SESSION], { ERIS_MANDATE: HANDLE_A });
+    const omittedActive = await run(["record", "adversarial-review", "--issue", ISSUE, "--review-report", humanAgreedPath], { ...SESSION_ENV, ERIS_MANDATE: HANDLE_A });
     expect(omittedActive.rc).toBe(0);
     expect(store[ISSUE]![1]!.payload).toMatchObject({ schema: "gate-receipt@v2", verdict: "PASS" });
 
     mandateActive = false;
-    const falseActive = await run(["record", "adversarial-review", "--issue", ISSUE, "--review-report", humanAgreedPath, "--actor", SESSION], { ERIS_MANDATE: HANDLE_A });
+    const falseActive = await run(["record", "adversarial-review", "--issue", ISSUE, "--review-report", humanAgreedPath], { ...SESSION_ENV, ERIS_MANDATE: HANDLE_A });
     expect(falseActive.rc).toBe(0);
     expect(store[ISSUE]![2]!.payload).toMatchObject({ schema: "gate-receipt@v2", verdict: "PASS" });
     expect(uses).toHaveLength(1);
 
     mandateActive = true;
-    const trueActive = await run(["record", "adversarial-review", "--issue", ISSUE, "--review-report", humanAgreedPath, "--actor", SESSION], { ERIS_MANDATE: HANDLE_ROOT });
+    const trueActive = await run(["record", "adversarial-review", "--issue", ISSUE, "--review-report", humanAgreedPath], { ...SESSION_ENV, ERIS_MANDATE: HANDLE_ROOT });
     expect(trueActive.rc).toBe(0);
     expect(store[ISSUE]![3]!.payload).toMatchObject({ schema: GATE_RECEIPT_SCHEMA_V3, verdict: "PASS" });
     expect(uses).toHaveLength(2);
@@ -751,47 +775,49 @@ describe("eris gate record --review-report --mandate", () => {
   it("maps gateway refusals to exact mandate-* slugs at exit 3, reports record-specific mandate-not-stamped, and replays 429 with one spend", async () => {
     const reportPath = writeReport("refuted.md", makeEndorseReport());
 
-    const delegated = await run(["record", "adversarial-review", "--issue", ISSUE, "--review-report", reportPath, "--actor", SESSION, "--mandate", HANDLE_CHILD]);
+    const delegated = await run(["record", "adversarial-review", "--issue", ISSUE, "--review-report", reportPath, "--mandate", HANDLE_CHILD], SESSION_ENV);
     expect(delegated.rc).toBe(3);
     expect(delegated.stderr).toContain("slug: mandate-not-covered");
 
-    const wrongFinding = await run(["record", "adversarial-review", "--issue", ISSUE, "--review-report", reportPath, "--actor", SESSION, "--mandate", HANDLE_WRONG_FINDING]);
+    const wrongFinding = await run(["record", "adversarial-review", "--issue", ISSUE, "--review-report", reportPath, "--mandate", HANDLE_WRONG_FINDING], SESSION_ENV);
     expect(wrongFinding.rc).toBe(3);
     expect(wrongFinding.stderr).toContain("slug: mandate-not-covered");
 
     const wrongSession = await run(
-      ["record", "adversarial-review", "--issue", ISSUE, "--review-report", writeReport("other-sess.md", makeEndorseReport({ reviewer: { ...makeEndorseReport().reviewer, actor: OTHER_SESSION } })), "--actor", OTHER_SESSION, "--mandate", HANDLE_ROOT],
+      ["record", "adversarial-review", "--issue", ISSUE, "--review-report", writeReport("other-sess.md", makeEndorseReport({ reviewer: { ...makeEndorseReport().reviewer, actor: OTHER_SESSION } })), "--mandate", HANDLE_ROOT],
+      OTHER_SESSION_ENV,
     );
     expect(wrongSession.rc).toBe(3);
     expect(wrongSession.stderr).toContain("slug: mandate-out-of-path");
 
-    const unknown = await run(["record", "adversarial-review", "--issue", ISSUE, "--review-report", reportPath, "--actor", SESSION, "--mandate", HANDLE_UNKNOWN]);
+    const unknown = await run(["record", "adversarial-review", "--issue", ISSUE, "--review-report", reportPath, "--mandate", HANDLE_UNKNOWN], SESSION_ENV);
     expect(unknown.rc).toBe(3);
     expect(unknown.stderr).toContain("slug: mandate-unknown-mandate");
 
-    const wrongOrg = await run(["record", "adversarial-review", "--issue", ISSUE, "--review-report", reportPath, "--actor", SESSION, "--mandate", HANDLE_OTHER_ORG]);
+    const wrongOrg = await run(["record", "adversarial-review", "--issue", ISSUE, "--review-report", reportPath, "--mandate", HANDLE_OTHER_ORG], SESSION_ENV);
     expect(wrongOrg.rc).toBe(3);
     expect(wrongOrg.stderr).toContain("slug: mandate-org-mismatch");
 
-    const handleInEvidence = await run([
-      "record",
-      "adversarial-review",
-      "--issue",
-      ISSUE,
-      "--review-report",
-      reportPath,
-      "--actor",
-      SESSION,
-      "--evidence",
-      `leaked ${HANDLE_ROOT}`,
-      "--mandate",
-      HANDLE_ROOT,
-    ]);
+    const handleInEvidence = await run(
+      [
+        "record",
+        "adversarial-review",
+        "--issue",
+        ISSUE,
+        "--review-report",
+        reportPath,
+        "--evidence",
+        `leaked ${HANDLE_ROOT}`,
+        "--mandate",
+        HANDLE_ROOT,
+      ],
+      SESSION_ENV,
+    );
     expect(handleInEvidence.rc).toBe(3);
     expect(handleInEvidence.stderr).toContain("slug: mandate-handle-in-receipt");
 
     mandateUnavailable = true;
-    const down = await run(["record", "adversarial-review", "--issue", ISSUE, "--review-report", reportPath, "--actor", SESSION, "--mandate", HANDLE_ROOT]);
+    const down = await run(["record", "adversarial-review", "--issue", ISSUE, "--review-report", reportPath, "--mandate", HANDLE_ROOT], SESSION_ENV);
     expect(down.rc).toBe(3);
     expect(down.stderr).toContain("slug: mandate-unavailable");
     mandateUnavailable = false;
@@ -800,7 +826,7 @@ describe("eris gate record --review-report --mandate", () => {
 
     // Legacy gateway keeps v2 unstamped -> exit 3 mandate-not-stamped with review-report wording (not unauthorized-skip).
     ignoreMandateHandle = true;
-    const unstamped = await run(["record", "adversarial-review", "--issue", ISSUE, "--review-report", reportPath, "--actor", SESSION, "--mandate", HANDLE_ROOT]);
+    const unstamped = await run(["record", "adversarial-review", "--issue", ISSUE, "--review-report", reportPath, "--mandate", HANDLE_ROOT], SESSION_ENV);
     expect(unstamped.rc).toBe(3);
     expect(unstamped.stderr).toContain("slug: mandate-not-stamped");
     expect(unstamped.stderr).toContain("review:endorse mandate granted nothing");
@@ -811,7 +837,7 @@ describe("eris gate record --review-report --mandate", () => {
     // 429 retry resends identical comment_id and spends exactly 1 use.
     rateLimitRemaining = 1;
     seen = [];
-    const retried = await run(["record", "adversarial-review", "--issue", ISSUE, "--review-report", reportPath, "--actor", SESSION, "--mandate", HANDLE_ROOT]);
+    const retried = await run(["record", "adversarial-review", "--issue", ISSUE, "--review-report", reportPath, "--mandate", HANDLE_ROOT], SESSION_ENV);
     expect(retried.rc).toBe(0);
     const posts = seen.filter((s) => s.method === "POST" && s.path === "/v1/gates/receipts");
     expect(posts).toHaveLength(2);
@@ -819,12 +845,12 @@ describe("eris gate record --review-report --mandate", () => {
     expect(mandates.get(HANDLE_ROOT)!.usesSpent).toBe(1);
 
     // Exhausted & revoked refusals after single spend.
-    const exhausted = await run(["record", "adversarial-review", "--issue", ISSUE, "--review-report", reportPath, "--actor", SESSION, "--mandate", HANDLE_ROOT]);
+    const exhausted = await run(["record", "adversarial-review", "--issue", ISSUE, "--review-report", reportPath, "--mandate", HANDLE_ROOT], SESSION_ENV);
     expect(exhausted.rc).toBe(3);
     expect(exhausted.stderr).toContain("slug: mandate-exhausted");
 
     mandates.get(HANDLE_ROOT)!.revoked = true;
-    const revoked = await run(["record", "adversarial-review", "--issue", ISSUE, "--review-report", reportPath, "--actor", SESSION, "--mandate", HANDLE_ROOT]);
+    const revoked = await run(["record", "adversarial-review", "--issue", ISSUE, "--review-report", reportPath, "--mandate", HANDLE_ROOT], SESSION_ENV);
     expect(revoked.rc).toBe(3);
     expect(revoked.stderr).toContain("slug: mandate-revoked");
 
@@ -834,12 +860,12 @@ describe("eris gate record --review-report --mandate", () => {
     expect(dump).not.toContain(HANDLE_WRONG_FINDING);
   });
 
-  // admits: integration: gate check over loopback GET /v1/gates/receipts with mandate_active: true must fail closed on un-stamped human grants, delegated child stamps (defense-in-depth), wrong finding/issue, and row swaps, while accepting direct-root review:endorse stamps.
-  it("fails closed in gate check under mandate_active: true for un-stamped human names, delegated child stamps, and cross-issue/row mismatches", async () => {
+  // admits: integration: gate check over loopback GET /v1/gates/receipts with mandate_active: true (or prose_cutover_at set) must fail closed on un-stamped human grants, delegated child stamps (defense-in-depth), wrong finding/issue, and row swaps, while accepting direct-root review:endorse stamps.
+  it("fails closed in gate check under mandate_active: true or prose_cutover_at for un-stamped human names, delegated child stamps, and cross-issue/row mismatches", async () => {
     const checkArgs = ["check", "--issue", ISSUE, "--gates", "adversarial-review", "--head-sha", "a".repeat(40), "--diff-sha256", "b".repeat(64)];
     const checkOpts = { reviews: freshReviews };
 
-    // 1. Un-stamped human grant receipt + agreed_by: passes when mandate_active is false, fails closed when mandate_active is true.
+    // 1. Un-stamped human grant receipt + agreed_by: passes when mandate_active is false and no cutover, fails closed when mandate_active is true OR prose_cutover_at is set.
     const humanGrant = await run([
       "record",
       "plan-review",
@@ -856,12 +882,20 @@ describe("eris gate record --review-report --mandate", () => {
     ]);
     expect(humanGrant.rc).toBe(0);
     const humanReportPath = writeReport("human-refuted.md", makeEndorseReport({ findings: [makeEndorseFinding({ agreed_by: ["human@example.com"] })] }));
-    const humanRec = await run(["record", "adversarial-review", "--issue", ISSUE, "--verdict", "PASS", "--review-report", humanReportPath, "--actor", SESSION]);
+    const humanRec = await run(["record", "adversarial-review", "--issue", ISSUE, "--verdict", "PASS", "--review-report", humanReportPath], SESSION_ENV);
     expect(humanRec.rc).toBe(0);
 
     mandateActive = false;
+    proseCutoverAt = undefined;
     const legacyOk = await run(checkArgs, {}, true, checkOpts);
     expect({ rc: legacyOk.rc, stdout: legacyOk.stdout }).toEqual({ rc: 0, stdout: "adversarial-review\tpass\tPASS\n" });
+
+    proseCutoverAt = "2026-11-18T10:00:00.000Z";
+    const underCutover = await run(checkArgs, {}, true, checkOpts);
+    expect(underCutover.rc).toBe(3);
+    expect(underCutover.stdout).toBe("adversarial-review\tblocking\tPASS\n");
+    expect(underCutover.stderr).toContain("direct-root review:endorse mandate stamp");
+    proseCutoverAt = undefined;
 
     mandateActive = true;
     const underMandate = await run(checkArgs, {}, true, checkOpts);
@@ -873,7 +907,7 @@ describe("eris gate record --review-report --mandate", () => {
     store = {};
     allowDelegatedStamp = true;
     const childPath = writeReport("child.md", makeEndorseReport());
-    const childRec = await run(["record", "adversarial-review", "--issue", ISSUE, "--review-report", childPath, "--actor", SESSION, "--mandate", HANDLE_CHILD]);
+    const childRec = await run(["record", "adversarial-review", "--issue", ISSUE, "--review-report", childPath, "--mandate", HANDLE_CHILD], SESSION_ENV);
     expect(childRec.rc).toBe(0);
     allowDelegatedStamp = false;
     const childCheck = await run(checkArgs, {}, true, checkOpts);
@@ -884,7 +918,7 @@ describe("eris gate record --review-report --mandate", () => {
     store = {};
     mandates.get(HANDLE_ROOT)!.maxUses = 2;
     const rootPath = writeReport("root.md", makeEndorseReport());
-    const stampedRec = await run(["record", "adversarial-review", "--issue", ISSUE, "--review-report", rootPath, "--actor", SESSION, "--mandate", HANDLE_ROOT]);
+    const stampedRec = await run(["record", "adversarial-review", "--issue", ISSUE, "--review-report", rootPath, "--mandate", HANDLE_ROOT], SESSION_ENV);
     expect(stampedRec.rc).toBe(0);
 
     // Tamper stored stamp's scope to OTHER_ISSUE -> check fails closed.
@@ -898,7 +932,7 @@ describe("eris gate record --review-report --mandate", () => {
     // Restore valid direct-root stamp on receipt 1, then record a newer receipt 2 with a swapped finding row (same id, different line) -> fails closed!
     row.payload = { ...row.payload, mandate: origStamp };
     const swappedPath = writeReport("swapped.md", makeEndorseReport({ findings: [makeEndorseFinding({ line: 99 })] }));
-    const swappedRec = await run(["record", "adversarial-review", "--issue", ISSUE, "--verdict", "PASS", "--review-report", swappedPath, "--actor", SESSION]);
+    const swappedRec = await run(["record", "adversarial-review", "--issue", ISSUE, "--verdict", "PASS", "--review-report", swappedPath], SESSION_ENV);
     expect(swappedRec.rc).toBe(0);
     const swappedCheck = await run(checkArgs, {}, true, checkOpts);
     expect(swappedCheck.rc).toBe(3);
@@ -914,7 +948,7 @@ describe("eris gate record --review-report --mandate", () => {
         },
       ],
     };
-    const laterUnstamped = await run(["record", "adversarial-review", "--issue", ISSUE, "--verdict", "PASS", "--review-report", rootPath, "--actor", SESSION]);
+    const laterUnstamped = await run(["record", "adversarial-review", "--issue", ISSUE, "--verdict", "PASS", "--review-report", rootPath], SESSION_ENV);
     expect(laterUnstamped.rc).toBe(0);
     const blockingV3Check = await run(checkArgs, {}, true, checkOpts);
     expect(blockingV3Check.rc).toBe(3);

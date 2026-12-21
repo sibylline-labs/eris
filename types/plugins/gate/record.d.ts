@@ -48,13 +48,14 @@ export type EvidenceInput = {
 };
 /** Reads and strictly parses one `--review-report` file, failing with `gate-file-unreadable` or `gate-review-report-invalid`. */
 export declare function readReviewReportFile(cwd: string, path: string): ParsedGateReviewReport;
-/** What one receipt by `actor` vouches for: itself as a human on a human grant, and each report it reviewed itself. */
-export declare function vouchedBy(actor: string, authorized: string | undefined, reports: ReadonlyArray<GateReviewReport>): KnownActors;
+/** What one receipt by `actor` vouches for: itself as a human on a human grant (excluding non-reviewer identities), and each independent report it reviewed itself. */
+export declare function vouchedBy(actor: string, authorized: string | undefined, reports: ReadonlyArray<GateReviewReport>, actorInfo?: GateActor): KnownActors;
 /**
  * The actors `issue`'s receipts vouch for on `gate`: each review-report's reviewer, with its
- * findings, on a receipt for `gate` that reviewer recorded; each human-grant receipt's actor; and
- * each refuted blocking/major finding backed by a server-stamped direct-root (`id === root_id`)
- * `review:endorse` `MandateStamp` on a passing `gate-receipt@v3` for `(issue, gate)`.
+ * findings, on a receipt for `gate` that independent reviewer recorded; each passing human-grant
+ * receipt's actor; and each refuted blocking/major finding backed by a server-stamped direct-root
+ * (`id === root_id`) `review:endorse` `MandateStamp` on a passing `gate-receipt@v3` for
+ * `(issue, gate)`.
  */
 export declare function knownActors(issue: string, gate: string, receipts: ReadonlyArray<GateReceipt>, also?: KnownActors): KnownActors;
 /** What became of a PASS/AMENDED artifact's copy. */
