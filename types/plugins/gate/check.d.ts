@@ -6,11 +6,11 @@
  *   an evidence digest that does not hold        → bad-digest        (fails)
  *   review-report evidence                       → blocking (public default with no reviews seam), or judged via reviews (blocking / drift / review-stale / pass)
  *   BLOCKING                                     → blocking          (fails)
+ *   SKIPPED stamped with a mandate (v3)          → skipped when `mandate.scope` matches `gate:skip` for `(gate, issue)`, else `unauthorized-skip` (fails)
  *   SKIPPED created at or after the org's prose cutover, not v3-stamped and not `repo:no-eris-yaml`
  *                                                → unauthorized-skip (fails)
  *   SKIPPED on a `doctrine:<posture>` grant      → skipped, or doctrine-stale when the posture no longer bears it out
  *   SKIPPED on `repo:no-eris-yaml`               → skipped, or doctrine-stale once the repo gains an eris.yaml
- *   SKIPPED stamped with a mandate (v3)          → skipped
  *   SKIPPED on another grant (or a v1 doctrine skip) → skipped
  *   SKIPPED with no grant                        → unauthorized-skip (fails)
  *   PASS/AMENDED, artifact not found anywhere    → unresolved        (fails)
@@ -103,9 +103,11 @@ export interface CheckInput {
     } | undefined;
     /** The issue's decoded receipts, which `knownActors` reads per gate; `checkGates` populates this from its listing. */
     readonly issueReceipts?: ReadonlyArray<GateReceipt> | undefined;
-    /** Whether the org has Mandate active (from `GET /v1/gates/receipts` `mandate_active`); under Mandate, prose human refutations fail closed. */
+    /** Map from each decoded receipt in `issueReceipts` to its store `created_at` timestamp (for per-receipt cutover checks). */
+    readonly receiptAt?: ReadonlyMap<GateReceipt, string> | undefined;
+    /** Whether the org has Mandate active (from `GET /v1/gates/receipts` `mandate_active`); under Mandate, prose human refutations and stale-review grants fail closed. */
     readonly mandateActive?: boolean | undefined;
-    /** The org's prose cutover instant (from `GET /v1/gates/receipts` `prose_cutover_at`): an unstamped skip created at or after it is unauthorized. */
+    /** The org's prose cutover instant (from `GET /v1/gates/receipts` `prose_cutover_at`): an unstamped skip, door-signoff, or review grant created at or after it fails closed. */
     readonly proseCutoverAt?: string | undefined;
     readonly now: Date;
     readonly asks?: {
@@ -131,7 +133,7 @@ export interface Judged {
 }
 type DigestCache = Map<string, AssetDigest>;
 /** What judging one issue's receipts reads: the store, git, the directory, the issue, and optional review-report config. */
-export type JudgeOn = Pick<CheckInput, "ep" | "g" | "cwd" | "issue" | "reviews" | "reviewSkills" | "requiredEffort" | "head" | "issueReceipts" | "mandateActive" | "proseCutoverAt"> & {
+export type JudgeOn = Pick<CheckInput, "ep" | "g" | "cwd" | "issue" | "reviews" | "reviewSkills" | "requiredEffort" | "head" | "issueReceipts" | "receiptAt" | "mandateActive" | "proseCutoverAt"> & {
     readonly warn?: ((line: string) => void) | undefined;
 };
 /** One check: its input plus what it has read so far. */
@@ -150,6 +152,11 @@ export interface Checking {
 }
 /** A listing's decoded receipts, failing closed on undecodable structured records or unparseable timestamps. */
 export declare const receiptsOfListing: (records: ReadonlyArray<ListedReceipt>, issue?: string) => GateReceipt[];
+/** A listing's decoded receipts paired with their store `created_at` timestamps; fails closed on undecodable rows or unparseable timestamps. */
+export declare function listingReceiptsWithAt(records: ReadonlyArray<ListedReceipt>, issue?: string): {
+    readonly receipts: GateReceipt[];
+    readonly receiptAt: ReadonlyMap<GateReceipt, string>;
+};
 /** Each gate's latest decoded receipt for `issue`, by the server's `created_at` UTC epoch ns (ties go to the later row); fails closed on undecodable rows or unparseable timestamps. */
 export declare function latestListingReceipts(records: ReadonlyArray<ListedReceipt>, issue: string): GateReceipt[];
 /** A copy's bytes when they decode to its recorded length and the artifact's sha256, else null. */
@@ -162,8 +169,27 @@ export declare function verifiedCopy(copy: GateArtifactCopy, sha256: string): Bu
 export declare function recordedBytes(ep: GatesEndpoint, g: Git, cwd: string, issue: string, artifact: GateArtifact, readRetry?: RetryOpts): Promise<Uint8Array | null>;
 /** The judged status, held to the gate's evidence shape (`shape.ts`) when it passes: a pass short of it reads `incomplete`. */
 export declare function statusOf(c: Checking, latest: Latest | undefined, doctrine: DoctrineRead | null): Promise<Judged>;
-/** Why a human sign-off receipt does not hold, or null: it exists, passes, and carries a human grant. */
-export declare function humanGrantGap(latest: Latest | undefined, status: GateStatus): string | null;
+export interface HumanGrantOptions {
+    /** Issue key the receipt must belong to (verified against `receipt.issue` and `mandate.scope`). */
+    readonly issue?: string | undefined;
+    /** Expected canonical Mandate scope for a v3 `MandateStamp` (e.g. `doorSignoffScope(door, issue)`). */
+    readonly expectedScope?: string | null | undefined;
+    /** Require a direct human passkey root (`mandate.id === mandate.root_id`) on the stamp (default: `true`). */
+    readonly directRootOnly?: boolean | undefined;
+    /** The org's prose cutover instant (`prose_cutover_at`): at or after it, un-stamped prose fails closed. */
+    readonly proseCutoverAt?: string | undefined;
+    /** Require a matching v3 `MandateStamp` regardless of `proseCutoverAt`. */
+    readonly requireMandate?: boolean | undefined;
+}
+/**
+ * Why a human sign-off receipt does not hold, or null: it exists, passes, matches `opts.issue`, and
+ * carries either a verified v3 `MandateStamp` matching `opts.expectedScope` (requiring a direct
+ * human passkey root `id === root_id` by default) or (before `opts.proseCutoverAt` and without
+ * `opts.requireMandate`) a prose human grant. A v3 receipt carrying a mismatched or delegated
+ * `mandate` stamp always fails closed (`mandate-scope-mismatch`), never falling back to prose
+ * `authorized`.
+ */
+export declare function humanGrantGap(latest: Latest | undefined, status: GateStatus, opts?: HumanGrantOptions): string | null;
 /** The issue's listing, re-read on `delays` until it holds every `expect` id, or `gate-receipt-unseen`. */
 export declare function readListing(input: Pick<CheckInput, "ep" | "issue" | "expect" | "expectDelaysMs" | "sleep" | "readRetry">): Promise<ReceiptListingRead>;
 /**

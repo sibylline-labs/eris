@@ -12,19 +12,26 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import {
   canonicalMandateScope,
+  doorSignoffScope,
   extractReviewEndorseFinding,
   formatReviewReport,
   GATE_RECEIPT_SCHEMA_V3,
   GATE_REVIEW_REPORT_SCHEMA,
+  type GateReceipt,
   type GateReviewFinding,
   type GateReviewReport,
+  gatesEndpoint,
   isGateReviewReportEvidence,
+  reviewReportDigest,
   sha256Hex,
   skillDigest,
 } from "eris/gates-contract";
 import type { GateReviews } from "eris/sdk";
+import { statusOf } from "../plugins/gate/check";
 import { gateHandler } from "../plugins/gate/gate";
+import { liveGit, memoReads } from "../plugins/gate/git";
 import type { GateDefaults } from "../plugins/gate/index";
+import { knownActors } from "../plugins/gate/record";
 import { CliExit } from "../src/cli/ts-verb";
 
 setDefaultTimeout(60_000);
@@ -953,5 +960,193 @@ describe("eris gate record --review-report --mandate", () => {
     const blockingV3Check = await run(checkArgs, {}, true, checkOpts);
     expect(blockingV3Check.rc).toBe(3);
     expect(blockingV3Check.stdout).toBe("adversarial-review\tblocking\tPASS\n");
+  });
+
+  // admits: integration: under mandate_active: true or at/after prose_cutover_at, review-stale must refuse un-stamped prose --authorized grants, reject delegated children and wrong scopes, and accept only a direct-root v3 door:signoff stamp for review-stale:<gate>.
+  it("retires prose review-stale approval under Mandate/cutover and requires a matching direct-root v3 door:signoff stamp", async () => {
+    const checkArgs = ["check", "--issue", ISSUE, "--gates", "adversarial-review", "--head-sha", "a".repeat(40), "--diff-sha256", "b".repeat(64)];
+    const staleReviews: GateReviews = {
+      skills: [SKILL_NAME],
+      freshness: () => ({
+        main: { skill: { sha256: "9".repeat(64), mainSha: "f".repeat(40) }, vocabulary: { sha256: VOCAB_SHA } },
+        classes: ["S1"],
+      }),
+    };
+    const checkOpts = { reviews: staleReviews };
+    const cleanPath = writeReport("stale-clean.md", makeEndorseReport({ findings: [] }));
+    const rec = await run(["record", "adversarial-review", "--issue", ISSUE, "--verdict", "PASS", "--review-report", cleanPath, "--authorized", "alice asked: accept stale"], SESSION_ENV);
+    expect(rec.rc).toBe(0);
+
+    // 1. Pre-Mandate, no cutover: prose --authorized accepts review-stale.
+    mandateActive = false;
+    proseCutoverAt = undefined;
+    const legacyOk = await run(checkArgs, {}, true, checkOpts);
+    expect({ rc: legacyOk.rc, stdout: legacyOk.stdout }).toEqual({ rc: 0, stdout: "adversarial-review\tpass\tPASS\n" });
+
+    // 2. Scheduled future prose_cutover_at with mandate_active: false: pre-cutover prose still passes.
+    proseCutoverAt = "2026-11-18T13:00:00.000Z";
+    const futureOk = await run(checkArgs, {}, true, checkOpts);
+    expect({ rc: futureOk.rc, stdout: futureOk.stdout }).toEqual({ rc: 0, stdout: "adversarial-review\tpass\tPASS\n" });
+
+    // 3. Past prose_cutover_at (even with mandate_active: false): prose fails closed as review-stale.
+    proseCutoverAt = "2026-11-18T11:00:00.000Z";
+    const postCutover = await run(checkArgs, {}, true, checkOpts);
+    expect({ rc: postCutover.rc, stdout: postCutover.stdout }).toEqual({ rc: 3, stdout: "adversarial-review\treview-stale\tPASS\n" });
+    expect(postCutover.stderr).toContain("prose approval is retired under Mandate");
+
+    // 4. mandate_active: true (even with prose_cutover_at unset): prose fails closed as review-stale.
+    proseCutoverAt = undefined;
+    mandateActive = true;
+    const underMandate = await run(checkArgs, {}, true, checkOpts);
+    expect({ rc: underMandate.rc, stdout: underMandate.stdout }).toEqual({ rc: 3, stdout: "adversarial-review\treview-stale\tPASS\n" });
+
+    // 5. Server-stamped v3 receipts on review-stale: delegated child, wrong gate, wrong issue, and review:endorse fail closed; direct-root door:signoff for review-stale:<gate> passes without prose.
+    const row = store[ISSUE]![0]!;
+    const rootId = "01JZ8K3M4N5P6Q7R8S9T0V1W3R";
+    const childId = "01JZ8K3M4N5P6Q7R8S9T0V1W3C";
+    const useId = "01JZ8K3M4N5P6Q7R8S9T0V1W99";
+    const validScope = doorSignoffScope("review-stale:adversarial-review", ISSUE)!;
+    const stampBase = { id: rootId, use_id: useId, root_id: rootId, scope: validScope, chain_digest: "A".repeat(43), attestation: "aa.bb.cc" };
+    const { authorized: _drop, ...unstampedPayload } = row.payload;
+
+    for (const [label, badStamp] of [
+      ["delegated child", { ...stampBase, id: childId }],
+      ["wrong gate", { ...stampBase, scope: doorSignoffScope("review-stale:plan-review", ISSUE)! }],
+      ["wrong issue", { ...stampBase, scope: doorSignoffScope("review-stale:adversarial-review", OTHER_ISSUE)! }],
+      ["merge door stamp", { ...stampBase, scope: doorSignoffScope("merge", ISSUE)! }],
+      ["review:endorse stamp", { ...stampBase, scope: ENDORSE_SCOPE }],
+    ] as const) {
+      row.payload = { ...row.payload, schema: GATE_RECEIPT_SCHEMA_V3, mandate: badStamp };
+      const r = await run(checkArgs, {}, true, checkOpts);
+      expect([label, r.rc, r.stdout]).toEqual([label, 3, "adversarial-review\treview-stale\tPASS\n"]);
+    }
+
+    row.payload = { ...unstampedPayload, schema: GATE_RECEIPT_SCHEMA_V3, mandate: stampBase };
+    const stampedOk = await run(checkArgs, {}, true, checkOpts);
+    expect({ rc: stampedOk.rc, stdout: stampedOk.stdout }).toEqual({ rc: 0, stdout: "adversarial-review\tpass\tPASS\n" });
+    expect(stampedOk.stderr).toContain(`accepted by mandate ${rootId}`);
+    expect(stampedOk.stderr).not.toContain("undefined");
+  });
+
+  // admits: integration: AU6 scheduled future prose_cutover_at must align review-report refutation enforcement with server created_at >= prose_cutover_at and prevent post-cutover prose human-grant receipts from retroactively vouching older pre-cutover reports.
+  it("aligns review-report refutation cutover with server created_at >= prose_cutover_at and blocks post-cutover human-grant vouching", async () => {
+    const checkArgs = ["check", "--issue", ISSUE, "--gates", "adversarial-review", "--head-sha", "a".repeat(40), "--diff-sha256", "b".repeat(64)];
+    const checkOpts = { reviews: freshReviews };
+
+    // Record human grant at 12:00:00Z and refuted review-report at 12:00:01Z.
+    const humanGrant = await run([
+      "record",
+      "plan-review",
+      "--issue",
+      ISSUE,
+      "--verdict",
+      "PASS",
+      "--artifact",
+      "plan.md",
+      "--actor",
+      "human@example.com",
+      "--authorized",
+      "alice asked: endorse refutation",
+    ]);
+    expect(humanGrant.rc).toBe(0);
+    const humanReportPath = writeReport("au6-refuted.md", makeEndorseReport({ findings: [makeEndorseFinding({ agreed_by: ["human@example.com"] })] }));
+    const humanRec = await run(["record", "adversarial-review", "--issue", ISSUE, "--verdict", "PASS", "--review-report", humanReportPath], SESSION_ENV);
+    expect(humanRec.rc).toBe(0);
+
+    // 1. Scheduled future cutover (13:00:00Z > 12:00:01Z) with mandate_active: false -> pre-cutover refutation passes!
+    mandateActive = false;
+    proseCutoverAt = "2026-11-18T13:00:00.000Z";
+    const beforeCutover = await run(checkArgs, {}, true, checkOpts);
+    expect({ rc: beforeCutover.rc, stdout: beforeCutover.stdout }).toEqual({ rc: 0, stdout: "adversarial-review\tpass\tPASS\n" });
+
+    // 2. Exact boundary cutover (12:00:01Z == review created_at) -> fails closed!
+    proseCutoverAt = store[ISSUE]![1]!.created_at;
+    const atCutover = await run(checkArgs, {}, true, checkOpts);
+    expect({ rc: atCutover.rc, stdout: atCutover.stdout }).toEqual({ rc: 3, stdout: "adversarial-review\tblocking\tPASS\n" });
+
+    // 3. Retroactive attack: review created BEFORE cutover (12:00:01Z < 12:00:10Z), human-grant receipt created AT/AFTER cutover (12:00:15Z >= 12:00:10Z) -> blocked!
+    store[ISSUE]![0]!.created_at = "2026-11-18T12:00:15.000Z";
+    proseCutoverAt = "2026-11-18T12:00:10.000Z";
+    const retroactive = await run(checkArgs, {}, true, checkOpts);
+    expect({ rc: retroactive.rc, stdout: retroactive.stdout }).toEqual({ rc: 3, stdout: "adversarial-review\tblocking\tPASS\n" });
+
+    // 4. mandate_active: true stays enforced even when prose_cutover_at is in the future (scheduling cutover never weakens mandate_active).
+    store[ISSUE]![0]!.created_at = "2026-11-18T12:00:00.000Z";
+    mandateActive = true;
+    proseCutoverAt = "2026-11-18T13:00:00.000Z";
+    const mandateFuture = await run(checkArgs, {}, true, checkOpts);
+    expect({ rc: mandateFuture.rc, stdout: mandateFuture.stdout }).toEqual({ rc: 3, stdout: "adversarial-review\tblocking\tPASS\n" });
+
+    // 5. recordGate ambient ERIS_MANDATE respects future prose_cutover_at when mandate_active: false (does not spend mandate before cutover),
+    //    and flips to enforced when any prior server created_at is already at/after prose_cutover_at (even if local clock run.now is skewed behind).
+    mandateActive = false;
+    proseCutoverAt = "2026-11-18T13:00:00.000Z";
+    const usesBefore = uses.length;
+    const recPreCutover = await run(["record", "adversarial-review", "--issue", ISSUE, "--review-report", humanReportPath], { ...SESSION_ENV, ERIS_MANDATE: HANDLE_ROOT });
+    expect(recPreCutover.rc).toBe(0);
+    expect(uses.length).toBe(usesBefore);
+
+    // Server clock already past cutover (prior receipt created_at >= proseCutoverAt) while local NOW (12:00:00Z) is behind -> spends ambient ERIS_MANDATE!
+    proseCutoverAt = "2026-11-18T12:00:01.000Z";
+    store[ISSUE]![0]!.created_at = "2026-11-18T12:00:00.000Z";
+    store[ISSUE]![1]!.created_at = "2026-11-18T12:00:02.000Z";
+    const recSkewed = await run(["record", "adversarial-review", "--issue", ISSUE, "--review-report", humanReportPath], { ...SESSION_ENV, ERIS_MANDATE: HANDLE_ROOT });
+    expect(recSkewed.rc).toBe(0);
+    expect(uses.length).toBe(usesBefore + 1);
+
+    // 6. Direct statusOf with proseCutoverAt set and receiptAt omitted fails closed (never falls back to client recorded_at); knownActors rejects malformed v3 stamps with empty ULIDs.
+    const ep = gatesEndpoint(`http://127.0.0.1:${server.port}`, LOGIN);
+    if (!ep.ok) throw new Error(ep.failure.what);
+    const backdatedHuman = {
+      schema: "gate-receipt@v2" as const,
+      gate: "plan-review",
+      issue: ISSUE,
+      verdict: "PASS" as const,
+      artifact: { _tag: "file" as const, path: join(workdir, "plan.md"), sha256: sha256Hex("# plan\n") },
+      authorized: "alice asked: endorse",
+      actor: "human@example.com",
+      evidence: [],
+      recorded_at: "2026-11-18T11:00:00.000Z",
+    };
+    const rep = makeEndorseReport({ findings: [makeEndorseFinding({ agreed_by: ["human@example.com"] })] });
+    const repSha = reviewReportDigest(rep, "Reviewed.");
+    const reviewReceipt = {
+      schema: "gate-receipt@v2" as const,
+      gate: "adversarial-review",
+      issue: ISSUE,
+      verdict: "PASS" as const,
+      artifact: { _tag: "file" as const, path: humanReportPath, sha256: sha256Hex(formatReviewReport(rep, "Reviewed.")) },
+      actor: SESSION,
+      evidence: [{ kind: "review-report" as const, name: "au6-refuted.md", report: rep, body: "Reviewed.", sha256: repSha }],
+      recorded_at: "2026-11-18T12:00:01.000Z",
+    };
+    const noReceiptAt = await statusOf(
+      {
+        input: {
+          ep: ep.value,
+          g: memoReads(liveGit({ PATH: process.env.PATH, HOME: home })),
+          cwd: workdir,
+          issue: ISSUE,
+          reviews: freshReviews,
+          head: { headSha: "a".repeat(40), diffSha256: "b".repeat(64) },
+          issueReceipts: [backdatedHuman],
+          mandateActive: false,
+          proseCutoverAt: "2026-11-18T13:00:00.000Z",
+        },
+        digests: new Map(),
+        fresh: new Map(),
+        gitRepos: [],
+      },
+      { receipt: reviewReceipt, version: "v2", at: "2026-11-18T12:00:01.000Z" },
+      null,
+    );
+    expect(noReceiptAt.status).toBe("blocking");
+
+    const malformedEndorse = {
+      ...reviewReceipt,
+      schema: GATE_RECEIPT_SCHEMA_V3,
+      mandate: { id: "", use_id: "bad", root_id: "", scope: ENDORSE_SCOPE, chain_digest: "bad", attestation: "bad" },
+    } as unknown as GateReceipt;
+    expect(knownActors(ISSUE, "adversarial-review", [malformedEndorse]).endorsed).toBeUndefined();
   });
 });

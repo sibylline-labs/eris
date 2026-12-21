@@ -55,6 +55,8 @@ export interface KnownActorsOptions {
     readonly reviewSkills?: ReadonlyArray<string> | undefined;
     /** When supplied, prior review-report receipts vouch into `reviewed` only if their effort meets the bar. */
     readonly requiredEffort?: GateReviewEffort | undefined;
+    /** When supplied, a passing receipt vouches into `humans` only when this predicate admits it (e.g. pre-cutover check). */
+    readonly humanGrantAllowed?: ((receipt: GateReceipt) => boolean) | undefined;
 }
 /**
  * The actors `issue`'s receipts vouch for on `gate`: each digest-verified review-report's reviewer,
