@@ -1064,4 +1064,208 @@ describe("gate record --review-report, gate check, and gatePlugin({ reviews }) s
       }),
     ).toBe("unlocked");
   });
+
+  // admits: integration: a review-report recorded against HEAD's monotone-tighter vocabulary must pass check and checkUnlock (while @governance still requires human sign-off), and fail closed on missing new class, stale skill, wider edit, moved main, mismatched base blob, and symlinked vocabulary.
+  it("judges monotone-tighter HEAD vocabulary against HEAD while failing closed on wider, moved, missing-class, stale-skill, mismatched-base, and symlink cases", async () => {
+    const slug = "example-org/tighter-vocab";
+    const surfacesYaml = [
+      "surfaces:",
+      "  secrets:",
+      "    paths:",
+      "      - src/secrets/**",
+      `    class_taxonomy: ${VOCAB_PATH}`,
+      "    one_way_unlock:",
+      "      merge: [adversarial-review:high]",
+      `    ledger: ${LEDGER}`,
+      "    change_budget: 2",
+      "review_skills:",
+      `  ${SKILL_NAME}:`,
+      "    checklist: SKILL.md",
+      "",
+    ].join("\n");
+    const { dir, baseSha } = makeRepo(slug, {
+      ".claude/surfaces.yml": surfacesYaml,
+      [VOCAB_PATH]: VOCAB_MD,
+      "src/secrets/token.ts": "export const k = 1;\n",
+    });
+    git(dir, "checkout", "-q", "-b", "feat/tighter-vocab");
+    const tighterVocab = `${VOCAB_MD}\n## S4 — Extra class\nA tighter check.\n`;
+    const tighterSha = sha256Hex(tighterVocab);
+    write(dir, VOCAB_PATH, tighterVocab);
+    write(dir, "src/secrets/token.ts", "export const k = 2;\n");
+    git(dir, "add", VOCAB_PATH, "src/secrets/token.ts");
+    git(dir, "commit", "-q", "-m", "add S4 class");
+    const headSha = git(dir, "rev-parse", "HEAD");
+    const prDiffSha = diffDigest(dir, baseSha, headSha);
+
+    const seed = (issue: string, payload: Record<string, unknown>) => {
+      (store[issue] ??= []).push({
+        comment_id: `c-${clock}`,
+        created_at: new Date(Date.UTC(2026, 10, 20, 9, 0, clock++)).toISOString(),
+        marker_version: "v2",
+        payload: {
+          schema: "gate-receipt@v2",
+          issue,
+          verdict: "PASS",
+          artifact: { _tag: "git", repo: slug, ref: "feat/tighter-vocab", commit: headSha, path: "src/secrets/token.ts", sha256: sha256Hex("export const k = 2;\n") },
+          actor: "session:reviewer-1",
+          evidence: [],
+          recorded_at: "2026-11-20T09:00:00.000Z",
+          ...payload,
+        },
+      });
+    };
+    const seedReview = (report: GateReviewReport) => {
+      seed(ISSUE, {
+        gate: "adversarial-review",
+        evidence: [{ kind: "review-report", name: "review.md", report, sha256: reviewReportDigest(report) }],
+      });
+    };
+    seed(LEDGER, { gate: "audit-surfaces", artifact: { _tag: "git", repo: slug, ref: "main", commit: baseSha, path: ".claude/surfaces.yml", sha256: sha256Hex(surfacesYaml) } });
+    seed(LEDGER, { gate: "unlocked-merge", evidence: [{ kind: "text", content: `issue: ${ISSUE} head: ${headSha}`, sha256: sha256Hex(`issue: ${ISSUE} head: ${headSha}`) }] });
+    seed(ISSUE, { gate: "posture-check" });
+
+    const headReport = makeReport({
+      target: { repo: slug, pr: 12, head_sha: headSha, diff_sha256: prDiffSha },
+      reviewer: { ...makeReport().reviewer, vocabulary: { path: VOCAB_PATH, sha256: tighterSha } },
+      classes_checked: ["S1", "S2", "S3", "S4"],
+    });
+    seedReview(headReport);
+
+    // Tighter HEAD vocabulary passes gate check.
+    const okCheck = await runGate(["check", "--issue", ISSUE, "--gates", "adversarial-review", "--head-sha", headSha], {
+      cwd: dir,
+      defaults: { reviews: freshReviews() },
+    });
+    expect({ code: okCheck.code, out: okCheck.out, err: okCheck.err }).toEqual({ code: 0, out: "adversarial-review\tpass\tPASS\n", err: "" });
+
+    // checkUnlock marks adversarial-review PASS while @governance still enforces human sign-off.
+    const { gatesEndpoint, readDoctrine } = await import("eris/gates-contract");
+    const ep = gatesEndpoint(`http://127.0.0.1:${server.port}`, LOGIN);
+    expect(ep.ok).toBe(true);
+    if (!ep.ok) return;
+    const runUnlock = async (base: string, reviews = freshReviews()) => {
+      const out: string[] = [];
+      let err: GateFailure | undefined;
+      try {
+        await checkUnlock({
+          ep: ep.value,
+          issue: ISSUE,
+          action: "merge",
+          base,
+          headSha,
+          registry: ".claude/surfaces.yml",
+          cwd: dir,
+          g: memoReads(liveGit({ HOME: home, PATH: process.env.PATH, GIT_CEILING_DIRECTORIES: sandbox })),
+          doctrine: { file: "doctrine.md", read: readDoctrine("active: auto\n\n## auto\n\nAuto posture.\n\n```yaml\npolicy:\n  signoff:\n    unlock: on\n```\n") },
+          reviews,
+          now: new Date("2026-11-20T10:00:00.000Z"),
+          readRetry: { delaysMs: [], maxWaitMs: 0, sleep: async () => {}, jitter: () => 0 },
+          out: (l) => out.push(l),
+          warn: () => {},
+        });
+      } catch (e) {
+        if (e instanceof GateFailure) err = e;
+        else throw e;
+      }
+      return { out, err };
+    };
+    const unlockRes = await runUnlock("origin/main");
+    expect(unlockRes.out).toContain(`@governance\t${VOCAB_PATH}`);
+    expect(unlockRes.out).toContain("adversarial-review:high\tpass\tPASS");
+    expect(unlockRes.out).toContain("@unlock\thuman\tmerge");
+    expect(unlockRes.err?.failure.what).toContain("governance:");
+    expect(unlockRes.err?.failure.what).not.toContain("review-stale");
+
+    // Stale review skill on main still fails review-stale even when vocabulary is tighter.
+    const staleSkill = await runGate(["check", "--issue", ISSUE, "--gates", "adversarial-review", "--head-sha", headSha], {
+      cwd: dir,
+      defaults: { reviews: freshReviews({ main: { skill: { sha256: "9".repeat(64), mainSha: "e".repeat(40) }, vocabulary: { sha256: VOCAB_SHA } } }) },
+    });
+    expect(staleSkill.code).toBe(3);
+    expect(staleSkill.out).toBe("adversarial-review\treview-stale\tPASS\n");
+    expect(staleSkill.err).toContain("review skill");
+
+    // Mismatched base blob (main moved past baseSha while reviews.freshness reports moved main sha) stays review-stale.
+    const movedVocab = `${VOCAB_MD}\n## S5 — Moved main\nAdded on main.\n`;
+    const movedSha = sha256Hex(movedVocab);
+    const mismatchBase = await runGate(["check", "--issue", ISSUE, "--gates", "adversarial-review", "--head-sha", headSha], {
+      cwd: dir,
+      defaults: { reviews: freshReviews({ main: { skill: { sha256: SKILL_SHA, mainSha: HARNESS_SHA }, vocabulary: { sha256: movedSha } } }) },
+    });
+    expect(mismatchBase.code).toBe(3);
+    expect(mismatchBase.out).toBe("adversarial-review\treview-stale\tPASS\n");
+
+    // origin/main actually moved to add S5 while HEAD only has S4 -> classifyClasses returns wider -> review-stale.
+    git(dir, "checkout", "-q", "-b", "temp-main", baseSha);
+    write(dir, VOCAB_PATH, movedVocab);
+    git(dir, "add", VOCAB_PATH);
+    git(dir, "commit", "-q", "-m", "main adds S5");
+    const movedMainSha = git(dir, "rev-parse", "HEAD");
+    git(dir, "update-ref", "refs/remotes/origin/main", movedMainSha);
+    git(dir, "checkout", "-q", "feat/tighter-vocab");
+    const movedMain = await runGate(["check", "--issue", ISSUE, "--gates", "adversarial-review", "--head-sha", headSha], {
+      cwd: dir,
+      defaults: { reviews: freshReviews({ main: { skill: { sha256: SKILL_SHA, mainSha: HARNESS_SHA }, vocabulary: { sha256: movedSha } } }) },
+    });
+    expect(movedMain.code).toBe(3);
+    expect(movedMain.out).toBe("adversarial-review\treview-stale\tPASS\n");
+    git(dir, "update-ref", "refs/remotes/origin/main", baseSha);
+
+    // Review missing the newly added S4 class fails blocking (missing-classes).
+    seedReview(makeReport({
+      target: { repo: slug, pr: 12, head_sha: headSha, diff_sha256: prDiffSha },
+      reviewer: { ...makeReport().reviewer, vocabulary: { path: VOCAB_PATH, sha256: tighterSha } },
+      classes_checked: ["S1", "S2", "S3"],
+    }));
+    const missingNewClass = await runGate(["check", "--issue", ISSUE, "--gates", "adversarial-review", "--head-sha", headSha], {
+      cwd: dir,
+      defaults: { reviews: freshReviews() },
+    });
+    expect(missingNewClass.code).toBe(3);
+    expect(missingNewClass.out).toBe("adversarial-review\tblocking\tPASS\n");
+    expect(missingNewClass.err).toContain("S4");
+
+    // Wider vocabulary edit (modifies existing class body while keeping S1..S3) stays review-stale.
+    const widerVocab = `${VOCAB_MD}Extra note inside S3.\n`;
+    const widerSha = sha256Hex(widerVocab);
+    write(dir, VOCAB_PATH, widerVocab);
+    git(dir, "add", VOCAB_PATH);
+    git(dir, "commit", "-q", "-m", "wider edit");
+    const widerHead = git(dir, "rev-parse", "HEAD");
+    seedReview(makeReport({
+      target: { repo: slug, pr: 12, head_sha: widerHead, diff_sha256: diffDigest(dir, baseSha, widerHead) },
+      reviewer: { ...makeReport().reviewer, vocabulary: { path: VOCAB_PATH, sha256: widerSha } },
+      classes_checked: ["S1", "S2", "S3"],
+    }));
+    const widerCheck = await runGate(["check", "--issue", ISSUE, "--gates", "adversarial-review", "--head-sha", widerHead], {
+      cwd: dir,
+      defaults: { reviews: freshReviews() },
+    });
+    expect(widerCheck.code).toBe(3);
+    expect(widerCheck.out).toBe("adversarial-review\treview-stale\tPASS\n");
+
+    // Symlinked vocabulary file on HEAD stays review-stale.
+    git(dir, "checkout", "-q", "-b", "feat/symlink-vocab", baseSha);
+    write(dir, "other.md", tighterVocab);
+    git(dir, "rm", "-q", VOCAB_PATH);
+    git(dir, "add", "other.md");
+    mkdirSync(join(dir, "docs", "vocabulary"), { recursive: true });
+    const { symlinkSync } = await import("node:fs");
+    symlinkSync("../../other.md", join(dir, VOCAB_PATH));
+    git(dir, "add", VOCAB_PATH);
+    git(dir, "commit", "-q", "-m", "symlink vocab");
+    const symHead = git(dir, "rev-parse", "HEAD");
+    seedReview(makeReport({
+      target: { repo: slug, pr: 12, head_sha: symHead, diff_sha256: diffDigest(dir, baseSha, symHead) },
+      reviewer: { ...makeReport().reviewer, vocabulary: { path: VOCAB_PATH, sha256: tighterSha } },
+      classes_checked: ["S1", "S2", "S3", "S4"],
+    }));
+    const symCheck = await runGate(["check", "--issue", ISSUE, "--gates", "adversarial-review", "--head-sha", symHead], {
+      cwd: dir,
+      defaults: { reviews: freshReviews() },
+    });
+    expect(symCheck.code).toBe(3);
+    expect(symCheck.out).toBe("adversarial-review\treview-stale\tPASS\n");
+  });
 });

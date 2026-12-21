@@ -4,7 +4,7 @@
  * runners, what a PR body cites) belongs in the org's loop body, never in this header.
  *
  * Header order: `Loop <slug> · target issue <ISSUE>`, then `Yak:`, `Report to:`, `Caller:`, `Model:`,
- * `Repo:` (when `repo.session_root` starts the session outside the repo), `Stack on:` (`--stack-on`), `Context:`, `Claim:` (each when given), then the `Hand-back:` line, the lines a build supplies
+ * `Repo:` (when `repo.session_root` starts the session outside the repo), `Stack on:` (`--stack-on`), `Context:`, `Profile:` (when derived from issue receipts and doctrine), `Claim:` (each when given), then the `Hand-back:` line, the lines a build supplies
  * (`LoopDefaults.promptLines`, none in this build), a blank line, and the body. The build's lines come
  * after the `Hand-back:` line, so the generic contract reads the same whatever a build adds, and they
  * count toward the prompt's cap.
@@ -21,6 +21,8 @@ export interface ComposePromptInput {
     readonly issue: string;
     readonly body: string;
     readonly context?: string | undefined;
+    /** The derived effective work profile (without the leading `Profile: ` prefix), when computed from issue receipts and doctrine. */
+    readonly profile?: string | undefined;
     readonly yak?: string | undefined;
     readonly reportTo?: string | undefined;
     readonly caller?: string | undefined;

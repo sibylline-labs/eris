@@ -343,6 +343,7 @@ Model: <model>                             (--model)
 Repo: <--cwd> — this session starts in <root> (repo.session_root); do the issue's work in the repo.
 Stack on: #<n> <url> — branch from origin/<head>, open your PR with `gh pr create --base <head>`, ... (--stack-on)
 Context: <one line>                        (--context)
+Profile: <spine|deep> — <reason>           (when the body pins spine and doctrine escalate_on names a U-class)
 Claim: <id> — this loop holds <ISSUE>'s claim until its hand-back.
 Hand-back: post your hand-back once, with `eris loop hand-back <ISSUE> --claim <id> [--report-to <KEY>] < <file>` (the body on stdin): ...
 ```

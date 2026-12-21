@@ -22,3 +22,4 @@ zsh
 git
 script
 npm
+# EXEMPT: gates -- Composable Gates v2 CLI (sibylline-labs/gates-action) is not published to npm; ci.yml installs it in the bun job via SHA-256-verified download and local runs resolve PATH, GATES_BIN, or sibling gates-action/dist/gates.mjs
