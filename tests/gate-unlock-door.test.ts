@@ -234,8 +234,17 @@ async function unlock(
   for (const r of opts.ledger ?? []) put(LEDGER, r);
   const ep = gatesEndpoint(`http://127.0.0.1:${server.port}`, LOGIN);
   if (!ep.ok) throw new Error(ep.failure.what);
-  const g = memoReads(liveGit({ HOME: home, PATH: process.env.PATH, GIT_CEILING_DIRECTORIES: sandbox, ERIS_CLONES_FILE: join(home, "none.json") }));
   const headSha = opts.headSha ?? git(cwd, "rev-parse", "HEAD");
+  const baseGit = liveGit({ HOME: home, PATH: process.env.PATH, GIT_CEILING_DIRECTORIES: sandbox, ERIS_CLONES_FILE: join(home, "none.json") });
+  const g = memoReads({
+    env: baseGit.env,
+    run: (argv, runOpts) => {
+      if (argv[0] === "gh" && argv[1] === "pr" && argv[2] === "view") {
+        return Promise.resolve({ kind: "ok" as const, code: 0, stdout: Buffer.from(JSON.stringify({ headRefOid: headSha })), stderr: Buffer.alloc(0) });
+      }
+      return baseGit.run(argv, runOpts);
+    },
+  });
   const base = opts.base ?? "main";
   const doctrineText = opts.doctrineText ?? POSTURE();
   let stdout = "";
