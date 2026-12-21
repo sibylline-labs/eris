@@ -173,7 +173,8 @@ scripts/build.ts        # `bun scripts/build.ts` → dist/eris-<os>-<arch> (giti
                         #   through src/build.ts; exports its options as BUILD
 scripts/emit-types.ts   # `bun run emit-types` → types/: emits .d.ts declarations for all `exports` targets
 types/                  # emitted .d.ts declarations shipped in npm tarballs and git deps (`--check` in tests/package.test.ts)
-.github/workflows/      # ci.yml (the PR gates, the npm tarball's install-and-run included) · release.yml (tag → build, oracle, publish, npm)
+.github/workflows/      # ci.yml (the PR gates, including gates-action@v2 and npm tarball install) · release.yml (tag → build, oracle, publish, npm)
+gates.yaml              # Composable Gates v2 (`gates-policy@2`) surface policy for the public `auth` risk surface
 sgconfig.yml            # the code-quality rules over eris's OWN source (ruleDirs: rules; cases in rule-tests/):
 rules/                  #   adhoc-argv-parse (one argv parser), env-read-own-property(-plugin) (env names
 rule-tests/             #   are read through readEnv), plugin-manifest-lazy-handlers + plugin-imports-sdk-only
@@ -188,5 +189,5 @@ tests/                  # `bun test ./tests` — the whole suite. helpers/blackb
                         #   on loopback, for eris update; helpers/socrates-fake.ts is a fake Socrates endpoint
                         #   (the SocratesDeps.fetch seam) and a temp HOME, for the socrates verbs; helpers/loopback.ts records requests for the asks,
                         #   mandate and org-skills suites, and helpers/bus-hub.ts is a loopback bus hub
-docs/                   # ARCHITECTURE.md, OUTPUT-CONTRACT.md, ERRORS.md, the verb docs, dev/
+docs/                   # ARCHITECTURE.md, OUTPUT-CONTRACT.md, ERRORS.md, the verb docs, dev/ (including dev/surfaces/{secrets,auth}.md)
 ```

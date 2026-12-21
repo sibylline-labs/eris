@@ -252,3 +252,30 @@ jobs:
           console.log("resolved eris/sdk, eris/yak-contract and eris/yak-redact", YAKS_CONTRACT_VERSION);
           TS
           bun check.ts
+
+  gates:
+    name: gates (Composable Gates v2)
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+          package-manager-cache: false
+
+      - uses: sibylline-labs/gates-action@0c2e34ecf4900f0005bcc3454a0a553a6aee8689 # v2.1.1
+        id: gates
+        with:
+          policy: gates.yaml
+          base-ref: ${{ github.event.pull_request.base.sha }}
+
+      - name: Verify attestation bundle
+        run: |
+          test "${{ steps.gates.outputs.verdict }}" = "pass"
+          test -n "${{ steps.gates.outputs.attestations-sha }}"

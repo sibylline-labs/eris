@@ -1,0 +1,55 @@
+# Composable Gates v2 policy for sibylline-labs/eris (`gates-policy@2`).
+# Pattern-class taxonomy for the `auth` risk surface: docs/dev/surfaces/auth.md
+
+schema: gates-policy@2
+
+rules:
+  # Tier-1 authorization surface: the modules that decide whether an agent may
+  # pass a one-way door without a human, evaluate review/remediation bars, enforce
+  # human-only grants, or classify monotone governance changes.
+  - id: auth
+    when:
+      paths:
+        # One-way unlock decision, human door-signoff checks, hard rules, qualifiers
+        - plugins/gate/unlock.ts
+        # Hosted CI routing, allowlists, and posture evaluation
+        - plugins/gate/ci.ts
+        # Surface lock state, change budget counting, and unlocked announcements
+        - plugins/gate/ledger.ts
+        # Kill switch write path and human-grant check
+        - plugins/gate/surface-lock.ts
+        # Monotone bar git reader and CLI/CI judge
+        - plugins/gate/monotone.ts
+        # Remediation loop judging, surface bar, and bounded round runner
+        - plugins/gate/remediate.ts
+        - plugins/gate/remediate-run.ts
+        # Surface resolution and registry loader
+        - plugins/gate/surfaces.ts
+        - plugins/gate/registry.ts
+        # Pure authorization, grant, review, remediation, monotone, and routing contracts
+        - packages/gates-contract/src/review-report.ts
+        - packages/gates-contract/src/remediate.ts
+        - packages/gates-contract/src/signoff.ts
+        - packages/gates-contract/src/grants.ts
+        - packages/gates-contract/src/active.ts
+        - packages/gates-contract/src/surfaces-eval.ts
+        - packages/gates-contract/src/surfaces.ts
+        - packages/gates-contract/src/monotone.ts
+        - packages/gates-contract/src/routing.ts
+        - packages/gates-contract/src/ratchet.ts
+    require:
+      - receipt: audit-surfaces
+        allow_skipped: false
+      - receipt: adversarial-review
+        allow_skipped: false
+
+  # Explicit surface-tag match (`--surface auth`) enforces the same bar.
+  - id: auth-tag
+    when:
+      surface:
+        - auth
+    require:
+      - receipt: audit-surfaces
+        allow_skipped: false
+      - receipt: adversarial-review
+        allow_skipped: false
