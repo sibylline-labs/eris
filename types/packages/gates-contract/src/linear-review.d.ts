@@ -9,8 +9,9 @@
  * place, so its `updatedAt` says when it last changed.
  *
  * Invariants:
- *  - `completed` is returned only for a decoded, validated payload whose `headSha` is the target head;
- *    a review of another head is never a pass (`not-requested`, or `in-progress` while a trigger waits).
+ *  - `completed` is returned only for a decoded, validated payload whose `headSha` is the target head,
+ *    whose `runState` is absent or `"completed"`, and whose comment body carries no `review-stopped.svg`
+ *    badge; a review of another head is never a pass (`not-requested`, or `in-progress` while a trigger waits).
  *  - The visible `**Linear Review** · N open` header, when present, must equal `findings.length`.
  *  - A sourceMetadata payload without a `pullRequestReviewMetadata` key belongs to some other Linear
  *    Agent comment and is skipped, as a comment with no payload is.

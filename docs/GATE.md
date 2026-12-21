@@ -344,8 +344,9 @@ human, against `.claude/surfaces.yml` at the merge-base of `--base` (default `or
 - `--pr <N>` resolves PR `#<N>`'s head commit through `gh` against the checkout's `origin` remote and
   refuses (`gate-unlock-unresolved`, exit 3) if `gh` fails, `--head-sha` disagrees, or `HEAD` is
   neither the PR head nor the clean two-parent merge of `--base` and the PR head — so running from an
-  unrelated branch never answers `@unlock not-needed`. It also names the pull request in a
-  `linear-review` dispatch row (`<N>` when absent).
+  unrelated branch never answers `@unlock not-needed`. It is required when an external PR-scoped review
+  gate (`linear-review`) sits in the bar so PR-number binding is verified, and it names the pull request
+  in a `linear-review` dispatch row (`<N>` when absent).
 
 #### Doors a surface links (`entrypoints:`)
 
@@ -385,10 +386,10 @@ A bar gate may be an external review: `linear-review` (or `linear-review:clean`)
 `one_way_unlock.<action>` or the posture's `signoff.raise`. Its evidence is a review a third party
 ran, so it carries no `review-report@1` and is never judged as one. It passes when its latest
 receipt passes (`:clean` needs `PASS`; any other qualifier, such as `:max`, never passes) and is
-bound to the head through its one `pr: <N> @ <sha>` evidence line: the sha is the head, or an
-ancestor with only gate notes changed since, and when `--pr <N>` is supplied the receipt's PR number
-must match `<N>`. A receipt with no such line, two that differ, or a different PR number reads
-`stale-head` (and a receipt for a different PR re-dispatches `linear-review` for `--pr <N>`).
+bound to the head and pull request through its one `pr: <N> @ <sha>` evidence line: the sha is the head,
+or an ancestor with only gate notes changed since, and `--pr <N>` must be supplied and match the receipt's
+PR number. A receipt with no such line, two that differ, an omitted `--pr <N>`, or a different PR number
+reads `stale-head` (and a receipt for a different PR re-dispatches `linear-review` for `--pr <N>`).
 
 On a one-way merge whose bar holds `linear-review` without a passing head-bound receipt, the human
 path prints `@dispatch\tlinear-review\teris gate linear-review --issue <KEY> --pr <N>` beside any
@@ -502,7 +503,8 @@ receipt on it. Its `remediate-round` evidence item holds the round as JSON
 every round's report (comment, head, reviewer, author, open findings), and
 records a `remediate` `BLOCKING` receipt on it. Only a later `remediate` `PASS`
 with a non-doctrine `--authorized` grant clears it: a bare or doctrine-granted
-`PASS`, or a later launch receipt, leaves it standing. One caller at a time holds
+`PASS`, or a later launch receipt, leaves it standing, and any subsequent
+`remediate` `BLOCKING` opens a new uncleared hand-off. One caller at a time holds
 `<git-common-dir>/eris/remediate-<KEY>.lock` from planning to recording, so two
 callers in one clone never launch one round twice. A lock older than 10 minutes
 is taken over. A round whose launch returned a session is always recorded, with
@@ -514,6 +516,12 @@ When the issue has any `remediate` receipt, `eris gate check` prints
 `@remediate <ok|pending|violated|hand-off> round <n>/<max>`. `violated` and
 `hand-off` fail the check. `violated` means one of these:
 
+- a receipt carries an unparseable `created_at` timestamp or an invalid
+  `remediate-round` record (`round` must be a positive integer and `max_rounds`
+  an integer in `1..5`);
+- the number of launches (or a launch's declared `round`) exceeds the governing
+  `max_rounds` cap (the minimum `max_rounds` across launches; a later launch
+  cannot raise it);
 - a round's reviewer authored this or an earlier round;
 - a round's reviewer already reviewed an earlier round;
 - a round's author is round 0's author (the remediator must be someone else);

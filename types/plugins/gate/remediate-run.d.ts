@@ -26,6 +26,9 @@ export type RoundPlan = {
     readonly kind: "nothing";
     readonly why: string;
 } | {
+    readonly kind: "invalid";
+    readonly why: string;
+} | {
     readonly kind: "pending";
     readonly n: number;
     readonly max: number;
