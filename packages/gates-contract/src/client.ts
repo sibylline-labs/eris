@@ -31,7 +31,7 @@ import {
   LinearCommentReply,
   LinearIssueReply,
   LinearReleaseReply,
-  type TRANSITION_STATE_TYPES,
+  TRANSITION_STATE_TYPES,
   YAK_ULID_RE,
   YAK_UUID_RE,
   YakClusterReply,
@@ -907,13 +907,14 @@ const RecordReply = Schema.Struct({
 const Sha256Hex = Schema.String.check(
   Schema.isPattern(SHA256_HEX, { expected: "a 64-character lowercase hex sha256" }),
 );
-const UploadReply = Schema.Struct({ assetUrl: Schema.String, sha256: Sha256Hex, bytes: Schema.Number, contract_version: Schema.Literal(GATES_ASSETS_CONTRACT_VERSION) });
-const DigestReply = Schema.Struct({ sha256: Sha256Hex, bytes: Schema.Number, contentType: Schema.String, contract_version: Schema.Literal(GATES_ASSETS_CONTRACT_VERSION) });
+const NonNegativeInt = Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0));
+const UploadReply = Schema.Struct({ assetUrl: Schema.String, sha256: Sha256Hex, bytes: NonNegativeInt, contract_version: Schema.Literal(GATES_ASSETS_CONTRACT_VERSION) });
+const DigestReply = Schema.Struct({ sha256: Sha256Hex, bytes: NonNegativeInt, contentType: Schema.String, contract_version: Schema.Literal(GATES_ASSETS_CONTRACT_VERSION) });
 const ArtifactReply = Schema.Struct({
   sha256: Sha256Hex,
   encoding: Schema.Literal("gzip+base64"),
   content: Schema.String,
-  bytes: Schema.Number,
+  bytes: NonNegativeInt,
   contract_version: Schema.Literal(GATES_ARTIFACTS_CONTRACT_VERSION),
 });
 
@@ -1100,30 +1101,90 @@ const CLIENT_BEARER_RE =
   /(?:sib|sibdc|mnd|mct|obl|ghp|gho|ghu|ghs|ghr|npm)_|github_pat_|sk-ant-|sk-proj-|sk_live_|sk_test_|lin_api_|xox[baprs]-|AKIA[0-9A-Z]{8}|sk-[A-Za-z0-9]{16}/i;
 const CLIENT_LABEL_MAX = 128;
 const ASSET_FILENAME_MAX = 255;
+const MEDIA_TYPE_RE = /^[a-z0-9!#$&^_.+-]{1,64}\/[a-z0-9!#$&^_.+-]{1,64}$/i;
 
-/** True when `text` carries a credential prefix or reflects `token` (or any 10-char secret window of it). */
+/** Decode valid `%XX` byte sequences without throwing on malformed `%`, up to 2 passes (catches double-encoding). */
+function safePercentDecode(text: string): string {
+  let cur = text;
+  for (let pass = 0; pass < 2; pass++) {
+    if (!cur.includes("%")) break;
+    const next = cur.replace(/(?:%[0-9A-Fa-f]{2})+/g, (seq) => {
+      try {
+        return decodeURIComponent(seq);
+      } catch {
+        return seq.replace(/%([0-9A-Fa-f]{2})/g, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)));
+      }
+    });
+    if (next === cur) break;
+    cur = next;
+  }
+  return cur;
+}
+
+/** True when `text` (raw, format/control-stripped, percent-decoded, or separator-stripped case-insensitively) carries a credential prefix or reflects `token` (or any 10-char secret window of it). */
 function textReflectsToken(text: string, token: string): boolean {
-  if (CLIENT_BEARER_RE.test(text)) return true;
+  const decodedText = safePercentDecode(text);
+  const forms = [
+    text,
+    decodedText,
+    text.replace(/[\p{Cc}\p{Cf}]+/gu, ""),
+    decodedText.replace(/[\p{Cc}\p{Cf}]+/gu, ""),
+  ];
+  for (const f of forms) {
+    if (CLIENT_BEARER_RE.test(f)) return true;
+  }
   if (token === "") return false;
-  if (token.length >= TOKEN_EXACT_MIN_LEN && text.includes(token)) return true;
+  const tokenLower = token.toLowerCase();
+  const compactToken = tokenLower.replace(/[^a-z0-9]/g, "");
+  const compactForms = forms.map((f) => f.toLowerCase().replace(/[^a-z0-9]/g, ""));
+  if (token.length >= TOKEN_EXACT_MIN_LEN) {
+    for (const f of forms) {
+      if (f.toLowerCase().includes(tokenLower)) return true;
+    }
+    if (compactToken.length >= TOKEN_EXACT_MIN_LEN) {
+      for (const cf of compactForms) {
+        if (cf.includes(compactToken)) return true;
+      }
+    }
+  }
   for (const secret of endpointTokenSecrets(token)) {
-    if (containsSecretWindow(text, secret)) return true;
+    const secretLower = secret.toLowerCase();
+    const secretCompact = secretLower.replace(/[^a-z0-9]/g, "");
+    for (const f of forms) {
+      if (containsSecretWindow(f.toLowerCase(), secretLower)) return true;
+    }
+    if (secretCompact.length >= TOKEN_EXACT_MIN_LEN) {
+      for (const cf of compactForms) {
+        if (containsSecretWindow(cf, secretCompact)) return true;
+      }
+    }
   }
   return false;
 }
 
-/** Single-line, bounded display label for `ContractFailure.what`: checks secrets before slicing, strips ANSI/control chars, and collapses whitespace. */
+/** Single-line, bounded display label for `ContractFailure.what`: checks secrets before slicing, strips ANSI/control/format chars, and collapses whitespace. */
 function safeClientLabel(raw: string, fallback: string, token = ""): string {
-  const stripped = raw.replace(ANSI_ESCAPE_RE, "").replace(/[\r\n\t\p{Cc}]+/gu, " ").replace(/\s+/g, " ").trim();
+  const stripped = raw.replace(ANSI_ESCAPE_RE, "").replace(/[\r\n\t\p{Cc}\p{Cf}]+/gu, " ").replace(/\s+/g, " ").trim();
   if (stripped === "") return fallback;
   if (textReflectsToken(raw, token) || textReflectsToken(stripped, token)) return fallback;
   return stripped.slice(0, CLIENT_LABEL_MAX);
 }
 
+/** Normalize a validated filename into a printable ASCII HTTP header value (`x-filename`), preserving pure ASCII names verbatim while preventing `Headers.set` TypeErrors on Unicode filenames (such as macOS U+202F screenshot names). */
+function headerFilename(name: string): string {
+  return name
+    .replace(/[\s\u00a0\u202f]+/g, " ")
+    .replace(/[^\x20-\x7e]/g, (ch) => encodeURIComponent(ch))
+    .slice(0, ASSET_FILENAME_MAX);
+}
+
 /** Upload one media file (`POST /v1/gates/assets`, raw bytes). Never retried: the store keeps every upload as a new asset. */
 export async function uploadAsset(ep: GatesEndpoint, file: AssetUpload): Promise<Outcome<StoredAsset>> {
-  if (URL_CONTROL_RE.test(file.name) || file.name.trim() === "" || file.name.length > ASSET_FILENAME_MAX) {
+  if (URL_CONTROL_RE.test(file.name) || /[\p{Cc}\p{Cf}]/u.test(file.name) || file.name.trim() === "" || file.name.length > ASSET_FILENAME_MAX) {
     return fail(mismatch("invalid asset filename (must be a non-empty single-line name up to 255 characters)"));
+  }
+  if (!MEDIA_TYPE_RE.test(file.contentType)) {
+    return fail(mismatch("invalid asset content-type (must be a media type such as image/png)"));
   }
   const label = safeClientLabel(file.name, "asset", ep.token);
   const what = `the upload of ${label}`;
@@ -1133,7 +1194,7 @@ export async function uploadAsset(ep: GatesEndpoint, file: AssetUpload): Promise
     what,
     maxBytes: ASSET_REPLY_MAX_BYTES,
     timeoutMs: ASSET_TIMEOUT_MS,
-    headers: { "content-type": file.contentType, "x-filename": file.name },
+    headers: { "content-type": file.contentType, "x-filename": headerFilename(file.name) },
     body: file.bytes,
   });
   if (!a.ok) return a;
@@ -1487,6 +1548,9 @@ export async function commentIssue(ep: GatesEndpoint, key: string, body: string)
 /** Move `key` to a state of `to.type` (named `to.name` when given) (`POST .../transition`). A team with no such state is `linear-state-not-found`. */
 export async function transitionIssue(ep: GatesEndpoint, key: string, to: LinearStateTarget): Promise<Outcome<LinearIssueState>> {
   if (!validLinearIssueKey(key)) return fail(invalidIssueKey());
+  if (!(TRANSITION_STATE_TYPES as readonly string[]).includes(to.type)) {
+    return fail(mismatch(`invalid transition state type (expected one of: ${TRANSITION_STATE_TYPES.join(", ")})`));
+  }
   const what = `the state update of ${key}`;
   const a = await linearPost(ep, `${issuePath(key)}/transition`, what, { state_type: to.type, ...(to.name !== undefined ? { state: to.name } : {}) });
   if (!a.ok) return a;
@@ -1510,8 +1574,8 @@ function validYakClusterId(cluster: string, token: string): boolean {
 /**
  * The issue key yak `id` was filed under, on the same host and bearer: `GET /<v>/yaks/observations/<id>`
  * names its cluster, and `GET /<v>/yaks/clusters/<cluster>` its current issue (a ULID reads `/v1`, a
- * UUID `/v0`). A redirect is never followed. The key comes back as the server wrote it; the caller
- * validates it as it would a typed one.
+ * UUID `/v0`). A redirect is never followed. Both `id`, `cluster_id`, and the returned issue key are
+ * validated fail-closed before follow-up requests or returning to the caller.
  *
  * @pragma:calls
  *   calls: srn:entrypoint:olympus-gateway/yak
@@ -1546,5 +1610,7 @@ export async function resolveYakIssue(ep: GatesEndpoint, id: string): Promise<Ou
   if (!c.ok) return c;
   const key = c.value.current_issue_identifier ?? "";
   if (key === "") return fail(yakUnresolved(`yak ${id} has no tracker issue yet`, "File an issue for the yak or wait for one to be filed, then pass its key."));
-  return succeed(key);
+  const normalizedKey = key.trim().toUpperCase();
+  if (!validLinearIssueKey(normalizedKey)) return fail(mismatch(`the gateway answered the lookup of yak ${id}'s cluster with an invalid issue key`));
+  return succeed(normalizedKey);
 }

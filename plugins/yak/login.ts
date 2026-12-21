@@ -141,9 +141,9 @@ type Grant = {
 
 type Exchange = { kind: "response"; status: number; headers: Headers; body: unknown } | { kind: "unreachable"; reason: string };
 
-/** Drop control characters, so text a server sent cannot drive the terminal. */
+/** Drop control and invisible Unicode format characters (including Bidi overrides), so text a server sent cannot drive or spoof the terminal. */
 function printable(text: string): string {
-  return text.replace(/[\u0000-\u001f\u007f-\u009f]/g, "");
+  return text.replace(/[\u0000-\u001f\u007f-\u009f\p{Cf}]/gu, "");
 }
 
 /** Longest server `code` / `error` token shown in a refusal. */
@@ -154,15 +154,36 @@ const MAX_DETAIL = 200;
 const MAX_USER_CODE = 64;
 /** Longest verification URI accepted from `/v1/device/code`. */
 const MAX_VERIFICATION_URI = 2048;
+/** Upper bounds on server-supplied poll timers so a hostile/misconfigured server cannot hang `eris login`. */
+const MAX_EXPIRES_IN_S = 3600;
+const MAX_POLL_INTERVAL_S = 60;
+const MAX_BACKOFF_WAIT_S = 300;
 
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
-const CONTROL_RE = /[\u0000-\u001f\u007f-\u009f]/;
+const CONTROL_RE = /[\u0000-\u001f\u007f-\u009f\p{Cf}]/u;
 const CREDENTIAL_PREFIX_RE =
   /(?:sib|sibdc|mnd|mct|obl|ghp|gho|ghu|ghs|ghr|npm)_|github_pat_|sk-ant-|sk-proj-|sk_live_|sk_test_|lin_api_|xox[baprs]-|AKIA[0-9A-Z]{8}|sk-[A-Za-z0-9]{16}/i;
 const SECRET_EXACT_MIN_LEN = 8;
 const SECRET_WINDOW_LEN = 10;
 const SECRET_TAIL_LEN = 43;
-const STRIP_SECRET_SEP = /[._:-]/g;
+
+/** Decode valid `%XX` byte sequences without throwing on malformed `%`, up to 2 passes (catches double-encoding). */
+function safePercentDecode(text: string): string {
+  let cur = text;
+  for (let pass = 0; pass < 2; pass++) {
+    if (!cur.includes("%")) break;
+    const next = cur.replace(/(?:%[0-9A-Fa-f]{2})+/g, (seq) => {
+      try {
+        return decodeURIComponent(seq);
+      } catch {
+        return seq.replace(/%([0-9A-Fa-f]{2})/g, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)));
+      }
+    });
+    if (next === cur) break;
+    cur = next;
+  }
+  return cur;
+}
 
 /** Extract secret body material from a live credential/device-code without capturing public prefixes (such as org ULID or user code). */
 function extractSecretMaterials(secret: string): string[] {
@@ -195,19 +216,43 @@ function containsSecretWindow(haystack: string, secret: string): boolean {
   return false;
 }
 
-/** True when `text` (raw or after control-char stripping) carries a credential prefix or echoes any live secret or 10-char window of its secret body. */
+/** True when `text` (raw, control/format-stripped, percent-decoded, or alphanumeric-compacted case-insensitively) carries a credential prefix or echoes any live secret or 10-char window of its secret body. */
 function containsSecretEcho(text: string, liveSecrets: readonly string[]): boolean {
   if (text === "") return false;
+  const decodedText = safePercentDecode(text);
   const clean = printable(text);
-  if (CREDENTIAL_PREFIX_RE.test(text) || CREDENTIAL_PREFIX_RE.test(clean)) return true;
-  const cleanCompact = clean.replace(STRIP_SECRET_SEP, "");
+  const decodedClean = printable(decodedText);
+  const forms = [text, clean, decodedText, decodedClean];
+  for (const f of forms) {
+    if (CREDENTIAL_PREFIX_RE.test(f)) return true;
+  }
+  const lowerForms = forms.map((f) => f.toLowerCase());
+  const compactForms = lowerForms.map((f) => f.replace(/[^a-z0-9]/g, ""));
   for (const secret of liveSecrets) {
     if (secret.length === 0) continue;
-    if (secret.length >= 4 && (text.includes(secret) || clean.includes(secret))) return true;
+    const secretLower = secret.toLowerCase();
+    const secretCompact = secretLower.replace(/[^a-z0-9]/g, "");
+    if (secret.length >= 4) {
+      for (const f of lowerForms) {
+        if (f.includes(secretLower)) return true;
+      }
+      if (secretCompact.length >= SECRET_EXACT_MIN_LEN) {
+        for (const cf of compactForms) {
+          if (cf.includes(secretCompact)) return true;
+        }
+      }
+    }
     for (const mat of extractSecretMaterials(secret)) {
-      if (containsSecretWindow(text, mat) || containsSecretWindow(clean, mat)) return true;
-      const matCompact = mat.replace(STRIP_SECRET_SEP, "");
-      if (matCompact.length >= SECRET_WINDOW_LEN && containsSecretWindow(cleanCompact, matCompact)) return true;
+      const matLower = mat.toLowerCase();
+      const matCompact = matLower.replace(/[^a-z0-9]/g, "");
+      for (const f of lowerForms) {
+        if (containsSecretWindow(f, matLower)) return true;
+      }
+      if (matCompact.length >= SECRET_EXACT_MIN_LEN) {
+        for (const cf of compactForms) {
+          if (containsSecretWindow(cf, matCompact)) return true;
+        }
+      }
     }
   }
   return false;
@@ -264,7 +309,11 @@ function errorCode(status: number, body: unknown, liveSecrets: readonly string[]
     const safeCode = sanitizeLoginText(rawCode, MAX_ERROR_CODE, liveSecrets);
     if (safeCode === null) return `HTTP ${status}`;
     if (typeof rawDetail !== "string") return safeCode;
-    if (containsSecretEcho(rawDetail, liveSecrets) || containsSecretEcho(`${rawCode}${rawDetail}`, liveSecrets)) {
+    if (
+      containsSecretEcho(rawDetail, liveSecrets) ||
+      containsSecretEcho(`${rawCode}${rawDetail}`, liveSecrets) ||
+      containsSecretEcho(`${rawDetail}${rawCode}`, liveSecrets)
+    ) {
       return `HTTP ${status}`;
     }
     const safeDetail = printable(rawDetail).trim().slice(0, MAX_DETAIL);
@@ -310,19 +359,23 @@ function readGrant(body: unknown): Grant | null {
   if (typeof device_code !== "string" || device_code.length === 0 || typeof user_code !== "string" || typeof verification_uri !== "string") return null;
   if (verification_uri_complete !== undefined && verification_uri_complete !== null && typeof verification_uri_complete !== "string") return null;
   if (typeof expires_in !== "number" || !Number.isFinite(expires_in) || !(expires_in > 0)) return null;
-  if (validateVerificationUri(verification_uri) === null) return null;
+  const baseUri = validateVerificationUri(verification_uri);
+  if (baseUri === null) return null;
   const rawUri = typeof verification_uri_complete === "string" ? verification_uri_complete : verification_uri;
   const verificationUri = validateVerificationUri(rawUri);
   if (verificationUri === null) return null;
+  if (new URL(verificationUri).origin !== new URL(baseUri).origin) return null;
   if (containsSecretEcho(verificationUri, [device_code]) || containsSecretEcho(user_code, [device_code])) return null;
   const cleanUserCode = printable(user_code).trim();
   if (cleanUserCode.length === 0 || cleanUserCode.length > MAX_USER_CODE) return null;
+  const boundedExpiresS = Math.min(expires_in, MAX_EXPIRES_IN_S);
+  const boundedIntervalS = typeof interval === "number" && Number.isFinite(interval) && interval > 0 ? Math.min(interval, MAX_POLL_INTERVAL_S) : 5;
   return {
     deviceCode: device_code,
     userCode: cleanUserCode,
     verificationUri,
-    expiresInMs: expires_in * 1000,
-    intervalMs: (typeof interval === "number" && Number.isFinite(interval) && interval > 0 ? interval : 5) * 1000,
+    expiresInMs: boundedExpiresS * 1000,
+    intervalMs: boundedIntervalS * 1000,
   };
 }
 
@@ -354,10 +407,11 @@ export async function defaultOpenBrowser(
   opts?: OpenBrowserOptions,
 ): Promise<void> {
   if (!(opts?.isTTY ?? process.stderr.isTTY)) return;
-  if (validateVerificationUri(url) === null) return;
+  const safeUrl = validateVerificationUri(url);
+  if (safeUrl === null) return;
   const platform = opts?.platform ?? process.platform;
   if (!canAutoOpenBrowser(env, platform)) return;
-  const cmd = platform === "darwin" ? ["open", url] : platform === "linux" ? ["xdg-open", url] : null;
+  const cmd = platform === "darwin" ? ["open", safeUrl] : platform === "linux" ? ["xdg-open", safeUrl] : null;
   if (cmd !== null) {
     const runner = opts?.run ?? runBounded;
     await runner(cmd, process.cwd(), 5_000, { env: browserEnv(env) });
@@ -421,7 +475,11 @@ export async function runLogin(args: string[], ctx: VerbContext, deps: LoginDeps
   let wait = interval;
   let transient = 0;
   for (;;) {
-    await sleep(wait);
+    const remaining = deadline - now();
+    if (remaining <= 0) {
+      return fail(ctx, "login-expired", "the device code expired before it was approved", "run 'eris login' again and approve the new code within its lifetime");
+    }
+    await sleep(Math.min(wait, remaining));
     wait = interval;
     if (now() >= deadline) {
       return fail(ctx, "login-expired", "the device code expired before it was approved", "run 'eris login' again and approve the new code within its lifetime");
@@ -442,7 +500,10 @@ export async function runLogin(args: string[], ctx: VerbContext, deps: LoginDeps
 
     if (polled.status === 429) {
       const retryAfter = Number(polled.headers.get("retry-after"));
-      if (Number.isFinite(retryAfter) && retryAfter * 1000 > wait) wait = retryAfter * 1000;
+      if (Number.isFinite(retryAfter) && retryAfter > 0) {
+        const retryMs = Math.min(retryAfter, MAX_BACKOFF_WAIT_S) * 1000;
+        if (retryMs > wait) wait = retryMs;
+      }
       continue;
     }
 
@@ -492,7 +553,8 @@ export async function runLogin(args: string[], ctx: VerbContext, deps: LoginDeps
     if (code === "authorization_pending") continue;
     if (code === "slow_down") {
       const raised = typeof polled.body === "object" && polled.body !== null && !Array.isArray(polled.body) ? (polled.body as Record<string, unknown>).interval : undefined;
-      interval = typeof raised === "number" && Number.isFinite(raised) && raised * 1000 > interval ? raised * 1000 : interval + SLOW_DOWN_STEP_MS;
+      const nextInterval = typeof raised === "number" && Number.isFinite(raised) && raised * 1000 > interval ? raised * 1000 : interval + SLOW_DOWN_STEP_MS;
+      interval = Math.min(nextInterval, MAX_BACKOFF_WAIT_S * 1000);
       wait = interval;
       continue;
     }

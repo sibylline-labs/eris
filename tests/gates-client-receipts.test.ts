@@ -391,10 +391,16 @@ describe("assets and artifacts", () => {
         expect(r.failure.what, badSha).not.toContain("\x1b");
       }
     }
+    // Negative or fractional bytes in ArtifactReply/UploadReply fail closed.
+    for (const badBytes of [-1, 1.5]) {
+      routes[`GET /v1/gates/artifacts/${sha}`] = () => Response.json({ sha256: sha, encoding: "gzip+base64", content: "H4sI", bytes: badBytes, contract_version: "gates-contract/v1.2" });
+      const r = await artifactCopy(ep, sha);
+      expect(r.ok ? null : r.failure.slug, String(badBytes)).toBe("gate-contract-mismatch");
+    }
 
     const bytes = new Uint8Array([137, 80, 78, 71]);
     seen = [];
-    for (const badName of ["", "   ", "bad\nforged.png", "bad\x1b[31m.png", "a".repeat(256)]) {
+    for (const badName of ["", "   ", "bad\nforged.png", "bad\x1b[31m.png", "bad\u202e.png", "a".repeat(256)]) {
       const r = await uploadAsset(ep, { name: badName, contentType: "image/png", bytes });
       expect(r.ok, badName).toBe(false);
       if (!r.ok) {
@@ -402,7 +408,18 @@ describe("assets and artifacts", () => {
         if (badName.trim().length > 0) expect(`${r.failure.what} ${r.failure.fix}`, badName).not.toContain(badName);
       }
     }
+    // Malformed content-type fails closed as Outcome rather than throwing a Headers TypeError.
+    for (const badType of ["", "image/png\r\nX-Injected: 1", "not a mime", "image/png\u202f"]) {
+      const r = await uploadAsset(ep, { name: "ok.png", contentType: badType, bytes });
+      expect(r.ok ? null : r.failure.slug, badType).toBe("gate-contract-mismatch");
+    }
     expect(seen).toEqual([]);
+
+    // Non-ASCII macOS screenshot name (U+202F narrow no-break space) succeeds with ASCII-safe x-filename header instead of throwing TypeError.
+    routes["POST /v1/gates/assets"] = () => Response.json({ assetUrl: `https://${ASSET_HOST}/a/mac.png`, sha256: sha256Hex(bytes), bytes: 4, contract_version: "gates-contract/v1.1" });
+    const macShot = await uploadAsset(ep, { name: "Screenshot 2026-12-21 at 10.00.00\u202fAM.png", contentType: "image/png", bytes });
+    expect(macShot.ok).toBe(true);
+    expect(seen[0]!.headers.get("x-filename")).toBe("Screenshot 2026-12-21 at 10.00.00 AM.png");
 
     // Valid HTTP-header filename carrying ep.token or >128 chars is redacted / bounded in ContractFailure.what.
     routes["POST /v1/gates/assets"] = () => Response.json({ assetUrl: "https://evil.example.com/x.png", sha256: sha256Hex(bytes), bytes: 4, contract_version: "gates-contract/v1.1" });

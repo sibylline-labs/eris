@@ -369,7 +369,9 @@ describe("eris login URL guard", () => {
       { verification_uri: "https://dash.example.test/device\nforged", verification_uri_complete: undefined },
       { verification_uri: "https://dash.example.test/device with spaces", verification_uri_complete: undefined },
       { verification_uri: "https://dash.example.test/device", verification_uri_complete: "http://evil.example/complete?code=1" },
+      { verification_uri: "https://dash.example.test/device", verification_uri_complete: "https://other.example.test/phish?code=1" },
       { verification_uri: "https://dash.example.test/device", verification_uri_complete: "https://dash.example.test/device?secret=" + DEVICE_CODE },
+      { verification_uri: "https://dash.example.test/device", verification_uri_complete: `https://dash.example.test/device?dc=%73ibdc_BCDFGHJK_%41bCdE%66GhIjK%6cMnOpQr` },
       { verification_uri: "https://dash.example.test/device", verification_uri_complete: 123 },
       { verification_uri: "https://dash.example.test/device", user_code: DEVICE_CODE },
     ];
@@ -410,14 +412,20 @@ describe("eris login URL guard", () => {
     expect(longStart.stderr).not.toContain("e".repeat(65));
     expect(longStart.stderr).not.toContain("d".repeat(201));
 
-    // Poll errors echoing full device_code, 12-char secret slice, control-char-smuggled slice, cross-field split, or secret past cap collapse to HTTP status without leaking.
+    // Poll errors echoing full device_code, 12-char secret slice, control-char-smuggled slice, percent-encoded slice, space-split, case-folded, forward or reverse cross-field split, or secret past cap collapse to HTTP status without leaking.
     const secretSlice = B64.slice(5, 17);
+    const spaceSplitSecret = `${B64.slice(0, 8)} ${B64.slice(8, 16)} ${B64.slice(16, 24)}`;
+    const pctEncodedSlice = `%${secretSlice.charCodeAt(0).toString(16)}${secretSlice.slice(1, 6)}%${secretSlice.charCodeAt(6).toString(16)}${secretSlice.slice(7)}`;
     const poisonedPollErrors: ReadonlyArray<() => Response> = [
       () => Response.json({ error: DEVICE_CODE }, { status: 400 }),
       () => Response.json({ error: secretSlice }, { status: 400 }),
+      () => Response.json({ error: secretSlice.toUpperCase() }, { status: 400 }),
+      () => Response.json({ error: pctEncodedSlice }, { status: 400 }),
       () => Response.json({ error: `${secretSlice.slice(0, 5)}\u0000${secretSlice.slice(5)}` }, { status: 400 }),
+      () => problem(400, "refused", spaceSplitSecret),
       () => problem(400, "refused", `${"x".repeat(250)}${secretSlice}`),
       () => problem(400, secretSlice.slice(0, 6), secretSlice.slice(6)),
+      () => problem(400, secretSlice.slice(6), secretSlice.slice(0, 6)),
       () => Response.json({ error: { code: "legacy_err", message: DEVICE_CODE } }, { status: 400 }),
       () => problem(503, "down", DEVICE_CODE),
     ];
@@ -428,8 +436,26 @@ describe("eris login URL guard", () => {
       expect(r.rc).toBe(1);
       expectNoSecret(r);
       expect(r.stderr).not.toContain(secretSlice);
+      expect(r.stderr).not.toContain(secretSlice.toUpperCase());
+      expect(r.stderr).not.toContain(spaceSplitSecret);
+      expect(r.stderr).not.toContain(pctEncodedSlice);
       expect(r.stderr).toMatch(/HTTP (400|503)/);
     }
+
+    // Server-supplied huge interval / Retry-After / expires_in are capped and clamped to deadline so login never sleeps indefinitely.
+    start = () => started({ expires_in: 12, interval: 999_999 });
+    polls = [];
+    const clampedStart = await drive(runLogin, ["--url", url()]);
+    expect(clampedStart.rc).toBe(1);
+    expect(clampedStart.stderr).toContain("slug: login-expired");
+    expect(clampedStart.sleeps).toEqual([12_000]);
+
+    start = () => started({ expires_in: 20, interval: 5 });
+    polls = [() => problem(429, "rate_limited", "wait", { "retry-after": "999999" })];
+    const clamped429 = await drive(runLogin, ["--url", url()]);
+    expect(clamped429.rc).toBe(1);
+    expect(clamped429.stderr).toContain("slug: login-expired");
+    expect(clamped429.sleeps).toEqual([5_000, 15_000]);
 
     // 200 body.name is bounded to 128 chars and falls back to "eris" when echoing token, device_code, secret window, or secret past char 128.
     start = () => started();
@@ -474,9 +500,12 @@ describe("eris login URL guard", () => {
 
     await defaultOpenBrowser("https://dash.example.test/device?code=BCDF-GHJK", dirtyEnv, { isTTY: true, platform: "darwin", run: fakeRun });
     await defaultOpenBrowser("http://127.0.0.1:8787/device?code=BCDF-GHJK", dirtyEnv, { isTTY: true, platform: "linux", run: fakeRun });
+    // Canonicalized parsed.href is passed (shorthand loopback 127.1 normalizes to 127.0.0.1/).
+    await defaultOpenBrowser("http://127.1:8787/device", dirtyEnv, { isTTY: true, platform: "darwin", run: fakeRun });
     expect(spawned).toEqual([
       { cmd: ["open", "https://dash.example.test/device?code=BCDF-GHJK"], env: { PATH: "/usr/bin:/bin", HOME: home, LANG: "en_US.UTF-8", LC_ALL: "en_US.UTF-8", DISPLAY: ":0" } },
       { cmd: ["xdg-open", "http://127.0.0.1:8787/device?code=BCDF-GHJK"], env: { PATH: "/usr/bin:/bin", HOME: home, LANG: "en_US.UTF-8", LC_ALL: "en_US.UTF-8", DISPLAY: ":0" } },
+      { cmd: ["open", "http://127.0.0.1:8787/device"], env: { PATH: "/usr/bin:/bin", HOME: home, LANG: "en_US.UTF-8", LC_ALL: "en_US.UTF-8", DISPLAY: ":0" } },
     ]);
 
     // SSH sessions, headless Linux, non-TTY, and unsafe URLs spawn nothing.

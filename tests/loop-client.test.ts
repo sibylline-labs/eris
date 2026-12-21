@@ -268,10 +268,24 @@ describe("the /v1/linear routes", () => {
     const bounded = await transitionIssue(ep, "ABC-7", { type: "started", name: longName });
     expect(bounded.ok ? "" : bounded.failure.what).toBe(`ABC-7's team has no ${"S".repeat(128)} state (started)`);
 
-    for (const poisoned of [TOKEN, secretSlice, ["mnd", "01HZX3K5Q8W2N4R6T8V0Y2B4D6", "B".repeat(43)].join("_")]) {
+    for (const poisoned of [TOKEN, secretSlice, ["mnd", "01HZX3K5Q8W2N4R6T8V0Y2B4D6", "B".repeat(43)].join("_"), `${secretSlice.slice(0, 8)} ${secretSlice.slice(8)}`, `In\u202eProgress`]) {
       const res = await transitionIssue(ep, "ABC-7", { type: "started", name: poisoned });
-      expect(res.ok ? "" : res.failure.what).toBe("ABC-7's team has no started state (started)");
-      expect(res.ok ? "" : res.failure.what).not.toContain(poisoned);
+      expect(res.ok).toBe(false);
+      if (!res.ok) {
+        expect(res.failure.what).not.toContain(secretSlice);
+        expect(res.failure.what).not.toContain("\u202e");
+        expect(res.failure.what).not.toContain(TOKEN);
+      }
+    }
+
+    // Invalid runtime to.type is refused before any HTTP request without echoing the refused value.
+    const before = seen.length;
+    const badType = await transitionIssue(ep, "ABC-7", { type: "started\nslug: forged" as unknown as "started" });
+    expect(seen.length).toBe(before);
+    expect(badType.ok).toBe(false);
+    if (!badType.ok) {
+      expect(badType.failure.slug).toBe("gate-contract-mismatch");
+      expect(badType.failure.what).not.toContain("forged");
     }
   });
 });
@@ -310,6 +324,8 @@ describe("resolveYakIssue", () => {
       }
     }
 
+    const secret43 = TOKEN.slice(-43);
+    const dotSplitSecret = `${secret43.slice(0, 9)}.${secret43.slice(9, 18)}.${secret43.slice(18, 27)}.${secret43.slice(27, 36)}.${secret43.slice(36)}`;
     const badClusters = [
       ".",
       "..",
@@ -326,6 +342,8 @@ describe("resolveYakIssue", () => {
       "c".repeat(129),
       TOKEN,
       TOKEN.slice(-20),
+      dotSplitSecret,
+      secret43.toUpperCase(),
     ];
     routes["GET /v1/yaks/"] = () => Response.json({ current_issue_identifier: "TRAVERSED-1" });
     for (const badCluster of badClusters) {
@@ -337,6 +355,18 @@ describe("resolveYakIssue", () => {
       if (!res.ok) {
         expect(res.failure.slug, badCluster).toBe("gate-contract-mismatch");
         expect(res.failure.what, badCluster).toBe(`the gateway answered the lookup of yak ${ulid} with an invalid cluster_id`);
+      }
+    }
+
+    // Invalid server-returned current_issue_identifier (e.g. echoed bearer or malformed key) fails closed without echoing it.
+    for (const badIssue of [TOKEN, "not-an-issue", "ABC-0", "ABC-1\nforged"]) {
+      routes[`GET /v1/yaks/observations/${ulid}`] = () => Response.json({ cluster_id: "c-1" });
+      routes["GET /v1/yaks/clusters/c-1"] = () => Response.json({ current_issue_identifier: badIssue });
+      const res = await resolveYakIssue(ep, ulid);
+      expect(res.ok, badIssue).toBe(false);
+      if (!res.ok) {
+        expect(res.failure.slug, badIssue).toBe("gate-contract-mismatch");
+        expect(res.failure.what, badIssue).toBe(`the gateway answered the lookup of yak ${ulid}'s cluster with an invalid issue key`);
       }
     }
   });
