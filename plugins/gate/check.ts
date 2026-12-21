@@ -108,7 +108,7 @@ import { precondition, stop, unwrap } from "./failure";
 import { effectiveClass } from "./floor";
 import { frontendTouch } from "./frontend";
 import { DEPLOYED, FIRST_CONTACT, INGRESS_LINE, PARITY, shapeGap } from "./shape";
-import { type Git, ok, repoRoot, run } from "./git";
+import { commitBoundToHead, type Git, ok, originSlug, repoRoot, revParse, run } from "./git";
 import type { GateDefaults, GateReviews, PulledTree } from "./index";
 import { activeReplaces, judgeImpact, undeclaredReplaces } from "./impact";
 import { BLEED_REDUCING, type DoorLadder, DOOR_SIGNOFF, doorRung, RUNG_MEANS } from "./ladder";
@@ -673,6 +673,47 @@ export function humanGrantGap(latest: Latest | undefined, status: GateStatus, op
   return isHumanGrant(r.authorized) ? null : "no human grant";
 }
 
+/**
+ * Head-binding check for an R0 (`human-before`) `door-signoff` receipt in `checkGates`:
+ * - when explicit `--head-sha` is supplied, requires a committed `git` artifact bound to `--head-sha`
+ *   (matching `checkUnlock`: `file` artifacts, missing commits, repo mismatches, or code commits after
+ *   sign-off fail closed as `stale-head`);
+ * - without `--head-sha`, when the receipt is a `git` artifact checked from inside a checkout of that
+ *   same repo, binds its commit to checkout `HEAD` (failing closed as `stale-head` if missing a commit
+ *   or if non-`thoughts/` paths changed after sign-off); `file` artifacts (e.g. Workbench or out-of-tree
+ *   gate notes) and cross-repo checks without `--head-sha` verify artifact hash integrity only.
+ */
+async function r0SignoffHeadGap(c: Checking, signoff: Latest): Promise<string | null> {
+  const a = signoff.receipt.artifact;
+  const explicitHead = c.input.head?.headSha;
+  if (explicitHead !== undefined) {
+    if (a._tag !== "git" || a.commit === undefined) {
+      return "stale-head (the receipt names no commit: a file artifact cannot bind to --head-sha)";
+    }
+    if (c.input.head?.repo !== undefined && a.repo.toLowerCase() !== c.input.head.repo.toLowerCase()) {
+      return `stale-head (door-signoff artifact repo ${a.repo} does not match expected repo ${c.input.head.repo})`;
+    }
+    const top = await targetRoot(c.input.g, c.input.cwd, a.repo);
+    if (top === null) {
+      return `stale-head (no local checkout of ${a.repo} to verify head binding against ${explicitHead.slice(0, 12)})`;
+    }
+    const b = await commitBoundToHead(c.input.g, top, a.commit, explicitHead);
+    return b.bound ? null : `stale-head (${b.why})`;
+  }
+  if (a._tag !== "git") return null;
+  const top = await repoRoot(c.input.g, c.input.cwd);
+  if (top === null) return null;
+  const slug = await originSlug(c.input.g, top);
+  if (slug === null || slug.toLowerCase() !== a.repo.toLowerCase()) return null;
+  if (a.commit === undefined) {
+    return "stale-head (the git door-signoff receipt names no commit to bind against checkout HEAD)";
+  }
+  const head = await revParse(c.input.g, "HEAD", top);
+  if (head === null) return "stale-head (checkout HEAD does not resolve)";
+  const b = await commitBoundToHead(c.input.g, top, a.commit, head);
+  return b.bound ? null : `stale-head (${b.why})`;
+}
+
 /** The issue's listing, re-read on `delays` until it holds every `expect` id, or `gate-receipt-unseen`. */
 export async function readListing(input: Pick<CheckInput, "ep" | "issue" | "expect" | "expectDelaysMs" | "sleep" | "readRetry">): Promise<ReceiptListingRead> {
   const delays = input.expectDelaysMs ?? EXPECT_RETRY_DELAYS_MS;
@@ -767,8 +808,8 @@ const CHECK_FIX =
   "  that runs it (close: next, not terminus), or a human deletes the receipt comment if the run was wrong.\n" +
   "floor unmet: run the work skill's floor-evidence stage: record a PASS for each named requirement gate on its artifact\n" +
   "  ('eris gate record revert-path --issue <KEY> --verdict PASS --artifact <note>'; SKIPPED never meets the floor),\n" +
-  "  or lower the class with a receipt carrying --authorized <grant>.\n" +
-  "@impact below: record the class again at the computed floor or above (--impact), or with a human --authorized grant.\n" +
+  "  or lower the class with a v3 gate:lower_impact mandate stamp (before prose cutover, a human --authorized grant).\n" +
+  "@impact below: record the class again at the computed floor or above (--impact), or with a v3 gate:lower_impact mandate stamp (before prose cutover, a human --authorized grant).\n" +
   "  undeclared: record final-gates again, which declares each added door so 'deployed' owes its first-contact.\n" +
   "  refused: the change weakens or leaves ungoverned an external door; fix the door named.\n" +
   "@parity undeclared: declare each replaced target with 'replaces: <ref>' (or record final-gates again), or clear false positives with 'replaces: none <reason>'.\n" +
@@ -778,12 +819,14 @@ const CHECK_FIX =
   "unclassified: apply user-impact@1 and record a gate (understand-scope) with --impact U0|U1|U2|U3.\n" +
   "@remediate violated: a re-review broke actor separation, reused the launch head, or the remediation diff widened a\n" +
   "  surface; a different reviewer re-reviews the new head, or a human signs the widening. hand-off: max_rounds reached;\n" +
-  "  a human signs off ('eris gate record remediate --verdict PASS --authorized \"<name> asked: <request>\"').\n" +
+  "  a human signs off ('eris gate record remediate --verdict PASS --authorized \"<name> asked: <request>\"'; past the org's\n" +
+  "  prose cutover, requires a direct-root v3 door:signoff mandate stamp for door=remediate).\n" +
   "asks: an open blocking ask holds the terminal gate: answer it or withdraw it;\n" +
   "  only a human withdraws a one-way ask. Answers are read live, so re-run check once it is answered.\n" +
   "door R0: a human signs off before the run closes: 'eris gate record door-signoff --issue <KEY> --verdict PASS\n" +
   "  --artifact <plan> --authorized \"<name> asked: <request>\"' (a doctrine: grant never signs a door; past the org's\n" +
-  "  prose cutover, requires a server-stamped v3 door:signoff mandate stamp for the door and issue).";
+  "  prose cutover, requires a server-stamped v3 door:signoff mandate stamp for the door and issue; when --head-sha is\n" +
+  "  supplied or a committed git artifact is checked in its own checkout, the sign-off commit must be bound to the head).";
 
 /** The `@asks` row, one warn line per open ask, and (with `--asks`) the `{"asks":` JSON line. */
 function emitAsks(input: CheckInput, open: ReadonlyArray<AskRow>): void {
@@ -1020,10 +1063,24 @@ export async function checkGates(input: CheckInput): Promise<void> {
 
   if (floorChecked) {
     classed.sort((a, b) => (a.atNs < b.atNs ? -1 : a.atNs > b.atNs ? 1 : a.idx - b.idx));
-    const { cls: claimed, ignored } = effectiveClass(classed.map((x) => x.receipt));
-    for (const i of ignored) input.warn(`WARN ${i.gate} receipt lowers ${input.issue} from ${i.from} to ${i.to} without --authorized; ignored`);
+    const { cls: claimed, ignored } = effectiveClass(
+      classed.map((x) => x.receipt),
+      { issue: input.issue, receiptAt: c.input.receiptAt, proseCutoverAt },
+    );
+    for (const i of ignored) {
+      const whyIgnored =
+        i.reason === "prose-grant-retired"
+          ? "prose grant retired at cutover (requires v3 gate:lower_impact mandate stamp)"
+          : i.reason === "mandate-scope-mismatch"
+            ? "v3 mandate stamp does not cover gate:lower_impact for this class/issue"
+            : "without --authorized";
+      input.warn(`WARN ${i.gate} receipt lowers ${input.issue} from ${i.from} to ${i.to} ${whyIgnored}; ignored`);
+    }
     const change = (await input.changeImpact?.({ cwd: input.cwd, base: input.head?.base ?? "origin/main", env: input.g.env })) ?? null;
-    const impact = change === null ? undefined : judgeImpact(change, claimed, issueList, issueList, c.input.receiptAt);
+    const impact =
+      change === null
+        ? undefined
+        : judgeImpact(change, claimed, issueList, issueList, c.input.receiptAt, { issue: input.issue, proseCutoverAt });
     if (change !== null && impact !== undefined) {
       input.out(`@impact\t${impact.status}\t${change.floor ?? "-"}`);
       failing.push(...impact.failing);
@@ -1097,12 +1154,15 @@ export async function checkGates(input: CheckInput): Promise<void> {
             expectedScope: doorSignoffScope(d.door, input.issue),
             proseCutoverAt,
           });
+          const headGap = why === null && signoff !== undefined ? await r0SignoffHeadGap(c, signoff) : null;
           if (why !== null) {
             const need =
               why === "prose-grant-retired" || why === "mandate-scope-mismatch"
                 ? `a v3 door:signoff mandate stamp for ${d.door}`
                 : "a human --authorized grant";
             failing.push(`door R0 (${d.door}): no passing ${DOOR_SIGNOFF} receipt with ${need} (${why})`);
+          } else if (headGap !== null) {
+            failing.push(`door R0 (${d.door}): ${DOOR_SIGNOFF} receipt is not bound to the target head (${headGap})`);
           }
         }
       }
@@ -1110,7 +1170,7 @@ export async function checkGates(input: CheckInput): Promise<void> {
   }
 
   const remediation = await remediateRow(
-    stateOf(input.issue, listing.receipts),
+    stateOf(input.issue, listing.receipts, { proseCutoverAt }),
     input.surfaceBar ?? gitSurfaceBar(input.g, input.cwd, input.registry !== undefined ? { registry: input.registry } : undefined),
   );
   if (remediation !== undefined) {

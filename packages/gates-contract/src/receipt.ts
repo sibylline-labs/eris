@@ -21,6 +21,7 @@ import { HeraSchema } from "@sibylline-labs/hera/schema";
 import * as Schema from "effect/Schema";
 import { type ContractFailure, fail, type Outcome, succeed } from "./failure";
 import { GateReviewReportEvidence, isGateReviewReportEvidence } from "./review-report";
+import { SURFACE_NAME } from "./surfaces";
 
 export const GATE_RECEIPT_SCHEMA = "gate-receipt@v2";
 export const GATE_RECEIPT_SCHEMA_V1 = "gate-receipt@v1";
@@ -179,8 +180,12 @@ const BEARER_PREFIX_RE = /(?:mnd|mct)_/i;
 
 /** The Mandate verb covering `SKIPPED` gate receipts (`gate:skip`). */
 export const GATE_SKIP_VERB = "gate:skip";
-/** The Mandate verb covering human door sign-offs and stale-review acceptance (`door:signoff`, `role_eligible: false`). */
+/** The Mandate verb covering user-impact class lowering and floor waivers (`gate:lower_impact`, `role_eligible: true`). */
+export const GATE_LOWER_IMPACT_VERB = "gate:lower_impact";
+/** The Mandate verb covering human door sign-offs, surface widenings, stale-review acceptance, and remediation hand-off clears (`door:signoff`, `role_eligible: false`). */
 export const DOOR_SIGNOFF_VERB = "door:signoff";
+/** The Mandate verb covering lifting a surface kill-switch lock (`surface:unlock`). */
+export const SURFACE_UNLOCK_VERB = "surface:unlock";
 
 /** A harness session id (`session:<id>` or bare runtime id) a mandate can bind to. */
 export const MANDATE_SESSION_RE = /^[A-Za-z0-9_:.-]{1,128}$/;
@@ -218,6 +223,19 @@ export function gateSkipScope(gate: string, issue: string): string | null {
   return canonicalMandateScope(`${SCOPE_PREFIX}${GATE_SKIP_VERB}?gate=${gate}&work_ref=linear:${issue}`);
 }
 
+/** Canonical `gate:lower_impact` mandate scope for lowering `issue`'s user-impact class to `impact`, or `null` when invalid. */
+export function gateLowerImpactScope(impact: string, issue: string): string | null {
+  if (
+    typeof impact !== "string" ||
+    typeof issue !== "string" ||
+    !(GATE_USER_IMPACTS as readonly string[]).includes(impact) ||
+    !MANDATE_ISSUE_KEY.test(issue)
+  ) {
+    return null;
+  }
+  return canonicalMandateScope(`${SCOPE_PREFIX}${GATE_LOWER_IMPACT_VERB}?impact=${impact}&work_ref=linear:${issue}`);
+}
+
 /** Canonical `door:signoff` mandate scope for signing off `door` on `issue`, or `null` when invalid. */
 export function doorSignoffScope(door: string, issue: string): string | null {
   if (
@@ -231,6 +249,20 @@ export function doorSignoffScope(door: string, issue: string): string | null {
     return null;
   }
   return canonicalMandateScope(`${SCOPE_PREFIX}${DOOR_SIGNOFF_VERB}?door=${door}&work_ref=linear:${issue}`);
+}
+
+/** Canonical `surface:unlock` mandate scope for lifting `surface`'s kill-switch lock on `ledger`, or `null` when invalid. */
+export function surfaceUnlockScope(surface: string, ledger: string): string | null {
+  if (
+    typeof surface !== "string" ||
+    typeof ledger !== "string" ||
+    !SURFACE_NAME.test(surface) ||
+    BEARER_PREFIX_RE.test(surface) ||
+    !MANDATE_ISSUE_KEY.test(ledger)
+  ) {
+    return null;
+  }
+  return canonicalMandateScope(`${SCOPE_PREFIX}${SURFACE_UNLOCK_VERB}?surface=${surface}&work_ref=linear:${ledger}`);
 }
 
 const MandateScope = Schema.String.check(Schema.makeFilter((s: string) => canonicalMandateScope(s) === s, { expected: "canonical sr:us:mandate:{domain}:{action}?{params} scope" }));
@@ -389,10 +421,13 @@ export function hasValidMandateStamp(
     readonly directRootOnly?: boolean | undefined;
   },
 ): boolean {
-  if (typeof receipt !== "object" || receipt === null || receipt.schema !== GATE_RECEIPT_SCHEMA_V3) return false;
+  if (typeof receipt !== "object" || receipt === null || Array.isArray(receipt)) return false;
+  const rec = receipt as unknown as Record<string, unknown>;
+  if (!Object.hasOwn(rec, "schema") || rec.schema !== GATE_RECEIPT_SCHEMA_V3) return false;
+  if (!Object.hasOwn(rec, "issue") || typeof rec.issue !== "string") return false;
   if (typeof expected.scope !== "string" || canonicalMandateScope(expected.scope) !== expected.scope) return false;
-  if (expected.issue !== undefined && receipt.issue !== expected.issue) return false;
-  const raw = receipt.mandate as unknown;
+  if (expected.issue !== undefined && rec.issue !== expected.issue) return false;
+  const raw = Object.hasOwn(rec, "mandate") ? rec.mandate : undefined;
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return false;
   const m = raw as Record<string, unknown>;
   const id = Object.hasOwn(m, "id") ? m.id : undefined;
@@ -427,9 +462,32 @@ export function hasValidMandateStamp(
 
 /** Whether `receipt` is a `SKIPPED` receipt carrying a server-stamped v3 `gate:skip` `MandateStamp` matching `(receipt.gate, expectedIssue ?? receipt.issue)`. */
 export function hasValidSkipMandateStamp(receipt: GateReceipt, expectedIssue?: string): boolean {
-  if (typeof receipt !== "object" || receipt === null || receipt.verdict !== "SKIPPED") return false;
+  if (typeof receipt !== "object" || receipt === null || Array.isArray(receipt) || receipt.verdict !== "SKIPPED") return false;
   const issue = expectedIssue ?? receipt.issue;
   return hasValidMandateStamp(receipt, { scope: gateSkipScope(receipt.gate, issue), issue });
+}
+
+/** Whether `receipt` is a `PASS`/`AMENDED` receipt carrying a server-stamped v3 `gate:lower_impact` `MandateStamp` matching `(impact, expectedIssue ?? receipt.issue)`. */
+export function hasValidLowerImpactStamp(
+  receipt: GateReceipt,
+  impact: GateUserImpact,
+  expectedIssue?: string,
+  opts?: { readonly directRootOnly?: boolean | undefined },
+): boolean {
+  if (
+    typeof receipt !== "object" ||
+    receipt === null ||
+    Array.isArray(receipt) ||
+    (receipt.verdict !== "PASS" && receipt.verdict !== "AMENDED")
+  ) {
+    return false;
+  }
+  const issue = expectedIssue ?? receipt.issue;
+  return hasValidMandateStamp(receipt, {
+    scope: gateLowerImpactScope(impact, issue),
+    issue,
+    directRootOnly: opts?.directRootOnly,
+  });
 }
 
 /** Whether `receipt` is a `PASS`/`AMENDED` receipt carrying a server-stamped v3 `door:signoff` `MandateStamp` matching `(door, expectedIssue ?? receipt.issue)`. */
@@ -439,12 +497,43 @@ export function hasValidDoorSignoffStamp(
   expectedIssue?: string,
   opts?: { readonly directRootOnly?: boolean | undefined },
 ): boolean {
-  if (typeof receipt !== "object" || receipt === null || (receipt.verdict !== "PASS" && receipt.verdict !== "AMENDED")) return false;
+  if (
+    typeof receipt !== "object" ||
+    receipt === null ||
+    Array.isArray(receipt) ||
+    (receipt.verdict !== "PASS" && receipt.verdict !== "AMENDED")
+  ) {
+    return false;
+  }
   const issue = expectedIssue ?? receipt.issue;
   return hasValidMandateStamp(receipt, {
     scope: doorSignoffScope(door, issue),
     issue,
     directRootOnly: opts?.directRootOnly,
+  });
+}
+
+/** Whether `receipt` is a `surface-lock` `AMENDED` receipt carrying a server-stamped v3 `surface:unlock` `MandateStamp` matching `(surface, expectedLedger ?? receipt.issue)` (requiring direct human passkey root `id === root_id` by default). */
+export function hasValidSurfaceUnlockStamp(
+  receipt: GateReceipt,
+  surface: string,
+  expectedLedger?: string,
+  opts?: { readonly directRootOnly?: boolean | undefined },
+): boolean {
+  if (
+    typeof receipt !== "object" ||
+    receipt === null ||
+    Array.isArray(receipt) ||
+    receipt.gate !== "surface-lock" ||
+    receipt.verdict !== "AMENDED"
+  ) {
+    return false;
+  }
+  const ledger = expectedLedger ?? receipt.issue;
+  return hasValidMandateStamp(receipt, {
+    scope: surfaceUnlockScope(surface, ledger),
+    issue: ledger,
+    directRootOnly: opts?.directRootOnly ?? true,
   });
 }
 

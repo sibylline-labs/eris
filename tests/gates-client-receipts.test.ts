@@ -21,14 +21,17 @@ import {
   fetchOrgPolicy,
   fetchPolicyHistory,
   fetchResolvedPolicy,
+  gateLowerImpactScope,
   type GatesEndpoint,
   type GatesOrgBundle,
   type GatesSettings,
   gateSkipScope,
   gatesEndpoint,
   hasValidDoorSignoffStamp,
+  hasValidLowerImpactStamp,
   hasValidMandateStamp,
   hasValidSkipMandateStamp,
+  hasValidSurfaceUnlockStamp,
   isAtOrAfterCutover,
   listAsks,
   listOpenIssues,
@@ -43,6 +46,7 @@ import {
   putOrgSettings,
   reviewReportDigest,
   sha256Hex,
+  surfaceUnlockScope,
   uploadAsset,
 } from "eris/gates-contract";
 
@@ -788,6 +792,36 @@ describe("Mandate scope builders, v3 stamp verifiers, and isAtOrAfterCutover", (
     expect(hasValidDoorSignoffStamp(directDoorV3, "U1:auth", "ABC-1", { directRootOnly: true })).toBe(true);
     expect(hasValidDoorSignoffStamp(directDoorV3, "merge", "ABC-1")).toBe(false);
     expect(hasValidMandateStamp(directDoorV3, { scope: null, issue: "ABC-1" })).toBe(false);
+    expect(hasValidMandateStamp([] as unknown as Parameters<typeof hasValidMandateStamp>[0], { scope: doorScope, issue: "ABC-1" })).toBe(false);
+    const protoReceipt = Object.create(directDoorV3);
+    expect(hasValidMandateStamp(protoReceipt, { scope: doorScope, issue: "ABC-1" })).toBe(false);
+
+    expect(gateLowerImpactScope("U1", "ABC-1")).toBe("sr:us:mandate:gate:lower_impact?impact=U1&work_ref=linear:ABC-1");
+    expect(gateLowerImpactScope("U9", "ABC-1")).toBeNull();
+    expect(gateLowerImpactScope("U1", "ABC-0")).toBeNull();
+    const lowerScope = gateLowerImpactScope("U1", "ABC-1")!;
+    const lowerChildV3 = makeV3({ gate: "final-gates", verdict: "PASS", user_impact: "U1", mandate: baseStamp(lowerScope, { id: CHILD }) });
+    const lowerDirectV3 = makeV3({ gate: "final-gates", verdict: "AMENDED", user_impact: "U1", mandate: baseStamp(lowerScope) });
+    expect(hasValidLowerImpactStamp(lowerChildV3, "U1", "ABC-1")).toBe(true);
+    expect(hasValidLowerImpactStamp(lowerChildV3, "U1", "ABC-1", { directRootOnly: true })).toBe(false);
+    expect(hasValidLowerImpactStamp(lowerDirectV3, "U1", "ABC-1", { directRootOnly: true })).toBe(true);
+    expect(hasValidLowerImpactStamp(lowerChildV3, "U0", "ABC-1")).toBe(false);
+    expect(hasValidLowerImpactStamp(makeV3({ gate: "final-gates", verdict: "BLOCKING", mandate: baseStamp(lowerScope) }), "U1", "ABC-1")).toBe(false);
+    expect(hasValidLowerImpactStamp(makeV3({ gate: "final-gates", verdict: "SKIPPED", mandate: baseStamp(lowerScope) }), "U1", "ABC-1")).toBe(false);
+
+    expect(surfaceUnlockScope("auth", "ABC-90")).toBe("sr:us:mandate:surface:unlock?surface=auth&work_ref=linear:ABC-90");
+    expect(surfaceUnlockScope("Auth", "ABC-90")).toBeNull();
+    expect(surfaceUnlockScope("auth&x=1", "ABC-90")).toBeNull();
+    expect(surfaceUnlockScope("auth", "ABC-0")).toBeNull();
+    const unlockScope = surfaceUnlockScope("auth", "ABC-90")!;
+    const unlockDirectV3 = makeV3({ gate: "surface-lock", issue: "ABC-90", verdict: "AMENDED", mandate: baseStamp(unlockScope) });
+    const unlockChildV3 = makeV3({ gate: "surface-lock", issue: "ABC-90", verdict: "AMENDED", mandate: baseStamp(unlockScope, { id: CHILD }) });
+    expect(hasValidSurfaceUnlockStamp(unlockDirectV3, "auth", "ABC-90")).toBe(true);
+    expect(hasValidSurfaceUnlockStamp(unlockChildV3, "auth", "ABC-90")).toBe(false);
+    expect(hasValidSurfaceUnlockStamp(unlockChildV3, "auth", "ABC-90", { directRootOnly: false })).toBe(true);
+    expect(hasValidSurfaceUnlockStamp(unlockDirectV3, "secrets", "ABC-90")).toBe(false);
+    expect(hasValidSurfaceUnlockStamp(makeV3({ gate: "surface-lock", issue: "ABC-90", verdict: "PASS", mandate: baseStamp(unlockScope) }), "auth", "ABC-90")).toBe(false);
+    expect(hasValidSurfaceUnlockStamp(makeV3({ gate: "other-gate", issue: "ABC-90", verdict: "AMENDED", mandate: baseStamp(unlockScope) }), "auth", "ABC-90")).toBe(false);
   });
 
   // admits: algorithmic: isAtOrAfterCutover compares strict explicit-timezone UTC epoch nanoseconds (including sub-ms digits and offsets) and fails closed on unparseable or non-string inputs on either side.

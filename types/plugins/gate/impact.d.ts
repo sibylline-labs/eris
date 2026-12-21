@@ -47,5 +47,13 @@ export interface ImpactVerdict {
     readonly held: UClass | undefined;
     readonly failing: ReadonlyArray<string>;
 }
+export interface JudgeImpactOptions {
+    /** Expected issue key (verified against `receipt.issue` and v3 `gate:lower_impact` scope). */
+    readonly issue?: string | undefined;
+    /** The org's prose cutover instant (`prose_cutover_at`): at or after it, un-stamped prose floor waivers fail closed. */
+    readonly proseCutoverAt?: string | undefined;
+    /** Require a matching v3 `gate:lower_impact` `MandateStamp` regardless of `proseCutoverAt`. */
+    readonly requireMandate?: boolean | undefined;
+}
 /** Hold an issue's class and declared doors to what its change computes to. `classed` are the receipts carrying class/grant state (ordered by server `created_at` via `receiptAt` when supplied, else `recorded_at`). */
-export declare function judgeImpact(impact: ChangeImpact, cls: UClass | undefined, classed: ReadonlyArray<GateReceipt>, receipts: ReadonlyArray<GateReceipt>, receiptAt?: ReadonlyMap<GateReceipt, string>): ImpactVerdict;
+export declare function judgeImpact(impact: ChangeImpact, cls: UClass | undefined, classed: ReadonlyArray<GateReceipt>, receipts: ReadonlyArray<GateReceipt>, receiptAt?: ReadonlyMap<GateReceipt, string>, opts?: JudgeImpactOptions): ImpactVerdict;

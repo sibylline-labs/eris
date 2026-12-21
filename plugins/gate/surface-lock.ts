@@ -71,7 +71,7 @@ export async function setLock(run: WriteRun, input: SetLockInput): Promise<SetLo
   if (reason === "") return usage("--reason is blank", "Say why, in words the next reader can check.");
   const { file, ledger } = surfaceLedger(run.cwd, input.registry, input.name);
   const listing = unwrap(await retryRateLimited(() => listReceipts(run.ep, ledger), run.retry));
-  if (lockState(ledger, listing.receipts).locked === (input.to === "locked")) return { kind: "noop", ledger };
+  if (lockState(ledger, listing.receipts, { surface: input.name, proseCutoverAt: listing.proseCutoverAt }).locked === (input.to === "locked")) return { kind: "noop", ledger };
   const recorded = await recordGate(run, {
     gate: SURFACE_LOCK_GATE,
     issue: ledger,

@@ -527,7 +527,7 @@ const remediateStep = fn("Remediate.run")(function* (input: RemediateInput, comm
     try: () => listGateReceipts(input.ctx, input.gateDefaults, input.issue, gateDeps),
     catch: fromGateFailure,
   });
-  const state = stateOf(input.issue, listing.receipts);
+  const state = stateOf(input.issue, listing.receipts, { proseCutoverAt: listing.proseCutoverAt });
   const pendingPath = join(commonDir, "eris", `remediate-${lockSlug}.pending.json`);
   const pendingRead = yield* Effect.try({
     try: (): { readonly kind: "none" } | { readonly kind: "ok"; readonly value: PendingLaunch } | { readonly kind: "corrupt"; readonly why: string } => {

@@ -81,7 +81,6 @@ import {
   invalidDoctrine,
   isBlankGrant,
   isGateReviewReportEvidence,
-  isHumanGrant,
   LINEAR_REVIEW_GATE,
   linearReviewHead,
   type ListedReceipt,
@@ -100,7 +99,7 @@ import {
 import { targetChanges } from "./burden";
 import { type CheckInput, type Checking, humanGrantGap, type Judged, type Latest, listingReceiptsWithAt, readListing, recordedBytes, statusOf } from "./check";
 import { precondition, stop, unwrap } from "./failure";
-import { effectiveClass } from "./floor";
+import { effectiveClass, lowerImpactGrantGap } from "./floor";
 import { changedPaths, type CommitBound, commitBoundToHead, type Git, mergeBase, ok, originSlug, repoRoot, revParse, run, shellQuote, untrackedFiles } from "./git";
 import type { ChangeImpact, ChangeImpactRequest, GateReviews, ReceiptLink } from "./index";
 import { DOOR_SIGNOFF, doorRung } from "./ladder";
@@ -159,6 +158,10 @@ export function mergeDoor(input: {
   readonly classed: ReadonlyArray<GateReceipt>;
   /** Pre-resolved head-bound effective class (when supplied, overrides `effectiveClass(classed)`). */
   readonly effectiveUClass?: { readonly cls: UClass | undefined; readonly stale?: boolean | undefined } | undefined;
+  /** Optional issue key, store timestamp map, and cutover instant forwarded when falling back to `effectiveClass(classed)`. */
+  readonly issue?: string | undefined;
+  readonly receiptAt?: ReadonlyMap<GateReceipt, string> | undefined;
+  readonly proseCutoverAt?: string | undefined;
   readonly policy: DoctrinePolicy | null | undefined;
   readonly posture: string | undefined;
   readonly crossings: ReadonlyArray<string>;
@@ -181,7 +184,15 @@ export function mergeDoor(input: {
     if (delta !== null && delta.remove + delta.change > 0) return { door: "one-way", source: `${DEFINE_FUTURE} history (-${delta.remove} ~${delta.change})` };
     if (doorLines(h.receipt).some(oneWayDoorLine)) return { door: "one-way", source: `${DEFINE_FUTURE} history` };
   }
-  const resolved = input.effectiveUClass ?? { cls: effectiveClass(input.classed).cls, stale: false };
+  const resolved =
+    input.effectiveUClass ?? {
+      cls: effectiveClass(input.classed, {
+        issue: input.issue,
+        receiptAt: input.receiptAt,
+        proseCutoverAt: input.proseCutoverAt,
+      }).cls,
+      stale: false,
+    };
   const cls = resolved.cls;
   if (cls === undefined) return { door: "one-way", source: resolved.stale ? "user-impact stale-head" : "unclassified" };
   const d = doorRung({ ladder: null, policy: input.policy, posture: input.posture, u: cls, crossings: input.crossings, bleedReducing: false });
@@ -593,20 +604,35 @@ const uGuarded = (u: UClass): boolean => (GUARDED_CLASSES as readonly UClass[]).
 /**
  * Effective user-impact class for the current head: stale/unverified receipts can only raise
  * (so a later commit never drops an earlier guarded U2/U3), and only a head-bound verified
- * receipt can establish an unguarded class or lower a guarded one (with a human grant).
+ * receipt can establish an unguarded class or lower a guarded one (via a matching v3
+ * `gate:lower_impact` mandate stamp or, before `proseCutoverAt`, a human grant).
  */
-function effectiveClassForHead(items: ReadonlyArray<{ readonly receipt: GateReceipt; readonly valid: boolean }>): {
+function effectiveClassForHead(
+  items: ReadonlyArray<{ readonly receipt: GateReceipt; readonly at?: string | undefined; readonly valid: boolean }>,
+  opts?: { readonly issue?: string | undefined; readonly proseCutoverAt?: string | undefined; readonly requireMandate?: boolean | undefined },
+): {
   readonly cls: UClass | undefined;
   readonly stale: boolean;
 } {
   if (items.length === 0) return { cls: undefined, stale: false };
   if (!items.some((i) => i.valid)) return { cls: undefined, stale: true };
   let cls: UClass | undefined;
-  for (const { receipt, valid } of items) {
+  for (const { receipt, at, valid } of items) {
     const next = receipt.user_impact;
     if (next === undefined) continue;
     if (cls === undefined || uRank(next) >= uRank(cls)) cls = next;
-    else if (valid && (!uGuarded(cls) || isHumanGrant(receipt.authorized))) cls = next;
+    else if (
+      valid &&
+      (!uGuarded(cls) ||
+        lowerImpactGrantGap(receipt, next, {
+          issue: opts?.issue,
+          at,
+          proseCutoverAt: opts?.proseCutoverAt,
+          requireMandate: opts?.requireMandate,
+        }) === null)
+    ) {
+      cls = next;
+    }
   }
   return { cls, stale: false };
 }
@@ -862,7 +888,10 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
       input.warn(`WARN ${ledgerListing.invalid} comment(s) on ${ledger} carry a gate-receipt marker that does not decode; ignored`);
     }
     const ledgerReceipts = ledgerListing?.receipts;
-    const lock = ledger === undefined || ledgerReceipts === undefined ? { locked: false } : lockState(ledger, ledgerReceipts);
+    const lock =
+      ledger === undefined || ledgerReceipts === undefined
+        ? { locked: false }
+        : lockState(ledger, ledgerReceipts, { surface: name, proseCutoverAt: ledgerListing?.proseCutoverAt });
     if (!lock.locked && ledger !== undefined && ledgerReceipts !== undefined) {
       for (const row of ledgerReceipts) unwrap(decodeListedReceipt(row, ledger));
     }
@@ -970,7 +999,7 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
     if (!b.bound) dfStatus = "stale-head";
   }
   const history: { receipt: GateReceipt; bytes: Uint8Array | null }[] = [];
-  const classedItems: { readonly receipt: GateReceipt; readonly valid: boolean }[] = [];
+  const classedItems: { readonly receipt: GateReceipt; readonly at: string; readonly valid: boolean }[] = [];
   if (doored) {
     for (const r of gateReceiptsOf(input.issue, DEFINE_FUTURE, listing.receipts)) {
       history.push({ receipt: r, bytes: r.verdict === "SKIPPED" ? new Uint8Array() : await recordedBytes(input.ep, g, input.cwd, input.issue, r.artifact, input.readRetry) });
@@ -978,14 +1007,17 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
     for (const item of classedOf(input.issue, listing.receipts)) {
       const b = await boundToHead(g, top, item.receipt.artifact, head);
       if (!b.bound) {
-        classedItems.push({ receipt: item.receipt, valid: false });
+        classedItems.push({ receipt: item.receipt, at: item.at, valid: false });
         continue;
       }
       const j = await statusOf(judgeOn(input.issue, atHead), item, read);
-      classedItems.push({ receipt: item.receipt, valid: j.status === "pass" || j.status === "skipped" });
+      classedItems.push({ receipt: item.receipt, at: item.at, valid: j.status === "pass" || j.status === "skipped" });
     }
   }
-  const headClass = effectiveClassForHead(classedItems);
+  const headClass = effectiveClassForHead(classedItems, {
+    issue: input.issue,
+    proseCutoverAt: listing.proseCutoverAt,
+  });
   const door = !doored
     ? undefined
     : mergeDoor({
@@ -993,6 +1025,9 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
         defineFutures: history,
         classed: classedItems.map((i) => i.receipt),
         effectiveUClass: headClass,
+        issue: input.issue,
+        receiptAt: issueReceiptAt,
+        proseCutoverAt: listing.proseCutoverAt,
         policy: posture?.policy,
         posture: posture?.slug,
         crossings,
@@ -1002,7 +1037,14 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
   // A two-way merge crossing a tier-1 surface merges on its own gates, with no review bar;
   // it still honours each crossed/reached surface's lock, any non-tighter governance edit, readable doctrine, and a posture that holds two-way doors for a human.
   const twoWay = door?.door === "two-way" && !governanceHuman;
-  const uClass = door === undefined ? undefined : (headClass.cls ?? effectiveClass(classedItems.map((i) => i.receipt)).cls);
+  const uClass =
+    door === undefined
+      ? undefined
+      : (headClass.cls ??
+        effectiveClass(
+          classedItems.map((i) => i.receipt),
+          { issue: input.issue, receiptAt: issueReceiptAt, proseCutoverAt: listing.proseCutoverAt },
+        ).cls);
   const reviewed = { policy: posture?.policy, door: twoWay ? "two-way" : "one-way", uClass } as const;
   if (door !== undefined && posture?.policy?.review !== undefined) {
     const r = resolveReviewMechanism({ ...reviewed, surfaces: crossings });

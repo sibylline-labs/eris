@@ -445,13 +445,35 @@ describe("eris gate skip --mandate", () => {
     expect(human.rc).toBe(3);
     expect(human.stderr).toContain("slug: mandate-session-required");
 
+    const badActors = [
+      "session:",
+      "session::::",
+      "session:___",
+      "session:---",
+      "session:...",
+      "session:subagent:worker-1",
+      "session:sub-agent:worker-1",
+      "session:SUB_AGENT_1",
+      "session::subagent:nested",
+      `session:${HANDLE_A}`,
+      `session:${LOGIN}`,
+    ];
+    const badActorResults = [];
+    for (const badActor of badActors) {
+      const res = await run(skipArgs(["--mandate", HANDLE_A], badActor), {}, false);
+      expect(res.rc).toBe(3);
+      expect(res.stderr).toContain("slug: mandate-session-required");
+      badActorResults.push(res);
+    }
+
     const badScope = await run(skipArgs(["--mandate", HANDLE_A], SESSION, "e2e&extra=1"), {}, false);
     expect(badScope.rc).toBe(3);
     expect(badScope.stderr).toContain("slug: mandate-act-unsupported");
 
     expect(seen).toEqual([]);
     expect(uses).toEqual([]);
-    expect(everything([bad, empty, blank, human, badScope])).not.toContain(HANDLE_A);
+    expect(everything([bad, empty, blank, human, ...badActorResults, badScope])).not.toContain(HANDLE_A);
+    expect(everything(badActorResults)).not.toContain(LOGIN);
   });
 
   // admits: algorithmic: four-way precedence matrix between --mandate, ERIS_MANDATE, and --authorized.
