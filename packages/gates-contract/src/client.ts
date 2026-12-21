@@ -485,13 +485,15 @@ interface SaveTarget {
   readonly cmd: string;
   readonly stale: string;
   readonly invalid: string;
+  readonly discard?: string;
 }
 
 const POLICY_TARGET: SaveTarget = {
   noun: "policy",
   cmd: "eris doctrine push",
-  stale: "Copy your edited files out of ~/.eris/doctrine/<orgId>/, run 'eris doctrine pull', re-apply them, then 'eris doctrine push'.",
-  invalid: "Fix the edited files ('eris doctrine check --file <doctrine.md>' names doctrine problems), then 'eris doctrine push' again.",
+  stale: "Copy your edited files out of ~/.eris/doctrine/<orgId>/, run 'eris doctrine pull --force', re-apply them, then 'eris doctrine push'.",
+  invalid: "Fix the edited files ('eris doctrine check --file <doctrine.md>' names doctrine problems), then 'eris doctrine push' again (or run 'eris doctrine pull --force' to discard local edits).",
+  discard: " To discard the local edits and restore the shared tree, run 'eris doctrine pull --force'.",
 };
 
 const SETTINGS_TARGET: SaveTarget = {
@@ -516,21 +518,21 @@ function pushRefusal(a: Answer, sent: boolean, t: SaveTarget = POLICY_TARGET): C
     return failure(
       "doctrine-push-needs-approval",
       `this save loosens the org's ${t.noun}, and the org's Mandate requires a passkey approval for that (HTTP 403, ${code})`,
-      sent ? `The approval did not cover this save; approve again at ${GATES_APPROVE_URL}, then ${again}.` : `Open ${GATES_APPROVE_URL}, approve with your passkey, then ${again}.`,
+      (sent ? `The approval did not cover this save; approve again at ${GATES_APPROVE_URL}, then ${again}.` : `Open ${GATES_APPROVE_URL}, approve with your passkey, then ${again}.`) + (t.discard ?? ""),
     );
   }
   if (sent && isMandateRefusal(a)) {
     return failure(
       "doctrine-push-needs-approval",
       `the org's Mandate refused the approval sent with this save (HTTP ${status}, ${code}): it has expired, been used or revoked, or does not cover this save`,
-      `That approval cannot be used; approve again at ${GATES_APPROVE_URL}, then ${again}.`,
+      `That approval cannot be used; approve again at ${GATES_APPROVE_URL}, then ${again}.${t.discard ?? ""}`,
     );
   }
   if (status === 403 || status === 405) {
     return failure(
       "doctrine-push-refused",
       `the gateway does not take ${t.noun} saves on this bearer (HTTP ${status}, ${code})`,
-      `Sign in as an org admin with 'eris login', then rerun; service tokens and members cannot save the org's ${t.noun}. Or change it in the org's Gates settings${t.noun === "policy" ? ", then run 'eris doctrine pull'" : ""}.`,
+      `Sign in as an org admin with 'eris login', then rerun; service tokens and members cannot save the org's ${t.noun}. Or change it in the org's Gates settings${t.noun === "policy" ? ", then run 'eris doctrine pull --force'" : ""}.`,
     );
   }
   if (status === 409) {

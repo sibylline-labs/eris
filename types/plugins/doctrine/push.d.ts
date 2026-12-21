@@ -31,7 +31,7 @@ export interface Pushed {
     readonly changed: readonly string[];
 }
 /** `ERIS_GATES_APPROVAL` as a handle; undefined when unset or blank; the refusal when it is not handle-shaped. */
-export declare function approvalFrom(env: Readonly<Record<string, string | undefined>>): Outcome<MandateHandle | undefined>;
+export declare function approvalFrom(env: Readonly<Record<string, string | undefined>>, target?: "policy" | "settings"): Outcome<MandateHandle | undefined>;
 /** Push the tree of the org this directory acts as: the live bundle it now holds, or the failure. */
 export declare function pushOrg(ctx: VerbContext, deps?: PullDeps): Promise<Outcome<Pushed>>;
 /** `eris doctrine push`. */

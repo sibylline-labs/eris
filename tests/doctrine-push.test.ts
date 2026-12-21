@@ -219,6 +219,7 @@ describe("eris doctrine push", () => {
     expect(r.rc).toBe(3);
     expect(r.stdout).toBe("");
     expect(slugOf(r.stderr)).toBe("doctrine-push-stale");
+    expect(r.stderr).toContain("eris doctrine pull --force");
     expect(puts).toEqual([]);
     expect(treeState()).toEqual(before);
   });
@@ -257,6 +258,7 @@ describe("eris doctrine push", () => {
     expect(slugOf(r.stderr)).toBe("doctrine-push-needs-approval");
     expect(r.stderr).toContain("https://dash.sibylline.group/gates/approve");
     expect(r.stderr).toContain("ERIS_GATES_APPROVAL=<handle> eris doctrine push");
+    expect(r.stderr).toContain("eris doctrine pull --force");
   });
 
   // admits: integration: an admin refusal must send the operator to 'eris login' as an admin, never to a per-org switch the gateway no longer reads.
@@ -267,6 +269,7 @@ describe("eris doctrine push", () => {
     const r = await doctrine(["push"]);
     expect(slugOf(r.stderr)).toBe("doctrine-push-refused");
     expect(r.stderr).toContain("eris login");
+    expect(r.stderr).toContain("eris doctrine pull --force");
     expect(r.stderr.toLowerCase()).not.toContain("flag");
   });
 
@@ -296,6 +299,7 @@ describe("eris doctrine push", () => {
     const r = await doctrine(["push"], "text", { ERIS_GATES_APPROVAL: bad });
     expect(r.rc).toBe(3);
     expect(slugOf(r.stderr)).toBe("doctrine-push-needs-approval");
+    expect(r.stderr).toContain("eris doctrine pull --force");
     expect(r.stderr).not.toContain(bad);
     expect(hits).toEqual([]);
     expect(treeState()).toEqual(before);
@@ -318,6 +322,7 @@ describe("eris doctrine push", () => {
     expect(r.rc).toBe(3);
     expect(slugOf(r.stderr)).toBe("doctrine-push-needs-approval");
     expect(r.stderr).toContain("approve again at https://dash.sibylline.group/gates/approve");
+    expect(r.stderr).toContain("eris doctrine pull --force");
     expect(r.stderr).not.toContain(APPROVAL);
     expect(treeState()).toEqual(before);
   });
@@ -329,6 +334,7 @@ describe("eris doctrine push", () => {
     putAnswer = () => problem(409, "policy_version_conflict");
     const r = await doctrine(["push"], "text", { ERIS_GATES_APPROVAL: APPROVAL });
     expect(slugOf(r.stderr)).toBe("doctrine-push-stale");
+    expect(r.stderr).toContain("eris doctrine pull --force");
     expect(r.stderr).toContain("Your approval may have been used; approve again at https://dash.sibylline.group/gates/approve.");
     const plain = await doctrine(["push"]);
     expect(plain.stderr).not.toContain("Your approval");
@@ -343,6 +349,7 @@ describe("eris doctrine push", () => {
     expect(r.rc).toBe(3);
     expect(slugOf(r.stderr)).toBe("doctrine-push-invalid");
     expect(r.stderr).toContain("notes.txt");
+    expect(r.stderr).toContain("eris doctrine pull --force");
     expect(hits).toEqual([]);
     expect(readFileSync(join(linked(), "notes.txt"), "utf8")).toBe("keep me");
   });

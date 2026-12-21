@@ -187,6 +187,7 @@ describe("eris doctrine settings", () => {
     const r = await doctrine(["settings", "set", "ci.untracked_prs", "allow"]);
     expect(slugOf(r.stderr)).toBe("doctrine-push-needs-approval");
     expect(r.stderr).toContain("ERIS_GATES_APPROVAL=<handle> eris doctrine settings set");
+    expect(r.stderr).not.toContain("eris doctrine pull --force");
   });
 
   // admits: the handle printed anywhere, or not sent as mandate_handle in the one PUT.
@@ -203,6 +204,8 @@ describe("eris doctrine settings", () => {
   it("refuses a malformed ERIS_GATES_APPROVAL before any request, without echoing it", async () => {
     const r = await doctrine(["settings", "set", "staleness", "hard"], "text", { ERIS_GATES_APPROVAL: "mnd_notahandle" });
     expect(slugOf(r.stderr)).toBe("doctrine-push-needs-approval");
+    expect(r.stderr).toContain("eris doctrine settings set");
+    expect(r.stderr).not.toContain("eris doctrine pull --force");
     expect(r.stderr).not.toContain("mnd_notahandle");
     expect(hits).toHaveLength(0);
   });
