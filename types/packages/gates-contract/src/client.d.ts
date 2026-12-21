@@ -64,7 +64,7 @@ export interface GatesEndpointOptions {
 }
 /** The `docs/ERRORS.md` slugs the client returns (`tests/errors-doc.test.ts`). */
 export type GatesClientSlug = "login-url-refused" | "eris-login-required" | "gate-store-forbidden" | "gate-store-unreachable" | "gate-contract-mismatch" | "doctrine-out-of-date" | "doctrine-push-refused" | "doctrine-push-needs-approval" | "doctrine-push-stale" | "doctrine-push-invalid" | "linear-issue-not-found" | "linear-issue-claimed" | "linear-state-not-found" | "linear-rate-limited" | "yak-unresolved" | "asks-store-forbidden" | "asks-store-unreachable" | "asks-contract-mismatch" | "asks-rate-limited" | "mandate-agent-root" | "mandate-widened" | "mandate-out-of-path" | "mandate-expired" | "mandate-not-covered" | "mandate-exhausted" | "mandate-unknown-mandate" | "mandate-revoked" | "mandate-org-mismatch" | "mandate-session-required" | "mandate-act-unsupported" | "mandate-handle-in-receipt" | "mandate-client-supplied" | "mandate-unavailable" | "gate-skip-prose-retired";
-/** The endpoint for `url` and `token`, or `login-url-refused` when the URL would carry the bearer in cleartext. */
+/** The endpoint for `url` and `token`, or `login-url-refused` when the URL would carry the bearer in cleartext or carries userinfo, query, fragment, or control characters. */
 export declare function gatesEndpoint(url: string, token: string, opts?: GatesEndpointOptions): Outcome<GatesEndpoint>;
 /** The policy `scopes` may govern could not be resolved, so no policy is read: never the org default. */
 export declare const scopeUnresolved: (scopes: readonly string[], why: string, fix: string, exit?: ContractFailure["exit"]) => ContractFailure;
@@ -91,7 +91,8 @@ export interface GatesWorkplace {
 /**
  * The parts of `bundle` that may govern work at `at` in place of the org default: `mandated`, then
  * override keys. An issue's project and teams are Linear's to say, so with an issue named every
- * `linear:` key may. Empty: the org default governs.
+ * `linear:` key may; any `srn:` (or unrecognized) scope key cannot be resolved locally and always
+ * governs so 404 fallback fails closed. Empty: the org default governs.
  */
 export declare function governingScopes(bundle: GatesOrgBundle, at: GatesWorkplace): string[];
 /** The policy that governs one change, and how the server chose it (null: a server that resolves no scopes). */

@@ -196,8 +196,10 @@ export interface CheckInput {
   readonly proseCutoverAt?: string | undefined;
   readonly now: Date;
   readonly asks?: { readonly pr?: number | undefined; readonly repo?: string | undefined; readonly json?: boolean | undefined } | undefined;
-  /** The remediation surface bar (default: `gitSurfaceBar(g, cwd)`). */
+  /** The remediation surface bar (default: `gitSurfaceBar(g, cwd, registry ? { registry } : undefined)`). */
   readonly surfaceBar?: SurfaceBar | undefined;
+  /** Repo-relative surfaces registry path for the remediation surface bar (default `.claude/surfaces.yml`). */
+  readonly registry?: string | undefined;
 }
 
 /** The receipt deciding a gate, with the marker version it was parsed from. */
@@ -838,7 +840,6 @@ export async function checkGates(input: CheckInput): Promise<void> {
   }
   const latest = new Map<string, Latest>();
   const latestNs = new Map<string, bigint>();
-  const latestAll = new Map<string, { readonly receipt: GateReceipt; readonly atNs: bigint }>();
   const floorChecked = input.gates.some((g) => (FLOOR_GATES as readonly string[]).includes(g));
   const contactOwed = input.gates.includes(DEPLOYED) || input.gates.includes(FIRST_CONTACT);
   const forbid = input.forbid ?? [];
@@ -852,8 +853,6 @@ export async function checkGates(input: CheckInput): Promise<void> {
     if (r.issue !== input.issue) continue;
     issueReceipts.push(r);
     receiptAt.set(r, d.at);
-    const prevAll = latestAll.get(r.gate);
-    if (prevAll === undefined || d.atNs >= prevAll.atNs) latestAll.set(r.gate, { receipt: r, atNs: d.atNs });
     if (r.artifact._tag === "git") gitRepos.add(r.artifact.repo);
     if (r.user_impact !== undefined) classed.push({ receipt: r, atNs: d.atNs, idx });
     if (!wanted.has(r.gate)) continue;
@@ -890,8 +889,7 @@ export async function checkGates(input: CheckInput): Promise<void> {
   const finalChecked = input.gates.includes("final-gates");
 
   const issueList = c.input.issueReceipts ?? [];
-  const latestIssueReceipts = input.issueReceipts ?? [...latestAll.values()].map((x) => x.receipt);
-  const parityOwed = activeReplaces(latestIssueReceipts).size > 0;
+  const parityOwed = activeReplaces(issueList, c.input.receiptAt).size > 0;
   const failing: string[] = [];
   const carried: GateEvidence[] = [];
   const owed: { gate: string; kinds: EvidenceKind[]; lacking: EvidenceKind[] }[] = [];
@@ -1025,12 +1023,12 @@ export async function checkGates(input: CheckInput): Promise<void> {
     const { cls: claimed, ignored } = effectiveClass(classed.map((x) => x.receipt));
     for (const i of ignored) input.warn(`WARN ${i.gate} receipt lowers ${input.issue} from ${i.from} to ${i.to} without --authorized; ignored`);
     const change = (await input.changeImpact?.({ cwd: input.cwd, base: input.head?.base ?? "origin/main", env: input.g.env })) ?? null;
-    const impact = change === null ? undefined : judgeImpact(change, claimed, latestIssueReceipts, issueList);
+    const impact = change === null ? undefined : judgeImpact(change, claimed, issueList, issueList, c.input.receiptAt);
     if (change !== null && impact !== undefined) {
       input.out(`@impact\t${impact.status}\t${change.floor ?? "-"}`);
       failing.push(...impact.failing);
     }
-    const undeclaredParity = change === null ? [] : undeclaredReplaces(change, latestIssueReceipts);
+    const undeclaredParity = change === null ? [] : undeclaredReplaces(change, issueList, c.input.receiptAt);
     if (undeclaredParity.length > 0) {
       input.out(`@parity\tundeclared\t${undeclaredParity.join(",")}`);
       failing.push(`@parity undeclared: the change replaces target(s) no receipt declares: ${undeclaredParity.join(", ")}`);
@@ -1111,7 +1109,10 @@ export async function checkGates(input: CheckInput): Promise<void> {
     }
   }
 
-  const remediation = await remediateRow(stateOf(input.issue, listing.receipts), input.surfaceBar ?? gitSurfaceBar(input.g, input.cwd));
+  const remediation = await remediateRow(
+    stateOf(input.issue, listing.receipts),
+    input.surfaceBar ?? gitSurfaceBar(input.g, input.cwd, input.registry !== undefined ? { registry: input.registry } : undefined),
+  );
   if (remediation !== undefined) {
     input.out(`@remediate\t${remediation.status}\t${remediation.round}`);
     for (const why of remediation.why) input.warn(`WARN @remediate: ${remediation.status}: ${why}`);

@@ -17,6 +17,8 @@ export const ROUND_EVIDENCE = "remediate-round";
 const Text = Schema.String.check(Schema.isPattern(/\S/));
 const PositiveInt = Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(1));
 const MaxRounds = Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(1), Schema.isLessThanOrEqualTo(GATE_MAX_ROUNDS_CAP));
+const HEX_SHA_RE = /^[0-9a-f]{7,64}$/;
+const HexSha = Schema.String.check(Schema.isPattern(/^[0-9a-f]{7,64}$/i, { expected: "a 7 to 64 character hex commit SHA" }));
 
 /** The `review-report@1` fields remediation reads structurally. */
 export const ReviewReportLike = Schema.Struct({
@@ -35,7 +37,7 @@ export const RoundRecord = Schema.Struct({
   loop: Text,
   runtime: Text,
   session: Text,
-  head: Text,
+  head: HexSha,
   findings: Schema.Array(Text),
   report: Text,
 });
@@ -182,16 +184,34 @@ export function handOffStands(state: RemediationState): boolean {
   return state.handOff !== undefined && state.handOff.cleared === undefined;
 }
 
-/** Whether round `r`'s launch has been answered by a fresh report on a head other than its launch head. */
+/** Normalize a commit SHA (trimmed lowercase 7..64-hex), or null when not a valid hex OID. */
+function normalizeCommitSha(sha: string): string | null {
+  const n = sha.trim().toLowerCase();
+  return HEX_SHA_RE.test(n) ? n : null;
+}
+
+/**
+ * True when `reportHead` and `launchHead` are both valid hex OIDs and do not refer to the same commit
+ * (neither equal nor an abbreviated prefix of the other, case- and whitespace-insensitively).
+ */
+function isFreshHeadSha(reportHead: string, launchHead: string): boolean {
+  const r = normalizeCommitSha(reportHead);
+  const l = normalizeCommitSha(launchHead);
+  if (r === null || l === null) return false;
+  return r !== l && !r.startsWith(l) && !l.startsWith(r);
+}
+
+/** Whether round `r`'s launch has been answered by a fresh report on a valid head other than its launch head. */
 function answered(r: Round): boolean {
-  return r.launch === undefined || r.reports.some((d) => d.report.target.head_sha !== r.launch!.record.head);
+  return r.launch === undefined || r.reports.some((d) => isFreshHeadSha(d.report.target.head_sha, r.launch!.record.head));
 }
 
 /**
  * Separation and freshness across rounds: each violation as one line. Round k >= 1's reviewer is
  * none of the authors of rounds 0..k (the remediators and the original author) and none of the
  * earlier reviewers; its author is not round 0's author (the remediator is a different actor); and
- * its report is bound to a head other than the round's launch head.
+ * its report is bound to a valid head other than the round's launch head (case-, whitespace-, and
+ * abbreviation-normalized).
  */
 export function independence(state: RemediationState): string[] {
   const out: string[] = [];
@@ -211,21 +231,30 @@ export function independence(state: RemediationState): string[] {
       if (authored !== undefined) out.push(`round ${r.n}: reviewer ${reviewer.actor} authored round ${authored}`);
       const reviewed = reviewers.get(reviewer.actor);
       if (reviewed !== undefined && reviewed < r.n) out.push(`round ${r.n}: reviewer ${reviewer.actor} already reviewed round ${reviewed}`);
-      if (target.head_sha === r.launch!.record.head) out.push(`round ${r.n}: report ${d.comment} is bound to the launch head ${target.head_sha.slice(0, 12)}, not a fresh head`);
+      const reportHead = normalizeCommitSha(target.head_sha);
+      const launchHead = normalizeCommitSha(r.launch!.record.head);
+      if (reportHead === null || launchHead === null) {
+        out.push(`round ${r.n}: report ${d.comment} has an invalid commit SHA`);
+      } else if (reportHead === launchHead || reportHead.startsWith(launchHead) || launchHead.startsWith(reportHead)) {
+        out.push(`round ${r.n}: report ${d.comment} is bound to the launch head ${reportHead.slice(0, 12)}, not a fresh head`);
+      }
     }
     for (const d of r.reports) if (!reviewers.has(d.report.reviewer.actor)) reviewers.set(d.report.reviewer.actor, r.n);
   }
   return [...new Set(out)];
 }
 
-/** The base and head of the remediation diff: round 1's launch head and the latest report's head. */
+/** The base and head of the remediation diff: round 1's launch head and the latest report's head (normalized when valid hex). */
 export function remediationSpan(state: RemediationState): { readonly base: string; readonly head: string } | undefined {
   const first = state.rounds[1]?.launch;
   const latest = latestReport(state);
   if (first === undefined || latest === undefined || state.rounds.length < 2) return undefined;
   const lastRound = state.rounds[state.rounds.length - 1]!;
   if (lastRound.reports.length === 0 && state.rounds.slice(1).every((r) => r.reports.length === 0)) return undefined;
-  return { base: first.record.head, head: latest.report.target.head_sha };
+  return {
+    base: normalizeCommitSha(first.record.head) ?? first.record.head,
+    head: normalizeCommitSha(latest.report.target.head_sha) ?? latest.report.target.head_sha,
+  };
 }
 
 /** The surface bar a remediation diff is held to: `wider` names each path that widens a surface or edits a review skill. */
@@ -233,8 +262,9 @@ export interface SurfaceBar {
   readonly wider: (span: { readonly base: string; readonly head: string }) => Promise<readonly string[]>;
 }
 
-/** A path the conservative bar reads as wider: the surface registry, or a review skill's files. */
-export const WIDER_PATH = /(^|\/)\.claude\/surfaces\.yml$|(^|\/)skills\/[^/]*review[^/]*\//;
+/** A path the conservative bar reads as wider: a surface/gates policy registry, surface vocabulary, JWKS trust anchor, or review/audit skill file. */
+export const WIDER_PATH =
+  /(^|\/)(?:\.claude\/surfaces\.yml|gates\.ya?ml|\.gates\/jwks\.json)$|(^|\/)(?:docs\/dev\/surfaces|docs\/vocabulary|thoughts\/vocabulary)\/|(^|\/)skills\/[^/]*(?:review|audit)[^/]*\//;
 
 export interface RemediateRow {
   readonly status: "ok" | "pending" | "violated" | "hand-off";
