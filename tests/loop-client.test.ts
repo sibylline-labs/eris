@@ -244,6 +244,50 @@ describe("the /v1/linear routes", () => {
     const okKey = await getIssue(ep, "4U-12");
     expect(okKey.ok).toBe(true);
   });
+
+  // admits: boundary-io: transitionIssue must strip control chars/ANSI escapes, cap length, and omit ep.token echoes when interpolating caller-supplied to.name into linear-state-not-found ContractFailure.what over HTTP.
+  it("sanitizes and bounds caller-supplied to.name in transitionIssue state_not_found errors without echoing control chars or bearers", async () => {
+    /** When transitionIssue interpolates unsanitized to.name into ContractFailure.what on 404 state_not_found, newlines/ANSI escapes forge failure-block lines and bearer strings leak: observed on failure.what over loopback HTTP. */
+    routes["POST /v1/linear/issues/ABC-7/transition"] = () => problem(404, "state_not_found");
+    const ep = endpoint();
+    const secretSlice = TOKEN.slice(-20);
+
+    const ctrl = await transitionIssue(ep, "ABC-7", { type: "started", name: "In\nProgress\x1b[31m" });
+    expect(ctrl.ok).toBe(false);
+    if (!ctrl.ok) {
+      expect(ctrl.failure.slug).toBe("linear-state-not-found");
+      expect(ctrl.failure.what).toBe("ABC-7's team has no In Progress state (started)");
+      expect(ctrl.failure.what).not.toContain("\n");
+      expect(ctrl.failure.what).not.toContain("\x1b");
+    }
+
+    const emptyAfterStrip = await transitionIssue(ep, "ABC-7", { type: "started", name: "\n\r\t\x1b[2J" });
+    expect(emptyAfterStrip.ok ? "" : emptyAfterStrip.failure.what).toBe("ABC-7's team has no started state (started)");
+
+    const longName = "S".repeat(250);
+    const bounded = await transitionIssue(ep, "ABC-7", { type: "started", name: longName });
+    expect(bounded.ok ? "" : bounded.failure.what).toBe(`ABC-7's team has no ${"S".repeat(128)} state (started)`);
+
+    for (const poisoned of [TOKEN, secretSlice, ["mnd", "01HZX3K5Q8W2N4R6T8V0Y2B4D6", "B".repeat(43)].join("_"), `${secretSlice.slice(0, 8)} ${secretSlice.slice(8)}`, `In\u202eProgress`]) {
+      const res = await transitionIssue(ep, "ABC-7", { type: "started", name: poisoned });
+      expect(res.ok).toBe(false);
+      if (!res.ok) {
+        expect(res.failure.what).not.toContain(secretSlice);
+        expect(res.failure.what).not.toContain("\u202e");
+        expect(res.failure.what).not.toContain(TOKEN);
+      }
+    }
+
+    // Invalid runtime to.type is refused before any HTTP request without echoing the refused value.
+    const before = seen.length;
+    const badType = await transitionIssue(ep, "ABC-7", { type: "started\nslug: forged" as unknown as "started" });
+    expect(seen.length).toBe(before);
+    expect(badType.ok).toBe(false);
+    if (!badType.ok) {
+      expect(badType.failure.slug).toBe("gate-contract-mismatch");
+      expect(badType.failure.what).not.toContain("forged");
+    }
+  });
 });
 
 describe("resolveYakIssue", () => {
@@ -261,6 +305,70 @@ describe("resolveYakIssue", () => {
     const pending = await resolveYakIssue(ep, uuid);
     expect(pending.ok ? null : pending.failure.slug).toBe("yak-unresolved");
     expect(seen.map((s) => s.path)).toEqual([`/v1/yaks/observations/${ulid}`, "/v1/yaks/clusters/c-1", `/v0/yaks/observations/${uuid}`, "/v0/yaks/clusters/c-2"]);
+  });
+
+  // admits: boundary-io: resolveYakIssue must validate caller id against YAK_ULID_RE/YAK_UUID_RE and server cluster_id as a bounded single path segment (never . or .., no slashes/control chars/bearer echoes) before sending requests or interpolating errors.
+  it("refuses malformed yak ids and path-traversal or malformed cluster_ids without follow-up requests or echoing rejected values", async () => {
+    /** When resolveYakIssue skips id or cluster_id validation, malformed ids inject control chars into ContractFailure.what and cluster_id=".." traverses to /v1/yaks/ carrying Authorization: Bearer: observed on loopback request paths and Outcome failures. */
+    const ep = endpoint();
+    const ulid = "01HZX3K5Q8W2N4R6T8V0Y2B4D7";
+    const badIds = ["", "bad\nslug: forged", "bad\x1b[31m", "../admin", "not-a-ulid-or-uuid", "01HZX3K5Q8W2N4R6T8V0Y2B4D", TOKEN];
+    for (const badId of badIds) {
+      const before = seen.length;
+      const res = await resolveYakIssue(ep, badId);
+      expect(seen.length, badId).toBe(before);
+      expect(res.ok, badId).toBe(false);
+      if (!res.ok) {
+        expect(res.failure.slug, badId).toBe("gate-contract-mismatch");
+        if (badId.length > 0) expect(`${res.failure.what} ${res.failure.fix}`, badId).not.toContain(badId);
+      }
+    }
+
+    const secret43 = TOKEN.slice(-43);
+    const dotSplitSecret = `${secret43.slice(0, 9)}.${secret43.slice(9, 18)}.${secret43.slice(18, 27)}.${secret43.slice(27, 36)}.${secret43.slice(36)}`;
+    const badClusters = [
+      ".",
+      "..",
+      "../admin",
+      "a/b",
+      "a\\b",
+      "%2e%2e",
+      "c-1?x=1",
+      "c-1#frag",
+      "c-1\nforged",
+      "c-1\x1b[31m",
+      " c-1",
+      "c-1 ",
+      "c".repeat(129),
+      TOKEN,
+      TOKEN.slice(-20),
+      dotSplitSecret,
+      secret43.toUpperCase(),
+    ];
+    routes["GET /v1/yaks/"] = () => Response.json({ current_issue_identifier: "TRAVERSED-1" });
+    for (const badCluster of badClusters) {
+      seen.length = 0;
+      routes[`GET /v1/yaks/observations/${ulid}`] = () => Response.json({ cluster_id: badCluster });
+      const res = await resolveYakIssue(ep, ulid);
+      expect(seen.map((s) => s.path), badCluster).toEqual([`/v1/yaks/observations/${ulid}`]);
+      expect(res.ok, badCluster).toBe(false);
+      if (!res.ok) {
+        expect(res.failure.slug, badCluster).toBe("gate-contract-mismatch");
+        expect(res.failure.what, badCluster).toBe(`the gateway answered the lookup of yak ${ulid} with an invalid cluster_id`);
+      }
+    }
+
+    // Invalid server-returned current_issue_identifier (e.g. echoed bearer or malformed key) fails closed without echoing it.
+    for (const badIssue of [TOKEN, "not-an-issue", "ABC-0", "ABC-1\nforged"]) {
+      routes[`GET /v1/yaks/observations/${ulid}`] = () => Response.json({ cluster_id: "c-1" });
+      routes["GET /v1/yaks/clusters/c-1"] = () => Response.json({ current_issue_identifier: badIssue });
+      const res = await resolveYakIssue(ep, ulid);
+      expect(res.ok, badIssue).toBe(false);
+      if (!res.ok) {
+        expect(res.failure.slug, badIssue).toBe("gate-contract-mismatch");
+        expect(res.failure.what, badIssue).toBe(`the gateway answered the lookup of yak ${ulid}'s cluster with an invalid issue key`);
+      }
+    }
   });
 
   it("never follows a redirect, so the bearer cannot be carried to another host", async () => {

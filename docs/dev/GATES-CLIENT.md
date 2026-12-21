@@ -50,13 +50,13 @@ The failure map, by what the gateway answered:
 | `GET /v1/gates/policy/history` | `doctrine history`, `doctrine settings set` (the newest version's settings are the base) | served |
 | `GET /v1/gates/receipts?issue=` | `gate check`, `gate ci`, `surface digest` | served |
 | `POST /v1/gates/receipts` | `gate record`, `gate skip`, `surface lock\|unlock` | served |
-| `POST /v1/gates/assets`, `GET /v1/gates/assets/digest`, `GET /v1/gates/artifacts/<sha256>` | `gate record`, `gate check` | served |
+| `POST /v1/gates/assets`, `GET /v1/gates/assets/digest`, `GET /v1/gates/artifacts/<sha256>` (replies enforce 64-char lowercase hex `sha256` and non-negative integer `bytes`; upload filenames and content-types are validated and sanitized in failure diagnostics) | `gate record`, `gate check` | served |
 | `GET /v1/asks?issue=&state=open&blocking=true` | `gate check` (the `@asks` row of a terminal gate) | served |
 | `PUT /v1/gates/policy` (`{ bundle, mandate_handle? }`, accepting plain or `Redacted` handles unwrapped only inside the client) | `doctrine push` | served |
 | `PUT /v1/gates/settings` (`{ settings, expected_version, mandate_handle? }`, accepting plain or `Redacted` handles unwrapped only inside the client) | `doctrine settings set` | served |
 | `GET\|POST /v1/gates/doctrine-comments` | `doctrine set` | served |
-| `GET /v1/linear/issues/<key>`, `POST /v1/linear/issues/<key>/{claim,release,comments,transition}` (`linear-contract/v1`) | `loop launch`, `hand-back`, `stop`, `resume`, `reap` | served |
-| `GET /v1/yaks/observations/<id>`, `GET /v1/yaks/clusters/<id>` (`/v0` for a UUID yak id), never following a redirect | `loop resolve`, `loop launch` | served |
+| `GET /v1/linear/issues/<key>`, `POST /v1/linear/issues/<key>/{claim,release,comments,transition}` (`linear-contract/v1`; state types and state names validated/sanitized in `linear-state-not-found` diagnostics) | `loop launch`, `hand-back`, `stop`, `resume`, `reap` | served |
+| `GET /v1/yaks/observations/<id>`, `GET /v1/yaks/clusters/<id>` (`/v0` for a UUID yak id; validates `id` as ULID/UUID, `cluster_id` as a bounded single path segment, and the resolved issue key before returning; never follows a redirect) | `loop resolve`, `loop launch` | served |
 
 A route is added to the client in the slice whose verb first calls it, with its reply Schema
 vendored into `packages/gates-contract` beside the bundle contract.

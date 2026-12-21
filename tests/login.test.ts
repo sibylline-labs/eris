@@ -15,7 +15,7 @@ import { join, resolve } from "node:path";
 import { YAKS_CONTRACT_VERSION } from "eris/yak-contract";
 import { runYakVerb } from "../plugins/yak/handlers";
 import { seedAfterLogin } from "../plugins/doctrine/pull";
-import { runLogin, runLogout, type LoginDeps } from "../plugins/yak/login";
+import { defaultOpenBrowser, runLogin, runLogout, type LoginDeps } from "../plugins/yak/login";
 import { CliExit } from "../src/cli/ts-verb";
 
 setDefaultTimeout(60_000);
@@ -352,5 +352,168 @@ describe("eris login URL guard", () => {
     const fileRefused = await drive(runLogin, []);
     expect([fileRefused.rc, fileRefused.stdout, requests.length, readFileSync(yaksJson(), "utf8")]).toEqual([1, "", 0, seed]);
     expect(fileRefused.stderr).toContain("slug: login-url-refused");
+  });
+
+  // admits: boundary-io: runLogin must parse verificationUri via new URL permitting https: or loopback http: with query params preserved and rejecting non-loopback http:, userinfo, backslashes, control chars, or device-code echoes before printing or opening.
+  it("validates grant.verificationUri with new URL (preserving loopback/https query params) and refuses unsafe or device-code-echoing URIs", async () => {
+    /** When grant.verificationUri is only checked with /^https?:\/\//i, plain http:// non-loopback hosts, embedded userinfo, backslashes, or device_code-leaking links are printed and auto-opened: observed on rc, stderr, opened URLs, and poll count. */
+    const refusedUris: ReadonlyArray<Record<string, unknown>> = [
+      { verification_uri: "http://evil.example/device", verification_uri_complete: undefined },
+      { verification_uri: "http://10.0.0.1:8787/device", verification_uri_complete: undefined },
+      { verification_uri: "javascript:alert(1)", verification_uri_complete: undefined },
+      { verification_uri: "file:///etc/passwd", verification_uri_complete: undefined },
+      { verification_uri: "https://user:pw_never_open@dash.example.test/device", verification_uri_complete: undefined },
+      { verification_uri: "https://@dash.example.test/device", verification_uri_complete: undefined },
+      { verification_uri: "https://evil.example\\@dash.example.test/device", verification_uri_complete: undefined },
+      { verification_uri: "https:///dash.example.test/device", verification_uri_complete: undefined },
+      { verification_uri: "https://dash.example.test/device\nforged", verification_uri_complete: undefined },
+      { verification_uri: "https://dash.example.test/device with spaces", verification_uri_complete: undefined },
+      { verification_uri: "https://dash.example.test/device", verification_uri_complete: "http://evil.example/complete?code=1" },
+      { verification_uri: "https://dash.example.test/device", verification_uri_complete: "https://other.example.test/phish?code=1" },
+      { verification_uri: "https://dash.example.test/device", verification_uri_complete: "https://dash.example.test/device?secret=" + DEVICE_CODE },
+      { verification_uri: "https://dash.example.test/device", verification_uri_complete: `https://dash.example.test/device?dc=%73ibdc_BCDFGHJK_%41bCdE%66GhIjK%6cMnOpQr` },
+      { verification_uri: "https://dash.example.test/device", verification_uri_complete: 123 },
+      { verification_uri: "https://dash.example.test/device", user_code: DEVICE_CODE },
+    ];
+    for (const overrides of refusedUris) {
+      requests.length = 0;
+      start = () => started(overrides);
+      polls = [minted()];
+      const r = await drive(runLogin, ["--url", url()]);
+      expect({ overrides, rc: r.rc, opened: r.opened, polls: requests.filter((q) => q.path === "/v1/device/token").length }).toEqual({
+        overrides,
+        rc: 1,
+        opened: [],
+        polls: 0,
+      });
+      expect(r.stderr).toContain("slug: login-refused");
+      expectNoSecret(r);
+    }
+
+    // Loopback http:// verification_uri_complete preserves query params and opens cleanly.
+    const loopbackComplete = `http://127.0.0.1:8787/device?code=${USER_CODE}&next=cli`;
+    start = () => started({ verification_uri: "http://127.0.0.1:8787/device", verification_uri_complete: loopbackComplete });
+    polls = [minted()];
+    const okLoopback = await drive(runLogin, ["--url", url()]);
+    expect(okLoopback.rc).toBe(0);
+    expect(okLoopback.opened).toEqual([loopbackComplete]);
+    expect(okLoopback.stderr).toContain(loopbackComplete);
+    expectNoSecret(okLoopback);
+  });
+
+  // admits: boundary-io: errorCode and body.name must cap lengths and refuse/redact echoes of live grant.deviceCode, access_token, sliding secret windows, control-char-smuggled secrets, and secrets past the truncation bound.
+  it("bounds errorCode and body.name lengths and blocks echoes of live device_code or access_token before slicing", async () => {
+    /** When login.ts prints unbounded server errors/names or checks secrets after slicing (or not at all), a hostile gateway reflects grant.deviceCode or access_token to stdout/stderr: observed across start refusals, poll refusals, and 200 replies. */
+    // Over-long error code and detail are bounded cleanly.
+    start = () => problem(400, "e".repeat(200), "d".repeat(400));
+    const longStart = await drive(runLogin, ["--url", url()]);
+    expect(longStart.rc).toBe(1);
+    expect(longStart.stderr).toContain(`${"e".repeat(64)}: ${"d".repeat(200)}`);
+    expect(longStart.stderr).not.toContain("e".repeat(65));
+    expect(longStart.stderr).not.toContain("d".repeat(201));
+
+    // Poll errors echoing full device_code, 12-char secret slice, control-char-smuggled slice, percent-encoded slice, space-split, case-folded, forward or reverse cross-field split, or secret past cap collapse to HTTP status without leaking.
+    const secretSlice = B64.slice(5, 17);
+    const spaceSplitSecret = `${B64.slice(0, 8)} ${B64.slice(8, 16)} ${B64.slice(16, 24)}`;
+    const pctEncodedSlice = `%${secretSlice.charCodeAt(0).toString(16)}${secretSlice.slice(1, 6)}%${secretSlice.charCodeAt(6).toString(16)}${secretSlice.slice(7)}`;
+    const poisonedPollErrors: ReadonlyArray<() => Response> = [
+      () => Response.json({ error: DEVICE_CODE }, { status: 400 }),
+      () => Response.json({ error: secretSlice }, { status: 400 }),
+      () => Response.json({ error: secretSlice.toUpperCase() }, { status: 400 }),
+      () => Response.json({ error: pctEncodedSlice }, { status: 400 }),
+      () => Response.json({ error: `${secretSlice.slice(0, 5)}\u0000${secretSlice.slice(5)}` }, { status: 400 }),
+      () => problem(400, "refused", spaceSplitSecret),
+      () => problem(400, "refused", `${"x".repeat(250)}${secretSlice}`),
+      () => problem(400, secretSlice.slice(0, 6), secretSlice.slice(6)),
+      () => problem(400, secretSlice.slice(6), secretSlice.slice(0, 6)),
+      () => Response.json({ error: { code: "legacy_err", message: DEVICE_CODE } }, { status: 400 }),
+      () => problem(503, "down", DEVICE_CODE),
+    ];
+    for (const resp of poisonedPollErrors) {
+      start = () => started();
+      polls = [resp, resp, resp, resp];
+      const r = await drive(runLogin, ["--url", url()]);
+      expect(r.rc).toBe(1);
+      expectNoSecret(r);
+      expect(r.stderr).not.toContain(secretSlice);
+      expect(r.stderr).not.toContain(secretSlice.toUpperCase());
+      expect(r.stderr).not.toContain(spaceSplitSecret);
+      expect(r.stderr).not.toContain(pctEncodedSlice);
+      expect(r.stderr).toMatch(/HTTP (400|503)/);
+    }
+
+    // Server-supplied huge interval / Retry-After / expires_in are capped and clamped to deadline so login never sleeps indefinitely.
+    start = () => started({ expires_in: 12, interval: 999_999 });
+    polls = [];
+    const clampedStart = await drive(runLogin, ["--url", url()]);
+    expect(clampedStart.rc).toBe(1);
+    expect(clampedStart.stderr).toContain("slug: login-expired");
+    expect(clampedStart.sleeps).toEqual([12_000]);
+
+    start = () => started({ expires_in: 20, interval: 5 });
+    polls = [() => problem(429, "rate_limited", "wait", { "retry-after": "999999" })];
+    const clamped429 = await drive(runLogin, ["--url", url()]);
+    expect(clamped429.rc).toBe(1);
+    expect(clamped429.stderr).toContain("slug: login-expired");
+    expect(clamped429.sleeps).toEqual([5_000, 15_000]);
+
+    // 200 body.name is bounded to 128 chars and falls back to "eris" when echoing token, device_code, secret window, or secret past char 128.
+    start = () => started();
+    polls = [() => Response.json({ access_token: TOKEN, token_type: "Bearer", name: "n".repeat(220) })];
+    const longName = await drive(runLogin, ["--url", url()]);
+    expect(longName.rc).toBe(0);
+    expect(longName.stdout).toContain(`token "${"n".repeat(128)}"`);
+    expect(longName.stdout).not.toContain("n".repeat(129));
+    expectNoSecret(longName);
+
+    for (const poisonedName of [TOKEN, DEVICE_CODE, secretSlice, `${secretSlice.slice(0, 4)}\u001b${secretSlice.slice(4)}`, `${"p".repeat(180)}${secretSlice}`, "\n\r\t"]) {
+      start = () => started();
+      polls = [() => Response.json({ access_token: TOKEN, token_type: "Bearer", name: poisonedName })];
+      const r = await drive(runLogin, ["--url", url()]);
+      expect(r.rc).toBe(0);
+      expect(r.stdout).toContain('token "eris" written');
+      expectNoSecret(r);
+      expect(r.stdout).not.toContain(secretSlice);
+    }
+  });
+
+  // admits: boundary-io: defaultOpenBrowser must pass ONLY allowlisted browserEnv(env) keys (stripping ERIS_YAKS_TOKEN, ERIS_MANDATE, ERIS_GATES_APPROVAL, ERIS_BUS_LEASE), skip SSH/headless Linux, and refuse unsafe URLs.
+  it("defaultOpenBrowser confines child env with browserEnv, skips SSH/headless sessions, and refuses unsafe URLs", async () => {
+    /** When defaultOpenBrowser spawns open/xdg-open without browserEnv(env), every ambient bearer and mandate capability leaks into the browser process tree: observed at the command and env handed to the runner. */
+    const spawned: Array<{ cmd: string[]; env: Readonly<Record<string, string>> | undefined }> = [];
+    const fakeRun = async (cmd: string[], _cwd: string, _ms: number, opts?: { readonly env?: Readonly<Record<string, string>> }) => {
+      spawned.push({ cmd, env: opts?.env });
+      return { ok: true, stdout: "" };
+    };
+    const dirtyEnv: Record<string, string | undefined> = {
+      PATH: "/usr/bin:/bin",
+      HOME: home,
+      LANG: "en_US.UTF-8",
+      LC_ALL: "en_US.UTF-8",
+      DISPLAY: ":0",
+      ERIS_YAKS_TOKEN: TOKEN,
+      ERIS_MANDATE: ["mnd", "01HZX3K5Q8W2N4R6T8V0Y2B4D6", B64].join("_"),
+      ERIS_GATES_APPROVAL: ["mnd", "01HZX3K5Q8W2N4R6T8V0Y2B4D6", B64].join("_"),
+      ERIS_BUS_LEASE: ["obl", "01HZX3K5Q8W2N4R6T8V0Y2B4D6", B64].join("_"),
+      AWS_SECRET_ACCESS_KEY: "super-secret",
+    };
+
+    await defaultOpenBrowser("https://dash.example.test/device?code=BCDF-GHJK", dirtyEnv, { isTTY: true, platform: "darwin", run: fakeRun });
+    await defaultOpenBrowser("http://127.0.0.1:8787/device?code=BCDF-GHJK", dirtyEnv, { isTTY: true, platform: "linux", run: fakeRun });
+    // Canonicalized parsed.href is passed (shorthand loopback 127.1 normalizes to 127.0.0.1/).
+    await defaultOpenBrowser("http://127.1:8787/device", dirtyEnv, { isTTY: true, platform: "darwin", run: fakeRun });
+    expect(spawned).toEqual([
+      { cmd: ["open", "https://dash.example.test/device?code=BCDF-GHJK"], env: { PATH: "/usr/bin:/bin", HOME: home, LANG: "en_US.UTF-8", LC_ALL: "en_US.UTF-8", DISPLAY: ":0" } },
+      { cmd: ["xdg-open", "http://127.0.0.1:8787/device?code=BCDF-GHJK"], env: { PATH: "/usr/bin:/bin", HOME: home, LANG: "en_US.UTF-8", LC_ALL: "en_US.UTF-8", DISPLAY: ":0" } },
+      { cmd: ["open", "http://127.0.0.1:8787/device"], env: { PATH: "/usr/bin:/bin", HOME: home, LANG: "en_US.UTF-8", LC_ALL: "en_US.UTF-8", DISPLAY: ":0" } },
+    ]);
+
+    // SSH sessions, headless Linux, non-TTY, and unsafe URLs spawn nothing.
+    spawned.length = 0;
+    await defaultOpenBrowser("https://dash.example.test/device", { ...dirtyEnv, SSH_CONNECTION: "10.0.0.1 1 10.0.0.2 22" }, { isTTY: true, platform: "darwin", run: fakeRun });
+    await defaultOpenBrowser("https://dash.example.test/device", { PATH: "/usr/bin", HOME: home }, { isTTY: true, platform: "linux", run: fakeRun });
+    await defaultOpenBrowser("https://dash.example.test/device", dirtyEnv, { isTTY: false, platform: "darwin", run: fakeRun });
+    await defaultOpenBrowser("http://evil.example/device", dirtyEnv, { isTTY: true, platform: "darwin", run: fakeRun });
+    expect(spawned).toEqual([]);
   });
 });

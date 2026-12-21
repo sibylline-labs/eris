@@ -214,10 +214,21 @@ export type Runner = (cmd: string[], cwd: string, timeoutMs: number) => Promise<
  * outlives its caller and can hold a pipe open forever. `Bun.spawn` here is
  * always awaited to exit before this function returns.
  */
-export async function runBounded(cmd: string[], cwd: string, timeoutMs: number): Promise<BoundedResult> {
+export async function runBounded(
+  cmd: string[],
+  cwd: string,
+  timeoutMs: number,
+  opts?: { readonly env?: Readonly<Record<string, string>> },
+): Promise<BoundedResult> {
   let proc: ReturnType<typeof Bun.spawn>;
   try {
-    proc = Bun.spawn(cmd, { cwd, stdout: "pipe", stderr: "ignore", stdin: "ignore" });
+    proc = Bun.spawn(cmd, {
+      cwd,
+      ...(opts?.env !== undefined ? { env: opts.env } : {}),
+      stdout: "pipe",
+      stderr: "ignore",
+      stdin: "ignore",
+    });
   } catch {
     return { ok: false };
   }

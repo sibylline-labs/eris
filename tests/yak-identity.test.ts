@@ -375,6 +375,25 @@ describe("runBounded", () => {
     const result = await runBounded(["a-command-that-does-not-exist-anywhere"], process.cwd(), 500);
     expect(result).toEqual({ ok: false });
   });
+
+  // admits: boundary-io: passing opts.env to runBounded must replace the child process environment at the OS spawn boundary so browser openers never inherit ambient bearer/capability variables.
+  it("when opts.env is passed, the spawned child receives only that environment and inherits no ambient secrets", async () => {
+    /** When runBounded ignores opts.env or merges process.env, callers passing browserEnv(...) still leak ERIS_YAKS_TOKEN and ERIS_MANDATE to child processes: observed on the child process's actual printed env. */
+    const prev = process.env.ERIS_RUNBOUNDED_TEST_SECRET;
+    process.env.ERIS_RUNBOUNDED_TEST_SECRET = "should-not-inherit";
+    try {
+      const result = await runBounded(
+        ["sh", "-c", 'printf "%s|%s" "${ERIS_RUNBOUNDED_TEST_SECRET:-NONE}" "${KEEP_ME:-NONE}"'],
+        process.cwd(),
+        2_000,
+        { env: { PATH: process.env.PATH ?? "/usr/bin:/bin", KEEP_ME: "ok" } },
+      );
+      expect(result).toEqual({ ok: true, stdout: "NONE|ok" });
+    } finally {
+      if (prev === undefined) delete process.env.ERIS_RUNBOUNDED_TEST_SECRET;
+      else process.env.ERIS_RUNBOUNDED_TEST_SECRET = prev;
+    }
+  });
 });
 
 describe("asText", () => {

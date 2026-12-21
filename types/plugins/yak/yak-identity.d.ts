@@ -125,7 +125,9 @@ export type Runner = (cmd: string[], cwd: string, timeoutMs: number) => Promise<
  * outlives its caller and can hold a pipe open forever. `Bun.spawn` here is
  * always awaited to exit before this function returns.
  */
-export declare function runBounded(cmd: string[], cwd: string, timeoutMs: number): Promise<BoundedResult>;
+export declare function runBounded(cmd: string[], cwd: string, timeoutMs: number, opts?: {
+    readonly env?: Readonly<Record<string, string>>;
+}): Promise<BoundedResult>;
 /** Convenience for the common "trimmed non-empty string, else absent" case —
  *  a git sha/branch/origin/root. See
  *  `BoundedResult`'s header for why the boolean-fact case (dirty) must NOT

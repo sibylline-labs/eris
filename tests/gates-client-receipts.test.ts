@@ -374,6 +374,73 @@ describe("assets and artifacts", () => {
     expect(notHex.ok && notHex.value._tag).toBe("NotStored");
     expect(seen).toEqual([]);
   });
+
+  // admits: boundary-io: ArtifactReply.sha256 must decode strictly as 64 lowercase hex and uploadAsset must refuse control-char/overlong filenames and sanitize/redact file.name in ContractFailure.what over loopback HTTP.
+  it("refuses malformed ArtifactReply.sha256 without echoing it and sanitizes/validates uploadAsset file.name", async () => {
+    /** When ArtifactReply.sha256 accepts arbitrary strings or uploadAsset interpolates raw file.name into ContractFailure.what, malicious replies or filenames inject control characters or leak tokens: observed over loopback HTTP. */
+    const ep = endpoint();
+    const sha = sha256Hex("artifact");
+    for (const badSha of ["\nforged\x1b[31mXYZ", "SHORT", "A".repeat(64), TOKEN]) {
+      routes[`GET /v1/gates/artifacts/${sha}`] = () => Response.json({ sha256: badSha, encoding: "gzip+base64", content: "H4sI", bytes: 8, contract_version: "gates-contract/v1.2" });
+      const r = await artifactCopy(ep, sha);
+      expect(r.ok, badSha).toBe(false);
+      if (!r.ok) {
+        expect(r.failure.slug, badSha).toBe("gate-contract-mismatch");
+        expect(`${r.failure.what} ${r.failure.fix}`, badSha).not.toContain(badSha);
+        expect(r.failure.what, badSha).not.toContain("\n");
+        expect(r.failure.what, badSha).not.toContain("\x1b");
+      }
+    }
+    // Negative or fractional bytes in ArtifactReply/UploadReply fail closed.
+    for (const badBytes of [-1, 1.5]) {
+      routes[`GET /v1/gates/artifacts/${sha}`] = () => Response.json({ sha256: sha, encoding: "gzip+base64", content: "H4sI", bytes: badBytes, contract_version: "gates-contract/v1.2" });
+      const r = await artifactCopy(ep, sha);
+      expect(r.ok ? null : r.failure.slug, String(badBytes)).toBe("gate-contract-mismatch");
+    }
+
+    const bytes = new Uint8Array([137, 80, 78, 71]);
+    seen = [];
+    for (const badName of ["", "   ", "bad\nforged.png", "bad\x1b[31m.png", "bad\u202e.png", "a".repeat(256)]) {
+      const r = await uploadAsset(ep, { name: badName, contentType: "image/png", bytes });
+      expect(r.ok, badName).toBe(false);
+      if (!r.ok) {
+        expect(r.failure.slug, badName).toBe("gate-contract-mismatch");
+        if (badName.trim().length > 0) expect(`${r.failure.what} ${r.failure.fix}`, badName).not.toContain(badName);
+      }
+    }
+    // Malformed content-type fails closed as Outcome rather than throwing a Headers TypeError.
+    for (const badType of ["", "image/png\r\nX-Injected: 1", "not a mime", "image/png\u202f"]) {
+      const r = await uploadAsset(ep, { name: "ok.png", contentType: badType, bytes });
+      expect(r.ok ? null : r.failure.slug, badType).toBe("gate-contract-mismatch");
+    }
+    expect(seen).toEqual([]);
+
+    // Non-ASCII macOS screenshot name (U+202F narrow no-break space) succeeds with ASCII-safe x-filename header instead of throwing TypeError.
+    routes["POST /v1/gates/assets"] = () => Response.json({ assetUrl: `https://${ASSET_HOST}/a/mac.png`, sha256: sha256Hex(bytes), bytes: 4, contract_version: "gates-contract/v1.1" });
+    const macShot = await uploadAsset(ep, { name: "Screenshot 2026-12-21 at 10.00.00\u202fAM.png", contentType: "image/png", bytes });
+    expect(macShot.ok).toBe(true);
+    expect(seen[0]!.headers.get("x-filename")).toBe("Screenshot 2026-12-21 at 10.00.00 AM.png");
+
+    // Valid HTTP-header filename carrying ep.token or >128 chars is redacted / bounded in ContractFailure.what.
+    routes["POST /v1/gates/assets"] = () => Response.json({ assetUrl: "https://evil.example.com/x.png", sha256: sha256Hex(bytes), bytes: 4, contract_version: "gates-contract/v1.1" });
+    const tokName = await uploadAsset(ep, { name: TOKEN, contentType: "image/png", bytes });
+    expect(tokName.ok).toBe(false);
+    if (!tokName.ok) {
+      expect(tokName.failure.slug).toBe("gate-contract-mismatch");
+      expect(tokName.failure.what).toContain("for asset outside");
+      expect(`${tokName.failure.what} ${tokName.failure.fix}`).not.toContain(TOKEN);
+      expect(`${tokName.failure.what} ${tokName.failure.fix}`).not.toContain(TOKEN.slice(-43));
+    }
+
+    const longName = "f".repeat(200) + ".png";
+    const bounded = await uploadAsset(ep, { name: longName, contentType: "image/png", bytes });
+    expect(bounded.ok).toBe(false);
+    if (!bounded.ok) {
+      expect(bounded.failure.slug).toBe("gate-contract-mismatch");
+      expect(bounded.failure.what).toContain(`for ${"f".repeat(128)} outside`);
+      expect(bounded.failure.what).not.toContain("f".repeat(129));
+    }
+  });
 });
 
 describe("listAsks", () => {
