@@ -91,9 +91,9 @@ export async function mergeBase(g: Git, dir: string, a: string, b: string): Prom
   return out === "" ? null : out;
 }
 
-/** Every path the working tree changes against `rev` (deletes and both sides of a rename), or null when git failed. */
+/** Every path the working tree changes against `rev` (deletes, both sides of a rename, and submodule gitlink updates), or null when git failed. */
 export async function changedPaths(g: Git, dir: string, rev: string): Promise<string[] | null> {
-  const r = await inspect(g, dir, ["-c", "core.quotePath=false", "diff", "--name-only", "--no-renames", "-z", "--no-ext-diff", "--ignore-submodules=all", rev, "--"]);
+  const r = await inspect(g, dir, ["-c", "core.quotePath=false", "diff", "--name-only", "--no-renames", "-z", "--no-ext-diff", "--ignore-submodules=dirty", rev, "--"]);
   return ok(r) ? r.stdout.toString("utf8").split("\0").filter((p) => p !== "") : null;
 }
 

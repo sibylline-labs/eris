@@ -5,13 +5,13 @@
  */
 
 import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from "bun:test";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import * as Effect from "effect/Effect";
 import { BUILTIN_PROFILES } from "eris/gates-contract";
-import type { Duplex } from "../src/cli/gateway";
-import type { Door } from "../plugins/acp/doors";
+import { type Duplex, nodeRunner } from "../src/cli/gateway";
+import { type Door, type DoorRecordResult, followUp, recordSignoff } from "../plugins/acp/doors";
 import { FakeAcpBackend, type TurnContext } from "../plugins/acp/fakes";
 import { type ProxyRegistry, runProxy } from "../plugins/acp/proxy";
 import { workbenchRegistry } from "../plugins/acp/registry";
@@ -52,6 +52,8 @@ async function drive(opts: {
   readonly stall?: { readonly afterMs: number; readonly tickMs: number; readonly checkMs: number };
   /** How long the host waits before its second prompt, its third, and so on. */
   readonly gapsMs?: ReadonlyArray<number>;
+  readonly signedIn?: boolean;
+  readonly recordDoor?: (door: Door, cwd: string) => Effect.Effect<DoorRecordResult>;
 }): Promise<Host> {
   let n = 0;
   const backend = new FakeAcpBackend({
@@ -93,9 +95,9 @@ async function drive(opts: {
       },
       runtime,
       context: (_cwd, issue) => (opts.contexts?.push(issue), Effect.succeed({ doctrine: opts.doctrine ?? "Test (test@000000000000)", policy: null, profiles: BUILTIN_PROFILES, surfaces: null, surfacesProblem: null, changed: [] })),
-      signedIn: true,
+      signedIn: opts.signedIn ?? true,
       workspace: () => Effect.succeed({ repos: [{ path: "/w/api", repository: "acme/api" }, { path: "/w/web", repository: "acme/web" }], extra: ["/elsewhere/lib"] }),
-      recordDoor: (door) => Effect.sync(() => (recorded.push(door), `A door-signoff receipt was recorded on ${door.issue}.`)),
+      recordDoor: opts.recordDoor ?? ((door) => Effect.sync(() => (recorded.push(door), { ok: true, message: `A door-signoff receipt was recorded on ${door.issue}.` }))),
       reviewer: { scope: () => Effect.die("a review is not this role's"), tree: () => Effect.succeed(""), publish: () => Effect.succeed("") },
       ...(opts.registry === undefined ? {} : { registry: opts.registry }),
       ...(opts.stall === undefined ? {} : { stall: opts.stall }),
@@ -468,6 +470,68 @@ describe("one-way doors", () => {
     const h = await drive({ role: "loop", forms: false, prompts: ["ship it"], turn: doorTurn });
     expect([h.forms, h.recorded, h.backend.prompts.length]).toEqual([[], [], 1]);
     expect(said(h, 2, 3)).toContain("**Needs your sign-off** (this app cannot show a form): merge the auth change (ABC-1).");
+  });
+
+  // admits: integration: when recording a door-signoff fails while signed in (or on an unlock action, secret, missing issue, or non-git dir), followUp must refuse to say "Go ahead" and instruct the agent not to take the step, and recordSignoff must return structured { ok: false }.
+  it("fails closed in followUp and recordSignoff when door-signoff recording fails or names an unlock action", async () => {
+    /** When followUp ignores a failed door-signoff recording, the agent is told "Go ahead" without a recorded receipt — observed across the proxy doorLoop, followUp output, and real recordSignoff calls. */
+    const failedProxy = await drive({
+      role: "loop",
+      forms: true,
+      prompts: ["ship it"],
+      turn: doorTurn,
+      answer: () => ({ action: "accept", content: { decision: "approve" } }),
+      recordDoor: () => Effect.succeed({ ok: false, message: "Recording the door-signoff receipt on ABC-1 failed." }),
+    });
+    expect(failedProxy.backend.prompts).toHaveLength(2);
+    const failedText = failedProxy.backend.prompts[1]!.prompt[0]!.text;
+    expect(failedText).not.toContain("Go ahead");
+    expect(failedText).toContain("Do not take that step");
+    expect(failedText).toContain("Recording the door-signoff receipt on ABC-1 failed.");
+
+    // Direct followUp with omitted or ok=false result refuses "Go ahead".
+    const door: Door = { issue: "ABC-1", what: "merge", signUrl: undefined };
+    expect(followUp(door, "approved")).not.toContain("Go ahead");
+    expect(followUp(door, "approved", { ok: false, message: "failed" })).not.toContain("Go ahead");
+    expect(followUp(door, "approved", { ok: false, message: "failed" })).toContain("Do not take that step");
+
+    // Standalone (signed out) keeps intentional no-receipt approval flow.
+    const standalone = await drive({
+      role: "loop",
+      forms: true,
+      signedIn: false,
+      prompts: ["ship it"],
+      turn: doorTurn,
+      answer: () => ({ action: "accept", content: { decision: "approve" } }),
+    });
+    expect(standalone.backend.prompts[1]!.prompt[0]!.text).toContain("Go ahead with that step");
+
+    // Direct recordSignoff checks: missing issue, credential leak, unlock actions (no .git/eris note written), and non-git dir.
+    const sb = sandbox("eris-acp-doors-");
+    try {
+      const git = { runner: nodeRunner, env: { ...process.env, HOME: sb.dir } };
+      const noIssue = await Effect.runPromise(recordSignoff({ door: { issue: undefined, what: "publish", signUrl: undefined }, cwd: sb.dir, git, env: git.env }));
+      expect(noIssue.ok).toBe(false);
+
+      const token = `${"ghp"}_${"a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8"}`;
+      const secretHit = await Effect.runPromise(recordSignoff({ door: { issue: "ABC-1", what: `use ${token}`, signUrl: undefined }, cwd: sb.dir, git, env: git.env }));
+      expect(secretHit.ok).toBe(false);
+
+      const nonGit = await Effect.runPromise(recordSignoff({ door: { issue: "ABC-1", what: "publish package", signUrl: undefined }, cwd: sb.dir, git, env: git.env }));
+      expect(nonGit.ok).toBe(false);
+
+      const repo = join(sb.dir, "repo");
+      mkdirSync(repo);
+      Bun.spawnSync(["git", "init", "-q", "-b", "main"], { cwd: repo });
+      for (const what of ["merge", "deploy", "effect", "MERGE", "note\ndoor: merge"]) {
+        const res = await Effect.runPromise(recordSignoff({ door: { issue: "ABC-1", what, signUrl: undefined }, cwd: repo, git, env: git.env }));
+        expect(res.ok).toBe(false);
+        expect(res.message).toContain("committed, pushed artifact on the PR branch");
+      }
+      expect(existsSync(join(repo, ".git", "eris", "ABC-1"))).toBe(false);
+    } finally {
+      sb.cleanup();
+    }
   });
 });
 

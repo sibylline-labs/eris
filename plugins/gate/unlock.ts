@@ -70,6 +70,7 @@ import {
   type GateReviewEffort,
   type GatesEndpoint,
   decodePayload,
+  invalidDoctrine,
   isGateReviewReportEvidence,
   LINEAR_REVIEW_GATE,
   linearReviewHead,
@@ -85,7 +86,7 @@ import {
 } from "eris/gates-contract";
 import { targetChanges } from "./burden";
 import { type CheckInput, type Checking, humanGrantGap, type Judged, type Latest, readListing, receiptsOfListing, recordedBytes, statusOf } from "./check";
-import { precondition, unwrap } from "./failure";
+import { precondition, stop, unwrap } from "./failure";
 import { effectiveClass } from "./floor";
 import { changedPaths, type CommitBound, commitBoundToHead, type Git, mergeBase, ok, originSlug, remoteSlug, repoRoot, revParse, run, shellQuote, untrackedFiles } from "./git";
 import type { ChangeImpact, ChangeImpactRequest, GateReviews, ReceiptLink } from "./index";
@@ -584,6 +585,10 @@ export async function humanSignoff(input: Pick<UnlockInput, "ep" | "g" | "cwd" |
 }
 
 export async function checkUnlock(input: UnlockInput): Promise<Decision> {
+  if (input.doctrine.read !== null) {
+    const bad = invalidDoctrine(input.doctrine.file, input.doctrine.read);
+    if (bad !== null) stop(bad);
+  }
   const g = input.g;
   const top = await repoRoot(g, input.cwd);
   if (top === null) return unresolved(`${input.cwd} is not inside a git checkout`, "Run check --unlock from a checkout of the changed repo.");

@@ -252,7 +252,8 @@ remediate PASS) exit 3; ok and pending exit 0.
                  no receipt in a git repo with no root eris.yaml gets a SKIPPED
                  recorded by repo:no-eris-yaml. Any doctrine or repo:no-eris-yaml
                  skip counts only while that condition still holds (else
-                 doctrine-stale, exit 3). With --profile the posture's
+                 doctrine-stale, exit 3). On a floor check (final-gates,
+                 user-impact, or --profile), the posture's
                  policy.user_impact[class] also raises the floor
   --expect       Comment ids 'eris gate record' printed. The store's reads lag
                  its writes, so check re-reads (about 30 s) until one listing

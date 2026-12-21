@@ -11,7 +11,10 @@
  *  - the receipt's grant is the operator's form answer, never the agent's words, and it is recorded by
  *    this eris, not by the agent;
  *  - a sign URL is shown only when it is a plain https URL with no credentials in it;
- *  - text bound for the receipt passes `AcpSanitizer.outbound` first: a secret in it records nothing.
+ *  - text bound for the receipt passes `AcpSanitizer.outbound` first: a secret in it records nothing;
+ *  - Workbench doors are non-unlock only (`merge`, `deploy`, and `effect` unlock sign-offs require a
+ *    committed, pushed artifact on the PR branch), and `followUp` refuses to tell the agent to go ahead
+ *    whenever `recordSignoff` fails.
  */
 import * as Effect from "effect/Effect";
 import { type GitCtx } from "../../src/cli/gateway";
@@ -31,13 +34,18 @@ export declare function parseDoor(text: string): Door;
 export declare function formMessage(d: Door): string;
 /** The chat message for a host that cannot show the form, or an answer that was not a decision. */
 export declare function chatQuestion(d: Door, why: string): string;
+/** Outcome of attempting to record a Workbench `door-signoff` receipt. */
+export interface DoorRecordResult {
+    readonly ok: boolean;
+    readonly message: string;
+}
 /** What the agent is told once the operator has answered, or not. */
-export declare function followUp(d: Door, answer: DoorSignoff, recorded: string): string;
+export declare function followUp(d: Door, answer: DoorSignoff, recorded?: DoorRecordResult): string;
 export interface RecordInput {
     readonly door: Door;
     readonly cwd: string;
     readonly git: GitCtx;
     readonly env: Readonly<Record<string, string | undefined>>;
 }
-/** Record `door-signoff` for an approved door; the line saying what happened, for the agent and the log. */
-export declare const recordSignoff: (i: RecordInput) => Effect.Effect<string, never, never>;
+/** Record `door-signoff` for an approved non-unlock door; returns structured pass/fail with the message for the agent and log. */
+export declare const recordSignoff: (i: RecordInput) => Effect.Effect<DoorRecordResult, never, never>;

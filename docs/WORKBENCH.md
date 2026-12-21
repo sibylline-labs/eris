@@ -233,9 +233,12 @@ the line out of the message and, once the turn is over:
 
 - asks Workbench with a form: one required choice, Approve or Deny, with the step and any sign link in its
   message;
-- on **Approve**, records `door-signoff` on the issue when you are signed in (its artifact is a note under
-  the repository's git directory, its grant `Workbench operator asked: approve <the step>`), then tells the
-  agent in a follow-up prompt, whose end ends your prompt;
+- on **Approve**, records `door-signoff` on the issue when you are signed in (for non-unlock doors only; its
+  artifact is a note under the repository's git directory, its grant `Workbench operator asked: approve <the
+  step>`), then tells the agent in a follow-up prompt, whose end ends your prompt. Unlock sign-offs (`merge`,
+  `deploy`, `effect`) require a committed, pushed artifact on the PR branch and are refused here; if
+  recording `door-signoff` fails while signed in (no issue key, credential match, unlock action, non-git
+  folder, unwritable note, or gateway failure), the follow-up prompt tells the agent not to take the step;
 - on **Deny**, records nothing and tells the agent not to take the step;
 - when the form goes unanswered (you typed in the chat instead, cancelled the prompt, or ten minutes
   passed), or Workbench cannot show forms, records nothing and puts the question in the chat. Your reply

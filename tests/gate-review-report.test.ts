@@ -39,6 +39,7 @@ import {
 } from "eris/gates-contract";
 import { composeCli, gatePlugin, type GateReviews, HANDLERS, main, PLUGINS, REGISTRY, type ReviewFreshness } from "eris/sdk";
 import { resolveActor } from "../plugins/gate/actor";
+import { resolveTargetHead } from "../plugins/gate/artifact";
 import { statusOf } from "../plugins/gate/check";
 import { gateHandler, type GateDeps } from "../plugins/gate/gate";
 import type { GateDefaults } from "../plugins/gate/index";
@@ -1112,6 +1113,56 @@ describe("gate record --review-report, gate check, and gatePlugin({ reviews }) s
     });
     expect(drifted.code).toBe(3);
     expect(drifted.out).toBe("adversarial-review\tdrift\tPASS\n");
+  });
+
+  // admits: boundary-io: local resolveTargetHead without --head-sha must fail closed (diffSha256: "") when merge-base/diff fails and must refuse leading-dash base arguments before invoking git merge-base.
+  it("fails closed in local resolveTargetHead on missing merge-base and option-shaped base arguments", async () => {
+    /** When resolveTargetHead returns diffSha256: undefined on local merge-base failure or passes an option-shaped base (such as --all) to git merge-base, review diff binding is skipped — observed directly on resolveTargetHead and through gate check. */
+    const slug = "example-org/local-diff-failclosed";
+    const { dir, baseSha } = makeRepo(slug, { "src/app.ts": "export const v = 1;\n", [VOCAB_PATH]: VOCAB_MD });
+    git(dir, "checkout", "-q", "-b", "feat/work");
+    write(dir, "src/app.ts", "export const v = 2;\n");
+    git(dir, "add", "src/app.ts");
+    git(dir, "commit", "-q", "-m", "code change");
+    const headSha = git(dir, "rev-parse", "HEAD");
+    const realDiffSha = diffDigest(dir, baseSha, headSha);
+    const g = liveGit({ ...process.env, HOME: home });
+
+    // Option-shaped or empty base fails closed with diffSha256: "" without falling back to origin/main.
+    expect(await resolveTargetHead(g, dir, slug, "--all")).toEqual({ headSha, diffSha256: "" });
+    expect(await resolveTargetHead(g, dir, slug, "")).toEqual({ headSha, diffSha256: "" });
+
+    // Missing origin/main (merge-base fails) without explicit rev also returns diffSha256: "".
+    git(dir, "update-ref", "-d", "refs/remotes/origin/main");
+    expect(await resolveTargetHead(g, dir, slug)).toEqual({ headSha, diffSha256: "" });
+
+    // gate check without --head-sha or --diff-sha256 fails closed as drift when local diff cannot be verified.
+    const reportPath = join(home, "local-failclosed-report.md");
+    writeFileSync(reportPath, formatReviewReport(makeReport({ target: { repo: slug, pr: 56, head_sha: headSha, diff_sha256: realDiffSha } }), "Reviewed."));
+    const rec = await runGate(["record", "adversarial-review", "--issue", ISSUE, "--review-report", reportPath], { cwd: dir, env: { CLAUDE_CODE_SESSION_ID: "reviewer-1" } });
+    expect(rec.code).toBe(0);
+
+    const localFail = await runGate(["check", "--issue", ISSUE, "--gates", "adversarial-review"], {
+      cwd: dir,
+      defaults: { reviews: freshReviews() },
+    });
+    expect(localFail.code).toBe(3);
+    expect(localFail.out).toBe("adversarial-review\tdrift\tPASS\n");
+
+    const dashBaseFail = await runGate(["check", "--issue", ISSUE, "--gates", "adversarial-review", "--base=--all"], {
+      cwd: dir,
+      defaults: { reviews: freshReviews() },
+    });
+    expect(dashBaseFail.code).toBe(3);
+    expect(dashBaseFail.out).toBe("adversarial-review\tdrift\tPASS\n");
+
+    // Explicit --diff-sha256 still overrides unresolved local diff when it matches the report.
+    const explicitDiff = await runGate(["check", "--issue", ISSUE, "--gates", "adversarial-review", "--diff-sha256", realDiffSha], {
+      cwd: dir,
+      defaults: { reviews: freshReviews() },
+    });
+    expect(explicitDiff.code).toBe(0);
+    expect(explicitDiff.out).toBe("adversarial-review\tpass\tPASS\n");
   });
 
   // admits: integration: gate ci unlock leg with gatePlugin({ reviews }) must enforce merge-base review_skills, effort qualifier, surface/vocabulary match (wrong-surface), GET-only invariant, and fail closed under default plugin.

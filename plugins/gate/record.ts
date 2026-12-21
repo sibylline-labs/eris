@@ -516,6 +516,14 @@ export async function recordGate(run: WriteRun, input: RecordInput): Promise<Rec
     usage("gate record: missing --verdict", "Pass --verdict PASS|AMENDED|BLOCKING, or pass --review-report <file> to derive it.");
   }
 
+  if (input.gate === DOOR_SIGNOFF && COPIED.has(verdict) && !isHumanGrant(authorized)) {
+    return precondition(
+      "gate-door-signoff-unauthorized",
+      `door-signoff ${verdict} requires a human --authorized grant (${authorized === undefined ? "none given" : "the --authorized grant is not a human grant; doctrine: and repo: grants never sign a door"})`,
+      "Pass a human grant: --authorized '<name> asked: <request>'. A doctrine: or repo: grant never signs a door.",
+    );
+  }
+
   let unboundDoorSignoff: true | undefined;
   if (input.gate === DOOR_SIGNOFF && located._tag !== "git" && COPIED.has(verdict)) {
     const unlockAction = UNLOCK_ACTIONS.find((a) => read.some((e) => e.kind === "text" && e.content.split(/\r?\n/).some((l) => l.trim() === `door: ${a}`)));

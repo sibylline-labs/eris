@@ -18,9 +18,9 @@ import { owedBy, targetChanges } from "../plugins/gate/burden";
 import { GateFailure } from "../plugins/gate/failure";
 import { gateHandler, type GateDeps } from "../plugins/gate/gate";
 import type { ChangeDoor, ChangeImpact, ChangeImpactRequest } from "../plugins/gate/index";
-import { liveGit, memoReads } from "../plugins/gate/git";
+import { changedPaths, liveGit, memoReads } from "../plugins/gate/git";
 import { DEFAULT_RUNGS, doorRung } from "../plugins/gate/ladder";
-import { isStrictlyTighterGovernance } from "../plugins/gate/monotone";
+import { changedBetween, isStrictlyTighterGovernance } from "../plugins/gate/monotone";
 import { checkUnlock, oneWayDoorLine, reviewDispatch } from "../plugins/gate/unlock";
 import { CliExit } from "../src/cli/ts-verb";
 
@@ -650,6 +650,91 @@ describe("checkUnlock merge: the door decides the bar", () => {
       last: "@unlock\thuman\tmerge",
     });
     expect(held.stderr).toContain("signoff.two-way: human");
+  });
+
+  // admits: integration: corrupt doctrine YAML or schema problems leave activePosture().policy null, so checkUnlock must fail closed via invalidDoctrine on both crossing and non-crossing diffs instead of dropping ceilings or signoff.two-way: human.
+  it("fails closed with doctrine-policy-invalid when checkUnlock loads a corrupt doctrine file", async () => {
+    /** When checkUnlock skips invalidDoctrine, a corrupt doctrine policy block parses with policy=null and silently drops ceilings and signoff.two-way: human — observed at exit 3 and slug doctrine-policy-invalid on both crossing and non-crossing diffs. */
+    const corrupt = "active: lock-in\n\n## lock-in\nLock in\n\n```yaml\npolicy:\n  ceilings:\n    all: [broken\n```\n";
+    const { d, head } = shop();
+    const crossed = await unlock(d, { issue: [defineFuture(head, ["door: two-way (+1 -0 ~0)"])], doctrineText: corrupt });
+    expect(crossed.rc).toBe(3);
+    expect(crossed.stderr).toContain("doctrine.md:6: lock-in: invalid YAML");
+    expect(crossed.stdout).not.toContain("@unlock\tnot-needed");
+
+    const corruptFile = join(tmp({ "corrupt.md": corrupt }), "corrupt.md");
+    const viaCli = await runGate(["check", "--issue", ISSUE, "--unlock", "merge", "--base", "main", "--doctrine", corruptFile], d);
+    expect(viaCli.code).toBe(3);
+    expect(viaCli.err).toContain("slug: doctrine-policy-invalid");
+    expect(viaCli.out).not.toContain("@unlock\tnot-needed");
+
+    const nonCrossing = tmp({ "README.md": "hi\n" });
+    git(nonCrossing, "init", "-q", "-b", "main");
+    git(nonCrossing, "remote", "add", "origin", "https://github.com/o/r.git");
+    git(nonCrossing, "add", ".");
+    git(nonCrossing, "commit", "-qm", "base");
+    git(nonCrossing, "checkout", "-q", "-b", "feat");
+    writeFileSync(join(nonCrossing, "README.md"), "updated\n");
+    git(nonCrossing, "commit", "-qam", "readme");
+    const nonCrossed = await unlock(nonCrossing, { doctrineText: corrupt });
+    expect(nonCrossed.rc).toBe(3);
+    expect(nonCrossed.stderr).toContain("doctrine.md:6: lock-in: invalid YAML");
+    expect(nonCrossed.stdout).not.toContain("@unlock\tnot-needed");
+  });
+
+  // admits: boundary-io: real git submodule diffs under --ignore-submodules=all hide committed gitlink pointer bumps; changedPaths, changedBetween, and checkUnlock must surface committed gitlink updates under a registered surface while ignoring dirty working files inside an unchanged submodule.
+  it("detects committed submodule gitlink updates in changedPaths, changedBetween, and checkUnlock while ignoring dirty submodule worktrees", async () => {
+    /** When changedPaths or changedBetween passes --ignore-submodules=all, a PR updating a submodule gitlink under a tier-1 surface reads as zero changed paths and returns @unlock not-needed — observed in a real git repo with a submodule. */
+    const sub = tmp({ "a.txt": "v1\n" });
+    git(sub, "init", "-q", "-b", "main");
+    git(sub, "add", ".");
+    git(sub, "commit", "-qm", "sub v1");
+
+    const repo = tmp({
+      ".claude/surfaces.yml": [
+        "surfaces:",
+        "  auth:",
+        "    paths:",
+        "      - src/auth/**",
+        "    one_way_unlock:",
+        "      merge: [adversarial-review]",
+        `    ledger: ${LEDGER}`,
+        "",
+      ].join("\n"),
+      "thoughts/vocabulary/auth.md": "# Auth\n\n## A1: rule\n",
+      "src/auth/keep.ts": "export const x = 1;\n",
+    });
+    git(repo, "init", "-q", "-b", "main");
+    git(repo, "remote", "add", "origin", "https://github.com/o/r.git");
+    git(repo, "-c", "protocol.file.allow=always", "submodule", "add", "-q", sub, "src/auth/submod");
+    git(repo, "add", ".");
+    git(repo, "commit", "-qm", "base with submodule");
+    const baseSha = git(repo, "rev-parse", "HEAD");
+    git(repo, "checkout", "-q", "-b", "feat");
+
+    // Advance submodule and commit the updated gitlink pointer under src/auth/submod.
+    writeFileSync(join(sub, "a.txt"), "v2\n");
+    git(sub, "add", ".");
+    git(sub, "commit", "-qm", "sub v2");
+    git(join(repo, "src/auth/submod"), "pull", "-q", "--ff-only");
+    git(repo, "add", "src/auth/submod");
+    git(repo, "commit", "-qm", "bump auth submodule");
+    const headSha = git(repo, "rev-parse", "HEAD");
+
+    const g = liveGit({ ...process.env, HOME: home });
+    expect(await changedPaths(g, repo, baseSha)).toContain("src/auth/submod");
+    expect(await changedBetween(g, repo, baseSha, headSha)).toContain("src/auth/submod");
+
+    // Dirtying a file inside the submodule without changing its commit must stay ignored against HEAD.
+    writeFileSync(join(repo, "src/auth/submod/untracked.txt"), "dirty\n");
+    writeFileSync(join(repo, "src/auth/submod/a.txt"), "v2-dirty\n");
+    expect(await changedPaths(g, repo, "HEAD")).toEqual([]);
+
+    // checkUnlock must detect the auth surface crossing rather than returning not-needed.
+    const res = await unlock(repo, { issue: [defineFuture(headSha, ["door: one-way (+0 -1 ~0)"], { authorized: "Pat asked: bump sub" })] });
+    expect(res.rc).toBe(3);
+    expect(res.stdout).toContain("@surface\tauth\t1\n");
+    expect(res.stdout).toContain("@unlock\thuman\tmerge\n");
   });
 
   // admits: integration: a head-bound BLOCKING review must not re-dispatch (verdict shopping), and human sign-off suppresses @dispatch.

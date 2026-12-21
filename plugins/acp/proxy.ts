@@ -55,7 +55,7 @@ import { type Duplex, eachLine, type Line } from "../../src/cli/gateway";
 import { brief, turnNote } from "./brief";
 import { escalation, type SessionContext } from "./context";
 import { chatChoice, type Choice, CHOICE_FORM_TIMEOUT_MS, choiceFollowUp, choiceForm, CHOICES_PER_PROMPT, isBinary, parseChoice, readChoice, shown, type ChoiceAnswer } from "./choices";
-import { chatQuestion, type Door, DOOR_FORM_TIMEOUT_MS, DOORS_PER_PROMPT, followUp, formMessage, parseDoor } from "./doors";
+import { chatQuestion, type Door, type DoorRecordResult, DOOR_FORM_TIMEOUT_MS, DOORS_PER_PROMPT, followUp, formMessage, parseDoor } from "./doors";
 import {
   ACP_ERRORS,
   ACP_FRAME_MAX_BYTES,
@@ -143,8 +143,8 @@ export interface ProxyInput {
   readonly signedIn: boolean;
   /** A TPM's repositories and the checkouts outside its folder. */
   readonly workspace: (cwd: string) => Effect.Effect<Workspace>;
-  /** Record `door-signoff` for a door the operator approved; the line to tell the agent. */
-  readonly recordDoor: (door: Door, cwd: string) => Effect.Effect<string>;
+  /** Record `door-signoff` for a door the operator approved; structured pass/fail and line to tell the agent. */
+  readonly recordDoor: (door: Door, cwd: string) => Effect.Effect<DoorRecordResult>;
   readonly reviewer: ProxyReviewer;
   readonly warn: (line: string) => void;
   readonly registry?: ProxyRegistry;
@@ -745,7 +745,12 @@ export const runProxy = fn("Acp.proxy")(function* (io: ProxyInput) {
         say(sessionId, s, chatQuestion(door, "the form was not answered"));
         break;
       }
-      const recorded = decision !== "approved" ? "" : io.signedIn ? yield* io.recordDoor(door, s.cwd) : "Nobody is signed in to eris here, so no door-signoff receipt was recorded.";
+      const recorded: DoorRecordResult | undefined =
+        decision !== "approved"
+          ? undefined
+          : io.signedIn
+            ? yield* io.recordDoor(door, s.cwd)
+            : { ok: true, message: "Nobody is signed in to eris here, so no door-signoff receipt was recorded." };
       last = yield* ownPrompt(sessionId, followUp(door, decision, recorded));
     }
     return last;

@@ -272,6 +272,37 @@ describe("record and check round trip", () => {
     expect(committed.err).not.toContain("WARN door-signoff:");
   });
 
+  // admits: boundary-io: PASS/AMENDED door-signoff without a human --authorized grant can never satisfy check or unlock; recordGate must fail closed with gate-door-signoff-unauthorized before sending, while BLOCKING without a grant stays allowed.
+  it("refuses PASS and AMENDED door-signoff missing a human grant before sending, and allows BLOCKING without one", async () => {
+    /** When recordGate accepts a PASS or AMENDED door-signoff lacking a human --authorized grant (missing, doctrine:, or repo:), it stores an unusable receipt instead of failing closed — observed at exit 3, slug gate-door-signoff-unauthorized, and empty POST log. */
+    const dir = checkout("o/r", { "signoff.md": "# sign-off\n" });
+
+    const missing = await gate(["record", "door-signoff", "--issue", ISSUE, "--verdict", "PASS", "--artifact", "signoff.md", "--evidence", "door: merge", "--actor", "pat@example.com"], { cwd: dir });
+    expect(missing.code).toBe(3);
+    expect(missing.err).toContain("slug: gate-door-signoff-unauthorized");
+    expect(posts()).toEqual([]);
+
+    const doctrineGrant = await gate(
+      ["record", "door-signoff", "--issue", ISSUE, "--verdict", "AMENDED", "--artifact", "signoff.md", "--evidence", "door: merge", "--authorized", "doctrine:rapid-prototype", "--actor", "pat@example.com"],
+      { cwd: dir },
+    );
+    expect(doctrineGrant.code).toBe(3);
+    expect(doctrineGrant.err).toContain("slug: gate-door-signoff-unauthorized");
+    expect(posts()).toEqual([]);
+
+    const repoGrant = await gate(
+      ["record", "door-signoff", "--issue", ISSUE, "--verdict", "PASS", "--artifact", "signoff.md", "--authorized", "repo:no-eris-yaml", "--actor", "pat@example.com"],
+      { cwd: dir },
+    );
+    expect(repoGrant.code).toBe(3);
+    expect(repoGrant.err).toContain("slug: gate-door-signoff-unauthorized");
+    expect(posts()).toEqual([]);
+
+    const blocking = await gate(["record", "door-signoff", "--issue", ISSUE, "--verdict", "BLOCKING", "--artifact", "signoff.md", "--evidence", "door: merge", "--actor", "pat@example.com"], { cwd: dir });
+    expect(blocking.code).toBe(0);
+    expect(posts()).toHaveLength(1);
+  });
+
   // admits: boundary-io: a login URL that is plain http off loopback would carry the bearer in cleartext, or print "run eris login" when the login is fine; observed at the slug and the empty request log.
   it("refuses a plain-http login URL under its own slug, sending nothing", async () => {
     writeFileSync(join(home, ".eris", "yaks.json"), JSON.stringify({ url: "http://example.invalid", token: LOGIN }), { mode: 0o600 });
@@ -584,6 +615,57 @@ describe("floor, door, remediate and asks rows", () => {
     const door = await gate(["check", "--issue", ISSUE, "--gates", "final-gates", "--ladder", ladder]);
     expect({ code: door.code, out: door.out }).toEqual({ code: 3, out: `final-gates\tpass\tPASS\n@floor\tpass\tU0\n@door\t${HUMAN_BEFORE}\tU0\n@asks\tclear\t0\n` });
     expect(door.err).toContain(`door ${HUMAN_BEFORE} (U0): no passing door-signoff receipt with a human --authorized grant (missing)`);
+  });
+
+  // admits: integration: non-profile floor checks must fail closed via invalidDoctrine on corrupt doctrine files and apply active posture policy.user_impact raises without enabling --profile gate-mode skips.
+  it("fails closed on corrupt doctrine and applies policy.user_impact floor raises on non-profile floor checks", async () => {
+    /** When checkGates skips invalidDoctrine or zeros out posture on non-profile floor checks, corrupt doctrine silently drops ceilings and valid doctrine policy.user_impact raises (such as U1 requiring e2e) are ignored — observed on exit code, stdout rows, and stderr slug. */
+    put(passing("final-gates", { user_impact: "U1" }));
+    put(passing("revert-path"));
+
+    const corrupt = join(home, "corrupt-doctrine.md");
+    writeFileSync(corrupt, "active: lock-in\n\n## lock-in\nLock in\n\n```yaml\npolicy:\n  ceilings:\n    all: [broken\n```\n");
+    const bad = await gate(["check", "--issue", ISSUE, "--gates", "final-gates", "--doctrine", corrupt]);
+    expect(bad.code).toBe(3);
+    expect(bad.err).toContain("slug: doctrine-policy-invalid");
+
+    const bau = join(home, "bau-doctrine.md");
+    writeFileSync(
+      bau,
+      [
+        "active: business-as-usual",
+        "",
+        "## business-as-usual",
+        "Business as usual",
+        "",
+        "```yaml",
+        "policy:",
+        "  gates:",
+        "    plan-review: off",
+        "  user_impact:",
+        "    U1:",
+        "      - revert-path",
+        "      - e2e",
+        "```",
+        "",
+      ].join("\n"),
+    );
+    const raised = await gate(["check", "--issue", ISSUE, "--gates", "final-gates", "--doctrine", bau]);
+    expect(raised.code).toBe(3);
+    expect(raised.out).toContain("e2e\tmissing\t-\n");
+    expect(raised.out).toContain("@floor\tunmet\tU1\n");
+    expect(raised.err).toContain("U1 floor unmet (raised by doctrine business-as-usual): e2e (missing)");
+
+    // Non-profile --gates must still NOT auto-skip `off` gates (applyModes stays false).
+    const noAutoSkip = await gate(["check", "--issue", ISSUE, "--gates", "plan-review", "--doctrine", bau]);
+    expect({ code: noAutoSkip.code, out: noAutoSkip.out }).toEqual({ code: 3, out: "plan-review\tmissing\t-\n" });
+    expect(posts()).toEqual([]);
+
+    put(passing("e2e"));
+    const cleared = await gate(["check", "--issue", ISSUE, "--gates", "final-gates", "--doctrine", bau]);
+    expect(cleared.code).toBe(0);
+    expect(cleared.out).toContain("e2e\tpass\tPASS\n");
+    expect(cleared.out).toContain("@floor\tpass\tU1\n");
   });
 
   // admits: integration: a remediation loop prints its @remediate row (pending on an open round, hand-off exit 3 on BLOCKING) rather than unsupported; observed at the row and exit.

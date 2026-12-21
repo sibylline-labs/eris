@@ -128,9 +128,9 @@ export function isStrictlyTighterGovernance(rows: ReadonlyArray<Dim>, sides?: Pi
   return true;
 }
 
-/** Every path committed between `fromRev` and `toRev` (deletes and both sides of a rename), or null when git failed. */
+/** Every path committed between `fromRev` and `toRev` (deletes, both sides of a rename, and submodule gitlink updates), or null when git failed. */
 export async function changedBetween(g: Git, top: string, fromRev: string, toRev: string): Promise<string[] | null> {
-  const r = await run(g, top, ["-c", "core.quotePath=false", "diff", "--name-only", "--no-renames", "-z", "--no-ext-diff", "--ignore-submodules=all", fromRev, toRev, "--"]);
+  const r = await run(g, top, ["-c", "core.quotePath=false", "diff", "--name-only", "--no-renames", "-z", "--no-ext-diff", fromRev, toRev, "--"]);
   return ok(r) ? r.stdout.toString("utf8").split("\0").filter((p) => p !== "") : null;
 }
 
