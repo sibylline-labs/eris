@@ -125,7 +125,7 @@ export async function timedStep<A>(run: Pick<WriteRun, "progress">, label: strin
   }
 }
 
-const ACTOR_BEARER_PREFIX_RE = /(?:mnd|mct|sib)_/i;
+const ACTOR_BEARER_TOKEN_RE = /(?:^|[^A-Za-z0-9_])(?:mnd|mct|sib)_[A-Za-z0-9_-]{16,}/i;
 
 /** Gate names and issue keys are checked before anything is hashed or sent. */
 export function validateTarget(gates: ReadonlyArray<string>, issue: string): void {
@@ -139,8 +139,8 @@ export function validateTarget(gates: ReadonlyArray<string>, issue: string): voi
 
 /** Actor identity is checked before local I/O or gateway writes (never echoing bearer-shaped or control-char inputs). */
 function validateActor(actor: string): void {
-  if (!isValidReceiptActor(actor) || ACTOR_BEARER_PREFIX_RE.test(actor)) {
-    usage("--actor is invalid", "Pass a non-blank single-line actor identifier without control/bidi characters or bearer prefixes (at most 256 characters).");
+  if (!isValidReceiptActor(actor) || ACTOR_BEARER_TOKEN_RE.test(actor) || scanStrings(actor).length > 0) {
+    usage("--actor is invalid", "Pass a non-blank single-line actor identifier without control/bidi characters or credential tokens (at most 256 characters).");
   }
 }
 

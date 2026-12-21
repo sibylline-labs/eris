@@ -556,7 +556,7 @@ describe("decodePayload", () => {
       now: new Date("2026-11-17T12:00:00.000Z"),
       retry: { delaysMs: [], maxWaitMs: 0, sleep: async () => {}, jitter: () => 0 },
     };
-    for (const badActor of [MANDATE_RAW, TOKEN, "ada\u202Efake"]) {
+    for (const badActor of [MANDATE_RAW, `session:${MANDATE_RAW}`, TOKEN, "ada\u202Efake"]) {
       let recErr = "";
       try {
         await recordGate(dummyRun, { gate: "plan-review", issue: "ABC-1", verdict: "PASS", artifact: "/nonexistent-must-not-read", evidence: [], actor: badActor });
@@ -575,6 +575,14 @@ describe("decodePayload", () => {
       expect(skipErr).toContain("--actor is invalid");
       expect(skipErr).not.toContain(badActor);
     }
+    // Non-bearer session ids containing `_mnd_` pass actor validation (failing later on missing artifact, not --actor).
+    let okActorErr = "";
+    try {
+      await recordGate(dummyRun, { gate: "plan-review", issue: "ABC-1", verdict: "PASS", artifact: "/nonexistent-must-not-read", evidence: [], actor: "session:ses_mnd_a" });
+    } catch (e) {
+      okActorErr = e instanceof Error ? e.message : String(e);
+    }
+    expect(okActorErr).toContain("cannot read the file");
   });
 
   // admits: algorithmic: ISO-8601 epoch-ms parsing must order mixed fractional precisions and timezone offsets accurately and reject timezone-less, calendar-invalid, and JS Date.parse quirk inputs like "0"; no type enforces ISO semantics.
