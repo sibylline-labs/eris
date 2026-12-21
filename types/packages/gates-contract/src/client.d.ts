@@ -18,7 +18,7 @@
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import { GatesBundleSha, type GatesOrgBundle, GatesResolveReply, GatesSettings } from "./bundle";
-import { type LinearClaim, type TRANSITION_STATE_TYPES } from "./linear";
+import { type LinearClaim, TRANSITION_STATE_TYPES } from "./linear";
 import { type ContractFailure, type Outcome } from "./failure";
 export declare const POLICY_PATH = "/v1/gates/policy";
 export declare const SETTINGS_PATH = "/v1/gates/settings";
@@ -460,8 +460,8 @@ export declare function transitionIssue(ep: GatesEndpoint, key: string, to: Line
 /**
  * The issue key yak `id` was filed under, on the same host and bearer: `GET /<v>/yaks/observations/<id>`
  * names its cluster, and `GET /<v>/yaks/clusters/<cluster>` its current issue (a ULID reads `/v1`, a
- * UUID `/v0`). A redirect is never followed. The key comes back as the server wrote it; the caller
- * validates it as it would a typed one.
+ * UUID `/v0`). A redirect is never followed. Both `id`, `cluster_id`, and the returned issue key are
+ * validated fail-closed before follow-up requests or returning to the caller.
  *
  * @pragma:calls
  *   calls: srn:entrypoint:olympus-gateway/yak
