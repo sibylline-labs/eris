@@ -11,7 +11,6 @@
         "yaml": "2.9.1",
       },
       "devDependencies": {
-        "@sibylline-labs/gates-action": "github:sibylline-labs/gates-action#0c2e34ecf4900f0005bcc3454a0a553a6aee8689",
         "@types/node": "26.6.5",
         "ajv": "8.20.0",
         "bun-types": "1.4.4",
@@ -77,8 +76,6 @@
     "@modelcontextprotocol/sdk": ["@modelcontextprotocol/sdk@1.32.2", "", { "dependencies": { "@hono/node-server": "^1.19.9 || ^2.0.5", "ajv": "^8.17.1", "ajv-formats": "^3.0.1", "content-type": "^1.0.5", "cors": "^2.8.5", "cross-spawn": "^7.0.5", "eventsource": "^3.0.2", "eventsource-parser": "^3.0.0", "express": "^5.2.1", "express-rate-limit": "^8.2.1", "hono": "^4.11.4", "jose": "^6.1.3", "json-schema-typed": "^8.0.2", "pkce-challenge": "^5.0.0", "raw-body": "^3.0.0", "zod": "^3.25 || ^4.0", "zod-to-json-schema": "^3.25.1" }, "peerDependencies": { "@cfworker/json-schema": "^4.1.1" }, "optionalPeers": ["@cfworker/json-schema"] }, "sha512-SWsVtH/0vULSQStoZ6xxH2K09Li8fXYTMC64ZeogCdpZ3XSi1eCPOByV1OpuJxuI3OcmHhosDWYyii07tpPsLw=="],
 
     "@sibylline-labs/bus-contract": ["@sibylline-labs/bus-contract@workspace:packages/bus-contract"],
-
-    "@sibylline-labs/gates-action": ["@sibylline-labs/gates-action@github:sibylline-labs/gates-action#0c2e34e", { "dependencies": { "yaml": "2.9.1" }, "bin": { "gates": "dist/gates.mjs" } }, "sibylline-labs-gates-action-0c2e34e", "sha512-KmU2RXIaGznFnGQu1DPsDmEbvTkeY1rtUz6dogetrGNKnI8AvuaVtVpl//5DnDxrRgvT6qhhShjj0/e6T5rRXQ=="],
 
     "@sibylline-labs/gates-contract": ["@sibylline-labs/gates-contract@workspace:packages/gates-contract"],
 

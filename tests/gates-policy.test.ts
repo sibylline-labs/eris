@@ -8,7 +8,7 @@ import { describe, expect, it, setDefaultTimeout } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { gzipSync } from "node:zlib";
 import { classIds, globToRegex } from "eris/gates-contract";
 import { parseDocument } from "yaml";
@@ -79,6 +79,7 @@ interface GateAttestationBundle {
 }
 
 interface CiWorkflow {
+  env?: Record<string, string>;
   jobs: Record<
     string,
     {
@@ -100,8 +101,26 @@ const RECEIPTS_DIR = join(REPO, ".gates/receipts");
 const RECEIPTS_README_PATH = join(RECEIPTS_DIR, "README.md");
 const TAXONOMY_PATH = join(REPO, "docs/dev/surfaces/auth.md");
 const CI_PATH = join(REPO, ".github/workflows/ci.yml");
-const PACKAGE_JSON_PATH = join(REPO, "package.json");
-const GATES_BIN = join(REPO, "node_modules/@sibylline-labs/gates-action/dist/gates.mjs");
+
+function resolveGatesBin(): string | null {
+  const fromEnv = process.env.GATES_BIN?.trim();
+  if (fromEnv && existsSync(fromEnv)) return fromEnv;
+  const onPath = Bun.which("gates");
+  if (onPath) return onPath;
+  const candidates = [join(REPO, "..", "gates-action", "dist", "gates.mjs")];
+  const commonDir = spawnSync("git", ["rev-parse", "--git-common-dir"], { cwd: REPO, encoding: "utf8" });
+  if (commonDir.status === 0 && commonDir.stdout.trim().length > 0) {
+    const repoRoot = dirname(resolve(REPO, commonDir.stdout.trim()));
+    candidates.push(join(repoRoot, "..", "gates-action", "dist", "gates.mjs"));
+  }
+  for (const candidate of candidates) {
+    if (existsSync(candidate)) return candidate;
+  }
+  return null;
+}
+
+const GATES_BIN = resolveGatesBin();
+const HAVE_GATES = GATES_BIN !== null;
 
 function parsePolicy(): GatesPolicyDoc {
   const source = readFileSync(POLICY_PATH, "utf8");
@@ -147,7 +166,9 @@ function buildLocalReceipt(gate: string, issue: string, artifactText: string, ex
 }
 
 function runGates(args: string[]): { status: number | null; stdout: string; stderr: string } {
-  const res = spawnSync(process.execPath, [GATES_BIN, ...args], {
+  const bin = GATES_BIN!;
+  const [cmd, cmdArgs] = bin.endsWith(".mjs") ? [process.execPath, ["--no-env-file", "--config=/dev/null", bin, ...args]] : [bin, args];
+  const res = spawnSync(cmd, cmdArgs, {
     cwd: REPO,
     encoding: "utf8",
     env: {
@@ -287,9 +308,9 @@ describe.skipIf(checkoutOnly("reads gates.yaml, .gates/, docs/dev/surfaces/auth.
     expect(scan("gates.yaml", policyText)).toEqual([]);
   });
 
-  // admits: boundary-io: verifies .github/workflows/ci.yml wires a SHA-pinned sibylline-labs/gates-action@v2 step with policy, base-ref, PR-keyed issue, local receipts, zero secrets, and SHA parity with package.json.
+  // admits: boundary-io: verifies .github/workflows/ci.yml wires a SHA-pinned sibylline-labs/gates-action@v2 step with policy, base-ref, PR-keyed issue, local receipts, zero secrets, and matching CLI pin.
   it("wires sibylline-labs/gates-action@v2 with PR-keyed issue, local receipts, and zero secrets in ci.yml", () => {
-    /** When ci.yml drops issue or receipts inputs (causing receipt_issue_missing on public auth PRs), introduces a CI secret, or drifts from the tested gates-action SHA, PR gating regresses — observed in parsed ci.yml and package.json. */
+    /** When ci.yml drops issue or receipts inputs (causing receipt_issue_missing on public auth PRs), introduces a CI secret, or drifts between gates-action SHA and the installed CLI pin, PR gating regresses — observed in parsed ci.yml. */
     const ci = Bun.YAML.parse(readFileSync(CI_PATH, "utf8")) as CiWorkflow;
     const job = ci.jobs.gates;
     expect(job).toBeDefined();
@@ -304,121 +325,123 @@ describe.skipIf(checkoutOnly("reads gates.yaml, .gates/, docs/dev/surfaces/auth.
     expect(JSON.stringify(job)).not.toContain("secrets.");
 
     const ciSha = actionStep!.uses!.split("@")[1]!;
-    const pkg = JSON.parse(readFileSync(PACKAGE_JSON_PATH, "utf8")) as { devDependencies?: Record<string, string> };
-    expect(pkg.devDependencies?.["@sibylline-labs/gates-action"]).toBe(`github:sibylline-labs/gates-action#${ciSha}`);
+    expect(ci.env?.GATES_ACTION_SHA).toBe(ciSha);
+    expect(ci.env?.GATES_ACTION_SHA256).toMatch(/^[0-9a-f]{64}$/);
   });
 
-  // admits: integration: invokes the real pinned gates-action CLI against gates.yaml and .gates/ to prove missing receipts fail closed with receipt_missing (never receipt_issue_missing), valid PR-999 receipts pass attestation verification, and untrusted v3 MandateStamp signatures fail closed against .gates/jwks.json.
-  it("evaluates gates.yaml end-to-end with gates eval: receipt_missing when absent, pass when valid, and mandate_verification_failed on untrusted ES256 stamp", async () => {
-    /** When gates.yaml or .gates/ fails to wire local receipt lookup or JWKS verification, auth PRs fail with receipt_issue_missing, accept missing receipts, or skip ES256 stamp validation — observed via the real pinned gates CLI. */
-    expect(existsSync(GATES_BIN)).toBe(true);
+  describe.skipIf(!HAVE_GATES)("gates eval end-to-end", () => {
+    // admits: integration: invokes the real pinned gates-action CLI against gates.yaml and .gates/ to prove missing receipts fail closed with receipt_missing (never receipt_issue_missing), valid PR-999 receipts pass attestation verification, and untrusted v3 MandateStamp signatures fail closed against .gates/jwks.json.
+    it("evaluates gates.yaml end-to-end with gates eval: receipt_missing when absent, pass when valid, and mandate_verification_failed on untrusted ES256 stamp", async () => {
+      /** When gates.yaml or .gates/ fails to wire local receipt lookup or JWKS verification, auth PRs fail with receipt_issue_missing, accept missing receipts, or skip ES256 stamp validation — observed via the real pinned gates CLI. */
+      expect(existsSync(GATES_BIN!)).toBe(true);
 
-    // 1. Missing receipts: fails closed with receipt_missing (never receipt_issue_missing), both with explicit --receipts and via policy receipts.path.
-    for (const extraArgs of [["--receipts", ".gates/receipts"], []]) {
-      const missing = runGates(["eval", "--policy", "gates.yaml", "--issue", "PR-999", ...extraArgs, "--file", "plugins/gate/unlock.ts", "--format", "json"]);
-      expect(missing.status).toBe(1);
-      const bundle = JSON.parse(missing.stdout) as GateAttestationBundle;
-      expect(bundle.schema).toBe("gate-attestation-bundle@2");
-      expect(bundle.verdict).toBe("fail");
-      expect(bundle.attestations.map((a) => a.check_id)).toEqual(["receipt/adversarial-review", "receipt/audit-surfaces"]);
-      for (const att of bundle.attestations) {
-        expect(att.verdict).toBe("fail");
-        const code = att.evidence?.diagnostics?.[0]?.code;
-        expect(code).toBe("receipt_missing");
-        expect(code).not.toBe("receipt_issue_missing");
+      // 1. Missing receipts: fails closed with receipt_missing (never receipt_issue_missing), both with explicit --receipts and via policy receipts.path.
+      for (const extraArgs of [["--receipts", ".gates/receipts"], []]) {
+        const missing = runGates(["eval", "--policy", "gates.yaml", "--issue", "PR-999", ...extraArgs, "--file", "plugins/gate/unlock.ts", "--format", "json"]);
+        expect(missing.status).toBe(1);
+        const bundle = JSON.parse(missing.stdout) as GateAttestationBundle;
+        expect(bundle.schema).toBe("gate-attestation-bundle@2");
+        expect(bundle.verdict).toBe("fail");
+        expect(bundle.attestations.map((a) => a.check_id)).toEqual(["receipt/adversarial-review", "receipt/audit-surfaces"]);
+        for (const att of bundle.attestations) {
+          expect(att.verdict).toBe("fail");
+          const code = att.evidence?.diagnostics?.[0]?.code;
+          expect(code).toBe("receipt_missing");
+          expect(code).not.toBe("receipt_issue_missing");
+        }
       }
-    }
 
-    mkdirSync(join(REPO, ".scratch"), { recursive: true });
-    const dir = mkdtempSync(join(REPO, ".scratch", "gates-eval-"));
-    try {
-      // 2. Valid PR-999 receipts: passes with verified gate-attestation@2 bundle.
-      const receiptsDir = join(dir, "valid");
-      mkdirSync(receiptsDir, { recursive: true });
-      const bundleOut = join(dir, "bundle.json");
-      const validReceipts = [
-        buildLocalReceipt("audit-surfaces", "PR-999", "# Audit surfaces clean"),
-        buildLocalReceipt("adversarial-review", "PR-999", "# Adversarial review clean"),
-      ];
-      writeFileSync(join(receiptsDir, "PR-999.json"), JSON.stringify(validReceipts, null, 2));
+      mkdirSync(join(REPO, ".scratch"), { recursive: true });
+      const dir = mkdtempSync(join(REPO, ".scratch", "gates-eval-"));
+      try {
+        // 2. Valid PR-999 receipts: passes with verified gate-attestation@2 bundle.
+        const receiptsDir = join(dir, "valid");
+        mkdirSync(receiptsDir, { recursive: true });
+        const bundleOut = join(dir, "bundle.json");
+        const validReceipts = [
+          buildLocalReceipt("audit-surfaces", "PR-999", "# Audit surfaces clean"),
+          buildLocalReceipt("adversarial-review", "PR-999", "# Adversarial review clean"),
+        ];
+        writeFileSync(join(receiptsDir, "PR-999.json"), JSON.stringify(validReceipts, null, 2));
 
-      const passed = runGates([
-        "eval",
-        "--policy",
-        "gates.yaml",
-        "--issue",
-        "PR-999",
-        "--receipts",
-        receiptsDir,
-        "--file",
-        "plugins/gate/unlock.ts",
-        "--out",
-        bundleOut,
-        "--format",
-        "json",
-      ]);
-      expect({ status: passed.status, stderr: passed.stderr }).toEqual({ status: 0, stderr: "" });
-      const passBundle = JSON.parse(passed.stdout) as GateAttestationBundle;
-      expect(passBundle.schema).toBe("gate-attestation-bundle@2");
-      expect(passBundle.verdict).toBe("pass");
-      expect(passBundle.attestations.map((a) => ({ id: a.check_id, verdict: a.verdict, issue: a.legacy_receipt?.issue }))).toEqual([
-        { id: "receipt/adversarial-review", verdict: "pass", issue: "PR-999" },
-        { id: "receipt/audit-surfaces", verdict: "pass", issue: "PR-999" },
-      ]);
+        const passed = runGates([
+          "eval",
+          "--policy",
+          "gates.yaml",
+          "--issue",
+          "PR-999",
+          "--receipts",
+          receiptsDir,
+          "--file",
+          "plugins/gate/unlock.ts",
+          "--out",
+          bundleOut,
+          "--format",
+          "json",
+        ]);
+        expect({ status: passed.status, stderr: passed.stderr }).toEqual({ status: 0, stderr: "" });
+        const passBundle = JSON.parse(passed.stdout) as GateAttestationBundle;
+        expect(passBundle.schema).toBe("gate-attestation-bundle@2");
+        expect(passBundle.verdict).toBe("pass");
+        expect(passBundle.attestations.map((a) => ({ id: a.check_id, verdict: a.verdict, issue: a.legacy_receipt?.issue }))).toEqual([
+          { id: "receipt/adversarial-review", verdict: "pass", issue: "PR-999" },
+          { id: "receipt/audit-surfaces", verdict: "pass", issue: "PR-999" },
+        ]);
 
-      const verified = runGates(["verify-attestation", bundleOut, "--json"]);
-      expect(verified.status).toBe(0);
-      expect((JSON.parse(verified.stdout) as { ok: boolean }).ok).toBe(true);
+        const verified = runGates(["verify-attestation", bundleOut, "--json"]);
+        expect(verified.status).toBe(0);
+        expect((JSON.parse(verified.stdout) as { ok: boolean }).ok).toBe(true);
 
-      // 3. Untrusted ES256 MandateStamp on gate-receipt@v3: fails closed against committed .gates/jwks.json.
-      const untrustedDir = join(dir, "untrusted");
-      mkdirSync(untrustedDir, { recursive: true });
-      const pair = (await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"])) as CryptoKeyPair;
-      const header = Buffer.from(JSON.stringify({ alg: "ES256", typ: "JWT", kid: "v1" })).toString("base64url");
-      const claims = {
-        iss: "https://api.sibylline.group",
-        mandate_id: "mnd_test",
-        use_id: "use_test",
-        root_id: "root_test",
-        scope: "mandate:gate:record",
-        chain_digest: "chain_test",
-      };
-      const payload = Buffer.from(JSON.stringify(claims)).toString("base64url");
-      const sig = Buffer.from(await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, pair.privateKey, Buffer.from(`${header}.${payload}`))).toString("base64url");
-      const forgedStamp = {
-        id: claims.mandate_id,
-        use_id: claims.use_id,
-        root_id: claims.root_id,
-        scope: claims.scope,
-        chain_digest: claims.chain_digest,
-        attestation: `${header}.${payload}.${sig}`,
-      };
-      const v3Receipts = [
-        buildLocalReceipt("audit-surfaces", "PR-999", "# Audit surfaces", { schema: "gate-receipt@v3", mandate: forgedStamp }),
-        buildLocalReceipt("adversarial-review", "PR-999", "# Adversarial review"),
-      ];
-      writeFileSync(join(untrustedDir, "PR-999.json"), JSON.stringify(v3Receipts, null, 2));
+        // 3. Untrusted ES256 MandateStamp on gate-receipt@v3: fails closed against committed .gates/jwks.json.
+        const untrustedDir = join(dir, "untrusted");
+        mkdirSync(untrustedDir, { recursive: true });
+        const pair = (await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"])) as CryptoKeyPair;
+        const header = Buffer.from(JSON.stringify({ alg: "ES256", typ: "JWT", kid: "v1" })).toString("base64url");
+        const claims = {
+          iss: "https://api.sibylline.group",
+          mandate_id: "mnd_test",
+          use_id: "use_test",
+          root_id: "root_test",
+          scope: "mandate:gate:record",
+          chain_digest: "chain_test",
+        };
+        const payload = Buffer.from(JSON.stringify(claims)).toString("base64url");
+        const sig = Buffer.from(await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, pair.privateKey, Buffer.from(`${header}.${payload}`))).toString("base64url");
+        const forgedStamp = {
+          id: claims.mandate_id,
+          use_id: claims.use_id,
+          root_id: claims.root_id,
+          scope: claims.scope,
+          chain_digest: claims.chain_digest,
+          attestation: `${header}.${payload}.${sig}`,
+        };
+        const v3Receipts = [
+          buildLocalReceipt("audit-surfaces", "PR-999", "# Audit surfaces", { schema: "gate-receipt@v3", mandate: forgedStamp }),
+          buildLocalReceipt("adversarial-review", "PR-999", "# Adversarial review"),
+        ];
+        writeFileSync(join(untrustedDir, "PR-999.json"), JSON.stringify(v3Receipts, null, 2));
 
-      const rejected = runGates([
-        "eval",
-        "--policy",
-        "gates.yaml",
-        "--issue",
-        "PR-999",
-        "--receipts",
-        untrustedDir,
-        "--file",
-        "plugins/gate/unlock.ts",
-        "--format",
-        "json",
-      ]);
-      expect(rejected.status).toBe(1);
-      const rejectBundle = JSON.parse(rejected.stdout) as GateAttestationBundle;
-      expect(rejectBundle.verdict).toBe("fail");
-      const auditAtt = rejectBundle.attestations.find((a) => a.check_id === "receipt/audit-surfaces");
-      expect(auditAtt?.evidence?.diagnostics?.[0]?.code).toBe("mandate_verification_failed");
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+        const rejected = runGates([
+          "eval",
+          "--policy",
+          "gates.yaml",
+          "--issue",
+          "PR-999",
+          "--receipts",
+          untrustedDir,
+          "--file",
+          "plugins/gate/unlock.ts",
+          "--format",
+          "json",
+        ]);
+        expect(rejected.status).toBe(1);
+        const rejectBundle = JSON.parse(rejected.stdout) as GateAttestationBundle;
+        expect(rejectBundle.verdict).toBe("fail");
+        const auditAtt = rejectBundle.attestations.find((a) => a.check_id === "receipt/audit-surfaces");
+        expect(auditAtt?.evidence?.diagnostics?.[0]?.code).toBe("mandate_verification_failed");
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
   });
 });

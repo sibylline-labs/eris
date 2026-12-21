@@ -13,10 +13,10 @@ Pull requests that touch any path listed under the `auth` rule in `gates.yaml` m
 
 ## Local Verification
 
-Run the Composable Gates v2 evaluator locally against a pull request number and changed file:
+Run the Composable Gates v2 evaluator locally against a pull request number and changed file (with `gates` from `sibylline-labs/gates-action` on `PATH`):
 
 ```bash
-bun node_modules/@sibylline-labs/gates-action/dist/gates.mjs eval \
+gates eval \
   --policy gates.yaml \
   --issue PR-999 \
   --receipts .gates/receipts \

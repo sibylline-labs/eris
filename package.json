@@ -98,7 +98,6 @@
     "yaml": "2.9.1"
   },
   "devDependencies": {
-    "@sibylline-labs/gates-action": "github:sibylline-labs/gates-action#0c2e34ecf4900f0005bcc3454a0a553a6aee8689",
     "@types/node": "26.6.5",
     "ajv": "8.20.0",
     "bun-types": "1.4.4",
