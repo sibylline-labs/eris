@@ -87,7 +87,7 @@ import { targetChanges } from "./burden";
 import { type CheckInput, type Checking, humanGrantGap, type Judged, type Latest, readListing, receiptsOfListing, recordedBytes, statusOf } from "./check";
 import { precondition, unwrap } from "./failure";
 import { effectiveClass } from "./floor";
-import { changedPaths, type CommitBound, commitBoundToHead, type Git, mergeBase, ok, remoteSlug, repoRoot, revParse, run, shellQuote, untrackedFiles } from "./git";
+import { changedPaths, type CommitBound, commitBoundToHead, type Git, mergeBase, ok, originSlug, remoteSlug, repoRoot, revParse, run, shellQuote, untrackedFiles } from "./git";
 import type { ChangeImpact, ChangeImpactRequest, GateReviews, ReceiptLink } from "./index";
 import { DOOR_SIGNOFF, doorRung } from "./ladder";
 import { type AnnouncedSurface, announcedHeads, announceUnlocked, countUnlocked, lockState, monDd, UNLOCKED_GATES, type UnlockAction } from "./ledger";
@@ -215,7 +215,7 @@ export interface UnlockInput {
   readonly base: string;
   /** The PR head the receipts must be bound to: omitted defaults to the checkout's HEAD. */
   readonly headSha?: string | undefined;
-  /** The pull request number, named in a `linear-review` dispatch row (`<N>` when absent). */
+  /** The pull request number: verifies HEAD matches the PR head via `gh`, and names it in a `linear-review` dispatch row (`<N>` when absent). */
   readonly pr?: number | undefined;
   /** The registry path, relative to the repo root. */
   readonly registry: string;
@@ -372,21 +372,70 @@ async function cleanMergeTree(g: Git, top: string, base: string, head: string): 
   return oid !== "" && oid === tree.stdout.toString("utf8").trim();
 }
 
+const GH_TIMEOUT_MS = 60_000;
+const SHA_40 = /^[0-9a-f]{40}$/i;
+
+/**
+ * Resolve pull request `pr`'s head commit sha via `gh` against the checkout's `origin` remote.
+ * Fails closed (`gate-unlock-unresolved`) when `pr` is invalid, origin is not hosted, `gh` fails,
+ * or the reply names no 40-hex `headRefOid`.
+ */
+async function resolvePrHead(g: Git, top: string, pr: number): Promise<string> {
+  if (!Number.isSafeInteger(pr) || pr <= 0) return unresolved(`--pr ${pr}: not a positive pull request number`, "Pass --pr <N> with a valid pull request number.");
+  const slug = await originSlug(g, top);
+  if (slug === null) {
+    return unresolved(
+      `--pr ${pr}: this checkout has no hosted origin to resolve pull request #${pr}`,
+      "Run from a checkout whose origin points to GitHub, or omit --pr and pass --head-sha <sha> from the PR head checkout.",
+    );
+  }
+  const r = await g.run(["gh", "pr", "view", String(pr), "-R", slug, "--json", "headRefOid"], { timeoutMs: GH_TIMEOUT_MS });
+  if (!ok(r)) {
+    const detail = r.kind === "exit" ? `exit ${r.code}: ${r.stderr.toString("utf8").trim().slice(0, 300)}` : r.kind;
+    return unresolved(
+      `--pr ${pr}: gh could not read pull request #${pr} on ${slug} (${detail})`,
+      `Check 'gh auth status' and that pull request #${pr} exists on ${slug}, then re-run.`,
+    );
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(r.stdout.toString("utf8"));
+  } catch {
+    parsed = null;
+  }
+  const oid =
+    typeof parsed === "object" && parsed !== null && !Array.isArray(parsed) && typeof (parsed as { headRefOid?: unknown }).headRefOid === "string"
+      ? (parsed as { headRefOid: string }).headRefOid.toLowerCase()
+      : "";
+  if (!SHA_40.test(oid)) {
+    return unresolved(
+      `--pr ${pr}: gh returned no 40-hex headRefOid for pull request #${pr} on ${slug}`,
+      `Check that pull request #${pr} exists on ${slug}, then re-run.`,
+    );
+  }
+  return oid;
+}
+
 /**
  * The event's head sha, resolved, when it is the checkout's HEAD or the PR parent of the merge commit
  * CI checks out: `HEAD^2` of a two-parent merge whose first parent is the base tip and whose tree is
  * git's clean merge of the two. Any other sha refuses, so the bar is never judged at a head that is not
  * the one checked out.
  */
-async function verifiedHeadSha(g: Git, top: string, headSha: string, checkout: string, tip: string): Promise<string> {
-  if (!/^[0-9a-f]{40}$/i.test(headSha)) return unresolved(`head ${headSha}: not a full 40-hex commit sha`);
+async function verifiedHeadSha(g: Git, top: string, headSha: string, checkout: string, tip: string, pr?: number): Promise<string> {
+  if (!SHA_40.test(headSha)) return unresolved(`head ${headSha}: not a full 40-hex commit sha`);
   const named = await revParse(g, headSha.toLowerCase(), top);
   if (named !== null && named === checkout) return named;
   const [first, second, third] = await Promise.all([revParse(g, "HEAD^1", top), revParse(g, "HEAD^2", top), revParse(g, "HEAD^3", top)]);
   if (named !== null && named === second && first === tip && third === null && (await cleanMergeTree(g, top, tip, named))) return named;
+  const label = pr !== undefined ? `PR #${pr} head ${headSha.slice(0, 12)}` : `head ${headSha.slice(0, 12)}`;
+  const fix =
+    pr !== undefined
+      ? `Run from the PR #${pr} worktree or check out the PR head (gh pr checkout ${pr}), then re-run.`
+      : "Check out the PR head (or the merge commit CI builds for it) with fetch-depth: 0.";
   return unresolved(
-    `head ${headSha.slice(0, 12)} is not the checkout HEAD ${checkout.slice(0, 12)} or the PR parent of a merge commit onto the base${named === null ? " (not a commit in this checkout)" : ""}`,
-    "Check out the PR head (or the merge commit CI builds for it) with fetch-depth: 0.",
+    `${label} is not the checkout HEAD ${checkout.slice(0, 12)} or the PR parent of a merge commit onto the base${named === null ? " (not a commit in this checkout)" : ""}`,
+    fix,
   );
 }
 
@@ -544,13 +593,27 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
   if (fork === null) return unresolved(`base ${input.base}: shares no history with HEAD`);
   const checkout = await revParse(g, "HEAD", top);
   if (checkout === null) return unresolved("HEAD does not resolve", "Run check --unlock from a checkout with a commit.");
-  if (input.announce !== undefined && input.headSha !== undefined && !/^[0-9a-f]{40}$/i.test(input.headSha)) {
+  if (input.announce !== undefined && input.headSha !== undefined && !SHA_40.test(input.headSha)) {
     return unresolved(
       `--head-sha ${input.headSha} is not a full 40-hex commit sha: an announcement at it would spend budget no check can read`,
       'Pass the PR head\'s full sha: --head-sha "$(git rev-parse HEAD)".',
     );
   }
-  const head = input.headSha === undefined ? checkout : await verifiedHeadSha(g, top, input.headSha, checkout, tip);
+  let expectedHead = input.headSha;
+  if (input.pr !== undefined) {
+    if (input.headSha !== undefined && !SHA_40.test(input.headSha)) {
+      return unresolved(`head ${input.headSha}: not a full 40-hex commit sha`);
+    }
+    const prHead = await resolvePrHead(g, top, input.pr);
+    if (input.headSha !== undefined && input.headSha.toLowerCase() !== prHead) {
+      return unresolved(
+        `--head-sha ${input.headSha.slice(0, 12)} does not match PR #${input.pr} head ${prHead.slice(0, 12)}`,
+        `Run from the PR #${input.pr} head (gh pr checkout ${input.pr}) or omit --head-sha to verify against the PR head.`,
+      );
+    }
+    expectedHead = prHead;
+  }
+  const head = expectedHead === undefined ? checkout : await verifiedHeadSha(g, top, expectedHead, checkout, tip, input.pr);
   const committed = await changedBetween(g, top, fork, "HEAD");
   const tracked = await changedPaths(g, top, fork);
   const untracked = await untrackedFiles(g, top);

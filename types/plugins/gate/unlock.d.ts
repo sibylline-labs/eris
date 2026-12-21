@@ -134,7 +134,7 @@ export interface UnlockInput {
     readonly base: string;
     /** The PR head the receipts must be bound to: omitted defaults to the checkout's HEAD. */
     readonly headSha?: string | undefined;
-    /** The pull request number, named in a `linear-review` dispatch row (`<N>` when absent). */
+    /** The pull request number: verifies HEAD matches the PR head via `gh`, and names it in a `linear-review` dispatch row (`<N>` when absent). */
     readonly pr?: number | undefined;
     /** The registry path, relative to the repo root. */
     readonly registry: string;

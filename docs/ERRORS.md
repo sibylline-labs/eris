@@ -2040,6 +2040,11 @@ parent (`HEAD^2`) of a two-parent merge onto the base tip whose tree is their cl
 and head share no merge-base, or git could not list the changed paths or read the registry at a
 commit. Check out the PR with `fetch-depth: 0` ([GATE.md](GATE.md#ci)). Exit 3.
 
+`check --unlock` also raises it when `--pr <N>` cannot be resolved against the checkout's hosted
+`origin` via `gh`, when `--head-sha` disagrees with PR `#<N>`'s head, or when `HEAD` is neither the PR
+head nor a clean two-parent merge onto `--base`. Run from the PR's worktree or check out the PR head
+(`gh pr checkout <N>`). Exit 3.
+
 `check --unlock merge` raises it too when the merge-base registry links external doors
 (`entrypoints:`) and the build supplies no door reader (`GateDefaults.changeImpact`), or a link names
 a door neither side of the change declares. A link nobody can check is never read as no link: fix

@@ -267,7 +267,9 @@ remediate PASS) exit 3; ok and pending exit 0.
   --base         The ref the change forked from (origin/main): what --burden,
                  --unlock, the frontend roots and a computed impact measure
   --pr           With a terminal gate (final-gates): also read the open
-                 blocking asks bound to this pull request number
+                 blocking asks bound to this pull request number. With
+                 --unlock: verify HEAD matches the PR head via gh (refusing
+                 otherwise) and name the PR in a linear-review dispatch row
   --asks         Read the asks whatever the gates, and print the result as one
                  JSON line ('{"asks":{...}}') after the rows
   --dry-run      Observe only: with --profile, a gate the posture sets 'off' (or
