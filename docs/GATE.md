@@ -389,7 +389,8 @@ check asks the build's `changeImpact` for its `doors` and prints one
 changed runtime file. Then:
 
 - a linked door whose declaration the change removes or alters makes the merge one-way
-  (`@door\tone-way\tentrypoint changed <door>`): its callers depend on it;
+  (`@door\tone-way\tentrypoint changed <door>`) and checks its owning surface's lock and merge bar
+  even when no path glob matches: its callers depend on it;
 - a surface crossed only through a door (no `paths:` glob matches) always checks its lock (even on a
   two-way merge), and on a one-way merge adds its bar (`one_way_unlock.merge`, the posture's raise and
   review gates, and `posture-check`; an unlisted action stays human-signed). Each reached surface judges

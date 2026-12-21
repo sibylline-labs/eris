@@ -307,29 +307,21 @@ export async function announceUnlocked(input: AnnounceInput): Promise<Announced>
     seenLock.add(key);
     extraLocks.push(ls);
   }
+  const allLocks: LockCheckSurface[] = [...input.surfaces.map((s) => ({ name: s.name, ledger: s.ledger })), ...extraLocks];
 
   const listings = new Map<string, ReceiptListingRead>();
-  for (const s of input.surfaces) {
+  for (const s of allLocks) {
     if (!listings.has(s.ledger)) listings.set(s.ledger, await readIssue(s.ledger));
   }
-  for (const ls of extraLocks) {
-    if (!listings.has(ls.ledger)) listings.set(ls.ledger, await readIssue(ls.ledger));
-  }
   const locked = [
-    ...new Set([
-      ...input.surfaces
+    ...new Set(
+      allLocks
         .filter((s) => {
           const listing = listings.get(s.ledger);
           return listing !== undefined && lockState(s.ledger, listing.receipts, { surface: s.name, proseCutoverAt: listing.proseCutoverAt }).locked;
         })
         .map((s) => s.name),
-      ...extraLocks
-        .filter((ls) => {
-          const listing = listings.get(ls.ledger);
-          return listing !== undefined && lockState(ls.ledger, listing.receipts, { surface: ls.name, proseCutoverAt: listing.proseCutoverAt }).locked;
-        })
-        .map((ls) => ls.name),
-    ]),
+    ),
   ];
   if (locked.length > 0) return { kind: "locked", names: locked };
 
@@ -337,11 +329,11 @@ export async function announceUnlocked(input: AnnounceInput): Promise<Announced>
     for (const row of listing.receipts) unwrap(decodeListedReceipt(row, ledger));
   }
 
-  const recheckLockSurfaces = async (): Promise<string[]> => {
-    if (extraLocks.length === 0) return [];
+  const recheckAllLocks = async (targets: ReadonlyArray<LockCheckSurface> = allLocks): Promise<string[]> => {
+    if (targets.length === 0) return [];
     const fresh = new Map<string, ReceiptListingRead>();
     const lockedNow: string[] = [];
-    for (const ls of extraLocks) {
+    for (const ls of targets) {
       let listing = fresh.get(ls.ledger);
       if (listing === undefined) {
         listing = await readIssue(ls.ledger);
@@ -405,7 +397,12 @@ export async function announceUnlocked(input: AnnounceInput): Promise<Announced>
   };
 
   let recordedAny = false;
+  let lastRefreshedLedger: string | undefined;
   for (const s of input.surfaces) {
+    if (recordedAny && lastRefreshedLedger !== s.ledger) {
+      listings.set(s.ledger, await readIssue(s.ledger));
+      lastRefreshedLedger = s.ledger;
+    }
     const current = listings.get(s.ledger);
     if (current === undefined || !validateOpenLedger(s.name, s.ledger, current)) {
       return { kind: "locked", names: [s.name], ...(recordedAny ? { partial: true as const } : {}) };
@@ -428,6 +425,7 @@ export async function announceUnlocked(input: AnnounceInput): Promise<Announced>
       recordedAny = true;
       const after = await readIssue(s.ledger);
       listings.set(s.ledger, after);
+      lastRefreshedLedger = s.ledger;
       if (lockState(s.ledger, after.receipts, { surface: s.name, proseCutoverAt: after.proseCutoverAt }).locked) {
         return { kind: "locked", names: [s.name], partial: true as const };
       }
@@ -438,19 +436,22 @@ export async function announceUnlocked(input: AnnounceInput): Promise<Announced>
       }
     }
   }
-  if (recordedAny) {
-    const lockedAfterSurfaces = await recheckLockSurfaces();
-    if (lockedAfterSurfaces.length > 0) return { kind: "locked", names: lockedAfterSurfaces, partial: true as const };
+  const allSurfaceNames = [...new Set(allLocks.map((s) => s.name))].join(",");
+  const writesIssue = !allLocks.some((s) => s.ledger === input.issue);
+  if (recordedAny && writesIssue && (extraLocks.length > 0 || input.surfaces.length > 1)) {
+    const lockedBeforeIssue = await recheckAllLocks();
+    if (lockedBeforeIssue.length > 0) return { kind: "locked", names: lockedBeforeIssue, partial: true as const };
   }
-  const allSurfaceNames = [...new Set([...input.surfaces.map((s) => s.name), ...extraLocks.map((s) => s.name)])].join(",");
-  if (!input.surfaces.some((s) => s.ledger === input.issue) && !extraLocks.some((s) => s.ledger === input.issue)) {
+  let issueRecorded = false;
+  if (writesIssue) {
     const existing = await readIssue(input.issue);
     const issueState = await record(input.issue, allSurfaceNames, existing.receipts);
     input.out(`@announce\t${issueState}\t${input.issue}`);
-    if (issueState === "recorded") {
-      const lockedAfterIssue = await recheckLockSurfaces();
-      if (lockedAfterIssue.length > 0) return { kind: "locked", names: lockedAfterIssue, partial: true as const };
-    }
+    if (issueState === "recorded") issueRecorded = true;
+  }
+  const lockedFinal = await recheckAllLocks();
+  if (lockedFinal.length > 0) {
+    return { kind: "locked", names: lockedFinal, ...(recordedAny || issueRecorded ? { partial: true as const } : {}) };
   }
   return { kind: "recorded" };
 }

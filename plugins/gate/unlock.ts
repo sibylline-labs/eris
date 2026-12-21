@@ -817,15 +817,21 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
   const fromHead = headRegistry === null ? [] : matchSurfaces(headRegistry, changed);
   const names = [...new Set([...fromBase, ...fromHead].map((s) => s.name))].sort();
   const governed = governancePaths(input.registry, [baseRegistry, headRegistry], changed);
+  const baseLinked = input.action === "merge" ? linkedDoors(baseRegistry) : new Map<string, string>();
   const doorFacts = await readLinkedDoors(
-    input.action === "merge" ? linkedDoors(baseRegistry) : new Map(),
+    baseLinked,
     input.changeImpact,
     { cwd: input.cwd, base: input.base, env: g.env },
     input.registry,
   );
   for (const r of doorFacts.reached) input.out(`@reach\t${r.surface}\t${r.door}\t${r.via}`);
-  // Surfaces a linked door crosses that no path does: they add a bar, never a baseline or budget.
-  const reachOnly = [...new Set(doorFacts.reached.map((r) => r.surface))].filter((s) => !names.includes(s)).sort();
+  // Surfaces a linked door reaches or whose linked door was removed/changed that no path crosses:
+  // they add a lock check and (on one-way) a bar, never a baseline or budget.
+  const changedDoorSurfaces = doorFacts.changed.flatMap((id) => {
+    const owner = baseLinked.get(id);
+    return owner === undefined ? [] : [owner];
+  });
+  const reachOnly = [...new Set([...doorFacts.reached.map((r) => r.surface), ...changedDoorSurfaces])].filter((s) => !names.includes(s)).sort();
   const crossings = [...names, ...reachOnly];
   const origin = await originSlug(g, top);
   const never = hardRule(input.action, { target: input.target, effectKind: input.effectKind, origin });
@@ -1217,10 +1223,16 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
       return { name, class_taxonomy: vocabularyPath(name, spec), ...(spec.one_way_unlock !== undefined ? { one_way_unlock: spec.one_way_unlock } : {}) };
     };
     for (const name of reachOnly) {
+      if (!Object.hasOwn(baseRegistry.surfaces, name)) continue;
       const { locked } = await readLock(name, baseRegistry.surfaces[name]!.ledger);
       if (locked) continue;
       if (twoWay) continue;
-      const via = doorFacts.reached.filter((r) => r.surface === name).map((r) => r.door);
+      const via = [
+        ...new Set([
+          ...doorFacts.reached.filter((r) => r.surface === name).map((r) => r.door),
+          ...doorFacts.changed.filter((id) => baseLinked.get(id) === name),
+        ]),
+      ];
       const surface = asBar(name);
       const bar = unlockBar(surface, input.action, raise, unlockReviewGates({ ...reviewed, surfaces: [name] }));
       if (bar.unlisted) reasons.push(`${name}: reached through ${via.join(", ")}; one_way_unlock.${input.action} is not listed, so ${input.action} stays human-signed`);

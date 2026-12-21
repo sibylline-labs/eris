@@ -184,11 +184,15 @@ function raisedReviewGates(raise: UnlockRaise | undefined, surfaces: ReadonlyArr
 export function resolveReviewMechanism(input: ReviewInput): ReviewResolution {
   const review = input.policy?.review;
   const configured = input.door === "one-way" ? (review?.["one-way"] ?? review?.mechanism) : review?.mechanism;
-  const chosen: ReviewMechanism = configured ?? DEFAULT_REVIEW_MECHANISM;
+  const rawChosen: ReviewMechanism = configured ?? DEFAULT_REVIEW_MECHANISM;
+  const chosen: ReviewMechanism = Object.hasOwn(GATES_OF, rawChosen) ? rawChosen : DEFAULT_REVIEW_MECHANISM;
   const asked = input.override?.review;
-  const start: ReviewMechanism = asked ?? chosen;
-  const have = new Set(Object.hasOwn(GATES_OF, start) ? GATES_OF[start] : GATES_OF[DEFAULT_REVIEW_MECHANISM]);
+  const validAsked = asked !== undefined && Object.hasOwn(GATES_OF, asked) ? asked : undefined;
+  const have = new Set(GATES_OF[validAsked ?? chosen]);
   const reasons: string[] = [];
+  if (asked !== undefined && validAsked === undefined) {
+    reasons.push(`unrecognized review mechanism override; kept ${chosen}`);
+  }
 
   const raised = [...new Set(raisedReviewGates(input.policy?.signoff?.raise, input.surfaces ?? []).map(baseGate))].filter((g) => !have.has(g));
   if (raised.length > 0) reasons.push(`signoff.raise names ${raised.join(", ")} for a crossed surface`);
@@ -208,7 +212,7 @@ export function resolveReviewMechanism(input: ReviewInput): ReviewResolution {
         );
       }
     } else if (have.size === 0) {
-      const fallback = chosen === "none" || !Object.hasOwn(GATES_OF, chosen) ? DEFAULT_REVIEW_MECHANISM : chosen;
+      const fallback = chosen === "none" ? DEFAULT_REVIEW_MECHANISM : chosen;
       for (const g of GATES_OF[fallback]) have.add(g);
       reasons.push(`${needsOne} needs a review`);
     }

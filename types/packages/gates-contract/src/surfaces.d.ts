@@ -33,10 +33,20 @@ export type ChangeBudget = typeof ChangeBudget.Type;
 /** The issue that holds a surface's audit baseline and unlocked-action receipts, so a surface-wide baseline and change budget live on one issue. */
 export declare const Ledger: Schema.String;
 export type Ledger = typeof Ledger.Type;
+/** Maximum length of one surface path glob pattern. */
+export declare const MAX_SURFACE_GLOB_LENGTH = 512;
+/** Maximum brace-expanded alternatives permitted per surface path glob (prevents 2^k expansion blowup). */
+export declare const MAX_SURFACE_GLOB_EXPANSIONS = 64;
 /**
- * Whether `glob` is a positive repo-relative surface glob: non-empty, no leading `!` or `/`,
- * no `\` or ASCII control characters, no `..` path segment (raw or inside brace alternatives),
- * and no leading-brace alternative starting with `!`, `/` or expanding empty before `/` or `!`.
+ * Expand brace alternation `{a,b}` (nested braces included), returning `null` if expansion exceeds
+ * `max` alternatives; unbalanced braces are treated as literal text.
+ */
+export declare function expandBracesBounded(pattern: string, max?: number): string[] | null;
+/**
+ * Whether `glob` is a positive canonical repo-relative surface glob: non-empty, bounded length
+ * (`<= MAX_SURFACE_GLOB_LENGTH`) and brace expansion (`<= MAX_SURFACE_GLOB_EXPANSIONS`), no `\` or
+ * ASCII control characters, and every brace-expanded pattern has no leading `!` or `/`, no trailing
+ * `/`, and no empty, `.`, or `..` path segment.
  */
 export declare function isSafeSurfaceGlob(glob: string): boolean;
 export declare const SurfaceEntry: Schema.Struct<{

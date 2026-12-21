@@ -158,6 +158,23 @@ describe("resolveExecutionPolicy and resolveReviewMechanism: overrides never low
       mechanism: "adversarial-review",
       refused: [{ field: "review", asked: "none", kept: "adversarial-review" }],
     });
+
+    // Unrecognized or prototype-key runtime overrides must preserve the configured policy (never silently lowering `both`) with a non-empty refusal reason.
+    for (const bad of ["toString", "constructor", "bogus"]) {
+      const r = resolveReviewMechanism({
+        policy: mechBoth,
+        door: "two-way",
+        uClass: "U0",
+        surfaces: [],
+        override: { review: bad as never },
+      });
+      expect(r).toEqual({
+        mechanism: "both",
+        gates: ["adversarial-review", "linear-review"],
+        source: "floor: unrecognized review mechanism override; kept both",
+        refused: [{ field: "review", asked: bad, kept: "both", why: "unrecognized review mechanism override; kept both" }],
+      });
+    }
   });
 });
 

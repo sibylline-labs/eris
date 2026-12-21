@@ -9,7 +9,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, setDefaultTimeou
 import { spawnSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { gatesEndpoint, sha256Hex, validateSurfacesYaml } from "eris/gates-contract";
+import { gatesEndpoint, globToRegex, sha256Hex, validateSurfacesYaml } from "eris/gates-contract";
 import { CliExit, type GateDefaults, type GateDeps, gateHandler } from "eris/sdk";
 import { liveGit } from "../plugins/gate/git";
 import { announcedHeads, announceUnlocked, commentIdFor, countUnlocked } from "../plugins/gate/ledger";
@@ -676,7 +676,126 @@ describe("gate check --unlock", () => {
       });
       expect(res).toEqual({ kind: "recorded" });
       expect((store[REACH_LEDGER] ?? []).filter((r) => r.payload.gate === "unlocked-merge").length).toBe(0);
+
+      // 5. Final unconditional re-read catches locks placed during ISSUE read/write on BOTH "already" paths (reachOnly) and crossed surfaces.
+      store = {};
+      clock = 0;
+      const alreadyAnnText = `unlocked one-way: merge\nsurface: auth\nissue: ${ISSUE} head: ${reachHead}`;
+      seedReceipt(ISSUE, "unlocked-merge", reachRegArt, {
+        evidence: [{ kind: "text", content: alreadyAnnText, sha256: sha256Hex(alreadyAnnText) }],
+      });
+      let alreadyReads = 0;
+      onReceiptRead = (issue) => {
+        if (issue === REACH_LEDGER) {
+          alreadyReads++;
+          // 1: pre-write open; 2: final unconditional re-read after ISSUE resolves "already".
+          if (alreadyReads === 2) {
+            seedReceipt(REACH_LEDGER, "surface-lock", reachRegArt, {
+              authorized: "Ada asked: freeze on already path",
+              evidence: [{ kind: "text", content: "locked auth: already-path freeze", sha256: sha256Hex("locked auth: already-path freeze") }],
+            });
+          }
+        }
+      };
+      const alreadyLocked = await announceUnlocked({
+        ep: ep.value,
+        action: "merge",
+        issue: ISSUE,
+        head: reachHead,
+        surfaces: [],
+        lockSurfaces: [{ name: "auth", ledger: REACH_LEDGER }],
+        bar: [],
+        posture: "auto@test",
+        registryFile: join(reachRepo, ".claude", "surfaces.yml"),
+        actor: "session:announcer",
+        cwd: reachRepo,
+        top: reachRepo,
+        g: liveGit({ PATH: process.env.PATH, HOME: home, GIT_CEILING_DIRECTORIES: sandbox }),
+        now: new Date("2026-11-17T12:00:00.000Z"),
+        readRetry: { delaysMs: [], maxWaitMs: 0, sleep: async () => {}, jitter: () => 0 },
+        writeRetry: { delaysMs: [], maxWaitMs: 0, sleep: async () => {}, jitter: () => 0 },
+        out: () => {},
+        warn: () => {},
+      });
+      onReceiptRead = undefined;
+      expect(alreadyLocked).toEqual({ kind: "locked", names: ["auth"] });
+
+      // Crossed surface locked during ISSUE announcement write is caught by final recheckAllLocks with partial: true.
+      store = {};
+      clock = 0;
+      seedReceipt(LEDGER, "audit-surfaces", govRegArt);
+      const authBaseAt = store[LEDGER]![0]!.created_at;
+      let crossedReads = 0;
+      onReceiptRead = (issue) => {
+        if (issue === LEDGER) {
+          crossedReads++;
+          // 1: pre-write open; 2: post-ledger-write open; 3: final re-read after ISSUE write.
+          if (crossedReads === 3) {
+            seedReceipt(LEDGER, "surface-lock", govRegArt, {
+              authorized: "Ada asked: freeze during issue announce",
+              evidence: [{ kind: "text", content: "locked auth: post-issue freeze", sha256: sha256Hex("locked auth: post-issue freeze") }],
+            });
+          }
+        }
+      };
+      const crossedPostIssueLocked = await announceUnlocked({
+        ep: ep.value,
+        action: "merge",
+        issue: ISSUE,
+        head: govHead,
+        surfaces: [{ name: "auth", ledger: LEDGER, budget: 2, baselineAt: authBaseAt }],
+        bar: [],
+        posture: "auto@test",
+        registryFile: join(govRepo, ".claude", "surfaces.yml"),
+        actor: "session:announcer",
+        cwd: govRepo,
+        top: govRepo,
+        g: liveGit({ PATH: process.env.PATH, HOME: home, GIT_CEILING_DIRECTORIES: sandbox }),
+        now: new Date("2026-11-17T12:00:00.000Z"),
+        readRetry: { delaysMs: [], maxWaitMs: 0, sleep: async () => {}, jitter: () => 0 },
+        writeRetry: { delaysMs: [], maxWaitMs: 0, sleep: async () => {}, jitter: () => 0 },
+        out: () => {},
+        warn: () => {},
+      });
+      onReceiptRead = undefined;
+      expect(crossedPostIssueLocked).toEqual({ kind: "locked", names: ["auth"], partial: true });
     }
+
+    // 6. Removed/changed linked door with no `reaches` still checks the owning surface's lock, bar, and announce lock re-read.
+    store = {};
+    clock = 0;
+    const changedDoorNoBar = await runGate(
+      ["check", "--issue", ISSUE, "--unlock", "merge", "--base", reachBase, "--doctrine", reachDoctrine],
+      { changeImpact: async () => ({ ingress: [], refusals: [], doors: [{ id: DOOR, change: "removed" }] }) },
+      { cwd: reachRepo },
+    );
+    expect(changedDoorNoBar.code).toBe(3);
+    expect(changedDoorNoBar.out).toContain(`@door\tone-way\tentrypoint changed ${DOOR}\n`);
+    expect(changedDoorNoBar.out).toContain("@lock\topen\tauth\nposture-check\tmissing\t-\n");
+
+    store = {};
+    clock = 0;
+    seedReceipt(ISSUE, "posture-check", reachSvcArt);
+    let changedDoorReads = 0;
+    onReceiptRead = (issue) => {
+      if (issue === REACH_LEDGER) {
+        changedDoorReads++;
+        if (changedDoorReads === 2) {
+          seedReceipt(REACH_LEDGER, "surface-lock", reachRegArt, {
+            authorized: "Ada asked: freeze changed-door owner",
+            evidence: [{ kind: "text", content: "locked auth: changed-door freeze", sha256: sha256Hex("locked auth: changed-door freeze") }],
+          });
+        }
+      }
+    };
+    const changedDoorLocked = await runGate(
+      ["check", "--issue", ISSUE, "--unlock", "merge", "--base", reachBase, "--announce", "--doctrine", reachDoctrine],
+      { changeImpact: async () => ({ ingress: [], refusals: [], doors: [{ id: DOOR, change: "removed" }] }) },
+      { cwd: reachRepo },
+    );
+    onReceiptRead = undefined;
+    expect(changedDoorLocked.code).toBe(3);
+    expect(changedDoorLocked.err).toContain("auth: locked while the announcement was being recorded; nothing was recorded");
   });
 
   // admits: non-canonical class_taxonomy spellings bypass path matching and fail git show; schema decode must reject them before any unlock or lint run.
@@ -690,7 +809,7 @@ describe("gate check --unlock", () => {
     }
   });
 
-  // admits: boundary-io: untrusted YAML surfaces registries cross validateSurfacesYaml; unsafe globs (!, leading /, \, control chars, .., or brace-hidden variants) must fail closed at schema decode.
+  // admits: boundary-io: untrusted YAML surfaces registries cross validateSurfacesYaml; unsafe globs (!, leading /, \, control chars, .., non-canonical ./ or //, brace-expanded variants, or expansion blowups) must fail closed at schema decode.
   it("rejects unsafe surface path globs at schema decode", () => {
     const withGlob = (glob: string) => `surfaces:\n  auth:\n    paths:\n      - ${JSON.stringify(glob)}\n`;
     for (const good of ["src/auth/**", "src/{auth,sessions}/**/*.{ts,tsx}", "foo..bar.ts", "{src,lib}/auth/**"]) {
@@ -704,17 +823,36 @@ describe("gate check --unlock", () => {
       "src/../auth/**",
       "src/..",
       "..",
+      "./src/auth/**",
+      "src//auth/**",
+      "src/auth/",
+      "src/./auth/**",
+      "src/.",
       "src/{..,a}/**",
+      ".{.}/foo",
+      "foo/..{,}/bar",
+      "{a,}../foo",
+      "{a,}{b,}!foo",
+      "{a,}{!foo,bar}",
+      "{a,}{b,}/foo",
+      "{a,}{/etc/passwd,bar}",
+      "{a,}{b,}",
       "{!src,lib}/auth/**",
       "{/etc,src}/auth/**",
       "{,src}/auth/**",
       "{src,}/auth/**",
       "{,src}",
+      "{a,b}".repeat(25),
+      `${"a/".repeat(260)}x.ts`,
       "src/auth/\nfoo",
       "src/auth/\0foo",
     ]) {
       expect(validateSurfacesYaml(withGlob(bad)).ok, bad).toBe(false);
     }
+    // Consecutive `**/` segments collapse so regex matching stays linear on deep non-matching paths.
+    const collapsed = new RegExp(globToRegex("**/**/**/**/**/**/**/**/y"));
+    expect(collapsed.test("a/b/y")).toBe(true);
+    expect(collapsed.test(`${"a/".repeat(25)}z`)).toBe(false);
   });
 
   // admits: when main holds a symlinked governance file or directory, a PR editing only the target escapes diff-path governance matching and reads not-needed.

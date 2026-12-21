@@ -101,46 +101,81 @@ export const Ledger = Schema.String.annotate(ledgerExplained).check(
 export type Ledger = typeof Ledger.Type;
 
 const SAFE_GLOB_CONTROL = /[\u0000-\u001f\u007f]/;
+/** Maximum length of one surface path glob pattern. */
+export const MAX_SURFACE_GLOB_LENGTH = 512;
+/** Maximum brace-expanded alternatives permitted per surface path glob (prevents 2^k expansion blowup). */
+export const MAX_SURFACE_GLOB_EXPANSIONS = 64;
 
 /**
- * Whether `glob` is a positive repo-relative surface glob: non-empty, no leading `!` or `/`,
- * no `\` or ASCII control characters, no `..` path segment (raw or inside brace alternatives),
- * and no leading-brace alternative starting with `!`, `/` or expanding empty before `/` or `!`.
+ * Expand brace alternation `{a,b}` (nested braces included), returning `null` if expansion exceeds
+ * `max` alternatives; unbalanced braces are treated as literal text.
  */
-export function isSafeSurfaceGlob(glob: string): boolean {
-  if (glob.length === 0 || glob.startsWith("!") || glob.startsWith("/") || glob.includes("\\") || SAFE_GLOB_CONTROL.test(glob)) {
-    return false;
-  }
-  if (glob.split("/").some((seg) => seg === "..")) return false;
-  if (/(?:^|[/,{])\.\.(?:[/,}]|$)/.test(glob)) return false;
-  if (glob.startsWith("{")) {
+export function expandBracesBounded(pattern: string, max = MAX_SURFACE_GLOB_EXPANSIONS): string[] | null {
+  const queue: string[] = [pattern];
+  const out: string[] = [];
+  while (queue.length > 0) {
+    const cur = queue.pop()!;
+    const start = cur.indexOf("{");
+    if (start === -1) {
+      out.push(cur);
+      if (out.length > max) return null;
+      continue;
+    }
     let depth = 0;
-    let closeIdx = -1;
-    let hasEmptyAlt = false;
-    for (let i = 0; i < glob.length; i++) {
-      const ch = glob[i]!;
-      if (ch === "{") {
-        depth++;
-        const next = glob[i + 1];
-        if (next === "!" || next === "/") return false;
-        if (next === "," || next === "}") hasEmptyAlt = true;
-      } else if (ch === ",") {
-        const next = glob[i + 1];
-        if (next === "!" || next === "/") return false;
-        if (next === "," || next === "}") hasEmptyAlt = true;
-      } else if (ch === "}") {
+    let end = -1;
+    for (let j = start; j < cur.length; j++) {
+      if (cur[j] === "{") depth++;
+      else if (cur[j] === "}") {
         depth--;
         if (depth === 0) {
-          closeIdx = i;
+          end = j;
           break;
         }
       }
     }
-    if (hasEmptyAlt && closeIdx !== -1 && (closeIdx === glob.length - 1 || glob[closeIdx + 1] === "/" || glob[closeIdx + 1] === "!")) {
-      return false;
+    if (end === -1) {
+      out.push(cur);
+      if (out.length > max) return null;
+      continue;
+    }
+    const parts: string[] = [];
+    depth = 0;
+    let current = "";
+    for (const ch of cur.slice(start + 1, end)) {
+      if (ch === "{") depth++;
+      else if (ch === "}") depth--;
+      if (ch === "," && depth === 0) {
+        parts.push(current);
+        current = "";
+      } else current += ch;
+    }
+    parts.push(current);
+    if (out.length + queue.length + parts.length > max) return null;
+    const prefix = cur.slice(0, start);
+    const suffix = cur.slice(end + 1);
+    for (let k = parts.length - 1; k >= 0; k--) {
+      queue.push(`${prefix}${parts[k]}${suffix}`);
     }
   }
-  return true;
+  return out;
+}
+
+/**
+ * Whether `glob` is a positive canonical repo-relative surface glob: non-empty, bounded length
+ * (`<= MAX_SURFACE_GLOB_LENGTH`) and brace expansion (`<= MAX_SURFACE_GLOB_EXPANSIONS`), no `\` or
+ * ASCII control characters, and every brace-expanded pattern has no leading `!` or `/`, no trailing
+ * `/`, and no empty, `.`, or `..` path segment.
+ */
+export function isSafeSurfaceGlob(glob: string): boolean {
+  if (glob.length === 0 || glob.length > MAX_SURFACE_GLOB_LENGTH || glob.includes("\\") || SAFE_GLOB_CONTROL.test(glob)) {
+    return false;
+  }
+  const expanded = expandBracesBounded(glob, MAX_SURFACE_GLOB_EXPANSIONS);
+  if (expanded === null || expanded.length === 0) return false;
+  return expanded.every((e) => {
+    if (e.length === 0 || e.startsWith("!") || e.startsWith("/") || e.endsWith("/")) return false;
+    return e.split("/").every((seg) => seg !== "" && seg !== "." && seg !== "..");
+  });
 }
 
 const globDescribed = described("A repo-relative glob (*, **, ?, {a,b}) matched against changed files.");
@@ -148,7 +183,7 @@ const GlobPattern = Schema.String.annotate(globDescribed)
   .check(Schema.isMinLength(1, { expected: "a non-empty glob pattern" }))
   .check(
     Schema.makeFilter(isSafeSurfaceGlob, {
-      expected: "a positive repo-relative glob (no leading '!' or '/', no '\\', control characters, or '..' segments)",
+      expected: "a positive repo-relative glob (bounded length/braces, no leading '!' or '/', trailing '/', '\\', control characters, or empty/'.'/'..' segments)",
     }),
   );
 
