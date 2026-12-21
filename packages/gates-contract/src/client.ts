@@ -582,12 +582,25 @@ function pushRefusal(a: Answer, sent: boolean, t: SaveTarget = POLICY_TARGET): C
   return null;
 }
 
+/** A passkey approval handle, plain (`MandateHandle`) or `Redacted`, unwrapped only inside this client. */
+export type ApprovalMandateHandle = MandateHandle | Redacted.Redacted<MandateHandle> | Redacted.Redacted<string>;
+
+/** Unwrap and shape-check an optional approval handle for a policy or settings PUT body, without echoing it. */
+function unwrapApprovalHandle(handle: ApprovalMandateHandle | undefined): Outcome<MandateHandle | undefined> {
+  if (handle === undefined) return succeed(undefined);
+  if (!Redacted.isRedacted(handle)) return succeed(handle);
+  const parsed = parseMandateHandle(Redacted.value(handle));
+  return parsed === null
+    ? fail(mismatch("the mandate approval handle returned for the save is not a mnd_<org>_<secret> handle"))
+    : succeed(parsed);
+}
+
 /** What a policy save sends beside the bundle: the base it was edited on, and an approval when the operator has one. */
 export interface PolicySave {
   /** The live bundle the edits were made on; `changed` is taken against it. */
   readonly base: GatesOrgBundle;
   /** Sent as the body's `mandate_handle`; the gateway spends it only on a save it would otherwise refuse as a widening. */
-  readonly mandateHandle?: MandateHandle | undefined;
+  readonly mandateHandle?: ApprovalMandateHandle | undefined;
 }
 
 /**
@@ -596,8 +609,10 @@ export interface PolicySave {
  */
 export async function putOrgPolicy(ep: GatesEndpoint, bundle: GatesOrgBundle, save: PolicySave): Promise<Outcome<SavedPolicy>> {
   const what = "the org policy save";
-  const sent = save.mandateHandle !== undefined;
-  const body = JSON.stringify(sent ? { bundle, mandate_handle: save.mandateHandle } : { bundle });
+  const resolvedHandle = unwrapApprovalHandle(save.mandateHandle);
+  if (!resolvedHandle.ok) return resolvedHandle;
+  const sent = resolvedHandle.value !== undefined;
+  const body = JSON.stringify(sent ? { bundle, mandate_handle: resolvedHandle.value } : { bundle });
   const a = await exchange(ep, { method: "PUT", path: POLICY_PATH, what, maxBytes: POLICY_SAVE_REPLY_MAX_BYTES, headers: { "content-type": "application/json" }, body });
   if (!a.ok) return a;
   if (!ok2xx(a.value)) return fail(pushRefusal(a.value, sent) ?? (a.value.status === 401 || a.value.status >= 500 ? storeRefusal(a.value, what) : mismatch(`the gateway refused ${what} (HTTP ${a.value.status}, ${a.value.code})`)));
@@ -652,7 +667,7 @@ export async function fetchPolicyHistory(ep: GatesEndpoint): Promise<Outcome<rea
 export interface SettingsSave {
   /** The stored version the edit was made on; the gateway refuses the save (409) when a newer one exists. */
   readonly expectedVersion: number;
-  readonly mandateHandle?: MandateHandle | undefined;
+  readonly mandateHandle?: ApprovalMandateHandle | undefined;
 }
 
 /** The version a settings save made, and how the gateway judged it. */
@@ -671,8 +686,10 @@ export interface SavedSettings {
  */
 export async function putOrgSettings(ep: GatesEndpoint, settings: GatesSettings, save: SettingsSave): Promise<Outcome<SavedSettings>> {
   const what = "the org settings save";
-  const sent = save.mandateHandle !== undefined;
-  const body = JSON.stringify({ settings, expected_version: save.expectedVersion, ...(sent ? { mandate_handle: save.mandateHandle } : {}) });
+  const resolvedHandle = unwrapApprovalHandle(save.mandateHandle);
+  if (!resolvedHandle.ok) return resolvedHandle;
+  const sent = resolvedHandle.value !== undefined;
+  const body = JSON.stringify({ settings, expected_version: save.expectedVersion, ...(sent ? { mandate_handle: resolvedHandle.value } : {}) });
   const a = await exchange(ep, { method: "PUT", path: SETTINGS_PATH, what, maxBytes: POLICY_SAVE_REPLY_MAX_BYTES, headers: { "content-type": "application/json" }, body });
   if (!a.ok) return a;
   if (!ok2xx(a.value)) return fail(pushRefusal(a.value, sent, SETTINGS_TARGET) ?? (a.value.status === 401 || a.value.status >= 500 ? storeRefusal(a.value, what) : mismatch(`the gateway refused ${what} (HTTP ${a.value.status}, ${a.value.code})`)));

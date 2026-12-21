@@ -14,8 +14,10 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync
 import { join, resolve } from "node:path";
 import { bundleChanges, computeGatesBundleSha, type GatesOrgBundle, type GatesSettings } from "eris/gates-contract";
 import { doctrineHandler } from "../plugins/doctrine/doctrine";
-import { pulledTree } from "../plugins/doctrine/pull";
+import { type PullDeps, pulledTree } from "../plugins/doctrine/pull";
 import { CliExit } from "../src/cli/ts-verb";
+import { makeMandateFake, type MandateFake } from "./helpers/mandate-fake";
+import { mandateGatewayAnswer, mandateGatewayState, type MandateGatewayState } from "./helpers/mandate-gateway";
 
 setDefaultTimeout(60_000);
 
@@ -39,10 +41,14 @@ let sandbox: string;
 let home: string;
 let server: ReturnType<typeof Bun.serve>;
 let live: GatesOrgBundle;
+let liveSettings: GatesSettings;
 let liveSha: string;
 let puts: { auth: string | null; body: unknown }[];
 let hits: string[];
 let putAnswer: ((body: Record<string, unknown>) => Response | null) | null;
+let mandateFake: MandateFake | null;
+let mandateState: MandateGatewayState | null;
+let mandateRequestBodies: Record<string, unknown>[];
 
 const problem = (status: number, code: string) => Response.json({ type: "about:blank", status, code }, { status, headers: { "content-type": "application/problem+json" } });
 
@@ -54,16 +60,16 @@ beforeAll(() => {
     hostname: "127.0.0.1",
     async fetch(req) {
       const url = new URL(req.url);
-      hits.push(`${req.method} ${url.pathname}`);
+      hits.push(`${req.method} ${url.pathname}${url.search}`);
       if (req.method === "GET" && url.pathname === "/v1/gates/policy") return Response.json({ contract: "gates-contract/v1.5", bundle: live, bundle_sha: liveSha });
-      if (req.method === "GET" && url.pathname === "/v1/gates/settings") return Response.json({ contract: "gates-contract/v1.5", settings: SETTINGS, bundle_sha: liveSha });
+      if (req.method === "GET" && url.pathname === "/v1/gates/settings") return Response.json({ contract: "gates-contract/v1.5", settings: liveSettings, bundle_sha: liveSha });
       if (req.method === "PUT" && url.pathname === "/v1/gates/policy") {
         const body = (await req.json()) as { bundle: GatesOrgBundle; mandate_handle?: string };
         puts.push({ auth: req.headers.get("authorization"), body });
         const answer = putAnswer?.(body) ?? null;
         if (answer !== null) return answer;
         live = body.bundle;
-        liveSha = await computeGatesBundleSha(live, SETTINGS);
+        liveSha = await computeGatesBundleSha(live, liveSettings);
         const passkey = body.mandate_handle !== undefined;
         return Response.json({
           contract: "gates-contract/v1.5",
@@ -74,6 +80,28 @@ beforeAll(() => {
           reasons: passkey ? ["loop one-shot edited", "posture business-as-usual loosened"] : [],
           auth_mode: passkey ? "mandate_passkey" : "cli",
         });
+      }
+      if (url.pathname.startsWith("/v1/mandates") && mandateState !== null) {
+        const bodyText = req.method === "GET" || req.method === "HEAD" ? "" : await req.text();
+        if (req.method === "POST" && url.pathname === "/v1/mandates/requests") {
+          try {
+            mandateRequestBodies.push(JSON.parse(bodyText) as Record<string, unknown>);
+          } catch {
+            // malformed body handled by gateway answer
+          }
+        }
+        const headers: Record<string, string> = {};
+        req.headers.forEach((v, k) => (headers[k.toLowerCase()] = v));
+        const ans = await mandateGatewayAnswer(mandateState)({
+          method: req.method,
+          path: `${url.pathname}${url.search}`,
+          body: bodyText,
+          authorization: req.headers.get("authorization") ?? "",
+          contentType: req.headers.get("content-type") ?? "",
+          headers,
+        });
+        if (ans === null) return new Response(null, { status: 502 });
+        return new Response(ans.body ?? "", { status: ans.status, headers: ans.headers });
       }
       return problem(404, "not_found");
     },
@@ -90,18 +118,29 @@ beforeEach(async () => {
   mkdirSync(join(home, ".eris"), { recursive: true, mode: 0o700 });
   writeFileSync(join(home, ".eris", "yaks.json"), JSON.stringify({ url: `http://127.0.0.1:${server.port}`, token: LOGIN }), { mode: 0o600 });
   live = BUNDLE;
-  liveSha = await computeGatesBundleSha(live, SETTINGS);
+  liveSettings = SETTINGS;
+  liveSha = await computeGatesBundleSha(live, liveSettings);
   puts = [];
   hits = [];
   putAnswer = null;
+  mandateFake = null;
+  mandateState = null;
+  mandateRequestBodies = [];
 });
 
-async function doctrine(args: string[], format: "text" | "json" = "text", env: Record<string, string> = {}) {
+async function doctrine(args: string[], format: "text" | "json" = "text", env: Record<string, string> = {}, extraDeps: Partial<PullDeps> = {}) {
   let stdout = "";
   let stderr = "";
   let rc: number;
   try {
-    rc = await doctrineHandler({}, () => "", { home, cwd: sandbox, now: () => new Date("2026-11-17T12:00:00.000Z") })(args, {
+    rc = await doctrineHandler({}, () => "", {
+      home,
+      cwd: sandbox,
+      now: () => new Date("2026-11-17T12:00:00.000Z"),
+      pollMs: 1,
+      isTTY: () => false,
+      ...extraDeps,
+    })(args, {
       erisDir: REPO,
       env: { PATH: process.env.PATH, HOME: home, ...env },
       format,
@@ -547,6 +586,193 @@ describe("eris doctrine push", () => {
     expect(r.rc).toBe(3);
     expect(slugOf(r.stderr)).toBe("eris-login-required");
     expect(hits).toEqual([]);
+  });
+
+  // admits: integration: exercises the full 403 policy_widening_requires_passkey -> POST /v1/mandates/requests (with org TTL and context) -> sign_url on stderr + TTY browser open -> header-only mct_ claim poll -> single resend PUT with claimed mnd_ handle across real loopback HTTP.
+  it("opens a passkey approval request with context and org TTL on widening 403, polls claim with Redacted mct_, and resends PUT once without leaking bearers", async () => {
+    /** When push drops context, sends mct_ in a URL, prints mnd_/mct_, skips browser open on a TTY or retries PUT more than once, the approval handoff fails or leaks credentials: observed across loopback HTTP, opened URLs and captured streams. */
+    const nowS = Math.floor(Date.parse("2026-11-17T12:00:00.000Z") / 1000);
+    liveSettings = { ...SETTINGS, approval_ttl_seconds: 900 };
+    liveSha = await computeGatesBundleSha(live, liveSettings);
+    mandateFake = makeMandateFake({ orgId: ORG, now: () => nowS });
+    mandateState = mandateGatewayState(ORG, mandateFake, LOGIN);
+
+    expect((await doctrine(["pull"])).rc).toBe(0);
+    edit();
+    putAnswer = (body) => (body.mandate_handle === undefined ? problem(403, "policy_widening_requires_passkey") : null);
+
+    const openedUrls: string[] = [];
+    let polls = 0;
+    const r = await doctrine(
+      ["push"],
+      "text",
+      {
+        CLAUDE_CODE_SESSION_ID: "ses_push_1",
+        REX_BLOCK: "block:01a28c28-5c3d-70e6-ac7c-7a962997dfac",
+        REX_SESSION: "session:01a28c1e-80e0-7f3e-b58c-151d81ba91de",
+      },
+      {
+        isTTY: () => true,
+        openBrowser: async (u) => {
+          openedUrls.push(u);
+        },
+        sleep: async () => {
+          polls += 1;
+          if (polls === 1) mandateFake!.signNext();
+        },
+      },
+    );
+
+    expect(r.rc).toBe(0);
+    expect(puts).toHaveLength(2);
+    expect((puts[0]!.body as { mandate_handle?: string }).mandate_handle).toBeUndefined();
+    const claimedHandle = (puts[1]!.body as { mandate_handle?: string }).mandate_handle!;
+    expect(claimedHandle).toMatch(new RegExp(`^mnd_${ORG}_[A-Za-z0-9_-]{43}$`));
+    expect(mandateRequestBodies).toEqual([
+      {
+        terms: {
+          exp: nowS + 900,
+          max_depth: 0,
+          max_uses: 1,
+          scopes: ["sr:us:mandate:org:configure?surface=gates"],
+        },
+        ttl_seconds: 900,
+        context: {
+          summary: "Push Gates policy: posture business-as-usual changed",
+          session: "session:ses_push_1",
+          rex_target: "block:01a28c28-5c3d-70e6-ac7c-7a962997dfac",
+        },
+      },
+    ]);
+    const req = mandateFake.requests()[0]!;
+    expect(openedUrls).toEqual([`https://dash.example/mandate/requests/${req.request_id}`]);
+    expect(r.stderr).toContain(`https://dash.example/mandate/requests/${req.request_id}`);
+    expect(r.stdout).toBe(`org ${ORG}\tbundle_sha ${liveSha}\tversion 7\n`);
+    expect(r.stderr).toContain("INFO widened (mandate_passkey):");
+    expect(mandateState.claims.length).toBeGreaterThanOrEqual(2);
+    expect(mandateState.claims.every((c) => c.viaHeader && !c.viaQuery)).toBe(true);
+    expect(hits.some((h) => h.includes("mct_") || h.includes("mnd_"))).toBe(false);
+    // Neither the claim token, the minted handle, nor their 43-char secrets may ever reach stdout or stderr.
+    const claimSecret = req.token.slice(-43);
+    const handleSecret = claimedHandle.slice(-43);
+    for (const secret of [req.token, claimSecret, claimedHandle, handleSecret]) {
+      expect(r.stdout + r.stderr).not.toContain(secret);
+    }
+  });
+
+  // admits: integration: proves --no-open suppresses browser launch on a TTY, OPENCODE_SESSION_ID/REX_SESSION fallbacks and 300s default TTL work, and --output json keeps stdout clean JSON while sign_url prints to stderr.
+  it("respects --no-open on a TTY, defaults TTL to 300s, uses OPENCODE_SESSION_ID and REX_SESSION fallbacks, and keeps --output json stdout pure JSON", async () => {
+    /** When --no-open still launches a browser, default TTL drifts from 300s, or sign_url leaks into JSON stdout, scripts and headless terminals break: observed on opened URLs, request body and parsed stdout. */
+    const nowS = Math.floor(Date.parse("2026-11-17T12:00:00.000Z") / 1000);
+    mandateFake = makeMandateFake({ orgId: ORG, now: () => nowS });
+    mandateState = mandateGatewayState(ORG, mandateFake, LOGIN);
+
+    expect((await doctrine(["pull"])).rc).toBe(0);
+    edit();
+    putAnswer = (body) => (body.mandate_handle === undefined ? problem(403, "policy_widening_requires_passkey") : null);
+
+    const openedUrls: string[] = [];
+    const r = await doctrine(
+      ["push", "--no-open"],
+      "json",
+      {
+        OPENCODE_SESSION_ID: "ses_opencode_9",
+        REX_BLOCK: "https://evil.example/not-a-rex-target",
+        REX_SESSION: "01a28c1e-80e0-7f3e-b58c-151d81ba91de",
+      },
+      {
+        isTTY: () => true,
+        openBrowser: async (u) => {
+          openedUrls.push(u);
+        },
+        sleep: async () => {
+          mandateFake!.signNext();
+        },
+      },
+    );
+
+    expect(r.rc).toBe(0);
+    expect(openedUrls).toEqual([]);
+    expect(mandateRequestBodies[0]).toEqual({
+      terms: {
+        exp: nowS + 300,
+        max_depth: 0,
+        max_uses: 1,
+        scopes: ["sr:us:mandate:org:configure?surface=gates"],
+      },
+      ttl_seconds: 300,
+      context: {
+        summary: "Push Gates policy: posture business-as-usual changed",
+        session: "session:ses_opencode_9",
+        rex_target: "session:01a28c1e-80e0-7f3e-b58c-151d81ba91de",
+      },
+    });
+    const parsed = JSON.parse(r.stdout) as { pushed: boolean; auth_mode: string };
+    expect(parsed).toMatchObject({ pushed: true, auth_mode: "mandate_passkey" });
+    expect(r.stderr).toContain("https://dash.example/mandate/requests/");
+  });
+
+  // admits: integration: verifies --no-wait skips POST /v1/mandates/requests, unavailable request endpoints fall back cleanly, timeout exits 124, hostile echoed bearers fail closed, and a refused resend PUT never loops.
+  it("handles --no-wait, unavailable request fallback, timeout exit 124, hostile bearer echo, and refused resend without looping", async () => {
+    /** When --no-wait still polls, an unavailable request service hides manual approval guidance, a hostile bearer echo falls back instead of failing closed, or a refused resend loops into a second request, operators lose control or secrets leak: observed across loopback request logs and exit codes. */
+    const nowS = Math.floor(Date.parse("2026-11-17T12:00:00.000Z") / 1000);
+    mandateFake = makeMandateFake({ orgId: ORG, now: () => nowS });
+    mandateState = mandateGatewayState(ORG, mandateFake, LOGIN);
+
+    expect((await doctrine(["pull"])).rc).toBe(0);
+    edit();
+    putAnswer = () => problem(403, "policy_widening_requires_passkey");
+
+    // 1. --no-wait skips opening any Mandate request and returns manual fallback refusal.
+    const noWait = await doctrine(["push", "--no-wait"]);
+    expect(noWait.rc).toBe(3);
+    expect(slugOf(noWait.stderr)).toBe("doctrine-push-needs-approval");
+    expect(mandateRequestBodies).toHaveLength(0);
+    expect(puts).toHaveLength(1);
+
+    // 2. Service unavailable (503) on POST /v1/mandates/requests falls back cleanly to manual refusal.
+    puts = [];
+    mandateState.fail = { status: 503, code: "mandate_unavailable" };
+    const unavailable = await doctrine(["push"]);
+    expect(unavailable.rc).toBe(3);
+    expect(slugOf(unavailable.stderr)).toBe("doctrine-push-needs-approval");
+    expect(unavailable.stderr).toContain("ERIS_GATES_APPROVAL=<handle> eris doctrine push");
+    expect(puts).toHaveLength(1);
+    mandateState.fail = null;
+
+    // 3. Hostile server echoing claim_token inside sign_url fails closed with mandate-contract-mismatch.
+    mandateState.tamper = "request-sign-url";
+    const hostile = await doctrine(["push"]);
+    expect(hostile.rc).toBe(3);
+    expect(hostile.stdout).toBe("");
+    expect(slugOf(hostile.stderr)).toBe("mandate-contract-mismatch");
+    expect(hostile.stderr).not.toMatch(/[A-Za-z0-9_-]{43}/);
+    mandateState.tamper = null;
+
+    // 4. Waiting past request expiry exits 124 with mandate-request-timeout and empty stdout.
+    let clockMs = nowS * 1000;
+    const timedOut = await doctrine(["push"], "text", {}, {
+      now: () => new Date(clockMs),
+      sleep: async () => {
+        clockMs += 400_000;
+      },
+    });
+    expect(timedOut.rc).toBe(124);
+    expect(timedOut.stdout).toBe("");
+    expect(slugOf(timedOut.stderr)).toBe("mandate-request-timeout");
+
+    // 5. Resend PUT refusal never loops into a second Mandate request.
+    puts = [];
+    mandateRequestBodies = [];
+    const refusedResend = await doctrine(["push"], "text", {}, {
+      sleep: async () => {
+        mandateFake!.signNext();
+      },
+    });
+    expect(refusedResend.rc).toBe(3);
+    expect(slugOf(refusedResend.stderr)).toBe("doctrine-push-needs-approval");
+    expect(mandateRequestBodies).toHaveLength(1);
+    expect(puts).toHaveLength(2);
   });
 });
 

@@ -150,11 +150,74 @@ export type MandateNodeRead = typeof MandateNodeRead.Type;
 
 // --- requests ------------------------------------------------------------------------------------
 
+/** How long a request may wait to be signed and claimed, in seconds. */
+export const MANDATE_REQUEST_TTL_DEFAULT = 3600;
+export const MANDATE_REQUEST_TTL_MIN = 60;
+export const MANDATE_REQUEST_TTL_MAX = 86_400;
+
+export const MandateRequestTtl = Schema.Number.check(
+  Schema.isInt(),
+  Schema.isBetween({ minimum: MANDATE_REQUEST_TTL_MIN, maximum: MANDATE_REQUEST_TTL_MAX }),
+);
+
 /** What a requested root grants: the signer sees exactly this. */
 export const MandateRequestTerms = Schema.Struct({ exp: MandateNumericDate, max_depth: MandateMaxDepth, max_uses: MandateMaxUses, scopes: MandateScopes });
 export type MandateRequestTerms = typeof MandateRequestTerms.Type;
 
-export const MandateRequestCreate = Schema.Struct({ terms: MandateRequestTerms });
+export const MANDATE_REQUEST_CONTEXT_SUMMARY_MAX = 280;
+
+const NO_BEARER_RE = /^(?![\s\S]*(?:[mM][nN][dD]|[mM][cC][tT])_)/;
+
+/**
+ * Short human-readable summary of what a pending root request asks for: 1-280 non-control
+ * characters holding no bearer prefix.
+ */
+export const MandateRequestContextSummary = Schema.String.check(
+  Schema.isPattern(
+    /^(?![\s\S]*(?:[mM][nN][dD]|[mM][cC][tT])_)[^\u0000-\u001F\u007F-\u009F]{1,280}$/,
+    { identifier: "MandateRequestContextSummary", expected: "1-280 non-control characters holding no bearer" },
+  ),
+);
+export type MandateRequestContextSummary = typeof MandateRequestContextSummary.Type;
+
+/** Requesting session identifier on request context: a `MandateSessionId` holding no bearer. */
+export const MandateRequestContextSession = MandateSessionId.check(
+  Schema.isPattern(NO_BEARER_RE, {
+    identifier: "MandateRequestContextSession",
+    expected: "a session id holding no bearer",
+  }),
+);
+export type MandateRequestContextSession = typeof MandateRequestContextSession.Type;
+
+/**
+ * Optional Rex focus target (`session:<id>` or `block:<id>`), never an arbitrary URL, so a
+ * ceremony can return focus to the requesting terminal without accepting untrusted links.
+ */
+export const MandateRexTarget = Schema.String.check(
+  Schema.isPattern(/^(?:session|block):[A-Za-z0-9-]{1,64}$/, {
+    identifier: "MandateRexTarget",
+    expected: "session:<id> or block:<id> (1-64 alphanumeric or hyphen characters)",
+  }),
+);
+export type MandateRexTarget = typeof MandateRexTarget.Type;
+
+/**
+ * Optional bearer-free display and return-routing context attached to a root request.
+ * Never included in the passkey-signed root request digest.
+ */
+export const MandateRequestContext = Schema.Struct({
+  summary: Schema.optionalKey(MandateRequestContextSummary),
+  session: Schema.optionalKey(MandateRequestContextSession),
+  rex_target: Schema.optionalKey(MandateRexTarget),
+});
+export type MandateRequestContext = typeof MandateRequestContext.Type;
+
+export const MandateRequestCreate = Schema.Struct({
+  terms: MandateRequestTerms,
+  ttl_seconds: Schema.optionalKey(MandateRequestTtl),
+  context: Schema.optionalKey(MandateRequestContext),
+});
+export type MandateRequestCreate = typeof MandateRequestCreate.Type;
 
 /** Where a signer opens a request: an https origin and a plain path, holding no query, escape or bearer prefix. */
 export const MandateSignUrl = Schema.String.check(

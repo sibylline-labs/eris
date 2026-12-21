@@ -9,6 +9,7 @@ import type {
   MandateNodeClaims,
   MandateNodeRead,
   MandatePrincipal,
+  MandateRequestContext,
   MandateRequestTerms,
   MandateScope,
   MandateSessionId,
@@ -29,6 +30,10 @@ export interface MandateUseInput {
 export interface MandateRequestInput {
   /** What the requested root grants; the signer sees exactly this. */
   readonly terms: MandateRequestTerms;
+  /** Optional pending-request lifetime in seconds (`60..86400`); defaults to the service default. */
+  readonly ttlSeconds?: number | undefined;
+  /** Optional bearer-free display and return-routing metadata (never enters the signed root digest). */
+  readonly context?: MandateRequestContext | undefined;
 }
 
 /** An opened request: the claim token comes back once, `Redacted`. */

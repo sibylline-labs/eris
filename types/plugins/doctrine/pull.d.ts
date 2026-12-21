@@ -22,6 +22,18 @@ export interface PullDeps {
     readonly project?: string | undefined;
     /** Replace an edited tree instead of refusing (`pull --force`). */
     readonly force?: boolean;
+    /** Skip opening/polling a passkey approval request on a widening refusal (`--no-wait`). */
+    readonly noWait?: boolean | undefined;
+    /** Print the passkey approval sign URL without launching a browser (`--no-open`). */
+    readonly noOpen?: boolean | undefined;
+    /** Poll interval in ms while waiting for a passkey approval (tests; default 2000). */
+    readonly pollMs?: number | undefined;
+    /** Sleep implementation for the approval poll loop (tests). */
+    readonly sleep?: ((ms: number) => Promise<void>) | undefined;
+    /** Whether stderr is treated as a TTY for browser auto-open (tests). */
+    readonly isTTY?: (() => boolean) | undefined;
+    /** Browser opener override for the passkey approval link (tests). */
+    readonly openBrowser?: ((url: string) => Promise<void>) | undefined;
 }
 export declare const PULL_USAGE = "Usage: eris doctrine pull [--force] [--output json]\n\nFetch the org's policy (GET /v1/gates/policy and /settings, gates-contract/v1.5)\non the 'eris login' bearer of the org this directory acts as (ERIS_ORG, else\nrepo.org in eris.yaml, else the default org), check its bundle_sha, and write\n~/.eris/doctrine/<orgId>/{manifest.json,doctrine.md,profiles.yaml,loops/*.md},\nplus overrides.yaml when the org scopes policy per team, project, repo or SRN,\nand mandated.yaml when it sets a floor.\nThe new tree is verified on disk before it replaces the old one, so a failed\npull leaves the previous copy in place. A tree you edited is not replaced\n(doctrine-pull-would-discard): 'eris doctrine push' saves the edits, or --force\ndiscards them. Prints '<orgId>\\t<bundle_sha>'; JSON:\n{ org, bundle_sha, dir }.\n";
 export declare const PATH_USAGE = "Usage: eris doctrine path\n\nPrint the pulled doctrine.md of the org this directory acts as, through the\norg's link (~/.eris/doctrine/<orgId>/doctrine.md), after verifying the tree\noffline. No pulled policy exits 3 (doctrine-file-missing); a tree edited since\nthe pull exits 3 (doctrine-local-modified). Pass the path to the offline verbs:\neris doctrine check --file \"$(eris doctrine path)\".\n";

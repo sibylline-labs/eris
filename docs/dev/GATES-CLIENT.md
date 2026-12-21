@@ -52,8 +52,8 @@ The failure map, by what the gateway answered:
 | `POST /v1/gates/receipts` | `gate record`, `gate skip`, `surface lock\|unlock` | served |
 | `POST /v1/gates/assets`, `GET /v1/gates/assets/digest`, `GET /v1/gates/artifacts/<sha256>` | `gate record`, `gate check` | served |
 | `GET /v1/asks?issue=&state=open&blocking=true` | `gate check` (the `@asks` row of a terminal gate) | served |
-| `PUT /v1/gates/policy` | `doctrine push` | served |
-| `PUT /v1/gates/settings` (`{ settings, expected_version, mandate_handle? }`) | `doctrine settings set` | served |
+| `PUT /v1/gates/policy` (`{ bundle, mandate_handle? }`, accepting plain or `Redacted` handles unwrapped only inside the client) | `doctrine push` | served |
+| `PUT /v1/gates/settings` (`{ settings, expected_version, mandate_handle? }`, accepting plain or `Redacted` handles unwrapped only inside the client) | `doctrine settings set` | served |
 | `GET\|POST /v1/gates/doctrine-comments` | `doctrine set` | served |
 | `GET /v1/linear/issues/<key>`, `POST /v1/linear/issues/<key>/{claim,release,comments,transition}` (`linear-contract/v1`) | `loop launch`, `hand-back`, `stop`, `resume`, `reap` | served |
 | `GET /v1/yaks/observations/<id>`, `GET /v1/yaks/clusters/<id>` (`/v0` for a UUID yak id), never following a redirect | `loop resolve`, `loop launch` | served |

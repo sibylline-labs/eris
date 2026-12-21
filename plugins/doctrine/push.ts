@@ -12,15 +12,18 @@
  */
 
 import { lstatSync, realpathSync } from "node:fs";
-import { type ContractFailure, fail, fetchOrgPolicy, GATES_APPROVE_URL, gatesEndpoint, type MandateHandle, type Outcome, parseMandateHandle, putOrgPolicy, succeed } from "eris/gates-contract";
-import { CliExit, readArgs, renderFailureBlock, resolveOrgBearer, type VerbContext } from "../../src/cli/plugin";
+import { bundleChanges, type ContractFailure, fail, fetchOrgPolicy, GATES_APPROVE_URL, gatesEndpoint, type MandateHandle, type Outcome, parseMandateHandle, putOrgPolicy, succeed } from "eris/gates-contract";
+import { CliExit, readArgs, renderFailureBlock, type VerbContext } from "../../src/cli/plugin";
+import { type ApprovalFailure, obtainGatesApproval } from "./approval";
 import plugin from "./index";
 import { materialize, orgPath, readLocalBundle } from "./org-tree";
 import { type PullDeps, resolveOrg } from "./pull";
 
 const ROWS = plugin.rows;
 
-export const PUSH_USAGE = `Usage: eris doctrine push [--output json]
+export type DoctrinePushOutcome<A> = { readonly ok: true; readonly value: A } | { readonly ok: false; readonly failure: ContractFailure | ApprovalFailure };
+
+export const PUSH_USAGE = `Usage: eris doctrine push [--no-wait] [--no-open] [--output json]
 
 Save the org's policy as you edited it under ~/.eris/doctrine/<orgId>/
 (doctrine.md, profiles.yaml, overrides.yaml, mandated.yaml, loops/<slug>.md; manifest.json
@@ -30,14 +33,23 @@ check' passes). The saved files are re-rendered from the bundle, so YAML
 comments and layout are normalized. An unedited tree saves nothing.
 
 When the org has a Mandate, a save that loosens its policy needs a passkey
-approval: get one at ${GATES_APPROVE_URL} and rerun with
-ERIS_GATES_APPROVAL=<handle> eris doctrine push (it lasts 5 minutes and covers
-one save; it is spent only on a save that needs it, and never printed).
+approval. Unless ERIS_GATES_APPROVAL is set or --no-wait is passed, eris opens
+a one-use approval request, prints the sign URL to stderr (opening a browser on
+a TTY unless --no-open), waits for the passkey signature, and resends the save
+once with the claimed handle held in memory only. You can also get a handle at
+${GATES_APPROVE_URL} and rerun with ERIS_GATES_APPROVAL=<handle> eris doctrine
+push (it covers one save, is spent only on a save that needs it, and is never
+printed).
+
+Flags:
+  --no-wait   Do not open or wait for a passkey approval request on a widening refusal
+  --no-open   Print the passkey approval link without opening a browser
 
 Refused, with the tree left as it is, when the live policy moved since your
 pull (doctrine-push-stale), when the tree holds a file a bundle does not carry
 or does not decode (doctrine-push-invalid), when the save needs an approval or
-the one sent was refused (doctrine-push-needs-approval), or when the bearer is
+the one sent was refused (doctrine-push-needs-approval), when an approval wait
+times out (mandate-request-timeout, exit 124), or when the bearer is
 not an org admin's (doctrine-push-refused). Prints
 '<orgId>\\t<bundle_sha>\\t<version|unchanged>', then on stderr 'INFO changed: ...'
 and, for a widening, 'INFO widened (<auth_mode>): ...'; JSON:
@@ -97,7 +109,7 @@ const stale = (org: string, base: string, live: string): ContractFailure => ({
 });
 
 /** Push the tree of the org this directory acts as: the live bundle it now holds, or the failure. */
-export async function pushOrg(ctx: VerbContext, deps: PullDeps = {}): Promise<Outcome<Pushed>> {
+export async function pushOrg(ctx: VerbContext, deps: PullDeps = {}): Promise<DoctrinePushOutcome<Pushed>> {
   const resolved = await resolveOrg(ctx, deps, "there is no org policy to push");
   if (!resolved.ok) return resolved;
   const { org, home, bearer } = resolved.value;
@@ -123,7 +135,23 @@ export async function pushOrg(ctx: VerbContext, deps: PullDeps = {}): Promise<Ou
     if (!kept.ok) return kept;
     return succeed({ org, bundle_sha: live.value.bundle_sha, version: null, saved_at: null, dir: kept.value, pushed: false, widened: null, reasons: [], auth_mode: null, changed: [] });
   }
-  const saved = await putOrgPolicy(ep.value, local.value.bundle, { base: live.value.bundle, mandateHandle: approval.value });
+  let saved = await putOrgPolicy(ep.value, local.value.bundle, { base: live.value.bundle, mandateHandle: approval.value });
+  if (!saved.ok && saved.failure.slug === "doctrine-push-needs-approval" && approval.value === undefined && deps.noWait !== true) {
+    const changed = bundleChanges(live.value.bundle, local.value.bundle);
+    const summary = changed.length > 0 ? `Push Gates policy: ${changed.join(", ")}` : "Push Gates policy";
+    const handoff = await obtainGatesApproval({
+      ctx,
+      bearer,
+      deps,
+      summary,
+      fallbackSummary: "Push Gates policy",
+      ttlSeconds: live.value.settings.approval_ttl_seconds,
+    });
+    if (handoff.kind === "failed") return { ok: false, failure: handoff.failure };
+    if (handoff.kind === "approved") {
+      saved = await putOrgPolicy(ep.value, local.value.bundle, { base: live.value.bundle, mandateHandle: handoff.mandateHandle });
+    }
+  }
   if (!saved.ok) return saved;
   const reread = await fetchOrgPolicy(ep.value);
   if (!reread.ok) return reread;
@@ -137,7 +165,11 @@ export async function pushOrg(ctx: VerbContext, deps: PullDeps = {}): Promise<Ou
 export async function runPush(args: string[], ctx: VerbContext, deps: PullDeps = {}): Promise<number> {
   const a = readArgs(ROWS, "doctrine push", args, ctx, { help: PUSH_USAGE });
   if (a === null) return 0;
-  const pushed = await pushOrg(ctx, deps);
+  const pushed = await pushOrg(ctx, {
+    ...deps,
+    ...(a.flags["--no-wait"] === true ? { noWait: true } : {}),
+    ...(a.flags["--no-open"] === true ? { noOpen: true } : {}),
+  });
   if (!pushed.ok) {
     ctx.stderr.write(renderFailureBlock({ slug: pushed.failure.slug, what: pushed.failure.what, fix: pushed.failure.fix, docs: pushed.failure.docs }, ctx.erisDir));
     throw new CliExit(pushed.failure.exit);

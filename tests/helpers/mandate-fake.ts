@@ -7,7 +7,7 @@
  */
 
 import { createHash, randomBytes } from "node:crypto";
-import type { MandatePrincipal, MandateScope } from "../../plugins/mandate/wire";
+import type { MandatePrincipal, MandateRequestContext, MandateScope } from "../../plugins/mandate/wire";
 
 export type RefusalCode = "widened" | "mandate_out_of_path" | "revoked" | "expired" | "not_covered" | "exhausted" | "unknown_mandate";
 export type RequestRefusalCode = "unknown_request" | "request_expired" | "already_claimed";
@@ -47,6 +47,8 @@ export interface Minted {
 interface FakeRequest {
   readonly request_id: string;
   readonly terms: Terms;
+  readonly ttl_seconds?: number | undefined;
+  readonly context?: MandateRequestContext | undefined;
   readonly token: string;
   readonly expires_at: number;
   status: "pending" | "signed" | "claimed";
@@ -153,8 +155,18 @@ export function makeMandateFake(opts: { readonly orgId: string; readonly now?: (
       return { revoked: ended.map((n) => n.claims.id) };
     },
 
-    createRequest(terms: Terms) {
-      const req: FakeRequest = { request_id: ulid(), terms, token: `mct_${secret()}`, expires_at: now() + 3_600, status: "pending" };
+    createRequest(terms: Terms, opts: { readonly ttl_seconds?: number | undefined; readonly context?: MandateRequestContext | undefined } = {}) {
+      const ttl = opts.ttl_seconds ?? 3_600;
+      const expires_at = Math.min(now() + ttl, terms.exp);
+      const req: FakeRequest = {
+        request_id: ulid(),
+        terms,
+        ...(opts.ttl_seconds !== undefined ? { ttl_seconds: opts.ttl_seconds } : {}),
+        ...(opts.context !== undefined ? { context: { ...opts.context } } : {}),
+        token: `mct_${secret()}`,
+        expires_at,
+        status: "pending",
+      };
       requests.unshift(req);
       return { request_id: req.request_id, sign_url: `https://dash.example/mandate/requests/${req.request_id}`, claim_token: req.token, expires_at: req.expires_at };
     },

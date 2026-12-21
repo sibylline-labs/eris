@@ -19,12 +19,14 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
-import { ErisError, fn, type HeraCliCtxInput, HeraHttp, RateLimitedError } from "@sibylline-labs/hera/cli";
+import { decodeResult, ErisError, fn, type HeraCliCtxInput, HeraHttp, RateLimitedError } from "@sibylline-labs/hera/cli";
 import type { ContractFailure } from "eris/gates-contract";
+import type { MandateClaimInput, MandateClaimOutcome, MandateRequestInput, MandateRequestOpened } from "../../plugins/mandate/service";
+import type { MandateRequestContext, MandateScope } from "../../plugins/mandate/wire";
 import { identity, isCompiled } from "../runtime/home";
 import type { Runner, RunResult } from "../runtime/process";
 import { usageLine } from "./args";
-import { type ArgSinks, groupArgs, type OrgSelection, readArgs, type ReadOptions, RESOLVER_OWN_HEADING_SLUGS, resolveOrgBearer, type Row, tokenOrg, type VerbContext } from "./plugin";
+import { type ArgSinks, groupArgs, type OrgSelection, readArgs, readEnv, type ReadOptions, RESOLVER_OWN_HEADING_SLUGS, resolveOrgBearer, type Row, tokenOrg, type VerbContext } from "./plugin";
 
 export * from "./plugin";
 export {
@@ -104,6 +106,87 @@ export function fromOutcome<A>(o: { readonly ok: true; readonly value: A } | { r
   const { slug, what, fix, docs, exit } = o.failure;
   return Effect.fail(exit === 2 ? ErisError.usage(slug, { what, fix, docs }) : ErisError.precondition(slug, { what, fix, docs }));
 }
+
+// --- mandate root request bridge -----------------------------------------------------------------
+
+export type { MandateClaimInput, MandateClaimOutcome, MandateRequestContext, MandateRequestInput, MandateRequestOpened, MandateScope };
+
+/** The mandate root-request and claim calls shared across plugins through the handler SDK. */
+export interface MandateRequestGateway {
+  readonly requestRoot: (input: MandateRequestInput) => Effect.Effect<MandateRequestOpened, ErisError>;
+  readonly claim: (input: MandateClaimInput) => Effect.Effect<MandateClaimOutcome, ErisError>;
+}
+
+/**
+ * Live mandate root-request and claim client over `plugins/mandate/gateway.ts`, loaded lazily so
+ * plugins outside `plugins/mandate/` share its bearer confinement, echo checks and error mapping
+ * without importing across plugin boundaries.
+ */
+export const mandateRequestGateway = fn("Mandate.requestGateway")(function* (opts: {
+  readonly baseUrl: string;
+  readonly token: string;
+  readonly fetch?: typeof globalThis.fetch | undefined;
+}): Effect.fn.Return<MandateRequestGateway> {
+  const [{ gatewayMandateShape }, { toErisError }] = yield* Effect.promise(() =>
+    Promise.all([import("../../plugins/mandate/gateway"), import("../../plugins/mandate/contract")]),
+  );
+  const shape = gatewayMandateShape({ baseUrl: opts.baseUrl, auth: loginBearer(opts.token), fetch: opts.fetch });
+  return {
+    requestRoot: (input) => Effect.mapError(shape.requestRoot(input), toErisError),
+    claim: (input) => Effect.mapError(shape.claim(input), toErisError),
+  };
+});
+
+const REX_BARE_ID = /^[A-Za-z0-9-]{1,64}$/;
+const HAS_BEARER_PREFIX = /(?:mnd|mct)_/i;
+
+function rexCandidate(raw: string | undefined, prefix: "block" | "session"): string | undefined {
+  const trimmed = raw?.trim() ?? "";
+  if (trimmed === "") return undefined;
+  if (trimmed.startsWith(`${prefix}:`)) return trimmed;
+  return REX_BARE_ID.test(trimmed) ? `${prefix}:${trimmed}` : undefined;
+}
+
+/**
+ * Build a validated bearer-free `MandateRequestContext` from a pending change summary and the
+ * caller's session/Rex environment (`CLAUDE_CODE_SESSION_ID` / `OPENCODE_SESSION_ID`, `REX_BLOCK` /
+ * `REX_SESSION`). Control characters and bearer prefixes are stripped or replaced with
+ * `fallbackSummary`; invalid optional fields are omitted rather than failing the request.
+ */
+export const buildMandateRequestContext = fn("Mandate.requestContext")(function* (input: {
+  readonly summary: string;
+  readonly fallbackSummary: string;
+  readonly env: Env;
+}): Effect.fn.Return<MandateRequestContext | undefined> {
+  const wire = yield* Effect.promise(() => import("../../plugins/mandate/wire"));
+  const clean = (text: string) => text.replace(/[\u0000-\u001F\u007F-\u009F]+/g, " ").replace(/\s+/g, " ").trim();
+  const primary = clean(input.summary);
+  const chosen = primary === "" || HAS_BEARER_PREFIX.test(primary) ? clean(input.fallbackSummary) : primary;
+  const bounded =
+    chosen.length <= wire.MANDATE_REQUEST_CONTEXT_SUMMARY_MAX
+      ? chosen
+      : `${chosen.slice(0, wire.MANDATE_REQUEST_CONTEXT_SUMMARY_MAX - 1)}…`;
+  const summaryRes = decodeResult(wire.MandateRequestContextSummary, bounded);
+
+  const claudeId = readEnv(input.env, "CLAUDE_CODE_SESSION_ID")?.trim() ?? "";
+  const opencodeId = readEnv(input.env, "OPENCODE_SESSION_ID")?.trim() ?? "";
+  const rawSession = claudeId !== "" ? `session:${claudeId}` : opencodeId !== "" ? `session:${opencodeId}` : undefined;
+  const sessionRes = rawSession !== undefined ? decodeResult(wire.MandateRequestContextSession, rawSession) : null;
+
+  const blockCandidate = rexCandidate(readEnv(input.env, "REX_BLOCK"), "block");
+  const sessionCandidate = rexCandidate(readEnv(input.env, "REX_SESSION"), "session");
+  const blockRes = blockCandidate !== undefined ? decodeResult(wire.MandateRexTarget, blockCandidate) : null;
+  const rexRes = blockRes !== null && blockRes._tag === "Success" ? blockRes : sessionCandidate !== undefined ? decodeResult(wire.MandateRexTarget, sessionCandidate) : null;
+
+  const ctxObj = {
+    ...(summaryRes._tag === "Success" ? { summary: summaryRes.success } : {}),
+    ...(sessionRes !== null && sessionRes._tag === "Success" ? { session: sessionRes.success } : {}),
+    ...(rexRes !== null && rexRes._tag === "Success" ? { rex_target: rexRes.success } : {}),
+  };
+  if (Object.keys(ctxObj).length === 0) return undefined;
+  const decoded = decodeResult(wire.MandateRequestContext, ctxObj);
+  return decoded._tag === "Success" ? decoded.success : undefined;
+});
 
 const UNIT_MS = { s: 1000, m: 60_000, h: 3_600_000 } as const;
 

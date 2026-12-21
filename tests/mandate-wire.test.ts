@@ -6,10 +6,29 @@
  */
 
 import { describe, expect, it } from "bun:test";
+import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as SchemaAST from "effect/SchemaAST";
-import { canonicalMandateScope, MandateClaimPending, MandateMinted, MandateNodeClaims, MandateNodeRead, MandateRequestCreated, MandateScope, MandateUseGranted, parseMandateHandle } from "../plugins/mandate/wire";
+import { loginBearer } from "../src/cli/gateway";
+import { gatewayMandateShape } from "../plugins/mandate/gateway";
+import {
+  canonicalMandateScope,
+  MANDATE_REQUEST_CONTEXT_SUMMARY_MAX,
+  MandateClaimPending,
+  MandateMinted,
+  MandateNodeClaims,
+  MandateNodeRead,
+  MandateRequestContext,
+  MandateRequestCreate,
+  MandateRequestCreated,
+  MandateScope,
+  MandateUseGranted,
+  parseMandateHandle,
+} from "../plugins/mandate/wire";
+import { startRegistry } from "./helpers/loopback";
+import { makeMandateFake } from "./helpers/mandate-fake";
+import { mandateGatewayAnswer, mandateGatewayState } from "./helpers/mandate-gateway";
 
 const required = (schema: Schema.Top): string[] => {
   const ast = SchemaAST.toEncoded(schema.ast);
@@ -48,5 +67,93 @@ describe("mandate-contract/v1, as the client reads it", () => {
     const handle = ["mnd", org, secret].join("_");
     expect(parseMandateHandle(handle)).toEqual({ orgId: org, secret });
     for (const bad of [handle.slice(0, -1), `${handle}A`, ` ${handle}`, `${handle}\n`, handle.replace("mnd", "mct"), undefined]) expect(parseMandateHandle(bad)).toBeNull();
+  });
+
+  // admits: algorithmic: verifies case-insensitive bearer lookaheads, C0/DEL/C1 control-char exclusion, 280-char summary bound, and strict session/block rex_target grammar that static types cannot enforce.
+  it("validates MandateRequestContext and rejects bearer prefixes, control bytes, overlong summaries and arbitrary URLs", () => {
+    /** When MandateRequestContext admits a bearer prefix, control escape or URL, the approval ceremony displays untrusted links or persists secrets in context metadata. */
+    const decodeCtx = Schema.decodeUnknownResult(MandateRequestContext, { onExcessProperty: "error" });
+    const decodeCreate = Schema.decodeUnknownResult(MandateRequestCreate, { onExcessProperty: "error" });
+    const org = "01JZ8K3M4N5P6Q7R8S9T0V1W2Z";
+    const sampleHandle = ["mnd", org, "A".repeat(43)].join("_");
+    const sampleToken = ["mct", "B".repeat(43)].join("_");
+    const full = {
+      summary: "Push Gates policy: posture rapid-prototype changed",
+      session: "session:ses_abc123",
+      rex_target: "block:01a28c28-5c3d-70e6-ac7c-7a962997dfac",
+    };
+
+    for (const good of [
+      full,
+      { summary: "a".repeat(MANDATE_REQUEST_CONTEXT_SUMMARY_MAX) },
+      { session: "ses_bare.1-2:3" },
+      { rex_target: "session:01a28c1e-80e0-7f3e-b58c-151d81ba91de" },
+      { rex_target: `block:${"a".repeat(64)}` },
+      {},
+    ]) {
+      expect([good, Result.isSuccess(decodeCtx(good))]).toEqual([good, true]);
+    }
+
+    for (const bad of [
+      { summary: "" },
+      { summary: "a".repeat(MANDATE_REQUEST_CONTEXT_SUMMARY_MAX + 1) },
+      { summary: "line1\nline2" },
+      { summary: "esc\u001b[31mred" },
+      { summary: "del\u007fchar" },
+      { summary: "csi\u009b31mred" },
+      { summary: `contains ${sampleHandle}` },
+      { summary: `contains ${sampleHandle.toUpperCase()}` },
+      { summary: `contains ${sampleToken}` },
+      { summary: `contains ${"McT"}_mixed` },
+      { session: sampleHandle },
+      { session: sampleToken },
+      { session: "has space" },
+      { rex_target: "https://dash.example/mandate" },
+      { rex_target: "raycast://script-commands/rex-goto?target=block:1" },
+      { rex_target: "window:01a292da-8dc0-7ce8-80db-e561988718cf" },
+      { rex_target: "block:foo_bar" },
+      { rex_target: `block:${"a".repeat(65)}` },
+      { summary: "ok", extra: "nope" },
+    ]) {
+      expect([bad, Result.isFailure(decodeCtx(bad))]).toEqual([bad, true]);
+    }
+
+    const terms = { exp: 1_800_000_000, max_depth: 0, max_uses: 1, scopes: ["sr:us:mandate:org:configure?surface=gates"] };
+    const withCtx = decodeCreate({ terms, ttl_seconds: 300, context: full });
+    expect(Result.isSuccess(withCtx)).toBe(true);
+    if (Result.isSuccess(withCtx)) {
+      expect(withCtx.success.ttl_seconds).toBe(300);
+      expect(withCtx.success.context).toEqual(full);
+    }
+    const bare = decodeCreate({ terms });
+    expect(Result.isSuccess(bare) && !("context" in bare.success) && !("ttl_seconds" in bare.success)).toBe(true);
+  });
+
+  // admits: boundary-io: verifies gatewayMandateShape.requestRoot serializes optional ttl_seconds and context over real loopback HTTP and omits them when absent.
+  it("gateway requestRoot forwards ttl_seconds and context on POST /v1/mandates/requests and omits them when unset", async () => {
+    /** When gateway requestRoot drops context or ttl_seconds, or sends undefined keys, the passkey ceremony loses pending change details or fails strict server validation: observed on the loopback POST bodies. */
+    const org = "01JZ8K3M4N5P6Q7R8S9T0V1W2Z";
+    const nowS = 1_794_400_000;
+    const fake = makeMandateFake({ orgId: org, now: () => nowS });
+    const state = mandateGatewayState(org, fake, "tok");
+    const reg = await startRegistry(mandateGatewayAnswer(state));
+    try {
+      const api = gatewayMandateShape({ baseUrl: reg.url, auth: loginBearer("tok") });
+      const terms = { exp: nowS + 300, max_depth: 0, max_uses: 1, scopes: ["sr:us:mandate:org:configure?surface=gates" as MandateScope] as [MandateScope] };
+      const context = {
+        summary: "Push Gates policy: active",
+        session: "session:ses_wire_1",
+        rex_target: "block:01a28c28-5c3d-70e6-ac7c-7a962997dfac",
+      };
+      await Effect.runPromise(api.requestRoot({ terms, ttlSeconds: 300, context }));
+      await Effect.runPromise(api.requestRoot({ terms }));
+
+      const bodies = reg.requests.map((r) => JSON.parse(r.body) as Record<string, unknown>);
+      expect(bodies[0]).toEqual({ terms, ttl_seconds: 300, context });
+      expect(bodies[1]).toEqual({ terms });
+      expect(Object.keys(bodies[1]!)).toEqual(["terms"]);
+    } finally {
+      await reg.close();
+    }
   });
 });

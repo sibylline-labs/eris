@@ -19,6 +19,8 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import { ErisError, type HeraCliCtxInput } from "@sibylline-labs/hera/cli";
 import type { ContractFailure } from "../../packages/gates-contract/src/index";
+import type { MandateClaimInput, MandateClaimOutcome, MandateRequestInput, MandateRequestOpened } from "../../plugins/mandate/service";
+import type { MandateRequestContext, MandateScope } from "../../plugins/mandate/wire";
 import type { Runner, RunResult } from "../runtime/process";
 import { type ArgSinks, type OrgSelection, type ReadOptions, type Row, type VerbContext } from "./plugin";
 export * from "./plugin";
@@ -67,6 +69,37 @@ export declare function fromOutcome<A>(o: {
     readonly ok: false;
     readonly failure: ContractFailure;
 }): Effect.Effect<A, ErisError>;
+export type { MandateClaimInput, MandateClaimOutcome, MandateRequestContext, MandateRequestInput, MandateRequestOpened, MandateScope };
+/** The mandate root-request and claim calls shared across plugins through the handler SDK. */
+export interface MandateRequestGateway {
+    readonly requestRoot: (input: MandateRequestInput) => Effect.Effect<MandateRequestOpened, ErisError>;
+    readonly claim: (input: MandateClaimInput) => Effect.Effect<MandateClaimOutcome, ErisError>;
+}
+/**
+ * Live mandate root-request and claim client over `plugins/mandate/gateway.ts`, loaded lazily so
+ * plugins outside `plugins/mandate/` share its bearer confinement, echo checks and error mapping
+ * without importing across plugin boundaries.
+ */
+export declare const mandateRequestGateway: (opts: {
+    readonly baseUrl: string;
+    readonly token: string;
+    readonly fetch?: typeof globalThis.fetch | undefined;
+}) => Effect.Effect<MandateRequestGateway, never, never>;
+/**
+ * Build a validated bearer-free `MandateRequestContext` from a pending change summary and the
+ * caller's session/Rex environment (`CLAUDE_CODE_SESSION_ID` / `OPENCODE_SESSION_ID`, `REX_BLOCK` /
+ * `REX_SESSION`). Control characters and bearer prefixes are stripped or replaced with
+ * `fallbackSummary`; invalid optional fields are omitted rather than failing the request.
+ */
+export declare const buildMandateRequestContext: (input: {
+    readonly summary: string;
+    readonly fallbackSummary: string;
+    readonly env: Env;
+}) => Effect.Effect<{
+    readonly summary?: string | undefined;
+    readonly session?: string | undefined;
+    readonly rex_target?: string | undefined;
+} | undefined, never, never>;
 /** `90s`, `30m`, `2h` as milliseconds; anything else is null. */
 export declare function parseDuration(raw: string): number | null;
 /** The credential a gateway call presents: the `eris login` token, or the service token from the environment. */

@@ -30,6 +30,18 @@ export interface PullDeps {
   readonly project?: string | undefined;
   /** Replace an edited tree instead of refusing (`pull --force`). */
   readonly force?: boolean;
+  /** Skip opening/polling a passkey approval request on a widening refusal (`--no-wait`). */
+  readonly noWait?: boolean | undefined;
+  /** Print the passkey approval sign URL without launching a browser (`--no-open`). */
+  readonly noOpen?: boolean | undefined;
+  /** Poll interval in ms while waiting for a passkey approval (tests; default 2000). */
+  readonly pollMs?: number | undefined;
+  /** Sleep implementation for the approval poll loop (tests). */
+  readonly sleep?: ((ms: number) => Promise<void>) | undefined;
+  /** Whether stderr is treated as a TTY for browser auto-open (tests). */
+  readonly isTTY?: (() => boolean) | undefined;
+  /** Browser opener override for the passkey approval link (tests). */
+  readonly openBrowser?: ((url: string) => Promise<void>) | undefined;
 }
 
 export const PULL_USAGE = `Usage: eris doctrine pull [--force] [--output json]
