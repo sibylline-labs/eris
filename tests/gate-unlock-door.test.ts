@@ -1119,4 +1119,22 @@ describe("checkUnlock merge: doors a surface links", () => {
     });
     expect({ rc: r.rc, why: r.stderr.includes(`auth: reached through ${DOOR}; one_way_unlock.merge is not listed`) }).toEqual({ rc: 3, why: true });
   });
+
+  // admits: integration: a surface linked via srn:door: must enforce the same reach bar and one-way declaration rule as srn:entrypoint:; the registry schema and unlock door reader meet only here.
+  it("accepts srn:door: links for reach-derived bars and one-way door changes", async () => {
+    const v1Door = "srn:door:shop-api/public";
+    const v1Linked = REGISTRY(`    entrypoints: [${v1Door}]\n`);
+    const { d, head } = shop(v1Linked, (dir) => write(dir, "src/other.ts", "y\n"));
+    const reach = await unlock(d, {
+      issue: [defineFuture(head, ["door: one-way (+0 -1 ~0)"], { authorized: "Pat asked: drop it" }), bound("posture-check", head)],
+      changeImpact: doors({ id: v1Door, reaches: "srn:svc:shop-db (src/other.ts)" }),
+    });
+    expect(reach.rc).toBe(3);
+    expect(reach.stdout).toStartWith(`@reach\tauth\t${v1Door}\tsrn:svc:shop-db (src/other.ts)\n@door\tone-way\tdefine-future\n`);
+    const altered = await unlock(d, {
+      issue: [defineFuture(head, ["door: two-way (+1 -0 ~0)"])],
+      changeImpact: doors({ id: v1Door, change: "changed" }),
+    });
+    expect({ rc: altered.rc, door: altered.stdout.split("\n")[0] }).toEqual({ rc: 3, door: `@door\tone-way\tentrypoint changed ${v1Door}` });
+  });
 });
