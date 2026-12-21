@@ -83,17 +83,21 @@ export async function revParse(g: Git, rev: string, dir = "."): Promise<string |
   return out === "" ? null : out;
 }
 
+const isOptionOrEmpty = (rev: string): boolean => rev === "" || /^-/.test(rev);
+
 /** The best common ancestor of `a` and `b`, or null when they share none. */
 export async function mergeBase(g: Git, dir: string, a: string, b: string): Promise<string | null> {
+  if (isOptionOrEmpty(a) || isOptionOrEmpty(b)) return null;
   const r = await inspect(g, dir, ["merge-base", a, b]);
   if (!ok(r)) return null;
   const out = captured(r.stdout);
   return out === "" ? null : out;
 }
 
-/** Every path the working tree changes against `rev` (deletes and both sides of a rename), or null when git failed. */
+/** Every path the working tree changes against `rev` (deletes, both sides of a rename, and submodule gitlink updates), or null when git failed. */
 export async function changedPaths(g: Git, dir: string, rev: string): Promise<string[] | null> {
-  const r = await inspect(g, dir, ["-c", "core.quotePath=false", "diff", "--name-only", "--no-renames", "-z", "--no-ext-diff", "--ignore-submodules=all", rev, "--"]);
+  if (isOptionOrEmpty(rev)) return null;
+  const r = await inspect(g, dir, ["-c", "core.quotePath=false", "diff", "--name-only", "--no-renames", "-z", "--no-ext-diff", "--ignore-submodules=dirty", rev, "--"]);
   return ok(r) ? r.stdout.toString("utf8").split("\0").filter((p) => p !== "") : null;
 }
 
@@ -191,11 +195,14 @@ export type CommitBound = { readonly bound: true } | { readonly bound: false; re
 
 /** Whether commit `c` is `head`, or an ancestor of `head` with only `NOTE_PREFIX` paths changed since. */
 export async function commitBoundToHead(g: Git, top: string, c: string, head: string): Promise<CommitBound> {
+  if (isOptionOrEmpty(c) || isOptionOrEmpty(head)) {
+    return { bound: false, why: "invalid commit ref" };
+  }
   if (c === head) return { bound: true };
   if (!ok(await run(g, top, ["merge-base", "--is-ancestor", c, head]))) {
     return { bound: false, why: `recorded at ${c.slice(0, 12)}, which is not an ancestor of the head ${head.slice(0, 12)}` };
   }
-  const diff = await run(g, top, ["-c", "core.quotePath=false", "diff", "--name-only", "--no-renames", "-z", c, head, "--"]);
+  const diff = await run(g, top, ["-c", "core.quotePath=false", "diff", "--name-only", "--no-renames", "-z", "--no-ext-diff", "--ignore-submodules=none", c, head, "--"]);
   if (!ok(diff)) return { bound: false, why: `git could not diff ${c.slice(0, 12)}..${head.slice(0, 12)}` };
   const code = diff.stdout.toString("utf8").split("\0").filter((p) => p !== "" && !p.startsWith(NOTE_PREFIX));
   return code.length === 0 ? { bound: true } : { bound: false, why: `${code.length} path(s) changed after it was recorded at ${c.slice(0, 12)} (${code.slice(0, 3).join(", ")})` };

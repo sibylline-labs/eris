@@ -252,7 +252,8 @@ remediate PASS) exit 3; ok and pending exit 0.
                  no receipt in a git repo with no root eris.yaml gets a SKIPPED
                  recorded by repo:no-eris-yaml. Any doctrine or repo:no-eris-yaml
                  skip counts only while that condition still holds (else
-                 doctrine-stale, exit 3). With --profile the posture's
+                 doctrine-stale, exit 3). On a floor check (final-gates,
+                 user-impact, or --profile), the posture's
                  policy.user_impact[class] also raises the floor
   --expect       Comment ids 'eris gate record' printed. The store's reads lag
                  its writes, so check re-reads (about 30 s) until one listing
@@ -640,6 +641,15 @@ async function runCheck(rows: GateRows, args: string[], ctx: VerbContext, defaul
     if (doctrineFile !== undefined) {
       const read = readDoctrineFile(doctrineFile);
       if (!read.ok) stop({ ...read.failure, fix: "Check the file's permissions, or pass --doctrine <path>." });
+      if (read.value === null) {
+        stop({
+          slug: "doctrine-file-missing",
+          what: `${doctrineFile}: doctrine file does not exist`,
+          fix: "Check the path passed to --doctrine, or re-run 'eris doctrine pull'.",
+          docs: "docs/ERRORS.md#doctrine-file-missing",
+          exit: 3,
+        });
+      }
       doctrineRead = read.value;
     }
     const ep = await v.endpoint();
@@ -714,6 +724,15 @@ async function runCheck(rows: GateRows, args: string[], ctx: VerbContext, defaul
   const doctrineRead = (file: string) => () => {
     const read = readDoctrineFile(file);
     if (!read.ok) stop({ ...read.failure, fix: "Check the file's permissions, or pass --doctrine <path>." });
+    if (read.value === null) {
+      stop({
+        slug: "doctrine-file-missing",
+        what: `${file}: doctrine file does not exist`,
+        fix: "Check the path passed to --doctrine, or re-run 'eris doctrine pull'.",
+        docs: "docs/ERRORS.md#doctrine-file-missing",
+        exit: 3,
+      });
+    }
     return read.value;
   };
   const requiredEffort = effortOf(fl["--effort"]);

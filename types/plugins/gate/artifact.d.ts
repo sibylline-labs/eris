@@ -58,8 +58,8 @@ export interface TargetHead {
  * for `pr`, else `origin/main` exists in the checkout, the sha256 of its diff to `rev`) for a review
  * report's `target.repo`, using the same repo lookup as `resolveArtifact`. When `reportHead` resolves
  * to an ancestor of `rev` with only `thoughts/` changed since, resolves to that recorded commit and
- * its diff. Returns null when no checkout of `repo` is present. An explicit `rev` whose commit,
- * merge-base or diff cannot be read in the checkout fails closed: its diff digest is "", which no
- * report matches.
+ * its diff. Returns null when no checkout of `repo` is present. When the commit, `base`, merge-base,
+ * or diff cannot be verified in the checkout (including option-shaped `rev` or `base`), fails closed
+ * with `diffSha256: ""`, which no report matches.
  */
 export declare function resolveTargetHead(g: Git, cwd: string, repo: string, base?: string, rev?: string, reportHead?: string, pr?: number): Promise<TargetHead | null>;

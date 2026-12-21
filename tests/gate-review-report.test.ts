@@ -39,6 +39,7 @@ import {
 } from "eris/gates-contract";
 import { composeCli, gatePlugin, type GateReviews, HANDLERS, main, PLUGINS, REGISTRY, type ReviewFreshness } from "eris/sdk";
 import { resolveActor } from "../plugins/gate/actor";
+import { resolveTargetHead } from "../plugins/gate/artifact";
 import { statusOf } from "../plugins/gate/check";
 import { gateHandler, type GateDeps } from "../plugins/gate/gate";
 import type { GateDefaults } from "../plugins/gate/index";
@@ -1075,7 +1076,7 @@ describe("gate record --review-report, gate check, and gatePlugin({ reviews }) s
     });
     expect({ code: both.code, out: both.out }).toEqual({ code: 0, out: "adversarial-review\tpass\tPASS\n" });
 
-    // Local checkout of target.repo lacking origin/main (merge-base fails -> resolved.diffSha256 undefined) fails closed as unresolved unless --diff-sha256 is given.
+    // Local checkout of target.repo lacking origin/main (merge-base fails -> resolved.diffSha256 === "") fails closed as drift unless --diff-sha256 is given.
     const noBaseDir = realpathSync(mkdtempSync(join(sandbox, "nobase-")));
     git(noBaseDir, "init", "-q", "-b", "feat");
     git(noBaseDir, "remote", "add", "origin", "git@github.com:example-org/no-base-repo.git");
@@ -1091,7 +1092,7 @@ describe("gate record --review-report, gate check, and gatePlugin({ reviews }) s
     store = {};
     expect((await runGate(["record", "adversarial-review", "--issue", ISSUE, "--review-report", noBaseReportPath], { cwd: noBaseDir, env: { CLAUDE_CODE_SESSION_ID: "reviewer-1" } })).code).toBe(0);
     const noBaseChk = await runGate(["check", "--issue", ISSUE, "--gates", "adversarial-review"], { cwd: noBaseDir, defaults: { reviews: freshReviews() } });
-    expect({ code: noBaseChk.code, out: noBaseChk.out }).toEqual({ code: 3, out: "adversarial-review\tunresolved\tPASS\n" });
+    expect({ code: noBaseChk.code, out: noBaseChk.out }).toEqual({ code: 3, out: "adversarial-review\tdrift\tPASS\n" });
     expect(noBaseChk.err).toContain("diff_sha256");
 
     // priorReceipts() in gate record --review-report fails closed on an undecodable structured receipt row with 0 POSTs.
@@ -1179,6 +1180,85 @@ describe("gate record --review-report, gate check, and gatePlugin({ reviews }) s
     });
     expect(drifted.code).toBe(3);
     expect(drifted.out).toBe("adversarial-review\tdrift\tPASS\n");
+  });
+
+  // admits: boundary-io: local resolveTargetHead without --head-sha must fail closed (diffSha256: "") when merge-base/diff fails and must refuse leading-dash base arguments before invoking git merge-base.
+  it("fails closed in local resolveTargetHead on missing merge-base and option-shaped base arguments", async () => {
+    /** When resolveTargetHead returns diffSha256: undefined on local merge-base failure or passes an option-shaped base (such as --all) to git merge-base, review diff binding is skipped — observed directly on resolveTargetHead and through gate check. */
+    const slug = "example-org/local-diff-failclosed";
+    const { dir, baseSha } = makeRepo(slug, { "src/app.ts": "export const v = 1;\n", [VOCAB_PATH]: VOCAB_MD });
+    git(dir, "checkout", "-q", "-b", "feat/work");
+    write(dir, "src/app.ts", "export const v = 2;\n");
+    git(dir, "add", "src/app.ts");
+    git(dir, "commit", "-q", "-m", "code change");
+    const headSha = git(dir, "rev-parse", "HEAD");
+    const realDiffSha = diffDigest(dir, baseSha, headSha);
+    const g = liveGit({ ...process.env, HOME: home });
+
+    // Option-shaped or empty base fails closed with diffSha256: "" without falling back to origin/main.
+    expect(await resolveTargetHead(g, dir, slug, "--all")).toEqual({ headSha, diffSha256: "" });
+    expect(await resolveTargetHead(g, dir, slug, "")).toEqual({ headSha, diffSha256: "" });
+
+    // Missing origin/main (merge-base fails) without explicit rev also returns diffSha256: "".
+    git(dir, "update-ref", "-d", "refs/remotes/origin/main");
+    expect(await resolveTargetHead(g, dir, slug)).toEqual({ headSha, diffSha256: "" });
+
+    // gate check without --head-sha or --diff-sha256 fails closed as drift when local diff cannot be verified.
+    const reportPath = join(home, "local-failclosed-report.md");
+    writeFileSync(reportPath, formatReviewReport(makeReport({ target: { repo: slug, pr: 56, head_sha: headSha, diff_sha256: realDiffSha } }), "Reviewed."));
+    const rec = await runGate(["record", "adversarial-review", "--issue", ISSUE, "--review-report", reportPath], { cwd: dir, env: { CLAUDE_CODE_SESSION_ID: "reviewer-1" } });
+    expect(rec.code).toBe(0);
+
+    const localFail = await runGate(["check", "--issue", ISSUE, "--gates", "adversarial-review"], {
+      cwd: dir,
+      defaults: { reviews: freshReviews() },
+    });
+    expect(localFail.code).toBe(3);
+    expect(localFail.out).toBe("adversarial-review\tdrift\tPASS\n");
+
+    const dashBaseFail = await runGate(["check", "--issue", ISSUE, "--gates", "adversarial-review", "--base=--all"], {
+      cwd: dir,
+      defaults: { reviews: freshReviews() },
+    });
+    expect(dashBaseFail.code).toBe(3);
+    expect(dashBaseFail.out).toBe("adversarial-review\tdrift\tPASS\n");
+
+    // Explicit --diff-sha256 still overrides unresolved local diff when it matches the report.
+    const explicitDiff = await runGate(["check", "--issue", ISSUE, "--gates", "adversarial-review", "--diff-sha256", realDiffSha], {
+      cwd: dir,
+      defaults: { reviews: freshReviews() },
+    });
+    expect(explicitDiff.code).toBe(0);
+    expect(explicitDiff.out).toBe("adversarial-review\tpass\tPASS\n");
+
+    // `.gitmodules` `ignore = all` must not make resolveTargetHead omit committed submodule gitlink changes from diffSha256.
+    const sub = realpathSync(mkdtempSync(join(sandbox, "sub-")));
+    write(sub, "x.txt", "v1\n");
+    git(sub, "init", "-q", "-b", "main");
+    git(sub, "add", ".");
+    git(sub, "commit", "-qm", "sub v1");
+    const subMain = makeRepo("example-org/sub-diff", { "a.txt": "1\n" }).dir;
+    git(subMain, "-c", "protocol.file.allow=always", "submodule", "add", "-q", sub, "vendor/sub");
+    git(subMain, "config", "-f", ".gitmodules", "submodule.vendor/sub.ignore", "all");
+    git(subMain, "add", ".");
+    git(subMain, "commit", "-qm", "base with ignored sub");
+    const subBase = git(subMain, "rev-parse", "HEAD");
+    git(subMain, "update-ref", "refs/remotes/origin/main", subBase);
+    write(sub, "x.txt", "v2\n");
+    git(sub, "add", ".");
+    git(sub, "commit", "-qm", "sub v2");
+    const subV2 = git(sub, "rev-parse", "HEAD");
+    git(join(subMain, "vendor/sub"), "pull", "-q", "--ff-only");
+    // Stage gitlink explicitly so newer git versions commit the bump even with `.gitmodules` `ignore = all`.
+    git(subMain, "update-index", "--cacheinfo", `160000,${subV2},vendor/sub`);
+    git(subMain, "commit", "-qm", "bump sub");
+    const subHead = git(subMain, "rev-parse", "HEAD");
+    expect(git(subMain, "rev-parse", "HEAD:vendor/sub")).toBe(subV2);
+    const subResolved = await resolveTargetHead(g, subMain, "example-org/sub-diff");
+    expect(subResolved?.headSha).toBe(subHead);
+    expect(subResolved?.diffSha256).toBeDefined();
+    expect(subResolved?.diffSha256).not.toBe("");
+    expect(subResolved?.diffSha256).not.toBe(sha256Hex(""));
   });
 
   // admits: integration: gate ci unlock leg with gatePlugin({ reviews }) must enforce merge-base review_skills, effort qualifier, surface/vocabulary match (wrong-surface), GET-only invariant, and fail closed under default plugin.
