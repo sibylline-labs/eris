@@ -32,7 +32,7 @@ import { gateHandler } from "../plugins/gate/gate";
 import { liveGit, memoReads } from "../plugins/gate/git";
 import type { GateDefaults } from "../plugins/gate/index";
 import { lockState } from "../plugins/gate/ledger";
-import { checkUnlock } from "../plugins/gate/unlock";
+import { checkUnlock, mergeDoor } from "../plugins/gate/unlock";
 import { CliExit } from "../src/cli/ts-verb";
 
 setDefaultTimeout(60_000);
@@ -723,6 +723,17 @@ describe("check --unlock merge after the cutover", () => {
     expect(effectiveClass([u2Start.payload as unknown as GateReceipt, skippedLower.payload as unknown as GateReceipt], { issue: ISSUE }).cls).toBe("U2");
     expect(effectiveClass([u1Start.payload as unknown as GateReceipt, blockingLower.payload as unknown as GateReceipt, skippedLower.payload as unknown as GateReceipt, otherIssueU0.payload as unknown as GateReceipt], { issue: ISSUE }).cls).toBe("U1");
     expect(effectiveClass([blockingLower.payload as unknown as GateReceipt], { issue: ISSUE }).cls).toBeUndefined();
+    const humanBefore = RUNGS[0];
+    expect(
+      mergeDoor({
+        defineFuture: undefined,
+        classed: [u2Start.payload as unknown as GateReceipt, blockingLower.payload as unknown as GateReceipt],
+        issue: ISSUE,
+        policy: { ceilings: { U2: humanBefore } },
+        posture: "strict",
+        crossings: ["auth"],
+      }),
+    ).toEqual({ door: "one-way", source: `rung ${humanBefore} (U2:auth)` });
 
     // 2. judgeImpact (`impact.ts`) through `checkGates` via `gateHandler` with `changeImpact`:
     const runWithDefaults = async (argv: string[], defaults: GateDefaults) => {

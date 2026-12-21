@@ -196,12 +196,20 @@ export interface AnnouncedSurface {
   readonly baselineAt: string;
 }
 
+/** A surface whose kill-switch lock must be re-read during announcement without spending its budget (e.g. `reachOnly` or `governedSurfaces`). */
+export interface LockCheckSurface {
+  readonly name: string;
+  readonly ledger: string;
+}
+
 export interface AnnounceInput {
   readonly ep: GatesEndpoint;
   readonly action: UnlockAction;
   readonly issue: string;
   readonly head: string;
   readonly surfaces: ReadonlyArray<AnnouncedSurface>;
+  /** Additional surfaces with ledgers (e.g. reach-only or governed surfaces) whose locks must be re-read before writing and before returning `recorded`, without spending their budget. */
+  readonly lockSurfaces?: ReadonlyArray<LockCheckSurface> | undefined;
   /** Every bar gate that passed, with the latest receipt that passed it. */
   readonly bar: ReadonlyArray<{ readonly gate: string; readonly id: string | undefined; readonly receipt: GateReceipt | undefined }>;
   readonly posture: string;
@@ -265,12 +273,14 @@ async function announcedAt(
 }
 
 /**
- * Records the announcement of an unlocked action. Re-reads each distinct ledger before writing:
+ * Records the announcement of an unlocked action. Re-reads each distinct ledger (including any
+ * additional `lockSurfaces` such as reach-only or governed surfaces with ledgers) before writing:
  * a lock recorded since the decision was read turns it into `locked`, undecodable structured rows
  * on open ledgers fail closed (`gate-contract-mismatch`), and a change budget exhausted on any
  * unannounced surface turns it into `budget-exhausted` before anything is written. After each
  * ledger write the cached listing is refreshed so surfaces sharing a ledger never act on stale
- * data, and a concurrent overshoot is still warned.
+ * data, additional `lockSurfaces` are re-read after writes before returning `recorded`, and a
+ * concurrent overshoot is still warned.
  */
 export async function announceUnlocked(input: AnnounceInput): Promise<Announced> {
   const gate = UNLOCKED_GATES[input.action];
@@ -289,21 +299,57 @@ export async function announceUnlocked(input: AnnounceInput): Promise<Announced>
     return true;
   };
 
+  const extraLocks: LockCheckSurface[] = [];
+  const seenLock = new Set(input.surfaces.map((s) => `${s.name}\0${s.ledger}`));
+  for (const ls of input.lockSurfaces ?? []) {
+    const key = `${ls.name}\0${ls.ledger}`;
+    if (seenLock.has(key)) continue;
+    seenLock.add(key);
+    extraLocks.push(ls);
+  }
+  const allLocks: LockCheckSurface[] = [...input.surfaces.map((s) => ({ name: s.name, ledger: s.ledger })), ...extraLocks];
+
   const listings = new Map<string, ReceiptListingRead>();
-  for (const s of input.surfaces) {
+  for (const s of allLocks) {
     if (!listings.has(s.ledger)) listings.set(s.ledger, await readIssue(s.ledger));
   }
-  const locked = input.surfaces
-    .filter((s) => {
-      const listing = listings.get(s.ledger);
-      return listing !== undefined && lockState(s.ledger, listing.receipts, { surface: s.name, proseCutoverAt: listing.proseCutoverAt }).locked;
-    })
-    .map((s) => s.name);
+  const locked = [
+    ...new Set(
+      allLocks
+        .filter((s) => {
+          const listing = listings.get(s.ledger);
+          return listing !== undefined && lockState(s.ledger, listing.receipts, { surface: s.name, proseCutoverAt: listing.proseCutoverAt }).locked;
+        })
+        .map((s) => s.name),
+    ),
+  ];
   if (locked.length > 0) return { kind: "locked", names: locked };
 
   for (const [ledger, listing] of listings) {
     for (const row of listing.receipts) unwrap(decodeListedReceipt(row, ledger));
   }
+
+  const recheckAllLocks = async (targets: ReadonlyArray<LockCheckSurface> = allLocks): Promise<string[]> => {
+    if (targets.length === 0) return [];
+    const fresh = new Map<string, ReceiptListingRead>();
+    const lockedNow: string[] = [];
+    for (const ls of targets) {
+      let listing = fresh.get(ls.ledger);
+      if (listing === undefined) {
+        listing = await readIssue(ls.ledger);
+        fresh.set(ls.ledger, listing);
+        listings.set(ls.ledger, listing);
+      }
+      if (lockState(ls.ledger, listing.receipts, { surface: ls.name, proseCutoverAt: listing.proseCutoverAt }).locked) {
+        lockedNow.push(ls.name);
+      }
+    }
+    if (lockedNow.length > 0) return [...new Set(lockedNow)];
+    for (const [ledger, listing] of fresh) {
+      for (const row of listing.receipts) unwrap(decodeListedReceipt(row, ledger));
+    }
+    return [];
+  };
 
   const exhausted: BudgetExhaustedSurface[] = [];
   for (const s of input.surfaces) {
@@ -351,7 +397,12 @@ export async function announceUnlocked(input: AnnounceInput): Promise<Announced>
   };
 
   let recordedAny = false;
+  let lastRefreshedLedger: string | undefined;
   for (const s of input.surfaces) {
+    if (recordedAny && lastRefreshedLedger !== s.ledger) {
+      listings.set(s.ledger, await readIssue(s.ledger));
+      lastRefreshedLedger = s.ledger;
+    }
     const current = listings.get(s.ledger);
     if (current === undefined || !validateOpenLedger(s.name, s.ledger, current)) {
       return { kind: "locked", names: [s.name], ...(recordedAny ? { partial: true as const } : {}) };
@@ -374,6 +425,7 @@ export async function announceUnlocked(input: AnnounceInput): Promise<Announced>
       recordedAny = true;
       const after = await readIssue(s.ledger);
       listings.set(s.ledger, after);
+      lastRefreshedLedger = s.ledger;
       if (lockState(s.ledger, after.receipts, { surface: s.name, proseCutoverAt: after.proseCutoverAt }).locked) {
         return { kind: "locked", names: [s.name], partial: true as const };
       }
@@ -384,9 +436,22 @@ export async function announceUnlocked(input: AnnounceInput): Promise<Announced>
       }
     }
   }
-  if (!input.surfaces.some((s) => s.ledger === input.issue)) {
+  const allSurfaceNames = [...new Set(allLocks.map((s) => s.name))].join(",");
+  const writesIssue = !allLocks.some((s) => s.ledger === input.issue);
+  if (recordedAny && writesIssue && (extraLocks.length > 0 || input.surfaces.length > 1)) {
+    const lockedBeforeIssue = await recheckAllLocks();
+    if (lockedBeforeIssue.length > 0) return { kind: "locked", names: lockedBeforeIssue, partial: true as const };
+  }
+  let issueRecorded = false;
+  if (writesIssue) {
     const existing = await readIssue(input.issue);
-    input.out(`@announce\t${await record(input.issue, input.surfaces.map((s) => s.name).join(","), existing.receipts)}\t${input.issue}`);
+    const issueState = await record(input.issue, allSurfaceNames, existing.receipts);
+    input.out(`@announce\t${issueState}\t${input.issue}`);
+    if (issueState === "recorded") issueRecorded = true;
+  }
+  const lockedFinal = await recheckAllLocks();
+  if (lockedFinal.length > 0) {
+    return { kind: "locked", names: lockedFinal, ...(recordedAny || issueRecorded ? { partial: true as const } : {}) };
   }
   return { kind: "recorded" };
 }

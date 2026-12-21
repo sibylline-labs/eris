@@ -100,8 +100,92 @@ export const Ledger = Schema.String.annotate(ledgerExplained).check(
 );
 export type Ledger = typeof Ledger.Type;
 
+const SAFE_GLOB_CONTROL = /[\u0000-\u001f\u007f]/;
+/** Maximum length of one surface path glob pattern. */
+export const MAX_SURFACE_GLOB_LENGTH = 512;
+/** Maximum brace-expanded alternatives permitted per surface path glob (prevents 2^k expansion blowup). */
+export const MAX_SURFACE_GLOB_EXPANSIONS = 64;
+
+/**
+ * Expand brace alternation `{a,b}` (nested braces included), returning `null` if expansion exceeds
+ * `max` alternatives; unbalanced braces are treated as literal text.
+ */
+export function expandBracesBounded(pattern: string, max = MAX_SURFACE_GLOB_EXPANSIONS): string[] | null {
+  const queue: string[] = [pattern];
+  const out: string[] = [];
+  while (queue.length > 0) {
+    const cur = queue.pop()!;
+    const start = cur.indexOf("{");
+    if (start === -1) {
+      out.push(cur);
+      if (out.length > max) return null;
+      continue;
+    }
+    let depth = 0;
+    let end = -1;
+    for (let j = start; j < cur.length; j++) {
+      if (cur[j] === "{") depth++;
+      else if (cur[j] === "}") {
+        depth--;
+        if (depth === 0) {
+          end = j;
+          break;
+        }
+      }
+    }
+    if (end === -1) {
+      out.push(cur);
+      if (out.length > max) return null;
+      continue;
+    }
+    const parts: string[] = [];
+    depth = 0;
+    let current = "";
+    for (const ch of cur.slice(start + 1, end)) {
+      if (ch === "{") depth++;
+      else if (ch === "}") depth--;
+      if (ch === "," && depth === 0) {
+        parts.push(current);
+        current = "";
+      } else current += ch;
+    }
+    parts.push(current);
+    if (out.length + queue.length + parts.length > max) return null;
+    const prefix = cur.slice(0, start);
+    const suffix = cur.slice(end + 1);
+    for (let k = parts.length - 1; k >= 0; k--) {
+      queue.push(`${prefix}${parts[k]}${suffix}`);
+    }
+  }
+  return out;
+}
+
+/**
+ * Whether `glob` is a positive canonical repo-relative surface glob: non-empty, bounded length
+ * (`<= MAX_SURFACE_GLOB_LENGTH`) and brace expansion (`<= MAX_SURFACE_GLOB_EXPANSIONS`), no `\` or
+ * ASCII control characters, and every brace-expanded pattern has no leading `!` or `/`, no trailing
+ * `/`, and no empty, `.`, or `..` path segment.
+ */
+export function isSafeSurfaceGlob(glob: string): boolean {
+  if (glob.length === 0 || glob.length > MAX_SURFACE_GLOB_LENGTH || glob.includes("\\") || SAFE_GLOB_CONTROL.test(glob)) {
+    return false;
+  }
+  const expanded = expandBracesBounded(glob, MAX_SURFACE_GLOB_EXPANSIONS);
+  if (expanded === null || expanded.length === 0) return false;
+  return expanded.every((e) => {
+    if (e.length === 0 || e.startsWith("!") || e.startsWith("/") || e.endsWith("/")) return false;
+    return e.split("/").every((seg) => seg !== "" && seg !== "." && seg !== "..");
+  });
+}
+
 const globDescribed = described("A repo-relative glob (*, **, ?, {a,b}) matched against changed files.");
-const GlobPattern = Schema.String.annotate(globDescribed).check(Schema.isMinLength(1, { expected: "a non-empty glob pattern" }));
+const GlobPattern = Schema.String.annotate(globDescribed)
+  .check(Schema.isMinLength(1, { expected: "a non-empty glob pattern" }))
+  .check(
+    Schema.makeFilter(isSafeSurfaceGlob, {
+      expected: "a positive repo-relative glob (bounded length/braces, no leading '!' or '/', trailing '/', '\\', control characters, or empty/'.'/'..' segments)",
+    }),
+  );
 
 const pathsExplained = explained({
   summary: "The files that belong to the surface, as repo-relative globs; a file may belong to several surfaces.",
