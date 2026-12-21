@@ -150,7 +150,7 @@ export interface Checking {
 }
 /** A listing's decoded receipts, failing closed on undecodable structured records or unparseable timestamps. */
 export declare const receiptsOfListing: (records: ReadonlyArray<ListedReceipt>, issue?: string) => GateReceipt[];
-/** Each gate's latest decoded receipt for `issue`, by the server's `created_at` UTC epoch ms (ties go to the later row); fails closed on undecodable rows or unparseable timestamps. */
+/** Each gate's latest decoded receipt for `issue`, by the server's `created_at` UTC epoch ns (ties go to the later row); fails closed on undecodable rows or unparseable timestamps. */
 export declare function latestListingReceipts(records: ReadonlyArray<ListedReceipt>, issue: string): GateReceipt[];
 /** A copy's bytes when they decode to its recorded length and the artifact's sha256, else null. */
 export declare function verifiedCopy(copy: GateArtifactCopy, sha256: string): Buffer | null;

@@ -26,6 +26,7 @@ import {
   mandateRefusalSlug,
   parseMandateHandle,
   parseTimestampMs,
+  parseTimestampNs,
   reviewReportDigest,
   sha256Hex,
   uploadAsset,
@@ -420,6 +421,8 @@ describe("decodePayload", () => {
     expect(frac).toBe(z! + 500);
     expect(shortFrac).toBe(frac);
     expect(microFrac).toBe(frac);
+    expect(parseTimestampNs("2026-11-20T09:00:00.000900Z")!).toBeGreaterThan(parseTimestampNs("2026-11-20T09:00:00.000100Z")!);
+    expect(parseTimestampNs("not-a-timestamp")).toBeNull();
     expect(plusTwo).toBe(Date.UTC(2026, 10, 20, 8, 0, 0, 0));
     expect(plusTwo!).toBeLessThan(z!);
     expect(minusFive).toBe(z);
@@ -471,12 +474,41 @@ describe("decodePayload", () => {
       expect(malformed.failure.what).not.toContain("\n");
     }
 
+    const hugeGate = decodeListedReceipt(
+      { id: "c-long", createdAt: "2026-11-20T09:00:00Z", version: "v2", payload: { schema: "gate-receipt@v2", gate: "a".repeat(200) } },
+      "ABC-1",
+    );
+    expect(hugeGate.ok).toBe(false);
+    if (!hugeGate.ok) {
+      expect(hugeGate.failure.slug).toBe("gate-contract-mismatch");
+      expect(hugeGate.failure.what).not.toContain("a".repeat(65));
+    }
+
     const badTime = decodeListedReceipt({ id: "c-t", createdAt: "2026-11-20T09:00:00", version: "v2", payload: receiptV2() }, "ABC-1");
     expect(badTime.ok).toBe(false);
     if (!badTime.ok) {
       expect(badTime.failure.slug).toBe("gate-contract-mismatch");
       expect(badTime.failure.what).toContain("unparseable created_at");
       expect(badTime.failure.what).not.toContain("2026-11-20T09:00:00");
+    }
+  });
+
+  // admits: boundary-io: listReceipts must reject negative invalid counts and sanitize control characters in comment_id when refusing an unparseable created_at over HTTP.
+  it("listReceipts rejects negative invalid count and sanitizes undated comment_id", async () => {
+    const ep = endpoint();
+    routes["GET /v1/gates/receipts"] = () => Response.json(listing([], { invalid: -1 }));
+    const neg = await listReceipts(ep, "ABC-1");
+    expect(neg.ok ? null : neg.failure.slug).toBe("gate-contract-mismatch");
+
+    routes["GET /v1/gates/receipts"] = () =>
+      Response.json(
+        listing([{ comment_id: "c1\nFORGED", created_at: "2026-11-20T09:00:00", marker_version: "v2", payload: receiptV2() }]),
+      );
+    const badTs = await listReceipts(ep, "ABC-1");
+    expect(badTs.ok).toBe(false);
+    if (!badTs.ok) {
+      expect(badTs.failure.slug).toBe("gate-contract-mismatch");
+      expect(badTs.failure.what).not.toContain("\n");
     }
   });
 });

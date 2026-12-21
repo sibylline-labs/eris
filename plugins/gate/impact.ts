@@ -8,8 +8,8 @@
  *     diff is gone once it merges and `first-contact` is owed at the later `deployed` check.
  */
 
-import { FLOOR_GATES, type GateReceipt, isHumanGrant, parseTimestampMs, U_CLASSES, type UClass } from "eris/gates-contract";
-import { precondition } from "./failure";
+import { FLOOR_GATES, type GateReceipt, isHumanGrant, parseTimestampNs, U_CLASSES, type UClass } from "eris/gates-contract";
+import { precondition, stop } from "./failure";
 import type { ChangeImpact } from "./index";
 import { evidenceLines, INGRESS_LINE, isReplacesNone, REPLACES_LINE } from "./shape";
 
@@ -67,21 +67,26 @@ export function parseReplacesLines(lines: ReadonlyArray<string>): DeclaredReplac
 }
 
 /**
- * Each gate's latest receipt, chosen by `recorded_at` UTC epoch ms (ties go to the later item).
+ * Each gate's latest receipt, chosen by `recorded_at` UTC epoch ns (ties go to the later item);
+ * fails closed (`gate-contract-mismatch`) on an unparseable `recorded_at`.
  * Callers holding server `created_at` timestamps select per-gate winners from the listing
  * first so server time stays authoritative.
  */
 function latestReceiptsByGate(receipts: ReadonlyArray<GateReceipt>): GateReceipt[] {
-  const latest = new Map<string, { readonly receipt: GateReceipt; readonly ms: number | null }>();
+  const latest = new Map<string, { readonly receipt: GateReceipt; readonly ns: bigint }>();
   for (const r of receipts) {
-    const ms = parseTimestampMs(r.recorded_at);
-    const prev = latest.get(r.gate);
-    if (
-      prev === undefined ||
-      (ms !== null && prev.ms !== null ? ms >= prev.ms : ms !== null ? true : prev.ms !== null ? false : r.recorded_at >= prev.receipt.recorded_at)
-    ) {
-      latest.set(r.gate, { receipt: r, ms });
+    const ns = parseTimestampNs(r.recorded_at);
+    if (ns === null) {
+      stop({
+        slug: "gate-contract-mismatch",
+        what: `receipt for gate ${r.gate} has an unparseable recorded_at timestamp`,
+        fix: "Update eris ('eris update'), or inspect the receipt's recorded_at timestamp.",
+        docs: "docs/ERRORS.md#gate-contract-mismatch",
+        exit: 3,
+      });
     }
+    const prev = latest.get(r.gate);
+    if (prev === undefined || ns >= prev.ns) latest.set(r.gate, { receipt: r, ns });
   }
   return [...latest.values()].map((x) => x.receipt);
 }

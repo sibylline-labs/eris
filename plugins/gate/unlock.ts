@@ -480,17 +480,17 @@ function governancePaths(registry: string, sides: ReadonlyArray<SurfacesFile | n
   return changed.filter((p) => files.has(p) || skills.some((s) => inSkillDir(p, s)));
 }
 
-/** The latest receipt per gate on `issue`'s listing, by the store's UTC epoch ms (ties go to the later row); fails closed on undecodable rows or unparseable timestamps. */
+/** The latest receipt per gate on `issue`'s listing, by the store's UTC epoch ns (ties go to the later row); fails closed on undecodable rows or unparseable timestamps. */
 function latestByGate(issue: string, receipts: ReadonlyArray<ListedReceipt>): Map<string, Latest> {
   const latest = new Map<string, Latest>();
-  const latestMs = new Map<string, number>();
+  const latestNs = new Map<string, bigint>();
   for (const c of receipts) {
     const d = unwrap(decodeListedReceipt(c, issue));
     if (d.receipt.issue !== issue) continue;
-    const prevMs = latestMs.get(d.receipt.gate);
-    if (prevMs === undefined || d.atMs >= prevMs) {
+    const prevNs = latestNs.get(d.receipt.gate);
+    if (prevNs === undefined || d.atNs >= prevNs) {
       latest.set(d.receipt.gate, { receipt: d.receipt, version: d.version, at: d.at, id: d.id });
-      latestMs.set(d.receipt.gate, d.atMs);
+      latestNs.set(d.receipt.gate, d.atNs);
     }
   }
   return latest;
@@ -504,12 +504,12 @@ function gateReceiptsOf(issue: string, gate: string, receipts: ReadonlyArray<Lis
   });
 }
 
-/** `issue`'s receipts that propose a user-impact class, oldest first by UTC epoch ms (`effectiveClass` folds them in order); fails closed on undecodable rows or unparseable timestamps. */
+/** `issue`'s receipts that propose a user-impact class, oldest first by UTC epoch ns (`effectiveClass` folds them in order); fails closed on undecodable rows or unparseable timestamps. */
 function classedOf(issue: string, receipts: ReadonlyArray<ListedReceipt>): GateReceipt[] {
   return receipts
     .map((c, idx) => ({ idx, d: unwrap(decodeListedReceipt(c, issue)) }))
     .filter(({ d }) => d.receipt.issue === issue && d.receipt.user_impact !== undefined)
-    .sort((a, b) => a.d.atMs - b.d.atMs || a.idx - b.idx)
+    .sort((a, b) => (a.d.atNs < b.d.atNs ? -1 : a.d.atNs > b.d.atNs ? 1 : a.idx - b.idx))
     .map((x) => x.d.receipt);
 }
 
@@ -673,6 +673,7 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
           readRetry: input.readRetry,
         })
       : unwrap(await retryRateLimited(() => listReceipts(input.ep, input.issue), input.readRetry));
+  if (listing.invalid > 0) input.warn(`WARN ${listing.invalid} comment(s) on ${input.issue} carry a gate-receipt marker that does not decode; ignored`);
   const latest = latestByGate(input.issue, listing.receipts);
   const digests: Checking["digests"] = new Map();
   const fresh: NonNullable<Checking["fresh"]> = new Map();
@@ -710,11 +711,17 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
   const posture = activePosture(read);
   const raise = posture?.policy?.signoff?.raise;
 
-  /** Read a surface's ledger and print its lock; a locked surface adds its reason. */
+  /** Read a surface's ledger and print its lock; a locked surface adds its reason; an open ledger still fails closed on any undecodable structured receipt or unparseable timestamp. */
   const readLock = async (name: string, ledger: string | undefined) => {
     const ledgerListing = ledger === undefined ? undefined : unwrap(await retryRateLimited(() => listReceipts(input.ep, ledger), input.readRetry));
+    if (ledger !== undefined && ledgerListing !== undefined && ledgerListing.invalid > 0) {
+      input.warn(`WARN ${ledgerListing.invalid} comment(s) on ${ledger} carry a gate-receipt marker that does not decode; ignored`);
+    }
     const ledgerReceipts = ledgerListing?.receipts;
     const lock = ledger === undefined || ledgerReceipts === undefined ? { locked: false } : lockState(ledger, ledgerReceipts);
+    if (!lock.locked && ledger !== undefined && ledgerReceipts !== undefined) {
+      for (const row of ledgerReceipts) unwrap(decodeListedReceipt(row, ledger));
+    }
     input.out(`@lock\t${lock.locked ? "locked" : "open"}\t${name}`);
     if (lock.locked) {
       const l = lock as { actor?: string; at?: string; reason?: string };

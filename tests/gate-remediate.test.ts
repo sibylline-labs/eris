@@ -102,7 +102,7 @@ function records(...payloads: unknown[]): ListedReceipt[] {
 
 describe("remediate: stateOf, independence, and remediateRow (pure)", () => {
   // admits: algorithmic: chronological receipt folding, evidence-kind discrimination (text vs log), issue filtering, and human-grant clearance rules.
-  it("partitions rounds chronologically, ignores log-kind remediate-round and other issues, and clears a hand-off only on human-granted PASS", () => {
+  it("partitions rounds chronologically, ignores log-kind remediate-round and other issues, and clears a hand-off only on human-granted PASS", async () => {
     const r0 = reviewPayload(report(H0, "session:rev1", "session:author", true));
     const otherIssue = reviewPayload(report(H0, "session:other", "session:other", true), "ABC-99");
     const forgedLog = baseReceipt(REMEDIATE_GATE, "AMENDED", [
@@ -127,6 +127,20 @@ describe("remediate: stateOf, independence, and remediateRow (pure)", () => {
     expect(mixedTz.rounds.length).toBe(2);
     expect(mixedTz.rounds[0]!.reports.map((x) => x.comment)).toEqual(["earlier-tz"]);
     expect(mixedTz.rounds[1]!.reports.map((x) => x.comment)).toEqual(["later-frac"]);
+
+    // Unparseable createdAt must never sort to the end to clear a hand-off or satisfy a pending round.
+    const undatedPass = stateOf(ISSUE, [
+      { id: "c-l1", createdAt: "2026-11-18T10:00:00Z", version: "v2", payload: l1 },
+      { id: "c-hand", createdAt: "2026-11-18T10:05:00Z", version: "v2", payload: baseReceipt(REMEDIATE_GATE, "BLOCKING", []) },
+      { id: "c-bad-pass", createdAt: "2026-11-18T09:00:00", version: "v2", payload: baseReceipt(REMEDIATE_GATE, "PASS", [], { authorized: "alice asked: clear" }) },
+    ]);
+    expect(handOffStands(undatedPass)).toBe(true);
+    expect(undatedPass.invalidTimestamps).toEqual(["c-bad-pass"]);
+    const undatedOnly = stateOf(ISSUE, [
+      { id: "c-l1", createdAt: "2026-11-18T10:00:00Z", version: "v2", payload: l1 },
+      { id: "c-bad-rep", createdAt: "not-a-timestamp", version: "v2", payload: r1 },
+    ]);
+    expect(await remediateRow(undatedOnly, noBar)).toMatchObject({ status: "violated", why: ["receipt comment c-bad-rep has an unparseable created_at timestamp"] });
     expect(s.rounds[1]!.reports.length).toBe(1);
     expect(s.rounds[1]!.launch?.record.session).toBe("ses_rem1");
     expect(remediationSpan(s)).toEqual({ base: H0, head: H1 });

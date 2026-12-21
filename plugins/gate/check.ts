@@ -80,7 +80,7 @@ import {
   modeSource,
   NO_ERIS_YAML_GRANT,
   noErisYamlSkipBlocker,
-  parseTimestampMs,
+  parseTimestampNs,
   type ReceiptListingRead,
   REQUIREMENTS,
   type ReviewDiffSource,
@@ -230,14 +230,14 @@ export interface Checking {
 export const receiptsOfListing = (records: ReadonlyArray<ListedReceipt>, issue = "(listing)"): GateReceipt[] =>
   records.map((c) => unwrap(decodeListedReceipt(c, issue)).receipt);
 
-/** Each gate's latest decoded receipt for `issue`, by the server's `created_at` UTC epoch ms (ties go to the later row); fails closed on undecodable rows or unparseable timestamps. */
+/** Each gate's latest decoded receipt for `issue`, by the server's `created_at` UTC epoch ns (ties go to the later row); fails closed on undecodable rows or unparseable timestamps. */
 export function latestListingReceipts(records: ReadonlyArray<ListedReceipt>, issue: string): GateReceipt[] {
-  const latest = new Map<string, { readonly receipt: GateReceipt; readonly atMs: number }>();
+  const latest = new Map<string, { readonly receipt: GateReceipt; readonly atNs: bigint }>();
   for (const row of records) {
     const d = unwrap(decodeListedReceipt(row, issue));
     if (d.receipt.issue !== issue) continue;
     const prev = latest.get(d.receipt.gate);
-    if (prev === undefined || d.atMs >= prev.atMs) latest.set(d.receipt.gate, { receipt: d.receipt, atMs: d.atMs });
+    if (prev === undefined || d.atNs >= prev.atNs) latest.set(d.receipt.gate, { receipt: d.receipt, atNs: d.atNs });
   }
   return [...latest.values()].map((x) => x.receipt);
 }
@@ -552,9 +552,9 @@ function proseRetiredAt(r: GateReceipt, at: string, cutover: string | undefined)
   if (cutover === undefined || r.verdict !== "SKIPPED") return null;
   if (r.schema === GATE_RECEIPT_SCHEMA_V3 && r.mandate !== undefined) return null;
   if (r.gate === DEFINE_FUTURE_GATE && r.authorized === NO_ERIS_YAML_GRANT) return null;
-  const atMs = parseTimestampMs(at);
-  const cutMs = parseTimestampMs(cutover);
-  return atMs === null || cutMs === null || atMs >= cutMs ? cutover : null;
+  const atNs = parseTimestampNs(at);
+  const cutNs = parseTimestampNs(cutover);
+  return atNs === null || cutNs === null || atNs >= cutNs ? cutover : null;
 }
 
 /** Why a human sign-off receipt does not hold, or null: it exists, passes, and carries a human grant. */
@@ -702,9 +702,24 @@ export async function checkGates(input: CheckInput): Promise<void> {
   // from a `--asks` caller: its `{"asks":` line prints first, then the failure re-raises.
   let listing: ReceiptListingRead;
   let decodedRows: DecodedListedReceipt[];
+  let proseCutoverAt: string | undefined;
+  let cutNs: bigint | null = null;
   try {
     listing = await readListing(input);
     decodedRows = listing.receipts.map((row) => unwrap(decodeListedReceipt(row, input.issue)));
+    proseCutoverAt = input.proseCutoverAt ?? listing.proseCutoverAt;
+    if (proseCutoverAt !== undefined) {
+      cutNs = parseTimestampNs(proseCutoverAt);
+      if (cutNs === null) {
+        stop({
+          slug: "gate-contract-mismatch",
+          what: `prose_cutover_at on ${input.issue} is not a valid ISO-8601 timestamp`,
+          fix: "Update eris ('eris update'); if it persists, the gateway and this client disagree on the gates contract.",
+          docs: "docs/ERRORS.md#gate-contract-mismatch",
+          exit: 3,
+        });
+      }
+    }
   } catch (err) {
     if (asksRead !== undefined && input.asks?.json === true) {
       const res = await asksRead;
@@ -713,13 +728,13 @@ export async function checkGates(input: CheckInput): Promise<void> {
     throw err;
   }
   const latest = new Map<string, Latest>();
-  const latestMs = new Map<string, number>();
-  const latestAll = new Map<string, { readonly receipt: GateReceipt; readonly atMs: number }>();
+  const latestNs = new Map<string, bigint>();
+  const latestAll = new Map<string, { readonly receipt: GateReceipt; readonly atNs: bigint }>();
   const floorChecked = input.gates.some((g) => (FLOOR_GATES as readonly string[]).includes(g));
   const contactOwed = input.gates.includes(DEPLOYED) || input.gates.includes(FIRST_CONTACT);
   const forbid = input.forbid ?? [];
   const wanted = new Set<string>([...input.gates, ...forbid, ...(contactOwed || floorChecked ? [FIRST_CONTACT] : []), ...(floorChecked ? [...REQUIREMENTS, PARITY, DOOR_SIGNOFF, BLEED_REDUCING] : [])]);
-  const classed: { readonly receipt: GateReceipt; readonly atMs: number; readonly idx: number }[] = [];
+  const classed: { readonly receipt: GateReceipt; readonly atNs: bigint; readonly idx: number }[] = [];
   const issueReceipts: GateReceipt[] = [];
   const gitRepos = new Set<string>();
   for (const [idx, d] of decodedRows.entries()) {
@@ -727,20 +742,18 @@ export async function checkGates(input: CheckInput): Promise<void> {
     if (r.issue !== input.issue) continue;
     issueReceipts.push(r);
     const prevAll = latestAll.get(r.gate);
-    if (prevAll === undefined || d.atMs >= prevAll.atMs) latestAll.set(r.gate, { receipt: r, atMs: d.atMs });
+    if (prevAll === undefined || d.atNs >= prevAll.atNs) latestAll.set(r.gate, { receipt: r, atNs: d.atNs });
     if (r.artifact._tag === "git") gitRepos.add(r.artifact.repo);
-    if (r.user_impact !== undefined) classed.push({ receipt: r, atMs: d.atMs, idx });
+    if (r.user_impact !== undefined) classed.push({ receipt: r, atNs: d.atNs, idx });
     if (!wanted.has(r.gate)) continue;
-    const prevMs = latestMs.get(r.gate);
-    if (prevMs === undefined || d.atMs >= prevMs) {
+    const prevNs = latestNs.get(r.gate);
+    if (prevNs === undefined || d.atNs >= prevNs) {
       latest.set(r.gate, { receipt: r, version: d.version, at: d.at, id: d.id });
-      latestMs.set(r.gate, d.atMs);
+      latestNs.set(r.gate, d.atNs);
     }
   }
   const mandateActive = input.mandateActive ?? listing.mandateActive;
-  const proseCutoverAt = input.proseCutoverAt ?? listing.proseCutoverAt;
-  const cutMs = proseCutoverAt === undefined ? null : parseTimestampMs(proseCutoverAt);
-  const cutOver = proseCutoverAt !== undefined && (cutMs === null || cutMs <= input.now.getTime());
+  const cutOver = cutNs !== null && cutNs <= BigInt(input.now.getTime()) * 1_000_000n;
   const c: Checking = { input: { ...input, issueReceipts: input.issueReceipts ?? issueReceipts, mandateActive, proseCutoverAt }, digests: new Map(), fresh: new Map(), skills: {}, gitRepos: [...gitRepos] };
   if (listing.invalid > 0) input.warn(`WARN ${listing.invalid} comment(s) on ${input.issue} carry a gate-receipt marker that does not decode; ignored`);
 
@@ -885,7 +898,7 @@ export async function checkGates(input: CheckInput): Promise<void> {
   }
 
   if (floorChecked) {
-    classed.sort((a, b) => a.atMs - b.atMs || a.idx - b.idx);
+    classed.sort((a, b) => (a.atNs < b.atNs ? -1 : a.atNs > b.atNs ? 1 : a.idx - b.idx));
     const { cls: claimed, ignored } = effectiveClass(classed.map((x) => x.receipt));
     for (const i of ignored) input.warn(`WARN ${i.gate} receipt lowers ${input.issue} from ${i.from} to ${i.to} without --authorized; ignored`);
     const change = (await input.changeImpact?.({ cwd: input.cwd, base: input.head?.base ?? "origin/main", env: input.g.env })) ?? null;

@@ -27,11 +27,11 @@ export interface LockState {
     readonly actor?: string | undefined;
     readonly reason?: string | undefined;
 }
-/** Whether `ledger`'s surface is locked: its latest `surface-lock` receipt by the store's time; none is open. */
+/** Whether `ledger`'s surface is locked: its latest `surface-lock` receipt by the store's UTC epoch ns; none is open; unparseable timestamps fail closed as locked. */
 export declare function lockState(ledger: string, receipts: ReadonlyArray<ListedReceipt>): LockState;
 /** `Nov-09` (this year) or `Nov-09-2025`, the form a human reads a date in. */
 export declare function monDd(iso: string, now: Date): string;
-/** `unlocked-<action>` receipts on the ledger created after the baseline: the budget spent. */
+/** `unlocked-<action>` receipts on the ledger created after the baseline: the budget spent (unparseable timestamps fail closed by counting). */
 export declare function countUnlocked(ledger: string, receipts: ReadonlyArray<ListedReceipt>, since: string): number;
 /** `issue`'s `unlocked-<action>` announcements on `ledger` created after `since`, one entry of heads per receipt. */
 export declare function announcedHeads(receipts: ReadonlyArray<ListedReceipt>, ledger: string, action: UnlockAction, issue: string, since: string): string[][];

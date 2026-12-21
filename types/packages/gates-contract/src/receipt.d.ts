@@ -513,14 +513,23 @@ export declare function decodePayload(version: "v1" | "v2", json: unknown): Deco
  * Feb 30). Never falls back to host local time or JS engine quirks like `Date.parse("0")`.
  */
 export declare function parseTimestampMs(raw: string): number | null;
-/** A structured listing row whose `createdAt` parsed to UTC epoch ms and whose payload decoded as a receipt. */
+/**
+ * Parse an ISO-8601 timestamp with an explicit timezone (`Z` or `±HH:MM` / `±HHMM`) into UTC
+ * epoch nanoseconds (`bigint`), preserving sub-millisecond fractional digits up to 9 places
+ * for exact chronological ordering, or `null` when invalid.
+ */
+export declare function parseTimestampNs(raw: string): bigint | null;
+/** A structured listing row whose `createdAt` parsed to UTC epoch ms/ns and whose payload decoded as a receipt. */
 export interface DecodedListedReceipt {
     readonly receipt: GateReceipt;
     readonly version: "v1" | "v2";
     readonly at: string;
     readonly atMs: number;
+    readonly atNs: bigint;
     readonly id: string;
 }
+/** Sanitize an untrusted comment id before embedding it in a diagnostic line (strips control chars, caps at 128 chars). */
+export declare const safeCommentId: (id: string) => string;
 /**
  * Build the fail-closed `gate-contract-mismatch` failure for an undecodable structured receipt
  * row in a listing, distinguishing unknown `gate-receipt@*` schema versions from malformed

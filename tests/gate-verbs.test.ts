@@ -11,9 +11,10 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import { basename, join, resolve } from "node:path";
 import { gzipSync } from "node:zlib";
 import { type GateReceipt, RUNGS, sha256Hex } from "eris/gates-contract";
-import { latestListingReceipts } from "../plugins/gate/check";
+import { checkGates, latestListingReceipts } from "../plugins/gate/check";
 import { gateHandler, type GateDeps } from "../plugins/gate/gate";
 import { GateFailure } from "../plugins/gate/failure";
+import { liveGit } from "../plugins/gate/git";
 import { activeReplaces, declaredReplaces } from "../plugins/gate/impact";
 import type { ChangeImpact, GateDefaults } from "../plugins/gate/index";
 import { isReplacesNone } from "../plugins/gate/shape";
@@ -571,7 +572,15 @@ describe("check statuses", () => {
     expect(impactFold.code).toBe(3);
     expect(impactFold.out).toContain("@floor\tunmet\tU3");
 
-    // latestListingReceipts compares epoch ms directly and fails closed on unparseable createdAt.
+    // Sub-millisecond reverse-ordered receipts: .000900Z BLOCKING at index 0 beats .000100Z PASS at index 1.
+    store[ISSUE] = [
+      { comment_id: "c-sub-later", created_at: "2026-11-20T09:00:00.000900Z", marker_version: "v2", payload: receipt({ artifact: passArt, verdict: "BLOCKING" }) },
+      { comment_id: "c-sub-earlier", created_at: "2026-11-20T09:00:00.000100Z", marker_version: "v2", payload: receipt({ artifact: passArt, verdict: "PASS" }) },
+    ];
+    const subMs = await gate(["check", "--issue", ISSUE, "--gates", "plan-review"]);
+    expect({ code: subMs.code, out: subMs.out }).toEqual({ code: 3, out: "plan-review\tblocking\tBLOCKING\n" });
+
+    // latestListingReceipts compares epoch ns directly and fails closed on unparseable createdAt; activeReplaces fails closed on unparseable recorded_at.
     const latestRes = latestListingReceipts(
       [
         { id: "c1", createdAt: "2026-11-20T10:00:00+02:00", version: "v2", payload: receipt({ artifact: passArt, verdict: "PASS" }) },
@@ -583,6 +592,38 @@ describe("check statuses", () => {
     expect(() =>
       latestListingReceipts([{ id: "c-bad-t", createdAt: "2026-11-20T09:00:00", version: "v2", payload: receipt({ artifact: passArt }) }], ISSUE),
     ).toThrow(GateFailure);
+    expect(() => activeReplaces([receipt({ artifact: passArt, recorded_at: "2026-11-20T09:00:00" }) as GateReceipt])).toThrow(GateFailure);
+
+    // Direct checkGates call with unparseable proseCutoverAt must fail closed (gate-contract-mismatch), never skip mode === "off" gates.
+    const { gatesEndpoint, readDoctrine } = await import("eris/gates-contract");
+    const ep = gatesEndpoint(`http://127.0.0.1:${server.port}`, LOGIN);
+    expect(ep.ok).toBe(true);
+    if (ep.ok) {
+      store[ISSUE] = [];
+      let err: GateFailure | undefined;
+      try {
+        await checkGates({
+          ep: ep.value,
+          issue: ISSUE,
+          gates: ["sdk-check"],
+          cwd: home,
+          g: liveGit({ HOME: home, PATH: process.env.PATH }),
+          out: () => {},
+          warn: () => {},
+          sleep: async () => {},
+          readRetry: { delaysMs: [], maxWaitMs: 0, sleep: async () => {}, jitter: () => 0 },
+          writeRetry: { delaysMs: [], maxWaitMs: 0, sleep: async () => {}, jitter: () => 0 },
+          doctrine: { file: "doctrine.md", read: () => readDoctrine("active: fast\n\n## fast\n\n```yaml\npolicy:\n  gates:\n    sdk-check: off\n```\n") },
+          applyModes: true,
+          proseCutoverAt: "2026-11-20T09:00:00",
+          now: new Date("2026-11-20T12:00:00Z"),
+        });
+      } catch (e) {
+        if (e instanceof GateFailure) err = e;
+        else throw e;
+      }
+      expect(err?.failure.slug).toBe("gate-contract-mismatch");
+    }
   });
 });
 
