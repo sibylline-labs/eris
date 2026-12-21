@@ -362,7 +362,7 @@ describe("check statuses", () => {
     id: "01HZX3K5Q8W2N4R6T8V0Y2B4D6",
     use_id: "01HZX3K5Q8W2N4R6T8V0Y2B4D7",
     root_id: "01HZX3K5Q8W2N4R6T8V0Y2B4D8",
-    scope: "sr:us:mandate:gate:skip?gate=plan-review&issue=ABC-7",
+    scope: `sr:us:mandate:gate:skip?gate=plan-review&work_ref=linear:${ISSUE}`,
     chain_digest: "A".repeat(43),
     attestation: "aa.bb.cc",
   };
@@ -383,6 +383,13 @@ describe("check statuses", () => {
     ["SKIPPED on a human grant", () => put(receipt({ verdict: "SKIPPED", authorized: "someone asked: skip it", reason: "not needed here" })), "skipped", "SKIPPED", 0],
     ["SKIPPED with no grant", () => put(receipt({ verdict: "SKIPPED", reason: "not needed here" })), "unauthorized-skip", "SKIPPED", 3],
     ["SKIPPED stamped with a mandate", () => put(receipt({ schema: "gate-receipt@v3", verdict: "SKIPPED", reason: "not needed here", mandate: stamp })), "skipped", "SKIPPED", 0],
+    [
+      "SKIPPED v3 with wrong-gate or legacy issue= mandate scope",
+      () => put(receipt({ schema: "gate-receipt@v3", verdict: "SKIPPED", reason: "not needed here", authorized: "alice asked: fallback", mandate: { ...stamp, scope: `sr:us:mandate:gate:skip?gate=plan-review&issue=${ISSUE}` } })),
+      "unauthorized-skip",
+      "SKIPPED",
+      3,
+    ],
     ["a doctrine SKIPPED with no doctrine to bear it out", () => put(receipt({ verdict: "SKIPPED", authorized: "doctrine:fast", reason: "posture turns it off" })), "doctrine-stale", "SKIPPED", 3],
     ["inline evidence that no longer matches its sha256", () => put(receipt({ evidence: [{ kind: "text", content: "edited", sha256: sha256Hex("orig") }] })), "bad-digest", "PASS", 3],
     [

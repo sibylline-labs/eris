@@ -55,12 +55,16 @@ export interface KnownActorsOptions {
     readonly reviewSkills?: ReadonlyArray<string> | undefined;
     /** When supplied, prior review-report receipts vouch into `reviewed` only if their effort meets the bar. */
     readonly requiredEffort?: GateReviewEffort | undefined;
+    /** When supplied, prior review-report receipts vouch into `reviewed` and `endorsed` only if `target.repo` matches (case-insensitive). */
+    readonly expectedRepo?: string | undefined;
+    /** When supplied, a passing receipt vouches into `humans` only when this predicate admits it (e.g. pre-cutover check). */
+    readonly humanGrantAllowed?: ((receipt: GateReceipt) => boolean) | undefined;
 }
 /**
  * The actors `issue`'s receipts vouch for on `gate`: each digest-verified review-report's reviewer,
  * with its findings, on a receipt for `gate` that independent reviewer recorded (satisfying any
- * supplied registered-skill / effort bar); each passing human-grant receipt's actor; and each
- * refuted blocking/major finding backed by a server-stamped direct-root (`id === root_id`)
+ * supplied registered-skill / effort / repository bar); each passing human-grant receipt's actor;
+ * and each refuted blocking/major finding backed by a server-stamped direct-root (`id === root_id`)
  * `review:endorse` `MandateStamp` on a passing independent `gate-receipt@v3` for `(issue, gate)`.
  */
 export declare function knownActors(issue: string, gate: string, receipts: ReadonlyArray<GateReceipt>, also?: KnownActors, opts?: KnownActorsOptions): KnownActors;

@@ -282,7 +282,7 @@ remediate PASS) exit 3; ok and pending exit 0.
                  is recorded. Refused with --unlock (omit --announce to observe
                  --unlock without writing)
   --effort       Minimum effort required of review-report@1 evidence
-                 (low, medium, high or max)
+                 (low, medium, high, xhigh or max)
   --head-sha     PR head commit sha to check review-report@1 targets (or --unlock) against
                  (default: checkout HEAD of the target repo)
   --diff-sha256  PR diff sha256 to check review-report@1 targets against
@@ -436,7 +436,7 @@ function impactOf(raw: string | undefined): GateUserImpact | undefined {
 
 function effortOf(raw: string | undefined): GateReviewEffort | undefined {
   if (raw === undefined) return undefined;
-  return (GATE_REVIEW_EFFORTS as readonly string[]).includes(raw) ? (raw as GateReviewEffort) : usage(`--effort ${raw}: not a review effort`, "Pass --effort low, medium, high or max.");
+  return (GATE_REVIEW_EFFORTS as readonly string[]).includes(raw) ? (raw as GateReviewEffort) : usage(`--effort ${raw}: not a review effort`, "Pass --effort low, medium, high, xhigh or max.");
 }
 
 const FILE_EVIDENCE = ["log", "test-run", "e2e", "review-report", "screenshot", "video"] as const;

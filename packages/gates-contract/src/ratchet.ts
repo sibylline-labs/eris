@@ -51,8 +51,8 @@ function diff(file: string, pointer: string, base: unknown, head: unknown, rows:
   if (isObject(base) && isObject(head)) {
     for (const k of [...new Set([...Object.keys(base), ...Object.keys(head)])].sort()) {
       const p = `${pointer}/${token(k)}`;
-      if (!(k in head)) gone(file, p, base[k], rows);
-      else if (!(k in base)) added(file, p, head[k], rows);
+      if (!Object.hasOwn(head, k)) gone(file, p, base[k], rows);
+      else if (!Object.hasOwn(base, k)) added(file, p, head[k], rows);
       else diff(file, p, base[k], head[k], rows);
     }
     return;

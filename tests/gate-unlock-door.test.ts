@@ -13,7 +13,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, setDefaultTimeou
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { gzipSync } from "node:zlib";
-import { gatesEndpoint, readDoctrine, RUNGS, sha256Hex } from "eris/gates-contract";
+import { gatesEndpoint, readDoctrine, RUNGS, sha256Hex, validateSurfacesYaml } from "eris/gates-contract";
 import { owedBy, targetChanges } from "../plugins/gate/burden";
 import { GateFailure } from "../plugins/gate/failure";
 import { gateHandler, type GateDeps } from "../plugins/gate/gate";
@@ -469,7 +469,7 @@ describe("checkUnlock merge: the door decides the bar", () => {
 
     // 2. Newly added surface setting one_way_unlock, ledger, or looser-than-default thresholds stays human-signed.
     for (const extra of [
-      '  billing:\n    paths: ["src/billing/**"]\n    one_way_unlock:\n      merge: []\n',
+      '  billing:\n    paths: ["src/billing/**"]\n    one_way_unlock:\n      merge: [posture-check]\n',
       '  billing:\n    paths: ["src/billing/**"]\n    ledger: ABC-99\n',
       '  billing:\n    paths: ["src/billing/**"]\n    severity_floor: critical\n',
       '  billing:\n    paths: ["src/billing/**"]\n    audit_ttl: 60d\n',
@@ -481,6 +481,18 @@ describe("checkUnlock merge: the door decides the bar", () => {
       const r = await unlock(d, { issue: [] });
       expect(r.rc, extra).toBe(3);
       expect(r.stdout, extra).toEndWith("@unlock\thuman\tmerge\n");
+    }
+
+    // 2b. Empty one_way_unlock arrays (`merge: []`, `deploy: []`, `effect: []`) fail schema decode (gate-surfaces-invalid).
+    for (const action of ["merge", "deploy", "effect"] as const) {
+      const yaml = REGISTRY(`  billing:\n    paths: ["src/billing/**"]\n    one_way_unlock:\n      ${action}: []\n`);
+      expect(validateSurfacesYaml(yaml).ok, `decode empty ${action}`).toBe(false);
+      const { d } = shop(REGISTRY(), (dir) => {
+        write(dir, ".claude/surfaces.yml", yaml);
+      });
+      const r = await unlock(d, { issue: [] });
+      expect(r.rc, `empty ${action}`).toBe(3);
+      expect(r.stderr, `empty ${action}`).toContain(`one_way_unlock.${action}`);
     }
 
     // 3. Newly created vocabulary file with zero class headings or non-class prose stays human-signed.
@@ -1507,12 +1519,12 @@ describe("checkUnlock merge: head-binding of define-future, user_impact, and sur
 describe("unlockBar qualifier union and judgeGate compound qualifiers", () => {
   // admits: algorithmic: unlockBar previously shadowed stricter posture review qualifiers by base name and judgeGate discarded compound qualifier tails via split(":"); qualifier grammar is runtime string parsing no type checks.
   it("unions stricter and unknown posture review qualifiers without shadowing while deduplicating covered bare or weaker effort gates", () => {
-    const bareSurf = { name: "auth", one_way_unlock: { merge: ["adversarial-review"] } };
+    const bareSurf = { name: "auth", one_way_unlock: { merge: ["adversarial-review"] as const } };
     expect(unlockBar(bareSurf, "merge", undefined, ["adversarial-review:high"]).gates).toEqual(["adversarial-review", "adversarial-review:high", "posture-check"]);
     expect(unlockBar(bareSurf, "merge", undefined, ["adversarial-review:clean"]).gates).toEqual(["adversarial-review", "adversarial-review:clean", "posture-check"]);
     expect(unlockBar(bareSurf, "merge", undefined, ["adversarial-review"]).gates).toEqual(["adversarial-review", "posture-check"]);
 
-    const lowSurf = { name: "auth", one_way_unlock: { merge: ["adversarial-review:low"] } };
+    const lowSurf = { name: "auth", one_way_unlock: { merge: ["adversarial-review:low"] as const } };
     expect(unlockBar(lowSurf, "merge", undefined, ["adversarial-review:high", "adversarial-review:clean"]).gates).toEqual([
       "adversarial-review:low",
       "adversarial-review:high",
@@ -1520,7 +1532,7 @@ describe("unlockBar qualifier union and judgeGate compound qualifiers", () => {
       "posture-check",
     ]);
 
-    const maxSurf = { name: "auth", one_way_unlock: { merge: ["adversarial-review:max"] } };
+    const maxSurf = { name: "auth", one_way_unlock: { merge: ["adversarial-review:max"] as const } };
     expect(unlockBar(maxSurf, "merge", undefined, ["adversarial-review", "adversarial-review:high"]).gates).toEqual(["adversarial-review:max", "posture-check"]);
     expect(unlockBar(maxSurf, "merge", undefined, ["adversarial-review:clean"]).gates).toEqual(["adversarial-review:max", "adversarial-review:clean", "posture-check"]);
     expect(unlockBar(maxSurf, "merge", undefined, ["adversarial-review:high:clean", "adversarial-review:clean:bogus"]).gates).toEqual([
@@ -1530,12 +1542,12 @@ describe("unlockBar qualifier union and judgeGate compound qualifiers", () => {
       "posture-check",
     ]);
 
-    const cleanSurf = { name: "auth", one_way_unlock: { merge: ["adversarial-review:clean"] } };
+    const cleanSurf = { name: "auth", one_way_unlock: { merge: ["adversarial-review:clean"] as const } };
     expect(unlockBar(cleanSurf, "merge", undefined, ["adversarial-review:low"]).gates).toEqual(["adversarial-review:clean", "adversarial-review:low", "posture-check"]);
 
-    const lrSurf = { name: "auth", one_way_unlock: { merge: ["linear-review"] } };
+    const lrSurf = { name: "auth", one_way_unlock: { merge: ["linear-review"] as const } };
     expect(unlockBar(lrSurf, "merge", undefined, ["linear-review:clean"]).gates).toEqual(["linear-review", "linear-review:clean", "posture-check"]);
-    const lrCleanSurf = { name: "auth", one_way_unlock: { merge: ["linear-review:clean"] } };
+    const lrCleanSurf = { name: "auth", one_way_unlock: { merge: ["linear-review:clean"] as const } };
     expect(unlockBar(lrCleanSurf, "merge", undefined, ["linear-review:max", "linear-review:clean:bogus"]).gates).toEqual([
       "linear-review:clean",
       "linear-review:max",

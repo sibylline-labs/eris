@@ -6,7 +6,7 @@
  */
 
 import { createHash } from "node:crypto";
-import { CLASS_HEADING, classIds } from "./review-report";
+import { CLASS_HEADING, classIds, effortMeets, GATE_REVIEW_EFFORTS, type GateReviewEffort, scanOutsideFences } from "./review-report";
 import { AUDIT_TTL, DEFAULT_AUDIT_TTL, DEFAULT_CHANGE_BUDGET, DEFAULT_SEVERITY_FLOOR, SEVERITY_FLOORS, type SurfaceEntry, type SurfacesFile, UNLOCK_ACTIONS } from "./surfaces";
 import { classifyRatchets, type RatchetSide } from "./ratchet";
 import { vocabularyPath } from "./surfaces-eval";
@@ -52,8 +52,8 @@ export function contentTag(f: FileState | Uint8Array): string {
   return contentTag(new TextEncoder().encode(f.text));
 }
 
-/** The effort qualifiers of an unlock gate, weakest first. */
-export const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
+/** The effort qualifiers of an unlock gate, weakest first (shared with `GATE_REVIEW_EFFORTS` and `ROUTING_EFFORTS`). */
+export const EFFORTS = GATE_REVIEW_EFFORTS;
 
 const ABSENT: FileState = { kind: "absent" };
 
@@ -95,17 +95,14 @@ function splitGate(token: string): { name: string; q: string | undefined } {
   return i === -1 ? { name: token, q: undefined } : { name: token.slice(0, i), q: token.slice(i + 1) };
 }
 
-const effortRank = (q: string | undefined): number => (q === undefined ? -1 : (EFFORTS as readonly string[]).indexOf(q));
-
 /** Head keeps a base gate: the same token, or the same gate at an effort no lower. */
 function gateKept(base: string, head: readonly string[]): boolean {
   if (head.includes(base)) return true;
   const b = splitGate(base);
-  const rb = effortRank(b.q);
-  if (rb < 0) return false;
+  if (b.q === undefined) return false;
   return head.some((t) => {
     const h = splitGate(t);
-    return h.name === b.name && effortRank(h.q) >= rb;
+    return h.name === b.name && h.q !== undefined && effortMeets(h.q as GateReviewEffort, b.q as GateReviewEffort);
   });
 }
 
@@ -159,15 +156,13 @@ export function classifySurface(name: string, base: SurfaceEntry, head: SurfaceE
   return rows;
 }
 
-/** The `#` and `##` heading lines outside fenced blocks: in an appended tail each must open a class. */
-function topHeadings(markdown: string): string[] {
-  const out: string[] = [];
-  let fenced = false;
-  for (const line of markdown.split("\n")) {
-    if (/^(```|~~~)/.test(line)) fenced = !fenced;
-    else if (!fenced && /^#{1,2}(?:[ \t]|$)/.test(line)) out.push(line);
-  }
-  return out;
+/** The `#` / `##` (ATX and Setext) heading lines outside CommonMark fenced blocks, plus whether a fence remained unclosed. */
+function topHeadings(markdown: string): { readonly headings: string[]; readonly unclosed: boolean } {
+  const scan = scanOutsideFences(markdown);
+  return {
+    headings: [...scan.outside.filter((line) => /^ {0,3}#{1,2}(?:[ \t]|$)/.test(line)), ...scan.setextHeadings],
+    unclosed: scan.unclosed,
+  };
 }
 
 const normalise = (t: string): string => t.replace(/\r\n/g, "\n").replace(/\n+$/, "");
@@ -176,18 +171,31 @@ const normalise = (t: string): string => t.replace(/\r\n/g, "\n").replace(/\n+$/
 export function classifyClasses(base: FileState, head: FileState): { verdict: MonotoneVerdict; detail: string } {
   const wide = (why: string) => ({ verdict: "wider" as const, detail: `${why} (head ${contentTag(head)})` });
   if (base.kind === "symlink" || head.kind === "symlink") return wide("a symlink (its target is not compared)");
-  if (base.kind === "absent") return head.kind === "absent" ? { verdict: "same", detail: "absent" } : { verdict: "tighter", detail: `added (${classIds(normalise(head.text)).join(",") || "no classes"})` };
+  if (base.kind === "absent") {
+    if (head.kind === "absent") return { verdict: "same", detail: "absent" };
+    const normHead = normalise(head.text);
+    if (scanOutsideFences(normHead).unclosed) return wide("unclosed fenced block");
+    const ids = classIds(normHead);
+    const dup = ids.filter((id, i) => ids.indexOf(id) !== i);
+    if (dup.length > 0) return wide(`duplicate class ${[...new Set(dup)].join(",")}`);
+    return { verdict: "tighter", detail: `added (${ids.join(",") || "no classes"})` };
+  }
   if (head.kind === "absent") return wide("deleted");
   const b = normalise(base.text);
   const h = normalise(head.text);
   if (b === h) return { verdict: "same", detail: "unchanged" };
   if (b !== "" && !h.startsWith(`${b}\n`)) return wide("base text changed (not addition-only)");
+  if (b !== "" && scanOutsideFences(b).unclosed) return wide("base ends with an unclosed fenced block");
   const tail = (b === "" ? h : h.slice(b.length + 1)).replace(/^\n+/, "");
-  if (!CLASS_HEADING.test(tail.split("\n", 1)[0] ?? "") || topHeadings(tail).some((l) => !CLASS_HEADING.test(l))) return wide("text added outside a new class section");
+  const tailScan = topHeadings(tail);
+  if (tailScan.unclosed) return wide("unclosed fenced block in appended tail");
+  if (!CLASS_HEADING.test(tail.split("\n", 1)[0] ?? "") || tailScan.headings.some((l) => !CLASS_HEADING.test(l))) return wide("text added outside a new class section");
   const all = classIds(h);
   const dup = all.filter((id, i) => all.indexOf(id) !== i);
   if (dup.length > 0) return wide(`duplicate class ${[...new Set(dup)].join(",")}`);
-  return { verdict: "tighter", detail: `classes added ${classIds(tail).join(",")}` };
+  const addedIds = classIds(tail);
+  if (addedIds.length === 0) return wide("no class added");
+  return { verdict: "tighter", detail: `classes added ${addedIds.join(",")}` };
 }
 
 const NO_RATCHETS: RatchetSide = { declared: [], files: new Map() };

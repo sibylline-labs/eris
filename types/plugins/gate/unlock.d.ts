@@ -142,6 +142,8 @@ export interface UnlockInput {
     readonly action: UnlockAction;
     /** The PR's base ref or sha: the bar's registry is read at the merge-base of it and HEAD. */
     readonly base: string;
+    /** Expected `<owner>/<repo>` slug (e.g. from GitHub `pull_request.base.repo.full_name`); must agree with `origin` when both exist. */
+    readonly repo?: string | undefined;
     /** The PR head the receipts must be bound to: omitted defaults to the checkout's HEAD. */
     readonly headSha?: string | undefined;
     /** The pull request number: verifies HEAD matches the PR head via `gh` (unless `prHeadVerified` is set by a trusted CI event alongside `headSha`), binds `linear-review` receipts to this PR, and names it in dispatch rows (`<N>` when absent). */

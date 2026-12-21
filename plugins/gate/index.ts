@@ -310,7 +310,7 @@ const ROWS = {
       v("--pr", "Also read the open blocking asks bound to this pull request; with --unlock, verify HEAD matches the PR head and name it in a linear-review dispatch", "N"),
       b("--asks", "Print the open blocking asks bound to the issue"),
       b("--dry-run", "Print the skips a profile would record and record nothing"),
-      v("--effort", "The least review effort a report must record", "low|medium|high|max"),
+      v("--effort", "The least review effort a report must record", "low|medium|high|xhigh|max"),
       v("--head-sha", "The commit a review report's target must match", "sha"),
       v("--diff-sha256", "The diff digest a review report's target must match", "sha256"),
       v("--unlock", "Check that a one-way action is unlocked or human-signed", "merge|deploy|effect"),
@@ -320,7 +320,7 @@ const ROWS = {
       b("--announce", "Record idempotent unlocked-<action> receipts on each crossed ledger"),
     ],
     usage:
-      "--issue <KEY> (--gates <a,b,...> | --profile <name> [--profiles <file>] | --unlock merge|deploy|effect [--base <ref>] [--head-sha <sha>] [--registry <file>] [--target <owner/repo>] [--effect-kind <kind>] [--announce]) [--doctrine <file>] [--ladder <file>] [--expect <comment-id,...>] [--ids] [--burden <rubric.yaml> --base <ref>] [--base <ref>] [--pr <N>] [--asks] [--dry-run] [--effort low|medium|high|max] [--head-sha <sha>] [--diff-sha256 <sha256>]",
+      "--issue <KEY> (--gates <a,b,...> | --profile <name> [--profiles <file>] | --unlock merge|deploy|effect [--base <ref>] [--head-sha <sha>] [--registry <file>] [--target <owner/repo>] [--effect-kind <kind>] [--announce]) [--doctrine <file>] [--ladder <file>] [--expect <comment-id,...>] [--ids] [--burden <rubric.yaml> --base <ref>] [--base <ref>] [--pr <N>] [--asks] [--dry-run] [--effort low|medium|high|xhigh|max] [--head-sha <sha>] [--diff-sha256 <sha256>]",
   },
   "surface lock": {
     summary: "Stop a surface from unlocking any one-way action: a human write, recorded on the surface's ledger issue",

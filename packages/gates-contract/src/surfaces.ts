@@ -53,9 +53,9 @@ const unlockFor = (action: string, what: string) =>
   });
 
 export const OneWayUnlock = Schema.Struct({
-  merge: Schema.optionalKey(Schema.Array(UnlockGate).annotate(unlockFor("merge", "merge a one-way change"))),
-  deploy: Schema.optionalKey(Schema.Array(UnlockGate).annotate(unlockFor("deploy", "deploy a one-way change"))),
-  effect: Schema.optionalKey(Schema.Array(UnlockGate).annotate(unlockFor("effect", "run a one-way side effect"))),
+  merge: Schema.optionalKey(Schema.NonEmptyArray(UnlockGate).annotate(unlockFor("merge", "merge a one-way change"))),
+  deploy: Schema.optionalKey(Schema.NonEmptyArray(UnlockGate).annotate(unlockFor("deploy", "deploy a one-way change"))),
+  effect: Schema.optionalKey(Schema.NonEmptyArray(UnlockGate).annotate(unlockFor("effect", "run a one-way side effect"))),
 });
 export type OneWayUnlock = typeof OneWayUnlock.Type;
 

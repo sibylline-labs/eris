@@ -13,9 +13,11 @@ import {
   computeGatesBundleSha,
   decodeReviewReport,
   deriveReviewPass,
+  EFFORTS,
   effortMeets,
   extractReviewEndorseFinding,
   formatReviewReport,
+  GATE_REVIEW_EFFORTS,
   GATE_REVIEW_REPORT_SCHEMA,
   type GateMandateStamp,
   type GateReviewFinding,
@@ -27,11 +29,14 @@ import {
   isNonReviewerActor,
   isSessionActor,
   isSubagentActor,
+  isValidTargetRepo,
   parseReviewReport,
+  ROUTING_EFFORTS,
   reviewEndorseScope,
   reviewReceiptBindingFailure,
   reviewReportDigest,
   sameActor,
+  scanOutsideFences,
   sha256Hex,
   skillDigest,
   staleness,
@@ -424,6 +429,114 @@ describe("pure review-report@1 parsing, digest, and derivation", () => {
         known: { reviewed: [{ actor: "session:reviewer-1", findings: [raised] }], humans: [] },
       }),
     ).toEqual({ pass: true, verdict: "PASS" });
+  });
+
+  // admits: algorithmic: effortMeets must fail closed on unknown effort ranks (never 0 >= -1) and share one source of truth with EFFORTS and ROUTING_EFFORTS including xhigh.
+  it("fails closed in effortMeets on unknown effort ranks and unifies GATE_REVIEW_EFFORTS, EFFORTS, and ROUTING_EFFORTS", () => {
+    expect(GATE_REVIEW_EFFORTS).toBe(ROUTING_EFFORTS);
+    expect(EFFORTS).toBe(GATE_REVIEW_EFFORTS);
+    expect([...GATE_REVIEW_EFFORTS]).toEqual(["low", "medium", "high", "xhigh", "max"]);
+
+    expect(effortMeets("xhigh", "high")).toBe(true);
+    expect(effortMeets("high", "xhigh")).toBe(false);
+    expect(effortMeets("max", "xhigh")).toBe(true);
+    expect(effortMeets("low", "unknown" as never)).toBe(false);
+    expect(effortMeets("unknown" as never, "low")).toBe(false);
+    expect(effortMeets("unknown" as never, "unknown" as never)).toBe(false);
+    expect(deriveReviewPass(makeReport({ effort: "high" }), { requiredEffort: "xhigh" })).toMatchObject({
+      pass: false,
+      status: "blocking",
+      reason: "insufficient-effort",
+    });
+    expect(deriveReviewPass(makeReport({ effort: "xhigh" }), { requiredEffort: "xhigh" })).toEqual({ pass: true, verdict: "PASS" });
+    expect(deriveReviewPass(makeReport({ effort: "low" }), { requiredEffort: "bogus" as never })).toMatchObject({
+      pass: false,
+      status: "blocking",
+      reason: "insufficient-effort",
+    });
+  });
+
+  // admits: algorithmic: target.repo must validate <owner>/<repo> slugs at schema decode and runtime, and deriveReviewPass must reject expectedRepo mismatches case-insensitively.
+  it("validates target.repo slugs at schema decode and runtime and rejects expectedRepo mismatches", () => {
+    for (const okRepo of ["o/r", "example-org/example-repo", "acme/.github", "Org_1/repo.name-2"]) {
+      expect(isValidTargetRepo(okRepo), okRepo).toBe(true);
+      expect(decodeReviewReport(makeReport({ target: { ...makeReport().target, repo: okRepo } }))._tag, okRepo).toBe("Success");
+    }
+    for (const badRepo of ["", "bare", "a/b/c", "../../evil", "org/..", "org/.", "org/-repo", "-org/repo", ".org/repo", "org/repo with space", "org/repo\nslug: x"]) {
+      expect(isValidTargetRepo(badRepo), JSON.stringify(badRepo)).toBe(false);
+      expect(decodeReviewReport(makeReport({ target: { ...makeReport().target, repo: badRepo } }))._tag, JSON.stringify(badRepo)).toBe("Failure");
+      expect(deriveReviewPass(makeReport({ target: { ...makeReport().target, repo: badRepo } }))).toMatchObject({
+        pass: false,
+        status: "blocking",
+        reason: "repo-mismatch",
+      });
+    }
+    const rep = makeReport({ target: { ...makeReport().target, repo: "Example-Org/Example-Repo" } });
+    expect(deriveReviewPass(rep, { expectedRepo: "example-org/example-repo" })).toEqual({ pass: true, verdict: "PASS" });
+    expect(deriveReviewPass(rep, { expectedRepo: "other-org/example-repo" })).toMatchObject({
+      pass: false,
+      status: "blocking",
+      reason: "repo-mismatch",
+    });
+    expect(deriveReviewPass(rep, { expectedRepo: "not-a-slug" })).toMatchObject({
+      pass: false,
+      status: "blocking",
+      reason: "repo-mismatch",
+    });
+
+    // knownActors must not vouch reviewers or v3 review:endorse stamps from receipts targeting another repository.
+    const foreignFinding = makeFinding({ id: "item-1", status: "refuted", raised_by: "session:reviewer-1", refuted_by: "session:rev-foreign" });
+    const foreignRep = makeReport({
+      target: { ...makeReport().target, repo: "other-org/unrelated-repo" },
+      reviewer: { ...makeReport().reviewer, actor: "session:rev-foreign" },
+      findings: [foreignFinding],
+    });
+    const rootId = "01JZ8K3M4N5P6Q7R8S9T0V1W9R";
+    const foreignV3 = {
+      schema: "gate-receipt@v3" as const,
+      gate: "adversarial-review",
+      issue: ISSUE,
+      verdict: "PASS" as const,
+      artifact: { _tag: "file" as const, path: "/tmp/x.md", sha256: "0".repeat(64) },
+      actor: "session:rev-foreign",
+      evidence: [{ kind: "review-report" as const, name: "f.md", report: foreignRep, sha256: reviewReportDigest(foreignRep) }],
+      recorded_at: "2026-11-20T09:00:00.000Z",
+      mandate: {
+        id: rootId,
+        use_id: "01JZ8K3M4N5P6Q7R8S9T0V1W91",
+        root_id: rootId,
+        scope: `sr:us:mandate:review:endorse?finding=item-1&work_ref=linear:${ISSUE}`,
+        chain_digest: "A".repeat(43),
+        attestation: "aa.bb.cc",
+      },
+    };
+    const filteredKnown = knownActors(ISSUE, "adversarial-review", [foreignV3], undefined, { expectedRepo: "example-org/example-repo" });
+    expect(filteredKnown.reviewed).toEqual([]);
+    expect(filteredKnown.endorsed).toBeUndefined();
+    const matchedKnown = knownActors(ISSUE, "adversarial-review", [foreignV3], undefined, { expectedRepo: "other-org/unrelated-repo" });
+    expect(matchedKnown.reviewed).toHaveLength(1);
+    expect(matchedKnown.endorsed).toHaveLength(1);
+  });
+
+  // admits: algorithmic: CommonMark §4.5 fenced code block parsing (mismatched fence chars, fence lengths, 0-3 vs 4 space indentation, inline backticks, non-closing info strings, unclosed fences) is a parser state machine no type or lint holds.
+  it("tracks CommonMark fence character, length, indentation, info strings, and unclosed blocks in classIds and scanOutsideFences", () => {
+    // Mismatched fence chars (``` vs ~~~) must not desynchronize.
+    const mismatched = ["## AU1 — One", "```md", "~~~", "## AU2 — Inside backtick fence", "```", "## AU3 — After backtick fence"].join("\n");
+    expect(classIds(mismatched)).toEqual(["AU1", "AU3"]);
+
+    // 4-backtick fence ignores inner 3-backtick line and closes only at >= 4 backticks.
+    const lengths = ["## AU1 — One", "````md", "```", "## AU2 — Still inside", "````", "## AU3 — Outside"].join("\n");
+    expect(classIds(lengths)).toEqual(["AU1", "AU3"]);
+
+    // 3-space indented fence opens/closes; 4-space indented backticks are not a fence.
+    const indented = ["## AU1 — One", "   ```md", "## AU2 — Inside 3-space fence", "   ```   ", "    ```md", "## AU3 — Outside 4-space code"].join("\n");
+    expect(classIds(indented)).toEqual(["AU1", "AU3"]);
+
+    // Inline code on a line (backtick inside backtick info string) is not an opening fence; closing fence with info string does not close.
+    const infoRules = ["## AU1 — One", "```inline```", "## AU2 — Not fenced", "```md", "```ts", "## AU3 — Still inside unclosed"].join("\n");
+    const scanned = scanOutsideFences(infoRules);
+    expect(scanned.unclosed).toBe(true);
+    expect(classIds(infoRules)).toEqual(["AU1", "AU2"]);
   });
 });
 
@@ -1396,7 +1509,7 @@ describe("gate record --review-report, gate check, and gatePlugin({ reviews }) s
     // Wrong surface/vocabulary on the report fails as wrong-surface (remove door-signoff so unlock fails visibly).
     store[ISSUE] = store[ISSUE]!.filter((r) => (r.payload as { gate: string }).gate !== "door-signoff");
 
-    // Misspelled/uncloned target.repo on the review-report fails closed as unresolved on unlock even though headSha matches (never skips diff binding).
+    // Mismatched target.repo on the review-report fails closed as blocking (repo-mismatch) on unlock even though headSha matches (and even if another repo were cloned locally).
     const bogusRepoRep = makeReport({ target: { repo: "example-org/misspelled-repo", pr: 9, head_sha: headSha, diff_sha256: "0".repeat(64) } });
     seed(ISSUE, {
       gate: "adversarial-review",
@@ -1426,7 +1539,8 @@ describe("gate record --review-report, gate check, and gatePlugin({ reviews }) s
       else throw e;
     }
     expect(bogusErr?.failure.slug).toBe("gate-unlock-human");
-    expect(bogusOut).toContain("adversarial-review:high\tunresolved\tPASS");
+    expect(bogusErr?.failure.what).toContain("does not match expected repo");
+    expect(bogusOut).toContain("adversarial-review:high\tblocking\tPASS");
 
     const wrongSurf = makeReport({ target: { repo: slug, pr: 9, head_sha: headSha, diff_sha256: prDiffSha }, surface: "other" });
     seed(ISSUE, {

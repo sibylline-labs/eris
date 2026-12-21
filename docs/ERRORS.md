@@ -1994,7 +1994,7 @@ untracked PRs sets `untracked_prs` to `warn` or `allow` in its Gates settings
 
 ### gate-ci-bot-surface
 
-`eris gate ci` ran the surfaces leg for an untracked pull request (no issue key, and an allowlisted
+`eris gate ci` ran the surfaces and monotone legs for an untracked pull request (no issue key, and an allowlisted
 bot author or `untracked_prs: warn|allow`), and the PR's merge-base diff changes a path on a
 registered surface, at the fork's registry or the head's, or the registry itself; the
 `@surface-path` rows name each. A surface change needs an issue so the ticketed legs (profile,
@@ -2056,8 +2056,10 @@ again; strictly-tighter governance diffs print `@governance` and `@monotone` wit
 sign-off on their own while still honouring surface locks, `signoff.two-way: human`, readable
 doctrine, and hard rules). A `door-signoff` on the issue that
 does not hold is named too: `stale-head` (recorded before a later code push, on a commit that is not
-its ancestor, or over a file artifact), `wrong-action` (no `door: merge` evidence line), or no human
-grant. When `adversarial-review` has no receipt bound to the head on a one-way merge, stdout prints a
+its ancestor, or over a file artifact), `wrong-action` (no `door: merge` evidence line),
+`prose-grant-retired` (un-stamped prose created at or after `prose_cutover_at`),
+`mandate-scope-mismatch` (a v3 stamp whose scope does not match `door:signoff` for the action and
+issue), or no human grant. When `adversarial-review` has no receipt bound to the head on a one-way merge, stdout prints a
 `@dispatch` row with the loop launch command. A human signs off at the PR head (the note or plan must
 be committed and pushed on the PR branch) with `eris gate record door-signoff --issue <KEY> --verdict
 PASS --artifact <committed-note-on-pr-branch> --evidence "door: merge" --authorized "<name> asked:

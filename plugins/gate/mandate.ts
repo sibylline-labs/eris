@@ -17,15 +17,14 @@
 
 import * as Redacted from "effect/Redacted";
 import {
-  canonicalMandateScope,
   extractReviewEndorseFinding,
-  GATE_NAME,
+  GATE_SKIP_VERB,
   type GateActor,
   type GateReviewFinding,
   type GateReviewReport,
   type GateVerdict,
+  gateSkipScope,
   independenceFailure,
-  ISSUE_KEY,
   MANDATE_SESSION_RE,
   type MandateHandle,
   parseMandateHandle,
@@ -36,7 +35,7 @@ import { readEnv } from "../../src/cli/plugin";
 import { precondition } from "./failure";
 
 /** The authority verb `eris gate skip --mandate` presents. */
-export const MANDATE_VERB = "gate:skip";
+export const MANDATE_VERB = GATE_SKIP_VERB;
 /** The authority verb `eris gate record --review-report --mandate` presents. */
 export const MANDATE_RECORD_VERB = REVIEW_ENDORSE_VERB;
 /** The env var a session hands its handle in when it passes no `--mandate` (and no `--authorized`). */
@@ -44,8 +43,7 @@ export const MANDATE_ENV = "ERIS_MANDATE";
 
 /** Canonical mandate scope for skipping `gate` on `issue`, or null when the target cannot form one. */
 export function mandateScope(gate: string, issue: string): string | null {
-  if (!GATE_NAME.test(gate) || !ISSUE_KEY.test(issue)) return null;
-  return canonicalMandateScope(`sr:us:mandate:${MANDATE_VERB}?gate=${gate}&work_ref=linear:${issue}`);
+  return gateSkipScope(gate, issue);
 }
 
 function parseValidatedHandle(raw: string): MandateHandle {

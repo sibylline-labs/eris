@@ -165,7 +165,7 @@ export declare const GateEvidence: Schema.Union<readonly [Schema.Struct<{
             readonly diff_sha256: Schema.String;
         }>;
         readonly surface: Schema.String;
-        readonly effort: Schema.Literals<readonly ["low", "medium", "high", "max"]>;
+        readonly effort: Schema.Literals<readonly ["low", "medium", "high", "xhigh", "max"]>;
         readonly reviewer: Schema.Struct<{
             readonly actor: Schema.String;
             readonly model: Schema.String;
@@ -287,7 +287,7 @@ export declare const GateReceiptV2: Schema.Struct<{
                 readonly diff_sha256: Schema.String;
             }>;
             readonly surface: Schema.String;
-            readonly effort: Schema.Literals<readonly ["low", "medium", "high", "max"]>;
+            readonly effort: Schema.Literals<readonly ["low", "medium", "high", "xhigh", "max"]>;
             readonly reviewer: Schema.Struct<{
                 readonly actor: Schema.String;
                 readonly model: Schema.String;
@@ -326,10 +326,18 @@ export declare const GateReceiptV2: Schema.Struct<{
     readonly recorded_at: Schema.String;
 }>;
 export type GateReceiptV2 = typeof GateReceiptV2.Type;
+/** The Mandate verb covering `SKIPPED` gate receipts (`gate:skip`). */
+export declare const GATE_SKIP_VERB = "gate:skip";
+/** The Mandate verb covering human door sign-offs and stale-review acceptance (`door:signoff`, `role_eligible: false`). */
+export declare const DOOR_SIGNOFF_VERB = "door:signoff";
 /** A harness session id (`session:<id>` or bare runtime id) a mandate can bind to. */
 export declare const MANDATE_SESSION_RE: RegExp;
 /** Parse `raw` as a mandate scope and return its canonical form (`sr:us:mandate:<domain>:<action>[?k=v(&k=v)*]`, keys sorted, at most 16, no handle-shaped value), or null. */
 export declare function canonicalMandateScope(raw: unknown): string | null;
+/** Canonical `gate:skip` mandate scope for skipping `gate` on `issue`, or `null` when invalid. */
+export declare function gateSkipScope(gate: string, issue: string): string | null;
+/** Canonical `door:signoff` mandate scope for signing off `door` on `issue`, or `null` when invalid. */
+export declare function doorSignoffScope(door: string, issue: string): string | null;
 /** The mandate use the gateway stamped a v3 receipt with: public ids, digests and the signed attestation only. */
 export declare const GateMandateStamp: Schema.Struct<{
     readonly id: Schema.String;
@@ -432,7 +440,7 @@ export declare const GateReceiptV3: Schema.Struct<{
                 readonly diff_sha256: Schema.String;
             }>;
             readonly surface: Schema.String;
-            readonly effort: Schema.Literals<readonly ["low", "medium", "high", "max"]>;
+            readonly effort: Schema.Literals<readonly ["low", "medium", "high", "xhigh", "max"]>;
             readonly reviewer: Schema.Struct<{
                 readonly actor: Schema.String;
                 readonly model: Schema.String;
@@ -519,6 +527,30 @@ export declare function parseTimestampMs(raw: string): number | null;
  * for exact chronological ordering, or `null` when invalid.
  */
 export declare function parseTimestampNs(raw: string): bigint | null;
+/**
+ * Whether an instant `at` falls at or after an org's `cutover` instant (strict explicit-timezone
+ * ISO-8601 UTC epoch ns). Returns `false` when `cutover` is absent; fails closed (`true`) when
+ * `cutover` is set and either `at` or `cutover` does not parse.
+ */
+export declare function isAtOrAfterCutover(at: string, cutover: string | undefined): boolean;
+/**
+ * Whether `receipt` is a server-stamped `gate-receipt@v3` carrying a structurally valid
+ * `MandateStamp` matching canonical `expected.scope` (and `expected.issue` when supplied, plus
+ * direct-root `id === root_id` when `expected.directRootOnly` is true). Fails closed on null/non-object
+ * receipts or stamps, non-canonical expected scopes, issue mismatch, non-string or inherited fields,
+ * malformed stamp fields, or scope mismatch.
+ */
+export declare function hasValidMandateStamp(receipt: GateReceipt, expected: {
+    readonly scope: string | null;
+    readonly issue?: string | undefined;
+    readonly directRootOnly?: boolean | undefined;
+}): boolean;
+/** Whether `receipt` is a `SKIPPED` receipt carrying a server-stamped v3 `gate:skip` `MandateStamp` matching `(receipt.gate, expectedIssue ?? receipt.issue)`. */
+export declare function hasValidSkipMandateStamp(receipt: GateReceipt, expectedIssue?: string): boolean;
+/** Whether `receipt` is a `PASS`/`AMENDED` receipt carrying a server-stamped v3 `door:signoff` `MandateStamp` matching `(door, expectedIssue ?? receipt.issue)`. */
+export declare function hasValidDoorSignoffStamp(receipt: GateReceipt, door: string, expectedIssue?: string, opts?: {
+    readonly directRootOnly?: boolean | undefined;
+}): boolean;
 /** A structured listing row whose `createdAt` parsed to UTC epoch ms/ns and whose payload decoded as a receipt. */
 export interface DecodedListedReceipt {
     readonly receipt: GateReceipt;

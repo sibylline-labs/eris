@@ -15,15 +15,15 @@
 
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { resolve } from "node:path";
+import { posix, resolve } from "node:path";
 import { activePosture, type ContractFailure, fetchResolvedPolicy, gateProfilesOf, type GatesEndpoint, invalidDoctrine, type RetryOpts } from "eris/gates-contract";
 import { readArgs, type VerbContext } from "../../src/cli/plugin";
 import { checkGates } from "./check";
 import { decideCi, decodeEvent, eventInvalid, getOnlyFetch, issueKeyFrom, issueMissing, postureFromBundle, type PullRequestEvent, untrackedSurface, type WriteRefusal, writeRefused } from "./ci";
 import { GateFailure, stop, unwrap } from "./failure";
-import { changedPaths, type Git, liveGit, memoReads, mergeBase, originSlug, repoRoot } from "./git";
+import { type Git, liveGit, memoReads, mergeBase, originSlug, repoRoot } from "./git";
 import plugin, { type GateDefaults } from "./index";
-import { judgeMonotone } from "./monotone";
+import { changedBetween, judgeMonotone } from "./monotone";
 import { matchSurfaces, surfacesInvalid } from "./registry";
 import { type StoreOptions, storeEndpoint } from "./store";
 import { checkUnlock, humanSignoff, registryAt } from "./unlock";
@@ -62,9 +62,11 @@ nothing is recorded. Prints '@policy\\t<bundle_sha>\\t<active posture>',
               surface, else a human door-signoff bound to the head that
               carries 'door: merge'
   A PR with no key: an author on settings.ci.bot_allowlist, or untracked_prs
-  warn (a WARN line) or allow, runs the surfaces leg, which fails
+  warn (a WARN line) or allow, runs the surfaces and monotone legs, failing
   (gate-ci-bot-surface) when its merge-base diff touches a registered surface
-  or the registry; untracked_prs block fails (gate-issue-missing).
+  or the registry, and (gate-monotone-wider) when any monotone-governed file
+  (registry, vocabularies, review skills, or eris.yaml ratchets) widens;
+  untracked_prs block fails (gate-issue-missing).
 
   --event      The pull_request event JSON (default $GITHUB_EVENT_PATH)
   --registry   The surfaces registry, repo-relative (default .claude/surfaces.yml)
@@ -99,7 +101,7 @@ async function surfacesLeg(g: Git, cwd: string, registry: string, registryExplic
   const fork = await mergeBase(g, top, base.sha, head.sha);
   if (fork === null) return unresolved(`no merge-base of base ${base.sha.slice(0, 12)} and head ${head.sha.slice(0, 12)} in this checkout`);
   // A commit range, never the worktree: a pull_request checkout is the merge commit.
-  const changed = await changedPaths(g, top, `${fork}..${head.sha}`);
+  const changed = await changedBetween(g, top, fork, head.sha);
   if (changed === null) return unresolved("git could not list the PR's changes");
   const baseReg = await registryAt(g, top, fork, registry);
   const headReg = await registryAt(g, top, head.sha, registry);
@@ -107,7 +109,8 @@ async function surfacesLeg(g: Git, cwd: string, registry: string, registryExplic
     surfacesInvalid(registry, "does not exist at merge-base or head (explicit --registry must name a file)");
   }
   const sides = [baseReg, headReg];
-  const hits = new Set(changed.filter((p) => p === registry));
+  const normRegistry = posix.normalize(registry);
+  const hits = new Set(changed.filter((p) => p === normRegistry));
   for (const reg of sides) if (reg !== null) for (const s of matchSurfaces(reg, changed)) for (const f of s.matched_files) hits.add(f);
   const sorted = [...hits].sort();
   for (const f of sorted) out(`@surface-path\t${f}`);
@@ -140,7 +143,18 @@ export async function runCi(args: string[], ctx: VerbContext, defaults: GateDefa
   const pr = ev.pull_request;
   const { key, from } = issueKeyFrom(pr.head.ref, pr.title);
   const g = memoReads(liveGit(ctx.env));
-  const repo = pr.base.repo?.full_name ?? (await originSlug(g, cwd)) ?? undefined;
+  const localOrigin = await originSlug(g, cwd);
+  const eventRepo = pr.base.repo?.full_name;
+  if (eventRepo !== undefined && localOrigin !== null && eventRepo.toLowerCase() !== localOrigin.toLowerCase()) {
+    stop({
+      slug: "gate-unlock-unresolved",
+      what: `pull_request base repo ${eventRepo} does not match checkout origin ${localOrigin}`,
+      fix: "Check out the PR's own repository before running 'eris gate ci'.",
+      docs: "docs/ERRORS.md#gate-unlock-unresolved",
+      exit: 3,
+    });
+  }
+  const repo = eventRepo ?? localOrigin ?? undefined;
   const policy = await fetchResolvedPolicy(ep, { issue: key ?? undefined, repo });
   held();
   const pulled = unwrap(policy);
@@ -157,8 +171,39 @@ export async function runCi(args: string[], ctx: VerbContext, defaults: GateDefa
   if (route.kind === "missing") return issueMissing(pr.head.ref, pr.title);
   if (route.kind === "untracked") {
     if (route.warn !== null) warn(route.warn);
-    await surfacesLeg(g, cwd, registry, registryExplicit, ev, out);
-    out("@ci\tsurfaces\tpass");
+    const untrackedLegs: Record<"surfaces" | "monotone", () => Promise<unknown>> = {
+      surfaces: () => surfacesLeg(g, cwd, registry, registryExplicit, ev, out),
+      monotone: () =>
+        judgeMonotone({
+          cwd,
+          base: pr.base.sha,
+          headRev: pr.head.sha,
+          registry,
+          registryExplicit,
+          g,
+          out: (l) => out(`@monotone\t${l}`),
+          err: warn,
+        }),
+    };
+    let first: ContractFailure | undefined;
+    for (const leg of ["surfaces", "monotone"] as const) {
+      if (!route.legs.includes(leg)) {
+        out(`@ci\t${leg}\tskipped`);
+        continue;
+      }
+      let failed: ContractFailure | undefined;
+      try {
+        await untrackedLegs[leg]();
+      } catch (e) {
+        if (!(e instanceof GateFailure)) throw e;
+        failed = e.failure;
+      }
+      held();
+      out(`@ci\t${leg}\t${failed === undefined ? "pass" : "fail"}`);
+      first ??= failed;
+    }
+    held();
+    if (first !== undefined) stop(first);
     return 0;
   }
 
@@ -203,7 +248,7 @@ export async function runCi(args: string[], ctx: VerbContext, defaults: GateDefa
         readOnly: true,
         ...(defaults.reviews !== undefined ? { reviews: defaults.reviews } : {}),
         ...(defaults.changeImpact !== undefined ? { changeImpact: defaults.changeImpact } : {}),
-        head: { headSha: pr.head.sha, base: pr.base.sha },
+        head: { headSha: pr.head.sha, base: pr.base.sha, ...(repo !== undefined ? { repo } : {}) },
         now,
         ...(pr.number !== undefined || repo !== undefined
           ? { asks: { ...(pr.number !== undefined ? { pr: pr.number } : {}), ...(repo !== undefined ? { repo } : {}) } }
@@ -229,6 +274,7 @@ export async function runCi(args: string[], ctx: VerbContext, defaults: GateDefa
         issue: route.key,
         action: "merge",
         base: pr.base.sha,
+        ...(repo !== undefined ? { repo } : {}),
         ...(defaults.changeImpact !== undefined ? { changeImpact: defaults.changeImpact } : {}),
         headSha: pr.head.sha,
         ...(pr.number !== undefined ? { pr: pr.number, prHeadVerified: true } : {}),
