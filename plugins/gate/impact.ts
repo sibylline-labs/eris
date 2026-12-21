@@ -8,7 +8,7 @@
  *     diff is gone once it merges and `first-contact` is owed at the later `deployed` check.
  */
 
-import { FLOOR_GATES, type GateReceipt, isHumanGrant, parseTimestampNs, U_CLASSES, type UClass } from "eris/gates-contract";
+import { FLOOR_GATES, type GateReceipt, isHumanGrant, parseTimestampNs, sha256Hex, U_CLASSES, type UClass } from "eris/gates-contract";
 import { precondition, stop } from "./failure";
 import { lowerImpactGrantGap } from "./floor";
 import type { ChangeImpact } from "./index";
@@ -31,12 +31,24 @@ function parseWaivedFloorLine(line: string): UClass | null {
   return U_CLASS_SET.has(val) ? (val as UClass) : null;
 }
 
+/** Inline text evidence items whose content matches their recorded sha256 digest. */
+function verifiedTextEvidence(r: GateReceipt): string[] {
+  return r.evidence.flatMap((e) => (e.kind === "text" && sha256Hex(e.content) === e.sha256 ? [e.content] : []));
+}
+
+/** True when any inline text evidence item on `r` fails its recorded sha256 digest. */
+function hasTamperedTextEvidence(r: GateReceipt): boolean {
+  return r.evidence.some((e) => e.kind === "text" && sha256Hex(e.content) !== e.sha256);
+}
+
 /**
- * The lowest `impact-floor-waived: <UClass>` floor a receipt's text evidence explicitly binds,
- * or undefined when none is declared or any declaration is malformed (fail closed).
+ * The lowest `impact-floor-waived: <UClass>` floor a receipt's verified text evidence explicitly
+ * binds, or undefined when none is declared, any text evidence has a broken digest, or any
+ * declaration is malformed (fail closed).
  */
 function waivedFloorOf(r: GateReceipt): UClass | undefined {
-  const texts = r.evidence.flatMap((e) => (e.kind === "text" ? [e.content] : []));
+  if (hasTamperedTextEvidence(r)) return undefined;
+  const texts = verifiedTextEvidence(r);
   const lines = evidenceLines(texts).filter((l) => IMPACT_FLOOR_WAIVED_LINE.test(l));
   if (lines.length === 0) return undefined;
   let min: UClass | undefined;
@@ -48,11 +60,16 @@ function waivedFloorOf(r: GateReceipt): UClass | undefined {
   return min;
 }
 
-/** The doors declared by each gate's latest receipt (when `PASS` or `AMENDED`, ordered by server `created_at`) with an `ingress: <name>` line. */
-export function declaredIngress(receipts: ReadonlyArray<GateReceipt>, receiptAt: ReadonlyMap<GateReceipt, string>): ReadonlySet<string> {
-  const texts = latestReceiptsByGate(receipts, receiptAt)
+/** The doors declared by each gate's latest receipt (when `PASS` or `AMENDED`, ordered by server `created_at`) with a verified `ingress: <name>` text line. */
+export function declaredIngress(
+  receipts: ReadonlyArray<GateReceipt>,
+  receiptAt: ReadonlyMap<GateReceipt, string>,
+  opts?: { readonly issue?: string | undefined },
+): ReadonlySet<string> {
+  const scoped = opts?.issue === undefined ? receipts : receipts.filter((r) => r.issue === opts.issue);
+  const texts = latestReceiptsByGate(scoped, receiptAt)
     .filter((r) => r.verdict === "PASS" || r.verdict === "AMENDED")
-    .flatMap((r) => r.evidence.flatMap((e) => (e.kind === "text" ? [e.content] : [])));
+    .flatMap(verifiedTextEvidence);
   return new Set(
     evidenceLines(texts)
       .filter((l) => INGRESS_LINE.test(l))
@@ -167,17 +184,37 @@ function latestReceiptsByGate(
   return [...latest.values()].map((x) => x.receipt);
 }
 
-/** The replacement declarations across each gate's latest `PASS` / `AMENDED` receipt (`e.kind === "text"`), ordered strictly by server `created_at` (`receiptAt`). */
-export function declaredReplaces(receipts: ReadonlyArray<GateReceipt>, receiptAt: ReadonlyMap<GateReceipt, string>): DeclaredReplaces {
-  const texts = latestReceiptsByGate(receipts, receiptAt, { passingOnly: true }).flatMap((r) =>
+/**
+ * Replacement declarations across receipts, ordered strictly by server `created_at` (`receiptAt`):
+ * - `targets` reads each gate's latest `PASS`/`AMENDED` receipt so a later `BLOCKING`/`SKIPPED`
+ *   never erases an active parity obligation;
+ * - `noneDeclared` reads only gates whose overall latest receipt is `PASS`/`AMENDED` with verified
+ *   text digests, so a retracted/blocked gate or tampered text never clears `@parity undeclared`.
+ */
+export function declaredReplaces(
+  receipts: ReadonlyArray<GateReceipt>,
+  receiptAt: ReadonlyMap<GateReceipt, string>,
+  opts?: { readonly issue?: string | undefined },
+): DeclaredReplaces {
+  const scoped = opts?.issue === undefined ? receipts : receipts.filter((r) => r.issue === opts.issue);
+  const targetTexts = latestReceiptsByGate(scoped, receiptAt, { passingOnly: true }).flatMap((r) =>
     r.evidence.flatMap((e) => (e.kind === "text" ? [e.content] : [])),
   );
-  return parseReplacesLines(evidenceLines(texts));
+  const noneTexts = latestReceiptsByGate(scoped, receiptAt)
+    .filter((r) => r.verdict === "PASS" || r.verdict === "AMENDED")
+    .flatMap(verifiedTextEvidence);
+  const { targets } = parseReplacesLines(evidenceLines(targetTexts));
+  const { noneDeclared } = parseReplacesLines(evidenceLines(noneTexts));
+  return { targets, noneDeclared };
 }
 
 /** Active replacement targets declared across each gate's latest `PASS` / `AMENDED` receipt (anything other than `replaces: none <reason>`), ordered strictly by server `created_at` (`receiptAt`). */
-export function activeReplaces(receipts: ReadonlyArray<GateReceipt>, receiptAt: ReadonlyMap<GateReceipt, string>): ReadonlySet<string> {
-  return declaredReplaces(receipts, receiptAt).targets;
+export function activeReplaces(
+  receipts: ReadonlyArray<GateReceipt>,
+  receiptAt: ReadonlyMap<GateReceipt, string>,
+  opts?: { readonly issue?: string | undefined },
+): ReadonlySet<string> {
+  return declaredReplaces(receipts, receiptAt, opts).targets;
 }
 
 /**
@@ -190,12 +227,13 @@ export function replacesEvidence(
   given: ReadonlyArray<string>,
   prior: ReadonlyArray<GateReceipt> = [],
   receiptAt: ReadonlyMap<GateReceipt, string> = new Map(),
+  opts?: { readonly issue?: string | undefined },
 ): string[] {
   const refs = [...new Set((impact?.replaces ?? []).map(oneLine).filter((r) => r !== ""))];
   if (refs.length === 0) return [];
   const givenDecl = parseReplacesLines(evidenceLines(given));
   if (givenDecl.noneDeclared && givenDecl.targets.size === 0) return [];
-  const priorDecl = declaredReplaces(prior, receiptAt);
+  const priorDecl = declaredReplaces(prior, receiptAt, opts);
   if (priorDecl.noneDeclared && givenDecl.targets.size === 0 && priorDecl.targets.size === 0) return [];
   const known = new Set([...priorDecl.targets, ...givenDecl.targets]);
   return refs.filter((ref) => !known.has(ref)).map((ref) => `replaces: ${ref}`);
@@ -206,10 +244,11 @@ export function undeclaredReplaces(
   impact: ChangeImpact,
   receipts: ReadonlyArray<GateReceipt>,
   receiptAt: ReadonlyMap<GateReceipt, string>,
+  opts?: { readonly issue?: string | undefined },
 ): string[] {
   const refs = [...new Set((impact.replaces ?? []).map(oneLine).filter((r) => r !== ""))];
   if (refs.length === 0) return [];
-  const decl = declaredReplaces(receipts, receiptAt);
+  const decl = declaredReplaces(receipts, receiptAt, opts);
   if (decl.noneDeclared && decl.targets.size === 0) return [];
   return refs.filter((ref) => !decl.targets.has(ref));
 }

@@ -1385,9 +1385,45 @@ describe("a build that computes the change's impact", () => {
     expect(deployedNeedsContact.code).toBe(3);
     expect(deployedNeedsContact.out).toContain("first-contact\tmissing\t-\n");
 
-    // 5. Direct judgeImpact fails closed on missing server receiptAt and ignores cross-issue receipts when opts.issue is set.
+    // 5. Direct judgeImpact fails closed on missing server receiptAt, rejects tampered text digests, rejects retracted `replaces: none` after BLOCKING, and ignores cross-issue receipts when opts.issue is set.
     const rOwn = receipt({ gate: "final-gates", verdict: "PASS", user_impact: "U0", artifact: art }) as GateReceipt;
     expect(() => judgeImpact({ floor: "U1", ingress: [], refusals: [] }, "U0", [rOwn], [rOwn], new Map())).toThrow(GateFailure);
+    const rTamperedWaiver = receipt({
+      gate: "final-gates",
+      verdict: "PASS",
+      user_impact: "U0",
+      authorized: "Ada asked: waive",
+      artifact: art,
+      evidence: [{ kind: "text", content: "impact-floor-waived: U2", sha256: "0".repeat(64) }],
+    }) as GateReceipt;
+    const rTamperedIngress = receipt({
+      gate: "final-gates",
+      verdict: "PASS",
+      user_impact: "U0",
+      artifact: art,
+      evidence: [{ kind: "text", content: `ingress: ${DOOR}`, sha256: "0".repeat(64) }],
+    }) as GateReceipt;
+    const tampAt = new Map<GateReceipt, string>([
+      [rTamperedWaiver, "2026-11-18T10:00:00.000Z"],
+      [rTamperedIngress, "2026-11-18T10:00:01.000Z"],
+    ]);
+    expect(judgeImpact({ floor: "U2", ingress: [], refusals: [] }, "U0", [rTamperedWaiver], [rTamperedWaiver], tampAt, { issue: ISSUE }).status).toBe("below");
+    expect(judgeImpact({ floor: "U0", ingress: [DOOR], refusals: [] }, "U0", [rTamperedIngress], [rTamperedIngress], tampAt, { issue: ISSUE }).status).toBe("undeclared");
+
+    const rNonePass = receipt({
+      gate: "understand-scope",
+      verdict: "PASS",
+      user_impact: "U0",
+      artifact: art,
+      evidence: [{ kind: "text", content: "replaces: none false positive", sha256: sha256Hex("replaces: none false positive") }],
+    }) as GateReceipt;
+    const rRetractedBlock = receipt({ gate: "understand-scope", verdict: "BLOCKING", user_impact: "U0", artifact: art, evidence: [] }) as GateReceipt;
+    const retractAt = new Map<GateReceipt, string>([
+      [rNonePass, "2026-11-18T10:00:00.000Z"],
+      [rRetractedBlock, "2026-11-18T10:00:05.000Z"],
+    ]);
+    expect(declaredReplaces([rNonePass, rRetractedBlock], retractAt, { issue: ISSUE }).noneDeclared).toBe(false);
+
     const rOther = receipt({ gate: "final-gates", issue: "ABC-99", verdict: "PASS", user_impact: "U0", artifact: art, evidence: ingressEv }) as GateReceipt;
     const crossAt = new Map<GateReceipt, string>([[rOther, "2026-11-18T10:00:00.000Z"]]);
     expect(judgeImpact({ floor: "U0", ingress: [DOOR], refusals: [] }, "U0", [rOther], [rOther], crossAt, { issue: ISSUE }).status).toBe("undeclared");

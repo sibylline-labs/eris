@@ -950,8 +950,8 @@ export async function checkGates(input: CheckInput): Promise<void> {
   const posture = input.applyModes === true ? active : undefined;
   const finalChecked = input.gates.includes("final-gates");
 
-  const issueList = c.input.issueReceipts ?? [];
-  const parityOwed = activeReplaces(issueList, c.input.receiptAt ?? new Map()).size > 0;
+  const issueList = (c.input.issueReceipts ?? []).filter((r) => r.issue === input.issue);
+  const parityOwed = activeReplaces(issueList, c.input.receiptAt ?? new Map(), { issue: input.issue }).size > 0;
   const failing: string[] = [];
   const carried: GateEvidence[] = [];
   const owed: { gate: string; kinds: EvidenceKind[]; lacking: EvidenceKind[] }[] = [];
@@ -1070,7 +1070,7 @@ export async function checkGates(input: CheckInput): Promise<void> {
 
   // Keyed on the gate the caller checks, not on whether a deploy happened: the fix for a rejected
   // delivery, or a second change on a live issue, must also merge before it can record a good one.
-  const ingress = (c.input.issueReceipts ?? []).some((r) =>
+  const ingress = issueList.some((r) =>
     evidenceLines(r.evidence.flatMap((e) => (e.kind === "text" ? [e.content] : []))).some((l) => INGRESS_LINE.test(l)),
   );
   if (ingress && (contactOwed || floorChecked)) {
@@ -1106,7 +1106,7 @@ export async function checkGates(input: CheckInput): Promise<void> {
       input.out(`@impact\t${impact.status}\t${change.floor ?? "-"}`);
       failing.push(...impact.failing);
     }
-    const undeclaredParity = change === null ? [] : undeclaredReplaces(change, issueList, c.input.receiptAt ?? new Map());
+    const undeclaredParity = change === null ? [] : undeclaredReplaces(change, issueList, c.input.receiptAt ?? new Map(), { issue: input.issue });
     if (undeclaredParity.length > 0) {
       input.out(`@parity\tundeclared\t${undeclaredParity.join(",")}`);
       failing.push(`@parity undeclared: the change replaces target(s) no receipt declares: ${undeclaredParity.join(", ")}`);

@@ -11,7 +11,7 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { closeSync, fstatSync, linkSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, constants, fstatSync, linkSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -326,6 +326,22 @@ function errCode(e: unknown): string | undefined {
     : undefined;
 }
 
+/** Verify via one O_NOFOLLOW file descriptor that `path` is a regular file with exact inode and owner token. */
+function ownsRegularLockFile(path: string, expectedIno: number | bigint | undefined, expectedOwner: string): boolean {
+  if (expectedIno === undefined) return false;
+  let fd: number | undefined;
+  try {
+    fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+    const st = fstatSync(fd);
+    if (!st.isFile() || st.ino !== expectedIno) return false;
+    return readFileSync(fd, "utf8").trim() === expectedOwner;
+  } catch {
+    return false;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
+
 function tryEvictStaleReclaim(
   reclaimLock: string,
   reclaimTmp: string,
@@ -335,39 +351,62 @@ function tryEvictStaleReclaim(
 ): { readonly acquired: boolean; readonly tmpConsumed: boolean } {
   const evictLock = `${reclaimLock}.evict.${staleIno}.lock`;
   const evictOwner = randomUUID();
-  let evictIno: number | undefined;
-  const openEvict = (): boolean => {
+  let evictIno: number | bigint | undefined;
+  const openExclusive = (path: string, ownerToken: string): number | bigint | undefined => {
     let efd: number | undefined;
     try {
-      efd = openSync(evictLock, "wx", 0o600);
-      writeFileSync(efd, `${evictOwner}\n`, "utf8");
-      evictIno = fstatSync(efd).ino;
-      return true;
+      efd = openSync(path, "wx", 0o600);
+      writeFileSync(efd, `${ownerToken}\n`, "utf8");
+      return fstatSync(efd).ino;
     } catch (e) {
-      if (errCode(e) === "EEXIST") return false;
+      if (errCode(e) === "EEXIST") return undefined;
       throw e;
     } finally {
       if (efd !== undefined) closeSync(efd);
     }
   };
-  let heldEvict = openEvict();
-  if (!heldEvict) {
+  evictIno = openExclusive(evictLock, evictOwner);
+  if (evictIno === undefined) {
     let est: ReturnType<typeof lstatSync> | undefined;
     try {
       est = lstatSync(evictLock);
     } catch (e) {
-      if (errCode(e) === "ENOENT") heldEvict = openEvict();
+      if (errCode(e) === "ENOENT") evictIno = openExclusive(evictLock, evictOwner);
       else throw e;
     }
-    if (!heldEvict && est !== undefined) {
+    if (evictIno === undefined && est !== undefined) {
       if (!est.isFile()) throw new Error(`${evictLock}: eviction lock is not a regular file`);
       if (Date.now() - Number(est.mtimeMs) >= RECLAIM_STALE_MS) {
-        rmSync(evictLock, { force: true });
-        heldEvict = openEvict();
+        // Serialize stale eviction-sentinel cleanup via a strict O_CREAT|O_EXCL meta sentinel keyed by est.ino (never unlinked by a non-owner).
+        const metaLock = `${reclaimLock}.evict.${est.ino}.meta.lock`;
+        const metaOwner = randomUUID();
+        const metaIno = openExclusive(metaLock, metaOwner);
+        if (metaIno !== undefined) {
+          try {
+            let est2: ReturnType<typeof lstatSync> | undefined;
+            try {
+              est2 = lstatSync(evictLock);
+            } catch (e) {
+              if (errCode(e) !== "ENOENT") throw e;
+            }
+            if (est2 !== undefined && est2.isFile() && est2.ino === est.ino && Date.now() - Number(est2.mtimeMs) >= RECLAIM_STALE_MS) {
+              rmSync(evictLock, { force: true });
+            }
+            evictIno = openExclusive(evictLock, evictOwner);
+          } finally {
+            if (ownsRegularLockFile(metaLock, metaIno, metaOwner)) {
+              try {
+                rmSync(metaLock, { force: true });
+              } catch {
+                // Best-effort verified cleanup of the meta eviction sentinel.
+              }
+            }
+          }
+        }
       }
     }
   }
-  if (!heldEvict) return { acquired: false, tmpConsumed: false };
+  if (evictIno === undefined) return { acquired: false, tmpConsumed: false };
   try {
     let st2: ReturnType<typeof lstatSync>;
     try {
@@ -389,22 +428,14 @@ function tryEvictStaleReclaim(
       return { acquired: false, tmpConsumed: false };
     }
     renameSync(reclaimTmp, reclaimLock);
-    let post: ReturnType<typeof lstatSync>;
-    try {
-      post = lstatSync(reclaimLock);
-    } catch {
-      return { acquired: false, tmpConsumed: true };
-    }
-    const won = post.isFile() && post.ino === reclaimIno && readFileSync(reclaimLock, "utf8").trim() === reclaimOwner;
-    return { acquired: won, tmpConsumed: true };
+    return { acquired: ownsRegularLockFile(reclaimLock, reclaimIno, reclaimOwner), tmpConsumed: true };
   } finally {
-    try {
-      const st = lstatSync(evictLock);
-      if (st.isFile() && st.ino === evictIno && readFileSync(evictLock, "utf8").trim() === evictOwner) {
+    if (ownsRegularLockFile(evictLock, evictIno, evictOwner)) {
+      try {
         rmSync(evictLock, { force: true });
+      } catch {
+        // Best-effort verified cleanup of the eviction sentinel.
       }
-    } catch {
-      // Best-effort verified cleanup of the eviction sentinel.
     }
   }
 }
@@ -462,13 +493,12 @@ function withReclaimLock<T>(reclaimLock: string, action: () => T): { readonly ac
   try {
     return { acquired: true, value: action() };
   } finally {
-    try {
-      const st = lstatSync(reclaimLock);
-      if (st.isFile() && st.ino === reclaimIno && readFileSync(reclaimLock, "utf8").trim() === reclaimOwner) {
+    if (ownsRegularLockFile(reclaimLock, reclaimIno, reclaimOwner)) {
+      try {
         rmSync(reclaimLock, { force: true });
+      } catch {
+        // Best-effort verified cleanup of the reclaim lock.
       }
-    } catch {
-      // Best-effort verified cleanup of the reclaim lock.
     }
   }
 }
@@ -556,15 +586,7 @@ const withIssueLock = <A, E, R>(git: GitCtx, cwd: string, issue: string, body: (
             if (Date.now() - st2.mtimeMs < LOCK_STALE_MS) return "raced" as const;
             renameSync(tmp, lock);
             tmpConsumed = true;
-            try {
-              const post = lstatSync(lock);
-              if (!post.isFile() || post.ino !== myIno || readFileSync(lock, "utf8").trim() !== owner) {
-                return "raced" as const;
-              }
-            } catch {
-              return "raced" as const;
-            }
-            return "acquired" as const;
+            return ownsRegularLockFile(lock, myIno, owner) ? ("acquired" as const) : ("raced" as const);
           });
           return taken.acquired ? taken.value : ("raced" as const);
         } finally {
@@ -582,14 +604,7 @@ const withIssueLock = <A, E, R>(git: GitCtx, cwd: string, issue: string, body: (
           let done = false;
           try {
             const released = withReclaimLock(reclaimLock, () => {
-              let st: ReturnType<typeof lstatSync>;
-              try {
-                st = lstatSync(lock);
-              } catch {
-                return;
-              }
-              if (!st.isFile() || st.ino !== myIno) return;
-              if (readFileSync(lock, "utf8").trim() !== owner) return;
+              if (!ownsRegularLockFile(lock, myIno, owner)) return;
               rmSync(lock, { force: true });
             });
             done = released.acquired;

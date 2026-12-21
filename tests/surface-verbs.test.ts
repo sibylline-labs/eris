@@ -46,6 +46,7 @@ let store: Record<string, StoredRow[]>;
 let posts: { comment_id: string; issue: string; receipt: Record<string, unknown> }[];
 let clock: number;
 let proseCutoverAt: string | undefined;
+let invalidCount = 0;
 
 const at = () => new Date(Date.UTC(2026, 10, 17, 10, 0, clock++)).toISOString();
 
@@ -63,7 +64,7 @@ beforeAll(() => {
         return Response.json({
           issue,
           receipts,
-          invalid: 0,
+          invalid: invalidCount,
           ...(proseCutoverAt !== undefined ? { prose_cutover_at: proseCutoverAt } : {}),
           contract_version: "gates-contract/v1",
         });
@@ -99,6 +100,7 @@ beforeEach(() => {
   posts = [];
   clock = 0;
   proseCutoverAt = undefined;
+  invalidCount = 0;
 });
 
 interface Ran {
@@ -278,10 +280,21 @@ describe("surface digest", () => {
     expect(openUnlock.code).toBe(3);
     expect(openUnlock.err).toContain("slug: gate-contract-mismatch");
 
-    const openLock = await lock();
-    expect(openLock.code).toBe(3);
-    expect(openLock.err).toContain("slug: gate-contract-mismatch");
-    expect(posts).toHaveLength(0);
+    // Emergency kill switch (`surface lock`) must NOT be bricked by an undecodable non-lock row on an open ledger.
+    const emergencyLock = await lock();
+    expect(emergencyLock.code).toBe(0);
+    expect(posts).toHaveLength(1);
+
+    // Open ledger with server-reported `invalid > 0` also fails closed in `surface digest` and `surface unlock`.
+    store[LEDGER] = [];
+    invalidCount = 1;
+    const invalidDigest = await surface(["digest"]);
+    expect(invalidDigest.code).toBe(3);
+    expect(invalidDigest.err).toContain("slug: gate-contract-mismatch");
+    const invalidUnlock = await surface(["unlock", "auth", "--authorized", HUMAN, "--reason", "check"]);
+    expect(invalidUnlock.code).toBe(3);
+    expect(invalidUnlock.err).toContain("slug: gate-contract-mismatch");
+    invalidCount = 0;
 
     // Once locked, surfaceDigest stays locked, counts the undecodable unlocked-merge row (inside window by UTC offset), and excludes out-of-window offsets.
     store[LEDGER] = [

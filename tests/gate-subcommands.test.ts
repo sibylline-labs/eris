@@ -6,7 +6,7 @@
  */
 
 import { afterAll, afterEach, describe, expect, it, setDefaultTimeout } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { classifyClasses, classifyMonotone, EFFORTS, GATE_REVIEW_EFFORTS, sha256Hex, stateOf } from "eris/gates-contract";
@@ -938,9 +938,13 @@ describe("eris gate remediate", () => {
     const reclaim3 = join(erisDir3, `.remediate-${ISSUE}.reclaim.lock`);
     writeFileSync(lock3, "dead-owner\n");
     writeFileSync(reclaim3, "dead-reclaimer\n");
+    const staleReclaimIno = lstatSync(reclaim3).ino;
+    const evict3 = `${reclaim3}.evict.${staleReclaimIno}.lock`;
+    writeFileSync(evict3, "dead-evictor\n");
     const oldTime = new Date(Date.now() - LOCK_STALE_MS - 60_000);
     utimesSync(lock3, oldTime, oldTime);
     utimesSync(reclaim3, oldTime, oldTime);
+    utimesSync(evict3, oldTime, oldTime);
 
     const modUrl = resolve(REPO, "plugins/gate/remediate-run.ts");
     const workerScript = `

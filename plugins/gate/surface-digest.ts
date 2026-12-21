@@ -15,7 +15,7 @@ import {
   type SurfacesFile,
   UNLOCK_ACTIONS,
 } from "eris/gates-contract";
-import { unwrap } from "./failure";
+import { stop, unwrap, usage } from "./failure";
 import { lockState, monDd, UNLOCKED_GATES, type UnlockAction } from "./ledger";
 
 export interface DigestRow {
@@ -34,6 +34,9 @@ export interface Digest {
 /** The registry's surfaces against their ledgers, for receipts created at or after `now - sinceMs`. */
 export async function surfaceDigest(ep: GatesEndpoint, retry: RetryOpts, registry: SurfacesFile, sinceMs: number, now: Date): Promise<Digest> {
   const from = Math.floor(now.getTime() - sinceMs);
+  if (!Number.isFinite(from)) {
+    return usage("surface digest: invalid window or reference time", "Pass a finite --since window (such as 24h or 7d).");
+  }
   const fromNs = BigInt(from) * 1_000_000n;
   const rows: DigestRow[] = [];
   for (const [name, spec] of Object.entries(registry.surfaces).sort(([a], [b]) => a.localeCompare(b))) {
@@ -43,9 +46,18 @@ export async function surfaceDigest(ep: GatesEndpoint, retry: RetryOpts, registr
       continue;
     }
     const ledger = spec.ledger;
-    const { receipts, proseCutoverAt } = unwrap(await retryRateLimited(() => listReceipts(ep, ledger), retry));
+    const { receipts, invalid, proseCutoverAt } = unwrap(await retryRateLimited(() => listReceipts(ep, ledger), retry));
     const lock = lockState(ledger, receipts, { surface: name, proseCutoverAt });
     if (!lock.locked) {
+      if (invalid > 0) {
+        return stop({
+          slug: "gate-contract-mismatch",
+          what: `${ledger}: ${invalid} comment(s) carry a gate-receipt marker that does not decode; refusing to report surface ${name} as open`,
+          fix: `Inspect the malformed gate-receipt comment(s) on ${ledger} before trusting the digest for ${name}.`,
+          docs: "docs/ERRORS.md#gate-contract-mismatch",
+          exit: 3,
+        });
+      }
       for (const c of receipts) {
         const decoded = unwrap(decodeListedReceipt(c, ledger));
         if (decoded.atNs < fromNs || decoded.receipt.issue !== ledger) continue;
