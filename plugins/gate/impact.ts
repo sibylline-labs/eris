@@ -138,10 +138,12 @@ export interface ImpactVerdict {
   readonly failing: ReadonlyArray<string>;
 }
 
-/** Hold an issue's class and declared doors to what its change computes to. `classed` are the receipts that state a class. */
+/** Hold an issue's class and declared doors to what its change computes to. `classed` are the receipts carrying class/grant state (ordered oldest first per gate, or pre-filtered to each gate's latest). */
 export function judgeImpact(impact: ChangeImpact, cls: UClass | undefined, classed: ReadonlyArray<GateReceipt>, receipts: ReadonlyArray<GateReceipt>): ImpactVerdict {
   const refused = impact.refusals.map((r) => `refused: ${oneLine(r)}`);
-  const granted = classed.some((r) => r.user_impact === cls && isHumanGrant(r.authorized));
+  const latestByGate = new Map<string, GateReceipt>();
+  for (const r of classed) latestByGate.set(r.gate, r);
+  const granted = [...latestByGate.values()].some((r) => (r.verdict === "PASS" || r.verdict === "AMENDED") && r.user_impact === cls && isHumanGrant(r.authorized));
   const floor = impact.floor;
   const under = cls !== undefined && floor !== undefined && below(cls, floor) && !granted;
   const named = declaredIngress(receipts);

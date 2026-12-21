@@ -1025,7 +1025,7 @@ export async function checkGates(input: CheckInput): Promise<void> {
     const { cls: claimed, ignored } = effectiveClass(classed.map((x) => x.receipt));
     for (const i of ignored) input.warn(`WARN ${i.gate} receipt lowers ${input.issue} from ${i.from} to ${i.to} without --authorized; ignored`);
     const change = (await input.changeImpact?.({ cwd: input.cwd, base: input.head?.base ?? "origin/main", env: input.g.env })) ?? null;
-    const impact = change === null ? undefined : judgeImpact(change, claimed, classed.map((x) => x.receipt), issueList);
+    const impact = change === null ? undefined : judgeImpact(change, claimed, latestIssueReceipts, issueList);
     if (change !== null && impact !== undefined) {
       input.out(`@impact\t${impact.status}\t${change.floor ?? "-"}`);
       failing.push(...impact.failing);

@@ -283,14 +283,13 @@ interface Exchange {
   readonly body?: string | Uint8Array;
   /** Who is unreachable when the exchange fails: the gates store (default) or the asks API. */
   readonly unreachable?: (what: string) => ContractFailure;
-  /** `manual`: a 3xx is the answer, never followed. Every request with a body is sent so, since a 307 would re-post it (a mandate handle included) to the host the reply names. */
-  readonly redirect?: "manual";
   /** Submitted mandate handle, when one rides in the request body, so error `code` reflection is rejected. */
   readonly submittedHandle?: MandateHandle | undefined;
 }
 
 /**
- * One request, its reply read under the cap and parsed; a timeout, network error or oversize reply is a failure.
+ * One request, its reply read under the cap and parsed; redirects are never followed on any method
+ * (`redirect: "manual"`), and a timeout, network error or oversize reply is a failure.
  *
  * @pragma:calls
  *   calls: srn:entrypoint:olympus-gateway/gates
@@ -313,7 +312,7 @@ async function exchange(ep: GatesEndpoint, x: Exchange): Promise<Outcome<Answer>
         body: x.body,
         timeoutMs,
         maxBytes: x.maxBytes,
-        ...(x.redirect !== undefined || x.body !== undefined ? { redirect: "manual" as const } : {}),
+        redirect: "manual",
         fetch: kept,
       }),
     ),
@@ -1240,7 +1239,7 @@ const issuePath = (key: string) => `${LINEAR_PATH}/issues/${encodeURIComponent(k
 
 /** One `/v1/linear` POST: JSON body, never a followed redirect. */
 function linearPost(ep: GatesEndpoint, path: string, what: string, body: Record<string, unknown>): Promise<Outcome<Answer>> {
-  return exchange(ep, { method: "POST", path, what, maxBytes: LINEAR_REPLY_MAX_BYTES, headers: { "content-type": "application/json" }, body: JSON.stringify(body), redirect: "manual" });
+  return exchange(ep, { method: "POST", path, what, maxBytes: LINEAR_REPLY_MAX_BYTES, headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
 }
 
 const linearRefusal = (a: Answer, what: string): ContractFailure => storeRefusal(a, what, { receipt: true, issue: true });
@@ -1254,7 +1253,7 @@ const issueState = (i: (typeof LinearIssueReply.Type)["issue"]): LinearIssueStat
 /** The issue's state and its parent's (`GET /v1/linear/issues/{key}`). */
 export async function getIssue(ep: GatesEndpoint, key: string): Promise<Outcome<LinearIssueState>> {
   const what = `the read of ${key}`;
-  const a = await exchange(ep, { method: "GET", path: issuePath(key), what, maxBytes: LINEAR_REPLY_MAX_BYTES, redirect: "manual" });
+  const a = await exchange(ep, { method: "GET", path: issuePath(key), what, maxBytes: LINEAR_REPLY_MAX_BYTES });
   if (!a.ok) return a;
   if (!ok2xx(a.value)) return fail(linearRefusal(a.value, what));
   const d = decoded(a.value, what, LinearIssueReply, "linear-contract/v1");
@@ -1348,7 +1347,7 @@ const yakUnresolved = (what: string, fix: string): ContractFailure => ({ ...fail
 export async function resolveYakIssue(ep: GatesEndpoint, id: string): Promise<Outcome<string>> {
   const prefix = YAK_ULID_RE.test(id) ? "/v1/yaks" : "/v0/yaks";
   const get = async <S extends Schema.Top>(path: string, what: string, missing: string, schema: S): Promise<Outcome<S["Type"]>> => {
-    const a = await exchange(ep, { method: "GET", path, what, maxBytes: YAKS_REPLY_MAX_BYTES, redirect: "manual" });
+    const a = await exchange(ep, { method: "GET", path, what, maxBytes: YAKS_REPLY_MAX_BYTES });
     if (!a.ok) return a;
     if (a.value.status === 404) return fail(yakUnresolved(missing, "Pass the issue key, or check the yak id against its 'recorded:' receipt."));
     if (!ok2xx(a.value)) return fail(storeRefusal(a.value, what));

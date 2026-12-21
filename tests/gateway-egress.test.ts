@@ -39,6 +39,7 @@ describe("a redirected call", () => {
     [["bus", "lease", "--subscribe", "session:a"]],
     [["bus", "unsubscribe", "m1"]],
     [["demeter", "runs"]],
+    [["gate", "check", "--issue", "ABC-1", "--gates", "plan-review"]],
     [["mandate", "inspect", "01JZ8K3M4N5P6Q7R8S9T0V1W2X"]],
     [["org", "members"]],
     [["yak", "status"]],

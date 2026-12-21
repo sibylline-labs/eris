@@ -18,6 +18,9 @@ import {
   decodeListedReceipt,
   decodePayload,
   doorSignoffScope,
+  fetchOrgPolicy,
+  fetchPolicyHistory,
+  fetchResolvedPolicy,
   type GatesEndpoint,
   type GatesOrgBundle,
   type GatesSettings,
@@ -28,6 +31,7 @@ import {
   hasValidSkipMandateStamp,
   isAtOrAfterCutover,
   listAsks,
+  listOpenIssues,
   listReceipts,
   MANDATE_STORE_CODES,
   type MandateStoreCode,
@@ -639,6 +643,53 @@ describe("putOrgPolicy and putOrgSettings bearer echo and problemCode reflection
       }
     }
     expect(seen).toEqual([]);
+  });
+});
+
+describe("GET redirect refusal", () => {
+  // admits: boundary-io: every GET route in the gates client must pass redirect: "manual" over real HTTP so a 3xx never leaks the bearer or trusts a forged reply from another origin.
+  it.each([301, 302, 307, 308] as const)("never follows HTTP %i redirects on GET routes and fails closed", async (status) => {
+    let otherHits = 0;
+    const other = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      fetch() {
+        otherHits++;
+        return Response.json(listing([]));
+      },
+    });
+    try {
+      const redir = () => new Response("", { status, headers: { location: `http://127.0.0.1:${other.port}/elsewhere` } });
+      const sha = sha256Hex("artifact");
+      routes["GET /v1/gates/receipts"] = redir;
+      routes["GET /v1/gates/policy"] = redir;
+      routes["GET /v1/gates/settings"] = redir;
+      routes["GET /v1/gates/policy/resolve"] = redir;
+      routes["GET /v1/gates/policy/history"] = redir;
+      routes["GET /v1/gates/doctrine-comments"] = redir;
+      routes["GET /v1/gates/assets/digest"] = redir;
+      routes[`GET /v1/gates/artifacts/${sha}`] = redir;
+      routes["GET /v1/asks"] = redir;
+
+      const ep = endpoint();
+      const checks: Array<[string, Promise<{ ok: boolean; failure?: { slug: string } }>, string]> = [
+        ["listReceipts", listReceipts(ep, "ABC-1"), "gate-contract-mismatch"],
+        ["fetchOrgPolicy", fetchOrgPolicy(ep), "gate-contract-mismatch"],
+        ["fetchResolvedPolicy", fetchResolvedPolicy(ep, { issue: "ABC-1", repo: "o/r" }), "gate-contract-mismatch"],
+        ["fetchPolicyHistory", fetchPolicyHistory(ep), "gate-contract-mismatch"],
+        ["listOpenIssues", listOpenIssues(ep), "gate-contract-mismatch"],
+        ["assetDigest", assetDigest(ep, `https://${ASSET_HOST}/x.png`), "gate-contract-mismatch"],
+        ["artifactCopy", artifactCopy(ep, sha), "gate-contract-mismatch"],
+        ["listAsks", listAsks(ep, { issue: "ABC-1" }), "asks-contract-mismatch"],
+      ];
+      for (const [label, pending, expectedSlug] of checks) {
+        const res = await pending;
+        expect({ label, ok: res.ok, slug: res.ok ? null : res.failure?.slug }).toEqual({ label, ok: false, slug: expectedSlug });
+      }
+      expect(otherHits).toBe(0);
+    } finally {
+      other.stop(true);
+    }
   });
 });
 

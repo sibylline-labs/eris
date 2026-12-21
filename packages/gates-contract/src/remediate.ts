@@ -6,6 +6,7 @@
 import * as Schema from "effect/Schema";
 import type { ListedReceipt } from "./client";
 import { decodeResult } from "./decode";
+import { GATE_MAX_ROUNDS_CAP } from "./explains";
 import { isHumanGrant } from "./grants";
 import { decodePayload, type GateReceipt, parseTimestampNs, safeCommentId } from "./receipt";
 
@@ -14,6 +15,8 @@ export const REMEDIATE_GATE = "remediate";
 export const ROUND_EVIDENCE = "remediate-round";
 
 const Text = Schema.String.check(Schema.isPattern(/\S/));
+const PositiveInt = Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(1));
+const MaxRounds = Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(1), Schema.isLessThanOrEqualTo(GATE_MAX_ROUNDS_CAP));
 
 /** The `review-report@1` fields remediation reads structurally. */
 export const ReviewReportLike = Schema.Struct({
@@ -27,8 +30,8 @@ export type Finding = ReviewReportLike["findings"][number];
 
 /** What a launch receipt records about its round, as JSON in its `remediate-round` text evidence. */
 export const RoundRecord = Schema.Struct({
-  round: Schema.Number,
-  max_rounds: Schema.Number,
+  round: PositiveInt,
+  max_rounds: MaxRounds,
   loop: Text,
   runtime: Text,
   session: Text,
@@ -55,12 +58,14 @@ export interface Round {
 
 export interface RemediationState {
   readonly rounds: readonly Round[];
-  /** The first `max_rounds` hand-off (a `remediate` BLOCKING), and the human-granted PASS that cleared it, if any. */
+  /** The active (or most recently cleared) `max_rounds` hand-off (a `remediate` BLOCKING), and the human-granted PASS that cleared it, if any. */
   readonly handOff?: { readonly comment: string; readonly cleared?: string | undefined } | undefined;
   /** Whether any `remediate` receipt exists (a launch, hand-off or clear), or an unparseable timestamp was observed. */
   readonly any: boolean;
   /** Sanitized comment ids of records whose `createdAt` failed strict ISO-8601 parsing (fail closed in `remediateRow`). */
   readonly invalidTimestamps?: readonly string[] | undefined;
+  /** Sanitized comment ids of `remediate` AMENDED receipts whose `remediate-round` text evidence failed validation, or undecodable `remediate` payloads (fail closed in `remediateRow`). */
+  readonly invalidRounds?: readonly string[] | undefined;
 }
 
 /** The review reports a record's evidence carries, read structurally (works on any receipt version). */
@@ -76,20 +81,32 @@ export function reportsOf(payload: unknown): ReviewReportLike[] {
   return out;
 }
 
-/** A launch receipt's round, or undefined when the receipt is not a launch. */
+/** Whether a `remediate` AMENDED receipt carries a named `text` `remediate-round` evidence item. */
+function hasRoundEvidence(receipt: GateReceipt): boolean {
+  return (
+    receipt.gate === REMEDIATE_GATE &&
+    receipt.verdict === "AMENDED" &&
+    receipt.evidence.some((e) => e.kind === "text" && "content" in e && e.name === ROUND_EVIDENCE)
+  );
+}
+
+/** A launch receipt's round, or undefined when the receipt is not a valid single-round launch. */
 export function roundOf(receipt: GateReceipt): RoundRecord | undefined {
   if (receipt.gate !== REMEDIATE_GATE || receipt.verdict !== "AMENDED") return undefined;
+  let found: RoundRecord | undefined;
   for (const e of receipt.evidence) {
     // Only eris writes a named `text` item; a `--log` file of that name is not a round.
     if (e.kind !== "text" || !("content" in e) || e.name !== ROUND_EVIDENCE) continue;
+    if (found !== undefined) return undefined;
     try {
       const decoded = decodeResult(RoundRecord, JSON.parse(e.content));
-      if (decoded._tag === "Success") return decoded.success;
+      if (decoded._tag !== "Success") return undefined;
+      found = decoded.success;
     } catch {
       return undefined;
     }
   }
-  return undefined;
+  return found;
 }
 
 /** A `remediate` PASS carrying a human (non-doctrine, non-repo) `--authorized` grant: the only hand-off clear. */
@@ -113,25 +130,43 @@ export function stateOf(issue: string, records: ReadonlyArray<ListedReceipt>): R
     .sort((a, b) => (a.ns < b.ns ? -1 : a.ns > b.ns ? 1 : a.idx - b.idx))
     .map((x) => x.row);
   const rounds: { n: number; launch?: Round["launch"]; reports: DatedReport[] }[] = [{ n: 0, reports: [] }];
+  const invalidRounds: string[] = [];
   let handOff: { comment: string; cleared?: string } | undefined;
   let any = invalidTimestamps.length > 0;
   for (const c of sorted) {
     const parsed = decodePayload(c.version, c.payload);
-    const receipt = parsed.kind === "receipt" ? parsed.receipt : undefined;
-    if (receipt !== undefined && receipt.issue !== issue) continue;
-    if (receipt?.gate === REMEDIATE_GATE) {
+    if (parsed.kind !== "receipt") {
+      const raw = c.payload as { issue?: unknown; gate?: unknown } | null;
+      if (raw?.issue === issue && raw?.gate === REMEDIATE_GATE) {
+        any = true;
+        invalidRounds.push(safeCommentId(c.id));
+        continue;
+      }
+      if (raw?.issue !== issue) continue;
+      for (const report of reportsOf(c.payload)) rounds[rounds.length - 1]!.reports.push({ report, comment: c.id, at: c.createdAt });
+      continue;
+    }
+    const receipt = parsed.receipt;
+    if (receipt.issue !== issue) continue;
+    if (receipt.gate === REMEDIATE_GATE) {
       any = true;
       const record = roundOf(receipt);
-      // A launch never clears a hand-off, and only a human-granted PASS does.
+      // A launch never clears a hand-off, only a human-granted PASS does, and a subsequent BLOCKING after a clear opens a new hand-off.
       if (record !== undefined) rounds.push({ n: rounds.length, launch: { record, comment: c.id, at: c.createdAt }, reports: [] });
-      else if (receipt.verdict === "BLOCKING" && handOff === undefined) handOff = { comment: c.id };
+      else if (hasRoundEvidence(receipt)) invalidRounds.push(safeCommentId(c.id));
+      else if (receipt.verdict === "BLOCKING" && (handOff === undefined || handOff.cleared !== undefined)) handOff = { comment: c.id };
       else if (handOff !== undefined && handOff.cleared === undefined && humanGrant(receipt)) handOff.cleared = c.id;
       continue;
     }
-    if ((c.payload as { issue?: unknown } | null)?.issue !== issue) continue;
     for (const report of reportsOf(c.payload)) rounds[rounds.length - 1]!.reports.push({ report, comment: c.id, at: c.createdAt });
   }
-  return { rounds, handOff, any, ...(invalidTimestamps.length > 0 ? { invalidTimestamps } : {}) };
+  return {
+    rounds,
+    handOff,
+    any,
+    ...(invalidTimestamps.length > 0 ? { invalidTimestamps } : {}),
+    ...(invalidRounds.length > 0 ? { invalidRounds } : {}),
+  };
 }
 
 export function latestReport(state: RemediationState): DatedReport | undefined {
@@ -207,17 +242,41 @@ export interface RemediateRow {
   readonly why: readonly string[];
 }
 
+/** Monotone governing `max_rounds`: minimum valid cap across launches so later launches can tighten but never raise it. */
+function governingMaxRounds(launches: readonly Round[]): number | undefined {
+  let max: number | undefined;
+  for (const r of launches) {
+    const m = r.launch?.record.max_rounds;
+    if (m === undefined || !Number.isSafeInteger(m) || m < 1 || m > GATE_MAX_ROUNDS_CAP) continue;
+    max = max === undefined ? m : Math.min(max, m);
+  }
+  return max;
+}
+
 /** The `@remediate` row `gate check` prints, or undefined when the issue has no `remediate` receipt. */
 export async function remediateRow(state: RemediationState, bar: SurfaceBar): Promise<RemediateRow | undefined> {
   if (!state.any) return undefined;
   const launches = state.rounds.slice(1);
-  const max = launches[launches.length - 1]?.launch?.record.max_rounds;
+  const max = governingMaxRounds(launches);
   const round = `round ${launches.length}/${max ?? "-"}`;
-  if (handOffStands(state)) return { status: "hand-off", round, why: [`max_rounds reached; a human signs off (${state.handOff!.comment})`] };
+  if (handOffStands(state)) return { status: "hand-off", round, why: [`max_rounds reached; a human signs off (${safeCommentId(state.handOff!.comment)})`] };
   const why = [
     ...(state.invalidTimestamps ?? []).map((id) => `receipt comment ${id} has an unparseable created_at timestamp`),
-    ...independence(state),
+    ...(state.invalidRounds ?? []).map((id) => `receipt comment ${id} has an invalid remediate-round record`),
   ];
+  for (const r of launches) {
+    const rec = r.launch?.record;
+    if (rec === undefined) continue;
+    if (!Number.isSafeInteger(rec.round) || rec.round < 1 || !Number.isSafeInteger(rec.max_rounds) || rec.max_rounds < 1 || rec.max_rounds > GATE_MAX_ROUNDS_CAP) {
+      why.push(`round ${r.n}: launch ${safeCommentId(r.launch!.comment)} has invalid round/max_rounds bounds`);
+    } else if (max !== undefined && rec.round > max) {
+      why.push(`round ${r.n}: launch ${safeCommentId(r.launch!.comment)} declared round ${rec.round} exceeding max_rounds (${max})`);
+    }
+  }
+  if (max !== undefined && launches.length > max) {
+    why.push(`remediation launches (${launches.length}) exceeded max_rounds (${max})`);
+  }
+  why.push(...independence(state));
   const span = remediationSpan(state);
   if (span !== undefined) for (const p of await bar.wider(span)) why.push(`the remediation diff widens a surface: ${p} (a human signs it)`);
   if (why.length > 0) return { status: "violated", round, why };
