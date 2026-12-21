@@ -6,8 +6,10 @@
 
 import { describe, expect, it, setDefaultTimeout } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { gzipSync } from "node:zlib";
 import { classIds, globToRegex } from "eris/gates-contract";
 import { parseDocument } from "yaml";
 import { scan } from "../scripts/scrub-check";
@@ -35,11 +37,49 @@ interface PolicyRule {
 
 interface GatesPolicyDoc {
   schema: string;
-  receipts?: Record<string, unknown>;
+  receipts?: {
+    path?: string;
+    jwks_path?: string;
+    token?: unknown;
+    store_url?: unknown;
+  };
   rules: PolicyRule[];
 }
 
+interface JwkKey {
+  kty?: string;
+  crv?: string;
+  x?: string;
+  y?: string;
+  d?: unknown;
+  kid?: string;
+  alg?: string;
+  use?: string;
+}
+
+interface JwksDoc {
+  keys?: JwkKey[];
+}
+
+interface GateAttestationBundle {
+  schema: string;
+  verdict: string;
+  policy_sha?: string;
+  bundle_sha: string;
+  attestations: Array<{
+    schema: string;
+    check_id: string;
+    pack: string;
+    verdict: string;
+    legacy_receipt?: { issue?: string };
+    evidence?: {
+      diagnostics?: Array<{ code?: string; severity?: string; message?: string }>;
+    };
+  }>;
+}
+
 interface CiWorkflow {
+  env?: Record<string, string>;
   jobs: Record<
     string,
     {
@@ -56,8 +96,31 @@ interface CiWorkflow {
 
 const RULE_ID_RE = /^[a-z0-9]+(?:[-_.][a-z0-9]+)*$/;
 const POLICY_PATH = join(REPO, "gates.yaml");
+const JWKS_PATH = join(REPO, ".gates/jwks.json");
+const RECEIPTS_DIR = join(REPO, ".gates/receipts");
+const RECEIPTS_README_PATH = join(RECEIPTS_DIR, "README.md");
 const TAXONOMY_PATH = join(REPO, "docs/dev/surfaces/auth.md");
 const CI_PATH = join(REPO, ".github/workflows/ci.yml");
+
+function resolveGatesBin(): string | null {
+  const fromEnv = process.env.GATES_BIN?.trim();
+  if (fromEnv && existsSync(fromEnv)) return fromEnv;
+  const onPath = Bun.which("gates");
+  if (onPath) return onPath;
+  const candidates = [join(REPO, "..", "gates-action", "dist", "gates.mjs")];
+  const commonDir = spawnSync("git", ["rev-parse", "--git-common-dir"], { cwd: REPO, encoding: "utf8" });
+  if (commonDir.status === 0 && commonDir.stdout.trim().length > 0) {
+    const repoRoot = dirname(resolve(REPO, commonDir.stdout.trim()));
+    candidates.push(join(repoRoot, "..", "gates-action", "dist", "gates.mjs"));
+  }
+  for (const candidate of candidates) {
+    if (existsSync(candidate)) return candidate;
+  }
+  return null;
+}
+
+const GATES_BIN = resolveGatesBin();
+const HAVE_GATES = GATES_BIN !== null;
 
 function parsePolicy(): GatesPolicyDoc {
   const source = readFileSync(POLICY_PATH, "utf8");
@@ -72,14 +135,66 @@ function trackedFiles(): string[] {
   return res.stdout.split("\n").filter(Boolean);
 }
 
-describe.skipIf(checkoutOnly("reads gates.yaml, docs/dev/surfaces/auth.md and ci.yml from the checkout"))("gates.yaml (gates-policy@2) auth risk surface", () => {
-  // admits: boundary-io: gates.yaml is declarative YAML not type-checked by tsc; duplicate keys, raw tokens, or droppable allow_skipped bars would fail closed in CI only after merge.
-  it("parses strictly as gates-policy@2 with unique rule IDs, no raw token, and non-skippable auth receipt bars", () => {
-    /** When gates.yaml drops its schema version, introduces duplicate keys or a raw token, or relaxes audit-surfaces/adversarial-review to skippable, the auth surface bar silently weakens — observed on the parsed YAML document. */
+function sha256Hex(data: string | Uint8Array): string {
+  return createHash("sha256").update(data).digest("hex");
+}
+
+function buildLocalReceipt(gate: string, issue: string, artifactText: string, extra: Record<string, unknown> = {}) {
+  const artifactBytes = Buffer.from(artifactText, "utf8");
+  const compressed = gzipSync(artifactBytes);
+  const evidenceText = `verified ${gate} for ${issue}`;
+  return {
+    schema: "gate-receipt@v2",
+    gate,
+    issue,
+    verdict: "PASS",
+    actor: "ci-test",
+    recorded_at: "2026-12-21T00:00:00.000Z",
+    artifact: {
+      _tag: "file",
+      path: `${gate}.md`,
+      sha256: sha256Hex(artifactBytes),
+      copy: {
+        encoding: "gzip+base64",
+        content: compressed.toString("base64"),
+        bytes: artifactBytes.byteLength,
+      },
+    },
+    evidence: [{ kind: "text", content: evidenceText, sha256: sha256Hex(evidenceText) }],
+    ...extra,
+  };
+}
+
+function runGates(args: string[]): { status: number | null; stdout: string; stderr: string } {
+  const bin = GATES_BIN!;
+  const [cmd, cmdArgs] = bin.endsWith(".mjs") ? [process.execPath, ["--no-env-file", "--config=/dev/null", bin, ...args]] : [bin, args];
+  const res = spawnSync(cmd, cmdArgs, {
+    cwd: REPO,
+    encoding: "utf8",
+    env: {
+      ...process.env,
+      GITHUB_EVENT_PATH: "",
+      GATES_RECEIPT_TOKEN: "",
+      GATES_RECEIPT_STORE_URL: "",
+      ERIS_YAKS_TOKEN: "",
+    },
+  });
+  return { status: res.status, stdout: res.stdout, stderr: res.stderr };
+}
+
+describe.skipIf(checkoutOnly("reads gates.yaml, .gates/, docs/dev/surfaces/auth.md and ci.yml from the checkout"))("gates.yaml (gates-policy@2) auth risk surface", () => {
+  // admits: boundary-io: gates.yaml is declarative YAML not type-checked by tsc; duplicate keys, raw tokens, wrong receipt paths, or droppable allow_skipped bars would fail closed in CI only after merge.
+  it("parses strictly as gates-policy@2 with zero-SaaS local receipts, unique rule IDs, no raw token, and non-skippable auth receipt bars", () => {
+    /** When gates.yaml drops its schema version, misconfigures receipts.path/jwks_path, introduces duplicate keys or a raw token, or relaxes audit-surfaces/adversarial-review to skippable, the auth surface bar breaks or silently weakens — observed on the parsed YAML document. */
     expect(existsSync(POLICY_PATH)).toBe(true);
     const policy = parsePolicy();
     expect(policy.schema).toBe("gates-policy@2");
+    expect(policy.receipts).toEqual({
+      path: ".gates/receipts",
+      jwks_path: ".gates/jwks.json",
+    });
     expect(policy.receipts?.token).toBeUndefined();
+    expect(policy.receipts?.store_url).toBeUndefined();
     expect(Array.isArray(policy.rules)).toBe(true);
     expect(policy.rules.length).toBeGreaterThanOrEqual(1);
 
@@ -101,6 +216,36 @@ describe.skipIf(checkoutOnly("reads gates.yaml, docs/dev/surfaces/auth.md and ci
         { receipt: "audit-surfaces", allow_skipped: false },
         { receipt: "adversarial-review", allow_skipped: false },
       ]);
+    }
+  });
+
+  // admits: boundary-io: .gates/jwks.json and .gates/receipts/ are static repo artifacts unchecked by tsc; invalid ES256 JWK fields, private key material, or missing directories break offline receipt verification only on auth PRs.
+  it("ships valid public ES256 JWKS at .gates/jwks.json and tracked .gates/receipts/ with zero scrub-check leaks", async () => {
+    /** When .gates/jwks.json carries malformed or private JWK material, .gates/receipts/ is absent from disk, or either file trips scrub-check, zero-SaaS receipt verification fails closed on auth PRs — observed via WebCrypto P-256 import and scrub-check scan. */
+    expect(existsSync(JWKS_PATH)).toBe(true);
+    expect(existsSync(RECEIPTS_DIR) && statSync(RECEIPTS_DIR).isDirectory()).toBe(true);
+    expect(existsSync(RECEIPTS_README_PATH)).toBe(true);
+
+    const jwksText = readFileSync(JWKS_PATH, "utf8");
+    const readmeText = readFileSync(RECEIPTS_README_PATH, "utf8");
+    expect(scan(".gates/jwks.json", jwksText)).toEqual([]);
+    expect(scan(".gates/receipts/README.md", readmeText)).toEqual([]);
+
+    const jwks = JSON.parse(jwksText) as JwksDoc;
+    expect(Array.isArray(jwks.keys)).toBe(true);
+    expect(jwks.keys!.length).toBeGreaterThanOrEqual(1);
+    for (const key of jwks.keys!) {
+      expect(key.kty).toBe("EC");
+      expect(key.crv).toBe("P-256");
+      expect(key.alg).toBe("ES256");
+      expect(key.use).toBe("sig");
+      expect(typeof key.kid).toBe("string");
+      expect(key.kid!.length).toBeGreaterThan(0);
+      expect(typeof key.x).toBe("string");
+      expect(typeof key.y).toBe("string");
+      expect(key.d).toBeUndefined();
+      const imported = await crypto.subtle.importKey("jwk", key as JsonWebKey, { name: "ECDSA", namedCurve: "P-256" }, true, ["verify"]);
+      expect(imported.type).toBe("public");
     }
   });
 
@@ -146,7 +291,7 @@ describe.skipIf(checkoutOnly("reads gates.yaml, docs/dev/surfaces/auth.md and ci
     for (const mod of requiredModules) expect({ mod, matched: matchesAuth(mod) }).toEqual({ mod, matched: true });
 
     // Paired negative control: unrelated docs and policy files do not match the auth source rule.
-    for (const unrelated of ["README.md", "docs/dev/surfaces/auth.md", "gates.yaml", "package.json"]) {
+    for (const unrelated of ["README.md", "docs/dev/surfaces/auth.md", "gates.yaml", "package.json", ".gates/jwks.json"]) {
       expect({ unrelated, matched: matchesAuth(unrelated) }).toEqual({ unrelated, matched: false });
     }
   });
@@ -163,9 +308,9 @@ describe.skipIf(checkoutOnly("reads gates.yaml, docs/dev/surfaces/auth.md and ci
     expect(scan("gates.yaml", policyText)).toEqual([]);
   });
 
-  // admits: boundary-io: verifies .github/workflows/ci.yml wires a SHA-pinned sibylline-labs/gates-action@v2 step with policy: gates.yaml and PR base-ref.
-  it("wires sibylline-labs/gates-action@v2 against gates.yaml on pull requests in ci.yml", () => {
-    /** When ci.yml drops the gates job, removes base-ref (causing gates eval to scan every tracked file on every PR), or unpins the action SHA, PR gating stops working as declared — observed in parsed ci.yml. */
+  // admits: boundary-io: verifies .github/workflows/ci.yml wires a SHA-pinned sibylline-labs/gates-action@v2 step with policy, base-ref, PR-keyed issue, local receipts, zero secrets, and matching CLI pin.
+  it("wires sibylline-labs/gates-action@v2 with PR-keyed issue, local receipts, and zero secrets in ci.yml", () => {
+    /** When ci.yml drops issue or receipts inputs (causing receipt_issue_missing on public auth PRs), introduces a CI secret, or drifts between gates-action SHA and the installed CLI pin, PR gating regresses — observed in parsed ci.yml. */
     const ci = Bun.YAML.parse(readFileSync(CI_PATH, "utf8")) as CiWorkflow;
     const job = ci.jobs.gates;
     expect(job).toBeDefined();
@@ -174,5 +319,129 @@ describe.skipIf(checkoutOnly("reads gates.yaml, docs/dev/surfaces/auth.md and ci
     expect(actionStep?.uses).toMatch(/^sibylline-labs\/gates-action@[0-9a-f]{40}$/);
     expect(actionStep?.with?.policy).toBe("gates.yaml");
     expect(actionStep?.with?.["base-ref"]).toBe("${{ github.event.pull_request.base.sha }}");
+    expect(actionStep?.with?.issue).toBe("PR-${{ github.event.pull_request.number }}");
+    expect(actionStep?.with?.receipts).toBe(".gates/receipts");
+    expect(actionStep?.with?.token).toBeUndefined();
+    expect(JSON.stringify(job)).not.toContain("secrets.");
+
+    const ciSha = actionStep!.uses!.split("@")[1]!;
+    expect(ci.env?.GATES_ACTION_SHA).toBe(ciSha);
+    expect(ci.env?.GATES_ACTION_SHA256).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  describe.skipIf(!HAVE_GATES)("gates eval end-to-end", () => {
+    // admits: integration: invokes the real pinned gates-action CLI against gates.yaml and .gates/ to prove missing receipts fail closed with receipt_missing (never receipt_issue_missing), valid PR-999 receipts pass attestation verification, and untrusted v3 MandateStamp signatures fail closed against .gates/jwks.json.
+    it("evaluates gates.yaml end-to-end with gates eval: receipt_missing when absent, pass when valid, and mandate_verification_failed on untrusted ES256 stamp", async () => {
+      /** When gates.yaml or .gates/ fails to wire local receipt lookup or JWKS verification, auth PRs fail with receipt_issue_missing, accept missing receipts, or skip ES256 stamp validation — observed via the real pinned gates CLI. */
+      expect(existsSync(GATES_BIN!)).toBe(true);
+
+      // 1. Missing receipts: fails closed with receipt_missing (never receipt_issue_missing), both with explicit --receipts and via policy receipts.path.
+      for (const extraArgs of [["--receipts", ".gates/receipts"], []]) {
+        const missing = runGates(["eval", "--policy", "gates.yaml", "--issue", "PR-999", ...extraArgs, "--file", "plugins/gate/unlock.ts", "--format", "json"]);
+        expect(missing.status).toBe(1);
+        const bundle = JSON.parse(missing.stdout) as GateAttestationBundle;
+        expect(bundle.schema).toBe("gate-attestation-bundle@2");
+        expect(bundle.verdict).toBe("fail");
+        expect(bundle.attestations.map((a) => a.check_id)).toEqual(["receipt/adversarial-review", "receipt/audit-surfaces"]);
+        for (const att of bundle.attestations) {
+          expect(att.verdict).toBe("fail");
+          const code = att.evidence?.diagnostics?.[0]?.code;
+          expect(code).toBe("receipt_missing");
+          expect(code).not.toBe("receipt_issue_missing");
+        }
+      }
+
+      mkdirSync(join(REPO, ".scratch"), { recursive: true });
+      const dir = mkdtempSync(join(REPO, ".scratch", "gates-eval-"));
+      try {
+        // 2. Valid PR-999 receipts: passes with verified gate-attestation@2 bundle.
+        const receiptsDir = join(dir, "valid");
+        mkdirSync(receiptsDir, { recursive: true });
+        const bundleOut = join(dir, "bundle.json");
+        const validReceipts = [
+          buildLocalReceipt("audit-surfaces", "PR-999", "# Audit surfaces clean"),
+          buildLocalReceipt("adversarial-review", "PR-999", "# Adversarial review clean"),
+        ];
+        writeFileSync(join(receiptsDir, "PR-999.json"), JSON.stringify(validReceipts, null, 2));
+
+        const passed = runGates([
+          "eval",
+          "--policy",
+          "gates.yaml",
+          "--issue",
+          "PR-999",
+          "--receipts",
+          receiptsDir,
+          "--file",
+          "plugins/gate/unlock.ts",
+          "--out",
+          bundleOut,
+          "--format",
+          "json",
+        ]);
+        expect({ status: passed.status, stderr: passed.stderr }).toEqual({ status: 0, stderr: "" });
+        const passBundle = JSON.parse(passed.stdout) as GateAttestationBundle;
+        expect(passBundle.schema).toBe("gate-attestation-bundle@2");
+        expect(passBundle.verdict).toBe("pass");
+        expect(passBundle.attestations.map((a) => ({ id: a.check_id, verdict: a.verdict, issue: a.legacy_receipt?.issue }))).toEqual([
+          { id: "receipt/adversarial-review", verdict: "pass", issue: "PR-999" },
+          { id: "receipt/audit-surfaces", verdict: "pass", issue: "PR-999" },
+        ]);
+
+        const verified = runGates(["verify-attestation", bundleOut, "--json"]);
+        expect(verified.status).toBe(0);
+        expect((JSON.parse(verified.stdout) as { ok: boolean }).ok).toBe(true);
+
+        // 3. Untrusted ES256 MandateStamp on gate-receipt@v3: fails closed against committed .gates/jwks.json.
+        const untrustedDir = join(dir, "untrusted");
+        mkdirSync(untrustedDir, { recursive: true });
+        const pair = (await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"])) as CryptoKeyPair;
+        const header = Buffer.from(JSON.stringify({ alg: "ES256", typ: "JWT", kid: "v1" })).toString("base64url");
+        const claims = {
+          iss: "https://api.sibylline.group",
+          mandate_id: "mnd_test",
+          use_id: "use_test",
+          root_id: "root_test",
+          scope: "mandate:gate:record",
+          chain_digest: "chain_test",
+        };
+        const payload = Buffer.from(JSON.stringify(claims)).toString("base64url");
+        const sig = Buffer.from(await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, pair.privateKey, Buffer.from(`${header}.${payload}`))).toString("base64url");
+        const forgedStamp = {
+          id: claims.mandate_id,
+          use_id: claims.use_id,
+          root_id: claims.root_id,
+          scope: claims.scope,
+          chain_digest: claims.chain_digest,
+          attestation: `${header}.${payload}.${sig}`,
+        };
+        const v3Receipts = [
+          buildLocalReceipt("audit-surfaces", "PR-999", "# Audit surfaces", { schema: "gate-receipt@v3", mandate: forgedStamp }),
+          buildLocalReceipt("adversarial-review", "PR-999", "# Adversarial review"),
+        ];
+        writeFileSync(join(untrustedDir, "PR-999.json"), JSON.stringify(v3Receipts, null, 2));
+
+        const rejected = runGates([
+          "eval",
+          "--policy",
+          "gates.yaml",
+          "--issue",
+          "PR-999",
+          "--receipts",
+          untrustedDir,
+          "--file",
+          "plugins/gate/unlock.ts",
+          "--format",
+          "json",
+        ]);
+        expect(rejected.status).toBe(1);
+        const rejectBundle = JSON.parse(rejected.stdout) as GateAttestationBundle;
+        expect(rejectBundle.verdict).toBe("fail");
+        const auditAtt = rejectBundle.attestations.find((a) => a.check_id === "receipt/audit-surfaces");
+        expect(auditAtt?.evidence?.diagnostics?.[0]?.code).toBe("mandate_verification_failed");
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
   });
 });

@@ -215,6 +215,18 @@ describe("eris socrates classify steers the agent", () => {
     expect(missing).toEqual([]);
   });
 
+  // admits: boundary-io: classify --help is the CLI surface clarifying owning_layer=owned-elsewhere without mutating frozen rubric@v4; no type or lint inspects help-text semantics.
+  it("clarifies owning_layer ownership and statement vs evidence in --help", async () => {
+    /** When --help omits the distinction between pre-existing external owners and a PR's own code/tests/docs/new primitives or PRD refinements, capture agents misclassify PR decisions as owned-elsewhere; observed in stdout of `classify --help`. */
+    const r = await drive(["--help"]);
+    expect(r.rc).toBe(0);
+    const help = r.stdout.replace(/\s+/g, " ");
+    expect(help).toContain("owning_layer=owned-elsewhere applies only when a separate, pre-existing layer");
+    expect(help).toContain("never this PR's own new code, docs, unit tests, newly built primitives");
+    expect(help).toContain("design refinements made while implementing a PRD");
+    expect(help).toContain("in --evidence");
+  });
+
   // admits: the next step is steering the thin skills leave to the CLI; a wrong or missing line sends a candidate to the wrong doc or files noise, and no type sees the wording.
   it("says what to do next for every verdict, in text and JSON", async () => {
     /** When a verdict carries no next step, a practice files as a decision, and a rejected or not-load-bearing candidate is submitted anyway. Observed as the `next:` line or the JSON `next` field. */

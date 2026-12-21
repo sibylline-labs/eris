@@ -46,6 +46,7 @@ import {
 } from "./rex";
 import type { LoopRuntime, LoopRuntimeFlags } from "./runtime";
 import { normaliseStackOn, resolveStackOn, type StackOn } from "./stack";
+import { deriveLoopProfile } from "./profile";
 import { resolveTarget } from "./target";
 import { startIssue } from "./transitions";
 
@@ -201,7 +202,21 @@ export async function launchLoop(run: Run, input: LaunchInput): Promise<Launched
   try {
     const tree = await treeOf(run.defaults, run, { cwd, claimSha: reserved?.bundleSha, issue });
     const body = readLoopBody(tree, slug);
-    const header: ComposePromptInput = { slug, issue, body, context, yak, reportTo, caller, model, claimId, stackOn, ...(root !== cwd ? { repo: cwd, root } : {}) };
+    const derived = await deriveLoopProfile(run, { body, tree, issue, cwd, ep });
+    const header: ComposePromptInput = {
+      slug,
+      issue,
+      body,
+      context,
+      ...(derived !== null ? { profile: derived.line } : {}),
+      yak,
+      reportTo,
+      caller,
+      model,
+      claimId,
+      stackOn,
+      ...(root !== cwd ? { repo: cwd, root } : {}),
+    };
     const prompt = composePrompt(header, run.defaults.promptLines?.({ ...header, cwd }) ?? []);
     const env = run.defaults.launchEnv === undefined ? {} : unwrap(await run.defaults.launchEnv(run.ctx, { issue, slug, cwd, runtime }));
     const mergedEnv = { ...childEnv(run.env, run.scrub), ...env };
