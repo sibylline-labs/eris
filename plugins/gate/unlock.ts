@@ -1039,7 +1039,7 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
   return precondition(
     "gate-unlock-human",
     `${input.action} on ${input.issue} needs a human sign-off: ${all.join("; ")}`,
-    `A human signs at the PR head: 'eris gate record door-signoff --issue <KEY> --verdict PASS --artifact <committed plan or note> --evidence "door: ${input.action}"${never !== null && input.action !== "merge" ? ` --evidence "hard-rule: ${HARD_RULE_IDS[input.action]}"` : ""} --authorized "<name> asked: <request>"'.\n` +
+    `A human signs at the PR head (the note or plan must be committed and pushed on the PR branch): 'eris gate record door-signoff --issue <KEY> --verdict PASS --artifact <committed-note-on-pr-branch> --evidence "door: ${input.action}"${never !== null && input.action !== "merge" ? ` --evidence "hard-rule: ${HARD_RULE_IDS[input.action]}"` : ""} --authorized "<name> asked: <request>"'.\n` +
       "Or close each reason: record the missing gate on the PR head (a @dispatch row is the command that launches it); re-run the surface audit and record audit-surfaces on the ledger;\n" +
       "set signoff.unlock: on in the org's hosted posture and re-run the job.",
   );

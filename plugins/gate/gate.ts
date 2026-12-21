@@ -449,6 +449,11 @@ function copyWarn(v: Verb, artifact: string, res: Awaited<ReturnType<typeof reco
       `WARN ${artifact}: no copy carried (encoded past ${COPY_MAX_BYTES} bytes); ${bound ? "check re-derives it from the recorded base and head" : "check needs the live file"}\n`,
     );
   }
+  if (res.unboundDoorSignoff === true) {
+    v.ctx.stderr.write(
+      `WARN ${res.receipt.gate}: --artifact ${artifact} is not a committed git file at HEAD; 'eris gate check --unlock' rejects file artifacts as stale-head. Commit and push the note on the PR branch if this sign-off is for an unlock check.\n`,
+    );
+  }
 }
 
 const storedNote = (sha: string | undefined) => (sha !== undefined ? `, stored record ${sha.slice(0, 12)}` : "");
