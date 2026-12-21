@@ -297,6 +297,13 @@ describe("remediate: stateOf, independence, and remediateRow (pure)", () => {
     const dupState = stateOf(ISSUE, records(r0, dup));
     expect(dupState.invalidRounds).toEqual(["c1"]);
     expect((await remediateRow(dupState, noBar))?.status).toBe("violated");
+
+    // Undecodable remediate payload (e.g. unknown future schema) must fail closed, never silently disappear.
+    const undecodable = { ...baseReceipt(REMEDIATE_GATE, "BLOCKING", []), schema: "gate-receipt@v4" };
+    const undecState = stateOf(ISSUE, records(r0, undecodable));
+    expect(undecState.any).toBe(true);
+    expect(undecState.invalidRounds).toEqual(["c1"]);
+    expect((await remediateRow(undecState, noBar))?.status).toBe("violated");
   });
 });
 

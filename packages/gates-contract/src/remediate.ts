@@ -64,7 +64,7 @@ export interface RemediationState {
   readonly any: boolean;
   /** Sanitized comment ids of records whose `createdAt` failed strict ISO-8601 parsing (fail closed in `remediateRow`). */
   readonly invalidTimestamps?: readonly string[] | undefined;
-  /** Sanitized comment ids of `remediate` AMENDED receipts whose `remediate-round` text evidence failed validation (fail closed in `remediateRow`). */
+  /** Sanitized comment ids of `remediate` AMENDED receipts whose `remediate-round` text evidence failed validation, or undecodable `remediate` payloads (fail closed in `remediateRow`). */
   readonly invalidRounds?: readonly string[] | undefined;
 }
 
@@ -135,9 +135,20 @@ export function stateOf(issue: string, records: ReadonlyArray<ListedReceipt>): R
   let any = invalidTimestamps.length > 0;
   for (const c of sorted) {
     const parsed = decodePayload(c.version, c.payload);
-    const receipt = parsed.kind === "receipt" ? parsed.receipt : undefined;
-    if (receipt !== undefined && receipt.issue !== issue) continue;
-    if (receipt?.gate === REMEDIATE_GATE) {
+    if (parsed.kind !== "receipt") {
+      const raw = c.payload as { issue?: unknown; gate?: unknown } | null;
+      if (raw?.issue === issue && raw?.gate === REMEDIATE_GATE) {
+        any = true;
+        invalidRounds.push(safeCommentId(c.id));
+        continue;
+      }
+      if (raw?.issue !== issue) continue;
+      for (const report of reportsOf(c.payload)) rounds[rounds.length - 1]!.reports.push({ report, comment: c.id, at: c.createdAt });
+      continue;
+    }
+    const receipt = parsed.receipt;
+    if (receipt.issue !== issue) continue;
+    if (receipt.gate === REMEDIATE_GATE) {
       any = true;
       const record = roundOf(receipt);
       // A launch never clears a hand-off, only a human-granted PASS does, and a subsequent BLOCKING after a clear opens a new hand-off.
@@ -147,7 +158,6 @@ export function stateOf(issue: string, records: ReadonlyArray<ListedReceipt>): R
       else if (handOff !== undefined && handOff.cleared === undefined && humanGrant(receipt)) handOff.cleared = c.id;
       continue;
     }
-    if ((c.payload as { issue?: unknown } | null)?.issue !== issue) continue;
     for (const report of reportsOf(c.payload)) rounds[rounds.length - 1]!.reports.push({ report, comment: c.id, at: c.createdAt });
   }
   return {
@@ -249,7 +259,7 @@ export async function remediateRow(state: RemediationState, bar: SurfaceBar): Pr
   const launches = state.rounds.slice(1);
   const max = governingMaxRounds(launches);
   const round = `round ${launches.length}/${max ?? "-"}`;
-  if (handOffStands(state)) return { status: "hand-off", round, why: [`max_rounds reached; a human signs off (${state.handOff!.comment})`] };
+  if (handOffStands(state)) return { status: "hand-off", round, why: [`max_rounds reached; a human signs off (${safeCommentId(state.handOff!.comment)})`] };
   const why = [
     ...(state.invalidTimestamps ?? []).map((id) => `receipt comment ${id} has an unparseable created_at timestamp`),
     ...(state.invalidRounds ?? []).map((id) => `receipt comment ${id} has an invalid remediate-round record`),

@@ -23,6 +23,7 @@ import {
   type DatedReport,
   effectiveRemediate,
   type Finding,
+  GATE_MAX_ROUNDS_CAP,
   type GateActor,
   type GateEffectiveRemediate,
   handOffStands,
@@ -62,6 +63,7 @@ function answered(r: Round): boolean {
 export type RoundPlan =
   | { readonly kind: "off"; readonly why: string }
   | { readonly kind: "nothing"; readonly why: string }
+  | { readonly kind: "invalid"; readonly why: string }
   | { readonly kind: "pending"; readonly n: number; readonly max: number; readonly session: string }
   | { readonly kind: "handed-off"; readonly max: number; readonly comment: string }
   | { readonly kind: "exhausted"; readonly max: number; readonly report: DatedReport }
@@ -84,10 +86,11 @@ export interface PlanRoundOptions {
 }
 
 function governingMax(effMax: number, state: RemediationState): number {
-  let max = effMax;
+  if (!Number.isSafeInteger(effMax) || effMax < 1) return 0;
+  let max = Math.min(effMax, GATE_MAX_ROUNDS_CAP);
   for (const r of state.rounds.slice(1)) {
     const m = r.launch?.record.max_rounds;
-    if (m !== undefined && Number.isSafeInteger(m) && m >= 1 && m < max) max = m;
+    if (m !== undefined && Number.isSafeInteger(m) && m >= 1 && m <= GATE_MAX_ROUNDS_CAP && m < max) max = m;
   }
   return max;
 }
@@ -102,7 +105,24 @@ export function planRound(
   if (eff === undefined) return { kind: "off", why: "the active posture has no remediate block" };
   if (!eff.on.includes(trigger)) return { kind: "off", why: `the active posture's remediate.on is ${eff.on.join(",")}, not ${trigger}` };
   const max = governingMax(eff.max_rounds, state);
+  if (max < 1) return { kind: "invalid", why: `policy remediate.max_rounds is invalid (${String(eff.max_rounds)})` };
   if (handOffStands(state)) return { kind: "handed-off", max, comment: state.handOff!.comment };
+  if ((state.invalidTimestamps?.length ?? 0) > 0) {
+    return { kind: "invalid", why: `receipt comment(s) have an unparseable created_at timestamp: ${state.invalidTimestamps!.join(", ")}` };
+  }
+  if ((state.invalidRounds?.length ?? 0) > 0) {
+    return { kind: "invalid", why: `receipt comment(s) have an invalid remediate record: ${state.invalidRounds!.join(", ")}` };
+  }
+  for (const r of state.rounds.slice(1)) {
+    const rec = r.launch?.record;
+    if (rec === undefined) continue;
+    if (!Number.isSafeInteger(rec.round) || rec.round < 1 || !Number.isSafeInteger(rec.max_rounds) || rec.max_rounds < 1 || rec.max_rounds > GATE_MAX_ROUNDS_CAP) {
+      return { kind: "invalid", why: `round ${r.n} has invalid round/max_rounds bounds` };
+    }
+    if (rec.round > max) {
+      return { kind: "invalid", why: `round ${r.n} declared round ${rec.round} exceeding max_rounds (${max})` };
+    }
+  }
   if (humanCleared(state)) return { kind: "off", why: `a human signed off the remediation hand-off (${state.handOff!.cleared})` };
   const launched = state.rounds.length - 1;
   const last = state.rounds[launched]!;
@@ -324,6 +344,12 @@ const remediateStep = fn("Remediate.run")(function* (input: RemediateInput) {
     case "off":
     case "nothing":
       return { kind: plan.kind, why: plan.why } satisfies RemediateOutcome as RemediateOutcome;
+    case "invalid":
+      return yield* ErisError.precondition("gate-contract-mismatch", {
+        what: `${input.issue}: cannot plan remediation: ${plan.why}`,
+        fix: "Inspect the malformed or out-of-bounds remediation receipt(s) on the issue before running 'eris gate remediate'.",
+        docs: "docs/ERRORS.md#gate-contract-mismatch",
+      });
     case "pending":
       return { kind: "pending", n: plan.n, max: plan.max, session: plan.session } as RemediateOutcome;
     case "handed-off":

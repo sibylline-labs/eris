@@ -1210,6 +1210,12 @@ describe("a build that computes the change's impact", () => {
       code: 0,
       out: `final-gates\tpass\tAMENDED\n@impact\tpass\tU1\n@floor\tpass\tU0\n@door\t${AUTO}\tU0\n@asks\tclear\t0\n`,
     });
+
+    // Superseding the granted receipt with an ungranted PASS revokes its waiver so the floor holds again.
+    put(receipt({ gate: "final-gates", verdict: "PASS", artifact: art }));
+    const superseded = await check("final-gates", defaults);
+    expect(superseded.code).toBe(3);
+    expect(superseded.out).toContain("@impact\tbelow\tU1\nrevert-path\tmissing\t-\n@floor\tunmet\tU1\n");
   });
 
   // admits: integration: the diff that added a door is gone once it merges, so the door must ride the final-gates receipt for deployed to owe its first contact, and must never hold the merge itself; observed at the recorded evidence, both checks' rows and the exit codes.

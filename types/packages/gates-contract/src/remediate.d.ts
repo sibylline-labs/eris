@@ -70,7 +70,7 @@ export interface RemediationState {
     readonly any: boolean;
     /** Sanitized comment ids of records whose `createdAt` failed strict ISO-8601 parsing (fail closed in `remediateRow`). */
     readonly invalidTimestamps?: readonly string[] | undefined;
-    /** Sanitized comment ids of `remediate` AMENDED receipts whose `remediate-round` text evidence failed validation (fail closed in `remediateRow`). */
+    /** Sanitized comment ids of `remediate` AMENDED receipts whose `remediate-round` text evidence failed validation, or undecodable `remediate` payloads (fail closed in `remediateRow`). */
     readonly invalidRounds?: readonly string[] | undefined;
 }
 /** The review reports a record's evidence carries, read structurally (works on any receipt version). */

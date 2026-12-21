@@ -40,5 +40,5 @@ export interface ImpactVerdict {
     readonly held: UClass | undefined;
     readonly failing: ReadonlyArray<string>;
 }
-/** Hold an issue's class and declared doors to what its change computes to. `classed` are the receipts that state a class. */
+/** Hold an issue's class and declared doors to what its change computes to. `classed` are the receipts carrying class/grant state (ordered oldest first per gate, or pre-filtered to each gate's latest). */
 export declare function judgeImpact(impact: ChangeImpact, cls: UClass | undefined, classed: ReadonlyArray<GateReceipt>, receipts: ReadonlyArray<GateReceipt>): ImpactVerdict;

@@ -524,5 +524,40 @@ describe("eris gate remediate", () => {
       { id: "c3", version: "v2", createdAt: "2026-01-01T00:00:03Z", payload: { ...launchRec(1, 2, head(1), "ses_1"), verdict: "BLOCKING", evidence: [] } },
     ]);
     expect(planRound(effRaised, reopenedState, "final-gates-fail")).toEqual({ kind: "handed-off", max: 4, comment: "c3" });
+
+    // Corrupted timestamps, malformed/undecodable remediate records, declared round > max, and invalid eff.max_rounds must fail closed in planRound.
+    const badTsState = stateOf(ISSUE, [
+      { id: "c0", version: "v2", createdAt: "2026-01-01T00:00:00Z", payload: review(head(1), "session:rev1", "session:author", true) },
+      { id: "c1", version: "v2", createdAt: "not-a-date", payload: launchRec(1, 2, head(1), "ses_1") },
+    ]);
+    expect(planRound(effRaised, badTsState, "final-gates-fail").kind).toBe("invalid");
+
+    const badRoundState = stateOf(ISSUE, [
+      { id: "c0", version: "v2", createdAt: "2026-01-01T00:00:00Z", payload: review(head(1), "session:rev1", "session:author", true) },
+      { id: "c1", version: "v2", createdAt: "2026-01-01T00:00:01Z", payload: launchRec(0, 2, head(1), "ses_1") },
+    ]);
+    expect(planRound(effRaised, badRoundState, "final-gates-fail").kind).toBe("invalid");
+
+    const undecState = stateOf(ISSUE, [
+      { id: "c0", version: "v2", createdAt: "2026-01-01T00:00:00Z", payload: review(head(1), "session:rev1", "session:author", true) },
+      { id: "c1", version: "v2", createdAt: "2026-01-01T00:00:01Z", payload: { ...launchRec(1, 2, head(1), "ses_1"), schema: "gate-receipt@v4" } },
+    ]);
+    expect(planRound(effRaised, undecState, "final-gates-fail").kind).toBe("invalid");
+
+    const overDeclaredState = stateOf(ISSUE, [
+      { id: "c0", version: "v2", createdAt: "2026-01-01T00:00:00Z", payload: review(head(1), "session:rev1", "session:author", true) },
+      { id: "c1", version: "v2", createdAt: "2026-01-01T00:00:01Z", payload: launchRec(3, 2, head(1), "ses_1") },
+      { id: "c2", version: "v2", createdAt: "2026-01-01T00:00:02Z", payload: review(head(2), "session:rev2", "session:ses_1", true) },
+    ]);
+    expect(planRound(effRaised, overDeclaredState, "final-gates-fail").kind).toBe("invalid");
+
+    expect(planRound({ ...effRaised, max_rounds: Number.NaN }, stateOf(ISSUE, []), "final-gates-fail").kind).toBe("invalid");
+    expect(planRound({ ...effRaised, max_rounds: 0 }, stateOf(ISSUE, []), "final-gates-fail").kind).toBe("invalid");
+    const clamped = planRound(
+      { ...effRaised, max_rounds: 99 },
+      stateOf(ISSUE, [{ id: "c0", version: "v2", createdAt: "2026-01-01T00:00:00Z", payload: review(head(1), "session:rev1", "session:author", true) }]),
+      "final-gates-fail",
+    );
+    expect(clamped).toMatchObject({ kind: "launch", n: 1, max: 5 });
   });
 });
