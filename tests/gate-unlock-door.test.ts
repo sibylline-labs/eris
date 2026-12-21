@@ -13,7 +13,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, setDefaultTimeou
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { gzipSync } from "node:zlib";
-import { gatesEndpoint, readDoctrine, RUNGS, sha256Hex } from "eris/gates-contract";
+import { gatesEndpoint, readDoctrine, RUNGS, sha256Hex, validateSurfacesYaml } from "eris/gates-contract";
 import { owedBy, targetChanges } from "../plugins/gate/burden";
 import { GateFailure } from "../plugins/gate/failure";
 import { gateHandler, type GateDeps } from "../plugins/gate/gate";
@@ -468,7 +468,7 @@ describe("checkUnlock merge: the door decides the bar", () => {
 
     // 2. Newly added surface setting one_way_unlock, ledger, or looser-than-default thresholds stays human-signed.
     for (const extra of [
-      '  billing:\n    paths: ["src/billing/**"]\n    one_way_unlock:\n      merge: []\n',
+      '  billing:\n    paths: ["src/billing/**"]\n    one_way_unlock:\n      merge: [posture-check]\n',
       '  billing:\n    paths: ["src/billing/**"]\n    ledger: ABC-99\n',
       '  billing:\n    paths: ["src/billing/**"]\n    severity_floor: critical\n',
       '  billing:\n    paths: ["src/billing/**"]\n    audit_ttl: 60d\n',
@@ -480,6 +480,18 @@ describe("checkUnlock merge: the door decides the bar", () => {
       const r = await unlock(d, { issue: [] });
       expect(r.rc, extra).toBe(3);
       expect(r.stdout, extra).toEndWith("@unlock\thuman\tmerge\n");
+    }
+
+    // 2b. Empty one_way_unlock arrays (`merge: []`, `deploy: []`, `effect: []`) fail schema decode (gate-surfaces-invalid).
+    for (const action of ["merge", "deploy", "effect"] as const) {
+      const yaml = REGISTRY(`  billing:\n    paths: ["src/billing/**"]\n    one_way_unlock:\n      ${action}: []\n`);
+      expect(validateSurfacesYaml(yaml).ok, `decode empty ${action}`).toBe(false);
+      const { d } = shop(REGISTRY(), (dir) => {
+        write(dir, ".claude/surfaces.yml", yaml);
+      });
+      const r = await unlock(d, { issue: [] });
+      expect(r.rc, `empty ${action}`).toBe(3);
+      expect(r.stderr, `empty ${action}`).toContain(`one_way_unlock.${action}`);
     }
 
     // 3. Newly created vocabulary file with zero class headings or non-class prose stays human-signed.

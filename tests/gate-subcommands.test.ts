@@ -9,7 +9,7 @@ import { afterAll, afterEach, describe, expect, it, setDefaultTimeout } from "bu
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { classifyMonotone, sha256Hex, stateOf } from "eris/gates-contract";
+import { classifyClasses, classifyMonotone, EFFORTS, GATE_REVIEW_EFFORTS, sha256Hex, stateOf } from "eris/gates-contract";
 import { GateFailure } from "../plugins/gate/failure";
 import { gateHandler } from "../plugins/gate/gate";
 import { liveGit } from "../plugins/gate/git";
@@ -359,6 +359,42 @@ describe("eris gate monotone", () => {
     );
     expect(badSevBud.find((r) => r.field === "severity_floor")?.verdict).toBe("wider");
     expect(badSevBud.find((r) => r.field === "change_budget")?.verdict).toBe("wider");
+  });
+
+  // admits: algorithmic: classifyClasses must track CommonMark fences across mismatched chars/lengths/indents and reject unclosed fences in base, appended tails, or newly added vocabularies, while classifyMonotone shares EFFORTS === GATE_REVIEW_EFFORTS.
+  it("enforces CommonMark fence closure in classifyClasses and unified effort ordering in classifyMonotone", () => {
+    expect(EFFORTS).toBe(GATE_REVIEW_EFFORTS);
+    const baseText = "## AU1 — One\nDetails.\n";
+
+    // Unclosed fence in appended tail, in base, or in newly added file must read wider.
+    expect(classifyClasses({ kind: "text", text: baseText }, { kind: "text", text: `${baseText}\n## AU2 — Two\n\`\`\`md\n` }).verdict).toBe("wider");
+    expect(classifyClasses({ kind: "text", text: `${baseText}\`\`\`md\n` }, { kind: "text", text: `${baseText}\`\`\`md\n\n## AU2 — Two\n` }).verdict).toBe("wider");
+    expect(classifyClasses({ kind: "absent" }, { kind: "text", text: "## AU1 — One\n```md\n" }).verdict).toBe("wider");
+
+    // Non-class heading smuggled past mismatched fence char or shorter inner fence or inline backticks must read wider.
+    for (const smuggled of [
+      `${baseText}\n## AU2 — Two\n\`\`\`md\n~~~\n\`\`\`\n## Smuggled\n`,
+      `${baseText}\n## AU2 — Two\n\`\`\`\`md\n\`\`\`\n\`\`\`\`\n## Smuggled\n`,
+      `${baseText}\n## AU2 — Two\n\`\`\`inline\`\`\`\n## Smuggled\n`,
+      `${baseText}\n## AU2 — Two\n\`\`\`\n\`\`\`ts\n`,
+    ]) {
+      expect(classifyClasses({ kind: "text", text: baseText }, { kind: "text", text: smuggled }).verdict, smuggled).toBe("wider");
+    }
+
+    // Properly closed backtick fence containing a tilde line and an example heading is tighter.
+    const valid = `${baseText}\n## AU2 — Two\n\`\`\`md\n~~~\n## Example heading inside fence\n\`\`\`\n`;
+    expect(classifyClasses({ kind: "text", text: baseText }, { kind: "text", text: valid })).toEqual({
+      verdict: "tighter",
+      detail: "classes added AU2",
+    });
+
+    // Unified effort ordering in one_way_unlock monotone comparisons (high -> xhigh tighter, xhigh -> high wider, unknown wider).
+    const baseSurf = { registry: { surfaces: { auth: { paths: ["src/auth/**"] as const, one_way_unlock: { merge: ["adversarial-review:high"] as const } } } }, files: new Map() };
+    const xhighSurf = { registry: { surfaces: { auth: { paths: ["src/auth/**"] as const, one_way_unlock: { merge: ["adversarial-review:xhigh"] as const } } } }, files: new Map() };
+    const unknownSurf = { registry: { surfaces: { auth: { paths: ["src/auth/**"] as const, one_way_unlock: { merge: ["adversarial-review:bogus"] as const } } } }, files: new Map() };
+    expect(classifyMonotone(baseSurf, xhighSurf, []).find((r) => r.field === "one_way_unlock.merge")?.verdict).toBe("tighter");
+    expect(classifyMonotone(xhighSurf, baseSurf, []).find((r) => r.field === "one_way_unlock.merge")?.verdict).toBe("wider");
+    expect(classifyMonotone(baseSurf, unknownSurf, []).find((r) => r.field === "one_way_unlock.merge")?.verdict).toBe("wider");
   });
 });
 

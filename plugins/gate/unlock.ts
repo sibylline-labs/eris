@@ -719,7 +719,7 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
   // A review report counts only under a review skill the merge-base registry names, never one the PR registers.
   const reviewSkills = Object.keys(baseRegistry?.review_skills ?? {}).sort();
   const issueReceipts = receiptsOfListing(listing.receipts, input.issue);
-  const atHead: CheckInput["head"] = { headSha: head, headSource: "--head-sha", base: input.base };
+  const atHead: CheckInput["head"] = { headSha: head, headSource: "--head-sha", base: input.base, ...(origin !== null ? { repo: origin } : {}) };
   const judgeOn = (
     issue: string,
     at?: CheckInput["head"],
@@ -960,7 +960,15 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
     const judged =
       audit === undefined
         ? undefined
-        : await statusOf(judgeOn(ledger, undefined, undefined, { issueReceipts: receiptsOfListing(ledgerReceipts, ledger), mandateActive: ledgerListing?.mandateActive, proseCutoverAt: ledgerListing?.proseCutoverAt }), audit, read);
+        : await statusOf(
+            judgeOn(ledger, origin !== null ? { repo: origin } : undefined, undefined, {
+              issueReceipts: receiptsOfListing(ledgerReceipts, ledger),
+              mandateActive: ledgerListing?.mandateActive,
+              proseCutoverAt: ledgerListing?.proseCutoverAt,
+            }),
+            audit,
+            read,
+          );
     const auditMs = audit === undefined ? null : parseTimestampMs(audit.at);
     const age = auditMs === null ? Infinity : input.now.getTime() - auditMs;
     const baseline = audit === undefined ? "missing" : judged?.status !== "pass" ? "failing" : isAuditStale(age, ttl) ? "stale" : "fresh";
@@ -1057,7 +1065,15 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
       input.out(`@unlock\tunlocked\t${input.action}`);
       return "unlocked";
     }
-    for (const n of announced.names) reasons.push(`${n}: locked while the announcement was being recorded; nothing was recorded`);
+    if (announced.kind === "locked") {
+      for (const n of announced.names) reasons.push(`${n}: locked while the announcement was being recorded; nothing was recorded`);
+    } else {
+      for (const s of announced.surfaces) {
+        reasons.push(
+          `${s.name}: change budget exhausted while the announcement was being recorded (${s.spent} of ${s.budget} unlocked actions since the baseline on ${s.ledger}); nothing was recorded`,
+        );
+      }
+    }
   }
 
   const signoff = latest.get(DOOR_SIGNOFF);

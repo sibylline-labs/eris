@@ -22,8 +22,8 @@ export declare const GATE_REVIEW_REPORT_SCHEMA = "review-report@1";
 export declare const GATE_REVIEW_REPORT_KIND = "review-report";
 /** The authority verb for direct-root passkey endorsement of a refuted blocking/major finding. */
 export declare const REVIEW_ENDORSE_VERB = "review:endorse";
-export declare const GATE_REVIEW_EFFORTS: readonly ["low", "medium", "high", "max"];
-export declare const GateReviewEffort: Schema.Literals<readonly ["low", "medium", "high", "max"]>;
+export declare const GATE_REVIEW_EFFORTS: readonly ["low", "medium", "high", "xhigh", "max"];
+export declare const GateReviewEffort: Schema.Literals<readonly ["low", "medium", "high", "xhigh", "max"]>;
 export type GateReviewEffort = typeof GateReviewEffort.Type;
 export declare const GATE_FINDING_SEVERITIES: readonly ["blocking", "major", "minor", "nit"];
 export declare const GateFindingSeverity: Schema.Literals<readonly ["blocking", "major", "minor", "nit"]>;
@@ -33,6 +33,10 @@ export declare const GATE_BLOCKING_SEVERITIES: readonly ["blocking", "major"];
 export declare const GATE_FINDING_STATUSES: readonly ["open", "fixed", "refuted"];
 export declare const GateFindingStatus: Schema.Literals<readonly ["open", "fixed", "refuted"]>;
 export type GateFindingStatus = typeof GateFindingStatus.Type;
+/** A hosted `<owner>/<repo>` slug: two non-empty segments, no path traversal, whitespace, or leading `-`. */
+export declare const REVIEW_TARGET_REPO: RegExp;
+/** True when `repo` is a valid `<owner>/<repo>` slug (repo segment is not `.`, `..`, or leading `-`). */
+export declare function isValidTargetRepo(repo: string): boolean;
 export declare const GateReviewFinding: Schema.Struct<{
     readonly id: Schema.String;
     readonly severity: Schema.Literals<readonly ["blocking", "major", "minor", "nit"]>;
@@ -58,7 +62,7 @@ export declare const GateReviewReportV1: Schema.Struct<{
         readonly diff_sha256: Schema.String;
     }>;
     readonly surface: Schema.String;
-    readonly effort: Schema.Literals<readonly ["low", "medium", "high", "max"]>;
+    readonly effort: Schema.Literals<readonly ["low", "medium", "high", "xhigh", "max"]>;
     readonly reviewer: Schema.Struct<{
         readonly actor: Schema.String;
         readonly model: Schema.String;
@@ -110,7 +114,7 @@ export declare const GateReviewReportEvidence: Schema.Struct<{
             readonly diff_sha256: Schema.String;
         }>;
         readonly surface: Schema.String;
-        readonly effort: Schema.Literals<readonly ["low", "medium", "high", "max"]>;
+        readonly effort: Schema.Literals<readonly ["low", "medium", "high", "xhigh", "max"]>;
         readonly reviewer: Schema.Struct<{
             readonly actor: Schema.String;
             readonly model: Schema.String;
@@ -281,6 +285,18 @@ export declare const unendorsedRefutations: (report: GateReviewReport, known?: K
 export declare const countsOpen: (f: GateReviewFinding, report: GateReviewReport, known?: KnownActors, opts?: RefutationOptions) => boolean;
 /** Heading pattern for a surface vocabulary (`## <PREFIX><n> — <name>`, `## <PREFIX><n>: <name>`) or reviewer checklist (`## Class <PREFIX><n> — <name>`). */
 export declare const CLASS_HEADING: RegExp;
+export interface FenceScan {
+    /** Lines outside CommonMark fenced code blocks, in document order. */
+    readonly outside: readonly string[];
+    /** True when the document ended while a fenced code block was still open. */
+    readonly unclosed: boolean;
+}
+/**
+ * Scans markdown lines outside CommonMark §4.5 fenced code blocks, tracking fence character
+ * (`` ` `` vs `~`), opening length (`>= 3`), 0–3 space indent, backtick info-string rules, and
+ * closing-fence rules (`>=` opening length with no trailing non-whitespace).
+ */
+export declare function scanOutsideFences(markdown: string): FenceScan;
 /** The class IDs of a vocabulary or checklist, in order, duplicates kept; headings inside fenced blocks do not count. */
 export declare function classIds(markdown: string): string[];
 /** The vocabulary's distinct class ids, in order, outside fenced blocks. */
@@ -320,6 +336,8 @@ export type ReviewHeadSource = "--head-sha" | "checkout HEAD";
 export type ReviewDiffSource = "--diff-sha256" | "--head-sha" | "checkout HEAD";
 export interface ReviewCheckContext {
     readonly requiredEffort?: GateReviewEffort | undefined;
+    /** Expected `<owner>/<repo>` slug for `report.target.repo` (case-insensitive); mismatches fail closed as `repo-mismatch`. */
+    readonly expectedRepo?: string | undefined;
     readonly headSha?: string | undefined;
     readonly diffSha256?: string | undefined;
     /** The issue's known actors; absent, a raiser or endorser other than the report's reviewer counts for nothing. */
@@ -335,7 +353,7 @@ export interface ReviewCheckContext {
     /** Which diff `diffSha256` came from (`--diff-sha256`, `--head-sha` or `checkout HEAD`), named on `diff-mismatch`. */
     readonly diffSource?: ReviewDiffSource | undefined;
 }
-export type ReviewFailReason = "open-findings" | "self-refuted" | "not-independent" | "not-fresh" | "missing-classes" | "insufficient-effort" | "head-mismatch" | "diff-mismatch";
+export type ReviewFailReason = "open-findings" | "self-refuted" | "not-independent" | "not-fresh" | "missing-classes" | "insufficient-effort" | "repo-mismatch" | "head-mismatch" | "diff-mismatch";
 export type DerivedReviewPass = {
     readonly pass: true;
     readonly verdict: "PASS";

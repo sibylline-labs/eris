@@ -94,8 +94,9 @@ export interface CheckInput {
     readonly reviewSkills?: ReadonlyArray<string> | undefined;
     /** Minimum effort required of `review-report@1` evidence (`--effort`). */
     readonly requiredEffort?: GateReviewEffort | undefined;
-    /** Explicit PR head / diff sha256 to check `review-report@1` targets against (`--head-sha` / `--diff-sha256`). */
+    /** Explicit PR head / diff sha256 (and expected `<owner>/<repo>` slug) to check `review-report@1` targets against. */
     readonly head?: {
+        readonly repo?: string | undefined;
         readonly headSha?: string | undefined;
         readonly headSource?: ReviewHeadSource | undefined;
         readonly diffSha256?: string | undefined;

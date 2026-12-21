@@ -21,9 +21,9 @@ export type SeverityFloor = typeof SeverityFloor.Type;
 export declare const UnlockGate: Schema.String;
 export type UnlockGate = typeof UnlockGate.Type;
 export declare const OneWayUnlock: Schema.Struct<{
-    readonly merge: Schema.optionalKey<Schema.$Array<Schema.String>>;
-    readonly deploy: Schema.optionalKey<Schema.$Array<Schema.String>>;
-    readonly effect: Schema.optionalKey<Schema.$Array<Schema.String>>;
+    readonly merge: Schema.optionalKey<Schema.NonEmptyArray<Schema.String>>;
+    readonly deploy: Schema.optionalKey<Schema.NonEmptyArray<Schema.String>>;
+    readonly effect: Schema.optionalKey<Schema.NonEmptyArray<Schema.String>>;
 }>;
 export type OneWayUnlock = typeof OneWayUnlock.Type;
 export declare const AuditTtl: Schema.String;
@@ -39,9 +39,9 @@ export declare const SurfaceEntry: Schema.Struct<{
     readonly severity_floor: Schema.optionalKey<Schema.Literals<readonly ["critical", "high", "medium", "low"]>>;
     readonly description: Schema.optionalKey<Schema.String>;
     readonly one_way_unlock: Schema.optionalKey<Schema.Struct<{
-        readonly merge: Schema.optionalKey<Schema.$Array<Schema.String>>;
-        readonly deploy: Schema.optionalKey<Schema.$Array<Schema.String>>;
-        readonly effect: Schema.optionalKey<Schema.$Array<Schema.String>>;
+        readonly merge: Schema.optionalKey<Schema.NonEmptyArray<Schema.String>>;
+        readonly deploy: Schema.optionalKey<Schema.NonEmptyArray<Schema.String>>;
+        readonly effect: Schema.optionalKey<Schema.NonEmptyArray<Schema.String>>;
     }>>;
     readonly audit_ttl: Schema.optionalKey<Schema.String>;
     readonly change_budget: Schema.optionalKey<Schema.Number>;
@@ -55,9 +55,9 @@ export declare const SurfacesMap: Schema.$Record<Schema.String, Schema.Struct<{
     readonly severity_floor: Schema.optionalKey<Schema.Literals<readonly ["critical", "high", "medium", "low"]>>;
     readonly description: Schema.optionalKey<Schema.String>;
     readonly one_way_unlock: Schema.optionalKey<Schema.Struct<{
-        readonly merge: Schema.optionalKey<Schema.$Array<Schema.String>>;
-        readonly deploy: Schema.optionalKey<Schema.$Array<Schema.String>>;
-        readonly effect: Schema.optionalKey<Schema.$Array<Schema.String>>;
+        readonly merge: Schema.optionalKey<Schema.NonEmptyArray<Schema.String>>;
+        readonly deploy: Schema.optionalKey<Schema.NonEmptyArray<Schema.String>>;
+        readonly effect: Schema.optionalKey<Schema.NonEmptyArray<Schema.String>>;
     }>>;
     readonly audit_ttl: Schema.optionalKey<Schema.String>;
     readonly change_budget: Schema.optionalKey<Schema.Number>;
@@ -80,9 +80,9 @@ export declare const SurfacesFile: Schema.Struct<{
         readonly severity_floor: Schema.optionalKey<Schema.Literals<readonly ["critical", "high", "medium", "low"]>>;
         readonly description: Schema.optionalKey<Schema.String>;
         readonly one_way_unlock: Schema.optionalKey<Schema.Struct<{
-            readonly merge: Schema.optionalKey<Schema.$Array<Schema.String>>;
-            readonly deploy: Schema.optionalKey<Schema.$Array<Schema.String>>;
-            readonly effect: Schema.optionalKey<Schema.$Array<Schema.String>>;
+            readonly merge: Schema.optionalKey<Schema.NonEmptyArray<Schema.String>>;
+            readonly deploy: Schema.optionalKey<Schema.NonEmptyArray<Schema.String>>;
+            readonly effect: Schema.optionalKey<Schema.NonEmptyArray<Schema.String>>;
         }>>;
         readonly audit_ttl: Schema.optionalKey<Schema.String>;
         readonly change_budget: Schema.optionalKey<Schema.Number>;

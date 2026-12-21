@@ -272,7 +272,9 @@ and the merge-base `review_skills` during `ci` unlock), the recording actor must
 may remain open or unendorsed-refuted, the reviewer must be independent of the author in a fresh
 context, `classes_checked` must cover every class in the vocabulary at `main` (or at `HEAD` when the
 PR itself adds monotone-tighter class sections on top of `main`'s exact vocabulary bytes), `effort`
-must meet `--effort` (or a bar gate's `:<effort>` qualifier), and `target.head_sha` /
+must meet `--effort` (or a bar gate's `:<effort>` qualifier, over `low < medium < high < xhigh < max`,
+failing closed on any unknown rank), `target.repo` must be a valid `<owner>/<repo>` slug matching
+the checked repository when known (`--unlock` and `gate ci`), and `target.head_sha` /
 `target.diff_sha256` must match `--head-sha` / `--diff-sha256` (or the target checkout's `HEAD` and
 merge-base diff); if neither a local checkout of `target.repo` nor explicit `--head-sha` /
 `--diff-sha256` resolves both head and diff, the gate fails closed as `unresolved`. Unbound, subagent, self-reviewed, non-fresh, author-launched, bad-digest,
@@ -314,8 +316,10 @@ human, against `.claude/surfaces.yml` at the merge-base of `--base` (default `or
 - A hard rule yields only to a passing human `door-signoff` receipt bound to the head that carries
   both `door: <action>` and `hard-rule: <id>` evidence lines (printing `@hard-rule\toverridden\t<id>`).
 - `--announce` records idempotent `unlocked-<action>` receipts on each crossed ledger (and on the
-  issue itself) using a deterministic comment id derived from `(ledger, action, head, baseline)` and
-  re-reading each surface's lock state immediately before writing.
+  issue itself) using a deterministic comment id derived from `(ledger, action, head, baseline)`
+  (with 40-hex SHAs normalized to lowercase), re-reading each distinct ledger's lock state, decoded
+  records, and change budget before writing (refusing with zero writes if locked or exhausted on any
+  unannounced surface) and refreshing the cached listing after each write.
 - `--pr <N>` resolves PR `#<N>`'s head commit through `gh` against the checkout's `origin` remote and
   refuses (`gate-unlock-unresolved`, exit 3) if `gh` fails, `--head-sha` disagrees, or `HEAD` is
   neither the PR head nor the clean two-parent merge of `--base` and the PR head — so running from an
@@ -533,7 +537,7 @@ changed dimension (unchanged ones print nothing; a `monotone:` summary goes to s
 |---|---|---|
 | a surface | added | removed (a rename is both); the whole registry deleted |
 | `paths` | patterns added | any pattern removed or rewritten (strings, so a broadening rewrite reads wider too) |
-| `one_way_unlock.<action>` | the action removed (human-signed again); gates added; an effort qualifier raised (`low < medium < high < xhigh < max`) | the action added, `[]` included; a gate dropped; an effort lowered; another qualifier changed |
+| `one_way_unlock.<action>` | the action removed (human-signed again); gates added; an effort qualifier raised (`low < medium < high < xhigh < max`) | the action added (empty `[]` is refused at schema decode); a gate dropped; an effort lowered; another qualifier changed |
 | `audit_ttl` (default `30d`) | shorter (compared in hours, so `30d` = `720h`) | longer |
 | `change_budget` (default 10) | lower | higher |
 | `entrypoints` | a door linked | a door unlinked |
@@ -546,11 +550,13 @@ changed dimension (unchanged ones print nothing; a `monotone:` summary goes to s
 | `skills/<name>/` | its checklist, by the vocabulary rule | any other file changed, added, removed or chmod'd; the directory itself replaced (a symlink or a file) |
 
 `description` is never compared. A vocabulary or class checklist tightens only by addition: after
-CRLF and trailing-newline normalisation the base text is a prefix of the head, the tail starts at
+CRLF and trailing-newline normalisation the base text is a prefix of the head, neither the base nor
+the appended tail ends inside an unclosed CommonMark fenced code block (tracking fence character,
+length, 0–3 space indent, backtick info-string rules, and closing fences), the tail starts at
 a class heading (`## <ID> — `, `## <ID>:` or `## Class <ID> — `, outside fenced blocks), every `#` or `##`
 heading in the tail opens a class (a `###` sub-heading may sit inside one), and no class ID
-repeats. An edit, a reorder, a demoted or re-dashed heading, a class inserted mid-file, or a
-symlink on either side is wider. A review skill is one the registry names:
+repeats. An edit, a reorder, a demoted or re-dashed heading, a class inserted mid-file, an unclosed
+fence, or a symlink on either side is wider. A review skill is one the registry names:
 
 ```yaml
 review_skills:
@@ -612,9 +618,13 @@ leg's failure:
 
 A PR with no key: under `settings.ci.untracked_prs: block` it fails (`gate-issue-missing`). An author
 on `settings.ci.bot_allowlist`, or `untracked_prs: warn` (one `WARN` line) or `allow`, runs the
-surfaces leg instead: one `@surface-path\t<path>` row per path the PR's merge-base diff changes on a
-registered surface (the registry at the fork or at the head) or the registry itself, failing
-(`gate-ci-bot-surface`) when there is any, else `@ci\tsurfaces\tpass`.
+`surfaces` and `monotone` legs instead: `surfaces` prints one `@surface-path\t<path>` row per path
+the PR's merge-base diff changes on a registered surface (the registry at the fork or at the head)
+or the registry itself, failing (`gate-ci-bot-surface`) when there is any; `monotone` checks the
+registry, vocabularies, registered review skills, and `eris.yaml`-declared ratchets with no
+`surface-widen` waiver, failing (`gate-monotone-wider`, `gate-surfaces-invalid`, or
+`gate-ratchet-invalid`) on any widening or malformed governance file. Both legs report
+`@ci\t<leg>\t<pass|fail>`.
 
 The check needs the PR's base and head commits in the checkout (`fetch-depth: 0`); it accepts the
 merge commit a `pull_request` workflow checks out, judging the PR head that is its second parent.

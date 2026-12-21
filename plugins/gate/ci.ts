@@ -6,9 +6,10 @@
  *     strictly (extra keys allowed), so a malformed event fails closed (`gate-ci-event-invalid`).
  *   - `issueKeyFrom`: the PR's issue key, from the head ref first, then the title.
  *   - `decideCi`: the route. A key runs the ticketed legs (profile when `check_profile_in_ci: on`,
- *     monotone, unlock); no key and an allowlisted author, or `untracked_prs: warn|allow`, runs only
- *     the surfaces leg (no registered surface may change untracked); no key under `block` fails
- *     `gate-issue-missing`.
+ *     monotone, unlock); no key and an allowlisted author, or `untracked_prs: warn|allow`, runs
+ *     the surfaces and monotone legs (no registered surface may change untracked, and no
+ *     monotone-governed file — registry, vocabularies, review skills, or ratchets — may widen);
+ *     no key under `block` fails `gate-issue-missing`.
  *   - `postureFromBundle`: the hosted bundle's doctrine, read as `readDoctrine` reads a file.
  *   - `getOnlyFetch`: the fetch the verb's one gateway endpoint is built on; a non-GET is refused
  *     before the network and reported to the caller, so the verb cannot write whatever the client exposes.
@@ -67,24 +68,29 @@ export function issueKeyFrom(ref: string, title: string): { readonly key: string
 
 export type Leg = "profile" | "monotone" | "unlock" | "surfaces";
 
-/** The route a PR takes: the ticketed legs, the untracked surfaces leg (with a WARN line), or a refusal. */
+/** The route a PR takes: the ticketed legs, the untracked surfaces + monotone legs (with an optional WARN line), or a refusal. */
 export type CiRoute =
   | { readonly kind: "ticketed"; readonly key: string; readonly legs: readonly Leg[] }
-  | { readonly kind: "untracked"; readonly warn: string | null; readonly why: "bot" | "warn" | "allow" }
+  | { readonly kind: "untracked"; readonly warn: string | null; readonly why: "bot" | "warn" | "allow"; readonly legs: readonly Leg[] }
   | { readonly kind: "missing" };
 
 export function decideCi(input: { readonly key: string | null; readonly author: string; readonly ci: GatesCiSettings }): CiRoute {
   if (input.key !== null) {
     return { kind: "ticketed", key: input.key, legs: [...(input.ci.check_profile_in_ci === "on" ? (["profile"] as const) : []), "monotone", "unlock"] };
   }
-  if (input.ci.bot_allowlist.includes(input.author)) return { kind: "untracked", warn: null, why: "bot" };
+  if (input.ci.bot_allowlist.includes(input.author)) return { kind: "untracked", warn: null, why: "bot", legs: ["surfaces", "monotone"] };
   switch (input.ci.untracked_prs) {
     case "block":
       return { kind: "missing" };
     case "warn":
-      return { kind: "untracked", warn: "WARN gate ci: the PR names no issue key (untracked_prs: warn); only its surfaces are checked", why: "warn" };
+      return {
+        kind: "untracked",
+        warn: "WARN gate ci: the PR names no issue key (untracked_prs: warn); only its surfaces and monotone bar are checked",
+        why: "warn",
+        legs: ["surfaces", "monotone"],
+      };
     case "allow":
-      return { kind: "untracked", warn: null, why: "allow" };
+      return { kind: "untracked", warn: null, why: "allow", legs: ["surfaces", "monotone"] };
   }
 }
 
