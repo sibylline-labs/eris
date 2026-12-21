@@ -10,17 +10,43 @@
 
 import { FLOOR_GATES, type GateReceipt, isHumanGrant, parseTimestampNs, U_CLASSES, type UClass } from "eris/gates-contract";
 import { precondition, stop } from "./failure";
+import { lowerImpactGrantGap } from "./floor";
 import type { ChangeImpact } from "./index";
 import { evidenceLines, INGRESS_LINE, isReplacesNone, REPLACES_LINE } from "./shape";
 
 export const isFloorGate = (gate: string): boolean => (FLOOR_GATES as readonly string[]).includes(gate);
 
 const below = (cls: UClass, floor: UClass): boolean => U_CLASSES.indexOf(cls) < U_CLASSES.indexOf(floor);
+const U_CLASS_SET: ReadonlySet<string> = new Set(U_CLASSES);
+const IMPACT_FLOOR_WAIVED_LINE = /^impact-floor-waived:/i;
 
 /** One line of a build's text: a newline in it can forge neither an evidence line nor a failure-block line. */
 const oneLine = (s: string): string => s.replace(/\s+/g, " ").trim();
 
 const why = (impact: ChangeImpact): string => (impact.reason !== undefined ? ` (${oneLine(impact.reason)})` : "");
+
+/** Parse one `impact-floor-waived: <UClass>` line, or null when malformed. */
+function parseWaivedFloorLine(line: string): UClass | null {
+  const val = oneLine(line.slice(line.indexOf(":") + 1));
+  return U_CLASS_SET.has(val) ? (val as UClass) : null;
+}
+
+/**
+ * The lowest `impact-floor-waived: <UClass>` floor a receipt's text evidence explicitly binds,
+ * or undefined when none is declared or any declaration is malformed (fail closed).
+ */
+function waivedFloorOf(r: GateReceipt): UClass | undefined {
+  const texts = r.evidence.flatMap((e) => (e.kind === "text" ? [e.content] : []));
+  const lines = evidenceLines(texts).filter((l) => IMPACT_FLOOR_WAIVED_LINE.test(l));
+  if (lines.length === 0) return undefined;
+  let min: UClass | undefined;
+  for (const l of lines) {
+    const parsed = parseWaivedFloorLine(l);
+    if (parsed === null) return undefined;
+    if (min === undefined || below(parsed, min)) min = parsed;
+  }
+  return min;
+}
 
 /** The doors the receipts declare with an `ingress: <name>` line. */
 function declaredIngress(receipts: ReadonlyArray<GateReceipt>): ReadonlySet<string> {
@@ -28,15 +54,51 @@ function declaredIngress(receipts: ReadonlyArray<GateReceipt>): ReadonlySet<stri
   return new Set(evidenceLines(texts).filter((l) => INGRESS_LINE.test(l)).map((l) => l.slice(l.indexOf(":") + 1).trim()));
 }
 
-/** Refuse an `--impact` below the change's floor unless the receipt carries a human grant. */
-export function refuseBelowFloor(cls: UClass | undefined, impact: ChangeImpact | null, authorized: string | undefined): void {
+/**
+ * Refuse an `--impact` below the change's floor unless a non-skip receipt carries a human grant,
+ * validate any caller-supplied `impact-floor-waived:` lines, and return the `impact-floor-waived: <floor>`
+ * evidence line to attach when a human grant waives the computed floor.
+ */
+export function refuseBelowFloor(
+  cls: UClass | undefined,
+  impact: ChangeImpact | null,
+  authorized: string | undefined,
+  opts?: { readonly forSkip?: boolean | undefined; readonly hasMandate?: boolean | undefined; readonly given?: ReadonlyArray<string> | undefined },
+): string[] {
   const floor = impact?.floor;
-  if (impact === null || cls === undefined || floor === undefined || !below(cls, floor) || isHumanGrant(authorized?.trim())) return;
-  precondition(
-    "gate-impact-below-floor",
-    `--impact ${cls} is below the ${floor} this change computes to${why(impact)}; nothing was recorded`,
-    `Record --impact ${floor} or higher, or pass the human grant that accepts the lower class: --authorized "<name> asked: <request>".`,
-  );
+  const isWaiving = impact !== null && cls !== undefined && floor !== undefined && below(cls, floor);
+  const humanGrant = opts?.forSkip !== true && (opts?.hasMandate === true || isHumanGrant(authorized?.trim()));
+  const givenWaivers = evidenceLines(opts?.given ?? []).filter((l) => IMPACT_FLOOR_WAIVED_LINE.test(l));
+  if (givenWaivers.length > 0) {
+    if (!isWaiving || !humanGrant) {
+      precondition(
+        "gate-impact-below-floor",
+        "impact-floor-waived: cannot be recorded without a human grant waiving a computed impact floor; nothing was recorded",
+        "Remove impact-floor-waived: from --evidence, or record a below-floor --impact with a human --authorized grant.",
+      );
+    }
+    for (const l of givenWaivers) {
+      const parsed = parseWaivedFloorLine(l);
+      if (parsed !== floor) {
+        precondition(
+          "gate-impact-below-floor",
+          `impact-floor-waived: ${oneLine(l.slice(l.indexOf(":") + 1))} does not match the computed ${floor} floor; nothing was recorded`,
+          `Omit impact-floor-waived: (eris records impact-floor-waived: ${floor} automatically) or pass impact-floor-waived: ${floor}.`,
+        );
+      }
+    }
+  }
+  if (!isWaiving) return [];
+  if (!humanGrant) {
+    precondition(
+      "gate-impact-below-floor",
+      `--impact ${cls} is below the ${floor} this change computes to${why(impact!)}; nothing was recorded`,
+      opts?.forSkip === true
+        ? `Skip receipts cannot waive a computed impact floor; omit --impact, pass --impact ${floor} or higher, or record a PASS/AMENDED receipt with a human grant (or v3 gate:lower_impact mandate stamp past cutover).`
+        : `Record --impact ${floor} or higher, or pass a human grant before prose cutover (--authorized "<name> asked: <request>") / a v3 gate:lower_impact mandate stamp past cutover.`,
+    );
+  }
+  return givenWaivers.length > 0 ? [] : [`impact-floor-waived: ${floor}`];
 }
 
 /** The `ingress: <door>` evidence a floor gate's receipt adds for the doors `given` does not already name. */
@@ -67,66 +129,82 @@ export function parseReplacesLines(lines: ReadonlyArray<string>): DeclaredReplac
 }
 
 /**
- * Each gate's latest receipt, chosen by `recorded_at` UTC epoch ns (ties go to the later item);
- * fails closed (`gate-contract-mismatch`) on an unparseable `recorded_at`.
- * Callers holding server `created_at` timestamps select per-gate winners from the listing
- * first so server time stays authoritative.
+ * Each gate's latest receipt, chosen by server `created_at` UTC epoch ns when `receiptAt` is
+ * supplied (else `recorded_at`, ties go to the later item); fails closed (`gate-contract-mismatch`)
+ * on any missing or unparseable timestamp. When `passingOnly` is true, only `PASS` and `AMENDED`
+ * receipts compete so `BLOCKING`/`SKIPPED` never clear or erase an active declaration.
  */
-function latestReceiptsByGate(receipts: ReadonlyArray<GateReceipt>): GateReceipt[] {
+function latestReceiptsByGate(
+  receipts: ReadonlyArray<GateReceipt>,
+  receiptAt?: ReadonlyMap<GateReceipt, string>,
+  opts?: { readonly passingOnly?: boolean },
+): GateReceipt[] {
   const latest = new Map<string, { readonly receipt: GateReceipt; readonly ns: bigint }>();
   for (const r of receipts) {
-    const ns = parseTimestampNs(r.recorded_at);
+    const rawTs = receiptAt !== undefined ? receiptAt.get(r) : r.recorded_at;
+    const ns = rawTs === undefined ? null : parseTimestampNs(rawTs);
     if (ns === null) {
       stop({
         slug: "gate-contract-mismatch",
-        what: `receipt for gate ${r.gate} has an unparseable recorded_at timestamp`,
-        fix: "Update eris ('eris update'), or inspect the receipt's recorded_at timestamp.",
+        what:
+          receiptAt !== undefined
+            ? `receipt for gate ${r.gate} is missing or has an unparseable created_at timestamp`
+            : `receipt for gate ${r.gate} has an unparseable recorded_at timestamp`,
+        fix: "Update eris ('eris update'), or inspect the receipt's timestamp.",
         docs: "docs/ERRORS.md#gate-contract-mismatch",
         exit: 3,
       });
     }
+    if (opts?.passingOnly === true && r.verdict !== "PASS" && r.verdict !== "AMENDED") continue;
     const prev = latest.get(r.gate);
     if (prev === undefined || ns >= prev.ns) latest.set(r.gate, { receipt: r, ns });
   }
   return [...latest.values()].map((x) => x.receipt);
 }
 
-/** The replacement declarations across each gate's latest receipt (`e.kind === "text"`). */
-export function declaredReplaces(receipts: ReadonlyArray<GateReceipt>): DeclaredReplaces {
-  const texts = latestReceiptsByGate(receipts).flatMap((r) => r.evidence.flatMap((e) => (e.kind === "text" ? [e.content] : [])));
+/** The replacement declarations across each gate's latest `PASS` / `AMENDED` receipt (`e.kind === "text"`). */
+export function declaredReplaces(receipts: ReadonlyArray<GateReceipt>, receiptAt?: ReadonlyMap<GateReceipt, string>): DeclaredReplaces {
+  const texts = latestReceiptsByGate(receipts, receiptAt, { passingOnly: true }).flatMap((r) =>
+    r.evidence.flatMap((e) => (e.kind === "text" ? [e.content] : [])),
+  );
   return parseReplacesLines(evidenceLines(texts));
 }
 
-/** Active replacement targets declared across each gate's latest receipt (anything other than `replaces: none <reason>`). */
-export function activeReplaces(receipts: ReadonlyArray<GateReceipt>): ReadonlySet<string> {
-  return declaredReplaces(receipts).targets;
+/** Active replacement targets declared across each gate's latest `PASS` / `AMENDED` receipt (anything other than `replaces: none <reason>`). */
+export function activeReplaces(receipts: ReadonlyArray<GateReceipt>, receiptAt?: ReadonlyMap<GateReceipt, string>): ReadonlySet<string> {
+  return declaredReplaces(receipts, receiptAt).targets;
 }
 
 /**
  * The `replaces: <ref>` evidence a floor gate's receipt adds for replacements `changeImpact`
  * reports that neither `given` nor `prior` already declare. Suppressed when `given` (or `prior`,
- * with no active replacements) explicitly declares `replaces: none <reason>`.
+ * with no active replacements) explicitly declares `replaces: none <reason>` on a `PASS`/`AMENDED` receipt.
  */
 export function replacesEvidence(
   impact: ChangeImpact | null,
   given: ReadonlyArray<string>,
   prior: ReadonlyArray<GateReceipt> = [],
+  receiptAt?: ReadonlyMap<GateReceipt, string>,
 ): string[] {
   const refs = [...new Set((impact?.replaces ?? []).map(oneLine).filter((r) => r !== ""))];
   if (refs.length === 0) return [];
   const givenDecl = parseReplacesLines(evidenceLines(given));
   if (givenDecl.noneDeclared && givenDecl.targets.size === 0) return [];
-  const priorDecl = declaredReplaces(prior);
+  const priorDecl = declaredReplaces(prior, receiptAt);
   if (priorDecl.noneDeclared && givenDecl.targets.size === 0 && priorDecl.targets.size === 0) return [];
   const known = new Set([...priorDecl.targets, ...givenDecl.targets]);
   return refs.filter((ref) => !known.has(ref)).map((ref) => `replaces: ${ref}`);
 }
 
-/** Replacements reported by `changeImpact` that no receipt declares (nor clears with `replaces: none <reason>`). */
-export function undeclaredReplaces(impact: ChangeImpact, receipts: ReadonlyArray<GateReceipt>): string[] {
+/** Replacements reported by `changeImpact` that no passing receipt declares (nor clears with `replaces: none <reason>`). */
+export function undeclaredReplaces(
+  impact: ChangeImpact,
+  receipts: ReadonlyArray<GateReceipt>,
+  receiptAt?: ReadonlyMap<GateReceipt, string>,
+): string[] {
   const refs = [...new Set((impact.replaces ?? []).map(oneLine).filter((r) => r !== ""))];
   if (refs.length === 0) return [];
-  const decl = declaredReplaces(receipts);
+  const decl = declaredReplaces(receipts, receiptAt);
   if (decl.noneDeclared && decl.targets.size === 0) return [];
   return refs.filter((ref) => !decl.targets.has(ref));
 }
@@ -138,13 +216,43 @@ export interface ImpactVerdict {
   readonly failing: ReadonlyArray<string>;
 }
 
-/** Hold an issue's class and declared doors to what its change computes to. `classed` are the receipts carrying class/grant state (ordered oldest first per gate, or pre-filtered to each gate's latest). */
-export function judgeImpact(impact: ChangeImpact, cls: UClass | undefined, classed: ReadonlyArray<GateReceipt>, receipts: ReadonlyArray<GateReceipt>): ImpactVerdict {
+export interface JudgeImpactOptions {
+  /** Expected issue key (verified against `receipt.issue` and v3 `gate:lower_impact` scope). */
+  readonly issue?: string | undefined;
+  /** The org's prose cutover instant (`prose_cutover_at`): at or after it, un-stamped prose floor waivers fail closed. */
+  readonly proseCutoverAt?: string | undefined;
+  /** Require a matching v3 `gate:lower_impact` `MandateStamp` regardless of `proseCutoverAt`. */
+  readonly requireMandate?: boolean | undefined;
+}
+
+/** Hold an issue's class and declared doors to what its change computes to. `classed` are the receipts carrying class/grant state (ordered by server `created_at` via `receiptAt` when supplied, else `recorded_at`). */
+export function judgeImpact(
+  impact: ChangeImpact,
+  cls: UClass | undefined,
+  classed: ReadonlyArray<GateReceipt>,
+  receipts: ReadonlyArray<GateReceipt>,
+  receiptAt?: ReadonlyMap<GateReceipt, string>,
+  opts?: JudgeImpactOptions,
+): ImpactVerdict {
   const refused = impact.refusals.map((r) => `refused: ${oneLine(r)}`);
-  const latestByGate = new Map<string, GateReceipt>();
-  for (const r of classed) latestByGate.set(r.gate, r);
-  const granted = [...latestByGate.values()].some((r) => (r.verdict === "PASS" || r.verdict === "AMENDED") && r.user_impact === cls && isHumanGrant(r.authorized));
   const floor = impact.floor;
+  const latestByGate = latestReceiptsByGate(classed, receiptAt);
+  const granted =
+    cls !== undefined &&
+    floor !== undefined &&
+    latestByGate.some((r) => {
+      if ((r.verdict !== "PASS" && r.verdict !== "AMENDED") || r.user_impact !== cls) return false;
+      const waived = waivedFloorOf(r);
+      if (waived === undefined || below(waived, floor)) return false;
+      return (
+        lowerImpactGrantGap(r, cls, {
+          issue: opts?.issue,
+          at: receiptAt?.get(r),
+          proseCutoverAt: opts?.proseCutoverAt,
+          requireMandate: opts?.requireMandate,
+        }) === null
+      );
+    });
   const under = cls !== undefined && floor !== undefined && below(cls, floor) && !granted;
   const named = declaredIngress(receipts);
   const undeclared = impact.ingress.map(oneLine).filter((door) => !named.has(door));

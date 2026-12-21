@@ -120,6 +120,10 @@ export declare function mergeDoor(input: {
         readonly cls: UClass | undefined;
         readonly stale?: boolean | undefined;
     } | undefined;
+    /** Optional issue key, store timestamp map, and cutover instant forwarded when falling back to `effectiveClass(classed)`. */
+    readonly issue?: string | undefined;
+    readonly receiptAt?: ReadonlyMap<GateReceipt, string> | undefined;
+    readonly proseCutoverAt?: string | undefined;
     readonly policy: DoctrinePolicy | null | undefined;
     readonly posture: string | undefined;
     readonly crossings: ReadonlyArray<string>;
@@ -233,11 +237,14 @@ export declare function readLinkedDoors(linked: ReadonlyMap<string, string>, rea
  * the one checked out.
  */
 export declare function verifiedHeadSha(g: Git, top: string, headSha: string, checkout: string, tip: string, pr?: number): Promise<string>;
-/** The issue's latest receipt for `gate` and, when it is a passing human-granted one (and head-bound when `head` is supplied), its artifact bytes. */
+/** Head binding target for `humanSignoff` / `gateHumanSignoff`: requires a git artifact bound to `headSha` (relative to `base`). */
+export interface HumanSignoffHead {
+    readonly headSha: string;
+    readonly base: string;
+    readonly repo?: string | undefined;
+}
+/** The issue's latest receipt for `gate` and, when it is a passing human-granted receipt bound to `head` (or checkout `HEAD` when omitted), its artifact bytes. */
 export declare function humanSignoff(input: Pick<UnlockInput, "ep" | "g" | "cwd" | "readRetry" | "reviews"> & {
-    readonly head?: {
-        readonly headSha: string;
-        readonly base: string;
-    } | undefined;
+    readonly head?: HumanSignoffHead | undefined;
 }, issue: string, gate: string): Promise<Signoff>;
 export declare function checkUnlock(input: UnlockInput): Promise<Decision>;

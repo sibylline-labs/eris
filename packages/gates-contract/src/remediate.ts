@@ -8,7 +8,15 @@ import type { ListedReceipt } from "./client";
 import { decodeResult } from "./decode";
 import { GATE_MAX_ROUNDS_CAP } from "./explains";
 import { isHumanGrant } from "./grants";
-import { decodePayload, type GateReceipt, parseTimestampNs, safeCommentId } from "./receipt";
+import {
+  decodePayload,
+  GATE_RECEIPT_SCHEMA_V3,
+  type GateReceipt,
+  hasValidDoorSignoffStamp,
+  isAtOrAfterCutover,
+  parseTimestampNs,
+  safeCommentId,
+} from "./receipt";
 
 export const REMEDIATE_GATE = "remediate";
 /** The name of the inline text evidence item a launch receipt carries its round in. */
@@ -17,6 +25,8 @@ export const ROUND_EVIDENCE = "remediate-round";
 const Text = Schema.String.check(Schema.isPattern(/\S/));
 const PositiveInt = Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(1));
 const MaxRounds = Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(1), Schema.isLessThanOrEqualTo(GATE_MAX_ROUNDS_CAP));
+const HEX_SHA_RE = /^[0-9a-f]{7,64}$/;
+const HexSha = Schema.String.check(Schema.isPattern(/^[0-9a-f]{7,64}$/i, { expected: "a 7 to 64 character hex commit SHA" }));
 
 /** The `review-report@1` fields remediation reads structurally. */
 export const ReviewReportLike = Schema.Struct({
@@ -35,7 +45,7 @@ export const RoundRecord = Schema.Struct({
   loop: Text,
   runtime: Text,
   session: Text,
-  head: Text,
+  head: HexSha,
   findings: Schema.Array(Text),
   report: Text,
 });
@@ -109,13 +119,27 @@ export function roundOf(receipt: GateReceipt): RoundRecord | undefined {
   return found;
 }
 
-/** A `remediate` PASS carrying a human (non-doctrine, non-repo) `--authorized` grant: the only hand-off clear. */
-function humanGrant(r: GateReceipt): boolean {
-  return r.verdict === "PASS" && isHumanGrant(r.authorized);
+export interface RemediationStateOptions {
+  /** The org's prose cutover instant (`prose_cutover_at`): at or after it, un-stamped prose `PASS` receipts cannot clear a hand-off. */
+  readonly proseCutoverAt?: string | undefined;
+  /** Require a matching direct-root v3 `door:signoff` (`door=remediate`) `MandateStamp` regardless of `proseCutoverAt`. */
+  readonly requireMandate?: boolean | undefined;
+  /** Require a direct human passkey root (`id === root_id`) on a v3 `door:signoff` stamp (default: `true`). */
+  readonly directRootOnly?: boolean | undefined;
+}
+
+/** Whether a `remediate` `PASS` clears a standing hand-off: direct-root v3 `door:signoff` (`door=remediate`), or pre-cutover prose human grant. A v3 receipt carrying a mismatched or delegated `mandate` stamp always fails closed and never falls back to prose. */
+function clearsHandOff(issue: string, r: GateReceipt, createdAt: string, opts?: RemediationStateOptions): boolean {
+  if (r.verdict !== "PASS" || r.issue !== issue) return false;
+  if (r.schema === GATE_RECEIPT_SCHEMA_V3 && r.mandate !== undefined) {
+    return hasValidDoorSignoffStamp(r, REMEDIATE_GATE, issue, { directRootOnly: opts?.directRootOnly ?? true });
+  }
+  if (opts?.requireMandate === true || isAtOrAfterCutover(createdAt, opts?.proseCutoverAt)) return false;
+  return isHumanGrant(r.authorized);
 }
 
 /** Partitions an issue's receipt records (any order) into rounds, oldest first by UTC epoch ns (ties keep listing order); records with unparseable `createdAt` never fold and are flagged fail-closed. */
-export function stateOf(issue: string, records: ReadonlyArray<ListedReceipt>): RemediationState {
+export function stateOf(issue: string, records: ReadonlyArray<ListedReceipt>, opts?: RemediationStateOptions): RemediationState {
   const dated: Array<{ readonly row: ListedReceipt; readonly idx: number; readonly ns: bigint }> = [];
   const invalidTimestamps: string[] = [];
   for (const [idx, row] of records.entries()) {
@@ -151,11 +175,11 @@ export function stateOf(issue: string, records: ReadonlyArray<ListedReceipt>): R
     if (receipt.gate === REMEDIATE_GATE) {
       any = true;
       const record = roundOf(receipt);
-      // A launch never clears a hand-off, only a human-granted PASS does, and a subsequent BLOCKING after a clear opens a new hand-off.
+      // A launch never clears a hand-off, only a verified human/mandate PASS does, and a subsequent BLOCKING after a clear opens a new hand-off.
       if (record !== undefined) rounds.push({ n: rounds.length, launch: { record, comment: c.id, at: c.createdAt }, reports: [] });
       else if (hasRoundEvidence(receipt)) invalidRounds.push(safeCommentId(c.id));
       else if (receipt.verdict === "BLOCKING" && (handOff === undefined || handOff.cleared !== undefined)) handOff = { comment: c.id };
-      else if (handOff !== undefined && handOff.cleared === undefined && humanGrant(receipt)) handOff.cleared = c.id;
+      else if (handOff !== undefined && handOff.cleared === undefined && clearsHandOff(issue, receipt, c.createdAt, opts)) handOff.cleared = c.id;
       continue;
     }
     for (const report of reportsOf(c.payload)) rounds[rounds.length - 1]!.reports.push({ report, comment: c.id, at: c.createdAt });
@@ -182,16 +206,34 @@ export function handOffStands(state: RemediationState): boolean {
   return state.handOff !== undefined && state.handOff.cleared === undefined;
 }
 
-/** Whether round `r`'s launch has been answered by a fresh report on a head other than its launch head. */
+/** Normalize a commit SHA (trimmed lowercase 7..64-hex), or null when not a valid hex OID. */
+function normalizeCommitSha(sha: string): string | null {
+  const n = sha.trim().toLowerCase();
+  return HEX_SHA_RE.test(n) ? n : null;
+}
+
+/**
+ * True when `reportHead` and `launchHead` are both valid hex OIDs and do not refer to the same commit
+ * (neither equal nor an abbreviated prefix of the other, case- and whitespace-insensitively).
+ */
+function isFreshHeadSha(reportHead: string, launchHead: string): boolean {
+  const r = normalizeCommitSha(reportHead);
+  const l = normalizeCommitSha(launchHead);
+  if (r === null || l === null) return false;
+  return r !== l && !r.startsWith(l) && !l.startsWith(r);
+}
+
+/** Whether round `r`'s launch has been answered by a fresh report on a valid head other than its launch head. */
 function answered(r: Round): boolean {
-  return r.launch === undefined || r.reports.some((d) => d.report.target.head_sha !== r.launch!.record.head);
+  return r.launch === undefined || r.reports.some((d) => isFreshHeadSha(d.report.target.head_sha, r.launch!.record.head));
 }
 
 /**
  * Separation and freshness across rounds: each violation as one line. Round k >= 1's reviewer is
  * none of the authors of rounds 0..k (the remediators and the original author) and none of the
  * earlier reviewers; its author is not round 0's author (the remediator is a different actor); and
- * its report is bound to a head other than the round's launch head.
+ * its report is bound to a valid head other than the round's launch head (case-, whitespace-, and
+ * abbreviation-normalized).
  */
 export function independence(state: RemediationState): string[] {
   const out: string[] = [];
@@ -211,21 +253,30 @@ export function independence(state: RemediationState): string[] {
       if (authored !== undefined) out.push(`round ${r.n}: reviewer ${reviewer.actor} authored round ${authored}`);
       const reviewed = reviewers.get(reviewer.actor);
       if (reviewed !== undefined && reviewed < r.n) out.push(`round ${r.n}: reviewer ${reviewer.actor} already reviewed round ${reviewed}`);
-      if (target.head_sha === r.launch!.record.head) out.push(`round ${r.n}: report ${d.comment} is bound to the launch head ${target.head_sha.slice(0, 12)}, not a fresh head`);
+      const reportHead = normalizeCommitSha(target.head_sha);
+      const launchHead = normalizeCommitSha(r.launch!.record.head);
+      if (reportHead === null || launchHead === null) {
+        out.push(`round ${r.n}: report ${d.comment} has an invalid commit SHA`);
+      } else if (reportHead === launchHead || reportHead.startsWith(launchHead) || launchHead.startsWith(reportHead)) {
+        out.push(`round ${r.n}: report ${d.comment} is bound to the launch head ${reportHead.slice(0, 12)}, not a fresh head`);
+      }
     }
     for (const d of r.reports) if (!reviewers.has(d.report.reviewer.actor)) reviewers.set(d.report.reviewer.actor, r.n);
   }
   return [...new Set(out)];
 }
 
-/** The base and head of the remediation diff: round 1's launch head and the latest report's head. */
+/** The base and head of the remediation diff: round 1's launch head and the latest report's head (normalized when valid hex). */
 export function remediationSpan(state: RemediationState): { readonly base: string; readonly head: string } | undefined {
   const first = state.rounds[1]?.launch;
   const latest = latestReport(state);
   if (first === undefined || latest === undefined || state.rounds.length < 2) return undefined;
   const lastRound = state.rounds[state.rounds.length - 1]!;
   if (lastRound.reports.length === 0 && state.rounds.slice(1).every((r) => r.reports.length === 0)) return undefined;
-  return { base: first.record.head, head: latest.report.target.head_sha };
+  return {
+    base: normalizeCommitSha(first.record.head) ?? first.record.head,
+    head: normalizeCommitSha(latest.report.target.head_sha) ?? latest.report.target.head_sha,
+  };
 }
 
 /** The surface bar a remediation diff is held to: `wider` names each path that widens a surface or edits a review skill. */
@@ -233,8 +284,9 @@ export interface SurfaceBar {
   readonly wider: (span: { readonly base: string; readonly head: string }) => Promise<readonly string[]>;
 }
 
-/** A path the conservative bar reads as wider: the surface registry, or a review skill's files. */
-export const WIDER_PATH = /(^|\/)\.claude\/surfaces\.yml$|(^|\/)skills\/[^/]*review[^/]*\//;
+/** A path the conservative bar reads as wider: a surface/gates policy registry, surface vocabulary, JWKS trust anchor, or review/audit skill file. */
+export const WIDER_PATH =
+  /(^|\/)(?:\.claude\/surfaces\.yml|gates\.ya?ml|\.gates\/jwks\.json)$|(^|\/)(?:docs\/dev\/surfaces|docs\/vocabulary|thoughts\/vocabulary)\/|(^|\/)skills\/[^/]*(?:review|audit)[^/]*\//;
 
 export interface RemediateRow {
   readonly status: "ok" | "pending" | "violated" | "hand-off";

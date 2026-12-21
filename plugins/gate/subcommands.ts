@@ -181,12 +181,13 @@ const MONOTONE_USAGE = `Usage: ${line("gate monotone")}
 Compare .claude/surfaces.yml, its vocabularies, its review skills and every
 JSON file the root eris.yaml lists under ratchets: at the merge-base of
 --base and HEAD against the working tree (untracked files included).
-Tightening exits 0; widening exits 3 unless --issue has a passing
-human-granted surface-widen receipt naming the widened rows.
+Tightening exits 0; widening exits 3 unless all governance edits are committed
+at HEAD and --issue has a passing head-bound human-granted surface-widen
+receipt naming the widened rows.
 
   --base         Base git ref or commit to compare against (required)
   --registry     Repo-relative registry path (default .claude/surfaces.yml)
-  --issue        Issue carrying any human-granted surface-widen receipt
+  --issue        Issue carrying any head-bound human-granted surface-widen receipt
 `;
 
 const CONTRACTS: Record<string, () => Record<string, unknown>> = {

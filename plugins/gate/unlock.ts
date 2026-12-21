@@ -81,7 +81,6 @@ import {
   invalidDoctrine,
   isBlankGrant,
   isGateReviewReportEvidence,
-  isHumanGrant,
   LINEAR_REVIEW_GATE,
   linearReviewHead,
   type ListedReceipt,
@@ -100,7 +99,7 @@ import {
 import { targetChanges } from "./burden";
 import { type CheckInput, type Checking, humanGrantGap, type Judged, type Latest, listingReceiptsWithAt, readListing, recordedBytes, statusOf } from "./check";
 import { precondition, stop, unwrap } from "./failure";
-import { effectiveClass } from "./floor";
+import { effectiveClass, lowerImpactGrantGap } from "./floor";
 import { changedPaths, type CommitBound, commitBoundToHead, type Git, mergeBase, ok, originSlug, repoRoot, revParse, run, shellQuote, untrackedFiles } from "./git";
 import type { ChangeImpact, ChangeImpactRequest, GateReviews, ReceiptLink } from "./index";
 import { DOOR_SIGNOFF, doorRung } from "./ladder";
@@ -159,6 +158,10 @@ export function mergeDoor(input: {
   readonly classed: ReadonlyArray<GateReceipt>;
   /** Pre-resolved head-bound effective class (when supplied, overrides `effectiveClass(classed)`). */
   readonly effectiveUClass?: { readonly cls: UClass | undefined; readonly stale?: boolean | undefined } | undefined;
+  /** Optional issue key, store timestamp map, and cutover instant forwarded when falling back to `effectiveClass(classed)`. */
+  readonly issue?: string | undefined;
+  readonly receiptAt?: ReadonlyMap<GateReceipt, string> | undefined;
+  readonly proseCutoverAt?: string | undefined;
   readonly policy: DoctrinePolicy | null | undefined;
   readonly posture: string | undefined;
   readonly crossings: ReadonlyArray<string>;
@@ -181,7 +184,15 @@ export function mergeDoor(input: {
     if (delta !== null && delta.remove + delta.change > 0) return { door: "one-way", source: `${DEFINE_FUTURE} history (-${delta.remove} ~${delta.change})` };
     if (doorLines(h.receipt).some(oneWayDoorLine)) return { door: "one-way", source: `${DEFINE_FUTURE} history` };
   }
-  const resolved = input.effectiveUClass ?? { cls: effectiveClass(input.classed).cls, stale: false };
+  const resolved =
+    input.effectiveUClass ?? {
+      cls: effectiveClass(input.classed, {
+        issue: input.issue,
+        receiptAt: input.receiptAt,
+        proseCutoverAt: input.proseCutoverAt,
+      }).cls,
+      stale: false,
+    };
   const cls = resolved.cls;
   if (cls === undefined) return { door: "one-way", source: resolved.stale ? "user-impact stale-head" : "unclassified" };
   const d = doorRung({ ladder: null, policy: input.policy, posture: input.posture, u: cls, crossings: input.crossings, bleedReducing: false });
@@ -309,7 +320,9 @@ export function unlockBar(
   review: ReadonlyArray<string> = [],
 ): { readonly gates: readonly string[]; readonly unlisted: boolean } {
   const repo = surface.one_way_unlock?.[action];
-  const raised = [...(raise?.[surface.name]?.[action] ?? []), ...(raise?.[RAISE_ALL]?.[action] ?? [])];
+  const ownRaise = raise !== undefined && Object.hasOwn(raise, surface.name) ? raise[surface.name]?.[action] : undefined;
+  const allRaise = raise !== undefined && Object.hasOwn(raise, RAISE_ALL) ? raise[RAISE_ALL]?.[action] : undefined;
+  const raised = [...(ownRaise ?? []), ...(allRaise ?? [])];
   const own = [...(repo ?? []), ...raised];
   return { gates: [...new Set([...own, ...review.filter((g) => !reviewGateCovered(own, g)), ...ALWAYS_UNLOCK_GATES])], unlisted: repo === undefined };
 }
@@ -593,20 +606,37 @@ const uGuarded = (u: UClass): boolean => (GUARDED_CLASSES as readonly UClass[]).
 /**
  * Effective user-impact class for the current head: stale/unverified receipts can only raise
  * (so a later commit never drops an earlier guarded U2/U3), and only a head-bound verified
- * receipt can establish an unguarded class or lower a guarded one (with a human grant).
+ * receipt can establish an unguarded class or lower a guarded one (via a matching v3
+ * `gate:lower_impact` mandate stamp or, before `proseCutoverAt`, a human grant).
  */
-function effectiveClassForHead(items: ReadonlyArray<{ readonly receipt: GateReceipt; readonly valid: boolean }>): {
+function effectiveClassForHead(
+  items: ReadonlyArray<{ readonly receipt: GateReceipt; readonly at?: string | undefined; readonly valid: boolean }>,
+  opts?: { readonly issue?: string | undefined; readonly proseCutoverAt?: string | undefined; readonly requireMandate?: boolean | undefined },
+): {
   readonly cls: UClass | undefined;
   readonly stale: boolean;
 } {
   if (items.length === 0) return { cls: undefined, stale: false };
   if (!items.some((i) => i.valid)) return { cls: undefined, stale: true };
   let cls: UClass | undefined;
-  for (const { receipt, valid } of items) {
+  for (const { receipt, at, valid } of items) {
     const next = receipt.user_impact;
     if (next === undefined) continue;
+    const passing = receipt.verdict === "PASS" || receipt.verdict === "AMENDED";
     if (cls === undefined || uRank(next) >= uRank(cls)) cls = next;
-    else if (valid && (!uGuarded(cls) || isHumanGrant(receipt.authorized))) cls = next;
+    else if (
+      valid &&
+      passing &&
+      (!uGuarded(cls) ||
+        lowerImpactGrantGap(receipt, next, {
+          issue: opts?.issue,
+          at,
+          proseCutoverAt: opts?.proseCutoverAt,
+          requireMandate: opts?.requireMandate,
+        }) === null)
+    ) {
+      cls = next;
+    }
   }
   return { cls, stale: false };
 }
@@ -659,10 +689,17 @@ async function judgeBarGate(
   return judged;
 }
 
-/** The issue's latest receipt for `gate` and, when it is a passing human-granted one (and head-bound when `head` is supplied), its artifact bytes. */
+/** Head binding target for `humanSignoff` / `gateHumanSignoff`: requires a git artifact bound to `headSha` (relative to `base`). */
+export interface HumanSignoffHead {
+  readonly headSha: string;
+  readonly base: string;
+  readonly repo?: string | undefined;
+}
+
+/** The issue's latest receipt for `gate` and, when it is a passing human-granted receipt bound to `head` (or checkout `HEAD` when omitted), its artifact bytes. */
 export async function humanSignoff(
   input: Pick<UnlockInput, "ep" | "g" | "cwd" | "readRetry" | "reviews"> & {
-    readonly head?: { readonly headSha: string; readonly base: string } | undefined;
+    readonly head?: HumanSignoffHead | undefined;
   },
   issue: string,
   gate: string,
@@ -671,8 +708,15 @@ export async function humanSignoff(
   const l = latestByGate(issue, listing.receipts).get(gate);
   if (l === undefined) return { why: "missing" };
   const { receipts: issueReceipts, receiptAt } = listingReceiptsWithAt(listing.receipts, issue);
+  const top = await repoRoot(input.g, input.cwd);
+  const targetHead = input.head !== undefined ? input.head.headSha : top === null ? null : await revParse(input.g, "HEAD", top);
+  const expectedRepo = input.head?.repo ?? (top === null ? "" : ((await originSlug(input.g, top)) ?? ""));
   const atHead: CheckInput["head"] | undefined =
-    input.head === undefined ? undefined : { headSha: input.head.headSha, headSource: "--head-sha", base: input.head.base };
+    input.head !== undefined
+      ? { headSha: input.head.headSha, headSource: "--head-sha", base: input.head.base, repo: expectedRepo }
+      : targetHead !== null
+        ? { headSha: targetHead, headSource: "checkout HEAD", repo: expectedRepo }
+        : undefined;
   const judged = await statusOf(
     {
       input: {
@@ -699,10 +743,10 @@ export async function humanSignoff(
     expectedScope: doorSignoffScope(gate, issue),
     proseCutoverAt: listing.proseCutoverAt,
   });
-  if (why === null && input.head !== undefined) {
-    const top = await repoRoot(input.g, input.cwd);
+  if (why === null) {
     if (top === null) return { why: `stale-head (${input.cwd} is not inside a git checkout)` };
-    const b = await boundToHead(input.g, top, l.receipt.artifact, input.head.headSha);
+    if (targetHead === null) return { why: "stale-head (HEAD does not resolve)" };
+    const b = await boundToHead(input.g, top, l.receipt.artifact, targetHead);
     if (!b.bound) why = `stale-head (${b.why})`;
   }
   return { why, bytes: why === null ? judged.bytes : undefined };
@@ -862,7 +906,10 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
       input.warn(`WARN ${ledgerListing.invalid} comment(s) on ${ledger} carry a gate-receipt marker that does not decode; ignored`);
     }
     const ledgerReceipts = ledgerListing?.receipts;
-    const lock = ledger === undefined || ledgerReceipts === undefined ? { locked: false } : lockState(ledger, ledgerReceipts);
+    const lock =
+      ledger === undefined || ledgerReceipts === undefined
+        ? { locked: false }
+        : lockState(ledger, ledgerReceipts, { surface: name, proseCutoverAt: ledgerListing?.proseCutoverAt });
     if (!lock.locked && ledger !== undefined && ledgerReceipts !== undefined) {
       for (const row of ledgerReceipts) unwrap(decodeListedReceipt(row, ledger));
     }
@@ -970,7 +1017,7 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
     if (!b.bound) dfStatus = "stale-head";
   }
   const history: { receipt: GateReceipt; bytes: Uint8Array | null }[] = [];
-  const classedItems: { readonly receipt: GateReceipt; readonly valid: boolean }[] = [];
+  const classedItems: { readonly receipt: GateReceipt; readonly at: string; readonly valid: boolean }[] = [];
   if (doored) {
     for (const r of gateReceiptsOf(input.issue, DEFINE_FUTURE, listing.receipts)) {
       history.push({ receipt: r, bytes: r.verdict === "SKIPPED" ? new Uint8Array() : await recordedBytes(input.ep, g, input.cwd, input.issue, r.artifact, input.readRetry) });
@@ -978,14 +1025,17 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
     for (const item of classedOf(input.issue, listing.receipts)) {
       const b = await boundToHead(g, top, item.receipt.artifact, head);
       if (!b.bound) {
-        classedItems.push({ receipt: item.receipt, valid: false });
+        classedItems.push({ receipt: item.receipt, at: item.at, valid: false });
         continue;
       }
       const j = await statusOf(judgeOn(input.issue, atHead), item, read);
-      classedItems.push({ receipt: item.receipt, valid: j.status === "pass" || j.status === "skipped" });
+      classedItems.push({ receipt: item.receipt, at: item.at, valid: j.status === "pass" || j.status === "skipped" });
     }
   }
-  const headClass = effectiveClassForHead(classedItems);
+  const headClass = effectiveClassForHead(classedItems, {
+    issue: input.issue,
+    proseCutoverAt: listing.proseCutoverAt,
+  });
   const door = !doored
     ? undefined
     : mergeDoor({
@@ -993,6 +1043,9 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
         defineFutures: history,
         classed: classedItems.map((i) => i.receipt),
         effectiveUClass: headClass,
+        issue: input.issue,
+        receiptAt: issueReceiptAt,
+        proseCutoverAt: listing.proseCutoverAt,
         policy: posture?.policy,
         posture: posture?.slug,
         crossings,
@@ -1002,7 +1055,15 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
   // A two-way merge crossing a tier-1 surface merges on its own gates, with no review bar;
   // it still honours each crossed/reached surface's lock, any non-tighter governance edit, readable doctrine, and a posture that holds two-way doors for a human.
   const twoWay = door?.door === "two-way" && !governanceHuman;
-  const uClass = door === undefined ? undefined : (headClass.cls ?? effectiveClass(classedItems.map((i) => i.receipt)).cls);
+  const maxClassed = (items: ReadonlyArray<{ readonly receipt: GateReceipt }>): UClass | undefined => {
+    let best: UClass | undefined;
+    for (const { receipt } of items) {
+      const next = receipt.user_impact;
+      if (next !== undefined && (best === undefined || uRank(next) > uRank(best))) best = next;
+    }
+    return best;
+  };
+  const uClass = door === undefined ? undefined : (headClass.cls ?? maxClassed(classedItems));
   const reviewed = { policy: posture?.policy, door: twoWay ? "two-way" : "one-way", uClass } as const;
   if (door !== undefined && posture?.policy?.review !== undefined) {
     const r = resolveReviewMechanism({ ...reviewed, surfaces: crossings });
@@ -1029,19 +1090,12 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
   let dispatchLinear = false;
   const barUsed: { readonly gate: string; readonly id: string | undefined; readonly receipt: GateReceipt | undefined }[] = [];
   const crossed: AnnouncedSurface[] = [];
-  const judgedGates = new Set<string>();
-  /** Judge one bar gate owed to `name`; a review report passes for any surface of `pool`. */
-  const judgeGate = async (name: string, pool: ReadonlyArray<Pick<MatchedSurface, "name" | "class_taxonomy">>, gate: string) => {
-    judgedGates.add(gate);
+  /** Judge one bar gate owed to `surface` against its own name and vocabulary. */
+  const judgeGate = async (name: string, surface: Pick<MatchedSurface, "name" | "class_taxonomy">, gate: string) => {
     const [gateName, qualifier] = splitGate(gate);
     const l = latest.get(gateName);
-    let judged: { readonly status: string; readonly why?: string | undefined } | undefined;
-    for (const s of pool) {
-      const one = await judgeBarGate(s, gateName, qualifier, l, (requiredEffort) => statusOf(judgeOn(input.issue, atHead, requiredEffort), l, read));
-      if (judged === undefined || one.status === "pass") judged = one;
-      if (one.status === "pass") break;
-    }
-    let status = judged!.status;
+    const judged = await judgeBarGate(surface, gateName, qualifier, l, (requiredEffort) => statusOf(judgeOn(input.issue, atHead, requiredEffort), l, read));
+    let status = judged.status;
     if (status === "pass" && l !== undefined) {
       const b = await barBoundToHead(g, top, gateName, l.receipt, head, input.pr);
       if (!b.bound) {
@@ -1049,7 +1103,7 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
         reasons.push(`${name}: ${gate}: ${b.why}`);
       }
     } else if (status !== "pass") {
-      reasons.push(`${name}: ${gate}: ${status}${judged!.why !== undefined ? ` (${judged!.why})` : ""}`);
+      reasons.push(`${name}: ${gate}: ${status}${judged.why !== undefined ? ` (${judged.why})` : ""}`);
     }
     input.out(`${gate}\t${status}\t${l?.receipt.verdict ?? "-"}`);
     if (gateName === REVIEW_DISPATCH.gate && status !== "pass" && door?.door === "one-way") {
@@ -1094,7 +1148,7 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
     if (twoWay) continue;
     const bar = unlockBar(surface, input.action, raise, input.action === "merge" ? unlockReviewGates({ ...reviewed, surfaces: [name] }) : []);
     if (bar.unlisted) reasons.push(`${name}: one_way_unlock.${input.action} is not listed, so ${input.action} stays human-signed`);
-    for (const gate of bar.gates) await judgeGate(name, [surface], gate);
+    for (const gate of bar.gates) await judgeGate(name, surface, gate);
 
     if (surface.ledger === undefined || ledgerReceipts === undefined) {
       input.out(`@baseline\tno-ledger\t${name}`);
@@ -1155,14 +1209,13 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
   }
 
   // A surface crossed only through a door it links always checks its lock (even on a two-way merge),
-  // and on a one-way merge owes its bar; its baseline and budget stay with changes to its own paths.
-  // A review report for any crossed surface passes.
+  // and on a one-way merge owes its bar against its own name and vocabulary; its baseline and budget
+  // stay with changes to its own paths.
   if (reachOnly.length > 0 && baseRegistry !== null) {
     const asBar = (name: string) => {
       const spec = baseRegistry.surfaces[name]!;
       return { name, class_taxonomy: vocabularyPath(name, spec), ...(spec.one_way_unlock !== undefined ? { one_way_unlock: spec.one_way_unlock } : {}) };
     };
-    const pool = [...fromBase.filter((s) => names.includes(s.name)), ...reachOnly.map(asBar)];
     for (const name of reachOnly) {
       const { locked } = await readLock(name, baseRegistry.surfaces[name]!.ledger);
       if (locked) continue;
@@ -1171,7 +1224,7 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
       const surface = asBar(name);
       const bar = unlockBar(surface, input.action, raise, unlockReviewGates({ ...reviewed, surfaces: [name] }));
       if (bar.unlisted) reasons.push(`${name}: reached through ${via.join(", ")}; one_way_unlock.${input.action} is not listed, so ${input.action} stays human-signed`);
-      for (const gate of bar.gates) if (!judgedGates.has(gate)) await judgeGate(name, pool, gate);
+      for (const gate of bar.gates) await judgeGate(name, surface, gate);
     }
   }
 

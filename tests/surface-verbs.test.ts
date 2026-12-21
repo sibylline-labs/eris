@@ -9,7 +9,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, setDefaultTimeout } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { sha256Hex } from "eris/gates-contract";
+import { GATE_RECEIPT_SCHEMA_V3, sha256Hex, surfaceUnlockScope } from "eris/gates-contract";
 import { type GateDeps } from "../plugins/gate/gate";
 import { lockState } from "../plugins/gate/ledger";
 import { surfaceHandler } from "../plugins/gate/surface-verb";
@@ -45,6 +45,7 @@ let server: ReturnType<typeof Bun.serve>;
 let store: Record<string, StoredRow[]>;
 let posts: { comment_id: string; issue: string; receipt: Record<string, unknown> }[];
 let clock: number;
+let proseCutoverAt: string | undefined;
 
 const at = () => new Date(Date.UTC(2026, 10, 17, 10, 0, clock++)).toISOString();
 
@@ -59,7 +60,13 @@ beforeAll(() => {
       if (req.method === "GET" && url.pathname === "/v1/gates/receipts") {
         const issue = url.searchParams.get("issue") ?? "";
         const receipts = (store[issue] ?? []).map((r) => ({ ...r, source: "olympus", record_sha256: null, author: { kind: "app", name: null } }));
-        return Response.json({ issue, receipts, invalid: 0, contract_version: "gates-contract/v1" });
+        return Response.json({
+          issue,
+          receipts,
+          invalid: 0,
+          ...(proseCutoverAt !== undefined ? { prose_cutover_at: proseCutoverAt } : {}),
+          contract_version: "gates-contract/v1",
+        });
       }
       if (req.method === "POST" && url.pathname === "/v1/gates/receipts") {
         const body = JSON.parse(await req.text()) as { comment_id: string; issue: string; receipt: { gate: string } };
@@ -91,6 +98,7 @@ beforeEach(() => {
   store = {};
   posts = [];
   clock = 0;
+  proseCutoverAt = undefined;
 });
 
 interface Ran {
@@ -174,6 +182,51 @@ describe("surface lock and unlock", () => {
     await surface(["unlock", "auth", "--authorized", HUMAN, "--reason", "fixed"]);
     expect(lockState(LEDGER, rows()).locked).toBe(false);
   });
+
+  // admits: integration: surface digest and setLock must pass surface name + prose_cutover_at into lockState so post-cutover un-stamped prose lifts stay locked while direct-root v3 surface:unlock lifts open them.
+  it("keeps post-cutover prose lifts locked in surface digest and accepts direct-root v3 surface:unlock lifts", async () => {
+    await lock();
+    await surface(["unlock", "auth", "--authorized", HUMAN, "--reason", "prose lift"]);
+    proseCutoverAt = "2026-11-17T09:00:00.000Z";
+    const stillLocked = await surface(["digest"]);
+    expect(stillLocked.out).toContain("auth\tABC-9\t0\t0\t0\tlocked\n");
+
+    // Post-cutover prose `surface unlock` must refuse with surface-lock-unauthorized instead of writing a dead AMENDED receipt.
+    const postPosts = posts.length;
+    const refusedUnlock = await surface(["unlock", "auth", "--authorized", HUMAN, "--reason", "post-cutover prose"]);
+    expect(refusedUnlock.code).toBe(3);
+    expect(refusedUnlock.err).toContain("slug: surface-lock-unauthorized");
+    expect(posts.length).toBe(postPosts);
+
+    const ROOT = "01JZ8K3M4N5P6Q7R8S9T0V1W3R";
+    (store[LEDGER] ??= []).push({
+      comment_id: "c-v3-lift",
+      created_at: at(),
+      marker_version: "v2",
+      payload: {
+        schema: GATE_RECEIPT_SCHEMA_V3,
+        gate: "surface-lock",
+        issue: LEDGER,
+        verdict: "AMENDED",
+        artifact: { _tag: "file", path: "/x", sha256: sha256Hex("x") },
+        actor: "op@example.com",
+        evidence: [{ kind: "text", content: "lifted auth: stamped", sha256: sha256Hex("lifted auth: stamped") }],
+        recorded_at: "2026-11-17T10:00:10.000Z",
+        mandate: {
+          id: ROOT,
+          use_id: "01JZ8K3M4N5P6Q7R8S9T0V1W01",
+          root_id: ROOT,
+          scope: surfaceUnlockScope("auth", LEDGER)!,
+          chain_digest: "A".repeat(43),
+          attestation: "aa.bb.cc",
+        },
+      },
+    });
+    const lifted = await surface(["digest"]);
+    expect(lifted.out).toContain("auth\tABC-9\t0\t0\t0\topen\n");
+    const noopUnlock = await surface(["unlock", "auth", "--authorized", HUMAN]);
+    expect(noopUnlock.out).toBe("-\n");
+  });
 });
 
 describe("surface digest", () => {
@@ -205,5 +258,13 @@ describe("surface digest", () => {
     const invalid = await surface(["digest"]);
     expect(invalid.code).toBe(3);
     expect(invalid.err).toContain("gate-surfaces-invalid");
+  });
+
+  // admits: boundary-io: CLI surface name lookup must use Object.hasOwn so constructor does not resolve Object.prototype.constructor.
+  it("refuses prototype property names such as constructor as unknown surfaces", async () => {
+    const r = await surface(["lock", "constructor", "--reason", "test", "--authorized", HUMAN]);
+    expect(r.code).toBe(2);
+    expect(r.err).toContain("constructor: not a surface in");
+    expect(r.err).not.toContain("has no ledger");
   });
 });

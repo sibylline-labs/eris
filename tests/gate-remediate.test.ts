@@ -8,7 +8,15 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, setDefaultTimeou
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { formatReviewReport, GATE_REVIEW_REPORT_SCHEMA, type GateReviewReport, type ListedReceipt, sha256Hex } from "eris/gates-contract";
+import {
+  doorSignoffScope,
+  formatReviewReport,
+  GATE_RECEIPT_SCHEMA_V3,
+  GATE_REVIEW_REPORT_SCHEMA,
+  type GateReviewReport,
+  type ListedReceipt,
+  sha256Hex,
+} from "eris/gates-contract";
 import { gateHandler } from "../plugins/gate/gate";
 import { liveGit } from "../plugins/gate/git";
 import type { GateDefaults } from "../plugins/gate/index";
@@ -175,6 +183,12 @@ describe("remediate: stateOf, independence, and remediateRow (pure)", () => {
     const reused = independence(stateOf(ISSUE, records(r0, l1, reviewPayload(report(H0, "session:rev2", "session:ses_rem1", false)))));
     expect(reused[0]).toContain("is bound to the launch head");
 
+    // Uppercase, abbreviated prefix, whitespace, and non-hex variants of the launch head must never pass as fresh.
+    for (const variant of [H0.toUpperCase(), H0.slice(0, 12), H0.slice(0, 7), ` ${H0} `, "not-a-sha"]) {
+      const s = stateOf(ISSUE, records(r0, l1, reviewPayload(report(variant, "session:rev2", "session:ses_rem1", false))));
+      expect(independence(s).length, variant).toBeGreaterThan(0);
+    }
+
     // Round 2's reviewer may not be round 1's remediator.
     const l2 = launchPayload(roundRec(2, H1, "ses_rem2"));
     const r1 = reviewPayload(report(H1, "session:rev2", "session:ses_rem1", true));
@@ -233,6 +247,55 @@ describe("remediate: stateOf, independence, and remediateRow (pure)", () => {
     expect(handOffStands(clearedAgain)).toBe(false);
     expect(clearedAgain.handOff).toEqual({ comment: "c5", cleared: "c6" });
     expect(await remediateRow(clearedAgain, noBar)).toEqual({ status: "ok", round: "round 1/2", why: [] });
+  });
+
+  // admits: algorithmic: post-cutover prose remediate PASS must not clear a max_rounds hand-off, delegated/mismatched v3 stamps must fail closed even pre-cutover, and only a direct-root v3 door:signoff (door=remediate) PASS clears it past proseCutoverAt.
+  it("retires post-cutover prose hand-off clears and requires direct-root v3 door:signoff (door=remediate) stamps", async () => {
+    const ROOT = "01JZ8K3M4N5P6Q7R8S9T0V1W3R";
+    const CHILD = "01JZ8K3M4N5P6Q7R8S9T0V1W3A";
+    const stamp = (scope: string, id = ROOT) => ({
+      id,
+      use_id: "01JZ8K3M4N5P6Q7R8S9T0V1W01",
+      root_id: ROOT,
+      scope,
+      chain_digest: "A".repeat(43),
+      attestation: "aa.bb.cc",
+    });
+    const r0 = reviewPayload(report(H0, "session:rev1", "session:author", true));
+    const l1 = launchPayload(roundRec(1, H0, "ses_rem1"));
+    const r1 = reviewPayload(report(H1, "session:rev2", "session:ses_rem1", false));
+    const hand = baseReceipt(REMEDIATE_GATE, "BLOCKING", []);
+    const proseClear = baseReceipt(REMEDIATE_GATE, "PASS", [], { authorized: "alice asked: clear hand-off" });
+
+    // records() assigns timestamps starting at 2026-11-18T00:00:00Z + i seconds.
+    const BEFORE_ALL = "2026-11-17T23:00:00.000Z";
+    const AFTER_ALL = "2026-11-18T01:00:00.000Z";
+
+    // Pre-cutover prose still clears; post-cutover prose (or requireMandate) leaves hand-off standing.
+    expect(handOffStands(stateOf(ISSUE, records(r0, l1, r1, hand, proseClear), { proseCutoverAt: AFTER_ALL }))).toBe(false);
+    expect(handOffStands(stateOf(ISSUE, records(r0, l1, r1, hand, proseClear), { requireMandate: true }))).toBe(true);
+    const postProse = stateOf(ISSUE, records(r0, l1, r1, hand, proseClear), { proseCutoverAt: BEFORE_ALL });
+    expect(handOffStands(postProse)).toBe(true);
+    expect((await remediateRow(postProse, noBar))?.status).toBe("hand-off");
+
+    // Unparseable proseCutoverAt fails closed.
+    expect(handOffStands(stateOf(ISSUE, records(r0, l1, r1, hand, proseClear), { proseCutoverAt: "not-a-timestamp" }))).toBe(true);
+
+    // Mismatched v3 scope (`door=merge`) or delegated child (`id !== root_id`) fails closed even pre-cutover with prose!
+    const wrongDoor = { ...proseClear, schema: GATE_RECEIPT_SCHEMA_V3, mandate: stamp(doorSignoffScope("merge", ISSUE)!) };
+    const delegated = { ...proseClear, schema: GATE_RECEIPT_SCHEMA_V3, mandate: stamp(doorSignoffScope(REMEDIATE_GATE, ISSUE)!, CHILD) };
+    expect(handOffStands(stateOf(ISSUE, records(r0, l1, r1, hand, wrongDoor), { proseCutoverAt: AFTER_ALL }))).toBe(true);
+    expect(handOffStands(stateOf(ISSUE, records(r0, l1, r1, hand, delegated), { proseCutoverAt: AFTER_ALL }))).toBe(true);
+
+    // Direct-root v3 door:signoff (`door=remediate`) PASS clears past cutover without prose authorized.
+    const validV3 = {
+      ...baseReceipt(REMEDIATE_GATE, "PASS", []),
+      schema: GATE_RECEIPT_SCHEMA_V3,
+      mandate: stamp(doorSignoffScope(REMEDIATE_GATE, ISSUE)!),
+    };
+    const cleared = stateOf(ISSUE, records(r0, l1, r1, hand, validV3), { proseCutoverAt: BEFORE_ALL });
+    expect(handOffStands(cleared)).toBe(false);
+    expect(await remediateRow(cleared, noBar)).toEqual({ status: "ok", round: "round 1/2", why: [] });
   });
 
   // admits: algorithmic: monotone governing max_rounds, positive-integer RoundRecord bounds, invalid-round fail-closed tracking, and launches.length > max_rounds enforcement without a BLOCKING hand-off.
@@ -431,6 +494,56 @@ describe("remediate: gitSurfaceBar and gate check CLI wiring", () => {
 
     const flagInjection = await bar.wider({ base: "--no-index", head: sha3 });
     expect(flagInjection[0]).toContain("failed in");
+  });
+
+  // admits: boundary-io: gitSurfaceBar / WIDER_PATH must flag gates.yaml, surface vocabularies (docs/dev/surfaces/*.md), .gates/jwks.json, custom --registry paths, and registry-declared class_taxonomy over real git diffs, and fail closed on escaping --registry paths.
+  it("flags gates.yaml, surface vocabularies, .gates/jwks.json, custom --registry, and registry-declared class_taxonomy", async () => {
+    const baseSha = git(repoDir, ["rev-parse", "HEAD"]);
+    const bar = gitSurfaceBar(liveGit(process.env), repoDir);
+
+    const shaGates = commitFile(repoDir, "gates.yaml", "schema: gates-policy@2\n", "edit gates.yaml");
+    expect(await bar.wider({ base: baseSha, head: shaGates })).toEqual(["gates.yaml"]);
+
+    const shaVocab = commitFile(repoDir, "docs/dev/surfaces/auth.md", "## AU1\n", "edit auth vocab");
+    expect(await bar.wider({ base: shaGates, head: shaVocab })).toEqual(["docs/dev/surfaces/auth.md"]);
+
+    const shaJwks = commitFile(repoDir, ".gates/jwks.json", '{"keys":[]}\n', "edit jwks");
+    expect(await bar.wider({ base: shaVocab, head: shaJwks })).toEqual([".gates/jwks.json"]);
+
+    // Custom --registry path and its declared class_taxonomy are both flagged, and --registry flows through gate check.
+    const customReg = "config/custom-surfaces.yml";
+    const shaReg = commitFile(
+      repoDir,
+      customReg,
+      "surfaces:\n  auth:\n    paths: [src/**]\n    class_taxonomy: security/custom-vocab.md\n",
+      "add custom registry",
+    );
+    const customBar = gitSurfaceBar(liveGit(process.env), repoDir, { registry: customReg });
+    expect(await customBar.wider({ base: shaJwks, head: shaReg })).toEqual([customReg]);
+
+    const shaCustomVocab = commitFile(repoDir, "security/custom-vocab.md", "## X1\n", "edit custom taxonomy");
+    expect(await customBar.wider({ base: shaReg, head: shaCustomVocab })).toEqual(["security/custom-vocab.md"]);
+
+    // Invoking gitSurfaceBar from a subdirectory must still resolve the repo-root registry and flag custom taxonomy.
+    const subBar = gitSurfaceBar(liveGit(process.env), join(repoDir, "security"), { registry: customReg });
+    expect(await subBar.wider({ base: shaReg, head: shaCustomVocab })).toEqual(["security/custom-vocab.md"]);
+
+    // Escaping or trailing-slash --registry fails closed.
+    const escapingBar = gitSurfaceBar(liveGit(process.env), repoDir, { registry: "../../outside.yml" });
+    expect((await escapingBar.wider({ base: shaReg, head: shaCustomVocab }))[0]).toContain("invalid --registry");
+    const trailingSlashBar = gitSurfaceBar(liveGit(process.env), repoDir, { registry: `${customReg}/` });
+    expect((await trailingSlashBar.wider({ base: shaReg, head: shaCustomVocab }))[0]).toContain("invalid --registry");
+
+    // End-to-end gate check --registry flags custom taxonomy edit as @remediate violated (exit 3).
+    const planPass = baseReceipt("plan-review", "PASS", [], { artifact: { _tag: "file", path: join(repoDir, "plan.md"), sha256: sha256Hex("# plan\n") } });
+    put(planPass);
+    put(reviewPayload(report(shaReg, "session:rev1", "session:author", true)));
+    put(launchPayload(roundRec(1, shaReg, "ses_rem1")));
+    put(reviewPayload(report(shaCustomVocab, "session:rev2", "session:ses_rem1", false)));
+    const checkCustom = await runGate(["check", "--issue", ISSUE, "--gates", "plan-review", "--registry", customReg]);
+    expect(checkCustom.rc).toBe(3);
+    expect(checkCustom.stdout).toContain("@remediate\tviolated\tround 1/2\n");
+    expect(checkCustom.stderr).toContain("security/custom-vocab.md");
   });
 
   // admits: integration: full gate check wiring from loopback receipt listing through stateOf + gitSurfaceBar + remediateRow to stdout, stderr, and exit code.

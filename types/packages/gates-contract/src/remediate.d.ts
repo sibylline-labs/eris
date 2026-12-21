@@ -77,8 +77,16 @@ export interface RemediationState {
 export declare function reportsOf(payload: unknown): ReviewReportLike[];
 /** A launch receipt's round, or undefined when the receipt is not a valid single-round launch. */
 export declare function roundOf(receipt: GateReceipt): RoundRecord | undefined;
+export interface RemediationStateOptions {
+    /** The org's prose cutover instant (`prose_cutover_at`): at or after it, un-stamped prose `PASS` receipts cannot clear a hand-off. */
+    readonly proseCutoverAt?: string | undefined;
+    /** Require a matching direct-root v3 `door:signoff` (`door=remediate`) `MandateStamp` regardless of `proseCutoverAt`. */
+    readonly requireMandate?: boolean | undefined;
+    /** Require a direct human passkey root (`id === root_id`) on a v3 `door:signoff` stamp (default: `true`). */
+    readonly directRootOnly?: boolean | undefined;
+}
 /** Partitions an issue's receipt records (any order) into rounds, oldest first by UTC epoch ns (ties keep listing order); records with unparseable `createdAt` never fold and are flagged fail-closed. */
-export declare function stateOf(issue: string, records: ReadonlyArray<ListedReceipt>): RemediationState;
+export declare function stateOf(issue: string, records: ReadonlyArray<ListedReceipt>, opts?: RemediationStateOptions): RemediationState;
 export declare function latestReport(state: RemediationState): DatedReport | undefined;
 /** A hand-off stands until a later human-granted `remediate` PASS clears it. */
 export declare function handOffStands(state: RemediationState): boolean;
@@ -86,10 +94,11 @@ export declare function handOffStands(state: RemediationState): boolean;
  * Separation and freshness across rounds: each violation as one line. Round k >= 1's reviewer is
  * none of the authors of rounds 0..k (the remediators and the original author) and none of the
  * earlier reviewers; its author is not round 0's author (the remediator is a different actor); and
- * its report is bound to a head other than the round's launch head.
+ * its report is bound to a valid head other than the round's launch head (case-, whitespace-, and
+ * abbreviation-normalized).
  */
 export declare function independence(state: RemediationState): string[];
-/** The base and head of the remediation diff: round 1's launch head and the latest report's head. */
+/** The base and head of the remediation diff: round 1's launch head and the latest report's head (normalized when valid hex). */
 export declare function remediationSpan(state: RemediationState): {
     readonly base: string;
     readonly head: string;
@@ -101,7 +110,7 @@ export interface SurfaceBar {
         readonly head: string;
     }) => Promise<readonly string[]>;
 }
-/** A path the conservative bar reads as wider: the surface registry, or a review skill's files. */
+/** A path the conservative bar reads as wider: a surface/gates policy registry, surface vocabulary, JWKS trust anchor, or review/audit skill file. */
 export declare const WIDER_PATH: RegExp;
 export interface RemediateRow {
     readonly status: "ok" | "pending" | "violated" | "hand-off";

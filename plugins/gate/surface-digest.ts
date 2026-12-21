@@ -31,7 +31,7 @@ export async function surfaceDigest(ep: GatesEndpoint, retry: RetryOpts, registr
       rows.push({ name, ledger: undefined, counts, lock: "-" });
       continue;
     }
-    const { receipts } = unwrap(await retryRateLimited(() => listReceipts(ep, spec.ledger!), retry));
+    const { receipts, proseCutoverAt } = unwrap(await retryRateLimited(() => listReceipts(ep, spec.ledger!), retry));
     for (const c of receipts) {
       if (Date.parse(c.createdAt) < from) continue;
       const parsed = decodePayload(c.version, c.payload);
@@ -39,7 +39,7 @@ export async function surfaceDigest(ep: GatesEndpoint, retry: RetryOpts, registr
       const action = UNLOCK_ACTIONS.find((a) => UNLOCKED_GATES[a] === parsed.receipt.gate);
       if (action !== undefined) counts[action] += 1;
     }
-    rows.push({ name, ledger: spec.ledger, counts, lock: lockState(spec.ledger, receipts).locked ? "locked" : "open" });
+    rows.push({ name, ledger: spec.ledger, counts, lock: lockState(spec.ledger, receipts, { surface: name, proseCutoverAt }).locked ? "locked" : "open" });
   }
   const total = rows.reduce((n, r) => n + r.counts.merge + r.counts.deploy + r.counts.effect, 0);
   const by = (a: UnlockAction) => rows.reduce((n, r) => n + r.counts[a], 0);

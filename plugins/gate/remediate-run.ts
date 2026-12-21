@@ -10,12 +10,15 @@
  *  - The loop launcher belongs to another plugin, so the build passes it in (plugins/index.ts).
  */
 
-import { closeSync, mkdirSync, openSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { randomUUID } from "node:crypto";
+import { closeSync, fstatSync, linkSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import { ErisError, fn } from "@sibylline-labs/hera/cli";
 import {
   activePosture,
+  decodeResult,
   fail,
   invalidDoctrine,
   readDoctrineFile,
@@ -34,7 +37,7 @@ import {
   type ReviewReportLike,
   ROUND_EVIDENCE,
   type Round,
-  type RoundRecord,
+  RoundRecord,
   stateOf,
 } from "eris/gates-contract";
 import { fromOutcome, type GitCtx, type VerbContext } from "../../src/cli/gateway";
@@ -46,6 +49,7 @@ import type { LaunchRound } from "./subcommands";
 
 const OPEN_SEVERITIES: ReadonlySet<string> = new Set(["blocking", "major"]);
 export const CONTEXT_MAX_CHARS = 1024;
+const HEX_SHA_RE = /^[0-9a-f]{7,64}$/;
 
 /** The open findings a round fixes: `open` at `blocking` or `major`. */
 export function openFindings(report: ReviewReportLike): Finding[] {
@@ -56,8 +60,15 @@ function humanCleared(state: RemediationState): boolean {
   return state.handOff?.cleared !== undefined;
 }
 
+function isFreshHeadSha(reportHead: string, launchHead: string): boolean {
+  const r = reportHead.trim().toLowerCase();
+  const l = launchHead.trim().toLowerCase();
+  if (!HEX_SHA_RE.test(r) || !HEX_SHA_RE.test(l)) return false;
+  return r !== l && !r.startsWith(l) && !l.startsWith(r);
+}
+
 function answered(r: Round): boolean {
-  return r.launch === undefined || r.reports.some((d) => d.report.target.head_sha !== r.launch!.record.head);
+  return r.launch === undefined || r.reports.some((d) => isFreshHeadSha(d.report.target.head_sha, r.launch!.record.head));
 }
 
 export type RoundPlan =
@@ -129,6 +140,9 @@ export function planRound(
   if (!answered(last)) return { kind: "pending", n: launched, max, session: last.launch!.record.session };
   const report = latestReport(state);
   if (report === undefined) return { kind: "nothing", why: "no review-report@1 on the issue names the findings to fix" };
+  if (!HEX_SHA_RE.test(report.report.target.head_sha.trim().toLowerCase())) {
+    return { kind: "invalid", why: `latest review report (${report.comment}) has an invalid target.head_sha` };
+  }
   const findings = openFindings(report.report);
   if (findings.length === 0) return { kind: "nothing", why: `the latest review report (${report.comment}) has no open blocking or major finding` };
   const n = launched + 1;
@@ -282,6 +296,8 @@ function reportLines(state: RemediationState): string[] {
 
 /** A lock older than this is a dead caller's: taken over, never waited on. */
 export const LOCK_STALE_MS = 10 * 60_000;
+/** Short staleness bound on the synchronous reclaim lock so a SIGKILL mid-reclaim cannot deadlock an issue. */
+const RECLAIM_STALE_MS = 30_000;
 
 const raced = (issue: string) =>
   ErisError.precondition("gate-remediate-raced", {
@@ -290,41 +306,217 @@ const raced = (issue: string) =>
     docs: "docs/ERRORS.md#gate-remediate-raced",
   });
 
-const withIssueLock = <A, E, R>(git: GitCtx, cwd: string, issue: string, body: Effect.Effect<A, E, R>) =>
+const PendingLaunch = Schema.Struct({
+  commentId: Schema.String.check(Schema.isPattern(/\S/)),
+  issue: Schema.String.check(Schema.isPattern(/\S/)),
+  artifact: Schema.String.check(Schema.isPattern(/\S/)),
+  record: RoundRecord,
+  fallbackFrom: Schema.optionalKey(Schema.String),
+});
+type PendingLaunch = typeof PendingLaunch.Type;
+
+function sanitizeLockSlug(issue: string): string | null {
+  const slug = issue.replace(/[^A-Za-z0-9._-]/g, "_");
+  return slug === "" || slug === "." || slug === ".." ? null : slug;
+}
+
+function errCode(e: unknown): string | undefined {
+  return typeof e === "object" && e !== null && "code" in e && typeof (e as { code: unknown }).code === "string"
+    ? (e as { code: string }).code
+    : undefined;
+}
+
+function withReclaimLock<T>(reclaimLock: string, action: () => T): { readonly acquired: true; readonly value: T } | { readonly acquired: false } {
+  const reclaimOwner = randomUUID();
+  const reclaimTmp = `${reclaimLock}.${reclaimOwner}.tmp`;
+  let reclaimIno: number | undefined;
+  let tmpConsumed = false;
+  let fd: number | undefined;
+  try {
+    fd = openSync(reclaimTmp, "wx", 0o600);
+    writeFileSync(fd, `${reclaimOwner}\n`, "utf8");
+    reclaimIno = fstatSync(fd).ino;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+  const tryReclaimLink = (): boolean => {
+    try {
+      linkSync(reclaimTmp, reclaimLock);
+      return true;
+    } catch (e) {
+      if (errCode(e) === "EEXIST") return false;
+      throw e;
+    }
+  };
+  let acquired = false;
+  try {
+    if (tryReclaimLink()) {
+      acquired = true;
+    } else {
+      let st: ReturnType<typeof lstatSync> | undefined;
+      try {
+        st = lstatSync(reclaimLock);
+      } catch (e) {
+        if (errCode(e) === "ENOENT") {
+          acquired = tryReclaimLink();
+        } else {
+          throw e;
+        }
+      }
+      if (!acquired && st !== undefined) {
+        if (!st.isFile()) throw new Error(`${reclaimLock}: reclaim lock is not a regular file`);
+        if (Date.now() - Number(st.mtimeMs) >= RECLAIM_STALE_MS) {
+          renameSync(reclaimTmp, reclaimLock);
+          tmpConsumed = true;
+          acquired = true;
+        }
+      }
+    }
+  } finally {
+    if (!tmpConsumed) rmSync(reclaimTmp, { force: true });
+  }
+  if (!acquired) return { acquired: false };
+  try {
+    return { acquired: true, value: action() };
+  } finally {
+    try {
+      const st = lstatSync(reclaimLock);
+      if (st.isFile() && st.ino === reclaimIno && readFileSync(reclaimLock, "utf8").trim() === reclaimOwner) {
+        rmSync(reclaimLock, { force: true });
+      }
+    } catch {
+      // Best-effort verified cleanup of the reclaim lock.
+    }
+  }
+}
+
+function writeAtomicJson(path: string, payload: unknown): void {
+  const tmp = `${path}.${randomUUID()}.tmp`;
+  let fd: number | undefined;
+  try {
+    fd = openSync(tmp, "wx", 0o600);
+    writeFileSync(fd, JSON.stringify(payload), "utf8");
+    closeSync(fd);
+    fd = undefined;
+    renameSync(tmp, path);
+  } catch (e) {
+    if (fd !== undefined) closeSync(fd);
+    rmSync(tmp, { force: true });
+    throw e;
+  }
+}
+
+const withIssueLock = <A, E, R>(git: GitCtx, cwd: string, issue: string, body: (commonDir: string, lockSlug: string) => Effect.Effect<A, E, R>) =>
   fn("Remediate.lock")(function* () {
+    const lockSlug = sanitizeLockSlug(issue);
+    if (lockSlug === null) {
+      return yield* launchFailed(`${issue}: invalid issue key for remediation lock`);
+    }
     const res = yield* Effect.promise(() =>
       git.runner.run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], { timeoutMs: 30_000, cwd, env: { ...git.env } }),
     );
-    if (res.kind !== "ok") return yield* body;
-    const dir = join(res.stdout.toString("utf8").trim(), "eris");
-    mkdirSync(dir, { recursive: true });
-    const lock = join(dir, `remediate-${issue}.lock`);
-    const take = (): boolean => {
+    const commonDir = res.kind === "ok" ? res.stdout.toString("utf8").trim() : "";
+    if (res.kind !== "ok" || commonDir === "") {
+      return yield* launchFailed(`${cwd}: cannot resolve git common dir to lock ${issue}`);
+    }
+    const dir = join(commonDir, "eris");
+    const lock = join(dir, `remediate-${lockSlug}.lock`);
+    const reclaimLock = join(dir, `.remediate-${lockSlug}.reclaim.lock`);
+    const owner = randomUUID();
+    const tmp = join(dir, `.remediate-${lockSlug}.${owner}.tmp`);
+    let myIno: number | undefined;
+    let tmpConsumed = false;
+    const tryLink = (): "acquired" | "exists" => {
       try {
-        closeSync(openSync(lock, "wx"));
-        return true;
-      } catch {
-        return false;
+        linkSync(tmp, lock);
+        return "acquired";
+      } catch (e) {
+        if (errCode(e) === "EEXIST") return "exists";
+        throw e;
       }
     };
-    if (!take()) {
-      let age = 0;
-      try {
-        age = Date.now() - statSync(lock).mtimeMs;
-      } catch {
-        age = Number.POSITIVE_INFINITY;
-      }
-      if (age < LOCK_STALE_MS) return yield* raced(issue);
-      rmSync(lock, { force: true });
-      if (!take()) return yield* raced(issue);
-    }
-    return yield* Effect.ensuring(body, Effect.sync(() => rmSync(lock, { force: true })));
+    const acquired = yield* Effect.try({
+      try: () => {
+        mkdirSync(dir, { recursive: true });
+        let fd: number | undefined;
+        try {
+          fd = openSync(tmp, "wx", 0o600);
+          writeFileSync(fd, `${owner}\n`, "utf8");
+          myIno = fstatSync(fd).ino;
+        } finally {
+          if (fd !== undefined) closeSync(fd);
+        }
+        try {
+          if (tryLink() === "acquired") return "acquired" as const;
+          let st: ReturnType<typeof lstatSync> | undefined;
+          try {
+            st = lstatSync(lock);
+          } catch (e) {
+            if (errCode(e) === "ENOENT") {
+              return tryLink() === "acquired" ? ("acquired" as const) : ("raced" as const);
+            }
+            throw e;
+          }
+          if (!st.isFile()) return "non-file" as const;
+          if (Date.now() - st.mtimeMs < LOCK_STALE_MS) return "raced" as const;
+          const taken = withReclaimLock(reclaimLock, () => {
+            let st2: ReturnType<typeof lstatSync> | undefined;
+            try {
+              st2 = lstatSync(lock);
+            } catch (e) {
+              if (errCode(e) === "ENOENT") {
+                return tryLink() === "acquired" ? ("acquired" as const) : ("raced" as const);
+              }
+              throw e;
+            }
+            if (!st2.isFile()) return "non-file" as const;
+            if (Date.now() - st2.mtimeMs < LOCK_STALE_MS) return "raced" as const;
+            renameSync(tmp, lock);
+            tmpConsumed = true;
+            return "acquired" as const;
+          });
+          return taken.acquired ? taken.value : ("raced" as const);
+        } finally {
+          if (!tmpConsumed) rmSync(tmp, { force: true });
+        }
+      },
+      catch: (e) => launchFailed(`${lock}: failed to acquire remediation lock (${e instanceof Error ? e.message : String(e)})`),
+    });
+    if (acquired === "raced") return yield* raced(issue);
+    if (acquired === "non-file") return yield* launchFailed(`${lock}: remediation lock path is not a regular file`);
+    return yield* Effect.ensuring(
+      body(commonDir, lockSlug),
+      Effect.gen(function* () {
+        for (let attempt = 0; attempt < 5; attempt++) {
+          let done = false;
+          try {
+            const released = withReclaimLock(reclaimLock, () => {
+              let st: ReturnType<typeof lstatSync>;
+              try {
+                st = lstatSync(lock);
+              } catch {
+                return;
+              }
+              if (!st.isFile() || st.ino !== myIno) return;
+              if (readFileSync(lock, "utf8").trim() !== owner) return;
+              rmSync(lock, { force: true });
+            });
+            done = released.acquired;
+          } catch {
+            // Best-effort cleanup never masks body's result; owner check ensures another caller's lock is never unlinked.
+            done = true;
+          }
+          if (done) return;
+          yield* Effect.sleep("10 millis");
+        }
+      }),
+    );
   })();
 
 /** Runs one remediation step for `input.issue`, holding the per-issue clone lock across plan, launch, and record. */
-export const remediateGate = (input: RemediateInput) => withIssueLock(input.git, input.cwd, input.issue, remediateStep(input));
+export const remediateGate = (input: RemediateInput) => withIssueLock(input.git, input.cwd, input.issue, (commonDir, lockSlug) => remediateStep(input, commonDir, lockSlug));
 
-const remediateStep = fn("Remediate.run")(function* (input: RemediateInput) {
+const remediateStep = fn("Remediate.run")(function* (input: RemediateInput, commonDir: string, lockSlug: string) {
   const file = input.doctrine;
   const read = file === undefined ? null : yield* fromOutcome(readDoctrineFile(file));
   const invalid = read === null || file === undefined ? null : invalidDoctrine(file, read);
@@ -335,7 +527,144 @@ const remediateStep = fn("Remediate.run")(function* (input: RemediateInput) {
     try: () => listGateReceipts(input.ctx, input.gateDefaults, input.issue, gateDeps),
     catch: fromGateFailure,
   });
-  const state = stateOf(input.issue, listing.receipts);
+  const state = stateOf(input.issue, listing.receipts, { proseCutoverAt: listing.proseCutoverAt });
+  const pendingPath = join(commonDir, "eris", `remediate-${lockSlug}.pending.json`);
+  const pendingRead = yield* Effect.try({
+    try: (): { readonly kind: "none" } | { readonly kind: "ok"; readonly value: PendingLaunch } | { readonly kind: "corrupt"; readonly why: string } => {
+      let st: ReturnType<typeof lstatSync>;
+      try {
+        st = lstatSync(pendingPath);
+      } catch (e) {
+        if (errCode(e) === "ENOENT") return { kind: "none" };
+        throw e;
+      }
+      if (!st.isFile()) return { kind: "corrupt", why: `${pendingPath} is not a regular file` };
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(readFileSync(pendingPath, "utf8"));
+      } catch (e) {
+        return { kind: "corrupt", why: `${pendingPath} is not valid JSON (${e instanceof Error ? e.message : String(e)})` };
+      }
+      const decoded = decodeResult(PendingLaunch, parsed);
+      if (decoded._tag !== "Success" || decoded.success.issue !== input.issue) {
+        return { kind: "corrupt", why: `${pendingPath} does not match a valid pending remediation launch for ${input.issue}` };
+      }
+      return { kind: "ok", value: decoded.success };
+    },
+    catch: (e) =>
+      ErisError.precondition("gate-contract-mismatch", {
+        what: `${input.issue}: cannot read pending remediation journal (${e instanceof Error ? e.message : String(e)})`,
+        fix: `Inspect or remove ${pendingPath} after checking the issue's remediation receipts.`,
+        docs: "docs/ERRORS.md#gate-contract-mismatch",
+      }),
+  });
+  if (pendingRead.kind === "corrupt") {
+    return yield* ErisError.precondition("gate-contract-mismatch", {
+      what: `${input.issue}: ${pendingRead.why}`,
+      fix: `Inspect or remove ${pendingPath} after checking the issue's remediation receipts.`,
+      docs: "docs/ERRORS.md#gate-contract-mismatch",
+    });
+  }
+  if (pendingRead.kind === "ok") {
+    const pending = pendingRead.value;
+    const alreadyRecorded =
+      listing.receipts.some((r) => r.id === pending.commentId) ||
+      state.rounds.some((r) => r.launch?.record.round === pending.record.round && r.launch?.record.session === pending.record.session);
+    if (alreadyRecorded) {
+      rmSync(pendingPath, { force: true });
+    } else {
+      const rec = pending.record;
+      const expectedDir = join(yield* gitDir(input.git, input.cwd), "eris");
+      const expectedArtifact = join(expectedDir, `remediate-round-${rec.round}.md`);
+      if (resolve(pending.artifact) !== resolve(expectedArtifact)) {
+        return yield* ErisError.precondition("gate-contract-mismatch", {
+          what: `${input.issue}: pending remediation journal names an unexpected artifact path outside ${expectedDir}`,
+          fix: `Inspect or remove ${pendingPath} after checking the issue's remediation receipts.`,
+          docs: "docs/ERRORS.md#gate-contract-mismatch",
+        });
+      }
+      const artifactState = yield* Effect.try({
+        try: () => {
+          try {
+            const st = lstatSync(expectedArtifact);
+            return st.isFile() ? ("exists" as const) : ("non-file" as const);
+          } catch (e) {
+            if (errCode(e) === "ENOENT") return "missing" as const;
+            throw e;
+          }
+        },
+        catch: (e) =>
+          ErisError.precondition("gate-contract-mismatch", {
+            what: `${input.issue}: cannot inspect pending remediation artifact (${e instanceof Error ? e.message : String(e)})`,
+            fix: `Inspect or remove ${pendingPath} after checking the issue's remediation receipts.`,
+            docs: "docs/ERRORS.md#gate-contract-mismatch",
+          }),
+      });
+      if (artifactState === "non-file") {
+        return yield* ErisError.precondition("gate-contract-mismatch", {
+          what: `${input.issue}: pending remediation artifact ${expectedArtifact} is not a regular file`,
+          fix: `Inspect or remove ${expectedArtifact} and ${pendingPath} before re-running 'eris gate remediate'.`,
+          docs: "docs/ERRORS.md#gate-contract-mismatch",
+        });
+      }
+      if (artifactState === "missing") {
+        yield* Effect.try({
+          try: () => {
+            mkdirSync(expectedDir, { recursive: true });
+            let fd: number | undefined;
+            try {
+              fd = openSync(expectedArtifact, "wx", 0o600);
+              writeFileSync(
+                fd,
+                `# Remediation round ${rec.round}/${rec.max_rounds} — ${input.issue}\n\nRecovered pending launch for session ${rec.session} on head ${rec.head.slice(0, 12)}.\n`,
+                "utf8",
+              );
+            } finally {
+              if (fd !== undefined) closeSync(fd);
+            }
+          },
+          catch: (e) =>
+            ErisError.precondition("gate-contract-mismatch", {
+              what: `${input.issue}: cannot recreate pending remediation artifact (${e instanceof Error ? e.message : String(e)})`,
+              fix: `Inspect or remove ${pendingPath} before re-running 'eris gate remediate'.`,
+              docs: "docs/ERRORS.md#gate-contract-mismatch",
+            }),
+        });
+      }
+      const written = yield* Effect.tryPromise({
+        try: () =>
+          recordGateReceipt(
+            input.ctx,
+            input.gateDefaults,
+            {
+              commentId: pending.commentId,
+              gate: REMEDIATE_GATE,
+              issue: input.issue,
+              verdict: "AMENDED",
+              artifact: expectedArtifact,
+              evidence: [
+                { kind: "text", name: ROUND_EVIDENCE, content: JSON.stringify(rec) },
+                { kind: "text", content: `remediate round ${rec.round}/${rec.max_rounds}: ${rec.loop} (${rec.runtime}) session ${rec.session} on head ${rec.head.slice(0, 12)}` },
+              ],
+              actor: input.actor,
+              actorInfo: input.actorInfo,
+            },
+            gateDeps,
+          ),
+        catch: fromGateFailure,
+      });
+      rmSync(pendingPath, { force: true });
+      return {
+        kind: "launched",
+        n: rec.round,
+        max: rec.max_rounds,
+        session: rec.session,
+        comment: written.commentId,
+        runtime: rec.runtime,
+        ...(pending.fallbackFrom !== undefined ? { fallbackFrom: pending.fallbackFrom } : {}),
+      } as RemediateOutcome;
+    }
+  }
   const plan = planRound(eff, state, input.trigger, {
     runtimes: input.runtimes,
     runtimeDefaultExplicit: posture?.policy?.remediate?.runtime?.default !== undefined,
@@ -362,7 +691,8 @@ const remediateStep = fn("Remediate.run")(function* (input: RemediateInput) {
       writeFileSync(
         artifact,
         `# Remediation hand-off — ${input.issue}\n\nmax_rounds ${plan.max} reached; the latest review (${plan.report.comment}) still has open findings.\n` +
-          `A human signs off: 'eris gate record remediate --issue ${input.issue} --verdict PASS --artifact <note> --authorized "<name> asked: …"'.\n\n` +
+          `A human signs off: 'eris gate record remediate --issue ${input.issue} --verdict PASS --artifact <note> --authorized "<name> asked: …"'` +
+          `${listing.proseCutoverAt !== undefined ? ` (past prose cutover ${listing.proseCutoverAt}, requires a direct-root v3 door:signoff mandate stamp for door=remediate)` : ""}.\n\n` +
           lines.map((l) => `- ${l}`).join("\n") +
           "\n",
       );
@@ -390,7 +720,7 @@ const remediateStep = fn("Remediate.run")(function* (input: RemediateInput) {
     case "launch": {
       const prior = state.rounds.flatMap((r) => r.reports.flatMap((d) => [d.report.author.actor, d.report.reviewer.actor]));
       const excluded = [...new Set(prior)];
-      const head = plan.report.report.target.head_sha;
+      const head = plan.report.report.target.head_sha.trim().toLowerCase();
       const context = briefLine({
         issue: input.issue,
         n: plan.n,
@@ -432,6 +762,7 @@ const remediateStep = fn("Remediate.run")(function* (input: RemediateInput) {
         },
       });
       const session = launched.session;
+      const commentId = randomUUID();
       const record: RoundRecord = {
         round: plan.n,
         max_rounds: plan.max,
@@ -442,12 +773,25 @@ const remediateStep = fn("Remediate.run")(function* (input: RemediateInput) {
         findings: plan.findings.map((f) => f.id),
         report: plan.report.comment,
       };
+      const pendingPayload: PendingLaunch = {
+        commentId,
+        issue: input.issue,
+        artifact,
+        record,
+        ...(plan.fallbackFrom !== undefined ? { fallbackFrom: plan.fallbackFrom } : {}),
+      };
+      yield* Effect.try({
+        try: () => writeAtomicJson(pendingPath, pendingPayload),
+        catch: (e) =>
+          launchFailed(`remediation round ${plan.n} launched session ${session} but could not persist pending journal ${pendingPath}: ${e instanceof Error ? e.message : String(e)}`),
+      });
       const written = yield* Effect.tryPromise({
         try: () =>
           recordGateReceipt(
             input.ctx,
             input.gateDefaults,
             {
+              commentId,
               gate: REMEDIATE_GATE,
               issue: input.issue,
               verdict: "AMENDED",
@@ -463,6 +807,7 @@ const remediateStep = fn("Remediate.run")(function* (input: RemediateInput) {
           ),
         catch: fromGateFailure,
       });
+      rmSync(pendingPath, { force: true });
       return {
         kind: "launched",
         n: plan.n,

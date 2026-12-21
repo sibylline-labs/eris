@@ -21,14 +21,17 @@ import {
   fetchOrgPolicy,
   fetchPolicyHistory,
   fetchResolvedPolicy,
+  gateLowerImpactScope,
   type GatesEndpoint,
   type GatesOrgBundle,
   type GatesSettings,
   gateSkipScope,
   gatesEndpoint,
   hasValidDoorSignoffStamp,
+  hasValidLowerImpactStamp,
   hasValidMandateStamp,
   hasValidSkipMandateStamp,
+  hasValidSurfaceUnlockStamp,
   isAtOrAfterCutover,
   listAsks,
   listOpenIssues,
@@ -43,6 +46,7 @@ import {
   putOrgSettings,
   reviewReportDigest,
   sha256Hex,
+  surfaceUnlockScope,
   uploadAsset,
 } from "eris/gates-contract";
 
@@ -644,6 +648,37 @@ describe("putOrgPolicy and putOrgSettings bearer echo and problemCode reflection
     }
     expect(seen).toEqual([]);
   });
+
+  // admits: boundary-io: a hostile gateway reflecting the Authorization sib_ token, its 43-char secret suffix, a slice of ep.token, or any unlisted error code on non-mandate requests must collapse to http_<status> and never echo into failure.what.
+  it.each([
+    ["full sib_ token in top-level code", { status: 403, code: TOKEN }, TOKEN],
+    ["43-char sib_ secret suffix in top-level code", { status: 401, code: TOKEN.slice(-43) }, TOKEN.slice(-43)],
+    ["nested error.code with sib_ prefix", { error: { code: "sib_leaked_fragment" } }, "sib_leaked_fragment"],
+    ["20-char slice of sib_ secret in top-level code", { status: 500, code: TOKEN.slice(-25, -5) }, TOKEN.slice(-25, -5)],
+    ["arbitrary unlisted upstream code", { status: 403, code: "custom_unlisted_probe" }, "custom_unlisted_probe"],
+  ] as const)("blocks reflected %s in problemCode on non-mandate requests", async (_, body, forbidden) => {
+    const status = "status" in body ? body.status : 403;
+    const reply = () => Response.json(body, { status, headers: { "content-type": "application/problem+json" } });
+    routes["GET /v1/gates/receipts"] = reply;
+    routes["GET /v1/gates/policy"] = reply;
+    routes["POST /v1/gates/receipts"] = reply;
+
+    const ep = endpoint();
+    const results = await Promise.all([
+      listReceipts(ep, "ABC-1"),
+      fetchOrgPolicy(ep),
+      appendReceipt(ep, { commentId: "k-sib", issue: "ABC-1", receipt: receiptV2(), prose: "p" }),
+    ]);
+    for (const res of results) {
+      expect(res.ok).toBe(false);
+      if (!res.ok) {
+        expect(res.failure.what).toContain(`http_${status}`);
+        expect(`${res.failure.what} ${res.failure.fix}`).not.toContain(forbidden);
+        expect(`${res.failure.what} ${res.failure.fix}`).not.toContain(TOKEN);
+        expect(`${res.failure.what} ${res.failure.fix}`).not.toContain(TOKEN.slice(-43));
+      }
+    }
+  });
 });
 
 describe("GET redirect refusal", () => {
@@ -757,6 +792,38 @@ describe("Mandate scope builders, v3 stamp verifiers, and isAtOrAfterCutover", (
     expect(hasValidDoorSignoffStamp(directDoorV3, "U1:auth", "ABC-1", { directRootOnly: true })).toBe(true);
     expect(hasValidDoorSignoffStamp(directDoorV3, "merge", "ABC-1")).toBe(false);
     expect(hasValidMandateStamp(directDoorV3, { scope: null, issue: "ABC-1" })).toBe(false);
+    expect(hasValidMandateStamp([] as unknown as Parameters<typeof hasValidMandateStamp>[0], { scope: doorScope, issue: "ABC-1" })).toBe(false);
+    const protoReceipt = Object.create(directDoorV3);
+    expect(hasValidMandateStamp(protoReceipt, { scope: doorScope, issue: "ABC-1" })).toBe(false);
+
+    expect(gateLowerImpactScope("U1", "ABC-1")).toBe("sr:us:mandate:gate:lower_impact?impact=U1&work_ref=linear:ABC-1");
+    expect(gateLowerImpactScope("U9", "ABC-1")).toBeNull();
+    expect(gateLowerImpactScope("U1", "ABC-0")).toBeNull();
+    const lowerScope = gateLowerImpactScope("U1", "ABC-1")!;
+    const lowerChildV3 = makeV3({ gate: "final-gates", verdict: "PASS", user_impact: "U1", mandate: baseStamp(lowerScope, { id: CHILD }) });
+    const lowerDirectV3 = makeV3({ gate: "final-gates", verdict: "AMENDED", user_impact: "U1", mandate: baseStamp(lowerScope) });
+    expect(hasValidLowerImpactStamp(lowerChildV3, "U1", "ABC-1")).toBe(true);
+    expect(hasValidLowerImpactStamp(lowerChildV3, "U1", "ABC-1", { directRootOnly: true })).toBe(false);
+    expect(hasValidLowerImpactStamp(lowerDirectV3, "U1", "ABC-1", { directRootOnly: true })).toBe(true);
+    expect(hasValidLowerImpactStamp(lowerChildV3, "U0", "ABC-1")).toBe(false);
+    expect(hasValidLowerImpactStamp(makeV3({ gate: "final-gates", verdict: "PASS", user_impact: "U2", mandate: baseStamp(lowerScope) }), "U1", "ABC-1")).toBe(false);
+    expect(hasValidLowerImpactStamp(makeV3({ gate: "final-gates", verdict: "PASS", mandate: baseStamp(lowerScope) }), "U1", "ABC-1")).toBe(false);
+    expect(hasValidLowerImpactStamp(makeV3({ gate: "final-gates", verdict: "BLOCKING", user_impact: "U1", mandate: baseStamp(lowerScope) }), "U1", "ABC-1")).toBe(false);
+    expect(hasValidLowerImpactStamp(makeV3({ gate: "final-gates", verdict: "SKIPPED", user_impact: "U1", mandate: baseStamp(lowerScope) }), "U1", "ABC-1")).toBe(false);
+
+    expect(surfaceUnlockScope("auth", "ABC-90")).toBe("sr:us:mandate:surface:unlock?surface=auth&work_ref=linear:ABC-90");
+    expect(surfaceUnlockScope("Auth", "ABC-90")).toBeNull();
+    expect(surfaceUnlockScope("auth&x=1", "ABC-90")).toBeNull();
+    expect(surfaceUnlockScope("auth", "ABC-0")).toBeNull();
+    const unlockScope = surfaceUnlockScope("auth", "ABC-90")!;
+    const unlockDirectV3 = makeV3({ gate: "surface-lock", issue: "ABC-90", verdict: "AMENDED", mandate: baseStamp(unlockScope) });
+    const unlockChildV3 = makeV3({ gate: "surface-lock", issue: "ABC-90", verdict: "AMENDED", mandate: baseStamp(unlockScope, { id: CHILD }) });
+    expect(hasValidSurfaceUnlockStamp(unlockDirectV3, "auth", "ABC-90")).toBe(true);
+    expect(hasValidSurfaceUnlockStamp(unlockChildV3, "auth", "ABC-90")).toBe(false);
+    expect(hasValidSurfaceUnlockStamp(unlockChildV3, "auth", "ABC-90", { directRootOnly: false })).toBe(true);
+    expect(hasValidSurfaceUnlockStamp(unlockDirectV3, "secrets", "ABC-90")).toBe(false);
+    expect(hasValidSurfaceUnlockStamp(makeV3({ gate: "surface-lock", issue: "ABC-90", verdict: "PASS", mandate: baseStamp(unlockScope) }), "auth", "ABC-90")).toBe(false);
+    expect(hasValidSurfaceUnlockStamp(makeV3({ gate: "other-gate", issue: "ABC-90", verdict: "AMENDED", mandate: baseStamp(unlockScope) }), "auth", "ABC-90")).toBe(false);
   });
 
   // admits: algorithmic: isAtOrAfterCutover compares strict explicit-timezone UTC epoch nanoseconds (including sub-ms digits and offsets) and fails closed on unparseable or non-string inputs on either side.

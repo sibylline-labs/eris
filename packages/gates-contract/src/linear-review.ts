@@ -23,7 +23,7 @@
 import { HeraSchema } from "@sibylline-labs/hera/schema";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
-import type { GateReceipt } from "./receipt";
+import { type GateReceipt, parseTimestampNs } from "./receipt";
 
 /** The gate a Linear Review receipt is recorded under. */
 export const LINEAR_REVIEW_GATE = "linear-review";
@@ -34,8 +34,8 @@ export const EXTERNAL_REVIEW_GATES: ReadonlySet<string> = new Set([LINEAR_REVIEW
 /** The comment a Linear Review run is requested with (Manual mode). */
 export const LINEAR_REVIEW_TRIGGER = "@linear review";
 
-/** The GitHub login Linear Review comments under. */
-export const LINEAR_REVIEW_AUTHORS: ReadonlySet<string> = new Set(["linear-code[bot]", "linear-code"]);
+/** The GitHub App bot login Linear Review comments under (REST API always appends `[bot]`; plain usernames are never trusted). */
+export const LINEAR_REVIEW_AUTHORS: ReadonlySet<string> = new Set(["linear-code[bot]"]);
 
 /** The most base64 characters a metadata payload may carry before it reads `unknown`. */
 export const METADATA_MAX_CHARS = 262_144;
@@ -76,6 +76,8 @@ const HEAD_LINE = /^pr:\s*([1-9][0-9]{0,9})\s*@\s*([0-9a-f]{40})$/;
 export interface LinearReviewComment {
   readonly id: string;
   readonly author: string;
+  /** GitHub REST `.user.type` (for example `"Bot"` or `"User"`); when supplied, review comments must carry `"Bot"`. */
+  readonly authorType?: string | undefined;
   readonly body: string;
   readonly createdAt: string;
   readonly updatedAt: string;
@@ -185,12 +187,17 @@ export function reviewUrlOf(body: string): string | null {
   return REVIEW_URL.exec(body)?.[0] ?? null;
 }
 
-/** Whether a comment is a request for a Linear Review run (a non-bot comment starting `@linear review`). */
-export function isLinearReviewTrigger(c: LinearReviewComment): boolean {
-  return !LINEAR_REVIEW_AUTHORS.has(c.author) && TRIGGER.test(c.body.trimStart());
+/** Whether `c` was posted by the Linear Review GitHub App bot (`linear-code[bot]`, and `authorType === "Bot"` whenever supplied). */
+export function isLinearReviewAuthor(c: Pick<LinearReviewComment, "author" | "authorType">): boolean {
+  return LINEAR_REVIEW_AUTHORS.has(c.author) && (c.authorType === undefined || c.authorType === "Bot");
 }
 
-const byUpdated = (a: LinearReviewComment, b: LinearReviewComment) => (a.updatedAt < b.updatedAt ? -1 : a.updatedAt > b.updatedAt ? 1 : 0);
+/** Whether a comment is a request for a Linear Review run (a non-bot comment starting `@linear review`). */
+export function isLinearReviewTrigger(c: LinearReviewComment): boolean {
+  return !isLinearReviewAuthor(c) && TRIGGER.test(c.body.trimStart());
+}
+
+const cmpNs = (a: bigint, b: bigint): number => (a < b ? -1 : a > b ? 1 : 0);
 
 /** Whether a decoded review comment represents a genuinely completed run (never stopped, in-progress, or unrecognized runState). */
 function isCompletedRun(
@@ -215,11 +222,23 @@ function isCompletedRun(
 export function classifyLinearReview(input: { readonly comments: ReadonlyArray<LinearReviewComment>; readonly headSha: string }): LinearReviewState {
   const head = input.headSha.toLowerCase();
   if (!SHA40.test(head)) return { state: "unknown", why: `head ${input.headSha} is not a 40-hex commit sha` };
-  const bots = input.comments.filter((c) => LINEAR_REVIEW_AUTHORS.has(c.author)).sort(byUpdated);
-  const reviews = bots.map((c) => ({ c, meta: decodeSourceMetadata(c.body) })).filter((r) => r.meta.kind !== "none" || STOPPED_BADGE.test(r.c.body) || saysCredits(r.c.body));
+  const bots = input.comments.filter(isLinearReviewAuthor);
+  const rawReviews = bots
+    .map((c) => ({ c, meta: decodeSourceMetadata(c.body) }))
+    .filter((r) => r.meta.kind !== "none" || STOPPED_BADGE.test(r.c.body) || saysCredits(r.c.body));
+  const reviews: Array<{ readonly c: LinearReviewComment; readonly meta: DecodedMetadata; readonly updatedNs: bigint }> = [];
+  for (const r of rawReviews) {
+    const updatedNs = parseTimestampNs(r.c.updatedAt);
+    if (updatedNs === null) {
+      return { state: "unknown", why: `the review comment ${r.c.id} carries an unparseable updatedAt timestamp`, commentId: r.c.id };
+    }
+    reviews.push({ ...r, updatedNs });
+  }
+  // At equal updatedAt seconds, non-completed/invalid comments sort after completed ones so fail-closed states win as `latest`.
+  reviews.sort((a, b) => cmpNs(a.updatedNs, b.updatedNs) || (isCompletedRun(a) === isCompletedRun(b) ? 0 : isCompletedRun(a) ? -1 : 1));
 
   const done = reviews.filter((r) => isCompletedRun(r) && r.meta.headSha === head).at(-1);
-  const supersededByNonCompleted = done !== undefined && reviews.slice(reviews.lastIndexOf(done) + 1).some((r) => !isCompletedRun(r));
+  const supersededByNonCompleted = done !== undefined && reviews.some((r) => r !== done && r.updatedNs >= done.updatedNs && !isCompletedRun(r));
   if (done !== undefined && isCompletedRun(done) && !supersededByNonCompleted) {
     const findings = done.meta.findings;
     const header = OPEN_HEADER.exec(done.c.body);
@@ -230,9 +249,18 @@ export function classifyLinearReview(input: { readonly comments: ReadonlyArray<L
   }
 
   const latest = reviews.at(-1);
-  const trigger = input.comments.filter(isLinearReviewTrigger).sort(byUpdated).at(-1);
-  if (trigger !== undefined && (latest === undefined || trigger.createdAt > latest.c.updatedAt)) {
-    return { state: "in-progress", why: `a '${LINEAR_REVIEW_TRIGGER}' request (comment ${trigger.id}, ${trigger.createdAt}) has no review after it yet` };
+  const triggers: Array<{ readonly c: LinearReviewComment; readonly createdNs: bigint }> = [];
+  for (const c of input.comments.filter(isLinearReviewTrigger)) {
+    const createdNs = parseTimestampNs(c.createdAt);
+    if (createdNs === null) {
+      return { state: "unknown", why: `the trigger comment ${c.id} carries an unparseable createdAt timestamp`, commentId: c.id };
+    }
+    triggers.push({ c, createdNs });
+  }
+  triggers.sort((a, b) => cmpNs(a.createdNs, b.createdNs));
+  const trigger = triggers.at(-1);
+  if (trigger !== undefined && (latest === undefined || trigger.createdNs > latest.updatedNs)) {
+    return { state: "in-progress", why: `a '${LINEAR_REVIEW_TRIGGER}' request (comment ${trigger.c.id}, ${trigger.c.createdAt}) has no review after it yet` };
   }
   if (latest === undefined) return { state: "not-requested", staleHead: null };
   const { c, meta } = latest;

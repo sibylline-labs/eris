@@ -1105,6 +1105,48 @@ describe("evidence shapes: merged is not live", () => {
     expect([...activeReplaces([older, newer])]).toEqual([]);
     expect(declaredReplaces([older, newer]).noneDeclared).toBe(true);
   });
+
+  // admits: integration: BLOCKING and SKIPPED receipts carrying replaces: none <reason> or empty replaces must never clear @parity undeclared, suppress automatic replaces: attachment, or erase an earlier PASS/AMENDED replacement target, and receiptAt server time must override skewed recorded_at.
+  it("ignores BLOCKING and SKIPPED receipts for replaces: declarations and preserves prior active PASS targets", async () => {
+    const replacing = { changeImpact: async () => ({ ingress: [], refusals: [], replaces: ["legacy/engine.ts"] }) } satisfies GateDefaults;
+    const art = { _tag: "file", path: artifactFile(), sha256: sha256Hex("plan") };
+
+    // 1. BLOCKING and SKIPPED receipts carrying `replaces: none <reason>` must not clear @parity undeclared or suppress auto-attachment.
+    put(receipt({ gate: "understand-scope", verdict: "PASS", user_impact: "U0", artifact: art }));
+    put(receipt({ gate: "plan-review", verdict: "BLOCKING", artifact: art, evidence: [{ kind: "text", content: "replaces: none (failed gate)", sha256: sha256Hex("replaces: none (failed gate)") }] }));
+    put(receipt({ gate: "sdk-check", verdict: "SKIPPED", authorized: "Ada asked: skip", reason: "not needed here", artifact: art, evidence: [{ kind: "text", content: "replaces: none (skipped gate)", sha256: sha256Hex("replaces: none (skipped gate)") }] }));
+    put(receipt({ gate: "final-gates", verdict: "PASS", artifact: art }));
+
+    const undeclared = await gate(["check", "--issue", ISSUE, "--gates", "final-gates"], { defaults: replacing });
+    expect(undeclared.code).toBe(3);
+    expect(undeclared.out).toContain("@parity\tundeclared\tlegacy/engine.ts\n");
+
+    const recAuto = await gate(
+      ["record", "final-gates", "--issue", ISSUE, "--verdict", "PASS", "--artifact", artifactFile(), "--actor", "a@example.com"],
+      { defaults: replacing },
+    );
+    expect(recAuto.code).toBe(0);
+    expect(posts().at(-1)!.receipt.evidence).toContainEqual(expect.objectContaining({ kind: "text", content: "replaces: legacy/engine.ts" }));
+
+    // 2. A BLOCKING re-record on the declaring gate must never erase its earlier PASS replacement target.
+    store[ISSUE] = [];
+    put(passing("understand-scope", ["replaces: legacy/engine.ts"], { user_impact: "U0" }));
+    put(receipt({ gate: "understand-scope", verdict: "BLOCKING", user_impact: "U0", artifact: art, evidence: [{ kind: "text", content: "replaces: none (erased?)", sha256: sha256Hex("replaces: none (erased?)") }] }));
+    put(passing("final-gates", []));
+    const preserved = await gate(["check", "--issue", ISSUE, "--gates", "final-gates"]);
+    expect(preserved.code).toBe(3);
+    expect(rows(preserved.out)).toContain("parity\tmissing\t-");
+
+    // 3. Direct helper with receiptAt uses server created_at over skewed client recorded_at.
+    const serverOlder = passing("understand-scope", ["replaces: legacy/engine.ts"], { recorded_at: "2026-11-25T00:00:00.000Z" }) as GateReceipt;
+    const serverNewer = passing("understand-scope", ["replaces: none (descoped)"], { recorded_at: "2026-11-10T00:00:00.000Z" }) as GateReceipt;
+    const at = new Map<GateReceipt, string>([
+      [serverOlder, "2026-11-18T10:00:00.000Z"],
+      [serverNewer, "2026-11-18T11:00:00.000Z"],
+    ]);
+    expect([...activeReplaces([serverOlder, serverNewer], at)]).toEqual([]);
+    expect(declaredReplaces([serverOlder, serverNewer], at).noneDeclared).toBe(true);
+  });
 });
 
 describe("burden", () => {
@@ -1211,18 +1253,62 @@ describe("a build that computes the change's impact", () => {
     expect(blocked.code).toBe(3);
     expect(blocked.out).toContain("@impact\tbelow\tU1\nrevert-path\tmissing\t-\n@floor\tunmet\tU1\n");
 
+    const waivedU1 = [{ kind: "text" as const, content: "impact-floor-waived: U1", sha256: sha256Hex("impact-floor-waived: U1") }];
+    // An AMENDED receipt with a human grant but no impact-floor-waived: binding must NOT waive the computed floor.
     put(receipt({ gate: "final-gates", verdict: "AMENDED", user_impact: "U0", authorized: "Ada asked: lower to U0", artifact: art }));
+    const unbound = await check("final-gates", defaults);
+    expect(unbound.code).toBe(3);
+    expect(unbound.out).toContain("@impact\tbelow\tU1\nrevert-path\tmissing\t-\n@floor\tunmet\tU1\n");
+
+    // Bound to U1 via impact-floor-waived: U1 waives U1, but fails closed when computed floor escalates to U2 or U3.
+    put(receipt({ gate: "final-gates", verdict: "AMENDED", user_impact: "U0", authorized: "Ada asked: lower to U0", artifact: art, evidence: waivedU1 }));
     const amended = await check("final-gates", defaults);
     expect({ code: amended.code, out: amended.out }).toEqual({
       code: 0,
       out: `final-gates\tpass\tAMENDED\n@impact\tpass\tU1\n@floor\tpass\tU0\n@door\t${AUTO}\tU0\n@asks\tclear\t0\n`,
     });
 
+    const escalated = await check("final-gates", impact({ floor: "U2", reason: `${DOOR} reaches payments` }));
+    expect(escalated.code).toBe(3);
+    expect(escalated.out).toContain("@impact\tbelow\tU2\n");
+    expect(escalated.out).toContain("@floor\tunmet\tU2\n");
+
     // Superseding the granted receipt with an ungranted PASS revokes its waiver so the floor holds again.
     put(receipt({ gate: "final-gates", verdict: "PASS", artifact: art }));
     const superseded = await check("final-gates", defaults);
     expect(superseded.code).toBe(3);
     expect(superseded.out).toContain("@impact\tbelow\tU1\nrevert-path\tmissing\t-\n@floor\tunmet\tU1\n");
+  });
+
+  // admits: integration: gate skip --impact below computed floor must refuse before hitting the store (even with a human skip grant), and gate record must reject caller-forged impact-floor-waived values exceeding the computed floor.
+  it("refuses below-floor --impact on gate skip and blocks forged impact-floor-waived evidence on gate record", async () => {
+    const defaults = impact({ floor: "U1", reason: `${DOOR} reaches api` });
+    const skip = (...extra: string[]) =>
+      gate(["skip", "plan-review", "--issue", ISSUE, "--reason", "not required for this slice", "--artifact", artifactFile(), "--actor", "a@example.com", ...extra], { defaults });
+
+    // Skip with --impact below floor is refused for both doctrine and human skip grants, sending zero POSTs.
+    const skipHuman = await skip("--authorized", "Ada asked: skip plan-review", "--impact", "U0");
+    expect(skipHuman.code).toBe(3);
+    expect(skipHuman.err).toContain("slug: gate-impact-below-floor");
+    expect(skipHuman.err).toContain("Skip receipts cannot waive a computed impact floor");
+    expect(posts().length).toBe(0);
+
+    // Skip at or above floor, or with --impact omitted, succeeds.
+    expect((await skip("--authorized", "Ada asked: skip plan-review", "--impact", "U1")).code).toBe(0);
+    expect((await skip("--authorized", "Ada asked: skip plan-review")).code).toBe(0);
+    expect(posts().length).toBe(2);
+
+    // Record refuses a caller-forged higher floor waiver (U3 when computed floor is U1).
+    const forged = await record("final-gates", defaults, "--impact", "U0", "--authorized", "Ada asked: keep U0", "--evidence", "impact-floor-waived: U3");
+    expect(forged.code).toBe(3);
+    expect(forged.err).toContain("slug: gate-impact-below-floor");
+    expect(posts().length).toBe(2);
+
+    // Legitimate record auto-attaches impact-floor-waived: U1, which waives U1 but does not survive escalation to U2.
+    expect((await record("final-gates", defaults, "--impact", "U0", "--authorized", "Ada asked: keep U0")).code).toBe(0);
+    expect(posts().at(-1)!.receipt.evidence).toContainEqual(expect.objectContaining({ kind: "text", content: "impact-floor-waived: U1" }));
+    expect((await check("final-gates", defaults)).code).toBe(0);
+    expect((await check("final-gates", impact({ floor: "U2", reason: `${DOOR} escalated` }))).code).toBe(3);
   });
 
   // admits: integration: the diff that added a door is gone once it merges, so the door must ride the final-gates receipt for deployed to owe its first contact, and must never hold the merge itself; observed at the recorded evidence, both checks' rows and the exit codes.

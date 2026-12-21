@@ -273,6 +273,7 @@ export async function runCi(args: string[], ctx: VerbContext, defaults: GateDefa
         readOnly: true,
         ...(defaults.reviews !== undefined ? { reviews: defaults.reviews } : {}),
         ...(defaults.changeImpact !== undefined ? { changeImpact: defaults.changeImpact } : {}),
+        registry,
         head: { headSha: pr.head.sha, base: pr.base.sha, ...(repo !== undefined ? { repo } : {}) },
         now,
         ...(pr.number !== undefined || repo !== undefined
@@ -291,7 +292,8 @@ export async function runCi(args: string[], ctx: VerbContext, defaults: GateDefa
         g,
         out: (l) => out(`@monotone\t${l}`),
         err: warn,
-        signoff: (issue) => humanSignoff({ ep, g, cwd, readRetry, reviews: defaults.reviews, head: { headSha: pr.head.sha, base: pr.base.sha } }, issue, "surface-widen"),
+        signoff: (issue) =>
+          humanSignoff({ ep, g, cwd, readRetry, reviews: defaults.reviews, head: { headSha: pr.head.sha, base: pr.base.sha, ...(repo !== undefined ? { repo } : {}) } }, issue, "surface-widen"),
       }),
     unlock: () =>
       checkUnlock({

@@ -1326,6 +1326,20 @@ describe("gate record --review-report, gate check, and gatePlugin({ reviews }) s
     expect(await resolveTargetHead(g, dir, slug, "--all")).toEqual({ headSha, diffSha256: "" });
     expect(await resolveTargetHead(g, dir, slug, "")).toEqual({ headSha, diffSha256: "" });
 
+    // Absent context.json (ENOENT) falls back to origin/main; corrupt, invalid, option-shaped, or unreadable context.json fails closed (diffSha256: "").
+    expect(await resolveTargetHead(g, dir, slug, undefined, headSha, undefined, 58)).toEqual({ headSha, diffSha256: realDiffSha });
+    const ctxDir = join(git(dir, "rev-parse", "--absolute-git-dir"), "eris", "review-58");
+    mkdirSync(ctxDir, { recursive: true });
+    const ctxFile = join(ctxDir, "context.json");
+    for (const bad of ["{corrupt-json", "null", "[]", "{}", JSON.stringify({ base: "" }), JSON.stringify({ base: "--all" }), JSON.stringify({ base: "main\n" }), JSON.stringify({ base: 42 })]) {
+      writeFileSync(ctxFile, bad);
+      expect(await resolveTargetHead(g, dir, slug, undefined, headSha, undefined, 58), bad).toEqual({ headSha, diffSha256: "" });
+    }
+    rmSync(ctxFile);
+    mkdirSync(ctxFile);
+    expect(await resolveTargetHead(g, dir, slug, undefined, headSha, undefined, 58)).toEqual({ headSha, diffSha256: "" });
+    rmSync(ctxDir, { recursive: true, force: true });
+
     // Missing origin/main (merge-base fails) without explicit rev also returns diffSha256: "".
     git(dir, "update-ref", "-d", "refs/remotes/origin/main");
     expect(await resolveTargetHead(g, dir, slug)).toEqual({ headSha, diffSha256: "" });

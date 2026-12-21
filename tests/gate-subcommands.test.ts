@@ -6,7 +6,7 @@
  */
 
 import { afterAll, afterEach, describe, expect, it, setDefaultTimeout } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { classifyClasses, classifyMonotone, EFFORTS, GATE_REVIEW_EFFORTS, sha256Hex, stateOf } from "eris/gates-contract";
@@ -15,7 +15,7 @@ import { gateHandler } from "../plugins/gate/gate";
 import { liveGit } from "../plugins/gate/git";
 import { GATE_SUBCOMMAND_ROWS, type GateDefaults } from "../plugins/gate/index";
 import { isStrictlyTighterGovernance, judgeMonotone, readMonotoneSides } from "../plugins/gate/monotone";
-import { planRound } from "../plugins/gate/remediate-run";
+import { LOCK_STALE_MS, planRound } from "../plugins/gate/remediate-run";
 import { gateSubcommands, type LaunchRound, type RoundLaunch } from "../plugins/gate/subcommands";
 import { CliExit } from "../src/cli/ts-verb";
 import { sandbox } from "./helpers/blackbox";
@@ -209,8 +209,12 @@ describe("eris gate monotone", () => {
   it("passes a wider row only under a surface-widen receipt a human granted", async () => {
     /** When a widening passes on an approval no human gave: only the receipt's grant differs between the two runs. */
     const d = wideRepo();
+    git(d, "remote", "add", "origin", "https://github.com/acme/shop.git");
     put(d, { "widen.md": `${ROW}\n` });
-    const artifact = { _tag: "file", path: "widen.md", sha256: sha256Hex(`${ROW}\n`) };
+    git(d, "add", ".claude/surfaces.yml", "widen.md");
+    git(d, "commit", "-qm", "widen budget and record widen artifact");
+    const headSha = git(d, "rev-parse", "HEAD");
+    const artifact = { _tag: "git", repo: "acme/shop", ref: "feat", commit: headSha, path: "widen.md", sha256: sha256Hex(`${ROW}\n`) };
     const run = async (over: Record<string, unknown>) => {
       const store: StoredReceipt[] = [];
       append(store, receipt("surface-widen", "PASS", { artifact, ...over }));
@@ -220,6 +224,126 @@ describe("eris gate monotone", () => {
     const ungranted = await run({});
     expect(ungranted.rc).toBe(3);
     expect(ungranted.stderr).toContain("slug: gate-monotone-wider");
+  });
+
+  // admits: integration: judgeGateMonotone and gateHumanSignoff must enforce committed head binding and clean governance tree consistently with gate ci and --unlock; git ancestry and working-tree checks cannot be enforced by types.
+  it("head-binds surface-widen receipts in eris gate monotone and rejects file artifacts, stale commits, and uncommitted governance edits", async () => {
+    const d = wideRepo();
+    git(d, "remote", "add", "origin", "https://github.com/acme/shop.git");
+    put(d, { "widen.md": `${ROW}\n` });
+    git(d, "add", ".claude/surfaces.yml", "widen.md");
+    git(d, "commit", "-qm", "commit widening and artifact");
+    const headSha = git(d, "rev-parse", "HEAD");
+    const rowHash = sha256Hex(`${ROW}\n`);
+    const runWith = async (artifact: Record<string, unknown>) => {
+      const store: StoredReceipt[] = [];
+      append(store, receipt("surface-widen", "PASS", { artifact, authorized: "Ana asked: raise the budget" }));
+      return gate(d, await gateway(store), ["monotone", "--base", "main", "--issue", ISSUE], noLaunch);
+    };
+
+    // 1. Non-git file artifact fails closed as stale-head.
+    const fileRes = await runWith({ _tag: "file", path: "widen.md", sha256: rowHash });
+    expect(fileRes.rc).toBe(3);
+    expect(fileRes.stderr).toContain("stale-head");
+
+    // 2. Git artifact at HEAD passes; a subsequent thoughts/-only commit stays bound.
+    const gitArtifact = { _tag: "git", repo: "acme/shop", ref: "feat", commit: headSha, path: "widen.md", sha256: rowHash };
+    expect((await runWith(gitArtifact)).rc).toBe(0);
+    put(d, { "thoughts/note.md": "note\n" });
+    git(d, "add", "thoughts/note.md");
+    git(d, "commit", "-qm", "add thoughts note");
+    expect((await runWith(gitArtifact)).rc).toBe(0);
+
+    // 3. Uncommitted working-tree edit to a governed file fails closed even when surface-widen is bound to HEAD.
+    put(d, { ".claude/surfaces.yml": `${SURFACES.replace("change_budget: 10", "change_budget: 50")}    description: dirty\n` });
+    const dirtyRes = await runWith(gitArtifact);
+    expect(dirtyRes.rc).toBe(3);
+    expect(dirtyRes.stderr).toContain("uncommitted governance change");
+    git(d, "checkout", "--", ".claude/surfaces.yml");
+
+    // 3b. Gitignored untracked governance file (absent at HEAD, read from disk in working-tree mode) must still be caught by dirtyMonotoneGoverned.
+    const ignRepo = repo({
+      ".claude/surfaces.yml": SURFACES,
+      "thoughts/vocabulary/auth.md": "## A1 — One\n",
+    });
+    git(ignRepo, "remote", "add", "origin", "https://github.com/acme/shop.git");
+    put(ignRepo, {
+      ".claude/surfaces.yml": SURFACES.replace("change_budget: 10", "change_budget: 50"),
+      ".gitignore": "thoughts/vocabulary/auth.md\n",
+      "widen.md": `${ROW}\n`,
+    });
+    git(ignRepo, "rm", "-q", "thoughts/vocabulary/auth.md");
+    git(ignRepo, "add", ".claude/surfaces.yml", ".gitignore", "widen.md");
+    git(ignRepo, "commit", "-qm", "widen budget and delete gitignored vocab");
+    const ignHead = git(ignRepo, "rev-parse", "HEAD");
+    // Place an untracked copy of the deleted gitignored vocabulary back on disk to mask the deletion from working-tree reads.
+    put(ignRepo, { "thoughts/vocabulary/auth.md": "## A1 — One\n" });
+    const ignStore: StoredReceipt[] = [];
+    append(
+      ignStore,
+      receipt("surface-widen", "PASS", {
+        artifact: { _tag: "git", repo: "acme/shop", ref: "feat", commit: ignHead, path: "widen.md", sha256: rowHash },
+        authorized: "Ana asked: raise the budget",
+      }),
+    );
+    const ignRes = await gate(ignRepo, await gateway(ignStore), ["monotone", "--base", "main", "--issue", ISSUE], noLaunch);
+    expect(ignRes.rc).toBe(3);
+    expect(ignRes.stderr).toContain("uncommitted governance change");
+    expect(ignRes.stderr).toContain("thoughts/vocabulary/auth.md");
+
+    // 4. Subsequent non-thoughts code commit makes the earlier surface-widen stale-head.
+    put(d, { "src/app.ts": "export const x = 1;\n" });
+    git(d, "add", "src/app.ts");
+    git(d, "commit", "-qm", "code change after widen signoff");
+    const staleRes = await runWith(gitArtifact);
+    expect(staleRes.rc).toBe(3);
+    expect(staleRes.stderr).toContain("stale-head");
+  });
+
+  // admits: algorithmic: Object.hasOwn guards in classifyMonotone must prevent Object.prototype.constructor lookup crashes when a surface or review skill is named constructor.
+  it("guards prototype property names such as constructor in classifyMonotone", () => {
+    const base = { registry: { surfaces: { auth: { paths: ["src/auth/**"] as const } } }, files: new Map() };
+    const withCtorSurface = {
+      registry: {
+        surfaces: {
+          auth: { paths: ["src/auth/**"] as const },
+          constructor: { paths: ["src/ctor/**"] as const },
+        },
+      },
+      files: new Map(),
+    };
+    const addedSurf = classifyMonotone(base, withCtorSurface, []);
+    expect(addedSurf.find((r) => r.scope === "surface" && r.subject === "constructor")).toMatchObject({
+      field: "surface",
+      verdict: "tighter",
+      detail: "added",
+    });
+    const removedSurf = classifyMonotone(withCtorSurface, base, []);
+    expect(removedSurf.find((r) => r.scope === "surface" && r.subject === "constructor")).toMatchObject({
+      field: "surface",
+      verdict: "wider",
+      detail: "removed",
+    });
+
+    const withCtorSkill = {
+      registry: {
+        surfaces: { auth: { paths: ["src/auth/**"] as const } },
+        review_skills: { constructor: { checklist: "checklist.md" } },
+      },
+      files: new Map(),
+    };
+    const addedSkill = classifyMonotone(base, withCtorSkill, []);
+    expect(addedSkill.find((r) => r.scope === "review-skill" && r.subject === "constructor")).toMatchObject({
+      field: "entry",
+      verdict: "tighter",
+      detail: "registered",
+    });
+    const removedSkill = classifyMonotone(withCtorSkill, base, []);
+    expect(removedSkill.find((r) => r.scope === "review-skill" && r.subject === "constructor")).toMatchObject({
+      field: "entry",
+      verdict: "wider",
+      detail: "unregistered",
+    });
   });
 
   // admits: boundary-io: non-ENOENT working-tree stat/read errors (EACCES on dir or file) must fail closed with gate-monotone-unresolved instead of mapping to ABSENT or throwing a raw fs Error, while headRev reads committed HEAD cleanly.
@@ -313,7 +437,7 @@ describe("eris gate monotone", () => {
     expect(nonFileSlug).toBe("gate-monotone-unresolved");
     expect(nonFileWhat).toBe(".claude/surfaces.yml (working tree) is not a regular file");
 
-    // 5. Committed gitlink (160000 submodule entry) inside a registered review skill fails closed with gate-surfaces-invalid.
+    // 5. Committed gitlink (160000 submodule entry) inside a registered review skill fails closed with gate-surfaces-invalid on both committed HEAD and working-tree monotone reads.
     const subRepo = repo({
       ".claude/surfaces.yml": `${SURFACES}review_skills:\n  rev:\n    checklist: checklist.md\n`,
       "skills/rev/checklist.md": "## A1\n",
@@ -322,16 +446,53 @@ describe("eris gate monotone", () => {
     const subSha = git(fakeSub, "rev-parse", "HEAD");
     git(subRepo, "update-index", "--add", "--cacheinfo", `160000,${subSha},skills/rev/sub`);
     git(subRepo, "commit", "-qm", "add gitlink under skill");
-    let gitlinkSlug: string | undefined;
+    for (const headRev of ["HEAD", undefined] as const) {
+      let gitlinkSlug: string | undefined;
+      try {
+        await readMonotoneSides({ cwd: subRepo, base: "main", ...(headRev !== undefined ? { headRev } : {}), registry: ".claude/surfaces.yml", g: liveGit({ PATH: process.env.PATH, HOME: subRepo }) });
+      } catch (e) {
+        if (e instanceof GateFailure) gitlinkSlug = e.failure.slug;
+        else throw e;
+      }
+      expect(gitlinkSlug, `headRev=${String(headRev)}`).toBe("gate-surfaces-invalid");
+    }
+
+    // 6. Working-tree symlink or nested .git inside a registered review skill fails closed, while an unrelated symlink under .claude/ does not.
+    const wtRepo = repo({
+      ".claude/surfaces.yml": `${SURFACES}review_skills:\n  rev:\n    checklist: checklist.md\n`,
+      "skills/rev/checklist.md": "## A1\n",
+      "docs/note.md": "ok\n",
+    });
+    symlinkSync("../docs/note.md", join(wtRepo, ".claude", "unrelated-link.md"));
+    const unrelatedOk = await readMonotoneSides({ cwd: wtRepo, base: "main", registry: ".claude/surfaces.yml", g: liveGit({ PATH: process.env.PATH, HOME: wtRepo }) });
+    expect(unrelatedOk.head.registry?.review_skills?.rev?.checklist).toBe("checklist.md");
+
+    symlinkSync("../../docs/note.md", join(wtRepo, "skills", "rev", "extra.md"));
+    let wtSymSlug: string | undefined;
     try {
-      await readMonotoneSides({ cwd: subRepo, base: "main", headRev: "HEAD", registry: ".claude/surfaces.yml", g: liveGit({ PATH: process.env.PATH, HOME: subRepo }) });
+      await readMonotoneSides({ cwd: wtRepo, base: "main", registry: ".claude/surfaces.yml", g: liveGit({ PATH: process.env.PATH, HOME: wtRepo }) });
     } catch (e) {
-      if (e instanceof GateFailure) gitlinkSlug = e.failure.slug;
+      if (e instanceof GateFailure) wtSymSlug = e.failure.slug;
       else throw e;
     }
-    expect(gitlinkSlug).toBe("gate-surfaces-invalid");
+    expect(wtSymSlug).toBe("gate-surfaces-invalid");
 
-    // 6. Committed directory whose path literally contains " blob " must fail closed as not a regular file in atRevBytes.
+    // 7. Unstaged nested .git on a governance ancestor directory fails closed in working-tree mode.
+    const ancRepo = repo({
+      ".claude/surfaces.yml": `${SURFACES}review_skills:\n  rev:\n    checklist: checklist.md\n`,
+      "skills/rev/checklist.md": "## A1\n",
+    });
+    mkdirSync(join(ancRepo, "skills", ".git"));
+    let ancGitSlug: string | undefined;
+    try {
+      await readMonotoneSides({ cwd: ancRepo, base: "main", registry: ".claude/surfaces.yml", g: liveGit({ PATH: process.env.PATH, HOME: ancRepo }) });
+    } catch (e) {
+      if (e instanceof GateFailure) ancGitSlug = e.failure.slug;
+      else throw e;
+    }
+    expect(ancGitSlug).toBe("gate-surfaces-invalid");
+
+    // 8. Committed directory whose path literally contains " blob " must fail closed as not a regular file in atRevBytes.
     const blobDirRepo = repo({ "README.md": "x\n" });
     put(blobDirRepo, { ".claude/my blob dir/file.txt": "x\n" });
     git(blobDirRepo, "add", ".claude/my blob dir/file.txt");
@@ -349,7 +510,7 @@ describe("eris gate monotone", () => {
     expect(blobDirSlug).toBe("gate-monotone-unresolved");
     expect(blobDirWhat).toBe(".claude/my blob dir (HEAD) is not a regular file");
 
-    // 7. Trailing slash on a registry path fails closed with gate-surfaces-invalid instead of mapping to absent.
+    // 9. Trailing slash on a registry path fails closed with gate-surfaces-invalid instead of mapping to absent.
     let slashSlug: string | undefined;
     try {
       await readMonotoneSides({ cwd: d, base: "main", headRev: "HEAD", registry: ".claude/surfaces.yml/", g: liveGit({ PATH: process.env.PATH, HOME: d }) });
@@ -676,5 +837,138 @@ describe("eris gate remediate", () => {
       "final-gates-fail",
     );
     expect(clamped).toMatchObject({ kind: "launch", n: 1, max: 5 });
+
+    // Uppercase, abbreviated prefix, and whitespace variants of launch head must stay pending in planRound (never treated as fresh).
+    for (const variant of [head(1).toUpperCase(), head(1).slice(0, 12), ` ${head(1)} `]) {
+      const sameHeadState = stateOf(ISSUE, [
+        { id: "c0", version: "v2", createdAt: "2026-01-01T00:00:00Z", payload: review(head(1), "session:rev1", "session:author", true) },
+        { id: "c1", version: "v2", createdAt: "2026-01-01T00:00:01Z", payload: launchRec(1, 2, head(1), "ses_1") },
+        { id: "c2", version: "v2", createdAt: "2026-01-01T00:00:02Z", payload: review(variant, "session:rev2", "session:ses_1", true) },
+      ]);
+      expect(planRound(effRaised, sameHeadState, "final-gates-fail"), variant).toMatchObject({ kind: "pending", n: 1, session: "ses_1" });
+    }
+
+    // Non-hex report target.head_sha fails closed in planRound before spawning any session.
+    const invalidHeadState = stateOf(ISSUE, [
+      { id: "c0", version: "v2", createdAt: "2026-01-01T00:00:00Z", payload: review("not-a-hex-sha", "session:rev1", "session:author", true) },
+    ]);
+    expect(planRound(effRaised, invalidHeadState, "final-gates-fail").kind).toBe("invalid");
+  });
+
+  // admits: boundary-io: withIssueLock must fail closed outside a git checkout, serialize concurrent stale-lock takeovers so only one caller launches, never unlink another owner's replacement lock, and replay a persisted pending launch receipt idempotently after post-spawn write failure.
+  it("fails closed on non-git lock dir, serializes stale-lock takeover, preserves replacement locks, and replays post-spawn pending receipts", async () => {
+    // 1. Non-git directory fails closed in withIssueLock without calling launch.
+    const nonGit = realpathSync(mkdtempSync(join(tmpdir(), "eris-nongit-")));
+    cleanups.push(() => rmSync(nonGit, { recursive: true, force: true }));
+    put(nonGit, { "doctrine.md": ON });
+    const store1: StoredReceipt[] = [];
+    append(store1, review(head(1), "session:rev1", "session:author", true));
+    const reg1 = await gateway(store1);
+    let nonGitLaunches = 0;
+    const nonGitRes = await gate(
+      nonGit,
+      reg1,
+      ["remediate", "--issue", ISSUE, "--on", "final-gates-fail", "--doctrine", join(nonGit, "doctrine.md")],
+      async () => {
+        nonGitLaunches++;
+        return { session: "ses_should_not_run" };
+      },
+    );
+    expect(nonGitRes.rc).toBe(3);
+    expect(nonGitRes.stderr).toContain("slug: gate-remediate-launch-failed");
+    expect(nonGitLaunches).toBe(0);
+
+    // 2. Two concurrent callers racing on a stale lock launch exactly one session.
+    const wStale = await world();
+    append(wStale.store, review(head(1), "session:rev1", "session:author", true));
+    const commonDir = git(wStale.d, "rev-parse", "--path-format=absolute", "--git-common-dir");
+    const lockDir = join(commonDir, "eris");
+    const lockPath = join(lockDir, `remediate-${ISSUE}.lock`);
+    mkdirSync(lockDir, { recursive: true });
+    writeFileSync(lockPath, "dead-owner\n");
+    const past = new Date(Date.now() - LOCK_STALE_MS - 60_000);
+    utimesSync(lockPath, past, past);
+    const staleRuns = await Promise.all([wStale.run(), wStale.run()]);
+    expect(staleRuns.filter((r) => r.stdout.startsWith("remediate\tlaunched\t1/2"))).toHaveLength(1);
+    expect(staleRuns.filter((r) => r.rc === 3 && r.stderr.includes("slug: gate-remediate-raced"))).toHaveLength(1);
+    expect(wStale.launches).toHaveLength(1);
+
+    // 3. Owner-verified cleanup: if another owner replaces the lock file mid-flight, finishing the first caller must not unlink it.
+    const wOwner = await world();
+    append(wOwner.store, review(head(1), "session:rev1", "session:author", true));
+    const ownerCommon = git(wOwner.d, "rev-parse", "--path-format=absolute", "--git-common-dir");
+    const ownerLock = join(ownerCommon, "eris", `remediate-${ISSUE}.lock`);
+    const replacementTmp = join(ownerCommon, "eris", "replacement.tmp");
+    const ownerRes = await wOwner.run(async () => {
+      expect(existsSync(ownerLock)).toBe(true);
+      writeFileSync(replacementTmp, "other-owner-token\n");
+      const { renameSync } = await import("node:fs");
+      renameSync(replacementTmp, ownerLock);
+      return { session: "ses_owner1" };
+    });
+    expect(ownerRes.rc).toBe(0);
+    expect(existsSync(ownerLock)).toBe(true);
+    expect(readFileSync(ownerLock, "utf8").trim()).toBe("other-owner-token");
+
+    // 4. Post-spawn receipt write failure leaves pending journal and next run replays the same commentId without double-launching.
+    const d4 = repo({ "src/a.ts": "export const x = 0;\n" });
+    put(d4, { "doctrine.md": ON });
+    const store4: StoredReceipt[] = [];
+    append(store4, review(head(1), "session:rev1", "session:author", true));
+    const baseAnswer = receiptsAnswer(store4);
+    let failFirstPost = true;
+    const reg4 = await startRegistry((r) => {
+      if (r.method === "POST" && r.path === "/v1/gates/receipts" && failFirstPost) {
+        failFirstPost = false;
+        return { status: 503, body: JSON.stringify({ status: 503, code: "gates_store_unavailable" }) };
+      }
+      return baseAnswer(r);
+    });
+    cleanups.push(() => reg4.close());
+    let spawns4 = 0;
+    const launch4: LaunchRound = async () => {
+      spawns4++;
+      return { session: `ses_once_${spawns4}` };
+    };
+    const firstTry = await gate(d4, reg4, ["remediate", "--issue", ISSUE, "--on", "final-gates-fail", "--doctrine", join(d4, "doctrine.md")], launch4);
+    expect(firstTry.rc).toBe(3);
+    expect(spawns4).toBe(1);
+    expect(store4).toHaveLength(1);
+
+    const retry = await gate(d4, reg4, ["remediate", "--issue", ISSUE, "--on", "final-gates-fail", "--doctrine", join(d4, "doctrine.md")], launch4);
+    expect(retry.rc).toBe(0);
+    expect(retry.stdout).toStartWith("remediate\tlaunched\t1/2\tses_once_1\t");
+    expect(spawns4).toBe(1);
+    expect(store4).toHaveLength(2);
+
+    // 5. Tampered pending journal pointing artifact outside <git-dir>/eris fails closed with gate-contract-mismatch, and a stale reclaim lock recovers instead of deadlocking.
+    const d5 = repo({ "src/a.ts": "export const x = 0;\n" });
+    put(d5, { "doctrine.md": ON });
+    const store5: StoredReceipt[] = [];
+    append(store5, review(head(1), "session:rev1", "session:author", true));
+    const reg5 = await gateway(store5);
+    const common5 = git(d5, "rev-parse", "--path-format=absolute", "--git-common-dir");
+    const erisDir5 = join(common5, "eris");
+    mkdirSync(erisDir5, { recursive: true });
+    // Stranded stale reclaim lock (> 30s) must be recovered cleanly.
+    const reclaim5 = join(erisDir5, `.remediate-${ISSUE}.reclaim.lock`);
+    writeFileSync(reclaim5, "dead-reclaimer\n");
+    const staleReclaimTime = new Date(Date.now() - 60_000);
+    utimesSync(reclaim5, staleReclaimTime, staleReclaimTime);
+    // Forged pending journal naming an artifact outside <git-dir>/eris must fail closed without reading/writing it.
+    writeFileSync(
+      join(erisDir5, `remediate-${ISSUE}.pending.json`),
+      JSON.stringify({
+        commentId: "pending-evil",
+        issue: ISSUE,
+        artifact: join(d5, "src/a.ts"),
+        record: { round: 1, max_rounds: 2, loop: "fixer", runtime: "claude", session: "ses_x", head: head(1), findings: ["finding-1"], report: "c0" },
+      }),
+    );
+    const evilPending = await gate(d5, reg5, ["remediate", "--issue", ISSUE, "--on", "final-gates-fail", "--doctrine", join(d5, "doctrine.md")], launch4);
+    expect(evilPending.rc).toBe(3);
+    expect(evilPending.stderr).toContain("slug: gate-contract-mismatch");
+    expect(evilPending.stderr).toContain("unexpected artifact path");
+    expect(spawns4).toBe(1);
   });
 });
