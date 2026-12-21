@@ -1089,11 +1089,26 @@ describe("checkUnlock merge: linear-review, the external review gate", () => {
     expect({ rc: r.rc, dispatch: r.stdout.includes("@dispatch"), last: r.stdout.split("\n").at(-2) }).toEqual({ rc: 0, dispatch: false, last: "@unlock\tnot-needed\tmerge" });
   });
 
-  // admits: boundary-io: before this gate, a *-review gate demanded a review-report@1 and a git artifact, so a head-bound Linear Review receipt could never unlock.
-  it("a PASS bound to the head by its pr line unlocks with no review-report and a file artifact", async () => {
+  // admits: boundary-io: before this gate, a *-review gate demanded a review-report@1 and a git artifact, so a head-bound Linear Review receipt could never unlock; omitting --pr must still fail closed so another pull request's receipt never unlocks.
+  it("a PASS bound to the head by its pr line unlocks with matching --pr and fails closed when --pr is omitted", async () => {
     const { d, head } = shop(LR_REGISTRY("linear-review"));
-    const r = await unlock(d, green(head, [linearReview(head)]));
+    const r = await unlock(d, { ...green(head, [linearReview(head)]), pr: 7 });
     expect({ rc: r.rc, row: r.stdout.includes("linear-review\tpass\tPASS\n"), last: r.stdout.split("\n").at(-2) }).toEqual({ rc: 0, row: true, last: "@unlock\tunlocked\tmerge" });
+
+    // Omitting --pr on a bar containing linear-review must fail closed as stale-head without re-dispatching or blaming builder findings.
+    const noPr = await unlock(d, green(head, [linearReview(head)]));
+    expect(noPr.rc).toBe(3);
+    expect(noPr.stdout).toContain("linear-review\tstale-head\tPASS\n");
+    expect(noPr.stdout).not.toContain("@dispatch\tlinear-review");
+    expect(noPr.stderr).toContain("requires --pr <N>");
+    expect(noPr.stderr).not.toContain("fix its findings");
+
+    // A BLOCKING linear-review receipt without --pr also fails closed and directs the caller to pass --pr <N> rather than assuming it belongs to this pull request.
+    const blockingNoPr = await unlock(d, green(head, [linearReview(head, { verdict: "BLOCKING" })]));
+    expect(blockingNoPr.rc).toBe(3);
+    expect(blockingNoPr.stdout).toContain("linear-review\tblocking\tBLOCKING\n");
+    expect(blockingNoPr.stdout).not.toContain("@dispatch\tlinear-review");
+    expect(blockingNoPr.stderr).toContain("requires --pr <N>");
   });
 
   // admits: boundary-io: a review of an older head, or one with no single pr line, must never pass as this head's; the older one is re-dispatched, the unbound one is not.
@@ -1146,12 +1161,12 @@ describe("checkUnlock merge: linear-review, the external review gate", () => {
   // admits: boundary-io: :clean must hold an AMENDED pass back, and an effort qualifier has no meaning on an external review so it must never pass.
   it("linear-review:clean needs PASS; linear-review:max never passes", async () => {
     const clean = shop(LR_REGISTRY("linear-review:clean"));
-    const amended = await unlock(clean.d, green(clean.head, [linearReview(clean.head, { verdict: "AMENDED" })]));
+    const amended = await unlock(clean.d, { ...green(clean.head, [linearReview(clean.head, { verdict: "AMENDED" })]), pr: 7 });
     expect({ rc: amended.rc, row: amended.stdout.includes("linear-review:clean\tnot-clean\tAMENDED\n") }).toEqual({ rc: 3, row: true });
-    const passed = await unlock(clean.d, green(clean.head, [linearReview(clean.head)]));
+    const passed = await unlock(clean.d, { ...green(clean.head, [linearReview(clean.head)]), pr: 7 });
     expect(passed.stdout.split("\n").at(-2)).toBe("@unlock\tunlocked\tmerge");
     const max = shop(LR_REGISTRY("linear-review:max"));
-    const r = await unlock(max.d, green(max.head, [linearReview(max.head)]));
+    const r = await unlock(max.d, { ...green(max.head, [linearReview(max.head)]), pr: 7 });
     expect({ rc: r.rc, row: r.stdout.includes("linear-review:max\tunjudged\tPASS\n") }).toEqual({ rc: 3, row: true });
   });
 
@@ -1164,7 +1179,7 @@ describe("checkUnlock merge: linear-review, the external review gate", () => {
     expect(r.rc).toBe(3);
     expect(r.stdout).toContain("linear-review\tmissing\t-\n");
     expect(r.stdout).toContain(`@dispatch\tlinear-review\teris gate linear-review --issue ${ISSUE} --pr 7\n`);
-    const done = await unlock(d, green(head, [review, linearReview(head)], "{ one-way: human, two-way: self, unlock: on, raise: { auth: { merge: [linear-review] } } }"));
+    const done = await unlock(d, { ...green(head, [review, linearReview(head)], "{ one-way: human, two-way: self, unlock: on, raise: { auth: { merge: [linear-review] } } }"), pr: 7 });
     expect(done.stdout.split("\n").at(-2)).toBe("@unlock\tunlocked\tmerge");
   });
 

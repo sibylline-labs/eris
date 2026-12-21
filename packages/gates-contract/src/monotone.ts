@@ -79,7 +79,7 @@ const ttlHours = (ttl: string): number => {
   return Number.isSafeInteger(ms) && ms > 0 ? ms / 3_600_000 : NaN;
 };
 
-const validBudget = (b: number): number => (Number.isInteger(b) && b >= 1 ? b : NaN);
+const validBudget = (b: number): number => (Number.isSafeInteger(b) && b >= 1 ? b : NaN);
 
 const cmp = (base: number, head: number, lowerIsTighter: boolean): MonotoneVerdict => {
   if (!Number.isFinite(base) || !Number.isFinite(head)) return "wider";

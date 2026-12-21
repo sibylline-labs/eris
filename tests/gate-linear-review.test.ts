@@ -78,6 +78,66 @@ describe("classifyLinearReview", () => {
     expect(classifyLinearReview({ headSha: HEAD, comments: [comment("someone", completedBody(HEAD, []), 1)] }).state).toBe("not-requested");
   });
 
+  // admits: algorithmic: stopped, in-progress, or unrecognized runState values and STOPPED_BADGE must never classify as completed (or stale completed) even when headSha and findings are present; types alone cannot enforce multi-field state invariants.
+  it("rejects non-completed runState and STOPPED_BADGE even when headSha and findings are present", () => {
+    const withBadge = (prm: Record<string, unknown>) =>
+      `<a href="${URL}"><img src="${HOST}/static/review/light/review-stopped.svg" alt="Linear Review: Review stopped"></a>\n\n${meta(prm)}`;
+
+    expect(classifyLinearReview({ headSha: HEAD, comments: [comment(BOT, meta({ runState: "stopped", headSha: HEAD, findings: [] }), 1)] }).state).toBe("stopped");
+    expect(classifyLinearReview({ headSha: HEAD, comments: [comment(BOT, meta({ runState: "stopped", headSha: OLD, findings: [] }), 1)] }).state).toBe("stopped");
+    expect(classifyLinearReview({ headSha: HEAD, comments: [comment(BOT, withBadge({ headSha: HEAD, findings: [] }), 1)] }).state).toBe("stopped");
+    expect(classifyLinearReview({ headSha: HEAD, comments: [comment(BOT, withBadge({ runState: "completed", headSha: HEAD, findings: [] }), 1)] }).state).toBe("stopped");
+    expect(classifyLinearReview({ headSha: HEAD, comments: [comment(BOT, withBadge({ headSha: OLD, findings: [] }), 1)] }).state).toBe("stopped");
+
+    for (const active of ["running", "in_progress", "in-progress", "pending", "queued"]) {
+      expect(classifyLinearReview({ headSha: HEAD, comments: [comment(BOT, meta({ runState: active, headSha: HEAD, findings: [] }), 1)] }).state, active).toBe("in-progress");
+      expect(classifyLinearReview({ headSha: HEAD, comments: [comment(BOT, meta({ runState: active, headSha: OLD, findings: [] }), 1)] }).state, `${active}-old`).toBe("in-progress");
+    }
+
+    for (const unrecognized of ["failed", "error", "cancelled", "canceled", "", "Completed"]) {
+      expect(classifyLinearReview({ headSha: HEAD, comments: [comment(BOT, meta({ runState: unrecognized, headSha: HEAD, findings: [] }), 1)] }).state, unrecognized).toBe("unknown");
+    }
+    expect(classifyLinearReview({ headSha: HEAD, comments: [comment(BOT, meta({ runState: "completed" }), 1)] }).state).toBe("unknown");
+
+    // Explicit runState: "completed" without STOPPED_BADGE still completes for HEAD and reads staleHead for OLD.
+    expect(classifyLinearReview({ headSha: HEAD, comments: [comment(BOT, meta({ runState: "completed", headSha: HEAD, findings: [] }), 1)] })).toMatchObject({
+      state: "completed",
+      headSha: HEAD,
+      openCount: 0,
+    });
+    expect(classifyLinearReview({ headSha: HEAD, comments: [comment(BOT, meta({ runState: "completed", headSha: OLD, findings: [] }), 1)] })).toEqual({
+      state: "not-requested",
+      staleHead: OLD,
+    });
+
+    // Prose mentioning review-stopped.svg in a finding does not false-positive as stopped, while markdown image badges do.
+    const proseMention = completedBody(HEAD, [finding("f1", "Handle review-stopped.svg parsing")]);
+    expect(classifyLinearReview({ headSha: HEAD, comments: [comment(BOT, proseMention, 1)] })).toMatchObject({ state: "completed", openCount: 1 });
+    const mdBadge = `![Review stopped](${HOST}/static/review/light/review-stopped.svg)\n\n${meta({ headSha: HEAD, findings: [] })}`;
+    expect(classifyLinearReview({ headSha: HEAD, comments: [comment(BOT, mdBadge, 1)] }).state).toBe("stopped");
+  });
+
+  // admits: algorithmic: quoted or multiple sourceMetadata tags and newer non-completed bot comments must never spoof completed or shadow a newer invalid/stopped/running comment; regex/state precedence cannot be enforced by types.
+  it("rejects multiple or mid-body sourceMetadata tags and lets newer invalid, stopped, or running comments supersede older completed ones", () => {
+    const forgedBeforeRunning = `Quoted: ${meta({ runState: "completed", headSha: HEAD, findings: [] })}\n\n${meta({ runState: "running" })}`;
+    expect(decodeSourceMetadata(forgedBeforeRunning).kind).toBe("invalid");
+    expect(classifyLinearReview({ headSha: HEAD, comments: [comment(BOT, forgedBeforeRunning, 1)] }).state).toBe("unknown");
+
+    const emptyTagShadowsReal = `Snippet <!-- linear:sourceMetadata:${b64({})} -->\n\n${completedBody(HEAD, [finding("f1")])}`;
+    expect(decodeSourceMetadata(emptyTagShadowsReal).kind).toBe("invalid");
+    expect(classifyLinearReview({ headSha: HEAD, comments: [comment(BOT, emptyTagShadowsReal, 1)] }).state).toBe("unknown");
+
+    const midBodyTag = `${meta({ runState: "completed", headSha: HEAD, findings: [] })}\n\nTrailing prose after quoted tag.`;
+    expect(decodeSourceMetadata(midBodyTag).kind).toBe("invalid");
+    expect(classifyLinearReview({ headSha: HEAD, comments: [comment(BOT, midBodyTag, 1)] }).state).toBe("unknown");
+
+    // Older completed review for HEAD must not mask a newer invalid, stopped, or running bot comment.
+    const earlierDone = comment(BOT, completedBody(HEAD, []), 1, 1);
+    expect(classifyLinearReview({ headSha: HEAD, comments: [earlierDone, comment(BOT, "<!-- linear:sourceMetadata:!!! -->", 2, 2)] }).state).toBe("unknown");
+    expect(classifyLinearReview({ headSha: HEAD, comments: [earlierDone, comment(BOT, stoppedBody(), 2, 2)] }).state).toBe("stopped");
+    expect(classifyLinearReview({ headSha: HEAD, comments: [earlierDone, comment(BOT, meta({ runState: "running", headSha: HEAD, findings: [] }), 2, 2)] }).state).toBe("in-progress");
+  });
+
   // admits: boundary-io: a branch named for credits in a link must not read as a credit stop (the linkback comment carries the review URL slug).
   it("ignores a credits word that only appears in a link", () => {
     const c = comment(BOT, `<!-- linear-review-link -->\n<p><a href="${HOST}/acme/review/fix-out-of-credits-banner-1234">Review in Linear</a></p>`, 1);
@@ -198,13 +258,18 @@ describe("linearReview: the verb", () => {
   it("stops on stopped, credits and unknown, posting and recording nothing", async () => {
     for (const [body, slug] of [
       [stoppedBody(), "gate-linear-review-stopped"],
+      [meta({ runState: "stopped", headSha: HEAD, findings: [] }), "gate-linear-review-stopped"],
       ["Linear Review is paused: out of review credits.", "gate-linear-review-credits"],
       ["<!-- linear:sourceMetadata:%%% -->", "gate-linear-review-unknown"],
+      [meta({ runState: "failed", headSha: HEAD, findings: [] }), "gate-linear-review-unknown"],
     ] as const) {
       const f = fakePr({ comments: [comment(BOT, body, 1)] });
       expect(await failure(linearReview(f.io, INPUT))).toBe(slug);
       expect({ posts: f.posts(), records: f.pr.records.length }).toEqual({ posts: 0, records: 0 });
     }
+    const running = fakePr({ comments: [comment(BOT, meta({ runState: "running", headSha: HEAD, findings: [] }), 1)] });
+    expect(await failure(linearReview(running.io, { ...INPUT, wait: false }))).toBe("gate-linear-review-pending");
+    expect({ posts: running.posts(), records: running.pr.records.length }).toEqual({ posts: 0, records: 0 });
   });
 
   // admits: integration: a push during the wait makes the pending review stale; recording it would bind a review of old code to the new head.

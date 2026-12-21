@@ -9,8 +9,9 @@
  * place, so its `updatedAt` says when it last changed.
  *
  * Invariants:
- *  - `completed` is returned only for a decoded, validated payload whose `headSha` is the target head;
- *    a review of another head is never a pass (`not-requested`, or `in-progress` while a trigger waits).
+ *  - `completed` is returned only for a decoded, validated payload whose `headSha` is the target head,
+ *    whose `runState` is absent or `"completed"`, and whose comment body carries no `review-stopped.svg`
+ *    badge; a review of another head is never a pass (`not-requested`, or `in-progress` while a trigger waits).
  *  - The visible `**Linear Review** · N open` header, when present, must equal `findings.length`.
  *  - A sourceMetadata payload without a `pullRequestReviewMetadata` key belongs to some other Linear
  *    Agent comment and is skipped, as a comment with no payload is.
@@ -43,8 +44,25 @@ export const METADATA_MAX_CHARS = 262_144;
 const TITLE_MAX = 200;
 
 const SHA40 = /^[0-9a-f]{40}$/;
-const METADATA = /<!--\s*linear:sourceMetadata:([^\s>]*)\s*-->/;
-const STOPPED_BADGE = /review-stopped\.svg/;
+const METADATA_ALL = /<!--\s*linear:sourceMetadata:([^\s>]*)\s*-->/g;
+/** Linear's stopped-review badge rendered as an HTML `<img>` or markdown image URL (never matching prose mentions). */
+const STOPPED_BADGE = /(?:src=["']https:\/\/[^\s"'<>]*\/review-stopped\.svg(?:\?[^\s"'<>]*)?["']|!\[[^\]]*\]\(https:\/\/[^\s)<>]*\/review-stopped\.svg(?:\?[^\s)<>]*)?\))/;
+/** `runState` values that indicate a Linear Review run is still active (never completed). */
+const IN_PROGRESS_RUN_STATES: ReadonlySet<string> = new Set(["running", "in_progress", "in-progress", "pending", "queued"]);
+
+/** True when `s` holds only whitespace and well-formed HTML comments (linear-time, no regex backtracking). */
+function trailingOnlyCommentsOrSpace(s: string): boolean {
+  let i = 0;
+  while (i < s.length) {
+    while (i < s.length && /\s/.test(s[i]!)) i++;
+    if (i >= s.length) return true;
+    if (!s.startsWith("<!--", i)) return false;
+    const end = s.indexOf("-->", i + 4);
+    if (end === -1) return false;
+    i = end + 3;
+  }
+  return true;
+}
 const CREDITS = /\b(?:out of|no|not enough|insufficient|ran out of|run out of)\s+(?:\w+\s+){0,3}credits?\b|\bcredits?\s+(?:\w+\s+){0,3}(?:exhausted|depleted|used up|limit)/i;
 const URLS = /https?:\/\/\S+/g;
 /** Whether a body (links aside, so a branch slug never matches) says the workspace is out of review credits. */
@@ -140,8 +158,12 @@ const findingOf = (f: typeof ReviewFinding.Type): LinearReviewFinding => ({
 
 /** The `linear:sourceMetadata` payload of a comment body: none, invalid (why), or its review fields. */
 export function decodeSourceMetadata(body: string): DecodedMetadata {
-  const m = METADATA.exec(body);
-  if (m === null) return { kind: "none" };
+  const matches = [...body.matchAll(METADATA_ALL)];
+  if (matches.length === 0) return { kind: "none" };
+  if (matches.length > 1) return { kind: "invalid", why: "the comment carries multiple sourceMetadata payloads" };
+  const m = matches[0]!;
+  const trailing = body.slice((m.index ?? 0) + m[0].length);
+  if (!trailingOnlyCommentsOrSpace(trailing)) return { kind: "invalid", why: "the sourceMetadata payload must appear at the end of the comment" };
   const text = strictBase64(m[1]!);
   if (text === null) return { kind: "invalid", why: "the sourceMetadata payload is not valid base64 (or is too large)" };
   let parsed: unknown;
@@ -170,6 +192,22 @@ export function isLinearReviewTrigger(c: LinearReviewComment): boolean {
 
 const byUpdated = (a: LinearReviewComment, b: LinearReviewComment) => (a.updatedAt < b.updatedAt ? -1 : a.updatedAt > b.updatedAt ? 1 : 0);
 
+/** Whether a decoded review comment represents a genuinely completed run (never stopped, in-progress, or unrecognized runState). */
+function isCompletedRun(
+  r: { readonly c: LinearReviewComment; readonly meta: DecodedMetadata },
+): r is {
+  readonly c: LinearReviewComment;
+  readonly meta: Extract<DecodedMetadata, { readonly kind: "ok" }> & { readonly headSha: string; readonly findings: ReadonlyArray<LinearReviewFinding> };
+} {
+  return (
+    r.meta.kind === "ok" &&
+    r.meta.headSha !== null &&
+    r.meta.findings !== null &&
+    (r.meta.runState === null || r.meta.runState === "completed") &&
+    !STOPPED_BADGE.test(r.c.body)
+  );
+}
+
 /**
  * Classify a pull request's comments for a Linear Review of `headSha` (40-hex). A completed review
  * of this head wins; otherwise the latest review comment and any trigger newer than it decide.
@@ -180,9 +218,10 @@ export function classifyLinearReview(input: { readonly comments: ReadonlyArray<L
   const bots = input.comments.filter((c) => LINEAR_REVIEW_AUTHORS.has(c.author)).sort(byUpdated);
   const reviews = bots.map((c) => ({ c, meta: decodeSourceMetadata(c.body) })).filter((r) => r.meta.kind !== "none" || STOPPED_BADGE.test(r.c.body) || saysCredits(r.c.body));
 
-  const done = reviews.filter((r) => r.meta.kind === "ok" && r.meta.headSha === head && r.meta.findings !== null).at(-1);
-  if (done !== undefined && done.meta.kind === "ok") {
-    const findings = done.meta.findings!;
+  const done = reviews.filter((r) => isCompletedRun(r) && r.meta.headSha === head).at(-1);
+  const supersededByNonCompleted = done !== undefined && reviews.slice(reviews.lastIndexOf(done) + 1).some((r) => !isCompletedRun(r));
+  if (done !== undefined && isCompletedRun(done) && !supersededByNonCompleted) {
+    const findings = done.meta.findings;
     const header = OPEN_HEADER.exec(done.c.body);
     if (header !== null && Number(header[1]) !== findings.length) {
       return { state: "unknown", why: `the comment says ${header[1]} open but its metadata lists ${findings.length} finding(s)`, commentId: done.c.id };
@@ -198,11 +237,14 @@ export function classifyLinearReview(input: { readonly comments: ReadonlyArray<L
   if (latest === undefined) return { state: "not-requested", staleHead: null };
   const { c, meta } = latest;
   if (meta.kind === "invalid") return { state: "unknown", why: meta.why, commentId: c.id };
-  if (meta.kind === "ok" && meta.runState === "stopped") return { state: "stopped", reviewUrl: reviewUrlOf(c.body), commentId: c.id };
-  if (meta.kind === "none" && STOPPED_BADGE.test(c.body)) return { state: "stopped", reviewUrl: reviewUrlOf(c.body), commentId: c.id };
-  if (meta.kind === "ok" && meta.headSha !== null && meta.findings !== null) return { state: "not-requested", staleHead: meta.headSha };
+  if ((meta.kind === "ok" && meta.runState === "stopped") || STOPPED_BADGE.test(c.body)) {
+    return { state: "stopped", reviewUrl: reviewUrlOf(c.body), commentId: c.id };
+  }
+  if (isCompletedRun(latest)) return { state: "not-requested", staleHead: latest.meta.headSha };
   if (meta.kind === "none" && saysCredits(c.body)) return { state: "credits-exhausted", commentId: c.id };
-  if (meta.kind === "ok" && meta.headSha === null && meta.runState !== null) return { state: "in-progress", why: `the review comment ${c.id} reads runState ${meta.runState}` };
+  if (meta.kind === "ok" && meta.runState !== null && IN_PROGRESS_RUN_STATES.has(meta.runState)) {
+    return { state: "in-progress", why: `the review comment ${c.id} reads runState ${meta.runState}` };
+  }
   return { state: "unknown", why: `the review comment ${c.id} matches no known Linear Review state`, commentId: c.id };
 }
 

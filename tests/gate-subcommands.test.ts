@@ -330,6 +330,77 @@ describe("eris gate monotone", () => {
       else throw e;
     }
     expect(gitlinkSlug).toBe("gate-surfaces-invalid");
+
+    // 6. Committed directory whose path literally contains " blob " must fail closed as not a regular file in atRevBytes.
+    const blobDirRepo = repo({ "README.md": "x\n" });
+    put(blobDirRepo, { ".claude/my blob dir/file.txt": "x\n" });
+    git(blobDirRepo, "add", ".claude/my blob dir/file.txt");
+    git(blobDirRepo, "commit", "-qm", "add dir containing blob in name");
+    let blobDirSlug: string | undefined;
+    let blobDirWhat: string | undefined;
+    try {
+      await readMonotoneSides({ cwd: blobDirRepo, base: "main", headRev: "HEAD", registry: ".claude/my blob dir", g: liveGit({ PATH: process.env.PATH, HOME: blobDirRepo }) });
+    } catch (e) {
+      if (e instanceof GateFailure) {
+        blobDirSlug = e.failure.slug;
+        blobDirWhat = e.failure.what;
+      } else throw e;
+    }
+    expect(blobDirSlug).toBe("gate-monotone-unresolved");
+    expect(blobDirWhat).toBe(".claude/my blob dir (HEAD) is not a regular file");
+
+    // 7. Trailing slash on a registry path fails closed with gate-surfaces-invalid instead of mapping to absent.
+    let slashSlug: string | undefined;
+    try {
+      await readMonotoneSides({ cwd: d, base: "main", headRev: "HEAD", registry: ".claude/surfaces.yml/", g: liveGit({ PATH: process.env.PATH, HOME: d }) });
+    } catch (e) {
+      if (e instanceof GateFailure) slashSlug = e.failure.slug;
+      else throw e;
+    }
+    expect(slashSlug).toBe("gate-surfaces-invalid");
+  });
+
+  // admits: integration: monotoneHandler must forward --issue to offline policy validation, runForGate must preserve exit code 1, and MONOTONE_USAGE must document the working-tree comparison.
+  it("forwards --issue to defaults.pulled, preserves exit code 1 in runForGate, and documents working-tree comparison in monotone --help", async () => {
+    const reg = await gateway();
+    const d = repo({ ".claude/surfaces.yml": SURFACES });
+
+    const help = await gate(d, reg, ["monotone", "--help"], noLaunch);
+    expect(help.rc).toBe(0);
+    expect(help.stdout).toContain("against the working tree");
+    expect(help.stdout).not.toContain("at --base against HEAD");
+
+    const seenIssues: Array<string | undefined> = [];
+    const deps = { cwd: d, home: d, sleep: async () => undefined, jitter: () => 0 };
+    const runWithPulled = async (pulledResult: { readonly ok: true; readonly value: null } | { readonly ok: false; readonly failure: { readonly slug: string; readonly what: string; readonly fix: string; readonly docs: string; readonly exit: 1 | 2 | 3 } }) => {
+      const defaults: GateDefaults = {
+        pulled: async (_ctx, req) => {
+          seenIssues.push(req?.issue);
+          return pulledResult;
+        },
+      };
+      let stdout = "";
+      let stderr = "";
+      const rc = await gateHandler(defaults, deps)(["monotone", "--base", "main", "--issue", ISSUE], {
+        erisDir: REPO,
+        env: { PATH: process.env.PATH, HOME: d, ERIS_YAKS_TOKEN: "tok", ERIS_YAKS_URL: reg.url },
+        format: "text",
+        stdout: { write: (s: string) => ((stdout += s), true) },
+        stderr: { write: (s: string) => ((stderr += s), true) },
+      });
+      return { rc, stdout, stderr };
+    };
+
+    const okRes = await runWithPulled({ ok: true, value: null });
+    expect(okRes.rc).toBe(0);
+    expect(seenIssues).toEqual([ISSUE]);
+
+    const exit1Res = await runWithPulled({
+      ok: false,
+      failure: { slug: "doctrine-local-modified", what: "offline tree modified", fix: "re-pull", docs: "docs/ERRORS.md#doctrine-local-modified", exit: 1 },
+    });
+    expect(exit1Res.rc).toBe(1);
+    expect(exit1Res.stderr).toContain("slug: doctrine-local-modified");
   });
 
   // admits: algorithmic: malformed, precision-losing, or out-of-range audit_ttl, change_budget, and severity_floor values in monotone comparators must fail closed to wider (and never strictly tighter).
@@ -359,6 +430,13 @@ describe("eris gate monotone", () => {
     );
     expect(badSevBud.find((r) => r.field === "severity_floor")?.verdict).toBe("wider");
     expect(badSevBud.find((r) => r.field === "change_budget")?.verdict).toBe("wider");
+
+    const unsafeBud = classifyMonotone(
+      { registry: { surfaces: { auth: { paths: ["src/auth/**"], change_budget: 10 } } }, files: new Map() },
+      { registry: { surfaces: { auth: { paths: ["src/auth/**"], change_budget: Number.MAX_SAFE_INTEGER + 1 } } }, files: new Map() },
+      [".claude/surfaces.yml"],
+    );
+    expect(unsafeBud.find((r) => r.field === "change_budget")?.verdict).toBe("wider");
   });
 
   // admits: algorithmic: classifyClasses must track CommonMark fences across mismatched chars/lengths/indents and reject unclosed fences in base, appended tails, or newly added vocabularies, while classifyMonotone shares EFFORTS === GATE_REVIEW_EFFORTS.
