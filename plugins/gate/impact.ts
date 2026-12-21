@@ -66,13 +66,27 @@ export function parseReplacesLines(lines: ReadonlyArray<string>): DeclaredReplac
   return { targets, noneDeclared };
 }
 
-/** The replacement declarations across the issue's receipts (`e.kind === "text"`). */
+/**
+ * Each gate's latest receipt, chosen by `recorded_at` (ties go to the later item).
+ * Callers holding server `created_at` timestamps select per-gate winners from the listing
+ * first so server time stays authoritative.
+ */
+function latestReceiptsByGate(receipts: ReadonlyArray<GateReceipt>): GateReceipt[] {
+  const latest = new Map<string, GateReceipt>();
+  for (const r of receipts) {
+    const prev = latest.get(r.gate);
+    if (prev === undefined || r.recorded_at >= prev.recorded_at) latest.set(r.gate, r);
+  }
+  return [...latest.values()];
+}
+
+/** The replacement declarations across each gate's latest receipt (`e.kind === "text"`). */
 export function declaredReplaces(receipts: ReadonlyArray<GateReceipt>): DeclaredReplaces {
-  const texts = receipts.flatMap((r) => r.evidence.flatMap((e) => (e.kind === "text" ? [e.content] : [])));
+  const texts = latestReceiptsByGate(receipts).flatMap((r) => r.evidence.flatMap((e) => (e.kind === "text" ? [e.content] : [])));
   return parseReplacesLines(evidenceLines(texts));
 }
 
-/** Active replacement targets declared across the issue's receipts (anything other than `replaces: none <reason>`). */
+/** Active replacement targets declared across each gate's latest receipt (anything other than `replaces: none <reason>`). */
 export function activeReplaces(receipts: ReadonlyArray<GateReceipt>): ReadonlySet<string> {
   return declaredReplaces(receipts).targets;
 }

@@ -22,9 +22,9 @@ export interface DeclaredReplaces {
 }
 /** Parse `replaces:` declarations from already-cleaned evidence lines. */
 export declare function parseReplacesLines(lines: ReadonlyArray<string>): DeclaredReplaces;
-/** The replacement declarations across the issue's receipts (`e.kind === "text"`). */
+/** The replacement declarations across each gate's latest receipt (`e.kind === "text"`). */
 export declare function declaredReplaces(receipts: ReadonlyArray<GateReceipt>): DeclaredReplaces;
-/** Active replacement targets declared across the issue's receipts (anything other than `replaces: none <reason>`). */
+/** Active replacement targets declared across each gate's latest receipt (anything other than `replaces: none <reason>`). */
 export declare function activeReplaces(receipts: ReadonlyArray<GateReceipt>): ReadonlySet<string>;
 /**
  * The `replaces: <ref>` evidence a floor gate's receipt adds for replacements `changeImpact`

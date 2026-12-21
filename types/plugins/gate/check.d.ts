@@ -150,6 +150,8 @@ export interface Checking {
 }
 /** A listing's decoded receipts. */
 export declare const receiptsOfListing: (records: ReadonlyArray<ListedReceipt>) => GateReceipt[];
+/** Each gate's latest decoded receipt for `issue`, by the server's `created_at` (a tie goes to the later row). */
+export declare function latestListingReceipts(records: ReadonlyArray<ListedReceipt>, issue: string): GateReceipt[];
 /** A copy's bytes when they decode to its recorded length and the artifact's sha256, else null. */
 export declare function verifiedCopy(copy: GateArtifactCopy, sha256: string): Buffer | null;
 /**
