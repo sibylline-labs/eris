@@ -12,8 +12,18 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, setDefaultTimeout } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { GATE_RECEIPT_SCHEMA_V3, type GateReceipt, gatesEndpoint, NO_ERIS_YAML_GRANT, RUNGS, readDoctrine, sha256Hex } from "eris/gates-contract";
-import { type Checking, statusOf } from "../plugins/gate/check";
+import {
+  doorSignoffScope,
+  GATE_RECEIPT_SCHEMA_V3,
+  type GateReceipt,
+  gateSkipScope,
+  gatesEndpoint,
+  NO_ERIS_YAML_GRANT,
+  RUNGS,
+  readDoctrine,
+  sha256Hex,
+} from "eris/gates-contract";
+import { type Checking, humanGrantGap, statusOf } from "../plugins/gate/check";
 import { GateFailure } from "../plugins/gate/failure";
 import { gateHandler } from "../plugins/gate/gate";
 import { liveGit, memoReads } from "../plugins/gate/git";
@@ -107,6 +117,9 @@ beforeAll(() => {
         return Response.json({ issue, receipts, invalid: 0, ...(cutoverAt !== undefined ? { prose_cutover_at: cutoverAt } : {}), contract_version: "gates-contract/v1" });
       }
       if (s.method === "POST" && s.path === "/v1/gates/receipts") return handlePost(JSON.parse(s.body));
+      if (s.method === "GET" && s.path.startsWith("/v1/gates/artifacts/")) {
+        return Response.json({ status: 404, code: "artifact_not_found" }, { status: 404, headers: { "content-type": "application/problem+json" } });
+      }
       if (s.method === "GET" && s.path === "/v1/asks") return Response.json({ asks: [] });
       return Response.json({ status: 404, code: "not_found" }, { status: 404, headers: { "content-type": "application/problem+json" } });
     },
@@ -283,10 +296,17 @@ const receipt = (over: Record<string, unknown>): GateReceipt =>
     ...over,
   }) as unknown as GateReceipt;
 
-const STAMP = { id: "01JZ8K3M4N5P6Q7R8S9T0V1W3A", use_id: "01JZ8K3M4N5P6Q7R8S9T0V1W01", root_id: "01JZ8K3M4N5P6Q7R8S9T0V1W3R", scope: "x", chain_digest: "A".repeat(43), attestation: "aa.bb.cc" };
+const STAMP = {
+  id: "01JZ8K3M4N5P6Q7R8S9T0V1W3A",
+  use_id: "01JZ8K3M4N5P6Q7R8S9T0V1W01",
+  root_id: "01JZ8K3M4N5P6Q7R8S9T0V1W3R",
+  scope: gateSkipScope("e2e", ISSUE)!,
+  chain_digest: "A".repeat(43),
+  attestation: "aa.bb.cc",
+};
 
 describe("statusOf: the cutover rule", () => {
-  // admits: algorithmic: the grant x instant table (prose, doctrine, v3 stamp, repo grant, no grant; before, at, after, no cutover) is a branch order in statusOf no type sees.
+  // admits: algorithmic: the grant x instant table (prose, doctrine, v3 stamp + scope verification, repo grant, no grant; before, at, after, no cutover) is a branch order in statusOf no type sees.
   it.each([
     ["prose grant, created after", { authorized: "alice asked: skip" }, "e2e", BEFORE_ROWS, "unauthorized-skip"],
     ["prose grant, created at the instant", { authorized: "alice asked: skip" }, "e2e", "2026-11-18T12:00:05.000Z", "unauthorized-skip"],
@@ -294,7 +314,12 @@ describe("statusOf: the cutover rule", () => {
     ["prose grant, no cutover", { authorized: "alice asked: skip" }, "e2e", undefined, "skipped"],
     ["doctrine grant the posture bears out, created after", { authorized: "doctrine:fast" }, "e2e", BEFORE_ROWS, "unauthorized-skip"],
     ["doctrine grant the posture bears out, created before", { authorized: "doctrine:fast" }, "e2e", AFTER_ROWS, "skipped"],
-    ["v3 mandate stamp, created after", { schema: GATE_RECEIPT_SCHEMA_V3, mandate: STAMP }, "e2e", BEFORE_ROWS, "skipped"],
+    ["v3 mandate stamp matching (gate, issue), created after", { schema: GATE_RECEIPT_SCHEMA_V3, mandate: STAMP }, "e2e", BEFORE_ROWS, "skipped"],
+    ["v3 mandate stamp with wrong gate, created after", { schema: GATE_RECEIPT_SCHEMA_V3, mandate: { ...STAMP, scope: gateSkipScope("other-gate", ISSUE)! } }, "e2e", BEFORE_ROWS, "unauthorized-skip"],
+    ["v3 mandate stamp with wrong issue, created before + prose context", { schema: GATE_RECEIPT_SCHEMA_V3, authorized: "alice asked: skip", mandate: { ...STAMP, scope: gateSkipScope("e2e", "ABC-99")! } }, "e2e", AFTER_ROWS, "unauthorized-skip"],
+    ["v3 mandate stamp with legacy issue= param, no cutover + prose context", { schema: GATE_RECEIPT_SCHEMA_V3, authorized: "alice asked: skip", mandate: { ...STAMP, scope: `sr:us:mandate:gate:skip?gate=e2e&issue=${ISSUE}` } }, "e2e", undefined, "unauthorized-skip"],
+    ["v3 mandate stamp with review:endorse verb, created after", { schema: GATE_RECEIPT_SCHEMA_V3, mandate: { ...STAMP, scope: `sr:us:mandate:review:endorse?finding=f1&work_ref=linear:${ISSUE}` } }, "e2e", BEFORE_ROWS, "unauthorized-skip"],
+    ["v3 mandate stamp with wrong scope beside repo:no-eris-yaml on define-future", { schema: GATE_RECEIPT_SCHEMA_V3, authorized: NO_ERIS_YAML_GRANT, gate: "define-future", mandate: STAMP }, "define-future", BEFORE_ROWS, "unauthorized-skip"],
     ["repo:no-eris-yaml, created after", { authorized: NO_ERIS_YAML_GRANT, gate: "define-future" }, "define-future", BEFORE_ROWS, "skipped"],
     ["repo:no-eris-yaml on a gate other than define-future, created after", { authorized: NO_ERIS_YAML_GRANT }, "e2e", BEFORE_ROWS, "unauthorized-skip"],
     ["prose grant, an instant that does not parse", { authorized: "alice asked: skip" }, "e2e", "not-a-timestamp", "unauthorized-skip"],
@@ -402,5 +427,174 @@ describe("check --unlock merge after the cutover", () => {
     expect(await unlock()).toEqual({ rc: 0, door: `@door\ttwo-way\trung ${AUTO} (U1:auth)` });
     cutoverAt = BEFORE_ROWS;
     expect(await unlock()).toEqual({ rc: 3, door: "@door\tone-way\tdefine-future unauthorized-skip" });
+  });
+
+  // admits: integration: past prose_cutover_at, human-before door-signoff and unlock door-signoff must fail closed on un-stamped prose grants (prose-grant-retired) and mismatched v3 stamps (mandate-scope-mismatch) while accepting a matching server-stamped v3 door:signoff MandateStamp, and keeping pre-cutover prose valid.
+  it("retires prose door-signoff at prose_cutover_at across human-before gate check and unlock, requiring a matching v3 door:signoff MandateStamp", async () => {
+    const HUMAN_BEFORE = RUNGS[0];
+    const ladder = join(workdir, "ladder.yaml");
+    writeFileSync(ladder, `classes:\n  U0: ${HUMAN_BEFORE}\n`);
+    const planSha = sha256Hex("# plan\n");
+    const passRow = (commentId: string, payload: Record<string, unknown>, createdAt = at()): StoredRow => ({
+      comment_id: commentId,
+      created_at: createdAt,
+      marker_version: "v2",
+      payload: {
+        schema: "gate-receipt@v2",
+        gate: "final-gates",
+        issue: ISSUE,
+        verdict: "PASS",
+        artifact: { _tag: "file", path: join(workdir, "plan.md"), sha256: planSha },
+        actor: "op@example.com",
+        evidence: [],
+        recorded_at: "2026-11-18T12:00:00.000Z",
+        ...payload,
+      },
+      record_sha256: "",
+    });
+
+    // 1. human-before door-signoff via `eris gate check --gates final-gates --ladder`:
+    const proseSignoff = passRow("c-signoff", { gate: "door-signoff", authorized: "alice asked: ship it" }, "2026-11-18T12:00:05.000Z");
+    store = { [ISSUE]: [passRow("c-final", { user_impact: "U0" }), proseSignoff] };
+
+    // Before cutover (future cutoverAt): prose human-before door-signoff still passes.
+    cutoverAt = AFTER_ROWS;
+    const pre = await run(["check", "--issue", ISSUE, "--gates", "final-gates", "--ladder", ladder]);
+    expect(pre.rc).toBe(0);
+
+    // At or after cutover: prose human-before door-signoff fails closed (prose-grant-retired).
+    cutoverAt = BEFORE_ROWS;
+    const postProse = await run(["check", "--issue", ISSUE, "--gates", "final-gates", "--ladder", ladder]);
+    expect(postProse.rc).toBe(3);
+    expect(postProse.stderr).toContain("prose-grant-retired");
+    expect(postProse.stderr).toContain("v3 door:signoff mandate stamp for U0");
+
+    // v3 door-signoff with wrong door scope (door=U1 instead of U0) fails closed even BEFORE cutover with prose context!
+    const wrongDoorStamp = { ...STAMP, scope: doorSignoffScope("U1", ISSUE)! };
+    store[ISSUE]![1] = passRow("c-signoff-wrong", { gate: "door-signoff", schema: GATE_RECEIPT_SCHEMA_V3, authorized: "alice asked: ship", mandate: wrongDoorStamp });
+    cutoverAt = AFTER_ROWS;
+    const wrongDoor = await run(["check", "--issue", ISSUE, "--gates", "final-gates", "--ladder", ladder]);
+    expect(wrongDoor.rc).toBe(3);
+    expect(wrongDoor.stderr).toContain("mandate-scope-mismatch");
+
+    // v3 door-signoff with matching scope (door=U0) and NO prose authorized passes after cutover!
+    const matchingDoorStamp = { ...STAMP, scope: doorSignoffScope("U0", ISSUE)! };
+    store[ISSUE]![1] = passRow("c-signoff-v3", { gate: "door-signoff", schema: GATE_RECEIPT_SCHEMA_V3, mandate: matchingDoorStamp });
+    cutoverAt = BEFORE_ROWS;
+    const stampedDoor = await run(["check", "--issue", ISSUE, "--gates", "final-gates", "--ladder", ladder]);
+    expect(stampedDoor.rc).toBe(0);
+
+    // Direct humanGrantGap unit boundaries: unparseable cutover fails closed; cross-issue fails closed; missing expectedScope on v3 fails closed.
+    expect(
+      humanGrantGap({ receipt: receipt({ gate: "door-signoff", verdict: "PASS", authorized: "alice asked: ok" }), version: "v2", at: "2026-11-18T12:00:05.000Z" }, "pass", {
+        issue: ISSUE,
+        expectedScope: doorSignoffScope("U0", ISSUE),
+        proseCutoverAt: "not-a-timestamp",
+      }),
+    ).toBe("prose-grant-retired");
+    expect(
+      humanGrantGap({ receipt: receipt({ gate: "door-signoff", issue: "ABC-99", verdict: "PASS", authorized: "alice asked: ok" }), version: "v2", at: "2026-11-18T12:00:05.000Z" }, "pass", {
+        issue: ISSUE,
+        expectedScope: doorSignoffScope("U0", ISSUE),
+      }),
+    ).toBe("issue-mismatch");
+    expect(
+      humanGrantGap({ receipt: receipt({ gate: "door-signoff", schema: GATE_RECEIPT_SCHEMA_V3, verdict: "PASS", mandate: matchingDoorStamp }), version: "v2", at: "2026-11-18T12:00:05.000Z" }, "pass"),
+    ).toBe("mandate-scope-mismatch");
+
+    // 2. `--unlock merge` door-signoff cutover:
+    const d = realpathSync(mkdtempSync(join(sandbox, "shop-door-")));
+    write(d, ".claude/surfaces.yml", "surfaces:\n  auth:\n    paths:\n      - src/auth/**\n    one_way_unlock:\n      merge: [adversarial-review]\n    ledger: ABC-90\n");
+    write(d, "src/auth/login.ts", "export const a = 1;\n");
+    write(d, "signoff.md", "# signoff\n");
+    git(d, "init", "-q", "-b", "main");
+    git(d, "remote", "add", "origin", "git@github.com:acme/shop.git");
+    git(d, "add", "-A");
+    git(d, "commit", "-q", "-m", "base");
+    git(d, "checkout", "-q", "-b", "feat");
+    write(d, "src/auth/login.ts", "export const a = 2;\n");
+    git(d, "add", "-A");
+    git(d, "commit", "-q", "-m", "change");
+    const head = git(d, "rev-parse", "HEAD");
+    const signSha = sha256Hex("# signoff\n");
+    const gitArtifact = { _tag: "git", repo: "acme/shop", ref: "feat", commit: head, path: "signoff.md", sha256: signSha };
+    const oneWayLine = "door: one-way (+0 -1 ~0)";
+    const mergeLine = "door: merge";
+    const oneWayDf: StoredRow = passRow("c-df", {
+      gate: "define-future",
+      artifact: gitArtifact,
+      evidence: [{ kind: "text", content: oneWayLine, sha256: sha256Hex(oneWayLine) }],
+      user_impact: "U1",
+    });
+    const ep = gatesEndpoint(`http://127.0.0.1:${server.port}`, LOGIN);
+    if (!ep.ok) throw new Error(ep.failure.what);
+    const runUnlock = async () => {
+      let stdout = "";
+      try {
+        const decision = await checkUnlock({
+          ep: ep.value,
+          issue: ISSUE,
+          action: "merge",
+          base: "main",
+          headSha: head,
+          registry: ".claude/surfaces.yml",
+          cwd: d,
+          g: memoReads(liveGit(baseEnv())),
+          doctrine: { file: "doctrine.md", read: readDoctrine("active: bau\n\n## bau\nDefault\n- Default.\n```yaml\npolicy:\n  signoff: { one-way: human, two-way: self }\n```\n") },
+          now: NOW,
+          readRetry: { delaysMs: [], maxWaitMs: 0, sleep: async () => {}, jitter: () => 0 },
+          out: (l) => void (stdout += `${l}\n`),
+          warn: () => {},
+        });
+        return { rc: 0, decision, stdout };
+      } catch (e) {
+        if (e instanceof GateFailure) return { rc: e.failure.exit, stdout, what: e.failure.what };
+        throw e;
+      }
+    };
+
+    // Post-cutover prose unlock door-signoff fails closed (`door-signoff\tprose-grant-retired\tPASS`).
+    store = {
+      [ISSUE]: [
+        oneWayDf,
+        passRow("c-u-prose", { gate: "door-signoff", artifact: gitArtifact, evidence: [{ kind: "text", content: mergeLine, sha256: sha256Hex(mergeLine) }], authorized: "alice asked: merge" }, "2026-11-18T12:00:05.000Z"),
+      ],
+    };
+    cutoverAt = BEFORE_ROWS;
+    const postUnlockProse = await runUnlock();
+    expect(postUnlockProse.rc).toBe(3);
+    expect(postUnlockProse.stdout).toContain("door-signoff\tprose-grant-retired\tPASS\n");
+
+    // Pre-cutover prose unlock door-signoff still signs off.
+    cutoverAt = AFTER_ROWS;
+    const preUnlockProse = await runUnlock();
+    expect(preUnlockProse.rc).toBe(0);
+    expect(preUnlockProse.stdout).toContain("@unlock\thuman-signed\tmerge\n");
+
+    // v3 door-signoff with wrong action (`door=deploy`) fails closed even pre-cutover with prose.
+    store[ISSUE]![1] = passRow("c-u-wrong", {
+      gate: "door-signoff",
+      schema: GATE_RECEIPT_SCHEMA_V3,
+      artifact: gitArtifact,
+      evidence: [{ kind: "text", content: mergeLine, sha256: sha256Hex(mergeLine) }],
+      authorized: "alice asked: merge",
+      mandate: { ...STAMP, scope: doorSignoffScope("deploy", ISSUE)! },
+    });
+    const wrongActionStamp = await runUnlock();
+    expect(wrongActionStamp.rc).toBe(3);
+    expect(wrongActionStamp.stdout).toContain("door-signoff\tmandate-scope-mismatch\tPASS\n");
+
+    // v3 door-signoff with matching `door=merge` stamp (and no prose authorized) passes after cutover!
+    store[ISSUE]![1] = passRow("c-u-v3", {
+      gate: "door-signoff",
+      schema: GATE_RECEIPT_SCHEMA_V3,
+      artifact: gitArtifact,
+      evidence: [{ kind: "text", content: mergeLine, sha256: sha256Hex(mergeLine) }],
+      mandate: { ...STAMP, scope: doorSignoffScope("merge", ISSUE)! },
+    });
+    cutoverAt = BEFORE_ROWS;
+    const stampedUnlock = await runUnlock();
+    expect(stampedUnlock.rc).toBe(0);
+    expect(stampedUnlock.stdout).toContain("@unlock\thuman-signed\tmerge\n");
   });
 });

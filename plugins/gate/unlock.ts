@@ -71,6 +71,7 @@ import {
   type GateReviewEffort,
   type GatesEndpoint,
   decodeListedReceipt,
+  doorSignoffScope,
   isBlankGrant,
   isGateReviewReportEvidence,
   LINEAR_REVIEW_GATE,
@@ -87,7 +88,7 @@ import {
   unlockReviewGates,
 } from "eris/gates-contract";
 import { targetChanges } from "./burden";
-import { type CheckInput, type Checking, humanGrantGap, type Judged, type Latest, readListing, receiptsOfListing, recordedBytes, statusOf } from "./check";
+import { type CheckInput, type Checking, humanGrantGap, type Judged, type Latest, listingReceiptsWithAt, readListing, recordedBytes, statusOf } from "./check";
 import { precondition, unwrap } from "./failure";
 import { effectiveClass } from "./floor";
 import { changedPaths, type CommitBound, commitBoundToHead, type Git, mergeBase, ok, originSlug, remoteSlug, repoRoot, revParse, run, shellQuote, untrackedFiles } from "./git";
@@ -592,6 +593,7 @@ export async function humanSignoff(input: Pick<UnlockInput, "ep" | "g" | "cwd" |
   const listing = unwrap(await retryRateLimited(() => listReceipts(input.ep, issue), input.readRetry));
   const l = latestByGate(issue, listing.receipts).get(gate);
   if (l === undefined) return { why: "missing" };
+  const { receipts: issueReceipts, receiptAt } = listingReceiptsWithAt(listing.receipts, issue);
   const judged = await statusOf(
     {
       input: {
@@ -600,7 +602,8 @@ export async function humanSignoff(input: Pick<UnlockInput, "ep" | "g" | "cwd" |
         cwd: input.cwd,
         issue,
         reviews: input.reviews,
-        issueReceipts: receiptsOfListing(listing.receipts, issue),
+        issueReceipts,
+        receiptAt,
         mandateActive: listing.mandateActive,
         proseCutoverAt: listing.proseCutoverAt,
       },
@@ -611,7 +614,14 @@ export async function humanSignoff(input: Pick<UnlockInput, "ep" | "g" | "cwd" |
     l,
     null,
   );
-  return { why: humanGrantGap(l, judged.status), bytes: judged.bytes };
+  return {
+    why: humanGrantGap(l, judged.status, {
+      issue,
+      expectedScope: doorSignoffScope(gate, issue),
+      proseCutoverAt: listing.proseCutoverAt,
+    }),
+    bytes: judged.bytes,
+  };
 }
 
 export async function checkUnlock(input: UnlockInput): Promise<Decision> {
@@ -713,13 +723,18 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
   const skills: NonNullable<Checking["skills"]> = {};
   // A review report counts only under a review skill the merge-base registry names, never one the PR registers.
   const reviewSkills = Object.keys(baseRegistry?.review_skills ?? {}).sort();
-  const issueReceipts = receiptsOfListing(listing.receipts, input.issue);
+  const { receipts: issueReceipts, receiptAt: issueReceiptAt } = listingReceiptsWithAt(listing.receipts, input.issue);
   const atHead: CheckInput["head"] = { headSha: head, headSource: "--head-sha", base: input.base };
   const judgeOn = (
     issue: string,
     at?: CheckInput["head"],
     requiredEffort?: GateReviewEffort,
-    extra?: { readonly issueReceipts?: ReadonlyArray<GateReceipt>; readonly mandateActive?: boolean | undefined; readonly proseCutoverAt?: string | undefined },
+    extra?: {
+      readonly issueReceipts?: ReadonlyArray<GateReceipt>;
+      readonly receiptAt?: ReadonlyMap<GateReceipt, string> | undefined;
+      readonly mandateActive?: boolean | undefined;
+      readonly proseCutoverAt?: string | undefined;
+    },
   ): Checking => ({
     input: {
       ep: input.ep,
@@ -733,7 +748,11 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
       proseCutoverAt: extra?.proseCutoverAt ?? listing.proseCutoverAt,
       ...(at !== undefined ? { head: at } : {}),
       ...(requiredEffort !== undefined ? { requiredEffort } : {}),
-      ...(extra?.issueReceipts !== undefined ? { issueReceipts: extra.issueReceipts } : issue === input.issue ? { issueReceipts } : {}),
+      ...(extra?.issueReceipts !== undefined
+        ? { issueReceipts: extra.issueReceipts, ...(extra.receiptAt !== undefined ? { receiptAt: extra.receiptAt } : {}) }
+        : issue === input.issue
+          ? { issueReceipts, receiptAt: issueReceiptAt }
+          : {}),
     },
     digests,
     fresh,
@@ -809,7 +828,11 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
       reasons.push(`governance: ${governed.join(", ")} changed in this diff with ${wider.length} wider row(s) (${summary.join("; ")})`);
       const l = latest.get(SURFACE_WIDEN);
       const judged = l === undefined ? undefined : await statusOf(judgeOn(input.issue), l, null);
-      const gap = humanGrantGap(l, judged?.status ?? "missing");
+      const gap = humanGrantGap(l, judged?.status ?? "missing", {
+        issue: input.issue,
+        expectedScope: doorSignoffScope(SURFACE_WIDEN, input.issue),
+        proseCutoverAt: listing.proseCutoverAt,
+      });
       const missed = gap === null && judged?.bytes !== undefined ? uncovered(wider, new TextDecoder().decode(judged.bytes)) : wider;
       if (missed.length > 0) reasons.push(`governance: ${missed.length} wider row(s) without a human surface-widen receipt covering them (${gap ?? "its artifact lacks them"}): ${named(missed)}`);
     } else if (governanceHuman && dirtyGoverned.length === 0) {
@@ -952,10 +975,20 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
     const ledger = surface.ledger;
     const audit = latestByGate(ledger, ledgerReceipts).get(AUDIT_GATE);
     const ttl = surface.audit_ttl ?? DEFAULT_AUDIT_TTL;
+    const ledgerDecoded = audit === undefined ? undefined : listingReceiptsWithAt(ledgerReceipts, ledger);
     const judged =
-      audit === undefined
+      audit === undefined || ledgerDecoded === undefined
         ? undefined
-        : await statusOf(judgeOn(ledger, undefined, undefined, { issueReceipts: receiptsOfListing(ledgerReceipts, ledger), mandateActive: ledgerListing?.mandateActive, proseCutoverAt: ledgerListing?.proseCutoverAt }), audit, read);
+        : await statusOf(
+            judgeOn(ledger, undefined, undefined, {
+              issueReceipts: ledgerDecoded.receipts,
+              receiptAt: ledgerDecoded.receiptAt,
+              mandateActive: ledgerListing?.mandateActive,
+              proseCutoverAt: ledgerListing?.proseCutoverAt,
+            }),
+            audit,
+            read,
+          );
     const auditMs = audit === undefined ? null : parseTimestampMs(audit.at);
     const age = auditMs === null ? Infinity : input.now.getTime() - auditMs;
     const baseline = audit === undefined ? "missing" : judged?.status !== "pass" ? "failing" : isAuditStale(age, ttl) ? "stale" : "fresh";
@@ -1057,7 +1090,11 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
 
   const signoff = latest.get(DOOR_SIGNOFF);
   const signed = signoff === undefined ? undefined : await statusOf(judgeOn(input.issue, atHead), signoff, read);
-  const grant = humanGrantGap(signoff, signed?.status ?? "missing");
+  const grant = humanGrantGap(signoff, signed?.status ?? "missing", {
+    issue: input.issue,
+    expectedScope: doorSignoffScope(input.action, input.issue),
+    proseCutoverAt: listing.proseCutoverAt,
+  });
   let held: { readonly status: string; readonly why?: string | undefined } = { status: grant ?? "pass", ...(grant === null ? {} : { why: signed?.why }) };
   if (grant === null && signoff !== undefined) {
     const b = await boundToHead(g, top, signoff.receipt.artifact, head);
