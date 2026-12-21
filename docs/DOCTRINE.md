@@ -95,8 +95,9 @@ in the JSON Schema under `x-eris-floor` as data a builder can show:
 - U3 is capped at `R1` in `ceilings`.
 - An operator's override (`resolveExecutionPolicy`, `resolveReviewMechanism` in `eris/gates-contract`) may
   pick a runtime or model and raise the profile or the review; it never lowers the profile, never
-  removes evidence a class owes, never signs a human-signed one-way door, and never drops a review
-  that a one-way door, a U2 or U3 change, or a `signoff.raise` gate needs.
+  removes evidence a class owes, never signs a human-signed one-way door, never lowers a `both`
+  review floor on a one-way door or guarded U2/U3 change, and never drops a review that a one-way
+  door, a U2 or U3 change, or a `signoff.raise` gate needs.
 - `signoff.raise` only adds gates (an empty list is refused, since it reads as a waiver), and a
   `signoff.waive` key is refused outright.
 

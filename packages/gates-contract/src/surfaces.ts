@@ -100,8 +100,57 @@ export const Ledger = Schema.String.annotate(ledgerExplained).check(
 );
 export type Ledger = typeof Ledger.Type;
 
+const SAFE_GLOB_CONTROL = /[\u0000-\u001f\u007f]/;
+
+/**
+ * Whether `glob` is a positive repo-relative surface glob: non-empty, no leading `!` or `/`,
+ * no `\` or ASCII control characters, no `..` path segment (raw or inside brace alternatives),
+ * and no leading-brace alternative starting with `!`, `/` or expanding empty before `/` or `!`.
+ */
+export function isSafeSurfaceGlob(glob: string): boolean {
+  if (glob.length === 0 || glob.startsWith("!") || glob.startsWith("/") || glob.includes("\\") || SAFE_GLOB_CONTROL.test(glob)) {
+    return false;
+  }
+  if (glob.split("/").some((seg) => seg === "..")) return false;
+  if (/(?:^|[/,{])\.\.(?:[/,}]|$)/.test(glob)) return false;
+  if (glob.startsWith("{")) {
+    let depth = 0;
+    let closeIdx = -1;
+    let hasEmptyAlt = false;
+    for (let i = 0; i < glob.length; i++) {
+      const ch = glob[i]!;
+      if (ch === "{") {
+        depth++;
+        const next = glob[i + 1];
+        if (next === "!" || next === "/") return false;
+        if (next === "," || next === "}") hasEmptyAlt = true;
+      } else if (ch === ",") {
+        const next = glob[i + 1];
+        if (next === "!" || next === "/") return false;
+        if (next === "," || next === "}") hasEmptyAlt = true;
+      } else if (ch === "}") {
+        depth--;
+        if (depth === 0) {
+          closeIdx = i;
+          break;
+        }
+      }
+    }
+    if (hasEmptyAlt && closeIdx !== -1 && (closeIdx === glob.length - 1 || glob[closeIdx + 1] === "/" || glob[closeIdx + 1] === "!")) {
+      return false;
+    }
+  }
+  return true;
+}
+
 const globDescribed = described("A repo-relative glob (*, **, ?, {a,b}) matched against changed files.");
-const GlobPattern = Schema.String.annotate(globDescribed).check(Schema.isMinLength(1, { expected: "a non-empty glob pattern" }));
+const GlobPattern = Schema.String.annotate(globDescribed)
+  .check(Schema.isMinLength(1, { expected: "a non-empty glob pattern" }))
+  .check(
+    Schema.makeFilter(isSafeSurfaceGlob, {
+      expected: "a positive repo-relative glob (no leading '!' or '/', no '\\', control characters, or '..' segments)",
+    }),
+  );
 
 const pathsExplained = explained({
   summary: "The files that belong to the surface, as repo-relative globs; a file may belong to several surfaces.",

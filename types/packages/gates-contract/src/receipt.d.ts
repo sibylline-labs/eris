@@ -73,6 +73,8 @@ export declare const GateActor: Schema.Struct<{
     readonly launched_by: Schema.optionalKey<Schema.String>;
 }>;
 export type GateActor = typeof GateActor.Type;
+/** A full 40-character hexadecimal git commit SHA (case-insensitive to match stored records and `commitBoundToHead`). */
+export declare const GIT_COMMIT_SHA: RegExp;
 /** What the gate judged: a file in a git repo at a ref, located by the repo's origin slug. */
 export declare const GateGitArtifact: Schema.TaggedStruct<"git", {
     readonly repo: Schema.String;

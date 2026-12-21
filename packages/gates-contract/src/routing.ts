@@ -15,7 +15,9 @@
  *  - The profile only rises: an override or an escalation trigger can move `spine` to `deep`, and
  *    nothing moves `deep` to `spine`.
  *  - A review is never dropped where a floor needs one: a one-way door, a U2 or U3 class, or a
- *    surface whose `signoff.raise` names a review gate resolves to a mechanism that runs it.
+ *    surface whose `signoff.raise` names a review gate resolves to a mechanism that runs it; when
+ *    the posture configures `both` for a one-way door (or guarded U2/U3 change), an override cannot
+ *    lower it to a single review or `none`.
  *  - `unlockReviewGates` only adds to a merge bar: with no `policy.review` it answers the review gates
  *    `signoff.raise` names and nothing else, so a posture written before that block keeps its bar.
  *  - Every refused part of an override is returned in `refused`, so the caller can say why.
@@ -185,7 +187,7 @@ export function resolveReviewMechanism(input: ReviewInput): ReviewResolution {
   const chosen: ReviewMechanism = configured ?? DEFAULT_REVIEW_MECHANISM;
   const asked = input.override?.review;
   const start: ReviewMechanism = asked ?? chosen;
-  const have = new Set(GATES_OF[start]);
+  const have = new Set(Object.hasOwn(GATES_OF, start) ? GATES_OF[start] : GATES_OF[DEFAULT_REVIEW_MECHANISM]);
   const reasons: string[] = [];
 
   const raised = [...new Set(raisedReviewGates(input.policy?.signoff?.raise, input.surfaces ?? []).map(baseGate))].filter((g) => !have.has(g));
@@ -194,9 +196,22 @@ export function resolveReviewMechanism(input: ReviewInput): ReviewResolution {
 
   const guarded = input.uClass !== undefined && (GATE_GUARDED_CLASSES as readonly string[]).includes(input.uClass);
   const needsOne = input.door === "one-way" ? "a one-way door" : guarded ? `a ${input.uClass} change` : undefined;
-  if (needsOne !== undefined && have.size === 0) {
-    for (const g of GATES_OF[chosen === "none" ? DEFAULT_REVIEW_MECHANISM : chosen]) have.add(g);
-    reasons.push(`${needsOne} needs a review`);
+  if (needsOne !== undefined) {
+    if (chosen === "both") {
+      const missing = GATES_OF.both.filter((g) => !have.has(g));
+      if (missing.length > 0) {
+        for (const g of missing) have.add(g);
+        reasons.push(
+          input.door === "one-way" && review?.["one-way"] === "both"
+            ? "policy.review.one-way requires both reviews for a one-way door"
+            : `policy.review requires both reviews for ${needsOne}`,
+        );
+      }
+    } else if (have.size === 0) {
+      const fallback = chosen === "none" || !Object.hasOwn(GATES_OF, chosen) ? DEFAULT_REVIEW_MECHANISM : chosen;
+      for (const g of GATES_OF[fallback]) have.add(g);
+      reasons.push(`${needsOne} needs a review`);
+    }
   }
 
   const mechanism = mechanismFor(have);

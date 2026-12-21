@@ -33,6 +33,12 @@ export type ChangeBudget = typeof ChangeBudget.Type;
 /** The issue that holds a surface's audit baseline and unlocked-action receipts, so a surface-wide baseline and change budget live on one issue. */
 export declare const Ledger: Schema.String;
 export type Ledger = typeof Ledger.Type;
+/**
+ * Whether `glob` is a positive repo-relative surface glob: non-empty, no leading `!` or `/`,
+ * no `\` or ASCII control characters, no `..` path segment (raw or inside brace alternatives),
+ * and no leading-brace alternative starting with `!`, `/` or expanding empty before `/` or `!`.
+ */
+export declare function isSafeSurfaceGlob(glob: string): boolean;
 export declare const SurfaceEntry: Schema.Struct<{
     readonly paths: Schema.NonEmptyArray<Schema.String>;
     readonly class_taxonomy: Schema.optionalKey<Schema.String>;

@@ -366,10 +366,13 @@ human, against `.claude/surfaces.yml` at the merge-base of `--base` (default `or
   `define-future` history and guarded `U2`/`U3` classes remain monotonic. An unreadable or invalid doctrine
   (or one with no active posture) fails closed on two-way surface crossings and governance diffs as well.
 - `--announce` records idempotent `unlocked-<action>` receipts on each crossed ledger (and on the
-  issue itself) using a deterministic comment id derived from `(ledger, action, head, baseline)`
-  (with 40-hex SHAs normalized to lowercase), re-reading each distinct ledger's lock state, decoded
-  records, and change budget before writing (refusing with zero writes if locked or exhausted on any
-  unannounced surface) and refreshing the cached listing after each write.
+  issue itself, unless a crossed, door-reached, or governed surface uses the issue as its ledger)
+  using a deterministic comment id derived from `(ledger, action, head, baseline)` (with 40-hex SHAs
+  normalized to lowercase), re-reading each distinct crossed, door-reached, and governed surface
+  ledger's lock state, decoded records, and (for crossed surfaces) change budget before writing
+  (refusing with zero writes if locked or exhausted on any unannounced surface), refreshing each
+  crossed ledger after its write, and re-reading door-reached and governed surface locks after
+  writes before returning `unlocked`.
 - `--pr <N>` resolves PR `#<N>`'s head commit through `gh` against the checkout's `origin` remote and
   refuses (`gate-unlock-unresolved`, exit 3) if `gh` fails, `--head-sha` disagrees, or `HEAD` is
   neither the PR head nor the clean two-parent merge of `--base` and the PR head — so running from an

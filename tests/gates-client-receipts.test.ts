@@ -439,6 +439,8 @@ describe("decodePayload", () => {
   // admits: boundary-io: every receipt version another build stores must decode here, or check reads it as an undecodable marker and the gate as missing; observed at the decoded receipt.
   it.each([
     ["a v2 git artifact with a carried copy", "v2", receiptV2({ artifact: { _tag: "git", repo: "o/r", ref: "main", commit: "f".repeat(40), path: "p.md", sha256: sha256Hex("p"), copy: { encoding: "gzip+base64", content: "H4sI", bytes: 1 } } }), "gate-receipt@v2"],
+    ["a v2 git artifact with an uppercase 40-hex commit", "v2", receiptV2({ artifact: { _tag: "git", repo: "o/r", ref: "main", commit: "F".repeat(40), path: "p.md", sha256: sha256Hex("p") } }), "gate-receipt@v2"],
+    ["a v2 git artifact without commit (legacy record)", "v2", receiptV2({ artifact: { _tag: "git", repo: "o/r", ref: "main", path: "p.md", sha256: sha256Hex("p") } }), "gate-receipt@v2"],
     ["a v3 mandate-stamped SKIPPED", "v2", receiptV2({ schema: "gate-receipt@v3", verdict: "SKIPPED", reason: "not needed here at all", mandate: stamp }), "gate-receipt@v3"],
     ["a v2 with review-report evidence", "v2", receiptV2({ evidence: [{ kind: "review-report", report, sha256: reviewReportDigest(report) }] }), "gate-receipt@v2"],
     ["a v2 with a key the contract does not name", "v2", receiptV2({ future_field: 1 }), "gate-receipt@v2"],
@@ -448,10 +450,16 @@ describe("decodePayload", () => {
     expect(d.kind === "receipt" ? d.receipt.schema : d.kind).toBe(schema);
   });
 
-  // admits: boundary-io: a review report that declares its own verdict, or a v3 with a malformed stamp, must not decode as a receipt (it would be judged), observed at the decode result.
+  // admits: boundary-io: a review report that declares its own verdict, a v3 with a malformed stamp, or a git artifact carrying a non-40-hex commit must not decode as a receipt, observed at the decode result.
   it.each([
     ["a review report carrying a verdict", receiptV2({ evidence: [{ kind: "review-report", report: { ...report, verdict: "PASS" }, sha256: "x" }] })],
     ["a v3 whose mandate scope is not canonical", receiptV2({ schema: "gate-receipt@v3", verdict: "SKIPPED", mandate: { ...stamp, scope: "sr:us:mandate:gate:skip?issue=ABC-1&gate=e2e" } })],
+    ["a git artifact with symbolic HEAD commit", receiptV2({ artifact: { _tag: "git", repo: "o/r", ref: "main", commit: "HEAD", path: "p.md", sha256: sha256Hex("p") } })],
+    ["a git artifact with a short 12-hex commit", receiptV2({ artifact: { _tag: "git", repo: "o/r", ref: "main", commit: "a".repeat(12), path: "p.md", sha256: sha256Hex("p") } })],
+    ["a git artifact with an option-like commit", receiptV2({ artifact: { _tag: "git", repo: "o/r", ref: "main", commit: "--all", path: "p.md", sha256: sha256Hex("p") } })],
+    ["a git artifact with a 41-hex commit", receiptV2({ artifact: { _tag: "git", repo: "o/r", ref: "main", commit: "f".repeat(41), path: "p.md", sha256: sha256Hex("p") } })],
+    ["a git artifact with non-hex 40-char commit", receiptV2({ artifact: { _tag: "git", repo: "o/r", ref: "main", commit: "g".repeat(40), path: "p.md", sha256: sha256Hex("p") } })],
+    ["a git artifact with an empty commit", receiptV2({ artifact: { _tag: "git", repo: "o/r", ref: "main", commit: "", path: "p.md", sha256: sha256Hex("p") } })],
   ])("refuses %s", (_, payload) => {
     expect(decodePayload("v2", payload).kind).toBe("invalid");
   });

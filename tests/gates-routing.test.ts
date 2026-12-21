@@ -74,7 +74,9 @@ describe("resolveExecutionPolicy and resolveReviewMechanism: overrides never low
 
                 const review = resolveReviewMechanism({ policy, door, uClass, surfaces: ["accounts"], override });
                 const guarded = door === "one-way" || uClass === "U2" || uClass === "U3";
+                const configuredReview = door === "one-way" ? (policy.review?.["one-way"] ?? policy.review?.mechanism) : policy.review?.mechanism;
                 if (guarded) expect({ at, mechanism: review.mechanism }).not.toEqual({ at, mechanism: "none" });
+                if (guarded && configuredReview === "both") expect({ at, mechanism: review.mechanism }).toEqual({ at, mechanism: "both" });
                 if (policy.signoff?.raise !== undefined) expect({ at, linear: review.gates.includes("linear-review") }).toEqual({ at, linear: true });
                 if (override.review !== undefined && review.mechanism !== override.review) expect(review.refused.map((r) => r.field)).toEqual(["review"]);
               }
@@ -108,6 +110,54 @@ describe("resolveExecutionPolicy and resolveReviewMechanism: overrides never low
     expect(resolveReviewMechanism({ policy: POSTURES["business-as-usual"], door: "two-way", surfaces: ["anything"], override: { review: "none" } }).mechanism).toBe("linear-review");
     expect(resolveReviewMechanism({ policy: null, door: "two-way" })).toMatchObject({ mechanism: "adversarial-review", source: "default" });
     for (const m of REVIEW_MECHANISMS) expect(resolveReviewMechanism({ policy: {}, door: "two-way", override: { review: m } }).mechanism).toBe(m);
+  });
+
+  // admits: algorithmic: policy.review["one-way"]: "both" (and mechanism: "both" on guarded doors) sets a two-review floor that no operator override may lower; a value-level lattice check no type enforces.
+  it("refuses operator overrides that lower a one-way or guarded 'both' review floor", () => {
+    const oneWayBoth: RoutingDoctrine = { review: { mechanism: "adversarial-review", "one-way": "both" } };
+    for (const asked of ["linear-review", "adversarial-review", "none"] as const) {
+      const r = resolveReviewMechanism({ policy: oneWayBoth, door: "one-way", surfaces: [], override: { review: asked } });
+      expect(r.mechanism).toBe("both");
+      expect(r.gates).toEqual(["adversarial-review", "linear-review"]);
+      expect(r.source).toStartWith("floor: ");
+      expect(r.refused).toEqual([
+        { field: "review", asked, kept: "both", why: "policy.review.one-way requires both reviews for a one-way door" },
+      ]);
+    }
+    const bauNone = resolveReviewMechanism({ policy: POSTURES["business-as-usual"], door: "one-way", surfaces: ["auth"], override: { review: "none" } });
+    expect(bauNone).toMatchObject({
+      mechanism: "both",
+      gates: ["adversarial-review", "linear-review"],
+      refused: [{ field: "review", asked: "none", kept: "both" }],
+    });
+
+    // mechanism: "both" holds on one-way and guarded U2/U3 changes, but remains overridable on unguarded two-way changes.
+    const mechBoth: RoutingDoctrine = { review: { mechanism: "both" } };
+    expect(resolveReviewMechanism({ policy: mechBoth, door: "one-way", surfaces: [], override: { review: "linear-review" } })).toMatchObject({
+      mechanism: "both",
+      refused: [{ field: "review", asked: "linear-review", kept: "both" }],
+    });
+    expect(resolveReviewMechanism({ policy: mechBoth, door: "two-way", uClass: "U2", surfaces: [], override: { review: "adversarial-review" } })).toMatchObject({
+      mechanism: "both",
+      refused: [{ field: "review", asked: "adversarial-review", kept: "both" }],
+    });
+    expect(resolveReviewMechanism({ policy: mechBoth, door: "two-way", uClass: "U0", surfaces: [], override: { review: "linear-review" } })).toMatchObject({
+      mechanism: "linear-review",
+      source: "override",
+      refused: [],
+    });
+
+    // Choosing among equal single reviews remains allowed when one-way configures one review.
+    const singleOneWay: RoutingDoctrine = { review: { "one-way": "adversarial-review" } };
+    expect(resolveReviewMechanism({ policy: singleOneWay, door: "one-way", surfaces: [], override: { review: "linear-review" } })).toMatchObject({
+      mechanism: "linear-review",
+      source: "override",
+      refused: [],
+    });
+    expect(resolveReviewMechanism({ policy: singleOneWay, door: "one-way", surfaces: [], override: { review: "none" } })).toMatchObject({
+      mechanism: "adversarial-review",
+      refused: [{ field: "review", asked: "none", kept: "adversarial-review" }],
+    });
   });
 });
 

@@ -22,6 +22,7 @@ import {
   EFFORTS,
   type FileState,
   inSkillDir,
+  isSafeSurfaceGlob,
   type MonotoneScope,
   type MonotoneSide,
   type MonotoneSignoff,
@@ -62,14 +63,6 @@ export {
 };
 
 export type Signoff = MonotoneSignoff;
-
-const SAFE_GLOB_CONTROL = /[\u0000-\u001f\u007f]/;
-
-/** Positive repo-relative glob: non-empty, no leading `!` or `/`, no `\` or control chars, no `..` segment. */
-function isSafeSurfaceGlob(glob: string): boolean {
-  if (glob.length === 0 || glob.startsWith("!") || glob.startsWith("/") || glob.includes("\\") || SAFE_GLOB_CONTROL.test(glob)) return false;
-  return glob.split("/").every((seg) => seg !== "..");
-}
 
 const ttlHours = (ttl: string): number => {
   if (!AUDIT_TTL.test(ttl)) return NaN;

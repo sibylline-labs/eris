@@ -483,6 +483,202 @@ describe("gate check --unlock", () => {
     }
   });
 
+  // admits: integration: announceUnlocked must re-read reachOnly and governedSurfaces ledgers before writing and after writes before returning recorded, and never spend a lock-only surface's ledger budget.
+  it("re-reads reachOnly and governedSurfaces locks inside announceUnlocked pre-write and post-write", async () => {
+    const REACH_LEDGER = "ABC-91";
+    const GOV_LEDGER = "ABC-92";
+    const DOOR = "srn:door:widgets-api/public";
+
+    // 1. Mid-flight lock on a reachOnly surface (with no crossed path surfaces) between checkUnlock's readLock and announceUnlocked's pre-write re-read.
+    const reachRepo = join(sandbox, "reach-lock-race");
+    mkdirSync(join(reachRepo, ".claude"), { recursive: true });
+    mkdirSync(join(reachRepo, "src", "auth"), { recursive: true });
+    mkdirSync(join(reachRepo, "src", "other"), { recursive: true });
+    git(reachRepo, ["init", "-b", "main"]);
+    git(reachRepo, ["remote", "add", "origin", "https://github.com/acme/widgets.git"]);
+    writeFileSync(
+      join(reachRepo, ".claude", "surfaces.yml"),
+      `surfaces:\n  auth:\n    paths: ["src/auth/**"]\n    ledger: ${REACH_LEDGER}\n    entrypoints: [${DOOR}]\n    one_way_unlock:\n      merge: [posture-check]\n`,
+    );
+    writeFileSync(join(reachRepo, "src", "auth", "login.ts"), "export const a = 1;\n");
+    writeFileSync(join(reachRepo, "src", "other", "svc.ts"), "export const b = 1;\n");
+    git(reachRepo, ["add", "."]);
+    git(reachRepo, ["commit", "-m", "base"]);
+    git(reachRepo, ["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    const reachBase = git(reachRepo, ["rev-parse", "HEAD"]);
+    git(reachRepo, ["checkout", "-b", "feat"]);
+    writeFileSync(join(reachRepo, "src", "other", "svc.ts"), "export const b = 2;\n");
+    git(reachRepo, ["add", "src/other/svc.ts"]);
+    git(reachRepo, ["commit", "-m", "touch behind door"]);
+    git(reachRepo, ["update-ref", "refs/remotes/origin/feat", "HEAD"]);
+    const reachHead = git(reachRepo, ["rev-parse", "HEAD"]);
+    const reachDoctrine = join(sandbox, "reach-lock-doctrine.md");
+    writeFileSync(reachDoctrine, DOCTRINE_UNLOCK_ON);
+    const reachRegArt = { _tag: "git", repo: "acme/widgets", ref: "feat", commit: reachHead, path: ".claude/surfaces.yml", sha256: sha256Hex(readFileSync(join(reachRepo, ".claude", "surfaces.yml"))) };
+    const reachSvcArt = { _tag: "git", repo: "acme/widgets", ref: "feat", commit: reachHead, path: "src/other/svc.ts", sha256: sha256Hex(readFileSync(join(reachRepo, "src", "other", "svc.ts"))) };
+
+    store = {};
+    clock = 0;
+    seedReceipt(ISSUE, "posture-check", reachSvcArt);
+    let reachReads = 0;
+    onReceiptRead = (issue) => {
+      if (issue === REACH_LEDGER) {
+        reachReads++;
+        // First read is checkUnlock's readLock; second read is announceUnlocked's pre-write re-read.
+        if (reachReads === 2) {
+          seedReceipt(REACH_LEDGER, "surface-lock", reachRegArt, {
+            authorized: "Ada asked: freeze reached surface",
+            evidence: [{ kind: "text", content: "locked auth: reached freeze", sha256: sha256Hex("locked auth: reached freeze") }],
+          });
+        }
+      }
+    };
+    const reachLocked = await runGate(
+      ["check", "--issue", ISSUE, "--unlock", "merge", "--base", reachBase, "--announce", "--doctrine", reachDoctrine],
+      { changeImpact: async () => ({ ingress: [], refusals: [], doors: [{ id: DOOR, reaches: "srn:service:widgets-db (src/other/svc.ts)" }] }) },
+      { cwd: reachRepo },
+    );
+    onReceiptRead = undefined;
+    expect(reachLocked.code).toBe(3);
+    expect(reachLocked.err).toContain("auth: locked while the announcement was being recorded; nothing was recorded");
+    expect((store[ISSUE] ?? []).filter((r) => r.payload.gate === "unlocked-merge").length).toBe(0);
+    expect((store[REACH_LEDGER] ?? []).filter((r) => r.payload.gate === "unlocked-merge").length).toBe(0);
+
+    // When reachOnly stays open, --announce records on ISSUE with surface: auth and spends zero budget on REACH_LEDGER.
+    store = {};
+    clock = 0;
+    seedReceipt(ISSUE, "posture-check", reachSvcArt);
+    const reachOpen = await runGate(
+      ["check", "--issue", ISSUE, "--unlock", "merge", "--base", reachBase, "--announce", "--doctrine", reachDoctrine],
+      { changeImpact: async () => ({ ingress: [], refusals: [], doors: [{ id: DOOR, reaches: "srn:service:widgets-db (src/other/svc.ts)" }] }) },
+      { cwd: reachRepo },
+    );
+    expect(reachOpen.code).toBe(0);
+    expect(reachOpen.out).toContain("@unlock\tunlocked\tmerge\n");
+    expect((store[REACH_LEDGER] ?? []).filter((r) => r.payload.gate === "unlocked-merge").length).toBe(0);
+    const issueAnn = (store[ISSUE] ?? []).filter((r) => r.payload.gate === "unlocked-merge");
+    expect(issueAnn.length).toBe(1);
+    expect((issueAnn[0]!.payload.evidence as Array<{ content: string }>)[0]!.content).toContain("surface: auth");
+
+    // 2. Mid-flight lock on a governedSurfaces surface (strictly tighter governance edit alongside path-crossed auth edit).
+    const govRepo = join(sandbox, "gov-lock-race");
+    mkdirSync(join(govRepo, ".claude"), { recursive: true });
+    mkdirSync(join(govRepo, "src", "auth"), { recursive: true });
+    mkdirSync(join(govRepo, "src", "secrets"), { recursive: true });
+    git(govRepo, ["init", "-b", "main"]);
+    git(govRepo, ["remote", "add", "origin", "https://github.com/acme/widgets.git"]);
+    writeFileSync(
+      join(govRepo, ".claude", "surfaces.yml"),
+      `surfaces:\n  auth:\n    paths: ["src/auth/**"]\n    ledger: ${LEDGER}\n    change_budget: 2\n    one_way_unlock:\n      merge: [posture-check]\n  secrets:\n    paths: ["src/secrets/**"]\n    ledger: ${GOV_LEDGER}\n    change_budget: 2\n`,
+    );
+    writeFileSync(join(govRepo, "src", "auth", "login.ts"), "export const a = 1;\n");
+    writeFileSync(join(govRepo, "src", "secrets", "k.ts"), "export const k = 1;\n");
+    git(govRepo, ["add", "."]);
+    git(govRepo, ["commit", "-m", "base"]);
+    git(govRepo, ["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    const govBase = git(govRepo, ["rev-parse", "HEAD"]);
+    git(govRepo, ["checkout", "-b", "feat"]);
+    // Touch auth code AND strictly tighten secrets surface (add extra path glob) so secrets is in governedSurfaces.
+    writeFileSync(join(govRepo, "src", "auth", "login.ts"), "export const a = 2;\n");
+    writeFileSync(
+      join(govRepo, ".claude", "surfaces.yml"),
+      `surfaces:\n  auth:\n    paths: ["src/auth/**"]\n    ledger: ${LEDGER}\n    change_budget: 2\n    one_way_unlock:\n      merge: [posture-check]\n  secrets:\n    paths: ["src/secrets/**", "src/tokens/**"]\n    ledger: ${GOV_LEDGER}\n    change_budget: 2\n`,
+    );
+    git(govRepo, ["add", "."]);
+    git(govRepo, ["commit", "-m", "touch auth and tighten secrets"]);
+    git(govRepo, ["update-ref", "refs/remotes/origin/feat", "HEAD"]);
+    const govHead = git(govRepo, ["rev-parse", "HEAD"]);
+    const govRegArt = { _tag: "git", repo: "acme/widgets", ref: "feat", commit: govHead, path: ".claude/surfaces.yml", sha256: sha256Hex(readFileSync(join(govRepo, ".claude", "surfaces.yml"))) };
+    const govAuthArt = { _tag: "git", repo: "acme/widgets", ref: "feat", commit: govHead, path: "src/auth/login.ts", sha256: sha256Hex(readFileSync(join(govRepo, "src", "auth", "login.ts"))) };
+
+    store = {};
+    clock = 0;
+    seedReceipt(LEDGER, "audit-surfaces", govRegArt);
+    seedReceipt(ISSUE, "posture-check", govAuthArt);
+    let govReads = 0;
+    onReceiptRead = (issue) => {
+      if (issue === GOV_LEDGER) {
+        govReads++;
+        // First read is checkUnlock's readLock; second read is announceUnlocked's pre-write re-read.
+        if (govReads === 2) {
+          seedReceipt(GOV_LEDGER, "surface-lock", govRegArt, {
+            authorized: "Ada asked: freeze governed surface",
+            evidence: [{ kind: "text", content: "locked secrets: governed freeze", sha256: sha256Hex("locked secrets: governed freeze") }],
+          });
+        }
+      }
+    };
+    const govPreLocked = await runGate(
+      ["check", "--issue", ISSUE, "--unlock", "merge", "--base", govBase, "--announce", "--doctrine", reachDoctrine],
+      {},
+      { cwd: govRepo },
+    );
+    onReceiptRead = undefined;
+    expect(govPreLocked.code).toBe(3);
+    expect(govPreLocked.err).toContain("secrets: locked while the announcement was being recorded; nothing was recorded");
+    expect((store[LEDGER] ?? []).filter((r) => r.payload.gate === "unlocked-merge").length).toBe(0);
+    expect((store[ISSUE] ?? []).filter((r) => r.payload.gate === "unlocked-merge").length).toBe(0);
+
+    // 3. Post-write lock on governedSurfaces (locked after auth ledger write, before ISSUE announcement) aborts with partial: true.
+    store = {};
+    clock = 0;
+    seedReceipt(LEDGER, "audit-surfaces", govRegArt);
+    seedReceipt(ISSUE, "posture-check", govAuthArt);
+    let govPostReads = 0;
+    onReceiptRead = (issue) => {
+      if (issue === GOV_LEDGER) {
+        govPostReads++;
+        // 1: checkUnlock readLock; 2: announceUnlocked pre-write; 3: post-ledger-write re-read before ISSUE announcement.
+        if (govPostReads === 3) {
+          seedReceipt(GOV_LEDGER, "surface-lock", govRegArt, {
+            authorized: "Ada asked: post-write freeze",
+            evidence: [{ kind: "text", content: "locked secrets: post-write freeze", sha256: sha256Hex("locked secrets: post-write freeze") }],
+          });
+        }
+      }
+    };
+    const govPostLocked = await runGate(
+      ["check", "--issue", ISSUE, "--unlock", "merge", "--base", govBase, "--announce", "--doctrine", reachDoctrine],
+      {},
+      { cwd: govRepo },
+    );
+    onReceiptRead = undefined;
+    expect(govPostLocked.code).toBe(3);
+    expect(govPostLocked.err).toContain("secrets: locked while the announcement was being recorded; announcement aborted after recording earlier surface(s)");
+    expect((store[LEDGER] ?? []).filter((r) => r.payload.gate === "unlocked-merge").length).toBe(1);
+    expect((store[ISSUE] ?? []).filter((r) => r.payload.gate === "unlocked-merge").length).toBe(0);
+
+    // 4. Direct announceUnlocked guard: when a lock-only surface's ledger equals input.issue, no unlocked-merge is written to it.
+    store = {};
+    clock = 0;
+    const ep = gatesEndpoint(`http://127.0.0.1:${server.port}`, LOGIN);
+    expect(ep.ok).toBe(true);
+    if (ep.ok) {
+      const res = await announceUnlocked({
+        ep: ep.value,
+        action: "merge",
+        issue: REACH_LEDGER,
+        head: reachHead,
+        surfaces: [],
+        lockSurfaces: [{ name: "auth", ledger: REACH_LEDGER }],
+        bar: [],
+        posture: "auto@test",
+        registryFile: join(reachRepo, ".claude", "surfaces.yml"),
+        actor: "session:announcer",
+        cwd: reachRepo,
+        top: reachRepo,
+        g: liveGit({ PATH: process.env.PATH, HOME: home, GIT_CEILING_DIRECTORIES: sandbox }),
+        now: new Date("2026-11-17T12:00:00.000Z"),
+        readRetry: { delaysMs: [], maxWaitMs: 0, sleep: async () => {}, jitter: () => 0 },
+        writeRetry: { delaysMs: [], maxWaitMs: 0, sleep: async () => {}, jitter: () => 0 },
+        out: () => {},
+        warn: () => {},
+      });
+      expect(res).toEqual({ kind: "recorded" });
+      expect((store[REACH_LEDGER] ?? []).filter((r) => r.payload.gate === "unlocked-merge").length).toBe(0);
+    }
+  });
+
   // admits: non-canonical class_taxonomy spellings bypass path matching and fail git show; schema decode must reject them before any unlock or lint run.
   it("rejects non-canonical class_taxonomy paths at schema decode", () => {
     const withTax = (tax: string) =>
@@ -491,6 +687,33 @@ describe("gate check --unlock", () => {
     for (const bad of ["./docs/vocab.md", "docs//vocab.md", "docs/x/../vocab.md", "/docs/vocab.md", "docs/vocab.md/", "docs\\vocab.md"]) {
       const res = validateSurfacesYaml(withTax(bad));
       expect(res.ok).toBe(false);
+    }
+  });
+
+  // admits: boundary-io: untrusted YAML surfaces registries cross validateSurfacesYaml; unsafe globs (!, leading /, \, control chars, .., or brace-hidden variants) must fail closed at schema decode.
+  it("rejects unsafe surface path globs at schema decode", () => {
+    const withGlob = (glob: string) => `surfaces:\n  auth:\n    paths:\n      - ${JSON.stringify(glob)}\n`;
+    for (const good of ["src/auth/**", "src/{auth,sessions}/**/*.{ts,tsx}", "foo..bar.ts", "{src,lib}/auth/**"]) {
+      expect(validateSurfacesYaml(withGlob(good)).ok, good).toBe(true);
+    }
+    for (const bad of [
+      "!src/auth/**",
+      "/src/auth/**",
+      "src\\auth\\**",
+      "../escape/**",
+      "src/../auth/**",
+      "src/..",
+      "..",
+      "src/{..,a}/**",
+      "{!src,lib}/auth/**",
+      "{/etc,src}/auth/**",
+      "{,src}/auth/**",
+      "{src,}/auth/**",
+      "{,src}",
+      "src/auth/\nfoo",
+      "src/auth/\0foo",
+    ]) {
+      expect(validateSurfacesYaml(withGlob(bad)).ok, bad).toBe(false);
     }
   });
 
