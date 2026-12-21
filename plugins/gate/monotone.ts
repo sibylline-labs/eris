@@ -8,6 +8,7 @@
 import { lstatSync, readFileSync, readlinkSync } from "node:fs";
 import { join, posix } from "node:path";
 import {
+  AUDIT_TTL,
   CLASS_HEADING,
   classIds,
   classifyClasses,
@@ -70,18 +71,25 @@ function isSafeSurfaceGlob(glob: string): boolean {
   return glob.split("/").every((seg) => seg !== "..");
 }
 
-const ttlHours = (ttl: string): number => Number(ttl.slice(0, -1)) * (ttl.endsWith("d") ? 24 : 1);
+const ttlHours = (ttl: string): number => {
+  if (!AUDIT_TTL.test(ttl)) return NaN;
+  const ms = Number(ttl.slice(0, -1)) * (ttl.endsWith("d") ? 86_400_000 : 3_600_000);
+  return Number.isSafeInteger(ms) && ms > 0 ? ms / 3_600_000 : NaN;
+};
 
 /** A newly added surface qualifies as strictly tighter only when it keeps one-way actions human-signed and thresholds at or tighter than defaults. */
 function isStrictlyTighterAddedSurface(spec: SurfaceEntry | undefined): boolean {
   if (spec === undefined) return false;
   const u = spec.one_way_unlock;
-  if (u !== undefined && (u.merge !== undefined || u.deploy !== undefined || u.effect !== undefined)) return false;
+  if (u !== undefined && Object.values(u).some((v) => v !== undefined)) return false;
   if (spec.ledger !== undefined) return false;
   if ((spec.severity_floor ?? DEFAULT_SEVERITY_FLOOR) !== DEFAULT_SEVERITY_FLOOR) return false;
-  if (ttlHours(spec.audit_ttl ?? DEFAULT_AUDIT_TTL) > ttlHours(DEFAULT_AUDIT_TTL)) return false;
-  if ((spec.change_budget ?? DEFAULT_CHANGE_BUDGET) > DEFAULT_CHANGE_BUDGET) return false;
-  return spec.paths.every(isSafeSurfaceGlob);
+  const addedTtl = ttlHours(spec.audit_ttl ?? DEFAULT_AUDIT_TTL);
+  const defaultTtl = ttlHours(DEFAULT_AUDIT_TTL);
+  if (!Number.isFinite(addedTtl) || !Number.isFinite(defaultTtl) || addedTtl > defaultTtl) return false;
+  const budget = spec.change_budget ?? DEFAULT_CHANGE_BUDGET;
+  if (!Number.isInteger(budget) || budget < 1 || budget > DEFAULT_CHANGE_BUDGET) return false;
+  return spec.paths.length > 0 && spec.paths.every(isSafeSurfaceGlob);
 }
 
 /** A newly created vocabulary or checklist qualifies as strictly tighter only when it carries valid class headings (no empty or non-class top headings). */
@@ -128,13 +136,11 @@ export function isStrictlyTighterGovernance(rows: ReadonlyArray<Dim>, sides?: Pi
   return true;
 }
 
-/** Every path committed between `fromRev` and `toRev` (deletes and both sides of a rename), or null when git failed. */
+/** Every path committed between `fromRev` and `toRev` (deletes, submodules, and both sides of a rename), or null when git failed. */
 export async function changedBetween(g: Git, top: string, fromRev: string, toRev: string): Promise<string[] | null> {
-  const r = await run(g, top, ["-c", "core.quotePath=false", "diff", "--name-only", "--no-renames", "-z", "--no-ext-diff", "--ignore-submodules=all", fromRev, toRev, "--"]);
+  const r = await run(g, top, ["-c", "core.quotePath=false", "diff", "--name-only", "--no-renames", "-z", "--no-ext-diff", fromRev, toRev, "--"]);
   return ok(r) ? r.stdout.toString("utf8").split("\0").filter((p) => p !== "") : null;
 }
-
-const ABSENT: FileState = { kind: "absent" };
 
 function unresolved(what: string, fix: string): never {
   return precondition("gate-monotone-unresolved", what, fix);
@@ -240,20 +246,26 @@ export async function assertRegularGovernanceTree(
     const ls = await run(g, top, ["ls-tree", "-z", rev, "--", ...exact]);
     if (!ok(ls)) return unresolved(`git ls-tree ${rev} failed`, "Re-run; check 'git ls-tree' works in this checkout.");
     for (const rec of ls.stdout.toString("utf8").split("\0")) {
-      if (!rec.startsWith("120000 ")) continue;
+      if (!rec.startsWith("120000 ") && !rec.startsWith("160000 ")) continue;
       const tab = rec.indexOf("\t");
       const path = tab === -1 ? rec : rec.slice(tab + 1);
-      surfacesInvalid(`${path} (${label})`, "a symlink; governance paths and their parent directories must not be symlinks");
+      surfacesInvalid(
+        `${path} (${label})`,
+        rec.startsWith("160000 ") ? "a gitlink/submodule; governance paths and their parent directories must be regular files/directories" : "a symlink; governance paths and their parent directories must not be symlinks",
+      );
     }
   }
   for (const name of skills) {
     const ls = await run(g, top, ["ls-tree", "-r", "-z", rev, "--", `skills/${name}`]);
     if (!ok(ls)) return unresolved(`git ls-tree -r ${rev} -- skills/${name} failed`, "Re-run; check 'git ls-tree' works in this checkout.");
     for (const rec of ls.stdout.toString("utf8").split("\0")) {
-      if (!rec.startsWith("120000 ")) continue;
+      if (!rec.startsWith("120000 ") && !rec.startsWith("160000 ")) continue;
       const tab = rec.indexOf("\t");
       const path = tab === -1 ? rec : rec.slice(tab + 1);
-      surfacesInvalid(`${path} (${label})`, "a symlink inside a registered review skill; skill files must be regular files");
+      surfacesInvalid(
+        `${path} (${label})`,
+        rec.startsWith("160000 ") ? "a gitlink/submodule inside a registered review skill; skill files must be regular files" : "a symlink inside a registered review skill; skill files must be regular files",
+      );
     }
   }
 }
@@ -299,10 +311,12 @@ async function assertRegularRatchetAncestors(g: Git, top: string, rev: string | 
     const ls = await run(g, top, ["ls-tree", "-z", rev, "--", ...sorted]);
     if (!ok(ls)) return unresolved(`git ls-tree ${rev} failed`, "Re-run; check 'git ls-tree' works in this checkout.");
     for (const rec of ls.stdout.toString("utf8").split("\0")) {
-      if (!rec.startsWith("120000 ")) continue;
+      if (!rec.startsWith("120000 ") && !rec.startsWith("160000 ")) continue;
       const tab = rec.indexOf("\t");
       const path = tab === -1 ? rec : rec.slice(tab + 1);
-      ratchetInvalid(`${path} (${label}) is a symlink; ratchet ancestor directories must not be symlinks`);
+      ratchetInvalid(
+        `${path} (${label}) is a ${rec.startsWith("160000 ") ? "gitlink/submodule" : "symlink"}; ratchet ancestor directories must not be symlinks or submodules`,
+      );
     }
     return;
   }
@@ -346,11 +360,12 @@ export async function readMonotoneSides(input: {
   };
   const atRevBytes = async (rev: string, path: string): Promise<{ readonly kind: "absent" } | { readonly kind: "symlink"; readonly target: string } | { readonly kind: "bytes"; readonly bytes: Buffer }> => {
     const norm = canonicalGitPath(path);
-    if (norm === null) return { kind: "absent" };
+    if (norm === null) return surfacesInvalid(path, "must be a repo-relative path inside the checkout");
     const ls = await run(g, top, ["ls-tree", "-z", rev, "--", norm]);
     if (!ok(ls)) return failed(`git ls-tree ${rev} -- ${norm} failed`);
     const entry = ls.stdout.toString("utf8").split("\0")[0] ?? "";
-    if (entry === "" || !entry.includes(" blob ")) return { kind: "absent" };
+    if (entry === "") return { kind: "absent" };
+    if (!entry.includes(" blob ")) return failed(`${norm} (${rev}) is not a regular file`);
     const shownBlob = await run(g, top, ["show", `${rev}:${norm}`]);
     if (!ok(shownBlob)) return failed(`git show ${rev}:${norm} failed`);
     return entry.startsWith("120000 ") ? { kind: "symlink", target: shownBlob.stdout.toString("utf8") } : { kind: "bytes", bytes: shownBlob.stdout };
@@ -360,21 +375,41 @@ export async function readMonotoneSides(input: {
     return r.kind === "bytes" ? { kind: "text", text: r.bytes.toString("utf8") } : r;
   };
   const atBase = (path: string): Promise<FileState> => atRev(fork, path);
-  const atWorktree = (path: string): FileState => {
-    const abs = join(top, path);
+  const atWorktreeBytes = (path: string): { readonly kind: "absent" } | { readonly kind: "symlink"; readonly target: string } | { readonly kind: "bytes"; readonly bytes: Buffer } => {
+    const norm = canonicalGitPath(path);
+    if (norm === null) return surfacesInvalid(path, "must be a repo-relative path inside the checkout");
+    const abs = join(top, norm);
+    let st: ReturnType<typeof lstatSync>;
     try {
-      const st = lstatSync(abs);
-      if (st.isSymbolicLink()) return { kind: "symlink", target: readlinkSync(abs) };
-      if (!st.isFile()) return ABSENT;
+      st = lstatSync(abs);
     } catch (e) {
-      if (isMissingFsError(e)) return ABSENT;
-      return failed(`cannot stat ${path} (working tree): ${e instanceof Error ? e.message : String(e)}`);
+      if (isMissingFsError(e)) return { kind: "absent" };
+      return failed(`cannot stat ${norm} (working tree): ${e instanceof Error ? e.message : String(e)}`);
     }
-    return { kind: "text", text: readFileSync(abs, "utf8") };
+    if (st.isSymbolicLink()) {
+      try {
+        return { kind: "symlink", target: readlinkSync(abs) };
+      } catch (e) {
+        if (isMissingFsError(e)) return { kind: "absent" };
+        return failed(`cannot read symlink ${norm} (working tree): ${e instanceof Error ? e.message : String(e)}`);
+      }
+    }
+    if (!st.isFile()) return failed(`${norm} (working tree) is not a regular file`);
+    try {
+      return { kind: "bytes", bytes: readFileSync(abs) };
+    } catch (e) {
+      if (isMissingFsError(e)) return { kind: "absent" };
+      return failed(`cannot read ${norm} (working tree): ${e instanceof Error ? e.message : String(e)}`);
+    }
+  };
+  const atWorktree = (path: string): FileState => {
+    const r = atWorktreeBytes(path);
+    return r.kind === "bytes" ? { kind: "text", text: r.bytes.toString("utf8") } : r;
   };
   const headLabel = headRev ?? "working tree";
   const atHead = async (path: string): Promise<FileState> => (headRev !== undefined ? atRev(headRev, path) : atWorktree(path));
 
+  if (canonicalGitPath(input.registry) === null) return surfacesInvalid(input.registry, "must be a repo-relative path inside the checkout");
   await assertRegularGovernanceTree(g, top, fork, "merge-base", input.registry, null);
   if (headRev !== undefined) await assertRegularGovernanceTree(g, top, headRev, headLabel, input.registry, null);
   else assertRegularWorkingTreeAncestors(top, input.registry, null);
@@ -436,13 +471,8 @@ export async function readMonotoneSides(input: {
   const skills = [...new Set([...Object.keys(baseReg?.review_skills ?? {}), ...Object.keys(headReg?.review_skills ?? {})])];
   const digests = new Map<string, string>();
   for (const p of changed.filter((c) => skills.some((s) => inSkillDir(c, s)))) {
-    if (headRev !== undefined) {
-      const f = await atRevBytes(headRev, p);
-      digests.set(p, f.kind === "bytes" ? contentTag(f.bytes) : contentTag(f));
-    } else {
-      const f = atWorktree(p);
-      digests.set(p, f.kind === "text" ? contentTag(readFileSync(join(top, p))) : contentTag(f));
-    }
+    const f = headRev !== undefined ? await atRevBytes(headRev, p) : atWorktreeBytes(p);
+    digests.set(p, f.kind === "bytes" ? contentTag(f.bytes) : contentTag(f));
   }
   return {
     top,
@@ -460,6 +490,7 @@ export async function readMonotoneSides(input: {
 export async function judgeMonotone(input: {
   readonly cwd: string;
   readonly base: string;
+  readonly headRev?: string | undefined;
   readonly registry: string;
   readonly registryExplicit?: boolean | undefined;
   readonly issue?: string | undefined;
