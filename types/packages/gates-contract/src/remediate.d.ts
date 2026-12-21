@@ -92,10 +92,12 @@ export declare function latestReport(state: RemediationState): DatedReport | und
 export declare function handOffStands(state: RemediationState): boolean;
 /**
  * Separation and freshness across rounds: each violation as one line. Round k >= 1's reviewer is
- * none of the authors of rounds 0..k (the remediators and the original author) and none of the
- * earlier reviewers; its author is not round 0's author (the remediator is a different actor); and
- * its report is bound to a valid head other than the round's launch head (case-, whitespace-, and
- * abbreviation-normalized).
+ * none of the authors of rounds 0..k (the remediators, including each launched remediation session,
+ * and the original author) and none of the earlier reviewers; its author (and launched session) is
+ * not round 0's author (the remediator is a different actor); all actor comparisons normalize via
+ * `normActor` / `sameActorOrSession` (NFKC, format/control stripped, trimmed, case-insensitive,
+ * `session:<id>` equivalent to `<id>`); and its report is bound to a valid head other than the
+ * round's launch head (case-, whitespace-, and abbreviation-normalized).
  */
 export declare function independence(state: RemediationState): string[];
 /** The base and head of the remediation diff: round 1's launch head and the latest report's head (normalized when valid hex). */

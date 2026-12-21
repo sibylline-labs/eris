@@ -71,19 +71,37 @@ export async function setLock(run: WriteRun, input: SetLockInput): Promise<SetLo
   if (reason === "") return usage("--reason is blank", "Say why, in words the next reader can check.");
   const { file, ledger } = surfaceLedger(run.cwd, input.registry, input.name);
   const listing = unwrap(await retryRateLimited(() => listReceipts(run.ep, ledger), run.retry));
-  const state = lockState(ledger, listing.receipts, { surface: input.name, proseCutoverAt: listing.proseCutoverAt });
+  const state = lockState(ledger, listing.receipts, {
+    surface: input.name,
+    proseCutoverAt: listing.proseCutoverAt,
+    requireMandate: listing.mandateActive === true,
+  });
   // Locking is strictly tightening: never block the emergency kill switch (`to: "locked"`) on a corrupt non-lock row.
   // Lifting or confirming an open ledger (`to: "open"`) must fail closed on any undecodable row or invalid marker.
   if (input.to === "open") {
     assertOpenLedgerIntegrity(ledger, input.name, listing, "open");
   }
   if (state.locked === (input.to === "locked")) return { kind: "noop", ledger };
-  if (input.to === "open" && isAtOrAfterCutover(run.now.toISOString(), listing.proseCutoverAt)) {
-    return precondition(
-      "surface-lock-unauthorized",
-      `surface unlock ${input.name}: prose surface-lock lifts retired at ${listing.proseCutoverAt} on this org; lifting a lock requires a direct-root v3 surface:unlock mandate stamp`,
-      "Present a direct-root v3 surface:unlock mandate stamp on the ledger issue once server stamping is enabled for this org.",
-    );
+  if (input.to === "open") {
+    const serverTimeMissing = listing.proseCutoverAt !== undefined && (listing.serverTime === undefined || listing.serverTime === "");
+    const serverPastCutover =
+      (listing.serverTime !== undefined && listing.serverTime !== "" && isAtOrAfterCutover(listing.serverTime, listing.proseCutoverAt)) ||
+      listing.receipts.some((r) => isAtOrAfterCutover(r.createdAt, listing.proseCutoverAt));
+    const clientTime = Number.isFinite(run.now.getTime()) ? run.now.toISOString() : "";
+    const clientPastCutover = isAtOrAfterCutover(clientTime, listing.proseCutoverAt);
+    if (listing.mandateActive === true || serverTimeMissing || serverPastCutover || clientPastCutover) {
+      const why =
+        listing.mandateActive === true
+          ? `surface unlock ${input.name}: Mandate is active on this org; lifting a lock requires a direct-root v3 surface:unlock mandate stamp`
+          : serverTimeMissing
+            ? `surface unlock ${input.name}: cannot verify server time against prose_cutover_at ${listing.proseCutoverAt}; lifting a lock requires a direct-root v3 surface:unlock mandate stamp`
+            : `surface unlock ${input.name}: prose surface-lock lifts retired at ${listing.proseCutoverAt} on this org; lifting a lock requires a direct-root v3 surface:unlock mandate stamp`;
+      return precondition(
+        "surface-lock-unauthorized",
+        why,
+        "Present a direct-root v3 surface:unlock mandate stamp on the ledger issue once server stamping is enabled for this org.",
+      );
+    }
   }
   const recorded = await recordGate(run, {
     gate: SURFACE_LOCK_GATE,

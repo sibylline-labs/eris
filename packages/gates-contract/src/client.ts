@@ -935,6 +935,53 @@ export interface ReceiptListingRead {
   readonly mandateActive?: boolean | undefined;
   /** The org's cutover off prose skip authority (ISO UTC), when the gateway names one: an unstamped skip created at or after it grants nothing. */
   readonly proseCutoverAt?: string | undefined;
+  /** Server UTC time parsed from the HTTP `Date` response header (ISO-8601 UTC), `""` when present but malformed, or omitted when no `Date` header was sent. */
+  readonly serverTime?: string | undefined;
+}
+
+const HTTP_DAYS: Readonly<Record<string, number>> = {
+  Sun: 0,
+  Mon: 1,
+  Tue: 2,
+  Wed: 3,
+  Thu: 4,
+  Fri: 5,
+  Sat: 6,
+};
+
+const HTTP_MONTHS: Readonly<Record<string, number>> = {
+  Jan: 0,
+  Feb: 1,
+  Mar: 2,
+  Apr: 3,
+  May: 4,
+  Jun: 5,
+  Jul: 6,
+  Aug: 7,
+  Sep: 8,
+  Oct: 9,
+  Nov: 10,
+  Dec: 11,
+};
+
+const IMF_FIXDATE_RE = /^(Mon|Tue|Wed|Thu|Fri|Sat|Sun), (\d{2}) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (\d{4}) (\d{2}):(\d{2}):(\d{2}) GMT$/;
+
+/** Strictly parse an HTTP `Date` header (RFC 7231 IMF-fixdate) into an ISO-8601 UTC timestamp, or null when malformed, weekday-mismatched, or calendar-invalid. */
+function parseHttpDate(raw: string): string | null {
+  const m = IMF_FIXDATE_RE.exec(raw.trim());
+  if (m === null) return null;
+  const weekday = Object.hasOwn(HTTP_DAYS, m[1]!) ? HTTP_DAYS[m[1]!] : undefined;
+  const day = Number(m[2]);
+  const month = Object.hasOwn(HTTP_MONTHS, m[3]!) ? HTTP_MONTHS[m[3]!] : undefined;
+  const year = Number(m[4]);
+  const hour = Number(m[5]);
+  const minute = Number(m[6]);
+  const second = Number(m[7]);
+  if (weekday === undefined || month === undefined || day < 1 || day > 31 || hour > 23 || minute > 59 || second > 59) return null;
+  const ms = Date.UTC(year, month, day, hour, minute, second);
+  const d = new Date(ms);
+  if (d.getUTCFullYear() !== year || d.getUTCMonth() !== month || d.getUTCDate() !== day || d.getUTCDay() !== weekday) return null;
+  return d.toISOString();
 }
 
 /** The headers a receipt route sends: the bearer's, plus the pulled bundle's sha when there is one. */
@@ -964,11 +1011,14 @@ export async function listReceipts(ep: GatesEndpoint, issue: string): Promise<Ou
   // Receipts are ordered and judged by the store's time; one that does not parse would sort and judge wrongly.
   const undated = d.value.receipts.find((r) => parseTimestampMs(r.created_at) === null);
   if (undated !== undefined) return fail(mismatch(`${a.value.url} answered ${what} with a receipt whose created_at is not a timestamp (${safeCommentId(undated.comment_id)})`));
+  const rawDate = a.value.headers.get("date");
+  const serverTime = rawDate === null ? undefined : (parseHttpDate(rawDate) ?? "");
   return succeed({
     receipts: d.value.receipts.map((r) => ({ id: r.comment_id, createdAt: r.created_at, version: r.marker_version, payload: r.payload })),
     invalid: d.value.invalid,
     ...(d.value.mandate_active !== undefined ? { mandateActive: d.value.mandate_active } : {}),
     ...(typeof cutover === "string" ? { proseCutoverAt: cutover } : {}),
+    ...(serverTime !== undefined ? { serverTime } : {}),
   });
 }
 

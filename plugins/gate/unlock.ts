@@ -158,10 +158,11 @@ export function mergeDoor(input: {
   readonly classed: ReadonlyArray<GateReceipt>;
   /** Pre-resolved head-bound effective class (when supplied, overrides `effectiveClass(classed)`). */
   readonly effectiveUClass?: { readonly cls: UClass | undefined; readonly stale?: boolean | undefined } | undefined;
-  /** Optional issue key, store timestamp map, and cutover instant forwarded when falling back to `effectiveClass(classed)`. */
+  /** Optional issue key, store timestamp map, cutover instant, and Mandate enforcement forwarded when falling back to `effectiveClass(classed)`. */
   readonly issue?: string | undefined;
   readonly receiptAt?: ReadonlyMap<GateReceipt, string> | undefined;
   readonly proseCutoverAt?: string | undefined;
+  readonly requireMandate?: boolean | undefined;
   readonly policy: DoctrinePolicy | null | undefined;
   readonly posture: string | undefined;
   readonly crossings: ReadonlyArray<string>;
@@ -190,6 +191,7 @@ export function mergeDoor(input: {
         issue: input.issue,
         receiptAt: input.receiptAt,
         proseCutoverAt: input.proseCutoverAt,
+        requireMandate: input.requireMandate,
       }).cls,
       stale: false,
     };
@@ -742,6 +744,7 @@ export async function humanSignoff(
     issue,
     expectedScope: doorSignoffScope(gate, issue),
     proseCutoverAt: listing.proseCutoverAt,
+    requireMandate: listing.mandateActive === true,
   });
   if (why === null) {
     if (top === null) return { why: `stale-head (${input.cwd} is not inside a git checkout)` };
@@ -821,7 +824,7 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
   const doorFacts = await readLinkedDoors(
     linked,
     input.changeImpact,
-    { cwd: input.cwd, base: input.base, env: g.env },
+    { cwd: input.cwd, base: input.base, headSha: head, env: g.env },
     input.registry,
   );
   for (const r of doorFacts.reached) input.out(`@reach\t${r.surface}\t${r.door}\t${r.via}`);
@@ -911,7 +914,11 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
     const lock =
       ledger === undefined || ledgerReceipts === undefined
         ? { locked: false }
-        : lockState(ledger, ledgerReceipts, { surface: name, proseCutoverAt: ledgerListing?.proseCutoverAt });
+        : lockState(ledger, ledgerReceipts, {
+            surface: name,
+            proseCutoverAt: ledgerListing?.proseCutoverAt,
+            requireMandate: ledgerListing?.mandateActive === true,
+          });
     if (!lock.locked && ledger !== undefined && ledgerListing !== undefined) {
       assertOpenLedgerIntegrity(ledger, name, ledgerListing, "unlock");
     } else if (ledger !== undefined && ledgerListing !== undefined && ledgerListing.invalid > 0) {
@@ -975,6 +982,7 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
         issue: input.issue,
         expectedScope: doorSignoffScope(SURFACE_WIDEN, input.issue),
         proseCutoverAt: listing.proseCutoverAt,
+        requireMandate: listing.mandateActive === true,
       });
       if (gap === null && l !== undefined) {
         const b = await boundToHead(g, top, l.receipt.artifact, head);
@@ -1039,6 +1047,7 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
   const headClass = effectiveClassForHead(classedItems, {
     issue: input.issue,
     proseCutoverAt: listing.proseCutoverAt,
+    requireMandate: listing.mandateActive === true,
   });
   const door = !doored
     ? undefined
@@ -1050,6 +1059,7 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
         issue: input.issue,
         receiptAt: issueReceiptAt,
         proseCutoverAt: listing.proseCutoverAt,
+        requireMandate: listing.mandateActive === true,
         policy: posture?.policy,
         posture: posture?.slug,
         crossings,
@@ -1318,6 +1328,7 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
     issue: input.issue,
     expectedScope: doorSignoffScope(input.action, input.issue),
     proseCutoverAt: listing.proseCutoverAt,
+    requireMandate: listing.mandateActive === true,
   });
   let held: { readonly status: string; readonly why?: string | undefined } = { status: grant ?? "pass", ...(grant === null ? {} : { why: signed?.why }) };
   if (grant === null && signoff !== undefined) {

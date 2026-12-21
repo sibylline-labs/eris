@@ -115,16 +115,44 @@ const receiptV2 = (over: Record<string, unknown> = {}) => ({
 const listing = (rows: unknown[], extra: Record<string, unknown> = {}) => ({ issue: "ABC-1", receipts: rows, invalid: 0, contract_version: "gates-contract/v1", ...extra });
 
 describe("listReceipts", () => {
-  // admits: boundary-io: the live listing rows carry an `author` key this contract does not name; a strict decode would refuse every listing and fail every check closed, observed at the decoded value.
-  it("decodes a listing whose rows carry keys the contract does not name, and sends the pulled bundle sha", async () => {
+  // admits: boundary-io: the live listing rows carry an `author` key this contract does not name and an HTTP Date header; a strict decode would refuse every listing and fail every check closed, observed at the decoded value.
+  it("decodes a listing whose rows carry keys the contract does not name, parses HTTP Date serverTime, and sends the pulled bundle sha", async () => {
     routes["GET /v1/gates/receipts"] = () =>
-      Response.json(listing([{ comment_id: "c-1", created_at: "2026-11-17T10:00:00.000Z", marker_version: "v2", payload: receiptV2(), source: "olympus", record_sha256: null, author: { kind: "app", name: null } }], { next: null }));
+      Response.json(listing([{ comment_id: "c-1", created_at: "2026-11-17T10:00:00.000Z", marker_version: "v2", payload: receiptV2(), source: "olympus", record_sha256: null, author: { kind: "app", name: null } }], { next: null }), {
+        headers: { date: "Tue, 17 Nov 2026 10:05:00 GMT" },
+      });
     const policySha = sha256Hex("bundle").slice(0, 12);
     const r = await listReceipts(endpoint({ policySha }), "ABC-1");
-    expect(r).toEqual({ ok: true, value: { receipts: [{ id: "c-1", createdAt: "2026-11-17T10:00:00.000Z", version: "v2", payload: receiptV2() }], invalid: 0 } });
+    expect(r).toEqual({
+      ok: true,
+      value: {
+        receipts: [{ id: "c-1", createdAt: "2026-11-17T10:00:00.000Z", version: "v2", payload: receiptV2() }],
+        invalid: 0,
+        serverTime: "2026-11-17T10:05:00.000Z",
+      },
+    });
     expect(seen[0]!.query.get("issue")).toBe("ABC-1");
     expect(seen[0]!.headers.get("x-eris-policy-sha")).toBe(policySha);
     expect(seen[0]!.headers.get("authorization")).toBe(`Bearer ${TOKEN}`);
+  });
+
+  // admits: boundary-io: listReceipts must parse valid RFC 7231 Date headers into ISO UTC serverTime, omit serverTime when no Date header is sent, and return "" (unparseable sentinel) on malformed or calendar-invalid Date headers so downstream cutover checks fail closed.
+  it("omits serverTime when Date header is absent and returns unparseable sentinel on malformed Date headers", async () => {
+    const noDateFetch = (async () =>
+      new Response(JSON.stringify(listing([])), { status: 200, headers: { "content-type": "application/json" } })) as unknown as typeof globalThis.fetch;
+    const epNoDate = gatesEndpoint("http://127.0.0.1:9", TOKEN, { fetch: noDateFetch });
+    if (!epNoDate.ok) throw new Error(epNoDate.failure.what);
+    const absent = await listReceipts(epNoDate.value, "ABC-1");
+    expect(absent).toEqual({ ok: true, value: { receipts: [], invalid: 0 } });
+
+    for (const badDate of ["not-a-date", "Mon, 30 Feb 2026 10:00:00 GMT", "Mon, 17 Nov 2026 10:00:00 GMT", "2026-11-17T10:00:00Z"]) {
+      const badDateFetch = (async () =>
+        new Response(JSON.stringify(listing([])), { status: 200, headers: { "content-type": "application/json", date: badDate } })) as unknown as typeof globalThis.fetch;
+      const epBad = gatesEndpoint("http://127.0.0.1:9", TOKEN, { fetch: badDateFetch });
+      if (!epBad.ok) throw new Error(epBad.failure.what);
+      const res = await listReceipts(epBad.value, "ABC-1");
+      expect(res, badDate).toEqual({ ok: true, value: { receipts: [], invalid: 0, serverTime: "" } });
+    }
   });
 
   // admits: boundary-io: a soft-stale reply must reach the verb's WARN exactly once per command, however many receipt calls it makes; observed through the onStale callback.

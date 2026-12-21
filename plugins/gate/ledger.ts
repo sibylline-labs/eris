@@ -63,6 +63,8 @@ export interface LockStateOptions {
   readonly surface?: string | undefined;
   /** The org's prose cutover instant (`prose_cutover_at` from the ledger listing): at or after it, un-stamped prose fails closed (stays locked). */
   readonly proseCutoverAt?: string | undefined;
+  /** Require a matching direct-root v3 `surface:unlock` `MandateStamp` regardless of `proseCutoverAt`. */
+  readonly requireMandate?: boolean | undefined;
   /** Require a direct human passkey root (`id === root_id`) on a v3 `surface:unlock` stamp (default: `true`). */
   readonly directRootOnly?: boolean | undefined;
 }
@@ -85,7 +87,7 @@ function lockReceiptOf(
         lifted =
           opts?.surface !== undefined &&
           hasValidSurfaceUnlockStamp(r, opts.surface, ledger, { directRootOnly: opts.directRootOnly ?? true });
-      } else if (!isAtOrAfterCutover(c.createdAt, opts?.proseCutoverAt)) {
+      } else if (opts?.requireMandate !== true && !isAtOrAfterCutover(c.createdAt, opts?.proseCutoverAt)) {
         lifted = isHumanGrant(r.authorized);
       }
     }
@@ -399,7 +401,7 @@ export async function announceUnlocked(input: AnnounceInput): Promise<Announced>
   }
   const readIssue = async (issue: string): Promise<ReceiptListingRead> => unwrap(await retryRateLimited(() => listReceipts(input.ep, issue), input.readRetry));
   const validateOpenLedger = (surface: string, ledger: string, listing: ReceiptListingRead): boolean => {
-    if (lockState(ledger, listing.receipts, { surface, proseCutoverAt: listing.proseCutoverAt }).locked) return false;
+    if (lockState(ledger, listing.receipts, { surface, proseCutoverAt: listing.proseCutoverAt, requireMandate: listing.mandateActive === true }).locked) return false;
     assertOpenLedgerIntegrity(ledger, surface, listing, "unlock");
     return true;
   };
@@ -423,7 +425,14 @@ export async function announceUnlocked(input: AnnounceInput): Promise<Announced>
       allLocks
         .filter((s) => {
           const listing = listings.get(s.ledger);
-          return listing !== undefined && lockState(s.ledger, listing.receipts, { surface: s.name, proseCutoverAt: listing.proseCutoverAt }).locked;
+          return (
+            listing !== undefined &&
+            lockState(s.ledger, listing.receipts, {
+              surface: s.name,
+              proseCutoverAt: listing.proseCutoverAt,
+              requireMandate: listing.mandateActive === true,
+            }).locked
+          );
         })
         .map((s) => s.name),
     ),
@@ -449,7 +458,13 @@ export async function announceUnlocked(input: AnnounceInput): Promise<Announced>
         fresh.set(ls.ledger, listing);
         listings.set(ls.ledger, listing);
       }
-      if (lockState(ls.ledger, listing.receipts, { surface: ls.name, proseCutoverAt: listing.proseCutoverAt }).locked) {
+      if (
+        lockState(ls.ledger, listing.receipts, {
+          surface: ls.name,
+          proseCutoverAt: listing.proseCutoverAt,
+          requireMandate: listing.mandateActive === true,
+        }).locked
+      ) {
         lockedNow.push(ls.name);
       }
     }
@@ -559,7 +574,7 @@ export async function announceUnlocked(input: AnnounceInput): Promise<Announced>
       const after = await readIssue(s.ledger);
       listings.set(s.ledger, after);
       lastRefreshedLedger = s.ledger;
-      if (lockState(s.ledger, after.receipts, { surface: s.name, proseCutoverAt: after.proseCutoverAt }).locked) {
+      if (lockState(s.ledger, after.receipts, { surface: s.name, proseCutoverAt: after.proseCutoverAt, requireMandate: after.mandateActive === true }).locked) {
         return { kind: "locked", names: [s.name], partial: true as const };
       }
       assertOpenLedgerIntegrity(s.ledger, s.name, after, "unlock");

@@ -181,13 +181,17 @@ export declare const effortRank: (effort: GateReviewEffort) => number;
 export declare const effortMeets: (actual: GateReviewEffort, required: GateReviewEffort) => boolean;
 /** Either sha may be an abbreviation (7–64 hex chars) of the other. */
 export declare function headMatches(reportHead: string, prHead: string): boolean;
+/** NFKC, all format/control characters dropped, trimmed, lower-cased, and `session:` whitespace canonicalised. */
+export declare const normActor: (actor: string) => string;
 /** Two report actors name the same actor (NFKC-normalised, format/control stripped, trimmed, case-insensitive). */
 export declare const sameActor: (a: string, b: string) => boolean;
-/** Whether an actor names a subagent (`subagent:...`, `sub-agent:...`, `sub_agent:...`, `session:subagent:...`, in any case, wrapper or separator). */
+/** Symmetric, transitive actor equality that treats `session:<id>` (and nested `session:session:<id>` / `session::<id>`) and bare `<id>` as the same session identity. */
+export declare const sameActorOrSession: (a: string, b: string) => boolean;
+/** Whether an actor names a subagent (`subagent:...`, `sub-agent:...`, `sub_agent:...`, `session:subagent:...`, including nested `session:session:subagent:...`, in any case, wrapper or separator). */
 export declare function isSubagentActor(actor: string): boolean;
-/** Whether an actor names a runtime session (`session:<non-empty>`). */
+/** Whether an actor names a runtime session (`session:<non-empty>`, excluding nested `session:session:` smuggling). */
 export declare function isSessionActor(actor: string): boolean;
-/** Whether an actor names a non-reviewer identity (blank, `subagent:`, `doctrine:`, `repo:`, or bare `session:`). */
+/** Whether an actor names a non-reviewer identity (blank, `subagent:`, `doctrine:`, `repo:`, bare `session:`, or nested/malformed `session:session:` / `session::`). */
 export declare function isNonReviewerActor(actor: string): boolean;
 export type IndependenceFailure = {
     readonly reason: "not-independent" | "not-fresh";

@@ -225,6 +225,8 @@ export interface ReceiptListingRead {
     readonly mandateActive?: boolean | undefined;
     /** The org's cutover off prose skip authority (ISO UTC), when the gateway names one: an unstamped skip created at or after it grants nothing. */
     readonly proseCutoverAt?: string | undefined;
+    /** Server UTC time parsed from the HTTP `Date` response header (ISO-8601 UTC), `""` when present but malformed, or omitted when no `Date` header was sent. */
+    readonly serverTime?: string | undefined;
 }
 /** Every receipt record on `issue` (`GET /v1/gates/receipts?issue=`), payloads undecoded: `decodePayload` reads each. */
 export declare function listReceipts(ep: GatesEndpoint, issue: string): Promise<Outcome<ReceiptListingRead>>;

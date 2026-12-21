@@ -32,6 +32,8 @@ export interface LockStateOptions {
     readonly surface?: string | undefined;
     /** The org's prose cutover instant (`prose_cutover_at` from the ledger listing): at or after it, un-stamped prose fails closed (stays locked). */
     readonly proseCutoverAt?: string | undefined;
+    /** Require a matching direct-root v3 `surface:unlock` `MandateStamp` regardless of `proseCutoverAt`. */
+    readonly requireMandate?: boolean | undefined;
     /** Require a direct human passkey root (`id === root_id`) on a v3 `surface:unlock` stamp (default: `true`). */
     readonly directRootOnly?: boolean | undefined;
 }

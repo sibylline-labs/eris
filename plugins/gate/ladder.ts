@@ -4,11 +4,11 @@
  */
 
 import { existsSync, readFileSync } from "node:fs";
-import { BLEED_REDUCING, DEFAULT_RUNG, DEFAULT_RUNGS, DOOR_SIGNOFF, DoorLadder, type DoorRung, doorRung, RUNG_MEANS, decodeResult } from "eris/gates-contract";
+import { BLEED_REDUCING, DEFAULT_RUNG, DEFAULT_RUNGS, DOOR_SIGNOFF, DoorLadder, type DoorRung, type DoorRungInput, doorRung, doorRungs, RUNG_MEANS, decodeResult } from "eris/gates-contract";
 import { parseDocument } from "yaml";
 import { precondition } from "./failure";
 
-export { BLEED_REDUCING, DEFAULT_RUNG, DEFAULT_RUNGS, DOOR_SIGNOFF, DoorLadder, type DoorRung, doorRung, RUNG_MEANS };
+export { BLEED_REDUCING, DEFAULT_RUNG, DEFAULT_RUNGS, DOOR_SIGNOFF, DoorLadder, type DoorRung, type DoorRungInput, doorRung, doorRungs, RUNG_MEANS };
 
 function invalid(file: string, why: string): never {
   return precondition(

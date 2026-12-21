@@ -1506,6 +1506,28 @@ describe("a build that computes the change's impact", () => {
     expect(stopped.err).toContain("slug: doors-unreadable");
   });
 
+  // admits: integration: checkGates must forward explicit 40-hex --head-sha (lowercased) to changeImpact so impact evaluation diffs the PR head rather than checkout HEAD, and fail closed on non-40-hex --head-sha before calling changeImpact.
+  it("forwards explicit --head-sha to changeImpact and refuses non-40-hex --head-sha", async () => {
+    put(receipt({ gate: "final-gates", user_impact: "U0", artifact: { _tag: "file", path: artifactFile(), sha256: sha256Hex("plan") } }));
+    const seenHeads: Array<string | undefined> = [];
+    const tracking: GateDefaults = {
+      changeImpact: async (req) => {
+        seenHeads.push(req.headSha);
+        return { floor: "U0", ingress: [], refusals: [] };
+      },
+    };
+    const headHex = "AbCd".repeat(10);
+    const okHead = await gate(["check", "--issue", ISSUE, "--gates", "final-gates", "--head-sha", headHex], { defaults: tracking });
+    expect(okHead.code).toBe(0);
+    expect(seenHeads).toEqual([headHex.toLowerCase()]);
+
+    const badHead = await gate(["check", "--issue", ISSUE, "--gates", "final-gates", "--head-sha", "HEAD"], { defaults: tracking });
+    expect(badHead.code).toBe(3);
+    expect(badHead.err).toContain("@impact unresolved");
+    expect(badHead.err).toContain("not a full 40-hex commit sha");
+    expect(seenHeads).toHaveLength(1);
+  });
+
   // admits: integration: ChangeImpact.replaces must fail closed with @parity undeclared until declared or cleared with replaces: none <reason>, auto-append replaces: on floor record without overriding an earlier replaces: none <reason>, and then require a shaped parity receipt.
   it("reports @parity undeclared, auto-appends replaces: on floor record, and respects prior replaces: none <reason>", async () => {
     const TARGET = "src/legacy/render.ts";

@@ -217,33 +217,45 @@ export function headMatches(reportHead: string, prHead: string): boolean {
 }
 
 /** NFKC, all format/control characters dropped, trimmed, lower-cased, and `session:` whitespace canonicalised. */
-const normActor = (actor: string): string =>
+export const normActor = (actor: string): string =>
   actor
     .normalize("NFKC")
     .replace(/[\p{Cf}\p{Cc}\u034F]/gu, "")
     .trim()
     .toLowerCase()
-    .replace(/^session:\s+/, "session:");
+    .replace(/^session\s*:\s+/, "session:")
+    .replace(/^session\s+:/, "session:");
 
 /** Two report actors name the same actor (NFKC-normalised, format/control stripped, trimmed, case-insensitive). */
 export const sameActor = (a: string, b: string): boolean => normActor(a) === normActor(b);
 
-/** The non-empty id following `session:` after `normActor`, or null. */
+const SESSION_PREFIX_RE = /^session\s*:+[\s]*/;
+
+/** Whether `actor` begins with a `session:` prefix (including spaced or repeated-colon variants). */
+const hasSessionPrefix = (actor: string): boolean => SESSION_PREFIX_RE.test(normActor(actor));
+
+/** Strip all leading `session:` prefixes (including repeated `session:session:` and `session::` variants) after `normActor`. */
+function stripSessionPrefixes(clean: string): string {
+  let rest = clean;
+  while (SESSION_PREFIX_RE.test(rest)) rest = rest.replace(SESSION_PREFIX_RE, "");
+  return rest;
+}
+
+/** The non-empty id following `session:` after `normActor` (stripping repeated `session:` prefixes), or null. */
 const sessionSuffix = (actor: string): string | null => {
   const clean = normActor(actor);
-  if (!clean.startsWith("session:")) return null;
-  const id = clean.slice("session:".length);
+  if (!SESSION_PREFIX_RE.test(clean)) return null;
+  const id = stripSessionPrefixes(clean);
   return id === "" ? null : id;
 };
 
-/** Symmetric actor equality that also treats `session:<id>` and bare `<id>` as the same session identity. */
-const sameActorOrSession = (a: string, b: string): boolean => {
+/** Symmetric, transitive actor equality that treats `session:<id>` (and nested `session:session:<id>` / `session::<id>`) and bare `<id>` as the same session identity. */
+export const sameActorOrSession = (a: string, b: string): boolean => {
   if (sameActor(a, b)) return true;
-  const sa = sessionSuffix(a);
-  const sb = sessionSuffix(b);
-  if (sa !== null && sb === null) return sa === normActor(b);
-  if (sb !== null && sa === null) return sb === normActor(a);
-  return false;
+  if (!hasSessionPrefix(a) && !hasSessionPrefix(b)) return false;
+  const ca = stripSessionPrefixes(normActor(a));
+  const cb = stripSessionPrefixes(normActor(b));
+  return ca !== "" && ca === cb;
 };
 
 /** Leading whitespace, punctuation, symbols, format and control characters dropped after `normActor`. */
@@ -251,27 +263,35 @@ const unwrapActor = (actor: string): string => normActor(actor).replace(/^[\s\p{
 
 const SUBAGENT_RE = /^sub(?:[-_.\s])?agents?(?::|_|-|\.|\/|@|\s|$)/i;
 
-/** Whether an actor names a subagent (`subagent:...`, `sub-agent:...`, `sub_agent:...`, `session:subagent:...`, in any case, wrapper or separator). */
+/** Whether an actor names a subagent (`subagent:...`, `sub-agent:...`, `sub_agent:...`, `session:subagent:...`, including nested `session:session:subagent:...`, in any case, wrapper or separator). */
 export function isSubagentActor(actor: string): boolean {
-  const unwrapped = unwrapActor(actor);
-  if (SUBAGENT_RE.test(unwrapped)) return true;
-  if (unwrapped.startsWith("session:")) {
-    const payload = unwrapped.slice("session:".length).replace(/^[\s\p{P}\p{S}]+/u, "");
-    if (SUBAGENT_RE.test(payload)) return true;
+  let current = unwrapActor(actor);
+  if (SUBAGENT_RE.test(current)) return true;
+  while (SESSION_PREFIX_RE.test(current)) {
+    current = current.replace(SESSION_PREFIX_RE, "").replace(/^[\s\p{P}\p{S}]+/u, "");
+    if (SUBAGENT_RE.test(current)) return true;
   }
   return false;
 }
 
-/** Whether an actor names a runtime session (`session:<non-empty>`). */
+/** Whether an actor names a runtime session (`session:<non-empty>`, excluding nested `session:session:` smuggling). */
 export function isSessionActor(actor: string): boolean {
-  return sessionSuffix(actor) !== null;
+  const clean = normActor(actor);
+  if (!clean.startsWith("session:")) return false;
+  const after = clean.slice("session:".length);
+  return after !== "" && !SESSION_PREFIX_RE.test(after) && !after.startsWith(":");
 }
 
-/** Whether an actor names a non-reviewer identity (blank, `subagent:`, `doctrine:`, `repo:`, or bare `session:`). */
+/** Whether an actor names a non-reviewer identity (blank, `subagent:`, `doctrine:`, `repo:`, bare `session:`, or nested/malformed `session:session:` / `session::`). */
 export function isNonReviewerActor(actor: string): boolean {
   const clean = normActor(actor);
   if (clean === "") return true;
-  return isSubagentActor(actor) || doctrineShaped(clean) || repoGrantShaped(clean) || /^session:[\s\p{P}\p{S}]*$/u.test(unwrapActor(actor));
+  const unwrapped = unwrapActor(actor);
+  const malformedSession =
+    SESSION_PREFIX_RE.test(unwrapped) &&
+    (stripSessionPrefixes(unwrapped).replace(/^[\s\p{P}\p{S}]+/u, "") === "" ||
+      /^session\s*:(?::|[\s\p{P}\p{S}]*$|[\s\p{P}\p{S}]*session\s*:)/u.test(unwrapped));
+  return isSubagentActor(actor) || doctrineShaped(clean) || repoGrantShaped(clean) || malformedSession;
 }
 
 export type IndependenceFailure = { readonly reason: "not-independent" | "not-fresh"; readonly why: string };
