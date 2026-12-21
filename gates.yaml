@@ -3,6 +3,10 @@
 
 schema: gates-policy@2
 
+receipts:
+  path: .gates/receipts
+  jwks_path: .gates/jwks.json
+
 rules:
   # Tier-1 authorization surface: the modules that decide whether an agent may
   # pass a one-way door without a human, evaluate review/remediation bars, enforce

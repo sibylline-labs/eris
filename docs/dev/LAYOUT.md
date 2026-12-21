@@ -175,6 +175,7 @@ scripts/emit-types.ts   # `bun run emit-types` → types/: emits .d.ts declarati
 types/                  # emitted .d.ts declarations shipped in npm tarballs and git deps (`--check` in tests/package.test.ts)
 .github/workflows/      # ci.yml (the PR gates, including gates-action@v2 and npm tarball install) · release.yml (tag → build, oracle, publish, npm)
 gates.yaml              # Composable Gates v2 (`gates-policy@2`) surface policy for the public `auth` risk surface
+.gates/                 # zero-SaaS Composable Gates v2 assets: public ES256 JWKS (`jwks.json`) and PR-keyed local receipts (`receipts/`)
 sgconfig.yml            # the code-quality rules over eris's OWN source (ruleDirs: rules; cases in rule-tests/):
 rules/                  #   adhoc-argv-parse (one argv parser), env-read-own-property(-plugin) (env names
 rule-tests/             #   are read through readEnv), plugin-manifest-lazy-handlers + plugin-imports-sdk-only
