@@ -559,7 +559,7 @@ export declare function hasValidSkipMandateStamp(receipt: GateReceipt, expectedI
 export declare function hasValidLowerImpactStamp(receipt: GateReceipt, impact: GateUserImpact, expectedIssue?: string, opts?: {
     readonly directRootOnly?: boolean | undefined;
 }): boolean;
-/** Whether `receipt` is a `PASS`/`AMENDED` receipt carrying a server-stamped v3 `door:signoff` `MandateStamp` matching `(door, expectedIssue ?? receipt.issue)`. */
+/** Whether `receipt` is a `PASS`/`AMENDED` receipt carrying a server-stamped v3 `door:signoff` `MandateStamp` matching `(door, expectedIssue ?? receipt.issue)` (requiring direct human passkey root `id === root_id` by default). */
 export declare function hasValidDoorSignoffStamp(receipt: GateReceipt, door: string, expectedIssue?: string, opts?: {
     readonly directRootOnly?: boolean | undefined;
 }): boolean;

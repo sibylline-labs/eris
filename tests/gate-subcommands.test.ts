@@ -6,7 +6,7 @@
  */
 
 import { afterAll, afterEach, describe, expect, it, setDefaultTimeout } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { classifyClasses, classifyMonotone, EFFORTS, GATE_REVIEW_EFFORTS, sha256Hex, stateOf } from "eris/gates-contract";
@@ -101,10 +101,20 @@ const review = (head: string, reviewer: string, author: string, open: boolean) =
         kind: "review-report",
         sha256: "1".repeat(64),
         report: {
-          target: { head_sha: head },
-          reviewer: { actor: reviewer },
+          schema: "review-report@1",
+          target: { repo: "o/r", pr: 7, head_sha: head, diff_sha256: "2".repeat(64) },
+          surface: "secrets",
+          effort: "high",
+          reviewer: {
+            actor: reviewer,
+            model: "model-alpha",
+            fresh_context: true,
+            skill: { name: "code-quality-review", harness_sha: "f".repeat(40), sha256: "d".repeat(64) },
+            vocabulary: { path: "docs/vocabulary/secrets.md", sha256: "e".repeat(64) },
+          },
           author: { actor: author },
-          findings: [{ id: "finding-1", severity: "blocking", class: "secret-in-argv", file: "src/a.ts", line: 3, status: open ? "open" : "fixed" }],
+          classes_checked: ["secret-in-argv"],
+          findings: [{ id: "finding-1", severity: "blocking", class: "secret-in-argv", file: "src/a.ts", line: 3, status: open ? "open" : "fixed", evidence: "checked" }],
         },
       },
     ],
@@ -838,14 +848,21 @@ describe("eris gate remediate", () => {
     );
     expect(clamped).toMatchObject({ kind: "launch", n: 1, max: 5 });
 
-    // Uppercase, abbreviated prefix, and whitespace variants of launch head must stay pending in planRound (never treated as fresh).
-    for (const variant of [head(1).toUpperCase(), head(1).slice(0, 12), ` ${head(1)} `]) {
-      const sameHeadState = stateOf(ISSUE, [
-        { id: "c0", version: "v2", createdAt: "2026-01-01T00:00:00Z", payload: review(head(1), "session:rev1", "session:author", true) },
-        { id: "c1", version: "v2", createdAt: "2026-01-01T00:00:01Z", payload: launchRec(1, 2, head(1), "ses_1") },
+    // Abbreviated prefix of launch head must stay pending in planRound; schema-invalid uppercase/whitespace head variants fail closed as invalid at decode.
+    const abbrevState = stateOf(ISSUE, [
+      { id: "c0", version: "v2", createdAt: "2026-01-01T00:00:00Z", payload: review(head(1), "session:rev1", "session:author", true) },
+      { id: "c1", version: "v2", createdAt: "2026-01-01T00:00:01Z", payload: launchRec(1, 2, head(1), "ses_1") },
+      { id: "c2", version: "v2", createdAt: "2026-01-01T00:00:02Z", payload: review(head(1).slice(0, 12), "session:rev2", "session:ses_1", true) },
+    ]);
+    expect(planRound(effRaised, abbrevState, "final-gates-fail")).toMatchObject({ kind: "pending", n: 1, session: "ses_1" });
+    const hexLaunch = "a".repeat(40);
+    for (const variant of [hexLaunch.toUpperCase(), ` ${hexLaunch} `]) {
+      const badHeadState = stateOf(ISSUE, [
+        { id: "c0", version: "v2", createdAt: "2026-01-01T00:00:00Z", payload: review(hexLaunch, "session:rev1", "session:author", true) },
+        { id: "c1", version: "v2", createdAt: "2026-01-01T00:00:01Z", payload: launchRec(1, 2, hexLaunch, "ses_1") },
         { id: "c2", version: "v2", createdAt: "2026-01-01T00:00:02Z", payload: review(variant, "session:rev2", "session:ses_1", true) },
       ]);
-      expect(planRound(effRaised, sameHeadState, "final-gates-fail"), variant).toMatchObject({ kind: "pending", n: 1, session: "ses_1" });
+      expect(planRound(effRaised, badHeadState, "final-gates-fail").kind, variant).toBe("invalid");
     }
 
     // Non-hex report target.head_sha fails closed in planRound before spawning any session.
@@ -970,5 +987,148 @@ describe("eris gate remediate", () => {
     expect(evilPending.stderr).toContain("slug: gate-contract-mismatch");
     expect(evilPending.stderr).toContain("unexpected artifact path");
     expect(spawns4).toBe(1);
+  });
+
+  // admits: boundary-io: remediateStep must fail closed on listing.invalid > 0 and undecodable receipts during pending-journal recovery, and concurrent OS processes racing on a stale reclaim lock + stale issue lock must serialize to at most one winner.
+  it("fails closed on listing.invalid > 0 or undecodable rows, and serializes concurrent multi-process stale reclaim-lock takeovers", async () => {
+    // 1. listing.invalid > 0 fails closed with gate-contract-mismatch and 0 launches.
+    const d1 = repo({ "src/a.ts": "export const x = 0;\n" });
+    put(d1, { "doctrine.md": ON });
+    const store1: StoredReceipt[] = [];
+    append(store1, review(head(1), "session:rev1", "session:author", true));
+    const reg1 = await startRegistry((r) => {
+      if (r.method === "GET" && r.path.startsWith("/v1/gates/receipts")) {
+        return {
+          status: 200,
+          body: JSON.stringify({
+            issue: ISSUE,
+            receipts: store1.map((x) => ({ ...x, marker_version: "v2", source: "marker" })),
+            invalid: 1,
+            contract_version: V1,
+          }),
+        };
+      }
+      return { status: 404, body: JSON.stringify({ code: "not_found" }) };
+    });
+    cleanups.push(() => reg1.close());
+    let spawns1 = 0;
+    const invRes = await gate(d1, reg1, ["remediate", "--issue", ISSUE, "--on", "final-gates-fail", "--doctrine", join(d1, "doctrine.md")], async () => {
+      spawns1++;
+      return { session: "ses_should_not_launch" };
+    });
+    expect(invRes.rc).toBe(3);
+    expect(invRes.stderr).toContain("slug: gate-contract-mismatch");
+    expect(invRes.stderr).toContain("1 comment(s) carry a gate-receipt marker that does not decode");
+    expect(spawns1).toBe(0);
+
+    // 2. Pending journal replay refuses to run when listing.receipts contains an undecodable row (which may be a hand-off or prior launch).
+    const d2 = repo({ "src/a.ts": "export const x = 0;\n" });
+    put(d2, { "doctrine.md": ON });
+    const store2: StoredReceipt[] = [];
+    append(store2, { schema: "gate-receipt@v4", gate: 123, issue: ISSUE });
+    const reg2 = await gateway(store2);
+    const common2 = git(d2, "rev-parse", "--path-format=absolute", "--git-common-dir");
+    const erisDir2 = join(common2, "eris");
+    mkdirSync(erisDir2, { recursive: true });
+    writeFileSync(
+      join(erisDir2, `remediate-${ISSUE}.pending.json`),
+      JSON.stringify({
+        commentId: "pending-undec",
+        issue: ISSUE,
+        artifact: join(erisDir2, ["remediate", "round", "1.md"].join("-")),
+        record: { round: 1, max_rounds: 2, loop: "fixer", runtime: "claude", session: "ses_p", head: head(1), findings: ["finding-1"], report: "c0" },
+      }),
+    );
+    const undecPending = await gate(d2, reg2, ["remediate", "--issue", ISSUE, "--on", "final-gates-fail", "--doctrine", join(d2, "doctrine.md")], async () => {
+      spawns1++;
+      return { session: "ses_never" };
+    });
+    expect(undecPending.rc).toBe(3);
+    expect(undecPending.stderr).toContain("slug: gate-contract-mismatch");
+    expect(undecPending.stderr).toContain("cannot reconcile pending remediation journal");
+    expect(store2).toHaveLength(1);
+    expect(spawns1).toBe(0);
+
+    // 3. Four real OS processes simultaneously racing on BOTH a stale reclaim lock and a stale issue lock yield strictly 1 winner and 3 raced.
+    const d3 = repo({ "src/a.ts": "export const x = 0;\n" });
+    put(d3, { "doctrine.md": ON });
+    const store3: StoredReceipt[] = [];
+    append(store3, review(head(1), "session:rev1", "session:author", true));
+    const reg3 = await gateway(store3);
+    const common3 = git(d3, "rev-parse", "--path-format=absolute", "--git-common-dir");
+    const erisDir3 = join(common3, "eris");
+    mkdirSync(erisDir3, { recursive: true });
+    const lock3 = join(erisDir3, `remediate-${ISSUE}.lock`);
+    const reclaim3 = join(erisDir3, `.remediate-${ISSUE}.reclaim.lock`);
+    writeFileSync(lock3, "dead-owner\n");
+    writeFileSync(reclaim3, "dead-reclaimer\n");
+    const staleReclaimIno = lstatSync(reclaim3).ino;
+    const evict3 = `${reclaim3}.evict.${staleReclaimIno}.lock`;
+    writeFileSync(evict3, "dead-evictor\n");
+    const oldTime = new Date(Date.now() - LOCK_STALE_MS - 60_000);
+    utimesSync(lock3, oldTime, oldTime);
+    utimesSync(reclaim3, oldTime, oldTime);
+    utimesSync(evict3, oldTime, oldTime);
+
+    const modUrl = resolve(REPO, "plugins/gate/remediate-run.ts");
+    const startAtMs = Date.now() + 300;
+    const workerScript = `
+      import * as Effect from "effect/Effect";
+      import { remediateGate } from ${JSON.stringify(modUrl)};
+      const waitMs = ${startAtMs} - Date.now();
+      if (waitMs > 0) await Bun.sleep(waitMs);
+      const res = await Effect.runPromise(Effect.result(remediateGate({
+        issue: ${JSON.stringify(ISSUE)},
+        trigger: "final-gates-fail",
+        doctrine: ${JSON.stringify(join(d3, "doctrine.md"))},
+        cwd: ${JSON.stringify(d3)},
+        git: {
+          runner: {
+            run: async (argv, opts) => {
+              const r = Bun.spawnSync(argv, { cwd: opts?.cwd, env: opts?.env });
+              return r.exitCode === 0
+                ? { kind: "ok", stdout: Buffer.from(r.stdout), stderr: Buffer.from(r.stderr) }
+                : { kind: "nonzero", code: r.exitCode, stdout: Buffer.from(r.stdout), stderr: Buffer.from(r.stderr) };
+            },
+          },
+          env: process.env,
+        },
+        home: ${JSON.stringify(d3)},
+        actor: "op@example.com",
+        now: new Date("2026-11-18T12:00:00Z"),
+        ctx: {
+          erisDir: ${JSON.stringify(REPO)},
+          env: { PATH: process.env.PATH, HOME: ${JSON.stringify(d3)}, ERIS_YAKS_TOKEN: ${JSON.stringify(["sib", "01HZX3K5Q8W2N4R6T8V0Y2B4D6", "A".repeat(43)].join("_"))}, ERIS_YAKS_URL: ${JSON.stringify(reg3.url)} },
+          stdout: { write: () => true },
+          stderr: { write: () => true },
+          format: "text",
+        },
+        gateDefaults: {},
+        launch: async () => {
+          await Bun.sleep(500);
+          return { session: "ses_race_" + process.pid };
+        },
+        runtimes: ["claude"],
+      })));
+      if (res._tag === "Success") console.log("OK:" + res.success.kind);
+      else console.log("ERR:" + (res.failure?.slug ?? String(res.failure)));
+    `;
+    const procs = Array.from({ length: 4 }, () =>
+      Bun.spawn([process.execPath, "--no-env-file", "--config=/dev/null", "-e", workerScript], {
+        cwd: REPO,
+        stdout: "pipe",
+        stderr: "pipe",
+      }),
+    );
+    const outputs = await Promise.all(
+      procs.map(async (p) => {
+        const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
+        return { out: out.trim(), err: err.trim(), code };
+      }),
+    );
+    expect(outputs.filter((o) => o.out === "OK:launched"), JSON.stringify(outputs)).toHaveLength(1);
+    expect(outputs.filter((o) => o.out === "ERR:gate-remediate-raced").length, JSON.stringify(outputs)).toBeGreaterThanOrEqual(1);
+    expect(outputs.filter((o) => o.out === "ERR:gate-remediate-raced" || o.out === "OK:pending"), JSON.stringify(outputs)).toHaveLength(3);
+    expect(store3).toHaveLength(2);
   });
 });

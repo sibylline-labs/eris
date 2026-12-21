@@ -247,10 +247,12 @@ After the gate rows, in this order:
 - `@impact\t<pass|refused|below|undeclared>\t<computed floor, or ->` when the check names a floor gate
   and the build computes the change's impact from its diff since the base (`--base`, the PR's base
   under `gate ci`, else `origin/main`). It fails as `refused` when the change breaks an external door
-  (one that lost its auth, say), `below` when the issue's class is under the computed floor and no
-  receipt at that class carries a human grant (the requirement rows are then the floor's), and
-  `undeclared` when the change adds a door no receipt names on an `ingress:` line; recording
-  `final-gates` again writes it. It never owes `first-contact` itself, which waits for `deployed`.
+  (one that lost its auth, say), `below` when the issue has no user-impact class or its class is under
+  the computed floor and no receipt at that class carries a human grant (the requirement rows and
+  `@door` are then held at the computed floor), and `undeclared` when the change adds a door no gate's
+  latest passing (`PASS`/`AMENDED`, ordered strictly by server `created_at`) receipt names on an
+  `ingress:` line; recording `final-gates` again writes it. It never owes `first-contact` itself,
+  which waits for `deployed`.
 - `@parity\tundeclared\t<refs>` when the check names a floor gate and `changeImpact.replaces` names
   one or more replaced targets that no gate's latest receipt declares (and no gate's latest receipt
   clears with `replaces: none <reason>`). Recording `final-gates` again auto-appends each undeclared
@@ -263,7 +265,8 @@ After the gate rows, in this order:
   none: U0/U1 at the auto rung and U2/U3 at the human-after rung), lifted by the posture's `lifts`
   on a bleed-reducing fix and capped by its `ceilings`. At the human-before rung the check fails
   unless a `door-signoff` receipt passes with a direct-root (`id === root_id`) v3 `door:signoff`
-  mandate stamp (or, before the org's `prose_cutover_at`, a human `--authorized` grant — `eris gate
+  mandate stamp (or, before the org's `prose_cutover_at`, a human `--authorized` grant plus an exact
+  `door: <door>` text evidence line matching the human-before door — `eris gate
   record door-signoff` refuses a `PASS`/`AMENDED` receipt missing a human `--authorized` grant with
   `gate-door-signoff-unauthorized`; past `prose_cutover_at`, un-stamped prose fails as
   `prose-grant-retired`, and any delegated or mismatched v3 stamp fails as `mandate-scope-mismatch`).
@@ -539,8 +542,11 @@ or doctrine-granted `PASS`, a delegated or mismatched v3 stamp, a post-cutover u
 `remediate` `BLOCKING` opens a new uncleared hand-off. One caller at a time holds
 `<git-common-dir>/eris/remediate-<KEY>.lock` from planning to recording, so two
 callers in one clone never launch one round twice. A lock older than 10 minutes
-is taken over. A round whose launch returned a session is always recorded, with
-that session.
+is taken over (serialized through a per-inode reclaim sentinel and verified by
+post-rename inode ownership). A listing with `invalid > 0` or any undecodable
+receipt payload fails closed (`gate-contract-mismatch`) before launching or
+replaying a pending round. A round whose launch returned a session is always
+recorded, with that session.
 
 Rounds are read from receipts. Round 0 is every review report recorded before
 the first launch, and round k is every report recorded after the k-th launch.
@@ -548,9 +554,9 @@ When the issue has any `remediate` receipt, `eris gate check` prints
 `@remediate <ok|pending|violated|hand-off> round <n>/<max>`. `violated` and
 `hand-off` fail the check. `violated` means one of these:
 
-- a receipt carries an unparseable `created_at` timestamp or an invalid
-  `remediate-round` record (`round` must be a positive integer and `max_rounds`
-  an integer in `1..5`);
+- a receipt carries an unparseable `created_at` timestamp, an undecodable
+  receipt payload, or an invalid `remediate-round` record (`round` must be a
+  positive integer and `max_rounds` an integer in `1..5`);
 - the number of launches (or a launch's declared `round`) exceeds the governing
   `max_rounds` cap (the minimum `max_rounds` across launches; a later launch
   cannot raise it);
@@ -735,15 +741,17 @@ PASS receipt on that issue, `unlock` an AMENDED one, and the unlock leg of `eris
 latest of them, so a locked surface never unlocks a merge without a human signing it. Both are human
 writes: `--authorized` must be a human grant (`Dan asked: <request>`), and `doctrine:` or no grant stops
 with `surface-lock-unauthorized` before anything is sent. Locking a locked surface, or lifting an open
-one, records nothing and prints `-`; otherwise stdout is the receipt's comment id. An unreadable lock receipt reads locked, and so does a timestamp tie. Past the org's
+one, records nothing and prints `-`; otherwise stdout is the receipt's comment id. An unreadable lock receipt reads locked, and so does a timestamp tie; lifting or confirming an open ledger (`surface unlock` / `surface digest`) validates every structured receipt row via `decodeListedReceipt` and fails closed on `invalid > 0` (`gate-contract-mismatch`, exit 3), while `surface lock` always permits pulling the emergency kill switch on an open ledger. Past the org's
 `prose_cutover_at`, an un-stamped prose `AMENDED` receipt does not lift a lock (only a direct-root
 v3 `surface:unlock` mandate stamp matching `(surface, ledger)` does; a delegated or mismatched v3
 stamp stays locked even before cutover). The registry is the receipt's artifact, so inside a
 git checkout it must be committed and pushed first, as for `record --artifact`.
 
 `digest` prints one row per registry surface, `<surface>\t<ledger|->\t<merge>\t<deploy>\t<effect>\t<locked|open|->`,
-counting the `unlocked-<action>` receipts on its ledger inside `--since` (default `24h`), then one
-`@digest` line for the pulse.
+counting the `unlocked-<action>` receipts on its ledger inside `--since` (default `24h`, compared in
+strict UTC epoch nanoseconds via `parseTimestampNs`; open ledgers validate every row with
+`decodeListedReceipt`, while locked ledgers count undecodable `unlocked-*` rows fail-closed), then
+one `@digest` line for the pulse.
 
 ## A distribution's gate
 

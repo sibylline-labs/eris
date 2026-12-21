@@ -15,7 +15,7 @@ import { checkGates, latestListingReceipts } from "../plugins/gate/check";
 import { gateHandler, type GateDeps } from "../plugins/gate/gate";
 import { GateFailure } from "../plugins/gate/failure";
 import { liveGit } from "../plugins/gate/git";
-import { activeReplaces, declaredReplaces } from "../plugins/gate/impact";
+import { activeReplaces, declaredIngress, declaredReplaces, judgeImpact } from "../plugins/gate/impact";
 import type { ChangeImpact, GateDefaults } from "../plugins/gate/index";
 import { isReplacesNone } from "../plugins/gate/shape";
 import { CliExit } from "../src/cli/ts-verb";
@@ -636,7 +636,9 @@ describe("check statuses", () => {
     expect(() =>
       latestListingReceipts([{ id: "c-bad-t", createdAt: "2026-11-20T09:00:00", version: "v2", payload: receipt({ artifact: passArt }) }], ISSUE),
     ).toThrow(GateFailure);
-    expect(() => activeReplaces([receipt({ artifact: passArt, recorded_at: "2026-11-20T09:00:00" }) as GateReceipt])).toThrow(GateFailure);
+    const badTimeReceipt = receipt({ artifact: passArt, recorded_at: "2026-11-20T09:00:00Z" }) as GateReceipt;
+    expect(() => activeReplaces([badTimeReceipt], new Map([[badTimeReceipt, "2026-11-20T09:00:00"]]))).toThrow(GateFailure);
+    expect(() => activeReplaces([badTimeReceipt], new Map())).toThrow(GateFailure);
 
     // Direct checkGates call with unparseable proseCutoverAt must fail closed (gate-contract-mismatch), never skip mode === "off" gates.
     const { gatesEndpoint, readDoctrine } = await import("eris/gates-contract");
@@ -1099,11 +1101,17 @@ describe("evidence shapes: merged is not live", () => {
     expect(descoped.code).toBe(0);
     expect(rows(descoped.out)).not.toContain("parity\t");
 
-    // Direct helper callers without server created_at deduplicate per gate by recorded_at (tie -> later item).
+    // Direct helper callers enforce server created_at from receiptAt (tie -> later item; missing server timestamp fails closed without falling back to recorded_at).
     const older = passing("understand-scope", ["replaces: none"], { recorded_at: "2026-11-17T08:00:00.000Z" }) as GateReceipt;
     const newer = passing("understand-scope", ["replaces: none; cleared"], { recorded_at: "2026-11-17T08:00:00.000Z" }) as GateReceipt;
-    expect([...activeReplaces([older, newer])]).toEqual([]);
-    expect(declaredReplaces([older, newer]).noneDeclared).toBe(true);
+    const tieAt = new Map<GateReceipt, string>([
+      [older, "2026-11-17T08:00:00.000Z"],
+      [newer, "2026-11-17T08:00:00.000Z"],
+    ]);
+    expect([...activeReplaces([older, newer], tieAt)]).toEqual([]);
+    expect(declaredReplaces([older, newer], tieAt).noneDeclared).toBe(true);
+    expect(() => declaredReplaces([older, newer], new Map())).toThrow(GateFailure);
+    expect(() => declaredIngress([older], new Map())).toThrow(GateFailure);
   });
 
   // admits: integration: BLOCKING and SKIPPED receipts carrying replaces: none <reason> or empty replaces must never clear @parity undeclared, suppress automatic replaces: attachment, or erase an earlier PASS/AMENDED replacement target, and receiptAt server time must override skewed recorded_at.
@@ -1328,6 +1336,97 @@ describe("a build that computes the change's impact", () => {
     expect((await record("deployed", impact(), "--evidence", "deploy: none (no deploy step)")).code).toBe(0);
     const after = await check("deployed", impact());
     expect({ code: after.code, out: after.out }).toEqual({ code: 3, out: "deployed\tpass\tPASS\nfirst-contact\tmissing\t-\n" });
+  });
+
+  // admits: integration: judgeImpact must hold impact.floor when cls is unset (never pass/drop the floor), declaredIngress must require each gate's latest PASS/AMENDED receipt (ignoring BLOCKING/SKIPPED and superseded declarations), formatted ingress lines must still trigger first-contact, and missing server receiptAt must fail closed.
+  it("holds impact.floor when cls is unset, filters declaredIngress to latest PASS/AMENDED receipts, and enforces server receiptAt", async () => {
+    const art = { _tag: "file", path: artifactFile(), sha256: sha256Hex("plan") };
+
+    // 1. Unset cls with computed floor U2 fails @impact below and enforces U2 floor requirements + @door.
+    put(receipt({ gate: "final-gates", verdict: "PASS", artifact: art }));
+    const unsetFloor = await check("final-gates", impact({ floor: "U2", reason: `${DOOR} reaches payments` }));
+    expect(unsetFloor.code).toBe(3);
+    expect(unsetFloor.out).toContain("@impact\tbelow\tU2\n");
+    expect(unsetFloor.out).toContain("revert-path\tmissing\t-\n");
+    expect(unsetFloor.out).toContain("zero-downtime\tmissing\t-\n");
+    expect(unsetFloor.out).toContain("e2e\tmissing\t-\n");
+    expect(unsetFloor.out).toContain("@floor\tunmet\tU2\n");
+    expect(unsetFloor.out).toContain(`@door\t${HUMAN_AFTER}\tU2\n`);
+    expect(unsetFloor.err).toContain("no user-impact class (below the computed U2");
+
+    // 2. BLOCKING and SKIPPED receipts carrying ingress: must NOT satisfy @impact declaredIngress.
+    store[ISSUE] = [];
+    const adds = impact({ floor: "U0", ingress: [DOOR] });
+    const ingressEv = [{ kind: "text" as const, content: `ingress: ${DOOR}`, sha256: sha256Hex(`ingress: ${DOOR}`) }];
+    put(receipt({ gate: "plan-review", verdict: "BLOCKING", artifact: art, evidence: ingressEv }));
+    put(receipt({ gate: "sdk-check", verdict: "SKIPPED", authorized: "Ada asked: skip", reason: "not needed here", artifact: art, evidence: ingressEv }));
+    put(receipt({ gate: "final-gates", verdict: "PASS", user_impact: "U0", artifact: art }));
+    const fromBadVerdicts = await check("final-gates", adds);
+    expect(fromBadVerdicts.code).toBe(3);
+    expect(fromBadVerdicts.out).toContain("@impact\tundeclared\tU0\n");
+
+    // 3. A PASS ingress declaration superseded by a later PASS without ingress: no longer satisfies declaredIngress.
+    store[ISSUE] = [];
+    put(receipt({ gate: "final-gates", verdict: "PASS", user_impact: "U0", artifact: art, evidence: ingressEv }));
+    put(receipt({ gate: "final-gates", verdict: "PASS", user_impact: "U0", artifact: art, evidence: [] }));
+    const supersededIngress = await check("final-gates", adds);
+    expect(supersededIngress.code).toBe(3);
+    expect(supersededIngress.out).toContain("@impact\tundeclared\tU0\n");
+
+    // 4. Formatted markdown bullet/backtick `ingress:` on an AMENDED receipt satisfies declaredIngress AND still triggers first-contact at deployed.
+    store[ISSUE] = [];
+    const bulletIngress = `- \`ingress: ${DOOR}\``;
+    put(receipt({ gate: "final-gates", verdict: "AMENDED", user_impact: "U0", artifact: art, evidence: [{ kind: "text", content: bulletIngress, sha256: sha256Hex(bulletIngress) }] }));
+    const formattedPass = await check("final-gates", adds);
+    expect(formattedPass.code).toBe(0);
+    expect(formattedPass.out).toContain("first-contact\tdeferred\t-\n@impact\tpass\tU0\n");
+    put(receipt({ gate: "deployed", verdict: "PASS", artifact: art, evidence: [{ kind: "text", content: "deploy: none (no deploy step)", sha256: sha256Hex("deploy: none (no deploy step)") }] }));
+    const deployedNeedsContact = await check("deployed", impact());
+    expect(deployedNeedsContact.code).toBe(3);
+    expect(deployedNeedsContact.out).toContain("first-contact\tmissing\t-\n");
+
+    // 5. Direct judgeImpact fails closed on missing server receiptAt, rejects tampered text digests, rejects retracted `replaces: none` after BLOCKING, and ignores cross-issue receipts when opts.issue is set.
+    const rOwn = receipt({ gate: "final-gates", verdict: "PASS", user_impact: "U0", artifact: art }) as GateReceipt;
+    expect(() => judgeImpact({ floor: "U1", ingress: [], refusals: [] }, "U0", [rOwn], [rOwn], new Map())).toThrow(GateFailure);
+    const rTamperedWaiver = receipt({
+      gate: "final-gates",
+      verdict: "PASS",
+      user_impact: "U0",
+      authorized: "Ada asked: waive",
+      artifact: art,
+      evidence: [{ kind: "text", content: "impact-floor-waived: U2", sha256: "0".repeat(64) }],
+    }) as GateReceipt;
+    const rTamperedIngress = receipt({
+      gate: "final-gates",
+      verdict: "PASS",
+      user_impact: "U0",
+      artifact: art,
+      evidence: [{ kind: "text", content: `ingress: ${DOOR}`, sha256: "0".repeat(64) }],
+    }) as GateReceipt;
+    const tampAt = new Map<GateReceipt, string>([
+      [rTamperedWaiver, "2026-11-18T10:00:00.000Z"],
+      [rTamperedIngress, "2026-11-18T10:00:01.000Z"],
+    ]);
+    expect(judgeImpact({ floor: "U2", ingress: [], refusals: [] }, "U0", [rTamperedWaiver], [rTamperedWaiver], tampAt, { issue: ISSUE }).status).toBe("below");
+    expect(judgeImpact({ floor: "U0", ingress: [DOOR], refusals: [] }, "U0", [rTamperedIngress], [rTamperedIngress], tampAt, { issue: ISSUE }).status).toBe("undeclared");
+
+    const rNonePass = receipt({
+      gate: "understand-scope",
+      verdict: "PASS",
+      user_impact: "U0",
+      artifact: art,
+      evidence: [{ kind: "text", content: "replaces: none false positive", sha256: sha256Hex("replaces: none false positive") }],
+    }) as GateReceipt;
+    const rRetractedBlock = receipt({ gate: "understand-scope", verdict: "BLOCKING", user_impact: "U0", artifact: art, evidence: [] }) as GateReceipt;
+    const retractAt = new Map<GateReceipt, string>([
+      [rNonePass, "2026-11-18T10:00:00.000Z"],
+      [rRetractedBlock, "2026-11-18T10:00:05.000Z"],
+    ]);
+    expect(declaredReplaces([rNonePass, rRetractedBlock], retractAt, { issue: ISSUE }).noneDeclared).toBe(false);
+
+    const rOther = receipt({ gate: "final-gates", issue: "ABC-99", verdict: "PASS", user_impact: "U0", artifact: art, evidence: ingressEv }) as GateReceipt;
+    const crossAt = new Map<GateReceipt, string>([[rOther, "2026-11-18T10:00:00.000Z"]]);
+    expect(judgeImpact({ floor: "U0", ingress: [DOOR], refusals: [] }, "U0", [rOther], [rOther], crossAt, { issue: ISSUE }).status).toBe("undeclared");
   });
 
   // admits: integration: a door that lost its auth, or a reader that cannot tell, would merge if the report were only printed; check must fail on both; observed at the @impact row, the failure what, and the reader's own slug.

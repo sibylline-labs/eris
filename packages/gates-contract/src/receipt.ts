@@ -491,7 +491,7 @@ export function hasValidLowerImpactStamp(
   });
 }
 
-/** Whether `receipt` is a `PASS`/`AMENDED` receipt carrying a server-stamped v3 `door:signoff` `MandateStamp` matching `(door, expectedIssue ?? receipt.issue)`. */
+/** Whether `receipt` is a `PASS`/`AMENDED` receipt carrying a server-stamped v3 `door:signoff` `MandateStamp` matching `(door, expectedIssue ?? receipt.issue)` (requiring direct human passkey root `id === root_id` by default). */
 export function hasValidDoorSignoffStamp(
   receipt: GateReceipt,
   door: string,
@@ -506,7 +506,7 @@ export function hasValidDoorSignoffStamp(
   return hasValidMandateStamp(receipt, {
     scope: doorSignoffScope(door, issue),
     issue,
-    directRootOnly: opts?.directRootOnly,
+    directRootOnly: opts?.directRootOnly ?? true,
   });
 }
 

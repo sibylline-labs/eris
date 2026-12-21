@@ -46,6 +46,7 @@ let store: Record<string, StoredRow[]>;
 let posts: { comment_id: string; issue: string; receipt: Record<string, unknown> }[];
 let clock: number;
 let proseCutoverAt: string | undefined;
+let invalidCount = 0;
 
 const at = () => new Date(Date.UTC(2026, 10, 17, 10, 0, clock++)).toISOString();
 
@@ -63,7 +64,7 @@ beforeAll(() => {
         return Response.json({
           issue,
           receipts,
-          invalid: 0,
+          invalid: invalidCount,
           ...(proseCutoverAt !== undefined ? { prose_cutover_at: proseCutoverAt } : {}),
           contract_version: "gates-contract/v1",
         });
@@ -99,6 +100,7 @@ beforeEach(() => {
   posts = [];
   clock = 0;
   proseCutoverAt = undefined;
+  invalidCount = 0;
 });
 
 interface Ran {
@@ -258,6 +260,71 @@ describe("surface digest", () => {
     const invalid = await surface(["digest"]);
     expect(invalid.code).toBe(3);
     expect(invalid.err).toContain("gate-surfaces-invalid");
+  });
+
+  // admits: integration: open ledgers in setLock and surfaceDigest must fail closed (gate-contract-mismatch) on undecodable rows via decodeListedReceipt, while locked ledgers keep counting undecodable unlocked-* rows and honour strict timezone offsets via parseTimestampNs.
+  it("validates open ledgers via decodeListedReceipt in setLock and surfaceDigest and counts undecodable unlocked-* rows on locked ledgers", async () => {
+    const undecUnlocked: StoredRow = {
+      comment_id: "c-undec-unlock",
+      created_at: "2026-11-17T10:00:00+02:00", // 08:00:00Z, inside 24h window from 2026-11-17T09:00:00Z
+      marker_version: "v2",
+      payload: { schema: "gate-receipt@v4", gate: "unlocked-merge", issue: LEDGER },
+    };
+    store[LEDGER] = [undecUnlocked];
+
+    const openDigest = await surface(["digest"]);
+    expect(openDigest.code).toBe(3);
+    expect(openDigest.err).toContain("slug: gate-contract-mismatch");
+
+    const openUnlock = await surface(["unlock", "auth", "--authorized", HUMAN, "--reason", "check"]);
+    expect(openUnlock.code).toBe(3);
+    expect(openUnlock.err).toContain("slug: gate-contract-mismatch");
+
+    // Emergency kill switch (`surface lock`) must NOT be bricked by an undecodable non-lock row on an open ledger.
+    const emergencyLock = await lock();
+    expect(emergencyLock.code).toBe(0);
+    expect(posts).toHaveLength(1);
+
+    // Open ledger with server-reported `invalid > 0` also fails closed in `surface digest` and `surface unlock`.
+    store[LEDGER] = [];
+    invalidCount = 1;
+    const invalidDigest = await surface(["digest"]);
+    expect(invalidDigest.code).toBe(3);
+    expect(invalidDigest.err).toContain("slug: gate-contract-mismatch");
+    const invalidUnlock = await surface(["unlock", "auth", "--authorized", HUMAN, "--reason", "check"]);
+    expect(invalidUnlock.code).toBe(3);
+    expect(invalidUnlock.err).toContain("slug: gate-contract-mismatch");
+    invalidCount = 0;
+
+    // Once locked, surfaceDigest stays locked, counts the undecodable unlocked-merge row (inside window by UTC offset), and excludes out-of-window offsets.
+    store[LEDGER] = [
+      {
+        comment_id: "c-lock-1",
+        created_at: "2026-11-17T08:30:00.000Z",
+        marker_version: "v2",
+        payload: {
+          schema: "gate-receipt@v2",
+          gate: "surface-lock",
+          issue: LEDGER,
+          verdict: "PASS",
+          authorized: HUMAN,
+          artifact: { _tag: "file", path: "/x", sha256: sha256Hex("x") },
+          actor: "a",
+          evidence: [{ kind: "text", content: "locked auth: incident", sha256: sha256Hex("locked auth: incident") }],
+          recorded_at: "2026-11-17T08:30:00.000Z",
+        },
+      },
+      undecUnlocked,
+      {
+        comment_id: "c-old-offset",
+        created_at: "2026-11-16T10:30:00+02:00", // 08:30:00Z on Nov 16 -> outside 24h window starting 09:00:00Z Nov 16
+        marker_version: "v2",
+        payload: { schema: "gate-receipt@v4", gate: "unlocked-deploy", issue: LEDGER },
+      },
+    ];
+    const lockedDigest = await surface(["digest"]);
+    expect(lockedDigest.code).toBe(0);
+    expect(lockedDigest.out).toContain("auth\tABC-9\t1\t0\t0\tlocked\n");
   });
 
   // admits: boundary-io: CLI surface name lookup must use Object.hasOwn so constructor does not resolve Object.prototype.constructor.
