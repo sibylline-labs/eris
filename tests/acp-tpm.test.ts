@@ -718,7 +718,7 @@ describe("one-way doors", () => {
       role: "loop",
       forms: true,
       prompts: ["Fix ABC-1", "concurrent-host-prompt"],
-      gapsMs: [70],
+      gapsMs: [120],
       turn: async (ctx, n) => {
         if (n === 0) {
           setTimeout(() => ctx.update({ sessionUpdate: "agent_message_chunk", messageId: "bg-door", content: { type: "text", text: "eris-door: ABC-1 publish bg\n" } }), 10);
@@ -726,7 +726,7 @@ describe("one-way doors", () => {
         return reply(ctx, `turn-${n}\n`);
       },
       answer: async () => {
-        await Bun.sleep(140);
+        await Bun.sleep(180);
         return { action: "accept", content: { decision: "approve" } };
       },
     });
@@ -774,6 +774,39 @@ describe("one-way doors", () => {
       expect.stringContaining("publish queued-1"),
       "queued-2",
     ]);
+
+    // 6. A defect inside a queued prompt's doorRound still refuses P1, resolves turnDone, and unblocks P2 (no FIFO deadlock).
+    let defectSnap = 0;
+    const defectRecovery = await drive({
+      role: "loop",
+      forms: true,
+      prompts: ["Fix ABC-1"],
+      snapshotHead: () => {
+        defectSnap++;
+        if (defectSnap === 3) return Effect.die(new Error("boom"));
+        return Effect.succeed("a".repeat(40));
+      },
+      turn: async (ctx, n) => {
+        if (n === 0) return reply(ctx, "eris-door: ABC-1 publish initial\n");
+        if (n === 2) return reply(ctx, "eris-door: ABC-1 publish will-defect\n");
+        return reply(ctx, `turn-${n}\n`);
+      },
+      onForm: (send, idx, waitId) => {
+        if (idx === 0) {
+          void waitId(911);
+          void waitId(912);
+          send({ jsonrpc: "2.0", id: 911, method: "session/prompt", params: { sessionId: "fake_1", prompt: [{ type: "text", text: "queued-defect-p1" }] } });
+          send({ jsonrpc: "2.0", id: 912, method: "session/prompt", params: { sessionId: "fake_1", prompt: [{ type: "text", text: "queued-after-defect-p2" }] } });
+        }
+      },
+      answer: async () => {
+        await Bun.sleep(20);
+        return { action: "accept", content: { decision: "approve" } };
+      },
+    });
+    expect(defectRecovery.frames.find((f) => f.id === 911)?.error?.message).toContain("door round ended unexpectedly");
+    expect(defectRecovery.frames.find((f) => f.id === 912)?.result?.stopReason).toBe("end_turn");
+    expect(defectRecovery.backend.prompts.map((p) => p.prompt.at(-1)!.text)).toContain("queued-after-defect-p2");
   });
 });
 

@@ -526,7 +526,7 @@ export const runProxy = fn("Acp.proxy")(function* (io: ProxyInput) {
       const held = sessionId === undefined ? undefined : sessions.get(sessionId);
       if (held !== undefined && held.held.length > 0) {
         for (const id of held.held.splice(0)) answer(id, { stopReason: "cancelled" });
-        const runtimeBusy = [...ownPrompts.values()].includes(sessionId!);
+        const runtimeBusy = [...ownPrompts.values()].includes(sessionId!) || (held.inTurn && waiting === undefined);
         if (!runtimeBusy) return;
       }
     }
@@ -633,7 +633,7 @@ export const runProxy = fn("Acp.proxy")(function* (io: ProxyInput) {
     Effect.runForkWith(services)(
       Effect.sleep(io.unpromptedIdleMs ?? UNPROMPTED_IDLE_MS).pipe(
         Effect.map(() => {
-          if (s.idleGen === gen && !s.inTurn) release(sessionId, s, s.filter.flush(), true);
+          if (s.idleGen === gen && !s.inTurn && s.checking === undefined) release(sessionId, s, s.filter.flush(), true);
         }),
       ),
     );
@@ -643,7 +643,7 @@ export const runProxy = fn("Acp.proxy")(function* (io: ProxyInput) {
    * end-of-turn frame: its message end stands in for one, so the quiet marker is put back and a door or choice is asked.
    */
   const unprompted = (sessionId: string, s: Session): void => {
-    if (s.inTurn || (!s.quiet && s.doors.length === 0 && s.choices.length === 0)) return;
+    if (s.inTurn || s.checking !== undefined || (!s.quiet && s.doors.length === 0 && s.choices.length === 0)) return;
     if (s.doors.length > 0 || s.choices.length > 0) {
       const done = Deferred.makeUnsafe<void>();
       s.inTurn = true;
@@ -738,7 +738,7 @@ export const runProxy = fn("Acp.proxy")(function* (io: ProxyInput) {
       for (const [sessionId, s] of sessions) {
         // Nothing may yield between reading that the session is idle and marking it busy.
         const done = yield* Deferred.make<void>();
-        if (s.inTurn) continue;
+        if (s.inTurn || s.checking !== undefined) continue;
         const late = s.watch.takeLate(Date.now(), s.stallMs);
         if (late.length === 0) continue;
         s.inTurn = true;
@@ -792,6 +792,8 @@ export const runProxy = fn("Acp.proxy")(function* (io: ProxyInput) {
       Effect.ensuring(
         Effect.gen(function* () {
           s.inTurn = false;
+          if (asked.has(req.id)) refuse(req.id, ACP_ERRORS.internal, "door round ended unexpectedly");
+          finishTurn(req.id);
           if (done !== undefined) {
             if (s.checking === done) s.checking = undefined;
             yield* Deferred.succeed(done, undefined);
@@ -931,12 +933,22 @@ export const runProxy = fn("Acp.proxy")(function* (io: ProxyInput) {
 
   /** Post the review the turn finished, say so, and end the host's prompt. */
   const publishRound = fn("Acp.publishRound")(function* (req: JsonRpcRequest, sessionId: string, s: Session, frame: JsonRpcSuccess, reviewing: NonNullable<Session["reviewing"]>) {
-    const lines = s.findings;
-    s.findings = [];
-    s.reviewed = false;
-    const said = yield* io.reviewer.publish(s.cwd, { ...reviewing, lines, agent: io.runtimeName, model: modelOption(s.options)?.currentValue, issue: io.signedIn ? s.issue : undefined });
-    say(sessionId, s, `\n\n${said}\n`);
-    endTurn(req, sessionId, s, frame);
+    yield* Effect.gen(function* () {
+      const lines = s.findings;
+      s.findings = [];
+      s.reviewed = false;
+      const said = yield* io.reviewer.publish(s.cwd, { ...reviewing, lines, agent: io.runtimeName, model: modelOption(s.options)?.currentValue, issue: io.signedIn ? s.issue : undefined });
+      say(sessionId, s, `\n\n${said}\n`);
+      endTurn(req, sessionId, s, frame);
+    }).pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          s.inTurn = false;
+          if (asked.has(req.id)) refuse(req.id, ACP_ERRORS.internal, "review publish ended unexpectedly");
+          finishTurn(req.id);
+        }),
+      ),
+    );
   });
 
   const sessionUpdate = (params: SessionUpdateParams, line: string): void => {
