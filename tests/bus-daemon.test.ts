@@ -2357,4 +2357,156 @@ describe("channel bindings and the Claude wake bridge", () => {
     expect(attaches()[2]).toMatchObject({ t: "session_attach", session: CC, runtime: "claude-code" });
     expect(typeof attaches()[2]?.last_active_at).toBe("string");
   });
+
+  // admits: integration: closing a dead-PID opencode-channels socket while the hub WS stays open left zombie channel_bindings attached on the hub and silently parked waking frames with surfaced_at=NULL; spans unix socket close, liveness check, SQLite store and hub WS session_detach
+  it("prunes and detaches a dead-PID binding on push socket close without waiting for hub reconnect", async () => {
+    const DEAD = 44501;
+    let alive = true;
+    const bus = await startConnected({ claudeRunner: claudeFake().runner, isAlive: (pid) => (pid === DEAD ? alive : true) });
+    const pushSock = await attach(bus, DEAD, "opencode-channels");
+    await bind(bus, { session: "ses_zombie", runtime: "opencode", ancestry: [DEAD], session_key: "opencode-channels" });
+    await hub.until(() => attachesOf("ses_zombie").length === 1, "initial attach");
+
+    alive = false;
+    pushSock.session.close();
+
+    await hub.until(() => hub.memberFrames.some((f) => f.t === "session_detach" && f.session === "ses_zombie"), "session_detach on close");
+    await logs.until("bus.channel_pruned");
+    expect(logs.lines("bus.channel_pruned").map((l) => [l.session, l.pid])).toEqual([["ses_zombie", DEAD]]);
+    expect(await call(bus, { op: "channel_pending", session: "ses_zombie", filter: "all" })).toEqual({ op: "error", code: "unbound" });
+
+    // A frame arriving afterward must not be parked in bus.sqlite.
+    hub.sendRaw(channelEvent(1134, "queue", "ses_zombie"));
+    await Bun.sleep(50);
+    expect(logs.lines("bus.channel_frame")).toEqual([]);
+    const st = await call(bus, { op: "status" });
+    expect(st.op === "status" ? st.channel_sessions : st).toEqual([]);
+  });
+
+  // admits: integration: graceful shutdown closes opencode-channels slightly before the PID exits, and a new PID may take over one session while another is abandoned; claude-code and paused bindings must survive the same dead PID; spans onClose recheck timer, re-bind PID takeover and handoff/claude exemptions
+  it("rechecks a still-exiting PID after push close, sparing re-bound, claude-code and paused bindings", async () => {
+    const OLD = 44502;
+    const NEW = 44503;
+    const deadPids = new Set<number>();
+    const bus = await startConnected({
+      claudeRunner: claudeFake().runner,
+      isAlive: (pid) => !deadPids.has(pid),
+      channelCloseRecheckMs: 40,
+    });
+    const oldPush = await attach(bus, OLD, "opencode-channels");
+    const newPush = await attach(bus, NEW, "opencode-channels");
+    const claudeSock = await attach(bus, OLD);
+    await bind(bus, { session: "ses_abandoned", runtime: "opencode", ancestry: [OLD], session_key: "opencode-channels" });
+    await bind(bus, { session: "ses_rebound", runtime: "opencode", ancestry: [OLD], session_key: "opencode-channels" });
+    await bind(bus, { session: "ses_paused", runtime: "opencode", ancestry: [OLD], session_key: "opencode-channels" });
+    await bind(bus, { ancestry: [OLD] }); // CC (claude-code, pid: null)
+    await call(bus, { op: "session_pause", session: "ses_paused" });
+    // New server takes over ses_rebound before old server exits.
+    await bind(bus, { session: "ses_rebound", runtime: "opencode", ancestry: [NEW], session_key: "opencode-channels" });
+
+    // Old server closes its sockets while PID OLD is still alive, then finishes exiting 10 ms later.
+    oldPush.session.close();
+    claudeSock.session.close();
+    await logs.until("bus.session_detached", 2);
+    expect(hub.memberFrames.some((f) => f.t === "session_detach")).toBe(false);
+    deadPids.add(OLD);
+
+    await hub.until(() => hub.memberFrames.some((f) => f.t === "session_detach" && f.session === "ses_abandoned"), "delayed session_detach");
+    expect(hub.memberFrames.filter((f) => f.t === "session_detach").map((f) => f.session)).toEqual(["ses_abandoned"]);
+    expect(logs.lines("bus.channel_pruned").map((l) => [l.session, l.pid])).toEqual([["ses_abandoned", OLD]]);
+    expect(await call(bus, { op: "channel_pending", session: "ses_abandoned", filter: "all" })).toEqual({ op: "error", code: "unbound" });
+
+    const st = await call(bus, { op: "status" });
+    if (st.op !== "status") throw new Error(`expected status, got ${st.op}`);
+    const bySession = new Map((st.channel_sessions ?? []).map((c) => [c.session, [c.pid, c.push_live]]));
+    expect([...bySession.entries()].sort(([a], [b]) => a.localeCompare(b))).toEqual([
+      [CC, [null, false]],
+      ["ses_paused", [OLD, false]],
+      ["ses_rebound", [NEW, true]],
+    ]);
+    newPush.session.close();
+  });
+
+  // admits: integration: a dead-PID binding whose push socket already disconnected (before the recheck or after a daemon restart) must be pruned immediately on an inbound frame (never parking surfaced_at=NULL) or on the periodic sweep
+  it("prunes dead-PID bindings on inbound channel frame and on periodic sweep without parking frames", async () => {
+    const DEAD_FRAME = 44504;
+    const DEAD_SWEEP = 44505;
+    const deadPids = new Set<number>();
+    const bus = await startConnected({
+      claudeRunner: claudeFake().runner,
+      isAlive: (pid) => !deadPids.has(pid),
+      channelCloseRecheckMs: 60_000,
+      channelSweepIntervalMs: 120,
+    });
+    const s1 = await attach(bus, DEAD_FRAME, "opencode-channels");
+    const s2 = await attach(bus, DEAD_SWEEP, "opencode-channels");
+    await bind(bus, { session: "ses_frame_dead", runtime: "opencode", ancestry: [DEAD_FRAME], session_key: "opencode-channels" });
+    await bind(bus, { session: "ses_sweep_dead", runtime: "opencode", ancestry: [DEAD_SWEEP], session_key: "opencode-channels" });
+    await hub.until(() => attachesOf("ses_sweep_dead").length === 1, "both attached");
+
+    // Both sockets close while PIDs are still alive (long closeRecheck won't fire during this test).
+    s1.session.close();
+    s2.session.close();
+    await logs.until("bus.session_detached", 2);
+
+    // First PID dies and a waking frame arrives before the sweep: onChannelFrame prunes immediately instead of parking.
+    deadPids.add(DEAD_FRAME);
+    hub.sendRaw(channelEvent(1201, "queue", "ses_frame_dead"));
+    await hub.until(() => hub.memberFrames.some((f) => f.t === "session_detach" && f.session === "ses_frame_dead"), "frame-triggered detach");
+    expect(logs.lines("bus.channel_frame")).toEqual([]);
+
+    // Second PID dies with no frame arriving: the periodic sweep prunes and detaches it.
+    deadPids.add(DEAD_SWEEP);
+    await hub.until(() => hub.memberFrames.some((f) => f.t === "session_detach" && f.session === "ses_sweep_dead"), "sweep-triggered detach");
+    expect(logs.lines("bus.channel_pruned").map((l) => [l.session, l.pid])).toEqual([
+      ["ses_frame_dead", DEAD_FRAME],
+      ["ses_sweep_dead", DEAD_SWEEP],
+    ]);
+  });
+
+  // admits: integration: status() must distinguish live push connections from disconnected/parked bindings and count only unsurfaced unhandled wakes; spans SessionTable live socket state and SQLite channel_frames
+  it("status reports pid, push_live and unshown_wakes across live, disconnected and drained states", async () => {
+    const LIVE = 44506;
+    const bus = await startConnected({ claudeRunner: claudeFake().runner, isAlive: () => true });
+    const sock = await attach(bus, LIVE, "opencode-channels");
+    await bind(bus, { session: "ses_reach", runtime: "opencode", ancestry: [LIVE], session_key: "opencode-channels" });
+    await bind(bus); // CC (claude-code, hook-bound only)
+
+    const statusBySession = async () => {
+      const st = await call(bus, { op: "status" });
+      if (st.op !== "status") throw new Error(`expected status, got ${st.op}`);
+      return Object.fromEntries((st.channel_sessions ?? []).map((c) => [c.session, c]));
+    };
+
+    expect(await statusBySession()).toEqual({
+      ses_reach: { session: "ses_reach", runtime: "opencode", pid: LIVE, push_live: true, unshown_wakes: 0 },
+      [CC]: { session: CC, runtime: "claude-code", pid: null, push_live: false, unshown_wakes: 0 },
+    });
+
+    // A waking frame pushed over a live connection is surfaced immediately -> unshown_wakes stays 0.
+    hub.sendRaw(channelEvent(1, "queue", "ses_reach"));
+    await logs.until("bus.channel_frame", 1);
+    expect(await statusBySession()).toEqual({
+      ses_reach: { session: "ses_reach", runtime: "opencode", pid: LIVE, push_live: true, unshown_wakes: 0 },
+      [CC]: { session: CC, runtime: "claude-code", pid: null, push_live: false, unshown_wakes: 0 },
+    });
+
+    // Socket closes while PID stays alive -> push_live flips false; waking frames park (context does not).
+    sock.session.close();
+    await logs.until("bus.session_detached");
+    hub.sendRaw(channelEvent(2, "context", "ses_reach"));
+    hub.sendRaw(channelEvent(3, "queue", "ses_reach"));
+    hub.sendRaw(channelEvent(4, "steer", "ses_reach"));
+    await logs.until("bus.channel_frame", 4);
+    expect(await statusBySession()).toEqual({
+      ses_reach: { session: "ses_reach", runtime: "opencode", pid: LIVE, push_live: false, unshown_wakes: 2 },
+      [CC]: { session: CC, runtime: "claude-code", pid: null, push_live: false, unshown_wakes: 0 },
+    });
+
+    // Acking c3 drops unshown_wakes to 1; surfacing c4 via pending --new drops it to 0.
+    await call(bus, { op: "channel_ack", session: "ses_reach", c_seqs: [3] });
+    expect((await statusBySession()).ses_reach?.unshown_wakes).toBe(1);
+    await call(bus, { op: "channel_pending", session: "ses_reach", filter: "new" });
+    expect((await statusBySession()).ses_reach?.unshown_wakes).toBe(0);
+  });
 });

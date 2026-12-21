@@ -122,6 +122,11 @@ describe("local protocol replies", () => {
           { pid: 10, patterns: [] },
           { pid: 10, session_key: "ses_a", patterns: ["linear:issue:*"] },
         ],
+        channel_sessions: [
+          { session: "ses_legacy", runtime: "opencode" },
+          { session: "ses_live", runtime: "opencode", pid: 10, push_live: true, unshown_wakes: 0 },
+          { session: "0b1f6c2e-3d4a-4b5c-8d6e-7f8091a2b3c4", runtime: "claude-code", pid: null, push_live: false, unshown_wakes: 3 },
+        ],
       },
       {
         op: "status",
@@ -154,6 +159,8 @@ describe("local protocol replies", () => {
     const refused = { op: "status", pid: 1, version: "v", build: null, exe: "e", started_at: "t", hub: "refused", sessions: [] };
     expect(Result.isFailure(decodeLocalReply(line({ ...refused, hub_refusal: { status: 0, at: "t" } })))).toBe(true);
     expect(Result.isFailure(decodeLocalReply(line({ ...refused, hub_refusal: { status: 403 } })))).toBe(true);
+    expect(Result.isFailure(decodeLocalReply(line({ ...refused, channel_sessions: [{ session: "ses_x", runtime: "opencode", pid: 0 }] })))).toBe(true);
+    expect(Result.isFailure(decodeLocalReply(line({ ...refused, channel_sessions: [{ session: "ses_x", runtime: "opencode", unshown_wakes: -1 }] })))).toBe(true);
     expect(Result.isSuccess(decodeLocalReply(line(refused)))).toBe(true);
     expect(Result.isFailure(decodeLocalReply(line({ op: "error", code: "nope" })))).toBe(true);
     expect(Result.isFailure(decodeLocalReply(line({ op: "attached", pid: 1, session_key: "" })))).toBe(true);
