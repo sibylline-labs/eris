@@ -133,11 +133,7 @@ export const mandateRequestGateway = fn("Mandate.requestGateway")(function* (opt
 }): Effect.fn.Return<MandateRequestGateway, ErisError> {
   const originProblem = bearerOriginProblem(opts.baseUrl, "the mandate gateway URL");
   if (originProblem !== null) {
-    return yield* ErisError.precondition("login-url-refused", {
-      what: originProblem,
-      fix: "Set ERIS_YAKS_URL to the gateway's https URL (http only for localhost, 127.0.0.1 or [::1]), or run eris login again.",
-      docs: "docs/ERRORS.md#login-url-refused",
-    });
+    return yield* loginUrlRefused(originProblem);
   }
   const [{ gatewayMandateShape }, { toErisError }] = yield* Effect.promise(() =>
     Promise.all([import("../../plugins/mandate/gateway"), import("../../plugins/mandate/contract")]),
@@ -281,6 +277,15 @@ export function rateLimitedText(r: { readonly retryAfterMs: number | null }): st
 /** Why a bearer may not go to `url` (named `label` in the text), or null when it may: `https:`, or `http:` on a loopback host, with no userinfo, query, fragment, or control characters. */
 export function bearerOriginProblem(url: string, label: string): string | null {
   return bearerUrlRefusal(url, label);
+}
+
+/** Precondition refusal for a URL rejected by `bearerOriginProblem` / `bearerUrlRefusal` (exit 3). */
+export function loginUrlRefused(what: string): ErisError {
+  return ErisError.precondition("login-url-refused", {
+    what,
+    fix: "Set ERIS_YAKS_URL to the gateway's https URL (http only for localhost, 127.0.0.1 or [::1]), or run 'eris login' again.",
+    docs: "docs/ERRORS.md#login-url-refused",
+  });
 }
 
 // --- HTTP ----------------------------------------------------------------------------------------

@@ -141,6 +141,8 @@ export declare function rateLimitedText(r: {
 }): string;
 /** Why a bearer may not go to `url` (named `label` in the text), or null when it may: `https:`, or `http:` on a loopback host, with no userinfo, query, fragment, or control characters. */
 export declare function bearerOriginProblem(url: string, label: string): string | null;
+/** Precondition refusal for a URL rejected by `bearerOriginProblem` / `bearerUrlRefusal` (exit 3). */
+export declare function loginUrlRefused(what: string): ErisError;
 export interface HttpAsk {
     readonly method: "GET" | "POST" | "PUT" | "DELETE";
     readonly url: string;

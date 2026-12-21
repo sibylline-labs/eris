@@ -202,6 +202,48 @@ describe("the /v1/linear routes", () => {
     const hexRes = await claimIssue(hexEp.value, "ABC-7", { claimId: "claim-0001", loop: "one-shot", runtime: "claude" });
     expect(hexRes.ok ? "" : hexRes.failure.what).toBe("ABC-7 is already claimed by another loop (holder details omitted)");
   });
+
+  // admits: boundary-io: direct library callers passing malformed, control-char, path-traversal, or bearer-shaped issue keys must fail closed before any network call or ContractFailure.what interpolation without echoing the refused key.
+  it("refuses malformed issue keys across claimIssue and sibling /v1/linear helpers without sending requests or echoing the key", async () => {
+    /** When claimIssue or sibling Linear helpers accept arbitrary strings as key, direct callers can inject newlines/ANSI escapes into ContractFailure.what or send malformed paths: observed on Outcome slug/what and loopback request count. */
+    const ep = endpoint();
+    const badKeys = [
+      "ABC-7\nslug: forged",
+      "ABC-7\x1b[31m",
+      "abc-7",
+      "ABC-0",
+      "123-456",
+      "../admin",
+      "ABC/7",
+      "",
+      "A".repeat(17) + "-1",
+      "ABC-" + "1".repeat(10),
+      TOKEN,
+    ];
+    for (const bad of badKeys) {
+      const before = seen.length;
+      const results = await Promise.all([
+        claimIssue(ep, bad, { claimId: "claim-0001", loop: "one-shot", runtime: "claude" }),
+        getIssue(ep, bad),
+        releaseIssue(ep, bad, { claimId: "claim-0001", outcome: "aborted" }),
+        commentIssue(ep, bad, "hi"),
+        transitionIssue(ep, bad, { type: "started" }),
+      ]);
+      expect(seen.length, bad).toBe(before);
+      for (const r of results) {
+        expect(r.ok, bad).toBe(false);
+        if (!r.ok) {
+          expect(r.failure.slug, bad).toBe("gate-contract-mismatch");
+          if (bad.length > 0) expect(`${r.failure.what} ${r.failure.fix}`, bad).not.toContain(bad);
+        }
+      }
+    }
+
+    // Valid alphanumeric team key (e.g. 4U-12) still reaches the gateway.
+    routes["GET /v1/linear/issues/4U-12"] = () => Response.json({ issue: { identifier: "4U-12", state: { name: "Todo", type: "unstarted" }, parent: null }, contract_version: "linear-contract/v1" });
+    const okKey = await getIssue(ep, "4U-12");
+    expect(okKey.ok).toBe(true);
+  });
 });
 
 describe("resolveYakIssue", () => {

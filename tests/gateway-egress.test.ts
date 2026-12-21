@@ -9,7 +9,19 @@ import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { browserEnv, fromOutcome, mandateRequestGateway, withoutBearers, withoutCapabilities } from "../src/cli/gateway";
+import { browserEnv, fromOutcome, loginBearer, mandateRequestGateway, withoutBearers, withoutCapabilities } from "../src/cli/gateway";
+import { gatewayAsks, AsksAdapter } from "../plugins/ask/adapter";
+import { connectHub } from "../plugins/bus/hub";
+import { pullFromHub } from "../plugins/bus/pull";
+import { refusalFor } from "../plugins/bus/verb-pull";
+import { createBusLog } from "../plugins/bus/log-events";
+import { gatewayDemeter, DemeterAdapter } from "../plugins/demeter/adapter";
+import { gatewayMandateShape } from "../plugins/mandate/gateway";
+import { sendSocrates } from "../plugins/socrates/client";
+import { readLinearProject, readSocrates } from "../plugins/tpm/olympus";
+import { request as yakAdminRequest } from "../plugins/yak/yak-admin";
+import { submitYak } from "../plugins/yak/yak-submit";
+import * as Schema from "effect/Schema";
 import { sandbox, type Sandbox } from "./helpers/blackbox";
 import { type Registry, startRegistry } from "./helpers/loopback";
 
@@ -193,5 +205,132 @@ describe("fromOutcome exit code mapping", () => {
         expect(res.failure.what).toBe(`w${exit}`);
       }
     }
+  });
+});
+
+describe("low-level plugin transport origin guards", () => {
+  const REFUSED_URLS = [
+    "http://api.evil.example",
+    "http://10.0.0.1:8787",
+    "ftp://api.example",
+    "not-a-url",
+    "https://user:secret@api.example",
+    "https://@api.example",
+    "https://api.example/?q=1",
+    "https://api.example/#frag",
+    "https://api.example/\n",
+    " https://api.example",
+    "https:///api.example",
+    "https://api.example\\v1",
+  ] as const;
+
+  // admits: boundary-io: every low-level bearer-sending plugin transport must re-assert bearerOriginProblem at its boundary so direct library callers cannot transmit a bearer to a cleartext or malformed URL.
+  it("refuses cleartext non-loopback and malformed URLs across mandate, ask, demeter, bus, tpm, yak, and socrates transports before any network call", async () => {
+    /** When low-level plugin transports trust callers to have run resolveOrgBearer, direct callers with plain http:// or malformed URLs leak bearers over cleartext or malformed targets: observed on each transport's refusal slug and spy fetch call count. */
+    const token = ["sib", ORG, "A".repeat(43)].join("_");
+    let fetchCalls = 0;
+    const spyFetch = (async () => {
+      fetchCalls += 1;
+      return new Response("{}", { status: 500 });
+    }) as unknown as typeof globalThis.fetch;
+
+    for (const badUrl of REFUSED_URLS) {
+      // 1. plugins/mandate/gateway.ts (gatewayMandateShape)
+      const mandateApi = gatewayMandateShape({ baseUrl: badUrl, auth: loginBearer(token), fetch: spyFetch });
+      const mandateRes = await Effect.runPromise(Effect.result(mandateApi.callerPrincipal("s1")));
+      expect(Result.isFailure(mandateRes), `mandate ${badUrl}`).toBe(true);
+      if (Result.isFailure(mandateRes)) expect("slug" in mandateRes.failure ? String(mandateRes.failure.slug) : "").toBe("login-url-refused");
+
+      // 2. plugins/ask/gateway.ts (gatewayAsks)
+      const askRes = await Effect.runPromise(
+        Effect.result(
+          Effect.flatMap(AsksAdapter.current, (api) => api.list({})).pipe(
+            Effect.provide(gatewayAsks({ baseUrl: badUrl, auth: loginBearer(token), fetch: spyFetch })),
+          ),
+        ),
+      );
+      expect(Result.isFailure(askRes), `ask ${badUrl}`).toBe(true);
+      if (Result.isFailure(askRes)) expect("slug" in askRes.failure ? String(askRes.failure.slug) : "").toBe("login-url-refused");
+
+      // 3. plugins/demeter/gateway.ts (gatewayDemeter)
+      const demeterRes = await Effect.runPromise(
+        Effect.result(
+          Effect.flatMap(DemeterAdapter.current, (api) => api.github()).pipe(
+            Effect.provide(gatewayDemeter({ baseUrl: badUrl, auth: loginBearer(token), fetch: spyFetch })),
+          ),
+        ),
+      );
+      expect(Result.isFailure(demeterRes), `demeter ${badUrl}`).toBe(true);
+      if (Result.isFailure(demeterRes)) expect(String(demeterRes.failure.slug)).toBe("login-url-refused");
+
+      // 4. plugins/bus/hub.ts (connectHub)
+      let hubSlug = "";
+      try {
+        connectHub({ url: badUrl, token, machine: "mac-test", log: createBusLog(() => undefined) });
+      } catch (err) {
+        hubSlug = err !== null && typeof err === "object" && "slug" in err ? String((err as { slug: unknown }).slug) : "";
+      }
+      expect(hubSlug, `hub ${badUrl}`).toBe("login-url-refused");
+
+      // 5. plugins/bus/pull.ts (pullFromHub) + plugins/bus/verb-pull.ts (refusalFor)
+      const pullRes = await pullFromHub({ url: badUrl, token, machine: "pull-test", after: () => 0 });
+      expect(Result.isFailure(pullRes), `pull ${badUrl}`).toBe(true);
+      if (Result.isFailure(pullRes)) {
+        expect(pullRes.failure.reason).toBe("invalid_url");
+        expect(String(refusalFor(pullRes.failure).slug)).toBe("login-url-refused");
+      }
+
+      // 6. plugins/tpm/olympus.ts (readLinearProject, readSocrates)
+      const tpmProj = await readLinearProject({ url: badUrl, token, fetch: spyFetch }, "11111111-1111-4111-8111-111111111111", { captureDays: 14, nowMs: Date.now() });
+      expect(tpmProj.ok, `tpm project ${badUrl}`).toBe(false);
+      if (!tpmProj.ok) expect(tpmProj.failure.kind).toBe("invalid-url");
+      const tpmSoc = await readSocrates({ url: badUrl, token, fetch: spyFetch });
+      expect(tpmSoc.ok, `tpm socrates ${badUrl}`).toBe(false);
+      if (!tpmSoc.ok) expect(tpmSoc.failure.kind).toBe("invalid-url");
+
+      // 7. plugins/yak/yak-submit.ts (submitYak)
+      const yakRes = await submitYak({
+        verb: "issue",
+        summary: "s",
+        body: "b",
+        noRedact: false,
+        deviceId: "d1",
+        executionId: "e1",
+        url: badUrl,
+        token,
+        fetchImpl: spyFetch,
+      });
+      expect(yakRes.status, `yak-submit ${badUrl}`).toBe("warn");
+      if (yakRes.status === "warn") expect(yakRes.slug).toBe("login-url-refused");
+
+      // 8. plugins/socrates/client.ts (sendSocrates)
+      let socStderr = "";
+      let socThrew = false;
+      try {
+        await sendSocrates(
+          {
+            erisDir: sb.dir,
+            env: {},
+            format: "text",
+            stdout: { write: () => true } as unknown as NodeJS.WriteStream,
+            stderr: { write: (s: string) => { socStderr += s; return true; } } as unknown as NodeJS.WriteStream,
+          },
+          { fetch: spyFetch },
+          { base: badUrl, token },
+          { method: "GET", path: "/v1/socrates/status", query: {}, decoder: Schema.Struct({ ok: Schema.Boolean }) as never, subject: "status" },
+        );
+      } catch {
+        socThrew = true;
+      }
+      expect(socThrew, `socrates ${badUrl}`).toBe(true);
+      expect(socStderr, `socrates ${badUrl}`).toContain("slug: login-url-refused");
+
+      // 9. plugins/yak/yak-admin.ts (request)
+      const adminRes = await yakAdminRequest({ url: badUrl, token }, "GET", "/v1/yaks/status", Schema.Struct({ ok: Schema.Boolean }), { fetchImpl: spyFetch });
+      expect(adminRes.ok, `yak-admin ${badUrl}`).toBe(false);
+      if (!adminRes.ok) expect(adminRes.failure.slug).toBe("login-url-refused");
+    }
+
+    expect(fetchCalls).toBe(0);
   });
 });

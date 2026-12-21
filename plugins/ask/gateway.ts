@@ -24,6 +24,7 @@ import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import { ErisError, HeraHttp, RateLimitedError, decodeResult } from "@sibylline-labs/hera/cli";
+import { bearerOriginProblem, loginUrlRefused } from "../../src/cli/gateway";
 import {
   Ask,
   AskMetrics,
@@ -108,6 +109,17 @@ function mapFailure(id: string, what: string, err: HttpFailure): AsksError {
  *   gated_by: srn:contract:olympus/object/token
  */
 function gatewayShape(opts: GatewayAsksOptions): AsksAdapterShape {
+  const originProblem = bearerOriginProblem(opts.baseUrl, "the asks gateway URL");
+  if (originProblem !== null) {
+    const refused = Effect.fail(loginUrlRefused(originProblem));
+    return {
+      create: () => refused,
+      get: () => refused,
+      list: () => refused,
+      withdraw: () => refused,
+      metrics: () => refused,
+    };
+  }
   const base = `${opts.baseUrl.replace(/\/+$/, "")}${ASKS_PATH}`;
   const headers = { authorization: authorization(opts.auth), accept: "application/json, application/problem+json" };
   const common = { redirect: "error" as const, headers, timeoutMs: TIMEOUT_MS, maxBytes: REPLY_MAX_BYTES, fetch: opts.fetch };

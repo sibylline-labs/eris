@@ -1585,14 +1585,18 @@ machine, or set `ERIS_YAKS_TOKEN` to a `sib_` service token with its `ERIS_YAKS_
 
 ### login-url-refused
 
-The `eris login` URL a verb would send the bearer to is not `https:`, is `http:` on a host other
-than `localhost`, `127.0.0.1` or `[::1]`, is not a URL at all, or carries embedded userinfo, a
-query string, a fragment, or control characters. Every verb that sends the bearer (`eris yak`,
-`eris socrates`, `eris gate`, `eris doctrine`, `eris loop`, `eris org`, `eris ask`, `eris mandate`,
-`eris bus`) resolves and validates it through the same check and stops before any request: the
-bearer never crosses a cleartext link or a malformed target. `eris yak` prints it as a warning and
-exits 0, as for every other sign-in problem. Set `ERIS_YAKS_URL` (or the `url` in
-`~/.eris/yaks.json`) to the gateway's clean `https` URL. Exit 3.
+The `eris login` URL a verb would send the bearer to (or start a device login against) is not
+`https:`, is `http:` on a host other than `localhost`, `127.0.0.1` or `[::1]`, is not a URL at
+all, carries leading/trailing whitespace, non-canonical slashes/backslashes, embedded userinfo, a
+query string, a fragment, or control characters. `eris login`, every verb that sends the bearer
+(`eris yak`, `eris socrates`, `eris gate`, `eris doctrine`, `eris loop`, `eris org`, `eris ask`,
+`eris mandate`, `eris demeter`, `eris tpm`, `eris bus`), and their low-level plugin transports
+validate it through the same check and stop before any request or credential-file write: the bearer
+never crosses a cleartext link or a malformed target. `eris yak` prints it as a warning and exits 0,
+as for every other sign-in problem; `eris login`, `eris socrates`, `eris org` and `eris yak` admin
+verbs exit 1; gate/ask/mandate/demeter/tpm/bus verbs exit 3. Set `ERIS_YAKS_URL` (or pass `--url` /
+fix the `url` in `~/.eris/yaks.json`) to the gateway's clean `https` URL. Exit 1 or 3 (0 warn for
+`eris yak`).
 
 ### gate-store-forbidden
 
@@ -1611,14 +1615,17 @@ twice running. Nothing was written. Retry once the gateway answers; `ERIS_YAKS_U
 
 The gateway answered with something this client's contract does not describe: a status the route
 does not answer with, a body that does not decode (an HTML page from a proxy, an older or newer
-contract), a reply over the size cap, or a policy bundle whose values do not hash to the
-`bundle_sha` the server named, or a structured receipt listing row that uses an unknown receipt schema
-version, fails to decode under the gates contract, or carries an unparseable/timezone-less
-`created_at` timestamp. A pulled bundle that does not survive being written to disk and read
-back is also this slug. So are org policy bundles or settings that need a newer version than this eris
-reads: the `ERROR` line names the version needed and, when a release reads it, the eris to update to;
-with none named, no release reads them yet. Nothing was written. Update eris (`eris update`); if it persists, the gateway
-and this client disagree on the gates contract. Exit 3.
+contract), a reply over the size cap, a policy bundle whose values do not hash to the
+`bundle_sha` the server named, an invalid issue key passed to a `/v1/linear/issues/{key}` client
+helper, a receipt listing with undecodable gate-receipt comment markers (`listing.invalid > 0` in
+`checkGates`, `surface-digest`, `surface-lock`, or `remediate-run`), or a structured receipt listing
+row that uses an unknown receipt schema version, fails to decode under the gates contract, or
+carries an unparseable/timezone-less `created_at` timestamp. A pulled bundle that does not survive
+being written to disk and read back is also this slug. So are org policy bundles or settings that
+need a newer version than this eris reads: the `ERROR` line names the version needed and, when a
+release reads it, the eris to update to; with none named, no release reads them yet. Nothing was
+written. Update eris (`eris update`); if it persists, the gateway and this client disagree on the
+gates contract. Exit 3.
 
 ### doctrine-scope-unresolved
 

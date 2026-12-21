@@ -35,6 +35,7 @@ export { readEnv } from "../runtime/env";
 export {
   DEFAULT_YAKS_URL,
   addOrgLogin,
+  bearerUrlRefusal,
   isOrgId,
   readYaksFileConfig,
   readYaksFileConfigSync,

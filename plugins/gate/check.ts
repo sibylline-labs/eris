@@ -879,6 +879,15 @@ export async function checkGates(input: CheckInput): Promise<void> {
   let cutNs: bigint | null = null;
   try {
     listing = await readListing(input);
+    if (listing.invalid > 0) {
+      stop({
+        slug: "gate-contract-mismatch",
+        what: `${input.issue}: ${listing.invalid} comment(s) carry a gate-receipt marker that does not decode; refusing to judge gates fail-open`,
+        fix: `Inspect the malformed gate-receipt comment(s) on ${input.issue} before trusting 'eris gate check'.`,
+        docs: "docs/ERRORS.md#gate-contract-mismatch",
+        exit: 3,
+      });
+    }
     decodedRows = listing.receipts.map((row) => unwrap(decodeListedReceipt(row, input.issue)));
     proseCutoverAt = input.proseCutoverAt ?? listing.proseCutoverAt;
     if (proseCutoverAt !== undefined) {
@@ -939,7 +948,6 @@ export async function checkGates(input: CheckInput): Promise<void> {
     skills: {},
     gitRepos: [...gitRepos],
   };
-  if (listing.invalid > 0) input.warn(`WARN ${listing.invalid} comment(s) on ${input.issue} carry a gate-receipt marker that does not decode; ignored`);
 
   const doctrine = input.doctrine === undefined ? null : input.doctrine.read();
   if (input.doctrine !== undefined && doctrine !== null) {

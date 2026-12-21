@@ -535,8 +535,9 @@ describe("check statuses", () => {
     expect(seen).toEqual([]);
   });
 
-  // admits: integration: undecodable structured receipt records in listing.receipts (newer schema versions or malformed receipts) must fail closed as gate-contract-mismatch instead of letting an older PASS win or a forbidden gate read absent, while server-counted broken comment prose (listing.invalid) continues to warn.
-  it("fails closed on undecodable structured receipt rows while keeping listing.invalid as a warning", async () => {
+  // admits: integration: undecodable structured receipt records in listing.receipts AND undecodable comment markers counted in listing.invalid must both fail closed as gate-contract-mismatch (exit 3) instead of letting an older PASS win or silently skipping a corrupted BLOCKING/U3 receipt.
+  it("fails closed on undecodable structured receipt rows and on listing.invalid > 0", async () => {
+    /** When checkGates warns and ignores listing.invalid > 0 or undecodable receipt rows, a corrupted BLOCKING or U3 receipt comment is silently skipped and older PASS receipts win: observed on exit code, stdout gate rows, --asks preservation, and gate-contract-mismatch slug. */
     const passing = receipt({ artifact: { _tag: "file", path: "/nowhere/plan.md", sha256: sha, copy } });
     put(passing, "v2", "c-old-pass");
 
@@ -572,7 +573,7 @@ describe("check statuses", () => {
       latestListingReceipts([{ id: "c-broken", createdAt: "2026-11-20T09:00:00Z", version: "v2", payload: { broken: true } }], ISSUE),
     ).toThrow(GateFailure);
 
-    // 4. Non-receipt comment marker prose counted in listing.invalid still warns and does not block valid receipts.
+    // 4. Undecodable gate-receipt comment markers counted in listing.invalid fail closed with gate-contract-mismatch (exit 3), printing no passing gate rows while preserving --asks output.
     store[ISSUE] = [];
     put(passing, "v2", "c-pass");
     override["GET /v1/gates/receipts"] = () =>
@@ -582,10 +583,17 @@ describe("check statuses", () => {
         invalid: 1,
         contract_version: "gates-contract/v1",
       });
-    const nonReceiptWarn = await gate(["check", "--issue", ISSUE, "--gates", "plan-review"]);
-    expect(nonReceiptWarn.code).toBe(0);
-    expect(nonReceiptWarn.out).toBe("plan-review\tpass\tPASS\n");
-    expect(nonReceiptWarn.err).toContain("WARN 1 comment(s)");
+    const invalidFail = await gate(["check", "--issue", ISSUE, "--gates", "plan-review"]);
+    expect(invalidFail.code).toBe(3);
+    expect(invalidFail.out).toBe("");
+    expect(invalidFail.err).toContain("slug: gate-contract-mismatch");
+    expect(invalidFail.err).toContain("1 comment(s) carry a gate-receipt marker that does not decode");
+
+    const invalidAsks = await gate(["check", "--issue", ISSUE, "--gates", "plan-review", "--asks"]);
+    expect(invalidAsks.code).toBe(3);
+    expect(invalidAsks.out).toContain("@asks\tclear\t0");
+    expect(invalidAsks.out).not.toContain("plan-review\tpass");
+    expect(invalidAsks.err).toContain("slug: gate-contract-mismatch");
   });
 
   // admits: algorithmic: receipt ordering must compare parsed UTC epoch ms so mixed fractional precisions (...00Z vs ...00.500Z) and timezone offsets (+02:00 vs Z) choose the chronologically latest receipt and fold user_impact oldest-first, failing closed on unparseable createdAt.
