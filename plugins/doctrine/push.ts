@@ -61,20 +61,23 @@ export interface Pushed {
   readonly changed: readonly string[];
 }
 
-const badApproval: ContractFailure = {
+const badApproval = (target: "policy" | "settings"): ContractFailure => ({
   slug: "doctrine-push-needs-approval",
   what: "ERIS_GATES_APPROVAL is set but is not an approval handle (mnd_...), so nothing was sent",
-  fix: `Copy the handle again from ${GATES_APPROVE_URL} (or unset ERIS_GATES_APPROVAL), then rerun 'eris doctrine push'.`,
+  fix:
+    target === "policy"
+      ? `Copy the handle again from ${GATES_APPROVE_URL} (or unset ERIS_GATES_APPROVAL), then rerun 'eris doctrine push'. To discard the local edits and restore the shared tree, run 'eris doctrine pull --force'.`
+      : `Copy the handle again from ${GATES_APPROVE_URL} (or unset ERIS_GATES_APPROVAL), then rerun 'eris doctrine settings set'.`,
   docs: "docs/ERRORS.md#doctrine-push-needs-approval",
   exit: 3,
-};
+});
 
 /** `ERIS_GATES_APPROVAL` as a handle; undefined when unset or blank; the refusal when it is not handle-shaped. */
-export function approvalFrom(env: Readonly<Record<string, string | undefined>>): Outcome<MandateHandle | undefined> {
+export function approvalFrom(env: Readonly<Record<string, string | undefined>>, target: "policy" | "settings" = "policy"): Outcome<MandateHandle | undefined> {
   const raw = env.ERIS_GATES_APPROVAL?.trim() ?? "";
   if (raw === "") return succeed(undefined);
   const handle = parseMandateHandle(raw);
-  return handle === null ? fail(badApproval) : succeed(handle);
+  return handle === null ? fail(badApproval(target)) : succeed(handle);
 }
 
 const notPulled = (org: string): ContractFailure => ({

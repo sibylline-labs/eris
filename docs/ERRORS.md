@@ -1564,11 +1564,12 @@ swapped. Run `eris doctrine push` to save the edits as the org's policy, or `eri
 ### doctrine-local-modified
 
 The org's pulled tree under `~/.eris/doctrine/<orgId>/` no longer matches what was pulled: a file was
-edited, added or removed, the manifest does not decode, or the files no longer hash to the manifest's
+edited, added or removed, the manifest does not decode, or the files do not hash to the manifest's
 `bundle_sha`. The block names the first difference. Every verb that reads the tree checks it first
-(`eris doctrine path` does), so an edited policy is never read as the org's. Run `eris doctrine pull
---force` to restore it; it replaces the tree without reading it. To keep the edit instead, `eris
-doctrine push` saves it as the org's policy. Exit 3.
+(`eris doctrine path` does), so an edited policy is never read as the org's. Run `eris doctrine push`
+to save the edits as the org's policy, or `eris doctrine pull --force` to discard them and restore
+the tree (it replaces the tree without reading it; plain `eris doctrine pull` refuses with
+`doctrine-pull-would-discard`). Exit 3.
 
 ### eris-login-required
 
@@ -1625,10 +1626,11 @@ the resolution failed in flight, else 3.
 
 The gateway does not take a policy save on this bearer (HTTP 403 or 405 from `PUT /v1/gates/policy`):
 the login is not an org admin's. Service tokens and members cannot save the org's policy. Nothing
-was saved and the tree under `~/.eris/doctrine/<orgId>/` is as you left it. Sign in as an org admin
-with `eris login` and push again; or change the policy in the org's Gates settings, then run
-`eris doctrine pull`. `eris doctrine settings set` raises the same slug on `PUT /v1/gates/settings`
-for the same reason. Exit 3.
+was saved and the machine-shared tree under `~/.eris/doctrine/<orgId>/` stays edited
+(`doctrine-local-modified` for every session on this machine until pushed or restored). Sign in as
+an org admin with `eris login` and push again; or change the policy in the org's Gates settings,
+then run `eris doctrine pull --force`. `eris doctrine settings set` raises the same slug on
+`PUT /v1/gates/settings` for the same reason. Exit 3.
 
 ### doctrine-push-needs-approval
 
@@ -1642,17 +1644,21 @@ prints it.
 The same slug covers an approval that cannot be used: `ERIS_GATES_APPROVAL` is set but is not an
 approval handle (`mnd_...`; refused before any request, without echoing the value), or the Mandate
 refused the one sent (expired, already used, revoked, or not covering this save). Approve again and
-rerun. Nothing was saved and the tree is as you left it. `eris doctrine settings set` raises this
-slug for a settings save that loosens them (`ERIS_GATES_APPROVAL=<handle> eris doctrine settings set
-<key> <value>`). Exit 3.
+rerun. Nothing was saved and the machine-shared tree under `~/.eris/doctrine/<orgId>/` stays edited
+(`doctrine-local-modified` for every session on this machine until pushed or restored). To discard
+the local edits and restore the shared tree, run `eris doctrine pull --force`.
+`eris doctrine settings set` raises this slug for a settings save that loosens them
+(`ERIS_GATES_APPROVAL=<handle> eris doctrine settings set <key> <value>`). Exit 3.
 
 ### doctrine-push-stale
 
 The org's live policy is not the one your edited tree was pulled on, so pushing would revert the
-newer save (or the gateway answered HTTP 409 to the save). Nothing was saved and the tree is
-untouched. Copy your edited files out of `~/.eris/doctrine/<orgId>/`, run `eris doctrine pull`,
-re-apply them, then push again. When the save carried an approval (`ERIS_GATES_APPROVAL`), it may
-have been used: approve again at <https://dash.sibylline.group/gates/approve> before you push. Exit 3.
+newer save (or the gateway answered HTTP 409 to the save). Nothing was saved and the machine-shared
+tree stays edited (`doctrine-local-modified` for every session on this machine until pushed or
+restored). Copy your edited files out of `~/.eris/doctrine/<orgId>/`, run
+`eris doctrine pull --force`, re-apply them, then push again. When the save carried an approval
+(`ERIS_GATES_APPROVAL`), it may have been used: approve again at
+<https://dash.sibylline.group/gates/approve> before you push. Exit 3.
 
 ### doctrine-push-invalid
 
@@ -1660,8 +1666,10 @@ The tree cannot be pushed: it holds a file a policy bundle does not carry, an un
 posture `policy:` block, an `overrides.yaml` layer or a `profiles.yaml` entry that the bundle
 contract does not carry (pushing would drop it; the block names each key path), a file that does not decode (the block names it), or
 the gateway refused the bundle (HTTP 400, 413 or 422: not a valid bundle, over 256 KiB, or holding
-a credential). Nothing was saved and the tree is untouched. Remove the unsupported key(s) or fix or
-remove the named file, then push again (or run `eris doctrine pull` to discard local edits). Exit 3.
+a credential). Nothing was saved and the machine-shared tree stays edited
+(`doctrine-local-modified` for every session on this machine until pushed or restored). Remove the
+unsupported key(s) or fix or remove the named file, then push again (or run
+`eris doctrine pull --force` to discard local edits). Exit 3.
 
 ### doctrine-org-managed
 

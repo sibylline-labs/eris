@@ -136,6 +136,9 @@ describe("eris doctrine pull", () => {
     expect(edited.stdout).toBe("");
     expect(slugOf(edited.stderr)).toBe("doctrine-local-modified");
     expect(edited.stderr).toContain("doctrine.md was edited");
+    expect(edited.stderr).toContain("eris doctrine push");
+    expect(edited.stderr).toContain("eris doctrine pull --force");
+    expect(edited.stderr).not.toContain("not on disk");
     hits = [];
     const refused = await doctrine(["pull"]);
     expect({ rc: refused.rc, stdout: refused.stdout, slug: slugOf(refused.stderr), requests: hits.length }).toEqual({ rc: 3, stdout: "", slug: "doctrine-pull-would-discard", requests: 0 });
