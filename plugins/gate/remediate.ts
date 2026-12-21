@@ -62,12 +62,12 @@ export interface GitSurfaceBarOptions {
   readonly registry?: string | undefined;
 }
 
-/** Normalize a safe repo-relative POSIX registry path, or null when escaping, absolute, or malformed. */
+/** Normalize a safe repo-relative POSIX registry path, or null when escaping, absolute, trailing-slashed, or malformed. */
 function normalizeRegistryPath(raw: string): string | null {
-  if (raw === "" || raw.startsWith("/") || raw.includes("\\") || REGISTRY_CONTROL.test(raw)) return null;
+  if (raw === "" || raw.startsWith("/") || raw.endsWith("/") || raw.includes("\\") || REGISTRY_CONTROL.test(raw)) return null;
   if (raw.split("/").some((seg) => seg === "..")) return null;
   const norm = posix.normalize(raw);
-  if (norm === "" || norm === "." || norm === ".." || norm.startsWith("../") || norm.startsWith("/") || /^-/.test(norm)) return null;
+  if (norm === "" || norm === "." || norm === ".." || norm.startsWith("../") || norm.startsWith("/") || norm.endsWith("/") || /^-/.test(norm)) return null;
   return norm;
 }
 
@@ -81,10 +81,10 @@ function pathAncestors(normPath: string): string[] {
 type RegRead = { readonly kind: "ok"; readonly reg: SurfacesFile | null } | { readonly kind: "fail"; readonly why: string };
 
 /** Read and validate the configured registry blob at `rev`, failing closed on symlinks, gitlinks, non-files, or invalid YAML. */
-async function readRegistryAt(g: Git, cwd: string, rev: string, normRegistry: string): Promise<RegRead> {
+async function readRegistryAt(g: Git, top: string, rev: string, normRegistry: string): Promise<RegRead> {
   const exact = [...pathAncestors(normRegistry), normRegistry];
-  const ls = await g.run(["git", "-C", cwd, "ls-tree", "-z", rev, "--", ...exact], { timeoutMs: 30_000 });
-  if (!ok(ls)) return { kind: "fail", why: `git ls-tree ${rev.slice(0, 12)} -- ${normRegistry} failed in ${cwd}` };
+  const ls = await g.run(["git", "-C", top, "ls-tree", "-z", "--full-tree", rev, "--", ...exact], { timeoutMs: 30_000 });
+  if (!ok(ls)) return { kind: "fail", why: `git ls-tree ${rev.slice(0, 12)} -- ${normRegistry} failed in ${top}` };
   let isBlob = false;
   for (const rec of ls.stdout.toString("utf8").split("\0")) {
     if (rec === "") continue;
@@ -100,8 +100,8 @@ async function readRegistryAt(g: Git, cwd: string, rev: string, normRegistry: st
     }
   }
   if (!isBlob) return { kind: "ok", reg: null };
-  const shown = await g.run(["git", "-C", cwd, "show", `${rev}:${normRegistry}`], { timeoutMs: 30_000 });
-  if (!ok(shown)) return { kind: "fail", why: `git show ${rev.slice(0, 12)}:${normRegistry} failed in ${cwd}` };
+  const shown = await g.run(["git", "-C", top, "show", `${rev}:${normRegistry}`], { timeoutMs: 30_000 });
+  if (!ok(shown)) return { kind: "fail", why: `git show ${rev.slice(0, 12)}:${normRegistry} failed in ${top}` };
   const validated = validateSurfacesYaml(shown.stdout.toString("utf8"));
   if (!validated.ok) return { kind: "fail", why: `${normRegistry} is invalid at ${rev.slice(0, 12)}` };
   return { kind: "ok", reg: validated.value };
@@ -121,8 +121,27 @@ export function gitSurfaceBar(g: Git, cwd: string, options?: GitSurfaceBarOption
       const normRegistry = normalizeRegistryPath(rawRegistry);
       if (normRegistry === null) return [`invalid --registry path ${rawRegistry}; a human signs the remediation diff`];
       if (!HEX_SHA.test(span.base) || !HEX_SHA.test(span.head)) return fail;
+      const topRes = await g.run(["git", "-C", cwd, "rev-parse", "--show-toplevel"], { timeoutMs: 30_000 });
+      const top = ok(topRes) ? topRes.stdout.toString("utf8").trim() : "";
+      if (top === "") return fail;
       const res = await g.run(
-        ["git", "-C", cwd, "-c", "core.quotePath=false", "diff", "--name-only", "--no-renames", "-z", "--no-ext-diff", "--ignore-submodules=none", `${span.base}..${span.head}`, "--"],
+        [
+          "git",
+          "-C",
+          top,
+          "-c",
+          "core.quotePath=false",
+          "-c",
+          "diff.relative=false",
+          "diff",
+          "--name-only",
+          "--no-renames",
+          "-z",
+          "--no-ext-diff",
+          "--ignore-submodules=none",
+          `${span.base}..${span.head}`,
+          "--",
+        ],
         { timeoutMs: 30_000 },
       );
       if (!ok(res)) return fail;
@@ -132,8 +151,8 @@ export function gitSurfaceBar(g: Git, cwd: string, options?: GitSurfaceBarOption
         .filter((p) => p !== "");
       if (changed.length === 0) return [];
       const [baseReg, headReg] = await Promise.all([
-        readRegistryAt(g, cwd, span.base, normRegistry),
-        readRegistryAt(g, cwd, span.head, normRegistry),
+        readRegistryAt(g, top, span.base, normRegistry),
+        readRegistryAt(g, top, span.head, normRegistry),
       ]);
       const governedExact = new Set<string>([normRegistry]);
       const governedSkills = new Set<string>();

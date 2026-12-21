@@ -608,6 +608,12 @@ describe("eris gate remediate", () => {
       ]);
       expect(planRound(effRaised, sameHeadState, "final-gates-fail"), variant).toMatchObject({ kind: "pending", n: 1, session: "ses_1" });
     }
+
+    // Non-hex report target.head_sha fails closed in planRound before spawning any session.
+    const invalidHeadState = stateOf(ISSUE, [
+      { id: "c0", version: "v2", createdAt: "2026-01-01T00:00:00Z", payload: review("not-a-hex-sha", "session:rev1", "session:author", true) },
+    ]);
+    expect(planRound(effRaised, invalidHeadState, "final-gates-fail").kind).toBe("invalid");
   });
 
   // admits: boundary-io: withIssueLock must fail closed outside a git checkout, serialize concurrent stale-lock takeovers so only one caller launches, never unlink another owner's replacement lock, and replay a persisted pending launch receipt idempotently after post-spawn write failure.
@@ -695,5 +701,35 @@ describe("eris gate remediate", () => {
     expect(retry.stdout).toStartWith("remediate\tlaunched\t1/2\tses_once_1\t");
     expect(spawns4).toBe(1);
     expect(store4).toHaveLength(2);
+
+    // 5. Tampered pending journal pointing artifact outside <git-dir>/eris fails closed with gate-contract-mismatch, and a stale reclaim lock recovers instead of deadlocking.
+    const d5 = repo({ "src/a.ts": "export const x = 0;\n" });
+    put(d5, { "doctrine.md": ON });
+    const store5: StoredReceipt[] = [];
+    append(store5, review(head(1), "session:rev1", "session:author", true));
+    const reg5 = await gateway(store5);
+    const common5 = git(d5, "rev-parse", "--path-format=absolute", "--git-common-dir");
+    const erisDir5 = join(common5, "eris");
+    mkdirSync(erisDir5, { recursive: true });
+    // Stranded stale reclaim lock (> 30s) must be recovered cleanly.
+    const reclaim5 = join(erisDir5, `.remediate-${ISSUE}.reclaim.lock`);
+    writeFileSync(reclaim5, "dead-reclaimer\n");
+    const staleReclaimTime = new Date(Date.now() - 60_000);
+    utimesSync(reclaim5, staleReclaimTime, staleReclaimTime);
+    // Forged pending journal naming an artifact outside <git-dir>/eris must fail closed without reading/writing it.
+    writeFileSync(
+      join(erisDir5, `remediate-${ISSUE}.pending.json`),
+      JSON.stringify({
+        commentId: "pending-evil",
+        issue: ISSUE,
+        artifact: join(d5, "src/a.ts"),
+        record: { round: 1, max_rounds: 2, loop: "fixer", runtime: "claude", session: "ses_x", head: head(1), findings: ["finding-1"], report: "c0" },
+      }),
+    );
+    const evilPending = await gate(d5, reg5, ["remediate", "--issue", ISSUE, "--on", "final-gates-fail", "--doctrine", join(d5, "doctrine.md")], launch4);
+    expect(evilPending.rc).toBe(3);
+    expect(evilPending.stderr).toContain("slug: gate-contract-mismatch");
+    expect(evilPending.stderr).toContain("unexpected artifact path");
+    expect(spawns4).toBe(1);
   });
 });

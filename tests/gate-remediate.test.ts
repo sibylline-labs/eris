@@ -467,9 +467,15 @@ describe("remediate: gitSurfaceBar and gate check CLI wiring", () => {
     const shaCustomVocab = commitFile(repoDir, "security/custom-vocab.md", "## X1\n", "edit custom taxonomy");
     expect(await customBar.wider({ base: shaReg, head: shaCustomVocab })).toEqual(["security/custom-vocab.md"]);
 
-    // Escaping --registry fails closed.
+    // Invoking gitSurfaceBar from a subdirectory must still resolve the repo-root registry and flag custom taxonomy.
+    const subBar = gitSurfaceBar(liveGit(process.env), join(repoDir, "security"), { registry: customReg });
+    expect(await subBar.wider({ base: shaReg, head: shaCustomVocab })).toEqual(["security/custom-vocab.md"]);
+
+    // Escaping or trailing-slash --registry fails closed.
     const escapingBar = gitSurfaceBar(liveGit(process.env), repoDir, { registry: "../../outside.yml" });
     expect((await escapingBar.wider({ base: shaReg, head: shaCustomVocab }))[0]).toContain("invalid --registry");
+    const trailingSlashBar = gitSurfaceBar(liveGit(process.env), repoDir, { registry: `${customReg}/` });
+    expect((await trailingSlashBar.wider({ base: shaReg, head: shaCustomVocab }))[0]).toContain("invalid --registry");
 
     // End-to-end gate check --registry flags custom taxonomy edit as @remediate violated (exit 3).
     const planPass = baseReceipt("plan-review", "PASS", [], { artifact: { _tag: "file", path: join(repoDir, "plan.md"), sha256: sha256Hex("# plan\n") } });

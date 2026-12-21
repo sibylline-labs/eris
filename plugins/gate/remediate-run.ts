@@ -11,8 +11,8 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { closeSync, existsSync, linkSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { closeSync, fstatSync, linkSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { ErisError, fn } from "@sibylline-labs/hera/cli";
@@ -140,6 +140,9 @@ export function planRound(
   if (!answered(last)) return { kind: "pending", n: launched, max, session: last.launch!.record.session };
   const report = latestReport(state);
   if (report === undefined) return { kind: "nothing", why: "no review-report@1 on the issue names the findings to fix" };
+  if (!HEX_SHA_RE.test(report.report.target.head_sha.trim().toLowerCase())) {
+    return { kind: "invalid", why: `latest review report (${report.comment}) has an invalid target.head_sha` };
+  }
   const findings = openFindings(report.report);
   if (findings.length === 0) return { kind: "nothing", why: `the latest review report (${report.comment}) has no open blocking or major finding` };
   const n = launched + 1;
@@ -293,6 +296,8 @@ function reportLines(state: RemediationState): string[] {
 
 /** A lock older than this is a dead caller's: taken over, never waited on. */
 export const LOCK_STALE_MS = 10 * 60_000;
+/** Short staleness bound on the synchronous reclaim lock so a SIGKILL mid-reclaim cannot deadlock an issue. */
+const RECLAIM_STALE_MS = 30_000;
 
 const raced = (issue: string) =>
   ErisError.precondition("gate-remediate-raced", {
@@ -322,19 +327,66 @@ function errCode(e: unknown): string | undefined {
 }
 
 function withReclaimLock<T>(reclaimLock: string, action: () => T): { readonly acquired: true; readonly value: T } | { readonly acquired: false } {
+  const reclaimOwner = randomUUID();
+  const reclaimTmp = `${reclaimLock}.${reclaimOwner}.tmp`;
+  let reclaimIno: number | undefined;
+  let tmpConsumed = false;
   let fd: number | undefined;
   try {
-    fd = openSync(reclaimLock, "wx", 0o600);
-  } catch (e) {
-    if (errCode(e) === "EEXIST") return { acquired: false };
-    throw e;
+    fd = openSync(reclaimTmp, "wx", 0o600);
+    writeFileSync(fd, `${reclaimOwner}\n`, "utf8");
+    reclaimIno = fstatSync(fd).ino;
   } finally {
     if (fd !== undefined) closeSync(fd);
   }
+  const tryReclaimLink = (): boolean => {
+    try {
+      linkSync(reclaimTmp, reclaimLock);
+      return true;
+    } catch (e) {
+      if (errCode(e) === "EEXIST") return false;
+      throw e;
+    }
+  };
+  let acquired = false;
+  try {
+    if (tryReclaimLink()) {
+      acquired = true;
+    } else {
+      let st: ReturnType<typeof lstatSync> | undefined;
+      try {
+        st = lstatSync(reclaimLock);
+      } catch (e) {
+        if (errCode(e) === "ENOENT") {
+          acquired = tryReclaimLink();
+        } else {
+          throw e;
+        }
+      }
+      if (!acquired && st !== undefined) {
+        if (!st.isFile()) throw new Error(`${reclaimLock}: reclaim lock is not a regular file`);
+        if (Date.now() - Number(st.mtimeMs) >= RECLAIM_STALE_MS) {
+          renameSync(reclaimTmp, reclaimLock);
+          tmpConsumed = true;
+          acquired = true;
+        }
+      }
+    }
+  } finally {
+    if (!tmpConsumed) rmSync(reclaimTmp, { force: true });
+  }
+  if (!acquired) return { acquired: false };
   try {
     return { acquired: true, value: action() };
   } finally {
-    rmSync(reclaimLock, { force: true });
+    try {
+      const st = lstatSync(reclaimLock);
+      if (st.isFile() && st.ino === reclaimIno && readFileSync(reclaimLock, "utf8").trim() === reclaimOwner) {
+        rmSync(reclaimLock, { force: true });
+      }
+    } catch {
+      // Best-effort verified cleanup of the reclaim lock.
+    }
   }
 }
 
@@ -390,24 +442,18 @@ const withIssueLock = <A, E, R>(git: GitCtx, cwd: string, issue: string, body: (
         try {
           fd = openSync(tmp, "wx", 0o600);
           writeFileSync(fd, `${owner}\n`, "utf8");
+          myIno = fstatSync(fd).ino;
         } finally {
           if (fd !== undefined) closeSync(fd);
         }
         try {
-          if (tryLink() === "acquired") {
-            myIno = lstatSync(lock).ino;
-            return "acquired" as const;
-          }
+          if (tryLink() === "acquired") return "acquired" as const;
           let st: ReturnType<typeof lstatSync> | undefined;
           try {
             st = lstatSync(lock);
           } catch (e) {
             if (errCode(e) === "ENOENT") {
-              if (tryLink() === "acquired") {
-                myIno = lstatSync(lock).ino;
-                return "acquired" as const;
-              }
-              return "raced" as const;
+              return tryLink() === "acquired" ? ("acquired" as const) : ("raced" as const);
             }
             throw e;
           }
@@ -419,11 +465,7 @@ const withIssueLock = <A, E, R>(git: GitCtx, cwd: string, issue: string, body: (
               st2 = lstatSync(lock);
             } catch (e) {
               if (errCode(e) === "ENOENT") {
-                if (tryLink() === "acquired") {
-                  myIno = lstatSync(lock).ino;
-                  return "acquired" as const;
-                }
-                return "raced" as const;
+                return tryLink() === "acquired" ? ("acquired" as const) : ("raced" as const);
               }
               throw e;
             }
@@ -431,7 +473,6 @@ const withIssueLock = <A, E, R>(git: GitCtx, cwd: string, issue: string, body: (
             if (Date.now() - st2.mtimeMs < LOCK_STALE_MS) return "raced" as const;
             renameSync(tmp, lock);
             tmpConsumed = true;
-            myIno = lstatSync(lock).ino;
             return "acquired" as const;
           });
           return taken.acquired ? taken.value : ("raced" as const);
@@ -445,21 +486,28 @@ const withIssueLock = <A, E, R>(git: GitCtx, cwd: string, issue: string, body: (
     if (acquired === "non-file") return yield* launchFailed(`${lock}: remediation lock path is not a regular file`);
     return yield* Effect.ensuring(
       body(commonDir, lockSlug),
-      Effect.sync(() => {
-        try {
-          withReclaimLock(reclaimLock, () => {
-            let st: ReturnType<typeof lstatSync>;
-            try {
-              st = lstatSync(lock);
-            } catch {
-              return;
-            }
-            if (!st.isFile() || st.ino !== myIno) return;
-            if (readFileSync(lock, "utf8").trim() !== owner) return;
-            rmSync(lock, { force: true });
-          });
-        } catch {
-          // Best-effort cleanup never masks body's result; owner check ensures another caller's lock is never unlinked.
+      Effect.gen(function* () {
+        for (let attempt = 0; attempt < 5; attempt++) {
+          let done = false;
+          try {
+            const released = withReclaimLock(reclaimLock, () => {
+              let st: ReturnType<typeof lstatSync>;
+              try {
+                st = lstatSync(lock);
+              } catch {
+                return;
+              }
+              if (!st.isFile() || st.ino !== myIno) return;
+              if (readFileSync(lock, "utf8").trim() !== owner) return;
+              rmSync(lock, { force: true });
+            });
+            done = released.acquired;
+          } catch {
+            // Best-effort cleanup never masks body's result; owner check ensures another caller's lock is never unlinked.
+            done = true;
+          }
+          if (done) return;
+          yield* Effect.sleep("10 millis");
         }
       }),
     );
@@ -526,12 +574,62 @@ const remediateStep = fn("Remediate.run")(function* (input: RemediateInput, comm
       rmSync(pendingPath, { force: true });
     } else {
       const rec = pending.record;
-      if (!existsSync(pending.artifact)) {
-        mkdirSync(join(pending.artifact, ".."), { recursive: true });
-        writeFileSync(
-          pending.artifact,
-          `# Remediation round ${rec.round}/${rec.max_rounds} — ${input.issue}\n\nRecovered pending launch for session ${rec.session} on head ${rec.head.slice(0, 12)}.\n`,
-        );
+      const expectedDir = join(yield* gitDir(input.git, input.cwd), "eris");
+      const expectedArtifact = join(expectedDir, `remediate-round-${rec.round}.md`);
+      if (resolve(pending.artifact) !== resolve(expectedArtifact)) {
+        return yield* ErisError.precondition("gate-contract-mismatch", {
+          what: `${input.issue}: pending remediation journal names an unexpected artifact path outside ${expectedDir}`,
+          fix: `Inspect or remove ${pendingPath} after checking the issue's remediation receipts.`,
+          docs: "docs/ERRORS.md#gate-contract-mismatch",
+        });
+      }
+      const artifactState = yield* Effect.try({
+        try: () => {
+          try {
+            const st = lstatSync(expectedArtifact);
+            return st.isFile() ? ("exists" as const) : ("non-file" as const);
+          } catch (e) {
+            if (errCode(e) === "ENOENT") return "missing" as const;
+            throw e;
+          }
+        },
+        catch: (e) =>
+          ErisError.precondition("gate-contract-mismatch", {
+            what: `${input.issue}: cannot inspect pending remediation artifact (${e instanceof Error ? e.message : String(e)})`,
+            fix: `Inspect or remove ${pendingPath} after checking the issue's remediation receipts.`,
+            docs: "docs/ERRORS.md#gate-contract-mismatch",
+          }),
+      });
+      if (artifactState === "non-file") {
+        return yield* ErisError.precondition("gate-contract-mismatch", {
+          what: `${input.issue}: pending remediation artifact ${expectedArtifact} is not a regular file`,
+          fix: `Inspect or remove ${expectedArtifact} and ${pendingPath} before re-running 'eris gate remediate'.`,
+          docs: "docs/ERRORS.md#gate-contract-mismatch",
+        });
+      }
+      if (artifactState === "missing") {
+        yield* Effect.try({
+          try: () => {
+            mkdirSync(expectedDir, { recursive: true });
+            let fd: number | undefined;
+            try {
+              fd = openSync(expectedArtifact, "wx", 0o600);
+              writeFileSync(
+                fd,
+                `# Remediation round ${rec.round}/${rec.max_rounds} — ${input.issue}\n\nRecovered pending launch for session ${rec.session} on head ${rec.head.slice(0, 12)}.\n`,
+                "utf8",
+              );
+            } finally {
+              if (fd !== undefined) closeSync(fd);
+            }
+          },
+          catch: (e) =>
+            ErisError.precondition("gate-contract-mismatch", {
+              what: `${input.issue}: cannot recreate pending remediation artifact (${e instanceof Error ? e.message : String(e)})`,
+              fix: `Inspect or remove ${pendingPath} before re-running 'eris gate remediate'.`,
+              docs: "docs/ERRORS.md#gate-contract-mismatch",
+            }),
+        });
       }
       const written = yield* Effect.tryPromise({
         try: () =>
@@ -543,7 +641,7 @@ const remediateStep = fn("Remediate.run")(function* (input: RemediateInput, comm
               gate: REMEDIATE_GATE,
               issue: input.issue,
               verdict: "AMENDED",
-              artifact: pending.artifact,
+              artifact: expectedArtifact,
               evidence: [
                 { kind: "text", name: ROUND_EVIDENCE, content: JSON.stringify(rec) },
                 { kind: "text", content: `remediate round ${rec.round}/${rec.max_rounds}: ${rec.loop} (${rec.runtime}) session ${rec.session} on head ${rec.head.slice(0, 12)}` },
@@ -621,7 +719,7 @@ const remediateStep = fn("Remediate.run")(function* (input: RemediateInput, comm
     case "launch": {
       const prior = state.rounds.flatMap((r) => r.reports.flatMap((d) => [d.report.author.actor, d.report.reviewer.actor]));
       const excluded = [...new Set(prior)];
-      const head = plan.report.report.target.head_sha;
+      const head = plan.report.report.target.head_sha.trim().toLowerCase();
       const context = briefLine({
         issue: input.issue,
         n: plan.n,

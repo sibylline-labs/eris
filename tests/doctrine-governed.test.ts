@@ -12,7 +12,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, setDefaultTimeou
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { computeGatesBundleSha, type GatesOrgBundle, type GatesSettings } from "eris/gates-contract";
+import { computeGatesBundleSha, governingScopes, type GatesOrgBundle, type GatesSettings } from "eris/gates-contract";
 import { doctrineHandler } from "../plugins/doctrine/doctrine";
 import { freshTree, pulledTree } from "../plugins/doctrine/pull";
 import { type TpmDefaults, tpmPlugin } from "../plugins/tpm";
@@ -203,6 +203,11 @@ describe("a policy with a floor and Linear overrides", () => {
       expect(got.failure.slug).toBe("doctrine-scope-unresolved");
       expect(got.failure.what).toContain("srn:service:payments");
     }
+
+    // linear:team:* overrides must also be flagged when a project is given without an issue key.
+    const teamKey = "linear:team:22222222-3333-4444-8555-666666666666";
+    const teamBundle = { ...PLAIN, overrides: { [teamKey]: { policy: { gates: { "plan-review": "on" } } } } } as unknown as GatesOrgBundle;
+    expect(governingScopes(teamBundle, { project: PROJECT })).toEqual([teamKey]);
   });
 });
 

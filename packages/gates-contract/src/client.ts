@@ -143,11 +143,12 @@ const failure = (slug: GatesClientSlug, what: string, fix: string): ContractFail
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 const URL_CONTROL_RE = /[\u0000-\u001f\u007f]/;
 
-/** True when the raw URL authority segment carries `@` (catches empty userinfo like `https://@host` that WHATWG `URL` clears). */
+/** True when the raw URL authority segment carries `@` (catches empty userinfo like `https://@host` or `https:///@host` that WHATWG `URL` clears). */
 function hasRawUserinfo(raw: string): boolean {
-  const idx = raw.indexOf("://");
-  if (idx === -1) return false;
-  const rest = raw.slice(idx + 3);
+  const trimmed = raw.trim();
+  const match = /^https?:[/\\]+/i.exec(trimmed);
+  if (match === null) return false;
+  const rest = trimmed.slice(match[0].length);
   const end = rest.search(/[/?#\\]/);
   const authority = end === -1 ? rest : rest.slice(0, end);
   return authority.includes("@");
@@ -496,7 +497,7 @@ export function governingScopes(bundle: GatesOrgBundle, at: GatesWorkplace): str
     ...Object.keys(bundle.overrides ?? {}).filter((key) => {
       const lower = key.toLowerCase();
       if (lower.startsWith("repo:")) return mine.has(lower);
-      if (lower.startsWith("linear:")) return mine.has(lower) || at.issue !== undefined;
+      if (lower.startsWith("linear:")) return mine.has(lower) || at.issue !== undefined || (at.project !== undefined && !lower.startsWith("linear:project:"));
       return true;
     }),
   ];
