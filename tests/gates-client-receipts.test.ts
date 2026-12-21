@@ -10,6 +10,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "bun:test";
 import * as Redacted from "effect/Redacted";
 import { canonicalMandateScope as wireCanonicalMandateScope } from "../plugins/mandate/wire";
+import { recordGate, skipGate, validateTarget } from "../plugins/gate/record";
 import {
   appendReceipt,
   artifactCopy,
@@ -33,6 +34,7 @@ import {
   hasValidSkipMandateStamp,
   hasValidSurfaceUnlockStamp,
   isAtOrAfterCutover,
+  isValidReceiptActor,
   listAsks,
   listOpenIssues,
   listReceipts,
@@ -511,15 +513,18 @@ describe("decodePayload", () => {
     ["a v3 mandate-stamped SKIPPED", "v2", receiptV2({ schema: "gate-receipt@v3", verdict: "SKIPPED", reason: "not needed here at all", mandate: stamp }), "gate-receipt@v3"],
     ["a v2 with review-report evidence", "v2", receiptV2({ evidence: [{ kind: "review-report", report, sha256: reviewReportDigest(report) }] }), "gate-receipt@v2"],
     ["a v2 with a key the contract does not name", "v2", receiptV2({ future_field: 1 }), "gate-receipt@v2"],
-    ["a v1 normalised to v2", "v1", { schema: "gate-receipt@v1", gate: "g", issue: "ABC-1", verdict: "PASS", artifact: { path: "p", sha256: "x" }, actor: "a", evidence: ["e"], recorded_at: "t" }, "gate-receipt@v2"],
+    ["a v2 with a PR-N issue key, spaced loop actor, and offset timestamp", "v2", receiptV2({ issue: "PR-299", actor: "eris-loop-worker-abc-123 · claude", recorded_at: "2026-11-17T10:00:00+02:00" }), "gate-receipt@v2"],
+    ["a v2 with doctrine and media evidence carrying 64-hex digests", "v2", receiptV2({ doctrine: { path: "/doctrine.md", sha256: sha256Hex("doc") }, evidence: [{ kind: "screenshot", name: "a.png", content_type: "image/png", bytes: 4, sha256: sha256Hex("png"), asset_url: `https://${ASSET_HOST}/a.png` }] }), "gate-receipt@v2"],
+    ["a v1 normalised to v2", "v1", { schema: "gate-receipt@v1", gate: "g", issue: "ABC-1", verdict: "PASS", artifact: { path: "p", sha256: sha256Hex("p") }, actor: "a", evidence: ["e"], recorded_at: "2026-11-17T10:00:00.000Z" }, "gate-receipt@v2"],
   ] as const)("decodes %s", (_, version, payload, schema) => {
     const d = decodePayload(version, payload);
     expect(d.kind === "receipt" ? d.receipt.schema : d.kind).toBe(schema);
   });
 
-  // admits: boundary-io: a review report that declares its own verdict, a v3 with a malformed stamp, or a git artifact carrying a non-40-hex commit must not decode as a receipt, observed at the decode result.
+  // admits: boundary-io: untrusted JSON receipt payloads arriving at decodePayload must fail closed on malformed review reports, v3 mandate stamps, git commits/paths, and sibling integrity-bearing string fields (sha256, gate, issue, actor, recorded_at) across v2/v3.
   it.each([
-    ["a review report carrying a verdict", receiptV2({ evidence: [{ kind: "review-report", report: { ...report, verdict: "PASS" }, sha256: "x" }] })],
+    ["a review report carrying a verdict", receiptV2({ evidence: [{ kind: "review-report", report: { ...report, verdict: "PASS" }, sha256: reviewReportDigest(report) }] })],
+    ["a review report evidence with non-64-hex sha256", receiptV2({ evidence: [{ kind: "review-report", report, sha256: "not-a-sha256" }] })],
     ["a v3 whose mandate scope is not canonical", receiptV2({ schema: "gate-receipt@v3", verdict: "SKIPPED", mandate: { ...stamp, scope: "sr:us:mandate:gate:skip?issue=ABC-1&gate=e2e" } })],
     ["a git artifact with symbolic HEAD commit", receiptV2({ artifact: { _tag: "git", repo: "o/r", ref: "main", commit: "HEAD", path: "p.md", sha256: sha256Hex("p") } })],
     ["a git artifact with a short 12-hex commit", receiptV2({ artifact: { _tag: "git", repo: "o/r", ref: "main", commit: "a".repeat(12), path: "p.md", sha256: sha256Hex("p") } })],
@@ -537,8 +542,114 @@ describe("decodePayload", () => {
     ["a git artifact inside nested .git", receiptV2({ artifact: { _tag: "git", repo: "o/r", ref: "main", path: "sub/.git/HEAD", sha256: sha256Hex("p") } })],
     ["a git artifact with dot segment", receiptV2({ artifact: { _tag: "git", repo: "o/r", ref: "main", path: "./p.md", sha256: sha256Hex("p") } })],
     ["a git artifact with NUL byte", receiptV2({ artifact: { _tag: "git", repo: "o/r", ref: "main", path: "p.md\0x", sha256: sha256Hex("p") } })],
+    ["a git artifact with short sha256", receiptV2({ artifact: { _tag: "git", repo: "o/r", ref: "main", path: "p.md", sha256: "deadbeef" } })],
+    ["a file artifact with uppercase sha256", receiptV2({ artifact: { _tag: "file", path: "/plan.md", sha256: "A".repeat(64) } })],
+    ["a file artifact with non-hex sha256", receiptV2({ artifact: { _tag: "file", path: "/plan.md", sha256: "g".repeat(64) } })],
+    ["a doctrine snapshot with malformed sha256", receiptV2({ doctrine: { path: "/doctrine.md", sha256: "bad" } })],
+    ["an inline evidence item with malformed sha256", receiptV2({ evidence: [{ kind: "text", content: "ok", sha256: "short" }] })],
+    ["a media evidence item with malformed sha256", receiptV2({ evidence: [{ kind: "screenshot", name: "a.png", content_type: "image/png", bytes: 4, sha256: "B".repeat(64), asset_url: `https://${ASSET_HOST}/a.png` }] })],
+    ["a receipt with uppercase gate name", receiptV2({ gate: "Plan-Review" })],
+    ["a receipt with underscore gate name", receiptV2({ gate: "plan_review" })],
+    ["a receipt with over-long gate name", receiptV2({ gate: "a".repeat(129) })],
+    ["a receipt with lowercase issue key", receiptV2({ issue: "abc-1" })],
+    ["a receipt with invalid issue key", receiptV2({ issue: "not-an-issue" })],
+    ["a receipt with over-long issue key", receiptV2({ issue: `${"A".repeat(60)}-12345` })],
+    ["a receipt with empty actor", receiptV2({ actor: "" })],
+    ["a receipt with whitespace-only actor", receiptV2({ actor: "   " })],
+    ["a receipt with invisible-format-only actor", receiptV2({ actor: "\u200B\u034F" })],
+    ["a receipt with newline-injected actor", receiptV2({ actor: "ada@example.com\nforged" })],
+    ["a receipt with tab-injected actor", receiptV2({ actor: "ada\tPASS" })],
+    ["a receipt with NUL-byte actor", receiptV2({ actor: "ada\0x" })],
+    ["a receipt with line-separator actor", receiptV2({ actor: "ada\u2028forged" })],
+    ["a receipt with Unicode bidi override actor", receiptV2({ actor: "reviewer\u202Efake" })],
+    ["a receipt with over-long actor", receiptV2({ actor: "a".repeat(257) })],
+    ["a receipt with non-ISO recorded_at", receiptV2({ recorded_at: "not-a-timestamp" })],
+    ["a receipt with timezone-less recorded_at", receiptV2({ recorded_at: "2026-11-17T10:00:00" })],
+    ["a receipt with calendar-invalid recorded_at", receiptV2({ recorded_at: "2026-02-30T10:00:00Z" })],
+    ["a v3 receipt with invalid recorded_at", receiptV2({ schema: "gate-receipt@v3", verdict: "SKIPPED", mandate: stamp, recorded_at: "0" })],
   ])("refuses %s", (_, payload) => {
     expect(decodePayload("v2", payload).kind).toBe("invalid");
+  });
+
+  // admits: boundary-io: legacy gate-receipt@v1 markers must enforce the same sha256, gate, issue, actor, and recorded_at constraints so a forged v1 marker cannot bypass v2 decode invariants via fromV1.
+  it.each([
+    ["malformed artifact sha256", { artifact: { path: "p", sha256: "x" } }],
+    ["malformed doctrine sha256", { doctrine: { path: "d", sha256: "x" } }],
+    ["invalid gate", { gate: "Plan_Review" }],
+    ["invalid issue", { issue: "bad" }],
+    ["blank actor", { actor: "  " }],
+    ["newline actor", { actor: "a\nb" }],
+    ["non-ISO recorded_at", { recorded_at: "t" }],
+  ])("refuses legacy v1 payload with %s", (_, over) => {
+    /** When GateReceiptV1 skips field checks, a forged v1 marker normalises into an invalid GateReceiptV2 via fromV1 — observed at decodePayload("v1", ...). */
+    const v1 = {
+      schema: "gate-receipt@v1",
+      gate: "plan-review",
+      issue: "ABC-1",
+      verdict: "PASS",
+      artifact: { path: "p", sha256: sha256Hex("p") },
+      actor: "ada@example.com",
+      evidence: ["e"],
+      recorded_at: "2026-11-17T10:00:00.000Z",
+      ...over,
+    };
+    expect(decodePayload("v1", v1).kind).toBe("invalid");
+  });
+
+  // admits: algorithmic: exported isValidReceiptActor must fail closed (never throw or coerce arrays) on non-string runtime values and Unicode bidi control characters, and validateTarget / recordGate / skipGate must sanitize control chars and reject bearer-prefixed actors before I/O.
+  it("isValidReceiptActor returns false on non-string inputs and bidi controls without throwing", async () => {
+    /** When isValidReceiptActor omits a runtime typeof guard, null/undefined throw TypeError and string arrays coerce to true — observed directly on isValidReceiptActor. */
+    expect(isValidReceiptActor(null as unknown as string)).toBe(false);
+    expect(isValidReceiptActor(undefined as unknown as string)).toBe(false);
+    expect(isValidReceiptActor(["ada"] as unknown as string)).toBe(false);
+    expect(isValidReceiptActor("reviewer\u202Efake")).toBe(false);
+    expect(isValidReceiptActor("eris-loop-worker-abc-123 · claude")).toBe(true);
+
+    // validateTarget strips control chars on refusal; recordGate and skipGate refuse bearer-prefixed or bidi actors before any I/O without echoing them.
+    let badIssueErr = "";
+    try {
+      validateTarget(["plan-review"], "ABC-1\n\x1b[31mforged");
+    } catch (e) {
+      badIssueErr = e instanceof Error ? e.message : String(e);
+    }
+    expect(badIssueErr).toContain("not an issue key");
+    expect(badIssueErr).not.toContain("\n");
+    expect(badIssueErr).not.toContain("\x1b");
+
+    const dummyRun = {
+      ep: endpoint(),
+      g: { env: {}, run: async () => { throw new Error("must not run git"); } },
+      cwd: ".",
+      now: new Date("2026-11-17T12:00:00.000Z"),
+      retry: { delaysMs: [], maxWaitMs: 0, sleep: async () => {}, jitter: () => 0 },
+    };
+    for (const badActor of [MANDATE_RAW, `session:${MANDATE_RAW}`, TOKEN, "ada\u202Efake"]) {
+      let recErr = "";
+      try {
+        await recordGate(dummyRun, { gate: "plan-review", issue: "ABC-1", verdict: "PASS", artifact: "/nonexistent-must-not-read", evidence: [], actor: badActor });
+      } catch (e) {
+        recErr = e instanceof Error ? e.message : String(e);
+      }
+      expect(recErr).toContain("--actor is invalid");
+      expect(recErr).not.toContain(badActor);
+
+      let skipErr = "";
+      try {
+        await skipGate(dummyRun, { gate: "plan-review", issue: "ABC-1", artifact: "/nonexistent-must-not-read", reason: "long enough skip reason", authorized: "Ada asked: skip", actor: badActor });
+      } catch (e) {
+        skipErr = e instanceof Error ? e.message : String(e);
+      }
+      expect(skipErr).toContain("--actor is invalid");
+      expect(skipErr).not.toContain(badActor);
+    }
+    // Non-bearer session ids containing `_mnd_` pass actor validation (failing later on missing artifact, not --actor).
+    let okActorErr = "";
+    try {
+      await recordGate(dummyRun, { gate: "plan-review", issue: "ABC-1", verdict: "PASS", artifact: "/nonexistent-must-not-read", evidence: [], actor: "session:ses_mnd_a" });
+    } catch (e) {
+      okActorErr = e instanceof Error ? e.message : String(e);
+    }
+    expect(okActorErr).toContain("cannot read the file");
   });
 
   // admits: algorithmic: ISO-8601 epoch-ms parsing must order mixed fractional precisions and timezone offsets accurately and reject timezone-less, calendar-invalid, and JS Date.parse quirk inputs like "0"; no type enforces ISO semantics.

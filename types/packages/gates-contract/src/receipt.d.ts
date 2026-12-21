@@ -31,6 +31,25 @@ export type GateVerdict = typeof GateVerdict.Type;
 /** Gate names are kebab-case slugs; issue keys are tracker identifiers (`ABC-123`). */
 export declare const GATE_NAME: RegExp;
 export declare const ISSUE_KEY: RegExp;
+/** A lowercase 64-character hexadecimal SHA-256 digest. */
+export declare const SHA256_HEX: RegExp;
+export declare const RECEIPT_GATE_MAX_LENGTH = 128;
+export declare const RECEIPT_ISSUE_MAX_LENGTH = 64;
+export declare const RECEIPT_ACTOR_MAX_LENGTH = 256;
+/**
+ * Parse an ISO-8601 timestamp with an explicit timezone (`Z` or `±HH:MM` / `±HHMM`) into UTC
+ * epoch milliseconds, or `null` when malformed, timezone-less, or calendar-invalid (such as
+ * Feb 30). Never falls back to host local time or JS engine quirks like `Date.parse("0")`.
+ */
+export declare function parseTimestampMs(raw: string): number | null;
+/**
+ * Parse an ISO-8601 timestamp with an explicit timezone (`Z` or `±HH:MM` / `±HHMM`) into UTC
+ * epoch nanoseconds (`bigint`), preserving sub-millisecond fractional digits up to 9 places
+ * for exact chronological ordering, or `null` when invalid.
+ */
+export declare function parseTimestampNs(raw: string): bigint | null;
+/** True when `actor` is a non-blank single-line visible actor identifier (at most 256 characters, no control, line-separator, or Unicode bidi characters). */
+export declare function isValidReceiptActor(actor: string): boolean;
 /** Inline evidence is capped so a receipt stays a comment, not a log store. */
 export declare const INLINE_MAX_BYTES: number;
 /** An encoded artifact copy past this is left out of the receipt (the store caps a decoded copy at 1 MiB). */
@@ -527,18 +546,6 @@ export type DecodedPayload = {
 };
 /** A record's payload as a receipt of `version`, or invalid; the gateway lists a stamped v3 under version "v2". */
 export declare function decodePayload(version: "v1" | "v2", json: unknown): DecodedPayload;
-/**
- * Parse an ISO-8601 timestamp with an explicit timezone (`Z` or `±HH:MM` / `±HHMM`) into UTC
- * epoch milliseconds, or `null` when malformed, timezone-less, or calendar-invalid (such as
- * Feb 30). Never falls back to host local time or JS engine quirks like `Date.parse("0")`.
- */
-export declare function parseTimestampMs(raw: string): number | null;
-/**
- * Parse an ISO-8601 timestamp with an explicit timezone (`Z` or `±HH:MM` / `±HHMM`) into UTC
- * epoch nanoseconds (`bigint`), preserving sub-millisecond fractional digits up to 9 places
- * for exact chronological ordering, or `null` when invalid.
- */
-export declare function parseTimestampNs(raw: string): bigint | null;
 /**
  * Whether an instant `at` falls at or after an org's `cutover` instant (strict explicit-timezone
  * ISO-8601 UTC epoch ns). Returns `false` when `cutover` is absent; fails closed (`true`) when

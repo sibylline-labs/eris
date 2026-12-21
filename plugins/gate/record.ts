@@ -61,6 +61,7 @@ import {
   isBlankGrant,
   isHumanGrant,
   isNonReviewerActor,
+  isValidReceiptActor,
   isValidTargetRepo,
   type KnownActors,
   listReceipts,
@@ -71,10 +72,13 @@ import {
   parseReviewReport,
   policyHash,
   readDoctrine,
+  RECEIPT_GATE_MAX_LENGTH,
+  RECEIPT_ISSUE_MAX_LENGTH,
   repoGrantShaped,
   reviewEndorseScope,
   reviewReceiptBindingFailure,
   reviewReportDigest,
+  safeCommentId,
   sha256Hex,
   UNLOCK_ACTIONS,
   uploadAsset,
@@ -121,11 +125,23 @@ export async function timedStep<A>(run: Pick<WriteRun, "progress">, label: strin
   }
 }
 
+const ACTOR_BEARER_TOKEN_RE = /(?:^|[^A-Za-z0-9_])(?:mnd|mct|sib)_[A-Za-z0-9_-]{16,}/i;
+
 /** Gate names and issue keys are checked before anything is hashed or sent. */
 export function validateTarget(gates: ReadonlyArray<string>, issue: string): void {
-  if (!ISSUE_KEY.test(issue)) usage(`--issue ${issue}: not an issue key`, "Pass a key like ABC-123.");
-  const bad = gates.filter((g) => !GATE_NAME.test(g));
-  if (gates.length === 0 || bad.length > 0) usage(`gate name(s) not kebab-case: ${bad.join(", ") || "(none given)"}`, "Name gates like plan-review or posture-check.");
+  if (issue.length > RECEIPT_ISSUE_MAX_LENGTH || !ISSUE_KEY.test(issue)) usage(`--issue ${safeCommentId(issue)}: not an issue key`, "Pass a key like ABC-123.");
+  const bad = gates.filter((g) => g.length > RECEIPT_GATE_MAX_LENGTH || !GATE_NAME.test(g));
+  if (gates.length === 0 || bad.length > 0) {
+    const shown = bad.map((g) => safeCommentId(g)).join(", ");
+    usage(`gate name(s) not kebab-case: ${shown || "(none given)"}`, "Name gates like plan-review or posture-check.");
+  }
+}
+
+/** Actor identity is checked before local I/O or gateway writes (never echoing bearer-shaped or control-char inputs). */
+function validateActor(actor: string): void {
+  if (!isValidReceiptActor(actor) || ACTOR_BEARER_TOKEN_RE.test(actor) || scanStrings(actor).length > 0) {
+    usage("--actor is invalid", "Pass a non-blank single-line actor identifier without control/bidi characters or credential tokens (at most 256 characters).");
+  }
 }
 
 /** A file's bytes, or `gate-file-unreadable` naming the path (never its bytes). */
@@ -454,6 +470,7 @@ function pendingEndorsementOf(issue: string, endorsement: MandateRecordEndorseme
 /** Hash, snapshot, upload, and append one receipt. */
 export async function recordGate(run: WriteRun, input: RecordInput): Promise<Recorded> {
   validateTarget([input.gate], input.issue);
+  validateActor(input.actor);
   if (RESERVED_GATE.test(input.gate) && input.allowReservedGate !== true) {
     usage(
       `gate ${input.gate} is reserved: only the unlock decision records an unlocked-<action> announcement`,
@@ -748,6 +765,7 @@ async function checkRepoGrant(run: WriteRun, input: SkipInput, grant: string): P
 /** Writes a SKIPPED receipt carrying why, on whose grant, and who recorded it. */
 export async function skipGate(run: WriteRun, input: SkipInput): Promise<Recorded> {
   validateTarget([input.gate], input.issue);
+  validateActor(input.actor);
   const reason = input.reason.trim();
   if (reason === "") usage("--reason is blank", "Say why the gate is not run.");
   if (reason.length < MIN_REASON) usage(`--reason ${JSON.stringify(reason)}: under ${MIN_REASON} characters`, "Say why the gate is not run, in words a reviewer can check.");

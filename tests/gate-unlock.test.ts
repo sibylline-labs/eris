@@ -12,7 +12,7 @@ import { join, resolve } from "node:path";
 import { gatesEndpoint, globToRegex, sha256Hex, validateSurfacesYaml } from "eris/gates-contract";
 import { CliExit, type GateDefaults, type GateDeps, gateHandler } from "eris/sdk";
 import { liveGit } from "../plugins/gate/git";
-import { announcedHeads, announceUnlocked, assertOpenLedgerIntegrity, commentIdFor, countUnlocked } from "../plugins/gate/ledger";
+import { announcedHeads, announceUnlocked, assertOpenLedgerIntegrity, budgetSlotStatus, commentIdFor, countUnlocked } from "../plugins/gate/ledger";
 import { surfaceHandler } from "../plugins/gate/surface-verb";
 import { hardRule, ttlMs } from "../plugins/gate/unlock";
 
@@ -1774,5 +1774,385 @@ describe("gate check --unlock", () => {
         /comment\(s\) carry a gate-receipt marker that does not decode/,
       );
     }
+  });
+
+  // admits: algorithmic: budgetSlotStatus must deterministically rank post-baseline spending receipts by store (createdAt ns, comment_id) order and fail closed on budget <= 0, unparseable timestamps, missing own rows, and duplicate (createdAt, comment_id) ties.
+  it("ranks concurrent spending slots deterministically by store (createdAt ns, comment_id) order and fails closed on ties or invalid inputs", () => {
+    /** When budgetSlotStatus misorders sub-millisecond timestamps, ties, or invalid rows, concurrent writers can both pass past change_budget — observed directly on budgetSlotStatus. */
+    const baseAt = "2026-11-17T10:00:00.000Z";
+    const mkSpend = (id: string, createdAt: string, gate = "unlocked-deploy") => ({
+      id,
+      createdAt,
+      version: "v2" as const,
+      payload: {
+        schema: "gate-receipt@v2",
+        gate,
+        issue: LEDGER,
+        verdict: "PASS",
+        artifact: { _tag: "file", path: "/x", sha256: sha256Hex("x") },
+        actor: "session:test",
+        evidence: [],
+        recorded_at: createdAt,
+      },
+    });
+    const r1 = mkSpend("id-1", "2026-11-17T10:00:01.000001Z", "unlocked-merge");
+    const rA = mkSpend("id-a", "2026-11-17T10:00:02.000100Z", "unlocked-deploy");
+    const rB = mkSpend("id-b", "2026-11-17T10:00:02.000900Z", "unlocked-effect");
+    expect(budgetSlotStatus(LEDGER, [rB, r1, rA], baseAt, 2, [rA])).toEqual({ spent: 3, withinBudget: true, rank: 2 });
+    expect(budgetSlotStatus(LEDGER, [rB, r1, rA], baseAt, 2, [rB])).toEqual({ spent: 3, withinBudget: false, rank: 3 });
+
+    // Exact nanosecond tie breaks deterministically by code-point comment_id ascending.
+    const tA = mkSpend("00000000-0000-5000-8000-00000000000a", "2026-11-17T10:00:02.500000Z");
+    const tB = mkSpend("00000000-0000-5000-8000-00000000000b", "2026-11-17T10:00:02.500000Z");
+    expect(budgetSlotStatus(LEDGER, [r1, tB, tA], baseAt, 2, [tA])).toEqual({ spent: 3, withinBudget: true, rank: 2 });
+    expect(budgetSlotStatus(LEDGER, [r1, tB, tA], baseAt, 2, [tB])).toEqual({ spent: 3, withinBudget: false, rank: 3 });
+
+    // Duplicate (createdAt, comment_id) tie at the budget boundary fails closed for both rows.
+    const dup1 = mkSpend("dup-id", "2026-11-17T10:00:02.000Z");
+    const dup2 = mkSpend("dup-id", "2026-11-17T10:00:02.000Z");
+    expect(budgetSlotStatus(LEDGER, [dup1, dup2], baseAt, 1, [dup1])).toEqual({ spent: 2, withinBudget: false, rank: 2 });
+    expect(budgetSlotStatus(LEDGER, [dup1, dup2], baseAt, 1, [dup2])).toEqual({ spent: 2, withinBudget: false, rank: 2 });
+
+    // Unparseable baseline, non-positive budget, empty own list, or unparseable competing timestamp all fail closed.
+    expect(budgetSlotStatus(LEDGER, [r1], "not-a-timestamp", 2, [r1]).withinBudget).toBe(false);
+    expect(budgetSlotStatus(LEDGER, [r1], baseAt, 0, [r1]).withinBudget).toBe(false);
+    expect(budgetSlotStatus(LEDGER, [r1], baseAt, 2, []).withinBudget).toBe(false);
+    const badTs = mkSpend("bad-ts", "2026-11-17T10:00:02");
+    expect(budgetSlotStatus(LEDGER, [r1, badTs], baseAt, 1, [r1])).toEqual({ spent: 2, withinBudget: false, rank: 2 });
+  });
+
+  // admits: integration: concurrent --announce runs racing for the last budget slot must fail closed on the overshooting writer (including deploy/effect, exact timestamp ties, retries, and multi-surface aborts) while keeping the winning slot valid.
+  it("fails closed on concurrent --announce budget overshoot by deterministic store order across deploy, retry, tie, and multi-surface runs", async () => {
+    /** When two concurrent --announce runs overshoot change_budget, returning unlocked on both lets deploy/effect bypass change_budget — observed via concurrent loopback HTTP runs and follow-up checks. */
+    const f = makeRepoWithSurface("concurrent-budget");
+    const headA = f.headSha;
+    // Create a second distinct committed head on another branch for the competing PR.
+    git(f.repo, ["checkout", "-b", "feat-b", f.baseSha]);
+    writeFileSync(join(f.repo, "src", "auth", "login.ts"), "export const v = 3;\n");
+    git(f.repo, ["add", "src/auth/login.ts"]);
+    git(f.repo, ["commit", "-m", "touch auth b"]);
+    git(f.repo, ["update-ref", "refs/remotes/origin/feat-b", "HEAD"]);
+    const headB = git(f.repo, ["rev-parse", "HEAD"]);
+    const loginBArtifact = { _tag: "git", repo: "acme/widgets", ref: "feat-b", commit: headB, path: "src/auth/login.ts", sha256: sha256Hex(readFileSync(join(f.repo, "src", "auth", "login.ts"))) };
+    git(f.repo, ["checkout", "feat"]);
+
+    const ISSUE_A = "ABC-51";
+    const ISSUE_B = "ABC-52";
+    const priorHead = "1".repeat(40);
+    const annText = (iss: string, sha: string) => `unlocked one-way: merge\nsurface: auth\nissue: ${iss} head: ${sha}`;
+    const seedBudgetBase = () => {
+      store = {};
+      clock = 0;
+      seedReceipt(LEDGER, "audit-surfaces", f.regArtifact);
+      seedReceipt(LEDGER, "unlocked-merge", f.regArtifact, {
+        evidence: [{ kind: "text", content: annText("ABC-1", priorHead), sha256: sha256Hex(annText("ABC-1", priorHead)) }],
+      });
+      seedReceipt(ISSUE_A, "posture-check", f.loginArtifact);
+      seedReceipt(ISSUE_B, "posture-check", loginBArtifact);
+    };
+
+    // 1. Two concurrent `deploy --announce` writers race for slot 2 of 2 using a barrier on announceUnlocked's pre-write read.
+    seedBudgetBase();
+    const baselineAt = store[LEDGER]![0]!.created_at;
+    const epRes = gatesEndpoint(`http://127.0.0.1:${server.port}`, LOGIN);
+    if (!epRes.ok) throw new Error("ep");
+    const g = liveGit({ PATH: process.env.PATH, HOME: home, GIT_CEILING_DIRECTORIES: sandbox });
+
+    let preReads = 0;
+    let releasePre!: () => void;
+    const preBarrier = new Promise<void>((r) => (releasePre = r));
+    let postsSeen = 0;
+    let releasePost!: () => void;
+    const postBarrier = new Promise<void>((r) => (releasePost = r));
+    const raceServer = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      async fetch(req) {
+        const url = new URL(req.url);
+        if (req.method === "GET" && url.pathname === "/v1/gates/receipts") {
+          const issue = url.searchParams.get("issue") ?? "";
+          if (issue === LEDGER) {
+            if (preReads < 2) {
+              preReads++;
+              if (preReads === 2) releasePre();
+              await preBarrier;
+            } else if (postsSeen < 2) {
+              await postBarrier;
+            }
+          }
+          const receipts = (store[issue] ?? []).map((r) => ({ comment_id: r.comment_id, created_at: r.created_at, marker_version: r.marker_version, payload: r.payload, source: "marker", record_sha256: null }));
+          return Response.json({ issue, receipts, invalid: 0, contract_version: "gates-contract/v1" });
+        }
+        if (req.method === "POST" && url.pathname === "/v1/gates/receipts") {
+          const body = JSON.parse(await req.text()) as { comment_id: string; issue: string; receipt: Record<string, unknown> };
+          const row: StoredRow = { comment_id: body.comment_id, created_at: at(), marker_version: "v2", payload: body.receipt };
+          (store[body.issue] ??= []).push(row);
+          if (body.issue === LEDGER) {
+            postsSeen++;
+            if (postsSeen === 2) releasePost();
+          }
+          return Response.json(
+            { comment_id: body.comment_id, issue: body.issue, gate: body.receipt.gate, created_at: row.created_at, record_sha256: sha256Hex(JSON.stringify(body.receipt)), contract_version: "gates-contract/v1" },
+            { status: 201 },
+          );
+        }
+        return Response.json({ status: 404, code: "not_found" }, { status: 404 });
+      },
+    });
+    try {
+      const raceEp = gatesEndpoint(`http://127.0.0.1:${raceServer.port}`, LOGIN);
+      if (!raceEp.ok) throw new Error("raceEp");
+      const warnsA: string[] = [];
+      const warnsB: string[] = [];
+      const callAnnounce = (issue: string, head: string, warns: string[]) =>
+        announceUnlocked({
+          ep: raceEp.value,
+          action: "deploy",
+          issue,
+          head,
+          surfaces: [{ name: "auth", ledger: LEDGER, budget: 2, baselineAt }],
+          bar: [{ gate: "posture-check", id: "c1", receipt: undefined }],
+          posture: "auto@test",
+          registryFile: join(f.repo, ".claude", "surfaces.yml"),
+          actor: "session:announcer",
+          cwd: f.repo,
+          top: f.repo,
+          g,
+          now: new Date("2026-11-17T12:00:00.000Z"),
+          readRetry: { delaysMs: [], maxWaitMs: 0, sleep: async () => {}, jitter: () => 0 },
+          writeRetry: { delaysMs: [], maxWaitMs: 0, sleep: async () => {}, jitter: () => 0 },
+          out: () => {},
+          warn: (w) => warns.push(w),
+        });
+      const [resA, resB] = await Promise.all([callAnnounce(ISSUE_A, headA, warnsA), callAnnounce(ISSUE_B, headB, warnsB)]);
+      const recorded = [resA, resB].filter((r) => r.kind === "recorded");
+      const exhausted = [resA, resB].filter((r) => r.kind === "budget-exhausted");
+      expect(recorded).toHaveLength(1);
+      expect(exhausted).toHaveLength(1);
+      const loser = exhausted[0]!;
+      expect(loser).toEqual({
+        kind: "budget-exhausted",
+        surfaces: [{ name: "auth", ledger: LEDGER, spent: 3, budget: 2, rank: 3 }],
+        partial: true,
+      });
+      const winnerIssue = resA.kind === "recorded" ? ISSUE_A : ISSUE_B;
+      const loserIssue = resA.kind === "recorded" ? ISSUE_B : ISSUE_A;
+      const winnerHead = resA.kind === "recorded" ? headA : headB;
+      const loserHead = resA.kind === "recorded" ? headB : headA;
+      // Winner wrote its issue-level unlocked-deploy receipt; loser aborted before writing its issue receipt.
+      expect((store[winnerIssue] ?? []).filter((r) => r.payload.gate === "unlocked-deploy")).toHaveLength(1);
+      expect((store[loserIssue] ?? []).filter((r) => r.payload.gate === "unlocked-deploy")).toHaveLength(0);
+
+      // 2. Retrying announceUnlocked for the overshooting loser STILL fails closed (never turns into `already -> recorded`), with zero extra writes.
+      const loserRetry = await announceUnlocked({
+        ep: epRes.value,
+        action: "deploy",
+        issue: loserIssue,
+        head: loserHead,
+        surfaces: [{ name: "auth", ledger: LEDGER, budget: 2, baselineAt }],
+        bar: [{ gate: "posture-check", id: "c1", receipt: undefined }],
+        posture: "auto@test",
+        registryFile: join(f.repo, ".claude", "surfaces.yml"),
+        actor: "session:announcer",
+        cwd: f.repo,
+        top: f.repo,
+        g,
+        now: new Date("2026-11-17T12:00:00.000Z"),
+        readRetry: { delaysMs: [], maxWaitMs: 0, sleep: async () => {}, jitter: () => 0 },
+        writeRetry: { delaysMs: [], maxWaitMs: 0, sleep: async () => {}, jitter: () => 0 },
+        out: () => {},
+        warn: () => {},
+      });
+      expect(loserRetry).toEqual({
+        kind: "budget-exhausted",
+        surfaces: [{ name: "auth", ledger: LEDGER, spent: 3, budget: 2, rank: 3 }],
+      });
+      expect((store[loserIssue] ?? []).filter((r) => r.payload.gate === "unlocked-deploy")).toHaveLength(0);
+
+      // 3. Full CLI checkUnlock honors the same deterministic ranking: winner passes both without and with --announce; loser fails closed with exit 3 until human-signed.
+      const winnerBranch = winnerIssue === ISSUE_A ? "feat" : "feat-b";
+      const loserBranch = loserIssue === ISSUE_A ? "feat" : "feat-b";
+      const loserArtifact = loserIssue === ISSUE_A ? f.loginArtifact : loginBArtifact;
+      git(f.repo, ["checkout", winnerBranch]);
+      const winCheck = await runGate(
+        ["check", "--issue", winnerIssue, "--unlock", "deploy", "--base", f.baseSha, "--target", "acme/widgets", "--doctrine", f.doctrineFile],
+        {},
+        { cwd: f.repo },
+      );
+      expect(winCheck.code).toBe(0);
+      expect(winCheck.out).toContain("@unlock\tunlocked\tdeploy\n");
+
+      git(f.repo, ["checkout", loserBranch]);
+      const loseCheck = await runGate(
+        ["check", "--issue", loserIssue, "--unlock", "deploy", "--base", f.baseSha, "--target", "acme/widgets", "--announce", "--doctrine", f.doctrineFile],
+        {},
+        { cwd: f.repo },
+      );
+      expect(loseCheck.code).toBe(3);
+      expect(loseCheck.out).toContain("@unlock\thuman\tdeploy\n");
+      expect(loseCheck.err).toContain("ranked #3 by store order");
+
+      // Human door-signoff still unlocks the overshooting loser cleanly.
+      seedReceipt(loserIssue, "door-signoff", loserArtifact, {
+        authorized: "Ada asked: deploy despite budget",
+        evidence: [{ kind: "text", content: "door: deploy", sha256: sha256Hex("door: deploy") }],
+      });
+      const signedLoser = await runGate(
+        ["check", "--issue", loserIssue, "--unlock", "deploy", "--base", f.baseSha, "--target", "acme/widgets", "--doctrine", f.doctrineFile],
+        {},
+        { cwd: f.repo },
+      );
+      expect(signedLoser.code).toBe(0);
+      expect(signedLoser.out).toContain("@unlock\thuman-signed\tdeploy\n");
+      expect(winnerHead).not.toBe(loserHead);
+    } finally {
+      raceServer.stop(true);
+    }
+
+    // 4. End-to-end CLI `--announce` overshoot during post-write re-read fails closed with exit 3 and writes no issue receipt.
+    seedBudgetBase();
+    git(f.repo, ["checkout", "feat"]);
+    let cliReads = 0;
+    onReceiptRead = (iss) => {
+      if (iss === LEDGER) {
+        cliReads++;
+        // 1: checkUnlock read (1/2); 2: announceUnlocked pre-write read (1/2); 3: announceUnlocked post-write re-read -> inject earlier concurrent winner.
+        if (cliReads === 3) {
+          const earlierTs = "2026-11-17T10:00:01.500Z";
+          const txt = `unlocked one-way: effect\nsurface: auth\nissue: ${ISSUE_B} head: ${headB}`;
+          store[LEDGER]!.push({
+            comment_id: commentIdFor(`${LEDGER}|effect|${headB}|${store[LEDGER]![0]!.created_at}`),
+            created_at: earlierTs,
+            marker_version: "v2",
+            payload: {
+              schema: "gate-receipt@v2",
+              gate: "unlocked-effect",
+              issue: LEDGER,
+              verdict: "PASS",
+              artifact: f.regArtifact,
+              actor: "session:other",
+              evidence: [{ kind: "text", content: txt, sha256: sha256Hex(txt) }],
+              recorded_at: earlierTs,
+            },
+          });
+        }
+      }
+    };
+    const cliOvershoot = await runGate(
+      ["check", "--issue", ISSUE_A, "--unlock", "effect", "--base", f.baseSha, "--effect-kind", "cache-warm", "--announce", "--doctrine", f.doctrineFile],
+      {},
+      { cwd: f.repo },
+    );
+    onReceiptRead = undefined;
+    expect(cliOvershoot.code).toBe(3);
+    expect(cliOvershoot.out).toContain("@unlock\thuman\teffect\n");
+    expect(cliOvershoot.err).toContain("change budget exhausted while the announcement was being recorded (3 of 2 unlocked actions since the baseline on ABC-99, ranked #3 by store order)");
+    expect((store[ISSUE_A] ?? []).filter((r) => r.payload.gate === "unlocked-effect")).toHaveLength(0);
+
+    // 5. Post-write read-lag (missing own announcement even when spent < budget) fails closed without writing input.issue; unparseable baselineAt or non-integer budget fails closed before any write.
+    seedBudgetBase();
+    const lagBaseline = store[LEDGER]![0]!.created_at;
+    const lagServer = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      async fetch(req) {
+        const url = new URL(req.url);
+        if (req.method === "GET" && url.pathname === "/v1/gates/receipts") {
+          const issue = url.searchParams.get("issue") ?? "";
+          // Always return the pre-write lagging snapshot (1/2 spent, never showing the newly written row).
+          const receipts = (store[issue] ?? []).slice(0, 2).map((r) => ({ comment_id: r.comment_id, created_at: r.created_at, marker_version: r.marker_version, payload: r.payload, source: "marker", record_sha256: null }));
+          return Response.json({ issue, receipts, invalid: 0, contract_version: "gates-contract/v1" });
+        }
+        if (req.method === "POST" && url.pathname === "/v1/gates/receipts") {
+          const body = JSON.parse(await req.text()) as { comment_id: string; issue: string; receipt: Record<string, unknown> };
+          const row: StoredRow = { comment_id: body.comment_id, created_at: at(), marker_version: "v2", payload: body.receipt };
+          (store[body.issue] ??= []).push(row);
+          return Response.json(
+            { comment_id: body.comment_id, issue: body.issue, gate: body.receipt.gate, created_at: row.created_at, record_sha256: sha256Hex(JSON.stringify(body.receipt)), contract_version: "gates-contract/v1" },
+            { status: 201 },
+          );
+        }
+        return Response.json({ status: 404, code: "not_found" }, { status: 404 });
+      },
+    });
+    try {
+      const lagEp = gatesEndpoint(`http://127.0.0.1:${lagServer.port}`, LOGIN);
+      if (!lagEp.ok) throw new Error("lagEp");
+      const lagRes = await announceUnlocked({
+        ep: lagEp.value,
+        action: "deploy",
+        issue: ISSUE_A,
+        head: headA,
+        surfaces: [{ name: "auth", ledger: LEDGER, budget: 2, baselineAt: lagBaseline }],
+        bar: [{ gate: "posture-check", id: "c1", receipt: undefined }],
+        posture: "auto@test",
+        registryFile: join(f.repo, ".claude", "surfaces.yml"),
+        actor: "session:announcer",
+        cwd: f.repo,
+        top: f.repo,
+        g,
+        now: new Date("2026-11-17T12:00:00.000Z"),
+        readRetry: { delaysMs: [], maxWaitMs: 0, sleep: async () => {}, jitter: () => 0 },
+        writeRetry: { delaysMs: [], maxWaitMs: 0, sleep: async () => {}, jitter: () => 0 },
+        out: () => {},
+        warn: () => {},
+      });
+      expect(lagRes).toEqual({
+        kind: "budget-exhausted",
+        surfaces: [{ name: "auth", ledger: LEDGER, spent: 1, budget: 2 }],
+        partial: true,
+      });
+      expect((store[ISSUE_A] ?? []).filter((r) => r.payload.gate === "unlocked-deploy")).toHaveLength(0);
+    } finally {
+      lagServer.stop(true);
+    }
+
+    // Invalid baselineAt or non-integer budget fails closed pre-write with zero ledger writes.
+    store = {};
+    clock = 0;
+    seedReceipt(LEDGER, "audit-surfaces", f.regArtifact);
+    const badBaseRes = await announceUnlocked({
+      ep: epRes.value,
+      action: "deploy",
+      issue: ISSUE_A,
+      head: headA,
+      surfaces: [{ name: "auth", ledger: LEDGER, budget: 2, baselineAt: "not-a-timestamp" }],
+      bar: [],
+      posture: "auto@test",
+      registryFile: join(f.repo, ".claude", "surfaces.yml"),
+      actor: "session:announcer",
+      cwd: f.repo,
+      top: f.repo,
+      g,
+      now: new Date("2026-11-17T12:00:00.000Z"),
+      readRetry: { delaysMs: [], maxWaitMs: 0, sleep: async () => {}, jitter: () => 0 },
+      writeRetry: { delaysMs: [], maxWaitMs: 0, sleep: async () => {}, jitter: () => 0 },
+      out: () => {},
+      warn: () => {},
+    });
+    expect(badBaseRes.kind).toBe("budget-exhausted");
+    expect((store[LEDGER] ?? []).filter((r) => r.payload.gate === "unlocked-deploy")).toHaveLength(0);
+
+    const floatBudgetRes = await announceUnlocked({
+      ep: epRes.value,
+      action: "deploy",
+      issue: ISSUE_A,
+      head: headA,
+      surfaces: [{ name: "auth", ledger: LEDGER, budget: 1.5, baselineAt: store[LEDGER]![0]!.created_at }],
+      bar: [],
+      posture: "auto@test",
+      registryFile: join(f.repo, ".claude", "surfaces.yml"),
+      actor: "session:announcer",
+      cwd: f.repo,
+      top: f.repo,
+      g,
+      now: new Date("2026-11-17T12:00:00.000Z"),
+      readRetry: { delaysMs: [], maxWaitMs: 0, sleep: async () => {}, jitter: () => 0 },
+      writeRetry: { delaysMs: [], maxWaitMs: 0, sleep: async () => {}, jitter: () => 0 },
+      out: () => {},
+      warn: () => {},
+    });
+    expect(floatBudgetRes.kind).toBe("budget-exhausted");
+    expect((store[LEDGER] ?? []).filter((r) => r.payload.gate === "unlocked-deploy")).toHaveLength(0);
   });
 });
