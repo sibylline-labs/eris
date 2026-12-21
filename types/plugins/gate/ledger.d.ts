@@ -27,8 +27,16 @@ export interface LockState {
     readonly actor?: string | undefined;
     readonly reason?: string | undefined;
 }
+export interface LockStateOptions {
+    /** The surface name being checked (required to verify a v3 `surface:unlock` `MandateStamp`). */
+    readonly surface?: string | undefined;
+    /** The org's prose cutover instant (`prose_cutover_at` from the ledger listing): at or after it, un-stamped prose fails closed (stays locked). */
+    readonly proseCutoverAt?: string | undefined;
+    /** Require a direct human passkey root (`id === root_id`) on a v3 `surface:unlock` stamp (default: `true`). */
+    readonly directRootOnly?: boolean | undefined;
+}
 /** Whether `ledger`'s surface is locked: its latest `surface-lock` receipt by the store's UTC epoch ns; none is open; unparseable timestamps fail closed as locked. */
-export declare function lockState(ledger: string, receipts: ReadonlyArray<ListedReceipt>): LockState;
+export declare function lockState(ledger: string, receipts: ReadonlyArray<ListedReceipt>, opts?: LockStateOptions): LockState;
 /** `Nov-09` (this year) or `Nov-09-2025`, the form a human reads a date in. */
 export declare function monDd(iso: string, now: Date): string;
 /** `unlocked-<action>` receipts on the ledger created after the baseline: the budget spent (unparseable timestamps and undecodable `unlocked-*` rows fail closed by counting). */

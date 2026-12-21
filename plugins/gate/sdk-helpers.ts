@@ -5,7 +5,7 @@
  * path as public `eris gate` with zero duplicated gate code.
  */
 
-import { type GateReceipt, type ListedReceipt, listReceipts, retryRateLimited } from "eris/gates-contract";
+import { listReceipts, type ReceiptListingRead, retryRateLimited } from "eris/gates-contract";
 import type { VerbContext } from "../../src/cli/plugin";
 import { unwrap } from "./failure";
 import { CHECK_RATE_LIMIT_DELAYS_MS, CHECK_RATE_LIMIT_MAX_WAIT_MS, doctrineFileOf, type GateDeps, resolveActorWith, verbFor, writeRun } from "./gate";
@@ -63,7 +63,7 @@ export async function listGateReceipts(
   defaults: GateDefaults,
   issue: string,
   deps: GateDeps = {},
-): Promise<{ readonly receipts: ReadonlyArray<ListedReceipt>; readonly invalid: number }> {
+): Promise<ReceiptListingRead> {
   const v = await verbFor(ctx, defaults, deps, issue);
   const ep = await v.endpoint();
   const retry = v.retry(CHECK_RATE_LIMIT_DELAYS_MS, CHECK_RATE_LIMIT_MAX_WAIT_MS, (waitMs, attempt) =>

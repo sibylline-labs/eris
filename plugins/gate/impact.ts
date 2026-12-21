@@ -10,6 +10,7 @@
 
 import { FLOOR_GATES, type GateReceipt, isHumanGrant, parseTimestampNs, U_CLASSES, type UClass } from "eris/gates-contract";
 import { precondition, stop } from "./failure";
+import { lowerImpactGrantGap } from "./floor";
 import type { ChangeImpact } from "./index";
 import { evidenceLines, INGRESS_LINE, isReplacesNone, REPLACES_LINE } from "./shape";
 
@@ -62,11 +63,11 @@ export function refuseBelowFloor(
   cls: UClass | undefined,
   impact: ChangeImpact | null,
   authorized: string | undefined,
-  opts?: { readonly forSkip?: boolean | undefined; readonly given?: ReadonlyArray<string> | undefined },
+  opts?: { readonly forSkip?: boolean | undefined; readonly hasMandate?: boolean | undefined; readonly given?: ReadonlyArray<string> | undefined },
 ): string[] {
   const floor = impact?.floor;
   const isWaiving = impact !== null && cls !== undefined && floor !== undefined && below(cls, floor);
-  const humanGrant = opts?.forSkip !== true && isHumanGrant(authorized?.trim());
+  const humanGrant = opts?.forSkip !== true && (opts?.hasMandate === true || isHumanGrant(authorized?.trim()));
   const givenWaivers = evidenceLines(opts?.given ?? []).filter((l) => IMPACT_FLOOR_WAIVED_LINE.test(l));
   if (givenWaivers.length > 0) {
     if (!isWaiving || !humanGrant) {
@@ -93,8 +94,8 @@ export function refuseBelowFloor(
       "gate-impact-below-floor",
       `--impact ${cls} is below the ${floor} this change computes to${why(impact!)}; nothing was recorded`,
       opts?.forSkip === true
-        ? `Skip receipts cannot waive a computed impact floor; omit --impact, pass --impact ${floor} or higher, or record a PASS/AMENDED receipt with a human grant.`
-        : `Record --impact ${floor} or higher, or pass the human grant that accepts the lower class: --authorized "<name> asked: <request>".`,
+        ? `Skip receipts cannot waive a computed impact floor; omit --impact, pass --impact ${floor} or higher, or record a PASS/AMENDED receipt with a human grant (or v3 gate:lower_impact mandate stamp past cutover).`
+        : `Record --impact ${floor} or higher, or pass a human grant before prose cutover (--authorized "<name> asked: <request>") / a v3 gate:lower_impact mandate stamp past cutover.`,
     );
   }
   return givenWaivers.length > 0 ? [] : [`impact-floor-waived: ${floor}`];
@@ -215,6 +216,15 @@ export interface ImpactVerdict {
   readonly failing: ReadonlyArray<string>;
 }
 
+export interface JudgeImpactOptions {
+  /** Expected issue key (verified against `receipt.issue` and v3 `gate:lower_impact` scope). */
+  readonly issue?: string | undefined;
+  /** The org's prose cutover instant (`prose_cutover_at`): at or after it, un-stamped prose floor waivers fail closed. */
+  readonly proseCutoverAt?: string | undefined;
+  /** Require a matching v3 `gate:lower_impact` `MandateStamp` regardless of `proseCutoverAt`. */
+  readonly requireMandate?: boolean | undefined;
+}
+
 /** Hold an issue's class and declared doors to what its change computes to. `classed` are the receipts carrying class/grant state (ordered by server `created_at` via `receiptAt` when supplied, else `recorded_at`). */
 export function judgeImpact(
   impact: ChangeImpact,
@@ -222,16 +232,26 @@ export function judgeImpact(
   classed: ReadonlyArray<GateReceipt>,
   receipts: ReadonlyArray<GateReceipt>,
   receiptAt?: ReadonlyMap<GateReceipt, string>,
+  opts?: JudgeImpactOptions,
 ): ImpactVerdict {
   const refused = impact.refusals.map((r) => `refused: ${oneLine(r)}`);
   const floor = impact.floor;
   const latestByGate = latestReceiptsByGate(classed, receiptAt);
   const granted =
+    cls !== undefined &&
     floor !== undefined &&
     latestByGate.some((r) => {
-      if ((r.verdict !== "PASS" && r.verdict !== "AMENDED") || r.user_impact !== cls || !isHumanGrant(r.authorized)) return false;
+      if ((r.verdict !== "PASS" && r.verdict !== "AMENDED") || r.user_impact !== cls) return false;
       const waived = waivedFloorOf(r);
-      return waived !== undefined && !below(waived, floor);
+      if (waived === undefined || below(waived, floor)) return false;
+      return (
+        lowerImpactGrantGap(r, cls, {
+          issue: opts?.issue,
+          at: receiptAt?.get(r),
+          proseCutoverAt: opts?.proseCutoverAt,
+          requireMandate: opts?.requireMandate,
+        }) === null
+      );
     });
   const under = cls !== undefined && floor !== undefined && below(cls, floor) && !granted;
   const named = declaredIngress(receipts);

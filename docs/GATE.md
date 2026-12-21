@@ -124,9 +124,22 @@ no cutover for the org). Past it:
 - `check` and `check --unlock` accept a server-stamped direct-root (`id === root_id`) v3
   `door:signoff` `MandateStamp` matching
   `sr:us:mandate:door:signoff?door=<door>&work_ref=linear:<issue>` on `door-signoff` (human-before
-  door class or unlock action `merge`/`deploy`/`effect`) and `surface-widen`, always refuse
-  delegated or mismatched v3 stamps (`mandate-scope-mismatch`), and reject un-stamped prose
-  `--authorized` grants created at or after `prose_cutover_at` (`prose-grant-retired`);
+  door class or unlock action `merge`/`deploy`/`effect`), `surface-widen`, and `remediate` `PASS`
+  hand-off clears (`door=remediate`), always refuse delegated or mismatched v3 stamps
+  (`mandate-scope-mismatch`), and reject un-stamped prose `--authorized` grants created at or after
+  `prose_cutover_at` (`prose-grant-retired`);
+- `effectiveClass`, `effectiveClassForHead` (`--unlock`), and `judgeImpact` accept a server-stamped
+  v3 `gate:lower_impact` `MandateStamp` matching
+  `sr:us:mandate:gate:lower_impact?impact=<U0|U1|U2|U3>&work_ref=linear:<issue>` on `PASS`/`AMENDED`
+  receipts to lower a guarded `U2`/`U3` class or waive a computed external-door impact floor, always
+  refuse mismatched v3 stamps (never falling back to prose), and fail closed on un-stamped prose
+  grants created at or after `prose_cutover_at` (or with missing/unparseable store `created_at`);
+- `lockState` (`--unlock`, `--announce`, `surface lock|unlock`, `surface digest`) accepts a
+  server-stamped direct-root (`id === root_id`) v3 `surface:unlock` `MandateStamp` matching
+  `sr:us:mandate:surface:unlock?surface=<surface>&work_ref=linear:<ledger>` on a `surface-lock`
+  `AMENDED` receipt to lift a kill-switch lock, always refuses delegated or mismatched v3 stamps
+  (staying locked), and fails closed (stays locked) on un-stamped prose lifts created at or after
+  `prose_cutover_at`;
 - `check --profile` no longer records a doctrine skip for an `off` gate with no receipt: it prints
   `<gate>\tskipped\torg policy <posture> sets gates.<gate>: off` and records nothing, since the org's
   hosted policy is the authority for turning a gate off.
@@ -254,6 +267,15 @@ After the gate rows, in this order:
   record door-signoff` refuses a `PASS`/`AMENDED` receipt missing a human `--authorized` grant with
   `gate-door-signoff-unauthorized`; past `prose_cutover_at`, un-stamped prose fails as
   `prose-grant-retired`, and any delegated or mismatched v3 stamp fails as `mandate-scope-mismatch`).
+  **Human-before `door-signoff` head-binding policy:** when `--head-sha <sha>` is supplied to `check`,
+  a human-before `door-signoff` requires a committed `git` artifact whose commit is bound to `--head-sha`
+  (`commitBoundToHead`: `file` artifacts, missing commits, repo mismatches, or code changes after
+  sign-off fail closed as `stale-head`, matching `--unlock`). When `--head-sha` is omitted, a
+  committed `git` `door-signoff` checked from inside a checkout of that same repository is bound to
+  checkout `HEAD` (failing closed as `stale-head` if non-`thoughts/` paths changed after sign-off),
+  while `file`-artifact sign-offs (such as Workbench `<git-dir>/eris/` notes or out-of-tree gate
+  notes) and cross-repo checks outside the artifact's repo verify artifact hash integrity only
+  (`--unlock` always requires a head-bound committed `git` artifact).
 - A change under a frontend root needs a browser run for its `e2e` row. The roots are
   `repo.frontend_roots` (a list of repo-relative directories) in the checkout's root `eris.yaml`,
   read from both the working tree and the merge-base, so a change cannot drop its own. When the class
@@ -509,8 +531,10 @@ receipt on it. Its `remediate-round` evidence item holds the round as JSON
 `report`). A hand-off writes `<git-dir>/eris/remediate-handoff.md`, listing
 every round's report (comment, head, reviewer, author, open findings), and
 records a `remediate` `BLOCKING` receipt on it. Only a later `remediate` `PASS`
-with a non-doctrine `--authorized` grant clears it: a bare or doctrine-granted
-`PASS`, or a later launch receipt, leaves it standing, and any subsequent
+with a direct-root (`id === root_id`) v3 `door:signoff` (`door=remediate`) mandate stamp — or,
+before the org's `prose_cutover_at`, a non-doctrine human `--authorized` grant — clears it: a bare
+or doctrine-granted `PASS`, a delegated or mismatched v3 stamp, a post-cutover un-stamped prose
+`PASS`, or a later launch receipt leaves it standing, and any subsequent
 `remediate` `BLOCKING` opens a new uncleared hand-off. One caller at a time holds
 `<git-common-dir>/eris/remediate-<KEY>.lock` from planning to recording, so two
 callers in one clone never launch one round twice. A lock older than 10 minutes
@@ -706,8 +730,10 @@ PASS receipt on that issue, `unlock` an AMENDED one, and the unlock leg of `eris
 latest of them, so a locked surface never unlocks a merge without a human signing it. Both are human
 writes: `--authorized` must be a human grant (`Dan asked: <request>`), and `doctrine:` or no grant stops
 with `surface-lock-unauthorized` before anything is sent. Locking a locked surface, or lifting an open
-one, records nothing and prints `-`; otherwise stdout is the receipt's comment id. An unreadable lock
-receipt reads locked, and so does a timestamp tie. The registry is the receipt's artifact, so inside a
+one, records nothing and prints `-`; otherwise stdout is the receipt's comment id. An unreadable lock receipt reads locked, and so does a timestamp tie. Past the org's
+`prose_cutover_at`, an un-stamped prose `AMENDED` receipt does not lift a lock (only a direct-root
+v3 `surface:unlock` mandate stamp matching `(surface, ledger)` does; a delegated or mismatched v3
+stamp stays locked even before cutover). The registry is the receipt's artifact, so inside a
 git checkout it must be committed and pushed first, as for `record --artifact`.
 
 `digest` prints one row per registry surface, `<surface>\t<ledger|->\t<merge>\t<deploy>\t<effect>\t<locked|open|->`,

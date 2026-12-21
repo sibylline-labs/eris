@@ -527,7 +527,7 @@ const remediateStep = fn("Remediate.run")(function* (input: RemediateInput, comm
     try: () => listGateReceipts(input.ctx, input.gateDefaults, input.issue, gateDeps),
     catch: fromGateFailure,
   });
-  const state = stateOf(input.issue, listing.receipts);
+  const state = stateOf(input.issue, listing.receipts, { proseCutoverAt: listing.proseCutoverAt });
   const pendingPath = join(commonDir, "eris", `remediate-${lockSlug}.pending.json`);
   const pendingRead = yield* Effect.try({
     try: (): { readonly kind: "none" } | { readonly kind: "ok"; readonly value: PendingLaunch } | { readonly kind: "corrupt"; readonly why: string } => {
@@ -691,7 +691,8 @@ const remediateStep = fn("Remediate.run")(function* (input: RemediateInput, comm
       writeFileSync(
         artifact,
         `# Remediation hand-off — ${input.issue}\n\nmax_rounds ${plan.max} reached; the latest review (${plan.report.comment}) still has open findings.\n` +
-          `A human signs off: 'eris gate record remediate --issue ${input.issue} --verdict PASS --artifact <note> --authorized "<name> asked: …"'.\n\n` +
+          `A human signs off: 'eris gate record remediate --issue ${input.issue} --verdict PASS --artifact <note> --authorized "<name> asked: …"'` +
+          `${listing.proseCutoverAt !== undefined ? ` (past prose cutover ${listing.proseCutoverAt}, requires a direct-root v3 door:signoff mandate stamp for door=remediate)` : ""}.\n\n` +
           lines.map((l) => `- ${l}`).join("\n") +
           "\n",
       );
