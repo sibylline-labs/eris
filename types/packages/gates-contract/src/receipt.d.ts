@@ -16,6 +16,7 @@
  *    a `mandate` and writes v3.
  */
 import * as Schema from "effect/Schema";
+import { type ContractFailure, type Outcome } from "./failure";
 import { isGateReviewReportEvidence } from "./review-report";
 export declare const GATE_RECEIPT_SCHEMA = "gate-receipt@v2";
 export declare const GATE_RECEIPT_SCHEMA_V1 = "gate-receipt@v1";
@@ -506,3 +507,46 @@ export type DecodedPayload = {
 };
 /** A record's payload as a receipt of `version`, or invalid; the gateway lists a stamped v3 under version "v2". */
 export declare function decodePayload(version: "v1" | "v2", json: unknown): DecodedPayload;
+/**
+ * Parse an ISO-8601 timestamp with an explicit timezone (`Z` or `±HH:MM` / `±HHMM`) into UTC
+ * epoch milliseconds, or `null` when malformed, timezone-less, or calendar-invalid (such as
+ * Feb 30). Never falls back to host local time or JS engine quirks like `Date.parse("0")`.
+ */
+export declare function parseTimestampMs(raw: string): number | null;
+/**
+ * Parse an ISO-8601 timestamp with an explicit timezone (`Z` or `±HH:MM` / `±HHMM`) into UTC
+ * epoch nanoseconds (`bigint`), preserving sub-millisecond fractional digits up to 9 places
+ * for exact chronological ordering, or `null` when invalid.
+ */
+export declare function parseTimestampNs(raw: string): bigint | null;
+/** A structured listing row whose `createdAt` parsed to UTC epoch ms/ns and whose payload decoded as a receipt. */
+export interface DecodedListedReceipt {
+    readonly receipt: GateReceipt;
+    readonly version: "v1" | "v2";
+    readonly at: string;
+    readonly atMs: number;
+    readonly atNs: bigint;
+    readonly id: string;
+}
+/** Sanitize an untrusted comment id before embedding it in a diagnostic line (strips control chars, caps at 128 chars). */
+export declare const safeCommentId: (id: string) => string;
+/**
+ * Build the fail-closed `gate-contract-mismatch` failure for an undecodable structured receipt
+ * row in a listing, distinguishing unknown `gate-receipt@*` schema versions from malformed
+ * records without echoing raw untrusted payload text.
+ */
+export declare function describeUndecodableReceipt(row: {
+    readonly id: string;
+    readonly version: "v1" | "v2";
+    readonly payload: unknown;
+}, issue: string): ContractFailure;
+/**
+ * Decode one structured receipt listing row, failing closed (`gate-contract-mismatch`) on an
+ * unparseable `createdAt` timestamp, an unknown receipt schema version, or a malformed payload.
+ */
+export declare function decodeListedReceipt(row: {
+    readonly id: string;
+    readonly createdAt: string;
+    readonly version: "v1" | "v2";
+    readonly payload: unknown;
+}, issue: string): Outcome<DecodedListedReceipt>;

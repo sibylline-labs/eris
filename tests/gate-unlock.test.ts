@@ -688,6 +688,123 @@ describe("gate check --unlock", () => {
     expect(noOrigin.err).toContain("omit --pr and pass --head-sha");
   });
 
+  // admits: integration: checkUnlock must fail closed (gate-contract-mismatch) on undecodable structured receipts in the issue listing and order receipts by UTC epoch ms across mixed fractional precisions / timezone offsets.
+  it("fails closed on undecodable structured receipts and orders gate receipts by UTC epoch ms on --unlock", async () => {
+    const f = makeRepoWithSurface("unlock-decode-order");
+    // Seed an older PASS posture-check and a newer undecodable gate-receipt@v4 BLOCKING on ISSUE.
+    seedReceipt(ISSUE, "posture-check", f.loginArtifact);
+    (store[ISSUE] ??= []).push({
+      comment_id: "c-v4-unlock",
+      created_at: "2026-11-20T09:00:01Z",
+      marker_version: "v2",
+      payload: { schema: "gate-receipt@v4", gate: "posture-check", issue: ISSUE, verdict: "BLOCKING" },
+    });
+    const v4Res = await runGate(["check", "--issue", ISSUE, "--unlock", "merge", "--base", f.baseSha, "--doctrine", f.doctrineFile], {}, { cwd: f.repo });
+    expect(v4Res.code).toBe(3);
+    expect(v4Res.err).toContain("slug: gate-contract-mismatch");
+    expect(v4Res.err).toContain("unsupported schema gate-receipt@v4");
+
+    // Epoch-ms ordering: PASS at 09:00:00Z followed by BLOCKING at 09:00:00.500Z must evaluate BLOCKING (never older PASS).
+    store[ISSUE] = [
+      {
+        comment_id: "c-pass-whole",
+        created_at: "2026-11-20T09:00:00Z",
+        marker_version: "v2",
+        payload: {
+          schema: "gate-receipt@v2",
+          gate: "posture-check",
+          issue: ISSUE,
+          verdict: "PASS",
+          artifact: f.loginArtifact,
+          actor: "session:test",
+          evidence: [],
+          recorded_at: "2026-11-20T09:00:00Z",
+        },
+      },
+      {
+        comment_id: "c-block-half",
+        created_at: "2026-11-20T09:00:00.500Z",
+        marker_version: "v2",
+        payload: {
+          schema: "gate-receipt@v2",
+          gate: "posture-check",
+          issue: ISSUE,
+          verdict: "BLOCKING",
+          artifact: f.loginArtifact,
+          actor: "session:test",
+          evidence: [],
+          recorded_at: "2026-11-20T09:00:00.500Z",
+        },
+      },
+    ];
+    const fracUnlock = await runGate(["check", "--issue", ISSUE, "--unlock", "merge", "--base", f.baseSha, "--doctrine", f.doctrineFile], {}, { cwd: f.repo });
+    expect(fracUnlock.code).toBe(3);
+    expect(fracUnlock.out).toContain("posture-check\tblocking\tBLOCKING\n");
+
+    // Two-way merge crossing a surface whose ledger holds an undecodable structured receipt must fail closed (never pass via readLock).
+    store[ISSUE] = [
+      {
+        comment_id: "c-u1",
+        created_at: "2026-11-20T09:00:00Z",
+        marker_version: "v2",
+        payload: {
+          schema: "gate-receipt@v2",
+          gate: "understand-scope",
+          issue: ISSUE,
+          verdict: "PASS",
+          user_impact: "U1",
+          artifact: f.loginArtifact,
+          actor: "session:test",
+          evidence: [],
+          recorded_at: "2026-11-20T09:00:00Z",
+        },
+      },
+    ];
+    // An undecodable surface-lock record on the ledger keeps the surface locked; a non-lock undecodable record fails closed as gate-contract-mismatch even on a two-way merge.
+    store[LEDGER] = [
+      {
+        comment_id: "c-ledger-v4-lock",
+        created_at: "2026-11-20T09:00:01Z",
+        marker_version: "v2",
+        payload: { schema: "gate-receipt@v4", gate: "surface-lock", issue: LEDGER, verdict: "PASS" },
+      },
+    ];
+    const ledgerLocked = await runGate(["check", "--issue", ISSUE, "--unlock", "merge", "--base", f.baseSha, "--doctrine", f.doctrineFile], {}, { cwd: f.repo });
+    expect(ledgerLocked.code).toBe(3);
+    expect(ledgerLocked.out).toContain("@lock\tlocked\tauth\n");
+
+    store[LEDGER] = [
+      {
+        comment_id: "c-ledger-v4-other",
+        created_at: "2026-11-20T09:00:01Z",
+        marker_version: "v2",
+        payload: { schema: "gate-receipt@v4", gate: "audit-surfaces", issue: LEDGER, verdict: "BLOCKING" },
+      },
+    ];
+    const ledgerV4 = await runGate(["check", "--issue", ISSUE, "--unlock", "merge", "--base", f.baseSha, "--doctrine", f.doctrineFile], {}, { cwd: f.repo });
+    expect(ledgerV4.code).toBe(3);
+    expect(ledgerV4.err).toContain("slug: gate-contract-mismatch");
+    expect(ledgerV4.err).toContain("unsupported schema gate-receipt@v4");
+
+    // LockState epoch ordering: lift at 10:00+02:00 (08:00 UTC) must NOT lift a lock at 09:00Z (09:00 UTC).
+    const { lockState } = await import("../plugins/gate/ledger");
+    const locked = lockState(LEDGER, [
+      {
+        id: "c-lift-earlier",
+        createdAt: "2026-11-20T10:00:00+02:00",
+        version: "v2",
+        payload: { schema: "gate-receipt@v2", gate: "surface-lock", issue: LEDGER, verdict: "AMENDED", authorized: "Pat asked: lift", artifact: f.regArtifact, actor: "pat", evidence: [], recorded_at: "2026-11-20T08:00:00Z" },
+      },
+      {
+        id: "c-lock-later",
+        createdAt: "2026-11-20T09:00:00Z",
+        version: "v2",
+        payload: { schema: "gate-receipt@v2", gate: "surface-lock", issue: LEDGER, verdict: "PASS", authorized: "Pat asked: lock", artifact: f.regArtifact, actor: "pat", evidence: [], recorded_at: "2026-11-20T09:00:00Z" },
+      },
+    ]);
+    expect(locked.locked).toBe(true);
+  });
+
   // admits: algorithmic: NaN/Infinity float comparisons, precision-losing huge durations, future timestamps past clock skew, and unvalidated suffixes in ttlMs and baseline TTL evaluation previously failed open to baseline=fresh; TypeScript types cannot enforce finiteness or suffix validity at runtime.
   it("fails closed to stale on NaN age, future baseline past clock skew, invalid audit_ttl suffixes, and overflowing audit_ttl", async () => {
     expect(ttlMs("30d")).toBe(30 * 86_400_000);

@@ -128,7 +128,11 @@ gateway answers 503 rather than "no cutover" when it cannot read the org's cutov
 ## check
 
 Reads the issue's receipts and prints one row per gate, `<gate>\t<status>\t<verdict>`; the latest
-receipt per gate, by the store's time, decides. Exit 0 when every row passes, 3 otherwise
+receipt per gate, ordered by the store's `created_at` UTC epoch milliseconds (ties go to the later
+row), decides. An undecodable structured receipt record in `listing.receipts` (unknown schema version
+or malformed receipt) or an unparseable/timezone-less `created_at` fails closed
+(`gate-contract-mismatch`, exit 3), while non-receipt comments are ignored (server-counted broken
+comment marker text in `listing.invalid` prints a `WARN`). Exit 0 when every row passes, 3 otherwise
 (`gate-check-failed`).
 
 With `--ids` (opt-in; cannot be used with `--unlock`), each gate row (named gates, forbidden gates,
@@ -152,7 +156,7 @@ rebuild `--expect` from the fourth column of non-`@`, non-`burden` rows without 
 | `bad-digest` | evidence no longer matches its sha256, or its stored asset is gone | no |
 | `blocking` | a BLOCKING verdict, a failing review report, or review-report evidence in a build with no registered review skills | no |
 | `review-stale` | a review report's skill or vocabulary moved on `main` (or could not be verified) and the receipt carries no human grant; a vocabulary edit on `HEAD` that is strictly monotone-tighter than `main` is judged against `HEAD` | no |
-| `unresolved` | the artifact's repo has no checkout here, in `~/.eris/clones.json` or the harness clone, and no stored copy verifies | no |
+| `unresolved` | the artifact's repo has no checkout here, in `~/.eris/clones.json` or the harness clone and no stored copy verifies, or a review report's target head/diff cannot be resolved from a local checkout or explicit `--head-sha` / `--diff-sha256` | no |
 | `drift` | the artifact or review-report target changed after it passed | no |
 | `unauthorized-skip` | SKIPPED with no grant, or an unstamped one created after the org's [prose cutover](#cutover-off-prose-skip-authority) | no |
 | `doctrine-stale` | a doctrine or `repo:no-eris-yaml` skip the posture or repo no longer bears out | no |
@@ -270,7 +274,8 @@ context, `classes_checked` must cover every class in the vocabulary at `main` (o
 PR itself adds monotone-tighter class sections on top of `main`'s exact vocabulary bytes), `effort`
 must meet `--effort` (or a bar gate's `:<effort>` qualifier), and `target.head_sha` /
 `target.diff_sha256` must match `--head-sha` / `--diff-sha256` (or the target checkout's `HEAD` and
-merge-base diff). Unbound, subagent, self-reviewed, non-fresh, author-launched, bad-digest,
+merge-base diff); if neither a local checkout of `target.repo` nor explicit `--head-sha` /
+`--diff-sha256` resolves both head and diff, the gate fails closed as `unresolved`. Unbound, subagent, self-reviewed, non-fresh, author-launched, bad-digest,
 unregistered-skill, or below-effort receipts never enter the issue's known-reviewers set. A `refuted` `blocking`/`major` finding holds when a second
 independent reviewer records its refutation on the same gate, when a passing `gate-receipt@v3` on
 the same `(issue, gate)` carries a server-stamped direct-root (`id === root_id`) `review:endorse`
