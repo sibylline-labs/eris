@@ -226,11 +226,14 @@ export declare function readLinkedDoors(linked: ReadonlyMap<string, string>, rea
     readonly reached: Reached[];
     readonly changed: string[];
 }>;
-/** The issue's latest receipt for `gate` and, when it is a passing human-granted one (and head-bound when `head` is supplied), its artifact bytes. */
+/** Head binding target for `humanSignoff` / `gateHumanSignoff`: requires a git artifact bound to `headSha` (relative to `base`). */
+export interface HumanSignoffHead {
+    readonly headSha: string;
+    readonly base: string;
+    readonly repo?: string | undefined;
+}
+/** The issue's latest receipt for `gate` and, when it is a passing human-granted receipt bound to `head` (or checkout `HEAD` when omitted), its artifact bytes. */
 export declare function humanSignoff(input: Pick<UnlockInput, "ep" | "g" | "cwd" | "readRetry" | "reviews"> & {
-    readonly head?: {
-        readonly headSha: string;
-        readonly base: string;
-    } | undefined;
+    readonly head?: HumanSignoffHead | undefined;
 }, issue: string, gate: string): Promise<Signoff>;
 export declare function checkUnlock(input: UnlockInput): Promise<Decision>;

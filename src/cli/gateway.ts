@@ -104,7 +104,9 @@ export function heraCtx(ctx: VerbContext, cwd: string = process.cwd()): HeraCliC
 export function fromOutcome<A>(o: { readonly ok: true; readonly value: A } | { readonly ok: false; readonly failure: ContractFailure }): Effect.Effect<A, ErisError> {
   if (o.ok) return Effect.succeed(o.value);
   const { slug, what, fix, docs, exit } = o.failure;
-  return Effect.fail(exit === 2 ? ErisError.usage(slug, { what, fix, docs }) : ErisError.precondition(slug, { what, fix, docs }));
+  const fields = { what, fix, docs };
+  if (exit === 1) return Effect.fail(ErisError.operational(slug, fields));
+  return Effect.fail(exit === 2 ? ErisError.usage(slug, fields) : ErisError.precondition(slug, fields));
 }
 
 // --- mandate root request bridge -----------------------------------------------------------------

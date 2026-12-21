@@ -65,7 +65,7 @@ import type { PullDeps } from "../plugins/doctrine/pull";
 import type { GateDefaults } from "../plugins/gate";
 import type { GateDeps } from "../plugins/gate/gate";
 import type { Recorded } from "../plugins/gate/record";
-import type { GateMonotoneInput, GateRecordReceiptInput } from "../plugins/gate/sdk-helpers";
+import type { GateMonotoneInput, GateRecordReceiptInput, HumanSignoffHead } from "../plugins/gate/sdk-helpers";
 import type { LoopDefaults } from "../plugins/loop";
 import type { LoopDeps } from "../plugins/loop/deps";
 import type { Launched, LaunchInput } from "../plugins/loop/launch";
@@ -117,7 +117,7 @@ export type { GateDeps } from "../plugins/gate/gate";
 export type { LinearReviewDeps, LinearReviewIo } from "../plugins/gate/linear-review";
 export type { ParityDelta, ParityDeps, ParityInputMode, ParityMode, ParityRecordResult, ParityReport } from "../plugins/gate/parity";
 export type { EvidenceInput as GateEvidenceInput, Recorded as GateRecorded } from "../plugins/gate/record";
-export type { GateMonotoneInput, GateRecordReceiptInput } from "../plugins/gate/sdk-helpers";
+export type { GateMonotoneInput, GateRecordReceiptInput, HumanSignoffHead } from "../plugins/gate/sdk-helpers";
 export type { GateReviewReport, ReviewMainState } from "eris/gates-contract";
 export type { AcpDefaults, AcpPolicyTree } from "../plugins/acp";
 export { acpPlugin } from "../plugins/acp";
@@ -201,9 +201,16 @@ export async function listGateReceipts(
   return (await import("../plugins/gate/sdk-helpers")).listGateReceipts(ctx, defaults, issue, deps);
 }
 
-/** Read the latest passing human-granted receipt for `gate` on `issue`; loads on first call. */
-export async function gateHumanSignoff(ctx: VerbContext, defaults: GateDefaults, issue: string, gate: string, deps: GateDeps = {}): Promise<MonotoneSignoff> {
-  return (await import("../plugins/gate/sdk-helpers")).gateHumanSignoff(ctx, defaults, issue, gate, deps);
+/** Read the latest passing human-granted receipt for `gate` on `issue`, bound to `head` (or checkout `HEAD` when omitted); loads on first call. */
+export async function gateHumanSignoff(
+  ctx: VerbContext,
+  defaults: GateDefaults,
+  issue: string,
+  gate: string,
+  deps: GateDeps = {},
+  head?: HumanSignoffHead,
+): Promise<MonotoneSignoff> {
+  return (await import("../plugins/gate/sdk-helpers")).gateHumanSignoff(ctx, defaults, issue, gate, deps, head);
 }
 
 /** Run the monotone surface bar check against `input.base`, optionally verifying `surface-widen` on `input.issue`; loads on first call. */
