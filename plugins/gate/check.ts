@@ -757,13 +757,13 @@ export async function checkGates(input: CheckInput): Promise<void> {
   const c: Checking = { input: { ...input, issueReceipts: input.issueReceipts ?? issueReceipts, mandateActive, proseCutoverAt }, digests: new Map(), fresh: new Map(), skills: {}, gitRepos: [...gitRepos] };
   if (listing.invalid > 0) input.warn(`WARN ${listing.invalid} comment(s) on ${input.issue} carry a gate-receipt marker that does not decode; ignored`);
 
-  const needsDoctrine = input.applyModes === true || floorChecked || [...latest.values()].some((l) => l.receipt.authorized !== undefined && doctrineGrantPosture(l.receipt.authorized) !== null);
-  const doctrine = input.doctrine === undefined || !needsDoctrine ? null : input.doctrine.read();
-  if (input.applyModes === true && input.doctrine !== undefined && doctrine !== null) {
+  const doctrine = input.doctrine === undefined ? null : input.doctrine.read();
+  if (input.doctrine !== undefined && doctrine !== null) {
     const bad = invalidDoctrine(input.doctrine.file, doctrine);
     if (bad !== null) stop(bad);
   }
-  const posture = input.applyModes === true ? activePosture(doctrine) : undefined;
+  const active = activePosture(doctrine);
+  const posture = input.applyModes === true ? active : undefined;
   const finalChecked = input.gates.includes("final-gates");
 
   const issueList = c.input.issueReceipts ?? [];
@@ -936,7 +936,7 @@ export async function checkGates(input: CheckInput): Promise<void> {
         if (judged.status === "pass") passing.add(req);
       }
       // Each requirement of the class reads as its own row; one already named in the gates printed above.
-      const raise = posture?.policy?.user_impact?.[cls];
+      const raise = active?.policy?.user_impact?.[cls];
       const required: string[] = [...requirementsFor(cls, raise), ...(parityOwed ? [PARITY] : [])];
       // A page change owes a driven page: a log alone cannot show a browser ran.
       const e2e = latest.get("e2e")?.receipt;
@@ -960,11 +960,10 @@ export async function checkGates(input: CheckInput): Promise<void> {
       }
       const lacking = required.filter((req) => !passing.has(req));
       input.out(`@floor\t${lacking.length === 0 ? "pass" : "unmet"}\t${cls}`);
-      const raisedBy = requirementsFor(cls, raise).length > requirementsFor(cls).length ? ` (raised by doctrine ${posture?.slug})` : "";
+      const raisedBy = requirementsFor(cls, raise).length > requirementsFor(cls).length ? ` (raised by doctrine ${active?.slug})` : "";
       if (lacking.length > 0) failing.push(`${cls} floor unmet${raisedBy}: ${lacking.map((req) => `${req} (${statuses.get(req)}${whys.has(req) ? `: ${whys.get(req)}` : ""})`).join(", ")}`);
       const ladder = input.ladder;
       if (ladder !== undefined) {
-        const active = activePosture(doctrine);
         const bleedReducing = (await statusOf(c, latest.get(BLEED_REDUCING), doctrine)).status === "pass";
         const d = doorRung({ ladder: ladder.read(), policy: active?.policy, posture: active?.slug, u: cls, crossings: crossed?.surfaces ?? [], bleedReducing });
         input.out(`@door\t${d.rung}\t${d.door}`);

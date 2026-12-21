@@ -17,6 +17,7 @@ export type GateSlug =
   | "gate-file-unreadable"
   | "gate-evidence-too-large"
   | "gate-artifact-uncommitted"
+  | "gate-door-signoff-unauthorized"
   | "gate-skip-unauthorized"
   | "gate-receipt-unseen"
   | "gate-check-failed"

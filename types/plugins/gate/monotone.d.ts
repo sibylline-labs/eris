@@ -17,7 +17,7 @@ export type Signoff = MonotoneSignoff;
  * positive repo-relative added path globs. A ratchet-only tighten or no-op edit returns false.
  */
 export declare function isStrictlyTighterGovernance(rows: ReadonlyArray<Dim>, sides?: Pick<MonotoneSides, "base" | "head">): boolean;
-/** Every path committed between `fromRev` and `toRev` (deletes, submodules, and both sides of a rename), or null when git failed. */
+/** Every path committed between `fromRev` and `toRev` (deletes, both sides of a rename, and submodule gitlink updates), or null when git failed. */
 export declare function changedBetween(g: Git, top: string, fromRev: string, toRev: string): Promise<string[] | null>;
 export interface MonotoneSides {
     readonly top: string;

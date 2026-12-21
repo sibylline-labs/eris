@@ -379,9 +379,9 @@ async function recordedReviewBase(g: Git, root: string, pr: number): Promise<str
  * for `pr`, else `origin/main` exists in the checkout, the sha256 of its diff to `rev`) for a review
  * report's `target.repo`, using the same repo lookup as `resolveArtifact`. When `reportHead` resolves
  * to an ancestor of `rev` with only `thoughts/` changed since, resolves to that recorded commit and
- * its diff. Returns null when no checkout of `repo` is present. An explicit `rev` whose commit,
- * merge-base or diff cannot be read in the checkout fails closed: its diff digest is "", which no
- * report matches.
+ * its diff. Returns null when no checkout of `repo` is present. When the commit, `base`, merge-base,
+ * or diff cannot be verified in the checkout (including option-shaped `rev` or `base`), fails closed
+ * with `diffSha256: ""`, which no report matches.
  */
 export async function resolveTargetHead(
   g: Git,
@@ -410,18 +410,20 @@ export async function resolveTargetHead(
   }
   if (prHead === null || prHead === "") return rev !== undefined ? { headSha: rev, diffSha256: "" } : null;
   let headSha = prHead;
-  if (reportHead !== undefined && !headMatches(reportHead, prHead)) {
+  if (reportHead !== undefined && reportHead !== "" && !/^-/.test(reportHead) && !headMatches(reportHead, prHead)) {
     const recorded = await revParse(g, reportHead, headRoot);
     if (recorded !== null && headMatches(reportHead, recorded)) {
       const bound = await commitBoundToHead(g, headRoot, recorded, prHead);
       if (bound.bound) headSha = recorded;
     }
   }
-  const unverified: TargetHead = rev !== undefined ? { headSha, diffSha256: "" } : { headSha };
+  const unverified: TargetHead = { headSha, diffSha256: "" };
+  if (base !== undefined && (base === "" || /^-/.test(base))) return unverified;
   const baseRef = base ?? (pr === undefined ? undefined : await recordedReviewBase(g, headRoot, pr)) ?? "origin/main";
+  if (baseRef === "" || /^-/.test(baseRef)) return unverified;
   const mb = await run(g, headRoot, ["merge-base", baseRef, headSha]);
   const fork = ok(mb) ? mb.stdout.toString("utf8").trim() : "";
-  if (fork === "") return unverified;
-  const diff = await run(g, headRoot, ["diff", "--no-ext-diff", "--no-color", fork, headSha]);
+  if (fork === "" || /^-/.test(fork)) return unverified;
+  const diff = await run(g, headRoot, ["diff", "--no-ext-diff", "--no-color", "--ignore-submodules=none", fork, headSha, "--"]);
   return ok(diff) ? { headSha, diffSha256: sha256Hex(diff.stdout) } : unverified;
 }

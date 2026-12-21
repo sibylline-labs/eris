@@ -229,12 +229,14 @@ After the gate rows, in this order:
   clears with `replaces: none <reason>`). Recording `final-gates` again auto-appends each undeclared
   target as `replaces: <ref>`, which then requires a passing `parity` receipt on the pre-merge floor.
 - Naming a floor gate (`final-gates`, `user-impact`): one row per requirement of the issue's
-  user-impact class (plus `parity` whenever any gate's latest receipt declares an active `replaces: <target>`),
+  user-impact class (including any active posture `policy.user_impact[class]` raises, with or without
+  `--profile`, plus `parity` whenever any gate's latest receipt declares an active `replaces: <target>`),
   then `@floor\t<pass|unmet|unclassified>\t<class>`, then
   `@door\t<rung>\t<class>`. The door's rung comes from the ladder file (`--ladder`, or the build's;
   none: U0/U1 at the auto rung and U2/U3 at the human-after rung), lifted by the posture's `lifts`
   on a bleed-reducing fix and capped by its `ceilings`. At the human-before rung the check fails
-  unless a `door-signoff` receipt passes with a human grant.
+  unless a `door-signoff` receipt passes with a human grant (`eris gate record door-signoff` refuses a
+  `PASS`/`AMENDED` receipt missing a human `--authorized` grant with `gate-door-signoff-unauthorized`).
 - A change under a frontend root needs a browser run for its `e2e` row. The roots are
   `repo.frontend_roots` (a list of repo-relative directories) in the checkout's root `eris.yaml`,
   read from both the working tree and the merge-base, so a change cannot drop its own. When the class

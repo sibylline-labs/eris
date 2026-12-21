@@ -11,13 +11,17 @@
  *  - the receipt's grant is the operator's form answer, never the agent's words, and it is recorded by
  *    this eris, not by the agent;
  *  - a sign URL is shown only when it is a plain https URL with no credentials in it;
- *  - text bound for the receipt passes `AcpSanitizer.outbound` first: a secret in it records nothing.
+ *  - text bound for the receipt passes `AcpSanitizer.outbound` first: a secret in it records nothing;
+ *  - Workbench doors are non-unlock only (`merge`, `deploy`, and `effect` unlock sign-offs require a
+ *    committed, pushed artifact on the PR branch), and `followUp` refuses to tell the agent to go ahead
+ *    whenever `recordSignoff` fails.
  */
 
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import * as Effect from "effect/Effect";
 import { fn } from "@sibylline-labs/hera/cli";
+import { UNLOCK_ACTIONS } from "eris/gates-contract";
 import { type GitCtx, nodeRunner, runGit, selfArgv } from "../../src/cli/gateway";
 import type { DoorSignoff } from "./contract";
 import { AcpSanitizer } from "./sanitizer";
@@ -70,11 +74,63 @@ export function chatQuestion(d: Door, why: string): string {
   return `\n\n**Needs your sign-off** (${why}): ${d.what}${d.issue === undefined ? "" : ` (${d.issue})`}.${sign} Reply here to approve or deny; nothing goes ahead until you do.\n`;
 }
 
+/** Outcome of attempting to record a Workbench `door-signoff` receipt. */
+export interface DoorRecordResult {
+  readonly ok: boolean;
+  readonly message: string;
+}
+
+/** Pre-flight classification of a parsed Workbench door before showing a form or chat prompt. */
+export type DoorPreflight =
+  | { readonly kind: "ok"; readonly what: string }
+  | { readonly kind: "credential" }
+  | { readonly kind: "unlock"; readonly action: string; readonly message: string };
+
+const UNLOCK_ACTION_SET: ReadonlySet<string> = new Set(UNLOCK_ACTIONS);
+
+/** An unlock action (`merge`, `deploy`, `effect`) named by `what` after NFKC and invisible-char normalization, or undefined. */
+function unlockActionIn(what: string): string | undefined {
+  for (const raw of what.normalize("NFKC").split(/\r\n|[\r\n\u2028\u2029]/)) {
+    const cleaned = raw.replace(/[\p{Cf}\p{Cc}\u034F]/gu, "").trim();
+    const lower = cleaned.toLowerCase();
+    if (UNLOCK_ACTION_SET.has(lower)) return lower;
+    const m = /^door\s*:\s*(\S+)$/i.exec(cleaned);
+    if (m !== null) {
+      const action = m[1]!.toLowerCase();
+      if (UNLOCK_ACTION_SET.has(action)) return action;
+    }
+  }
+  return undefined;
+}
+
+/** Validate a Workbench door before showing it to the operator or recording a sign-off. */
+export function doorPreflight(d: Door): DoorPreflight {
+  const clean = AcpSanitizer.outbound({ what: d.what });
+  if (clean.kind !== "clean") return { kind: "credential" };
+  const what = clean.fields.what ?? d.what;
+  const action = unlockActionIn(what);
+  if (action !== undefined) {
+    return {
+      kind: "unlock",
+      action,
+      message: `Unlock sign-offs (door: ${action}) require a committed, pushed artifact on the PR branch; Workbench cannot sign them with a .git file note, so no door-signoff receipt was recorded.`,
+    };
+  }
+  return { kind: "ok", what };
+}
+
+/** What the agent is told when a Workbench door is refused before soliciting operator approval. */
+export function doorBlocked(d: Door, why: string): string {
+  return `[eris] The step you named as one that cannot be undone: ${d.what}${d.issue === undefined ? "" : ` (${d.issue})`}.\n${why} Do not take that step. Say so to the user and stop.`;
+}
+
 /** What the agent is told once the operator has answered, or not. */
-export function followUp(d: Door, answer: DoorSignoff, recorded: string): string {
+export function followUp(d: Door, answer: DoorSignoff, recorded?: DoorRecordResult): string {
   const said =
     answer === "approved"
-      ? `The user approved it in a form. ${recorded} Go ahead with that step, and only that step.`
+      ? recorded?.ok === true
+        ? `The user approved it in a form. ${recorded.message} Go ahead with that step, and only that step.`
+        : `The user approved it in a form, but no door-signoff receipt was recorded${recorded !== undefined && recorded.message !== "" ? `: ${recorded.message}` : "."} Do not take that step. Say so to the user and stop.`
       : answer === "denied"
         ? "The user denied it in a form. Do not take that step. Say what you will do instead, or stop."
         : "The user did not answer the form. Do not take that step. Ask in the chat and end your turn.";
@@ -88,15 +144,16 @@ export interface RecordInput {
   readonly env: Readonly<Record<string, string | undefined>>;
 }
 
-/** Record `door-signoff` for an approved door; the line saying what happened, for the agent and the log. */
-export const recordSignoff = fn("Acp.recordSignoff")(function* (i: RecordInput) {
+/** Record `door-signoff` for an approved non-unlock door; returns structured pass/fail with the message for the agent and log. */
+export const recordSignoff = fn("Acp.recordSignoff")(function* (i: RecordInput): Effect.fn.Return<DoorRecordResult> {
   const { door } = i;
-  if (door.issue === undefined) return "No issue was named, so no door-signoff receipt was recorded.";
-  const clean = AcpSanitizer.outbound({ what: door.what });
-  if (clean.kind !== "clean") return "The step's text looked like it held a credential, so no door-signoff receipt was recorded.";
-  const what = clean.fields.what ?? door.what;
+  if (door.issue === undefined) return { ok: false, message: "No issue was named, so no door-signoff receipt was recorded." };
+  const preflight = doorPreflight(door);
+  if (preflight.kind === "credential") return { ok: false, message: "The step's text looked like it held a credential, so no door-signoff receipt was recorded." };
+  if (preflight.kind === "unlock") return { ok: false, message: preflight.message };
+  const what = preflight.what;
   const dir = yield* Effect.promise(() => runGit(i.git, i.cwd, ["rev-parse", "--absolute-git-dir"]));
-  if (dir.kind !== "ok") return "This folder is not a git repository, so no door-signoff receipt was recorded.";
+  if (dir.kind !== "ok") return { ok: false, message: "This folder is not a git repository, so no door-signoff receipt was recorded." };
   const at = new Date().toISOString();
   const note = join(dir.stdout.toString("utf8").trim(), "eris", door.issue, `door-${at.replace(/[:.]/g, "-")}.md`);
   const wrote = yield* Effect.try({
@@ -106,8 +163,10 @@ export const recordSignoff = fn("Acp.recordSignoff")(function* (i: RecordInput) 
     },
     catch: () => "unwritable",
   }).pipe(Effect.as(true), Effect.orElseSucceed(() => false));
-  if (!wrote) return "The sign-off note could not be written, so no door-signoff receipt was recorded.";
+  if (!wrote) return { ok: false, message: "The sign-off note could not be written, so no door-signoff receipt was recorded." };
   const argv = [...selfArgv(), "gate", "record", "door-signoff", "--issue", door.issue, "--verdict", "PASS", "--artifact", note, "--evidence", `door: ${what}`, "--authorized", `Workbench operator asked: approve ${what}`];
   const r = yield* Effect.promise(() => nodeRunner.run(argv, { timeoutMs: RECORD_TIMEOUT_MS, cwd: i.cwd, env: { ...i.env } }));
-  return r.kind === "ok" ? `A door-signoff receipt was recorded on ${door.issue}.` : `Recording the door-signoff receipt on ${door.issue} failed, so say so to the user.`;
+  return r.kind === "ok"
+    ? { ok: true, message: `A door-signoff receipt was recorded on ${door.issue}.` }
+    : { ok: false, message: `Recording the door-signoff receipt on ${door.issue} failed.` };
 });
