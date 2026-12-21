@@ -156,6 +156,7 @@ function unresolved(what: string, fix: string): never {
 export interface MonotoneSides {
   readonly top: string;
   readonly fork: string;
+  readonly headTip: string;
   readonly base: MonotoneSide;
   readonly head: MonotoneSide;
   readonly changed: ReadonlyArray<string>;
@@ -564,15 +565,44 @@ export async function readMonotoneSides(input: {
   return {
     top,
     fork,
+    headTip,
     base: { registry: baseReg, files: baseFiles, ratchets: ratchets(declaredBase, ratchetBase) },
     head: { registry: headReg, files: headFiles, digests, ratchets: ratchets(declaredHead, ratchetHead) },
     changed,
   };
 }
 
+/** Uncommitted working-tree edits or untracked files (gitignored included) on any monotone-governed path (registry, vocabularies, review skills, eris.yaml, ratchets). */
+async function dirtyMonotoneGoverned(g: Git, sides: MonotoneSides, registry: string): Promise<string[]> {
+  const dirtyTree = await changedPaths(g, sides.top, "HEAD");
+  const untracked = await untrackedFiles(g, sides.top);
+  if (dirtyTree === null || untracked === null) {
+    return unresolved("git could not check working tree against HEAD", "Re-run; check 'git status' works in this checkout.");
+  }
+  const exact = new Set<string>([
+    posix.normalize(registry),
+    "eris.yaml",
+    ...neededPaths(sides.base.registry).map((p) => posix.normalize(p)),
+    ...neededPaths(sides.head.registry).map((p) => posix.normalize(p)),
+    ...(sides.base.ratchets?.declared ?? []).map((p) => posix.normalize(p)),
+    ...(sides.head.ratchets?.declared ?? []).map((p) => posix.normalize(p)),
+  ]);
+  const skills = [...new Set([...Object.keys(sides.base.registry?.review_skills ?? {}), ...Object.keys(sides.head.registry?.review_skills ?? {})])];
+  const targets = [...exact, ...skills.map((s) => `skills/${s}`)];
+  let ignoredUntracked: string[] = [];
+  if (targets.length > 0) {
+    const r = await run(g, sides.top, ["--literal-pathspecs", "ls-files", "--others", "-z", "--", ...targets]);
+    if (!ok(r)) return unresolved("git could not check ignored untracked governance files", "Re-run; check 'git ls-files' works in this checkout.");
+    ignoredUntracked = r.stdout.toString("utf8").split("\0").filter((p) => p !== "");
+  }
+  const dirty = [...new Set([...dirtyTree, ...untracked, ...ignoredUntracked])].sort();
+  return dirty.filter((p) => exact.has(p) || skills.some((s) => inSkillDir(p, s)));
+}
+
 /**
  * The monotone verdict: print every changed row, pass when none widens, or when `issue`'s human
- * `surface-widen` receipt carries every wider row verbatim; else stop with `gate-monotone-wider`.
+ * `surface-widen` receipt is head-bound and carries every wider row verbatim (and in working-tree
+ * mode, all governance edits are committed at `HEAD`); else stop with `gate-monotone-wider`.
  */
 export async function judgeMonotone(input: {
   readonly cwd: string;
@@ -584,7 +614,7 @@ export async function judgeMonotone(input: {
   readonly g: Git;
   readonly out: (line: string) => void;
   readonly err: (line: string) => void;
-  readonly signoff?: ((issue: string) => Promise<Signoff>) | undefined;
+  readonly signoff?: ((issue: string, head: { readonly headSha: string; readonly base: string }) => Promise<Signoff>) | undefined;
 }): Promise<void> {
   const sides = await readMonotoneSides(input);
   const changed = classifyMonotone(sides.base, sides.head, sides.changed).filter((d) => d.verdict !== "same");
@@ -594,13 +624,18 @@ export async function judgeMonotone(input: {
   if (wider.length === 0) return;
   let gap = "no --issue";
   if (input.issue !== undefined && input.signoff !== undefined) {
-    const s = await input.signoff(input.issue);
-    const missed = s.why === null && s.bytes !== undefined ? uncovered(wider, new TextDecoder().decode(s.bytes)) : wider;
-    if (s.why === null && missed.length === 0) {
-      input.err(`WARN monotone: ${wider.length} wider row(s) approved by ${input.issue}'s surface-widen receipt (human grant)`);
-      return;
+    const dirty = input.headRev === undefined ? await dirtyMonotoneGoverned(input.g, sides, input.registry) : [];
+    if (dirty.length > 0) {
+      gap = `working tree has uncommitted governance change(s) (${dirty.join(", ")}); commit them before approving with surface-widen`;
+    } else {
+      const s = await input.signoff(input.issue, { headSha: sides.headTip, base: input.base });
+      const missed = s.why === null && s.bytes !== undefined ? uncovered(wider, new TextDecoder().decode(s.bytes)) : wider;
+      if (s.why === null && missed.length === 0) {
+        input.err(`WARN monotone: ${wider.length} wider row(s) approved by ${input.issue}'s surface-widen receipt (human grant)`);
+        return;
+      }
+      gap = s.why !== null ? `${input.issue}'s surface-widen receipt: ${s.why}` : `${input.issue}'s surface-widen artifact lacks ${missed.length} wider row(s)`;
     }
-    gap = s.why !== null ? `${input.issue}'s surface-widen receipt: ${s.why}` : `${input.issue}'s surface-widen artifact lacks ${missed.length} wider row(s)`;
   }
   precondition(
     "gate-monotone-wider",

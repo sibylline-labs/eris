@@ -22,6 +22,7 @@ export declare function changedBetween(g: Git, top: string, fromRev: string, toR
 export interface MonotoneSides {
     readonly top: string;
     readonly fork: string;
+    readonly headTip: string;
     readonly base: MonotoneSide;
     readonly head: MonotoneSide;
     readonly changed: ReadonlyArray<string>;
@@ -47,7 +48,8 @@ export declare function readMonotoneSides(input: {
 }): Promise<MonotoneSides>;
 /**
  * The monotone verdict: print every changed row, pass when none widens, or when `issue`'s human
- * `surface-widen` receipt carries every wider row verbatim; else stop with `gate-monotone-wider`.
+ * `surface-widen` receipt is head-bound and carries every wider row verbatim (and in working-tree
+ * mode, all governance edits are committed at `HEAD`); else stop with `gate-monotone-wider`.
  */
 export declare function judgeMonotone(input: {
     readonly cwd: string;
@@ -59,5 +61,8 @@ export declare function judgeMonotone(input: {
     readonly g: Git;
     readonly out: (line: string) => void;
     readonly err: (line: string) => void;
-    readonly signoff?: ((issue: string) => Promise<Signoff>) | undefined;
+    readonly signoff?: ((issue: string, head: {
+        readonly headSha: string;
+        readonly base: string;
+    }) => Promise<Signoff>) | undefined;
 }): Promise<void>;

@@ -259,4 +259,12 @@ describe("surface digest", () => {
     expect(invalid.code).toBe(3);
     expect(invalid.err).toContain("gate-surfaces-invalid");
   });
+
+  // admits: boundary-io: CLI surface name lookup must use Object.hasOwn so constructor does not resolve Object.prototype.constructor.
+  it("refuses prototype property names such as constructor as unknown surfaces", async () => {
+    const r = await surface(["lock", "constructor", "--reason", "test", "--authorized", HUMAN]);
+    expect(r.code).toBe(2);
+    expect(r.err).toContain("constructor: not a surface in");
+    expect(r.err).not.toContain("has no ledger");
+  });
 });

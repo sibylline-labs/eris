@@ -320,7 +320,9 @@ export function unlockBar(
   review: ReadonlyArray<string> = [],
 ): { readonly gates: readonly string[]; readonly unlisted: boolean } {
   const repo = surface.one_way_unlock?.[action];
-  const raised = [...(raise?.[surface.name]?.[action] ?? []), ...(raise?.[RAISE_ALL]?.[action] ?? [])];
+  const ownRaise = raise !== undefined && Object.hasOwn(raise, surface.name) ? raise[surface.name]?.[action] : undefined;
+  const allRaise = raise !== undefined && Object.hasOwn(raise, RAISE_ALL) ? raise[RAISE_ALL]?.[action] : undefined;
+  const raised = [...(ownRaise ?? []), ...(allRaise ?? [])];
   const own = [...(repo ?? []), ...raised];
   return { gates: [...new Set([...own, ...review.filter((g) => !reviewGateCovered(own, g)), ...ALWAYS_UNLOCK_GATES])], unlisted: repo === undefined };
 }
@@ -687,10 +689,17 @@ async function judgeBarGate(
   return judged;
 }
 
-/** The issue's latest receipt for `gate` and, when it is a passing human-granted one (and head-bound when `head` is supplied), its artifact bytes. */
+/** Head binding target for `humanSignoff` / `gateHumanSignoff`: requires a git artifact bound to `headSha` (relative to `base`). */
+export interface HumanSignoffHead {
+  readonly headSha: string;
+  readonly base: string;
+  readonly repo?: string | undefined;
+}
+
+/** The issue's latest receipt for `gate` and, when it is a passing human-granted receipt bound to `head` (or checkout `HEAD` when omitted), its artifact bytes. */
 export async function humanSignoff(
   input: Pick<UnlockInput, "ep" | "g" | "cwd" | "readRetry" | "reviews"> & {
-    readonly head?: { readonly headSha: string; readonly base: string } | undefined;
+    readonly head?: HumanSignoffHead | undefined;
   },
   issue: string,
   gate: string,
@@ -699,8 +708,15 @@ export async function humanSignoff(
   const l = latestByGate(issue, listing.receipts).get(gate);
   if (l === undefined) return { why: "missing" };
   const { receipts: issueReceipts, receiptAt } = listingReceiptsWithAt(listing.receipts, issue);
+  const top = await repoRoot(input.g, input.cwd);
+  const targetHead = input.head !== undefined ? input.head.headSha : top === null ? null : await revParse(input.g, "HEAD", top);
+  const expectedRepo = input.head?.repo ?? (top === null ? "" : ((await originSlug(input.g, top)) ?? ""));
   const atHead: CheckInput["head"] | undefined =
-    input.head === undefined ? undefined : { headSha: input.head.headSha, headSource: "--head-sha", base: input.head.base };
+    input.head !== undefined
+      ? { headSha: input.head.headSha, headSource: "--head-sha", base: input.head.base, repo: expectedRepo }
+      : targetHead !== null
+        ? { headSha: targetHead, headSource: "checkout HEAD", repo: expectedRepo }
+        : undefined;
   const judged = await statusOf(
     {
       input: {
@@ -727,10 +743,10 @@ export async function humanSignoff(
     expectedScope: doorSignoffScope(gate, issue),
     proseCutoverAt: listing.proseCutoverAt,
   });
-  if (why === null && input.head !== undefined) {
-    const top = await repoRoot(input.g, input.cwd);
+  if (why === null) {
     if (top === null) return { why: `stale-head (${input.cwd} is not inside a git checkout)` };
-    const b = await boundToHead(input.g, top, l.receipt.artifact, input.head.headSha);
+    if (targetHead === null) return { why: "stale-head (HEAD does not resolve)" };
+    const b = await boundToHead(input.g, top, l.receipt.artifact, targetHead);
     if (!b.bound) why = `stale-head (${b.why})`;
   }
   return { why, bytes: why === null ? judged.bytes : undefined };

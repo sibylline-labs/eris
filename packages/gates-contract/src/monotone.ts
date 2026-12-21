@@ -212,8 +212,8 @@ export function classifyMonotone(base: MonotoneSide, head: MonotoneSide, changed
   const hS = head.registry?.surfaces ?? {};
   if (base.registry !== null && head.registry === null) rows.push({ scope: "surface", subject: "*", field: "registry", verdict: "wider", detail: "the registry was deleted" });
   for (const name of [...new Set([...Object.keys(bS), ...Object.keys(hS)])].sort()) {
-    const b = bS[name];
-    const h = hS[name];
+    const b = Object.hasOwn(bS, name) ? bS[name] : undefined;
+    const h = Object.hasOwn(hS, name) ? hS[name] : undefined;
     if (b !== undefined && h !== undefined) rows.push(...classifySurface(name, b, h));
     else rows.push({ scope: "surface", subject: name, field: "surface", verdict: b === undefined ? "tighter" : "wider", detail: b === undefined ? "added" : "removed" });
   }
@@ -224,8 +224,8 @@ export function classifyMonotone(base: MonotoneSide, head: MonotoneSide, changed
   const bR = base.registry?.review_skills ?? {};
   const hR = head.registry?.review_skills ?? {};
   for (const name of [...new Set([...Object.keys(bR), ...Object.keys(hR)])].sort()) {
-    const b = bR[name];
-    const h = hR[name];
+    const b = Object.hasOwn(bR, name) ? bR[name] : undefined;
+    const h = Object.hasOwn(hR, name) ? hR[name] : undefined;
     const at = (field: string, verdict: MonotoneVerdict, detail: string): Dim => ({ scope: "review-skill", subject: name, field, verdict, detail });
     const dir = skillDir(name);
     if (b === undefined) rows.push(at("entry", "tighter", "registered"));

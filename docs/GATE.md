@@ -641,10 +641,12 @@ eris gate record surface-widen --issue <KEY> --verdict PASS \
 eris gate monotone --base origin/main --issue <KEY>                                    # exits 0
 ```
 
-With `--issue`, a wider diff passes only when the issue's latest `surface-widen` receipt passes
-(its artifact has not drifted), carries an `--authorized` grant that is not `doctrine:` (the rule
-`door-signoff` uses for a human-only door), and its artifact holds every current wider row verbatim
-(in `eris gate ci` and `eris gate check --unlock`, the receipt must also be bound to the PR head). A later
+With `--issue`, a wider diff passes only when all governance changes are committed at `HEAD` (no
+uncommitted working-tree edits on governed files) and the issue's latest `surface-widen` receipt
+passes (its artifact has not drifted), carries an `--authorized` grant that is not `doctrine:` (the
+rule `door-signoff` uses for a human-only door), is bound to `HEAD` (a committed git artifact at
+`HEAD` or an ancestor with only `thoughts/` changed since, consistent with `eris gate ci` and
+`eris gate check --unlock`), and its artifact holds every current wider row verbatim. A later
 widening adds a row the artifact lacks, so one grant never covers it: a wider row over file content
 (a vocabulary, a checklist, a review skill file) names the head content (`head sha256:<12 hex>`,
 `deleted` or `symlink -> <target>`), so another edit of the same file is another row. Rows sort by code point, so

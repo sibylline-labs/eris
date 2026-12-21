@@ -666,7 +666,7 @@ describe("GateDefaults seams", () => {
     });
   }
 
-  // admits: integration: lazy SDK helpers (recordGateReceipt, listGateReceipts, gateHumanSignoff, judgeGateMonotone, readGateLadder) must compose end-to-end with GateDefaults without duplicating engine logic.
+  // admits: integration: lazy SDK helpers (recordGateReceipt, listGateReceipts, gateHumanSignoff, judgeGateMonotone, readGateLadder) must compose end-to-end with GateDefaults without duplicating engine logic and head-bind signoffs.
   it("exposes lazy programmatic gate helpers on eris/sdk", async () => {
     const work = realpathSync(mkdtempSync(join(sandbox, "sdk-helpers-")));
     const note = join(work, "artifact.md");
@@ -693,22 +693,36 @@ describe("GateDefaults seams", () => {
     const listed = await listGateReceipts(ctx, defaults, ISSUE, { home, cwd: work, sleep: async () => {}, jitter: () => 0 });
     expect(listed.receipts.length).toBe(1);
 
-    const signoff = await gateHumanSignoff(ctx, defaults, ISSUE, "surface-widen", { home, cwd: work, sleep: async () => {}, jitter: () => 0 });
-    expect(signoff.why).toBeNull();
-    expect(new TextDecoder().decode(signoff.bytes)).toBe("# ok\n");
+    // Non-git file artifact must fail closed as stale-head in gateHumanSignoff.
+    const fileSignoff = await gateHumanSignoff(ctx, defaults, ISSUE, "surface-widen", { home, cwd: work, sleep: async () => {}, jitter: () => 0 });
+    expect(fileSignoff.why).toContain("stale-head");
 
     const loadedLadder = await readGateLadder(ladder);
     expect(loadedLadder?.classes.U2).toBe(HUMAN_BEFORE);
     expect(await readGateLadder(join(work, "missing.yaml"))).toBeNull();
 
-    // judgeGateMonotone on a clean git repo with no widening passes.
+    // judgeGateMonotone on a clean git repo with no widening passes, and gateHumanSignoff passes on a committed git artifact at HEAD.
     const repo = join(sandbox, "mono-repo");
     mkdirSync(join(repo, ".claude"), { recursive: true });
     git(repo, ["init"]);
+    git(repo, ["remote", "add", "origin", "https://github.com/acme/shop.git"]);
     writeFileSync(join(repo, ".claude", "surfaces.yml"), "surfaces:\n  auth:\n    paths: ['src/auth/**']\n");
-    git(repo, ["add", ".claude/surfaces.yml"]);
+    writeFileSync(join(repo, "widen.md"), "# ok\n");
+    git(repo, ["add", ".claude/surfaces.yml", "widen.md"]);
     git(repo, ["commit", "-m", "base"]);
     const baseSha = git(repo, ["rev-parse", "HEAD"]);
+    git(repo, ["update-ref", "refs/remotes/origin/main", baseSha]);
+    const gitRec = await recordGateReceipt(
+      ctx,
+      defaults,
+      { gate: "surface-widen", issue: ISSUE, verdict: "PASS", artifact: join(repo, "widen.md"), authorized: "Ada asked: widen", evidence: [{ kind: "text", content: "ok" }] },
+      { home, cwd: repo, sleep: async () => {}, jitter: () => 0 },
+    );
+    expect(gitRec.receipt.artifact._tag).toBe("git");
+    const signoff = await gateHumanSignoff(ctx, defaults, ISSUE, "surface-widen", { home, cwd: repo, sleep: async () => {}, jitter: () => 0 }, { headSha: baseSha, base: baseSha });
+    expect(signoff.why).toBeNull();
+    expect(new TextDecoder().decode(signoff.bytes)).toBe("# ok\n");
+
     const monoOut: string[] = [];
     const monoErr: string[] = [];
     await judgeGateMonotone(ctx, defaults, { base: baseSha, registry: ".claude/surfaces.yml", out: (l) => monoOut.push(l), err: (l) => monoErr.push(l) }, { home, cwd: repo });
