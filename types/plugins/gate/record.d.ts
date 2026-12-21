@@ -14,7 +14,7 @@
  *  - The write is retried on a 429 with the same comment id, which the gateway dedupes on.
  */
 import type * as Redacted from "effect/Redacted";
-import { type GateActor, type GateInlineKind, type GateMediaKind, type GateReceipt, type GateReceiptV2, type GateReviewFinding, type GateReviewReport, type GatesEndpoint, type GateUserImpact, type GateVerdict, type KnownActors, type MandateHandle, type ParsedGateReviewReport, type RetryOpts } from "../../packages/gates-contract/src/index";
+import { type GateActor, type GateInlineKind, type GateMediaKind, type GateReceipt, type GateReceiptV2, type GateReviewEffort, type GateReviewFinding, type GateReviewReport, type GatesEndpoint, type GateUserImpact, type GateVerdict, type KnownActors, type MandateHandle, type ParsedGateReviewReport, type RetryOpts } from "../../packages/gates-contract/src/index";
 import { type Git } from "./git";
 import type { PulledTree, ReceiptLink } from "./index";
 /** What a write needs from its run: the store, git, where relative paths resolve from, the clock and the 429 policy. */
@@ -50,14 +50,20 @@ export type EvidenceInput = {
 export declare function readReviewReportFile(cwd: string, path: string): ParsedGateReviewReport;
 /** What one receipt by `actor` vouches for: itself as a human on a human grant (excluding non-reviewer identities), and each independent report it reviewed itself. */
 export declare function vouchedBy(actor: string, authorized: string | undefined, reports: ReadonlyArray<GateReviewReport>, actorInfo?: GateActor): KnownActors;
+export interface KnownActorsOptions {
+    /** When supplied, prior review-report receipts vouch into `reviewed` only if their skill is registered. */
+    readonly reviewSkills?: ReadonlyArray<string> | undefined;
+    /** When supplied, prior review-report receipts vouch into `reviewed` only if their effort meets the bar. */
+    readonly requiredEffort?: GateReviewEffort | undefined;
+}
 /**
- * The actors `issue`'s receipts vouch for on `gate`: each review-report's reviewer, with its
- * findings, on a receipt for `gate` that independent reviewer recorded; each passing human-grant
- * receipt's actor; and each refuted blocking/major finding backed by a server-stamped direct-root
- * (`id === root_id`) `review:endorse` `MandateStamp` on a passing `gate-receipt@v3` for
- * `(issue, gate)`.
+ * The actors `issue`'s receipts vouch for on `gate`: each digest-verified review-report's reviewer,
+ * with its findings, on a receipt for `gate` that independent reviewer recorded (satisfying any
+ * supplied registered-skill / effort bar); each passing human-grant receipt's actor; and each
+ * refuted blocking/major finding backed by a server-stamped direct-root (`id === root_id`)
+ * `review:endorse` `MandateStamp` on a passing independent `gate-receipt@v3` for `(issue, gate)`.
  */
-export declare function knownActors(issue: string, gate: string, receipts: ReadonlyArray<GateReceipt>, also?: KnownActors): KnownActors;
+export declare function knownActors(issue: string, gate: string, receipts: ReadonlyArray<GateReceipt>, also?: KnownActors, opts?: KnownActorsOptions): KnownActors;
 /** What became of a PASS/AMENDED artifact's copy. */
 export type CopyOutcome = "carried" | "not-copied" | "empty" | "not-text" | "secret" | "too-large";
 /** Local metadata for a `review:endorse` mandate accompanying `gate record --review-report`. */

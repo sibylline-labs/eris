@@ -56,8 +56,8 @@ const PositiveInt = Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEq
 const GitSha = Schema.String.check(Schema.isPattern(/^[0-9a-f]{7,64}$/));
 /** A lowercase hex sha-256 digest. */
 const Sha256Hex = Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/));
-/** An actor id (`act_<ULID>`) or a session, email or handle string: any non-blank text. */
-const ReportActor = NonEmptyText;
+/** An actor id (`act_<ULID>`) or a session, email or handle string: at least one visible non-format character. */
+const ReportActor = Schema.String.check(Schema.isPattern(/[^\s\p{Cf}\p{Cc}\u034F]/u));
 
 const ReviewTarget = Schema.Struct({ repo: NonEmptyText, pr: PositiveInt, head_sha: GitSha, diff_sha256: Sha256Hex });
 const ReviewSkillRef = Schema.Struct({ name: NonEmptyText, harness_sha: GitSha, sha256: Sha256Hex });
@@ -195,35 +195,62 @@ export function headMatches(reportHead: string, prHead: string): boolean {
   return r.length >= 7 && p.length >= 7 && (p === r || p.startsWith(r) || r.startsWith(p));
 }
 
-/** NFKC, zero-width and soft-hyphen characters dropped, trimmed, lower-cased: two spellings of one actor compare equal. */
+/** NFKC, all format/control characters dropped, trimmed, lower-cased, and `session:` whitespace canonicalised. */
 const normActor = (actor: string): string =>
   actor
     .normalize("NFKC")
-    .replace(/[\u00AD\u200B-\u200F\u2060\uFEFF]/g, "")
+    .replace(/[\p{Cf}\p{Cc}\u034F]/gu, "")
     .trim()
-    .toLowerCase();
+    .toLowerCase()
+    .replace(/^session:\s+/, "session:");
 
-/** Two report actors name the same actor (NFKC-normalised, trimmed, case-insensitive). */
+/** Two report actors name the same actor (NFKC-normalised, format/control stripped, trimmed, case-insensitive). */
 export const sameActor = (a: string, b: string): boolean => normActor(a) === normActor(b);
 
-/** Leading whitespace, punctuation, symbols, format and control characters dropped after `normActor`. */
-const unwrapActor = (actor: string): string => normActor(actor).replace(/^[\s\p{P}\p{S}\p{Cf}\p{Cc}]+/u, "");
+/** The non-empty id following `session:` after `normActor`, or null. */
+const sessionSuffix = (actor: string): string | null => {
+  const clean = normActor(actor);
+  if (!clean.startsWith("session:")) return null;
+  const id = clean.slice("session:".length);
+  return id === "" ? null : id;
+};
 
-/** Whether an actor names a subagent (`subagent:...`, `sub-agent:...`, in any case, wrapper or separator). */
+/** Symmetric actor equality that also treats `session:<id>` and bare `<id>` as the same session identity. */
+const sameActorOrSession = (a: string, b: string): boolean => {
+  if (sameActor(a, b)) return true;
+  const sa = sessionSuffix(a);
+  const sb = sessionSuffix(b);
+  if (sa !== null && sb === null) return sa === normActor(b);
+  if (sb !== null && sa === null) return sb === normActor(a);
+  return false;
+};
+
+/** Leading whitespace, punctuation, symbols, format and control characters dropped after `normActor`. */
+const unwrapActor = (actor: string): string => normActor(actor).replace(/^[\s\p{P}\p{S}]+/u, "");
+
+const SUBAGENT_RE = /^sub(?:[-_.\s])?agents?(?::|_|-|\.|\/|@|\s|$)/i;
+
+/** Whether an actor names a subagent (`subagent:...`, `sub-agent:...`, `sub_agent:...`, `session:subagent:...`, in any case, wrapper or separator). */
 export function isSubagentActor(actor: string): boolean {
-  return /^sub-?agents?(?::|_|-|\/|\s|$)/i.test(unwrapActor(actor));
+  const unwrapped = unwrapActor(actor);
+  if (SUBAGENT_RE.test(unwrapped)) return true;
+  if (unwrapped.startsWith("session:")) {
+    const payload = unwrapped.slice("session:".length).replace(/^[\s\p{P}\p{S}]+/u, "");
+    if (SUBAGENT_RE.test(payload)) return true;
+  }
+  return false;
 }
 
 /** Whether an actor names a runtime session (`session:<non-empty>`). */
 export function isSessionActor(actor: string): boolean {
-  const clean = normActor(actor);
-  return clean.startsWith("session:") && clean.slice("session:".length).trim() !== "";
+  return sessionSuffix(actor) !== null;
 }
 
-/** Whether an actor names a non-reviewer identity (`subagent:`, `doctrine:`, `repo:`, or bare `session:`). */
+/** Whether an actor names a non-reviewer identity (blank, `subagent:`, `doctrine:`, `repo:`, or bare `session:`). */
 export function isNonReviewerActor(actor: string): boolean {
   const clean = normActor(actor);
-  return isSubagentActor(actor) || doctrineShaped(clean) || repoGrantShaped(clean) || /^session:\s*$/.test(clean);
+  if (clean === "") return true;
+  return isSubagentActor(actor) || doctrineShaped(clean) || repoGrantShaped(clean) || /^session:[\s\p{P}\p{S}]*$/u.test(unwrapActor(actor));
 }
 
 export type IndependenceFailure = { readonly reason: "not-independent" | "not-fresh"; readonly why: string };
@@ -233,7 +260,7 @@ export function independenceFailure(report: GateReviewReport): IndependenceFailu
   if (isNonReviewerActor(report.reviewer.actor)) {
     return { reason: "not-independent", why: `review-report reviewer ${report.reviewer.actor} is not an independent reviewer identity` };
   }
-  if (sameActor(report.reviewer.actor, report.author.actor)) {
+  if (sameActorOrSession(report.reviewer.actor, report.author.actor)) {
     return { reason: "not-independent", why: `review-report reviewer ${report.reviewer.actor} is the author` };
   }
   if (!report.reviewer.fresh_context) {
@@ -271,10 +298,7 @@ export function reviewReceiptBindingFailure(
       return `review-report recording actor ${receipt.actor} conflicts with actor_info.kind session (not-independent)`;
     }
     const launchedBy = receipt.actor_info.launched_by;
-    if (
-      launchedBy !== undefined &&
-      (sameActor(launchedBy, report.author.actor) || (isSessionActor(report.author.actor) && sameActor(`session:${launchedBy}`, report.author.actor)))
-    ) {
+    if (launchedBy !== undefined && sameActorOrSession(launchedBy, report.author.actor)) {
       return `review-report reviewer ${receipt.actor} was launched by author ${report.author.actor} (not-independent)`;
     }
   }
@@ -433,7 +457,7 @@ export function refutationHolds(f: GateReviewFinding, report: GateReviewReport, 
   const endorsers = [...(f.refuted_by !== undefined ? [f.refuted_by] : []), ...(f.agreed_by ?? [])];
   const allowProseHuman = opts?.mandateActive !== true;
   const vouched = (a: string): boolean => sameActor(a, report.reviewer.actor) || recordedBy(known, a, f, true) || (allowProseHuman && knownIn(known?.humans, a));
-  return endorsers.some((a) => vouched(a) && !sameActor(a, raiser) && !sameActor(a, report.author.actor));
+  return endorsers.some((a) => !isNonReviewerActor(a) && vouched(a) && !sameActorOrSession(a, raiser) && !sameActorOrSession(a, report.author.actor));
 }
 
 const isHigh = (f: GateReviewFinding): boolean => (GATE_BLOCKING_SEVERITIES as readonly string[]).includes(f.severity);

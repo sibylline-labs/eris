@@ -268,8 +268,8 @@ context, `classes_checked` must cover every class in the vocabulary at `main` (o
 PR itself adds monotone-tighter class sections on top of `main`'s exact vocabulary bytes), `effort`
 must meet `--effort` (or a bar gate's `:<effort>` qualifier), and `target.head_sha` /
 `target.diff_sha256` must match `--head-sha` / `--diff-sha256` (or the target checkout's `HEAD` and
-merge-base diff). Unbound, subagent, self-reviewed, non-fresh, or author-launched receipts never
-enter the issue's known-reviewers set. A `refuted` `blocking`/`major` finding holds when a second
+merge-base diff). Unbound, subagent, self-reviewed, non-fresh, author-launched, bad-digest,
+unregistered-skill, or below-effort receipts never enter the issue's known-reviewers set. A `refuted` `blocking`/`major` finding holds when a second
 independent reviewer records its refutation on the same gate, when a passing `gate-receipt@v3` on
 the same `(issue, gate)` carries a server-stamped direct-root (`id === root_id`) `review:endorse`
 `MandateStamp` matching `(finding, issue)` and the same finding row, or (when `GET /v1/gates/receipts`

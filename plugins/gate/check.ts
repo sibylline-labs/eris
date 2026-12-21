@@ -438,10 +438,14 @@ async function judge(c: Checking, latest: Latest | undefined, doctrine: Doctrine
       cache: c.fresh ?? new Map(),
     });
     for (const note of fresh.notes ?? []) c.input.warn?.(note);
-    const headRev = c.input.head?.headSha ?? "HEAD";
+    const headRev = resolved?.headSha ?? c.input.head?.headSha ?? "HEAD";
     const tighterVocab = await tighterHeadVocabulary(c, e.report, fresh.main.vocabulary, headRev);
     const headSource: ReviewHeadSource = c.input.head?.headSource ?? (c.input.head?.headSha !== undefined ? "--head-sha" : "checkout HEAD");
     const diffSource: ReviewDiffSource = c.input.head?.diffSha256 !== undefined ? "--diff-sha256" : headSource;
+    const allowedSkills =
+      c.input.reviewSkills !== undefined && c.skills?.value !== undefined
+        ? c.input.reviewSkills.filter((s) => c.skills!.value!.includes(s))
+        : (c.input.reviewSkills ?? c.skills?.value);
     const derived = deriveReviewPass(e.report, {
       requiredEffort: c.input.requiredEffort,
       headSha: resolved?.headSha ?? c.input.head?.headSha,
@@ -451,7 +455,10 @@ async function judge(c: Checking, latest: Latest | undefined, doctrine: Doctrine
       vocabularyClasses: tighterVocab?.classes ?? fresh.classes,
       issue: c.input.issue,
       mandateActive: c.input.mandateActive === true || c.input.proseCutoverAt !== undefined,
-      known: knownActors(c.input.issue, r.gate, c.input.issueReceipts ?? []),
+      known: knownActors(c.input.issue, r.gate, c.input.issueReceipts ?? [], undefined, {
+        reviewSkills: allowedSkills,
+        requiredEffort: c.input.requiredEffort,
+      }),
     });
     if (!derived.pass) return { status: derived.status, why: derived.why };
     // A stale or unverifiable skill/vocabulary falls back to human approval, never to a pass.
@@ -464,6 +471,8 @@ async function judge(c: Checking, latest: Latest | undefined, doctrine: Doctrine
   if (r.verdict === "BLOCKING") return { status: "blocking" };
   const retired = proseRetiredAt(r, latest.at, c.input.proseCutoverAt);
   if (retired !== null) return { status: "unauthorized-skip", why: `prose skip authority retired at ${retired} on this org; skip with --mandate` };
+  // A gateway-stamped mandate use is the skip's grant; a prose grant beside it is context.
+  if (r.verdict === "SKIPPED" && r.schema === GATE_RECEIPT_SCHEMA_V3 && r.mandate !== undefined) return { status: "skipped" };
   if (r.verdict === "SKIPPED" && r.authorized !== undefined && doctrineShaped(r.authorized)) {
     const posture = doctrineGrantPosture(r.authorized);
     if (posture === null) return { status: "unauthorized-skip", why: `--authorized ${r.authorized} is not doctrine:<posture>; re-record the skip with 'eris gate skip'` };
@@ -478,8 +487,6 @@ async function judge(c: Checking, latest: Latest | undefined, doctrine: Doctrine
     if (blocker === null) return { status: "skipped" };
     return { status: "doctrine-stale", why: `${r.authorized} no longer pre-authorizes skipping ${r.gate}: ${blocker}` };
   }
-  // A gateway-stamped mandate use is the skip's grant; a prose grant beside it is context.
-  if (r.verdict === "SKIPPED" && r.schema === GATE_RECEIPT_SCHEMA_V3 && r.mandate !== undefined) return { status: "skipped" };
   if (r.verdict === "SKIPPED") {
     // A v1 doctrine skip predates the grant field; it carried the grant as evidence prose.
     if (isHumanGrant(r.authorized) || (latest.version === "v1" && r.doctrine !== undefined)) return { status: "skipped" };
@@ -716,7 +723,8 @@ export async function checkGates(input: CheckInput): Promise<void> {
   }
   const mandateActive = input.mandateActive ?? listing.mandateActive;
   const proseCutoverAt = input.proseCutoverAt ?? listing.proseCutoverAt;
-  const cutOver = proseCutoverAt !== undefined && Date.parse(proseCutoverAt) <= input.now.getTime();
+  const cutMs = proseCutoverAt === undefined ? null : Date.parse(proseCutoverAt);
+  const cutOver = cutMs !== null && (Number.isNaN(cutMs) || cutMs <= input.now.getTime());
   const c: Checking = { input: { ...input, issueReceipts: input.issueReceipts ?? issueReceipts, mandateActive, proseCutoverAt }, digests: new Map(), fresh: new Map(), skills: {}, gitRepos: [...gitRepos] };
   if (invalid > 0) input.warn(`WARN ${invalid} comment(s) on ${input.issue} carry a gate-receipt marker that does not decode; ignored`);
 

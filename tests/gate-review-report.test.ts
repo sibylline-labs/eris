@@ -805,6 +805,118 @@ describe("gate record --review-report, gate check, and gatePlugin({ reviews }) s
       { schema: "gate-receipt@v2", gate: "plan-review", issue: ISSUE, verdict: "PASS", artifact: storedArtifact, actor: "subagent:boss", authorized: "alice asked: ok", evidence: [], recorded_at: "2026-11-20T09:02:00.000Z" },
     ]);
     expect(badHumanKnown.humans).toEqual([]);
+
+    // Audit hardening: symmetric session: prefix matching, full Unicode \p{Cf}/\p{Cc} stripping,
+    // extended subagent spellings, resolveActor case canonicalisation, ambiguous dual-session refusal,
+    // custom resolveActor post-verification, and digest/skill/effort filtering in knownActors.
+    expect(independenceFailure(makeReport({ reviewer: { ...makeReport().reviewer, actor: "session:author-1" }, author: { actor: "author-1" } }))?.reason).toBe("not-independent");
+    expect(independenceFailure(makeReport({ reviewer: { ...makeReport().reviewer, actor: "session:author-1" }, author: { actor: "session: author-1" } }))?.reason).toBe("not-independent");
+    expect(independenceFailure(makeReport({ reviewer: { ...makeReport().reviewer, actor: "session:author-1" }, author: { actor: "session:author-1\u2066" } }))?.reason).toBe("not-independent");
+    expect(
+      reviewReceiptBindingFailure(makeReport({ reviewer: { ...makeReport().reviewer, actor: "session:rev-1" }, author: { actor: "author-1" } }), {
+        actor: "session:rev-1",
+        actor_info: { kind: "session", name: "child", runtime: "claude", launched_by: "session:author-1" },
+      }),
+    ).toContain("launched by author");
+    expect(
+      reviewReceiptBindingFailure(makeReport({ reviewer: { ...makeReport().reviewer, actor: "session:rev-1" }, author: { actor: "session: author-1" } }), {
+        actor: "session:rev-1",
+        actor_info: { kind: "session", name: "child", runtime: "claude", launched_by: "author-1" },
+      }),
+    ).toContain("launched by author");
+
+    for (const bad of [
+      "",
+      "\u200B",
+      "sub\u2066agent:rev-1",
+      "sub\u202Eagent:rev-1",
+      "doc\u2066trine:fast",
+      "session:\u2066",
+      "(session:)",
+      "sub_agent:rev-1",
+      "sub agent:rev-1",
+      "sub.agent:rev-1",
+      "subagent.rev-1",
+      "subagent@rev-1",
+      "session:subagent:rev-1",
+    ]) {
+      expect([bad, isNonReviewerActor(bad)]).toEqual([bad, true]);
+    }
+    expect(parseReviewReport(formatReviewReport(makeReport({ reviewer: { ...makeReport().reviewer, actor: "\u200B" } }))).ok).toBe(false);
+
+    // resolveActor canonicalises mixed-case/format-char session flags to kind: "session", never "human".
+    const upperSession = await resolveActor({ flag: "SESSION:rev-upper", g: liveGit({ HOME: home, PATH: process.env.PATH }), cwd: dir });
+    expect(upperSession.actor).toBe("session:rev-upper");
+    expect(upperSession.actorInfo?.kind).toBe("session");
+
+    // Dual session env vars: OPENCODE=1 selects OpenCode; ambiguous dual env fails closed with gate-actor-override.
+    store = {};
+    const dualDisambig = await runGate(["record", "plan-review", "--issue", ISSUE, "--verdict", "PASS", "--artifact", planPath], {
+      cwd: dir,
+      env: { CLAUDE_CODE_SESSION_ID: "claude-parent", OPENCODE_SESSION_ID: "ses_oc_child", OPENCODE: "1" },
+    });
+    expect(dualDisambig.code).toBe(0);
+    expect((store[ISSUE]![0]!.payload as { actor: string }).actor).toBe("session:ses_oc_child");
+
+    seen = [];
+    const dualAmbig = await runGate(["record", "plan-review", "--issue", ISSUE, "--verdict", "PASS", "--artifact", planPath], {
+      cwd: dir,
+      env: { CLAUDE_CODE_SESSION_ID: "claude-parent", OPENCODE_SESSION_ID: "ses_oc_child" },
+    });
+    expect(dualAmbig.code).toBe(3);
+    expect(dualAmbig.err).toContain("slug: gate-actor-override");
+    expect(seen).toEqual([]);
+
+    // Custom defaults.resolveActor returning a different actor inside a live session fails closed.
+    const badCustomHook = await runGate(
+      ["record", "plan-review", "--issue", ISSUE, "--verdict", "PASS", "--artifact", planPath],
+      { cwd: dir, env: { CLAUDE_CODE_SESSION_ID: "author-1" }, defaults: { resolveActor: async () => ({ actor: "session:impostor" }) } },
+    );
+    expect(badCustomHook.code).toBe(3);
+    expect(badCustomHook.err).toContain("slug: gate-actor-override");
+    expect(seen).toEqual([]);
+
+    // Blank --actor outside a live session fails closed (exit 2) rather than silently falling back.
+    const blankOutside = await runGate(["record", "plan-review", "--issue", ISSUE, "--verdict", "PASS", "--artifact", planPath, "--actor", "   "], { cwd: dir });
+    expect(blankOutside.code).toBe(2);
+    expect(blankOutside.err).toContain("--actor is blank");
+    expect(seen).toEqual([]);
+
+    // knownActors excludes tampered-digest, unregistered-skill, below-effort, and unbound v3 stamped reports.
+    const badDigestReport = makeReport({
+      reviewer: { ...makeReport().reviewer, actor: "session:rev-2", skill: { name: "unregistered-skill", harness_sha: "c".repeat(40), sha256: SKILL_SHA } },
+      effort: "low",
+      findings: [{ id: "item-1", severity: "blocking", class: "S1", file: "a.ts", line: 1, status: "refuted", evidence: "x", raised_by: "session:reviewer-1", refuted_by: "session:rev-2" }],
+    });
+    const badKnown = knownActors(
+      ISSUE,
+      "adversarial-review",
+      [
+        {
+          schema: "gate-receipt@v2",
+          gate: "adversarial-review",
+          issue: ISSUE,
+          verdict: "PASS",
+          artifact: storedArtifact,
+          actor: "session:rev-2",
+          evidence: [{ kind: "review-report", name: "bad-digest.md", report: badDigestReport, sha256: "0".repeat(64) }],
+          recorded_at: "2026-11-20T09:00:00.000Z",
+        },
+        {
+          schema: "gate-receipt@v2",
+          gate: "adversarial-review",
+          issue: ISSUE,
+          verdict: "PASS",
+          artifact: storedArtifact,
+          actor: "session:rev-2",
+          evidence: [{ kind: "review-report", name: "unreg.md", report: badDigestReport, sha256: reviewReportDigest(badDigestReport) }],
+          recorded_at: "2026-11-20T09:01:00.000Z",
+        },
+      ],
+      undefined,
+      { reviewSkills: [SKILL_NAME], requiredEffort: "high" },
+    );
+    expect(badKnown.reviewed).toEqual([]);
   });
 
   // admits: integration: public default (no reviews seam) must fail closed as blocking; composed via eris/sdk with gatePlugin({ reviews }) must judge skill allowlists, unbound reviewer, effort, head/diff, staleness, and human-grant acceptance.

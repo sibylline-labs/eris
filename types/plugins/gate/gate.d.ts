@@ -56,8 +56,9 @@ export declare const writeRun: (v: Verb, g?: Git) => Promise<WriteRun>;
 /**
  * Resolve actor through `defaults.resolveActor` when supplied, else public `resolveActor`.
  * Inside an active runtime session (`CLAUDE_CODE_SESSION_ID` or `OPENCODE_SESSION_ID`), refuses
- * any `--actor` that differs from the runtime session and canonicalises matching spellings to the
- * live session identity.
+ * ambiguous dual-session environments, refuses any `--actor` that differs from the runtime session,
+ * canonicalises matching spellings to the live session identity, and verifies any custom
+ * `defaults.resolveActor` still resolves to the active runtime session.
  */
 export declare function resolveActorWith(defaults: GateDefaults, input: {
     readonly flag?: string | undefined;

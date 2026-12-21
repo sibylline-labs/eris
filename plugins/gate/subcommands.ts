@@ -276,7 +276,7 @@ export function schemaHandler(defaults: GateDefaults = {}, deps: GateDeps = {}):
     if (a === null) return 0;
     yield* offline(ctx);
     const [name = "profiles"] = a.pos;
-    const contract = CONTRACTS[name];
+    const contract = Object.hasOwn(CONTRACTS, name) ? CONTRACTS[name] : undefined;
     if (contract === undefined) return refuseUsage(ctx, `gate schema: no contract '${name}' (profiles, ladder, review-report, surfaces)`, "gate schema");
     ctx.stdout.write(`${JSON.stringify(contract(), null, 2)}\n`);
     return 0;

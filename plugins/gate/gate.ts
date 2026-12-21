@@ -35,7 +35,7 @@ import {
   UNLOCK_ACTIONS,
 } from "eris/gates-contract";
 import { CliExit, groupArgs, readArgs, renderFailureBlock, type Row, type VerbContext, type VerbHandler } from "../../src/cli/plugin";
-import { resolveActor, runtimeSessionActor } from "./actor";
+import { detectRuntimeSession, resolveActor } from "./actor";
 import { readBurdenRubric } from "./burden";
 import { checkGates, latestListingReceipts } from "./check";
 import { GateFailure, precondition, stop, unwrap, usage } from "./failure";
@@ -370,24 +370,47 @@ export const writeRun = async (v: Verb, g = v.g): Promise<WriteRun> => {
 /**
  * Resolve actor through `defaults.resolveActor` when supplied, else public `resolveActor`.
  * Inside an active runtime session (`CLAUDE_CODE_SESSION_ID` or `OPENCODE_SESSION_ID`), refuses
- * any `--actor` that differs from the runtime session and canonicalises matching spellings to the
- * live session identity.
+ * ambiguous dual-session environments, refuses any `--actor` that differs from the runtime session,
+ * canonicalises matching spellings to the live session identity, and verifies any custom
+ * `defaults.resolveActor` still resolves to the active runtime session.
  */
 export async function resolveActorWith(defaults: GateDefaults, input: { readonly flag?: string | undefined; readonly g: Git; readonly cwd: string }): Promise<ResolvedGateActor> {
-  const live = runtimeSessionActor(input.g.env);
+  const detected = detectRuntimeSession(input.g.env);
+  if (detected.kind === "ambiguous") {
+    precondition(
+      "gate-actor-override",
+      "both CLAUDE_CODE_SESSION_ID and OPENCODE_SESSION_ID are set without a single active runtime marker",
+      "Unset the inherited session variable so exactly one runtime session is active, then re-run.",
+    );
+  }
+  const live = detected.kind === "claude" || detected.kind === "opencode" ? detected.actor : undefined;
   let flag = input.flag;
-  if (flag !== undefined && live !== undefined) {
+  if (flag !== undefined) {
     const trimmed = flag.trim();
-    if (trimmed === "" || !sameActor(trimmed, live)) {
+    if (live !== undefined) {
+      if (trimmed === "" || !sameActor(trimmed, live)) {
+        precondition(
+          "gate-actor-override",
+          "--actor cannot differ from the active runtime session",
+          "Omit --actor to record as the active runtime session, or run the command from the actor's own session.",
+        );
+      }
+      flag = undefined;
+    } else if (trimmed === "") {
+      usage("--actor is blank", "Pass a non-empty actor identity or omit --actor.");
+    }
+  }
+  if (defaults.resolveActor !== undefined) {
+    const resolved = await defaults.resolveActor({ flag, cwd: input.cwd, env: input.g.env });
+    if (live !== undefined && (resolved.actor.trim() === "" || !sameActor(resolved.actor, live))) {
       precondition(
         "gate-actor-override",
-        "--actor cannot differ from the active runtime session",
-        "Omit --actor to record as the active runtime session, or run the command from the actor's own session.",
+        `resolved actor ${resolved.actor || "(blank)"} does not match the active runtime session ${live}`,
+        "Fix the distribution resolveActor hook so active runtime sessions resolve to the live session identity.",
       );
     }
-    flag = undefined;
+    return resolved;
   }
-  if (defaults.resolveActor !== undefined) return defaults.resolveActor({ flag, cwd: input.cwd, env: input.g.env });
   return resolveActor({ ...input, flag });
 }
 

@@ -44,11 +44,13 @@ import {
   type GateMediaKind,
   type GateReceipt,
   type GateReceiptV2,
+  type GateReviewEffort,
   type GateReviewFinding,
   type GateReviewReport,
   type GatesEndpoint,
   type GateUserImpact,
   type GateVerdict,
+  effortMeets,
   INLINE_MAX_BYTES,
   independenceFailure,
   ISSUE_KEY,
@@ -217,22 +219,43 @@ export function vouchedBy(
   };
 }
 
+export interface KnownActorsOptions {
+  /** When supplied, prior review-report receipts vouch into `reviewed` only if their skill is registered. */
+  readonly reviewSkills?: ReadonlyArray<string> | undefined;
+  /** When supplied, prior review-report receipts vouch into `reviewed` only if their effort meets the bar. */
+  readonly requiredEffort?: GateReviewEffort | undefined;
+}
+
 /**
- * The actors `issue`'s receipts vouch for on `gate`: each review-report's reviewer, with its
- * findings, on a receipt for `gate` that independent reviewer recorded; each passing human-grant
- * receipt's actor; and each refuted blocking/major finding backed by a server-stamped direct-root
- * (`id === root_id`) `review:endorse` `MandateStamp` on a passing `gate-receipt@v3` for
- * `(issue, gate)`.
+ * The actors `issue`'s receipts vouch for on `gate`: each digest-verified review-report's reviewer,
+ * with its findings, on a receipt for `gate` that independent reviewer recorded (satisfying any
+ * supplied registered-skill / effort bar); each passing human-grant receipt's actor; and each
+ * refuted blocking/major finding backed by a server-stamped direct-root (`id === root_id`)
+ * `review:endorse` `MandateStamp` on a passing independent `gate-receipt@v3` for `(issue, gate)`.
  */
-export function knownActors(issue: string, gate: string, receipts: ReadonlyArray<GateReceipt>, also: KnownActors = { reviewed: [], humans: [] }): KnownActors {
+export function knownActors(
+  issue: string,
+  gate: string,
+  receipts: ReadonlyArray<GateReceipt>,
+  also: KnownActors = { reviewed: [], humans: [] },
+  opts?: KnownActorsOptions,
+): KnownActors {
   const reviewed = [...also.reviewed];
   const humans = [...also.humans];
   const endorsed: EndorsedFinding[] = [...(also.endorsed ?? [])];
   for (const r of receipts) {
     if (r.issue !== issue) continue;
-    const gateReports = r.gate === gate ? r.evidence.flatMap((e) => (isGateReviewReportEvidence(e) ? [e.report] : [])) : [];
+    const gateReports =
+      r.gate === gate
+        ? r.evidence.flatMap((e) => (isGateReviewReportEvidence(e) && reviewReportDigest(e.report, e.body) === e.sha256 ? [e.report] : []))
+        : [];
+    const eligibleReports = gateReports.filter(
+      (report) =>
+        (opts?.reviewSkills === undefined || opts.reviewSkills.includes(report.reviewer.skill.name)) &&
+        (opts?.requiredEffort === undefined || effortMeets(report.effort, opts.requiredEffort)),
+    );
     const humanAuth = r.verdict === "PASS" || r.verdict === "AMENDED" ? r.authorized : undefined;
-    const v = vouchedBy(r.actor, humanAuth, gateReports, r.actor_info);
+    const v = vouchedBy(r.actor, humanAuth, eligibleReports, r.actor_info);
     reviewed.push(...v.reviewed);
     humans.push(...v.humans);
     if (
@@ -243,6 +266,7 @@ export function knownActors(issue: string, gate: string, receipts: ReadonlyArray
       r.mandate.id === r.mandate.root_id
     ) {
       for (const report of gateReports) {
+        if (reviewReceiptBindingFailure(report, r) !== null || independenceFailure(report) !== null) continue;
         for (const f of report.findings) {
           if (f.status === "refuted" && reviewEndorseScope(f.id, issue) === r.mandate.scope) {
             endorsed.push({ finding: f, issue, stamp: r.mandate });

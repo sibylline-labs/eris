@@ -1855,12 +1855,14 @@ gate relied on (a failure summary, the last lines). Nothing was sent. Exit 2.
 
 ### gate-actor-override
 
-`eris gate record --review-report` was given `--actor`, or a gate or surface verb running inside an
+`eris gate record --review-report` was given `--actor`, a gate or surface verb running inside an
 active runtime session (`CLAUDE_CODE_SESSION_ID` or `OPENCODE_SESSION_ID`) was given an `--actor`
-that differs from that session. A review report's recording actor is bound to the runtime session
-(or local user) that runs the command, and an agent session cannot impersonate another actor with
-`--actor`. Omit `--actor` and run the command from the actor's own session. Nothing was sent.
-Exit 3.
+(or resolved via a custom hook) that differs from that session, or both `CLAUDE_CODE_SESSION_ID`
+and `OPENCODE_SESSION_ID` are set without a single active runtime marker (`OPENCODE=1` or
+`CLAUDECODE`). A review report's recording actor is bound to the runtime session (or local user)
+that runs the command, and an agent session cannot impersonate another actor with `--actor`. Omit
+`--actor`, unset any inherited session variable so one runtime session is active, and run the
+command from the actor's own session. Nothing was sent. Exit 3.
 
 ### gate-review-report-invalid
 

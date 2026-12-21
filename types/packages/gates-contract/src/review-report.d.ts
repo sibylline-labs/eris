@@ -177,13 +177,13 @@ export declare const effortRank: (effort: GateReviewEffort) => number;
 export declare const effortMeets: (actual: GateReviewEffort, required: GateReviewEffort) => boolean;
 /** Either sha may be an abbreviation (at least 7 hex chars) of the other. */
 export declare function headMatches(reportHead: string, prHead: string): boolean;
-/** Two report actors name the same actor (NFKC-normalised, trimmed, case-insensitive). */
+/** Two report actors name the same actor (NFKC-normalised, format/control stripped, trimmed, case-insensitive). */
 export declare const sameActor: (a: string, b: string) => boolean;
-/** Whether an actor names a subagent (`subagent:...`, `sub-agent:...`, in any case, wrapper or separator). */
+/** Whether an actor names a subagent (`subagent:...`, `sub-agent:...`, `sub_agent:...`, `session:subagent:...`, in any case, wrapper or separator). */
 export declare function isSubagentActor(actor: string): boolean;
 /** Whether an actor names a runtime session (`session:<non-empty>`). */
 export declare function isSessionActor(actor: string): boolean;
-/** Whether an actor names a non-reviewer identity (`subagent:`, `doctrine:`, `repo:`, or bare `session:`). */
+/** Whether an actor names a non-reviewer identity (blank, `subagent:`, `doctrine:`, `repo:`, or bare `session:`). */
 export declare function isNonReviewerActor(actor: string): boolean;
 export type IndependenceFailure = {
     readonly reason: "not-independent" | "not-fresh";
