@@ -441,6 +441,7 @@ describe("request, claim and redirect refusals", () => {
     const claimCases: Array<[number, string, string]> = [
       [404, "unknown_request", "mandate-unknown-request"],
       [409, "request_expired", "mandate-request-expired"],
+      [409, "request_rejected", "mandate-request-rejected"],
       [409, "already_signed", "mandate-already-signed"],
       [409, "already_claimed", "mandate-already-claimed"],
     ];

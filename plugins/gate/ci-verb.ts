@@ -266,7 +266,7 @@ export async function runCi(args: string[], ctx: VerbContext, defaults: GateDefa
         g,
         out: (l) => out(`@monotone\t${l}`),
         err: warn,
-        signoff: (issue) => humanSignoff({ ep, g, cwd, readRetry, reviews: defaults.reviews }, issue, "surface-widen"),
+        signoff: (issue) => humanSignoff({ ep, g, cwd, readRetry, reviews: defaults.reviews, head: { headSha: pr.head.sha, base: pr.base.sha } }, issue, "surface-widen"),
       }),
     unlock: () =>
       checkUnlock({

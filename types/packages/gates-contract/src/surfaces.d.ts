@@ -7,7 +7,7 @@ import * as Schema from "effect/Schema";
 export declare const SURFACE_NAME: RegExp;
 export declare const UNLOCK_GATE: RegExp;
 export declare const AUDIT_TTL: RegExp;
-/** An external door's graph id: `srn:entrypoint:<host-service>/<door>` (pragma's grammar). */
+/** An external door's graph id: `srn:door:<host-service>/<door>` (or legacy `srn:entrypoint:<host-service>/<door>`). */
 export declare const ENTRYPOINT_SRN: RegExp;
 /** An issue-tracker key: a project prefix and a number. */
 export declare const LEDGER_KEY: RegExp;

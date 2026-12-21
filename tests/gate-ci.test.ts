@@ -631,6 +631,58 @@ describe("eris gate ci: PR-scoped blocking asks", () => {
     expect(rightPr.out).toContain("linear-review\tpass\tPASS\n");
     expect(rightPr.out).toContain("@unlock\tunlocked\tmerge\n@ci\tunlock\tpass\n");
   });
+
+  // admits: integration: eris gate ci monotone leg must head-bind surface-widen receipts so file-artifact or earlier-commit widenings fail closed (including ratchet-only widenings) while head-bound surface-widen passes.
+  it("requires head-bound surface-widen receipts in gate ci monotone leg", async () => {
+    settings = ci({ check_profile_in_ci: "off" });
+    const frozen = (lines: number) => `${JSON.stringify({ baseline: { "src/big.ts": { lines } } })}\n`;
+    const { d, head, base } = shop(
+      (dir) => write(dir, "scripts/size.frozen.json", frozen(1200)),
+      (dir) => {
+        write(dir, "eris.yaml", "service: shop\nratchets:\n  - scripts/size.frozen.json\n");
+        write(dir, "scripts/size.frozen.json", frozen(1100));
+      },
+    );
+    const widenRow = "ratchet\tscripts/size.frozen.json#/baseline/src~1big.ts/lines\tvalue\twider\t1100 -> 1200\n";
+
+    // 1. File-artifact surface-widen fails closed as stale-head in CI monotone leg.
+    const widenFile = join(home, "widen.tsv");
+    writeFileSync(widenFile, widenRow);
+    put("ABC-1", {
+      ...bound("surface-widen", "", "ABC-1"),
+      authorized: "Pat asked: widen ratchet",
+      artifact: { _tag: "file", path: widenFile, sha256: sha256Hex(widenRow) },
+    });
+    const fileRes = await gateCi(d, event(head, base));
+    expect(fileRes.code).toBe(3);
+    expect(fileRes.out).toContain("@ci\tmonotone\tfail\n");
+    expect(fileRes.err).toContain("stale-head");
+
+    // 2. Head-bound surface-widen passes CI monotone leg.
+    write(d, "thoughts/widen.tsv", widenRow);
+    git(d, "add", "thoughts/widen.tsv");
+    git(d, "commit", "-q", "-m", "commit widen rows");
+    const widenHead = git(d, "rev-parse", "HEAD");
+    store = {};
+    put("ABC-1", {
+      ...bound("surface-widen", widenHead, "ABC-1"),
+      authorized: "Pat asked: widen ratchet",
+      artifact: { _tag: "git", repo: "acme/shop", ref: "feat", commit: widenHead, path: "thoughts/widen.tsv", sha256: sha256Hex(widenRow) },
+    });
+    const boundRes = await gateCi(d, event(widenHead, base));
+    expect(boundRes.code).toBe(0);
+    expect(boundRes.out).toContain("@ci\tmonotone\tpass\n");
+
+    // 3. A subsequent code commit invalidates the earlier surface-widen receipt in CI monotone leg.
+    write(d, "src/other.ts", "more code\n");
+    git(d, "add", "src/other.ts");
+    git(d, "commit", "-q", "-m", "code after widen");
+    const laterHead = git(d, "rev-parse", "HEAD");
+    const staleRes = await gateCi(d, event(laterHead, base));
+    expect(staleRes.code).toBe(3);
+    expect(staleRes.out).toContain("@ci\tmonotone\tfail\n");
+    expect(staleRes.err).toContain("stale-head");
+  });
 });
 
 describe("the GET-only guard", () => {
@@ -730,7 +782,15 @@ describe("classifyMonotone", () => {
   it("refuses an entrypoint that is not a door id, repeats, or is linked by two surfaces", () => {
     const reg = (a: string, b = "") => `surfaces:\n  a:\n    paths: [x/**]\n    entrypoints: [${a}]\n${b}`;
     expect(validateSurfacesYaml(reg("srn:entrypoint:api/public")).ok).toBe(true);
-    for (const bad of [reg("srn:service:api"), reg("srn:entrypoint:api/public, srn:entrypoint:api/public"), reg("srn:entrypoint:api/public", "  b:\n    paths: [y/**]\n    entrypoints: [srn:entrypoint:api/public]\n")]) {
+    expect(validateSurfacesYaml(reg("srn:door:api/public")).ok).toBe(true);
+    for (const bad of [
+      reg("srn:service:api"),
+      reg("srn:svc:api"),
+      reg("srn:entrypoint:api/public, srn:entrypoint:api/public"),
+      reg("srn:door:api/public, srn:door:api/public"),
+      reg("srn:entrypoint:api/public", "  b:\n    paths: [y/**]\n    entrypoints: [srn:entrypoint:api/public]\n"),
+      reg("srn:door:api/public", "  b:\n    paths: [y/**]\n    entrypoints: [srn:door:api/public]\n"),
+    ]) {
       expect(validateSurfacesYaml(bad).ok).toBe(false);
     }
   });
