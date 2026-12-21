@@ -92,6 +92,16 @@ and bypasses only the gate it names.
 ${Object.entries(CURRENT_RUBRIC.questions)
   .map(([id, q]) => `                         ${id}: ${q.prompt}\n                           ${q.answers.join(" | ")}`)
   .join("\n")}
+
+                       owning_layer=owned-elsewhere applies only when a
+                       separate, pre-existing layer (lockfile, CI/wrangler
+                       config, lint rule, unchanged upstream PRD/Canon rule,
+                       or an existing SDK primitive merely reused) already
+                       owns the entire claim — never this PR's own new code,
+                       docs, unit tests, newly built primitives, or concrete
+                       design refinements made while implementing a PRD. State
+                       what the system does in --statement and put test, file,
+                       or NFR citations in --evidence.
   --override <gate>=<reason>
                        repeatable: bypass this rejecting gate, with a one-line
                        reason (<= 200 chars). Files no yak.
