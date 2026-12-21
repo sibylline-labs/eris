@@ -7,6 +7,7 @@
 
 import * as Schema from "effect/Schema";
 import { GatesBundleSha } from "./bundle";
+import { parseTimestampNs } from "./receipt";
 
 export const LINEAR_PATH = "/v1/linear";
 export const LINEAR_CONTRACT_VERSION = "linear-contract/v1";
@@ -40,13 +41,34 @@ export type LinearClaim = typeof LinearClaim.Type;
 /** `POST .../claim`: the claim, what the bind did (an open string), and the org's live policy sha when sent. */
 export const LinearClaimReply = Schema.Struct({ claim: LinearClaim, delegate_status: Schema.String, bundle_sha: Schema.optionalKey(GatesBundleSha), contract_version: Version });
 
+const CLAIM_HOLDER_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+const CLAIM_HOLDER_SESSION_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
+/** Credential prefixes refused in untrusted 409 holder strings before error interpolation. */
+const CLAIM_HOLDER_BEARER_RE = /(?:sib|mnd|mct|obl|ghp|gho|ghu|ghs|ghr)_|github_pat_|sk-ant-|sk-proj-/i;
+
+const noBearerPrefix = Schema.makeFilter((s: string) => !CLAIM_HOLDER_BEARER_RE.test(s), {
+  expected: "an identifier carrying no credential prefix",
+});
+
+const ClaimHolderId = Schema.String.check(
+  Schema.isPattern(CLAIM_HOLDER_ID_RE, { expected: "a bounded single-line claim identifier" }),
+  noBearerPrefix,
+);
+const ClaimHolderSessionId = Schema.String.check(
+  Schema.isPattern(CLAIM_HOLDER_SESSION_RE, { expected: "a bounded single-line claim session id" }),
+  noBearerPrefix,
+);
+const ClaimHolderTimestamp = Schema.String.check(
+  Schema.makeFilter((s: string) => parseTimestampNs(s) !== null, { expected: "an ISO-8601 timestamp with explicit timezone" }),
+);
+
 /** Who holds a claimed issue, as the 409 `issue_already_claimed` names it in `fields.holder`. */
 export const LinearClaimHolder = Schema.Struct({
-  loop: Schema.String,
-  runtime: Schema.String,
-  session_id: Schema.NullOr(Schema.String),
-  claimed_at: Schema.String,
-  expires_at: Schema.String,
+  loop: ClaimHolderId,
+  runtime: ClaimHolderId,
+  session_id: Schema.NullOr(ClaimHolderSessionId),
+  claimed_at: ClaimHolderTimestamp,
+  expires_at: ClaimHolderTimestamp,
 });
 
 /** `POST .../release`: released, or why not (`superseded`, `not_claimed`; an open string). */

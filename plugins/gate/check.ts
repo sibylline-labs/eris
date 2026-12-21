@@ -107,10 +107,10 @@ import { type BurdenRubric, burdenOf, type EvidenceKind, owedBy, unmet } from ".
 import { precondition, stop, unwrap } from "./failure";
 import { effectiveClass } from "./floor";
 import { frontendTouch } from "./frontend";
-import { DEPLOYED, FIRST_CONTACT, INGRESS_LINE, PARITY, shapeGap } from "./shape";
+import { DEPLOYED, FIRST_CONTACT, PARITY, shapeGap } from "./shape";
 import { commitBoundToHead, type Git, ok, originSlug, repoRoot, revParse, run } from "./git";
 import type { GateDefaults, GateReviews, PulledTree } from "./index";
-import { activeReplaces, judgeImpact, undeclaredReplaces } from "./impact";
+import { activeReplaces, declaredIngress, judgeImpact, undeclaredReplaces } from "./impact";
 import { BLEED_REDUCING, type DoorLadder, DOOR_SIGNOFF, doorRung, RUNG_MEANS } from "./ladder";
 import { knownActors, skipGate, validateTarget } from "./record";
 import { gitSurfaceBar, remediateRow, stateOf, type SurfaceBar } from "./remediate";
@@ -1069,7 +1069,7 @@ export async function checkGates(input: CheckInput): Promise<void> {
 
   // Keyed on the gate the caller checks, not on whether a deploy happened: the fix for a rejected
   // delivery, or a second change on a live issue, must also merge before it can record a good one.
-  const ingress = (c.input.issueReceipts ?? []).some((r) => r.evidence.some((e) => e.kind === "text" && e.content.split("\n").some((l) => INGRESS_LINE.test(l.trim()))));
+  const ingress = declaredIngress(c.input.issueReceipts ?? []).size > 0;
   if (ingress && (contactOwed || floorChecked)) {
     const contact = latest.get(FIRST_CONTACT);
     const judged = await statusOf(c, contact, doctrine);

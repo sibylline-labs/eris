@@ -23,6 +23,7 @@ import { decodeResult, ErisError, fn, type HeraCliCtxInput, HeraHttp, RateLimite
 import type { ContractFailure } from "eris/gates-contract";
 import type { MandateClaimInput, MandateClaimOutcome, MandateRequestInput, MandateRequestOpened } from "../../plugins/mandate/service";
 import type { MandateRequestContext, MandateScope } from "../../plugins/mandate/wire";
+import { bearerUrlRefusal } from "../runtime/credentials";
 import { identity, isCompiled } from "../runtime/home";
 import type { Runner, RunResult } from "../runtime/process";
 import { usageLine } from "./args";
@@ -277,15 +278,9 @@ export function rateLimitedText(r: { readonly retryAfterMs: number | null }): st
   return r.retryAfterMs === null ? "rate-limited (no usable Retry-After)" : `rate-limited (retry after ${Math.ceil(r.retryAfterMs / 1000)}s)`;
 }
 
-const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
-
-/** Why a bearer may not go to `url` (named `label` in the text), or null when it may: `https:`, or `http:` on a loopback host. */
+/** Why a bearer may not go to `url` (named `label` in the text), or null when it may: `https:`, or `http:` on a loopback host, with no userinfo, query, fragment, or control characters. */
 export function bearerOriginProblem(url: string, label: string): string | null {
-  if (!URL.canParse(url)) return `${label} is not an absolute URL, so the token is not sent`;
-  const parsed = new URL(url);
-  if (parsed.protocol === "https:" || (parsed.protocol === "http:" && LOOPBACK_HOSTS.has(parsed.hostname))) return null;
-  if (parsed.protocol === "http:") return `${label} is plain http on ${parsed.hostname}, which is not a loopback host, so the token is not sent in cleartext`;
-  return `${label}'s scheme is ${parsed.protocol}; the token goes only to https, or http on localhost, 127.0.0.1 or [::1]`;
+  return bearerUrlRefusal(url, label);
 }
 
 // --- HTTP ----------------------------------------------------------------------------------------

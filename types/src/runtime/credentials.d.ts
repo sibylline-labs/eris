@@ -27,8 +27,10 @@
  *     `DEFAULT_YAKS_URL`, which only the `eris login` file's bearer may use (the
  *     type holds it; `yaks-token-single-resolver` holds the env read).
  *   - The bearer leaves `resolveOrgBearer` only for an `https:` URL, or `http:`
- *     on localhost, 127.0.0.1 or [::1] (`login-url-refused` otherwise), whichever
- *     source named the URL, so no client sends it in cleartext.
+ *     on localhost, 127.0.0.1 or [::1], with no embedded userinfo, query
+ *     string, fragment, or control characters (`login-url-refused` otherwise),
+ *     whichever source named the URL, so no client sends it in cleartext or to
+ *     a malformed target.
  *   - A selected org that holds no bearer fails closed (`org-not-signed-in`),
  *     never falling back to the default org's bearer; an `orgs` entry whose key
  *     is not its own token's org is dropped on read, so a key never routes
@@ -141,8 +143,8 @@ export type OrgSelection = {
     readonly source: "default";
 };
 export type OrgSlug = "org-not-signed-in" | "org-selector-invalid" | "org-token-mismatch";
-/** Why the bearer may not be sent to `url` (it would cross a cleartext link, or `url` names no host), or `null` when it may. */
-export declare function bearerUrlRefusal(url: string): string | null;
+/** Why the bearer may not be sent to `url` (cleartext, non-URL, embedded userinfo, query string, fragment, or control characters), or `null` when it may. */
+export declare function bearerUrlRefusal(url: string, label?: string): string | null;
 /** The exit a failure slug carries: a signed-out machine is 3 in every verb, anything else a plain failure, 1. */
 export declare function exitForSlug(slug: string): 1 | 3;
 /** The slugs `resolveOrgBearer` names that keep their own `docs/ERRORS.md` heading in a verb that otherwise reads any other miss as a login to run. */

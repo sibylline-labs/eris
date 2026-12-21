@@ -285,6 +285,8 @@ describe("eris doctrine pull", () => {
       ["userinfo with secret", "https://user:supersecret@gates.example.com", "supersecret"],
       ["empty userinfo @", "https://@gates.example.com", "@gates"],
       ["colon-only userinfo :@", "https://:@gates.example.com", ":@"],
+      ["zero-slash empty userinfo", "https:@gates.example.com", "@gates"],
+      ["zero-slash colon userinfo", "https::@gates.example.com", ":@"],
       ["triple-slash empty userinfo", "https:///@gates.example.com", "@gates"],
       ["single-slash empty userinfo", "https:/@gates.example.com", "@gates"],
       ["backslash empty userinfo", "https:\\\\@gates.example.com", "@gates"],
@@ -293,6 +295,7 @@ describe("eris doctrine pull", () => {
       ["fragment", "https://gates.example.com/#secretfrag", "secretfrag"],
       ["bare hash", "https://gates.example.com/#", "#"],
       ["embedded newline", "https://gates.example.com/\n", "\n"],
+      ["C1 CSI control char", "https://gates.example.com/\u009b2J", "\u009b"],
     ] as const;
     for (const [label, url, secret] of refused) {
       const res = gatesEndpoint(url, LOGIN);

@@ -141,12 +141,12 @@ const failure = (slug: GatesClientSlug, what: string, fix: string): ContractFail
 
 /** The hosts an `http:` URL may name (`URL.hostname` lowercases and brackets IPv6, and folds `127.1` into `127.0.0.1`). */
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
-const URL_CONTROL_RE = /[\u0000-\u001f\u007f]/;
+const URL_CONTROL_RE = /[\u0000-\u001f\u007f-\u009f]/;
 
-/** True when the raw URL authority segment carries `@` (catches empty userinfo like `https://@host` or `https:///@host` that WHATWG `URL` clears). */
+/** True when the raw URL authority segment carries `@` (catches empty userinfo like `https:@host`, `https://@host`, `https:///@host`, `https:/@host`, or `https:\\@host` that WHATWG `URL` clears). */
 function hasRawUserinfo(raw: string): boolean {
   const trimmed = raw.trim();
-  const match = /^https?:[/\\]+/i.exec(trimmed);
+  const match = /^https?:[/\\]*/i.exec(trimmed);
   if (match === null) return false;
   const rest = trimmed.slice(match[0].length);
   const end = rest.search(/[/?#\\]/);
@@ -1291,17 +1291,45 @@ export async function getIssue(ep: GatesEndpoint, key: string): Promise<Outcome<
   return d.ok ? succeed(issueState(d.value.issue)) : d;
 }
 
+const TOKEN_MIN_CHECK_LEN = 12;
+
+/** Whether `text` reflects `token` (when at least 12 chars), its 43-char secret suffix, or its post-`_` secret segment (at least 16 chars). */
+function containsEndpointBearer(text: string, token: string): boolean {
+  if (token.length >= TOKEN_MIN_CHECK_LEN && text.includes(token)) return true;
+  if (token.length >= MANDATE_SECRET_LEN && text.includes(token.slice(-MANDATE_SECRET_LEN))) return true;
+  const lastUnderscore = token.lastIndexOf("_");
+  if (lastUnderscore !== -1) {
+    const tail = token.slice(lastUnderscore + 1);
+    if (tail.length >= 16 && text.includes(tail)) return true;
+  }
+  return false;
+}
+
+/** Whether any validated claim-holder field (individually or concatenated) reflects the request's endpoint bearer or its secret suffix. */
+function holderReflectsBearer(holder: typeof LinearClaimHolder.Type, token: string): boolean {
+  const session = holder.session_id ?? "";
+  return (
+    containsEndpointBearer(holder.loop, token) ||
+    containsEndpointBearer(holder.runtime, token) ||
+    (session !== "" && containsEndpointBearer(session, token)) ||
+    containsEndpointBearer(`${holder.loop}${holder.runtime}${session}`, token)
+  );
+}
+
 /** The 409's `fields.holder`, or null when the body carries none this client can read. */
 function claimHolder(body: unknown): typeof LinearClaimHolder.Type | null {
-  const fields = body !== null && typeof body === "object" ? (body as { fields?: { holder?: unknown } | null }).fields : undefined;
-  const d = decodeResult(LinearClaimHolder, fields?.holder);
+  if (body === null || typeof body !== "object" || Array.isArray(body)) return null;
+  const fields = Object.hasOwn(body, "fields") ? (body as { fields?: unknown }).fields : undefined;
+  if (fields === null || typeof fields !== "object" || Array.isArray(fields)) return null;
+  const holder = Object.hasOwn(fields, "holder") ? (fields as { holder?: unknown }).holder : undefined;
+  const d = decodeResult(LinearClaimHolder, holder);
   return d._tag === "Success" ? d.success : null;
 }
 
 /**
  * Reserve `key` for a loop, or bind (refresh) the caller's reservation to a session
  * (`POST /v1/linear/issues/{key}/claim`). Another `claimId`'s live claim is `linear-issue-claimed`,
- * naming the holder. One attempt.
+ * naming the holder when its fields decode cleanly and reflect no bearer. One attempt.
  */
 export async function claimIssue(ep: GatesEndpoint, key: string, req: LinearClaimRequest): Promise<Outcome<ClaimedIssue>> {
   const what = `the claim of ${key}`;
@@ -1314,7 +1342,7 @@ export async function claimIssue(ep: GatesEndpoint, key: string, req: LinearClai
   if (!a.ok) return a;
   if (a.value.status === 409 && a.value.code === "issue_already_claimed") {
     const h = claimHolder(a.value.body);
-    if (h !== null) {
+    if (h !== null && !holderReflectsBearer(h, ep.token)) {
       return fail(
         failure(
           "linear-issue-claimed",
@@ -1323,6 +1351,13 @@ export async function claimIssue(ep: GatesEndpoint, key: string, req: LinearClai
         ),
       );
     }
+    return fail(
+      failure(
+        "linear-issue-claimed",
+        `${key} is already claimed by another loop (holder details omitted)`,
+        "Message that loop or wait for its hand-back; nothing was claimed or spawned.",
+      ),
+    );
   }
   if (!ok2xx(a.value)) return fail(linearRefusal(a.value, what));
   const d = decoded(a.value, what, LinearClaimReply, "linear-contract/v1");

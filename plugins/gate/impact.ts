@@ -48,10 +48,21 @@ function waivedFloorOf(r: GateReceipt): UClass | undefined {
   return min;
 }
 
+/** Parse `ingress: <door>` declarations from already-cleaned evidence lines. */
+export function parseIngressLines(lines: ReadonlyArray<string>): ReadonlySet<string> {
+  const doors = new Set<string>();
+  for (const l of lines) {
+    if (!INGRESS_LINE.test(l)) continue;
+    const door = oneLine(l.slice(l.indexOf(":") + 1));
+    if (door !== "") doors.add(door);
+  }
+  return doors;
+}
+
 /** The doors the receipts declare with an `ingress: <name>` line. */
-function declaredIngress(receipts: ReadonlyArray<GateReceipt>): ReadonlySet<string> {
+export function declaredIngress(receipts: ReadonlyArray<GateReceipt>): ReadonlySet<string> {
   const texts = receipts.flatMap((r) => r.evidence.flatMap((e) => (e.kind === "text" ? [e.content] : [])));
-  return new Set(evidenceLines(texts).filter((l) => INGRESS_LINE.test(l)).map((l) => l.slice(l.indexOf(":") + 1).trim()));
+  return parseIngressLines(evidenceLines(texts));
 }
 
 /**
@@ -103,8 +114,10 @@ export function refuseBelowFloor(
 
 /** The `ingress: <door>` evidence a floor gate's receipt adds for the doors `given` does not already name. */
 export function ingressEvidence(impact: ChangeImpact | null, given: ReadonlyArray<string>): string[] {
-  const named = new Set(evidenceLines(given));
-  return [...new Set((impact?.ingress ?? []).map((door) => `ingress: ${oneLine(door)}`))].filter((l) => !named.has(l));
+  const named = parseIngressLines(evidenceLines(given));
+  return [...new Set((impact?.ingress ?? []).map(oneLine).filter((door) => door !== ""))]
+    .filter((door) => !named.has(door))
+    .map((door) => `ingress: ${door}`);
 }
 
 export interface DeclaredReplaces {

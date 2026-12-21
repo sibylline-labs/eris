@@ -1330,6 +1330,38 @@ describe("a build that computes the change's impact", () => {
     expect({ code: after.code, out: after.out }).toEqual({ code: 3, out: "deployed\tpass\tPASS\nfirst-contact\tmissing\t-\n" });
   });
 
+  // admits: integration: check.ts must parse ingress: lines through the same evidenceLines/declaredIngress helper as impact.ts so bulleted, backticked, or case/whitespace-varied lines cannot satisfy @impact and suppress auto-attachment while skipping first-contact at deployed.
+  it("owes first-contact at deployed for bulleted, backticked, and case-varied ingress lines matching @impact", async () => {
+    /** When check.ts parses ingress: without evidenceLines normalization, a bulleted or backtick-wrapped ingress line satisfies @impact and suppresses auto-attachment while letting deployed pass without first-contact: observed across gate record, floor check, and deployed check. */
+    const variants = [
+      ["bulleted", `- ingress: ${DOOR}`],
+      ["star-bulleted", `* ingress: ${DOOR}`],
+      ["backticked", `\`ingress: ${DOOR}\``],
+      ["bulleted-backticked", `- \`ingress: ${DOOR}\``],
+      ["uppercase-spaced", `INGRESS:   ${DOOR}`],
+      ["multiline-bulleted", `note: new route\n- ingress: ${DOOR}`],
+    ] as const;
+
+    for (const [label, line] of variants) {
+      store = {};
+      seen = [];
+      const adds = impact({ floor: "U0", ingress: [DOOR] });
+
+      const rec = await record("final-gates", adds, "--impact", "U0", "--evidence", line);
+      expect(rec.code, label).toBe(0);
+      // Already declared via normalized evidenceLines, so ingressEvidence suppresses duplicate attachment.
+      expect(posts()[0]!.receipt.evidence, label).toEqual([expect.objectContaining({ kind: "text", content: line })]);
+
+      const before = await check("final-gates", adds);
+      expect(before.code, label).toBe(0);
+      expect(before.out, label).toContain("first-contact\tdeferred\t-\n@impact\tpass\tU0\n");
+
+      expect((await record("deployed", impact(), "--evidence", "deploy: none (no deploy step)")).code, label).toBe(0);
+      const after = await check("deployed", impact());
+      expect({ code: after.code, out: after.out }, label).toEqual({ code: 3, out: "deployed\tpass\tPASS\nfirst-contact\tmissing\t-\n" });
+    }
+  });
+
   // admits: integration: a door that lost its auth, or a reader that cannot tell, would merge if the report were only printed; check must fail on both; observed at the @impact row, the failure what, and the reader's own slug.
   it("fails a floor check on a refusal, and stops when the change cannot be read", async () => {
     put(receipt({ gate: "final-gates", user_impact: "U0", artifact: { _tag: "file", path: artifactFile(), sha256: sha256Hex("plan") } }));

@@ -10,6 +10,10 @@
 import { type GateReceipt, type UClass } from "../../packages/gates-contract/src/index";
 import type { ChangeImpact } from "./index";
 export declare const isFloorGate: (gate: string) => boolean;
+/** Parse `ingress: <door>` declarations from already-cleaned evidence lines. */
+export declare function parseIngressLines(lines: ReadonlyArray<string>): ReadonlySet<string>;
+/** The doors the receipts declare with an `ingress: <name>` line. */
+export declare function declaredIngress(receipts: ReadonlyArray<GateReceipt>): ReadonlySet<string>;
 /**
  * Refuse an `--impact` below the change's floor unless a non-skip receipt carries a human grant,
  * validate any caller-supplied `impact-floor-waived:` lines, and return the `impact-floor-waived: <floor>`

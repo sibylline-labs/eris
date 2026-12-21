@@ -446,7 +446,7 @@ export declare function getIssue(ep: GatesEndpoint, key: string): Promise<Outcom
 /**
  * Reserve `key` for a loop, or bind (refresh) the caller's reservation to a session
  * (`POST /v1/linear/issues/{key}/claim`). Another `claimId`'s live claim is `linear-issue-claimed`,
- * naming the holder. One attempt.
+ * naming the holder when its fields decode cleanly and reflect no bearer. One attempt.
  */
 export declare function claimIssue(ep: GatesEndpoint, key: string, req: LinearClaimRequest): Promise<Outcome<ClaimedIssue>>;
 /** Release `claimId`'s claim on `key` (`POST .../release`); a stale id answers `released: false` with its reason. One attempt. */

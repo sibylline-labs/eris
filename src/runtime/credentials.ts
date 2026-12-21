@@ -27,8 +27,10 @@
  *     `DEFAULT_YAKS_URL`, which only the `eris login` file's bearer may use (the
  *     type holds it; `yaks-token-single-resolver` holds the env read).
  *   - The bearer leaves `resolveOrgBearer` only for an `https:` URL, or `http:`
- *     on localhost, 127.0.0.1 or [::1] (`login-url-refused` otherwise), whichever
- *     source named the URL, so no client sends it in cleartext.
+ *     on localhost, 127.0.0.1 or [::1], with no embedded userinfo, query
+ *     string, fragment, or control characters (`login-url-refused` otherwise),
+ *     whichever source named the URL, so no client sends it in cleartext or to
+ *     a malformed target.
  *   - A selected org that holds no bearer fails closed (`org-not-signed-in`),
  *     never falling back to the default org's bearer; an `orgs` entry whose key
  *     is not its own token's org is dropped on read, so a key never routes
@@ -299,19 +301,43 @@ export type OrgSlug = "org-not-signed-in" | "org-selector-invalid" | "org-token-
 
 /** The hosts an `http:` URL may name (`URL.hostname` lowercases and brackets IPv6, and folds `127.1` into `127.0.0.1`). */
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
+const URL_CONTROL_RE = /[\u0000-\u001f\u007f-\u009f]/;
 
-/** Why the bearer may not be sent to `url` (it would cross a cleartext link, or `url` names no host), or `null` when it may. */
-export function bearerUrlRefusal(url: string): string | null {
+/** True when the raw URL authority segment carries `@` (catches empty userinfo like `https:@host`, `https://@host`, `https:///@host`, `https:/@host`, or `https:\\@host` that WHATWG `URL` clears). */
+function hasRawUserinfo(raw: string): boolean {
+  const trimmed = raw.trim();
+  const match = /^https?:[/\\]*/i.exec(trimmed);
+  if (match === null) return false;
+  const rest = trimmed.slice(match[0].length);
+  const end = rest.search(/[/?#\\]/);
+  const authority = end === -1 ? rest : rest.slice(0, end);
+  return authority.includes("@");
+}
+
+/** Why the bearer may not be sent to `url` (cleartext, non-URL, embedded userinfo, query string, fragment, or control characters), or `null` when it may. */
+export function bearerUrlRefusal(url: string, label = "the eris login URL"): string | null {
+  if (URL_CONTROL_RE.test(url)) return `${label} contains control characters, so the token is not sent`;
   let parsed: URL;
   try {
     parsed = new URL(url);
   } catch {
-    return "the eris login URL is not an absolute URL, so the token is not sent";
+    return `${label} is not an absolute URL, so the token is not sent`;
   }
-  if (parsed.protocol === "https:" || (parsed.protocol === "http:" && LOOPBACK_HOSTS.has(parsed.hostname))) return null;
-  return parsed.protocol === "http:"
-    ? `the eris login URL is plain http on ${parsed.hostname}, which is not a loopback host, so the token is not sent in cleartext`
-    : `the eris login URL's scheme is ${parsed.protocol}; the token goes only to https, or http on localhost, 127.0.0.1 or [::1]`;
+  if (!(parsed.protocol === "https:" || (parsed.protocol === "http:" && LOOPBACK_HOSTS.has(parsed.hostname)))) {
+    return parsed.protocol === "http:"
+      ? `${label} is plain http on ${parsed.hostname}, which is not a loopback host, so the token is not sent in cleartext`
+      : `${label}'s scheme is ${parsed.protocol}; the token goes only to https, or http on localhost, 127.0.0.1 or [::1]`;
+  }
+  if (parsed.username !== "" || parsed.password !== "" || hasRawUserinfo(url)) {
+    return `${label} carries embedded userinfo, so the token is not sent`;
+  }
+  if (parsed.search !== "" || url.includes("?")) {
+    return `${label} carries a query string, so the token is not sent`;
+  }
+  if (parsed.hash !== "" || url.includes("#")) {
+    return `${label} carries a fragment, so the token is not sent`;
+  }
+  return null;
 }
 
 /** The exit a failure slug carries: a signed-out machine is 3 in every verb, anything else a plain failure, 1. */
