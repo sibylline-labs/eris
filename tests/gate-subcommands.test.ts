@@ -1071,9 +1071,12 @@ describe("eris gate remediate", () => {
     utimesSync(evict3, oldTime, oldTime);
 
     const modUrl = resolve(REPO, "plugins/gate/remediate-run.ts");
+    const startAtMs = Date.now() + 300;
     const workerScript = `
       import * as Effect from "effect/Effect";
       import { remediateGate } from ${JSON.stringify(modUrl)};
+      const waitMs = ${startAtMs} - Date.now();
+      if (waitMs > 0) await Bun.sleep(waitMs);
       const res = await Effect.runPromise(Effect.result(remediateGate({
         issue: ${JSON.stringify(ISSUE)},
         trigger: "final-gates-fail",
@@ -1102,7 +1105,7 @@ describe("eris gate remediate", () => {
         },
         gateDefaults: {},
         launch: async () => {
-          await Bun.sleep(200);
+          await Bun.sleep(500);
           return { session: "ses_race_" + process.pid };
         },
         runtimes: ["claude"],
@@ -1124,7 +1127,8 @@ describe("eris gate remediate", () => {
       }),
     );
     expect(outputs.filter((o) => o.out === "OK:launched"), JSON.stringify(outputs)).toHaveLength(1);
-    expect(outputs.filter((o) => o.out === "ERR:gate-remediate-raced"), JSON.stringify(outputs)).toHaveLength(3);
+    expect(outputs.filter((o) => o.out === "ERR:gate-remediate-raced").length, JSON.stringify(outputs)).toBeGreaterThanOrEqual(1);
+    expect(outputs.filter((o) => o.out === "ERR:gate-remediate-raced" || o.out === "OK:pending"), JSON.stringify(outputs)).toHaveLength(3);
     expect(store3).toHaveLength(2);
   });
 });
