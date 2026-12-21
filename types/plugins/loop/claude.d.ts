@@ -68,9 +68,9 @@ export declare function resumeClaude(run: Run, job: ClaudeJob, prompt: string, f
 export declare function refuseWorking(job: ClaudeJob): never;
 /** `claude stop <id>`, unless the job is already stopped; a failed stop is `loop-launch-failed`. */
 export declare function stopClaude(run: Run, job: ClaudeJob): Promise<void>;
-/** A `claude agents --json` row, as far as eris reads it. */
+/** A `claude agents --json` row, as far as eris reads it (interactive rows carry no `id` or `state`). */
 export declare const AgentRow: Schema.Struct<{
-    readonly id: Schema.String;
+    readonly id: Schema.optionalKey<Schema.NullOr<Schema.String>>;
     readonly name: Schema.optionalKey<Schema.NullOr<Schema.String>>;
     readonly state: Schema.optionalKey<Schema.NullOr<Schema.String>>;
     readonly kind: Schema.optionalKey<Schema.NullOr<Schema.String>>;

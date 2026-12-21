@@ -300,6 +300,10 @@ dir 0700, file 0600). The record ends when the host closes the session (`session
   `~/.eris/clones.json` and every session's repo) that is a directory no process has its cwd in, no
   working loop runs in, `git status --porcelain` shows clean, has no open pull request, and is merged (a
   closed or merged pull request on its branch, or `HEAD` an ancestor of `origin/main` or `main`).
+  Live interactive Claude Code sessions (`kind: "interactive"` in `claude agents --json`), registered
+  Workbench sessions, and unarchived OpenCode sessions in `~/.local/share/opencode/opencode.db`
+  (`session_v2`, busy, suspended, or updated within seven days) protect their directories too,
+  counted in `kept_working_loop`.
   Removal is `git worktree remove`, never `--force`; a worktree whose directory is gone is pruned.
 
 `--dry-run` prints `dry-run:` lines for what it would do and changes nothing. The last line is the
