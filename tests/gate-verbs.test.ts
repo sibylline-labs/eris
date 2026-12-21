@@ -217,6 +217,37 @@ describe("record and check round trip", () => {
     expect(posts()).toEqual([]);
   });
 
+  // admits: boundary-io: a door-signoff carrying an unlock action over a file artifact is unconditionally rejected as stale-head by unlock; record must refuse it before sending, warn on non-unlock file artifacts, and stay quiet on committed git artifacts and non-passing verdicts.
+  it("refuses unlock door-signoff on a file artifact, warns on non-unlock file artifacts, and accepts committed git artifacts", async () => {
+    const outside = artifactFile();
+    const refusedMerge = await gate(["record", "door-signoff", "--issue", ISSUE, "--verdict", "PASS", "--artifact", outside, "--evidence", "door: merge", "--authorized", "Pat asked: merge it", "--actor", "pat@example.com"]);
+    expect(refusedMerge.code).toBe(3);
+    expect(refusedMerge.err).toContain("slug: gate-artifact-uncommitted");
+    expect(refusedMerge.err).toContain("door: merge");
+    expect(refusedMerge.err).toContain("stale-head");
+    expect(posts()).toEqual([]);
+
+    const refusedDeploy = await gate(["record", "door-signoff", "--issue", ISSUE, "--verdict", "AMENDED", "--artifact", outside, "--evidence", "note\ndoor: deploy", "--authorized", "Pat asked: deploy it", "--actor", "pat@example.com"]);
+    expect(refusedDeploy.code).toBe(3);
+    expect(refusedDeploy.err).toContain("slug: gate-artifact-uncommitted");
+    expect(refusedDeploy.err).toContain("door: deploy");
+    expect(posts()).toEqual([]);
+
+    const warned = await gate(["record", "door-signoff", "--issue", ISSUE, "--verdict", "PASS", "--artifact", outside, "--evidence", "door: publish", "--authorized", "Pat asked: publish it", "--actor", "pat@example.com"]);
+    expect(warned.code).toBe(0);
+    expect(warned.err).toContain("WARN door-signoff:");
+    expect(warned.err).toContain("not a committed git file at HEAD");
+
+    const blocking = await gate(["record", "door-signoff", "--issue", ISSUE, "--verdict", "BLOCKING", "--artifact", outside, "--evidence", "door: merge", "--authorized", "Pat asked: hold", "--actor", "pat@example.com"]);
+    expect(blocking.code).toBe(0);
+    expect(blocking.err).not.toContain("WARN door-signoff:");
+
+    const dir = checkout("o/r", { "signoff.md": "# sign-off\n" });
+    const committed = await gate(["record", "door-signoff", "--issue", ISSUE, "--verdict", "PASS", "--artifact", "signoff.md", "--evidence", "door: merge", "--authorized", "Pat asked: merge it", "--actor", "pat@example.com"], { cwd: dir });
+    expect(committed.code).toBe(0);
+    expect(committed.err).not.toContain("WARN door-signoff:");
+  });
+
   // admits: boundary-io: a login URL that is plain http off loopback would carry the bearer in cleartext, or print "run eris login" when the login is fine; observed at the slug and the empty request log.
   it("refuses a plain-http login URL under its own slug, sending nothing", async () => {
     writeFileSync(join(home, ".eris", "yaks.json"), JSON.stringify({ url: "http://example.invalid", token: LOGIN }), { mode: 0o600 });

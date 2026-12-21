@@ -31,6 +31,7 @@ import {
   doctrineGrantPosture,
   doctrineShaped,
   doctrineSkipBlocker,
+  DOOR_SIGNOFF,
   type DoctrineRead,
   type EndorsedFinding,
   GATE_NAME,
@@ -68,6 +69,7 @@ import {
   reviewReportDigest,
   sameActor,
   sha256Hex,
+  UNLOCK_ACTIONS,
   uploadAsset,
   type RetryOpts,
   retryRateLimited,
@@ -367,6 +369,8 @@ export interface Recorded {
   readonly mandateStamped?: true | undefined;
   readonly copied: CopyOutcome;
   readonly secretRules: ReadonlyArray<string>;
+  /** True when a PASS/AMENDED door-signoff was recorded over a file artifact (which `--unlock` rejects as stale-head). */
+  readonly unboundDoorSignoff?: true | undefined;
   readonly linkUrl?: string | undefined;
   readonly linkMismatch?: true | undefined;
 }
@@ -471,6 +475,19 @@ export async function recordGate(run: WriteRun, input: RecordInput): Promise<Rec
     usage("gate record: missing --verdict", "Pass --verdict PASS|AMENDED|BLOCKING, or pass --review-report <file> to derive it.");
   }
 
+  let unboundDoorSignoff: true | undefined;
+  if (input.gate === DOOR_SIGNOFF && located._tag !== "git" && COPIED.has(verdict)) {
+    const unlockAction = UNLOCK_ACTIONS.find((a) => read.some((e) => e.kind === "text" && e.content.split("\n").includes(`door: ${a}`)));
+    if (unlockAction !== undefined) {
+      return precondition(
+        "gate-artifact-uncommitted",
+        `--artifact ${input.artifact}: door-signoff for 'door: ${unlockAction}' needs a committed, pushed git file at HEAD (this path resolved to a file artifact, which 'eris gate check --unlock ${unlockAction}' rejects as stale-head)`,
+        "Commit and push the sign-off note (or plan) on the PR branch first, then record again:\n  git add <note> && git commit -m \"...\" && git push",
+      );
+    }
+    unboundDoorSignoff = true;
+  }
+
   const evidence: GateEvidence[] = [];
   for (const e of read) {
     if (e.kind === "review-report") {
@@ -547,6 +564,7 @@ export async function recordGate(run: WriteRun, input: RecordInput): Promise<Rec
     ...(activeMandate !== undefined ? { mandateStamped: true as const } : {}),
     copied,
     secretRules,
+    ...(unboundDoorSignoff !== undefined ? { unboundDoorSignoff } : {}),
     ...(linkUrl !== undefined ? { linkUrl } : {}),
     ...(linkMismatch !== undefined ? { linkMismatch } : {}),
   };

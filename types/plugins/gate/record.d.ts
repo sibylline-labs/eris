@@ -109,6 +109,8 @@ export interface Recorded {
     readonly mandateStamped?: true | undefined;
     readonly copied: CopyOutcome;
     readonly secretRules: ReadonlyArray<string>;
+    /** True when a PASS/AMENDED door-signoff was recorded over a file artifact (which `--unlock` rejects as stale-head). */
+    readonly unboundDoorSignoff?: true | undefined;
     readonly linkUrl?: string | undefined;
     readonly linkMismatch?: true | undefined;
 }

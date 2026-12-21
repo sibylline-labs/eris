@@ -448,6 +448,18 @@ describe("checkUnlock merge: the door decides the bar", () => {
     expect(signed.stdout).not.toContain("@dispatch");
   });
 
+  // admits: integration: a file-artifact door-signoff must fail unlock as stale-head, and the gate-unlock-human fix text must tell the operator to commit and push the sign-off note on the PR branch.
+  it("rejects a file-artifact door-signoff as stale-head and says the note must be committed on the PR branch", async () => {
+    const { d, head } = shop();
+    const oneWay = defineFuture(head, ["door: one-way (+0 -1 ~0)"], { authorized: "Pat asked: drop it" });
+    const unbound = fileReceipt("door-signoff", ISSUE, { evidence: [line("door: merge")], authorized: "Pat asked: merge it" });
+    const r = await unlock(d, { issue: [oneWay, unbound] });
+    expect(r.rc).toBe(3);
+    expect(r.stdout).toContain("door-signoff\tstale-head\tPASS\n");
+    expect(r.stderr).toContain("committed and pushed on the PR branch");
+    expect(r.stderr).toContain("--artifact <committed-note-on-pr-branch>");
+  });
+
   // admits: boundary-io: a linked worktree must resolve its main clone via --git-common-dir and shell-quote paths with spaces.
   it("the dispatch names the main clone, shell-quoted, even from a linked worktree", async () => {
     const { d, head } = shop();

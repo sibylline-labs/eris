@@ -1867,6 +1867,12 @@ declare their own verdict; `eris gate check` derives pass). Fix the frontmatter 
 bytes are not committed at HEAD, or HEAD is not pushed to `origin`. The receipt would name a commit no
 other checkout can read. Commit and push, then record again. Nothing was sent. Exit 3.
 
+A passing or amended `door-signoff` carrying `door: merge`, `door: deploy`, or `door: effect` raises
+this slug too when `--artifact` resolves to a file artifact (outside a checkout with a hosted `origin`,
+or under `.git/`), because `eris gate check --unlock` rejects any non-git `door-signoff` artifact as
+`stale-head`. Commit and push the sign-off note or plan on the PR branch first, then record again.
+Nothing was sent. Exit 3.
+
 The push check fetches nothing. When no local `origin/*` ref holds HEAD, it asks `git ls-remote origin`
 and compares only against tips this checkout already holds, so an origin it cannot reach within 60
 seconds, or a descendant tip this checkout lacks, also reads as not pushed.
@@ -2020,10 +2026,10 @@ a wider row no human `surface-widen` receipt covers named again). A `door-signof
 does not hold is named too: `stale-head` (recorded before a later code push, on a commit that is not
 its ancestor, or over a file artifact), `wrong-action` (no `door: merge` evidence line), or no human
 grant. When `adversarial-review` has no receipt bound to the head on a one-way merge, stdout prints a
-`@dispatch` row with the loop launch command. A human signs off at the PR head with `eris gate record
-door-signoff --issue <KEY> --verdict PASS --artifact <committed plan or note> --evidence "door: merge"
---authorized "<name> asked: <request>"`, or close each reason and re-run the job
-([GATE.md](GATE.md#ci)). Exit 3.
+`@dispatch` row with the loop launch command. A human signs off at the PR head (the note or plan must
+be committed and pushed on the PR branch) with `eris gate record door-signoff --issue <KEY> --verdict
+PASS --artifact <committed-note-on-pr-branch> --evidence "door: merge" --authorized "<name> asked:
+<request>"`, or close each reason and re-run the job ([GATE.md](GATE.md#ci)). Exit 3.
 
 ### gate-unlock-unresolved
 
