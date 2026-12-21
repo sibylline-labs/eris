@@ -141,6 +141,8 @@ export interface BusStore {
   newestSeq(): number;
   /** `session`'s channel frames that are neither handled nor shown, ascending. */
   unshownFrames(session: string): LocalChannelFrame[];
+  /** Count of stored unhandled, unsurfaced waking (`queue` or `steer`) frames per session. */
+  unshownWakeCounts(): ReadonlyMap<string, number>;
   /** Forget `session`'s unhandled channel frames: the hub re-sends those it was not told were acked. */
   dropUnhandledFrames(session: string): void;
   /** The highest handled `c_seq` of `session` with no unhandled frame below it, or null. */
@@ -650,6 +652,9 @@ export function openBusStore(path: string, options: OpenBusStoreOptions = {}): B
   const unshown = db.query<{ frame: string }, [string]>(
     "SELECT frame FROM channel_frames WHERE session_id = ? AND handled_at IS NULL AND surfaced_at IS NULL ORDER BY c_seq",
   );
+  const unshownWakesBySession = db.query<{ session_id: string; n: number }, []>(
+    "SELECT session_id, COUNT(*) AS n FROM channel_frames WHERE wakes = 1 AND surfaced_at IS NULL AND handled_at IS NULL GROUP BY session_id",
+  );
   const deleteUnhandled = db.query<null, [string]>("DELETE FROM channel_frames WHERE session_id = ? AND handled_at IS NULL");
   const ackableFrame = db.query<{ c_seq: number | null }, [string, string]>(
     `SELECT MAX(c_seq) AS c_seq FROM channel_frames WHERE session_id = ? AND handled_at IS NOT NULL
@@ -730,6 +735,10 @@ export function openBusStore(path: string, options: OpenBusStoreOptions = {}): B
 
     unshownFrames(session) {
       return unshown.all(session).flatMap((row) => decodeStoredFrame(row.frame) ?? []);
+    },
+
+    unshownWakeCounts() {
+      return new Map(unshownWakesBySession.all().map((row) => [row.session_id, row.n]));
     },
 
     dropUnhandledFrames(session) {

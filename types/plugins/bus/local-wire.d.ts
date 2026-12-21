@@ -240,6 +240,12 @@ export declare const LocalSessionStatus: Schema.Struct<{
 export declare const LocalChannelBindingStatus: Schema.Struct<{
     readonly session: Schema.String;
     readonly runtime: Schema.Literals<readonly ["claude-code", "opencode", "sdk"]>;
+    /** Push target PID, or null when the binding records none (e.g. a Claude Code session); absent from an older daemon. */
+    readonly pid: Schema.optionalKey<Schema.NullOr<Schema.Number>>;
+    /** Whether a live local push connection currently serves this binding; absent from an older daemon. */
+    readonly push_live: Schema.optionalKey<Schema.Boolean>;
+    /** Count of stored unhandled, unsurfaced waking (`queue` or `steer`) frames; absent from an older daemon. */
+    readonly unshown_wakes: Schema.optionalKey<Schema.Number>;
 }>;
 /** Where a session stands between this machine and another: delivered here, held while it moves, or held elsewhere. */
 export declare const LocalHandoffState: Schema.Literals<readonly ["local", "paused", "away"]>;
@@ -277,6 +283,12 @@ export declare const LocalStatus: Schema.Struct<{
     readonly channel_sessions: Schema.optionalKey<Schema.$Array<Schema.Struct<{
         readonly session: Schema.String;
         readonly runtime: Schema.Literals<readonly ["claude-code", "opencode", "sdk"]>;
+        /** Push target PID, or null when the binding records none (e.g. a Claude Code session); absent from an older daemon. */
+        readonly pid: Schema.optionalKey<Schema.NullOr<Schema.Number>>;
+        /** Whether a live local push connection currently serves this binding; absent from an older daemon. */
+        readonly push_live: Schema.optionalKey<Schema.Boolean>;
+        /** Count of stored unhandled, unsurfaced waking (`queue` or `steer`) frames; absent from an older daemon. */
+        readonly unshown_wakes: Schema.optionalKey<Schema.Number>;
     }>>>;
     /** The paused and away sessions; absent when there are none, and from an older daemon. */
     readonly handoffs: Schema.optionalKey<Schema.$Array<Schema.Struct<{
@@ -479,6 +491,12 @@ export declare const LocalReply: Schema.Union<readonly [Schema.Struct<{
     readonly channel_sessions: Schema.optionalKey<Schema.$Array<Schema.Struct<{
         readonly session: Schema.String;
         readonly runtime: Schema.Literals<readonly ["claude-code", "opencode", "sdk"]>;
+        /** Push target PID, or null when the binding records none (e.g. a Claude Code session); absent from an older daemon. */
+        readonly pid: Schema.optionalKey<Schema.NullOr<Schema.Number>>;
+        /** Whether a live local push connection currently serves this binding; absent from an older daemon. */
+        readonly push_live: Schema.optionalKey<Schema.Boolean>;
+        /** Count of stored unhandled, unsurfaced waking (`queue` or `steer`) frames; absent from an older daemon. */
+        readonly unshown_wakes: Schema.optionalKey<Schema.Number>;
     }>>>;
     /** The paused and away sessions; absent when there are none, and from an older daemon. */
     readonly handoffs: Schema.optionalKey<Schema.$Array<Schema.Struct<{

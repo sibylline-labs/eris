@@ -102,7 +102,7 @@ file it runs from, when it started (and uptime), the hub connection
 (`connected`, `connecting`, `refused`, `unsubscribed`, or `handing_over`; `refused` adds the
 gateway's HTTP status and problem code and the fix, `--output json` adds
 `hub_refusal`; `unsubscribed` adds a `fix` line, `eris bus run --replace`: see
-[A removed machine](#a-removed-machine-hub-unsubscribed)), and each attached session with its patterns. It never starts a daemon. With none running it fails
+[A removed machine](#a-removed-machine-hub-unsubscribed)), each attached session with its patterns, and each bound channel session with its push reachability (`pid`, `push_live`, `unshown_wakes` in `--output json`, and `pid=… push=live|off [unshown_wakes=…]` in text). It never starts a daemon. With none running it fails
 `bus-not-running` (exit 3). A lock held by a live PID with nothing answering
 fails `bus-unresponsive`. A daemon from before `status` existed fails
 `bus-protocol`.
@@ -381,9 +381,12 @@ The daemon sends it on `session_attach` only once the hub connection's `roster`
 carried `last_active_at` (an older hub refuses the key and drops the attach);
 the first such roster re-sends every live binding's attach with it. An ack
 re-sends the attach at most once a minute. A bind with `--session` (a push
-target) also records that session's PID: on every hub reconnect the daemon
-drops a binding whose recorded PID no longer runs, with its stored frames,
-logs `bus.channel_pruned` (`session`, `pid`) and never attaches it again.
+target) also records that session's PID: when that local push connection closes
+(with a short recheck for processes still exiting), on the daemon's periodic
+sweep, before storing an inbound channel frame, and on every hub reconnect, the
+daemon drops a binding whose recorded PID no longer runs (along with its stored
+frames), sends `session_detach` to the hub when the hub socket is open, logs
+`bus.channel_pruned` (`session`, `pid`), and never attaches it again.
 A `claude-code` binding records no PID and is never pruned this way, even when
 its channel bind names the Claude process: a parked Claude Code session has no
 process and is woken by `claude --bg --resume` only while it stays attached. Its staleness shows as an old `last_active_at` instead.
@@ -810,7 +813,7 @@ refused): any local process can write to the socket.
 | `{"op":"unwatch","ancestry":[<pid>…],"session_key"?:"<k>","pattern":"<p>"}` or `"all":true` | `{"op":"unwatched","pid":<pid>,"session_key"?:"<k>","removed":[<p>…],"stale_ms"?:<ms>,"hub_terminal"?:"refused"\|"unsubscribed"}` |
 | `{"op":"ack","ancestry":[<pid>…],"session_key"?:"<k>","id":<seq>}` | `{"op":"acked","id":<seq>,"state":"handled"\|"already"}` |
 | `{"op":"pending","ancestry":[<pid>…],"session_key"?:"<k>"}` | `{"op":"pending","events":[{"id":<seq>,"envelope":{…}}…],"more":<n>,"stale_ms"?:<ms>,"hub_terminal"?:"refused"\|"unsubscribed"}` (at most 8 events, `more` older ones not listed) |
-| `{"op":"status"}` | `{"op":"status","pid","version","build","exe","started_at","hub","sessions":[{"pid","session_key"?,"patterns":[…]}],"handoffs"?:[{"session","state"}]}` (a line of at most 1 MiB) |
+| `{"op":"status"}` | `{"op":"status","pid","version","build","exe","started_at","hub","sessions":[{"pid","session_key"?,"patterns":[…]}],"channel_sessions"?:[{"session","runtime","pid"?:<pid>\|null,"push_live"?:<bool>,"unshown_wakes"?:<n>}],"handoffs"?:[{"session","state"}]}` (a line of at most 1 MiB) |
 | `{"op":"roster"}` | `{"op":"roster","hub","received_at":"…"\|null,"sessions":[…]\|null}`: the hub's last `roster` on the current connection, null until one arrives (a line of at most 512 KiB) |
 | `{"op":"session_pause","session":"<id>"}` or `session_resume` | `{"op":"session_state","session":"<id>","state":"local"\|"paused"\|"away"}` ([pause and resume](#pause-and-resume)) |
 | `{"op":"handover"}` | `{"op":"handing_over","pid":<pid>}`, then the daemon closes every connection and the socket ([Replacing the daemon](#replacing-the-daemon)) |

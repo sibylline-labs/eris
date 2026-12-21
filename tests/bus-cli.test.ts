@@ -1123,6 +1123,11 @@ describe("eris bus bind | pending --channel-session | ack c<seq>", () => {
     expect([unknown.status, slugOf(unknown), unbound.status, slugOf(unbound)]).toEqual([3, "bus-unknown-event", 3, "bus-channel-unbound"]);
     expect(hub.memberFrames.filter((f) => f.t === "channel_ack")).toEqual([{ t: "channel_ack", session: CC, c_seq: 7 }]);
     const status = await sb.run(["bus", "status", "--output", "json"]);
-    expect((JSON.parse(status.stdout) as { channel_sessions: unknown }).channel_sessions).toEqual([{ session: CC, runtime: "claude-code" }]);
+    expect((JSON.parse(status.stdout) as { channel_sessions: unknown }).channel_sessions).toEqual([
+      { session: CC, runtime: "claude-code", pid: null, push_live: false, unshown_wakes: 0 },
+    ]);
+    const textStatus = await sb.run(["bus", "status"]);
+    expect(textStatus.status).toBe(0);
+    expect(textStatus.stdout).toContain(`  ${CC}\tclaude-code\tpush=off\n`);
   });
 });

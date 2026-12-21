@@ -59,7 +59,7 @@ after draining so any stale queued batches are cleared.
 
 ## 4. Daemon health and session channels
 
-- Inspect the running daemon, hub state and every session's active patterns:
+- Inspect the running daemon, hub state, session patterns and channel push reachability (`pid`, `push_live`, `unshown_wakes` under `--output json`):
   `eris bus status`
 - Replace a stale daemon after upgrading `eris` without losing events (make-before-break):
   `eris bus run --replace --detach`
