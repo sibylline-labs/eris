@@ -263,7 +263,7 @@ const ROWS = {
     flags: [
       v("--issue", "The issue the receipt is appended to (required)", "KEY"),
       v("--verdict", "PASS, AMENDED or BLOCKING; derived from a review report when omitted"),
-      f("--artifact", "The file the receipt hashes and names", "path"),
+      f("--artifact", "The file the receipt hashes and names (required unless --review-report is passed)", "path"),
       r("--rubric", "A rubric the artifact was judged against, repeated for each", "name@version"),
       f("--doctrine", "The doctrine file whose active posture the receipt snapshots", "path"),
       v("--impact", "Propose the issue's user-impact class"),
@@ -281,7 +281,7 @@ const ROWS = {
     ],
     pos: ["gate?"],
     usage:
-      "<gate> --issue <KEY> [--verdict PASS|AMENDED|BLOCKING] [--artifact <path>] [--rubric <name@version>]... [--doctrine <path>] [--impact U0|U1|U2|U3] [--base <ref>] [--authorized <grant>] [--mandate <handle>] [--evidence <text>]... [--log|--test-run|--e2e|--review-report|--screenshot|--video <file>]... [--actor <who>]",
+      "<gate> --issue <KEY> [--verdict PASS|AMENDED|BLOCKING] (--artifact <path> | --review-report <file>...) [--rubric <name@version>]... [--doctrine <path>] [--impact U0|U1|U2|U3] [--base <ref>] [--authorized <grant>] [--mandate <handle>] [--evidence <text>]... [--log|--test-run|--e2e|--screenshot|--video <file>]... [--actor <who>]",
   },
   "gate skip": {
     summary: "Append a SKIPPED gate receipt that names its reason and the grant (human, doctrine, repo, or signed mandate) behind it",

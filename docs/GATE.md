@@ -6,7 +6,7 @@ grant), what it judged, and the evidence it relied on. `eris gate` writes receip
 through the hosted gates store and reads them back to decide whether a change may close.
 
 ```
-eris gate record <gate> --issue <KEY> [--verdict PASS|AMENDED|BLOCKING] [--artifact <path>] [--rubric <name@version>]... [evidence flags]
+eris gate record <gate> --issue <KEY> [--verdict PASS|AMENDED|BLOCKING] (--artifact <path> | --review-report <file>...) [--rubric <name@version>]... [evidence flags]
 eris gate skip   <gate> --issue <KEY> --reason <why> (--authorized <grant> | --mandate <handle>) --artifact <path>
 eris gate check  --issue <KEY> (--gates <a,b,...> | --profile <name> | --unlock merge|deploy|effect [--base <ref>]) [--expect <id,...>] [--ids] [--effort <level>] [--head-sha <sha>] [--diff-sha256 <sha256>]
 eris gate ci     [--event <file>] [--registry <path>]
@@ -50,7 +50,7 @@ file, and appends one `gate-receipt@v2` record. stdout is the new comment's id, 
   frontmatter with no `verdict` key plus prose body, strictly validated before anything is sent,
   stored with its canonical sha256, and rendered with a findings summary and prose preview),
   `--screenshot`, `--video` (up to 25 MiB, uploaded; `check` re-reads the stored asset's digest).
-- With `--review-report`, `--artifact` defaults to the first report file and `--verdict` may be
+- `--artifact <path>` is required for a plain `record`. With `--review-report`, `--artifact` defaults to the first report file and `--verdict` may be
   omitted: `record` derives `PASS` or `BLOCKING` from the report's findings, reviewer independence,
   actor binding, and refutation endorsements across the issue's prior receipts.
 - In a build that computes a change's impact ([A distribution's gate](#a-distributions-gate)), the

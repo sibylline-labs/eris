@@ -81,7 +81,7 @@ Gate receipts: one gate-receipt@v2 comment per gate run on a tracker issue,
 written by 'record' and 'skip' and read back by 'check'.
 
 Commands:
-  record <gate> --issue <KEY> [--verdict PASS|AMENDED|BLOCKING] [--artifact <path>]
+  record <gate> --issue <KEY> [--verdict PASS|AMENDED|BLOCKING] (--artifact <path> | --review-report <file>...)
                           Hash the artifact and append the receipt comment
   skip   <gate> --issue <KEY> --reason <why> (--authorized <grant> | --mandate <handle>) --artifact <path>
                           Append a SKIPPED receipt naming the grant or mandate behind it
@@ -117,7 +117,7 @@ the receipt; no flag takes comment text.
                  report's findings and actor binding)
   --artifact     The file the gate judged; its sha256 is recorded, and 'check'
                  fails a PASS/AMENDED receipt whose artifact has since changed.
-                 Optional with --review-report (defaults to the first report).
+                 Required unless --review-report is passed (defaults to the first report).
                  Inside a git checkout with a hosted origin it is recorded as
                  repo + branch + commit sha + repo-relative path, so 'check'
                  finds it from any directory; an in-repo artifact that is not
