@@ -294,7 +294,11 @@ human, against `.claude/surfaces.yml` at the merge-base of `--base` (default `or
 - `--announce` records idempotent `unlocked-<action>` receipts on each crossed ledger (and on the
   issue itself) using a deterministic comment id derived from `(ledger, action, head, baseline)` and
   re-reading each surface's lock state immediately before writing.
-- `--pr <N>` names the pull request in a `linear-review` dispatch row (`<N>` when absent).
+- `--pr <N>` resolves PR `#<N>`'s head commit through `gh` against the checkout's `origin` remote and
+  refuses (`gate-unlock-unresolved`, exit 3) if `gh` fails, `--head-sha` disagrees, or `HEAD` is
+  neither the PR head nor the clean two-parent merge of `--base` and the PR head — so running from an
+  unrelated branch never answers `@unlock not-needed`. It also names the pull request in a
+  `linear-review` dispatch row (`<N>` when absent).
 
 #### Doors a surface links (`entrypoints:`)
 
