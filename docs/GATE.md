@@ -685,10 +685,10 @@ leg's failure:
 A PR with no key: under `settings.ci.untracked_prs: block` it fails (`gate-issue-missing`). An author
 on `settings.ci.bot_allowlist`, or `untracked_prs: warn` (one `WARN` line) or `allow`, runs the
 `surfaces` and `monotone` legs instead: `surfaces` prints one `@surface-path\t<path>` row per path
-the PR's merge-base diff changes on a registered surface (the registry at the fork or at the head)
+the PR's merge-base diff changes on a registered surface (the registry at the fork, base tip, or head)
 or the registry itself, plus `@reach\t<surface>\t<door>\t<via>` and
 `@entrypoint-changed\t<surface>\t<door>` rows for any external door linked (`entrypoints:`) by the
-merge-base registry that the change reaches or removes/alters (failing closed with
+base-tip registry that the change reaches or removes/alters (failing closed with
 `gate-unlock-unresolved` if the checkout head disagrees or linked doors cannot be read), failing
 (`gate-ci-bot-surface`) when there is any; `monotone` checks the
 registry, vocabularies, registered review skills, and `eris.yaml`-declared ratchets with no

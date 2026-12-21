@@ -234,6 +234,17 @@ describe("pure review-report@1 parsing, digest, and derivation", () => {
       reason: "diff-mismatch",
       why: `review-report target.diff_sha256 ${"b".repeat(12)} does not match PR diff (--diff-sha256) ${"e".repeat(12)}`,
     });
+    // Programmatic report carrying "" or non-hex diff_sha256 must never match resolveTargetHead's "" sentinel or another non-hex string.
+    expect(deriveReviewPass(makeReport({ target: { ...base.target, diff_sha256: "" } }), { diffSha256: "" })).toMatchObject({
+      pass: false,
+      status: "drift",
+      reason: "diff-mismatch",
+    });
+    expect(deriveReviewPass(makeReport({ target: { ...base.target, diff_sha256: "z".repeat(64) } }), { diffSha256: "z".repeat(64) })).toMatchObject({
+      pass: false,
+      status: "drift",
+      reason: "diff-mismatch",
+    });
   });
 
   // admits: algorithmic: fenced-block exclusion, class heading formats, sorted NUL-delimited skill hashing, and staleness comparisons govern cross-build digest and staleness parity.
@@ -2015,5 +2026,47 @@ describe("gate record --review-report, gate check, and gatePlugin({ reviews }) s
     expect(scopedAsksHeld.code).toBe(3);
     expect(scopedAsksHeld.out).toContain("@asks\topen\t1\n");
     expect(scopedAsksHeld.err).toContain("ask_target_repo");
+
+    // Issue-wide asks (no binds.pr, even with another binds.repo) still hold when --pr and --repo are supplied.
+    asks = [
+      { id: "ask_issue_wide_repo", question: "Hold whole issue?", door: "one-way", blocking: true, state: "open", binds: { issue: ISSUE, repo: "other-org/unrelated-repo" }, schema: "ask@1" },
+    ];
+    const issueWideHeld = await runGate(["check", "--issue", ISSUE, "--gates", "adversarial-review", "--pr", "17", "--asks", "--repo", "example-org/example-repo", ...targetFlags], {
+      cwd: otherCheckout.dir,
+      defaults: { reviews: freshReviews() },
+    });
+    expect(issueWideHeld.code).toBe(3);
+    expect(issueWideHeld.out).toContain("@asks\topen\t1\n");
+    expect(issueWideHeld.err).toContain("ask_issue_wide_repo");
+
+    // Unverified --repo on a non-review-report check (e.g. final-gates file artifact) must NOT drop PR asks bound to the real repo, and repo-dependent changeImpact must fail closed when no checkout of --repo exists.
+    const diffPath = join(dir, "final-gates.diff");
+    writeFileSync(diffPath, "diff --git a/x b/x\n");
+    const recFinal = await runGate(["record", "final-gates", "--issue", ISSUE, "--verdict", "PASS", "--artifact", diffPath, "--impact", "U0"], { cwd: dir });
+    expect(recFinal.code).toBe(0);
+    asks = [
+      { id: "ask_real_repo", question: "Hold real repo PR?", door: "one-way", blocking: true, state: "open", binds: { issue: ISSUE, pr: 17, repo: "other-org/unrelated-repo" }, schema: "ask@1" },
+    ];
+    const unverifiedRepoAsks = await runGate(["check", "--issue", ISSUE, "--gates", "final-gates", "--pr", "17", "--repo", "bogus-org/bogus-repo"], {
+      cwd: otherCheckout.dir,
+    });
+    expect(unverifiedRepoAsks.code).toBe(3);
+    expect(unverifiedRepoAsks.out).toContain("@asks\topen\t1\n");
+    expect(unverifiedRepoAsks.err).toContain("ask_real_repo");
+
+    asks = [];
+    let impactCalled = false;
+    const unclonedImpact = await runGate(["check", "--issue", ISSUE, "--gates", "final-gates", "--repo", "bogus-org/bogus-repo"], {
+      cwd: otherCheckout.dir,
+      defaults: {
+        changeImpact: async () => {
+          impactCalled = true;
+          return { ingress: [], refusals: [] };
+        },
+      },
+    });
+    expect(unclonedImpact.code).toBe(3);
+    expect(impactCalled).toBe(false);
+    expect(unclonedImpact.err).toContain("cannot compute change impact for --repo bogus-org/bogus-repo");
   });
 });

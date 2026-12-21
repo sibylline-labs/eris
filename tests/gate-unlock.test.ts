@@ -494,7 +494,7 @@ describe("gate check --unlock", () => {
     expect(validateSurfacesYaml(withChecklist("references/classes.md")).ok).toBe(true);
     expect(validateSurfacesYaml(withChecklist("checklist.md")).ok).toBe(true);
     expect(validateSurfacesYaml(withChecklist("references/.hidden.md")).ok).toBe(true);
-    for (const bad of ["./docs/vocab.md", "docs/./vocab.md", "docs/.", ".", "..", "docs//vocab.md", "docs/x/../vocab.md", "/docs/vocab.md", "docs/vocab.md/", "docs\\vocab.md", "docs/vocab\0.md"]) {
+    for (const bad of ["./docs/vocab.md", "docs/./vocab.md", "docs/.", ".", "..", "docs//vocab.md", "docs/x/../vocab.md", "/docs/vocab.md", "docs/vocab.md/", "docs\\vocab.md", "docs/vocab\0.md", "docs/vocab\nfake.md", "docs/vocab\t.md", "docs/vocab\r.md", "docs/vocab\x7f.md"]) {
       expect(validateSurfacesYaml(withTax(bad)).ok, `class_taxonomy ${JSON.stringify(bad)}`).toBe(false);
       expect(validateSurfacesYaml(withChecklist(bad)).ok, `checklist ${JSON.stringify(bad)}`).toBe(false);
     }

@@ -114,6 +114,7 @@ export interface CheckInput {
     readonly asks?: {
         readonly pr?: number | undefined;
         readonly repo?: string | undefined;
+        readonly repoTrusted?: boolean | undefined;
         readonly json?: boolean | undefined;
     } | undefined;
     /** The remediation surface bar (default: `gitSurfaceBar(g, cwd, registry ? { registry } : undefined)`). */

@@ -64,7 +64,7 @@ export declare const SurfacesMap: Schema.$Record<Schema.String, Schema.Struct<{
     readonly ledger: Schema.optionalKey<Schema.String>;
     readonly entrypoints: Schema.optionalKey<Schema.NonEmptyArray<Schema.String>>;
 }>>;
-/** A canonical relative path inside the skill directory: `/`-separated, no leading/trailing `/`, `.`, `..`, `//`, `\`, or NUL. */
+/** A canonical relative path inside the skill directory: `/`-separated, no leading/trailing `/`, `.`, `..`, `//`, `\`, or ASCII control characters. */
 export declare const SKILL_RELATIVE_PATH: RegExp;
 export declare const ReviewSkillEntry: Schema.Struct<{
     readonly checklist: Schema.String;

@@ -111,5 +111,25 @@ describe("classifyRatchets", () => {
     expect(rows({ empty: Object.create(null) as Record<string, unknown> }, {})).toEqual(["ratchet\tr.json#/empty\tkey\ttighter\tremoved {}"]);
     const shared = { a: 1 };
     expect(rows({ dag: [shared, shared] }, { dag: [shared, shared] })).toEqual([]);
+
+    // Sparse arrays must fail closed as wider (never tighter or unchanged via Array.prototype.every skipping holes).
+    const sparse = new Array<string>(2);
+    const sparseNums = [1, , 3];
+    expect(rows({ s: sparse }, { s: [] })).toEqual(["ratchet\tr.json#/s\tvalue\twider\t[null,null] -> []"]);
+    expect(rows({ s: sparse }, {})).toEqual(["ratchet\tr.json#/s\tkey\twider\tremoved [null,null]"]);
+    expect(rows({ m: sparseNums }, { m: [1, null, 3] })).toEqual(["ratchet\tr.json#/m\tvalue\twider\t[1,null,3] -> [1,null,3]"]);
+
+    // Cyclic plain objects must fail closed as wider instead of throwing RangeError across diff, added, and gone.
+    const cycA: Record<string, unknown> = {};
+    cycA.self = cycA;
+    const cycB: Record<string, unknown> = {};
+    cycB.self = cycB;
+    expect(rows(cycA, cycB)).toEqual(["ratchet\tr.json#/self\tvalue\twider\tcyclic value"]);
+    expect(rows({}, { c: cycA })).toEqual(["ratchet\tr.json#/c/self\tkey\twider\tadded cyclic value"]);
+    expect(rows({ c: cycA }, {})).toEqual(["ratchet\tr.json#/c/self\tkey\twider\tremoved cyclic value"]);
+
+    // Non-enumerable toJSON() on a plain object must fail closed as wider instead of matching a primitive via JSON.stringify.
+    const sneaky = Object.defineProperty({ a: 1 }, "toJSON", { value: () => 42, enumerable: false });
+    expect(rows({ v: sneaky }, { v: 42 })).toEqual(["ratchet\tr.json#/v\tvalue\twider\t42 -> 42"]);
   });
 });

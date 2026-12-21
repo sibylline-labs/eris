@@ -38,6 +38,7 @@ import {
 } from "eris/gates-contract";
 import { CliExit, groupArgs, readArgs, renderFailureBlock, type Row, type VerbContext, type VerbHandler } from "../../src/cli/plugin";
 import { detectRuntimeSession, resolveActor } from "./actor";
+import { targetRoot } from "./artifact";
 import { readBurdenRubric } from "./burden";
 import { checkGates, listingReceiptsWithAt } from "./check";
 import { GateFailure, precondition, stop, unwrap, usage } from "./failure";
@@ -757,7 +758,23 @@ async function runCheck(rows: GateRows, args: string[], ctx: VerbContext, defaul
       ? undefined
       : {
           rubric: readBurdenRubric(burdenFlag),
-          crossing: () => (defaults.burdenSurfaces !== undefined ? defaults.burdenSurfaces({ cwd: v.cwd, base, env: g.env }) : discoverPathsSurfaces(g, v.cwd, base)),
+          crossing: async () => {
+            let burdenCwd = v.cwd;
+            if (repoFlag !== undefined) {
+              const resolved = await targetRoot(g, v.cwd, repoFlag);
+              if (resolved === null) {
+                precondition(
+                  "gate-burden-unresolved",
+                  `--repo ${repoFlag}: no checkout of ${repoFlag} here or in ~/.eris/clones.json`,
+                  "Run check --burden --repo from a checkout of that repository, or list its clone in ~/.eris/clones.json.",
+                );
+              }
+              burdenCwd = resolved;
+            }
+            return defaults.burdenSurfaces !== undefined
+              ? defaults.burdenSurfaces({ cwd: burdenCwd, base, env: g.env })
+              : discoverPathsSurfaces(g, burdenCwd, base);
+          },
         };
   const doctrineFile = doctrineFileOf(v.pulled, fl["--doctrine"], v.cwd);
   const ladderFile = fl["--ladder"] !== undefined ? resolve(v.cwd, fl["--ladder"]) : defaultLadder(defaults, ctx);
@@ -780,6 +797,7 @@ async function runCheck(rows: GateRows, args: string[], ctx: VerbContext, defaul
   const diffSha256 = fl["--diff-sha256"];
   const ep = await v.endpoint();
   const delays = CHECK_RATE_LIMIT_DELAYS_MS;
+  const asksOrigin = prFlag !== undefined ? await originSlug(g, v.cwd) : null;
   await checkGates({
     ep,
     issue: fl["--issue"]!,
@@ -812,7 +830,13 @@ async function runCheck(rows: GateRows, args: string[], ctx: VerbContext, defaul
     ...(fl["--registry"] !== undefined ? { registry: fl["--registry"] } : {}),
     now: v.now,
     asks: {
-      ...(prFlag !== undefined ? { pr: Number(prFlag), repo: repoFlag ?? (await originSlug(g, v.cwd)) ?? undefined } : {}),
+      ...(prFlag !== undefined
+        ? {
+            pr: Number(prFlag),
+            repo: repoFlag ?? asksOrigin ?? undefined,
+            repoTrusted: repoFlag === undefined || (asksOrigin !== null && asksOrigin.toLowerCase() === repoFlag.toLowerCase()),
+          }
+        : {}),
       json: fl["--asks"] === true,
     },
   });

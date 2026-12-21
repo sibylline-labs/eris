@@ -634,6 +634,28 @@ describe("eris gate ci: an untracked PR", () => {
     expect(staleHead.out).toContain("@ci\tsurfaces\tfail\n");
     expect(staleHead.err).toContain("slug: gate-unlock-unresolved");
     expect(staleHead.err).toContain("is not the checkout HEAD");
+
+    // 5. Untracked PR branched before `main` added a surface path or linked entrypoint is still blocked using base tip's registry.
+    const { d: movedDir, head: prHead } = shop((dir) => write(dir, "src/payments/client.ts", "export const p = 2;\n"));
+    git(movedDir, "checkout", "-q", "main");
+    const movedReg = REGISTRY.replace(
+      "    change_budget: 2\n",
+      `    change_budget: 2\n  payments:\n    paths:\n      - src/payments/**\n    entrypoints: [${DOOR}]\n`,
+    );
+    write(movedDir, ".claude/surfaces.yml", movedReg);
+    git(movedDir, "add", ".claude/surfaces.yml");
+    git(movedDir, "commit", "-q", "-m", "main adds payments surface and linked door");
+    const movedBase = git(movedDir, "rev-parse", "main");
+    // Simulate GitHub Actions merge commit of movedBase + prHead.
+    git(movedDir, "checkout", "-q", "--detach", movedBase);
+    git(movedDir, "merge", "-q", "--no-ff", "-m", "merge pr", prHead);
+    const movedEv = event(prHead, movedBase, { ref: "renovate/lib-2.x", title: "Update lib", login: "renovate[bot]" });
+    const movedBlocked = await gateCi(movedDir, movedEv, { changeImpact: doors({ id: DOOR, reaches: "srn:service:pay (src/payments/client.ts)" }) });
+    expect(movedBlocked.code).toBe(3);
+    expect(movedBlocked.out).toContain("@surface-path\tsrc/payments/client.ts\n");
+    expect(movedBlocked.out).toContain(`@reach\tpayments\t${DOOR}\tsrn:service:pay (src/payments/client.ts)\n`);
+    expect(movedBlocked.out).toContain("@ci\tsurfaces\tfail\n");
+    expect(movedBlocked.err).toContain("slug: gate-ci-bot-surface");
   });
 });
 
