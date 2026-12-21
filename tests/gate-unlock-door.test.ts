@@ -592,7 +592,35 @@ describe("checkUnlock merge: the door decides the bar", () => {
     ).toBe(false);
     expect(isStrictlyTighterGovernance([{ scope: "surface", subject: "billing", field: "surface", verdict: "tighter", detail: "added" }])).toBe(false);
     expect(isStrictlyTighterGovernance([{ scope: "vocabulary", subject: "v.md", field: "classes", verdict: "tighter", detail: "added (no classes)" }])).toBe(false);
-    expect(isStrictlyTighterGovernance([{ scope: "surface", subject: "auth", field: "paths", verdict: "tighter", detail: "added src/x/**" }])).toBe(true);
+    // paths tightening without sides must fail closed (never skipping isSafeSurfaceGlob).
+    expect(isStrictlyTighterGovernance([{ scope: "surface", subject: "auth", field: "paths", verdict: "tighter", detail: "added src/x/**" }])).toBe(false);
+    expect(
+      isStrictlyTighterGovernance(
+        [{ scope: "surface", subject: "auth", field: "paths", verdict: "tighter", detail: "added src/x/**" }],
+        {
+          base: { registry: { surfaces: { auth: { paths: ["src/auth/**"] } } }, files: new Map() },
+          head: { registry: { surfaces: { auth: { paths: ["src/auth/**", "src/x/**"] } } }, files: new Map() },
+        },
+      ),
+    ).toBe(true);
+    expect(
+      isStrictlyTighterGovernance(
+        [{ scope: "surface", subject: "auth", field: "paths", verdict: "tighter", detail: "added !src/auth/**" }],
+        {
+          base: { registry: { surfaces: { auth: { paths: ["src/auth/**"] } } }, files: new Map() },
+          head: { registry: { surfaces: { auth: { paths: ["src/auth/**", "!src/auth/**"] } } }, files: new Map() },
+        },
+      ),
+    ).toBe(false);
+    expect(
+      isStrictlyTighterGovernance(
+        [{ scope: "surface", subject: "auth", field: "paths", verdict: "tighter", detail: "added ../escape/**" }],
+        {
+          base: { registry: { surfaces: { auth: { paths: ["src/auth/**"] } } }, files: new Map() },
+          head: { registry: { surfaces: { auth: { paths: ["src/auth/**", "../escape/**"] } } }, files: new Map() },
+        },
+      ),
+    ).toBe(false);
     expect(isStrictlyTighterGovernance([{ scope: "vocabulary", subject: "v.md", field: "classes", verdict: "tighter", detail: "classes added X1" }])).toBe(true);
     expect(isStrictlyTighterGovernance([{ scope: "review-skill", subject: "rev", field: "checklist", verdict: "tighter", detail: "classes added RV1" }])).toBe(true);
   });
@@ -1338,6 +1366,66 @@ describe("checkUnlock merge: doors a surface links", () => {
     expect(noActiveGov.rc).toBe(3);
     expect(noActiveGov.stdout).toEndWith("@unlock\thuman\tmerge\n");
     expect(noActiveGov.stderr).toContain("has no active posture");
+  });
+
+  // admits: integration: reachOnly previously shared a cross-surface review pool and skipped gates in judgedGates, allowing a path-crossed surface's review-report@1 to satisfy a reached surface without checking its class_taxonomy.
+  it("judges reachOnly surfaces against their own vocabulary without reusing a path-crossed surface's review report", async () => {
+    /** When reachOnly skips judgedGates or shares a pool across surfaces, a PR touching auth and reaching billing via entrypoints unlocks with only an auth review report — observed at checkUnlock exit status and stderr. */
+    const billingDoor = "srn:entrypoint:shop-api/bill";
+    const multiReg = `surfaces:
+  auth:
+    paths:
+      - src/auth/**
+    class_taxonomy: thoughts/vocabulary/auth.md
+    one_way_unlock:
+      merge: [adversarial-review]
+    ledger: ${LEDGER}
+    change_budget: 2
+  billing:
+    paths:
+      - src/billing/**
+    class_taxonomy: thoughts/vocabulary/billing.md
+    entrypoints: [${billingDoor}]
+    one_way_unlock:
+      merge: [adversarial-review]
+    ledger: ABC-10
+${REVIEW_SKILLS}`;
+    const { d, head, base } = shop(multiReg, (dir) => {
+      write(dir, "src/auth/login.ts", "export const a = 2;\n");
+    });
+    const oneWay = defineFuture(head, ["door: one-way (+0 -1 ~0)"], { authorized: "Pat asked: drop it" });
+    const authOnlyReview = reviewed(bound("adversarial-review", head), { dir: d, base, head, surface: "auth" });
+    const auditAuth = fileReceipt("audit-surfaces", LEDGER);
+    const annAuth = fileReceipt("unlocked-merge", LEDGER, {
+      evidence: [line(["unlocked one-way: merge", "surface: auth", `issue: ${ISSUE} head: ${head}`].join("\n"))],
+    });
+    const reachBilling = doors({ id: billingDoor, reaches: "srn:service:billing (src/auth/login.ts)" });
+
+    // An auth-only review report must NOT satisfy reached surface billing's adversarial-review bar.
+    const blocked = await unlock(d, {
+      doctrineText: POSTURE("{ one-way: human, two-way: self, unlock: on }"),
+      issue: [oneWay, bound("posture-check", head), authOnlyReview],
+      ledger: [auditAuth, annAuth],
+      changeImpact: reachBilling,
+    });
+    expect(blocked.rc).toBe(3);
+    expect(blocked.stdout).toContain("adversarial-review\twrong-surface\tPASS\n");
+    expect(blocked.stderr).toContain("billing: adversarial-review: wrong-surface");
+    expect(blocked.stderr).toContain("thoughts/vocabulary/billing.md");
+
+    // A receipt carrying review-report@1 evidence for BOTH auth and billing satisfies both surfaces and unlocks.
+    const billingOnlyReview = reviewed(bound("adversarial-review", head), { dir: d, base, head, surface: "billing" });
+    const bothReview = {
+      ...authOnlyReview,
+      evidence: [...(authOnlyReview.evidence as unknown[]), ...(billingOnlyReview.evidence as unknown[])],
+    };
+    const passed = await unlock(d, {
+      doctrineText: POSTURE("{ one-way: human, two-way: self, unlock: on }"),
+      issue: [oneWay, bound("posture-check", head), bothReview],
+      ledger: [auditAuth, annAuth],
+      changeImpact: reachBilling,
+    });
+    expect({ rc: passed.rc, last: passed.stdout.split("\n").at(-2) }).toEqual({ rc: 0, last: "@unlock\tunlocked\tmerge" });
   });
 });
 

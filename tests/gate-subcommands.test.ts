@@ -6,7 +6,7 @@
  */
 
 import { afterAll, afterEach, describe, expect, it, setDefaultTimeout } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { classifyClasses, classifyMonotone, EFFORTS, GATE_REVIEW_EFFORTS, sha256Hex, stateOf } from "eris/gates-contract";
@@ -313,7 +313,7 @@ describe("eris gate monotone", () => {
     expect(nonFileSlug).toBe("gate-monotone-unresolved");
     expect(nonFileWhat).toBe(".claude/surfaces.yml (working tree) is not a regular file");
 
-    // 5. Committed gitlink (160000 submodule entry) inside a registered review skill fails closed with gate-surfaces-invalid.
+    // 5. Committed gitlink (160000 submodule entry) inside a registered review skill fails closed with gate-surfaces-invalid on both committed HEAD and working-tree monotone reads.
     const subRepo = repo({
       ".claude/surfaces.yml": `${SURFACES}review_skills:\n  rev:\n    checklist: checklist.md\n`,
       "skills/rev/checklist.md": "## A1\n",
@@ -322,14 +322,36 @@ describe("eris gate monotone", () => {
     const subSha = git(fakeSub, "rev-parse", "HEAD");
     git(subRepo, "update-index", "--add", "--cacheinfo", `160000,${subSha},skills/rev/sub`);
     git(subRepo, "commit", "-qm", "add gitlink under skill");
-    let gitlinkSlug: string | undefined;
+    for (const headRev of ["HEAD", undefined] as const) {
+      let gitlinkSlug: string | undefined;
+      try {
+        await readMonotoneSides({ cwd: subRepo, base: "main", ...(headRev !== undefined ? { headRev } : {}), registry: ".claude/surfaces.yml", g: liveGit({ PATH: process.env.PATH, HOME: subRepo }) });
+      } catch (e) {
+        if (e instanceof GateFailure) gitlinkSlug = e.failure.slug;
+        else throw e;
+      }
+      expect(gitlinkSlug, `headRev=${String(headRev)}`).toBe("gate-surfaces-invalid");
+    }
+
+    // 6. Working-tree symlink or nested .git inside a registered review skill fails closed, while an unrelated symlink under .claude/ does not.
+    const wtRepo = repo({
+      ".claude/surfaces.yml": `${SURFACES}review_skills:\n  rev:\n    checklist: checklist.md\n`,
+      "skills/rev/checklist.md": "## A1\n",
+      "docs/note.md": "ok\n",
+    });
+    symlinkSync("../docs/note.md", join(wtRepo, ".claude", "unrelated-link.md"));
+    const unrelatedOk = await readMonotoneSides({ cwd: wtRepo, base: "main", registry: ".claude/surfaces.yml", g: liveGit({ PATH: process.env.PATH, HOME: wtRepo }) });
+    expect(unrelatedOk.head.registry?.review_skills?.rev?.checklist).toBe("checklist.md");
+
+    symlinkSync("../../docs/note.md", join(wtRepo, "skills", "rev", "extra.md"));
+    let wtSymSlug: string | undefined;
     try {
-      await readMonotoneSides({ cwd: subRepo, base: "main", headRev: "HEAD", registry: ".claude/surfaces.yml", g: liveGit({ PATH: process.env.PATH, HOME: subRepo }) });
+      await readMonotoneSides({ cwd: wtRepo, base: "main", registry: ".claude/surfaces.yml", g: liveGit({ PATH: process.env.PATH, HOME: wtRepo }) });
     } catch (e) {
-      if (e instanceof GateFailure) gitlinkSlug = e.failure.slug;
+      if (e instanceof GateFailure) wtSymSlug = e.failure.slug;
       else throw e;
     }
-    expect(gitlinkSlug).toBe("gate-surfaces-invalid");
+    expect(wtSymSlug).toBe("gate-surfaces-invalid");
   });
 
   // admits: algorithmic: malformed, precision-losing, or out-of-range audit_ttl, change_budget, and severity_floor values in monotone comparators must fail closed to wider (and never strictly tighter).

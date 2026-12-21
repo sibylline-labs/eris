@@ -39,7 +39,9 @@ export interface Door {
 }
 
 const KEY = /^([A-Z][A-Z0-9]{1,9}-\d{1,7})\b[\s:,-]*/;
-const SIGN = /\s*\(?sign:\s*(https:\/\/[^\s)]{1,2048})\)?\s*$/i;
+const ISSUE_KEY = /^[A-Z][A-Z0-9]{1,9}-\d{1,7}$/;
+const SIGN = /\s*\(?sign:\s*([a-z][a-z0-9+.-]*:\/\/[^\s)]{1,2048})\)?\s*$/i;
+const FULL_SHA = /^[0-9a-f]{40}$/i;
 
 /** A sign URL fit to show: https, a host, no user or password. */
 function safeUrl(raw: string): string | undefined {
@@ -51,14 +53,23 @@ function safeUrl(raw: string): string | undefined {
   }
 }
 
-/** The door an `eris-door:` line's text names. */
+/** The door an `eris-door:` line's text names. Never re-exposes stripped `sign:` URLs in `what`. */
 export function parseDoor(text: string): Door {
   let rest = text.trim();
-  const sign = SIGN.exec(rest);
-  if (sign !== null) rest = rest.slice(0, sign.index).trim();
+  let signUrl: string | undefined;
+  let unsafeSign = false;
+  let sawSign = false;
+  for (let sign = SIGN.exec(rest); sign !== null; sign = SIGN.exec(rest)) {
+    const parsed = safeUrl(sign[1]!);
+    if (parsed === undefined) unsafeSign = true;
+    else if (!sawSign) signUrl = parsed;
+    sawSign = true;
+    rest = rest.slice(0, sign.index).trim();
+  }
+  const withoutSign = rest;
   const key = KEY.exec(rest);
   if (key !== null) rest = rest.slice(key[0].length).trim();
-  return { issue: key?.[1], what: rest === "" ? text.trim() : rest, signUrl: sign === null ? undefined : safeUrl(sign[1]!) };
+  return { issue: key?.[1], what: rest === "" ? withoutSign : rest, signUrl: unsafeSign ? undefined : signUrl };
 }
 
 /** The question the form asks. */
@@ -142,24 +153,43 @@ export interface RecordInput {
   readonly cwd: string;
   readonly git: GitCtx;
   readonly env: Readonly<Record<string, string | undefined>>;
+  /** Pre-form HEAD SHA snapshotted before waiting on the operator (`null` for unborn HEAD); refuses if HEAD moved. */
+  readonly expectedHead?: string | null | undefined;
 }
+
+/** Current git HEAD commit SHA for `cwd`, or null when `cwd` is not a git repo or has no commit yet. */
+export const headShaOf = fn("Acp.headShaOf")(function* (git: GitCtx, cwd: string): Effect.fn.Return<string | null> {
+  const r = yield* Effect.promise(() => runGit(git, cwd, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]));
+  if (r.kind !== "ok") return null;
+  const sha = r.stdout.toString("utf8").trim();
+  return FULL_SHA.test(sha) ? sha.toLowerCase() : null;
+});
 
 /** Record `door-signoff` for an approved non-unlock door; returns structured pass/fail with the message for the agent and log. */
 export const recordSignoff = fn("Acp.recordSignoff")(function* (i: RecordInput): Effect.fn.Return<DoorRecordResult> {
   const { door } = i;
   if (door.issue === undefined) return { ok: false, message: "No issue was named, so no door-signoff receipt was recorded." };
+  if (!ISSUE_KEY.test(door.issue)) return { ok: false, message: "The issue key is invalid, so no door-signoff receipt was recorded." };
   const preflight = doorPreflight(door);
   if (preflight.kind === "credential") return { ok: false, message: "The step's text looked like it held a credential, so no door-signoff receipt was recorded." };
   if (preflight.kind === "unlock") return { ok: false, message: preflight.message };
   const what = preflight.what;
+  if (what.trim() === "") return { ok: false, message: "No step description was named, so no door-signoff receipt was recorded." };
   const dir = yield* Effect.promise(() => runGit(i.git, i.cwd, ["rev-parse", "--absolute-git-dir"]));
   if (dir.kind !== "ok") return { ok: false, message: "This folder is not a git repository, so no door-signoff receipt was recorded." };
+  const currentHead = yield* headShaOf(i.git, i.cwd);
+  if (i.expectedHead !== undefined) {
+    const want = i.expectedHead === null ? null : FULL_SHA.test(i.expectedHead) ? i.expectedHead.toLowerCase() : "invalid";
+    if (currentHead !== want) {
+      return { ok: false, message: "The repository HEAD changed while waiting for sign-off, so no door-signoff receipt was recorded." };
+    }
+  }
   const at = new Date().toISOString();
   const note = join(dir.stdout.toString("utf8").trim(), "eris", door.issue, `door-${at.replace(/[:.]/g, "-")}.md`);
   const wrote = yield* Effect.try({
     try: () => {
       mkdirSync(join(note, ".."), { recursive: true, mode: 0o700 });
-      writeFileSync(note, `# Door sign-off (${door.issue})\n\nAt: ${at}\nStep: ${what}\nAnswer: approve, in a Linear Workbench form\n`, { mode: 0o600 });
+      writeFileSync(note, `# Door sign-off (${door.issue})\n\nAt: ${at}\nHead: ${currentHead ?? "(unborn)"}\nStep: ${what}\nAnswer: approve, in a Linear Workbench form\n`, { mode: 0o600 });
     },
     catch: () => "unwritable",
   }).pipe(Effect.as(true), Effect.orElseSucceed(() => false));

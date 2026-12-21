@@ -143,8 +143,10 @@ export interface ProxyInput {
   readonly signedIn: boolean;
   /** A TPM's repositories and the checkouts outside its folder. */
   readonly workspace: (cwd: string) => Effect.Effect<Workspace>;
+  /** Current git HEAD SHA for `cwd` (or null), snapshotted before showing a door form and verified after. */
+  readonly snapshotHead?: (cwd: string) => Effect.Effect<string | null>;
   /** Record `door-signoff` for a door the operator approved; structured pass/fail and line to tell the agent. */
-  readonly recordDoor: (door: Door, cwd: string) => Effect.Effect<DoorRecordResult>;
+  readonly recordDoor: (door: Door, cwd: string, expectedHead?: string | null) => Effect.Effect<DoorRecordResult>;
   readonly reviewer: ProxyReviewer;
   readonly warn: (line: string) => void;
   readonly registry?: ProxyRegistry;
@@ -625,14 +627,22 @@ export const runProxy = fn("Acp.proxy")(function* (io: ProxyInput) {
    * end-of-turn frame: its message end stands in for one, so the quiet marker is put back and a door or choice is asked.
    */
   const unprompted = (sessionId: string, s: Session): void => {
-    if (!s.quiet && s.doors.length === 0 && s.choices.length === 0) return;
+    if (s.inTurn || (!s.quiet && s.doors.length === 0 && s.choices.length === 0)) return;
     if (s.doors.length > 0 || s.choices.length > 0) {
+      const done = Deferred.makeUnsafe<void>();
       s.inTurn = true;
+      s.checking = done;
       s.loud = null;
       s.quiet = false;
       const round = doorLoop(sessionId, s, { jsonrpc: "2.0", id: "eris:unprompted", result: {} }).pipe(
-        Effect.map((last) => endQuiet(sessionId, s)),
-        Effect.ensuring(Effect.sync(() => { s.inTurn = false; })),
+        Effect.map(() => endQuiet(sessionId, s)),
+        Effect.ensuring(
+          Effect.gen(function* () {
+            s.inTurn = false;
+            if (s.checking === done) s.checking = undefined;
+            yield* Deferred.succeed(done, undefined);
+          }),
+        ),
       );
       Effect.runForkWith(services)(round);
       return;
@@ -677,7 +687,12 @@ export const runProxy = fn("Acp.proxy")(function* (io: ProxyInput) {
     const got = yield* Effect.timeoutOption(ownPrompt(sessionId, stallPrompt(late, QUIET_MARKER)), io.stall?.checkMs ?? STALL_CHECK_TIMEOUT_MS);
     if (got._tag === "None") runtimeLine(encodeFrame({ jsonrpc: "2.0", method: "session/cancel", params: { sessionId } }));
     const failed = got._tag === "None" ? "it did not answer in time" : "error" in got.value ? got.value.error.message : !s.quiet && s.said.trim() === "" ? "it said nothing" : null;
-    for (const d of s.doors) say(sessionId, s, chatQuestion(parseDoor(d), "a stall check cannot show a form"));
+    for (const d of s.doors) {
+      const parsed = parseDoor(d);
+      const pf = doorPreflight(parsed);
+      if (pf.kind === "credential") say(sessionId, s, "\n\nThe agent named a step that looked like it held a credential, so it was not shown.\n");
+      else if (pf.kind === "ok" && pf.what.trim() !== "") say(sessionId, s, chatQuestion({ ...parsed, what: pf.what }, "a stall check cannot show a form"));
+    }
     for (const raw of s.choices) {
       const choice = shown(parseChoice(raw));
       if (choice !== null) say(sessionId, s, chatChoice(choice, "a stall check cannot show a form"));
@@ -723,46 +738,90 @@ export const runProxy = fn("Acp.proxy")(function* (io: ProxyInput) {
     endTurn(req, sessionId, s, yield* doorLoop(sessionId, s, first));
   });
 
+  const loopIssueMismatch = (s: Session, door: Door): string | null => {
+    if (io.role !== "loop" || s.issue === undefined || door.issue === s.issue) return null;
+    return door.issue === undefined
+      ? `This loop session is bound to ${s.issue}; name ${s.issue} on the eris-door: line to request a door sign-off.`
+      : `This loop session is bound to ${s.issue}, not ${door.issue}; a loop session cannot sign a door on another issue.`;
+  };
+
+  const MAX_DOOR_STEPS = DOORS_PER_PROMPT * 4;
   const doorLoop = fn("Acp.doorLoop")(function* (sessionId: string, s: Session, first: JsonRpcSuccess | JsonRpcFailure) {
     let last = first;
-    for (let n = 0; !("error" in last) && (s.doors.length > 0 || s.choices.length > 0); n++) {
+    let forms = 0;
+    let blocked = 0;
+    const drainDoorsToChat = (why: string): void => {
+      while (s.doors.length > 0) {
+        const door = parseDoor(s.doors.shift()!);
+        const preflight = doorPreflight(door);
+        if (preflight.kind === "credential") {
+          say(sessionId, s, "\n\nThe agent named a step that looked like it held a credential, so it was not shown.\n");
+          continue;
+        }
+        if (preflight.kind === "unlock" || preflight.what.trim() === "" || loopIssueMismatch(s, door) !== null) continue;
+        say(sessionId, s, chatQuestion({ ...door, what: preflight.what }, why));
+      }
+    };
+    for (let step = 0; step < MAX_DOOR_STEPS && !("error" in last) && (s.doors.length > 0 || s.choices.length > 0); step++) {
       if (s.doors.length === 0) {
         const text = yield* choiceRound(sessionId, s);
         if (text === null) break;
         last = yield* ownPrompt(sessionId, text);
         continue;
       }
-      const door = parseDoor(s.doors[0]!);
-      s.doors = [];
+      const door = parseDoor(s.doors.shift()!);
       const preflight = doorPreflight(door);
       if (preflight.kind === "credential") {
         say(sessionId, s, "\n\nThe agent named a step that looked like it held a credential, so it was not shown.\n");
-        break;
+        continue;
       }
       if (preflight.kind === "unlock") {
-        if (n >= DOORS_PER_PROMPT) break;
+        if (blocked >= DOORS_PER_PROMPT) continue;
+        blocked++;
         last = yield* ownPrompt(sessionId, doorBlocked(door, preflight.message));
         continue;
       }
+      if (preflight.what.trim() === "") {
+        say(sessionId, s, "\n\nThe agent named a step with no description, so no form was shown.\n");
+        continue;
+      }
+      const cleanDoor: Door = { ...door, what: preflight.what };
+      const mismatch = loopIssueMismatch(s, cleanDoor);
+      if (mismatch !== null) {
+        if (blocked >= DOORS_PER_PROMPT) continue;
+        blocked++;
+        last = yield* ownPrompt(sessionId, doorBlocked(cleanDoor, mismatch));
+        continue;
+      }
       s.loud = s.loud ?? "a step that cannot be undone waits on you";
-      if (!hostForms || n >= DOORS_PER_PROMPT) {
-        say(sessionId, s, chatQuestion(door, hostForms ? "too many forms in one turn" : "this app cannot show a form"));
-        break;
+      if (!hostForms || forms >= DOORS_PER_PROMPT) {
+        say(sessionId, s, chatQuestion(cleanDoor, hostForms ? "too many forms in one turn" : "this app cannot show a form"));
+        continue;
       }
-      const decision = yield* askDoor(sessionId, door);
-      thought(sessionId, `Eris: ${door.what}: ${decision}.`);
+      forms++;
+      const beforeHead = io.snapshotHead === undefined ? undefined : yield* io.snapshotHead(s.cwd);
+      const decision = yield* askDoor(sessionId, cleanDoor);
+      thought(sessionId, `Eris: ${cleanDoor.what}: ${decision}.`);
       if (decision === "cancelled") {
-        say(sessionId, s, chatQuestion(door, "the form was not answered"));
+        say(sessionId, s, chatQuestion(cleanDoor, "the form was not answered"));
+        drainDoorsToChat("the form was not answered");
         break;
       }
-      const recorded: DoorRecordResult | undefined =
-        decision !== "approved"
-          ? undefined
-          : io.signedIn
-            ? yield* io.recordDoor(door, s.cwd)
-            : { ok: true, message: "Nobody is signed in to eris here, so no door-signoff receipt was recorded." };
-      last = yield* ownPrompt(sessionId, followUp(door, decision, recorded));
+      let recorded: DoorRecordResult | undefined;
+      if (decision === "approved") {
+        const afterHead = io.snapshotHead === undefined ? undefined : yield* io.snapshotHead(s.cwd);
+        if (beforeHead !== undefined && afterHead !== beforeHead) {
+          recorded = { ok: false, message: "The repository HEAD changed while waiting for sign-off, so no door-signoff receipt was recorded." };
+        } else if (io.signedIn) {
+          recorded = yield* io.recordDoor(cleanDoor, s.cwd, beforeHead);
+        } else {
+          recorded = { ok: true, message: "Nobody is signed in to eris here, so no door-signoff receipt was recorded." };
+        }
+      }
+      last = yield* ownPrompt(sessionId, followUp(cleanDoor, decision, recorded));
     }
+    if (s.doors.length > 0) drainDoorsToChat("error" in last ? "the previous step failed" : "too many forms in one turn");
+    s.choices = [];
     return last;
   });
 
