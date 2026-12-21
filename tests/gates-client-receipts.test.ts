@@ -9,6 +9,7 @@
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "bun:test";
 import * as Redacted from "effect/Redacted";
+import { canonicalMandateScope as wireCanonicalMandateScope } from "../plugins/mandate/wire";
 import {
   appendReceipt,
   artifactCopy,
@@ -138,6 +139,57 @@ describe("listReceipts", () => {
       expect(r.failure.retryAfterMs).toBe(7000);
     }
   });
+
+  // admits: boundary-io: HeraHttp.request arms its deadline with setTimeout + AbortController; no type or lint rule checks which timeout constant each route passes or that timeouts are not retried, observed at the armed delays and single fetch call.
+  it("arms a 60s timeout for listReceipts (leaving listAsks at 20s) and fails once on timeout with gate-store-unreachable", async () => {
+    routes["GET /v1/gates/receipts"] = () => Response.json(listing([]));
+    routes["GET /v1/asks"] = () => Response.json({ asks: [], next: null });
+    const realSetTimeout = globalThis.setTimeout;
+    const captureDelays = async (op: () => Promise<unknown>): Promise<number[]> => {
+      const delays: number[] = [];
+      globalThis.setTimeout = ((fn: Parameters<typeof setTimeout>[0], ms?: number, ...args: unknown[]) => {
+        if (typeof ms === "number" && ms >= 1_000) delays.push(ms);
+        return realSetTimeout(fn, ms, ...(args as []));
+      }) as typeof globalThis.setTimeout;
+      try {
+        const res = (await op()) as { ok: boolean };
+        expect(res.ok).toBe(true);
+      } finally {
+        globalThis.setTimeout = realSetTimeout;
+      }
+      return delays;
+    };
+    expect(await captureDelays(() => listReceipts(endpoint(), "ABC-1"))).toEqual([60_000]);
+    expect(await captureDelays(() => listAsks(endpoint(), { issue: "ABC-1" }))).toEqual([20_000]);
+
+    let calls = 0;
+    const hangingFetch = ((_input: unknown, init?: RequestInit) => {
+      calls += 1;
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(init.signal?.reason ?? new Error("aborted")));
+      });
+    }) as typeof globalThis.fetch;
+    const armedDelays: number[] = [];
+    globalThis.setTimeout = ((fn: Parameters<typeof setTimeout>[0], ms?: number, ...args: unknown[]) => {
+      if (typeof ms === "number" && ms >= 1_000) armedDelays.push(ms);
+      return realSetTimeout(fn, 1, ...(args as []));
+    }) as typeof globalThis.setTimeout;
+    try {
+      const timeoutEp = gatesEndpoint("http://127.0.0.1:9", TOKEN, { fetch: hangingFetch });
+      if (!timeoutEp.ok) throw new Error(timeoutEp.failure.what);
+      const r = await listReceipts(timeoutEp.value, "ABC-1");
+      expect(r.ok).toBe(false);
+      if (!r.ok) {
+        expect(r.failure.slug).toBe("gate-store-unreachable");
+        expect(r.failure.exit).toBe(3);
+        expect(r.failure.what).toContain("no answer within 60s");
+      }
+      expect(calls).toBe(1);
+      expect(armedDelays).toEqual([60_000]);
+    } finally {
+      globalThis.setTimeout = realSetTimeout;
+    }
+  });
 });
 
 describe("appendReceipt", () => {
@@ -205,11 +257,27 @@ describe("canonicalMandateScope", () => {
   it("normalizes valid scopes and rejects malformed or handle-carrying inputs", () => {
     expect(canonicalMandateScope("sr:us:mandate:gate:skip?work_ref=linear:ABC-1&gate=e2e")).toBe("sr:us:mandate:gate:skip?gate=e2e&work_ref=linear:ABC-1");
     expect(canonicalMandateScope("sr:us:mandate:gate:skip")).toBe("sr:us:mandate:gate:skip");
+    expect(canonicalMandateScope("sr:us:mandate:deploy:prod?apps=a,b")).toBe("sr:us:mandate:deploy:prod?apps=a,b");
     expect(canonicalMandateScope(`sr:us:mandate:gate:skip?gate=${MANDATE_RAW}`)).toBeNull();
     expect(canonicalMandateScope("sr:us:mandate:gate:skip?gate=a&gate=b")).toBeNull();
     expect(canonicalMandateScope("sr:us:mandate:gate:skip?" + Array.from({ length: 17 }, (_, i) => `k${i}=v`).join("&"))).toBeNull();
     expect(canonicalMandateScope(`sr:us:mandate:gate:skip?gate=${"a".repeat(500)}`)).toBeNull();
     expect(canonicalMandateScope("sr:us:mandate:gate:skip?gate=bad value")).toBeNull();
+  });
+
+  // admits: boundary-io: gates-contract and plugins/mandate/wire.ts keep separate copies of the scope parser; comma-separated set values must parse identically in both.
+  it("agrees with plugins/mandate/wire.ts on comma-separated scope literals and rejections", () => {
+    for (const sample of [
+      "sr:us:mandate:deploy:prod?apps=a,b",
+      "sr:us:mandate:deploy:prod?z=1,2&apps=a,b",
+      "sr:us:mandate:gate:skip?gate=e2e&work_ref=linear:ABC-1",
+      "sr:us:mandate:gate:skip",
+      "sr:us:mandate:deploy:prod?apps=a,*",
+      "sr:us:mandate:deploy:prod?apps=a,b%20c",
+      `sr:us:mandate:gate:skip?gate=${MANDATE_RAW}`,
+    ]) {
+      expect([sample, canonicalMandateScope(sample)]).toEqual([sample, wireCanonicalMandateScope(sample)]);
+    }
   });
 });
 

@@ -167,7 +167,7 @@ export interface SettingsSet {
 
 /** Set `key` on the org this directory acts as: the save's outcome, or the failure. */
 export async function setSetting(ctx: VerbContext, deps: PullDeps, key: string, value: string): Promise<Outcome<SettingsSet>> {
-  const approval = approvalFrom(ctx.env);
+  const approval = approvalFrom(ctx.env, "settings");
   if (!approval.ok) return approval;
   const resolved = await resolveOrg(ctx, deps, "there are no org settings to save");
   if (!resolved.ok) return resolved;

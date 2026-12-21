@@ -6,9 +6,9 @@ grant), what it judged, and the evidence it relied on. `eris gate` writes receip
 through the hosted gates store and reads them back to decide whether a change may close.
 
 ```
-eris gate record <gate> --issue <KEY> [--verdict PASS|AMENDED|BLOCKING] [--artifact <path>] [--rubric <name@version>]... [evidence flags]
+eris gate record <gate> --issue <KEY> [--verdict PASS|AMENDED|BLOCKING] (--artifact <path> | --review-report <file>...) [--rubric <name@version>]... [evidence flags]
 eris gate skip   <gate> --issue <KEY> --reason <why> (--authorized <grant> | --mandate <handle>) --artifact <path>
-eris gate check  --issue <KEY> (--gates <a,b,...> | --profile <name> | --unlock merge|deploy|effect [--base <ref>]) [--expect <id,...>] [--effort <level>] [--head-sha <sha>] [--diff-sha256 <sha256>]
+eris gate check  --issue <KEY> (--gates <a,b,...> | --profile <name> | --unlock merge|deploy|effect [--base <ref>]) [--expect <id,...>] [--ids] [--effort <level>] [--head-sha <sha>] [--diff-sha256 <sha256>]
 eris gate ci     [--event <file>] [--registry <path>]
 eris gate monotone  --base <ref> [--registry <file>] [--issue <KEY>]
 eris gate schema    [profiles|ladder|review-report|surfaces]
@@ -50,7 +50,7 @@ file, and appends one `gate-receipt@v2` record. stdout is the new comment's id, 
   frontmatter with no `verdict` key plus prose body, strictly validated before anything is sent,
   stored with its canonical sha256, and rendered with a findings summary and prose preview),
   `--screenshot`, `--video` (up to 25 MiB, uploaded; `check` re-reads the stored asset's digest).
-- With `--review-report`, `--artifact` defaults to the first report file and `--verdict` may be
+- `--artifact <path>` is required for a plain `record`. With `--review-report`, `--artifact` defaults to the first report file and `--verdict` may be
   omitted: `record` derives `PASS` or `BLOCKING` from the report's findings, reviewer independence,
   actor binding, and refutation endorsements across the issue's prior receipts.
 - In a build that computes a change's impact ([A distribution's gate](#a-distributions-gate)), the
@@ -127,6 +127,14 @@ gateway answers 503 rather than "no cutover" when it cannot read the org's cutov
 Reads the issue's receipts and prints one row per gate, `<gate>\t<status>\t<verdict>`; the latest
 receipt per gate, by the store's time, decides. Exit 0 when every row passes, 3 otherwise
 (`gate-check-failed`).
+
+With `--ids` (opt-in; cannot be used with `--unlock`), each gate row (named gates, forbidden gates,
+derived `first-contact`, unclassified `parity`, and derived floor requirement rows) appends its
+matched receipt comment id — or `-` when no receipt exists — as a fourth tab-separated column:
+`<gate>\t<status>\t<verdict>\t<comment-id|->`. Auto-recorded doctrine and `repo:no-eris-yaml` skips
+emit the comment id they wrote. Summary and meta rows (`burden`, `@impact`, `@parity`, `@floor`,
+`@door`, `@remediate`, `@asks`) have no single receipt and keep their existing format. Callers can
+rebuild `--expect` from the fourth column of non-`@`, non-`burden` rows without listing comments.
 
 ### Statuses
 
@@ -267,7 +275,8 @@ grant. Without `reviews` (the public default), any `review-report` evidence fail
 `eris gate check --issue <KEY> --unlock merge|deploy|effect [--base <ref>] [--head-sha <sha>] [--registry <path>] [--target <owner/repo>] [--effect-kind <kind>] [--announce]`
 evaluates whether a one-way action on the registered surfaces a change crosses may proceed without a
 human, against `.claude/surfaces.yml` at the merge-base of `--base` (default `origin/main`) and
-`HEAD`. It is exclusive with `--gates`, `--profile` and `--burden`.
+`HEAD`. It is exclusive with `--gates`, `--profile` and `--burden`, and refuses `--dry-run` (omit
+`--announce` to observe `--unlock` without writing).
 
 - `--unlock deploy` requires `--target <owner/repo>`: deploying to a system another owner holds
   (`foreign-deploy`) never unlocks automatically.
@@ -421,7 +430,7 @@ receipts, then does exactly one of:
 | `remediate off <why>` | no `remediate` block, `--on` not in `remediate.on`, or a human signed off a hand-off | 0 |
 | `remediate nothing <why>` | the latest `review-report@1` has no `open` `blocking`/`major` finding | 0 |
 | `remediate pending <n>/<max> <session>` | round `n` has no review report yet on a head other than its launch head | 0 |
-| `remediate launched <n>/<max> <session> <comment-id>` | it launched the round in process as `eris loop launch <loop> <KEY> --report-to <KEY>` ([LOOP.md](LOOP.md)): round 1 on `runtime.default`, later rounds on `runtime.escalate`. This build runs `claude` only, and `runtime.default` is `opencode/vertex` unless the posture sets it, so set `remediate.runtime.default: claude`; any other runtime fails the launch (`gate-remediate-launch-failed`) unless a distribution supplies it | 0 |
+| `remediate launched <n>/<max> <session> <comment-id>` | it launched the round in process as `eris loop launch <loop> <KEY> --report-to <KEY>` ([LOOP.md](LOOP.md)): round 1 on `runtime.default`, later rounds on `runtime.escalate`. `runtime.default` defaults to `opencode/vertex`; when it is unset and this build lacks `opencode` (the public build runs `claude` only), round 1 falls back to `claude`, warns on stderr, and records `runtime: "claude"`. An explicit `remediate.runtime.default` naming an unavailable runtime still fails the launch (`gate-remediate-launch-failed`) | 0 |
 | `remediate hand-off <max>/<max> <comment-id>` | round `max_rounds` was reviewed and still has open findings | 3, [`gate-remediate-exhausted`](ERRORS.md#gate-remediate-exhausted) |
 
 A launch writes the one-line brief (finding ids, severities, classes and

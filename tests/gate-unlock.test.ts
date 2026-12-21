@@ -203,6 +203,21 @@ describe("gate check --unlock", () => {
     expect(shortSha.err).toContain("slug: gate-unlock-unresolved");
   });
 
+  // admits: boundary-io: --unlock combined with --dry-run (with or without --announce) must fail closed with gate-usage naming omission of --announce instead of ignoring --dry-run or writing unlocked-<action> receipts; observed at exit code, stderr and store.
+  it("refuses --unlock with --dry-run before reaching the gateway and tells callers to omit --announce", async () => {
+    const f = makeRepoWithSurface("dry-run");
+    for (const args of [
+      ["check", "--issue", ISSUE, "--unlock", "merge", "--announce", "--dry-run"],
+      ["check", "--issue", ISSUE, "--unlock", "merge", "--dry-run"],
+    ]) {
+      const r = await runGate(args, {}, { cwd: f.repo });
+      expect(r.code).toBe(1);
+      expect(r.err).toContain("slug: gate-usage");
+      expect(r.err).toContain("omit --announce to observe --unlock without writing");
+    }
+    expect(store).toEqual({});
+  });
+
   // admits: integration: hard rules (foreign-deploy and data-destroying-effect) must never auto-unlock even when every bar gate, baseline, and budget passes, and must yield only to a human door-signoff carrying both `door:` and `hard-rule:`.
   it("enforces foreign-deploy and data-destroying-effect hard rules and allows explicit human hard-rule override", async () => {
     const f = makeRepoWithSurface("hard");

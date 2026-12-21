@@ -101,6 +101,19 @@ describe("renderChannelEvent", () => {
     ]);
     expect(meta.subject).toBe(alert);
   });
+
+  // admits: algorithmic: review_request is formatted onto the facts line; only the rendered text confirms woken sessions see it.
+  it("renders a review_request fact on a gh.issue_comment envelope", () => {
+    const pr = "gh:pr:acme/app#12";
+    const e = envelope("gh.issue_comment", { review_request: "comment" }, [pr]);
+    const { content, meta } = renderChannelEvent({ op: "event", id: 6, envelope: e });
+    expect(content.split("\n").slice(0, 3)).toEqual([
+      `gh.issue_comment created · ${pr}`,
+      "actor: external · at 2026-11-05T09:30:00Z",
+      "facts: review_request=comment",
+    ]);
+    expect(meta.subject).toBe(pr);
+  });
 });
 
 describe("nextAttempt", () => {

@@ -20,7 +20,8 @@ import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import { HeraHttp, RateLimitedError } from "@sibylline-labs/hera/http";
-import { bundleChanges, computeGatesBundleSha, decodeOrgBundleStrict, GATES_POLICY_CONTRACT_VERSION, GatesBundleSha, type GatesOrgBundle, GatesPolicyReply, GatesResolveReply, GatesSettings, GatesSettingsReply } from "./bundle";
+import { bundleChanges, computeGatesBundleSha, decodeOrgBundleStrict, GATES_POLICY_CONTRACT_VERSION, GATES_SETTINGS_VERSION_UNSUPPORTED, GatesBundleSha, type GatesOrgBundle, GatesPolicyWireReply, GatesResolveReply, GatesSettings, GatesSettingsWireReply, openGatesSettings } from "./bundle";
+import { GATES_BUNDLE_VERSION_UNSUPPORTED, openGatesOrgBundle } from "./bundle-versions";
 import { decodeResult } from "./decode";
 import {
   LINEAR_PATH,
@@ -61,6 +62,8 @@ export const X_GATES_POLICY_STALE = "x-gates-policy-stale";
 export const GATES_ASSET_HOST = ["uploads", "linear", "app"].join(".");
 
 const TIMEOUT_MS = 20_000;
+/** Receipt listings can take longer than the default exchange deadline on issues with many receipts, so they get a wider bounded timeout. */
+const LIST_TIMEOUT_MS = 60_000;
 const POLICY_REPLY_MAX_BYTES = 1024 * 1024;
 /** The server reads at most 500 comments; a listing of receipts with inline evidence stays well under this. */
 const LIST_MAX_BYTES = 8 * 1024 * 1024;
@@ -310,6 +313,46 @@ async function getJson<S extends Schema.Top>(ep: GatesEndpoint, path: string, wh
   return ok2xx(a.value) ? decoded(a.value, what, schema) : fail(storeRefusal(a.value, what));
 }
 
+/** The org policy read, opened: a bundle ahead of this build is refused naming the version and the eris that reads it. */
+async function getPolicy(ep: GatesEndpoint): Promise<Outcome<{ readonly bundle: GatesOrgBundle; readonly bundle_sha: GatesBundleSha }>> {
+  const what = "the org policy read";
+  const reply = await getJson(ep, POLICY_PATH, what, GatesPolicyWireReply, POLICY_REPLY_MAX_BYTES);
+  if (!reply.ok) return reply;
+  const opened = openGatesOrgBundle(reply.value.bundle, reply.value.bundle_version);
+  if (opened._tag === "current") return succeed({ bundle: opened.bundle, bundle_sha: reply.value.bundle_sha });
+  if (opened._tag === "ahead") {
+    const min = reply.value.min_eris;
+    return fail(
+      failure(
+        "gate-contract-mismatch",
+        `the org's Gates policy bundle needs bundle version ${opened.needs}, and this eris reads up to ${opened.supports}${min === undefined ? "" : ` (eris ${min} or later reads version ${opened.needs})`}`,
+        min === undefined ? "No eris release reads this bundle yet: ask the org admin to remove the newer field, or wait for a release that reads it." : `Update eris to ${min} or later ('eris update').`,
+      ),
+    );
+  }
+  return fail(mismatch(`the gateway answered ${what} with a bundle the gates contract does not describe`));
+}
+
+/** The org settings read, opened: settings ahead of this build are refused naming the version and the eris that reads it. */
+async function getSettings(ep: GatesEndpoint): Promise<Outcome<{ readonly settings: GatesSettings; readonly bundle_sha: GatesBundleSha }>> {
+  const what = "the org settings read";
+  const reply = await getJson(ep, SETTINGS_PATH, what, GatesSettingsWireReply, POLICY_REPLY_MAX_BYTES);
+  if (!reply.ok) return reply;
+  const opened = openGatesSettings(reply.value.settings, reply.value.settings_version);
+  if (opened._tag === "current") return succeed({ settings: opened.settings, bundle_sha: reply.value.bundle_sha });
+  if (opened._tag === "ahead") {
+    const min = reply.value.min_eris;
+    return fail(
+      failure(
+        "gate-contract-mismatch",
+        `the org's Gates settings need settings version ${opened.needs}, and this eris reads up to ${opened.supports}${min === undefined ? "" : ` (eris ${min} or later reads version ${opened.needs})`}`,
+        min === undefined ? "No eris release reads these settings yet: ask the org admin to unset the newer setting, or wait for a release that reads it." : `Update eris to ${min} or later ('eris update').`,
+      ),
+    );
+  }
+  return fail(mismatch(`the gateway answered ${what} with settings the gates contract does not describe`));
+}
+
 /** The org's policy bundle and settings, as one sha-verified pair. */
 export interface PulledPolicy {
   readonly bundle: GatesOrgBundle;
@@ -326,8 +369,8 @@ export interface PulledPolicy {
 export async function fetchOrgPolicy(ep: GatesEndpoint): Promise<Outcome<PulledPolicy>> {
   for (let attempt = 0; attempt < 2; attempt++) {
     const [policy, settings] = await Promise.all([
-      getJson(ep, POLICY_PATH, "the org policy read", GatesPolicyReply, POLICY_REPLY_MAX_BYTES),
-      getJson(ep, SETTINGS_PATH, "the org settings read", GatesSettingsReply, POLICY_REPLY_MAX_BYTES),
+      getPolicy(ep),
+      getSettings(ep),
     ]);
     if (!policy.ok) return policy;
     if (!settings.ok) return settings;
@@ -385,7 +428,7 @@ export async function fetchResolvedPolicy(ep: GatesEndpoint, at: { readonly issu
   for (let attempt = 0; attempt < 2; attempt++) {
     const [answer, settings] = await Promise.all([
       exchange(ep, { method: "GET", path: `${POLICY_RESOLVE_PATH}?${query}`, what, maxBytes: POLICY_REPLY_MAX_BYTES }),
-      getJson(ep, SETTINGS_PATH, "the org settings read", GatesSettingsReply, POLICY_REPLY_MAX_BYTES),
+      getSettings(ep),
     ]);
     if (!answer.ok) return answer;
     if (answer.value.status === 404 && answer.value.code === "not_found") {
@@ -465,13 +508,15 @@ interface SaveTarget {
   readonly cmd: string;
   readonly stale: string;
   readonly invalid: string;
+  readonly discard?: string;
 }
 
 const POLICY_TARGET: SaveTarget = {
   noun: "policy",
   cmd: "eris doctrine push",
-  stale: "Copy your edited files out of ~/.eris/doctrine/<orgId>/, run 'eris doctrine pull', re-apply them, then 'eris doctrine push'.",
-  invalid: "Fix the edited files ('eris doctrine check --file <doctrine.md>' names doctrine problems), then 'eris doctrine push' again.",
+  stale: "Copy your edited files out of ~/.eris/doctrine/<orgId>/, run 'eris doctrine pull --force', re-apply them, then 'eris doctrine push'.",
+  invalid: "Fix the edited files ('eris doctrine check --file <doctrine.md>' names doctrine problems), then 'eris doctrine push' again (or run 'eris doctrine pull --force' to discard local edits).",
+  discard: " To discard the local edits and restore the shared tree, run 'eris doctrine pull --force'.",
 };
 
 const SETTINGS_TARGET: SaveTarget = {
@@ -485,25 +530,39 @@ const SETTINGS_TARGET: SaveTarget = {
 function pushRefusal(a: Answer, sent: boolean, t: SaveTarget = POLICY_TARGET): ContractFailure | null {
   const { status, code } = a;
   const again = `rerun with ERIS_GATES_APPROVAL=<handle> ${t.cmd} (the approval lasts 5 minutes and covers one save)`;
+  if (code === GATES_SETTINGS_VERSION_UNSUPPORTED) {
+    return failure(
+      "doctrine-push-refused",
+      `the gateway refused the ${t.noun} save: the org's stored settings are newer than the gateway reads (HTTP ${status}, ${code})`,
+      "The gateway is running an older build than the settings the org stored. Retry once it is updated, or save the settings again from 'eris doctrine settings set'.",
+    );
+  }
+  if (code === GATES_BUNDLE_VERSION_UNSUPPORTED) {
+    return failure(
+      "doctrine-push-refused",
+      `the gateway refused the ${t.noun} save: the org's stored policy bundle is newer than the gateway reads (HTTP ${status}, ${code})`,
+      "The gateway is running an older build than the policy bundle the org stored. Retry once it is updated, or push the policy again from 'eris doctrine push'.",
+    );
+  }
   if (status === 403 && code === "policy_widening_requires_passkey") {
     return failure(
       "doctrine-push-needs-approval",
       `this save loosens the org's ${t.noun}, and the org's Mandate requires a passkey approval for that (HTTP 403, ${code})`,
-      sent ? `The approval did not cover this save; approve again at ${GATES_APPROVE_URL}, then ${again}.` : `Open ${GATES_APPROVE_URL}, approve with your passkey, then ${again}.`,
+      (sent ? `The approval did not cover this save; approve again at ${GATES_APPROVE_URL}, then ${again}.` : `Open ${GATES_APPROVE_URL}, approve with your passkey, then ${again}.`) + (t.discard ?? ""),
     );
   }
   if (sent && isMandateRefusal(a)) {
     return failure(
       "doctrine-push-needs-approval",
       `the org's Mandate refused the approval sent with this save (HTTP ${status}, ${code}): it has expired, been used or revoked, or does not cover this save`,
-      `That approval cannot be used; approve again at ${GATES_APPROVE_URL}, then ${again}.`,
+      `That approval cannot be used; approve again at ${GATES_APPROVE_URL}, then ${again}.${t.discard ?? ""}`,
     );
   }
   if (status === 403 || status === 405) {
     return failure(
       "doctrine-push-refused",
       `the gateway does not take ${t.noun} saves on this bearer (HTTP ${status}, ${code})`,
-      `Sign in as an org admin with 'eris login', then rerun; service tokens and members cannot save the org's ${t.noun}. Or change it in the org's Gates settings${t.noun === "policy" ? ", then run 'eris doctrine pull'" : ""}.`,
+      `Sign in as an org admin with 'eris login', then rerun; service tokens and members cannot save the org's ${t.noun}. Or change it in the org's Gates settings${t.noun === "policy" ? ", then run 'eris doctrine pull --force'" : ""}.`,
     );
   }
   if (status === 409) {
@@ -764,7 +823,7 @@ function noteStale(ep: GatesEndpoint, headers: Headers): void {
 /** Every receipt record on `issue` (`GET /v1/gates/receipts?issue=`), payloads undecoded: `decodePayload` reads each. */
 export async function listReceipts(ep: GatesEndpoint, issue: string): Promise<Outcome<ReceiptListingRead>> {
   const what = "the receipt listing";
-  const a = await exchange(ep, { method: "GET", path: `${RECEIPTS_PATH}?issue=${encodeURIComponent(issue)}`, what, maxBytes: LIST_MAX_BYTES, headers: receiptHeaders(ep) });
+  const a = await exchange(ep, { method: "GET", path: `${RECEIPTS_PATH}?issue=${encodeURIComponent(issue)}`, what, maxBytes: LIST_MAX_BYTES, timeoutMs: LIST_TIMEOUT_MS, headers: receiptHeaders(ep) });
   if (!a.ok) return a;
   if (!ok2xx(a.value)) return fail(storeRefusal(a.value, what, { receipt: true, issue: true }));
   noteStale(ep, a.value.headers);

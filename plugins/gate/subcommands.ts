@@ -197,8 +197,14 @@ const checkOfflineTree = (defaults: GateDefaults, deps: GateDeps) =>
     return yield* fromOutcome(yield* Effect.promise(() => defaults.pulled!(ctx, req)));
   });
 
+/** Build-level options for `remediateHandler`. */
+export interface RemediateOptions {
+  /** Runtimes this build can launch; absent leaves `remediate.runtime.default` unchanged. */
+  readonly runtimes?: ReadonlyArray<string> | undefined;
+}
+
 /** `eris gate remediate`, with what the build supplies; `deps` is what a test substitutes. */
-export function remediateHandler(defaults: GateDefaults, launch: LaunchRound, deps: GateDeps = {}): VerbHandler {
+export function remediateHandler(defaults: GateDefaults, launch: LaunchRound, deps: GateDeps = {}, opts: RemediateOptions = {}): VerbHandler {
   const offline = checkOfflineTree(defaults, deps);
   const remediateEff = fn("Gate.remediate")(function* (args: string[], ctx: VerbContext) {
     const a = readArgs(GATE_SUBCOMMAND_ROWS, "gate remediate", args, ctx, { help: REMEDIATE_USAGE });
@@ -233,6 +239,7 @@ export function remediateHandler(defaults: GateDefaults, launch: LaunchRound, de
       gateDefaults: defaults,
       gateDeps: deps,
       launch,
+      runtimes: opts.runtimes,
     });
     switch (out.kind) {
       case "off":
@@ -244,6 +251,9 @@ export function remediateHandler(defaults: GateDefaults, launch: LaunchRound, de
         return 0;
       case "launched":
         ctx.stdout.write(`remediate\tlaunched\t${out.n}/${out.max}\t${out.session}\t${out.comment}\n`);
+        if (out.fallbackFrom !== undefined) {
+          ctx.stderr.write(`WARN remediate.runtime.default is unset (${out.fallbackFrom}) and this build lacks ${out.fallbackFrom.split("/")[0]}; falling back to ${out.runtime}\n`);
+        }
         ok(`launched remediation round ${out.n}/${out.max} on ${f["--issue"]!} (${out.runtime}, session ${out.session})`, ctx.stderr);
         return 0;
       case "hand-off":

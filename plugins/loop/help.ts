@@ -160,7 +160,7 @@ ${EXIT}`,
 
 Continue a session with --prompt (default: carry on from where it left off).
 For a live Rex-hosted Claude session, sends the continuation via
-'rex send --submit'; for an exited or closed Rex session, opens a new Rex
+'rex send' followed by 'rex send-key enter'; for an exited or closed Rex session, opens a new Rex
 window ('claude --resume <id>') and updates its coordinates. For a legacy
 background session, continues a finished job. A loop session holds its issue's
 claim again: this machine's claim is re-bound to it only when that claim is

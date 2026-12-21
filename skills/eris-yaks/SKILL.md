@@ -153,7 +153,7 @@ When the tooling fights back, file a yak and keep working. A yak is a side chann
 
 Each takes `--summary "<one line>"` and `--body "<what happened, what you expected>"`; add `--repro "<command>"` when one shows it. Filing is deduplicated, so a repeat adds weight to an existing issue. File in the turn you notice.
 
-Add `--vendor` to a yak about eris itself or its shared harness (a skill, rule, hook, agent or any `eris` verb): it files into the maintainers' tracker. Leave it off for your own repo's tooling, which takes the default route into your org's workspace.
+Leave `--vendor` off by default: your repo's own tooling (its skills, prompt templates, scripts and CLIs) takes the default route into your org's workspace. Add `--vendor` only when the failing file lives under `~/.eris/harness` or the failing binary is `eris`, and name that path or verb in the report: it files into the maintainers' tracker, and `eris yak` refuses a `--vendor` report that never names eris.
 ```
 
 ## 8. Brief every Claude Code session at start

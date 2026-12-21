@@ -105,6 +105,7 @@ describe("eris tpm audit: signed in, against a loopback gateway", () => {
   const ROOT = "22222222-2222-2222-2222-222222222222";
   const CHILD = "33333333-3333-3333-3333-333333333333";
   const seen: string[] = [];
+  const consultProjects: (string | null)[] = [];
   let truncate = false;
   let server: ReturnType<typeof Bun.serve>;
   const page = (key: string, nodes: unknown[], more = false) => Response.json({ [key]: { nodes, pageInfo: { hasNextPage: more, endCursor: more ? "next" : null } }, contract_version: "linear-contract/v1" });
@@ -155,6 +156,7 @@ describe("eris tpm audit: signed in, against a loopback gateway", () => {
           return page("projects", [owned], truncate);
         }
         if (url.pathname === "/v1/linear/issues") return page("issues", [issue("ABC-1", "completed"), issue("ABC-2", "completed")]);
+        if (url.pathname === "/v1/socrates/consult") consultProjects.push(url.searchParams.get("project"));
         if (url.pathname === "/v1/socrates/consult") return Response.json({ type: "urn:hera:error:conflict", title: "conflict", status: 409, detail: "several projects are enrolled", code: "project_required" }, { status: 409, headers: { "content-type": "application/problem+json" } });
         if (url.pathname === "/v1/socrates/settings") return Response.json({ enrolment: { projects: [{ id: project.id }] } });
         if (url.pathname === "/v1/socrates/status") return Response.json({ pending_candidates: 0, open_epics: [{ epic: "ABC-9", project: project.name, open_children: 0 }] });
@@ -191,6 +193,17 @@ describe("eris tpm audit: signed in, against a loopback gateway", () => {
     const out = report(r.stdout);
     expect(out.findings.map((f) => f.id)).not.toContain("review-md-drifted");
     expect(out.skipped_legs.map((l) => l.leg)).toContain("socrates");
+  });
+
+  // admits: boundary-io: `--project` must reach `export-review --check` as the project's name, or an org with several Socrates projects always skips the leg; observed as the `project` query on the gateway's consult request.
+  it("forwards the audited project to the REVIEW.md export check", async () => {
+    const sb = sandbox("eris-tpm-");
+    const repo = join(sb.dir, "repo");
+    gitRepo(repo, { reviewed: true });
+    consultProjects.length = 0;
+    await sb.run(["tpm", "audit", "--project", project.id, "--output", "json"], { cwd: repo, env: signedIn() });
+    expect(consultProjects.length).toBeGreaterThan(0);
+    expect(consultProjects.every((p) => p === project.name)).toBe(true);
   });
 
   // admits: integration: an initiative whose nested projects overflow one read is resolved from the paginated initiative and project lists, observed as a project finding under a sub-initiative and GET-only requests; passing a full Linear initiative URL strips to the slug before querying the gateway.

@@ -263,7 +263,7 @@ const ROWS = {
     flags: [
       v("--issue", "The issue the receipt is appended to (required)", "KEY"),
       v("--verdict", "PASS, AMENDED or BLOCKING; derived from a review report when omitted"),
-      f("--artifact", "The file the receipt hashes and names", "path"),
+      f("--artifact", "The file the receipt hashes and names (required unless --review-report is passed)", "path"),
       r("--rubric", "A rubric the artifact was judged against, repeated for each", "name@version"),
       f("--doctrine", "The doctrine file whose active posture the receipt snapshots", "path"),
       v("--impact", "Propose the issue's user-impact class"),
@@ -281,7 +281,7 @@ const ROWS = {
     ],
     pos: ["gate?"],
     usage:
-      "<gate> --issue <KEY> [--verdict PASS|AMENDED|BLOCKING] [--artifact <path>] [--rubric <name@version>]... [--doctrine <path>] [--impact U0|U1|U2|U3] [--base <ref>] [--authorized <grant>] [--mandate <handle>] [--evidence <text>]... [--log|--test-run|--e2e|--review-report|--screenshot|--video <file>]... [--actor <who>]",
+      "<gate> --issue <KEY> [--verdict PASS|AMENDED|BLOCKING] (--artifact <path> | --review-report <file>...) [--rubric <name@version>]... [--doctrine <path>] [--impact U0|U1|U2|U3] [--base <ref>] [--authorized <grant>] [--mandate <handle>] [--evidence <text>]... [--log|--test-run|--e2e|--screenshot|--video <file>]... [--actor <who>]",
   },
   "gate skip": {
     summary: "Append a SKIPPED gate receipt that names its reason and the grant (human, doctrine, repo, or signed mandate) behind it",
@@ -304,6 +304,7 @@ const ROWS = {
       f("--doctrine", "The doctrine file; the pulled org doctrine when a build supplies it", "file"),
       f("--ladder", "The rung ladder file; the build's own by default", "file"),
       v("--expect", "Re-read until a listing holds every one of these comment ids"),
+      b("--ids", "Append each gate row's receipt comment id (or -) as a 4th TSV column"),
       f("--burden", "A rubric of the evidence the changed surfaces owe (needs --base)", "rubric.yaml"),
       v("--base", "The ref changes are measured from (--burden, frontend roots, a computed impact); origin/main by default", "ref"),
       v("--pr", "Also read the open blocking asks bound to this pull request; with --unlock, named in a linear-review dispatch", "N"),
@@ -319,7 +320,7 @@ const ROWS = {
       b("--announce", "Record idempotent unlocked-<action> receipts on each crossed ledger"),
     ],
     usage:
-      "--issue <KEY> (--gates <a,b,...> | --profile <name> [--profiles <file>] | --unlock merge|deploy|effect [--base <ref>] [--head-sha <sha>] [--registry <file>] [--target <owner/repo>] [--effect-kind <kind>] [--announce]) [--doctrine <file>] [--ladder <file>] [--expect <comment-id,...>] [--burden <rubric.yaml> --base <ref>] [--base <ref>] [--pr <N>] [--asks] [--dry-run] [--effort low|medium|high|max] [--head-sha <sha>] [--diff-sha256 <sha256>]",
+      "--issue <KEY> (--gates <a,b,...> | --profile <name> [--profiles <file>] | --unlock merge|deploy|effect [--base <ref>] [--head-sha <sha>] [--registry <file>] [--target <owner/repo>] [--effect-kind <kind>] [--announce]) [--doctrine <file>] [--ladder <file>] [--expect <comment-id,...>] [--ids] [--burden <rubric.yaml> --base <ref>] [--base <ref>] [--pr <N>] [--asks] [--dry-run] [--effort low|medium|high|max] [--head-sha <sha>] [--diff-sha256 <sha256>]",
   },
   "surface lock": {
     summary: "Stop a surface from unlocking any one-way action: a human write, recorded on the surface's ledger issue",

@@ -99,6 +99,7 @@ async function drive(opts: {
       reviewer: { scope: () => Effect.die("a review is not this role's"), tree: () => Effect.succeed(""), publish: () => Effect.succeed("") },
       ...(opts.registry === undefined ? {} : { registry: opts.registry }),
       ...(opts.stall === undefined ? {} : { stall: opts.stall }),
+      unpromptedIdleMs: 30,
       warn: () => {},
       trace: () => {},
     }),
@@ -169,6 +170,51 @@ describe("eris acp tpm", () => {
     // A child's routine report stays quiet, and its words do not route the TPM: no new brief, no profile change.
     expect(said(h, 4, 5)).toBe(`noted\n\n\n${QUIET_MARKER}\n`);
     expect(h.backend.prompts[2]!.prompt.map((b) => b.text?.slice(0, 13))).toEqual(["Host instructi", 'Child agent "w'].map((t) => t.slice(0, 13)));
+  });
+});
+
+describe("eris acp: batched reports and turns the runtime starts itself", () => {
+  const CLOSING = "If there is nothing for you to act on or say to the user, stay silent by responding with only `<!-- linear:status:quiet -->`.";
+
+  // admits: integration: reports that finished together reach the proxy as one prompt; an error in the second was answered quietly because only the first set the must-notify flag; seen on the notice and the missing quiet marker in the frames the host gets.
+  it("notifies when the second report of a batched prompt is an error", async () => {
+    const batch = `Child agent "api" (ses_1) finished its turn:\n\nDone.\n\n${CLOSING}\nChild agent "web" (ses_2) stopped with an error: boom\n\n${CLOSING}`;
+    const h = await drive({ role: "tpm", forms: true, prompts: [batch], turn: async (ctx) => reply(ctx, `noted\n${QUIET_MARKER}\n`) });
+    expect(JSON.stringify(h.frames)).toContain("web stopped with an error, so this turn will notify you");
+    expect(said(h, 2, 3)).not.toContain(QUIET_MARKER);
+  });
+
+  // admits: integration: after a background job ends, OpenCode speaks with no host prompt open and sends no end-of-turn frame; the filter took the quiet marker out and nothing put it back, so the worker heard a reply meant to be quiet; seen on the text the host gets between two prompts.
+  it("puts the quiet marker back on a message the runtime started itself", async () => {
+    const h = await drive({
+      role: "loop",
+      forms: false,
+      prompts: ["go", "next"],
+      gapsMs: [150],
+      turn: async (ctx, n) => {
+        if (n === 0) setTimeout(() => ctx.update({ sessionUpdate: "agent_message_chunk", messageId: "bg", content: { type: "text", text: `job done\n${QUIET_MARKER}\n` } }), 20);
+        return reply(ctx, "ok\n");
+      },
+    });
+    expect(said(h, 3, 4)).toContain(`job done\n`);
+    expect(said(h, 3, 4)).toBe(`job done\n\n\n${QUIET_MARKER}\nok\n`);
+  });
+
+  // admits: integration: an `eris-choice:` line in a message the runtime started itself was taken out and never asked; seen as a question in the chat between two prompts.
+  it("asks a choice named in a message the runtime started itself", async () => {
+    const h = await drive({
+      role: "loop",
+      forms: false,
+      prompts: ["go", "next"],
+      gapsMs: [150],
+      turn: async (ctx, n) => {
+        if (n === 0) setTimeout(() => ctx.update({ sessionUpdate: "agent_message_chunk", messageId: "bg", content: { type: "text", text: `eris-choice: {"question":"Ship it?","options":["Yes","No"]}\n${QUIET_MARKER}\n` } }), 20);
+        return reply(ctx, "ok\n");
+      },
+    });
+    const between = said(h, 3, 4);
+    expect(between).toContain("Ship it?");
+    expect(between).not.toContain(QUIET_MARKER);
   });
 });
 

@@ -80,7 +80,7 @@ export function localModified(org: string, what: string): ContractFailure {
   return {
     slug: "doctrine-local-modified",
     what: `~/.eris/doctrine/${org}/: ${what}, so it no longer matches the org's policy this machine pulled`,
-    fix: "Run 'eris doctrine pull --force' to restore the org's policy (it discards the edits); change the policy in the org's Gates settings, not on disk.",
+    fix: "Run 'eris doctrine push' to save the edits as the org's policy, or 'eris doctrine pull --force' to discard them and restore the org's policy.",
     docs: "docs/ERRORS.md#doctrine-local-modified",
     exit: 3,
   };
@@ -154,7 +154,7 @@ function pushInvalid(org: string, what: string): ContractFailure {
   return {
     slug: "doctrine-push-invalid",
     what: `~/.eris/doctrine/${org}/: ${what}, so it cannot be pushed`,
-    fix: "Fix or remove the named file ('eris doctrine check --file <doctrine.md>' names doctrine problems), then 'eris doctrine push' again.",
+    fix: "Fix or remove the named file ('eris doctrine check --file <doctrine.md>' names doctrine problems), then 'eris doctrine push' again; or run 'eris doctrine pull --force' to discard local edits.",
     docs: "docs/ERRORS.md#doctrine-push-invalid",
     exit: 3,
   };

@@ -70,12 +70,26 @@ export type RoundPlan =
       readonly n: number;
       readonly max: number;
       readonly runtime: string;
+      /** Set when an unset `runtime.default` fell back to `claude` because this build lacks that runtime. */
+      readonly fallbackFrom?: string;
       readonly report: DatedReport;
       readonly findings: readonly Finding[];
     };
 
+export interface PlanRoundOptions {
+  /** Runtimes this build can launch; absent leaves `eff.runtime.default` unchanged. */
+  readonly runtimes?: ReadonlyArray<string> | undefined;
+  /** Whether the active posture explicitly set `remediate.runtime.default`. Defaults to true (fail closed). */
+  readonly runtimeDefaultExplicit?: boolean | undefined;
+}
+
 /** What `gate remediate` does next (pure): the bound is enforced here, before anything spawns. */
-export function planRound(eff: GateEffectiveRemediate | undefined, state: RemediationState, trigger: RemediateTrigger): RoundPlan {
+export function planRound(
+  eff: GateEffectiveRemediate | undefined,
+  state: RemediationState,
+  trigger: RemediateTrigger,
+  options?: PlanRoundOptions,
+): RoundPlan {
   if (eff === undefined) return { kind: "off", why: "the active posture has no remediate block" };
   if (!eff.on.includes(trigger)) return { kind: "off", why: `the active posture's remediate.on is ${eff.on.join(",")}, not ${trigger}` };
   if (handOffStands(state)) return { kind: "handed-off", max: eff.max_rounds, comment: state.handOff!.comment };
@@ -89,7 +103,22 @@ export function planRound(eff: GateEffectiveRemediate | undefined, state: Remedi
   if (findings.length === 0) return { kind: "nothing", why: `the latest review report (${report.comment}) has no open blocking or major finding` };
   const n = launched + 1;
   if (n > eff.max_rounds) return { kind: "exhausted", max: eff.max_rounds, report };
-  return { kind: "launch", n, max: eff.max_rounds, runtime: n === 1 ? eff.runtime.default : eff.runtime.escalate, report, findings };
+  const chosen = n === 1 ? eff.runtime.default : eff.runtime.escalate;
+  const fallback =
+    n === 1 &&
+    options?.runtimeDefaultExplicit === false &&
+    options.runtimes !== undefined &&
+    !options.runtimes.includes(chosen.split("/")[0]!) &&
+    options.runtimes.includes("claude");
+  return {
+    kind: "launch",
+    n,
+    max: eff.max_rounds,
+    runtime: fallback ? "claude" : chosen,
+    ...(fallback ? { fallbackFrom: chosen } : {}),
+    report,
+    findings,
+  };
 }
 
 /** At most `MAX_EXCLUDED` actors in the brief, so the findings always fit; the full list is in the report receipts. */
@@ -147,12 +176,23 @@ export interface RemediateInput {
   readonly gateDeps?: GateDeps | undefined;
   /** Launches the round's session. */
   readonly launch: LaunchRound;
+  /** Runtimes this build can launch; absent leaves `remediate.runtime.default` unchanged. */
+  readonly runtimes?: ReadonlyArray<string> | undefined;
 }
 
 export type RemediateOutcome =
   | { readonly kind: "off" | "nothing"; readonly why: string }
   | { readonly kind: "pending"; readonly n: number; readonly max: number; readonly session: string }
-  | { readonly kind: "launched"; readonly n: number; readonly max: number; readonly session: string; readonly comment: string; readonly runtime: string }
+  | {
+      readonly kind: "launched";
+      readonly n: number;
+      readonly max: number;
+      readonly session: string;
+      readonly comment: string;
+      readonly runtime: string;
+      /** Set when an unset `runtime.default` fell back to `claude` because this build lacks that runtime. */
+      readonly fallbackFrom?: string;
+    }
   | { readonly kind: "hand-off"; readonly max: number; readonly comment: string; readonly recorded: boolean };
 
 function fromGateFailure(e: unknown): ErisError {
@@ -266,7 +306,10 @@ const remediateStep = fn("Remediate.run")(function* (input: RemediateInput) {
     catch: fromGateFailure,
   });
   const state = stateOf(input.issue, listing.receipts);
-  const plan = planRound(eff, state, input.trigger);
+  const plan = planRound(eff, state, input.trigger, {
+    runtimes: input.runtimes,
+    runtimeDefaultExplicit: posture?.policy?.remediate?.runtime?.default !== undefined,
+  });
   switch (plan.kind) {
     case "off":
     case "nothing":
@@ -384,7 +427,15 @@ const remediateStep = fn("Remediate.run")(function* (input: RemediateInput) {
           ),
         catch: fromGateFailure,
       });
-      return { kind: "launched", n: plan.n, max: plan.max, session, comment: written.commentId, runtime: plan.runtime } as RemediateOutcome;
+      return {
+        kind: "launched",
+        n: plan.n,
+        max: plan.max,
+        session,
+        comment: written.commentId,
+        runtime: plan.runtime,
+        ...(plan.fallbackFrom !== undefined ? { fallbackFrom: plan.fallbackFrom } : {}),
+      } as RemediateOutcome;
     }
   }
 });

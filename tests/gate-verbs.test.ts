@@ -8,7 +8,7 @@
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it, setDefaultTimeout } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { gzipSync } from "node:zlib";
 import { RUNGS, sha256Hex } from "eris/gates-contract";
 import { gateHandler, type GateDeps } from "../plugins/gate/gate";
@@ -234,6 +234,29 @@ describe("record and check round trip", () => {
     expect(ids.length).toBe(2);
     expect(ids[0]).toBe(ids[1]!);
   });
+
+  // admits: boundary-io: a plain gate record without --artifact or --review-report must refuse before sending, and its help and fix synopsis must match that contract rather than advertising [--artifact <path>] as optional.
+  it("refuses a plain record missing --artifact and states the requirement in help and fix lines", async () => {
+    const synopsis = "(--artifact <path> | --review-report <file>...)";
+    const missing = await gate(["record", "revert-path", "--issue", ISSUE, "--verdict", "PASS", "--evidence", "revert passed"]);
+    expect(missing.code).toBe(1);
+    expect(missing.err).toContain("ERROR gate record: missing --artifact");
+    expect(missing.err).toContain("slug: gate-usage");
+    expect(missing.err).toContain(synopsis);
+    expect(missing.err).not.toContain("[--artifact <path>]");
+    expect(posts()).toEqual([]);
+
+    const groupHelp = await gate(["--help"]);
+    expect(groupHelp.code).toBe(0);
+    expect(groupHelp.out).toContain(synopsis);
+    expect(groupHelp.out).not.toContain("[--artifact <path>]");
+
+    const recordHelp = await gate(["record", "--help"]);
+    expect(recordHelp.code).toBe(0);
+    expect(recordHelp.out).toContain(synopsis);
+    expect(recordHelp.out).toContain("Required unless --review-report is passed (defaults to the first report).");
+    expect(recordHelp.out).not.toContain("[--artifact <path>]");
+  });
 });
 
 describe("check statuses", () => {
@@ -335,6 +358,79 @@ describe("check statuses", () => {
     const warns = r.err.split("\n").filter((l) => l.includes("policy is not the live one"));
     expect(warns).toEqual([`WARN this machine's copy of the org's policy is not the live one (live bundle ${sha256Hex("live").slice(0, 12)}): run 'eris doctrine pull'`]);
   });
+
+  // admits: integration: callers rebuilding --expect without listing comments need every gate row (named, floor-derived, missing as '-', forbidden, auto-recorded doctrine skip) to emit its real comment id while leaving meta rows and default 3-column output unchanged.
+  it("appends receipt comment ids with --ids while keeping default output 3-column and meta rows unchanged", async () => {
+    const fgId = put(receipt({ gate: "final-gates", user_impact: "U1", artifact: { _tag: "file", path: "/nowhere/plan.md", sha256: sha, copy } }), "v2", "c-fg");
+    const rpId = put(receipt({ gate: "revert-path", artifact: { _tag: "file", path: "/nowhere/plan.md", sha256: sha, copy } }), "v2", "c-rp");
+    const forbidId = put(receipt({ gate: "remediate-launch", artifact: { _tag: "file", path: "/nowhere/plan.md", sha256: sha, copy } }), "v2", "c-forbid");
+
+    const file = join(home, "doctrine.md");
+    writeFileSync(file, "active: fast\n\n## fast\n\nThe fast posture.\n\n```yaml\npolicy:\n  gates:\n    sdk-check: off\n    e2e: once-at-end\n```\n");
+    const profiles = join(home, "profiles.yaml");
+    writeFileSync(profiles, "full: { require: [final-gates, missing-gate, sdk-check, e2e], forbid: [remediate-launch] }\n");
+
+    // Default without --ids keeps 3-column TSV output.
+    const plain = await gate(["check", "--issue", ISSUE, "--gates", "final-gates"]);
+    expect(plain).toMatchObject({ code: 0, out: `final-gates\tpass\tPASS\nrevert-path\tpass\tPASS\n@floor\tpass\tU1\n@door\t${AUTO}\tU1\n@asks\tclear\t0\n` });
+
+    // --ids on --profile surfaces real IDs (including auto-recorded doctrine skip and floor rows), '-' when absent, and keeps @-rows at 3 columns.
+    const withIds = await gate(["check", "--issue", ISSUE, "--profile", "full", "--profiles", profiles, "--doctrine", file, "--ids"]);
+    expect(withIds.code).toBe(3);
+    const lines = withIds.out.trim().split("\n");
+    const sdkSkip = posts().find((p) => p.receipt.gate === "sdk-check");
+    expect(sdkSkip).toBeDefined();
+    expect(lines).toEqual([
+      `final-gates\tpass\tPASS\t${fgId}`,
+      "missing-gate\tmissing\t-\t-",
+      `sdk-check\tskipped\tSKIPPED\t${sdkSkip!.comment_id}`,
+      "e2e\tmissing\t-\t-",
+      `remediate-launch\tforbidden\tPASS\t${forbidId}`,
+      `revert-path\tpass\tPASS\t${rpId}`,
+      "@floor\tpass\tU1",
+      `@door\t${AUTO}\tU1`,
+      "@asks\tclear\t0",
+    ]);
+
+    // Dry-run mode writes no receipt, and deferred once-at-end (without final-gates) also reports '-'.
+    const dryProfiles = join(home, "dry-profiles.yaml");
+    writeFileSync(dryProfiles, "dry: [sdk-check, e2e]\n");
+    const dryIds = await gate(["check", "--issue", "ABC-9", "--profile", "dry", "--profiles", dryProfiles, "--doctrine", file, "--dry-run", "--ids"]);
+    expect(dryIds).toMatchObject({ code: 0, out: "sdk-check\tskipped\tdoctrine fast sets gates.sdk-check: off\t-\ne2e\tdeferred\t-\t-\n" });
+  });
+
+  // admits: integration: proves the 4th column of --ids stdout rebuilds --expect verbatim and succeeds across store read lag.
+  it("rebuilds --expect from --ids output and passes across read lag", async () => {
+    put(receipt({ gate: "plan-review", artifact: { _tag: "file", path: "/nowhere/plan.md", sha256: sha, copy } }), "v2", "c-pr-old");
+    const latestPr = put(receipt({ gate: "plan-review", artifact: { _tag: "file", path: "/nowhere/plan.md", sha256: sha, copy } }), "v2", "c-pr-new");
+    const fgId = put(receipt({ gate: "final-gates", user_impact: "U1", artifact: { _tag: "file", path: "/nowhere/plan.md", sha256: sha, copy } }), "v2", "c-fg");
+    const rpId = put(receipt({ gate: "revert-path", artifact: { _tag: "file", path: "/nowhere/plan.md", sha256: sha, copy } }), "v2", "c-rp");
+
+    const listed = await gate(["check", "--issue", ISSUE, "--gates", "plan-review,final-gates,unrecorded", "--ids"]);
+    expect(listed.code).toBe(3);
+    const rebuilt = listed.out
+      .trim()
+      .split("\n")
+      .filter((l) => !l.startsWith("@") && !l.startsWith("burden\t"))
+      .map((l) => l.split("\t")[3])
+      .filter((id): id is string => id !== undefined && id !== "-");
+    expect(rebuilt).toEqual([latestPr, fgId, rpId]);
+
+    // Simulate one lagged empty listing before returning the full set.
+    let reads = 0;
+    override["GET /v1/gates/receipts"] = () => (reads++ === 0 ? Response.json({ issue: ISSUE, receipts: [], invalid: 0, contract_version: "gates-contract/v1" }) : undefined);
+    const checked = await gate(["check", "--issue", ISSUE, "--gates", "plan-review,final-gates", "--expect", rebuilt.join(",")]);
+    expect({ code: checked.code, reads }).toEqual({ code: 0, reads: 2 });
+  });
+
+  // admits: algorithmic: --unlock emits its own row shape outside checkGates; runCheck must fail closed with gate-usage rather than silently ignoring --ids.
+  it("refuses --ids combined with --unlock", async () => {
+    const r = await gate(["check", "--issue", ISSUE, "--unlock", "merge", "--ids"]);
+    expect(r.code).toBe(1);
+    expect(r.err).toContain("slug: gate-usage");
+    expect(r.err).toContain("--ids cannot be used with --unlock");
+    expect(seen).toEqual([]);
+  });
 });
 
 describe("profiles and doctrine", () => {
@@ -366,6 +462,18 @@ describe("profiles and doctrine", () => {
     put(receipt({ gate: "remediate-launch" }));
     const forbidden = await gate(["check", "--issue", ISSUE, "--profile", "guarded", "--profiles", profiles]);
     expect({ code: forbidden.code, out: forbidden.out }).toEqual({ code: 3, out: "plan-review\tskipped\tSKIPPED\nremediate-launch\tforbidden\tPASS\n" });
+  });
+
+  // admits: integration: under --profile --dry-run, define-future in a git checkout with no root eris.yaml must print its repo:no-eris-yaml skip reason and record no receipt; observed at stdout, exit code and POST log.
+  it("observes the define-future repo:no-eris-yaml skip under --profile --dry-run without writing", async () => {
+    const repo = checkout("acme/no-eris", { "README.md": "hi\n" });
+    const file = join(home, "doctrine.md");
+    writeFileSync(file, doctrine("    define-future: on"));
+    const profiles = join(home, "profiles.yaml");
+    writeFileSync(profiles, "target: [define-future]\n");
+    const dry = await gate(["check", "--issue", ISSUE, "--profile", "target", "--profiles", profiles, "--doctrine", file, "--dry-run"], { cwd: repo });
+    expect({ code: dry.code, out: dry.out }).toEqual({ code: 0, out: `define-future\tskipped\trepo ${basename(repo)} has no root eris.yaml (no eris estate)\n` });
+    expect(posts()).toEqual([]);
   });
 
   // admits: boundary-io: a doctrine-shaped grant the doctrine does not bear out must be refused before anything is sent, and a human grant recorded as given; observed at the slug and the POST body.

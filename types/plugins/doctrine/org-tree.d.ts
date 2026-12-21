@@ -28,6 +28,7 @@ export declare const DoctrineManifest: Schema.Struct<{
     readonly org: Schema.String;
     readonly bundle_sha: Schema.String;
     readonly settings: Schema.Struct<{
+        readonly approval_ttl_seconds: Schema.optionalKey<Schema.Number>;
         readonly skills_repo: Schema.optionalKey<Schema.String>;
         readonly staleness: Schema.Literals<readonly ["soft", "hard"]>;
         readonly ci: Schema.Struct<{
@@ -36,7 +37,6 @@ export declare const DoctrineManifest: Schema.Struct<{
             readonly bot_allowlist: Schema.$Array<Schema.String>;
         }>;
         readonly spend_cap_calls: Schema.optionalKey<Schema.Number>;
-        readonly approval_ttl_seconds: Schema.optionalKey<Schema.Number>;
     }>;
     /** Each materialized file's sha256, by its path relative to the tree. */
     readonly files: Schema.$Record<Schema.String, Schema.String>;

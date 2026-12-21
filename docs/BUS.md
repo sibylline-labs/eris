@@ -223,8 +223,9 @@ terms, which `eris bus run` applies before it pushes anything:
 
 Fields are `type`, `action`, `actor_trust` and the facts `comment_kind`,
 `gate_verdict`, `state_type`, `from_state_type`, `changed`, `merged`, `draft`,
-`blocking`, `conclusion`, `review_state`, `status`, `door`, `via` (written
-`facts.<name>`; the bare name is accepted). A field or value outside
+`blocking`, `conclusion`, `review_state`, `review_request`, `status`, `door`,
+`via`, `exported`, `has_pr` (written `facts.<name>`; the bare name is
+accepted). A field or value outside
 `bus-envelope@1`'s vocabularies is refused (exit 2), so a typo never filters
 nothing. Each term is stored in its canonical form, which `status` lists beside
 the subjects and `unwatch <term>` removes.

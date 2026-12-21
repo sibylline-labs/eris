@@ -150,6 +150,8 @@ export interface ProxyInput {
   readonly registry?: ProxyRegistry;
   /** A TPM's child deadline and how often it is looked at; absent, the doctrine's `policy.tpm.child_stall_minutes` and `STALL_TICK_MS`. */
   readonly stall?: { readonly afterMs: number; readonly tickMs: number; readonly checkMs: number };
+  /** How long a message the runtime started itself may stay silent before it counts as ended; absent, `UNPROMPTED_IDLE_MS`. */
+  readonly unpromptedIdleMs?: number;
   /** Sees every line each way, as it was sent. */
   readonly trace: (direction: "host>eris" | "eris>runtime" | "runtime>eris" | "eris>host", line: string) => void;
 }
@@ -200,6 +202,8 @@ interface Session {
   dropped: number;
   /** A host prompt or one of the proxy's own is running. */
   inTurn: boolean;
+  /** Counts the runtime's own messages and host prompts, so an idle timer knows whether it is still the latest. */
+  idleGen: number;
   /** A TPM's children owed a report, and how long each may stay silent. */
   readonly watch: StallWatch;
   stallMs: number;
@@ -242,6 +246,7 @@ const newSession = (cwd: string, servers: ReadonlyArray<string>, role: AcpRole):
   reviewed: false,
   dropped: 0,
   inTurn: false,
+  idleGen: 0,
   watch: new StallWatch(),
   stallMs: effectiveTpmPolicy(null).child_stall_minutes * 60_000,
   attended: false,
@@ -251,6 +256,8 @@ const newSession = (cwd: string, servers: ReadonlyArray<string>, role: AcpRole):
 
 /** How much of a turn's text is kept to look for a check that breaks quiet. */
 const SAID_MAX = 64_000;
+/** How long the runtime's own message may stay silent before it counts as ended. */
+const UNPROMPTED_IDLE_MS = 400;
 
 const okOr = <A, E>(r: Result.Result<A, E>): A | null => (Result.isFailure(r) ? null : r.success);
 /** The id of a request too long to read, from its first bytes. */
@@ -279,6 +286,7 @@ export const runProxy = fn("Acp.proxy")(function* (io: ProxyInput) {
   let nextOwn = 1;
   let hostForms = false;
   let runtimeDirs = false;
+  const services = yield* Effect.context<never>();
 
   const hostLine = (line: string): void => {
     io.trace("eris>host", line);
@@ -403,7 +411,9 @@ export const runProxy = fn("Acp.proxy")(function* (io: ProxyInput) {
     const reports = childReports(raw);
     const report = reports[0] ?? null;
     if (io.role === "tpm") s.watch.reported(reports, Date.now());
-    s.loud = report === null || report.kind === "result" ? null : `${report.name} ${report.kind === "error" ? "stopped with an error" : "waits on the user"}`;
+    // Reports that finish together arrive as one prompt: an error or a question in any of them must notify.
+    const urgent = reports.find((r) => r.kind !== "result");
+    s.loud = urgent === undefined ? null : `${urgent.name} ${urgent.kind === "error" ? "stopped with an error" : "waits on the user"}`;
     const models = modelOption(s.options)?.options.map((o) => o.value) ?? [];
     // A child's report is the worker's text, not the operator's: nothing in it routes this session.
     const words = report === null ? operatorText(params) : "";
@@ -478,7 +488,7 @@ export const runProxy = fn("Acp.proxy")(function* (io: ProxyInput) {
 
   /** Run a host prompt with its session marked busy from before its policy is read, so no stall check starts under it. */
   const turn = fn("Acp.turn")(function* (frame: JsonRpcRequest, params: PromptParams, line: string, s: Session | undefined) {
-    if (s !== undefined) s.inTurn = true;
+    if (s !== undefined) (s.inTurn = true, s.idleGen++);
     yield* prompt(frame, params, line);
     if (s !== undefined && !asked.has(frame.id)) s.inTurn = false;
   });
@@ -597,12 +607,51 @@ export const runProxy = fn("Acp.proxy")(function* (io: ProxyInput) {
     s.findings.push(...got.findings);
     if (got.reviewed) s.reviewed = true;
     if (got.quiet) s.quiet = true;
+    if (s.inTurn) return;
+    if (end) return unprompted(sessionId, s);
+    if (!s.quiet && s.doors.length === 0 && s.choices.length === 0) return;
+    // The runtime sends no end-of-message frame outside a prompt: a message that goes silent has ended.
+    const gen = ++s.idleGen;
+    Effect.runForkWith(services)(
+      Effect.sleep(io.unpromptedIdleMs ?? UNPROMPTED_IDLE_MS).pipe(
+        Effect.map(() => {
+          if (s.idleGen === gen && !s.inTurn) release(sessionId, s, s.filter.flush(), true);
+        }),
+      ),
+    );
+  };
+  /**
+   * A message the runtime began on its own (a background job ended after the turn) has no host prompt and no
+   * end-of-turn frame: its message end stands in for one, so the quiet marker is put back and a door or choice is asked.
+   */
+  const unprompted = (sessionId: string, s: Session): void => {
+    if (!s.quiet && s.doors.length === 0 && s.choices.length === 0) return;
+    if (s.doors.length > 0 || s.choices.length > 0) {
+      s.inTurn = true;
+      s.loud = null;
+      s.quiet = false;
+      const round = doorLoop(sessionId, s, { jsonrpc: "2.0", id: "eris:unprompted", result: {} }).pipe(
+        Effect.map((last) => endQuiet(sessionId, s)),
+        Effect.ensuring(Effect.sync(() => { s.inTurn = false; })),
+      );
+      Effect.runForkWith(services)(round);
+      return;
+    }
+    s.quiet = false;
+    if (s.loud === null) say(sessionId, s, `\n\n${endMarker(s)}\n`);
   };
   const say = (sessionId: string, s: Session, text: string): void => update(sessionId, { ...s.lastChunk, sessionUpdate: "agent_message_chunk", content: { type: "text", text } });
 
   /** The end of a host prompt's turn: the quiet marker back when the turn may end quietly, then the answer. */
   const endTurn = (req: JsonRpcRequest, sessionId: string, s: Session, frame: JsonRpcSuccess | JsonRpcFailure): void => {
     s.inTurn = false;
+    endQuiet(sessionId, s);
+    if ("error" in frame) return refuse(req.id, frame.error.code, frame.error.message);
+    answer(req.id, frame.result);
+  };
+
+  /** The end of a turn with nobody to answer: the quiet marker back when it may end quietly. */
+  const endQuiet = (sessionId: string, s: Session): void => {
     const listens = s.attended && s.watch.started && !s.said.includes(WAITING_MARKER);
     if ((s.quiet || listens) && s.loud === null && io.role === "tpm") {
       const breaker = breakerIn(s.said);
@@ -613,8 +662,6 @@ export const runProxy = fn("Acp.proxy")(function* (io: ProxyInput) {
     }
     if (s.loud === null && (s.quiet || listens)) say(sessionId, s, `\n\n${endMarker(s)}\n`);
     s.quiet = false;
-    if ("error" in frame) return refuse(req.id, frame.error.code, frame.error.message);
-    answer(req.id, frame.result);
   };
 
   /** The marker a turn that may end quietly ends on: waiting while a child is owed a report, so the worker hears a stall check. */
@@ -673,6 +720,10 @@ export const runProxy = fn("Acp.proxy")(function* (io: ProxyInput) {
 
   /** Ask the host about each door and choice the turn named, tell the agent the answer, and end the host's prompt. */
   const doorRound = fn("Acp.doorRound")(function* (req: JsonRpcRequest, sessionId: string, s: Session, first: JsonRpcSuccess | JsonRpcFailure) {
+    endTurn(req, sessionId, s, yield* doorLoop(sessionId, s, first));
+  });
+
+  const doorLoop = fn("Acp.doorLoop")(function* (sessionId: string, s: Session, first: JsonRpcSuccess | JsonRpcFailure) {
     let last = first;
     for (let n = 0; !("error" in last) && (s.doors.length > 0 || s.choices.length > 0); n++) {
       if (s.doors.length === 0) {
@@ -697,7 +748,7 @@ export const runProxy = fn("Acp.proxy")(function* (io: ProxyInput) {
       const recorded = decision !== "approved" ? "" : io.signedIn ? yield* io.recordDoor(door, s.cwd) : "Nobody is signed in to eris here, so no door-signoff receipt was recorded.";
       last = yield* ownPrompt(sessionId, followUp(door, decision, recorded));
     }
-    endTurn(req, sessionId, s, last);
+    return last;
   });
 
   /** Put each choice the turn named to the host, or the chat; the agent's follow-up prompt text, or null when none was asked. */

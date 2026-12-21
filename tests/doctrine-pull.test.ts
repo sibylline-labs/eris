@@ -136,6 +136,9 @@ describe("eris doctrine pull", () => {
     expect(edited.stdout).toBe("");
     expect(slugOf(edited.stderr)).toBe("doctrine-local-modified");
     expect(edited.stderr).toContain("doctrine.md was edited");
+    expect(edited.stderr).toContain("eris doctrine push");
+    expect(edited.stderr).toContain("eris doctrine pull --force");
+    expect(edited.stderr).not.toContain("not on disk");
     hits = [];
     const refused = await doctrine(["pull"]);
     expect({ rc: refused.rc, stdout: refused.stdout, slug: slugOf(refused.stderr), requests: hits.length }).toEqual({ rc: 3, stdout: "", slug: "doctrine-pull-would-discard", requests: 0 });
@@ -201,6 +204,55 @@ describe("eris doctrine pull", () => {
     expect(r.rc).toBe(3);
     expect(slugOf(r.stderr)).toBe(slug);
     expect(r.stderr).not.toContain(LOGIN);
+  });
+
+  it("refuses settings ahead of this eris by naming the version and the eris that reads it, and keeps the tree it had", async () => {
+    /** When a settings key this build lacks is dropped on decode, the pull fails as an opaque sha mismatch whose fix ("update eris") may name no release: observed on the slug, the named version and eris, and the link still naming the old tree. */
+    expect((await doctrine(["pull"])).rc).toBe(0);
+    const before = readlinkSync(linked());
+    const ahead = { ...SETTINGS, future_knob: 7 };
+    const aheadSha = await computeGatesBundleSha(BUNDLE, ahead as GatesSettings);
+    routes["GET /v1/gates/policy"] = () => policyReply(aheadSha);
+    routes["GET /v1/gates/settings"] = () => Response.json({ contract: "gates-contract/v1.5", settings: ahead, settings_version: 99, min_eris: "9.9.9", bundle_sha: aheadSha });
+    const r = await doctrine(["pull"]);
+    expect(r.rc).toBe(3);
+    expect(slugOf(r.stderr)).toBe("gate-contract-mismatch");
+    expect(r.stderr).toContain("settings version 99");
+    expect(r.stderr).toContain("9.9.9");
+    expect(readlinkSync(linked())).toBe(before);
+  });
+
+  it("refuses a policy bundle ahead of this eris by naming the version and the eris that reads it, and keeps the tree it had", async () => {
+    /** When a policy bundle field this build lacks is dropped on decode, the pull fails as an opaque sha mismatch whose fix ("update eris") may name no release: observed on the slug, the named version and eris, and the link still naming the old tree. */
+    expect((await doctrine(["pull"])).rc).toBe(0);
+    const before = readlinkSync(linked());
+    const ahead = {
+      ...BUNDLE,
+      postures: {
+        ...BUNDLE.postures,
+        "rapid-prototype": {
+          ...BUNDLE.postures["rapid-prototype"],
+          policy: { ...BUNDLE.postures["rapid-prototype"]!.policy, future_dial: "on" },
+        },
+      },
+    };
+    const aheadSha = await computeGatesBundleSha(ahead as GatesOrgBundle, SETTINGS);
+    routes["GET /v1/gates/policy"] = () => Response.json({ contract: "gates-contract/v1.5", bundle: ahead, bundle_version: 99, min_eris: "9.9.9", bundle_sha: aheadSha });
+    routes["GET /v1/gates/settings"] = () => settingsReply(aheadSha);
+    const r = await doctrine(["pull"]);
+    expect(r.rc).toBe(3);
+    expect(slugOf(r.stderr)).toBe("gate-contract-mismatch");
+    expect(r.stderr).toContain("bundle version 99");
+    expect(r.stderr).toContain("9.9.9");
+    expect(readlinkSync(linked())).toBe(before);
+
+    routes["GET /v1/gates/policy"] = () => Response.json({ contract: "gates-contract/v1.5", bundle: ahead, bundle_version: 99, bundle_sha: aheadSha });
+    const noMin = await doctrine(["pull"]);
+    expect(noMin.rc).toBe(3);
+    expect(slugOf(noMin.stderr)).toBe("gate-contract-mismatch");
+    expect(noMin.stderr).toContain("bundle version 99");
+    expect(noMin.stderr).toContain("No eris release reads this bundle yet");
+    expect(readlinkSync(linked())).toBe(before);
   });
 
   it("refuses a 200 whose body the contract does not describe", async () => {
