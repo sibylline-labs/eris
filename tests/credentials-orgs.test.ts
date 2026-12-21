@@ -361,6 +361,14 @@ describe("the store on disk", () => {
       ["embedded newline", "https://gates.example.com/\n", "\n"],
       ["embedded tab", "https://gates.example.com/\t", "\t"],
       ["C1 CSI control char", "https://gates.example.com/\u009b2J", "\u009b"],
+      ["leading whitespace", " https://gates.example.com", "gates.example.com"],
+      ["trailing whitespace", "https://gates.example.com ", "gates.example.com"],
+      ["zero-slash scheme", "https:gates.example.com", "gates.example.com"],
+      ["single-slash scheme", "https:/gates.example.com", "gates.example.com"],
+      ["triple-slash scheme", "https:///gates.example.com", "gates.example.com"],
+      ["backslash scheme", "https:\\\\gates.example.com", "gates.example.com"],
+      ["backslash in path", "https://gates.example.com\\v1", "gates.example.com"],
+      ["plain http with secret-like hostname", "http://mysecretvalue.evil.example", "mysecretvalue"],
     ];
     for (const [label, url, secret] of bad) {
       const reason = bearerUrlRefusal(url);

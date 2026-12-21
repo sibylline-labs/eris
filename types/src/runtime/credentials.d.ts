@@ -143,7 +143,7 @@ export type OrgSelection = {
     readonly source: "default";
 };
 export type OrgSlug = "org-not-signed-in" | "org-selector-invalid" | "org-token-mismatch";
-/** Why the bearer may not be sent to `url` (cleartext, non-URL, embedded userinfo, query string, fragment, or control characters), or `null` when it may. */
+/** Why the bearer may not be sent to `url` (cleartext, non-URL, non-canonical slashes/whitespace, embedded userinfo, query string, fragment, or control characters), or `null` when it may. */
 export declare function bearerUrlRefusal(url: string, label?: string): string | null;
 /** The exit a failure slug carries: a signed-out machine is 3 in every verb, anything else a plain failure, 1. */
 export declare function exitForSlug(slug: string): 1 | 3;

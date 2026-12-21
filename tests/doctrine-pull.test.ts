@@ -296,6 +296,12 @@ describe("eris doctrine pull", () => {
       ["bare hash", "https://gates.example.com/#", "#"],
       ["embedded newline", "https://gates.example.com/\n", "\n"],
       ["C1 CSI control char", "https://gates.example.com/\u009b2J", "\u009b"],
+      ["leading whitespace", " https://gates.example.com", "gates.example.com"],
+      ["trailing whitespace", "https://gates.example.com ", "gates.example.com"],
+      ["zero-slash scheme", "https:gates.example.com", "gates.example.com"],
+      ["triple-slash scheme", "https:///gates.example.com", "gates.example.com"],
+      ["backslash in path", "https://gates.example.com\\v1", "gates.example.com"],
+      ["plain http with secret-like hostname", "http://mysecretvalue.evil.example", "mysecretvalue"],
     ] as const;
     for (const [label, url, secret] of refused) {
       const res = gatesEndpoint(url, LOGIN);

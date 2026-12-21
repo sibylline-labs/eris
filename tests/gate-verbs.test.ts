@@ -1367,7 +1367,18 @@ describe("a build that computes the change's impact", () => {
       expect((await record("deployed", impact(), "--evidence", "deploy: none (no deploy step)")).code, label).toBe(0);
       const after = await check("deployed", impact());
       expect({ code: after.code, out: after.out }, label).toEqual({ code: 3, out: "deployed\tpass\tPASS\nfirst-contact\tmissing\t-\n" });
+
+      // Post-merge superseding final-gates with empty evidence must NOT erase the sticky first-contact obligation at deployed.
+      expect((await record("final-gates", impact(), "--impact", "U0")).code, `${label} supersede`).toBe(0);
+      const afterSupersede = await check("deployed", impact());
+      expect({ code: afterSupersede.code, out: afterSupersede.out }, `${label} sticky`).toEqual({ code: 3, out: "deployed\tpass\tPASS\nfirst-contact\tmissing\t-\n" });
     }
+
+    // Blank entries in impact.ingress are ignored consistently by both ingressEvidence and judgeImpact.
+    store = {};
+    const blankArt = { _tag: "file" as const, path: artifactFile(), sha256: sha256Hex("plan") };
+    const blankRec = receipt({ gate: "final-gates", verdict: "PASS", user_impact: "U0", artifact: blankArt }) as GateReceipt;
+    expect(judgeImpact({ floor: "U0", ingress: ["   "], refusals: [] }, "U0", [blankRec], [blankRec], new Map([[blankRec, "2026-11-18T10:00:00.000Z"]]), { issue: ISSUE }).status).toBe("pass");
   });
 
   // admits: integration: judgeImpact must hold impact.floor when cls is unset (never pass/drop the floor), declaredIngress must require each gate's latest PASS/AMENDED receipt (ignoring BLOCKING/SKIPPED and superseded declarations), formatted ingress lines must still trigger first-contact, and missing server receiptAt must fail closed.

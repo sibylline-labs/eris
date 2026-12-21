@@ -314,9 +314,10 @@ function hasRawUserinfo(raw: string): boolean {
   return authority.includes("@");
 }
 
-/** Why the bearer may not be sent to `url` (cleartext, non-URL, embedded userinfo, query string, fragment, or control characters), or `null` when it may. */
+/** Why the bearer may not be sent to `url` (cleartext, non-URL, non-canonical slashes/whitespace, embedded userinfo, query string, fragment, or control characters), or `null` when it may. */
 export function bearerUrlRefusal(url: string, label = "the eris login URL"): string | null {
   if (URL_CONTROL_RE.test(url)) return `${label} contains control characters, so the token is not sent`;
+  if (url !== url.trim()) return `${label} has leading or trailing whitespace, so the token is not sent`;
   let parsed: URL;
   try {
     parsed = new URL(url);
@@ -325,11 +326,14 @@ export function bearerUrlRefusal(url: string, label = "the eris login URL"): str
   }
   if (!(parsed.protocol === "https:" || (parsed.protocol === "http:" && LOOPBACK_HOSTS.has(parsed.hostname)))) {
     return parsed.protocol === "http:"
-      ? `${label} is plain http on ${parsed.hostname}, which is not a loopback host, so the token is not sent in cleartext`
+      ? `${label} is plain http on a non-loopback host, so the token is not sent in cleartext`
       : `${label}'s scheme is ${parsed.protocol}; the token goes only to https, or http on localhost, 127.0.0.1 or [::1]`;
   }
   if (parsed.username !== "" || parsed.password !== "" || hasRawUserinfo(url)) {
     return `${label} carries embedded userinfo, so the token is not sent`;
+  }
+  if (url.includes("\\") || !/^https?:\/\/[^/\\]/i.test(url)) {
+    return `${label} must start with https:// (or http:// on loopback) with no backslashes, so the token is not sent`;
   }
   if (parsed.search !== "" || url.includes("?")) {
     return `${label} carries a query string, so the token is not sent`;

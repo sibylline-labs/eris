@@ -160,6 +160,7 @@ export function gatesEndpoint(url: string, token: string, opts: GatesEndpointOpt
   const refuse = (what: string) =>
     fail(failure("login-url-refused", what, "Set ERIS_YAKS_URL to the gateway's https URL (http only for localhost, 127.0.0.1 or [::1]), or run eris login again."));
   if (URL_CONTROL_RE.test(url)) return refuse("the eris login URL contains control characters, so the token is not sent");
+  if (url !== url.trim()) return refuse("the eris login URL has leading or trailing whitespace, so the token is not sent");
   let parsed: URL | null;
   try {
     parsed = new URL(url);
@@ -170,12 +171,15 @@ export function gatesEndpoint(url: string, token: string, opts: GatesEndpointOpt
   if (!(parsed.protocol === "https:" || (parsed.protocol === "http:" && LOOPBACK_HOSTS.has(parsed.hostname)))) {
     return refuse(
       parsed.protocol === "http:"
-        ? `the eris login URL is plain http on ${parsed.hostname}, which is not a loopback host, so the token is not sent in cleartext`
+        ? "the eris login URL is plain http on a non-loopback host, so the token is not sent in cleartext"
         : `the eris login URL's scheme is ${parsed.protocol}; the token goes only to https, or http on localhost, 127.0.0.1 or [::1]`,
     );
   }
   if (parsed.username !== "" || parsed.password !== "" || hasRawUserinfo(url)) {
     return refuse("the eris login URL carries embedded userinfo, so the token is not sent");
+  }
+  if (url.includes("\\") || !/^https?:\/\/[^/\\]/i.test(url)) {
+    return refuse("the eris login URL must start with https:// (or http:// on loopback) with no backslashes, so the token is not sent");
   }
   if (parsed.search !== "" || url.includes("?")) {
     return refuse("the eris login URL carries a query string, so the token is not sent");
@@ -1291,29 +1295,73 @@ export async function getIssue(ep: GatesEndpoint, key: string): Promise<Outcome<
   return d.ok ? succeed(issueState(d.value.issue)) : d;
 }
 
-const TOKEN_MIN_CHECK_LEN = 12;
+const TOKEN_WINDOW_LEN = 10;
+const TOKEN_EXACT_MIN_LEN = 8;
+const STRIP_HOLDER_SEP = /[._:-]/g;
 
-/** Whether `text` reflects `token` (when at least 12 chars), its 43-char secret suffix, or its post-`_` secret segment (at least 16 chars). */
-function containsEndpointBearer(text: string, token: string): boolean {
-  if (token.length >= TOKEN_MIN_CHECK_LEN && text.includes(token)) return true;
-  if (token.length >= MANDATE_SECRET_LEN && text.includes(token.slice(-MANDATE_SECRET_LEN))) return true;
-  const lastUnderscore = token.lastIndexOf("_");
-  if (lastUnderscore !== -1) {
-    const tail = token.slice(lastUnderscore + 1);
-    if (tail.length >= 16 && text.includes(tail)) return true;
+/** Extract the secret material from `token` (after `<prefix>_<org>_` or known single-prefix tokens, else `token` itself). */
+function endpointTokenSecrets(token: string): string[] {
+  if (token === "") return [];
+  const out: string[] = [];
+  const orgSecret = /^(?:sib|mnd|obl)_[0-9A-HJKMNP-TV-Z]{26}_(.+)$/i.exec(token);
+  if (orgSecret !== null && orgSecret[1] !== undefined && orgSecret[1].length > 0) {
+    out.push(orgSecret[1]);
+  } else {
+    const prefixed = /^(?:mct|ghp|gho|ghu|ghs|ghr|npm|lin_api)_(.+)$/i.exec(token);
+    if (prefixed !== null && prefixed[1] !== undefined && prefixed[1].length > 0) out.push(prefixed[1]);
+    else out.push(token);
+  }
+  if (token.length >= MANDATE_SECRET_LEN) {
+    const tail43 = token.slice(-MANDATE_SECRET_LEN);
+    if (!out.includes(tail43)) out.push(tail43);
+  }
+  return out;
+}
+
+/** Whether `haystack` reflects any 10-char sliding window of `secret` (or exact match when `secret` is 8..9 chars). */
+function containsSecretWindow(haystack: string, secret: string): boolean {
+  if (secret.length < TOKEN_EXACT_MIN_LEN) return false;
+  if (secret.length < TOKEN_WINDOW_LEN) return haystack.includes(secret);
+  for (let i = 0; i <= secret.length - TOKEN_WINDOW_LEN; i++) {
+    if (haystack.includes(secret.slice(i, i + TOKEN_WINDOW_LEN))) return true;
   }
   return false;
 }
 
-/** Whether any validated claim-holder field (individually or concatenated) reflects the request's endpoint bearer or its secret suffix. */
+/** Whether any validated claim-holder field (individually, separator-stripped, or concatenated in any field order) reflects `token` or any 10-char window of its secret body. */
 function holderReflectsBearer(holder: typeof LinearClaimHolder.Type, token: string): boolean {
-  const session = holder.session_id ?? "";
-  return (
-    containsEndpointBearer(holder.loop, token) ||
-    containsEndpointBearer(holder.runtime, token) ||
-    (session !== "" && containsEndpointBearer(session, token)) ||
-    containsEndpointBearer(`${holder.loop}${holder.runtime}${session}`, token)
-  );
+  if (token === "") return false;
+  const fields = [holder.loop, holder.runtime, ...(holder.session_id !== null ? [holder.session_id] : [])];
+  const stripped = fields.map((f) => f.replace(STRIP_HOLDER_SEP, ""));
+  const [a = "", b = "", c = ""] = stripped;
+  const haystacks = [
+    ...fields,
+    ...stripped,
+    `${a}${b}${c}`,
+    `${a}${c}${b}`,
+    `${b}${a}${c}`,
+    `${b}${c}${a}`,
+    `${c}${a}${b}`,
+    `${c}${b}${a}`,
+  ];
+  if (token.length >= TOKEN_EXACT_MIN_LEN) {
+    const cleanToken = token.replace(STRIP_HOLDER_SEP, "");
+    for (const h of haystacks) {
+      if (h.includes(token) || (cleanToken.length >= TOKEN_EXACT_MIN_LEN && h.includes(cleanToken))) return true;
+    }
+  }
+  const secrets: string[] = [];
+  for (const s of endpointTokenSecrets(token)) {
+    secrets.push(s);
+    const clean = s.replace(STRIP_HOLDER_SEP, "");
+    if (clean !== s && clean.length >= TOKEN_EXACT_MIN_LEN) secrets.push(clean);
+  }
+  for (const secret of secrets) {
+    for (const h of haystacks) {
+      if (containsSecretWindow(h, secret)) return true;
+    }
+  }
+  return false;
 }
 
 /** The 409's `fields.holder`, or null when the body carries none this client can read. */

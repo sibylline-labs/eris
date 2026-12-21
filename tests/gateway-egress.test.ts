@@ -146,6 +146,10 @@ describe("mandateRequestGateway origin guard", () => {
     "https://api.example/?q=1",
     "https://api.example/#frag",
     "https://api.example/\n",
+    " https://api.example",
+    "https:api.example",
+    "https:///api.example",
+    "https://api.example\\v1",
   ])("refuses %s with login-url-refused without calling fetch", async (badUrl) => {
     let called = false;
     const res = await Effect.runPromise(

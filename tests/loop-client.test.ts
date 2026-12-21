@@ -140,6 +140,9 @@ describe("the /v1/linear routes", () => {
     const secretSuffix = TOKEN.slice(-43);
     const fakeMandate = ["mnd", "01HZX3K5Q8W2N4R6T8V0Y2B4D6", "B".repeat(43)].join("_");
     const fakeGithub = ["ghp", "x".repeat(36)].join("_");
+    const fakeAws = ["AKIA", "0123456789AB"].join("");
+    const fakeSlack = ["xoxb", "1234567890-abcdef"].join("-");
+    const fakeLinear = ["lin", "api", "abcdef0123456789"].join("_");
     const valid = {
       loop: "one-shot",
       runtime: "opencode",
@@ -168,9 +171,15 @@ describe("the /v1/linear routes", () => {
       ["timezone-less expires_at", { ...valid, expires_at: "2026-11-17T15:00:00" }, "2026-11-17T15:00:00"],
       ["full sib_ bearer in session_id", { ...valid, session_id: TOKEN }, TOKEN],
       ["bare 43-char ep.token secret suffix in session_id", { ...valid, session_id: secretSuffix }, secretSuffix],
-      ["split ep.token secret across loop and runtime", { ...valid, loop: secretSuffix.slice(0, 22), runtime: secretSuffix.slice(22), session_id: null }, secretSuffix.slice(0, 22)],
+      ["42-of-43-char ep.token secret slice", { ...valid, session_id: secretSuffix.slice(0, 42) }, secretSuffix.slice(0, 42)],
+      ["pre-underscore segment of base64url secret", { ...valid, session_id: secretSuffix.slice(0, 20) }, secretSuffix.slice(0, 20)],
+      ["split ep.token secret with delimiter", { ...valid, loop: `${secretSuffix.slice(0, 22)}-`, runtime: secretSuffix.slice(22), session_id: null }, secretSuffix.slice(0, 22)],
+      ["split ep.token secret in reversed order", { ...valid, loop: secretSuffix.slice(22), runtime: secretSuffix.slice(0, 22), session_id: null }, secretSuffix.slice(22)],
       ["mnd_ bearer prefix in loop", { ...valid, loop: fakeMandate.slice(0, 40) }, fakeMandate.slice(0, 12)],
       ["ghp_ prefix in session_id", { ...valid, session_id: fakeGithub }, fakeGithub],
+      ["AKIA prefix in session_id", { ...valid, session_id: fakeAws }, fakeAws],
+      ["xoxb- prefix in session_id", { ...valid, session_id: fakeSlack }, fakeSlack],
+      ["lin_api_ prefix in session_id", { ...valid, session_id: fakeLinear }, fakeLinear],
       ["missing holder object", undefined, "undefined"],
     ];
 
@@ -184,6 +193,14 @@ describe("the /v1/linear routes", () => {
         expect(`${res.failure.what} ${res.failure.fix}`, label).not.toContain(forbidden);
       }
     }
+
+    // Non-sib 64-hex token prefix reflection is also caught by the 10-char sliding window.
+    const hexTok = "0123456789abcdef".repeat(4);
+    const hexEp = gatesEndpoint(`http://127.0.0.1:${server.port}`, hexTok);
+    if (!hexEp.ok) throw new Error(hexEp.failure.what);
+    routes["POST /v1/linear/issues/ABC-7/claim"] = () => problem(409, "issue_already_claimed", { fields: { holder: { ...valid, session_id: hexTok.slice(0, 42) } } });
+    const hexRes = await claimIssue(hexEp.value, "ABC-7", { claimId: "claim-0001", loop: "one-shot", runtime: "claude" });
+    expect(hexRes.ok ? "" : hexRes.failure.what).toBe("ABC-7 is already claimed by another loop (holder details omitted)");
   });
 });
 

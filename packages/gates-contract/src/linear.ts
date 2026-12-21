@@ -44,7 +44,8 @@ export const LinearClaimReply = Schema.Struct({ claim: LinearClaim, delegate_sta
 const CLAIM_HOLDER_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const CLAIM_HOLDER_SESSION_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 /** Credential prefixes refused in untrusted 409 holder strings before error interpolation. */
-const CLAIM_HOLDER_BEARER_RE = /(?:sib|mnd|mct|obl|ghp|gho|ghu|ghs|ghr)_|github_pat_|sk-ant-|sk-proj-/i;
+const CLAIM_HOLDER_BEARER_RE =
+  /(?:sib|mnd|mct|obl|ghp|gho|ghu|ghs|ghr|npm)_|github_pat_|sk-ant-|sk-proj-|sk_live_|sk_test_|lin_api_|xox[baprs]-|AKIA[0-9A-Z]{8}|sk-[A-Za-z0-9]{16}/i;
 
 const noBearerPrefix = Schema.makeFilter((s: string) => !CLAIM_HOLDER_BEARER_RE.test(s), {
   expected: "an identifier carrying no credential prefix",

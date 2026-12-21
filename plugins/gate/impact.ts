@@ -323,7 +323,7 @@ export function judgeImpact(
     });
   const under = floor !== undefined && (cls === undefined || (below(cls, floor) && !granted));
   const named = declaredIngress(scopedReceipts, receiptAt);
-  const undeclared = impact.ingress.map(oneLine).filter((door) => !named.has(door));
+  const undeclared = impact.ingress.map(oneLine).filter((door) => door !== "" && !named.has(door));
   return {
     status: refused.length > 0 ? "refused" : under ? "below" : undeclared.length > 0 ? "undeclared" : "pass",
     held: under ? floor : cls,
