@@ -1895,6 +1895,13 @@ The push check fetches nothing. When no local `origin/*` ref holds HEAD, it asks
 and compares only against tips this checkout already holds, so an origin it cannot reach within 60
 seconds, or a descendant tip this checkout lacks, also reads as not pushed.
 
+### gate-door-signoff-unauthorized
+
+`eris gate record door-signoff` with `--verdict PASS` or `AMENDED` was given no `--authorized` grant, or a
+grant that is not a human one (`doctrine:` and `repo:` grants never sign a door). `eris gate check` and
+`eris gate check --unlock` reject any passing `door-signoff` lacking a human grant, so recording it fails
+closed before uploading assets or posting anything. Pass `--authorized '<name> asked: <request>'`. Exit 3.
+
 ### gate-skip-unauthorized
 
 `eris gate skip` was given a grant that reads as a machine grant but does not hold: a `doctrine`
@@ -2171,7 +2178,8 @@ section, an `active:` that names no section, or a value that lowers the floor (a
 requirement list without its floor, `final-gates` or `user-impact` set `off`, a `lifts` class
 other than U0/U1, a U3 ceiling above its cap, a `signoff.waive` key). `eris doctrine check` prints one
 `<file>:<line>: <message>` line per problem on stderr before the block and nothing on stdout;
-`eris doctrine gates` names the first. From `eris doctrine effect`, a `before` or `after` value
+`eris doctrine gates`, `eris gate check` (including `--unlock` and non-profile checks), and `eris gate ci`
+name the first. From `eris doctrine effect`, a `before` or `after` value
 that does not decode as a `policy:` block. Fix each line named; the floor is
 [DOCTRINE.md](DOCTRINE.md#the-floor). Exit 3, never a default posture in its place.
 
@@ -2853,6 +2861,13 @@ See [MANDATE.md](MANDATE.md).
 expired (`request_expired`, 409). Nothing was minted. Exit status 3. Fix: run
 `eris mandate request` again and have the signer approve it before `expires_at`.
 See [MANDATE.md](MANDATE.md#request).
+
+### mandate-request-rejected
+
+`eris mandate request --wait`: the request was rejected by a signer
+(`request_rejected`, 409). Nothing was minted, and a rejected request cannot be
+signed or claimed. Exit status 3. Fix: run `eris mandate request` again if the
+mandate is still needed. See [MANDATE.md](MANDATE.md#request).
 
 ### mandate-request-timeout
 

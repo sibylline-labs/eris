@@ -47,7 +47,7 @@ import { ErisError } from "@sibylline-labs/hera/cli";
 import { type AcpRole } from "../../packages/gates-contract/src/index";
 import { type Duplex } from "../../src/cli/gateway";
 import { type SessionContext } from "./context";
-import { type Door } from "./doors";
+import { type Door, type DoorRecordResult } from "./doors";
 import { type PullRef, type ReviewScope } from "./pull-request";
 import type { PublishInput } from "./review";
 import { type Workspace } from "./tpm";
@@ -87,8 +87,8 @@ export interface ProxyInput {
     readonly signedIn: boolean;
     /** A TPM's repositories and the checkouts outside its folder. */
     readonly workspace: (cwd: string) => Effect.Effect<Workspace>;
-    /** Record `door-signoff` for a door the operator approved; the line to tell the agent. */
-    readonly recordDoor: (door: Door, cwd: string) => Effect.Effect<string>;
+    /** Record `door-signoff` for a door the operator approved; structured pass/fail and line to tell the agent. */
+    readonly recordDoor: (door: Door, cwd: string) => Effect.Effect<DoorRecordResult>;
     readonly reviewer: ProxyReviewer;
     readonly warn: (line: string) => void;
     readonly registry?: ProxyRegistry;
