@@ -591,6 +591,7 @@ async function runCheck(rows: GateRows, args: string[], ctx: VerbContext, defaul
       ...(fl["--head-sha"] !== undefined ? { headSha: fl["--head-sha"] } : {}),
       ...(unlockPr !== undefined ? { pr: Number(unlockPr) } : {}),
       registry: fl["--registry"] ?? ".claude/surfaces.yml",
+      registryExplicit: fl["--registry"] !== undefined,
       ...(fl["--target"] !== undefined ? { target: fl["--target"] } : {}),
       ...(fl["--effect-kind"] !== undefined ? { effectKind: fl["--effect-kind"] } : {}),
       expect: list(fl["--expect"]),

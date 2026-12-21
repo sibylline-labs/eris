@@ -24,7 +24,7 @@ import { GateFailure, stop, unwrap } from "./failure";
 import { changedPaths, type Git, liveGit, memoReads, mergeBase, originSlug, repoRoot } from "./git";
 import plugin, { type GateDefaults } from "./index";
 import { judgeMonotone } from "./monotone";
-import { matchSurfaces } from "./registry";
+import { matchSurfaces, surfacesInvalid } from "./registry";
 import { type StoreOptions, storeEndpoint } from "./store";
 import { checkUnlock, humanSignoff, registryAt } from "./unlock";
 
@@ -91,7 +91,7 @@ export async function getOnlyEndpoint(o: Omit<StoreOptions, "fetch" | "policySha
 }
 
 /** The surfaces leg: the PR's merge-base diff matched against the registry at its fork and at its head. */
-async function surfacesLeg(g: Git, cwd: string, registry: string, ev: PullRequestEvent, out: (l: string) => void): Promise<void> {
+async function surfacesLeg(g: Git, cwd: string, registry: string, registryExplicit: boolean, ev: PullRequestEvent, out: (l: string) => void): Promise<void> {
   const unresolved = (what: string): never => stop({ slug: "gate-unlock-unresolved", what, fix: "Check out the PR with fetch-depth: 0 so its base and head commits are present.", docs: "docs/ERRORS.md#gate-unlock-unresolved", exit: 3 });
   const top = await repoRoot(g, cwd);
   if (top === null) return unresolved(`${cwd} is not inside a git checkout`);
@@ -101,7 +101,12 @@ async function surfacesLeg(g: Git, cwd: string, registry: string, ev: PullReques
   // A commit range, never the worktree: a pull_request checkout is the merge commit.
   const changed = await changedPaths(g, top, `${fork}..${head.sha}`);
   if (changed === null) return unresolved("git could not list the PR's changes");
-  const sides = [await registryAt(g, top, fork, registry), await registryAt(g, top, head.sha, registry)];
+  const baseReg = await registryAt(g, top, fork, registry);
+  const headReg = await registryAt(g, top, head.sha, registry);
+  if (registryExplicit && baseReg === null && headReg === null) {
+    surfacesInvalid(registry, "does not exist at merge-base or head (explicit --registry must name a file)");
+  }
+  const sides = [baseReg, headReg];
   const hits = new Set(changed.filter((p) => p === registry));
   for (const reg of sides) if (reg !== null) for (const s of matchSurfaces(reg, changed)) for (const f of s.matched_files) hits.add(f);
   const sorted = [...hits].sort();
@@ -120,6 +125,7 @@ export async function runCi(args: string[], ctx: VerbContext, defaults: GateDefa
   const out = (l: string) => void ctx.stdout.write(`${l}\n`);
   const warn = (l: string) => void ctx.stderr.write(`${l}\n`);
   const registry = a.flags["--registry"] ?? ".claude/surfaces.yml";
+  const registryExplicit = a.flags["--registry"] !== undefined;
   const eventFile = a.flags["--event"] ?? ctx.env.GITHUB_EVENT_PATH ?? "";
   if (eventFile === "") eventInvalid("no --event and no GITHUB_EVENT_PATH: there is no pull_request event to read");
   let text: string;
@@ -151,7 +157,7 @@ export async function runCi(args: string[], ctx: VerbContext, defaults: GateDefa
   if (route.kind === "missing") return issueMissing(pr.head.ref, pr.title);
   if (route.kind === "untracked") {
     if (route.warn !== null) warn(route.warn);
-    await surfacesLeg(g, cwd, registry, ev, out);
+    await surfacesLeg(g, cwd, registry, registryExplicit, ev, out);
     out("@ci\tsurfaces\tpass");
     return 0;
   }
@@ -209,6 +215,7 @@ export async function runCi(args: string[], ctx: VerbContext, defaults: GateDefa
         cwd,
         base: pr.base.sha,
         registry,
+        registryExplicit,
         issue: route.key,
         g,
         out: (l) => out(`@monotone\t${l}`),
@@ -224,6 +231,7 @@ export async function runCi(args: string[], ctx: VerbContext, defaults: GateDefa
         ...(defaults.changeImpact !== undefined ? { changeImpact: defaults.changeImpact } : {}),
         headSha: pr.head.sha,
         registry,
+        registryExplicit,
         cwd,
         g,
         doctrine: { file: hostedName, read },

@@ -301,6 +301,7 @@ export function monotoneHandler(defaults: GateDefaults = {}, deps: GateDeps = {}
           {
             base: f["--base"]!,
             registry: f["--registry"] ?? ".claude/surfaces.yml",
+            registryExplicit: f["--registry"] !== undefined,
             ...(f["--issue"] !== undefined ? { issue: f["--issue"] } : {}),
             out: (l) => ctx.stdout.write(`${l}\n`),
             err: (l) => ctx.stderr.write(`${l}\n`),
