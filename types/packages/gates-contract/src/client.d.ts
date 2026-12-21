@@ -134,12 +134,14 @@ export type MandateHandle = string & {
 export declare function parseMandateHandle(raw: string): MandateHandle | null;
 /** The dash page that mints a policy-save approval. */
 export declare const GATES_APPROVE_URL = "https://dash.sibylline.group/gates/approve";
+/** A passkey approval handle, plain (`MandateHandle`) or `Redacted`, unwrapped only inside this client. */
+export type ApprovalMandateHandle = MandateHandle | Redacted.Redacted<MandateHandle> | Redacted.Redacted<string>;
 /** What a policy save sends beside the bundle: the base it was edited on, and an approval when the operator has one. */
 export interface PolicySave {
     /** The live bundle the edits were made on; `changed` is taken against it. */
     readonly base: GatesOrgBundle;
     /** Sent as the body's `mandate_handle`; the gateway spends it only on a save it would otherwise refuse as a widening. */
-    readonly mandateHandle?: MandateHandle | undefined;
+    readonly mandateHandle?: ApprovalMandateHandle | undefined;
 }
 /**
  * Save `bundle` as the org's policy (`PUT /v1/gates/policy`, `{ bundle, mandate_handle? }`). Sent once and
@@ -163,7 +165,7 @@ export declare function fetchPolicyHistory(ep: GatesEndpoint): Promise<Outcome<r
 export interface SettingsSave {
     /** The stored version the edit was made on; the gateway refuses the save (409) when a newer one exists. */
     readonly expectedVersion: number;
-    readonly mandateHandle?: MandateHandle | undefined;
+    readonly mandateHandle?: ApprovalMandateHandle | undefined;
 }
 /** The version a settings save made, and how the gateway judged it. */
 export interface SavedSettings {

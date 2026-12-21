@@ -13,7 +13,10 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import { join, resolve } from "node:path";
 import { computeGatesBundleSha, type GatesOrgBundle, type GatesSettings } from "eris/gates-contract";
 import { doctrineHandler } from "../plugins/doctrine/doctrine";
+import type { PullDeps } from "../plugins/doctrine/pull";
 import { CliExit } from "../src/cli/ts-verb";
+import { makeMandateFake, type MandateFake } from "./helpers/mandate-fake";
+import { mandateGatewayAnswer, mandateGatewayState, type MandateGatewayState } from "./helpers/mandate-gateway";
 
 setDefaultTimeout(60_000);
 
@@ -38,7 +41,10 @@ let server: ReturnType<typeof Bun.serve>;
 let versions: Stored[];
 let puts: { auth: string | null; body: Record<string, unknown> }[];
 let hits: string[];
-let putAnswer: Response | null;
+let putAnswer: ((body: Record<string, unknown>) => Response | null) | Response | null;
+let mandateFake: MandateFake | null;
+let mandateState: MandateGatewayState | null;
+let mandateRequestBodies: Record<string, unknown>[];
 
 const problem = (status: number, code: string) => Response.json({ type: "about:blank", status, code }, { status, headers: { "content-type": "application/problem+json" } });
 const latest = () => versions[versions.length - 1]!;
@@ -51,7 +57,7 @@ beforeAll(() => {
     hostname: "127.0.0.1",
     async fetch(req) {
       const url = new URL(req.url);
-      hits.push(`${req.method} ${url.pathname}`);
+      hits.push(`${req.method} ${url.pathname}${url.search}`);
       const contract = "gates-contract/v1.5";
       if (req.method === "GET" && url.pathname === "/v1/gates/policy") return Response.json({ contract, bundle: BUNDLE, bundle_sha: latest().bundle_sha });
       if (req.method === "GET" && url.pathname === "/v1/gates/settings") return Response.json({ contract, settings: latest().settings, bundle_sha: latest().bundle_sha });
@@ -61,10 +67,33 @@ beforeAll(() => {
       if (req.method === "PUT" && url.pathname === "/v1/gates/settings") {
         const body = (await req.json()) as { settings: GatesSettings; expected_version?: number; mandate_handle?: string };
         puts.push({ auth: req.headers.get("authorization"), body });
-        if (putAnswer !== null) return putAnswer;
+        const forced = typeof putAnswer === "function" ? putAnswer(body) : putAnswer;
+        if (forced !== null) return forced;
         const sha = await computeGatesBundleSha(BUNDLE, body.settings);
         versions.push({ version: latest().version + 1, settings: body.settings, bundle_sha: sha, auth_mode: body.mandate_handle === undefined ? "cli" : "mandate_passkey" });
         return Response.json({ contract, version: latest().version, bundle_sha: sha, saved_at: "2026-11-18T12:30:00.000Z", widened: body.mandate_handle !== undefined, reasons: body.mandate_handle !== undefined ? ["ci.untracked_prs loosened"] : [], auth_mode: latest().auth_mode });
+      }
+      if (url.pathname.startsWith("/v1/mandates") && mandateState !== null) {
+        const bodyText = req.method === "GET" || req.method === "HEAD" ? "" : await req.text();
+        if (req.method === "POST" && url.pathname === "/v1/mandates/requests") {
+          try {
+            mandateRequestBodies.push(JSON.parse(bodyText) as Record<string, unknown>);
+          } catch {
+            // malformed body handled by gateway answer
+          }
+        }
+        const headers: Record<string, string> = {};
+        req.headers.forEach((v, k) => (headers[k.toLowerCase()] = v));
+        const ans = await mandateGatewayAnswer(mandateState)({
+          method: req.method,
+          path: `${url.pathname}${url.search}`,
+          body: bodyText,
+          authorization: req.headers.get("authorization") ?? "",
+          contentType: req.headers.get("content-type") ?? "",
+          headers,
+        });
+        if (ans === null) return new Response(null, { status: 502 });
+        return new Response(ans.body ?? "", { status: ans.status, headers: ans.headers });
       }
       return problem(404, "not_found");
     },
@@ -84,14 +113,24 @@ beforeEach(async () => {
   puts = [];
   hits = [];
   putAnswer = null;
+  mandateFake = null;
+  mandateState = null;
+  mandateRequestBodies = [];
 });
 
-async function doctrine(args: string[], format: "text" | "json" = "text", env: Record<string, string> = {}) {
+async function doctrine(args: string[], format: "text" | "json" = "text", env: Record<string, string> = {}, extraDeps: Partial<PullDeps> = {}) {
   let stdout = "";
   let stderr = "";
   let rc: number;
   try {
-    rc = await doctrineHandler({}, () => "", { home, cwd: sandbox })(args, {
+    rc = await doctrineHandler({}, () => "", {
+      home,
+      cwd: sandbox,
+      now: () => new Date("2026-11-18T12:00:00.000Z"),
+      pollMs: 1,
+      isTTY: () => false,
+      ...extraDeps,
+    })(args, {
       erisDir: REPO,
       env: { PATH: process.env.PATH, HOME: home, ...env },
       format,
@@ -224,6 +263,96 @@ describe("eris doctrine settings", () => {
     const r = await doctrine(["settings"]);
     expect(r.rc).toBe(3);
     expect(hits).toHaveLength(0);
+  });
+
+  // admits: integration: exercises the full 403 policy_widening_requires_passkey -> POST /v1/mandates/requests (with settings summary, org TTL and session/rex_target context) -> header-only mct_ claim poll -> single resend PUT /v1/gates/settings with claimed mnd_ handle, plus --no-wait and --no-open.
+  it("opens a passkey approval request on widening 403, polls claim, resends PUT once, and honours --no-wait and --no-open", async () => {
+    /** When settings set skips the passkey handoff, drops context or TTL, leaks mct_/mnd_, or ignores --no-wait/--no-open, widening saves fail or leak bearers: observed across loopback HTTP and captured streams. */
+    const nowS = Math.floor(Date.parse("2026-11-18T12:00:00.000Z") / 1000);
+    const withTtl: GatesSettings = { ...SEED, approval_ttl_seconds: 600 };
+    versions = [{ version: 1, settings: withTtl, bundle_sha: await computeGatesBundleSha(BUNDLE, withTtl), auth_mode: "seed" }];
+    mandateFake = makeMandateFake({ orgId: ORG, now: () => nowS, signOrigin: "https://dash.sibylline.group" });
+    mandateState = mandateGatewayState(ORG, mandateFake, LOGIN);
+    putAnswer = (body) => (body.mandate_handle === undefined ? problem(403, "policy_widening_requires_passkey") : null);
+
+    // --no-wait skips POST /v1/mandates/requests and returns the manual fallback refusal.
+    const noWait = await doctrine(["settings", "set", "ci.untracked_prs", "allow", "--no-wait"]);
+    expect(noWait.rc).toBe(3);
+    expect(slugOf(noWait.stderr)).toBe("doctrine-push-needs-approval");
+    expect(mandateRequestBodies).toHaveLength(0);
+    expect(puts).toHaveLength(1);
+
+    // Default wait opens request with settings summary + org TTL + session + rex_target, opens browser unless --no-open, and resends PUT once.
+    puts = [];
+    const openedUrls: string[] = [];
+    const r = await doctrine(
+      ["settings", "set", "ci.untracked_prs", "allow"],
+      "text",
+      {
+        OPENCODE_SESSION_ID: "ses_settings_1",
+        REX_BLOCK: "block:01a28c28-5c3d-70e6-ac7c-7a962997dfac",
+      },
+      {
+        isTTY: () => true,
+        platform: "darwin",
+        openBrowser: async (u) => {
+          openedUrls.push(u);
+        },
+        sleep: async () => {
+          mandateFake!.signNext();
+        },
+      },
+    );
+
+    expect(r.rc).toBe(0);
+    expect(puts).toHaveLength(2);
+    const claimedHandle = String(puts[1]!.body.mandate_handle ?? "");
+    expect(claimedHandle).toMatch(new RegExp(`^mnd_${ORG}_[A-Za-z0-9_-]{43}$`));
+    expect(mandateRequestBodies).toEqual([
+      {
+        terms: {
+          exp: nowS + 600,
+          max_depth: 0,
+          max_uses: 1,
+          scopes: ["sr:us:mandate:org:configure?surface=gates"],
+        },
+        ttl_seconds: 600,
+        context: {
+          summary: "Set Gates setting ci.untracked_prs = allow",
+          session: "session:ses_settings_1",
+          rex_target: "block:01a28c28-5c3d-70e6-ac7c-7a962997dfac",
+        },
+      },
+    ]);
+    const req = mandateFake.requests()[0]!;
+    expect(openedUrls).toEqual([`https://dash.sibylline.group/mandate/requests/${req.request_id}`]);
+    expect(r.stderr).toContain(`https://dash.sibylline.group/mandate/requests/${req.request_id}`);
+    expect(r.stderr).toContain("INFO widened (mandate_passkey): ci.untracked_prs loosened");
+    expect(mandateState.claims.every((c) => c.viaHeader && !c.viaQuery)).toBe(true);
+    expect(hits.some((h) => h.includes("mct_") || h.includes("mnd_"))).toBe(false);
+    for (const secret of [req.token, req.token.slice(-43), claimedHandle, claimedHandle.slice(-43)]) {
+      expect(r.stdout + r.stderr).not.toContain(secret);
+    }
+
+    // --no-open suppresses browser launch on a TTY while still completing the approval handoff.
+    const openedNoOpen: string[] = [];
+    const r2 = await doctrine(
+      ["settings", "set", "ci.check_profile_in_ci", "off", "--no-open"],
+      "json",
+      {},
+      {
+        isTTY: () => true,
+        openBrowser: async (u) => {
+          openedNoOpen.push(u);
+        },
+        sleep: async () => {
+          mandateFake!.signNext();
+        },
+      },
+    );
+    expect(r2.rc).toBe(0);
+    expect(openedNoOpen).toEqual([]);
+    expect(JSON.parse(r2.stdout)).toMatchObject({ pushed: true, auth_mode: "mandate_passkey", changed: ["ci.check_profile_in_ci"] });
   });
 });
 

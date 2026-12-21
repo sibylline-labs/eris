@@ -214,6 +214,7 @@ export async function runCi(args: string[], ctx: VerbContext, defaults: GateDefa
       judgeMonotone({
         cwd,
         base: pr.base.sha,
+        headRev: pr.head.sha,
         registry,
         registryExplicit,
         issue: route.key,
@@ -230,6 +231,7 @@ export async function runCi(args: string[], ctx: VerbContext, defaults: GateDefa
         base: pr.base.sha,
         ...(defaults.changeImpact !== undefined ? { changeImpact: defaults.changeImpact } : {}),
         headSha: pr.head.sha,
+        ...(pr.number !== undefined ? { pr: pr.number, prHeadVerified: true } : {}),
         registry,
         registryExplicit,
         cwd,

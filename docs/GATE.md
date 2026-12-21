@@ -301,9 +301,9 @@ human, against `.claude/surfaces.yml` at the merge-base of `--base` (default `or
 `HEAD`. It is exclusive with `--gates`, `--profile` and `--burden`, and refuses `--dry-run` (omit
 `--announce` to observe `--unlock` without writing).
 
-- `--unlock deploy` requires `--target <owner/repo>`: deploying to a system another owner holds
+- `--unlock deploy` requires a non-blank `--target <owner/repo>`: deploying to a system another owner holds
   (`foreign-deploy`) never unlocks automatically.
-- `--unlock effect` requires `--effect-kind <kind>`: a kind containing a data-destroying segment
+- `--unlock effect` requires a non-blank `--effect-kind <kind>`: a kind containing a data-destroying segment
   (`drop`, `delete`, `truncate`, `destroy`, `purge`, `wipe`; `data-destroying-effect`) never unlocks
   automatically.
 - A hard rule yields only to a passing human `door-signoff` receipt bound to the head that carries
@@ -354,8 +354,9 @@ A bar gate may be an external review: `linear-review` (or `linear-review:clean`)
 ran, so it carries no `review-report@1` and is never judged as one. It passes when its latest
 receipt passes (`:clean` needs `PASS`; any other qualifier, such as `:max`, never passes) and is
 bound to the head through its one `pr: <N> @ <sha>` evidence line: the sha is the head, or an
-ancestor with only gate notes changed since. A receipt with no such line, or two that differ, reads
-`stale-head`.
+ancestor with only gate notes changed since, and when `--pr <N>` is supplied the receipt's PR number
+must match `<N>`. A receipt with no such line, two that differ, or a different PR number reads
+`stale-head` (and a receipt for a different PR re-dispatches `linear-review` for `--pr <N>`).
 
 On a one-way merge whose bar holds `linear-review` without a passing head-bound receipt, the human
 path prints `@dispatch\tlinear-review\teris gate linear-review --issue <KEY> --pr <N>` beside any

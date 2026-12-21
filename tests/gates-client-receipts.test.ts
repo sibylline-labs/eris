@@ -17,6 +17,8 @@ import {
   canonicalMandateScope,
   decodePayload,
   type GatesEndpoint,
+  type GatesOrgBundle,
+  type GatesSettings,
   gatesEndpoint,
   listAsks,
   listReceipts,
@@ -24,6 +26,8 @@ import {
   type MandateStoreCode,
   mandateRefusalSlug,
   parseMandateHandle,
+  putOrgPolicy,
+  putOrgSettings,
   reviewReportDigest,
   sha256Hex,
   uploadAsset,
@@ -250,6 +254,36 @@ describe("appendReceipt", () => {
     const r = await appendReceipt(endpoint(), { commentId: "k", issue: "ABC-1", receipt: receiptV2({ verdict: "SKIPPED" }), prose: "p", mandateHandle: redacted });
     expect(r.ok ? null : r.failure.slug).toBe(slug);
   });
+
+  // admits: boundary-io: a hostile gateway echoing the submitted mnd_ handle or its 43-char secret in a 2xx RecordReply must fail closed as gate-contract-mismatch so the handle never reaches stdout/stderr.
+  it.each([
+    ["full handle in comment_id", { comment_id: MANDATE_RAW }],
+    ["43-char secret in record_sha256", { record_sha256: MANDATE_RAW.slice(-43) }],
+    ["full handle in extra unmodeled field", { debug: MANDATE_RAW }],
+  ] as const)("fails closed with gate-contract-mismatch on 2xx reply carrying %s", async (_, poison) => {
+    const secret43 = MANDATE_RAW.slice(-43);
+    routes["POST /v1/gates/receipts"] = () =>
+      Response.json(
+        {
+          comment_id: "c-9",
+          issue: "ABC-1",
+          gate: "e2e",
+          created_at: "2026-11-17T10:00:02.000Z",
+          record_sha256: sha256Hex("stamped-v3"),
+          contract_version: "gates-contract/v1",
+          ...poison,
+        },
+        { status: 201 },
+      );
+    const redacted = Redacted.make(parseMandateHandle(MANDATE_RAW)!);
+    const r = await appendReceipt(endpoint(), { commentId: "k-echo", issue: "ABC-1", receipt: receiptV2({ verdict: "SKIPPED" }), prose: "p", mandateHandle: redacted });
+    expect(r.ok).toBe(false);
+    if (!r.ok) {
+      expect(r.failure.slug).toBe("gate-contract-mismatch");
+      expect(`${r.failure.what} ${r.failure.fix}`).not.toContain(MANDATE_RAW);
+      expect(`${r.failure.what} ${r.failure.fix}`).not.toContain(secret43);
+    }
+  });
 });
 
 describe("canonicalMandateScope", () => {
@@ -403,5 +437,94 @@ describe("decodePayload", () => {
     ["a v3 whose mandate scope is not canonical", receiptV2({ schema: "gate-receipt@v3", verdict: "SKIPPED", mandate: { ...stamp, scope: "sr:us:mandate:gate:skip?issue=ABC-1&gate=e2e" } })],
   ])("refuses %s", (_, payload) => {
     expect(decodePayload("v2", payload).kind).toBe("invalid");
+  });
+});
+
+describe("putOrgPolicy and putOrgSettings bearer echo and problemCode reflection guards", () => {
+  const SAMPLE_BUNDLE = {
+    active: "business-as-usual",
+    postures: { "business-as-usual": { name: "Business as usual", bullets: ["Default."], policy: { profile_default: "spine" } } },
+    profiles: { spine: ["understand-scope", "final-gates"] },
+    loops: {},
+  } as unknown as GatesOrgBundle;
+  const SAMPLE_SETTINGS: GatesSettings = { staleness: "soft", ci: { check_profile_in_ci: "on", untracked_prs: "block", bot_allowlist: [] } };
+  const SECRET_43 = MANDATE_RAW.slice(-43);
+  const SHA12 = sha256Hex("policy").slice(0, 12);
+
+  // admits: boundary-io: a hostile gateway echoing the submitted mnd_ handle or its 43-char secret in a 2xx PolicySaveReply must fail closed as gate-contract-mismatch so the handle never reaches stdout/stderr.
+  it.each([
+    ["full handle in reasons", { reasons: [`widened via ${MANDATE_RAW}`] }],
+    ["43-char secret in auth_mode", { auth_mode: SECRET_43 }],
+    ["43-char secret in saved_at", { saved_at: `2026-11-17T12:00:00Z-${SECRET_43}` }],
+    ["full handle in extra unmodeled field", { debug: MANDATE_RAW }],
+  ] as const)("fails closed with gate-contract-mismatch on 2xx reply carrying %s", async (_, poison) => {
+    const replyBody = {
+      contract: "gates-contract/v1.5",
+      version: 2,
+      bundle_sha: SHA12,
+      saved_at: "2026-11-17T12:00:00.000Z",
+      widened: true,
+      reasons: ["loosened"],
+      auth_mode: "mandate_passkey",
+      ...poison,
+    };
+    routes["PUT /v1/gates/policy"] = () => Response.json(replyBody);
+    routes["PUT /v1/gates/settings"] = () => Response.json(replyBody);
+
+    const handle = Redacted.make(parseMandateHandle(MANDATE_RAW)!);
+    const pRes = await putOrgPolicy(endpoint(), SAMPLE_BUNDLE, { base: SAMPLE_BUNDLE, mandateHandle: handle });
+    const sRes = await putOrgSettings(endpoint(), SAMPLE_SETTINGS, { expectedVersion: 1, mandateHandle: handle });
+    for (const res of [pRes, sRes]) {
+      expect(res.ok).toBe(false);
+      if (!res.ok) {
+        expect(res.failure.slug).toBe("gate-contract-mismatch");
+        expect(`${res.failure.what} ${res.failure.fix}`).not.toContain(MANDATE_RAW);
+        expect(`${res.failure.what} ${res.failure.fix}`).not.toContain(SECRET_43);
+      }
+    }
+  });
+
+  // admits: boundary-io: a hostile non-2xx reply reflecting the 43-char secret, a 42-char prefix slice, a 40-char suffix slice, or any unknown code when a mandateHandle is submitted must fall back to http_<status> and never echo into failure.what across putOrgPolicy, putOrgSettings, and appendReceipt.
+  it.each([
+    ["top-level code with 43-char secret", { type: "about:blank", status: 403, code: SECRET_43 }, SECRET_43],
+    ["nested error.code with 43-char secret", { error: { code: SECRET_43 } }, SECRET_43],
+    ["top-level code with mnd_ prefix", { type: "about:blank", status: 422, code: "mnd_leaked_fragment" }, "mnd_leaked_fragment"],
+    ["42-char prefix slice of 43-char secret", { type: "about:blank", status: 403, code: SECRET_43.slice(0, 42) }, SECRET_43.slice(0, 42)],
+    ["40-char suffix slice of 43-char secret", { type: "about:blank", status: 403, code: SECRET_43.slice(3) }, SECRET_43.slice(3)],
+  ] as const)("sanitizes reflected bearer in non-2xx %s to http_<status>", async (_, body, forbidden) => {
+    const status = "status" in body ? body.status : 403;
+    const reply = () => Response.json(body, { status, headers: { "content-type": "application/problem+json" } });
+    routes["PUT /v1/gates/policy"] = reply;
+    routes["PUT /v1/gates/settings"] = reply;
+    routes["POST /v1/gates/receipts"] = reply;
+
+    const handle = Redacted.make(parseMandateHandle(MANDATE_RAW)!);
+    const pRes = await putOrgPolicy(endpoint(), SAMPLE_BUNDLE, { base: SAMPLE_BUNDLE, mandateHandle: handle });
+    const sRes = await putOrgSettings(endpoint(), SAMPLE_SETTINGS, { expectedVersion: 1, mandateHandle: handle });
+    const rRes = await appendReceipt(endpoint(), { commentId: "k-slice", issue: "ABC-1", receipt: receiptV2({ verdict: "SKIPPED" }), prose: "p", mandateHandle: handle });
+    for (const res of [pRes, sRes, rRes]) {
+      expect(res.ok).toBe(false);
+      if (!res.ok) {
+        expect(res.failure.what).toContain(`http_${status}`);
+        expect(`${res.failure.what} ${res.failure.fix}`).not.toContain(forbidden);
+        expect(`${res.failure.what} ${res.failure.fix}`).not.toContain(SECRET_43);
+        expect(`${res.failure.what} ${res.failure.fix}`).not.toContain(MANDATE_RAW);
+      }
+    }
+  });
+
+  // admits: algorithmic: unwrapApprovalHandle must runtime-validate non-Redacted handles too so a malformed plain handle cast to MandateHandle fails closed before any HTTP request and never echoes.
+  it("rejects malformed non-Redacted approval handles before sending any request", async () => {
+    const bogus = "not_a_real_mandate_handle" as unknown as NonNullable<ReturnType<typeof parseMandateHandle>>;
+    const pRes = await putOrgPolicy(endpoint(), SAMPLE_BUNDLE, { base: SAMPLE_BUNDLE, mandateHandle: bogus });
+    const sRes = await putOrgSettings(endpoint(), SAMPLE_SETTINGS, { expectedVersion: 1, mandateHandle: bogus });
+    for (const res of [pRes, sRes]) {
+      expect(res.ok).toBe(false);
+      if (!res.ok) {
+        expect(res.failure.slug).toBe("gate-contract-mismatch");
+        expect(`${res.failure.what} ${res.failure.fix}`).not.toContain("not_a_real_mandate_handle");
+      }
+    }
+    expect(seen).toEqual([]);
   });
 });

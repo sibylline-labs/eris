@@ -1072,6 +1072,31 @@ describe("checkUnlock merge: linear-review, the external review gate", () => {
     expect(twoLines.stdout).not.toContain("@dispatch\tlinear-review");
   });
 
+  // admits: integration: a linear-review receipt recorded for a different pull request number at the same commit SHA must fail closed as stale-head and re-dispatch for the requested --pr, while a matching pull request number still unlocks and suppresses duplicate dispatch on BLOCKING.
+  it("rejects a linear-review receipt recorded for a different PR at the same head and re-dispatches for the requested PR", async () => {
+    const { d, head } = shop(LR_REGISTRY("linear-review"));
+    // Matching pull request 7 unlocks cleanly.
+    const samePr = await unlock(d, { ...green(head, [linearReview(head)]), pr: 7 });
+    expect({ rc: samePr.rc, row: samePr.stdout.includes("linear-review\tpass\tPASS\n"), last: samePr.stdout.split("\n").at(-2) }).toEqual({
+      rc: 0,
+      row: true,
+      last: "@unlock\tunlocked\tmerge",
+    });
+
+    // Different pull request 8 at the same commit SHA must NOT accept pull request 7's receipt, and must dispatch for pull request 8.
+    const otherPr = await unlock(d, { ...green(head, [linearReview(head)]), pr: 8 });
+    expect(otherPr.rc).toBe(3);
+    expect(otherPr.stdout).toContain("linear-review\tstale-head\tPASS\n");
+    expect(otherPr.stdout).toContain(`@dispatch\tlinear-review\teris gate linear-review --issue ${ISSUE} --pr 8\n`);
+    expect(otherPr.stderr).toContain(`recorded for ${"PR " + "#7"}, not ${"PR " + "#8"}`);
+
+    // A BLOCKING receipt for pull request 7 at this head must still dispatch for unreviewed pull request 8.
+    const otherBlocking = await unlock(d, { ...green(head, [linearReview(head, { verdict: "BLOCKING" })]), pr: 8 });
+    expect(otherBlocking.rc).toBe(3);
+    expect(otherBlocking.stdout).toContain("linear-review\tblocking\tBLOCKING\n");
+    expect(otherBlocking.stdout).toContain(`@dispatch\tlinear-review\teris gate linear-review --issue ${ISSUE} --pr 8\n`);
+  });
+
   // admits: integration: a BLOCKING review at this head goes to a builder; dispatching again would buy a second review of the same code.
   it("a BLOCKING review at this head is not re-dispatched", async () => {
     const { d, head } = shop(LR_REGISTRY("linear-review"));

@@ -6,12 +6,15 @@
  */
 
 import { afterAll, afterEach, describe, expect, it, setDefaultTimeout } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { sha256Hex, stateOf } from "eris/gates-contract";
+import { classifyMonotone, sha256Hex, stateOf } from "eris/gates-contract";
+import { GateFailure } from "../plugins/gate/failure";
 import { gateHandler } from "../plugins/gate/gate";
+import { liveGit } from "../plugins/gate/git";
 import { GATE_SUBCOMMAND_ROWS, type GateDefaults } from "../plugins/gate/index";
+import { isStrictlyTighterGovernance, judgeMonotone, readMonotoneSides } from "../plugins/gate/monotone";
 import { planRound } from "../plugins/gate/remediate-run";
 import { gateSubcommands, type LaunchRound, type RoundLaunch } from "../plugins/gate/subcommands";
 import { CliExit } from "../src/cli/ts-verb";
@@ -217,6 +220,145 @@ describe("eris gate monotone", () => {
     const ungranted = await run({});
     expect(ungranted.rc).toBe(3);
     expect(ungranted.stderr).toContain("slug: gate-monotone-wider");
+  });
+
+  // admits: boundary-io: non-ENOENT working-tree stat/read errors (EACCES on dir or file) must fail closed with gate-monotone-unresolved instead of mapping to ABSENT or throwing a raw fs Error, while headRev reads committed HEAD cleanly.
+  it("fails closed on non-ENOENT working-tree fs errors and reads committed HEAD when headRev is supplied", async () => {
+    const d = repo({ ".claude/surfaces.yml": SURFACES });
+    put(d, { ".claude/surfaces.yml": SURFACES.replace("change_budget: 10", "change_budget: 50") });
+    git(d, "add", ".claude/surfaces.yml");
+    git(d, "commit", "-qm", "widen budget");
+    // Uncommitted working-tree revert back to base must not mask the committed widening under headRev: "HEAD".
+    put(d, { ".claude/surfaces.yml": SURFACES });
+    const out: string[] = [];
+    let slug: string | undefined;
+    try {
+      await judgeMonotone({
+        cwd: d,
+        base: "main",
+        headRev: "HEAD",
+        registry: ".claude/surfaces.yml",
+        g: liveGit({ PATH: process.env.PATH, HOME: d }),
+        out: (l) => out.push(l),
+        err: () => {},
+      });
+    } catch (e) {
+      if (e instanceof GateFailure) slug = e.failure.slug;
+      else throw e;
+    }
+    expect(slug).toBe("gate-monotone-wider");
+    expect(out).toContain(ROW);
+
+    if (process.getuid?.() !== 0) {
+      const regFile = join(d, ".claude", "surfaces.yml");
+      const regDir = join(d, ".claude");
+      // 1. Unreadable file (lstat succeeds, readFileSync throws EACCES) -> GateFailure(gate-monotone-unresolved).
+      chmodSync(regFile, 0o000);
+      try {
+        let fileSlug: string | undefined;
+        try {
+          await readMonotoneSides({ cwd: d, base: "main", registry: ".claude/surfaces.yml", g: liveGit({ PATH: process.env.PATH, HOME: d }) });
+        } catch (e) {
+          if (e instanceof GateFailure) fileSlug = e.failure.slug;
+          else throw e;
+        }
+        expect(fileSlug).toBe("gate-monotone-unresolved");
+      } finally {
+        chmodSync(regFile, 0o644);
+      }
+
+      // 2. Unreadable directory (lstatSync throws EACCES) -> GateFailure(gate-monotone-unresolved).
+      chmodSync(regDir, 0o000);
+      try {
+        let dirSlug: string | undefined;
+        try {
+          await readMonotoneSides({ cwd: d, base: "main", registry: ".claude/surfaces.yml", g: liveGit({ PATH: process.env.PATH, HOME: d }) });
+        } catch (e) {
+          if (e instanceof GateFailure) dirSlug = e.failure.slug;
+          else throw e;
+        }
+        expect(dirSlug).toBe("gate-monotone-unresolved");
+        // Committed headRev still reads git tree cleanly without touching the unreadable working-tree dir.
+        const sides = await readMonotoneSides({ cwd: d, base: "main", headRev: "HEAD", registry: ".claude/surfaces.yml", g: liveGit({ PATH: process.env.PATH, HOME: d }) });
+        expect(sides.head.registry?.surfaces.auth?.change_budget).toBe(50);
+      } finally {
+        chmodSync(regDir, 0o755);
+      }
+    }
+
+    // 3. Escaping --registry path refuses with gate-surfaces-invalid rather than reading outside repo root.
+    let escapeSlug: string | undefined;
+    try {
+      await readMonotoneSides({ cwd: d, base: "main", registry: "../../outside.yml", g: liveGit({ PATH: process.env.PATH, HOME: d }) });
+    } catch (e) {
+      if (e instanceof GateFailure) escapeSlug = e.failure.slug;
+      else throw e;
+    }
+    expect(escapeSlug).toBe("gate-surfaces-invalid");
+
+    // 4. Non-regular entry (directory) sitting at a governance file path in working tree fails closed cleanly without double-wrapping.
+    const dirRepo = repo({ ".claude/surfaces.yml": SURFACES });
+    rmSync(join(dirRepo, ".claude", "surfaces.yml"));
+    mkdirSync(join(dirRepo, ".claude", "surfaces.yml"));
+    let nonFileSlug: string | undefined;
+    let nonFileWhat: string | undefined;
+    try {
+      await readMonotoneSides({ cwd: dirRepo, base: "main", registry: ".claude/surfaces.yml", g: liveGit({ PATH: process.env.PATH, HOME: dirRepo }) });
+    } catch (e) {
+      if (e instanceof GateFailure) {
+        nonFileSlug = e.failure.slug;
+        nonFileWhat = e.failure.what;
+      } else throw e;
+    }
+    expect(nonFileSlug).toBe("gate-monotone-unresolved");
+    expect(nonFileWhat).toBe(".claude/surfaces.yml (working tree) is not a regular file");
+
+    // 5. Committed gitlink (160000 submodule entry) inside a registered review skill fails closed with gate-surfaces-invalid.
+    const subRepo = repo({
+      ".claude/surfaces.yml": `${SURFACES}review_skills:\n  rev:\n    checklist: checklist.md\n`,
+      "skills/rev/checklist.md": "## A1\n",
+    });
+    const fakeSub = repo({ "README.md": "sub\n" });
+    const subSha = git(fakeSub, "rev-parse", "HEAD");
+    git(subRepo, "update-index", "--add", "--cacheinfo", `160000,${subSha},skills/rev/sub`);
+    git(subRepo, "commit", "-qm", "add gitlink under skill");
+    let gitlinkSlug: string | undefined;
+    try {
+      await readMonotoneSides({ cwd: subRepo, base: "main", headRev: "HEAD", registry: ".claude/surfaces.yml", g: liveGit({ PATH: process.env.PATH, HOME: subRepo }) });
+    } catch (e) {
+      if (e instanceof GateFailure) gitlinkSlug = e.failure.slug;
+      else throw e;
+    }
+    expect(gitlinkSlug).toBe("gate-surfaces-invalid");
+  });
+
+  // admits: algorithmic: malformed, precision-losing, or out-of-range audit_ttl, change_budget, and severity_floor values in monotone comparators must fail closed to wider (and never strictly tighter).
+  it("fails closed in classifyMonotone and isStrictlyTighterGovernance on malformed or overflowing audit_ttl, severity_floor, and change_budget", () => {
+    for (const bad of ["30x", "abc", "0d", "1000000000000000000d", `${"9".repeat(302)}d`]) {
+      const rows = classifyMonotone(
+        { registry: { surfaces: { auth: { paths: ["src/auth/**"], audit_ttl: "30d" } } }, files: new Map() },
+        { registry: { surfaces: { auth: { paths: ["src/auth/**"], audit_ttl: bad as never } } }, files: new Map() },
+        [".claude/surfaces.yml"],
+      );
+      expect(rows.find((r) => r.field === "audit_ttl")?.verdict, bad).toBe("wider");
+
+      const strict = isStrictlyTighterGovernance(
+        [{ scope: "surface", subject: "billing", field: "surface", verdict: "tighter", detail: "added" }],
+        {
+          base: { registry: { surfaces: { auth: { paths: ["src/auth/**"] } } }, files: new Map() },
+          head: { registry: { surfaces: { auth: { paths: ["src/auth/**"] }, billing: { paths: ["src/billing/**"], audit_ttl: bad as never } } }, files: new Map() },
+        },
+      );
+      expect(strict, bad).toBe(false);
+    }
+
+    const badSevBud = classifyMonotone(
+      { registry: { surfaces: { auth: { paths: ["src/auth/**"], severity_floor: "low", change_budget: 10 } } }, files: new Map() },
+      { registry: { surfaces: { auth: { paths: ["src/auth/**"], severity_floor: "unknown" as never, change_budget: 0 } } }, files: new Map() },
+      [".claude/surfaces.yml"],
+    );
+    expect(badSevBud.find((r) => r.field === "severity_floor")?.verdict).toBe("wider");
+    expect(badSevBud.find((r) => r.field === "change_budget")?.verdict).toBe("wider");
   });
 });
 
