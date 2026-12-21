@@ -70,13 +70,14 @@ import {
   type GateReceipt,
   type GateReviewEffort,
   type GatesEndpoint,
-  decodePayload,
+  decodeListedReceipt,
   isBlankGrant,
   isGateReviewReportEvidence,
   LINEAR_REVIEW_GATE,
   linearReviewHead,
   type ListedReceipt,
   listReceipts,
+  parseTimestampMs,
   policyHash,
   RAISE_ALL,
   type SurfacesFile,
@@ -505,33 +506,37 @@ function governancePaths(registry: string, sides: ReadonlyArray<SurfacesFile | n
   return changed.filter((p) => files.has(p) || skills.some((s) => inSkillDir(p, s)));
 }
 
-/** The latest receipt per gate on `issue`'s listing, by the store's time. */
+/** The latest receipt per gate on `issue`'s listing, by the store's UTC epoch ns (ties go to the later row); fails closed on undecodable rows or unparseable timestamps. */
 function latestByGate(issue: string, receipts: ReadonlyArray<ListedReceipt>): Map<string, Latest> {
   const latest = new Map<string, Latest>();
+  const latestNs = new Map<string, bigint>();
   for (const c of receipts) {
-    const parsed = decodePayload(c.version, c.payload);
-    if (parsed.kind !== "receipt" || parsed.receipt.issue !== issue) continue;
-    const prev = latest.get(parsed.receipt.gate);
-    if (prev === undefined || c.createdAt >= prev.at) latest.set(parsed.receipt.gate, { receipt: parsed.receipt, version: parsed.version, at: c.createdAt, id: c.id });
+    const d = unwrap(decodeListedReceipt(c, issue));
+    if (d.receipt.issue !== issue) continue;
+    const prevNs = latestNs.get(d.receipt.gate);
+    if (prevNs === undefined || d.atNs >= prevNs) {
+      latest.set(d.receipt.gate, { receipt: d.receipt, version: d.version, at: d.at, id: d.id });
+      latestNs.set(d.receipt.gate, d.atNs);
+    }
   }
   return latest;
 }
 
-/** `issue`'s receipts for `gate`, in listing order. */
+/** `issue`'s receipts for `gate`, in listing order; fails closed on undecodable rows or unparseable timestamps. */
 function gateReceiptsOf(issue: string, gate: string, receipts: ReadonlyArray<ListedReceipt>): GateReceipt[] {
   return receipts.flatMap((c) => {
-    const parsed = decodePayload(c.version, c.payload);
-    return parsed.kind === "receipt" && parsed.receipt.issue === issue && parsed.receipt.gate === gate ? [parsed.receipt] : [];
+    const d = unwrap(decodeListedReceipt(c, issue));
+    return d.receipt.issue === issue && d.receipt.gate === gate ? [d.receipt] : [];
   });
 }
 
-/** `issue`'s receipts that propose a user-impact class, oldest first (`effectiveClass` folds them in order). */
+/** `issue`'s receipts that propose a user-impact class, oldest first by UTC epoch ns (`effectiveClass` folds them in order); fails closed on undecodable rows or unparseable timestamps. */
 function classedOf(issue: string, receipts: ReadonlyArray<ListedReceipt>): GateReceipt[] {
   return receipts
-    .map((c) => ({ c, parsed: decodePayload(c.version, c.payload) }))
-    .flatMap(({ c, parsed }) => (parsed.kind === "receipt" && parsed.receipt.issue === issue && parsed.receipt.user_impact !== undefined ? [{ at: c.createdAt, r: parsed.receipt }] : []))
-    .sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0))
-    .map((x) => x.r);
+    .map((c, idx) => ({ idx, d: unwrap(decodeListedReceipt(c, issue)) }))
+    .filter(({ d }) => d.receipt.issue === issue && d.receipt.user_impact !== undefined)
+    .sort((a, b) => (a.d.atNs < b.d.atNs ? -1 : a.d.atNs > b.d.atNs ? 1 : a.idx - b.idx))
+    .map((x) => x.d.receipt);
 }
 
 /** The review-report@1 evidence on a receipt that reviewed `surface` against its own vocabulary. */
@@ -595,7 +600,7 @@ export async function humanSignoff(input: Pick<UnlockInput, "ep" | "g" | "cwd" |
         cwd: input.cwd,
         issue,
         reviews: input.reviews,
-        issueReceipts: receiptsOfListing(listing.receipts),
+        issueReceipts: receiptsOfListing(listing.receipts, issue),
         mandateActive: listing.mandateActive,
         proseCutoverAt: listing.proseCutoverAt,
       },
@@ -701,13 +706,14 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
           readRetry: input.readRetry,
         })
       : unwrap(await retryRateLimited(() => listReceipts(input.ep, input.issue), input.readRetry));
+  if (listing.invalid > 0) input.warn(`WARN ${listing.invalid} comment(s) on ${input.issue} carry a gate-receipt marker that does not decode; ignored`);
   const latest = latestByGate(input.issue, listing.receipts);
   const digests: Checking["digests"] = new Map();
   const fresh: NonNullable<Checking["fresh"]> = new Map();
   const skills: NonNullable<Checking["skills"]> = {};
   // A review report counts only under a review skill the merge-base registry names, never one the PR registers.
   const reviewSkills = Object.keys(baseRegistry?.review_skills ?? {}).sort();
-  const issueReceipts = receiptsOfListing(listing.receipts);
+  const issueReceipts = receiptsOfListing(listing.receipts, input.issue);
   const atHead: CheckInput["head"] = { headSha: head, headSource: "--head-sha", base: input.base };
   const judgeOn = (
     issue: string,
@@ -738,11 +744,17 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
   const posture = activePosture(read);
   const raise = posture?.policy?.signoff?.raise;
 
-  /** Read a surface's ledger and print its lock; a locked surface adds its reason. */
+  /** Read a surface's ledger and print its lock; a locked surface adds its reason; an open ledger still fails closed on any undecodable structured receipt or unparseable timestamp. */
   const readLock = async (name: string, ledger: string | undefined) => {
     const ledgerListing = ledger === undefined ? undefined : unwrap(await retryRateLimited(() => listReceipts(input.ep, ledger), input.readRetry));
+    if (ledger !== undefined && ledgerListing !== undefined && ledgerListing.invalid > 0) {
+      input.warn(`WARN ${ledgerListing.invalid} comment(s) on ${ledger} carry a gate-receipt marker that does not decode; ignored`);
+    }
     const ledgerReceipts = ledgerListing?.receipts;
     const lock = ledger === undefined || ledgerReceipts === undefined ? { locked: false } : lockState(ledger, ledgerReceipts);
+    if (!lock.locked && ledger !== undefined && ledgerReceipts !== undefined) {
+      for (const row of ledgerReceipts) unwrap(decodeListedReceipt(row, ledger));
+    }
     input.out(`@lock\t${lock.locked ? "locked" : "open"}\t${name}`);
     if (lock.locked) {
       const l = lock as { actor?: string; at?: string; reason?: string };
@@ -943,8 +955,9 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
     const judged =
       audit === undefined
         ? undefined
-        : await statusOf(judgeOn(ledger, undefined, undefined, { issueReceipts: receiptsOfListing(ledgerReceipts), mandateActive: ledgerListing?.mandateActive, proseCutoverAt: ledgerListing?.proseCutoverAt }), audit, read);
-    const age = audit === undefined ? Infinity : input.now.getTime() - Date.parse(audit.at);
+        : await statusOf(judgeOn(ledger, undefined, undefined, { issueReceipts: receiptsOfListing(ledgerReceipts, ledger), mandateActive: ledgerListing?.mandateActive, proseCutoverAt: ledgerListing?.proseCutoverAt }), audit, read);
+    const auditMs = audit === undefined ? null : parseTimestampMs(audit.at);
+    const age = auditMs === null ? Infinity : input.now.getTime() - auditMs;
     const baseline = audit === undefined ? "missing" : judged?.status !== "pass" ? "failing" : isAuditStale(age, ttl) ? "stale" : "fresh";
     input.out(`@baseline\t${baseline}\t${name}`);
     if (baseline !== "fresh") reasons.push(`${name}: audit-surfaces baseline on ${ledger} is ${baseline}${baseline === "stale" ? ` (older than audit_ttl ${ttl})` : ""}`);

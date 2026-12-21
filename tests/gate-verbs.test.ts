@@ -11,8 +11,10 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import { basename, join, resolve } from "node:path";
 import { gzipSync } from "node:zlib";
 import { type GateReceipt, RUNGS, sha256Hex } from "eris/gates-contract";
+import { checkGates, latestListingReceipts } from "../plugins/gate/check";
 import { gateHandler, type GateDeps } from "../plugins/gate/gate";
 import { GateFailure } from "../plugins/gate/failure";
+import { liveGit } from "../plugins/gate/git";
 import { activeReplaces, declaredReplaces } from "../plugins/gate/impact";
 import type { ChangeImpact, GateDefaults } from "../plugins/gate/index";
 import { isReplacesNone } from "../plugins/gate/shape";
@@ -487,6 +489,141 @@ describe("check statuses", () => {
     expect(r.err).toContain("slug: gate-usage");
     expect(r.err).toContain("--ids cannot be used with --unlock");
     expect(seen).toEqual([]);
+  });
+
+  // admits: integration: undecodable structured receipt records in listing.receipts (newer schema versions or malformed receipts) must fail closed as gate-contract-mismatch instead of letting an older PASS win or a forbidden gate read absent, while server-counted broken comment prose (listing.invalid) continues to warn.
+  it("fails closed on undecodable structured receipt rows while keeping listing.invalid as a warning", async () => {
+    const passing = receipt({ artifact: { _tag: "file", path: "/nowhere/plan.md", sha256: sha, copy } });
+    put(passing, "v2", "c-old-pass");
+
+    // 1. Newer schema version (gate-receipt@v4) BLOCKING after older PASS -> fails closed, never lets older PASS win.
+    put({ ...passing, schema: "gate-receipt@v4", verdict: "BLOCKING" }, "v2", "c-v4-block");
+    const v4Res = await gate(["check", "--issue", ISSUE, "--gates", "plan-review", "--asks"]);
+    expect(v4Res.code).toBe(3);
+    expect(v4Res.out).toContain("@asks\tclear\t0");
+    expect(v4Res.out).not.toContain("plan-review\tpass");
+    expect(v4Res.err).toContain("slug: gate-contract-mismatch");
+    expect(v4Res.err).toContain("unsupported schema gate-receipt@v4");
+
+    // 2. Corrupted structured receipt (missing artifact) on a forbidden gate -> fails closed, never reads absent.
+    store[ISSUE] = [];
+    put(passing, "v2", "c-pass");
+    put({ schema: "gate-receipt@v2", gate: "remediate-launch", issue: ISSUE, verdict: "PASS" }, "v2", "c-corrupt-forbid");
+    const profiles = join(home, "forbid-profiles.yaml");
+    writeFileSync(profiles, "guarded: { require: [plan-review], forbid: [remediate-launch] }\n");
+    const corruptForbid = await gate(["check", "--issue", ISSUE, "--profile", "guarded", "--profiles", profiles]);
+    expect(corruptForbid.code).toBe(3);
+    expect(corruptForbid.out).toBe("");
+    expect(corruptForbid.err).toContain("slug: gate-contract-mismatch");
+    expect(corruptForbid.err).toContain("gate remediate-launch");
+
+    // 3. Unstructured broken payload in listing.receipts also fails closed in both checkGates and latestListingReceipts.
+    store[ISSUE] = [];
+    put(passing, "v2", "c-pass");
+    put({ broken: true }, "v2", "c-broken");
+    const brokenRes = await gate(["check", "--issue", ISSUE, "--gates", "plan-review"]);
+    expect(brokenRes.code).toBe(3);
+    expect(brokenRes.err).toContain("slug: gate-contract-mismatch");
+    expect(() =>
+      latestListingReceipts([{ id: "c-broken", createdAt: "2026-11-20T09:00:00Z", version: "v2", payload: { broken: true } }], ISSUE),
+    ).toThrow(GateFailure);
+
+    // 4. Non-receipt comment marker prose counted in listing.invalid still warns and does not block valid receipts.
+    store[ISSUE] = [];
+    put(passing, "v2", "c-pass");
+    override["GET /v1/gates/receipts"] = () =>
+      Response.json({
+        issue: ISSUE,
+        receipts: store[ISSUE]!.map((r) => ({ comment_id: r.comment_id, created_at: r.created_at, marker_version: r.marker_version, payload: r.payload, source: "marker", record_sha256: null, author: { kind: "app", name: null } })),
+        invalid: 1,
+        contract_version: "gates-contract/v1",
+      });
+    const nonReceiptWarn = await gate(["check", "--issue", ISSUE, "--gates", "plan-review"]);
+    expect(nonReceiptWarn.code).toBe(0);
+    expect(nonReceiptWarn.out).toBe("plan-review\tpass\tPASS\n");
+    expect(nonReceiptWarn.err).toContain("WARN 1 comment(s)");
+  });
+
+  // admits: algorithmic: receipt ordering must compare parsed UTC epoch ms so mixed fractional precisions (...00Z vs ...00.500Z) and timezone offsets (+02:00 vs Z) choose the chronologically latest receipt and fold user_impact oldest-first, failing closed on unparseable createdAt.
+  it("orders receipts by UTC epoch ms across mixed fractional precisions and timezone offsets, and fails closed on unparseable createdAt", async () => {
+    const passArt = { _tag: "file" as const, path: "/nowhere/plan.md", sha256: sha, copy };
+    // Mixed fractional precision: 09:00:00.500Z is later than 09:00:00Z even though 'Z' > '.' lexicographically.
+    store[ISSUE] = [
+      { comment_id: "c-whole", created_at: "2026-11-20T09:00:00Z", marker_version: "v2", payload: receipt({ artifact: passArt, verdict: "PASS" }) },
+      { comment_id: "c-half", created_at: "2026-11-20T09:00:00.500Z", marker_version: "v2", payload: receipt({ artifact: passArt, verdict: "BLOCKING" }) },
+    ];
+    const frac = await gate(["check", "--issue", ISSUE, "--gates", "plan-review"]);
+    expect({ code: frac.code, out: frac.out }).toEqual({ code: 3, out: "plan-review\tblocking\tBLOCKING\n" });
+
+    // Timezone offset: 10:00:00+02:00 (08:00 UTC) is earlier than 09:00:00Z (09:00 UTC) even though "10:" > "09:".
+    store[ISSUE] = [
+      { comment_id: "c-tz", created_at: "2026-11-20T10:00:00+02:00", marker_version: "v2", payload: receipt({ artifact: passArt, verdict: "PASS" }) },
+      { comment_id: "c-utc", created_at: "2026-11-20T09:00:00Z", marker_version: "v2", payload: receipt({ artifact: passArt, verdict: "BLOCKING" }) },
+    ];
+    const tz = await gate(["check", "--issue", ISSUE, "--gates", "plan-review"]);
+    expect({ code: tz.code, out: tz.out }).toEqual({ code: 3, out: "plan-review\tblocking\tBLOCKING\n" });
+
+    // user_impact folding with mixed timezone offsets: U3 at 10:00+02:00 (08:00 UTC) precedes ungranted U1 at 09:00Z (09:00 UTC) -> U3 stays guarded.
+    store[ISSUE] = [
+      { comment_id: "c-u1", created_at: "2026-11-20T09:00:00Z", marker_version: "v2", payload: receipt({ gate: "final-gates", artifact: passArt, user_impact: "U1" }) },
+      { comment_id: "c-u3", created_at: "2026-11-20T10:00:00+02:00", marker_version: "v2", payload: receipt({ gate: "understand-scope", artifact: passArt, user_impact: "U3" }) },
+    ];
+    const impactFold = await gate(["check", "--issue", ISSUE, "--gates", "final-gates"]);
+    expect(impactFold.code).toBe(3);
+    expect(impactFold.out).toContain("@floor\tunmet\tU3");
+
+    // Sub-millisecond reverse-ordered receipts: .000900Z BLOCKING at index 0 beats .000100Z PASS at index 1.
+    store[ISSUE] = [
+      { comment_id: "c-sub-later", created_at: "2026-11-20T09:00:00.000900Z", marker_version: "v2", payload: receipt({ artifact: passArt, verdict: "BLOCKING" }) },
+      { comment_id: "c-sub-earlier", created_at: "2026-11-20T09:00:00.000100Z", marker_version: "v2", payload: receipt({ artifact: passArt, verdict: "PASS" }) },
+    ];
+    const subMs = await gate(["check", "--issue", ISSUE, "--gates", "plan-review"]);
+    expect({ code: subMs.code, out: subMs.out }).toEqual({ code: 3, out: "plan-review\tblocking\tBLOCKING\n" });
+
+    // latestListingReceipts compares epoch ns directly and fails closed on unparseable createdAt; activeReplaces fails closed on unparseable recorded_at.
+    const latestRes = latestListingReceipts(
+      [
+        { id: "c1", createdAt: "2026-11-20T10:00:00+02:00", version: "v2", payload: receipt({ artifact: passArt, verdict: "PASS" }) },
+        { id: "c2", createdAt: "2026-11-20T09:00:00Z", version: "v2", payload: receipt({ artifact: passArt, verdict: "BLOCKING" }) },
+      ],
+      ISSUE,
+    );
+    expect(latestRes.map((r) => r.verdict)).toEqual(["BLOCKING"]);
+    expect(() =>
+      latestListingReceipts([{ id: "c-bad-t", createdAt: "2026-11-20T09:00:00", version: "v2", payload: receipt({ artifact: passArt }) }], ISSUE),
+    ).toThrow(GateFailure);
+    expect(() => activeReplaces([receipt({ artifact: passArt, recorded_at: "2026-11-20T09:00:00" }) as GateReceipt])).toThrow(GateFailure);
+
+    // Direct checkGates call with unparseable proseCutoverAt must fail closed (gate-contract-mismatch), never skip mode === "off" gates.
+    const { gatesEndpoint, readDoctrine } = await import("eris/gates-contract");
+    const ep = gatesEndpoint(`http://127.0.0.1:${server.port}`, LOGIN);
+    expect(ep.ok).toBe(true);
+    if (ep.ok) {
+      store[ISSUE] = [];
+      let err: GateFailure | undefined;
+      try {
+        await checkGates({
+          ep: ep.value,
+          issue: ISSUE,
+          gates: ["sdk-check"],
+          cwd: home,
+          g: liveGit({ HOME: home, PATH: process.env.PATH }),
+          out: () => {},
+          warn: () => {},
+          sleep: async () => {},
+          readRetry: { delaysMs: [], maxWaitMs: 0, sleep: async () => {}, jitter: () => 0 },
+          writeRetry: { delaysMs: [], maxWaitMs: 0, sleep: async () => {}, jitter: () => 0 },
+          doctrine: { file: "doctrine.md", read: () => readDoctrine("active: fast\n\n## fast\n\n```yaml\npolicy:\n  gates:\n    sdk-check: off\n```\n") },
+          applyModes: true,
+          proseCutoverAt: "2026-11-20T09:00:00",
+          now: new Date("2026-11-20T12:00:00Z"),
+        });
+      } catch (e) {
+        if (e instanceof GateFailure) err = e;
+        else throw e;
+      }
+      expect(err?.failure.slug).toBe("gate-contract-mismatch");
+    }
   });
 });
 

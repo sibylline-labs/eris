@@ -40,14 +40,24 @@ const NOW = new Date("2026-11-18T12:00:00Z");
 
 const noBar: SurfaceBar = { wider: async () => [] };
 
-function report(head: string, reviewer: string, author: string, open: boolean): ReviewReportLike {
+function report(head: string, reviewer: string, author: string, open: boolean): GateReviewReport {
   return {
-    target: { head_sha: head },
-    reviewer: { actor: reviewer },
+    schema: GATE_REVIEW_REPORT_SCHEMA,
+    target: { repo: "o/r", pr: 7, head_sha: head, diff_sha256: "2".repeat(64) },
+    surface: "secrets",
+    effort: "high",
+    reviewer: {
+      actor: reviewer,
+      model: "model-alpha",
+      fresh_context: true,
+      skill: { name: "code-quality-review", harness_sha: "f".repeat(40), sha256: "d".repeat(64) },
+      vocabulary: { path: "docs/vocabulary/secrets.md", sha256: "e".repeat(64) },
+    },
     author: { actor: author },
+    classes_checked: ["secret-in-argv"],
     findings: [
-      { id: "finding-1", severity: "blocking", class: "secret-in-argv", file: "src/a.ts", line: 3, status: open ? "open" : "fixed" },
-      { id: "finding-2", severity: "minor", class: "nit", file: "src/b.ts", line: 9, status: "open" },
+      { id: "finding-1", severity: "blocking", class: "secret-in-argv", file: "src/a.ts", line: 3, status: open ? "open" : "fixed", evidence: "checked" },
+      { id: "finding-2", severity: "minor", class: "nit", file: "src/b.ts", line: 9, status: "open", evidence: "minor note" },
     ],
   };
 }
@@ -92,7 +102,7 @@ function records(...payloads: unknown[]): ListedReceipt[] {
 
 describe("remediate: stateOf, independence, and remediateRow (pure)", () => {
   // admits: algorithmic: chronological receipt folding, evidence-kind discrimination (text vs log), issue filtering, and human-grant clearance rules.
-  it("partitions rounds chronologically, ignores log-kind remediate-round and other issues, and clears a hand-off only on human-granted PASS", () => {
+  it("partitions rounds chronologically, ignores log-kind remediate-round and other issues, and clears a hand-off only on human-granted PASS", async () => {
     const r0 = reviewPayload(report(H0, "session:rev1", "session:author", true));
     const otherIssue = reviewPayload(report(H0, "session:other", "session:other", true), "ABC-99");
     const forgedLog = baseReceipt(REMEDIATE_GATE, "AMENDED", [
@@ -101,13 +111,36 @@ describe("remediate: stateOf, independence, and remediateRow (pure)", () => {
     const l1 = launchPayload(roundRec(1, H0, "ses_rem1"));
     const r1 = reviewPayload(report(H1, "session:rev2", "session:ses_rem1", false));
 
-    // Deliberately pass out-of-order records to verify chronological sort.
+    // Deliberately pass out-of-order records to verify chronological sort (including mixed fractional precision & TZ offset).
     const chronological = records(r0, otherIssue, forgedLog, l1, r1);
     const shuffled = [chronological[4]!, chronological[2]!, chronological[0]!, chronological[3]!, chronological[1]!];
     const s = stateOf(ISSUE, shuffled);
     expect(s.any).toBe(true);
     expect(s.rounds.length).toBe(2);
     expect(s.rounds[0]!.reports.length).toBe(1);
+
+    const mixedTz = stateOf(ISSUE, [
+      { id: "later-frac", createdAt: "2026-11-18T09:00:00.500Z", version: "v2", payload: r1 },
+      { id: "launch-whole", createdAt: "2026-11-18T09:00:00Z", version: "v2", payload: l1 },
+      { id: "earlier-tz", createdAt: "2026-11-18T10:00:00+02:00", version: "v2", payload: r0 },
+    ]);
+    expect(mixedTz.rounds.length).toBe(2);
+    expect(mixedTz.rounds[0]!.reports.map((x) => x.comment)).toEqual(["earlier-tz"]);
+    expect(mixedTz.rounds[1]!.reports.map((x) => x.comment)).toEqual(["later-frac"]);
+
+    // Unparseable createdAt must never sort to the end to clear a hand-off or satisfy a pending round.
+    const undatedPass = stateOf(ISSUE, [
+      { id: "c-l1", createdAt: "2026-11-18T10:00:00Z", version: "v2", payload: l1 },
+      { id: "c-hand", createdAt: "2026-11-18T10:05:00Z", version: "v2", payload: baseReceipt(REMEDIATE_GATE, "BLOCKING", []) },
+      { id: "c-bad-pass", createdAt: "2026-11-18T09:00:00", version: "v2", payload: baseReceipt(REMEDIATE_GATE, "PASS", [], { authorized: "alice asked: clear" }) },
+    ]);
+    expect(handOffStands(undatedPass)).toBe(true);
+    expect(undatedPass.invalidTimestamps).toEqual(["c-bad-pass"]);
+    const undatedOnly = stateOf(ISSUE, [
+      { id: "c-l1", createdAt: "2026-11-18T10:00:00Z", version: "v2", payload: l1 },
+      { id: "c-bad-rep", createdAt: "not-a-timestamp", version: "v2", payload: r1 },
+    ]);
+    expect(await remediateRow(undatedOnly, noBar)).toMatchObject({ status: "violated", why: ["receipt comment c-bad-rep has an unparseable created_at timestamp"] });
     expect(s.rounds[1]!.reports.length).toBe(1);
     expect(s.rounds[1]!.launch?.record.session).toBe("ses_rem1");
     expect(remediationSpan(s)).toEqual({ base: H0, head: H1 });
