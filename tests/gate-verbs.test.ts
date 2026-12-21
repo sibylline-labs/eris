@@ -10,10 +10,12 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, setDefaultTimeou
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { gzipSync } from "node:zlib";
-import { RUNGS, sha256Hex } from "eris/gates-contract";
+import { type GateReceipt, RUNGS, sha256Hex } from "eris/gates-contract";
 import { gateHandler, type GateDeps } from "../plugins/gate/gate";
 import { GateFailure } from "../plugins/gate/failure";
+import { activeReplaces, declaredReplaces } from "../plugins/gate/impact";
 import type { ChangeImpact, GateDefaults } from "../plugins/gate/index";
+import { isReplacesNone } from "../plugins/gate/shape";
 import { CliExit } from "../src/cli/ts-verb";
 
 setDefaultTimeout(60_000);
@@ -751,6 +753,62 @@ describe("evidence shapes: merged is not live", () => {
     expect(rows(passed.out)).toContain("parity\tpass\tPASS");
     expect(rows(passed.out)).toContain("@floor\tpass\tU0");
   });
+
+  // admits: algorithmic: punctuation separators after `none` must clear parity only when an alphanumeric reason follows, while bare/punctuation-only values and path/word prefixes fail closed.
+  it("accepts punctuation separators in isReplacesNone when paired with a reason and rejects empty/prefix forms", () => {
+    for (const ok of [
+      "none; purely additive command",
+      "none, purely additive command",
+      "none. purely additive command",
+      "none-purely additive command",
+      "none–purely additive command",
+      "none—purely additive command",
+      "none - purely additive command",
+      "none — purely additive command",
+      "none: purely additive command",
+      "none(purely additive command)",
+      "none (purely additive command)",
+    ]) {
+      expect(isReplacesNone(ok)).toBe(true);
+    }
+    for (const bad of ["none", "none ", "none;", "none;   ", "none; ()", "none — ---", "nonexistent", "none/legacy.ts"]) {
+      expect(isReplacesNone(bad)).toBe(false);
+    }
+  });
+
+  // admits: integration: superseded historical receipts must not poison parityOwed, undeclaredReplaces, or replacesEvidence across check and record (server created_at wins over skewed local recorded_at), while another gate's latest active replaces: remains enforced.
+  it("scopes replaces: declarations to each gate's latest receipt so re-recording clears accidental non-replacement wording", async () => {
+    // Earlier receipts with bare `none` and unparsed wording, skewed local recorded_at newer than replacements.
+    put(passing("understand-scope", ["replaces: none"], { user_impact: "U0", recorded_at: "2026-11-18T00:00:00.000Z" }));
+    put(passing("final-gates", ["replaces: none; ()"], { recorded_at: "2026-11-18T00:00:00.000Z" }));
+    // Later server created_at re-records with valid non-replacement wording clear both gates.
+    put(passing("understand-scope", ["replaces: none; fixes branch in place"], { user_impact: "U0", recorded_at: "2026-11-17T08:00:00.000Z" }));
+    put(passing("final-gates", ["replaces: none — no module retired"], { recorded_at: "2026-11-17T08:00:00.000Z" }));
+
+    const cleared = await gate(["check", "--issue", ISSUE, "--gates", "final-gates"]);
+    expect(cleared.code).toBe(0);
+    expect(rows(cleared.out)).not.toContain("parity\t");
+
+    // An active replaces: on another gate's latest receipt is not erased by final-gates saying `replaces: none <reason>`.
+    store[ISSUE] = [];
+    put(passing("understand-scope", ["replaces: legacy/render.ts"], { user_impact: "U0" }));
+    put(passing("final-gates", ["replaces: none (no replacement in final-gates)"]));
+    const stillOwed = await gate(["check", "--issue", ISSUE, "--gates", "final-gates"]);
+    expect(stillOwed.code).toBe(3);
+    expect(rows(stillOwed.out)).toContain("parity\tmissing\t-");
+
+    // Re-recording the declaring gate supersedes its own earlier target.
+    put(passing("understand-scope", ["replaces: none (descoped)"], { user_impact: "U0" }));
+    const descoped = await gate(["check", "--issue", ISSUE, "--gates", "final-gates"]);
+    expect(descoped.code).toBe(0);
+    expect(rows(descoped.out)).not.toContain("parity\t");
+
+    // Direct helper callers without server created_at deduplicate per gate by recorded_at (tie -> later item).
+    const older = passing("understand-scope", ["replaces: none"], { recorded_at: "2026-11-17T08:00:00.000Z" }) as GateReceipt;
+    const newer = passing("understand-scope", ["replaces: none; cleared"], { recorded_at: "2026-11-17T08:00:00.000Z" }) as GateReceipt;
+    expect([...activeReplaces([older, newer])]).toEqual([]);
+    expect(declaredReplaces([older, newer]).noneDeclared).toBe(true);
+  });
 });
 
 describe("burden", () => {
@@ -945,6 +1003,18 @@ describe("a build that computes the change's impact", () => {
     expect(cleared.code).toBe(0);
     expect(cleared.out).not.toContain("@parity");
     expect(cleared.out).not.toContain("parity\t");
+
+    // Re-recording understand-scope with `replaces: none; <reason>` supersedes an earlier bare `none` so record does not auto-append TARGET.
+    store[ISSUE] = [];
+    expect((await record("understand-scope", replacing, "--impact", "U0", "--evidence", "replaces: none")).code).toBe(0);
+    expect((await record("understand-scope", replacing, "--impact", "U0", "--evidence", "replaces: none; helper rename only")).code).toBe(0);
+    expect((await record("final-gates", replacing, "--impact", "U0")).code).toBe(0);
+    const supersededEv = posts().at(-1)!.receipt.evidence as Array<{ content?: string }>;
+    expect(supersededEv.some((e) => e.content === `replaces: ${TARGET}`)).toBe(false);
+    const supersededCheck = await check("final-gates", replacing);
+    expect(supersededCheck.code).toBe(0);
+    expect(supersededCheck.out).not.toContain("@parity");
+    expect(supersededCheck.out).not.toContain("parity\t");
   });
 });
 

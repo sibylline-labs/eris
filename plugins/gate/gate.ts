@@ -36,7 +36,7 @@ import {
 import { CliExit, groupArgs, readArgs, renderFailureBlock, type Row, type VerbContext, type VerbHandler } from "../../src/cli/plugin";
 import { resolveActor } from "./actor";
 import { readBurdenRubric } from "./burden";
-import { checkGates, receiptsOfListing } from "./check";
+import { checkGates, latestListingReceipts } from "./check";
 import { GateFailure, stop, unwrap, usage } from "./failure";
 import { type Git, liveGit, memoReads, originSlug } from "./git";
 import { ingressEvidence, isFloorGate, parseReplacesLines, refuseBelowFloor, replacesEvidence } from "./impact";
@@ -458,7 +458,7 @@ async function runRecord(rows: GateRows, args: string[], ctx: VerbContext, defau
     if (!(givenDecl.noneDeclared && givenDecl.targets.size === 0)) {
       const ep = await v.endpoint();
       const listing = unwrap(await retryRateLimited(() => listReceipts(ep, fl["--issue"]!), v.retry(RECORD_RETRY_DELAYS_MS, RECORD_RETRY_MAX_WAIT_MS)));
-      const prior = receiptsOfListing(listing.receipts).filter((r) => r.issue === fl["--issue"]!);
+      const prior = latestListingReceipts(listing.receipts, fl["--issue"]!);
       addedReplaces = replacesEvidence(change, given, prior);
     }
   }

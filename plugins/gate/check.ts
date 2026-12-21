@@ -228,6 +228,18 @@ export const receiptsOfListing = (records: ReadonlyArray<ListedReceipt>): GateRe
     return p.kind === "receipt" ? [p.receipt] : [];
   });
 
+/** Each gate's latest decoded receipt for `issue`, by the server's `created_at` (a tie goes to the later row). */
+export function latestListingReceipts(records: ReadonlyArray<ListedReceipt>, issue: string): GateReceipt[] {
+  const latest = new Map<string, { receipt: GateReceipt; at: string }>();
+  for (const row of records) {
+    const p = decodePayload(row.version, row.payload);
+    if (p.kind !== "receipt" || p.receipt.issue !== issue) continue;
+    const prev = latest.get(p.receipt.gate);
+    if (prev === undefined || row.createdAt >= prev.at) latest.set(p.receipt.gate, { receipt: p.receipt, at: row.createdAt });
+  }
+  return [...latest.values()].map((x) => x.receipt);
+}
+
 /** Why a review-report on `r` is not bound to the receipt that records it, or null. */
 function unboundReviewer(report: GateReviewReport, r: GateReceipt): string | null {
   if (sameActor(report.reviewer.actor, r.actor)) return null;
@@ -611,6 +623,7 @@ export async function checkGates(input: CheckInput): Promise<void> {
     throw err;
   }
   const latest = new Map<string, Latest>();
+  const latestAll = new Map<string, { receipt: GateReceipt; at: string }>();
   const floorChecked = input.gates.some((g) => (FLOOR_GATES as readonly string[]).includes(g));
   const contactOwed = input.gates.includes(DEPLOYED) || input.gates.includes(FIRST_CONTACT);
   const forbid = input.forbid ?? [];
@@ -628,6 +641,8 @@ export async function checkGates(input: CheckInput): Promise<void> {
     const r = parsed.receipt;
     if (r.issue !== input.issue) continue;
     issueReceipts.push(r);
+    const prevAll = latestAll.get(r.gate);
+    if (prevAll === undefined || row.createdAt >= prevAll.at) latestAll.set(r.gate, { receipt: r, at: row.createdAt });
     if (r.artifact._tag === "git") gitRepos.add(r.artifact.repo);
     if (r.user_impact !== undefined) classed.push({ receipt: r, at: row.createdAt });
     if (!wanted.has(r.gate)) continue;
@@ -650,7 +665,8 @@ export async function checkGates(input: CheckInput): Promise<void> {
   const finalChecked = input.gates.includes("final-gates");
 
   const issueList = c.input.issueReceipts ?? [];
-  const parityOwed = activeReplaces(issueList).size > 0;
+  const latestIssueReceipts = input.issueReceipts ?? [...latestAll.values()].map((x) => x.receipt);
+  const parityOwed = activeReplaces(latestIssueReceipts).size > 0;
   const failing: string[] = [];
   const carried: GateEvidence[] = [];
   const owed: { gate: string; kinds: EvidenceKind[]; lacking: EvidenceKind[] }[] = [];
@@ -789,7 +805,7 @@ export async function checkGates(input: CheckInput): Promise<void> {
       input.out(`@impact\t${impact.status}\t${change.floor ?? "-"}`);
       failing.push(...impact.failing);
     }
-    const undeclaredParity = change === null ? [] : undeclaredReplaces(change, issueList);
+    const undeclaredParity = change === null ? [] : undeclaredReplaces(change, latestIssueReceipts);
     if (undeclaredParity.length > 0) {
       input.out(`@parity\tundeclared\t${undeclaredParity.join(",")}`);
       failing.push(`@parity undeclared: the change replaces target(s) no receipt declares: ${undeclaredParity.join(", ")}`);

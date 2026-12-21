@@ -176,12 +176,15 @@ check that names a floor gate (as `--profile` and `gate ci` do) reads it `deferr
 and a check that names `deployed` (or `first-contact` itself) fails until it passes; `SKIPPED` never
 meets it.
 
-Any receipt on the issue whose evidence carries an active `replaces: <target>` line (anything other
-than an explicit non-replacement `replaces: none <reason>` or `replaces: none (<why>)`; bare
-`replaces: none` fails closed) declares a migration or replacement and adds `parity` to the required
-pre-merge floor whatever the class: a floor check (`final-gates`, `user-impact`, `--profile`) prints
-a `parity` row and fails until a passing shaped `parity` receipt is recorded; `SKIPPED` (doctrine or
-human) never meets it.
+Each gate's latest receipt on the issue (by server `created_at`, ties to the later row) whose evidence
+carries an active `replaces: <target>` line (anything other than an explicit non-replacement
+`replaces: none <reason>`, `replaces: none; <reason>`, or `replaces: none (<why>)`; punctuation
+separators `;`, `,`, `.`, `-`, `–`, `—`, `:`, `(` are accepted with an alphanumeric reason, while
+bare `replaces: none` and reasonless punctuation fail closed) declares a migration or replacement and
+adds `parity` to the required pre-merge floor whatever the class: a floor check (`final-gates`,
+`user-impact`, `--profile`) prints a `parity` row and fails until a passing shaped `parity` receipt
+is recorded; `SKIPPED` (doctrine or human) never meets it. Re-recording the declaring gate with
+`replaces: none <reason>` supersedes the earlier receipt for that gate.
 
 `deployed` is the issue's last door: `eris gate check --issue <KEY> --gates deployed` passes once what
 merged is what runs, and a declared ingress has accepted a real delivery.
@@ -215,11 +218,11 @@ After the gate rows, in this order:
   `undeclared` when the change adds a door no receipt names on an `ingress:` line; recording
   `final-gates` again writes it. It never owes `first-contact` itself, which waits for `deployed`.
 - `@parity\tundeclared\t<refs>` when the check names a floor gate and `changeImpact.replaces` names
-  one or more replaced targets that no receipt declares (and no receipt clears with
-  `replaces: none <reason>`). Recording `final-gates` again auto-appends each undeclared target as
-  `replaces: <ref>`, which then requires a passing `parity` receipt on the pre-merge floor.
+  one or more replaced targets that no gate's latest receipt declares (and no gate's latest receipt
+  clears with `replaces: none <reason>`). Recording `final-gates` again auto-appends each undeclared
+  target as `replaces: <ref>`, which then requires a passing `parity` receipt on the pre-merge floor.
 - Naming a floor gate (`final-gates`, `user-impact`): one row per requirement of the issue's
-  user-impact class (plus `parity` whenever any receipt declares an active `replaces: <target>`),
+  user-impact class (plus `parity` whenever any gate's latest receipt declares an active `replaces: <target>`),
   then `@floor\t<pass|unmet|unclassified>\t<class>`, then
   `@door\t<rung>\t<class>`. The door's rung comes from the ladder file (`--ladder`, or the build's;
   none: U0/U1 at the auto rung and U2/U3 at the human-after rung), lifted by the posture's `lifts`
