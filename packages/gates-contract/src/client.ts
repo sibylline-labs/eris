@@ -61,6 +61,8 @@ export const X_GATES_POLICY_STALE = "x-gates-policy-stale";
 export const GATES_ASSET_HOST = ["uploads", "linear", "app"].join(".");
 
 const TIMEOUT_MS = 20_000;
+/** Receipt listings can take longer than the default exchange deadline on issues with many receipts, so they get a wider bounded timeout. */
+const LIST_TIMEOUT_MS = 60_000;
 const POLICY_REPLY_MAX_BYTES = 1024 * 1024;
 /** The server reads at most 500 comments; a listing of receipts with inline evidence stays well under this. */
 const LIST_MAX_BYTES = 8 * 1024 * 1024;
@@ -791,7 +793,7 @@ function noteStale(ep: GatesEndpoint, headers: Headers): void {
 /** Every receipt record on `issue` (`GET /v1/gates/receipts?issue=`), payloads undecoded: `decodePayload` reads each. */
 export async function listReceipts(ep: GatesEndpoint, issue: string): Promise<Outcome<ReceiptListingRead>> {
   const what = "the receipt listing";
-  const a = await exchange(ep, { method: "GET", path: `${RECEIPTS_PATH}?issue=${encodeURIComponent(issue)}`, what, maxBytes: LIST_MAX_BYTES, headers: receiptHeaders(ep) });
+  const a = await exchange(ep, { method: "GET", path: `${RECEIPTS_PATH}?issue=${encodeURIComponent(issue)}`, what, maxBytes: LIST_MAX_BYTES, timeoutMs: LIST_TIMEOUT_MS, headers: receiptHeaders(ep) });
   if (!a.ok) return a;
   if (!ok2xx(a.value)) return fail(storeRefusal(a.value, what, { receipt: true, issue: true }));
   noteStale(ep, a.value.headers);

@@ -139,6 +139,57 @@ describe("listReceipts", () => {
       expect(r.failure.retryAfterMs).toBe(7000);
     }
   });
+
+  // admits: boundary-io: HeraHttp.request arms its deadline with setTimeout + AbortController; no type or lint rule checks which timeout constant each route passes or that timeouts are not retried, observed at the armed delays and single fetch call.
+  it("arms a 60s timeout for listReceipts (leaving listAsks at 20s) and fails once on timeout with gate-store-unreachable", async () => {
+    routes["GET /v1/gates/receipts"] = () => Response.json(listing([]));
+    routes["GET /v1/asks"] = () => Response.json({ asks: [], next: null });
+    const realSetTimeout = globalThis.setTimeout;
+    const captureDelays = async (op: () => Promise<unknown>): Promise<number[]> => {
+      const delays: number[] = [];
+      globalThis.setTimeout = ((fn: Parameters<typeof setTimeout>[0], ms?: number, ...args: unknown[]) => {
+        if (typeof ms === "number" && ms >= 1_000) delays.push(ms);
+        return realSetTimeout(fn, ms, ...(args as []));
+      }) as typeof globalThis.setTimeout;
+      try {
+        const res = (await op()) as { ok: boolean };
+        expect(res.ok).toBe(true);
+      } finally {
+        globalThis.setTimeout = realSetTimeout;
+      }
+      return delays;
+    };
+    expect(await captureDelays(() => listReceipts(endpoint(), "ABC-1"))).toEqual([60_000]);
+    expect(await captureDelays(() => listAsks(endpoint(), { issue: "ABC-1" }))).toEqual([20_000]);
+
+    let calls = 0;
+    const hangingFetch = ((_input: unknown, init?: RequestInit) => {
+      calls += 1;
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(init.signal?.reason ?? new Error("aborted")));
+      });
+    }) as typeof globalThis.fetch;
+    const armedDelays: number[] = [];
+    globalThis.setTimeout = ((fn: Parameters<typeof setTimeout>[0], ms?: number, ...args: unknown[]) => {
+      if (typeof ms === "number" && ms >= 1_000) armedDelays.push(ms);
+      return realSetTimeout(fn, 1, ...(args as []));
+    }) as typeof globalThis.setTimeout;
+    try {
+      const timeoutEp = gatesEndpoint("http://127.0.0.1:9", TOKEN, { fetch: hangingFetch });
+      if (!timeoutEp.ok) throw new Error(timeoutEp.failure.what);
+      const r = await listReceipts(timeoutEp.value, "ABC-1");
+      expect(r.ok).toBe(false);
+      if (!r.ok) {
+        expect(r.failure.slug).toBe("gate-store-unreachable");
+        expect(r.failure.exit).toBe(3);
+        expect(r.failure.what).toContain("no answer within 60s");
+      }
+      expect(calls).toBe(1);
+      expect(armedDelays).toEqual([60_000]);
+    } finally {
+      globalThis.setTimeout = realSetTimeout;
+    }
+  });
 });
 
 describe("appendReceipt", () => {
