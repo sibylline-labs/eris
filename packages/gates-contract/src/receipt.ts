@@ -46,7 +46,7 @@ export const RECEIPT_ISSUE_MAX_LENGTH = 64;
 export const RECEIPT_ACTOR_MAX_LENGTH = 256;
 
 const ISO_TIMESTAMP_RE = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?(?:Z|([+-])(\d{2}):?(\d{2}))$/i;
-const ACTOR_CONTROL_CHAR_RE = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
+const ACTOR_CONTROL_CHAR_RE = /[\u0000-\u001f\u007f-\u009f\u061C\u200E\u200F\u2028-\u202E\u2066-\u2069]/;
 const ACTOR_VISIBLE_CHAR_RE = /[^\s\p{Cf}\p{Cc}\u034F]/u;
 
 function parseIsoParts(raw: string): { readonly ms: number; readonly ns: bigint } | null {
@@ -96,9 +96,9 @@ export function parseTimestampNs(raw: string): bigint | null {
   return parseIsoParts(raw)?.ns ?? null;
 }
 
-/** True when `actor` is a non-blank single-line visible actor identifier (at most 256 characters, no control or line-separator characters). */
+/** True when `actor` is a non-blank single-line visible actor identifier (at most 256 characters, no control, line-separator, or Unicode bidi characters). */
 export function isValidReceiptActor(actor: string): boolean {
-  return actor.length <= RECEIPT_ACTOR_MAX_LENGTH && !ACTOR_CONTROL_CHAR_RE.test(actor) && ACTOR_VISIBLE_CHAR_RE.test(actor);
+  return typeof actor === "string" && actor.length <= RECEIPT_ACTOR_MAX_LENGTH && !ACTOR_CONTROL_CHAR_RE.test(actor) && ACTOR_VISIBLE_CHAR_RE.test(actor);
 }
 
 const Sha256Hex = Schema.String.check(

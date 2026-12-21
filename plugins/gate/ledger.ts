@@ -464,6 +464,9 @@ export async function announceUnlocked(input: AnnounceInput): Promise<Announced>
     return [];
   };
 
+  const hasValidBudget = (s: AnnouncedSurface): boolean =>
+    Number.isSafeInteger(s.budget) && s.budget > 0 && parseTimestampNs(s.baselineAt) !== null;
+
   const exhausted: BudgetExhaustedSurface[] = [];
   for (const s of input.surfaces) {
     const existing = listings.get(s.ledger)?.receipts ?? [];
@@ -476,7 +479,7 @@ export async function announceUnlocked(input: AnnounceInput): Promise<Announced>
       continue;
     }
     const spent = countUnlocked(s.ledger, existing, s.baselineAt);
-    if (!(spent < s.budget)) exhausted.push({ name: s.name, ledger: s.ledger, spent, budget: s.budget });
+    if (!hasValidBudget(s) || !(spent < s.budget)) exhausted.push({ name: s.name, ledger: s.ledger, spent, budget: s.budget });
   }
   if (exhausted.length > 0) return { kind: "budget-exhausted", surfaces: exhausted };
 
@@ -540,7 +543,7 @@ export async function announceUnlocked(input: AnnounceInput): Promise<Announced>
       }
     } else {
       const spentBefore = countUnlocked(s.ledger, current.receipts, s.baselineAt);
-      if (!(spentBefore < s.budget)) {
+      if (!hasValidBudget(s) || !(spentBefore < s.budget)) {
         return {
           kind: "budget-exhausted",
           surfaces: [{ name: s.name, ledger: s.ledger, spent: spentBefore, budget: s.budget }],
@@ -562,9 +565,9 @@ export async function announceUnlocked(input: AnnounceInput): Promise<Announced>
       assertOpenLedgerIntegrity(s.ledger, s.name, after, "unlock");
       const ownAfter = await matchingAnnouncements(after.receipts, gate, input.issue, s.ledger, head, input.g, input.top, s.baselineAt);
       const slot = budgetSlotStatus(s.ledger, after.receipts, s.baselineAt, s.budget, ownAfter);
-      if (!slot.withinBudget && (slot.spent >= s.budget || ownAfter.length > 0)) {
+      if (!slot.withinBudget) {
         input.warn(
-          `WARN ${s.name}: change budget overshot (${slot.spent} of ${s.budget} unlocked actions since the baseline on ${s.ledger}${slot.rank !== undefined ? `, ranked #${slot.rank} by store order` : ""}): failing closed`,
+          `WARN ${s.name}: change budget overshot (${slot.spent} of ${s.budget} unlocked actions since the baseline on ${s.ledger}${slot.rank !== undefined ? `, ranked #${slot.rank} by store order` : ", own announcement not verified within budget"}): failing closed`,
         );
         return {
           kind: "budget-exhausted",
@@ -597,10 +600,13 @@ export async function announceUnlocked(input: AnnounceInput): Promise<Announced>
     const overshot: BudgetExhaustedSurface[] = [];
     for (const s of input.surfaces) {
       const currentListing = listings.get(s.ledger);
-      if (currentListing === undefined) continue;
+      if (currentListing === undefined) {
+        overshot.push({ name: s.name, ledger: s.ledger, spent: 0, budget: s.budget });
+        continue;
+      }
       const own = await matchingAnnouncements(currentListing.receipts, gate, input.issue, s.ledger, head, input.g, input.top, s.baselineAt);
       const slot = budgetSlotStatus(s.ledger, currentListing.receipts, s.baselineAt, s.budget, own);
-      if (!slot.withinBudget && (slot.spent >= s.budget || own.length > 0)) {
+      if (!slot.withinBudget) {
         overshot.push({ name: s.name, ledger: s.ledger, spent: slot.spent, budget: s.budget, ...(slot.rank !== undefined ? { rank: slot.rank } : {}) });
       }
     }

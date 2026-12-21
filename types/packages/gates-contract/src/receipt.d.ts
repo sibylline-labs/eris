@@ -48,7 +48,7 @@ export declare function parseTimestampMs(raw: string): number | null;
  * for exact chronological ordering, or `null` when invalid.
  */
 export declare function parseTimestampNs(raw: string): bigint | null;
-/** True when `actor` is a non-blank single-line visible actor identifier (at most 256 characters, no control or line-separator characters). */
+/** True when `actor` is a non-blank single-line visible actor identifier (at most 256 characters, no control, line-separator, or Unicode bidi characters). */
 export declare function isValidReceiptActor(actor: string): boolean;
 /** Inline evidence is capped so a receipt stays a comment, not a log store. */
 export declare const INLINE_MAX_BYTES: number;

@@ -10,6 +10,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "bun:test";
 import * as Redacted from "effect/Redacted";
 import { canonicalMandateScope as wireCanonicalMandateScope } from "../plugins/mandate/wire";
+import { recordGate, skipGate, validateTarget } from "../plugins/gate/record";
 import {
   appendReceipt,
   artifactCopy,
@@ -33,6 +34,7 @@ import {
   hasValidSkipMandateStamp,
   hasValidSurfaceUnlockStamp,
   isAtOrAfterCutover,
+  isValidReceiptActor,
   listAsks,
   listOpenIssues,
   listReceipts,
@@ -492,6 +494,7 @@ describe("decodePayload", () => {
     ["a receipt with tab-injected actor", receiptV2({ actor: "ada\tPASS" })],
     ["a receipt with NUL-byte actor", receiptV2({ actor: "ada\0x" })],
     ["a receipt with line-separator actor", receiptV2({ actor: "ada\u2028forged" })],
+    ["a receipt with Unicode bidi override actor", receiptV2({ actor: "reviewer\u202Efake" })],
     ["a receipt with over-long actor", receiptV2({ actor: "a".repeat(257) })],
     ["a receipt with non-ISO recorded_at", receiptV2({ recorded_at: "not-a-timestamp" })],
     ["a receipt with timezone-less recorded_at", receiptV2({ recorded_at: "2026-11-17T10:00:00" })],
@@ -524,6 +527,54 @@ describe("decodePayload", () => {
       ...over,
     };
     expect(decodePayload("v1", v1).kind).toBe("invalid");
+  });
+
+  // admits: algorithmic: exported isValidReceiptActor must fail closed (never throw or coerce arrays) on non-string runtime values and Unicode bidi control characters, and validateTarget / recordGate / skipGate must sanitize control chars and reject bearer-prefixed actors before I/O.
+  it("isValidReceiptActor returns false on non-string inputs and bidi controls without throwing", async () => {
+    /** When isValidReceiptActor omits a runtime typeof guard, null/undefined throw TypeError and string arrays coerce to true — observed directly on isValidReceiptActor. */
+    expect(isValidReceiptActor(null as unknown as string)).toBe(false);
+    expect(isValidReceiptActor(undefined as unknown as string)).toBe(false);
+    expect(isValidReceiptActor(["ada"] as unknown as string)).toBe(false);
+    expect(isValidReceiptActor("reviewer\u202Efake")).toBe(false);
+    expect(isValidReceiptActor("eris-loop-worker-abc-123 · claude")).toBe(true);
+
+    // validateTarget strips control chars on refusal; recordGate and skipGate refuse bearer-prefixed or bidi actors before any I/O without echoing them.
+    let badIssueErr = "";
+    try {
+      validateTarget(["plan-review"], "ABC-1\n\x1b[31mforged");
+    } catch (e) {
+      badIssueErr = e instanceof Error ? e.message : String(e);
+    }
+    expect(badIssueErr).toContain("not an issue key");
+    expect(badIssueErr).not.toContain("\n");
+    expect(badIssueErr).not.toContain("\x1b");
+
+    const dummyRun = {
+      ep: endpoint(),
+      g: { env: {}, run: async () => { throw new Error("must not run git"); } },
+      cwd: ".",
+      now: new Date("2026-11-17T12:00:00.000Z"),
+      retry: { delaysMs: [], maxWaitMs: 0, sleep: async () => {}, jitter: () => 0 },
+    };
+    for (const badActor of [MANDATE_RAW, TOKEN, "ada\u202Efake"]) {
+      let recErr = "";
+      try {
+        await recordGate(dummyRun, { gate: "plan-review", issue: "ABC-1", verdict: "PASS", artifact: "/nonexistent-must-not-read", evidence: [], actor: badActor });
+      } catch (e) {
+        recErr = e instanceof Error ? e.message : String(e);
+      }
+      expect(recErr).toContain("--actor is invalid");
+      expect(recErr).not.toContain(badActor);
+
+      let skipErr = "";
+      try {
+        await skipGate(dummyRun, { gate: "plan-review", issue: "ABC-1", artifact: "/nonexistent-must-not-read", reason: "long enough skip reason", authorized: "Ada asked: skip", actor: badActor });
+      } catch (e) {
+        skipErr = e instanceof Error ? e.message : String(e);
+      }
+      expect(skipErr).toContain("--actor is invalid");
+      expect(skipErr).not.toContain(badActor);
+    }
   });
 
   // admits: algorithmic: ISO-8601 epoch-ms parsing must order mixed fractional precisions and timezone offsets accurately and reject timezone-less, calendar-invalid, and JS Date.parse quirk inputs like "0"; no type enforces ISO semantics.

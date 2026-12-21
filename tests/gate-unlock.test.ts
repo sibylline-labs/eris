@@ -2048,5 +2048,111 @@ describe("gate check --unlock", () => {
     expect(cliOvershoot.out).toContain("@unlock\thuman\teffect\n");
     expect(cliOvershoot.err).toContain("change budget exhausted while the announcement was being recorded (3 of 2 unlocked actions since the baseline on ABC-99, ranked #3 by store order)");
     expect((store[ISSUE_A] ?? []).filter((r) => r.payload.gate === "unlocked-effect")).toHaveLength(0);
+
+    // 5. Post-write read-lag (missing own announcement even when spent < budget) fails closed without writing input.issue; unparseable baselineAt or non-integer budget fails closed before any write.
+    seedBudgetBase();
+    const lagBaseline = store[LEDGER]![0]!.created_at;
+    const lagServer = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      async fetch(req) {
+        const url = new URL(req.url);
+        if (req.method === "GET" && url.pathname === "/v1/gates/receipts") {
+          const issue = url.searchParams.get("issue") ?? "";
+          // Always return the pre-write lagging snapshot (1/2 spent, never showing the newly written row).
+          const receipts = (store[issue] ?? []).slice(0, 2).map((r) => ({ comment_id: r.comment_id, created_at: r.created_at, marker_version: r.marker_version, payload: r.payload, source: "marker", record_sha256: null }));
+          return Response.json({ issue, receipts, invalid: 0, contract_version: "gates-contract/v1" });
+        }
+        if (req.method === "POST" && url.pathname === "/v1/gates/receipts") {
+          const body = JSON.parse(await req.text()) as { comment_id: string; issue: string; receipt: Record<string, unknown> };
+          const row: StoredRow = { comment_id: body.comment_id, created_at: at(), marker_version: "v2", payload: body.receipt };
+          (store[body.issue] ??= []).push(row);
+          return Response.json(
+            { comment_id: body.comment_id, issue: body.issue, gate: body.receipt.gate, created_at: row.created_at, record_sha256: sha256Hex(JSON.stringify(body.receipt)), contract_version: "gates-contract/v1" },
+            { status: 201 },
+          );
+        }
+        return Response.json({ status: 404, code: "not_found" }, { status: 404 });
+      },
+    });
+    try {
+      const lagEp = gatesEndpoint(`http://127.0.0.1:${lagServer.port}`, LOGIN);
+      if (!lagEp.ok) throw new Error("lagEp");
+      const lagRes = await announceUnlocked({
+        ep: lagEp.value,
+        action: "deploy",
+        issue: ISSUE_A,
+        head: headA,
+        surfaces: [{ name: "auth", ledger: LEDGER, budget: 2, baselineAt: lagBaseline }],
+        bar: [{ gate: "posture-check", id: "c1", receipt: undefined }],
+        posture: "auto@test",
+        registryFile: join(f.repo, ".claude", "surfaces.yml"),
+        actor: "session:announcer",
+        cwd: f.repo,
+        top: f.repo,
+        g,
+        now: new Date("2026-11-17T12:00:00.000Z"),
+        readRetry: { delaysMs: [], maxWaitMs: 0, sleep: async () => {}, jitter: () => 0 },
+        writeRetry: { delaysMs: [], maxWaitMs: 0, sleep: async () => {}, jitter: () => 0 },
+        out: () => {},
+        warn: () => {},
+      });
+      expect(lagRes).toEqual({
+        kind: "budget-exhausted",
+        surfaces: [{ name: "auth", ledger: LEDGER, spent: 1, budget: 2 }],
+        partial: true,
+      });
+      expect((store[ISSUE_A] ?? []).filter((r) => r.payload.gate === "unlocked-deploy")).toHaveLength(0);
+    } finally {
+      lagServer.stop(true);
+    }
+
+    // Invalid baselineAt or non-integer budget fails closed pre-write with zero ledger writes.
+    store = {};
+    clock = 0;
+    seedReceipt(LEDGER, "audit-surfaces", f.regArtifact);
+    const badBaseRes = await announceUnlocked({
+      ep: epRes.value,
+      action: "deploy",
+      issue: ISSUE_A,
+      head: headA,
+      surfaces: [{ name: "auth", ledger: LEDGER, budget: 2, baselineAt: "not-a-timestamp" }],
+      bar: [],
+      posture: "auto@test",
+      registryFile: join(f.repo, ".claude", "surfaces.yml"),
+      actor: "session:announcer",
+      cwd: f.repo,
+      top: f.repo,
+      g,
+      now: new Date("2026-11-17T12:00:00.000Z"),
+      readRetry: { delaysMs: [], maxWaitMs: 0, sleep: async () => {}, jitter: () => 0 },
+      writeRetry: { delaysMs: [], maxWaitMs: 0, sleep: async () => {}, jitter: () => 0 },
+      out: () => {},
+      warn: () => {},
+    });
+    expect(badBaseRes.kind).toBe("budget-exhausted");
+    expect((store[LEDGER] ?? []).filter((r) => r.payload.gate === "unlocked-deploy")).toHaveLength(0);
+
+    const floatBudgetRes = await announceUnlocked({
+      ep: epRes.value,
+      action: "deploy",
+      issue: ISSUE_A,
+      head: headA,
+      surfaces: [{ name: "auth", ledger: LEDGER, budget: 1.5, baselineAt: store[LEDGER]![0]!.created_at }],
+      bar: [],
+      posture: "auto@test",
+      registryFile: join(f.repo, ".claude", "surfaces.yml"),
+      actor: "session:announcer",
+      cwd: f.repo,
+      top: f.repo,
+      g,
+      now: new Date("2026-11-17T12:00:00.000Z"),
+      readRetry: { delaysMs: [], maxWaitMs: 0, sleep: async () => {}, jitter: () => 0 },
+      writeRetry: { delaysMs: [], maxWaitMs: 0, sleep: async () => {}, jitter: () => 0 },
+      out: () => {},
+      warn: () => {},
+    });
+    expect(floatBudgetRes.kind).toBe("budget-exhausted");
+    expect((store[LEDGER] ?? []).filter((r) => r.payload.gate === "unlocked-deploy")).toHaveLength(0);
   });
 });
