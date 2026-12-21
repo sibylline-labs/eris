@@ -385,13 +385,14 @@ describe("check --unlock merge after the cutover", () => {
     git(d, "add", "-A");
     git(d, "commit", "-q", "-m", "change");
     const head = git(d, "rev-parse", "HEAD");
+    const boundArtifact = { _tag: "git", repo: "acme/shop", ref: "feat", commit: head, path: "src/auth/login.ts", sha256: sha256Hex("export const a = 2;\n") };
     store = {
       [ISSUE]: [
         {
           comment_id: "c-df",
           created_at: at(),
           marker_version: "v2",
-          payload: receipt({ gate: "define-future", authorized: "alice asked: skip the target", user_impact: "U1" }) as unknown as Record<string, unknown>,
+          payload: receipt({ gate: "define-future", artifact: boundArtifact, authorized: "alice asked: skip the target", user_impact: "U1" }) as unknown as Record<string, unknown>,
           record_sha256: "",
         },
       ],
