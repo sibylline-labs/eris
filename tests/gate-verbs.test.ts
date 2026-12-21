@@ -1338,6 +1338,49 @@ describe("a build that computes the change's impact", () => {
     expect({ code: after.code, out: after.out }).toEqual({ code: 3, out: "deployed\tpass\tPASS\nfirst-contact\tmissing\t-\n" });
   });
 
+  // admits: integration: check.ts must parse ingress: lines through the same evidenceLines/parseIngressLines helper as impact.ts so bulleted, backticked, or case/whitespace-varied lines cannot satisfy @impact and suppress auto-attachment while skipping first-contact at deployed, and a later empty receipt must not erase post-merge first-contact.
+  it("owes first-contact at deployed for bulleted, backticked, and case-varied ingress lines matching @impact", async () => {
+    /** When check.ts parses ingress: without evidenceLines normalization, a bulleted or backtick-wrapped ingress line satisfies @impact and suppresses auto-attachment while letting deployed pass without first-contact: observed across gate record, floor check, and deployed check. */
+    const variants = [
+      ["bulleted", `- ingress: ${DOOR}`],
+      ["star-bulleted", `* ingress: ${DOOR}`],
+      ["backticked", `\`ingress: ${DOOR}\``],
+      ["bulleted-backticked", `- \`ingress: ${DOOR}\``],
+      ["uppercase-spaced", `INGRESS:   ${DOOR}`],
+      ["multiline-bulleted", `note: new route\n- ingress: ${DOOR}`],
+    ] as const;
+
+    for (const [label, line] of variants) {
+      store = {};
+      seen = [];
+      const adds = impact({ floor: "U0", ingress: [DOOR] });
+
+      const rec = await record("final-gates", adds, "--impact", "U0", "--evidence", line);
+      expect(rec.code, label).toBe(0);
+      // Already declared via normalized evidenceLines, so ingressEvidence suppresses duplicate attachment.
+      expect(posts()[0]!.receipt.evidence, label).toEqual([expect.objectContaining({ kind: "text", content: line })]);
+
+      const before = await check("final-gates", adds);
+      expect(before.code, label).toBe(0);
+      expect(before.out, label).toContain("first-contact\tdeferred\t-\n@impact\tpass\tU0\n");
+
+      expect((await record("deployed", impact(), "--evidence", "deploy: none (no deploy step)")).code, label).toBe(0);
+      const after = await check("deployed", impact());
+      expect({ code: after.code, out: after.out }, label).toEqual({ code: 3, out: "deployed\tpass\tPASS\nfirst-contact\tmissing\t-\n" });
+
+      // Post-merge superseding final-gates with empty evidence must NOT erase the sticky first-contact obligation at deployed.
+      expect((await record("final-gates", impact(), "--impact", "U0")).code, `${label} supersede`).toBe(0);
+      const afterSupersede = await check("deployed", impact());
+      expect({ code: afterSupersede.code, out: afterSupersede.out }, `${label} sticky`).toEqual({ code: 3, out: "deployed\tpass\tPASS\nfirst-contact\tmissing\t-\n" });
+    }
+
+    // Blank entries in impact.ingress are ignored consistently by both ingressEvidence and judgeImpact.
+    store = {};
+    const blankArt = { _tag: "file" as const, path: artifactFile(), sha256: sha256Hex("plan") };
+    const blankRec = receipt({ gate: "final-gates", verdict: "PASS", user_impact: "U0", artifact: blankArt }) as GateReceipt;
+    expect(judgeImpact({ floor: "U0", ingress: ["   "], refusals: [] }, "U0", [blankRec], [blankRec], new Map([[blankRec, "2026-11-18T10:00:00.000Z"]]), { issue: ISSUE }).status).toBe("pass");
+  });
+
   // admits: integration: judgeImpact must hold impact.floor when cls is unset (never pass/drop the floor), declaredIngress must require each gate's latest PASS/AMENDED receipt (ignoring BLOCKING/SKIPPED and superseded declarations), formatted ingress lines must still trigger first-contact, and missing server receiptAt must fail closed.
   it("holds impact.floor when cls is unset, filters declaredIngress to latest PASS/AMENDED receipts, and enforces server receiptAt", async () => {
     const art = { _tag: "file", path: artifactFile(), sha256: sha256Hex("plan") };

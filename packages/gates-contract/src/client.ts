@@ -141,12 +141,12 @@ const failure = (slug: GatesClientSlug, what: string, fix: string): ContractFail
 
 /** The hosts an `http:` URL may name (`URL.hostname` lowercases and brackets IPv6, and folds `127.1` into `127.0.0.1`). */
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
-const URL_CONTROL_RE = /[\u0000-\u001f\u007f]/;
+const URL_CONTROL_RE = /[\u0000-\u001f\u007f-\u009f]/;
 
-/** True when the raw URL authority segment carries `@` (catches empty userinfo like `https://@host` or `https:///@host` that WHATWG `URL` clears). */
+/** True when the raw URL authority segment carries `@` (catches empty userinfo like `https:@host`, `https://@host`, `https:///@host`, `https:/@host`, or `https:\\@host` that WHATWG `URL` clears). */
 function hasRawUserinfo(raw: string): boolean {
   const trimmed = raw.trim();
-  const match = /^https?:[/\\]+/i.exec(trimmed);
+  const match = /^https?:[/\\]*/i.exec(trimmed);
   if (match === null) return false;
   const rest = trimmed.slice(match[0].length);
   const end = rest.search(/[/?#\\]/);
@@ -160,6 +160,7 @@ export function gatesEndpoint(url: string, token: string, opts: GatesEndpointOpt
   const refuse = (what: string) =>
     fail(failure("login-url-refused", what, "Set ERIS_YAKS_URL to the gateway's https URL (http only for localhost, 127.0.0.1 or [::1]), or run eris login again."));
   if (URL_CONTROL_RE.test(url)) return refuse("the eris login URL contains control characters, so the token is not sent");
+  if (url !== url.trim()) return refuse("the eris login URL has leading or trailing whitespace, so the token is not sent");
   let parsed: URL | null;
   try {
     parsed = new URL(url);
@@ -170,12 +171,15 @@ export function gatesEndpoint(url: string, token: string, opts: GatesEndpointOpt
   if (!(parsed.protocol === "https:" || (parsed.protocol === "http:" && LOOPBACK_HOSTS.has(parsed.hostname)))) {
     return refuse(
       parsed.protocol === "http:"
-        ? `the eris login URL is plain http on ${parsed.hostname}, which is not a loopback host, so the token is not sent in cleartext`
+        ? "the eris login URL is plain http on a non-loopback host, so the token is not sent in cleartext"
         : `the eris login URL's scheme is ${parsed.protocol}; the token goes only to https, or http on localhost, 127.0.0.1 or [::1]`,
     );
   }
   if (parsed.username !== "" || parsed.password !== "" || hasRawUserinfo(url)) {
     return refuse("the eris login URL carries embedded userinfo, so the token is not sent");
+  }
+  if (url.includes("\\") || !/^https?:\/\/[^/\\]/i.test(url)) {
+    return refuse("the eris login URL must start with https:// (or http:// on loopback) with no backslashes, so the token is not sent");
   }
   if (parsed.search !== "" || url.includes("?")) {
     return refuse("the eris login URL carries a query string, so the token is not sent");
@@ -1291,17 +1295,89 @@ export async function getIssue(ep: GatesEndpoint, key: string): Promise<Outcome<
   return d.ok ? succeed(issueState(d.value.issue)) : d;
 }
 
+const TOKEN_WINDOW_LEN = 10;
+const TOKEN_EXACT_MIN_LEN = 8;
+const STRIP_HOLDER_SEP = /[._:-]/g;
+
+/** Extract the secret material from `token` (after `<prefix>_<org>_` or known single-prefix tokens, else `token` itself). */
+function endpointTokenSecrets(token: string): string[] {
+  if (token === "") return [];
+  const out: string[] = [];
+  const orgSecret = /^(?:sib|mnd|obl)_[0-9A-HJKMNP-TV-Z]{26}_(.+)$/i.exec(token);
+  if (orgSecret !== null && orgSecret[1] !== undefined && orgSecret[1].length > 0) {
+    out.push(orgSecret[1]);
+  } else {
+    const prefixed = /^(?:mct|ghp|gho|ghu|ghs|ghr|npm|lin_api)_(.+)$/i.exec(token);
+    if (prefixed !== null && prefixed[1] !== undefined && prefixed[1].length > 0) out.push(prefixed[1]);
+    else out.push(token);
+  }
+  if (token.length >= MANDATE_SECRET_LEN) {
+    const tail43 = token.slice(-MANDATE_SECRET_LEN);
+    if (!out.includes(tail43)) out.push(tail43);
+  }
+  return out;
+}
+
+/** Whether `haystack` reflects any 10-char sliding window of `secret` (or exact match when `secret` is 8..9 chars). */
+function containsSecretWindow(haystack: string, secret: string): boolean {
+  if (secret.length < TOKEN_EXACT_MIN_LEN) return false;
+  if (secret.length < TOKEN_WINDOW_LEN) return haystack.includes(secret);
+  for (let i = 0; i <= secret.length - TOKEN_WINDOW_LEN; i++) {
+    if (haystack.includes(secret.slice(i, i + TOKEN_WINDOW_LEN))) return true;
+  }
+  return false;
+}
+
+/** Whether any validated claim-holder field (individually, separator-stripped, or concatenated in any field order) reflects `token` or any 10-char window of its secret body. */
+function holderReflectsBearer(holder: typeof LinearClaimHolder.Type, token: string): boolean {
+  if (token === "") return false;
+  const fields = [holder.loop, holder.runtime, ...(holder.session_id !== null ? [holder.session_id] : [])];
+  const stripped = fields.map((f) => f.replace(STRIP_HOLDER_SEP, ""));
+  const [a = "", b = "", c = ""] = stripped;
+  const haystacks = [
+    ...fields,
+    ...stripped,
+    `${a}${b}${c}`,
+    `${a}${c}${b}`,
+    `${b}${a}${c}`,
+    `${b}${c}${a}`,
+    `${c}${a}${b}`,
+    `${c}${b}${a}`,
+  ];
+  if (token.length >= TOKEN_EXACT_MIN_LEN) {
+    const cleanToken = token.replace(STRIP_HOLDER_SEP, "");
+    for (const h of haystacks) {
+      if (h.includes(token) || (cleanToken.length >= TOKEN_EXACT_MIN_LEN && h.includes(cleanToken))) return true;
+    }
+  }
+  const secrets: string[] = [];
+  for (const s of endpointTokenSecrets(token)) {
+    secrets.push(s);
+    const clean = s.replace(STRIP_HOLDER_SEP, "");
+    if (clean !== s && clean.length >= TOKEN_EXACT_MIN_LEN) secrets.push(clean);
+  }
+  for (const secret of secrets) {
+    for (const h of haystacks) {
+      if (containsSecretWindow(h, secret)) return true;
+    }
+  }
+  return false;
+}
+
 /** The 409's `fields.holder`, or null when the body carries none this client can read. */
 function claimHolder(body: unknown): typeof LinearClaimHolder.Type | null {
-  const fields = body !== null && typeof body === "object" ? (body as { fields?: { holder?: unknown } | null }).fields : undefined;
-  const d = decodeResult(LinearClaimHolder, fields?.holder);
+  if (body === null || typeof body !== "object" || Array.isArray(body)) return null;
+  const fields = Object.hasOwn(body, "fields") ? (body as { fields?: unknown }).fields : undefined;
+  if (fields === null || typeof fields !== "object" || Array.isArray(fields)) return null;
+  const holder = Object.hasOwn(fields, "holder") ? (fields as { holder?: unknown }).holder : undefined;
+  const d = decodeResult(LinearClaimHolder, holder);
   return d._tag === "Success" ? d.success : null;
 }
 
 /**
  * Reserve `key` for a loop, or bind (refresh) the caller's reservation to a session
  * (`POST /v1/linear/issues/{key}/claim`). Another `claimId`'s live claim is `linear-issue-claimed`,
- * naming the holder. One attempt.
+ * naming the holder when its fields decode cleanly and reflect no bearer. One attempt.
  */
 export async function claimIssue(ep: GatesEndpoint, key: string, req: LinearClaimRequest): Promise<Outcome<ClaimedIssue>> {
   const what = `the claim of ${key}`;
@@ -1314,7 +1390,7 @@ export async function claimIssue(ep: GatesEndpoint, key: string, req: LinearClai
   if (!a.ok) return a;
   if (a.value.status === 409 && a.value.code === "issue_already_claimed") {
     const h = claimHolder(a.value.body);
-    if (h !== null) {
+    if (h !== null && !holderReflectsBearer(h, ep.token)) {
       return fail(
         failure(
           "linear-issue-claimed",
@@ -1323,6 +1399,13 @@ export async function claimIssue(ep: GatesEndpoint, key: string, req: LinearClai
         ),
       );
     }
+    return fail(
+      failure(
+        "linear-issue-claimed",
+        `${key} is already claimed by another loop (holder details omitted)`,
+        "Message that loop or wait for its hand-back; nothing was claimed or spawned.",
+      ),
+    );
   }
   if (!ok2xx(a.value)) return fail(linearRefusal(a.value, what));
   const d = decoded(a.value, what, LinearClaimReply, "linear-contract/v1");

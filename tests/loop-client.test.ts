@@ -133,6 +133,75 @@ describe("the /v1/linear routes", () => {
     const unversioned = await getIssue(ep, "ABC-7");
     expect(unversioned.ok ? null : unversioned.failure.slug).toBe("gate-contract-mismatch");
   });
+
+  // admits: boundary-io: claimIssue 409 must validate fields.holder against bounded single-line identifiers/timestamps and reject bearer prefixes or ep.token secret reflection before interpolating into ContractFailure.what while still returning linear-issue-claimed.
+  it("sanitizes or omits unsafe 409 fields.holder values without reflecting control chars, over-long text, or bearers", async () => {
+    /** When an upstream 409 issue_already_claimed carries newlines, ANSI escapes, oversized strings, bad timestamps, bearer prefixes, or the caller's bearer secret suffix in fields.holder, interpolating verbatim forges failure-block lines or leaks credentials: observed on claimIssue's slug and what text over loopback HTTP. */
+    const secretSuffix = TOKEN.slice(-43);
+    const fakeMandate = ["mnd", "01HZX3K5Q8W2N4R6T8V0Y2B4D6", "B".repeat(43)].join("_");
+    const fakeGithub = ["ghp", "x".repeat(36)].join("_");
+    const fakeAws = ["AKIA", "0123456789AB"].join("");
+    const fakeSlack = ["xoxb", "1234567890-abcdef"].join("-");
+    const fakeLinear = ["lin", "api", "abcdef0123456789"].join("_");
+    const valid = {
+      loop: "one-shot",
+      runtime: "opencode",
+      session_id: "ses_abc123:block-1",
+      claimed_at: "2026-11-17T11:00:00+00:00",
+      expires_at: "2026-11-17T15:00:00.250Z",
+    };
+    const ep = endpoint();
+
+    // Valid bounded holder with session_id (including ses_ and colon) and explicit-TZ timestamps renders normally.
+    routes["POST /v1/linear/issues/ABC-7/claim"] = () => problem(409, "issue_already_claimed", { fields: { holder: valid } });
+    const okHolder = await claimIssue(ep, "ABC-7", { claimId: "claim-0001", loop: "one-shot", runtime: "claude" });
+    expect(okHolder.ok ? null : okHolder.failure.slug).toBe("linear-issue-claimed");
+    expect(okHolder.ok ? "" : okHolder.failure.what).toBe("ABC-7 is claimed by loop one-shot (runtime opencode, session ses_abc123:block-1) since 2026-11-17T11:00:00+00:00, until 2026-11-17T15:00:00.250Z");
+
+    // Valid holder with null session_id renders "none bound".
+    routes["POST /v1/linear/issues/ABC-7/claim"] = () => problem(409, "issue_already_claimed", { fields: { holder: { ...valid, session_id: null } } });
+    const nullSession = await claimIssue(ep, "ABC-7", { claimId: "claim-0001", loop: "one-shot", runtime: "claude" });
+    expect(nullSession.ok ? "" : nullSession.failure.what).toContain("session none bound");
+
+    const unsafeCases: ReadonlyArray<readonly [string, unknown, string]> = [
+      ["newline forged slug in loop", { ...valid, loop: "fixer\nslug: forged" }, "slug: forged"],
+      ["ANSI escape in runtime", { ...valid, runtime: "claude\x1b[31m" }, "\x1b"],
+      ["over-long session_id", { ...valid, session_id: "s".repeat(129) }, "s".repeat(32)],
+      ["invalid claimed_at", { ...valid, claimed_at: "yesterday\nforged" }, "yesterday"],
+      ["timezone-less expires_at", { ...valid, expires_at: "2026-11-17T15:00:00" }, "2026-11-17T15:00:00"],
+      ["full sib_ bearer in session_id", { ...valid, session_id: TOKEN }, TOKEN],
+      ["bare 43-char ep.token secret suffix in session_id", { ...valid, session_id: secretSuffix }, secretSuffix],
+      ["42-of-43-char ep.token secret slice", { ...valid, session_id: secretSuffix.slice(0, 42) }, secretSuffix.slice(0, 42)],
+      ["pre-underscore segment of base64url secret", { ...valid, session_id: secretSuffix.slice(0, 20) }, secretSuffix.slice(0, 20)],
+      ["split ep.token secret with delimiter", { ...valid, loop: `${secretSuffix.slice(0, 22)}-`, runtime: secretSuffix.slice(22), session_id: null }, secretSuffix.slice(0, 22)],
+      ["split ep.token secret in reversed order", { ...valid, loop: secretSuffix.slice(22), runtime: secretSuffix.slice(0, 22), session_id: null }, secretSuffix.slice(22)],
+      ["mnd_ bearer prefix in loop", { ...valid, loop: fakeMandate.slice(0, 40) }, fakeMandate.slice(0, 12)],
+      ["ghp_ prefix in session_id", { ...valid, session_id: fakeGithub }, fakeGithub],
+      ["AKIA prefix in session_id", { ...valid, session_id: fakeAws }, fakeAws],
+      ["xoxb- prefix in session_id", { ...valid, session_id: fakeSlack }, fakeSlack],
+      ["lin_api_ prefix in session_id", { ...valid, session_id: fakeLinear }, fakeLinear],
+      ["missing holder object", undefined, "undefined"],
+    ];
+
+    for (const [label, holder, forbidden] of unsafeCases) {
+      routes["POST /v1/linear/issues/ABC-7/claim"] = () => problem(409, "issue_already_claimed", holder === undefined ? {} : { fields: { holder } });
+      const res = await claimIssue(ep, "ABC-7", { claimId: "claim-0001", loop: "one-shot", runtime: "claude" });
+      expect(res.ok, label).toBe(false);
+      if (!res.ok) {
+        expect(res.failure.slug, label).toBe("linear-issue-claimed");
+        expect(res.failure.what, label).toBe("ABC-7 is already claimed by another loop (holder details omitted)");
+        expect(`${res.failure.what} ${res.failure.fix}`, label).not.toContain(forbidden);
+      }
+    }
+
+    // Non-sib 64-hex token prefix reflection is also caught by the 10-char sliding window.
+    const hexTok = "0123456789abcdef".repeat(4);
+    const hexEp = gatesEndpoint(`http://127.0.0.1:${server.port}`, hexTok);
+    if (!hexEp.ok) throw new Error(hexEp.failure.what);
+    routes["POST /v1/linear/issues/ABC-7/claim"] = () => problem(409, "issue_already_claimed", { fields: { holder: { ...valid, session_id: hexTok.slice(0, 42) } } });
+    const hexRes = await claimIssue(hexEp.value, "ABC-7", { claimId: "claim-0001", loop: "one-shot", runtime: "claude" });
+    expect(hexRes.ok ? "" : hexRes.failure.what).toBe("ABC-7 is already claimed by another loop (holder details omitted)");
+  });
 });
 
 describe("resolveYakIssue", () => {

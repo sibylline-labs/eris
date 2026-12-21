@@ -60,6 +60,17 @@ function waivedFloorOf(r: GateReceipt): UClass | undefined {
   return min;
 }
 
+/** Parse `ingress: <door>` declarations from already-cleaned evidence lines. */
+export function parseIngressLines(lines: ReadonlyArray<string>): ReadonlySet<string> {
+  const doors = new Set<string>();
+  for (const l of lines) {
+    if (!INGRESS_LINE.test(l)) continue;
+    const door = oneLine(l.slice(l.indexOf(":") + 1));
+    if (door !== "") doors.add(door);
+  }
+  return doors;
+}
+
 /** The doors declared by each gate's latest receipt (when `PASS` or `AMENDED`, ordered by server `created_at`) with a verified `ingress: <name>` text line. */
 export function declaredIngress(
   receipts: ReadonlyArray<GateReceipt>,
@@ -70,12 +81,21 @@ export function declaredIngress(
   const texts = latestReceiptsByGate(scoped, receiptAt)
     .filter((r) => r.verdict === "PASS" || r.verdict === "AMENDED")
     .flatMap(verifiedTextEvidence);
-  return new Set(
-    evidenceLines(texts)
-      .filter((l) => INGRESS_LINE.test(l))
-      .map((l) => oneLine(l.slice(l.indexOf(":") + 1)))
-      .filter((door) => door !== ""),
-  );
+  return parseIngressLines(evidenceLines(texts));
+}
+
+/**
+ * Sticky ingress declarations across every receipt of an issue (`evidenceLines` normalized via
+ * `parseIngressLines`): used at `deployed` / `first-contact` so a later empty or blocking receipt
+ * cannot erase a pre-merge ingress obligation once the diff is gone.
+ */
+export function anyDeclaredIngress(
+  receipts: ReadonlyArray<GateReceipt>,
+  opts?: { readonly issue?: string | undefined },
+): ReadonlySet<string> {
+  const scoped = opts?.issue === undefined ? receipts : receipts.filter((r) => r.issue === opts.issue);
+  const texts = scoped.flatMap((r) => r.evidence.flatMap((e) => (e.kind === "text" ? [e.content] : [])));
+  return parseIngressLines(evidenceLines(texts));
 }
 
 /**
@@ -127,8 +147,10 @@ export function refuseBelowFloor(
 
 /** The `ingress: <door>` evidence a floor gate's receipt adds for the doors `given` does not already name. */
 export function ingressEvidence(impact: ChangeImpact | null, given: ReadonlyArray<string>): string[] {
-  const named = new Set(evidenceLines(given));
-  return [...new Set((impact?.ingress ?? []).map((door) => `ingress: ${oneLine(door)}`))].filter((l) => !named.has(l));
+  const named = parseIngressLines(evidenceLines(given));
+  return [...new Set((impact?.ingress ?? []).map(oneLine).filter((door) => door !== ""))]
+    .filter((door) => !named.has(door))
+    .map((door) => `ingress: ${door}`);
 }
 
 export interface DeclaredReplaces {
@@ -301,7 +323,7 @@ export function judgeImpact(
     });
   const under = floor !== undefined && (cls === undefined || (below(cls, floor) && !granted));
   const named = declaredIngress(scopedReceipts, receiptAt);
-  const undeclared = impact.ingress.map(oneLine).filter((door) => !named.has(door));
+  const undeclared = impact.ingress.map(oneLine).filter((door) => door !== "" && !named.has(door));
   return {
     status: refused.length > 0 ? "refused" : under ? "below" : undeclared.length > 0 ? "undeclared" : "pass",
     held: under ? floor : cls,

@@ -10,8 +10,18 @@
 import { type GateReceipt, type UClass } from "../../packages/gates-contract/src/index";
 import type { ChangeImpact } from "./index";
 export declare const isFloorGate: (gate: string) => boolean;
+/** Parse `ingress: <door>` declarations from already-cleaned evidence lines. */
+export declare function parseIngressLines(lines: ReadonlyArray<string>): ReadonlySet<string>;
 /** The doors declared by each gate's latest receipt (when `PASS` or `AMENDED`, ordered by server `created_at`) with a verified `ingress: <name>` text line. */
 export declare function declaredIngress(receipts: ReadonlyArray<GateReceipt>, receiptAt: ReadonlyMap<GateReceipt, string>, opts?: {
+    readonly issue?: string | undefined;
+}): ReadonlySet<string>;
+/**
+ * Sticky ingress declarations across every receipt of an issue (`evidenceLines` normalized via
+ * `parseIngressLines`): used at `deployed` / `first-contact` so a later empty or blocking receipt
+ * cannot erase a pre-merge ingress obligation once the diff is gone.
+ */
+export declare function anyDeclaredIngress(receipts: ReadonlyArray<GateReceipt>, opts?: {
     readonly issue?: string | undefined;
 }): ReadonlySet<string>;
 /**

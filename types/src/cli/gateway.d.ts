@@ -139,7 +139,7 @@ export declare function loginLayer<A>(env: Env, home: string, build: (login: Log
 export declare function rateLimitedText(r: {
     readonly retryAfterMs: number | null;
 }): string;
-/** Why a bearer may not go to `url` (named `label` in the text), or null when it may: `https:`, or `http:` on a loopback host. */
+/** Why a bearer may not go to `url` (named `label` in the text), or null when it may: `https:`, or `http:` on a loopback host, with no userinfo, query, fragment, or control characters. */
 export declare function bearerOriginProblem(url: string, label: string): string | null;
 export interface HttpAsk {
     readonly method: "GET" | "POST" | "PUT" | "DELETE";

@@ -134,8 +134,23 @@ describe("a child's environment", () => {
 });
 
 describe("mandateRequestGateway origin guard", () => {
-  // admits: boundary-io: a non-loopback plain http:// or non-http(s) URL must fail closed with login-url-refused before any bearer leaves the process.
-  it.each(["http://api.evil.example", "http://10.0.0.1:8787", "ftp://api.example", "not-a-url"])("refuses %s with login-url-refused without calling fetch", async (badUrl) => {
+  // admits: boundary-io: a non-loopback plain http://, non-http(s), userinfo, query, fragment, or control-char URL must fail closed with login-url-refused before any bearer leaves the process.
+  it.each([
+    "http://api.evil.example",
+    "http://10.0.0.1:8787",
+    "ftp://api.example",
+    "not-a-url",
+    "https://user:secret@api.example",
+    "https://@api.example",
+    "https:@api.example",
+    "https://api.example/?q=1",
+    "https://api.example/#frag",
+    "https://api.example/\n",
+    " https://api.example",
+    "https:api.example",
+    "https:///api.example",
+    "https://api.example\\v1",
+  ])("refuses %s with login-url-refused without calling fetch", async (badUrl) => {
     let called = false;
     const res = await Effect.runPromise(
       Effect.result(
