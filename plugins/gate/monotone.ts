@@ -379,10 +379,23 @@ export async function readMonotoneSides(input: {
     const norm = canonicalGitPath(path);
     if (norm === null) return surfacesInvalid(path, "must be a repo-relative path inside the checkout");
     const abs = join(top, norm);
+    let st: ReturnType<typeof lstatSync>;
     try {
-      const st = lstatSync(abs);
-      if (st.isSymbolicLink()) return { kind: "symlink", target: readlinkSync(abs) };
-      if (!st.isFile()) return failed(`${norm} (working tree) is not a regular file`);
+      st = lstatSync(abs);
+    } catch (e) {
+      if (isMissingFsError(e)) return { kind: "absent" };
+      return failed(`cannot stat ${norm} (working tree): ${e instanceof Error ? e.message : String(e)}`);
+    }
+    if (st.isSymbolicLink()) {
+      try {
+        return { kind: "symlink", target: readlinkSync(abs) };
+      } catch (e) {
+        if (isMissingFsError(e)) return { kind: "absent" };
+        return failed(`cannot read symlink ${norm} (working tree): ${e instanceof Error ? e.message : String(e)}`);
+      }
+    }
+    if (!st.isFile()) return failed(`${norm} (working tree) is not a regular file`);
+    try {
       return { kind: "bytes", bytes: readFileSync(abs) };
     } catch (e) {
       if (isMissingFsError(e)) return { kind: "absent" };

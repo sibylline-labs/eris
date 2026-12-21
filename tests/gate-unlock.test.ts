@@ -798,14 +798,16 @@ describe("gate check --unlock", () => {
       expect(hardRule("deploy", { target: blank, origin: "acme/widgets" }), `hardRule deploy ${JSON.stringify(blank)}`).toContain("(no --target)");
     }
 
-    // Embedded invisible chars must refuse at CLI validation too.
-    const invEffect = await runGate(
-      ["check", "--issue", ISSUE, "--unlock", "effect", "--base", f.baseSha, "--effect-kind", "\u200bdrop", "--doctrine", f.doctrineFile],
-      {},
-      { cwd: f.repo },
-    );
-    expect(invEffect.code).toBe(1);
-    expect(invEffect.err).toContain("slug: gate-usage");
+    // Embedded invisible chars and punctuation-only effect kinds must refuse at CLI validation too.
+    for (const badCliEffect of ["\u200bdrop", "---", "___"]) {
+      const invEffect = await runGate(
+        ["check", "--issue", ISSUE, "--unlock", "effect", "--base", f.baseSha, "--effect-kind", badCliEffect, "--doctrine", f.doctrineFile],
+        {},
+        { cwd: f.repo },
+      );
+      expect(invEffect.code, JSON.stringify(badCliEffect)).toBe(1);
+      expect(invEffect.err, JSON.stringify(badCliEffect)).toContain("slug: gate-usage");
+    }
 
     const invDeploy = await runGate(
       ["check", "--issue", ISSUE, "--unlock", "deploy", "--base", f.baseSha, "--target", "\u200bacme/widgets", "--doctrine", f.doctrineFile],
@@ -815,8 +817,8 @@ describe("gate check --unlock", () => {
     expect(invDeploy.code).toBe(1);
     expect(invDeploy.err).toContain("slug: gate-usage");
 
-    // Padded, mixed-case, alternate-delimiter, camelCase, and invisible-char destructive effectKinds must trip DATA_DESTROYING.
-    for (const bad of [" table-drop ", "DROP-table", "drop_table", "db.truncate", "delete all", "wipeAll", "\u200bdrop", "d\u200brop-table", "delete\ufeff"]) {
+    // Padded, mixed-case, alternate-delimiter, camelCase, acronym+PascalCase, punctuation-only, and invisible-char effectKinds must fail closed.
+    for (const bad of [" table-drop ", "DROP-table", "drop_table", "db.truncate", "delete all", "wipeAll", "SQLDropTable", "DBDelete", "DROPTable", "---", "___", "\u200bdrop", "d\u200brop-table", "delete\ufeff"]) {
       expect(hardRule("effect", { effectKind: bad, origin: "acme/widgets" }), JSON.stringify(bad)).not.toBeNull();
     }
     expect(hardRule("effect", { effectKind: " cache-warm ", origin: "acme/widgets" })).toBeNull();

@@ -299,13 +299,14 @@ export function hardRule(action: UnlockAction, facts: { readonly target?: string
       cleaned === undefined
         ? []
         : cleaned
+            .replace(/([A-Z]+)([A-Z][a-z])/g, "$1-$2")
             .replace(/([a-z0-9])([A-Z])/g, "$1-$2")
             .toLowerCase()
             .split(/[^a-z0-9]+/)
             .filter(Boolean);
     const hit = tokens.find((seg) => (DATA_DESTROYING as readonly string[]).includes(seg));
-    if (cleaned === undefined || cleaned === "" || hit !== undefined) {
-      return `effect ${cleaned !== undefined && cleaned !== "" ? cleaned : "(no --effect-kind)"}: a data-destroying effect never unlocks`;
+    if (tokens.length === 0 || hit !== undefined) {
+      return `effect ${tokens.length > 0 ? cleaned : "(no --effect-kind)"}: a data-destroying effect never unlocks`;
     }
   }
   return null;

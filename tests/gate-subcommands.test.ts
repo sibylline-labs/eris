@@ -296,18 +296,22 @@ describe("eris gate monotone", () => {
     }
     expect(escapeSlug).toBe("gate-surfaces-invalid");
 
-    // 4. Non-regular entry (directory) sitting at a governance file path in working tree fails closed.
+    // 4. Non-regular entry (directory) sitting at a governance file path in working tree fails closed cleanly without double-wrapping.
     const dirRepo = repo({ ".claude/surfaces.yml": SURFACES });
     rmSync(join(dirRepo, ".claude", "surfaces.yml"));
     mkdirSync(join(dirRepo, ".claude", "surfaces.yml"));
     let nonFileSlug: string | undefined;
+    let nonFileWhat: string | undefined;
     try {
       await readMonotoneSides({ cwd: dirRepo, base: "main", registry: ".claude/surfaces.yml", g: liveGit({ PATH: process.env.PATH, HOME: dirRepo }) });
     } catch (e) {
-      if (e instanceof GateFailure) nonFileSlug = e.failure.slug;
-      else throw e;
+      if (e instanceof GateFailure) {
+        nonFileSlug = e.failure.slug;
+        nonFileWhat = e.failure.what;
+      } else throw e;
     }
     expect(nonFileSlug).toBe("gate-monotone-unresolved");
+    expect(nonFileWhat).toBe(".claude/surfaces.yml (working tree) is not a regular file");
 
     // 5. Committed gitlink (160000 submodule entry) inside a registered review skill fails closed with gate-surfaces-invalid.
     const subRepo = repo({
