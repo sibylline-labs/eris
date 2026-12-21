@@ -10,7 +10,8 @@
  *    no forms record nothing;
  *  - the receipt's grant is the operator's form answer, never the agent's words, and it is recorded by
  *    this eris, not by the agent;
- *  - a sign URL is shown only when it is a plain https URL with no credentials in it;
+ *  - a sign URL is shown only when it is a plain https URL on an allow-listed Mandate signing host
+ *    with no credentials, query, or fragment;
  *  - text bound for the receipt passes `AcpSanitizer.outbound` first: a secret in it records nothing;
  *  - Workbench doors are non-unlock only (`merge`, `deploy`, and `effect` unlock sign-offs require a
  *    committed, pushed artifact on the PR branch), and `followUp` refuses to tell the agent to go ahead
@@ -23,13 +24,17 @@ import type { DoorSignoff } from "./contract";
 export declare const DOOR_FORM_TIMEOUT_MS: number;
 /** How many doors one prompt of the operator's may ask in forms; past it they go to the chat. */
 export declare const DOORS_PER_PROMPT = 3;
+/** Default allow-list of Mandate signing hosts (`host` or `host:port`, lowercased). */
+export declare const DEFAULT_SIGN_HOSTS: ReadonlySet<string>;
 export interface Door {
     readonly issue: string | undefined;
     readonly what: string;
     readonly signUrl: string | undefined;
 }
+/** Derive the Mandate signing host allow-list from a configured gateway URL (unset or default gateway -> `DEFAULT_SIGN_HOSTS`; custom `https:` gateway -> its host; malformed/non-`https:` -> empty fail-closed). */
+export declare function signHostsForGateway(gatewayUrl: string | undefined): ReadonlySet<string>;
 /** The door an `eris-door:` line's text names. Never re-exposes stripped `sign:` URLs in `what`. */
-export declare function parseDoor(text: string): Door;
+export declare function parseDoor(text: string, allowedHosts?: ReadonlySet<string> | ReadonlyArray<string>): Door;
 /** The question the form asks. */
 export declare function formMessage(d: Door): string;
 /** The chat message for a host that cannot show the form, or an answer that was not a decision. */
@@ -43,6 +48,7 @@ export interface DoorRecordResult {
 export type DoorPreflight = {
     readonly kind: "ok";
     readonly what: string;
+    readonly signUrl: string | undefined;
 } | {
     readonly kind: "credential";
 } | {
@@ -50,8 +56,14 @@ export type DoorPreflight = {
     readonly action: string;
     readonly message: string;
 };
+export interface DoorPreflightOptions {
+    /** Raw `eris-door:` text before `sign:` stripping, so credentials inside stripped or disallowed `sign:` URLs still fail closed. */
+    readonly raw?: string | undefined;
+    /** Allowed Mandate signing hosts; defaults to `DEFAULT_SIGN_HOSTS`. */
+    readonly allowedSignHosts?: ReadonlySet<string> | ReadonlyArray<string> | undefined;
+}
 /** Validate a Workbench door before showing it to the operator or recording a sign-off. */
-export declare function doorPreflight(d: Door): DoorPreflight;
+export declare function doorPreflight(d: Door, opts?: DoorPreflightOptions): DoorPreflight;
 /** What the agent is told when a Workbench door is refused before soliciting operator approval. */
 export declare function doorBlocked(d: Door, why: string): string;
 /** What the agent is told once the operator has answered, or not. */

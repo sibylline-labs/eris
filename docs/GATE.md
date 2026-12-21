@@ -745,7 +745,7 @@ PASS receipt on that issue, `unlock` an AMENDED one, and the unlock leg of `eris
 latest of them, so a locked surface never unlocks a merge without a human signing it. Both are human
 writes: `--authorized` must be a human grant (`Dan asked: <request>`), and `doctrine:` or no grant stops
 with `surface-lock-unauthorized` before anything is sent. Locking a locked surface, or lifting an open
-one, records nothing and prints `-`; otherwise stdout is the receipt's comment id. An unreadable lock receipt reads locked, and so does a timestamp tie; lifting or confirming an open ledger (`surface unlock` / `surface digest`) validates every structured receipt row via `decodeListedReceipt` and fails closed on `invalid > 0` (`gate-contract-mismatch`, exit 3), while `surface lock` always permits pulling the emergency kill switch on an open ledger. Past the org's
+one, records nothing and prints `-`; otherwise stdout is the receipt's comment id. An unreadable lock receipt reads locked, and so does a timestamp tie; reading, lifting, or announcing against an open surface ledger (`surface unlock`, `surface digest`, `gate check --unlock`, and `--announce`) validates every structured receipt row via `decodeListedReceipt` and fails closed on `invalid > 0` (`gate-contract-mismatch`, exit 3), while `surface lock` always permits pulling the emergency kill switch on an open ledger. Past the org's
 `prose_cutover_at`, an un-stamped prose `AMENDED` receipt does not lift a lock (only a direct-root
 v3 `surface:unlock` mandate stamp matching `(surface, ledger)` does; a delegated or mismatched v3
 stamp stays locked even before cutover). The registry is the receipt's artifact, so inside a

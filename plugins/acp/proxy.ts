@@ -96,6 +96,8 @@ import { breakerIn, childReports, initiativeRefs, issueIn, projectRefs, splitWor
 const OPENS = new Set(["session/new", "session/load", "session/resume", "session/fork"]);
 /** How long the runtime has to answer a setting the proxy changes before a prompt. */
 const SETTING_TIMEOUT_MS = 15_000;
+/** How long `doorLoop` waits for the runtime to finish a door/choice follow-up prompt before cancelling the turn. */
+export const DOOR_PROMPT_TIMEOUT_MS = 10 * 60_000;
 
 const readInitialize = HeraSchema.decodeResult(InitializeResult);
 const readInitializeParams = HeraSchema.decodeResult(InitializeParams);
@@ -152,6 +154,10 @@ export interface ProxyInput {
   readonly registry?: ProxyRegistry;
   /** A TPM's child deadline and how often it is looked at; absent, the doctrine's `policy.tpm.child_stall_minutes` and `STALL_TICK_MS`. */
   readonly stall?: { readonly afterMs: number; readonly tickMs: number; readonly checkMs: number };
+  /** Allowed `https:` hosts (`host` or `host:port`) for Mandate `sign:` URLs in `eris-door:` lines; defaults to `DEFAULT_SIGN_HOSTS`. */
+  readonly signUrlHosts?: ReadonlySet<string> | ReadonlyArray<string> | undefined;
+  /** How long `doorLoop` waits for the runtime to finish a follow-up prompt before cancelling it; absent, `DOOR_PROMPT_TIMEOUT_MS`. */
+  readonly doorPromptTimeoutMs?: number | undefined;
   /** How long a message the runtime started itself may stay silent before it counts as ended; absent, `UNPROMPTED_IDLE_MS`. */
   readonly unpromptedIdleMs?: number;
   /** Sees every line each way, as it was sent. */
@@ -336,16 +342,38 @@ export const runProxy = fn("Acp.proxy")(function* (io: ProxyInput) {
     return null;
   });
 
-  /** Send the runtime a prompt of the proxy's own; its answer frame. */
+  /** Send the runtime a prompt of the proxy's own; its answer frame. Cleans up `own`/`ownPrompts` on interruption or timeout. */
   const ownPrompt = fn("Acp.ownPrompt")(function* (sessionId: string, text: string) {
     const id = `eris:${nextOwn++}`;
     const reply = yield* Deferred.make<JsonRpcSuccess | JsonRpcFailure>();
     own.set(id, reply);
     ownPrompts.set(id, sessionId);
     runtimeLine(encodeFrame({ jsonrpc: "2.0", id, method: "session/prompt", params: { sessionId, prompt: [{ type: "text", text }] } }));
-    const got = yield* Deferred.await(reply);
-    own.delete(id);
-    return got;
+    return yield* Deferred.await(reply).pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          own.delete(id);
+          ownPrompts.delete(id);
+        }),
+      ),
+    );
+  });
+
+  const doorPromptTimeoutMs =
+    io.doorPromptTimeoutMs !== undefined && Number.isFinite(io.doorPromptTimeoutMs) && io.doorPromptTimeoutMs > 0
+      ? io.doorPromptTimeoutMs
+      : DOOR_PROMPT_TIMEOUT_MS;
+
+  /** Bounded `ownPrompt` for `doorLoop`: cancels the runtime turn, flushes buffered text, warns, and fails the round on expiry so `s.checking` never wedges. */
+  const doorOwnPrompt = fn("Acp.doorOwnPrompt")(function* (sessionId: string, text: string): Effect.fn.Return<JsonRpcSuccess | JsonRpcFailure> {
+    const got = yield* Effect.timeoutOption(ownPrompt(sessionId, text), doorPromptTimeoutMs);
+    if (got._tag === "Some") return got.value;
+    runtimeLine(encodeFrame({ jsonrpc: "2.0", method: "session/cancel", params: { sessionId } }));
+    const s = sessions.get(sessionId);
+    if (s !== undefined) release(sessionId, s, s.filter.flush(), true);
+    const message = `${io.runtimeLabel} did not finish the door follow-up in time`;
+    io.warn(message);
+    return { jsonrpc: "2.0", id: null, error: { code: ACP_ERRORS.internal, message } };
   });
 
   /** Ask the host to sign a door; `cancelled` on any answer that is not a decision, a timeout or a cancel. */
@@ -404,6 +432,8 @@ export const runProxy = fn("Acp.proxy")(function* (io: ProxyInput) {
       s.briefed = io.registry?.briefHash?.(sessionId) ?? null;
       sessions.set(sessionId, s);
     }
+    s.inTurn = true;
+    s.idleGen++;
     const raw = params.prompt.filter((b) => b.type === "text").at(-1)?.text ?? "";
     const refusal = io.registry === undefined ? null : yield* io.registry.prompted(sessionId, raw);
     if (refusal !== null) return refuse(frame.id, ACP_ERRORS.internal, refusal);
@@ -501,8 +531,14 @@ export const runProxy = fn("Acp.proxy")(function* (io: ProxyInput) {
   /** Run a host prompt with its session marked busy from before its policy is read, so no stall check starts under it. */
   const turn = fn("Acp.turn")(function* (frame: JsonRpcRequest, params: PromptParams, line: string, s: Session | undefined) {
     if (s !== undefined) (s.inTurn = true, s.idleGen++);
-    yield* prompt(frame, params, line);
-    if (s !== undefined && !asked.has(frame.id)) s.inTurn = false;
+    yield* prompt(frame, params, line).pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          const active = s ?? sessions.get(params.sessionId);
+          if (active !== undefined && !asked.has(frame.id)) active.inTurn = false;
+        }),
+      ),
+    );
   });
 
   // --- host to runtime ---------------------------------------------------------------------------
@@ -651,7 +687,10 @@ export const runProxy = fn("Acp.proxy")(function* (io: ProxyInput) {
       s.loud = null;
       s.quiet = false;
       const round = doorLoop(sessionId, s, { jsonrpc: "2.0", id: "eris:unprompted", result: {} }).pipe(
-        Effect.map(() => endQuiet(sessionId, s)),
+        Effect.map((last) => {
+          if ("error" in last) say(sessionId, s, `\n\n${last.error.message}.\n`);
+          endQuiet(sessionId, s);
+        }),
         Effect.ensuring(
           Effect.gen(function* () {
             s.inTurn = false;
@@ -705,10 +744,10 @@ export const runProxy = fn("Acp.proxy")(function* (io: ProxyInput) {
       if (got._tag === "None") runtimeLine(encodeFrame({ jsonrpc: "2.0", method: "session/cancel", params: { sessionId } }));
       const failed = got._tag === "None" ? "it did not answer in time" : "error" in got.value ? got.value.error.message : !s.quiet && s.said.trim() === "" ? "it said nothing" : null;
       for (const d of s.doors) {
-        const parsed = parseDoor(d);
-        const pf = doorPreflight(parsed);
+        const parsed = parseDoor(d, io.signUrlHosts);
+        const pf = doorPreflight(parsed, { raw: d, allowedSignHosts: io.signUrlHosts });
         if (pf.kind === "credential") say(sessionId, s, "\n\nThe agent named a step that looked like it held a credential, so it was not shown.\n");
-        else if (pf.kind === "ok" && pf.what.trim() !== "") say(sessionId, s, chatQuestion({ ...parsed, what: pf.what }, "a stall check cannot show a form"));
+        else if (pf.kind === "ok" && pf.what.trim() !== "") say(sessionId, s, chatQuestion({ ...parsed, what: pf.what, signUrl: pf.signUrl }, "a stall check cannot show a form"));
       }
       for (const raw of s.choices) {
         const choice = shown(parseChoice(raw));
@@ -819,14 +858,15 @@ export const runProxy = fn("Acp.proxy")(function* (io: ProxyInput) {
     let blocked = 0;
     const drainDoorsToChat = (why: string): void => {
       while (s.doors.length > 0) {
-        const door = parseDoor(s.doors.shift()!);
-        const preflight = doorPreflight(door);
+        const rawDoor = s.doors.shift()!;
+        const door = parseDoor(rawDoor, io.signUrlHosts);
+        const preflight = doorPreflight(door, { raw: rawDoor, allowedSignHosts: io.signUrlHosts });
         if (preflight.kind === "credential") {
           say(sessionId, s, "\n\nThe agent named a step that looked like it held a credential, so it was not shown.\n");
           continue;
         }
         if (preflight.kind === "unlock" || preflight.what.trim() === "" || loopIssueMismatch(s, door) !== null) continue;
-        say(sessionId, s, chatQuestion({ ...door, what: preflight.what }, why));
+        say(sessionId, s, chatQuestion({ ...door, what: preflight.what, signUrl: preflight.signUrl }, why));
       }
     };
     const drainChoicesToChat = (why: string): void => {
@@ -843,11 +883,12 @@ export const runProxy = fn("Acp.proxy")(function* (io: ProxyInput) {
       if (s.doors.length === 0) {
         const text = yield* choiceRound(sessionId, s);
         if (text === null) break;
-        last = yield* ownPrompt(sessionId, text);
+        last = yield* doorOwnPrompt(sessionId, text);
         continue;
       }
-      const door = parseDoor(s.doors.shift()!);
-      const preflight = doorPreflight(door);
+      const rawDoor = s.doors.shift()!;
+      const door = parseDoor(rawDoor, io.signUrlHosts);
+      const preflight = doorPreflight(door, { raw: rawDoor, allowedSignHosts: io.signUrlHosts });
       if (preflight.kind === "credential") {
         say(sessionId, s, "\n\nThe agent named a step that looked like it held a credential, so it was not shown.\n");
         continue;
@@ -855,19 +896,19 @@ export const runProxy = fn("Acp.proxy")(function* (io: ProxyInput) {
       if (preflight.kind === "unlock") {
         if (blocked >= DOORS_PER_PROMPT) continue;
         blocked++;
-        last = yield* ownPrompt(sessionId, doorBlocked(door, preflight.message));
+        last = yield* doorOwnPrompt(sessionId, doorBlocked(door, preflight.message));
         continue;
       }
       if (preflight.what.trim() === "") {
         say(sessionId, s, "\n\nThe agent named a step with no description, so no form was shown.\n");
         continue;
       }
-      const cleanDoor: Door = { ...door, what: preflight.what };
+      const cleanDoor: Door = { ...door, what: preflight.what, signUrl: preflight.signUrl };
       const mismatch = loopIssueMismatch(s, cleanDoor);
       if (mismatch !== null) {
         if (blocked >= DOORS_PER_PROMPT) continue;
         blocked++;
-        last = yield* ownPrompt(sessionId, doorBlocked(cleanDoor, mismatch));
+        last = yield* doorOwnPrompt(sessionId, doorBlocked(cleanDoor, mismatch));
         continue;
       }
       s.loud = s.loud ?? "a step that cannot be undone waits on you";
@@ -896,7 +937,7 @@ export const runProxy = fn("Acp.proxy")(function* (io: ProxyInput) {
           recorded = { ok: true, message: "Nobody is signed in to eris here, so no door-signoff receipt was recorded." };
         }
       }
-      last = yield* ownPrompt(sessionId, followUp(cleanDoor, decision, recorded));
+      last = yield* doorOwnPrompt(sessionId, followUp(cleanDoor, decision, recorded));
     }
     const drainWhy = "error" in last ? "the previous step failed" : "too many forms in one turn";
     if (s.doors.length > 0) drainDoorsToChat(drainWhy);

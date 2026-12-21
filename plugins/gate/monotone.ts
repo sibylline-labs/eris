@@ -337,32 +337,56 @@ function assertRegularWorkingTreeAncestors(top: string, registry: string, reg: S
   }
 }
 
-/** Refuse (`gate-ratchet-invalid`) when any ancestor directory of a declared ratchet path is a symlink. */
+/** Refuse (`gate-ratchet-invalid`) when any ancestor directory of a declared ratchet path is a symlink or gitlink/submodule. */
 async function assertRegularRatchetAncestors(g: Git, top: string, rev: string | null, label: string, ratchets: readonly string[]): Promise<void> {
   const dirs = new Set<string>();
   for (const p of ratchets) for (const d of ancestorPrefixes(p)) dirs.add(d);
   const sorted = [...dirs].sort();
   if (sorted.length === 0) return;
   if (rev !== null) {
-    const ls = await run(g, top, ["ls-tree", "-z", rev, "--", ...sorted]);
+    const ls = await run(g, top, ["--literal-pathspecs", "ls-tree", "-z", rev, "--", ...sorted]);
     if (!ok(ls)) return unresolved(`git ls-tree ${rev} failed`, "Re-run; check 'git ls-tree' works in this checkout.");
     for (const rec of ls.stdout.toString("utf8").split("\0")) {
       if (!rec.startsWith("120000 ") && !rec.startsWith("160000 ")) continue;
       const tab = rec.indexOf("\t");
       const path = tab === -1 ? rec : rec.slice(tab + 1);
+      if (!dirs.has(path)) continue;
       ratchetInvalid(
         `${path} (${label}) is a ${rec.startsWith("160000 ") ? "gitlink/submodule" : "symlink"}; ratchet ancestor directories must not be symlinks or submodules`,
       );
     }
     return;
   }
+  const ls = await run(g, top, ["--literal-pathspecs", "ls-files", "--stage", "-z", "--", ...sorted]);
+  if (!ok(ls)) return unresolved("git ls-files --stage failed", "Re-run; check 'git ls-files' works in this checkout.");
+  for (const rec of ls.stdout.toString("utf8").split("\0")) {
+    if (!rec.startsWith("120000 ") && !rec.startsWith("160000 ")) continue;
+    const tab = rec.indexOf("\t");
+    const path = tab === -1 ? rec : rec.slice(tab + 1);
+    if (!dirs.has(path)) continue;
+    ratchetInvalid(
+      `${path} (${label}) is a ${rec.startsWith("160000 ") ? "gitlink/submodule" : "symlink"}; ratchet ancestor directories must not be symlinks or submodules`,
+    );
+  }
   for (const d of sorted) {
+    let isLink = false;
     try {
-      if (lstatSync(join(top, d)).isSymbolicLink()) {
-        ratchetInvalid(`${d} (${label}) is a symlink; ratchet ancestor directories must not be symlinks`);
-      }
+      isLink = lstatSync(join(top, d)).isSymbolicLink();
     } catch (e) {
       if (!isMissingFsError(e)) unresolved(`cannot stat ${d} (${label}): ${e instanceof Error ? e.message : String(e)}`, "Fix filesystem permissions or symlink loops on ratchet paths and re-run.");
+    }
+    if (isLink) {
+      ratchetInvalid(`${d} (${label}) is a symlink; ratchet ancestor directories must not be symlinks or submodules`);
+    }
+    let hasDotGit = false;
+    try {
+      lstatSync(join(top, d, ".git"));
+      hasDotGit = true;
+    } catch (e) {
+      if (!isMissingFsError(e)) unresolved(`cannot stat ${d}/.git (${label}): ${e instanceof Error ? e.message : String(e)}`, "Fix filesystem permissions on ratchet paths and re-run.");
+    }
+    if (hasDotGit) {
+      ratchetInvalid(`${d} (${label}) is a gitlink/submodule; ratchet ancestor directories must not be symlinks or submodules`);
     }
   }
 }

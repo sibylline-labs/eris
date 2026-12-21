@@ -45,6 +45,7 @@ let sandbox: string;
 let home: string;
 let server: ReturnType<typeof Bun.serve>;
 let store: Record<string, StoredRow[]>;
+let invalidByIssue: Record<string, number> = {};
 let clock: number;
 let onReceiptRead: ((issue: string) => void) | undefined;
 
@@ -147,7 +148,7 @@ beforeAll(() => {
         const issue = url.searchParams.get("issue") ?? "";
         onReceiptRead?.(issue);
         const receipts = (store[issue] ?? []).map((r) => ({ comment_id: r.comment_id, created_at: r.created_at, marker_version: r.marker_version, payload: r.payload, source: "marker", record_sha256: null, author: { kind: "app", name: null } }));
-        return Response.json({ issue, receipts, invalid: 0, contract_version: "gates-contract/v1" });
+        return Response.json({ issue, receipts, invalid: invalidByIssue[issue] ?? 0, contract_version: "gates-contract/v1" });
       }
       if (req.method === "POST" && url.pathname === "/v1/gates/receipts") {
         const body = JSON.parse(await req.text()) as { comment_id: string; issue: string; receipt: Record<string, unknown> };
@@ -177,6 +178,7 @@ beforeEach(() => {
   mkdirSync(join(home, ".eris"), { recursive: true, mode: 0o700 });
   writeFileSync(join(home, ".eris", "yaks.json"), JSON.stringify({ url: `http://127.0.0.1:${server.port}`, token: LOGIN }), { mode: 0o600 });
   store = {};
+  invalidByIssue = {};
   clock = 0;
   onReceiptRead = undefined;
 });
@@ -1656,5 +1658,114 @@ describe("gate check --unlock", () => {
     expect(noOrigin.code).toBe(3);
     expect(noOrigin.err).toContain("slug: gate-unlock-unresolved");
     expect(noOrigin.err).toContain("no hosted origin");
+  });
+
+  // admits: integration: machine-managed open surface ledgers must fail closed (gate-contract-mismatch, exit 3) on listing.invalid > 0 in both checkUnlock (readLock) and announceUnlocked (initial + re-read), while locked ledgers still report @lock locked and human work issues continue to warn.
+  it("fails closed on open surface ledger invalid > 0 in checkUnlock and announceUnlocked while preserving locked-ledger and work-issue behavior", async () => {
+    /** When readLock or announceUnlocked warns and ignores invalid > 0 on an open surface ledger, a corrupted surface-lock or unlocked-* comment silently drops — observed across checkUnlock, two-way merges, and announceUnlocked. */
+    const f = makeRepoWithSurface("ledger-invalid-policy");
+    seedReceipt(LEDGER, "audit-surfaces", f.regArtifact);
+    seedReceipt(ISSUE, "posture-check", f.loginArtifact);
+
+    // 1. Open surface ledger with invalid > 0 fails closed in checkUnlock (one-way merge, even with --announce; zero writes).
+    invalidByIssue[LEDGER] = 1;
+    const oneWay = await runGate(
+      ["check", "--issue", ISSUE, "--unlock", "merge", "--announce", "--base", f.baseSha, "--doctrine", f.doctrineFile],
+      {},
+      { cwd: f.repo },
+    );
+    expect(oneWay.code).toBe(3);
+    expect(oneWay.err).toContain("slug: gate-contract-mismatch");
+    expect(oneWay.err).toContain(`${LEDGER}: 1 comment(s) carry a gate-receipt marker that does not decode`);
+    expect((store[LEDGER] ?? []).filter((r) => r.payload.gate === "unlocked-merge")).toHaveLength(0);
+
+    // 2. Two-way merge crossing a surface whose open ledger has invalid > 0 also fails closed.
+    seedReceipt(ISSUE, "understand-scope", f.loginArtifact, { user_impact: "U1" });
+    const twoWay = await runGate(
+      ["check", "--issue", ISSUE, "--unlock", "merge", "--base", f.baseSha, "--doctrine", f.doctrineFile],
+      {},
+      { cwd: f.repo },
+    );
+    expect(twoWay.code).toBe(3);
+    expect(twoWay.err).toContain("slug: gate-contract-mismatch");
+
+    // 3. Locked surface ledger with invalid > 0 still preserves the explicit @lock locked signal (with WARN).
+    seedReceipt(LEDGER, "surface-lock", f.regArtifact, {
+      authorized: "Ada asked: lock auth",
+      evidence: [{ kind: "text", content: "locked auth: incident", sha256: sha256Hex("locked auth: incident") }],
+    });
+    const lockedRes = await runGate(
+      ["check", "--issue", ISSUE, "--unlock", "merge", "--base", f.baseSha, "--doctrine", f.doctrineFile],
+      {},
+      { cwd: f.repo },
+    );
+    expect(lockedRes.code).toBe(3);
+    expect(lockedRes.out).toContain("@lock\tlocked\tauth\n");
+    expect(lockedRes.err).toContain("WARN 1 comment(s)");
+    expect(lockedRes.err).toContain("slug: gate-unlock-human");
+
+    // 4. Work issue (human-commented) with invalid > 0 warns and still succeeds when the surface ledger is clean.
+    store[LEDGER] = (store[LEDGER] ?? []).filter((r) => r.payload.gate !== "surface-lock");
+    invalidByIssue[LEDGER] = 0;
+    invalidByIssue[ISSUE] = 1;
+    const workIssueInvalid = await runGate(
+      ["check", "--issue", ISSUE, "--unlock", "merge", "--base", f.baseSha, "--doctrine", f.doctrineFile],
+      {},
+      { cwd: f.repo },
+    );
+    expect(workIssueInvalid.code).toBe(0);
+    expect(workIssueInvalid.err).toContain(`WARN 1 comment(s) on ${ISSUE}`);
+    expect(workIssueInvalid.out).toContain("@unlock\tnot-needed\tmerge\n");
+
+    // 5. announceUnlocked directly fails closed (gate-contract-mismatch) when open ledger has invalid > 0 initially OR flips to invalid > 0 during post-write re-read.
+    invalidByIssue[ISSUE] = 0;
+    invalidByIssue[LEDGER] = 2;
+    const epRes = gatesEndpoint(`http://127.0.0.1:${server.port}`, LOGIN);
+    if (!epRes.ok) throw new Error("ep");
+    const g = liveGit({ PATH: process.env.PATH, HOME: home, GIT_CEILING_DIRECTORIES: sandbox });
+    const baseAnnounce = {
+      ep: epRes.value,
+      action: "merge" as const,
+      issue: ISSUE,
+      head: f.headSha,
+      surfaces: [{ name: "auth", ledger: LEDGER, budget: 5, baselineAt: "2026-11-17T09:00:00.000Z" }],
+      bar: [{ gate: "posture-check", id: "c1", receipt: undefined }],
+      posture: "auto@0",
+      registryFile: join(f.repo, ".claude", "surfaces.yml"),
+      actor: "session:test",
+      cwd: f.repo,
+      top: f.repo,
+      g,
+      now: new Date("2026-11-17T12:00:00.000Z"),
+      readRetry: { delaysMs: [], maxWaitMs: 0, sleep: async () => {}, jitter: () => 0 },
+      writeRetry: { delaysMs: [], maxWaitMs: 0, sleep: async () => {}, jitter: () => 0 },
+      out: () => {},
+      warn: () => {},
+    };
+    let initialErr = "";
+    try {
+      await announceUnlocked(baseAnnounce);
+    } catch (e) {
+      initialErr = e instanceof Error ? e.message : String(e);
+    }
+    expect(initialErr).toContain("comment(s) carry a gate-receipt marker that does not decode");
+    expect((store[LEDGER] ?? []).filter((r) => r.payload.gate === "unlocked-merge")).toHaveLength(0);
+
+    // Mid-flight corruption: ledger is clean on initial read, then flips to invalid=1 on the post-write re-read.
+    invalidByIssue[LEDGER] = 0;
+    let ledgerReads = 0;
+    onReceiptRead = (iss) => {
+      if (iss === LEDGER) {
+        ledgerReads++;
+        if (ledgerReads === 2) invalidByIssue[LEDGER] = 1;
+      }
+    };
+    let midFlightErr = "";
+    try {
+      await announceUnlocked(baseAnnounce);
+    } catch (e) {
+      midFlightErr = e instanceof Error ? e.message : String(e);
+    }
+    expect(midFlightErr).toContain("comment(s) carry a gate-receipt marker that does not decode");
   });
 });

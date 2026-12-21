@@ -228,15 +228,17 @@ unlock bar takes only one carrying a `review-report@1`.
 ## One-way doors
 
 Before a step that cannot be undone, the agent writes `eris-door: <ISSUE-KEY> <the step>` on a line by
-itself (with `sign: <url>` when a Mandate request needs a passkey signature) and ends its turn. eris takes
-the line out of the message and, once the turn is over:
+itself (with `sign: <url>` when a Mandate request needs a passkey signature; only `https:` URLs on the
+configured Mandate/gateway signing host with no credentials, query, or fragment are shown) and ends its
+turn. eris takes the line out of the message and, once the turn is over:
 
-- asks Workbench with a form: one required choice, Approve or Deny, with the step and any sign link in its
-  message;
+- asks Workbench with a form: one required choice, Approve or Deny, with the step and any allow-listed
+  sign link in its message;
 - on **Approve**, verifies repository `HEAD` has not moved while waiting for the form and records
   `door-signoff` on the issue when you are signed in (for non-unlock doors only; its artifact is a note
   under the repository's git directory, its grant `Workbench operator asked: approve <the step>`), then
-  tells the agent in a follow-up prompt, whose end ends your prompt. Unlock sign-offs (`merge`, `deploy`,
+  tells the agent in a bounded follow-up prompt (ten minutes; cancels the runtime turn on expiry so the
+  session never wedges), whose end ends your prompt. Unlock sign-offs (`merge`, `deploy`,
   `effect`) require a committed, pushed artifact on the PR branch and are refused here; in a `loop`
   session bound to an issue, doors targeting a different or unnamed issue are also refused; if `HEAD`
   changed or recording `door-signoff` fails while signed in (no/invalid issue key, credential match,

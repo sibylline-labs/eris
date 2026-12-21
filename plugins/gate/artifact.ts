@@ -24,7 +24,7 @@
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
-import { type GateArtifact, headMatches, sha256Hex } from "eris/gates-contract";
+import { type GateArtifact, headMatches, isSafeGitArtifactPath, sha256Hex } from "eris/gates-contract";
 import { precondition } from "./failure";
 import { cloneRoot, commitBoundToHead, type Git, ok, remoteSlug, repoRoot, revParse, run, worktreeForBranch } from "./git";
 
@@ -317,6 +317,9 @@ export async function resolveArtifact(g: Git, cwd: string, a: GateArtifact, issu
   if (a._tag === "file") {
     const bytes = readOr(isAbsolute(a.path) ? a.path : resolve(cwd, a.path));
     return bytes === null ? null : { kind: "bytes", bytes };
+  }
+  if (!isSafeGitArtifactPath(a.path)) {
+    return { kind: "unresolved", why: "invalid git artifact path: must be a repo-relative path without '..', '.', backslashes, '.git', or a leading '/'" };
   }
   const roots = await candidateRoots(g, cwd, a.repo);
   if (roots.length === 0) return { kind: "unresolved", why: `no checkout of ${a.repo} here or in the clone-root map` };
