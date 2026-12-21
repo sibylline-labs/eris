@@ -2015,8 +2015,11 @@ not met (`no-report`, `not-clean`; a review gate, one with `review` as a kebab s
 not list `merge` under `one_way_unlock`; it is not on the base registry yet; its ledger has no fresh
 passing `audit-surfaces` baseline, the change budget since it is spent, or no `unlocked-merge`
 announcement names this head; the surface is locked; or the diff touches a governance file (the
-registry, a registered vocabulary or review skill: always human, with each `@monotone` row named, and
-a wider row no human `surface-widen` receipt covers named again). A `door-signoff` on the issue that
+registry, a registered vocabulary or review skill) without being strictly tighter (any `wider` row
+across every scope, or zero `tighter` governance rows on `surface`, `vocabulary`, or `review-skill`:
+kept human-signed, with each `@monotone` row named, and a wider row no human `surface-widen` receipt
+covers named again; strictly-tighter governance diffs print `@governance` and `@monotone` without
+forcing human sign-off on their own). A `door-signoff` on the issue that
 does not hold is named too: `stale-head` (recorded before a later code push, on a commit that is not
 its ancestor, or over a file artifact), `wrong-action` (no `door: merge` evidence line), or no human
 grant. When `adversarial-review` has no receipt bound to the head on a one-way merge, stdout prints a

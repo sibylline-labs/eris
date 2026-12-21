@@ -22,10 +22,12 @@
  *   the surface is not locked;
  *   no hard rule applies: a deploy to a system another owner holds, or a data-destroying effect,
  *     never unlocks (constants, never config);
- *   the diff touches no governance file: the registry, a registered vocabulary or a registered review
- *     skill (either side). Such a diff sets the bar itself, so it always reads human, and the monotone
- *     rows against the merge-base are printed and named in the reason; a wider row no human
- *     `surface-widen` receipt covers is its own reason.
+ *   the diff touches no governance file (the registry, a registered vocabulary or a registered review
+ *     skill, either side) unless monotone proves it strictly tighter (zero wider rows across every
+ *     scope and at least one tighter governance row on `surface`, `vocabulary`, or `review-skill`).
+ *     The monotone rows against the merge-base are always printed; any wider row (with no human
+ *     `surface-widen` receipt naming it as its own reason), or a governance edit with no strictly
+ *     tighter governance row, keeps the action human-signed.
  *
  * A surface that links external doors (`entrypoints:`, merge-base registry) is also crossed, on a merge, by
  * a change one of its doors reaches (`GateDefaults.changeImpact`'s `doors`): it prints `@reach`, and on a
@@ -34,8 +36,8 @@
  * with no `changeImpact`, or a link no side declares, refuses (`gate-unlock-unresolved`).
  *
  * A merge first reads the change's door (`mergeDoor`): the bar is for one-way doors only. A two-way
- * merge prints `@door two-way` and `@unlock not-needed` unless it is a governance diff, a crossed
- * surface is locked, or the posture holds two-way doors for a human. A one-way merge whose
+ * merge prints `@door two-way` and `@unlock not-needed` unless it carries a non-tighter governance
+ * diff, a crossed surface is locked, or the posture holds two-way doors for a human. A one-way merge whose
  * `adversarial-review` has no receipt bound to the head prints, on the human path only, the
  * `@dispatch` row that launches that review loop (`REVIEW_DISPATCH`), so the merging actor runs it;
  * likewise a bar `linear-review` prints the `eris gate linear-review` row (`LINEAR_REVIEW_DISPATCH`).

@@ -8,6 +8,12 @@ import { CLASS_HEADING, classIds, classifyClasses, classifyMonotone, classifySur
 import { type Git } from "./git";
 export { CLASS_HEADING, classIds, classifyClasses, classifyMonotone, classifySurface, contentTag, type Dim, EFFORTS, type FileState, inSkillDir, type MonotoneScope, type MonotoneSide, type MonotoneVerdict, named, neededPaths, rowLine, skillDir, uncovered, };
 export type Signoff = MonotoneSignoff;
+/**
+ * True when a governance diff strictly tightens the bar: zero `wider` rows across every scope
+ * (including `ratchet`) and at least one `tighter` row on a governance scope (`surface`,
+ * `vocabulary`, or `review-skill`). A ratchet-only tighten or a no-op/comment edit returns false.
+ */
+export declare function isStrictlyTighterGovernance(rows: ReadonlyArray<Dim>): boolean;
 export interface MonotoneSides {
     readonly top: string;
     readonly fork: string;

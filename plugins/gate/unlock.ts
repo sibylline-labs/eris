@@ -22,10 +22,12 @@
  *   the surface is not locked;
  *   no hard rule applies: a deploy to a system another owner holds, or a data-destroying effect,
  *     never unlocks (constants, never config);
- *   the diff touches no governance file: the registry, a registered vocabulary or a registered review
- *     skill (either side). Such a diff sets the bar itself, so it always reads human, and the monotone
- *     rows against the merge-base are printed and named in the reason; a wider row no human
- *     `surface-widen` receipt covers is its own reason.
+ *   the diff touches no governance file (the registry, a registered vocabulary or a registered review
+ *     skill, either side) unless monotone proves it strictly tighter (zero wider rows across every
+ *     scope and at least one tighter governance row on `surface`, `vocabulary`, or `review-skill`).
+ *     The monotone rows against the merge-base are always printed; any wider row (with no human
+ *     `surface-widen` receipt naming it as its own reason), or a governance edit with no strictly
+ *     tighter governance row, keeps the action human-signed.
  *
  * A surface that links external doors (`entrypoints:`, merge-base registry) is also crossed, on a merge, by
  * a change one of its doors reaches (`GateDefaults.changeImpact`'s `doors`): it prints `@reach`, and on a
@@ -34,8 +36,8 @@
  * with no `changeImpact`, or a link no side declares, refuses (`gate-unlock-unresolved`).
  *
  * A merge first reads the change's door (`mergeDoor`): the bar is for one-way doors only. A two-way
- * merge prints `@door two-way` and `@unlock not-needed` unless it is a governance diff, a crossed
- * surface is locked, or the posture holds two-way doors for a human. A one-way merge whose
+ * merge prints `@door two-way` and `@unlock not-needed` unless it carries a non-tighter governance
+ * diff, a crossed surface is locked, or the posture holds two-way doors for a human. A one-way merge whose
  * `adversarial-review` has no receipt bound to the head prints, on the human path only, the
  * `@dispatch` row that launches that review loop (`REVIEW_DISPATCH`), so the merging actor runs it;
  * likewise a bar `linear-review` prints the `eris gate linear-review` row (`LINEAR_REVIEW_DISPATCH`).
@@ -85,7 +87,7 @@ import { changedPaths, type CommitBound, commitBoundToHead, type Git, mergeBase,
 import type { ChangeImpact, ChangeImpactRequest, GateReviews, ReceiptLink } from "./index";
 import { DOOR_SIGNOFF, doorRung } from "./ladder";
 import { type AnnouncedSurface, announcedHeads, announceUnlocked, countUnlocked, lockState, monDd, UNLOCKED_GATES, type UnlockAction } from "./ledger";
-import { assertRegularGovernanceTree, classifyMonotone, type Dim, inSkillDir, named, readMonotoneSides, rowLine, type Signoff, uncovered } from "./monotone";
+import { assertRegularGovernanceTree, classifyMonotone, type Dim, inSkillDir, isStrictlyTighterGovernance, named, readMonotoneSides, rowLine, type Signoff, uncovered } from "./monotone";
 import { issuesText, type MatchedSurface, matchSurfaces, surfacesInvalid, validateSurfacesYaml, vocabularyPath } from "./registry";
 
 export { UNLOCKED_GATES, type UnlockAction };
@@ -634,6 +636,7 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
 
   const posture = activePosture(read);
   const raise = posture?.policy?.signoff?.raise;
+  let governanceHuman = false;
 
   if (governed.length > 0) {
     // Read only for a governance diff: the head side is the working tree, so a standing tree/disk
@@ -651,14 +654,25 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
     const tighter = rows.filter((d) => d.verdict === "tighter");
     const wider: Dim[] = rows.filter((d) => d.verdict === "wider");
     const summary = [...(tighter.length > 0 ? [`tighter: ${named(tighter)}`] : []), ...(wider.length > 0 ? [`wider: ${named(wider)}`] : [])];
-    reasons.push(`governance: ${governed.join(", ")} changed in this diff: a registry, vocabulary or review-skill edit is always human-signed${summary.length > 0 ? ` (${summary.join("; ")})` : ""}`);
+    governanceHuman = !isStrictlyTighterGovernance(rows);
     if (wider.length > 0) {
+      reasons.push(`governance: ${governed.join(", ")} changed in this diff with ${wider.length} wider row(s) (${summary.join("; ")})`);
       const l = latest.get(SURFACE_WIDEN);
       const judged = l === undefined ? undefined : await statusOf(judgeOn(input.issue), l, null);
       const gap = humanGrantGap(l, judged?.status ?? "missing");
       const missed = gap === null && judged?.bytes !== undefined ? uncovered(wider, new TextDecoder().decode(judged.bytes)) : wider;
       if (missed.length > 0) reasons.push(`governance: ${missed.length} wider row(s) without a human surface-widen receipt covering them (${gap ?? "its artifact lacks them"}): ${named(missed)}`);
+    } else if (governanceHuman) {
+      reasons.push(
+        `governance: ${governed.join(", ")} changed in this diff with no strictly tighter monotone row (${summary.length > 0 ? summary.join("; ") : "no monotone change"}): only strictly tighter governance diffs unlock without human sign-off`,
+      );
     }
+  }
+
+  // A strictly-tighter governance-only diff crossing no surface or door owes no unlock bar unless a hard rule applies.
+  if (crossings.length === 0 && doorFacts.changed.length === 0 && !governanceHuman && never === null) {
+    input.out(`@unlock\tnot-needed\t${input.action}`);
+    return "not-needed";
   }
 
   const df = latest.get(DEFINE_FUTURE);
@@ -683,8 +697,8 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
       });
   if (door !== undefined) input.out(`@door\t${door.door}\t${door.source}`);
   // A two-way merge crossing a tier-1 surface merges on its own gates, with no review bar;
-  // it still honours each surface's lock and a posture that holds two-way doors for a human.
-  const twoWay = door?.door === "two-way" && governed.length === 0;
+  // it still honours each surface's lock, any non-tighter governance edit, and a posture that holds two-way doors for a human.
+  const twoWay = door?.door === "two-way" && !governanceHuman;
   const uClass = door === undefined ? undefined : effectiveClass(classedOf(input.issue, listing.receipts)).cls;
   const reviewed = { policy: posture?.policy, door: twoWay ? "two-way" : "one-way", uClass } as const;
   if (door !== undefined && posture?.policy?.review !== undefined) {

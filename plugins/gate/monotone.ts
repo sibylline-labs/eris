@@ -58,6 +58,15 @@ export {
 
 export type Signoff = MonotoneSignoff;
 
+/**
+ * True when a governance diff strictly tightens the bar: zero `wider` rows across every scope
+ * (including `ratchet`) and at least one `tighter` row on a governance scope (`surface`,
+ * `vocabulary`, or `review-skill`). A ratchet-only tighten or a no-op/comment edit returns false.
+ */
+export function isStrictlyTighterGovernance(rows: ReadonlyArray<Dim>): boolean {
+  return rows.every((d) => d.verdict !== "wider") && rows.some((d) => d.verdict === "tighter" && d.scope !== "ratchet");
+}
+
 const ABSENT: FileState = { kind: "absent" };
 
 function unresolved(what: string, fix: string): never {
