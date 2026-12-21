@@ -1414,7 +1414,7 @@ describe("gate record --review-report, gate check, and gatePlugin({ reviews }) s
     ).toBe("unlocked");
   });
 
-  // admits: integration: a review-report recorded against HEAD's monotone-tighter vocabulary must pass check and checkUnlock (while @governance still requires human sign-off), and fail closed on missing new class, stale skill, wider edit, moved main, mismatched base blob, and symlinked vocabulary.
+  // admits: integration: a review-report recorded against HEAD's monotone-tighter vocabulary must pass check and checkUnlock (strictly-tighter governance unlocks cleanly when the review bar holds), and fail closed on missing new class, stale skill, wider edit, moved main, mismatched base blob, and symlinked vocabulary.
   it("judges monotone-tighter HEAD vocabulary against HEAD while failing closed on wider, moved, missing-class, stale-skill, mismatched-base, and symlink cases", async () => {
     const slug = "example-org/tighter-vocab";
     const surfacesYaml = [
@@ -1519,12 +1519,13 @@ describe("gate record --review-report, gate check, and gatePlugin({ reviews }) s
       }
       return { out, err };
     };
+    // checkUnlock marks adversarial-review PASS and unlocks cleanly on the strictly-tighter vocabulary diff.
     const unlockRes = await runUnlock("origin/main");
+    expect(unlockRes.err).toBeUndefined();
     expect(unlockRes.out).toContain(`@governance\t${VOCAB_PATH}`);
+    expect(unlockRes.out).toContain(`@monotone\tvocabulary\t${VOCAB_PATH}\tclasses\ttighter\tclasses added S4`);
     expect(unlockRes.out).toContain("adversarial-review:high\tpass\tPASS");
-    expect(unlockRes.out).toContain("@unlock\thuman\tmerge");
-    expect(unlockRes.err?.failure.what).toContain("governance:");
-    expect(unlockRes.err?.failure.what).not.toContain("review-stale");
+    expect(unlockRes.out).toContain("@unlock\tunlocked\tmerge");
 
     // Stale review skill on main still fails review-stale even when vocabulary is tighter.
     const staleSkill = await runGate(["check", "--issue", ISSUE, "--gates", "adversarial-review", "--head-sha", headSha], {

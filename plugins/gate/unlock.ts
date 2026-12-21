@@ -22,10 +22,16 @@
  *   the surface is not locked;
  *   no hard rule applies: a deploy to a system another owner holds, or a data-destroying effect,
  *     never unlocks (constants, never config);
- *   the diff touches no governance file: the registry, a registered vocabulary or a registered review
- *     skill (either side). Such a diff sets the bar itself, so it always reads human, and the monotone
- *     rows against the merge-base are printed and named in the reason; a wider row no human
- *     `surface-widen` receipt covers is its own reason.
+ *   the diff touches no governance file (the registry, a registered vocabulary or a registered review
+ *     skill, either side) unless committed `HEAD` monotone proves it strictly tighter with no
+ *     uncommitted governance edits (zero wider rows across every scope, at least one tighter row on
+ *     `surface`, `vocabulary`, or `review-skill`, no `review-skill` `entry` registration, no newly
+ *     added surface configuring `one_way_unlock`, `ledger`, or thresholds looser than defaults, no
+ *     zero-class/non-class new vocabulary or checklist, and positive repo-relative added globs).
+ *     The monotone rows against the merge-base are always printed, and every affected base surface's
+ *     lock and `signoff.two-way: human` / readable doctrine still apply; any wider row (with no human
+ *     `surface-widen` receipt naming it as its own reason) or non-tighter governance edit keeps the
+ *     action human-signed.
  *
  * A surface that links external doors (`entrypoints:`, merge-base registry) is also crossed, on a merge, by
  * a change one of its doors reaches (`GateDefaults.changeImpact`'s `doors`): it prints `@reach`, and on a
@@ -34,8 +40,8 @@
  * with no `changeImpact`, or a link no side declares, refuses (`gate-unlock-unresolved`).
  *
  * A merge first reads the change's door (`mergeDoor`): the bar is for one-way doors only. A two-way
- * merge prints `@door two-way` and `@unlock not-needed` unless it is a governance diff, a crossed
- * surface is locked, or the posture holds two-way doors for a human. A one-way merge whose
+ * merge prints `@door two-way` and `@unlock not-needed` unless it carries a non-tighter governance
+ * diff, a crossed surface is locked, or the posture holds two-way doors for a human. A one-way merge whose
  * `adversarial-review` has no receipt bound to the head prints, on the human path only, the
  * `@dispatch` row that launches that review loop (`REVIEW_DISPATCH`), so the merging actor runs it;
  * likewise a bar `linear-review` prints the `eris gate linear-review` row (`LINEAR_REVIEW_DISPATCH`).
@@ -85,7 +91,7 @@ import { changedPaths, type CommitBound, commitBoundToHead, type Git, mergeBase,
 import type { ChangeImpact, ChangeImpactRequest, GateReviews, ReceiptLink } from "./index";
 import { DOOR_SIGNOFF, doorRung } from "./ladder";
 import { type AnnouncedSurface, announcedHeads, announceUnlocked, countUnlocked, lockState, monDd, UNLOCKED_GATES, type UnlockAction } from "./ledger";
-import { assertRegularGovernanceTree, classifyMonotone, type Dim, inSkillDir, named, readMonotoneSides, rowLine, type Signoff, uncovered } from "./monotone";
+import { assertRegularGovernanceTree, changedBetween, classifyMonotone, type Dim, inSkillDir, isStrictlyTighterGovernance, named, readMonotoneSides, rowLine, type Signoff, uncovered } from "./monotone";
 import { issuesText, type MatchedSurface, matchSurfaces, surfacesInvalid, validateSurfacesYaml, vocabularyPath } from "./registry";
 
 export { UNLOCKED_GATES, type UnlockAction };
@@ -608,7 +614,7 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
     expectedHead = prHead;
   }
   const head = expectedHead === undefined ? checkout : await verifiedHeadSha(g, top, expectedHead, checkout, tip, input.pr);
-  const committed = await changedPaths(g, top, `${fork}..HEAD`);
+  const committed = await changedBetween(g, top, fork, "HEAD");
   const tracked = await changedPaths(g, top, fork);
   const untracked = await untrackedFiles(g, top);
   if (committed === null || tracked === null || untracked === null) return unresolved("git could not list the changes", "Re-run; check 'git status' works in this checkout.");
@@ -699,29 +705,90 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
   const posture = activePosture(read);
   const raise = posture?.policy?.signoff?.raise;
 
+  /** Read a surface's ledger and print its lock; a locked surface adds its reason. */
+  const readLock = async (name: string, ledger: string | undefined) => {
+    const ledgerListing = ledger === undefined ? undefined : unwrap(await retryRateLimited(() => listReceipts(input.ep, ledger), input.readRetry));
+    const ledgerReceipts = ledgerListing?.receipts;
+    const lock = ledger === undefined || ledgerReceipts === undefined ? { locked: false } : lockState(ledger, ledgerReceipts);
+    input.out(`@lock\t${lock.locked ? "locked" : "open"}\t${name}`);
+    if (lock.locked) {
+      const l = lock as { actor?: string; at?: string; reason?: string };
+      reasons.push(`${name}: locked${l.actor !== undefined ? ` by ${l.actor}` : ""}${l.at !== undefined ? ` on ${monDd(l.at, input.now)}` : ""}${l.reason !== undefined ? ` (${l.reason})` : ""}; 'eris surface unlock ${name}' lifts it`);
+    }
+    return { ledgerListing, ledgerReceipts, locked: lock.locked };
+  };
+
+  let governanceHuman = false;
+  const governedSurfaces = new Set<string>();
+
   if (governed.length > 0) {
-    // Read only for a governance diff: the head side is the working tree, so a standing tree/disk
-    // difference (an unchanged symlinked vocabulary) would otherwise cross on every diff.
+    // Evaluate monotone strictly against committed HEAD (matching headRegistry and verifiedHeadSha),
+    // and fail closed when any governed path has uncommitted working-tree modifications.
     const sides = await readMonotoneSides({
       cwd: input.cwd,
       base: input.base,
+      headRev: "HEAD",
       registry: input.registry,
       ...(input.registryExplicit !== undefined ? { registryExplicit: input.registryExplicit } : {}),
       g,
     });
+    const dirtyTree = await changedPaths(g, top, "HEAD");
+    if (dirtyTree === null) return unresolved("git could not check working tree against HEAD", "Re-run; check 'git status' works in this checkout.");
+    const dirtyGoverned = governed.filter((p) => dirtyTree.includes(p) || untracked.includes(p));
     const rows = classifyMonotone(sides.base, sides.head, sides.changed).filter((d) => d.verdict !== "same");
     for (const p of governed) input.out(`@governance\t${p}`);
     for (const d of rows) input.out(`@monotone\t${rowLine(d)}`);
+    if (baseRegistry !== null) {
+      const vocabOwner = new Map<string, string[]>();
+      for (const [name, spec] of Object.entries(baseRegistry.surfaces)) {
+        const vp = posix.normalize(vocabularyPath(name, spec));
+        const list = vocabOwner.get(vp) ?? [];
+        list.push(name);
+        vocabOwner.set(vp, list);
+      }
+      for (const d of rows) {
+        if (d.scope === "surface" && Object.hasOwn(baseRegistry.surfaces, d.subject)) governedSurfaces.add(d.subject);
+        else if (d.scope === "vocabulary") for (const n of vocabOwner.get(posix.normalize(d.subject)) ?? []) governedSurfaces.add(n);
+        else if (d.scope === "review-skill") for (const n of Object.keys(baseRegistry.surfaces)) governedSurfaces.add(n);
+      }
+    }
     const tighter = rows.filter((d) => d.verdict === "tighter");
     const wider: Dim[] = rows.filter((d) => d.verdict === "wider");
     const summary = [...(tighter.length > 0 ? [`tighter: ${named(tighter)}`] : []), ...(wider.length > 0 ? [`wider: ${named(wider)}`] : [])];
-    reasons.push(`governance: ${governed.join(", ")} changed in this diff: a registry, vocabulary or review-skill edit is always human-signed${summary.length > 0 ? ` (${summary.join("; ")})` : ""}`);
+    const strictlyTighter = dirtyGoverned.length === 0 && isStrictlyTighterGovernance(rows, sides);
+    governanceHuman = !strictlyTighter;
+    if (dirtyGoverned.length > 0) {
+      reasons.push(`governance: ${dirtyGoverned.join(", ")} has uncommitted working-tree changes; commit governance edits before unlock`);
+    }
     if (wider.length > 0) {
+      reasons.push(`governance: ${governed.join(", ")} changed in this diff with ${wider.length} wider row(s) (${summary.join("; ")})`);
       const l = latest.get(SURFACE_WIDEN);
       const judged = l === undefined ? undefined : await statusOf(judgeOn(input.issue), l, null);
       const gap = humanGrantGap(l, judged?.status ?? "missing");
       const missed = gap === null && judged?.bytes !== undefined ? uncovered(wider, new TextDecoder().decode(judged.bytes)) : wider;
       if (missed.length > 0) reasons.push(`governance: ${missed.length} wider row(s) without a human surface-widen receipt covering them (${gap ?? "its artifact lacks them"}): ${named(missed)}`);
+    } else if (governanceHuman && dirtyGoverned.length === 0) {
+      reasons.push(
+        `governance: ${governed.join(", ")} changed in this diff without qualifying as strictly tighter (${summary.length > 0 ? summary.join("; ") : "no monotone change"}): only strictly tighter governance diffs unlock without human sign-off`,
+      );
+    }
+  }
+
+  // A strictly-tighter governance-only diff crossing no surface or door owes no unlock bar unless a
+  // hard rule applies, doctrine cannot be read / holds two-way merges, or an affected surface is locked.
+  const governanceOnlyTighter = crossings.length === 0 && doorFacts.changed.length === 0 && !governanceHuman;
+  if (governanceOnlyTighter && never === null) {
+    if (input.doctrine.read === null) {
+      reasons.push(`doctrine ${input.doctrine.file} could not be read, so a governance diff stays human-signed`);
+    } else if (posture?.policy?.signoff?.["two-way"] === "human") {
+      reasons.push(`doctrine ${posture.slug} sets signoff.two-way: human, so a governance diff stays human-signed`);
+    }
+    for (const name of [...governedSurfaces].sort()) {
+      await readLock(name, baseRegistry?.surfaces[name]?.ledger);
+    }
+    if (reasons.length === 0) {
+      input.out(`@unlock\tnot-needed\t${input.action}`);
+      return "not-needed";
     }
   }
 
@@ -747,8 +814,8 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
       });
   if (door !== undefined) input.out(`@door\t${door.door}\t${door.source}`);
   // A two-way merge crossing a tier-1 surface merges on its own gates, with no review bar;
-  // it still honours each surface's lock and a posture that holds two-way doors for a human.
-  const twoWay = door?.door === "two-way" && governed.length === 0;
+  // it still honours each surface's lock, any non-tighter governance edit, and a posture that holds two-way doors for a human.
+  const twoWay = door?.door === "two-way" && !governanceHuman;
   const uClass = door === undefined ? undefined : effectiveClass(classedOf(input.issue, listing.receipts)).cls;
   const reviewed = { policy: posture?.policy, door: twoWay ? "two-way" : "one-way", uClass } as const;
   if (door !== undefined && posture?.policy?.review !== undefined) {
@@ -758,27 +825,14 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
   if (twoWay && posture?.policy?.signoff?.["two-way"] === "human") {
     reasons.push(`doctrine ${posture.slug} sets signoff.two-way: human, so a two-way merge is human-signed`);
   }
-  // The review bar's own switch: a two-way merge carries no bar, so it does not need it.
-  if (!twoWay && posture?.policy?.signoff?.unlock !== "on") {
+  // The review bar's own switch: a two-way merge (or strictly-tighter governance-only diff) carries no bar, so it does not need it.
+  if (!twoWay && !governanceOnlyTighter && posture?.policy?.signoff?.unlock !== "on") {
     reasons.push(`doctrine ${posture?.slug ?? "(none)"} does not set signoff.unlock: on`);
   }
   let dispatch = false;
   let dispatchLinear = false;
   const barUsed: { readonly gate: string; readonly id: string | undefined; readonly receipt: GateReceipt | undefined }[] = [];
   const crossed: AnnouncedSurface[] = [];
-
-  /** Read a surface's ledger and print its lock; a locked surface adds its reason. */
-  const readLock = async (name: string, ledger: string | undefined) => {
-    const ledgerListing = ledger === undefined ? undefined : unwrap(await retryRateLimited(() => listReceipts(input.ep, ledger), input.readRetry));
-    const ledgerReceipts = ledgerListing?.receipts;
-    const lock = ledger === undefined || ledgerReceipts === undefined ? { locked: false } : lockState(ledger, ledgerReceipts);
-    input.out(`@lock\t${lock.locked ? "locked" : "open"}\t${name}`);
-    if (lock.locked) {
-      const l = lock as { actor?: string; at?: string; reason?: string };
-      reasons.push(`${name}: locked${l.actor !== undefined ? ` by ${l.actor}` : ""}${l.at !== undefined ? ` on ${monDd(l.at, input.now)}` : ""}${l.reason !== undefined ? ` (${l.reason})` : ""}; 'eris surface unlock ${name}' lifts it`);
-    }
-    return { ledgerListing, ledgerReceipts, locked: lock.locked };
-  };
   const judgedGates = new Set<string>();
   /** Judge one bar gate owed to `name`; a review report passes for any surface of `pool`. */
   const judgeGate = async (name: string, pool: ReadonlyArray<Pick<MatchedSurface, "name" | "class_taxonomy">>, gate: string) => {
@@ -905,6 +959,14 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
       const bar = unlockBar(surface, input.action, raise, unlockReviewGates({ ...reviewed, surfaces: [name] }));
       if (bar.unlisted) reasons.push(`${name}: reached through ${via.join(", ")}; one_way_unlock.${input.action} is not listed, so ${input.action} stays human-signed`);
       for (const gate of bar.gates) if (!judgedGates.has(gate)) await judgeGate(name, pool, gate);
+    }
+  }
+
+  // A surface whose governance config or vocabulary changed must also pass its lock check even when no path in it crossed.
+  if (!governanceOnlyTighter && governedSurfaces.size > 0 && baseRegistry !== null) {
+    for (const name of [...governedSurfaces].sort()) {
+      if (names.includes(name) || (!twoWay && reachOnly.includes(name))) continue;
+      await readLock(name, baseRegistry.surfaces[name]?.ledger);
     }
   }
 
