@@ -53,6 +53,7 @@ export function lowerImpactGrantGap(
   if (receipt.schema === GATE_RECEIPT_SCHEMA_V3 && receipt.mandate !== undefined) {
     return hasValidLowerImpactStamp(receipt, target, opts?.issue) ? null : "mandate-scope-mismatch";
   }
+  if (receipt.verdict !== "PASS" && receipt.verdict !== "AMENDED") return "no-human-grant";
   if (opts?.requireMandate === true) return "prose-grant-retired";
   if (opts?.proseCutoverAt !== undefined) {
     if (opts.at === undefined || isAtOrAfterCutover(opts.at, opts.proseCutoverAt)) return "prose-grant-retired";
@@ -78,7 +79,7 @@ export interface IgnoredLowering {
   readonly reason: LowerImpactGrantGap;
 }
 
-/** The issue's effective class from its receipts, oldest first, and the lowerings refused for want of a valid human grant or v3 `gate:lower_impact` mandate stamp. */
+/** The issue's effective class from its receipts, oldest first, and the lowerings refused for want of a valid passing receipt, human grant, or v3 `gate:lower_impact` mandate stamp. */
 export function effectiveClass(
   receipts: ReadonlyArray<GateReceipt>,
   opts?: EffectiveClassOptions,
@@ -86,9 +87,23 @@ export function effectiveClass(
   let cls: UClass | undefined;
   const ignored: IgnoredLowering[] = [];
   for (const r of receipts) {
+    if (opts?.issue !== undefined && r.issue !== opts.issue) continue;
     const next = r.user_impact;
     if (next === undefined) continue;
-    if (cls === undefined || rank(next) >= rank(cls) || !guarded(cls)) {
+    const passing = r.verdict === "PASS" || r.verdict === "AMENDED";
+    if (cls === undefined) {
+      if (r.verdict !== "BLOCKING" || guarded(next)) cls = next;
+      continue;
+    }
+    if (rank(next) >= rank(cls)) {
+      cls = next;
+      continue;
+    }
+    if (!passing) {
+      ignored.push({ gate: r.gate, from: cls, to: next, reason: "no-human-grant" });
+      continue;
+    }
+    if (!guarded(cls)) {
       cls = next;
       continue;
     }

@@ -63,11 +63,11 @@ export function refuseBelowFloor(
   cls: UClass | undefined,
   impact: ChangeImpact | null,
   authorized: string | undefined,
-  opts?: { readonly forSkip?: boolean | undefined; readonly given?: ReadonlyArray<string> | undefined },
+  opts?: { readonly forSkip?: boolean | undefined; readonly hasMandate?: boolean | undefined; readonly given?: ReadonlyArray<string> | undefined },
 ): string[] {
   const floor = impact?.floor;
   const isWaiving = impact !== null && cls !== undefined && floor !== undefined && below(cls, floor);
-  const humanGrant = opts?.forSkip !== true && isHumanGrant(authorized?.trim());
+  const humanGrant = opts?.forSkip !== true && (opts?.hasMandate === true || isHumanGrant(authorized?.trim()));
   const givenWaivers = evidenceLines(opts?.given ?? []).filter((l) => IMPACT_FLOOR_WAIVED_LINE.test(l));
   if (givenWaivers.length > 0) {
     if (!isWaiving || !humanGrant) {
@@ -94,8 +94,8 @@ export function refuseBelowFloor(
       "gate-impact-below-floor",
       `--impact ${cls} is below the ${floor} this change computes to${why(impact!)}; nothing was recorded`,
       opts?.forSkip === true
-        ? `Skip receipts cannot waive a computed impact floor; omit --impact, pass --impact ${floor} or higher, or record a PASS/AMENDED receipt with a human grant.`
-        : `Record --impact ${floor} or higher, or pass the human grant that accepts the lower class: --authorized "<name> asked: <request>".`,
+        ? `Skip receipts cannot waive a computed impact floor; omit --impact, pass --impact ${floor} or higher, or record a PASS/AMENDED receipt with a human grant (or v3 gate:lower_impact mandate stamp past cutover).`
+        : `Record --impact ${floor} or higher, or pass a human grant before prose cutover (--authorized "<name> asked: <request>") / a v3 gate:lower_impact mandate stamp past cutover.`,
     );
   }
   return givenWaivers.length > 0 ? [] : [`impact-floor-waived: ${floor}`];

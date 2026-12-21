@@ -9,7 +9,7 @@
 
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { type GateActor, isBlankGrant, isHumanGrant, listReceipts, retryRateLimited } from "eris/gates-contract";
+import { type GateActor, isAtOrAfterCutover, isBlankGrant, isHumanGrant, listReceipts, retryRateLimited } from "eris/gates-contract";
 import { precondition, unwrap, usage } from "./failure";
 import type { ReceiptLink } from "./index";
 import { lockState, SURFACE_LOCK_GATE } from "./ledger";
@@ -72,6 +72,13 @@ export async function setLock(run: WriteRun, input: SetLockInput): Promise<SetLo
   const { file, ledger } = surfaceLedger(run.cwd, input.registry, input.name);
   const listing = unwrap(await retryRateLimited(() => listReceipts(run.ep, ledger), run.retry));
   if (lockState(ledger, listing.receipts, { surface: input.name, proseCutoverAt: listing.proseCutoverAt }).locked === (input.to === "locked")) return { kind: "noop", ledger };
+  if (input.to === "open" && isAtOrAfterCutover(run.now.toISOString(), listing.proseCutoverAt)) {
+    return precondition(
+      "surface-lock-unauthorized",
+      `surface unlock ${input.name}: prose surface-lock lifts retired at ${listing.proseCutoverAt} on this org; lifting a lock requires a direct-root v3 surface:unlock mandate stamp`,
+      "Present a direct-root v3 surface:unlock mandate stamp on the ledger issue once server stamping is enabled for this org.",
+    );
+  }
   const recorded = await recordGate(run, {
     gate: SURFACE_LOCK_GATE,
     issue: ledger,

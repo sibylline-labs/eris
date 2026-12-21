@@ -191,6 +191,13 @@ describe("surface lock and unlock", () => {
     const stillLocked = await surface(["digest"]);
     expect(stillLocked.out).toContain("auth\tABC-9\t0\t0\t0\tlocked\n");
 
+    // Post-cutover prose `surface unlock` must refuse with surface-lock-unauthorized instead of writing a dead AMENDED receipt.
+    const postPosts = posts.length;
+    const refusedUnlock = await surface(["unlock", "auth", "--authorized", HUMAN, "--reason", "post-cutover prose"]);
+    expect(refusedUnlock.code).toBe(3);
+    expect(refusedUnlock.err).toContain("slug: surface-lock-unauthorized");
+    expect(posts.length).toBe(postPosts);
+
     const ROOT = "01JZ8K3M4N5P6Q7R8S9T0V1W3R";
     (store[LEDGER] ??= []).push({
       comment_id: "c-v3-lift",

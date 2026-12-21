@@ -555,7 +555,7 @@ export declare function hasValidMandateStamp(receipt: GateReceipt, expected: {
 }): boolean;
 /** Whether `receipt` is a `SKIPPED` receipt carrying a server-stamped v3 `gate:skip` `MandateStamp` matching `(receipt.gate, expectedIssue ?? receipt.issue)`. */
 export declare function hasValidSkipMandateStamp(receipt: GateReceipt, expectedIssue?: string): boolean;
-/** Whether `receipt` is a `PASS`/`AMENDED` receipt carrying a server-stamped v3 `gate:lower_impact` `MandateStamp` matching `(impact, expectedIssue ?? receipt.issue)`. */
+/** Whether `receipt` is a `PASS`/`AMENDED` receipt carrying `user_impact === impact` and a server-stamped v3 `gate:lower_impact` `MandateStamp` matching `(impact, expectedIssue ?? receipt.issue)`. */
 export declare function hasValidLowerImpactStamp(receipt: GateReceipt, impact: GateUserImpact, expectedIssue?: string, opts?: {
     readonly directRootOnly?: boolean | undefined;
 }): boolean;

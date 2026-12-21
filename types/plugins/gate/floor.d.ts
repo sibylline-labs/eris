@@ -45,7 +45,7 @@ export interface IgnoredLowering {
     readonly to: UClass;
     readonly reason: LowerImpactGrantGap;
 }
-/** The issue's effective class from its receipts, oldest first, and the lowerings refused for want of a valid human grant or v3 `gate:lower_impact` mandate stamp. */
+/** The issue's effective class from its receipts, oldest first, and the lowerings refused for want of a valid passing receipt, human grant, or v3 `gate:lower_impact` mandate stamp. */
 export declare function effectiveClass(receipts: ReadonlyArray<GateReceipt>, opts?: EffectiveClassOptions): {
     cls: UClass | undefined;
     ignored: IgnoredLowering[];

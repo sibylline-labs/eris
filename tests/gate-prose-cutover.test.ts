@@ -693,13 +693,22 @@ describe("check --unlock merge after the cutover", () => {
     expect(stampedLower.rc).toBe(0);
     expect(stampedLower.stdout).toContain("@floor\tpass\tU1\n");
 
-    // Direct unit boundary: effectiveClass fails closed when proseCutoverAt is set without receiptAt.
+    // Direct unit boundary: effectiveClass fails closed when proseCutoverAt is set without receiptAt,
+    // ignores cross-issue receipts on all transitions, and never lets SKIPPED/BLOCKING receipts lower cls.
     const directRes = effectiveClass(
       [u2Start.payload as unknown as GateReceipt, proseLower.payload as unknown as GateReceipt],
       { issue: ISSUE, proseCutoverAt: AFTER_ROWS },
     );
     expect(directRes.cls).toBe("U2");
     expect(directRes.ignored[0]?.reason).toBe("prose-grant-retired");
+
+    const skippedLower = passRow("c-skip-lower", { gate: "plan-review", verdict: "SKIPPED", user_impact: "U0", authorized: "alice asked: skip" });
+    const blockingLower = passRow("c-block-lower", { gate: "plan-review", verdict: "BLOCKING", user_impact: "U0", authorized: "alice asked: block" });
+    const otherIssueU0 = passRow("c-other-issue", { issue: "ABC-99", gate: "understand-scope", user_impact: "U0" });
+    const u1Start = passRow("c-u1", { gate: "understand-scope", user_impact: "U1" });
+    expect(effectiveClass([u2Start.payload as unknown as GateReceipt, skippedLower.payload as unknown as GateReceipt], { issue: ISSUE }).cls).toBe("U2");
+    expect(effectiveClass([u1Start.payload as unknown as GateReceipt, blockingLower.payload as unknown as GateReceipt, skippedLower.payload as unknown as GateReceipt, otherIssueU0.payload as unknown as GateReceipt], { issue: ISSUE }).cls).toBe("U1");
+    expect(effectiveClass([blockingLower.payload as unknown as GateReceipt], { issue: ISSUE }).cls).toBeUndefined();
 
     // 2. judgeImpact (`impact.ts`) through `checkGates` via `gateHandler` with `changeImpact`:
     const runWithDefaults = async (argv: string[], defaults: GateDefaults) => {
@@ -935,11 +944,14 @@ describe("check --unlock merge after the cutover", () => {
     expect((await runInRepo(["check", "--issue", ISSUE, "--gates", "final-gates", "--ladder", ladder])).rc).toBe(0);
     expect((await runInRepo(["check", "--issue", ISSUE, "--gates", "final-gates", "--ladder", ladder, "--head-sha", c3])).rc).toBe(0);
 
-    // File-artifact sign-off passes without --head-sha, but fails closed as stale-head when explicit --head-sha is supplied.
+    // File-artifact sign-off passes without --head-sha, but fails closed as stale-head when explicit --head-sha (or non-40-hex --head-sha) is supplied.
     store[ISSUE]![1] = passRow("c-r0-file", { gate: "door-signoff", authorized: "alice asked: ship" });
     expect((await runInRepo(["check", "--issue", ISSUE, "--gates", "final-gates", "--ladder", ladder])).rc).toBe(0);
     const fileWithHead = await runInRepo(["check", "--issue", ISSUE, "--gates", "final-gates", "--ladder", ladder, "--head-sha", c3]);
     expect(fileWithHead.rc).toBe(3);
     expect(fileWithHead.stderr).toContain("stale-head");
+    const symbolicHead = await runInRepo(["check", "--issue", ISSUE, "--gates", "final-gates", "--ladder", ladder, "--head-sha", "HEAD"]);
+    expect(symbolicHead.rc).toBe(3);
+    expect(symbolicHead.stderr).toContain("not a full 40-hex commit sha");
   });
 });

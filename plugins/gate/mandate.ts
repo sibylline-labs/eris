@@ -59,7 +59,7 @@ function parseValidatedHandle(raw: string): MandateHandle {
   return parsed;
 }
 
-const SESSION_BEARER_PREFIX_RE = /^(?:mnd|mct|sib)_/i;
+const SESSION_BEARER_TOKEN_RE = /(?:^|[:.-])(?:mnd|mct|sib)_|(?:mnd|mct|sib)_[0-9A-HJKMNP-TV-Z]{10,}/i;
 
 function requireSessionActor(actor: string, actLabel: string): void {
   const suffix = actor.startsWith("session:") ? actor.slice("session:".length) : "";
@@ -68,8 +68,9 @@ function requireSessionActor(actor: string, actLabel: string): void {
     suffix.length === 0 ||
     !MANDATE_SESSION_RE.test(actor) ||
     !/[A-Za-z0-9]/.test(suffix) ||
+    /^session:/i.test(suffix) ||
     isSubagentActor(actor) ||
-    SESSION_BEARER_PREFIX_RE.test(suffix)
+    SESSION_BEARER_TOKEN_RE.test(suffix)
   ) {
     const fix =
       actLabel === "record"

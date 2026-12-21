@@ -620,9 +620,11 @@ function effectiveClassForHead(
   for (const { receipt, at, valid } of items) {
     const next = receipt.user_impact;
     if (next === undefined) continue;
+    const passing = receipt.verdict === "PASS" || receipt.verdict === "AMENDED";
     if (cls === undefined || uRank(next) >= uRank(cls)) cls = next;
     else if (
       valid &&
+      passing &&
       (!uGuarded(cls) ||
         lowerImpactGrantGap(receipt, next, {
           issue: opts?.issue,
@@ -1037,14 +1039,15 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
   // A two-way merge crossing a tier-1 surface merges on its own gates, with no review bar;
   // it still honours each crossed/reached surface's lock, any non-tighter governance edit, readable doctrine, and a posture that holds two-way doors for a human.
   const twoWay = door?.door === "two-way" && !governanceHuman;
-  const uClass =
-    door === undefined
-      ? undefined
-      : (headClass.cls ??
-        effectiveClass(
-          classedItems.map((i) => i.receipt),
-          { issue: input.issue, receiptAt: issueReceiptAt, proseCutoverAt: listing.proseCutoverAt },
-        ).cls);
+  const maxClassed = (items: ReadonlyArray<{ readonly receipt: GateReceipt }>): UClass | undefined => {
+    let best: UClass | undefined;
+    for (const { receipt } of items) {
+      const next = receipt.user_impact;
+      if (next !== undefined && (best === undefined || uRank(next) > uRank(best))) best = next;
+    }
+    return best;
+  };
+  const uClass = door === undefined ? undefined : (headClass.cls ?? maxClassed(classedItems));
   const reviewed = { policy: posture?.policy, door: twoWay ? "two-way" : "one-way", uClass } as const;
   if (door !== undefined && posture?.policy?.review !== undefined) {
     const r = resolveReviewMechanism({ ...reviewed, surfaces: crossings });

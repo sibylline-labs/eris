@@ -462,27 +462,28 @@ export function hasValidMandateStamp(
 
 /** Whether `receipt` is a `SKIPPED` receipt carrying a server-stamped v3 `gate:skip` `MandateStamp` matching `(receipt.gate, expectedIssue ?? receipt.issue)`. */
 export function hasValidSkipMandateStamp(receipt: GateReceipt, expectedIssue?: string): boolean {
-  if (typeof receipt !== "object" || receipt === null || Array.isArray(receipt) || receipt.verdict !== "SKIPPED") return false;
-  const issue = expectedIssue ?? receipt.issue;
-  return hasValidMandateStamp(receipt, { scope: gateSkipScope(receipt.gate, issue), issue });
+  if (typeof receipt !== "object" || receipt === null || Array.isArray(receipt)) return false;
+  const rec = receipt as unknown as Record<string, unknown>;
+  if (!Object.hasOwn(rec, "verdict") || rec.verdict !== "SKIPPED") return false;
+  if (!Object.hasOwn(rec, "gate") || typeof rec.gate !== "string") return false;
+  if (!Object.hasOwn(rec, "issue") || typeof rec.issue !== "string") return false;
+  const issue = expectedIssue ?? rec.issue;
+  return hasValidMandateStamp(receipt, { scope: gateSkipScope(rec.gate, issue), issue });
 }
 
-/** Whether `receipt` is a `PASS`/`AMENDED` receipt carrying a server-stamped v3 `gate:lower_impact` `MandateStamp` matching `(impact, expectedIssue ?? receipt.issue)`. */
+/** Whether `receipt` is a `PASS`/`AMENDED` receipt carrying `user_impact === impact` and a server-stamped v3 `gate:lower_impact` `MandateStamp` matching `(impact, expectedIssue ?? receipt.issue)`. */
 export function hasValidLowerImpactStamp(
   receipt: GateReceipt,
   impact: GateUserImpact,
   expectedIssue?: string,
   opts?: { readonly directRootOnly?: boolean | undefined },
 ): boolean {
-  if (
-    typeof receipt !== "object" ||
-    receipt === null ||
-    Array.isArray(receipt) ||
-    (receipt.verdict !== "PASS" && receipt.verdict !== "AMENDED")
-  ) {
-    return false;
-  }
-  const issue = expectedIssue ?? receipt.issue;
+  if (typeof receipt !== "object" || receipt === null || Array.isArray(receipt)) return false;
+  const rec = receipt as unknown as Record<string, unknown>;
+  if (!Object.hasOwn(rec, "verdict") || (rec.verdict !== "PASS" && rec.verdict !== "AMENDED")) return false;
+  if (!Object.hasOwn(rec, "user_impact") || rec.user_impact !== impact) return false;
+  if (!Object.hasOwn(rec, "issue") || typeof rec.issue !== "string") return false;
+  const issue = expectedIssue ?? rec.issue;
   return hasValidMandateStamp(receipt, {
     scope: gateLowerImpactScope(impact, issue),
     issue,
@@ -497,15 +498,11 @@ export function hasValidDoorSignoffStamp(
   expectedIssue?: string,
   opts?: { readonly directRootOnly?: boolean | undefined },
 ): boolean {
-  if (
-    typeof receipt !== "object" ||
-    receipt === null ||
-    Array.isArray(receipt) ||
-    (receipt.verdict !== "PASS" && receipt.verdict !== "AMENDED")
-  ) {
-    return false;
-  }
-  const issue = expectedIssue ?? receipt.issue;
+  if (typeof receipt !== "object" || receipt === null || Array.isArray(receipt)) return false;
+  const rec = receipt as unknown as Record<string, unknown>;
+  if (!Object.hasOwn(rec, "verdict") || (rec.verdict !== "PASS" && rec.verdict !== "AMENDED")) return false;
+  if (!Object.hasOwn(rec, "issue") || typeof rec.issue !== "string") return false;
+  const issue = expectedIssue ?? rec.issue;
   return hasValidMandateStamp(receipt, {
     scope: doorSignoffScope(door, issue),
     issue,
@@ -520,16 +517,12 @@ export function hasValidSurfaceUnlockStamp(
   expectedLedger?: string,
   opts?: { readonly directRootOnly?: boolean | undefined },
 ): boolean {
-  if (
-    typeof receipt !== "object" ||
-    receipt === null ||
-    Array.isArray(receipt) ||
-    receipt.gate !== "surface-lock" ||
-    receipt.verdict !== "AMENDED"
-  ) {
-    return false;
-  }
-  const ledger = expectedLedger ?? receipt.issue;
+  if (typeof receipt !== "object" || receipt === null || Array.isArray(receipt)) return false;
+  const rec = receipt as unknown as Record<string, unknown>;
+  if (!Object.hasOwn(rec, "gate") || rec.gate !== "surface-lock") return false;
+  if (!Object.hasOwn(rec, "verdict") || rec.verdict !== "AMENDED") return false;
+  if (!Object.hasOwn(rec, "issue") || typeof rec.issue !== "string") return false;
+  const ledger = expectedLedger ?? rec.issue;
   return hasValidMandateStamp(receipt, {
     scope: surfaceUnlockScope(surface, ledger),
     issue: ledger,

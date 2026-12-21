@@ -80,6 +80,8 @@ export declare function roundOf(receipt: GateReceipt): RoundRecord | undefined;
 export interface RemediationStateOptions {
     /** The org's prose cutover instant (`prose_cutover_at`): at or after it, un-stamped prose `PASS` receipts cannot clear a hand-off. */
     readonly proseCutoverAt?: string | undefined;
+    /** Require a matching direct-root v3 `door:signoff` (`door=remediate`) `MandateStamp` regardless of `proseCutoverAt`. */
+    readonly requireMandate?: boolean | undefined;
     /** Require a direct human passkey root (`id === root_id`) on a v3 `door:signoff` stamp (default: `true`). */
     readonly directRootOnly?: boolean | undefined;
 }

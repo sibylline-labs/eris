@@ -455,8 +455,13 @@ describe("eris gate skip --mandate", () => {
       "session:sub-agent:worker-1",
       "session:SUB_AGENT_1",
       "session::subagent:nested",
+      "session:session:ses_nested",
       `session:${HANDLE_A}`,
       `session:${LOGIN}`,
+      `session:run-${HANDLE_A}`,
+      `session:run_${HANDLE_A}`,
+      `session:session:${HANDLE_A}`,
+      `session:run-${LOGIN}`,
     ];
     const badActorResults = [];
     for (const badActor of badActors) {

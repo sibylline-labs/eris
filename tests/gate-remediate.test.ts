@@ -271,8 +271,9 @@ describe("remediate: stateOf, independence, and remediateRow (pure)", () => {
     const BEFORE_ALL = "2026-11-17T23:00:00.000Z";
     const AFTER_ALL = "2026-11-18T01:00:00.000Z";
 
-    // Pre-cutover prose still clears; post-cutover prose leaves hand-off standing.
+    // Pre-cutover prose still clears; post-cutover prose (or requireMandate) leaves hand-off standing.
     expect(handOffStands(stateOf(ISSUE, records(r0, l1, r1, hand, proseClear), { proseCutoverAt: AFTER_ALL }))).toBe(false);
+    expect(handOffStands(stateOf(ISSUE, records(r0, l1, r1, hand, proseClear), { requireMandate: true }))).toBe(true);
     const postProse = stateOf(ISSUE, records(r0, l1, r1, hand, proseClear), { proseCutoverAt: BEFORE_ALL });
     expect(handOffStands(postProse)).toBe(true);
     expect((await remediateRow(postProse, noBar))?.status).toBe("hand-off");

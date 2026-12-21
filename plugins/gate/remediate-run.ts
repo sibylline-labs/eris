@@ -691,7 +691,8 @@ const remediateStep = fn("Remediate.run")(function* (input: RemediateInput, comm
       writeFileSync(
         artifact,
         `# Remediation hand-off — ${input.issue}\n\nmax_rounds ${plan.max} reached; the latest review (${plan.report.comment}) still has open findings.\n` +
-          `A human signs off: 'eris gate record remediate --issue ${input.issue} --verdict PASS --artifact <note> --authorized "<name> asked: …"'.\n\n` +
+          `A human signs off: 'eris gate record remediate --issue ${input.issue} --verdict PASS --artifact <note> --authorized "<name> asked: …"'` +
+          `${listing.proseCutoverAt !== undefined ? ` (past prose cutover ${listing.proseCutoverAt}, requires a direct-root v3 door:signoff mandate stamp for door=remediate)` : ""}.\n\n` +
           lines.map((l) => `- ${l}`).join("\n") +
           "\n",
       );

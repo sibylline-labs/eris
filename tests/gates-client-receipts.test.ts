@@ -806,8 +806,10 @@ describe("Mandate scope builders, v3 stamp verifiers, and isAtOrAfterCutover", (
     expect(hasValidLowerImpactStamp(lowerChildV3, "U1", "ABC-1", { directRootOnly: true })).toBe(false);
     expect(hasValidLowerImpactStamp(lowerDirectV3, "U1", "ABC-1", { directRootOnly: true })).toBe(true);
     expect(hasValidLowerImpactStamp(lowerChildV3, "U0", "ABC-1")).toBe(false);
-    expect(hasValidLowerImpactStamp(makeV3({ gate: "final-gates", verdict: "BLOCKING", mandate: baseStamp(lowerScope) }), "U1", "ABC-1")).toBe(false);
-    expect(hasValidLowerImpactStamp(makeV3({ gate: "final-gates", verdict: "SKIPPED", mandate: baseStamp(lowerScope) }), "U1", "ABC-1")).toBe(false);
+    expect(hasValidLowerImpactStamp(makeV3({ gate: "final-gates", verdict: "PASS", user_impact: "U2", mandate: baseStamp(lowerScope) }), "U1", "ABC-1")).toBe(false);
+    expect(hasValidLowerImpactStamp(makeV3({ gate: "final-gates", verdict: "PASS", mandate: baseStamp(lowerScope) }), "U1", "ABC-1")).toBe(false);
+    expect(hasValidLowerImpactStamp(makeV3({ gate: "final-gates", verdict: "BLOCKING", user_impact: "U1", mandate: baseStamp(lowerScope) }), "U1", "ABC-1")).toBe(false);
+    expect(hasValidLowerImpactStamp(makeV3({ gate: "final-gates", verdict: "SKIPPED", user_impact: "U1", mandate: baseStamp(lowerScope) }), "U1", "ABC-1")).toBe(false);
 
     expect(surfaceUnlockScope("auth", "ABC-90")).toBe("sr:us:mandate:surface:unlock?surface=auth&work_ref=linear:ABC-90");
     expect(surfaceUnlockScope("Auth", "ABC-90")).toBeNull();

@@ -17,6 +17,7 @@ export declare const isFloorGate: (gate: string) => boolean;
  */
 export declare function refuseBelowFloor(cls: UClass | undefined, impact: ChangeImpact | null, authorized: string | undefined, opts?: {
     readonly forSkip?: boolean | undefined;
+    readonly hasMandate?: boolean | undefined;
     readonly given?: ReadonlyArray<string> | undefined;
 }): string[];
 /** The `ingress: <door>` evidence a floor gate's receipt adds for the doors `given` does not already name. */

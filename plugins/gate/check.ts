@@ -686,12 +686,15 @@ export function humanGrantGap(latest: Latest | undefined, status: GateStatus, op
 async function r0SignoffHeadGap(c: Checking, signoff: Latest): Promise<string | null> {
   const a = signoff.receipt.artifact;
   const explicitHead = c.input.head?.headSha;
+  if (a._tag === "git" && c.input.head?.repo !== undefined && a.repo.toLowerCase() !== c.input.head.repo.toLowerCase()) {
+    return `stale-head (door-signoff artifact repo ${a.repo} does not match expected repo ${c.input.head.repo})`;
+  }
   if (explicitHead !== undefined) {
+    if (!/^[0-9a-f]{40}$/i.test(explicitHead)) {
+      return `stale-head (--head-sha '${explicitHead.slice(0, 40)}' is not a full 40-hex commit sha)`;
+    }
     if (a._tag !== "git" || a.commit === undefined) {
       return "stale-head (the receipt names no commit: a file artifact cannot bind to --head-sha)";
-    }
-    if (c.input.head?.repo !== undefined && a.repo.toLowerCase() !== c.input.head.repo.toLowerCase()) {
-      return `stale-head (door-signoff artifact repo ${a.repo} does not match expected repo ${c.input.head.repo})`;
     }
     const top = await targetRoot(c.input.g, c.input.cwd, a.repo);
     if (top === null) {
@@ -1065,7 +1068,7 @@ export async function checkGates(input: CheckInput): Promise<void> {
     classed.sort((a, b) => (a.atNs < b.atNs ? -1 : a.atNs > b.atNs ? 1 : a.idx - b.idx));
     const { cls: claimed, ignored } = effectiveClass(
       classed.map((x) => x.receipt),
-      { issue: input.issue, receiptAt: c.input.receiptAt, proseCutoverAt },
+      { issue: input.issue, receiptAt, proseCutoverAt },
     );
     for (const i of ignored) {
       const whyIgnored =

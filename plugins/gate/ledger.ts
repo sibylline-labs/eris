@@ -374,9 +374,10 @@ export async function announceUnlocked(input: AnnounceInput): Promise<Announced>
       recordedAny = true;
       const after = await readIssue(s.ledger);
       listings.set(s.ledger, after);
-      if (!lockState(s.ledger, after.receipts, { surface: s.name, proseCutoverAt: after.proseCutoverAt }).locked) {
-        for (const row of after.receipts) unwrap(decodeListedReceipt(row, s.ledger));
+      if (lockState(s.ledger, after.receipts, { surface: s.name, proseCutoverAt: after.proseCutoverAt }).locked) {
+        return { kind: "locked", names: [s.name], partial: true as const };
       }
+      for (const row of after.receipts) unwrap(decodeListedReceipt(row, s.ledger));
       const spent = countUnlocked(s.ledger, after.receipts, s.baselineAt);
       if (spent > s.budget) {
         input.warn(`WARN ${s.name}: change budget overshot (${spent} of ${s.budget} unlocked actions since the baseline on ${s.ledger}): concurrent checks both read it as spare`);
