@@ -682,11 +682,12 @@ export async function humanSignoff(
   const { receipts: issueReceipts, receiptAt } = listingReceiptsWithAt(listing.receipts, issue);
   const top = await repoRoot(input.g, input.cwd);
   const targetHead = input.head !== undefined ? input.head.headSha : top === null ? null : await revParse(input.g, "HEAD", top);
+  const expectedRepo = input.head?.repo ?? (top === null ? "" : ((await originSlug(input.g, top)) ?? ""));
   const atHead: CheckInput["head"] | undefined =
     input.head !== undefined
-      ? { headSha: input.head.headSha, headSource: "--head-sha", base: input.head.base, ...(input.head.repo !== undefined ? { repo: input.head.repo } : {}) }
+      ? { headSha: input.head.headSha, headSource: "--head-sha", base: input.head.base, repo: expectedRepo }
       : targetHead !== null
-        ? { headSha: targetHead, headSource: "checkout HEAD" }
+        ? { headSha: targetHead, headSource: "checkout HEAD", repo: expectedRepo }
         : undefined;
   const judged = await statusOf(
     {

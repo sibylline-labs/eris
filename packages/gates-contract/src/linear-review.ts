@@ -197,16 +197,7 @@ export function isLinearReviewTrigger(c: LinearReviewComment): boolean {
   return !isLinearReviewAuthor(c) && TRIGGER.test(c.body.trimStart());
 }
 
-/** Compare two ISO-8601 timestamps by UTC epoch nanoseconds (falling back to code-point order only if unparseable). */
-function compareTimestamp(a: string, b: string): number {
-  const aNs = parseTimestampNs(a);
-  const bNs = parseTimestampNs(b);
-  if (aNs !== null && bNs !== null) return aNs < bNs ? -1 : aNs > bNs ? 1 : 0;
-  return a < b ? -1 : a > b ? 1 : 0;
-}
-
-const byUpdated = (a: LinearReviewComment, b: LinearReviewComment) => compareTimestamp(a.updatedAt, b.updatedAt);
-const byCreated = (a: LinearReviewComment, b: LinearReviewComment) => compareTimestamp(a.createdAt, b.createdAt);
+const cmpNs = (a: bigint, b: bigint): number => (a < b ? -1 : a > b ? 1 : 0);
 
 /** Whether a decoded review comment represents a genuinely completed run (never stopped, in-progress, or unrecognized runState). */
 function isCompletedRun(
@@ -232,18 +223,22 @@ export function classifyLinearReview(input: { readonly comments: ReadonlyArray<L
   const head = input.headSha.toLowerCase();
   if (!SHA40.test(head)) return { state: "unknown", why: `head ${input.headSha} is not a 40-hex commit sha` };
   const bots = input.comments.filter(isLinearReviewAuthor);
-  const reviews = bots
+  const rawReviews = bots
     .map((c) => ({ c, meta: decodeSourceMetadata(c.body) }))
     .filter((r) => r.meta.kind !== "none" || STOPPED_BADGE.test(r.c.body) || saysCredits(r.c.body));
-  for (const r of reviews) {
-    if (parseTimestampNs(r.c.updatedAt) === null) {
+  const reviews: Array<{ readonly c: LinearReviewComment; readonly meta: DecodedMetadata; readonly updatedNs: bigint }> = [];
+  for (const r of rawReviews) {
+    const updatedNs = parseTimestampNs(r.c.updatedAt);
+    if (updatedNs === null) {
       return { state: "unknown", why: `the review comment ${r.c.id} carries an unparseable updatedAt timestamp`, commentId: r.c.id };
     }
+    reviews.push({ ...r, updatedNs });
   }
-  reviews.sort((a, b) => byUpdated(a.c, b.c));
+  // At equal updatedAt seconds, non-completed/invalid comments sort after completed ones so fail-closed states win as `latest`.
+  reviews.sort((a, b) => cmpNs(a.updatedNs, b.updatedNs) || (isCompletedRun(a) === isCompletedRun(b) ? 0 : isCompletedRun(a) ? -1 : 1));
 
   const done = reviews.filter((r) => isCompletedRun(r) && r.meta.headSha === head).at(-1);
-  const supersededByNonCompleted = done !== undefined && reviews.slice(reviews.lastIndexOf(done) + 1).some((r) => !isCompletedRun(r));
+  const supersededByNonCompleted = done !== undefined && reviews.some((r) => r !== done && r.updatedNs >= done.updatedNs && !isCompletedRun(r));
   if (done !== undefined && isCompletedRun(done) && !supersededByNonCompleted) {
     const findings = done.meta.findings;
     const header = OPEN_HEADER.exec(done.c.body);
@@ -254,12 +249,18 @@ export function classifyLinearReview(input: { readonly comments: ReadonlyArray<L
   }
 
   const latest = reviews.at(-1);
-  const trigger = input.comments
-    .filter((c) => isLinearReviewTrigger(c) && parseTimestampNs(c.createdAt) !== null)
-    .sort(byCreated)
-    .at(-1);
-  if (trigger !== undefined && (latest === undefined || compareTimestamp(trigger.createdAt, latest.c.updatedAt) > 0)) {
-    return { state: "in-progress", why: `a '${LINEAR_REVIEW_TRIGGER}' request (comment ${trigger.id}, ${trigger.createdAt}) has no review after it yet` };
+  const triggers: Array<{ readonly c: LinearReviewComment; readonly createdNs: bigint }> = [];
+  for (const c of input.comments.filter(isLinearReviewTrigger)) {
+    const createdNs = parseTimestampNs(c.createdAt);
+    if (createdNs === null) {
+      return { state: "unknown", why: `the trigger comment ${c.id} carries an unparseable createdAt timestamp`, commentId: c.id };
+    }
+    triggers.push({ c, createdNs });
+  }
+  triggers.sort((a, b) => cmpNs(a.createdNs, b.createdNs));
+  const trigger = triggers.at(-1);
+  if (trigger !== undefined && (latest === undefined || trigger.createdNs > latest.updatedNs)) {
+    return { state: "in-progress", why: `a '${LINEAR_REVIEW_TRIGGER}' request (comment ${trigger.c.id}, ${trigger.c.createdAt}) has no review after it yet` };
   }
   if (latest === undefined) return { state: "not-requested", staleHead: null };
   const { c, meta } = latest;

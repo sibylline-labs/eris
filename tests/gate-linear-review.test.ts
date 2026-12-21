@@ -201,7 +201,7 @@ describe("classifyLinearReview", () => {
     };
     expect(classifyLinearReview({ headSha: HEAD, comments: [sameInstantReview, sameInstantTrigger] }).state).toBe("not-requested");
 
-    // Unparseable review updatedAt must fail closed to unknown rather than silently mis-sorting.
+    // Unparseable review updatedAt or trigger createdAt must fail closed to unknown rather than silently mis-sorting or dropping.
     const badTimestamp: LinearReviewComment = {
       id: "r2",
       author: BOT,
@@ -211,6 +211,21 @@ describe("classifyLinearReview", () => {
       updatedAt: "not-a-timestamp",
     };
     expect(classifyLinearReview({ headSha: HEAD, comments: [badTimestamp] }).state).toBe("unknown");
+
+    const badTriggerTimestamp: LinearReviewComment = {
+      id: "t2",
+      author: "dev",
+      authorType: "User",
+      body: "@linear review",
+      createdAt: "not-a-timestamp",
+      updatedAt: "2026-12-10T12:05:00Z",
+    };
+    expect(classifyLinearReview({ headSha: HEAD, comments: [badTriggerTimestamp] }).state).toBe("unknown");
+
+    // Same-second updatedAt tie: an earlier-listed stopped/invalid review comment in the same second must still supersede completed.
+    const sameSecStopped = comment(BOT, stoppedBody(), 1, 5, "Bot");
+    const sameSecDone = comment(BOT, completedBody(HEAD, []), 5, 5, "Bot");
+    expect(classifyLinearReview({ headSha: HEAD, comments: [sameSecStopped, sameSecDone] }).state).toBe("stopped");
   });
 });
 

@@ -572,14 +572,13 @@ export async function readMonotoneSides(input: {
   };
 }
 
-/** Uncommitted working-tree edits or untracked files on any monotone-governed path (registry, vocabularies, review skills, eris.yaml, ratchets). */
+/** Uncommitted working-tree edits or untracked files (gitignored included) on any monotone-governed path (registry, vocabularies, review skills, eris.yaml, ratchets). */
 async function dirtyMonotoneGoverned(g: Git, sides: MonotoneSides, registry: string): Promise<string[]> {
   const dirtyTree = await changedPaths(g, sides.top, "HEAD");
   const untracked = await untrackedFiles(g, sides.top);
   if (dirtyTree === null || untracked === null) {
     return unresolved("git could not check working tree against HEAD", "Re-run; check 'git status' works in this checkout.");
   }
-  const dirty = [...new Set([...dirtyTree, ...untracked])].sort();
   const exact = new Set<string>([
     posix.normalize(registry),
     "eris.yaml",
@@ -589,6 +588,14 @@ async function dirtyMonotoneGoverned(g: Git, sides: MonotoneSides, registry: str
     ...(sides.head.ratchets?.declared ?? []).map((p) => posix.normalize(p)),
   ]);
   const skills = [...new Set([...Object.keys(sides.base.registry?.review_skills ?? {}), ...Object.keys(sides.head.registry?.review_skills ?? {})])];
+  const targets = [...exact, ...skills.map((s) => `skills/${s}`)];
+  let ignoredUntracked: string[] = [];
+  if (targets.length > 0) {
+    const r = await run(g, sides.top, ["--literal-pathspecs", "ls-files", "--others", "-z", "--", ...targets]);
+    if (!ok(r)) return unresolved("git could not check ignored untracked governance files", "Re-run; check 'git ls-files' works in this checkout.");
+    ignoredUntracked = r.stdout.toString("utf8").split("\0").filter((p) => p !== "");
+  }
+  const dirty = [...new Set([...dirtyTree, ...untracked, ...ignoredUntracked])].sort();
   return dirty.filter((p) => exact.has(p) || skills.some((s) => inSkillDir(p, s)));
 }
 

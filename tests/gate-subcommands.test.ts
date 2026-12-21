@@ -261,6 +261,36 @@ describe("eris gate monotone", () => {
     expect(dirtyRes.stderr).toContain("uncommitted governance change");
     git(d, "checkout", "--", ".claude/surfaces.yml");
 
+    // 3b. Gitignored untracked governance file (absent at HEAD, read from disk in working-tree mode) must still be caught by dirtyMonotoneGoverned.
+    const ignRepo = repo({
+      ".claude/surfaces.yml": SURFACES,
+      "thoughts/vocabulary/auth.md": "## A1 — One\n",
+    });
+    git(ignRepo, "remote", "add", "origin", "https://github.com/acme/shop.git");
+    put(ignRepo, {
+      ".claude/surfaces.yml": SURFACES.replace("change_budget: 10", "change_budget: 50"),
+      ".gitignore": "thoughts/vocabulary/auth.md\n",
+      "widen.md": `${ROW}\n`,
+    });
+    git(ignRepo, "rm", "-q", "thoughts/vocabulary/auth.md");
+    git(ignRepo, "add", ".claude/surfaces.yml", ".gitignore", "widen.md");
+    git(ignRepo, "commit", "-qm", "widen budget and delete gitignored vocab");
+    const ignHead = git(ignRepo, "rev-parse", "HEAD");
+    // Place an untracked copy of the deleted gitignored vocabulary back on disk to mask the deletion from working-tree reads.
+    put(ignRepo, { "thoughts/vocabulary/auth.md": "## A1 — One\n" });
+    const ignStore: StoredReceipt[] = [];
+    append(
+      ignStore,
+      receipt("surface-widen", "PASS", {
+        artifact: { _tag: "git", repo: "acme/shop", ref: "feat", commit: ignHead, path: "widen.md", sha256: rowHash },
+        authorized: "Ana asked: raise the budget",
+      }),
+    );
+    const ignRes = await gate(ignRepo, await gateway(ignStore), ["monotone", "--base", "main", "--issue", ISSUE], noLaunch);
+    expect(ignRes.rc).toBe(3);
+    expect(ignRes.stderr).toContain("uncommitted governance change");
+    expect(ignRes.stderr).toContain("thoughts/vocabulary/auth.md");
+
     // 4. Subsequent non-thoughts code commit makes the earlier surface-widen stale-head.
     put(d, { "src/app.ts": "export const x = 1;\n" });
     git(d, "add", "src/app.ts");
