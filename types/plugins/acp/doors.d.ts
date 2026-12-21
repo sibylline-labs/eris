@@ -28,7 +28,7 @@ export interface Door {
     readonly what: string;
     readonly signUrl: string | undefined;
 }
-/** The door an `eris-door:` line's text names. */
+/** The door an `eris-door:` line's text names. Never re-exposes stripped `sign:` URLs in `what`. */
 export declare function parseDoor(text: string): Door;
 /** The question the form asks. */
 export declare function formMessage(d: Door): string;
@@ -61,6 +61,10 @@ export interface RecordInput {
     readonly cwd: string;
     readonly git: GitCtx;
     readonly env: Readonly<Record<string, string | undefined>>;
+    /** Pre-form HEAD SHA snapshotted before waiting on the operator (`null` for unborn HEAD); refuses if HEAD moved. */
+    readonly expectedHead?: string | null | undefined;
 }
+/** Current git HEAD commit SHA for `cwd`, or null when `cwd` is not a git repo or has no commit yet. */
+export declare const headShaOf: (git: GitCtx, cwd: string) => Effect.Effect<string | null, never, never>;
 /** Record `door-signoff` for an approved non-unlock door; returns structured pass/fail with the message for the agent and log. */
 export declare const recordSignoff: (i: RecordInput) => Effect.Effect<DoorRecordResult, never, never>;

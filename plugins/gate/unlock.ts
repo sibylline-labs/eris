@@ -1029,19 +1029,12 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
   let dispatchLinear = false;
   const barUsed: { readonly gate: string; readonly id: string | undefined; readonly receipt: GateReceipt | undefined }[] = [];
   const crossed: AnnouncedSurface[] = [];
-  const judgedGates = new Set<string>();
-  /** Judge one bar gate owed to `name`; a review report passes for any surface of `pool`. */
-  const judgeGate = async (name: string, pool: ReadonlyArray<Pick<MatchedSurface, "name" | "class_taxonomy">>, gate: string) => {
-    judgedGates.add(gate);
+  /** Judge one bar gate owed to `surface` against its own name and vocabulary. */
+  const judgeGate = async (name: string, surface: Pick<MatchedSurface, "name" | "class_taxonomy">, gate: string) => {
     const [gateName, qualifier] = splitGate(gate);
     const l = latest.get(gateName);
-    let judged: { readonly status: string; readonly why?: string | undefined } | undefined;
-    for (const s of pool) {
-      const one = await judgeBarGate(s, gateName, qualifier, l, (requiredEffort) => statusOf(judgeOn(input.issue, atHead, requiredEffort), l, read));
-      if (judged === undefined || one.status === "pass") judged = one;
-      if (one.status === "pass") break;
-    }
-    let status = judged!.status;
+    const judged = await judgeBarGate(surface, gateName, qualifier, l, (requiredEffort) => statusOf(judgeOn(input.issue, atHead, requiredEffort), l, read));
+    let status = judged.status;
     if (status === "pass" && l !== undefined) {
       const b = await barBoundToHead(g, top, gateName, l.receipt, head, input.pr);
       if (!b.bound) {
@@ -1049,7 +1042,7 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
         reasons.push(`${name}: ${gate}: ${b.why}`);
       }
     } else if (status !== "pass") {
-      reasons.push(`${name}: ${gate}: ${status}${judged!.why !== undefined ? ` (${judged!.why})` : ""}`);
+      reasons.push(`${name}: ${gate}: ${status}${judged.why !== undefined ? ` (${judged.why})` : ""}`);
     }
     input.out(`${gate}\t${status}\t${l?.receipt.verdict ?? "-"}`);
     if (gateName === REVIEW_DISPATCH.gate && status !== "pass" && door?.door === "one-way") {
@@ -1094,7 +1087,7 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
     if (twoWay) continue;
     const bar = unlockBar(surface, input.action, raise, input.action === "merge" ? unlockReviewGates({ ...reviewed, surfaces: [name] }) : []);
     if (bar.unlisted) reasons.push(`${name}: one_way_unlock.${input.action} is not listed, so ${input.action} stays human-signed`);
-    for (const gate of bar.gates) await judgeGate(name, [surface], gate);
+    for (const gate of bar.gates) await judgeGate(name, surface, gate);
 
     if (surface.ledger === undefined || ledgerReceipts === undefined) {
       input.out(`@baseline\tno-ledger\t${name}`);
@@ -1155,14 +1148,13 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
   }
 
   // A surface crossed only through a door it links always checks its lock (even on a two-way merge),
-  // and on a one-way merge owes its bar; its baseline and budget stay with changes to its own paths.
-  // A review report for any crossed surface passes.
+  // and on a one-way merge owes its bar against its own name and vocabulary; its baseline and budget
+  // stay with changes to its own paths.
   if (reachOnly.length > 0 && baseRegistry !== null) {
     const asBar = (name: string) => {
       const spec = baseRegistry.surfaces[name]!;
       return { name, class_taxonomy: vocabularyPath(name, spec), ...(spec.one_way_unlock !== undefined ? { one_way_unlock: spec.one_way_unlock } : {}) };
     };
-    const pool = [...fromBase.filter((s) => names.includes(s.name)), ...reachOnly.map(asBar)];
     for (const name of reachOnly) {
       const { locked } = await readLock(name, baseRegistry.surfaces[name]!.ledger);
       if (locked) continue;
@@ -1171,7 +1163,7 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
       const surface = asBar(name);
       const bar = unlockBar(surface, input.action, raise, unlockReviewGates({ ...reviewed, surfaces: [name] }));
       if (bar.unlisted) reasons.push(`${name}: reached through ${via.join(", ")}; one_way_unlock.${input.action} is not listed, so ${input.action} stays human-signed`);
-      for (const gate of bar.gates) if (!judgedGates.has(gate)) await judgeGate(name, pool, gate);
+      for (const gate of bar.gates) await judgeGate(name, surface, gate);
     }
   }
 

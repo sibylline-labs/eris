@@ -356,22 +356,44 @@ export interface TargetHead {
   readonly diffSha256?: string | undefined;
 }
 
+type RecordedReviewBase =
+  | { readonly kind: "base"; readonly base: string }
+  | { readonly kind: "absent" }
+  | { readonly kind: "invalid" };
+
+const INVALID_BASE_CHARS = /[\s\u0000-\u001f\u007f]/;
+
 /**
- * The base recorded in `<git-dir>/eris/review-<pr>/context.json`, or undefined when none is recorded.
+ * The base recorded in `<git-dir>/eris/review-<pr>/context.json`.
  * A merged PR's head is an ancestor of origin/main, so its diff digest is only reproducible against
- * its recorded base. A value that could read as a git option is ignored.
+ * its recorded base. Distinguishes absent (`ENOENT`) from corrupt, unreadable, or malformed
+ * `context.json` (including option-shaped or control-character `base` values), failing closed on
+ * the latter instead of falling back to `origin/main`.
  */
-async function recordedReviewBase(g: Git, root: string, pr: number): Promise<string | undefined> {
+async function recordedReviewBase(g: Git, root: string, pr: number): Promise<RecordedReviewBase> {
+  if (!Number.isSafeInteger(pr) || pr <= 0) return { kind: "invalid" };
   const gd = await run(g, root, ["rev-parse", "--absolute-git-dir"]);
-  if (!ok(gd)) return undefined;
-  const file = join(gd.stdout.toString("utf8").trim(), "eris", `review-${pr}`, "context.json");
+  if (!ok(gd)) return { kind: "invalid" };
+  const gitDir = gd.stdout.toString("utf8").trim();
+  if (gitDir === "") return { kind: "invalid" };
+  const file = join(gitDir, "eris", `review-${pr}`, "context.json");
+  let text: string;
   try {
-    const raw: unknown = JSON.parse(readFileSync(file, "utf8"));
-    const b = typeof raw === "object" && raw !== null ? (raw as { base?: unknown }).base : undefined;
-    return typeof b === "string" && b !== "" && !/^-/.test(b) ? b : undefined;
-  } catch {
-    return undefined;
+    text = readFileSync(file, "utf8");
+  } catch (e) {
+    const code = (e as { code?: unknown } | null)?.code;
+    return code === "ENOENT" ? { kind: "absent" } : { kind: "invalid" };
   }
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    return { kind: "invalid" };
+  }
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw) || !Object.hasOwn(raw, "base")) return { kind: "invalid" };
+  const b = (raw as { base?: unknown }).base;
+  if (typeof b !== "string" || b === "" || /^-/.test(b) || INVALID_BASE_CHARS.test(b)) return { kind: "invalid" };
+  return { kind: "base", base: b };
 }
 
 /**
@@ -419,7 +441,16 @@ export async function resolveTargetHead(
   }
   const unverified: TargetHead = { headSha, diffSha256: "" };
   if (base !== undefined && (base === "" || /^-/.test(base))) return unverified;
-  const baseRef = base ?? (pr === undefined ? undefined : await recordedReviewBase(g, headRoot, pr)) ?? "origin/main";
+  let baseRef: string;
+  if (base !== undefined) {
+    baseRef = base;
+  } else if (pr !== undefined) {
+    const recorded = await recordedReviewBase(g, headRoot, pr);
+    if (recorded.kind === "invalid") return unverified;
+    baseRef = recorded.kind === "base" ? recorded.base : "origin/main";
+  } else {
+    baseRef = "origin/main";
+  }
   if (baseRef === "" || /^-/.test(baseRef)) return unverified;
   const mb = await run(g, headRoot, ["merge-base", baseRef, headSha]);
   const fork = ok(mb) ? mb.stdout.toString("utf8").trim() : "";

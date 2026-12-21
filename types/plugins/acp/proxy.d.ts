@@ -87,8 +87,10 @@ export interface ProxyInput {
     readonly signedIn: boolean;
     /** A TPM's repositories and the checkouts outside its folder. */
     readonly workspace: (cwd: string) => Effect.Effect<Workspace>;
+    /** Current git HEAD SHA for `cwd` (or null), snapshotted before showing a door form and verified after. */
+    readonly snapshotHead?: (cwd: string) => Effect.Effect<string | null>;
     /** Record `door-signoff` for a door the operator approved; structured pass/fail and line to tell the agent. */
-    readonly recordDoor: (door: Door, cwd: string) => Effect.Effect<DoorRecordResult>;
+    readonly recordDoor: (door: Door, cwd: string, expectedHead?: string | null) => Effect.Effect<DoorRecordResult>;
     readonly reviewer: ProxyReviewer;
     readonly warn: (line: string) => void;
     readonly registry?: ProxyRegistry;
