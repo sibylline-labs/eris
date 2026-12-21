@@ -17,7 +17,7 @@
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import { decodeResult } from "eris/gates-contract";
-import { httpAnswer, jsonOf } from "../../src/cli/gateway";
+import { bearerOriginProblem, httpAnswer, jsonOf } from "../../src/cli/gateway";
 import { TPM_INITIATIVE_STATUSES, TPM_LIMITS, TPM_PROJECT_STATES, type TpmInitiative, type TpmIssue, type TpmProject, type TpmReviewEpic, type TpmSocrates } from "./contract";
 import { isReviewEpic } from "./socrates";
 
@@ -33,7 +33,7 @@ export interface Gateway {
   readonly fetch?: typeof globalThis.fetch | undefined;
 }
 
-export type LegFailure = { readonly kind: "unauthorized" | "unreachable" | "bad-reply" | "not-found" | "truncated"; readonly what: string };
+export type LegFailure = { readonly kind: "unauthorized" | "unreachable" | "bad-reply" | "not-found" | "truncated" | "invalid-url"; readonly what: string };
 export type Leg<A> = { readonly ok: true; readonly value: A } | { readonly ok: false; readonly failure: LegFailure };
 
 const PageInfo = Schema.Struct({ hasNextPage: Schema.Boolean, endCursor: Schema.optionalKey(Schema.NullOr(Schema.String)) });
@@ -113,7 +113,9 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** One GET, decoded; any non-2xx, unreachable host or undecodable body is a failed leg. */
 async function get<S extends Schema.Top>(gw: Gateway, path: string, query: Record<string, string | readonly string[]>, schema: S, what: string): Promise<Leg<S["Type"]>> {
-  const url = new URL(path, gw.url);
+  const originProblem = bearerOriginProblem(gw.url, "the eris login URL");
+  if (originProblem !== null) return { ok: false, failure: { kind: "invalid-url", what: originProblem } };
+  const url = new URL(`${gw.url.replace(/\/+$/, "")}${path}`);
   for (const [k, v] of Object.entries(query)) for (const one of typeof v === "string" ? [v] : v) url.searchParams.append(k, one);
   const got = await httpAnswer({ method: "GET", url: url.toString(), headers: { authorization: `Bearer ${gw.token}`, accept: "application/json" }, timeoutMs: 60_000, maxBytes: 16 * 1024 * 1024, fetch: gw.fetch });
   if (got.kind !== "answer") return { ok: false, failure: { kind: "unreachable", what: `${what}: ${got.kind === "timeout" ? "timed out" : got.message}` } };

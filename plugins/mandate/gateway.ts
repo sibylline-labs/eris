@@ -36,6 +36,7 @@ import * as Result from "effect/Result";
 import { ErisError, HeraHttp, RateLimitedError } from "@sibylline-labs/hera/cli";
 import { MemberId } from "@sibylline-labs/hera/schema";
 import * as Schema from "effect/Schema";
+import { bearerOriginProblem, loginUrlRefused } from "../../src/cli/gateway";
 import {
   MANDATE_CLAIM_TOKEN_HEADER,
   MandateId,
@@ -161,6 +162,19 @@ const withoutField = (data: object, field: string): unknown => Object.fromEntrie
  *   gated_by: srn:contract:olympus/object/token
  */
 export function gatewayMandateShape(opts: GatewayMandateOptions): MandateAdapterShape {
+  const originProblem = bearerOriginProblem(opts.baseUrl, "the mandate gateway URL");
+  if (originProblem !== null) {
+    const refused = Effect.fail(loginUrlRefused(originProblem));
+    return {
+      callerPrincipal: () => refused,
+      requestRoot: () => refused,
+      claim: () => refused,
+      mintChild: () => refused,
+      revoke: () => refused,
+      readNode: () => refused,
+      use: () => refused,
+    };
+  }
   const base = `${opts.baseUrl.replace(/\/+$/, "")}${MANDATES_PATH}`;
   const url = `${base}/use`;
   const headers = { authorization: authorization(opts.auth), accept: "application/json, application/problem+json" };

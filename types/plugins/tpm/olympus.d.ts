@@ -31,7 +31,7 @@ export interface Gateway {
     readonly fetch?: typeof globalThis.fetch | undefined;
 }
 export type LegFailure = {
-    readonly kind: "unauthorized" | "unreachable" | "bad-reply" | "not-found" | "truncated";
+    readonly kind: "unauthorized" | "unreachable" | "bad-reply" | "not-found" | "truncated" | "invalid-url";
     readonly what: string;
 };
 export type Leg<A> = {
