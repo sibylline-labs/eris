@@ -174,7 +174,7 @@ export interface HumanGrantOptions {
     readonly issue?: string | undefined;
     /** Expected canonical Mandate scope for a v3 `MandateStamp` (e.g. `doorSignoffScope(door, issue)`). */
     readonly expectedScope?: string | null | undefined;
-    /** Require a direct human passkey root (`mandate.id === mandate.root_id`) on the stamp. */
+    /** Require a direct human passkey root (`mandate.id === mandate.root_id`) on the stamp (default: `true`). */
     readonly directRootOnly?: boolean | undefined;
     /** The org's prose cutover instant (`prose_cutover_at`): at or after it, un-stamped prose fails closed. */
     readonly proseCutoverAt?: string | undefined;
@@ -183,10 +183,11 @@ export interface HumanGrantOptions {
 }
 /**
  * Why a human sign-off receipt does not hold, or null: it exists, passes, matches `opts.issue`, and
- * carries either a verified v3 `MandateStamp` matching `opts.expectedScope` or (before
- * `opts.proseCutoverAt` and without `opts.requireMandate`) a prose human grant. A v3 receipt
- * carrying a mismatched `mandate` stamp always fails closed (`mandate-scope-mismatch`), never
- * falling back to prose `authorized`.
+ * carries either a verified v3 `MandateStamp` matching `opts.expectedScope` (requiring a direct
+ * human passkey root `id === root_id` by default) or (before `opts.proseCutoverAt` and without
+ * `opts.requireMandate`) a prose human grant. A v3 receipt carrying a mismatched or delegated
+ * `mandate` stamp always fails closed (`mandate-scope-mismatch`), never falling back to prose
+ * `authorized`.
  */
 export declare function humanGrantGap(latest: Latest | undefined, status: GateStatus, opts?: HumanGrantOptions): string | null;
 /** The issue's listing, re-read on `delays` until it holds every `expect` id, or `gate-receipt-unseen`. */

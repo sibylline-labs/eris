@@ -656,39 +656,51 @@ describe("Mandate scope builders, v3 stamp verifiers, and isAtOrAfterCutover", (
     ...over,
   });
 
-  // admits: algorithmic: gateSkipScope and doorSignoffScope prevent query-delimiter smuggling, bearer prefixes, commas in door, and invalid gate/issue shapes while producing canonical sr:us:mandate scopes.
+  // admits: algorithmic: gateSkipScope and doorSignoffScope prevent query-delimiter smuggling, bearer prefixes, commas/empty segments/traversal in door, and invalid gate/issue shapes (including -0 / leading zeros) while producing canonical sr:us:mandate scopes.
   it("builds canonical gate:skip and door:signoff scopes and refuses smuggled delimiters or bearer prefixes", () => {
     expect(gateSkipScope("plan-review", "ABC-12")).toBe("sr:us:mandate:gate:skip?gate=plan-review&work_ref=linear:ABC-12");
     expect(doorSignoffScope("merge", "ABC-12")).toBe("sr:us:mandate:door:signoff?door=merge&work_ref=linear:ABC-12");
     expect(doorSignoffScope("U1:auth", "ABC-12")).toBe("sr:us:mandate:door:signoff?door=U1:auth&work_ref=linear:ABC-12");
     expect(doorSignoffScope("review-stale:adversarial-review", "ABC-12")).toBe("sr:us:mandate:door:signoff?door=review-stale:adversarial-review&work_ref=linear:ABC-12");
 
-    for (const badDoor of ["", "merge&work_ref=linear:ABC-99", "merge,deploy", "U1 auth", `door_${MANDATE_RAW}`, "mct_secret", "merge?x=1", "merge=1"]) {
+    for (const badDoor of ["", "..", "/", ":", "review-stale:", ":merge", "merge/", "a..b", "merge&work_ref=linear:ABC-99", "merge,deploy", "U1 auth", `door_${MANDATE_RAW}`, "mct_secret", "merge?x=1", "merge=1"]) {
       expect(doorSignoffScope(badDoor, "ABC-12")).toBeNull();
     }
     expect(gateSkipScope("plan_review", "ABC-12")).toBeNull();
     expect(gateSkipScope("e2e", "not-an-issue")).toBeNull();
+    expect(gateSkipScope("e2e", "ABC-0")).toBeNull();
+    expect(gateSkipScope("e2e", "ABC-007")).toBeNull();
     expect(doorSignoffScope("merge", "abc-12")).toBeNull();
+    expect(doorSignoffScope("merge", "ABC-0")).toBeNull();
   });
 
-  // admits: algorithmic: hasValidMandateStamp / Skip / DoorSignoff enforce schema v3, exact issue, exact scope, ULID/digest/attestation structure, and directRootOnly even when called directly without decodePayload.
-  it("verifies v3 MandateStamp structure, scope, issue, and direct-root invariants fail-closed", () => {
+  // admits: algorithmic: hasValidMandateStamp / Skip / DoorSignoff enforce schema v3, verdict, exact issue, canonical scope, own-property string fields, ULID/digest/attestation structure, and directRootOnly even when called directly without decodePayload.
+  it("verifies v3 MandateStamp structure, verdict, scope, issue, and direct-root invariants fail-closed", () => {
     const skipScope = gateSkipScope("e2e", "ABC-1")!;
     const makeV3 = (over: Record<string, unknown>) =>
       ({ ...receiptV2({ gate: "e2e", verdict: "SKIPPED" }), schema: "gate-receipt@v3", ...over }) as unknown as Parameters<typeof hasValidSkipMandateStamp>[0];
     const skipV3 = makeV3({ mandate: baseStamp(skipScope, { id: CHILD }) });
     expect(hasValidSkipMandateStamp(skipV3, "ABC-1")).toBe(true);
+    expect(hasValidSkipMandateStamp(makeV3({ verdict: "BLOCKING", mandate: baseStamp(skipScope, { id: CHILD }) }), "ABC-1")).toBe(false);
+    expect(hasValidSkipMandateStamp(makeV3({ verdict: "PASS", mandate: baseStamp(skipScope, { id: CHILD }) }), "ABC-1")).toBe(false);
     expect(hasValidSkipMandateStamp(skipV3, "ABC-2")).toBe(false);
     expect(hasValidSkipMandateStamp(makeV3({ gate: "other-gate", mandate: baseStamp(skipScope, { id: CHILD }) }), "ABC-1")).toBe(false);
     expect(hasValidSkipMandateStamp(makeV3({ mandate: baseStamp("sr:us:mandate:gate:skip?gate=e2e&issue=ABC-1") }), "ABC-1")).toBe(false);
     expect(hasValidSkipMandateStamp(makeV3({ mandate: baseStamp(skipScope, { id: "", root_id: "" }) }), "ABC-1")).toBe(false);
     expect(hasValidSkipMandateStamp(makeV3({ mandate: baseStamp(skipScope, { chain_digest: "short" }) }), "ABC-1")).toBe(false);
     expect(hasValidSkipMandateStamp(makeV3({ mandate: baseStamp(skipScope, { attestation: "not-jws" }) }), "ABC-1")).toBe(false);
+    expect(hasValidMandateStamp(makeV3({ mandate: null }), { scope: skipScope, issue: "ABC-1" })).toBe(false);
+    expect(hasValidMandateStamp(makeV3({ mandate: { id: ROOT, use_id: USE, root_id: ROOT, scope: skipScope } }), { scope: skipScope, issue: "ABC-1" })).toBe(false);
+    expect(hasValidMandateStamp(makeV3({ mandate: baseStamp("not-a-scope") }), { scope: "not-a-scope", issue: "ABC-1" })).toBe(false);
+    const protoStamp = Object.create(baseStamp(skipScope));
+    expect(hasValidMandateStamp(makeV3({ mandate: protoStamp }), { scope: skipScope, issue: "ABC-1" })).toBe(false);
 
     const doorScope = doorSignoffScope("U1:auth", "ABC-1")!;
     const directDoorV3 = makeV3({ gate: "door-signoff", verdict: "PASS", mandate: baseStamp(doorScope) });
     const childDoorV3 = makeV3({ gate: "door-signoff", verdict: "PASS", mandate: baseStamp(doorScope, { id: CHILD }) });
     expect(hasValidDoorSignoffStamp(directDoorV3, "U1:auth", "ABC-1")).toBe(true);
+    expect(hasValidDoorSignoffStamp(makeV3({ gate: "door-signoff", verdict: "BLOCKING", mandate: baseStamp(doorScope) }), "U1:auth", "ABC-1")).toBe(false);
+    expect(hasValidDoorSignoffStamp(makeV3({ gate: "door-signoff", verdict: "SKIPPED", mandate: baseStamp(doorScope) }), "U1:auth", "ABC-1")).toBe(false);
     expect(hasValidDoorSignoffStamp(childDoorV3, "U1:auth", "ABC-1")).toBe(true);
     expect(hasValidDoorSignoffStamp(childDoorV3, "U1:auth", "ABC-1", { directRootOnly: true })).toBe(false);
     expect(hasValidDoorSignoffStamp(directDoorV3, "U1:auth", "ABC-1", { directRootOnly: true })).toBe(true);
@@ -696,7 +708,7 @@ describe("Mandate scope builders, v3 stamp verifiers, and isAtOrAfterCutover", (
     expect(hasValidMandateStamp(directDoorV3, { scope: null, issue: "ABC-1" })).toBe(false);
   });
 
-  // admits: algorithmic: isAtOrAfterCutover compares strict explicit-timezone UTC epoch nanoseconds (including sub-ms digits and offsets) and fails closed on unparseable timestamps on either side.
+  // admits: algorithmic: isAtOrAfterCutover compares strict explicit-timezone UTC epoch nanoseconds (including sub-ms digits and offsets) and fails closed on unparseable or non-string inputs on either side.
   it("evaluates isAtOrAfterCutover chronologically with nanosecond precision and fails closed on unparseable inputs", () => {
     expect(isAtOrAfterCutover("2026-11-18T12:00:00Z", undefined)).toBe(false);
     expect(isAtOrAfterCutover("2026-11-18T11:59:59.999999999Z", "2026-11-18T12:00:00.000000000Z")).toBe(false);
@@ -706,5 +718,7 @@ describe("Mandate scope builders, v3 stamp verifiers, and isAtOrAfterCutover", (
     expect(isAtOrAfterCutover("2026-11-18T13:59:59+02:00", "2026-11-18T12:00:00Z")).toBe(false);
     expect(isAtOrAfterCutover("not-a-timestamp", "2026-11-18T12:00:00Z")).toBe(true);
     expect(isAtOrAfterCutover("2026-11-18T12:00:00Z", "2026-11-18T12:00:00")).toBe(true);
+    expect(isAtOrAfterCutover(null as unknown as string, "2026-11-18T12:00:00Z")).toBe(true);
+    expect(isAtOrAfterCutover("2026-11-18T12:00:00Z", null as unknown as string)).toBe(true);
   });
 });

@@ -117,11 +117,12 @@ no cutover for the org). Past it:
   `unauthorized-skip`, never falling back to prose `authorized` or `repo:no-eris-yaml`); an
   unstamped SKIPPED created (by the store's time) at or after `prose_cutover_at` reads
   `unauthorized-skip`, while one created before it keeps the verdict it had;
-- `check` and `check --unlock` accept a server-stamped v3 `door:signoff` `MandateStamp` matching
+- `check` and `check --unlock` accept a server-stamped direct-root (`id === root_id`) v3
+  `door:signoff` `MandateStamp` matching
   `sr:us:mandate:door:signoff?door=<door>&work_ref=linear:<issue>` on `door-signoff` (human-before
   door class or unlock action `merge`/`deploy`/`effect`) and `surface-widen`, always refuse
-  mismatched v3 stamps (`mandate-scope-mismatch`), and reject un-stamped prose `--authorized` grants
-  created at or after `prose_cutover_at` (`prose-grant-retired`);
+  delegated or mismatched v3 stamps (`mandate-scope-mismatch`), and reject un-stamped prose
+  `--authorized` grants created at or after `prose_cutover_at` (`prose-grant-retired`);
 - `check --profile` no longer records a doctrine skip for an `off` gate with no receipt: it prints
   `<gate>\tskipped\torg policy <posture> sets gates.<gate>: off` and records nothing, since the org's
   hosted policy is the authority for turning a gate off.

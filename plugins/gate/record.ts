@@ -52,6 +52,7 @@ import {
   type GateUserImpact,
   type GateVerdict,
   effortMeets,
+  hasValidMandateStamp,
   INLINE_MAX_BYTES,
   independenceFailure,
   ISSUE_KEY,
@@ -270,13 +271,12 @@ export function knownActors(
       r.gate === gate &&
       r.schema === GATE_RECEIPT_SCHEMA_V3 &&
       (r.verdict === "PASS" || r.verdict === "AMENDED") &&
-      r.mandate !== undefined &&
-      r.mandate.id === r.mandate.root_id
+      r.mandate !== undefined
     ) {
       for (const report of gateReports) {
         if (reviewReceiptBindingFailure(report, r) !== null || independenceFailure(report) !== null) continue;
         for (const f of report.findings) {
-          if (f.status === "refuted" && reviewEndorseScope(f.id, issue) === r.mandate.scope) {
+          if (f.status === "refuted" && hasValidMandateStamp(r, { scope: reviewEndorseScope(f.id, issue), issue, directRootOnly: true })) {
             endorsed.push({ finding: f, issue, stamp: r.mandate });
           }
         }
@@ -477,7 +477,8 @@ export async function recordGate(run: WriteRun, input: RecordInput): Promise<Rec
   let verdict: GateVerdict | undefined = input.verdict;
   if (derive || endorsement !== undefined) {
     const prior = await loadPrior();
-    const mandateEnforced = prior.mandateActive === true || isAtOrAfterCutover(run.now.toISOString(), prior.proseCutoverAt);
+    const serverPastCutover = [...prior.receiptAt.values()].some((at) => isAtOrAfterCutover(at, prior.proseCutoverAt));
+    const mandateEnforced = prior.mandateActive === true || isAtOrAfterCutover(run.now.toISOString(), prior.proseCutoverAt) || serverPastCutover;
     const recordingActor = { actor: input.actor, actor_info: input.actorInfo };
     const humanGrantAllowed =
       prior.proseCutoverAt === undefined
@@ -492,7 +493,7 @@ export async function recordGate(run: WriteRun, input: RecordInput): Promise<Rec
       prior.receipts,
       vouchedBy(
         input.actor,
-        input.verdict === "BLOCKING" || input.verdict === "SKIPPED" ? undefined : authorized,
+        mandateEnforced || input.verdict === "BLOCKING" || input.verdict === "SKIPPED" ? undefined : authorized,
         reports.map((e) => e.report),
         input.actorInfo,
       ),

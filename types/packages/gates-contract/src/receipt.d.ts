@@ -535,18 +535,19 @@ export declare function parseTimestampNs(raw: string): bigint | null;
 export declare function isAtOrAfterCutover(at: string, cutover: string | undefined): boolean;
 /**
  * Whether `receipt` is a server-stamped `gate-receipt@v3` carrying a structurally valid
- * `MandateStamp` matching `expected.scope` (and `expected.issue` when supplied, plus direct-root
- * `id === root_id` when `expected.directRootOnly` is true). Fails closed on null expected scope,
- * issue mismatch, malformed stamp fields, or scope mismatch.
+ * `MandateStamp` matching canonical `expected.scope` (and `expected.issue` when supplied, plus
+ * direct-root `id === root_id` when `expected.directRootOnly` is true). Fails closed on null/non-object
+ * receipts or stamps, non-canonical expected scopes, issue mismatch, non-string or inherited fields,
+ * malformed stamp fields, or scope mismatch.
  */
 export declare function hasValidMandateStamp(receipt: GateReceipt, expected: {
     readonly scope: string | null;
     readonly issue?: string | undefined;
     readonly directRootOnly?: boolean | undefined;
 }): boolean;
-/** Whether `receipt` carries a server-stamped v3 `gate:skip` `MandateStamp` matching `(receipt.gate, expectedIssue ?? receipt.issue)`. */
+/** Whether `receipt` is a `SKIPPED` receipt carrying a server-stamped v3 `gate:skip` `MandateStamp` matching `(receipt.gate, expectedIssue ?? receipt.issue)`. */
 export declare function hasValidSkipMandateStamp(receipt: GateReceipt, expectedIssue?: string): boolean;
-/** Whether `receipt` carries a server-stamped v3 `door:signoff` `MandateStamp` matching `(door, expectedIssue ?? receipt.issue)`. */
+/** Whether `receipt` is a `PASS`/`AMENDED` receipt carrying a server-stamped v3 `door:signoff` `MandateStamp` matching `(door, expectedIssue ?? receipt.issue)`. */
 export declare function hasValidDoorSignoffStamp(receipt: GateReceipt, door: string, expectedIssue?: string, opts?: {
     readonly directRootOnly?: boolean | undefined;
 }): boolean;

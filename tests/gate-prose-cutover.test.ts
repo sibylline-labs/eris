@@ -470,15 +470,24 @@ describe("check --unlock merge after the cutover", () => {
     expect(postProse.stderr).toContain("v3 door:signoff mandate stamp for U0");
 
     // v3 door-signoff with wrong door scope (door=U1 instead of U0) fails closed even BEFORE cutover with prose context!
-    const wrongDoorStamp = { ...STAMP, scope: doorSignoffScope("U1", ISSUE)! };
+    const rootStamp = { ...STAMP, id: STAMP.root_id };
+    const wrongDoorStamp = { ...rootStamp, scope: doorSignoffScope("U1", ISSUE)! };
     store[ISSUE]![1] = passRow("c-signoff-wrong", { gate: "door-signoff", schema: GATE_RECEIPT_SCHEMA_V3, authorized: "alice asked: ship", mandate: wrongDoorStamp });
     cutoverAt = AFTER_ROWS;
     const wrongDoor = await run(["check", "--issue", ISSUE, "--gates", "final-gates", "--ladder", ladder]);
     expect(wrongDoor.rc).toBe(3);
     expect(wrongDoor.stderr).toContain("mandate-scope-mismatch");
 
-    // v3 door-signoff with matching scope (door=U0) and NO prose authorized passes after cutover!
-    const matchingDoorStamp = { ...STAMP, scope: doorSignoffScope("U0", ISSUE)! };
+    // Delegated child v3 door-signoff (id !== root_id) fails closed even with matching scope!
+    const delegatedDoorStamp = { ...STAMP, scope: doorSignoffScope("U0", ISSUE)! };
+    store[ISSUE]![1] = passRow("c-signoff-child", { gate: "door-signoff", schema: GATE_RECEIPT_SCHEMA_V3, mandate: delegatedDoorStamp });
+    cutoverAt = BEFORE_ROWS;
+    const delegatedDoor = await run(["check", "--issue", ISSUE, "--gates", "final-gates", "--ladder", ladder]);
+    expect(delegatedDoor.rc).toBe(3);
+    expect(delegatedDoor.stderr).toContain("mandate-scope-mismatch");
+
+    // Direct-root v3 door-signoff with matching scope (door=U0) and NO prose authorized passes after cutover!
+    const matchingDoorStamp = { ...rootStamp, scope: doorSignoffScope("U0", ISSUE)! };
     store[ISSUE]![1] = passRow("c-signoff-v3", { gate: "door-signoff", schema: GATE_RECEIPT_SCHEMA_V3, mandate: matchingDoorStamp });
     cutoverAt = BEFORE_ROWS;
     const stampedDoor = await run(["check", "--issue", ISSUE, "--gates", "final-gates", "--ladder", ladder]);
@@ -584,13 +593,26 @@ describe("check --unlock merge after the cutover", () => {
     expect(wrongActionStamp.rc).toBe(3);
     expect(wrongActionStamp.stdout).toContain("door-signoff\tmandate-scope-mismatch\tPASS\n");
 
-    // v3 door-signoff with matching `door=merge` stamp (and no prose authorized) passes after cutover!
-    store[ISSUE]![1] = passRow("c-u-v3", {
+    // Delegated child v3 door-signoff (id !== root_id) fails closed on unlock too!
+    store[ISSUE]![1] = passRow("c-u-child", {
       gate: "door-signoff",
       schema: GATE_RECEIPT_SCHEMA_V3,
       artifact: gitArtifact,
       evidence: [{ kind: "text", content: mergeLine, sha256: sha256Hex(mergeLine) }],
       mandate: { ...STAMP, scope: doorSignoffScope("merge", ISSUE)! },
+    });
+    cutoverAt = BEFORE_ROWS;
+    const delegatedUnlock = await runUnlock();
+    expect(delegatedUnlock.rc).toBe(3);
+    expect(delegatedUnlock.stdout).toContain("door-signoff\tmandate-scope-mismatch\tPASS\n");
+
+    // Direct-root v3 door-signoff with matching `door=merge` stamp (and no prose authorized) passes after cutover!
+    store[ISSUE]![1] = passRow("c-u-v3", {
+      gate: "door-signoff",
+      schema: GATE_RECEIPT_SCHEMA_V3,
+      artifact: gitArtifact,
+      evidence: [{ kind: "text", content: mergeLine, sha256: sha256Hex(mergeLine) }],
+      mandate: { ...rootStamp, scope: doorSignoffScope("merge", ISSUE)! },
     });
     cutoverAt = BEFORE_ROWS;
     const stampedUnlock = await runUnlock();
