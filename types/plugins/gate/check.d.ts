@@ -116,8 +116,10 @@ export interface CheckInput {
         readonly repo?: string | undefined;
         readonly json?: boolean | undefined;
     } | undefined;
-    /** The remediation surface bar (default: `gitSurfaceBar(g, cwd)`). */
+    /** The remediation surface bar (default: `gitSurfaceBar(g, cwd, registry ? { registry } : undefined)`). */
     readonly surfaceBar?: SurfaceBar | undefined;
+    /** Repo-relative surfaces registry path for the remediation surface bar (default `.claude/surfaces.yml`). */
+    readonly registry?: string | undefined;
 }
 /** The receipt deciding a gate, with the marker version it was parsed from. */
 export interface Latest {

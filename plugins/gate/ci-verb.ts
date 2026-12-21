@@ -248,6 +248,7 @@ export async function runCi(args: string[], ctx: VerbContext, defaults: GateDefa
         readOnly: true,
         ...(defaults.reviews !== undefined ? { reviews: defaults.reviews } : {}),
         ...(defaults.changeImpact !== undefined ? { changeImpact: defaults.changeImpact } : {}),
+        registry,
         head: { headSha: pr.head.sha, base: pr.base.sha, ...(repo !== undefined ? { repo } : {}) },
         now,
         ...(pr.number !== undefined || repo !== undefined

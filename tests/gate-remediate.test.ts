@@ -175,6 +175,12 @@ describe("remediate: stateOf, independence, and remediateRow (pure)", () => {
     const reused = independence(stateOf(ISSUE, records(r0, l1, reviewPayload(report(H0, "session:rev2", "session:ses_rem1", false)))));
     expect(reused[0]).toContain("is bound to the launch head");
 
+    // Uppercase, abbreviated prefix, whitespace, and non-hex variants of the launch head must never pass as fresh.
+    for (const variant of [H0.toUpperCase(), H0.slice(0, 12), H0.slice(0, 7), ` ${H0} `, "not-a-sha"]) {
+      const s = stateOf(ISSUE, records(r0, l1, reviewPayload(report(variant, "session:rev2", "session:ses_rem1", false))));
+      expect(independence(s).length, variant).toBeGreaterThan(0);
+    }
+
     // Round 2's reviewer may not be round 1's remediator.
     const l2 = launchPayload(roundRec(2, H1, "ses_rem2"));
     const r1 = reviewPayload(report(H1, "session:rev2", "session:ses_rem1", true));
@@ -431,6 +437,56 @@ describe("remediate: gitSurfaceBar and gate check CLI wiring", () => {
 
     const flagInjection = await bar.wider({ base: "--no-index", head: sha3 });
     expect(flagInjection[0]).toContain("failed in");
+  });
+
+  // admits: boundary-io: gitSurfaceBar / WIDER_PATH must flag gates.yaml, surface vocabularies (docs/dev/surfaces/*.md), .gates/jwks.json, custom --registry paths, and registry-declared class_taxonomy over real git diffs, and fail closed on escaping --registry paths.
+  it("flags gates.yaml, surface vocabularies, .gates/jwks.json, custom --registry, and registry-declared class_taxonomy", async () => {
+    const baseSha = git(repoDir, ["rev-parse", "HEAD"]);
+    const bar = gitSurfaceBar(liveGit(process.env), repoDir);
+
+    const shaGates = commitFile(repoDir, "gates.yaml", "schema: gates-policy@2\n", "edit gates.yaml");
+    expect(await bar.wider({ base: baseSha, head: shaGates })).toEqual(["gates.yaml"]);
+
+    const shaVocab = commitFile(repoDir, "docs/dev/surfaces/auth.md", "## AU1\n", "edit auth vocab");
+    expect(await bar.wider({ base: shaGates, head: shaVocab })).toEqual(["docs/dev/surfaces/auth.md"]);
+
+    const shaJwks = commitFile(repoDir, ".gates/jwks.json", '{"keys":[]}\n', "edit jwks");
+    expect(await bar.wider({ base: shaVocab, head: shaJwks })).toEqual([".gates/jwks.json"]);
+
+    // Custom --registry path and its declared class_taxonomy are both flagged, and --registry flows through gate check.
+    const customReg = "config/custom-surfaces.yml";
+    const shaReg = commitFile(
+      repoDir,
+      customReg,
+      "surfaces:\n  auth:\n    paths: [src/**]\n    class_taxonomy: security/custom-vocab.md\n",
+      "add custom registry",
+    );
+    const customBar = gitSurfaceBar(liveGit(process.env), repoDir, { registry: customReg });
+    expect(await customBar.wider({ base: shaJwks, head: shaReg })).toEqual([customReg]);
+
+    const shaCustomVocab = commitFile(repoDir, "security/custom-vocab.md", "## X1\n", "edit custom taxonomy");
+    expect(await customBar.wider({ base: shaReg, head: shaCustomVocab })).toEqual(["security/custom-vocab.md"]);
+
+    // Invoking gitSurfaceBar from a subdirectory must still resolve the repo-root registry and flag custom taxonomy.
+    const subBar = gitSurfaceBar(liveGit(process.env), join(repoDir, "security"), { registry: customReg });
+    expect(await subBar.wider({ base: shaReg, head: shaCustomVocab })).toEqual(["security/custom-vocab.md"]);
+
+    // Escaping or trailing-slash --registry fails closed.
+    const escapingBar = gitSurfaceBar(liveGit(process.env), repoDir, { registry: "../../outside.yml" });
+    expect((await escapingBar.wider({ base: shaReg, head: shaCustomVocab }))[0]).toContain("invalid --registry");
+    const trailingSlashBar = gitSurfaceBar(liveGit(process.env), repoDir, { registry: `${customReg}/` });
+    expect((await trailingSlashBar.wider({ base: shaReg, head: shaCustomVocab }))[0]).toContain("invalid --registry");
+
+    // End-to-end gate check --registry flags custom taxonomy edit as @remediate violated (exit 3).
+    const planPass = baseReceipt("plan-review", "PASS", [], { artifact: { _tag: "file", path: join(repoDir, "plan.md"), sha256: sha256Hex("# plan\n") } });
+    put(planPass);
+    put(reviewPayload(report(shaReg, "session:rev1", "session:author", true)));
+    put(launchPayload(roundRec(1, shaReg, "ses_rem1")));
+    put(reviewPayload(report(shaCustomVocab, "session:rev2", "session:ses_rem1", false)));
+    const checkCustom = await runGate(["check", "--issue", ISSUE, "--gates", "plan-review", "--registry", customReg]);
+    expect(checkCustom.rc).toBe(3);
+    expect(checkCustom.stdout).toContain("@remediate\tviolated\tround 1/2\n");
+    expect(checkCustom.stderr).toContain("security/custom-vocab.md");
   });
 
   // admits: integration: full gate check wiring from loopback receipt listing through stateOf + gitSurfaceBar + remediateRow to stdout, stderr, and exit code.

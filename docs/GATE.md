@@ -59,10 +59,12 @@ file, and appends one `gate-receipt@v2` record. stdout is the new comment's id, 
 - In a build that computes a change's impact ([A distribution's gate](#a-distributions-gate)), the
   class, external doors, and replaced targets are read from the diff since `--base` (default
   `origin/main`): an `--impact` below the computed floor is refused before anything is sent
-  (`gate-impact-below-floor`) unless `--authorized` carries a human grant; a floor gate's receipt
+  (`gate-impact-below-floor`) unless `--authorized` carries a human grant (and `record` binds that
+  waiver to `impact-floor-waived: <floor>`, rejecting caller-forged waivers that do not match the
+  computed floor so waivers never silently survive later floor escalation); a floor gate's receipt
   (`final-gates`, `user-impact`) gains one `ingress: <door>` line per door the change adds or widens
   (so `deployed` owes its `first-contact`), and one `replaces: <ref>` line per detected replacement
-  not already declared on the issue (unless `replaces: none <reason>` is explicitly declared).
+  not already declared on the issue (unless a passing receipt explicitly declares `replaces: none <reason>`).
 - `--mandate <handle>` (or `ERIS_MANDATE` when `--authorized` is absent and `--review-report` carries
   one unendorsed refuted `blocking`/`major` finding with no open `blocking`/`major` findings):
   validates handle shape, `session:<id>` actor, and canonical
@@ -93,7 +95,9 @@ grant behind the decision. A grant is one of:
 | a signed mandate, `--mandate <handle>` (or `ERIS_MANDATE` when `--authorized` is absent) | the actor is `session:<id>`, the handle is valid, and the gateway spends one use covering `gate:skip` for `<gate>` and `linear:<KEY>` and stamps `gate-receipt@v3` |
 
 A grant that reads as a doctrine or repo grant in any other spelling is refused
-(`gate-skip-unauthorized`). `check` re-judges a doctrine or repo grant every time it reads the
+(`gate-skip-unauthorized`). In a build that computes a change's impact, passing `--impact` below
+the computed floor on `skip` is always refused (`gate-impact-below-floor`) before spending a mandate
+or writing a receipt: skip receipts cannot waive a computed impact floor. `check` re-judges a doctrine or repo grant every time it reads the
 receipt, so the skip counts only while the posture (or the repo) still bears it out.
 
 When `--mandate` (or `ERIS_MANDATE`) is used, eris validates handle shape, session actor, and scope
@@ -192,14 +196,15 @@ check that names a floor gate (as `--profile` and `gate ci` do) reads it `deferr
 and a check that names `deployed` (or `first-contact` itself) fails until it passes; `SKIPPED` never
 meets it.
 
-Each gate's latest receipt on the issue (by server `created_at`, ties to the later row) whose evidence
+Each gate's latest `PASS` or `AMENDED` receipt on the issue (by server `created_at`, ties to the later row;
+`BLOCKING` and `SKIPPED` receipts neither clear `@parity undeclared` nor erase an earlier passing target) whose evidence
 carries an active `replaces: <target>` line (anything other than an explicit non-replacement
 `replaces: none <reason>`, `replaces: none; <reason>`, or `replaces: none (<why>)`; punctuation
 separators `;`, `,`, `.`, `-`, `–`, `—`, `:`, `(` are accepted with an alphanumeric reason, while
 bare `replaces: none` and reasonless punctuation fail closed) declares a migration or replacement and
 adds `parity` to the required pre-merge floor whatever the class: a floor check (`final-gates`,
 `user-impact`, `--profile`) prints a `parity` row and fails until a passing shaped `parity` receipt
-is recorded; `SKIPPED` (doctrine or human) never meets it. Re-recording the declaring gate with
+is recorded; `SKIPPED` (doctrine or human) never meets it. Re-recording the declaring gate as `PASS` or `AMENDED` with
 `replaces: none <reason>` supersedes the earlier receipt for that gate.
 
 `deployed` is the issue's last door: `eris gate check --issue <KEY> --gates deployed` passes once what
@@ -260,10 +265,12 @@ After the gate rows, in this order:
 - `@remediate\t<ok|pending|violated|hand-off>\tround <n>/<max>` when the issue has a `remediate`
   receipt: partitions review reports into rounds chronologically, checks actor separation (a
   remediator is never the original author; a re-reviewer never authored any round `0..k` and never
-  reviewed an earlier round) and fresh heads, checks the remediation diff against `.claude/surfaces.yml`
-  and `skills/*review*/` (failing closed if git cannot diff the span), and fails (`violated` or
-  `hand-off`, exit 3) until the violation is fixed or a human-granted `remediate` PASS clears the
-  hand-off.
+  reviewed an earlier round) and fresh heads (normalized case-, whitespace-, and prefix-insensitively
+  over valid hex OIDs), checks the remediation diff against `.claude/surfaces.yml`, `gates.yaml`,
+  `.gates/jwks.json`, surface vocabularies, review/audit skill directories, and any configured
+  `--registry` path and its declared `class_taxonomy`/`review_skills` (failing closed if git cannot
+  diff the span or read the registry), and fails (`violated` or `hand-off`, exit 3) until the
+  violation is fixed or a human-granted `remediate` PASS clears the hand-off.
 - Naming `final-gates` (or with `--asks`): `@asks\t<clear|open>\t<n>`, the open blocking asks bound to
   the issue (and, with `--pr <N>` or under `gate ci`, to that pull request). In a PR context (`--pr <N>`
   or `gate ci` when the event carries `pull_request.number`), asks scoped to a different `binds.pr` (or

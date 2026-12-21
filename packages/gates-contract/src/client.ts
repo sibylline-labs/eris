@@ -141,34 +141,57 @@ const failure = (slug: GatesClientSlug, what: string, fix: string): ContractFail
 
 /** The hosts an `http:` URL may name (`URL.hostname` lowercases and brackets IPv6, and folds `127.1` into `127.0.0.1`). */
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
+const URL_CONTROL_RE = /[\u0000-\u001f\u007f]/;
 
-/** The endpoint for `url` and `token`, or `login-url-refused` when the URL would carry the bearer in cleartext. */
+/** True when the raw URL authority segment carries `@` (catches empty userinfo like `https://@host` or `https:///@host` that WHATWG `URL` clears). */
+function hasRawUserinfo(raw: string): boolean {
+  const trimmed = raw.trim();
+  const match = /^https?:[/\\]+/i.exec(trimmed);
+  if (match === null) return false;
+  const rest = trimmed.slice(match[0].length);
+  const end = rest.search(/[/?#\\]/);
+  const authority = end === -1 ? rest : rest.slice(0, end);
+  return authority.includes("@");
+}
+
+/** The endpoint for `url` and `token`, or `login-url-refused` when the URL would carry the bearer in cleartext or carries userinfo, query, fragment, or control characters. */
 // lift-candidate: bearer-origin-check — https, or http on a loopback host only
 export function gatesEndpoint(url: string, token: string, opts: GatesEndpointOptions = {}): Outcome<GatesEndpoint> {
+  const refuse = (what: string) =>
+    fail(failure("login-url-refused", what, "Set ERIS_YAKS_URL to the gateway's https URL (http only for localhost, 127.0.0.1 or [::1]), or run eris login again."));
+  if (URL_CONTROL_RE.test(url)) return refuse("the eris login URL contains control characters, so the token is not sent");
   let parsed: URL | null;
   try {
     parsed = new URL(url);
   } catch {
     parsed = null;
   }
-  if (parsed !== null && (parsed.protocol === "https:" || (parsed.protocol === "http:" && LOOPBACK_HOSTS.has(parsed.hostname)))) {
-    return succeed({
-      base: url.replace(/\/+$/, ""),
-      token,
-      fetch: opts.fetch ?? globalThis.fetch,
-      timeoutMs: opts.timeoutMs ?? TIMEOUT_MS,
-      policySha: opts.policySha,
-      onStale: opts.onStale,
-      stale: { told: false },
-    });
-  }
-  const what =
-    parsed === null
-      ? "the eris login URL is not an absolute URL, so the token is not sent"
-      : parsed.protocol === "http:"
+  if (parsed === null) return refuse("the eris login URL is not an absolute URL, so the token is not sent");
+  if (!(parsed.protocol === "https:" || (parsed.protocol === "http:" && LOOPBACK_HOSTS.has(parsed.hostname)))) {
+    return refuse(
+      parsed.protocol === "http:"
         ? `the eris login URL is plain http on ${parsed.hostname}, which is not a loopback host, so the token is not sent in cleartext`
-        : `the eris login URL's scheme is ${parsed.protocol}; the token goes only to https, or http on localhost, 127.0.0.1 or [::1]`;
-  return fail(failure("login-url-refused", what, "Set ERIS_YAKS_URL to the gateway's https URL (http only for localhost, 127.0.0.1 or [::1]), or run eris login again."));
+        : `the eris login URL's scheme is ${parsed.protocol}; the token goes only to https, or http on localhost, 127.0.0.1 or [::1]`,
+    );
+  }
+  if (parsed.username !== "" || parsed.password !== "" || hasRawUserinfo(url)) {
+    return refuse("the eris login URL carries embedded userinfo, so the token is not sent");
+  }
+  if (parsed.search !== "" || url.includes("?")) {
+    return refuse("the eris login URL carries a query string, so the token is not sent");
+  }
+  if (parsed.hash !== "" || url.includes("#")) {
+    return refuse("the eris login URL carries a fragment, so the token is not sent");
+  }
+  return succeed({
+    base: `${parsed.origin}${parsed.pathname.replace(/\/+$/, "")}`,
+    token,
+    fetch: opts.fetch ?? globalThis.fetch,
+    timeoutMs: opts.timeoutMs ?? TIMEOUT_MS,
+    policySha: opts.policySha,
+    onStale: opts.onStale,
+    stale: { told: false },
+  });
 }
 
 const unreachable = (what: string) => failure("gate-store-unreachable", what, "Re-run once the gateway answers; ERIS_YAKS_URL (or yaks.json's url) names the host when it is not the default.");
@@ -184,10 +207,9 @@ export const scopeUnresolved = (scopes: readonly string[], why: string, fix: str
 const loginRequired = (what: string) => failure("eris-login-required", what, "Run 'eris login' once on this machine (or set ERIS_YAKS_TOKEN to a sib_ service token), then re-run.");
 
 const MANDATE_SECRET_LEN = 43;
-const HAS_BEARER_PREFIX = /(?:mnd|mct)_/i;
 
-/** Closed allow-list of gates/mandate/gateway HTTP error codes accepted when a mandate handle was submitted, so upstream error bodies can never reflect handle slices into diagnostics. */
-const KNOWN_MANDATE_PATH_CODES = new Set<string>([
+/** Closed allow-list of gates/mandate/gateway HTTP error codes accepted in diagnostics on all requests, so upstream error bodies can never reflect bearers (`sib_`, `mnd_`, `mct_`) or any slice of them. */
+const KNOWN_GATEWAY_CODES = new Set<string>([
   "policy_widening_requires_passkey",
   "policy_version_conflict",
   "policy_invalid",
@@ -206,22 +228,35 @@ const KNOWN_MANDATE_PATH_CODES = new Set<string>([
   "entitlement_lapsed",
   "signer_required",
   "insufficient_scope",
+  "scope_denied",
   "origin_denied",
   "admin_required",
   "not_found",
+  "asset_not_found",
+  "artifact_not_found",
+  "issue_not_found",
+  "issue_already_claimed",
+  "state_not_found",
   "method_not_allowed",
+  "conflict",
+  "unprocessable",
+  "unprocessable_entity",
   "rate_limited",
   "rate_limiter_unavailable",
   "invalid_request",
   "bad_request",
   "payload_too_large",
   "accounts_unavailable",
+  "linear_unavailable",
+  "gates_unavailable",
+  "asks_unavailable",
+  "unavailable",
+  "internal",
   "internal_error",
   "service_unavailable",
   "bad_gateway",
   "gateway_timeout",
   "gates_store_unavailable",
-  "issue_not_found",
   "claim_conflict",
   "receipt_invalid",
 ]);
@@ -233,26 +268,19 @@ function containsMandateSecret(text: string, handle: MandateHandle): boolean {
   return secret.length === MANDATE_SECRET_LEN && text.includes(secret);
 }
 
-/** The problem+json `code` of a refusal, else the router envelope's `error.code`, else `HTTP <status>` (or `http_<status>` when a mandate handle was submitted); never reflects a submitted bearer or any slice of it. */
-function problemCode(body: unknown, status: number, submittedHandle?: MandateHandle): string {
+/** The allow-listed problem+json `code` of a refusal (or router envelope `error.code`), else `http_<status>`; never reflects an upstream-chosen bearer or slice of `ep.token` / `mnd_` / `mct_`. */
+function problemCode(body: unknown, status: number): string {
   if (body !== null && typeof body === "object" && !Array.isArray(body)) {
     const b = body as { code?: unknown; error?: unknown };
     const errObj = b.error !== null && typeof b.error === "object" && !Array.isArray(b.error) ? (b.error as { code?: unknown }) : undefined;
     for (const code of [b.code, errObj?.code]) {
       if (typeof code !== "string") continue;
-      if (submittedHandle !== undefined) {
-        if (KNOWN_MANDATE_PATH_CODES.has(code) || MANDATE_REFUSALS.has(code) || isMandateStoreCode(code)) {
-          return code;
-        }
-        continue;
-      }
-      if (/^[a-z0-9_.-]{1,64}$/i.test(code)) {
-        if (HAS_BEARER_PREFIX.test(code)) return `http_${status}`;
+      if (KNOWN_GATEWAY_CODES.has(code) || MANDATE_REFUSALS.has(code) || isMandateStoreCode(code)) {
         return code;
       }
     }
   }
-  return submittedHandle !== undefined ? `http_${status}` : `HTTP ${status}`;
+  return `http_${status}`;
 }
 
 /** `Retry-After` as milliseconds: delta-seconds or an HTTP date; null when absent or unreadable. */
@@ -283,8 +311,6 @@ interface Exchange {
   readonly body?: string | Uint8Array;
   /** Who is unreachable when the exchange fails: the gates store (default) or the asks API. */
   readonly unreachable?: (what: string) => ContractFailure;
-  /** Submitted mandate handle, when one rides in the request body, so error `code` reflection is rejected. */
-  readonly submittedHandle?: MandateHandle | undefined;
 }
 
 /**
@@ -331,7 +357,7 @@ async function exchange(ep: GatesEndpoint, x: Exchange): Promise<Outcome<Answer>
   } catch {
     body = undefined;
   }
-  return succeed({ url, status, body, code: problemCode(body, status, x.submittedHandle), headers });
+  return succeed({ url, status, body, code: problemCode(body, status), headers });
 }
 
 /** A 2xx body decoded through `schema` (keys it does not name are dropped), else `gate-contract-mismatch`. */
@@ -461,13 +487,19 @@ export interface GatesWorkplace {
 /**
  * The parts of `bundle` that may govern work at `at` in place of the org default: `mandated`, then
  * override keys. An issue's project and teams are Linear's to say, so with an issue named every
- * `linear:` key may. Empty: the org default governs.
+ * `linear:` key may; any `srn:` (or unrecognized) scope key cannot be resolved locally and always
+ * governs so 404 fallback fails closed. Empty: the org default governs.
  */
 export function governingScopes(bundle: GatesOrgBundle, at: GatesWorkplace): string[] {
   const mine = new Set([...(at.repo === undefined ? [] : [`repo:${at.repo.toLowerCase()}`]), ...(at.project === undefined ? [] : [`linear:project:${at.project.toLowerCase()}`])]);
   return [
     ...(Object.keys(bundle.mandated ?? {}).length > 0 ? ["mandated"] : []),
-    ...Object.keys(bundle.overrides ?? {}).filter((key) => mine.has(key) || (at.issue !== undefined && key.startsWith("linear:"))),
+    ...Object.keys(bundle.overrides ?? {}).filter((key) => {
+      const lower = key.toLowerCase();
+      if (lower.startsWith("repo:")) return mine.has(lower);
+      if (lower.startsWith("linear:")) return mine.has(lower) || at.issue !== undefined || (at.project !== undefined && !lower.startsWith("linear:project:"));
+      return true;
+    }),
   ];
 }
 
@@ -678,7 +710,7 @@ export async function putOrgPolicy(ep: GatesEndpoint, bundle: GatesOrgBundle, sa
   if (!resolvedHandle.ok) return resolvedHandle;
   const sent = resolvedHandle.value !== undefined;
   const body = JSON.stringify(sent ? { bundle, mandate_handle: resolvedHandle.value } : { bundle });
-  const a = await exchange(ep, { method: "PUT", path: POLICY_PATH, what, maxBytes: POLICY_SAVE_REPLY_MAX_BYTES, headers: { "content-type": "application/json" }, body, submittedHandle: resolvedHandle.value });
+  const a = await exchange(ep, { method: "PUT", path: POLICY_PATH, what, maxBytes: POLICY_SAVE_REPLY_MAX_BYTES, headers: { "content-type": "application/json" }, body });
   if (!a.ok) return a;
   if (!ok2xx(a.value)) return fail(pushRefusal(a.value, sent) ?? (a.value.status === 401 || a.value.status >= 500 ? storeRefusal(a.value, what) : mismatch(`the gateway refused ${what} (HTTP ${a.value.status}, ${a.value.code})`)));
   const d = decoded(a.value, what, PolicySaveReply);
@@ -758,7 +790,7 @@ export async function putOrgSettings(ep: GatesEndpoint, settings: GatesSettings,
   if (!resolvedHandle.ok) return resolvedHandle;
   const sent = resolvedHandle.value !== undefined;
   const body = JSON.stringify({ settings, expected_version: save.expectedVersion, ...(sent ? { mandate_handle: resolvedHandle.value } : {}) });
-  const a = await exchange(ep, { method: "PUT", path: SETTINGS_PATH, what, maxBytes: POLICY_SAVE_REPLY_MAX_BYTES, headers: { "content-type": "application/json" }, body, submittedHandle: resolvedHandle.value });
+  const a = await exchange(ep, { method: "PUT", path: SETTINGS_PATH, what, maxBytes: POLICY_SAVE_REPLY_MAX_BYTES, headers: { "content-type": "application/json" }, body });
   if (!a.ok) return a;
   if (!ok2xx(a.value)) return fail(pushRefusal(a.value, sent, SETTINGS_TARGET) ?? (a.value.status === 401 || a.value.status >= 500 ? storeRefusal(a.value, what) : mismatch(`the gateway refused ${what} (HTTP ${a.value.status}, ${a.value.code})`)));
   const d = decoded(a.value, what, PolicySaveReply);
@@ -1015,7 +1047,6 @@ export async function appendReceipt(ep: GatesEndpoint, append: ReceiptAppend): P
     maxBytes: RECORD_REPLY_MAX_BYTES,
     headers: { ...receiptHeaders(ep), "content-type": "application/json" },
     body,
-    submittedHandle,
   });
   if (!a.ok) return a;
   if (!ok2xx(a.value)) {

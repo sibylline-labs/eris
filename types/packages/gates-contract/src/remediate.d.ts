@@ -86,10 +86,11 @@ export declare function handOffStands(state: RemediationState): boolean;
  * Separation and freshness across rounds: each violation as one line. Round k >= 1's reviewer is
  * none of the authors of rounds 0..k (the remediators and the original author) and none of the
  * earlier reviewers; its author is not round 0's author (the remediator is a different actor); and
- * its report is bound to a head other than the round's launch head.
+ * its report is bound to a valid head other than the round's launch head (case-, whitespace-, and
+ * abbreviation-normalized).
  */
 export declare function independence(state: RemediationState): string[];
-/** The base and head of the remediation diff: round 1's launch head and the latest report's head. */
+/** The base and head of the remediation diff: round 1's launch head and the latest report's head (normalized when valid hex). */
 export declare function remediationSpan(state: RemediationState): {
     readonly base: string;
     readonly head: string;
@@ -101,7 +102,7 @@ export interface SurfaceBar {
         readonly head: string;
     }) => Promise<readonly string[]>;
 }
-/** A path the conservative bar reads as wider: the surface registry, or a review skill's files. */
+/** A path the conservative bar reads as wider: a surface/gates policy registry, surface vocabulary, JWKS trust anchor, or review/audit skill file. */
 export declare const WIDER_PATH: RegExp;
 export interface RemediateRow {
     readonly status: "ok" | "pending" | "violated" | "hand-off";

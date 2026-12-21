@@ -38,7 +38,7 @@ import {
 import { CliExit, groupArgs, readArgs, renderFailureBlock, type Row, type VerbContext, type VerbHandler } from "../../src/cli/plugin";
 import { detectRuntimeSession, resolveActor } from "./actor";
 import { readBurdenRubric } from "./burden";
-import { checkGates, latestListingReceipts } from "./check";
+import { checkGates, listingReceiptsWithAt } from "./check";
 import { GateFailure, precondition, stop, unwrap, usage } from "./failure";
 import { type Git, liveGit, memoReads, originSlug } from "./git";
 import { ingressEvidence, isFloorGate, parseReplacesLines, refuseBelowFloor, replacesEvidence } from "./impact";
@@ -513,18 +513,19 @@ async function runRecord(rows: GateRows, args: string[], ctx: VerbContext, defau
     defaults.changeImpact !== undefined && (impact !== undefined || isFloorGate(gate))
       ? await timedStep(say, "the change-impact diff against the base", () => defaults.changeImpact!({ cwd: v.cwd, base: fl["--base"] ?? "origin/main", env: ctx.env }))
       : null;
-  refuseBelowFloor(impact, change, fl["--authorized"]);
+  const waiverEvidence = refuseBelowFloor(impact, change, fl["--authorized"], { given });
   let addedReplaces: string[] = [];
   if (isFloorGate(gate) && (change?.replaces?.length ?? 0) > 0) {
     const givenDecl = parseReplacesLines(evidenceLines(given));
     if (!(givenDecl.noneDeclared && givenDecl.targets.size === 0)) {
       const ep = await v.endpoint();
       const listing = unwrap(await retryRateLimited(() => listReceipts(ep, fl["--issue"]!), v.retry(RECORD_RETRY_DELAYS_MS, RECORD_RETRY_MAX_WAIT_MS)));
-      const prior = latestListingReceipts(listing.receipts, fl["--issue"]!);
-      addedReplaces = replacesEvidence(change, given, prior);
+      const prior = listingReceiptsWithAt(listing.receipts, fl["--issue"]!);
+      const priorForIssue = prior.receipts.filter((r) => r.issue === fl["--issue"]!);
+      addedReplaces = replacesEvidence(change, given, priorForIssue, prior.receiptAt);
     }
   }
-  const texts = isFloorGate(gate) ? [...given, ...ingressEvidence(change, given), ...addedReplaces] : given;
+  const texts = [...given, ...waiverEvidence, ...(isFloorGate(gate) ? [...ingressEvidence(change, given), ...addedReplaces] : [])];
   const evidence: EvidenceInput[] = [
     ...texts.map((content): EvidenceInput => ({ kind: "text", content })),
     ...FILE_EVIDENCE.flatMap((kind) => (fl[`--${kind}`] ?? []).map((path): EvidenceInput => ({ kind, path }))),
@@ -576,6 +577,11 @@ async function runSkip(rows: GateRows, args: string[], ctx: VerbContext, default
   const v = await verbFor(ctx, defaults, deps, fl["--issue"]);
   const who = await resolveActorWith(defaults, { flag: fl["--actor"], g: v.g, cwd: v.cwd });
   const impact = impactOf(fl["--impact"]);
+  if (defaults.changeImpact !== undefined && impact !== undefined) {
+    const say = { progress: (l: string) => ctx.stderr.write(`${l}\n`) };
+    const change = await timedStep(say, "the change-impact diff against the base", () => defaults.changeImpact!({ cwd: v.cwd, base: "origin/main", env: ctx.env }));
+    refuseBelowFloor(impact, change, undefined, { forSkip: true });
+  }
   const mandate = resolveMandateSkip({ flags: fl, env: ctx.env, gate, issue: fl["--issue"]!, actor: who.actor });
   const link = defaults.receiptLink?.(ctx) ?? null;
   const res = await skipGate(await writeRun(v), {
@@ -770,6 +776,7 @@ async function runCheck(rows: GateRows, args: string[], ctx: VerbContext, defaul
     ...(defaults.reviews !== undefined ? { reviews: defaults.reviews } : {}),
     ...(requiredEffort !== undefined ? { requiredEffort } : {}),
     ...(headSha !== undefined || diffSha256 !== undefined || base !== undefined ? { head: { headSha, diffSha256, base } } : {}),
+    ...(fl["--registry"] !== undefined ? { registry: fl["--registry"] } : {}),
     now: v.now,
     asks: {
       ...(prFlag !== undefined ? { pr: Number(prFlag), repo: (await originSlug(g, v.cwd)) ?? undefined } : {}),

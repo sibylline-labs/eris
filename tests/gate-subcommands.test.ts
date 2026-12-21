@@ -6,7 +6,7 @@
  */
 
 import { afterAll, afterEach, describe, expect, it, setDefaultTimeout } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { classifyClasses, classifyMonotone, EFFORTS, GATE_REVIEW_EFFORTS, sha256Hex, stateOf } from "eris/gates-contract";
@@ -15,7 +15,7 @@ import { gateHandler } from "../plugins/gate/gate";
 import { liveGit } from "../plugins/gate/git";
 import { GATE_SUBCOMMAND_ROWS, type GateDefaults } from "../plugins/gate/index";
 import { isStrictlyTighterGovernance, judgeMonotone, readMonotoneSides } from "../plugins/gate/monotone";
-import { planRound } from "../plugins/gate/remediate-run";
+import { LOCK_STALE_MS, planRound } from "../plugins/gate/remediate-run";
 import { gateSubcommands, type LaunchRound, type RoundLaunch } from "../plugins/gate/subcommands";
 import { CliExit } from "../src/cli/ts-verb";
 import { sandbox } from "./helpers/blackbox";
@@ -676,5 +676,138 @@ describe("eris gate remediate", () => {
       "final-gates-fail",
     );
     expect(clamped).toMatchObject({ kind: "launch", n: 1, max: 5 });
+
+    // Uppercase, abbreviated prefix, and whitespace variants of launch head must stay pending in planRound (never treated as fresh).
+    for (const variant of [head(1).toUpperCase(), head(1).slice(0, 12), ` ${head(1)} `]) {
+      const sameHeadState = stateOf(ISSUE, [
+        { id: "c0", version: "v2", createdAt: "2026-01-01T00:00:00Z", payload: review(head(1), "session:rev1", "session:author", true) },
+        { id: "c1", version: "v2", createdAt: "2026-01-01T00:00:01Z", payload: launchRec(1, 2, head(1), "ses_1") },
+        { id: "c2", version: "v2", createdAt: "2026-01-01T00:00:02Z", payload: review(variant, "session:rev2", "session:ses_1", true) },
+      ]);
+      expect(planRound(effRaised, sameHeadState, "final-gates-fail"), variant).toMatchObject({ kind: "pending", n: 1, session: "ses_1" });
+    }
+
+    // Non-hex report target.head_sha fails closed in planRound before spawning any session.
+    const invalidHeadState = stateOf(ISSUE, [
+      { id: "c0", version: "v2", createdAt: "2026-01-01T00:00:00Z", payload: review("not-a-hex-sha", "session:rev1", "session:author", true) },
+    ]);
+    expect(planRound(effRaised, invalidHeadState, "final-gates-fail").kind).toBe("invalid");
+  });
+
+  // admits: boundary-io: withIssueLock must fail closed outside a git checkout, serialize concurrent stale-lock takeovers so only one caller launches, never unlink another owner's replacement lock, and replay a persisted pending launch receipt idempotently after post-spawn write failure.
+  it("fails closed on non-git lock dir, serializes stale-lock takeover, preserves replacement locks, and replays post-spawn pending receipts", async () => {
+    // 1. Non-git directory fails closed in withIssueLock without calling launch.
+    const nonGit = realpathSync(mkdtempSync(join(tmpdir(), "eris-nongit-")));
+    cleanups.push(() => rmSync(nonGit, { recursive: true, force: true }));
+    put(nonGit, { "doctrine.md": ON });
+    const store1: StoredReceipt[] = [];
+    append(store1, review(head(1), "session:rev1", "session:author", true));
+    const reg1 = await gateway(store1);
+    let nonGitLaunches = 0;
+    const nonGitRes = await gate(
+      nonGit,
+      reg1,
+      ["remediate", "--issue", ISSUE, "--on", "final-gates-fail", "--doctrine", join(nonGit, "doctrine.md")],
+      async () => {
+        nonGitLaunches++;
+        return { session: "ses_should_not_run" };
+      },
+    );
+    expect(nonGitRes.rc).toBe(3);
+    expect(nonGitRes.stderr).toContain("slug: gate-remediate-launch-failed");
+    expect(nonGitLaunches).toBe(0);
+
+    // 2. Two concurrent callers racing on a stale lock launch exactly one session.
+    const wStale = await world();
+    append(wStale.store, review(head(1), "session:rev1", "session:author", true));
+    const commonDir = git(wStale.d, "rev-parse", "--path-format=absolute", "--git-common-dir");
+    const lockDir = join(commonDir, "eris");
+    const lockPath = join(lockDir, `remediate-${ISSUE}.lock`);
+    mkdirSync(lockDir, { recursive: true });
+    writeFileSync(lockPath, "dead-owner\n");
+    const past = new Date(Date.now() - LOCK_STALE_MS - 60_000);
+    utimesSync(lockPath, past, past);
+    const staleRuns = await Promise.all([wStale.run(), wStale.run()]);
+    expect(staleRuns.filter((r) => r.stdout.startsWith("remediate\tlaunched\t1/2"))).toHaveLength(1);
+    expect(staleRuns.filter((r) => r.rc === 3 && r.stderr.includes("slug: gate-remediate-raced"))).toHaveLength(1);
+    expect(wStale.launches).toHaveLength(1);
+
+    // 3. Owner-verified cleanup: if another owner replaces the lock file mid-flight, finishing the first caller must not unlink it.
+    const wOwner = await world();
+    append(wOwner.store, review(head(1), "session:rev1", "session:author", true));
+    const ownerCommon = git(wOwner.d, "rev-parse", "--path-format=absolute", "--git-common-dir");
+    const ownerLock = join(ownerCommon, "eris", `remediate-${ISSUE}.lock`);
+    const replacementTmp = join(ownerCommon, "eris", "replacement.tmp");
+    const ownerRes = await wOwner.run(async () => {
+      expect(existsSync(ownerLock)).toBe(true);
+      writeFileSync(replacementTmp, "other-owner-token\n");
+      const { renameSync } = await import("node:fs");
+      renameSync(replacementTmp, ownerLock);
+      return { session: "ses_owner1" };
+    });
+    expect(ownerRes.rc).toBe(0);
+    expect(existsSync(ownerLock)).toBe(true);
+    expect(readFileSync(ownerLock, "utf8").trim()).toBe("other-owner-token");
+
+    // 4. Post-spawn receipt write failure leaves pending journal and next run replays the same commentId without double-launching.
+    const d4 = repo({ "src/a.ts": "export const x = 0;\n" });
+    put(d4, { "doctrine.md": ON });
+    const store4: StoredReceipt[] = [];
+    append(store4, review(head(1), "session:rev1", "session:author", true));
+    const baseAnswer = receiptsAnswer(store4);
+    let failFirstPost = true;
+    const reg4 = await startRegistry((r) => {
+      if (r.method === "POST" && r.path === "/v1/gates/receipts" && failFirstPost) {
+        failFirstPost = false;
+        return { status: 503, body: JSON.stringify({ status: 503, code: "gates_store_unavailable" }) };
+      }
+      return baseAnswer(r);
+    });
+    cleanups.push(() => reg4.close());
+    let spawns4 = 0;
+    const launch4: LaunchRound = async () => {
+      spawns4++;
+      return { session: `ses_once_${spawns4}` };
+    };
+    const firstTry = await gate(d4, reg4, ["remediate", "--issue", ISSUE, "--on", "final-gates-fail", "--doctrine", join(d4, "doctrine.md")], launch4);
+    expect(firstTry.rc).toBe(3);
+    expect(spawns4).toBe(1);
+    expect(store4).toHaveLength(1);
+
+    const retry = await gate(d4, reg4, ["remediate", "--issue", ISSUE, "--on", "final-gates-fail", "--doctrine", join(d4, "doctrine.md")], launch4);
+    expect(retry.rc).toBe(0);
+    expect(retry.stdout).toStartWith("remediate\tlaunched\t1/2\tses_once_1\t");
+    expect(spawns4).toBe(1);
+    expect(store4).toHaveLength(2);
+
+    // 5. Tampered pending journal pointing artifact outside <git-dir>/eris fails closed with gate-contract-mismatch, and a stale reclaim lock recovers instead of deadlocking.
+    const d5 = repo({ "src/a.ts": "export const x = 0;\n" });
+    put(d5, { "doctrine.md": ON });
+    const store5: StoredReceipt[] = [];
+    append(store5, review(head(1), "session:rev1", "session:author", true));
+    const reg5 = await gateway(store5);
+    const common5 = git(d5, "rev-parse", "--path-format=absolute", "--git-common-dir");
+    const erisDir5 = join(common5, "eris");
+    mkdirSync(erisDir5, { recursive: true });
+    // Stranded stale reclaim lock (> 30s) must be recovered cleanly.
+    const reclaim5 = join(erisDir5, `.remediate-${ISSUE}.reclaim.lock`);
+    writeFileSync(reclaim5, "dead-reclaimer\n");
+    const staleReclaimTime = new Date(Date.now() - 60_000);
+    utimesSync(reclaim5, staleReclaimTime, staleReclaimTime);
+    // Forged pending journal naming an artifact outside <git-dir>/eris must fail closed without reading/writing it.
+    writeFileSync(
+      join(erisDir5, `remediate-${ISSUE}.pending.json`),
+      JSON.stringify({
+        commentId: "pending-evil",
+        issue: ISSUE,
+        artifact: join(d5, "src/a.ts"),
+        record: { round: 1, max_rounds: 2, loop: "fixer", runtime: "claude", session: "ses_x", head: head(1), findings: ["finding-1"], report: "c0" },
+      }),
+    );
+    const evilPending = await gate(d5, reg5, ["remediate", "--issue", ISSUE, "--on", "final-gates-fail", "--doctrine", join(d5, "doctrine.md")], launch4);
+    expect(evilPending.rc).toBe(3);
+    expect(evilPending.stderr).toContain("slug: gate-contract-mismatch");
+    expect(evilPending.stderr).toContain("unexpected artifact path");
+    expect(spawns4).toBe(1);
   });
 });
