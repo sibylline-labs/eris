@@ -417,13 +417,15 @@ async function judge(c: Checking, latest: Latest | undefined, doctrine: Doctrine
       const listed = c.input.reviewSkills.length > 0 ? c.input.reviewSkills.join(", ") : "none";
       return { status: "blocking", why: `review skill ${skill} is not a registered review skill (review_skills at the merge-base: ${listed}); a human registers it` };
     }
+    let registeredSkills: ReadonlyArray<string> | undefined;
     if (reviews.skills !== undefined) {
       const slot = c.skills ?? {};
       if (slot.value === undefined) {
         slot.value = typeof reviews.skills === "function" ? await reviews.skills({ cwd: c.input.cwd, env: c.input.g.env }) : reviews.skills;
       }
-      if (!slot.value.includes(skill)) {
-        const listed = slot.value.length > 0 ? slot.value.join(", ") : "none";
+      registeredSkills = slot.value;
+      if (!registeredSkills.includes(skill)) {
+        const listed = registeredSkills.length > 0 ? registeredSkills.join(", ") : "none";
         return { status: "blocking", why: `review skill ${skill} is not a registered review skill (registered: ${listed}); a human registers it` };
       }
     }
@@ -443,9 +445,9 @@ async function judge(c: Checking, latest: Latest | undefined, doctrine: Doctrine
     const headSource: ReviewHeadSource = c.input.head?.headSource ?? (c.input.head?.headSha !== undefined ? "--head-sha" : "checkout HEAD");
     const diffSource: ReviewDiffSource = c.input.head?.diffSha256 !== undefined ? "--diff-sha256" : headSource;
     const allowedSkills =
-      c.input.reviewSkills !== undefined && c.skills?.value !== undefined
-        ? c.input.reviewSkills.filter((s) => c.skills!.value!.includes(s))
-        : (c.input.reviewSkills ?? c.skills?.value);
+      c.input.reviewSkills !== undefined && registeredSkills !== undefined
+        ? c.input.reviewSkills.filter((s) => registeredSkills!.includes(s))
+        : (c.input.reviewSkills ?? registeredSkills);
     const derived = deriveReviewPass(e.report, {
       requiredEffort: c.input.requiredEffort,
       headSha: resolved?.headSha ?? c.input.head?.headSha,

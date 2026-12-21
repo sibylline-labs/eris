@@ -39,6 +39,7 @@ import {
 } from "eris/gates-contract";
 import { composeCli, gatePlugin, type GateReviews, HANDLERS, main, PLUGINS, REGISTRY, type ReviewFreshness } from "eris/sdk";
 import { resolveActor } from "../plugins/gate/actor";
+import { statusOf } from "../plugins/gate/check";
 import { gateHandler, type GateDeps } from "../plugins/gate/gate";
 import type { GateDefaults } from "../plugins/gate/index";
 import { liveGit, memoReads } from "../plugins/gate/git";
@@ -876,10 +877,12 @@ describe("gate record --review-report, gate check, and gatePlugin({ reviews }) s
     expect(badCustomHook.err).toContain("slug: gate-actor-override");
     expect(seen).toEqual([]);
 
-    // Blank --actor outside a live session fails closed (exit 2) rather than silently falling back.
-    const blankOutside = await runGate(["record", "plan-review", "--issue", ISSUE, "--verdict", "PASS", "--artifact", planPath, "--actor", "   "], { cwd: dir });
-    expect(blankOutside.code).toBe(2);
-    expect(blankOutside.err).toContain("--actor is blank");
+    // Blank or invisible-only --actor outside a live session fails closed (exit 2) rather than silently falling back.
+    for (const badBlank of ["   ", "\u200B"]) {
+      const blankOutside = await runGate(["record", "plan-review", "--issue", ISSUE, "--verdict", "PASS", "--artifact", planPath, "--actor", badBlank], { cwd: dir });
+      expect(blankOutside.code).toBe(2);
+      expect(blankOutside.err).toContain("--actor is blank");
+    }
     expect(seen).toEqual([]);
 
     // knownActors excludes tampered-digest, unregistered-skill, below-effort, and unbound v3 stamped reports.
@@ -888,6 +891,16 @@ describe("gate record --review-report, gate check, and gatePlugin({ reviews }) s
       effort: "low",
       findings: [{ id: "item-1", severity: "blocking", class: "S1", file: "a.ts", line: 1, status: "refuted", evidence: "x", raised_by: "session:reviewer-1", refuted_by: "session:rev-2" }],
     });
+    const unregReceipt = {
+      schema: "gate-receipt@v2" as const,
+      gate: "adversarial-review",
+      issue: ISSUE,
+      verdict: "PASS" as const,
+      artifact: storedArtifact,
+      actor: "session:rev-2",
+      evidence: [{ kind: "review-report" as const, name: "unreg.md", report: badDigestReport, sha256: reviewReportDigest(badDigestReport) }],
+      recorded_at: "2026-11-20T09:01:00.000Z",
+    };
     const badKnown = knownActors(
       ISSUE,
       "adversarial-review",
@@ -902,21 +915,51 @@ describe("gate record --review-report, gate check, and gatePlugin({ reviews }) s
           evidence: [{ kind: "review-report", name: "bad-digest.md", report: badDigestReport, sha256: "0".repeat(64) }],
           recorded_at: "2026-11-20T09:00:00.000Z",
         },
-        {
-          schema: "gate-receipt@v2",
-          gate: "adversarial-review",
-          issue: ISSUE,
-          verdict: "PASS",
-          artifact: storedArtifact,
-          actor: "session:rev-2",
-          evidence: [{ kind: "review-report", name: "unreg.md", report: badDigestReport, sha256: reviewReportDigest(badDigestReport) }],
-          recorded_at: "2026-11-20T09:01:00.000Z",
-        },
+        unregReceipt,
       ],
       undefined,
       { reviewSkills: [SKILL_NAME], requiredEffort: "high" },
     );
     expect(badKnown.reviewed).toEqual([]);
+
+    // statusOf without Checking.skills (as called by unlock.ts:humanSignoff) still enforces reviews.skills in knownActors.
+    const { gatesEndpoint } = await import("eris/gates-contract");
+    const epRes = gatesEndpoint(`http://127.0.0.1:${server.port}`, LOGIN);
+    expect(epRes.ok).toBe(true);
+    if (epRes.ok) {
+      const mainReport = makeReport({
+        findings: [{ id: "item-1", severity: "blocking", class: "S1", file: "a.ts", line: 1, status: "refuted", evidence: "x", agreed_by: ["session:rev-2"] }],
+      });
+      const mainReceipt = {
+        schema: "gate-receipt@v2" as const,
+        gate: "adversarial-review",
+        issue: ISSUE,
+        verdict: "PASS" as const,
+        artifact: storedArtifact,
+        actor: "session:reviewer-1",
+        evidence: [{ kind: "review-report" as const, name: "main.md", report: mainReport, sha256: reviewReportDigest(mainReport) }],
+        recorded_at: "2026-11-20T09:02:00.000Z",
+      };
+      const judgedNoSkillsSlot = await statusOf(
+        {
+          input: {
+            ep: epRes.value,
+            g: liveGit({ HOME: home, PATH: process.env.PATH }),
+            cwd: dir,
+            issue: ISSUE,
+            reviews: freshReviews({}, [SKILL_NAME]),
+            head: { headSha: "a".repeat(40), diffSha256: "b".repeat(64) },
+            issueReceipts: [unregReceipt, mainReceipt],
+          },
+          digests: new Map(),
+          gitRepos: [],
+        },
+        { receipt: mainReceipt, version: "v2", at: "2026-11-20T09:02:00.000Z" },
+        null,
+      );
+      expect(judgedNoSkillsSlot.status).toBe("blocking");
+      expect(judgedNoSkillsSlot.why).toContain("item-1");
+    }
   });
 
   // admits: integration: public default (no reviews seam) must fail closed as blocking; composed via eris/sdk with gatePlugin({ reviews }) must judge skill allowlists, unbound reviewer, effort, head/diff, staleness, and human-grant acceptance.

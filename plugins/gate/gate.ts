@@ -26,6 +26,7 @@ import {
   type GateUserImpact,
   type GateVerdict,
   type GatesEndpoint,
+  isBlankGrant,
   listReceipts,
   readDoctrineFile,
   readProfiles,
@@ -388,7 +389,7 @@ export async function resolveActorWith(defaults: GateDefaults, input: { readonly
   if (flag !== undefined) {
     const trimmed = flag.trim();
     if (live !== undefined) {
-      if (trimmed === "" || !sameActor(trimmed, live)) {
+      if (isBlankGrant(trimmed) || !sameActor(trimmed, live)) {
         precondition(
           "gate-actor-override",
           "--actor cannot differ from the active runtime session",
@@ -396,13 +397,13 @@ export async function resolveActorWith(defaults: GateDefaults, input: { readonly
         );
       }
       flag = undefined;
-    } else if (trimmed === "") {
+    } else if (isBlankGrant(trimmed)) {
       usage("--actor is blank", "Pass a non-empty actor identity or omit --actor.");
     }
   }
   if (defaults.resolveActor !== undefined) {
     const resolved = await defaults.resolveActor({ flag, cwd: input.cwd, env: input.g.env });
-    if (live !== undefined && (resolved.actor.trim() === "" || !sameActor(resolved.actor, live))) {
+    if (live !== undefined && (isBlankGrant(resolved.actor) || !sameActor(resolved.actor, live))) {
       precondition(
         "gate-actor-override",
         `resolved actor ${resolved.actor || "(blank)"} does not match the active runtime session ${live}`,
