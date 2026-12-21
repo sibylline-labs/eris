@@ -46,7 +46,7 @@
  */
 
 import { hostname as osHostname } from "node:os";
-import { bearerUrlRefusal, httpAnswer, isOrgId, jsonOf, readArgs, renderFailureBlock, renderWarnLines, tokenOrg, type VerbContext } from "../../src/cli/gateway";
+import { bearerUrlRefusal, browserEnv, httpAnswer, isOrgId, jsonOf, readArgs, readEnv, renderFailureBlock, renderWarnLines, tokenOrg, type VerbContext } from "../../src/cli/gateway";
 import plugin from "./index";
 import {
   addOrgLogin,
@@ -146,22 +146,137 @@ function printable(text: string): string {
   return text.replace(/[\u0000-\u001f\u007f-\u009f]/g, "");
 }
 
+/** Longest server `code` / `error` token shown in a refusal. */
+const MAX_ERROR_CODE = 64;
 /** Longest server `detail` a refusal shows; the rest is cut. */
 const MAX_DETAIL = 200;
+/** Longest user code shown during device login. */
+const MAX_USER_CODE = 64;
+/** Longest verification URI accepted from `/v1/device/code`. */
+const MAX_VERIFICATION_URI = 2048;
+
+const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
+const CONTROL_RE = /[\u0000-\u001f\u007f-\u009f]/;
+const CREDENTIAL_PREFIX_RE =
+  /(?:sib|sibdc|mnd|mct|obl|ghp|gho|ghu|ghs|ghr|npm)_|github_pat_|sk-ant-|sk-proj-|sk_live_|sk_test_|lin_api_|xox[baprs]-|AKIA[0-9A-Z]{8}|sk-[A-Za-z0-9]{16}/i;
+const SECRET_EXACT_MIN_LEN = 8;
+const SECRET_WINDOW_LEN = 10;
+const SECRET_TAIL_LEN = 43;
+const STRIP_SECRET_SEP = /[._:-]/g;
+
+/** Extract secret body material from a live credential/device-code without capturing public prefixes (such as org ULID or user code). */
+function extractSecretMaterials(secret: string): string[] {
+  if (secret === "") return [];
+  const out: string[] = [];
+  const orgToken = /^(?:sib|mnd|obl)_[0-9A-HJKMNP-TV-Z]{26}_(.+)$/i.exec(secret);
+  const deviceCode = orgToken === null ? /^sibdc_[^_]+_(.+)$/i.exec(secret) : null;
+  if (orgToken !== null && orgToken[1] !== undefined && orgToken[1].length > 0) {
+    out.push(orgToken[1]);
+  } else if (deviceCode !== null && deviceCode[1] !== undefined && deviceCode[1].length > 0) {
+    out.push(deviceCode[1]);
+  } else {
+    const prefixed = /^(?:mct|ghp|gho|ghu|ghs|ghr|npm|lin_api)_(.+)$/i.exec(secret);
+    if (prefixed !== null && prefixed[1] !== undefined && prefixed[1].length > 0) out.push(prefixed[1]);
+    else out.push(secret);
+  }
+  if (secret.length >= SECRET_TAIL_LEN) {
+    const tail = secret.slice(-SECRET_TAIL_LEN);
+    if (!out.includes(tail)) out.push(tail);
+  }
+  return out;
+}
+
+function containsSecretWindow(haystack: string, secret: string): boolean {
+  if (secret.length < SECRET_EXACT_MIN_LEN) return false;
+  if (secret.length < SECRET_WINDOW_LEN) return haystack.includes(secret);
+  for (let i = 0; i <= secret.length - SECRET_WINDOW_LEN; i++) {
+    if (haystack.includes(secret.slice(i, i + SECRET_WINDOW_LEN))) return true;
+  }
+  return false;
+}
+
+/** True when `text` (raw or after control-char stripping) carries a credential prefix or echoes any live secret or 10-char window of its secret body. */
+function containsSecretEcho(text: string, liveSecrets: readonly string[]): boolean {
+  if (text === "") return false;
+  const clean = printable(text);
+  if (CREDENTIAL_PREFIX_RE.test(text) || CREDENTIAL_PREFIX_RE.test(clean)) return true;
+  const cleanCompact = clean.replace(STRIP_SECRET_SEP, "");
+  for (const secret of liveSecrets) {
+    if (secret.length === 0) continue;
+    if (secret.length >= 4 && (text.includes(secret) || clean.includes(secret))) return true;
+    for (const mat of extractSecretMaterials(secret)) {
+      if (containsSecretWindow(text, mat) || containsSecretWindow(clean, mat)) return true;
+      const matCompact = mat.replace(STRIP_SECRET_SEP, "");
+      if (matCompact.length >= SECRET_WINDOW_LEN && containsSecretWindow(cleanCompact, matCompact)) return true;
+    }
+  }
+  return false;
+}
+
+/** Check secret echoes BEFORE slicing, strip control characters, and cap length; returns null when empty or poisoned. */
+function sanitizeLoginText(raw: string, maxLen: number, liveSecrets: readonly string[]): string | null {
+  if (containsSecretEcho(raw, liveSecrets)) return null;
+  const clean = printable(raw).trim();
+  if (clean.length === 0) return null;
+  return clean.slice(0, maxLen);
+}
+
+/** True when the raw URL authority segment carries `@` (catches empty userinfo like `https://@host` that WHATWG `URL` clears). */
+function hasRawUserinfo(raw: string): boolean {
+  const match = /^https?:[/\\]*/i.exec(raw);
+  if (match === null) return false;
+  const rest = raw.slice(match[0].length);
+  const end = rest.search(/[/?#\\]/);
+  const authority = end === -1 ? rest : rest.slice(0, end);
+  return authority.includes("@");
+}
 
 /**
- * The error code from any of the three shapes, control characters stripped: Hera's RFC 7807
- * problem+json (top-level `code`, with its `detail`), RFC 6749's `{error: "<code>"}`, or the legacy
- * `{error: {code, message}}`.
+ * Parse and validate an RFC 8628 verification URI (`verification_uri` or `verification_uri_complete`):
+ * permits `https:` (or `http:` on `localhost`, `127.0.0.1`, or `[::1]` only) with no control chars,
+ * whitespace, backslashes, or embedded userinfo, while preserving query parameters.
  */
-function errorCode(status: number, body: unknown): string {
-  if (typeof body === "object" && body !== null) {
+export function validateVerificationUri(raw: string): string | null {
+  if (raw.length === 0 || raw.length > MAX_VERIFICATION_URI) return null;
+  if (CONTROL_RE.test(raw) || /\s/.test(raw)) return null;
+  if (raw.includes("\\") || !/^https?:\/\/[^/\\]/i.test(raw)) return null;
+  if (hasRawUserinfo(raw)) return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    return null;
+  }
+  if (!(parsed.protocol === "https:" || (parsed.protocol === "http:" && LOOPBACK_HOSTS.has(parsed.hostname)))) {
+    return null;
+  }
+  if (parsed.username !== "" || parsed.password !== "") return null;
+  return parsed.href;
+}
+
+/**
+ * The error code from any of the three shapes, control characters stripped, lengths bounded, and
+ * any echo of live secrets refused: Hera's RFC 7807 problem+json (top-level `code`, with its
+ * `detail`), RFC 6749's `{error: "<code>"}`, or the legacy `{error: {code, message}}`.
+ */
+function errorCode(status: number, body: unknown, liveSecrets: readonly string[] = []): string {
+  const formatPair = (rawCode: string, rawDetail: unknown): string => {
+    const safeCode = sanitizeLoginText(rawCode, MAX_ERROR_CODE, liveSecrets);
+    if (safeCode === null) return `HTTP ${status}`;
+    if (typeof rawDetail !== "string") return safeCode;
+    if (containsSecretEcho(rawDetail, liveSecrets) || containsSecretEcho(`${rawCode}${rawDetail}`, liveSecrets)) {
+      return `HTTP ${status}`;
+    }
+    const safeDetail = printable(rawDetail).trim().slice(0, MAX_DETAIL);
+    return safeDetail.length > 0 ? `${safeCode}: ${safeDetail}` : safeCode;
+  };
+  if (typeof body === "object" && body !== null && !Array.isArray(body)) {
     const { code, detail, error } = body as Record<string, unknown>;
-    if (typeof code === "string") return printable(typeof detail === "string" ? `${code}: ${detail.slice(0, MAX_DETAIL)}` : code);
-    if (typeof error === "string") return printable(error);
-    if (typeof error === "object" && error !== null) {
+    if (typeof code === "string") return formatPair(code, detail);
+    if (typeof error === "string") return sanitizeLoginText(error, MAX_ERROR_CODE, liveSecrets) ?? `HTTP ${status}`;
+    if (typeof error === "object" && error !== null && !Array.isArray(error)) {
       const { code: legacy, message } = error as Record<string, unknown>;
-      if (typeof legacy === "string") return printable(typeof message === "string" ? `${legacy}: ${message.slice(0, MAX_DETAIL)}` : legacy);
+      if (typeof legacy === "string") return formatPair(legacy, message);
     }
   }
   return `HTTP ${status}`;
@@ -189,17 +304,25 @@ async function post(url: string, form: Record<string, string>): Promise<Exchange
 }
 
 function readGrant(body: unknown): Grant | null {
-  if (typeof body !== "object" || body === null) return null;
+  if (typeof body !== "object" || body === null || Array.isArray(body)) return null;
   const b = body as Record<string, unknown>;
   const { device_code, user_code, verification_uri, verification_uri_complete, expires_in, interval } = b;
-  if (typeof device_code !== "string" || typeof user_code !== "string" || typeof verification_uri !== "string") return null;
-  if (typeof expires_in !== "number" || !(expires_in > 0)) return null;
+  if (typeof device_code !== "string" || device_code.length === 0 || typeof user_code !== "string" || typeof verification_uri !== "string") return null;
+  if (verification_uri_complete !== undefined && verification_uri_complete !== null && typeof verification_uri_complete !== "string") return null;
+  if (typeof expires_in !== "number" || !Number.isFinite(expires_in) || !(expires_in > 0)) return null;
+  if (validateVerificationUri(verification_uri) === null) return null;
+  const rawUri = typeof verification_uri_complete === "string" ? verification_uri_complete : verification_uri;
+  const verificationUri = validateVerificationUri(rawUri);
+  if (verificationUri === null) return null;
+  if (containsSecretEcho(verificationUri, [device_code]) || containsSecretEcho(user_code, [device_code])) return null;
+  const cleanUserCode = printable(user_code).trim();
+  if (cleanUserCode.length === 0 || cleanUserCode.length > MAX_USER_CODE) return null;
   return {
     deviceCode: device_code,
-    userCode: printable(user_code),
-    verificationUri: printable(typeof verification_uri_complete === "string" ? verification_uri_complete : verification_uri),
+    userCode: cleanUserCode,
+    verificationUri,
     expiresInMs: expires_in * 1000,
-    intervalMs: (typeof interval === "number" && interval > 0 ? interval : 5) * 1000,
+    intervalMs: (typeof interval === "number" && Number.isFinite(interval) && interval > 0 ? interval : 5) * 1000,
   };
 }
 
@@ -211,10 +334,34 @@ function deviceLabel(host: string, env: Record<string, string | undefined>): str
   return `${short} (eris${harness})`.slice(0, MAX_LABEL);
 }
 
-export async function defaultOpenBrowser(url: string): Promise<void> {
-  if (!process.stderr.isTTY) return;
-  const cmd = process.platform === "darwin" ? ["open", url] : process.platform === "linux" ? ["xdg-open", url] : null;
-  if (cmd !== null) await runBounded(cmd, process.cwd(), 5_000);
+const nonEmptyEnv = (env: Readonly<Record<string, string | undefined>>, key: string): boolean => (readEnv(env, key)?.trim() ?? "") !== "";
+
+function canAutoOpenBrowser(env: Readonly<Record<string, string | undefined>>, platform: NodeJS.Platform): boolean {
+  if (nonEmptyEnv(env, "SSH_CONNECTION") || nonEmptyEnv(env, "SSH_CLIENT") || nonEmptyEnv(env, "SSH_TTY")) return false;
+  if (platform === "linux" && !nonEmptyEnv(env, "DISPLAY") && !nonEmptyEnv(env, "WAYLAND_DISPLAY")) return false;
+  return true;
+}
+
+export interface OpenBrowserOptions {
+  readonly isTTY?: boolean;
+  readonly platform?: NodeJS.Platform;
+  readonly run?: (cmd: string[], cwd: string, timeoutMs: number, opts?: { readonly env?: Readonly<Record<string, string>> }) => Promise<unknown>;
+}
+
+export async function defaultOpenBrowser(
+  url: string,
+  env: Readonly<Record<string, string | undefined>> = process.env,
+  opts?: OpenBrowserOptions,
+): Promise<void> {
+  if (!(opts?.isTTY ?? process.stderr.isTTY)) return;
+  if (validateVerificationUri(url) === null) return;
+  const platform = opts?.platform ?? process.platform;
+  if (!canAutoOpenBrowser(env, platform)) return;
+  const cmd = platform === "darwin" ? ["open", url] : platform === "linux" ? ["xdg-open", url] : null;
+  if (cmd !== null) {
+    const runner = opts?.run ?? runBounded;
+    await runner(cmd, process.cwd(), 5_000, { env: browserEnv(env) });
+  }
 }
 
 function fail(ctx: VerbContext, slug: LoginSlug | OrgSlug | "yak-config-permissive" | "yak-config-malformed" | "yak-config-unwritable", what: string, fix: string): number {
@@ -228,7 +375,7 @@ export async function runLogin(args: string[], ctx: VerbContext, deps: LoginDeps
   const home = deps.home ?? ctx.env.HOME ?? "";
   const now = deps.now ?? Date.now;
   const sleep = deps.sleep ?? ((ms: number) => Bun.sleep(ms));
-  const openBrowser = deps.openBrowser ?? defaultOpenBrowser;
+  const openBrowser = deps.openBrowser ?? ((u: string) => defaultOpenBrowser(u, ctx.env));
 
   const file = await readYaksFileConfig(home);
   if ("reason" in file) return fail(ctx, file.slug, file.reason, `fix or remove ${yaksConfigPath(home)}, then run 'eris login' again`);
@@ -252,7 +399,8 @@ export async function runLogin(args: string[], ctx: VerbContext, deps: LoginDeps
   // --- start -------------------------------------------------------------------
   const started = await post(`${base}${DEVICE_AUTHORIZATION_PATH}`, { device: deviceLabel((deps.hostname ?? osHostname)(), ctx.env) });
   if (started.kind === "unreachable") {
-    return fail(ctx, "login-unreachable", `cannot reach ${printable(base)}: ${started.reason}`, "check the url and your connection, then run 'eris login' again");
+    const reason = sanitizeLoginText(started.reason, MAX_DETAIL, []) ?? "connection error";
+    return fail(ctx, "login-unreachable", `cannot reach ${printable(base)}: ${reason}`, "check the url and your connection, then run 'eris login' again");
   }
   const grant = started.status === 200 ? readGrant(started.body) : null;
   if (grant === null) {
@@ -260,7 +408,7 @@ export async function runLogin(args: string[], ctx: VerbContext, deps: LoginDeps
     return fail(ctx, "login-refused", `${printable(base)} refused to start a device login (${why})`, "check the url points at an endpoint with device login, then run 'eris login' again");
   }
 
-  const opens = !a.flags["--no-browser"] && /^https?:\/\//i.test(grant.verificationUri);
+  const opens = !a.flags["--no-browser"] && validateVerificationUri(grant.verificationUri) !== null;
   ctx.stderr.write(
     `To sign this machine in, open:\n\n  ${grant.verificationUri}\n\nand check it shows the code: ${grant.userCode}\n` +
       `Waiting for approval (the code expires in ${Math.round(grant.expiresInMs / 60_000)} min)...\n`,
@@ -282,7 +430,10 @@ export async function runLogin(args: string[], ctx: VerbContext, deps: LoginDeps
 
     if (polled.kind === "unreachable" || polled.status >= 500) {
       if (++transient > MAX_TRANSIENT) {
-        const why = polled.kind === "unreachable" ? polled.reason : errorCode(polled.status, polled.body);
+        const why =
+          polled.kind === "unreachable"
+            ? (sanitizeLoginText(polled.reason, MAX_DETAIL, [grant.deviceCode]) ?? "connection error")
+            : errorCode(polled.status, polled.body, [grant.deviceCode]);
         return fail(ctx, "login-unreachable", `lost ${printable(base)} while waiting for approval (${why})`, "run 'eris login' again");
       }
       continue;
@@ -296,7 +447,7 @@ export async function runLogin(args: string[], ctx: VerbContext, deps: LoginDeps
     }
 
     if (polled.status === 200) {
-      const body = polled.body as Record<string, unknown> | null;
+      const body = typeof polled.body === "object" && polled.body !== null && !Array.isArray(polled.body) ? (polled.body as Record<string, unknown>) : null;
       const token = body?.access_token;
       if (typeof token !== "string" || token === "" || String(body?.token_type).toLowerCase() !== "bearer") {
         return fail(ctx, "login-refused", "the endpoint approved the code but sent no bearer token", "run 'eris login' again");
@@ -331,17 +482,17 @@ export async function runLogin(args: string[], ctx: VerbContext, deps: LoginDeps
       if (yaksTokenSource({}, ctx.env) === "env") {
         ctx.stderr.write(renderWarnLines("ERIS_YAKS_TOKEN is set and overrides the token just written; unset it to use this login", "login-env-token-overrides"));
       }
-      const name = typeof body?.name === "string" ? printable(body.name) : "eris";
+      const name = typeof body?.name === "string" ? (sanitizeLoginText(body.name, MAX_LABEL, [token, grant.deviceCode]) ?? "eris") : "eris";
       ctx.stdout.write(added.org === null ? `logged in: token "${name}" written to ${written.value}\n` : `logged in to org ${added.org}: token "${name}" written to ${written.value}\n`);
       await deps.afterLogin?.(ctx);
       return 0;
     }
 
-    const code = errorCode(polled.status, polled.body);
+    const code = errorCode(polled.status, polled.body, [grant.deviceCode]);
     if (code === "authorization_pending") continue;
     if (code === "slow_down") {
-      const raised = (polled.body as Record<string, unknown>).interval;
-      interval = typeof raised === "number" && raised * 1000 > interval ? raised * 1000 : interval + SLOW_DOWN_STEP_MS;
+      const raised = typeof polled.body === "object" && polled.body !== null && !Array.isArray(polled.body) ? (polled.body as Record<string, unknown>).interval : undefined;
+      interval = typeof raised === "number" && Number.isFinite(raised) && raised * 1000 > interval ? raised * 1000 : interval + SLOW_DOWN_STEP_MS;
       wait = interval;
       continue;
     }

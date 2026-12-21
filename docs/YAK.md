@@ -123,16 +123,22 @@ eris login
 That signs in to `https://api.sibylline.group`. For another endpoint that
 offers device login, pass `--url https://yaks.example.com`.
 
-It prints a link and a short code (and opens the link in a browser when stderr
-is a terminal; `--no-browser` skips that). Approve the code there, and the
-token the endpoint mints is written to `~/.eris/yaks.json` with the url beside
-it, so later runs need no `--url`. The file is replaced only after a token
-arrives, via a temp file created `0600` and renamed into place: a denied or
-expired code writes nothing (`login-denied`, `login-expired`, exit 1). Neither
-the device code nor the token is printed; the short code is the one value
-shown, and it is useless without the approval. Without `--url` the url is
-`ERIS_YAKS_URL`, then the file's own `url`, then the default. The CLI follows RFC 8628: it
-polls `/v1/device/token` at the advertised interval and slows down when told to.
+It prints a link and a short code (and opens the link in a browser with a
+minimal allowlisted desktop environment when stderr is a local non-SSH desktop
+terminal; `--no-browser` skips that). Verification links must parse as `https:`
+(or loopback `http:`) with no embedded userinfo, backslashes, or control
+characters; malformed or secret-echoing device-authorization responses are
+refused (`login-refused`, exit 1) before anything is printed or opened. Approve
+the code there, and the token the endpoint mints is written to
+`~/.eris/yaks.json` with the url beside it, so later runs need no `--url`. The
+file is replaced only after a token arrives, via a temp file created `0600` and
+renamed into place: a denied or expired code writes nothing (`login-denied`,
+`login-expired`, exit 1). Neither the device code nor the token is printed
+(error codes and token names returned by the server are bounded and checked for
+live secret echoes before printing); the short code is the one value shown, and
+it is useless without the approval. Without `--url` the url is `ERIS_YAKS_URL`,
+then the file's own `url`, then the default. The CLI follows RFC 8628: it polls
+`/v1/device/token` at the advertised interval and slows down when told to.
 
 The token belongs to whichever org the browser is signed in to when you approve,
 and login says so: `logged in to org <id>: …`. Pass `--org <id>` (the id `eris whoami`

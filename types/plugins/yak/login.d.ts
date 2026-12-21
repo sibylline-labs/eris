@@ -62,6 +62,19 @@ export interface LoginDeps {
     /** Run after the token is written and the success line printed; its outcome never changes the exit. */
     afterLogin?: (ctx: VerbContext) => Promise<void>;
 }
-export declare function defaultOpenBrowser(url: string): Promise<void>;
+/**
+ * Parse and validate an RFC 8628 verification URI (`verification_uri` or `verification_uri_complete`):
+ * permits `https:` (or `http:` on `localhost`, `127.0.0.1`, or `[::1]` only) with no control chars,
+ * whitespace, backslashes, or embedded userinfo, while preserving query parameters.
+ */
+export declare function validateVerificationUri(raw: string): string | null;
+export interface OpenBrowserOptions {
+    readonly isTTY?: boolean;
+    readonly platform?: NodeJS.Platform;
+    readonly run?: (cmd: string[], cwd: string, timeoutMs: number, opts?: {
+        readonly env?: Readonly<Record<string, string>>;
+    }) => Promise<unknown>;
+}
+export declare function defaultOpenBrowser(url: string, env?: Readonly<Record<string, string | undefined>>, opts?: OpenBrowserOptions): Promise<void>;
 export declare function runLogin(args: string[], ctx: VerbContext, deps?: LoginDeps): Promise<number>;
 export declare function runLogout(args: string[], ctx: VerbContext, deps?: Pick<LoginDeps, "home" | "cwd">): Promise<number>;

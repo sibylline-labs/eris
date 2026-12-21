@@ -33,6 +33,7 @@ import {
   LinearReleaseReply,
   type TRANSITION_STATE_TYPES,
   YAK_ULID_RE,
+  YAK_UUID_RE,
   YakClusterReply,
   YakObservationReply,
 } from "./linear";
@@ -903,10 +904,13 @@ const RecordReply = Schema.Struct({
   contract_version: Schema.Literal(GATES_RECEIPTS_CONTRACT_VERSION),
 });
 
-const UploadReply = Schema.Struct({ assetUrl: Schema.String, sha256: Schema.String, bytes: Schema.Number, contract_version: Schema.Literal(GATES_ASSETS_CONTRACT_VERSION) });
-const DigestReply = Schema.Struct({ sha256: Schema.String, bytes: Schema.Number, contentType: Schema.String, contract_version: Schema.Literal(GATES_ASSETS_CONTRACT_VERSION) });
+const Sha256Hex = Schema.String.check(
+  Schema.isPattern(SHA256_HEX, { expected: "a 64-character lowercase hex sha256" }),
+);
+const UploadReply = Schema.Struct({ assetUrl: Schema.String, sha256: Sha256Hex, bytes: Schema.Number, contract_version: Schema.Literal(GATES_ASSETS_CONTRACT_VERSION) });
+const DigestReply = Schema.Struct({ sha256: Sha256Hex, bytes: Schema.Number, contentType: Schema.String, contract_version: Schema.Literal(GATES_ASSETS_CONTRACT_VERSION) });
 const ArtifactReply = Schema.Struct({
-  sha256: Schema.String,
+  sha256: Sha256Hex,
   encoding: Schema.Literal("gzip+base64"),
   content: Schema.String,
   bytes: Schema.Number,
@@ -1091,9 +1095,38 @@ export interface StoredAsset {
   readonly bytes: number;
 }
 
+const ANSI_ESCAPE_RE = /\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\u009b[0-?]*[ -/]*[@-~]/g;
+const CLIENT_BEARER_RE =
+  /(?:sib|sibdc|mnd|mct|obl|ghp|gho|ghu|ghs|ghr|npm)_|github_pat_|sk-ant-|sk-proj-|sk_live_|sk_test_|lin_api_|xox[baprs]-|AKIA[0-9A-Z]{8}|sk-[A-Za-z0-9]{16}/i;
+const CLIENT_LABEL_MAX = 128;
+const ASSET_FILENAME_MAX = 255;
+
+/** True when `text` carries a credential prefix or reflects `token` (or any 10-char secret window of it). */
+function textReflectsToken(text: string, token: string): boolean {
+  if (CLIENT_BEARER_RE.test(text)) return true;
+  if (token === "") return false;
+  if (token.length >= TOKEN_EXACT_MIN_LEN && text.includes(token)) return true;
+  for (const secret of endpointTokenSecrets(token)) {
+    if (containsSecretWindow(text, secret)) return true;
+  }
+  return false;
+}
+
+/** Single-line, bounded display label for `ContractFailure.what`: checks secrets before slicing, strips ANSI/control chars, and collapses whitespace. */
+function safeClientLabel(raw: string, fallback: string, token = ""): string {
+  const stripped = raw.replace(ANSI_ESCAPE_RE, "").replace(/[\r\n\t\p{Cc}]+/gu, " ").replace(/\s+/g, " ").trim();
+  if (stripped === "") return fallback;
+  if (textReflectsToken(raw, token) || textReflectsToken(stripped, token)) return fallback;
+  return stripped.slice(0, CLIENT_LABEL_MAX);
+}
+
 /** Upload one media file (`POST /v1/gates/assets`, raw bytes). Never retried: the store keeps every upload as a new asset. */
 export async function uploadAsset(ep: GatesEndpoint, file: AssetUpload): Promise<Outcome<StoredAsset>> {
-  const what = `the upload of ${file.name}`;
+  if (URL_CONTROL_RE.test(file.name) || file.name.trim() === "" || file.name.length > ASSET_FILENAME_MAX) {
+    return fail(mismatch("invalid asset filename (must be a non-empty single-line name up to 255 characters)"));
+  }
+  const label = safeClientLabel(file.name, "asset", ep.token);
+  const what = `the upload of ${label}`;
   const a = await exchange(ep, {
     method: "POST",
     path: ASSETS_PATH,
@@ -1107,7 +1140,7 @@ export async function uploadAsset(ep: GatesEndpoint, file: AssetUpload): Promise
   if (!ok2xx(a.value)) return fail(storeRefusal(a.value, what, { receipt: true }));
   const d = decoded(a.value, what, UploadReply);
   if (!d.ok) return d;
-  if (!onAssetHost(d.value.assetUrl)) return fail(mismatch(`the store returned an asset URL for ${file.name} outside ${GATES_ASSET_HOST}`));
+  if (!onAssetHost(d.value.assetUrl)) return fail(mismatch(`the store returned an asset URL for ${label} outside ${GATES_ASSET_HOST}`));
   return succeed({ assetUrl: d.value.assetUrl, sha256: d.value.sha256, bytes: d.value.bytes });
 }
 
@@ -1458,7 +1491,8 @@ export async function transitionIssue(ep: GatesEndpoint, key: string, to: Linear
   const a = await linearPost(ep, `${issuePath(key)}/transition`, what, { state_type: to.type, ...(to.name !== undefined ? { state: to.name } : {}) });
   if (!a.ok) return a;
   if (a.value.status === 404 && a.value.code === "state_not_found") {
-    return fail(failure("linear-state-not-found", `${key}'s team has no ${to.name ?? to.type} state (${to.type})`, "Add the state to the team's workflow, or move the issue by hand."));
+    const stateLabel = to.name !== undefined ? safeClientLabel(to.name, to.type, ep.token) : to.type;
+    return fail(failure("linear-state-not-found", `${key}'s team has no ${stateLabel} state (${to.type})`, "Add the state to the team's workflow, or move the issue by hand."));
   }
   if (!ok2xx(a.value)) return fail(linearRefusal(a.value, what));
   const d = decoded(a.value, what, LinearIssueReply, "linear-contract/v1");
@@ -1466,6 +1500,12 @@ export async function transitionIssue(ep: GatesEndpoint, key: string, to: Linear
 }
 
 const yakUnresolved = (what: string, fix: string): ContractFailure => ({ ...failure("yak-unresolved", what, fix), exit: 2 });
+const YAK_CLUSTER_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+
+/** Bounded single path segment for a server-returned yak `cluster_id`: never `.` or `..`, no slashes, query/fragment/percent delimiters, whitespace, control characters, or bearer echo. */
+function validYakClusterId(cluster: string, token: string): boolean {
+  return cluster !== "." && cluster !== ".." && YAK_CLUSTER_ID_RE.test(cluster) && !textReflectsToken(cluster, token);
+}
 
 /**
  * The issue key yak `id` was filed under, on the same host and bearer: `GET /<v>/yaks/observations/<id>`
@@ -1478,7 +1518,18 @@ const yakUnresolved = (what: string, fix: string): ContractFailure => ({ ...fail
  *   gated_by: srn:contract:olympus/object/token
  */
 export async function resolveYakIssue(ep: GatesEndpoint, id: string): Promise<Outcome<string>> {
-  const prefix = YAK_ULID_RE.test(id) ? "/v1/yaks" : "/v0/yaks";
+  const isUlid = YAK_ULID_RE.test(id);
+  const isUuid = !isUlid && YAK_UUID_RE.test(id);
+  if (!isUlid && !isUuid) {
+    return fail(
+      failure(
+        "gate-contract-mismatch",
+        "invalid yak id (expected a 26-character ULID or 36-character UUID)",
+        "Pass a valid yak ULID or UUID with no whitespace or control characters.",
+      ),
+    );
+  }
+  const prefix = isUlid ? "/v1/yaks" : "/v0/yaks";
   const get = async <S extends Schema.Top>(path: string, what: string, missing: string, schema: S): Promise<Outcome<S["Type"]>> => {
     const a = await exchange(ep, { method: "GET", path, what, maxBytes: YAKS_REPLY_MAX_BYTES });
     if (!a.ok) return a;
@@ -1490,6 +1541,7 @@ export async function resolveYakIssue(ep: GatesEndpoint, id: string): Promise<Ou
   if (!obs.ok) return obs;
   const cluster = obs.value.cluster_id ?? "";
   if (cluster === "") return fail(yakUnresolved(`yak ${id} has no cluster yet`, "Re-run once the yak is clustered, or pass the issue key."));
+  if (!validYakClusterId(cluster, ep.token)) return fail(mismatch(`the gateway answered the lookup of yak ${id} with an invalid cluster_id`));
   const c = await get(`${prefix}/clusters/${encodeURIComponent(cluster)}`, `the lookup of yak ${id}'s cluster`, `yak ${id}'s cluster was not found`, YakClusterReply);
   if (!c.ok) return c;
   const key = c.value.current_issue_identifier ?? "";

@@ -547,7 +547,7 @@ const MAX_WAIT_MS = 15 * 60_000;
 async function runConnectLinear(noBrowser: boolean, ctx: VerbContext, deps: OrgDeps): Promise<number> {
   const now = deps.now ?? Date.now;
   const sleep = deps.sleep ?? ((ms: number) => Bun.sleep(ms));
-  const openBrowser = deps.openBrowser ?? defaultOpenBrowser;
+  const openBrowser = deps.openBrowser ?? ((u: string) => defaultOpenBrowser(u, ctx.env));
   const pollMs = deps.pollMs ?? POLL_MS;
   const done = (body: typeof OrgMe.Type, text: string): number => {
     ctx.stdout.write(ctx.format === "json" ? `${JSON.stringify(body)}\n` : text);
@@ -851,7 +851,7 @@ async function runConnectGithub(account: string | undefined, noBrowser: boolean,
   }
   const now = deps.now ?? Date.now;
   const sleep = deps.sleep ?? ((ms: number) => Bun.sleep(ms));
-  const openBrowser = deps.openBrowser ?? defaultOpenBrowser;
+  const openBrowser = deps.openBrowser ?? ((u: string) => defaultOpenBrowser(u, ctx.env));
   const ghTimeoutMs = deps.ghTimeoutMs ?? GH_TIMEOUT_MS;
   const runGh = deps.runGh ?? ((args: readonly string[]) => defaultRunGh(args, ctx.env, ghTimeoutMs));
   const pollMs = deps.pollMs ?? GITHUB_POLL_MS;
