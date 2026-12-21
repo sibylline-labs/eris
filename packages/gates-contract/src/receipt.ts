@@ -153,13 +153,17 @@ export const GateReceiptV2 = Schema.Struct({
 export type GateReceiptV2 = typeof GateReceiptV2.Type;
 
 /** A ULID, the public id of a mandate node, a use or a root. */
-const MandateId = Schema.String.check(Schema.isPattern(/^[0-9A-HJKMNP-TV-Z]{26}$/, { expected: "a 26-character ULID" }));
+const MANDATE_ID_RE = /^[0-9A-HJKMNP-TV-Z]{26}$/;
+const MandateId = Schema.String.check(Schema.isPattern(MANDATE_ID_RE, { expected: "a 26-character ULID" }));
 /** base64url SHA-256, unpadded: 43 characters. */
-const MandateDigest = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{43}$/, { expected: "43-character base64url SHA-256 digest" }));
+const MANDATE_DIGEST_RE = /^[A-Za-z0-9_-]{43}$/;
+const MandateDigest = Schema.String.check(Schema.isPattern(MANDATE_DIGEST_RE, { expected: "43-character base64url SHA-256 digest" }));
 /** A compact JWS (`header.payload.signature`). */
+const MANDATE_ATTESTATION_RE = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
+const MANDATE_ATTESTATION_MAX_LENGTH = 4096;
 const MandateAttestation = Schema.String.check(
-  Schema.isPattern(/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/, { expected: "compact JWS header.payload.signature" }),
-  Schema.isMaxLength(4096),
+  Schema.isPattern(MANDATE_ATTESTATION_RE, { expected: "compact JWS header.payload.signature" }),
+  Schema.isMaxLength(MANDATE_ATTESTATION_MAX_LENGTH),
 );
 
 const SCOPE_PREFIX = "sr:us:mandate:";
@@ -167,6 +171,16 @@ const SCOPE_SEGMENT = /^[a-z][a-z0-9_]*$/;
 const SCOPE_ACTION = /^[a-z][a-z0-9_]*(?:@[1-9][0-9]*)?$/;
 /** Values may hold `:`, `/` and `,` (a set's separator), but no `*`, `%`, `&`, `=`, `?` or space. */
 const SCOPE_VALUE = /^[A-Za-z0-9._:/,-]+$/;
+/** A single `door` parameter value for `door:signoff` (e.g. `merge`, `U1:auth`, `review-stale:adversarial-review`): non-empty `:`/`/`-separated alphanumeric segments, no `..`, commas, or query delimiters. */
+const DOOR_PARAM_RE = /^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?(?:[:/][A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)*$/;
+/** Mandate `work_ref=linear:<KEY>` issue key grammar (aligned with `reviewEndorseScope` and Mandate registry: non-zero issue number, bounded length). */
+const MANDATE_ISSUE_KEY = /^[A-Z][A-Z0-9]{0,15}-[1-9][0-9]{0,8}$/;
+const BEARER_PREFIX_RE = /(?:mnd|mct)_/i;
+
+/** The Mandate verb covering `SKIPPED` gate receipts (`gate:skip`). */
+export const GATE_SKIP_VERB = "gate:skip";
+/** The Mandate verb covering human door sign-offs and stale-review acceptance (`door:signoff`, `role_eligible: false`). */
+export const DOOR_SIGNOFF_VERB = "door:signoff";
 
 /** A harness session id (`session:<id>` or bare runtime id) a mandate can bind to. */
 export const MANDATE_SESSION_RE = /^[A-Za-z0-9_:.-]{1,128}$/;
@@ -189,13 +203,34 @@ export function canonicalMandateScope(raw: unknown): string | null {
     if (eq === -1) return null;
     const key = pair.slice(0, eq);
     const value = pair.slice(eq + 1);
-    if (!SCOPE_SEGMENT.test(key) || !SCOPE_VALUE.test(value) || /(?:mnd|mct)_/i.test(value) || seen.has(key)) return null;
+    if (!SCOPE_SEGMENT.test(key) || !SCOPE_VALUE.test(value) || BEARER_PREFIX_RE.test(value) || seen.has(key)) return null;
     seen.add(key);
     params.push([key, value]);
   }
   params.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
   const canonical = `${SCOPE_PREFIX}${verb}?${params.map(([k, v]) => `${k}=${v}`).join("&")}`;
   return canonical.length <= 512 ? canonical : null;
+}
+
+/** Canonical `gate:skip` mandate scope for skipping `gate` on `issue`, or `null` when invalid. */
+export function gateSkipScope(gate: string, issue: string): string | null {
+  if (typeof gate !== "string" || typeof issue !== "string" || !GATE_NAME.test(gate) || !MANDATE_ISSUE_KEY.test(issue)) return null;
+  return canonicalMandateScope(`${SCOPE_PREFIX}${GATE_SKIP_VERB}?gate=${gate}&work_ref=linear:${issue}`);
+}
+
+/** Canonical `door:signoff` mandate scope for signing off `door` on `issue`, or `null` when invalid. */
+export function doorSignoffScope(door: string, issue: string): string | null {
+  if (
+    typeof door !== "string" ||
+    typeof issue !== "string" ||
+    !DOOR_PARAM_RE.test(door) ||
+    door.includes("..") ||
+    BEARER_PREFIX_RE.test(door) ||
+    !MANDATE_ISSUE_KEY.test(issue)
+  ) {
+    return null;
+  }
+  return canonicalMandateScope(`${SCOPE_PREFIX}${DOOR_SIGNOFF_VERB}?door=${door}&work_ref=linear:${issue}`);
 }
 
 const MandateScope = Schema.String.check(Schema.makeFilter((s: string) => canonicalMandateScope(s) === s, { expected: "canonical sr:us:mandate:{domain}:{action}?{params} scope" }));
@@ -281,7 +316,7 @@ const KNOWN_RECEIPT_SCHEMAS: ReadonlySet<string> = new Set([GATE_RECEIPT_SCHEMA_
 const MAX_GATE_LABEL_LEN = 64;
 
 function parseIsoParts(raw: string): { readonly ms: number; readonly ns: bigint } | null {
-  if (raw.length > 64) return null;
+  if (typeof raw !== "string" || raw.length > 64) return null;
   const m = ISO_TIMESTAMP_RE.exec(raw);
   if (m === null) return null;
   const year = Number(m[1]);
@@ -325,6 +360,92 @@ export function parseTimestampMs(raw: string): number | null {
  */
 export function parseTimestampNs(raw: string): bigint | null {
   return parseIsoParts(raw)?.ns ?? null;
+}
+
+/**
+ * Whether an instant `at` falls at or after an org's `cutover` instant (strict explicit-timezone
+ * ISO-8601 UTC epoch ns). Returns `false` when `cutover` is absent; fails closed (`true`) when
+ * `cutover` is set and either `at` or `cutover` does not parse.
+ */
+export function isAtOrAfterCutover(at: string, cutover: string | undefined): boolean {
+  if (cutover === undefined) return false;
+  const atNs = parseTimestampNs(at);
+  const cutNs = parseTimestampNs(cutover);
+  return atNs === null || cutNs === null || atNs >= cutNs;
+}
+
+/**
+ * Whether `receipt` is a server-stamped `gate-receipt@v3` carrying a structurally valid
+ * `MandateStamp` matching canonical `expected.scope` (and `expected.issue` when supplied, plus
+ * direct-root `id === root_id` when `expected.directRootOnly` is true). Fails closed on null/non-object
+ * receipts or stamps, non-canonical expected scopes, issue mismatch, non-string or inherited fields,
+ * malformed stamp fields, or scope mismatch.
+ */
+export function hasValidMandateStamp(
+  receipt: GateReceipt,
+  expected: {
+    readonly scope: string | null;
+    readonly issue?: string | undefined;
+    readonly directRootOnly?: boolean | undefined;
+  },
+): boolean {
+  if (typeof receipt !== "object" || receipt === null || receipt.schema !== GATE_RECEIPT_SCHEMA_V3) return false;
+  if (typeof expected.scope !== "string" || canonicalMandateScope(expected.scope) !== expected.scope) return false;
+  if (expected.issue !== undefined && receipt.issue !== expected.issue) return false;
+  const raw = receipt.mandate as unknown;
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return false;
+  const m = raw as Record<string, unknown>;
+  const id = Object.hasOwn(m, "id") ? m.id : undefined;
+  const useId = Object.hasOwn(m, "use_id") ? m.use_id : undefined;
+  const rootId = Object.hasOwn(m, "root_id") ? m.root_id : undefined;
+  const scope = Object.hasOwn(m, "scope") ? m.scope : undefined;
+  const chainDigest = Object.hasOwn(m, "chain_digest") ? m.chain_digest : undefined;
+  const attestation = Object.hasOwn(m, "attestation") ? m.attestation : undefined;
+  if (
+    typeof id !== "string" ||
+    typeof useId !== "string" ||
+    typeof rootId !== "string" ||
+    typeof scope !== "string" ||
+    typeof chainDigest !== "string" ||
+    typeof attestation !== "string"
+  ) {
+    return false;
+  }
+  if (
+    !MANDATE_ID_RE.test(id) ||
+    !MANDATE_ID_RE.test(useId) ||
+    !MANDATE_ID_RE.test(rootId) ||
+    !MANDATE_DIGEST_RE.test(chainDigest) ||
+    attestation.length > MANDATE_ATTESTATION_MAX_LENGTH ||
+    !MANDATE_ATTESTATION_RE.test(attestation)
+  ) {
+    return false;
+  }
+  if (expected.directRootOnly === true && id !== rootId) return false;
+  return scope === expected.scope;
+}
+
+/** Whether `receipt` is a `SKIPPED` receipt carrying a server-stamped v3 `gate:skip` `MandateStamp` matching `(receipt.gate, expectedIssue ?? receipt.issue)`. */
+export function hasValidSkipMandateStamp(receipt: GateReceipt, expectedIssue?: string): boolean {
+  if (typeof receipt !== "object" || receipt === null || receipt.verdict !== "SKIPPED") return false;
+  const issue = expectedIssue ?? receipt.issue;
+  return hasValidMandateStamp(receipt, { scope: gateSkipScope(receipt.gate, issue), issue });
+}
+
+/** Whether `receipt` is a `PASS`/`AMENDED` receipt carrying a server-stamped v3 `door:signoff` `MandateStamp` matching `(door, expectedIssue ?? receipt.issue)`. */
+export function hasValidDoorSignoffStamp(
+  receipt: GateReceipt,
+  door: string,
+  expectedIssue?: string,
+  opts?: { readonly directRootOnly?: boolean | undefined },
+): boolean {
+  if (typeof receipt !== "object" || receipt === null || (receipt.verdict !== "PASS" && receipt.verdict !== "AMENDED")) return false;
+  const issue = expectedIssue ?? receipt.issue;
+  return hasValidMandateStamp(receipt, {
+    scope: doorSignoffScope(door, issue),
+    issue,
+    directRootOnly: opts?.directRootOnly,
+  });
 }
 
 /** A structured listing row whose `createdAt` parsed to UTC epoch ms/ns and whose payload decoded as a receipt. */

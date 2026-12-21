@@ -52,9 +52,11 @@ import {
   type GateUserImpact,
   type GateVerdict,
   effortMeets,
+  hasValidMandateStamp,
   INLINE_MAX_BYTES,
   independenceFailure,
   ISSUE_KEY,
+  isAtOrAfterCutover,
   isGateReviewReportEvidence,
   isBlankGrant,
   isHumanGrant,
@@ -229,6 +231,8 @@ export interface KnownActorsOptions {
   readonly requiredEffort?: GateReviewEffort | undefined;
   /** When supplied, prior review-report receipts vouch into `reviewed` and `endorsed` only if `target.repo` matches (case-insensitive). */
   readonly expectedRepo?: string | undefined;
+  /** When supplied, a passing receipt vouches into `humans` only when this predicate admits it (e.g. pre-cutover check). */
+  readonly humanGrantAllowed?: ((receipt: GateReceipt) => boolean) | undefined;
 }
 
 const repoMatchesExpected = (reportRepo: string, expectedRepo: string | undefined): boolean =>
@@ -264,7 +268,10 @@ export function knownActors(
         (opts?.reviewSkills === undefined || opts.reviewSkills.includes(report.reviewer.skill.name)) &&
         (opts?.requiredEffort === undefined || effortMeets(report.effort, opts.requiredEffort)),
     );
-    const humanAuth = r.verdict === "PASS" || r.verdict === "AMENDED" ? r.authorized : undefined;
+    const humanAuth =
+      (r.verdict === "PASS" || r.verdict === "AMENDED") && (opts?.humanGrantAllowed === undefined || opts.humanGrantAllowed(r))
+        ? r.authorized
+        : undefined;
     const v = vouchedBy(r.actor, humanAuth, eligibleReports, r.actor_info);
     reviewed.push(...v.reviewed);
     humans.push(...v.humans);
@@ -272,13 +279,12 @@ export function knownActors(
       r.gate === gate &&
       r.schema === GATE_RECEIPT_SCHEMA_V3 &&
       (r.verdict === "PASS" || r.verdict === "AMENDED") &&
-      r.mandate !== undefined &&
-      r.mandate.id === r.mandate.root_id
+      r.mandate !== undefined
     ) {
       for (const report of repoBoundReports) {
         if (reviewReceiptBindingFailure(report, r) !== null || independenceFailure(report) !== null) continue;
         for (const f of report.findings) {
-          if (f.status === "refuted" && reviewEndorseScope(f.id, issue) === r.mandate.scope) {
+          if (f.status === "refuted" && hasValidMandateStamp(r, { scope: reviewEndorseScope(f.id, issue), issue, directRootOnly: true })) {
             endorsed.push({ finding: f, issue, stamp: r.mandate });
           }
         }
@@ -345,6 +351,7 @@ const NO_PROSE = "";
 
 interface PriorListing {
   readonly receipts: GateReceipt[];
+  readonly receiptAt: ReadonlyMap<GateReceipt, string>;
   readonly mandateActive?: boolean | undefined;
   readonly proseCutoverAt?: string | undefined;
 }
@@ -353,13 +360,15 @@ interface PriorListing {
 async function priorReceipts(run: WriteRun, issue: string): Promise<PriorListing> {
   const listing = unwrap(await timedStep(run, "the gateway receipt listing", () => retryRateLimited(() => listReceipts(run.ep, issue), run.retry)));
   if (listing.invalid > 0) run.progress?.(`WARN ${listing.invalid} comment(s) on ${issue} carry a gate-receipt marker that does not decode; ignored`);
-  const dated: { readonly receipt: GateReceipt; readonly atNs: bigint; readonly idx: number }[] = [];
+  const dated: { readonly receipt: GateReceipt; readonly at: string; readonly atNs: bigint; readonly idx: number }[] = [];
   for (const [idx, c] of listing.receipts.entries()) {
     const d = unwrap(decodeListedReceipt(c, issue));
-    if (d.receipt.issue === issue) dated.push({ receipt: d.receipt, atNs: d.atNs, idx });
+    if (d.receipt.issue === issue) dated.push({ receipt: d.receipt, at: d.at, atNs: d.atNs, idx });
   }
   dated.sort((a, b) => (a.atNs < b.atNs ? -1 : a.atNs > b.atNs ? 1 : a.idx - b.idx));
-  return { receipts: dated.map((d) => d.receipt), mandateActive: listing.mandateActive, proseCutoverAt: listing.proseCutoverAt };
+  const receiptAt = new Map<GateReceipt, string>();
+  for (const d of dated) receiptAt.set(d.receipt, d.at);
+  return { receipts: dated.map((d) => d.receipt), receiptAt, mandateActive: listing.mandateActive, proseCutoverAt: listing.proseCutoverAt };
 }
 
 /** Local metadata for a `review:endorse` mandate accompanying `gate record --review-report`. */
@@ -476,18 +485,27 @@ export async function recordGate(run: WriteRun, input: RecordInput): Promise<Rec
   let verdict: GateVerdict | undefined = input.verdict;
   if (derive || endorsement !== undefined) {
     const prior = await loadPrior();
-    const mandateEnforced = prior.mandateActive === true || prior.proseCutoverAt !== undefined;
+    const serverPastCutover = [...prior.receiptAt.values()].some((at) => isAtOrAfterCutover(at, prior.proseCutoverAt));
+    const mandateEnforced = prior.mandateActive === true || isAtOrAfterCutover(run.now.toISOString(), prior.proseCutoverAt) || serverPastCutover;
     const recordingActor = { actor: input.actor, actor_info: input.actorInfo };
+    const humanGrantAllowed =
+      prior.proseCutoverAt === undefined
+        ? undefined
+        : (rcpt: GateReceipt) => {
+            const at = prior.receiptAt.get(rcpt);
+            return at !== undefined && !isAtOrAfterCutover(at, prior.proseCutoverAt);
+          };
     const baseKnown = knownActors(
       input.issue,
       input.gate,
       prior.receipts,
       vouchedBy(
         input.actor,
-        input.verdict === "BLOCKING" || input.verdict === "SKIPPED" ? undefined : authorized,
+        mandateEnforced || input.verdict === "BLOCKING" || input.verdict === "SKIPPED" ? undefined : authorized,
         reports.map((e) => e.report),
         input.actorInfo,
       ),
+      { humanGrantAllowed },
     );
     if (endorsement !== undefined && endorsement.mode === "env") {
       // Do not validate or spend an ambient ERIS_MANDATE when the refutation already holds under the

@@ -57,6 +57,8 @@ export interface KnownActorsOptions {
     readonly requiredEffort?: GateReviewEffort | undefined;
     /** When supplied, prior review-report receipts vouch into `reviewed` and `endorsed` only if `target.repo` matches (case-insensitive). */
     readonly expectedRepo?: string | undefined;
+    /** When supplied, a passing receipt vouches into `humans` only when this predicate admits it (e.g. pre-cutover check). */
+    readonly humanGrantAllowed?: ((receipt: GateReceipt) => boolean) | undefined;
 }
 /**
  * The actors `issue`'s receipts vouch for on `gate`: each digest-verified review-report's reviewer,

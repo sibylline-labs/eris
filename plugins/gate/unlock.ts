@@ -77,6 +77,7 @@ import {
   type GatesEndpoint,
   GUARDED_CLASSES,
   decodeListedReceipt,
+  doorSignoffScope,
   invalidDoctrine,
   isBlankGrant,
   isGateReviewReportEvidence,
@@ -97,7 +98,7 @@ import {
   unlockReviewGates,
 } from "eris/gates-contract";
 import { targetChanges } from "./burden";
-import { type CheckInput, type Checking, humanGrantGap, type Judged, type Latest, readListing, receiptsOfListing, recordedBytes, statusOf } from "./check";
+import { type CheckInput, type Checking, humanGrantGap, type Judged, type Latest, listingReceiptsWithAt, readListing, recordedBytes, statusOf } from "./check";
 import { precondition, stop, unwrap } from "./failure";
 import { effectiveClass } from "./floor";
 import { changedPaths, type CommitBound, commitBoundToHead, type Git, mergeBase, ok, originSlug, repoRoot, revParse, run, shellQuote, untrackedFiles } from "./git";
@@ -656,6 +657,7 @@ export async function humanSignoff(
   const listing = unwrap(await retryRateLimited(() => listReceipts(input.ep, issue), input.readRetry));
   const l = latestByGate(issue, listing.receipts).get(gate);
   if (l === undefined) return { why: "missing" };
+  const { receipts: issueReceipts, receiptAt } = listingReceiptsWithAt(listing.receipts, issue);
   const atHead: CheckInput["head"] | undefined =
     input.head === undefined ? undefined : { headSha: input.head.headSha, headSource: "--head-sha", base: input.head.base };
   const judged = await statusOf(
@@ -666,7 +668,8 @@ export async function humanSignoff(
         cwd: input.cwd,
         issue,
         reviews: input.reviews,
-        issueReceipts: receiptsOfListing(listing.receipts, issue),
+        issueReceipts,
+        receiptAt,
         mandateActive: listing.mandateActive,
         proseCutoverAt: listing.proseCutoverAt,
         ...(atHead !== undefined ? { head: atHead } : {}),
@@ -678,7 +681,11 @@ export async function humanSignoff(
     l,
     null,
   );
-  let why = humanGrantGap(l, judged.status);
+  let why = humanGrantGap(l, judged.status, {
+    issue,
+    expectedScope: doorSignoffScope(gate, issue),
+    proseCutoverAt: listing.proseCutoverAt,
+  });
   if (why === null && input.head !== undefined) {
     const top = await repoRoot(input.g, input.cwd);
     if (top === null) return { why: `stale-head (${input.cwd} is not inside a git checkout)` };
@@ -795,13 +802,18 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
   const skills: NonNullable<Checking["skills"]> = {};
   // A review report counts only under a review skill the merge-base registry names, never one the PR registers.
   const reviewSkills = Object.keys(baseRegistry?.review_skills ?? {}).sort();
-  const issueReceipts = receiptsOfListing(listing.receipts, input.issue);
+  const { receipts: issueReceipts, receiptAt: issueReceiptAt } = listingReceiptsWithAt(listing.receipts, input.issue);
   const atHead: CheckInput["head"] = { headSha: head, headSource: "--head-sha", base: input.base, repo: expectedRepo };
   const judgeOn = (
     issue: string,
     at?: CheckInput["head"],
     requiredEffort?: GateReviewEffort,
-    extra?: { readonly issueReceipts?: ReadonlyArray<GateReceipt>; readonly mandateActive?: boolean | undefined; readonly proseCutoverAt?: string | undefined },
+    extra?: {
+      readonly issueReceipts?: ReadonlyArray<GateReceipt>;
+      readonly receiptAt?: ReadonlyMap<GateReceipt, string> | undefined;
+      readonly mandateActive?: boolean | undefined;
+      readonly proseCutoverAt?: string | undefined;
+    },
   ): Checking => ({
     input: {
       ep: input.ep,
@@ -815,7 +827,11 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
       proseCutoverAt: extra?.proseCutoverAt ?? listing.proseCutoverAt,
       ...(at !== undefined ? { head: at } : {}),
       ...(requiredEffort !== undefined ? { requiredEffort } : {}),
-      ...(extra?.issueReceipts !== undefined ? { issueReceipts: extra.issueReceipts } : issue === input.issue ? { issueReceipts } : {}),
+      ...(extra?.issueReceipts !== undefined
+        ? { issueReceipts: extra.issueReceipts, ...(extra.receiptAt !== undefined ? { receiptAt: extra.receiptAt } : {}) }
+        : issue === input.issue
+          ? { issueReceipts, receiptAt: issueReceiptAt }
+          : {}),
     },
     digests,
     fresh,
@@ -891,7 +907,11 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
       reasons.push(`governance: ${governed.join(", ")} changed in this diff with ${wider.length} wider row(s) (${summary.join("; ")})`);
       const l = latest.get(SURFACE_WIDEN);
       const judged = l === undefined ? undefined : await statusOf(judgeOn(input.issue, atHead), l, null);
-      let gap = humanGrantGap(l, judged?.status ?? "missing");
+      let gap = humanGrantGap(l, judged?.status ?? "missing", {
+        issue: input.issue,
+        expectedScope: doorSignoffScope(SURFACE_WIDEN, input.issue),
+        proseCutoverAt: listing.proseCutoverAt,
+      });
       if (gap === null && l !== undefined) {
         const b = await boundToHead(g, top, l.receipt.artifact, head);
         if (!b.bound) gap = `stale-head (${b.why})`;
@@ -1070,12 +1090,14 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
     const ledger = surface.ledger;
     const audit = latestByGate(ledger, ledgerReceipts).get(AUDIT_GATE);
     const ttl = surface.audit_ttl ?? DEFAULT_AUDIT_TTL;
+    const ledgerDecoded = audit === undefined ? undefined : listingReceiptsWithAt(ledgerReceipts, ledger);
     const judged =
-      audit === undefined
+      audit === undefined || ledgerDecoded === undefined
         ? undefined
         : await statusOf(
             judgeOn(ledger, { repo: expectedRepo }, undefined, {
-              issueReceipts: receiptsOfListing(ledgerReceipts, ledger),
+              issueReceipts: ledgerDecoded.receipts,
+              receiptAt: ledgerDecoded.receiptAt,
               mandateActive: ledgerListing?.mandateActive,
               proseCutoverAt: ledgerListing?.proseCutoverAt,
             }),
@@ -1194,7 +1216,11 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
 
   const signoff = latest.get(DOOR_SIGNOFF);
   const signed = signoff === undefined ? undefined : await statusOf(judgeOn(input.issue, atHead), signoff, read);
-  const grant = humanGrantGap(signoff, signed?.status ?? "missing");
+  const grant = humanGrantGap(signoff, signed?.status ?? "missing", {
+    issue: input.issue,
+    expectedScope: doorSignoffScope(input.action, input.issue),
+    proseCutoverAt: listing.proseCutoverAt,
+  });
   let held: { readonly status: string; readonly why?: string | undefined } = { status: grant ?? "pass", ...(grant === null ? {} : { why: signed?.why }) };
   if (grant === null && signoff !== undefined) {
     const b = await boundToHead(g, top, signoff.receipt.artifact, head);
