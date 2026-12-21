@@ -141,7 +141,7 @@ export interface ImpactVerdict {
 /** Hold an issue's class and declared doors to what its change computes to. `classed` are the receipts that state a class. */
 export function judgeImpact(impact: ChangeImpact, cls: UClass | undefined, classed: ReadonlyArray<GateReceipt>, receipts: ReadonlyArray<GateReceipt>): ImpactVerdict {
   const refused = impact.refusals.map((r) => `refused: ${oneLine(r)}`);
-  const granted = classed.some((r) => r.user_impact === cls && isHumanGrant(r.authorized));
+  const granted = classed.some((r) => (r.verdict === "PASS" || r.verdict === "AMENDED") && r.user_impact === cls && isHumanGrant(r.authorized));
   const floor = impact.floor;
   const under = cls !== undefined && floor !== undefined && below(cls, floor) && !granted;
   const named = declaredIngress(receipts);

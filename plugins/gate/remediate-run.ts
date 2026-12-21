@@ -83,6 +83,15 @@ export interface PlanRoundOptions {
   readonly runtimeDefaultExplicit?: boolean | undefined;
 }
 
+function governingMax(effMax: number, state: RemediationState): number {
+  let max = effMax;
+  for (const r of state.rounds.slice(1)) {
+    const m = r.launch?.record.max_rounds;
+    if (m !== undefined && Number.isSafeInteger(m) && m >= 1 && m < max) max = m;
+  }
+  return max;
+}
+
 /** What `gate remediate` does next (pure): the bound is enforced here, before anything spawns. */
 export function planRound(
   eff: GateEffectiveRemediate | undefined,
@@ -92,17 +101,18 @@ export function planRound(
 ): RoundPlan {
   if (eff === undefined) return { kind: "off", why: "the active posture has no remediate block" };
   if (!eff.on.includes(trigger)) return { kind: "off", why: `the active posture's remediate.on is ${eff.on.join(",")}, not ${trigger}` };
-  if (handOffStands(state)) return { kind: "handed-off", max: eff.max_rounds, comment: state.handOff!.comment };
+  const max = governingMax(eff.max_rounds, state);
+  if (handOffStands(state)) return { kind: "handed-off", max, comment: state.handOff!.comment };
   if (humanCleared(state)) return { kind: "off", why: `a human signed off the remediation hand-off (${state.handOff!.cleared})` };
   const launched = state.rounds.length - 1;
   const last = state.rounds[launched]!;
-  if (!answered(last)) return { kind: "pending", n: launched, max: eff.max_rounds, session: last.launch!.record.session };
+  if (!answered(last)) return { kind: "pending", n: launched, max, session: last.launch!.record.session };
   const report = latestReport(state);
   if (report === undefined) return { kind: "nothing", why: "no review-report@1 on the issue names the findings to fix" };
   const findings = openFindings(report.report);
   if (findings.length === 0) return { kind: "nothing", why: `the latest review report (${report.comment}) has no open blocking or major finding` };
   const n = launched + 1;
-  if (n > eff.max_rounds) return { kind: "exhausted", max: eff.max_rounds, report };
+  if (n > max) return { kind: "exhausted", max, report };
   const chosen = n === 1 ? eff.runtime.default : eff.runtime.escalate;
   const fallback =
     n === 1 &&
@@ -113,7 +123,7 @@ export function planRound(
   return {
     kind: "launch",
     n,
-    max: eff.max_rounds,
+    max,
     runtime: fallback ? "claude" : chosen,
     ...(fallback ? { fallbackFrom: chosen } : {}),
     report,

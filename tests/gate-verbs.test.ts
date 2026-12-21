@@ -1190,6 +1190,28 @@ describe("a build that computes the change's impact", () => {
     expect({ code: granted.code, out: granted.out }).toEqual({ code: 0, out: `final-gates\tpass\tPASS\n@impact\tpass\tU1\n@floor\tpass\tU0\n@door\t${AUTO}\tU0\n@asks\tclear\t0\n` });
   });
 
+  // admits: integration: a human grant on a BLOCKING or SKIPPED receipt must never waive a computed user-impact floor in judgeImpact, whereas AMENDED (like PASS) does; observed at @impact, @floor, and exit code.
+  it("accepts human floor grants in judgeImpact only from PASS or AMENDED receipts, never BLOCKING or SKIPPED", async () => {
+    const defaults = impact({ floor: "U1", reason: `${DOOR} reaches api` });
+    const art = { _tag: "file", path: artifactFile(), sha256: sha256Hex("plan") };
+
+    put(receipt({ gate: "understand-scope", verdict: "PASS", user_impact: "U0", artifact: art }));
+    put(receipt({ gate: "plan-review", verdict: "SKIPPED", user_impact: "U0", authorized: "Ada asked: skip plan-review", reason: "not needed here", artifact: art }));
+    put(receipt({ gate: "other-gate", verdict: "BLOCKING", user_impact: "U0", authorized: "Ada asked: record failure", artifact: art }));
+    put(receipt({ gate: "final-gates", verdict: "PASS", artifact: art }));
+
+    const blocked = await check("final-gates", defaults);
+    expect(blocked.code).toBe(3);
+    expect(blocked.out).toContain("@impact\tbelow\tU1\nrevert-path\tmissing\t-\n@floor\tunmet\tU1\n");
+
+    put(receipt({ gate: "final-gates", verdict: "AMENDED", user_impact: "U0", authorized: "Ada asked: lower to U0", artifact: art }));
+    const amended = await check("final-gates", defaults);
+    expect({ code: amended.code, out: amended.out }).toEqual({
+      code: 0,
+      out: `final-gates\tpass\tAMENDED\n@impact\tpass\tU1\n@floor\tpass\tU0\n@door\t${AUTO}\tU0\n@asks\tclear\t0\n`,
+    });
+  });
+
   // admits: integration: the diff that added a door is gone once it merges, so the door must ride the final-gates receipt for deployed to owe its first contact, and must never hold the merge itself; observed at the recorded evidence, both checks' rows and the exit codes.
   it("owes first-contact at deployed for an added door, and only defers it before the merge", async () => {
     const adds = impact({ floor: "U0", ingress: [DOOR] });

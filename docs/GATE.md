@@ -482,7 +482,8 @@ receipt on it. Its `remediate-round` evidence item holds the round as JSON
 every round's report (comment, head, reviewer, author, open findings), and
 records a `remediate` `BLOCKING` receipt on it. Only a later `remediate` `PASS`
 with a non-doctrine `--authorized` grant clears it: a bare or doctrine-granted
-`PASS`, or a later launch receipt, leaves it standing. One caller at a time holds
+`PASS`, or a later launch receipt, leaves it standing, and any subsequent
+`remediate` `BLOCKING` opens a new uncleared hand-off. One caller at a time holds
 `<git-common-dir>/eris/remediate-<KEY>.lock` from planning to recording, so two
 callers in one clone never launch one round twice. A lock older than 10 minutes
 is taken over. A round whose launch returned a session is always recorded, with
@@ -494,6 +495,12 @@ When the issue has any `remediate` receipt, `eris gate check` prints
 `@remediate <ok|pending|violated|hand-off> round <n>/<max>`. `violated` and
 `hand-off` fail the check. `violated` means one of these:
 
+- a receipt carries an unparseable `created_at` timestamp or an invalid
+  `remediate-round` record (`round` must be a positive integer and `max_rounds`
+  an integer in `1..5`);
+- the number of launches (or a launch's declared `round`) exceeds the governing
+  `max_rounds` cap (the minimum `max_rounds` across launches; a later launch
+  cannot raise it);
 - a round's reviewer authored this or an earlier round;
 - a round's reviewer already reviewed an earlier round;
 - a round's author is round 0's author (the remediator must be someone else);

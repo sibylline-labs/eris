@@ -489,4 +489,40 @@ describe("eris gate remediate", () => {
       fallbackFrom: undefined,
     });
   });
+
+  // admits: algorithmic: planRound must enforce the governing max_rounds from prior launches when doctrine raises max_rounds, and return handed-off on a re-opened BLOCKING after an earlier human clear.
+  it("enforces prior launch governing max_rounds and re-opened BLOCKING hand-offs in planRound", () => {
+    const launchRec = (round: number, max_rounds: number, h: string, session: string) => ({
+      schema: "gate-receipt@v2",
+      gate: "remediate",
+      issue: ISSUE,
+      verdict: "AMENDED",
+      artifact: { _tag: "file", path: "r.md", sha256: sha256Hex("r") },
+      actor: "session:caller",
+      evidence: [
+        {
+          kind: "text",
+          name: "remediate-round",
+          content: JSON.stringify({ round, max_rounds, loop: "fixer", runtime: "claude", session, head: h, findings: ["finding-1"], report: "c0" }),
+          sha256: "1".repeat(64),
+        },
+      ],
+      recorded_at: "2026-01-01T00:00:00Z",
+    });
+    const effRaised = { on: ["final-gates-fail"] as const, loop: "fixer", runtime: { default: "claude", escalate: "claude" }, max_rounds: 4, scope: "findings-only" as const };
+    const cappedState = stateOf(ISSUE, [
+      { id: "c0", version: "v2", createdAt: "2026-01-01T00:00:00Z", payload: review(head(1), "session:rev1", "session:author", true) },
+      { id: "c1", version: "v2", createdAt: "2026-01-01T00:00:01Z", payload: launchRec(1, 1, head(1), "ses_1") },
+      { id: "c2", version: "v2", createdAt: "2026-01-01T00:00:02Z", payload: review(head(2), "session:rev2", "session:ses_1", true) },
+    ]);
+    expect(planRound(effRaised, cappedState, "final-gates-fail")).toMatchObject({ kind: "exhausted", max: 1 });
+
+    const reopenedState = stateOf(ISSUE, [
+      { id: "c0", version: "v2", createdAt: "2026-01-01T00:00:00Z", payload: review(head(1), "session:rev1", "session:author", true) },
+      { id: "c1", version: "v2", createdAt: "2026-01-01T00:00:01Z", payload: { ...launchRec(1, 2, head(1), "ses_1"), verdict: "BLOCKING", evidence: [] } },
+      { id: "c2", version: "v2", createdAt: "2026-01-01T00:00:02Z", payload: { ...launchRec(1, 2, head(1), "ses_1"), verdict: "PASS", authorized: "alice asked: clear", evidence: [] } },
+      { id: "c3", version: "v2", createdAt: "2026-01-01T00:00:03Z", payload: { ...launchRec(1, 2, head(1), "ses_1"), verdict: "BLOCKING", evidence: [] } },
+    ]);
+    expect(planRound(effRaised, reopenedState, "final-gates-fail")).toEqual({ kind: "handed-off", max: 4, comment: "c3" });
+  });
 });

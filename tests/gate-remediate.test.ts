@@ -202,6 +202,102 @@ describe("remediate: stateOf, independence, and remediateRow (pure)", () => {
     expect(hand?.status).toBe("hand-off");
     expect(hand?.round).toBe("round 1/2");
   });
+
+  // admits: algorithmic: multi-cycle hand-off transitions in stateOf must open a new uncleared handOff when a subsequent remediate BLOCKING arrives after an earlier human clear, and clear it only on a later human-granted PASS.
+  it("tracks subsequent remediate BLOCKING hand-offs after an earlier hand-off was cleared", async () => {
+    const r0 = reviewPayload(report(H0, "session:rev1", "session:author", true));
+    const l1 = launchPayload(roundRec(1, H0, "ses_rem1"));
+    const r1 = reviewPayload(report(H1, "session:rev2", "session:ses_rem1", false));
+    const hand1 = baseReceipt(REMEDIATE_GATE, "BLOCKING", []);
+    const clear1 = baseReceipt(REMEDIATE_GATE, "PASS", [], { authorized: "alice asked: clear round 1" });
+    const hand2 = baseReceipt(REMEDIATE_GATE, "BLOCKING", []);
+    const barePass = baseReceipt(REMEDIATE_GATE, "PASS", []);
+    const doctrinePass = baseReceipt(REMEDIATE_GATE, "PASS", [], { authorized: "doctrine:rapid-prototype" });
+    const clear2 = baseReceipt(REMEDIATE_GATE, "PASS", [], { authorized: "bob asked: clear round 2" });
+
+    const reopened = stateOf(ISSUE, records(r0, l1, r1, hand1, clear1, hand2));
+    expect(handOffStands(reopened)).toBe(true);
+    expect(reopened.handOff).toEqual({ comment: "c5" });
+    const rowReopened = await remediateRow(reopened, noBar);
+    expect(rowReopened).toEqual({ status: "hand-off", round: "round 1/2", why: ["max_rounds reached; a human signs off (c5)"] });
+
+    // Bare or doctrine PASS after the second hand-off must leave it standing.
+    for (const weak of [barePass, doctrinePass]) {
+      const stillBlocked = stateOf(ISSUE, records(r0, l1, r1, hand1, clear1, hand2, weak));
+      expect(handOffStands(stillBlocked)).toBe(true);
+      expect(stillBlocked.handOff).toEqual({ comment: "c5" });
+    }
+
+    // Only a subsequent human-granted PASS clears the second hand-off.
+    const clearedAgain = stateOf(ISSUE, records(r0, l1, r1, hand1, clear1, hand2, clear2));
+    expect(handOffStands(clearedAgain)).toBe(false);
+    expect(clearedAgain.handOff).toEqual({ comment: "c5", cleared: "c6" });
+    expect(await remediateRow(clearedAgain, noBar)).toEqual({ status: "ok", round: "round 1/2", why: [] });
+  });
+
+  // admits: algorithmic: monotone governing max_rounds, positive-integer RoundRecord bounds, invalid-round fail-closed tracking, and launches.length > max_rounds enforcement without a BLOCKING hand-off.
+  it("enforces governing max_rounds without allowing later launches to raise it and fails closed on invalid or over-cap launches", async () => {
+    const H3 = "d".repeat(40);
+    const r0 = reviewPayload(report(H0, "session:rev1", "session:author", true));
+    const l1 = launchPayload(roundRec(1, H0, "ses_rem1", 2));
+    const r1 = reviewPayload(report(H1, "session:rev2", "session:ses_rem1", true));
+    const l2Raised = launchPayload(roundRec(2, H1, "ses_rem2", 5));
+    const r2 = reviewPayload(report(H2, "session:rev3", "session:ses_rem2", true));
+    const l3Raised = launchPayload(roundRec(3, H2, "ses_rem3", 5));
+    const r3 = reviewPayload(report(H3, "session:rev4", "session:ses_rem3", false));
+
+    // Later launch raising max_rounds from 2 -> 5 stays governed by 2.
+    const atCap = await remediateRow(stateOf(ISSUE, records(r0, l1, r1, l2Raised, r2)), noBar);
+    expect(atCap).toEqual({ status: "ok", round: "round 2/2", why: [] });
+
+    // Exceeding governing max_rounds (3 > 2) fails closed even with no BLOCKING hand-off receipt.
+    const overCap = await remediateRow(stateOf(ISSUE, records(r0, l1, r1, l2Raised, r2, l3Raised, r3)), noBar);
+    expect(overCap?.status).toBe("violated");
+    expect(overCap?.round).toBe("round 3/2");
+    expect(overCap?.why).toContain("remediation launches (3) exceeded max_rounds (2)");
+
+    // Monotone tightening (3 -> 1) governs and fails closed when launches exceed the tightened cap.
+    const l1Cap3 = launchPayload(roundRec(1, H0, "ses_rem1", 3));
+    const l2Cap1 = launchPayload(roundRec(2, H1, "ses_rem2", 1));
+    const tightened = await remediateRow(stateOf(ISSUE, records(r0, l1Cap3, r1, l2Cap1, r2)), noBar);
+    expect(tightened?.status).toBe("violated");
+    expect(tightened?.round).toBe("round 2/1");
+
+    // A single launch declaring round > max_rounds fails closed.
+    const overDeclared = await remediateRow(stateOf(ISSUE, records(r0, launchPayload(roundRec(3, H0, "ses_rem1", 2)), r1)), noBar);
+    expect(overDeclared?.status).toBe("violated");
+    expect(overDeclared?.why[0]).toContain("declared round 3 exceeding max_rounds (2)");
+
+    // Non-positive, non-integer, over-cap, or duplicate text remediate-round records fail closed instead of silently reading ok.
+    for (const bad of [
+      { round: 0, max_rounds: 2 },
+      { round: -1, max_rounds: 2 },
+      { round: 1.5, max_rounds: 2 },
+      { round: 1, max_rounds: 0 },
+      { round: 1, max_rounds: -2 },
+      { round: 1, max_rounds: 2.5 },
+      { round: 1, max_rounds: 6 },
+    ]) {
+      const rec = { ...roundRec(1, H0, "ses_rem1"), ...bad };
+      const payload = baseReceipt(REMEDIATE_GATE, "AMENDED", [
+        { kind: "text", name: ROUND_EVIDENCE, content: JSON.stringify(rec), sha256: sha256Hex(JSON.stringify(rec)) },
+      ]);
+      const st = stateOf(ISSUE, records(r0, payload));
+      expect(st.rounds.length).toBe(1);
+      expect(st.invalidRounds).toEqual(["c1"]);
+      const row = await remediateRow(st, noBar);
+      expect(row?.status).toBe("violated");
+      expect(row?.why).toContain("receipt comment c1 has an invalid remediate-round record");
+    }
+
+    const dup = baseReceipt(REMEDIATE_GATE, "AMENDED", [
+      { kind: "text", name: ROUND_EVIDENCE, content: JSON.stringify(roundRec(1, H0, "ses_a", 2)), sha256: "1".repeat(64) },
+      { kind: "text", name: ROUND_EVIDENCE, content: JSON.stringify(roundRec(1, H0, "ses_b", 5)), sha256: "2".repeat(64) },
+    ]);
+    const dupState = stateOf(ISSUE, records(r0, dup));
+    expect(dupState.invalidRounds).toEqual(["c1"]);
+    expect((await remediateRow(dupState, noBar))?.status).toBe("violated");
+  });
 });
 
 // ---- real gitSurfaceBar + CLI seam over loopback HTTP ----

@@ -61,7 +61,7 @@ export interface Round {
 }
 export interface RemediationState {
     readonly rounds: readonly Round[];
-    /** The first `max_rounds` hand-off (a `remediate` BLOCKING), and the human-granted PASS that cleared it, if any. */
+    /** The active (or most recently cleared) `max_rounds` hand-off (a `remediate` BLOCKING), and the human-granted PASS that cleared it, if any. */
     readonly handOff?: {
         readonly comment: string;
         readonly cleared?: string | undefined;
@@ -70,10 +70,12 @@ export interface RemediationState {
     readonly any: boolean;
     /** Sanitized comment ids of records whose `createdAt` failed strict ISO-8601 parsing (fail closed in `remediateRow`). */
     readonly invalidTimestamps?: readonly string[] | undefined;
+    /** Sanitized comment ids of `remediate` AMENDED receipts whose `remediate-round` text evidence failed validation (fail closed in `remediateRow`). */
+    readonly invalidRounds?: readonly string[] | undefined;
 }
 /** The review reports a record's evidence carries, read structurally (works on any receipt version). */
 export declare function reportsOf(payload: unknown): ReviewReportLike[];
-/** A launch receipt's round, or undefined when the receipt is not a launch. */
+/** A launch receipt's round, or undefined when the receipt is not a valid single-round launch. */
 export declare function roundOf(receipt: GateReceipt): RoundRecord | undefined;
 /** Partitions an issue's receipt records (any order) into rounds, oldest first by UTC epoch ns (ties keep listing order); records with unparseable `createdAt` never fold and are flagged fail-closed. */
 export declare function stateOf(issue: string, records: ReadonlyArray<ListedReceipt>): RemediationState;
