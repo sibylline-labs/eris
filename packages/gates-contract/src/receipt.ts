@@ -82,12 +82,18 @@ export const GateActor = Schema.Struct({
 });
 export type GateActor = typeof GateActor.Type;
 
+/** A full 40-character hexadecimal git commit SHA (case-insensitive to match stored records and `commitBoundToHead`). */
+export const GIT_COMMIT_SHA = /^[0-9a-f]{40}$/i;
+const GitCommitSha = Schema.String.check(
+  Schema.isPattern(GIT_COMMIT_SHA, { expected: "a 40-character hexadecimal git commit SHA" }),
+);
+
 /** What the gate judged: a file in a git repo at a ref, located by the repo's origin slug. */
 export const GateGitArtifact = Schema.TaggedStruct("git", {
   repo: Schema.String,
   ref: Schema.String,
   /** The 40-hex commit on `origin` whose tree holds `path` at `sha256`; absent on older records. */
-  commit: Schema.optionalKey(Schema.String),
+  commit: Schema.optionalKey(GitCommitSha),
   path: Schema.String,
   sha256: Schema.String,
   copy: Schema.optionalKey(GateArtifactCopy),
@@ -491,7 +497,7 @@ export function hasValidLowerImpactStamp(
   });
 }
 
-/** Whether `receipt` is a `PASS`/`AMENDED` receipt carrying a server-stamped v3 `door:signoff` `MandateStamp` matching `(door, expectedIssue ?? receipt.issue)`. */
+/** Whether `receipt` is a `PASS`/`AMENDED` receipt carrying a server-stamped v3 `door:signoff` `MandateStamp` matching `(door, expectedIssue ?? receipt.issue)` (requiring direct human passkey root `id === root_id` by default). */
 export function hasValidDoorSignoffStamp(
   receipt: GateReceipt,
   door: string,
@@ -506,7 +512,7 @@ export function hasValidDoorSignoffStamp(
   return hasValidMandateStamp(receipt, {
     scope: doorSignoffScope(door, issue),
     issue,
-    directRootOnly: opts?.directRootOnly,
+    directRootOnly: opts?.directRootOnly ?? true,
   });
 }
 

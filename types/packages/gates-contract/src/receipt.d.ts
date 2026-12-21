@@ -73,6 +73,8 @@ export declare const GateActor: Schema.Struct<{
     readonly launched_by: Schema.optionalKey<Schema.String>;
 }>;
 export type GateActor = typeof GateActor.Type;
+/** A full 40-character hexadecimal git commit SHA (case-insensitive to match stored records and `commitBoundToHead`). */
+export declare const GIT_COMMIT_SHA: RegExp;
 /** What the gate judged: a file in a git repo at a ref, located by the repo's origin slug. */
 export declare const GateGitArtifact: Schema.TaggedStruct<"git", {
     readonly repo: Schema.String;
@@ -559,7 +561,7 @@ export declare function hasValidSkipMandateStamp(receipt: GateReceipt, expectedI
 export declare function hasValidLowerImpactStamp(receipt: GateReceipt, impact: GateUserImpact, expectedIssue?: string, opts?: {
     readonly directRootOnly?: boolean | undefined;
 }): boolean;
-/** Whether `receipt` is a `PASS`/`AMENDED` receipt carrying a server-stamped v3 `door:signoff` `MandateStamp` matching `(door, expectedIssue ?? receipt.issue)`. */
+/** Whether `receipt` is a `PASS`/`AMENDED` receipt carrying a server-stamped v3 `door:signoff` `MandateStamp` matching `(door, expectedIssue ?? receipt.issue)` (requiring direct human passkey root `id === root_id` by default). */
 export declare function hasValidDoorSignoffStamp(receipt: GateReceipt, door: string, expectedIssue?: string, opts?: {
     readonly directRootOnly?: boolean | undefined;
 }): boolean;

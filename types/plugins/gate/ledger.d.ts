@@ -52,12 +52,19 @@ export interface AnnouncedSurface {
     /** The store's timestamp of the ledger's `audit-surfaces` baseline: the budget counts from it. */
     readonly baselineAt: string;
 }
+/** A surface whose kill-switch lock must be re-read during announcement without spending its budget (e.g. `reachOnly` or `governedSurfaces`). */
+export interface LockCheckSurface {
+    readonly name: string;
+    readonly ledger: string;
+}
 export interface AnnounceInput {
     readonly ep: GatesEndpoint;
     readonly action: UnlockAction;
     readonly issue: string;
     readonly head: string;
     readonly surfaces: ReadonlyArray<AnnouncedSurface>;
+    /** Additional surfaces with ledgers (e.g. reach-only or governed surfaces) whose locks must be re-read before writing and before returning `recorded`, without spending their budget. */
+    readonly lockSurfaces?: ReadonlyArray<LockCheckSurface> | undefined;
     /** Every bar gate that passed, with the latest receipt that passed it. */
     readonly bar: ReadonlyArray<{
         readonly gate: string;
@@ -98,11 +105,13 @@ export type Announced = {
     readonly partial?: true | undefined;
 };
 /**
- * Records the announcement of an unlocked action. Re-reads each distinct ledger before writing:
+ * Records the announcement of an unlocked action. Re-reads each distinct ledger (including any
+ * additional `lockSurfaces` such as reach-only or governed surfaces with ledgers) before writing:
  * a lock recorded since the decision was read turns it into `locked`, undecodable structured rows
  * on open ledgers fail closed (`gate-contract-mismatch`), and a change budget exhausted on any
  * unannounced surface turns it into `budget-exhausted` before anything is written. After each
  * ledger write the cached listing is refreshed so surfaces sharing a ledger never act on stale
- * data, and a concurrent overshoot is still warned.
+ * data, additional `lockSurfaces` are re-read after writes before returning `recorded`, and a
+ * concurrent overshoot is still warned.
  */
 export declare function announceUnlocked(input: AnnounceInput): Promise<Announced>;

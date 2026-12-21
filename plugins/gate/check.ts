@@ -110,7 +110,7 @@ import { frontendTouch } from "./frontend";
 import { DEPLOYED, FIRST_CONTACT, PARITY, shapeGap } from "./shape";
 import { commitBoundToHead, type Git, ok, originSlug, repoRoot, revParse, run } from "./git";
 import type { GateDefaults, GateReviews, PulledTree } from "./index";
-import { activeReplaces, declaredIngress, judgeImpact, undeclaredReplaces } from "./impact";
+import { activeReplaces, anyDeclaredIngress, judgeImpact, undeclaredReplaces } from "./impact";
 import { BLEED_REDUCING, type DoorLadder, DOOR_SIGNOFF, doorRung, RUNG_MEANS } from "./ladder";
 import { knownActors, skipGate, validateTarget } from "./record";
 import { gitSurfaceBar, remediateRow, stateOf, type SurfaceBar } from "./remediate";
@@ -676,6 +676,22 @@ export function humanGrantGap(latest: Latest | undefined, status: GateStatus, op
 }
 
 /**
+ * Door-binding check for an R0 (`human-before`) `door-signoff` receipt in `checkGates`:
+ * - a server-stamped v3 `door:signoff` mandate stamp is already cryptographically bound to `door`
+ *   via `mandate.scope === doorSignoffScope(door, issue)` (verified by `humanGrantGap`);
+ * - a pre-cutover un-stamped prose `door-signoff` must carry an exact `door: <door>` text evidence
+ *   line (matching `checkUnlock`), so a sign-off for another action or class cannot satisfy this R0 door.
+ */
+function r0SignoffDoorGap(receipt: GateReceipt, door: string): string | null {
+  if (receipt.schema === GATE_RECEIPT_SCHEMA_V3 && receipt.mandate !== undefined) return null;
+  const expected = `door: ${door}`;
+  const hasDoor = receipt.evidence.some(
+    (e) => e.kind === "text" && "content" in e && e.content.split(/\r?\n/).includes(expected),
+  );
+  return hasDoor ? null : `does not sign ${door} (no '${expected}' evidence line)`;
+}
+
+/**
  * Head-binding check for an R0 (`human-before`) `door-signoff` receipt in `checkGates`:
  * - when explicit `--head-sha` is supplied, requires a committed `git` artifact bound to `--head-sha`
  *   (matching `checkUnlock`: `file` artifacts, missing commits, repo mismatches, or code commits after
@@ -827,7 +843,7 @@ const CHECK_FIX =
   "asks: an open blocking ask holds the terminal gate: answer it or withdraw it;\n" +
   "  only a human withdraws a one-way ask. Answers are read live, so re-run check once it is answered.\n" +
   "door R0: a human signs off before the run closes: 'eris gate record door-signoff --issue <KEY> --verdict PASS\n" +
-  "  --artifact <plan> --authorized \"<name> asked: <request>\"' (a doctrine: grant never signs a door; past the org's\n" +
+  "  --artifact <plan> --evidence \"door: <door>\" --authorized \"<name> asked: <request>\"' (a doctrine: grant never signs a door; past the org's\n" +
   "  prose cutover, requires a server-stamped v3 door:signoff mandate stamp for the door and issue; when --head-sha is\n" +
   "  supplied or a committed git artifact is checked in its own checkout, the sign-off commit must be bound to the head).";
 
@@ -934,8 +950,8 @@ export async function checkGates(input: CheckInput): Promise<void> {
   const posture = input.applyModes === true ? active : undefined;
   const finalChecked = input.gates.includes("final-gates");
 
-  const issueList = c.input.issueReceipts ?? [];
-  const parityOwed = activeReplaces(issueList, c.input.receiptAt).size > 0;
+  const issueList = (c.input.issueReceipts ?? []).filter((r) => r.issue === input.issue);
+  const parityOwed = activeReplaces(issueList, c.input.receiptAt ?? new Map(), { issue: input.issue }).size > 0;
   const failing: string[] = [];
   const carried: GateEvidence[] = [];
   const owed: { gate: string; kinds: EvidenceKind[]; lacking: EvidenceKind[] }[] = [];
@@ -1069,7 +1085,7 @@ export async function checkGates(input: CheckInput): Promise<void> {
 
   // Keyed on the gate the caller checks, not on whether a deploy happened: the fix for a rejected
   // delivery, or a second change on a live issue, must also merge before it can record a good one.
-  const ingress = declaredIngress(c.input.issueReceipts ?? []).size > 0;
+  const ingress = anyDeclaredIngress(issueList, { issue: input.issue }).size > 0;
   if (ingress && (contactOwed || floorChecked)) {
     const contact = latest.get(FIRST_CONTACT);
     const judged = await statusOf(c, contact, doctrine);
@@ -1106,12 +1122,12 @@ export async function checkGates(input: CheckInput): Promise<void> {
     const impact =
       change === null
         ? undefined
-        : judgeImpact(change, claimed, issueList, issueList, c.input.receiptAt, { issue: input.issue, proseCutoverAt });
+        : judgeImpact(change, claimed, issueList, issueList, c.input.receiptAt ?? new Map(), { issue: input.issue, proseCutoverAt });
     if (change !== null && impact !== undefined) {
       input.out(`@impact\t${impact.status}\t${change.floor ?? "-"}`);
       failing.push(...impact.failing);
     }
-    const undeclaredParity = change === null ? [] : undeclaredReplaces(change, issueList, c.input.receiptAt);
+    const undeclaredParity = change === null ? [] : undeclaredReplaces(change, issueList, c.input.receiptAt ?? new Map(), { issue: input.issue });
     if (undeclaredParity.length > 0) {
       input.out(`@parity\tundeclared\t${undeclaredParity.join(",")}`);
       failing.push(`@parity undeclared: the change replaces target(s) no receipt declares: ${undeclaredParity.join(", ")}`);
@@ -1189,13 +1205,16 @@ export async function checkGates(input: CheckInput): Promise<void> {
             expectedScope: doorSignoffScope(d.door, input.issue),
             proseCutoverAt,
           });
-          const headGap = why === null && signoff !== undefined ? await r0SignoffHeadGap(c, signoff) : null;
+          const doorGap = why === null && signoff !== undefined ? r0SignoffDoorGap(signoff.receipt, d.door) : null;
+          const headGap = why === null && doorGap === null && signoff !== undefined ? await r0SignoffHeadGap(c, signoff) : null;
           if (why !== null) {
             const need =
               why === "prose-grant-retired" || why === "mandate-scope-mismatch"
                 ? `a v3 door:signoff mandate stamp for ${d.door}`
                 : "a human --authorized grant";
             failing.push(`door R0 (${d.door}): no passing ${DOOR_SIGNOFF} receipt with ${need} (${why})`);
+          } else if (doorGap !== null) {
+            failing.push(`door R0 (${d.door}): ${DOOR_SIGNOFF} receipt ${doorGap}`);
           } else if (headGap !== null) {
             failing.push(`door R0 (${d.door}): ${DOOR_SIGNOFF} receipt is not bound to the target head (${headGap})`);
           }

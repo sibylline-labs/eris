@@ -12,8 +12,18 @@ import type { ChangeImpact } from "./index";
 export declare const isFloorGate: (gate: string) => boolean;
 /** Parse `ingress: <door>` declarations from already-cleaned evidence lines. */
 export declare function parseIngressLines(lines: ReadonlyArray<string>): ReadonlySet<string>;
-/** The doors the receipts declare with an `ingress: <name>` line. */
-export declare function declaredIngress(receipts: ReadonlyArray<GateReceipt>): ReadonlySet<string>;
+/** The doors declared by each gate's latest receipt (when `PASS` or `AMENDED`, ordered by server `created_at`) with a verified `ingress: <name>` text line. */
+export declare function declaredIngress(receipts: ReadonlyArray<GateReceipt>, receiptAt: ReadonlyMap<GateReceipt, string>, opts?: {
+    readonly issue?: string | undefined;
+}): ReadonlySet<string>;
+/**
+ * Sticky ingress declarations across every receipt of an issue (`evidenceLines` normalized via
+ * `parseIngressLines`): used at `deployed` / `first-contact` so a later empty or blocking receipt
+ * cannot erase a pre-merge ingress obligation once the diff is gone.
+ */
+export declare function anyDeclaredIngress(receipts: ReadonlyArray<GateReceipt>, opts?: {
+    readonly issue?: string | undefined;
+}): ReadonlySet<string>;
 /**
  * Refuse an `--impact` below the change's floor unless a non-skip receipt carries a human grant,
  * validate any caller-supplied `impact-floor-waived:` lines, and return the `impact-floor-waived: <floor>`
@@ -34,21 +44,35 @@ export interface DeclaredReplaces {
 }
 /** Parse `replaces:` declarations from already-cleaned evidence lines. */
 export declare function parseReplacesLines(lines: ReadonlyArray<string>): DeclaredReplaces;
-/** The replacement declarations across each gate's latest `PASS` / `AMENDED` receipt (`e.kind === "text"`). */
-export declare function declaredReplaces(receipts: ReadonlyArray<GateReceipt>, receiptAt?: ReadonlyMap<GateReceipt, string>): DeclaredReplaces;
-/** Active replacement targets declared across each gate's latest `PASS` / `AMENDED` receipt (anything other than `replaces: none <reason>`). */
-export declare function activeReplaces(receipts: ReadonlyArray<GateReceipt>, receiptAt?: ReadonlyMap<GateReceipt, string>): ReadonlySet<string>;
+/**
+ * Replacement declarations across receipts, ordered strictly by server `created_at` (`receiptAt`):
+ * - `targets` reads each gate's latest `PASS`/`AMENDED` receipt so a later `BLOCKING`/`SKIPPED`
+ *   never erases an active parity obligation;
+ * - `noneDeclared` reads only gates whose overall latest receipt is `PASS`/`AMENDED` with verified
+ *   text digests, so a retracted/blocked gate or tampered text never clears `@parity undeclared`.
+ */
+export declare function declaredReplaces(receipts: ReadonlyArray<GateReceipt>, receiptAt: ReadonlyMap<GateReceipt, string>, opts?: {
+    readonly issue?: string | undefined;
+}): DeclaredReplaces;
+/** Active replacement targets declared across each gate's latest `PASS` / `AMENDED` receipt (anything other than `replaces: none <reason>`), ordered strictly by server `created_at` (`receiptAt`). */
+export declare function activeReplaces(receipts: ReadonlyArray<GateReceipt>, receiptAt: ReadonlyMap<GateReceipt, string>, opts?: {
+    readonly issue?: string | undefined;
+}): ReadonlySet<string>;
 /**
  * The `replaces: <ref>` evidence a floor gate's receipt adds for replacements `changeImpact`
  * reports that neither `given` nor `prior` already declare. Suppressed when `given` (or `prior`,
  * with no active replacements) explicitly declares `replaces: none <reason>` on a `PASS`/`AMENDED` receipt.
  */
-export declare function replacesEvidence(impact: ChangeImpact | null, given: ReadonlyArray<string>, prior?: ReadonlyArray<GateReceipt>, receiptAt?: ReadonlyMap<GateReceipt, string>): string[];
-/** Replacements reported by `changeImpact` that no passing receipt declares (nor clears with `replaces: none <reason>`). */
-export declare function undeclaredReplaces(impact: ChangeImpact, receipts: ReadonlyArray<GateReceipt>, receiptAt?: ReadonlyMap<GateReceipt, string>): string[];
+export declare function replacesEvidence(impact: ChangeImpact | null, given: ReadonlyArray<string>, prior?: ReadonlyArray<GateReceipt>, receiptAt?: ReadonlyMap<GateReceipt, string>, opts?: {
+    readonly issue?: string | undefined;
+}): string[];
+/** Replacements reported by `changeImpact` that no passing receipt declares (nor clears with `replaces: none <reason>`), ordered strictly by server `created_at` (`receiptAt`). */
+export declare function undeclaredReplaces(impact: ChangeImpact, receipts: ReadonlyArray<GateReceipt>, receiptAt: ReadonlyMap<GateReceipt, string>, opts?: {
+    readonly issue?: string | undefined;
+}): string[];
 export interface ImpactVerdict {
     readonly status: "pass" | "refused" | "below" | "undeclared";
-    /** The class the floor requirements are read at: the issue's own, or the computed floor when that is higher and ungranted. */
+    /** The class the floor requirements are read at: the issue's own, or the computed floor when that is higher (or unset) and ungranted. */
     readonly held: UClass | undefined;
     readonly failing: ReadonlyArray<string>;
 }
@@ -60,5 +84,5 @@ export interface JudgeImpactOptions {
     /** Require a matching v3 `gate:lower_impact` `MandateStamp` regardless of `proseCutoverAt`. */
     readonly requireMandate?: boolean | undefined;
 }
-/** Hold an issue's class and declared doors to what its change computes to. `classed` are the receipts carrying class/grant state (ordered by server `created_at` via `receiptAt` when supplied, else `recorded_at`). */
-export declare function judgeImpact(impact: ChangeImpact, cls: UClass | undefined, classed: ReadonlyArray<GateReceipt>, receipts: ReadonlyArray<GateReceipt>, receiptAt?: ReadonlyMap<GateReceipt, string>, opts?: JudgeImpactOptions): ImpactVerdict;
+/** Hold an issue's class and declared doors to what its change computes to. Receipts are ordered strictly by server `created_at` via `receiptAt` (missing/unparseable timestamps fail closed). */
+export declare function judgeImpact(impact: ChangeImpact, cls: UClass | undefined, classed: ReadonlyArray<GateReceipt>, receipts: ReadonlyArray<GateReceipt>, receiptAt: ReadonlyMap<GateReceipt, string>, opts?: JudgeImpactOptions): ImpactVerdict;

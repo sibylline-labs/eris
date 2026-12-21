@@ -32,7 +32,7 @@ import { gateHandler } from "../plugins/gate/gate";
 import { liveGit, memoReads } from "../plugins/gate/git";
 import type { GateDefaults } from "../plugins/gate/index";
 import { lockState } from "../plugins/gate/ledger";
-import { checkUnlock } from "../plugins/gate/unlock";
+import { checkUnlock, mergeDoor } from "../plugins/gate/unlock";
 import { CliExit } from "../src/cli/ts-verb";
 
 setDefaultTimeout(60_000);
@@ -460,13 +460,27 @@ describe("check --unlock merge after the cutover", () => {
     });
 
     // 1. human-before door-signoff via `eris gate check --gates final-gates --ladder`:
-    const proseSignoff = passRow("c-signoff", { gate: "door-signoff", authorized: "alice asked: ship it" }, "2026-11-18T12:00:05.000Z");
+    const doorU0 = [{ kind: "text" as const, content: "door: U0", sha256: sha256Hex("door: U0") }];
+    const doorMerge = [{ kind: "text" as const, content: "door: merge", sha256: sha256Hex("door: merge") }];
+    const proseSignoff = passRow("c-signoff", { gate: "door-signoff", authorized: "alice asked: ship it", evidence: doorU0 }, "2026-11-18T12:00:05.000Z");
     store = { [ISSUE]: [passRow("c-final", { user_impact: "U0" }), proseSignoff] };
 
-    // Before cutover (future cutoverAt): prose human-before door-signoff still passes.
+    // Before cutover (future cutoverAt): prose human-before door-signoff carrying exact `door: U0` passes; missing or mismatched `door:` fails closed.
     cutoverAt = AFTER_ROWS;
     const pre = await run(["check", "--issue", ISSUE, "--gates", "final-gates", "--ladder", ladder]);
     expect(pre.rc).toBe(0);
+
+    store[ISSUE]![1] = passRow("c-signoff-bare", { gate: "door-signoff", authorized: "alice asked: ship it" }, "2026-11-18T12:00:05.000Z");
+    const preBare = await run(["check", "--issue", ISSUE, "--gates", "final-gates", "--ladder", ladder]);
+    expect(preBare.rc).toBe(3);
+    expect(preBare.stderr).toContain("no 'door: U0' evidence line");
+
+    store[ISSUE]![1] = passRow("c-signoff-merge", { gate: "door-signoff", authorized: "alice asked: ship it", evidence: doorMerge }, "2026-11-18T12:00:05.000Z");
+    const preWrongDoor = await run(["check", "--issue", ISSUE, "--gates", "final-gates", "--ladder", ladder]);
+    expect(preWrongDoor.rc).toBe(3);
+    expect(preWrongDoor.stderr).toContain("no 'door: U0' evidence line");
+
+    store[ISSUE]![1] = proseSignoff;
 
     // At or after cutover: prose human-before door-signoff fails closed (prose-grant-retired).
     cutoverAt = BEFORE_ROWS;
@@ -709,6 +723,17 @@ describe("check --unlock merge after the cutover", () => {
     expect(effectiveClass([u2Start.payload as unknown as GateReceipt, skippedLower.payload as unknown as GateReceipt], { issue: ISSUE }).cls).toBe("U2");
     expect(effectiveClass([u1Start.payload as unknown as GateReceipt, blockingLower.payload as unknown as GateReceipt, skippedLower.payload as unknown as GateReceipt, otherIssueU0.payload as unknown as GateReceipt], { issue: ISSUE }).cls).toBe("U1");
     expect(effectiveClass([blockingLower.payload as unknown as GateReceipt], { issue: ISSUE }).cls).toBeUndefined();
+    const humanBefore = RUNGS[0];
+    expect(
+      mergeDoor({
+        defineFuture: undefined,
+        classed: [u2Start.payload as unknown as GateReceipt, blockingLower.payload as unknown as GateReceipt],
+        issue: ISSUE,
+        policy: { ceilings: { U2: humanBefore } },
+        posture: "strict",
+        crossings: ["auth"],
+      }),
+    ).toEqual({ door: "one-way", source: `rung ${humanBefore} (U2:auth)` });
 
     // 2. judgeImpact (`impact.ts`) through `checkGates` via `gateHandler` with `changeImpact`:
     const runWithDefaults = async (argv: string[], defaults: GateDefaults) => {
@@ -928,10 +953,11 @@ describe("check --unlock merge after the cutover", () => {
     };
 
     // Stale committed git sign-off at c1 fails as stale-head when checked in repo at c3 (code changed in c2).
+    const doorU0Ev = [{ kind: "text" as const, content: "door: U0", sha256: sha256Hex("door: U0") }];
     store = {
       [ISSUE]: [
         passRow("c-r0-final", { gate: "final-gates", user_impact: "U0", artifact: planGit(c3) }),
-        passRow("c-r0-stale", { gate: "door-signoff", authorized: "alice asked: ship", artifact: planGit(c1) }),
+        passRow("c-r0-stale", { gate: "door-signoff", authorized: "alice asked: ship", evidence: doorU0Ev, artifact: planGit(c1) }),
       ],
     };
     const staleCheckout = await runInRepo(["check", "--issue", ISSUE, "--gates", "final-gates", "--ladder", ladder]);
@@ -940,12 +966,12 @@ describe("check --unlock merge after the cutover", () => {
     expect(staleCheckout.stderr).toContain("stale-head");
 
     // Sign-off at c2 passes at c3 because c2..c3 changed only thoughts/ gate notes.
-    store[ISSUE]![1] = passRow("c-r0-bound", { gate: "door-signoff", authorized: "alice asked: ship", artifact: planGit(c2) });
+    store[ISSUE]![1] = passRow("c-r0-bound", { gate: "door-signoff", authorized: "alice asked: ship", evidence: doorU0Ev, artifact: planGit(c2) });
     expect((await runInRepo(["check", "--issue", ISSUE, "--gates", "final-gates", "--ladder", ladder])).rc).toBe(0);
     expect((await runInRepo(["check", "--issue", ISSUE, "--gates", "final-gates", "--ladder", ladder, "--head-sha", c3])).rc).toBe(0);
 
     // File-artifact sign-off passes without --head-sha, but fails closed as stale-head when explicit --head-sha (or non-40-hex --head-sha) is supplied.
-    store[ISSUE]![1] = passRow("c-r0-file", { gate: "door-signoff", authorized: "alice asked: ship" });
+    store[ISSUE]![1] = passRow("c-r0-file", { gate: "door-signoff", authorized: "alice asked: ship", evidence: doorU0Ev });
     expect((await runInRepo(["check", "--issue", ISSUE, "--gates", "final-gates", "--ladder", ladder])).rc).toBe(0);
     const fileWithHead = await runInRepo(["check", "--issue", ISSUE, "--gates", "final-gates", "--ladder", ladder, "--head-sha", c3]);
     expect(fileWithHead.rc).toBe(3);

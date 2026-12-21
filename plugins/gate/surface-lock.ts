@@ -9,8 +9,8 @@
 
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { type GateActor, isAtOrAfterCutover, isBlankGrant, isHumanGrant, listReceipts, retryRateLimited } from "eris/gates-contract";
-import { precondition, unwrap, usage } from "./failure";
+import { decodeListedReceipt, type GateActor, isAtOrAfterCutover, isBlankGrant, isHumanGrant, listReceipts, retryRateLimited } from "eris/gates-contract";
+import { precondition, stop, unwrap, usage } from "./failure";
 import type { ReceiptLink } from "./index";
 import { lockState, SURFACE_LOCK_GATE } from "./ledger";
 import { recordGate, type WriteRun } from "./record";
@@ -71,7 +71,22 @@ export async function setLock(run: WriteRun, input: SetLockInput): Promise<SetLo
   if (reason === "") return usage("--reason is blank", "Say why, in words the next reader can check.");
   const { file, ledger } = surfaceLedger(run.cwd, input.registry, input.name);
   const listing = unwrap(await retryRateLimited(() => listReceipts(run.ep, ledger), run.retry));
-  if (lockState(ledger, listing.receipts, { surface: input.name, proseCutoverAt: listing.proseCutoverAt }).locked === (input.to === "locked")) return { kind: "noop", ledger };
+  const state = lockState(ledger, listing.receipts, { surface: input.name, proseCutoverAt: listing.proseCutoverAt });
+  // Locking is strictly tightening: never block the emergency kill switch (`to: "locked"`) on a corrupt non-lock row.
+  // Lifting or confirming an open ledger (`to: "open"`) must fail closed on any undecodable row or invalid marker.
+  if (input.to === "open" && !state.locked) {
+    if (listing.invalid > 0) {
+      return stop({
+        slug: "gate-contract-mismatch",
+        what: `${ledger}: ${listing.invalid} comment(s) carry a gate-receipt marker that does not decode; refusing to treat surface ${input.name} as open`,
+        fix: `Inspect the malformed gate-receipt comment(s) on ${ledger} before lifting or checking surface ${input.name}.`,
+        docs: "docs/ERRORS.md#gate-contract-mismatch",
+        exit: 3,
+      });
+    }
+    for (const row of listing.receipts) unwrap(decodeListedReceipt(row, ledger));
+  }
+  if (state.locked === (input.to === "locked")) return { kind: "noop", ledger };
   if (input.to === "open" && isAtOrAfterCutover(run.now.toISOString(), listing.proseCutoverAt)) {
     return precondition(
       "surface-lock-unauthorized",

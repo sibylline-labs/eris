@@ -503,13 +503,15 @@ describe("checkUnlock merge: the door decides the bar", () => {
     expect(badVocab.rc).toBe(3);
     expect(badVocab.stdout).toEndWith("@unlock\thuman\tmerge\n");
 
-    // 4. Adding a negation/unsafe glob to paths stays human-signed.
+    // 4. Adding a negation/unsafe glob to paths fails schema decode (gate-surfaces-invalid).
+    const badGlobYaml = REGISTRY().replace("      - src/auth/**\n", '      - src/auth/**\n      - "!src/auth/login.ts"\n');
+    expect(validateSurfacesYaml(badGlobYaml).ok).toBe(false);
     const { d: badGlobDir } = shop(REGISTRY(), (dir) => {
-      write(dir, ".claude/surfaces.yml", REGISTRY().replace("      - src/auth/**\n", '      - src/auth/**\n      - "!src/auth/login.ts"\n'));
+      write(dir, ".claude/surfaces.yml", badGlobYaml);
     });
     const badGlob = await unlock(badGlobDir, { issue: [] });
     expect(badGlob.rc).toBe(3);
-    expect(badGlob.stdout).toEndWith("@unlock\thuman\tmerge\n");
+    expect(badGlob.stderr).toContain("positive repo-relative glob");
   });
 
   // admits: integration: a strictly-tighter governance-only diff must still honour surface locks, signoff.two-way: human, and unreadable doctrine.
@@ -1505,12 +1507,14 @@ describe("checkUnlock merge: head-binding of define-future, user_impact, and sur
     });
     expect({ rc: driftedImpact.rc, door: driftedImpact.stdout.split("\n")[0] }).toEqual({ rc: 3, door: "@door\tone-way\tuser-impact stale-head" });
 
-    // 4b. Symbolic refs ("HEAD") and short SHAs in artifact.commit must never bind in commitBoundToHead.
+    // 4b. Symbolic refs ("HEAD") and short SHAs in artifact.commit fail closed at schema decode AND in commitBoundToHead.
+    const directGit = liveGit({ PATH: process.env.PATH, HOME: home });
     for (const sym of ["HEAD", head.slice(0, 12)]) {
       const symDf = await unlock(d, { issue: [defineFuture(sym, ["door: two-way (+1 -0 ~0)"]), scoped("U1", head)] });
-      expect({ rc: symDf.rc, door: symDf.stdout.split("\n")[0] }, sym).toEqual({ rc: 3, door: "@door\tone-way\tdefine-future stale-head" });
+      expect({ rc: symDf.rc, mismatch: symDf.stderr.includes("does not decode under the gates contract") }, sym).toEqual({ rc: 3, mismatch: true });
       const symImpact = await unlock(d, { issue: [scoped("U1", sym)] });
-      expect({ rc: symImpact.rc, door: symImpact.stdout.split("\n")[0] }, sym).toEqual({ rc: 3, door: "@door\tone-way\tuser-impact stale-head" });
+      expect({ rc: symImpact.rc, mismatch: symImpact.stderr.includes("does not decode under the gates contract") }, sym).toEqual({ rc: 3, mismatch: true });
+      expect((await commitBoundToHead(directGit, d, sym, head)).bound, sym).toBe(false);
     }
 
     // 4c. Valid SKIPPED define-future (even with a file artifact) defers cleanly to a head-bound user_impact receipt.

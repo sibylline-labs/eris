@@ -74,7 +74,7 @@ export interface RemediationState {
   readonly any: boolean;
   /** Sanitized comment ids of records whose `createdAt` failed strict ISO-8601 parsing (fail closed in `remediateRow`). */
   readonly invalidTimestamps?: readonly string[] | undefined;
-  /** Sanitized comment ids of `remediate` AMENDED receipts whose `remediate-round` text evidence failed validation, or undecodable `remediate` payloads (fail closed in `remediateRow`). */
+  /** Sanitized comment ids of `remediate` AMENDED receipts whose `remediate-round` text evidence failed validation, or any undecodable receipt payload in the listing (fail closed in `remediateRow` and `planRound`). */
   readonly invalidRounds?: readonly string[] | undefined;
 }
 
@@ -160,14 +160,8 @@ export function stateOf(issue: string, records: ReadonlyArray<ListedReceipt>, op
   for (const c of sorted) {
     const parsed = decodePayload(c.version, c.payload);
     if (parsed.kind !== "receipt") {
-      const raw = c.payload as { issue?: unknown; gate?: unknown } | null;
-      if (raw?.issue === issue && raw?.gate === REMEDIATE_GATE) {
-        any = true;
-        invalidRounds.push(safeCommentId(c.id));
-        continue;
-      }
-      if (raw?.issue !== issue) continue;
-      for (const report of reportsOf(c.payload)) rounds[rounds.length - 1]!.reports.push({ report, comment: c.id, at: c.createdAt });
+      any = true;
+      invalidRounds.push(safeCommentId(c.id));
       continue;
     }
     const receipt = parsed.receipt;
@@ -182,7 +176,7 @@ export function stateOf(issue: string, records: ReadonlyArray<ListedReceipt>, op
       else if (handOff !== undefined && handOff.cleared === undefined && clearsHandOff(issue, receipt, c.createdAt, opts)) handOff.cleared = c.id;
       continue;
     }
-    for (const report of reportsOf(c.payload)) rounds[rounds.length - 1]!.reports.push({ report, comment: c.id, at: c.createdAt });
+    for (const report of reportsOf(receipt)) rounds[rounds.length - 1]!.reports.push({ report, comment: c.id, at: c.createdAt });
   }
   return {
     rounds,

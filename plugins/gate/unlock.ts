@@ -103,7 +103,7 @@ import { effectiveClass, lowerImpactGrantGap } from "./floor";
 import { changedPaths, type CommitBound, commitBoundToHead, type Git, mergeBase, ok, originSlug, repoRoot, revParse, run, shellQuote, untrackedFiles } from "./git";
 import type { ChangeImpact, ChangeImpactRequest, GateReviews, ReceiptLink } from "./index";
 import { DOOR_SIGNOFF, doorRung } from "./ladder";
-import { type AnnouncedSurface, announcedHeads, announceUnlocked, countUnlocked, lockState, monDd, UNLOCKED_GATES, type UnlockAction } from "./ledger";
+import { type AnnouncedSurface, announcedHeads, announceUnlocked, countUnlocked, type LockCheckSurface, lockState, monDd, UNLOCKED_GATES, type UnlockAction } from "./ledger";
 import { assertRegularGovernanceTree, changedBetween, classifyMonotone, type Dim, inSkillDir, isStrictlyTighterGovernance, named, readMonotoneSides, rowLine, type Signoff, uncovered } from "./monotone";
 import { issuesText, type MatchedSurface, matchSurfaces, surfacesInvalid, validateSurfacesYaml, vocabularyPath } from "./registry";
 
@@ -1222,6 +1222,7 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
       return { name, class_taxonomy: vocabularyPath(name, spec), ...(spec.one_way_unlock !== undefined ? { one_way_unlock: spec.one_way_unlock } : {}) };
     };
     for (const name of reachOnly) {
+      if (!Object.hasOwn(baseRegistry.surfaces, name)) continue;
       const { locked } = await readLock(name, baseRegistry.surfaces[name]!.ledger);
       if (locked) continue;
       if (twoWay) continue;
@@ -1260,12 +1261,26 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
       input.out(`@unlock\tunlocked\t${input.action}`);
       return "unlocked";
     }
+    const lockSurfaces: LockCheckSurface[] = [];
+    if (baseRegistry !== null) {
+      const seenLock = new Set(crossed.map((s) => `${s.name}\0${s.ledger}`));
+      for (const name of [...reachOnly, ...[...governedSurfaces].sort()]) {
+        if (!Object.hasOwn(baseRegistry.surfaces, name)) continue;
+        const ledger = baseRegistry.surfaces[name]?.ledger;
+        if (ledger === undefined) continue;
+        const key = `${name}\0${ledger}`;
+        if (seenLock.has(key)) continue;
+        seenLock.add(key);
+        lockSurfaces.push({ name, ledger });
+      }
+    }
     const announced = await announceUnlocked({
       ep: input.ep,
       action: input.action,
       issue: input.issue,
       head,
       surfaces: crossed,
+      lockSurfaces,
       bar: barUsed,
       posture: `${posture?.slug ?? "-"}@${posture === undefined ? "-" : (policyHash(posture) ?? "-")}`,
       registryFile: join(top, input.registry),
