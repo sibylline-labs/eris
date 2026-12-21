@@ -26,7 +26,7 @@ import {
   COPY_MAX_BYTES,
   DEFINE_FUTURE_GATE,
   DOCTRINE_GRANT,
-  decodePayload,
+  decodeListedReceipt,
   deriveReviewPass,
   doctrineGrantPosture,
   doctrineShaped,
@@ -341,15 +341,15 @@ interface PriorListing {
   readonly proseCutoverAt?: string | undefined;
 }
 
-/** The issue's prior decoded receipts, oldest first, plus whether Mandate or prose cutover is active on the org. */
+/** The issue's prior decoded receipts, oldest first by UTC epoch ms, plus whether Mandate or prose cutover is active on the org; fails closed on undecodable rows or unparseable timestamps. */
 async function priorReceipts(run: WriteRun, issue: string): Promise<PriorListing> {
   const listing = unwrap(await timedStep(run, "the gateway receipt listing", () => retryRateLimited(() => listReceipts(run.ep, issue), run.retry)));
-  const dated: { readonly receipt: GateReceipt; readonly at: string }[] = [];
-  for (const c of listing.receipts) {
-    const parsed = decodePayload(c.version, c.payload);
-    if (parsed.kind === "receipt" && parsed.receipt.issue === issue) dated.push({ receipt: parsed.receipt, at: c.createdAt });
+  const dated: { readonly receipt: GateReceipt; readonly atMs: number; readonly idx: number }[] = [];
+  for (const [idx, c] of listing.receipts.entries()) {
+    const d = unwrap(decodeListedReceipt(c, issue));
+    if (d.receipt.issue === issue) dated.push({ receipt: d.receipt, atMs: d.atMs, idx });
   }
-  dated.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
+  dated.sort((a, b) => a.atMs - b.atMs || a.idx - b.idx);
   return { receipts: dated.map((d) => d.receipt), mandateActive: listing.mandateActive, proseCutoverAt: listing.proseCutoverAt };
 }
 

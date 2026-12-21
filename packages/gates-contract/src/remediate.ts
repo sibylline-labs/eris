@@ -7,7 +7,7 @@ import * as Schema from "effect/Schema";
 import type { ListedReceipt } from "./client";
 import { decodeResult } from "./decode";
 import { isHumanGrant } from "./grants";
-import { decodePayload, type GateReceipt } from "./receipt";
+import { decodePayload, type GateReceipt, parseTimestampMs } from "./receipt";
 
 export const REMEDIATE_GATE = "remediate";
 /** The name of the inline text evidence item a launch receipt carries its round in. */
@@ -95,9 +95,17 @@ function humanGrant(r: GateReceipt): boolean {
   return r.verdict === "PASS" && isHumanGrant(r.authorized);
 }
 
-/** Partitions an issue's receipt records (any order) into rounds, oldest first. */
+/** Partitions an issue's receipt records (any order) into rounds, oldest first by UTC epoch ms (ties keep listing order). */
 export function stateOf(issue: string, records: ReadonlyArray<ListedReceipt>): RemediationState {
-  const sorted = [...records].sort((a, b) => (a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : 0));
+  const sorted = records
+    .map((row, idx) => ({ row, idx, ms: parseTimestampMs(row.createdAt) }))
+    .sort((a, b) => {
+      if (a.ms !== null && b.ms !== null) return a.ms - b.ms || a.idx - b.idx;
+      if (a.ms !== null) return -1;
+      if (b.ms !== null) return 1;
+      return a.idx - b.idx;
+    })
+    .map((x) => x.row);
   const rounds: { n: number; launch?: Round["launch"]; reports: DatedReport[] }[] = [{ n: 0, reports: [] }];
   let handOff: { comment: string; cleared?: string } | undefined;
   let any = false;

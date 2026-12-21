@@ -73,7 +73,7 @@ export interface RemediationState {
 export declare function reportsOf(payload: unknown): ReviewReportLike[];
 /** A launch receipt's round, or undefined when the receipt is not a launch. */
 export declare function roundOf(receipt: GateReceipt): RoundRecord | undefined;
-/** Partitions an issue's receipt records (any order) into rounds, oldest first. */
+/** Partitions an issue's receipt records (any order) into rounds, oldest first by UTC epoch ms (ties keep listing order). */
 export declare function stateOf(issue: string, records: ReadonlyArray<ListedReceipt>): RemediationState;
 export declare function latestReport(state: RemediationState): DatedReport | undefined;
 /** A hand-off stands until a later human-granted `remediate` PASS clears it. */

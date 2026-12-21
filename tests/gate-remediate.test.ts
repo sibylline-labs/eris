@@ -40,14 +40,24 @@ const NOW = new Date("2026-11-18T12:00:00Z");
 
 const noBar: SurfaceBar = { wider: async () => [] };
 
-function report(head: string, reviewer: string, author: string, open: boolean): ReviewReportLike {
+function report(head: string, reviewer: string, author: string, open: boolean): GateReviewReport {
   return {
-    target: { head_sha: head },
-    reviewer: { actor: reviewer },
+    schema: GATE_REVIEW_REPORT_SCHEMA,
+    target: { repo: "o/r", pr: 7, head_sha: head, diff_sha256: "2".repeat(64) },
+    surface: "secrets",
+    effort: "high",
+    reviewer: {
+      actor: reviewer,
+      model: "model-alpha",
+      fresh_context: true,
+      skill: { name: "code-quality-review", harness_sha: "f".repeat(40), sha256: "d".repeat(64) },
+      vocabulary: { path: "docs/vocabulary/secrets.md", sha256: "e".repeat(64) },
+    },
     author: { actor: author },
+    classes_checked: ["secret-in-argv"],
     findings: [
-      { id: "finding-1", severity: "blocking", class: "secret-in-argv", file: "src/a.ts", line: 3, status: open ? "open" : "fixed" },
-      { id: "finding-2", severity: "minor", class: "nit", file: "src/b.ts", line: 9, status: "open" },
+      { id: "finding-1", severity: "blocking", class: "secret-in-argv", file: "src/a.ts", line: 3, status: open ? "open" : "fixed", evidence: "checked" },
+      { id: "finding-2", severity: "minor", class: "nit", file: "src/b.ts", line: 9, status: "open", evidence: "minor note" },
     ],
   };
 }
@@ -101,13 +111,22 @@ describe("remediate: stateOf, independence, and remediateRow (pure)", () => {
     const l1 = launchPayload(roundRec(1, H0, "ses_rem1"));
     const r1 = reviewPayload(report(H1, "session:rev2", "session:ses_rem1", false));
 
-    // Deliberately pass out-of-order records to verify chronological sort.
+    // Deliberately pass out-of-order records to verify chronological sort (including mixed fractional precision & TZ offset).
     const chronological = records(r0, otherIssue, forgedLog, l1, r1);
     const shuffled = [chronological[4]!, chronological[2]!, chronological[0]!, chronological[3]!, chronological[1]!];
     const s = stateOf(ISSUE, shuffled);
     expect(s.any).toBe(true);
     expect(s.rounds.length).toBe(2);
     expect(s.rounds[0]!.reports.length).toBe(1);
+
+    const mixedTz = stateOf(ISSUE, [
+      { id: "later-frac", createdAt: "2026-11-18T09:00:00.500Z", version: "v2", payload: r1 },
+      { id: "launch-whole", createdAt: "2026-11-18T09:00:00Z", version: "v2", payload: l1 },
+      { id: "earlier-tz", createdAt: "2026-11-18T10:00:00+02:00", version: "v2", payload: r0 },
+    ]);
+    expect(mixedTz.rounds.length).toBe(2);
+    expect(mixedTz.rounds[0]!.reports.map((x) => x.comment)).toEqual(["earlier-tz"]);
+    expect(mixedTz.rounds[1]!.reports.map((x) => x.comment)).toEqual(["later-frac"]);
     expect(s.rounds[1]!.reports.length).toBe(1);
     expect(s.rounds[1]!.launch?.record.session).toBe("ses_rem1");
     expect(remediationSpan(s)).toEqual({ base: H0, head: H1 });

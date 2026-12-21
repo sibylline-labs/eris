@@ -15,6 +15,7 @@ import {
   artifactCopy,
   assetDigest,
   canonicalMandateScope,
+  decodeListedReceipt,
   decodePayload,
   type GatesEndpoint,
   gatesEndpoint,
@@ -24,6 +25,7 @@ import {
   type MandateStoreCode,
   mandateRefusalSlug,
   parseMandateHandle,
+  parseTimestampMs,
   reviewReportDigest,
   sha256Hex,
   uploadAsset,
@@ -403,5 +405,78 @@ describe("decodePayload", () => {
     ["a v3 whose mandate scope is not canonical", receiptV2({ schema: "gate-receipt@v3", verdict: "SKIPPED", mandate: { ...stamp, scope: "sr:us:mandate:gate:skip?issue=ABC-1&gate=e2e" } })],
   ])("refuses %s", (_, payload) => {
     expect(decodePayload("v2", payload).kind).toBe("invalid");
+  });
+
+  // admits: algorithmic: ISO-8601 epoch-ms parsing must order mixed fractional precisions and timezone offsets accurately and reject timezone-less, calendar-invalid, and JS Date.parse quirk inputs like "0"; no type enforces ISO semantics.
+  it("parses explicit-timezone ISO-8601 timestamps to UTC epoch ms and rejects malformed or timezone-less strings", () => {
+    const z = parseTimestampMs("2026-11-20T09:00:00Z");
+    const frac = parseTimestampMs("2026-11-20T09:00:00.500Z");
+    const shortFrac = parseTimestampMs("2026-11-20T09:00:00.5Z");
+    const microFrac = parseTimestampMs("2026-11-20T09:00:00.500999Z");
+    const plusTwo = parseTimestampMs("2026-11-20T10:00:00+02:00");
+    const minusFive = parseTimestampMs("2026-11-20T04:00:00-05:00");
+    const compactOffset = parseTimestampMs("2026-11-20 09:00:00+0000");
+    expect(z).toBe(Date.UTC(2026, 10, 20, 9, 0, 0, 0));
+    expect(frac).toBe(z! + 500);
+    expect(shortFrac).toBe(frac);
+    expect(microFrac).toBe(frac);
+    expect(plusTwo).toBe(Date.UTC(2026, 10, 20, 8, 0, 0, 0));
+    expect(plusTwo!).toBeLessThan(z!);
+    expect(minusFive).toBe(z);
+    expect(compactOffset).toBe(z);
+    expect(parseTimestampMs("2024-02-29T00:00:00Z")).toBe(Date.UTC(2024, 1, 29, 0, 0, 0, 0));
+
+    for (const bad of [
+      "",
+      "0",
+      "not-a-timestamp",
+      "2026-11-20",
+      "2026-11-20T09:00:00",
+      "2026-02-29T00:00:00Z",
+      "2026-02-30T00:00:00Z",
+      "2026-11-20T24:00:00Z",
+      "2026-11-20T09:00:00+24:00",
+      "2026-11-20T09:00:00+00:60",
+      "2026-11-20T09:00:00Z ",
+      `2026-11-20T09:00:00.${"0".repeat(60)}Z`,
+    ]) {
+      expect([bad, parseTimestampMs(bad)]).toEqual([bad, null]);
+    }
+  });
+
+  // admits: boundary-io: structured listing rows carrying an unknown future schema, malformed receipt, or unparseable createdAt must fail closed as gate-contract-mismatch without echoing raw untrusted strings.
+  it("decodeListedReceipt distinguishes unknown schemas, malformed receipts, and unparseable createdAt without echoing untrusted values", () => {
+    const ok = decodeListedReceipt({ id: "c-1", createdAt: "2026-11-20T10:00:00+02:00", version: "v2", payload: receiptV2() }, "ABC-1");
+    expect(ok.ok).toBe(true);
+    if (ok.ok) expect(ok.value.atMs).toBe(Date.UTC(2026, 10, 20, 8, 0, 0, 0));
+
+    const v4 = decodeListedReceipt(
+      { id: "c-v4", createdAt: "2026-11-20T09:00:00Z", version: "v2", payload: { ...receiptV2(), schema: "gate-receipt@v4", verdict: "BLOCKING" } },
+      "ABC-1",
+    );
+    expect(v4.ok).toBe(false);
+    if (!v4.ok) {
+      expect(v4.failure.slug).toBe("gate-contract-mismatch");
+      expect(v4.failure.what).toContain("unsupported schema gate-receipt@v4");
+    }
+
+    const malformed = decodeListedReceipt(
+      { id: "c-bad\nforged", createdAt: "2026-11-20T09:00:00Z", version: "v2", payload: { schema: "gate-receipt@v2", gate: "plan-review", verdict: "BLOCKING" } },
+      "ABC-1",
+    );
+    expect(malformed.ok).toBe(false);
+    if (!malformed.ok) {
+      expect(malformed.failure.slug).toBe("gate-contract-mismatch");
+      expect(malformed.failure.what).toContain("gate plan-review");
+      expect(malformed.failure.what).not.toContain("\n");
+    }
+
+    const badTime = decodeListedReceipt({ id: "c-t", createdAt: "2026-11-20T09:00:00", version: "v2", payload: receiptV2() }, "ABC-1");
+    expect(badTime.ok).toBe(false);
+    if (!badTime.ok) {
+      expect(badTime.failure.slug).toBe("gate-contract-mismatch");
+      expect(badTime.failure.what).toContain("unparseable created_at");
+      expect(badTime.failure.what).not.toContain("2026-11-20T09:00:00");
+    }
   });
 });

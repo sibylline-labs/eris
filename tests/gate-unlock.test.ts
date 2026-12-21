@@ -685,4 +685,58 @@ describe("gate check --unlock", () => {
     expect(noOrigin.err).toContain("no hosted origin");
     expect(noOrigin.err).toContain("omit --pr and pass --head-sha");
   });
+
+  // admits: integration: checkUnlock must fail closed (gate-contract-mismatch) on undecodable structured receipts in the issue listing and order receipts by UTC epoch ms across mixed fractional precisions / timezone offsets.
+  it("fails closed on undecodable structured receipts and orders gate receipts by UTC epoch ms on --unlock", async () => {
+    const f = makeRepoWithSurface("unlock-decode-order");
+    // Seed an older PASS posture-check and a newer undecodable gate-receipt@v4 BLOCKING on ISSUE.
+    seedReceipt(ISSUE, "posture-check", f.loginArtifact);
+    (store[ISSUE] ??= []).push({
+      comment_id: "c-v4-unlock",
+      created_at: "2026-11-20T09:00:01Z",
+      marker_version: "v2",
+      payload: { schema: "gate-receipt@v4", gate: "posture-check", issue: ISSUE, verdict: "BLOCKING" },
+    });
+    const v4Res = await runGate(["check", "--issue", ISSUE, "--unlock", "merge", "--base", f.baseSha, "--doctrine", f.doctrineFile], {}, { cwd: f.repo });
+    expect(v4Res.code).toBe(3);
+    expect(v4Res.err).toContain("slug: gate-contract-mismatch");
+    expect(v4Res.err).toContain("unsupported schema gate-receipt@v4");
+
+    // Epoch-ms ordering: PASS at 09:00:00Z followed by BLOCKING at 09:00:00.500Z must evaluate BLOCKING (never older PASS).
+    store[ISSUE] = [
+      {
+        comment_id: "c-pass-whole",
+        created_at: "2026-11-20T09:00:00Z",
+        marker_version: "v2",
+        payload: {
+          schema: "gate-receipt@v2",
+          gate: "posture-check",
+          issue: ISSUE,
+          verdict: "PASS",
+          artifact: f.loginArtifact,
+          actor: "session:test",
+          evidence: [],
+          recorded_at: "2026-11-20T09:00:00Z",
+        },
+      },
+      {
+        comment_id: "c-block-half",
+        created_at: "2026-11-20T09:00:00.500Z",
+        marker_version: "v2",
+        payload: {
+          schema: "gate-receipt@v2",
+          gate: "posture-check",
+          issue: ISSUE,
+          verdict: "BLOCKING",
+          artifact: f.loginArtifact,
+          actor: "session:test",
+          evidence: [],
+          recorded_at: "2026-11-20T09:00:00.500Z",
+        },
+      },
+    ];
+    const fracUnlock = await runGate(["check", "--issue", ISSUE, "--unlock", "merge", "--base", f.baseSha, "--doctrine", f.doctrineFile], {}, { cwd: f.repo });
+    expect(fracUnlock.code).toBe(3);
+    expect(fracUnlock.out).toContain("posture-check\tblocking\tBLOCKING\n");
+  });
 });

@@ -8,7 +8,7 @@
  *     diff is gone once it merges and `first-contact` is owed at the later `deployed` check.
  */
 
-import { FLOOR_GATES, type GateReceipt, isHumanGrant, U_CLASSES, type UClass } from "eris/gates-contract";
+import { FLOOR_GATES, type GateReceipt, isHumanGrant, parseTimestampMs, U_CLASSES, type UClass } from "eris/gates-contract";
 import { precondition } from "./failure";
 import type { ChangeImpact } from "./index";
 import { evidenceLines, INGRESS_LINE, isReplacesNone, REPLACES_LINE } from "./shape";
@@ -67,17 +67,23 @@ export function parseReplacesLines(lines: ReadonlyArray<string>): DeclaredReplac
 }
 
 /**
- * Each gate's latest receipt, chosen by `recorded_at` (ties go to the later item).
+ * Each gate's latest receipt, chosen by `recorded_at` UTC epoch ms (ties go to the later item).
  * Callers holding server `created_at` timestamps select per-gate winners from the listing
  * first so server time stays authoritative.
  */
 function latestReceiptsByGate(receipts: ReadonlyArray<GateReceipt>): GateReceipt[] {
-  const latest = new Map<string, GateReceipt>();
+  const latest = new Map<string, { readonly receipt: GateReceipt; readonly ms: number | null }>();
   for (const r of receipts) {
+    const ms = parseTimestampMs(r.recorded_at);
     const prev = latest.get(r.gate);
-    if (prev === undefined || r.recorded_at >= prev.recorded_at) latest.set(r.gate, r);
+    if (
+      prev === undefined ||
+      (ms !== null && prev.ms !== null ? ms >= prev.ms : ms !== null ? true : prev.ms !== null ? false : r.recorded_at >= prev.receipt.recorded_at)
+    ) {
+      latest.set(r.gate, { receipt: r, ms });
+    }
   }
-  return [...latest.values()];
+  return [...latest.values()].map((x) => x.receipt);
 }
 
 /** The replacement declarations across each gate's latest receipt (`e.kind === "text"`). */
