@@ -12,8 +12,8 @@
  *    a save and to compute on a read: this package resolves no scope (client.ts names the ones that may
  *    govern, `governingScopes`).
  *  - `bundle_sha` is taken over the decoded values, so keys a lax decode dropped never reach it.
- *  - Settings have versions: a stated `settings_version` only picks the wording of a refusal; a value is
- *    accepted by a strict decode and a bundle by its recomputed `bundle_sha`.
+ *  - Bundles and settings have versions: a stated `bundle_version` or `settings_version` only picks the
+ *    wording of a refusal; a value is accepted by a strict decode and a bundle by its recomputed `bundle_sha`.
  *  - `renderBundle` is a byte contract: every eris build writes the same files for the same bundle,
  *    so builds on one machine share one tree. `bundleFromFiles` reads those files back to the
  *    bundle they were rendered from.
@@ -583,7 +583,7 @@ export type OpenedGatesSettings =
 };
 /** Read `raw` settings from a reply, with the `settings_version` stated beside them. */
 export declare function openGatesSettings(raw: unknown, stated?: number | null): OpenedGatesSettings;
-/** `GET /v1/gates/policy`. */
+/** `GET /v1/gates/policy`, as a server sends it. */
 export declare const GatesPolicyReply: Schema.Struct<{
     readonly contract: Schema.Literal<"gates-contract/v1.5">;
     readonly bundle: Schema.Struct<{
@@ -848,9 +848,24 @@ export declare const GatesPolicyReply: Schema.Struct<{
             readonly forbid_lifts: Schema.optionalKey<Schema.$Array<Schema.String>>;
         }>>;
     }>;
+    /** The bundle version the reply needs (`gatesBundleNeeds`). Absent from a server that predates it. */
+    readonly bundle_version: Schema.optionalKey<Schema.Number>;
+    /** The first published eris that reads `bundle_version`. Absent while none does. */
+    readonly min_eris: Schema.optionalKey<Schema.String>;
     readonly bundle_sha: Schema.String;
 }>;
 export type GatesPolicyReply = typeof GatesPolicyReply.Type;
+/** `GET /v1/gates/policy`, as a client reads it: `bundle` stays undecoded until `openGatesOrgBundle` has judged it. */
+export declare const GatesPolicyWireReply: Schema.Struct<{
+    readonly contract: Schema.Literal<"gates-contract/v1.5">;
+    readonly bundle: Schema.Unknown;
+    /** The bundle version the reply needs (`gatesBundleNeeds`). Absent from a server that predates it. */
+    readonly bundle_version: Schema.optionalKey<Schema.Number>;
+    /** The first published eris that reads `bundle_version`. Absent while none does. */
+    readonly min_eris: Schema.optionalKey<Schema.String>;
+    readonly bundle_sha: Schema.String;
+}>;
+export type GatesPolicyWireReply = typeof GatesPolicyWireReply.Type;
 /** `GET /v1/gates/policy/resolve`: the bundle with one scope's override and the org's floor applied, decoded by the caller. */
 export declare const GatesResolveReply: Schema.Struct<{
     readonly contract: Schema.Literal<"gates-contract/v1.5">;

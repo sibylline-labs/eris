@@ -12,8 +12,8 @@
  *    a save and to compute on a read: this package resolves no scope (client.ts names the ones that may
  *    govern, `governingScopes`).
  *  - `bundle_sha` is taken over the decoded values, so keys a lax decode dropped never reach it.
- *  - Settings have versions: a stated `settings_version` only picks the wording of a refusal; a value is
- *    accepted by a strict decode and a bundle by its recomputed `bundle_sha`.
+ *  - Bundles and settings have versions: a stated `bundle_version` or `settings_version` only picks the
+ *    wording of a refusal; a value is accepted by a strict decode and a bundle by its recomputed `bundle_sha`.
  *  - `renderBundle` is a byte contract: every eris build writes the same files for the same bundle,
  *    so builds on one machine share one tree. `bundleFromFiles` reads those files back to the
  *    bundle they were rendered from.
@@ -233,13 +233,26 @@ export function openGatesSettings(raw: unknown, stated?: number | null): OpenedG
   return { _tag: "ahead", needs: stated, supports: GATES_SETTINGS_VERSION, known: known.success };
 }
 
-/** `GET /v1/gates/policy`. */
-export const GatesPolicyReply = Schema.Struct({
-  contract: Schema.Literal(GATES_POLICY_CONTRACT_VERSION),
-  bundle: GatesOrgBundle,
-  bundle_sha: GatesBundleSha,
-});
+const SemVer = Schema.String.check(Schema.isPattern(/^\d{1,9}\.\d{1,9}\.\d{1,9}$/, { expected: "MAJOR.MINOR.PATCH" }));
+
+const policyReply = <S extends Schema.Top>(bundle: S) =>
+  Schema.Struct({
+    contract: Schema.Literal(GATES_POLICY_CONTRACT_VERSION),
+    bundle,
+    /** The bundle version the reply needs (`gatesBundleNeeds`). Absent from a server that predates it. */
+    bundle_version: Schema.optionalKey(PositiveInt),
+    /** The first published eris that reads `bundle_version`. Absent while none does. */
+    min_eris: Schema.optionalKey(SemVer),
+    bundle_sha: GatesBundleSha,
+  });
+
+/** `GET /v1/gates/policy`, as a server sends it. */
+export const GatesPolicyReply = policyReply(GatesOrgBundle);
 export type GatesPolicyReply = typeof GatesPolicyReply.Type;
+
+/** `GET /v1/gates/policy`, as a client reads it: `bundle` stays undecoded until `openGatesOrgBundle` has judged it. */
+export const GatesPolicyWireReply = policyReply(Schema.Unknown);
+export type GatesPolicyWireReply = typeof GatesPolicyWireReply.Type;
 
 /** `GET /v1/gates/policy/resolve`: the bundle with one scope's override and the org's floor applied, decoded by the caller. */
 export const GatesResolveReply = Schema.Struct({
@@ -263,9 +276,9 @@ const settingsReply = <S extends Schema.Top>(settings: S) =>
     contract: Schema.Literal(GATES_POLICY_CONTRACT_VERSION),
     settings,
     /** The settings version the reply needs (`gatesSettingsNeeds`). Absent from a server that predates it. */
-    settings_version: Schema.optionalKey(Schema.Number.check(Schema.makeFilter((n) => Number.isSafeInteger(n) && n > 0, { expected: "a positive integer" }))),
+    settings_version: Schema.optionalKey(PositiveInt),
     /** The first published eris that reads `settings_version`. Absent while none does. */
-    min_eris: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^\d{1,9}\.\d{1,9}\.\d{1,9}$/, { expected: "MAJOR.MINOR.PATCH" }))),
+    min_eris: Schema.optionalKey(SemVer),
     bundle_sha: GatesBundleSha,
   });
 

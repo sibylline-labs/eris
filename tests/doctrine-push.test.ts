@@ -229,6 +229,7 @@ describe("eris doctrine push", () => {
     [403, "policy_widening_requires_passkey", "doctrine-push-needs-approval"],
     [405, "method_not_allowed", "doctrine-push-refused"],
     [409, "policy_version_conflict", "doctrine-push-stale"],
+    [409, "bundle_version_unsupported", "doctrine-push-refused"],
     [413, "payload_too_large", "doctrine-push-invalid"],
     [422, "policy_invalid", "doctrine-push-invalid"],
     [401, "unauthorized", "eris-login-required"],

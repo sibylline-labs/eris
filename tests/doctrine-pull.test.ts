@@ -222,6 +222,39 @@ describe("eris doctrine pull", () => {
     expect(readlinkSync(linked())).toBe(before);
   });
 
+  it("refuses a policy bundle ahead of this eris by naming the version and the eris that reads it, and keeps the tree it had", async () => {
+    /** When a policy bundle field this build lacks is dropped on decode, the pull fails as an opaque sha mismatch whose fix ("update eris") may name no release: observed on the slug, the named version and eris, and the link still naming the old tree. */
+    expect((await doctrine(["pull"])).rc).toBe(0);
+    const before = readlinkSync(linked());
+    const ahead = {
+      ...BUNDLE,
+      postures: {
+        ...BUNDLE.postures,
+        "rapid-prototype": {
+          ...BUNDLE.postures["rapid-prototype"],
+          policy: { ...BUNDLE.postures["rapid-prototype"]!.policy, future_dial: "on" },
+        },
+      },
+    };
+    const aheadSha = await computeGatesBundleSha(ahead as GatesOrgBundle, SETTINGS);
+    routes["GET /v1/gates/policy"] = () => Response.json({ contract: "gates-contract/v1.5", bundle: ahead, bundle_version: 99, min_eris: "9.9.9", bundle_sha: aheadSha });
+    routes["GET /v1/gates/settings"] = () => settingsReply(aheadSha);
+    const r = await doctrine(["pull"]);
+    expect(r.rc).toBe(3);
+    expect(slugOf(r.stderr)).toBe("gate-contract-mismatch");
+    expect(r.stderr).toContain("bundle version 99");
+    expect(r.stderr).toContain("9.9.9");
+    expect(readlinkSync(linked())).toBe(before);
+
+    routes["GET /v1/gates/policy"] = () => Response.json({ contract: "gates-contract/v1.5", bundle: ahead, bundle_version: 99, bundle_sha: aheadSha });
+    const noMin = await doctrine(["pull"]);
+    expect(noMin.rc).toBe(3);
+    expect(slugOf(noMin.stderr)).toBe("gate-contract-mismatch");
+    expect(noMin.stderr).toContain("bundle version 99");
+    expect(noMin.stderr).toContain("No eris release reads this bundle yet");
+    expect(readlinkSync(linked())).toBe(before);
+  });
+
   it("refuses a 200 whose body the contract does not describe", async () => {
     /** When an undecoded body reaches the tree writer, a proxy's HTML page or an older contract becomes the org's policy: observed on the slug. */
     routes["GET /v1/gates/policy"] = () => new Response("<html>login</html>", { status: 200, headers: { "content-type": "text/html" } });
