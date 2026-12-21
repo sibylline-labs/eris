@@ -42,9 +42,10 @@ export interface SessionContext {
 }
 export interface LoginState {
     readonly signedIn: boolean;
-    readonly gatewayUrl: string | undefined;
+    /** Configured gateway URL (`undefined` when unconfigured standalone default; `null` when config/org selection failed and must fail closed). */
+    readonly gatewayUrl: string | null | undefined;
 }
-/** Resolve login state and the configured gateway URL for `cwd` (`resolveOrgBearer` when signed in, else `resolveUrl`). Reads local config/env only. */
+/** Resolve login state and the configured gateway URL for `cwd` (`resolveOrgBearer` when signed in, else `resolveUrl`; config/org-selection failures return `gatewayUrl: null` to fail closed). Reads local config/env only. */
 export declare const resolveLogin: (env: Record<string, string | undefined>, home: string, cwd: string) => Effect.Effect<LoginState, never, never>;
 /** Whether a login on this machine resolves for `cwd`. Reads the credentials file only. */
 export declare const signedIn: (env: Record<string, string | undefined>, home: string, cwd: string) => Effect.Effect<boolean, never, never>;

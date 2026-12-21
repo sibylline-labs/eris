@@ -31,9 +31,9 @@ export interface Door {
     readonly what: string;
     readonly signUrl: string | undefined;
 }
-/** Derive the Mandate signing host allow-list from a configured gateway URL (unset or default gateway -> `DEFAULT_SIGN_HOSTS`; custom `https:` gateway -> its host; malformed/non-`https:` -> empty fail-closed). */
-export declare function signHostsForGateway(gatewayUrl: string | undefined): ReadonlySet<string>;
-/** The door an `eris-door:` line's text names. Never re-exposes stripped `sign:` URLs in `what`. */
+/** Derive the Mandate signing host allow-list from a configured gateway URL (`undefined`/blank -> `DEFAULT_SIGN_HOSTS`; `null` or malformed/non-`https:`/query/fragment -> empty fail-closed; default gateway -> `DEFAULT_SIGN_HOSTS`; custom `https:` gateway -> its host). */
+export declare function signHostsForGateway(gatewayUrl: string | null | undefined): ReadonlySet<string>;
+/** The door an `eris-door:` line's text names. Strips every `sign:` URL anywhere in the line so rejected URLs never leak into `what`. */
 export declare function parseDoor(text: string, allowedHosts?: ReadonlySet<string> | ReadonlyArray<string>): Door;
 /** The question the form asks. */
 export declare function formMessage(d: Door): string;

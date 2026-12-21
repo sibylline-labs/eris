@@ -9,7 +9,7 @@
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it, setDefaultTimeout } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { RUNGS, sha256Hex } from "eris/gates-contract";
 import { locateArtifact, resolveArtifact } from "../plugins/gate/artifact";
@@ -746,7 +746,7 @@ describe("GateDefaults seams", () => {
     const head = git(repo, ["rev-parse", "HEAD"]);
     const g = liveGit({ PATH: process.env.PATH, HOME: home, GIT_CEILING_DIRECTORIES: sandbox });
 
-    for (const badPath of ["../outside-secret.txt", "sub/../../outside-secret.txt", outside, "/etc/passwd", "..\\outside-secret.txt", "a\\b", ".git/config", "./ok.md", "ok.md/", "", "C:/secret.txt", "ok.md\0x"]) {
+    for (const badPath of ["../outside-secret.txt", "sub/../../outside-secret.txt", outside, "/etc/passwd", "..\\outside-secret.txt", "a\\b", ".git/config", ".GIT/config", "sub/.git/HEAD", "./ok.md", "ok.md/", "", "C:/secret.txt", "ok.md\0x"]) {
       const res = await resolveArtifact(
         g,
         repo,
@@ -755,6 +755,19 @@ describe("GateDefaults seams", () => {
       );
       expect(res?.kind, badPath).toBe("unresolved");
       expect(res?.kind === "unresolved" ? res.why : "", badPath).toContain("invalid git artifact path");
+    }
+
+    // In-repo symlinks pointing outside the checkout (both file and directory symlinks) must not be followed by resolveArtifact.
+    symlinkSync(outside, join(repo, "escape-link.txt"));
+    symlinkSync(sandbox, join(repo, "escape-dir"));
+    for (const linkPath of ["escape-link.txt", "escape-dir/outside-secret.txt"]) {
+      const linkRes = await resolveArtifact(
+        g,
+        repo,
+        { _tag: "git", repo: "acme/widgets", ref: "main", commit: head, path: linkPath, sha256: sha256Hex(secretContent) },
+        ISSUE,
+      );
+      expect(linkRes?.kind, linkPath).toBe("unresolved");
     }
 
     // Positive control: a clean repo-relative path resolves its bytes.

@@ -74,7 +74,7 @@ export async function setLock(run: WriteRun, input: SetLockInput): Promise<SetLo
   const state = lockState(ledger, listing.receipts, { surface: input.name, proseCutoverAt: listing.proseCutoverAt });
   // Locking is strictly tightening: never block the emergency kill switch (`to: "locked"`) on a corrupt non-lock row.
   // Lifting or confirming an open ledger (`to: "open"`) must fail closed on any undecodable row or invalid marker.
-  if (input.to === "open" && !state.locked) {
+  if (input.to === "open") {
     assertOpenLedgerIntegrity(ledger, input.name, listing, "open");
   }
   if (state.locked === (input.to === "locked")) return { kind: "noop", ledger };

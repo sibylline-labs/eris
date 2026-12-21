@@ -337,13 +337,13 @@ function assertRegularWorkingTreeAncestors(top: string, registry: string, reg: S
   }
 }
 
-/** Refuse (`gate-ratchet-invalid`) when any ancestor directory of a declared ratchet path is a symlink or gitlink/submodule. */
+/** Refuse (`gate-ratchet-invalid`) when any ancestor directory (or staged ratchet/eris.yaml entry in working-tree mode) is a symlink or gitlink/submodule. */
 async function assertRegularRatchetAncestors(g: Git, top: string, rev: string | null, label: string, ratchets: readonly string[]): Promise<void> {
   const dirs = new Set<string>();
   for (const p of ratchets) for (const d of ancestorPrefixes(p)) dirs.add(d);
   const sorted = [...dirs].sort();
-  if (sorted.length === 0) return;
   if (rev !== null) {
+    if (sorted.length === 0) return;
     const ls = await run(g, top, ["--literal-pathspecs", "ls-tree", "-z", rev, "--", ...sorted]);
     if (!ok(ls)) return unresolved(`git ls-tree ${rev} failed`, "Re-run; check 'git ls-tree' works in this checkout.");
     for (const rec of ls.stdout.toString("utf8").split("\0")) {
@@ -357,15 +357,21 @@ async function assertRegularRatchetAncestors(g: Git, top: string, rev: string | 
     }
     return;
   }
-  const ls = await run(g, top, ["--literal-pathspecs", "ls-files", "--stage", "-z", "--", ...sorted]);
+  const indexTargets = new Set<string>(["eris.yaml", ...sorted]);
+  for (const p of ratchets) {
+    const norm = posix.normalize(p);
+    if (norm !== "" && norm !== ".") indexTargets.add(norm);
+  }
+  const sortedTargets = [...indexTargets].sort();
+  const ls = await run(g, top, ["--literal-pathspecs", "ls-files", "--stage", "-z", "--", ...sortedTargets]);
   if (!ok(ls)) return unresolved("git ls-files --stage failed", "Re-run; check 'git ls-files' works in this checkout.");
   for (const rec of ls.stdout.toString("utf8").split("\0")) {
     if (!rec.startsWith("120000 ") && !rec.startsWith("160000 ")) continue;
     const tab = rec.indexOf("\t");
     const path = tab === -1 ? rec : rec.slice(tab + 1);
-    if (!dirs.has(path)) continue;
+    if (!indexTargets.has(path)) continue;
     ratchetInvalid(
-      `${path} (${label}) is a ${rec.startsWith("160000 ") ? "gitlink/submodule" : "symlink"}; ratchet ancestor directories must not be symlinks or submodules`,
+      `${path} (${label}) is a ${rec.startsWith("160000 ") ? "gitlink/submodule" : "symlink"}; ratchet files, eris.yaml, and their ancestor directories must not be symlinks or submodules`,
     );
   }
   for (const d of sorted) {

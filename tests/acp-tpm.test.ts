@@ -12,6 +12,7 @@ import * as Effect from "effect/Effect";
 import { ErisError } from "@sibylline-labs/hera/cli";
 import { BUILTIN_PROFILES } from "eris/gates-contract";
 import { type Duplex, nodeRunner } from "../src/cli/gateway";
+import { resolveLogin } from "../plugins/acp/context";
 import { DEFAULT_SIGN_HOSTS, type Door, doorPreflight, type DoorRecordResult, followUp, headShaOf, parseDoor, recordSignoff, signHostsForGateway } from "../plugins/acp/doors";
 import { FakeAcpBackend, type TurnContext } from "../plugins/acp/fakes";
 import { type ProxyRegistry, runProxy } from "../plugins/acp/proxy";
@@ -868,8 +869,25 @@ describe("one-way doors", () => {
     expect([...signHostsForGateway(undefined)]).toEqual(["dash.sibylline.group"]);
     expect([...signHostsForGateway("https://api.sibylline.group")]).toEqual(["dash.sibylline.group"]);
     expect([...signHostsForGateway("https://mandate.corp.example:8443/v1")]).toEqual(["mandate.corp.example:8443"]);
-    for (const badGw of ["http://127.0.0.1:8787", "https://user:pass@mandate.corp.example", "not-a-url"]) {
-      expect([...signHostsForGateway(badGw)], badGw).toEqual([]);
+    for (const badGw of ["http://127.0.0.1:8787", "https://user:pass@mandate.corp.example", "https://mandate.corp.example?x=1", "https://mandate.corp.example#frag", "not-a-url", null]) {
+      expect([...signHostsForGateway(badGw)], String(badGw)).toEqual([]);
+    }
+
+    // resolveLogin fails closed (gatewayUrl: null -> empty signing host allow-list) on malformed yaks.json or invalid ERIS_ORG.
+    const cfgSb = sandbox("eris-acp-login-");
+    try {
+      mkdirSync(join(cfgSb.dir, ".eris"), { recursive: true, mode: 0o700 });
+      writeFileSync(join(cfgSb.dir, ".eris", "yaks.json"), "{not-json", { mode: 0o600 });
+      const badFile = await Effect.runPromise(resolveLogin({}, cfgSb.dir, cfgSb.dir));
+      expect(badFile).toEqual({ signedIn: false, gatewayUrl: null });
+      expect([...signHostsForGateway(badFile.gatewayUrl)]).toEqual([]);
+
+      writeFileSync(join(cfgSb.dir, ".eris", "yaks.json"), "{}", { mode: 0o600 });
+      const badOrg = await Effect.runPromise(resolveLogin({ ERIS_ORG: "not-a-ulid" }, cfgSb.dir, cfgSb.dir));
+      expect(badOrg).toEqual({ signedIn: false, gatewayUrl: null });
+      expect([...signHostsForGateway(badOrg.gatewayUrl)]).toEqual([]);
+    } finally {
+      cfgSb.cleanup();
     }
 
     const okDefault = parseDoor("ABC-1 publish release (sign: https://dash.sibylline.group/mandate/requests/r1)");
@@ -885,9 +903,21 @@ describe("one-way doors", () => {
       "https://dash.sibylline.group/mandate/requests/r1#frag",
       "https://dash.sibylline.group/mandate/requests/r1?",
       "https://dash.sibylline.group/mandate/requests/r1#",
+      "https://dash.sibylline.group\\@evil.com/x",
+      "https://dash.sibylline.group/mandate/requests/../../logout",
+      "https://dash.sibylline.group/mandate/%2e%2e/logout",
     ]) {
       expect(parseDoor(`ABC-1 publish release (sign: ${badSign})`), badSign).toEqual({ issue: "ABC-1", what: "publish release", signUrl: undefined });
     }
+    // Trailing punctuation and inline sign: tokens are still stripped so phishing links never leak into door.what.
+    expect(parseDoor("ABC-1 Deploy (sign: https://evil.example/phish).")).toEqual({ issue: "ABC-1", what: "Deploy.", signUrl: undefined });
+    expect(parseDoor("ABC-1 sign: https://evil.example/phish before deploy")).toEqual({ issue: "ABC-1", what: "before deploy", signUrl: undefined });
+    expect(parseDoor("ABC-1 Deploy (sign: https://dash.sibylline.group/mandate/requests/r1).")).toEqual({
+      issue: "ABC-1",
+      what: "Deploy.",
+      signUrl: "https://dash.sibylline.group/mandate/requests/r1",
+    });
+    expect(parseDoor("ABC-1 publish (sign: javascript:alert(1))").what).not.toContain("javascript:");
     // Any unsafe sign: poisons the whole line even when paired with an allow-listed host.
     expect(parseDoor("ABC-1 publish (sign: https://evil.example.com/r1) (sign: https://dash.sibylline.group/mandate/requests/r2)")).toEqual({
       issue: "ABC-1",
@@ -1019,6 +1049,34 @@ describe("one-way doors", () => {
     expect(unpromptedHang.toRuntime.some((f) => f.method === "session/cancel" && f.params?.sessionId === "fake_1")).toBe(true);
     expect(unpromptedHang.frames.find((f) => f.id === 4)?.result?.stopReason).toBe("end_turn");
     expect(said(unpromptedHang, 3, 4)).toContain("did not finish the door follow-up in time");
+
+    // Unprompted blocked unlock door that emits QUIET_MARKER before timing out must NOT append QUIET_MARKER after the error notice,
+    // and late chunks emitted during cancel drain must be dropped without bleeding into the next prompt.
+    const quietBlockedHang = await drive({
+      role: "loop",
+      forms: true,
+      doorPromptTimeoutMs: 80,
+      prompts: ["Fix ABC-1", "clean-next-prompt"],
+      gapsMs: [120],
+      turn: async (ctx, n) => {
+        if (n === 0) {
+          setTimeout(() => ctx.update({ sessionUpdate: "agent_message_chunk", messageId: "bg-unlock", content: { type: "text", text: "eris-door: ABC-1 merge\n" } }), 10);
+          return reply(ctx, "turn-0\n");
+        }
+        if (n === 1) {
+          ctx.update({ sessionUpdate: "agent_message_chunk", messageId: "m-quiet", content: { type: "text", text: `${QUIET_MARKER}\n` } });
+          setTimeout(() => ctx.update({ sessionUpdate: "agent_message_chunk", messageId: "m-late", content: { type: "text", text: "eris-door: ABC-1 stale-late-door\n" } }), 100);
+          await Bun.sleep(120);
+          return "end_turn";
+        }
+        return reply(ctx, "next-turn-ok\n");
+      },
+    });
+    expect(quietBlockedHang.forms).toEqual([]);
+    const betweenUnprompted = said(quietBlockedHang, 3, 4);
+    expect(betweenUnprompted).toContain("did not finish the door follow-up in time");
+    expect(betweenUnprompted).not.toContain(QUIET_MARKER);
+    expect(quietBlockedHang.frames.find((f) => f.id === 4)?.result?.stopReason).toBe("end_turn");
   });
 });
 

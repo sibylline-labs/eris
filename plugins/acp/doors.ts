@@ -46,7 +46,9 @@ export interface Door {
 
 const KEY = /^([A-Z][A-Z0-9]{1,9}-\d{1,7})\b[\s:,-]*/;
 const ISSUE_KEY = /^[A-Z][A-Z0-9]{1,9}-\d{1,7}$/;
-const SIGN = /\s*\(?sign:\s*([a-z][a-z0-9+.-]*:\/\/[^\s)]{1,2048})\)?\s*$/i;
+const SIGN_TOKEN = /\(?\bsign:\s*((?:[a-z][a-z0-9+.-]*:|\/\/)[^\s)]{1,2048})\)?/gi;
+const UNSAFE_URL_CHARS = /[\u0000-\u001f\u007f\\?#]/;
+const UNSAFE_PATH_SEGMENT = /(?:^|\/)(?:\.{1,2}|%2e%2e|%2e)(?:\/|$)|%2f|%5c/i;
 const FULL_SHA = /^[0-9a-f]{40}$/i;
 
 /** Normalize an explicit allow-list of `host` / `host:port` entries; invalid entries are dropped fail-closed. */
@@ -68,12 +70,15 @@ function normalizeSignHosts(hosts: ReadonlySet<string> | ReadonlyArray<string> |
   return out;
 }
 
-/** Derive the Mandate signing host allow-list from a configured gateway URL (unset or default gateway -> `DEFAULT_SIGN_HOSTS`; custom `https:` gateway -> its host; malformed/non-`https:` -> empty fail-closed). */
-export function signHostsForGateway(gatewayUrl: string | undefined): ReadonlySet<string> {
+/** Derive the Mandate signing host allow-list from a configured gateway URL (`undefined`/blank -> `DEFAULT_SIGN_HOSTS`; `null` or malformed/non-`https:`/query/fragment -> empty fail-closed; default gateway -> `DEFAULT_SIGN_HOSTS`; custom `https:` gateway -> its host). */
+export function signHostsForGateway(gatewayUrl: string | null | undefined): ReadonlySet<string> {
+  if (gatewayUrl === null) return new Set();
   if (gatewayUrl === undefined || gatewayUrl.trim() === "") return DEFAULT_SIGN_HOSTS;
+  const trimmed = gatewayUrl.trim();
+  if (UNSAFE_URL_CHARS.test(trimmed)) return new Set();
   try {
-    const u = new URL(gatewayUrl.trim());
-    if (u.protocol !== "https:" || u.username !== "" || u.password !== "" || u.hostname === "") return new Set();
+    const u = new URL(trimmed);
+    if (u.protocol !== "https:" || u.username !== "" || u.password !== "" || u.hostname === "" || u.search !== "" || u.hash !== "") return new Set();
     if (u.origin.toLowerCase() === DEFAULT_GATEWAY_ORIGIN) return DEFAULT_SIGN_HOSTS;
     return new Set([u.host.toLowerCase()]);
   } catch {
@@ -81,43 +86,44 @@ export function signHostsForGateway(gatewayUrl: string | undefined): ReadonlySet
   }
 }
 
-/** A sign URL fit to show: https, allow-listed host, no user/password, and no query or fragment. */
+/** A sign URL fit to show: https, allow-listed host, no user/password, no query/fragment/backslash/control chars, and no dot-segment traversal. */
 function safeUrl(raw: string, allowedHosts: ReadonlySet<string> = DEFAULT_SIGN_HOSTS): string | undefined {
-  if (raw.includes("?") || raw.includes("#")) return undefined;
+  if (UNSAFE_URL_CHARS.test(raw)) return undefined;
   try {
     const u = new URL(raw);
-    return u.protocol === "https:" &&
-      u.username === "" &&
-      u.password === "" &&
-      u.hostname !== "" &&
-      u.search === "" &&
-      u.hash === "" &&
-      allowedHosts.has(u.host.toLowerCase())
-      ? u.toString()
-      : undefined;
+    if (u.protocol !== "https:" || u.username !== "" || u.password !== "" || u.hostname === "" || u.search !== "" || u.hash !== "") return undefined;
+    const afterScheme = raw.slice("https://".length);
+    const slash = afterScheme.indexOf("/");
+    const rawPath = slash === -1 ? "" : afterScheme.slice(slash);
+    if (rawPath !== "" && UNSAFE_PATH_SEGMENT.test(rawPath)) return undefined;
+    return allowedHosts.has(u.host.toLowerCase()) ? u.toString() : undefined;
   } catch {
     return undefined;
   }
 }
 
-/** The door an `eris-door:` line's text names. Never re-exposes stripped `sign:` URLs in `what`. */
+/** The door an `eris-door:` line's text names. Strips every `sign:` URL anywhere in the line so rejected URLs never leak into `what`. */
 export function parseDoor(text: string, allowedHosts?: ReadonlySet<string> | ReadonlyArray<string>): Door {
   const hosts = normalizeSignHosts(allowedHosts);
-  let rest = text.trim();
   let signUrl: string | undefined;
   let unsafeSign = false;
   let sawSign = false;
-  for (let sign = SIGN.exec(rest); sign !== null; sign = SIGN.exec(rest)) {
-    const parsed = safeUrl(sign[1]!, hosts);
-    if (parsed === undefined) unsafeSign = true;
-    else if (!sawSign) signUrl = parsed;
-    sawSign = true;
-    rest = rest.slice(0, sign.index).trim();
-  }
-  const withoutSign = rest;
-  const key = KEY.exec(rest);
-  if (key !== null) rest = rest.slice(key[0].length).trim();
-  return { issue: key?.[1], what: key !== null ? rest : withoutSign, signUrl: unsafeSign ? undefined : signUrl };
+  const stripped = text
+    .trim()
+    .replace(SIGN_TOKEN, (_full, url: string) => {
+      const parsed = safeUrl(url, hosts);
+      if (parsed === undefined) unsafeSign = true;
+      else if (!sawSign) signUrl = parsed;
+      sawSign = true;
+      return " ";
+    })
+    .replace(/\s{2,}/g, " ")
+    .replace(/\s+([.,;!?])/g, "$1")
+    .trim();
+  const withoutSign = stripped;
+  const key = KEY.exec(stripped);
+  const what = key !== null ? stripped.slice(key[0].length).trim() : withoutSign;
+  return { issue: key?.[1], what, signUrl: unsafeSign ? undefined : signUrl };
 }
 
 /** The question the form asks. */

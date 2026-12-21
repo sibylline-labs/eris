@@ -117,7 +117,7 @@ export function assertOpenLedgerIntegrity(
   listing: ReceiptListingRead,
   action: "open" | "digest" | "unlock" = "open",
 ): void {
-  if (listing.invalid > 0) {
+  if (!Number.isSafeInteger(listing.invalid) || listing.invalid !== 0) {
     const verb =
       action === "digest"
         ? `report surface ${surface} as open`
@@ -130,9 +130,10 @@ export function assertOpenLedgerIntegrity(
         : action === "unlock"
           ? `unlocking surface ${surface}`
           : `lifting or checking surface ${surface}`;
+    const countLabel = Number.isSafeInteger(listing.invalid) && listing.invalid > 0 ? `${listing.invalid}` : "an invalid count of";
     return stop({
       slug: "gate-contract-mismatch",
-      what: `${ledger}: ${listing.invalid} comment(s) carry a gate-receipt marker that does not decode; refusing to ${verb}`,
+      what: `${ledger}: ${countLabel} comment(s) carry a gate-receipt marker that does not decode; refusing to ${verb}`,
       fix: `Inspect the malformed gate-receipt comment(s) on ${ledger} before ${fixVerb}.`,
       docs: "docs/ERRORS.md#gate-contract-mismatch",
       exit: 3,

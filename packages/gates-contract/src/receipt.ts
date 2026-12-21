@@ -88,13 +88,12 @@ const GitCommitSha = Schema.String.check(
   Schema.isPattern(GIT_COMMIT_SHA, { expected: "a 40-character hexadecimal git commit SHA" }),
 );
 
-/** True when `path` is a safe repo-relative POSIX path for a `git` gate artifact (no traversal, backslashes, NUL, drive prefix, `.git`, or leading/trailing `/`). */
+/** True when `path` is a safe repo-relative POSIX path for a `git` gate artifact (no traversal, backslashes, NUL, drive prefix, `.git` segment in any case, or leading/trailing `/`). */
 export function isSafeGitArtifactPath(path: string): boolean {
   if (path === "" || path.includes("\0") || path.includes("\\") || path.startsWith("/") || path.endsWith("/")) return false;
   if (/^[A-Za-z]:/.test(path)) return false;
   const segments = path.split("/");
-  if (segments.some((seg) => seg === "" || seg === "." || seg === "..")) return false;
-  return segments[0] !== ".git";
+  return !segments.some((seg) => seg === "" || seg === "." || seg === ".." || seg.toLowerCase() === ".git");
 }
 const GitArtifactPath = Schema.String.check(
   Schema.makeFilter(isSafeGitArtifactPath, {

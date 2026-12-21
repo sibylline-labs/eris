@@ -594,6 +594,23 @@ describe("eris gate monotone", () => {
     });
     writeFileSync(join(dotGitFileRepo, "nested", "sub", ".git"), "gitdir: ../../.git/modules/sub\n");
     expect(await readSlug(dotGitFileRepo)).toBe("gate-ratchet-invalid");
+
+    // 6. Staged 120000 symlink / 160000 gitlink at a top-level ratchet file, nested ratchet file, or eris.yaml (while regular files stay on disk) also fails closed with gate-ratchet-invalid.
+    const leafRatchetRepo = repo({
+      "eris.yaml": "ratchets:\n  - metrics.json\n",
+      "metrics.json": '{"n":1}\n',
+    });
+    const leafLinkBlob = git(leafRatchetRepo, "hash-object", "-w", "--stdin");
+    git(leafRatchetRepo, "update-index", "--add", "--cacheinfo", `120000,${leafLinkBlob},metrics.json`);
+    expect(await readSlug(leafRatchetRepo)).toBe("gate-ratchet-invalid");
+
+    const erisLinkRepo = repo({
+      "eris.yaml": "ratchets:\n  - metrics.json\n",
+      "metrics.json": '{"n":1}\n',
+    });
+    const erisLinkBlob = git(erisLinkRepo, "hash-object", "-w", "--stdin");
+    git(erisLinkRepo, "update-index", "--add", "--cacheinfo", `120000,${erisLinkBlob},eris.yaml`);
+    expect(await readSlug(erisLinkRepo)).toBe("gate-ratchet-invalid");
   });
 
   // admits: integration: monotoneHandler must forward --issue to offline policy validation, runForGate must preserve exit code 1, and MONOTONE_USAGE must document the working-tree comparison.

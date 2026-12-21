@@ -466,6 +466,8 @@ describe("decodePayload", () => {
     ["a git artifact with absolute path", receiptV2({ artifact: { _tag: "git", repo: "o/r", ref: "main", path: "/etc/passwd", sha256: sha256Hex("p") } })],
     ["a git artifact with drive prefix", receiptV2({ artifact: { _tag: "git", repo: "o/r", ref: "main", path: "C:/secret.txt", sha256: sha256Hex("p") } })],
     ["a git artifact inside .git", receiptV2({ artifact: { _tag: "git", repo: "o/r", ref: "main", path: ".git/config", sha256: sha256Hex("p") } })],
+    ["a git artifact inside case-variant .GIT", receiptV2({ artifact: { _tag: "git", repo: "o/r", ref: "main", path: ".GIT/config", sha256: sha256Hex("p") } })],
+    ["a git artifact inside nested .git", receiptV2({ artifact: { _tag: "git", repo: "o/r", ref: "main", path: "sub/.git/HEAD", sha256: sha256Hex("p") } })],
     ["a git artifact with dot segment", receiptV2({ artifact: { _tag: "git", repo: "o/r", ref: "main", path: "./p.md", sha256: sha256Hex("p") } })],
     ["a git artifact with NUL byte", receiptV2({ artifact: { _tag: "git", repo: "o/r", ref: "main", path: "p.md\0x", sha256: sha256Hex("p") } })],
   ])("refuses %s", (_, payload) => {

@@ -12,7 +12,7 @@ import { join, resolve } from "node:path";
 import { gatesEndpoint, globToRegex, sha256Hex, validateSurfacesYaml } from "eris/gates-contract";
 import { CliExit, type GateDefaults, type GateDeps, gateHandler } from "eris/sdk";
 import { liveGit } from "../plugins/gate/git";
-import { announcedHeads, announceUnlocked, commentIdFor, countUnlocked } from "../plugins/gate/ledger";
+import { announcedHeads, announceUnlocked, assertOpenLedgerIntegrity, commentIdFor, countUnlocked } from "../plugins/gate/ledger";
 import { surfaceHandler } from "../plugins/gate/surface-verb";
 import { hardRule, ttlMs } from "../plugins/gate/unlock";
 
@@ -1767,5 +1767,12 @@ describe("gate check --unlock", () => {
       midFlightErr = e instanceof Error ? e.message : String(e);
     }
     expect(midFlightErr).toContain("comment(s) carry a gate-receipt marker that does not decode");
+
+    // Non-zero / non-integer invalid counts (negative, NaN) also fail closed in assertOpenLedgerIntegrity.
+    for (const badInvalid of [-1, Number.NaN, 1.5]) {
+      expect(() => assertOpenLedgerIntegrity(LEDGER, "auth", { receipts: [], invalid: badInvalid }, "unlock")).toThrow(
+        /comment\(s\) carry a gate-receipt marker that does not decode/,
+      );
+    }
   });
 });

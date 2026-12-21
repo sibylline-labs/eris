@@ -325,6 +325,21 @@ describe("surface digest", () => {
     const lockedDigest = await surface(["digest"]);
     expect(lockedDigest.code).toBe(0);
     expect(lockedDigest.out).toContain("auth\tABC-9\t1\t0\t0\tlocked\n");
+
+    // Lifting a locked surface whose ledger holds an undecodable row or invalid > 0 must also fail closed (zero writes).
+    const beforeLockedUnlock = posts.length;
+    const lockedUnlockUndec = await surface(["unlock", "auth", "--authorized", HUMAN, "--reason", "lift corrupt"]);
+    expect(lockedUnlockUndec.code).toBe(3);
+    expect(lockedUnlockUndec.err).toContain("slug: gate-contract-mismatch");
+    expect(posts.length).toBe(beforeLockedUnlock);
+
+    store[LEDGER] = [store[LEDGER]![0]!];
+    invalidCount = 1;
+    const lockedUnlockInvalid = await surface(["unlock", "auth", "--authorized", HUMAN, "--reason", "lift invalid"]);
+    expect(lockedUnlockInvalid.code).toBe(3);
+    expect(lockedUnlockInvalid.err).toContain("slug: gate-contract-mismatch");
+    expect(posts.length).toBe(beforeLockedUnlock);
+    invalidCount = 0;
   });
 
   // admits: boundary-io: CLI surface name lookup must use Object.hasOwn so constructor does not resolve Object.prototype.constructor.
