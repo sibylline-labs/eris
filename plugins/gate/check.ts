@@ -730,8 +730,7 @@ export async function checkGates(input: CheckInput): Promise<void> {
   const c: Checking = { input: { ...input, issueReceipts: input.issueReceipts ?? issueReceipts, mandateActive, proseCutoverAt }, digests: new Map(), fresh: new Map(), skills: {}, gitRepos: [...gitRepos] };
   if (invalid > 0) input.warn(`WARN ${invalid} comment(s) on ${input.issue} carry a gate-receipt marker that does not decode; ignored`);
 
-  const needsDoctrine = input.applyModes === true || floorChecked || [...latest.values()].some((l) => l.receipt.authorized !== undefined && doctrineGrantPosture(l.receipt.authorized) !== null);
-  const doctrine = input.doctrine === undefined || !needsDoctrine ? null : input.doctrine.read();
+  const doctrine = input.doctrine === undefined ? null : input.doctrine.read();
   if (input.doctrine !== undefined && doctrine !== null) {
     const bad = invalidDoctrine(input.doctrine.file, doctrine);
     if (bad !== null) stop(bad);

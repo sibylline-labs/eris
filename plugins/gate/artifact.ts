@@ -424,6 +424,6 @@ export async function resolveTargetHead(
   const mb = await run(g, headRoot, ["merge-base", baseRef, headSha]);
   const fork = ok(mb) ? mb.stdout.toString("utf8").trim() : "";
   if (fork === "" || /^-/.test(fork)) return unverified;
-  const diff = await run(g, headRoot, ["diff", "--no-ext-diff", "--no-color", fork, headSha, "--"]);
+  const diff = await run(g, headRoot, ["diff", "--no-ext-diff", "--no-color", "--ignore-submodules=none", fork, headSha, "--"]);
   return ok(diff) ? { headSha, diffSha256: sha256Hex(diff.stdout) } : unverified;
 }

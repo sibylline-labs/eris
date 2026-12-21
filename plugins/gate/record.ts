@@ -526,7 +526,20 @@ export async function recordGate(run: WriteRun, input: RecordInput): Promise<Rec
 
   let unboundDoorSignoff: true | undefined;
   if (input.gate === DOOR_SIGNOFF && located._tag !== "git" && COPIED.has(verdict)) {
-    const unlockAction = UNLOCK_ACTIONS.find((a) => read.some((e) => e.kind === "text" && e.content.split(/\r?\n/).some((l) => l.trim() === `door: ${a}`)));
+    const unlockAction = UNLOCK_ACTIONS.find((a) =>
+      read.some(
+        (e) =>
+          e.kind === "text" &&
+          e.content
+            .normalize("NFKC")
+            .split(/\r\n|[\r\n\u2028\u2029]/)
+            .some((l) => {
+              const cleaned = l.replace(/[\p{Cf}\p{Cc}\u034F]/gu, "").trim();
+              const m = /^door\s*:\s*(\S+)$/i.exec(cleaned);
+              return m !== null && m[1]!.toLowerCase() === a;
+            }),
+      ),
+    );
     if (unlockAction !== undefined) {
       return precondition(
         "gate-artifact-uncommitted",

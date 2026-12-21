@@ -55,7 +55,7 @@ import { type Duplex, eachLine, type Line } from "../../src/cli/gateway";
 import { brief, turnNote } from "./brief";
 import { escalation, type SessionContext } from "./context";
 import { chatChoice, type Choice, CHOICE_FORM_TIMEOUT_MS, choiceFollowUp, choiceForm, CHOICES_PER_PROMPT, isBinary, parseChoice, readChoice, shown, type ChoiceAnswer } from "./choices";
-import { chatQuestion, type Door, type DoorRecordResult, DOOR_FORM_TIMEOUT_MS, DOORS_PER_PROMPT, followUp, formMessage, parseDoor } from "./doors";
+import { chatQuestion, type Door, doorBlocked, doorPreflight, type DoorRecordResult, DOOR_FORM_TIMEOUT_MS, DOORS_PER_PROMPT, followUp, formMessage, parseDoor } from "./doors";
 import {
   ACP_ERRORS,
   ACP_FRAME_MAX_BYTES,
@@ -734,6 +734,16 @@ export const runProxy = fn("Acp.proxy")(function* (io: ProxyInput) {
       }
       const door = parseDoor(s.doors[0]!);
       s.doors = [];
+      const preflight = doorPreflight(door);
+      if (preflight.kind === "credential") {
+        say(sessionId, s, "\n\nThe agent named a step that looked like it held a credential, so it was not shown.\n");
+        break;
+      }
+      if (preflight.kind === "unlock") {
+        if (n >= DOORS_PER_PROMPT) break;
+        last = yield* ownPrompt(sessionId, doorBlocked(door, preflight.message));
+        continue;
+      }
       s.loud = s.loud ?? "a step that cannot be undone waits on you";
       if (!hostForms || n >= DOORS_PER_PROMPT) {
         say(sessionId, s, chatQuestion(door, hostForms ? "too many forms in one turn" : "this app cannot show a form"));

@@ -18,7 +18,7 @@ import { owedBy, targetChanges } from "../plugins/gate/burden";
 import { GateFailure } from "../plugins/gate/failure";
 import { gateHandler, type GateDeps } from "../plugins/gate/gate";
 import type { ChangeDoor, ChangeImpact, ChangeImpactRequest } from "../plugins/gate/index";
-import { changedPaths, liveGit, memoReads } from "../plugins/gate/git";
+import { changedPaths, commitBoundToHead, liveGit, memoReads, mergeBase } from "../plugins/gate/git";
 import { DEFAULT_RUNGS, doorRung } from "../plugins/gate/ladder";
 import { changedBetween, isStrictlyTighterGovernance } from "../plugins/gate/monotone";
 import { checkUnlock, oneWayDoorLine, reviewDispatch } from "../plugins/gate/unlock";
@@ -668,6 +668,12 @@ describe("checkUnlock merge: the door decides the bar", () => {
     expect(viaCli.err).toContain("slug: doctrine-policy-invalid");
     expect(viaCli.out).not.toContain("@unlock\tnot-needed");
 
+    const missingDoctrine = join(tmp(), "does-not-exist.md");
+    const missingCli = await runGate(["check", "--issue", ISSUE, "--unlock", "merge", "--base", "main", "--doctrine", missingDoctrine], d);
+    expect(missingCli.code).toBe(3);
+    expect(missingCli.err).toContain("slug: doctrine-file-missing");
+    expect(missingCli.out).not.toContain("@unlock\tnot-needed");
+
     const nonCrossing = tmp({ "README.md": "hi\n" });
     git(nonCrossing, "init", "-q", "-b", "main");
     git(nonCrossing, "remote", "add", "origin", "https://github.com/o/r.git");
@@ -712,7 +718,10 @@ describe("checkUnlock merge: the door decides the bar", () => {
     const baseSha = git(repo, "rev-parse", "HEAD");
     git(repo, "checkout", "-q", "-b", "feat");
 
-    // Advance submodule and commit the updated gitlink pointer under src/auth/submod.
+    // Advance submodule and commit the updated gitlink pointer under src/auth/submod,
+    // including `.gitmodules` `ignore = all` to ensure PR-controlled ignore settings cannot hide gitlink diffs.
+    git(repo, "config", "-f", ".gitmodules", "submodule.src/auth/submod.ignore", "all");
+    git(repo, "add", ".gitmodules");
     writeFileSync(join(sub, "a.txt"), "v2\n");
     git(sub, "add", ".");
     git(sub, "commit", "-qm", "sub v2");
@@ -724,6 +733,17 @@ describe("checkUnlock merge: the door decides the bar", () => {
     const g = liveGit({ ...process.env, HOME: home });
     expect(await changedPaths(g, repo, baseSha)).toContain("src/auth/submod");
     expect(await changedBetween(g, repo, baseSha, headSha)).toContain("src/auth/submod");
+
+    // commitBoundToHead must also refuse to treat a pre-bump receipt as bound after a submodule gitlink bump even under ignore = all.
+    const boundRes = await commitBoundToHead(g, repo, baseSha, headSha);
+    expect(boundRes.bound).toBe(false);
+
+    // Leading-dash refs must fail closed rather than acting as git CLI flags.
+    expect(await changedPaths(g, repo, "--cached")).toBeNull();
+    expect(await changedPaths(g, repo, "--ignore-submodules=all")).toBeNull();
+    expect(await changedBetween(g, repo, baseSha, "--cached")).toBeNull();
+    expect(await mergeBase(g, repo, baseSha, "--independent")).toBeNull();
+    expect((await commitBoundToHead(g, repo, "--all", headSha)).bound).toBe(false);
 
     // Dirtying a file inside the submodule without changing its commit must stay ignored against HEAD.
     writeFileSync(join(repo, "src/auth/submod/untracked.txt"), "dirty\n");

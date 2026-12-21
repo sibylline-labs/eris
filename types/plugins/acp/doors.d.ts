@@ -39,6 +39,21 @@ export interface DoorRecordResult {
     readonly ok: boolean;
     readonly message: string;
 }
+/** Pre-flight classification of a parsed Workbench door before showing a form or chat prompt. */
+export type DoorPreflight = {
+    readonly kind: "ok";
+    readonly what: string;
+} | {
+    readonly kind: "credential";
+} | {
+    readonly kind: "unlock";
+    readonly action: string;
+    readonly message: string;
+};
+/** Validate a Workbench door before showing it to the operator or recording a sign-off. */
+export declare function doorPreflight(d: Door): DoorPreflight;
+/** What the agent is told when a Workbench door is refused before soliciting operator approval. */
+export declare function doorBlocked(d: Door, why: string): string;
 /** What the agent is told once the operator has answered, or not. */
 export declare function followUp(d: Door, answer: DoorSignoff, recorded?: DoorRecordResult): string;
 export interface RecordInput {

@@ -130,7 +130,8 @@ export function isStrictlyTighterGovernance(rows: ReadonlyArray<Dim>, sides?: Pi
 
 /** Every path committed between `fromRev` and `toRev` (deletes, both sides of a rename, and submodule gitlink updates), or null when git failed. */
 export async function changedBetween(g: Git, top: string, fromRev: string, toRev: string): Promise<string[] | null> {
-  const r = await run(g, top, ["-c", "core.quotePath=false", "diff", "--name-only", "--no-renames", "-z", "--no-ext-diff", fromRev, toRev, "--"]);
+  if (fromRev === "" || /^-/.test(fromRev) || toRev === "" || /^-/.test(toRev)) return null;
+  const r = await run(g, top, ["-c", "core.quotePath=false", "diff", "--name-only", "--no-renames", "-z", "--no-ext-diff", "--ignore-submodules=none", fromRev, toRev, "--"]);
   return ok(r) ? r.stdout.toString("utf8").split("\0").filter((p) => p !== "") : null;
 }
 
@@ -336,7 +337,9 @@ export async function readMonotoneSides(input: {
   const tip = await revParse(g, input.base, top);
   if (tip === null) return unresolved(`base ${input.base}: does not name a commit in this checkout`, "Check out the PR with fetch-depth: 0 so its base commit is present.");
   const targetRev = headRev ?? "HEAD";
-  const fork = await mergeBase(g, top, tip, targetRev);
+  const headTip = await revParse(g, targetRev, top);
+  if (headTip === null) return unresolved(`head ${targetRev}: does not name a commit in this checkout`, "Check out the PR with fetch-depth: 0 so its head commit is present.");
+  const fork = await mergeBase(g, top, tip, headTip);
   if (fork === null) return unresolved(`base ${input.base}: shares no history with ${targetRev}`, "Check out the PR with fetch-depth: 0 so its base and head share history.");
 
   const failed = (what: string) => unresolved(what, "Re-run; check 'git status' works in this checkout.");

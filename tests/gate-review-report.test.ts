@@ -1163,6 +1163,32 @@ describe("gate record --review-report, gate check, and gatePlugin({ reviews }) s
     });
     expect(explicitDiff.code).toBe(0);
     expect(explicitDiff.out).toBe("adversarial-review\tpass\tPASS\n");
+
+    // `.gitmodules` `ignore = all` must not make resolveTargetHead omit committed submodule gitlink changes from diffSha256.
+    const sub = realpathSync(mkdtempSync(join(sandbox, "sub-")));
+    write(sub, "x.txt", "v1\n");
+    git(sub, "init", "-q", "-b", "main");
+    git(sub, "add", ".");
+    git(sub, "commit", "-qm", "sub v1");
+    const subMain = makeRepo("example-org/sub-diff", { "a.txt": "1\n" }).dir;
+    git(subMain, "-c", "protocol.file.allow=always", "submodule", "add", "-q", sub, "vendor/sub");
+    git(subMain, "config", "-f", ".gitmodules", "submodule.vendor/sub.ignore", "all");
+    git(subMain, "add", ".");
+    git(subMain, "commit", "-qm", "base with ignored sub");
+    const subBase = git(subMain, "rev-parse", "HEAD");
+    git(subMain, "update-ref", "refs/remotes/origin/main", subBase);
+    write(sub, "x.txt", "v2\n");
+    git(sub, "add", ".");
+    git(sub, "commit", "-qm", "sub v2");
+    git(join(subMain, "vendor/sub"), "pull", "-q", "--ff-only");
+    git(subMain, "add", "vendor/sub");
+    git(subMain, "commit", "-qm", "bump sub");
+    const subHead = git(subMain, "rev-parse", "HEAD");
+    const subResolved = await resolveTargetHead(g, subMain, "example-org/sub-diff");
+    expect(subResolved?.headSha).toBe(subHead);
+    expect(subResolved?.diffSha256).toBeDefined();
+    expect(subResolved?.diffSha256).not.toBe("");
+    expect(subResolved?.diffSha256).not.toBe(sha256Hex(""));
   });
 
   // admits: integration: gate ci unlock leg with gatePlugin({ reviews }) must enforce merge-base review_skills, effort qualifier, surface/vocabulary match (wrong-surface), GET-only invariant, and fail closed under default plugin.

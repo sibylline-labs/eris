@@ -495,7 +495,8 @@ describe("one-way doors", () => {
     expect(followUp(door, "approved", { ok: false, message: "failed" })).not.toContain("Go ahead");
     expect(followUp(door, "approved", { ok: false, message: "failed" })).toContain("Do not take that step");
 
-    // Standalone (signed out) keeps intentional no-receipt approval flow.
+    // Standalone (signed out) keeps intentional no-receipt approval flow for non-unlock doors,
+    // but still blocks unlock doors and credentials before showing any form.
     const standalone = await drive({
       role: "loop",
       forms: true,
@@ -506,15 +507,39 @@ describe("one-way doors", () => {
     });
     expect(standalone.backend.prompts[1]!.prompt[0]!.text).toContain("Go ahead with that step");
 
-    // Direct recordSignoff checks: missing issue, credential leak, unlock actions (no .git/eris note written), and non-git dir.
+    const standaloneUnlock = await drive({
+      role: "loop",
+      forms: true,
+      signedIn: false,
+      prompts: ["ship it"],
+      turn: async (ctx, n) => reply(ctx, n === 0 ? "Ready.\neris-door: ABC-1 merge\n" : `${ctx.prompt.prompt[0]!.text}\n`),
+      answer: () => ({ action: "accept", content: { decision: "approve" } }),
+    });
+    expect(standaloneUnlock.forms).toEqual([]);
+    expect(standaloneUnlock.backend.prompts).toHaveLength(2);
+    expect(standaloneUnlock.backend.prompts[1]!.prompt[0]!.text).not.toContain("Go ahead");
+    expect(standaloneUnlock.backend.prompts[1]!.prompt[0]!.text).toContain("Do not take that step");
+
+    const secretToken = `${"ghp"}_${"a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8"}`;
+    const secretDoor = await drive({
+      role: "loop",
+      forms: true,
+      signedIn: true,
+      prompts: ["ship it"],
+      turn: async (ctx, n) => reply(ctx, n === 0 ? `Ready.\neris-door: ABC-1 use ${secretToken}\n` : `${ctx.prompt.prompt[0]!.text}\n`),
+      answer: () => ({ action: "accept", content: { decision: "approve" } }),
+    });
+    expect(secretDoor.forms).toEqual([]);
+    expect(JSON.stringify(secretDoor.frames)).not.toContain(secretToken);
+
+    // Direct recordSignoff checks: missing issue, credential leak, unlock actions (including Unicode/spacing variants, with no .git/eris note written), and non-git dir.
     const sb = sandbox("eris-acp-doors-");
     try {
       const git = { runner: nodeRunner, env: { ...process.env, HOME: sb.dir } };
       const noIssue = await Effect.runPromise(recordSignoff({ door: { issue: undefined, what: "publish", signUrl: undefined }, cwd: sb.dir, git, env: git.env }));
       expect(noIssue.ok).toBe(false);
 
-      const token = `${"ghp"}_${"a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8"}`;
-      const secretHit = await Effect.runPromise(recordSignoff({ door: { issue: "ABC-1", what: `use ${token}`, signUrl: undefined }, cwd: sb.dir, git, env: git.env }));
+      const secretHit = await Effect.runPromise(recordSignoff({ door: { issue: "ABC-1", what: `use ${secretToken}`, signUrl: undefined }, cwd: sb.dir, git, env: git.env }));
       expect(secretHit.ok).toBe(false);
 
       const nonGit = await Effect.runPromise(recordSignoff({ door: { issue: "ABC-1", what: "publish package", signUrl: undefined }, cwd: sb.dir, git, env: git.env }));
@@ -523,7 +548,7 @@ describe("one-way doors", () => {
       const repo = join(sb.dir, "repo");
       mkdirSync(repo);
       Bun.spawnSync(["git", "init", "-q", "-b", "main"], { cwd: repo });
-      for (const what of ["merge", "deploy", "effect", "MERGE", "note\ndoor: merge"]) {
+      for (const what of ["merge", "deploy", "effect", "MERGE", "mer\u200Bge", "\uFF4D\uFF45\uFF52\uFF47\uFF45", "door : merge", "note\ndoor: merge", "note\rdoor: deploy"]) {
         const res = await Effect.runPromise(recordSignoff({ door: { issue: "ABC-1", what, signUrl: undefined }, cwd: repo, git, env: git.env }));
         expect(res.ok).toBe(false);
         expect(res.message).toContain("committed, pushed artifact on the PR branch");

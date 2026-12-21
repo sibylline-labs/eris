@@ -245,6 +245,12 @@ describe("record and check round trip", () => {
     expect(refusedCrlf.err).toContain("door: merge");
     expect(posts()).toEqual([]);
 
+    const refusedObfuscated = await gate(["record", "door-signoff", "--issue", ISSUE, "--verdict", "PASS", "--artifact", outside, "--evidence", "note\rdoor : mer\u200Bge", "--authorized", "Pat asked: merge it", "--actor", "pat@example.com"]);
+    expect(refusedObfuscated.code).toBe(3);
+    expect(refusedObfuscated.err).toContain("slug: gate-artifact-uncommitted");
+    expect(refusedObfuscated.err).toContain("door: merge");
+    expect(posts()).toEqual([]);
+
     const dir = checkout("o/r", { "signoff.md": "# sign-off\n" });
     const gitDirNote = join(dir, ".git", "signoff.md");
     writeFileSync(gitDirNote, "# sign-off under .git\n");
@@ -628,6 +634,15 @@ describe("floor, door, remediate and asks rows", () => {
     const bad = await gate(["check", "--issue", ISSUE, "--gates", "final-gates", "--doctrine", corrupt]);
     expect(bad.code).toBe(3);
     expect(bad.err).toContain("slug: doctrine-policy-invalid");
+
+    // Non-floor, non-profile checkGates also fails closed on corrupt doctrine and missing explicit --doctrine.
+    const badNonFloor = await gate(["check", "--issue", ISSUE, "--gates", "revert-path", "--doctrine", corrupt]);
+    expect(badNonFloor.code).toBe(3);
+    expect(badNonFloor.err).toContain("slug: doctrine-policy-invalid");
+
+    const missingDoctrine = await gate(["check", "--issue", ISSUE, "--gates", "final-gates", "--doctrine", join(home, "no-such-doctrine.md")]);
+    expect(missingDoctrine.code).toBe(3);
+    expect(missingDoctrine.err).toContain("slug: doctrine-file-missing");
 
     const bau = join(home, "bau-doctrine.md");
     writeFileSync(
