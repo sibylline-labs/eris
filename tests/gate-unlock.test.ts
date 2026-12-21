@@ -12,6 +12,8 @@ import { join, resolve } from "node:path";
 import { sha256Hex, validateSurfacesYaml } from "eris/gates-contract";
 import { CliExit, type GateDefaults, type GateDeps, gateHandler } from "eris/sdk";
 import { commentIdFor } from "../plugins/gate/ledger";
+import { surfaceHandler } from "../plugins/gate/surface-verb";
+import { hardRule, ttlMs } from "../plugins/gate/unlock";
 
 setDefaultTimeout(60_000);
 
@@ -684,5 +686,142 @@ describe("gate check --unlock", () => {
     expect(noOrigin.err).toContain("slug: gate-unlock-unresolved");
     expect(noOrigin.err).toContain("no hosted origin");
     expect(noOrigin.err).toContain("omit --pr and pass --head-sha");
+  });
+
+  // admits: algorithmic: NaN/Infinity float comparisons, precision-losing huge durations, future timestamps past clock skew, and unvalidated suffixes in ttlMs and baseline TTL evaluation previously failed open to baseline=fresh; TypeScript types cannot enforce finiteness or suffix validity at runtime.
+  it("fails closed to stale on NaN age, future baseline past clock skew, invalid audit_ttl suffixes, and overflowing audit_ttl", async () => {
+    expect(ttlMs("30d")).toBe(30 * 86_400_000);
+    expect(ttlMs("720h")).toBe(720 * 3_600_000);
+    for (const bad of ["30x", "abc", "0d", "-5d", "", "1.5d", " 30d", "30d ", "1000000000000000000d", `${"9".repeat(302)}d`, `${"9".repeat(305)}h`]) {
+      expect(Number.isNaN(ttlMs(bad)), bad).toBe(true);
+    }
+
+    const f = makeRepoWithSurface("ttl-nan");
+    seedReceipt(LEDGER, "audit-surfaces", f.regArtifact);
+    seedReceipt(ISSUE, "posture-check", f.loginArtifact);
+    seedReceipt(LEDGER, "unlocked-merge", f.regArtifact, {
+      evidence: [{ kind: "text", content: `unlocked one-way: merge\nsurface: auth\nissue: ${ISSUE} head: ${f.headSha}`, sha256: sha256Hex(`unlocked one-way: merge\nsurface: auth\nissue: ${ISSUE} head: ${f.headSha}`) }],
+    });
+
+    // Invalid clock (NaN age) and clock > 5m behind baseline timestamp must read @baseline stale (never fresh).
+    for (const badNow of [new Date(NaN), new Date("2026-11-17T09:50:00.000Z")]) {
+      const staleClock = await runGate(
+        ["check", "--issue", ISSUE, "--unlock", "merge", "--base", f.baseSha, "--doctrine", f.doctrineFile],
+        {},
+        { cwd: f.repo, now: () => badNow },
+      );
+      expect(staleClock.code).toBe(3);
+      expect(staleClock.out).toContain("@baseline\tstale\tauth\n");
+      expect(staleClock.out).not.toContain("@baseline\tfresh\tauth\n");
+      expect(staleClock.out).toContain("@unlock\thuman\tmerge\n");
+    }
+
+    // `eris surface digest --since` exceeding JS Date span refuses cleanly with gate-usage instead of RangeError.
+    let digErr = "";
+    let digCode = 0;
+    try {
+      digCode = await surfaceHandler({}, { home, cwd: f.repo, now: () => new Date("2026-11-17T12:00:00.000Z") })(["digest", "--since", `${200_000_000}d`], {
+        erisDir: REPO,
+        env: { PATH: process.env.PATH, HOME: home, GIT_CEILING_DIRECTORIES: sandbox },
+        stdout: { write: () => true },
+        stderr: { write: (s: string) => ((digErr += s), true) },
+        format: "text" as const,
+      });
+    } catch (e) {
+      if (e instanceof CliExit) digCode = e.code;
+      else throw e;
+    }
+    expect(digCode).toBe(1);
+    expect(digErr).toContain("slug: gate-usage");
+
+    // Overflowing audit_ttl in surfaces.yml (matches AUDIT_TTL regex but overflows finite ms) must read @baseline stale.
+    const fOverflow = makeRepoWithSurface("ttl-overflow");
+    const hugeTtl = `${"9".repeat(302)}d`;
+    git(fOverflow.repo, ["checkout", "main"]);
+    writeFileSync(
+      join(fOverflow.repo, ".claude", "surfaces.yml"),
+      `surfaces:\n  auth:\n    paths: ["src/auth/**"]\n    ledger: ${LEDGER}\n    audit_ttl: ${hugeTtl}\n    change_budget: 2\n    one_way_unlock:\n      merge: [posture-check]\n`,
+    );
+    git(fOverflow.repo, ["add", ".claude/surfaces.yml"]);
+    git(fOverflow.repo, ["commit", "-m", "huge ttl"]);
+    const baseOverflow = git(fOverflow.repo, ["rev-parse", "HEAD"]);
+    git(fOverflow.repo, ["checkout", "-b", "feat-overflow"]);
+    writeFileSync(join(fOverflow.repo, "src/auth/login.ts"), "export const v = 9;\n");
+    git(fOverflow.repo, ["add", "src/auth/login.ts"]);
+    git(fOverflow.repo, ["commit", "-m", "touch auth overflow"]);
+    const headOverflow = git(fOverflow.repo, ["rev-parse", "HEAD"]);
+    const regArt = { _tag: "git", repo: "acme/widgets", ref: "feat-overflow", commit: headOverflow, path: ".claude/surfaces.yml", sha256: sha256Hex(readFileSync(join(fOverflow.repo, ".claude", "surfaces.yml"))) };
+    const loginArt = { _tag: "git", repo: "acme/widgets", ref: "feat-overflow", commit: headOverflow, path: "src/auth/login.ts", sha256: sha256Hex(readFileSync(join(fOverflow.repo, "src/auth/login.ts"))) };
+    store = {};
+    clock = 0;
+    seedReceipt(LEDGER, "audit-surfaces", regArt);
+    seedReceipt(ISSUE, "posture-check", loginArt);
+    seedReceipt(LEDGER, "unlocked-merge", regArt, {
+      evidence: [{ kind: "text", content: `unlocked one-way: merge\nsurface: auth\nissue: ${ISSUE} head: ${headOverflow}`, sha256: sha256Hex(`unlocked one-way: merge\nsurface: auth\nissue: ${ISSUE} head: ${headOverflow}`) }],
+    });
+    const overflowRes = await runGate(
+      ["check", "--issue", ISSUE, "--unlock", "merge", "--base", baseOverflow, "--doctrine", fOverflow.doctrineFile],
+      {},
+      { cwd: fOverflow.repo },
+    );
+    expect(overflowRes.code).toBe(3);
+    expect(overflowRes.out).toContain("@baseline\tstale\tauth\n");
+    expect(overflowRes.out).not.toContain("@baseline\tfresh\tauth\n");
+  });
+
+  // admits: boundary-io: parseRow accepts whitespace/invisible argv tokens and programmatic callers invoke hardRule directly; both CLI validation and hardRule must reject blank/invisible --effect-kind and --target and trim padded destructive kinds.
+  it("refuses blank or invisible --effect-kind and --target at CLI validation and inside hardRule", async () => {
+    const f = makeRepoWithSurface("blank-hard-rule");
+    seedReceipt(LEDGER, "audit-surfaces", f.regArtifact);
+    seedReceipt(ISSUE, "posture-check", f.loginArtifact);
+
+    for (const blank of [" ", "   ", "\t\n", "\u200B", "\uFEFF"]) {
+      const badEffect = await runGate(
+        ["check", "--issue", ISSUE, "--unlock", "effect", "--base", f.baseSha, "--effect-kind", blank, "--doctrine", f.doctrineFile],
+        {},
+        { cwd: f.repo },
+      );
+      expect(badEffect.code, `cli effect ${JSON.stringify(blank)}`).toBe(1);
+      expect(badEffect.err).toContain("slug: gate-usage");
+      expect(badEffect.err).toContain("--effect-kind");
+
+      const badDeploy = await runGate(
+        ["check", "--issue", ISSUE, "--unlock", "deploy", "--base", f.baseSha, "--target", blank, "--doctrine", f.doctrineFile],
+        {},
+        { cwd: f.repo },
+      );
+      expect(badDeploy.code, `cli deploy ${JSON.stringify(blank)}`).toBe(1);
+      expect(badDeploy.err).toContain("slug: gate-usage");
+      expect(badDeploy.err).toContain("--target");
+
+      expect(hardRule("effect", { effectKind: blank, origin: "acme/widgets" }), `hardRule effect ${JSON.stringify(blank)}`).toContain("(no --effect-kind)");
+      expect(hardRule("deploy", { target: blank, origin: "acme/widgets" }), `hardRule deploy ${JSON.stringify(blank)}`).toContain("(no --target)");
+    }
+
+    // Embedded invisible chars and punctuation-only effect kinds must refuse at CLI validation too.
+    for (const badCliEffect of ["\u200bdrop", "---", "___"]) {
+      const invEffect = await runGate(
+        ["check", "--issue", ISSUE, "--unlock", "effect", "--base", f.baseSha, "--effect-kind", badCliEffect, "--doctrine", f.doctrineFile],
+        {},
+        { cwd: f.repo },
+      );
+      expect(invEffect.code, JSON.stringify(badCliEffect)).toBe(1);
+      expect(invEffect.err, JSON.stringify(badCliEffect)).toContain("slug: gate-usage");
+    }
+
+    const invDeploy = await runGate(
+      ["check", "--issue", ISSUE, "--unlock", "deploy", "--base", f.baseSha, "--target", "\u200bacme/widgets", "--doctrine", f.doctrineFile],
+      {},
+      { cwd: f.repo },
+    );
+    expect(invDeploy.code).toBe(1);
+    expect(invDeploy.err).toContain("slug: gate-usage");
+
+    // Padded, mixed-case, alternate-delimiter, camelCase, acronym+PascalCase, punctuation-only, and invisible-char effectKinds must fail closed.
+    for (const bad of [" table-drop ", "DROP-table", "drop_table", "db.truncate", "delete all", "wipeAll", "SQLDropTable", "DBDelete", "DROPTable", "---", "___", "\u200bdrop", "d\u200brop-table", "delete\ufeff"]) {
+      expect(hardRule("effect", { effectKind: bad, origin: "acme/widgets" }), JSON.stringify(bad)).not.toBeNull();
+    }
+    expect(hardRule("effect", { effectKind: " cache-warm ", origin: "acme/widgets" })).toBeNull();
+    expect(hardRule("deploy", { target: " acme/widgets ", origin: "acme/widgets" })).toBeNull();
   });
 });
