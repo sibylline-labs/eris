@@ -20,7 +20,8 @@ import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import { HeraHttp, RateLimitedError } from "@sibylline-labs/hera/http";
-import { bundleChanges, computeGatesBundleSha, decodeOrgBundleStrict, GATES_POLICY_CONTRACT_VERSION, GATES_SETTINGS_VERSION_UNSUPPORTED, GatesBundleSha, type GatesOrgBundle, GatesPolicyReply, GatesResolveReply, GatesSettings, GatesSettingsWireReply, openGatesSettings } from "./bundle";
+import { bundleChanges, computeGatesBundleSha, decodeOrgBundleStrict, GATES_POLICY_CONTRACT_VERSION, GATES_SETTINGS_VERSION_UNSUPPORTED, GatesBundleSha, type GatesOrgBundle, GatesPolicyWireReply, GatesResolveReply, GatesSettings, GatesSettingsWireReply, openGatesSettings } from "./bundle";
+import { GATES_BUNDLE_VERSION_UNSUPPORTED, openGatesOrgBundle } from "./bundle-versions";
 import { decodeResult } from "./decode";
 import {
   LINEAR_PATH,
@@ -310,6 +311,26 @@ async function getJson<S extends Schema.Top>(ep: GatesEndpoint, path: string, wh
   return ok2xx(a.value) ? decoded(a.value, what, schema) : fail(storeRefusal(a.value, what));
 }
 
+/** The org policy read, opened: a bundle ahead of this build is refused naming the version and the eris that reads it. */
+async function getPolicy(ep: GatesEndpoint): Promise<Outcome<{ readonly bundle: GatesOrgBundle; readonly bundle_sha: GatesBundleSha }>> {
+  const what = "the org policy read";
+  const reply = await getJson(ep, POLICY_PATH, what, GatesPolicyWireReply, POLICY_REPLY_MAX_BYTES);
+  if (!reply.ok) return reply;
+  const opened = openGatesOrgBundle(reply.value.bundle, reply.value.bundle_version);
+  if (opened._tag === "current") return succeed({ bundle: opened.bundle, bundle_sha: reply.value.bundle_sha });
+  if (opened._tag === "ahead") {
+    const min = reply.value.min_eris;
+    return fail(
+      failure(
+        "gate-contract-mismatch",
+        `the org's Gates policy bundle needs bundle version ${opened.needs}, and this eris reads up to ${opened.supports}${min === undefined ? "" : ` (eris ${min} or later reads version ${opened.needs})`}`,
+        min === undefined ? "No eris release reads this bundle yet: ask the org admin to remove the newer field, or wait for a release that reads it." : `Update eris to ${min} or later ('eris update').`,
+      ),
+    );
+  }
+  return fail(mismatch(`the gateway answered ${what} with a bundle the gates contract does not describe`));
+}
+
 /** The org settings read, opened: settings ahead of this build are refused naming the version and the eris that reads it. */
 async function getSettings(ep: GatesEndpoint): Promise<Outcome<{ readonly settings: GatesSettings; readonly bundle_sha: GatesBundleSha }>> {
   const what = "the org settings read";
@@ -346,7 +367,7 @@ export interface PulledPolicy {
 export async function fetchOrgPolicy(ep: GatesEndpoint): Promise<Outcome<PulledPolicy>> {
   for (let attempt = 0; attempt < 2; attempt++) {
     const [policy, settings] = await Promise.all([
-      getJson(ep, POLICY_PATH, "the org policy read", GatesPolicyReply, POLICY_REPLY_MAX_BYTES),
+      getPolicy(ep),
       getSettings(ep),
     ]);
     if (!policy.ok) return policy;
@@ -510,6 +531,13 @@ function pushRefusal(a: Answer, sent: boolean, t: SaveTarget = POLICY_TARGET): C
       "doctrine-push-refused",
       `the gateway refused the ${t.noun} save: the org's stored settings are newer than the gateway reads (HTTP ${status}, ${code})`,
       "The gateway is running an older build than the settings the org stored. Retry once it is updated, or save the settings again from 'eris doctrine settings set'.",
+    );
+  }
+  if (code === GATES_BUNDLE_VERSION_UNSUPPORTED) {
+    return failure(
+      "doctrine-push-refused",
+      `the gateway refused the ${t.noun} save: the org's stored policy bundle is newer than the gateway reads (HTTP ${status}, ${code})`,
+      "The gateway is running an older build than the policy bundle the org stored. Retry once it is updated, or push the policy again from 'eris doctrine push'.",
     );
   }
   if (status === 403 && code === "policy_widening_requires_passkey") {

@@ -14,6 +14,7 @@ and the order the gate verbs move onto it.
 | Transport | Plain `fetch` (injectable for tests), one attempt, a deadline over the whole exchange (20 s), a reply cap (1 MiB for the policy routes). No retry inside the client; a retry is the verb's decision, through the package's one bounded `retryRateLimited`. |
 | Decoding | A reply body is `unknown` until it decodes through its Effect Schema. A body that does not decode is `gate-contract-mismatch`; nothing undecoded reaches a verb. |
 | Trust | A bundle is trusted only when the client's own `computeGatesBundleSha` over the decoded values equals the server's `bundle_sha`. |
+| Policy bundle version | `/policy` may carry `bundle_version` and `min_eris`. `openGatesOrgBundle` strict-decodes the bundle; a value this build cannot hold, stated at a higher version, is refused as `gate-contract-mismatch` naming the version and the eris that reads it. The stated version only words the refusal: it never replaces the sha check. |
 | Settings version | `/settings` may carry `settings_version` and `min_eris`. `openGatesSettings` strict-decodes the settings; a value this build cannot hold, stated at a higher version, is refused as `gate-contract-mismatch` naming the version and the eris that reads it. The stated version only words the refusal: it never replaces the sha check. |
 | Failures | The client returns `Outcome<A>`: a value, or a `ContractFailure` (slug, what, fix, docs, exit). It never throws, prints or exits; the verb renders the failure block. |
 
