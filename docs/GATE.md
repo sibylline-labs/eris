@@ -300,12 +300,17 @@ human, against `.claude/surfaces.yml` at the merge-base of `--base` (default `or
 `--announce` to observe `--unlock` without writing).
 
 - `--unlock deploy` requires a non-blank `--target <owner/repo>`: deploying to a system another owner holds
-  (`foreign-deploy`) never unlocks automatically.
+  (`foreign-deploy`) never unlocks automatically, even when no registered surface, governance file, or linked door is crossed.
 - `--unlock effect` requires a non-blank `--effect-kind <kind>`: a kind containing a data-destroying segment
   (`drop`, `delete`, `truncate`, `destroy`, `purge`, `wipe`; `data-destroying-effect`) never unlocks
-  automatically.
+  automatically, even when no registered surface, governance file, or linked door is crossed.
 - A hard rule yields only to a passing human `door-signoff` receipt bound to the head that carries
   both `door: <action>` and `hard-rule: <id>` evidence lines (printing `@hard-rule\toverridden\t<id>`).
+- Non-skipped `define-future`, `user_impact`, and `surface-widen` receipts must be bound to the PR head
+  (a git artifact at the head, or at an ancestor with only `thoughts/` gate notes changed since): stale or
+  unbound receipts fail closed to `one-way` / uncovered, while earlier `define-future` history and guarded
+  `U2`/`U3` classes remain monotonic. An unreadable doctrine (or one with no active posture) fails closed
+  on two-way surface crossings as well.
 - `--announce` records idempotent `unlocked-<action>` receipts on each crossed ledger (and on the
   issue itself) using a deterministic comment id derived from `(ledger, action, head, baseline)` and
   re-reading each surface's lock state immediately before writing.
@@ -325,14 +330,14 @@ changed runtime file. Then:
 
 - a linked door whose declaration the change removes or alters makes the merge one-way
   (`@door\tone-way\tentrypoint changed <door>`): its callers depend on it;
-- a surface crossed only through a door (no `paths:` glob matches) adds, on a one-way merge, its lock
-  and its bar (`one_way_unlock.merge`, the posture's raise and review gates, and `posture-check`; an
-  unlisted action stays human-signed). A bar gate another crossed surface already judged is not judged
-  twice, and a review report for any crossed or reached surface passes it. Its `audit-surfaces`
-  baseline and change budget stay with changes to its own paths, so an announcement spends no budget
-  on it;
-- a two-way merge gains nothing: reach never widens the review trigger, and prints `not-needed` as
-  before;
+- a surface crossed only through a door (no `paths:` glob matches) always checks its lock (even on a
+  two-way merge), and on a one-way merge adds its bar (`one_way_unlock.merge`, the posture's raise and
+  review gates, and `posture-check`; an unlisted action stays human-signed). A bar gate another crossed
+  surface already judged is not judged twice, and a review report for any crossed or reached surface passes
+  it. Its `audit-surfaces` baseline and change budget stay with changes to its own paths, so an announcement
+  spends no budget on it;
+- a two-way merge gains no review bar: reach never widens the review trigger, and prints `not-needed` once
+  the reached surface's lock reads open;
 - a build with no `changeImpact`, or a link no side of the change declares, refuses
   ([`gate-unlock-unresolved`](ERRORS.md#gate-unlock-unresolved)).
 
@@ -340,8 +345,10 @@ changed runtime file. Then:
 
 When the posture has a `review` block, a merge that crosses a surface prints
 `@review\t<mechanism>\t<source>`, what `resolveReviewMechanism` answers for its door, and a one-way merge's
-bar gains each gate that mechanism runs which the bar does not already hold (an existing
-`adversarial-review:high` covers `adversarial-review`). A posture with no `review` block prints no row and
+bar unions each gate that mechanism runs which the bar does not already cover (an existing
+`adversarial-review:high` covers bare `adversarial-review` or `:medium`, while a bare or weaker entry never
+shadows a stricter effort, `:clean`, or unknown/compound qualifier; any unknown or compound qualifier fails
+closed as `unjudged`). A posture with no `review` block prints no row and
 keeps the bar `one_way_unlock` and `signoff.raise` give it. A two-way merge carries no review bar either way:
 there the row says which review the posture wants and blocks nothing.
 

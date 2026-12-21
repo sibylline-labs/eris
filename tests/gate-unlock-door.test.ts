@@ -21,7 +21,7 @@ import type { ChangeDoor, ChangeImpact, ChangeImpactRequest } from "../plugins/g
 import { liveGit, memoReads } from "../plugins/gate/git";
 import { DEFAULT_RUNGS, doorRung } from "../plugins/gate/ladder";
 import { isStrictlyTighterGovernance } from "../plugins/gate/monotone";
-import { checkUnlock, oneWayDoorLine, reviewDispatch } from "../plugins/gate/unlock";
+import { checkUnlock, oneWayDoorLine, reviewDispatch, unlockBar } from "../plugins/gate/unlock";
 import { CliExit } from "../src/cli/ts-verb";
 
 import { freshReviews, REVIEW_SKILLS, reviewed } from "./helpers/reviewed";
@@ -190,7 +190,7 @@ function fileReceipt(gate: string, issue = ISSUE, over: Record<string, unknown> 
 const defineFuture = (commit: string, evidence: string[], extra: Record<string, unknown> = {}) =>
   bound("define-future", commit, ISSUE, { evidence: evidence.map(line), user_impact: "U1", ...extra });
 
-const scoped = (u: "U0" | "U1" | "U2" | "U3") => fileReceipt("understand-scope", ISSUE, { user_impact: u });
+const scoped = (u: "U0" | "U1" | "U2" | "U3", commit: string) => bound("understand-scope", commit, ISSUE, { user_impact: u });
 
 const deltaReceipt = (edges: { add?: unknown[]; remove?: unknown[]; change?: unknown[] }, extra: Record<string, unknown> = {}) => {
   const text = JSON.stringify({ kind: "eris.graph-target", nodes: { add: [], remove: [], change: [] }, edges: { add: [], remove: [], change: [], ...edges } });
@@ -226,6 +226,7 @@ async function unlock(
     ledger?: Record<string, unknown>[];
     doctrineText?: string;
     doctrineNull?: boolean;
+    doctrineRead?: ReturnType<typeof readDoctrine> | null;
     base?: string;
     headSha?: string;
     pr?: number;
@@ -267,7 +268,7 @@ async function unlock(
       registry: ".claude/surfaces.yml",
       cwd,
       g,
-      doctrine: { file: "doctrine.md", read: opts.doctrineNull ? null : readDoctrine(doctrineText) },
+      doctrine: { file: "doctrine.md", read: opts.doctrineNull ? null : opts.doctrineRead !== undefined ? opts.doctrineRead : readDoctrine(doctrineText) },
       now: NOW,
       reviews: freshReviews,
       ...(opts.changeImpact !== undefined ? { changeImpact: opts.changeImpact } : {}),
@@ -317,7 +318,7 @@ describe("checkUnlock merge: the door decides the bar", () => {
     const { d, head } = shop();
     const empty = await unlock(d, { issue: [defineFuture(head, ["governance sites: none"])] });
     expect({ rc: empty.rc, last: empty.stdout.split("\n").at(-2) }).toEqual({ rc: 0, last: "@unlock\tnot-needed\tmerge" });
-    const rung = await unlock(d, { issue: [scoped("U1")] });
+    const rung = await unlock(d, { issue: [scoped("U1", head)] });
     expect({ rc: rung.rc, door: rung.stdout.split("\n")[0] }).toEqual({ rc: 0, door: `@door\ttwo-way\trung ${AUTO} (U1:auth)` });
   });
 
@@ -326,7 +327,7 @@ describe("checkUnlock merge: the door decides the bar", () => {
     const { d, head } = shop();
     const none = await unlock(d, {});
     expect({ rc: none.rc, door: none.stdout.split("\n")[0] }).toEqual({ rc: 3, door: "@door\tone-way\tunclassified" });
-    const floored = await unlock(d, { issue: [scoped("U0")], doctrineText: LOCKIN() });
+    const floored = await unlock(d, { issue: [scoped("U0", head)], doctrineText: LOCKIN() });
     expect({ rc: floored.rc, door: floored.stdout.split("\n")[0] }).toEqual({ rc: 3, door: `@door\tone-way\trung ${HUMAN_BEFORE} (U0:auth)` });
     const blocking = await unlock(d, { issue: [defineFuture(head, ["door: two-way (+1 -0 ~0)"], { verdict: "BLOCKING" })] });
     expect({ rc: blocking.rc, door: blocking.stdout.split("\n")[0] }).toEqual({ rc: 3, door: "@door\tone-way\tdefine-future blocking" });
@@ -598,25 +599,29 @@ describe("checkUnlock merge: the door decides the bar", () => {
 
   // admits: boundary-io: a passing define-future over a removing/changing target.delta.json with no door line must read one-way.
   it("a passing define-future whose delta removes or changes anything is one-way, whatever its evidence says", async () => {
-    const { d } = shop();
     const delta = (change: unknown[]) => JSON.stringify({ kind: "eris.graph-target", nodes: { add: [], remove: [], change: [] }, edges: { add: [], remove: [], change } });
-    const over = (text: string) => {
-      const path = join(tmp({ "target.delta.json": text }), "target.delta.json");
-      return {
+    const runOver = async (text: string) => {
+      const { d } = shop();
+      write(d, "thoughts/target.delta.json", text);
+      git(d, "add", "thoughts/target.delta.json");
+      git(d, "commit", "-q", "-m", "record target delta");
+      const commit = git(d, "rev-parse", "HEAD");
+      const rec = {
         schema: "gate-receipt@v2",
         gate: "define-future",
         issue: ISSUE,
         verdict: "PASS",
-        artifact: { _tag: "file", path, sha256: sha256Hex(text) },
+        artifact: { _tag: "git", repo: "acme/shop", ref: "feat", commit, path: "thoughts/target.delta.json", sha256: sha256Hex(text) },
         actor: "op@example.com",
         evidence: [line("re-sign of the granted delta")],
         user_impact: "U1",
         recorded_at: "2026-11-20T08:00:00.000Z",
       };
+      return unlock(d, { issue: [rec], headSha: commit });
     };
-    const changed = await unlock(d, { issue: [over(delta([{ from: "a", to: "b" }]))] });
+    const changed = await runOver(delta([{ from: "a", to: "b" }]));
     expect({ rc: changed.rc, door: changed.stdout.split("\n")[0] }).toEqual({ rc: 3, door: "@door\tone-way\tdefine-future delta (-0 ~1)" });
-    const added = await unlock(d, { issue: [over(delta([]))] });
+    const added = await runOver(delta([]));
     expect({ rc: added.rc, door: added.stdout.split("\n")[0] }).toEqual({ rc: 0, door: `@door\ttwo-way\tdefine-future, rung ${AUTO} (U1:auth)` });
   });
 
@@ -762,11 +767,9 @@ describe("checkUnlock merge: the door decides the bar", () => {
   it("reads sparse valid eris.graph-target deltas accurately and fails closed on malformed graph-target JSON (latest and history)", async () => {
     const { d, head } = shop();
     const note = defineFuture(head, ["empty target delta: 0 governance sites"]);
-    const rawDelta = (doc: Record<string, unknown>, withFile = false) => {
+    const rawDelta = (doc: Record<string, unknown>) => {
       const text = JSON.stringify(doc);
-      const artifact = withFile
-        ? { _tag: "file" as const, path: join(tmp({ "target.delta.json": text }), "target.delta.json"), sha256: sha256Hex(text) }
-        : { _tag: "file" as const, path: join(tmp(), "gone", "target.delta.json"), sha256: sha256Hex(text), copy: gzipCopy(text) };
+      const artifact = { _tag: "file" as const, path: join(tmp(), "gone", "target.delta.json"), sha256: sha256Hex(text), copy: gzipCopy(text) };
       return {
         schema: "gate-receipt@v2",
         gate: "define-future",
@@ -780,16 +783,37 @@ describe("checkUnlock merge: the door decides the bar", () => {
         recorded_at: "2026-11-20T08:00:00.000Z",
       };
     };
+    const runLatestDelta = async (doc: Record<string, unknown>) => {
+      const text = JSON.stringify(doc);
+      const { d: repoDir } = shop();
+      write(repoDir, "thoughts/target.delta.json", text);
+      git(repoDir, "add", "thoughts/target.delta.json");
+      git(repoDir, "commit", "-q", "-m", "record sparse target delta");
+      const commit = git(repoDir, "rev-parse", "HEAD");
+      const rec = {
+        schema: "gate-receipt@v2",
+        gate: "define-future",
+        issue: ISSUE,
+        verdict: "PASS",
+        artifact: { _tag: "git" as const, repo: "acme/shop", ref: "feat", commit, path: "thoughts/target.delta.json", sha256: sha256Hex(text) },
+        actor: "op@example.com",
+        evidence: [line("re-sign of the granted delta")],
+        user_impact: "U1",
+        authorized: "Pat asked: grant it",
+        recorded_at: "2026-11-20T08:00:00.000Z",
+      };
+      return unlock(repoDir, { issue: [rec], headSha: commit });
+    };
 
     const sparseChange = { kind: "eris.graph-target", version: 1, baseline: { file: "baseline.json" }, edges: { change: [{ id: "calls:a->b", set: { via: "rpc" } }] } };
     const sparseRemove = { kind: "eris.graph-target", version: 1, baseline: { file: "baseline.json" }, nodes: { remove: ["srn:service:legacy"] } };
     const sparseAdd = { kind: "eris.graph-target", version: 1, baseline: { file: "baseline.json" }, edges: { add: [{ id: "calls:a->b", type: "calls", from: "a", to: "b" }] } };
 
-    const latestChange = await unlock(d, { issue: [rawDelta(sparseChange, true)] });
+    const latestChange = await runLatestDelta(sparseChange);
     expect({ rc: latestChange.rc, door: latestChange.stdout.split("\n")[0] }).toEqual({ rc: 3, door: "@door\tone-way\tdefine-future delta (-0 ~1)" });
-    const latestRemove = await unlock(d, { issue: [rawDelta(sparseRemove, true)] });
+    const latestRemove = await runLatestDelta(sparseRemove);
     expect({ rc: latestRemove.rc, door: latestRemove.stdout.split("\n")[0] }).toEqual({ rc: 3, door: "@door\tone-way\tdefine-future delta (-1 ~0)" });
-    const latestAdd = await unlock(d, { issue: [rawDelta(sparseAdd, true)] });
+    const latestAdd = await runLatestDelta(sparseAdd);
     expect({ rc: latestAdd.rc, door: latestAdd.stdout.split("\n")[0] }).toEqual({ rc: 0, door: `@door\ttwo-way\tdefine-future, rung ${AUTO} (U1:auth)` });
 
     const histChange = await unlock(d, { issue: [rawDelta(sparseChange), note] });
@@ -805,7 +829,7 @@ describe("checkUnlock merge: the door decides the bar", () => {
       { kind: "eris.graph-target", version: 1, node: { remove: ["srn:service:legacy"] } },
       { kind: "eris.graph-target", version: 2, edges: { add: [] } },
     ]) {
-      const latestBad = await unlock(d, { issue: [rawDelta(bad, true)] });
+      const latestBad = await runLatestDelta(bad);
       expect({ rc: latestBad.rc, door: latestBad.stdout.split("\n")[0] }).toEqual({ rc: 3, door: "@door\tone-way\tdefine-future delta invalid" });
       const histBad = await unlock(d, { issue: [rawDelta(bad), note] });
       expect({ rc: histBad.rc, door: histBad.stdout.split("\n")[0] }).toEqual({ rc: 3, door: "@door\tone-way\tdefine-future history invalid" });
@@ -814,17 +838,17 @@ describe("checkUnlock merge: the door decides the bar", () => {
 
   // admits: integration: non-human grants (doctrine:, repo:, blank) must not lower guarded U2 under human-before ceilings, while a human grant can.
   it("non-human authorized grants cannot lower guarded U2 under human-before ceilings; a human grant can", async () => {
-    const { d } = shop();
+    const { d, head } = shop();
     const u2Floor = `active: strict\n\n## strict\nStrict U2\n- U2 stays held.\n\`\`\`yaml\npolicy:\n  signoff: { one-way: human, two-way: self }\n  ceilings:\n    U2: ${HUMAN_BEFORE}\n\`\`\`\n`;
-    const control = await unlock(d, { issue: [scoped("U2")], doctrineText: u2Floor });
+    const control = await unlock(d, { issue: [scoped("U2", head)], doctrineText: u2Floor });
     expect({ rc: control.rc, door: control.stdout.split("\n")[0] }).toEqual({ rc: 3, door: `@door\tone-way\trung ${HUMAN_BEFORE} (U2:auth)` });
     for (const authorized of ["doctrine:strict-u2", "repo:no-eris-yaml", "   "]) {
-      const lowered = fileReceipt("plan-review", ISSUE, { user_impact: "U0", authorized });
-      const r = await unlock(d, { issue: [scoped("U2"), lowered], doctrineText: u2Floor });
+      const lowered = bound("plan-review", head, ISSUE, { user_impact: "U0", authorized });
+      const r = await unlock(d, { issue: [scoped("U2", head), lowered], doctrineText: u2Floor });
       expect({ rc: r.rc, door: r.stdout.split("\n")[0] }).toEqual({ rc: 3, door: `@door\tone-way\trung ${HUMAN_BEFORE} (U2:auth)` });
     }
-    const human = fileReceipt("plan-review", ISSUE, { user_impact: "U0", authorized: "Pat asked: U0, internal only" });
-    const ok = await unlock(d, { issue: [scoped("U2"), human], doctrineText: u2Floor });
+    const human = bound("plan-review", head, ISSUE, { user_impact: "U0", authorized: "Pat asked: U0, internal only" });
+    const ok = await unlock(d, { issue: [scoped("U2", head), human], doctrineText: u2Floor });
     expect({ rc: ok.rc, door: ok.stdout.split("\n")[0], last: ok.stdout.split("\n").at(-2) }).toEqual({
       rc: 0,
       door: `@door\ttwo-way\trung ${AUTO} (U0:auth)`,
@@ -1073,13 +1097,13 @@ describe("checkUnlock merge: doors a surface links", () => {
     expect({ rc: locked.rc, lock: locked.stdout.includes("@lock\tlocked\tauth\n") }).toEqual({ rc: 3, lock: true });
   });
 
-  // admits: integration: reach must never widen the review trigger: a two-way change behind a linked door still reads not-needed, and a door no change reaches crosses nothing.
-  it("a two-way change a linked door reaches needs nothing, and an unreached door crosses no surface", async () => {
+  // admits: integration: reach must check the reached surface's lock even on a two-way merge while never widening the review trigger, and an unreached door crosses nothing.
+  it("a two-way change a linked door reaches checks its lock and needs no review bar, and an unreached door crosses no surface", async () => {
     const { d, head } = behind();
     const twoWay = await unlock(d, { issue: [defineFuture(head, ["door: two-way (+1 -0 ~0)"])], changeImpact: reaching });
     expect({ rc: twoWay.rc, stdout: twoWay.stdout }).toEqual({
       rc: 0,
-      stdout: `@reach\tauth\t${DOOR}\tsrn:service:shop-db (src/other.ts)\n@door\ttwo-way\tdefine-future, rung ${AUTO} (U1:auth)\n@unlock\tnot-needed\tmerge\n`,
+      stdout: `@reach\tauth\t${DOOR}\tsrn:service:shop-db (src/other.ts)\n@door\ttwo-way\tdefine-future, rung ${AUTO} (U1:auth)\n@lock\topen\tauth\n@unlock\tnot-needed\tmerge\n`,
     });
     const quiet = await unlock(d, { changeImpact: doors({ id: DOOR }) });
     expect({ rc: quiet.rc, stdout: quiet.stdout }).toEqual({ rc: 0, stdout: "@unlock\tnot-needed\tmerge\n" });
@@ -1118,5 +1142,235 @@ describe("checkUnlock merge: doors a surface links", () => {
       changeImpact: reaching,
     });
     expect({ rc: r.rc, why: r.stderr.includes(`auth: reached through ${DOOR}; one_way_unlock.merge is not listed`) }).toEqual({ rc: 3, why: true });
+  });
+
+  // admits: integration: a two-way merge reaching a locked surface via entrypoints previously skipped readLock and returned not-needed; lock enforcement on two-way reachOnly is runtime branch logic.
+  it("checks readLock on reachOnly surfaces even on a two-way merge and fails closed when locked", async () => {
+    const { d, head } = behind();
+    const lock = fileReceipt("surface-lock", LEDGER, { evidence: [line("locked auth: incident in flight")], authorized: "Pat asked: freeze auth" });
+    const locked = await unlock(d, { issue: [defineFuture(head, ["door: two-way (+1 -0 ~0)"])], ledger: [lock], changeImpact: reaching });
+    expect(locked.rc).toBe(3);
+    expect(locked.stdout).toContain("@lock\tlocked\tauth\n");
+    expect(locked.stdout).toEndWith("@unlock\thuman\tmerge\n");
+    expect(locked.stderr).toContain("incident in flight");
+  });
+
+  // admits: integration: unreadable doctrine (read: null) or a doctrine with no active posture previously failed open as not-needed on two-way path and reachOnly surface crossings.
+  it("fails closed on unreadable or active-less doctrine on two-way surface crossings", async () => {
+    const { d, head } = shop();
+    const df = defineFuture(head, ["door: two-way (+1 -0 ~0)"]);
+    const nullDoc = await unlock(d, { issue: [df], doctrineNull: true });
+    expect(nullDoc.rc).toBe(3);
+    expect(nullDoc.stdout).toEndWith("@unlock\thuman\tmerge\n");
+    expect(nullDoc.stderr).toContain("doctrine doctrine.md could not be read");
+
+    const noActive = await unlock(d, { issue: [df], doctrineText: "active: missing\n\n## bau\nDefault\n" });
+    expect(noActive.rc).toBe(3);
+    expect(noActive.stdout).toEndWith("@unlock\thuman\tmerge\n");
+    expect(noActive.stderr).toContain("has no active posture");
+
+    const reached = behind();
+    const reachedNull = await unlock(reached.d, { issue: [defineFuture(reached.head, ["door: two-way (+1 -0 ~0)"])], doctrineNull: true, changeImpact: reaching });
+    expect(reachedNull.rc).toBe(3);
+    expect(reachedNull.stdout).toContain("@lock\topen\tauth\n");
+    expect(reachedNull.stdout).toEndWith("@unlock\thuman\tmerge\n");
+    expect(reachedNull.stderr).toContain("doctrine doctrine.md could not be read");
+  });
+});
+
+describe("checkUnlock merge: head-binding of define-future, user_impact, and surface-widen", () => {
+  // admits: integration: stale or unbound define-future, user_impact, and surface-widen receipts previously classified newer code commits as two-way or covered widenings; git ancestry and monotonic U-class folding run at runtime.
+  it("requires head-bound define-future, user_impact, and surface-widen receipts while keeping thoughts/ notes bound and guarded U2 monotonic", async () => {
+    const { d, head, base } = shop();
+
+    // 1. Stale define-future at base fails closed to define-future stale-head even when a head-bound U1 scope receipt exists.
+    const staleDf = await unlock(d, { issue: [defineFuture(base, ["door: two-way (+1 -0 ~0)"]), scoped("U1", head)] });
+    expect({ rc: staleDf.rc, door: staleDf.stdout.split("\n")[0] }).toEqual({ rc: 3, door: "@door\tone-way\tdefine-future stale-head" });
+
+    // 2. File-artifact define-future fails closed to define-future stale-head.
+    const fileDf = await unlock(d, { issue: [fileReceipt("define-future", ISSUE, { evidence: [line("door: two-way (+1 -0 ~0)")], user_impact: "U1" }), scoped("U1", head)] });
+    expect({ rc: fileDf.rc, door: fileDf.stdout.split("\n")[0] }).toEqual({ rc: 3, door: "@door\tone-way\tdefine-future stale-head" });
+
+    // 3. Stale or file-artifact user_impact with no head-bound classification fails closed to user-impact stale-head.
+    const staleImpact = await unlock(d, { issue: [scoped("U1", base)] });
+    expect({ rc: staleImpact.rc, door: staleImpact.stdout.split("\n")[0] }).toEqual({ rc: 3, door: "@door\tone-way\tuser-impact stale-head" });
+    const fileImpact = await unlock(d, { issue: [fileReceipt("understand-scope", ISSUE, { user_impact: "U1" })] });
+    expect({ rc: fileImpact.rc, door: fileImpact.stdout.split("\n")[0] }).toEqual({ rc: 3, door: "@door\tone-way\tuser-impact stale-head" });
+
+    // 4. BLOCKING user_impact at head cannot establish two-way.
+    const blockingImpact = await unlock(d, { issue: [bound("understand-scope", head, ISSUE, { verdict: "BLOCKING", user_impact: "U0" })] });
+    expect({ rc: blockingImpact.rc, door: blockingImpact.stdout.split("\n")[0] }).toEqual({ rc: 3, door: "@door\tone-way\tuser-impact stale-head" });
+
+    // 5. Monotonic U2 guarding across commits: stale U2 at base cannot be lowered by ungranted or stale human-granted U0, only by a head-bound human-granted U0.
+    const u2Floor = `active: strict\n\n## strict\nStrict U2\n- U2 stays held.\n\`\`\`yaml\npolicy:\n  signoff: { one-way: human, two-way: self }\n  ceilings:\n    U2: ${HUMAN_BEFORE}\n\`\`\`\n`;
+    const staleU2Ungranted = await unlock(d, { issue: [scoped("U2", base), scoped("U0", head)], doctrineText: u2Floor });
+    expect({ rc: staleU2Ungranted.rc, door: staleU2Ungranted.stdout.split("\n")[0] }).toEqual({ rc: 3, door: `@door\tone-way\trung ${HUMAN_BEFORE} (U2:auth)` });
+
+    const staleHumanLower = await unlock(d, {
+      issue: [scoped("U2", base), bound("plan-review", base, ISSUE, { user_impact: "U0", authorized: "Pat asked: U0 at base" }), scoped("U0", head)],
+      doctrineText: u2Floor,
+    });
+    expect({ rc: staleHumanLower.rc, door: staleHumanLower.stdout.split("\n")[0] }).toEqual({ rc: 3, door: `@door\tone-way\trung ${HUMAN_BEFORE} (U2:auth)` });
+
+    const headHumanLower = await unlock(d, {
+      issue: [scoped("U2", base), bound("plan-review", head, ISSUE, { user_impact: "U0", authorized: "Pat asked: U0 at head" })],
+      doctrineText: u2Floor,
+    });
+    expect({ rc: headHumanLower.rc, door: headHumanLower.stdout.split("\n")[0], last: headHumanLower.stdout.split("\n").at(-2) }).toEqual({
+      rc: 0,
+      door: `@door\ttwo-way\trung ${AUTO} (U0:auth)`,
+      last: "@unlock\tnot-needed\tmerge",
+    });
+
+    // 6. A thoughts/-only commit after head keeps earlier define-future and user_impact bound.
+    write(d, "thoughts/shared/note.md", "# note\n");
+    git(d, "add", "thoughts/shared/note.md");
+    git(d, "commit", "-q", "-m", "add gate note");
+    const afterNote = git(d, "rev-parse", "HEAD");
+    const stillBound = await unlock(d, { issue: [defineFuture(head, ["door: two-way (+1 -0 ~0)"])], headSha: afterNote });
+    expect({ rc: stillBound.rc, last: stillBound.stdout.split("\n").at(-2) }).toEqual({ rc: 0, last: "@unlock\tnot-needed\tmerge" });
+
+    // 7. surface-widen must be bound to head: file-artifact and stale-commit receipts report stale-head / uncovered, while a head-bound receipt covers the wider row.
+    const widened = shop(REGISTRY(), (dir) => {
+      write(dir, ".claude/surfaces.yml", REGISTRY().replace("      - src/auth/**\n", "      - src/auth/login.ts\n"));
+    });
+    const widenRow = "surface\tauth\tpaths\twider\tremoved src/auth/**; added src/auth/login.ts\n";
+    const widenFile = join(tmp({ "widen.md": widenRow }), "widen.md");
+    const fileWiden = await unlock(widened.d, {
+      issue: [
+        {
+          schema: "gate-receipt@v2",
+          gate: "surface-widen",
+          issue: ISSUE,
+          verdict: "PASS",
+          authorized: "Pat asked: widen",
+          artifact: { _tag: "file", path: widenFile, sha256: sha256Hex(widenRow) },
+          actor: "op@example.com",
+          evidence: [],
+          recorded_at: "2026-11-20T08:00:00.000Z",
+        },
+      ],
+    });
+    expect(fileWiden.rc).toBe(3);
+    expect(fileWiden.stderr).toContain("without a human surface-widen receipt covering them (stale-head");
+
+    write(widened.d, "thoughts/widen.md", widenRow);
+    git(widened.d, "add", "thoughts/widen.md");
+    git(widened.d, "commit", "-q", "-m", "commit widen rows");
+    const widenCommit = git(widened.d, "rev-parse", "HEAD");
+    const boundWiden = await unlock(widened.d, {
+      headSha: widenCommit,
+      issue: [
+        {
+          schema: "gate-receipt@v2",
+          gate: "surface-widen",
+          issue: ISSUE,
+          verdict: "PASS",
+          authorized: "Pat asked: widen",
+          artifact: { _tag: "git", repo: "acme/shop", ref: "feat", commit: widenCommit, path: "thoughts/widen.md", sha256: sha256Hex(widenRow) },
+          actor: "op@example.com",
+          evidence: [],
+          recorded_at: "2026-11-20T08:00:00.000Z",
+        },
+      ],
+    });
+    expect(boundWiden.rc).toBe(3);
+    expect(boundWiden.stderr).not.toContain("without a human surface-widen receipt covering them");
+
+    // A later code commit invalidates the earlier surface-widen receipt.
+    write(widened.d, "src/other.ts", "changed after widen\n");
+    git(widened.d, "add", "src/other.ts");
+    git(widened.d, "commit", "-q", "-m", "code after widen");
+    const afterWiden = git(widened.d, "rev-parse", "HEAD");
+    const staleWiden = await unlock(widened.d, {
+      headSha: afterWiden,
+      issue: [
+        {
+          schema: "gate-receipt@v2",
+          gate: "surface-widen",
+          issue: ISSUE,
+          verdict: "PASS",
+          authorized: "Pat asked: widen",
+          artifact: { _tag: "git", repo: "acme/shop", ref: "feat", commit: widenCommit, path: "thoughts/widen.md", sha256: sha256Hex(widenRow) },
+          actor: "op@example.com",
+          evidence: [],
+          recorded_at: "2026-11-20T08:00:00.000Z",
+        },
+      ],
+    });
+    expect(staleWiden.rc).toBe(3);
+    expect(staleWiden.stderr).toContain("without a human surface-widen receipt covering them (stale-head");
+  });
+});
+
+describe("unlockBar qualifier union and judgeGate compound qualifiers", () => {
+  // admits: algorithmic: unlockBar previously shadowed stricter posture review qualifiers by base name and judgeGate discarded compound qualifier tails via split(":"); qualifier grammar is runtime string parsing no type checks.
+  it("unions stricter and unknown posture review qualifiers without shadowing while deduplicating covered bare or weaker effort gates", () => {
+    const bareSurf = { name: "auth", one_way_unlock: { merge: ["adversarial-review"] } };
+    expect(unlockBar(bareSurf, "merge", undefined, ["adversarial-review:high"]).gates).toEqual(["adversarial-review", "adversarial-review:high", "posture-check"]);
+    expect(unlockBar(bareSurf, "merge", undefined, ["adversarial-review:clean"]).gates).toEqual(["adversarial-review", "adversarial-review:clean", "posture-check"]);
+    expect(unlockBar(bareSurf, "merge", undefined, ["adversarial-review"]).gates).toEqual(["adversarial-review", "posture-check"]);
+
+    const lowSurf = { name: "auth", one_way_unlock: { merge: ["adversarial-review:low"] } };
+    expect(unlockBar(lowSurf, "merge", undefined, ["adversarial-review:high", "adversarial-review:clean"]).gates).toEqual([
+      "adversarial-review:low",
+      "adversarial-review:high",
+      "adversarial-review:clean",
+      "posture-check",
+    ]);
+
+    const maxSurf = { name: "auth", one_way_unlock: { merge: ["adversarial-review:max"] } };
+    expect(unlockBar(maxSurf, "merge", undefined, ["adversarial-review", "adversarial-review:high"]).gates).toEqual(["adversarial-review:max", "posture-check"]);
+    expect(unlockBar(maxSurf, "merge", undefined, ["adversarial-review:clean"]).gates).toEqual(["adversarial-review:max", "adversarial-review:clean", "posture-check"]);
+    expect(unlockBar(maxSurf, "merge", undefined, ["adversarial-review:high:clean", "adversarial-review:clean:bogus"]).gates).toEqual([
+      "adversarial-review:max",
+      "adversarial-review:high:clean",
+      "adversarial-review:clean:bogus",
+      "posture-check",
+    ]);
+
+    const cleanSurf = { name: "auth", one_way_unlock: { merge: ["adversarial-review:clean"] } };
+    expect(unlockBar(cleanSurf, "merge", undefined, ["adversarial-review:low"]).gates).toEqual(["adversarial-review:clean", "adversarial-review:low", "posture-check"]);
+
+    const lrSurf = { name: "auth", one_way_unlock: { merge: ["linear-review"] } };
+    expect(unlockBar(lrSurf, "merge", undefined, ["linear-review:clean"]).gates).toEqual(["linear-review", "linear-review:clean", "posture-check"]);
+    const lrCleanSurf = { name: "auth", one_way_unlock: { merge: ["linear-review:clean"] } };
+    expect(unlockBar(lrCleanSurf, "merge", undefined, ["linear-review:max", "linear-review:clean:bogus"]).gates).toEqual([
+      "linear-review:clean",
+      "linear-review:max",
+      "linear-review:clean:bogus",
+      "posture-check",
+    ]);
+  });
+
+  // admits: integration: judgeGate must fail closed as unjudged on compound qualifiers (:high:clean, :clean:bogus) instead of truncating at the second colon and passing.
+  it("fails closed as unjudged on compound qualifiers in checkUnlock", async () => {
+    const { d, head, base } = shop();
+    const oneWay = defineFuture(head, ["door: one-way (+0 -1 ~0)"], { authorized: "Pat asked: drop it" });
+    const review = reviewed(bound("adversarial-review", head), { dir: d, base, head, surface: "auth" });
+    const lr = fileReceipt("linear-review", ISSUE, { evidence: [line(`pr: 7 @ ${head}`)] });
+    const baseDoc = readDoctrine(POSTURE("{ one-way: human, two-way: self, unlock: on }"));
+
+    for (const badGate of ["adversarial-review:high:clean", "adversarial-review:clean:bogus", "linear-review:clean:bogus"]) {
+      const compoundDoc = {
+        ...baseDoc,
+        postures: baseDoc.postures.map((p) => ({
+          ...p,
+          policy: {
+            ...p.policy,
+            signoff: { "one-way": "human" as const, "two-way": "self" as const, unlock: "on" as const, raise: { auth: { merge: [badGate] } } },
+          },
+        })),
+      };
+      const r = await unlock(d, {
+        doctrineRead: compoundDoc,
+        issue: [oneWay, review, lr, bound("posture-check", head)],
+        ledger: UNLOCKED(head).ledger,
+        pr: 7,
+      });
+      expect(r.rc, badGate).toBe(3);
+      expect(r.stdout, badGate).toContain(`${badGate}\tunjudged\tPASS\n`);
+      expect(r.stdout, badGate).toEndWith("@unlock\thuman\tmerge\n");
+    }
   });
 });

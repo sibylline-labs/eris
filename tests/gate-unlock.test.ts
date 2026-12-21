@@ -824,4 +824,80 @@ describe("gate check --unlock", () => {
     expect(hardRule("effect", { effectKind: " cache-warm ", origin: "acme/widgets" })).toBeNull();
     expect(hardRule("deploy", { target: " acme/widgets ", origin: "acme/widgets" })).toBeNull();
   });
+
+  // admits: integration: hardRule previously ran after the early not-needed return, so foreign-deploy and data-destroying-effect bypassed human sign-off whenever no surface, governance file, or linked door was crossed; control-flow order is invisible to static types.
+  it("enforces hardRule before the early not-needed return on surface-free repos and diffs", async () => {
+    const repo = realpathSync(mkdtempSync(join(sandbox, "surface-free-hard-")));
+    git(repo, ["init", "-b", "main"]);
+    git(repo, ["remote", "add", "origin", "https://github.com/acme/widgets.git"]);
+    writeFileSync(join(repo, "README.md"), "base\n");
+    git(repo, ["add", "README.md"]);
+    git(repo, ["commit", "-m", "base"]);
+    const baseSha = git(repo, ["rev-parse", "HEAD"]);
+    git(repo, ["checkout", "-b", "feat"]);
+    writeFileSync(join(repo, "README.md"), "changed\n");
+    git(repo, ["add", "README.md"]);
+    git(repo, ["commit", "-m", "docs edit"]);
+    const headSha = git(repo, ["rev-parse", "HEAD"]);
+    const readmeArt = { _tag: "git", repo: "acme/widgets", ref: "feat", commit: headSha, path: "README.md", sha256: sha256Hex("changed\n") };
+    const doctrineFile = join(sandbox, "surface-free-doctrine.md");
+    writeFileSync(doctrineFile, DOCTRINE_UNLOCK_ON);
+
+    // Foreign deploy and data-destroying effects (including colon delimiter and camelCase) must fail closed as @unlock never.
+    const foreign = await runGate(
+      ["check", "--issue", ISSUE, "--unlock", "deploy", "--base", baseSha, "--target", "other/service", "--doctrine", doctrineFile],
+      {},
+      { cwd: repo },
+    );
+    expect(foreign.code).toBe(3);
+    expect(foreign.out).toContain("@unlock\tnever\tdeploy\n");
+    expect(foreign.out).not.toContain("@unlock\tnot-needed");
+    expect(foreign.err).toContain("slug: gate-unlock-human");
+    expect(foreign.err).toContain("foreign-deploy");
+    expect(foreign.err).not.toContain("does not set signoff.unlock: on");
+
+    for (const kind of ["table-drop", "db:drop", "drop_table", "db.truncate", "wipeAll"]) {
+      const destructive = await runGate(
+        ["check", "--issue", ISSUE, "--unlock", "effect", "--base", baseSha, "--effect-kind", kind, "--doctrine", doctrineFile],
+        {},
+        { cwd: repo },
+      );
+      expect(destructive.code, kind).toBe(3);
+      expect(destructive.out, kind).toContain("@unlock\tnever\teffect\n");
+      expect(destructive.out, kind).not.toContain("@unlock\tnot-needed");
+      expect(destructive.err, kind).toContain("data-destroying-effect");
+    }
+
+    // Same-owner deploy and safe effect on a surface-free diff still return @unlock not-needed.
+    const safeDeploy = await runGate(
+      ["check", "--issue", ISSUE, "--unlock", "deploy", "--base", baseSha, "--target", "acme/widgets", "--doctrine", doctrineFile],
+      {},
+      { cwd: repo },
+    );
+    expect(safeDeploy.code).toBe(0);
+    expect(safeDeploy.out).toContain("@unlock\tnot-needed\tdeploy\n");
+
+    const safeEffect = await runGate(
+      ["check", "--issue", ISSUE, "--unlock", "effect", "--base", baseSha, "--effect-kind", "cache-warm", "--doctrine", doctrineFile],
+      {},
+      { cwd: repo },
+    );
+    expect(safeEffect.code).toBe(0);
+    expect(safeEffect.out).toContain("@unlock\tnot-needed\teffect\n");
+
+    // Human door-signoff carrying both door: and hard-rule: still overrides on a surface-free diff.
+    const evText = "door: effect\nhard-rule: data-destroying-effect";
+    seedReceipt(ISSUE, "door-signoff", readmeArt, {
+      authorized: "Ada asked: run table drop",
+      evidence: [{ kind: "text", content: evText, sha256: sha256Hex(evText) }],
+    });
+    const signed = await runGate(
+      ["check", "--issue", ISSUE, "--unlock", "effect", "--base", baseSha, "--effect-kind", "db:drop", "--doctrine", doctrineFile],
+      {},
+      { cwd: repo },
+    );
+    expect(signed.code).toBe(0);
+    expect(signed.out).toContain("@hard-rule\toverridden\tdata-destroying-effect\n");
+    expect(signed.out).toContain("@unlock\thuman-signed\teffect\n");
+  });
 });
