@@ -687,21 +687,26 @@ function r0SignoffDoorGap(receipt: GateReceipt, door: string): string | null {
   if (receipt.schema === GATE_RECEIPT_SCHEMA_V3 && receipt.mandate !== undefined) return null;
   const expected = `door: ${door}`;
   const hasDoor = receipt.evidence.some(
-    (e) => e.kind === "text" && "content" in e && e.content.split(/\r?\n/).includes(expected),
+    (e) => e.kind === "text" && "content" in e && e.content.split(/\r\n|\r|\n/).includes(expected),
   );
   return hasDoor ? null : `does not sign ${door} (no '${expected}' evidence line)`;
 }
 
-/** All exact `door: <door>` target values carried in inline text evidence of `receipt`. */
-function signoffDoorsOf(receipt: GateReceipt): string[] {
+/** Verified exact `door: <door>` target values carried in inline text evidence of `receipt`, plus whether any text evidence digest failed verification. */
+function signoffDoorsOf(receipt: GateReceipt): { readonly doors: string[]; readonly tampered: boolean } {
   const doors: string[] = [];
+  let tampered = false;
   for (const e of receipt.evidence) {
     if (e.kind !== "text" || !("content" in e)) continue;
-    for (const line of e.content.split(/\r?\n/)) {
+    if (sha256Hex(e.content) !== e.sha256) {
+      tampered = true;
+      continue;
+    }
+    for (const line of e.content.split(/\r\n|\r|\n/)) {
       if (line.startsWith("door: ")) doors.push(line.slice("door: ".length));
     }
   }
-  return doors;
+  return { doors, tampered };
 }
 
 /**
@@ -709,8 +714,9 @@ function signoffDoorsOf(receipt: GateReceipt): string[] {
  * - a passing v3 receipt carrying a `mandate` stamp governs `door` only when its `mandate.scope`
  *   matches `doorSignoffScope(door, issue)` (never via prose `door:` lines);
  * - a passing un-stamped receipt governs `door` only when it carries an exact `door: <door>` line;
- * - a `BLOCKING` or `SKIPPED` receipt with no `door:` line supersedes all doors (blanket revocation),
- *   and one naming `door: <door>` supersedes that door.
+ * - a `BLOCKING` or `SKIPPED` receipt with no verified `door:` line (or with any tampered inline
+ *   text digest) supersedes all doors (blanket revocation), and one naming `door: <door>` supersedes
+ *   that door.
  * Falls back to `fallback` (the issue's overall latest `door-signoff`, if any) so single-door and
  * mismatched-receipt diagnostics preserve exact failure reasons.
  */
@@ -731,8 +737,8 @@ function signoffForDoor(
         matched = s;
       }
     } else {
-      const named = signoffDoorsOf(r);
-      if (named.length === 0 || named.includes(door)) matched = s;
+      const { doors: named, tampered } = signoffDoorsOf(r);
+      if (tampered || named.length === 0 || named.includes(door)) matched = s;
     }
   }
   return matched ?? fallback;
@@ -927,10 +933,11 @@ export async function checkGates(input: CheckInput): Promise<void> {
   let cutNs: bigint | null = null;
   try {
     listing = await readListing(input);
-    if (listing.invalid > 0) {
+    if (!Number.isSafeInteger(listing.invalid) || listing.invalid !== 0) {
+      const countLabel = Number.isSafeInteger(listing.invalid) && listing.invalid > 0 ? `${listing.invalid}` : "an invalid count of";
       stop({
         slug: "gate-contract-mismatch",
-        what: `${input.issue}: ${listing.invalid} comment(s) carry a gate-receipt marker that does not decode; refusing to judge gates fail-open`,
+        what: `${input.issue}: ${countLabel} comment(s) carry a gate-receipt marker that does not decode; refusing to judge gates fail-open`,
         fix: `Inspect the malformed gate-receipt comment(s) on ${input.issue} before running 'eris gate check'.`,
         docs: "docs/ERRORS.md#gate-contract-mismatch",
         exit: 3,
@@ -1159,7 +1166,7 @@ export async function checkGates(input: CheckInput): Promise<void> {
     classed.sort((a, b) => (a.atNs < b.atNs ? -1 : a.atNs > b.atNs ? 1 : a.idx - b.idx));
     const { cls: claimed, ignored } = effectiveClass(
       classed.map((x) => x.receipt),
-      { issue: input.issue, receiptAt, proseCutoverAt },
+      { issue: input.issue, receiptAt, proseCutoverAt, requireMandate: mandateActive === true },
     );
     for (const i of ignored) {
       const whyIgnored =
@@ -1191,7 +1198,11 @@ export async function checkGates(input: CheckInput): Promise<void> {
     const impact =
       change === null
         ? undefined
-        : judgeImpact(change, claimed, issueList, issueList, c.input.receiptAt ?? new Map(), { issue: input.issue, proseCutoverAt });
+        : judgeImpact(change, claimed, issueList, issueList, c.input.receiptAt ?? new Map(), {
+            issue: input.issue,
+            proseCutoverAt,
+            requireMandate: mandateActive === true,
+          });
     if (change !== null && impact !== undefined) {
       input.out(`@impact\t${impact.status}\t${change.floor ?? "-"}`);
       failing.push(...impact.failing);
@@ -1264,7 +1275,7 @@ export async function checkGates(input: CheckInput): Promise<void> {
       if (ladder !== undefined) {
         const bleedLatest = latest.get(BLEED_REDUCING);
         const bleedStatus = bleedLatest === undefined ? "missing" : (await statusOf(c, bleedLatest, doctrine)).status;
-        const bleedGap =
+        let bleedGap =
           bleedLatest === undefined
             ? "missing"
             : humanGrantGap(bleedLatest, bleedStatus, {
@@ -1273,9 +1284,12 @@ export async function checkGates(input: CheckInput): Promise<void> {
                 proseCutoverAt,
                 requireMandate: mandateActive === true,
               });
+        if (bleedGap === null && bleedLatest !== undefined) {
+          bleedGap = await r0SignoffHeadGap(c, bleedLatest);
+        }
         if (bleedLatest !== undefined && bleedStatus === "pass" && bleedGap !== null) {
           input.warn(
-            `WARN ${BLEED_REDUCING}: ignored (${bleedGap}); lifting a door requires a human --authorized grant or direct-root v3 door:signoff mandate stamp for ${BLEED_REDUCING}`,
+            `WARN ${BLEED_REDUCING}: ignored (${bleedGap}); lifting a door requires a head-bound human --authorized grant or direct-root v3 door:signoff mandate stamp for ${BLEED_REDUCING}`,
           );
         }
         const bleedReducing = bleedGap === null;
@@ -1320,6 +1334,7 @@ export async function checkGates(input: CheckInput): Promise<void> {
               issue: input.issue,
               expectedScope: doorSignoffScope(r0.door, input.issue),
               proseCutoverAt,
+              requireMandate: mandateActive === true,
             });
             const doorGap = why === null && signoff !== undefined ? r0SignoffDoorGap(signoff.receipt, r0.door) : null;
             const headGap = why === null && doorGap === null && signoff !== undefined ? await r0SignoffHeadGap(c, signoff) : null;

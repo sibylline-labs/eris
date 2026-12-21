@@ -525,12 +525,21 @@ function withReclaimLock<T>(reclaimLock: string, action: () => T): { readonly ac
   }
 }
 
-function writeAtomicJson(path: string, payload: unknown): void {
+function writeAtomicText(path: string, text: string): void {
+  let existing: ReturnType<typeof lstatSync> | undefined;
+  try {
+    existing = lstatSync(path);
+  } catch (e) {
+    if (errCode(e) !== "ENOENT") throw e;
+  }
+  if (existing !== undefined && !existing.isFile()) {
+    throw new Error(`${path}: target artifact path is not a regular file`);
+  }
   const tmp = `${path}.${randomUUID()}.tmp`;
   let fd: number | undefined;
   try {
     fd = openSync(tmp, "wx", 0o600);
-    writeFileSync(fd, JSON.stringify(payload), "utf8");
+    writeFileSync(fd, text, "utf8");
     closeSync(fd);
     fd = undefined;
     renameSync(tmp, path);
@@ -539,6 +548,10 @@ function writeAtomicJson(path: string, payload: unknown): void {
     rmSync(tmp, { force: true });
     throw e;
   }
+}
+
+function writeAtomicJson(path: string, payload: unknown): void {
+  writeAtomicText(path, JSON.stringify(payload));
 }
 
 const withIssueLock = <A, E, R>(
@@ -644,7 +657,7 @@ const withIssueLock = <A, E, R>(
           }
           if (done) return;
           const delay = releaseDelays[attempt];
-          if (delay !== undefined && delay > 0) yield* Effect.sleep(`${delay} millis`);
+          if (delay !== undefined && Number.isFinite(delay) && delay > 0) yield* Effect.sleep(`${delay} millis`);
         }
         releaseOpts?.warn?.(
           `WARN ${issue}: failed to release remediation lock ${lock} after ${releaseDelays.length + 1} attempts (reclaim lock contended); it will expire after ${Math.round(LOCK_STALE_MS / 60_000)}m`,
@@ -877,14 +890,19 @@ const remediateStep = fn("Remediate.run")(function* (input: RemediateInput, comm
           : listing.proseCutoverAt !== undefined
             ? ` (past prose cutover ${listing.proseCutoverAt}, requires a direct-root v3 door:signoff mandate stamp for door=remediate)`
             : "";
-      writeFileSync(
-        artifact,
-        `# Remediation hand-off — ${input.issue}\n\nmax_rounds ${plan.max} reached; the latest review (${plan.report.comment}) still has open findings.\n` +
-          `A human signs off: 'eris gate record remediate --issue ${input.issue} --verdict PASS --artifact <note> --authorized "<name> asked: …"'` +
-          `${mandateNote}.\n\n` +
-          lines.map((l) => `- ${l}`).join("\n") +
-          "\n",
-      );
+      yield* Effect.try({
+        try: () =>
+          writeAtomicText(
+            artifact,
+            `# Remediation hand-off — ${input.issue}\n\nmax_rounds ${plan.max} reached; the latest review (${plan.report.comment}) still has open findings.\n` +
+              `A human signs off: 'eris gate record remediate --issue ${input.issue} --verdict PASS --artifact <note> --authorized "<name> asked: …"'` +
+              `${mandateNote}.\n\n` +
+              lines.map((l) => `- ${l}`).join("\n") +
+              "\n",
+          ),
+        catch: (e) =>
+          launchFailed(`cannot write remediation hand-off artifact ${artifact}: ${e instanceof Error ? e.message : String(e)}`),
+      });
       const written = yield* Effect.tryPromise({
         try: () =>
           recordGateReceipt(
@@ -913,7 +931,7 @@ const remediateStep = fn("Remediate.run")(function* (input: RemediateInput, comm
         ...(r.launch !== undefined ? [r.launch.record.session] : []),
         ...r.reports.flatMap((d) => [d.report.author.actor, d.report.reviewer.actor]),
       ])) {
-        const key = normActor(actor).replace(/^session:/, "");
+        const key = normActor(actor).replace(/^(?:session\s*:+\s*)+/, "");
         if (key === "" || seenExcluded.has(key)) continue;
         seenExcluded.add(key);
         excluded.push(actor);
@@ -932,7 +950,11 @@ const remediateStep = fn("Remediate.run")(function* (input: RemediateInput, comm
       const dir = join(yield* gitDir(input.git, input.cwd), "eris");
       const artifact = join(dir, `remediate-round-${plan.n}.md`);
       mkdirSync(dir, { recursive: true });
-      writeFileSync(artifact, `# Remediation round ${plan.n}/${plan.max} — ${input.issue}\n\n${context}\n`);
+      yield* Effect.try({
+        try: () => writeAtomicText(artifact, `# Remediation round ${plan.n}/${plan.max} — ${input.issue}\n\n${context}\n`),
+        catch: (e) =>
+          launchFailed(`cannot write remediation round artifact ${artifact}: ${e instanceof Error ? e.message : String(e)}`),
+      });
       const [runtime, sub] = plan.runtime.split("/");
       const cwd = yield* repoRoot(input.git, input.cwd);
       const commentId = randomUUID();

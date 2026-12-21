@@ -93,7 +93,12 @@ async function readRegularRootManifest(g: Git, top: string, rev: string): Promis
 export async function frontendTouch(g: Git, cwd: string, base: string, headSha?: string): Promise<FrontendTouch> {
   const none: FrontendTouch = { roots: [], paths: [] };
   const top = await repoRoot(g, cwd);
-  if (top === null) return none;
+  if (top === null) {
+    if (headSha !== undefined) {
+      return unresolved(`--head-sha was passed outside a git checkout (${cwd}), so frontend roots cannot be verified`);
+    }
+    return none;
+  }
   if (headSha !== undefined) {
     if (!FULL_SHA.test(headSha)) {
       return unresolved(`--head-sha '${headSha.slice(0, 40)}' is not a full 40-hex commit sha`);
@@ -105,15 +110,15 @@ export async function frontendTouch(g: Git, cwd: string, base: string, headSha?:
     const headText = await readRegularRootManifest(g, top, targetHead);
     const head = headText === null ? [] : declaredRoots(`head ${targetHead.slice(0, 12)}`, headText);
     const tip = await revParse(g, base, top);
-    const fork = tip === null ? null : await mergeBase(g, top, tip, targetHead);
+    if (tip === null) {
+      return unresolved(`base ${base} does not name a commit in this checkout, so frontend roots cannot be verified for --head-sha ${targetHead.slice(0, 12)}`);
+    }
+    const fork = await mergeBase(g, top, tip, targetHead);
     if (fork === null) {
-      if (head.length > 0) {
-        return unresolved(`eris.yaml lists repo.frontend_roots, but base ${base} names no commit sharing history with ${targetHead.slice(0, 12)}`);
-      }
-      const tipText = tip === null ? null : await readRegularRootManifest(g, top, tip);
+      const tipText = await readRegularRootManifest(g, top, tip);
       const tipRoots = tipText === null ? [] : declaredRoots(`base ${base}`, tipText);
-      if (tipRoots.length > 0) {
-        return unresolved(`eris.yaml at base ${base} lists repo.frontend_roots, but base ${base} shares no history with ${targetHead.slice(0, 12)}`);
+      if (head.length > 0 || tipRoots.length > 0) {
+        return unresolved(`eris.yaml lists repo.frontend_roots, but base ${base} shares no history with ${targetHead.slice(0, 12)}`);
       }
       return none;
     }
@@ -145,7 +150,17 @@ export async function frontendTouch(g: Git, cwd: string, base: string, headSha?:
   const tip = await revParse(g, base, top);
   const fork = tip === null ? null : await mergeBase(g, top, tip, "HEAD");
   if (fork === null) {
-    return head.length === 0 ? none : unresolved(`eris.yaml lists repo.frontend_roots, but base ${base} names no commit sharing history with HEAD`);
+    if (head.length > 0) {
+      return unresolved(`eris.yaml lists repo.frontend_roots, but base ${base} names no commit sharing history with HEAD`);
+    }
+    if (tip !== null) {
+      const tipText = await readRegularRootManifest(g, top, tip);
+      const tipRoots = tipText === null ? [] : declaredRoots(`base ${base}`, tipText);
+      if (tipRoots.length > 0) {
+        return unresolved(`eris.yaml at base ${base} lists repo.frontend_roots, but base ${base} shares no history with HEAD`);
+      }
+    }
+    return none;
   }
   const baseText = await readRegularRootManifest(g, top, fork);
   const before = baseText === null ? [] : declaredRoots("merge-base", baseText);

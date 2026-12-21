@@ -143,7 +143,7 @@ describe("listReceipts", () => {
     const absent = await listReceipts(epNoDate.value, "ABC-1");
     expect(absent).toEqual({ ok: true, value: { receipts: [], invalid: 0 } });
 
-    for (const badDate of ["not-a-date", "Mon, 30 Feb 2026 10:00:00 GMT", "2026-11-17T10:00:00Z"]) {
+    for (const badDate of ["not-a-date", "Mon, 30 Feb 2026 10:00:00 GMT", "Mon, 17 Nov 2026 10:00:00 GMT", "2026-11-17T10:00:00Z"]) {
       const badDateFetch = (async () =>
         new Response(JSON.stringify(listing([])), { status: 200, headers: { "content-type": "application/json", date: badDate } })) as unknown as typeof globalThis.fetch;
       const epBad = gatesEndpoint("http://127.0.0.1:9", TOKEN, { fetch: badDateFetch });

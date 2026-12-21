@@ -223,6 +223,12 @@ function answered(r: Round): boolean {
   return r.launch === undefined || r.reports.some((d) => isFreshHeadSha(d.report.target.head_sha, r.launch!.record.head));
 }
 
+/** True when `actor` has no visible identity after normalization (blank, format-only, or bare `session:` with no id). */
+function isBlankActor(actor: string): boolean {
+  const clean = normActor(actor);
+  return clean === "" || /^session\s*:(?:[:\s\p{P}\p{S}]*|(?:session\s*:)+[\s\p{P}\p{S}]*)$/u.test(clean);
+}
+
 /**
  * Separation and freshness across rounds: each violation as one line. Round k >= 1's reviewer is
  * none of the authors of rounds 0..k (the remediators, including each launched remediation session,
@@ -240,11 +246,11 @@ export function independence(state: RemediationState): string[] {
   const firstMatch = (list: ReadonlyArray<{ readonly actor: string; readonly round: number }>, candidate: string): number | undefined =>
     list.find((e) => sameActorOrSession(e.actor, candidate))?.round;
   const recordOnce = (list: Array<{ readonly actor: string; readonly round: number }>, actor: string, round: number): void => {
-    if (normActor(actor) === "") return;
+    if (isBlankActor(actor)) return;
     if (firstMatch(list, actor) === undefined) list.push({ actor, round });
   };
   for (const d of state.rounds[0]!.reports) {
-    if (normActor(d.report.author.actor) === "") {
+    if (isBlankActor(d.report.author.actor)) {
       if (state.rounds.length > 1) out.push(`round 0: report ${d.comment} has a blank author actor`);
     } else if (!originals.some((o) => sameActorOrSession(o, d.report.author.actor))) {
       originals.push(d.report.author.actor);
@@ -253,21 +259,23 @@ export function independence(state: RemediationState): string[] {
     recordOnce(reviewers, d.report.reviewer.actor, 0);
   }
   for (const r of state.rounds.slice(1)) {
-    if (r.launch !== undefined) {
-      const launchedSession = r.launch.record.session;
-      if (normActor(launchedSession) === "") {
-        out.push(`round ${r.n}: launch ${safeCommentId(r.launch.comment)} has a blank remediation session`);
-      } else {
-        if (originals.some((o) => sameActorOrSession(o, launchedSession))) {
-          out.push(`round ${r.n}: launched remediation session ${launchedSession} is the original author`);
-        }
-        recordOnce(authors, launchedSession, r.n);
+    if (r.launch === undefined) {
+      out.push(`round ${r.n}: missing launch record`);
+      continue;
+    }
+    const launchedSession = r.launch.record.session;
+    if (isBlankActor(launchedSession)) {
+      out.push(`round ${r.n}: launch ${safeCommentId(r.launch.comment)} has a blank remediation session`);
+    } else {
+      if (originals.some((o) => sameActorOrSession(o, launchedSession))) {
+        out.push(`round ${r.n}: launched remediation session ${launchedSession} is the original author`);
       }
+      recordOnce(authors, launchedSession, r.n);
     }
     for (const d of r.reports) recordOnce(authors, d.report.author.actor, r.n);
     for (const d of r.reports) {
       const { reviewer, author, target } = d.report;
-      if (normActor(author.actor) === "") {
+      if (isBlankActor(author.actor)) {
         out.push(`round ${r.n}: report ${d.comment} has a blank author actor`);
       } else if (originals.some((o) => sameActorOrSession(o, author.actor))) {
         out.push(`round ${r.n}: the remediator ${author.actor} is the original author`);
@@ -281,7 +289,7 @@ export function independence(state: RemediationState): string[] {
         if (reviewed !== undefined && reviewed < r.n) out.push(`round ${r.n}: reviewer ${reviewer.actor} already reviewed round ${reviewed}`);
       }
       const reportHead = normalizeCommitSha(target.head_sha);
-      const launchHead = normalizeCommitSha(r.launch!.record.head);
+      const launchHead = normalizeCommitSha(r.launch.record.head);
       if (reportHead === null || launchHead === null) {
         out.push(`round ${r.n}: report ${d.comment} has an invalid commit SHA`);
       } else if (reportHead === launchHead || reportHead.startsWith(launchHead) || launchHead.startsWith(reportHead)) {

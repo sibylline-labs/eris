@@ -127,15 +127,15 @@ no cutover for the org). Past it:
   door class or unlock action `merge`/`deploy`/`effect`), `bleed-reducing` (`door=bleed-reducing`),
   `surface-widen`, and `remediate` `PASS` hand-off clears (`door=remediate`), always refuse
   delegated or mismatched v3 stamps (`mandate-scope-mismatch`), and reject un-stamped prose
-  `--authorized` grants created at or after `prose_cutover_at` (`prose-grant-retired`; for
-  `bleed-reducing` and `remediate` clears, `mandate_active: true` also retires prose grants even
-  before `prose_cutover_at`);
+  `--authorized` grants under `mandate_active: true` or created at or after `prose_cutover_at`
+  (`prose-grant-retired`);
 - `effectiveClass`, `effectiveClassForHead` (`--unlock`), and `judgeImpact` accept a server-stamped
   v3 `gate:lower_impact` `MandateStamp` matching
   `sr:us:mandate:gate:lower_impact?impact=<U0|U1|U2|U3>&work_ref=linear:<issue>` on `PASS`/`AMENDED`
   receipts to lower a guarded `U2`/`U3` class or waive a computed external-door impact floor, always
   refuse mismatched v3 stamps (never falling back to prose), and fail closed on un-stamped prose
-  grants created at or after `prose_cutover_at` (or with missing/unparseable store `created_at`);
+  grants under `mandate_active: true` or created at or after `prose_cutover_at` (or with
+  missing/unparseable store `created_at`);
 - `lockState` (`--unlock`, `--announce`, `surface lock|unlock`, `surface digest`) accepts a
   server-stamped direct-root (`id === root_id`) v3 `surface:unlock` `MandateStamp` matching
   `sr:us:mandate:surface:unlock?surface=<surface>&work_ref=linear:<ledger>` on a `surface-lock`

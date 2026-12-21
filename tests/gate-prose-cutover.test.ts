@@ -990,7 +990,7 @@ describe("check --unlock merge after the cutover", () => {
     expect(symbolicHead.rc).toBe(3);
     expect(symbolicHead.stderr).toContain("not a full 40-hex commit sha");
 
-    // 5. `mandate_active: true` without `prose_cutover_at` keeps prose surface-lock lifts locked in checkUnlock.
+    // 5. `mandate_active: true` without `prose_cutover_at` keeps prose surface-lock lifts locked, refuses prose unlock door-signoff, and refuses prose U2 -> U1 mergeDoor downgrade in checkUnlock.
     cutoverAt = undefined;
     mandateActive = true;
     store = {
@@ -1002,6 +1002,29 @@ describe("check --unlock merge after the cutover", () => {
     const mandateLocked = await runUnlock();
     expect(mandateLocked.rc).toBe(3);
     expect(mandateLocked.stdout).toContain("@lock\tlocked\tauth\n");
+
+    // Prose U2 -> U1 downgrade + prose door-signoff both fail closed under mandate_active: true without prose_cutover_at.
+    store = {
+      [ISSUE]: [
+        passRow("c-m-u2", { gate: "understand-scope", user_impact: "U2", artifact: planGit(c3) }, "2026-11-18T12:00:00.000Z"),
+        passRow("c-m-prose-low", { gate: "final-gates", user_impact: "U1", artifact: planGit(c3), authorized: "alice asked: lower" }, "2026-11-18T12:00:05.000Z"),
+        passRow(
+          "c-m-prose-sign",
+          {
+            gate: "door-signoff",
+            artifact: planGit(c3),
+            evidence: [{ kind: "text", content: "door: merge", sha256: sha256Hex("door: merge") }],
+            authorized: "alice asked: merge",
+          },
+          "2026-11-18T12:00:06.000Z",
+        ),
+      ],
+      "ABC-90": [],
+    };
+    const mandateDowngrade = await runUnlock();
+    expect(mandateDowngrade.rc).toBe(3);
+    expect(mandateDowngrade.stdout).toContain(`@door\tone-way\trung ${HUMAN_BEFORE} (U2:auth)\n`);
+    expect(mandateDowngrade.stdout).toContain("door-signoff\tprose-grant-retired\tPASS\n");
     mandateActive = undefined;
   });
 
@@ -1229,5 +1252,49 @@ describe("check --unlock merge after the cutover", () => {
     expect(staleOneDoor.stderr).toContain(`door ${HUMAN_BEFORE} (U1:auth)`);
     expect(staleOneDoor.stderr).toContain("stale-head");
     expect(staleOneDoor.stderr).not.toContain(`door ${HUMAN_BEFORE} (U1:secrets)`);
+
+    // 6. Tampered inline digest on a BLOCKING door-signoff must act as blanket revocation (fail closed with bad-digest) instead of skipping doors.
+    cutoverAt = undefined;
+    mandateActive = false;
+    store[ISSUE] = [
+      passRow("c-fg", { user_impact: "U1", evidence: burdenEv }),
+      passRow("c-rev", { gate: "revert-path" }),
+      passRow("c-ds-both", { gate: "door-signoff", authorized: "alice asked: sign both", evidence: bothEv }),
+      passRow("c-ds-tampered-block", {
+        gate: "door-signoff",
+        verdict: "BLOCKING",
+        evidence: [{ kind: "text", content: "door: U1:other", sha256: sha256Hex("original blanket block") }],
+      }),
+    ];
+    const tamperedBlock = await checkMulti();
+    expect(tamperedBlock.rc).toBe(3);
+    expect(tamperedBlock.stderr).toContain("bad-digest");
+
+    // 7. mandate_active: true (even with prose_cutover_at unset) refuses prose human-before door-signoff and prose unlock door-signoff / impact downgrade!
+    store[ISSUE] = [
+      passRow("c-fg", { user_impact: "U1", evidence: burdenEv }),
+      passRow("c-rev", { gate: "revert-path" }),
+      passRow("c-ds-both", { gate: "door-signoff", authorized: "alice asked: sign both", evidence: bothEv }),
+    ];
+    cutoverAt = undefined;
+    mandateActive = true;
+    const mandateDoorProse = await checkMulti();
+    expect(mandateDoorProse.rc).toBe(3);
+    expect(mandateDoorProse.stderr).toContain("prose-grant-retired");
+
+    // 8. Head-binding on bleed-reducing: stale commit bleed-reducing receipt does NOT lift human-before door when --head-sha is at m2.
+    mandateActive = false;
+    store[ISSUE] = [
+      passRow("c-fg", { user_impact: "U0", artifact: gitArt(m2) }),
+      passRow("c-br-stale", { gate: "bleed-reducing", authorized: "alice asked: stop bleed", artifact: gitArt(m1) }),
+    ];
+    const staleBleed = await runWithDefaults(
+      ["check", "--issue", ISSUE, "--gates", "final-gates", "--ladder", bleedLadder, "--doctrine", bleedDoc, "--head-sha", m2],
+      {},
+      repoMulti,
+    );
+    expect(staleBleed.rc).toBe(3);
+    expect(staleBleed.stdout).toContain(`@door\t${HUMAN_BEFORE}\tU0\n`);
+    expect(staleBleed.stderr).toContain("stale-head");
   });
 });

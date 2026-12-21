@@ -934,6 +934,16 @@ export interface ReceiptListingRead {
   readonly serverTime?: string | undefined;
 }
 
+const HTTP_DAYS: Readonly<Record<string, number>> = {
+  Sun: 0,
+  Mon: 1,
+  Tue: 2,
+  Wed: 3,
+  Thu: 4,
+  Fri: 5,
+  Sat: 6,
+};
+
 const HTTP_MONTHS: Readonly<Record<string, number>> = {
   Jan: 0,
   Feb: 1,
@@ -949,22 +959,23 @@ const HTTP_MONTHS: Readonly<Record<string, number>> = {
   Dec: 11,
 };
 
-const IMF_FIXDATE_RE = /^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), (\d{2}) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (\d{4}) (\d{2}):(\d{2}):(\d{2}) GMT$/;
+const IMF_FIXDATE_RE = /^(Mon|Tue|Wed|Thu|Fri|Sat|Sun), (\d{2}) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (\d{4}) (\d{2}):(\d{2}):(\d{2}) GMT$/;
 
-/** Strictly parse an HTTP `Date` header (RFC 7231 IMF-fixdate) into an ISO-8601 UTC timestamp, or null when malformed or calendar-invalid. */
+/** Strictly parse an HTTP `Date` header (RFC 7231 IMF-fixdate) into an ISO-8601 UTC timestamp, or null when malformed, weekday-mismatched, or calendar-invalid. */
 function parseHttpDate(raw: string): string | null {
   const m = IMF_FIXDATE_RE.exec(raw.trim());
   if (m === null) return null;
-  const day = Number(m[1]);
-  const month = Object.hasOwn(HTTP_MONTHS, m[2]!) ? HTTP_MONTHS[m[2]!] : undefined;
-  const year = Number(m[3]);
-  const hour = Number(m[4]);
-  const minute = Number(m[5]);
-  const second = Number(m[6]);
-  if (month === undefined || day < 1 || day > 31 || hour > 23 || minute > 59 || second > 59) return null;
+  const weekday = Object.hasOwn(HTTP_DAYS, m[1]!) ? HTTP_DAYS[m[1]!] : undefined;
+  const day = Number(m[2]);
+  const month = Object.hasOwn(HTTP_MONTHS, m[3]!) ? HTTP_MONTHS[m[3]!] : undefined;
+  const year = Number(m[4]);
+  const hour = Number(m[5]);
+  const minute = Number(m[6]);
+  const second = Number(m[7]);
+  if (weekday === undefined || month === undefined || day < 1 || day > 31 || hour > 23 || minute > 59 || second > 59) return null;
   const ms = Date.UTC(year, month, day, hour, minute, second);
   const d = new Date(ms);
-  if (d.getUTCFullYear() !== year || d.getUTCMonth() !== month || d.getUTCDate() !== day) return null;
+  if (d.getUTCFullYear() !== year || d.getUTCMonth() !== month || d.getUTCDate() !== day || d.getUTCDay() !== weekday) return null;
   return d.toISOString();
 }
 

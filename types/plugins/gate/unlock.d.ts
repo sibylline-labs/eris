@@ -120,10 +120,11 @@ export declare function mergeDoor(input: {
         readonly cls: UClass | undefined;
         readonly stale?: boolean | undefined;
     } | undefined;
-    /** Optional issue key, store timestamp map, and cutover instant forwarded when falling back to `effectiveClass(classed)`. */
+    /** Optional issue key, store timestamp map, cutover instant, and Mandate enforcement forwarded when falling back to `effectiveClass(classed)`. */
     readonly issue?: string | undefined;
     readonly receiptAt?: ReadonlyMap<GateReceipt, string> | undefined;
     readonly proseCutoverAt?: string | undefined;
+    readonly requireMandate?: boolean | undefined;
     readonly policy: DoctrinePolicy | null | undefined;
     readonly posture: string | undefined;
     readonly crossings: ReadonlyArray<string>;

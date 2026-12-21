@@ -230,5 +230,16 @@ describe("the e2e floor on a frontend change", () => {
     const symRes = await check(dir, ["--head-sha", symSha]);
     expect(symRes.code).toBe(3);
     expect(symRes.err).toContain("slug: gate-frontend-unresolved");
+
+    // Explicit --head-sha outside a git checkout or with an unresolvable base (even when head dropped frontend_roots) fails closed!
+    const nonGit = realpathSync(mkdtempSync(join(sandbox, "nogit-")));
+    const nonGitRes = await check(nonGit, ["--head-sha", feSha]);
+    expect(nonGitRes.code).toBe(3);
+    expect(nonGitRes.err).toContain("slug: gate-frontend-unresolved");
+
+    git(dir, "update-ref", "-d", "refs/remotes/origin/main");
+    const droppedNoBase = await check(dir, ["--head-sha", droppedSha]);
+    expect(droppedNoBase.code).toBe(3);
+    expect(droppedNoBase.err).toContain("slug: gate-frontend-unresolved");
   });
 });

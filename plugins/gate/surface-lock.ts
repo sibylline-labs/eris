@@ -83,18 +83,15 @@ export async function setLock(run: WriteRun, input: SetLockInput): Promise<SetLo
   }
   if (state.locked === (input.to === "locked")) return { kind: "noop", ledger };
   if (input.to === "open") {
-    const serverTimeMissing = listing.proseCutoverAt !== undefined && listing.serverTime === undefined;
+    const serverTimeMissing = listing.proseCutoverAt !== undefined && (listing.serverTime === undefined || listing.serverTime === "");
     const serverPastCutover =
-      (listing.serverTime !== undefined && isAtOrAfterCutover(listing.serverTime, listing.proseCutoverAt)) ||
+      (listing.serverTime !== undefined && listing.serverTime !== "" && isAtOrAfterCutover(listing.serverTime, listing.proseCutoverAt)) ||
       listing.receipts.some((r) => isAtOrAfterCutover(r.createdAt, listing.proseCutoverAt));
-    if (
-      listing.mandateActive === true ||
-      serverTimeMissing ||
-      serverPastCutover ||
-      isAtOrAfterCutover(run.now.toISOString(), listing.proseCutoverAt)
-    ) {
+    const clientTime = Number.isFinite(run.now.getTime()) ? run.now.toISOString() : "";
+    const clientPastCutover = isAtOrAfterCutover(clientTime, listing.proseCutoverAt);
+    if (listing.mandateActive === true || serverTimeMissing || serverPastCutover || clientPastCutover) {
       const why =
-        listing.mandateActive === true && listing.proseCutoverAt === undefined
+        listing.mandateActive === true
           ? `surface unlock ${input.name}: Mandate is active on this org; lifting a lock requires a direct-root v3 surface:unlock mandate stamp`
           : serverTimeMissing
             ? `surface unlock ${input.name}: cannot verify server time against prose_cutover_at ${listing.proseCutoverAt}; lifting a lock requires a direct-root v3 surface:unlock mandate stamp`

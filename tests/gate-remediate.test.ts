@@ -215,13 +215,13 @@ describe("remediate: stateOf, independence, and remediateRow (pure)", () => {
     const r0 = reviewPayload(report(H0, "session:Rev1", "session:Author", true));
     const l1 = launchPayload(roundRec(1, H0, "ses_rem1"));
 
-    // Remediator matching original author across case, bare id, space after session:, zero-width char, or NFKC fullwidth.
-    for (const alias of ["AUTHOR", "author", "session: author", "session:au\u200Bthor", "  \uFEFFsession:Author  ", "ｓｅｓｓｉｏｎ：ａｕｔｈｏｒ"]) {
+    // Remediator matching original author across case, bare id, space after session:, zero-width char, NFKC fullwidth, or nested session: prefixes.
+    for (const alias of ["AUTHOR", "author", "session: author", "session:au\u200Bthor", "  \uFEFFsession:Author  ", "ｓｅｓｓｉｏｎ：ａｕｔｈｏｒ", "session:session:author", "session::author", "session :author"]) {
       const violations = independence(stateOf(ISSUE, records(r0, l1, reviewPayload(report(H1, "session:rev2", alias, false)))));
       expect(violations.some((v) => v.includes("is the original author")), alias).toBe(true);
     }
 
-    // Re-reviewer matching round 0 reviewer across case, bare id, format chars, or whitespace.
+    // Re-reviewer matching round 0 reviewer across case, bare id, format chars, whitespace, or nested session: prefixes.
     for (const alias of ["rev1", "REV1", "session: rev1", "session:re\u034Fv1", "  session:rev1  "]) {
       const violations = independence(stateOf(ISSUE, records(r0, l1, reviewPayload(report(H1, alias, "session:ses_rem1", false)))));
       expect(violations.some((v) => v.includes("already reviewed round 0")), alias).toBe(true);
@@ -237,8 +237,8 @@ describe("remediate: stateOf, independence, and remediateRow (pure)", () => {
     const lOrig = launchPayload(roundRec(1, H0, "AUTHOR"));
     expect(independence(stateOf(ISSUE, records(r0, lOrig, reviewPayload(report(H1, "session:rev2", "session:other", false))))).some((v) => v.includes("is the original author"))).toBe(true);
 
-    // Non-reviewer identities (subagent:, doctrine:, blank format-only) fail closed in independence.
-    for (const badRev of ["subagent:rev2", "session:sub-agent:rev2", "doctrine:rapid-prototype", "\u200B"]) {
+    // Non-reviewer identities (subagent:, nested session:session:subagent:, nested session:session:, doctrine:, blank format-only) fail closed in independence.
+    for (const badRev of ["subagent:rev2", "session:sub-agent:rev2", "session:session:subagent:rev2", "session:session:rev2", "session::rev2", "doctrine:rapid-prototype", "\u200B"]) {
       const direct = independence({
         any: true,
         rounds: [
@@ -252,6 +252,30 @@ describe("remediate: stateOf, independence, and remediateRow (pure)", () => {
       });
       expect(direct.some((v) => v.includes("not an independent reviewer identity")), badRev).toBe(true);
     }
+
+    // Bare `session:` author/launch session and missing round launch record fail closed without throwing.
+    for (const blankAuth of ["session:", "session:   ", "session::"]) {
+      const blankViolations = independence({
+        any: true,
+        rounds: [
+          { n: 0, reports: [{ report: report(H0, "session:rev1", "session:author", true), comment: "c0", at: "2026-11-18T00:00:00Z" }] },
+          {
+            n: 1,
+            launch: { record: roundRec(1, H0, "ses_rem1"), comment: "c1", at: "2026-11-18T00:00:01Z" },
+            reports: [{ report: report(H1, "session:rev2", blankAuth, false), comment: "c2", at: "2026-11-18T00:00:02Z" }],
+          },
+        ],
+      });
+      expect(blankViolations.some((v) => v.includes("blank author actor")), blankAuth).toBe(true);
+    }
+    const missingLaunch = independence({
+      any: true,
+      rounds: [
+        { n: 0, reports: [{ report: report(H0, "session:rev1", "session:author", true), comment: "c0", at: "2026-11-18T00:00:00Z" }] },
+        { n: 1, reports: [{ report: report(H1, "session:rev2", "session:ses_rem1", false), comment: "c2", at: "2026-11-18T00:00:02Z" }] },
+      ],
+    });
+    expect(missingLaunch).toContain("round 1: missing launch record");
   });
 
   // admits: algorithmic: state-to-row precedence across absent, pending, ok, violated (independence or surface widening), and hand-off.
