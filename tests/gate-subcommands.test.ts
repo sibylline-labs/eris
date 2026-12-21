@@ -1213,4 +1213,198 @@ describe("eris gate remediate", () => {
     expect(outputs.filter((o) => o.out === "ERR:gate-remediate-raced" || o.out === "OK:pending"), JSON.stringify(outputs)).toHaveLength(3);
     expect(store3).toHaveLength(2);
   });
+
+  // admits: boundary-io: remediateStep must pass requireMandate: mandateActive into stateOf, write a launching WAL before calling input.launch (deleting on clean error, failing closed on crashed WAL), and withIssueLock must retry lock release past 50ms reclaimLock contention without stranding the issue lock.
+  it("enforces mandate_active in remediateStep, guards pre-launch crash window with a two-phase WAL, and retries lock release past 50ms contention", async () => {
+    const { existsSync } = await import("node:fs");
+    const Effect = await import("effect/Effect");
+    const { remediateGate } = await import("../plugins/gate/remediate-run");
+    const { doorSignoffScope, GATE_RECEIPT_SCHEMA_V3 } = await import("eris/gates-contract");
+
+    // 1. mandate_active: true (no prose_cutover_at) keeps prose hand-off clear as handed-off (0 launches), while direct-root v3 clears it.
+    const d1 = repo({ "src/a.ts": "export const x = 0;\n" });
+    put(d1, { "doctrine.md": ON });
+    const store1: StoredReceipt[] = [];
+    append(store1, review(head(1), "session:rev1", "session:author", true));
+    append(store1, {
+      schema: "gate-receipt@v2",
+      gate: "remediate",
+      issue: ISSUE,
+      verdict: "BLOCKING",
+      artifact: { _tag: "file", path: "/x", sha256: sha256Hex("x") },
+      actor: "op@example.com",
+      evidence: [],
+      recorded_at: "2026-11-18T12:00:02.000Z",
+    });
+    append(store1, {
+      schema: "gate-receipt@v2",
+      gate: "remediate",
+      issue: ISSUE,
+      verdict: "PASS",
+      authorized: "alice asked: clear hand-off",
+      artifact: { _tag: "file", path: "/x", sha256: sha256Hex("x") },
+      actor: "op@example.com",
+      evidence: [],
+      recorded_at: "2026-11-18T12:00:03.000Z",
+    });
+    const reg1 = await startRegistry((r) => {
+      if (r.method === "GET" && r.path.startsWith("/v1/gates/receipts")) {
+        return {
+          status: 200,
+          body: JSON.stringify({
+            issue: ISSUE,
+            receipts: store1.map((x) => ({ ...x, marker_version: "v2", source: "olympus" })),
+            invalid: 0,
+            mandate_active: true,
+            contract_version: V1,
+          }),
+        };
+      }
+      return { status: 404, body: JSON.stringify({ code: "not_found" }) };
+    });
+    cleanups.push(() => reg1.close());
+    let spawns1 = 0;
+    const heldHandOff = await gate(d1, reg1, ["remediate", "--issue", ISSUE, "--on", "final-gates-fail", "--doctrine", join(d1, "doctrine.md")], async () => {
+      spawns1++;
+      return { session: "ses_never" };
+    });
+    expect(heldHandOff.rc).toBe(3);
+    expect(heldHandOff.stdout).toStartWith("remediate\thand-off\t");
+    expect(spawns1).toBe(0);
+
+    const ROOT = "01JZ8K3M4N5P6Q7R8S9T0V1W3R";
+    append(store1, {
+      schema: GATE_RECEIPT_SCHEMA_V3,
+      gate: "remediate",
+      issue: ISSUE,
+      verdict: "PASS",
+      artifact: { _tag: "file", path: "/x", sha256: sha256Hex("x") },
+      actor: "op@example.com",
+      evidence: [],
+      recorded_at: "2026-11-18T12:00:04.000Z",
+      mandate: {
+        id: ROOT,
+        use_id: "01JZ8K3M4N5P6Q7R8S9T0V1W01",
+        root_id: ROOT,
+        scope: doorSignoffScope("remediate", ISSUE)!,
+        chain_digest: "A".repeat(43),
+        attestation: "aa.bb.cc",
+      },
+    });
+    const clearedV3 = await gate(d1, reg1, ["remediate", "--issue", ISSUE, "--on", "final-gates-fail", "--doctrine", join(d1, "doctrine.md")], async () => {
+      spawns1++;
+      return { session: "ses_never" };
+    });
+    expect(clearedV3.rc).toBe(0);
+    expect(clearedV3.stdout).toStartWith("remediate\toff\t");
+    expect(spawns1).toBe(0);
+
+    // 2. Two-phase WAL: launching journal exists BEFORE input.launch returns, is deleted on clean error, and blocks duplicate launches on crash.
+    const d2 = repo({ "src/a.ts": "export const x = 0;\n" });
+    put(d2, { "doctrine.md": ON });
+    const store2: StoredReceipt[] = [];
+    append(store2, review(head(1), "session:rev1", "session:author", true));
+    const reg2 = await gateway(store2);
+    const common2 = git(d2, "rev-parse", "--path-format=absolute", "--git-common-dir");
+    const pendingPath2 = join(common2, "eris", `remediate-${ISSUE}.pending.json`);
+
+    let sawLaunchingDuringLaunch = false;
+    const failedLaunch = await gate(d2, reg2, ["remediate", "--issue", ISSUE, "--on", "final-gates-fail", "--doctrine", join(d2, "doctrine.md")], async () => {
+      if (existsSync(pendingPath2)) {
+        const j = JSON.parse(readFileSync(pendingPath2, "utf8")) as { status?: string; round?: number };
+        sawLaunchingDuringLaunch = j.status === "launching" && j.round === 1;
+      }
+      throw new Error("simulated clean launch error");
+    });
+    expect(sawLaunchingDuringLaunch).toBe(true);
+    expect(failedLaunch.rc).toBe(3);
+    expect(existsSync(pendingPath2)).toBe(false);
+
+    // Simulate crash mid-launch (persisted status: "launching" WAL) -> next invocation refuses fail-closed with 0 spawns!
+    mkdirSync(join(common2, "eris"), { recursive: true });
+    writeFileSync(
+      pendingPath2,
+      JSON.stringify({
+        status: "launching",
+        commentId: "c-crashed-launch",
+        issue: ISSUE,
+        artifact: join(common2, "eris", ["remediate", "round", "1.md"].join("-")),
+        round: 1,
+        max_rounds: 2,
+        loop: "fixer",
+        runtime: "claude",
+        head: head(1),
+        findings: ["finding-1"],
+        report: "c0",
+        startedAt: "2026-11-18T12:00:00.000Z",
+      }),
+    );
+    let spawns2 = 0;
+    const crashedRefusal = await gate(d2, reg2, ["remediate", "--issue", ISSUE, "--on", "final-gates-fail", "--doctrine", join(d2, "doctrine.md")], async () => {
+      spawns2++;
+      return { session: "ses_dup" };
+    });
+    expect(crashedRefusal.rc).toBe(3);
+    expect(crashedRefusal.stderr).toContain("slug: gate-contract-mismatch");
+    expect(crashedRefusal.stderr).toContain("exited mid-launch");
+    expect(spawns2).toBe(0);
+    rmSync(pendingPath2, { force: true });
+
+    // 3. withIssueLock release retry budget survives > 50ms reclaimLock contention (120ms) and still unlinks the issue lock!
+    const d3 = repo({ "src/a.ts": "export const x = 0;\n" });
+    put(d3, { "doctrine.md": ON });
+    const store3: StoredReceipt[] = [];
+    append(store3, review(head(1), "session:rev1", "session:author", true));
+    const reg3 = await gateway(store3);
+    const common3 = git(d3, "rev-parse", "--path-format=absolute", "--git-common-dir");
+    const lock3 = join(common3, "eris", `remediate-${ISSUE}.lock`);
+    const reclaim3 = join(common3, "eris", `.remediate-${ISSUE}.reclaim.lock`);
+
+    const releaseRes = await Effect.runPromise(
+      remediateGate({
+        issue: ISSUE,
+        trigger: "final-gates-fail",
+        doctrine: join(d3, "doctrine.md"),
+        cwd: d3,
+        git: {
+          runner: {
+            run: async (argv, opts) => {
+              const r = Bun.spawnSync([...argv], { cwd: opts?.cwd, env: opts?.env });
+              return r.exitCode === 0
+                ? { kind: "ok" as const, code: 0 as const, stdout: Buffer.from(r.stdout), stderr: Buffer.from(r.stderr) }
+                : { kind: "exit" as const, code: r.exitCode, stdout: Buffer.from(r.stdout), stderr: Buffer.from(r.stderr) };
+            },
+          },
+          env: process.env,
+        },
+        home: d3,
+        actor: "op@example.com",
+        now: new Date("2026-11-18T12:00:00Z"),
+        ctx: {
+          erisDir: REPO,
+          env: {
+            PATH: process.env.PATH,
+            HOME: d3,
+            ERIS_YAKS_TOKEN: ["sib", "01HZX3K5Q8W2N4R6T8V0Y2B4D6", "A".repeat(43)].join("_"),
+            ERIS_YAKS_URL: reg3.url,
+          },
+          stdout: { write: () => true },
+          stderr: { write: () => true },
+          format: "text",
+        },
+        gateDefaults: {},
+        launch: async () => {
+          // Contend on reclaimLock for 120ms (well past the old 50ms retry ceiling) during finalizer release!
+          writeFileSync(reclaim3, "contender\n");
+          setTimeout(() => {
+            rmSync(reclaim3, { force: true });
+          }, 120);
+          return { session: "ses_release_ok" };
+        },
+        runtimes: ["claude"],
+      }),
+    );
+    expect(releaseRes.kind).toBe("launched");
+    expect(existsSync(lock3)).toBe(false);
+  });
 });

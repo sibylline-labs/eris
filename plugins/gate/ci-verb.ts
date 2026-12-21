@@ -135,7 +135,7 @@ async function surfacesLeg(
     const checkout = await revParse(g, "HEAD", top);
     if (checkout === null) return unresolved("HEAD does not resolve");
     await verifiedHeadSha(g, top, head.sha, checkout, tip);
-    doorFacts = await readLinkedDoors(linked, changeImpact, { cwd, base: tip, env: g.env }, registry);
+    doorFacts = await readLinkedDoors(linked, changeImpact, { cwd, base: tip, headSha: head.sha.toLowerCase(), env: g.env }, registry);
   }
   const sorted = [...hits].sort();
   for (const f of sorted) out(`@surface-path\t${f}`);

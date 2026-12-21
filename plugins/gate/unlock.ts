@@ -821,7 +821,7 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
   const doorFacts = await readLinkedDoors(
     linked,
     input.changeImpact,
-    { cwd: input.cwd, base: input.base, env: g.env },
+    { cwd: input.cwd, base: input.base, headSha: head, env: g.env },
     input.registry,
   );
   for (const r of doorFacts.reached) input.out(`@reach\t${r.surface}\t${r.door}\t${r.via}`);
@@ -911,7 +911,11 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
     const lock =
       ledger === undefined || ledgerReceipts === undefined
         ? { locked: false }
-        : lockState(ledger, ledgerReceipts, { surface: name, proseCutoverAt: ledgerListing?.proseCutoverAt });
+        : lockState(ledger, ledgerReceipts, {
+            surface: name,
+            proseCutoverAt: ledgerListing?.proseCutoverAt,
+            requireMandate: ledgerListing?.mandateActive === true,
+          });
     if (!lock.locked && ledger !== undefined && ledgerListing !== undefined) {
       assertOpenLedgerIntegrity(ledger, name, ledgerListing, "unlock");
     } else if (ledger !== undefined && ledgerListing !== undefined && ledgerListing.invalid > 0) {

@@ -31,6 +31,7 @@ import {
   type GateEffectiveRemediate,
   handOffStands,
   latestReport,
+  normActor,
   REMEDIATE_GATE,
   type RemediateTrigger,
   type RemediationState,
@@ -222,6 +223,8 @@ export interface RemediateInput {
   readonly launch: LaunchRound;
   /** Runtimes this build can launch; absent leaves `remediate.runtime.default` unchanged. */
   readonly runtimes?: ReadonlyArray<string> | undefined;
+  /** Retry backoff schedule (ms) when releasing the issue lock contends with `reclaimLock` (default `LOCK_RELEASE_DELAYS_MS`). */
+  readonly lockReleaseDelaysMs?: ReadonlyArray<number> | undefined;
 }
 
 export type RemediateOutcome =
@@ -298,6 +301,8 @@ function reportLines(state: RemediationState): string[] {
 export const LOCK_STALE_MS = 10 * 60_000;
 /** Short staleness bound on the synchronous reclaim lock so a SIGKILL mid-reclaim cannot deadlock an issue. */
 const RECLAIM_STALE_MS = 30_000;
+/** Bounded exponential backoff (ms) when releasing the issue lock contends with `reclaimLock` (~2.6 s across 11 attempts). */
+export const LOCK_RELEASE_DELAYS_MS: ReadonlyArray<number> = [10, 20, 40, 80, 160, 320, 500, 500, 500, 500];
 
 const raced = (issue: string) =>
   ErisError.precondition("gate-remediate-raced", {
@@ -306,14 +311,31 @@ const raced = (issue: string) =>
     docs: "docs/ERRORS.md#gate-remediate-raced",
   });
 
-const PendingLaunch = Schema.Struct({
+const PendingLaunching = Schema.Struct({
+  status: Schema.Literal("launching"),
+  commentId: Schema.String.check(Schema.isPattern(/\S/)),
+  issue: Schema.String.check(Schema.isPattern(/\S/)),
+  artifact: Schema.String.check(Schema.isPattern(/\S/)),
+  round: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(1)),
+  max_rounds: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(1), Schema.isLessThanOrEqualTo(GATE_MAX_ROUNDS_CAP)),
+  loop: Schema.String.check(Schema.isPattern(/\S/)),
+  runtime: Schema.String.check(Schema.isPattern(/\S/)),
+  head: Schema.String.check(Schema.isPattern(/^[0-9a-f]{7,64}$/i)),
+  findings: Schema.Array(Schema.String.check(Schema.isPattern(/\S/))),
+  report: Schema.String.check(Schema.isPattern(/\S/)),
+  startedAt: Schema.String.check(Schema.isPattern(/\S/)),
+  fallbackFrom: Schema.optionalKey(Schema.String),
+});
+const PendingLaunched = Schema.Struct({
+  status: Schema.optionalKey(Schema.Literal("launched")),
   commentId: Schema.String.check(Schema.isPattern(/\S/)),
   issue: Schema.String.check(Schema.isPattern(/\S/)),
   artifact: Schema.String.check(Schema.isPattern(/\S/)),
   record: RoundRecord,
   fallbackFrom: Schema.optionalKey(Schema.String),
 });
-type PendingLaunch = typeof PendingLaunch.Type;
+const PendingJournal = Schema.Union([PendingLaunching, PendingLaunched]);
+type PendingJournal = typeof PendingJournal.Type;
 
 function sanitizeLockSlug(issue: string): string | null {
   const slug = issue.replace(/[^A-Za-z0-9._-]/g, "_");
@@ -519,7 +541,13 @@ function writeAtomicJson(path: string, payload: unknown): void {
   }
 }
 
-const withIssueLock = <A, E, R>(git: GitCtx, cwd: string, issue: string, body: (commonDir: string, lockSlug: string) => Effect.Effect<A, E, R>) =>
+const withIssueLock = <A, E, R>(
+  git: GitCtx,
+  cwd: string,
+  issue: string,
+  body: (commonDir: string, lockSlug: string) => Effect.Effect<A, E, R>,
+  releaseOpts?: { readonly delaysMs?: ReadonlyArray<number> | undefined; readonly warn?: ((line: string) => void) | undefined },
+) =>
   fn("Remediate.lock")(function* () {
     const lockSlug = sanitizeLockSlug(issue);
     if (lockSlug === null) {
@@ -597,10 +625,12 @@ const withIssueLock = <A, E, R>(git: GitCtx, cwd: string, issue: string, body: (
     });
     if (acquired === "raced") return yield* raced(issue);
     if (acquired === "non-file") return yield* launchFailed(`${lock}: remediation lock path is not a regular file`);
+    const releaseDelays = releaseOpts?.delaysMs ?? LOCK_RELEASE_DELAYS_MS;
     return yield* Effect.ensuring(
       body(commonDir, lockSlug),
       Effect.gen(function* () {
-        for (let attempt = 0; attempt < 5; attempt++) {
+        for (let attempt = 0; attempt <= releaseDelays.length; attempt++) {
+          if (!ownsRegularLockFile(lock, myIno, owner)) return;
           let done = false;
           try {
             const released = withReclaimLock(reclaimLock, () => {
@@ -613,14 +643,28 @@ const withIssueLock = <A, E, R>(git: GitCtx, cwd: string, issue: string, body: (
             done = true;
           }
           if (done) return;
-          yield* Effect.sleep("10 millis");
+          const delay = releaseDelays[attempt];
+          if (delay !== undefined && delay > 0) yield* Effect.sleep(`${delay} millis`);
         }
+        releaseOpts?.warn?.(
+          `WARN ${issue}: failed to release remediation lock ${lock} after ${releaseDelays.length + 1} attempts (reclaim lock contended); it will expire after ${Math.round(LOCK_STALE_MS / 60_000)}m`,
+        );
       }),
     );
   })();
 
 /** Runs one remediation step for `input.issue`, holding the per-issue clone lock across plan, launch, and record. */
-export const remediateGate = (input: RemediateInput) => withIssueLock(input.git, input.cwd, input.issue, (commonDir, lockSlug) => remediateStep(input, commonDir, lockSlug));
+export const remediateGate = (input: RemediateInput) =>
+  withIssueLock(
+    input.git,
+    input.cwd,
+    input.issue,
+    (commonDir, lockSlug) => remediateStep(input, commonDir, lockSlug),
+    {
+      delaysMs: input.lockReleaseDelaysMs,
+      warn: (line) => void input.ctx.stderr.write(`${line}\n`),
+    },
+  );
 
 const remediateStep = fn("Remediate.run")(function* (input: RemediateInput, commonDir: string, lockSlug: string) {
   const file = input.doctrine;
@@ -640,10 +684,13 @@ const remediateStep = fn("Remediate.run")(function* (input: RemediateInput, comm
       docs: "docs/ERRORS.md#gate-contract-mismatch",
     });
   }
-  const state = stateOf(input.issue, listing.receipts, { proseCutoverAt: listing.proseCutoverAt });
+  const state = stateOf(input.issue, listing.receipts, {
+    proseCutoverAt: listing.proseCutoverAt,
+    requireMandate: listing.mandateActive === true,
+  });
   const pendingPath = join(commonDir, "eris", `remediate-${lockSlug}.pending.json`);
   const pendingRead = yield* Effect.try({
-    try: (): { readonly kind: "none" } | { readonly kind: "ok"; readonly value: PendingLaunch } | { readonly kind: "corrupt"; readonly why: string } => {
+    try: (): { readonly kind: "none" } | { readonly kind: "ok"; readonly value: PendingJournal } | { readonly kind: "corrupt"; readonly why: string } => {
       let st: ReturnType<typeof lstatSync>;
       try {
         st = lstatSync(pendingPath);
@@ -658,7 +705,7 @@ const remediateStep = fn("Remediate.run")(function* (input: RemediateInput, comm
       } catch (e) {
         return { kind: "corrupt", why: `${pendingPath} is not valid JSON (${e instanceof Error ? e.message : String(e)})` };
       }
-      const decoded = decodeResult(PendingLaunch, parsed);
+      const decoded = decodeResult(PendingJournal, parsed);
       if (decoded._tag !== "Success" || decoded.success.issue !== input.issue) {
         return { kind: "corrupt", why: `${pendingPath} does not match a valid pending remediation launch for ${input.issue}` };
       }
@@ -688,102 +735,117 @@ const remediateStep = fn("Remediate.run")(function* (input: RemediateInput, comm
       });
     }
     const pending = pendingRead.value;
-    const alreadyRecorded =
-      listing.receipts.some((r) => r.id === pending.commentId) ||
-      state.rounds.some((r) => r.launch?.record.round === pending.record.round && r.launch?.record.session === pending.record.session);
-    if (alreadyRecorded) {
-      rmSync(pendingPath, { force: true });
-    } else {
-      const rec = pending.record;
-      const expectedDir = join(yield* gitDir(input.git, input.cwd), "eris");
-      const expectedArtifact = join(expectedDir, `remediate-round-${rec.round}.md`);
-      if (resolve(pending.artifact) !== resolve(expectedArtifact)) {
+    if (pending.status === "launching") {
+      const alreadyRecorded =
+        listing.receipts.some((r) => r.id === pending.commentId) ||
+        state.rounds.some((r) => r.launch?.record.round === pending.round);
+      if (alreadyRecorded) {
+        rmSync(pendingPath, { force: true });
+      } else {
         return yield* ErisError.precondition("gate-contract-mismatch", {
-          what: `${input.issue}: pending remediation journal names an unexpected artifact path outside ${expectedDir}`,
-          fix: `Inspect or remove ${pendingPath} after checking the issue's remediation receipts.`,
+          what: `${input.issue}: prior remediation round ${pending.round} exited mid-launch before recording a session (pending journal ${pendingPath}); refusing to launch a duplicate round`,
+          fix: `Check whether a session for ${input.issue} round ${pending.round} is still running, then remove ${pendingPath} before re-running 'eris gate remediate'.`,
           docs: "docs/ERRORS.md#gate-contract-mismatch",
         });
       }
-      const artifactState = yield* Effect.try({
-        try: () => {
-          try {
-            const st = lstatSync(expectedArtifact);
-            return st.isFile() ? ("exists" as const) : ("non-file" as const);
-          } catch (e) {
-            if (errCode(e) === "ENOENT") return "missing" as const;
-            throw e;
-          }
-        },
-        catch: (e) =>
-          ErisError.precondition("gate-contract-mismatch", {
-            what: `${input.issue}: cannot inspect pending remediation artifact (${e instanceof Error ? e.message : String(e)})`,
+    } else {
+      const alreadyRecorded =
+        listing.receipts.some((r) => r.id === pending.commentId) ||
+        state.rounds.some((r) => r.launch?.record.round === pending.record.round && r.launch?.record.session === pending.record.session);
+      if (alreadyRecorded) {
+        rmSync(pendingPath, { force: true });
+      } else {
+        const rec = pending.record;
+        const expectedDir = join(yield* gitDir(input.git, input.cwd), "eris");
+        const expectedArtifact = join(expectedDir, `remediate-round-${rec.round}.md`);
+        if (resolve(pending.artifact) !== resolve(expectedArtifact)) {
+          return yield* ErisError.precondition("gate-contract-mismatch", {
+            what: `${input.issue}: pending remediation journal names an unexpected artifact path outside ${expectedDir}`,
             fix: `Inspect or remove ${pendingPath} after checking the issue's remediation receipts.`,
             docs: "docs/ERRORS.md#gate-contract-mismatch",
-          }),
-      });
-      if (artifactState === "non-file") {
-        return yield* ErisError.precondition("gate-contract-mismatch", {
-          what: `${input.issue}: pending remediation artifact ${expectedArtifact} is not a regular file`,
-          fix: `Inspect or remove ${expectedArtifact} and ${pendingPath} before re-running 'eris gate remediate'.`,
-          docs: "docs/ERRORS.md#gate-contract-mismatch",
-        });
-      }
-      if (artifactState === "missing") {
-        yield* Effect.try({
+          });
+        }
+        const artifactState = yield* Effect.try({
           try: () => {
-            mkdirSync(expectedDir, { recursive: true });
-            let fd: number | undefined;
             try {
-              fd = openSync(expectedArtifact, "wx", 0o600);
-              writeFileSync(
-                fd,
-                `# Remediation round ${rec.round}/${rec.max_rounds} — ${input.issue}\n\nRecovered pending launch for session ${rec.session} on head ${rec.head.slice(0, 12)}.\n`,
-                "utf8",
-              );
-            } finally {
-              if (fd !== undefined) closeSync(fd);
+              const st = lstatSync(expectedArtifact);
+              return st.isFile() ? ("exists" as const) : ("non-file" as const);
+            } catch (e) {
+              if (errCode(e) === "ENOENT") return "missing" as const;
+              throw e;
             }
           },
           catch: (e) =>
             ErisError.precondition("gate-contract-mismatch", {
-              what: `${input.issue}: cannot recreate pending remediation artifact (${e instanceof Error ? e.message : String(e)})`,
-              fix: `Inspect or remove ${pendingPath} before re-running 'eris gate remediate'.`,
+              what: `${input.issue}: cannot inspect pending remediation artifact (${e instanceof Error ? e.message : String(e)})`,
+              fix: `Inspect or remove ${pendingPath} after checking the issue's remediation receipts.`,
               docs: "docs/ERRORS.md#gate-contract-mismatch",
             }),
         });
-      }
-      const written = yield* Effect.tryPromise({
-        try: () =>
-          recordGateReceipt(
-            input.ctx,
-            input.gateDefaults,
-            {
-              commentId: pending.commentId,
-              gate: REMEDIATE_GATE,
-              issue: input.issue,
-              verdict: "AMENDED",
-              artifact: expectedArtifact,
-              evidence: [
-                { kind: "text", name: ROUND_EVIDENCE, content: JSON.stringify(rec) },
-                { kind: "text", content: `remediate round ${rec.round}/${rec.max_rounds}: ${rec.loop} (${rec.runtime}) session ${rec.session} on head ${rec.head.slice(0, 12)}` },
-              ],
-              actor: input.actor,
-              actorInfo: input.actorInfo,
+        if (artifactState === "non-file") {
+          return yield* ErisError.precondition("gate-contract-mismatch", {
+            what: `${input.issue}: pending remediation artifact ${expectedArtifact} is not a regular file`,
+            fix: `Inspect or remove ${expectedArtifact} and ${pendingPath} before re-running 'eris gate remediate'.`,
+            docs: "docs/ERRORS.md#gate-contract-mismatch",
+          });
+        }
+        if (artifactState === "missing") {
+          yield* Effect.try({
+            try: () => {
+              mkdirSync(expectedDir, { recursive: true });
+              let fd: number | undefined;
+              try {
+                fd = openSync(expectedArtifact, "wx", 0o600);
+                writeFileSync(
+                  fd,
+                  `# Remediation round ${rec.round}/${rec.max_rounds} — ${input.issue}\n\nRecovered pending launch for session ${rec.session} on head ${rec.head.slice(0, 12)}.\n`,
+                  "utf8",
+                );
+              } finally {
+                if (fd !== undefined) closeSync(fd);
+              }
             },
-            gateDeps,
-          ),
-        catch: fromGateFailure,
-      });
-      rmSync(pendingPath, { force: true });
-      return {
-        kind: "launched",
-        n: rec.round,
-        max: rec.max_rounds,
-        session: rec.session,
-        comment: written.commentId,
-        runtime: rec.runtime,
-        ...(pending.fallbackFrom !== undefined ? { fallbackFrom: pending.fallbackFrom } : {}),
-      } as RemediateOutcome;
+            catch: (e) =>
+              ErisError.precondition("gate-contract-mismatch", {
+                what: `${input.issue}: cannot recreate pending remediation artifact (${e instanceof Error ? e.message : String(e)})`,
+                fix: `Inspect or remove ${pendingPath} before re-running 'eris gate remediate'.`,
+                docs: "docs/ERRORS.md#gate-contract-mismatch",
+              }),
+          });
+        }
+        const written = yield* Effect.tryPromise({
+          try: () =>
+            recordGateReceipt(
+              input.ctx,
+              input.gateDefaults,
+              {
+                commentId: pending.commentId,
+                gate: REMEDIATE_GATE,
+                issue: input.issue,
+                verdict: "AMENDED",
+                artifact: expectedArtifact,
+                evidence: [
+                  { kind: "text", name: ROUND_EVIDENCE, content: JSON.stringify(rec) },
+                  { kind: "text", content: `remediate round ${rec.round}/${rec.max_rounds}: ${rec.loop} (${rec.runtime}) session ${rec.session} on head ${rec.head.slice(0, 12)}` },
+                ],
+                actor: input.actor,
+                actorInfo: input.actorInfo,
+              },
+              gateDeps,
+            ),
+          catch: fromGateFailure,
+        });
+        rmSync(pendingPath, { force: true });
+        return {
+          kind: "launched",
+          n: rec.round,
+          max: rec.max_rounds,
+          session: rec.session,
+          comment: written.commentId,
+          runtime: rec.runtime,
+          ...(pending.fallbackFrom !== undefined ? { fallbackFrom: pending.fallbackFrom } : {}),
+        } as RemediateOutcome;
+      }
     }
   }
   const plan = planRound(eff, state, input.trigger, {
@@ -809,11 +871,17 @@ const remediateStep = fn("Remediate.run")(function* (input: RemediateInput, comm
       const artifact = join(dir, "remediate-handoff.md");
       const lines = reportLines(state);
       mkdirSync(dir, { recursive: true });
+      const mandateNote =
+        listing.mandateActive === true
+          ? " (under Mandate, requires a direct-root v3 door:signoff mandate stamp for door=remediate)"
+          : listing.proseCutoverAt !== undefined
+            ? ` (past prose cutover ${listing.proseCutoverAt}, requires a direct-root v3 door:signoff mandate stamp for door=remediate)`
+            : "";
       writeFileSync(
         artifact,
         `# Remediation hand-off — ${input.issue}\n\nmax_rounds ${plan.max} reached; the latest review (${plan.report.comment}) still has open findings.\n` +
           `A human signs off: 'eris gate record remediate --issue ${input.issue} --verdict PASS --artifact <note> --authorized "<name> asked: …"'` +
-          `${listing.proseCutoverAt !== undefined ? ` (past prose cutover ${listing.proseCutoverAt}, requires a direct-root v3 door:signoff mandate stamp for door=remediate)` : ""}.\n\n` +
+          `${mandateNote}.\n\n` +
           lines.map((l) => `- ${l}`).join("\n") +
           "\n",
       );
@@ -839,8 +907,17 @@ const remediateStep = fn("Remediate.run")(function* (input: RemediateInput, comm
       return { kind: "hand-off", max: plan.max, comment: written.commentId, recorded: true } as RemediateOutcome;
     }
     case "launch": {
-      const prior = state.rounds.flatMap((r) => r.reports.flatMap((d) => [d.report.author.actor, d.report.reviewer.actor]));
-      const excluded = [...new Set(prior)];
+      const seenExcluded = new Set<string>();
+      const excluded: string[] = [];
+      for (const actor of state.rounds.flatMap((r) => [
+        ...(r.launch !== undefined ? [r.launch.record.session] : []),
+        ...r.reports.flatMap((d) => [d.report.author.actor, d.report.reviewer.actor]),
+      ])) {
+        const key = normActor(actor).replace(/^session:/, "");
+        if (key === "" || seenExcluded.has(key)) continue;
+        seenExcluded.add(key);
+        excluded.push(actor);
+      }
       const head = plan.report.report.target.head_sha.trim().toLowerCase();
       const context = briefLine({
         issue: input.issue,
@@ -858,6 +935,29 @@ const remediateStep = fn("Remediate.run")(function* (input: RemediateInput, comm
       writeFileSync(artifact, `# Remediation round ${plan.n}/${plan.max} — ${input.issue}\n\n${context}\n`);
       const [runtime, sub] = plan.runtime.split("/");
       const cwd = yield* repoRoot(input.git, input.cwd);
+      const commentId = randomUUID();
+      const findingIds = plan.findings.map((f) => f.id);
+      const launchingPayload: PendingJournal = {
+        status: "launching",
+        commentId,
+        issue: input.issue,
+        artifact,
+        round: plan.n,
+        max_rounds: plan.max,
+        loop: eff!.loop,
+        runtime: plan.runtime,
+        head,
+        findings: findingIds,
+        report: plan.report.comment,
+        startedAt: input.now.toISOString(),
+        ...(plan.fallbackFrom !== undefined ? { fallbackFrom: plan.fallbackFrom } : {}),
+      };
+      // Write-ahead journal BEFORE spawning so an OS crash/SIGKILL mid-launch cannot spawn a duplicate round.
+      yield* Effect.try({
+        try: () => writeAtomicJson(pendingPath, launchingPayload),
+        catch: (e) =>
+          launchFailed(`remediation round ${plan.n} could not persist pre-launch journal ${pendingPath}: ${e instanceof Error ? e.message : String(e)}`),
+      });
       const launched = yield* Effect.tryPromise({
         try: () =>
           input.launch(
@@ -878,12 +978,16 @@ const remediateStep = fn("Remediate.run")(function* (input: RemediateInput, comm
             { home: input.home, cwd },
           ),
         catch: (e) => {
+          try {
+            rmSync(pendingPath, { force: true });
+          } catch {
+            // Best-effort cleanup of the pre-launch journal on clean launch failure.
+          }
           const why = failureText(e);
           return launchFailed(`eris loop launch ${eff!.loop} ${input.issue} (round ${plan.n}, ${plan.runtime}) failed: ${why}`);
         },
       });
       const session = launched.session;
-      const commentId = randomUUID();
       const record: RoundRecord = {
         round: plan.n,
         max_rounds: plan.max,
@@ -891,10 +995,11 @@ const remediateStep = fn("Remediate.run")(function* (input: RemediateInput, comm
         runtime: plan.runtime,
         session,
         head,
-        findings: plan.findings.map((f) => f.id),
+        findings: findingIds,
         report: plan.report.comment,
       };
-      const pendingPayload: PendingLaunch = {
+      const pendingPayload: PendingJournal = {
+        status: "launched",
         commentId,
         issue: input.issue,
         artifact,

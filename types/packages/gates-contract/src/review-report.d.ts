@@ -181,8 +181,12 @@ export declare const effortRank: (effort: GateReviewEffort) => number;
 export declare const effortMeets: (actual: GateReviewEffort, required: GateReviewEffort) => boolean;
 /** Either sha may be an abbreviation (7–64 hex chars) of the other. */
 export declare function headMatches(reportHead: string, prHead: string): boolean;
+/** NFKC, all format/control characters dropped, trimmed, lower-cased, and `session:` whitespace canonicalised. */
+export declare const normActor: (actor: string) => string;
 /** Two report actors name the same actor (NFKC-normalised, format/control stripped, trimmed, case-insensitive). */
 export declare const sameActor: (a: string, b: string) => boolean;
+/** Symmetric actor equality that also treats `session:<id>` and bare `<id>` as the same session identity. */
+export declare const sameActorOrSession: (a: string, b: string) => boolean;
 /** Whether an actor names a subagent (`subagent:...`, `sub-agent:...`, `sub_agent:...`, `session:subagent:...`, in any case, wrapper or separator). */
 export declare function isSubagentActor(actor: string): boolean;
 /** Whether an actor names a runtime session (`session:<non-empty>`). */

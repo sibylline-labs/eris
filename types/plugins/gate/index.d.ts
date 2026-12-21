@@ -103,8 +103,10 @@ export interface BurdenSurfacesRequest {
 /** What a distribution's change-impact reader receives. */
 export interface ChangeImpactRequest {
     readonly cwd: string;
-    /** The ref the change is measured from, at its merge-base with HEAD. */
+    /** The ref the change is measured from, at its merge-base with HEAD (or `headSha` when supplied). */
     readonly base: string;
+    /** Explicit target PR head commit SHA (full 40-hex) when supplied; defaults to checkout HEAD. */
+    readonly headSha?: string | undefined;
     readonly env: Readonly<Record<string, string | undefined>>;
 }
 /** What a change owes by the external doors (public APIs, webhooks, callbacks) it reaches. */

@@ -72,6 +72,8 @@ let seen: Seen[];
 let clock: number;
 /** What the listing reports as `prose_cutover_at`: absent when undefined. */
 let cutoverAt: string | null | undefined;
+/** What the listing reports as `mandate_active`: absent when undefined. */
+let mandateActive: boolean | undefined;
 /** Whether the store refuses an unstamped SKIPPED (the server side of the cutover). */
 let refuseProse: boolean;
 
@@ -119,7 +121,14 @@ beforeAll(() => {
       if (s.method === "GET" && s.path === "/v1/gates/receipts") {
         const issue = url.searchParams.get("issue") ?? "";
         const receipts = (store[issue] ?? []).map((r) => ({ comment_id: r.comment_id, created_at: r.created_at, marker_version: r.marker_version, payload: r.payload, source: "olympus", record_sha256: r.record_sha256 }));
-        return Response.json({ issue, receipts, invalid: 0, ...(cutoverAt !== undefined ? { prose_cutover_at: cutoverAt } : {}), contract_version: "gates-contract/v1" });
+        return Response.json({
+          issue,
+          receipts,
+          invalid: 0,
+          ...(mandateActive !== undefined ? { mandate_active: mandateActive } : {}),
+          ...(cutoverAt !== undefined ? { prose_cutover_at: cutoverAt } : {}),
+          contract_version: "gates-contract/v1",
+        });
       }
       if (s.method === "POST" && s.path === "/v1/gates/receipts") return handlePost(JSON.parse(s.body));
       if (s.method === "GET" && s.path.startsWith("/v1/gates/artifacts/")) {
@@ -144,6 +153,7 @@ beforeEach(() => {
   seen = [];
   clock = 0;
   cutoverAt = undefined;
+  mandateActive = undefined;
   refuseProse = false;
 });
 
@@ -979,5 +989,245 @@ describe("check --unlock merge after the cutover", () => {
     const symbolicHead = await runInRepo(["check", "--issue", ISSUE, "--gates", "final-gates", "--ladder", ladder, "--head-sha", "HEAD"]);
     expect(symbolicHead.rc).toBe(3);
     expect(symbolicHead.stderr).toContain("not a full 40-hex commit sha");
+
+    // 5. `mandate_active: true` without `prose_cutover_at` keeps prose surface-lock lifts locked in checkUnlock.
+    cutoverAt = undefined;
+    mandateActive = true;
+    store = {
+      [ISSUE]: [
+        passRow("c-m-u1", { gate: "understand-scope", user_impact: "U1", artifact: planGit(c3) }, "2026-11-18T12:00:00.000Z"),
+      ],
+      "ABC-90": [lockRow, proseLift],
+    };
+    const mandateLocked = await runUnlock();
+    expect(mandateLocked.rc).toBe(3);
+    expect(mandateLocked.stdout).toContain("@lock\tlocked\tauth\n");
+    mandateActive = undefined;
+  });
+
+  // admits: integration: bleed-reducing must require human/Mandate authorization (humanGrantGap) before lifting a human-before door, and multiple human-before surface crossings must require passing, head-bound door-signoff coverage for EVERY human-before door (supporting distinct v3 stamps, dual-line pre-cutover prose, and blanket/targeted BLOCKING revocation).
+  it("authorizes bleed-reducing lifts via humanGrantGap and enforces multi-door human-before door-signoff coverage across all crossed doors", async () => {
+    const HUMAN_BEFORE = RUNGS[0];
+    const HUMAN_AFTER = RUNGS[1];
+    const planSha = sha256Hex("# plan\n");
+    const rootStamp = { ...STAMP, id: STAMP.root_id };
+    const passRow = (commentId: string, payload: Record<string, unknown>, createdAt = at()): StoredRow => ({
+      comment_id: commentId,
+      created_at: createdAt,
+      marker_version: "v2",
+      payload: {
+        schema: "gate-receipt@v2",
+        gate: "final-gates",
+        issue: ISSUE,
+        verdict: "PASS",
+        artifact: { _tag: "file", path: join(workdir, "plan.md"), sha256: planSha },
+        actor: "op@example.com",
+        evidence: [],
+        recorded_at: "2026-11-18T12:00:00.000Z",
+        ...payload,
+      },
+      record_sha256: "",
+    });
+    const runWithDefaults = async (argv: string[], defaults: GateDefaults = {}, cwd = workdir) => {
+      let stdout = "";
+      let stderr = "";
+      try {
+        const rc = await gateHandler(defaults, { home, cwd, now: () => NOW, sleep: async () => undefined, jitter: () => 0 })(argv, {
+          erisDir: REPO,
+          env: { ...baseEnv(), ERIS_YAKS_TOKEN: LOGIN, ERIS_YAKS_URL: `http://127.0.0.1:${server.port}` },
+          format: "text",
+          stdout: { write: (s: string) => ((stdout += s), true) },
+          stderr: { write: (s: string) => ((stderr += s), true) },
+        });
+        return { rc, stdout, stderr };
+      } catch (e) {
+        if (e instanceof CliExit) return { rc: e.code, stdout, stderr };
+        throw e;
+      }
+    };
+
+    // --- Part A: bleed-reducing human-before lift authorization ---
+    const bleedLadder = join(workdir, "bleed-ladder.yaml");
+    writeFileSync(bleedLadder, `classes:\n  U0: ${HUMAN_BEFORE}\n`);
+    const bleedDoc = join(workdir, "bleed-doctrine.md");
+    writeFileSync(bleedDoc, `active: stop-bleeding\n\n## stop-bleeding\nStop\n\n\`\`\`yaml\npolicy:\n  lifts:\n    U0: ${HUMAN_AFTER}\n\`\`\`\n`);
+    const checkBleed = () => runWithDefaults(["check", "--issue", ISSUE, "--gates", "final-gates", "--ladder", bleedLadder, "--doctrine", bleedDoc]);
+
+    // Bare (agent self-recorded), doctrine:, and repo: bleed-reducing PASS do NOT lift the human-before rung.
+    for (const badAuth of [undefined, "doctrine:stop-bleeding", NO_ERIS_YAML_GRANT]) {
+      store = {
+        [ISSUE]: [
+          passRow("c-fg", { user_impact: "U0" }),
+          passRow("c-br", { gate: "bleed-reducing", ...(badAuth !== undefined ? { authorized: badAuth } : {}) }),
+        ],
+      };
+      const res = await checkBleed();
+      expect(res.rc, String(badAuth)).toBe(3);
+      expect(res.stdout, String(badAuth)).toContain(`@door\t${HUMAN_BEFORE}\tU0\n`);
+      expect(res.stderr, String(badAuth)).toContain("WARN bleed-reducing: ignored");
+    }
+
+    // Pre-cutover prose human grant on bleed-reducing lifts U0 from human-before -> human-after (passes without door-signoff).
+    store = {
+      [ISSUE]: [
+        passRow("c-fg", { user_impact: "U0" }),
+        passRow("c-br-human", { gate: "bleed-reducing", authorized: "alice asked: stop prod bleed" }, "2026-11-18T12:00:05.000Z"),
+      ],
+    };
+    cutoverAt = AFTER_ROWS;
+    mandateActive = false;
+    const preLift = await checkBleed();
+    expect(preLift.rc).toBe(0);
+    expect(preLift.stdout).toContain(`@door\t${HUMAN_AFTER}\tU0\n`);
+
+    // Post-cutover prose OR mandate_active: true without cutover refuses prose bleed-reducing lift (stays human-before, exit 3).
+    cutoverAt = BEFORE_ROWS;
+    expect((await checkBleed()).rc).toBe(3);
+    cutoverAt = undefined;
+    mandateActive = true;
+    const mandateProse = await checkBleed();
+    expect(mandateProse.rc).toBe(3);
+    expect(mandateProse.stderr).toContain("prose-grant-retired");
+
+    // Delegated child v3 stamp and wrong-door v3 stamp fail closed; direct-root v3 door:signoff (door=bleed-reducing) lifts human-before -> human-after.
+    store[ISSUE]![1] = passRow("c-br-child", {
+      gate: "bleed-reducing",
+      schema: GATE_RECEIPT_SCHEMA_V3,
+      mandate: { ...STAMP, scope: doorSignoffScope("bleed-reducing", ISSUE)! },
+    });
+    expect((await checkBleed()).rc).toBe(3);
+
+    store[ISSUE]![1] = passRow("c-br-wrong", {
+      gate: "bleed-reducing",
+      schema: GATE_RECEIPT_SCHEMA_V3,
+      mandate: { ...rootStamp, scope: doorSignoffScope("U0", ISSUE)! },
+    });
+    expect((await checkBleed()).rc).toBe(3);
+
+    store[ISSUE]![1] = passRow("c-br-v3", {
+      gate: "bleed-reducing",
+      schema: GATE_RECEIPT_SCHEMA_V3,
+      mandate: { ...rootStamp, scope: doorSignoffScope("bleed-reducing", ISSUE)! },
+    });
+    const stampedLift = await checkBleed();
+    expect(stampedLift.rc).toBe(0);
+    expect(stampedLift.stdout).toContain(`@door\t${HUMAN_AFTER}\tU0\n`);
+
+    // --- Part B: Multi-door human-before crossing enforcement ---
+    mandateActive = false;
+    cutoverAt = undefined;
+    const multiLadder = join(workdir, "multi-door-ladder.yaml");
+    writeFileSync(multiLadder, `classes:\n  U1:auth: ${HUMAN_BEFORE}\n  U1:secrets: ${HUMAN_BEFORE}\n`);
+    const rubric = join(workdir, "burden.yaml");
+    writeFileSync(rubric, "surfaces:\n  auth: [text]\n  secrets: [text]\n");
+    const burdenDefaults: GateDefaults = {
+      burdenSurfaces: async () => ({ changed: ["src/a.ts", "src/s.ts"], surfaces: ["secrets", "auth"], known: ["auth", "secrets"] }),
+    };
+    const burdenEv = [{ kind: "text", content: "audit note", sha256: sha256Hex("audit note") }];
+    const checkMulti = (extra: string[] = [], cwd = workdir) =>
+      runWithDefaults(
+        ["check", "--issue", ISSUE, "--gates", "final-gates", "--ladder", multiLadder, "--burden", rubric, "--base", "main", ...extra],
+        burdenDefaults,
+        cwd,
+      );
+
+    // 1. Signing ONLY U1:auth must fail citing U1:secrets, and @door lists both human-before doors.
+    const authOnlyEv = [{ kind: "text", content: "door: U1:auth", sha256: sha256Hex("door: U1:auth") }];
+    const bothEv = [{ kind: "text", content: "door: U1:auth\ndoor: U1:secrets", sha256: sha256Hex("door: U1:auth\ndoor: U1:secrets") }];
+    store = {
+      [ISSUE]: [
+        passRow("c-fg", { user_impact: "U1", evidence: burdenEv }),
+        passRow("c-rev", { gate: "revert-path" }),
+        passRow("c-ds-auth", { gate: "door-signoff", authorized: "alice asked: sign auth", evidence: authOnlyEv }),
+      ],
+    };
+    const partial = await checkMulti();
+    expect(partial.rc).toBe(3);
+    expect(partial.stdout).toContain(`@door\t${HUMAN_BEFORE}\tU1:auth,U1:secrets\n`);
+    expect(partial.stderr).toContain(`door ${HUMAN_BEFORE} (U1:secrets)`);
+    expect(partial.stderr).not.toContain(`door ${HUMAN_BEFORE} (U1:auth)`);
+
+    // 2. Single pre-cutover prose sign-off naming BOTH doors passes.
+    store[ISSUE]![2] = passRow("c-ds-both", { gate: "door-signoff", authorized: "alice asked: sign both", evidence: bothEv });
+    expect((await checkMulti()).rc).toBe(0);
+
+    // 3. Post-cutover: two distinct direct-root v3 door:signoff stamps (one for U1:auth, one for U1:secrets) BOTH pass;
+    //    only one fails closed even if the v3 receipt carries a prose line naming the other door!
+    cutoverAt = BEFORE_ROWS;
+    const v3AuthWithProseSecrets = passRow("c-ds-v3-auth", {
+      gate: "door-signoff",
+      schema: GATE_RECEIPT_SCHEMA_V3,
+      evidence: [{ kind: "text", content: "door: U1:secrets", sha256: sha256Hex("door: U1:secrets") }],
+      mandate: { ...rootStamp, scope: doorSignoffScope("U1:auth", ISSUE)! },
+    });
+    const v3Secrets = passRow("c-ds-v3-secrets", {
+      gate: "door-signoff",
+      schema: GATE_RECEIPT_SCHEMA_V3,
+      mandate: { ...rootStamp, scope: doorSignoffScope("U1:secrets", ISSUE)! },
+    });
+    store[ISSUE] = [passRow("c-fg", { user_impact: "U1", evidence: burdenEv }), passRow("c-rev", { gate: "revert-path" }), v3AuthWithProseSecrets];
+    const singleV3 = await checkMulti();
+    expect(singleV3.rc).toBe(3);
+    expect(singleV3.stderr).toContain(`door ${HUMAN_BEFORE} (U1:secrets)`);
+
+    store[ISSUE].push(v3Secrets);
+    expect((await checkMulti()).rc).toBe(0);
+
+    // 4. Targeted BLOCKING (door: U1:secrets) and blanket BLOCKING both revoke sign-off and fail closed.
+    store[ISSUE].push(
+      passRow("c-ds-block-secrets", {
+        gate: "door-signoff",
+        verdict: "BLOCKING",
+        evidence: [{ kind: "text", content: "door: U1:secrets", sha256: sha256Hex("door: U1:secrets") }],
+      }),
+    );
+    const targetedRevoke = await checkMulti();
+    expect(targetedRevoke.rc).toBe(3);
+    expect(targetedRevoke.stderr).toContain(`door ${HUMAN_BEFORE} (U1:secrets)`);
+    expect(targetedRevoke.stderr).not.toContain(`door ${HUMAN_BEFORE} (U1:auth)`);
+
+    store[ISSUE].pop();
+    store[ISSUE].push(passRow("c-ds-block-all", { gate: "door-signoff", verdict: "BLOCKING" }));
+    const blanketRevoke = await checkMulti();
+    expect(blanketRevoke.rc).toBe(3);
+    expect(blanketRevoke.stderr).toContain(`door ${HUMAN_BEFORE} (U1:auth)`);
+    expect(blanketRevoke.stderr).toContain(`door ${HUMAN_BEFORE} (U1:secrets)`);
+
+    // 5. Head binding per human-before door: U1:auth at stale commit m1 + U1:secrets at fresh commit m2 fails closed citing stale-head on U1:auth.
+    const repoMulti = realpathSync(mkdtempSync(join(sandbox, "multi-head-")));
+    write(repoMulti, "plan.md", "# plan\n");
+    write(repoMulti, "src/a.ts", "export const a = 1;\n");
+    git(repoMulti, "init", "-q", "-b", "main");
+    git(repoMulti, "remote", "add", "origin", "git@github.com:acme/multi.git");
+    git(repoMulti, "add", "-A");
+    git(repoMulti, "commit", "-q", "-m", "base");
+    const m1 = git(repoMulti, "rev-parse", "HEAD");
+    write(repoMulti, "src/a.ts", "export const a = 2;\n");
+    git(repoMulti, "add", "-A");
+    git(repoMulti, "commit", "-q", "-m", "code");
+    const m2 = git(repoMulti, "rev-parse", "HEAD");
+    const gitArt = (commit: string) => ({ _tag: "git" as const, repo: "acme/multi", ref: "main", commit, path: "plan.md", sha256: planSha });
+
+    store[ISSUE] = [
+      passRow("c-fg", { user_impact: "U1", evidence: burdenEv, artifact: gitArt(m2) }),
+      passRow("c-rev", { gate: "revert-path", artifact: gitArt(m2) }),
+      passRow("c-v3-auth-stale", {
+        gate: "door-signoff",
+        schema: GATE_RECEIPT_SCHEMA_V3,
+        artifact: gitArt(m1),
+        mandate: { ...rootStamp, scope: doorSignoffScope("U1:auth", ISSUE)! },
+      }),
+      passRow("c-v3-sec-fresh", {
+        gate: "door-signoff",
+        schema: GATE_RECEIPT_SCHEMA_V3,
+        artifact: gitArt(m2),
+        mandate: { ...rootStamp, scope: doorSignoffScope("U1:secrets", ISSUE)! },
+      }),
+    ];
+    const staleOneDoor = await checkMulti(["--head-sha", m2], repoMulti);
+    expect(staleOneDoor.rc).toBe(3);
+    expect(staleOneDoor.stderr).toContain(`door ${HUMAN_BEFORE} (U1:auth)`);
+    expect(staleOneDoor.stderr).toContain("stale-head");
+    expect(staleOneDoor.stderr).not.toContain(`door ${HUMAN_BEFORE} (U1:secrets)`);
   });
 });

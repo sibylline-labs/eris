@@ -49,17 +49,20 @@ export interface DoorRung {
   readonly liftedBy?: string;
 }
 
-/** The rung `u` sits on across `crossings` (none: the bare class). */
-export function doorRung(input: {
+export interface DoorRungInput {
   readonly ladder: DoorLadder | null;
   readonly policy: DoctrinePolicy | null | undefined;
   readonly posture: string | undefined;
   readonly u: UClass;
   readonly crossings: ReadonlyArray<string>;
   readonly bleedReducing: boolean;
-}): DoorRung {
+}
+
+/** The rung `u` sits on for each distinct crossing in `crossings`, sorted (none: the bare class). */
+export function doorRungs(input: DoorRungInput): DoorRung[] {
   const classes = input.ladder?.classes ?? {};
-  const each = (input.crossings.length === 0 ? [undefined] : [...input.crossings].sort()).map((crossing): DoorRung => {
+  const targets: ReadonlyArray<string | undefined> = input.crossings.length === 0 ? [undefined] : [...new Set(input.crossings)].sort();
+  return targets.map((crossing): DoorRung => {
     const stated = rungAt(classes, input.u, crossing) ?? DEFAULT_RUNGS[input.u];
     const lift = input.bleedReducing ? rungAt(input.policy?.lifts ?? {}, input.u, crossing) : undefined;
     const lifted = lift === undefined ? stated : higher(stated, lift);
@@ -77,5 +80,9 @@ export function doorRung(input: {
       ...(liftedBy !== undefined ? { liftedBy } : {}),
     };
   });
-  return each.reduce((a, b) => (RUNGS.indexOf(b.rung) < RUNGS.indexOf(a.rung) ? b : a));
+}
+
+/** The strictest rung `u` sits on across `crossings` (none: the bare class). */
+export function doorRung(input: DoorRungInput): DoorRung {
+  return doorRungs(input).reduce((a, b) => (RUNGS.indexOf(b.rung) < RUNGS.indexOf(a.rung) ? b : a));
 }

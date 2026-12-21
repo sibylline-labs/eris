@@ -17,6 +17,7 @@ import {
   parseTimestampNs,
   safeCommentId,
 } from "./receipt";
+import { isNonReviewerActor, normActor, sameActorOrSession } from "./review-report";
 
 export const REMEDIATE_GATE = "remediate";
 /** The name of the inline text evidence item a launch receipt carries its round in. */
@@ -224,29 +225,61 @@ function answered(r: Round): boolean {
 
 /**
  * Separation and freshness across rounds: each violation as one line. Round k >= 1's reviewer is
- * none of the authors of rounds 0..k (the remediators and the original author) and none of the
- * earlier reviewers; its author is not round 0's author (the remediator is a different actor); and
- * its report is bound to a valid head other than the round's launch head (case-, whitespace-, and
- * abbreviation-normalized).
+ * none of the authors of rounds 0..k (the remediators, including each launched remediation session,
+ * and the original author) and none of the earlier reviewers; its author (and launched session) is
+ * not round 0's author (the remediator is a different actor); all actor comparisons normalize via
+ * `normActor` / `sameActorOrSession` (NFKC, format/control stripped, trimmed, case-insensitive,
+ * `session:<id>` equivalent to `<id>`); and its report is bound to a valid head other than the
+ * round's launch head (case-, whitespace-, and abbreviation-normalized).
  */
 export function independence(state: RemediationState): string[] {
   const out: string[] = [];
-  const authors = new Map<string, number>();
-  const reviewers = new Map<string, number>();
-  const originals = new Set(state.rounds[0]!.reports.map((d) => d.report.author.actor));
+  const authors: Array<{ readonly actor: string; readonly round: number }> = [];
+  const reviewers: Array<{ readonly actor: string; readonly round: number }> = [];
+  const originals: string[] = [];
+  const firstMatch = (list: ReadonlyArray<{ readonly actor: string; readonly round: number }>, candidate: string): number | undefined =>
+    list.find((e) => sameActorOrSession(e.actor, candidate))?.round;
+  const recordOnce = (list: Array<{ readonly actor: string; readonly round: number }>, actor: string, round: number): void => {
+    if (normActor(actor) === "") return;
+    if (firstMatch(list, actor) === undefined) list.push({ actor, round });
+  };
   for (const d of state.rounds[0]!.reports) {
-    authors.set(d.report.author.actor, 0);
-    reviewers.set(d.report.reviewer.actor, 0);
+    if (normActor(d.report.author.actor) === "") {
+      if (state.rounds.length > 1) out.push(`round 0: report ${d.comment} has a blank author actor`);
+    } else if (!originals.some((o) => sameActorOrSession(o, d.report.author.actor))) {
+      originals.push(d.report.author.actor);
+    }
+    recordOnce(authors, d.report.author.actor, 0);
+    recordOnce(reviewers, d.report.reviewer.actor, 0);
   }
   for (const r of state.rounds.slice(1)) {
-    for (const d of r.reports) if (!authors.has(d.report.author.actor)) authors.set(d.report.author.actor, r.n);
+    if (r.launch !== undefined) {
+      const launchedSession = r.launch.record.session;
+      if (normActor(launchedSession) === "") {
+        out.push(`round ${r.n}: launch ${safeCommentId(r.launch.comment)} has a blank remediation session`);
+      } else {
+        if (originals.some((o) => sameActorOrSession(o, launchedSession))) {
+          out.push(`round ${r.n}: launched remediation session ${launchedSession} is the original author`);
+        }
+        recordOnce(authors, launchedSession, r.n);
+      }
+    }
+    for (const d of r.reports) recordOnce(authors, d.report.author.actor, r.n);
     for (const d of r.reports) {
       const { reviewer, author, target } = d.report;
-      if (originals.has(author.actor)) out.push(`round ${r.n}: the remediator ${author.actor} is the original author`);
-      const authored = authors.get(reviewer.actor);
-      if (authored !== undefined) out.push(`round ${r.n}: reviewer ${reviewer.actor} authored round ${authored}`);
-      const reviewed = reviewers.get(reviewer.actor);
-      if (reviewed !== undefined && reviewed < r.n) out.push(`round ${r.n}: reviewer ${reviewer.actor} already reviewed round ${reviewed}`);
+      if (normActor(author.actor) === "") {
+        out.push(`round ${r.n}: report ${d.comment} has a blank author actor`);
+      } else if (originals.some((o) => sameActorOrSession(o, author.actor))) {
+        out.push(`round ${r.n}: the remediator ${author.actor} is the original author`);
+      }
+      if (isNonReviewerActor(reviewer.actor)) {
+        out.push(`round ${r.n}: reviewer ${reviewer.actor} is not an independent reviewer identity`);
+      } else {
+        const authored = firstMatch(authors, reviewer.actor);
+        if (authored !== undefined) out.push(`round ${r.n}: reviewer ${reviewer.actor} authored round ${authored}`);
+        const reviewed = firstMatch(reviewers, reviewer.actor);
+        if (reviewed !== undefined && reviewed < r.n) out.push(`round ${r.n}: reviewer ${reviewer.actor} already reviewed round ${reviewed}`);
+      }
       const reportHead = normalizeCommitSha(target.head_sha);
       const launchHead = normalizeCommitSha(r.launch!.record.head);
       if (reportHead === null || launchHead === null) {
@@ -255,7 +288,7 @@ export function independence(state: RemediationState): string[] {
         out.push(`round ${r.n}: report ${d.comment} is bound to the launch head ${reportHead.slice(0, 12)}, not a fresh head`);
       }
     }
-    for (const d of r.reports) if (!reviewers.has(d.report.reviewer.actor)) reviewers.set(d.report.reviewer.actor, r.n);
+    for (const d of r.reports) recordOnce(reviewers, d.report.reviewer.actor, r.n);
   }
   return [...new Set(out)];
 }

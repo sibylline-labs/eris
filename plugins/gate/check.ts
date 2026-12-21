@@ -96,6 +96,7 @@ import {
   requirementsFor,
   reviewReceiptBindingFailure,
   reviewReportDigest,
+  RUNGS,
   sha256Hex,
   staleness,
   type RetryOpts,
@@ -111,7 +112,7 @@ import { DEPLOYED, FIRST_CONTACT, PARITY, shapeGap } from "./shape";
 import { commitBoundToHead, type Git, ok, originSlug, repoRoot, revParse, run } from "./git";
 import type { GateDefaults, GateReviews, PulledTree } from "./index";
 import { activeReplaces, anyDeclaredIngress, judgeImpact, undeclaredReplaces } from "./impact";
-import { BLEED_REDUCING, type DoorLadder, DOOR_SIGNOFF, doorRung, RUNG_MEANS } from "./ladder";
+import { BLEED_REDUCING, type DoorLadder, DOOR_SIGNOFF, doorRungs, RUNG_MEANS } from "./ladder";
 import { knownActors, skipGate, validateTarget } from "./record";
 import { gitSurfaceBar, remediateRow, stateOf, type SurfaceBar } from "./remediate";
 import type { Crossed } from "./surfaces";
@@ -691,6 +692,52 @@ function r0SignoffDoorGap(receipt: GateReceipt, door: string): string | null {
   return hasDoor ? null : `does not sign ${door} (no '${expected}' evidence line)`;
 }
 
+/** All exact `door: <door>` target values carried in inline text evidence of `receipt`. */
+function signoffDoorsOf(receipt: GateReceipt): string[] {
+  const doors: string[] = [];
+  for (const e of receipt.evidence) {
+    if (e.kind !== "text" || !("content" in e)) continue;
+    for (const line of e.content.split(/\r?\n/)) {
+      if (line.startsWith("door: ")) doors.push(line.slice("door: ".length));
+    }
+  }
+  return doors;
+}
+
+/**
+ * Chronologically resolve the latest `door-signoff` receipt governing `door` on `issue`:
+ * - a passing v3 receipt carrying a `mandate` stamp governs `door` only when its `mandate.scope`
+ *   matches `doorSignoffScope(door, issue)` (never via prose `door:` lines);
+ * - a passing un-stamped receipt governs `door` only when it carries an exact `door: <door>` line;
+ * - a `BLOCKING` or `SKIPPED` receipt with no `door:` line supersedes all doors (blanket revocation),
+ *   and one naming `door: <door>` supersedes that door.
+ * Falls back to `fallback` (the issue's overall latest `door-signoff`, if any) so single-door and
+ * mismatched-receipt diagnostics preserve exact failure reasons.
+ */
+function signoffForDoor(
+  signoffs: ReadonlyArray<Latest>,
+  fallback: Latest | undefined,
+  door: string,
+  issue: string,
+): Latest | undefined {
+  const expectedScope = doorSignoffScope(door, issue);
+  let matched: Latest | undefined;
+  for (const s of signoffs) {
+    const r = s.receipt;
+    if (r.verdict === "PASS" || r.verdict === "AMENDED") {
+      if (r.schema === GATE_RECEIPT_SCHEMA_V3 && r.mandate !== undefined) {
+        if (expectedScope !== null && r.mandate.scope === expectedScope) matched = s;
+      } else if (r0SignoffDoorGap(r, door) === null) {
+        matched = s;
+      }
+    } else {
+      const named = signoffDoorsOf(r);
+      if (named.length === 0 || named.includes(door)) matched = s;
+    }
+  }
+  return matched ?? fallback;
+}
+
 /**
  * Head-binding check for an R0 (`human-before`) `door-signoff` receipt in `checkGates`:
  * - when explicit `--head-sha` is supplied, requires a committed `git` artifact bound to `--head-sha`
@@ -842,10 +889,11 @@ const CHECK_FIX =
   "  prose cutover, requires a direct-root v3 door:signoff mandate stamp for door=remediate).\n" +
   "asks: an open blocking ask holds the terminal gate: answer it or withdraw it;\n" +
   "  only a human withdraws a one-way ask. Answers are read live, so re-run check once it is answered.\n" +
-  "door R0: a human signs off before the run closes: 'eris gate record door-signoff --issue <KEY> --verdict PASS\n" +
+  "door R0: a human signs off every R0 door before the run closes: 'eris gate record door-signoff --issue <KEY> --verdict PASS\n" +
   "  --artifact <plan> --evidence \"door: <door>\" --authorized \"<name> asked: <request>\"' (a doctrine: grant never signs a door; past the org's\n" +
-  "  prose cutover, requires a server-stamped v3 door:signoff mandate stamp for the door and issue; when --head-sha is\n" +
-  "  supplied or a committed git artifact is checked in its own checkout, the sign-off commit must be bound to the head).";
+  "  prose cutover, each R0 door requires a server-stamped v3 door:signoff mandate stamp for that door and issue; when --head-sha is\n" +
+  "  supplied or a committed git artifact is checked in its own checkout, the sign-off commit must be bound to the head; a bleed-reducing\n" +
+  "  lift also requires a human grant or direct-root v3 door:signoff mandate stamp for bleed-reducing).";
 
 /** The `@asks` row, one warn line per open ask, and (with `--asks`) the `{"asks":` JSON line. */
 function emitAsks(input: CheckInput, open: ReadonlyArray<AskRow>): void {
@@ -879,6 +927,15 @@ export async function checkGates(input: CheckInput): Promise<void> {
   let cutNs: bigint | null = null;
   try {
     listing = await readListing(input);
+    if (listing.invalid > 0) {
+      stop({
+        slug: "gate-contract-mismatch",
+        what: `${input.issue}: ${listing.invalid} comment(s) carry a gate-receipt marker that does not decode; refusing to judge gates fail-open`,
+        fix: `Inspect the malformed gate-receipt comment(s) on ${input.issue} before running 'eris gate check'.`,
+        docs: "docs/ERRORS.md#gate-contract-mismatch",
+        exit: 3,
+      });
+    }
     decodedRows = listing.receipts.map((row) => unwrap(decodeListedReceipt(row, input.issue)));
     proseCutoverAt = input.proseCutoverAt ?? listing.proseCutoverAt;
     if (proseCutoverAt !== undefined) {
@@ -907,6 +964,7 @@ export async function checkGates(input: CheckInput): Promise<void> {
   const forbid = input.forbid ?? [];
   const wanted = new Set<string>([...input.gates, ...forbid, ...(contactOwed || floorChecked ? [FIRST_CONTACT] : []), ...(floorChecked ? [...REQUIREMENTS, PARITY, DOOR_SIGNOFF, BLEED_REDUCING] : [])]);
   const classed: { readonly receipt: GateReceipt; readonly atNs: bigint; readonly idx: number }[] = [];
+  const doorSignoffs: { readonly latest: Latest; readonly atNs: bigint; readonly idx: number }[] = [];
   const issueReceipts: GateReceipt[] = [];
   const receiptAt = new Map<GateReceipt, string>();
   const gitRepos = new Set<string>();
@@ -917,6 +975,9 @@ export async function checkGates(input: CheckInput): Promise<void> {
     receiptAt.set(r, d.at);
     if (r.artifact._tag === "git") gitRepos.add(r.artifact.repo);
     if (r.user_impact !== undefined) classed.push({ receipt: r, atNs: d.atNs, idx });
+    if (floorChecked && r.gate === DOOR_SIGNOFF) {
+      doorSignoffs.push({ latest: { receipt: r, version: d.version, at: d.at, id: d.id }, atNs: d.atNs, idx });
+    }
     if (!wanted.has(r.gate)) continue;
     const prevNs = latestNs.get(r.gate);
     if (prevNs === undefined || d.atNs >= prevNs) {
@@ -939,7 +1000,6 @@ export async function checkGates(input: CheckInput): Promise<void> {
     skills: {},
     gitRepos: [...gitRepos],
   };
-  if (listing.invalid > 0) input.warn(`WARN ${listing.invalid} comment(s) on ${input.issue} carry a gate-receipt marker that does not decode; ignored`);
 
   const doctrine = input.doctrine === undefined ? null : input.doctrine.read();
   if (input.doctrine !== undefined && doctrine !== null) {
@@ -1113,10 +1173,19 @@ export async function checkGates(input: CheckInput): Promise<void> {
     let change: Awaited<ReturnType<NonNullable<CheckInput["changeImpact"]>>> = null;
     if (input.changeImpact !== undefined) {
       const repoCwd = await targetRepoCwd();
+      const explicitHead = input.head?.headSha;
       if (repoCwd === null) {
         failing.push(`@impact unresolved: cannot compute change impact for --repo ${input.head!.repo} (no checkout here or in ~/.eris/clones.json)`);
+      } else if (explicitHead !== undefined && !/^[0-9a-f]{40}$/i.test(explicitHead)) {
+        failing.push(`@impact unresolved: --head-sha '${explicitHead.slice(0, 40)}' is not a full 40-hex commit sha`);
       } else {
-        change = (await input.changeImpact({ cwd: repoCwd, base: input.head?.base ?? "origin/main", env: input.g.env })) ?? null;
+        change =
+          (await input.changeImpact({
+            cwd: repoCwd,
+            base: input.head?.base ?? "origin/main",
+            ...(explicitHead !== undefined ? { headSha: explicitHead.toLowerCase() } : {}),
+            env: input.g.env,
+          })) ?? null;
       }
     }
     const impact =
@@ -1169,7 +1238,7 @@ export async function checkGates(input: CheckInput): Promise<void> {
           whys.set("e2e", why);
           input.warn(`WARN e2e: unresolved: ${why}`);
         } else {
-          const touch = await frontendTouch(input.g, repoCwd, input.head?.base ?? "origin/main");
+          const touch = await frontendTouch(input.g, repoCwd, input.head?.base ?? "origin/main", input.head?.headSha);
           if (touch.paths.length > 0) {
             const more = touch.paths.length > 3 ? ", ..." : "";
             const why =
@@ -1193,30 +1262,78 @@ export async function checkGates(input: CheckInput): Promise<void> {
       if (lacking.length > 0) failing.push(`${cls} floor unmet${raisedBy}: ${lacking.map((req) => `${req} (${statuses.get(req)}${whys.has(req) ? `: ${whys.get(req)}` : ""})`).join(", ")}`);
       const ladder = input.ladder;
       if (ladder !== undefined) {
-        const bleedReducing = (await statusOf(c, latest.get(BLEED_REDUCING), doctrine)).status === "pass";
-        const d = doorRung({ ladder: ladder.read(), policy: active?.policy, posture: active?.slug, u: cls, crossings: crossed?.surfaces ?? [], bleedReducing });
-        input.out(`@door\t${d.rung}\t${d.door}`);
-        const how = `${d.liftedBy !== undefined ? `, lifted by ${d.liftedBy}` : ""}${d.cappedBy !== undefined ? `, capped by ${d.cappedBy}` : ""}`;
-        input.warn(`door: ${d.door} at ${d.rung} (${RUNG_MEANS[d.rung]}); ladder states ${d.stated}${how}`);
-        if (d.rung === "R0") {
-          const signoff = latest.get(DOOR_SIGNOFF);
-          const why = humanGrantGap(signoff, (await statusOf(c, signoff, doctrine)).status, {
-            issue: input.issue,
-            expectedScope: doorSignoffScope(d.door, input.issue),
-            proseCutoverAt,
-          });
-          const doorGap = why === null && signoff !== undefined ? r0SignoffDoorGap(signoff.receipt, d.door) : null;
-          const headGap = why === null && doorGap === null && signoff !== undefined ? await r0SignoffHeadGap(c, signoff) : null;
-          if (why !== null) {
-            const need =
-              why === "prose-grant-retired" || why === "mandate-scope-mismatch"
-                ? `a v3 door:signoff mandate stamp for ${d.door}`
-                : "a human --authorized grant";
-            failing.push(`door R0 (${d.door}): no passing ${DOOR_SIGNOFF} receipt with ${need} (${why})`);
-          } else if (doorGap !== null) {
-            failing.push(`door R0 (${d.door}): ${DOOR_SIGNOFF} receipt ${doorGap}`);
-          } else if (headGap !== null) {
-            failing.push(`door R0 (${d.door}): ${DOOR_SIGNOFF} receipt is not bound to the target head (${headGap})`);
+        const bleedLatest = latest.get(BLEED_REDUCING);
+        const bleedStatus = bleedLatest === undefined ? "missing" : (await statusOf(c, bleedLatest, doctrine)).status;
+        const bleedGap =
+          bleedLatest === undefined
+            ? "missing"
+            : humanGrantGap(bleedLatest, bleedStatus, {
+                issue: input.issue,
+                expectedScope: doorSignoffScope(BLEED_REDUCING, input.issue),
+                proseCutoverAt,
+                requireMandate: mandateActive === true,
+              });
+        if (bleedLatest !== undefined && bleedStatus === "pass" && bleedGap !== null) {
+          input.warn(
+            `WARN ${BLEED_REDUCING}: ignored (${bleedGap}); lifting a door requires a human --authorized grant or direct-root v3 door:signoff mandate stamp for ${BLEED_REDUCING}`,
+          );
+        }
+        const bleedReducing = bleedGap === null;
+        const allDoors = doorRungs({
+          ladder: ladder.read(),
+          policy: active?.policy,
+          posture: active?.slug,
+          u: cls,
+          crossings: crossed?.surfaces ?? [],
+          bleedReducing,
+        });
+        const d = allDoors.reduce((a, b) => (RUNGS.indexOf(b.rung) < RUNGS.indexOf(a.rung) ? b : a));
+        const r0Doors = allDoors.filter((x) => x.rung === "R0");
+        const doorLabel = r0Doors.length > 1 ? r0Doors.map((x) => x.door).join(",") : d.door;
+        input.out(`@door\t${d.rung}\t${doorLabel}`);
+        const emitDoorWarn = (entry: typeof d) => {
+          const how = `${entry.liftedBy !== undefined ? `, lifted by ${entry.liftedBy}` : ""}${entry.cappedBy !== undefined ? `, capped by ${entry.cappedBy}` : ""}`;
+          input.warn(`door: ${entry.door} at ${entry.rung} (${RUNG_MEANS[entry.rung]}); ladder states ${entry.stated}${how}`);
+        };
+        if (r0Doors.length > 1) {
+          for (const r0 of r0Doors) emitDoorWarn(r0);
+        } else {
+          emitDoorWarn(d);
+        }
+        if (r0Doors.length > 0) {
+          doorSignoffs.sort((a, b) => (a.atNs < b.atNs ? -1 : a.atNs > b.atNs ? 1 : a.idx - b.idx));
+          const orderedSignoffs = doorSignoffs.map((x) => x.latest);
+          const latestSignoff = latest.get(DOOR_SIGNOFF);
+          const judgedCache = new Map<Latest, Judged>();
+          const judgeSignoff = async (s: Latest | undefined): Promise<GateStatus> => {
+            if (s === undefined) return "missing";
+            let j = judgedCache.get(s);
+            if (j === undefined) {
+              j = await statusOf(c, s, doctrine);
+              judgedCache.set(s, j);
+            }
+            return j.status;
+          };
+          for (const r0 of r0Doors) {
+            const signoff = signoffForDoor(orderedSignoffs, latestSignoff, r0.door, input.issue);
+            const why = humanGrantGap(signoff, await judgeSignoff(signoff), {
+              issue: input.issue,
+              expectedScope: doorSignoffScope(r0.door, input.issue),
+              proseCutoverAt,
+            });
+            const doorGap = why === null && signoff !== undefined ? r0SignoffDoorGap(signoff.receipt, r0.door) : null;
+            const headGap = why === null && doorGap === null && signoff !== undefined ? await r0SignoffHeadGap(c, signoff) : null;
+            if (why !== null) {
+              const need =
+                why === "prose-grant-retired" || why === "mandate-scope-mismatch"
+                  ? `a v3 door:signoff mandate stamp for ${r0.door}`
+                  : "a human --authorized grant";
+              failing.push(`door R0 (${r0.door}): no passing ${DOOR_SIGNOFF} receipt with ${need} (${why})`);
+            } else if (doorGap !== null) {
+              failing.push(`door R0 (${r0.door}): ${DOOR_SIGNOFF} receipt ${doorGap}`);
+            } else if (headGap !== null) {
+              failing.push(`door R0 (${r0.door}): ${DOOR_SIGNOFF} receipt is not bound to the target head (${headGap})`);
+            }
           }
         }
       }
@@ -1233,7 +1350,7 @@ export async function checkGates(input: CheckInput): Promise<void> {
     },
   };
   const remediation = await remediateRow(
-    stateOf(input.issue, listing.receipts, { proseCutoverAt }),
+    stateOf(input.issue, listing.receipts, { proseCutoverAt, requireMandate: mandateActive === true }),
     input.surfaceBar ?? defaultSurfaceBar,
   );
   if (remediation !== undefined) {

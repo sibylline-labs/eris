@@ -217,7 +217,7 @@ export function headMatches(reportHead: string, prHead: string): boolean {
 }
 
 /** NFKC, all format/control characters dropped, trimmed, lower-cased, and `session:` whitespace canonicalised. */
-const normActor = (actor: string): string =>
+export const normActor = (actor: string): string =>
   actor
     .normalize("NFKC")
     .replace(/[\p{Cf}\p{Cc}\u034F]/gu, "")
@@ -237,7 +237,7 @@ const sessionSuffix = (actor: string): string | null => {
 };
 
 /** Symmetric actor equality that also treats `session:<id>` and bare `<id>` as the same session identity. */
-const sameActorOrSession = (a: string, b: string): boolean => {
+export const sameActorOrSession = (a: string, b: string): boolean => {
   if (sameActor(a, b)) return true;
   const sa = sessionSuffix(a);
   const sb = sessionSuffix(b);

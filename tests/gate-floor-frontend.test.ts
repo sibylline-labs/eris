@@ -5,7 +5,7 @@
  */
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it, setDefaultTimeout } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { sha256Hex } from "eris/gates-contract";
 import { gateHandler } from "../plugins/gate/gate";
@@ -105,7 +105,7 @@ function u2(e2eEvidence: unknown[]): void {
   }));
 }
 
-async function check(cwd: string): Promise<{ code: number; floor: string[]; err: string }> {
+async function check(cwd: string, extraArgs: string[] = []): Promise<{ code: number; floor: string[]; err: string }> {
   let out = "";
   let err = "";
   const ctx = {
@@ -117,7 +117,10 @@ async function check(cwd: string): Promise<{ code: number; floor: string[]; err:
   };
   let code: number;
   try {
-    code = await gateHandler({}, { home, cwd, now: () => new Date("2026-11-17T09:00:00.000Z"), sleep: async () => {}, jitter: () => 0, expectDelaysMs: [0] })(["check", "--issue", ISSUE, "--gates", "final-gates"], ctx);
+    code = await gateHandler({}, { home, cwd, now: () => new Date("2026-11-17T09:00:00.000Z"), sleep: async () => {}, jitter: () => 0, expectDelaysMs: [0] })(
+      ["check", "--issue", ISSUE, "--gates", "final-gates", ...extraArgs],
+      ctx,
+    );
   } catch (e) {
     if (!(e instanceof CliExit)) throw e;
     code = e.code;
@@ -169,5 +172,63 @@ describe("the e2e floor on a frontend change", () => {
     const r = await check(dir);
     expect(r.code).toBe(3);
     expect(r.err).toContain("slug: gate-frontend-unresolved");
+  });
+
+  // admits: boundary-io: frontendTouch must honour explicit --head-sha (diffing merge-base..headSha rather than checkout HEAD/working tree), keep merge-base roots when --head-sha drops them, and fail closed on non-40-hex/unknown --head-sha or symlinked eris.yaml.
+  it("honours explicit --head-sha regardless of checkout HEAD and fails closed on invalid --head-sha or symlinked eris.yaml", async () => {
+    const dir = branch({ "eris.yaml": ROOTED }, { "apps/web/src/page.tsx": "1\n" });
+    const rev = (ref: string) =>
+      Bun.spawnSync(["git", "-C", dir, "rev-parse", ref], { env: { PATH: process.env.PATH, HOME: home } }).stdout.toString().trim();
+    const feSha = rev("HEAD");
+    git(dir, "checkout", "-q", "-b", "api-only", "origin/main");
+    write(dir, "apps/api/a.ts", "1\n");
+    git(dir, "add", "-A");
+    git(dir, "commit", "-q", "-m", "api only");
+    const apiSha = rev("HEAD");
+    git(dir, "checkout", "-q", "origin/main");
+
+    // Checkout is on clean origin/main, while --head-sha points at feSha -> log-only e2e fails incomplete, screenshot passes!
+    u2([API_LOG]);
+    const feFromMain = await check(dir, ["--head-sha", feSha]);
+    expect(feFromMain).toMatchObject(UNMET);
+    expect(feFromMain.err).toContain("apps/web/src/page.tsx");
+
+    u2([API_LOG, SHOT]);
+    expect(await check(dir, ["--head-sha", feSha])).toMatchObject(MET);
+
+    // Checkout moves to feSha with uncommitted frontend file, while --head-sha points at apiSha -> log-only e2e passes!
+    git(dir, "checkout", "-q", feSha);
+    write(dir, "apps/web/src/untracked.tsx", "dirty\n");
+    u2([API_LOG]);
+    expect(await check(dir, ["--head-sha", apiSha])).toMatchObject(MET);
+
+    // Explicit --head-sha that drops frontend_roots still holds merge-base roots.
+    git(dir, "checkout", "-q", "-b", "drop-roots", "origin/main");
+    write(dir, "eris.yaml", "service: o\n");
+    write(dir, "apps/web/src/dropped.tsx", "1\n");
+    git(dir, "add", "-A");
+    git(dir, "commit", "-q", "-m", "drop roots");
+    const droppedSha = rev("HEAD");
+    git(dir, "checkout", "-q", "origin/main");
+    expect(await check(dir, ["--head-sha", droppedSha])).toMatchObject(UNMET);
+
+    // Non-40-hex or unknown --head-sha fails closed with gate-frontend-unresolved.
+    for (const bad of ["HEAD", "--all", feSha.slice(0, 12), "f".repeat(40)]) {
+      const r = await check(dir, [`--head-sha=${bad}`]);
+      expect(r.code, bad).toBe(3);
+      expect(r.err, bad).toContain("slug: gate-frontend-unresolved");
+    }
+
+    // Symlinked eris.yaml committed at --head-sha fails closed with gate-frontend-unresolved.
+    git(dir, "checkout", "-q", "-b", "sym-manifest", "origin/main");
+    rmSync(join(dir, "eris.yaml"));
+    write(dir, "real.yaml", "service: o\n");
+    symlinkSync("real.yaml", join(dir, "eris.yaml"));
+    git(dir, "add", "-A");
+    git(dir, "commit", "-q", "-m", "symlink manifest");
+    const symSha = rev("HEAD");
+    const symRes = await check(dir, ["--head-sha", symSha]);
+    expect(symRes.code).toBe(3);
+    expect(symRes.err).toContain("slug: gate-frontend-unresolved");
   });
 });

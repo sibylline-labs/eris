@@ -32,12 +32,15 @@ export interface DoorRung {
     readonly cappedBy?: string;
     readonly liftedBy?: string;
 }
-/** The rung `u` sits on across `crossings` (none: the bare class). */
-export declare function doorRung(input: {
+export interface DoorRungInput {
     readonly ladder: DoorLadder | null;
     readonly policy: DoctrinePolicy | null | undefined;
     readonly posture: string | undefined;
     readonly u: UClass;
     readonly crossings: ReadonlyArray<string>;
     readonly bleedReducing: boolean;
-}): DoorRung;
+}
+/** The rung `u` sits on for each distinct crossing in `crossings`, sorted (none: the bare class). */
+export declare function doorRungs(input: DoorRungInput): DoorRung[];
+/** The strictest rung `u` sits on across `crossings` (none: the bare class). */
+export declare function doorRung(input: DoorRungInput): DoorRung;

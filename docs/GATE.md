@@ -124,10 +124,12 @@ no cutover for the org). Past it:
 - `check` and `check --unlock` accept a server-stamped direct-root (`id === root_id`) v3
   `door:signoff` `MandateStamp` matching
   `sr:us:mandate:door:signoff?door=<door>&work_ref=linear:<issue>` on `door-signoff` (human-before
-  door class or unlock action `merge`/`deploy`/`effect`), `surface-widen`, and `remediate` `PASS`
-  hand-off clears (`door=remediate`), always refuse delegated or mismatched v3 stamps
-  (`mandate-scope-mismatch`), and reject un-stamped prose `--authorized` grants created at or after
-  `prose_cutover_at` (`prose-grant-retired`);
+  door class or unlock action `merge`/`deploy`/`effect`), `bleed-reducing` (`door=bleed-reducing`),
+  `surface-widen`, and `remediate` `PASS` hand-off clears (`door=remediate`), always refuse
+  delegated or mismatched v3 stamps (`mandate-scope-mismatch`), and reject un-stamped prose
+  `--authorized` grants created at or after `prose_cutover_at` (`prose-grant-retired`; for
+  `bleed-reducing` and `remediate` clears, `mandate_active: true` also retires prose grants even
+  before `prose_cutover_at`);
 - `effectiveClass`, `effectiveClassForHead` (`--unlock`), and `judgeImpact` accept a server-stamped
   v3 `gate:lower_impact` `MandateStamp` matching
   `sr:us:mandate:gate:lower_impact?impact=<U0|U1|U2|U3>&work_ref=linear:<issue>` on `PASS`/`AMENDED`
@@ -138,8 +140,8 @@ no cutover for the org). Past it:
   server-stamped direct-root (`id === root_id`) v3 `surface:unlock` `MandateStamp` matching
   `sr:us:mandate:surface:unlock?surface=<surface>&work_ref=linear:<ledger>` on a `surface-lock`
   `AMENDED` receipt to lift a kill-switch lock, always refuses delegated or mismatched v3 stamps
-  (staying locked), and fails closed (stays locked) on un-stamped prose lifts created at or after
-  `prose_cutover_at`;
+  (staying locked), and fails closed (stays locked) on un-stamped prose lifts under
+  `mandate_active: true` or created at or after `prose_cutover_at`;
 - `check --profile` no longer records a doctrine skip for an `off` gate with no receipt: it prints
   `<gate>\tskipped\torg policy <posture> sets gates.<gate>: off` and records nothing, since the org's
   hosted policy is the authority for turning a gate off.
@@ -156,9 +158,9 @@ gateway answers 503 rather than "no cutover" when it cannot read the org's cutov
 Reads the issue's receipts and prints one row per gate, `<gate>\t<status>\t<verdict>`; the latest
 receipt per gate, ordered by the store's `created_at` UTC epoch milliseconds (ties go to the later
 row), decides. An undecodable structured receipt record in `listing.receipts` (unknown schema version
-or malformed receipt) or an unparseable/timezone-less `created_at` fails closed
-(`gate-contract-mismatch`, exit 3), while non-receipt comments are ignored (server-counted broken
-comment marker text in `listing.invalid` prints a `WARN`). Exit 0 when every row passes, 3 otherwise
+or malformed receipt), any server-counted undecodable gate-receipt marker (`listing.invalid > 0`), or
+an unparseable/timezone-less `created_at` fails closed (`gate-contract-mismatch`, exit 3), while
+ordinary non-receipt comments are ignored. Exit 0 when every row passes, 3 otherwise
 (`gate-check-failed`).
 
 With `--ids` (opt-in; cannot be used with `--unlock`), each gate row (named gates, forbidden gates,
@@ -263,10 +265,16 @@ After the gate rows, in this order:
   then `@floor\t<pass|unmet|unclassified>\t<class>`, then
   `@door\t<rung>\t<class>`. The door's rung comes from the ladder file (`--ladder`, or the build's;
   none: U0/U1 at the auto rung and U2/U3 at the human-after rung), lifted by the posture's `lifts`
-  on a bleed-reducing fix and capped by its `ceilings`. At the human-before rung the check fails
-  unless a `door-signoff` receipt passes with a direct-root (`id === root_id`) v3 `door:signoff`
-  mandate stamp (or, before the org's `prose_cutover_at`, a human `--authorized` grant plus an exact
-  `door: <door>` text evidence line matching the human-before door — `eris gate
+  only when the latest `bleed-reducing` receipt passes AND carries a human `--authorized` grant (or,
+  under `mandate_active: true` or past `prose_cutover_at`, a direct-root v3 `door:signoff` mandate
+  stamp for `door=bleed-reducing`), and capped by its `ceilings`. When a change crosses multiple
+  human-before surfaces, `@door` lists all human-before doors (comma-separated) and the check requires
+  passing, head-bound `door-signoff` coverage for **every** human-before door (resolved chronologically per
+  door so distinct v3 `door:signoff` stamps or multi-line pre-cutover prose sign-offs cover each door
+  while a blanket or matching `BLOCKING` receipt revokes prior sign-offs). At the human-before rung
+  the check fails unless each human-before door has a passing `door-signoff` receipt with a direct-root
+  (`id === root_id`) v3 `door:signoff` mandate stamp (or, before the org's `prose_cutover_at`, a human
+  `--authorized` grant plus an exact `door: <door>` text evidence line matching that door — `eris gate
   record door-signoff` refuses a `PASS`/`AMENDED` receipt missing a human `--authorized` grant with
   `gate-door-signoff-unauthorized`; past `prose_cutover_at`, un-stamped prose fails as
   `prose-grant-retired`, and any delegated or mismatched v3 stamp fails as `mandate-scope-mismatch`).
@@ -281,17 +289,22 @@ After the gate rows, in this order:
   (`--unlock` always requires a head-bound committed `git` artifact).
 - A change under a frontend root needs a browser run for its `e2e` row. The roots are
   `repo.frontend_roots` (a list of repo-relative directories) in the checkout's root `eris.yaml`,
-  read from both the working tree and the merge-base, so a change cannot drop its own. When the class
-  owes `e2e` and a changed or untracked path since the base (`--base`, the PR's base under `gate ci`,
-  else `origin/main`) sits under one, a passing `e2e` receipt with no `--screenshot` or `--video`
-  reads `incomplete`: a log alone, such as an API-only run, does not show that a page was driven. An
-  unreadable list, or listed roots with no diffable base, fails the check
-  (`gate-frontend-unresolved`). A check run outside a git checkout reads no change.
+  read from both the target head (working tree when `--head-sha` is omitted, or the committed
+  `--head-sha` tree when supplied, rejecting symlinks/gitlinks) and the merge-base, so a change cannot
+  drop its own. When the class owes `e2e` and a changed path since the base (`--base`, the PR's base
+  under `gate ci`, else `origin/main`; committed `merge-base..headSha` when `--head-sha` is given,
+  else working tree plus untracked files) sits under one, a passing `e2e` receipt with no
+  `--screenshot` or `--video` reads `incomplete`: a log alone, such as an API-only run, does not show
+  that a page was driven. An unreadable list, non-40-hex/unknown `--head-sha`, symlinked `eris.yaml`,
+  or listed roots with no diffable base fails the check (`gate-frontend-unresolved`). A check run
+  outside a git checkout reads no change.
 - `@remediate\t<ok|pending|violated|hand-off>\tround <n>/<max>` when the issue has a `remediate`
-  receipt: partitions review reports into rounds chronologically, checks actor separation (a
-  remediator is never the original author; a re-reviewer never authored any round `0..k` and never
-  reviewed an earlier round) and fresh heads (normalized case-, whitespace-, and prefix-insensitively
-  over valid hex OIDs), checks the remediation diff against `.claude/surfaces.yml`, `gates.yaml`,
+  receipt: partitions review reports into rounds chronologically, checks actor separation with
+  canonical actor/session normalization (`normActor` / `sameActorOrSession`: a remediator or launched
+  remediation session is never the original author; a re-reviewer is a valid reviewer identity who
+  never authored any round `0..k` and never reviewed an earlier round) and fresh heads (normalized
+  case-, whitespace-, and prefix-insensitively over valid hex OIDs), checks the remediation diff
+  against `.claude/surfaces.yml`, `gates.yaml`,
   `.gates/jwks.json`, surface vocabularies, review/audit skill directories, and any configured
   `--registry` path and its declared `class_taxonomy`/`review_skills` (failing closed if git cannot
   diff the span or read the registry), and fails (`violated` or `hand-off`, exit 3) until the
@@ -540,17 +553,20 @@ receipt on it. Its `remediate-round` evidence item holds the round as JSON
 every round's report (comment, head, reviewer, author, open findings), and
 records a `remediate` `BLOCKING` receipt on it. Only a later `remediate` `PASS`
 with a direct-root (`id === root_id`) v3 `door:signoff` (`door=remediate`) mandate stamp — or,
-before the org's `prose_cutover_at`, a non-doctrine human `--authorized` grant — clears it: a bare
-or doctrine-granted `PASS`, a delegated or mismatched v3 stamp, a post-cutover un-stamped prose
-`PASS`, or a later launch receipt leaves it standing, and any subsequent
-`remediate` `BLOCKING` opens a new uncleared hand-off. One caller at a time holds
-`<git-common-dir>/eris/remediate-<KEY>.lock` from planning to recording, so two
-callers in one clone never launch one round twice. A lock older than 10 minutes
-is taken over (serialized through a per-inode reclaim sentinel and verified by
-post-rename inode ownership). A listing with `invalid > 0` or any undecodable
-receipt payload fails closed (`gate-contract-mismatch`) before launching or
-replaying a pending round. A round whose launch returned a session is always
-recorded, with that session.
+when `mandate_active` is false/unset and before the org's `prose_cutover_at`, a non-doctrine human
+`--authorized` grant — clears it: a bare or doctrine-granted `PASS`, a delegated or mismatched v3
+stamp, a prose `PASS` under `mandate_active: true` or past cutover, or a later launch receipt leaves
+it standing, and any subsequent `remediate` `BLOCKING` opens a new uncleared hand-off. One caller at
+a time holds `<git-common-dir>/eris/remediate-<KEY>.lock` from planning to recording (releasing with
+bounded exponential backoff against `reclaimLock` contention), so two callers in one clone never
+launch one round twice. A lock older than 10 minutes is taken over (serialized through a per-inode
+reclaim sentinel and verified by post-rename inode ownership). Before spawning a round, a write-ahead
+`launching` journal is persisted to `<git-common-dir>/eris/remediate-<KEY>.pending.json` (removed on
+clean launch failure, upgraded atomically to `launched` once a session id returns, and failing closed
+with `gate-contract-mismatch` if a prior invocation crashed mid-launch so no duplicate round spawns).
+A listing with `invalid > 0` or any undecodable receipt payload fails closed
+(`gate-contract-mismatch`) before launching or replaying a pending round. A round whose launch
+returned a session is always recorded, with that session.
 
 Rounds are read from receipts. Round 0 is every review report recorded before
 the first launch, and round k is every report recorded after the k-th launch.
@@ -745,11 +761,14 @@ PASS receipt on that issue, `unlock` an AMENDED one, and the unlock leg of `eris
 latest of them, so a locked surface never unlocks a merge without a human signing it. Both are human
 writes: `--authorized` must be a human grant (`Dan asked: <request>`), and `doctrine:` or no grant stops
 with `surface-lock-unauthorized` before anything is sent. Locking a locked surface, or lifting an open
-one, records nothing and prints `-`; otherwise stdout is the receipt's comment id. An unreadable lock receipt reads locked, and so does a timestamp tie; reading, lifting, or announcing against an open surface ledger (`surface unlock`, `surface digest`, `gate check --unlock`, and `--announce`) validates every structured receipt row via `decodeListedReceipt` and fails closed on `invalid > 0` (`gate-contract-mismatch`, exit 3), while `surface lock` always permits pulling the emergency kill switch on an open ledger. Past the org's
-`prose_cutover_at`, an un-stamped prose `AMENDED` receipt does not lift a lock (only a direct-root
-v3 `surface:unlock` mandate stamp matching `(surface, ledger)` does; a delegated or mismatched v3
-stamp stays locked even before cutover). The registry is the receipt's artifact, so inside a
-git checkout it must be committed and pushed first, as for `record --artifact`.
+one, records nothing and prints `-`; otherwise stdout is the receipt's comment id. An unreadable lock receipt reads locked, and so does a timestamp tie; reading, lifting, or announcing against an open surface ledger (`surface unlock`, `surface digest`, `gate check --unlock`, and `--announce`) validates every structured receipt row via `decodeListedReceipt` and fails closed on `invalid > 0` (`gate-contract-mismatch`, exit 3), while `surface lock` always permits pulling the emergency kill switch on an open ledger. Under `mandate_active: true` or past the org's `prose_cutover_at` (checked against the
+gateway's HTTP `Date` server time, stored receipt timestamps, and local clock, failing closed if
+server time is missing or unparseable while `prose_cutover_at` is set), `surface unlock` refuses
+un-stamped prose lifts (`surface-lock-unauthorized`) and `lockState` keeps un-stamped prose `AMENDED`
+receipts locked (only a direct-root v3 `surface:unlock` mandate stamp matching `(surface, ledger)`
+lifts a lock; a delegated or mismatched v3 stamp stays locked even before cutover). The registry is
+the receipt's artifact, so inside a git checkout it must be committed and pushed first, as for
+`record --artifact`.
 
 `digest` prints one row per registry surface, `<surface>\t<ledger|->\t<merge>\t<deploy>\t<effect>\t<locked|open|->`,
 counting the `unlocked-<action>` receipts on its ledger inside `--since` (default `24h`, compared in
@@ -775,7 +794,8 @@ in place of this build's gate plugin:
 - `resolveActor` overrides actor resolution across `record`, `skip`, `linear-review`, `surface lock|unlock`, and
   `check --unlock --announce`;
 - `burdenSurfaces` overrides `--burden` surface resolution (for multi-leaf estates);
-- `changeImpact` (`ChangeImpactRequest` → `ChangeImpact | null`) reports what the diff since `base`
+- `changeImpact` (`ChangeImpactRequest` → `ChangeImpact | null`, receiving explicit `headSha` when
+  `--head-sha` / PR head is supplied) reports what the diff since `base`
   owes by the external doors it reaches and the targets it replaces: the lowest class it may claim
   (`floor`, with a one-line `reason`), the doors it adds or widens (`ingress`), what it must not
   merge with (`refusals`), optional replaced targets (`replaces`, defaulting absent/empty), and every

@@ -535,8 +535,8 @@ describe("check statuses", () => {
     expect(seen).toEqual([]);
   });
 
-  // admits: integration: undecodable structured receipt records in listing.receipts (newer schema versions or malformed receipts) must fail closed as gate-contract-mismatch instead of letting an older PASS win or a forbidden gate read absent, while server-counted broken comment prose (listing.invalid) continues to warn.
-  it("fails closed on undecodable structured receipt rows while keeping listing.invalid as a warning", async () => {
+  // admits: integration: undecodable structured receipt records in listing.receipts (newer schema versions or malformed receipts) AND server-counted broken receipt markers (listing.invalid > 0) must both fail closed as gate-contract-mismatch instead of letting an older PASS win or a forbidden gate read absent, while preserving --asks JSON output.
+  it("fails closed on undecodable structured receipt rows and on listing.invalid > 0", async () => {
     const passing = receipt({ artifact: { _tag: "file", path: "/nowhere/plan.md", sha256: sha, copy } });
     put(passing, "v2", "c-old-pass");
 
@@ -572,7 +572,7 @@ describe("check statuses", () => {
       latestListingReceipts([{ id: "c-broken", createdAt: "2026-11-20T09:00:00Z", version: "v2", payload: { broken: true } }], ISSUE),
     ).toThrow(GateFailure);
 
-    // 4. Non-receipt comment marker prose counted in listing.invalid still warns and does not block valid receipts.
+    // 4. Server-counted broken receipt marker (listing.invalid > 0) fails closed as gate-contract-mismatch while still emitting --asks output.
     store[ISSUE] = [];
     put(passing, "v2", "c-pass");
     override["GET /v1/gates/receipts"] = () =>
@@ -582,10 +582,12 @@ describe("check statuses", () => {
         invalid: 1,
         contract_version: "gates-contract/v1",
       });
-    const nonReceiptWarn = await gate(["check", "--issue", ISSUE, "--gates", "plan-review"]);
-    expect(nonReceiptWarn.code).toBe(0);
-    expect(nonReceiptWarn.out).toBe("plan-review\tpass\tPASS\n");
-    expect(nonReceiptWarn.err).toContain("WARN 1 comment(s)");
+    const invalidFail = await gate(["check", "--issue", ISSUE, "--gates", "plan-review", "--asks"]);
+    expect(invalidFail.code).toBe(3);
+    expect(invalidFail.out).toContain("@asks\tclear\t0");
+    expect(invalidFail.out).not.toContain("plan-review\tpass");
+    expect(invalidFail.err).toContain("slug: gate-contract-mismatch");
+    expect(invalidFail.err).toContain("1 comment(s) carry a gate-receipt marker that does not decode");
   });
 
   // admits: algorithmic: receipt ordering must compare parsed UTC epoch ms so mixed fractional precisions (...00Z vs ...00.500Z) and timezone offsets (+02:00 vs Z) choose the chronologically latest receipt and fold user_impact oldest-first, failing closed on unparseable createdAt.
@@ -1496,6 +1498,28 @@ describe("a build that computes the change's impact", () => {
     const stopped = await check("final-gates", unreadable);
     expect(stopped.code).toBe(3);
     expect(stopped.err).toContain("slug: doors-unreadable");
+  });
+
+  // admits: integration: checkGates must forward explicit 40-hex --head-sha (lowercased) to changeImpact so impact evaluation diffs the PR head rather than checkout HEAD, and fail closed on non-40-hex --head-sha before calling changeImpact.
+  it("forwards explicit --head-sha to changeImpact and refuses non-40-hex --head-sha", async () => {
+    put(receipt({ gate: "final-gates", user_impact: "U0", artifact: { _tag: "file", path: artifactFile(), sha256: sha256Hex("plan") } }));
+    const seenHeads: Array<string | undefined> = [];
+    const tracking: GateDefaults = {
+      changeImpact: async (req) => {
+        seenHeads.push(req.headSha);
+        return { floor: "U0", ingress: [], refusals: [] };
+      },
+    };
+    const headHex = "AbCd".repeat(10);
+    const okHead = await gate(["check", "--issue", ISSUE, "--gates", "final-gates", "--head-sha", headHex], { defaults: tracking });
+    expect(okHead.code).toBe(0);
+    expect(seenHeads).toEqual([headHex.toLowerCase()]);
+
+    const badHead = await gate(["check", "--issue", ISSUE, "--gates", "final-gates", "--head-sha", "HEAD"], { defaults: tracking });
+    expect(badHead.code).toBe(3);
+    expect(badHead.err).toContain("@impact unresolved");
+    expect(badHead.err).toContain("not a full 40-hex commit sha");
+    expect(seenHeads).toHaveLength(1);
   });
 
   // admits: integration: ChangeImpact.replaces must fail closed with @parity undeclared until declared or cleared with replaces: none <reason>, auto-append replaces: on floor record without overriding an earlier replaces: none <reason>, and then require a shaped parity receipt.

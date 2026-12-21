@@ -90,6 +90,8 @@ export interface RemediateInput {
     readonly launch: LaunchRound;
     /** Runtimes this build can launch; absent leaves `remediate.runtime.default` unchanged. */
     readonly runtimes?: ReadonlyArray<string> | undefined;
+    /** Retry backoff schedule (ms) when releasing the issue lock contends with `reclaimLock` (default `LOCK_RELEASE_DELAYS_MS`). */
+    readonly lockReleaseDelaysMs?: ReadonlyArray<number> | undefined;
 }
 export type RemediateOutcome = {
     readonly kind: "off" | "nothing";
@@ -116,5 +118,7 @@ export type RemediateOutcome = {
 };
 /** A lock older than this is a dead caller's: taken over, never waited on. */
 export declare const LOCK_STALE_MS: number;
+/** Bounded exponential backoff (ms) when releasing the issue lock contends with `reclaimLock` (~2.6 s across 11 attempts). */
+export declare const LOCK_RELEASE_DELAYS_MS: ReadonlyArray<number>;
 /** Runs one remediation step for `input.issue`, holding the per-issue clone lock across plan, launch, and record. */
 export declare const remediateGate: (input: RemediateInput) => Effect.Effect<RemediateOutcome, ErisError, never>;

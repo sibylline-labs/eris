@@ -210,6 +210,50 @@ describe("remediate: stateOf, independence, and remediateRow (pure)", () => {
     expect(independence(stateOf(ISSUE, records(r0, l1, r1, l2, r2)))).toEqual(["round 2: reviewer session:ses_rem1 authored round 1"]);
   });
 
+  // admits: algorithmic: independence(state) must normalize actor identities across case, whitespace, NFKC homoglyphs, format/control chars, and session: prefix equivalence (plus launched session & non-reviewer checks) so actor reuse cannot slip past raw Set/Map equality.
+  it("normalizes actor comparisons in independence across case, whitespace, NFKC, format chars, session: prefix, launched sessions, and non-reviewer identities", () => {
+    const r0 = reviewPayload(report(H0, "session:Rev1", "session:Author", true));
+    const l1 = launchPayload(roundRec(1, H0, "ses_rem1"));
+
+    // Remediator matching original author across case, bare id, space after session:, zero-width char, or NFKC fullwidth.
+    for (const alias of ["AUTHOR", "author", "session: author", "session:au\u200Bthor", "  \uFEFFsession:Author  ", "ｓｅｓｓｉｏｎ：ａｕｔｈｏｒ"]) {
+      const violations = independence(stateOf(ISSUE, records(r0, l1, reviewPayload(report(H1, "session:rev2", alias, false)))));
+      expect(violations.some((v) => v.includes("is the original author")), alias).toBe(true);
+    }
+
+    // Re-reviewer matching round 0 reviewer across case, bare id, format chars, or whitespace.
+    for (const alias of ["rev1", "REV1", "session: rev1", "session:re\u034Fv1", "  session:rev1  "]) {
+      const violations = independence(stateOf(ISSUE, records(r0, l1, reviewPayload(report(H1, alias, "session:ses_rem1", false)))));
+      expect(violations.some((v) => v.includes("already reviewed round 0")), alias).toBe(true);
+    }
+
+    // Re-reviewer matching round 1 author or launched session (even when report claims another author!).
+    for (const alias of ["ses_rem1", "SESSION:SES_REM1", "session: ses_rem1", "session:ses_\u200Brem1"]) {
+      const violations = independence(stateOf(ISSUE, records(r0, l1, reviewPayload(report(H1, alias, "session:other_rem", false)))));
+      expect(violations.some((v) => v.includes("authored round 1")), alias).toBe(true);
+    }
+
+    // Launched session matching original author fails closed even if report names another author.
+    const lOrig = launchPayload(roundRec(1, H0, "AUTHOR"));
+    expect(independence(stateOf(ISSUE, records(r0, lOrig, reviewPayload(report(H1, "session:rev2", "session:other", false))))).some((v) => v.includes("is the original author"))).toBe(true);
+
+    // Non-reviewer identities (subagent:, doctrine:, blank format-only) fail closed in independence.
+    for (const badRev of ["subagent:rev2", "session:sub-agent:rev2", "doctrine:rapid-prototype", "\u200B"]) {
+      const direct = independence({
+        any: true,
+        rounds: [
+          { n: 0, reports: [{ report: report(H0, "session:rev1", "session:author", true), comment: "c0", at: "2026-11-18T00:00:00Z" }] },
+          {
+            n: 1,
+            launch: { record: roundRec(1, H0, "ses_rem1"), comment: "c1", at: "2026-11-18T00:00:01Z" },
+            reports: [{ report: report(H1, badRev, "session:ses_rem1", false), comment: "c2", at: "2026-11-18T00:00:02Z" }],
+          },
+        ],
+      });
+      expect(direct.some((v) => v.includes("not an independent reviewer identity")), badRev).toBe(true);
+    }
+  });
+
   // admits: algorithmic: state-to-row precedence across absent, pending, ok, violated (independence or surface widening), and hand-off.
   it("returns undefined without remediate receipts and ok/pending/violated/hand-off with exact round formatting", async () => {
     const r0 = reviewPayload(report(H0, "session:rev1", "session:author", true));
@@ -403,6 +447,7 @@ let repoDir: string;
 let server: ReturnType<typeof Bun.serve>;
 let store: Record<string, Array<{ comment_id: string; created_at: string; marker_version: "v2"; payload: unknown }>>;
 let clock: number;
+let mandateActive: boolean | undefined;
 
 function git(dir: string, args: string[]): string {
   const res = Bun.spawnSync(["git", "-C", dir, ...args], {
@@ -431,7 +476,13 @@ beforeAll(() => {
       if (req.method === "GET" && url.pathname === "/v1/gates/receipts") {
         const issue = url.searchParams.get("issue") ?? "";
         const receipts = (store[issue] ?? []).map((r) => ({ ...r, source: "olympus", record_sha256: null }));
-        return Response.json({ issue, receipts, invalid: 0, contract_version: "gates-contract/v1" });
+        return Response.json({
+          issue,
+          receipts,
+          invalid: 0,
+          ...(mandateActive !== undefined ? { mandate_active: mandateActive } : {}),
+          contract_version: "gates-contract/v1",
+        });
       }
       if (req.method === "POST" && url.pathname === "/v1/gates/receipts") {
         const body = (await req.json()) as { comment_id: string; issue: string; receipt: { gate: string } };
@@ -468,6 +519,7 @@ beforeEach(() => {
   commitFile(repoDir, "plan.md", "# plan\n", "init");
   store = {};
   clock = 0;
+  mandateActive = undefined;
 });
 
 function put(payload: unknown): void {
@@ -660,5 +712,44 @@ describe("remediate: gitSurfaceBar and gate check CLI wiring", () => {
     // Without reviews (public default), the review gate still fails closed as blocking while @remediate reports ok.
     const defaultClosed = await runGate(["check", "--issue", ISSUE, "--gates", "adversarial-review"], { cwd: hostedDir });
     expect({ rc: defaultClosed.rc, stdout: defaultClosed.stdout }).toEqual({ rc: 3, stdout: "adversarial-review\tblocking\tPASS\n@remediate\tok\tround 1/2\n" });
+  });
+
+  // admits: integration: checkGates must pass requireMandate: mandateActive into stateOf so mandate_active: true (even with prose_cutover_at unset) refuses prose remediate PASS hand-off clears and requires a direct-root v3 door:signoff (door=remediate) stamp.
+  it("enforces mandate_active: true without prose_cutover_at in checkGates @remediate hand-off clearance", async () => {
+    const sha0 = git(repoDir, ["rev-parse", "HEAD"]);
+    const sha1 = commitFile(repoDir, "src/fix.ts", "export const ok = true;\n", "fix");
+    const planPass = baseReceipt("plan-review", "PASS", [], { artifact: { _tag: "file", path: join(repoDir, "plan.md"), sha256: sha256Hex("# plan\n") } });
+    put(planPass);
+    put(reviewPayload(report(sha0, "session:rev1", "session:author", true)));
+    put(launchPayload(roundRec(1, sha0, "ses_rem1")));
+    put(reviewPayload(report(sha1, "session:rev2", "session:ses_rem1", false)));
+    put(baseReceipt(REMEDIATE_GATE, "BLOCKING", []));
+    put(baseReceipt(REMEDIATE_GATE, "PASS", [], { authorized: "alice asked: clear hand-off" }));
+
+    // Without mandate_active, pre-cutover prose clears hand-off.
+    mandateActive = false;
+    expect(await runCheck()).toEqual({ rc: 0, stdout: "plan-review\tpass\tPASS\n@remediate\tok\tround 1/2\n", stderr: "" });
+
+    // With mandate_active: true and NO prose_cutover_at, prose PASS leaves hand-off standing (exit 3).
+    mandateActive = true;
+    const held = await runCheck();
+    expect({ rc: held.rc, stdout: held.stdout }).toEqual({ rc: 3, stdout: "plan-review\tpass\tPASS\n@remediate\thand-off\tround 1/2\n" });
+
+    // Direct-root v3 door:signoff (door=remediate) clears hand-off under mandate_active: true.
+    const ROOT = "01JZ8K3M4N5P6Q7R8S9T0V1W3R";
+    put({
+      ...baseReceipt(REMEDIATE_GATE, "PASS", []),
+      schema: GATE_RECEIPT_SCHEMA_V3,
+      mandate: {
+        id: ROOT,
+        use_id: "01JZ8K3M4N5P6Q7R8S9T0V1W01",
+        root_id: ROOT,
+        scope: doorSignoffScope(REMEDIATE_GATE, ISSUE)!,
+        chain_digest: "A".repeat(43),
+        attestation: "aa.bb.cc",
+      },
+    });
+    const cleared = await runCheck();
+    expect({ rc: cleared.rc, stdout: cleared.stdout }).toEqual({ rc: 0, stdout: "plan-review\tpass\tPASS\n@remediate\tok\tround 1/2\n" });
   });
 });

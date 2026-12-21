@@ -47,8 +47,8 @@ export async function surfaceDigest(ep: GatesEndpoint, retry: RetryOpts, registr
     }
     const ledger = spec.ledger;
     const listing = unwrap(await retryRateLimited(() => listReceipts(ep, ledger), retry));
-    const { receipts, proseCutoverAt } = listing;
-    const lock = lockState(ledger, receipts, { surface: name, proseCutoverAt });
+    const { receipts, mandateActive, proseCutoverAt } = listing;
+    const lock = lockState(ledger, receipts, { surface: name, proseCutoverAt, requireMandate: mandateActive === true });
     if (!lock.locked) {
       assertOpenLedgerIntegrity(ledger, name, listing, "digest");
       for (const c of receipts) {
