@@ -274,6 +274,8 @@ jobs:
         with:
           policy: gates.yaml
           base-ref: ${{ github.event.pull_request.base.sha }}
+          issue: PR-${{ github.event.pull_request.number }}
+          receipts: .gates/receipts
 
       - name: Verify attestation bundle
         run: |
