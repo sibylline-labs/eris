@@ -1343,10 +1343,15 @@ link (`_links.settings`), the `fix:` line is that link. Fix: for a 401 run
 
 A `WARN`, not a failure. `eris socrates consult --brief` could not read one doc
 because the endpoint said the org does not have it (HTTP 404, or 409 for a
-Canon doc nobody has chosen), and went on with the others. The line names the
-doc and the refusal, and the settings link when the endpoint sent one. Fix:
-open the link or create the doc in Linear; a brief that read nothing fails with
-`socrates-refused` instead.
+Canon doc nobody has chosen), and went on with the others. `eris socrates
+export-review` emits the same warning when the project's `lbd` doc returns HTTP
+404 `socrates_doc_not_found` (a stub-enrolled project with no Load-Bearing
+Decisions doc in Linear yet), and exports Canon alone with
+`### Load-bearing decisions` set to `(none)`. The line names the doc and the
+refusal, and the settings link when the endpoint sent one. Fix: open the link
+or create the doc in Linear; a brief that read nothing, or an `export-review`
+missing Canon or hitting any other refusal, fails with `socrates-refused`
+instead.
 
 ### socrates-canon-leg-unset
 
