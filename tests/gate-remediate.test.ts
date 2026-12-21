@@ -252,7 +252,7 @@ function put(payload: unknown): void {
   (store[ISSUE] ??= []).push({ comment_id: id, created_at, marker_version: "v2", payload });
 }
 
-async function runGate(args: string[], opts: { cwd?: string; defaults?: GateDefaults } = {}): Promise<{ rc: number; stdout: string; stderr: string }> {
+async function runGate(args: string[], opts: { cwd?: string; defaults?: GateDefaults; env?: Record<string, string | undefined> } = {}): Promise<{ rc: number; stdout: string; stderr: string }> {
   let stdout = "";
   let stderr = "";
   const handler = gateHandler(opts.defaults ?? {}, { cwd: opts.cwd ?? repoDir, home, now: () => NOW, sleep: async () => undefined, jitter: () => 0 });
@@ -260,7 +260,7 @@ async function runGate(args: string[], opts: { cwd?: string; defaults?: GateDefa
   try {
     rc = await handler(args, {
       erisDir: REPO,
-      env: { PATH: process.env.PATH, HOME: home, GIT_CEILING_DIRECTORIES: sandbox, ERIS_YAKS_TOKEN: LOGIN, ERIS_YAKS_URL: `http://127.0.0.1:${server.port}` },
+      env: { PATH: process.env.PATH, HOME: home, GIT_CEILING_DIRECTORIES: sandbox, ERIS_YAKS_TOKEN: LOGIN, ERIS_YAKS_URL: `http://127.0.0.1:${server.port}`, ...opts.env },
       stdout: { write: (s: string) => ((stdout += s), true) },
       stderr: { write: (s: string) => ((stderr += s), true) },
       format: "text",
@@ -363,7 +363,7 @@ describe("remediate: gitSurfaceBar and gate check CLI wiring", () => {
     const sha0 = commitFile(hostedDir, "src/app.ts", "export const v = 0;\n", "initial change");
     const r0Path = join(home, "r0.md");
     writeFileSync(r0Path, formatReviewReport(fullReport(sha0, "session:rev1", "session:author", true), "Round 0 found a blocker.\n"));
-    const rec0 = await runGate(["record", "adversarial-review", "--issue", ISSUE, "--review-report", r0Path, "--actor", "session:rev1"], { cwd: hostedDir });
+    const rec0 = await runGate(["record", "adversarial-review", "--issue", ISSUE, "--review-report", r0Path], { cwd: hostedDir, env: { CLAUDE_CODE_SESSION_ID: "rev1" } });
     expect(rec0.rc).toBe(0);
     expect(rec0.stderr).toContain("recorded adversarial-review BLOCKING");
 
@@ -372,7 +372,7 @@ describe("remediate: gitSurfaceBar and gate check CLI wiring", () => {
     const sha1 = commitFile(hostedDir, "src/app.ts", "export const v = 1;\n", "fix blocker");
     const r1Path = join(home, "r1.md");
     writeFileSync(r1Path, formatReviewReport(fullReport(sha1, "session:rev2", "session:ses_rem1", false), "Round 1 verified fix.\n"));
-    const rec1 = await runGate(["record", "adversarial-review", "--issue", ISSUE, "--review-report", r1Path, "--actor", "session:rev2"], { cwd: hostedDir });
+    const rec1 = await runGate(["record", "adversarial-review", "--issue", ISSUE, "--review-report", r1Path], { cwd: hostedDir, env: { CLAUDE_CODE_SESSION_ID: "rev2" } });
     expect(rec1.rc).toBe(0);
     expect(rec1.stderr).toContain("recorded adversarial-review PASS");
 

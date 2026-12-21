@@ -15,7 +15,7 @@
  *    ever echoes the handle (enforced by `mandate-handle-unprinted`).
  */
 import * as Redacted from "effect/Redacted";
-import { type GateReviewFinding, type GateReviewReport, type GateVerdict, type MandateHandle } from "../../packages/gates-contract/src/index";
+import { type GateActor, type GateReviewFinding, type GateReviewReport, type GateVerdict, type MandateHandle } from "../../packages/gates-contract/src/index";
 /** The authority verb `eris gate skip --mandate` presents. */
 export declare const MANDATE_VERB = "gate:skip";
 /** The authority verb `eris gate record --review-report --mandate` presents. */
@@ -53,6 +53,7 @@ export interface MandateRecordInput {
     readonly env: Readonly<Record<string, string | undefined>>;
     readonly issue: string;
     readonly actor: string;
+    readonly actorInfo?: GateActor | undefined;
     readonly verdict?: GateVerdict | undefined;
     readonly hasReports: boolean;
     /** Lazily reads and parses the `--review-report` files once, only when mandate resolution needs them. */

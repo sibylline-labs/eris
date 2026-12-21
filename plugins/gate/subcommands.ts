@@ -128,7 +128,7 @@ export function reviewReportJsonSchema(): Record<string, unknown> {
       statuses: GATE_FINDING_STATUSES,
       verdict_field: "forbidden",
       refutation_endorser:
-        "refuted_by or agreed_by, neither the raiser (raised_by when its own recorded report on the gate carries the same finding row, else reviewer.actor) nor author.actor; the reviewer, a reviewer whose own recorded report on the gate marks it refuted, or a human-grant receipt's actor",
+        "refuted_by or agreed_by, neither the raiser (raised_by when its own independent recorded report on the gate carries the same finding row, else reviewer.actor) nor author.actor; the reviewer, a second independent reviewer whose own recorded report on the gate marks it refuted, a server-stamped direct-root review:endorse MandateStamp on gate-receipt@v3, or (before Mandate/prose cutover) a passing human-grant receipt's actor",
     },
   };
 }
@@ -276,7 +276,7 @@ export function schemaHandler(defaults: GateDefaults = {}, deps: GateDeps = {}):
     if (a === null) return 0;
     yield* offline(ctx);
     const [name = "profiles"] = a.pos;
-    const contract = CONTRACTS[name];
+    const contract = Object.hasOwn(CONTRACTS, name) ? CONTRACTS[name] : undefined;
     if (contract === undefined) return refuseUsage(ctx, `gate schema: no contract '${name}' (profiles, ladder, review-report, surfaces)`, "gate schema");
     ctx.stdout.write(`${JSON.stringify(contract(), null, 2)}\n`);
     return 0;

@@ -20,15 +20,17 @@ import {
   canonicalMandateScope,
   extractReviewEndorseFinding,
   GATE_NAME,
+  type GateActor,
   type GateReviewFinding,
   type GateReviewReport,
   type GateVerdict,
+  independenceFailure,
   ISSUE_KEY,
   MANDATE_SESSION_RE,
   type MandateHandle,
   parseMandateHandle,
   REVIEW_ENDORSE_VERB,
-  sameActor,
+  reviewReceiptBindingFailure,
 } from "eris/gates-contract";
 import { readEnv } from "../../src/cli/plugin";
 import { precondition } from "./failure";
@@ -60,11 +62,11 @@ function parseValidatedHandle(raw: string): MandateHandle {
 
 function requireSessionActor(actor: string, actLabel: string): void {
   if (!actor.startsWith("session:") || actor.length <= "session:".length || !MANDATE_SESSION_RE.test(actor)) {
-    precondition(
-      "mandate-session-required",
-      "a mandate is presented from a session, and the actor is not session:<id>",
-      `Run the ${actLabel} from the agent session that holds the mandate (or pass --actor session:<id>).`,
-    );
+    const fix =
+      actLabel === "record"
+        ? "Run the record from the agent session that holds the mandate (with CLAUDE_CODE_SESSION_ID or OPENCODE_SESSION_ID set)."
+        : `Run the ${actLabel} from the agent session that holds the mandate (or pass --actor session:<id>).`;
+    precondition("mandate-session-required", "a mandate is presented from a session, and the actor is not session:<id>", fix);
   }
 }
 
@@ -109,6 +111,7 @@ export interface MandateRecordInput {
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly issue: string;
   readonly actor: string;
+  readonly actorInfo?: GateActor | undefined;
   readonly verdict?: GateVerdict | undefined;
   readonly hasReports: boolean;
   /** Lazily reads and parses the `--review-report` files once, only when mandate resolution needs them. */
@@ -147,17 +150,12 @@ export type MandateRecordResolution =
  *    refutation is not already endorsed under the gateway's `mandate_active` posture (so ambient
  *    `ERIS_MANDATE` never breaks already-endorsed or non-session second-reviewer records).
  */
-function reportEndorsable(reports: ReadonlyArray<GateReviewReport>, actor: string): string | null {
+function reportEndorsable(reports: ReadonlyArray<GateReviewReport>, actor: string, actorInfo?: GateActor): string | null {
   for (const r of reports) {
-    if (!sameActor(r.reviewer.actor, actor)) {
-      return "review-report reviewer does not match the recording actor";
-    }
-    if (sameActor(r.reviewer.actor, r.author.actor)) {
-      return "review-report reviewer is not independent of the author";
-    }
-    if (!r.reviewer.fresh_context) {
-      return "review-report reviewer did not run in a fresh context";
-    }
+    const binding = reviewReceiptBindingFailure(r, { actor, actor_info: actorInfo });
+    if (binding !== null) return binding;
+    const indep = independenceFailure(r);
+    if (indep !== null) return indep.why;
   }
   return null;
 }
@@ -190,7 +188,7 @@ export function resolveMandateRecord(input: MandateRecordInput): MandateRecordRe
         "Pass a review-report@1 with 0 open blocking/major findings and exactly 1 refuted blocking/major finding.",
       );
     }
-    const badReport = reportEndorsable(reports, input.actor);
+    const badReport = reportEndorsable(reports, input.actor, input.actorInfo);
     if (badReport !== null) {
       precondition(
         "mandate-act-unsupported",
@@ -209,7 +207,7 @@ export function resolveMandateRecord(input: MandateRecordInput): MandateRecordRe
   const reports = input.readReports();
   const extracted = extractReviewEndorseFinding(reports, input.issue);
   if (!extracted.ok) return undefined;
-  if (reportEndorsable(reports, input.actor) !== null) return undefined;
+  if (reportEndorsable(reports, input.actor, input.actorInfo) !== null) return undefined;
 
   return {
     mode: "env",
