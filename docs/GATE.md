@@ -374,9 +374,11 @@ human, against `.claude/surfaces.yml` at the merge-base of `--base` (default `or
   using a deterministic comment id derived from `(ledger, action, head, baseline)` (with 40-hex SHAs
   normalized to lowercase), re-reading each distinct crossed, door-reached, and governed surface
   ledger's lock state, decoded records, and (for crossed surfaces) change budget before writing
-  (refusing with zero writes if locked or exhausted on any unannounced surface), refreshing each
-  crossed ledger after its write, and re-reading door-reached and governed surface locks after
-  writes before returning `unlocked`.
+  (refusing with zero writes if locked or exhausted on any unannounced surface or on a retry of a
+  previously overshooting announcement), refreshing each crossed ledger after its write, failing
+  closed deterministically by store `(created_at, comment_id)` order when concurrent runs overshoot
+  `change_budget` so at most `change_budget` writers unlock, and re-reading door-reached and
+  governed surface locks and budget slots after writes before returning `unlocked`.
 - `--pr <N>` resolves PR `#<N>`'s head commit through `gh` against the checkout's `origin` remote and
   refuses (`gate-unlock-unresolved`, exit 3) if `gh` fails, `--head-sha` disagrees, or `HEAD` is
   neither the PR head nor the clean two-parent merge of `--base` and the PR head — so running from an

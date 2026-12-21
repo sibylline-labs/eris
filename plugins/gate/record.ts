@@ -61,6 +61,7 @@ import {
   isBlankGrant,
   isHumanGrant,
   isNonReviewerActor,
+  isValidReceiptActor,
   isValidTargetRepo,
   type KnownActors,
   listReceipts,
@@ -71,6 +72,8 @@ import {
   parseReviewReport,
   policyHash,
   readDoctrine,
+  RECEIPT_GATE_MAX_LENGTH,
+  RECEIPT_ISSUE_MAX_LENGTH,
   repoGrantShaped,
   reviewEndorseScope,
   reviewReceiptBindingFailure,
@@ -123,8 +126,8 @@ export async function timedStep<A>(run: Pick<WriteRun, "progress">, label: strin
 
 /** Gate names and issue keys are checked before anything is hashed or sent. */
 export function validateTarget(gates: ReadonlyArray<string>, issue: string): void {
-  if (!ISSUE_KEY.test(issue)) usage(`--issue ${issue}: not an issue key`, "Pass a key like ABC-123.");
-  const bad = gates.filter((g) => !GATE_NAME.test(g));
+  if (!ISSUE_KEY.test(issue) || issue.length > RECEIPT_ISSUE_MAX_LENGTH) usage(`--issue ${issue}: not an issue key`, "Pass a key like ABC-123.");
+  const bad = gates.filter((g) => !GATE_NAME.test(g) || g.length > RECEIPT_GATE_MAX_LENGTH);
   if (gates.length === 0 || bad.length > 0) usage(`gate name(s) not kebab-case: ${bad.join(", ") || "(none given)"}`, "Name gates like plan-review or posture-check.");
 }
 
@@ -454,6 +457,9 @@ function pendingEndorsementOf(issue: string, endorsement: MandateRecordEndorseme
 /** Hash, snapshot, upload, and append one receipt. */
 export async function recordGate(run: WriteRun, input: RecordInput): Promise<Recorded> {
   validateTarget([input.gate], input.issue);
+  if (!isValidReceiptActor(input.actor)) {
+    usage("--actor is invalid", "Pass a non-blank single-line actor identifier without control characters (at most 256 characters).");
+  }
   if (RESERVED_GATE.test(input.gate) && input.allowReservedGate !== true) {
     usage(
       `gate ${input.gate} is reserved: only the unlock decision records an unlocked-<action> announcement`,

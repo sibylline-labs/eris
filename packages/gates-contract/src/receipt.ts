@@ -39,6 +39,90 @@ export type GateVerdict = typeof GateVerdict.Type;
 /** Gate names are kebab-case slugs; issue keys are tracker identifiers (`ABC-123`). */
 export const GATE_NAME = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 export const ISSUE_KEY = /^[A-Z][A-Z0-9]*-[0-9]+$/;
+/** A lowercase 64-character hexadecimal SHA-256 digest. */
+export const SHA256_HEX = /^[0-9a-f]{64}$/;
+export const RECEIPT_GATE_MAX_LENGTH = 128;
+export const RECEIPT_ISSUE_MAX_LENGTH = 64;
+export const RECEIPT_ACTOR_MAX_LENGTH = 256;
+
+const ISO_TIMESTAMP_RE = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?(?:Z|([+-])(\d{2}):?(\d{2}))$/i;
+const ACTOR_CONTROL_CHAR_RE = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
+const ACTOR_VISIBLE_CHAR_RE = /[^\s\p{Cf}\p{Cc}\u034F]/u;
+
+function parseIsoParts(raw: string): { readonly ms: number; readonly ns: bigint } | null {
+  if (typeof raw !== "string" || raw.length > 64) return null;
+  const m = ISO_TIMESTAMP_RE.exec(raw);
+  if (m === null) return null;
+  const year = Number(m[1]);
+  const month = Number(m[2]);
+  const day = Number(m[3]);
+  const hour = Number(m[4]);
+  const minute = Number(m[5]);
+  const second = Number(m[6]);
+  const frac = m[7] ?? "";
+  const msPart = frac === "" ? 0 : Number(frac.slice(0, 3).padEnd(3, "0"));
+  const subMsNs = frac.length > 3 ? Number(frac.slice(3, 9).padEnd(6, "0")) : 0;
+  if (month < 1 || month > 12 || day < 1 || day > 31 || hour > 23 || minute > 59 || second > 59) return null;
+  const wallMs = Date.UTC(year, month - 1, day, hour, minute, second, msPart);
+  const check = new Date(wallMs);
+  if (check.getUTCFullYear() !== year || check.getUTCMonth() !== month - 1 || check.getUTCDate() !== day) return null;
+  let offsetMs = 0;
+  if (m[8] !== undefined) {
+    const offHour = Number(m[9]);
+    const offMin = Number(m[10]);
+    if (offHour > 23 || offMin > 59) return null;
+    const sign = m[8] === "+" ? 1 : -1;
+    offsetMs = sign * (offHour * 60 + offMin) * 60_000;
+  }
+  const utcMs = wallMs - offsetMs;
+  return { ms: utcMs, ns: BigInt(utcMs) * 1_000_000n + BigInt(subMsNs) };
+}
+
+/**
+ * Parse an ISO-8601 timestamp with an explicit timezone (`Z` or `±HH:MM` / `±HHMM`) into UTC
+ * epoch milliseconds, or `null` when malformed, timezone-less, or calendar-invalid (such as
+ * Feb 30). Never falls back to host local time or JS engine quirks like `Date.parse("0")`.
+ */
+export function parseTimestampMs(raw: string): number | null {
+  return parseIsoParts(raw)?.ms ?? null;
+}
+
+/**
+ * Parse an ISO-8601 timestamp with an explicit timezone (`Z` or `±HH:MM` / `±HHMM`) into UTC
+ * epoch nanoseconds (`bigint`), preserving sub-millisecond fractional digits up to 9 places
+ * for exact chronological ordering, or `null` when invalid.
+ */
+export function parseTimestampNs(raw: string): bigint | null {
+  return parseIsoParts(raw)?.ns ?? null;
+}
+
+/** True when `actor` is a non-blank single-line visible actor identifier (at most 256 characters, no control or line-separator characters). */
+export function isValidReceiptActor(actor: string): boolean {
+  return actor.length <= RECEIPT_ACTOR_MAX_LENGTH && !ACTOR_CONTROL_CHAR_RE.test(actor) && ACTOR_VISIBLE_CHAR_RE.test(actor);
+}
+
+const Sha256Hex = Schema.String.check(
+  Schema.isPattern(SHA256_HEX, { expected: "a 64-character lowercase hexadecimal SHA-256 digest" }),
+);
+const GateName = Schema.String.check(
+  Schema.isMaxLength(RECEIPT_GATE_MAX_LENGTH),
+  Schema.isPattern(GATE_NAME, { expected: "a kebab-case gate name" }),
+);
+const IssueKey = Schema.String.check(
+  Schema.isMaxLength(RECEIPT_ISSUE_MAX_LENGTH),
+  Schema.isPattern(ISSUE_KEY, { expected: "an issue key like ABC-123" }),
+);
+const ReceiptActor = Schema.String.check(
+  Schema.isMaxLength(RECEIPT_ACTOR_MAX_LENGTH),
+  Schema.makeFilter(isValidReceiptActor, {
+    expected: "a non-blank single-line actor identifier without control characters (at most 256 characters)",
+  }),
+);
+const IsoTimestamp = Schema.String.check(
+  Schema.makeFilter((s: string) => parseTimestampMs(s) !== null, {
+    expected: "an explicit-timezone ISO-8601 timestamp",
+  }),
+);
 
 /** Inline evidence is capped so a receipt stays a comment, not a log store. */
 export const INLINE_MAX_BYTES = 16 * 1024;
@@ -58,7 +142,7 @@ export type GateArtifactCopy = typeof GateArtifactCopy.Type;
 /** The active doctrine posture snapshot; all but `path` and `sha256` postdate v2. */
 export const GateDoctrine = Schema.Struct({
   path: Schema.String,
-  sha256: Schema.String,
+  sha256: Sha256Hex,
   name: Schema.optionalKey(Schema.String),
   posture: Schema.optionalKey(Schema.String),
   policy_hash: Schema.optionalKey(Schema.String),
@@ -108,13 +192,13 @@ export const GateGitArtifact = Schema.TaggedStruct("git", {
   /** The 40-hex commit on `origin` whose tree holds `path` at `sha256`; absent on older records. */
   commit: Schema.optionalKey(GitCommitSha),
   path: GitArtifactPath,
-  sha256: Schema.String,
+  sha256: Sha256Hex,
   copy: Schema.optionalKey(GateArtifactCopy),
 });
 /** A file outside a checkout with a hosted origin. */
 export const GateFileArtifact = Schema.TaggedStruct("file", {
   path: Schema.String,
-  sha256: Schema.String,
+  sha256: Sha256Hex,
   copy: Schema.optionalKey(GateArtifactCopy),
 });
 export const GateArtifact = Schema.Union([GateGitArtifact, GateFileArtifact]);
@@ -131,7 +215,7 @@ export const GateInlineEvidence = Schema.Struct({
   kind: Schema.Literals(GATE_INLINE_KINDS),
   name: Schema.optionalKey(Schema.String),
   content: Schema.String,
-  sha256: Schema.String,
+  sha256: Sha256Hex,
 });
 export type GateInlineEvidence = typeof GateInlineEvidence.Type;
 
@@ -140,7 +224,7 @@ export const GateMediaEvidence = Schema.Struct({
   name: Schema.String,
   content_type: Schema.String,
   bytes: Schema.Number,
-  sha256: Schema.String,
+  sha256: Sha256Hex,
   asset_url: Schema.String,
 });
 export type GateMediaEvidence = typeof GateMediaEvidence.Type;
@@ -153,8 +237,8 @@ export { isGateReviewReportEvidence };
 
 export const GateReceiptV2 = Schema.Struct({
   schema: Schema.Literal(GATE_RECEIPT_SCHEMA),
-  gate: Schema.String,
-  issue: Schema.String,
+  gate: GateName,
+  issue: IssueKey,
   verdict: GateVerdict,
   artifact: GateArtifact,
   /** Absent when no rubric was applied, never `[]`. */
@@ -165,10 +249,10 @@ export const GateReceiptV2 = Schema.Struct({
   authorized: Schema.optionalKey(Schema.String),
   /** Why a `SKIPPED` gate was not run; absent on other verdicts. */
   reason: Schema.optionalKey(Schema.String),
-  actor: Schema.String,
+  actor: ReceiptActor,
   actor_info: Schema.optionalKey(GateActor),
   evidence: Schema.Array(GateEvidence),
-  recorded_at: Schema.String,
+  recorded_at: IsoTimestamp,
 });
 export type GateReceiptV2 = typeof GateReceiptV2.Type;
 
@@ -308,21 +392,21 @@ export type GateReceiptV3 = typeof GateReceiptV3.Type;
 /** The receipt every reader sees: v2 (v1 normalised to it) or a gateway-stamped v3, by `schema`. */
 export type GateReceipt = GateReceiptV2 | GateReceiptV3;
 
-const HashedFile = Schema.Struct({ path: Schema.String, sha256: Schema.String });
+const HashedFile = Schema.Struct({ path: Schema.String, sha256: Sha256Hex });
 
 export const GateReceiptV1 = Schema.Struct({
   schema: Schema.Literal(GATE_RECEIPT_SCHEMA_V1),
-  gate: Schema.String,
-  issue: Schema.String,
+  gate: GateName,
+  issue: IssueKey,
   verdict: GateVerdict,
   artifact: HashedFile,
   rubric_version: Schema.optionalKey(Schema.String),
   doctrine: Schema.optionalKey(HashedFile),
   user_impact: Schema.optionalKey(GateUserImpact),
   authorized: Schema.optionalKey(Schema.String),
-  actor: Schema.String,
+  actor: ReceiptActor,
   evidence: Schema.Array(Schema.String),
-  recorded_at: Schema.String,
+  recorded_at: IsoTimestamp,
 });
 export type GateReceiptV1 = typeof GateReceiptV1.Type;
 
@@ -361,57 +445,9 @@ export function decodePayload(version: "v1" | "v2", json: unknown): DecodedPaylo
   return v3._tag === "Success" ? { kind: "receipt", receipt: v3.success, version: "v2" } : { kind: "invalid" };
 }
 
-const ISO_TIMESTAMP_RE = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?(?:Z|([+-])(\d{2}):?(\d{2}))$/i;
 const RECEIPT_SCHEMA_LABEL = /^gate-receipt@[A-Za-z0-9._-]{1,32}$/;
 const KNOWN_RECEIPT_SCHEMAS: ReadonlySet<string> = new Set([GATE_RECEIPT_SCHEMA_V1, GATE_RECEIPT_SCHEMA, GATE_RECEIPT_SCHEMA_V3]);
 const MAX_GATE_LABEL_LEN = 64;
-
-function parseIsoParts(raw: string): { readonly ms: number; readonly ns: bigint } | null {
-  if (typeof raw !== "string" || raw.length > 64) return null;
-  const m = ISO_TIMESTAMP_RE.exec(raw);
-  if (m === null) return null;
-  const year = Number(m[1]);
-  const month = Number(m[2]);
-  const day = Number(m[3]);
-  const hour = Number(m[4]);
-  const minute = Number(m[5]);
-  const second = Number(m[6]);
-  const frac = m[7] ?? "";
-  const msPart = frac === "" ? 0 : Number(frac.slice(0, 3).padEnd(3, "0"));
-  const subMsNs = frac.length > 3 ? Number(frac.slice(3, 9).padEnd(6, "0")) : 0;
-  if (month < 1 || month > 12 || day < 1 || day > 31 || hour > 23 || minute > 59 || second > 59) return null;
-  const wallMs = Date.UTC(year, month - 1, day, hour, minute, second, msPart);
-  const check = new Date(wallMs);
-  if (check.getUTCFullYear() !== year || check.getUTCMonth() !== month - 1 || check.getUTCDate() !== day) return null;
-  let offsetMs = 0;
-  if (m[8] !== undefined) {
-    const offHour = Number(m[9]);
-    const offMin = Number(m[10]);
-    if (offHour > 23 || offMin > 59) return null;
-    const sign = m[8] === "+" ? 1 : -1;
-    offsetMs = sign * (offHour * 60 + offMin) * 60_000;
-  }
-  const utcMs = wallMs - offsetMs;
-  return { ms: utcMs, ns: BigInt(utcMs) * 1_000_000n + BigInt(subMsNs) };
-}
-
-/**
- * Parse an ISO-8601 timestamp with an explicit timezone (`Z` or `±HH:MM` / `±HHMM`) into UTC
- * epoch milliseconds, or `null` when malformed, timezone-less, or calendar-invalid (such as
- * Feb 30). Never falls back to host local time or JS engine quirks like `Date.parse("0")`.
- */
-export function parseTimestampMs(raw: string): number | null {
-  return parseIsoParts(raw)?.ms ?? null;
-}
-
-/**
- * Parse an ISO-8601 timestamp with an explicit timezone (`Z` or `±HH:MM` / `±HHMM`) into UTC
- * epoch nanoseconds (`bigint`), preserving sub-millisecond fractional digits up to 9 places
- * for exact chronological ordering, or `null` when invalid.
- */
-export function parseTimestampNs(raw: string): bigint | null {
-  return parseIsoParts(raw)?.ns ?? null;
-}
 
 /**
  * Whether an instant `at` falls at or after an org's `cutover` instant (strict explicit-timezone

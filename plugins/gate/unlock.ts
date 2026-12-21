@@ -103,7 +103,7 @@ import { effectiveClass, lowerImpactGrantGap } from "./floor";
 import { changedPaths, type CommitBound, commitBoundToHead, type Git, mergeBase, ok, originSlug, repoRoot, revParse, run, shellQuote, untrackedFiles } from "./git";
 import type { ChangeImpact, ChangeImpactRequest, GateReviews, ReceiptLink } from "./index";
 import { DOOR_SIGNOFF, doorRung } from "./ladder";
-import { type AnnouncedSurface, announcedHeads, announceUnlocked, assertOpenLedgerIntegrity, countUnlocked, type LockCheckSurface, lockState, monDd, UNLOCKED_GATES, type UnlockAction } from "./ledger";
+import { type AnnouncedSurface, announceUnlocked, assertOpenLedgerIntegrity, budgetSlotStatus, countUnlocked, type LockCheckSurface, lockState, matchingAnnouncements, monDd, UNLOCKED_GATES, type UnlockAction } from "./ledger";
 import { assertRegularGovernanceTree, changedBetween, classifyMonotone, type Dim, inSkillDir, isStrictlyTighterGovernance, named, readMonotoneSides, rowLine, type Signoff, uncovered } from "./monotone";
 import { issuesText, type MatchedSurface, matchSurfaces, surfacesInvalid, validateSurfacesYaml, vocabularyPath } from "./registry";
 
@@ -1187,21 +1187,21 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
       continue;
     }
     const budget = surface.change_budget ?? DEFAULT_CHANGE_BUDGET;
-    const spent = countUnlocked(ledger, ledgerReceipts, audit.at);
-    // This head's own announcement is this merge's spend: counted once, never as a second spend.
-    let own = 0;
-    for (const heads of announcedHeads(ledgerReceipts, ledger, input.action, input.issue, audit.at)) {
-      for (const h of heads) {
-        if ((await commitBoundToHead(g, top, h, head)).bound) {
-          own++;
-          break;
-        }
-      }
-    }
-    const due = spent - Math.min(own, 1);
+    // This head's own announcement holds a budget slot only if its earliest match ranks within `budget` by store order.
+    const ownMatches = await matchingAnnouncements(ledgerReceipts, UNLOCKED_GATES[input.action], input.issue, ledger, head, g, top, audit.at);
+    const own = ownMatches.length;
+    const slot = own > 0 ? budgetSlotStatus(ledger, ledgerReceipts, audit.at, budget, ownMatches) : undefined;
+    const spent = slot?.spent ?? countUnlocked(ledger, ledgerReceipts, audit.at);
     input.out(`@budget\t${spent}/${budget}\t${name}`);
     crossed.push({ name, ledger, budget, baselineAt: audit.at });
-    if (due >= budget) reasons.push(`${name}: change budget exhausted (${due} of ${budget} unlocked actions since the baseline on ${ledger})`);
+    if (own === 0) {
+      if (!(spent < budget)) {
+        reasons.push(`${name}: change budget exhausted (${spent} of ${budget} unlocked actions since the baseline on ${ledger})`);
+      }
+    } else if (!slot!.withinBudget) {
+      const rankNote = slot!.rank !== undefined ? `, ranked #${slot!.rank} by store order` : "";
+      reasons.push(`${name}: change budget exhausted (${spent} of ${budget} unlocked actions since the baseline on ${ledger}${rankNote})`);
+    }
     if (input.announce === undefined) {
       input.out(`@announce\t${own > 0 ? "present" : "missing"}\t${name}`);
       if (own === 0) {
@@ -1304,8 +1304,9 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
       for (const n of announced.names) reasons.push(`${n}: locked while the announcement was being recorded; ${recordedNote}`);
     } else {
       for (const s of announced.surfaces) {
+        const rankNote = s.rank !== undefined ? `, ranked #${s.rank} by store order` : "";
         reasons.push(
-          `${s.name}: change budget exhausted while the announcement was being recorded (${s.spent} of ${s.budget} unlocked actions since the baseline on ${s.ledger}); ${recordedNote}`,
+          `${s.name}: change budget exhausted while the announcement was being recorded (${s.spent} of ${s.budget} unlocked actions since the baseline on ${s.ledger}${rankNote}); ${recordedNote}`,
         );
       }
     }

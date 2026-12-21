@@ -126,7 +126,7 @@ export const GateReviewReportEvidence = Schema.Struct({
   name: Schema.optionalKey(Schema.String),
   report: GateReviewReportV1,
   body: Schema.optionalKey(Schema.String),
-  sha256: Schema.String,
+  sha256: Sha256Hex,
 });
 export type GateReviewReportEvidence = typeof GateReviewReportEvidence.Type;
 
