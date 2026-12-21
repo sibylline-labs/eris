@@ -14,6 +14,7 @@ import { getOnlyFetch, issueKeyFrom, type KeySource } from "../plugins/gate/ci";
 import { getOnlyEndpoint } from "../plugins/gate/ci-verb";
 import { GateFailure } from "../plugins/gate/failure";
 import { gateHandler } from "../plugins/gate/gate";
+import type { ChangeDoor, ChangeImpact, GateDefaults } from "../plugins/gate/index";
 import { classifyMonotone, type Dim, type MonotoneSide } from "../plugins/gate/monotone";
 import { validateSurfacesYaml } from "../plugins/gate/registry";
 import { CliExit } from "../src/cli/ts-verb";
@@ -224,7 +225,7 @@ interface Ran {
   err: string;
 }
 
-async function gateCi(cwd: string, ev: string): Promise<Ran> {
+async function gateCi(cwd: string, ev: string, extraDefaults: Partial<GateDefaults> = {}): Promise<Ran> {
   let out = "";
   let err = "";
   const ctx = {
@@ -235,7 +236,7 @@ async function gateCi(cwd: string, ev: string): Promise<Ran> {
     format: "text" as const,
   };
   try {
-    return { code: await gateHandler({ reviews: freshReviews }, { home, cwd, now: () => NOW, sleep: async () => {}, jitter: () => 0 })(["ci", "--event", ev], ctx), out, err };
+    return { code: await gateHandler({ reviews: freshReviews, ...extraDefaults }, { home, cwd, now: () => NOW, sleep: async () => {}, jitter: () => 0 })(["ci", "--event", ev], ctx), out, err };
   } catch (e) {
     if (e instanceof CliExit) return { code: e.code, out, err };
     throw e;
@@ -567,6 +568,94 @@ describe("eris gate ci: an untracked PR", () => {
     expect(wrongRepo.code).toBe(3);
     expect(wrongRepo.err).toContain("slug: gate-unlock-unresolved");
     expect(wrongRepo.err).toContain("does not match checkout origin");
+  });
+
+  // admits: integration: surfacesLeg on untracked PRs previously ignored baseReg linked entrypoints, allowing bot/untracked edits outside paths: that reach or alter a linked door to bypass gate-ci-bot-surface; spans real git diff, registry decode, verifiedHeadSha, and changeImpact seam.
+  it("checks linked entrypoints in surfacesLeg for untracked PRs and fails closed on reached/altered doors or unverified door facts", async () => {
+    /** When surfacesLeg skips readLinkedDoors, an untracked PR touching a file reached by a linked door or altering a linked door passes gate ci — observed via gate-ci-bot-surface and gate-unlock-unresolved across bot_allowlist and untracked_prs: allow/warn. */
+    const DOOR = "srn:door:shop-api/public";
+    const LINKED_REG = REGISTRY.replace("    change_budget: 2\n", `    change_budget: 2\n    entrypoints: [${DOOR}]\n`);
+    const doors =
+      (...ds: ChangeDoor[]) =>
+      async (): Promise<ChangeImpact> => ({ ingress: [], refusals: [], doors: ds });
+    const { d, head, base } = shop(
+      (dir) => write(dir, "src/other.ts", "updated outside auth paths\n"),
+      (dir) => write(dir, ".claude/surfaces.yml", LINKED_REG),
+    );
+    const botEv = event(head, base, { ref: "renovate/lib-2.x", title: "Update lib", login: "renovate[bot]" });
+
+    // 1. Reached linked door outside paths: fails gate-ci-bot-surface and prints @reach.
+    seen = [];
+    const reached = await gateCi(d, botEv, { changeImpact: doors({ id: DOOR, reaches: "srn:service:shop-db (src/other.ts)" }) });
+    expect(reached.code).toBe(3);
+    expect(reached.out).toContain(`@reach\tauth\t${DOOR}\tsrn:service:shop-db (src/other.ts)\n`);
+    expect(reached.out).toContain("@ci\tsurfaces\tfail\n");
+    expect(reached.err).toContain("slug: gate-ci-bot-surface");
+    expect(reached.err).toContain(DOOR);
+    expect([...new Set(seen.map((s) => s.method))]).toEqual(["GET"]);
+
+    // 2. Removed or altered linked door under untracked_prs: allow fails gate-ci-bot-surface and prints @entrypoint-changed.
+    settings = ci({ untracked_prs: "allow" });
+    const allowEv = event(head, base, { ref: "chore/tidy", title: "tidy", login: "alice" });
+    for (const change of ["removed", "changed"] as const) {
+      const altered = await gateCi(d, allowEv, { changeImpact: doors({ id: DOOR, change }) });
+      expect(altered.code, change).toBe(3);
+      expect(altered.out, change).toContain(`@entrypoint-changed\tauth\t${DOOR}\n`);
+      expect(altered.out, change).toContain("@ci\tsurfaces\tfail\n");
+      expect(altered.err, change).toContain("slug: gate-ci-bot-surface");
+    }
+
+    // 3. Missing changeImpact, null impact, dangling door, or checkout HEAD mismatch all fail closed (gate-unlock-unresolved).
+    const noReader = await gateCi(d, botEv);
+    expect(noReader.code).toBe(3);
+    expect(noReader.out).toContain("@ci\tsurfaces\tfail\n");
+    expect(noReader.err).toContain("slug: gate-unlock-unresolved");
+    expect(noReader.err).toContain("reads no door facts");
+
+    const nullImpact = await gateCi(d, botEv, { changeImpact: async () => null });
+    expect(nullImpact.code).toBe(3);
+    expect(nullImpact.err).toContain("slug: gate-unlock-unresolved");
+
+    const dangling = await gateCi(d, botEv, { changeImpact: doors({ id: "srn:door:shop-api/other" }) });
+    expect(dangling.code).toBe(3);
+    expect(dangling.err).toContain("slug: gate-unlock-unresolved");
+    expect(dangling.err).toContain("neither side of the change declares");
+
+    // 4. Positive control: unreached and unaltered linked door passes cleanly (both direct HEAD and GitHub-style merge commit).
+    settings = ci();
+    const clean = await gateCi(d, botEv, { changeImpact: doors({ id: DOOR }) });
+    expect(clean.code).toBe(0);
+    expect(clean.out).toContain("@ci\tsurfaces\tpass\n@ci\tmonotone\tpass\n");
+
+    // Checkout sitting on base (not PR head / merge commit) fails closed before trusting changeImpact.
+    git(d, "checkout", "-q", "main");
+    const staleHead = await gateCi(d, botEv, { changeImpact: doors({ id: DOOR }) });
+    expect(staleHead.code).toBe(3);
+    expect(staleHead.out).toContain("@ci\tsurfaces\tfail\n");
+    expect(staleHead.err).toContain("slug: gate-unlock-unresolved");
+    expect(staleHead.err).toContain("is not the checkout HEAD");
+
+    // 5. Untracked PR branched before `main` added a surface path or linked entrypoint is still blocked using base tip's registry.
+    const { d: movedDir, head: prHead } = shop((dir) => write(dir, "src/payments/client.ts", "export const p = 2;\n"));
+    git(movedDir, "checkout", "-q", "main");
+    const movedReg = REGISTRY.replace(
+      "    change_budget: 2\n",
+      `    change_budget: 2\n  payments:\n    paths:\n      - src/payments/**\n    entrypoints: [${DOOR}]\n`,
+    );
+    write(movedDir, ".claude/surfaces.yml", movedReg);
+    git(movedDir, "add", ".claude/surfaces.yml");
+    git(movedDir, "commit", "-q", "-m", "main adds payments surface and linked door");
+    const movedBase = git(movedDir, "rev-parse", "main");
+    // Simulate GitHub Actions merge commit of movedBase + prHead.
+    git(movedDir, "checkout", "-q", "--detach", movedBase);
+    git(movedDir, "merge", "-q", "--no-ff", "-m", "merge pr", prHead);
+    const movedEv = event(prHead, movedBase, { ref: "renovate/lib-2.x", title: "Update lib", login: "renovate[bot]" });
+    const movedBlocked = await gateCi(movedDir, movedEv, { changeImpact: doors({ id: DOOR, reaches: "srn:service:pay (src/payments/client.ts)" }) });
+    expect(movedBlocked.code).toBe(3);
+    expect(movedBlocked.out).toContain("@surface-path\tsrc/payments/client.ts\n");
+    expect(movedBlocked.out).toContain(`@reach\tpayments\t${DOOR}\tsrn:service:pay (src/payments/client.ts)\n`);
+    expect(movedBlocked.out).toContain("@ci\tsurfaces\tfail\n");
+    expect(movedBlocked.err).toContain("slug: gate-ci-bot-surface");
   });
 });
 

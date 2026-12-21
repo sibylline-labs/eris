@@ -53,10 +53,12 @@ export type GateFindingStatus = typeof GateFindingStatus.Type;
 const NonEmptyText = Schema.String.check(Schema.isPattern(/\S/));
 /** An integer ≥ 1 (a PR number, a line number). */
 const PositiveInt = Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(1));
+const GIT_SHA = /^[0-9a-f]{7,64}$/;
 /** A lowercase hex git object id, abbreviated (7) up to sha-256 (64). */
-const GitSha = Schema.String.check(Schema.isPattern(/^[0-9a-f]{7,64}$/));
+const GitSha = Schema.String.check(Schema.isPattern(GIT_SHA));
+const SHA256_HEX = /^[0-9a-f]{64}$/;
 /** A lowercase hex sha-256 digest. */
-const Sha256Hex = Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/));
+const Sha256Hex = Schema.String.check(Schema.isPattern(SHA256_HEX));
 /** An actor id (`act_<ULID>`) or a session, email or handle string: at least one visible non-format character. */
 const ReportActor = Schema.String.check(Schema.isPattern(/[^\s\p{Cf}\p{Cc}\u034F]/u));
 
@@ -207,11 +209,11 @@ export const effortMeets = (actual: GateReviewEffort, required: GateReviewEffort
   return a >= 0 && r >= 0 && a >= r;
 };
 
-/** Either sha may be an abbreviation (at least 7 hex chars) of the other. */
+/** Either sha may be an abbreviation (7–64 hex chars) of the other. */
 export function headMatches(reportHead: string, prHead: string): boolean {
   const r = reportHead.toLowerCase();
   const p = prHead.toLowerCase();
-  return r.length >= 7 && p.length >= 7 && (p === r || p.startsWith(r) || r.startsWith(p));
+  return GIT_SHA.test(r) && GIT_SHA.test(p) && (p === r || p.startsWith(r) || r.startsWith(p));
 }
 
 /** NFKC, all format/control characters dropped, trimmed, lower-cased, and `session:` whitespace canonicalised. */
@@ -721,15 +723,19 @@ export function deriveReviewPass(report: GateReviewReport, ctx: ReviewCheckConte
     const headLabel = ctx.headSource === "--head-sha" ? "PR head (--head-sha)" : ctx.headSource === "checkout HEAD" ? "checkout HEAD" : "PR head";
     return block("drift", "head-mismatch", `review-report target.head_sha ${short(report.target.head_sha)} does not match ${headLabel} ${short(ctx.headSha)}`);
   }
-  if (ctx.diffSha256 !== undefined && report.target.diff_sha256.toLowerCase() !== ctx.diffSha256.toLowerCase()) {
-    const src = ctx.diffSource ?? ctx.headSource;
-    const diffLabel =
-      src === "--diff-sha256" ? "PR diff (--diff-sha256)" : src === "--head-sha" ? "PR diff (--head-sha)" : src === "checkout HEAD" ? "checkout HEAD diff" : "PR diff";
-    if (ctx.diffSha256 === "") {
-      const missingSha = ctx.headSha !== undefined && ctx.headSha !== "" ? short(ctx.headSha) : short(report.target.head_sha);
-      return block("drift", "diff-mismatch", `review-report target.diff_sha256 ${short(report.target.diff_sha256)} does not match ${diffLabel} (commit ${missingSha} not in checkout)`);
+  if (ctx.diffSha256 !== undefined) {
+    const repDiff = report.target.diff_sha256.toLowerCase();
+    const ctxDiff = ctx.diffSha256.toLowerCase();
+    if (!SHA256_HEX.test(repDiff) || !SHA256_HEX.test(ctxDiff) || repDiff !== ctxDiff) {
+      const src = ctx.diffSource ?? ctx.headSource;
+      const diffLabel =
+        src === "--diff-sha256" ? "PR diff (--diff-sha256)" : src === "--head-sha" ? "PR diff (--head-sha)" : src === "checkout HEAD" ? "checkout HEAD diff" : "PR diff";
+      if (ctx.diffSha256 === "") {
+        const missingSha = ctx.headSha !== undefined && ctx.headSha !== "" ? short(ctx.headSha) : short(report.target.head_sha);
+        return block("drift", "diff-mismatch", `review-report target.diff_sha256 ${short(report.target.diff_sha256)} does not match ${diffLabel} (commit ${missingSha} not in checkout)`);
+      }
+      return block("drift", "diff-mismatch", `review-report target.diff_sha256 ${short(report.target.diff_sha256)} does not match ${diffLabel} ${short(ctx.diffSha256)}`);
     }
-    return block("drift", "diff-mismatch", `review-report target.diff_sha256 ${short(report.target.diff_sha256)} does not match ${diffLabel} ${short(ctx.diffSha256)}`);
   }
   return { pass: true, verdict: "PASS" };
 }

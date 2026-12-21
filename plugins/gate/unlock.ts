@@ -511,7 +511,7 @@ async function resolvePrHead(g: Git, top: string, pr: number): Promise<string> {
  * git's clean merge of the two. Any other sha refuses, so the bar is never judged at a head that is not
  * the one checked out.
  */
-async function verifiedHeadSha(g: Git, top: string, headSha: string, checkout: string, tip: string, pr?: number): Promise<string> {
+export async function verifiedHeadSha(g: Git, top: string, headSha: string, checkout: string, tip: string, pr?: number): Promise<string> {
   if (!SHA_40.test(headSha)) return unresolved(`head ${headSha}: not a full 40-hex commit sha`);
   const named = await revParse(g, headSha.toLowerCase(), top);
   if (named !== null && named === checkout) return named;
@@ -817,21 +817,20 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
   const fromHead = headRegistry === null ? [] : matchSurfaces(headRegistry, changed);
   const names = [...new Set([...fromBase, ...fromHead].map((s) => s.name))].sort();
   const governed = governancePaths(input.registry, [baseRegistry, headRegistry], changed);
-  const baseLinked = input.action === "merge" ? linkedDoors(baseRegistry) : new Map<string, string>();
+  const linked = input.action === "merge" ? linkedDoors(baseRegistry) : new Map<string, string>();
   const doorFacts = await readLinkedDoors(
-    baseLinked,
+    linked,
     input.changeImpact,
     { cwd: input.cwd, base: input.base, env: g.env },
     input.registry,
   );
   for (const r of doorFacts.reached) input.out(`@reach\t${r.surface}\t${r.door}\t${r.via}`);
-  // Surfaces a linked door reaches or whose linked door was removed/changed that no path crosses:
-  // they add a lock check and (on one-way) a bar, never a baseline or budget.
-  const changedDoorSurfaces = doorFacts.changed.flatMap((id) => {
-    const owner = baseLinked.get(id);
-    return owner === undefined ? [] : [owner];
-  });
-  const reachOnly = [...new Set([...doorFacts.reached.map((r) => r.surface), ...changedDoorSurfaces])].filter((s) => !names.includes(s)).sort();
+  // Surfaces a linked door crosses (reached, or removed/altered) that no path does: they add a bar and lock check, never a baseline or budget.
+  const doorSurfaces = [
+    ...doorFacts.reached.map((r) => r.surface),
+    ...doorFacts.changed.map((id) => linked.get(id)).filter((s): s is string => s !== undefined),
+  ];
+  const reachOnly = [...new Set(doorSurfaces)].filter((s) => !names.includes(s)).sort();
   const crossings = [...names, ...reachOnly];
   const origin = await originSlug(g, top);
   const never = hardRule(input.action, { target: input.target, effectKind: input.effectKind, origin });
@@ -1230,14 +1229,19 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
       const via = [
         ...new Set([
           ...doorFacts.reached.filter((r) => r.surface === name).map((r) => r.door),
-          ...doorFacts.changed.filter((id) => baseLinked.get(id) === name),
+          ...doorFacts.changed.filter((id) => linked.get(id) === name),
         ]),
-      ];
+      ].sort();
       const surface = asBar(name);
       const bar = unlockBar(surface, input.action, raise, unlockReviewGates({ ...reviewed, surfaces: [name] }));
       if (bar.unlisted) reasons.push(`${name}: reached through ${via.join(", ")}; one_way_unlock.${input.action} is not listed, so ${input.action} stays human-signed`);
       for (const gate of bar.gates) await judgeGate(name, surface, gate);
     }
+  }
+
+  // Fail closed if a one-way door with a bar somehow resolved zero crossed surfaces and no governance reason.
+  if (!twoWay && hasBar && crossings.length === 0 && !governanceHuman && reasons.length === 0) {
+    reasons.push(`one-way ${input.action} has no resolvable surface bar, so ${input.action} stays human-signed`);
   }
 
   // A surface whose governance config or vocabulary changed must also pass its lock check even when no path in it crossed.

@@ -21,12 +21,12 @@ import { readArgs, type VerbContext } from "../../src/cli/plugin";
 import { checkGates } from "./check";
 import { decideCi, decodeEvent, eventInvalid, getOnlyFetch, issueKeyFrom, issueMissing, postureFromBundle, type PullRequestEvent, untrackedSurface, type WriteRefusal, writeRefused } from "./ci";
 import { GateFailure, stop, unwrap } from "./failure";
-import { type Git, liveGit, memoReads, mergeBase, originSlug, repoRoot } from "./git";
+import { type Git, liveGit, memoReads, mergeBase, originSlug, repoRoot, revParse } from "./git";
 import plugin, { type GateDefaults } from "./index";
-import { changedBetween, judgeMonotone } from "./monotone";
+import { assertRegularGovernanceTree, changedBetween, judgeMonotone } from "./monotone";
 import { matchSurfaces, surfacesInvalid } from "./registry";
 import { type StoreOptions, storeEndpoint } from "./store";
-import { checkUnlock, humanSignoff, registryAt } from "./unlock";
+import { checkUnlock, humanSignoff, linkedDoors, type Reached, readLinkedDoors, registryAt, verifiedHeadSha } from "./unlock";
 
 /** What the verb takes from the caller in a test; the process's own when absent. */
 export interface CiDeps {
@@ -63,10 +63,11 @@ nothing is recorded. Prints '@policy\\t<bundle_sha>\\t<active posture>',
               carries 'door: merge'
   A PR with no key: an author on settings.ci.bot_allowlist, or untracked_prs
   warn (a WARN line) or allow, runs the surfaces and monotone legs, failing
-  (gate-ci-bot-surface) when its merge-base diff touches a registered surface
-  or the registry, and (gate-monotone-wider) when any monotone-governed file
-  (registry, vocabularies, review skills, or eris.yaml ratchets) widens;
-  untracked_prs block fails (gate-issue-missing).
+  (gate-ci-bot-surface) when its merge-base diff touches a registered surface,
+  the registry, or a linked external door (entrypoints:), and
+  (gate-monotone-wider) when any monotone-governed file (registry, vocabularies,
+  review skills, or eris.yaml ratchets) widens; untracked_prs block fails
+  (gate-issue-missing).
 
   --event      The pull_request event JSON (default $GITHUB_EVENT_PATH)
   --registry   The surfaces registry, repo-relative (default .claude/surfaces.yml)
@@ -92,29 +93,57 @@ export async function getOnlyEndpoint(o: Omit<StoreOptions, "fetch" | "policySha
   return { ep, held };
 }
 
-/** The surfaces leg: the PR's merge-base diff matched against the registry at its fork and at its head. */
-async function surfacesLeg(g: Git, cwd: string, registry: string, registryExplicit: boolean, ev: PullRequestEvent, out: (l: string) => void): Promise<void> {
+/** The surfaces leg: the PR's merge-base diff matched against the registry at its fork, base tip, and head, plus any external doors the base registry links. */
+async function surfacesLeg(
+  g: Git,
+  cwd: string,
+  registry: string,
+  registryExplicit: boolean,
+  ev: PullRequestEvent,
+  out: (l: string) => void,
+  changeImpact?: GateDefaults["changeImpact"],
+): Promise<void> {
   const unresolved = (what: string): never => stop({ slug: "gate-unlock-unresolved", what, fix: "Check out the PR with fetch-depth: 0 so its base and head commits are present.", docs: "docs/ERRORS.md#gate-unlock-unresolved", exit: 3 });
   const top = await repoRoot(g, cwd);
   if (top === null) return unresolved(`${cwd} is not inside a git checkout`);
   const { base, head } = ev.pull_request;
-  const fork = await mergeBase(g, top, base.sha, head.sha);
+  const tip = await revParse(g, base.sha, top);
+  if (tip === null) return unresolved(`base ${base.sha}: does not name a commit in this checkout`);
+  const fork = await mergeBase(g, top, tip, head.sha);
   if (fork === null) return unresolved(`no merge-base of base ${base.sha.slice(0, 12)} and head ${head.sha.slice(0, 12)} in this checkout`);
   // A commit range, never the worktree: a pull_request checkout is the merge commit.
   const changed = await changedBetween(g, top, fork, head.sha);
   if (changed === null) return unresolved("git could not list the PR's changes");
+  await assertRegularGovernanceTree(g, top, fork, "merge-base", registry, null);
+  if (tip !== fork) await assertRegularGovernanceTree(g, top, tip, "base", registry, null);
+  await assertRegularGovernanceTree(g, top, head.sha, "head", registry, null);
   const baseReg = await registryAt(g, top, fork, registry);
+  const tipReg = tip === fork ? baseReg : await registryAt(g, top, tip, registry);
   const headReg = await registryAt(g, top, head.sha, registry);
-  if (registryExplicit && baseReg === null && headReg === null) {
-    surfacesInvalid(registry, "does not exist at merge-base or head (explicit --registry must name a file)");
+  if (registryExplicit && baseReg === null && tipReg === null && headReg === null) {
+    surfacesInvalid(registry, "does not exist at merge-base, base, or head (explicit --registry must name a file)");
   }
-  const sides = [baseReg, headReg];
+  const sides = tip === fork ? [baseReg, headReg] : [baseReg, tipReg, headReg];
   const normRegistry = posix.normalize(registry);
   const hits = new Set(changed.filter((p) => p === normRegistry));
   for (const reg of sides) if (reg !== null) for (const s of matchSurfaces(reg, changed)) for (const f of s.matched_files) hits.add(f);
+  // Read linked doors from `tipReg` (current target base tip, matching `base: tip` passed to changeImpact),
+  // so an untracked PR branched before `main` linked a door cannot bypass `gate-ci-bot-surface`.
+  const linked = linkedDoors(tipReg);
+  let doorFacts: { readonly reached: Reached[]; readonly changed: string[] } = { reached: [], changed: [] };
+  if (linked.size > 0) {
+    const checkout = await revParse(g, "HEAD", top);
+    if (checkout === null) return unresolved("HEAD does not resolve");
+    await verifiedHeadSha(g, top, head.sha, checkout, tip);
+    doorFacts = await readLinkedDoors(linked, changeImpact, { cwd, base: tip, env: g.env }, registry);
+  }
   const sorted = [...hits].sort();
   for (const f of sorted) out(`@surface-path\t${f}`);
-  if (sorted.length > 0) untrackedSurface(ev.pull_request.user.login, sorted);
+  for (const r of doorFacts.reached) out(`@reach\t${r.surface}\t${r.door}\t${r.via}`);
+  for (const id of doorFacts.changed) out(`@entrypoint-changed\t${linked.get(id)!}\t${id}`);
+  if (sorted.length > 0 || doorFacts.reached.length > 0 || doorFacts.changed.length > 0) {
+    untrackedSurface(ev.pull_request.user.login, sorted, doorFacts);
+  }
 }
 
 type TicketedLeg = "profile" | "monotone" | "unlock";
@@ -172,7 +201,7 @@ export async function runCi(args: string[], ctx: VerbContext, defaults: GateDefa
   if (route.kind === "untracked") {
     if (route.warn !== null) warn(route.warn);
     const untrackedLegs: Record<"surfaces" | "monotone", () => Promise<unknown>> = {
-      surfaces: () => surfacesLeg(g, cwd, registry, registryExplicit, ev, out),
+      surfaces: () => surfacesLeg(g, cwd, registry, registryExplicit, ev, out, defaults.changeImpact),
       monotone: () =>
         judgeMonotone({
           cwd,
@@ -252,7 +281,7 @@ export async function runCi(args: string[], ctx: VerbContext, defaults: GateDefa
         head: { headSha: pr.head.sha, base: pr.base.sha, ...(repo !== undefined ? { repo } : {}) },
         now,
         ...(pr.number !== undefined || repo !== undefined
-          ? { asks: { ...(pr.number !== undefined ? { pr: pr.number } : {}), ...(repo !== undefined ? { repo } : {}) } }
+          ? { asks: { ...(pr.number !== undefined ? { pr: pr.number } : {}), ...(repo !== undefined ? { repo, repoTrusted: true } : {}) } }
           : {}),
       });
     },

@@ -102,10 +102,22 @@ export function issueMissing(ref: string, title: string): never {
   );
 }
 
-export function untrackedSurface(author: string, hits: readonly string[]): never {
+export interface UntrackedDoorHits {
+  readonly reached?: readonly { readonly surface: string; readonly door: string }[] | undefined;
+  readonly changed?: readonly string[] | undefined;
+}
+
+export function untrackedSurface(author: string, hits: readonly string[], doors: UntrackedDoorHits = {}): never {
+  const reached = doors.reached ?? [];
+  const changed = doors.changed ?? [];
+  const parts: string[] = [];
+  if (hits.length > 0) parts.push(`changes ${hits.length} path(s) on a registered surface or its registry: ${hits.join(", ")}`);
+  if (reached.length > 0) parts.push(`reaches ${reached.length} linked door(s): ${reached.map((r) => `${r.door} (${r.surface})`).join(", ")}`);
+  if (changed.length > 0) parts.push(`alters ${changed.length} linked door(s): ${changed.join(", ")}`);
+  const detail = parts.length > 0 ? parts.join("; ") : "touches a registered surface";
   return precondition(
     "gate-ci-bot-surface",
-    `the untracked PR by ${author} changes ${hits.length} path(s) on a registered surface or its registry: ${hits.join(", ")}`,
+    `the untracked PR by ${author} ${detail}`,
     "A surface change needs an issue: put its key in the PR title or branch so the ticketed legs (profile, monotone, unlock) run.",
   );
 }
