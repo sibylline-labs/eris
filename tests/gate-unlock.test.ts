@@ -934,8 +934,8 @@ describe("gate check --unlock", () => {
     expect(invDeploy.code).toBe(1);
     expect(invDeploy.err).toContain("slug: gate-usage");
 
-    // Padded, mixed-case, alternate-delimiter, camelCase, acronym+PascalCase, punctuation-only, and invisible-char effectKinds must fail closed.
-    for (const bad of [" table-drop ", "DROP-table", "drop_table", "db.truncate", "delete all", "wipeAll", "SQLDropTable", "DBDelete", "DROPTable", "---", "___", "\u200bdrop", "d\u200brop-table", "delete\ufeff"]) {
+    // Padded, mixed-case, alternate-delimiter, camelCase, acronym+PascalCase, punctuation-only, combining-mark, and invisible-char effectKinds must fail closed.
+    for (const bad of [" table-drop ", "DROP-table", "drop_table", "db.truncate", "delete all", "wipeAll", "SQLDropTable", "DBDelete", "DROPTable", "---", "___", "\u200bdrop", "d\u200brop-table", "delete\ufeff", "d\u0301rop-table", "de\u0301lete", "d\u00e9lete", "w\u0300ipeAll"]) {
       expect(hardRule("effect", { effectKind: bad, origin: "acme/widgets" }), JSON.stringify(bad)).not.toBeNull();
     }
     expect(hardRule("effect", { effectKind: " cache-warm ", origin: "acme/widgets" })).toBeNull();
@@ -1016,5 +1016,32 @@ describe("gate check --unlock", () => {
     expect(signed.code).toBe(0);
     expect(signed.out).toContain("@hard-rule\toverridden\tdata-destroying-effect\n");
     expect(signed.out).toContain("@unlock\thuman-signed\teffect\n");
+
+    // Surface-free deploy with no origin remote must still trigger foreign-deploy before not-needed.
+    store = {};
+    git(repo, ["remote", "remove", "origin"]);
+    const noOriginDeploy = await runGate(
+      ["check", "--issue", ISSUE, "--unlock", "deploy", "--base", baseSha, "--target", "acme/widgets", "--doctrine", doctrineFile],
+      {},
+      { cwd: repo },
+    );
+    expect(noOriginDeploy.code).toBe(3);
+    expect(noOriginDeploy.out).toContain("@unlock\tnever\tdeploy\n");
+    expect(noOriginDeploy.err).toContain("foreign-deploy");
+
+    // Repo WITH .claude/surfaces.yml whose diff touches no surface paths still enforces hardRule before not-needed.
+    const regRepo = makeRepoWithSurface("reg-surface-free-hard");
+    git(regRepo.repo, ["checkout", "-b", "docs-only", regRepo.baseSha]);
+    writeFileSync(join(regRepo.repo, "README.md"), "docs only\n");
+    git(regRepo.repo, ["add", "README.md"]);
+    git(regRepo.repo, ["commit", "-m", "docs only"]);
+    const regSurfaceFree = await runGate(
+      ["check", "--issue", ISSUE, "--unlock", "effect", "--base", regRepo.baseSha, "--effect-kind", "d\u0301rop-table", "--doctrine", regRepo.doctrineFile],
+      {},
+      { cwd: regRepo.repo },
+    );
+    expect(regSurfaceFree.code).toBe(3);
+    expect(regSurfaceFree.out).toContain("@unlock\tnever\teffect\n");
+    expect(regSurfaceFree.err).toContain("data-destroying-effect");
   });
 });

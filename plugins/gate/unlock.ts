@@ -313,8 +313,8 @@ export function unlockBar(
 /** Maximum allowed clock skew (5 min) when `audit.at` sits ahead of `now`; further future timestamps fail closed to `stale`. */
 const MAX_CLOCK_SKEW_MS = 300_000;
 
-/** Invisible format/control characters stripped before tokenizing an effect kind so embedded chars never split a destructive keyword. */
-const INVISIBLE_CHARS = /[\p{Cf}\p{Cc}\u034F]/gu;
+/** Invisible format/control characters and combining diacritical marks stripped after NFKD normalization so embedded chars never split a destructive keyword. */
+const EFFECT_STRIP_CHARS = /[\p{Cf}\p{Cc}\p{Mn}\u034F]/gu;
 
 /** The hard rule that keeps this action with a human whatever the evidence, or null. */
 export function hardRule(action: UnlockAction, facts: { readonly target?: string | undefined; readonly effectKind?: string | undefined; readonly origin: string | null }): string | null {
@@ -326,7 +326,7 @@ export function hardRule(action: UnlockAction, facts: { readonly target?: string
   }
   if (action === "effect") {
     const raw = facts.effectKind?.trim();
-    const cleaned = raw === undefined ? undefined : raw.normalize("NFKC").replace(INVISIBLE_CHARS, "").trim();
+    const cleaned = raw === undefined ? undefined : raw.normalize("NFKD").replace(EFFECT_STRIP_CHARS, "").trim();
     const tokens =
       cleaned === undefined
         ? []
@@ -642,11 +642,19 @@ async function judgeBarGate(
   return judged;
 }
 
-/** The issue's latest receipt for `gate` and, when it is a passing human-granted one, its artifact bytes. */
-export async function humanSignoff(input: Pick<UnlockInput, "ep" | "g" | "cwd" | "readRetry" | "reviews">, issue: string, gate: string): Promise<Signoff> {
+/** The issue's latest receipt for `gate` and, when it is a passing human-granted one (and head-bound when `head` is supplied), its artifact bytes. */
+export async function humanSignoff(
+  input: Pick<UnlockInput, "ep" | "g" | "cwd" | "readRetry" | "reviews"> & {
+    readonly head?: { readonly headSha: string; readonly base: string } | undefined;
+  },
+  issue: string,
+  gate: string,
+): Promise<Signoff> {
   const listing = unwrap(await retryRateLimited(() => listReceipts(input.ep, issue), input.readRetry));
   const l = latestByGate(issue, listing.receipts).get(gate);
   if (l === undefined) return { why: "missing" };
+  const atHead: CheckInput["head"] | undefined =
+    input.head === undefined ? undefined : { headSha: input.head.headSha, headSource: "--head-sha", base: input.head.base };
   const judged = await statusOf(
     {
       input: {
@@ -658,6 +666,7 @@ export async function humanSignoff(input: Pick<UnlockInput, "ep" | "g" | "cwd" |
         issueReceipts: receiptsOfListing(listing.receipts, issue),
         mandateActive: listing.mandateActive,
         proseCutoverAt: listing.proseCutoverAt,
+        ...(atHead !== undefined ? { head: atHead } : {}),
       },
       digests: new Map(),
       fresh: new Map(),
@@ -666,7 +675,14 @@ export async function humanSignoff(input: Pick<UnlockInput, "ep" | "g" | "cwd" |
     l,
     null,
   );
-  return { why: humanGrantGap(l, judged.status), bytes: judged.bytes };
+  let why = humanGrantGap(l, judged.status);
+  if (why === null && input.head !== undefined) {
+    const top = await repoRoot(input.g, input.cwd);
+    if (top === null) return { why: `stale-head (${input.cwd} is not inside a git checkout)` };
+    const b = await boundToHead(input.g, top, l.receipt.artifact, input.head.headSha);
+    if (!b.bound) why = `stale-head (${b.why})`;
+  }
+  return { why, bytes: why === null ? judged.bytes : undefined };
 }
 
 export async function checkUnlock(input: UnlockInput): Promise<Decision> {
@@ -878,11 +894,14 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
   }
 
   // A strictly-tighter governance-only diff crossing no surface or door owes no unlock bar unless a
-  // hard rule applies, doctrine cannot be read / has no active posture / holds two-way merges, or an affected surface is locked.
+  // hard rule applies, doctrine cannot be read / has validation problems / has no active posture / holds two-way merges, or an affected surface is locked.
+  const doctrineInvalid = input.doctrine.read !== null && input.doctrine.read.problems.length > 0;
   const governanceOnlyTighter = governed.length > 0 && crossings.length === 0 && doorFacts.changed.length === 0 && !governanceHuman;
   if (governanceOnlyTighter && never === null) {
     if (input.doctrine.read === null) {
       reasons.push(`doctrine ${input.doctrine.file} could not be read, so a governance diff stays human-signed`);
+    } else if (doctrineInvalid) {
+      reasons.push(`doctrine ${input.doctrine.file} has validation problems, so a governance diff stays human-signed`);
     } else if (posture === undefined) {
       reasons.push(`doctrine ${input.doctrine.file} has no active posture, so a governance diff stays human-signed`);
     } else if (posture.policy?.signoff?.["two-way"] === "human") {
@@ -947,6 +966,8 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
   if (twoWay) {
     if (input.doctrine.read === null) {
       reasons.push(`doctrine ${input.doctrine.file} could not be read, so a two-way merge stays human-signed`);
+    } else if (doctrineInvalid) {
+      reasons.push(`doctrine ${input.doctrine.file} has validation problems, so a two-way merge stays human-signed`);
     } else if (posture === undefined) {
       reasons.push(`doctrine ${input.doctrine.file} has no active posture, so a two-way merge stays human-signed`);
     } else if (posture.policy?.signoff?.["two-way"] === "human") {
@@ -955,8 +976,9 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
   }
   // The review bar's own switch: a two-way merge, strictly-tighter governance-only diff, or surface-free hard rule carries no bar.
   const hasBar = crossings.length > 0 || doorFacts.changed.length > 0 || governanceHuman;
-  if (!twoWay && hasBar && posture?.policy?.signoff?.unlock !== "on") {
-    reasons.push(`doctrine ${posture?.slug ?? "(none)"} does not set signoff.unlock: on`);
+  if (!twoWay && hasBar) {
+    if (doctrineInvalid) reasons.push(`doctrine ${input.doctrine.file} has validation problems, so ${input.action} stays human-signed`);
+    else if (posture?.policy?.signoff?.unlock !== "on") reasons.push(`doctrine ${posture?.slug ?? "(none)"} does not set signoff.unlock: on`);
   }
   let dispatch = false;
   let dispatchLinear = false;

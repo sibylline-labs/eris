@@ -60,7 +60,7 @@ export type CommitBound = {
     readonly bound: false;
     readonly why: string;
 };
-/** Whether commit `c` is `head`, or an ancestor of `head` with only `NOTE_PREFIX` paths changed since. */
+/** Whether commit `c` is `head`, or an ancestor of `head` with only `NOTE_PREFIX` paths changed since. Both must be full 40-hex SHAs. */
 export declare function commitBoundToHead(g: Git, top: string, c: string, head: string): Promise<CommitBound>;
 /** Single-word POSIX/ANSI-C shell escaping so printed commands copy cleanly even when paths hold spaces or control chars. */
 export declare function shellQuote(s: string): string;

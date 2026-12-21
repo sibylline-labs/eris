@@ -1164,7 +1164,12 @@ describe("checkUnlock merge: doors a surface links", () => {
     expect(nullDoc.stdout).toEndWith("@unlock\thuman\tmerge\n");
     expect(nullDoc.stderr).toContain("doctrine doctrine.md could not be read");
 
-    const noActive = await unlock(d, { issue: [df], doctrineText: "active: missing\n\n## bau\nDefault\n" });
+    const missingActive = await unlock(d, { issue: [df], doctrineText: "active: missing\n\n## bau\nDefault\n" });
+    expect(missingActive.rc).toBe(3);
+    expect(missingActive.stdout).toEndWith("@unlock\thuman\tmerge\n");
+    expect(missingActive.stderr).toContain("has validation problems");
+
+    const noActive = await unlock(d, { issue: [df], doctrineRead: { active: "missing", postures: [], problems: [] } });
     expect(noActive.rc).toBe(3);
     expect(noActive.stdout).toEndWith("@unlock\thuman\tmerge\n");
     expect(noActive.stderr).toContain("has no active posture");
@@ -1175,6 +1180,26 @@ describe("checkUnlock merge: doors a surface links", () => {
     expect(reachedNull.stdout).toContain("@lock\topen\tauth\n");
     expect(reachedNull.stdout).toEndWith("@unlock\thuman\tmerge\n");
     expect(reachedNull.stderr).toContain("doctrine doctrine.md could not be read");
+
+    // Malformed policy fence (read.problems.length > 0 while activePosture(read) is still defined with policy: null) must fail closed on two-way, governanceOnlyTighter, and one-way unlock.
+    const malformedDoc = "active: bau\n\n## bau\nBroken policy\n```yaml\npolicy:\n  signoff:\n    waive: true\n```\n";
+    const invalidTwoWay = await unlock(d, { issue: [df], doctrineText: malformedDoc });
+    expect(invalidTwoWay.rc).toBe(3);
+    expect(invalidTwoWay.stdout).toEndWith("@unlock\thuman\tmerge\n");
+    expect(invalidTwoWay.stderr).toContain("has validation problems");
+
+    const tightGov = shop(REGISTRY(), (dir) => {
+      write(dir, ".claude/surfaces.yml", REGISTRY().replace("      - src/auth/**\n", "      - src/auth/**\n      - src/gate-house/**\n"));
+    });
+    const invalidGov = await unlock(tightGov.d, { issue: [], doctrineText: malformedDoc });
+    expect(invalidGov.rc).toBe(3);
+    expect(invalidGov.stdout).toEndWith("@unlock\thuman\tmerge\n");
+    expect(invalidGov.stderr).toContain("has validation problems");
+
+    const noActiveGov = await unlock(tightGov.d, { issue: [], doctrineRead: { active: "missing", postures: [], problems: [] } });
+    expect(noActiveGov.rc).toBe(3);
+    expect(noActiveGov.stdout).toEndWith("@unlock\thuman\tmerge\n");
+    expect(noActiveGov.stderr).toContain("has no active posture");
   });
 });
 
@@ -1197,9 +1222,35 @@ describe("checkUnlock merge: head-binding of define-future, user_impact, and sur
     const fileImpact = await unlock(d, { issue: [fileReceipt("understand-scope", ISSUE, { user_impact: "U1" })] });
     expect({ rc: fileImpact.rc, door: fileImpact.stdout.split("\n")[0] }).toEqual({ rc: 3, door: "@door\tone-way\tuser-impact stale-head" });
 
-    // 4. BLOCKING user_impact at head cannot establish two-way.
+    // 4. BLOCKING or drifted user_impact at head cannot establish two-way.
     const blockingImpact = await unlock(d, { issue: [bound("understand-scope", head, ISSUE, { verdict: "BLOCKING", user_impact: "U0" })] });
     expect({ rc: blockingImpact.rc, door: blockingImpact.stdout.split("\n")[0] }).toEqual({ rc: 3, door: "@door\tone-way\tuser-impact stale-head" });
+    const driftedImpact = await unlock(d, {
+      issue: [
+        {
+          ...bound("understand-scope", head, ISSUE, { user_impact: "U0" }),
+          artifact: { _tag: "git", repo: "acme/shop", ref: "feat", commit: head, path: "review.md", sha256: sha256Hex("tampered") },
+        },
+      ],
+    });
+    expect({ rc: driftedImpact.rc, door: driftedImpact.stdout.split("\n")[0] }).toEqual({ rc: 3, door: "@door\tone-way\tuser-impact stale-head" });
+
+    // 4b. Symbolic refs ("HEAD") and short SHAs in artifact.commit must never bind in commitBoundToHead.
+    for (const sym of ["HEAD", head.slice(0, 12)]) {
+      const symDf = await unlock(d, { issue: [defineFuture(sym, ["door: two-way (+1 -0 ~0)"]), scoped("U1", head)] });
+      expect({ rc: symDf.rc, door: symDf.stdout.split("\n")[0] }, sym).toEqual({ rc: 3, door: "@door\tone-way\tdefine-future stale-head" });
+      const symImpact = await unlock(d, { issue: [scoped("U1", sym)] });
+      expect({ rc: symImpact.rc, door: symImpact.stdout.split("\n")[0] }, sym).toEqual({ rc: 3, door: "@door\tone-way\tuser-impact stale-head" });
+    }
+
+    // 4c. Valid SKIPPED define-future (even with a file artifact) defers cleanly to a head-bound user_impact receipt.
+    const skippedDf = fileReceipt("define-future", ISSUE, { verdict: "SKIPPED", authorized: "Pat asked: no graph delta", reason: "no graph estate here" });
+    const deferredTwoWay = await unlock(d, { issue: [skippedDf, scoped("U1", head)] });
+    expect({ rc: deferredTwoWay.rc, door: deferredTwoWay.stdout.split("\n")[0], last: deferredTwoWay.stdout.split("\n").at(-2) }).toEqual({
+      rc: 0,
+      door: `@door\ttwo-way\trung ${AUTO} (U1:auth)`,
+      last: "@unlock\tnot-needed\tmerge",
+    });
 
     // 5. Monotonic U2 guarding across commits: stale U2 at base cannot be lowered by ungranted or stale human-granted U0, only by a head-bound human-granted U0.
     const u2Floor = `active: strict\n\n## strict\nStrict U2\n- U2 stays held.\n\`\`\`yaml\npolicy:\n  signoff: { one-way: human, two-way: self }\n  ceilings:\n    U2: ${HUMAN_BEFORE}\n\`\`\`\n`;
@@ -1276,6 +1327,30 @@ describe("checkUnlock merge: head-binding of define-future, user_impact, and sur
     });
     expect(boundWiden.rc).toBe(3);
     expect(boundWiden.stderr).not.toContain("without a human surface-widen receipt covering them");
+
+    // A thoughts/-only commit after surface-widen keeps it bound to head.
+    write(widened.d, "thoughts/after-widen-note.md", "# note\n");
+    git(widened.d, "add", "thoughts/after-widen-note.md");
+    git(widened.d, "commit", "-q", "-m", "note after widen");
+    const noteAfterWiden = git(widened.d, "rev-parse", "HEAD");
+    const boundAfterNote = await unlock(widened.d, {
+      headSha: noteAfterWiden,
+      issue: [
+        {
+          schema: "gate-receipt@v2",
+          gate: "surface-widen",
+          issue: ISSUE,
+          verdict: "PASS",
+          authorized: "Pat asked: widen",
+          artifact: { _tag: "git", repo: "acme/shop", ref: "feat", commit: widenCommit, path: "thoughts/widen.md", sha256: sha256Hex(widenRow) },
+          actor: "op@example.com",
+          evidence: [],
+          recorded_at: "2026-11-20T08:00:00.000Z",
+        },
+      ],
+    });
+    expect(boundAfterNote.rc).toBe(3);
+    expect(boundAfterNote.stderr).not.toContain("without a human surface-widen receipt covering them");
 
     // A later code commit invalidates the earlier surface-widen receipt.
     write(widened.d, "src/other.ts", "changed after widen\n");
@@ -1372,5 +1447,55 @@ describe("unlockBar qualifier union and judgeGate compound qualifiers", () => {
       expect(r.stdout, badGate).toContain(`${badGate}\tunjudged\tPASS\n`);
       expect(r.stdout, badGate).toEndWith("@unlock\thuman\tmerge\n");
     }
+
+    // End-to-end: repo lists adversarial-review:low while posture raises adversarial-review:high and :clean; a low-effort or AMENDED report must fail closed, and a high-effort PASS unlocks.
+    const lowRepo = shop(REGISTRY().replace("merge: [adversarial-review]", "merge: [adversarial-review:low]"));
+    const lowOneWay = defineFuture(lowRepo.head, ["door: one-way (+0 -1 ~0)"], { authorized: "Pat asked: drop it" });
+    const raiseDoc = POSTURE("{ one-way: human, two-way: self, unlock: on, raise: { auth: { merge: [adversarial-review:high, adversarial-review:clean] } } }").replace(
+      "policy:\n",
+      "policy:\n  review: { mechanism: none, one-way: adversarial-review }\n",
+    );
+    const lowReport = reviewed(bound("adversarial-review", lowRepo.head), { dir: lowRepo.d, base: lowRepo.base, head: lowRepo.head, surface: "auth", effort: "low" });
+    const tooLow = await unlock(lowRepo.d, {
+      doctrineText: raiseDoc,
+      issue: [lowOneWay, lowReport, bound("posture-check", lowRepo.head)],
+      ledger: UNLOCKED(lowRepo.head).ledger,
+    });
+    expect(tooLow.rc).toBe(3);
+    expect(tooLow.stdout).toContain("adversarial-review:high\tblocking\tPASS\n");
+    expect(tooLow.stdout).toEndWith("@unlock\thuman\tmerge\n");
+
+    const amendedHigh = reviewed(bound("adversarial-review", lowRepo.head, ISSUE, { verdict: "AMENDED" }), {
+      dir: lowRepo.d,
+      base: lowRepo.base,
+      head: lowRepo.head,
+      surface: "auth",
+      effort: "high",
+    });
+    const notClean = await unlock(lowRepo.d, {
+      doctrineText: raiseDoc,
+      issue: [lowOneWay, amendedHigh, bound("posture-check", lowRepo.head)],
+      ledger: UNLOCKED(lowRepo.head).ledger,
+    });
+    expect(notClean.rc).toBe(3);
+    expect(notClean.stdout).toContain("adversarial-review:clean\tnot-clean\tAMENDED\n");
+    expect(notClean.stdout).toEndWith("@unlock\thuman\tmerge\n");
+
+    const passHigh = reviewed(bound("adversarial-review", lowRepo.head), {
+      dir: lowRepo.d,
+      base: lowRepo.base,
+      head: lowRepo.head,
+      surface: "auth",
+      effort: "high",
+    });
+    const unlockedHigh = await unlock(lowRepo.d, {
+      doctrineText: raiseDoc,
+      issue: [lowOneWay, passHigh, bound("posture-check", lowRepo.head)],
+      ledger: UNLOCKED(lowRepo.head).ledger,
+    });
+    expect(unlockedHigh.rc).toBe(0);
+    expect(unlockedHigh.stdout).toContain("adversarial-review:high\tpass\tPASS\n");
+    expect(unlockedHigh.stdout).toContain("adversarial-review:clean\tpass\tPASS\n");
+    expect(unlockedHigh.stdout).toEndWith("@unlock\tunlocked\tmerge\n");
   });
 });
