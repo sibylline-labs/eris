@@ -21,6 +21,7 @@ import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import { type ContractFailure, fail, type Outcome, succeed } from "./failure";
 import { doctrineShaped, repoGrantShaped } from "./grants";
 import type { GateActor, GateMandateStamp } from "./receipt";
+import { ROUTING_EFFORTS } from "./routing-schema";
 
 export const GATE_REVIEW_REPORT_SCHEMA = "review-report@1";
 /** The evidence `kind` a review report rides under. */
@@ -33,7 +34,7 @@ const ENDORSE_FINDING_VALUE = /^[A-Za-z0-9._:/-]+$/;
 const ENDORSE_BEARER_RE = /(?:mnd|mct)_/i;
 const ENDORSE_SCOPE_MAX_LENGTH = 512;
 
-export const GATE_REVIEW_EFFORTS = ["low", "medium", "high", "max"] as const;
+export const GATE_REVIEW_EFFORTS = ROUTING_EFFORTS;
 export const GateReviewEffort = Schema.Literals(GATE_REVIEW_EFFORTS);
 export type GateReviewEffort = typeof GateReviewEffort.Type;
 
@@ -59,7 +60,21 @@ const Sha256Hex = Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/));
 /** An actor id (`act_<ULID>`) or a session, email or handle string: at least one visible non-format character. */
 const ReportActor = Schema.String.check(Schema.isPattern(/[^\s\p{Cf}\p{Cc}\u034F]/u));
 
-const ReviewTarget = Schema.Struct({ repo: NonEmptyText, pr: PositiveInt, head_sha: GitSha, diff_sha256: Sha256Hex });
+/** A hosted `<owner>/<repo>` slug: two non-empty segments, no path traversal, whitespace, or leading `-`. */
+export const REVIEW_TARGET_REPO = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}\/[A-Za-z0-9._-]{1,100}$/;
+
+/** True when `repo` is a valid `<owner>/<repo>` slug (repo segment is not `.`, `..`, or leading `-`). */
+export function isValidTargetRepo(repo: string): boolean {
+  if (!REVIEW_TARGET_REPO.test(repo)) return false;
+  const name = repo.slice(repo.indexOf("/") + 1);
+  return name !== "." && name !== ".." && !name.startsWith("-");
+}
+
+const ReviewTargetRepo = Schema.String.check(
+  Schema.isPattern(REVIEW_TARGET_REPO, { expected: "a hosted repository slug <owner>/<repo>" }),
+).check(Schema.makeFilter(isValidTargetRepo, { expected: "a hosted repository slug <owner>/<repo> (repo segment not '.', '..' or leading '-')" }));
+
+const ReviewTarget = Schema.Struct({ repo: ReviewTargetRepo, pr: PositiveInt, head_sha: GitSha, diff_sha256: Sha256Hex });
 const ReviewSkillRef = Schema.Struct({ name: NonEmptyText, harness_sha: GitSha, sha256: Sha256Hex });
 const ReviewVocabularyRef = Schema.Struct({ path: NonEmptyText, sha256: Sha256Hex });
 
@@ -186,7 +201,11 @@ export function reviewReportDigest(report: GateReviewReport, body = ""): string 
 
 export const effortRank = (effort: GateReviewEffort): number => GATE_REVIEW_EFFORTS.indexOf(effort);
 
-export const effortMeets = (actual: GateReviewEffort, required: GateReviewEffort): boolean => effortRank(actual) >= effortRank(required);
+export const effortMeets = (actual: GateReviewEffort, required: GateReviewEffort): boolean => {
+  const a = effortRank(actual);
+  const r = effortRank(required);
+  return a >= 0 && r >= 0 && a >= r;
+};
 
 /** Either sha may be an abbreviation (at least 7 hex chars) of the other. */
 export function headMatches(reportHead: string, prHead: string): boolean {
@@ -473,13 +492,78 @@ export const countsOpen = (f: GateReviewFinding, report: GateReviewReport, known
 /** Heading pattern for a surface vocabulary (`## <PREFIX><n> — <name>`, `## <PREFIX><n>: <name>`) or reviewer checklist (`## Class <PREFIX><n> — <name>`). */
 export const CLASS_HEADING = /^##[ \t]+(?:Class[ \t]+)?([A-Z]+[0-9]+)(?:[ \t]+[—–-]|:)/;
 
+const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})(.*)$/;
+const SETEXT_UNDERLINE = /^ {0,3}(?:=+|-+)[ \t]*$/;
+const NON_SETEXT_PARA = /^(?:[ \t]*$| {4}|\t| {0,3}(?:#{1,6}(?:[ \t]|$)|(?:-[ \t]*){3,}$|(?:\*[ \t]*){3,}$|(?:_[ \t]*){3,}$))/;
+
+/** CommonMark §4.5 closing fence: 0–3 leading spaces, `>= minLen` copies of `char`, optional spaces/tabs only. */
+function isClosingFence(line: string, char: "`" | "~", minLen: number): boolean {
+  let i = 0;
+  while (i < line.length && i < 3 && line[i] === " ") i++;
+  let count = 0;
+  while (i < line.length && line[i] === char) {
+    count++;
+    i++;
+  }
+  if (count < minLen) return false;
+  while (i < line.length && (line[i] === " " || line[i] === "\t")) i++;
+  return i === line.length;
+}
+
+export interface FenceScan {
+  /** Lines outside CommonMark fenced code blocks, in document order. */
+  readonly outside: readonly string[];
+  /** Paragraph lines outside fences immediately underlined by a CommonMark §4.3 Setext H1/H2 (`===` / `---`). */
+  readonly setextHeadings: readonly string[];
+  /** True when the document ended while a fenced code block was still open. */
+  readonly unclosed: boolean;
+}
+
+/**
+ * Scans markdown lines outside CommonMark §4.5 fenced code blocks, tracking fence character
+ * (`` ` `` vs `~`), opening length (`>= 3`), 0–3 space indent, backtick info-string rules,
+ * closing-fence rules (`>=` opening length with no trailing non-whitespace), and CommonMark §4.3
+ * Setext H1/H2 headings.
+ */
+export function scanOutsideFences(markdown: string): FenceScan {
+  const outside: string[] = [];
+  const setextHeadings: string[] = [];
+  let fence: { readonly char: "`" | "~"; readonly len: number } | null = null;
+  let prevParagraph: string | null = null;
+  for (const line of markdown.split(/\r\n|\n|\r/)) {
+    if (fence === null) {
+      const open = FENCE_OPEN.exec(line);
+      if (open !== null) {
+        const seq = open[1]!;
+        const info = open[2]!;
+        const char = seq[0] as "`" | "~";
+        if (char === "~" || !info.includes("`")) {
+          fence = { char, len: seq.length };
+          prevParagraph = null;
+          continue;
+        }
+      }
+      outside.push(line);
+      if (prevParagraph !== null && SETEXT_UNDERLINE.test(line)) {
+        setextHeadings.push(prevParagraph);
+        prevParagraph = null;
+      } else if (NON_SETEXT_PARA.test(line)) {
+        prevParagraph = null;
+      } else {
+        prevParagraph = line;
+      }
+    } else if (isClosingFence(line, fence.char, fence.len)) {
+      fence = null;
+      prevParagraph = null;
+    }
+  }
+  return { outside, setextHeadings, unclosed: fence !== null };
+}
+
 /** The class IDs of a vocabulary or checklist, in order, duplicates kept; headings inside fenced blocks do not count. */
 export function classIds(markdown: string): string[] {
   const ids: string[] = [];
-  let fenced = false;
-  for (const line of markdown.split(/\r?\n/)) {
-    if (/^(```|~~~)/.test(line)) fenced = !fenced;
-    if (fenced) continue;
+  for (const line of scanOutsideFences(markdown).outside) {
     const m = CLASS_HEADING.exec(line);
     if (m) ids.push(m[1]!);
   }
@@ -542,6 +626,8 @@ export type ReviewDiffSource = "--diff-sha256" | "--head-sha" | "checkout HEAD";
 
 export interface ReviewCheckContext {
   readonly requiredEffort?: GateReviewEffort | undefined;
+  /** Expected `<owner>/<repo>` slug for `report.target.repo` (case-insensitive); mismatches fail closed as `repo-mismatch`. */
+  readonly expectedRepo?: string | undefined;
   readonly headSha?: string | undefined;
   readonly diffSha256?: string | undefined;
   /** The issue's known actors; absent, a raiser or endorser other than the report's reviewer counts for nothing. */
@@ -558,7 +644,7 @@ export interface ReviewCheckContext {
   readonly diffSource?: ReviewDiffSource | undefined;
 }
 
-export type ReviewFailReason = "open-findings" | "self-refuted" | "not-independent" | "not-fresh" | "missing-classes" | "insufficient-effort" | "head-mismatch" | "diff-mismatch";
+export type ReviewFailReason = "open-findings" | "self-refuted" | "not-independent" | "not-fresh" | "missing-classes" | "insufficient-effort" | "repo-mismatch" | "head-mismatch" | "diff-mismatch";
 
 export type DerivedReviewPass =
   | { readonly pass: true; readonly verdict: "PASS" }
@@ -617,6 +703,19 @@ export function deriveReviewPass(report: GateReviewReport, ctx: ReviewCheckConte
   }
   if (ctx.requiredEffort !== undefined && !effortMeets(report.effort, ctx.requiredEffort)) {
     return block("blocking", "insufficient-effort", `review-report effort ${report.effort} is below required ${ctx.requiredEffort}`);
+  }
+  if (!isValidTargetRepo(report.target.repo)) {
+    const label = report.target.repo.replace(/\s+/g, " ").trim();
+    return block("blocking", "repo-mismatch", `review-report target.repo ${label || "(blank)"} is not a valid <owner>/<repo> slug`);
+  }
+  if (ctx.expectedRepo !== undefined) {
+    if (!isValidTargetRepo(ctx.expectedRepo)) {
+      const label = ctx.expectedRepo.replace(/\s+/g, " ").trim();
+      return block("blocking", "repo-mismatch", `expected repo ${label || "(blank)"} is not a valid <owner>/<repo> slug`);
+    }
+    if (report.target.repo.toLowerCase() !== ctx.expectedRepo.toLowerCase()) {
+      return block("blocking", "repo-mismatch", `review-report target.repo ${report.target.repo} does not match expected repo ${ctx.expectedRepo}`);
+    }
   }
   if (ctx.headSha !== undefined && !headMatches(report.target.head_sha, ctx.headSha)) {
     const headLabel = ctx.headSource === "--head-sha" ? "PR head (--head-sha)" : ctx.headSource === "checkout HEAD" ? "checkout HEAD" : "PR head";

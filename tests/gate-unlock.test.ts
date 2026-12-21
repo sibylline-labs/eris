@@ -9,9 +9,10 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, setDefaultTimeou
 import { spawnSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { sha256Hex, validateSurfacesYaml } from "eris/gates-contract";
+import { gatesEndpoint, sha256Hex, validateSurfacesYaml } from "eris/gates-contract";
 import { CliExit, type GateDefaults, type GateDeps, gateHandler } from "eris/sdk";
-import { commentIdFor } from "../plugins/gate/ledger";
+import { liveGit } from "../plugins/gate/git";
+import { announcedHeads, announceUnlocked, commentIdFor, countUnlocked } from "../plugins/gate/ledger";
 import { surfaceHandler } from "../plugins/gate/surface-verb";
 import { hardRule, ttlMs } from "../plugins/gate/unlock";
 
@@ -345,6 +346,141 @@ describe("gate check --unlock", () => {
     expect(racing.code).toBe(3);
     expect(racing.err).toContain("locked while the announcement was being recorded; nothing was recorded");
     expect(store[LEDGER]!.filter((r) => r.payload.gate === "unlocked-merge").length).toBe(0);
+
+    // Mid-flight budget exhaustion test: budget has 1/2 spent at checkUnlock read, then reaches 2/2 before announceUnlocked's pre-write re-read -> refuses with zero writes.
+    store = {};
+    clock = 0;
+    seedReceipt(LEDGER, "audit-surfaces", f.regArtifact);
+    seedReceipt(ISSUE, "posture-check", f.loginArtifact);
+    const otherHead1 = "1".repeat(40);
+    const otherHead2 = "2".repeat(40);
+    const annText = (iss: string, sha: string) => `unlocked one-way: merge\nsurface: auth\nissue: ${iss} head: ${sha}`;
+    seedReceipt(LEDGER, "unlocked-merge", f.regArtifact, {
+      evidence: [{ kind: "text", content: annText("ABC-1", otherHead1), sha256: sha256Hex(annText("ABC-1", otherHead1)) }],
+    });
+    let budgetReads = 0;
+    onReceiptRead = (issue) => {
+      if (issue === LEDGER) {
+        budgetReads++;
+        // First read is checkUnlock's open/budget read (1/2); second read is announceUnlocked's pre-write re-read (now 2/2).
+        if (budgetReads === 2) {
+          seedReceipt(LEDGER, "unlocked-merge", f.regArtifact, {
+            evidence: [{ kind: "text", content: annText("ABC-2", otherHead2), sha256: sha256Hex(annText("ABC-2", otherHead2)) }],
+          });
+        }
+      }
+    };
+    const exhausted = await runGate(
+      ["check", "--issue", ISSUE, "--unlock", "merge", "--base", f.baseSha, "--announce", "--doctrine", f.doctrineFile],
+      {},
+      { cwd: f.repo },
+    );
+    onReceiptRead = undefined;
+    expect(exhausted.code).toBe(3);
+    expect(exhausted.err).toContain("change budget exhausted while the announcement was being recorded (2 of 2");
+    expect(store[LEDGER]!.filter((r) => r.payload.gate === "unlocked-merge").length).toBe(2);
+
+    // Idempotent retry at exact budget cap (2/2, where this head is already announced with an UPPERCASE 40-hex SHA) still unlocks and writes nothing extra.
+    store = {};
+    clock = 0;
+    seedReceipt(LEDGER, "audit-surfaces", f.regArtifact);
+    const upperBaseline = store[LEDGER]![0]!.created_at;
+    seedReceipt(ISSUE, "posture-check", f.loginArtifact);
+    seedReceipt(LEDGER, "unlocked-merge", f.regArtifact, {
+      evidence: [{ kind: "text", content: annText("ABC-1", otherHead1), sha256: sha256Hex(annText("ABC-1", otherHead1)) }],
+    });
+    const upperSelfText = annText(ISSUE, f.headSha.toUpperCase());
+    seedReceipt(LEDGER, "unlocked-merge", f.regArtifact, {
+      evidence: [{ kind: "text", content: upperSelfText, sha256: sha256Hex(upperSelfText) }],
+    });
+    expect(
+      announcedHeads(
+        store[LEDGER]!.map((r) => ({ id: r.comment_id, createdAt: r.created_at, version: r.marker_version, payload: r.payload })),
+        LEDGER,
+        "merge",
+        ISSUE,
+        upperBaseline,
+      ),
+    ).toEqual([[f.headSha.toLowerCase()]]);
+    const retryAtCap = await runGate(
+      ["check", "--issue", ISSUE, "--unlock", "merge", "--base", f.baseSha, "--head-sha", f.headSha.toUpperCase(), "--announce", "--doctrine", f.doctrineFile],
+      {},
+      { cwd: f.repo },
+    );
+    expect(retryAtCap.code).toBe(0);
+    expect(retryAtCap.out).toContain("@announce\talready\tauth\n");
+    expect(retryAtCap.out).toContain("@unlock\tunlocked\tmerge\n");
+    expect(store[LEDGER]!.filter((r) => r.payload.gate === "unlocked-merge").length).toBe(2);
+
+    // Two surfaces sharing one ledger in announceUnlocked refresh listings after the first write so the second reads `already` (1 write total, lowercase SHA normalized).
+    store = {};
+    clock = 0;
+    seedReceipt(LEDGER, "audit-surfaces", f.regArtifact);
+    const sharedBaseline = store[LEDGER]![0]!.created_at;
+    const ep = gatesEndpoint(`http://127.0.0.1:${server.port}`, LOGIN);
+    expect(ep.ok).toBe(true);
+    if (ep.ok) {
+      const linesOut: string[] = [];
+      const sharedRes = await announceUnlocked({
+        ep: ep.value,
+        action: "merge",
+        issue: ISSUE,
+        head: f.headSha.toUpperCase(),
+        surfaces: [
+          { name: "auth", ledger: LEDGER, budget: 2, baselineAt: sharedBaseline },
+          { name: "auth-extra", ledger: LEDGER, budget: 2, baselineAt: sharedBaseline },
+        ],
+        bar: [],
+        posture: "auto@test",
+        registryFile: join(f.repo, ".claude", "surfaces.yml"),
+        actor: "session:announcer",
+        cwd: f.repo,
+        top: f.repo,
+        g: liveGit({ PATH: process.env.PATH, HOME: home, GIT_CEILING_DIRECTORIES: sandbox }),
+        now: new Date("2026-11-17T12:00:00.000Z"),
+        readRetry: { delaysMs: [], maxWaitMs: 0, sleep: async () => {}, jitter: () => 0 },
+        writeRetry: { delaysMs: [], maxWaitMs: 0, sleep: async () => {}, jitter: () => 0 },
+        out: (l) => linesOut.push(l),
+        warn: () => {},
+      });
+      expect(sharedRes).toEqual({ kind: "recorded" });
+      expect(linesOut).toContain("@announce\trecorded\tauth");
+      expect(linesOut).toContain("@announce\talready\tauth-extra");
+      const sharedWrites = store[LEDGER]!.filter((r) => r.payload.gate === "unlocked-merge");
+      expect(sharedWrites.length).toBe(1);
+      expect(sharedWrites[0]!.comment_id).toBe(commentIdFor(`${LEDGER}|merge|${f.headSha.toLowerCase()}|${sharedBaseline}`));
+
+      // Programmatic non-40-hex head in announceUnlocked fails closed before writing, and countUnlocked counts undecodable raw unlocked-* rows fail-closed.
+      await expect(
+        announceUnlocked({
+          ep: ep.value,
+          action: "merge",
+          issue: ISSUE,
+          head: "HEAD",
+          surfaces: [{ name: "auth", ledger: LEDGER, budget: 2, baselineAt: sharedBaseline }],
+          bar: [],
+          posture: "auto@test",
+          registryFile: join(f.repo, ".claude", "surfaces.yml"),
+          actor: "session:announcer",
+          cwd: f.repo,
+          top: f.repo,
+          g: liveGit({ PATH: process.env.PATH, HOME: home, GIT_CEILING_DIRECTORIES: sandbox }),
+          now: new Date("2026-11-17T12:00:00.000Z"),
+          readRetry: { delaysMs: [], maxWaitMs: 0, sleep: async () => {}, jitter: () => 0 },
+          writeRetry: { delaysMs: [], maxWaitMs: 0, sleep: async () => {}, jitter: () => 0 },
+          out: () => {},
+          warn: () => {},
+        }),
+      ).rejects.toThrow("not a full 40-hex commit sha");
+      expect(store[LEDGER]!.filter((r) => r.payload.gate === "unlocked-merge").length).toBe(1);
+      expect(
+        countUnlocked(
+          LEDGER,
+          [{ id: "c-bad-v4", createdAt: "2026-11-17T12:01:00.000Z", version: "v2", payload: { schema: "gate-receipt@v4", gate: "unlocked-merge", issue: LEDGER } }],
+          sharedBaseline,
+        ),
+      ).toBe(1);
+    }
   });
 
   // admits: non-canonical class_taxonomy spellings bypass path matching and fail git show; schema decode must reject them before any unlock or lint run.

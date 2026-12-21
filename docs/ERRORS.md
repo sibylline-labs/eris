@@ -1994,7 +1994,7 @@ untracked PRs sets `untracked_prs` to `warn` or `allow` in its Gates settings
 
 ### gate-ci-bot-surface
 
-`eris gate ci` ran the surfaces leg for an untracked pull request (no issue key, and an allowlisted
+`eris gate ci` ran the surfaces and monotone legs for an untracked pull request (no issue key, and an allowlisted
 bot author or `untracked_prs: warn|allow`), and the PR's merge-base diff changes a path on a
 registered surface, at the fork's registry or the head's, or the registry itself; the
 `@surface-path` rows name each. A surface change needs an issue so the ticketed legs (profile,

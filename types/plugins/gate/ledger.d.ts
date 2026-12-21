@@ -31,7 +31,7 @@ export interface LockState {
 export declare function lockState(ledger: string, receipts: ReadonlyArray<ListedReceipt>): LockState;
 /** `Nov-09` (this year) or `Nov-09-2025`, the form a human reads a date in. */
 export declare function monDd(iso: string, now: Date): string;
-/** `unlocked-<action>` receipts on the ledger created after the baseline: the budget spent (unparseable timestamps fail closed by counting). */
+/** `unlocked-<action>` receipts on the ledger created after the baseline: the budget spent (unparseable timestamps and undecodable `unlocked-*` rows fail closed by counting). */
 export declare function countUnlocked(ledger: string, receipts: ReadonlyArray<ListedReceipt>, since: string): number;
 /** `issue`'s `unlocked-<action>` announcements on `ledger` created after `since`, one entry of heads per receipt. */
 export declare function announcedHeads(receipts: ReadonlyArray<ListedReceipt>, ledger: string, action: UnlockAction, issue: string, since: string): string[][];
@@ -72,15 +72,29 @@ export interface AnnounceInput {
     readonly out: (line: string) => void;
     readonly warn: (line: string) => void;
 }
+export interface BudgetExhaustedSurface {
+    readonly name: string;
+    readonly ledger: string;
+    readonly spent: number;
+    readonly budget: number;
+}
 export type Announced = {
     readonly kind: "recorded";
 } | {
     readonly kind: "locked";
     readonly names: ReadonlyArray<string>;
+    readonly partial?: true | undefined;
+} | {
+    readonly kind: "budget-exhausted";
+    readonly surfaces: ReadonlyArray<BudgetExhaustedSurface>;
+    readonly partial?: true | undefined;
 };
 /**
- * Records the announcement of an unlocked action. A lock recorded since the decision was read turns
- * it back into a refusal before anything is written (`locked`). After each ledger record the budget
- * is recounted: an overshoot (two checks both read n < budget) is warned, not undone.
+ * Records the announcement of an unlocked action. Re-reads each distinct ledger before writing:
+ * a lock recorded since the decision was read turns it into `locked`, undecodable structured rows
+ * on open ledgers fail closed (`gate-contract-mismatch`), and a change budget exhausted on any
+ * unannounced surface turns it into `budget-exhausted` before anything is written. After each
+ * ledger write the cached listing is refreshed so surfaces sharing a ledger never act on stale
+ * data, and a concurrent overshoot is still warned.
  */
 export declare function announceUnlocked(input: AnnounceInput): Promise<Announced>;

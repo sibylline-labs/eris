@@ -79,6 +79,7 @@ import {
   isGateMediaEvidence,
   isGateReviewReportEvidence,
   isHumanGrant,
+  isValidTargetRepo,
   type ListedReceipt,
   listAsks,
   listReceipts,
@@ -175,9 +176,10 @@ export interface CheckInput {
   readonly reviewSkills?: ReadonlyArray<string> | undefined;
   /** Minimum effort required of `review-report@1` evidence (`--effort`). */
   readonly requiredEffort?: GateReviewEffort | undefined;
-  /** Explicit PR head / diff sha256 to check `review-report@1` targets against (`--head-sha` / `--diff-sha256`). */
+  /** Explicit PR head / diff sha256 (and expected `<owner>/<repo>` slug) to check `review-report@1` targets against. */
   readonly head?:
     | {
+        readonly repo?: string | undefined;
         readonly headSha?: string | undefined;
         readonly headSource?: ReviewHeadSource | undefined;
         readonly diffSha256?: string | undefined;
@@ -460,6 +462,19 @@ async function judge(c: Checking, latest: Latest | undefined, doctrine: Doctrine
     }
     const unbound = reviewReceiptBindingFailure(e.report, r);
     if (unbound !== null) return { status: "blocking", why: unbound };
+    if (!isValidTargetRepo(e.report.target.repo)) {
+      const label = e.report.target.repo.replace(/\s+/g, " ").trim();
+      return { status: "blocking", why: `review-report target.repo ${label || "(blank)"} is not a valid <owner>/<repo> slug` };
+    }
+    if (c.input.head?.repo !== undefined) {
+      if (!isValidTargetRepo(c.input.head.repo)) {
+        const label = c.input.head.repo.replace(/\s+/g, " ").trim();
+        return { status: "blocking", why: `expected repo ${label || "(blank)"} is not a valid <owner>/<repo> slug` };
+      }
+      if (e.report.target.repo.toLowerCase() !== c.input.head.repo.toLowerCase()) {
+        return { status: "blocking", why: `review-report target.repo ${e.report.target.repo} does not match expected repo ${c.input.head.repo}` };
+      }
+    }
     const resolved = await resolveTargetHead(c.input.g, c.input.cwd, e.report.target.repo, c.input.head?.base, c.input.head?.headSha, e.report.target.head_sha, e.report.target.pr);
     const headSha = resolved?.headSha ?? c.input.head?.headSha;
     const diffSha256 = c.input.head?.diffSha256 ?? resolved?.diffSha256;
@@ -481,6 +496,7 @@ async function judge(c: Checking, latest: Latest | undefined, doctrine: Doctrine
         : (c.input.reviewSkills ?? registeredSkills);
     const derived = deriveReviewPass(e.report, {
       requiredEffort: c.input.requiredEffort,
+      expectedRepo: c.input.head?.repo,
       headSha,
       headSource,
       diffSha256,
@@ -491,6 +507,7 @@ async function judge(c: Checking, latest: Latest | undefined, doctrine: Doctrine
       known: knownActors(c.input.issue, r.gate, c.input.issueReceipts ?? [], undefined, {
         reviewSkills: allowedSkills,
         requiredEffort: c.input.requiredEffort,
+        expectedRepo: c.input.head?.repo,
         humanGrantAllowed,
       }),
     });

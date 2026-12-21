@@ -486,7 +486,7 @@ describe("eris gate ci: an untracked PR", () => {
 
     settings = ci({ untracked_prs: "warn" });
     const warned = await gateCi(d, ev);
-    expect({ code: warned.code, out: warned.out }).toEqual({ code: 0, out: `${await policyRow()}@issue\t-\tnone\n@ci\tsurfaces\tpass\n` });
+    expect({ code: warned.code, out: warned.out }).toEqual({ code: 0, out: `${await policyRow()}@issue\t-\tnone\n@ci\tsurfaces\tpass\n@ci\tmonotone\tpass\n` });
     expect(warned.err).toContain("WARN gate ci: the PR names no issue key");
   });
 
@@ -494,8 +494,76 @@ describe("eris gate ci: an untracked PR", () => {
   it("fails an allowlisted bot's PR that touches a registered surface (gate-ci-bot-surface), naming each path", async () => {
     const { d, head, base } = shop();
     const r = await gateCi(d, event(head, base, { ref: "renovate/lib-2.x", title: "Update lib", login: "renovate[bot]" }));
-    expect({ code: r.code, out: r.out }).toEqual({ code: 3, out: `${await policyRow()}@issue\t-\tnone\n@surface-path\tsrc/auth/login.ts\n` });
+    expect({ code: r.code, out: r.out }).toEqual({ code: 3, out: `${await policyRow()}@issue\t-\tnone\n@surface-path\tsrc/auth/login.ts\n@ci\tsurfaces\tfail\n@ci\tmonotone\tpass\n` });
     expect(r.err).toContain("slug: gate-ci-bot-surface");
+  });
+
+  // admits: integration: untracked PRs (bot_allowlist and untracked_prs: warn|allow) must run the monotone leg with no surface-widen waiver, failing closed on widened ratchets, vocabularies, and review skills while allowing clean ratchet tightening.
+  it("runs monotone on untracked PRs (bot, warn, allow) and blocks widened ratchets, vocabularies, and review skills", async () => {
+    const frozen = (lines: number) => `${JSON.stringify({ baseline: { "src/big.ts": { lines } } })}\n`;
+
+    // 1. Allowlisted bot raising an eris.yaml ratchet fails gate-monotone-wider (GET-only).
+    const ratchetWiden = shop(
+      (dir) => write(dir, "scripts/size.frozen.json", frozen(1200)),
+      (dir) => {
+        write(dir, "eris.yaml", "service: shop\nratchets:\n  - scripts/size.frozen.json\n");
+        write(dir, "scripts/size.frozen.json", frozen(1100));
+      },
+    );
+    seen = [];
+    const botRatchet = await gateCi(ratchetWiden.d, event(ratchetWiden.head, ratchetWiden.base, { ref: "renovate/lib-2.x", title: "Update lib", login: "renovate[bot]" }));
+    expect(botRatchet.code).toBe(3);
+    expect(botRatchet.out).toContain("@ci\tsurfaces\tpass\n");
+    expect(botRatchet.out).toContain("@monotone\tratchet\tscripts/size.frozen.json#/baseline/src~1big.ts/lines\tvalue\twider\t1100 -> 1200\n@ci\tmonotone\tfail\n");
+    expect(botRatchet.err).toContain("slug: gate-monotone-wider");
+    expect([...new Set(seen.map((s) => s.method))]).toEqual(["GET"]);
+
+    // 2. Untracked PR under untracked_prs: allow editing a surface vocabulary non-monotonically fails gate-monotone-wider.
+    settings = ci({ untracked_prs: "allow" });
+    const vocabWiden = shop(
+      (dir) => write(dir, "thoughts/vocabulary/auth.md", "## AU1 — Altered\nWeakened.\n"),
+      (dir) => write(dir, "thoughts/vocabulary/auth.md", "## AU1 — Original\nStrict.\n"),
+    );
+    const allowVocab = await gateCi(vocabWiden.d, event(vocabWiden.head, vocabWiden.base, { ref: "chore/docs", title: "tidy docs", login: "alice" }));
+    expect(allowVocab.code).toBe(3);
+    expect(allowVocab.out).toContain("@monotone\tvocabulary\tthoughts/vocabulary/auth.md\tclasses\twider\t");
+    expect(allowVocab.out).toContain("@ci\tmonotone\tfail\n");
+    expect(allowVocab.err).toContain("slug: gate-monotone-wider");
+
+    // 3. Untracked PR under untracked_prs: warn editing a registered review skill fails gate-monotone-wider.
+    settings = ci({ untracked_prs: "warn" });
+    const skillEdit = shop(
+      (dir) => write(dir, "skills/code-quality-review/SKILL.md", "# tampered\n"),
+      (dir) => {
+        write(dir, "skills/code-quality-review/SKILL.md", "# review\n");
+        write(dir, "skills/code-quality-review/references/classes.md", "## C1 — Check\n");
+      },
+    );
+    const warnSkill = await gateCi(skillEdit.d, event(skillEdit.head, skillEdit.base, { ref: "chore/skill", title: "edit skill", login: "alice" }));
+    expect(warnSkill.code).toBe(3);
+    expect(warnSkill.out).toContain("@monotone\treview-skill\tcode-quality-review\tfile\twider\tSKILL.md changed");
+    expect(warnSkill.out).toContain("@ci\tmonotone\tfail\n");
+    expect(warnSkill.err).toContain("slug: gate-monotone-wider");
+
+    // 4. Positive control: an untracked bot PR that tightens a ratchet passes both surfaces and monotone.
+    settings = ci();
+    const ratchetTighten = shop(
+      (dir) => write(dir, "scripts/size.frozen.json", frozen(900)),
+      (dir) => {
+        write(dir, "eris.yaml", "service: shop\nratchets:\n  - scripts/size.frozen.json\n");
+        write(dir, "scripts/size.frozen.json", frozen(1100));
+      },
+    );
+    const botTight = await gateCi(ratchetTighten.d, event(ratchetTighten.head, ratchetTighten.base, { ref: "renovate/lib-2.x", title: "Shrink bundle", login: "renovate[bot]" }));
+    expect(botTight.code).toBe(0);
+    expect(botTight.out).toContain("@ci\tsurfaces\tpass\n");
+    expect(botTight.out).toContain("@monotone\tratchet\tscripts/size.frozen.json#/baseline/src~1big.ts/lines\tvalue\ttighter\t1100 -> 900\n@ci\tmonotone\tpass\n");
+
+    // 5. Event base.repo disagreeing with checkout origin fails closed before running any leg.
+    const wrongRepo = await gateCi(ratchetTighten.d, event(ratchetTighten.head, ratchetTighten.base, { ref: "renovate/lib-2.x", title: "Shrink bundle", login: "renovate[bot]", repo: "other/repo" }));
+    expect(wrongRepo.code).toBe(3);
+    expect(wrongRepo.err).toContain("slug: gate-unlock-unresolved");
+    expect(wrongRepo.err).toContain("does not match checkout origin");
   });
 });
 

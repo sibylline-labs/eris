@@ -165,7 +165,7 @@ export declare const GateEvidence: Schema.Union<readonly [Schema.Struct<{
             readonly diff_sha256: Schema.String;
         }>;
         readonly surface: Schema.String;
-        readonly effort: Schema.Literals<readonly ["low", "medium", "high", "max"]>;
+        readonly effort: Schema.Literals<readonly ["low", "medium", "high", "xhigh", "max"]>;
         readonly reviewer: Schema.Struct<{
             readonly actor: Schema.String;
             readonly model: Schema.String;
@@ -287,7 +287,7 @@ export declare const GateReceiptV2: Schema.Struct<{
                 readonly diff_sha256: Schema.String;
             }>;
             readonly surface: Schema.String;
-            readonly effort: Schema.Literals<readonly ["low", "medium", "high", "max"]>;
+            readonly effort: Schema.Literals<readonly ["low", "medium", "high", "xhigh", "max"]>;
             readonly reviewer: Schema.Struct<{
                 readonly actor: Schema.String;
                 readonly model: Schema.String;
@@ -440,7 +440,7 @@ export declare const GateReceiptV3: Schema.Struct<{
                 readonly diff_sha256: Schema.String;
             }>;
             readonly surface: Schema.String;
-            readonly effort: Schema.Literals<readonly ["low", "medium", "high", "max"]>;
+            readonly effort: Schema.Literals<readonly ["low", "medium", "high", "xhigh", "max"]>;
             readonly reviewer: Schema.Struct<{
                 readonly actor: Schema.String;
                 readonly model: Schema.String;

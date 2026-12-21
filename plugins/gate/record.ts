@@ -61,6 +61,7 @@ import {
   isBlankGrant,
   isHumanGrant,
   isNonReviewerActor,
+  isValidTargetRepo,
   type KnownActors,
   listReceipts,
   type MandateHandle,
@@ -228,15 +229,21 @@ export interface KnownActorsOptions {
   readonly reviewSkills?: ReadonlyArray<string> | undefined;
   /** When supplied, prior review-report receipts vouch into `reviewed` only if their effort meets the bar. */
   readonly requiredEffort?: GateReviewEffort | undefined;
+  /** When supplied, prior review-report receipts vouch into `reviewed` and `endorsed` only if `target.repo` matches (case-insensitive). */
+  readonly expectedRepo?: string | undefined;
   /** When supplied, a passing receipt vouches into `humans` only when this predicate admits it (e.g. pre-cutover check). */
   readonly humanGrantAllowed?: ((receipt: GateReceipt) => boolean) | undefined;
 }
 
+const repoMatchesExpected = (reportRepo: string, expectedRepo: string | undefined): boolean =>
+  isValidTargetRepo(reportRepo) &&
+  (expectedRepo === undefined || (isValidTargetRepo(expectedRepo) && reportRepo.toLowerCase() === expectedRepo.toLowerCase()));
+
 /**
  * The actors `issue`'s receipts vouch for on `gate`: each digest-verified review-report's reviewer,
  * with its findings, on a receipt for `gate` that independent reviewer recorded (satisfying any
- * supplied registered-skill / effort bar); each passing human-grant receipt's actor; and each
- * refuted blocking/major finding backed by a server-stamped direct-root (`id === root_id`)
+ * supplied registered-skill / effort / repository bar); each passing human-grant receipt's actor;
+ * and each refuted blocking/major finding backed by a server-stamped direct-root (`id === root_id`)
  * `review:endorse` `MandateStamp` on a passing independent `gate-receipt@v3` for `(issue, gate)`.
  */
 export function knownActors(
@@ -255,7 +262,8 @@ export function knownActors(
       r.gate === gate
         ? r.evidence.flatMap((e) => (isGateReviewReportEvidence(e) && reviewReportDigest(e.report, e.body) === e.sha256 ? [e.report] : []))
         : [];
-    const eligibleReports = gateReports.filter(
+    const repoBoundReports = gateReports.filter((report) => repoMatchesExpected(report.target.repo, opts?.expectedRepo));
+    const eligibleReports = repoBoundReports.filter(
       (report) =>
         (opts?.reviewSkills === undefined || opts.reviewSkills.includes(report.reviewer.skill.name)) &&
         (opts?.requiredEffort === undefined || effortMeets(report.effort, opts.requiredEffort)),
@@ -273,7 +281,7 @@ export function knownActors(
       (r.verdict === "PASS" || r.verdict === "AMENDED") &&
       r.mandate !== undefined
     ) {
-      for (const report of gateReports) {
+      for (const report of repoBoundReports) {
         if (reviewReceiptBindingFailure(report, r) !== null || independenceFailure(report) !== null) continue;
         for (const f of report.findings) {
           if (f.status === "refuted" && hasValidMandateStamp(r, { scope: reviewEndorseScope(f.id, issue), issue, directRootOnly: true })) {

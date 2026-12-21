@@ -15,6 +15,7 @@
 
 import { createHash } from "node:crypto";
 import {
+  decodeListedReceipt,
   decodePayload,
   type GateActor,
   type GateReceipt,
@@ -28,7 +29,7 @@ import {
   retryRateLimited,
   type UNLOCK_ACTIONS,
 } from "eris/gates-contract";
-import { unwrap } from "./failure";
+import { precondition, unwrap } from "./failure";
 import { commitBoundToHead, type Git } from "./git";
 import type { ReceiptLink } from "./index";
 import { recordGate } from "./record";
@@ -91,24 +92,29 @@ export function monDd(iso: string, now: Date): string {
   return d.getUTCFullYear() === now.getUTCFullYear() ? day : `${day}-${d.getUTCFullYear()}`;
 }
 
-/** `unlocked-<action>` receipts on the ledger created after the baseline: the budget spent (unparseable timestamps fail closed by counting). */
+/** `unlocked-<action>` receipts on the ledger created after the baseline: the budget spent (unparseable timestamps and undecodable `unlocked-*` rows fail closed by counting). */
 export function countUnlocked(ledger: string, receipts: ReadonlyArray<ListedReceipt>, since: string): number {
   const spending = new Set(Object.values(UNLOCKED_GATES));
   const sinceNs = parseTimestampNs(since);
   return receipts.filter((c) => {
     const parsed = decodePayload(c.version, c.payload);
-    if (parsed.kind !== "receipt" || parsed.receipt.issue !== ledger || !spending.has(parsed.receipt.gate)) return false;
+    if (parsed.kind === "receipt") {
+      if (parsed.receipt.issue !== ledger || !spending.has(parsed.receipt.gate)) return false;
+    } else {
+      const raw = c.payload as { readonly gate?: unknown; readonly issue?: unknown } | null;
+      if (typeof raw !== "object" || raw === null || raw.issue !== ledger || typeof raw.gate !== "string" || !spending.has(raw.gate)) return false;
+    }
     if (sinceNs === null) return true;
     const cNs = parseTimestampNs(c.createdAt);
     return cNs === null || cNs > sinceNs;
   }).length;
 }
 
-/** A head an announcement names binds only as a full sha: a ref, short sha or `HEAD` would bind every later head. */
-const FULL_SHA = /^[0-9a-f]{40}$/;
+/** A head an announcement names binds only as a full 40-hex sha (case-insensitive, normalized to lowercase): a ref, short sha or `HEAD` would bind every later head. */
+const FULL_SHA = /^[0-9a-f]{40}$/i;
 
 /**
- * The distinct full-sha heads a passing `gate` receipt on `ledger` names for `issue` (its
+ * The distinct lowercase full-sha heads a passing `gate` receipt on `ledger` names for `issue` (its
  * `issue: <KEY> head: <sha>` lines). A receipt that also names another issue's head is no one's spend.
  */
 function headsOf(c: ListedReceipt, gate: string, issue: string, ledger: string): string[] {
@@ -117,10 +123,17 @@ function headsOf(c: ListedReceipt, gate: string, issue: string, ledger: string):
   const lines = parsed.receipt.evidence.flatMap((e) => ("content" in e ? e.content.split("\n").filter((l) => l.startsWith("issue: ")) : []));
   const prefix = `issue: ${issue} head: `;
   if (lines.some((l) => !l.startsWith(prefix))) return [];
-  return [...new Set(lines.map((l) => l.slice(prefix.length)).filter((h) => FULL_SHA.test(h)))];
+  return [
+    ...new Set(
+      lines
+        .map((l) => l.slice(prefix.length))
+        .filter((h) => FULL_SHA.test(h))
+        .map((h) => h.toLowerCase()),
+    ),
+  ];
 }
 
-const carries = (c: ListedReceipt, gate: string, issue: string, ledger: string, head: string): boolean => headsOf(c, gate, issue, ledger).includes(head);
+const carries = (c: ListedReceipt, gate: string, issue: string, ledger: string, head: string): boolean => headsOf(c, gate, issue, ledger).includes(head.toLowerCase());
 
 const afterInstant = (createdAt: string, sinceNs: bigint | null): boolean => {
   if (sinceNs === null) return false;
@@ -181,7 +194,17 @@ export interface AnnounceInput {
   readonly warn: (line: string) => void;
 }
 
-export type Announced = { readonly kind: "recorded" } | { readonly kind: "locked"; readonly names: ReadonlyArray<string> };
+export interface BudgetExhaustedSurface {
+  readonly name: string;
+  readonly ledger: string;
+  readonly spent: number;
+  readonly budget: number;
+}
+
+export type Announced =
+  | { readonly kind: "recorded" }
+  | { readonly kind: "locked"; readonly names: ReadonlyArray<string>; readonly partial?: true | undefined }
+  | { readonly kind: "budget-exhausted"; readonly surfaces: ReadonlyArray<BudgetExhaustedSurface>; readonly partial?: true | undefined };
 
 /** The effort and skill@sha of the first review-report on the bar's receipts, or `-`. */
 function reportLine(bar: AnnounceInput["bar"]): string {
@@ -203,41 +226,73 @@ async function announcedAt(
   top: string,
   since: string | undefined,
 ): Promise<boolean> {
+  const target = head.toLowerCase();
   const sinceNs = since === undefined ? undefined : parseTimestampNs(since);
   for (const c of existing) {
     if (sinceNs !== undefined && !afterInstant(c.createdAt, sinceNs)) continue;
     for (const h of headsOf(c, gate, issue, ledger)) {
-      if (h === head || (await commitBoundToHead(g, top, h, head)).bound) return true;
+      if (h === target || (await commitBoundToHead(g, top, h, target)).bound) return true;
     }
   }
   return false;
 }
 
 /**
- * Records the announcement of an unlocked action. A lock recorded since the decision was read turns
- * it back into a refusal before anything is written (`locked`). After each ledger record the budget
- * is recounted: an overshoot (two checks both read n < budget) is warned, not undone.
+ * Records the announcement of an unlocked action. Re-reads each distinct ledger before writing:
+ * a lock recorded since the decision was read turns it into `locked`, undecodable structured rows
+ * on open ledgers fail closed (`gate-contract-mismatch`), and a change budget exhausted on any
+ * unannounced surface turns it into `budget-exhausted` before anything is written. After each
+ * ledger write the cached listing is refreshed so surfaces sharing a ledger never act on stale
+ * data, and a concurrent overshoot is still warned.
  */
 export async function announceUnlocked(input: AnnounceInput): Promise<Announced> {
   const gate = UNLOCKED_GATES[input.action];
+  const head = input.head.toLowerCase();
+  if (!FULL_SHA.test(head)) {
+    return precondition(
+      "gate-unlock-unresolved",
+      `head ${input.head.replace(/\s+/g, " ").trim() || "(blank)"} is not a full 40-hex commit sha: refusing to record an unreadable unlock announcement`,
+      'Pass the PR head\'s full sha: --head-sha "$(git rev-parse HEAD)".',
+    );
+  }
   const readIssue = async (issue: string) => unwrap(await retryRateLimited(() => listReceipts(input.ep, issue), input.readRetry)).receipts;
+  const validateOpenLedger = (ledger: string, rows: ReadonlyArray<ListedReceipt>): boolean => {
+    if (lockState(ledger, rows).locked) return false;
+    for (const row of rows) unwrap(decodeListedReceipt(row, ledger));
+    return true;
+  };
 
   const listings = new Map<string, ReadonlyArray<ListedReceipt>>();
-  for (const s of input.surfaces) listings.set(s.ledger, await readIssue(s.ledger));
+  for (const s of input.surfaces) {
+    if (!listings.has(s.ledger)) listings.set(s.ledger, await readIssue(s.ledger));
+  }
   const locked = input.surfaces.filter((s) => lockState(s.ledger, listings.get(s.ledger) ?? []).locked).map((s) => s.name);
   if (locked.length > 0) return { kind: "locked", names: locked };
+
+  for (const [ledger, rows] of listings) {
+    for (const row of rows) unwrap(decodeListedReceipt(row, ledger));
+  }
+
+  const exhausted: BudgetExhaustedSurface[] = [];
+  for (const s of input.surfaces) {
+    const existing = listings.get(s.ledger) ?? [];
+    if (await announcedAt(existing, gate, input.issue, s.ledger, head, input.g, input.top, s.baselineAt)) continue;
+    const spent = countUnlocked(s.ledger, existing, s.baselineAt);
+    if (!(spent < s.budget)) exhausted.push({ name: s.name, ledger: s.ledger, spent, budget: s.budget });
+  }
+  if (exhausted.length > 0) return { kind: "budget-exhausted", surfaces: exhausted };
 
   const lines = (surface: string): string[] => [
     `unlocked one-way: ${input.action}`,
     `surface: ${surface}`,
-    `issue: ${input.issue} head: ${input.head}`,
+    `issue: ${input.issue} head: ${head}`,
     ...input.bar.map((b) => `bar: ${b.gate}=${b.id ?? "-"}`),
     reportLine(input.bar),
     `doctrine: ${input.posture}`,
   ];
   const writeRun = { ep: input.ep, g: input.g, cwd: input.cwd, now: input.now, retry: input.writeRetry };
-  const record = async (issue: string, surface: string, existing: ReadonlyArray<ListedReceipt>, since?: string): Promise<"already" | "recorded"> => {
-    if (await announcedAt(existing, gate, input.issue, issue, input.head, input.g, input.top, since)) return "already";
+  const record = async (issue: string, surface: string, existing: ReadonlyArray<ListedReceipt>, since?: string): Promise<"already" | "recorded" | "locked"> => {
+    if (await announcedAt(existing, gate, input.issue, issue, head, input.g, input.top, since)) return "already";
     try {
       await recordGate(writeRun, {
         gate,
@@ -248,24 +303,46 @@ export async function announceUnlocked(input: AnnounceInput): Promise<Announced>
         actor: input.actor,
         ...(input.actorInfo !== undefined ? { actorInfo: input.actorInfo } : {}),
         ...(input.receiptLink !== undefined ? { receiptLink: input.receiptLink } : {}),
-        commentId: commentIdFor(`${issue}|${input.action}|${input.head}${since !== undefined ? `|${since}` : ""}`),
+        commentId: commentIdFor(`${issue}|${input.action}|${head}${since !== undefined ? `|${since}` : ""}`),
         allowReservedGate: true,
       });
       return "recorded";
     } catch (err) {
       // A concurrent announce at this head took the comment id with another timestamp: the store refuses the second as a conflict.
       const now = await readIssue(issue);
+      if (listings.has(issue)) listings.set(issue, now);
+      if (since !== undefined && !validateOpenLedger(issue, now)) return "locked";
       const sinceNs = since === undefined ? undefined : parseTimestampNs(since);
-      if (now.some((c) => (sinceNs === undefined || afterInstant(c.createdAt, sinceNs)) && carries(c, gate, input.issue, issue, input.head))) return "already";
+      if (now.some((c) => (sinceNs === undefined || afterInstant(c.createdAt, sinceNs)) && carries(c, gate, input.issue, issue, head))) return "already";
       throw err;
     }
   };
 
+  let recordedAny = false;
   for (const s of input.surfaces) {
-    const state = await record(s.ledger, s.name, listings.get(s.ledger) ?? [], s.baselineAt);
+    const current = listings.get(s.ledger) ?? [];
+    if (!validateOpenLedger(s.ledger, current)) return { kind: "locked", names: [s.name], ...(recordedAny ? { partial: true as const } : {}) };
+    const already = await announcedAt(current, gate, input.issue, s.ledger, head, input.g, input.top, s.baselineAt);
+    if (!already) {
+      const spentBefore = countUnlocked(s.ledger, current, s.baselineAt);
+      if (!(spentBefore < s.budget)) {
+        return {
+          kind: "budget-exhausted",
+          surfaces: [{ name: s.name, ledger: s.ledger, spent: spentBefore, budget: s.budget }],
+          ...(recordedAny ? { partial: true as const } : {}),
+        };
+      }
+    }
+    const state = already ? "already" : await record(s.ledger, s.name, current, s.baselineAt);
+    if (state === "locked") return { kind: "locked", names: [s.name], ...(recordedAny ? { partial: true as const } : {}) };
     input.out(`@announce\t${state}\t${s.name}`);
     if (state === "recorded") {
+      recordedAny = true;
       const after = await readIssue(s.ledger);
+      listings.set(s.ledger, after);
+      if (!lockState(s.ledger, after).locked) {
+        for (const row of after) unwrap(decodeListedReceipt(row, s.ledger));
+      }
       const spent = countUnlocked(s.ledger, after, s.baselineAt);
       if (spent > s.budget) {
         input.warn(`WARN ${s.name}: change budget overshot (${spent} of ${s.budget} unlocked actions since the baseline on ${s.ledger}): concurrent checks both read it as spare`);

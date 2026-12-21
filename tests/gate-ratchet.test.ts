@@ -52,4 +52,19 @@ describe("classifyRatchets", () => {
     expect(classifyMonotone(base, head, []).map(rowLine)).toEqual(["ratchet\tr.json#/n\tvalue\twider\t1 -> 2"]);
     expect(classifyMonotone({ registry: null, files: new Map() }, { registry: null, files: new Map() }, [])).toEqual([]);
   });
+
+  // admits: algorithmic: using `in` instead of `Object.hasOwn` hits Object.prototype keys (`toString`, `constructor`, `valueOf`, `hasOwnProperty`, `__proto__`), silently dropping added null keys or misclassifying removed number keys; JS prototype semantics cannot be checked by types.
+  it("uses Object.hasOwn so Object.prototype keys diff accurately on add, change, and removal", () => {
+    for (const key of ["toString", "constructor", "valueOf", "hasOwnProperty"]) {
+      expect(rows({}, { [key]: null }), `add ${key}:null`).toEqual([`ratchet\tr.json#/${key}\tkey\twider\tadded null`]);
+      expect(rows({}, { [key]: 7 }), `add ${key}:7`).toEqual([`ratchet\tr.json#/${key}\tkey\twider\tadded 7`]);
+      expect(rows({ [key]: 10 }, {}), `remove ${key}:10`).toEqual([`ratchet\tr.json#/${key}\tkey\ttighter\tremoved 10`]);
+      expect(rows({ [key]: 10 }, { [key]: 12 }), `raise ${key}`).toEqual([`ratchet\tr.json#/${key}\tvalue\twider\t10 -> 12`]);
+    }
+    const protoAdded = JSON.parse('{"__proto__": 5}') as unknown;
+    const protoNull = JSON.parse('{"__proto__": null}') as unknown;
+    expect(rows({}, protoNull)).toEqual(["ratchet\tr.json#/__proto__\tkey\twider\tadded null"]);
+    expect(rows({}, protoAdded)).toEqual(["ratchet\tr.json#/__proto__\tkey\twider\tadded 5"]);
+    expect(rows(protoAdded, {})).toEqual(["ratchet\tr.json#/__proto__\tkey\ttighter\tremoved 5"]);
+  });
 });
