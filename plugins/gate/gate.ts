@@ -50,7 +50,7 @@ import { type EvidenceInput, readReviewReportFile, recordGate, skipGate, timedSt
 import { evidenceLines } from "./shape";
 import { storeEndpoint } from "./store";
 import { discoverPathsSurfaces } from "./surfaces";
-import { checkUnlock, INVISIBLE_CHARS } from "./unlock";
+import { checkUnlock, PRINTABLE_ASCII } from "./unlock";
 
 /** What the network, the clock and the waits are in a test; the process's own when absent. */
 export interface GateDeps {
@@ -629,10 +629,10 @@ async function runCheck(rows: GateRows, args: string[], ctx: VerbContext, defaul
     const rawEffectKind = fl["--effect-kind"];
     const target = rawTarget?.trim();
     const effectKind = rawEffectKind?.trim();
-    if (action === "deploy" && (rawTarget === undefined || target === undefined || isBlankGrant(rawTarget) || INVISIBLE_CHARS.test(rawTarget))) {
+    if (action === "deploy" && (rawTarget === undefined || target === undefined || isBlankGrant(rawTarget) || !PRINTABLE_ASCII.test(rawTarget))) {
       refuse(rows, ctx, "gate check: --unlock deploy needs --target <owner/repo> (the repo that owns the deployed system)", "gate check");
     }
-    if (action === "effect" && (rawEffectKind === undefined || effectKind === undefined || isBlankGrant(rawEffectKind) || INVISIBLE_CHARS.test(rawEffectKind) || !/[a-z0-9]/i.test(effectKind))) {
+    if (action === "effect" && (rawEffectKind === undefined || effectKind === undefined || isBlankGrant(rawEffectKind) || !PRINTABLE_ASCII.test(rawEffectKind) || !/[a-z0-9]/i.test(effectKind))) {
       refuse(rows, ctx, "gate check: --unlock effect needs --effect-kind <kind>", "gate check");
     }
     const unlockPr = fl["--pr"];

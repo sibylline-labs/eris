@@ -348,6 +348,16 @@ describe("eris gate monotone", () => {
     }
     expect(blobDirSlug).toBe("gate-monotone-unresolved");
     expect(blobDirWhat).toBe(".claude/my blob dir (HEAD) is not a regular file");
+
+    // 7. Trailing slash on a registry path fails closed with gate-surfaces-invalid instead of mapping to absent.
+    let slashSlug: string | undefined;
+    try {
+      await readMonotoneSides({ cwd: d, base: "main", headRev: "HEAD", registry: ".claude/surfaces.yml/", g: liveGit({ PATH: process.env.PATH, HOME: d }) });
+    } catch (e) {
+      if (e instanceof GateFailure) slashSlug = e.failure.slug;
+      else throw e;
+    }
+    expect(slashSlug).toBe("gate-surfaces-invalid");
   });
 
   // admits: integration: monotoneHandler must forward --issue to offline policy validation, runForGate must preserve exit code 1, and MONOTONE_USAGE must document the working-tree comparison.
@@ -420,6 +430,13 @@ describe("eris gate monotone", () => {
     );
     expect(badSevBud.find((r) => r.field === "severity_floor")?.verdict).toBe("wider");
     expect(badSevBud.find((r) => r.field === "change_budget")?.verdict).toBe("wider");
+
+    const unsafeBud = classifyMonotone(
+      { registry: { surfaces: { auth: { paths: ["src/auth/**"], change_budget: 10 } } }, files: new Map() },
+      { registry: { surfaces: { auth: { paths: ["src/auth/**"], change_budget: Number.MAX_SAFE_INTEGER + 1 } } }, files: new Map() },
+      [".claude/surfaces.yml"],
+    );
+    expect(unsafeBud.find((r) => r.field === "change_budget")?.verdict).toBe("wider");
   });
 });
 

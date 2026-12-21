@@ -84,7 +84,7 @@ const changeBudgetExplained = explained({
   stricter: "less",
 });
 export const ChangeBudget = Schema.Number.annotate(changeBudgetExplained).check(
-  Schema.makeFilter((n) => Number.isInteger(n) && n >= 1, { expected: "an integer change_budget >= 1" }),
+  Schema.makeFilter((n) => Number.isSafeInteger(n) && n >= 1, { expected: "a safe integer change_budget >= 1" }),
 );
 export type ChangeBudget = typeof ChangeBudget.Type;
 

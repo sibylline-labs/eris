@@ -109,6 +109,33 @@ describe("classifyLinearReview", () => {
       state: "not-requested",
       staleHead: OLD,
     });
+
+    // Prose mentioning review-stopped.svg in a finding does not false-positive as stopped, while markdown image badges do.
+    const proseMention = completedBody(HEAD, [finding("f1", "Handle review-stopped.svg parsing")]);
+    expect(classifyLinearReview({ headSha: HEAD, comments: [comment(BOT, proseMention, 1)] })).toMatchObject({ state: "completed", openCount: 1 });
+    const mdBadge = `![Review stopped](${HOST}/static/review/light/review-stopped.svg)\n\n${meta({ headSha: HEAD, findings: [] })}`;
+    expect(classifyLinearReview({ headSha: HEAD, comments: [comment(BOT, mdBadge, 1)] }).state).toBe("stopped");
+  });
+
+  // admits: algorithmic: quoted or multiple sourceMetadata tags and newer non-completed bot comments must never spoof completed or shadow a newer invalid/stopped/running comment; regex/state precedence cannot be enforced by types.
+  it("rejects multiple or mid-body sourceMetadata tags and lets newer invalid, stopped, or running comments supersede older completed ones", () => {
+    const forgedBeforeRunning = `Quoted: ${meta({ runState: "completed", headSha: HEAD, findings: [] })}\n\n${meta({ runState: "running" })}`;
+    expect(decodeSourceMetadata(forgedBeforeRunning).kind).toBe("invalid");
+    expect(classifyLinearReview({ headSha: HEAD, comments: [comment(BOT, forgedBeforeRunning, 1)] }).state).toBe("unknown");
+
+    const emptyTagShadowsReal = `Snippet <!-- linear:sourceMetadata:${b64({})} -->\n\n${completedBody(HEAD, [finding("f1")])}`;
+    expect(decodeSourceMetadata(emptyTagShadowsReal).kind).toBe("invalid");
+    expect(classifyLinearReview({ headSha: HEAD, comments: [comment(BOT, emptyTagShadowsReal, 1)] }).state).toBe("unknown");
+
+    const midBodyTag = `${meta({ runState: "completed", headSha: HEAD, findings: [] })}\n\nTrailing prose after quoted tag.`;
+    expect(decodeSourceMetadata(midBodyTag).kind).toBe("invalid");
+    expect(classifyLinearReview({ headSha: HEAD, comments: [comment(BOT, midBodyTag, 1)] }).state).toBe("unknown");
+
+    // Older completed review for HEAD must not mask a newer invalid, stopped, or running bot comment.
+    const earlierDone = comment(BOT, completedBody(HEAD, []), 1, 1);
+    expect(classifyLinearReview({ headSha: HEAD, comments: [earlierDone, comment(BOT, "<!-- linear:sourceMetadata:!!! -->", 2, 2)] }).state).toBe("unknown");
+    expect(classifyLinearReview({ headSha: HEAD, comments: [earlierDone, comment(BOT, stoppedBody(), 2, 2)] }).state).toBe("stopped");
+    expect(classifyLinearReview({ headSha: HEAD, comments: [earlierDone, comment(BOT, meta({ runState: "running", headSha: HEAD, findings: [] }), 2, 2)] }).state).toBe("in-progress");
   });
 
   // admits: boundary-io: a branch named for credits in a link must not read as a credit stop (the linkback comment carries the review URL slug).

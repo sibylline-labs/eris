@@ -193,8 +193,8 @@ export declare function unlockBar(surface: Pick<MatchedSurface, "name" | "one_wa
     readonly gates: readonly string[];
     readonly unlisted: boolean;
 };
-/** Invisible format/control characters (format chars, C0/C1 controls, U+034F CGJ) refused outright so embedded chars never hide or fuse tokens. */
-export declare const INVISIBLE_CHARS: RegExp;
+/** Printable ASCII only (`0x20..0x7E`): refuses control chars, invisible Unicode, Variation Selectors, combining marks, non-ASCII whitespace, and homoglyphs so tokens can never be hidden, split, or fused. */
+export declare const PRINTABLE_ASCII: RegExp;
 /** The hard rule that keeps this action with a human whatever the evidence, or null. */
 export declare function hardRule(action: UnlockAction, facts: {
     readonly target?: string | undefined;

@@ -88,7 +88,7 @@ function isStrictlyTighterAddedSurface(spec: SurfaceEntry | undefined): boolean 
   const defaultTtl = ttlHours(DEFAULT_AUDIT_TTL);
   if (!Number.isFinite(addedTtl) || !Number.isFinite(defaultTtl) || addedTtl > defaultTtl) return false;
   const budget = spec.change_budget ?? DEFAULT_CHANGE_BUDGET;
-  if (!Number.isInteger(budget) || budget < 1 || budget > DEFAULT_CHANGE_BUDGET) return false;
+  if (!Number.isSafeInteger(budget) || budget < 1 || budget > DEFAULT_CHANGE_BUDGET) return false;
   return spec.paths.length > 0 && spec.paths.every(isSafeSurfaceGlob);
 }
 
@@ -359,7 +359,7 @@ export async function readMonotoneSides(input: {
   const failed = (what: string) => unresolved(what, "Re-run; check 'git status' works in this checkout.");
   const canonicalGitPath = (path: string): string | null => {
     const norm = posix.normalize(path);
-    return norm === "" || norm === "." || norm.startsWith("/") || norm === ".." || norm.startsWith("../") ? null : norm;
+    return norm === "" || norm === "." || norm.startsWith("/") || norm.endsWith("/") || norm === ".." || norm.startsWith("../") ? null : norm;
   };
   const atRevBytes = async (rev: string, path: string): Promise<{ readonly kind: "absent" } | { readonly kind: "symlink"; readonly target: string } | { readonly kind: "bytes"; readonly bytes: Buffer }> => {
     const norm = canonicalGitPath(path);

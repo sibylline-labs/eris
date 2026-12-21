@@ -44,10 +44,25 @@ export const METADATA_MAX_CHARS = 262_144;
 const TITLE_MAX = 200;
 
 const SHA40 = /^[0-9a-f]{40}$/;
-const METADATA = /<!--\s*linear:sourceMetadata:([^\s>]*)\s*-->/;
-const STOPPED_BADGE = /review-stopped\.svg/;
+const METADATA_ALL = /<!--\s*linear:sourceMetadata:([^\s>]*)\s*-->/g;
+/** Linear's stopped-review badge rendered as an HTML `<img>` or markdown image URL (never matching prose mentions). */
+const STOPPED_BADGE = /(?:src=["']https:\/\/[^\s"'<>]*\/review-stopped\.svg(?:\?[^\s"'<>]*)?["']|!\[[^\]]*\]\(https:\/\/[^\s)<>]*\/review-stopped\.svg(?:\?[^\s)<>]*)?\))/;
 /** `runState` values that indicate a Linear Review run is still active (never completed). */
 const IN_PROGRESS_RUN_STATES: ReadonlySet<string> = new Set(["running", "in_progress", "in-progress", "pending", "queued"]);
+
+/** True when `s` holds only whitespace and well-formed HTML comments (linear-time, no regex backtracking). */
+function trailingOnlyCommentsOrSpace(s: string): boolean {
+  let i = 0;
+  while (i < s.length) {
+    while (i < s.length && /\s/.test(s[i]!)) i++;
+    if (i >= s.length) return true;
+    if (!s.startsWith("<!--", i)) return false;
+    const end = s.indexOf("-->", i + 4);
+    if (end === -1) return false;
+    i = end + 3;
+  }
+  return true;
+}
 const CREDITS = /\b(?:out of|no|not enough|insufficient|ran out of|run out of)\s+(?:\w+\s+){0,3}credits?\b|\bcredits?\s+(?:\w+\s+){0,3}(?:exhausted|depleted|used up|limit)/i;
 const URLS = /https?:\/\/\S+/g;
 /** Whether a body (links aside, so a branch slug never matches) says the workspace is out of review credits. */
@@ -143,8 +158,12 @@ const findingOf = (f: typeof ReviewFinding.Type): LinearReviewFinding => ({
 
 /** The `linear:sourceMetadata` payload of a comment body: none, invalid (why), or its review fields. */
 export function decodeSourceMetadata(body: string): DecodedMetadata {
-  const m = METADATA.exec(body);
-  if (m === null) return { kind: "none" };
+  const matches = [...body.matchAll(METADATA_ALL)];
+  if (matches.length === 0) return { kind: "none" };
+  if (matches.length > 1) return { kind: "invalid", why: "the comment carries multiple sourceMetadata payloads" };
+  const m = matches[0]!;
+  const trailing = body.slice((m.index ?? 0) + m[0].length);
+  if (!trailingOnlyCommentsOrSpace(trailing)) return { kind: "invalid", why: "the sourceMetadata payload must appear at the end of the comment" };
   const text = strictBase64(m[1]!);
   if (text === null) return { kind: "invalid", why: "the sourceMetadata payload is not valid base64 (or is too large)" };
   let parsed: unknown;
@@ -200,7 +219,8 @@ export function classifyLinearReview(input: { readonly comments: ReadonlyArray<L
   const reviews = bots.map((c) => ({ c, meta: decodeSourceMetadata(c.body) })).filter((r) => r.meta.kind !== "none" || STOPPED_BADGE.test(r.c.body) || saysCredits(r.c.body));
 
   const done = reviews.filter((r) => isCompletedRun(r) && r.meta.headSha === head).at(-1);
-  if (done !== undefined && isCompletedRun(done)) {
+  const supersededByNonCompleted = done !== undefined && reviews.slice(reviews.lastIndexOf(done) + 1).some((r) => !isCompletedRun(r));
+  if (done !== undefined && isCompletedRun(done) && !supersededByNonCompleted) {
     const findings = done.meta.findings;
     const header = OPEN_HEADER.exec(done.c.body);
     if (header !== null && Number(header[1]) !== findings.length) {

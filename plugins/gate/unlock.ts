@@ -315,10 +315,8 @@ export function unlockBar(
 /** Maximum allowed clock skew (5 min) when `audit.at` sits ahead of `now`; further future timestamps fail closed to `stale`. */
 const MAX_CLOCK_SKEW_MS = 300_000;
 
-/** Invisible format/control characters (format chars, C0/C1 controls, U+034F CGJ) refused outright so embedded chars never hide or fuse tokens. */
-export const INVISIBLE_CHARS = /[\p{Cf}\p{Cc}\u034F]/u;
-/** Combining diacritical marks stripped after NFKD normalization so accented letters never hide a destructive keyword. */
-const COMBINING_MARKS = /\p{Mn}/gu;
+/** Printable ASCII only (`0x20..0x7E`): refuses control chars, invisible Unicode, Variation Selectors, combining marks, non-ASCII whitespace, and homoglyphs so tokens can never be hidden, split, or fused. */
+export const PRINTABLE_ASCII = /^[\x20-\x7E]+$/;
 
 /** The hard rule that keeps this action with a human whatever the evidence, or null. */
 export function hardRule(action: UnlockAction, facts: { readonly target?: string | undefined; readonly effectKind?: string | undefined; readonly origin: string | null }): string | null {
@@ -328,8 +326,8 @@ export function hardRule(action: UnlockAction, facts: { readonly target?: string
     if (rawTarget === undefined || target === undefined || isBlankGrant(rawTarget)) {
       return `deploy to (no --target): a system another owner holds stays with that owner (this checkout is ${facts.origin ?? "not a hosted origin"})`;
     }
-    if (INVISIBLE_CHARS.test(rawTarget)) {
-      return `deploy to (invalid --target): invisible or control characters are not allowed (this checkout is ${facts.origin ?? "not a hosted origin"})`;
+    if (!PRINTABLE_ASCII.test(rawTarget)) {
+      return `deploy to (invalid --target): only printable ASCII characters are allowed (this checkout is ${facts.origin ?? "not a hosted origin"})`;
     }
     if (facts.origin === null || target.toLowerCase() !== facts.origin.toLowerCase()) {
       return `deploy to ${target}: a system another owner holds stays with that owner (this checkout is ${facts.origin ?? "not a hosted origin"})`;
@@ -341,11 +339,10 @@ export function hardRule(action: UnlockAction, facts: { readonly target?: string
     if (rawEffect === undefined || raw === undefined || isBlankGrant(rawEffect)) {
       return "effect (no --effect-kind): a data-destroying effect never unlocks";
     }
-    if (INVISIBLE_CHARS.test(rawEffect)) {
-      return "effect (invalid --effect-kind): invisible or control characters are not allowed";
+    if (!PRINTABLE_ASCII.test(rawEffect)) {
+      return "effect (invalid --effect-kind): only printable ASCII characters are allowed";
     }
-    const cleaned = raw.normalize("NFKD").replace(COMBINING_MARKS, "").trim();
-    const tokens = cleaned
+    const tokens = raw
       .replace(/([A-Z]+)([A-Z][a-z])/g, "$1-$2")
       .replace(/([a-z0-9])([A-Z])/g, "$1-$2")
       .toLowerCase()
@@ -353,7 +350,7 @@ export function hardRule(action: UnlockAction, facts: { readonly target?: string
       .filter(Boolean);
     const hit = tokens.find((seg) => (DATA_DESTROYING as readonly string[]).includes(seg));
     if (tokens.length === 0 || hit !== undefined) {
-      return `effect ${tokens.length > 0 ? cleaned : "(no --effect-kind)"}: a data-destroying effect never unlocks`;
+      return `effect ${tokens.length > 0 ? raw : "(no --effect-kind)"}: a data-destroying effect never unlocks`;
     }
   }
   return null;
