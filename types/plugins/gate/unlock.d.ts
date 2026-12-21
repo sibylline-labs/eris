@@ -34,15 +34,20 @@
  *     action human-signed.
  *
  * A surface that links external doors (`entrypoints:`, merge-base registry) is also crossed, on a merge, by
- * a change one of its doors reaches (`GateDefaults.changeImpact`'s `doors`): it prints `@reach`, and on a
- * one-way merge it adds that surface's bar and lock (its baseline and budget stay with changes to its own
- * paths). A linked door the change removes or alters makes the merge one-way. A registry that links doors
- * with no `changeImpact`, or a link no side declares, refuses (`gate-unlock-unresolved`).
+ * a change one of its doors reaches (`GateDefaults.changeImpact`'s `doors`): it prints `@reach`, checks
+ * that surface's lock on every merge (including two-way), and on a one-way merge adds that surface's bar
+ * (its baseline and budget stay with changes to its own paths). A linked door the change removes or alters
+ * makes the merge one-way. A registry that links doors with no `changeImpact`, or a link no side declares,
+ * refuses (`gate-unlock-unresolved`).
  *
- * A merge first reads the change's door (`mergeDoor`): the bar is for one-way doors only. A two-way
- * merge prints `@door two-way` and `@unlock not-needed` unless it carries a non-tighter governance
- * diff, a crossed surface is locked, or the posture holds two-way doors for a human. A one-way merge whose
- * `adversarial-review` has no receipt bound to the head prints, on the human path only, the
+ * A merge first reads the change's door (`mergeDoor`): the bar is for one-way doors only. Non-skipped
+ * `define-future`, `user_impact`, and `surface-widen` receipts must be bound to the PR head (stale or
+ * unbound receipts fail closed to one-way / uncovered while earlier `define-future` history and guarded
+ * `U2`/`U3` classes remain monotonic). A two-way merge prints `@door two-way` and `@unlock not-needed`
+ * unless it carries a non-tighter governance diff, a crossed or reached surface is locked, doctrine cannot
+ * be read or has no active posture, or the posture holds two-way doors for a human. Hard rules run before
+ * any `not-needed` return, including when no surface, governance file, or linked door is crossed. A one-way
+ * merge whose `adversarial-review` has no receipt bound to the head prints, on the human path only, the
  * `@dispatch` row that launches that review loop (`REVIEW_DISPATCH`), so the merging actor runs it;
  * likewise a bar `linear-review` prints the `eris gate linear-review` row (`LINEAR_REVIEW_DISPATCH`).
  * A review already recorded at the head, or naming no commit, is never re-dispatched.
@@ -52,7 +57,7 @@
  * is, carries a `door: <action>` evidence line (plus `hard-rule: <id>` when overriding a hard rule);
  * else `gate-unlock-human`, naming every reason.
  */
-import { type DoctrinePolicy, type DoctrineRead, type GateActor, type GateReceipt, type GatesEndpoint, type SurfacesFile, type RetryOpts } from "../../packages/gates-contract/src/index";
+import { type DoctrinePolicy, type DoctrineRead, type GateActor, type GateReceipt, type GatesEndpoint, type SurfacesFile, type RetryOpts, type UClass } from "../../packages/gates-contract/src/index";
 import { type Git } from "./git";
 import type { ChangeImpact, ChangeImpactRequest, GateReviews, ReceiptLink } from "./index";
 import { UNLOCKED_GATES, type UnlockAction } from "./ledger";
@@ -110,6 +115,11 @@ export declare function mergeDoor(input: {
         readonly bytes: Uint8Array | null;
     }> | undefined;
     readonly classed: ReadonlyArray<GateReceipt>;
+    /** Pre-resolved head-bound effective class (when supplied, overrides `effectiveClass(classed)`). */
+    readonly effectiveUClass?: {
+        readonly cls: UClass | undefined;
+        readonly stale?: boolean | undefined;
+    } | undefined;
     readonly policy: DoctrinePolicy | null | undefined;
     readonly posture: string | undefined;
     readonly crossings: ReadonlyArray<string>;
@@ -177,7 +187,7 @@ export interface UnlockInput {
 export type Decision = "unlocked" | "human-signed" | "not-needed";
 /**
  * The bar's gates for one surface and action, and whether the surface does not list the action at all.
- * `review` is what the posture's review funnel asks for; a gate the bar already holds, qualified or not, is not added twice.
+ * `review` is what the posture's review funnel asks for; stricter or unknown qualifiers are unioned rather than shadowed.
  */
 export declare function unlockBar(surface: Pick<MatchedSurface, "name" | "one_way_unlock">, action: UnlockAction, raise: Readonly<Record<string, Partial<Record<UnlockAction, ReadonlyArray<string>>>>> | undefined, review?: ReadonlyArray<string>): {
     readonly gates: readonly string[];
@@ -212,6 +222,11 @@ export declare function readLinkedDoors(linked: ReadonlyMap<string, string>, rea
     readonly reached: Reached[];
     readonly changed: string[];
 }>;
-/** The issue's latest receipt for `gate` and, when it is a passing human-granted one, its artifact bytes. */
-export declare function humanSignoff(input: Pick<UnlockInput, "ep" | "g" | "cwd" | "readRetry" | "reviews">, issue: string, gate: string): Promise<Signoff>;
+/** The issue's latest receipt for `gate` and, when it is a passing human-granted one (and head-bound when `head` is supplied), its artifact bytes. */
+export declare function humanSignoff(input: Pick<UnlockInput, "ep" | "g" | "cwd" | "readRetry" | "reviews"> & {
+    readonly head?: {
+        readonly headSha: string;
+        readonly base: string;
+    } | undefined;
+}, issue: string, gate: string): Promise<Signoff>;
 export declare function checkUnlock(input: UnlockInput): Promise<Decision>;

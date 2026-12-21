@@ -34,15 +34,20 @@
  *     action human-signed.
  *
  * A surface that links external doors (`entrypoints:`, merge-base registry) is also crossed, on a merge, by
- * a change one of its doors reaches (`GateDefaults.changeImpact`'s `doors`): it prints `@reach`, and on a
- * one-way merge it adds that surface's bar and lock (its baseline and budget stay with changes to its own
- * paths). A linked door the change removes or alters makes the merge one-way. A registry that links doors
- * with no `changeImpact`, or a link no side declares, refuses (`gate-unlock-unresolved`).
+ * a change one of its doors reaches (`GateDefaults.changeImpact`'s `doors`): it prints `@reach`, checks
+ * that surface's lock on every merge (including two-way), and on a one-way merge adds that surface's bar
+ * (its baseline and budget stay with changes to its own paths). A linked door the change removes or alters
+ * makes the merge one-way. A registry that links doors with no `changeImpact`, or a link no side declares,
+ * refuses (`gate-unlock-unresolved`).
  *
- * A merge first reads the change's door (`mergeDoor`): the bar is for one-way doors only. A two-way
- * merge prints `@door two-way` and `@unlock not-needed` unless it carries a non-tighter governance
- * diff, a crossed surface is locked, or the posture holds two-way doors for a human. A one-way merge whose
- * `adversarial-review` has no receipt bound to the head prints, on the human path only, the
+ * A merge first reads the change's door (`mergeDoor`): the bar is for one-way doors only. Non-skipped
+ * `define-future`, `user_impact`, and `surface-widen` receipts must be bound to the PR head (stale or
+ * unbound receipts fail closed to one-way / uncovered while earlier `define-future` history and guarded
+ * `U2`/`U3` classes remain monotonic). A two-way merge prints `@door two-way` and `@unlock not-needed`
+ * unless it carries a non-tighter governance diff, a crossed or reached surface is locked, doctrine cannot
+ * be read or has no active posture, or the posture holds two-way doors for a human. Hard rules run before
+ * any `not-needed` return, including when no surface, governance file, or linked door is crossed. A one-way
+ * merge whose `adversarial-review` has no receipt bound to the head prints, on the human path only, the
  * `@dispatch` row that launches that review loop (`REVIEW_DISPATCH`), so the merging actor runs it;
  * likewise a bar `linear-review` prints the `eris gate linear-review` row (`LINEAR_REVIEW_DISPATCH`).
  * A review already recorded at the head, or naming no commit, is never re-dispatched.
@@ -70,10 +75,12 @@ import {
   type GateReceipt,
   type GateReviewEffort,
   type GatesEndpoint,
+  GUARDED_CLASSES,
   decodeListedReceipt,
   invalidDoctrine,
   isBlankGrant,
   isGateReviewReportEvidence,
+  isHumanGrant,
   LINEAR_REVIEW_GATE,
   linearReviewHead,
   type ListedReceipt,
@@ -85,13 +92,15 @@ import {
   type RetryOpts,
   resolveReviewMechanism,
   retryRateLimited,
+  U_CLASSES,
+  type UClass,
   unlockReviewGates,
 } from "eris/gates-contract";
 import { targetChanges } from "./burden";
 import { type CheckInput, type Checking, humanGrantGap, type Judged, type Latest, readListing, receiptsOfListing, recordedBytes, statusOf } from "./check";
 import { precondition, stop, unwrap } from "./failure";
 import { effectiveClass } from "./floor";
-import { changedPaths, type CommitBound, commitBoundToHead, type Git, mergeBase, ok, originSlug, remoteSlug, repoRoot, revParse, run, shellQuote, untrackedFiles } from "./git";
+import { changedPaths, type CommitBound, commitBoundToHead, type Git, mergeBase, ok, originSlug, repoRoot, revParse, run, shellQuote, untrackedFiles } from "./git";
 import type { ChangeImpact, ChangeImpactRequest, GateReviews, ReceiptLink } from "./index";
 import { DOOR_SIGNOFF, doorRung } from "./ladder";
 import { type AnnouncedSurface, announcedHeads, announceUnlocked, countUnlocked, lockState, monDd, UNLOCKED_GATES, type UnlockAction } from "./ledger";
@@ -147,6 +156,8 @@ export function mergeDoor(input: {
   /** Every define-future receipt on the issue, with the bytes it was recorded over (null: none verifies; a skip records none). */
   readonly defineFutures?: ReadonlyArray<{ readonly receipt: GateReceipt; readonly bytes: Uint8Array | null }> | undefined;
   readonly classed: ReadonlyArray<GateReceipt>;
+  /** Pre-resolved head-bound effective class (when supplied, overrides `effectiveClass(classed)`). */
+  readonly effectiveUClass?: { readonly cls: UClass | undefined; readonly stale?: boolean | undefined } | undefined;
   readonly policy: DoctrinePolicy | null | undefined;
   readonly posture: string | undefined;
   readonly crossings: ReadonlyArray<string>;
@@ -169,8 +180,9 @@ export function mergeDoor(input: {
     if (delta !== null && delta.remove + delta.change > 0) return { door: "one-way", source: `${DEFINE_FUTURE} history (-${delta.remove} ~${delta.change})` };
     if (doorLines(h.receipt).some(oneWayDoorLine)) return { door: "one-way", source: `${DEFINE_FUTURE} history` };
   }
-  const { cls } = effectiveClass(input.classed);
-  if (cls === undefined) return { door: "one-way", source: "unclassified" };
+  const resolved = input.effectiveUClass ?? { cls: effectiveClass(input.classed).cls, stale: false };
+  const cls = resolved.cls;
+  if (cls === undefined) return { door: "one-way", source: resolved.stale ? "user-impact stale-head" : "unclassified" };
   const d = doorRung({ ladder: null, policy: input.policy, posture: input.posture, u: cls, crossings: input.crossings, bleedReducing: false });
   const rung = `rung ${d.rung} (${d.door})`;
   if (d.rung === "R0") return { door: "one-way", source: rung };
@@ -261,11 +273,31 @@ export interface UnlockInput {
 
 export type Decision = "unlocked" | "human-signed" | "not-needed";
 
-const baseOf = (gate: string): string => gate.split(":", 1)[0]!;
+/** Split `<gate>` or `<gate>:<qualifier>` at the first `:`, keeping any compound qualifier tail intact. */
+function splitGate(gate: string): readonly [string, string | undefined] {
+  const i = gate.indexOf(":");
+  return i === -1 ? [gate, undefined] : [gate.slice(0, i), gate.slice(i + 1)];
+}
+
+const effortIndex = (qualifier: string | undefined): number =>
+  qualifier === undefined ? -1 : (GATE_REVIEW_EFFORTS as readonly string[]).indexOf(qualifier);
+
+/** Whether `own` already covers `candidate` (never shadowing stricter effort, `:clean`, or unknown/compound qualifiers). */
+function reviewGateCovered(own: ReadonlyArray<string>, candidate: string): boolean {
+  if (own.includes(candidate)) return true;
+  const [base, qual] = splitGate(candidate);
+  if (qual === undefined) return own.some((g) => splitGate(g)[0] === base);
+  const need = EXTERNAL_REVIEW_GATES.has(base) ? -1 : effortIndex(qual);
+  if (need < 0) return false;
+  return own.some((g) => {
+    const [oBase, oQual] = splitGate(g);
+    return oBase === base && effortIndex(oQual) >= need;
+  });
+}
 
 /**
  * The bar's gates for one surface and action, and whether the surface does not list the action at all.
- * `review` is what the posture's review funnel asks for; a gate the bar already holds, qualified or not, is not added twice.
+ * `review` is what the posture's review funnel asks for; stricter or unknown qualifiers are unioned rather than shadowed.
  */
 export function unlockBar(
   surface: Pick<MatchedSurface, "name" | "one_way_unlock">,
@@ -276,15 +308,14 @@ export function unlockBar(
   const repo = surface.one_way_unlock?.[action];
   const raised = [...(raise?.[surface.name]?.[action] ?? []), ...(raise?.[RAISE_ALL]?.[action] ?? [])];
   const own = [...(repo ?? []), ...raised];
-  const held = new Set(own.map(baseOf));
-  return { gates: [...new Set([...own, ...review.filter((g) => !held.has(baseOf(g))), ...ALWAYS_UNLOCK_GATES])], unlisted: repo === undefined };
+  return { gates: [...new Set([...own, ...review.filter((g) => !reviewGateCovered(own, g)), ...ALWAYS_UNLOCK_GATES])], unlisted: repo === undefined };
 }
 
 /** Maximum allowed clock skew (5 min) when `audit.at` sits ahead of `now`; further future timestamps fail closed to `stale`. */
 const MAX_CLOCK_SKEW_MS = 300_000;
 
-/** Invisible format/control characters stripped before tokenizing an effect kind so embedded chars never split a destructive keyword. */
-const INVISIBLE_CHARS = /[\p{Cf}\p{Cc}\u034F]/gu;
+/** Invisible format/control characters and combining diacritical marks stripped after NFKD normalization so embedded chars never split a destructive keyword. */
+const EFFECT_STRIP_CHARS = /[\p{Cf}\p{Cc}\p{Mn}\u034F]/gu;
 
 /** The hard rule that keeps this action with a human whatever the evidence, or null. */
 export function hardRule(action: UnlockAction, facts: { readonly target?: string | undefined; readonly effectKind?: string | undefined; readonly origin: string | null }): string | null {
@@ -296,7 +327,7 @@ export function hardRule(action: UnlockAction, facts: { readonly target?: string
   }
   if (action === "effect") {
     const raw = facts.effectKind?.trim();
-    const cleaned = raw === undefined ? undefined : raw.normalize("NFKC").replace(INVISIBLE_CHARS, "").trim();
+    const cleaned = raw === undefined ? undefined : raw.normalize("NFKD").replace(EFFECT_STRIP_CHARS, "").trim();
     const tokens =
       cleaned === undefined
         ? []
@@ -532,12 +563,36 @@ function gateReceiptsOf(issue: string, gate: string, receipts: ReadonlyArray<Lis
 }
 
 /** `issue`'s receipts that propose a user-impact class, oldest first by UTC epoch ns (`effectiveClass` folds them in order); fails closed on undecodable rows or unparseable timestamps. */
-function classedOf(issue: string, receipts: ReadonlyArray<ListedReceipt>): GateReceipt[] {
+function classedOf(issue: string, receipts: ReadonlyArray<ListedReceipt>): Latest[] {
   return receipts
     .map((c, idx) => ({ idx, d: unwrap(decodeListedReceipt(c, issue)) }))
     .filter(({ d }) => d.receipt.issue === issue && d.receipt.user_impact !== undefined)
     .sort((a, b) => (a.d.atNs < b.d.atNs ? -1 : a.d.atNs > b.d.atNs ? 1 : a.idx - b.idx))
-    .map((x) => x.d.receipt);
+    .map(({ d }) => ({ receipt: d.receipt, version: d.version, at: d.at, id: d.id }));
+}
+
+const uRank = (u: UClass): number => U_CLASSES.indexOf(u);
+const uGuarded = (u: UClass): boolean => (GUARDED_CLASSES as readonly UClass[]).includes(u);
+
+/**
+ * Effective user-impact class for the current head: stale/unverified receipts can only raise
+ * (so a later commit never drops an earlier guarded U2/U3), and only a head-bound verified
+ * receipt can establish an unguarded class or lower a guarded one (with a human grant).
+ */
+function effectiveClassForHead(items: ReadonlyArray<{ readonly receipt: GateReceipt; readonly valid: boolean }>): {
+  readonly cls: UClass | undefined;
+  readonly stale: boolean;
+} {
+  if (items.length === 0) return { cls: undefined, stale: false };
+  if (!items.some((i) => i.valid)) return { cls: undefined, stale: true };
+  let cls: UClass | undefined;
+  for (const { receipt, valid } of items) {
+    const next = receipt.user_impact;
+    if (next === undefined) continue;
+    if (cls === undefined || uRank(next) >= uRank(cls)) cls = next;
+    else if (valid && (!uGuarded(cls) || isHumanGrant(receipt.authorized))) cls = next;
+  }
+  return { cls, stale: false };
 }
 
 /** The review-report@1 evidence on a receipt that reviewed `surface` against its own vocabulary. */
@@ -588,11 +643,19 @@ async function judgeBarGate(
   return judged;
 }
 
-/** The issue's latest receipt for `gate` and, when it is a passing human-granted one, its artifact bytes. */
-export async function humanSignoff(input: Pick<UnlockInput, "ep" | "g" | "cwd" | "readRetry" | "reviews">, issue: string, gate: string): Promise<Signoff> {
+/** The issue's latest receipt for `gate` and, when it is a passing human-granted one (and head-bound when `head` is supplied), its artifact bytes. */
+export async function humanSignoff(
+  input: Pick<UnlockInput, "ep" | "g" | "cwd" | "readRetry" | "reviews"> & {
+    readonly head?: { readonly headSha: string; readonly base: string } | undefined;
+  },
+  issue: string,
+  gate: string,
+): Promise<Signoff> {
   const listing = unwrap(await retryRateLimited(() => listReceipts(input.ep, issue), input.readRetry));
   const l = latestByGate(issue, listing.receipts).get(gate);
   if (l === undefined) return { why: "missing" };
+  const atHead: CheckInput["head"] | undefined =
+    input.head === undefined ? undefined : { headSha: input.head.headSha, headSource: "--head-sha", base: input.head.base };
   const judged = await statusOf(
     {
       input: {
@@ -604,6 +667,7 @@ export async function humanSignoff(input: Pick<UnlockInput, "ep" | "g" | "cwd" |
         issueReceipts: receiptsOfListing(listing.receipts, issue),
         mandateActive: listing.mandateActive,
         proseCutoverAt: listing.proseCutoverAt,
+        ...(atHead !== undefined ? { head: atHead } : {}),
       },
       digests: new Map(),
       fresh: new Map(),
@@ -612,7 +676,14 @@ export async function humanSignoff(input: Pick<UnlockInput, "ep" | "g" | "cwd" |
     l,
     null,
   );
-  return { why: humanGrantGap(l, judged.status), bytes: judged.bytes };
+  let why = humanGrantGap(l, judged.status);
+  if (why === null && input.head !== undefined) {
+    const top = await repoRoot(input.g, input.cwd);
+    if (top === null) return { why: `stale-head (${input.cwd} is not inside a git checkout)` };
+    const b = await boundToHead(input.g, top, l.receipt.artifact, input.head.headSha);
+    if (!b.bound) why = `stale-head (${b.why})`;
+  }
+  return { why, bytes: why === null ? judged.bytes : undefined };
 }
 
 export async function checkUnlock(input: UnlockInput): Promise<Decision> {
@@ -690,15 +761,14 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
   // Surfaces a linked door crosses that no path does: they add a bar, never a baseline or budget.
   const reachOnly = [...new Set(doorFacts.reached.map((r) => r.surface))].filter((s) => !names.includes(s)).sort();
   const crossings = [...names, ...reachOnly];
-  if (crossings.length === 0 && governed.length === 0 && doorFacts.changed.length === 0) {
+  const origin = input.action === "deploy" ? await originSlug(g, top) : null;
+  const never = hardRule(input.action, { target: input.target, effectKind: input.effectKind, origin });
+  if (crossings.length === 0 && governed.length === 0 && doorFacts.changed.length === 0 && never === null) {
     input.out(`@unlock\tnot-needed\t${input.action}`);
     return "not-needed";
   }
 
   const reasons: string[] = [];
-  const originRes = await run(g, top, ["remote", "get-url", "origin"]);
-  const origin = ok(originRes) ? remoteSlug(originRes.stdout.toString("utf8")) : null;
-  const never = hardRule(input.action, { target: input.target, effectKind: input.effectKind, origin });
   const read = input.doctrine.read;
   const listing =
     input.expect !== undefined && input.expect.length > 0
@@ -813,8 +883,12 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
     if (wider.length > 0) {
       reasons.push(`governance: ${governed.join(", ")} changed in this diff with ${wider.length} wider row(s) (${summary.join("; ")})`);
       const l = latest.get(SURFACE_WIDEN);
-      const judged = l === undefined ? undefined : await statusOf(judgeOn(input.issue), l, null);
-      const gap = humanGrantGap(l, judged?.status ?? "missing");
+      const judged = l === undefined ? undefined : await statusOf(judgeOn(input.issue, atHead), l, null);
+      let gap = humanGrantGap(l, judged?.status ?? "missing");
+      if (gap === null && l !== undefined) {
+        const b = await boundToHead(g, top, l.receipt.artifact, head);
+        if (!b.bound) gap = `stale-head (${b.why})`;
+      }
       const missed = gap === null && judged?.bytes !== undefined ? uncovered(wider, new TextDecoder().decode(judged.bytes)) : wider;
       if (missed.length > 0) reasons.push(`governance: ${missed.length} wider row(s) without a human surface-widen receipt covering them (${gap ?? "its artifact lacks them"}): ${named(missed)}`);
     } else if (governanceHuman && dirtyGoverned.length === 0) {
@@ -825,12 +899,17 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
   }
 
   // A strictly-tighter governance-only diff crossing no surface or door owes no unlock bar unless a
-  // hard rule applies, doctrine cannot be read / holds two-way merges, or an affected surface is locked.
-  const governanceOnlyTighter = crossings.length === 0 && doorFacts.changed.length === 0 && !governanceHuman;
+  // hard rule applies, doctrine cannot be read / has validation problems / has no active posture / holds two-way merges, or an affected surface is locked.
+  const doctrineInvalid = input.doctrine.read !== null && input.doctrine.read.problems.length > 0;
+  const governanceOnlyTighter = governed.length > 0 && crossings.length === 0 && doorFacts.changed.length === 0 && !governanceHuman;
   if (governanceOnlyTighter && never === null) {
     if (input.doctrine.read === null) {
       reasons.push(`doctrine ${input.doctrine.file} could not be read, so a governance diff stays human-signed`);
-    } else if (posture?.policy?.signoff?.["two-way"] === "human") {
+    } else if (doctrineInvalid) {
+      reasons.push(`doctrine ${input.doctrine.file} has validation problems, so a governance diff stays human-signed`);
+    } else if (posture === undefined) {
+      reasons.push(`doctrine ${input.doctrine.file} has no active posture, so a governance diff stays human-signed`);
+    } else if (posture.policy?.signoff?.["two-way"] === "human") {
       reasons.push(`doctrine ${posture.slug} sets signoff.two-way: human, so a governance diff stays human-signed`);
     }
     for (const name of [...governedSurfaces].sort()) {
@@ -844,19 +923,36 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
 
   const df = latest.get(DEFINE_FUTURE);
   const doored = input.action === "merge" && (crossings.length > 0 || doorFacts.changed.length > 0);
-  const judgedDf = df === undefined || !doored ? undefined : await statusOf(judgeOn(input.issue), df, read);
+  const judgedDf = df === undefined || !doored ? undefined : await statusOf(judgeOn(input.issue, atHead), df, read);
+  let dfStatus: string | undefined = judgedDf?.status;
+  if (df !== undefined && dfStatus === "pass") {
+    const b = await boundToHead(g, top, df.receipt.artifact, head);
+    if (!b.bound) dfStatus = "stale-head";
+  }
   const history: { receipt: GateReceipt; bytes: Uint8Array | null }[] = [];
+  const classedItems: { readonly receipt: GateReceipt; readonly valid: boolean }[] = [];
   if (doored) {
     for (const r of gateReceiptsOf(input.issue, DEFINE_FUTURE, listing.receipts)) {
       history.push({ receipt: r, bytes: r.verdict === "SKIPPED" ? new Uint8Array() : await recordedBytes(input.ep, g, input.cwd, input.issue, r.artifact, input.readRetry) });
     }
+    for (const item of classedOf(input.issue, listing.receipts)) {
+      const b = await boundToHead(g, top, item.receipt.artifact, head);
+      if (!b.bound) {
+        classedItems.push({ receipt: item.receipt, valid: false });
+        continue;
+      }
+      const j = await statusOf(judgeOn(input.issue, atHead), item, read);
+      classedItems.push({ receipt: item.receipt, valid: j.status === "pass" || j.status === "skipped" });
+    }
   }
+  const headClass = effectiveClassForHead(classedItems);
   const door = !doored
     ? undefined
     : mergeDoor({
-        defineFuture: df === undefined || judgedDf === undefined ? undefined : { receipt: df.receipt, status: judgedDf.status, bytes: judgedDf.bytes },
+        defineFuture: df === undefined || dfStatus === undefined ? undefined : { receipt: df.receipt, status: dfStatus, bytes: judgedDf?.bytes },
         defineFutures: history,
-        classed: classedOf(input.issue, listing.receipts),
+        classed: classedItems.map((i) => i.receipt),
+        effectiveUClass: headClass,
         policy: posture?.policy,
         posture: posture?.slug,
         crossings,
@@ -864,20 +960,30 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
       });
   if (door !== undefined) input.out(`@door\t${door.door}\t${door.source}`);
   // A two-way merge crossing a tier-1 surface merges on its own gates, with no review bar;
-  // it still honours each surface's lock, any non-tighter governance edit, and a posture that holds two-way doors for a human.
+  // it still honours each crossed/reached surface's lock, any non-tighter governance edit, readable doctrine, and a posture that holds two-way doors for a human.
   const twoWay = door?.door === "two-way" && !governanceHuman;
-  const uClass = door === undefined ? undefined : effectiveClass(classedOf(input.issue, listing.receipts)).cls;
+  const uClass = door === undefined ? undefined : (headClass.cls ?? effectiveClass(classedItems.map((i) => i.receipt)).cls);
   const reviewed = { policy: posture?.policy, door: twoWay ? "two-way" : "one-way", uClass } as const;
   if (door !== undefined && posture?.policy?.review !== undefined) {
     const r = resolveReviewMechanism({ ...reviewed, surfaces: crossings });
     input.out(`@review\t${r.mechanism}\t${r.source}`);
   }
-  if (twoWay && posture?.policy?.signoff?.["two-way"] === "human") {
-    reasons.push(`doctrine ${posture.slug} sets signoff.two-way: human, so a two-way merge is human-signed`);
+  if (twoWay) {
+    if (input.doctrine.read === null) {
+      reasons.push(`doctrine ${input.doctrine.file} could not be read, so a two-way merge stays human-signed`);
+    } else if (doctrineInvalid) {
+      reasons.push(`doctrine ${input.doctrine.file} has validation problems, so a two-way merge stays human-signed`);
+    } else if (posture === undefined) {
+      reasons.push(`doctrine ${input.doctrine.file} has no active posture, so a two-way merge stays human-signed`);
+    } else if (posture.policy?.signoff?.["two-way"] === "human") {
+      reasons.push(`doctrine ${posture.slug} sets signoff.two-way: human, so a two-way merge is human-signed`);
+    }
   }
-  // The review bar's own switch: a two-way merge (or strictly-tighter governance-only diff) carries no bar, so it does not need it.
-  if (!twoWay && !governanceOnlyTighter && posture?.policy?.signoff?.unlock !== "on") {
-    reasons.push(`doctrine ${posture?.slug ?? "(none)"} does not set signoff.unlock: on`);
+  // The review bar's own switch: a two-way merge, strictly-tighter governance-only diff, or surface-free hard rule carries no bar.
+  const hasBar = crossings.length > 0 || doorFacts.changed.length > 0 || governanceHuman;
+  if (!twoWay && hasBar) {
+    if (doctrineInvalid) reasons.push(`doctrine ${input.doctrine.file} has validation problems, so ${input.action} stays human-signed`);
+    else if (posture?.policy?.signoff?.unlock !== "on") reasons.push(`doctrine ${posture?.slug ?? "(none)"} does not set signoff.unlock: on`);
   }
   let dispatch = false;
   let dispatchLinear = false;
@@ -887,7 +993,7 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
   /** Judge one bar gate owed to `name`; a review report passes for any surface of `pool`. */
   const judgeGate = async (name: string, pool: ReadonlyArray<Pick<MatchedSurface, "name" | "class_taxonomy">>, gate: string) => {
     judgedGates.add(gate);
-    const [gateName, qualifier] = gate.split(":") as [string, string | undefined];
+    const [gateName, qualifier] = splitGate(gate);
     const l = latest.get(gateName);
     let judged: { readonly status: string; readonly why?: string | undefined } | undefined;
     for (const s of pool) {
@@ -996,19 +1102,21 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
     }
   }
 
-  // A surface crossed only through a door it links owes its bar and its lock on a one-way merge; its
-  // baseline and budget stay with changes to its own paths. A review report for any crossed surface passes.
-  if (!twoWay && reachOnly.length > 0 && baseRegistry !== null) {
+  // A surface crossed only through a door it links always checks its lock (even on a two-way merge),
+  // and on a one-way merge owes its bar; its baseline and budget stay with changes to its own paths.
+  // A review report for any crossed surface passes.
+  if (reachOnly.length > 0 && baseRegistry !== null) {
     const asBar = (name: string) => {
       const spec = baseRegistry.surfaces[name]!;
       return { name, class_taxonomy: vocabularyPath(name, spec), ...(spec.one_way_unlock !== undefined ? { one_way_unlock: spec.one_way_unlock } : {}) };
     };
     const pool = [...fromBase.filter((s) => names.includes(s.name)), ...reachOnly.map(asBar)];
     for (const name of reachOnly) {
-      const via = doorFacts.reached.filter((r) => r.surface === name).map((r) => r.door);
-      const surface = asBar(name);
       const { locked } = await readLock(name, baseRegistry.surfaces[name]!.ledger);
       if (locked) continue;
+      if (twoWay) continue;
+      const via = doorFacts.reached.filter((r) => r.surface === name).map((r) => r.door);
+      const surface = asBar(name);
       const bar = unlockBar(surface, input.action, raise, unlockReviewGates({ ...reviewed, surfaces: [name] }));
       if (bar.unlisted) reasons.push(`${name}: reached through ${via.join(", ")}; one_way_unlock.${input.action} is not listed, so ${input.action} stays human-signed`);
       for (const gate of bar.gates) if (!judgedGates.has(gate)) await judgeGate(name, pool, gate);
@@ -1016,9 +1124,9 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
   }
 
   // A surface whose governance config or vocabulary changed must also pass its lock check even when no path in it crossed.
-  if (!governanceOnlyTighter && governedSurfaces.size > 0 && baseRegistry !== null) {
+  if (!(governanceOnlyTighter && never === null) && governedSurfaces.size > 0 && baseRegistry !== null) {
     for (const name of [...governedSurfaces].sort()) {
-      if (names.includes(name) || (!twoWay && reachOnly.includes(name))) continue;
+      if (names.includes(name) || reachOnly.includes(name)) continue;
       await readLock(name, baseRegistry.surfaces[name]?.ledger);
     }
   }
