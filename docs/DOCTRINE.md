@@ -16,8 +16,8 @@ eris doctrine schema
 eris doctrine gates  [--file <path>] [--profiles <file>] [--explain]
 eris doctrine effect [--profiles <file>] [--output json] < {"contract": ..., "before": ..., "after": ...}
 eris doctrine pull   [--force] [--output json]
-eris doctrine push   [--output json]
-eris doctrine settings [show | set <key> <value>] [--output json]
+eris doctrine push   [--no-wait] [--no-open] [--output json]
+eris doctrine settings [show | set <key> <value>] [--no-wait] [--no-open] [--output json]
 eris doctrine history [--output json]
 eris doctrine set    <posture> --reason <why> --file <path> [--profiles <file>] [--actor <who>] [--issues <KEY,KEY>]
 eris doctrine path
@@ -234,11 +234,19 @@ policy that governs its work instead of the org default:
   not take is `doctrine-push-invalid`. After a save the tree is replaced by the saved bundle,
   re-rendered and verified, so YAML comments and layout in your files are normalized.
 - When the org has a Mandate, a save that loosens its policy (any loop edit, a looser posture, and so
-  on) needs a passkey approval (`doctrine-push-needs-approval`). Open
-  <https://dash.sibylline.group/gates/approve>, approve with your passkey, and rerun with the handle in
-  `ERIS_GATES_APPROVAL`. It lasts 5 minutes and covers one save. The gateway spends it only on a save
-  that needs it, so setting it on every push is safe; eris checks its shape before any request, sends
-  it only in the save's body as `mandate_handle`, and never prints it.
+  on) needs a passkey approval (`doctrine-push-needs-approval`). Unless `ERIS_GATES_APPROVAL` is set
+  or `--no-wait` is passed, eris opens a one-use, non-delegable `sr:us:mandate:org:configure?surface=gates`
+  root request (`POST /v1/mandates/requests`, lifetime from `approval_ttl_seconds` or 5 minutes) carrying
+  bearer-free context (the change summary, `CLAUDE_CODE_SESSION_ID` / `OPENCODE_SESSION_ID`, and
+  `REX_BLOCK` / `REX_SESSION` when valid), prints the sign URL to stderr (opening a browser on a TTY
+  unless `--no-open`), polls `GET /v1/mandates/requests/<id>/claim` with the `Redacted` `mct_` claim
+  token in `mandate-claim-token` (never in a URL or log), and resends the save once with the claimed
+  `mnd_` handle held `Redacted` in memory only. If the request expires before signing, eris exits 124
+  (`mandate-request-timeout`). With `--no-wait`, or when the request route is unavailable, eris falls
+  back to the manual refusal: open <https://dash.sibylline.group/gates/approve>, approve with your
+  passkey, and rerun with the handle in `ERIS_GATES_APPROVAL`. The gateway spends the handle only on a
+  save that needs it, so setting `ERIS_GATES_APPROVAL` on every push is safe; eris checks its shape
+  before any request, sends it only in the save's body as `mandate_handle`, and never prints it.
 - After a save, stderr names what it changed (`INFO changed: posture <name> changed, loop <slug>
   edited, ...`: `active`, `posture <name> added|removed|changed`, `profiles`,
   `loop <slug> added|removed|edited`, `override <scope> added|removed|changed`, `mandated`) and, for a widening, how it was authorised and why
@@ -247,6 +255,8 @@ policy that governs its work instead of the org default:
 
 ```sh
 eris doctrine push                                   # org <orgId>\tbundle_sha <sha>\tversion <n|unchanged>
+eris doctrine push --no-open                         # print the passkey sign URL without launching a browser
+eris doctrine push --no-wait                         # fail immediately with manual ERIS_GATES_APPROVAL guidance
 ERIS_GATES_APPROVAL=<handle> eris doctrine push      # a widening save, approved with your passkey
 ```
 
@@ -271,8 +281,8 @@ seconds, `60`–`3600` or `5m`/`15m`/`30m`/`1h`, or `unset` for the 5-minute def
   `expected_version`; a save that landed in between is `doctrine-push-stale`, never overwritten.
   Setting a key to the value it holds saves nothing.
 - The save is judged as `push` is: an org admin's `eris login` (`doctrine-push-refused` otherwise),
-  and on a Mandate org a loosening setting needs `ERIS_GATES_APPROVAL=<handle>`
-  (`doctrine-push-needs-approval`).
+  and on a Mandate org a loosening setting opens the same automatic one-use passkey approval handoff
+  (unless `--no-wait` or `ERIS_GATES_APPROVAL=<handle>` is set; `--no-open` skips launching a browser).
 - A save moves the org's `bundle_sha`, so the pulled tree is stale: run `eris doctrine pull` before
   the next `push`.
 

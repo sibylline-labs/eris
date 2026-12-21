@@ -183,13 +183,76 @@ export const scopeUnresolved = (scopes: readonly string[], why: string, fix: str
 });
 const loginRequired = (what: string) => failure("eris-login-required", what, "Run 'eris login' once on this machine (or set ERIS_YAKS_TOKEN to a sib_ service token), then re-run.");
 
-/** The problem+json `code` of a refusal, else the router envelope's `error.code`, else `HTTP <status>`; never the body text itself. */
-function problemCode(body: unknown, status: number): string {
-  if (body !== null && typeof body === "object") {
-    const b = body as { code?: unknown; error?: { code?: unknown } | null };
-    for (const code of [b.code, b.error?.code]) if (typeof code === "string" && /^[a-z0-9_.-]{1,64}$/i.test(code)) return code;
+const MANDATE_SECRET_LEN = 43;
+const HAS_BEARER_PREFIX = /(?:mnd|mct)_/i;
+
+/** Closed allow-list of gates/mandate/gateway HTTP error codes accepted when a mandate handle was submitted, so upstream error bodies can never reflect handle slices into diagnostics. */
+const KNOWN_MANDATE_PATH_CODES = new Set<string>([
+  "policy_widening_requires_passkey",
+  "policy_version_conflict",
+  "policy_invalid",
+  GATES_SETTINGS_VERSION_UNSUPPORTED,
+  GATES_BUNDLE_VERSION_UNSUPPORTED,
+  "prose_authority_retired",
+  "doctrine_out_of_date",
+  "linear_disconnected",
+  "org_not_found",
+  "invalid_token",
+  "invalid_session",
+  "unauthorized",
+  "unauthenticated",
+  "forbidden",
+  "entitlement_required",
+  "entitlement_lapsed",
+  "signer_required",
+  "insufficient_scope",
+  "origin_denied",
+  "admin_required",
+  "not_found",
+  "method_not_allowed",
+  "rate_limited",
+  "rate_limiter_unavailable",
+  "invalid_request",
+  "bad_request",
+  "payload_too_large",
+  "accounts_unavailable",
+  "internal_error",
+  "service_unavailable",
+  "bad_gateway",
+  "gateway_timeout",
+  "gates_store_unavailable",
+  "issue_not_found",
+  "claim_conflict",
+  "receipt_invalid",
+]);
+
+/** Whether `text` contains the submitted `mnd_` handle or its 43-character secret suffix. */
+function containsMandateSecret(text: string, handle: MandateHandle): boolean {
+  if (text.includes(handle)) return true;
+  const secret = handle.slice(-MANDATE_SECRET_LEN);
+  return secret.length === MANDATE_SECRET_LEN && text.includes(secret);
+}
+
+/** The problem+json `code` of a refusal, else the router envelope's `error.code`, else `HTTP <status>` (or `http_<status>` when a mandate handle was submitted); never reflects a submitted bearer or any slice of it. */
+function problemCode(body: unknown, status: number, submittedHandle?: MandateHandle): string {
+  if (body !== null && typeof body === "object" && !Array.isArray(body)) {
+    const b = body as { code?: unknown; error?: unknown };
+    const errObj = b.error !== null && typeof b.error === "object" && !Array.isArray(b.error) ? (b.error as { code?: unknown }) : undefined;
+    for (const code of [b.code, errObj?.code]) {
+      if (typeof code !== "string") continue;
+      if (submittedHandle !== undefined) {
+        if (KNOWN_MANDATE_PATH_CODES.has(code) || MANDATE_REFUSALS.has(code) || isMandateStoreCode(code)) {
+          return code;
+        }
+        continue;
+      }
+      if (/^[a-z0-9_.-]{1,64}$/i.test(code)) {
+        if (HAS_BEARER_PREFIX.test(code)) return `http_${status}`;
+        return code;
+      }
+    }
   }
-  return `HTTP ${status}`;
+  return submittedHandle !== undefined ? `http_${status}` : `HTTP ${status}`;
 }
 
 /** `Retry-After` as milliseconds: delta-seconds or an HTTP date; null when absent or unreadable. */
@@ -222,6 +285,8 @@ interface Exchange {
   readonly unreachable?: (what: string) => ContractFailure;
   /** `manual`: a 3xx is the answer, never followed. Every request with a body is sent so, since a 307 would re-post it (a mandate handle included) to the host the reply names. */
   readonly redirect?: "manual";
+  /** Submitted mandate handle, when one rides in the request body, so error `code` reflection is rejected. */
+  readonly submittedHandle?: MandateHandle | undefined;
 }
 
 /**
@@ -267,7 +332,7 @@ async function exchange(ep: GatesEndpoint, x: Exchange): Promise<Outcome<Answer>
   } catch {
     body = undefined;
   }
-  return succeed({ url, status, body, code: problemCode(body, status), headers });
+  return succeed({ url, status, body, code: problemCode(body, status, x.submittedHandle), headers });
 }
 
 /** A 2xx body decoded through `schema` (keys it does not name are dropped), else `gate-contract-mismatch`. */
@@ -583,12 +648,25 @@ function pushRefusal(a: Answer, sent: boolean, t: SaveTarget = POLICY_TARGET): C
   return null;
 }
 
+/** A passkey approval handle, plain (`MandateHandle`) or `Redacted`, unwrapped only inside this client. */
+export type ApprovalMandateHandle = MandateHandle | Redacted.Redacted<MandateHandle> | Redacted.Redacted<string>;
+
+/** Unwrap and shape-check an optional approval handle for a policy or settings PUT body, without echoing it. */
+function unwrapApprovalHandle(handle: ApprovalMandateHandle | undefined): Outcome<MandateHandle | undefined> {
+  if (handle === undefined) return succeed(undefined);
+  const raw = Redacted.isRedacted(handle) ? Redacted.value(handle) : handle;
+  const parsed = parseMandateHandle(raw);
+  return parsed === null
+    ? fail(mismatch("the mandate approval handle returned for the save is not a mnd_<org>_<secret> handle"))
+    : succeed(parsed);
+}
+
 /** What a policy save sends beside the bundle: the base it was edited on, and an approval when the operator has one. */
 export interface PolicySave {
   /** The live bundle the edits were made on; `changed` is taken against it. */
   readonly base: GatesOrgBundle;
   /** Sent as the body's `mandate_handle`; the gateway spends it only on a save it would otherwise refuse as a widening. */
-  readonly mandateHandle?: MandateHandle | undefined;
+  readonly mandateHandle?: ApprovalMandateHandle | undefined;
 }
 
 /**
@@ -597,13 +675,18 @@ export interface PolicySave {
  */
 export async function putOrgPolicy(ep: GatesEndpoint, bundle: GatesOrgBundle, save: PolicySave): Promise<Outcome<SavedPolicy>> {
   const what = "the org policy save";
-  const sent = save.mandateHandle !== undefined;
-  const body = JSON.stringify(sent ? { bundle, mandate_handle: save.mandateHandle } : { bundle });
-  const a = await exchange(ep, { method: "PUT", path: POLICY_PATH, what, maxBytes: POLICY_SAVE_REPLY_MAX_BYTES, headers: { "content-type": "application/json" }, body });
+  const resolvedHandle = unwrapApprovalHandle(save.mandateHandle);
+  if (!resolvedHandle.ok) return resolvedHandle;
+  const sent = resolvedHandle.value !== undefined;
+  const body = JSON.stringify(sent ? { bundle, mandate_handle: resolvedHandle.value } : { bundle });
+  const a = await exchange(ep, { method: "PUT", path: POLICY_PATH, what, maxBytes: POLICY_SAVE_REPLY_MAX_BYTES, headers: { "content-type": "application/json" }, body, submittedHandle: resolvedHandle.value });
   if (!a.ok) return a;
   if (!ok2xx(a.value)) return fail(pushRefusal(a.value, sent) ?? (a.value.status === 401 || a.value.status >= 500 ? storeRefusal(a.value, what) : mismatch(`the gateway refused ${what} (HTTP ${a.value.status}, ${a.value.code})`)));
   const d = decoded(a.value, what, PolicySaveReply);
   if (!d.ok) return d;
+  if (resolvedHandle.value !== undefined && (containsMandateSecret(JSON.stringify(d.value), resolvedHandle.value) || containsMandateSecret(JSON.stringify(a.value.body), resolvedHandle.value))) {
+    return fail(mismatch(`${a.value.url} answered ${what} with a body that echoed the approval handle`));
+  }
   return succeed({
     version: d.value.version,
     bundle_sha: d.value.bundle_sha,
@@ -653,7 +736,7 @@ export async function fetchPolicyHistory(ep: GatesEndpoint): Promise<Outcome<rea
 export interface SettingsSave {
   /** The stored version the edit was made on; the gateway refuses the save (409) when a newer one exists. */
   readonly expectedVersion: number;
-  readonly mandateHandle?: MandateHandle | undefined;
+  readonly mandateHandle?: ApprovalMandateHandle | undefined;
 }
 
 /** The version a settings save made, and how the gateway judged it. */
@@ -672,13 +755,18 @@ export interface SavedSettings {
  */
 export async function putOrgSettings(ep: GatesEndpoint, settings: GatesSettings, save: SettingsSave): Promise<Outcome<SavedSettings>> {
   const what = "the org settings save";
-  const sent = save.mandateHandle !== undefined;
-  const body = JSON.stringify({ settings, expected_version: save.expectedVersion, ...(sent ? { mandate_handle: save.mandateHandle } : {}) });
-  const a = await exchange(ep, { method: "PUT", path: SETTINGS_PATH, what, maxBytes: POLICY_SAVE_REPLY_MAX_BYTES, headers: { "content-type": "application/json" }, body });
+  const resolvedHandle = unwrapApprovalHandle(save.mandateHandle);
+  if (!resolvedHandle.ok) return resolvedHandle;
+  const sent = resolvedHandle.value !== undefined;
+  const body = JSON.stringify({ settings, expected_version: save.expectedVersion, ...(sent ? { mandate_handle: resolvedHandle.value } : {}) });
+  const a = await exchange(ep, { method: "PUT", path: SETTINGS_PATH, what, maxBytes: POLICY_SAVE_REPLY_MAX_BYTES, headers: { "content-type": "application/json" }, body, submittedHandle: resolvedHandle.value });
   if (!a.ok) return a;
   if (!ok2xx(a.value)) return fail(pushRefusal(a.value, sent, SETTINGS_TARGET) ?? (a.value.status === 401 || a.value.status >= 500 ? storeRefusal(a.value, what) : mismatch(`the gateway refused ${what} (HTTP ${a.value.status}, ${a.value.code})`)));
   const d = decoded(a.value, what, PolicySaveReply);
   if (!d.ok) return d;
+  if (resolvedHandle.value !== undefined && (containsMandateSecret(JSON.stringify(d.value), resolvedHandle.value) || containsMandateSecret(JSON.stringify(a.value.body), resolvedHandle.value))) {
+    return fail(mismatch(`${a.value.url} answered ${what} with a body that echoed the approval handle`));
+  }
   return succeed({ version: d.value.version, bundle_sha: d.value.bundle_sha, saved_at: d.value.saved_at, widened: d.value.widened ?? null, reasons: d.value.reasons ?? [], auth_mode: d.value.auth_mode ?? null });
 }
 
@@ -913,12 +1001,13 @@ export interface AppendedReceipt {
 /** Store one receipt and publish its comment (`POST /v1/gates/receipts`). One attempt: a retry is the caller's, with the same comment id. */
 export async function appendReceipt(ep: GatesEndpoint, append: ReceiptAppend): Promise<Outcome<AppendedReceipt>> {
   const what = "the receipt write";
+  const submittedHandle = append.mandateHandle !== undefined ? Redacted.value(append.mandateHandle) : undefined;
   const body = JSON.stringify({
     comment_id: append.commentId,
     issue: append.issue,
     receipt: append.receipt,
     prose: append.prose,
-    ...(append.mandateHandle !== undefined ? { mandate_handle: Redacted.value(append.mandateHandle) } : {}),
+    ...(submittedHandle !== undefined ? { mandate_handle: submittedHandle } : {}),
   });
   const a = await exchange(ep, {
     method: "POST",
@@ -927,6 +1016,7 @@ export async function appendReceipt(ep: GatesEndpoint, append: ReceiptAppend): P
     maxBytes: RECORD_REPLY_MAX_BYTES,
     headers: { ...receiptHeaders(ep), "content-type": "application/json" },
     body,
+    submittedHandle,
   });
   if (!a.ok) return a;
   if (!ok2xx(a.value)) {
@@ -939,6 +1029,9 @@ export async function appendReceipt(ep: GatesEndpoint, append: ReceiptAppend): P
   noteStale(ep, a.value.headers);
   const d = decoded(a.value, what, RecordReply);
   if (!d.ok) return d;
+  if (submittedHandle !== undefined && containsMandateSecret(JSON.stringify(a.value.body), submittedHandle)) {
+    return fail(mismatch(`${a.value.url} answered ${what} with a body that echoed the mandate handle`));
+  }
   return succeed({ id: d.value.comment_id, createdAt: d.value.created_at, ...(d.value.record_sha256 !== undefined ? { recordSha256: d.value.record_sha256 } : {}) });
 }
 

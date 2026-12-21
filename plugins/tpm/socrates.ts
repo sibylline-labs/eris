@@ -10,8 +10,9 @@
  *   socrates-capture-suspect        a nothing-to-capture citing owned-elsewhere alongside code/test/doc paths, and no PRD id
  *   socrates-capture-overfiled      a review Epic holding more than `OVERFILED_MAX` decision cards whose Source is one PR
  *   socrates-prd-unregistered       an enrolled project with an Approved PRD and no `PRD authored:` issue
- *   socrates-harmonize-owed         an open review Epic older than `harmonize_days`, or with >= `harmonize_min_children`
- *   socrates-epic-ready-to-resolve  an open review Epic with no open children
+ *   socrates-harmonize-owed         an open review Epic older than `harmonize_days`, with >= `harmonize_min_children`,
+ *                                   or with 0 open children while a Done child awaits a Socrates clarification answer
+ *   socrates-epic-ready-to-resolve  an open review Epic with no open children and no Done child awaiting a Socrates answer
  *   socrates-candidates-stuck       pending candidates whose oldest waits past `candidate_grace_minutes`
  *   socrates-graduation-pending     a project whose work is all done that still has open Epics or missing captures
  *
@@ -38,6 +39,7 @@ const PRD_AUTHORED_PREFIX = "prd authored:";
 /** A review Epic may hold this many decision cards from one PR before it reads as over-filed. */
 export const OVERFILED_MAX = 2;
 const SKIPPED_ROW_RE = /\|\s*socrates\s*\|\s*(n\/a|held|fault|started)\s*\|\s*([^|\n]+)/i;
+const CARRIED_OVER_RE = /^\*\*Socrates\*\*\s*·\s*carried over, not applied\b/i;
 const ISSUE_KEY_RE = /\b[A-Z]{2,}-\d+\b/g;
 
 const labelsOf = (i: TpmIssue): Set<string> => new Set(i.labels.map(lower));
@@ -174,6 +176,17 @@ export function epicsInScope(soc: TpmSocrates, projects: readonly TpmProject[], 
 
 const epicMatches = (e: TpmReviewEpic, p: TpmProject): boolean => e.project_id === p.id || (e.project != null && (lower(e.project) === lower(p.name) || e.project === p.id));
 
+/** Completed children of `epicKey` whose latest chronological comment is an unanswered Socrates carry-over question. */
+function awaitingClarification(issues: readonly TpmIssue[], epicKey: string): TpmIssue[] {
+  const out: TpmIssue[] = [];
+  for (const i of issues) {
+    if (i.parent !== epicKey || i.state.type !== "completed" || i.comments.length === 0) continue;
+    const last = [...i.comments].sort((a, b) => ms(a.created_at) - ms(b.created_at))[i.comments.length - 1]!;
+    if (CARRIED_OVER_RE.test(last.body.trim())) out.push(i);
+  }
+  return out.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+}
+
 export function socratesChecks(input: { readonly socrates: TpmSocrates; readonly projects: readonly TpmProject[]; readonly issues: readonly TpmIssue[] }, nowMs: number, t: TpmThresholds): CheckResult {
   const { socrates: soc, projects, issues } = input;
   const enrolled = new Set(soc.enrolled_project_ids);
@@ -204,6 +217,22 @@ export function socratesChecks(input: { readonly socrates: TpmSocrates; readonly
   const epicFindings = [];
   for (const e of epics) {
     if (e.open_children === 0) {
+      const awaiting = awaitingClarification(issues, e.issue);
+      if (awaiting.length > 0) {
+        const keys = awaiting.map((i) => i.key);
+        const more = keys.length > 5 ? ` (+${keys.length - 5} more)` : "";
+        const listed = `${keys.slice(0, 5).join(", ")}${more}`;
+        const noun = keys.length === 1 ? "1 Done child awaits" : `${keys.length} Done children await`;
+        epicFindings.push(
+          found(
+            "socrates-harmonize-owed",
+            e.issue,
+            `review Epic${e.project != null ? ` for ${e.project}` : ""}: ${noun} a Socrates clarification answer (${listed})`,
+            `answer the Socrates question on ${listed}, then close ${e.issue}`,
+          ),
+        );
+        continue;
+      }
       epicFindings.push(found("socrates-epic-ready-to-resolve", e.issue, `review Epic${e.project != null ? ` for ${e.project}` : ""} has 0 open children`, `resolve it: \`eris socrates resolve\` on ${e.issue}`));
       continue;
     }
