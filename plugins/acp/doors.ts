@@ -10,7 +10,8 @@
  *    no forms record nothing;
  *  - the receipt's grant is the operator's form answer, never the agent's words, and it is recorded by
  *    this eris, not by the agent;
- *  - a sign URL is shown only when it is a plain https URL with no credentials in it;
+ *  - a sign URL is shown only when it is a plain https URL on an allow-listed Mandate signing host
+ *    with no credentials, query, or fragment;
  *  - text bound for the receipt passes `AcpSanitizer.outbound` first: a secret in it records nothing;
  *  - Workbench doors are non-unlock only (`merge`, `deploy`, and `effect` unlock sign-offs require a
  *    committed, pushed artifact on the PR branch), and `followUp` refuses to tell the agent to go ahead
@@ -21,8 +22,8 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import * as Effect from "effect/Effect";
 import { fn } from "@sibylline-labs/hera/cli";
-import { UNLOCK_ACTIONS } from "eris/gates-contract";
-import { type GitCtx, nodeRunner, runGit, selfArgv } from "../../src/cli/gateway";
+import { GATES_APPROVE_URL, UNLOCK_ACTIONS } from "eris/gates-contract";
+import { DEFAULT_YAKS_URL, type GitCtx, nodeRunner, runGit, selfArgv } from "../../src/cli/gateway";
 import type { DoorSignoff } from "./contract";
 import { AcpSanitizer } from "./sanitizer";
 
@@ -32,6 +33,11 @@ export const DOOR_FORM_TIMEOUT_MS = 10 * 60_000;
 export const DOORS_PER_PROMPT = 3;
 const RECORD_TIMEOUT_MS = 60_000;
 
+const DEFAULT_SIGN_HOST = new URL(GATES_APPROVE_URL).host.toLowerCase();
+const DEFAULT_GATEWAY_ORIGIN = new URL(DEFAULT_YAKS_URL).origin.toLowerCase();
+/** Default allow-list of Mandate signing hosts (`host` or `host:port`, lowercased). */
+export const DEFAULT_SIGN_HOSTS: ReadonlySet<string> = new Set([DEFAULT_SIGN_HOST]);
+
 export interface Door {
   readonly issue: string | undefined;
   readonly what: string;
@@ -40,36 +46,84 @@ export interface Door {
 
 const KEY = /^([A-Z][A-Z0-9]{1,9}-\d{1,7})\b[\s:,-]*/;
 const ISSUE_KEY = /^[A-Z][A-Z0-9]{1,9}-\d{1,7}$/;
-const SIGN = /\s*\(?sign:\s*([a-z][a-z0-9+.-]*:\/\/[^\s)]{1,2048})\)?\s*$/i;
+const SIGN_TOKEN = /\(?\bsign:\s*((?:[a-z][a-z0-9+.-]*:|\/\/)[^\s)]{1,2048})\)?/gi;
+const UNSAFE_URL_CHARS = /[\u0000-\u001f\u007f\\?#]/;
+const UNSAFE_PATH_SEGMENT = /(?:^|\/)(?:\.{1,2}|%2e%2e|%2e)(?:\/|$)|%2f|%5c/i;
 const FULL_SHA = /^[0-9a-f]{40}$/i;
 
-/** A sign URL fit to show: https, a host, no user or password. */
-function safeUrl(raw: string): string | undefined {
+/** Normalize an explicit allow-list of `host` / `host:port` entries; invalid entries are dropped fail-closed. */
+function normalizeSignHosts(hosts: ReadonlySet<string> | ReadonlyArray<string> | undefined): ReadonlySet<string> {
+  if (hosts === undefined) return DEFAULT_SIGN_HOSTS;
+  const out = new Set<string>();
+  for (const raw of hosts) {
+    const h = raw.trim().toLowerCase();
+    if (h === "" || /[\s/@?#\\]/.test(h)) continue;
+    try {
+      const u = new URL(`https://${h}`);
+      if (u.protocol === "https:" && u.username === "" && u.password === "" && u.pathname === "/" && u.search === "" && u.hash === "" && u.host !== "") {
+        out.add(u.host.toLowerCase());
+      }
+    } catch {
+      // ignore malformed host entries fail-closed
+    }
+  }
+  return out;
+}
+
+/** Derive the Mandate signing host allow-list from a configured gateway URL (`undefined`/blank -> `DEFAULT_SIGN_HOSTS`; `null` or malformed/non-`https:`/query/fragment -> empty fail-closed; default gateway -> `DEFAULT_SIGN_HOSTS`; custom `https:` gateway -> its host). */
+export function signHostsForGateway(gatewayUrl: string | null | undefined): ReadonlySet<string> {
+  if (gatewayUrl === null) return new Set();
+  if (gatewayUrl === undefined || gatewayUrl.trim() === "") return DEFAULT_SIGN_HOSTS;
+  const trimmed = gatewayUrl.trim();
+  if (UNSAFE_URL_CHARS.test(trimmed)) return new Set();
+  try {
+    const u = new URL(trimmed);
+    if (u.protocol !== "https:" || u.username !== "" || u.password !== "" || u.hostname === "" || u.search !== "" || u.hash !== "") return new Set();
+    if (u.origin.toLowerCase() === DEFAULT_GATEWAY_ORIGIN) return DEFAULT_SIGN_HOSTS;
+    return new Set([u.host.toLowerCase()]);
+  } catch {
+    return new Set();
+  }
+}
+
+/** A sign URL fit to show: https, allow-listed host, no user/password, no query/fragment/backslash/control chars, and no dot-segment traversal. */
+function safeUrl(raw: string, allowedHosts: ReadonlySet<string> = DEFAULT_SIGN_HOSTS): string | undefined {
+  if (UNSAFE_URL_CHARS.test(raw)) return undefined;
   try {
     const u = new URL(raw);
-    return u.protocol === "https:" && u.username === "" && u.password === "" && u.hostname !== "" ? u.toString() : undefined;
+    if (u.protocol !== "https:" || u.username !== "" || u.password !== "" || u.hostname === "" || u.search !== "" || u.hash !== "") return undefined;
+    const afterScheme = raw.slice("https://".length);
+    const slash = afterScheme.indexOf("/");
+    const rawPath = slash === -1 ? "" : afterScheme.slice(slash);
+    if (rawPath !== "" && UNSAFE_PATH_SEGMENT.test(rawPath)) return undefined;
+    return allowedHosts.has(u.host.toLowerCase()) ? u.toString() : undefined;
   } catch {
     return undefined;
   }
 }
 
-/** The door an `eris-door:` line's text names. Never re-exposes stripped `sign:` URLs in `what`. */
-export function parseDoor(text: string): Door {
-  let rest = text.trim();
+/** The door an `eris-door:` line's text names. Strips every `sign:` URL anywhere in the line so rejected URLs never leak into `what`. */
+export function parseDoor(text: string, allowedHosts?: ReadonlySet<string> | ReadonlyArray<string>): Door {
+  const hosts = normalizeSignHosts(allowedHosts);
   let signUrl: string | undefined;
   let unsafeSign = false;
   let sawSign = false;
-  for (let sign = SIGN.exec(rest); sign !== null; sign = SIGN.exec(rest)) {
-    const parsed = safeUrl(sign[1]!);
-    if (parsed === undefined) unsafeSign = true;
-    else if (!sawSign) signUrl = parsed;
-    sawSign = true;
-    rest = rest.slice(0, sign.index).trim();
-  }
-  const withoutSign = rest;
-  const key = KEY.exec(rest);
-  if (key !== null) rest = rest.slice(key[0].length).trim();
-  return { issue: key?.[1], what: key !== null ? rest : withoutSign, signUrl: unsafeSign ? undefined : signUrl };
+  const stripped = text
+    .trim()
+    .replace(SIGN_TOKEN, (_full, url: string) => {
+      const parsed = safeUrl(url, hosts);
+      if (parsed === undefined) unsafeSign = true;
+      else if (!sawSign) signUrl = parsed;
+      sawSign = true;
+      return " ";
+    })
+    .replace(/\s{2,}/g, " ")
+    .replace(/\s+([.,;!?])/g, "$1")
+    .trim();
+  const withoutSign = stripped;
+  const key = KEY.exec(stripped);
+  const what = key !== null ? stripped.slice(key[0].length).trim() : withoutSign;
+  return { issue: key?.[1], what, signUrl: unsafeSign ? undefined : signUrl };
 }
 
 /** The question the form asks. */
@@ -93,9 +147,16 @@ export interface DoorRecordResult {
 
 /** Pre-flight classification of a parsed Workbench door before showing a form or chat prompt. */
 export type DoorPreflight =
-  | { readonly kind: "ok"; readonly what: string }
+  | { readonly kind: "ok"; readonly what: string; readonly signUrl: string | undefined }
   | { readonly kind: "credential" }
   | { readonly kind: "unlock"; readonly action: string; readonly message: string };
+
+export interface DoorPreflightOptions {
+  /** Raw `eris-door:` text before `sign:` stripping, so credentials inside stripped or disallowed `sign:` URLs still fail closed. */
+  readonly raw?: string | undefined;
+  /** Allowed Mandate signing hosts; defaults to `DEFAULT_SIGN_HOSTS`. */
+  readonly allowedSignHosts?: ReadonlySet<string> | ReadonlyArray<string> | undefined;
+}
 
 const UNLOCK_ACTION_SET: ReadonlySet<string> = new Set(UNLOCK_ACTIONS);
 
@@ -115,8 +176,8 @@ function unlockActionIn(what: string): string | undefined {
 }
 
 /** Validate a Workbench door before showing it to the operator or recording a sign-off. */
-export function doorPreflight(d: Door): DoorPreflight {
-  const clean = AcpSanitizer.outbound({ what: d.what, signUrl: d.signUrl });
+export function doorPreflight(d: Door, opts?: DoorPreflightOptions): DoorPreflight {
+  const clean = AcpSanitizer.outbound({ what: d.what, signUrl: d.signUrl, raw: opts?.raw });
   if (clean.kind !== "clean") return { kind: "credential" };
   const what = clean.fields.what ?? d.what;
   const action = unlockActionIn(what);
@@ -127,7 +188,10 @@ export function doorPreflight(d: Door): DoorPreflight {
       message: `Unlock sign-offs (door: ${action}) require a committed, pushed artifact on the PR branch; Workbench cannot sign them with a .git file note, so no door-signoff receipt was recorded.`,
     };
   }
-  return { kind: "ok", what };
+  const hosts = normalizeSignHosts(opts?.allowedSignHosts);
+  const rawSignUrl = clean.fields.signUrl ?? d.signUrl;
+  const signUrl = rawSignUrl === undefined ? undefined : safeUrl(rawSignUrl, hosts);
+  return { kind: "ok", what, signUrl };
 }
 
 /** What the agent is told when a Workbench door is refused before soliciting operator approval. */

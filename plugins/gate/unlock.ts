@@ -103,7 +103,7 @@ import { effectiveClass, lowerImpactGrantGap } from "./floor";
 import { changedPaths, type CommitBound, commitBoundToHead, type Git, mergeBase, ok, originSlug, repoRoot, revParse, run, shellQuote, untrackedFiles } from "./git";
 import type { ChangeImpact, ChangeImpactRequest, GateReviews, ReceiptLink } from "./index";
 import { DOOR_SIGNOFF, doorRung } from "./ladder";
-import { type AnnouncedSurface, announcedHeads, announceUnlocked, countUnlocked, type LockCheckSurface, lockState, monDd, UNLOCKED_GATES, type UnlockAction } from "./ledger";
+import { type AnnouncedSurface, announcedHeads, announceUnlocked, assertOpenLedgerIntegrity, countUnlocked, type LockCheckSurface, lockState, monDd, UNLOCKED_GATES, type UnlockAction } from "./ledger";
 import { assertRegularGovernanceTree, changedBetween, classifyMonotone, type Dim, inSkillDir, isStrictlyTighterGovernance, named, readMonotoneSides, rowLine, type Signoff, uncovered } from "./monotone";
 import { issuesText, type MatchedSurface, matchSurfaces, surfacesInvalid, validateSurfacesYaml, vocabularyPath } from "./registry";
 
@@ -904,19 +904,18 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
   const posture = activePosture(read);
   const raise = posture?.policy?.signoff?.raise;
 
-  /** Read a surface's ledger and print its lock; a locked surface adds its reason; an open ledger still fails closed on any undecodable structured receipt or unparseable timestamp. */
+  /** Read a surface's ledger and print its lock; a locked surface adds its reason; an open ledger fails closed on any broken receipt marker (`invalid > 0`) or undecodable structured receipt. */
   const readLock = async (name: string, ledger: string | undefined) => {
     const ledgerListing = ledger === undefined ? undefined : unwrap(await retryRateLimited(() => listReceipts(input.ep, ledger), input.readRetry));
-    if (ledger !== undefined && ledgerListing !== undefined && ledgerListing.invalid > 0) {
-      input.warn(`WARN ${ledgerListing.invalid} comment(s) on ${ledger} carry a gate-receipt marker that does not decode; ignored`);
-    }
     const ledgerReceipts = ledgerListing?.receipts;
     const lock =
       ledger === undefined || ledgerReceipts === undefined
         ? { locked: false }
         : lockState(ledger, ledgerReceipts, { surface: name, proseCutoverAt: ledgerListing?.proseCutoverAt });
-    if (!lock.locked && ledger !== undefined && ledgerReceipts !== undefined) {
-      for (const row of ledgerReceipts) unwrap(decodeListedReceipt(row, ledger));
+    if (!lock.locked && ledger !== undefined && ledgerListing !== undefined) {
+      assertOpenLedgerIntegrity(ledger, name, ledgerListing, "unlock");
+    } else if (ledger !== undefined && ledgerListing !== undefined && ledgerListing.invalid > 0) {
+      input.warn(`WARN ${ledgerListing.invalid} comment(s) on ${ledger} carry a gate-receipt marker that does not decode; ignored`);
     }
     input.out(`@lock\t${lock.locked ? "locked" : "open"}\t${name}`);
     if (lock.locked) {

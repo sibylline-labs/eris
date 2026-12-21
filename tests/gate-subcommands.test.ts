@@ -531,6 +531,88 @@ describe("eris gate monotone", () => {
     expect(slashSlug).toBe("gate-surfaces-invalid");
   });
 
+  // admits: boundary-io: working-tree assertRegularRatchetAncestors must match committed mode by rejecting staged 160000 gitlinks, staged 120000 symlinks (with --literal-pathspecs), and nested .git dirs/files on ratchet ancestor directories with gate-ratchet-invalid while permitting unrelated sibling symlinks.
+  it("rejects staged gitlinks/symlinks and nested .git on working-tree ratchet ancestors with gate-ratchet-invalid", async () => {
+    /** When working-tree assertRegularRatchetAncestors only runs lstatSync().isSymbolicLink(), staged 160000/120000 ancestor entries and nested .git repos bypass monotone ratchet checks — observed in real git repos via readMonotoneSides. */
+    const readSlug = async (cwd: string, headRev?: string): Promise<string | undefined> => {
+      try {
+        await readMonotoneSides({ cwd, base: "main", ...(headRev !== undefined ? { headRev } : {}), registry: ".claude/surfaces.yml", g: liveGit({ PATH: process.env.PATH, HOME: cwd }) });
+        return undefined;
+      } catch (e) {
+        if (e instanceof GateFailure) return e.failure.slug;
+        throw e;
+      }
+    };
+
+    // 1. Positive control: regular ratchet ancestor containing an unrelated sibling symlink passes.
+    const okRepo = repo({
+      "eris.yaml": "ratchets:\n  - dir[1]/ratchet.json\n",
+      "dir[1]/ratchet.json": '{"n":1}\n',
+      "other.txt": "ok\n",
+    });
+    symlinkSync("../other.txt", join(okRepo, "dir[1]", "unrelated-link"));
+    git(okRepo, "add", "dir[1]/unrelated-link");
+    expect(await readSlug(okRepo)).toBeUndefined();
+
+    // 2. Staged 160000 gitlink on a ratchet ancestor directory fails closed in working-tree mode with gate-ratchet-invalid.
+    const gitlinkRepo = repo({
+      "eris.yaml": "ratchets:\n  - sub[2]/ratchet.json\n",
+      "sub[2]/ratchet.json": '{"n":1}\n',
+    });
+    const fakeSub = repo({ "README.md": "sub\n" });
+    const subSha = git(fakeSub, "rev-parse", "HEAD");
+    git(gitlinkRepo, "rm", "-rf", "sub[2]");
+    git(gitlinkRepo, "update-index", "--add", "--cacheinfo", `160000,${subSha},sub[2]`);
+    mkdirSync(join(gitlinkRepo, "sub[2]"), { recursive: true });
+    writeFileSync(join(gitlinkRepo, "sub[2]", "ratchet.json"), '{"n":1}\n');
+    expect(await readSlug(gitlinkRepo)).toBe("gate-ratchet-invalid");
+
+    // 3. Staged 120000 symlink on a ratchet ancestor directory (even if replaced by a real dir on disk) fails closed with gate-ratchet-invalid.
+    const symIndexRepo = repo({
+      "eris.yaml": "ratchets:\n  - dir[3]/ratchet.json\n",
+      "dir[3]/ratchet.json": '{"n":1}\n',
+    });
+    git(symIndexRepo, "rm", "-rf", "dir[3]");
+    const linkBlob = git(symIndexRepo, "hash-object", "-w", "--stdin");
+    git(symIndexRepo, "update-index", "--add", "--cacheinfo", `120000,${linkBlob},dir[3]`);
+    mkdirSync(join(symIndexRepo, "dir[3]"), { recursive: true });
+    writeFileSync(join(symIndexRepo, "dir[3]", "ratchet.json"), '{"n":1}\n');
+    expect(await readSlug(symIndexRepo)).toBe("gate-ratchet-invalid");
+
+    // 4. Unstaged nested .git directory on a ratchet ancestor fails closed in working-tree mode with gate-ratchet-invalid.
+    const dotGitDirRepo = repo({
+      "eris.yaml": "ratchets:\n  - nested/sub/ratchet.json\n",
+      "nested/sub/ratchet.json": '{"n":1}\n',
+    });
+    mkdirSync(join(dotGitDirRepo, "nested", ".git"));
+    expect(await readSlug(dotGitDirRepo)).toBe("gate-ratchet-invalid");
+
+    // 5. Unstaged nested .git file (submodule pointer) on a ratchet ancestor also fails closed with gate-ratchet-invalid.
+    const dotGitFileRepo = repo({
+      "eris.yaml": "ratchets:\n  - nested/sub/ratchet.json\n",
+      "nested/sub/ratchet.json": '{"n":1}\n',
+    });
+    writeFileSync(join(dotGitFileRepo, "nested", "sub", ".git"), "gitdir: ../../.git/modules/sub\n");
+    expect(await readSlug(dotGitFileRepo)).toBe("gate-ratchet-invalid");
+
+    // 6. Staged 120000 symlink / 160000 gitlink at a top-level ratchet file, nested ratchet file, or eris.yaml (while regular files stay on disk) also fails closed with gate-ratchet-invalid.
+    const leafRatchetRepo = repo({
+      "eris.yaml": "ratchets:\n  - metrics.json\n",
+      "metrics.json": '{"n":1}\n',
+    });
+    const leafLinkBlob = git(leafRatchetRepo, "hash-object", "-w", "--stdin");
+    git(leafRatchetRepo, "update-index", "--add", "--cacheinfo", `120000,${leafLinkBlob},metrics.json`);
+    expect(await readSlug(leafRatchetRepo)).toBe("gate-ratchet-invalid");
+
+    const erisLinkRepo = repo({
+      "eris.yaml": "ratchets:\n  - metrics.json\n",
+      "metrics.json": '{"n":1}\n',
+    });
+    const erisLinkBlob = git(erisLinkRepo, "hash-object", "-w", "--stdin");
+    git(erisLinkRepo, "update-index", "--add", "--cacheinfo", `120000,${erisLinkBlob},eris.yaml`);
+    expect(await readSlug(erisLinkRepo)).toBe("gate-ratchet-invalid");
+  });
+
   // admits: integration: monotoneHandler must forward --issue to offline policy validation, runForGate must preserve exit code 1, and MONOTONE_USAGE must document the working-tree comparison.
   it("forwards --issue to defaults.pulled, preserves exit code 1 in runForGate, and documents working-tree comparison in monotone --help", async () => {
     const reg = await gateway();

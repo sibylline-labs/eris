@@ -9,10 +9,10 @@
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it, setDefaultTimeout } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { RUNGS, sha256Hex } from "eris/gates-contract";
-import { locateArtifact } from "../plugins/gate/artifact";
+import { locateArtifact, resolveArtifact } from "../plugins/gate/artifact";
 import { liveGit, type Git } from "../plugins/gate/git";
 import {
   CliExit,
@@ -728,5 +728,56 @@ describe("GateDefaults seams", () => {
     await judgeGateMonotone(ctx, defaults, { base: baseSha, registry: ".claude/surfaces.yml", out: (l) => monoOut.push(l), err: (l) => monoErr.push(l) }, { home, cwd: repo });
     expect(monoOut).toEqual([]);
     expect(monoErr.join("\n")).toContain("0 tighter, 0 wider");
+  });
+
+  // admits: boundary-io: resolveArtifact must reject traversing, absolute, backslash, drive-prefixed, and .git paths for git artifacts at entry without reading files outside the repo.
+  it("rejects traversing, absolute, backslash, and .git paths in resolveArtifact for git artifacts", async () => {
+    /** When resolveArtifact passes a.path directly to join(wt.path, path) or join(root, path), a crafted git artifact reads arbitrary files outside the checkout — observed directly on resolveArtifact against a real git repo and outside secret file. */
+    const outside = join(sandbox, "outside-secret.txt");
+    const secretContent = "top-secret-outside-repo\n";
+    writeFileSync(outside, secretContent);
+    const repo = join(sandbox, "artifact-guard-repo");
+    mkdirSync(repo, { recursive: true });
+    git(repo, ["init", "-b", "main"]);
+    git(repo, ["remote", "add", "origin", "https://github.com/acme/widgets.git"]);
+    writeFileSync(join(repo, "ok.md"), "# ok\n");
+    git(repo, ["add", "ok.md"]);
+    git(repo, ["commit", "-m", "base"]);
+    const head = git(repo, ["rev-parse", "HEAD"]);
+    const g = liveGit({ PATH: process.env.PATH, HOME: home, GIT_CEILING_DIRECTORIES: sandbox });
+
+    for (const badPath of ["../outside-secret.txt", "sub/../../outside-secret.txt", outside, "/etc/passwd", "..\\outside-secret.txt", "a\\b", ".git/config", ".GIT/config", "sub/.git/HEAD", "./ok.md", "ok.md/", "", "C:/secret.txt", "ok.md\0x"]) {
+      const res = await resolveArtifact(
+        g,
+        repo,
+        { _tag: "git", repo: "acme/widgets", ref: "main", commit: head, path: badPath, sha256: sha256Hex(secretContent) },
+        ISSUE,
+      );
+      expect(res?.kind, badPath).toBe("unresolved");
+      expect(res?.kind === "unresolved" ? res.why : "", badPath).toContain("invalid git artifact path");
+    }
+
+    // In-repo symlinks pointing outside the checkout (both file and directory symlinks) must not be followed by resolveArtifact.
+    symlinkSync(outside, join(repo, "escape-link.txt"));
+    symlinkSync(sandbox, join(repo, "escape-dir"));
+    for (const linkPath of ["escape-link.txt", "escape-dir/outside-secret.txt"]) {
+      const linkRes = await resolveArtifact(
+        g,
+        repo,
+        { _tag: "git", repo: "acme/widgets", ref: "main", commit: head, path: linkPath, sha256: sha256Hex(secretContent) },
+        ISSUE,
+      );
+      expect(linkRes?.kind, linkPath).toBe("unresolved");
+    }
+
+    // Positive control: a clean repo-relative path resolves its bytes.
+    const okRes = await resolveArtifact(
+      g,
+      repo,
+      { _tag: "git", repo: "acme/widgets", ref: "main", commit: head, path: "ok.md", sha256: sha256Hex("# ok\n") },
+      ISSUE,
+    );
+    expect(okRes?.kind).toBe("bytes");
+    expect(okRes?.kind === "bytes" ? new TextDecoder().decode(okRes.bytes) : "").toBe("# ok\n");
   });
 });

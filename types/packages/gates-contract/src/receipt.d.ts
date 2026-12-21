@@ -75,6 +75,8 @@ export declare const GateActor: Schema.Struct<{
 export type GateActor = typeof GateActor.Type;
 /** A full 40-character hexadecimal git commit SHA (case-insensitive to match stored records and `commitBoundToHead`). */
 export declare const GIT_COMMIT_SHA: RegExp;
+/** True when `path` is a safe repo-relative POSIX path for a `git` gate artifact (no traversal, backslashes, NUL, drive prefix, `.git` segment in any case, or leading/trailing `/`). */
+export declare function isSafeGitArtifactPath(path: string): boolean;
 /** What the gate judged: a file in a git repo at a ref, located by the repo's origin slug. */
 export declare const GateGitArtifact: Schema.TaggedStruct<"git", {
     readonly repo: Schema.String;

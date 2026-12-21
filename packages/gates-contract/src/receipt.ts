@@ -88,13 +88,26 @@ const GitCommitSha = Schema.String.check(
   Schema.isPattern(GIT_COMMIT_SHA, { expected: "a 40-character hexadecimal git commit SHA" }),
 );
 
+/** True when `path` is a safe repo-relative POSIX path for a `git` gate artifact (no traversal, backslashes, NUL, drive prefix, `.git` segment in any case, or leading/trailing `/`). */
+export function isSafeGitArtifactPath(path: string): boolean {
+  if (path === "" || path.includes("\0") || path.includes("\\") || path.startsWith("/") || path.endsWith("/")) return false;
+  if (/^[A-Za-z]:/.test(path)) return false;
+  const segments = path.split("/");
+  return !segments.some((seg) => seg === "" || seg === "." || seg === ".." || seg.toLowerCase() === ".git");
+}
+const GitArtifactPath = Schema.String.check(
+  Schema.makeFilter(isSafeGitArtifactPath, {
+    expected: "a repo-relative file path without '..', '.', backslashes, '.git', or a leading '/'",
+  }),
+);
+
 /** What the gate judged: a file in a git repo at a ref, located by the repo's origin slug. */
 export const GateGitArtifact = Schema.TaggedStruct("git", {
   repo: Schema.String,
   ref: Schema.String,
   /** The 40-hex commit on `origin` whose tree holds `path` at `sha256`; absent on older records. */
   commit: Schema.optionalKey(GitCommitSha),
-  path: Schema.String,
+  path: GitArtifactPath,
   sha256: Schema.String,
   copy: Schema.optionalKey(GateArtifactCopy),
 });

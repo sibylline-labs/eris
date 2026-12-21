@@ -33,7 +33,7 @@ import {
   retryRateLimited,
   type UNLOCK_ACTIONS,
 } from "eris/gates-contract";
-import { precondition, unwrap } from "./failure";
+import { precondition, stop, unwrap } from "./failure";
 import { commitBoundToHead, type Git } from "./git";
 import type { ReceiptLink } from "./index";
 import { recordGate } from "./record";
@@ -108,6 +108,38 @@ export function lockState(ledger: string, receipts: ReadonlyArray<ListedReceipt>
   }
   if (latest === undefined) return { locked: false };
   return { locked: !latest.lifted, at: latest.at, actor: latest.actor, reason: latest.reason };
+}
+
+/** Fail closed (`gate-contract-mismatch`, exit 3) on an open machine-managed surface ledger with invalid receipt markers or undecodable rows. */
+export function assertOpenLedgerIntegrity(
+  ledger: string,
+  surface: string,
+  listing: ReceiptListingRead,
+  action: "open" | "digest" | "unlock" = "open",
+): void {
+  if (!Number.isSafeInteger(listing.invalid) || listing.invalid !== 0) {
+    const verb =
+      action === "digest"
+        ? `report surface ${surface} as open`
+        : action === "unlock"
+          ? `unlock surface ${surface}`
+          : `treat surface ${surface} as open`;
+    const fixVerb =
+      action === "digest"
+        ? `trusting the digest for ${surface}`
+        : action === "unlock"
+          ? `unlocking surface ${surface}`
+          : `lifting or checking surface ${surface}`;
+    const countLabel = Number.isSafeInteger(listing.invalid) && listing.invalid > 0 ? `${listing.invalid}` : "an invalid count of";
+    return stop({
+      slug: "gate-contract-mismatch",
+      what: `${ledger}: ${countLabel} comment(s) carry a gate-receipt marker that does not decode; refusing to ${verb}`,
+      fix: `Inspect the malformed gate-receipt comment(s) on ${ledger} before ${fixVerb}.`,
+      docs: "docs/ERRORS.md#gate-contract-mismatch",
+      exit: 3,
+    });
+  }
+  for (const row of listing.receipts) unwrap(decodeListedReceipt(row, ledger));
 }
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"] as const;
@@ -276,11 +308,11 @@ async function announcedAt(
  * Records the announcement of an unlocked action. Re-reads each distinct ledger (including any
  * additional `lockSurfaces` such as reach-only or governed surfaces with ledgers) before writing:
  * a lock recorded since the decision was read turns it into `locked`, undecodable structured rows
- * on open ledgers fail closed (`gate-contract-mismatch`), and a change budget exhausted on any
- * unannounced surface turns it into `budget-exhausted` before anything is written. After each
- * ledger write the cached listing is refreshed so surfaces sharing a ledger never act on stale
- * data, additional `lockSurfaces` are re-read after writes before returning `recorded`, and a
- * concurrent overshoot is still warned.
+ * or `invalid > 0` broken receipt markers on open ledgers fail closed (`gate-contract-mismatch`),
+ * and a change budget exhausted on any unannounced surface turns it into `budget-exhausted` before
+ * anything is written. After each ledger write the cached listing is refreshed so surfaces sharing
+ * a ledger never act on stale data, additional `lockSurfaces` are re-read after writes before
+ * returning `recorded`, and a concurrent overshoot is still warned.
  */
 export async function announceUnlocked(input: AnnounceInput): Promise<Announced> {
   const gate = UNLOCKED_GATES[input.action];
@@ -295,7 +327,7 @@ export async function announceUnlocked(input: AnnounceInput): Promise<Announced>
   const readIssue = async (issue: string): Promise<ReceiptListingRead> => unwrap(await retryRateLimited(() => listReceipts(input.ep, issue), input.readRetry));
   const validateOpenLedger = (surface: string, ledger: string, listing: ReceiptListingRead): boolean => {
     if (lockState(ledger, listing.receipts, { surface, proseCutoverAt: listing.proseCutoverAt }).locked) return false;
-    for (const row of listing.receipts) unwrap(decodeListedReceipt(row, ledger));
+    assertOpenLedgerIntegrity(ledger, surface, listing, "unlock");
     return true;
   };
 
@@ -325,8 +357,12 @@ export async function announceUnlocked(input: AnnounceInput): Promise<Announced>
   ];
   if (locked.length > 0) return { kind: "locked", names: locked };
 
-  for (const [ledger, listing] of listings) {
-    for (const row of listing.receipts) unwrap(decodeListedReceipt(row, ledger));
+  const checkedInitial = new Set<string>();
+  for (const s of allLocks) {
+    if (checkedInitial.has(s.ledger)) continue;
+    checkedInitial.add(s.ledger);
+    const listing = listings.get(s.ledger);
+    if (listing !== undefined) assertOpenLedgerIntegrity(s.ledger, s.name, listing, "unlock");
   }
 
   const recheckAllLocks = async (targets: ReadonlyArray<LockCheckSurface> = allLocks): Promise<string[]> => {
@@ -345,8 +381,12 @@ export async function announceUnlocked(input: AnnounceInput): Promise<Announced>
       }
     }
     if (lockedNow.length > 0) return [...new Set(lockedNow)];
-    for (const [ledger, listing] of fresh) {
-      for (const row of listing.receipts) unwrap(decodeListedReceipt(row, ledger));
+    const checkedFresh = new Set<string>();
+    for (const ls of targets) {
+      if (checkedFresh.has(ls.ledger)) continue;
+      checkedFresh.add(ls.ledger);
+      const listing = fresh.get(ls.ledger);
+      if (listing !== undefined) assertOpenLedgerIntegrity(ls.ledger, ls.name, listing, "unlock");
     }
     return [];
   };
@@ -429,7 +469,7 @@ export async function announceUnlocked(input: AnnounceInput): Promise<Announced>
       if (lockState(s.ledger, after.receipts, { surface: s.name, proseCutoverAt: after.proseCutoverAt }).locked) {
         return { kind: "locked", names: [s.name], partial: true as const };
       }
-      for (const row of after.receipts) unwrap(decodeListedReceipt(row, s.ledger));
+      assertOpenLedgerIntegrity(s.ledger, s.name, after, "unlock");
       const spent = countUnlocked(s.ledger, after.receipts, s.baselineAt);
       if (spent > s.budget) {
         input.warn(`WARN ${s.name}: change budget overshot (${spent} of ${s.budget} unlocked actions since the baseline on ${s.ledger}): concurrent checks both read it as spare`);

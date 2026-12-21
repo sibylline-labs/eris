@@ -15,8 +15,8 @@ import {
   type SurfacesFile,
   UNLOCK_ACTIONS,
 } from "eris/gates-contract";
-import { stop, unwrap, usage } from "./failure";
-import { lockState, monDd, UNLOCKED_GATES, type UnlockAction } from "./ledger";
+import { unwrap, usage } from "./failure";
+import { assertOpenLedgerIntegrity, lockState, monDd, UNLOCKED_GATES, type UnlockAction } from "./ledger";
 
 export interface DigestRow {
   readonly name: string;
@@ -46,18 +46,11 @@ export async function surfaceDigest(ep: GatesEndpoint, retry: RetryOpts, registr
       continue;
     }
     const ledger = spec.ledger;
-    const { receipts, invalid, proseCutoverAt } = unwrap(await retryRateLimited(() => listReceipts(ep, ledger), retry));
+    const listing = unwrap(await retryRateLimited(() => listReceipts(ep, ledger), retry));
+    const { receipts, proseCutoverAt } = listing;
     const lock = lockState(ledger, receipts, { surface: name, proseCutoverAt });
     if (!lock.locked) {
-      if (invalid > 0) {
-        return stop({
-          slug: "gate-contract-mismatch",
-          what: `${ledger}: ${invalid} comment(s) carry a gate-receipt marker that does not decode; refusing to report surface ${name} as open`,
-          fix: `Inspect the malformed gate-receipt comment(s) on ${ledger} before trusting the digest for ${name}.`,
-          docs: "docs/ERRORS.md#gate-contract-mismatch",
-          exit: 3,
-        });
-      }
+      assertOpenLedgerIntegrity(ledger, name, listing, "digest");
       for (const c of receipts) {
         const decoded = unwrap(decodeListedReceipt(c, ledger));
         if (decoded.atNs < fromNs || decoded.receipt.issue !== ledger) continue;

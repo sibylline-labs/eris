@@ -21,10 +21,10 @@
  * Nothing found is `unresolved`, never a guess.
  */
 
-import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
-import { type GateArtifact, headMatches, sha256Hex } from "eris/gates-contract";
+import { type GateArtifact, headMatches, isSafeGitArtifactPath, sha256Hex } from "eris/gates-contract";
 import { precondition } from "./failure";
 import { cloneRoot, commitBoundToHead, type Git, ok, remoteSlug, repoRoot, revParse, run, worktreeForBranch } from "./git";
 
@@ -189,6 +189,36 @@ const readOr = (p: string): Uint8Array | null => {
   }
 };
 
+/**
+ * Read a repo-relative regular file strictly confined inside `root`: rejects unsafe paths,
+ * symlinks at any ancestor or leaf component, non-regular files, and any `realpathSync` escape
+ * outside `root`.
+ */
+function readConfinedGitFile(root: string, relPath: string): Uint8Array | null {
+  if (!isSafeGitArtifactPath(relPath)) return null;
+  const parts = relPath.split("/");
+  let cur = root;
+  for (let i = 0; i < parts.length; i++) {
+    cur = join(cur, parts[i]!);
+    try {
+      const st = lstatSync(cur);
+      if (st.isSymbolicLink()) return null;
+      if (i < parts.length - 1 ? !st.isDirectory() : !st.isFile()) return null;
+    } catch {
+      return null;
+    }
+  }
+  try {
+    const realRoot = realpathSync(root);
+    const realTarget = realpathSync(cur);
+    const rel = relative(realRoot, realTarget).split("\\").join("/");
+    if (rel === "" || rel === ".." || rel.startsWith("../") || isAbsolute(rel)) return null;
+  } catch {
+    return null;
+  }
+  return readOr(cur);
+}
+
 const nonEmpty = (v: string | undefined): string | undefined => (v !== undefined && v.trim() !== "" ? v : undefined);
 
 /** The harness clone the installer keeps: `ERIS_HARNESS_CLONE`, else `~/.eris/harness`. */
@@ -240,7 +270,7 @@ async function atRef(g: Git, root: string, branch: string, path: string, explici
         }
       }
     }
-    return readOr(join(wt.path, path));
+    return readConfinedGitFile(wt.path, path);
   }
   for (const rev of explicitRevs ?? (await orderedBranchRevs(g, root, branch))) {
     if ((await revParse(g, rev, root)) === null) continue;
@@ -252,7 +282,7 @@ async function atRef(g: Git, root: string, branch: string, path: string, explici
 
 /** Ranks several checkouts of one repo by (holds `commit` at or before its tip, tip dominance, has a worktree on `ref`, has `commit`, order). */
 async function rankRoots(g: Git, roots: ReadonlyArray<string>, ref: string, path: string, commit?: string) {
-  if (roots.length <= 1) return { roots, dirtyWorktreePaths: [] as ReadonlyArray<string> };
+  if (roots.length <= 1) return { roots, dirtyWorktreeFiles: [] as ReadonlyArray<{ readonly root: string; readonly path: string }> };
   const scored: Array<{ root: string; idx: number; wtPath: string | null; tipSha: string | null; dirtyWorktree: boolean; atOrAfterCommit: boolean; dominatedBy: number; hasWorktree: boolean; hasCommit: boolean }> = [];
   for (const [idx, root] of roots.entries()) {
     const wt = await worktreeForBranch(g, root, ref);
@@ -290,10 +320,10 @@ async function rankRoots(g: Git, roots: ReadonlyArray<string>, ref: string, path
       Number(y.hasCommit) - Number(x.hasCommit) ||
       x.idx - y.idx,
   );
-  const dirtyWorktreePaths = scored
+  const dirtyWorktreeFiles = scored
     .filter((s) => s.dirtyWorktree && s.wtPath !== null && (commit !== undefined ? s.atOrAfterCommit : s.dominatedBy === 0))
-    .map((s) => join(s.wtPath!, path));
-  return { roots: scored.map((s) => s.root) as ReadonlyArray<string>, dirtyWorktreePaths: dirtyWorktreePaths as ReadonlyArray<string> };
+    .map((s) => ({ root: s.wtPath!, path }));
+  return { roots: scored.map((s) => s.root) as ReadonlyArray<string>, dirtyWorktreeFiles: dirtyWorktreeFiles as ReadonlyArray<{ readonly root: string; readonly path: string }> };
 }
 
 /** The issue's branches, local before `origin/`, each in refname order. */
@@ -318,15 +348,18 @@ export async function resolveArtifact(g: Git, cwd: string, a: GateArtifact, issu
     const bytes = readOr(isAbsolute(a.path) ? a.path : resolve(cwd, a.path));
     return bytes === null ? null : { kind: "bytes", bytes };
   }
+  if (!isSafeGitArtifactPath(a.path)) {
+    return { kind: "unresolved", why: "invalid git artifact path: must be a repo-relative path without '..', '.', backslashes, '.git', or a leading '/'" };
+  }
   const roots = await candidateRoots(g, cwd, a.repo);
   if (roots.length === 0) return { kind: "unresolved", why: `no checkout of ${a.repo} here or in the clone-root map` };
-  const { roots: ranked, dirtyWorktreePaths } = await rankRoots(g, roots, a.ref, a.path, a.commit);
+  const { roots: ranked, dirtyWorktreeFiles } = await rankRoots(g, roots, a.ref, a.path, a.commit);
   for (const root of ranked) {
     const atRecorded = await atRef(g, root, a.ref, a.path);
     if (atRecorded !== null) {
       if (sha256Hex(atRecorded) === a.sha256) {
-        for (const dirtyFile of dirtyWorktreePaths) {
-          const dirtyBytes = readOr(dirtyFile);
+        for (const dirtyFile of dirtyWorktreeFiles) {
+          const dirtyBytes = readConfinedGitFile(dirtyFile.root, dirtyFile.path);
           if (dirtyBytes !== null && sha256Hex(dirtyBytes) !== a.sha256) return { kind: "bytes", bytes: dirtyBytes };
         }
       }
@@ -335,7 +368,7 @@ export async function resolveArtifact(g: Git, cwd: string, a: GateArtifact, issu
   }
   const copies: Uint8Array[] = [];
   for (const root of ranked) {
-    const checkout = readOr(join(root, a.path));
+    const checkout = readConfinedGitFile(root, a.path);
     if (checkout !== null) copies.push(checkout);
     for (const b of await issueBranches(g, root, issue)) {
       const bytes = await atRef(g, root, b.branch, a.path, [b.ref]);
