@@ -1273,6 +1273,31 @@ describe("burden", () => {
       expect(bad.code).toBe(3);
       expect(bad.err).toContain("slug: gate-burden-unresolved");
     }
+
+    // Malformed `discover.paths` or missing `discover.language` on `head` fails closed even when `merge-base` has valid claims.
+    for (const [label, manifest] of [
+      ["missing-language", "service: api\ndiscover:\n  paths: [src]\n"],
+      ["scalar-paths", "service: api\ndiscover:\n  language: typescript\n  paths: src\n"],
+      ["map-paths", "service: api\ndiscover:\n  language: typescript\n  paths:\n    dir: src\n"],
+      ["escaping-path", "service: api\ndiscover:\n  language: typescript\n  paths: [../outside]\n"],
+    ] as const) {
+      git(dir, "checkout", "-q", "-f", "-B", `bad-${label}`, "main");
+      writeFileSync(join(dir, "eris.yaml"), manifest);
+      git(dir, "add", "eris.yaml");
+      git(dir, "commit", "-q", "-m", `bad ${label}`);
+      const badManifestSha = git(dir, "rev-parse", "HEAD");
+      const res = await gate(["check", "--issue", ISSUE, "--gates", "plan-review", "--burden", rubric(), "--base", "main", "--head-sha", badManifestSha], { cwd: dir });
+      expect(res.code, label).toBe(3);
+      expect(res.err, label).toContain("slug: gate-burden-unresolved");
+    }
+
+    // 40-hex branch ref pointing to a different commit must not spoof an un-fetched `--head-sha`.
+    const fakeHex = "1".repeat(40);
+    git(dir, "checkout", "-q", "-f", "main");
+    git(dir, "branch", fakeHex, "main");
+    const spoofed = await gate(["check", "--issue", ISSUE, "--gates", "plan-review", "--burden", rubric(), "--base", "main", "--head-sha", fakeHex], { cwd: dir });
+    expect(spoofed.code).toBe(3);
+    expect(spoofed.err).toContain("slug: gate-burden-unresolved");
     expect(seen).toEqual([]);
   });
 });

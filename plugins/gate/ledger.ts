@@ -518,7 +518,11 @@ export async function announceUnlocked(input: AnnounceInput): Promise<Announced>
       // A concurrent announce at this head took the comment id with another timestamp: the store refuses the second as a conflict.
       const now = await readIssue(issue);
       if (listings.has(issue)) listings.set(issue, now);
-      if (since !== undefined && !validateOpenLedger(surface, issue, now)) return "locked";
+      if (since !== undefined) {
+        if (!validateOpenLedger(surface, issue, now)) return "locked";
+      } else {
+        assertValidListing(issue, now.invalid, "verify unlock announcement on work issue fail-open", "running 'eris gate check --unlock --announce'");
+      }
       const sinceNs = since === undefined ? undefined : parseTimestampNs(since);
       if (now.receipts.some((c) => (sinceNs === undefined || afterInstant(c.createdAt, sinceNs)) && carries(c, gate, input.issue, issue, head))) return "already";
       throw err;
@@ -629,6 +633,7 @@ export async function announceUnlocked(input: AnnounceInput): Promise<Announced>
   let issueRecorded = false;
   if (writesIssue) {
     const existing = await readIssue(input.issue);
+    assertValidListing(input.issue, existing.invalid, "announce unlock on work issue fail-open", "running 'eris gate check --unlock --announce'");
     const issueState = await record(input.issue, allSurfaceNames, existing.receipts);
     input.out(`@announce\t${issueState}\t${input.issue}`);
     if (issueState === "recorded") issueRecorded = true;

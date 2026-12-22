@@ -722,16 +722,33 @@ describe("gate record --review-report, gate check, and gatePlugin({ reviews }) s
       expect(deriveReviewPass(rep)).toMatchObject({ pass: false, status: "blocking", reason: "not-independent" });
       expect(reviewReceiptBindingFailure(rep, { actor: sub })).toContain("not-independent");
     }
-    for (const machine of [`doctrine:rapid@${"a".repeat(12)}`, "Doctrine:ci", "repo:no-eris-yaml", "session:", "session:   "]) {
-      expect(isNonReviewerActor(machine)).toBe(true);
+    for (const machine of [
+      `doctrine:rapid@${"a".repeat(12)}`,
+      "Doctrine:ci",
+      "repo:no-eris-yaml",
+      "session:doctrine:fast",
+      "session:repo:no-eris-yaml",
+      "-doctrine:fast",
+      "-repo:no-eris-yaml",
+      "---",
+      ".",
+      "-session:reviewer-1",
+      ":session:reviewer-1",
+      "session:-session:reviewer-1",
+      "session:---",
+      "session:",
+      "session:   ",
+    ]) {
+      expect(isNonReviewerActor(machine), machine).toBe(true);
       const rep = makeReport({ reviewer: { ...makeReport().reviewer, actor: machine } });
-      expect(independenceFailure(rep)).toMatchObject({ reason: "not-independent" });
-      expect(reviewReceiptBindingFailure(rep, { actor: machine })).toContain("not-independent");
+      expect(independenceFailure(rep), machine).toMatchObject({ reason: "not-independent" });
+      expect(reviewReceiptBindingFailure(rep, { actor: machine }), machine).toContain("not-independent");
     }
     expect(isSubagentActor("session:reviewer-1")).toBe(false);
     expect(isSessionActor("session:reviewer-1")).toBe(true);
-    expect(isSessionActor("session:   ")).toBe(false);
-    expect(isSessionActor("reviewer@example.com")).toBe(false);
+    for (const nonSession of ["session:   ", "session:-session:", "session:-session:alice", "session:---", "session:subagent:1", "session:doctrine:fast", "session:repo:foo", "reviewer@example.com"]) {
+      expect(isSessionActor(nonSession), nonSession).toBe(false);
+    }
 
     const rep = makeReport({ reviewer: { ...makeReport().reviewer, actor: "session:rev-1" }, author: { actor: "session:author-1" } });
     // Matching session actor_info passes; kind mismatch or author launch fails closed.

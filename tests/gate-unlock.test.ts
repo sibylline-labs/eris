@@ -1770,6 +1770,19 @@ describe("gate check --unlock", () => {
     }
     expect(midFlightErr).toContain("comment(s) carry a gate-receipt marker that does not decode");
 
+    // Work-issue invalid > 0 also fails closed inside direct announceUnlocked even when LEDGER is clean.
+    onReceiptRead = undefined;
+    invalidByIssue[LEDGER] = 0;
+    invalidByIssue[ISSUE] = 1;
+    let issueAnnounceErr = "";
+    try {
+      await announceUnlocked(baseAnnounce);
+    } catch (e) {
+      issueAnnounceErr = e instanceof Error ? e.message : String(e);
+    }
+    expect(issueAnnounceErr).toContain(`${ISSUE}: 1 comment(s) carry a gate-receipt marker that does not decode`);
+    invalidByIssue[ISSUE] = 0;
+
     // Non-zero / non-integer invalid counts (negative, NaN) also fail closed in assertOpenLedgerIntegrity.
     for (const badInvalid of [-1, Number.NaN, 1.5]) {
       expect(() => assertOpenLedgerIntegrity(LEDGER, "auth", { receipts: [], invalid: badInvalid }, "unlock")).toThrow(

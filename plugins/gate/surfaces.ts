@@ -74,7 +74,7 @@ const field = (doc: unknown, path: readonly string[]): unknown =>
   path.reduce<unknown>((v, k) => (v !== null && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>)[k] : undefined), doc);
 const text = (v: unknown): string => (typeof v === "string" || typeof v === "number" || typeof v === "boolean" ? String(v) : "");
 
-/** Parse a root manifest's claims: none when it does not opt into discovery, else its `discover.paths` under its `service`. */
+/** Parse a root manifest's claims: none when it does not opt into discovery, else its `discover.paths` under its `service`; fails closed on malformed discover blocks. */
 function parseRootClaims(label: string, content: string): Claim[] {
   let doc: unknown;
   try {
@@ -83,16 +83,32 @@ function parseRootClaims(label: string, content: string): Claim[] {
     return unresolved(`the estate's eris.yaml docs do not parse (${label}): ${e instanceof Error ? e.message.split("\n")[0] : String(e)}`, "Fix the manifest ('eris lint' names it).");
   }
   const paths = field(doc, ["discover", "paths"]);
-  const opted = Array.isArray(paths) ? paths.length > 0 : paths !== null && typeof paths === "object" ? Object.keys(paths).length > 0 : text(paths).length > 0;
-  const language = opted ? text(field(doc, ["discover", "language"])) : "";
-  if (language === "") return [];
+  if (paths !== undefined && paths !== null && !Array.isArray(paths)) {
+    return unresolved(`the estate's discover blocks cannot be read: discover.paths in ${label} must be a list of repo-relative paths`, NEED_DISCOVER);
+  }
+  const opted = Array.isArray(paths) && paths.length > 0;
+  if (!opted) return [];
+  const language = text(field(doc, ["discover", "language"]));
+  if (language === "") {
+    return unresolved(`the estate's discover blocks cannot be read: doc with discover.paths has no discover.language: ${label}`, NEED_DISCOVER);
+  }
   if (language !== "python" && language !== "typescript") {
     return unresolved(`the estate's discover blocks cannot be read: unsupported discover.language '${language}' in ${label} (packs: python, typescript)`, NEED_DISCOVER);
   }
   const service = text(field(doc, ["service"]));
   if (service === "") return unresolved(`the estate's discover blocks cannot be read: doc with a discover: block has no service: ${label}`, NEED_DISCOVER);
-  const authored = Array.isArray(paths) ? paths.flatMap((p) => (p !== null && (typeof p === "string" || typeof p === "number") ? [String(p)] : [])) : [];
-  return authored.filter((p) => canonPath(p) !== "").map((p) => ({ service, path: normPath(p) }));
+  const claims: Claim[] = [];
+  for (const p of paths) {
+    if (p === null || (typeof p !== "string" && typeof p !== "number")) {
+      return unresolved(`the estate's discover blocks cannot be read: discover.paths in ${label} contains a non-path entry`, NEED_DISCOVER);
+    }
+    const normalized = canonPath(String(p));
+    if (normalized === "") {
+      return unresolved(`the estate's discover blocks cannot be read: invalid discover.paths entry '${String(p)}' in ${label}`, NEED_DISCOVER);
+    }
+    claims.push({ service, path: normalized });
+  }
+  return claims;
 }
 
 /** Read the working tree's root `eris.yaml`, or null when absent; refuses symlinks and non-regular files. */
@@ -162,8 +178,9 @@ export async function discoverPathsSurfaces(g: Git, cwd: string, base: string, h
   if (tip === null) return unresolved(`--base ${base}: does not name a commit in this checkout`, "Name a branch, tag or sha this checkout has (fetch it first in a shallow clone).");
 
   if (headSha !== undefined) {
-    const targetHead = await revParse(g, headSha.toLowerCase(), top);
-    if (targetHead === null) {
+    const wanted = headSha.toLowerCase();
+    const targetHead = await revParse(g, wanted, top);
+    if (targetHead === null || targetHead.toLowerCase() !== wanted) {
       return unresolved(`--head-sha ${headSha.slice(0, 12)}: does not name a commit in this checkout`, "Fetch the PR head commit in this checkout, or pass a valid 40-hex --head-sha.");
     }
     const fork = await mergeBase(g, top, tip, targetHead);

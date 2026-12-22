@@ -922,8 +922,9 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
           });
     if (!lock.locked && ledger !== undefined && ledgerListing !== undefined) {
       assertOpenLedgerIntegrity(ledger, name, ledgerListing, "unlock");
-    } else if (ledger !== undefined && ledgerListing !== undefined && ledgerListing.invalid > 0) {
-      input.warn(`WARN ${ledgerListing.invalid} comment(s) on ${ledger} carry a gate-receipt marker that does not decode; ignored`);
+    } else if (ledger !== undefined && ledgerListing !== undefined && (!Number.isSafeInteger(ledgerListing.invalid) || ledgerListing.invalid !== 0)) {
+      const countLabel = Number.isSafeInteger(ledgerListing.invalid) && ledgerListing.invalid > 0 ? `${ledgerListing.invalid}` : "an invalid count of";
+      input.warn(`WARN ${countLabel} comment(s) on ${ledger} carry a gate-receipt marker that does not decode; ignored`);
     }
     input.out(`@lock\t${lock.locked ? "locked" : "open"}\t${name}`);
     if (lock.locked) {
