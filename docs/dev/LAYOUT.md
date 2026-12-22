@@ -148,7 +148,7 @@ packages/bus-contract/  # the event bus wire contract, `eris/bus-contract`: src/
                         #   src/wire.ts (hub frames), src/channel.ts (session messages, leases, the credential screen)
 packages/socrates-core/ # Socrates living-doc surgery, `eris/socrates-core`: src/doc-surgery.ts (applyOps, the pure
                         #   splices and guards; writeDoc, the fetch-splice-check-write-verify pipe over an injected
-                        #   LinearDocPort; ensureDoc; parseTitle), src/review-export.ts (the review-criteria compiler). Web APIs only: its tsconfig has no Bun/Node types.
+                        #   LinearDocPort; ensureDoc; parseTitle; parseDocTitle), src/review-export.ts (the review-criteria compiler). Web APIs only: its tsconfig has no Bun/Node types.
                         #   src/rubric/definition.ts (the rubric shape, answers schema, pure scorer), v1.ts, v2.ts, v3.ts (rubric@v1, @v2, @v3);
                         #   src/index.ts also serves RUBRICS / rubricFor(version)
                         # `eris skills install` (src/runtime/skills.ts) writes them where the skills CLI does;

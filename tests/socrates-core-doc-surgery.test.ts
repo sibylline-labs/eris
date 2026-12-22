@@ -16,22 +16,26 @@ import {
   applyOps,
   canonicalizeLinear,
   demotedEntryMd,
+  DOC_TITLE_MAX_LENGTH,
   ENTRY_TITLE_MAX_LENGTH,
   ensureDoc,
   findEntry,
   foldedEntryMd,
+  parseDocTitle,
   parseEntryTitleLine,
   parseTitle,
   renderDecision,
   renderPractice,
   writeDoc,
   type DocParent,
+  type DocTitle,
   type EntryIdentity,
   type FetchedDoc,
   type LinearDocPort,
   type SurgeryOp,
   type Title,
 } from "../packages/socrates-core/src/index";
+import { SOCRATES_DOC_TITLE_MAX_LENGTH } from "../plugins/socrates/socrates-contract.v1.verbs";
 
 /** An entry's own ID is the `ABC-<n>` that opens its title bullet. */
 const identity: EntryIdentity = {
@@ -504,10 +508,50 @@ describe("titles", () => {
   });
 });
 
+describe("doc titles", () => {
+  // admits: algorithmic: Linear document titles are plain-text headings bounded by the contract's 500-char limit; if parseDocTitle trims before testing LINE_BREAK, omits the 500-char cap, or applies entry-bullet autolink rejection, valid project doc titles fail with bad-title or multi-line titles slip through.
+  it.each([
+    ["", "empty"],
+    ["   ", "empty"],
+    ["two\nlines", "multi-line"],
+    ["\nTitle", "multi-line"],
+    ["Title\r", "multi-line"],
+    ["two\u2028lines", "multi-line"],
+    ["two\u2029lines", "multi-line"],
+    ["\u2028Title", "multi-line"],
+    ["Title\u2028", "multi-line"],
+    ["\u2029Title", "multi-line"],
+    ["Title\u2029", "multi-line"],
+    ["x".repeat(DOC_TITLE_MAX_LENGTH + 1), "too-long"],
+  ])("refuses %j (%s)", (title, reason) => {
+    /** When a doc title is empty, spans lines (including boundary U+2028/U+2029), or exceeds DOC_TITLE_MAX_LENGTH, creation must refuse before hitting Linear. */
+    expect(parseDocTitle(title)).toMatchObject({ ok: false, refusal: { kind: "bad-title", reason } });
+  });
+
+  // admits: contract: packages/socrates-core cannot import from plugins/, so DOC_TITLE_MAX_LENGTH must match SOCRATES_DOC_TITLE_MAX_LENGTH or validation drifts from the wire contract.
+  it("matches SOCRATES_DOC_TITLE_MAX_LENGTH from the socrates v1 contract", () => {
+    expect(DOC_TITLE_MAX_LENGTH).toBe(SOCRATES_DOC_TITLE_MAX_LENGTH);
+  });
+
+  // admits: algorithmic: when doc titles reuse the 80-char entry cap or markdown autolink check, long project names and dotted names fail every living-doc write with bad-title.
+  it("accepts titles longer than 80 chars up to DOC_TITLE_MAX_LENGTH and dotted plain-text tokens", () => {
+    const longProjectDoc = "Acme (Widget) v1.1 — Billing Console, Usage Reports & Webhooks - Load-Bearing Decisions";
+    expect(longProjectDoc.length).toBeGreaterThan(ENTRY_TITLE_MAX_LENGTH);
+    expect(parseDocTitle(longProjectDoc)).toEqual({ ok: true, title: longProjectDoc as DocTitle });
+    expect(parseDocTitle("Portal docs.example.com - Load-Bearing Decisions").ok).toBe(true);
+    expect(parseDocTitle("z".repeat(DOC_TITLE_MAX_LENGTH)).ok).toBe(true);
+  });
+});
+
 describe("ensureDoc", () => {
   const parent: DocParent = { kind: "project", id: "p1" };
   const title = (s: string): Title => {
     const r = parseTitle(s);
+    if (!r.ok) throw new Error(r.refusal.kind);
+    return r.title;
+  };
+  const docTitle = (s: string): DocTitle => {
+    const r = parseDocTitle(s);
     if (!r.ok) throw new Error(r.refusal.kind);
     return r.title;
   };
@@ -548,6 +592,14 @@ describe("ensureDoc", () => {
     const { port, created } = creatorPort(null);
     expect(await ensureDoc(port, parent, title("Test - Practices"), "# Test - Practices\n")).toMatchObject({ ok: true, status: "created" });
     expect(created).toEqual(["Test - Practices"]);
+  });
+
+  // admits: contract: ensureDoc and LinearDocPort must accept DocTitle over 80 chars alongside Title so long-named project docs create without falling back to parseTitle.
+  it("creates with a DocTitle longer than 80 characters", async () => {
+    const longTitle = "Acme (Widget) v1.1 — Billing Console, Usage Reports & Webhooks - Load-Bearing Decisions";
+    const { port, created } = creatorPort(null);
+    expect(await ensureDoc(port, parent, docTitle(longTitle), `# ${longTitle}\n`)).toMatchObject({ ok: true, status: "created" });
+    expect(created).toEqual([longTitle]);
   });
 });
 

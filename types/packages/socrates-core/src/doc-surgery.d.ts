@@ -122,9 +122,14 @@ export type VerifiedBody = string & {
     readonly [verified]: true;
 };
 declare const titled: unique symbol;
-/** A title that is one line of 1–80 characters with nothing Linear autolinks. Only `parseTitle` mints one. */
+/** An entry title that is one line of 1–80 characters with nothing Linear autolinks. Only `parseTitle` mints one. */
 export type Title = string & {
     readonly [titled]: true;
+};
+declare const docTitled: unique symbol;
+/** A Linear document title that is one non-empty line of 1–500 characters. Only `parseDocTitle` mints one. */
+export type DocTitle = string & {
+    readonly [docTitled]: true;
 };
 export interface FetchedDoc {
     readonly id: string;
@@ -139,8 +144,8 @@ export interface DocParent {
 export interface LinearDocPort {
     fetch(docId: string): Promise<FetchedDoc | null>;
     write(docId: string, body: VerifiedBody): Promise<void>;
-    findByTitle(parent: DocParent, title: Title): Promise<FetchedDoc | null>;
-    create(parent: DocParent, title: Title, body: VerifiedBody): Promise<FetchedDoc>;
+    findByTitle(parent: DocParent, title: DocTitle | Title): Promise<FetchedDoc | null>;
+    create(parent: DocParent, title: DocTitle | Title, body: VerifiedBody): Promise<FetchedDoc>;
 }
 export interface OpReceipt {
     op: SurgeryOp["op"];
@@ -178,18 +183,25 @@ export type EnsureResult = {
     status: "exists" | "created";
     doc: FetchedDoc;
 } | Refused;
-/** The longest entry or doc title, counted on the bare title: an entry's readable-ID handle is not part of it. */
+/** The longest entry title, counted on the bare title: an entry's readable-ID handle is not part of it. */
 export declare const ENTRY_TITLE_MAX_LENGTH = 80;
+/** The longest Linear document title. Matches `SOCRATES_DOC_TITLE_MAX_LENGTH` in the socrates v1 contract. */
+export declare const DOC_TITLE_MAX_LENGTH = 500;
 /** Every character a renderer or a Linear body treats as a line end: a title or row that carries one is not one line. */
 export declare const LINE_BREAK: RegExp;
 /** A readable entry ID as an entry's title line carries it (`ACME-P3`, `ACME-K10`). */
 export declare const ENTRY_HANDLE_ID = "[A-Z][A-Z0-9]*-[A-Z]+[1-9][0-9]*";
 /** Reverse Linear's observed save-time rewrites, then normalise blank lines and the trailing newline. */
 export declare function canonicalizeLinear(body: string): string;
-/** Parse a doc or entry title. Linear autolinks a bare `name.tld`, after which the stored title never matches the sent one. */
+/** Parse an entry title. Linear autolinks a bare `name.tld`, after which the stored title never matches the sent one. */
 export declare function parseTitle(raw: string): {
     ok: true;
     title: Title;
+} | Refused;
+/** Parse a Linear document title. Document titles are plain-text headings, not markdown, so they take no autolink check and use `DOC_TITLE_MAX_LENGTH`. */
+export declare function parseDocTitle(raw: string): {
+    ok: true;
+    title: DocTitle;
 } | Refused;
 /** An entry's top bullet line: the readable-ID handle in a code span, then the title. */
 export declare function entryTitleLine(handleId: string | null, title: Title): string;
@@ -256,5 +268,5 @@ export declare function writeDoc(port: LinearDocPort, docId: string, ops: readon
  * lookup succeeded and found none. A lookup that fails refuses: read as "absent", a
  * transient error would mint a duplicate.
  */
-export declare function ensureDoc(port: LinearDocPort, parent: DocParent, title: Title, initialBody: string): Promise<EnsureResult>;
+export declare function ensureDoc(port: LinearDocPort, parent: DocParent, title: DocTitle | Title, initialBody: string): Promise<EnsureResult>;
 export {};
