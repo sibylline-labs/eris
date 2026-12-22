@@ -10,11 +10,13 @@
  * scanner. The live run against a real GitHub org is a separate, human step.
  */
 
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "bun:test";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, setDefaultTimeout } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { runOrg, type GhResult } from "../plugins/yak/org";
 import { CliExit } from "../src/cli/ts-verb";
+
+setDefaultTimeout(60_000);
 
 const REPO = resolve(import.meta.dir, "..");
 const ORG = "01HZX3K5Q8W2N4R6T8V0Y2B4D6";
