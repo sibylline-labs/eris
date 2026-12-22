@@ -41,18 +41,18 @@
  *     `url`, the path joined to the org's url, since the path alone is not an address.
  *   - One request, bounded by `ORG_TIMEOUT_MS` over the whole exchange. `connect-linear` is a
  *     sequence of such requests whose wait ends at the link's expiry, never later than `MAX_WAIT_MS`.
- *   - The link the server minted is opened only when it is an http(s) url, and is printed on
+ *   - The link the server minted is opened only when it is a validated https (or loopback http) url, and is printed on
  *     stderr alone (stdout is the payload).
  */
 
 import { homedir } from "node:os";
-import { CliExit, exitForSlug, groupArgs, readArgs, renderFailureBlock, resolveOrgBearer, type VerbContext, httpAnswer, jsonOf } from "../../src/cli/gateway";
+import { childEnv, CliExit, exitForSlug, groupArgs, readArgs, renderFailureBlock, resolveOrgBearer, type VerbContext, httpAnswer, jsonOf, withoutBearers } from "../../src/cli/gateway";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import { HeraSchema } from "@sibylline-labs/hera/schema";
 import { openStruct } from "./open-struct";
 import plugin from "./index";
-import { defaultOpenBrowser } from "./login";
+import { defaultOpenBrowser, validateVerificationUri } from "./login";
 import { problemCode } from "./yak-admin";
 
 // A `…Slug`-named union: `tests/errors-doc.test.ts` harvests its members.
@@ -568,20 +568,15 @@ async function runConnectLinear(noBrowser: boolean, ctx: VerbContext, deps: OrgD
   // The server decides who may connect: a member is refused here, before any link exists to open.
   const minted = await request("POST", "/v1/org/linear/connect", ConnectLink, ctx, deps, { action: "connect Linear" });
   if (!minted.ok) return fail(ctx, minted.failure);
-  let link: URL;
-  try {
-    link = new URL(minted.value.url);
-  } catch {
-    link = new URL("about:blank");
-  }
-  if (link.protocol !== "https:" && link.protocol !== "http:") {
-    return fail(ctx, { slug: "org-unavailable", what: "the org endpoint answered with a link that is not an http(s) url; nothing was opened", fix: "update eris: eris update   (or tell the platform's operator)" });
+  const href = validateVerificationUri(minted.value.url);
+  if (href === null) {
+    return fail(ctx, { slug: "org-unavailable", what: "the org endpoint answered with a link that is not a safe https (or loopback http) url; nothing was opened", fix: "update eris: eris update   (or tell the platform's operator)" });
   }
   const started = now();
   const expires = Date.parse(minted.value.expires_at);
   const deadline = Math.min(Number.isNaN(expires) ? started + MAX_WAIT_MS : expires + EXPIRY_GRACE_MS, started + MAX_WAIT_MS);
-  ctx.stderr.write(`To connect this org's Linear workspace, open this link in a browser signed in to Linear:\n\n  ${link.href}\n\nWaiting for Linear to connect (the link works once, for ${Math.max(1, Math.round((deadline - started) / 60_000))} min)...\n`);
-  if (!noBrowser) await openBrowser(link.href).catch(() => undefined);
+  ctx.stderr.write(`To connect this org's Linear workspace, open this link in a browser signed in to Linear:\n\n  ${href}\n\nWaiting for Linear to connect (the link works once, for ${Math.max(1, Math.round((deadline - started) / 60_000))} min)...\n`);
+  if (!noBrowser) await openBrowser(href).catch(() => undefined);
 
   let transient = 0;
   for (;;) {
@@ -618,7 +613,7 @@ const GH_HOST = ["--hostname", "github.com"] as const;
 
 async function defaultRunGh(args: readonly string[], env: VerbContext["env"], timeoutMs: number): Promise<GhResult> {
   try {
-    const proc = Bun.spawn(["gh", ...args], { stdout: "pipe", stderr: "pipe", stdin: "ignore", env: { ...env }, timeout: timeoutMs, killSignal: "SIGKILL" });
+    const proc = Bun.spawn(["gh", ...args], { stdout: "pipe", stderr: "pipe", stdin: "ignore", env: childEnv(withoutBearers(env)), timeout: timeoutMs, killSignal: "SIGKILL" });
     const [stdout, stderr, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
     return { code, stdout, stderr };
   } catch (err) {
@@ -841,6 +836,17 @@ async function listedInstallation(account: string, appId: number, runGh: NonNull
   return { ok: true, id: id === undefined ? null : Number(id) };
 }
 
+/** The canonical href of a GitHub App install page (`https://github.com/apps/...`), with no userinfo, port, backslashes, whitespace, or control/format characters. */
+function githubInstallUrl(raw: string): string | null {
+  const valid = validateVerificationUri(raw);
+  if (valid === null) return null;
+  const link = new URL(valid);
+  if (link.protocol !== "https:" || link.hostname !== "github.com" || link.port !== "" || !link.pathname.startsWith("/apps/")) {
+    return null;
+  }
+  return link.href;
+}
+
 async function runConnectGithub(account: string | undefined, noBrowser: boolean, ctx: VerbContext, deps: OrgDeps): Promise<number> {
   if (account === undefined || !GITHUB_LOGIN.test(account)) {
     return fail(ctx, {
@@ -879,17 +885,12 @@ async function runConnectGithub(account: string | undefined, noBrowser: boolean,
     });
   }
   if (listed.id === null) {
-    let link: URL;
-    try {
-      link = new URL(app.install_url);
-    } catch {
-      link = new URL("about:blank");
-    }
-    if (link.protocol !== "https:" || link.hostname !== "github.com" || link.port !== "" || !link.pathname.startsWith("/apps/")) {
+    const href = githubInstallUrl(app.install_url);
+    if (href === null) {
       return fail(ctx, { slug: "org-unavailable", what: "the org endpoint answered an install link that is not a https://github.com/apps/ page; nothing was opened", fix: "update eris: eris update   (or tell the platform's operator)" });
     }
-    ctx.stderr.write(`Install the GitHub App '${plain(app.slug)}' on the GitHub organization '${account}':\n\n  ${link.href}\n\nWaiting for it to appear on ${account} (up to ${GITHUB_WAIT_MS / 60_000} min)...\n`);
-    if (!noBrowser) await openBrowser(link.href).catch(() => undefined);
+    ctx.stderr.write(`Install the GitHub App '${plain(app.slug)}' on the GitHub organization '${account}':\n\n  ${href}\n\nWaiting for it to appear on ${account} (up to ${GITHUB_WAIT_MS / 60_000} min)...\n`);
+    if (!noBrowser) await openBrowser(href).catch(() => undefined);
     const deadline = now() + GITHUB_WAIT_MS;
     let transient = 0;
     let found: number | null = null;

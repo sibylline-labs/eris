@@ -266,8 +266,9 @@ Linear reads `connected` (stdout `connected`, exit 0). The wait ends at the link
 [`org-connect-timeout`](ERRORS.md#org-connect-timeout). Only an org admin may: a member is
 refused by the server with [`org-admin-required`](ERRORS.md#org-admin-required) before any link exists to
 open, and a platform with no dashboard address is
-[`org-connect-unconfigured`](ERRORS.md#org-connect-unconfigured). A link that is not an `http(s)` url is
-never opened. `--output json` prints the org's own body from the last read.
+[`org-connect-unconfigured`](ERRORS.md#org-connect-unconfigured). A link that is not a validated `https`
+(or loopback `http`) URL without userinfo, control/format characters, whitespace, or backslashes is never
+printed or opened. `--output json` prints the org's own body from the last read.
 
 ### `eris slack link` and `eris slack unlink`: answer asks in Slack as yourself
 
@@ -293,7 +294,9 @@ only printed under `--no-browser`) and asks `gh` every few seconds, for up to 10
 (`POST /v1/github/installation`), sending your own `gh auth token` once as proof that you own the GitHub
 organization: the server checks it is an active owner of the organization and lists the installation
 with it through GitHub's owner-only API, under the platform's App id, and keeps nothing. Every `gh` call
-names `--hostname github.com`, the install link must be a `https://github.com/apps/` page, and no
+names `--hostname github.com` with eris bearers, capabilities, and `BUN_CONFIG_VERBOSE_FETCH` stripped
+from its environment, the install link must be a validated `https://github.com/apps/` page without
+userinfo, ports, control/format characters, whitespace, or backslashes, and no
 request follows a redirect. Only an org admin may
 ([`org-admin-required`](ERRORS.md#org-admin-required)), and only an owner of the GitHub organization can
 prove it ([`org-github-not-owner`](ERRORS.md#org-github-not-owner),

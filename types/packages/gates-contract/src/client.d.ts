@@ -20,6 +20,8 @@ import * as Schema from "effect/Schema";
 import { GatesBundleSha, type GatesOrgBundle, GatesResolveReply, GatesSettings } from "./bundle";
 import { type LinearClaim, TRANSITION_STATE_TYPES } from "./linear";
 import { type ContractFailure, type Outcome } from "./failure";
+import { GATES_ASSET_HOST } from "./receipt";
+export { GATES_ASSET_HOST };
 export declare const POLICY_PATH = "/v1/gates/policy";
 export declare const SETTINGS_PATH = "/v1/gates/settings";
 /** The policy that governs one issue and repo: `?issue=&repo=`. */
@@ -37,8 +39,6 @@ export declare const GATES_ARTIFACTS_CONTRACT_VERSION = "gates-contract/v1.2";
 export declare const X_ERIS_POLICY_SHA = "x-eris-policy-sha";
 export declare const X_GATES_POLICY_SHA = "x-gates-policy-sha";
 export declare const X_GATES_POLICY_STALE = "x-gates-policy-stale";
-/** The host every stored asset URL names; the store refuses any other, and so does this client. */
-export declare const GATES_ASSET_HOST: string;
 /** Where the gates API is and the bearer it takes; made only by `gatesEndpoint`. */
 export interface GatesEndpoint {
     readonly base: string;
@@ -470,4 +470,3 @@ export declare function transitionIssue(ep: GatesEndpoint, key: string, to: Line
  *   gated_by: srn:contract:olympus/object/token
  */
 export declare function resolveYakIssue(ep: GatesEndpoint, id: string): Promise<Outcome<string>>;
-export {};

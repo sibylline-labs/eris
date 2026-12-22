@@ -39,11 +39,13 @@ import {
   listOpenIssues,
   listReceipts,
   MANDATE_STORE_CODES,
+  type MandateHandle,
   type MandateStoreCode,
   mandateRefusalSlug,
   parseMandateHandle,
   parseTimestampMs,
   parseTimestampNs,
+  postDoctrineComment,
   putOrgPolicy,
   putOrgSettings,
   reviewReportDigest,
@@ -331,6 +333,28 @@ describe("appendReceipt", () => {
       expect(`${r.failure.what} ${r.failure.fix}`).not.toContain(secret43);
     }
   });
+
+  // admits: boundary-io: direct Redacted.value unwrap in appendReceipt bypasses parseMandateHandle and sends malformed handles over HTTP or computes broken 43-char echo slices.
+  it("refuses malformed mandate handles before HTTP without echoing them", async () => {
+    /** When appendReceipt unwraps append.mandateHandle directly with Redacted.value instead of unwrapApprovalHandle, malformed or wrong-prefix handles cross the network and bypass shape checks: observed via request log and ContractFailure. */
+    const ep = endpoint();
+    seen = [];
+    for (const badHandle of ["", "not-a-handle", `${MANDATE_RAW}extra`, `${MANDATE_RAW}\n`, TOKEN]) {
+      const r = await appendReceipt(ep, {
+        commentId: "k-bad-handle",
+        issue: "ABC-1",
+        receipt: receiptV2({ verdict: "SKIPPED" }),
+        prose: "p",
+        mandateHandle: Redacted.make(badHandle as MandateHandle),
+      });
+      expect(r.ok, badHandle).toBe(false);
+      if (!r.ok) {
+        expect(r.failure.slug, badHandle).toBe("gate-contract-mismatch");
+        if (badHandle.length > 0) expect(`${r.failure.what} ${r.failure.fix}`, badHandle).not.toContain(badHandle);
+      }
+    }
+    expect(seen).toEqual([]);
+  });
 });
 
 describe("canonicalMandateScope", () => {
@@ -469,6 +493,64 @@ describe("assets and artifacts", () => {
       expect(bounded.failure.slug).toBe("gate-contract-mismatch");
       expect(bounded.failure.what).toContain(`for ${"f".repeat(128)} outside`);
       expect(bounded.failure.what).not.toContain("f".repeat(129));
+    }
+  });
+
+  // admits: boundary-io: WHATWG URL alone strips raw control chars and empty userinfo and converts backslashes, while unvalidated assetDigest and GateMediaEvidence.asset_url let off-host or malformed URLs cross HTTP and receipt decoding.
+  it("enforces strict onAssetHost canonicalization across uploadAsset, assetDigest, and GateMediaEvidence.asset_url", async () => {
+    /** When onAssetHost relies solely on new URL() or assetDigest/GateMediaEvidence skip onAssetHost, raw control chars, backslashes, empty userinfo, or off-host URLs pass validation and cross HTTP: observed over loopback HTTP and decodePayload. */
+    const ep = endpoint();
+    const bytes = new Uint8Array([137, 80, 78, 71]);
+    const badAssetUrls = [
+      `https://${ASSET_HOST}/a\nb.png`,
+      `https://${ASSET_HOST}/a\rb.png`,
+      `https://${ASSET_HOST}/a\tb.png`,
+      `https://${ASSET_HOST}/a\x1b[31m.png`,
+      `https://${ASSET_HOST}/a\u202e.png`,
+      ` https://${ASSET_HOST}/a.png`,
+      `https://${ASSET_HOST}/a.png `,
+      `https://${ASSET_HOST}/a b.png`,
+      `https://${ASSET_HOST}\\a.png`,
+      `https:/${ASSET_HOST}/a.png`,
+      `https://@${ASSET_HOST}/a.png`,
+      `https://user:pass@${ASSET_HOST}/a.png`,
+      `https://${ASSET_HOST}:8443/a.png`,
+      `https://${ASSET_HOST}/a.png#frag`,
+      `http://${ASSET_HOST}/a.png`,
+      "https://evil.example.com/a.png",
+      "javascript:alert(1)",
+      `https://evil.example.com/${TOKEN}`,
+    ];
+
+    // uploadAsset refuses every malformed URL from the store, and canonicalizes uppercase valid ones.
+    for (const badUrl of badAssetUrls) {
+      routes["POST /v1/gates/assets"] = () => Response.json({ assetUrl: badUrl, sha256: sha256Hex(bytes), bytes: 4, contract_version: "gates-contract/v1.1" });
+      const r = await uploadAsset(ep, { name: "ok.png", contentType: "image/png", bytes });
+      expect(r.ok ? null : r.failure.slug, badUrl).toBe("gate-contract-mismatch");
+    }
+    routes["POST /v1/gates/assets"] = () => Response.json({ assetUrl: `HTTPS://${ASSET_HOST.toUpperCase()}/a/b.png?sig=1`, sha256: sha256Hex(bytes), bytes: 4, contract_version: "gates-contract/v1.1" });
+    const canonical = await uploadAsset(ep, { name: "ok.png", contentType: "image/png", bytes });
+    expect(canonical).toEqual({ ok: true, value: { assetUrl: `https://${ASSET_HOST}/a/b.png?sig=1`, sha256: sha256Hex(bytes), bytes: 4 } });
+
+    // assetDigest rejects every malformed/off-host URL before HTTP without echoing it.
+    seen = [];
+    for (const badUrl of badAssetUrls) {
+      const r = await assetDigest(ep, badUrl);
+      expect(r.ok, badUrl).toBe(false);
+      if (!r.ok) {
+        expect(r.failure.slug, badUrl).toBe("gate-contract-mismatch");
+        expect(`${r.failure.what} ${r.failure.fix}`, badUrl).not.toContain(badUrl);
+        expect(`${r.failure.what} ${r.failure.fix}`, badUrl).not.toContain(TOKEN);
+      }
+    }
+    expect(seen).toEqual([]);
+
+    // GateMediaEvidence.asset_url fails closed in decodePayload on every malformed/off-host URL.
+    for (const badUrl of badAssetUrls) {
+      const payload = receiptV2({
+        evidence: [{ kind: "screenshot", name: "a.png", content_type: "image/png", bytes: 4, sha256: sha256Hex("png"), asset_url: badUrl }],
+      });
+      expect(decodePayload("v2", payload).kind, badUrl).toBe("invalid");
     }
   });
 });
@@ -949,6 +1031,48 @@ describe("GET redirect refusal", () => {
     } finally {
       other.stop(true);
     }
+  });
+
+  // admits: boundary-io: fetchResolvedPolicy, listOpenIssues, postDoctrineComment, listReceipts, appendReceipt, and listAsks build HTTP URLs/bodies from issue keys; malformed keys reach the network and interpolate into ContractFailure diagnostics.
+  it("validates issue keys before HTTP across fetchResolvedPolicy, listOpenIssues, postDoctrineComment, listReceipts, appendReceipt, and listAsks", async () => {
+    /** When sibling gates-contract client helpers skip validLinearIssueKey at the client boundary, malformed or bearer-carrying keys reach HTTP queries/bodies and diagnostic URLs: observed via request log and ContractFailure. */
+    const ep = endpoint();
+    const snap = { sha256: sha256Hex("snap"), encoding: "gzip+base64" as const, content: "H4sI", bytes: 1 };
+    const badIssues = ["", "abc-1", "ABC-0", "ABC-01", "123-45", "ABC-1\nforged", "ABC-1&extra=1", "../etc/passwd", TOKEN, `${"A".repeat(17)}-1`];
+    seen = [];
+
+    for (const bad of badIssues) {
+      const calls: Array<readonly [string, Promise<{ ok: true } | { ok: false; failure: { slug: string; what: string; fix: string } }>, string]> = [
+        ["fetchResolvedPolicy", fetchResolvedPolicy(ep, { issue: bad, repo: "o/r" }), "gate-contract-mismatch"],
+        ["listOpenIssues", listOpenIssues(ep, ["ABC-1", bad]), "gate-contract-mismatch"],
+        ["postDoctrineComment", postDoctrineComment(ep, { issue: bad, commentId: "c-1", body: "b", fromSnapshot: snap, toSnapshot: snap }), "gate-contract-mismatch"],
+        ["listReceipts", listReceipts(ep, bad), "gate-contract-mismatch"],
+        ["appendReceipt", appendReceipt(ep, { commentId: "c-1", issue: bad, receipt: receiptV2(), prose: "p" }), "gate-contract-mismatch"],
+        ["listAsks", listAsks(ep, { issue: bad }), "asks-contract-mismatch"],
+      ];
+      for (const [label, pending, wantSlug] of calls) {
+        const res = await pending;
+        expect(res.ok, `${label}:${bad}`).toBe(false);
+        if (!res.ok) {
+          expect(res.failure.slug, `${label}:${bad}`).toBe(wantSlug);
+          if (bad.length > 0) expect(`${res.failure.what} ${res.failure.fix}`, `${label}:${bad}`).not.toContain(bad);
+          expect(`${res.failure.what} ${res.failure.fix}`, `${label}:${bad}`).not.toContain(TOKEN);
+        }
+      }
+    }
+    expect(seen).toEqual([]);
+
+    // Hostile server responses carrying invalid issue keys in listOpenIssues or postDoctrineComment also fail closed without echoing.
+    routes["GET /v1/gates/doctrine-comments"] = () => Response.json({ issues: ["ABC-1", "__proto__"], contract_version: "gates-contract/v1" });
+    const badOpen = await listOpenIssues(ep, ["ABC-1"]);
+    expect(badOpen.ok ? null : badOpen.failure.slug).toBe("gate-contract-mismatch");
+    if (!badOpen.ok) expect(badOpen.failure.what).not.toContain("__proto__");
+
+    routes["POST /v1/gates/doctrine-comments"] = () =>
+      Response.json({ id: "c-1", issue: TOKEN, body: "b", createdAt: "2026-12-21T00:00:00Z", coalesced: false, contract_version: "gates-contract/v1" });
+    const badComment = await postDoctrineComment(ep, { issue: "ABC-1", commentId: "c-1", body: "b", fromSnapshot: snap, toSnapshot: snap });
+    expect(badComment.ok ? null : badComment.failure.slug).toBe("gate-contract-mismatch");
+    if (!badComment.ok) expect(`${badComment.failure.what} ${badComment.failure.fix}`).not.toContain(TOKEN);
   });
 });
 
