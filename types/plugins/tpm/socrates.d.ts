@@ -17,8 +17,9 @@
  *   socrates-graduation-pending     a project whose work is all done that still has open Epics or missing captures
  *
  * Invariants:
- *  - capture is judged on comments in order: a submitted candidate settles it, then the last
- *    nothing-to-capture at or after the last launch, then the launch's grace;
+ *  - capture is judged on comments in order: a submitted candidate settles it, then an unmatched
+ *    nothing-to-capture at or after the launch — or within `grace_minutes` before a `## Close-out`
+ *    comment carrying the launch — then the launch's grace;
  *  - an Epic is in scope when its project id or name matches a project in the snapshot, or always when
  *    the snapshot names no project.
  */
