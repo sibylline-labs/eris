@@ -17,7 +17,7 @@ import {
   parseTimestampNs,
   safeCommentId,
 } from "./receipt";
-import { isNonReviewerActor, normActor, sameActorOrSession } from "./review-report";
+import { isNonReviewerActor, normActor, sameActorOrSession, stripSessionPrefixes } from "./review-report";
 
 export const REMEDIATE_GATE = "remediate";
 /** The name of the inline text evidence item a launch receipt carries its round in. */
@@ -223,10 +223,18 @@ function answered(r: Round): boolean {
   return r.launch === undefined || r.reports.some((d) => isFreshHeadSha(d.report.target.head_sha, r.launch!.record.head));
 }
 
-/** True when `actor` has no visible identity after normalization (blank, format-only, or bare `session:` with no id). */
+/** True when `actor` has no visible identity after normalization (blank, format-only, punctuation-only, or bare/nested `session:` with no id). */
 function isBlankActor(actor: string): boolean {
   const clean = normActor(actor);
-  return clean === "" || /^session\s*:(?:[:\s\p{P}\p{S}]*|(?:session\s*:)+[\s\p{P}\p{S}]*)$/u.test(clean);
+  if (clean === "") return true;
+  const unwrapped = clean.replace(/^[\s\p{P}\p{S}]+/u, "");
+  if (unwrapped === "") return true;
+  if (!/^session\s*:/.test(unwrapped)) return false;
+  let rest = unwrapped;
+  while (/^session\s*:/.test(rest)) {
+    rest = stripSessionPrefixes(rest).replace(/^[\s\p{P}\p{S}]+/u, "");
+  }
+  return rest === "";
 }
 
 /**

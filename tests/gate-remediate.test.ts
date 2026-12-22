@@ -253,8 +253,19 @@ describe("remediate: stateOf, independence, and remediateRow (pure)", () => {
       expect(direct.some((v) => v.includes("not an independent reviewer identity")), badRev).toBe(true);
     }
 
-    // Bare `session:` author/launch session and missing round launch record fail closed without throwing.
-    for (const blankAuth of ["session:", "session:   ", "session::"]) {
+    // Bare, repeated-colon, spaced, and punctuation-separated empty `session:` authors/launch sessions and missing launch records fail closed without throwing.
+    for (const blankAuth of [
+      "session:",
+      "session:   ",
+      "session::",
+      "session:session:",
+      "session::session:",
+      "session: :session:",
+      "session: : :session:",
+      "session:::session:::",
+      "session:-session:",
+      ":session:",
+    ]) {
       const blankViolations = independence({
         any: true,
         rounds: [
@@ -267,6 +278,18 @@ describe("remediate: stateOf, independence, and remediateRow (pure)", () => {
         ],
       });
       expect(blankViolations.some((v) => v.includes("blank author actor")), blankAuth).toBe(true);
+      const blankLaunchViolations = independence({
+        any: true,
+        rounds: [
+          { n: 0, reports: [{ report: report(H0, "session:rev1", "session:author", true), comment: "c0", at: "2026-11-18T00:00:00Z" }] },
+          {
+            n: 1,
+            launch: { record: roundRec(1, H0, blankAuth), comment: "c1", at: "2026-11-18T00:00:01Z" },
+            reports: [{ report: report(H1, "session:rev2", "session:ses_rem1", false), comment: "c2", at: "2026-11-18T00:00:02Z" }],
+          },
+        ],
+      });
+      expect(blankLaunchViolations.some((v) => v.includes("blank remediation session")), blankAuth).toBe(true);
     }
     const missingLaunch = independence({
       any: true,

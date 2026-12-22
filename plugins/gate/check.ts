@@ -105,7 +105,7 @@ import {
 } from "eris/gates-contract";
 import { rebuildDiff, resolveArtifact, resolveTargetHead, targetRoot } from "./artifact";
 import { type BurdenRubric, burdenOf, type EvidenceKind, owedBy, unmet } from "./burden";
-import { precondition, stop, unwrap } from "./failure";
+import { assertValidListing, precondition, stop, unwrap } from "./failure";
 import { effectiveClass } from "./floor";
 import { frontendTouch } from "./frontend";
 import { DEPLOYED, FIRST_CONTACT, PARITY, shapeGap } from "./shape";
@@ -933,16 +933,7 @@ export async function checkGates(input: CheckInput): Promise<void> {
   let cutNs: bigint | null = null;
   try {
     listing = await readListing(input);
-    if (!Number.isSafeInteger(listing.invalid) || listing.invalid !== 0) {
-      const countLabel = Number.isSafeInteger(listing.invalid) && listing.invalid > 0 ? `${listing.invalid}` : "an invalid count of";
-      stop({
-        slug: "gate-contract-mismatch",
-        what: `${input.issue}: ${countLabel} comment(s) carry a gate-receipt marker that does not decode; refusing to judge gates fail-open`,
-        fix: `Inspect the malformed gate-receipt comment(s) on ${input.issue} before running 'eris gate check'.`,
-        docs: "docs/ERRORS.md#gate-contract-mismatch",
-        exit: 3,
-      });
-    }
+    assertValidListing(input.issue, listing.invalid, "judge gates fail-open", "running 'eris gate check'");
     decodedRows = listing.receipts.map((row) => unwrap(decodeListedReceipt(row, input.issue)));
     proseCutoverAt = input.proseCutoverAt ?? listing.proseCutoverAt;
     if (proseCutoverAt !== undefined) {

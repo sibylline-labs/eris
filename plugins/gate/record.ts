@@ -87,7 +87,7 @@ import {
 } from "eris/gates-contract";
 import { scanStrings } from "eris/outbound-scan";
 import { locateArtifact, rebuildEvidence } from "./artifact";
-import { precondition, stop, unwrap, usage } from "./failure";
+import { assertValidListing, precondition, stop, unwrap, usage } from "./failure";
 import { type Git, repoRoot } from "./git";
 import type { PulledTree, ReceiptLink } from "./index";
 
@@ -372,10 +372,10 @@ interface PriorListing {
   readonly proseCutoverAt?: string | undefined;
 }
 
-/** The issue's prior decoded receipts, oldest first by UTC epoch ns, plus whether Mandate or prose cutover is active on the org; fails closed on undecodable rows or unparseable timestamps. */
+/** The issue's prior decoded receipts, oldest first by UTC epoch ns, plus whether Mandate or prose cutover is active on the org; fails closed on invalid marker counts, undecodable rows, or unparseable timestamps. */
 async function priorReceipts(run: WriteRun, issue: string): Promise<PriorListing> {
   const listing = unwrap(await timedStep(run, "the gateway receipt listing", () => retryRateLimited(() => listReceipts(run.ep, issue), run.retry)));
-  if (listing.invalid > 0) run.progress?.(`WARN ${listing.invalid} comment(s) on ${issue} carry a gate-receipt marker that does not decode; ignored`);
+  assertValidListing(issue, listing.invalid, "derive or record against prior receipts fail-open", "running 'eris gate record'");
   const dated: { readonly receipt: GateReceipt; readonly at: string; readonly atNs: bigint; readonly idx: number }[] = [];
   for (const [idx, c] of listing.receipts.entries()) {
     const d = unwrap(decodeListedReceipt(c, issue));

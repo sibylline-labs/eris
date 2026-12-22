@@ -10,7 +10,7 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync,
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { classifyClasses, classifyMonotone, EFFORTS, GATE_REVIEW_EFFORTS, sha256Hex, stateOf } from "eris/gates-contract";
-import { GateFailure } from "../plugins/gate/failure";
+import { GateFailure, invalidListingFailure } from "../plugins/gate/failure";
 import { gateHandler } from "../plugins/gate/gate";
 import { liveGit } from "../plugins/gate/git";
 import { GATE_SUBCOMMAND_ROWS, type GateDefaults } from "../plugins/gate/index";
@@ -1102,6 +1102,13 @@ describe("eris gate remediate", () => {
     expect(invRes.stderr).toContain("slug: gate-contract-mismatch");
     expect(invRes.stderr).toContain("1 comment(s) carry a gate-receipt marker that does not decode");
     expect(spawns1).toBe(0);
+    for (const badInvalid of [-1, Number.NaN, 1.5, Number.POSITIVE_INFINITY]) {
+      const f = invalidListingFailure(ISSUE, badInvalid, "plan remediation fail-open", "running 'eris gate remediate'");
+      expect(f?.slug, String(badInvalid)).toBe("gate-contract-mismatch");
+      expect(f?.exit, String(badInvalid)).toBe(3);
+      expect(f?.what, String(badInvalid)).toContain("an invalid count of comment(s)");
+    }
+    expect(invalidListingFailure(ISSUE, 0, "plan remediation fail-open", "running 'eris gate remediate'")).toBeNull();
 
     // 2. Pending journal replay refuses to run when listing.receipts contains an undecodable row (which may be a hand-off or prior launch).
     const d2 = repo({ "src/a.ts": "export const x = 0;\n" });

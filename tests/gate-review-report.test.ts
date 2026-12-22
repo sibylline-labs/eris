@@ -578,6 +578,7 @@ describe("gate record --review-report, gate check, and gatePlugin({ reviews }) s
   let bundle: GatesOrgBundle;
   let settings: GatesSettings;
   let mandateActive: boolean | undefined;
+  let invalidByIssue: Record<string, number> = {};
   let asks: Array<Record<string, unknown>> = [];
 
   beforeAll(() => {
@@ -598,7 +599,7 @@ describe("gate record --review-report, gate check, and gatePlugin({ reviews }) s
           return Response.json({
             issue,
             receipts: store[issue] ?? [],
-            invalid: 0,
+            invalid: invalidByIssue[issue] ?? 0,
             ...(mandateActive !== undefined ? { mandate_active: mandateActive } : {}),
             contract_version: "gates-contract/v1",
           });
@@ -640,6 +641,7 @@ describe("gate record --review-report, gate check, and gatePlugin({ reviews }) s
     seen = [];
     clock = 0;
     mandateActive = undefined;
+    invalidByIssue = {};
     asks = [];
     bundle = {
       active: "ci",
@@ -1250,6 +1252,16 @@ describe("gate record --review-report, gate check, and gatePlugin({ reviews }) s
     expect(badPrior.err).toContain("slug: gate-contract-mismatch");
     expect(badPrior.err).toContain("unsupported schema gate-receipt@v4");
     expect(seen.filter((s) => s.method === "POST")).toEqual([]);
+
+    // priorReceipts() in gate record --review-report also fails closed on listing.invalid > 0 with 0 POSTs.
+    store = { [ISSUE]: [] };
+    invalidByIssue[ISSUE] = 2;
+    seen = [];
+    const invalidPrior = await runGate(["record", "adversarial-review", "--issue", ISSUE, "--review-report", reportPath], { cwd: dir, env: { CLAUDE_CODE_SESSION_ID: "reviewer-1" } });
+    expect(invalidPrior.code).toBe(3);
+    expect(invalidPrior.err).toContain("slug: gate-contract-mismatch");
+    expect(invalidPrior.err).toContain(`${ISSUE}: 2 comment(s) carry a gate-receipt marker that does not decode`);
+    expect(seen.filter((s) => s.method === "POST")).toEqual([]);
   });
 
   // admits: boundary-io: real git checkout target head/diff resolution must keep thoughts/-only post-review commits bound, honour recorded merged-PR base, and fail closed as drift when explicit --head-sha cannot be diffed.
@@ -1690,6 +1702,19 @@ describe("gate record --review-report, gate check, and gatePlugin({ reviews }) s
     expect((await humanSignoff(signoffInput, ISSUE, "door-signoff")).why).toBe("blocking");
     mandateActive = false;
     expect((await humanSignoff(signoffInput, ISSUE, "door-signoff")).why).toBeNull();
+    // humanSignoff fails closed (gate-contract-mismatch, exit 3) when the issue listing carries invalid markers.
+    invalidByIssue[ISSUE] = 1;
+    let signoffInvalidErr: GateFailure | undefined;
+    try {
+      await humanSignoff(signoffInput, ISSUE, "door-signoff");
+    } catch (e) {
+      if (e instanceof GateFailure) signoffInvalidErr = e;
+      else throw e;
+    }
+    expect(signoffInvalidErr?.failure.slug).toBe("gate-contract-mismatch");
+    expect(signoffInvalidErr?.failure.exit).toBe(3);
+    expect(signoffInvalidErr?.failure.what).toContain(`${ISSUE}: 1 comment(s) carry a gate-receipt marker that does not decode`);
+    invalidByIssue[ISSUE] = 0;
     store[ISSUE] = store[ISSUE]!.filter((r) => (r.payload as { gate: string }).gate !== "door-signoff");
 
     // Ledger audit-surfaces must also thread mandate_active: an un-stamped human-endorsed review-report on LEDGER's audit-surfaces blocks checkUnlock under mandate_active=true and unlocks under mandate_active=false.

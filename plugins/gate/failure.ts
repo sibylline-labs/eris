@@ -84,3 +84,22 @@ export function unwrap<A>(o: Outcome<A>): A {
   if (!o.ok) return stop(o.failure);
   return o.value;
 }
+
+/** Build a fail-closed `gate-contract-mismatch` block when a receipt listing's `invalid` marker count is not `0`. */
+export function invalidListingFailure(issue: string, invalid: number, verb: string, fixVerb: string): ContractFailure | null {
+  if (Number.isSafeInteger(invalid) && invalid === 0) return null;
+  const countLabel = Number.isSafeInteger(invalid) && invalid > 0 ? `${invalid}` : "an invalid count of";
+  return {
+    slug: "gate-contract-mismatch",
+    what: `${issue}: ${countLabel} comment(s) carry a gate-receipt marker that does not decode; refusing to ${verb}`,
+    fix: `Inspect the malformed gate-receipt comment(s) on ${issue} before ${fixVerb}.`,
+    docs: "docs/ERRORS.md#gate-contract-mismatch",
+    exit: 3,
+  };
+}
+
+/** Fail closed (`gate-contract-mismatch`, exit 3) when a receipt listing's `invalid` marker count is not `0`. */
+export function assertValidListing(issue: string, invalid: number, verb: string, fixVerb: string): void {
+  const failure = invalidListingFailure(issue, invalid, verb, fixVerb);
+  if (failure !== null) stop(failure);
+}

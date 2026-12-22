@@ -1660,9 +1660,9 @@ describe("gate check --unlock", () => {
     expect(noOrigin.err).toContain("no hosted origin");
   });
 
-  // admits: integration: machine-managed open surface ledgers must fail closed (gate-contract-mismatch, exit 3) on listing.invalid > 0 in both checkUnlock (readLock) and announceUnlocked (initial + re-read), while locked ledgers still report @lock locked and human work issues continue to warn.
-  it("fails closed on open surface ledger invalid > 0 in checkUnlock and announceUnlocked while preserving locked-ledger and work-issue behavior", async () => {
-    /** When readLock or announceUnlocked warns and ignores invalid > 0 on an open surface ledger, a corrupted surface-lock or unlocked-* comment silently drops — observed across checkUnlock, two-way merges, and announceUnlocked. */
+  // admits: integration: open surface ledgers AND work issue listings must fail closed (gate-contract-mismatch, exit 3) on listing.invalid !== 0 in checkUnlock, humanSignoff, and announceUnlocked (initial + re-read), while locked surface ledgers still report @lock locked.
+  it("fails closed on open surface ledger and work-issue listing.invalid in checkUnlock, humanSignoff, and announceUnlocked while preserving locked-ledger behavior", async () => {
+    /** When checkUnlock, humanSignoff, readLock, or announceUnlocked warns and ignores listing.invalid !== 0, a corrupted receipt, sign-off, surface-lock, or unlocked-* comment silently drops — observed across checkUnlock, humanSignoff, two-way merges, and announceUnlocked. */
     const f = makeRepoWithSurface("ledger-invalid-policy");
     seedReceipt(LEDGER, "audit-surfaces", f.regArtifact);
     seedReceipt(ISSUE, "posture-check", f.loginArtifact);
@@ -1704,18 +1704,20 @@ describe("gate check --unlock", () => {
     expect(lockedRes.err).toContain("WARN 1 comment(s)");
     expect(lockedRes.err).toContain("slug: gate-unlock-human");
 
-    // 4. Work issue (human-commented) with invalid > 0 warns and still succeeds when the surface ledger is clean.
+    // 4. Work issue with invalid > 0 fails closed in checkUnlock (gate-contract-mismatch, exit 3; zero unlock announcements).
     store[LEDGER] = (store[LEDGER] ?? []).filter((r) => r.payload.gate !== "surface-lock");
     invalidByIssue[LEDGER] = 0;
     invalidByIssue[ISSUE] = 1;
     const workIssueInvalid = await runGate(
-      ["check", "--issue", ISSUE, "--unlock", "merge", "--base", f.baseSha, "--doctrine", f.doctrineFile],
+      ["check", "--issue", ISSUE, "--unlock", "merge", "--announce", "--base", f.baseSha, "--doctrine", f.doctrineFile],
       {},
       { cwd: f.repo },
     );
-    expect(workIssueInvalid.code).toBe(0);
-    expect(workIssueInvalid.err).toContain(`WARN 1 comment(s) on ${ISSUE}`);
-    expect(workIssueInvalid.out).toContain("@unlock\tnot-needed\tmerge\n");
+    expect(workIssueInvalid.code).toBe(3);
+    expect(workIssueInvalid.err).toContain("slug: gate-contract-mismatch");
+    expect(workIssueInvalid.err).toContain(`${ISSUE}: 1 comment(s) carry a gate-receipt marker that does not decode`);
+    expect(workIssueInvalid.out).not.toContain("@unlock\tnot-needed");
+    expect((store[LEDGER] ?? []).filter((r) => r.payload.gate === "unlocked-merge")).toHaveLength(0);
 
     // 5. announceUnlocked directly fails closed (gate-contract-mismatch) when open ledger has invalid > 0 initially OR flips to invalid > 0 during post-write re-read.
     invalidByIssue[ISSUE] = 0;

@@ -107,7 +107,10 @@ export interface BurdenCrossed {
 /** What a distribution's burden surface resolver receives. */
 export interface BurdenSurfacesRequest {
   readonly cwd: string;
+  /** The ref the change is measured from, at its merge-base with HEAD (or `headSha` when supplied). */
   readonly base: string;
+  /** Explicit target PR head commit SHA (full 40-hex) when supplied; defaults to checkout working tree against HEAD. */
+  readonly headSha?: string | undefined;
   readonly env: Readonly<Record<string, string | undefined>>;
 }
 

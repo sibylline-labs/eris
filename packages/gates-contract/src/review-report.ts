@@ -229,13 +229,13 @@ export const normActor = (actor: string): string =>
 /** Two report actors name the same actor (NFKC-normalised, format/control stripped, trimmed, case-insensitive). */
 export const sameActor = (a: string, b: string): boolean => normActor(a) === normActor(b);
 
-const SESSION_PREFIX_RE = /^session\s*:+[\s]*/;
+const SESSION_PREFIX_RE = /^session\s*:[\s:]*/;
 
 /** Whether `actor` begins with a `session:` prefix (including spaced or repeated-colon variants). */
 const hasSessionPrefix = (actor: string): boolean => SESSION_PREFIX_RE.test(normActor(actor));
 
-/** Strip all leading `session:` prefixes (including repeated `session:session:` and `session::` variants) after `normActor`. */
-function stripSessionPrefixes(clean: string): string {
+/** Strip all leading `session:` prefixes (including repeated `session:session:`, `session::`, and spaced-colon variants) after `normActor`. */
+export function stripSessionPrefixes(clean: string): string {
   let rest = clean;
   while (SESSION_PREFIX_RE.test(rest)) rest = rest.replace(SESSION_PREFIX_RE, "");
   return rest;

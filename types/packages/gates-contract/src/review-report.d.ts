@@ -185,6 +185,8 @@ export declare function headMatches(reportHead: string, prHead: string): boolean
 export declare const normActor: (actor: string) => string;
 /** Two report actors name the same actor (NFKC-normalised, format/control stripped, trimmed, case-insensitive). */
 export declare const sameActor: (a: string, b: string) => boolean;
+/** Strip all leading `session:` prefixes (including repeated `session:session:`, `session::`, and spaced-colon variants) after `normActor`. */
+export declare function stripSessionPrefixes(clean: string): string;
 /** Symmetric, transitive actor equality that treats `session:<id>` (and nested `session:session:<id>` / `session::<id>`) and bare `<id>` as the same session identity. */
 export declare const sameActorOrSession: (a: string, b: string) => boolean;
 /** Whether an actor names a subagent (`subagent:...`, `sub-agent:...`, `sub_agent:...`, `session:subagent:...`, including nested `session:session:subagent:...`, in any case, wrapper or separator). */

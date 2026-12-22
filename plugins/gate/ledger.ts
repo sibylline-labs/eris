@@ -33,7 +33,7 @@ import {
   retryRateLimited,
   type UNLOCK_ACTIONS,
 } from "eris/gates-contract";
-import { precondition, stop, unwrap } from "./failure";
+import { assertValidListing, precondition, stop, unwrap } from "./failure";
 import { commitBoundToHead, type Git } from "./git";
 import type { ReceiptLink } from "./index";
 import { recordGate } from "./record";
@@ -119,28 +119,19 @@ export function assertOpenLedgerIntegrity(
   listing: ReceiptListingRead,
   action: "open" | "digest" | "unlock" = "open",
 ): void {
-  if (!Number.isSafeInteger(listing.invalid) || listing.invalid !== 0) {
-    const verb =
-      action === "digest"
-        ? `report surface ${surface} as open`
-        : action === "unlock"
-          ? `unlock surface ${surface}`
-          : `treat surface ${surface} as open`;
-    const fixVerb =
-      action === "digest"
-        ? `trusting the digest for ${surface}`
-        : action === "unlock"
-          ? `unlocking surface ${surface}`
-          : `lifting or checking surface ${surface}`;
-    const countLabel = Number.isSafeInteger(listing.invalid) && listing.invalid > 0 ? `${listing.invalid}` : "an invalid count of";
-    return stop({
-      slug: "gate-contract-mismatch",
-      what: `${ledger}: ${countLabel} comment(s) carry a gate-receipt marker that does not decode; refusing to ${verb}`,
-      fix: `Inspect the malformed gate-receipt comment(s) on ${ledger} before ${fixVerb}.`,
-      docs: "docs/ERRORS.md#gate-contract-mismatch",
-      exit: 3,
-    });
-  }
+  const verb =
+    action === "digest"
+      ? `report surface ${surface} as open`
+      : action === "unlock"
+        ? `unlock surface ${surface}`
+        : `treat surface ${surface} as open`;
+  const fixVerb =
+    action === "digest"
+      ? `trusting the digest for ${surface}`
+      : action === "unlock"
+        ? `unlocking surface ${surface}`
+        : `lifting or checking surface ${surface}`;
+  assertValidListing(ledger, listing.invalid, verb, fixVerb);
   for (const row of listing.receipts) unwrap(decodeListedReceipt(row, ledger));
 }
 
