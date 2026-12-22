@@ -223,29 +223,22 @@ export type GateInlineEvidence = typeof GateInlineEvidence.Type;
 export const GATES_ASSET_HOST = ["uploads", "linear", "app"].join(".");
 
 const ASSET_URL_MAX_LENGTH = 4096;
-const ASSET_URL_CONTROL_RE = /[\u0000-\u001f\u007f-\u009f\p{Cc}\p{Cf}]/u;
-
-/** True when the raw URL authority segment carries `@` (catches empty userinfo like `https://@host` that WHATWG `URL` clears). */
-function hasRawAssetUserinfo(raw: string): boolean {
-  const match = /^https?:[/\\]*/i.exec(raw);
-  if (match === null) return false;
-  const rest = raw.slice(match[0].length);
-  const end = rest.search(/[/?#\\]/);
-  const authority = end === -1 ? rest : rest.slice(0, end);
-  return authority.includes("@");
-}
+const ASSET_URL_CONTROL_RE = /[\u0000-\u001f\u007f-\u009f\p{Cc}\p{Cf}\u034F]/u;
 
 /**
- * Parse and canonicalize a stored media asset URL: strictly `https://` on exact `GATES_ASSET_HOST`,
- * with no port, no embedded or empty userinfo, no fragment, no raw control/format characters, no
+ * Parse and canonicalize a stored media asset URL: strictly `https://` on exact ASCII
+ * `GATES_ASSET_HOST`, with no port (including explicit `:443` or empty `:`), no embedded or empty
+ * userinfo, no fragment, no IDNA/fullwidth homoglyphs, no raw control/format characters, no
  * whitespace, and no backslashes. Returns canonical `parsed.href`, or `null` when invalid.
  */
 export function canonicalAssetUrl(raw: string): string | null {
   if (typeof raw !== "string" || raw.length === 0 || raw.length > ASSET_URL_MAX_LENGTH) return null;
   if (ASSET_URL_CONTROL_RE.test(raw) || /\s/.test(raw)) return null;
-  if (raw.includes("\\") || !/^https:\/\/[^/\\]/i.test(raw)) return null;
-  if (hasRawAssetUserinfo(raw)) return null;
-  if (raw.includes("#")) return null;
+  if (raw.includes("\\") || raw.includes("#") || !/^https:\/\/[^/\\]/i.test(raw)) return null;
+  const rest = raw.slice("https://".length);
+  const authEnd = rest.search(/[/?#]/);
+  const rawAuthority = authEnd === -1 ? rest : rest.slice(0, authEnd);
+  if (rawAuthority.toLowerCase() !== GATES_ASSET_HOST) return null;
   let parsed: URL;
   try {
     parsed = new URL(raw);

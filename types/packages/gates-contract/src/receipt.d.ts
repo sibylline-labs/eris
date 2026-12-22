@@ -158,8 +158,9 @@ export type GateInlineEvidence = typeof GateInlineEvidence.Type;
 /** The host every stored asset URL names; the store refuses any other, and so does this client. */
 export declare const GATES_ASSET_HOST: string;
 /**
- * Parse and canonicalize a stored media asset URL: strictly `https://` on exact `GATES_ASSET_HOST`,
- * with no port, no embedded or empty userinfo, no fragment, no raw control/format characters, no
+ * Parse and canonicalize a stored media asset URL: strictly `https://` on exact ASCII
+ * `GATES_ASSET_HOST`, with no port (including explicit `:443` or empty `:`), no embedded or empty
+ * userinfo, no fragment, no IDNA/fullwidth homoglyphs, no raw control/format characters, no
  * whitespace, and no backslashes. Returns canonical `parsed.href`, or `null` when invalid.
  */
 export declare function canonicalAssetUrl(raw: string): string | null;

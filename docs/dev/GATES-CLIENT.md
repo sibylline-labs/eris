@@ -46,15 +46,15 @@ The failure map, by what the gateway answered:
 | Route | Verb | Status |
 |---|---|---|
 | `GET /v1/gates/policy`, `GET /v1/gates/settings` | `doctrine pull`, `doctrine settings` | served |
-| `GET /v1/gates/policy/resolve?issue=&repo=`, `GET /v1/gates/settings` (validates `issue` key at the client boundary when supplied) | `gate ci` (a 404 `not_found` reads `GET /v1/gates/policy` instead) | served |
+| `GET /v1/gates/policy/resolve?issue=&repo=`, `GET /v1/gates/settings` (validates `issue` key and `<owner>/<repo>` slug at the client boundary when supplied) | `gate ci` (a 404 `not_found` reads `GET /v1/gates/policy` instead) | served |
 | `GET /v1/gates/policy/history` | `doctrine history`, `doctrine settings set` (the newest version's settings are the base) | served |
-| `GET /v1/gates/receipts?issue=` (validates `issue` key at the client boundary) | `gate check`, `gate ci`, `surface digest` | served |
-| `POST /v1/gates/receipts` (validates `issue` key and unwraps/validates `Redacted` `mandate_handle` inside the client before sending) | `gate record`, `gate skip`, `surface lock\|unlock` | served |
-| `POST /v1/gates/assets`, `GET /v1/gates/assets/digest`, `GET /v1/gates/artifacts/<sha256>` (replies enforce 64-char lowercase hex `sha256` and non-negative integer `bytes`; `uploadAsset`, `assetDigest`, and `GateMediaEvidence.asset_url` enforce strict `https://` `GATES_ASSET_HOST` canonicalization rejecting userinfo, port, fragment, backslashes, whitespace, and control/format chars; upload filenames and content-types are validated and sanitized in failure diagnostics) | `gate record`, `gate check` | served |
-| `GET /v1/asks?issue=&state=open&blocking=true` (validates `issue` key at the client boundary when supplied) | `gate check` (the `@asks` row of a terminal gate) | served |
+| `GET /v1/gates/receipts?issue=` (validates `issue` key at the client boundary and enforces reply `issue === requested`) | `gate check`, `gate ci`, `surface digest` | served |
+| `POST /v1/gates/receipts` (validates `issue` key, unwraps/validates `Redacted` `mandate_handle` inside the client before sending, and enforces reply `issue === requested`, valid `created_at`, and no handle/bearer echo) | `gate record`, `gate skip`, `surface lock\|unlock` | served |
+| `POST /v1/gates/assets`, `GET /v1/gates/assets/digest`, `GET /v1/gates/artifacts/<sha256>` (replies enforce 64-char lowercase hex `sha256` and non-negative integer `bytes`; `uploadAsset`, `assetDigest`, and `GateMediaEvidence.asset_url` enforce strict ASCII `https://` `GATES_ASSET_HOST` authority canonicalization rejecting userinfo, ports including `:443`/`:`, IDNA homoglyphs, fragments, backslashes, whitespace, and control/format chars; diagnostic URLs omit query strings; upload filenames and content-types are validated and sanitized in failure diagnostics) | `gate record`, `gate check` | served |
+| `GET /v1/asks?issue=&state=open&blocking=true` (validates `issue`, `state`, `limit`, and reply `binds.issue` at the client boundary) | `gate check` (the `@asks` row of a terminal gate) | served |
 | `PUT /v1/gates/policy` (`{ bundle, mandate_handle? }`, accepting plain or `Redacted` handles unwrapped only inside the client) | `doctrine push` | served |
 | `PUT /v1/gates/settings` (`{ settings, expected_version, mandate_handle? }`, accepting plain or `Redacted` handles unwrapped only inside the client) | `doctrine settings set` | served |
-| `GET\|POST /v1/gates/doctrine-comments` (validates `candidates` and `issue` keys at the client boundary) | `doctrine set` | served |
+| `GET\|POST /v1/gates/doctrine-comments` (validates `candidates`, `issue`, and reply issue binding at the client boundary) | `doctrine set` | served |
 | `GET /v1/linear/issues/<key>`, `POST /v1/linear/issues/<key>/{claim,release,comments,transition}` (`linear-contract/v1`; state types and state names validated/sanitized in `linear-state-not-found` diagnostics) | `loop launch`, `hand-back`, `stop`, `resume`, `reap` | served |
 | `GET /v1/yaks/observations/<id>`, `GET /v1/yaks/clusters/<id>` (`/v0` for a UUID yak id; validates `id` as ULID/UUID, `cluster_id` as a bounded single path segment, and the resolved issue key before returning; never follows a redirect) | `loop resolve`, `loop launch` | served |
 

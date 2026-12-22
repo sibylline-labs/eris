@@ -217,7 +217,7 @@ function containsSecretWindow(haystack: string, secret: string): boolean {
 }
 
 /** True when `text` (raw, control/format-stripped, percent-decoded, or alphanumeric-compacted case-insensitively) carries a credential prefix or echoes any live secret or 10-char window of its secret body. */
-function containsSecretEcho(text: string, liveSecrets: readonly string[]): boolean {
+export function containsSecretEcho(text: string, liveSecrets: readonly string[]): boolean {
   if (text === "") return false;
   const decodedText = safePercentDecode(text);
   const clean = printable(text);

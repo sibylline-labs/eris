@@ -206,6 +206,8 @@ describe("eris org connect-linear", () => {
       "https://dash.example.com\\auth",
       "https:/dash.example.com/auth",
       "javascript:alert(1)",
+      `https://dash.example.com/auth/linear/connect?link=${TOKEN}`,
+      `https://dash.example.com/auth/linear/connect?link=${TOKEN.slice(-43)}`,
     ];
     for (const url of badUrls) {
       linear = { status: "disconnected", cause: "oauth_revoked" };
@@ -217,7 +219,40 @@ describe("eris org connect-linear", () => {
       expect(r.opened, url).toEqual([]);
       expect(r.stderr, url).toContain("slug: org-unavailable");
       expect(r.stderr, url).not.toContain("To connect this org's Linear workspace");
+      expect(r.stderr, url).not.toContain(TOKEN);
+      expect(r.stderr, url).not.toContain(TOKEN.slice(-43));
     }
+
+    // An https org gateway refuses a loopback http:// connect link (prevents local service SSRF via browser open).
+    const httpsHome = join(sandbox, "https-home");
+    mkdirSync(join(httpsHome, ".eris"), { recursive: true, mode: 0o700 });
+    writeFileSync(join(httpsHome, ".eris", "yaks.json"), JSON.stringify({ url: "https://gateway.example.test", token: TOKEN }), { mode: 0o600 });
+    const httpsOpened: string[] = [];
+    let httpsStderr = "";
+    const httpsCode = await runOrg(
+      ["connect-linear"],
+      {
+        erisDir: REPO,
+        env: { PATH: process.env.PATH, HOME: httpsHome },
+        format: "text",
+        stdout: { write: () => true },
+        stderr: { write: (s: string) => ((httpsStderr += s), true) },
+      },
+      {
+        cwd: sandbox,
+        home: httpsHome,
+        openBrowser: async (u) => void httpsOpened.push(u),
+        sleep: async () => {},
+        fetchImpl: (async (input: string | URL | Request) => {
+          const path = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url).pathname;
+          if (path === "/v1/org/me") return Response.json({ ...me(), linear: { status: "disconnected" } });
+          return Response.json({ url: "http://127.0.0.1:9999/local-service", expires_at: new Date(Date.now() + 600_000).toISOString() }, { status: 201 });
+        }) as typeof fetch,
+      },
+    );
+    expect(httpsCode).toBe(1);
+    expect(httpsOpened).toEqual([]);
+    expect(httpsStderr).toContain("slug: org-unavailable");
 
     // Valid uppercase https URL canonicalizes cleanly and preserves query params.
     linear = { status: "disconnected", cause: "oauth_revoked" };

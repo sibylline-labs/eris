@@ -97,11 +97,35 @@ describe("a redirected gate receipt", () => {
 });
 
 describe("a child's environment", () => {
-  const env = { PATH: "/bin", ERIS_ORG: ORG, ERIS_YAKS_TOKEN: "t", ERIS_MANDATE: "m", ERIS_GATES_APPROVAL: "g", ERIS_BUS_LEASE: "l", GH_TOKEN: "gh" };
+  const env = {
+    PATH: "/bin",
+    ERIS_ORG: ORG,
+    ERIS_YAKS_TOKEN: "t",
+    eris_yaks_token: "t2",
+    ERIS_MANDATE: "m",
+    eris_mandate: "m2",
+    ERIS_GATES_APPROVAL: "g",
+    ERIS_BUS_LEASE: "l",
+    ERIS_ATTACH_PASSWORD: "p1",
+    OLYMPUS_PASSWORD: "p2",
+    OLYMPUS_BEARER: "b1",
+    OPENCODE_PASSWORD: "p3",
+    GH_TOKEN: "gh",
+  };
 
   it("drops capabilities, and for a foreign program the login as well", () => {
     /** When a new capability variable is read by a verb and not named here, a daemon or git inherits it. */
-    expect(withoutCapabilities(env)).toEqual({ PATH: "/bin", ERIS_ORG: ORG, ERIS_YAKS_TOKEN: "t", GH_TOKEN: "gh" });
+    expect(withoutCapabilities(env)).toEqual({
+      PATH: "/bin",
+      ERIS_ORG: ORG,
+      ERIS_YAKS_TOKEN: "t",
+      eris_yaks_token: "t2",
+      ERIS_ATTACH_PASSWORD: "p1",
+      OLYMPUS_PASSWORD: "p2",
+      OLYMPUS_BEARER: "b1",
+      OPENCODE_PASSWORD: "p3",
+      GH_TOKEN: "gh",
+    });
     expect(withoutBearers(env)).toEqual({ PATH: "/bin", ERIS_ORG: ORG, GH_TOKEN: "gh" });
   });
 

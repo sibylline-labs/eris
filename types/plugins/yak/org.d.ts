@@ -101,9 +101,10 @@ export declare function request<S extends Schema.Top>(method: "GET" | "POST" | "
     body?: unknown;
     action?: Action;
     refuse?: (status: number, code: string | undefined, target: string, retryAfter: string | null) => Failure | null;
+    rejectEcho?: (value: S["Type"]) => readonly string[];
 }): Promise<Outcome<S["Type"]>>;
 export declare function fail(ctx: VerbContext, failure: Failure): number;
-/** A server string for a terminal: control characters (escapes, newlines) become `?`. */
+/** A server string for a terminal: control and invisible Unicode format characters (escapes, newlines, bidi overrides) become `?`. */
 export declare const plain: (text: string) => string;
 export declare function runOrg(args: string[], ctx: VerbContext, deps?: OrgDeps): Promise<number>;
 export {};

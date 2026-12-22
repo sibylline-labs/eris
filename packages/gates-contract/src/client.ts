@@ -39,6 +39,7 @@ import {
 } from "./linear";
 import { type ContractFailure, fail, type Outcome, succeed } from "./failure";
 import { canonicalAssetUrl, GATES_ASSET_HOST, parseTimestampMs, safeCommentId } from "./receipt";
+import { isValidTargetRepo } from "./review-report";
 export { GATES_ASSET_HOST };
 
 export const POLICY_PATH = "/v1/gates/policy";
@@ -264,11 +265,12 @@ const KNOWN_GATEWAY_CODES = new Set<string>([
   "receipt_invalid",
 ]);
 
-/** Whether `text` contains the submitted `mnd_` handle or its 43-character secret suffix. */
+/** Whether `text` contains the submitted `mnd_` handle, its 43-character secret suffix, or any reflected 10-char secret window (raw, percent-decoded, control-stripped, or compacted). */
 function containsMandateSecret(text: string, handle: MandateHandle): boolean {
   if (text.includes(handle)) return true;
   const secret = handle.slice(-MANDATE_SECRET_LEN);
-  return secret.length === MANDATE_SECRET_LEN && text.includes(secret);
+  if (secret.length === MANDATE_SECRET_LEN && text.includes(secret)) return true;
+  return textReflectsToken(text, handle);
 }
 
 /** The allow-listed problem+json `code` of a refusal (or router envelope `error.code`), else `http_<status>`; never reflects an upstream-chosen bearer or slice of `ep.token` / `mnd_` / `mct_`. */
@@ -326,6 +328,7 @@ interface Exchange {
  */
 async function exchange(ep: GatesEndpoint, x: Exchange): Promise<Outcome<Answer>> {
   const url = `${ep.base}${x.path}`;
+  const diagUrl = url.split("?")[0]!;
   const down = x.unreachable ?? unreachable;
   const timeoutMs = x.timeoutMs ?? ep.timeoutMs;
   // HeraHttp's failure for a non-2xx carries the status and body but no headers, so the reply is kept here.
@@ -350,9 +353,9 @@ async function exchange(ep: GatesEndpoint, x: Exchange): Promise<Outcome<Answer>
   let text: string;
   if (sent._tag === "Success") ({ status, text } = sent.success);
   else if (RateLimitedError.is(sent.failure)) [status, text] = [429, sent.failure.body ?? ""];
-  else if (sent.failure.reason === "PayloadTooLarge") return fail(mismatch(`${url} answered ${x.what} with a reply over the ${x.maxBytes}-byte cap`));
+  else if (sent.failure.reason === "PayloadTooLarge") return fail(mismatch(`${diagUrl} answered ${x.what} with a reply over the ${x.maxBytes}-byte cap`));
   else if (sent.failure.reason === "HttpStatusError" && sent.failure.status !== undefined) [status, text] = [sent.failure.status, sent.failure.body ?? ""];
-  else return fail(down(`cannot reach ${url} for ${x.what} (${sent.failure.reason === "Timeout" ? `no answer within ${timeoutMs / 1000}s` : "a network error"})`));
+  else return fail(down(`cannot reach ${diagUrl} for ${x.what} (${sent.failure.reason === "Timeout" ? `no answer within ${timeoutMs / 1000}s` : "a network error"})`));
   const headers = reply?.headers ?? new Headers();
   let body: unknown;
   try {
@@ -360,7 +363,7 @@ async function exchange(ep: GatesEndpoint, x: Exchange): Promise<Outcome<Answer>
   } catch {
     body = undefined;
   }
-  return succeed({ url, status, body, code: problemCode(body, status), headers });
+  return succeed({ url: diagUrl, status, body, code: problemCode(body, status), headers });
 }
 
 /** A 2xx body decoded through `schema` (keys it does not name are dropped), else `gate-contract-mismatch`. */
@@ -522,6 +525,9 @@ export interface ResolvedPolicy extends PulledPolicy {
  */
 export async function fetchResolvedPolicy(ep: GatesEndpoint, at: { readonly issue?: string | undefined; readonly repo?: string | undefined }): Promise<Outcome<ResolvedPolicy>> {
   if (at.issue !== undefined && !validLinearIssueKey(at.issue)) return fail(invalidIssueKey());
+  if (at.repo !== undefined && (typeof at.repo !== "string" || !isValidTargetRepo(at.repo) || textReflectsToken(at.repo, ep.token))) {
+    return fail(mismatch("invalid repository slug (expected <owner>/<repo>)"));
+  }
   const what = "the policy resolution";
   const query = new URLSearchParams();
   if (at.issue !== undefined) query.set("issue", at.issue);
@@ -593,7 +599,7 @@ const MANDATE_HANDLE = /^mnd_[0-9A-HJKMNP-TV-Z]{26}_[A-Za-z0-9_-]{43}$/;
 
 /** `raw` as a `MandateHandle` when it has the handle's shape, else null. Never echoes `raw`. */
 export function parseMandateHandle(raw: string): MandateHandle | null {
-  return MANDATE_HANDLE.test(raw) ? (raw as MandateHandle) : null;
+  return typeof raw === "string" && MANDATE_HANDLE.test(raw) ? (raw as MandateHandle) : null;
 }
 
 /** The dash page that mints a policy-save approval. */
@@ -878,7 +884,7 @@ export async function postDoctrineComment(ep: GatesEndpoint, write: DoctrineComm
   if (!ok2xx(a.value)) return fail(storeRefusal(a.value, what, { receipt: true, issue: true }));
   const d = decoded(a.value, what, DoctrineCommentReply);
   if (!d.ok) return d;
-  if (!validLinearIssueKey(d.value.issue)) return fail(mismatch(`${a.value.url} answered ${what} with an invalid issue key`));
+  if (d.value.issue !== write.issue) return fail(mismatch(`${a.value.url} answered ${what} for a different issue`));
   return succeed({ id: d.value.id, issue: d.value.issue, body: d.value.body, createdAt: d.value.createdAt, coalesced: d.value.coalesced });
 }
 
@@ -1013,6 +1019,7 @@ export async function listReceipts(ep: GatesEndpoint, issue: string): Promise<Ou
   noteStale(ep, a.value.headers);
   const d = decoded(a.value, what, ReceiptListing);
   if (!d.ok) return d;
+  if (d.value.issue !== issue) return fail(mismatch(`${a.value.url} answered ${what} for a different issue`));
   const cutover = d.value.prose_cutover_at;
   // An instant that does not parse would turn the cutover rule off silently: refuse the listing instead.
   if (typeof cutover === "string" && parseTimestampMs(cutover) === null) return fail(mismatch(`${a.value.url} answered ${what} with a prose_cutover_at that is not a timestamp`));
@@ -1129,8 +1136,14 @@ export async function appendReceipt(ep: GatesEndpoint, append: ReceiptAppend): P
   noteStale(ep, a.value.headers);
   const d = decoded(a.value, what, RecordReply);
   if (!d.ok) return d;
-  if (submittedHandle !== undefined && containsMandateSecret(JSON.stringify(a.value.body), submittedHandle)) {
+  if (d.value.issue !== append.issue) return fail(mismatch(`${a.value.url} answered ${what} for a different issue`));
+  if (parseTimestampMs(d.value.created_at) === null) return fail(mismatch(`${a.value.url} answered ${what} with a created_at that is not a timestamp`));
+  const rawBody = JSON.stringify(a.value.body);
+  if (submittedHandle !== undefined && containsMandateSecret(rawBody, submittedHandle)) {
     return fail(mismatch(`${a.value.url} answered ${what} with a body that echoed the mandate handle`));
+  }
+  if (textReflectsToken(rawBody, ep.token)) {
+    return fail(mismatch(`${a.value.url} answered ${what} with a body that echoed a credential`));
   }
   return succeed({ id: d.value.comment_id, createdAt: d.value.created_at, ...(d.value.record_sha256 !== undefined ? { recordSha256: d.value.record_sha256 } : {}) });
 }
@@ -1342,6 +1355,12 @@ export async function listAsks(ep: GatesEndpoint, q: AskQuery): Promise<Outcome<
   if (q.issue !== undefined && !validLinearIssueKey(q.issue)) {
     return fail(asksMismatch("invalid issue key (expected an uppercase key such as ABC-123)"));
   }
+  if (q.state !== undefined && (typeof q.state !== "string" || !(ASK_STATES as readonly string[]).includes(q.state))) {
+    return fail(asksMismatch(`invalid ask state (expected one of: ${ASK_STATES.join(", ")})`));
+  }
+  if (q.limit !== undefined && (typeof q.limit !== "number" || !Number.isSafeInteger(q.limit) || q.limit < 1 || q.limit > ASKS_LIST_MAX)) {
+    return fail(asksMismatch(`invalid ask limit (expected an integer between 1 and ${ASKS_LIST_MAX})`));
+  }
   const what = "the asks listing";
   const params = new URLSearchParams();
   if (q.issue !== undefined) params.set("issue", q.issue);
@@ -1366,7 +1385,11 @@ export async function listAsks(ep: GatesEndpoint, q: AskQuery): Promise<Outcome<
   if (status >= 500) return fail(asksUnreachable(`the asks API failed ${what} (HTTP ${status}, ${code})`));
   if (!ok2xx(a.value)) return fail(asksMismatch(`the asks API refused ${what} (HTTP ${status}, ${code})`));
   const d = decoded(a.value, what, AskListing, "ask@1", asksMismatch);
-  return d.ok ? succeed(d.value.asks) : d;
+  if (!d.ok) return d;
+  if (d.value.asks.some((row) => !validLinearIssueKey(row.binds.issue))) {
+    return fail(asksMismatch(`${a.value.url} answered ${what} with an invalid issue key`));
+  }
+  return succeed(d.value.asks);
 }
 
 // --- the /v1/linear routes and the yak lookup -------------------------------------------------------

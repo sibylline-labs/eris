@@ -260,9 +260,18 @@ describe("connect-github's github.com pins and gh resilience", () => {
       "https://github.com/apps/platform-app/installations/new ",
       "https://github.com\\apps/platform-app/installations/new",
       "https:/github.com/apps/platform-app/installations/new",
+      "https://github.com:443/apps/platform-app/installations/new",
+      "https://github.com:/apps/platform-app/installations/new",
       "https://github.com:8443/apps/platform-app/installations/new",
+      "https://github.com/apps/",
+      "https://github.com/apps//",
+      "https://github.com/apps/platform-app/installations/new?redirect=https://evil.example",
+      "https://github.com/apps/platform-app/installations/new#frag",
+      "https://github.com/apps/%252e%252e/login/oauth/authorize",
+      "https://github.com/apps/other-evil-app/installations/new",
       "https://github.com/apps/../login/oauth/authorize",
       "http://127.0.0.1/apps/platform-app/installations/new",
+      `https://github.com/apps/${TOKEN}/installations/new`,
     ];
     for (const url of badUrls) {
       appOverride = { ...APP, install_url: url };
@@ -271,6 +280,17 @@ describe("connect-github's github.com pins and gh resilience", () => {
       expect(r.opened, url).toEqual([]);
       expect(r.stderr, url).toContain("slug: org-unavailable");
       expect(r.stderr, url).not.toContain("Install the GitHub App");
+      expect(r.stderr, url).not.toContain(TOKEN);
+    }
+
+    // Hostile app.slug carrying bearer echo or Bidi override fails closed before stderr or browser.
+    for (const badSlug of [TOKEN, "platform-app\u202eevil"]) {
+      appOverride = { ...APP, slug: badSlug };
+      const r = await run(["connect-github", "--account", "acme"], fakeGh({ listsUntilInstalled: 1 }));
+      expect(r.code, badSlug).toBe(1);
+      expect(r.opened, badSlug).toEqual([]);
+      expect(r.stderr, badSlug).not.toContain(TOKEN);
+      expect(r.stderr, badSlug).not.toContain("\u202e");
     }
 
     // Valid uppercase scheme/host canonicalizes to lowercase href before printing and opening.
@@ -296,25 +316,43 @@ describe("connect-github's github.com pins and gh resilience", () => {
     const approvalVal = ["mnd", ORG, "B".repeat(43)].join("_");
     const leaseVal = ["ebl", ORG, "C".repeat(43)].join("_");
     const olympusSecret = ["oly", "secret", "val"].join("_");
+    const opencodePass = ["oc", "pass", "secret"].join("_");
     const r = await run(["connect-github", "--account", "acme"], null, "text", {
       PATH: `${envBin}:/usr/bin:/bin`,
       ghTimeoutMs: 5_000,
       env: {
         ERIS_YAKS_TOKEN: TOKEN,
+        eris_yaks_token: TOKEN,
         ERIS_MANDATE: mandateVal,
         ERIS_GATES_APPROVAL: approvalVal,
         ERIS_BUS_LEASE: leaseVal,
+        ERIS_ATTACH_PASSWORD: opencodePass,
         OLYMPUS_API_SECRET: olympusSecret,
+        OLYMPUS_BEARER: olympusSecret,
+        OPENCODE_PASSWORD: opencodePass,
         BUN_CONFIG_VERBOSE_FETCH: "curl",
+        bun_config_verbose_fetch: "curl",
         GH_TOKEN: GH_TOKEN,
       },
     });
     expect(r.code).toBe(0);
     const childEnvDump = readFileSync(dump, "utf8");
-    for (const leakedKey of ["ERIS_YAKS_TOKEN=", "ERIS_MANDATE=", "ERIS_GATES_APPROVAL=", "ERIS_BUS_LEASE=", "OLYMPUS_API_SECRET=", "BUN_CONFIG_VERBOSE_FETCH="]) {
+    for (const leakedKey of [
+      "ERIS_YAKS_TOKEN=",
+      "eris_yaks_token=",
+      "ERIS_MANDATE=",
+      "ERIS_GATES_APPROVAL=",
+      "ERIS_BUS_LEASE=",
+      "ERIS_ATTACH_PASSWORD=",
+      "OLYMPUS_API_SECRET=",
+      "OLYMPUS_BEARER=",
+      "OPENCODE_PASSWORD=",
+      "BUN_CONFIG_VERBOSE_FETCH=",
+      "bun_config_verbose_fetch=",
+    ]) {
       expect(childEnvDump, leakedKey).not.toContain(leakedKey);
     }
-    for (const leakedVal of [TOKEN, mandateVal, approvalVal, leaseVal, olympusSecret]) {
+    for (const leakedVal of [TOKEN, mandateVal, approvalVal, leaseVal, olympusSecret, opencodePass]) {
       expect(childEnvDump).not.toContain(leakedVal);
     }
     expect(childEnvDump).toContain(`GH_TOKEN=${GH_TOKEN}`);

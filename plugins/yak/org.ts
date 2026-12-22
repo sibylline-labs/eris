@@ -52,7 +52,7 @@ import * as Schema from "effect/Schema";
 import { HeraSchema } from "@sibylline-labs/hera/schema";
 import { openStruct } from "./open-struct";
 import plugin from "./index";
-import { defaultOpenBrowser, validateVerificationUri } from "./login";
+import { containsSecretEcho, defaultOpenBrowser, validateVerificationUri } from "./login";
 import { problemCode } from "./yak-admin";
 
 // A `…Slug`-named union: `tests/errors-doc.test.ts` harvests its members.
@@ -383,7 +383,12 @@ export async function request<S extends Schema.Top>(
   schema: S,
   ctx: VerbContext,
   deps: OrgDeps,
-  opts: { body?: unknown; action?: Action; refuse?: (status: number, code: string | undefined, target: string, retryAfter: string | null) => Failure | null } = {},
+  opts: {
+    body?: unknown;
+    action?: Action;
+    refuse?: (status: number, code: string | undefined, target: string, retryAfter: string | null) => Failure | null;
+    rejectEcho?: (value: S["Type"]) => readonly string[];
+  } = {},
 ): Promise<Outcome<S["Type"]>> {
   const bearer = await resolveOrgBearer({ home: deps.home ?? ctx.env.HOME ?? homedir(), env: ctx.env, cwd: deps.cwd ?? process.cwd() });
   if ("reason" in bearer) return { ok: false, failure: { slug: bearer.slug, what: bearer.reason, fix: bearer.fix } };
@@ -412,6 +417,13 @@ export async function request<S extends Schema.Top>(
   if (Result.isFailure(shaped)) {
     return { ok: false, failure: { slug: "org-unavailable", what: `the org endpoint answered ${got.status} with a body that does not match the contract (${target})`, fix: "update eris: eris update" } };
   }
+  if (opts.rejectEcho !== undefined) {
+    for (const field of opts.rejectEcho(shaped.success)) {
+      if (containsSecretEcho(field, [bearer.value.token])) {
+        return { ok: false, failure: { slug: "org-unavailable", what: `the org endpoint answered with a value that echoed a credential (${target}); nothing was opened`, fix: "update eris: eris update   (or tell the platform's operator)" } };
+      }
+    }
+  }
   return { ok: true, value: shaped.success, base };
 }
 
@@ -420,8 +432,8 @@ export function fail(ctx: VerbContext, failure: Failure): number {
   return exitForSlug(failure.slug);
 }
 
-/** A server string for a terminal: control characters (escapes, newlines) become `?`. */
-export const plain = (text: string): string => text.replace(/[\u0000-\u001f\u007f-\u009f]/g, "?");
+/** A server string for a terminal: control and invisible Unicode format characters (escapes, newlines, bidi overrides) become `?`. */
+export const plain = (text: string): string => text.replace(/[\u0000-\u001f\u007f-\u009f\p{Cf}]/gu, "?");
 
 /** Columns, two spaces apart, the last unpadded. */
 function table(rows: readonly (readonly string[])[]): string {
@@ -566,11 +578,17 @@ async function runConnectLinear(noBrowser: boolean, ctx: VerbContext, deps: OrgD
   if (first.value.linear.status === "connected") return done(first.value, "already connected\n");
 
   // The server decides who may connect: a member is refused here, before any link exists to open.
-  const minted = await request("POST", "/v1/org/linear/connect", ConnectLink, ctx, deps, { action: "connect Linear" });
+  const minted = await request("POST", "/v1/org/linear/connect", ConnectLink, ctx, deps, {
+    action: "connect Linear",
+    rejectEcho: (v) => [v.url],
+  });
   if (!minted.ok) return fail(ctx, minted.failure);
   const href = validateVerificationUri(minted.value.url);
   if (href === null) {
     return fail(ctx, { slug: "org-unavailable", what: "the org endpoint answered with a link that is not a safe https (or loopback http) url; nothing was opened", fix: "update eris: eris update   (or tell the platform's operator)" });
+  }
+  if (new URL(href).protocol === "http:" && new URL(minted.base).protocol !== "http:") {
+    return fail(ctx, { slug: "org-unavailable", what: "the https org endpoint answered with a plain http connect link; nothing was opened", fix: "update eris: eris update   (or tell the platform's operator)" });
   }
   const started = now();
   const expires = Date.parse(minted.value.expires_at);
@@ -836,14 +854,24 @@ async function listedInstallation(account: string, appId: number, runGh: NonNull
   return { ok: true, id: id === undefined ? null : Number(id) };
 }
 
-/** The canonical href of a GitHub App install page (`https://github.com/apps/...`), with no userinfo, port, backslashes, whitespace, or control/format characters. */
-function githubInstallUrl(raw: string): string | null {
+const GITHUB_APP_SLUG = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,62})$/;
+const GITHUB_INSTALL_PATH = /^\/apps\/([A-Za-z0-9](?:[A-Za-z0-9-]{0,62}))(?:\/installations\/new)?$/;
+
+/** The canonical href of a GitHub App install page (`https://github.com/apps/<slug>[/installations/new]`), matching `expectedSlug` with exact ASCII `github.com` authority and no userinfo, port, query, fragment, percent-encoding, backslashes, whitespace, or control/format characters. */
+function githubInstallUrl(raw: string, expectedSlug: string): string | null {
+  if (!GITHUB_APP_SLUG.test(expectedSlug)) return null;
   const valid = validateVerificationUri(raw);
-  if (valid === null) return null;
+  if (valid === null || raw.includes("?") || raw.includes("#") || raw.includes("%")) return null;
+  const rest = raw.slice("https://".length);
+  const authEnd = rest.search(/[/?#]/);
+  const rawAuthority = authEnd === -1 ? rest : rest.slice(0, authEnd);
+  if (rawAuthority.toLowerCase() !== "github.com") return null;
   const link = new URL(valid);
-  if (link.protocol !== "https:" || link.hostname !== "github.com" || link.port !== "" || !link.pathname.startsWith("/apps/")) {
+  if (link.protocol !== "https:" || link.hostname !== "github.com" || link.port !== "" || link.search !== "" || link.hash !== "") {
     return null;
   }
+  const pathMatch = GITHUB_INSTALL_PATH.exec(link.pathname);
+  if (pathMatch === null || pathMatch[1]!.toLowerCase() !== expectedSlug.toLowerCase()) return null;
   return link.href;
 }
 
@@ -862,7 +890,10 @@ async function runConnectGithub(account: string | undefined, noBrowser: boolean,
   const runGh = deps.runGh ?? ((args: readonly string[]) => defaultRunGh(args, ctx.env, ghTimeoutMs));
   const pollMs = deps.pollMs ?? GITHUB_POLL_MS;
 
-  const first = await request("GET", "/v1/github", GithubView, ctx, deps, { action: "connect GitHub" });
+  const first = await request("GET", "/v1/github", GithubView, ctx, deps, {
+    action: "connect GitHub",
+    rejectEcho: (v) => (v.app === null ? [] : [v.app.install_url, v.app.slug]),
+  });
   if (!first.ok) return fail(ctx, first.failure);
   const app = first.value.app;
   if (app === null) {
@@ -885,7 +916,7 @@ async function runConnectGithub(account: string | undefined, noBrowser: boolean,
     });
   }
   if (listed.id === null) {
-    const href = githubInstallUrl(app.install_url);
+    const href = githubInstallUrl(app.install_url, app.slug);
     if (href === null) {
       return fail(ctx, { slug: "org-unavailable", what: "the org endpoint answered an install link that is not a https://github.com/apps/ page; nothing was opened", fix: "update eris: eris update   (or tell the platform's operator)" });
     }
