@@ -7,5 +7,5 @@
  * lifecycle (orphan, adopt, expire, drop). An older eris reads a filter term it does not know as an
  * unparseable pattern and skips it on restore, so a revert drops the filter rather than misreading it.
  */
-export { FILTER_FIELDS, NONE, PRESETS, PRIOR_PRESETS, accepts, fieldOf, formatTerm, holdsPreset, isPreset, parseClause, parsePredicate, parseTerm, passes, subjectPatternsOf, subscribed, } from "../../packages/bus-contract/src/index";
-export type { Clause, FilterField, PresetName, Predicate, SubscriptionTerm } from "../../packages/bus-contract/src/index";
+export { FILTER_FIELDS, NONE, PRESETS, PRIOR_PRESETS, accepts, fieldOf, formatTerm, holdsPreset, isPreset, parseClause, parsePredicate, parseTerm, passes, subjectPatternsOf, subscribed, } from "../../packages/bus-contract/src/event-filter";
+export type { Clause, FilterField, PresetName, Predicate, SubscriptionTerm } from "../../packages/bus-contract/src/event-filter";

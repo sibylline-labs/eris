@@ -24,5 +24,5 @@ export {
   passes,
   subjectPatternsOf,
   subscribed,
-} from "eris/bus-contract";
-export type { Clause, FilterField, PresetName, Predicate, SubscriptionTerm } from "eris/bus-contract";
+} from "eris/bus-contract/event-filter";
+export type { Clause, FilterField, PresetName, Predicate, SubscriptionTerm } from "eris/bus-contract/event-filter";
