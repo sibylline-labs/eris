@@ -1,5 +1,5 @@
 /**
- * verb-subscribe.ts — `eris bus subscribe <subject|glob|!subject>... [--preset tpm] [--where|--exclude <field=v,...>]...
+ * verb-subscribe.ts — `eris bus subscribe <subject|glob|!subject>... [--preset tpm|tpm-intake] [--where|--exclude <clause>]...
  * [--type|--exclude-type <t,...>]... [--from-now] [--session <pid>] [--session-key <key>]`: expand the flags into canonical filter terms (`subscription-filter.ts`), then register each term, in order, on the first session in this
  * process's ancestry (or `--session`'s) under exactly `--session-key` (or the keyless one). stdout
  * is `<pid>\t<pattern>` per pattern for the session it bound to; the daemon then pushes every stored
@@ -30,7 +30,7 @@ stored backlog (up to the newest 100 matches per subscribe) replays into the
 session, and a warning on stderr counts it. Every delivered event costs the receiving session a full-context turn. For an interactive session, one
 linear:issue:<KEY> --from-now (the issue you report to) is enough to be woken by
 a loop's hand-back; a repo-wide gh:pr:<owner/repo>#* or logfire:alert:* glob is
-almost never right. A TPM session adds --preset tpm.
+almost never right. A TPM session adds --preset tpm (an intake queue, tpm-intake).
 
 What a subject delivers (every action of each type, unless a filter drops it):
   linear:issue:<KEY>   the issue's changes and comments
@@ -49,22 +49,35 @@ Filters (kept with the session and applied by eris bus run before any push; an
 event a filter drops is marked handled for this session, so it never wakes it
 and never shows in pending; removing the filter does not bring it back):
   !<subject|glob>        never deliver what it selects (beats every subject)
-  --where <field=v,...>  deliver only events whose field holds one of the values
-                         (several --where all must hold)
-  --exclude <field=v,...>  never deliver events whose field holds one
+  --where <clause>       deliver only events where the clause holds (several --where
+                         all must hold)
+  --exclude <clause>     never deliver events where the clause holds; append
+                         |unless:<clause> to exempt (repeatable)
   --type <t,...>         --where type=<t,...>
   --exclude-type <t,...> --exclude type=<t,...>
-  --preset tpm           drop passing gate receipts, doctrine broadcasts, claim
-                         notices, close ledgers and deploy waits (a FAIL or
-                         BLOCKING verdict still wakes), every check_suite and
-                         workflow_run, ci.run progress (queued, running),
-                         ci.run passed or cancelled unless the session holds a
-                         gh:pr: or ci:run: subject (a failed run still wakes), and Linear updates that only changed the
-                         assignee, cycle, delegate or labels
-Fields: type, action, actor_trust, and the facts comment_kind, gate_verdict,
-state_type, from_state_type, changed, merged, draft, blocking, conclusion,
-review_state, review_request, status, door, via, exported, has_pr (facts.<name>
-or the bare name). A field or value
+  --preset tpm           drop machine comments (passing gate receipts, doctrine
+                         broadcasts, claim notices, close ledgers, deploy waits;
+                         a FAIL or BLOCKING verdict still wakes), check_suite and
+                         workflow_run, ci.run progress (and passed or cancelled
+                         unless the session holds a gh:pr: or ci:run: subject; a
+                         failed run still wakes), agent-session chatter, PR churn
+                         and draft PR opens, bot PR comments, and Linear updates
+                         that only changed tracker fields or moved within backlog,
+                         started or canceled
+  --preset tpm-intake    tpm, narrowed for a project intake queue: an issue update
+                         wakes only on a project move, urgent or high priority, or
+                         a move into triage, Todo or Done; a Linear comment only
+                         when it is a hand-back, a review, a person's, or a failing
+                         or blocking verdict; a PR comment only from a person, the
+                         merge train or a review request
+A clause is <field>=<v>[,<v>...] joined by & (all must hold); the value none holds
+when the event states no value. For example:
+  --exclude 'type=gh.pull_request&action=opened&draft=true'
+  --where priority=1,2
+Fields: type, action, actor_trust, and the facts actor_kind (human, bot),
+comment_kind, gate_verdict, state_type, from_state_type, changed, priority (0-4),
+merged, draft, blocking, conclusion, review_state, review_request, status, door,
+via, exported, has_pr (facts.<name> or the bare name). A field or value
 outside bus-envelope@1's vocabulary is refused. Remove a filter with
 'eris bus unwatch <term>' as status prints it.
 

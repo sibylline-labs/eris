@@ -189,7 +189,7 @@ export declare const LocalEvent: Schema.Struct<{
         readonly facts: Schema.Struct<{
             readonly state_type: Schema.optionalKey<Schema.Literals<readonly ["triage", "backlog", "unstarted", "started", "completed", "canceled"]>>;
             readonly from_state_type: Schema.optionalKey<Schema.Literals<readonly ["triage", "backlog", "unstarted", "started", "completed", "canceled"]>>;
-            readonly changed: Schema.optionalKey<Schema.$Array<Schema.Literals<readonly ["assignee", "cycle", "delegate", "description", "due_date", "estimate", "labels", "parent", "priority", "project", "project_milestone", "state", "title"]>>>;
+            readonly changed: Schema.optionalKey<Schema.$Array<Schema.Literals<readonly ["assignee", "cycle", "delegate", "description", "due_date", "estimate", "labels", "parent", "priority", "project", "project_milestone", "state", "title", "other"]>>>;
             readonly priority: Schema.optionalKey<Schema.Number>;
             readonly merged: Schema.optionalKey<Schema.Boolean>;
             readonly draft: Schema.optionalKey<Schema.Boolean>;
@@ -203,7 +203,7 @@ export declare const LocalEvent: Schema.Struct<{
             readonly door: Schema.optionalKey<Schema.Literals<readonly ["one-way", "two-way"]>>;
             readonly blocking: Schema.optionalKey<Schema.Boolean>;
             readonly via: Schema.optionalKey<Schema.Literals<readonly ["slack", "cli", "dash", "timeout"]>>;
-            readonly comment_kind: Schema.optionalKey<Schema.Literals<readonly ["gate_receipt", "doctrine", "close_ledger", "claim_notice", "deploy_wait", "review_verdict", "handback"]>>;
+            readonly comment_kind: Schema.optionalKey<Schema.Literals<readonly ["gate_receipt", "doctrine", "close_ledger", "claim_notice", "deploy_wait", "review_verdict", "handback", "socrates_bot", "ask_mirror", "evidence", "train_hold"]>>;
             readonly gate_verdict: Schema.optionalKey<Schema.Literals<readonly ["pass", "fail", "blocking"]>>;
             readonly rows: Schema.optionalKey<Schema.Number>;
             readonly app: Schema.optionalKey<Schema.String>;
@@ -220,6 +220,11 @@ export declare const LocalEvent: Schema.Struct<{
             readonly ref: Schema.optionalKey<Schema.String>;
             readonly failed_gate: Schema.optionalKey<Schema.String>;
             readonly runner_size: Schema.optionalKey<Schema.String>;
+            readonly document_id: Schema.optionalKey<Schema.String>;
+            readonly container: Schema.optionalKey<Schema.Literals<readonly ["project", "team", "initiative", "issue", "workspace"]>>;
+            readonly container_id: Schema.optionalKey<Schema.String>;
+            readonly actor_type: Schema.optionalKey<Schema.Literals<readonly ["user", "oauth_client", "integration", "external_user", "unknown"]>>;
+            readonly actor_kind: Schema.optionalKey<Schema.Literals<readonly ["human", "bot"]>>;
         }>;
     }>;
 }>;
@@ -382,7 +387,7 @@ export declare const LocalReply: Schema.Union<readonly [Schema.Struct<{
         readonly facts: Schema.Struct<{
             readonly state_type: Schema.optionalKey<Schema.Literals<readonly ["triage", "backlog", "unstarted", "started", "completed", "canceled"]>>;
             readonly from_state_type: Schema.optionalKey<Schema.Literals<readonly ["triage", "backlog", "unstarted", "started", "completed", "canceled"]>>;
-            readonly changed: Schema.optionalKey<Schema.$Array<Schema.Literals<readonly ["assignee", "cycle", "delegate", "description", "due_date", "estimate", "labels", "parent", "priority", "project", "project_milestone", "state", "title"]>>>;
+            readonly changed: Schema.optionalKey<Schema.$Array<Schema.Literals<readonly ["assignee", "cycle", "delegate", "description", "due_date", "estimate", "labels", "parent", "priority", "project", "project_milestone", "state", "title", "other"]>>>;
             readonly priority: Schema.optionalKey<Schema.Number>;
             readonly merged: Schema.optionalKey<Schema.Boolean>;
             readonly draft: Schema.optionalKey<Schema.Boolean>;
@@ -396,7 +401,7 @@ export declare const LocalReply: Schema.Union<readonly [Schema.Struct<{
             readonly door: Schema.optionalKey<Schema.Literals<readonly ["one-way", "two-way"]>>;
             readonly blocking: Schema.optionalKey<Schema.Boolean>;
             readonly via: Schema.optionalKey<Schema.Literals<readonly ["slack", "cli", "dash", "timeout"]>>;
-            readonly comment_kind: Schema.optionalKey<Schema.Literals<readonly ["gate_receipt", "doctrine", "close_ledger", "claim_notice", "deploy_wait", "review_verdict", "handback"]>>;
+            readonly comment_kind: Schema.optionalKey<Schema.Literals<readonly ["gate_receipt", "doctrine", "close_ledger", "claim_notice", "deploy_wait", "review_verdict", "handback", "socrates_bot", "ask_mirror", "evidence", "train_hold"]>>;
             readonly gate_verdict: Schema.optionalKey<Schema.Literals<readonly ["pass", "fail", "blocking"]>>;
             readonly rows: Schema.optionalKey<Schema.Number>;
             readonly app: Schema.optionalKey<Schema.String>;
@@ -413,6 +418,11 @@ export declare const LocalReply: Schema.Union<readonly [Schema.Struct<{
             readonly ref: Schema.optionalKey<Schema.String>;
             readonly failed_gate: Schema.optionalKey<Schema.String>;
             readonly runner_size: Schema.optionalKey<Schema.String>;
+            readonly document_id: Schema.optionalKey<Schema.String>;
+            readonly container: Schema.optionalKey<Schema.Literals<readonly ["project", "team", "initiative", "issue", "workspace"]>>;
+            readonly container_id: Schema.optionalKey<Schema.String>;
+            readonly actor_type: Schema.optionalKey<Schema.Literals<readonly ["user", "oauth_client", "integration", "external_user", "unknown"]>>;
+            readonly actor_kind: Schema.optionalKey<Schema.Literals<readonly ["human", "bot"]>>;
         }>;
     }>;
 }>, Schema.Struct<{
@@ -432,7 +442,7 @@ export declare const LocalReply: Schema.Union<readonly [Schema.Struct<{
             readonly facts: Schema.Struct<{
                 readonly state_type: Schema.optionalKey<Schema.Literals<readonly ["triage", "backlog", "unstarted", "started", "completed", "canceled"]>>;
                 readonly from_state_type: Schema.optionalKey<Schema.Literals<readonly ["triage", "backlog", "unstarted", "started", "completed", "canceled"]>>;
-                readonly changed: Schema.optionalKey<Schema.$Array<Schema.Literals<readonly ["assignee", "cycle", "delegate", "description", "due_date", "estimate", "labels", "parent", "priority", "project", "project_milestone", "state", "title"]>>>;
+                readonly changed: Schema.optionalKey<Schema.$Array<Schema.Literals<readonly ["assignee", "cycle", "delegate", "description", "due_date", "estimate", "labels", "parent", "priority", "project", "project_milestone", "state", "title", "other"]>>>;
                 readonly priority: Schema.optionalKey<Schema.Number>;
                 readonly merged: Schema.optionalKey<Schema.Boolean>;
                 readonly draft: Schema.optionalKey<Schema.Boolean>;
@@ -446,7 +456,7 @@ export declare const LocalReply: Schema.Union<readonly [Schema.Struct<{
                 readonly door: Schema.optionalKey<Schema.Literals<readonly ["one-way", "two-way"]>>;
                 readonly blocking: Schema.optionalKey<Schema.Boolean>;
                 readonly via: Schema.optionalKey<Schema.Literals<readonly ["slack", "cli", "dash", "timeout"]>>;
-                readonly comment_kind: Schema.optionalKey<Schema.Literals<readonly ["gate_receipt", "doctrine", "close_ledger", "claim_notice", "deploy_wait", "review_verdict", "handback"]>>;
+                readonly comment_kind: Schema.optionalKey<Schema.Literals<readonly ["gate_receipt", "doctrine", "close_ledger", "claim_notice", "deploy_wait", "review_verdict", "handback", "socrates_bot", "ask_mirror", "evidence", "train_hold"]>>;
                 readonly gate_verdict: Schema.optionalKey<Schema.Literals<readonly ["pass", "fail", "blocking"]>>;
                 readonly rows: Schema.optionalKey<Schema.Number>;
                 readonly app: Schema.optionalKey<Schema.String>;
@@ -463,6 +473,11 @@ export declare const LocalReply: Schema.Union<readonly [Schema.Struct<{
                 readonly ref: Schema.optionalKey<Schema.String>;
                 readonly failed_gate: Schema.optionalKey<Schema.String>;
                 readonly runner_size: Schema.optionalKey<Schema.String>;
+                readonly document_id: Schema.optionalKey<Schema.String>;
+                readonly container: Schema.optionalKey<Schema.Literals<readonly ["project", "team", "initiative", "issue", "workspace"]>>;
+                readonly container_id: Schema.optionalKey<Schema.String>;
+                readonly actor_type: Schema.optionalKey<Schema.Literals<readonly ["user", "oauth_client", "integration", "external_user", "unknown"]>>;
+                readonly actor_kind: Schema.optionalKey<Schema.Literals<readonly ["human", "bot"]>>;
             }>;
         }>;
     }>>;

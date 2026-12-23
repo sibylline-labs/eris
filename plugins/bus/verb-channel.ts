@@ -127,10 +127,14 @@ const FACT_KEYS = [
   "ref",
   "failed_gate",
   "runner_size",
+  "document_id",
+  "container",
+  "container_id",
+  "actor_type",
 ] as const satisfies readonly (keyof BusFacts)[];
 
-// Fails to compile when BusFacts gains a key FACT_KEYS does not list.
-type MissingFact = Exclude<keyof BusFacts, (typeof FACT_KEYS)[number]>;
+// Fails to compile when BusFacts gains a key FACT_KEYS does not list. `actor_kind` is shown on the actor line.
+type MissingFact = Exclude<keyof BusFacts, (typeof FACT_KEYS)[number] | "actor_kind">;
 const allFactsListed: [MissingFact] extends [never] ? true : MissingFact = true;
 void allFactsListed;
 
@@ -151,7 +155,7 @@ export function renderChannelEvent(event: LocalEvent): ChannelEvent {
   const facts = factLine(e.facts);
   const lines = [
     `${e.type} ${e.action} · ${e.subjects.join(", ")}`,
-    `actor: ${e.actor_trust} · at ${e.occurred_at}`,
+    `actor: trust=${e.actor_trust} actor=${e.actor}${e.facts.actor_kind === undefined ? "" : ` actor_kind=${e.facts.actor_kind}`} · at ${e.occurred_at}`,
     ...(facts === null ? [] : [facts]),
     `link: ${e.url}`,
     `ack when handled: eris bus ack ${id}`,

@@ -21,16 +21,21 @@ eris bus subscribe --from-now 'executor:event:my-app.job.done'
 ```
 
 - Always pass `--from-now` when you have already read the current state so stored backlog does not replay.
-- Coordinator and orchestrator sessions always pass `--preset tpm` (drops routine gate receipts,
-  doctrine notices, claim notices, check suites, workflow runs and Linear updates that only changed the
-  assignee, cycle, delegate or labels, while keeping FAIL/BLOCKING verdicts and any update that also changed
-  another field such as `state`).
+- Coordinator and orchestrator sessions always pass `--preset tpm` (a project intake queue passes
+  `--preset tpm-intake`, its narrower form). The preset drops machine noise at the daemon: passing gate
+  receipts, doctrine and claim notices, check suites, workflow runs, `ci.run` progress, draft PR opens, PR
+  churn, bot PR comments and Linear field churn, while keeping hand-backs, FAIL/BLOCKING verdicts, people's
+  comments, reviews, merges, urgent and high-priority issues and state moves into Todo or Done.
 - CI runs arrive as `ci.run` events (subject `ci:run:<id>`, also on the run's `gh:pr:` and `linear:issue:`
-  subjects; a branch push is `gh.push`). `--preset tpm` drops `queued`/`running` progress always, wakes on
-  `failed` (its `failed_gate` and link are in the event), and wakes on `passed`/`cancelled` only a session
+  subjects; a branch push is `gh.push`). The presets drop `queued`/`running` progress always, wake on
+  `failed` (its `failed_gate` and link are in the event), and wake on `passed`/`cancelled` only a session
   that subscribed to a `gh:pr:` or `ci:run:` subject itself: `eris bus subscribe --from-now --preset tpm
   gh:pr:<owner/repo>#<n>` to hear a PR's green run, `ci:run:*` for every run.
-- Add `--exclude <field=v,...>` (for example `--exclude changed=description`) to drop any other noisy field at the daemon.
+- Add `--exclude <clause>` or `--where <clause>` to drop or keep any other field at the daemon. A clause is
+  `<field>=<v>,<v>` terms joined by `&` (all must hold); `|unless:<clause>` exempts, and `none` matches an
+  event that states no value. For example `--exclude 'type=gh.pull_request&action=opened&draft=true'`,
+  `--where priority=1,2`, or `--exclude 'type=gh.issue_comment&actor_kind=bot|unless:review_request=comment'`.
+  Fields include `actor_kind` (`human`, `bot`) and `priority` (`0`-`4`); `eris bus subscribe --help` lists them.
 - Exclude a noisy item under a broader subject with `'!linear:issue:ABC-2'`.
 - For read-only inspection without subscribing or spending wake turns, use `eris bus pull linear:issue:ABC-1 --since 15m`.
 
@@ -44,9 +49,6 @@ eris bus unwatch --all
 eris bus ack --all
 eris bus subscribe --from-now --preset tpm linear:issue:ABC-1
 ```
-
-If your host runs an optional bus-filter sidecar (such as `/bus-filter`), cycle it off and back on
-after draining so any stale queued batches are cleared.
 
 ## 3. Ongoing hygiene
 

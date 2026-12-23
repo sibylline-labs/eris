@@ -729,7 +729,7 @@ export declare const decodeTpmFinding: (input: unknown) => Result.Result<{
     readonly id: string;
     readonly evidence: string;
     readonly ref: string;
-    readonly family: "review" | "pulse" | "socrates" | "container" | "execution";
+    readonly family: "review" | "container" | "pulse" | "socrates" | "execution";
     readonly url?: string | undefined;
 }, DecodeFailure>;
 export declare const decodeTpmAuditReport: (input: unknown) => Result.Result<{
@@ -745,7 +745,7 @@ export declare const decodeTpmAuditReport: (input: unknown) => Result.Result<{
         readonly id: string;
         readonly evidence: string;
         readonly ref: string;
-        readonly family: "review" | "pulse" | "socrates" | "container" | "execution";
+        readonly family: "review" | "container" | "pulse" | "socrates" | "execution";
         readonly url?: string | undefined;
     }[];
     readonly strict: boolean;
