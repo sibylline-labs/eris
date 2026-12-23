@@ -125,8 +125,9 @@ const RULES: Rule[] = [
       const rest = line.slice(m.index + m[0].length);
       if (/^-labs\b/i.test(rest)) return true;
       if (/^-labs\w/i.test(rest)) return path === "";
-      if (/^\.group\b/i.test(rest)) {
-        const host = /[\w.-]*$/.exec(line.slice(0, m.index))![0] + m[0] + ".group";
+      if (/^\\?\.group\b/i.test(rest)) {
+        // A host written inside a regex literal escapes its dots (`dash\.sibylline\.group`).
+        const host = (/[\w.\\-]*$/.exec(line.slice(0, m.index))![0] + m[0] + ".group").replaceAll("\\", "");
         return CONTACT_FILES.has(path) || PUBLIC_HOSTS.has(host.toLowerCase());
       }
       if (/^ labs\b/i.test(rest)) return LICENCE_FILES.has(path);

@@ -2,3 +2,4 @@
 export * from "./envelope";
 export * from "./channel";
 export * from "./wire";
+export * from "./event-filter";

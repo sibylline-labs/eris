@@ -172,13 +172,13 @@ describe("subscription terms (pure)", () => {
     expect(accepts([term("!linear:issue:*")], comment(11, HANDBACK))).toBe(false);
   });
 
-  // admits: algorithmic: the tracker-churn exclude drops a mixed update (`cycle` with `state`) or lets a pure `delegate`/`cycle`/`labels`/`assignee` update wake a TPM.
-  it("--preset tpm drops a Linear update that only changed churn fields, never one that also changed a real field", () => {
+  // admits: algorithmic: the tracker-churn exclude drops a pure assignee/cycle/delegate/description/estimate/labels/title update, or lets one that also moved state, parent or a project, or an urgent or high priority, go quiet.
+  it("--preset tpm drops a Linear update that only changed churn fields, never one that also changed a structural field", () => {
     const tpm = [term("linear:issue:*"), ...PRESETS.tpm.map(term)];
-    for (const noise of [["delegate"], ["cycle"], ["labels", "assignee"], ["assignee", "cycle", "delegate", "labels"]] as const) {
+    for (const noise of [["delegate"], ["cycle"], ["labels", "assignee"], ["labels", "title"], ["description"], ["delegate", "priority"]] as const) {
       expect(accepts(tpm, issueUpdate(20, [...noise]))).toBe(false);
     }
-    for (const real of [["cycle", "state"], ["labels", "title"], ["delegate", "priority"], ["state"], ["description"]] as const) {
+    for (const real of [["cycle", "state"], ["state"], ["parent", "title"], ["project"]] as const) {
       expect(accepts(tpm, issueUpdate(21, [...real]))).toBe(true);
     }
     expect(accepts(tpm, comment(22, HANDBACK))).toBe(true);
