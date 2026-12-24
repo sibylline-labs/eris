@@ -13,9 +13,11 @@ on:
 permissions:
   contents: read
 
+# A pull request run is superseded by its next push. A push to main keys on its own commit and is
+# never cancelled, so every merged commit keeps a verdict even when merges land back to back.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   # Pinned because each tool's output is what its gate reads: an unpinned tool
