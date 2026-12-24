@@ -2033,11 +2033,17 @@ describe("startBus", () => {
   // admits: a liveness timer that ignores pong frames disconnects an idle but healthy link every
   // livenessBoundMs; whether pong resets the deadline is runtime event ordering
   it("keeps an idle hub socket connected across liveness bounds while pong frames arrive", async () => {
-    const bus = await startConnected({ pingIntervalMs: 15, livenessBoundMs: 60 });
+    // The bound is wide so a loaded runner's scheduling gap between pongs stays far below it; the
+    // wait is on pongs received plus elapsed time, so the socket provably outlives 1.5 bounds.
+    const livenessBoundMs = 400;
+    const bus = await startConnected({ pingIntervalMs: 20, livenessBoundMs });
     const session = await attach(bus, 952);
     await subscribe(bus, [952], "linear:issue:*");
-    await hub.until(() => hub.pings.length >= 4, "at least 4 pings answered with pong");
-    await Bun.sleep(30);
+    const startedAt = performance.now();
+    await hub.until(
+      () => hub.pings.length >= 4 && performance.now() - startedAt > livenessBoundMs * 1.5,
+      "pongs kept arriving past 1.5 liveness bounds",
+    );
 
     expect(logs.lines("bus.hub_lost")).toHaveLength(0);
     expect(logs.lines("bus.disconnected")).toHaveLength(0);
