@@ -229,37 +229,44 @@ export const normActor = (actor: string): string =>
 /** Two report actors name the same actor (NFKC-normalised, format/control stripped, trimmed, case-insensitive). */
 export const sameActor = (a: string, b: string): boolean => normActor(a) === normActor(b);
 
-const SESSION_PREFIX_RE = /^session\s*:+[\s]*/;
+const SESSION_PREFIX_RE = /^session\s*:[\s:]*/;
 
-/** Whether `actor` begins with a `session:` prefix (including spaced or repeated-colon variants). */
-const hasSessionPrefix = (actor: string): boolean => SESSION_PREFIX_RE.test(normActor(actor));
-
-/** Strip all leading `session:` prefixes (including repeated `session:session:` and `session::` variants) after `normActor`. */
-function stripSessionPrefixes(clean: string): string {
+/** Strip all leading `session:` prefixes (including repeated `session:session:`, `session::`, and spaced-colon variants) after `normActor`. */
+export function stripSessionPrefixes(clean: string): string {
   let rest = clean;
   while (SESSION_PREFIX_RE.test(rest)) rest = rest.replace(SESSION_PREFIX_RE, "");
   return rest;
 }
 
-/** The non-empty id following `session:` after `normActor` (stripping repeated `session:` prefixes), or null. */
-const sessionSuffix = (actor: string): string | null => {
-  const clean = normActor(actor);
-  if (!SESSION_PREFIX_RE.test(clean)) return null;
-  const id = stripSessionPrefixes(clean);
-  return id === "" ? null : id;
-};
-
-/** Symmetric, transitive actor equality that treats `session:<id>` (and nested `session:session:<id>` / `session::<id>`) and bare `<id>` as the same session identity. */
-export const sameActorOrSession = (a: string, b: string): boolean => {
-  if (sameActor(a, b)) return true;
-  if (!hasSessionPrefix(a) && !hasSessionPrefix(b)) return false;
-  const ca = stripSessionPrefixes(normActor(a));
-  const cb = stripSessionPrefixes(normActor(b));
-  return ca !== "" && ca === cb;
-};
-
 /** Leading whitespace, punctuation, symbols, format and control characters dropped after `normActor`. */
 const unwrapActor = (actor: string): string => normActor(actor).replace(/^[\s\p{P}\p{S}]+/u, "");
+
+/** Iteratively strip leading punctuation/symbols and `session:` prefixes to reach the canonical bare identity. */
+function canonicalSessionIdentity(actor: string): { readonly hadSession: boolean; readonly id: string } {
+  let rest = unwrapActor(actor);
+  let hadSession = false;
+  while (SESSION_PREFIX_RE.test(rest)) {
+    hadSession = true;
+    rest = stripSessionPrefixes(rest).replace(/^[\s\p{P}\p{S}]+/u, "");
+  }
+  return { hadSession, id: rest };
+}
+
+/** True when `actor` has no visible identity after normalization (blank, format-only, punctuation-only, or bare/nested `session:` with no id). */
+export function isBlankActor(actor: string): boolean {
+  const clean = normActor(actor);
+  if (clean === "") return true;
+  return canonicalSessionIdentity(actor).id === "";
+}
+
+/** Symmetric, transitive actor equality that treats `session:<id>` (including nested, repeated-colon, or punctuation-wrapped variants) and bare `<id>` as the same session identity. */
+export const sameActorOrSession = (a: string, b: string): boolean => {
+  if (sameActor(a, b)) return true;
+  const ca = canonicalSessionIdentity(a);
+  const cb = canonicalSessionIdentity(b);
+  if (!ca.hadSession && !cb.hadSession) return false;
+  return ca.id !== "" && ca.id === cb.id;
+};
 
 const SUBAGENT_RE = /^sub(?:[-_.\s])?agents?(?::|_|-|\.|\/|@|\s|$)/i;
 
@@ -274,24 +281,36 @@ export function isSubagentActor(actor: string): boolean {
   return false;
 }
 
-/** Whether an actor names a runtime session (`session:<non-empty>`, excluding nested `session:session:` smuggling). */
+/** Whether an actor names a valid runtime session (`session:<non-empty>`, excluding nested/malformed, punctuation-only, subagent, or machine-grant sessions). */
 export function isSessionActor(actor: string): boolean {
   const clean = normActor(actor);
-  if (!clean.startsWith("session:")) return false;
-  const after = clean.slice("session:".length);
-  return after !== "" && !SESSION_PREFIX_RE.test(after) && !after.startsWith(":");
+  if (!clean.startsWith("session:") || isNonReviewerActor(actor)) return false;
+  const after = clean.slice("session:".length).replace(/^[\s\p{P}\p{S}]+/u, "");
+  return after !== "" && !SESSION_PREFIX_RE.test(after);
 }
 
-/** Whether an actor names a non-reviewer identity (blank, `subagent:`, `doctrine:`, `repo:`, bare `session:`, or nested/malformed `session:session:` / `session::`). */
+/** Whether an actor names a non-reviewer identity (blank/punctuation-only, `subagent:`, `doctrine:`, `repo:`, bare/nested/wrapped `session:`, or `session:doctrine:` / `session:repo:`). */
 export function isNonReviewerActor(actor: string): boolean {
+  if (isBlankActor(actor)) return true;
   const clean = normActor(actor);
-  if (clean === "") return true;
   const unwrapped = unwrapActor(actor);
+  const { hadSession, id } = canonicalSessionIdentity(actor);
+  const wrappedSession = hadSession && !SESSION_PREFIX_RE.test(clean);
   const malformedSession =
-    SESSION_PREFIX_RE.test(unwrapped) &&
-    (stripSessionPrefixes(unwrapped).replace(/^[\s\p{P}\p{S}]+/u, "") === "" ||
+    hadSession &&
+    (id === "" ||
+      wrappedSession ||
       /^session\s*:(?::|[\s\p{P}\p{S}]*$|[\s\p{P}\p{S}]*session\s*:)/u.test(unwrapped));
-  return isSubagentActor(actor) || doctrineShaped(clean) || repoGrantShaped(clean) || malformedSession;
+  return (
+    isSubagentActor(actor) ||
+    doctrineShaped(clean) ||
+    repoGrantShaped(clean) ||
+    doctrineShaped(unwrapped) ||
+    repoGrantShaped(unwrapped) ||
+    doctrineShaped(id) ||
+    repoGrantShaped(id) ||
+    malformedSession
+  );
 }
 
 export type IndependenceFailure = { readonly reason: "not-independent" | "not-fresh"; readonly why: string };

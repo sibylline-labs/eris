@@ -172,6 +172,7 @@ describe("GateDefaults seams", () => {
 
     const pulledReqs: Array<{ cwd?: string; home?: string }> = [];
     const actorCalls: string[] = [];
+    const burdenReqs: Array<{ cwd: string; base: string; headSha?: string | undefined }> = [];
     const defaults: GateDefaults = {
       pulled: async (_ctx, req) => {
         pulledReqs.push({ cwd: req?.cwd, home: req?.home });
@@ -182,7 +183,10 @@ describe("GateDefaults seams", () => {
         actorCalls.push(req.flag ?? "(auto)");
         return { actor: req.flag ?? "session:house-42", actorInfo: { kind: "session", runtime: "opencode", name: "house-loop" } };
       },
-      burdenSurfaces: async () => ({ changed: ["src/auth/a.ts"], surfaces: ["auth"], known: ["auth"] }),
+      burdenSurfaces: async (req) => {
+        burdenReqs.push({ cwd: req.cwd, base: req.base, headSha: req.headSha });
+        return { changed: ["src/auth/a.ts"], surfaces: ["auth"], known: ["auth"] };
+      },
     };
 
     const rec = await runGate(["record", "final-gates", "--issue", ISSUE, "--verdict", "PASS", "--artifact", note, "--impact", "U1"], defaults, { cwd: work });
@@ -200,6 +204,16 @@ describe("GateDefaults seams", () => {
     expect(chk.code).toBe(3);
     expect(chk.out).toContain("burden\tunmet\ttest-run\n");
     expect(chk.out).toContain(`@door\t${HUMAN_BEFORE}\tU1:auth\n`);
+    expect(burdenReqs[0]).toEqual({ cwd: work, base: "main", headSha: undefined });
+
+    // Explicit 40-hex --head-sha is normalized to lowercase and forwarded to burdenSurfaces; non-40-hex fails closed before calling it.
+    const explicitSha = "ABCDEF0123456789".repeat(2) + "ABCDEF01";
+    await runGate(["check", "--issue", ISSUE, "--gates", "final-gates", "--burden", rubric, "--base", "main", "--head-sha", explicitSha], defaults, { cwd: work });
+    expect(burdenReqs[1]).toEqual({ cwd: work, base: "main", headSha: explicitSha.toLowerCase() });
+    const badHeadChk = await runGate(["check", "--issue", ISSUE, "--gates", "final-gates", "--burden", rubric, "--base", "main", "--head-sha", "not-a-sha"], defaults, { cwd: work });
+    expect(badHeadChk.code).toBe(3);
+    expect(badHeadChk.err).toContain("slug: gate-burden-unresolved");
+    expect(burdenReqs).toHaveLength(2);
 
     // Surface lock and unlock use resolveActor too.
     const lock = await runSurface(["lock", "auth", "--reason", "incident", "--authorized", "Ada asked: freeze"], defaults, { cwd: work });

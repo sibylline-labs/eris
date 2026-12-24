@@ -41,7 +41,7 @@ import { detectRuntimeSession, resolveActor } from "./actor";
 import { targetRoot } from "./artifact";
 import { readBurdenRubric } from "./burden";
 import { checkGates, listingReceiptsWithAt } from "./check";
-import { GateFailure, precondition, stop, unwrap, usage } from "./failure";
+import { assertValidListing, GateFailure, precondition, stop, unwrap, usage } from "./failure";
 import { type Git, liveGit, memoReads, originSlug } from "./git";
 import { ingressEvidence, isFloorGate, parseReplacesLines, refuseBelowFloor, replacesEvidence } from "./impact";
 import { DEFAULT_GATE_SUBCOMMAND_ROWS, type GateDefaults, type GateRows, gateRows, type PulledTree, type ReceiptLink, type ResolvedGateActor } from "./index";
@@ -526,6 +526,7 @@ async function runRecord(rows: GateRows, args: string[], ctx: VerbContext, defau
     if (!(givenDecl.noneDeclared && givenDecl.targets.size === 0)) {
       const ep = await v.endpoint();
       const listing = unwrap(await retryRateLimited(() => listReceipts(ep, fl["--issue"]!), v.retry(RECORD_RETRY_DELAYS_MS, RECORD_RETRY_MAX_WAIT_MS)));
+      assertValidListing(fl["--issue"]!, listing.invalid, "check prior replaces declarations fail-open", "running 'eris gate record'");
       const prior = listingReceiptsWithAt(listing.receipts, fl["--issue"]!);
       const priorForIssue = prior.receipts.filter((r) => r.issue === fl["--issue"]!);
       addedReplaces = replacesEvidence(change, given, priorForIssue, prior.receiptAt);
@@ -753,12 +754,20 @@ async function runCheck(rows: GateRows, args: string[], ctx: VerbContext, defaul
   const g = memoReads(v.g);
   const burdenFlag = fl["--burden"];
   const base = fl["--base"];
+  const headSha = fl["--head-sha"];
   const burden =
     burdenFlag === undefined || base === undefined
       ? undefined
       : {
           rubric: readBurdenRubric(burdenFlag),
           crossing: async () => {
+            if (headSha !== undefined && !/^[0-9a-f]{40}$/i.test(headSha)) {
+              precondition(
+                "gate-burden-unresolved",
+                `--head-sha '${headSha.slice(0, 40)}' is not a full 40-hex commit sha`,
+                'Pass the PR head\'s full sha: --head-sha "$(git rev-parse HEAD)".',
+              );
+            }
             let burdenCwd = v.cwd;
             if (repoFlag !== undefined) {
               const resolved = await targetRoot(g, v.cwd, repoFlag);
@@ -771,9 +780,10 @@ async function runCheck(rows: GateRows, args: string[], ctx: VerbContext, defaul
               }
               burdenCwd = resolved;
             }
+            const normalizedHead = headSha?.toLowerCase();
             return defaults.burdenSurfaces !== undefined
-              ? defaults.burdenSurfaces({ cwd: burdenCwd, base, env: g.env })
-              : discoverPathsSurfaces(g, burdenCwd, base);
+              ? defaults.burdenSurfaces({ cwd: burdenCwd, base, ...(normalizedHead !== undefined ? { headSha: normalizedHead } : {}), env: g.env })
+              : discoverPathsSurfaces(g, burdenCwd, base, normalizedHead);
           },
         };
   const doctrineFile = doctrineFileOf(v.pulled, fl["--doctrine"], v.cwd);
@@ -793,7 +803,6 @@ async function runCheck(rows: GateRows, args: string[], ctx: VerbContext, defaul
     return read.value;
   };
   const requiredEffort = effortOf(fl["--effort"]);
-  const headSha = fl["--head-sha"];
   const diffSha256 = fl["--diff-sha256"];
   const ep = await v.endpoint();
   const delays = CHECK_RATE_LIMIT_DELAYS_MS;

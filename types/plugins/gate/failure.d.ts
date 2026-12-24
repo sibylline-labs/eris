@@ -23,3 +23,7 @@ export declare function usage(what: string, fix: string, slug?: GateSlug): never
 export declare function precondition(slug: GateSlug, what: string, fix: string): never;
 /** The value, or stop with the failure. */
 export declare function unwrap<A>(o: Outcome<A>): A;
+/** Build a fail-closed `gate-contract-mismatch` block when a receipt listing's `invalid` marker count is not `0`. */
+export declare function invalidListingFailure(issue: string, invalid: number, verb: string, fixVerb: string): ContractFailure | null;
+/** Fail closed (`gate-contract-mismatch`, exit 3) when a receipt listing's `invalid` marker count is not `0`. */
+export declare function assertValidListing(issue: string, invalid: number, verb: string, fixVerb: string): void;

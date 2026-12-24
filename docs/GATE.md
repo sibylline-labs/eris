@@ -159,9 +159,10 @@ Reads the issue's receipts and prints one row per gate, `<gate>\t<status>\t<verd
 receipt per gate, ordered by the store's `created_at` UTC epoch milliseconds (ties go to the later
 row), decides. An undecodable structured receipt record in `listing.receipts` (unknown schema version
 or malformed receipt), an unparseable/timezone-less `created_at`, or any undecodable gate-receipt
-comment marker counted in `listing.invalid` (`listing.invalid > 0`) fails closed
-(`gate-contract-mismatch`, exit 3), while non-receipt comments are ignored. Exit 0 when every row
-passes, 3 otherwise (`gate-check-failed`).
+comment marker counted in `listing.invalid` (`!Number.isSafeInteger(listing.invalid) || listing.invalid !== 0`)
+fails closed (`gate-contract-mismatch`, exit 3) across `gate check`, `gate check --unlock`,
+human sign-off checks, `gate record` prior-receipt lookups, and `gate remediate`, while non-receipt
+comments are ignored. Exit 0 when every row passes, 3 otherwise (`gate-check-failed`).
 
 With `--ids` (opt-in; cannot be used with `--unlock`), each gate row (named gates, forbidden gates,
 derived `first-contact`, unclassified `parity`, and derived floor requirement rows) appends its
@@ -240,10 +241,14 @@ gets a `repo:no-eris-yaml` SKIPPED. `--dry-run` prints those skips as
 After the gate rows, in this order:
 
 - `burden\t<pass|unmet>\t<kinds>` with `--burden <rubric> --base <ref>`: the paths changed since
-  `--base` resolve to surfaces through the root `eris.yaml`'s `discover.paths` (the most specific
-  claim wins), and the passing receipts must carry every evidence kind the rubric says those surfaces
-  owe. An estate with leaf `eris.yaml` files is refused (`gate-burden-unresolved`): this build reads
-  the root's claims only.
+  `--base` (committed `merge-base..headSha` when explicit 40-hex `--head-sha` is supplied, else
+  working tree plus untracked files against `merge-base(base, HEAD)`) resolve to surfaces through
+  the root `eris.yaml`'s `discover.paths` read from both `merge-base` and target head (refusing
+  symlinks/gitlinks, unioning per-side claimants so the head cannot drop or shadow a merge-base
+  claim; the most specific claim per side wins), and the passing receipts must carry every evidence
+  kind the rubric says those surfaces owe. An estate with leaf `eris.yaml` files on either side, or
+  a non-40-hex/unknown `--head-sha`, is refused (`gate-burden-unresolved`): this build reads the
+  root's claims only.
 - `first-contact\t<status>\t<verdict>` when a receipt declares an ingress and the check names a floor
   gate or `deployed` ([Evidence shapes](#evidence-shapes)).
 - `@impact\t<pass|refused|below|undeclared>\t<computed floor, or ->` when the check names a floor gate
@@ -795,7 +800,8 @@ in place of this build's gate plugin:
   reads with no `--ladder` (without it U0/U1 read the auto rung and U2/U3 read the human-after rung);
 - `resolveActor` overrides actor resolution across `record`, `skip`, `linear-review`, `surface lock|unlock`, and
   `check --unlock --announce`;
-- `burdenSurfaces` overrides `--burden` surface resolution (for multi-leaf estates);
+- `burdenSurfaces` overrides `--burden` surface resolution (for multi-leaf estates), receiving
+  normalized lowercase `headSha` when explicit 40-hex `--head-sha` is supplied;
 - `changeImpact` (`ChangeImpactRequest` → `ChangeImpact | null`, receiving explicit `headSha` when
   `--head-sha` / PR head is supplied) reports what the diff since `base`
   owes by the external doors it reaches and the targets it replaces: the lowest class it may claim

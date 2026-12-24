@@ -98,7 +98,7 @@ import {
 } from "eris/gates-contract";
 import { targetChanges } from "./burden";
 import { type CheckInput, type Checking, humanGrantGap, type Judged, type Latest, listingReceiptsWithAt, readListing, recordedBytes, statusOf } from "./check";
-import { precondition, stop, unwrap } from "./failure";
+import { assertValidListing, precondition, stop, unwrap } from "./failure";
 import { effectiveClass, lowerImpactGrantGap } from "./floor";
 import { changedPaths, type CommitBound, commitBoundToHead, type Git, mergeBase, ok, originSlug, repoRoot, revParse, run, shellQuote, untrackedFiles } from "./git";
 import type { ChangeImpact, ChangeImpactRequest, GateReviews, ReceiptLink } from "./index";
@@ -707,6 +707,7 @@ export async function humanSignoff(
   gate: string,
 ): Promise<Signoff> {
   const listing = unwrap(await retryRateLimited(() => listReceipts(input.ep, issue), input.readRetry));
+  assertValidListing(issue, listing.invalid, `judge ${gate} sign-off fail-open`, "checking human sign-off");
   const l = latestByGate(issue, listing.receipts).get(gate);
   if (l === undefined) return { why: "missing" };
   const { receipts: issueReceipts, receiptAt } = listingReceiptsWithAt(listing.receipts, issue);
@@ -860,7 +861,7 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
           readRetry: input.readRetry,
         })
       : unwrap(await retryRateLimited(() => listReceipts(input.ep, input.issue), input.readRetry));
-  if (listing.invalid > 0) input.warn(`WARN ${listing.invalid} comment(s) on ${input.issue} carry a gate-receipt marker that does not decode; ignored`);
+  assertValidListing(input.issue, listing.invalid, "judge unlock fail-open", "running 'eris gate check --unlock'");
   const latest = latestByGate(input.issue, listing.receipts);
   const digests: Checking["digests"] = new Map();
   const fresh: NonNullable<Checking["fresh"]> = new Map();
@@ -921,8 +922,9 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
           });
     if (!lock.locked && ledger !== undefined && ledgerListing !== undefined) {
       assertOpenLedgerIntegrity(ledger, name, ledgerListing, "unlock");
-    } else if (ledger !== undefined && ledgerListing !== undefined && ledgerListing.invalid > 0) {
-      input.warn(`WARN ${ledgerListing.invalid} comment(s) on ${ledger} carry a gate-receipt marker that does not decode; ignored`);
+    } else if (ledger !== undefined && ledgerListing !== undefined && (!Number.isSafeInteger(ledgerListing.invalid) || ledgerListing.invalid !== 0)) {
+      const countLabel = Number.isSafeInteger(ledgerListing.invalid) && ledgerListing.invalid > 0 ? `${ledgerListing.invalid}` : "an invalid count of";
+      input.warn(`WARN ${countLabel} comment(s) on ${ledger} carry a gate-receipt marker that does not decode; ignored`);
     }
     input.out(`@lock\t${lock.locked ? "locked" : "open"}\t${name}`);
     if (lock.locked) {

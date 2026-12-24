@@ -185,13 +185,17 @@ export declare function headMatches(reportHead: string, prHead: string): boolean
 export declare const normActor: (actor: string) => string;
 /** Two report actors name the same actor (NFKC-normalised, format/control stripped, trimmed, case-insensitive). */
 export declare const sameActor: (a: string, b: string) => boolean;
-/** Symmetric, transitive actor equality that treats `session:<id>` (and nested `session:session:<id>` / `session::<id>`) and bare `<id>` as the same session identity. */
+/** Strip all leading `session:` prefixes (including repeated `session:session:`, `session::`, and spaced-colon variants) after `normActor`. */
+export declare function stripSessionPrefixes(clean: string): string;
+/** True when `actor` has no visible identity after normalization (blank, format-only, punctuation-only, or bare/nested `session:` with no id). */
+export declare function isBlankActor(actor: string): boolean;
+/** Symmetric, transitive actor equality that treats `session:<id>` (including nested, repeated-colon, or punctuation-wrapped variants) and bare `<id>` as the same session identity. */
 export declare const sameActorOrSession: (a: string, b: string) => boolean;
 /** Whether an actor names a subagent (`subagent:...`, `sub-agent:...`, `sub_agent:...`, `session:subagent:...`, including nested `session:session:subagent:...`, in any case, wrapper or separator). */
 export declare function isSubagentActor(actor: string): boolean;
-/** Whether an actor names a runtime session (`session:<non-empty>`, excluding nested `session:session:` smuggling). */
+/** Whether an actor names a valid runtime session (`session:<non-empty>`, excluding nested/malformed, punctuation-only, subagent, or machine-grant sessions). */
 export declare function isSessionActor(actor: string): boolean;
-/** Whether an actor names a non-reviewer identity (blank, `subagent:`, `doctrine:`, `repo:`, bare `session:`, or nested/malformed `session:session:` / `session::`). */
+/** Whether an actor names a non-reviewer identity (blank/punctuation-only, `subagent:`, `doctrine:`, `repo:`, bare/nested/wrapped `session:`, or `session:doctrine:` / `session:repo:`). */
 export declare function isNonReviewerActor(actor: string): boolean;
 export type IndependenceFailure = {
     readonly reason: "not-independent" | "not-fresh";
