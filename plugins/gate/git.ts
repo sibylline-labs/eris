@@ -11,7 +11,7 @@
 // lift-candidate: git-read-helpers — checkout top, rev-parse, merge-base, changed paths, worktree-for-branch, remote slug
 
 import { readFileSync, statSync } from "node:fs";
-import { remoteSlug } from "../../src/cli/gateway";
+import { remoteSlug, withoutBearers } from "../../src/cli/gateway";
 import { runCommand, type RunResult } from "../../src/cli/plugin";
 
 export { remoteSlug };
@@ -27,9 +27,12 @@ export interface Git {
 const TIMEOUT_MS = 600_000;
 const INSPECT_TIMEOUT_MS = 60_000;
 
-/** Git through the SDK's subprocess adapter. */
+/**
+ * Git, and `gh`, through the SDK's subprocess adapter. A child runs without any eris bearer or capability
+ * (`GH_TOKEN` stays); `env` is the verb's own, for what reads it in this process.
+ */
 export function liveGit(env: Env): Git {
-  return { env, run: (argv, opts) => runCommand(argv, { env: opts?.env ?? env, timeoutMs: opts?.timeoutMs ?? TIMEOUT_MS }) };
+  return { env, run: (argv, opts) => runCommand(argv, { env: withoutBearers(opts?.env ?? env), timeoutMs: opts?.timeoutMs ?? TIMEOUT_MS }) };
 }
 
 /**
