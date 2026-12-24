@@ -193,6 +193,8 @@ export interface BusStore {
   unhandledMatching(patterns: readonly SubjectPattern[], limit: number, session: SessionRef): StoredEvent[];
   /** How many stored events any of `patterns` selects that `session` has not handled. */
   countUnhandled(patterns: readonly SubjectPattern[], session: SessionRef): number;
+  /** When the oldest of those events was stored, or null when there is none. */
+  oldestUnhandledAt(patterns: readonly SubjectPattern[], session: SessionRef): string | null;
   /**
    * Delete the events at or below `cut = min(upTo, max(newest - keep, newest received before
    * `before` (ISO)))` that no kept session pattern still waits on, with their subjects and handled
@@ -886,6 +888,12 @@ export function openBusStore(path: string, options: OpenBusStoreOptions = {}): B
       if (patterns.length === 0) return 0;
       const q = matching(patterns, "COUNT(*) AS n", "");
       return db.query<{ n: number }, (string | number)[]>(q.sql).get(...q.params, session.pid, sqlKey(session))?.n ?? 0;
+    },
+
+    oldestUnhandledAt(patterns, session) {
+      if (patterns.length === 0) return null;
+      const q = matching(patterns, "MIN(e.received_at) AS at", "");
+      return db.query<{ at: string | null }, (string | number)[]>(q.sql).get(...q.params, session.pid, sqlKey(session))?.at ?? null;
     },
 
     prune({ upTo, keep, before }) {

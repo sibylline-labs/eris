@@ -327,6 +327,10 @@ describe("hub client", () => {
   });
 });
 
+/** A status session without the pending count and age `status` adds, so a test asserts the pattern state it is about. */
+const withoutPending = <S extends { readonly pending?: number; readonly oldest_pending_at?: string }>(sessions: readonly S[]): Omit<S, "pending" | "oldest_pending_at">[] =>
+  sessions.map(({ pending: _p, oldest_pending_at: _o, ...rest }) => rest);
+
 describe("startBus", () => {
   // admits: an event reaches a session that never asked for it, or misses one that did, or the
   // bearer leaks into a log line; delivery is runtime state and no type tells a token apart
@@ -453,7 +457,7 @@ describe("startBus", () => {
     const fresh = await attach(bus, 222);
     expect(await runBusSubscribe(["linear:issue:*", "--session", "222", "--from-now"], verbCtx())).toBe(0);
     const replay = await attach(bus, 223);
-    expect(await runBusSubscribe(["linear:issue:*", "--session", "223"], verbCtx())).toBe(0);
+    expect(await runBusSubscribe(["linear:issue:*", "--session", "223", "--backlog"], verbCtx())).toBe(0);
     expect(out.join("")).toBe("222\tlinear:issue:*\n223\tlinear:issue:*\n");
 
     expect((await replay.next()).id).toBe(1);
@@ -521,7 +525,7 @@ describe("startBus", () => {
     expect(out).toEqual([]);
     const st = await call(bus, { op: "status" });
     if (st.op !== "status") throw new Error(`expected status, got ${st.op}`);
-    expect(st.sessions).toEqual([{ pid: 9001, patterns: [] }]);
+    expect(withoutPending(st.sessions)).toEqual([{ pid: 9001, patterns: [] }]);
     const pending = await call(bus, { op: "pending", ancestry: [9001] });
     expect(pending).toEqual({ op: "pending", events: [], more: 0 });
   });
@@ -631,7 +635,7 @@ describe("startBus", () => {
 
     const st = await call(bus, { op: "status" });
     if (st.op !== "status") throw new Error(`expected status, got ${st.op}`);
-    expect(st.sessions).toEqual([{ pid: 9011, patterns: ["linear:issue:ABC-1", "linear:team:ABC"] }]);
+    expect(withoutPending(st.sessions)).toEqual([{ pid: 9011, patterns: ["linear:issue:ABC-1", "linear:team:ABC"] }]);
     expect(await call(bus, request)).toMatchObject({
       op: "unwatched",
       removed: method === "removePattern" ? ["linear:issue:ABC-1"] : ["linear:issue:ABC-1", "linear:team:ABC"],
@@ -669,7 +673,7 @@ describe("startBus", () => {
 
     const status = await call(bus, { op: "status" });
     if (status.op !== "status") throw new Error(`expected status, got ${status.op}`);
-    expect(status.sessions).toEqual([
+    expect(withoutPending(status.sessions)).toEqual([
       { pid: 501, session_key: "ses_a", patterns: ["linear:issue:ABC-1"] },
       { pid: 501, session_key: "ses_b", patterns: ["linear:issue:*"] },
     ]);
@@ -696,7 +700,7 @@ describe("startBus", () => {
     expect((await again.next()).id).toBe(2);
     const status = await call(bus, { op: "status" });
     if (status.op !== "status") throw new Error(`expected status, got ${status.op}`);
-    expect(status.sessions).toEqual([{ pid: 602, session_key: "ses_r", patterns: ["linear:issue:*"] }]);
+    expect(withoutPending(status.sessions)).toEqual([{ pid: 602, session_key: "ses_r", patterns: ["linear:issue:*"] }]);
     const pending = await call(bus, { op: "pending", ancestry: [602], session_key: "ses_r" });
     if (pending.op !== "pending") throw new Error(`expected pending, got ${pending.op}`);
     expect(pending.events.map((e) => e.id)).toEqual([2]);

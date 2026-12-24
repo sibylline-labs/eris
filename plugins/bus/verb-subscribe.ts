@@ -14,6 +14,7 @@ import type { VerbContext } from "../../src/cli/gateway";
 import { PatternArg, SESSION_FLAGS_HELP, SessionArg, SessionKeyArg, busSession, sessionFlags, sessionTarget, warnHub } from "./verb-common";
 import { heraCtx } from "../../src/cli/gateway";
 import { warn } from "../../src/cli/gateway";
+import { pidStartedWithoutChannelFlag } from "./channel-flag";
 import { PRESETS, formatTerm, isPreset, parseTerm } from "./subscription-filter";
 
 const HELP = `Usage: ${usageLine("bus subscribe")}
@@ -25,9 +26,10 @@ logfire:, yak:, executor:, demeter:, gates: or ci: prefix ending in its only * (
 has not been acked (the newest 100), and every new one, until its connection
 closes. Prints <pid><TAB><term> per term for the session it bound to.
 
-Quiet by default: pass --from-now, and subscribe narrowly. Without --from-now the
-stored backlog (up to the newest 100 matches per subscribe) replays into the
-session, and a warning on stderr counts it. Every delivered event costs the receiving session a full-context turn. For an interactive session, one
+Quiet by default: a glob starts from now, so only events that arrive after the
+subscribe are delivered; pass --backlog to replay its stored backlog (up to the newest 100
+matches per subscribe) into the session, and a warning on stderr counts it. An exact
+subject replays its backlog unless you pass --from-now. Every delivered event costs the receiving session a full-context turn. For an interactive session, one
 linear:issue:<KEY> --from-now (the issue you report to) is enough to be woken by
 a loop's hand-back; a repo-wide gh:pr:<owner/repo>#* or logfire:alert:* glob is
 almost never right. A TPM session adds --preset tpm (an intake queue, tpm-intake).
@@ -85,8 +87,14 @@ Flags:
   --from-now     Skip the stored backlog: mark every stored event the pattern
                  matches as handled for this session, so only events that
                  arrive after the subscribe are delivered (and shown by
-                 pending)
+                 pending). A glob does this without the flag
+  --backlog      Replay a glob's stored backlog (the newest 100 matches), as an
+                 exact subject does
 ${SESSION_FLAGS_HELP}
+
+A warning on stderr says when the Claude Code session was started with no channel
+flag: unless managed settings allow the channel, its events then arrive only on
+its next prompt or tool call, never while it is idle.
 
 Exit status: 0 subscribed; 2 the arguments were refused (a bad filter or preset
 included); 3 no daemon running (bus-not-running), no session (bus-no-session),
@@ -94,7 +102,19 @@ the pattern refused (bus-bad-pattern) or the session holds 32 terms (bus-limit).
 See docs/BUS.md.
 `;
 
-const SubscribeArgs = Schema.Struct({ patterns: Schema.Array(PatternArg), session: SessionArg, sessionKey: SessionKeyArg, fromNow: Schema.optionalKey(Schema.Boolean) });
+const SubscribeArgs = Schema.Struct({
+  patterns: Schema.Array(PatternArg),
+  session: SessionArg,
+  sessionKey: SessionKeyArg,
+  fromNow: Schema.optionalKey(Schema.Boolean),
+  backlog: Schema.optionalKey(Schema.Boolean),
+});
+
+/** Whether `written` is a subject glob (a prefix ending in its only `*`), the kind that would replay a whole stream. */
+export function isGlobTerm(written: string): boolean {
+  const term = parseTerm(written);
+  return term !== null && term.kind === "subject" && term.pattern.kind === "prefix";
+}
 
 /** The positional terms (as typed when they do not parse, for the daemon to refuse), then each filter flag's term, canonical, deduped; or the first flag term refused. */
 export function termsOf(pos: readonly string[], flags: { readonly where?: readonly string[]; readonly exclude?: readonly string[]; readonly type?: readonly string[]; readonly excludeType?: readonly string[]; readonly preset?: readonly string[] }): { readonly terms: string[] } | { readonly refused: string } {
@@ -156,15 +176,33 @@ export async function runBusSubscribe(args: string[], ctx: VerbContext): Promise
         const target = sessionTarget(args);
         let warned = false;
         let replayed = 0;
+        let boundPid: number | null = null;
         for (const pattern of args.patterns) {
-          const reply = yield* send({ op: "subscribe", ...target, pattern, ...(args.fromNow === true ? { from_now: true } : {}) }, "subscribed");
+          // A glob selects a whole stream, so it starts from now unless the caller asks for the backlog.
+          const fromNow = args.fromNow === true || (args.backlog !== true && isGlobTerm(pattern));
+          const reply = yield* send({ op: "subscribe", ...target, pattern, ...(fromNow ? { from_now: true } : {}) }, "subscribed");
+          boundPid = reply.pid;
           if (!warned) warnHub(reply, ctx.stderr);
           warned ||= reply.hub_terminal !== undefined || reply.stale_ms !== undefined;
           replayed += reply.replayed ?? 0;
           hctx.stdout(`${reply.pid}\t${reply.pattern}\n`);
         }
+        if (boundPid !== null && pidStartedWithoutChannelFlag(boundPid)) {
+          warn(
+            `the Claude Code session (pid ${boundPid}) was started with no channel flag: unless managed settings allow the channel, its events reach it only on its next prompt or tool call, and an idle session is never woken. Start it with --channels or --dangerously-load-development-channels (docs/BUS.md, 'Claude Code sessions').`,
+            ctx.stderr,
+          );
+        }
         if (replayed > 0) warn(`replayed ${replayed} stored event(s) into this session, each a full-context turn; pass --from-now to skip the backlog`, ctx.stderr);
       })(),
   });
-  return verb.run({ patterns, ...sessionFlags({ "--session": a.flags["--session"], "--session-key": a.flags["--session-key"] }, ctx.env), ...(a.flags["--from-now"] === true ? { fromNow: true } : {}) }, heraCtx(ctx));
+  return verb.run(
+    {
+      patterns,
+      ...sessionFlags({ "--session": a.flags["--session"], "--session-key": a.flags["--session-key"] }, ctx.env),
+      ...(a.flags["--from-now"] === true ? { fromNow: true } : {}),
+      ...(a.flags["--backlog"] === true ? { backlog: true } : {}),
+    },
+    heraCtx(ctx),
+  );
 }

@@ -2465,7 +2465,7 @@ yourself (`kill <pid>`), then run `eris bus run --detach`.
 
 ### bus-hub-unreachable
 
-`eris bus pull`, `eris bus unsubscribe`, `eris bus lease` or `eris bus send` could not finish a call to the hub: the connection did not open
+`eris bus pull`, `eris bus unsubscribe`, `eris bus lease`, `eris bus lease revoke` or `eris bus send` could not finish a call to the hub: the connection did not open
 (or the gateway answered with a status this verb has no fix for: for `eris bus pull`
 anything other than 401, 402, 403 or 404, for `eris bus unsubscribe` anything other than 401, 402 or 403,
 such as a 404, a 429 or a 5xx), the hub sent nothing for 10 s, it closed the socket before the replay
@@ -2488,6 +2488,22 @@ member of an org entitled to the bus (`eris login`), or ask the org admin to gra
 A direct-mode command found no usable `ERIS_BUS_LEASE`: it is unset, or it is not an
 `obl_<org>_<secret>` lease. Nothing was sent. Exit status 3. Fix: mint one with
 `eris bus lease --subscribe <pattern>` and export it as `ERIS_BUS_LEASE`.
+
+### bus-lease-not-found
+
+`eris bus lease revoke` called the gateway's lease route and got HTTP 404: no
+lease with that id is yours to revoke. It does not exist, it has already ended,
+or another member minted it and the login is not an org admin. Nothing was
+revoked. Exit status 3. Fix: check the id against the one `eris bus lease`
+printed on stderr when it minted the lease (the id, never the `obl_` secret); an
+org admin may revoke any lease.
+
+### bus-lease-revoke-forbidden
+
+`eris bus lease revoke` called the gateway's lease route and was refused with
+HTTP 402 or 403: the login has no `bus` write scope or entitlement, or the token
+is a service token (a revoke is a member's action). Nothing was revoked. Exit
+status 3. Fix: sign in as a member of an org entitled to the bus (`eris login`).
 
 ### bus-lease-unavailable
 

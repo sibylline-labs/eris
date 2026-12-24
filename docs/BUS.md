@@ -178,7 +178,7 @@ directory you run the command from.
 ### subscribe
 
 ```bash
-eris bus subscribe 'linear:issue:*' ['!linear:issue:ABC-1' ...] [--preset tpm|tpm-intake] [--where <field=v,...>]... [--exclude <field=v,...>]... [--type <t,...>]... [--exclude-type <t,...>]... [--from-now] [--session <pid>] [--session-key <key>]
+eris bus subscribe 'linear:issue:*' ['!linear:issue:ABC-1' ...] [--preset tpm|tpm-intake] [--where <field=v,...>]... [--exclude <field=v,...>]... [--type <t,...>]... [--exclude-type <t,...>]... [--from-now | --backlog] [--session <pid>] [--session-key <key>]
 ```
 
 Adds each pattern, in order, to a session and prints `<pid>\t<pattern>` per
@@ -195,10 +195,19 @@ once, names the state and the fix, and the daemon never reconnects.
 handled for this session (the wire's `from_now`), so only events that arrive
 after the subscribe are delivered, and `pending` does not list the older ones.
 Use it when you already read the subject's history. A peer session's backlog is
-untouched.
+untouched. A glob (`linear:issue:*`) starts from now without the flag: pass `--backlog`
+to replay its stored backlog (the newest 100 matches) instead. An exact subject still
+replays its backlog unless you pass `--from-now`.
 
-**Subscribe quietly.** Without `--from-now`, the stored backlog replays into the session, and each delivered event costs the receiving session a
-full-context turn. Pass `--from-now` by default and read the subject's history
+When the session is Claude Code started with no channel flag (`--channels` or
+`--dangerously-load-development-channels`; read from the process's command line), `subscribe`
+prints a `WARN` on stderr: unless managed settings allow the channel, its events reach it only
+on its next prompt or tool call, through the hooks, and an idle session is never woken.
+`eris bus status` marks a session whose oldest unhandled event is over 10 minutes old
+(`idle with N pending, oldest 40m00s old`), whatever the cause.
+
+**Subscribe quietly.** An exact subject's stored backlog replays into the session unless you pass `--from-now`, and each delivered event costs the receiving session a
+full-context turn. Pass `--from-now` for an exact subject and read its history
 yourself. Subscribe narrowly: an interactive session that launched a loop needs
 one `linear:issue:<KEY> --from-now` (the issue it reports to) to be woken by the
 hand-back. A `gh:pr:` subject delivers more than PR state: every `check_suite`
@@ -524,6 +533,23 @@ without a daemon or an org-wide login. It needs no daemon, session or `bus.sock`
   (a 429, a 5xx, a malformed answer, or no answer within 10 s; it tries once).
   See [ERRORS.md](ERRORS.md#bus-lease-forbidden).
 
+### lease revoke
+
+```bash
+eris bus lease revoke <lease id> [--output json]
+```
+
+Ends a sandbox lease before it expires (`DELETE /v1/bus/leases/<id>`, with the `eris login`
+bearer): the sandbox holding it loses its connection and cannot reconnect. It needs no daemon,
+session or `bus.sock`. The id is the one `eris bus lease` printed on stderr when it minted the
+lease, never the `obl_` secret. Only the member who minted the lease or an org admin may revoke it.
+
+- **stdout**: `<lease id><TAB><sockets closed>`, or with `--output json` `{"lease_id":"…","closed":n}`.
+- **Exit codes**: `0` revoked; `2` `bus-usage` (not a lease id); `3` `eris-login-required` (no login,
+  or a 401), `bus-lease-revoke-forbidden` (402 or 403), `bus-lease-not-found` (404), or
+  `bus-hub-unreachable` (a 429, a 5xx, a malformed answer, or no answer within 10 s).
+  See [ERRORS.md](ERRORS.md#bus-lease-not-found).
+
 ### send
 
 ```bash
@@ -558,7 +584,10 @@ publish gets no answer on success.
 - **stdout**: `<c_seq><TAB><delivered>`, or with `--output json` `{"id":"…","c_seq":<n>,"delivered":<n>}`.
   `c_seq` is the message's place in the org's channel stream; `delivered` how many live sessions
   took it. `delivered` 0 (a repeat id, or no live session for the subject) prints a `WARN` on
-  stderr and still exits 0.
+  stderr and still exits 0. `delivered` above 0 means the hub took the message, not that a turn
+  started: when this machine's daemon holds the `--to` session with no live push connection
+  (`eris bus status` shows `push=off`), a `WARN` on stderr says the message waits for the
+  session's next prompt or tool call.
 - **Exit codes**: `0` the hub took it; `1` `bus-send-rate-limited` (429, past the org's
   `publish_rate_per_min`; the text names the wait) or `bus-hub-unreachable` (a 5xx, a malformed
   answer, or no answer within 10 s; it tries once); `2` `bus-send-invalid` (a refused flag or body,
