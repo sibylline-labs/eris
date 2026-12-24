@@ -2464,6 +2464,55 @@ describe("channel bindings and the Claude wake bridge", () => {
     ]);
   });
 
+  const ONEOFF = "bbbbbbbb-06cc-4a51-9a6e-0b5f1c0d2e3f";
+  const IDLE = 1_000;
+
+  // admits: integration: a one-off `claude -p` session binds once through the hook and is never seen again, so it held a roster slot for 24 h; only the daemon's sweep, its store and the hub socket show the slot is freed (session_detach) and the stored row gone
+  it("detaches a hook-bound one-off session with no subscription once it has sat idle", async () => {
+    let clockMs = 1_700_000_000_000;
+    const bus = await startConnected({ now: () => new Date(clockMs), claudeRunner: claudeFake().runner, oneOffIdleMs: IDLE, channelSweepIntervalMs: 50 });
+    await bind(bus, { session: ONEOFF });
+    await hub.until(() => attachesOf(ONEOFF).length === 1, "attach");
+    expect(hub.memberFrames.some((f) => f.t === "session_detach" && f.session === ONEOFF)).toBe(false);
+    clockMs += IDLE + 1;
+    await hub.until(() => hub.memberFrames.some((f) => f.t === "session_detach" && f.session === ONEOFF), "detach of the idle one-off");
+    expect(logs.lines("bus.channel_pruned").map((l) => [l.session, l.pid])).toEqual([[ONEOFF, null]]);
+    expect(await call(bus, { op: "channel_pending", session: ONEOFF, filter: "all" })).toEqual({ op: "error", code: "unbound" });
+  });
+
+  // admits: integration: a parked session that subscribed must stay attached and still be woken by resume, which is why hook binds are exempt from the PID sweep; the idle prune must tell it from a one-off, and only the daemon's sweep plus the waker show both
+  it("keeps a parked session that holds a subscription attached and wakeable while a one-off beside it is detached", async () => {
+    let clockMs = 1_700_000_000_000;
+    const fake = claudeFake();
+    const bus = await startConnected({ now: () => new Date(clockMs), claudeRunner: fake.runner, oneOffIdleMs: IDLE, channelSweepIntervalMs: 50 });
+    await bind(bus);
+    await bind(bus, { session: ONEOFF });
+    expect((await call(bus, { op: "channel_subscribe", session: CC, patterns: ["agent:tpm"] })).op).toBe("channel_subscribed");
+    await hub.until(() => attachesOf(ONEOFF).length === 1, "attach");
+    clockMs += IDLE + 1;
+    await hub.until(() => hub.memberFrames.some((f) => f.t === "session_detach" && f.session === ONEOFF), "one-off detached");
+    expect(hub.memberFrames.some((f) => f.t === "session_detach" && f.session === CC)).toBe(false);
+    hub.sendRaw(channelEvent(1301, "queue"));
+    await logs.until("bus.wake_resumed");
+    expect(resumes(fake.calls).map((c) => c.argv[3])).toEqual([CC]);
+  });
+
+  // admits: integration: sessions an older build leaked sit in bus.sqlite and were re-attached on every start; only a restart over a real store shows them dropped without a manual step and never attached again
+  it("drops bindings an older build left behind when the daemon starts", async () => {
+    let clockMs = 1_700_000_000_000;
+    const first = await startConnected({ now: () => new Date(clockMs), claudeRunner: claudeFake().runner, oneOffIdleMs: IDLE, channelSweepIntervalMs: 60_000 });
+    await bind(first, { session: ONEOFF });
+    await bind(first, { agent: "tpm" });
+    await first.stop();
+    clockMs += IDLE + 1;
+    const before = attachesOf(ONEOFF).length;
+    const second = await startConnected({ now: () => new Date(clockMs), claudeRunner: claudeFake().runner, oneOffIdleMs: IDLE, channelSweepIntervalMs: 60_000 });
+    await hub.until(() => attaches().length >= 2, "the registered session re-attached");
+    expect(attachesOf(ONEOFF).length).toBe(before);
+    expect(await call(second, { op: "channel_pending", session: ONEOFF, filter: "all" })).toEqual({ op: "error", code: "unbound" });
+    expect(logs.lines("bus.channel_pruned").map((l) => l.session)).toEqual([ONEOFF]);
+  });
+
   // admits: integration: status() must distinguish live push connections from disconnected/parked bindings and count only unsurfaced unhandled wakes; spans SessionTable live socket state and SQLite channel_frames
   it("status reports pid, push_live and unshown_wakes across live, disconnected and drained states", async () => {
     const LIVE = 44506;

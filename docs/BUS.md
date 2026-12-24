@@ -400,6 +400,14 @@ A `claude-code` binding records no PID and is never pruned this way, even when
 its channel bind names the Claude process: a parked Claude Code session has no
 process and is woken by `claude --bg --resume` only while it stays attached. Its staleness shows as an old `last_active_at` instead.
 
+One kind of `claude-code` binding is pruned anyway: a one-off session (`claude -p`) that binds once and
+never again. A hook-bound binding with no PID, no channel subscription, no `--agent`, `--repo`, `--issue`, `--lane` or `--caller-session`, no push connection and no
+unhandled wake frame, and whose last activity is over 30 minutes old, is dropped the same way
+(`bus.channel_pruned` with `reason: idle_oneoff`, then `session_detach`). The sweep, daemon start and
+hub open all run the check, so bindings an older build leaked go without a manual step. A parked
+session that has subscribed or registered stays attached; an interactive session that was only idle
+re-binds on its next prompt.
+
 ### register
 
 ```bash

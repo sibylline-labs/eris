@@ -84,6 +84,10 @@
  *    sweep, before storing an inbound channel frame, and on hub open (never attached). A Claude
  *    Code hook bind records no PID and is never pruned this way: a parked Claude session must stay
  *    attached to be woken.
+ *  - A hook bind with nothing to wake it for (no PID, no channel pattern, no agent/repo/issue/lane/caller
+ *    identity, no unhandled wake frame, no push connection) is a one-off `claude -p` session: it is pruned
+ *    and detached the same way once idle `ONEOFF_IDLE_MS` (on the sweep, at daemon start and on hub open,
+ *    so bindings an older build leaked go without a manual step). A prompt's bind refreshes the idle clock.
  */
 
 import type { Socket } from "bun";
@@ -144,6 +148,9 @@ export const CHANNEL_TOUCH_RESEND_MS = 60_000;
 export const CHANNEL_CLOSE_RECHECK_MS = 1_000;
 /** How often to sweep for dead-PID and expired channel bindings while the hub stays open. */
 export const CHANNEL_SWEEP_INTERVAL_MS = 30_000;
+
+/** How long a hook-bound Claude session with no subscription may sit idle before its binding is pruned: a one-off (`claude -p`) never binds again, an interactive one binds on every prompt. */
+export const ONEOFF_IDLE_MS = 30 * 60_000;
 
 /** The identity a `session_attach` carries, which a bind that omits a field inherits from the live binding. */
 const IDENTITY_FIELDS = ["agent", "repo", "issue", "lane", "caller_session"] as const;
@@ -275,6 +282,8 @@ export interface StartBusOptions {
   readonly pauseMaxMs?: number | undefined;
   /** How long after a local push socket closes to recheck a still-alive PID; `CHANNEL_CLOSE_RECHECK_MS` when absent. */
   readonly channelCloseRecheckMs?: number | undefined;
+  /** How long a subscription-less hook binding may sit idle before it is pruned; `ONEOFF_IDLE_MS` when absent. */
+  readonly oneOffIdleMs?: number | undefined;
   /** How often to sweep for dead-PID and expired channel bindings; `CHANNEL_SWEEP_INTERVAL_MS` when absent. */
   readonly channelSweepIntervalMs?: number | undefined;
   /** Retention of `bus.sqlite`; `EVENTS_KEEP`, `EVENTS_MAX_AGE_MS` and `PRUNE_EVERY` when absent. */
@@ -911,12 +920,34 @@ function run(options: StartBusOptions, paths: BusPaths, lock: DirLockHandle): Bu
       log.info("bus.channel_pruned", { session, pid: binding.pid });
       return true;
     };
-    /** Prune every disconnected dead-PID channel binding, optionally narrowed to `pid`. */
+    const oneOffIdleMs = options.oneOffIdleMs ?? ONEOFF_IDLE_MS;
+    /**
+     * Drop a hook-bound Claude binding that holds nothing to wake it for: no PID, no push connection, no
+     * channel pattern, no agent/repo/issue/lane/caller identity, no unhandled wake frame, and idle past
+     * `oneOffIdleMs`. A one-off `claude -p` session binds once and never again; a parked interactive one
+     * re-binds on its next prompt, and one that subscribed (or registered an identity) is never touched.
+     */
+    const pruneIdleOneOff = (binding: ChannelBinding, detachFromHub: boolean): boolean => {
+      const session = binding.attach.session;
+      if (binding.pid !== null || binding.attach.runtime !== "claude-code" || binding.patterns.length > 0) return false;
+      if (IDENTITY_FIELDS.some((field) => binding.attach[field] !== undefined)) return false;
+      if (pushConnOf(session) !== null || !sync.attachable(session) || store.newestWake(session) !== null) return false;
+      const idleSince = Date.parse(binding.lastActiveAt ?? binding.seenAt);
+      if (!(clock().getTime() - idleSince >= oneOffIdleMs)) return false;
+      store.dropChannelBinding(session);
+      pushTargets.delete(session);
+      touchResentAt.delete(session);
+      if (detachFromHub) hub.send({ t: "session_detach", session });
+      log.info("bus.channel_pruned", { session, pid: null, reason: "idle_oneoff" });
+      return true;
+    };
+    /** Prune every disconnected dead-PID channel binding, optionally narrowed to `pid`; with no `pid`, idle one-off hook bindings too. */
     const pruneDeadChannels = (detachFromHub: boolean, pid?: number): number => {
       let prunedCount = 0;
       for (const binding of store.channelBindings(channelSince())) {
         if (pid !== undefined && binding.pid !== pid) continue;
         if (pruneDeadBinding(binding, { detachFromHub, requireDisconnected: true })) prunedCount += 1;
+        else if (pid === undefined && pruneIdleOneOff(binding, detachFromHub)) prunedCount += 1;
       }
       return prunedCount;
     };
@@ -1506,6 +1537,7 @@ function run(options: StartBusOptions, paths: BusPaths, lock: DirLockHandle): Bu
         try {
           for (const binding of store.channelBindings(channelSince())) {
             if (pruneDeadBinding(binding, { detachFromHub: false, requireDisconnected: false })) continue;
+            if (pruneIdleOneOff(binding, false)) continue;
             attachOnHub(binding);
           }
         } catch (err) {
@@ -1538,6 +1570,7 @@ function run(options: StartBusOptions, paths: BusPaths, lock: DirLockHandle): Bu
     // A wake held or in flight when the last daemon stopped is not lost: re-drive every bound Claude
     // session with an unhandled wake (the waker resumes only a parked one).
     expireChannel();
+    pruneDeadChannels(false);
     for (const binding of store.channelBindings(channelSince())) {
       const claude = claudeSession(binding);
       if (claude !== null && store.newestWake(claude) !== null) waker.wake(claude);
