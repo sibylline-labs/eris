@@ -1,0 +1,118 @@
+[
+  {
+    "schema": "gate-receipt@v2",
+    "gate": "audit-surfaces",
+    "issue": "PR-271",
+    "verdict": "PASS",
+    "actor": "opencode:audit-surfaces-pr-271",
+    "recorded_at": "2026-12-21T05:56:28.978Z",
+    "user_impact": "U1",
+    "artifact": {
+      "_tag": "file",
+      "path": "audit-surfaces-PR-271.md",
+      "sha256": "57086754c938e8c5e5542eb6903cea8a24fad0fae81a064e1b69f4d952d3534c",
+      "copy": {
+        "encoding": "gzip+base64",
+        "content": "H4sIAAAAAAAAE5VWwXLbOAy9+yswzcVOLTu2HSf1ntxtt92Z3XbHSc4mREIS1zTpISi76tdvSUlJM+3OpDebBICHhwdQF7CpQwV3tS9QEtwFX8tQezSwqZUOa/hnm81vZoNBBls6OtbB+WYNgnXeGKMtZQZznpLXLAYZvEUmkO5wiK5idbW8uZqpfLmc402eX80WaqbmeH29UjR/I2eL5YJyuZDR8yOh6jxheHQcMk8HUhqDdna0BjFb3ty+Wa2Qliu6vr26oVtarObzfCVznEm6mc/lopgv8xhsq3kP3Na0BoF1qAQMRYmBeNLgwYgxCOUkTxWdpp0hT6Pd5KDEGjYPMwiVd3VZwebhdjTI4K7Os94SMJJDCoYLOKJHY8hA4YmrTDob6EsAbU/EQZcYnOfRegAwm4CorXFyv1MkNWtnd0cMlViDOJq61JanEeG0NZoEFgOA+QTEwVkXnKWdNMisCy0TKz849nbR9VuBR5R7LKm95ITMowxT9vJXTD0GWVF4gWVPTwd9MQEhK5L7ndQ7Q6okv2PCA/8APFn1CZ5d6J+dtrFeAp1Oms6Zp6PzqYDB4OKikzT8oa3StmTYdkIjNRhkcHm5eVjAFDYP1zBsBRk7/fH95h2cGM7O77UtIXii0fryEoQnVH93dN5pRSygRG1JAX05Gi11AFERqi2dBHB9PDofYCgwpIPXIJCZfNhSWRv0H9yJvEUr6d4TpXtZoS1JvaVwJrJi9FtH60PSiYDaamcZnrCKwvn9ZBIhC4gS4zHQCU0dGXoEs4ZX0eKVGANaBQVqwyCNY1LgLKBtoLZPQbvCs1g4lI8ogZQOk46368TbDQw74nmvjQFPpebgu0mOlGm+C17LYJp7XVaBvqtagKd/SQZOAMT3gQQIssE3Arw7AztoLyFdMnDABqr6gDZrM5In9QMyS2fTACpFCnq9vgDUM3Zqa4gZEH4SDAzhKbIc5/WMza7uuhQ5Fq1yY8uYwhj2REcGwXQir0OzK4xzPoo67ZddCKZrTqeBXV6rkoIADOA8hBYnhAotKCqwNoFbh5qJIe1rfSKIA5B5Mpj+lcbl/D/ESE8Yu31yEvOoR02cAibFGc2Bf6GFdDiGJiL9St5laXu1GZJgh6JlbmgdpDvikRilbCc0WiW1PoeVVmu/mEW3DpvfW2fR17RKNc36IX4Sa+asaYDQmwY8hdp3enw2TrEXRSw7DjbmhkA5Gby2NI7vXmldUUzC2WVnbNat4PouRY+/UpBvA0Qn8g1gUZCM0HNkehRJToXz1GGI60RYFzJLpEiJ8RPhDNbZTHrHUXdtIU9a45imu+zfJlC6KB67O+u7G7cAWOcPaPTXxP8YusUOkRmOz9QYCm2IGw50API+HbU9SppJZPVB4qEO7XoBbaFbaL3D8622bVNt+kwiIs9dqIDjxhyDJ05yip6bt3fvP93HmTMmR7mH4EC8//Q5Hk7jj/t3f27F+JlQVJe2ZyHhhZPGpFQs6K69+GBcLibpGfhcB+kONBhsjIE89j42IgatdFlB0T8P2gbvVC3jWvRxp6cdkDf9O4Kpkf0TEqnoPmNe/skCZx0qCOhLiiE8lZ44fiBAIA4Mx6jzDlwcJXBHsn3+BJ08Twb/AVCESGvNCQAA",
+        "bytes": 2509
+      }
+    },
+    "evidence": [
+      {
+        "kind": "text",
+        "content": "audit-surfaces auth (AU1-AU8) over 9 files across 3 sub-surfaces; all PR-271 findings remediated at 1478966ae46e5807e8e3622b6cba1ce722c3f24b; 0 open blockers",
+        "sha256": "c5abcdd6fd0b8db14f10c3b5070393dc5098e55574f255bed89142a1178d5f97"
+      }
+    ]
+  },
+  {
+    "schema": "gate-receipt@v2",
+    "gate": "adversarial-review",
+    "issue": "PR-271",
+    "verdict": "PASS",
+    "actor": "opencode:adversarial-review-pr-271",
+    "recorded_at": "2026-12-21T05:56:28.978Z",
+    "user_impact": "U1",
+    "artifact": {
+      "_tag": "file",
+      "path": "adversarial-review-PR-271.md",
+      "sha256": "e5a06219bf7160be5df9018a6a76ed3814e6da2e59ede42a9d27ad11b4b06cbe",
+      "copy": {
+        "encoding": "gzip+base64",
+        "content": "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",
+        "bytes": 8539
+      }
+    },
+    "evidence": [
+      {
+        "kind": "review-report",
+        "name": "adversarial-review-PR-271.md",
+        "report": {
+          "schema": "review-report@1",
+          "target": {
+            "repo": "sibylline-labs/eris",
+            "pr": 271,
+            "head_sha": "1478966ae46e5807e8e3622b6cba1ce722c3f24b",
+            "diff_sha256": "4e189f5ff86b77a7c655d5871574e5e80f4f7daafce06ca149eb816a3646f4e2"
+          },
+          "surface": "auth",
+          "effort": "high",
+          "reviewer": {
+            "actor": "opencode:adversarial-review-pr-271",
+            "model": "gemini-4-neon",
+            "fresh_context": true,
+            "skill": {
+              "name": "adversarial-review",
+              "harness_sha": "1478966ae46e5807e8e3622b6cba1ce722c3f24b",
+              "sha256": "ce1f9beae8a66674c814e1b4e0ac0c8a07c2d5ebfd8c297f8e8307c1e00617ca"
+            },
+            "vocabulary": {
+              "path": "docs/dev/surfaces/auth.md",
+              "sha256": "ce1f9beae8a66674c814e1b4e0ac0c8a07c2d5ebfd8c297f8e8307c1e00617ca"
+            }
+          },
+          "author": {
+            "actor": "opencode:builder-pr-271"
+          },
+          "classes_checked": [
+            "AU1",
+            "AU2",
+            "AU3",
+            "AU4",
+            "AU5",
+            "AU6",
+            "AU7",
+            "AU8"
+          ],
+          "findings": [
+            {
+              "id": "finding_01",
+              "severity": "minor",
+              "class": "AU1",
+              "file": "plugins/gate/monotone.ts",
+              "line": 117,
+              "status": "open",
+              "evidence": "isStrictlyTighterGovernance skips the isSafeSurfaceGlob validation for tighter surface paths rows when the optional sides argument is omitted, whereas added surfaces (line 114) and added vocabularies/checklists (line 124) fail closed when sides is undefined. checkUnlock always supplies sides, so there is no live bypass in checkUnlock, only an inconsistency for direct callers of the exported helper."
+            },
+            {
+              "id": "finding_02",
+              "severity": "minor",
+              "class": "AU6",
+              "file": "plugins/gate/unlock.ts",
+              "line": 717,
+              "status": "open",
+              "evidence": "When governanceOnlyTighter is true and never is non-null (a hard-rule deploy or effect on a strictly-tighter governance-only diff), both the branch at line 717 (guarded by never === null) and the fallback lock loop at line 903 (guarded by !governanceOnlyTighter) are skipped, omitting @lock output and lock/doctrine reasons on the refusal. Hard-rule enforcement remains intact (unlock still fails closed with never unless a human door-signoff names the hard rule)."
+            }
+          ]
+        },
+        "body": "# Adversarial Security Review: pull request 271 (`fix/unlock-tighter-governance`)\n\nReviewed diff between base `604701db442a7bb013d1d2a556de29c1343ebc3c` and head `1478966ae46e5807e8e3622b6cba1ce722c3f24b` across `plugins/gate/monotone.ts`, `plugins/gate/unlock.ts`, `docs/GATE.md`, `docs/ERRORS.md`, declaration files under `types/plugins/gate/`, and integration tests in `tests/gate-unlock-door.test.ts` and `tests/gate-review-report.test.ts` against `docs/dev/surfaces/auth.md` (`AU1` through `AU8`).\n\nNo blocking or major defects were found. Two minor edge-case items are recorded in frontmatter.\n\n## Class-by-class walkthrough\n\n### AU1: Fail-open on an unreadable or unverifiable input\n- `plugins/gate/monotone.ts:262-265`, `286-288`, `314-316`, `369-372`: `isMissingFsError` restricts ignored `lstatSync` errors in `assertRegularWorkingTreeAncestors`, `assertRegularRatchetAncestors`, and `atWorktree` to `ENOENT` and `ENOTDIR`; permission or symlink-loop errors fail closed via `unresolved(...)`.\n- `plugins/gate/monotone.ts:343-357`, `426-435`: `atRevBytes` and `readMonotoneSides` fail closed via `unresolved` on any failed `git ls-tree`, `git show`, `changedBetween`, `changedPaths`, or `untrackedFiles` call.\n- `plugins/gate/unlock.ts:554-558`, `672-674`: `committed === null`, `tracked === null`, `untracked === null`, and `dirtyTree === null` all refuse with `gate-unlock-unresolved`.\n- `plugins/gate/unlock.ts:718-719`: `input.doctrine.read === null` fails closed on `governanceOnlyTighter`, keeping governance-only diffs human-signed when doctrine cannot be read.\n- **Minor (`finding_01`):** `plugins/gate/monotone.ts:117` guards the `isSafeSurfaceGlob` check for `surface`/`paths` rows with `sides !== undefined`, whereas lines 114-116 and 124-126 fail closed when `sides` is omitted. `checkUnlock` always passes `sides` (`plugins/gate/unlock.ts:695`), so no live unlock path is affected.\n\n### AU2: A doctrine, blank, or machine grant accepted where a human grant is required\n- Grant verification (`isHumanGrant` / `humanGrantGap`) is untouched across `plugins/gate/unlock.ts:704, 949`, `plugins/gate/ledger.ts:63`, and `plugins/gate/check.ts:549`.\n- Wider governance edits, dirty governance trees, comment-only governance edits, `review-skill` `entry` registrations, permissive new surfaces, zero-class vocabularies, and unsafe added globs all set `governanceHuman = true` and still require a human-granted `door-signoff` (and `surface-widen` for wider rows).\n\n### AU3: Evidence not bound to the head or diff it authorizes\n- `plugins/gate/unlock.ts:554-558`: `changed` now unions `changedBetween(g, top, fork, \"HEAD\")` with `tracked` and `untracked`, preventing a working-tree revert to merge-base bytes from masking a committed `HEAD` governance widening.\n- `plugins/gate/unlock.ts:664-674`: `readMonotoneSides` runs with `headRev: \"HEAD\"` (aligned with `headRegistry` and `verifiedHeadSha`), and `dirtyGoverned` checks both `changedPaths(g, top, \"HEAD\")` and `untracked` so any uncommitted governance modification fails closed.\n- `boundToHead`, `barBoundToHead`, `commitBoundToHead`, `verifiedHeadSha`, and `NOTE_PREFIX` are unchanged.\n\n### AU4: Independence collapsed\n- `packages/gates-contract/src/review-report.ts` and `packages/gates-contract/src/remediate.ts` are untouched.\n- `plugins/gate/unlock.ts:613` continues to read `reviewSkills` strictly from `baseRegistry`, and `plugins/gate/monotone.ts:113` refuses `review-skill` `entry` registrations from qualifying as strictly tighter, so a candidate change cannot register its own review skill without human sign-off.\n\n### AU5: The change sets or lowers its own bar\n- `plugins/gate/unlock.ts:564, 573, 613, 821, 886` continue to compute the unlock bar from `baseRegistry` at `fork`.\n- `plugins/gate/monotone.ts:76-129` ensures `isStrictlyTighterGovernance` returns `true` only when every row across all scopes (including `ratchet`) is non-wider, at least one non-ratchet governance row is `tighter`, no `review-skill` `entry` is registered, any newly added surface leaves `one_way_unlock` and `ledger` unset and thresholds at or tighter than defaults (`severity_floor` equal to `low`, `audit_ttl` at most `30d`, `change_budget` at most `10`) with positive repo-relative globs, and any newly created vocabulary or checklist carries valid class headings without non-class top headings.\n- `plugins/gate/unlock.ts:720-722, 762-764` keep `signoff.two-way: human` enforced on both `governanceOnlyTighter` and `twoWay` paths.\n\n### AU6: Lock, budget, or TTL read stale, skipped, or mis-counted\n- `plugins/gate/unlock.ts:678-691, 723-725, 902-908`: affected base surfaces (`governedSurfaces`, covering edited surfaces, owners of edited vocabularies, and all base surfaces on a `review-skill` edit) have `readLock` checked even when no surface file path is crossed.\n- `plugins/gate/monotone.ts:73`: `ttlHours` matches `packages/gates-contract/src/monotone.ts:76` (`d` multiplied by 24, `h` multiplied by 1), validated against `AUDIT_TTL` (`/^[1-9]\\d*[dh]$/`).\n- `lockState`, `countUnlocked`, `announcedHeads`, and `announceUnlocked` in `plugins/gate/ledger.ts` are untouched.\n- **Minor (`finding_02`):** `plugins/gate/unlock.ts:717` and `903` skip `readLock` when `governanceOnlyTighter` is `true` and `never !== null`, omitting `@lock` diagnostics on hard-rule-blocked deploy/effect checks (not a security bypass because `never !== null` still refuses unless a human `door-signoff` explicitly overrides the hard rule).\n\n### AU7: A widening compared as a tighten\n- `packages/gates-contract/src/monotone.ts` and `packages/gates-contract/src/ratchet.ts` are untouched.\n- `plugins/gate/monotone.ts:68-129` blocks every attempted widening disguise tested: permissive `one_way_unlock` or `ledger` on a new surface, looser `severity_floor` / `audit_ttl` / `change_budget` on a new surface, zero-class or non-class-heading new vocabularies/checklists, `review-skill` registrations, unsafe/negated path globs, wider ratchets paired with tighter governance rows, ratchet-only tightens, and no-op/comment-only edits.\n- `tests/gate-unlock-door.test.ts:357-572` exercises each boundary against real git repositories and loopback receipt listings.\n\n### AU8: A hard rule made configurable or bypassable\n- `DATA_DESTROYING` and `hardRule` (`plugins/gate/unlock.ts:106, 278-291`) are untouched.\n- `plugins/gate/unlock.ts:717` gates the `governanceOnlyTighter` `not-needed` return on `never === null`, so cross-owner deploys and data-destroying effects remain non-bypassable even on strictly-tighter governance-only diffs.",
+        "sha256": "e5a06219bf7160be5df9018a6a76ed3814e6da2e59ede42a9d27ad11b4b06cbe"
+      },
+      {
+        "kind": "text",
+        "content": "adversarial-review auth (AU1-AU8) fresh_context=true effort=high at 1478966ae46e5807e8e3622b6cba1ce722c3f24b: 0 blocking, 0 major, 2 minor",
+        "sha256": "ee445a06a0ca8c97a3bfa7b46b7bfae3a22b1a0a21bbbadeadbce370f2bace24"
+      }
+    ]
+  }
+]

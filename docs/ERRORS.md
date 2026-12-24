@@ -346,6 +346,17 @@ declaration refuses (a word outside its choices, text over its length, not a
 number). Nothing was read or sent. The line names the flag; `eris yak <verb>
 --help` says what it takes.
 
+### yak-vendor-unowned
+
+`eris yak <verb> --vendor` was given a report that never names eris: the word
+`eris` appears in none of `--summary`, the body, the evidence or `--repro`.
+`--vendor` files into the eris vendor's tracker, so a report about a repo's own
+skill, prompt template, script or CLI filed there reaches people who cannot fix
+it. Nothing was read or sent. Fix: when the obstacle is your repo's own tooling,
+drop `--vendor` and the report files into your org's tracker; when it is an
+`eris` verb or a file under `~/.eris/harness`, name that verb or path in the
+summary or body and run the command again.
+
 ### yak-summary-required
 
 `--summary` is required and was missing or empty. Fix: pass `--summary
@@ -1243,6 +1254,21 @@ The endpoint answered with a problem+json error carrying a subscribe link
 entitlement has lapsed. The `fix:` line is the link. Fix: subscribe through
 it, then run the command again.
 
+### socrates-dream-failed
+
+`eris socrates dream` started, or read, a Canon dream that failed; the line
+carries the endpoint's code for it and nothing was filed. `agent_budget_tripped`
+is the org's daily limit on dreams: run it again tomorrow. `agent_disabled`
+means the org's inference is off. Fix: for any other code, run the command
+again; if it fails again, ask whoever runs the endpoint to read its logs for the
+run id.
+
+### socrates-dream-pending
+
+`eris socrates dream` waited 12 minutes and the run had not finished. The run
+goes on at the endpoint. Fix: run the `eris socrates dream --run <id>` the block
+prints, which reads that run and starts no other.
+
 ### socrates-export-drifted
 
 `eris socrates export-review --check --out <path>` found the file out of step
@@ -1278,7 +1304,7 @@ the gateway answers; if the line names a shape, update eris.
 
 ### socrates-export-refused
 
-`eris socrates export-review` wrote nothing: a doc has no `## Current` section,
+`eris socrates export-review` wrote nothing: a doc has no section in force (no `##` section besides `## Superseded` and `## Open conflicts`),
 or the `--out` file cannot be read as UTF-8 or written, or its
 `socrates-review` markers are unpaired, repeated or out of order. The `fix:`
 line says which to repair.
@@ -1317,10 +1343,32 @@ link (`_links.settings`), the `fix:` line is that link. Fix: for a 401 run
 
 A `WARN`, not a failure. `eris socrates consult --brief` could not read one doc
 because the endpoint said the org does not have it (HTTP 404, or 409 for a
-Canon doc nobody has chosen), and went on with the others. The line names the
-doc and the refusal, and the settings link when the endpoint sent one. Fix:
-open the link or create the doc in Linear; a brief that read nothing fails with
-`socrates-refused` instead.
+Canon doc nobody has chosen), and went on with the others. `eris socrates
+export-review` emits the same warning when the project's `lbd` doc returns HTTP
+404 `socrates_doc_not_found` (a stub-enrolled project with no Load-Bearing
+Decisions doc in Linear yet), and exports Canon alone with
+`### Load-bearing decisions` set to `(none)`. The line names the doc and the
+refusal, and the settings link when the endpoint sent one. Fix: open the link
+or create the doc in Linear; a brief that read nothing, or an `export-review`
+missing Canon or hitting any other refusal, fails with `socrates-refused`
+instead.
+
+### socrates-canon-leg-unset
+
+A `WARN`, not a failure, and the command exits `0`. `eris socrates consult --canon
+--project <name>` (or `--team <key|id>`) reads the team's Canon and then the
+org's, and one of the two is not chosen. The line names the missing Canon and
+the one printed instead. Fix: an org admin runs `eris socrates settings canon
+--team <key> --doc <id>` for the team, or `eris socrates settings canon --doc
+<id>` for the org; with neither chosen the command fails with
+`socrates-refused` and the settings link instead.
+
+### socrates-ref-not-found
+
+A `WARN`, not a failure, and the command exits `0`. One or more entry IDs or
+8-hex hashes passed to `eris socrates consult --get <ref>` did not match any
+active entry in the read doc(s). Fix: run `eris socrates consult --brief --index`
+to list active entry handles, or pass `--raw` to inspect superseded entries.
 
 ### socrates-ref-ambiguous
 
@@ -1521,11 +1569,12 @@ swapped. Run `eris doctrine push` to save the edits as the org's policy, or `eri
 ### doctrine-local-modified
 
 The org's pulled tree under `~/.eris/doctrine/<orgId>/` no longer matches what was pulled: a file was
-edited, added or removed, the manifest does not decode, or the files no longer hash to the manifest's
+edited, added or removed, the manifest does not decode, or the files do not hash to the manifest's
 `bundle_sha`. The block names the first difference. Every verb that reads the tree checks it first
-(`eris doctrine path` does), so an edited policy is never read as the org's. Run `eris doctrine pull
---force` to restore it; it replaces the tree without reading it. To keep the edit instead, `eris
-doctrine push` saves it as the org's policy. Exit 3.
+(`eris doctrine path` does), so an edited policy is never read as the org's. Run `eris doctrine push`
+to save the edits as the org's policy, or `eris doctrine pull --force` to discard them and restore
+the tree (it replaces the tree without reading it; plain `eris doctrine pull` refuses with
+`doctrine-pull-would-discard`). Exit 3.
 
 ### eris-login-required
 
@@ -1536,12 +1585,18 @@ machine, or set `ERIS_YAKS_TOKEN` to a `sib_` service token with its `ERIS_YAKS_
 
 ### login-url-refused
 
-The `eris login` URL a verb would send the bearer to is not `https:`, or is `http:` on a
-host other than `localhost`, `127.0.0.1` or `[::1]`, or is not a URL at all. Every verb that sends the
-bearer (`eris yak`, `eris socrates`, `eris gate`, `eris doctrine`, `eris loop`, `eris org`) resolves it
-through one check and stops before any request: the bearer never crosses a cleartext link. `eris yak`
-prints it as a warning and exits 0, as for every other sign-in problem. Set `ERIS_YAKS_URL` (or the `url` in `~/.eris/yaks.json`) to
-the gateway's `https` URL. Exit 3.
+The `eris login` URL a verb would send the bearer to (or start a device login against) is not
+`https:`, is `http:` on a host other than `localhost`, `127.0.0.1` or `[::1]`, is not a URL at
+all, carries leading/trailing whitespace, non-canonical slashes/backslashes, embedded userinfo, a
+query string, a fragment, or control characters. `eris login`, every verb that sends the bearer
+(`eris yak`, `eris socrates`, `eris gate`, `eris doctrine`, `eris loop`, `eris org`, `eris ask`,
+`eris mandate`, `eris demeter`, `eris tpm`, `eris bus`), and their low-level plugin transports
+validate it through the same check and stop before any request or credential-file write: the bearer
+never crosses a cleartext link or a malformed target. `eris yak` prints it as a warning and exits 0,
+as for every other sign-in problem; `eris login`, `eris socrates`, `eris org` and `eris yak` admin
+verbs exit 1; gate/ask/mandate/demeter/tpm/bus verbs exit 3. Set `ERIS_YAKS_URL` (or pass `--url` /
+fix the `url` in `~/.eris/yaks.json`) to the gateway's clean `https` URL. Exit 1 or 3 (0 warn for
+`eris yak`).
 
 ### gate-store-forbidden
 
@@ -1560,10 +1615,17 @@ twice running. Nothing was written. Retry once the gateway answers; `ERIS_YAKS_U
 
 The gateway answered with something this client's contract does not describe: a status the route
 does not answer with, a body that does not decode (an HTML page from a proxy, an older or newer
-contract), a reply over the size cap, or a policy bundle whose values do not hash to the
-`bundle_sha` the server named. A pulled bundle that does not survive being written to disk and read
-back is also this slug. Nothing was written. Update eris (`eris update`); if it persists, the gateway
-and this client disagree on the gates contract. Exit 3.
+contract), a reply over the size cap, a policy bundle whose values do not hash to the
+`bundle_sha` the server named, an invalid issue key passed to a `/v1/linear/issues/{key}` client
+helper, a receipt listing with undecodable gate-receipt comment markers (`listing.invalid > 0` in
+`checkGates`, `surface-digest`, `surface-lock`, or `remediate-run`), or a structured receipt listing
+row that uses an unknown receipt schema version, fails to decode under the gates contract, or
+carries an unparseable/timezone-less `created_at` timestamp. A pulled bundle that does not survive
+being written to disk and read back is also this slug. So are org policy bundles or settings that
+need a newer version than this eris reads: the `ERROR` line names the version needed and, when a
+release reads it, the eris to update to; with none named, no release reads them yet. Nothing was
+written. Update eris (`eris update`); if it persists, the gateway and this client disagree on the
+gates contract. Exit 3.
 
 ### doctrine-scope-unresolved
 
@@ -1580,34 +1642,44 @@ the resolution failed in flight, else 3.
 
 The gateway does not take a policy save on this bearer (HTTP 403 or 405 from `PUT /v1/gates/policy`):
 the login is not an org admin's. Service tokens and members cannot save the org's policy. Nothing
-was saved and the tree under `~/.eris/doctrine/<orgId>/` is as you left it. Sign in as an org admin
-with `eris login` and push again; or change the policy in the org's Gates settings, then run
-`eris doctrine pull`. `eris doctrine settings set` raises the same slug on `PUT /v1/gates/settings`
-for the same reason. Exit 3.
+was saved and the machine-shared tree under `~/.eris/doctrine/<orgId>/` stays edited
+(`doctrine-local-modified` for every session on this machine until pushed or restored). Sign in as
+an org admin with `eris login` and push again; or change the policy in the org's Gates settings,
+then run `eris doctrine pull --force`. `eris doctrine settings set` raises the same slug on
+`PUT /v1/gates/settings` for the same reason. Exit 3.
 
 ### doctrine-push-needs-approval
 
 The save loosens the org's policy (any loop edit, a looser posture, and so on), and the org's
 Mandate requires a passkey approval for that: `PUT /v1/gates/policy` answered HTTP 403
-`policy_widening_requires_passkey`. Open <https://dash.sibylline.group/gates/approve>, approve with
-your passkey, then rerun with `ERIS_GATES_APPROVAL=<handle> eris doctrine push`. The approval lasts
-5 minutes and covers one save; the gateway spends it only on a save that needs it, and eris never
-prints it.
+`policy_widening_requires_passkey`. Unless `ERIS_GATES_APPROVAL` is set or `--no-wait` is passed,
+`eris doctrine push` and `eris doctrine settings set` open a one-use passkey request automatically,
+print the sign URL on stderr (opening a browser on a TTY unless `--no-open`), wait for the signature,
+and resend the save once with the claimed handle in memory. When `--no-wait` is passed or the request
+endpoint is unavailable, eris falls back to this refusal: open
+<https://dash.sibylline.group/gates/approve>, approve with your passkey, then rerun with
+`ERIS_GATES_APPROVAL=<handle> eris doctrine push`. The approval lasts 5 minutes by default (or the
+org's `approval_ttl_seconds`) and covers one save; the gateway spends it only on a save that needs
+it, and eris never prints it.
 
 The same slug covers an approval that cannot be used: `ERIS_GATES_APPROVAL` is set but is not an
 approval handle (`mnd_...`; refused before any request, without echoing the value), or the Mandate
 refused the one sent (expired, already used, revoked, or not covering this save). Approve again and
-rerun. Nothing was saved and the tree is as you left it. `eris doctrine settings set` raises this
-slug for a settings save that loosens them (`ERIS_GATES_APPROVAL=<handle> eris doctrine settings set
-<key> <value>`). Exit 3.
+rerun. Nothing was saved and the machine-shared tree under `~/.eris/doctrine/<orgId>/` stays edited
+(`doctrine-local-modified` for every session on this machine until pushed or restored). To discard
+the local edits and restore the shared tree, run `eris doctrine pull --force`.
+`eris doctrine settings set` raises this slug for a settings save that loosens them
+(`ERIS_GATES_APPROVAL=<handle> eris doctrine settings set <key> <value>`). Exit 3.
 
 ### doctrine-push-stale
 
 The org's live policy is not the one your edited tree was pulled on, so pushing would revert the
-newer save (or the gateway answered HTTP 409 to the save). Nothing was saved and the tree is
-untouched. Copy your edited files out of `~/.eris/doctrine/<orgId>/`, run `eris doctrine pull`,
-re-apply them, then push again. When the save carried an approval (`ERIS_GATES_APPROVAL`), it may
-have been used: approve again at <https://dash.sibylline.group/gates/approve> before you push. Exit 3.
+newer save (or the gateway answered HTTP 409 to the save). Nothing was saved and the machine-shared
+tree stays edited (`doctrine-local-modified` for every session on this machine until pushed or
+restored). Copy your edited files out of `~/.eris/doctrine/<orgId>/`, run
+`eris doctrine pull --force`, re-apply them, then push again. When the save carried an approval
+(`ERIS_GATES_APPROVAL`), it may have been used: approve again at
+<https://dash.sibylline.group/gates/approve> before you push. Exit 3.
 
 ### doctrine-push-invalid
 
@@ -1615,8 +1687,10 @@ The tree cannot be pushed: it holds a file a policy bundle does not carry, an un
 posture `policy:` block, an `overrides.yaml` layer or a `profiles.yaml` entry that the bundle
 contract does not carry (pushing would drop it; the block names each key path), a file that does not decode (the block names it), or
 the gateway refused the bundle (HTTP 400, 413 or 422: not a valid bundle, over 256 KiB, or holding
-a credential). Nothing was saved and the tree is untouched. Remove the unsupported key(s) or fix or
-remove the named file, then push again (or run `eris doctrine pull` to discard local edits). Exit 3.
+a credential). Nothing was saved and the machine-shared tree stays edited
+(`doctrine-local-modified` for every session on this machine until pushed or restored). Remove the
+unsupported key(s) or fix or remove the named file, then push again (or run
+`eris doctrine pull --force` to discard local edits). Exit 3.
 
 ### doctrine-org-managed
 
@@ -1652,9 +1726,11 @@ the block names and re-run. Exit 3.
 ### linear-issue-claimed
 
 `eris loop launch` or `resume` asked the gateway to claim an issue another loop holds (HTTP 409
-`issue_already_claimed`). The block names the holder's loop, runtime, session and when its claim
-expires. Nothing was claimed or spawned. Message that loop or wait for its hand-back; `eris loop stop`
-releases a claim this machine holds. Exit 3.
+`issue_already_claimed`). When the reply's `fields.holder` decodes as bounded single-line
+identifiers and ISO-8601 timestamps with no control characters or credential reflection, the block
+names the holder's loop, runtime, session and expiry; otherwise it omits holder details. Nothing
+was claimed or spawned. Message that loop or wait for its hand-back; `eris loop stop` releases a
+claim this machine holds. Exit 3.
 
 ### linear-state-not-found
 
@@ -1674,9 +1750,10 @@ spawned. Pass the issue key instead, or re-run once the yak has an issue. Exit 2
 An `eris loop` operand was refused before anything was claimed, requested or spawned: a loop name with
 `/`, `\` or `..`, an issue that is not a key, a `--cwd` that is relative, missing or `$HOME`, a missing
 `--model`, an invalid `--multiplexer` or `--rex-session`, a `--context` or `--prompt` over 1,024
-characters, a blank or oversized hand-back, a loop body off its caps, `loop open` on a headless session
-with no Rex coordinates, or the `claude` CLI not on PATH. The block names the operand. Correct it and
-re-run (`eris loop <command> --help`). Exit 2.
+characters, a blank or oversized hand-back, a loop body off its caps, `loop open` on a non-attachable
+headless session with no Rex coordinates, `loop close-ui <ref>` on a PTY-hosted session whose UI
+cannot be closed without stopping the session, or the `claude` CLI not on PATH. The block names the
+operand. Correct it and re-run (`eris loop <command> --help`). Exit 2.
 
 ### loop-unknown
 
@@ -1689,7 +1766,7 @@ re-run. Exit 2.
 The runtime or Rex multiplexer failed to start, open, send to, or stop a session: `claude` exited
 non-zero, printed no `backgrounded · <id> · <name>` receipt, timed out, or could not run; or
 `--multiplexer rex` was asked while `rex` was absent, `< 1.0.0`, stopped, or the selected runtime had
-no attach command; or a `rex` control call (`session.create`, `session.new_window`, `send --submit`,
+no attach command; or a `rex` control call (`session.create`, `session.new_window`, `send`, `send-key enter`,
 `block close`, `focus`, `do session.select`) failed. A launch that had claimed the issue released the
 claim (`aborted`, the reason as its body) before failing. Fix what the detail names (the runtime CLI,
 Rex server or app, the working directory) and re-run. Exit 1.
@@ -1794,6 +1871,17 @@ An inline evidence file (`--log`, `--test-run`, `--e2e`, or one `--evidence` lin
 `--screenshot`/`--video` is over 25 MiB. A receipt is a record, not a log store: record the part the
 gate relied on (a failure summary, the last lines). Nothing was sent. Exit 2.
 
+### gate-actor-override
+
+`eris gate record --review-report` was given `--actor`, a gate or surface verb running inside an
+active runtime session (`CLAUDE_CODE_SESSION_ID` or `OPENCODE_SESSION_ID`) was given an `--actor`
+(or resolved via a custom hook) that differs from that session, or both `CLAUDE_CODE_SESSION_ID`
+and `OPENCODE_SESSION_ID` are set without a single active runtime marker (`OPENCODE=1` or
+`CLAUDECODE`). A review report's recording actor is bound to the runtime session (or local user)
+that runs the command, and an agent session cannot impersonate another actor with `--actor`. Omit
+`--actor`, unset any inherited session variable so one runtime session is active, and run the
+command from the actor's own session. Nothing was sent. Exit 3.
+
 ### gate-review-report-invalid
 
 A `--review-report` file is not a valid `review-report@1` document: unclosed YAML frontmatter,
@@ -1808,9 +1896,22 @@ declare their own verdict; `eris gate check` derives pass). Fix the frontmatter 
 bytes are not committed at HEAD, or HEAD is not pushed to `origin`. The receipt would name a commit no
 other checkout can read. Commit and push, then record again. Nothing was sent. Exit 3.
 
+A passing or amended `door-signoff` carrying `door: merge`, `door: deploy`, or `door: effect` raises
+this slug too when `--artifact` resolves to a file artifact (outside a checkout with a hosted `origin`,
+or under `.git/`), because `eris gate check --unlock` rejects any non-git `door-signoff` artifact as
+`stale-head`. Commit and push the sign-off note or plan on the PR branch first, then record again.
+Nothing was sent. Exit 3.
+
 The push check fetches nothing. When no local `origin/*` ref holds HEAD, it asks `git ls-remote origin`
 and compares only against tips this checkout already holds, so an origin it cannot reach within 60
 seconds, or a descendant tip this checkout lacks, also reads as not pushed.
+
+### gate-door-signoff-unauthorized
+
+`eris gate record door-signoff` with `--verdict PASS` or `AMENDED` was given no `--authorized` grant, or a
+grant that is not a human one (`doctrine:` and `repo:` grants never sign a door). `eris gate check` and
+`eris gate check --unlock` reject any passing `door-signoff` lacking a human grant, so recording it fails
+closed before uploading assets or posting anything. Pass `--authorized '<name> asked: <request>'`. Exit 3.
 
 ### gate-skip-unauthorized
 
@@ -1904,10 +2005,11 @@ untracked PRs sets `untracked_prs` to `warn` or `allow` in its Gates settings
 
 ### gate-ci-bot-surface
 
-`eris gate ci` ran the surfaces leg for an untracked pull request (no issue key, and an allowlisted
+`eris gate ci` ran the surfaces and monotone legs for an untracked pull request (no issue key, and an allowlisted
 bot author or `untracked_prs: warn|allow`), and the PR's merge-base diff changes a path on a
-registered surface, at the fork's registry or the head's, or the registry itself; the
-`@surface-path` rows name each. A surface change needs an issue so the ticketed legs (profile,
+registered surface, at the fork's, base tip's, or head's registry, the registry itself, or reaches/alters an
+external door linked (`entrypoints:`) by the base-tip registry; the
+`@surface-path`, `@reach`, and `@entrypoint-changed` rows name each. A surface change needs an issue so the ticketed legs (profile,
 monotone, unlock) judge it: put the issue key in the PR title or branch ([GATE.md](GATE.md#ci)).
 Exit 3.
 
@@ -1956,15 +2058,24 @@ not met (`no-report`, `not-clean`; a review gate, one with `review` as a kebab s
 not list `merge` under `one_way_unlock`; it is not on the base registry yet; its ledger has no fresh
 passing `audit-surfaces` baseline, the change budget since it is spent, or no `unlocked-merge`
 announcement names this head; the surface is locked; or the diff touches a governance file (the
-registry, a registered vocabulary or review skill: always human, with each `@monotone` row named, and
-a wider row no human `surface-widen` receipt covers named again). A `door-signoff` on the issue that
+registry, a registered vocabulary or review skill) without committed `HEAD` being strictly tighter
+with no uncommitted governance edits (any `wider` row across every scope, zero `tighter` governance
+rows on `surface`, `vocabulary`, or `review-skill`, a `review-skill` `entry` registration, a newly
+added surface configuring `one_way_unlock`, `ledger`, or looser-than-default thresholds, a
+zero-class/non-class new vocabulary or checklist, or an unsafe added path glob: kept human-signed,
+with each `@monotone` row named, and a wider row no human `surface-widen` receipt covers named
+again; strictly-tighter governance diffs print `@governance` and `@monotone` without forcing human
+sign-off on their own while still honouring surface locks, `signoff.two-way: human`, readable
+doctrine, and hard rules). A `door-signoff` on the issue that
 does not hold is named too: `stale-head` (recorded before a later code push, on a commit that is not
-its ancestor, or over a file artifact), `wrong-action` (no `door: merge` evidence line), or no human
-grant. When `adversarial-review` has no receipt bound to the head on a one-way merge, stdout prints a
-`@dispatch` row with the loop launch command. A human signs off at the PR head with `eris gate record
-door-signoff --issue <KEY> --verdict PASS --artifact <committed plan or note> --evidence "door: merge"
---authorized "<name> asked: <request>"`, or close each reason and re-run the job
-([GATE.md](GATE.md#ci)). Exit 3.
+its ancestor, or over a file artifact), `wrong-action` (no `door: merge` evidence line),
+`prose-grant-retired` (un-stamped prose created at or after `prose_cutover_at`),
+`mandate-scope-mismatch` (a v3 stamp whose scope does not match `door:signoff` for the action and
+issue), or no human grant. When `adversarial-review` has no receipt bound to the head on a one-way merge, stdout prints a
+`@dispatch` row with the loop launch command. A human signs off at the PR head (the note or plan must
+be committed and pushed on the PR branch) with `eris gate record door-signoff --issue <KEY> --verdict
+PASS --artifact <committed-note-on-pr-branch> --evidence "door: merge" --authorized "<name> asked:
+<request>"`, or close each reason and re-run the job ([GATE.md](GATE.md#ci)). Exit 3.
 
 ### gate-unlock-unresolved
 
@@ -1973,6 +2084,17 @@ names no commit or shares no history with `HEAD`, the event's head sha is neithe
 parent (`HEAD^2`) of a two-parent merge onto the base tip whose tree is their clean merge, the base
 and head share no merge-base, or git could not list the changed paths or read the registry at a
 commit. Check out the PR with `fetch-depth: 0` ([GATE.md](GATE.md#ci)). Exit 3.
+
+`check --unlock` also raises it when `--pr <N>` cannot be resolved against the checkout's hosted
+`origin` via `gh`, when `--head-sha` disagrees with PR `#<N>`'s head, or when `HEAD` is neither the PR
+head nor a clean two-parent merge onto `--base`. Run from the PR's worktree or check out the PR head
+(`gh pr checkout <N>`). Exit 3.
+
+`check --unlock merge` raises it too when the merge-base registry links external doors
+(`entrypoints:`) and the build supplies no door reader (`GateDefaults.changeImpact`), or a link names
+a door neither side of the change declares. A link nobody can check is never read as no link: fix
+the link, or run the build that reads the estate's doors
+([GATE.md](GATE.md#doors-a-surface-links-entrypoints)). Exit 3.
 
 ### gate-linear-review-gh
 
@@ -2068,7 +2190,8 @@ section, an `active:` that names no section, or a value that lowers the floor (a
 requirement list without its floor, `final-gates` or `user-impact` set `off`, a `lifts` class
 other than U0/U1, a U3 ceiling above its cap, a `signoff.waive` key). `eris doctrine check` prints one
 `<file>:<line>: <message>` line per problem on stderr before the block and nothing on stdout;
-`eris doctrine gates` names the first. From `eris doctrine effect`, a `before` or `after` value
+`eris doctrine gates`, `eris gate check` (including `--unlock` and non-profile checks), and `eris gate ci`
+name the first. From `eris doctrine effect`, a `before` or `after` value
 that does not decode as a `policy:` block. Fix each line named; the floor is
 [DOCTRINE.md](DOCTRINE.md#the-floor). Exit 3, never a default posture in its place.
 
@@ -2083,7 +2206,7 @@ not a map of kebab-case profile names to a non-empty list of kebab-case gate nam
 `eris doctrine effect` with `"contract": "surfaces"` was given a `before` or `after` value that
 does not decode as a `.claude/surfaces.yml`: a missing or empty `surfaces:` map, a surface name
 that is not kebab-case, an unknown key at any level, a malformed `audit_ttl`, `change_budget`,
-`ledger` or unlock gate, or two surfaces sharing a ledger. The block names the side and the first
+`ledger` or unlock gate, an `entrypoints` id that is not `srn:entrypoint:<host>/<door>` or is repeated, or two surfaces sharing a ledger or a linked door. The block names the side and the first
 problem. From `eris gate ci`, the registry (`--registry`, default `.claude/surfaces.yml`) at the
 merge-base, the head or in the working tree is one of those, is not valid YAML, holds more than one
 document, an anchor, alias or merge key, or is a symlink; the block names the side and each line.
@@ -2169,7 +2292,8 @@ session, or record the skip with `--authorized`. The handle is never printed. Se
 ### mandate-session-required
 
 `eris gate skip --mandate` or `eris gate record --review-report --mandate` (or `ERIS_MANDATE`): the
-receipt's actor is not `session:<id>`; a mandate is presented from a session (refused locally before
+receipt's actor is not a valid `session:<id>` (non-empty alphanumeric suffix, never punctuation-only,
+`subagent:`, or bearer-prefixed); a mandate is presented from a session (refused locally before
 sending, or by the store with `422 mandate_session_required`). No receipt was stored. Exit status 3.
 Fix: run the command from the agent session that holds the mandate (or pass `--actor session:<id>`),
 or record with `--authorized`. The handle is never printed. See [GATE.md](GATE.md#skip).
@@ -2550,6 +2674,18 @@ duration, or a `--type` or `--action` the bus does not emit. The
 block's `what` names the argument. Exit status 2. Fix: `eris bus --help`,
 `eris bus subscribe --help`, `eris bus unwatch --help` or `eris bus ack --help` ([BUS.md](BUS.md)).
 
+### demeter-connector-busy
+
+The Demeter API answered `connector_busy`: an earlier secret of the connector is still being deleted. After `connectors delete` the connector is already gone and only its sealed secret is left. Exit 3.
+
+Fix: Run the same command again in half a minute. The service also finishes the delete on its own.
+
+### demeter-connector-test-failed
+
+`eris demeter connectors test` ran, and one of its checks failed. The checks are on stdout; the message names the failed one and its code. Exit 3.
+
+Fix: The `fix:` line says what to change for a known code (`wif_audience_rejected`, `wif_token_rejected`, `sa_impersonation_denied`, `connector_secret_missing`, `ssrf_blocked`, `host_not_allowed`, `egress_upstream_failed`). For any other, run the test again in a moment, then report the code.
+
 ### demeter-contract-mismatch
 
 The Demeter API answered a 2xx whose body eris does not understand. Exit 3.
@@ -2566,7 +2702,7 @@ Fix: Enable or renew the org's `demeter` entitlement. If Demeter was never enabl
 
 The Demeter API answered HTTP 403 (for example `admin_required`, `human_required` or `not_run_owner`). Exit 3.
 
-Fix: Sign in with `eris login` as a human member; GitHub, trigger and template verbs need the admin role.
+Fix: Sign in with `eris login` as a human member; GitHub, trigger, template and connector verbs need the admin role.
 
 ### demeter-label-lookup
 
@@ -2606,7 +2742,7 @@ Fix: Check connectivity to the gateway. A write may have reached the server: rea
 
 ### demeter-usage
 
-An `eris demeter` argument did not match what the verb takes: a repository that is not `owner/repo`, an id that is not a ULID, a budget, limit or status out of range, or a destructive verb without `--yes`. Nothing was sent. Exit 2.
+An `eris demeter` argument did not match what the verb takes: a repository that is not `owner/repo`, an id that is not a ULID, a budget, limit or status out of range, a connector secret that is missing or not one line, or a destructive verb without `--yes`. Nothing was sent. Exit 2.
 
 Fix: Run `eris demeter <command> --help` and pass the arguments it names.
 
@@ -2739,12 +2875,20 @@ expired (`request_expired`, 409). Nothing was minted. Exit status 3. Fix: run
 `eris mandate request` again and have the signer approve it before `expires_at`.
 See [MANDATE.md](MANDATE.md#request).
 
+### mandate-request-rejected
+
+`eris mandate request --wait`: the request was rejected by a signer
+(`request_rejected`, 409). Nothing was minted, and a rejected request cannot be
+signed or claimed. Exit status 3. Fix: run `eris mandate request` again if the
+mandate is still needed. See [MANDATE.md](MANDATE.md#request).
+
 ### mandate-request-timeout
 
-`eris mandate request --wait` ended (`--timeout`, or the request's own expiry)
-before the signer approved. Nothing was minted; the request lapses on its own.
-Exit status 124. Fix: have the signer open the sign URL (printed on stderr) and
-approve it, then run the request again. See [MANDATE.md](MANDATE.md#request).
+`eris mandate request --wait`, `eris doctrine push`, or `eris doctrine settings set` ended
+(`--timeout`, or the request's own expiry) before the signer approved. Nothing was minted or saved;
+the request lapses on its own. Exit status 124. Fix: have the signer open the sign URL (printed on
+stderr) and approve it, then run the command again (or pass `ERIS_GATES_APPROVAL=<handle>` for
+doctrine saves). See [MANDATE.md](MANDATE.md#request) and [DOCTRINE.md](DOCTRINE.md#push).
 
 ### mandate-role-version-unadopted
 

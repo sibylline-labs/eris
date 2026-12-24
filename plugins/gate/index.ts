@@ -114,8 +114,10 @@ export interface BurdenSurfacesRequest {
 /** What a distribution's change-impact reader receives. */
 export interface ChangeImpactRequest {
   readonly cwd: string;
-  /** The ref the change is measured from, at its merge-base with HEAD. */
+  /** The ref the change is measured from, at its merge-base with HEAD (or `headSha` when supplied). */
   readonly base: string;
+  /** Explicit target PR head commit SHA (full 40-hex) when supplied; defaults to checkout HEAD. */
+  readonly headSha?: string | undefined;
   readonly env: Readonly<Record<string, string | undefined>>;
 }
 
@@ -131,6 +133,21 @@ export interface ChangeImpact {
   readonly refusals: ReadonlyArray<string>;
   /** Replaced or retired targets detected from the diff: each owes `replaces:` (or `replaces: none <reason>`) and `parity` when active. */
   readonly replaces?: ReadonlyArray<string> | undefined;
+  /**
+   * Every external door declared on either side of the change, with what the change does to it; read by
+   * `check --unlock merge` when the registry links doors (`entrypoints:`). Absent: the build reports none.
+   */
+  readonly doors?: ReadonlyArray<ChangeDoor> | undefined;
+}
+
+/** One external door, as the change since `base` meets it. */
+export interface ChangeDoor {
+  /** The door's graph id, `srn:door:<host-service>/<door>` (or `srn:entrypoint:<host-service>/<door>`). */
+  readonly id: string;
+  /** Set when the door reaches a service owning a changed runtime file: that service and file, one line. */
+  readonly reaches?: string | undefined;
+  /** What the change does to the door's own declaration; absent: nothing. */
+  readonly change?: "added" | "removed" | "changed" | undefined;
 }
 
 /** Optional permalink noted on stderr after a receipt records. */
@@ -248,7 +265,7 @@ const ROWS = {
     flags: [
       v("--issue", "The issue the receipt is appended to (required)", "KEY"),
       v("--verdict", "PASS, AMENDED or BLOCKING; derived from a review report when omitted"),
-      f("--artifact", "The file the receipt hashes and names", "path"),
+      f("--artifact", "The file the receipt hashes and names (required unless --review-report is passed)", "path"),
       r("--rubric", "A rubric the artifact was judged against, repeated for each", "name@version"),
       f("--doctrine", "The doctrine file whose active posture the receipt snapshots", "path"),
       v("--impact", "Propose the issue's user-impact class"),
@@ -266,7 +283,7 @@ const ROWS = {
     ],
     pos: ["gate?"],
     usage:
-      "<gate> --issue <KEY> [--verdict PASS|AMENDED|BLOCKING] [--artifact <path>] [--rubric <name@version>]... [--doctrine <path>] [--impact U0|U1|U2|U3] [--base <ref>] [--authorized <grant>] [--mandate <handle>] [--evidence <text>]... [--log|--test-run|--e2e|--review-report|--screenshot|--video <file>]... [--actor <who>]",
+      "<gate> --issue <KEY> [--verdict PASS|AMENDED|BLOCKING] (--artifact <path> | --review-report <file>...) [--rubric <name@version>]... [--doctrine <path>] [--impact U0|U1|U2|U3] [--base <ref>] [--authorized <grant>] [--mandate <handle>] [--evidence <text>]... [--log|--test-run|--e2e|--screenshot|--video <file>]... [--actor <who>]",
   },
   "gate skip": {
     summary: "Append a SKIPPED gate receipt that names its reason and the grant (human, doctrine, repo, or signed mandate) behind it",
@@ -289,12 +306,14 @@ const ROWS = {
       f("--doctrine", "The doctrine file; the pulled org doctrine when a build supplies it", "file"),
       f("--ladder", "The rung ladder file; the build's own by default", "file"),
       v("--expect", "Re-read until a listing holds every one of these comment ids"),
+      b("--ids", "Append each gate row's receipt comment id (or -) as a 4th TSV column"),
       f("--burden", "A rubric of the evidence the changed surfaces owe (needs --base)", "rubric.yaml"),
       v("--base", "The ref changes are measured from (--burden, frontend roots, a computed impact); origin/main by default", "ref"),
-      v("--pr", "Also read the open blocking asks bound to this pull request; with --unlock, named in a linear-review dispatch", "N"),
+      v("--pr", "Also read the open blocking asks bound to this pull request; with --unlock, verify HEAD matches the PR head and bind linear-review receipts (required when linear-review sits in the bar)", "N"),
       b("--asks", "Print the open blocking asks bound to the issue"),
       b("--dry-run", "Print the skips a profile would record and record nothing"),
-      v("--effort", "The least review effort a report must record", "low|medium|high|max"),
+      v("--effort", "The least review effort a report must record", "low|medium|high|xhigh|max"),
+      v("--repo", "The repository a review report's target (and --pr asks / --unlock origin) must match", "owner/repo"),
       v("--head-sha", "The commit a review report's target must match", "sha"),
       v("--diff-sha256", "The diff digest a review report's target must match", "sha256"),
       v("--unlock", "Check that a one-way action is unlocked or human-signed", "merge|deploy|effect"),
@@ -304,7 +323,7 @@ const ROWS = {
       b("--announce", "Record idempotent unlocked-<action> receipts on each crossed ledger"),
     ],
     usage:
-      "--issue <KEY> (--gates <a,b,...> | --profile <name> [--profiles <file>] | --unlock merge|deploy|effect [--base <ref>] [--head-sha <sha>] [--registry <file>] [--target <owner/repo>] [--effect-kind <kind>] [--announce]) [--doctrine <file>] [--ladder <file>] [--expect <comment-id,...>] [--burden <rubric.yaml> --base <ref>] [--base <ref>] [--pr <N>] [--asks] [--dry-run] [--effort low|medium|high|max] [--head-sha <sha>] [--diff-sha256 <sha256>]",
+      "--issue <KEY> (--gates <a,b,...> | --profile <name> [--profiles <file>] | --unlock merge|deploy|effect [--base <ref>] [--repo <owner/repo>] [--head-sha <sha>] [--registry <file>] [--target <owner/repo>] [--effect-kind <kind>] [--announce]) [--doctrine <file>] [--ladder <file>] [--expect <comment-id,...>] [--ids] [--burden <rubric.yaml> --base <ref>] [--base <ref>] [--pr <N>] [--asks] [--dry-run] [--effort low|medium|high|xhigh|max] [--repo <owner/repo>] [--head-sha <sha>] [--diff-sha256 <sha256>]",
   },
   "surface lock": {
     summary: "Stop a surface from unlocking any one-way action: a human write, recorded on the surface's ledger issue",

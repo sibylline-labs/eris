@@ -41,6 +41,8 @@ export const TPM_CHECKS = {
   "socrates-capture-missing": { family: "socrates", bucket: "tpm-apply" },
   "socrates-capture-silent": { family: "socrates", bucket: "tpm-apply" },
   "socrates-capture-suspect": { family: "socrates", bucket: "tpm-apply" },
+  "socrates-capture-overfiled": { family: "socrates", bucket: "operator-harmonize" },
+  "socrates-prd-unregistered": { family: "socrates", bucket: "tpm-apply" },
   "socrates-harmonize-owed": { family: "socrates", bucket: "operator-harmonize" },
   "socrates-epic-ready-to-resolve": { family: "socrates", bucket: "tpm-apply" },
   "socrates-candidates-stuck": { family: "socrates", bucket: "tpm-apply" },
@@ -50,11 +52,13 @@ export const TPM_CHECKS = {
   "review-md-drifted": { family: "review", bucket: "tpm-apply" },
   "review-criteria-gap": { family: "review", bucket: "tpm-apply" },
   "review-policy-visibility-mismatch": { family: "review", bucket: "operator-decision" },
+  "repo-bootstrap-incomplete": { family: "review", bucket: "tpm-apply" },
   "parent-has-estimate": { family: "execution", bucket: "tpm-apply" },
   "epic-straggler-held": { family: "execution", bucket: "tpm-apply" },
   "stale-wip": { family: "execution", bucket: "tpm-apply" },
   "stale-pr": { family: "execution", bucket: "tpm-apply" },
   "stale-session": { family: "execution", bucket: "tpm-apply" },
+  "triage-inbox-nonzero": { family: "execution", bucket: "tpm-apply" },
 } as const satisfies Record<string, { readonly family: TpmFamily; readonly bucket: TpmBucket }>;
 export type TpmCatalogedCheck = keyof typeof TPM_CHECKS;
 
@@ -176,6 +180,8 @@ export const TpmRepo = Schema.Struct({
   gitattributes_review: Schema.Boolean,
   review_md: Schema.Boolean,
   review_md_in_sync: Schema.NullOr(Schema.Boolean),
+  /** The bootstrap parts the repo lacks, as a reader names them; absent when the reader did not look. */
+  bootstrap_missing: Schema.optionalKey(Labels),
 });
 export type TpmRepo = typeof TpmRepo.Type;
 
@@ -191,8 +197,14 @@ export const TpmReviewEpic = Schema.Struct({
 });
 export type TpmReviewEpic = typeof TpmReviewEpic.Type;
 
+/** An Approved PRD document in an enrolled project, as a reader that can open documents reports it. */
+export const TpmApprovedPrd = Schema.Struct({ project_id: Text, title: Text, url: Schema.optionalKey(Schema.NullOr(Text)) });
+export type TpmApprovedPrd = typeof TpmApprovedPrd.Type;
+
 export const TpmSocrates = Schema.Struct({
   enrolled_project_ids: Ids,
+  /** The Approved PRDs the reader found; absent when it could not read documents, which keeps the unregistered-PRD check silent. */
+  approved_prds: Schema.optionalKey(bounded(TpmApprovedPrd, TPM_LIMITS.ids)),
   epics: bounded(TpmReviewEpic, TPM_LIMITS.epics),
   pending_candidates: Count,
   oldest_pending_at: Schema.NullOr(Instant),

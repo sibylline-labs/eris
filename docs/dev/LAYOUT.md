@@ -77,7 +77,7 @@ plugins/acp/            # `eris acp <loop|tpm|review>` (docs/WORKBENCH.md): inde
                         #   known checkouts), acp.ts (the verb), proxy.ts (the session between worker and runtime), context.ts
                         #   (doctrine, surfaces, sign-in), routing.ts (Auto, operator text, model matching), stages.ts (the
                         #   live plan; stage, door and quiet lines), brief.ts, tpm.ts (workspace, initiatives, per-child words,
-                        #   child reports), doors.ts (door forms and door-signoff), pull-request.ts (the PR under
+                        #   child reports), stall.ts (children owed a report, the stall check), doors.ts (door forms and door-signoff), pull-request.ts (the PR under
                         #   review and its door), review.ts (findings, risk, the posted review and its receipt),
                         #   linear-extension.ts (riskScore, onBehalfOf), runtime.ts (opencode, the Claude Code adapter), checks.ts (for workbench); contract.ts (frames,
                         #   sessions, Workbench form subset, door sign-off), sanitizer.ts (AcpSanitizer), fakes.ts
@@ -90,7 +90,8 @@ plugins/mandate/        # `eris mandate`: mandate.ts (the group and `use`), issu
 plugins/bus/            # `eris bus`: bus.ts (the group), verb-<name>.ts (one per verb), daemon.ts (`eris bus run`), hub.ts
                         #   (the gateway socket), store.ts (bus.sqlite), local-wire.ts (the bus.sock protocol), singleton.ts (one daemon per org),
                         #   session-sync.ts (a session's hub mirror and its handoff between machines), direct.ts (a lease with no daemon) (docs/BUS.md)
-plugins/demeter/        # `eris demeter`: demeter.ts (the verbs), contract.ts, gateway.ts, labels.ts (label names to ids),
+plugins/demeter/        # `eris demeter`: demeter.ts (the verbs), call.ts (the shape each verb takes), connectors.ts (`demeter connectors`),
+                        #   secret.ts (a connector's secret, from stdin or a hidden prompt), contract.ts, gateway.ts, labels.ts (label names to ids),
                         #   opencode.ts (attach) (docs/DEMETER.md)
 plugins/workbench/      # `eris workbench setup|status|uninstall|doctor` (docs/WORKBENCH.md): workbench.ts (the verbs),
                         #   worker.ts (the Linear coding worker's CLI and settings file)
@@ -103,7 +104,7 @@ plugins/tpm/            # `eris tpm audit` (docs/TPM.md): index.ts (the manifest
                         #   other families), shared.ts (the finding builder and thresholds), olympus.ts (the signed-in
                         #   /v1/linear and /v1/socrates reads), local.ts (repos, gh PRs, Workbench sessions),
                         #   fakes.ts (builders for tests only)
-plugins/socrates/       # `eris socrates submit|classify|resolve|discover|consult|export-review|status|policy|evidence|settings`: index.ts (the manifest), submit.ts
+plugins/socrates/       # `eris socrates submit|classify|resolve|discover|consult|export-review|dream|status|policy|evidence|settings`: index.ts (the manifest), submit.ts
                         #   (submit, its unfit and stamp rules, and the group dispatch), client.ts (the credentialed GET,
                         #   POST or PUT every endpoint verb shares), classify.ts (local rubric scoring, HAL override
                         #   links), answers.ts (the --answer/--override parsers classify and submit share), policy.ts
@@ -142,12 +143,12 @@ packages/gates-contract/ # the doctrine policy: contract, `eris/gates-contract`:
                         #   src/bundle.ts (the hosted policy bundle, bundle_sha, its files), src/client.ts (the
                         #   hosted gates API client, docs/dev/GATES-CLIENT.md), src/linear.ts (the /v1/linear and
                         #   yak lookup replies), src/retry.ts (the bounded 429 retry the verbs share), src/linear-review.ts (the Linear Review comment
-                        #   parser and the external review gates), src/tpm-policy.ts (policy.tpm, the hygiene audit's thresholds)
+                        #   parser and the external review gates), src/tpm-policy.ts (policy.tpm, the hygiene audit's thresholds, a TPM's child deadline)
 packages/bus-contract/  # the event bus wire contract, `eris/bus-contract`: src/envelope.ts (events, subjects and globs),
                         #   src/wire.ts (hub frames), src/channel.ts (session messages, leases, the credential screen)
 packages/socrates-core/ # Socrates living-doc surgery, `eris/socrates-core`: src/doc-surgery.ts (applyOps, the pure
                         #   splices and guards; writeDoc, the fetch-splice-check-write-verify pipe over an injected
-                        #   LinearDocPort; ensureDoc; parseTitle), src/review-export.ts (the review-criteria compiler). Web APIs only: its tsconfig has no Bun/Node types.
+                        #   LinearDocPort; ensureDoc; parseTitle; parseDocTitle), src/review-export.ts (the review-criteria compiler). Web APIs only: its tsconfig has no Bun/Node types.
                         #   src/rubric/definition.ts (the rubric shape, answers schema, pure scorer), v1.ts, v2.ts, v3.ts (rubric@v1, @v2, @v3);
                         #   src/index.ts also serves RUBRICS / rubricFor(version)
                         # `eris skills install` (src/runtime/skills.ts) writes them where the skills CLI does;
@@ -172,7 +173,9 @@ scripts/build.ts        # `bun scripts/build.ts` → dist/eris-<os>-<arch> (giti
                         #   through src/build.ts; exports its options as BUILD
 scripts/emit-types.ts   # `bun run emit-types` → types/: emits .d.ts declarations for all `exports` targets
 types/                  # emitted .d.ts declarations shipped in npm tarballs and git deps (`--check` in tests/package.test.ts)
-.github/workflows/      # ci.yml (the PR gates, the npm tarball's install-and-run included) · release.yml (tag → build, oracle, publish, npm)
+.github/workflows/      # ci.yml (the PR gates, including gates-action@v2 and npm tarball install) · release.yml (tag → build, oracle, publish, npm)
+gates.yaml              # Composable Gates v2 (`gates-policy@2`) surface policy for the public `auth` risk surface
+.gates/                 # zero-SaaS Composable Gates v2 assets: public ES256 JWKS (`jwks.json`) and PR-keyed local receipts (`receipts/`)
 sgconfig.yml            # the code-quality rules over eris's OWN source (ruleDirs: rules; cases in rule-tests/):
 rules/                  #   adhoc-argv-parse (one argv parser), env-read-own-property(-plugin) (env names
 rule-tests/             #   are read through readEnv), plugin-manifest-lazy-handlers + plugin-imports-sdk-only
@@ -187,5 +190,5 @@ tests/                  # `bun test ./tests` — the whole suite. helpers/blackb
                         #   on loopback, for eris update; helpers/socrates-fake.ts is a fake Socrates endpoint
                         #   (the SocratesDeps.fetch seam) and a temp HOME, for the socrates verbs; helpers/loopback.ts records requests for the asks,
                         #   mandate and org-skills suites, and helpers/bus-hub.ts is a loopback bus hub
-docs/                   # ARCHITECTURE.md, OUTPUT-CONTRACT.md, ERRORS.md, the verb docs, dev/
+docs/                   # ARCHITECTURE.md, OUTPUT-CONTRACT.md, ERRORS.md, the verb docs, dev/ (including dev/surfaces/{secrets,auth}.md)
 ```

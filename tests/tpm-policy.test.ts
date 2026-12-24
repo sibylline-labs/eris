@@ -56,6 +56,9 @@ describe("policy.tpm", () => {
     { stale_wip_days: 3650 },
     { capture_days: -1 },
     { harmonize_min_children: 0 },
+    { child_stall_minutes: 0 },
+    { child_stall_minutes: 2.5 },
+    { child_stall_minutes: 1441 },
     { exempt_labels: [""] },
     { exempt_labels: ["A", "A"] },
     { exempt_labels: Array.from({ length: 51 }, (_, i) => `L${i}`) },
@@ -67,7 +70,7 @@ describe("policy.tpm", () => {
   it("fills unset keys with the documented defaults", () => {
     expect(effectiveTpmPolicy(undefined)).toEqual(TPM_POLICY_DEFAULTS);
     expect(effectiveTpmPolicy({ tpm: { pulse_days: 3 } })).toEqual({ ...TPM_POLICY_DEFAULTS, pulse_days: 3 });
-    expect(TPM_POLICY_DEFAULTS).toEqual({ pulse_days: 7, harmonize_days: 3, harmonize_min_children: 5, stale_wip_days: 5, capture_days: 7, exempt_labels: [] });
+    expect(TPM_POLICY_DEFAULTS).toEqual({ pulse_days: 7, harmonize_days: 3, harmonize_min_children: 5, stale_wip_days: 5, capture_days: 7, exempt_labels: [], child_stall_minutes: 45 });
   });
 
   // admits: a field with no description ships an unexplained control (a consumer's explain lint fails on a pin bump); annotations are runtime AST values no type sees.

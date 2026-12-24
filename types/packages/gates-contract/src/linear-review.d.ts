@@ -9,8 +9,9 @@
  * place, so its `updatedAt` says when it last changed.
  *
  * Invariants:
- *  - `completed` is returned only for a decoded, validated payload whose `headSha` is the target head;
- *    a review of another head is never a pass (`not-requested`, or `in-progress` while a trigger waits).
+ *  - `completed` is returned only for a decoded, validated payload whose `headSha` is the target head,
+ *    whose `runState` is absent or `"completed"`, and whose comment body carries no `review-stopped.svg`
+ *    badge; a review of another head is never a pass (`not-requested`, or `in-progress` while a trigger waits).
  *  - The visible `**Linear Review** · N open` header, when present, must equal `findings.length`.
  *  - A sourceMetadata payload without a `pullRequestReviewMetadata` key belongs to some other Linear
  *    Agent comment and is skipped, as a comment with no payload is.
@@ -19,14 +20,14 @@
  *  - A receipt binds to a head only through exactly one `pr: <N> @ <40-hex>` evidence line.
  */
 import * as Schema from "effect/Schema";
-import type { GateReceipt } from "./receipt";
+import { type GateReceipt } from "./receipt";
 /** The gate a Linear Review receipt is recorded under. */
 export declare const LINEAR_REVIEW_GATE = "linear-review";
 /** Review gates whose evidence comes from an external reviewer: no review-report@1, bound by `pr: <N> @ <sha>`. */
 export declare const EXTERNAL_REVIEW_GATES: ReadonlySet<string>;
 /** The comment a Linear Review run is requested with (Manual mode). */
 export declare const LINEAR_REVIEW_TRIGGER = "@linear review";
-/** The GitHub login Linear Review comments under. */
+/** The GitHub App bot login Linear Review comments under (REST API always appends `[bot]`; plain usernames are never trusted). */
 export declare const LINEAR_REVIEW_AUTHORS: ReadonlySet<string>;
 /** The most base64 characters a metadata payload may carry before it reads `unknown`. */
 export declare const METADATA_MAX_CHARS = 262144;
@@ -34,6 +35,8 @@ export declare const METADATA_MAX_CHARS = 262144;
 export interface LinearReviewComment {
     readonly id: string;
     readonly author: string;
+    /** GitHub REST `.user.type` (for example `"Bot"` or `"User"`); when supplied, review comments must carry `"Bot"`. */
+    readonly authorType?: string | undefined;
     readonly body: string;
     readonly createdAt: string;
     readonly updatedAt: string;
@@ -98,6 +101,8 @@ export declare const ReviewMetadata: Schema.Struct<{
 export declare function decodeSourceMetadata(body: string): DecodedMetadata;
 /** The Linear review link a comment body names, or null. */
 export declare function reviewUrlOf(body: string): string | null;
+/** Whether `c` was posted by the Linear Review GitHub App bot (`linear-code[bot]`, and `authorType === "Bot"` whenever supplied). */
+export declare function isLinearReviewAuthor(c: Pick<LinearReviewComment, "author" | "authorType">): boolean;
 /** Whether a comment is a request for a Linear Review run (a non-bot comment starting `@linear review`). */
 export declare function isLinearReviewTrigger(c: LinearReviewComment): boolean;
 /**

@@ -125,6 +125,12 @@ export const DemeterTemplate = Schema.Struct({
   warmed_at: Schema.NullOr(Schema.String),
   created_at: Schema.String,
   updated_at: Schema.String,
+  /** The digest of the base image the template was built from; absent or null until the build records it. */
+  base_image_digest: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  /** The eris version in that image. */
+  eris_version: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  /** Whether a newer base image is out; absent when the server could not tell. */
+  stale: Schema.optionalKey(Schema.Boolean),
 });
 export type DemeterTemplate = typeof DemeterTemplate.Type;
 export const DemeterTemplateList = Schema.Array(DemeterTemplate);
@@ -150,6 +156,60 @@ export type DemeterGithubView = typeof DemeterGithubView.Type;
 /** Every bound GitHub App installation in `view`, falling back to `installation` for older servers. */
 export const githubInstallationsOf = (view: DemeterGithubView): ReadonlyArray<DemeterGithubInstallation> =>
   view.installations ?? (view.installation === null ? [] : [view.installation]);
+
+// --- egress connectors ---------------------------------------------------------------------
+
+export const CONNECTOR_AUTHS = ["gcp-wif", "oidc-bearer", "static-bearer", "static-header"] as const;
+export const CONNECTOR_METHODS = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"] as const;
+/** What starts a run: a person or a token, or a bus event a trigger matches. */
+export const DEMETER_RUN_TRIGGERS = ["manual", "linear.issue", "logfire.alert", "gh.issue_comment", "gh.pull_request"] as const;
+export const CONNECTOR_HOSTS_MAX = 8;
+export const CONNECTOR_PATHS_MAX = 16;
+export const CONNECTOR_REPOS_MAX = 64;
+export const CONNECTOR_ENV_MAX = 32;
+export const CONNECTOR_SECRET_MAX = 8192;
+
+const connectorFields = {
+  connector_id: Schema.String,
+  slug: Schema.String,
+  /** Its kind, and the fields that kind has; a kind the server adds later still lists. */
+  auth: Schema.StructWithRest(Schema.Struct({ kind: Schema.String }), [Schema.Record(Schema.String, Schema.Unknown)]),
+  rules: Schema.Array(
+    Schema.Struct({
+      host: Schema.String,
+      methods: Schema.Array(Schema.String),
+      exact_paths: Schema.optionalKey(Schema.Array(Schema.String)),
+      path_prefixes: Schema.Array(Schema.String),
+    }),
+  ),
+  projection: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
+  repos: Schema.Array(Schema.String),
+  triggers: Schema.Array(Schema.String),
+  has_secret: Schema.Boolean,
+  secret_version: Schema.Number,
+  version: Schema.Number,
+  created_at: Schema.String,
+  updated_at: Schema.String,
+};
+export const DemeterConnector = Schema.Struct(connectorFields);
+export type DemeterConnector = typeof DemeterConnector.Type;
+export const DemeterConnectorList = Schema.Array(DemeterConnector);
+
+/** One connector, with what an OIDC kind's provider must accept (null for a static kind). */
+export const DemeterConnectorView = Schema.Struct({
+  ...connectorFields,
+  trust: Schema.NullOr(Schema.Struct({ issuer: Schema.String, audience: Schema.String, subjects: Schema.Array(Schema.String) })),
+});
+export type DemeterConnectorView = typeof DemeterConnectorView.Type;
+
+/** `POST /connectors/:slug/test`: the checks run in order and stop at the first that fails. */
+export const DemeterConnectorTest = Schema.Struct({
+  ok: Schema.Boolean,
+  checks: Schema.Array(Schema.Struct({ check: Schema.String, ok: Schema.Boolean, error_code: Schema.NullOr(Schema.String), latency_ms: Schema.Number })),
+  repo: Schema.String,
+  hint: Schema.NullOr(Schema.String),
+});
+export type DemeterConnectorTest = typeof DemeterConnectorTest.Type;
 
 export const DemeterInstallStart = Schema.Struct({ authorize_url: Schema.String, state: Schema.String });
 
@@ -179,7 +239,7 @@ export const demeterForbidden = (op: string, code: string): ErisError =>
   precondition(
     "demeter-forbidden",
     `the Demeter API forbade ${op} (HTTP 403, ${code})`,
-    "Sign in with 'eris login' as a human member; GitHub, trigger and template verbs need the admin role.",
+    "Sign in with 'eris login' as a human member; GitHub, trigger, template and connector verbs need the admin role.",
   );
 
 export const demeterRefused = (op: string, status: number, code: string): ErisError =>
@@ -217,4 +277,29 @@ export const demeterLabelUnresolved = (what: string): ErisError =>
     "demeter-label-unresolved",
     `${what}. No trigger was created`,
     "Run 'eris yak discover labels --team <KEY>', then pass a name that matches one label, or the label's id.",
+  );
+
+export const demeterConnectorBusy = (op: string): ErisError =>
+  precondition(
+    "demeter-connector-busy",
+    `the Demeter API is still deleting an earlier secret of this connector, so ${op} did not finish (connector_busy)`,
+    "Run the same command again in half a minute. After a delete the connector is already gone, and only its sealed secret is left to remove.",
+  );
+
+/** What to do about a failed check, by its code. */
+const TEST_FIXES: Readonly<Record<string, string>> = {
+  wif_audience_rejected: "Google rejected the audience. Check that --audience names the provider you created, and that the provider lists no other allowed audience.",
+  wif_token_rejected: "Google did not accept this identity. Check the provider's issuer and its org_id condition against 'eris demeter connectors get <name>'.",
+  sa_impersonation_denied: "Google did not let this identity act as the service account. Run the binding command 'eris demeter connectors get <name>' prints; a new binding takes a few minutes to apply.",
+  connector_secret_missing: "No secret is held. Store one with 'eris demeter connectors rotate-secret <name>'.",
+  ssrf_blocked: "A host or path is one Demeter never reaches. Use a public DNS name over HTTPS.",
+  host_not_allowed: "The connector does not reach that host. Add its exact name.",
+  egress_upstream_failed: "A host did not answer over TLS. Check its name, and that it has a valid public certificate.",
+};
+
+export const demeterConnectorTestFailed = (slug: string, check: string, code: string): ErisError =>
+  precondition(
+    "demeter-connector-test-failed",
+    `connector ${slug} failed its ${check} check (${code})`,
+    TEST_FIXES[code] ?? "Run the test again in a moment. If it keeps failing, report the code.",
   );

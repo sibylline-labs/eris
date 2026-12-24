@@ -127,6 +127,8 @@ export interface BusStore {
     newestSeq(): number;
     /** `session`'s channel frames that are neither handled nor shown, ascending. */
     unshownFrames(session: string): LocalChannelFrame[];
+    /** Count of stored unhandled, unsurfaced waking (`queue` or `steer`) frames per session. */
+    unshownWakeCounts(): ReadonlyMap<string, number>;
     /** Forget `session`'s unhandled channel frames: the hub re-sends those it was not told were acked. */
     dropUnhandledFrames(session: string): void;
     /** The highest handled `c_seq` of `session` with no unhandled frame below it, or null. */

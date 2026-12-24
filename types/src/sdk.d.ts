@@ -64,7 +64,7 @@ import type { PullDeps } from "../plugins/doctrine/pull";
 import type { GateDefaults } from "../plugins/gate";
 import type { GateDeps } from "../plugins/gate/gate";
 import type { Recorded } from "../plugins/gate/record";
-import type { GateMonotoneInput, GateRecordReceiptInput } from "../plugins/gate/sdk-helpers";
+import type { GateMonotoneInput, GateRecordReceiptInput, HumanSignoffHead } from "../plugins/gate/sdk-helpers";
 import type { LoopDefaults } from "../plugins/loop";
 import type { LoopDeps } from "../plugins/loop/deps";
 import type { Launched, LaunchInput } from "../plugins/loop/launch";
@@ -90,14 +90,14 @@ export { YAK_CLUSTERS, YAK_FILING, YAK_RECEIPT, YAK_SUBMISSION } from "../plugin
 export type { DoctrineDefaults, DoctrineDefaultsSource } from "../plugins/doctrine";
 export { doctrinePlugin } from "../plugins/doctrine";
 export type { PullDeps } from "../plugins/doctrine/pull";
-export type { BurdenCrossed, BurdenSurfacesRequest, ChangeImpact, ChangeImpactRequest, GateActorRequest, GateDefaults, GateReviews, GateRows, GateSubcommand, PolicyResolution, PulledTree, PulledTreeRequest, ReceiptLink, ResolvedGateActor, ReviewFreshness, ReviewFreshnessRequest, } from "../plugins/gate";
+export type { BurdenCrossed, BurdenSurfacesRequest, ChangeDoor, ChangeImpact, ChangeImpactRequest, GateActorRequest, GateDefaults, GateReviews, GateRows, GateSubcommand, PolicyResolution, PulledTree, PulledTreeRequest, ReceiptLink, ResolvedGateActor, ReviewFreshness, ReviewFreshnessRequest, } from "../plugins/gate";
 export { gatePlugin, gateRows, linearReviewHandler, parityHandler } from "../plugins/gate";
 export { GateFailure } from "../plugins/gate/failure";
 export type { GateDeps } from "../plugins/gate/gate";
 export type { LinearReviewDeps, LinearReviewIo } from "../plugins/gate/linear-review";
 export type { ParityDelta, ParityDeps, ParityInputMode, ParityMode, ParityRecordResult, ParityReport } from "../plugins/gate/parity";
 export type { EvidenceInput as GateEvidenceInput, Recorded as GateRecorded } from "../plugins/gate/record";
-export type { GateMonotoneInput, GateRecordReceiptInput } from "../plugins/gate/sdk-helpers";
+export type { GateMonotoneInput, GateRecordReceiptInput, HumanSignoffHead } from "../plugins/gate/sdk-helpers";
 export type { GateReviewReport, ReviewMainState } from "../packages/gates-contract/src/index";
 export type { AcpDefaults, AcpPolicyTree } from "../plugins/acp";
 export { acpPlugin } from "../plugins/acp";
@@ -150,8 +150,8 @@ export declare function listGateReceipts(ctx: VerbContext, defaults: GateDefault
     readonly receipts: ReadonlyArray<ListedReceipt>;
     readonly invalid: number;
 }>;
-/** Read the latest passing human-granted receipt for `gate` on `issue`; loads on first call. */
-export declare function gateHumanSignoff(ctx: VerbContext, defaults: GateDefaults, issue: string, gate: string, deps?: GateDeps): Promise<MonotoneSignoff>;
+/** Read the latest passing human-granted receipt for `gate` on `issue`, bound to `head` (or checkout `HEAD` when omitted); loads on first call. */
+export declare function gateHumanSignoff(ctx: VerbContext, defaults: GateDefaults, issue: string, gate: string, deps?: GateDeps, head?: HumanSignoffHead): Promise<MonotoneSignoff>;
 /** Run the monotone surface bar check against `input.base`, optionally verifying `surface-widen` on `input.issue`; loads on first call. */
 export declare function judgeGateMonotone(ctx: VerbContext, defaults: GateDefaults, input: GateMonotoneInput, deps?: GateDeps): Promise<void>;
 /** Read and validate a door-class ladder YAML file, or null when absent; loads on first call. */

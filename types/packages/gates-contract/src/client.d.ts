@@ -18,7 +18,7 @@
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import { GatesBundleSha, type GatesOrgBundle, GatesResolveReply, GatesSettings } from "./bundle";
-import { type LinearClaim, type TRANSITION_STATE_TYPES } from "./linear";
+import { type LinearClaim, TRANSITION_STATE_TYPES } from "./linear";
 import { type ContractFailure, type Outcome } from "./failure";
 export declare const POLICY_PATH = "/v1/gates/policy";
 export declare const SETTINGS_PATH = "/v1/gates/settings";
@@ -64,7 +64,7 @@ export interface GatesEndpointOptions {
 }
 /** The `docs/ERRORS.md` slugs the client returns (`tests/errors-doc.test.ts`). */
 export type GatesClientSlug = "login-url-refused" | "eris-login-required" | "gate-store-forbidden" | "gate-store-unreachable" | "gate-contract-mismatch" | "doctrine-out-of-date" | "doctrine-push-refused" | "doctrine-push-needs-approval" | "doctrine-push-stale" | "doctrine-push-invalid" | "linear-issue-not-found" | "linear-issue-claimed" | "linear-state-not-found" | "linear-rate-limited" | "yak-unresolved" | "asks-store-forbidden" | "asks-store-unreachable" | "asks-contract-mismatch" | "asks-rate-limited" | "mandate-agent-root" | "mandate-widened" | "mandate-out-of-path" | "mandate-expired" | "mandate-not-covered" | "mandate-exhausted" | "mandate-unknown-mandate" | "mandate-revoked" | "mandate-org-mismatch" | "mandate-session-required" | "mandate-act-unsupported" | "mandate-handle-in-receipt" | "mandate-client-supplied" | "mandate-unavailable" | "gate-skip-prose-retired";
-/** The endpoint for `url` and `token`, or `login-url-refused` when the URL would carry the bearer in cleartext. */
+/** The endpoint for `url` and `token`, or `login-url-refused` when the URL would carry the bearer in cleartext or carries userinfo, query, fragment, or control characters. */
 export declare function gatesEndpoint(url: string, token: string, opts?: GatesEndpointOptions): Outcome<GatesEndpoint>;
 /** The policy `scopes` may govern could not be resolved, so no policy is read: never the org default. */
 export declare const scopeUnresolved: (scopes: readonly string[], why: string, fix: string, exit?: ContractFailure["exit"]) => ContractFailure;
@@ -91,7 +91,8 @@ export interface GatesWorkplace {
 /**
  * The parts of `bundle` that may govern work at `at` in place of the org default: `mandated`, then
  * override keys. An issue's project and teams are Linear's to say, so with an issue named every
- * `linear:` key may. Empty: the org default governs.
+ * `linear:` key may; any `srn:` (or unrecognized) scope key cannot be resolved locally and always
+ * governs so 404 fallback fails closed. Empty: the org default governs.
  */
 export declare function governingScopes(bundle: GatesOrgBundle, at: GatesWorkplace): string[];
 /** The policy that governs one change, and how the server chose it (null: a server that resolves no scopes). */
@@ -134,12 +135,14 @@ export type MandateHandle = string & {
 export declare function parseMandateHandle(raw: string): MandateHandle | null;
 /** The dash page that mints a policy-save approval. */
 export declare const GATES_APPROVE_URL = "https://dash.sibylline.group/gates/approve";
+/** A passkey approval handle, plain (`MandateHandle`) or `Redacted`, unwrapped only inside this client. */
+export type ApprovalMandateHandle = MandateHandle | Redacted.Redacted<MandateHandle> | Redacted.Redacted<string>;
 /** What a policy save sends beside the bundle: the base it was edited on, and an approval when the operator has one. */
 export interface PolicySave {
     /** The live bundle the edits were made on; `changed` is taken against it. */
     readonly base: GatesOrgBundle;
     /** Sent as the body's `mandate_handle`; the gateway spends it only on a save it would otherwise refuse as a widening. */
-    readonly mandateHandle?: MandateHandle | undefined;
+    readonly mandateHandle?: ApprovalMandateHandle | undefined;
 }
 /**
  * Save `bundle` as the org's policy (`PUT /v1/gates/policy`, `{ bundle, mandate_handle? }`). Sent once and
@@ -163,7 +166,7 @@ export declare function fetchPolicyHistory(ep: GatesEndpoint): Promise<Outcome<r
 export interface SettingsSave {
     /** The stored version the edit was made on; the gateway refuses the save (409) when a newer one exists. */
     readonly expectedVersion: number;
-    readonly mandateHandle?: MandateHandle | undefined;
+    readonly mandateHandle?: ApprovalMandateHandle | undefined;
 }
 /** The version a settings save made, and how the gateway judged it. */
 export interface SavedSettings {
@@ -222,6 +225,8 @@ export interface ReceiptListingRead {
     readonly mandateActive?: boolean | undefined;
     /** The org's cutover off prose skip authority (ISO UTC), when the gateway names one: an unstamped skip created at or after it grants nothing. */
     readonly proseCutoverAt?: string | undefined;
+    /** Server UTC time parsed from the HTTP `Date` response header (ISO-8601 UTC), `""` when present but malformed, or omitted when no `Date` header was sent. */
+    readonly serverTime?: string | undefined;
 }
 /** Every receipt record on `issue` (`GET /v1/gates/receipts?issue=`), payloads undecoded: `decodePayload` reads each. */
 export declare function listReceipts(ep: GatesEndpoint, issue: string): Promise<Outcome<ReceiptListingRead>>;
@@ -377,6 +382,7 @@ export declare const AskRow: Schema.Struct<{
     readonly binds: Schema.Struct<{
         readonly issue: Schema.String;
         readonly pr: Schema.optionalKey<Schema.Number>;
+        readonly repo: Schema.optionalKey<Schema.String>;
     }>;
 }>;
 export type AskRow = typeof AskRow.Type;
@@ -387,7 +393,13 @@ export interface AskQuery {
     readonly blocking?: boolean | undefined;
     readonly limit?: number | undefined;
 }
-/** The asks matching `q` (`GET /v1/asks?issue=&state=&blocking=&limit=`). */
+/**
+ * The asks matching `q` (`GET /v1/asks?issue=&state=&blocking=&limit=`).
+ *
+ * @pragma:calls
+ *   calls: srn:entrypoint:olympus-gateway/asks
+ *   gated_by: srn:contract:olympus/object/token
+ */
 export declare function listAsks(ep: GatesEndpoint, q: AskQuery): Promise<Outcome<ReadonlyArray<AskRow>>>;
 /** An issue as a loop reads it: its key, state and parent. */
 export interface LinearIssueState {
@@ -436,7 +448,7 @@ export declare function getIssue(ep: GatesEndpoint, key: string): Promise<Outcom
 /**
  * Reserve `key` for a loop, or bind (refresh) the caller's reservation to a session
  * (`POST /v1/linear/issues/{key}/claim`). Another `claimId`'s live claim is `linear-issue-claimed`,
- * naming the holder. One attempt.
+ * naming the holder when its fields decode cleanly and reflect no bearer. One attempt.
  */
 export declare function claimIssue(ep: GatesEndpoint, key: string, req: LinearClaimRequest): Promise<Outcome<ClaimedIssue>>;
 /** Release `claimId`'s claim on `key` (`POST .../release`); a stale id answers `released: false` with its reason. One attempt. */
@@ -450,8 +462,12 @@ export declare function transitionIssue(ep: GatesEndpoint, key: string, to: Line
 /**
  * The issue key yak `id` was filed under, on the same host and bearer: `GET /<v>/yaks/observations/<id>`
  * names its cluster, and `GET /<v>/yaks/clusters/<cluster>` its current issue (a ULID reads `/v1`, a
- * UUID `/v0`). A redirect is never followed. The key comes back as the server wrote it; the caller
- * validates it as it would a typed one.
+ * UUID `/v0`). A redirect is never followed. Both `id`, `cluster_id`, and the returned issue key are
+ * validated fail-closed before follow-up requests or returning to the caller.
+ *
+ * @pragma:calls
+ *   calls: srn:entrypoint:olympus-gateway/yak
+ *   gated_by: srn:contract:olympus/object/token
  */
 export declare function resolveYakIssue(ep: GatesEndpoint, id: string): Promise<Outcome<string>>;
 export {};

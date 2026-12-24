@@ -8,6 +8,7 @@ const r = <const N extends `--${string}`>(name: N, summary: string, valueName?: 
   ({ name, takesValue: true, repeatable: true, summary, ...(valueName ? { valueName } : {}) }) as const;
 const v = <const N extends `--${string}`>(name: N, summary: string, valueName?: string) =>
   ({ name, takesValue: true, summary, ...(valueName ? { valueName } : {}) }) as const;
+const SECRET_HINT = "a secret is read from stdin or a hidden prompt, never from an argument";
 const YES = { name: "--yes", takesValue: false, alias: "-y", summary: "Confirm the change" } as const;
 
 export default definePlugin({
@@ -15,7 +16,7 @@ export default definePlugin({
   rows: {
     demeter: {
       impl: "ts",
-      summary: "Operate Demeter cloud agent runs (connect-github, templates, triggers, run, runs, cancel, attach)",
+      summary: "Operate Demeter cloud agent runs (connect-github, templates, triggers, connectors, run, runs, cancel, attach)",
     },
     "demeter connect-github": { summary: "Bind Demeter GitHub App installations and choose allowed repos" },
     "demeter connect-github status": { summary: "Show every bound installation and its installed and allowed repos", json: true, usage: "[--output json]" },
@@ -78,6 +79,57 @@ export default definePlugin({
     "demeter triggers enable": { summary: "Turn a trigger on", json: true, pos: ["triggerId"], usage: "<triggerId> [--output json]" },
     "demeter triggers disable": { summary: "Turn a trigger off", json: true, pos: ["triggerId"], usage: "<triggerId> [--output json]" },
     "demeter triggers delete": { summary: "Delete a trigger", json: true, flags: [YES], pos: ["triggerId"], usage: "<triggerId> --yes [--output json]" },
+    "demeter connectors": { summary: "Manage the outside services runs may call, and how they sign in to each" },
+    "demeter connectors list": { summary: "List the org's connectors", json: true, usage: "[--output json]" },
+    "demeter connectors get": {
+      summary: "Show a connector, with the trust its provider needs and, for Google Cloud, the commands that set it up",
+      json: true,
+      pos: ["name"],
+      usage: "<name> [--output json]",
+    },
+    "demeter connectors create": {
+      summary: "Add a connector; a static secret is read from stdin or a hidden prompt, never from an argument",
+      json: true,
+      pos: ["name"],
+      extraHint: SECRET_HINT,
+      flags: [
+        v("--auth", "How it signs in (required); gcp-wif and oidc-bearer store no secret", "gcp-wif|oidc-bearer|static-bearer|static-header"),
+        v("--audience", "The audience: the full Google provider resource name for gcp-wif, the API's own value for oidc-bearer", "audience"),
+        v("--service-account", "The Google service account to act as (gcp-wif)", "email"),
+        r("--scope", "A Google OAuth scope to ask for (gcp-wif); the server's defaults when omitted", "url"),
+        v("--ttl-seconds", "The token's lifetime, 30 to 300 (oidc-bearer; 60 by default)", "30-300"),
+        v("--header-name", "The header that carries the secret (static-header)", "name"),
+        r("--host", "An exact public host it may reach (required); every host gets the same methods and paths", "host"),
+        r("--method", "An HTTP method it may use (required)", "GET|HEAD|POST|PUT|PATCH|DELETE"),
+        r("--path-prefix", "A path prefix it may reach; / is every path", "/path"),
+        r("--exact-path", "An exact path it may reach", "/path"),
+        r("--repo", "A repo whose runs may use it", "owner/repo"),
+        b("--all-repos", "Every repo's runs may use it"),
+        r("--trigger", "A kind of run that may use it: manual, or a bus event type", "manual|linear.issue|logfire.alert|gh.issue_comment|gh.pull_request"),
+        b("--all-triggers", "Every kind of run may use it"),
+        r("--env", "A non-secret variable to set in the sandbox", "NAME=value"),
+        v("--kube-cluster", "Write a kubeconfig for this cluster name; its server is --kube-host", "name"),
+        v("--kube-host", "The cluster's host, one of --host; the only --host when omitted", "host"),
+        v("--kube-namespace", "The kubeconfig's default namespace", "name"),
+      ],
+      usage:
+        "<name> --auth gcp-wif|oidc-bearer|static-bearer|static-header --host <host>... --method <METHOD>... (--path-prefix </path> | --exact-path </path>)... (--repo <owner/repo>... | --all-repos) (--trigger <kind>... | --all-triggers) [--audience <audience>] [--service-account <email>] [--scope <url>]... [--ttl-seconds <30-300>] [--header-name <name>] [--env <NAME=value>]... [--kube-cluster <name>] [--kube-host <host>] [--kube-namespace <name>] [--output json]",
+    },
+    "demeter connectors rotate-secret": {
+      summary: "Replace a static connector's secret, read from stdin or a hidden prompt",
+      json: true,
+      pos: ["name"],
+      extraHint: SECRET_HINT,
+      usage: "<name> [--output json]",
+    },
+    "demeter connectors test": {
+      summary: "Sign in as a run would and check each host answers; a failed check exits 3",
+      json: true,
+      pos: ["name"],
+      flags: [v("--repo", "The repo to test as; required when the connector allows every repo", "owner/repo")],
+      usage: "<name> [--repo <owner/repo>] [--output json]",
+    },
+    "demeter connectors delete": { summary: "Delete a connector and its sealed secret", json: true, flags: [YES], pos: ["name"], usage: "<name> --yes [--output json]" },
     "demeter run": {
       summary: "Dispatch a cloud agent run now",
       json: true,

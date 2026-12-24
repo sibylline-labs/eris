@@ -91,6 +91,7 @@ Commands:
   classify  Score one candidate's rubric answers locally and print the verdict
   consult   Print a living doc, or a brief of several, from the Socrates endpoint
   discover  List the commits in this repo since the processed-source cursor
+  dream     Audit the org's Canon and propose entries to retire, demote or fold (an org admin's)
   enrol     Enrol a Linear project in Socrates, or unenrol it (an org admin's)
   evidence  Print one stored evidence fragment, by the id submit printed
   export-review
@@ -253,12 +254,13 @@ export async function runSocrates(args: string[], ctx: VerbContext, deps: Socrat
     ctx.stdout.write(SOCRATES_USAGE);
     return 0;
   }
-  if (g.kind === "unknown") fail(ctx, "socrates-unknown-verb", `unknown socrates command '${g.sub}'`, "use: classify, consult, discover, enrol, evidence, export-review, policy, resolve, settings, status, submit\nrun 'eris socrates --help' for the command list");
+  if (g.kind === "unknown") fail(ctx, "socrates-unknown-verb", `unknown socrates command '${g.sub}'`, "use: classify, consult, discover, dream, enrol, evidence, export-review, policy, resolve, settings, status, submit\nrun 'eris socrates --help' for the command list");
   if (g.sub === "classify") return (await import("./classify")).runClassify(g.rest, ctx, deps);
   if (g.sub === "consult") return (await import("./consult")).runConsult(g.rest, ctx, deps);
   if (g.sub === "export-review") return (await import("./export-review")).runExportReview(g.rest, ctx, deps);
   if (g.sub === "resolve") return (await import("./resolve")).runResolve(g.rest, ctx, deps);
   if (g.sub === "discover") return (await import("./discover")).runDiscover(g.rest, ctx, deps);
+  if (g.sub === "dream") return (await import("./dream")).runDream(g.rest, ctx, deps);
   if (g.sub === "settings") return (await import("./settings")).runSettings(g.rest, ctx, deps);
   if (g.sub === "enrol") return (await import("./settings-panels")).runEnrol(g.rest, ctx, deps);
   if (g.sub === "status") return (await import("./status")).runStatus(g.rest, ctx, deps);

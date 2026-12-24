@@ -18,6 +18,7 @@
  */
 export * from "./active";
 export * from "./bundle";
+export * from "./bundle-versions";
 export * from "./client";
 export * from "./decode";
 export * from "./doctrine";

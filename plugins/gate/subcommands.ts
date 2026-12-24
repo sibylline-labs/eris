@@ -40,7 +40,7 @@ import {
   U_CLASS_CEILING,
   UNLOCK_GATE,
 } from "eris/gates-contract";
-import { fromOutcome, nodeRunner, ok, readArgs, renderFailureBlock, type VerbContext, type VerbHandler } from "../../src/cli/gateway";
+import { nodeRunner, ok, readArgs, renderFailureBlock, type VerbContext, type VerbHandler, withoutBearers } from "../../src/cli/gateway";
 import { GateFailure } from "./failure";
 import { doctrineFileOf, type GateDeps, resolveActorWith } from "./gate";
 import { liveGit } from "./git";
@@ -79,7 +79,13 @@ async function runForGate<A>(eff: Effect.Effect<A, ErisError>): Promise<A> {
   const err = Cause.findErrorOption(exit.cause);
   if (err._tag !== "Some") throw Cause.squash(exit.cause);
   const e = err.value;
-  throw new GateFailure({ slug: String(e.slug), what: e.what, fix: e.fix ?? "", docs: e.docs ?? `docs/ERRORS.md#${String(e.slug)}`, exit: e.exitCode === 2 ? 2 : 3 });
+  throw new GateFailure({
+    slug: String(e.slug),
+    what: e.what,
+    fix: e.fix ?? "",
+    docs: e.docs ?? `docs/ERRORS.md#${String(e.slug)}`,
+    exit: e.exitCode === 1 ? 1 : e.exitCode === 2 ? 2 : 3,
+  });
 }
 
 /** The door-class ladder file as Draft 2020-12 JSON Schema, plus the class grammar and default rungs. */
@@ -128,7 +134,7 @@ export function reviewReportJsonSchema(): Record<string, unknown> {
       statuses: GATE_FINDING_STATUSES,
       verdict_field: "forbidden",
       refutation_endorser:
-        "refuted_by or agreed_by, neither the raiser (raised_by when its own recorded report on the gate carries the same finding row, else reviewer.actor) nor author.actor; the reviewer, a reviewer whose own recorded report on the gate marks it refuted, or a human-grant receipt's actor",
+        "refuted_by or agreed_by, neither the raiser (raised_by when its own independent recorded report on the gate carries the same finding row, else reviewer.actor) nor author.actor; the reviewer, a second independent reviewer whose own recorded report on the gate marks it refuted, a server-stamped direct-root review:endorse MandateStamp on gate-receipt@v3, or (before Mandate/prose cutover) a passing human-grant receipt's actor",
     },
   };
 }
@@ -173,13 +179,15 @@ Print a gate file contract as JSON Schema (Draft 2020-12).
 const MONOTONE_USAGE = `Usage: ${line("gate monotone")}
 
 Compare .claude/surfaces.yml, its vocabularies, its review skills and every
-JSON file the root eris.yaml lists under ratchets: at --base against HEAD.
-Tightening exits 0; widening exits 3 unless --issue has a passing
-human-granted surface-widen receipt naming the widened rows.
+JSON file the root eris.yaml lists under ratchets: at the merge-base of
+--base and HEAD against the working tree (untracked files included).
+Tightening exits 0; widening exits 3 unless all governance edits are committed
+at HEAD and --issue has a passing head-bound human-granted surface-widen
+receipt naming the widened rows.
 
   --base         Base git ref or commit to compare against (required)
   --registry     Repo-relative registry path (default .claude/surfaces.yml)
-  --issue        Issue carrying any human-granted surface-widen receipt
+  --issue        Issue carrying any head-bound human-granted surface-widen receipt
 `;
 
 const CONTRACTS: Record<string, () => Record<string, unknown>> = {
@@ -194,11 +202,18 @@ const checkOfflineTree = (defaults: GateDefaults, deps: GateDeps) =>
   fn("Gate.checkOfflineTree")(function* (ctx: VerbContext, issue?: string) {
     if (defaults.pulled === undefined) return null;
     const req = { ...(deps.cwd !== undefined ? { cwd: deps.cwd } : {}), ...(deps.home !== undefined ? { home: deps.home } : {}), ...(issue !== undefined ? { issue } : {}) };
-    return yield* fromOutcome(yield* Effect.promise(() => defaults.pulled!(ctx, req)));
+    const outcome = yield* Effect.promise(() => defaults.pulled!(ctx, req));
+    return outcome.ok ? outcome.value : yield* Effect.fail(toErisError(outcome.failure));
   });
 
+/** Build-level options for `remediateHandler`. */
+export interface RemediateOptions {
+  /** Runtimes this build can launch; absent leaves `remediate.runtime.default` unchanged. */
+  readonly runtimes?: ReadonlyArray<string> | undefined;
+}
+
 /** `eris gate remediate`, with what the build supplies; `deps` is what a test substitutes. */
-export function remediateHandler(defaults: GateDefaults, launch: LaunchRound, deps: GateDeps = {}): VerbHandler {
+export function remediateHandler(defaults: GateDefaults, launch: LaunchRound, deps: GateDeps = {}, opts: RemediateOptions = {}): VerbHandler {
   const offline = checkOfflineTree(defaults, deps);
   const remediateEff = fn("Gate.remediate")(function* (args: string[], ctx: VerbContext) {
     const a = readArgs(GATE_SUBCOMMAND_ROWS, "gate remediate", args, ctx, { help: REMEDIATE_USAGE });
@@ -224,7 +239,7 @@ export function remediateHandler(defaults: GateDefaults, launch: LaunchRound, de
       trigger: on as RemediateTrigger,
       doctrine: doctrineFileOf(pulled, f["--doctrine"], cwd),
       cwd,
-      git: { runner: nodeRunner, env: ctx.env },
+      git: { runner: nodeRunner, env: withoutBearers(ctx.env) },
       home,
       actor: who.actor,
       actorInfo: who.actorInfo,
@@ -233,6 +248,7 @@ export function remediateHandler(defaults: GateDefaults, launch: LaunchRound, de
       gateDefaults: defaults,
       gateDeps: deps,
       launch,
+      runtimes: opts.runtimes,
     });
     switch (out.kind) {
       case "off":
@@ -244,6 +260,9 @@ export function remediateHandler(defaults: GateDefaults, launch: LaunchRound, de
         return 0;
       case "launched":
         ctx.stdout.write(`remediate\tlaunched\t${out.n}/${out.max}\t${out.session}\t${out.comment}\n`);
+        if (out.fallbackFrom !== undefined) {
+          ctx.stderr.write(`WARN remediate.runtime.default is unset (${out.fallbackFrom}) and this build lacks ${out.fallbackFrom.split("/")[0]}; falling back to ${out.runtime}\n`);
+        }
         ok(`launched remediation round ${out.n}/${out.max} on ${f["--issue"]!} (${out.runtime}, session ${out.session})`, ctx.stderr);
         return 0;
       case "hand-off":
@@ -266,7 +285,7 @@ export function schemaHandler(defaults: GateDefaults = {}, deps: GateDeps = {}):
     if (a === null) return 0;
     yield* offline(ctx);
     const [name = "profiles"] = a.pos;
-    const contract = CONTRACTS[name];
+    const contract = Object.hasOwn(CONTRACTS, name) ? CONTRACTS[name] : undefined;
     if (contract === undefined) return refuseUsage(ctx, `gate schema: no contract '${name}' (profiles, ladder, review-report, surfaces)`, "gate schema");
     ctx.stdout.write(`${JSON.stringify(contract(), null, 2)}\n`);
     return 0;
@@ -282,7 +301,7 @@ export function monotoneHandler(defaults: GateDefaults = {}, deps: GateDeps = {}
     if (a === null) return 0;
     const f = a.flags;
     if (f["--base"] === undefined) return refuseUsage(ctx, "gate monotone: missing --base", "gate monotone");
-    yield* offline(ctx);
+    yield* offline(ctx, f["--issue"]);
     yield* Effect.tryPromise({
       try: () =>
         judgeGateMonotone(
@@ -291,6 +310,7 @@ export function monotoneHandler(defaults: GateDefaults = {}, deps: GateDeps = {}
           {
             base: f["--base"]!,
             registry: f["--registry"] ?? ".claude/surfaces.yml",
+            registryExplicit: f["--registry"] !== undefined,
             ...(f["--issue"] !== undefined ? { issue: f["--issue"] } : {}),
             out: (l) => ctx.stdout.write(`${l}\n`),
             err: (l) => ctx.stderr.write(`${l}\n`),

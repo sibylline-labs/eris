@@ -161,7 +161,7 @@ export declare const DEFAULT_SUBMIT_TIMEOUT_MS = 30000;
  *  state file the caller never sees, and a redaction-caused overflow means
  *  the caller's ORIGINAL text was in bounds until our own scrub pass grew
  *  it past the limit. */
-export type SubmitWarnSlug = "yak-unreachable" | "yak-timeout" | "yak-unauthorized" | "yak-not-entitled" | "yak-payload-too-large" | "yak-transport-error" | "yak-identity-id-too-long" | "yak-redaction-overflow";
+export type SubmitWarnSlug = "yak-unreachable" | "yak-timeout" | "yak-unauthorized" | "yak-not-entitled" | "yak-payload-too-large" | "yak-transport-error" | "yak-identity-id-too-long" | "yak-redaction-overflow" | "login-url-refused";
 export type SubmitMisuseSlug = "yak-summary-too-long" | "yak-body-too-long" | "yak-evidence-too-long" | "yak-repro-too-long" | "yak-repo-too-long" | "yak-repo-hints-too-many" | "yak-payload-invalid";
 /**
  * Local length ceiling for `--repro <command>`. `repro` rides

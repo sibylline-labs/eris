@@ -13,7 +13,7 @@ import { requestBus } from "../plugins/bus/client";
 import { startBus } from "../plugins/bus/daemon";
 import type { BusHandle, StartBusOptions } from "../plugins/bus/daemon";
 import type { LocalReply, LocalRequest } from "../plugins/bus/local-wire";
-import { PRESETS } from "../plugins/bus/subscription-filter";
+import { PRESETS, PRIOR_PRESETS } from "../plugins/bus/subscription-filter";
 import { busEnvelope } from "./helpers/bus-fixtures";
 import { sandbox } from "./helpers/blackbox";
 import type { Sandbox } from "./helpers/blackbox";
@@ -283,11 +283,13 @@ describe("a session moving between machines", () => {
     ]);
   });
 
-  // admits: integration: a session holding `--preset tpm` (as expanded when it subscribed, or as expanded now) is synced to the hub with an empty filter, so the next owner is woken by what the preset drops
+  // admits: integration: a session holding `--preset tpm` or `tpm-intake` (as expanded when it subscribed, or as expanded now) is synced to the hub with that preset, so the next owner is woken by what the preset drops
   it.each([
-    ["the current expansion", PRESETS.tpm],
-    ["an earlier expansion", PRESETS.tpm.slice(0, 2)],
-  ])("syncs preset tpm to the hub for %s, beside an --exclude it cannot apply", async (_label, terms) => {
+    ["tpm", "the current expansion", PRESETS.tpm],
+    ["tpm", "the first earlier expansion", PRIOR_PRESETS.tpm[0]!],
+    ["tpm", "the latest earlier expansion", PRIOR_PRESETS.tpm.at(-1)!],
+    ["tpm-intake", "the current expansion", PRESETS["tpm-intake"]],
+  ] as const)("syncs preset %s to the hub for %s, beside an --exclude it cannot apply", async (preset, _label, terms) => {
     await startDaemon();
     await host();
     for (const term of terms) await subscribe(term);
@@ -295,7 +297,7 @@ describe("a session moving between machines", () => {
     await subscribe(GLOB);
     await hub.until(() => hub.eventSession(S)?.patterns.join() === GLOB, "the pattern");
     const frames = hub.memberFrames.filter((f) => f.t === "event_subscribe").map(({ session: _s, ...f }) => f);
-    expect(frames.at(-1)).toEqual({ t: "event_subscribe", patterns: [GLOB], preset: "tpm", exclude_types: ["gh.check_suite", "gh.workflow_run"], from_now: true });
+    expect(frames.at(-1)).toEqual({ t: "event_subscribe", patterns: [GLOB], preset, exclude_types: ["gh.check_suite", "gh.workflow_run"], from_now: true });
   });
 
   // admits: boundary-io: the argv-to-socket path a mover runs: the state on stdout, and a slug it can tell "not on the bus" by

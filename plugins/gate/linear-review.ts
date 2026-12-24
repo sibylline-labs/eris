@@ -124,7 +124,7 @@ async function commentsOf(io: LinearReviewIo, input: LinearReviewInput): Promise
     "--paginate",
     `repos/${input.repo}/issues/${input.pr}/comments?per_page=100`,
     "--jq",
-    ".[] | {id: (.id|tostring), author: .user.login, body: (.body // \"\"), createdAt: .created_at, updatedAt: .updated_at}",
+    ".[] | {id: (.id|tostring), author: (.user.login // \"\"), authorType: (.user.type // \"\"), body: (.body // \"\"), createdAt: .created_at, updatedAt: .updated_at}",
   ]);
   if (!ok(r)) return ghFailed(`gh could not list the comments on pull request #${input.pr}`, r);
   const out: LinearReviewComment[] = [];
@@ -136,10 +136,25 @@ async function commentsOf(io: LinearReviewIo, input: LinearReviewInput): Promise
     } catch {
       return precondition("gate-linear-review-gh", `gh returned a comment line that is not JSON on pull request #${input.pr}`, "Re-run; check the gh version supports --jq with --paginate.");
     }
-    if (!isRecord(c) || typeof c.id !== "string" || typeof c.author !== "string" || typeof c.body !== "string" || typeof c.createdAt !== "string" || typeof c.updatedAt !== "string") {
+    if (
+      !isRecord(c) ||
+      typeof c.id !== "string" ||
+      typeof c.author !== "string" ||
+      (c.authorType !== undefined && typeof c.authorType !== "string") ||
+      typeof c.body !== "string" ||
+      typeof c.createdAt !== "string" ||
+      typeof c.updatedAt !== "string"
+    ) {
       return precondition("gate-linear-review-gh", `gh returned a comment without id, author, body or timestamps on pull request #${input.pr}`, "Re-run; check the gh version.");
     }
-    out.push({ id: c.id, author: c.author, body: c.body, createdAt: c.createdAt, updatedAt: c.updatedAt });
+    out.push({
+      id: c.id,
+      author: c.author,
+      ...(c.authorType !== undefined ? { authorType: c.authorType } : {}),
+      body: c.body,
+      createdAt: c.createdAt,
+      updatedAt: c.updatedAt,
+    });
   }
   return out;
 }

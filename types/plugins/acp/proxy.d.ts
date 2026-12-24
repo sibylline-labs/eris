@@ -19,7 +19,10 @@
  *    goes back to the agent (choices.ts);
  *  - the worker's quiet marker is taken out of the message and put back at the end, unless the prompt
  *    was a child's error or question report, or a TPM's own text names an audit check that needs the
- *    operator (`QUIET_BREAKERS`).
+ *    operator (`QUIET_BREAKERS`);
+ *  - a TPM's children are watched (stall.ts): while one is owed a report, a quiet turn, or an
+ *    operator's turn that started one, ends on the worker's waiting marker, so the worker keeps listening; past the
+ *    doctrine's deadline the proxy prompts the agent to look at it with `list_agents`.
  *
  * Invariants:
  *  - a line nothing changed is forwarded as it came, so a field the contract does not know survives;
@@ -33,6 +36,9 @@
  *  - a review being posted is finished, and its prompt answered, before the proxy ends, whichever side
  *    closed first: cut off, it would leave a review posted and nobody told;
  *  - the profile only rises within a session;
+ *  - a stall check never runs during a host prompt, and a host prompt that arrives during one waits for it;
+ *  - a stall check ends quiet only when the agent wrote the quiet marker and named none of the late
+ *    children; one that fails or times out is told to the operator by eris itself;
  *  - a doctrine that does not read fails the prompt, not the session: it is read again on the next one.
  */
 import type { Readable } from "node:stream";
@@ -41,10 +47,12 @@ import { ErisError } from "@sibylline-labs/hera/cli";
 import { type AcpRole } from "../../packages/gates-contract/src/index";
 import { type Duplex } from "../../src/cli/gateway";
 import { type SessionContext } from "./context";
-import { type Door } from "./doors";
+import { type Door, type DoorRecordResult } from "./doors";
 import { type PullRef, type ReviewScope } from "./pull-request";
 import type { PublishInput } from "./review";
 import { type Workspace } from "./tpm";
+/** How long `doorLoop` waits for the runtime to finish a door/choice follow-up prompt before cancelling the turn. */
+export declare const DOOR_PROMPT_TIMEOUT_MS: number;
 /** Where a session is recorded for `eris loop` to see (src/runtime/workbench-sessions.ts), and the check that keeps two loops off one issue. */
 export interface ProxyRegistry {
     /** A session opened in `cwd`. */
@@ -81,11 +89,25 @@ export interface ProxyInput {
     readonly signedIn: boolean;
     /** A TPM's repositories and the checkouts outside its folder. */
     readonly workspace: (cwd: string) => Effect.Effect<Workspace>;
-    /** Record `door-signoff` for a door the operator approved; the line to tell the agent. */
-    readonly recordDoor: (door: Door, cwd: string) => Effect.Effect<string>;
+    /** Current git HEAD SHA for `cwd` (or null), snapshotted before showing a door form and verified after. */
+    readonly snapshotHead?: (cwd: string) => Effect.Effect<string | null>;
+    /** Record `door-signoff` for a door the operator approved; structured pass/fail and line to tell the agent. */
+    readonly recordDoor: (door: Door, cwd: string, expectedHead?: string | null) => Effect.Effect<DoorRecordResult>;
     readonly reviewer: ProxyReviewer;
     readonly warn: (line: string) => void;
     readonly registry?: ProxyRegistry;
+    /** A TPM's child deadline and how often it is looked at; absent, the doctrine's `policy.tpm.child_stall_minutes` and `STALL_TICK_MS`. */
+    readonly stall?: {
+        readonly afterMs: number;
+        readonly tickMs: number;
+        readonly checkMs: number;
+    };
+    /** Allowed `https:` hosts (`host` or `host:port`) for Mandate `sign:` URLs in `eris-door:` lines; defaults to `DEFAULT_SIGN_HOSTS`. */
+    readonly signUrlHosts?: ReadonlySet<string> | ReadonlyArray<string> | undefined;
+    /** How long `doorLoop` waits for the runtime to finish a follow-up prompt before cancelling it; absent, `DOOR_PROMPT_TIMEOUT_MS`. */
+    readonly doorPromptTimeoutMs?: number | undefined;
+    /** How long a message the runtime started itself may stay silent before it counts as ended; absent, `UNPROMPTED_IDLE_MS`. */
+    readonly unpromptedIdleMs?: number;
     /** Sees every line each way, as it was sent. */
     readonly trace: (direction: "host>eris" | "eris>runtime" | "runtime>eris" | "eris>host", line: string) => void;
 }

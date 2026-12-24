@@ -7,9 +7,9 @@
  * runtime's `prepare` last) → `claude` on PATH (built-in runtime) → resolve multiplexer (refusing
  * `--multiplexer rex` before any request or claim) → resolve a yak id → the `--stack-on` PR, read
  * with `gh` in `--cwd` → the live-session check over legacy Claude, Rex and every supplied runtime
- * (unless `--force`) → `--force` releases the ledger's prior claim → reserve the claim (unless
- * `--unclaimed` or a claimless slug) → the org's tree, pulled when the claim names a newer bundle →
- * the body of the loop from the policy that governs the issue → the prompt (the build's lines after the `Hand-back:` line) → spawn (in Rex or
+ * (unless `--force`) → one WARN naming the repo bootstrap parts `--cwd` lacks → `--force` releases
+ * the ledger's prior claim → reserve the claim (unless `--unclaimed` or a claimless slug) → the
+ * org's tree, pulled when the claim names a newer bundle → the body of the loop from the policy that governs the issue → the prompt (the build's lines after the `Hand-back:` line) → spawn (in Rex or
  * headless) → bind (persisting Rex coordinates when on Rex) → In Progress → the receipt.
  *
  * Invariants:
@@ -22,7 +22,9 @@
  */
 
 import { randomUUID } from "node:crypto";
+import * as Effect from "effect/Effect";
 import type { GatesEndpoint } from "eris/gates-contract";
+import { missingBootstrap } from "../../src/cli/gateway";
 import { readLoopBody } from "./body";
 import { bindClaim, heldClaim, releaseClaim, type Reserved, reserveClaim, type RexCoords, RUNTIME } from "./claims";
 import { claudeOnPath, liveSessions, spawnClaude } from "./claude";
@@ -44,6 +46,7 @@ import {
 } from "./rex";
 import type { LoopRuntime, LoopRuntimeFlags } from "./runtime";
 import { normaliseStackOn, resolveStackOn, type StackOn } from "./stack";
+import { deriveLoopProfile } from "./profile";
 import { resolveTarget } from "./target";
 import { startIssue } from "./transitions";
 
@@ -164,6 +167,8 @@ export async function launchLoop(run: Run, input: LaunchInput): Promise<Launched
         ),
       );
     }
+  } else if (rt !== null && rt.defaultHeadless === true && multiplexer === "auto") {
+    host = null;
   } else {
     host = await resolveMultiplexer(run, multiplexer);
   }
@@ -177,6 +182,9 @@ export async function launchLoop(run: Run, input: LaunchInput): Promise<Launched
     for (const [, r] of run.runtimes) live.push(...(await r.live(runtimeEnv(run, cwd), issue, only)));
     if (live.length > 0) usage(`${issue} already has a live loop session: ${live.join("; ")}`, "Message it, stop it ('eris loop stop <id>'), or relaunch with --force.");
   }
+  // A warning, never a refusal: the loop that adds the missing parts is launched here too.
+  const missing = await Effect.runPromise(missingBootstrap(cwd));
+  if (missing.length > 0) run.warn(`eris loop: ${cwd} lacks ${missing.join(", ")}; add them before feature loops run there (docs/LOOP.md#repo-bootstrap)`);
   let ep: GatesEndpoint | undefined;
   let reserved: Reserved | undefined;
   if (!unclaimed) {
@@ -194,7 +202,21 @@ export async function launchLoop(run: Run, input: LaunchInput): Promise<Launched
   try {
     const tree = await treeOf(run.defaults, run, { cwd, claimSha: reserved?.bundleSha, issue });
     const body = readLoopBody(tree, slug);
-    const header: ComposePromptInput = { slug, issue, body, context, yak, reportTo, caller, model, claimId, stackOn, ...(root !== cwd ? { repo: cwd, root } : {}) };
+    const derived = await deriveLoopProfile(run, { body, tree, issue, cwd, ep });
+    const header: ComposePromptInput = {
+      slug,
+      issue,
+      body,
+      context,
+      ...(derived !== null ? { profile: derived.line } : {}),
+      yak,
+      reportTo,
+      caller,
+      model,
+      claimId,
+      stackOn,
+      ...(root !== cwd ? { repo: cwd, root } : {}),
+    };
     const prompt = composePrompt(header, run.defaults.promptLines?.({ ...header, cwd }) ?? []);
     const env = run.defaults.launchEnv === undefined ? {} : unwrap(await run.defaults.launchEnv(run.ctx, { issue, slug, cwd, runtime }));
     const mergedEnv = { ...childEnv(run.env, run.scrub), ...env };

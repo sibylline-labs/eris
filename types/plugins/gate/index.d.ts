@@ -103,8 +103,10 @@ export interface BurdenSurfacesRequest {
 /** What a distribution's change-impact reader receives. */
 export interface ChangeImpactRequest {
     readonly cwd: string;
-    /** The ref the change is measured from, at its merge-base with HEAD. */
+    /** The ref the change is measured from, at its merge-base with HEAD (or `headSha` when supplied). */
     readonly base: string;
+    /** Explicit target PR head commit SHA (full 40-hex) when supplied; defaults to checkout HEAD. */
+    readonly headSha?: string | undefined;
     readonly env: Readonly<Record<string, string | undefined>>;
 }
 /** What a change owes by the external doors (public APIs, webhooks, callbacks) it reaches. */
@@ -119,6 +121,20 @@ export interface ChangeImpact {
     readonly refusals: ReadonlyArray<string>;
     /** Replaced or retired targets detected from the diff: each owes `replaces:` (or `replaces: none <reason>`) and `parity` when active. */
     readonly replaces?: ReadonlyArray<string> | undefined;
+    /**
+     * Every external door declared on either side of the change, with what the change does to it; read by
+     * `check --unlock merge` when the registry links doors (`entrypoints:`). Absent: the build reports none.
+     */
+    readonly doors?: ReadonlyArray<ChangeDoor> | undefined;
+}
+/** One external door, as the change since `base` meets it. */
+export interface ChangeDoor {
+    /** The door's graph id, `srn:door:<host-service>/<door>` (or `srn:entrypoint:<host-service>/<door>`). */
+    readonly id: string;
+    /** Set when the door reaches a service owning a changed runtime file: that service and file, one line. */
+    readonly reaches?: string | undefined;
+    /** What the change does to the door's own declaration; absent: nothing. */
+    readonly change?: "added" | "removed" | "changed" | undefined;
 }
 /** Optional permalink noted on stderr after a receipt records. */
 export interface ReceiptLink {
@@ -1078,7 +1094,7 @@ declare const DEFAULT_ROWS: {
             readonly summary: string;
         }];
         readonly pos: readonly ["gate?"];
-        readonly usage: "<gate> --issue <KEY> [--verdict PASS|AMENDED|BLOCKING] [--artifact <path>] [--rubric <name@version>]... [--doctrine <path>] [--impact U0|U1|U2|U3] [--base <ref>] [--authorized <grant>] [--mandate <handle>] [--evidence <text>]... [--log|--test-run|--e2e|--review-report|--screenshot|--video <file>]... [--actor <who>]";
+        readonly usage: "<gate> --issue <KEY> [--verdict PASS|AMENDED|BLOCKING] (--artifact <path> | --review-report <file>...) [--rubric <name@version>]... [--doctrine <path>] [--impact U0|U1|U2|U3] [--base <ref>] [--authorized <grant>] [--mandate <handle>] [--evidence <text>]... [--log|--test-run|--e2e|--screenshot|--video <file>]... [--actor <who>]";
     };
     readonly "gate skip": {
         readonly summary: "Append a SKIPPED gate receipt that names its reason and the grant (human, doctrine, repo, or signed mandate) behind it";
@@ -1276,6 +1292,10 @@ declare const DEFAULT_ROWS: {
             readonly takesValue: true;
             readonly summary: string;
         }, {
+            readonly name: "--ids";
+            readonly takesValue: false;
+            readonly summary: string;
+        }, {
             readonly valueName: string;
             readonly name: "--burden";
             readonly takesValue: true;
@@ -1323,6 +1343,16 @@ declare const DEFAULT_ROWS: {
         } | {
             readonly valueName?: undefined;
             readonly name: "--effort";
+            readonly takesValue: true;
+            readonly summary: string;
+        }, {
+            readonly valueName: string;
+            readonly name: "--repo";
+            readonly takesValue: true;
+            readonly summary: string;
+        } | {
+            readonly valueName?: undefined;
+            readonly name: "--repo";
             readonly takesValue: true;
             readonly summary: string;
         }, {
@@ -1390,7 +1420,7 @@ declare const DEFAULT_ROWS: {
             readonly takesValue: false;
             readonly summary: string;
         }];
-        readonly usage: "--issue <KEY> (--gates <a,b,...> | --profile <name> [--profiles <file>] | --unlock merge|deploy|effect [--base <ref>] [--head-sha <sha>] [--registry <file>] [--target <owner/repo>] [--effect-kind <kind>] [--announce]) [--doctrine <file>] [--ladder <file>] [--expect <comment-id,...>] [--burden <rubric.yaml> --base <ref>] [--base <ref>] [--pr <N>] [--asks] [--dry-run] [--effort low|medium|high|max] [--head-sha <sha>] [--diff-sha256 <sha256>]";
+        readonly usage: "--issue <KEY> (--gates <a,b,...> | --profile <name> [--profiles <file>] | --unlock merge|deploy|effect [--base <ref>] [--repo <owner/repo>] [--head-sha <sha>] [--registry <file>] [--target <owner/repo>] [--effect-kind <kind>] [--announce]) [--doctrine <file>] [--ladder <file>] [--expect <comment-id,...>] [--ids] [--burden <rubric.yaml> --base <ref>] [--base <ref>] [--pr <N>] [--asks] [--dry-run] [--effort low|medium|high|xhigh|max] [--repo <owner/repo>] [--head-sha <sha>] [--diff-sha256 <sha256>]";
     };
     readonly "surface lock": {
         readonly summary: "Stop a surface from unlocking any one-way action: a human write, recorded on the surface's ledger issue";
@@ -1956,7 +1986,7 @@ export declare function gatePlugin(defaults?: GateDefaults): import("../../src/s
             readonly summary: string;
         }];
         readonly pos: readonly ["gate?"];
-        readonly usage: "<gate> --issue <KEY> [--verdict PASS|AMENDED|BLOCKING] [--artifact <path>] [--rubric <name@version>]... [--doctrine <path>] [--impact U0|U1|U2|U3] [--base <ref>] [--authorized <grant>] [--mandate <handle>] [--evidence <text>]... [--log|--test-run|--e2e|--review-report|--screenshot|--video <file>]... [--actor <who>]";
+        readonly usage: "<gate> --issue <KEY> [--verdict PASS|AMENDED|BLOCKING] (--artifact <path> | --review-report <file>...) [--rubric <name@version>]... [--doctrine <path>] [--impact U0|U1|U2|U3] [--base <ref>] [--authorized <grant>] [--mandate <handle>] [--evidence <text>]... [--log|--test-run|--e2e|--screenshot|--video <file>]... [--actor <who>]";
     };
     readonly "gate skip": {
         readonly summary: "Append a SKIPPED gate receipt that names its reason and the grant (human, doctrine, repo, or signed mandate) behind it";
@@ -2154,6 +2184,10 @@ export declare function gatePlugin(defaults?: GateDefaults): import("../../src/s
             readonly takesValue: true;
             readonly summary: string;
         }, {
+            readonly name: "--ids";
+            readonly takesValue: false;
+            readonly summary: string;
+        }, {
             readonly valueName: string;
             readonly name: "--burden";
             readonly takesValue: true;
@@ -2201,6 +2235,16 @@ export declare function gatePlugin(defaults?: GateDefaults): import("../../src/s
         } | {
             readonly valueName?: undefined;
             readonly name: "--effort";
+            readonly takesValue: true;
+            readonly summary: string;
+        }, {
+            readonly valueName: string;
+            readonly name: "--repo";
+            readonly takesValue: true;
+            readonly summary: string;
+        } | {
+            readonly valueName?: undefined;
+            readonly name: "--repo";
             readonly takesValue: true;
             readonly summary: string;
         }, {
@@ -2268,7 +2312,7 @@ export declare function gatePlugin(defaults?: GateDefaults): import("../../src/s
             readonly takesValue: false;
             readonly summary: string;
         }];
-        readonly usage: "--issue <KEY> (--gates <a,b,...> | --profile <name> [--profiles <file>] | --unlock merge|deploy|effect [--base <ref>] [--head-sha <sha>] [--registry <file>] [--target <owner/repo>] [--effect-kind <kind>] [--announce]) [--doctrine <file>] [--ladder <file>] [--expect <comment-id,...>] [--burden <rubric.yaml> --base <ref>] [--base <ref>] [--pr <N>] [--asks] [--dry-run] [--effort low|medium|high|max] [--head-sha <sha>] [--diff-sha256 <sha256>]";
+        readonly usage: "--issue <KEY> (--gates <a,b,...> | --profile <name> [--profiles <file>] | --unlock merge|deploy|effect [--base <ref>] [--repo <owner/repo>] [--head-sha <sha>] [--registry <file>] [--target <owner/repo>] [--effect-kind <kind>] [--announce]) [--doctrine <file>] [--ladder <file>] [--expect <comment-id,...>] [--ids] [--burden <rubric.yaml> --base <ref>] [--base <ref>] [--pr <N>] [--asks] [--dry-run] [--effort low|medium|high|xhigh|max] [--repo <owner/repo>] [--head-sha <sha>] [--diff-sha256 <sha256>]";
     };
     readonly "surface lock": {
         readonly summary: "Stop a surface from unlocking any one-way action: a human write, recorded on the surface's ledger issue";
@@ -2821,7 +2865,7 @@ declare const _default: import("../../src/sdk").ErisPlugin<{
             readonly summary: string;
         }];
         readonly pos: readonly ["gate?"];
-        readonly usage: "<gate> --issue <KEY> [--verdict PASS|AMENDED|BLOCKING] [--artifact <path>] [--rubric <name@version>]... [--doctrine <path>] [--impact U0|U1|U2|U3] [--base <ref>] [--authorized <grant>] [--mandate <handle>] [--evidence <text>]... [--log|--test-run|--e2e|--review-report|--screenshot|--video <file>]... [--actor <who>]";
+        readonly usage: "<gate> --issue <KEY> [--verdict PASS|AMENDED|BLOCKING] (--artifact <path> | --review-report <file>...) [--rubric <name@version>]... [--doctrine <path>] [--impact U0|U1|U2|U3] [--base <ref>] [--authorized <grant>] [--mandate <handle>] [--evidence <text>]... [--log|--test-run|--e2e|--screenshot|--video <file>]... [--actor <who>]";
     };
     readonly "gate skip": {
         readonly summary: "Append a SKIPPED gate receipt that names its reason and the grant (human, doctrine, repo, or signed mandate) behind it";
@@ -3019,6 +3063,10 @@ declare const _default: import("../../src/sdk").ErisPlugin<{
             readonly takesValue: true;
             readonly summary: string;
         }, {
+            readonly name: "--ids";
+            readonly takesValue: false;
+            readonly summary: string;
+        }, {
             readonly valueName: string;
             readonly name: "--burden";
             readonly takesValue: true;
@@ -3066,6 +3114,16 @@ declare const _default: import("../../src/sdk").ErisPlugin<{
         } | {
             readonly valueName?: undefined;
             readonly name: "--effort";
+            readonly takesValue: true;
+            readonly summary: string;
+        }, {
+            readonly valueName: string;
+            readonly name: "--repo";
+            readonly takesValue: true;
+            readonly summary: string;
+        } | {
+            readonly valueName?: undefined;
+            readonly name: "--repo";
             readonly takesValue: true;
             readonly summary: string;
         }, {
@@ -3133,7 +3191,7 @@ declare const _default: import("../../src/sdk").ErisPlugin<{
             readonly takesValue: false;
             readonly summary: string;
         }];
-        readonly usage: "--issue <KEY> (--gates <a,b,...> | --profile <name> [--profiles <file>] | --unlock merge|deploy|effect [--base <ref>] [--head-sha <sha>] [--registry <file>] [--target <owner/repo>] [--effect-kind <kind>] [--announce]) [--doctrine <file>] [--ladder <file>] [--expect <comment-id,...>] [--burden <rubric.yaml> --base <ref>] [--base <ref>] [--pr <N>] [--asks] [--dry-run] [--effort low|medium|high|max] [--head-sha <sha>] [--diff-sha256 <sha256>]";
+        readonly usage: "--issue <KEY> (--gates <a,b,...> | --profile <name> [--profiles <file>] | --unlock merge|deploy|effect [--base <ref>] [--repo <owner/repo>] [--head-sha <sha>] [--registry <file>] [--target <owner/repo>] [--effect-kind <kind>] [--announce]) [--doctrine <file>] [--ladder <file>] [--expect <comment-id,...>] [--ids] [--burden <rubric.yaml> --base <ref>] [--base <ref>] [--pr <N>] [--asks] [--dry-run] [--effort low|medium|high|xhigh|max] [--repo <owner/repo>] [--head-sha <sha>] [--diff-sha256 <sha256>]";
     };
     readonly "surface lock": {
         readonly summary: "Stop a surface from unlocking any one-way action: a human write, recorded on the surface's ledger issue";

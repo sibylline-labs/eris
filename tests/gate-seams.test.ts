@@ -9,10 +9,10 @@
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it, setDefaultTimeout } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { RUNGS, sha256Hex } from "eris/gates-contract";
-import { locateArtifact } from "../plugins/gate/artifact";
+import { locateArtifact, resolveArtifact } from "../plugins/gate/artifact";
 import { liveGit, type Git } from "../plugins/gate/git";
 import {
   CliExit,
@@ -666,7 +666,7 @@ describe("GateDefaults seams", () => {
     });
   }
 
-  // admits: integration: lazy SDK helpers (recordGateReceipt, listGateReceipts, gateHumanSignoff, judgeGateMonotone, readGateLadder) must compose end-to-end with GateDefaults without duplicating engine logic.
+  // admits: integration: lazy SDK helpers (recordGateReceipt, listGateReceipts, gateHumanSignoff, judgeGateMonotone, readGateLadder) must compose end-to-end with GateDefaults without duplicating engine logic and head-bind signoffs.
   it("exposes lazy programmatic gate helpers on eris/sdk", async () => {
     const work = realpathSync(mkdtempSync(join(sandbox, "sdk-helpers-")));
     const note = join(work, "artifact.md");
@@ -693,26 +693,91 @@ describe("GateDefaults seams", () => {
     const listed = await listGateReceipts(ctx, defaults, ISSUE, { home, cwd: work, sleep: async () => {}, jitter: () => 0 });
     expect(listed.receipts.length).toBe(1);
 
-    const signoff = await gateHumanSignoff(ctx, defaults, ISSUE, "surface-widen", { home, cwd: work, sleep: async () => {}, jitter: () => 0 });
-    expect(signoff.why).toBeNull();
-    expect(new TextDecoder().decode(signoff.bytes)).toBe("# ok\n");
+    // Non-git file artifact must fail closed as stale-head in gateHumanSignoff.
+    const fileSignoff = await gateHumanSignoff(ctx, defaults, ISSUE, "surface-widen", { home, cwd: work, sleep: async () => {}, jitter: () => 0 });
+    expect(fileSignoff.why).toContain("stale-head");
 
     const loadedLadder = await readGateLadder(ladder);
     expect(loadedLadder?.classes.U2).toBe(HUMAN_BEFORE);
     expect(await readGateLadder(join(work, "missing.yaml"))).toBeNull();
 
-    // judgeGateMonotone on a clean git repo with no widening passes.
+    // judgeGateMonotone on a clean git repo with no widening passes, and gateHumanSignoff passes on a committed git artifact at HEAD.
     const repo = join(sandbox, "mono-repo");
     mkdirSync(join(repo, ".claude"), { recursive: true });
     git(repo, ["init"]);
+    git(repo, ["remote", "add", "origin", "https://github.com/acme/shop.git"]);
     writeFileSync(join(repo, ".claude", "surfaces.yml"), "surfaces:\n  auth:\n    paths: ['src/auth/**']\n");
-    git(repo, ["add", ".claude/surfaces.yml"]);
+    writeFileSync(join(repo, "widen.md"), "# ok\n");
+    git(repo, ["add", ".claude/surfaces.yml", "widen.md"]);
     git(repo, ["commit", "-m", "base"]);
     const baseSha = git(repo, ["rev-parse", "HEAD"]);
+    git(repo, ["update-ref", "refs/remotes/origin/main", baseSha]);
+    const gitRec = await recordGateReceipt(
+      ctx,
+      defaults,
+      { gate: "surface-widen", issue: ISSUE, verdict: "PASS", artifact: join(repo, "widen.md"), authorized: "Ada asked: widen", evidence: [{ kind: "text", content: "ok" }] },
+      { home, cwd: repo, sleep: async () => {}, jitter: () => 0 },
+    );
+    expect(gitRec.receipt.artifact._tag).toBe("git");
+    const signoff = await gateHumanSignoff(ctx, defaults, ISSUE, "surface-widen", { home, cwd: repo, sleep: async () => {}, jitter: () => 0 }, { headSha: baseSha, base: baseSha });
+    expect(signoff.why).toBeNull();
+    expect(new TextDecoder().decode(signoff.bytes)).toBe("# ok\n");
+
     const monoOut: string[] = [];
     const monoErr: string[] = [];
     await judgeGateMonotone(ctx, defaults, { base: baseSha, registry: ".claude/surfaces.yml", out: (l) => monoOut.push(l), err: (l) => monoErr.push(l) }, { home, cwd: repo });
     expect(monoOut).toEqual([]);
     expect(monoErr.join("\n")).toContain("0 tighter, 0 wider");
+  });
+
+  // admits: boundary-io: resolveArtifact must reject traversing, absolute, backslash, drive-prefixed, and .git paths for git artifacts at entry without reading files outside the repo.
+  it("rejects traversing, absolute, backslash, and .git paths in resolveArtifact for git artifacts", async () => {
+    /** When resolveArtifact passes a.path directly to join(wt.path, path) or join(root, path), a crafted git artifact reads arbitrary files outside the checkout — observed directly on resolveArtifact against a real git repo and outside secret file. */
+    const outside = join(sandbox, "outside-secret.txt");
+    const secretContent = "top-secret-outside-repo\n";
+    writeFileSync(outside, secretContent);
+    const repo = join(sandbox, "artifact-guard-repo");
+    mkdirSync(repo, { recursive: true });
+    git(repo, ["init", "-b", "main"]);
+    git(repo, ["remote", "add", "origin", "https://github.com/acme/widgets.git"]);
+    writeFileSync(join(repo, "ok.md"), "# ok\n");
+    git(repo, ["add", "ok.md"]);
+    git(repo, ["commit", "-m", "base"]);
+    const head = git(repo, ["rev-parse", "HEAD"]);
+    const g = liveGit({ PATH: process.env.PATH, HOME: home, GIT_CEILING_DIRECTORIES: sandbox });
+
+    for (const badPath of ["../outside-secret.txt", "sub/../../outside-secret.txt", outside, "/etc/passwd", "..\\outside-secret.txt", "a\\b", ".git/config", ".GIT/config", "sub/.git/HEAD", "./ok.md", "ok.md/", "", "C:/secret.txt", "ok.md\0x"]) {
+      const res = await resolveArtifact(
+        g,
+        repo,
+        { _tag: "git", repo: "acme/widgets", ref: "main", commit: head, path: badPath, sha256: sha256Hex(secretContent) },
+        ISSUE,
+      );
+      expect(res?.kind, badPath).toBe("unresolved");
+      expect(res?.kind === "unresolved" ? res.why : "", badPath).toContain("invalid git artifact path");
+    }
+
+    // In-repo symlinks pointing outside the checkout (both file and directory symlinks) must not be followed by resolveArtifact.
+    symlinkSync(outside, join(repo, "escape-link.txt"));
+    symlinkSync(sandbox, join(repo, "escape-dir"));
+    for (const linkPath of ["escape-link.txt", "escape-dir/outside-secret.txt"]) {
+      const linkRes = await resolveArtifact(
+        g,
+        repo,
+        { _tag: "git", repo: "acme/widgets", ref: "main", commit: head, path: linkPath, sha256: sha256Hex(secretContent) },
+        ISSUE,
+      );
+      expect(linkRes?.kind, linkPath).toBe("unresolved");
+    }
+
+    // Positive control: a clean repo-relative path resolves its bytes.
+    const okRes = await resolveArtifact(
+      g,
+      repo,
+      { _tag: "git", repo: "acme/widgets", ref: "main", commit: head, path: "ok.md", sha256: sha256Hex("# ok\n") },
+      ISSUE,
+    );
+    expect(okRes?.kind).toBe("bytes");
+    expect(okRes?.kind === "bytes" ? new TextDecoder().decode(okRes.bytes) : "").toBe("# ok\n");
   });
 });

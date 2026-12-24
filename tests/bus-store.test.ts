@@ -570,4 +570,33 @@ describe("channel bindings and frames", () => {
     const schemaAfter = new Database(dbPath).query<{ v: string }, []>("SELECT v FROM meta WHERE k = 'schema'").get()?.v;
     expect(schemaAfter).toBe(schemaBefore);
   });
+
+  // admits: boundary-io: unshownWakeCounts must exclude context frames, surfaced wakes and handled wakes across sessions; SQL predicate semantics over channel_frames are runtime-only
+  it("counts only unhandled unsurfaced waking frames per session", () => {
+    const store = openStore();
+    const OTHER = "ses_other";
+    const otherFrame = (c_seq: number, delivery: "queue" | "steer" | "context"): LocalChannelFrame =>
+      Schema.decodeUnknownSync(LocalChannelFrame)({
+        c_seq,
+        session: OTHER,
+        from: "operator",
+        sent_at: "2026-11-18T01:00:00.000Z",
+        message: { channel: "bus-channel@1", kind: "agent.nudge", to: `session:${OTHER}`, delivery, body: `body ${c_seq}`, reply_to: null },
+      });
+    store.insertChannelFrame(frame(1, "context"), at(1));
+    store.insertChannelFrame(frame(2, "queue"), at(2));
+    store.insertChannelFrame(frame(3, "steer"), at(3));
+    store.insertChannelFrame(otherFrame(10, "queue"), at(4));
+
+    expect(Object.fromEntries(store.unshownWakeCounts())).toEqual({ [SESSION]: 2, [OTHER]: 1 });
+
+    store.markChannelSurfaced(SESSION, 2, at(5));
+    expect(Object.fromEntries(store.unshownWakeCounts())).toEqual({ [SESSION]: 1, [OTHER]: 1 });
+
+    store.markChannelHandled(SESSION, 3, at(6));
+    expect(Object.fromEntries(store.unshownWakeCounts())).toEqual({ [OTHER]: 1 });
+
+    store.dropChannelBinding(OTHER);
+    expect(Object.fromEntries(store.unshownWakeCounts())).toEqual({});
+  });
 });

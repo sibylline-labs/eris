@@ -42,7 +42,7 @@ export declare const PolicyCache: Schema.Struct<{
         readonly auto_resolve: Schema.Boolean;
         readonly reporting: Schema.Literals<readonly ["pulse", "epic_comment", "none"]>;
     }>;
-    readonly contract_version: Schema.Literal<"1.0.0">;
+    readonly contract_version: Schema.Literals<readonly ["1.0.0", "1.1.0"]>;
 }>;
 export type PolicyCache = typeof PolicyCache.Type;
 /** The repo layer and the file it came from. */

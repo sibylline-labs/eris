@@ -161,6 +161,18 @@ describe("parity: starvation sweep", () => {
   });
 });
 
+describe("parity: triage inbox", () => {
+  // admits: integration: a Triage row from a Linear-shaped export reaches C20 through decode-shaped rows -> index -> starvationChecks, alongside the C16 finding on the same row; a clean scope yields none.
+  it("a Triage issue is flagged by C20 even when C16 also flags it, and a clean scope is quiet", () => {
+    const triage = sIssue("T-1", "Triage", "triage", { labels: ["Improvement"] });
+    const waves = [1, 2, 3].map((n) => sIssue(`W-${n}`, "Done", "completed", { title: "x", createdAt: "2026-11-13T00:00:00Z" }));
+    const r = run(legacySnapshot([triage, ...waves]), RETRO_NOW);
+    expect(r.findings.filter((f) => f.ref === "T-1").map((f) => f.id)).toEqual(["starvation-triage-unabsorbed", "triage-inbox-nonzero"]);
+    expect(r.findings.some((f) => f.id === "triage-inbox-nonzero" && f.ref !== "T-1")).toBe(false);
+    expect(run(legacySnapshot(waves), RETRO_NOW).findings.some((f) => f.id === "triage-inbox-nonzero")).toBe(false);
+  });
+});
+
 // --- stale WIP and stranded PRs ---------------------------------------------------------------------
 
 const WIP_NOW = "2026-12-09T12:00:00Z";
@@ -297,6 +309,50 @@ describe("parity: Socrates capture", () => {
       }),
     ]);
     expect(socPairs(r)).toEqual([["A-20", "socrates-capture-silent"]]);
+  });
+
+  // admits: algorithmic: pre-close-out nothing-to-capture matching settles fast captures while keeping already-matched, stale, and standalone launches loud.
+  it("settles a close-out launch with a recent unmatched nothing-to-capture only", () => {
+    const closeout = "## Close-out — org/repo#10 (TPM approve 2026-12-10) · profile tpm-merge\n| socrates | done | socrates-capture: launched · ses_123 |";
+    const r = capture([
+      cIssue("A-30", {
+        comments: [
+          ["2026-12-10T19:00:00Z", "nothing to capture: typo fix only."],
+          ["2026-12-10T19:01:19Z", closeout],
+        ],
+      }),
+      cIssue("A-31", {
+        comments: [
+          ["2026-12-10T19:00:00Z", "nothing to capture: rejected: owning_layer (owned-elsewhere) in src/core/foo.ts."],
+          ["2026-12-10T19:00:30Z", closeout],
+        ],
+      }),
+      cIssue("A-32", {
+        comments: [
+          ["2026-12-10T19:00:00Z", closeout],
+          ["2026-12-10T19:02:00Z", "nothing to capture: first PR settled."],
+          ["2026-12-10T19:05:00Z", closeout.replace("#10", "#11")],
+        ],
+      }),
+      cIssue("A-33", {
+        comments: [
+          ["2026-12-10T18:40:00Z", "nothing to capture: older than grace window."],
+          ["2026-12-10T19:00:00Z", closeout],
+        ],
+      }),
+      cIssue("A-34", {
+        comments: [
+          ["2026-12-10T19:00:00Z", "nothing to capture: prior run."],
+          ["2026-12-10T19:01:00Z", "| socrates | done | socrates-capture: launched · ses_manual |"],
+        ],
+      }),
+    ]);
+    expect(socPairs(r)).toEqual([
+      ["A-31", "socrates-capture-suspect"],
+      ["A-32", "socrates-capture-silent"],
+      ["A-33", "socrates-capture-silent"],
+      ["A-34", "socrates-capture-silent"],
+    ]);
   });
 
   // admits: algorithmic: owned-elsewhere false-rejection detection, keeping a clean nothing-to-capture and a submitted receipt quiet.

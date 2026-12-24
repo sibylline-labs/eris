@@ -193,7 +193,7 @@ describe("eris bus channel", () => {
       expect(event?.params.meta).toEqual({ id: String(seq), type: "linear.issue", action: "update", subject: "linear:issue:ABC-1", actor_trust: "operator" });
       expect(event?.params.content.split("\n")).toEqual([
         "linear.issue update · linear:issue:ABC-1",
-        "actor: operator · at 2026-11-04T10:00:00Z",
+        "actor: trust=operator actor=cbeb2b49-4949-432d-83ac-e03c02c91079 · at 2026-11-04T10:00:00Z",
         "facts: state_type=started",
         `link: ${TRACKER}/acme/issue/ABC-1`,
         `ack when handled: eris bus ack ${seq}`,

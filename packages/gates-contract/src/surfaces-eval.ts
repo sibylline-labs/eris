@@ -14,7 +14,9 @@ import {
   type AuditTtl,
   type ChangeBudget,
   DEFAULT_SEVERITY_FLOOR,
+  expandBracesBounded,
   type Ledger,
+  MAX_SURFACE_GLOB_EXPANSIONS,
   type OneWayUnlock,
   type SeverityFloor,
   type SurfaceEntry,
@@ -75,49 +77,26 @@ export function validateSurfacesYaml(text: string): SurfacesValidationResult {
 /** One line per issue, as the `gate-surfaces-invalid` block names them. */
 export const issuesText = (issues: ReadonlyArray<SurfacesIssue>): string => issues.map((i) => (i.line !== undefined ? `line ${i.line}: ${i.message}` : i.message)).join("; ");
 
-/** Expand brace alternation `{a,b}` (nested braces included); unbalanced braces are literal. */
+/** Expand brace alternation `{a,b}` (nested braces included, capped at `MAX_SURFACE_GLOB_EXPANSIONS`); unbalanced braces are literal. */
 export function expandBraces(pattern: string): string[] {
-  const start = pattern.indexOf("{");
-  if (start === -1) return [pattern];
-  let depth = 0;
-  let end = -1;
-  for (let j = start; j < pattern.length; j++) {
-    if (pattern[j] === "{") depth++;
-    else if (pattern[j] === "}") {
-      depth--;
-      if (depth === 0) {
-        end = j;
-        break;
-      }
-    }
-  }
-  if (end === -1) return [pattern];
-  const parts: string[] = [];
-  depth = 0;
-  let current = "";
-  for (const ch of pattern.slice(start + 1, end)) {
-    if (ch === "{") depth++;
-    else if (ch === "}") depth--;
-    if (ch === "," && depth === 0) {
-      parts.push(current);
-      current = "";
-    } else current += ch;
-  }
-  parts.push(current);
-  return parts.flatMap((part) => expandBraces(`${pattern.slice(0, start)}${part}${pattern.slice(end + 1)}`));
+  return expandBracesBounded(pattern, MAX_SURFACE_GLOB_EXPANSIONS) ?? [pattern];
 }
 
 const REGEX_SPECIAL = /[.*+?^${}()|[\]\\]/g;
 
 /** A brace-expanded v1 surface glob (`*`, `**`, `?`) as an anchored regular expression. */
 export function globToRegex(pattern: string): string {
+  // Collapse redundant consecutive `**` and `**/` runs so adjacent quantifiers cannot backtrack exponentially.
+  const normalized = pattern
+    .replace(/\*{2,}/g, "**")
+    .replace(/(?:^|\/)(?:\*\*\/)+/g, (m) => (m.startsWith("/") ? "/**/" : "**/"));
   let out = "";
   let i = 0;
-  const n = pattern.length;
+  const n = normalized.length;
   while (i < n) {
-    const ch = pattern[i]!;
-    if (pattern.startsWith("**", i) && (i === 0 || pattern[i - 1] === "/")) {
-      if (i + 2 < n && pattern[i + 2] === "/") {
+    const ch = normalized[i]!;
+    if (normalized.startsWith("**", i) && (i === 0 || normalized[i - 1] === "/")) {
+      if (i + 2 < n && normalized[i + 2] === "/") {
         out += "(?:[^/]+/)*";
         i += 3;
         continue;
@@ -128,11 +107,11 @@ export function globToRegex(pattern: string): string {
         continue;
       }
     }
-    if (ch === "/" && pattern.slice(i + 1) === "**") {
+    if (ch === "/" && normalized.slice(i + 1) === "**") {
       out += "(?:/.*)?";
       break;
     }
-    if (pattern.startsWith("**", i)) {
+    if (normalized.startsWith("**", i)) {
       out += ".*";
       i += 2;
     } else if (ch === "*") {
@@ -163,6 +142,7 @@ export interface MatchedSurface {
   readonly audit_ttl?: AuditTtl;
   readonly change_budget?: ChangeBudget;
   readonly ledger?: Ledger;
+  readonly entrypoints?: readonly string[];
 }
 
 /** The surfaces of `registry` that `changedFiles` cross, each with its matched files and the v1 defaults applied. */
@@ -181,6 +161,7 @@ export function matchSurfaces(registry: SurfacesFile, changedFiles: readonly str
       ...(spec.audit_ttl !== undefined ? { audit_ttl: spec.audit_ttl } : {}),
       ...(spec.change_budget !== undefined ? { change_budget: spec.change_budget } : {}),
       ...(spec.ledger !== undefined ? { ledger: spec.ledger } : {}),
+      ...(spec.entrypoints !== undefined ? { entrypoints: spec.entrypoints } : {}),
     });
   }
   return out;

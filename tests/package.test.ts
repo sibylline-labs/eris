@@ -10,7 +10,7 @@
 
 import { describe, expect, it, setDefaultTimeout } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { diffTypes, emitTypes } from "../scripts/emit-types";
 import { checkoutOnly, REPO } from "./helpers/blackbox";
@@ -169,9 +169,17 @@ describe.skipIf(checkoutOnly("npm packs the checkout's package.json; a compiled 
         ].join("\n"),
       );
 
-      const tsc = spawnSync(process.execPath, [join(REPO, "node_modules", "typescript", "bin", "tsc"), "-p", join(dir, "tsconfig.json"), "--listFiles"], { cwd: dir, encoding: "utf8" });
-      const lines = tsc.stdout.split("\n");
-      expect({ status: tsc.status, diagnostics: lines.filter((l) => l.includes("error TS")), stderr: tsc.stderr }).toEqual({ status: 0, diagnostics: [], stderr: "" });
+      // Write stdout to a regular file: capturing large tsc --listFiles output over a pipe can truncate under bun on Linux.
+      const listOut = join(dir, "tsc-files.txt");
+      const outFd = openSync(listOut, "w");
+      let tsc;
+      try {
+        tsc = spawnSync(process.execPath, [join(REPO, "node_modules", "typescript", "bin", "tsc"), "-p", join(dir, "tsconfig.json"), "--listFiles"], { cwd: dir, encoding: "utf8", stdio: ["ignore", outFd, "pipe"] });
+      } finally {
+        closeSync(outFd);
+      }
+      const lines = readFileSync(listOut, "utf8").split("\n");
+      expect({ error: tsc.error?.message, status: tsc.status, diagnostics: lines.filter((l) => l.includes("error TS")), stderr: tsc.stderr }).toEqual({ error: undefined, status: 0, diagnostics: [], stderr: "" });
       // Paired positive control: tsc resolved the emitted declaration, not the raw .ts source.
       expect(lines).toContain(join(nm, "@sibylline-labs", "eris", "types", "src", "sdk.d.ts"));
       expect(lines).not.toContain(join(nm, "@sibylline-labs", "eris", "src", "sdk.ts"));

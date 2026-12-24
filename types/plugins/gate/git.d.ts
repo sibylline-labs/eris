@@ -19,7 +19,10 @@ export interface Git {
         readonly timeoutMs?: number;
     }): Promise<RunResult>;
 }
-/** Git through the SDK's subprocess adapter. */
+/**
+ * Git, and `gh`, through the SDK's subprocess adapter. A child runs without any eris bearer or capability
+ * (`GH_TOKEN` stays); `env` is the verb's own, for what reads it in this process.
+ */
 export declare function liveGit(env: Env): Git;
 /**
  * `g` with each distinct git invocation run once: a later identical call (same argv, `g`'s own env)
@@ -36,7 +39,7 @@ export declare function repoRoot(g: Git, dir?: string): Promise<string | null>;
 export declare function revParse(g: Git, rev: string, dir?: string): Promise<string | null>;
 /** The best common ancestor of `a` and `b`, or null when they share none. */
 export declare function mergeBase(g: Git, dir: string, a: string, b: string): Promise<string | null>;
-/** Every path the working tree changes against `rev` (deletes and both sides of a rename), or null when git failed. */
+/** Every path the working tree changes against `rev` (deletes, both sides of a rename, and submodule gitlink updates), or null when git failed. */
 export declare function changedPaths(g: Git, dir: string, rev: string): Promise<string[] | null>;
 /** Untracked, non-ignored paths relative to `dir` (the toplevel), or null when git failed. */
 export declare function untrackedFiles(g: Git, dir: string): Promise<string[] | null>;
@@ -60,7 +63,7 @@ export type CommitBound = {
     readonly bound: false;
     readonly why: string;
 };
-/** Whether commit `c` is `head`, or an ancestor of `head` with only `NOTE_PREFIX` paths changed since. */
+/** Whether commit `c` is `head`, or an ancestor of `head` with only `NOTE_PREFIX` paths changed since. Both must be full 40-hex SHAs. */
 export declare function commitBoundToHead(g: Git, top: string, c: string, head: string): Promise<CommitBound>;
 /** Single-word POSIX/ANSI-C shell escaping so printed commands copy cleanly even when paths hold spaces or control chars. */
 export declare function shellQuote(s: string): string;

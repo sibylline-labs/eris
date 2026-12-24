@@ -55,14 +55,34 @@ eris yak <issue|suggest|fatal>
   --repo <owner/name>                           optional, repeatable, ≤ 200 chars each,
                                                 ≤ 20 total — see below
   --no-redact                                   skip the secret-scrub pass (loud warning)
-  --vendor                                      file into the vendor's tracker, not your
-                                                workspace — see below
+  --vendor                                      file a report about an eris verb or a
+                                                ~/.eris/harness file into the vendor's
+                                                tracker, not your workspace — see below
 ```
 
 `--vendor` sends the submission with `route: "vendor"`: a report about eris
 itself, which files into the eris project's own tracker instead of the
 caller's workspace. `eris socrates submit --allow-redaction` uses it to report
 each redaction override. The route is not an input to the idempotency key.
+
+`--vendor` is for an obstacle eris owns: an `eris` verb, or a skill, rule, hook
+or agent file under `~/.eris/harness`. It is not for your repo's own tooling,
+even when that tooling is a skill or prompt that sits beside the harness:
+
+| The obstacle | Route |
+|---|---|
+| `eris config pull` errors; a skill under `~/.eris/harness/skills/` names a flag `eris` rejects | `--vendor` |
+| a repo-local skill (a `<repo>-mode` skill in the repo's `.claude/skills/`) names the wrong linter | no flag |
+| a repo prompt template names a slash command the repo never installed | no flag |
+| a repo helper CLI (a `wt` worktree script) puts a directory in the wrong place | no flag |
+
+Before it reads a credential, `eris yak` checks a `--vendor` report names eris:
+the word `eris` must appear in `--summary`, the body, the evidence or `--repro`
+(an `eris` verb, or a path under `~/.eris/`). A report that names none of them
+is refused, exit 1, slug
+[`yak-vendor-unowned`](ERRORS.md#yak-vendor-unowned), and nothing is sent.
+Check where the failing file or binary comes from; if it is eris's, name it in
+the report.
 
 `--body-file -` and `--evidence-file -` are mutually exclusive — there is only
 one stdin. `--body-file -` with no pipe fails immediately (`yak-stdin-is-a-tty`)
@@ -103,16 +123,22 @@ eris login
 That signs in to `https://api.sibylline.group`. For another endpoint that
 offers device login, pass `--url https://yaks.example.com`.
 
-It prints a link and a short code (and opens the link in a browser when stderr
-is a terminal; `--no-browser` skips that). Approve the code there, and the
-token the endpoint mints is written to `~/.eris/yaks.json` with the url beside
-it, so later runs need no `--url`. The file is replaced only after a token
-arrives, via a temp file created `0600` and renamed into place: a denied or
-expired code writes nothing (`login-denied`, `login-expired`, exit 1). Neither
-the device code nor the token is printed; the short code is the one value
-shown, and it is useless without the approval. Without `--url` the url is
-`ERIS_YAKS_URL`, then the file's own `url`, then the default. The CLI follows RFC 8628: it
-polls `/v1/device/token` at the advertised interval and slows down when told to.
+It prints a link and a short code (and opens the link in a browser with a
+minimal allowlisted desktop environment when stderr is a local non-SSH desktop
+terminal; `--no-browser` skips that). Verification links must parse as `https:`
+(or loopback `http:`) with no embedded userinfo, backslashes, or control
+characters; malformed or secret-echoing device-authorization responses are
+refused (`login-refused`, exit 1) before anything is printed or opened. Approve
+the code there, and the token the endpoint mints is written to
+`~/.eris/yaks.json` with the url beside it, so later runs need no `--url`. The
+file is replaced only after a token arrives, via a temp file created `0600` and
+renamed into place: a denied or expired code writes nothing (`login-denied`,
+`login-expired`, exit 1). Neither the device code nor the token is printed
+(error codes and token names returned by the server are bounded and checked for
+live secret echoes before printing); the short code is the one value shown, and
+it is useless without the approval. Without `--url` the url is `ERIS_YAKS_URL`,
+then the file's own `url`, then the default. The CLI follows RFC 8628: it polls
+`/v1/device/token` at the advertised interval and slows down when told to.
 
 The token belongs to whichever org the browser is signed in to when you approve,
 and login says so: `logged in to org <id>: …`. Pass `--org <id>` (the id `eris whoami`

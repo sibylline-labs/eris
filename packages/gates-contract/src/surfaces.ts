@@ -10,6 +10,8 @@ import { described, explained, meant } from "./explain";
 export const SURFACE_NAME = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 export const UNLOCK_GATE = /^[a-z0-9]+(-[a-z0-9]+)*(:[a-z0-9]+(-[a-z0-9]+)*)?$/;
 export const AUDIT_TTL = /^[1-9]\d*[dh]$/;
+/** An external door's graph id: `srn:door:<host-service>/<door>` (or legacy `srn:entrypoint:<host-service>/<door>`). */
+export const ENTRYPOINT_SRN = /^srn:(?:door|entrypoint):[a-z0-9][a-z0-9_.-]*\/[A-Za-z0-9][A-Za-z0-9_.-]*$/;
 /** An issue-tracker key: a project prefix and a number. */
 export const LEDGER_KEY = /^[A-Z][A-Z0-9]*-[0-9]+$/;
 
@@ -51,9 +53,9 @@ const unlockFor = (action: string, what: string) =>
   });
 
 export const OneWayUnlock = Schema.Struct({
-  merge: Schema.optionalKey(Schema.Array(UnlockGate).annotate(unlockFor("merge", "merge a one-way change"))),
-  deploy: Schema.optionalKey(Schema.Array(UnlockGate).annotate(unlockFor("deploy", "deploy a one-way change"))),
-  effect: Schema.optionalKey(Schema.Array(UnlockGate).annotate(unlockFor("effect", "run a one-way side effect"))),
+  merge: Schema.optionalKey(Schema.NonEmptyArray(UnlockGate).annotate(unlockFor("merge", "merge a one-way change"))),
+  deploy: Schema.optionalKey(Schema.NonEmptyArray(UnlockGate).annotate(unlockFor("deploy", "deploy a one-way change"))),
+  effect: Schema.optionalKey(Schema.NonEmptyArray(UnlockGate).annotate(unlockFor("effect", "run a one-way side effect"))),
 });
 export type OneWayUnlock = typeof OneWayUnlock.Type;
 
@@ -64,9 +66,14 @@ const auditTtlExplained = explained({
   lower: "A longer window trusts an older audit.",
   stricter: "less",
 });
-export const AuditTtl = Schema.String.annotate(auditTtlExplained).check(
-  Schema.isPattern(AUDIT_TTL, { expected: "a positive duration in days or hours (e.g. 30d, 720h)" }),
-);
+const isSafeAuditTtl = (ttl: string): boolean => {
+  if (!AUDIT_TTL.test(ttl)) return false;
+  const ms = Number(ttl.slice(0, -1)) * (ttl.endsWith("h") ? 3_600_000 : 86_400_000);
+  return Number.isSafeInteger(ms) && ms > 0;
+};
+export const AuditTtl = Schema.String.annotate(auditTtlExplained)
+  .check(Schema.isPattern(AUDIT_TTL, { expected: "a positive duration in days or hours (e.g. 30d, 720h)" }))
+  .check(Schema.makeFilter(isSafeAuditTtl, { expected: "a duration whose millisecond representation is a safe positive integer" }));
 export type AuditTtl = typeof AuditTtl.Type;
 
 const changeBudgetExplained = explained({
@@ -77,7 +84,7 @@ const changeBudgetExplained = explained({
   stricter: "less",
 });
 export const ChangeBudget = Schema.Number.annotate(changeBudgetExplained).check(
-  Schema.makeFilter((n) => Number.isInteger(n) && n >= 1, { expected: "an integer change_budget >= 1" }),
+  Schema.makeFilter((n) => Number.isSafeInteger(n) && n >= 1, { expected: "a safe integer change_budget >= 1" }),
 );
 export type ChangeBudget = typeof ChangeBudget.Type;
 
@@ -93,8 +100,92 @@ export const Ledger = Schema.String.annotate(ledgerExplained).check(
 );
 export type Ledger = typeof Ledger.Type;
 
+const SAFE_GLOB_CONTROL = /[\u0000-\u001f\u007f]/;
+/** Maximum length of one surface path glob pattern. */
+export const MAX_SURFACE_GLOB_LENGTH = 512;
+/** Maximum brace-expanded alternatives permitted per surface path glob (prevents 2^k expansion blowup). */
+export const MAX_SURFACE_GLOB_EXPANSIONS = 64;
+
+/**
+ * Expand brace alternation `{a,b}` (nested braces included), returning `null` if expansion exceeds
+ * `max` alternatives; unbalanced braces are treated as literal text.
+ */
+export function expandBracesBounded(pattern: string, max = MAX_SURFACE_GLOB_EXPANSIONS): string[] | null {
+  const queue: string[] = [pattern];
+  const out: string[] = [];
+  while (queue.length > 0) {
+    const cur = queue.pop()!;
+    const start = cur.indexOf("{");
+    if (start === -1) {
+      out.push(cur);
+      if (out.length > max) return null;
+      continue;
+    }
+    let depth = 0;
+    let end = -1;
+    for (let j = start; j < cur.length; j++) {
+      if (cur[j] === "{") depth++;
+      else if (cur[j] === "}") {
+        depth--;
+        if (depth === 0) {
+          end = j;
+          break;
+        }
+      }
+    }
+    if (end === -1) {
+      out.push(cur);
+      if (out.length > max) return null;
+      continue;
+    }
+    const parts: string[] = [];
+    depth = 0;
+    let current = "";
+    for (const ch of cur.slice(start + 1, end)) {
+      if (ch === "{") depth++;
+      else if (ch === "}") depth--;
+      if (ch === "," && depth === 0) {
+        parts.push(current);
+        current = "";
+      } else current += ch;
+    }
+    parts.push(current);
+    if (out.length + queue.length + parts.length > max) return null;
+    const prefix = cur.slice(0, start);
+    const suffix = cur.slice(end + 1);
+    for (let k = parts.length - 1; k >= 0; k--) {
+      queue.push(`${prefix}${parts[k]}${suffix}`);
+    }
+  }
+  return out;
+}
+
+/**
+ * Whether `glob` is a positive canonical repo-relative surface glob: non-empty, bounded length
+ * (`<= MAX_SURFACE_GLOB_LENGTH`) and brace expansion (`<= MAX_SURFACE_GLOB_EXPANSIONS`), no `\` or
+ * ASCII control characters, and every brace-expanded pattern has no leading `!` or `/`, no trailing
+ * `/`, and no empty, `.`, or `..` path segment.
+ */
+export function isSafeSurfaceGlob(glob: string): boolean {
+  if (glob.length === 0 || glob.length > MAX_SURFACE_GLOB_LENGTH || glob.includes("\\") || SAFE_GLOB_CONTROL.test(glob)) {
+    return false;
+  }
+  const expanded = expandBracesBounded(glob, MAX_SURFACE_GLOB_EXPANSIONS);
+  if (expanded === null || expanded.length === 0) return false;
+  return expanded.every((e) => {
+    if (e.length === 0 || e.startsWith("!") || e.startsWith("/") || e.endsWith("/")) return false;
+    return e.split("/").every((seg) => seg !== "" && seg !== "." && seg !== "..");
+  });
+}
+
 const globDescribed = described("A repo-relative glob (*, **, ?, {a,b}) matched against changed files.");
-const GlobPattern = Schema.String.annotate(globDescribed).check(Schema.isMinLength(1, { expected: "a non-empty glob pattern" }));
+const GlobPattern = Schema.String.annotate(globDescribed)
+  .check(Schema.isMinLength(1, { expected: "a non-empty glob pattern" }))
+  .check(
+    Schema.makeFilter(isSafeSurfaceGlob, {
+      expected: "a positive repo-relative glob (bounded length/braces, no leading '!' or '/', trailing '/', '\\', control characters, or empty/'.'/'..' segments)",
+    }),
+  );
 
 const pathsExplained = explained({
   summary: "The files that belong to the surface, as repo-relative globs; a file may belong to several surfaces.",
@@ -110,7 +201,16 @@ const classTaxonomyExplained = explained({
   raise: "Pointing at a richer vocabulary checks more known failure shapes.",
   lower: "Without its own vocabulary, only the universal defect classes are checked.",
 });
-const ClassTaxonomy = Schema.String.annotate(classTaxonomyExplained).check(Schema.isMinLength(1, { expected: "a non-empty string" }));
+const CONTROL_CHARS = /[\x00-\x1f\x7f]/;
+
+const isCanonicalRelPath = (p: string): boolean => {
+  if (p.length === 0 || p.startsWith("/") || p.endsWith("/") || p.includes("\\") || CONTROL_CHARS.test(p)) return false;
+  return p.split("/").every((seg) => seg !== "" && seg !== "." && seg !== "..");
+};
+
+const ClassTaxonomy = Schema.String.annotate(classTaxonomyExplained)
+  .check(Schema.isMinLength(1, { expected: "a non-empty string" }))
+  .check(Schema.makeFilter(isCanonicalRelPath, { expected: "a canonical repo-relative path (no leading/trailing '/', './', '//', '..', '\\', or control chars)" }));
 
 const severityFloorExplained = explained({
   summary: "The lowest severity a posture finding must reach to be reported on this surface (default low: everything).",
@@ -133,6 +233,21 @@ const oneWayUnlockExplained = explained({
   lower: "Listing an action, or requiring fewer gates for it, lets the agent pass those doors alone.",
 });
 
+const entrypointDescribed = described("An external door's graph id, srn:door:<host-service>/<door> (or srn:entrypoint:<host-service>/<door>), that the estate graph must declare.");
+const EntrypointRef = Schema.String.annotate(entrypointDescribed).check(
+  Schema.isPattern(ENTRYPOINT_SRN, { expected: "a door id srn:door:<host-service>/<door> or srn:entrypoint:<host-service>/<door>" }),
+);
+
+const entrypointsExplained = explained({
+  summary: "The external doors this surface owns, by graph id; a one-way merge whose change any of them reaches owes this surface's merge bar, and a change that removes or alters one is a one-way door.",
+  protects: "a change behind a sensitive door merging on a lighter bar because none of its files match this surface's paths.",
+  raise: "More doors are linked, so more changes they reach owe this surface's bar.",
+  lower: "Fewer doors are linked, so changes behind the dropped doors no longer owe this surface's bar.",
+});
+const Entrypoints = Schema.NonEmptyArray(EntrypointRef)
+  .annotate(entrypointsExplained)
+  .check(Schema.makeFilter((xs) => new Set(xs).size === xs.length, { expected: "distinct entrypoint ids" }));
+
 const surfaceEntryDescribed = described("One tier-1 surface: the paths it covers and how hard changes to them are gated.");
 export const SurfaceEntry = Schema.Struct({
   paths: Paths,
@@ -143,6 +258,7 @@ export const SurfaceEntry = Schema.Struct({
   audit_ttl: Schema.optionalKey(AuditTtl),
   change_budget: Schema.optionalKey(ChangeBudget),
   ledger: Schema.optionalKey(Ledger),
+  entrypoints: Schema.optionalKey(Entrypoints),
 }).annotate(surfaceEntryDescribed);
 export type SurfaceEntry = typeof SurfaceEntry.Type;
 
@@ -164,6 +280,15 @@ export const SurfacesMap = Schema.Record(Schema.String, SurfaceEntry)
   .check(
     Schema.makeFilter(
       (r) => {
+        const doors = Object.values(r).flatMap((s) => s.entrypoints ?? []);
+        return new Set(doors).size === doors.length;
+      },
+      { expected: "each entrypoint linked by one surface only (a door's reach owes one surface's bar)" },
+    ),
+  )
+  .check(
+    Schema.makeFilter(
+      (r) => {
         const ledgers = Object.values(r).flatMap((s) => (s.ledger === undefined ? [] : [s.ledger]));
         return new Set(ledgers).size === ledgers.length;
       },
@@ -171,8 +296,8 @@ export const SurfacesMap = Schema.Record(Schema.String, SurfaceEntry)
     ),
   );
 
-/** A path inside the skill directory: relative, `/`-separated, no `..` segment. */
-export const SKILL_RELATIVE_PATH = /^(?!\/)(?!.*(?:^|\/)\.\.(?:\/|$))[^\0\\]+$/;
+/** A canonical relative path inside the skill directory: `/`-separated, no leading/trailing `/`, `.`, `..`, `//`, `\`, or ASCII control characters. */
+export const SKILL_RELATIVE_PATH = /^(?:(?!\.\.?(?:\/|$))[^/\\\x00-\x1f\x7f]+)(?:\/(?!\.\.?(?:\/|$))[^/\\\x00-\x1f\x7f]+)*$/;
 
 /** A review skill: `skills/<name>/` is human-edited only, except an addition-only change to its class checklist, which tightens. */
 const checklistExplained = explained({
@@ -183,9 +308,9 @@ const checklistExplained = explained({
 });
 const reviewSkillDescribed = described("One review skill: skills/<name>/ is human-edited only, except new classes appended to its checklist.");
 export const ReviewSkillEntry = Schema.Struct({
-  checklist: Schema.String.annotate(checklistExplained).check(
-    Schema.isPattern(SKILL_RELATIVE_PATH, { expected: "a path inside the skill directory, relative, with no '..' segment" }),
-  ),
+  checklist: Schema.String.annotate(checklistExplained)
+    .check(Schema.isPattern(SKILL_RELATIVE_PATH, { expected: "a canonical relative path inside the skill directory (no leading/trailing '/', './', '//', '..', '\\', or control chars)" }))
+    .check(Schema.makeFilter(isCanonicalRelPath, { expected: "a canonical relative path inside the skill directory (no leading/trailing '/', './', '//', '..', '\\', or control chars)" })),
 }).annotate(reviewSkillDescribed);
 export type ReviewSkillEntry = typeof ReviewSkillEntry.Type;
 

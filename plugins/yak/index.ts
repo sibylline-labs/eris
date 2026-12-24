@@ -40,7 +40,7 @@ const YAK_FLAGS = [
   { name: "--repro", takesValue: true, valueName: "command", summary: "A command that reproduces this, <= 2000 chars, stored with the cluster" },
   { name: "--repo", takesValue: true, repeatable: true, valueName: "owner/name", summary: "A repo this report concerns; derived from the git remote when omitted" },
   { name: "--no-redact", takesValue: false, summary: "Skip the secret-scrub pass (loud warning)" },
-  { name: "--vendor", takesValue: false, summary: "File a report about eris itself into the vendor's tracker, not your workspace" },
+  { name: "--vendor", takesValue: false, summary: "File a report about eris itself (an eris verb or a file under ~/.eris/harness, named in the report) into the vendor's tracker, not your workspace" },
 ] as const;
 
 /** The yak plugin, running `opts.afterLogin` after a successful `eris login`, its verbs extended by `opts.extends`. */

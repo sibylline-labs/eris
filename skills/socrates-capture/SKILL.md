@@ -48,9 +48,9 @@ eris socrates classify --help
 eris socrates classify --title <title> --statement <statement> --source <url> --project <name>
 ```
 
-Answer the help's questions from this candidate's own statement, never one answer set reused
-across candidates, and do what `next:` says. Write the statement first and never reword it to change
-the verdict; if a gate misread it, tell your user and leave it unfiled. Three shapes take no questions:
+Answer the help's questions from this candidate's own statement, never one answer set reused across candidates, and do what `next:` says. State what the system does in `--statement` and put test, file, or NFR citations in `--evidence`.
+`owning_layer=owned-elsewhere` applies only when a separate, pre-existing layer (lockfile, CI/wrangler config, lint rule, unchanged upstream PRD/Canon rule, or a reused SDK primitive) already owns the entire claim — never this PR's own new code, docs, unit tests, newly built primitives, or concrete design refinements made while implementing a PRD.
+Write the statement first and never reword it to change the verdict; if a gate misread it, tell your user and leave it unfiled. Three shapes take no questions:
 
 - A PRD the session wrote or extended files once, never one entry per decision in it:
   `eris socrates classify --kind prd --title <title> --statement <grammar> --source <url> --project <name>`.

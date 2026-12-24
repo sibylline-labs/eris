@@ -13,13 +13,13 @@ const PID = "11111111-1111-4111-8111-111111111111";
 const PAGE = 15;
 const TRACKER = "https://linear.app";
 
-interface Row { key: string; type: string; ageDays: number; completedAgeDays?: number; parent?: string }
+interface Row { key: string; type: string; ageDays: number; completedAgeDays?: number; parent?: string; title?: string; labels?: readonly string[]; comments?: readonly { createdAt: string; body: string }[] }
 
-function gateway(rows: readonly Row[]) {
+function gateway(rows: readonly Row[], projectStatus = "started") {
   const calls: URL[] = [];
   const wire = (r: Row) => ({
     identifier: r.key,
-    title: r.key,
+    title: r.title ?? r.key,
     url: `${TRACKER}/acme/issue/${r.key}`,
     createdAt: new Date(NOW - 400 * DAY).toISOString(),
     updatedAt: new Date(NOW - r.ageDays * DAY).toISOString(),
@@ -27,14 +27,15 @@ function gateway(rows: readonly Row[]) {
     state: { name: r.type, type: r.type },
     project: { id: PID, name: "Big" },
     parent: r.parent === undefined ? null : { identifier: r.parent },
-    labels: { nodes: [], pageInfo: { hasNextPage: false } },
+    labels: { nodes: (r.labels ?? []).map((name) => ({ name })), pageInfo: { hasNextPage: false } },
+    comments: { nodes: r.comments ?? [], pageInfo: { hasNextPage: false } },
   });
   const fetch = (async (input: string | URL | Request) => {
     const url = new URL(String(input));
     calls.push(url);
     const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
     if (url.pathname === "/v1/linear/projects") {
-      return json({ projects: { nodes: [{ id: PID, name: "Big", url: `${TRACKER}/acme/project/big-abc`, status: { type: "started", name: "In Progress" }, labels: { nodes: [], pageInfo: { hasNextPage: false } } }], pageInfo: { hasNextPage: false } } });
+      return json({ projects: { nodes: [{ id: PID, name: "Big", url: `${TRACKER}/acme/project/big-abc`, status: { type: projectStatus, name: projectStatus }, labels: { nodes: [], pageInfo: { hasNextPage: false } } }], pageInfo: { hasNextPage: false } } });
     }
     const excluded = url.searchParams.getAll("exclude_state_type");
     const parent = url.searchParams.get("parent");
@@ -48,11 +49,22 @@ function gateway(rows: readonly Row[]) {
   return { gw: { url: "https://gw.example", token: "t", fetch }, calls };
 }
 
-const read = (rows: readonly Row[]) => {
-  const g = gateway(rows);
+const read = (rows: readonly Row[], projectStatus = "started") => {
+  const g = gateway(rows, projectStatus);
   return readLinearProject(g.gw, PID, { captureDays: 14, nowMs: NOW }).then((leg) => ({ leg, calls: g.calls }));
 };
 const many = (n: number, f: (i: number) => Row): Row[] => Array.from({ length: n }, (_, i) => f(i));
+
+describe("readLinearProject on a Completed project", () => {
+  // admits: a Completed project's recent shipped issues never read, so socrates-capture-missing stays silent on it; observed on the issue keys returned.
+  it("reads the completed issues inside the capture window, and reads nothing for a canceled project", async () => {
+    const rows = [...many(3, (i) => ({ key: `R-${i}`, type: "completed", ageDays: 2 })), ...many(5, (i) => ({ key: `C-${i}`, type: "completed", ageDays: 90 + i }))];
+    const done = await read(rows, "completed");
+    expect(done.leg.ok && done.leg.value.issues.filter((i) => i.key.startsWith("R-")).length).toBe(3);
+    const canceled = await read(rows, "canceled");
+    expect(canceled.leg.ok && canceled.leg.value.issues.length).toBe(0);
+  });
+});
 
 describe("readLinearProject on a project with a long closed history", () => {
   // admits: a project with 700 closed issues failing the whole audit as tpm-audit-truncated; observed on the leg result and on the issue reads that never name a closed state.
@@ -132,5 +144,30 @@ describe("readLinearProject on a project with a long closed history", () => {
     const { leg } = await read(many(650, (i) => ({ key: `T-${i}`, type: "triage", ageDays: 1 + i })));
     expect(leg.ok).toBe(true);
     if (leg.ok) expect(leg.value.issues.length).toBe(650);
+  });
+
+  // admits: an empty open Socrates review Epic's aged Done child (completed before captureDays) dropping out of the snapshot so socrates-epic-ready-to-resolve fires on an unanswered carry-over question; observed on the returned child and its comments plus the parent request query.
+  it("reads completed children with comments for empty open review Epics even past captureDays", async () => {
+    const question = { createdAt: "2026-12-15T08:00:00.000Z", body: "**Socrates** · carried over, not applied. One question before this entry can be applied." };
+    const rows: Row[] = [
+      { key: "E-1", type: "backlog", ageDays: 1, title: "Socrates review · Dec-15 · carried over", labels: ["Harmonize"] },
+      { key: "C-OLD", type: "completed", ageDays: 0, completedAgeDays: 30, parent: "E-1", labels: ["Load-Bearing Decision"], comments: [question] },
+      { key: "E-2", type: "backlog", ageDays: 1, title: "Socrates review · Dec-15" },
+      { key: "C-STALE", type: "completed", ageDays: 60, completedAgeDays: 60, parent: "E-2", labels: ["Load-Bearing Decision"], comments: [question] },
+      { key: "P-EMPTY", type: "backlog", ageDays: 1, title: "Regular empty parent" },
+      { key: "P-DONE", type: "completed", ageDays: 60, completedAgeDays: 60, parent: "P-EMPTY" },
+    ];
+    const { leg, calls } = await read(rows);
+    expect(leg.ok).toBe(true);
+    if (!leg.ok) return;
+    const byKey = new Map(leg.value.issues.map((i) => [i.key, i]));
+    expect(byKey.get("C-OLD")?.comments).toHaveLength(1);
+    expect(byKey.get("C-STALE")?.comments).toHaveLength(1);
+    expect(byKey.has("P-DONE")).toBe(false);
+    const parentCalls = calls.filter((c) => c.pathname === "/v1/linear/issues" && c.searchParams.has("parent"));
+    expect(parentCalls.map((u) => [u.searchParams.get("parent"), u.searchParams.get("include")]).sort()).toEqual([
+      ["E-1", "description,relations,comments"],
+      ["E-2", "description,relations,comments"],
+    ]);
   });
 });

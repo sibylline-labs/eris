@@ -33,6 +33,7 @@ describe("scan", () => {
     ["the contact domain outside the contact files", "docs/a.md", `mail security@${ORG}.group`, "private-org"],
     ["another host on the contact domain outside the contact files", "src/a.ts", `https://admin.${ORG}.group`, "private-org"],
     ["a host that only ends in the public endpoint's name", "src/a.ts", `https://evilapi.${ORG}.group`, "private-org"],
+    ["an unlisted host written with escaped dots in a regex literal", "src/a.ts", `/^https:\\/\\/admin\\.${ORG}\\.group$/`, "private-org"],
     ["a host that only ends in the public docs or MCP host name", "docs/a.md", `https://evildocs.${ORG}.group https://evilmcp.${ORG}.group`, "private-org"],
     ["a personal email", "README.md", `ask ${"dan" + "@"}corp.io`, "email"],
     ["a tracker label", "src/a.ts", `// fixed in ${"QR" + "X"}-1100`, "tracker-label"],
@@ -65,6 +66,7 @@ describe("scan", () => {
     ["the security address in SECURITY.md", "SECURITY.md", `Email security@${ORG}.group.`],
     ["the support address in CONTRIBUTING.md", "CONTRIBUTING.md", `Write to support@${ORG}.group.`],
     ["the hosted install steps and support address in the eris-yaks skill", "skills/eris-yaks/SKILL.md", `https://yak.${ORG}.group/install.md · support@${ORG}.group`],
+    ["a public host written with escaped dots in a regex literal", "src/a.ts", `/^https:\\/\\/dash\\.${ORG}\\.group\\//`],
     ["the public Yaks endpoint, eris's default URL, in source", "plugins/yak/yak-identity.ts", `"https://api.${ORG}.group"`],
     ["the public dash, a fix line's approval page, in source", "packages/gates-contract/src/client.ts", `"https://dash.${ORG}.group/gates/approve"`],
     ["the public docs site in docs", "docs/README.md", `https://docs.${ORG}.group/eris/`],
@@ -74,12 +76,26 @@ describe("scan", () => {
     ["a package-manager pin", "package.json", '"packageManager": "bun@1.4.4"'],
     ["output-contract sections and a cut field", "src/a.ts", "// docs/OUTPUT-CONTRACT.md §4 and §3.1; cut -d' ' -f1"],
     ["a sha256 digest", "tests/a.ts", "a".repeat(32) + "0".repeat(32)],
-    ["hyphenated standard names and the placeholder tracker label", "docs/a.md", "UTF-8, SHA-256, RFC-6761 and ABC-123"],
+    ["hyphenated standard names and the placeholder tracker label", "docs/a.md", "UTF-8, SHA-256, RFC-6761, ABC-123 and PR-999"],
     ["public GateRung enum values in the doctrine contract and docs", "packages/gates-contract/src/doctrine.ts", `export const GATE_RUNGS = ["${"R" + "0"}", "${"R" + "1"}", "${"R" + "2"}"] as const;`],
     ["public GateRung enum values in DOCTRINE.md", "docs/DOCTRINE.md", `Autonomy rungs: \`${"R" + "0"}\`, \`${"R" + "1"}\`, \`${"R" + "2"}\`.`],
   ])("passes %s", (_name, path, text) => {
     /** When the gate flags public text, CI goes red on a clean tree and the allowlist gets widened blindly — observed at scan(). */
     expect(scan(path, text)).toEqual([]);
+  });
+
+  // admits: algorithmic: verifies range-bounded ES256 JWS header decoding in scrub-check allows MandateStamp attestations in .gates/receipts/*.json while still rejecting non-ES256 JWTs, sibling token fields on the same line, and JWS literals outside .gates/receipts/*.json.
+  it("allows ES256 MandateStamp JWS attestations only in .gates/receipts/*.json while still flagging other JWTs and private PR refs", () => {
+    /** When the receipt JWS allowlist widens past ES256 attestation fields in .gates/receipts/*.json or stops flagging private PR references, leaked tokens or private PR refs ship green — observed at scan(). */
+    const b64u = (obj: unknown) => Buffer.from(JSON.stringify(obj)).toString("base64url");
+    const es256Jws = `${b64u({ alg: "ES256", typ: "JWT", kid: "v1" })}.${b64u({ iss: "https://api.example", scope: "mandate:gate:record" })}.${"a".repeat(86)}`;
+    const hs256Jws = `${b64u({ alg: "HS256", typ: "JWT", kid: "v1" })}.${b64u({ sub: "user" })}.${"b".repeat(43)}`;
+
+    expect(scan(".gates/receipts/PR-999.json", JSON.stringify({ issue: "PR-999", mandate: { attestation: es256Jws } }))).toEqual([]);
+    expect(rules(".gates/receipts/PR-999.json", JSON.stringify({ mandate: { attestation: hs256Jws } }))).toContain("token-shaped");
+    expect(rules(".gates/receipts/PR-999.json", JSON.stringify({ mandate: { attestation: es256Jws }, token: es256Jws }))).toContain("token-shaped");
+    expect(rules("src/a.ts", JSON.stringify({ attestation: es256Jws }))).toContain("token-shaped");
+    expect(rules("docs/a.md", `see ${"PR " + "#"}352`)).toContain("private-pr");
   });
 
   it("passes a full SHA this repo resolves (its own commit, or a workflow's action pin)", () => {

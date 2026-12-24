@@ -6,8 +6,8 @@
  */
 
 import { createHash } from "node:crypto";
-import { CLASS_HEADING, classIds } from "./review-report";
-import { DEFAULT_AUDIT_TTL, DEFAULT_CHANGE_BUDGET, DEFAULT_SEVERITY_FLOOR, SEVERITY_FLOORS, type SurfaceEntry, type SurfacesFile, UNLOCK_ACTIONS } from "./surfaces";
+import { CLASS_HEADING, classIds, effortMeets, GATE_REVIEW_EFFORTS, type GateReviewEffort, scanOutsideFences } from "./review-report";
+import { AUDIT_TTL, DEFAULT_AUDIT_TTL, DEFAULT_CHANGE_BUDGET, DEFAULT_SEVERITY_FLOOR, SEVERITY_FLOORS, type SurfaceEntry, type SurfacesFile, UNLOCK_ACTIONS } from "./surfaces";
 import { classifyRatchets, type RatchetSide } from "./ratchet";
 import { vocabularyPath } from "./surfaces-eval";
 
@@ -52,8 +52,8 @@ export function contentTag(f: FileState | Uint8Array): string {
   return contentTag(new TextEncoder().encode(f.text));
 }
 
-/** The effort qualifiers of an unlock gate, weakest first. */
-export const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
+/** The effort qualifiers of an unlock gate, weakest first (shared with `GATE_REVIEW_EFFORTS` and `ROUTING_EFFORTS`). */
+export const EFFORTS = GATE_REVIEW_EFFORTS;
 
 const ABSENT: FileState = { kind: "absent" };
 
@@ -73,9 +73,18 @@ export function neededPaths(reg: SurfacesFile | null): string[] {
   return [...new Set([...vocab, ...lists])];
 }
 
-const ttlHours = (ttl: string): number => Number(ttl.slice(0, -1)) * (ttl.endsWith("d") ? 24 : 1);
+const ttlHours = (ttl: string): number => {
+  if (!AUDIT_TTL.test(ttl)) return NaN;
+  const ms = Number(ttl.slice(0, -1)) * (ttl.endsWith("d") ? 86_400_000 : 3_600_000);
+  return Number.isSafeInteger(ms) && ms > 0 ? ms / 3_600_000 : NaN;
+};
 
-const cmp = (base: number, head: number, lowerIsTighter: boolean): MonotoneVerdict => (base === head ? "same" : head < base === lowerIsTighter ? "tighter" : "wider");
+const validBudget = (b: number): number => (Number.isSafeInteger(b) && b >= 1 ? b : NaN);
+
+const cmp = (base: number, head: number, lowerIsTighter: boolean): MonotoneVerdict => {
+  if (!Number.isFinite(base) || !Number.isFinite(head)) return "wider";
+  return base === head ? "same" : head < base === lowerIsTighter ? "tighter" : "wider";
+};
 
 const shown = (v: string | number | undefined, dflt: string | number): string => (v === undefined ? `${dflt} (default)` : String(v));
 
@@ -86,17 +95,14 @@ function splitGate(token: string): { name: string; q: string | undefined } {
   return i === -1 ? { name: token, q: undefined } : { name: token.slice(0, i), q: token.slice(i + 1) };
 }
 
-const effortRank = (q: string | undefined): number => (q === undefined ? -1 : (EFFORTS as readonly string[]).indexOf(q));
-
 /** Head keeps a base gate: the same token, or the same gate at an effort no lower. */
 function gateKept(base: string, head: readonly string[]): boolean {
   if (head.includes(base)) return true;
   const b = splitGate(base);
-  const rb = effortRank(b.q);
-  if (rb < 0) return false;
+  if (b.q === undefined) return false;
   return head.some((t) => {
     const h = splitGate(t);
-    return h.name === b.name && effortRank(h.q) >= rb;
+    return h.name === b.name && h.q !== undefined && effortMeets(h.q as GateReviewEffort, b.q as GateReviewEffort);
   });
 }
 
@@ -128,11 +134,14 @@ export function classifySurface(name: string, base: SurfaceEntry, head: SurfaceE
   const ttlB = base.audit_ttl ?? DEFAULT_AUDIT_TTL;
   const ttlH = head.audit_ttl ?? DEFAULT_AUDIT_TTL;
   rows.push(at("audit_ttl", cmp(ttlHours(ttlB), ttlHours(ttlH), true), `${shown(base.audit_ttl, DEFAULT_AUDIT_TTL)} -> ${shown(head.audit_ttl, DEFAULT_AUDIT_TTL)}`));
-  const budB = base.change_budget ?? DEFAULT_CHANGE_BUDGET;
-  const budH = head.change_budget ?? DEFAULT_CHANGE_BUDGET;
+  const budB = validBudget(base.change_budget ?? DEFAULT_CHANGE_BUDGET);
+  const budH = validBudget(head.change_budget ?? DEFAULT_CHANGE_BUDGET);
   rows.push(at("change_budget", cmp(budB, budH, true), `${shown(base.change_budget, DEFAULT_CHANGE_BUDGET)} -> ${shown(head.change_budget, DEFAULT_CHANGE_BUDGET)}`));
   // SEVERITY_FLOORS runs critical..low, so a larger index is a lower floor, which grades more findings.
-  const rank = (s: string): number => (SEVERITY_FLOORS as readonly string[]).indexOf(s);
+  const rank = (s: string): number => {
+    const idx = (SEVERITY_FLOORS as readonly string[]).indexOf(s);
+    return idx < 0 ? NaN : idx;
+  };
   const sevB = rank(base.severity_floor ?? DEFAULT_SEVERITY_FLOOR);
   const sevH = rank(head.severity_floor ?? DEFAULT_SEVERITY_FLOOR);
   rows.push(at("severity_floor", cmp(sevB, sevH, false), `${shown(base.severity_floor, DEFAULT_SEVERITY_FLOOR)} -> ${shown(head.severity_floor, DEFAULT_SEVERITY_FLOOR)}`));
@@ -142,18 +151,18 @@ export function classifySurface(name: string, base: SurfaceEntry, head: SurfaceE
   const lB = base.ledger ?? "none";
   const lH = head.ledger ?? "none";
   rows.push(at("ledger", lB === lH ? "same" : "wider", lB === lH ? lB : `${lB} -> ${lH}`));
+  // A linked door owes the surface's bar to the changes it reaches: a link added tightens, one removed widens.
+  rows.push(setDim("surface", name, "entrypoints", base.entrypoints ?? [], head.entrypoints ?? []));
   return rows;
 }
 
-/** The `#` and `##` heading lines outside fenced blocks: in an appended tail each must open a class. */
-function topHeadings(markdown: string): string[] {
-  const out: string[] = [];
-  let fenced = false;
-  for (const line of markdown.split("\n")) {
-    if (/^(```|~~~)/.test(line)) fenced = !fenced;
-    else if (!fenced && /^#{1,2}(?:[ \t]|$)/.test(line)) out.push(line);
-  }
-  return out;
+/** The `#` / `##` (ATX and Setext) heading lines outside CommonMark fenced blocks, plus whether a fence remained unclosed. */
+function topHeadings(markdown: string): { readonly headings: string[]; readonly unclosed: boolean } {
+  const scan = scanOutsideFences(markdown);
+  return {
+    headings: [...scan.outside.filter((line) => /^ {0,3}#{1,2}(?:[ \t]|$)/.test(line)), ...scan.setextHeadings],
+    unclosed: scan.unclosed,
+  };
 }
 
 const normalise = (t: string): string => t.replace(/\r\n/g, "\n").replace(/\n+$/, "");
@@ -162,18 +171,31 @@ const normalise = (t: string): string => t.replace(/\r\n/g, "\n").replace(/\n+$/
 export function classifyClasses(base: FileState, head: FileState): { verdict: MonotoneVerdict; detail: string } {
   const wide = (why: string) => ({ verdict: "wider" as const, detail: `${why} (head ${contentTag(head)})` });
   if (base.kind === "symlink" || head.kind === "symlink") return wide("a symlink (its target is not compared)");
-  if (base.kind === "absent") return head.kind === "absent" ? { verdict: "same", detail: "absent" } : { verdict: "tighter", detail: `added (${classIds(normalise(head.text)).join(",") || "no classes"})` };
+  if (base.kind === "absent") {
+    if (head.kind === "absent") return { verdict: "same", detail: "absent" };
+    const normHead = normalise(head.text);
+    if (scanOutsideFences(normHead).unclosed) return wide("unclosed fenced block");
+    const ids = classIds(normHead);
+    const dup = ids.filter((id, i) => ids.indexOf(id) !== i);
+    if (dup.length > 0) return wide(`duplicate class ${[...new Set(dup)].join(",")}`);
+    return { verdict: "tighter", detail: `added (${ids.join(",") || "no classes"})` };
+  }
   if (head.kind === "absent") return wide("deleted");
   const b = normalise(base.text);
   const h = normalise(head.text);
   if (b === h) return { verdict: "same", detail: "unchanged" };
   if (b !== "" && !h.startsWith(`${b}\n`)) return wide("base text changed (not addition-only)");
+  if (b !== "" && scanOutsideFences(b).unclosed) return wide("base ends with an unclosed fenced block");
   const tail = (b === "" ? h : h.slice(b.length + 1)).replace(/^\n+/, "");
-  if (!CLASS_HEADING.test(tail.split("\n", 1)[0] ?? "") || topHeadings(tail).some((l) => !CLASS_HEADING.test(l))) return wide("text added outside a new class section");
+  const tailScan = topHeadings(tail);
+  if (tailScan.unclosed) return wide("unclosed fenced block in appended tail");
+  if (!CLASS_HEADING.test(tail.split("\n", 1)[0] ?? "") || tailScan.headings.some((l) => !CLASS_HEADING.test(l))) return wide("text added outside a new class section");
   const all = classIds(h);
   const dup = all.filter((id, i) => all.indexOf(id) !== i);
   if (dup.length > 0) return wide(`duplicate class ${[...new Set(dup)].join(",")}`);
-  return { verdict: "tighter", detail: `classes added ${classIds(tail).join(",")}` };
+  const addedIds = classIds(tail);
+  if (addedIds.length === 0) return wide("no class added");
+  return { verdict: "tighter", detail: `classes added ${addedIds.join(",")}` };
 }
 
 const NO_RATCHETS: RatchetSide = { declared: [], files: new Map() };
@@ -190,8 +212,8 @@ export function classifyMonotone(base: MonotoneSide, head: MonotoneSide, changed
   const hS = head.registry?.surfaces ?? {};
   if (base.registry !== null && head.registry === null) rows.push({ scope: "surface", subject: "*", field: "registry", verdict: "wider", detail: "the registry was deleted" });
   for (const name of [...new Set([...Object.keys(bS), ...Object.keys(hS)])].sort()) {
-    const b = bS[name];
-    const h = hS[name];
+    const b = Object.hasOwn(bS, name) ? bS[name] : undefined;
+    const h = Object.hasOwn(hS, name) ? hS[name] : undefined;
     if (b !== undefined && h !== undefined) rows.push(...classifySurface(name, b, h));
     else rows.push({ scope: "surface", subject: name, field: "surface", verdict: b === undefined ? "tighter" : "wider", detail: b === undefined ? "added" : "removed" });
   }
@@ -202,8 +224,8 @@ export function classifyMonotone(base: MonotoneSide, head: MonotoneSide, changed
   const bR = base.registry?.review_skills ?? {};
   const hR = head.registry?.review_skills ?? {};
   for (const name of [...new Set([...Object.keys(bR), ...Object.keys(hR)])].sort()) {
-    const b = bR[name];
-    const h = hR[name];
+    const b = Object.hasOwn(bR, name) ? bR[name] : undefined;
+    const h = Object.hasOwn(hR, name) ? hR[name] : undefined;
     const at = (field: string, verdict: MonotoneVerdict, detail: string): Dim => ({ scope: "review-skill", subject: name, field, verdict, detail });
     const dir = skillDir(name);
     if (b === undefined) rows.push(at("entry", "tighter", "registered"));

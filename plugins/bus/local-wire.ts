@@ -185,8 +185,20 @@ export type LocalHubTerminal = typeof LocalHubTerminal.Type;
 /** One attached session and the patterns it holds, as `status` reports it. */
 export const LocalSessionStatus = Schema.Struct({ pid: PositiveId, session_key: OptionalKey, patterns: Schema.Array(Pattern) });
 
+/** How many items remain or wait (zero or more). */
+const Remainder = Schema.Number.check(Schema.isInt(), Schema.isBetween({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER }));
+
 /** One live channel binding, as `status` reports it. */
-export const LocalChannelBindingStatus = Schema.Struct({ session: BusSessionId, runtime: Schema.Literals(BUS_SESSION_RUNTIMES) });
+export const LocalChannelBindingStatus = Schema.Struct({
+  session: BusSessionId,
+  runtime: Schema.Literals(BUS_SESSION_RUNTIMES),
+  /** Push target PID, or null when the binding records none (e.g. a Claude Code session); absent from an older daemon. */
+  pid: Schema.optionalKey(Schema.NullOr(PositiveId)),
+  /** Whether a live local push connection currently serves this binding; absent from an older daemon. */
+  push_live: Schema.optionalKey(Schema.Boolean),
+  /** Count of stored unhandled, unsurfaced waking (`queue` or `steer`) frames; absent from an older daemon. */
+  unshown_wakes: Schema.optionalKey(Remainder),
+});
 
 /** Where a session stands between this machine and another: delivered here, held while it moves, or held elsewhere. */
 export const LocalHandoffState = Schema.Literals(["local", "paused", "away"]);
@@ -237,9 +249,6 @@ export const LocalRoster = Schema.Struct({
   sessions: Schema.NullOr(Schema.Array(LocalRosterEntry).check(Schema.isMaxLength(BUS_ROSTER_MAX))),
 });
 export type LocalRoster = typeof LocalRoster.Type;
-
-/** How many unhandled events lie beyond a `pending` reply's list: zero or more. */
-const Remainder = Schema.Number.check(Schema.isInt(), Schema.isBetween({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER }));
 
 export const LocalReply = Schema.Union([
   Schema.Struct({ op: Schema.Literal("attached"), pid: PositiveId, session_key: OptionalKey }),

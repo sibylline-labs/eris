@@ -30,30 +30,94 @@ const ABSENT: RatchetFile = { kind: "absent" };
 
 type Json = null | boolean | number | string | Json[] | { [k: string]: Json };
 
-const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
-const isStringArray = (v: unknown): v is string[] => Array.isArray(v) && v.every((m) => typeof m === "string");
+const isObject = (v: unknown): v is Record<string, unknown> => {
+  if (typeof v !== "object" || v === null || Array.isArray(v)) return false;
+  const proto = Object.getPrototypeOf(v);
+  return proto === Object.prototype || proto === null;
+};
+const isStringArray = (v: unknown): v is string[] => {
+  if (!Array.isArray(v)) return false;
+  for (let i = 0; i < v.length; i++) if (!Object.hasOwn(v, i) || typeof v[i] !== "string") return false;
+  return true;
+};
+
+/** True only for acyclic JSON-representable values (finite numbers, strings, booleans, null, dense arrays, plain objects without `toJSON`). */
+const isPlainJson = (v: unknown, ancestors = new Set<object>()): boolean => {
+  if (v === null || typeof v === "boolean" || typeof v === "string") return true;
+  if (typeof v === "number") return Number.isFinite(v);
+  if (typeof v !== "object") return false;
+  if (ancestors.has(v)) return false;
+  ancestors.add(v);
+  try {
+    if (Array.isArray(v)) {
+      for (let i = 0; i < v.length; i++) if (!Object.hasOwn(v, i) || !isPlainJson(v[i], ancestors)) return false;
+      return true;
+    }
+    if (!isObject(v)) return false;
+    if (typeof (v as { toJSON?: unknown }).toJSON === "function") return false;
+    return Object.keys(v).every((k) => isPlainJson(v[k], ancestors));
+  } finally {
+    ancestors.delete(v);
+  }
+};
 
 /** One RFC 6901 reference token, with control characters escaped so a row stays one line. */
 const token = (k: string): string => k.replace(/~/g, "~0").replace(/\//g, "~1").replace(/[\u0000-\u001f\u007f]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
 
-/** A value as a row detail prints it: single-line JSON. */
-const shown = (v: unknown): string => JSON.stringify(v as Json) ?? "null";
+const singleLine = (s: string): string => s.replace(/[\u0000-\u001f\u007f]/g, " ");
+
+/** A value as a row detail prints it: single-line JSON for JSON values, else a safe single-line tag. */
+const shown = (v: unknown): string => {
+  if (v === undefined) return "undefined";
+  if (typeof v === "number") return Number.isFinite(v) ? JSON.stringify(v) : String(v);
+  if (typeof v === "bigint" || typeof v === "symbol" || typeof v === "function") return singleLine(String(v));
+  if (typeof v === "object" && v !== null && !Array.isArray(v) && !isObject(v)) {
+    if (v instanceof Date) return Number.isNaN(v.getTime()) ? "Date(Invalid Date)" : `Date(${v.toISOString()})`;
+    if (v instanceof RegExp) return singleLine(String(v));
+    return singleLine(Object.prototype.toString.call(v));
+  }
+  try {
+    return JSON.stringify(v as Json) ?? "null";
+  } catch {
+    return singleLine(Object.prototype.toString.call(v));
+  }
+};
 
 /** Every changed leaf between `base` and `head` under `pointer`. */
-function diff(file: string, pointer: string, base: unknown, head: unknown, rows: Dim[]): void {
+function diff(
+  file: string,
+  pointer: string,
+  base: unknown,
+  head: unknown,
+  rows: Dim[],
+  seenBase = new Set<object>(),
+  seenHead = new Set<object>(),
+): void {
   const at = (p: string, field: string, verdict: MonotoneVerdict, detail: string): void => {
     rows.push({ scope: "ratchet", subject: `${file}#${p}`, field, verdict, detail });
   };
   if (typeof base === "number" && typeof head === "number") {
-    if (base !== head) at(pointer, "value", head < base ? "tighter" : "wider", `${base} -> ${head}`);
+    if (!Number.isFinite(base) || !Number.isFinite(head)) at(pointer, "value", "wider", `${shown(base)} -> ${shown(head)}`);
+    else if (base !== head) at(pointer, "value", head < base ? "tighter" : "wider", `${base} -> ${head}`);
     return;
   }
   if (isObject(base) && isObject(head)) {
-    for (const k of [...new Set([...Object.keys(base), ...Object.keys(head)])].sort()) {
-      const p = `${pointer}/${token(k)}`;
-      if (!(k in head)) gone(file, p, base[k], rows);
-      else if (!(k in base)) added(file, p, head[k], rows);
-      else diff(file, p, base[k], head[k], rows);
+    if (seenBase.has(base) || seenHead.has(head)) {
+      at(pointer, "value", "wider", "cyclic value");
+      return;
+    }
+    seenBase.add(base);
+    seenHead.add(head);
+    try {
+      for (const k of [...new Set([...Object.keys(base), ...Object.keys(head)])].sort()) {
+        const p = `${pointer}/${token(k)}`;
+        if (!Object.hasOwn(head, k)) gone(file, p, base[k], rows, seenBase);
+        else if (!Object.hasOwn(base, k)) added(file, p, head[k], rows, seenHead);
+        else diff(file, p, base[k], head[k], rows, seenBase, seenHead);
+      }
+    } finally {
+      seenBase.delete(base);
+      seenHead.delete(head);
     }
     return;
   }
@@ -62,14 +126,23 @@ function diff(file: string, pointer: string, base: unknown, head: unknown, rows:
     for (const m of [...new Set(base)].filter((m) => !head.includes(m)).sort()) at(pointer, "member", "tighter", `removed ${shown(m)}`);
     return;
   }
-  if (shown(base) !== shown(head)) at(pointer, "value", "wider", `${shown(base)} -> ${shown(head)}`);
+  if (!isPlainJson(base) || !isPlainJson(head) || shown(base) !== shown(head)) at(pointer, "value", "wider", `${shown(base)} -> ${shown(head)}`);
 }
 
 /** A key present only at head. */
-function added(file: string, pointer: string, v: unknown, rows: Dim[]): void {
+function added(file: string, pointer: string, v: unknown, rows: Dim[], seen = new Set<object>()): void {
   const subject = `${file}#${pointer}`;
   if (isObject(v) && Object.keys(v).length > 0) {
-    for (const k of Object.keys(v).sort()) added(file, `${pointer}/${token(k)}`, v[k], rows);
+    if (seen.has(v)) {
+      rows.push({ scope: "ratchet", subject, field: "key", verdict: "wider", detail: "added cyclic value" });
+      return;
+    }
+    seen.add(v);
+    try {
+      for (const k of Object.keys(v).sort()) added(file, `${pointer}/${token(k)}`, v[k], rows, seen);
+    } finally {
+      seen.delete(v);
+    }
   } else if (isStringArray(v) && v.length > 0) {
     for (const m of [...new Set(v)].sort()) rows.push({ scope: "ratchet", subject, field: "member", verdict: "wider", detail: `added ${shown(m)}` });
   } else {
@@ -78,14 +151,23 @@ function added(file: string, pointer: string, v: unknown, rows: Dim[]): void {
 }
 
 /** A key present only at base: a number, an object of them or a string list going is tighter; anything else is wider. */
-function gone(file: string, pointer: string, v: unknown, rows: Dim[]): void {
+function gone(file: string, pointer: string, v: unknown, rows: Dim[], seen = new Set<object>()): void {
   const subject = `${file}#${pointer}`;
   if (isObject(v) && Object.keys(v).length > 0) {
-    for (const k of Object.keys(v).sort()) gone(file, `${pointer}/${token(k)}`, v[k], rows);
+    if (seen.has(v)) {
+      rows.push({ scope: "ratchet", subject, field: "key", verdict: "wider", detail: "removed cyclic value" });
+      return;
+    }
+    seen.add(v);
+    try {
+      for (const k of Object.keys(v).sort()) gone(file, `${pointer}/${token(k)}`, v[k], rows, seen);
+    } finally {
+      seen.delete(v);
+    }
   } else if (isStringArray(v) && v.length > 0) {
     for (const m of [...new Set(v)].sort()) rows.push({ scope: "ratchet", subject, field: "member", verdict: "tighter", detail: `removed ${shown(m)}` });
   } else {
-    const tighter = typeof v === "number" || isObject(v) || isStringArray(v);
+    const tighter = (typeof v === "number" && Number.isFinite(v)) || isObject(v) || isStringArray(v);
     rows.push({ scope: "ratchet", subject, field: "key", verdict: tighter ? "tighter" : "wider", detail: `removed ${shown(v)}` });
   }
 }

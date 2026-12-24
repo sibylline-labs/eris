@@ -120,6 +120,7 @@ export declare const GateDoctrinePolicy: Schema.Struct<{
         readonly stale_wip_days: Schema.optionalKey<Schema.Number>;
         readonly capture_days: Schema.optionalKey<Schema.Number>;
         readonly exempt_labels: Schema.optionalKey<Schema.$Array<Schema.String>>;
+        readonly child_stall_minutes: Schema.optionalKey<Schema.Number>;
     }>>;
     readonly user_impact: Schema.optionalKey<Schema.Struct<{
         readonly U0: Schema.optionalKey<Schema.$Array<Schema.Literals<readonly ["revert-path", "zero-downtime", "e2e", "rollback-rehearsal"]>>>;

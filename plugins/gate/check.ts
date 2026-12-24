@@ -6,11 +6,11 @@
  *   an evidence digest that does not hold        → bad-digest        (fails)
  *   review-report evidence                       → blocking (public default with no reviews seam), or judged via reviews (blocking / drift / review-stale / pass)
  *   BLOCKING                                     → blocking          (fails)
+ *   SKIPPED stamped with a mandate (v3)          → skipped when `mandate.scope` matches `gate:skip` for `(gate, issue)`, else `unauthorized-skip` (fails)
  *   SKIPPED created at or after the org's prose cutover, not v3-stamped and not `repo:no-eris-yaml`
  *                                                → unauthorized-skip (fails)
  *   SKIPPED on a `doctrine:<posture>` grant      → skipped, or doctrine-stale when the posture no longer bears it out
  *   SKIPPED on `repo:no-eris-yaml`               → skipped, or doctrine-stale once the repo gains an eris.yaml
- *   SKIPPED stamped with a mandate (v3)          → skipped
  *   SKIPPED on another grant (or a v1 doctrine skip) → skipped
  *   SKIPPED with no grant                        → unauthorized-skip (fails)
  *   PASS/AMENDED, artifact not found anywhere    → unresolved        (fails)
@@ -40,7 +40,7 @@
  */
 
 import { existsSync } from "node:fs";
-import { basename, join, resolve } from "node:path";
+import { basename, join, posix, resolve } from "node:path";
 import { gunzipSync } from "node:zlib";
 import {
   activePosture,
@@ -49,15 +49,18 @@ import {
   artifactCopy,
   assetDigest,
   type AssetDigest,
+  classifyClasses,
   DEFINE_FUTURE_GATE,
   DOCTRINE_GRANT,
-  decodePayload,
+  type DecodedListedReceipt,
+  decodeListedReceipt,
   deriveReviewPass,
   doctrineActor,
   doctrineGrantPosture,
   doctrineShaped,
   doctrineSkipBlocker,
   type DoctrineRead,
+  doorSignoffScope,
   FLOOR_GATES,
   GATE_RECEIPT_SCHEMA_V3,
   type GateArtifact,
@@ -68,39 +71,48 @@ import {
   type GateReviewReport,
   type GatesEndpoint,
   gateMode,
+  hasValidDoorSignoffStamp,
+  hasValidMandateStamp,
+  hasValidSkipMandateStamp,
   invalidDoctrine,
+  isAtOrAfterCutover,
   isGateMediaEvidence,
   isGateReviewReportEvidence,
   isHumanGrant,
+  isValidTargetRepo,
   type ListedReceipt,
   listAsks,
   listReceipts,
   modeSource,
   NO_ERIS_YAML_GRANT,
   noErisYamlSkipBlocker,
+  parseTimestampNs,
   type ReceiptListingRead,
   REQUIREMENTS,
   type ReviewDiffSource,
   type ReviewHeadSource,
+  type ReviewMainState,
   repoGrantShaped,
   requirementsFor,
+  reviewReceiptBindingFailure,
   reviewReportDigest,
-  sameActor,
+  RUNGS,
   sha256Hex,
   staleness,
   type RetryOpts,
   retryRateLimited,
+  vocabularyClasses,
 } from "eris/gates-contract";
 import { rebuildDiff, resolveArtifact, resolveTargetHead, targetRoot } from "./artifact";
 import { type BurdenRubric, burdenOf, type EvidenceKind, owedBy, unmet } from "./burden";
 import { precondition, stop, unwrap } from "./failure";
 import { effectiveClass } from "./floor";
 import { frontendTouch } from "./frontend";
-import { DEPLOYED, FIRST_CONTACT, INGRESS_LINE, PARITY, shapeGap } from "./shape";
-import { type Git, repoRoot } from "./git";
+import { DEPLOYED, FIRST_CONTACT, PARITY, shapeGap } from "./shape";
+import { commitBoundToHead, type Git, ok, originSlug, repoRoot, revParse, run } from "./git";
 import type { GateDefaults, GateReviews, PulledTree } from "./index";
-import { activeReplaces, judgeImpact, undeclaredReplaces } from "./impact";
-import { BLEED_REDUCING, type DoorLadder, DOOR_SIGNOFF, doorRung, RUNG_MEANS } from "./ladder";
+import { activeReplaces, anyDeclaredIngress, judgeImpact, undeclaredReplaces } from "./impact";
+import { BLEED_REDUCING, type DoorLadder, DOOR_SIGNOFF, doorRungs, RUNG_MEANS } from "./ladder";
 import { knownActors, skipGate, validateTarget } from "./record";
 import { gitSurfaceBar, remediateRow, stateOf, type SurfaceBar } from "./remediate";
 import type { Crossed } from "./surfaces";
@@ -140,6 +152,8 @@ export interface CheckInput {
   readonly warn: (line: string) => void;
   readonly expect?: ReadonlyArray<string> | undefined;
   readonly expectDelaysMs?: ReadonlyArray<number> | undefined;
+  /** Append each gate row's matched receipt comment id (or `-`) as a 4th TSV column (`--ids`). */
+  readonly ids?: boolean | undefined;
   readonly sleep: (ms: number) => Promise<void>;
   /** The 429 policy of the receipt reads. */
   readonly readRetry: RetryOpts;
@@ -163,9 +177,10 @@ export interface CheckInput {
   readonly reviewSkills?: ReadonlyArray<string> | undefined;
   /** Minimum effort required of `review-report@1` evidence (`--effort`). */
   readonly requiredEffort?: GateReviewEffort | undefined;
-  /** Explicit PR head / diff sha256 to check `review-report@1` targets against (`--head-sha` / `--diff-sha256`). */
+  /** Explicit PR head / diff sha256 (and expected `<owner>/<repo>` slug) to check `review-report@1` targets against. */
   readonly head?:
     | {
+        readonly repo?: string | undefined;
         readonly headSha?: string | undefined;
         readonly headSource?: ReviewHeadSource | undefined;
         readonly diffSha256?: string | undefined;
@@ -174,14 +189,18 @@ export interface CheckInput {
     | undefined;
   /** The issue's decoded receipts, which `knownActors` reads per gate; `checkGates` populates this from its listing. */
   readonly issueReceipts?: ReadonlyArray<GateReceipt> | undefined;
-  /** Whether the org has Mandate active (from `GET /v1/gates/receipts` `mandate_active`); under Mandate, prose human refutations fail closed. */
+  /** Map from each decoded receipt in `issueReceipts` to its store `created_at` timestamp (for per-receipt cutover checks). */
+  readonly receiptAt?: ReadonlyMap<GateReceipt, string> | undefined;
+  /** Whether the org has Mandate active (from `GET /v1/gates/receipts` `mandate_active`); under Mandate, prose human refutations and stale-review grants fail closed. */
   readonly mandateActive?: boolean | undefined;
-  /** The org's prose cutover instant (from `GET /v1/gates/receipts` `prose_cutover_at`): an unstamped skip created at or after it is unauthorized. */
+  /** The org's prose cutover instant (from `GET /v1/gates/receipts` `prose_cutover_at`): an unstamped skip, door-signoff, or review grant created at or after it fails closed. */
   readonly proseCutoverAt?: string | undefined;
   readonly now: Date;
-  readonly asks?: { readonly pr?: number | undefined; readonly json?: boolean | undefined } | undefined;
-  /** The remediation surface bar (default: `gitSurfaceBar(g, cwd)`). */
+  readonly asks?: { readonly pr?: number | undefined; readonly repo?: string | undefined; readonly repoTrusted?: boolean | undefined; readonly json?: boolean | undefined } | undefined;
+  /** The remediation surface bar (default: `gitSurfaceBar(g, cwd, registry ? { registry } : undefined)`). */
   readonly surfaceBar?: SurfaceBar | undefined;
+  /** Repo-relative surfaces registry path for the remediation surface bar (default `.claude/surfaces.yml`). */
+  readonly registry?: string | undefined;
 }
 
 /** The receipt deciding a gate, with the marker version it was parsed from. */
@@ -202,7 +221,7 @@ export interface Judged {
 type DigestCache = Map<string, AssetDigest>;
 
 /** What judging one issue's receipts reads: the store, git, the directory, the issue, and optional review-report config. */
-export type JudgeOn = Pick<CheckInput, "ep" | "g" | "cwd" | "issue" | "reviews" | "reviewSkills" | "requiredEffort" | "head" | "issueReceipts" | "mandateActive" | "proseCutoverAt"> & {
+export type JudgeOn = Pick<CheckInput, "ep" | "g" | "cwd" | "issue" | "reviews" | "reviewSkills" | "requiredEffort" | "head" | "issueReceipts" | "receiptAt" | "mandateActive" | "proseCutoverAt"> & {
   readonly warn?: ((line: string) => void) | undefined;
 };
 
@@ -219,19 +238,102 @@ export interface Checking {
   roots?: ReadonlyArray<string>;
 }
 
-/** A listing's decoded receipts. */
-export const receiptsOfListing = (records: ReadonlyArray<ListedReceipt>): GateReceipt[] =>
-  records.flatMap((c) => {
-    const p = decodePayload(c.version, c.payload);
-    return p.kind === "receipt" ? [p.receipt] : [];
-  });
+/** A listing's decoded receipts, failing closed on undecodable structured records or unparseable timestamps. */
+export const receiptsOfListing = (records: ReadonlyArray<ListedReceipt>, issue = "(listing)"): GateReceipt[] =>
+  records.map((c) => unwrap(decodeListedReceipt(c, issue)).receipt);
 
-/** Why a review-report on `r` is not bound to the receipt that records it, or null. */
-function unboundReviewer(report: GateReviewReport, r: GateReceipt): string | null {
-  if (sameActor(report.reviewer.actor, r.actor)) return null;
-  return `review-report reviewer ${report.reviewer.actor} is not the recording actor ${r.actor} (not-independent): the reviewer records its own receipt`;
+/** A listing's decoded receipts paired with their store `created_at` timestamps; fails closed on undecodable rows or unparseable timestamps. */
+export function listingReceiptsWithAt(
+  records: ReadonlyArray<ListedReceipt>,
+  issue = "(listing)",
+): { readonly receipts: GateReceipt[]; readonly receiptAt: ReadonlyMap<GateReceipt, string> } {
+  const receipts: GateReceipt[] = [];
+  const receiptAt = new Map<GateReceipt, string>();
+  for (const row of records) {
+    const d = unwrap(decodeListedReceipt(row, issue));
+    receipts.push(d.receipt);
+    receiptAt.set(d.receipt, d.at);
+  }
+  return { receipts, receiptAt };
 }
 
+/** Each gate's latest decoded receipt for `issue`, by the server's `created_at` UTC epoch ns (ties go to the later row); fails closed on undecodable rows or unparseable timestamps. */
+export function latestListingReceipts(records: ReadonlyArray<ListedReceipt>, issue: string): GateReceipt[] {
+  const latest = new Map<string, { readonly receipt: GateReceipt; readonly atNs: bigint }>();
+  for (const row of records) {
+    const d = unwrap(decodeListedReceipt(row, issue));
+    if (d.receipt.issue !== issue) continue;
+    const prev = latest.get(d.receipt.gate);
+    if (prev === undefined || d.atNs >= prev.atNs) latest.set(d.receipt.gate, { receipt: d.receipt, atNs: d.atNs });
+  }
+  return [...latest.values()].map((x) => x.receipt);
+}
+
+const VOCAB_PATH = /^(?!\/)(?!-)(?!.*(?:^|\/)\.{1,2}(?:\/|$))(?!.*\\)[^\u0000]+$/;
+
+/** Ancestor directories of a repo-relative POSIX path (`a/b/c` -> `["a", "a/b"]`). */
+function vocabAncestors(path: string): string[] {
+  const parts = posix.normalize(path).split("/").filter(Boolean);
+  const out: string[] = [];
+  for (let i = 1; i < parts.length; i++) out.push(parts.slice(0, i).join("/"));
+  return out;
+}
+
+/**
+ * Read a regular (non-symlink, no symlink ancestor) git blob at `rev:path`.
+ * Returns null when the path is invalid, missing, a symlink, or git fails.
+ */
+async function readRegularBlob(g: Git, root: string, rev: string, path: string): Promise<Buffer | null> {
+  if (!VOCAB_PATH.test(path) || rev === "" || /^-/.test(rev)) return null;
+  const normalized = posix.normalize(path);
+  const exact = [...vocabAncestors(normalized), normalized];
+  const ls = await run(g, root, ["ls-tree", "-z", rev, "--", ...exact]);
+  if (!ok(ls)) return null;
+  let isBlob = false;
+  for (const rec of ls.stdout.toString("utf8").split("\0")) {
+    if (rec === "") continue;
+    if (rec.startsWith("120000 ")) return null;
+    const tab = rec.indexOf("\t");
+    if (tab !== -1 && rec.slice(tab + 1) === normalized && rec.slice(0, tab).includes(" blob ")) isBlob = true;
+  }
+  if (!isBlob) return null;
+  const shown = await run(g, root, ["show", `${rev}:${normalized}`]);
+  return ok(shown) ? shown.stdout : null;
+}
+
+/**
+ * When a report's vocabulary differs from `main` only because `headRev` adds monotone-tighter
+ * class sections on top of `main`'s exact bytes, return `headRev`'s vocabulary sha256 and class
+ * list so `deriveReviewPass` verifies `classes_checked` against `headRev` and `staleness` does
+ * not report the review as behind `main`. Any mismatch, wider edit, symlink, moved `main`, or
+ * unreadable side returns null (fail closed to `main`).
+ */
+async function tighterHeadVocabulary(
+  c: Checking,
+  report: GateReviewReport,
+  mainVocab: ReviewMainState["vocabulary"],
+  headRev: string,
+): Promise<{ readonly sha256: string; readonly classes: string[] } | null> {
+  if ("why" in mainVocab) return null;
+  const reportSha = report.reviewer.vocabulary.sha256.toLowerCase();
+  const mainSha = mainVocab.sha256.toLowerCase();
+  if (reportSha === mainSha) return null;
+  const root = await targetRoot(c.input.g, c.input.cwd, report.target.repo);
+  if (root === null) return null;
+  const baseRef = c.input.head?.base ?? "origin/main";
+  const path = report.reviewer.vocabulary.path;
+  const baseBytes = await readRegularBlob(c.input.g, root, baseRef, path);
+  if (baseBytes === null || sha256Hex(baseBytes).toLowerCase() !== mainSha) return null;
+  const headBytes = await readRegularBlob(c.input.g, root, headRev, path);
+  if (headBytes === null) return null;
+  const headSha = sha256Hex(headBytes).toLowerCase();
+  if (headSha !== reportSha) return null;
+  const baseText = baseBytes.toString("utf8");
+  const headText = headBytes.toString("utf8");
+  if (classifyClasses({ kind: "text", text: baseText }, { kind: "text", text: headText }).verdict !== "tighter") return null;
+  const classes = vocabularyClasses(headText);
+  return classes.length > 0 ? { sha256: headSha, classes } : null;
+}
 function gitMetadataArtifact(top: string): string {
   const dotGit = join(top, ".git");
   const head = join(dotGit, "HEAD");
@@ -240,9 +342,11 @@ function gitMetadataArtifact(top: string): string {
 
 async function issueRoots(c: Checking): Promise<ReadonlyArray<string>> {
   if (c.roots !== undefined) return c.roots;
+  const repos = new Set<string>(c.gitRepos);
+  if (c.input.head?.repo !== undefined) repos.add(c.input.head.repo);
   const roots: string[] = [];
-  if (c.gitRepos.length > 0) {
-    for (const repo of c.gitRepos) {
+  if (repos.size > 0) {
+    for (const repo of repos) {
       const root = await targetRoot(c.input.g, c.input.cwd, repo);
       if (root === null) return (c.roots = []);
       if (!roots.includes(root)) roots.push(root);
@@ -330,6 +434,14 @@ async function judge(c: Checking, latest: Latest | undefined, doctrine: Doctrine
   const bad = await badDigest(c, r.evidence);
   if (bad !== null) return { status: "bad-digest", why: bad };
   const accepted: string[] = [];
+  const reviewMandateEnforced = c.input.mandateActive === true || isAtOrAfterCutover(latest.at, c.input.proseCutoverAt);
+  const humanGrantAllowed =
+    c.input.proseCutoverAt === undefined
+      ? undefined
+      : (rcpt: GateReceipt) => {
+          const at = c.input.receiptAt?.get(rcpt);
+          return at !== undefined && !isAtOrAfterCutover(at, c.input.proseCutoverAt);
+        };
   for (const e of r.evidence) {
     if (!isGateReviewReportEvidence(e)) continue;
     const reviews = c.input.reviews;
@@ -341,19 +453,36 @@ async function judge(c: Checking, latest: Latest | undefined, doctrine: Doctrine
       const listed = c.input.reviewSkills.length > 0 ? c.input.reviewSkills.join(", ") : "none";
       return { status: "blocking", why: `review skill ${skill} is not a registered review skill (review_skills at the merge-base: ${listed}); a human registers it` };
     }
+    let registeredSkills: ReadonlyArray<string> | undefined;
     if (reviews.skills !== undefined) {
       const slot = c.skills ?? {};
       if (slot.value === undefined) {
         slot.value = typeof reviews.skills === "function" ? await reviews.skills({ cwd: c.input.cwd, env: c.input.g.env }) : reviews.skills;
       }
-      if (!slot.value.includes(skill)) {
-        const listed = slot.value.length > 0 ? slot.value.join(", ") : "none";
+      registeredSkills = slot.value;
+      if (!registeredSkills.includes(skill)) {
+        const listed = registeredSkills.length > 0 ? registeredSkills.join(", ") : "none";
         return { status: "blocking", why: `review skill ${skill} is not a registered review skill (registered: ${listed}); a human registers it` };
       }
     }
-    const unbound = unboundReviewer(e.report, r);
+    const unbound = reviewReceiptBindingFailure(e.report, r);
     if (unbound !== null) return { status: "blocking", why: unbound };
+    if (!isValidTargetRepo(e.report.target.repo)) {
+      const label = e.report.target.repo.replace(/\s+/g, " ").trim();
+      return { status: "blocking", why: `review-report target.repo ${label || "(blank)"} is not a valid <owner>/<repo> slug` };
+    }
+    if (c.input.head?.repo !== undefined) {
+      if (!isValidTargetRepo(c.input.head.repo)) {
+        const label = c.input.head.repo.replace(/\s+/g, " ").trim();
+        return { status: "blocking", why: `expected repo ${label || "(blank)"} is not a valid <owner>/<repo> slug` };
+      }
+      if (e.report.target.repo.toLowerCase() !== c.input.head.repo.toLowerCase()) {
+        return { status: "blocking", why: `review-report target.repo ${e.report.target.repo} does not match expected repo ${c.input.head.repo}` };
+      }
+    }
     const resolved = await resolveTargetHead(c.input.g, c.input.cwd, e.report.target.repo, c.input.head?.base, c.input.head?.headSha, e.report.target.head_sha, e.report.target.pr);
+    const headSha = resolved?.headSha ?? c.input.head?.headSha;
+    const diffSha256 = c.input.head?.diffSha256 ?? resolved?.diffSha256;
     const fresh = await reviews.freshness({
       report: e.report,
       cwd: c.input.cwd,
@@ -362,28 +491,77 @@ async function judge(c: Checking, latest: Latest | undefined, doctrine: Doctrine
       cache: c.fresh ?? new Map(),
     });
     for (const note of fresh.notes ?? []) c.input.warn?.(note);
+    const headRev = headSha ?? "HEAD";
+    const tighterVocab = await tighterHeadVocabulary(c, e.report, fresh.main.vocabulary, headRev);
     const headSource: ReviewHeadSource = c.input.head?.headSource ?? (c.input.head?.headSha !== undefined ? "--head-sha" : "checkout HEAD");
     const diffSource: ReviewDiffSource = c.input.head?.diffSha256 !== undefined ? "--diff-sha256" : headSource;
+    const allowedSkills =
+      c.input.reviewSkills !== undefined && registeredSkills !== undefined
+        ? c.input.reviewSkills.filter((s) => registeredSkills!.includes(s))
+        : (c.input.reviewSkills ?? registeredSkills);
     const derived = deriveReviewPass(e.report, {
       requiredEffort: c.input.requiredEffort,
-      headSha: resolved?.headSha ?? c.input.head?.headSha,
+      expectedRepo: c.input.head?.repo,
+      headSha,
       headSource,
-      diffSha256: c.input.head?.diffSha256 ?? resolved?.diffSha256,
+      diffSha256,
       diffSource,
-      vocabularyClasses: fresh.classes,
+      vocabularyClasses: tighterVocab?.classes ?? fresh.classes,
       issue: c.input.issue,
-      mandateActive: c.input.mandateActive,
-      known: knownActors(c.input.issue, r.gate, c.input.issueReceipts ?? []),
+      mandateActive: reviewMandateEnforced,
+      known: knownActors(c.input.issue, r.gate, c.input.issueReceipts ?? [], undefined, {
+        reviewSkills: allowedSkills,
+        requiredEffort: c.input.requiredEffort,
+        expectedRepo: c.input.head?.repo,
+        humanGrantAllowed,
+      }),
     });
     if (!derived.pass) return { status: derived.status, why: derived.why };
+    if (headSha === undefined || diffSha256 === undefined) {
+      const missing = [headSha === undefined ? "head_sha" : null, diffSha256 === undefined ? "diff_sha256" : null].filter((x): x is string => x !== null).join(" and ");
+      const repoLabel = e.report.target.repo.replace(/\s+/g, " ").trim();
+      const detail =
+        resolved === null
+          ? `no checkout of ${repoLabel} here or in the clone-root map`
+          : `could not compute ${missing} in ${repoLabel}`;
+      return {
+        status: "unresolved",
+        why: `cannot verify review-report target ${missing} (${detail}); run from a checkout of ${repoLabel} or pass --head-sha and --diff-sha256`,
+      };
+    }
     // A stale or unverifiable skill/vocabulary falls back to human approval, never to a pass.
-    const stale = staleness(e.report, fresh.main);
+    const effectiveMain: ReviewMainState = tighterVocab === null ? fresh.main : { ...fresh.main, vocabulary: { sha256: tighterVocab.sha256 } };
+    const stale = staleness(e.report, effectiveMain);
     if (stale.length === 0) continue;
+    if (r.schema === GATE_RECEIPT_SCHEMA_V3 && r.mandate !== undefined) {
+      if (hasValidDoorSignoffStamp(r, `review-stale:${r.gate}`, c.input.issue, { directRootOnly: true })) {
+        accepted.push(...stale);
+        continue;
+      }
+      return {
+        status: "review-stale",
+        why: `${stale.join("; ")}; v3 mandate stamp does not cover direct-root door:signoff for review-stale:${r.gate} on ${c.input.issue}`,
+      };
+    }
+    if (reviewMandateEnforced) {
+      return {
+        status: "review-stale",
+        why: `${stale.join("; ")}; prose approval is retired under Mandate (re-run the review on main or record with a direct-root door:signoff mandate stamp)`,
+      };
+    }
     if (!isHumanGrant(r.authorized)) return { status: "review-stale", why: `${stale.join("; ")}; needs human approval` };
     accepted.push(...stale);
   }
   if (r.verdict === "BLOCKING") return { status: "blocking" };
-  const retired = proseRetiredAt(r, latest.at, c.input.proseCutoverAt);
+  // A gateway-stamped mandate use is the skip's grant; a prose grant beside it is context and never a fallback for a mismatched stamp.
+  if (r.verdict === "SKIPPED" && r.schema === GATE_RECEIPT_SCHEMA_V3 && r.mandate !== undefined) {
+    if (hasValidSkipMandateStamp(r, c.input.issue)) return { status: "skipped" };
+    return {
+      status: "unauthorized-skip",
+      why: `v3 mandate stamp scope does not match gate:skip for ${r.gate} on ${c.input.issue}; re-record the skip with 'eris gate skip --mandate'`,
+    };
+  }
+  const retired = proseRetiredAt(r, latest.at, c.input.proseCutoverAt, c.input.issue);
   if (retired !== null) return { status: "unauthorized-skip", why: `prose skip authority retired at ${retired} on this org; skip with --mandate` };
   if (r.verdict === "SKIPPED" && r.authorized !== undefined && doctrineShaped(r.authorized)) {
     const posture = doctrineGrantPosture(r.authorized);
@@ -399,14 +577,16 @@ async function judge(c: Checking, latest: Latest | undefined, doctrine: Doctrine
     if (blocker === null) return { status: "skipped" };
     return { status: "doctrine-stale", why: `${r.authorized} no longer pre-authorizes skipping ${r.gate}: ${blocker}` };
   }
-  // A gateway-stamped mandate use is the skip's grant; a prose grant beside it is context.
-  if (r.verdict === "SKIPPED" && r.schema === GATE_RECEIPT_SCHEMA_V3 && r.mandate !== undefined) return { status: "skipped" };
   if (r.verdict === "SKIPPED") {
     // A v1 doctrine skip predates the grant field; it carried the grant as evidence prose.
     if (isHumanGrant(r.authorized) || (latest.version === "v1" && r.doctrine !== undefined)) return { status: "skipped" };
     return { status: "unauthorized-skip", why: "a SKIPPED receipt with no --authorized grant; record it with 'eris gate skip'" };
   }
-  const acceptance = accepted.length > 0 ? `${accepted.join("; ")}; accepted by human grant "${r.authorized}"` : undefined;
+  const acceptedBy =
+    r.schema === GATE_RECEIPT_SCHEMA_V3 && r.mandate !== undefined
+      ? `mandate ${r.mandate.id}`
+      : `human grant "${r.authorized}"`;
+  const acceptance = accepted.length > 0 ? `${accepted.join("; ")}; accepted by ${acceptedBy}` : undefined;
   const found = await resolveArtifact(c.input.g, c.input.cwd, r.artifact, c.input.issue);
   if (found?.kind === "bytes") {
     if (sha256Hex(found.bytes) !== r.artifact.sha256) return { status: "drift" };
@@ -443,24 +623,169 @@ async function judge(c: Checking, latest: Latest | undefined, doctrine: Doctrine
 
 /**
  * The cutover instant a SKIPPED falls under, or null: created (by the store's time) at or after the
- * org's prose cutover with neither a v3 mandate stamp nor `repo:no-eris-yaml` on `define-future`
- * (the only gate that grant pre-authorizes). A time that does not parse, on either side, falls under
- * the cutover: an unverifiable instant never keeps a prose skip passing.
+ * org's prose cutover with neither a matching v3 `gate:skip` mandate stamp nor `repo:no-eris-yaml`
+ * on `define-future` (the only gate that grant pre-authorizes). A time that does not parse, on
+ * either side, falls under the cutover: an unverifiable instant never keeps a prose skip passing.
  */
-function proseRetiredAt(r: GateReceipt, at: string, cutover: string | undefined): string | null {
+function proseRetiredAt(r: GateReceipt, at: string, cutover: string | undefined, expectedIssue: string): string | null {
   if (cutover === undefined || r.verdict !== "SKIPPED") return null;
-  if (r.schema === GATE_RECEIPT_SCHEMA_V3 && r.mandate !== undefined) return null;
+  if (hasValidSkipMandateStamp(r, expectedIssue)) return null;
   if (r.gate === DEFINE_FUTURE_GATE && r.authorized === NO_ERIS_YAML_GRANT) return null;
-  const atMs = Date.parse(at);
-  const cutMs = Date.parse(cutover);
-  return Number.isNaN(atMs) || Number.isNaN(cutMs) || atMs >= cutMs ? cutover : null;
+  return isAtOrAfterCutover(at, cutover) ? cutover : null;
 }
 
-/** Why a human sign-off receipt does not hold, or null: it exists, passes, and carries a human grant. */
-export function humanGrantGap(latest: Latest | undefined, status: GateStatus): string | null {
+export interface HumanGrantOptions {
+  /** Issue key the receipt must belong to (verified against `receipt.issue` and `mandate.scope`). */
+  readonly issue?: string | undefined;
+  /** Expected canonical Mandate scope for a v3 `MandateStamp` (e.g. `doorSignoffScope(door, issue)`). */
+  readonly expectedScope?: string | null | undefined;
+  /** Require a direct human passkey root (`mandate.id === mandate.root_id`) on the stamp (default: `true`). */
+  readonly directRootOnly?: boolean | undefined;
+  /** The org's prose cutover instant (`prose_cutover_at`): at or after it, un-stamped prose fails closed. */
+  readonly proseCutoverAt?: string | undefined;
+  /** Require a matching v3 `MandateStamp` regardless of `proseCutoverAt`. */
+  readonly requireMandate?: boolean | undefined;
+}
+
+/**
+ * Why a human sign-off receipt does not hold, or null: it exists, passes, matches `opts.issue`, and
+ * carries either a verified v3 `MandateStamp` matching `opts.expectedScope` (requiring a direct
+ * human passkey root `id === root_id` by default) or (before `opts.proseCutoverAt` and without
+ * `opts.requireMandate`) a prose human grant. A v3 receipt carrying a mismatched or delegated
+ * `mandate` stamp always fails closed (`mandate-scope-mismatch`), never falling back to prose
+ * `authorized`.
+ */
+export function humanGrantGap(latest: Latest | undefined, status: GateStatus, opts?: HumanGrantOptions): string | null {
   if (latest === undefined) return "missing";
   if (status !== "pass") return status;
-  return isHumanGrant(latest.receipt.authorized) ? null : "no human grant";
+  const r = latest.receipt;
+  if (opts?.issue !== undefined && r.issue !== opts.issue) return "issue-mismatch";
+  if (r.schema === GATE_RECEIPT_SCHEMA_V3 && r.mandate !== undefined) {
+    if (opts?.expectedScope === undefined) return "mandate-scope-mismatch";
+    return hasValidMandateStamp(r, {
+      scope: opts.expectedScope,
+      issue: opts.issue,
+      directRootOnly: opts.directRootOnly ?? true,
+    })
+      ? null
+      : "mandate-scope-mismatch";
+  }
+  if (opts?.requireMandate === true || isAtOrAfterCutover(latest.at, opts?.proseCutoverAt)) {
+    return "prose-grant-retired";
+  }
+  return isHumanGrant(r.authorized) ? null : "no human grant";
+}
+
+/**
+ * Door-binding check for an R0 (`human-before`) `door-signoff` receipt in `checkGates`:
+ * - a server-stamped v3 `door:signoff` mandate stamp is already cryptographically bound to `door`
+ *   via `mandate.scope === doorSignoffScope(door, issue)` (verified by `humanGrantGap`);
+ * - a pre-cutover un-stamped prose `door-signoff` must carry an exact `door: <door>` text evidence
+ *   line (matching `checkUnlock`), so a sign-off for another action or class cannot satisfy this R0 door.
+ */
+function r0SignoffDoorGap(receipt: GateReceipt, door: string): string | null {
+  if (receipt.schema === GATE_RECEIPT_SCHEMA_V3 && receipt.mandate !== undefined) return null;
+  const expected = `door: ${door}`;
+  const hasDoor = receipt.evidence.some(
+    (e) => e.kind === "text" && "content" in e && e.content.split(/\r\n|\r|\n/).includes(expected),
+  );
+  return hasDoor ? null : `does not sign ${door} (no '${expected}' evidence line)`;
+}
+
+/** Verified exact `door: <door>` target values carried in inline text evidence of `receipt`, plus whether any text evidence digest failed verification. */
+function signoffDoorsOf(receipt: GateReceipt): { readonly doors: string[]; readonly tampered: boolean } {
+  const doors: string[] = [];
+  let tampered = false;
+  for (const e of receipt.evidence) {
+    if (e.kind !== "text" || !("content" in e)) continue;
+    if (sha256Hex(e.content) !== e.sha256) {
+      tampered = true;
+      continue;
+    }
+    for (const line of e.content.split(/\r\n|\r|\n/)) {
+      if (line.startsWith("door: ")) doors.push(line.slice("door: ".length));
+    }
+  }
+  return { doors, tampered };
+}
+
+/**
+ * Chronologically resolve the latest `door-signoff` receipt governing `door` on `issue`:
+ * - a passing v3 receipt carrying a `mandate` stamp governs `door` only when its `mandate.scope`
+ *   matches `doorSignoffScope(door, issue)` (never via prose `door:` lines);
+ * - a passing un-stamped receipt governs `door` only when it carries an exact `door: <door>` line;
+ * - a `BLOCKING` or `SKIPPED` receipt with no verified `door:` line (or with any tampered inline
+ *   text digest) supersedes all doors (blanket revocation), and one naming `door: <door>` supersedes
+ *   that door.
+ * Falls back to `fallback` (the issue's overall latest `door-signoff`, if any) so single-door and
+ * mismatched-receipt diagnostics preserve exact failure reasons.
+ */
+function signoffForDoor(
+  signoffs: ReadonlyArray<Latest>,
+  fallback: Latest | undefined,
+  door: string,
+  issue: string,
+): Latest | undefined {
+  const expectedScope = doorSignoffScope(door, issue);
+  let matched: Latest | undefined;
+  for (const s of signoffs) {
+    const r = s.receipt;
+    if (r.verdict === "PASS" || r.verdict === "AMENDED") {
+      if (r.schema === GATE_RECEIPT_SCHEMA_V3 && r.mandate !== undefined) {
+        if (expectedScope !== null && r.mandate.scope === expectedScope) matched = s;
+      } else if (r0SignoffDoorGap(r, door) === null) {
+        matched = s;
+      }
+    } else {
+      const { doors: named, tampered } = signoffDoorsOf(r);
+      if (tampered || named.length === 0 || named.includes(door)) matched = s;
+    }
+  }
+  return matched ?? fallback;
+}
+
+/**
+ * Head-binding check for an R0 (`human-before`) `door-signoff` receipt in `checkGates`:
+ * - when explicit `--head-sha` is supplied, requires a committed `git` artifact bound to `--head-sha`
+ *   (matching `checkUnlock`: `file` artifacts, missing commits, repo mismatches, or code commits after
+ *   sign-off fail closed as `stale-head`);
+ * - without `--head-sha`, when the receipt is a `git` artifact checked from inside a checkout of that
+ *   same repo, binds its commit to checkout `HEAD` (failing closed as `stale-head` if missing a commit
+ *   or if non-`thoughts/` paths changed after sign-off); `file` artifacts (e.g. Workbench or out-of-tree
+ *   gate notes) and cross-repo checks without `--head-sha` verify artifact hash integrity only.
+ */
+async function r0SignoffHeadGap(c: Checking, signoff: Latest): Promise<string | null> {
+  const a = signoff.receipt.artifact;
+  const explicitHead = c.input.head?.headSha;
+  if (a._tag === "git" && c.input.head?.repo !== undefined && a.repo.toLowerCase() !== c.input.head.repo.toLowerCase()) {
+    return `stale-head (door-signoff artifact repo ${a.repo} does not match expected repo ${c.input.head.repo})`;
+  }
+  if (explicitHead !== undefined) {
+    if (!/^[0-9a-f]{40}$/i.test(explicitHead)) {
+      return `stale-head (--head-sha '${explicitHead.slice(0, 40)}' is not a full 40-hex commit sha)`;
+    }
+    if (a._tag !== "git" || a.commit === undefined) {
+      return "stale-head (the receipt names no commit: a file artifact cannot bind to --head-sha)";
+    }
+    const top = await targetRoot(c.input.g, c.input.cwd, a.repo);
+    if (top === null) {
+      return `stale-head (no local checkout of ${a.repo} to verify head binding against ${explicitHead.slice(0, 12)})`;
+    }
+    const b = await commitBoundToHead(c.input.g, top, a.commit, explicitHead);
+    return b.bound ? null : `stale-head (${b.why})`;
+  }
+  if (a._tag !== "git") return null;
+  const top = await repoRoot(c.input.g, c.input.cwd);
+  if (top === null) return null;
+  const slug = await originSlug(c.input.g, top);
+  if (slug === null || slug.toLowerCase() !== a.repo.toLowerCase()) return null;
+  if (a.commit === undefined) {
+    return "stale-head (the git door-signoff receipt names no commit to bind against checkout HEAD)";
+  }
+  const head = await revParse(c.input.g, "HEAD", top);
+  if (head === null) return "stale-head (checkout HEAD does not resolve)";
+  const b = await commitBoundToHead(c.input.g, top, a.commit, head);
+  return b.bound ? null : `stale-head (${b.why})`;
 }
 
 /** The issue's listing, re-read on `delays` until it holds every `expect` id, or `gate-receipt-unseen`. */
@@ -487,11 +812,31 @@ export async function readListing(input: Pick<CheckInput, "ep" | "issue" | "expe
 }
 
 /**
- * The open blocking asks bound to the issue, or to `pr`, by id in first-seen order. Every row is kept
- * only when its `binds` match the read and it is open and blocking, so a server that ignored a filter
- * cannot pass an ask through. A full page fails closed: asks past it may be open.
+ * Whether an open blocking ask applies to the check's target PR context.
+ * Without a target PR (issue-level check), every ask bound to the issue holds.
+ * With a target PR (`--pr <N>` or `gate ci`), asks scoped to another `binds.pr`
+ * (or another `binds.repo` when both repos are known) do not block sibling PRs,
+ * while issue-wide asks (no `binds.pr`) still hold.
  */
-async function openBlockingAsks(ep: GatesEndpoint, issue: string, pr: number | undefined): Promise<AskRow[]> {
+export function askMatchesPrContext(
+  a: AskRow,
+  target: { readonly pr?: number | undefined; readonly repo?: string | undefined },
+): boolean {
+  if (target.pr === undefined) return true;
+  if (a.binds.pr === undefined) return true;
+  const sameRepo =
+    a.binds.repo === undefined ||
+    target.repo === undefined ||
+    a.binds.repo.toLowerCase() === target.repo.toLowerCase();
+  return a.binds.pr === target.pr && sameRepo;
+}
+
+/**
+ * The open blocking asks bound to the issue, or to `targetPr`, by id in first-seen order. Every row
+ * is kept only when its `binds` match the read and it is open and blocking, so a server that ignored
+ * a filter cannot pass an ask through. A full page fails closed: asks past it may be open.
+ */
+async function fetchOpenBlockingAsks(ep: GatesEndpoint, issue: string, targetPr?: number): Promise<AskRow[]> {
   const read = async (q: { issue?: string }): Promise<ReadonlyArray<AskRow>> => {
     const rows = unwrap(await listAsks(ep, { ...q, state: "open", blocking: true, limit: ASKS_LIST_MAX }));
     if (rows.length >= ASKS_LIST_MAX) {
@@ -505,17 +850,21 @@ async function openBlockingAsks(ep: GatesEndpoint, issue: string, pr: number | u
   };
   const live = (a: AskRow) => a.state === "open" && a.blocking;
   const rows = (await read({ issue })).filter((a) => live(a) && a.binds.issue === issue);
-  if (pr !== undefined) rows.push(...(await read({})).filter((a) => live(a) && a.binds.pr === pr));
+  if (targetPr !== undefined) rows.push(...(await read({})).filter((a) => live(a) && a.binds.pr === targetPr));
   const open = new Map<string, AskRow>();
   for (const a of rows) if (!open.has(a.id)) open.set(a.id, a);
   return [...open.values()];
 }
 
+const filterBlockingAsks = (rows: ReadonlyArray<AskRow>, target: { readonly pr?: number | undefined; readonly repo?: string | undefined }): AskRow[] =>
+  rows.filter((a) => askMatchesPrContext(a, target));
+
 const CHECK_FIX =
   "missing: run the gate, then 'eris gate record <gate> --issue <KEY> --verdict <v> --artifact <path>'.\n" +
   "blocking: resolve the findings, re-run the gate and record its new verdict.\n" +
   "drift: the artifact changed after it passed; re-run the gate on it and record again.\n" +
-  "unresolved: run check from a checkout of the artifact's repo (or list that clone in ~/.eris/clones.json), or commit the artifact on the issue's branch;\n" +
+  "unresolved: run check from a checkout of the artifact's or review target's repo (or list that clone in ~/.eris/clones.json),\n" +
+  "  pass --head-sha and --diff-sha256 for review-report targets, or commit the artifact on the issue's branch;\n" +
   "  a receipt with no verifying stored copy can only be recorded again.\n" +
   "bad-digest: the receipt's evidence no longer matches its digest; re-run the gate and record again.\n" +
   "burden: record the gate again with the missing evidence (--test-run, --e2e, --log, --screenshot, ... <file>).\n" +
@@ -523,15 +872,16 @@ const CHECK_FIX =
   "  then record define-future again with --screenshot diff.png.\n" +
   "doctrine-stale: the active posture no longer turns the gate off; run the gate and record it.\n" +
   "review-stale: the review skill or surface vocabulary moved on main after the report was written (or could not be verified);\n" +
-  "  re-run the review on main's skill and vocabulary and record it, or record with a human --authorized grant.\n" +
-  "unauthorized-skip: re-record the skip with 'eris gate skip <gate> --reason <why> --mandate <handle>'; before the org's\n" +
-  "  prose cutover a human '--authorized <grant>' also records it.\n" +
+  "  re-run the review on main's skill and vocabulary and record it, or (before Mandate) record with a human --authorized grant\n" +
+  "  (under Mandate, requires a direct-root v3 door:signoff mandate stamp for review-stale:<gate>).\n" +
+  "unauthorized-skip: re-record the skip with 'eris gate skip <gate> --reason <why> --mandate <handle>' matching (gate, issue);\n" +
+  "  before the org's prose cutover a human '--authorized <grant>' also records it.\n" +
   "forbidden: this profile must not run that gate; re-recording never clears it. Check the issue with the profile\n" +
   "  that runs it (close: next, not terminus), or a human deletes the receipt comment if the run was wrong.\n" +
   "floor unmet: run the work skill's floor-evidence stage: record a PASS for each named requirement gate on its artifact\n" +
   "  ('eris gate record revert-path --issue <KEY> --verdict PASS --artifact <note>'; SKIPPED never meets the floor),\n" +
-  "  or lower the class with a receipt carrying --authorized <grant>.\n" +
-  "@impact below: record the class again at the computed floor or above (--impact), or with a human --authorized grant.\n" +
+  "  or lower the class with a v3 gate:lower_impact mandate stamp (before prose cutover, a human --authorized grant).\n" +
+  "@impact below: record the class again at the computed floor or above (--impact), or with a v3 gate:lower_impact mandate stamp (before prose cutover, a human --authorized grant).\n" +
   "  undeclared: record final-gates again, which declares each added door so 'deployed' owes its first-contact.\n" +
   "  refused: the change weakens or leaves ungoverned an external door; fix the door named.\n" +
   "@parity undeclared: declare each replaced target with 'replaces: <ref>' (or record final-gates again), or clear false positives with 'replaces: none <reason>'.\n" +
@@ -541,11 +891,15 @@ const CHECK_FIX =
   "unclassified: apply user-impact@1 and record a gate (understand-scope) with --impact U0|U1|U2|U3.\n" +
   "@remediate violated: a re-review broke actor separation, reused the launch head, or the remediation diff widened a\n" +
   "  surface; a different reviewer re-reviews the new head, or a human signs the widening. hand-off: max_rounds reached;\n" +
-  "  a human signs off ('eris gate record remediate --verdict PASS --authorized \"<name> asked: <request>\"').\n" +
+  "  a human signs off ('eris gate record remediate --verdict PASS --authorized \"<name> asked: <request>\"'; past the org's\n" +
+  "  prose cutover, requires a direct-root v3 door:signoff mandate stamp for door=remediate).\n" +
   "asks: an open blocking ask holds the terminal gate: answer it or withdraw it;\n" +
   "  only a human withdraws a one-way ask. Answers are read live, so re-run check once it is answered.\n" +
-  "door R0: a human signs off before the run closes: 'eris gate record door-signoff --issue <KEY> --verdict PASS\n" +
-  "  --artifact <plan> --authorized \"<name> asked: <request>\"' (a doctrine: grant never signs a door).";
+  "door R0: a human signs off every R0 door before the run closes: 'eris gate record door-signoff --issue <KEY> --verdict PASS\n" +
+  "  --artifact <plan> --evidence \"door: <door>\" --authorized \"<name> asked: <request>\"' (a doctrine: grant never signs a door; past the org's\n" +
+  "  prose cutover, each R0 door requires a server-stamped v3 door:signoff mandate stamp for that door and issue; when --head-sha is\n" +
+  "  supplied or a committed git artifact is checked in its own checkout, the sign-off commit must be bound to the head; a bleed-reducing\n" +
+  "  lift also requires a human grant or direct-root v3 door:signoff mandate stamp for bleed-reducing).";
 
 /** The `@asks` row, one warn line per open ask, and (with `--asks`) the `{"asks":` JSON line. */
 function emitAsks(input: CheckInput, open: ReadonlyArray<AskRow>): void {
@@ -565,7 +919,7 @@ export async function checkGates(input: CheckInput): Promise<void> {
   // The asks read depends on nothing below, so it starts now; it is awaited where `@asks` prints.
   const wantAsks = input.gates.some((g) => TERMINAL_GATES.includes(g)) || input.asks?.json === true;
   const asksRead = wantAsks
-    ? openBlockingAsks(input.ep, input.issue, input.asks?.pr).then(
+    ? fetchOpenBlockingAsks(input.ep, input.issue, input.asks?.pr).then(
         (v) => ({ ok: true as const, v }),
         (e: unknown) => ({ ok: false as const, e }),
       )
@@ -574,64 +928,113 @@ export async function checkGates(input: CheckInput): Promise<void> {
   // A receipt read that fails (rate-limited, receipts unseen) must not hide a successful asks read
   // from a `--asks` caller: its `{"asks":` line prints first, then the failure re-raises.
   let listing: ReceiptListingRead;
+  let decodedRows: DecodedListedReceipt[];
+  let proseCutoverAt: string | undefined;
+  let cutNs: bigint | null = null;
   try {
     listing = await readListing(input);
+    if (!Number.isSafeInteger(listing.invalid) || listing.invalid !== 0) {
+      const countLabel = Number.isSafeInteger(listing.invalid) && listing.invalid > 0 ? `${listing.invalid}` : "an invalid count of";
+      stop({
+        slug: "gate-contract-mismatch",
+        what: `${input.issue}: ${countLabel} comment(s) carry a gate-receipt marker that does not decode; refusing to judge gates fail-open`,
+        fix: `Inspect the malformed gate-receipt comment(s) on ${input.issue} before running 'eris gate check'.`,
+        docs: "docs/ERRORS.md#gate-contract-mismatch",
+        exit: 3,
+      });
+    }
+    decodedRows = listing.receipts.map((row) => unwrap(decodeListedReceipt(row, input.issue)));
+    proseCutoverAt = input.proseCutoverAt ?? listing.proseCutoverAt;
+    if (proseCutoverAt !== undefined) {
+      cutNs = parseTimestampNs(proseCutoverAt);
+      if (cutNs === null) {
+        stop({
+          slug: "gate-contract-mismatch",
+          what: `prose_cutover_at on ${input.issue} is not a valid ISO-8601 timestamp`,
+          fix: "Update eris ('eris update'); if it persists, the gateway and this client disagree on the gates contract.",
+          docs: "docs/ERRORS.md#gate-contract-mismatch",
+          exit: 3,
+        });
+      }
+    }
   } catch (err) {
     if (asksRead !== undefined && input.asks?.json === true) {
       const res = await asksRead;
-      if (res.ok) emitAsks(input, res.v);
+      if (res.ok) emitAsks(input, filterBlockingAsks(res.v, { pr: input.asks?.pr, repo: input.asks?.repoTrusted === true ? input.asks.repo : undefined }));
     }
     throw err;
   }
   const latest = new Map<string, Latest>();
+  const latestNs = new Map<string, bigint>();
   const floorChecked = input.gates.some((g) => (FLOOR_GATES as readonly string[]).includes(g));
   const contactOwed = input.gates.includes(DEPLOYED) || input.gates.includes(FIRST_CONTACT);
   const forbid = input.forbid ?? [];
   const wanted = new Set<string>([...input.gates, ...forbid, ...(contactOwed || floorChecked ? [FIRST_CONTACT] : []), ...(floorChecked ? [...REQUIREMENTS, PARITY, DOOR_SIGNOFF, BLEED_REDUCING] : [])]);
-  const classed: { receipt: GateReceipt; at: string }[] = [];
+  const classed: { readonly receipt: GateReceipt; readonly atNs: bigint; readonly idx: number }[] = [];
+  const doorSignoffs: { readonly latest: Latest; readonly atNs: bigint; readonly idx: number }[] = [];
   const issueReceipts: GateReceipt[] = [];
+  const receiptAt = new Map<GateReceipt, string>();
   const gitRepos = new Set<string>();
-  let invalid = listing.invalid;
-  for (const row of listing.receipts) {
-    const parsed = decodePayload(row.version, row.payload);
-    if (parsed.kind === "invalid") {
-      invalid += 1;
-      continue;
-    }
-    const r = parsed.receipt;
+  for (const [idx, d] of decodedRows.entries()) {
+    const r = d.receipt;
     if (r.issue !== input.issue) continue;
     issueReceipts.push(r);
+    receiptAt.set(r, d.at);
     if (r.artifact._tag === "git") gitRepos.add(r.artifact.repo);
-    if (r.user_impact !== undefined) classed.push({ receipt: r, at: row.createdAt });
+    if (r.user_impact !== undefined) classed.push({ receipt: r, atNs: d.atNs, idx });
+    if (floorChecked && r.gate === DOOR_SIGNOFF) {
+      doorSignoffs.push({ latest: { receipt: r, version: d.version, at: d.at, id: d.id }, atNs: d.atNs, idx });
+    }
     if (!wanted.has(r.gate)) continue;
-    const prev = latest.get(r.gate);
-    if (prev === undefined || row.createdAt >= prev.at) latest.set(r.gate, { receipt: r, version: parsed.version, at: row.createdAt, id: row.id });
+    const prevNs = latestNs.get(r.gate);
+    if (prevNs === undefined || d.atNs >= prevNs) {
+      latest.set(r.gate, { receipt: r, version: d.version, at: d.at, id: d.id });
+      latestNs.set(r.gate, d.atNs);
+    }
   }
   const mandateActive = input.mandateActive ?? listing.mandateActive;
-  const proseCutoverAt = input.proseCutoverAt ?? listing.proseCutoverAt;
-  const cutOver = proseCutoverAt !== undefined && Date.parse(proseCutoverAt) <= input.now.getTime();
-  const c: Checking = { input: { ...input, issueReceipts: input.issueReceipts ?? issueReceipts, mandateActive, proseCutoverAt }, digests: new Map(), fresh: new Map(), skills: {}, gitRepos: [...gitRepos] };
-  if (invalid > 0) input.warn(`WARN ${invalid} comment(s) on ${input.issue} carry a gate-receipt marker that does not decode; ignored`);
+  const cutOver = cutNs !== null && cutNs <= BigInt(input.now.getTime()) * 1_000_000n;
+  const c: Checking = {
+    input: {
+      ...input,
+      issueReceipts: input.issueReceipts ?? issueReceipts,
+      receiptAt: input.receiptAt ?? (input.issueReceipts === undefined ? receiptAt : undefined),
+      mandateActive,
+      proseCutoverAt,
+    },
+    digests: new Map(),
+    fresh: new Map(),
+    skills: {},
+    gitRepos: [...gitRepos],
+  };
 
-  const needsDoctrine = input.applyModes === true || floorChecked || [...latest.values()].some((l) => l.receipt.authorized !== undefined && doctrineGrantPosture(l.receipt.authorized) !== null);
-  const doctrine = input.doctrine === undefined || !needsDoctrine ? null : input.doctrine.read();
-  if (input.applyModes === true && input.doctrine !== undefined && doctrine !== null) {
+  const doctrine = input.doctrine === undefined ? null : input.doctrine.read();
+  if (input.doctrine !== undefined && doctrine !== null) {
     const bad = invalidDoctrine(input.doctrine.file, doctrine);
     if (bad !== null) stop(bad);
   }
-  const posture = input.applyModes === true ? activePosture(doctrine) : undefined;
+  const active = activePosture(doctrine);
+  const posture = input.applyModes === true ? active : undefined;
   const finalChecked = input.gates.includes("final-gates");
 
-  const issueList = c.input.issueReceipts ?? [];
-  const parityOwed = activeReplaces(issueList).size > 0;
+  const issueList = (c.input.issueReceipts ?? []).filter((r) => r.issue === input.issue);
+  const parityOwed = activeReplaces(issueList, c.input.receiptAt ?? new Map(), { issue: input.issue }).size > 0;
   const failing: string[] = [];
   const carried: GateEvidence[] = [];
   const owed: { gate: string; kinds: EvidenceKind[]; lacking: EvidenceKind[] }[] = [];
+  const asksRepoLower = input.asks?.repo?.toLowerCase();
+  let asksRepoVerified = input.asks?.repoTrusted === true;
+  let repoCwdPromise: Promise<string | null> | undefined;
+  const targetRepoCwd = (): Promise<string | null> =>
+    input.head?.repo === undefined
+      ? Promise.resolve(input.cwd)
+      : (repoCwdPromise ??= targetRoot(input.g, input.cwd, input.head.repo));
   const writeRun = (cwd: string) => ({ ep: input.ep, g: input.g, cwd, now: input.now, retry: input.writeRetry, pulled: input.pulled });
+  const idCol = (id: string | undefined): string => (input.ids === true ? `\t${id ?? "-"}` : "");
   for (const gate of input.gates) {
     const mode = gateMode(posture?.policy, gate);
     if (mode === "once-at-end" && gate !== "final-gates" && !finalChecked) {
-      input.out(`${gate}\tdeferred\t-`);
+      input.out(`${gate}\tdeferred\t-${idCol(undefined)}`);
       continue;
     }
     let l = latest.get(gate);
@@ -640,12 +1043,12 @@ export async function checkGates(input: CheckInput): Promise<void> {
       const key = modeSource(posture.policy, gate)?.key ?? `gates.${gate}`;
       // Past the cutover the store refuses a doctrine: skip; the org's policy is the authority.
       if (cutOver) {
-        input.out(`${gate}\tskipped\torg policy ${posture.slug} sets ${key}: off`);
+        input.out(`${gate}\tskipped\torg policy ${posture.slug} sets ${key}: off${idCol(undefined)}`);
         continue;
       }
       const reason = `doctrine ${posture.slug} sets ${key}: off`;
       if (input.readOnly === true) {
-        input.out(`${gate}\tskipped\t${reason}`);
+        input.out(`${gate}\tskipped\t${reason}${idCol(undefined)}`);
         continue;
       }
       const written = await skipGate(writeRun(input.cwd), {
@@ -658,7 +1061,7 @@ export async function checkGates(input: CheckInput): Promise<void> {
         actor: doctrineActor(posture),
       });
       input.warn(`doctrine: recorded ${gate} SKIPPED as ${written.receipt.actor} (${written.commentId})`);
-      l = { receipt: written.receipt, version: "v2", at: written.receipt.recorded_at };
+      l = { receipt: written.receipt, version: "v2", at: written.receipt.recorded_at, id: written.commentId };
       latest.set(gate, l);
       s = await statusOf(c, l, doctrine);
     }
@@ -668,7 +1071,7 @@ export async function checkGates(input: CheckInput): Promise<void> {
         const top = roots[0]!;
         const reason = `repo ${basename(top)} has no root eris.yaml (no eris estate)`;
         if (input.readOnly === true) {
-          input.out(`${gate}\tskipped\t${reason}`);
+          input.out(`${gate}\tskipped\t${reason}${idCol(undefined)}`);
           continue;
         }
         const doctrinePath =
@@ -687,24 +1090,33 @@ export async function checkGates(input: CheckInput): Promise<void> {
           actor: NO_ERIS_YAML_GRANT,
         });
         input.warn(`profile: recorded ${gate} SKIPPED as ${written.receipt.actor} (${written.commentId})`);
-        l = { receipt: written.receipt, version: "v2", at: written.receipt.recorded_at };
+        l = { receipt: written.receipt, version: "v2", at: written.receipt.recorded_at, id: written.commentId };
         latest.set(gate, l);
         s = await statusOf(c, l, doctrine);
       }
     }
     const r = l?.receipt;
-    input.out(`${gate}\t${s.status}\t${r?.verdict ?? "-"}`);
+    input.out(`${gate}\t${s.status}\t${r?.verdict ?? "-"}${idCol(l?.id)}`);
     if (s.why !== undefined) input.warn(`WARN ${gate}: ${s.status}: ${s.why}`);
     if (FAILING.has(s.status)) failing.push(`${gate} (${s.status})`);
     if (s.status === "pass" && r !== undefined) {
       carried.push(...r.evidence);
+      if (
+        asksRepoLower !== undefined &&
+        !asksRepoVerified &&
+        ((r.artifact._tag === "git" && r.artifact.repo.toLowerCase() === asksRepoLower) ||
+          r.evidence.some((e) => isGateReviewReportEvidence(e) && e.report.target.repo.toLowerCase() === asksRepoLower))
+      ) {
+        asksRepoVerified = true;
+      }
       const kinds = s.bytes === undefined ? [] : owedBy(gate, s.bytes);
       if (kinds.length > 0) owed.push({ gate, kinds, lacking: unmet(kinds, r.evidence) });
     }
   }
   for (const gate of forbid) {
-    const r = latest.get(gate)?.receipt;
-    input.out(`${gate}\t${r === undefined ? "absent" : "forbidden"}\t${r?.verdict ?? "-"}`);
+    const l = latest.get(gate);
+    const r = l?.receipt;
+    input.out(`${gate}\t${r === undefined ? "absent" : "forbidden"}\t${r?.verdict ?? "-"}${idCol(l?.id)}`);
     if (r !== undefined) failing.push(`${gate} (forbidden: this profile never records it)`);
   }
 
@@ -740,27 +1152,62 @@ export async function checkGates(input: CheckInput): Promise<void> {
 
   // Keyed on the gate the caller checks, not on whether a deploy happened: the fix for a rejected
   // delivery, or a second change on a live issue, must also merge before it can record a good one.
-  const ingress = (c.input.issueReceipts ?? []).some((r) => r.evidence.some((e) => e.kind === "text" && e.content.split("\n").some((l) => INGRESS_LINE.test(l.trim()))));
+  const ingress = anyDeclaredIngress(issueList, { issue: input.issue }).size > 0;
   if (ingress && (contactOwed || floorChecked)) {
     const contact = latest.get(FIRST_CONTACT);
     const judged = await statusOf(c, contact, doctrine);
     const status = judged.status === "pass" || contactOwed ? judged.status : "deferred";
-    if (!input.gates.includes(FIRST_CONTACT)) input.out(`${FIRST_CONTACT}\t${status}\t${contact?.receipt.verdict ?? "-"}`);
+    if (!input.gates.includes(FIRST_CONTACT)) input.out(`${FIRST_CONTACT}\t${status}\t${contact?.receipt.verdict ?? "-"}${idCol(contact?.id)}`);
     if (status === "deferred") input.warn(`${FIRST_CONTACT}: owed after the deploy; 'eris gate check --issue ${input.issue} --gates ${DEPLOYED}' fails until it passes`);
     else if (status !== "pass") failing.push(`declared ingress: ${FIRST_CONTACT} (${status}${judged.why !== undefined ? `: ${judged.why}` : ""})`);
   }
 
   if (floorChecked) {
-    classed.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
-    const { cls: claimed, ignored } = effectiveClass(classed.map((x) => x.receipt));
-    for (const i of ignored) input.warn(`WARN ${i.gate} receipt lowers ${input.issue} from ${i.from} to ${i.to} without --authorized; ignored`);
-    const change = (await input.changeImpact?.({ cwd: input.cwd, base: input.head?.base ?? "origin/main", env: input.g.env })) ?? null;
-    const impact = change === null ? undefined : judgeImpact(change, claimed, classed.map((x) => x.receipt), issueList);
+    classed.sort((a, b) => (a.atNs < b.atNs ? -1 : a.atNs > b.atNs ? 1 : a.idx - b.idx));
+    const { cls: claimed, ignored } = effectiveClass(
+      classed.map((x) => x.receipt),
+      { issue: input.issue, receiptAt, proseCutoverAt, requireMandate: mandateActive === true },
+    );
+    for (const i of ignored) {
+      const whyIgnored =
+        i.reason === "prose-grant-retired"
+          ? "prose grant retired at cutover (requires v3 gate:lower_impact mandate stamp)"
+          : i.reason === "mandate-scope-mismatch"
+            ? "v3 mandate stamp does not cover gate:lower_impact for this class/issue"
+            : "without --authorized";
+      input.warn(`WARN ${i.gate} receipt lowers ${input.issue} from ${i.from} to ${i.to} ${whyIgnored}; ignored`);
+    }
+    let change: Awaited<ReturnType<NonNullable<CheckInput["changeImpact"]>>> = null;
+    if (input.changeImpact !== undefined) {
+      const repoCwd = await targetRepoCwd();
+      const explicitHead = input.head?.headSha;
+      if (repoCwd === null) {
+        failing.push(`@impact unresolved: cannot compute change impact for --repo ${input.head!.repo} (no checkout here or in ~/.eris/clones.json)`);
+      } else if (explicitHead !== undefined && !/^[0-9a-f]{40}$/i.test(explicitHead)) {
+        failing.push(`@impact unresolved: --head-sha '${explicitHead.slice(0, 40)}' is not a full 40-hex commit sha`);
+      } else {
+        change =
+          (await input.changeImpact({
+            cwd: repoCwd,
+            base: input.head?.base ?? "origin/main",
+            ...(explicitHead !== undefined ? { headSha: explicitHead.toLowerCase() } : {}),
+            env: input.g.env,
+          })) ?? null;
+      }
+    }
+    const impact =
+      change === null
+        ? undefined
+        : judgeImpact(change, claimed, issueList, issueList, c.input.receiptAt ?? new Map(), {
+            issue: input.issue,
+            proseCutoverAt,
+            requireMandate: mandateActive === true,
+          });
     if (change !== null && impact !== undefined) {
       input.out(`@impact\t${impact.status}\t${change.floor ?? "-"}`);
       failing.push(...impact.failing);
     }
-    const undeclaredParity = change === null ? [] : undeclaredReplaces(change, issueList);
+    const undeclaredParity = change === null ? [] : undeclaredReplaces(change, issueList, c.input.receiptAt ?? new Map(), { issue: input.issue });
     if (undeclaredParity.length > 0) {
       input.out(`@parity\tundeclared\t${undeclaredParity.join(",")}`);
       failing.push(`@parity undeclared: the change replaces target(s) no receipt declares: ${undeclaredParity.join(", ")}`);
@@ -768,8 +1215,9 @@ export async function checkGates(input: CheckInput): Promise<void> {
     const cls = impact === undefined ? claimed : impact.held;
     if (cls === undefined) {
       if (parityOwed) {
-        const judged = await statusOf(c, latest.get(PARITY), doctrine);
-        if (!input.gates.includes(PARITY)) input.out(`${PARITY}\t${judged.status}\t${latest.get(PARITY)?.receipt.verdict ?? "-"}`);
+        const parity = latest.get(PARITY);
+        const judged = await statusOf(c, parity, doctrine);
+        if (!input.gates.includes(PARITY)) input.out(`${PARITY}\t${judged.status}\t${parity?.receipt.verdict ?? "-"}${idCol(parity?.id)}`);
         if (judged.status !== "pass") {
           failing.push(`declared replacement: ${PARITY} (${judged.status}${judged.why !== undefined ? `: ${judged.why}` : ""})`);
         }
@@ -788,46 +1236,138 @@ export async function checkGates(input: CheckInput): Promise<void> {
         if (judged.status === "pass") passing.add(req);
       }
       // Each requirement of the class reads as its own row; one already named in the gates printed above.
-      const raise = posture?.policy?.user_impact?.[cls];
+      const raise = active?.policy?.user_impact?.[cls];
       const required: string[] = [...requirementsFor(cls, raise), ...(parityOwed ? [PARITY] : [])];
       // A page change owes a driven page: a log alone cannot show a browser ran.
       const e2e = latest.get("e2e")?.receipt;
       if (required.includes("e2e") && e2e !== undefined && passing.has("e2e") && !e2e.evidence.some(isGateMediaEvidence)) {
-        const touch = await frontendTouch(input.g, input.cwd, input.head?.base ?? "origin/main");
-        if (touch.paths.length > 0) {
-          const more = touch.paths.length > 3 ? ", ..." : "";
-          const why =
-            `the change touches frontend root(s) ${touch.roots.join(", ")} (${touch.paths.slice(0, 3).join(", ")}${more}); ` +
-            "record e2e again from a browser run, with its --screenshot or --video";
+        const repoCwd = await targetRepoCwd();
+        if (repoCwd === null) {
+          const why = `cannot verify frontend roots for --repo ${input.head!.repo}: no checkout here or in ~/.eris/clones.json`;
           passing.delete("e2e");
-          statuses.set("e2e", "incomplete");
+          statuses.set("e2e", "unresolved");
           whys.set("e2e", why);
-          input.warn(`WARN e2e: incomplete: ${why}`);
+          input.warn(`WARN e2e: unresolved: ${why}`);
+        } else {
+          const touch = await frontendTouch(input.g, repoCwd, input.head?.base ?? "origin/main", input.head?.headSha);
+          if (touch.paths.length > 0) {
+            const more = touch.paths.length > 3 ? ", ..." : "";
+            const why =
+              `the change touches frontend root(s) ${touch.roots.join(", ")} (${touch.paths.slice(0, 3).join(", ")}${more}); ` +
+              "record e2e again from a browser run, with its --screenshot or --video";
+            passing.delete("e2e");
+            statuses.set("e2e", "incomplete");
+            whys.set("e2e", why);
+            input.warn(`WARN e2e: incomplete: ${why}`);
+          }
         }
       }
-      for (const req of required) if (!input.gates.includes(req)) input.out(`${req}\t${statuses.get(req)}\t${latest.get(req)?.receipt.verdict ?? "-"}`);
+      for (const req of required) {
+        if (input.gates.includes(req)) continue;
+        const reqLatest = latest.get(req);
+        input.out(`${req}\t${statuses.get(req)}\t${reqLatest?.receipt.verdict ?? "-"}${idCol(reqLatest?.id)}`);
+      }
       const lacking = required.filter((req) => !passing.has(req));
       input.out(`@floor\t${lacking.length === 0 ? "pass" : "unmet"}\t${cls}`);
-      const raisedBy = requirementsFor(cls, raise).length > requirementsFor(cls).length ? ` (raised by doctrine ${posture?.slug})` : "";
+      const raisedBy = requirementsFor(cls, raise).length > requirementsFor(cls).length ? ` (raised by doctrine ${active?.slug})` : "";
       if (lacking.length > 0) failing.push(`${cls} floor unmet${raisedBy}: ${lacking.map((req) => `${req} (${statuses.get(req)}${whys.has(req) ? `: ${whys.get(req)}` : ""})`).join(", ")}`);
       const ladder = input.ladder;
       if (ladder !== undefined) {
-        const active = activePosture(doctrine);
-        const bleedReducing = (await statusOf(c, latest.get(BLEED_REDUCING), doctrine)).status === "pass";
-        const d = doorRung({ ladder: ladder.read(), policy: active?.policy, posture: active?.slug, u: cls, crossings: crossed?.surfaces ?? [], bleedReducing });
-        input.out(`@door\t${d.rung}\t${d.door}`);
-        const how = `${d.liftedBy !== undefined ? `, lifted by ${d.liftedBy}` : ""}${d.cappedBy !== undefined ? `, capped by ${d.cappedBy}` : ""}`;
-        input.warn(`door: ${d.door} at ${d.rung} (${RUNG_MEANS[d.rung]}); ladder states ${d.stated}${how}`);
-        if (d.rung === "R0") {
-          const signoff = latest.get(DOOR_SIGNOFF);
-          const why = humanGrantGap(signoff, (await statusOf(c, signoff, doctrine)).status);
-          if (why !== null) failing.push(`door R0 (${d.door}): no passing ${DOOR_SIGNOFF} receipt with a human --authorized grant (${why})`);
+        const bleedLatest = latest.get(BLEED_REDUCING);
+        const bleedStatus = bleedLatest === undefined ? "missing" : (await statusOf(c, bleedLatest, doctrine)).status;
+        let bleedGap =
+          bleedLatest === undefined
+            ? "missing"
+            : humanGrantGap(bleedLatest, bleedStatus, {
+                issue: input.issue,
+                expectedScope: doorSignoffScope(BLEED_REDUCING, input.issue),
+                proseCutoverAt,
+                requireMandate: mandateActive === true,
+              });
+        if (bleedGap === null && bleedLatest !== undefined) {
+          bleedGap = await r0SignoffHeadGap(c, bleedLatest);
+        }
+        if (bleedLatest !== undefined && bleedStatus === "pass" && bleedGap !== null) {
+          input.warn(
+            `WARN ${BLEED_REDUCING}: ignored (${bleedGap}); lifting a door requires a head-bound human --authorized grant or direct-root v3 door:signoff mandate stamp for ${BLEED_REDUCING}`,
+          );
+        }
+        const bleedReducing = bleedGap === null;
+        const allDoors = doorRungs({
+          ladder: ladder.read(),
+          policy: active?.policy,
+          posture: active?.slug,
+          u: cls,
+          crossings: crossed?.surfaces ?? [],
+          bleedReducing,
+        });
+        const d = allDoors.reduce((a, b) => (RUNGS.indexOf(b.rung) < RUNGS.indexOf(a.rung) ? b : a));
+        const r0Doors = allDoors.filter((x) => x.rung === "R0");
+        const doorLabel = r0Doors.length > 1 ? r0Doors.map((x) => x.door).join(",") : d.door;
+        input.out(`@door\t${d.rung}\t${doorLabel}`);
+        const emitDoorWarn = (entry: typeof d) => {
+          const how = `${entry.liftedBy !== undefined ? `, lifted by ${entry.liftedBy}` : ""}${entry.cappedBy !== undefined ? `, capped by ${entry.cappedBy}` : ""}`;
+          input.warn(`door: ${entry.door} at ${entry.rung} (${RUNG_MEANS[entry.rung]}); ladder states ${entry.stated}${how}`);
+        };
+        if (r0Doors.length > 1) {
+          for (const r0 of r0Doors) emitDoorWarn(r0);
+        } else {
+          emitDoorWarn(d);
+        }
+        if (r0Doors.length > 0) {
+          doorSignoffs.sort((a, b) => (a.atNs < b.atNs ? -1 : a.atNs > b.atNs ? 1 : a.idx - b.idx));
+          const orderedSignoffs = doorSignoffs.map((x) => x.latest);
+          const latestSignoff = latest.get(DOOR_SIGNOFF);
+          const judgedCache = new Map<Latest, Judged>();
+          const judgeSignoff = async (s: Latest | undefined): Promise<GateStatus> => {
+            if (s === undefined) return "missing";
+            let j = judgedCache.get(s);
+            if (j === undefined) {
+              j = await statusOf(c, s, doctrine);
+              judgedCache.set(s, j);
+            }
+            return j.status;
+          };
+          for (const r0 of r0Doors) {
+            const signoff = signoffForDoor(orderedSignoffs, latestSignoff, r0.door, input.issue);
+            const why = humanGrantGap(signoff, await judgeSignoff(signoff), {
+              issue: input.issue,
+              expectedScope: doorSignoffScope(r0.door, input.issue),
+              proseCutoverAt,
+              requireMandate: mandateActive === true,
+            });
+            const doorGap = why === null && signoff !== undefined ? r0SignoffDoorGap(signoff.receipt, r0.door) : null;
+            const headGap = why === null && doorGap === null && signoff !== undefined ? await r0SignoffHeadGap(c, signoff) : null;
+            if (why !== null) {
+              const need =
+                why === "prose-grant-retired" || why === "mandate-scope-mismatch"
+                  ? `a v3 door:signoff mandate stamp for ${r0.door}`
+                  : "a human --authorized grant";
+              failing.push(`door R0 (${r0.door}): no passing ${DOOR_SIGNOFF} receipt with ${need} (${why})`);
+            } else if (doorGap !== null) {
+              failing.push(`door R0 (${r0.door}): ${DOOR_SIGNOFF} receipt ${doorGap}`);
+            } else if (headGap !== null) {
+              failing.push(`door R0 (${r0.door}): ${DOOR_SIGNOFF} receipt is not bound to the target head (${headGap})`);
+            }
+          }
         }
       }
     }
   }
 
-  const remediation = await remediateRow(stateOf(input.issue, listing.receipts), input.surfaceBar ?? gitSurfaceBar(input.g, input.cwd));
+  const defaultSurfaceBar: SurfaceBar = {
+    wider: async (span) => {
+      const repoCwd = await targetRepoCwd();
+      if (repoCwd === null) {
+        return [`no checkout of ${input.head!.repo} here or in ~/.eris/clones.json; a human signs the remediation diff`];
+      }
+      return gitSurfaceBar(input.g, repoCwd, input.registry !== undefined ? { registry: input.registry } : undefined).wider(span);
+    },
+  };
+  const remediation = await remediateRow(
+    stateOf(input.issue, listing.receipts, { proseCutoverAt, requireMandate: mandateActive === true }),
+    input.surfaceBar ?? defaultSurfaceBar,
+  );
   if (remediation !== undefined) {
     input.out(`@remediate\t${remediation.status}\t${remediation.round}`);
     for (const why of remediation.why) input.warn(`WARN @remediate: ${remediation.status}: ${why}`);
@@ -837,7 +1377,7 @@ export async function checkGates(input: CheckInput): Promise<void> {
   if (asksRead !== undefined) {
     const res = await asksRead;
     if (!res.ok) throw res.e;
-    const open = res.v;
+    const open = filterBlockingAsks(res.v, { pr: input.asks?.pr, repo: asksRepoVerified ? input.asks?.repo : undefined });
     emitAsks(input, open);
     if (open.length > 0) failing.push(`open blocking ask(s): ${open.map((a) => `${a.id} ${JSON.stringify(a.question)}`).join(", ")}`);
   }

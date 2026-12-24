@@ -25,7 +25,8 @@ import { readLocal } from "./local";
 import { type Gateway, type LegFailure, type LinearRead, readLinearInitiative, readLinearProject, readSocrates } from "./olympus";
 
 const USAGE = `Usage: eris tpm audit [--initiative <ref> | --project <ref> | --repo <path> | --snapshot <file>]
-                      [--review-criteria <file>] [--closing-project <ref>]... [--strict]
+                      [--review-criteria <file>] [--closing-project <ref>]... [--exclude-project <ref>]...
+                      [--skip-review-files] [--strict]
 
 Audit TPM hygiene and print bucketed findings (tpm-apply, operator-harmonize, operator-decision).
 Reads only: nothing is written to Linear, GitHub or git.
@@ -37,6 +38,11 @@ Reads only: nothing is written to Linear, GitHub or git.
   --snapshot <file>         audit a saved tpm-audit/v1 snapshot offline, at its own taken_at
   --review-criteria <file>  workspace Review Criteria as JSON (Linear MCP list_review_criteria)
   --closing-project <ref>   a project about to be marked Completed (repeatable)
+  --exclude-project <ref>   a project (id or exact name) another TPM owns: its issues, review Epics
+                            and findings are left out (repeatable); a ref matching nothing is listed
+                            under unresolved
+  --skip-review-files       leave out review-gitattributes-missing, review-md-missing and
+                            review-md-drifted
   --strict                  exit 2 when any read leg was skipped
 
 --initiative and --project need 'eris login'; signed out, the Linear and Socrates legs are
@@ -65,6 +71,7 @@ function stop(ctx: VerbContext, s: Stop): never {
 const badInput = (what: string, fix: string): Stop => ({ slug: "tpm-audit-bad-input", what, fix, exit: 2 });
 
 function legStop(f: LegFailure): Stop {
+  if (f.kind === "invalid-url") return { slug: "login-url-refused", what: f.what, fix: "Set ERIS_YAKS_URL to the gateway's https URL (http only for localhost, 127.0.0.1 or [::1]), or run 'eris login' again.", exit: 3 };
   if (f.kind === "truncated") return { slug: "tpm-audit-truncated", what: f.what, fix: "narrow the scope (--project, or a sub-initiative) so it fits the audit's page ceilings", exit: 2 };
   if (f.kind === "unauthorized") return { slug: "eris-login-required", what: f.what, fix: "Run 'eris login' once on this machine, then re-run.", exit: 3 };
   if (f.kind === "not-found") return badInput(f.what, "check the reference: a UUID, slug, short key (I-28) or exact name");
@@ -197,6 +204,9 @@ async function snapshotFor(ctx: VerbContext, defaults: TpmDefaults, deps: TpmDep
   let policy = await doctrinePolicy(ctx, defaults, cwd, home, repos);
   const window = { captureDays: effectiveTpmPolicy(policy).capture_days, nowMs: now.getTime() };
   const bearer = await resolveOrgBearer({ home, env: { ...ctx.env }, cwd });
+  if ("reason" in bearer && bearer.slug !== "eris-login-required") {
+    throw { slug: bearer.slug, what: bearer.reason, fix: bearer.fix, exit: 3 } satisfies Stop;
+  }
   const gw: Gateway | null = "reason" in bearer ? null : { url: bearer.value.url, token: bearer.value.token, fetch: deps.fetch };
   const skipped: TpmSkippedLeg[] = [];
 
@@ -217,7 +227,8 @@ async function snapshotFor(ctx: VerbContext, defaults: TpmDefaults, deps: TpmDep
     else skipped.push({ leg: "socrates", reason: soc.failure.what.slice(0, TPM_LIMITS.text) });
   }
 
-  const local = await readLocal({ runner, env: ctx.env, home, signedIn: gw !== null }, repos, policy, now.getTime());
+  const socratesProject = scope.kind === "project" ? linear.projects[0]?.name : undefined;
+  const local = await readLocal({ runner, env: ctx.env, home, signedIn: gw !== null, ...(socratesProject !== undefined ? { socratesProject } : {}) }, repos, policy, now.getTime());
   skipped.push(...local.skipped);
   if (criteria === null && local.repos.some((r) => r.visibility === "private" && (r.review_mechanism === "linear-review" || r.review_mechanism === "both"))) {
     skipped.push({ leg: "review-criteria", reason: "no --review-criteria file: workspace criteria were not checked" });
@@ -249,7 +260,7 @@ export async function runAudit(args: string[], ctx: VerbContext, defaults: TpmDe
   try {
     if (scopes.length > 1) throw badInput(`${scopes.join(" and ")} name two scopes`, "pass one of --initiative, --project, --repo or --snapshot");
     const { snapshot, now, policy } = await snapshotFor(ctx, defaults, deps, f);
-    const out = auditTpm(snapshot, effectiveTpmPolicy(policy), now, { strict: f["--strict"] === true, closingProjects: (f["--closing-project"] as string[] | undefined) ?? [] });
+    const out = auditTpm(snapshot, effectiveTpmPolicy(policy), now, { strict: f["--strict"] === true, closingProjects: (f["--closing-project"] as string[] | undefined) ?? [], excludeProjects: (f["--exclude-project"] as string[] | undefined) ?? [], skipReviewFiles: f["--skip-review-files"] === true });
     if (!out.ok) throw { slug: "tpm-audit-truncated", what: `${out.findings} findings, past the report's ${TPM_LIMITS.findings}`, fix: "narrow the scope (--project, or a sub-initiative)", exit: 2 } satisfies Stop;
     const report = out.report;
     if (report.skipped_legs.length > 0) ctx.stderr.write(`WARN tpm audit skipped ${report.skipped_legs.map((l) => `${l.leg} (${sanitizeDisplay(l.reason)})`).join("; ")}\n`);

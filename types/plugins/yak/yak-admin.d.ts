@@ -77,6 +77,13 @@ export declare function table(rows: readonly (readonly string[])[]): string;
 export declare const home: (ctx: VerbContext, deps: AdminDeps) => string;
 /** The org's status, or null when it could not be read: the parked-yak check
  *  after a submit (./yak.ts) calls it and stays silent on null. */
+/**
+ * The org's intake status.
+ *
+ * @pragma:calls
+ *   calls: srn:entrypoint:olympus-gateway/yak
+ *   gated_by: srn:contract:olympus/object/token
+ */
 export declare function readStatus(url: string, token: string, deps: AdminDeps): Promise<YakStatus | null>;
 /** `GET /v1/org/me`: the caller's member and org, read through the same bounded request as the admin verbs. Fields beyond the three named pass through untouched, so `--output json` can print the body as-is. */
 declare const OrgMe: Schema.StructWithRest<Schema.Struct<{
@@ -85,6 +92,13 @@ declare const OrgMe: Schema.StructWithRest<Schema.Struct<{
     readonly role: Schema.String;
 }>, readonly [Schema.$Record<Schema.String, Schema.Unknown>]>;
 export type OrgMe = typeof OrgMe.Type;
+/**
+ * The signed-in org.
+ *
+ * @pragma:calls
+ *   calls: srn:entrypoint:olympus-gateway/org
+ *   gated_by: srn:contract:olympus/object/token
+ */
 export declare function readOrgMe(url: string, token: string, deps: AdminDeps): Promise<Outcome<OrgMe>>;
 export declare function runStatus(args: string[], ctx: VerbContext, deps?: AdminDeps): Promise<number>;
 /** `eris --output json yak ready`. `configured` and `last_filed_issue_identifier`

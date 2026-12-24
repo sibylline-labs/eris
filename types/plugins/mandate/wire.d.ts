@@ -141,6 +141,11 @@ export declare const MandateNodeRead: Schema.Struct<{
     }>>;
 }>;
 export type MandateNodeRead = typeof MandateNodeRead.Type;
+/** How long a request may wait to be signed and claimed, in seconds. */
+export declare const MANDATE_REQUEST_TTL_DEFAULT = 3600;
+export declare const MANDATE_REQUEST_TTL_MIN = 60;
+export declare const MANDATE_REQUEST_TTL_MAX = 86400;
+export declare const MandateRequestTtl: Schema.Number;
 /** What a requested root grants: the signer sees exactly this. */
 export declare const MandateRequestTerms: Schema.Struct<{
     readonly exp: Schema.Number;
@@ -149,6 +154,32 @@ export declare const MandateRequestTerms: Schema.Struct<{
     readonly scopes: Schema.NonEmptyArray<Schema.String>;
 }>;
 export type MandateRequestTerms = typeof MandateRequestTerms.Type;
+export declare const MANDATE_REQUEST_CONTEXT_SUMMARY_MAX = 280;
+/**
+ * Short human-readable summary of what a pending root request asks for: 1-280 non-control
+ * characters holding no bearer prefix.
+ */
+export declare const MandateRequestContextSummary: Schema.String;
+export type MandateRequestContextSummary = typeof MandateRequestContextSummary.Type;
+/** Requesting session identifier on request context: a `MandateSessionId` holding no bearer. */
+export declare const MandateRequestContextSession: Schema.String;
+export type MandateRequestContextSession = typeof MandateRequestContextSession.Type;
+/**
+ * Optional Rex focus target (`session:<id>` or `block:<id>`), never an arbitrary URL, so a
+ * ceremony can return focus to the requesting terminal without accepting untrusted links.
+ */
+export declare const MandateRexTarget: Schema.String;
+export type MandateRexTarget = typeof MandateRexTarget.Type;
+/**
+ * Optional bearer-free display and return-routing context attached to a root request.
+ * Never included in the passkey-signed root request digest.
+ */
+export declare const MandateRequestContext: Schema.Struct<{
+    readonly summary: Schema.optionalKey<Schema.String>;
+    readonly session: Schema.optionalKey<Schema.String>;
+    readonly rex_target: Schema.optionalKey<Schema.String>;
+}>;
+export type MandateRequestContext = typeof MandateRequestContext.Type;
 export declare const MandateRequestCreate: Schema.Struct<{
     readonly terms: Schema.Struct<{
         readonly exp: Schema.Number;
@@ -156,7 +187,14 @@ export declare const MandateRequestCreate: Schema.Struct<{
         readonly max_uses: Schema.Number;
         readonly scopes: Schema.NonEmptyArray<Schema.String>;
     }>;
+    readonly ttl_seconds: Schema.optionalKey<Schema.Number>;
+    readonly context: Schema.optionalKey<Schema.Struct<{
+        readonly summary: Schema.optionalKey<Schema.String>;
+        readonly session: Schema.optionalKey<Schema.String>;
+        readonly rex_target: Schema.optionalKey<Schema.String>;
+    }>>;
 }>;
+export type MandateRequestCreate = typeof MandateRequestCreate.Type;
 /** Where a signer opens a request: an https origin and a plain path, holding no query, escape or bearer prefix. */
 export declare const MandateSignUrl: Schema.String;
 export type MandateSignUrl = typeof MandateSignUrl.Type;

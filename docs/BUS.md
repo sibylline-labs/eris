@@ -102,7 +102,7 @@ file it runs from, when it started (and uptime), the hub connection
 (`connected`, `connecting`, `refused`, `unsubscribed`, or `handing_over`; `refused` adds the
 gateway's HTTP status and problem code and the fix, `--output json` adds
 `hub_refusal`; `unsubscribed` adds a `fix` line, `eris bus run --replace`: see
-[A removed machine](#a-removed-machine-hub-unsubscribed)), and each attached session with its patterns. It never starts a daemon. With none running it fails
+[A removed machine](#a-removed-machine-hub-unsubscribed)), each attached session with its patterns, and each bound channel session with its push reachability (`pid`, `push_live`, `unshown_wakes` in `--output json`, and `pid=… push=live|off [unshown_wakes=…]` in text). It never starts a daemon. With none running it fails
 `bus-not-running` (exit 3). A lock held by a live PID with nothing answering
 fails `bus-unresponsive`. A daemon from before `status` existed fails
 `bus-protocol`.
@@ -178,7 +178,7 @@ directory you run the command from.
 ### subscribe
 
 ```bash
-eris bus subscribe 'linear:issue:*' ['!linear:issue:ABC-1' ...] [--preset tpm] [--where <field=v,...>]... [--exclude <field=v,...>]... [--type <t,...>]... [--exclude-type <t,...>]... [--from-now] [--session <pid>] [--session-key <key>]
+eris bus subscribe 'linear:issue:*' ['!linear:issue:ABC-1' ...] [--preset tpm|tpm-intake] [--where <field=v,...>]... [--exclude <field=v,...>]... [--type <t,...>]... [--exclude-type <t,...>]... [--from-now] [--session <pid>] [--session-key <key>]
 ```
 
 Adds each pattern, in order, to a session and prints `<pid>\t<pattern>` per
@@ -216,39 +216,49 @@ terms, which `eris bus run` applies before it pushes anything:
 | Term | Flag | Effect |
 |---|---|---|
 | `!<subject\|glob>` | positional | never deliver what it selects; beats every subject |
-| `where:<field>=<v>,…` | `--where`, `--type` | deliver only when the field holds one of the values; every `where` must hold |
-| `exclude:<field>=<v>,…` | `--exclude`, `--exclude-type` | never deliver when the field holds one of the values |
-| `exclude:<p>\|unless:<q>` | `--preset` | as `exclude`, except when `<q>` also holds |
+| `where:<clause>` | `--where`, `--type` | deliver only when the clause holds; every `where` must hold |
+| `exclude:<clause>` | `--exclude`, `--exclude-type` | never deliver when the clause holds |
+| `exclude:<p>\|unless:<q>` | `--preset` | as `exclude`, except when `<q>` also holds; repeat `\|unless:` for several |
 | `exclude:<p>\|unless-subscribed:<prefix>,…` | `--preset` | as `exclude`, except when the session also holds a subject term written under one of the prefixes (`gh:pr:`, `ci:run:`); combines with `unless:` |
 
-Fields are `type`, `action`, `actor_trust` and the facts `comment_kind`,
-`gate_verdict`, `state_type`, `from_state_type`, `changed`, `merged`, `draft`,
-`blocking`, `conclusion`, `review_state`, `status`, `door`, `via` (written
-`facts.<name>`; the bare name is accepted). A field or value outside
+A clause is `<field>=<v>[,<v>…]` joined by `&`, and holds when every predicate holds; a predicate
+holds when the field holds one of its values. The value `none` holds when the envelope states
+no value for the field, so `--where priority=1,2,none` also passes an event with no priority.
+For example:
+
+```sh
+eris bus subscribe --from-now 'gh:pr:acme/app#*' --exclude 'type=gh.pull_request&action=opened&draft=true'
+eris bus subscribe --from-now 'linear:issue:*' --where priority=1,2
+eris bus subscribe --from-now 'gh:pr:acme/app#*' --exclude 'type=gh.issue_comment&actor_kind=bot|unless:review_request=comment,reviewer'
+```
+
+Fields are `type`, `action`, `actor_trust` and the facts `actor_kind` (`human` or `bot`),
+`comment_kind`, `gate_verdict`, `state_type`, `from_state_type`, `changed`, `priority`
+(`0` to `4`), `merged`, `draft`, `blocking`, `conclusion`, `review_state`, `review_request`,
+`status`, `door`, `via`, `exported`, `has_pr` (written `facts.<name>`; the bare name is
+accepted). A field or value outside
 `bus-envelope@1`'s vocabularies is refused (exit 2), so a typo never filters
-nothing. Each term is stored in its canonical form, which `status` lists beside
-the subjects and `unwatch <term>` removes.
+nothing. Each term is stored in its canonical form (predicates in field order, values in
+vocabulary order, `none` last), which `status` lists beside the subjects and `unwatch <term>` removes.
 
-`--preset tpm` (for a session that manages other sessions' work) expands to
-
-```
-exclude:facts.comment_kind=gate_receipt,doctrine,close_ledger,claim_notice,deploy_wait|unless:facts.gate_verdict=fail,blocking
-exclude:type=gh.check_suite,gh.workflow_run
-exclude:type=ci.run|unless:action=failed,cancelled,passed
-exclude:type=ci.run|unless:action=failed|unless-subscribed:gh:pr:,ci:run:
-exclude:facts.changed=assignee,cycle,delegate,labels|unless:facts.changed=description,due_date,estimate,parent,priority,project,project_milestone,state,title
-```
-
-so it is woken by hand-backs, human comments, failing or blocking verdicts,
-state changes, PR reviews and merges and alerts, and never by a passing gate
-receipt, a doctrine broadcast, a claim notice, a close ledger, a deploy wait, a
-CI run (`gh.check_suite`, `gh.workflow_run`), a `ci.run` that only queued or started, a
-`ci.run` that passed or was cancelled (unless the session holds a `gh:pr:` or `ci:run:` subject
-term, which still wakes it), or a Linear update that only changed the assignee, cycle, delegate or
-labels. An update that also changed any other field (`changed: [cycle, state]`)
-still wakes it. A session subscribed under an earlier expansion keeps that
-expansion's terms until it subscribes again. `comment_kind` and `gate_verdict` are set by the gateway from the comment
-body; a person's comment carries neither.
+Two presets are vendored with the grammar, so the daemon and the hub apply the same terms.
+`--preset tpm` (for a session that manages other sessions' work) wakes on new issues, project
+moves, urgent and high-priority issues, moves to Todo or Done, hand-backs, failing or blocking
+verdicts, reviews, ready and merged PRs, people's comments, merge-train holds, asks, failed CI
+runs and alerts. It never wakes on machine comments (passing gate receipts, doctrine broadcasts,
+claim notices, close ledgers, deploy waits, Socrates, ask mirrors, evidence), `gh.check_suite`
+or `gh.workflow_run`, `ci.run` progress, agent-session chatter, PR churn (labels, edits,
+assignments, pushes) and draft PR opens, bot PR comments, Linear field churn, or moves
+within backlog, started and canceled. A `ci.run` that passed or was cancelled wakes only a
+session holding a `gh:pr:` or `ci:run:` subject. `--preset tpm-intake` is `tpm` narrowed for a
+project intake queue: an issue update wakes only on a project move, an urgent or high priority,
+or a move into triage, Todo or Done; a Linear comment only when it is a hand-back, a review, a
+person's, or a failing or blocking verdict; a PR comment only from a person, the merge train or
+a review request. `eris bus subscribe --help` prints the same description, and the terms are in
+`packages/bus-contract/src/event-filter.ts`. A session subscribed under an earlier `tpm`
+expansion keeps that expansion's terms until it subscribes again, and still counts as holding
+`tpm`. `comment_kind`, `gate_verdict` and `actor_kind` are set by the gateway; a person's
+comment carries neither of the first two.
 
 An event a filter drops is marked handled for that session alone, as it arrives
 (or, for the stored backlog, when the filter is added or the session re-attaches),
@@ -380,9 +390,12 @@ The daemon sends it on `session_attach` only once the hub connection's `roster`
 carried `last_active_at` (an older hub refuses the key and drops the attach);
 the first such roster re-sends every live binding's attach with it. An ack
 re-sends the attach at most once a minute. A bind with `--session` (a push
-target) also records that session's PID: on every hub reconnect the daemon
-drops a binding whose recorded PID no longer runs, with its stored frames,
-logs `bus.channel_pruned` (`session`, `pid`) and never attaches it again.
+target) also records that session's PID: when that local push connection closes
+(with a short recheck for processes still exiting), on the daemon's periodic
+sweep, before storing an inbound channel frame, and on every hub reconnect, the
+daemon drops a binding whose recorded PID no longer runs (along with its stored
+frames), sends `session_detach` to the hub when the hub socket is open, logs
+`bus.channel_pruned` (`session`, `pid`), and never attaches it again.
 A `claude-code` binding records no PID and is never pruned this way, even when
 its channel bind names the Claude process: a parked Claude Code session has no
 process and is woken by `claude --bg --resume` only while it stays attached. Its staleness shows as an old `last_active_at` instead.
@@ -435,7 +448,7 @@ session (an OpenCode session). The hub gets its patterns, and its cursor moves t
 un-acked one below it. Two consequences:
 
 - The next owner also gets an event you acked out of order, above one you did not ack.
-- The hub applies `--preset tpm` (its expansion on the hub, however many terms the session holds locally) and `--exclude-type`. It has no other filter, so another owner can get events that
+- The hub applies `--preset tpm` or `tpm-intake` (its expansion on the hub, however many terms the session holds locally) and `--exclude-type`. It has no other filter, so another owner can get events that
   `--where`, `--exclude` or `!subject` dropped here.
 
 After a session has been away once, only events the hub says it is owed are delivered to it. Patterns the other
@@ -693,14 +706,15 @@ turn as:
 ```text
 <channel source="eris-bus" id="42" type="linear.issue" action="update" subject="linear:issue:ABC-1" actor_trust="operator">
 linear.issue update · linear:issue:ABC-1
-actor: operator · at 2026-11-05T21:52:48Z
+actor: trust=operator actor=cbeb2b49-4949-432d-83ac-e03c02c91079 · at 2026-11-05T21:52:48Z
 facts: state_type=started from_state_type=unstarted changed=state
 ack when handled: eris bus ack 42
 </channel>
 ```
 
 Everything in it comes from the envelope, which carries no prose: the
-session reads the details itself (the Linear MCP, `gh`). `facts:` lists only the
+session reads the details itself (the Linear MCP, `gh`). The `actor:` line names the trust class and the
+actor (`linear-code[bot]` or a login, `actor_kind=bot|human` when the source states it), so a session tells a bot from a person without a lookup. `facts:` lists only the
 facts the source stated, and is absent when it stated none.
 
 With no daemon it starts one in the background, as `eris bus run --detach` does
@@ -809,7 +823,7 @@ refused): any local process can write to the socket.
 | `{"op":"unwatch","ancestry":[<pid>…],"session_key"?:"<k>","pattern":"<p>"}` or `"all":true` | `{"op":"unwatched","pid":<pid>,"session_key"?:"<k>","removed":[<p>…],"stale_ms"?:<ms>,"hub_terminal"?:"refused"\|"unsubscribed"}` |
 | `{"op":"ack","ancestry":[<pid>…],"session_key"?:"<k>","id":<seq>}` | `{"op":"acked","id":<seq>,"state":"handled"\|"already"}` |
 | `{"op":"pending","ancestry":[<pid>…],"session_key"?:"<k>"}` | `{"op":"pending","events":[{"id":<seq>,"envelope":{…}}…],"more":<n>,"stale_ms"?:<ms>,"hub_terminal"?:"refused"\|"unsubscribed"}` (at most 8 events, `more` older ones not listed) |
-| `{"op":"status"}` | `{"op":"status","pid","version","build","exe","started_at","hub","sessions":[{"pid","session_key"?,"patterns":[…]}],"handoffs"?:[{"session","state"}]}` (a line of at most 1 MiB) |
+| `{"op":"status"}` | `{"op":"status","pid","version","build","exe","started_at","hub","sessions":[{"pid","session_key"?,"patterns":[…]}],"channel_sessions"?:[{"session","runtime","pid"?:<pid>\|null,"push_live"?:<bool>,"unshown_wakes"?:<n>}],"handoffs"?:[{"session","state"}]}` (a line of at most 1 MiB) |
 | `{"op":"roster"}` | `{"op":"roster","hub","received_at":"…"\|null,"sessions":[…]\|null}`: the hub's last `roster` on the current connection, null until one arrives (a line of at most 512 KiB) |
 | `{"op":"session_pause","session":"<id>"}` or `session_resume` | `{"op":"session_state","session":"<id>","state":"local"\|"paused"\|"away"}` ([pause and resume](#pause-and-resume)) |
 | `{"op":"handover"}` | `{"op":"handing_over","pid":<pid>}`, then the daemon closes every connection and the socket ([Replacing the daemon](#replacing-the-daemon)) |

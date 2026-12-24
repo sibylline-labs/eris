@@ -12,7 +12,7 @@
 
 import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { buildInChild } from "eris/sdk/testing";
 import { BUILD } from "../examples/distribution/build";
@@ -109,6 +109,7 @@ describe("the package's exports", () => {
       "argErrorWhat",
       "askPlugin",
       "asksForHelp",
+      "bearerUrlRefusal",
       "build",
       "childEnv",
       "composeCli",
@@ -433,6 +434,7 @@ describe.skipIf(checkoutOnly("runs the example distribution and core from this c
     /** When core's source reaches an ambient module nothing references (`eris:assets`, which `build()` supplies at bundle time), a dependent repository's own `tsc` fails inside the dependency (TS2307 in node_modules/eris) until it adds a `files` entry for a path in node_modules: observed by running tsc over the example distribution with a minimal tsconfig. */
     mkdirSync(join(REPO, ".scratch"), { recursive: true });
     const config = join(REPO, ".scratch", `consumer-${process.pid}.tsconfig.json`);
+    const listOut = join(REPO, ".scratch", `consumer-${process.pid}.files.txt`);
     writeFileSync(
       config,
       JSON.stringify({
@@ -451,15 +453,23 @@ describe.skipIf(checkoutOnly("runs the example distribution and core from this c
       }),
     );
     try {
-      const r = spawnSync(process.execPath, [join(REPO, "node_modules", "typescript", "bin", "tsc"), "-p", config, "--listFiles"], { cwd: REPO, encoding: "utf8" });
+      // Write stdout to a regular file: capturing large tsc --listFiles output over a pipe can truncate under bun on Linux.
+      const outFd = openSync(listOut, "w");
+      let r;
+      try {
+        r = spawnSync(process.execPath, [join(REPO, "node_modules", "typescript", "bin", "tsc"), "-p", config, "--listFiles"], { cwd: REPO, encoding: "utf8", stdio: ["ignore", outFd, "pipe"] });
+      } finally {
+        closeSync(outFd);
+      }
       // tsc reports on stdout, beside the file list.
-      const files = r.stdout.split("\n");
-      expect({ status: r.status, diagnostics: files.filter((l) => l.includes("error TS")), stderr: r.stderr }).toEqual({ status: 0, diagnostics: [], stderr: "" });
+      const files = readFileSync(listOut, "utf8").split("\n");
+      expect({ error: r.error?.message, status: r.status, diagnostics: files.filter((l) => l.includes("error TS")), stderr: r.stderr }).toEqual({ error: undefined, status: 0, diagnostics: [], stderr: "" });
       // PAIRED: the program did reach the file that imports the ambient module, and pulled its declaration in by reference.
       expect(files).toContain(join(REPO, "src", "runtime", "home.ts"));
       expect(files).toContain(join(REPO, "src", "runtime", "eris-assets.d.ts"));
     } finally {
       rmSync(config, { force: true });
+      rmSync(listOut, { force: true });
     }
   });
 

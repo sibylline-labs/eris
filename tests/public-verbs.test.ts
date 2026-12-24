@@ -52,6 +52,7 @@ const VERBS: ReadonlyArray<readonly [path: string, flags: readonly string[]]> = 
   ["demeter connect-github", []],
   ["demeter templates", []],
   ["demeter triggers", []],
+  ["demeter connectors", []],
   ["demeter run", ["--repo", "--issue", "--prompt"]],
   ["demeter runs", ["--status", "--limit"]],
   ["demeter cancel", []],

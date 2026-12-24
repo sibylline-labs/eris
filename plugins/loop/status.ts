@@ -216,16 +216,26 @@ async function workbenchStatus(run: Run, matches: ReadonlyArray<WorkbenchSession
   return `${lines.join("\n")}\n`;
 }
 
-/** Every loop session this machine knows, one per line, each with its cockpit: Rex sessions, registered Workbench sessions and working headless jobs. */
+/** Every loop session this machine knows, one per line, each with its cockpit: Rex sessions, registered Workbench sessions and working headless sessions. */
 async function loopOverview(run: Run): Promise<string> {
+  const rexRecords = listRexRecords(run.home);
+  const rexIds = new Set(rexRecords.map((r) => `${r.runtime}:${r.id}`));
   const rex = await Promise.all(
-    listRexRecords(run.home).map(async (rec) => `${rec.id} · ${rec.name.trim() || "(unnamed)"} · ${rexStateWord(await rexBlockState(run, rec.rex))} · cockpit: rex`),
+    rexRecords.map(async (rec) => `${rec.id} · ${rec.name.trim() || "(unnamed)"} · ${rexStateWord(await rexBlockState(run, rec.rex))} · cockpit: rex`),
   );
   const workbench = workbenchSessions(run).map((w) => `${w.session_id} · ${workbenchName(w)} · registered · cockpit: workbench · ${w.cwd}`);
   const headless = listJobs(run.home)
     .filter((j) => j.state.state === "working")
     .map((j) => `${j.id} · ${trimmed(j.state.name) || "(unnamed)"} · working · cockpit: headless`);
-  return [...rex, ...workbench, ...headless].map((l) => `${l}\n`).join("");
+  const runtimeHeadless: string[] = [];
+  for (const [runtime, rt] of run.runtimes) {
+    if (rt.overview === undefined) continue;
+    for (const s of await rt.overview(runtimeEnv(run))) {
+      if (rexIds.has(`${runtime}:${s.id}`)) continue;
+      runtimeHeadless.push(`${s.id} · ${s.name.trim() || "(unnamed)"} · ${s.state || "working"} · cockpit: headless`);
+    }
+  }
+  return [...rex, ...workbench, ...headless, ...runtimeHeadless].map((l) => `${l}\n`).join("");
 }
 
 /** The status text for the session `ref` names (ends with a newline); with no `ref`, every session and its cockpit. */

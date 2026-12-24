@@ -273,10 +273,15 @@ declare const _default: import("../../src/sdk").ErisPlugin<{
         readonly usage: "";
     };
     readonly "socrates settings canon": {
-        readonly summary: "Show or choose the org's Canon doc (an org admin's)";
+        readonly summary: "Show or choose the org's Canon doc, or with --team a Linear team's (an org admin's)";
         readonly json: true;
-        readonly usage: "[--doc <id> | --clear]";
+        readonly usage: "[--team <key|id>] [--doc <id> | --clear]";
         readonly flags: readonly [{
+            readonly name: "--team";
+            readonly takesValue: true;
+            readonly valueName: "key|id";
+            readonly summary: "The Linear team whose Canon to show, choose or clear";
+        }, {
             readonly name: "--doc";
             readonly takesValue: true;
             readonly valueName: "id";
@@ -308,14 +313,47 @@ declare const _default: import("../../src/sdk").ErisPlugin<{
             readonly summary: "Move the cursor forward to this commit once its sources are processed";
         }];
     };
+    readonly "socrates dream": {
+        readonly summary: "Audit the org's Canon and propose entries to retire, demote or fold (an org admin's); a dry run unless --apply";
+        readonly json: true;
+        readonly usage: "[--team <key|id>] [--dry-run | --apply] | --run <id> | --reset-tombstones [--hash <8hex>] [--team <key|id>] [--apply]";
+        readonly flags: readonly [{
+            readonly name: "--team";
+            readonly takesValue: true;
+            readonly valueName: "key|id";
+            readonly summary: "Audit that Linear team's Canon only";
+        }, {
+            readonly name: "--dry-run";
+            readonly takesValue: false;
+            readonly summary: "Propose and file nothing (the default)";
+        }, {
+            readonly name: "--apply";
+            readonly takesValue: false;
+            readonly summary: "File each proposal for review, or with --reset-tombstones clear";
+        }, {
+            readonly name: "--run";
+            readonly takesValue: true;
+            readonly valueName: "id";
+            readonly summary: "Wait for and print a run already started";
+        }, {
+            readonly name: "--reset-tombstones";
+            readonly takesValue: false;
+            readonly summary: "Forget rejected proposals; without --apply, count them";
+        }, {
+            readonly name: "--hash";
+            readonly takesValue: true;
+            readonly valueName: "8hex";
+            readonly summary: "With --reset-tombstones: only the entry with this hash";
+        }];
+    };
     readonly "socrates consult": {
         readonly summary: "Print a living doc, or a brief of several, from the Socrates endpoint";
         readonly json: true;
-        readonly usage: "[--canon | --practices | --brief] [--project <name>]";
+        readonly usage: "[--canon | --practices | --brief] [--project <name> | --team <key|id>] [--org-canon] [--index | --raw] [--get <ref>...] [--query <text>] [--section <name>...]";
         readonly flags: readonly [{
             readonly name: "--canon";
             readonly takesValue: false;
-            readonly summary: "Print the org's Canon doc";
+            readonly summary: "Print the Canon: the team's and the org's with --project or --team, else the org's";
         }, {
             readonly name: "--practices";
             readonly takesValue: false;
@@ -329,6 +367,40 @@ declare const _default: import("../../src/sdk").ErisPlugin<{
             readonly takesValue: true;
             readonly valueName: "name";
             readonly summary: "The enrolled project; required when the org enrols several";
+        }, {
+            readonly name: "--team";
+            readonly takesValue: true;
+            readonly valueName: "key|id";
+            readonly summary: "With --canon: that Linear team's Canon, then the org's";
+        }, {
+            readonly name: "--org-canon";
+            readonly takesValue: false;
+            readonly summary: "With --canon: the org's Canon only";
+        }, {
+            readonly name: "--index";
+            readonly takesValue: false;
+            readonly summary: "Print a one-line index of active entries (plus 1-Pager intact)";
+        }, {
+            readonly name: "--raw";
+            readonly takesValue: false;
+            readonly summary: "Print verbatim Linear markdown including sources, metadata and superseded entries";
+        }, {
+            readonly name: "--get";
+            readonly takesValue: true;
+            readonly repeatable: true;
+            readonly valueName: "ref";
+            readonly summary: "Fetch specific entries by ID or 8-hex hash (repeatable or comma-separated)";
+        }, {
+            readonly name: "--query";
+            readonly takesValue: true;
+            readonly valueName: "text";
+            readonly summary: "Filter active entries matching all whitespace-separated terms";
+        }, {
+            readonly name: "--section";
+            readonly takesValue: true;
+            readonly repeatable: true;
+            readonly valueName: "name";
+            readonly summary: "Filter active entries whose section heading contains this text";
         }];
     };
     readonly "socrates export-review": {

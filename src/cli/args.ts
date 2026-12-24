@@ -337,6 +337,9 @@ export function parseRow(row: Row, argv: readonly string[]): Parsed<VerbPath> {
  *  a newline shown as `\n` (a failure block is parsed line by line). */
 const shown = (s: string): string => s.replace(/\n/g, "\\n").replace(/[\x00-\x08\x0b-\x1f\x7f]/g, "");
 
+/** An unknown flag by its name: in `--flag=value` the value may be a secret, so it is never echoed. */
+const shownFlag = (token: string): string => shown(token.split("=", 1)[0]!);
+
 function operandWords(row: Row): string {
   return (row.pos ?? [])
     .map((p) => (p.endsWith("...") ? `[${p.slice(0, -3)}...]` : p.endsWith("?") ? `[${p.slice(0, -1)}]` : `<${p}>`))
@@ -357,7 +360,7 @@ export function usageLine(path: string, row: Row = rowOf(path)): string {
 export function argErrorWhat(e: ArgError): string {
   switch (e.kind) {
     case "unknown-flag":
-      return `unknown flag '${shown(e.token)}'`;
+      return `unknown flag '${shownFlag(e.token)}'`;
     case "unexpected-arg":
       return `unexpected argument '${shown(e.token)}'`;
     case "unexpected-value":
@@ -389,7 +392,7 @@ export function argErrorText(path: string, e: ArgError, home: string, row: Row =
         home,
       );
     case "unknown-flag":
-      return `ERROR Unknown flag '${shown(e.token)}' (usage: ${usage})\n`;
+      return `ERROR Unknown flag '${shownFlag(e.token)}' (usage: ${usage})\n`;
     case "unexpected-arg": {
       const hint = row.extraHint;
       return `ERROR Unexpected arg '${shown(e.token)}'${hint !== undefined ? ` — ${hint}` : ""} (usage: ${usage})\n`;

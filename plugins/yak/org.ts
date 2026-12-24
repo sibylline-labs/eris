@@ -436,6 +436,13 @@ function displayName(m: typeof Member.Type): string {
   return local === undefined || local === "" ? "Unnamed member" : local;
 }
 
+/**
+ * List the org's members.
+ *
+ * @pragma:calls
+ *   calls: srn:entrypoint:olympus-gateway/org
+ *   gated_by: srn:contract:olympus/object/token
+ */
 async function runList(ctx: VerbContext, deps: OrgDeps): Promise<number> {
   const got = await request("GET", "/v1/org/members", Members, ctx, deps);
   if (!got.ok) return fail(ctx, got.failure);
@@ -540,7 +547,7 @@ const MAX_WAIT_MS = 15 * 60_000;
 async function runConnectLinear(noBrowser: boolean, ctx: VerbContext, deps: OrgDeps): Promise<number> {
   const now = deps.now ?? Date.now;
   const sleep = deps.sleep ?? ((ms: number) => Bun.sleep(ms));
-  const openBrowser = deps.openBrowser ?? defaultOpenBrowser;
+  const openBrowser = deps.openBrowser ?? ((u: string) => defaultOpenBrowser(u, ctx.env));
   const pollMs = deps.pollMs ?? POLL_MS;
   const done = (body: typeof OrgMe.Type, text: string): number => {
     ctx.stdout.write(ctx.format === "json" ? `${JSON.stringify(body)}\n` : text);
@@ -658,6 +665,13 @@ const describeGithub = (view: typeof GithubView.Type): string =>
     ? "no GitHub App installation is bound\n"
     : `bound: installation ${view.installation.installation_id} since ${plain(view.installation.bound_at)}\n`;
 
+/**
+ * The org's GitHub connection.
+ *
+ * @pragma:calls
+ *   calls: srn:entrypoint:olympus-gateway/github
+ *   gated_by: srn:contract:olympus/object/token
+ */
 async function runGithub(ctx: VerbContext, deps: OrgDeps): Promise<number> {
   const got = await request("GET", "/v1/github", GithubView, ctx, deps, { action: "connect GitHub" });
   if (!got.ok) return fail(ctx, got.failure);
@@ -671,10 +685,22 @@ async function runGithub(ctx: VerbContext, deps: OrgDeps): Promise<number> {
 }
 
 // passthrough: --output json prints the server's body; the platform's `LogfireUrlViewSchema` (`{path, generation}`).
-/** `/v1/webhooks/logfire/<org ULID>/<token>`: the token is 32 MAC bytes as unpadded base64url. */
+/**
+ * `/v1/webhooks/logfire/<org ULID>/<token>`: the token is 32 MAC bytes as unpadded base64url.
+ *
+ * @pragma:calls
+ *   calls: srn:entrypoint:olympus-gateway/webhook-url-logfire
+ *   gated_by: srn:contract:olympus/object/token
+ */
 const LOGFIRE_WEBHOOK_PATH = /^\/v1\/webhooks\/logfire\/[0-9A-HJKMNP-TV-Z]{26}\/[A-Za-z0-9_-]{43}$/;
 const LogfireUrl = openStruct({ path: Schema.String, generation: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)) });
-/** `/v1/webhooks/executor/<org ULID>/<token>`: the token is 32 MAC bytes as unpadded base64url. */
+/**
+ * `/v1/webhooks/executor/<org ULID>/<token>`: the token is 32 MAC bytes as unpadded base64url.
+ *
+ * @pragma:calls
+ *   calls: srn:entrypoint:olympus-gateway/webhook-url-executor
+ *   gated_by: srn:contract:olympus/object/token
+ */
 const EXECUTOR_WEBHOOK_PATH = /^\/v1\/webhooks\/executor\/[0-9A-HJKMNP-TV-Z]{26}\/[A-Za-z0-9_-]{43}$/;
 /** Standard Webhooks signing secret (`whsec_` followed by base64 of 24-64 raw bytes). */
 const EXECUTOR_WEBHOOK_SECRET = /^whsec_[A-Za-z0-9+/=]{32,128}$/;
@@ -825,7 +851,7 @@ async function runConnectGithub(account: string | undefined, noBrowser: boolean,
   }
   const now = deps.now ?? Date.now;
   const sleep = deps.sleep ?? ((ms: number) => Bun.sleep(ms));
-  const openBrowser = deps.openBrowser ?? defaultOpenBrowser;
+  const openBrowser = deps.openBrowser ?? ((u: string) => defaultOpenBrowser(u, ctx.env));
   const ghTimeoutMs = deps.ghTimeoutMs ?? GH_TIMEOUT_MS;
   const runGh = deps.runGh ?? ((args: readonly string[]) => defaultRunGh(args, ctx.env, ghTimeoutMs));
   const pollMs = deps.pollMs ?? GITHUB_POLL_MS;

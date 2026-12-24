@@ -69,6 +69,14 @@ export declare const TPM_CHECKS: {
         readonly family: "socrates";
         readonly bucket: "tpm-apply";
     };
+    readonly "socrates-capture-overfiled": {
+        readonly family: "socrates";
+        readonly bucket: "operator-harmonize";
+    };
+    readonly "socrates-prd-unregistered": {
+        readonly family: "socrates";
+        readonly bucket: "tpm-apply";
+    };
     readonly "socrates-harmonize-owed": {
         readonly family: "socrates";
         readonly bucket: "operator-harmonize";
@@ -105,6 +113,10 @@ export declare const TPM_CHECKS: {
         readonly family: "review";
         readonly bucket: "operator-decision";
     };
+    readonly "repo-bootstrap-incomplete": {
+        readonly family: "review";
+        readonly bucket: "tpm-apply";
+    };
     readonly "parent-has-estimate": {
         readonly family: "execution";
         readonly bucket: "tpm-apply";
@@ -122,6 +134,10 @@ export declare const TPM_CHECKS: {
         readonly bucket: "tpm-apply";
     };
     readonly "stale-session": {
+        readonly family: "execution";
+        readonly bucket: "tpm-apply";
+    };
+    readonly "triage-inbox-nonzero": {
         readonly family: "execution";
         readonly bucket: "tpm-apply";
     };
@@ -231,6 +247,8 @@ export declare const TpmRepo: Schema.Struct<{
     readonly gitattributes_review: Schema.Boolean;
     readonly review_md: Schema.Boolean;
     readonly review_md_in_sync: Schema.NullOr<Schema.Boolean>;
+    /** The bootstrap parts the repo lacks, as a reader names them; absent when the reader did not look. */
+    readonly bootstrap_missing: Schema.optionalKey<Schema.$Array<Schema.String>>;
 }>;
 export type TpmRepo = typeof TpmRepo.Type;
 /** One open review Epic: the project it reviews (null when unknown), the day it opened, its open children. */
@@ -244,8 +262,21 @@ export declare const TpmReviewEpic: Schema.Struct<{
     readonly open_children: Schema.Number;
 }>;
 export type TpmReviewEpic = typeof TpmReviewEpic.Type;
+/** An Approved PRD document in an enrolled project, as a reader that can open documents reports it. */
+export declare const TpmApprovedPrd: Schema.Struct<{
+    readonly project_id: Schema.String;
+    readonly title: Schema.String;
+    readonly url: Schema.optionalKey<Schema.NullOr<Schema.String>>;
+}>;
+export type TpmApprovedPrd = typeof TpmApprovedPrd.Type;
 export declare const TpmSocrates: Schema.Struct<{
     readonly enrolled_project_ids: Schema.$Array<Schema.String>;
+    /** The Approved PRDs the reader found; absent when it could not read documents, which keeps the unregistered-PRD check silent. */
+    readonly approved_prds: Schema.optionalKey<Schema.$Array<Schema.Struct<{
+        readonly project_id: Schema.String;
+        readonly title: Schema.String;
+        readonly url: Schema.optionalKey<Schema.NullOr<Schema.String>>;
+    }>>>;
     readonly epics: Schema.$Array<Schema.Struct<{
         readonly issue: Schema.String;
         readonly project_id: Schema.NullOr<Schema.String>;
@@ -409,9 +440,17 @@ export declare const TpmAuditSnapshot: Schema.Struct<{
         readonly gitattributes_review: Schema.Boolean;
         readonly review_md: Schema.Boolean;
         readonly review_md_in_sync: Schema.NullOr<Schema.Boolean>;
+        /** The bootstrap parts the repo lacks, as a reader names them; absent when the reader did not look. */
+        readonly bootstrap_missing: Schema.optionalKey<Schema.$Array<Schema.String>>;
     }>>;
     readonly socrates: Schema.NullOr<Schema.Struct<{
         readonly enrolled_project_ids: Schema.$Array<Schema.String>;
+        /** The Approved PRDs the reader found; absent when it could not read documents, which keeps the unregistered-PRD check silent. */
+        readonly approved_prds: Schema.optionalKey<Schema.$Array<Schema.Struct<{
+            readonly project_id: Schema.String;
+            readonly title: Schema.String;
+            readonly url: Schema.optionalKey<Schema.NullOr<Schema.String>>;
+        }>>>;
         readonly epics: Schema.$Array<Schema.Struct<{
             readonly issue: Schema.String;
             readonly project_id: Schema.NullOr<Schema.String>;
@@ -601,13 +640,14 @@ export declare const decodeTpmAuditSnapshot: (input: unknown) => Result.Result<{
         readonly path: string;
         readonly origin: string | null;
         readonly visibility: "public" | "private" | "no-remote";
+        readonly review_md_in_sync: boolean | null;
         readonly review_mechanism: "both" | "none" | "adversarial-review" | "linear-review";
         readonly gitattributes_review: boolean;
         readonly review_md: boolean;
-        readonly review_md_in_sync: boolean | null;
+        readonly bootstrap_missing?: readonly string[] | undefined;
     }[];
     readonly socrates: {
-        readonly enrolled_project_ids: readonly string[];
+        readonly pending_candidates: number;
         readonly epics: readonly {
             readonly issue: string;
             readonly day: string | null;
@@ -615,8 +655,13 @@ export declare const decodeTpmAuditSnapshot: (input: unknown) => Result.Result<{
             readonly project_id: string | null;
             readonly project?: string | null | undefined;
         }[];
-        readonly pending_candidates: number;
         readonly oldest_pending_at: string | null;
+        readonly enrolled_project_ids: readonly string[];
+        readonly approved_prds?: readonly {
+            readonly title: string;
+            readonly project_id: string;
+            readonly url?: string | null | undefined;
+        }[] | undefined;
     } | null;
     readonly skipped_legs: readonly {
         readonly leg: "linear" | "sessions" | "github" | "socrates" | "review-criteria";
@@ -684,7 +729,7 @@ export declare const decodeTpmFinding: (input: unknown) => Result.Result<{
     readonly id: string;
     readonly evidence: string;
     readonly ref: string;
-    readonly family: "review" | "pulse" | "socrates" | "container" | "execution";
+    readonly family: "review" | "container" | "pulse" | "socrates" | "execution";
     readonly url?: string | undefined;
 }, DecodeFailure>;
 export declare const decodeTpmAuditReport: (input: unknown) => Result.Result<{
@@ -700,7 +745,7 @@ export declare const decodeTpmAuditReport: (input: unknown) => Result.Result<{
         readonly id: string;
         readonly evidence: string;
         readonly ref: string;
-        readonly family: "review" | "pulse" | "socrates" | "container" | "execution";
+        readonly family: "review" | "container" | "pulse" | "socrates" | "execution";
         readonly url?: string | undefined;
     }[];
     readonly strict: boolean;

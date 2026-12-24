@@ -23,7 +23,7 @@ export type SurfacesValidationResult = {
 export declare function validateSurfacesYaml(text: string): SurfacesValidationResult;
 /** One line per issue, as the `gate-surfaces-invalid` block names them. */
 export declare const issuesText: (issues: ReadonlyArray<SurfacesIssue>) => string;
-/** Expand brace alternation `{a,b}` (nested braces included); unbalanced braces are literal. */
+/** Expand brace alternation `{a,b}` (nested braces included, capped at `MAX_SURFACE_GLOB_EXPANSIONS`); unbalanced braces are literal. */
 export declare function expandBraces(pattern: string): string[];
 /** A brace-expanded v1 surface glob (`*`, `**`, `?`) as an anchored regular expression. */
 export declare function globToRegex(pattern: string): string;
@@ -38,6 +38,7 @@ export interface MatchedSurface {
     readonly audit_ttl?: AuditTtl;
     readonly change_budget?: ChangeBudget;
     readonly ledger?: Ledger;
+    readonly entrypoints?: readonly string[];
 }
 /** The surfaces of `registry` that `changedFiles` cross, each with its matched files and the v1 defaults applied. */
 export declare function matchSurfaces(registry: SurfacesFile, changedFiles: readonly string[]): readonly MatchedSurface[];

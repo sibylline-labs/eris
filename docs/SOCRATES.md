@@ -10,7 +10,8 @@ see [YAK.md](YAK.md#more-than-one-org-repoorg-and-eris-whoami)). `classify`, `di
 `policy --cached` run locally with no network request.
 
 ```
-eris socrates consult       [--canon | --practices | --brief] [--project <name>] [--output json]
+eris socrates consult       [--canon | --practices | --brief] [--project <name> | --team <key|id>] [--org-canon] [--index | --raw]
+                            [--get <ref>...] [--query <text>] [--section <name>...] [--output json]
 eris socrates classify      (--title <text> --statement <text> --source <url> [--kind <kind>] [--project <name>]
                              --answer <q>=<a>... | --request <json>) [--override <gate>=<reason>]... [--output json]
 eris socrates submit        --title <text> --statement <text> --source <url> [--kind <kind>] [--project <name>]
@@ -24,6 +25,8 @@ eris socrates discover      --advance <rev> [--output json]
 eris socrates evidence      <fragment-id> [--output json]
 eris socrates policy        [--cached] [--output json]
 eris socrates export-review [--project <name>] [--out <path> [--check]] [--output json]
+eris socrates dream         [--team <key|id>] [--dry-run | --apply] [--output json]
+eris socrates dream         --run <id> | --reset-tombstones [--hash <8hex>] [--team <key|id>] [--apply] [--output json]
 eris socrates enrol         <project> [--remove] [--output json]
 eris socrates settings      policy|enrolment|projects|health|usage|canon|team ... [--output json]
 ```
@@ -34,18 +37,32 @@ for the exact bare JSON shapes.
 ## `consult`
 
 ```bash
-eris socrates consult [--canon | --practices | --brief] [--project <name>] [--output json]
+eris socrates consult [--canon | --practices | --brief] [--project <name> | --team <key|id>] [--org-canon] \
+  [--index | --raw] [--get <ref>...] [--query <text>] [--section <name>...] [--output json]
 ```
 
-Reads living docs whole from the Socrates endpoint and prints their markdown (terminal control
-characters removed; newlines and tabs preserved):
+Reads living docs from the Socrates endpoint and prints active entries (terminal control characters
+removed; newlines and tabs preserved). Default text output is **compact**: entry handles, titles,
+statements, active amendments and `## Open conflicts` are kept while `sources:`, dates, `scope:` and
+`## Superseded` are omitted (prose docs such as the 1-Pager pass through intact):
 
 | Flag | What it prints |
 |---|---|
-| `--brief` (default) | Canon, then the project's 1-Pager, Load-Bearing Decisions, Key Assumptions, Retro Findings, and Practices, each preceded by `<!-- eris socrates consult: <doc> <url> -->` |
-| `--canon` | The org's Canon document only; fails with a link to settings if no Canon doc is chosen |
+| `--brief` (default) | The project's 1-Pager, Load-Bearing Decisions, then Canon (the project's team Canon, then the org's), Key Assumptions, Retro Findings, and Practices, each preceded by `<!-- eris socrates consult: <doc> <url> -->`. Project documents come first so a project's own decisions are not drowned out by Canon |
+| `--canon` | With `--project` or `--team`, the team's Canon then the org's; alone, the org's Canon only. Fails with a link to settings only when neither Canon is chosen |
+| `--team <key\|id>` | With `--canon`: that Linear team's Canon then the org's. Not with `--project`: a project's team Canon follows its Linear team |
+| `--org-canon` | With `--canon`: the org's Canon only. Not with `--project` or `--team` |
 | `--practices` | The project's Practices document only |
 | `--project <name>` | The enrolled project; required when the org enrols more than one project |
+| `--index` | One-line index per active entry (`[ID \| hash] title`), with the 1-Pager intact, for progressive lookup |
+| `--raw` | Verbatim Linear markdown including `sources:`, metadata and `## Superseded` (combines with `--get` to inspect full provenance for specific entries) |
+| `--get <ref>` | Specific entries matching an ID, an 8-hex hash, or an ID the entry folded (its `folds:` field), so a citation of a folded entry's old ID still resolves (repeatable or comma-separated); unknown refs emit a `WARN` (`socrates-ref-not-found`) |
+| `--query <text>` | Active entries matching all whitespace-separated terms (case-insensitive across handle, section, title and statements) |
+| `--section <name>` | Active entries whose `##` section heading contains `<name>` (case-insensitive, repeatable) |
+
+A two-tier Canon prints one section per Canon, each titled by its Linear document; `--output json` lists them under `sources`
+(`tier`, `team_key`, `title`, `url`). When only one of the team and org Canons is chosen, that one is printed with a `WARN`
+(`socrates-canon-leg-unset`) naming the other, and the command exits `0`; with neither chosen it fails with the settings link.
 
 In a `--brief`, a doc the org does not hold yet is skipped with a `WARN` on stderr (and listed under
 `unavailable` in `--output json`); the command exits `0` while at least one doc was read, and fails
@@ -158,6 +175,31 @@ Deterministically compiles current Canon and project Load-Bearing Decisions into
 blocks (for `REVIEW.md` or Linear Review Criteria sync). See [SOCRATES-REVIEW.md](SOCRATES-REVIEW.md)
 for markers, length limits, `--check` drift enforcement, and Linear MCP sync steps.
 
+## `dream`
+
+```bash
+eris socrates dream [--team <key|id>] [--dry-run | --apply]
+eris socrates dream --run <id>
+eris socrates dream --reset-tombstones [--hash <8hex>] [--team <key|id>] [--apply]
+```
+
+Audits the org's Canon docs for entries that should move, and proposes one change for each. An org
+admin runs it.
+
+- **retire** — the rule no longer applies, for example because every project and team it names has
+  had no issue activity for weeks (`[idle]`).
+- **demote** — the rule belongs to one team's Canon or one project's decisions.
+- **fold** — the entry and its amendments become one entry.
+
+A bare `dream` is a dry run: it prints the proposals and files nothing. `--apply` files each one as a
+sub-issue of the day's review Epic. Canon changes only when a person marks a sub-issue Done and the
+Epic is resolved. One marked Canceled is withheld from later runs until its cooldown passes; the
+output lists it as `withheld:`. `--reset-tombstones` counts those rejections, and with `--apply`
+clears them, so the next run may propose the change again.
+
+A run can take a few minutes. The command waits and prints the run's id on stderr; `--run <id>` reads
+a run already started.
+
 ## `enrol` and `settings`
 
 ```bash
@@ -168,7 +210,7 @@ eris socrates settings enrolment [<project> [--remove]]
 eris socrates settings projects
 eris socrates settings health
 eris socrates settings usage
-eris socrates settings canon [--doc <id> | --clear]
+eris socrates settings canon [--team <key|id>] [--doc <id> | --clear]
 eris socrates settings team <team> [--project <name>]
 eris socrates settings team --clear [--project <name>]
 ```
@@ -181,7 +223,7 @@ eris socrates settings team --clear [--project <name>]
 | `settings projects` | org admin | Lists readable Linear projects and whether each is enrolled |
 | `settings health` | any member | Prints install status, granted/missing Linear scopes, webhook delivery, reconcile state, and stuck writes |
 | `settings usage` | any member | Prints no-credit usage figures (entries by state, accept/reject rates, classifications and overrides) |
-| `settings canon [--doc <id> \| --clear]` | read: any; write: org admin | Shows, sets, or clears the Linear document id used as org Canon (`consult --canon`) |
+| `settings canon [--team <key\|id>] [--doc <id> \| --clear]` | read: any; write: org admin | Shows, sets, or clears the Linear document id used as org Canon, or with `--team` as that team's Canon (`consult --canon --project` reads the team's, then the org's). A bare `settings canon` lists the org's Canon and every team's, marking a Canon whose Team Home pin did not land. The document must belong to a Linear team or project, not the workspace |
 | `settings team <team> \| --clear [--project <name>]` | org admin | Sets or clears the Linear team an enrolled project's review Epics file on (takes effect from the next review Epic) |
 
 ## Exit codes and errors

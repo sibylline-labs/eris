@@ -12,7 +12,7 @@
  *    releases the claim it now holds.
  *
  * The session is a legacy Claude job, a Rex-hosted session, or a supplied runtime's (sessions.ts):
- *  - a live Rex-hosted session receives the continuation via `rex send --submit`; an exited or
+ *  - a live Rex-hosted session receives the continuation via `rex send` + `rex send-key enter`; an exited or
  *    closed Rex-hosted Claude session opens a new Rex window (`claude --resume <id> <prompt>`),
  *    rewrites its Rex index record, and re-binds the claim with the new coordinates;
  *  - a legacy Claude job or supplied runtime resumes through its own runtime (re-attaching in Rex

@@ -26,6 +26,9 @@ export type RoundPlan = {
     readonly kind: "nothing";
     readonly why: string;
 } | {
+    readonly kind: "invalid";
+    readonly why: string;
+} | {
     readonly kind: "pending";
     readonly n: number;
     readonly max: number;
@@ -43,11 +46,19 @@ export type RoundPlan = {
     readonly n: number;
     readonly max: number;
     readonly runtime: string;
+    /** Set when an unset `runtime.default` fell back to `claude` because this build lacks that runtime. */
+    readonly fallbackFrom?: string;
     readonly report: DatedReport;
     readonly findings: readonly Finding[];
 };
+export interface PlanRoundOptions {
+    /** Runtimes this build can launch; absent leaves `eff.runtime.default` unchanged. */
+    readonly runtimes?: ReadonlyArray<string> | undefined;
+    /** Whether the active posture explicitly set `remediate.runtime.default`. Defaults to true (fail closed). */
+    readonly runtimeDefaultExplicit?: boolean | undefined;
+}
 /** What `gate remediate` does next (pure): the bound is enforced here, before anything spawns. */
-export declare function planRound(eff: GateEffectiveRemediate | undefined, state: RemediationState, trigger: RemediateTrigger): RoundPlan;
+export declare function planRound(eff: GateEffectiveRemediate | undefined, state: RemediationState, trigger: RemediateTrigger, options?: PlanRoundOptions): RoundPlan;
 /** At most `MAX_EXCLUDED` actors in the brief, so the findings always fit; the full list is in the report receipts. */
 export declare const MAX_EXCLUDED = 6;
 /** The one-line brief (≤1024 chars): finding ids and locations only, never the reviewer's prose. */
@@ -77,6 +88,10 @@ export interface RemediateInput {
     readonly gateDeps?: GateDeps | undefined;
     /** Launches the round's session. */
     readonly launch: LaunchRound;
+    /** Runtimes this build can launch; absent leaves `remediate.runtime.default` unchanged. */
+    readonly runtimes?: ReadonlyArray<string> | undefined;
+    /** Retry backoff schedule (ms) when releasing the issue lock contends with `reclaimLock` (default `LOCK_RELEASE_DELAYS_MS`). */
+    readonly lockReleaseDelaysMs?: ReadonlyArray<number> | undefined;
 }
 export type RemediateOutcome = {
     readonly kind: "off" | "nothing";
@@ -93,6 +108,8 @@ export type RemediateOutcome = {
     readonly session: string;
     readonly comment: string;
     readonly runtime: string;
+    /** Set when an unset `runtime.default` fell back to `claude` because this build lacks that runtime. */
+    readonly fallbackFrom?: string;
 } | {
     readonly kind: "hand-off";
     readonly max: number;
@@ -101,5 +118,7 @@ export type RemediateOutcome = {
 };
 /** A lock older than this is a dead caller's: taken over, never waited on. */
 export declare const LOCK_STALE_MS: number;
+/** Bounded exponential backoff (ms) when releasing the issue lock contends with `reclaimLock` (~2.6 s across 11 attempts). */
+export declare const LOCK_RELEASE_DELAYS_MS: ReadonlyArray<number>;
 /** Runs one remediation step for `input.issue`, holding the per-issue clone lock across plan, launch, and record. */
 export declare const remediateGate: (input: RemediateInput) => Effect.Effect<RemediateOutcome, ErisError, never>;

@@ -31,7 +31,7 @@
  */
 
 import { homedir } from "node:os";
-import { exitForSlug, httpAnswer, jsonOf, readArgs, renderFailureBlock, resolveOrgBearer, type VerbContext } from "../../src/cli/gateway";
+import { bearerOriginProblem, exitForSlug, httpAnswer, jsonOf, readArgs, renderFailureBlock, resolveOrgBearer, type VerbContext } from "../../src/cli/gateway";
 import {
   LinearId,
   YakConfigRead,
@@ -145,11 +145,20 @@ export async function request<S extends Schema.Top>(
   body?: unknown,
   refuse: (status: number, code: string | undefined, target: string) => Failure = refusal,
 ): Promise<Outcome<S["Type"]>> {
+  const originProblem = bearerOriginProblem(ep.url, "the Yaks URL");
+  if (originProblem !== null) {
+    return failed({
+      slug: "login-url-refused",
+      what: originProblem,
+      fix: "set ERIS_YAKS_URL to the gateway's https URL (http only for localhost, 127.0.0.1 or [::1]), or run 'eris login' again",
+    });
+  }
+  const base = ep.url.replace(/\/+$/, "");
   const timeoutMs = deps.timeoutMs ?? ADMIN_TIMEOUT_MS;
-  const target = `${method} ${ep.url}${path}`;
+  const target = `${method} ${base}${path}`;
   const got = await httpAnswer({
     method,
-    url: `${ep.url}${path}`,
+    url: `${base}${path}`,
     headers: { authorization: `Bearer ${ep.token}`, ...(body === undefined ? {} : { "content-type": "application/json" }) },
     body: body === undefined ? undefined : JSON.stringify(body),
     timeoutMs,
@@ -195,6 +204,13 @@ export const home = (ctx: VerbContext, deps: AdminDeps) => deps.home ?? ctx.env.
 
 /** The org's status, or null when it could not be read: the parked-yak check
  *  after a submit (./yak.ts) calls it and stays silent on null. */
+/**
+ * The org's intake status.
+ *
+ * @pragma:calls
+ *   calls: srn:entrypoint:olympus-gateway/yak
+ *   gated_by: srn:contract:olympus/object/token
+ */
 export async function readStatus(url: string, token: string, deps: AdminDeps): Promise<YakStatus | null> {
   const got = await request({ url: url.replace(/\/+$/, ""), token }, "GET", "/v1/yaks/status", YakStatus, deps);
   return got.ok ? got.value : null;
@@ -204,6 +220,13 @@ export async function readStatus(url: string, token: string, deps: AdminDeps): P
 const OrgMe = openStruct({ orgId: Schema.String, memberId: Schema.String, role: Schema.String });
 export type OrgMe = typeof OrgMe.Type;
 
+/**
+ * The signed-in org.
+ *
+ * @pragma:calls
+ *   calls: srn:entrypoint:olympus-gateway/org
+ *   gated_by: srn:contract:olympus/object/token
+ */
 export async function readOrgMe(url: string, token: string, deps: AdminDeps): Promise<Outcome<OrgMe>> {
   return request({ url: url.replace(/\/+$/, ""), token }, "GET", "/v1/org/me", OrgMe, deps);
 }

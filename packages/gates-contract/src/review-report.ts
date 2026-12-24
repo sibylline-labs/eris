@@ -14,11 +14,14 @@
  */
 
 import { createHash } from "node:crypto";
+import { HeraSchema, type HeraSchemaError } from "@sibylline-labs/hera/schema";
+import type * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
-import { type DecodeResult, decodeResultStrict } from "./decode";
 import { type ContractFailure, fail, type Outcome, succeed } from "./failure";
-import type { GateMandateStamp } from "./receipt";
+import { doctrineShaped, repoGrantShaped } from "./grants";
+import type { GateActor, GateMandateStamp } from "./receipt";
+import { ROUTING_EFFORTS } from "./routing-schema";
 
 export const GATE_REVIEW_REPORT_SCHEMA = "review-report@1";
 /** The evidence `kind` a review report rides under. */
@@ -31,7 +34,7 @@ const ENDORSE_FINDING_VALUE = /^[A-Za-z0-9._:/-]+$/;
 const ENDORSE_BEARER_RE = /(?:mnd|mct)_/i;
 const ENDORSE_SCOPE_MAX_LENGTH = 512;
 
-export const GATE_REVIEW_EFFORTS = ["low", "medium", "high", "max"] as const;
+export const GATE_REVIEW_EFFORTS = ROUTING_EFFORTS;
 export const GateReviewEffort = Schema.Literals(GATE_REVIEW_EFFORTS);
 export type GateReviewEffort = typeof GateReviewEffort.Type;
 
@@ -50,14 +53,30 @@ export type GateFindingStatus = typeof GateFindingStatus.Type;
 const NonEmptyText = Schema.String.check(Schema.isPattern(/\S/));
 /** An integer ≥ 1 (a PR number, a line number). */
 const PositiveInt = Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(1));
+const GIT_SHA = /^[0-9a-f]{7,64}$/;
 /** A lowercase hex git object id, abbreviated (7) up to sha-256 (64). */
-const GitSha = Schema.String.check(Schema.isPattern(/^[0-9a-f]{7,64}$/));
+const GitSha = Schema.String.check(Schema.isPattern(GIT_SHA));
+const SHA256_HEX = /^[0-9a-f]{64}$/;
 /** A lowercase hex sha-256 digest. */
-const Sha256Hex = Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/));
-/** An actor id (`act_<ULID>`) or a session, email or handle string: any non-blank text. */
-const ReportActor = NonEmptyText;
+const Sha256Hex = Schema.String.check(Schema.isPattern(SHA256_HEX));
+/** An actor id (`act_<ULID>`) or a session, email or handle string: at least one visible non-format character. */
+const ReportActor = Schema.String.check(Schema.isPattern(/[^\s\p{Cf}\p{Cc}\u034F]/u));
 
-const ReviewTarget = Schema.Struct({ repo: NonEmptyText, pr: PositiveInt, head_sha: GitSha, diff_sha256: Sha256Hex });
+/** A hosted `<owner>/<repo>` slug: two non-empty segments, no path traversal, whitespace, or leading `-`. */
+export const REVIEW_TARGET_REPO = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}\/[A-Za-z0-9._-]{1,100}$/;
+
+/** True when `repo` is a valid `<owner>/<repo>` slug (repo segment is not `.`, `..`, or leading `-`). */
+export function isValidTargetRepo(repo: string): boolean {
+  if (!REVIEW_TARGET_REPO.test(repo)) return false;
+  const name = repo.slice(repo.indexOf("/") + 1);
+  return name !== "." && name !== ".." && !name.startsWith("-");
+}
+
+const ReviewTargetRepo = Schema.String.check(
+  Schema.isPattern(REVIEW_TARGET_REPO, { expected: "a hosted repository slug <owner>/<repo>" }),
+).check(Schema.makeFilter(isValidTargetRepo, { expected: "a hosted repository slug <owner>/<repo> (repo segment not '.', '..' or leading '-')" }));
+
+const ReviewTarget = Schema.Struct({ repo: ReviewTargetRepo, pr: PositiveInt, head_sha: GitSha, diff_sha256: Sha256Hex });
 const ReviewSkillRef = Schema.Struct({ name: NonEmptyText, harness_sha: GitSha, sha256: Sha256Hex });
 const ReviewVocabularyRef = Schema.Struct({ path: NonEmptyText, sha256: Sha256Hex });
 
@@ -107,7 +126,7 @@ export const GateReviewReportEvidence = Schema.Struct({
   name: Schema.optionalKey(Schema.String),
   report: GateReviewReportV1,
   body: Schema.optionalKey(Schema.String),
-  sha256: Schema.String,
+  sha256: Sha256Hex,
 });
 export type GateReviewReportEvidence = typeof GateReviewReportEvidence.Type;
 
@@ -131,11 +150,11 @@ function invalidReport(source: string, why: string): ContractFailure {
 }
 
 /** Synchronously validates `input` against `GateReviewReportV1`, strictly refusing unknown keys and any `verdict` key. */
-export function decodeReviewReport(input: unknown): DecodeResult<GateReviewReport> {
+export function decodeReviewReport(input: unknown): Result.Result<GateReviewReport, HeraSchemaError> {
   if (typeof input === "object" && input !== null && !Array.isArray(input) && Object.hasOwn(input, "verdict")) {
-    return decodeResultStrict(GateReviewReportV1, { ...(input as Record<string, unknown>), verdict: (input as Record<string, unknown>).verdict ?? null });
+    return HeraSchema.decodeResultStrict(GateReviewReportV1, { ...(input as Record<string, unknown>), verdict: (input as Record<string, unknown>).verdict ?? null });
   }
-  return decodeResultStrict(GateReviewReportV1, input);
+  return HeraSchema.decodeResultStrict(GateReviewReportV1, input);
 }
 
 /** Splits `---\n<yaml>\n---\n<body>` frontmatter, or treats bare YAML/JSON as frontmatter with an empty body. */
@@ -184,35 +203,145 @@ export function reviewReportDigest(report: GateReviewReport, body = ""): string 
 
 export const effortRank = (effort: GateReviewEffort): number => GATE_REVIEW_EFFORTS.indexOf(effort);
 
-export const effortMeets = (actual: GateReviewEffort, required: GateReviewEffort): boolean => effortRank(actual) >= effortRank(required);
+export const effortMeets = (actual: GateReviewEffort, required: GateReviewEffort): boolean => {
+  const a = effortRank(actual);
+  const r = effortRank(required);
+  return a >= 0 && r >= 0 && a >= r;
+};
 
-/** Either sha may be an abbreviation (at least 7 hex chars) of the other. */
+/** Either sha may be an abbreviation (7–64 hex chars) of the other. */
 export function headMatches(reportHead: string, prHead: string): boolean {
   const r = reportHead.toLowerCase();
   const p = prHead.toLowerCase();
-  return r.length >= 7 && p.length >= 7 && (p === r || p.startsWith(r) || r.startsWith(p));
+  return GIT_SHA.test(r) && GIT_SHA.test(p) && (p === r || p.startsWith(r) || r.startsWith(p));
 }
 
-/** NFKC, zero-width and soft-hyphen characters dropped, trimmed, lower-cased: two spellings of one actor compare equal. */
-const normActor = (actor: string): string =>
+/** NFKC, all format/control characters dropped, trimmed, lower-cased, and `session:` whitespace canonicalised. */
+export const normActor = (actor: string): string =>
   actor
     .normalize("NFKC")
-    .replace(/[\u00AD\u200B-\u200F\u2060\uFEFF]/g, "")
+    .replace(/[\p{Cf}\p{Cc}\u034F]/gu, "")
     .trim()
-    .toLowerCase();
+    .toLowerCase()
+    .replace(/^session\s*:\s+/, "session:")
+    .replace(/^session\s+:/, "session:");
 
-/** Two report actors name the same actor (NFKC-normalised, trimmed, case-insensitive). */
+/** Two report actors name the same actor (NFKC-normalised, format/control stripped, trimmed, case-insensitive). */
 export const sameActor = (a: string, b: string): boolean => normActor(a) === normActor(b);
+
+const SESSION_PREFIX_RE = /^session\s*:+[\s]*/;
+
+/** Whether `actor` begins with a `session:` prefix (including spaced or repeated-colon variants). */
+const hasSessionPrefix = (actor: string): boolean => SESSION_PREFIX_RE.test(normActor(actor));
+
+/** Strip all leading `session:` prefixes (including repeated `session:session:` and `session::` variants) after `normActor`. */
+function stripSessionPrefixes(clean: string): string {
+  let rest = clean;
+  while (SESSION_PREFIX_RE.test(rest)) rest = rest.replace(SESSION_PREFIX_RE, "");
+  return rest;
+}
+
+/** The non-empty id following `session:` after `normActor` (stripping repeated `session:` prefixes), or null. */
+const sessionSuffix = (actor: string): string | null => {
+  const clean = normActor(actor);
+  if (!SESSION_PREFIX_RE.test(clean)) return null;
+  const id = stripSessionPrefixes(clean);
+  return id === "" ? null : id;
+};
+
+/** Symmetric, transitive actor equality that treats `session:<id>` (and nested `session:session:<id>` / `session::<id>`) and bare `<id>` as the same session identity. */
+export const sameActorOrSession = (a: string, b: string): boolean => {
+  if (sameActor(a, b)) return true;
+  if (!hasSessionPrefix(a) && !hasSessionPrefix(b)) return false;
+  const ca = stripSessionPrefixes(normActor(a));
+  const cb = stripSessionPrefixes(normActor(b));
+  return ca !== "" && ca === cb;
+};
+
+/** Leading whitespace, punctuation, symbols, format and control characters dropped after `normActor`. */
+const unwrapActor = (actor: string): string => normActor(actor).replace(/^[\s\p{P}\p{S}]+/u, "");
+
+const SUBAGENT_RE = /^sub(?:[-_.\s])?agents?(?::|_|-|\.|\/|@|\s|$)/i;
+
+/** Whether an actor names a subagent (`subagent:...`, `sub-agent:...`, `sub_agent:...`, `session:subagent:...`, including nested `session:session:subagent:...`, in any case, wrapper or separator). */
+export function isSubagentActor(actor: string): boolean {
+  let current = unwrapActor(actor);
+  if (SUBAGENT_RE.test(current)) return true;
+  while (SESSION_PREFIX_RE.test(current)) {
+    current = current.replace(SESSION_PREFIX_RE, "").replace(/^[\s\p{P}\p{S}]+/u, "");
+    if (SUBAGENT_RE.test(current)) return true;
+  }
+  return false;
+}
+
+/** Whether an actor names a runtime session (`session:<non-empty>`, excluding nested `session:session:` smuggling). */
+export function isSessionActor(actor: string): boolean {
+  const clean = normActor(actor);
+  if (!clean.startsWith("session:")) return false;
+  const after = clean.slice("session:".length);
+  return after !== "" && !SESSION_PREFIX_RE.test(after) && !after.startsWith(":");
+}
+
+/** Whether an actor names a non-reviewer identity (blank, `subagent:`, `doctrine:`, `repo:`, bare `session:`, or nested/malformed `session:session:` / `session::`). */
+export function isNonReviewerActor(actor: string): boolean {
+  const clean = normActor(actor);
+  if (clean === "") return true;
+  const unwrapped = unwrapActor(actor);
+  const malformedSession =
+    SESSION_PREFIX_RE.test(unwrapped) &&
+    (stripSessionPrefixes(unwrapped).replace(/^[\s\p{P}\p{S}]+/u, "") === "" ||
+      /^session\s*:(?::|[\s\p{P}\p{S}]*$|[\s\p{P}\p{S}]*session\s*:)/u.test(unwrapped));
+  return isSubagentActor(actor) || doctrineShaped(clean) || repoGrantShaped(clean) || malformedSession;
+}
 
 export type IndependenceFailure = { readonly reason: "not-independent" | "not-fresh"; readonly why: string };
 
 /** Why the reviewer is not independent of the author, or null. */
 export function independenceFailure(report: GateReviewReport): IndependenceFailure | null {
-  if (sameActor(report.reviewer.actor, report.author.actor)) {
+  if (isNonReviewerActor(report.reviewer.actor)) {
+    return { reason: "not-independent", why: `review-report reviewer ${report.reviewer.actor} is not an independent reviewer identity` };
+  }
+  if (sameActorOrSession(report.reviewer.actor, report.author.actor)) {
     return { reason: "not-independent", why: `review-report reviewer ${report.reviewer.actor} is the author` };
   }
   if (!report.reviewer.fresh_context) {
     return { reason: "not-fresh", why: `review-report reviewer ${report.reviewer.actor} did not review in a fresh context` };
+  }
+  return null;
+}
+
+/**
+ * Why a `review-report@1` on `receipt` is not bound to an independent recording actor, or null:
+ *  - neither the recording actor nor `report.reviewer.actor` may be a subagent or machine actor;
+ *  - `report.reviewer.actor` must equal `receipt.actor`;
+ *  - when `receipt.actor_info` is present, its `kind` must match `receipt.actor` (`session:` iff
+ *    `kind === "session"`) and `launched_by` must not name `report.author.actor`.
+ */
+export function reviewReceiptBindingFailure(
+  report: GateReviewReport,
+  receipt: { readonly actor: string; readonly actor_info?: GateActor | undefined },
+): string | null {
+  if (isNonReviewerActor(receipt.actor)) {
+    return `review-report recording actor ${receipt.actor} is not an independent reviewer identity (not-independent)`;
+  }
+  if (isNonReviewerActor(report.reviewer.actor)) {
+    return `review-report reviewer ${report.reviewer.actor} is not an independent reviewer identity (not-independent)`;
+  }
+  if (!sameActor(report.reviewer.actor, receipt.actor)) {
+    return `review-report reviewer ${report.reviewer.actor} is not the recording actor ${receipt.actor} (not-independent): the reviewer records its own receipt`;
+  }
+  if (receipt.actor_info !== undefined) {
+    const sessionActor = isSessionActor(receipt.actor);
+    if (sessionActor && receipt.actor_info.kind !== "session") {
+      return `review-report recording actor ${receipt.actor} conflicts with actor_info.kind ${receipt.actor_info.kind} (not-independent)`;
+    }
+    if (!sessionActor && receipt.actor_info.kind === "session") {
+      return `review-report recording actor ${receipt.actor} conflicts with actor_info.kind session (not-independent)`;
+    }
+    const launchedBy = receipt.actor_info.launched_by;
+    if (launchedBy !== undefined && sameActorOrSession(launchedBy, report.author.actor)) {
+      return `review-report reviewer ${receipt.actor} was launched by author ${report.author.actor} (not-independent)`;
+    }
   }
   return null;
 }
@@ -369,7 +498,7 @@ export function refutationHolds(f: GateReviewFinding, report: GateReviewReport, 
   const endorsers = [...(f.refuted_by !== undefined ? [f.refuted_by] : []), ...(f.agreed_by ?? [])];
   const allowProseHuman = opts?.mandateActive !== true;
   const vouched = (a: string): boolean => sameActor(a, report.reviewer.actor) || recordedBy(known, a, f, true) || (allowProseHuman && knownIn(known?.humans, a));
-  return endorsers.some((a) => vouched(a) && !sameActor(a, raiser) && !sameActor(a, report.author.actor));
+  return endorsers.some((a) => !isNonReviewerActor(a) && vouched(a) && !sameActorOrSession(a, raiser) && !sameActorOrSession(a, report.author.actor));
 }
 
 const isHigh = (f: GateReviewFinding): boolean => (GATE_BLOCKING_SEVERITIES as readonly string[]).includes(f.severity);
@@ -385,13 +514,78 @@ export const countsOpen = (f: GateReviewFinding, report: GateReviewReport, known
 /** Heading pattern for a surface vocabulary (`## <PREFIX><n> — <name>`, `## <PREFIX><n>: <name>`) or reviewer checklist (`## Class <PREFIX><n> — <name>`). */
 export const CLASS_HEADING = /^##[ \t]+(?:Class[ \t]+)?([A-Z]+[0-9]+)(?:[ \t]+[—–-]|:)/;
 
+const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})(.*)$/;
+const SETEXT_UNDERLINE = /^ {0,3}(?:=+|-+)[ \t]*$/;
+const NON_SETEXT_PARA = /^(?:[ \t]*$| {4}|\t| {0,3}(?:#{1,6}(?:[ \t]|$)|(?:-[ \t]*){3,}$|(?:\*[ \t]*){3,}$|(?:_[ \t]*){3,}$))/;
+
+/** CommonMark §4.5 closing fence: 0–3 leading spaces, `>= minLen` copies of `char`, optional spaces/tabs only. */
+function isClosingFence(line: string, char: "`" | "~", minLen: number): boolean {
+  let i = 0;
+  while (i < line.length && i < 3 && line[i] === " ") i++;
+  let count = 0;
+  while (i < line.length && line[i] === char) {
+    count++;
+    i++;
+  }
+  if (count < minLen) return false;
+  while (i < line.length && (line[i] === " " || line[i] === "\t")) i++;
+  return i === line.length;
+}
+
+export interface FenceScan {
+  /** Lines outside CommonMark fenced code blocks, in document order. */
+  readonly outside: readonly string[];
+  /** Paragraph lines outside fences immediately underlined by a CommonMark §4.3 Setext H1/H2 (`===` / `---`). */
+  readonly setextHeadings: readonly string[];
+  /** True when the document ended while a fenced code block was still open. */
+  readonly unclosed: boolean;
+}
+
+/**
+ * Scans markdown lines outside CommonMark §4.5 fenced code blocks, tracking fence character
+ * (`` ` `` vs `~`), opening length (`>= 3`), 0–3 space indent, backtick info-string rules,
+ * closing-fence rules (`>=` opening length with no trailing non-whitespace), and CommonMark §4.3
+ * Setext H1/H2 headings.
+ */
+export function scanOutsideFences(markdown: string): FenceScan {
+  const outside: string[] = [];
+  const setextHeadings: string[] = [];
+  let fence: { readonly char: "`" | "~"; readonly len: number } | null = null;
+  let prevParagraph: string | null = null;
+  for (const line of markdown.split(/\r\n|\n|\r/)) {
+    if (fence === null) {
+      const open = FENCE_OPEN.exec(line);
+      if (open !== null) {
+        const seq = open[1]!;
+        const info = open[2]!;
+        const char = seq[0] as "`" | "~";
+        if (char === "~" || !info.includes("`")) {
+          fence = { char, len: seq.length };
+          prevParagraph = null;
+          continue;
+        }
+      }
+      outside.push(line);
+      if (prevParagraph !== null && SETEXT_UNDERLINE.test(line)) {
+        setextHeadings.push(prevParagraph);
+        prevParagraph = null;
+      } else if (NON_SETEXT_PARA.test(line)) {
+        prevParagraph = null;
+      } else {
+        prevParagraph = line;
+      }
+    } else if (isClosingFence(line, fence.char, fence.len)) {
+      fence = null;
+      prevParagraph = null;
+    }
+  }
+  return { outside, setextHeadings, unclosed: fence !== null };
+}
+
 /** The class IDs of a vocabulary or checklist, in order, duplicates kept; headings inside fenced blocks do not count. */
 export function classIds(markdown: string): string[] {
   const ids: string[] = [];
-  let fenced = false;
-  for (const line of markdown.split(/\r?\n/)) {
-    if (/^(```|~~~)/.test(line)) fenced = !fenced;
-    if (fenced) continue;
+  for (const line of scanOutsideFences(markdown).outside) {
     const m = CLASS_HEADING.exec(line);
     if (m) ids.push(m[1]!);
   }
@@ -454,6 +648,8 @@ export type ReviewDiffSource = "--diff-sha256" | "--head-sha" | "checkout HEAD";
 
 export interface ReviewCheckContext {
   readonly requiredEffort?: GateReviewEffort | undefined;
+  /** Expected `<owner>/<repo>` slug for `report.target.repo` (case-insensitive); mismatches fail closed as `repo-mismatch`. */
+  readonly expectedRepo?: string | undefined;
   readonly headSha?: string | undefined;
   readonly diffSha256?: string | undefined;
   /** The issue's known actors; absent, a raiser or endorser other than the report's reviewer counts for nothing. */
@@ -470,7 +666,7 @@ export interface ReviewCheckContext {
   readonly diffSource?: ReviewDiffSource | undefined;
 }
 
-export type ReviewFailReason = "open-findings" | "self-refuted" | "not-independent" | "not-fresh" | "missing-classes" | "insufficient-effort" | "head-mismatch" | "diff-mismatch";
+export type ReviewFailReason = "open-findings" | "self-refuted" | "not-independent" | "not-fresh" | "missing-classes" | "insufficient-effort" | "repo-mismatch" | "head-mismatch" | "diff-mismatch";
 
 export type DerivedReviewPass =
   | { readonly pass: true; readonly verdict: "PASS" }
@@ -530,19 +726,36 @@ export function deriveReviewPass(report: GateReviewReport, ctx: ReviewCheckConte
   if (ctx.requiredEffort !== undefined && !effortMeets(report.effort, ctx.requiredEffort)) {
     return block("blocking", "insufficient-effort", `review-report effort ${report.effort} is below required ${ctx.requiredEffort}`);
   }
+  if (!isValidTargetRepo(report.target.repo)) {
+    const label = report.target.repo.replace(/\s+/g, " ").trim();
+    return block("blocking", "repo-mismatch", `review-report target.repo ${label || "(blank)"} is not a valid <owner>/<repo> slug`);
+  }
+  if (ctx.expectedRepo !== undefined) {
+    if (!isValidTargetRepo(ctx.expectedRepo)) {
+      const label = ctx.expectedRepo.replace(/\s+/g, " ").trim();
+      return block("blocking", "repo-mismatch", `expected repo ${label || "(blank)"} is not a valid <owner>/<repo> slug`);
+    }
+    if (report.target.repo.toLowerCase() !== ctx.expectedRepo.toLowerCase()) {
+      return block("blocking", "repo-mismatch", `review-report target.repo ${report.target.repo} does not match expected repo ${ctx.expectedRepo}`);
+    }
+  }
   if (ctx.headSha !== undefined && !headMatches(report.target.head_sha, ctx.headSha)) {
     const headLabel = ctx.headSource === "--head-sha" ? "PR head (--head-sha)" : ctx.headSource === "checkout HEAD" ? "checkout HEAD" : "PR head";
     return block("drift", "head-mismatch", `review-report target.head_sha ${short(report.target.head_sha)} does not match ${headLabel} ${short(ctx.headSha)}`);
   }
-  if (ctx.diffSha256 !== undefined && report.target.diff_sha256.toLowerCase() !== ctx.diffSha256.toLowerCase()) {
-    const src = ctx.diffSource ?? ctx.headSource;
-    const diffLabel =
-      src === "--diff-sha256" ? "PR diff (--diff-sha256)" : src === "--head-sha" ? "PR diff (--head-sha)" : src === "checkout HEAD" ? "checkout HEAD diff" : "PR diff";
-    if (ctx.diffSha256 === "") {
-      const missingSha = ctx.headSha !== undefined && ctx.headSha !== "" ? short(ctx.headSha) : short(report.target.head_sha);
-      return block("drift", "diff-mismatch", `review-report target.diff_sha256 ${short(report.target.diff_sha256)} does not match ${diffLabel} (commit ${missingSha} not in checkout)`);
+  if (ctx.diffSha256 !== undefined) {
+    const repDiff = report.target.diff_sha256.toLowerCase();
+    const ctxDiff = ctx.diffSha256.toLowerCase();
+    if (!SHA256_HEX.test(repDiff) || !SHA256_HEX.test(ctxDiff) || repDiff !== ctxDiff) {
+      const src = ctx.diffSource ?? ctx.headSource;
+      const diffLabel =
+        src === "--diff-sha256" ? "PR diff (--diff-sha256)" : src === "--head-sha" ? "PR diff (--head-sha)" : src === "checkout HEAD" ? "checkout HEAD diff" : "PR diff";
+      if (ctx.diffSha256 === "") {
+        const missingSha = ctx.headSha !== undefined && ctx.headSha !== "" ? short(ctx.headSha) : short(report.target.head_sha);
+        return block("drift", "diff-mismatch", `review-report target.diff_sha256 ${short(report.target.diff_sha256)} does not match ${diffLabel} (commit ${missingSha} not in checkout)`);
+      }
+      return block("drift", "diff-mismatch", `review-report target.diff_sha256 ${short(report.target.diff_sha256)} does not match ${diffLabel} ${short(ctx.diffSha256)}`);
     }
-    return block("drift", "diff-mismatch", `review-report target.diff_sha256 ${short(report.target.diff_sha256)} does not match ${diffLabel} ${short(ctx.diffSha256)}`);
   }
   return { pass: true, verdict: "PASS" };
 }

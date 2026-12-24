@@ -23,10 +23,15 @@ eris yak issue --summary "<one line>" --body "<what happened, what you expected>
 `--repro` is optional: add it when one command shows the problem. Filing is deduplicated, so a
 repeat adds weight to an existing report. Speak in the first person.
 
-Add `--vendor` when the yak is about eris itself or its shared harness (a skill, rule, hook, agent
-or any `eris` verb): it files into the maintainers' tracker. Without it, the yak lands in your
-own org's workspace, which is right for your repo's own tooling and wrong for a harness or eris
-problem.
+Leave `--vendor` off by default: the yak lands in your own org's workspace, which is right for
+your repo's own tooling. That includes skills, prompt templates, scripts and CLIs your repo ships,
+even when they sit beside the harness (a repo's `<name>-mode` skill, a `wt` worktree helper, a
+prompt that names a slash command the repo never installed).
+
+Add `--vendor` only after checking the failing file lives under `~/.eris/harness` or the failing
+binary is `eris`, and name that path or verb in the report: it files into the maintainers'
+tracker, and `eris yak` refuses a `--vendor` report that never names eris
+(`yak-vendor-unowned`).
 
 ## 3. Check the machine can file
 

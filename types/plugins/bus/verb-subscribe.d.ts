@@ -1,5 +1,5 @@
 /**
- * verb-subscribe.ts — `eris bus subscribe <subject|glob|!subject>... [--preset tpm] [--where|--exclude <field=v,...>]...
+ * verb-subscribe.ts — `eris bus subscribe <subject|glob|!subject>... [--preset tpm|tpm-intake] [--where|--exclude <clause>]...
  * [--type|--exclude-type <t,...>]... [--from-now] [--session <pid>] [--session-key <key>]`: expand the flags into canonical filter terms (`subscription-filter.ts`), then register each term, in order, on the first session in this
  * process's ancestry (or `--session`'s) under exactly `--session-key` (or the keyless one). stdout
  * is `<pid>\t<pattern>` per pattern for the session it bound to; the daemon then pushes every stored

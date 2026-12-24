@@ -6,10 +6,11 @@ repo:
     commit_subject_key: none
     test_intent_comment: when-docblock
 
-# Source the pragma graph reads: the bus daemon declares the event types it consumes.
+# Source the pragma graph reads: the bus daemon declares the event types it consumes, and each
+# gateway client declares the door it calls.
 discover:
   language: typescript
-  paths: [plugins/bus]
+  paths: [src, plugins, packages]
 
 # The local stand-in for .github/workflows/ci.yml: scripts/ci-local.ts runs one
 # gate per CI job, and `eris baseline record|diff` runs each gate below.
@@ -35,3 +36,6 @@ ci:
       npm-pack:
         run: bun scripts/ci-local.ts --only npm-pack
         failures: '^::error title=([^:]+)::'
+      gates:
+        run: bun scripts/ci-local.ts --only gates
+        failures: '^\(fail\) (.+?)(?: \[[\d.]+m?s\])?$'

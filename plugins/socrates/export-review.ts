@@ -11,8 +11,10 @@
  *
  * Invariants:
  *   - `--check` never writes, and needs `--out`.
- *   - All or nothing: a doc that is refused, missing or has no `## Current` section writes and prints
- *     nothing, so an outage never empties a repo's criteria.
+ *   - All or nothing except an absent project `lbd` doc (HTTP 404 `socrates_doc_not_found`), which
+ *     warns (`socrates-doc-unavailable`) and exports Canon alone: any other refusal, a missing
+ *     `canon` doc, or a doc with no section in force writes and prints nothing, so an outage never
+ *     empties a repo's criteria.
  *   - Only the block between the markers of `--out` changes, and the file is written only when it does.
  *   - Doc text is stripped of terminal controls before it is compiled.
  */
@@ -25,6 +27,7 @@ import { readArgs, renderWarnLines, type VerbContext } from "../../src/cli/plugi
 import { fail, printable, printableMarkdown, refuse, type SocratesCall, type SocratesDeps, sendSocrates, socratesEndpoint } from "./client";
 import { decode } from "./decode";
 import plugin from "./index";
+import type { SocratesProblem } from "./socrates-contract.v1";
 import { SOCRATES_ROUTES, SocratesConsultRequest, SocratesConsultResponse, type SocratesConsultResult } from "./socrates-contract.v1.verbs";
 
 export const EXPORT_REVIEW_USAGE = `Usage: eris socrates export-review [--project <name>] [--out <path> [--check]]
@@ -47,6 +50,10 @@ Sign in first with 'eris login'.
 `;
 
 const FIX_REFUSAL = "pass --project <name> (the detail lists the enrolled projects); both Canon and the project's Load-Bearing Decisions must be readable";
+
+/** Whether a refusal means the living doc has not been created in Linear yet (distinct from a missing project or outage). */
+const isDocNotFound = (problem: SocratesProblem): boolean =>
+  problem.status === 404 && (problem.code === "socrates_doc_not_found" || problem.detail.includes("(socrates_doc_not_found)"));
 
 export async function runExportReview(args: string[], ctx: VerbContext, deps: SocratesDeps = {}): Promise<number> {
   const a = readArgs(plugin.rows, "socrates export-review", args, ctx, { help: EXPORT_REVIEW_USAGE });
@@ -77,10 +84,17 @@ export async function runExportReview(args: string[], ctx: VerbContext, deps: So
       refusalFix: () => FIX_REFUSAL,
     };
     const outcome = await sendSocrates(ctx, deps, endpoint, call);
-    if (outcome.kind !== "reply") refuse(ctx, outcome.problem, call);
+    if (outcome.kind !== "reply") {
+      if (request.doc === "lbd" && isDocNotFound(outcome.problem)) {
+        ctx.stderr.write(renderWarnLines(`lbd is unavailable (HTTP 404 ${printable(outcome.problem.code)}): ${printable(outcome.problem.detail)} — exporting Canon alone`, "socrates-doc-unavailable"));
+        read.push([]);
+        continue;
+      }
+      refuse(ctx, outcome.problem, call);
+    }
     if (outcome.reply.doc !== request.doc) fail(ctx, "socrates-bad-response", `asked for the ${request.doc} doc and the endpoint answered with the ${printable(outcome.reply.doc)} doc`, "check the url points at a Socrates endpoint");
     const entries = activeEntries(printableMarkdown(outcome.reply.markdown));
-    if (entries === null) fail(ctx, "socrates-export-refused", `the ${request.doc} doc has no '## Current' section; nothing was written`, "add the '## Current' heading to the doc in Linear");
+    if (entries === null) fail(ctx, "socrates-export-refused", `the ${request.doc} doc has no section in force (every '##' section is '## Superseded' or '## Open conflicts', or there is none); nothing was written`, "add a '##' section such as '## Current' to the doc in Linear");
     read.push(entries);
   }
 
