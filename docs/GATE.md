@@ -76,9 +76,24 @@ file, and appends one `gate-receipt@v2` record. stdout is the new comment's id, 
   fresh context, and matching recording actor). A `--authorized` flag beside `--mandate` is stored
   as context only; `--authorized` without `--mandate` ignores `ERIS_MANDATE`. Clean or non-report
   records never spend an ambient `ERIS_MANDATE`.
+- `--mandate <handle>` on any other passing record covers the human acceptance the record makes. Each
+  record makes at most one, and one that makes none is refused before anything is sent
+  (`mandate-act-unsupported`):
+
+  | Record | Scope the use must cover |
+  |---|---|
+  | `door-signoff` with exactly one `--evidence 'door: <door>'` | `door:signoff?door=<door>` |
+  | `remediate`, `surface-widen` or `bleed-reducing` | `door:signoff?door=<gate>` |
+  | `--review-report` with `--evidence 'door: review-stale:<gate>'` | `door:signoff?door=review-stale:<gate>` |
+  | any other record with `--impact <class>` and no `--review-report` | `gate:lower_impact?impact=<class>` |
+
+  Every scope also carries `work_ref=linear:<KEY>`. `door:signoff` needs a direct passkey root;
+  `gate:lower_impact` may be delegated, on a handle whose scope names exactly that class. No
+  `--authorized` is needed beside it, and a `gate:lower_impact` mandate also waives a computed impact
+  floor. `ERIS_MANDATE` is never read for these: pass the handle in `--mandate`.
 - `--rubric <name@version>` (repeatable) records each rubric the artifact was judged against.
-- `--impact U0|U1|U2|U3` proposes the issue's user-impact class; `--authorized <grant>` is the only
-  way a later receipt may lower a U2 or U3 class.
+- `--impact U0|U1|U2|U3` proposes the issue's user-impact class. A later receipt lowers a U2 or U3
+  class only with `--authorized <grant>` or a `gate:lower_impact` mandate.
 - A write the store rate-limits is retried a bounded number of times under the same comment id,
   which the store dedupes on.
 

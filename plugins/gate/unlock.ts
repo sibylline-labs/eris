@@ -92,6 +92,7 @@ import {
   type RetryOpts,
   resolveReviewMechanism,
   retryRateLimited,
+  SURFACE_WIDEN,
   U_CLASSES,
   type UClass,
   unlockReviewGates,
@@ -123,9 +124,6 @@ export const HARD_RULE_IDS = { deploy: "foreign-deploy", effect: "data-destroyin
 
 /** The qualifier that requires a strict `PASS`: an `AMENDED` pass is not clean. */
 export const CLEAN_QUALIFIER = "clean";
-
-/** The R0 gate whose human-granted artifact approves the wider monotone rows it carries verbatim. */
-export const SURFACE_WIDEN = "surface-widen";
 
 /** The gate whose receipt names the change's door (`door: one-way (+1 -0 ~1)`). */
 export const DEFINE_FUTURE = DEFINE_FUTURE_GATE;

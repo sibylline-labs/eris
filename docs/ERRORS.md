@@ -1911,7 +1911,8 @@ seconds, or a descendant tip this checkout lacks, also reads as not pushed.
 `eris gate record door-signoff` with `--verdict PASS` or `AMENDED` was given no `--authorized` grant, or a
 grant that is not a human one (`doctrine:` and `repo:` grants never sign a door). `eris gate check` and
 `eris gate check --unlock` reject any passing `door-signoff` lacking a human grant, so recording it fails
-closed before uploading assets or posting anything. Pass `--authorized '<name> asked: <request>'`. Exit 3.
+closed before uploading assets or posting anything. Pass `--authorized '<name> asked: <request>'`, or a
+passkey mandate for the door with `--mandate <handle>`. Exit 3.
 
 ### gate-skip-unauthorized
 
@@ -2250,10 +2251,11 @@ record the skip with `--authorized`. The handle is never printed. See [GATE.md](
 
 ### mandate-not-covered
 
-`eris gate skip --mandate` or `eris gate record --review-report --mandate` (or `ERIS_MANDATE`): the
-gate receipt store refused the mandate use with `not_covered` (403): no scope on the mandate covers
-`gate:skip` for this gate and issue, or a direct-root `review:endorse` for this finding and issue
-(delegated children and role mandates do not cover `review:endorse`). No receipt was stored. Exit
+`eris gate skip --mandate` or `eris gate record --mandate` (or `ERIS_MANDATE`): the gate receipt store
+refused the mandate use with `not_covered` (403): no scope on the mandate covers `gate:skip` for this
+gate and issue, a direct-root `door:signoff` for this door or `review:endorse` for this finding
+(delegated children and role mandates cover neither), or a `gate:lower_impact` that names exactly this
+class. No receipt was stored. Exit
 status 3. Fix: ask the mandate's holder for a handle that covers this act from this session, or
 record with `--authorized`. The handle is never printed. See [GATE.md](GATE.md#skip).
 
@@ -2300,8 +2302,10 @@ or record with `--authorized`. The handle is never printed. See [GATE.md](GATE.m
 
 ### mandate-act-unsupported
 
-`eris gate skip --mandate` or `eris gate record --review-report --mandate` (or `ERIS_MANDATE`): the
-act does not form a canonical `gate:skip` scope or a valid `review:endorse` endorsement (which
+`eris gate skip --mandate` or `eris gate record --mandate` (or `ERIS_MANDATE`): the receipt names no
+single act a mandate covers. It is not a skip, a `door-signoff` naming exactly one door, a `remediate`,
+`surface-widen` or `bleed-reducing` pass, a stale review accepted by its `door: review-stale:<gate>`
+line, or a record that lowers the class with `--impact`, and it is no valid `review:endorse` (which
 requires a passing `PASS`/`AMENDED` receipt with `--review-report` carrying 0 open blocking/major
 findings, exactly 1 refuted blocking/major finding, and a valid finding/issue scope; refused locally
 before sending, or by the store with `422 mandate_act_unsupported`). No receipt was stored. Exit
@@ -2334,12 +2338,12 @@ The handle is never printed. See [GATE.md](GATE.md#skip).
 
 ### mandate-not-stamped
 
-`eris gate skip --mandate` or `eris gate record --review-report --mandate`: the store answered with
-the hash of the unstamped `gate-receipt@v2` eris sent (or no hash), so it kept the receipt without a
+`eris gate skip --mandate` or `eris gate record --mandate`: the store answered with the hash of the unstamped `gate-receipt@v2` eris sent (or no hash), so it kept the receipt without a
 mandate stamp: a gateway that predates Receipt v3 ignores `mandate_handle`. The mandate granted
 nothing. On `skip` with no `--authorized` beside it, `eris gate check` reads it `unauthorized-skip`
 (with `--authorized`, `check` judges it by that prose grant alone). On `record --review-report`,
-`check` judges the review report without a mandate endorsement. Exit status 3. Fix: record with
+`check` judges the review report without a mandate endorsement; on any other record it judges the
+receipt by its `--authorized` grant, or by none. Exit status 3. Fix: record with
 `--authorized` (for skips), or re-run once the gateway stamps mandates.
 
 ### mandate-handle-malformed

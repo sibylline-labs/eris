@@ -19,6 +19,7 @@ import { resolve } from "node:path";
 import {
   COPY_MAX_BYTES,
   type ContractFailure,
+  GATE_LOWER_IMPACT_VERB,
   GATE_REVIEW_EFFORTS,
   GATE_USER_IMPACTS,
   GATE_VERDICTS,
@@ -137,14 +138,18 @@ the receipt; no flag takes comment text.
   --impact       The user-impact class: U0, U1, U2 or U3. A build that computes
                  the change's class refuses a lower one with no human grant
   --base         The ref such a build measures the change from (origin/main)
-  --authorized   The human grant behind this receipt ('<name> asked: ...'); the
-                 only way a later receipt may lower a U2/U3 class. Beside
+  --authorized   The human grant behind this receipt ('<name> asked: ...').
+                 Lowering a U2/U3 class takes this or a mandate. Beside
                  --mandate, recorded as context; the stamp authorizes.
-  --mandate      A direct-root passkey mandate handle (mnd_<org>_<secret>; else
-                 ERIS_MANDATE when --authorized is absent and --review-report
-                 has one unendorsed refuted blocking/major finding). Presented
-                 from a session:<id> actor; the gateway spends one use of
-                 review:endorse and stamps gate-receipt@v3.
+  --mandate      A mandate handle (mnd_<org>_<secret>), presented from a
+                 session:<id> actor: the gateway spends one use and stamps
+                 gate-receipt@v3. It covers a door sign-off (door-signoff with
+                 --evidence 'door: <door>', remediate, surface-widen,
+                 bleed-reducing), a stale review (--evidence
+                 'door: review-stale:<gate>'), a refuted finding on
+                 --review-report, or else the class --impact names. All but the
+                 last need a direct passkey root. ERIS_MANDATE is read only for
+                 a refuted finding, when --authorized is absent
   --evidence     One text evidence line; repeat for several
   --log, --test-run, --e2e
                  A text file (at most 16 KiB) carried inline with its sha256
@@ -502,9 +507,14 @@ async function runRecord(rows: GateRows, args: string[], ctx: VerbContext, defau
       }
       return cached.report;
     });
-  const endorsement = resolveMandateRecord({
+  const impact = impactOf(fl["--impact"]);
+  const given = fl["--evidence"] ?? [];
+  const presented = resolveMandateRecord({
     flags: fl,
     env: ctx.env,
+    gate,
+    evidence: given,
+    impact,
     issue: fl["--issue"]!,
     actor: who.actor,
     actorInfo: who.actorInfo,
@@ -513,13 +523,14 @@ async function runRecord(rows: GateRows, args: string[], ctx: VerbContext, defau
     readReports: readReportsOnce,
   });
   const link = defaults.receiptLink?.(ctx) ?? null;
-  const impact = impactOf(fl["--impact"]);
-  const given = fl["--evidence"] ?? [];
   const change =
     defaults.changeImpact !== undefined && (impact !== undefined || isFloorGate(gate))
       ? await timedStep(say, "the change-impact diff against the base", () => defaults.changeImpact!({ cwd: v.cwd, base: fl["--base"] ?? "origin/main", env: ctx.env }))
       : null;
-  const waiverEvidence = refuseBelowFloor(impact, change, fl["--authorized"], { given });
+  const waiverEvidence = refuseBelowFloor(impact, change, fl["--authorized"], {
+    given,
+    hasMandate: presented?.mode === "acceptance" && presented.verb === GATE_LOWER_IMPACT_VERB,
+  });
   let addedReplaces: string[] = [];
   if (isFloorGate(gate) && (change?.replaces?.length ?? 0) > 0) {
     const givenDecl = parseReplacesLines(evidenceLines(given));
@@ -550,21 +561,23 @@ async function runRecord(rows: GateRows, args: string[], ctx: VerbContext, defau
     actor: who.actor,
     actorInfo: who.actorInfo,
     receiptLink: link,
-    ...(endorsement !== undefined
-      ? endorsement.mode === "explicit"
-        ? {
-            mandate: endorsement.mandate,
-            mandateEndorsement: { mode: "explicit" as const, finding: endorsement.finding, findingId: endorsement.findingId, scope: endorsement.scope },
-          }
-        : {
-            mandateEndorsement: {
-              mode: "env" as const,
-              resolveMandate: endorsement.resolveMandate,
-              finding: endorsement.finding,
-              findingId: endorsement.findingId,
-              scope: endorsement.scope,
-            },
-          }
+    ...(presented?.mode === "acceptance" ? { mandate: presented.mandate, mandateVerb: presented.verb } : {}),
+    ...(presented?.mode === "explicit"
+      ? {
+          mandate: presented.mandate,
+          mandateEndorsement: { mode: "explicit" as const, finding: presented.finding, findingId: presented.findingId, scope: presented.scope },
+        }
+      : {}),
+    ...(presented?.mode === "env"
+      ? {
+          mandateEndorsement: {
+            mode: "env" as const,
+            resolveMandate: presented.resolveMandate,
+            finding: presented.finding,
+            findingId: presented.findingId,
+            scope: presented.scope,
+          },
+        }
       : {}),
   });
   ctx.stdout.write(`${res.commentId}\n`);

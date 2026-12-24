@@ -15,6 +15,7 @@ import {
   doorSignoffScope,
   extractReviewEndorseFinding,
   formatReviewReport,
+  gateLowerImpactScope,
   GATE_RECEIPT_SCHEMA_V3,
   GATE_REVIEW_REPORT_SCHEMA,
   type GateReceipt,
@@ -115,6 +116,13 @@ function resolveGatewayScope(body: { issue: string; receipt: Record<string, unkn
   }
   if (verdict === "PASS" || verdict === "AMENDED") {
     const evidence = Array.isArray(body.receipt.evidence) ? body.receipt.evidence : [];
+    const gate = String(body.receipt.gate);
+    const door = evidence.flatMap((e) => (e.kind === "text" && e.content.startsWith("door: ") ? [e.content.slice("door: ".length)] : []))[0];
+    const signed = ["remediate", "surface-widen", "bleed-reducing"].includes(gate) ? gate : door;
+    if (signed !== undefined) return { scope: doorSignoffScope(signed, body.issue)!, directRootOnly: true };
+    if (!evidence.some((e) => e.kind === "review-report") && body.receipt.user_impact !== undefined) {
+      return { scope: gateLowerImpactScope(String(body.receipt.user_impact), body.issue)!, directRootOnly: false };
+    }
     const reports = evidence.flatMap((e) => (isGateReviewReportEvidence(e as never) ? [(e as { report: GateReviewReport }).report] : []));
     const extracted = extractReviewEndorseFinding(reports, body.issue);
     return extracted.ok ? { scope: extracted.scope, directRootOnly: true } : null;
@@ -1175,5 +1183,83 @@ describe("eris gate record --review-report --mandate", () => {
       mandate: { id: "", use_id: "bad", root_id: "", scope: ENDORSE_SCOPE, chain_digest: "bad", attestation: "bad" },
     } as unknown as GateReceipt;
     expect(knownActors(ISSUE, "adversarial-review", [malformedEndorse]).endorsed).toBeUndefined();
+  });
+});
+
+describe("eris gate record --mandate on a human acceptance", () => {
+  const STALE_LINE = "door: review-stale:adversarial-review";
+  const grant = (scope: string) => {
+    const root = mandates.get(HANDLE_ROOT)!;
+    mandates.set(HANDLE_ROOT, { ...root, scopes: [scope], maxUses: 1, usesSpent: 0 });
+  };
+  const record = (gate: string, args: string[]) => ["record", gate, "--issue", ISSUE, "--verdict", "PASS", "--artifact", "plan.md", ...args];
+
+  // admits: integration: an acceptance that can only be recorded on a prose grant, which a check past the cutover refuses; verb -> POST -> v3 stamp over loopback HTTP, with one use and no handle printed.
+  it("stores a v3 stamp for a door sign-off, a remediate clear, a lowered class and a stale review, with no --authorized", async () => {
+    const report = writeReport("clean.md", makeEndorseReport({ findings: [] }));
+    const cases: Array<[string, string[], string]> = [
+      ["door-signoff", record("door-signoff", ["--evidence", "door: U1:auth"]), doorSignoffScope("U1:auth", ISSUE)!],
+      ["remediate", record("remediate", []), doorSignoffScope("remediate", ISSUE)!],
+      ["final-gates", record("final-gates", ["--impact", "U1"]), gateLowerImpactScope("U1", ISSUE)!],
+      [
+        "adversarial-review",
+        ["record", "adversarial-review", "--issue", ISSUE, "--review-report", report, "--evidence", STALE_LINE],
+        doorSignoffScope("review-stale:adversarial-review", ISSUE)!,
+      ],
+    ];
+    for (const [gate, args, scope] of cases) {
+      store = {};
+      uses = [];
+      grant(scope);
+      const r = await run([...args, "--mandate", HANDLE_ROOT], SESSION_ENV);
+      expect({ gate, rc: r.rc, stderr: r.rc === 0 ? "" : r.stderr }).toEqual({ gate, rc: 0, stderr: "" });
+      expect(store[ISSUE]![0]!.payload).toMatchObject({ gate, verdict: "PASS", schema: GATE_RECEIPT_SCHEMA_V3, mandate: { scope } });
+      expect(uses).toEqual([{ session: SESSION, scope }]);
+      expect(everything([r])).not.toContain(HANDLE_ROOT);
+    }
+  });
+
+  // admits: boundary-io: an ambiguous or empty act sent to the store, where it could spend a use; refused before any request, even with no login.
+  it("refuses locally when the record names no single act", async () => {
+    const bad = [
+      record("door-signoff", []),
+      record("door-signoff", ["--evidence", "door: U1", "--evidence", "door: U2"]),
+      record("door-signoff", ["--evidence", "door: U1&extra=1"]),
+      record("plan-review", []),
+      ["record", "remediate", "--issue", ISSUE, "--verdict", "BLOCKING", "--artifact", "plan.md"],
+    ];
+    for (const args of bad) {
+      const r = await run([...args, "--mandate", HANDLE_ROOT], SESSION_ENV, false);
+      expect({ args, rc: r.rc, slug: /^slug: (.+)$/m.exec(r.stderr)?.[1] }).toEqual({ args, rc: 3, slug: "mandate-act-unsupported" });
+    }
+    expect(seen).toEqual([]);
+  });
+
+  // admits: algorithmic: an ambient ERIS_MANDATE spent by an ordinary record that carries --impact, or standing in for the human grant on a door sign-off.
+  it("never presents ERIS_MANDATE for an acceptance", async () => {
+    grant(gateLowerImpactScope("U1", ISSUE)!);
+    const env = { ...SESSION_ENV, ERIS_MANDATE: HANDLE_ROOT };
+    const impact = await run(record("final-gates", ["--impact", "U1"]), env);
+    expect(impact.rc).toBe(0);
+    expect(store[ISSUE]![0]!.payload.schema).toBe("gate-receipt@v2");
+    const door = await run(record("door-signoff", ["--evidence", "door: U1:auth"]), env);
+    expect(door.rc).toBe(3);
+    expect(door.stderr).toContain("slug: gate-door-signoff-unauthorized");
+    expect(uses).toEqual([]);
+  });
+
+  // admits: integration: a mandate for a lower class refused by the computed floor it exists to waive, or one for a door waiving that floor; the waiver line is what check reads back.
+  it("waives a computed impact floor for a class mandate only", async () => {
+    const floor: GateDefaults = { changeImpact: async () => ({ floor: "U2", ingress: [], refusals: [] }) };
+    grant(gateLowerImpactScope("U1", ISSUE)!);
+    const lowered = await run([...record("plan-review", ["--impact", "U1"]), "--mandate", HANDLE_ROOT], SESSION_ENV, true, floor);
+    expect({ rc: lowered.rc, stderr: lowered.rc === 0 ? "" : lowered.stderr }).toEqual({ rc: 0, stderr: "" });
+    expect(JSON.stringify(store[ISSUE]![0]!.payload.evidence)).toContain("impact-floor-waived: U2");
+
+    grant(doorSignoffScope("U1", ISSUE)!);
+    const door = await run([...record("door-signoff", ["--impact", "U1", "--evidence", "door: U1"]), "--mandate", HANDLE_ROOT], SESSION_ENV, true, floor);
+    expect(door.rc).toBe(3);
+    expect(door.stderr).toContain("slug: gate-impact-below-floor");
+    expect(uses).toHaveLength(1);
   });
 });

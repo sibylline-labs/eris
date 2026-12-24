@@ -271,7 +271,7 @@ const ROWS = {
       v("--impact", "Propose the issue's user-impact class"),
       v("--base", "The ref a build that computes the change's impact measures it from; origin/main by default", "ref"),
       v("--authorized", "The grant behind the receipt; the only way to lower a U2 or U3 class", "grant"),
-      v("--mandate", "A signed mandate handle; ERIS_MANDATE when --authorized is absent", "handle"),
+      v("--mandate", "A signed mandate handle for a door sign-off, a lowered class or a refuted finding", "handle"),
       r("--evidence", "A line of supporting evidence, repeated for each", "text"),
       rf("--log", "A log file carried as evidence, repeated for each"),
       rf("--test-run", "A test-run file carried as evidence, repeated for each"),
