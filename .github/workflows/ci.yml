@@ -14,7 +14,9 @@ permissions:
   contents: read
 
 # A pull request run is superseded by its next push. A push to main keys on its own commit and is
-# never cancelled, so every merged commit keeps a verdict even when merges land back to back.
+# never cancelled, so every merged commit keeps a verdict. Keying it on the ref would not do: on a
+# merged pull request `github.ref` is the base branch, so a bot editing the body just after a merge
+# starts a run in main's group.
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
