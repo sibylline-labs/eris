@@ -2842,6 +2842,17 @@ Exit status 3. Fix: make the path writable and run again.
 nothing written. Fix: `eris gates init [--org <ulid>] [--apply-ruleset]
 [--dry-run]`; see [GATES.md](GATES.md).
 
+### gates-usage
+
+An `eris gates` read or `retention` verb was handed arguments it does not accept: a `--limit` out of
+range, a `show` kind or sha it cannot use, or a `retention` action or window it does not know. Exit status 2,
+nothing sent. Fix: see [GATES.md](GATES.md#eris-gates-read-the-orgs-gates-data) for each verb's usage.
+
+### gates-retention-off
+
+`eris gates archive` was refused with `409 forensic_retention_off`: the org's forensic retention window is
+`off`, so the archive serves nothing. Exit status 3. Fix: an org admin runs `eris gates retention set <1y|3y|7y>`.
+
 ### mandate-already-claimed
 
 `eris mandate request --wait`: the request's handle was already claimed

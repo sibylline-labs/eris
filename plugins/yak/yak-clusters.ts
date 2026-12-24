@@ -33,6 +33,7 @@ export type YakShowSlug = "yak-show-missing-id" | "yak-show-not-found" | "yak-sh
 
 const CLUSTERS_PATH = "/v1/yaks/clusters";
 const OBSERVATIONS_PATH = "/v1/yaks/observations";
+const METRICS_PATH = "/v1/yaks/metrics";
 const WINDOWS = ["7", "30"] as const;
 const LIMIT_MAX = 50;
 
@@ -144,6 +145,32 @@ export async function runClusters(args: string[], ctx: VerbContext, deps: Cluste
   }
   const rows = clusters.map((c, i) => [oneLine(c.issue_identifier ?? "-"), ...columns.map((col) => oneLine(col.cells[i] ?? "-")), String(c.recent_count), String(c.total_count), oneLine(c.last_seen), oneLine(c.summary)]);
   ctx.stdout.write(table([["issue", ...columns.map((c) => c.title), "recent", "total", "last_seen", "summary"], ...rows]));
+  return 0;
+}
+
+const MetricsWindows = ["7", "30", "90"] as const;
+const Metrics = Schema.Struct({
+  days: Schema.Int,
+  series: Schema.Array(Schema.Struct({ day: Schema.String, issue: Schema.Int, suggest: Schema.Int, fatal: Schema.Int })),
+  totals: Schema.Struct({ received: Schema.Int, filed: Schema.Int, pending: Schema.Int, failed: Schema.Int }),
+});
+
+/** `eris yak metrics`: `GET /v1/yaks/metrics?days=` as the gateway answers it. */
+export async function runMetrics(args: string[], ctx: VerbContext, deps: AdminDeps = {}): Promise<number> {
+  const p = readArgs(plugin.rows, "yak metrics", args, ctx);
+  if (p === null) return 0;
+  const days = p.flags["--days"];
+  if (typeof days === "string" && !(MetricsWindows as readonly string[]).includes(days)) {
+    return fail(ctx, invalid(`--days ${oneLine(days)} is not a window the endpoint counts over`, `use one of: ${MetricsWindows.join(", ")}`));
+  }
+  const ep = await resolveEndpoint(ctx.env, home(ctx, deps), deps.cwd ?? process.cwd());
+  if (!ep.ok) return fail(ctx, ep.failure);
+  const got = await request(ep.value, "GET", `${METRICS_PATH}${typeof days === "string" ? `?days=${days}` : ""}`, Metrics, deps, undefined, clustersRefusal);
+  if (!got.ok) return fail(ctx, got.failure);
+  if (ctx.format === "json") return emitJson(ctx, got.value);
+  const t = got.value.totals;
+  ctx.stdout.write(table([["day", "issue", "suggest", "fatal"], ...got.value.series.map((d) => [oneLine(d.day), String(d.issue), String(d.suggest), String(d.fatal)])]));
+  ctx.stderr.write(`INFO last ${got.value.days} days: received ${t.received}, filed ${t.filed}, pending ${t.pending}, failed ${t.failed}\n`);
   return 0;
 }
 

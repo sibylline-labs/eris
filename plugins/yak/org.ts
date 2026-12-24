@@ -158,12 +158,13 @@ org admin's eris login. GitHub organizations only; a personal account cannot be 
 'eris --output json org connect-github' prints the server's body once bound.
 `;
 
-export const BILLING_USAGE = `Usage: eris org billing checkout | portal
+export const BILLING_USAGE = `Usage: eris org billing checkout | portal | inference
 
   checkout   print a Stripe Checkout URL for this org's subscription
   portal     print a Stripe Billing Portal URL for this org
+  inference  print this month's inference spend and remaining credit (any member's)
 
-An org admin's. Open the printed URL in a browser and pay or manage billing on Stripe's page: eris never
+checkout and portal are an org admin's. Open the printed URL in a browser and pay or manage billing on Stripe's page: eris never
 takes card details and opens nothing itself. Each run opens a new session; the URL is short-lived and meant
 for one person. 'eris --output json org billing checkout' prints the server's body ({url}). A platform with
 billing off answers org-billing-unavailable.
@@ -183,6 +184,14 @@ Print a Stripe Billing Portal URL for this org's customer, to manage its subscri
 Stripe's page. An org admin's. eris never takes card details and opens nothing itself. Each run opens a new,
 short-lived session. 'eris --output json org billing portal' prints the server's body ({url}). A platform
 with billing off answers org-billing-unavailable.
+`;
+
+export const BILLING_INFERENCE_USAGE = `Usage: eris org billing inference
+
+Print this org's inference spend this UTC month and its remaining credit: '<period>\\t<spend USD>\\t<credit USD|->'.
+Any member's. An org with no Stripe customer has nothing to read: it prints 'no inference spend' and
+'eris --output json org billing inference' prints {inference: null}. JSON: {inference: {period, spendMicroUsd,
+creditCents} | null}. A platform with billing off answers org-billing-unavailable.
 `;
 
 export const WEBHOOKS_USAGE = `Usage: eris org webhooks logfire [revoke] | executor [rotate|revoke|delivery]
@@ -266,7 +275,7 @@ export interface Failure {
 /** A success carries the org's url (`base`, no trailing slash) the request went to. */
 type Outcome<T> = { ok: true; value: T; base: string } | { ok: false; failure: Failure };
 
-type Action = "grant admin" | "revoke admin" | "deactivate a member" | "delete the org" | "export org data" | "connect Linear" | "connect GitHub" | "disconnect GitHub" | "read the Logfire webhook URL" | "revoke the Logfire webhook URL" | "read the Executor webhook credentials" | "rotate the Executor webhook signing secret" | "revoke the Executor webhook URL" | "read the Executor webhook delivery status" | "open Stripe billing";
+type Action = "grant admin" | "revoke admin" | "deactivate a member" | "delete the org" | "export org data" | "connect Linear" | "connect GitHub" | "disconnect GitHub" | "read the Logfire webhook URL" | "revoke the Logfire webhook URL" | "read the Executor webhook credentials" | "rotate the Executor webhook signing secret" | "revoke the Executor webhook URL" | "read the Executor webhook delivery status" | "open Stripe billing" | "read inference spend";
 
 /** The way to get the bus product, for a refusal that names its absence. */
 const BUS_FIX = "get the bus product for this org: eris org billing checkout   (if billing is off on this platform, ask the platform's operator to grant it), then run it again";
@@ -314,6 +323,9 @@ function refusal(status: number, code: string | undefined, target: string, actio
   }
   if (action === "open Stripe billing" && status === 503 && code === "billing_invalid_config") {
     return { slug: "org-billing-unavailable", what: `${answered}: billing is on but this platform's Stripe configuration is invalid; nothing was opened`, fix: "this is the platform's setup, not this machine's: tell the platform's operator" };
+  }
+  if (action === "read inference spend" && status === 404) {
+    return { slug: "org-billing-unavailable", what: `${answered}: billing is not turned on for this platform, so there is no inference spend to read`, fix: "this is the platform's setup, not this machine's: tell the platform's operator" };
   }
   if (action === "open Stripe billing" && status === 404) {
     return { slug: "org-billing-unavailable", what: `${answered}: billing is not turned on for this platform, so there is no Stripe session to open`, fix: "this is the platform's setup, not this machine's: tell the platform's operator" };
@@ -627,6 +639,8 @@ async function defaultRunGh(args: readonly string[], env: VerbContext["env"], ti
 }
 
 const BillingRedirect = openStruct({ url: Schema.String });
+/** `GET /v1/org/billing/inference`: this UTC month's inference spend, or `inference: null` for an org with no Stripe customer. */
+const InferenceBilling = openStruct({ inference: Schema.NullOr(openStruct({ period: Schema.String, spendMicroUsd: Schema.Number, creditCents: Schema.NullOr(Schema.Number) })) });
 
 /** The canonical href of a Stripe-hosted page, or null: `https` on `stripe.com` or one of its subdomains,
  *  no userinfo, no port, and no control or whitespace character anywhere in the text the server sent (the
@@ -642,6 +656,22 @@ function stripePage(raw: string): string | null {
   }
   if (url.protocol !== "https:" || url.username !== "" || url.password !== "" || url.port !== "") return null;
   return url.hostname === "stripe.com" || url.hostname.endsWith(".stripe.com") ? url.href : null;
+}
+
+async function runInference(ctx: VerbContext, deps: OrgDeps): Promise<number> {
+  const got = await request("GET", "/v1/org/billing/inference", InferenceBilling, ctx, deps, { action: "read inference spend" });
+  if (!got.ok) return fail(ctx, got.failure);
+  if (ctx.format === "json") {
+    ctx.stdout.write(`${JSON.stringify({ inference: got.value.inference })}\n`);
+    return 0;
+  }
+  const i = got.value.inference;
+  if (i === null) {
+    ctx.stdout.write("no inference spend\n");
+    return 0;
+  }
+  ctx.stdout.write(`${plain(i.period)}\t${(i.spendMicroUsd / 1_000_000).toFixed(2)}\t${i.creditCents === null ? "-" : (i.creditCents / 100).toFixed(2)}\n`);
+  return 0;
 }
 
 async function runBilling(kind: "checkout" | "portal", ctx: VerbContext, deps: OrgDeps): Promise<number> {
@@ -966,7 +996,12 @@ export async function runOrg(args: string[], ctx: VerbContext, deps: OrgDeps = {
       ctx.stdout.write(BILLING_USAGE);
       return 0;
     }
-    if (b.kind === "unknown") return unknown(ctx, `billing ${b.sub}`, "billing checkout, billing portal");
+    if (b.kind === "unknown") return unknown(ctx, `billing ${b.sub}`, "billing checkout, billing portal, billing inference");
+    if (b.sub === "inference") {
+      const i = readArgs(plugin.rows, "org billing inference", b.rest, ctx, { help: BILLING_INFERENCE_USAGE });
+      if (i === null) return 0;
+      return runInference(ctx, deps);
+    }
     const kind = b.sub === "checkout" ? "checkout" : "portal";
     const r = kind === "checkout" ? readArgs(plugin.rows, "org billing checkout", b.rest, ctx, { help: BILLING_CHECKOUT_USAGE }) : readArgs(plugin.rows, "org billing portal", b.rest, ctx, { help: BILLING_PORTAL_USAGE });
     if (r === null) return 0;

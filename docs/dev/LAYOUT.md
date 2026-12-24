@@ -71,8 +71,9 @@ plugins/gate/           # `eris gate record|skip|check|monotone|schema|remediate
                         #   remediate-run.ts (one bounded round: plan, launch, record); linear-review.ts (`eris gate linear-review`,
                         #   included by default and overridable, also exported via `linearReviewHandler` on `eris/sdk`:
                         #   request a Linear Review of a PR head once, wait, record the head-bound receipt)
-plugins/gates/          # `eris gates init`: index.ts, gates.ts (the group), init.ts, init-templates.ts (the files it
-                        #   writes), replace.ts (docs/GATES.md)
+plugins/gates/          # `eris gates init` and the org's Gates reads: index.ts, gates.ts (the group), init.ts, init-templates.ts (the files it
+                        #   writes), replace.ts, reads.ts (recent, attestations, show, usage, retention, archive, linear-teams,
+                        #   linear-projects over the gates client; docs/GATES.md)
 plugins/acp/            # `eris acp <loop|tpm|review>` (docs/WORKBENCH.md): index.ts (acpPlugin(defaults): the pulled tree,
                         #   known checkouts), acp.ts (the verb), proxy.ts (the session between worker and runtime), context.ts
                         #   (doctrine, surfaces, sign-in), routing.ts (Auto, operator text, model matching), stages.ts (the
