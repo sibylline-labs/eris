@@ -9,6 +9,7 @@
  * machine.
  */
 
+import { Database } from "bun:sqlite";
 import { afterAll, afterEach, beforeEach, describe, expect, it, setDefaultTimeout } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -16,7 +17,7 @@ import { join } from "node:path";
 import { LOOP_DEFAULTS } from "../plugins/index";
 import { claimPath, readClaim, writeClaim } from "../plugins/loop/claims";
 import { runOf } from "../plugins/loop/deps";
-import { busyProcessCwds } from "../plugins/loop/reap-worktrees";
+import { busyProcessCwds, OPENCODE_SESSION_IDLE_MS } from "../plugins/loop/reap-worktrees";
 import { loop, loopWorld, type LoopWorld, REPO, slugOf, stopServer } from "./helpers/loop-fixture";
 
 setDefaultTimeout(60_000);
@@ -145,5 +146,69 @@ describe("eris loop reap", () => {
     const cwds = await busyProcessCwds(run);
     expect(cwds).toEqual([link]);
     expect(cwds[0]).not.toBe(realpathSync(target));
+  });
+
+  // admits: sqlite-query: OpenCode TUI/server sessions keep OS cwd off the worktree, so only reading session_v2 protects busy, suspended, and recently paused worktrees while archived or stale ones still reap.
+  it("keeps worktrees of busy, suspended, or recently paused OpenCode sessions and reaps archived or stale ones", async () => {
+    /** When reap ignores ~/.local/share/opencode/opencode.db session_v2 rows (or keeps archived/stale rows forever), a paused OpenCode session loses its worktree mid-session or finished worktrees leak indefinitely: observed on worktree existence and the reap summary. */
+    const now = Date.parse("2026-11-17T12:00:00Z");
+    for (const name of ["wt-oc-busy", "wt-oc-suspended", "wt-oc-paused", "wt-oc-archived", "wt-oc-stale"]) {
+      git(w.repo, "worktree", "add", "-q", wt(name), "-b", name);
+    }
+    const dbDir = join(w.home, ".local", "share", "opencode");
+    mkdirSync(dbDir, { recursive: true });
+    const db = new Database(join(dbDir, "opencode.db"));
+    db.exec(
+      "CREATE TABLE session_v2 (id TEXT PRIMARY KEY, directory TEXT NOT NULL, time_updated INTEGER NOT NULL, time_busy INTEGER, time_idle INTEGER, time_archived INTEGER, time_suspended INTEGER)",
+    );
+    const ins = db.query("INSERT INTO session_v2 (id, directory, time_updated, time_busy, time_idle, time_archived, time_suspended) VALUES (?, ?, ?, ?, ?, ?, ?)");
+    const old = now - OPENCODE_SESSION_IDLE_MS - 60_000;
+    ins.run("ses_busy", wt("wt-oc-busy"), old, old, null, null, null);
+    ins.run("ses_suspended", wt("wt-oc-suspended"), old, null, old, null, old);
+    ins.run("ses_paused", wt("wt-oc-paused"), now - 3600_000, now - 7200_000, now - 3600_000, null, null);
+    ins.run("ses_archived", wt("wt-oc-archived"), now - 1000, now - 1000, null, now - 500, now - 1000);
+    ins.run("ses_stale", wt("wt-oc-stale"), old, old - 1000, old, null, null);
+    db.close();
+
+    const r = await loop(w, ["reap", "--repo", w.repo]);
+    expect(r.rc).toBe(0);
+    for (const kept of ["wt-oc-busy", "wt-oc-suspended", "wt-oc-paused"]) expect([kept, existsSync(wt(kept))]).toEqual([kept, true]);
+    for (const gone of ["wt-merged", "wt-oc-archived", "wt-oc-stale"]) expect([gone, existsSync(wt(gone))]).toEqual([gone, false]);
+    expect(r.stdout.trimEnd().split("\n").at(-1)).toContain("kept_working_loop=3");
+  });
+
+  // admits: boundary-io: a corrupt or incompatible opencode.db must degrade to no OpenCode protections rather than aborting reap.
+  it("continues reaping when opencode.db is corrupt", async () => {
+    /** When openCodeSessionCwds throws on an unreadable SQLite file, reap aborts instead of tidying finished loops and worktrees: observed on exit code 0 and wt-merged removal. */
+    const dbDir = join(w.home, ".local", "share", "opencode");
+    mkdirSync(dbDir, { recursive: true });
+    writeFileSync(join(dbDir, "opencode.db"), "not a sqlite database");
+    const r = await loop(w, ["reap", "--repo", w.repo]);
+    expect(r.rc).toBe(0);
+    expect(existsSync(wt("wt-merged"))).toBe(false);
+  });
+
+  // admits: schema-boundary: interactive rows from `claude agents --json` omit `id` and `state`; requiring `id` drops them silently and exposes live interactive worktrees to reap.
+  it("decodes interactive Claude rows without id or state, keeps their worktrees and claims, and never stops them", async () => {
+    /** When AgentRow requires `id` or reap only protects `state === "working"`, a live idle interactive Claude session's worktree is removed between turns and its claim is released as gone: observed on worktree existence, claim survival, and reap summary. */
+    w.claims.set("ABC-11", { claimId: "interactive-clm", loop: "one-shot", runtime: "claude", session_id: "int-uuid-1", agent_session_id: null });
+    writeClaim(w.home, { issue: "ABC-11", claim_id: "interactive-clm", loop: "one-shot", runtime: "claude", session_id: "int-uuid-1", claimed_at: "2026-11-17T11:00:00+00:00" });
+    writeFileSync(
+      join(w.dir, "bin", "claude"),
+      `#!/bin/sh
+if [ "$1" = "agents" ]; then
+  printf '%s' '[{"pid":123,"cwd":${JSON.stringify(wt("wt-merged"))},"kind":"interactive","sessionId":"int-uuid-1","name":"eris-loop-one-shot-abc-11","status":"idle"}]'
+  exit 0
+fi
+exit 9
+`,
+      { mode: 0o755 },
+    );
+    const r = await loop(w, ["reap", "--repo", w.repo]);
+    expect(r.rc).toBe(0);
+    expect(existsSync(wt("wt-merged"))).toBe(true);
+    expect(w.claims.has("ABC-11")).toBe(true);
+    expect(r.stdout.trimEnd().split("\n").at(-1)).toContain("kept_working=1");
+    expect(r.stdout.trimEnd().split("\n").at(-1)).toContain("kept_working_loop=1");
   });
 });

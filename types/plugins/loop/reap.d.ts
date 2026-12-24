@@ -15,8 +15,9 @@
  *  - every ledger directory is walked (the primary, then a build's legacy ones) and each file is its
  *    own record, so a stale legacy record beside a fresh primary one is reaped on its own merits;
  *  - a registered Linear Workbench session's checkout (its record's directory and the one the worker's
- *    `sessions checkout` names) protects its worktree like a working loop's, and expired records are
- *    pruned (workbench.ts);
+ *    `sessions checkout` names), a live interactive Claude session's cwd, and an unarchived OpenCode
+ *    session's directory (busy, suspended, or updated within `OPENCODE_SESSION_IDLE_MS`) each protect
+ *    their worktree like a working loop's, and expired Workbench records are pruned (workbench.ts);
  *  - a `--repo` that is not an absolute directory refuses (`loop-usage`) before any child runs;
  *  - `--dry-run` runs no stop, close, release, remove or prune: it prints and counts what it would do.
  */

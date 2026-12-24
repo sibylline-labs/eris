@@ -11,6 +11,7 @@
  *    time, in listing order.
  */
 
+import { Database } from "bun:sqlite";
 import { readFileSync, realpathSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, sep } from "node:path";
 import * as Schema from "effect/Schema";
@@ -118,6 +119,50 @@ export async function busyProcessCwds(run: Run): Promise<ReadonlyArray<string>> 
   if (lsof === null) return [];
   const r = await git(run, [lsof, "-d", "cwd", "-Fn"]);
   return r.stdout.split(/\r?\n/).flatMap((l) => (l.startsWith("n/") ? [l.slice(1)] : []));
+}
+
+/** How long an idle unarchived OpenCode session keeps its worktree protected from reap (matches Workbench). */
+export const OPENCODE_SESSION_IDLE_MS = 7 * 24 * 60 * 60 * 1000;
+
+/**
+ * Directories of unarchived OpenCode sessions that are busy, suspended, or updated within
+ * `OPENCODE_SESSION_IDLE_MS`, read from `~/.local/share/opencode/opencode.db` (`session_v2`).
+ * Best effort: a missing, unreadable or incompatible database returns an empty list.
+ */
+export function openCodeSessionCwds(run: Run): ReadonlyArray<string> {
+  const dbPath = join(run.home, ".local", "share", "opencode", "opencode.db");
+  if (kindOf(dbPath) !== "file") return [];
+  let db: Database | null = null;
+  try {
+    db = new Database(dbPath, { readonly: true });
+    const cutoff = run.now() - OPENCODE_SESSION_IDLE_MS;
+    const rows = db
+      .query(
+        `SELECT DISTINCT directory FROM session_v2
+         WHERE time_archived IS NULL
+           AND directory != ''
+           AND (
+             time_suspended IS NOT NULL
+             OR (time_busy IS NOT NULL AND (time_idle IS NULL OR time_busy > time_idle))
+             OR time_updated >= ?
+           )`,
+      )
+      .all(cutoff) as ReadonlyArray<{ directory?: unknown }>;
+    const out: string[] = [];
+    for (const row of rows) {
+      const dir = typeof row.directory === "string" ? row.directory.trim() : "";
+      if (dir !== "" && kindOf(dir) === "dir") out.push(realpathOr(dir));
+    }
+    return out;
+  } catch {
+    return [];
+  } finally {
+    try {
+      db?.close();
+    } catch {
+      // Closing a read-only handle has nothing to undo.
+    }
+  }
 }
 
 /** `owner/repo` from a GitHub remote URL, or null. */

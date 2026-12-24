@@ -38,6 +38,14 @@ export declare function discoverRepoRoots(run: Run, explicit: ReadonlyArray<stri
  * TCC-protected container cwd blocks indefinitely.
  */
 export declare function busyProcessCwds(run: Run): Promise<ReadonlyArray<string>>;
+/** How long an idle unarchived OpenCode session keeps its worktree protected from reap (matches Workbench). */
+export declare const OPENCODE_SESSION_IDLE_MS: number;
+/**
+ * Directories of unarchived OpenCode sessions that are busy, suspended, or updated within
+ * `OPENCODE_SESSION_IDLE_MS`, read from `~/.local/share/opencode/opencode.db` (`session_v2`).
+ * Best effort: a missing, unreadable or incompatible database returns an empty list.
+ */
+export declare function openCodeSessionCwds(run: Run): ReadonlyArray<string>;
 /** `owner/repo` from a GitHub remote URL, or null. */
 export declare function githubSlug(url: string): string | null;
 /** `git worktree list --porcelain` as one record per worktree. */
