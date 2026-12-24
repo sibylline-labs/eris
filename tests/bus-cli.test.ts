@@ -307,6 +307,74 @@ describe("eris bus run | subscribe | ack", () => {
     ]);
   }, 60_000);
 
+  // admits: [boundary-io] a glob subscribe must start from now with no flag, and --backlog must still replay it; the
+  // default lives in the verb and the replay in the daemon, so only a child process against a real daemon shows both
+  it("subscribe on a glob starts from now by default, and --backlog replays the stored backlog", async () => {
+    daemon = startDaemon({ ERIS_YAKS_TOKEN: token, ERIS_YAKS_URL: hub.url });
+    await daemon.untilStderr('"bus.connected"');
+    const socket = join(sb.home, ".eris", "bus.sock");
+    const pid = process.pid;
+    const attached = await attachSession(socket, pid);
+    if (Result.isFailure(attached)) throw new Error(`attach failed: ${JSON.stringify(attached.failure)}`);
+    sessions.push(attached.success);
+
+    hub.push(busEnvelope(1));
+    const oldProject = hub.push(busEnvelope(2, ["linear:project:eris-1"]));
+    await hub.until(() => hub.cursor() === oldProject, "backlog stored");
+    const quiet = await sb.run(["bus", "subscribe", "linear:issue:*", "--session", String(pid)]);
+    expect([quiet.status, quiet.stdout, quiet.stderr.includes("replayed")]).toEqual([0, `${pid}\tlinear:issue:*\n`, false]);
+    const none = await sb.run(["bus", "pending", "--session", String(pid)]);
+    expect([none.status, none.stdout]).toEqual([0, ""]);
+
+    const replay = await sb.run(["bus", "subscribe", "linear:project:*", "--backlog", "--session", String(pid)]);
+    expect([replay.status, replay.stderr.includes("replayed 1 stored event")]).toEqual([0, true]);
+    expect((await nextEvent(attached.success)).id).toBe(oldProject);
+  }, 60_000);
+
+  // admits: [boundary-io] the warning rests on the attached PID's command line, read through ps; only a child process
+  // against a real daemon, with a session attached under a process that runs as `claude`, shows it reaching stderr
+  it("subscribe warns when the session is Claude Code started with no channel flag, and not otherwise", async () => {
+    const socket = join(sb.home, ".eris", "bus.sock");
+    daemon = startDaemon({ ERIS_YAKS_TOKEN: token, ERIS_YAKS_URL: hub.url });
+    await daemon.untilStderr('"bus.connected"');
+    const claude = spawn("bash", ["-c", "exec -a claude sleep 60"], { stdio: "ignore" });
+    const flagged = spawn("bash", ["-c", "exec -a 'claude --channels plugin:x@y' sleep 60"], { stdio: "ignore" });
+    try {
+      await Bun.sleep(300);
+      for (const child of [claude, flagged]) {
+        const attached = await attachSession(socket, child.pid!);
+        if (Result.isFailure(attached)) throw new Error(`attach failed: ${JSON.stringify(attached.failure)}`);
+        sessions.push(attached.success);
+      }
+      const warned = await sb.run(["bus", "subscribe", "linear:issue:ABC-1", "--from-now", "--session", String(claude.pid)]);
+      expect([warned.status, warned.stderr.includes(`pid ${claude.pid}) was started with no channel flag`)]).toEqual([0, true]);
+      const quiet = await sb.run(["bus", "subscribe", "linear:issue:ABC-1", "--from-now", "--session", String(flagged.pid)]);
+      expect([quiet.status, quiet.stderr.includes("no channel flag")]).toEqual([0, false]);
+    } finally {
+      claude.kill();
+      flagged.kill();
+    }
+  }, 60_000);
+
+  // admits: a second subscribe in a keyed session must append to the first, not replace it; the reported overwrite did not
+  // reproduce, and only a child process against a real daemon shows what status lists afterwards
+  it("a second subscribe under --session-key appends to the first", async () => {
+    const socket = join(sb.home, ".eris", "bus.sock");
+    daemon = startDaemon({ ERIS_YAKS_TOKEN: token, ERIS_YAKS_URL: hub.url });
+    await daemon.untilStderr('"bus.connected"');
+    const pid = process.pid;
+    const attached = await attachSession(socket, pid, undefined, "ses_append");
+    if (Result.isFailure(attached)) throw new Error(`attach failed: ${JSON.stringify(attached.failure)}`);
+    sessions.push(attached.success);
+
+    const first = await sb.run(["bus", "subscribe", "linear:issue:ABC-1", "--from-now", "--session-key", "ses_append"]);
+    const second = await sb.run(["bus", "subscribe", "linear:issue:ABC-2", "--from-now", "--session-key", "ses_append"]);
+    expect([first.status, second.status]).toEqual([0, 0]);
+    const json = await sb.run(["bus", "status", "--output", "json"]);
+    const listed = (JSON.parse(json.stdout) as { sessions: { session_key?: string; patterns: string[] }[] }).sessions.find((x) => x.session_key === "ses_append");
+    expect(listed?.patterns).toEqual(["linear:issue:ABC-1", "linear:issue:ABC-2"]);
+  }, 60_000);
+
   // admits: variadic ack must reach the daemon as one batch end to end (every known id marked, the unknown ones
   // named, one handled line per id) and variadic subscribe must bind every pattern; only a real child process
   // against a real daemon shows what a caller sees.
@@ -425,7 +493,7 @@ describe("eris bus run | subscribe | ack", () => {
       expect(status.status).toBe(0);
       expect(status.stdout).toContain(`  ${pid} (ses_a)\tlinear:issue:*\n`);
       const json = await sb.run(["bus", "status", "--output", "json"]);
-      expect((JSON.parse(json.stdout) as { sessions: unknown[] }).sessions).toEqual([{ pid, session_key: "ses_a", patterns: ["linear:issue:*"] }]);
+      expect((JSON.parse(json.stdout) as { sessions: unknown[] }).sessions).toEqual([{ pid, session_key: "ses_a", patterns: ["linear:issue:*"], pending: 0 }]);
     },
     60_000,
   );
@@ -1093,6 +1161,25 @@ describe("eris bus bind | pending --channel-session | ack c<seq>", () => {
       message: { channel: "bus-channel@1", kind: "agent.nudge", to: `session:${CC}`, delivery: "context", body },
     });
 
+  // admits: boundary-io: `delivered` means the hub took the message; a send to a session this machine's daemon holds with no live
+  // push must say it waits for the session's next prompt, and must stay silent for a session it does not know
+  it("send to a hook-bound session with no live push warns that the message waits; an unknown session gets no warning", async () => {
+    daemon = startDaemon({ ERIS_YAKS_TOKEN: token, ERIS_YAKS_URL: hub.url });
+    await daemon.untilStderr('"bus.connected"');
+    const bound = await sb.run(["bus", "bind", "--channel-session", CC]);
+    expect(bound.status).toBe(0);
+    const gw = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => Response.json({ c_seq: 5, delivered: 1 }) });
+    try {
+      const env = { ERIS_YAKS_TOKEN: token, ERIS_YAKS_URL: `http://127.0.0.1:${gw.port}` };
+      const deaf = await sb.run(["bus", "send", "--to", `session:${CC}`, "hello"], { env });
+      expect([deaf.status, deaf.stdout, deaf.stderr.includes("has no live push connection on this machine")]).toEqual([0, "5\t1\n", true]);
+      const other = await sb.run(["bus", "send", "--to", "session:11111111-2222-4333-8444-555555555555", "hello"], { env });
+      expect([other.status, other.stdout, other.stderr.includes("no live push")]).toEqual([0, "5\t1\n", false]);
+    } finally {
+      void gw.stop(true);
+    }
+  });
+
   // admits: boundary-io: the hooks and the agent read the real entrypoint's exit codes and stdout; a --new that re-lists, a c<seq> ack that lands on the wrong session, or a slug the hook cannot tell apart re-injects or loses a message
   it("binds, lists a message once under --new with its body quoted, acks c<seq> from CLAUDE_CODE_SESSION_ID, and refuses what it cannot do", async () => {
     daemon = startDaemon({ ERIS_YAKS_TOKEN: token, ERIS_YAKS_URL: hub.url });
@@ -1129,5 +1216,65 @@ describe("eris bus bind | pending --channel-session | ack c<seq>", () => {
     const textStatus = await sb.run(["bus", "status"]);
     expect(textStatus.status).toBe(0);
     expect(textStatus.stdout).toContain(`  ${CC}\tclaude-code\tpush=off\n`);
+  });
+
+  // admits: boundary-io: the PostToolUse hook runs `--new` after every tool call; an event it lists twice re-injects context each call, one it never lists is the bug (a --bg session saw no event until its next prompt), and a shown event must stay unacked for the plain listing and the agent's ack
+  it("--new lists a subscribed event once with the session's frames, leaves it unacked for a plain listing, and refuses an unbound session", async () => {
+    const socket = join(sb.home, ".eris", "bus.sock");
+    daemon = startDaemon({ ERIS_YAKS_TOKEN: token, ERIS_YAKS_URL: hub.url });
+    await daemon.untilStderr('"bus.connected"');
+    const attached = await attachWhenUp(socket, process.pid);
+    const sub = await sb.run(["bus", "subscribe", "linear:issue:*", "--session", String(process.pid)]);
+    const bound = await sb.run(["bus", "bind", "--channel-session", CC]);
+    expect([sub.status, bound.status]).toEqual([0, 0]);
+    await until(() => hub.memberFrames.some((f) => f.t === "session_attach" && f.session === CC), "session_attach on the hub");
+
+    const first = hub.push(busEnvelope(1));
+    await nextEvent(attached);
+    hub.sendRaw(frame(7, "line one"));
+    await daemon.untilStderr('"bus.channel_frame"');
+    const listed = await sb.run(["bus", "pending", "--channel-session", CC, "--new"]);
+    const again = await sb.run(["bus", "pending", "--channel-session", CC, "--new"]);
+    expect([listed.status, listed.stdout.startsWith(`event ${first}\n`), listed.stdout.includes("channel c7 · agent.nudge")]).toEqual([0, true, true]);
+    expect([again.status, again.stdout]).toEqual([0, ""]);
+
+    const second = hub.push(busEnvelope(2));
+    await nextEvent(attached);
+    const fresh = await sb.run(["bus", "pending", "--channel-session", CC, "--new"]);
+    expect([fresh.status, fresh.stdout.startsWith(`event ${second}\n`), fresh.stdout.includes(`event ${first}\n`)]).toEqual([0, true, false]);
+
+    const plain = await sb.run(["bus", "pending", "--channel-session", CC]);
+    expect([plain.stdout.includes(`event ${first}\n`), plain.stdout.includes(`event ${second}\n`)]).toEqual([true, true]);
+    await sb.run(["bus", "ack", String(first), "--session", String(process.pid)]);
+    const acked = await sb.run(["bus", "pending", "--channel-session", CC]);
+    expect([acked.stdout.includes(`event ${first}\n`), acked.stdout.includes(`event ${second}\n`)]).toEqual([false, true]);
+
+    const unbound = await sb.run(["bus", "pending", "--channel-session", "11111111-2222-4333-8444-555555555555", "--new"]);
+    expect([unbound.status, slugOf(unbound)]).toEqual([3, "bus-channel-unbound"]);
+  });
+
+  // admits: boundary-io: the long-lived daemon is often older than the CLI a hook runs; one that refuses the shown mark must leave `--new` listing its channel messages, not exit non-zero and drop them from every PostToolUse
+  it("--new against a daemon that refuses the shown mark still lists the channel messages", async () => {
+    const socket = join(sb.home, ".eris", "bus.sock");
+    mkdirSync(join(sb.home, ".eris"), { recursive: true });
+    const seen: string[] = [];
+    const answer = (line: string): unknown => {
+      const req = JSON.parse(line) as { op: string; shown_to?: string };
+      seen.push(req.op);
+      if (req.op === "pending" && req.shown_to !== undefined) return { op: "error", code: "bad_request" };
+      if (req.op === "channel_pending") return { op: "channel_pending", frames: [JSON.parse(frame(7, "line one"))].map(({ t: _t, ...f }) => f), more: 0 };
+      return { op: "error", code: "bad_request" };
+    };
+    const server = Bun.listen({
+      unix: socket,
+      socket: { data: (sock, data) => void sock.end(`${JSON.stringify(answer(new TextDecoder().decode(data).trim()))}\n`), open: () => undefined },
+    });
+    try {
+      const listed = await sb.run(["bus", "pending", "--channel-session", CC, "--new"]);
+      expect([listed.status, listed.stdout.startsWith("channel c7 · agent.nudge")]).toEqual([0, true]);
+      expect(seen).toContain("pending");
+    } finally {
+      server.stop(true);
+    }
   });
 });

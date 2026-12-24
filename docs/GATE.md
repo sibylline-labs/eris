@@ -44,7 +44,9 @@ file, and appends one `gate-receipt@v2` record. stdout is the new comment's id, 
   pushed (`gate-artifact-uncommitted` otherwise). Any other file is recorded by absolute path.
 - A PASS or AMENDED receipt carries a gzip copy of the artifact (up to 48 KiB encoded) that `check`
   re-hashes once the file itself is gone. No copy is carried when the bytes are not UTF-8 text or the
-  secret scan matches; a `WARN` names why.
+  secret scan matches; a `WARN` names why. A `final-gates.diff` too large to carry, or withheld by the
+  secret scan, is bound to git instead: the receipt carries a `diff-rebuild: repo=… base=… head=…`
+  evidence line (no diff bytes) and `check` re-derives the diff from it.
 - Evidence: `--evidence <text>` (repeatable), `--log`, `--test-run`, `--e2e` (text files up to 16 KiB,
   carried inline with their sha256), `--review-report <file>` (a `review-report@1` file: YAML
   frontmatter with no `verdict` key plus prose body, strictly validated before anything is sent,
@@ -469,8 +471,8 @@ once per head, since each run bills:
 | What the comments say for the head | What it does |
 |---|---|
 | a completed review of this head | records it, posting nothing |
-| a `@linear review` comment newer than every Linear Review comment | waits for it, posting nothing |
-| no review, or only a review of an older head | posts `@linear review` (an open PR only), then waits |
+| a `@linear review` comment newer than every Linear Review comment (and not older than the head commit) | waits for it, posting nothing |
+| no review, or only a review of an older head (an older head's run still reading active included) | posts `@linear review` (an open PR only), then waits |
 | the latest review stopped (`review-stopped.svg`) | `gate-linear-review-stopped`, exit 3 |
 | the workspace is out of review credits | `gate-linear-review-credits`, exit 3 |
 | anything it cannot read (bad review metadata, a count that disagrees, a new format) | `gate-linear-review-unknown`, exit 3 |

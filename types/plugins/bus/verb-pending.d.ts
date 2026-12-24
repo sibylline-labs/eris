@@ -8,11 +8,14 @@
  * `renderChannelFrame`.
  *
  * Invariants:
- *  - Without `--new`, nothing is marked: a listing reads only. `--new` lists only the channel messages
- *    no hook has shown and marks those listed shown, so a `PostToolUse` hook shows a message once.
- *  - `--new` and `--wakes` list channel messages only; with `--channel-session` and neither, a missing
- *    local session skips the envelope list instead of failing it (a hook may run before the channel
- *    server attaches).
+ *  - Without `--new`, nothing is marked: a listing reads only. `--new` lists only the events and channel
+ *    messages no hook has shown to that session and marks those listed shown, so a `PostToolUse` hook
+ *    shows each once. Its events are the session's subscribed, unhandled ones under the same patterns
+ *    and filters as a plain listing; a daemon that predates the shown mark refuses the request
+ *    (`bus-protocol`) and `--new` then lists channel messages only, as it always did.
+ *  - `--wakes` lists channel messages only; with `--channel-session` and no flag, or with `--new`, a
+ *    missing local session skips the envelope list instead of failing it (a hook may run before the
+ *    channel server attaches).
  */
 import type { VerbContext } from "../../src/cli/gateway";
 export declare function runBusPending(args: string[], ctx: VerbContext): Promise<number>;

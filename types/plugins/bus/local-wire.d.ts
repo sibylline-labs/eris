@@ -128,6 +128,7 @@ export declare const LocalRequest: Schema.Union<readonly [Schema.Struct<{
     readonly op: Schema.Literal<"pending">;
     readonly ancestry: Schema.$Array<Schema.Number>;
     readonly session_key: Schema.optionalKey<Schema.String>;
+    readonly shown_to: Schema.optionalKey<Schema.String>;
 }>, Schema.Struct<{
     readonly op: Schema.Literal<"status">;
 }>, Schema.Struct<{
@@ -240,6 +241,9 @@ export declare const LocalSessionStatus: Schema.Struct<{
     readonly pid: Schema.Number;
     readonly session_key: Schema.optionalKey<Schema.String>;
     readonly patterns: Schema.$Array<Schema.String>;
+    /** How many stored events the session has not handled, and when the oldest arrived (both absent from an older daemon; the time absent when none is pending). */
+    readonly pending: Schema.optionalKey<Schema.Number>;
+    readonly oldest_pending_at: Schema.optionalKey<Schema.String>;
 }>;
 /** One live channel binding, as `status` reports it. */
 export declare const LocalChannelBindingStatus: Schema.Struct<{
@@ -283,6 +287,9 @@ export declare const LocalStatus: Schema.Struct<{
         readonly pid: Schema.Number;
         readonly session_key: Schema.optionalKey<Schema.String>;
         readonly patterns: Schema.$Array<Schema.String>;
+        /** How many stored events the session has not handled, and when the oldest arrived (both absent from an older daemon; the time absent when none is pending). */
+        readonly pending: Schema.optionalKey<Schema.Number>;
+        readonly oldest_pending_at: Schema.optionalKey<Schema.String>;
     }>>;
     /** Absent from an older daemon: never read as "no bindings". */
     readonly channel_sessions: Schema.optionalKey<Schema.$Array<Schema.Struct<{
@@ -501,6 +508,9 @@ export declare const LocalReply: Schema.Union<readonly [Schema.Struct<{
         readonly pid: Schema.Number;
         readonly session_key: Schema.optionalKey<Schema.String>;
         readonly patterns: Schema.$Array<Schema.String>;
+        /** How many stored events the session has not handled, and when the oldest arrived (both absent from an older daemon; the time absent when none is pending). */
+        readonly pending: Schema.optionalKey<Schema.Number>;
+        readonly oldest_pending_at: Schema.optionalKey<Schema.String>;
     }>>;
     /** Absent from an older daemon: never read as "no bindings". */
     readonly channel_sessions: Schema.optionalKey<Schema.$Array<Schema.Struct<{

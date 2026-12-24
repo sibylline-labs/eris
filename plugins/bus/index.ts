@@ -44,7 +44,8 @@ export default definePlugin({
       flags: [
         SESSION,
         SESSION_KEY,
-        b("--from-now", "Skip the stored backlog: mark every matching stored event handled"),
+        b("--from-now", "Skip the stored backlog: mark every matching stored event handled (a glob does this by default)"),
+        b("--backlog", "Replay a glob's stored backlog (the newest 100 matches) instead of starting from now"),
         r("--where", "Deliver only when the clause holds (field=v,... joined by &)", "clause"),
         r("--exclude", "Never deliver when the clause holds (field=v,... joined by &; |unless:<clause> exempts)", "clause"),
         r("--type", "Deliver only these event types", "t,..."),
@@ -52,7 +53,7 @@ export default definePlugin({
         r("--preset", "Expand a named filter preset (tpm, tpm-intake)", "name"),
       ],
       pos: ["pattern?", "more..."],
-      usage: "<subject|glob|!subject>... [--preset tpm|tpm-intake] [--where <clause>]... [--exclude <clause>]... [--type <t,...>]... [--exclude-type <t,...>]... [--from-now] [--session <pid>] [--session-key <key>]",
+      usage: "<subject|glob|!subject>... [--preset tpm|tpm-intake] [--where <clause>]... [--exclude <clause>]... [--type <t,...>]... [--exclude-type <t,...>]... [--from-now | --backlog] [--session <pid>] [--session-key <key>]",
     },
     "bus unwatch": {
       summary: "Remove subscribed patterns (or all with --all) from a session; prints <pid><TAB><pattern> per removed pattern",
@@ -127,6 +128,12 @@ export default definePlugin({
         v("--ttl", "Lease lifetime, 60 to 86400 seconds; the hub's default when absent", "seconds"),
       ],
       usage: "--subscribe <patterns> [--publish <patterns>] [--caller <session>] [--ttl <seconds>]",
+    },
+    "bus lease revoke": {
+      summary: "End a sandbox lease before it expires (its issuer or an org admin); prints <lease id><TAB><sockets closed>",
+      json: true,
+      pos: ["lease-id?"],
+      usage: "<lease id>",
     },
     "bus send": {
       summary: "Publish one channel message as the operator to a session, agent, issue, repo or lane; prints <c_seq><TAB><delivered>",

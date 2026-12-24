@@ -14,7 +14,7 @@ import { homedir } from "node:os";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
-import { info } from "../../src/cli/gateway";
+import { info, sanitizeDisplay } from "../../src/cli/gateway";
 import { ErisError, HeraCli, HeraHttp, RateLimitedError, fn } from "@sibylline-labs/hera/cli";
 import {
   BUS_LEASE_TTL_MAX_SECONDS,
@@ -28,7 +28,7 @@ import { BUS_LEASES_PATH } from "eris/bus-contract";
 import { loginRequired } from "../../src/cli/gateway";
 import { rateLimitedText } from "../../src/cli/gateway";
 import { loginCredential } from "../../src/cli/gateway";
-import { readVerbArgs, usageLine } from "./verbs";
+import { flagNamesOf, groupArgs, readVerbArgs, usageLine } from "./verbs";
 import type { VerbContext } from "../../src/cli/gateway";
 import { heraCtx } from "../../src/cli/gateway";
 
@@ -53,6 +53,8 @@ Flags:
 
 Prints the lease on stdout and its id and expiry on stderr. Give it to the
 sandbox as ERIS_BUS_LEASE, with ERIS_BUS_URL set to this gateway's URL.
+
+Subcommand: 'eris bus lease revoke <lease id>' ends a lease before it expires.
 
 Exit status: 0 minted; 2 the arguments were refused; 3 not signed in
 (eris-login-required), no permission (bus-lease-forbidden), channels not enabled
@@ -128,6 +130,23 @@ export const mintLease = fn("BusCli.mintLease")(function* (env: Readonly<Record<
 });
 
 export async function runBusLease(args: string[], ctx: VerbContext): Promise<number> {
+  // A first word that is neither a flag of this verb nor `--help` names a subcommand; the only one is `revoke`.
+  const g = groupArgs("bus lease", args);
+  if (g.kind === "sub") return (await import("./verb-lease-revoke")).runBusLeaseRevoke(g.rest, ctx);
+  if (g.kind === "unknown" && !flagNamesOf("bus lease").has(g.sub.split("=")[0]!)) {
+    return HeraCli.verb({
+      name: "eris bus lease",
+      slug: "bus-usage",
+      handler: () =>
+        fn("BusCli.leaseUnknown")(function* () {
+          return yield* ErisError.usage("bus-usage", {
+            what: `Unknown bus lease command: ${sanitizeDisplay(g.sub)}`,
+            fix: "Run eris bus lease --help: a lease is minted with --subscribe, or ended with 'revoke <lease id>'.",
+            docs: docs("bus-usage"),
+          });
+        })(),
+    }).run(undefined, heraCtx(ctx));
+  }
   const a = readVerbArgs("bus lease", args, ctx, { help: HELP });
   if (a === null) return 0;
   const typed = {

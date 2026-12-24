@@ -53,6 +53,10 @@
  *    session id, outlives its process, and is created outside `MIGRATIONS` as `skipped` is. A session with
  *    no `session_sync` row is `local` and not driven. `hub_settled` names the handled marks this daemon
  *    set because the hub did not owe the event, never an ack: `reopen` removes only those.
+ *  - An event is shown to a bound channel session at most once (`event_shown`, keyed `(session_id, seq)`): `pending --new`
+ *    lists the unhandled events not yet shown to it and marks them in the same transaction. A shown mark never hides an
+ *    event from a plain `pending`, catch-up or ack. The table is created outside `MIGRATIONS` as `skipped` is, goes with its
+ *    event on prune and with its binding on drop or expiry.
  *  - A binding whose session is paused or away does not expire: its identity is what a resume attaches.
  *  - `meta.schema` is the applied migration count; a store a newer eris migrated is refused
  *    (`bus-store-version`), and a stored machine id that is not one is refused (`bus-store-corrupt`).
@@ -189,10 +193,14 @@ export interface BusStore {
    * names one host session): the target of a session-less `ack` or `unwatch`. Null when none.
    */
   storedSession(ancestry: readonly number[], key: string | null, notBefore: string): SessionRef | null;
-  /** The newest `limit` events any of `patterns` selects that `session` has not handled, oldest first. */
-  unhandledMatching(patterns: readonly SubjectPattern[], limit: number, session: SessionRef): StoredEvent[];
-  /** How many stored events any of `patterns` selects that `session` has not handled. */
-  countUnhandled(patterns: readonly SubjectPattern[], session: SessionRef): number;
+  /** The newest `limit` events any of `patterns` selects that `session` has not handled, oldest first; with `shownTo`, only those not yet shown to that channel session. */
+  unhandledMatching(patterns: readonly SubjectPattern[], limit: number, session: SessionRef, shownTo?: string): StoredEvent[];
+  /** How many stored events any of `patterns` selects that `session` has not handled (and, with `shownTo`, not yet shown to that channel session). */
+  countUnhandled(patterns: readonly SubjectPattern[], session: SessionRef, shownTo?: string): number;
+  /** Mark `seqs` shown to the channel session `shownTo`; a seq already shown is untouched. */
+  markShown(shownTo: string, seqs: readonly number[]): void;
+  /** When the oldest of those events was stored, or null when there is none. */
+  oldestUnhandledAt(patterns: readonly SubjectPattern[], session: SessionRef): string | null;
   /**
    * Delete the events at or below `cut = min(upTo, max(newest - keep, newest received before
    * `before` (ISO)))` that no kept session pattern still waits on, with their subjects and handled
@@ -367,6 +375,16 @@ const SYNC_TABLES = [
   "CREATE INDEX IF NOT EXISTS hub_settled_seq ON hub_settled (seq)",
 ];
 
+/** Which events a bound channel session was shown by `pending --new`; created idempotently outside `MIGRATIONS` for the same reason as `skipped`. */
+const EVENT_SHOWN_TABLES = [
+  `CREATE TABLE IF NOT EXISTS event_shown (
+     session_id TEXT NOT NULL,
+     seq INTEGER NOT NULL,
+     PRIMARY KEY (session_id, seq)
+   ) WITHOUT ROWID`,
+  "CREATE INDEX IF NOT EXISTS event_shown_seq ON event_shown (seq)",
+];
+
 /** Columns added to `channel_bindings`, each by a guarded `ALTER TABLE` outside `MIGRATIONS` for the same reason as `skipped`. */
 const CHANNEL_BINDING_COLUMNS = [
   ["pid", "INTEGER"],
@@ -469,7 +487,7 @@ function migrate(db: Database, path: string): void {
   writing(db, () => {
     for (const sql of MIGRATIONS.slice(applied)) db.run(sql);
     db.run(SKIPPED_TABLE);
-    for (const sql of [...CHANNEL_TABLES, ...SYNC_TABLES]) db.run(sql);
+    for (const sql of [...CHANNEL_TABLES, ...SYNC_TABLES, ...EVENT_SHOWN_TABLES]) db.run(sql);
     addChannelBindingColumns(db);
     db.run("INSERT INTO meta (k, v) VALUES ('schema', ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v", [
       String(MIGRATIONS.length),
@@ -507,16 +525,19 @@ export function openBusStore(path: string, options: OpenBusStoreOptions = {}): B
   const eventExists = db.query<{ seq: number }, [number]>("SELECT seq FROM events WHERE seq = ?");
   const insertSubject = db.query<null, [string, number]>("INSERT OR IGNORE INTO event_subjects (subject, seq) VALUES (?, ?)");
   /** One statement over every pattern: candidate seqs come from the subject index, never a scan. */
-  const matching = (patterns: readonly SubjectPattern[], select: string, tail: string) => {
+  const matching = (patterns: readonly SubjectPattern[], select: string, tail: string, shownTo?: string) => {
     const filter = subjectFilter(patterns);
     return {
       sql: `SELECT ${select} FROM events e
             WHERE e.seq IN (SELECT s.seq FROM event_subjects s WHERE ${filter.sql})
               AND NOT EXISTS (SELECT 1 FROM handled h WHERE h.pid = ? AND h.session_key = ? AND h.seq = e.seq)
+              ${shownTo === undefined ? "" : "AND NOT EXISTS (SELECT 1 FROM event_shown x WHERE x.session_id = ? AND x.seq = e.seq)"}
             ${tail}`,
       params: filter.params,
     };
   };
+  const putShown = db.query<null, [string, number]>("INSERT OR IGNORE INTO event_shown (session_id, seq) VALUES (?, ?)");
+  const deleteShown = db.query<null, [string]>("DELETE FROM event_shown WHERE session_id = ?");
   const maxSeq = db.query<{ seq: number | null }, []>("SELECT MAX(seq) AS seq FROM events");
   const maxSeqBefore = db.query<{ seq: number | null }, [string]>("SELECT MAX(seq) AS seq FROM events WHERE received_at < ?");
   const maxSkippedSeq = db.query<{ seq: number | null }, []>("SELECT MAX(seq) AS seq FROM skipped");
@@ -531,7 +552,7 @@ export function openBusStore(path: string, options: OpenBusStoreOptions = {}): B
          AND NOT EXISTS (SELECT 1 FROM handled h WHERE h.pid = p.pid AND h.session_key = p.session_key AND h.seq = e.seq))
      ORDER BY e.seq`,
   );
-  const pruneRows = (["events", "event_subjects", "handled", "hub_settled"] as const).map((t) =>
+  const pruneRows = (["events", "event_subjects", "handled", "hub_settled", "event_shown"] as const).map((t) =>
     db.query<null, [string]>(`DELETE FROM ${t} WHERE seq IN (SELECT value FROM json_each(?))`),
   );
   const unindex = db.query<null, [number]>("DELETE FROM event_subjects WHERE seq = ?");
@@ -762,6 +783,7 @@ export function openBusStore(path: string, options: OpenBusStoreOptions = {}): B
       writing(db, () => {
         deleteBinding.run(session);
         deleteFrames.run(session);
+        deleteShown.run(session);
       });
     },
 
@@ -821,6 +843,7 @@ export function openBusStore(path: string, options: OpenBusStoreOptions = {}): B
       return writing(db, () => {
         const gone = staleBindings.all(before).map((r) => r.session_id);
         staleFrames.run(before);
+        for (const session of gone) deleteShown.run(session);
         return gone;
       });
     },
@@ -860,15 +883,16 @@ export function openBusStore(path: string, options: OpenBusStoreOptions = {}): B
       return null;
     },
 
-    unhandledMatching(patterns, limit, session) {
+    unhandledMatching(patterns, limit, session, shownTo) {
       if (limit < 1 || patterns.length === 0) return [];
-      const q = matching(patterns, "e.seq, e.envelope", "ORDER BY e.seq DESC LIMIT ?");
+      const q = matching(patterns, "e.seq, e.envelope", "ORDER BY e.seq DESC LIMIT ?", shownTo);
+      const bound = shownTo === undefined ? [] : [shownTo];
       const page = db.query<{ seq: number; envelope: string }, (string | number)[]>(q.sql);
       // Each pass that meets an undecodable row unindexes it, so the loop ends.
       for (;;) {
         const newest: StoredEvent[] = [];
         let undecodable = 0;
-        for (const row of page.all(...q.params, session.pid, sqlKey(session), limit)) {
+        for (const row of page.all(...q.params, session.pid, sqlKey(session), ...bound, limit)) {
           const envelope = decodeStored(row.envelope);
           if (envelope === null) {
             unindex.run(row.seq);
@@ -882,10 +906,22 @@ export function openBusStore(path: string, options: OpenBusStoreOptions = {}): B
       }
     },
 
-    countUnhandled(patterns, session) {
+    countUnhandled(patterns, session, shownTo) {
       if (patterns.length === 0) return 0;
-      const q = matching(patterns, "COUNT(*) AS n", "");
-      return db.query<{ n: number }, (string | number)[]>(q.sql).get(...q.params, session.pid, sqlKey(session))?.n ?? 0;
+      const q = matching(patterns, "COUNT(*) AS n", "", shownTo);
+      return db.query<{ n: number }, (string | number)[]>(q.sql).get(...q.params, session.pid, sqlKey(session), ...(shownTo === undefined ? [] : [shownTo]))?.n ?? 0;
+    },
+
+    markShown(shownTo, seqs) {
+      writing(db, () => {
+        for (const seq of seqs) putShown.run(shownTo, seq);
+      });
+    },
+
+    oldestUnhandledAt(patterns, session) {
+      if (patterns.length === 0) return null;
+      const q = matching(patterns, "MIN(e.received_at) AS at", "");
+      return db.query<{ at: string | null }, (string | number)[]>(q.sql).get(...q.params, session.pid, sqlKey(session))?.at ?? null;
     },
 
     prune({ upTo, keep, before }) {

@@ -327,6 +327,10 @@ describe("hub client", () => {
   });
 });
 
+/** A status session without the pending count and age `status` adds, so a test asserts the pattern state it is about. */
+const withoutPending = <S extends { readonly pending?: number; readonly oldest_pending_at?: string }>(sessions: readonly S[]): Omit<S, "pending" | "oldest_pending_at">[] =>
+  sessions.map(({ pending: _p, oldest_pending_at: _o, ...rest }) => rest);
+
 describe("startBus", () => {
   // admits: an event reaches a session that never asked for it, or misses one that did, or the
   // bearer leaks into a log line; delivery is runtime state and no type tells a token apart
@@ -453,7 +457,7 @@ describe("startBus", () => {
     const fresh = await attach(bus, 222);
     expect(await runBusSubscribe(["linear:issue:*", "--session", "222", "--from-now"], verbCtx())).toBe(0);
     const replay = await attach(bus, 223);
-    expect(await runBusSubscribe(["linear:issue:*", "--session", "223"], verbCtx())).toBe(0);
+    expect(await runBusSubscribe(["linear:issue:*", "--session", "223", "--backlog"], verbCtx())).toBe(0);
     expect(out.join("")).toBe("222\tlinear:issue:*\n223\tlinear:issue:*\n");
 
     expect((await replay.next()).id).toBe(1);
@@ -521,7 +525,7 @@ describe("startBus", () => {
     expect(out).toEqual([]);
     const st = await call(bus, { op: "status" });
     if (st.op !== "status") throw new Error(`expected status, got ${st.op}`);
-    expect(st.sessions).toEqual([{ pid: 9001, patterns: [] }]);
+    expect(withoutPending(st.sessions)).toEqual([{ pid: 9001, patterns: [] }]);
     const pending = await call(bus, { op: "pending", ancestry: [9001] });
     expect(pending).toEqual({ op: "pending", events: [], more: 0 });
   });
@@ -631,7 +635,7 @@ describe("startBus", () => {
 
     const st = await call(bus, { op: "status" });
     if (st.op !== "status") throw new Error(`expected status, got ${st.op}`);
-    expect(st.sessions).toEqual([{ pid: 9011, patterns: ["linear:issue:ABC-1", "linear:team:ABC"] }]);
+    expect(withoutPending(st.sessions)).toEqual([{ pid: 9011, patterns: ["linear:issue:ABC-1", "linear:team:ABC"] }]);
     expect(await call(bus, request)).toMatchObject({
       op: "unwatched",
       removed: method === "removePattern" ? ["linear:issue:ABC-1"] : ["linear:issue:ABC-1", "linear:team:ABC"],
@@ -669,7 +673,7 @@ describe("startBus", () => {
 
     const status = await call(bus, { op: "status" });
     if (status.op !== "status") throw new Error(`expected status, got ${status.op}`);
-    expect(status.sessions).toEqual([
+    expect(withoutPending(status.sessions)).toEqual([
       { pid: 501, session_key: "ses_a", patterns: ["linear:issue:ABC-1"] },
       { pid: 501, session_key: "ses_b", patterns: ["linear:issue:*"] },
     ]);
@@ -696,7 +700,7 @@ describe("startBus", () => {
     expect((await again.next()).id).toBe(2);
     const status = await call(bus, { op: "status" });
     if (status.op !== "status") throw new Error(`expected status, got ${status.op}`);
-    expect(status.sessions).toEqual([{ pid: 602, session_key: "ses_r", patterns: ["linear:issue:*"] }]);
+    expect(withoutPending(status.sessions)).toEqual([{ pid: 602, session_key: "ses_r", patterns: ["linear:issue:*"] }]);
     const pending = await call(bus, { op: "pending", ancestry: [602], session_key: "ses_r" });
     if (pending.op !== "pending") throw new Error(`expected pending, got ${pending.op}`);
     expect(pending.events.map((e) => e.id)).toEqual([2]);
@@ -2029,11 +2033,17 @@ describe("startBus", () => {
   // admits: a liveness timer that ignores pong frames disconnects an idle but healthy link every
   // livenessBoundMs; whether pong resets the deadline is runtime event ordering
   it("keeps an idle hub socket connected across liveness bounds while pong frames arrive", async () => {
-    const bus = await startConnected({ pingIntervalMs: 15, livenessBoundMs: 60 });
+    // The bound is wide so a loaded runner's scheduling gap between pongs stays far below it; the
+    // wait is on pongs received plus elapsed time, so the socket provably outlives 1.5 bounds.
+    const livenessBoundMs = 400;
+    const bus = await startConnected({ pingIntervalMs: 20, livenessBoundMs });
     const session = await attach(bus, 952);
     await subscribe(bus, [952], "linear:issue:*");
-    await hub.until(() => hub.pings.length >= 4, "at least 4 pings answered with pong");
-    await Bun.sleep(30);
+    const startedAt = performance.now();
+    await hub.until(
+      () => hub.pings.length >= 4 && performance.now() - startedAt > livenessBoundMs * 1.5,
+      "pongs kept arriving past 1.5 liveness bounds",
+    );
 
     expect(logs.lines("bus.hub_lost")).toHaveLength(0);
     expect(logs.lines("bus.disconnected")).toHaveLength(0);
@@ -2462,6 +2472,55 @@ describe("channel bindings and the Claude wake bridge", () => {
       ["ses_frame_dead", DEAD_FRAME],
       ["ses_sweep_dead", DEAD_SWEEP],
     ]);
+  });
+
+  const ONEOFF = "bbbbbbbb-06cc-4a51-9a6e-0b5f1c0d2e3f";
+  const IDLE = 1_000;
+
+  // admits: integration: a one-off `claude -p` session binds once through the hook and is never seen again, so it held a roster slot for 24 h; only the daemon's sweep, its store and the hub socket show the slot is freed (session_detach) and the stored row gone
+  it("detaches a hook-bound one-off session with no subscription once it has sat idle", async () => {
+    let clockMs = 1_700_000_000_000;
+    const bus = await startConnected({ now: () => new Date(clockMs), claudeRunner: claudeFake().runner, oneOffIdleMs: IDLE, channelSweepIntervalMs: 50 });
+    await bind(bus, { session: ONEOFF });
+    await hub.until(() => attachesOf(ONEOFF).length === 1, "attach");
+    expect(hub.memberFrames.some((f) => f.t === "session_detach" && f.session === ONEOFF)).toBe(false);
+    clockMs += IDLE + 1;
+    await hub.until(() => hub.memberFrames.some((f) => f.t === "session_detach" && f.session === ONEOFF), "detach of the idle one-off");
+    expect(logs.lines("bus.channel_pruned").map((l) => [l.session, l.pid])).toEqual([[ONEOFF, null]]);
+    expect(await call(bus, { op: "channel_pending", session: ONEOFF, filter: "all" })).toEqual({ op: "error", code: "unbound" });
+  });
+
+  // admits: integration: a parked session that subscribed must stay attached and still be woken by resume, which is why hook binds are exempt from the PID sweep; the idle prune must tell it from a one-off, and only the daemon's sweep plus the waker show both
+  it("keeps a parked session that holds a subscription attached and wakeable while a one-off beside it is detached", async () => {
+    let clockMs = 1_700_000_000_000;
+    const fake = claudeFake();
+    const bus = await startConnected({ now: () => new Date(clockMs), claudeRunner: fake.runner, oneOffIdleMs: IDLE, channelSweepIntervalMs: 50 });
+    await bind(bus);
+    await bind(bus, { session: ONEOFF });
+    expect((await call(bus, { op: "channel_subscribe", session: CC, patterns: ["agent:tpm"] })).op).toBe("channel_subscribed");
+    await hub.until(() => attachesOf(ONEOFF).length === 1, "attach");
+    clockMs += IDLE + 1;
+    await hub.until(() => hub.memberFrames.some((f) => f.t === "session_detach" && f.session === ONEOFF), "one-off detached");
+    expect(hub.memberFrames.some((f) => f.t === "session_detach" && f.session === CC)).toBe(false);
+    hub.sendRaw(channelEvent(1301, "queue"));
+    await logs.until("bus.wake_resumed");
+    expect(resumes(fake.calls).map((c) => c.argv[3])).toEqual([CC]);
+  });
+
+  // admits: integration: sessions an older build leaked sit in bus.sqlite and were re-attached on every start; only a restart over a real store shows them dropped without a manual step and never attached again
+  it("drops bindings an older build left behind when the daemon starts", async () => {
+    let clockMs = 1_700_000_000_000;
+    const first = await startConnected({ now: () => new Date(clockMs), claudeRunner: claudeFake().runner, oneOffIdleMs: IDLE, channelSweepIntervalMs: 60_000 });
+    await bind(first, { session: ONEOFF });
+    await bind(first, { agent: "tpm" });
+    await first.stop();
+    clockMs += IDLE + 1;
+    const before = attachesOf(ONEOFF).length;
+    const second = await startConnected({ now: () => new Date(clockMs), claudeRunner: claudeFake().runner, oneOffIdleMs: IDLE, channelSweepIntervalMs: 60_000 });
+    await hub.until(() => attaches().length >= 2, "the registered session re-attached");
+    expect(attachesOf(ONEOFF).length).toBe(before);
+    expect(await call(second, { op: "channel_pending", session: ONEOFF, filter: "all" })).toEqual({ op: "error", code: "unbound" });
+    expect(logs.lines("bus.channel_pruned").map((l) => l.session)).toEqual([ONEOFF]);
   });
 
   // admits: integration: status() must distinguish live push connections from disconnected/parked bindings and count only unsurfaced unhandled wakes; spans SessionTable live socket state and SQLite channel_frames
