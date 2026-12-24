@@ -29,9 +29,6 @@ export const DOOR_SIGNOFF = "door-signoff";
 /** The gate whose passing receipt marks the issue a bleed-reducing fix, so the posture's `lifts` apply. */
 export const BLEED_REDUCING = "bleed-reducing";
 
-/** The R0 gate whose human-granted artifact approves the wider monotone rows it carries verbatim. */
-export const SURFACE_WIDEN = "surface-widen";
-
 /** What each rung asks of a human. */
 export const RUNG_MEANS: Readonly<Record<Rung, string>> = { R0: "human sign-off before close", R1: "human sign-off after (PR review)", R2: "auto" };
 

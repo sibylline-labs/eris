@@ -17,6 +17,7 @@ import type * as Redacted from "effect/Redacted";
 import { type GateActor, type GateInlineKind, type GateMediaKind, type GateReceipt, type GateReceiptV2, type GateReviewEffort, type GateReviewFinding, type GateReviewReport, type GatesEndpoint, type GateUserImpact, type GateVerdict, type KnownActors, type MandateHandle, type ParsedGateReviewReport, type RetryOpts } from "../../packages/gates-contract/src/index";
 import { type Git } from "./git";
 import type { PulledTree, ReceiptLink } from "./index";
+import type { AcceptanceVerb } from "./mandate";
 /** What a write needs from its run: the store, git, where relative paths resolve from, the clock and the 429 policy. */
 export interface WriteRun {
     readonly ep: GatesEndpoint;
@@ -105,6 +106,8 @@ export interface RecordInput {
     readonly commentId?: string | undefined;
     /** Validated, redacted mandate handle for the store to spend one use and stamp Receipt v3. */
     readonly mandate?: Redacted.Redacted<MandateHandle> | undefined;
+    /** The acceptance `mandate` covers, when it is not a skip or a `review:endorse`. */
+    readonly mandateVerb?: AcceptanceVerb | undefined;
     /** Extracted `review:endorse` finding context when `mandate` accompanies `gate record --review-report`. */
     readonly mandateEndorsement?: MandateRecordEndorsement | undefined;
     /** Optional permalink noted on stderr and checked against the store's record hash. */

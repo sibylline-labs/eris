@@ -288,7 +288,7 @@ export declare const MANDATE_STORE_CODES: {
     readonly mandate_act_unsupported: {
         readonly status: 422;
         readonly slug: "mandate-act-unsupported";
-        readonly what: "the mandate service covers a gate skip or a review-report refutation endorsement (review:endorse) only";
+        readonly what: "the store stamps a mandate only on a skip, a door sign-off, a lowered impact class or a review-report endorsement (review:endorse)";
     };
     readonly handle_in_receipt: {
         readonly status: 422;

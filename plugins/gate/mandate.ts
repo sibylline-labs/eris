@@ -41,10 +41,10 @@ import {
   REMEDIATE_GATE,
   REVIEW_ENDORSE_VERB,
   reviewReceiptBindingFailure,
-  SURFACE_WIDEN,
 } from "eris/gates-contract";
 import { readEnv } from "../../src/cli/plugin";
 import { precondition } from "./failure";
+import { SURFACE_WIDEN } from "./unlock";
 
 /** The authority verb `eris gate skip --mandate` presents. */
 export const MANDATE_VERB = GATE_SKIP_VERB;
