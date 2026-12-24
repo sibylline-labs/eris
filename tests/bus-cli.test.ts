@@ -337,8 +337,8 @@ describe("eris bus run | subscribe | ack", () => {
     const socket = join(sb.home, ".eris", "bus.sock");
     daemon = startDaemon({ ERIS_YAKS_TOKEN: token, ERIS_YAKS_URL: hub.url });
     await daemon.untilStderr('"bus.connected"');
-    const claude = spawn("sh", ["-c", "exec -a claude sleep 60"], { stdio: "ignore" });
-    const flagged = spawn("sh", ["-c", "exec -a 'claude --channels plugin:x@y' sleep 60"], { stdio: "ignore" });
+    const claude = spawn("bash", ["-c", "exec -a claude sleep 60"], { stdio: "ignore" });
+    const flagged = spawn("bash", ["-c", "exec -a 'claude --channels plugin:x@y' sleep 60"], { stdio: "ignore" });
     try {
       await Bun.sleep(300);
       for (const child of [claude, flagged]) {

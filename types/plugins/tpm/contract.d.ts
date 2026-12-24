@@ -647,6 +647,7 @@ export declare const decodeTpmAuditSnapshot: (input: unknown) => Result.Result<{
         readonly bootstrap_missing?: readonly string[] | undefined;
     }[];
     readonly socrates: {
+        readonly oldest_pending_at: string | null;
         readonly pending_candidates: number;
         readonly epics: readonly {
             readonly issue: string;
@@ -655,7 +656,6 @@ export declare const decodeTpmAuditSnapshot: (input: unknown) => Result.Result<{
             readonly project_id: string | null;
             readonly project?: string | null | undefined;
         }[];
-        readonly oldest_pending_at: string | null;
         readonly enrolled_project_ids: readonly string[];
         readonly approved_prds?: readonly {
             readonly title: string;

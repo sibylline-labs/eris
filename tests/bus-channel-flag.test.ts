@@ -42,7 +42,7 @@ describe("stuckNote", () => {
 describe("commandOf", () => {
   // admits: [boundary-io] ps is the observation the warning rests on; a process started as `claude` must read back as such.
   it("reads the command line of a live process, and null for a dead PID", async () => {
-    const child = spawn("sh", ["-c", "exec -a claude sleep 30"], { stdio: "ignore" });
+    const child = spawn("bash", ["-c", "exec -a claude sleep 30"], { stdio: "ignore" });
     try {
       await Bun.sleep(300);
       const command = commandOf(child.pid!);

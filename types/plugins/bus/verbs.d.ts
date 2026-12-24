@@ -1,7 +1,7 @@
 /** verbs.ts — the argv helpers over this plugin's own rows. */
 import { type SubIn } from "../../src/cli/gateway";
 import plugin from "./index";
-export declare const readVerbArgs: <P extends "bus" | "bus run" | "bus status" | "bus subscribe" | "bus unwatch" | "bus pending" | "bus bind" | "bus register" | "bus pause" | "bus resume" | "bus pull" | "bus unsubscribe" | "bus lease" | "bus send" | "bus duck" | "bus roster" | "bus channel" | "bus ack">(path: P, argv: readonly string[], io: import("../../src/sdk").ArgSinks, opts?: import("../../src/sdk").ReadOptions) => import("../../src/sdk").RowArgs<{
+export declare const readVerbArgs: <P extends "bus" | "bus run" | "bus status" | "bus subscribe" | "bus unwatch" | "bus pending" | "bus bind" | "bus register" | "bus pause" | "bus resume" | "bus pull" | "bus unsubscribe" | "bus lease" | "bus lease revoke" | "bus send" | "bus duck" | "bus roster" | "bus channel" | "bus ack">(path: P, argv: readonly string[], io: import("../../src/sdk").ArgSinks, opts?: import("../../src/sdk").ReadOptions) => import("../../src/sdk").RowArgs<{
     readonly bus: {
         readonly impl: "ts";
         readonly summary: "The machine's event bus: run the hub client, subscribe or unwatch a session's subjects, ack an event, list a session's pending events, bind or register a session on the channel, pause or resume a session that moves between machines, print recent hub events, mint a sandbox lease, send a channel message, list the live channel sessions, show the daemon, serve a Claude Code channel";
@@ -42,6 +42,10 @@ export declare const readVerbArgs: <P extends "bus" | "bus run" | "bus status" |
             readonly takesValue: false;
             readonly summary: string;
         }, {
+            readonly name: "--backlog";
+            readonly takesValue: false;
+            readonly summary: string;
+        }, {
             readonly valueName?: string | undefined;
             readonly name: "--where";
             readonly takesValue: true;
@@ -73,7 +77,7 @@ export declare const readVerbArgs: <P extends "bus" | "bus run" | "bus status" |
             readonly summary: string;
         }];
         readonly pos: readonly ["pattern?", "more..."];
-        readonly usage: "<subject|glob|!subject>... [--preset tpm|tpm-intake] [--where <clause>]... [--exclude <clause>]... [--type <t,...>]... [--exclude-type <t,...>]... [--from-now] [--session <pid>] [--session-key <key>]";
+        readonly usage: "<subject|glob|!subject>... [--preset tpm|tpm-intake] [--where <clause>]... [--exclude <clause>]... [--type <t,...>]... [--exclude-type <t,...>]... [--from-now | --backlog] [--session <pid>] [--session-key <key>]";
     };
     readonly "bus unwatch": {
         readonly summary: "Remove subscribed patterns (or all with --all) from a session; prints <pid><TAB><pattern> per removed pattern";
@@ -294,6 +298,12 @@ export declare const readVerbArgs: <P extends "bus" | "bus run" | "bus status" |
             readonly summary: string;
         }];
         readonly usage: "--subscribe <patterns> [--publish <patterns>] [--caller <session>] [--ttl <seconds>]";
+    };
+    readonly "bus lease revoke": {
+        readonly summary: "End a sandbox lease before it expires (its issuer or an org admin); prints <lease id><TAB><sockets closed>";
+        readonly json: true;
+        readonly pos: readonly ["lease-id?"];
+        readonly usage: "<lease id>";
     };
     readonly "bus send": {
         readonly summary: "Publish one channel message as the operator to a session, agent, issue, repo or lane; prints <c_seq><TAB><delivered>";
@@ -405,7 +415,7 @@ export declare const readVerbArgs: <P extends "bus" | "bus run" | "bus status" |
         readonly pos: readonly ["id?", "more..."];
         readonly usage: "<id|c<seq>>... | --all [--session <pid>] [--session-key <key>] [--channel-session <id>]";
     };
-}[P]> | null, usageLine: (path: "bus" | "bus run" | "bus status" | "bus subscribe" | "bus unwatch" | "bus pending" | "bus bind" | "bus register" | "bus pause" | "bus resume" | "bus pull" | "bus unsubscribe" | "bus lease" | "bus send" | "bus duck" | "bus roster" | "bus channel" | "bus ack") => string, groupArgs: <G extends "bus" | "bus run" | "bus status" | "bus subscribe" | "bus unwatch" | "bus pending" | "bus bind" | "bus register" | "bus pause" | "bus resume" | "bus pull" | "bus unsubscribe" | "bus lease" | "bus send" | "bus duck" | "bus roster" | "bus channel" | "bus ack">(group: G, argv: readonly string[]) => import("../../src/cli/gateway").BoundGroupArgs<{
+}[P]> | null, usageLine: (path: "bus" | "bus run" | "bus status" | "bus subscribe" | "bus unwatch" | "bus pending" | "bus bind" | "bus register" | "bus pause" | "bus resume" | "bus pull" | "bus unsubscribe" | "bus lease" | "bus lease revoke" | "bus send" | "bus duck" | "bus roster" | "bus channel" | "bus ack") => string, groupArgs: <G extends "bus" | "bus run" | "bus status" | "bus subscribe" | "bus unwatch" | "bus pending" | "bus bind" | "bus register" | "bus pause" | "bus resume" | "bus pull" | "bus unsubscribe" | "bus lease" | "bus lease revoke" | "bus send" | "bus duck" | "bus roster" | "bus channel" | "bus ack">(group: G, argv: readonly string[]) => import("../../src/cli/gateway").BoundGroupArgs<{
     readonly bus: {
         readonly impl: "ts";
         readonly summary: "The machine's event bus: run the hub client, subscribe or unwatch a session's subjects, ack an event, list a session's pending events, bind or register a session on the channel, pause or resume a session that moves between machines, print recent hub events, mint a sandbox lease, send a channel message, list the live channel sessions, show the daemon, serve a Claude Code channel";
@@ -446,6 +456,10 @@ export declare const readVerbArgs: <P extends "bus" | "bus run" | "bus status" |
             readonly takesValue: false;
             readonly summary: string;
         }, {
+            readonly name: "--backlog";
+            readonly takesValue: false;
+            readonly summary: string;
+        }, {
             readonly valueName?: string | undefined;
             readonly name: "--where";
             readonly takesValue: true;
@@ -477,7 +491,7 @@ export declare const readVerbArgs: <P extends "bus" | "bus run" | "bus status" |
             readonly summary: string;
         }];
         readonly pos: readonly ["pattern?", "more..."];
-        readonly usage: "<subject|glob|!subject>... [--preset tpm|tpm-intake] [--where <clause>]... [--exclude <clause>]... [--type <t,...>]... [--exclude-type <t,...>]... [--from-now] [--session <pid>] [--session-key <key>]";
+        readonly usage: "<subject|glob|!subject>... [--preset tpm|tpm-intake] [--where <clause>]... [--exclude <clause>]... [--type <t,...>]... [--exclude-type <t,...>]... [--from-now | --backlog] [--session <pid>] [--session-key <key>]";
     };
     readonly "bus unwatch": {
         readonly summary: "Remove subscribed patterns (or all with --all) from a session; prints <pid><TAB><pattern> per removed pattern";
@@ -698,6 +712,12 @@ export declare const readVerbArgs: <P extends "bus" | "bus run" | "bus status" |
             readonly summary: string;
         }];
         readonly usage: "--subscribe <patterns> [--publish <patterns>] [--caller <session>] [--ttl <seconds>]";
+    };
+    readonly "bus lease revoke": {
+        readonly summary: "End a sandbox lease before it expires (its issuer or an org admin); prints <lease id><TAB><sockets closed>";
+        readonly json: true;
+        readonly pos: readonly ["lease-id?"];
+        readonly usage: "<lease id>";
     };
     readonly "bus send": {
         readonly summary: "Publish one channel message as the operator to a session, agent, issue, repo or lane; prints <c_seq><TAB><delivered>";
@@ -813,3 +833,5 @@ export declare const readVerbArgs: <P extends "bus" | "bus run" | "bus status" |
 /** A command path this plugin's rows declare. */
 export type VerbPath = keyof typeof plugin.rows & string;
 export type SubOf<G extends VerbPath> = SubIn<typeof plugin.rows, G>;
+/** The flag names (and aliases) `path`'s row declares. */
+export declare function flagNamesOf(path: VerbPath): ReadonlySet<string>;
