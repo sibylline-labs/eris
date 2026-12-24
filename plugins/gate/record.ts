@@ -626,8 +626,8 @@ export async function recordGate(run: WriteRun, input: RecordInput): Promise<Rec
 
   const { copy: encoded, copied, secretRules } = copyOfBytes(artifactBytes, COPIED.has(verdict));
   const artifact = encoded !== undefined ? { ...located, copy: encoded } : located;
-  // A diff too large to carry is bound to git instead: check re-derives it from the recorded base and head.
-  const rebuild = copied === "too-large" && located._tag === "file" ? await timedStep(run, "the diff rebuild evidence", () => rebuildEvidence(run.g, run.cwd, input.artifact, artifactSha)) : null;
+  // A diff too large to carry, or one the secret scan withheld, is bound to git instead: check re-derives it from the recorded base and head (the line names a repo and two shas, no diff bytes).
+  const rebuild = (copied === "too-large" || copied === "secret") && located._tag === "file" ? await timedStep(run, "the diff rebuild evidence", () => rebuildEvidence(run.g, run.cwd, input.artifact, artifactSha)) : null;
   if (rebuild !== null) evidence.push({ kind: "text", content: rebuild, sha256: sha256Hex(rebuild) });
   const [firstRubric, ...moreRubrics] = input.rubrics ?? [];
   const receipt: GateReceiptV2 = {
