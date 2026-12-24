@@ -138,7 +138,8 @@ export const LocalRequest = Schema.Union([
   }),
   /** Mark every stored event the session's subjects select handled for it (`eris bus ack --all`); answered `acked_many`. */
   Schema.Struct({ op: Schema.Literal("ack_all"), ancestry: Ancestry, session_key: OptionalKey }),
-  Schema.Struct({ op: Schema.Literal("pending"), ancestry: Ancestry, session_key: OptionalKey }),
+  /** `shown_to` names a bound channel session: list only the events not yet shown to it, and mark those listed shown (`pending --new`). */
+  Schema.Struct({ op: Schema.Literal("pending"), ancestry: Ancestry, session_key: OptionalKey, shown_to: Schema.optionalKey(BusSessionId) }),
   Schema.Struct({ op: Schema.Literal("status") }),
   Schema.Struct({ op: Schema.Literal("roster") }),
   ChannelBindRequest,

@@ -128,6 +128,7 @@ export declare const LocalRequest: Schema.Union<readonly [Schema.Struct<{
     readonly op: Schema.Literal<"pending">;
     readonly ancestry: Schema.$Array<Schema.Number>;
     readonly session_key: Schema.optionalKey<Schema.String>;
+    readonly shown_to: Schema.optionalKey<Schema.String>;
 }>, Schema.Struct<{
     readonly op: Schema.Literal<"status">;
 }>, Schema.Struct<{

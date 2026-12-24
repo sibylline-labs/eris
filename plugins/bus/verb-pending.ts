@@ -8,11 +8,14 @@
  * `renderChannelFrame`.
  *
  * Invariants:
- *  - Without `--new`, nothing is marked: a listing reads only. `--new` lists only the channel messages
- *    no hook has shown and marks those listed shown, so a `PostToolUse` hook shows a message once.
- *  - `--new` and `--wakes` list channel messages only; with `--channel-session` and neither, a missing
- *    local session skips the envelope list instead of failing it (a hook may run before the channel
- *    server attaches).
+ *  - Without `--new`, nothing is marked: a listing reads only. `--new` lists only the events and channel
+ *    messages no hook has shown to that session and marks those listed shown, so a `PostToolUse` hook
+ *    shows each once. Its events are the session's subscribed, unhandled ones under the same patterns
+ *    and filters as a plain listing; a daemon that predates the shown mark refuses the request
+ *    (`bus-protocol`) and `--new` then lists channel messages only, as it always did.
+ *  - `--wakes` lists channel messages only; with `--channel-session` and no flag, or with `--new`, a
+ *    missing local session skips the envelope list instead of failing it (a hook may run before the
+ *    channel server attaches).
  */
 
 import * as Effect from "effect/Effect";
@@ -40,8 +43,9 @@ ack one with 'eris bus ack c<seq>'.
 Flags:
 ${SESSION_FLAGS_HELP}
   --channel-session <id>  A session bound with 'eris bus bind'
-  --new          Only channel messages no earlier --new listing showed, and
-                 mark these shown (a hook that runs after every tool call)
+  --new          Only events and channel messages no earlier --new listing
+                 showed this session, and mark these shown (a hook that runs
+                 after every tool call)
   --wakes        Only unhandled channel messages that wake (queue, steer)
 
 Reads only, except that --new marks what it lists as shown.
@@ -79,12 +83,15 @@ export async function runBusPending(args: string[], ctx: VerbContext): Promise<n
         }
         const send = yield* busSession(ctx);
         const blocks: string[] = [];
-        if (args.filter === "all") {
-          const request = { op: "pending" as const, ...sessionTarget(args) };
+        if (args.filter === "all" || args.filter === "new") {
+          const fresh = args.filter === "new";
+          const request = { op: "pending" as const, ...sessionTarget(args), ...(fresh ? { shown_to: args.channelSession } : {}) };
           const envelopes =
             args.channelSession === undefined
               ? yield* send(request, "pending")
-              : yield* Effect.catch(send(request, "pending"), (err: ErisError) => (err.slug === "bus-no-session" ? Effect.succeed(null) : Effect.fail(err)));
+              : yield* Effect.catch(send(request, "pending"), (err: ErisError) =>
+                  err.slug === "bus-no-session" || (fresh && err.slug === "bus-protocol") ? Effect.succeed(null) : Effect.fail(err),
+                );
           if (envelopes !== null) {
             warnHub(envelopes, ctx.stderr);
             for (const event of envelopes.events) blocks.push(`event ${event.id}\n${renderChannelEvent({ op: "event", ...event }).content}\n`);
