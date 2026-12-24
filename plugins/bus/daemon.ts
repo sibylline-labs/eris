@@ -1030,7 +1030,13 @@ function run(options: StartBusOptions, paths: BusPaths, lock: DirLockHandle): Bu
         started_at: startedAt,
         hub: handingOver ? "handing_over" : hub.state(),
         ...(refusal === null ? {} : { hub_refusal: refusal }),
-        sessions: sessions.list().map(({ pid, key, patterns }) => ({ pid, ...keyField(key), patterns })),
+        sessions: sessions.list().map(({ pid, key, patterns }) => {
+          const ref = { pid, key };
+          const away = key !== null && sync.state(key) === "away";
+          const subjects = away ? [] : sessions.patternsOf(ref);
+          const oldest = store.oldestUnhandledAt(subjects, ref);
+          return { pid, ...keyField(key), patterns, pending: store.countUnhandled(subjects, ref), ...(oldest === null ? {} : { oldest_pending_at: oldest }) };
+        }),
         channel_sessions: store.channelBindings(channelSince()).map((b) => ({
           session: b.attach.session,
           runtime: b.attach.runtime,

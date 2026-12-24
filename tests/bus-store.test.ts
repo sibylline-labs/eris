@@ -326,6 +326,22 @@ describe("indexed pattern queries and retention", () => {
     expect(store.unhandledMatching([], 10, s(1))).toEqual([]);
   });
 
+  // admits: `status` marks a stuck session from this timestamp; it must name the oldest event the session has not
+  // handled (not the newest, not another session's), and be null once nothing is pending
+  it("names when the oldest unhandled event was stored, and null when none waits", () => {
+    const store = openStore();
+    const p = [pattern("linear:issue:*")];
+    expect(store.oldestUnhandledAt(p, s(1))).toBeNull();
+    store.insert(1, busEnvelope(1, ["linear:issue:ABC-1"]));
+    store.insert(2, busEnvelope(2, ["linear:issue:ABC-2"]));
+    const first = store.oldestUnhandledAt(p, s(1));
+    expect(first !== null && Number.isFinite(Date.parse(first))).toBe(true);
+    store.markHandled(1, s(1));
+    store.markHandled(2, s(1));
+    expect([store.oldestUnhandledAt(p, s(1)), store.oldestUnhandledAt([], s(2))]).toEqual([null, null]);
+    expect(store.oldestUnhandledAt(p, s(2))).toBe(first);
+  });
+
   // admits: retention deletes rows above the hub-acked seq (a hole ackable then stalls on), keeps
   // pruned events' subjects or marks, or never deletes at all; SQL on a file
   it("prunes only a prefix at or below the acked seq, past the kept count or the age, with its subjects and marks", () => {

@@ -17,7 +17,9 @@
  *   - a sub row with no parent, a group with no handler, a handler with no group;
  *   - `json: true` on a group that has subs: the allow-list would accept every
  *     sub, including one added later with no machine rendering. Each sub that
- *     renders JSON says so on its own row, so the allow-list fails closed;
+ *     renders JSON says so on its own row, so the allow-list fails closed. A row
+ *     that is itself a verb (it declares `flags`) and has subs is the one exception:
+ *     its own rendering needs the entry, and its subs say so on their own rows too;
  *   - a completion slot the emitted script cannot hold (`complete` on a row, core's
  *     or a plugin's): a word that is not shell-safe, a domain helper or library text that fails
  *     src/cli/commands/completion/domain.ts, or one domain (or one helper

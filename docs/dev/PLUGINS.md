@@ -169,7 +169,9 @@ instead, as core's lines do, set `jsonFix` on the plugin: your own lines, each
 `  eris <verb>` padded to column 43 with the shape after it, and each ending in a
 newline (plugins/yak/index.ts sets one).
 `json: true` on a group that has subs is refused at
-composition: it would allow subs that have no machine rendering.
+composition: it would allow subs that have no machine rendering. The exception is a row
+that is a verb itself (it declares `flags`) and also has subs, as `bus lease` and
+`bus lease revoke` do; give each such sub its own `json: true` too.
 
 ## Entitlements
 

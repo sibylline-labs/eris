@@ -46,6 +46,10 @@ declare const _default: import("../../src/sdk").ErisPlugin<{
             readonly takesValue: false;
             readonly summary: string;
         }, {
+            readonly name: "--backlog";
+            readonly takesValue: false;
+            readonly summary: string;
+        }, {
             readonly valueName?: string | undefined;
             readonly name: "--where";
             readonly takesValue: true;
@@ -77,7 +81,7 @@ declare const _default: import("../../src/sdk").ErisPlugin<{
             readonly summary: string;
         }];
         readonly pos: readonly ["pattern?", "more..."];
-        readonly usage: "<subject|glob|!subject>... [--preset tpm|tpm-intake] [--where <clause>]... [--exclude <clause>]... [--type <t,...>]... [--exclude-type <t,...>]... [--from-now] [--session <pid>] [--session-key <key>]";
+        readonly usage: "<subject|glob|!subject>... [--preset tpm|tpm-intake] [--where <clause>]... [--exclude <clause>]... [--type <t,...>]... [--exclude-type <t,...>]... [--from-now | --backlog] [--session <pid>] [--session-key <key>]";
     };
     readonly "bus unwatch": {
         readonly summary: "Remove subscribed patterns (or all with --all) from a session; prints <pid><TAB><pattern> per removed pattern";
@@ -298,6 +302,12 @@ declare const _default: import("../../src/sdk").ErisPlugin<{
             readonly summary: string;
         }];
         readonly usage: "--subscribe <patterns> [--publish <patterns>] [--caller <session>] [--ttl <seconds>]";
+    };
+    readonly "bus lease revoke": {
+        readonly summary: "End a sandbox lease before it expires (its issuer or an org admin); prints <lease id><TAB><sockets closed>";
+        readonly json: true;
+        readonly pos: readonly ["lease-id?"];
+        readonly usage: "<lease id>";
     };
     readonly "bus send": {
         readonly summary: "Publish one channel message as the operator to a session, agent, issue, repo or lane; prints <c_seq><TAB><delivered>";

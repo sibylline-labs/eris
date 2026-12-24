@@ -186,6 +186,8 @@ export interface BusStore {
     unhandledMatching(patterns: readonly SubjectPattern[], limit: number, session: SessionRef): StoredEvent[];
     /** How many stored events any of `patterns` selects that `session` has not handled. */
     countUnhandled(patterns: readonly SubjectPattern[], session: SessionRef): number;
+    /** When the oldest of those events was stored, or null when there is none. */
+    oldestUnhandledAt(patterns: readonly SubjectPattern[], session: SessionRef): string | null;
     /**
      * Delete the events at or below `cut = min(upTo, max(newest - keep, newest received before
      * `before` (ISO)))` that no kept session pattern still waits on, with their subjects and handled
