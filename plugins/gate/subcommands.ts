@@ -40,7 +40,7 @@ import {
   U_CLASS_CEILING,
   UNLOCK_GATE,
 } from "eris/gates-contract";
-import { nodeRunner, ok, readArgs, renderFailureBlock, type VerbContext, type VerbHandler } from "../../src/cli/gateway";
+import { nodeRunner, ok, readArgs, renderFailureBlock, type VerbContext, type VerbHandler, withoutBearers } from "../../src/cli/gateway";
 import { GateFailure } from "./failure";
 import { doctrineFileOf, type GateDeps, resolveActorWith } from "./gate";
 import { liveGit } from "./git";
@@ -239,7 +239,7 @@ export function remediateHandler(defaults: GateDefaults, launch: LaunchRound, de
       trigger: on as RemediateTrigger,
       doctrine: doctrineFileOf(pulled, f["--doctrine"], cwd),
       cwd,
-      git: { runner: nodeRunner, env: ctx.env },
+      git: { runner: nodeRunner, env: withoutBearers(ctx.env) },
       home,
       actor: who.actor,
       actorInfo: who.actorInfo,

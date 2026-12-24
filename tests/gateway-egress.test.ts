@@ -7,7 +7,8 @@
 import { afterEach, beforeEach, describe, expect, it, setDefaultTimeout } from "bun:test";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
-import { writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { browserEnv, fromOutcome, loginBearer, mandateRequestGateway, withoutBearers, withoutCapabilities } from "../src/cli/gateway";
 import { gatewayAsks, AsksAdapter } from "../plugins/ask/adapter";
@@ -103,6 +104,35 @@ describe("a child's environment", () => {
     /** When a new capability variable is read by a verb and not named here, a daemon or git inherits it. */
     expect(withoutCapabilities(env)).toEqual({ PATH: "/bin", ERIS_ORG: ORG, ERIS_YAKS_TOKEN: "t", GH_TOKEN: "gh" });
     expect(withoutBearers(env)).toEqual({ PATH: "/bin", ERIS_ORG: ORG, GH_TOKEN: "gh" });
+  });
+
+  it.each([
+    ["git", ["config user.email", "--git-common-dir"], ["gate", "remediate", "--issue", "ABC-1", "--on", "final-gates-fail"]],
+    ["gh", ["pr view 7"], ["gate", "linear-review", "--issue", "ABC-1", "--pr", "7", "--repo", "o/r", "--no-wait", "--dry-run"]],
+  ])("a %s child of a gate verb gets no eris credential, and keeps GH_TOKEN", async (bin, calls, argv) => {
+    /** When a gate verb spawns git or gh on its own environment, a hook, alias or credential helper they run reads the login bearer and the mandate handle. Observed in the environment each child records. */
+    const seen = join(sb.dir, "child-env.txt");
+    const real = bin === "git" ? `exec ${JSON.stringify(Bun.which("git"))} "$@"` : "exit 1";
+    sb.fake(bin, `env | cut -d= -f1 | grep -E '^(ERIS|OLYMPUS|GH)_' | sort | tr '\\n' ' ' >> ${JSON.stringify(seen)}; echo "| $*" >> ${JSON.stringify(seen)}\n${real}`);
+    spawnSync("git", ["init", "-q", sb.dir]);
+    const store = await startRegistry(() => ({ status: 200, body: JSON.stringify({ issue: "ABC-1", receipts: [], invalid: 0, contract_version: "gates-contract/v1" }) }));
+    try {
+      await sb.run(argv, {
+        env: {
+          ERIS_YAKS_TOKEN: ["sib", ORG, "A".repeat(43)].join("_"),
+          ERIS_YAKS_URL: store.url,
+          ERIS_MANDATE: ["mnd", ORG, "B".repeat(43)].join("_"),
+          OLYMPUS_TOKEN: "olympus",
+          GH_TOKEN: "gh",
+        },
+      });
+    } finally {
+      await store.close();
+    }
+    const children = existsSync(seen) ? readFileSync(seen, "utf8").trim().split("\n") : [];
+    // The positive control: every spawn site the row names did run.
+    expect(calls.filter((call) => !children.some((c) => c.includes(call)))).toEqual([]);
+    expect(children.filter((c) => /ERIS_YAKS_TOKEN|ERIS_MANDATE|OLYMPUS_TOKEN/.test(c) || !c.includes("GH_TOKEN"))).toEqual([]);
   });
 
   // admits: algorithmic: browserEnv must keep only the minimal desktop allowlist so browser openers never inherit unrelated cloud/CLI secrets.
