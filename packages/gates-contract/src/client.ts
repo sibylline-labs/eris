@@ -820,12 +820,18 @@ export async function readGatesObject(ep: GatesEndpoint, path: string, what: str
 
 /** `GET /v1/gates/retention`. */
 export async function fetchGatesRetention(ep: GatesEndpoint): Promise<Outcome<GatesRetention>> {
-  return getJson(ep, GATES_RETENTION_PATH, "the retention window read", RetentionReply, ORG_READ_MAX_BYTES);
+  const what = "the retention window read";
+  const a = await exchange(ep, { method: "GET", path: GATES_RETENTION_PATH, what, maxBytes: ORG_READ_MAX_BYTES });
+  if (!a.ok) return a;
+  return ok2xx(a.value) ? decoded(a.value, what, RetentionReply) : fail(storeRefusal(a.value, what));
 }
 
 /** `GET /v1/gates/usage`. */
 export async function fetchGatesUsage(ep: GatesEndpoint): Promise<Outcome<GatesUsage>> {
-  return getJson(ep, GATES_USAGE_PATH, "the usage read", UsageReply, ORG_READ_MAX_BYTES);
+  const what = "the usage read";
+  const a = await exchange(ep, { method: "GET", path: GATES_USAGE_PATH, what, maxBytes: ORG_READ_MAX_BYTES });
+  if (!a.ok) return a;
+  return ok2xx(a.value) ? decoded(a.value, what, UsageReply) : fail(storeRefusal(a.value, what));
 }
 
 /** `PUT /v1/gates/retention` (`{ window }`), sent once and never retried; the gateway answers only an org admin. */
