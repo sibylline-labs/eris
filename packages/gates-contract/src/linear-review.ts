@@ -219,8 +219,14 @@ function isCompletedRun(
  * Classify a pull request's comments for a Linear Review of `headSha` (40-hex). A completed review
  * of this head wins; otherwise the latest review comment and any trigger newer than it decide.
  */
-export function classifyLinearReview(input: { readonly comments: ReadonlyArray<LinearReviewComment>; readonly headSha: string }): LinearReviewState {
+export function classifyLinearReview(input: {
+  readonly comments: ReadonlyArray<LinearReviewComment>;
+  readonly headSha: string;
+  /** When the head commit was made: a request older than it asked for an earlier head, so it never waits on this one. */
+  readonly headCommittedAt?: string | undefined;
+}): LinearReviewState {
   const head = input.headSha.toLowerCase();
+  const headCommittedNs = input.headCommittedAt === undefined ? null : parseTimestampNs(input.headCommittedAt);
   if (!SHA40.test(head)) return { state: "unknown", why: `head ${input.headSha} is not a 40-hex commit sha` };
   const bots = input.comments.filter(isLinearReviewAuthor);
   const rawReviews = bots
@@ -255,6 +261,7 @@ export function classifyLinearReview(input: { readonly comments: ReadonlyArray<L
     if (createdNs === null) {
       return { state: "unknown", why: `the trigger comment ${c.id} carries an unparseable createdAt timestamp`, commentId: c.id };
     }
+    if (headCommittedNs !== null && createdNs < headCommittedNs) continue;
     triggers.push({ c, createdNs });
   }
   triggers.sort((a, b) => cmpNs(a.createdNs, b.createdNs));
@@ -271,6 +278,8 @@ export function classifyLinearReview(input: { readonly comments: ReadonlyArray<L
   if (isCompletedRun(latest)) return { state: "not-requested", staleHead: latest.meta.headSha };
   if (meta.kind === "none" && saysCredits(c.body)) return { state: "credits-exhausted", commentId: c.id };
   if (meta.kind === "ok" && meta.runState !== null && IN_PROGRESS_RUN_STATES.has(meta.runState)) {
+    // A run still reading active on an earlier head is no run of this one.
+    if (meta.headSha !== null && meta.headSha !== head) return { state: "not-requested", staleHead: meta.headSha };
     return { state: "in-progress", why: `the review comment ${c.id} reads runState ${meta.runState}` };
   }
   return { state: "unknown", why: `the review comment ${c.id} matches no known Linear Review state`, commentId: c.id };

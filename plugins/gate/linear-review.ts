@@ -102,9 +102,9 @@ function ghFailed(what: string, r: RunResult): never {
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
-/** The PR's current head sha and whether it is open. */
-async function headOf(io: LinearReviewIo, input: LinearReviewInput): Promise<{ readonly head: string; readonly open: boolean }> {
-  const r = await io.gh(["pr", "view", String(input.pr), "-R", input.repo, "--json", "headRefOid,state"]);
+/** The PR's current head sha, whether it is open, and when the head commit was made (when gh names it). */
+async function headOf(io: LinearReviewIo, input: LinearReviewInput): Promise<{ readonly head: string; readonly open: boolean; readonly committedAt?: string }> {
+  const r = await io.gh(["pr", "view", String(input.pr), "-R", input.repo, "--json", "headRefOid,state,commits"]);
   if (!ok(r)) return ghFailed(`gh could not read pull request #${input.pr} on ${input.repo}`, r);
   let parsed: unknown;
   try {
@@ -114,7 +114,10 @@ async function headOf(io: LinearReviewIo, input: LinearReviewInput): Promise<{ r
   }
   const head = isRecord(parsed) && typeof parsed.headRefOid === "string" ? parsed.headRefOid.toLowerCase() : "";
   if (!/^[0-9a-f]{40}$/.test(head)) return precondition("gate-linear-review-gh", `gh named no 40-hex head for pull request #${input.pr} on ${input.repo}`, "Check the PR number and repository, then re-run.");
-  return { head, open: isRecord(parsed) && parsed.state === "OPEN" };
+  const commits = isRecord(parsed) && Array.isArray(parsed.commits) ? parsed.commits : [];
+  const last = commits.at(-1);
+  const committedAt = isRecord(last) && typeof last.committedDate === "string" ? last.committedDate : undefined;
+  return { head, open: isRecord(parsed) && parsed.state === "OPEN", ...(committedAt !== undefined ? { committedAt } : {}) };
 }
 
 /** Every comment on the PR's conversation, oldest first; one JSON object per line from `gh --jq`. */
@@ -191,8 +194,8 @@ function refuseTerminal(s: LinearReviewState, input: LinearReviewInput, head: st
 
 /** One run: read, trigger at most once, wait, record. */
 export async function linearReview(io: LinearReviewIo, input: LinearReviewInput): Promise<LinearReviewOutcome> {
-  const { head, open } = await headOf(io, input);
-  let state = classifyLinearReview({ comments: await commentsOf(io, input), headSha: head });
+  const { head, open, committedAt } = await headOf(io, input);
+  let state = classifyLinearReview({ comments: await commentsOf(io, input), headSha: head, headCommittedAt: committedAt });
   if (state.state !== "completed") refuseTerminal(state, input, head);
   if (input.dryRun) return { kind: "dry-run", state: state.state, headSha: head, wouldTrigger: state.state === "not-requested" && input.noRequest !== true };
 
@@ -219,7 +222,7 @@ export async function linearReview(io: LinearReviewIo, input: LinearReviewInput)
     if (now !== head) {
       return precondition("gate-linear-review-head-moved", `pull request #${input.pr} moved from ${head.slice(0, 12)} to ${now.slice(0, 12)} while its review was pending`, `Re-run at the new head: eris gate linear-review --issue ${input.issue} --pr ${input.pr}`);
     }
-    state = classifyLinearReview({ comments: await commentsOf(io, input), headSha: head });
+    state = classifyLinearReview({ comments: await commentsOf(io, input), headSha: head, headCommittedAt: committedAt });
     if (state.state === "not-requested" && (triggered || input.noRequest === true)) state = { state: "in-progress", why: "awaiting the review comment" };
     if (state.state !== "completed") refuseTerminal(state, input, head);
   }
