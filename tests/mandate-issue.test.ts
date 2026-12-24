@@ -119,7 +119,8 @@ describe("eris mandate request", () => {
     const d = tmp();
     const { fake, state } = freshState();
     const running = cli(["request", "--scope", SCOPE, "--wait"], d, state, { now: () => T0 * 1000 });
-    while (state.claims.length === 0) await Bun.sleep(5); // one `pending` poll before the signer approves
+    while (fake.requests().length === 0) await Bun.sleep(5);
+    await Bun.sleep(40); // at least one `pending` poll before the signer approves
     fake.signNext();
     const run = await running;
     expect(run.rc).toBe(0);
