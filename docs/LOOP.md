@@ -300,7 +300,10 @@ dir 0700, file 0600). The record ends when the host closes the session (`session
   `~/.eris/clones.json` and every session's repo) that is a directory no process has its cwd in, no
   working loop runs in, `git status --porcelain` shows clean, has no open pull request, and is merged (a
   closed or merged pull request on its branch, or `HEAD` an ancestor of `origin/main` or `main`).
-  Removal is `git worktree remove`, never `--force`; a worktree whose directory is gone is pruned.
+  Removal is `git worktree remove` under a ten-minute deadline, never `--force`; a worktree whose
+  directory is gone is pruned. A worktree whose status is only unstaged deletions (a removal an
+  earlier deadline cut short; every file is still in `HEAD`) is treated as clean, and removal resumes
+  with `--force`, which still refuses a locked tree.
 
 `--dry-run` prints `dry-run:` lines for what it would do and changes nothing. The last line is the
 summary: `reap: sessions stopped=… failed=… kept_working=… · worktrees removed=… failed=… pruned_missing=…
