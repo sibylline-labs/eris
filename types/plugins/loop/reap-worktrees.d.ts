@@ -11,6 +11,11 @@
  *  - a tree whose only status entries are unstaged deletions (` D`) is a removal an earlier deadline cut
  *    short: every deleted file is still in `HEAD`, so nothing is lost, and removal resumes with a single
  *    `--force` (which still refuses a locked tree) once the tree passes the same merged checks;
+ *  - a tree whose only other status entries are untracked regular files directly under `.claude/`,
+ *    `thoughts/` or `data/scratch/` (loop exhaust) is removable once that exhaust is copied to
+ *    `<git-common-dir>/eris/reap-archive/<date>/<worktree>-<n>/` and the copies verified; a failed
+ *    archive keeps the tree and counts `failed`, and removal stays without `--force` unless the tree
+ *    also resumes an interrupted removal;
  *  - a worktree path that is gone is counted `pruned_missing` and pruned (`git worktree prune`), never removed;
  *  - per-worktree inspection runs through the SDK's bounded `runPool`; removals and prunes run one at a
  *    time, in listing order.
@@ -51,6 +56,11 @@ export declare function parseWorktreesPorcelain(text: string): ReadonlyArray<Rea
 export declare const REMOVE_TIMEOUT_MS = 600000;
 /** Every `git status --porcelain` line is an unstaged deletion: the footprint of a `git worktree remove` that was cut short. */
 export declare const isInterruptedRemoval: (porcelain: string) => boolean;
+/** Split `git status --porcelain --untracked-files=all` into resume deletions and loop exhaust, or null when any other entry is present. */
+export declare const classifyStatus: (porcelain: string) => {
+    readonly resume: boolean;
+    readonly exhaust: ReadonlyArray<string>;
+} | null;
 /** Remove (or, dry-run, list) every finished worktree under `roots`; each action is a line on `out`. */
 export declare function reapWorktrees(run: Run, input: {
     readonly roots: ReadonlyArray<string>;
