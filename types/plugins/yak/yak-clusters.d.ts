@@ -32,4 +32,6 @@ export interface ClustersDeps extends AdminDeps {
     bind?: (flags: Readonly<Record<string, unknown>>) => Promise<HookOutcome<ApplyHook>>;
 }
 export declare function runClusters(args: string[], ctx: VerbContext, deps?: ClustersDeps): Promise<number>;
+/** `eris yak metrics`: `GET /v1/yaks/metrics?days=` as the gateway answers it. */
+export declare function runMetrics(args: string[], ctx: VerbContext, deps?: AdminDeps): Promise<number>;
 export declare function runShow(args: string[], ctx: VerbContext, deps?: AdminDeps): Promise<number>;

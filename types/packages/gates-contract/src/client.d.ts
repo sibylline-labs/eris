@@ -162,6 +162,46 @@ export interface PolicyVersion {
 }
 /** Every stored policy version, oldest first (`GET /v1/gates/policy/history`). */
 export declare function fetchPolicyHistory(ep: GatesEndpoint): Promise<Outcome<readonly PolicyVersion[]>>;
+export declare const GATES_USAGE_PATH = "/v1/gates/usage";
+export declare const GATES_RETENTION_PATH = "/v1/gates/retention";
+export declare const GATES_ARCHIVE_PATH = "/v1/gates/archive";
+export declare const GATES_RECENT_RECEIPTS_PATH = "/v1/gates/receipts/recent";
+export declare const GATES_ATTESTATIONS_PATH = "/v1/gates/attestations";
+export declare const GATES_RECORDS_PATH = "/v1/gates/records";
+export declare const GATES_DOCTRINE_PATH = "/v1/gates/doctrine";
+export declare const GATES_REVIEWS_PATH = "/v1/gates/reviews";
+export declare const LINEAR_TEAMS_PATH = "/v1/linear/teams";
+export declare const LINEAR_PROJECTS_PATH = "/v1/linear/projects";
+/** The forensic retention windows, in the order the gateway lists them. */
+export declare const FORENSIC_RETENTION: readonly ["off", "1y", "3y", "7y"];
+export type ForensicRetention = (typeof FORENSIC_RETENTION)[number];
+declare const RetentionReply: Schema.Struct<{
+    readonly window: Schema.Literals<readonly ["off", "1y", "3y", "7y"]>;
+    readonly updated_at: Schema.NullOr<Schema.String>;
+}>;
+declare const UsageReply: Schema.Struct<{
+    readonly period: Schema.Unknown;
+    readonly calls: Schema.Number;
+    readonly included_calls: Schema.Number;
+    readonly seats: Schema.Number;
+    readonly spend_cap_calls: Schema.NullOr<Schema.Number>;
+}>;
+/** The org's forensic retention window, and when it was last set (null while it never was). */
+export type GatesRetention = typeof RetentionReply.Type;
+/** The org's Gates calls this month against what its seats include and its cap. */
+export type GatesUsage = typeof UsageReply.Type;
+/**
+ * One GET of an org-level Gates or tracker route whose body the verbs pass through: a JSON object, else
+ * `gate-contract-mismatch`. `refusals` names a gateway answer a verb explains better than the generic
+ * refusal, keyed `<status> <code>`.
+ */
+export declare function readGatesObject(ep: GatesEndpoint, path: string, what: string, refusals?: Readonly<Record<string, ContractFailure>>): Promise<Outcome<Readonly<Record<string, unknown>>>>;
+/** `GET /v1/gates/retention`. */
+export declare function fetchGatesRetention(ep: GatesEndpoint): Promise<Outcome<GatesRetention>>;
+/** `GET /v1/gates/usage`. */
+export declare function fetchGatesUsage(ep: GatesEndpoint): Promise<Outcome<GatesUsage>>;
+/** `PUT /v1/gates/retention` (`{ window }`), sent once and never retried; the gateway answers only an org admin. */
+export declare function putGatesRetention(ep: GatesEndpoint, window: ForensicRetention): Promise<Outcome<GatesRetention>>;
 /** What a settings save sends beside the settings: the version it was edited on, and an approval when the operator has one. */
 export interface SettingsSave {
     /** The stored version the edit was made on; the gateway refuses the save (409) when a newer one exists. */
