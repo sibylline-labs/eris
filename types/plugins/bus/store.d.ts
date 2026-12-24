@@ -53,6 +53,10 @@
  *    session id, outlives its process, and is created outside `MIGRATIONS` as `skipped` is. A session with
  *    no `session_sync` row is `local` and not driven. `hub_settled` names the handled marks this daemon
  *    set because the hub did not owe the event, never an ack: `reopen` removes only those.
+ *  - An event is shown to a bound channel session at most once (`event_shown`, keyed `(session_id, seq)`): `pending --new`
+ *    lists the unhandled events not yet shown to it and marks them in the same transaction. A shown mark never hides an
+ *    event from a plain `pending`, catch-up or ack. The table is created outside `MIGRATIONS` as `skipped` is, goes with its
+ *    event on prune and with its binding on drop or expiry.
  *  - A binding whose session is paused or away does not expire: its identity is what a resume attaches.
  *  - `meta.schema` is the applied migration count; a store a newer eris migrated is refused
  *    (`bus-store-version`), and a stored machine id that is not one is refused (`bus-store-corrupt`).
@@ -182,10 +186,12 @@ export interface BusStore {
      * names one host session): the target of a session-less `ack` or `unwatch`. Null when none.
      */
     storedSession(ancestry: readonly number[], key: string | null, notBefore: string): SessionRef | null;
-    /** The newest `limit` events any of `patterns` selects that `session` has not handled, oldest first. */
-    unhandledMatching(patterns: readonly SubjectPattern[], limit: number, session: SessionRef): StoredEvent[];
-    /** How many stored events any of `patterns` selects that `session` has not handled. */
-    countUnhandled(patterns: readonly SubjectPattern[], session: SessionRef): number;
+    /** The newest `limit` events any of `patterns` selects that `session` has not handled, oldest first; with `shownTo`, only those not yet shown to that channel session. */
+    unhandledMatching(patterns: readonly SubjectPattern[], limit: number, session: SessionRef, shownTo?: string): StoredEvent[];
+    /** How many stored events any of `patterns` selects that `session` has not handled (and, with `shownTo`, not yet shown to that channel session). */
+    countUnhandled(patterns: readonly SubjectPattern[], session: SessionRef, shownTo?: string): number;
+    /** Mark `seqs` shown to the channel session `shownTo`; a seq already shown is untouched. */
+    markShown(shownTo: string, seqs: readonly number[]): void;
     /** When the oldest of those events was stored, or null when there is none. */
     oldestUnhandledAt(patterns: readonly SubjectPattern[], session: SessionRef): string | null;
     /**

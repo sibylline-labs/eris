@@ -370,6 +370,30 @@ describe("indexed pattern queries and retention", () => {
     check.close();
   });
 
+  // admits: a shown mark that is shared across sessions, hides the event from a plain listing, or outlives its event or its binding either re-injects an event every tool call or silently drops one a session never saw; SQL on a file
+  it("shows an event once per channel session, leaves it unhandled, and forgets the mark with the event or the binding", () => {
+    const store = openStore();
+    const both = [pattern("linear:issue:*")];
+    for (let n = 1; n <= 3; n++) store.insert(n, busEnvelope(n));
+    const ids = (shownTo?: string): number[] => store.unhandledMatching(both, 10, s(1), shownTo).map((e) => e.seq);
+
+    expect([ids("sess-a"), store.countUnhandled(both, s(1), "sess-a")]).toEqual([[1, 2, 3], 3]);
+    store.markShown("sess-a", [1, 2]);
+    store.markShown("sess-a", [2]);
+    expect([ids("sess-a"), store.countUnhandled(both, s(1), "sess-a"), ids("sess-b"), ids()]).toEqual([[3], 1, [1, 2, 3], [1, 2, 3]]);
+
+    store.dropChannelBinding("sess-a");
+    expect(ids("sess-a")).toEqual([1, 2, 3]);
+
+    store.markShown("sess-b", [1, 2, 3]);
+    expect(store.prune({ upTo: 2, keep: 0, before: "2999-01-01T00:00:00.000Z" })).toEqual([1, 2]);
+    store.close();
+    open.splice(0);
+    const check = new Database(dbPath, { readonly: true });
+    expect(check.query<{ seq: number }, []>("SELECT seq FROM event_shown ORDER BY seq").all().map((r) => r.seq)).toEqual([3]);
+    check.close();
+  });
+
   // admits: retention deletes an event a session subscribed to and never handled (the session then
   // never sees it), or keeps one every session has handled; the kept patterns are runtime rows
   it("never prunes an event a kept session pattern still waits on, live or orphaned", () => {

@@ -1217,4 +1217,64 @@ describe("eris bus bind | pending --channel-session | ack c<seq>", () => {
     expect(textStatus.status).toBe(0);
     expect(textStatus.stdout).toContain(`  ${CC}\tclaude-code\tpush=off\n`);
   });
+
+  // admits: boundary-io: the PostToolUse hook runs `--new` after every tool call; an event it lists twice re-injects context each call, one it never lists is the bug (a --bg session saw no event until its next prompt), and a shown event must stay unacked for the plain listing and the agent's ack
+  it("--new lists a subscribed event once with the session's frames, leaves it unacked for a plain listing, and refuses an unbound session", async () => {
+    const socket = join(sb.home, ".eris", "bus.sock");
+    daemon = startDaemon({ ERIS_YAKS_TOKEN: token, ERIS_YAKS_URL: hub.url });
+    await daemon.untilStderr('"bus.connected"');
+    const attached = await attachWhenUp(socket, process.pid);
+    const sub = await sb.run(["bus", "subscribe", "linear:issue:*", "--session", String(process.pid)]);
+    const bound = await sb.run(["bus", "bind", "--channel-session", CC]);
+    expect([sub.status, bound.status]).toEqual([0, 0]);
+    await until(() => hub.memberFrames.some((f) => f.t === "session_attach" && f.session === CC), "session_attach on the hub");
+
+    const first = hub.push(busEnvelope(1));
+    await nextEvent(attached);
+    hub.sendRaw(frame(7, "line one"));
+    await daemon.untilStderr('"bus.channel_frame"');
+    const listed = await sb.run(["bus", "pending", "--channel-session", CC, "--new"]);
+    const again = await sb.run(["bus", "pending", "--channel-session", CC, "--new"]);
+    expect([listed.status, listed.stdout.startsWith(`event ${first}\n`), listed.stdout.includes("channel c7 · agent.nudge")]).toEqual([0, true, true]);
+    expect([again.status, again.stdout]).toEqual([0, ""]);
+
+    const second = hub.push(busEnvelope(2));
+    await nextEvent(attached);
+    const fresh = await sb.run(["bus", "pending", "--channel-session", CC, "--new"]);
+    expect([fresh.status, fresh.stdout.startsWith(`event ${second}\n`), fresh.stdout.includes(`event ${first}\n`)]).toEqual([0, true, false]);
+
+    const plain = await sb.run(["bus", "pending", "--channel-session", CC]);
+    expect([plain.stdout.includes(`event ${first}\n`), plain.stdout.includes(`event ${second}\n`)]).toEqual([true, true]);
+    await sb.run(["bus", "ack", String(first), "--session", String(process.pid)]);
+    const acked = await sb.run(["bus", "pending", "--channel-session", CC]);
+    expect([acked.stdout.includes(`event ${first}\n`), acked.stdout.includes(`event ${second}\n`)]).toEqual([false, true]);
+
+    const unbound = await sb.run(["bus", "pending", "--channel-session", "11111111-2222-4333-8444-555555555555", "--new"]);
+    expect([unbound.status, slugOf(unbound)]).toEqual([3, "bus-channel-unbound"]);
+  });
+
+  // admits: boundary-io: the long-lived daemon is often older than the CLI a hook runs; one that refuses the shown mark must leave `--new` listing its channel messages, not exit non-zero and drop them from every PostToolUse
+  it("--new against a daemon that refuses the shown mark still lists the channel messages", async () => {
+    const socket = join(sb.home, ".eris", "bus.sock");
+    mkdirSync(join(sb.home, ".eris"), { recursive: true });
+    const seen: string[] = [];
+    const answer = (line: string): unknown => {
+      const req = JSON.parse(line) as { op: string; shown_to?: string };
+      seen.push(req.op);
+      if (req.op === "pending" && req.shown_to !== undefined) return { op: "error", code: "bad_request" };
+      if (req.op === "channel_pending") return { op: "channel_pending", frames: [JSON.parse(frame(7, "line one"))].map(({ t: _t, ...f }) => f), more: 0 };
+      return { op: "error", code: "bad_request" };
+    };
+    const server = Bun.listen({
+      unix: socket,
+      socket: { data: (sock, data) => void sock.end(`${JSON.stringify(answer(new TextDecoder().decode(data).trim()))}\n`), open: () => undefined },
+    });
+    try {
+      const listed = await sb.run(["bus", "pending", "--channel-session", CC, "--new"]);
+      expect([listed.status, listed.stdout.startsWith("channel c7 · agent.nudge")]).toEqual([0, true]);
+      expect(seen).toContain("pending");
+    } finally {
+      server.stop(true);
+    }
+  });
 });

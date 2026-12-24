@@ -342,10 +342,13 @@ daemon stored for that bound session (`eris bus bind`), oldest first, at most 8,
 each as a `channel c<seq> · <kind> · <delivery> · from <sender> · at <time>`
 header, the body with every line quoted `> `, and an `ack when handled: eris bus
 ack c<seq>` line. A missing local session then skips the event list instead of
-failing. `--new` lists only the channel messages no earlier `--new` listing
-showed, and marks those shown (the `PostToolUse` hook's mode, so a message is
-injected once); `--wakes` lists only unhandled `queue` and `steer` messages (the
-`Stop` hook's mode). Both list channel messages only.
+failing. `--new` lists only the events and channel messages no earlier `--new`
+listing showed that session, and marks those shown (the `PostToolUse` hook's
+mode, so each is injected once); its events are the session's subscribed,
+unhandled ones under its patterns and filters, and a shown event stays unacked
+for a plain listing. A daemon older than this flag refuses the request and
+`--new` lists channel messages only. `--wakes` lists only unhandled `queue` and
+`steer` messages (the `Stop` hook's mode), channel messages only.
 
 Prints the events that match the session's subscriptions and that it has not
 acked, oldest
@@ -960,7 +963,7 @@ events are stored, but Claude Code drops the notifications silently.
 
 The fallback is a hook. `UserPromptSubmit` runs `eris bus bind --channel-session <id>` and returns the
 output of `eris bus pending --channel-session <id>` as `additionalContext`. `PostToolUse` runs
-`pending --channel-session <id> --new`, which lists each channel message once. `Stop` runs
+`pending --channel-session <id> --new`, which lists each event and channel message once. `Stop` runs
 `pending --channel-session <id> --wakes` and blocks once while an unhandled wake is listed.
 
 ### The wake bridge

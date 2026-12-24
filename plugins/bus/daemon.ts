@@ -1292,11 +1292,16 @@ function run(options: StartBusOptions, paths: BusPaths, lock: DirLockHandle): Bu
         case "pending": {
           const ref = sessions.resolve(request.ancestry, request.session_key ?? null);
           if (ref === null) return refuse(conn, "no_session");
-          // Read-only: nothing here marks an event sent or handled, so catch-up and ack are unaffected.
+          if (request.shown_to !== undefined && liveBinding(request.shown_to) === null) return refuse(conn, "unbound");
+          // Marks nothing sent or handled, so catch-up and ack are unaffected; only `shown_to` records a shown mark.
           // One query over every pattern; only the rows shown are decoded.
-          const patterns = ref.key !== null && sync.state(ref.key) === "away" ? [] : sessions.patternsOf(ref);
-          const shown = store.unhandledMatching(patterns, PENDING_MAX, ref);
-          const total = store.countUnhandled(patterns, ref);
+          const handedOff = ref.key !== null && sync.state(ref.key) === "away";
+          // A paused or away channel session is shown nothing, as in `channel_pending`: its next owner gets what it has not acked.
+          const patterns = handedOff || (request.shown_to !== undefined && !sync.attachable(request.shown_to)) ? [] : sessions.patternsOf(ref);
+          // With `shown_to` (`pending --new`), only events not yet shown to that channel session, marked shown as listed.
+          const shown = store.unhandledMatching(patterns, PENDING_MAX, ref, request.shown_to);
+          const total = store.countUnhandled(patterns, ref, request.shown_to);
+          if (request.shown_to !== undefined) store.markShown(request.shown_to, shown.map((e) => e.seq));
           send(conn, {
             op: "pending",
             events: shown.map((e) => ({ id: e.seq, envelope: e.envelope })),
