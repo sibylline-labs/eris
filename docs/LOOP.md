@@ -304,6 +304,12 @@ dir 0700, file 0600). The record ends when the host closes the session (`session
   directory is gone is pruned. A worktree whose status is only unstaged deletions (a removal an
   earlier deadline cut short; every file is still in `HEAD`) is treated as clean, and removal resumes
   with `--force`, which still refuses a locked tree.
+  A worktree whose only untracked files are loop exhaust (regular files directly under `.claude/`,
+  `thoughts/` or `data/scratch/`) is also removable: reap first copies them to
+  `<git-dir>/eris/reap-archive/<date>/<worktree>-<n>/`, checks the copies, then removes the tree
+  without `--force`. It never deletes exhaust, and a failed archive keeps the tree and counts
+  `failed`. Any tracked edit, staged change or other untracked path (`src/foo.ts`, a nested
+  `.claude/x/y`) keeps the tree `kept_dirty`.
 
 `--dry-run` prints `dry-run:` lines for what it would do and changes nothing. The last line is the
 summary: `reap: sessions stopped=… failed=… kept_working=… · worktrees removed=… failed=… pruned_missing=…

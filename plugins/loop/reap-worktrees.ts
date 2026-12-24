@@ -11,12 +11,17 @@
  *  - a tree whose only status entries are unstaged deletions (` D`) is a removal an earlier deadline cut
  *    short: every deleted file is still in `HEAD`, so nothing is lost, and removal resumes with a single
  *    `--force` (which still refuses a locked tree) once the tree passes the same merged checks;
+ *  - a tree whose only other status entries are untracked regular files directly under `.claude/`,
+ *    `thoughts/` or `data/scratch/` (loop exhaust) is removable once that exhaust is copied to
+ *    `<git-common-dir>/eris/reap-archive/<date>/<worktree>-<n>/` and the copies verified; a failed
+ *    archive keeps the tree and counts `failed`, and removal stays without `--force` unless the tree
+ *    also resumes an interrupted removal;
  *  - a worktree path that is gone is counted `pruned_missing` and pruned (`git worktree prune`), never removed;
  *  - per-worktree inspection runs through the SDK's bounded `runPool`; removals and prunes run one at a
  *    time, in listing order.
  */
 
-import { readFileSync, realpathSync, statSync } from "node:fs";
+import { copyFileSync, lstatSync, mkdirSync, readFileSync, realpathSync, statSync, unlinkSync } from "node:fs";
 import { dirname, isAbsolute, join, sep } from "node:path";
 import * as Schema from "effect/Schema";
 import { readEnv, resolveConcurrency, runPool } from "../../src/cli/plugin";
@@ -163,6 +168,39 @@ export const isInterruptedRemoval = (porcelain: string): boolean => {
   return lines.length > 0 && lines.every((l) => l.startsWith(" D "));
 };
 
+const EXHAUST_PATH = /^(?:\.claude|thoughts|data\/scratch)\/[^/"\\]+$/;
+
+/** Split `git status --porcelain --untracked-files=all` into resume deletions and loop exhaust, or null when any other entry is present. */
+export const classifyStatus = (porcelain: string): { readonly resume: boolean; readonly exhaust: ReadonlyArray<string> } | null => {
+  const lines = porcelain.split(/\r?\n/).filter((l) => l !== "");
+  const exhaust: string[] = [];
+  let resume = false;
+  for (const l of lines) {
+    if (l.startsWith(" D ")) resume = true;
+    else if (l.startsWith("?? ") && EXHAUST_PATH.test(l.slice(3))) exhaust.push(l.slice(3));
+    else return null;
+  }
+  return { resume, exhaust };
+};
+
+/** Copy each exhaust file under `dest`, verify the sizes, then unlink the originals; any failure leaves every original in place. */
+function archiveExhaust(wt: string, files: ReadonlyArray<string>, dest: string): string | null {
+  try {
+    for (const f of files) {
+      const src = join(wt, f);
+      const st = lstatSync(src);
+      if (!st.isFile()) return `${f} is not a regular file`;
+      mkdirSync(dirname(join(dest, f)), { recursive: true });
+      copyFileSync(src, join(dest, f));
+      if (lstatSync(join(dest, f)).size !== st.size) return `${f} copy differs in size`;
+    }
+    for (const f of files) unlinkSync(join(wt, f));
+    return null;
+  } catch (e) {
+    return e instanceof Error ? e.message : String(e);
+  }
+}
+
 const within = (candidate: string, root: string): boolean => candidate === root || candidate.startsWith(root + sep);
 const PrRow = Schema.Struct({ state: Schema.optionalKey(Schema.NullOr(Schema.String)) });
 
@@ -185,7 +223,7 @@ async function isAncestorOfMain(run: Run, wt: string): Promise<boolean> {
 }
 
 type Kept = Exclude<keyof WorktreeReapSummary, "removed" | "failed">;
-type Verdict = { readonly keep: Kept } | { readonly remove: string; readonly resume?: true } | null;
+type Verdict = { readonly keep: Kept } | { readonly remove: string; readonly resume?: true; readonly exhaust?: ReadonlyArray<string> } | null;
 
 interface InspectCtx {
   readonly gh: string | null;
@@ -204,13 +242,36 @@ async function inspect(run: Run, wt: Readonly<Record<string, string>>, ctx: Insp
   const real = realpathOr(path);
   if (ctx.busy.some((b) => within(b, real))) return { keep: "kept_busy" };
   if (ctx.working.some((w) => within(w, real))) return { keep: "kept_working_loop" };
-  const st = await git(run, ["git", "status", "--porcelain"], path);
-  const resume = st.code === 0 && isInterruptedRemoval(st.stdout);
-  if (st.code !== 0 || (st.stdout.trim() !== "" && !resume)) return { keep: "kept_dirty" };
+  const st = await git(run, ["git", "status", "--porcelain", "--untracked-files=all"], path);
+  const cls = st.code === 0 ? classifyStatus(st.stdout) : null;
+  if (cls === null) return { keep: "kept_dirty" };
+  const extra = { ...(cls.resume ? { resume: true as const } : {}), ...(cls.exhaust.length > 0 ? { exhaust: cls.exhaust } : {}) };
   const states = await prStates(run, ctx.gh, ctx.slug, (wt.branch ?? "").replace(/^refs\/heads\//, ""), ctx.root);
   if (states.includes("OPEN")) return { keep: "kept_open_pr" };
-  if (states.length > 0) return { remove: `pr:${states.join(",")}`, ...(resume ? { resume: true as const } : {}) };
-  return (await isAncestorOfMain(run, path)) ? { remove: "on-main", ...(resume ? { resume: true as const } : {}) } : { keep: "kept_unmerged" };
+  if (states.length > 0) return { remove: `pr:${states.join(",")}`, ...extra };
+  return (await isAncestorOfMain(run, path)) ? { remove: "on-main", ...extra } : { keep: "kept_unmerged" };
+}
+
+async function archiveFor(run: Run, root: string, wt: string, files: ReadonlyArray<string>): Promise<string | null> {
+  const common = await git(run, ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], root);
+  if (common.code !== 0 || common.stdout.trim() === "") return "cannot resolve the git directory";
+  const day = join(common.stdout.trim(), "eris", "reap-archive", new Date().toISOString().slice(0, 10));
+  const base = wt.split(sep).pop() ?? "worktree";
+  try {
+    mkdirSync(day, { recursive: true });
+    for (let i = 1; ; i++) {
+      const dest = join(day, `${base}-${i}`);
+      try {
+        mkdirSync(dest);
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code === "EEXIST") continue;
+        throw e;
+      }
+      return archiveExhaust(wt, files, dest);
+    }
+  } catch (e) {
+    return e instanceof Error ? e.message : String(e);
+  }
 }
 
 /** Remove (or, dry-run, list) every finished worktree under `roots`; each action is a line on `out`. */
@@ -237,11 +298,19 @@ export async function reapWorktrees(
         continue;
       }
       const wt = wts[i]!;
-      const label = `${wt.worktree} (${(wt.branch ?? "").replace(/^refs\/heads\//, "") || "detached"}, ${v.remove}${v.resume ? ", resuming interrupted removal" : ""})`;
+      const label = `${wt.worktree} (${(wt.branch ?? "").replace(/^refs\/heads\//, "") || "detached"}, ${v.remove}${v.resume ? ", resuming interrupted removal" : ""}${v.exhaust ? `, archiving ${v.exhaust.length} exhaust file${v.exhaust.length === 1 ? "" : "s"}` : ""})`;
       if (input.dryRun) {
         input.out.push(`dry-run: remove worktree ${label}`);
         n.removed += 1;
         continue;
+      }
+      if (v.exhaust) {
+        const failure = await archiveFor(run, root, wt.worktree!, v.exhaust);
+        if (failure !== null) {
+          n.failed += 1;
+          run.warn(`eris loop: kept worktree ${wt.worktree}: could not archive its loop exhaust: ${failure.slice(0, 200)}`);
+          continue;
+        }
       }
       const rm = await git(run, ["git", "worktree", "remove", ...(v.resume ? ["--force"] : []), wt.worktree!], root, REMOVE_TIMEOUT_MS);
       if (rm.code === 0) {
