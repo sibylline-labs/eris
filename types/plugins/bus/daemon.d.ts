@@ -84,6 +84,10 @@
  *    sweep, before storing an inbound channel frame, and on hub open (never attached). A Claude
  *    Code hook bind records no PID and is never pruned this way: a parked Claude session must stay
  *    attached to be woken.
+ *  - A hook bind with nothing to wake it for (no PID, no channel pattern, no agent/repo/issue/lane/caller
+ *    identity, no unhandled wake frame, no push connection) is a one-off `claude -p` session: it is pruned
+ *    and detached the same way once idle `ONEOFF_IDLE_MS` (on the sweep, at daemon start and on hub open,
+ *    so bindings an older build leaked go without a manual step). A prompt's bind refreshes the idle clock.
  */
 import * as Effect from "effect/Effect";
 import { ErisError } from "@sibylline-labs/hera/cli";
@@ -115,6 +119,8 @@ export declare const CHANNEL_TOUCH_RESEND_MS = 60000;
 export declare const CHANNEL_CLOSE_RECHECK_MS = 1000;
 /** How often to sweep for dead-PID and expired channel bindings while the hub stays open. */
 export declare const CHANNEL_SWEEP_INTERVAL_MS = 30000;
+/** How long a hook-bound Claude session with no subscription may sit idle before its binding is pruned: a one-off (`claude -p`) never binds again, an interactive one binds on every prompt. */
+export declare const ONEOFF_IDLE_MS: number;
 /** How long a handing-over daemon holds its hub socket for the new daemon's connect to replace it. */
 export declare const HANDOVER_DEADLINE_MS = 15000;
 export declare const LOCK_NAME = "bus.lock";
@@ -198,6 +204,8 @@ export interface StartBusOptions {
     readonly pauseMaxMs?: number | undefined;
     /** How long after a local push socket closes to recheck a still-alive PID; `CHANNEL_CLOSE_RECHECK_MS` when absent. */
     readonly channelCloseRecheckMs?: number | undefined;
+    /** How long a subscription-less hook binding may sit idle before it is pruned; `ONEOFF_IDLE_MS` when absent. */
+    readonly oneOffIdleMs?: number | undefined;
     /** How often to sweep for dead-PID and expired channel bindings; `CHANNEL_SWEEP_INTERVAL_MS` when absent. */
     readonly channelSweepIntervalMs?: number | undefined;
     /** Retention of `bus.sqlite`; `EVENTS_KEEP`, `EVENTS_MAX_AGE_MS` and `PRUNE_EVERY` when absent. */
