@@ -109,8 +109,7 @@ export const runWidgets: VerbHandler = async (args, ctx) => {
   yourself.
   A program with credentials of its own (`git`, `gh`) runs on
   **`withoutBearers(env)`**, so it never inherits the login bearer or a mandate
-  handle: from src/cli/gateway.ts in a handler, from `eris/sdk` (where it is
-  async) in a distribution.
+  handle. A handler imports it from src/cli/gateway.ts.
 - Fan work out through **`runPool(items, concurrency, worker)`**, with the concurrency from
   **`resolveConcurrency(readEnv(env, "ERIS_BATCH_CONCURRENCY"))`**: bounded, never one promise per item.
 - Read the repo's own `eris.yaml` with **`nearestErisYaml(startDir)`**: the

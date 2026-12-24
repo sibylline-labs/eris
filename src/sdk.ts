@@ -51,8 +51,6 @@
  *     (`LoopRuntime`, `LoopRuntimeEnv`, `LoopRuntimeSession`), the prompt-lines input
  *     (`ComposePromptInput`), `LoopFailure` (how a runtime refuses), and `launchLoopSession`, a
  *     launch without argv for a distribution verb that starts a loop itself (loaded on its first call);
- *   - `withoutBearers`, the environment a program with credentials of its own (git, gh) runs with, loaded
- *     on its first call;
  *   - `build()`, which compiles a distribution (src/build.ts), loaded on its
  *     first call so a plugin manifest importing this module stays light on the
  *     completion path.
@@ -151,11 +149,6 @@ export type { BuildOptions, BuildResult, BuildStub } from "./build";
 /** Compile a distribution into one executable (src/build.ts). */
 export async function build(opts: BuildOptions): Promise<BuildResult> {
   return (await import("./build")).build(opts);
-}
-
-/** `env` without any eris or gateway bearer or capability: what a distribution's git or gh child runs with; its code loads on the first call. */
-export async function withoutBearers(env: Readonly<Record<string, string | undefined>>): Promise<Record<string, string | undefined>> {
-  return (await import("./cli/gateway")).withoutBearers(env);
 }
 
 /** `eris doctrine`'s handler, reading `defaults` when a verb's file flag is absent; its code loads on the first call. */
