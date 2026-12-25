@@ -4,6 +4,9 @@
  *
  * Invariants:
  *  - Every evidence file is read and checked before the first upload, so a bad flag sends nothing.
+ *  - Inline evidence (text, files, a review report and its body) passes the secret scan before
+ *    anything is uploaded or posted; a hit refuses the whole receipt, naming the flag and the rule ids,
+ *    never the text.
  *  - An upload the store recorded with other bytes posts no receipt.
  *  - A PASS/AMENDED receipt carries a gzip copy of its artifact (check re-hashes it once the file is
  *    gone), unless the bytes are not UTF-8 text, the secret scan matches, or it encodes past the cap:

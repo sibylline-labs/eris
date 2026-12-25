@@ -10,7 +10,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, setDefaultTimeou
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { gzipSync } from "node:zlib";
-import { type GateReceipt, RUNGS, sha256Hex } from "eris/gates-contract";
+import { formatReviewReport, type GateReceipt, type GateReviewReport, RUNGS, sha256Hex } from "eris/gates-contract";
 import { checkGates, latestListingReceipts } from "../plugins/gate/check";
 import { gateHandler, type GateDeps } from "../plugins/gate/gate";
 import { GateFailure } from "../plugins/gate/failure";
@@ -188,6 +188,17 @@ const artifactFile = () => {
 
 const posts = () => seen.filter((s) => s.method === "POST" && s.path === "/v1/gates/receipts").map((s) => JSON.parse(s.body) as { comment_id: string; receipt: Record<string, unknown>; prose: string });
 
+const report: GateReviewReport = {
+  schema: "review-report@1",
+  target: { repo: "o/r", pr: 1, head_sha: "a".repeat(40), diff_sha256: "b".repeat(64) },
+  surface: "auth",
+  effort: "high",
+  reviewer: { actor: "someone@example.com", model: "m", fresh_context: true, skill: { name: "review", harness_sha: "c".repeat(40), sha256: "d".repeat(64) }, vocabulary: { path: "v.md", sha256: "e".repeat(64) } },
+  author: { actor: "session:y" },
+  classes_checked: ["authz"],
+  findings: [],
+};
+
 describe("record and check round trip", () => {
   // admits: integration: a receipt this build records must read pass in its own check from another directory (the git locator), and a later byte change must read drift; observed at check's row and exit.
   it("records a git artifact with a carried copy, reads it back as pass, then as drift once the file changes", async () => {
@@ -217,6 +228,28 @@ describe("record and check round trip", () => {
     expect(r.code).toBe(3);
     expect(r.err).toContain("slug: gate-artifact-uncommitted");
     expect(posts()).toEqual([]);
+  });
+
+  // admits: boundary-io: evidence text and file bytes come from outside eris and land in a tracker comment; a pasted credential must stop the record before any request, naming the rule and never the text, observed at the block and the request log.
+  it.each(["evidence", "log", "test-run", "e2e", "review-report"])("refuses a secret in --%s before sending anything", async (kind) => {
+    const secret = ["ghp", "Zk3vQ9xW7bN2mR8tY5cL1pD6sF4gH0jKaBcE"].join("_");
+    const value = (text: string) => {
+      if (kind === "evidence") return text;
+      const file = join(home, `${kind}.md`);
+      writeFileSync(file, kind === "review-report" ? formatReviewReport(report, text) : text);
+      return file;
+    };
+    const record = (text: string) => gate(["record", "plan-review", "--issue", ISSUE, "--verdict", "BLOCKING", "--artifact", artifactFile(), `--${kind}`, value(text), ...(kind === "review-report" ? [] : ["--actor", "a@example.com"])]);
+
+    const r = await record(`curl -H 'Authorization: ${secret}'`);
+    expect({ code: r.code, sent: seen.length }).toEqual({ code: 2, sent: 0 });
+    expect(r.err).toContain("slug: gate-secret-detected");
+    expect(r.err).toContain(`--${kind} #1 holds a secret (github-pat)`);
+    expect(r.out + r.err).not.toContain(secret);
+
+    // PAIRED: the same item without the secret is recorded, so the refusal above is the scan's.
+    expect((await record("curl -H 'Authorization: <token>'")).code).toBe(0);
+    expect(posts()).toHaveLength(1);
   });
 
   // admits: boundary-io: a door-signoff carrying an unlock action over a file artifact is unconditionally rejected as stale-head by unlock; record must refuse it before sending, warn on non-unlock file artifacts, and stay quiet on committed git artifacts and non-passing verdicts.
@@ -365,15 +398,6 @@ describe("check statuses", () => {
     scope: `sr:us:mandate:gate:skip?gate=plan-review&work_ref=linear:${ISSUE}`,
     chain_digest: "A".repeat(43),
     attestation: "aa.bb.cc",
-  };
-  const report = {
-    target: { repo: "o/r", pr: 1, head_sha: "a".repeat(40), diff_sha256: "b".repeat(64) },
-    surface: "auth",
-    effort: "high",
-    reviewer: { actor: "someone@example.com", model: "m", fresh_context: true, skill: { name: "review", harness_sha: "c".repeat(40), sha256: "d".repeat(64) }, vocabulary: { path: "v.md", sha256: "e".repeat(64) } },
-    author: { actor: "session:y" },
-    classes_checked: ["authz"],
-    findings: [],
   };
 
   // admits: algorithmic: each receipt shape maps to one status a loop branches on (and exit 0 only for pass/skipped); a wrong branch passes a gate that should block or blocks one that passed, observed at check's row and exit.
