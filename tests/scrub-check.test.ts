@@ -131,6 +131,39 @@ describe("the tree scan", () => {
   });
 });
 
+describe("the history scan", () => {
+  it("reports a leak in a deleted file and in an old commit message, each at its own object", () => {
+    /** When the batched object read loses its place (a multi-byte character, a binary blob, a tree between two blobs), a leak that a later commit deleted passes the gate or is pinned on the wrong file — observed at the CLI's exit and output. */
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "scrub-history-")));
+    try {
+      const git = (...args: string[]) => {
+        const r = Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args], { cwd: dir });
+        if (r.exitCode !== 0) throw new Error(r.stderr.toString());
+        return r.stdout.toString().trim();
+      };
+      const leak = `${"gs" + "://"}bucket/x`;
+      mkdirSync(join(dir, "sub"));
+      writeFileSync(join(dir, "a.txt"), "naïve café — ✓\n");
+      writeFileSync(join(dir, "b.bin"), Buffer.from([0, 10, 255, 10]));
+      writeFileSync(join(dir, "sub", "leak.txt"), `é\n${leak}`);
+      writeFileSync(join(dir, "z.txt"), "");
+      git("init", "-q");
+      git("add", "-A");
+      git("commit", "-q", "-m", "init", "-m", `copied from ${leak}`);
+      const [blob, commit] = [git("rev-parse", "HEAD:sub/leak.txt"), git("rev-parse", "HEAD")];
+      git("rm", "-q", "sub/leak.txt");
+      git("commit", "-q", "-m", "remove it");
+      const r = Bun.spawnSync(["bun", SCRIPT, "--history"], { cwd: dir, env: { ...process.env, ...PINNED } });
+      expect({ rc: r.exitCode, stdout: r.stdout.toString() }).toEqual({
+        rc: 1,
+        stdout: `${blob!.slice(0, 10)}:sub/leak.txt:2: [bucket-path] ${leak}\ncommit ${commit!.slice(0, 10)}:3: [bucket-path] copied from ${leak}\n`,
+      });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("denylistRule", () => {
   const deny = denylistRule(["# a comment", "", "acme", "  zork  "])!;
   const denied = (text: string) => scan("src/a.ts", text, { extra: [deny], extraOnly: true }).length;
