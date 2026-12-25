@@ -832,23 +832,13 @@ describe("eris gate record --review-report --mandate", () => {
     expect(wrongOrg.rc).toBe(3);
     expect(wrongOrg.stderr).toContain("slug: mandate-org-mismatch");
 
-    const handleInEvidence = await run(
-      [
-        "record",
-        "adversarial-review",
-        "--issue",
-        ISSUE,
-        "--review-report",
-        reportPath,
-        "--evidence",
-        `leaked ${HANDLE_ROOT}`,
-        "--mandate",
-        HANDLE_ROOT,
-      ],
+    // The store's own refusal maps to its slug, whatever the client refused before it.
+    const handleInPath = await run(
+      ["record", "adversarial-review", "--issue", ISSUE, "--review-report", reportPath, "--artifact", writeReport(`${HANDLE_ROOT}.md`, makeEndorseReport()), "--mandate", HANDLE_ROOT],
       SESSION_ENV,
     );
-    expect(handleInEvidence.rc).toBe(3);
-    expect(handleInEvidence.stderr).toContain("slug: mandate-handle-in-receipt");
+    expect(handleInPath.rc).toBe(3);
+    expect(handleInPath.stderr).toContain("slug: mandate-handle-in-receipt");
 
     mandateUnavailable = true;
     const down = await run(["record", "adversarial-review", "--issue", ISSUE, "--review-report", reportPath, "--mandate", HANDLE_ROOT], SESSION_ENV);

@@ -127,9 +127,10 @@ provenance, expires_at}], redactions: {count, classes}, overrides: [class]}.
 A decision carries one stamp, --answer or --unfit, and is refused with neither.
 A practice carries --answer (it is never unfit). A prd or conflict takes neither.
 
-Before anything is sent, every field is scanned. A secret (the gitleaks rules)
-refuses the candidate and cannot be overridden. Our redaction classes replace
-what they match with «redacted:<class>» and print a WARN.
+Before anything is sent, every field is scanned. A secret (the gitleaks rules,
+or one of eris's own credentials) refuses the candidate and cannot be
+overridden. Our redaction classes replace what they match with
+«redacted:<class>» and print a WARN.
 
   --title <text>       required, single line <= 80 chars (<= 66 for --kind
                        prd); wrap file names, domains and dotted identifiers

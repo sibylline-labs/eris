@@ -15,7 +15,7 @@
  * client's — deriving from unredacted text would guarantee a mismatch on
  * every report.
  *
- * THIRTEEN CLASSES, applied in a fixed pipeline order, most-specific first.
+ * NINETEEN CLASSES, applied in a fixed pipeline order, most-specific first.
  * Order is load-bearing for four reasons:
  *
  *   1. A JSON-embedded GCP private key ("private_key":"-----BEGIN...") is
@@ -30,13 +30,14 @@
  *      Running auth-header first means the marker is in place before
  *      `assignment`'s pass ever sees that text, so it is classified once, as
  *      the more specific class.
- *   3. `sib-token` and `sibdc-code` run right after `jwt`, before `aws-key`,
- *      `github-token` and `sk-key`. A token's base64url secret can itself contain `-sk-`
+ *   3. The credentials eris is handed (`ERIS_CREDENTIALS`, `sib-token` first)
+ *      run right after `jwt`, before `aws-key`, `github-token` and `sk-key`. A
+ *      token's base64url secret can itself contain `-sk-`
  *      (where `\bsk-` holds after the `-`) or `ghp_…`, so any of those classes
  *      running first would replace only the embedded run and leave
  *      `sib_<orgId>_<head>` in plaintext. It also runs before `assignment`, so
  *      `ERIS_TOKEN=sib_…` is classified once, as the more specific class.
- *   4. `aws-key`'s key-id regex runs twice: right after `sibdc-code`, and
+ *   4. `aws-key`'s key-id regex runs twice: right after those credentials, and
  *      again after `conn-string`, just before `assignment`. A marker is
  *      non-word on both sides and carries a `:`, and a pass that runs after
  *      another one meets that pass's markers. Each single position breaks
@@ -262,13 +263,21 @@ export interface RedactionResult {
  *  `RedactionClass` vocabulary and for what a fresh `counts` record looks
  *  like. A caller that takes a class from outside (an override flag) parses
  *  it against this tuple. */
-export declare const REDACTION_CLASSES: readonly ["pem", "jwt", "sib-token", "sibdc-code", "aws-key", "github-token", "slack-token", "google-api-key", "sk-key", "auth-header", "gcp-private-key", "conn-string", "assignment"];
+export declare const REDACTION_CLASSES: readonly ["pem", "jwt", "sib-token", "sibdc-code", "oly-token", "mandate-handle", "bus-lease", "oauth-refresh", "oauth-code", "mandate-claim", "aws-key", "github-token", "slack-token", "google-api-key", "sk-key", "auth-header", "gcp-private-key", "conn-string", "assignment"];
 export type RedactionClass = (typeof REDACTION_CLASSES)[number];
 /** Options for `redact`. `skip` names classes the pass does not apply: their
  *  text stays as written, and a later class may still match it. */
 export interface RedactOptions {
     skip?: ReadonlySet<RedactionClass>;
 }
+export interface ErisCredential {
+    readonly cls: RedactionClass;
+    /** What every credential of this format starts with, in its one spelling. */
+    readonly prefix: string;
+    /** The regex source of one whole credential, prefix included. */
+    readonly source: string;
+}
+export declare const ERIS_CREDENTIALS: readonly ErisCredential[];
 /**
  * Redact secret material from a single string. Pure, synchronous, no I/O.
  *

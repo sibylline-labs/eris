@@ -72,6 +72,13 @@ const ALL_CLASSES: RedactionClass[] = [
   "pem",
   "jwt",
   "sib-token",
+  "sibdc-code",
+  "oly-token",
+  "mandate-handle",
+  "bus-lease",
+  "oauth-refresh",
+  "oauth-code",
+  "mandate-claim",
   "aws-key",
   "github-token",
   "slack-token",
@@ -184,6 +191,31 @@ describe("redact() — positive corpus, one class each", () => {
         expect(result.counts["sibdc-code"], label).toBe(1);
         assertZeroExcept(result, "sibdc-code");
       }
+    }
+  });
+
+  it("when a mandate, lease, OAuth or older login credential is pasted, the whole of it is redacted under its own class", () => {
+    // Each has the login token's shape under another prefix, but the claim token carries no id. A
+    // secret can embed `-sk-` or `ghp_` (file header, reason 3), and text glued on is left to the
+    // later passes, as for `sib_`.
+    const formats: Array<[RedactionClass, (secret: string) => string]> = [
+      ["oly-token", (x) => ["oly", SIB_ULID, x].join("_")],
+      ["mandate-handle", (x) => ["mnd", SIB_ULID, x].join("_")],
+      ["bus-lease", (x) => ["obl", SIB_ULID, x].join("_")],
+      ["oauth-refresh", (x) => ["sor", SIB_ULID, x].join("_")],
+      ["oauth-code", (x) => ["soc", SIB_ULID, x].join("_")],
+      ["mandate-claim", (x) => ["mct", x].join("_")],
+    ];
+    for (const [cls, make] of formats) {
+      for (const secret of [SIB_SECRET, "aaaaaaaa" + "-sk" + "-" + "B".repeat(31), "abc" + GH_TOKEN]) {
+        const result = redact(`ran with ${make(secret)} and ERIS_X_TOKEN=${make(secret)}`);
+        expect(result.text, cls).toBe(`ran with «redacted:${cls}» and ERIS_X_TOKEN=«redacted:${cls}»`);
+        expect(result.counts[cls], cls).toBe(2);
+        assertZeroExcept(result, cls);
+        expect(redact(result.text).total, cls).toBe(0);
+      }
+      const glued = redact(`${make(SIB_SECRET)}PASSWORD=hunter2-super-secret`);
+      expect(glued.text, cls).toBe(`«redacted:${cls}»PASSWORD=«redacted:assignment»`);
     }
   });
 

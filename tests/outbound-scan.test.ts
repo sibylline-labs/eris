@@ -11,6 +11,19 @@ import { translate } from "../scripts/vendor-gitleaks";
 
 const fill = (n: number, alphabet: string) => alphabet.repeat(Math.ceil(n / alphabet.length)).slice(0, n);
 export const GHP = ["ghp", "Zq8Lr2Vm5Nx7Pk1Ws4Ty6Hb9Jd3Gf0Ca8Ee2"].join("_");
+const ORG = "01HZX3K5Q8W2N4R6T8V0Y2B4D6";
+const TAIL43 = "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-_AbCdE";
+/** One of each credential eris is handed, by the class that names it: `<prefix>_<id>_<43>`, but the claim token carries no id. */
+const OWN: Record<string, string> = {
+  "sib-token": ["sib", ORG, TAIL43].join("_"),
+  "sibdc-code": ["sibdc", "BCDFGHJK", TAIL43].join("_"),
+  "oly-token": ["oly", ORG, TAIL43].join("_"),
+  "mandate-handle": ["mnd", ORG, TAIL43].join("_"),
+  "mandate-claim": ["mct", TAIL43].join("_"),
+  "bus-lease": ["obl", ORG, TAIL43].join("_"),
+  "oauth-refresh": ["sor", ORG, TAIL43].join("_"),
+  "oauth-code": ["soc", ORG, TAIL43].join("_"),
+};
 const SECRETS: Record<string, string> = {
   "github-pat": GHP,
   "github-fine-grained-pat": ["github", "pat", `11ABCDEFG0${fill(72, "Zq8Lr2Vm5N")}`].join("_"),
@@ -58,14 +71,25 @@ describe("the secret scan (escape catalogue)", () => {
     expect(scanSecrets({ f: `${secret} ` }).map((h) => h.rule)).toContain("digitalocean-refresh-token");
   });
 
-  it("flags none of: prose about keys, a redaction marker, a PR URL, a commit SHA, our own sib_ token", () => {
+  it("finds each credential eris is handed, whatever text surrounds it", () => {
+    /** When a format is missing from the list the scan reads, or a boundary shields it, a pasted eris credential reaches a tracker comment; observed at the one rule each fires. The repeated alphabet in the secret also proves the vendored allowlist's stopwords do not exempt it. */
+    for (const [rule, secret] of Object.entries(OWN)) {
+      for (const text of [secret, `we ran it with ${secret} today`, `\`${secret}\``, `_${secret}_`, `x${secret}/tail`, `https://x.test/p?t=${secret}`, secret.replace(ORG, ORG.toLowerCase())]) {
+        expect({ rule, text, hits: scanStrings({ body: [text] }) }).toEqual({ rule, text, hits: [{ field: "body.0", rule }] });
+      }
+    }
+  });
+
+  it("flags none of: prose about keys, a redaction marker, a PR URL, a commit SHA, a credential format named or cut short", () => {
     /** When ordinary decision text trips a rule nothing can override, a candidate can never be submitted; observed at the hits for each. */
-    const sib = ["sib", "01HZX3K5Q8W2N4R6T8V0Y2B4D6", "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-_AbCdE"].join("_");
     for (const text of [
       "rotate the api key and the token when the secret leaks",
       "«redacted:github-token»",
       "https://github.com/o/r/pull/21 at b5cf3ba0b86f4520dea57c80a137c1928005b753",
-      `ERIS_TOKEN=${sib}`,
+      ...Object.values(OWN).flatMap((secret) => {
+        const prefix = secret.slice(0, secret.indexOf("_") + 1);
+        return [`\`${prefix}\` tokens`, `${prefix}<org>_<secret>`, `${prefix}service_token_rotation_policy`, `${prefix}${ORG} only`, secret.slice(0, -1)];
+      }),
     ]) {
       expect({ text, hits: scanSecrets({ f: text }) }).toEqual({ text, hits: [] });
     }
@@ -81,23 +105,24 @@ describe("prepareOutbound", () => {
   it("refuses a secret before any redaction runs, whichever classes are allowed", () => {
     /** When an override reaches the secret scan, `--allow-redaction` sends a gitleaks-shaped token; observed with every class allowed. */
     expect(prepareOutbound({ statement: `x ${GHP}` }, new Set(REDACTION_CLASSES))).toEqual({ kind: "secret", hits: [{ field: "statement", rule: "github-pat" }] });
+    expect(prepareOutbound({ statement: `x ${OWN["mandate-handle"]}` }, new Set(REDACTION_CLASSES))).toEqual({ kind: "secret", hits: [{ field: "statement", rule: "mandate-handle" }] });
   });
 
   it("redacts our classes, and leaves an allowed class's text as written, reporting it as an override", () => {
     /** When an allowed class is still redacted the override is dead; when it is not reported, no vendor yak is filed for it. Observed at the fields and the override list. */
-    const sib = ["sib", "01HZX3K5Q8W2N4R6T8V0Y2B4D6", "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-_AbCdE"].join("_");
-    const fields = { title: "t", statement: `token ${sib}`, project: undefined };
+    const conn = ["postgres://app", "hunter2-example@db.example.com"].join(":");
+    const fields = { title: "t", statement: `at ${conn}`, project: undefined };
     expect(prepareOutbound(fields)).toEqual({
       kind: "clean",
-      fields: { title: "t", statement: "token «redacted:sib-token»", project: undefined },
-      redactions: { count: 1, classes: ["sib-token"] },
+      fields: { title: "t", statement: "at «redacted:conn-string»", project: undefined },
+      redactions: { count: 1, classes: ["conn-string"] },
       overrides: [],
     });
-    expect(prepareOutbound(fields, new Set(["sib-token"] as const))).toEqual({
+    expect(prepareOutbound(fields, new Set(["conn-string"] as const))).toEqual({
       kind: "clean",
       fields,
       redactions: { count: 0, classes: [] },
-      overrides: [{ class: "sib-token", field: "statement", count: 1 }],
+      overrides: [{ class: "conn-string", field: "statement", count: 1 }],
     });
   });
 });

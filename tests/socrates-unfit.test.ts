@@ -243,15 +243,15 @@ describe("eris socrates submit --unfit", () => {
 
   // admits: our redaction classes skip the hypothesis and evidence, so a token the other fields would have scrubbed reaches the endpoint; observed at the body the endpoint received and the WARN.
   it("redacts the hypothesis and evidence the way it redacts the other fields", async () => {
-    const sib = ["sib", "01HZX3K5Q8W2N4R6T8V0Y2B4D6", "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-_AbCdE"].join("_");
-    const file = fake.file("sib.json", JSON.stringify([ev(0, { content: `ERIS_TOKEN=${sib}` })]));
-    const r = await fake.drive(["submit", ...CANDIDATE, "--unfit", "--hypothesis", `ERIS_TOKEN=${sib}`, "--evidence-file", file]);
+    const conn = ["postgres://app", "hunter2-example@db.example.com"].join(":");
+    const file = fake.file("conn.json", JSON.stringify([ev(0, { content: `DATABASE_URL=${conn}` })]));
+    const r = await fake.drive(["submit", ...CANDIDATE, "--unfit", "--hypothesis", `DATABASE_URL=${conn}`, "--evidence-file", file]);
     expect(r.rc).toBe(0);
     expect(r.stderr).toContain("socrates-redacted");
     expect(r.stderr).toContain("2 redacted before sending");
     const unfit = sent().unfit as { hypothesis: string; evidence: { content: string }[] };
-    expect(unfit.hypothesis).toBe("ERIS_TOKEN=«redacted:sib-token»");
-    expect(unfit.evidence[0]!.content).toBe("ERIS_TOKEN=«redacted:sib-token»");
+    expect(unfit.hypothesis).toBe("DATABASE_URL=«redacted:conn-string»");
+    expect(unfit.evidence[0]!.content).toBe("DATABASE_URL=«redacted:conn-string»");
   });
 
   // admits: a server that does not know `unfit` strips it, answers a plain receipt and eris prints success for a candidate filed without its hypothesis; observed at the slug and exit code, with nothing on stdout, after the one POST.

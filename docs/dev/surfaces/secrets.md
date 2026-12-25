@@ -48,7 +48,7 @@ length) shorter than the real secret, so the match ends mid-secret.
 in plaintext. That is worse than no redaction because the output looks handled. The
 bound is an input property the author does not control: the evidence field runs to
 20,000 chars, and issuers lengthen secrets. Widening is right only where the issuer's
-length is not fixed: `sib_` secrets are exactly 43 characters, so `SIB_TOKEN_RE` pins 43
+length is not fixed: the secrets in `ERIS_CREDENTIALS` are exactly 43 characters, so each pattern pins 43
 and leaves anything glued on to the later passes (S1).
 
 **Concrete fingerprint:** `«redacted:assignment»` directly followed by the rest of a

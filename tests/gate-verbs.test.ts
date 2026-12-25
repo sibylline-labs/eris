@@ -252,6 +252,31 @@ describe("record and check round trip", () => {
     expect(posts()).toHaveLength(1);
   });
 
+  // admits: boundary-io: --authorized and --reason are operator text that lands in the same receipt and comment as the evidence; a pasted credential must stop the write before any request, and before an error that quotes the grant, naming the flag and rule and never the text, observed at the block and the request log.
+  it.each([
+    ["record", "--authorized", (x: string) => `Pat asked: run it with ${x}`],
+    ["skip", "--authorized", (x: string) => `Pat asked: run it with ${x}`],
+    ["skip", "--authorized", (x: string) => `doctrine:${x}`],
+    ["skip", "--authorized", (x: string) => `repo:${x}`],
+    ["skip", "--reason", (x: string) => `the store refused ${x}`],
+  ])("refuses a secret in %s %s before sending or quoting anything", async (verb, flag, text) => {
+    const handle = ["mnd", ORG, "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-_AbCdE"].join("_");
+    const run = (value: string) => {
+      const given: Record<string, string> = { "--authorized": "Pat asked: skip it", ...(verb === "skip" ? { "--reason": "not needed on this change" } : { "--verdict": "PASS" }), [flag]: value };
+      return gate([verb, "plan-review", "--issue", ISSUE, "--artifact", artifactFile(), "--actor", "a@example.com", ...Object.entries(given).flat()]);
+    };
+
+    const r = await run(text(handle));
+    expect({ code: r.code, sent: seen.length }).toEqual({ code: 2, sent: 0 });
+    expect(r.err).toContain("slug: gate-secret-detected");
+    expect(r.err).toContain(`${flag} holds a secret (mandate-handle)`);
+    expect(r.out + r.err).not.toContain(handle);
+
+    // PAIRED: the format named, not pasted, is recorded, so the refusal above is the scan's.
+    expect((await run("Pat asked: reject bare `mnd_` handles")).code).toBe(0);
+    expect(posts()).toHaveLength(1);
+  });
+
   // admits: boundary-io: a door-signoff carrying an unlock action over a file artifact is unconditionally rejected as stale-head by unlock; record must refuse it before sending, warn on non-unlock file artifacts, and stay quiet on committed git artifacts and non-passing verdicts.
   it("refuses unlock door-signoff on a file artifact, warns on non-unlock file artifacts, and accepts committed git artifacts", async () => {
     const outside = artifactFile();

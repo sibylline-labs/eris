@@ -117,12 +117,12 @@ describe("eris socrates submit --fragment", () => {
 
   // admits: our redaction classes skip a fragment, so a token the other fields would have scrubbed reaches the endpoint; observed at the fragment body the endpoint received and the WARN.
   it("redacts a fragment the way it redacts the other fields", async () => {
-    commitFile("deploy.sh", `ERIS_TOKEN=${TOKEN}\n`);
+    commitFile("deploy.sh", `DATABASE_URL=${["postgres://app", "hunter2-example@db.example.com"].join(":")}\n`);
     const r = await drive(["submit", ...CANDIDATE, ...answers(), "--fragment", "deploy.sh#L1"]);
     expect(r.rc).toBe(0);
     expect(r.stderr).toContain("socrates-redacted");
     const posted = calls.find((c) => c.path === "/v1/socrates/evidence")!.body as { content: string };
-    expect(posted.content).toBe("ERIS_TOKEN=«redacted:sib-token»");
+    expect(posted.content).toBe("DATABASE_URL=«redacted:conn-string»");
   });
 
   // admits: the unfit path drops the fragment, slices the wrong lines, names a provenance that is not the commit the text came from, or posts it separately where the filing cannot list it; observed at the exact body sent and the requests made.

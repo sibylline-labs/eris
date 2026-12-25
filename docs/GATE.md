@@ -52,7 +52,7 @@ file, and appends one `gate-receipt@v2` record. stdout is the new comment's id, 
   frontmatter with no `verdict` key plus prose body, strictly validated before anything is sent,
   stored with its canonical sha256, and rendered with a findings summary and prose preview),
   `--screenshot`, `--video` (up to 25 MiB, uploaded; `check` re-reads the stored asset's digest).
-  Everything carried inline passes the secret scan first: a match refuses the record
+  Everything carried inline, `--authorized` and `--reason` pass the secret scan first: a match refuses the record
   ([`gate-secret-detected`](ERRORS.md#gate-secret-detected), exit 2) and names the rule, never the text.
 - `--artifact <path>` is required for a plain `record`. With `--review-report`, `--artifact` defaults to the first report file, `--actor` is refused ([`gate-actor-override`](ERRORS.md#gate-actor-override), exit 3, before any network call: the recording actor is bound to the runtime session or local user), and `--verdict` may be
   omitted: `record` derives `PASS` or `BLOCKING` from the report's findings, reviewer independence,
