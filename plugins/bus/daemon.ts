@@ -84,6 +84,9 @@
  *    sweep, before storing an inbound channel frame, and on hub open (never attached). A Claude
  *    Code hook bind records no PID and is never pruned this way: a parked Claude session must stay
  *    attached to be woken.
+ *  - The hub drops a closed socket's sessions only when no other socket of this machine is open, and a
+ *    handover or a half-open socket overlaps two. So every dropped session is detached explicitly
+ *    (`detachOnHub`), and again on each hub open until a roster no longer lists it.
  *  - A hook bind with nothing to wake it for (no PID, no channel pattern, no agent/repo/issue/lane/caller
  *    identity, no unhandled wake frame, no push connection) is a one-off `claude -p` session: it is pruned
  *    and detached the same way once idle `ONEOFF_IDLE_MS` (on the sweep, at daemon start and on hub open,
@@ -840,10 +843,20 @@ function run(options: StartBusOptions, paths: BusPaths, lock: DirLockHandle): Bu
     let hubTracksActivity = false;
     // When each session's local `channel_ack` last re-sent its attach, in ms; cleared on each hub open.
     const touchResentAt = new Map<string, number>();
+    // Sessions dropped here that the hub may still list. The hub keeps a closed socket's rows while another socket
+    // of this machine is open, so a detach not sent, or lost with its socket, is sent again on each hub open until a roster shows the row gone.
+    const detaching = new Set<string>();
+    /** Detach a dropped session from the hub: now when the socket is open, and again on each open until it is confirmed. */
+    const detachOnHub = (session: string): void => {
+      detaching.add(session);
+      hub.send({ t: "session_detach", session });
+    };
     /** Send `binding`'s attach on the live hub socket, stamped with its activity when the hub tracks it; false when no socket is open or its session is paused or away. */
-    const sendAttach = (binding: ChannelBinding): boolean =>
-      sync.attachable(binding.attach.session) &&
-      hub.send(hubTracksActivity && binding.lastActiveAt !== null ? { ...binding.attach, last_active_at: binding.lastActiveAt } : binding.attach);
+    const sendAttach = (binding: ChannelBinding): boolean => {
+      detaching.delete(binding.attach.session);
+      if (!sync.attachable(binding.attach.session)) return false;
+      return hub.send(hubTracksActivity && binding.lastActiveAt !== null ? { ...binding.attach, last_active_at: binding.lastActiveAt } : binding.attach);
+    };
     /** Attach `binding` on the live hub socket, then subscribe its patterns; a closed socket re-sends on its next open. */
     const attachOnHub = (binding: ChannelBinding): void => {
       if (!sendAttach(binding)) return;
@@ -908,7 +921,7 @@ function run(options: StartBusOptions, paths: BusPaths, lock: DirLockHandle): Bu
       return Result.isSuccess(decoded) && decoded.success.t === "session_attach" ? (decoded.success as BusChannelClientFrame & ChannelAttach) : null;
     };
     /** Drop a live binding whose recorded push PID no longer runs (leaving paused/away sessions alone). */
-    const pruneDeadBinding = (binding: ChannelBinding, opts: { readonly detachFromHub: boolean; readonly requireDisconnected: boolean }): boolean => {
+    const pruneDeadBinding = (binding: ChannelBinding, opts: { readonly requireDisconnected: boolean }): boolean => {
       const session = binding.attach.session;
       if (binding.pid === null || (opts.requireDisconnected && pushConnOf(session) !== null) || isAlive(binding.pid) || !sync.attachable(session)) {
         return false;
@@ -916,7 +929,7 @@ function run(options: StartBusOptions, paths: BusPaths, lock: DirLockHandle): Bu
       store.dropChannelBinding(session);
       pushTargets.delete(session);
       touchResentAt.delete(session);
-      if (opts.detachFromHub) hub.send({ t: "session_detach", session });
+      detachOnHub(session);
       log.info("bus.channel_pruned", { session, pid: binding.pid });
       return true;
     };
@@ -927,7 +940,7 @@ function run(options: StartBusOptions, paths: BusPaths, lock: DirLockHandle): Bu
      * `oneOffIdleMs`. A one-off `claude -p` session binds once and never again; a parked interactive one
      * re-binds on its next prompt, and one that subscribed (or registered an identity) is never touched.
      */
-    const pruneIdleOneOff = (binding: ChannelBinding, detachFromHub: boolean): boolean => {
+    const pruneIdleOneOff = (binding: ChannelBinding): boolean => {
       const session = binding.attach.session;
       if (binding.pid !== null || binding.attach.runtime !== "claude-code" || binding.patterns.length > 0) return false;
       if (IDENTITY_FIELDS.some((field) => binding.attach[field] !== undefined)) return false;
@@ -937,17 +950,17 @@ function run(options: StartBusOptions, paths: BusPaths, lock: DirLockHandle): Bu
       store.dropChannelBinding(session);
       pushTargets.delete(session);
       touchResentAt.delete(session);
-      if (detachFromHub) hub.send({ t: "session_detach", session });
+      detachOnHub(session);
       log.info("bus.channel_pruned", { session, pid: null, reason: "idle_oneoff" });
       return true;
     };
     /** Prune every disconnected dead-PID channel binding, optionally narrowed to `pid`; with no `pid`, idle one-off hook bindings too. */
-    const pruneDeadChannels = (detachFromHub: boolean, pid?: number): number => {
+    const pruneDeadChannels = (pid?: number): number => {
       let prunedCount = 0;
       for (const binding of store.channelBindings(channelSince())) {
         if (pid !== undefined && binding.pid !== pid) continue;
-        if (pruneDeadBinding(binding, { detachFromHub, requireDisconnected: true })) prunedCount += 1;
-        else if (pid === undefined && pruneIdleOneOff(binding, detachFromHub)) prunedCount += 1;
+        if (pruneDeadBinding(binding, { requireDisconnected: true })) prunedCount += 1;
+        else if (pid === undefined && pruneIdleOneOff(binding)) prunedCount += 1;
       }
       return prunedCount;
     };
@@ -974,7 +987,7 @@ function run(options: StartBusOptions, paths: BusPaths, lock: DirLockHandle): Bu
         closeRechecks.delete(pid);
         if (stopped || handingOver) return;
         try {
-          pruneDeadChannels(true, pid);
+          pruneDeadChannels(pid);
         } catch (err) {
           log.error("bus.store_failed", { error: errorName(err) });
         }
@@ -987,7 +1000,7 @@ function run(options: StartBusOptions, paths: BusPaths, lock: DirLockHandle): Bu
       const binding = liveBinding(frame.session);
       const state = sync.state(frame.session);
       if (binding === null || state === "away") return;
-      if (pruneDeadBinding(binding, { detachFromHub: true, requireDisconnected: true })) return;
+      if (pruneDeadBinding(binding, { requireDisconnected: true })) return;
       const { inserted } = store.insertChannelFrame(frame, clock().toISOString());
       if (!inserted) return;
       log.info("bus.channel_frame", { session: frame.session, c_seq: frame.c_seq, delivery: frame.message.delivery });
@@ -1005,7 +1018,7 @@ function run(options: StartBusOptions, paths: BusPaths, lock: DirLockHandle): Bu
       for (const session of store.expireChannel(channelSince())) {
         pushTargets.delete(session);
         touchResentAt.delete(session);
-        hub.send({ t: "session_detach", session });
+        detachOnHub(session);
         log.info("bus.channel_expired", { session });
       }
     };
@@ -1474,7 +1487,7 @@ function run(options: StartBusOptions, paths: BusPaths, lock: DirLockHandle): Bu
         if (ref.key !== null) store.orphanSession(ref, clock().toISOString());
         else store.dropSession(ref);
         try {
-          pruneDeadChannels(true, ref.pid);
+          pruneDeadChannels(ref.pid);
           if (hasUnpushedBindingForPid(ref.pid)) scheduleCloseRecheck(ref.pid);
         } catch (err) {
           log.error("bus.store_failed", { error: errorName(err) });
@@ -1546,11 +1559,12 @@ function run(options: StartBusOptions, paths: BusPaths, lock: DirLockHandle): Bu
         touchResentAt.clear();
         sync.opened();
         try {
-          for (const binding of store.channelBindings(channelSince())) {
-            if (pruneDeadBinding(binding, { detachFromHub: false, requireDisconnected: false })) continue;
-            if (pruneIdleOneOff(binding, false)) continue;
-            attachOnHub(binding);
-          }
+          // Detach before attaching: on a full roster a freed slot is what lets a live session in.
+          for (const session of detaching) hub.send({ t: "session_detach", session });
+          const kept = store
+            .channelBindings(channelSince())
+            .filter((binding) => !pruneDeadBinding(binding, { requireDisconnected: false }) && !pruneIdleOneOff(binding));
+          for (const binding of kept) attachOnHub(binding);
         } catch (err) {
           log.error("bus.store_failed", { error: errorName(err) });
         }
@@ -1566,7 +1580,9 @@ function run(options: StartBusOptions, paths: BusPaths, lock: DirLockHandle): Bu
       onSessionHandover: ({ session }) => guarded(undefined, () => sync.onHandover(session)),
       onRoster: ({ sessions }) => {
         roster = { sessions, received_at: clock().toISOString() };
-        guarded(undefined, () => sync.onRoster(new Set(sessions.map((s) => s.session))));
+        const listed = new Set(sessions.map((s) => s.session));
+        for (const session of detaching) if (!listed.has(session)) detaching.delete(session);
+        guarded(undefined, () => sync.onRoster(listed));
         if (hubTracksActivity || !sessions.some((s) => s.last_active_at !== undefined)) return;
         hubTracksActivity = true;
         try {
@@ -1581,7 +1597,7 @@ function run(options: StartBusOptions, paths: BusPaths, lock: DirLockHandle): Bu
     // A wake held or in flight when the last daemon stopped is not lost: re-drive every bound Claude
     // session with an unhandled wake (the waker resumes only a parked one).
     expireChannel();
-    pruneDeadChannels(false);
+    pruneDeadChannels();
     for (const binding of store.channelBindings(channelSince())) {
       const claude = claudeSession(binding);
       if (claude !== null && store.newestWake(claude) !== null) waker.wake(claude);
@@ -1589,7 +1605,7 @@ function run(options: StartBusOptions, paths: BusPaths, lock: DirLockHandle): Bu
     sweepTimer = setInterval(() => {
       if (stopped || handingOver) return;
       try {
-        pruneDeadChannels(true);
+        pruneDeadChannels();
         expireChannel();
       } catch (err) {
         log.error("bus.store_failed", { error: errorName(err) });

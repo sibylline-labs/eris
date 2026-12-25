@@ -38,8 +38,11 @@ export interface MandateGatewayState {
   fail: { status: number; code: string; detail?: string } | null;
   /** Force a raw HTTP response with arbitrary status and body (e.g. JSON `"null"`). */
   rawFailure: { status: number; body: string; contentType?: string } | null;
-  /** Answer with a 307/308 redirect to another host (to verify `redirect: "error"`). */
-  redirectTo: { status: 307 | 308; location: string } | null;
+  /**
+   * Answer with a 307/308 redirect to another host (to verify `redirect: "error"`): on the routes whose
+   * path matches `path`, so a verb's earlier calls are served and its later one is reached, or on every route.
+   */
+  redirectTo: { status: 307 | 308; location: string; path?: RegExp } | null;
   /** Answer with 429 `rate_limited` + `Retry-After: 30`. */
   rateLimited: boolean;
   /** Answer 200 with this raw body instead of `MandateUseGranted`. */
@@ -112,14 +115,14 @@ const problem = (status: number, code: string, headers?: Record<string, string>,
 export function mandateGatewayAnswer(state: MandateGatewayState): (r: Recorded) => Promise<Answer | null> {
   return async (r) => {
     if (state.dropConnection) return null;
-    if (state.redirectTo !== null) {
+    const { path } = pathAndQuery(r);
+    if (state.redirectTo !== null && (state.redirectTo.path?.test(path) ?? true)) {
       return {
         status: state.redirectTo.status,
         body: "",
         headers: { location: state.redirectTo.location },
       };
     }
-    const { path } = pathAndQuery(r);
     if (path !== "/v1/mandates/use") return issueRoutes(state, r, path);
     if (r.method !== "POST") return problem(405, "method_not_allowed");
     if (r.authorization !== `Bearer ${state.token}`) return problem(401, "invalid_token");

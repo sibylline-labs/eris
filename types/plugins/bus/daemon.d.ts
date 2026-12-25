@@ -84,6 +84,9 @@
  *    sweep, before storing an inbound channel frame, and on hub open (never attached). A Claude
  *    Code hook bind records no PID and is never pruned this way: a parked Claude session must stay
  *    attached to be woken.
+ *  - The hub drops a closed socket's sessions only when no other socket of this machine is open, and a
+ *    handover or a half-open socket overlaps two. So every dropped session is detached explicitly
+ *    (`detachOnHub`), and again on each hub open until a roster no longer lists it.
  *  - A hook bind with nothing to wake it for (no PID, no channel pattern, no agent/repo/issue/lane/caller
  *    identity, no unhandled wake frame, no push connection) is a one-off `claude -p` session: it is pruned
  *    and detached the same way once idle `ONEOFF_IDLE_MS` (on the sweep, at daemon start and on hub open,

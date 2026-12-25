@@ -3005,17 +3005,18 @@ Fix: request scopes the service mints, for example
 
 ### mandate-store-forbidden
 
-`eris mandate use`, `request`, `mint`, `revoke`, `inspect` or `list`: the gateway refused the login token (402 or 403): the org is
-not entitled to `mandate`, or the token lacks `mandate:write`. Nothing was spent or
-printed. Exit status 3. Fix: sign in with an entitled org (`eris login`) or use a token
-carrying `mandate:write`. See [MANDATE.md](MANDATE.md).
+`eris mandate use`, `request`, `mint`, `revoke`, `inspect` or `list`: the gateway refused the login token (402 or 403).
+The message names the gateway's code: the org is not entitled to `mandate` (`entitlement_lapsed`),
+the product is not enabled for it (`feature_disabled`), the member has no seat (`no_seat`), or the
+token lacks `mandate:write` (`scope_denied`). Nothing was spent or printed. Exit status 3. Fix: sign
+in with an entitled org (`eris login`) or use a token carrying `mandate:write`. See [MANDATE.md](MANDATE.md).
 
 ### mandate-store-unreachable
 
 `eris mandate use`, `request`, `mint`, `revoke`, `inspect` or `list`: the gateway could not be reached (timeout, network failure,
-or 5xx other than `503 mandate_unavailable`). Exit status 3. Fix: re-run once
-the gateway answers; note a timed-out call may already have spent one use on the
-chain. See [MANDATE.md](MANDATE.md).
+or 5xx other than `503 mandate_unavailable`, such as `flags_unavailable`). Exit status 3.
+Fix: re-run once the gateway answers; note a timed-out call may already have spent one use
+on the chain. See [MANDATE.md](MANDATE.md).
 
 ### mandate-unknown-request
 
