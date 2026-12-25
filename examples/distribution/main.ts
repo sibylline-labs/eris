@@ -13,7 +13,7 @@
  */
 
 import { join } from "node:path";
-import { composeCli, type DistributionIdentity, type ErisPlugin, gatePlugin, HANDLERS, loopPlugin, PLUGINS, pulledTree, REGISTRY, RELEASE_UPDATE, runProgram } from "eris/sdk";
+import { composeCli, type DistributionIdentity, type ErisPlugin, GATE_SUBCOMMAND_ROWS, type GateDefaults, gatePlugin, HANDLERS, launchLoopSession, type LoopDefaults, loopPlugin, PLUGINS, pulledTree, REGISTRY, RELEASE_UPDATE, remediateHandler, runProgram } from "eris/sdk";
 import demo from "./plugins/demo";
 
 /**
@@ -30,9 +30,22 @@ export const IDENTITY: DistributionIdentity = {
 /** The door-class ladder this distribution's `eris gate check` reads with no `--ladder`: U0 stands at the first rung. */
 export const LADDER_FILE = join(import.meta.dir, "assets", "ladder.yaml");
 
-/** The public gate and loop verbs composed from `eris/sdk` alone, the gate reading this distribution's ladder. */
-const gate = gatePlugin({ ladderFile: LADDER_FILE, pulled: pulledTree });
-const loop = loopPlugin();
+/** This distribution's loop defaults: `eris loop` and a remediation round launch on the same ones. */
+const LOOP_DEFAULTS: LoopDefaults = {};
+
+/** The public gate and loop verbs composed from `eris/sdk` alone, the gate reading this distribution's ladder and launching its remediation rounds on this distribution's loop defaults. */
+const GATE_DEFAULTS: GateDefaults = {
+  ladderFile: LADDER_FILE,
+  pulled: pulledTree,
+  subcommands: {
+    remediate: {
+      row: GATE_SUBCOMMAND_ROWS["gate remediate"],
+      run: (args, ctx) => remediateHandler(GATE_DEFAULTS, (c, input, where) => launchLoopSession(c, LOOP_DEFAULTS, input, where), {}, { runtimes: ["claude"] })(args, ctx),
+    },
+  },
+};
+const gate = gatePlugin(GATE_DEFAULTS);
+const loop = loopPlugin(LOOP_DEFAULTS);
 
 export const DISTRIBUTION_PLUGINS: readonly ErisPlugin[] = [...PLUGINS.filter((p) => p.name !== "gate" && p.name !== "loop"), gate, loop, demo];
 

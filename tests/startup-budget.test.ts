@@ -30,13 +30,15 @@ afterAll(() => sb.cleanup());
 describe.skipIf(checkoutOnly("it traces the checkout's own module loads; the binary bundles the same graph"))("what a shell start loads", () => {
   // admits: boundary-io: an eager import of Hera or Effect from a manifest or the SDK loads those packages into every shell start, and only running the start path shows it.
   it.each([
-    [["--version"], "eris "],
-    [["completion", "bash"], "complete "],
-    [["completion", "zsh"], "compdef"],
-  ])("eris %p loads neither Hera nor Effect", async (argv, marker) => {
+    ["src/main.ts", ["--version"], "eris "],
+    ["src/main.ts", ["completion", "bash"], "complete "],
+    ["src/main.ts", ["completion", "zsh"], "compdef"],
+    // A distribution's entry imports `eris/sdk`, so this row holds the SDK's own imports to the same rule.
+    ["examples/distribution/main.ts", ["completion", "bash"], "complete "],
+  ])("%s %p loads neither Hera nor Effect", async (entry, argv, marker) => {
     /** When start-up imports a package only a handler needs, every new shell waits for it: observed as the module the process loads. */
-    const trace = join(sb.dir, `trace-${argv.join("-")}.txt`);
-    const p = Bun.spawn([process.execPath, "--no-env-file", "--config=/dev/null", "--preload", join(REPO, "tests", "helpers", "module-trace.ts"), join(REPO, "src", "main.ts"), ...argv], {
+    const trace = join(sb.dir, `trace-${entry.replaceAll("/", "-")}-${argv.join("-")}.txt`);
+    const p = Bun.spawn([process.execPath, "--no-env-file", "--config=/dev/null", "--preload", join(REPO, "tests", "helpers", "module-trace.ts"), join(REPO, entry), ...argv], {
       cwd: sb.dir,
       env: { PATH: process.env.PATH ?? "", HOME: sb.dir, _ERIS_SHIM_DIR: REPO, ERIS_MODULE_TRACE: trace },
       stdin: "ignore",
@@ -47,8 +49,8 @@ describe.skipIf(checkoutOnly("it traces the checkout's own module loads; the bin
     expect({ status, printed: out.includes(marker), err: status === 0 ? "" : err }).toEqual({ status: 0, printed: true, err: "" });
     const loaded = readFileSync(trace, "utf8").split("\n").filter((line) => line !== "");
     // Guard the instrument: a trace that recorded nothing would pass every assertion below.
-    expect(loaded.some((path) => path.endsWith(join("src", "main.ts")))).toBe(true);
-    process.stderr.write(`eris ${argv.join(" ")}: ${loaded.length} modules loaded\n`);
+    expect(loaded.some((path) => path.endsWith(join(REPO, entry)))).toBe(true);
+    process.stderr.write(`${entry} ${argv.join(" ")}: ${loaded.length} modules loaded\n`);
     expect(loaded.filter((path) => HEAVY.test(path) || GATEWAY.test(path)).map((path) => path.replace(`${REPO}/`, "")).slice(0, 5)).toEqual([]);
   });
 });

@@ -6,9 +6,21 @@
 import { HeraSchema, type HeraSchemaError } from "@sibylline-labs/hera/schema";
 import type * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import { described, explained } from "./explain";
 import { type DoctrinePolicy, LadderClasses, type Rung, RUNGS, U_CLASS_CEILING, type UClass } from "./policy";
 
-export const DoorLadder = Schema.Struct({ ladder: Schema.optionalKey(Schema.String), classes: LadderClasses });
+const ladderLabelExplained = explained({
+  summary: "An optional label naming this ladder file (for example door-ladder@1).",
+  protects: "confusion over which ladder version is in force.",
+  raise: "No effect on gating: the label only names the file.",
+  lower: "No effect on gating: the label only names the file.",
+});
+const ladderDescribed = described("The door-class ladder (the --ladder file): how much human review each class of change gets.");
+
+export const DoorLadder = Schema.Struct({
+  ladder: Schema.optionalKey(Schema.String.annotate(ladderLabelExplained)),
+  classes: LadderClasses,
+}).annotate(ladderDescribed);
 export type DoorLadder = typeof DoorLadder.Type;
 
 /** Synchronously decode `input` against `DoorLadder` through `HeraSchema`. */

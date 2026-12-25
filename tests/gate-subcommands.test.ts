@@ -9,7 +9,7 @@ import { afterAll, afterEach, describe, expect, it, setDefaultTimeout } from "bu
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { classifyClasses, classifyMonotone, EFFORTS, GATE_REVIEW_EFFORTS, sha256Hex, stateOf } from "eris/gates-contract";
+import { classifyClasses, classifyMonotone, DoorLadder, EFFORTS, GATE_REVIEW_EFFORTS, sha256Hex, stateOf, undocumented } from "eris/gates-contract";
 import { GateFailure } from "../plugins/gate/failure";
 import { gateHandler } from "../plugins/gate/gate";
 import { liveGit } from "../plugins/gate/git";
@@ -182,6 +182,11 @@ describe("eris gate schema", () => {
     expect([bad.rc, bad.stdout]).toEqual([1, ""]);
     expect(bad.stderr).toContain("slug: gate-usage");
     expect(reg.requests).toEqual([]);
+  });
+
+  it("explains every field of the ladder file", () => {
+    /** When a ladder field loses its description, 'eris gate schema ladder' prints a bare type and a distribution keeps an annotated copy of the contract: observed on the Schema the verb renders. */
+    expect(undocumented(DoorLadder, "ladder")).toEqual([]);
   });
 });
 
