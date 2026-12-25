@@ -570,7 +570,7 @@ async function runRecord(rows: GateRows, args: string[], ctx: VerbContext, defau
   ctx.stdout.write(`${res.commentId}\n`);
   copyWarn(v, artifact, res);
   const stampNote = res.mandateStamped === true ? `, mandate stamped, record ${res.recordSha256?.slice(0, 12)}` : storedNote(res.recordSha256);
-  ctx.stderr.write(`INFO ✓ recorded ${res.receipt.gate} ${res.receipt.verdict} on ${res.receipt.issue} (artifact sha256 ${res.receipt.artifact.sha256.slice(0, 12)}${stampNote}${linkNote(link, res)})\n`);
+  ctx.stderr.write(`INFO ✓ recorded ${res.receipt.gate} ${res.receipt.verdict} on ${res.receipt.issue} as comment ${res.commentId} (artifact sha256 ${res.receipt.artifact.sha256.slice(0, 12)}${stampNote}${linkNote(link, res)})\n`);
   return 0;
 }
 
@@ -605,7 +605,7 @@ async function runSkip(rows: GateRows, args: string[], ctx: VerbContext, default
   });
   ctx.stdout.write(`${res.commentId}\n`);
   const note = mandate !== undefined ? `mandate stamped, record ${res.recordSha256?.slice(0, 12)}` : `authorized: ${res.receipt.authorized}`;
-  ctx.stderr.write(`INFO ✓ recorded ${res.receipt.gate} SKIPPED on ${res.receipt.issue} (${note}${linkNote(link, res)})\n`);
+  ctx.stderr.write(`INFO ✓ recorded ${res.receipt.gate} SKIPPED on ${res.receipt.issue} as comment ${res.commentId} (${note}${linkNote(link, res)})\n`);
   return 0;
 }
 

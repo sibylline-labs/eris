@@ -207,6 +207,7 @@ describe("record and check round trip", () => {
     expect(rec.code).toBe(0);
     const [post] = posts();
     expect(rec.out).toBe(`${post!.comment_id}\n`);
+    expect(rec.err).toContain(`as comment ${post!.comment_id} (`);
     expect(post!.receipt.artifact).toMatchObject({ _tag: "git", repo: "o/r", ref: "main", path: "plan.md", sha256: sha256Hex("# plan\n"), copy: { encoding: "gzip+base64" } });
     expect(post!.prose).toBe("");
 
@@ -963,6 +964,25 @@ describe("evidence shapes: merged is not live", () => {
     const both = await gate(["check", "--issue", ISSUE, "--gates", "final-gates"]);
     expect(rows(both.out)).toContain("zero-downtime\tpass\tPASS");
     expect(rows(both.out)).toContain("@floor\tpass\tU2");
+  });
+
+  // admits: integration: an enforcement word closing a sentence ('atomic.', 'atomic;') read as a different word and failed a floor whose evidence named it; a word that merely starts with one ('atomically') must still fail; observed at the zero-downtime row and its gap line.
+  it("reads an enforcement word closed by sentence punctuation, and still refuses a longer word", async () => {
+    put(passing("final-gates", [], { user_impact: "U2" }));
+    put(passing("revert-path"));
+    put(passing("e2e"));
+    const skew = ["skew old->new: old caller to new callee, 200", "skew new->old: new caller to old callee refused"];
+    for (const word of ["atomic. one deploy unit", "atomic; one deploy unit", "Fallback!", "preflight, then deploy"]) {
+      put(passing("zero-downtime", [...skew, `enforced-by: ${word}`]));
+      const ok = await gate(["check", "--issue", ISSUE, "--gates", "final-gates"]);
+      expect(rows(ok.out)).toContain("zero-downtime\tpass\tPASS");
+    }
+    for (const word of ["atomically", "atomic.x", "preflights."]) {
+      put(passing("zero-downtime", [...skew, `enforced-by: ${word}`]));
+      const bad = await gate(["check", "--issue", ISSUE, "--gates", "final-gates"]);
+      expect(rows(bad.out)).toContain("zero-downtime\tincomplete\tPASS");
+      expect(bad.err).toContain("names none of preflight, fallback, atomic");
+    }
   });
 
   // admits: integration: an undeployed ingress has no real delivery to record, so a floor that owes first-contact (or holds a rejected one against its own fix) can never pass before merge; observed at the first-contact and @floor rows and exit code.
