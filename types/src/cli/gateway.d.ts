@@ -174,7 +174,7 @@ export declare function httpAnswer(ask: HttpAsk): Promise<HttpAnswer>;
 export declare function jsonOf(text: string): unknown;
 /** `env` without a capability its holder alone may spend: what a process that outlives or serves another session gets. */
 export declare function withoutCapabilities(env: Env): Record<string, string | undefined>;
-/** `env` without any eris or gateway bearer: what a program with credentials of its own (git, gh, opencode) runs with. */
+/** `env` without any eris, gateway, or opencode bearer/secret: what a program with credentials of its own (git, gh, opencode) runs with. */
 export declare function withoutBearers(env: Env): Record<string, string | undefined>;
 /** Minimal allowlisted env for launching a desktop browser (`open` / `xdg-open`): never inherits tokens or secrets. */
 export declare function browserEnv(env: Env): Record<string, string>;

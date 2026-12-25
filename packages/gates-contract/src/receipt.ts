@@ -219,13 +219,63 @@ export const GateInlineEvidence = Schema.Struct({
 });
 export type GateInlineEvidence = typeof GateInlineEvidence.Type;
 
+/** The host every stored asset URL names; the store refuses any other, and so does this client. */
+export const GATES_ASSET_HOST = ["uploads", "linear", "app"].join(".");
+
+const ASSET_URL_MAX_LENGTH = 4096;
+const ASSET_URL_CONTROL_RE = /[\u0000-\u001f\u007f-\u009f\p{Cc}\p{Cf}\u034F]/u;
+
+/**
+ * Parse and canonicalize a stored media asset URL: strictly `https://` on exact ASCII
+ * `GATES_ASSET_HOST`, with no port (including explicit `:443` or empty `:`), no embedded or empty
+ * userinfo, no fragment, no IDNA/fullwidth homoglyphs, no raw control/format characters, no
+ * whitespace, and no backslashes. Returns canonical `parsed.href`, or `null` when invalid.
+ */
+export function canonicalAssetUrl(raw: string): string | null {
+  if (typeof raw !== "string" || raw.length === 0 || raw.length > ASSET_URL_MAX_LENGTH) return null;
+  if (ASSET_URL_CONTROL_RE.test(raw) || /\s/.test(raw)) return null;
+  if (raw.includes("\\") || raw.includes("#") || !/^https:\/\/[^/\\]/i.test(raw)) return null;
+  const rest = raw.slice("https://".length);
+  const authEnd = rest.search(/[/?#]/);
+  const rawAuthority = authEnd === -1 ? rest : rest.slice(0, authEnd);
+  if (rawAuthority.toLowerCase() !== GATES_ASSET_HOST) return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    return null;
+  }
+  if (
+    parsed.protocol !== "https:" ||
+    parsed.hostname !== GATES_ASSET_HOST ||
+    parsed.port !== "" ||
+    parsed.username !== "" ||
+    parsed.password !== "" ||
+    parsed.hash !== ""
+  ) {
+    return null;
+  }
+  return parsed.href;
+}
+
+/** True for a validated `https://` URL on exact `GATES_ASSET_HOST`, with no userinfo, port, fragment, backslashes, whitespace, or control/format characters. */
+export function onAssetHost(raw: string): boolean {
+  return canonicalAssetUrl(raw) !== null;
+}
+
+const AssetUrl = Schema.String.check(
+  Schema.makeFilter(onAssetHost, {
+    expected: `an https URL on ${GATES_ASSET_HOST} with no userinfo, port, fragment, backslashes, whitespace, or control characters`,
+  }),
+);
+
 export const GateMediaEvidence = Schema.Struct({
   kind: Schema.Literals(GATE_MEDIA_KINDS),
   name: Schema.String,
   content_type: Schema.String,
   bytes: Schema.Number,
   sha256: Sha256Hex,
-  asset_url: Schema.String,
+  asset_url: AssetUrl,
 });
 export type GateMediaEvidence = typeof GateMediaEvidence.Type;
 

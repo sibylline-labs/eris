@@ -62,6 +62,8 @@ export interface LoginDeps {
     /** Run after the token is written and the success line printed; its outcome never changes the exit. */
     afterLogin?: (ctx: VerbContext) => Promise<void>;
 }
+/** True when `text` (raw, control/format-stripped, percent-decoded, or alphanumeric-compacted case-insensitively) carries a credential prefix or echoes any live secret or 10-char window of its secret body. */
+export declare function containsSecretEcho(text: string, liveSecrets: readonly string[]): boolean;
 /**
  * Parse and validate an RFC 8628 verification URI (`verification_uri` or `verification_uri_complete`):
  * permits `https:` (or `http:` on `localhost`, `127.0.0.1`, or `[::1]` only) with no control chars,
