@@ -12,11 +12,20 @@
  *    keeps its stored value; `null` clears a nullable id. The server merges the
  *    patch over the stored config and refuses (422) a merge without a team, so
  *    an org's first patch carries `team_id`.
+ *  - A map or an object in a patch replaces the stored one whole, so a client
+ *    that changes one entry sends the others too.
  *  - Every id is a Linear id, a UUID. No field holds a secret.
  */
 import * as Schema from "effect/Schema";
 /** A Linear id: they are UUIDs. */
 export declare const LinearId: Schema.String;
+/** Where an org files the reports other orgs send it. `null` for the project or state is the team's default. */
+export declare const YakVendorDestination: Schema.Struct<{
+    readonly team_id: Schema.String;
+    readonly project_id: Schema.NullOr<Schema.String>;
+    readonly state_id: Schema.NullOr<Schema.String>;
+}>;
+export type YakVendorDestination = typeof YakVendorDestination.Type;
 /** The keys of an org's yak config a client sets. */
 export declare const YakConfigPatch: Schema.Struct<{
     readonly team_id: Schema.optionalKey<Schema.String>;
@@ -25,10 +34,21 @@ export declare const YakConfigPatch: Schema.Struct<{
     readonly label_ids: Schema.optionalKey<Schema.$Array<Schema.String>>;
     readonly auto_route_projects: Schema.optionalKey<Schema.Boolean>;
     readonly component_label_group_id: Schema.optionalKey<Schema.NullOr<Schema.String>>;
+    readonly verb_label_ids: Schema.optionalKey<Schema.$Record<Schema.Literals<readonly ["issue", "suggest", "fatal"]>, Schema.optionalKey<Schema.String>>>;
+    readonly new_issue_cap: Schema.optionalKey<Schema.Int>;
+    readonly new_issue_window_minutes: Schema.optionalKey<Schema.Int>;
+    readonly comments_per_cluster_cap: Schema.optionalKey<Schema.Int>;
+    readonly fatal_urgent: Schema.optionalKey<Schema.Boolean>;
+    readonly vendor_destination: Schema.optionalKey<Schema.NullOr<Schema.Struct<{
+        readonly team_id: Schema.String;
+        readonly project_id: Schema.NullOr<Schema.String>;
+        readonly state_id: Schema.NullOr<Schema.String>;
+    }>>>;
 }>;
 export type YakConfigPatch = typeof YakConfigPatch.Type;
-/** An org's stored yak config: where its yaks are filed. Fields past these
- *  (caps, per-verb and per-component label maps) pass through. */
+/** An org's stored yak config: where its yaks are filed, and how many. Fields
+ *  past these pass through. Every optional key is absent from a server that
+ *  predates it. */
 export declare const YakConfig: Schema.StructWithRest<Schema.Struct<{
     readonly team_id: Schema.String;
     readonly project_id: Schema.NullOr<Schema.String>;
@@ -38,6 +58,21 @@ export declare const YakConfig: Schema.StructWithRest<Schema.Struct<{
     readonly auto_route_projects: Schema.optionalKey<Schema.Boolean>;
     /** The Linear label group whose one child may be put on a founding yak; null applies none. Absent from a server that predates it. */
     readonly component_label_group_id: Schema.optionalKey<Schema.NullOr<Schema.String>>;
+    /** The label each verb's yaks carry; a verb with none is absent. */
+    readonly verb_label_ids: Schema.optionalKey<Schema.$Record<Schema.String, Schema.String>>;
+    /** The most new issues filed per window. */
+    readonly new_issue_cap: Schema.optionalKey<Schema.Number>;
+    readonly new_issue_window_minutes: Schema.optionalKey<Schema.Number>;
+    /** The most comments added to one cluster's issue. */
+    readonly comments_per_cluster_cap: Schema.optionalKey<Schema.Number>;
+    /** Whether a fatal yak's issue is filed as urgent. */
+    readonly fatal_urgent: Schema.optionalKey<Schema.Boolean>;
+    /** Where other orgs' reports are filed; null files them with the org's own yaks. */
+    readonly vendor_destination: Schema.optionalKey<Schema.NullOr<Schema.StructWithRest<Schema.Struct<{
+        readonly team_id: Schema.String;
+        readonly project_id: Schema.NullOr<Schema.String>;
+        readonly state_id: Schema.NullOr<Schema.String>;
+    }>, readonly [Schema.$Record<Schema.String, Schema.Unknown>]>>>;
 }>, readonly [Schema.$Record<Schema.String, Schema.Unknown>]>;
 export type YakConfig = typeof YakConfig.Type;
 /** The config as stored, with who last set it and when. */
@@ -51,6 +86,21 @@ export declare const YakStoredConfig: Schema.StructWithRest<Schema.Struct<{
         readonly auto_route_projects: Schema.optionalKey<Schema.Boolean>;
         /** The Linear label group whose one child may be put on a founding yak; null applies none. Absent from a server that predates it. */
         readonly component_label_group_id: Schema.optionalKey<Schema.NullOr<Schema.String>>;
+        /** The label each verb's yaks carry; a verb with none is absent. */
+        readonly verb_label_ids: Schema.optionalKey<Schema.$Record<Schema.String, Schema.String>>;
+        /** The most new issues filed per window. */
+        readonly new_issue_cap: Schema.optionalKey<Schema.Number>;
+        readonly new_issue_window_minutes: Schema.optionalKey<Schema.Number>;
+        /** The most comments added to one cluster's issue. */
+        readonly comments_per_cluster_cap: Schema.optionalKey<Schema.Number>;
+        /** Whether a fatal yak's issue is filed as urgent. */
+        readonly fatal_urgent: Schema.optionalKey<Schema.Boolean>;
+        /** Where other orgs' reports are filed; null files them with the org's own yaks. */
+        readonly vendor_destination: Schema.optionalKey<Schema.NullOr<Schema.StructWithRest<Schema.Struct<{
+            readonly team_id: Schema.String;
+            readonly project_id: Schema.NullOr<Schema.String>;
+            readonly state_id: Schema.NullOr<Schema.String>;
+        }>, readonly [Schema.$Record<Schema.String, Schema.Unknown>]>>>;
     }>, readonly [Schema.$Record<Schema.String, Schema.Unknown>]>;
     readonly updated_at: Schema.String;
     readonly updated_by: Schema.StructWithRest<Schema.Struct<{
@@ -78,6 +128,21 @@ export declare const YakConfigRead: Schema.Union<readonly [Schema.StructWithRest
         readonly auto_route_projects: Schema.optionalKey<Schema.Boolean>;
         /** The Linear label group whose one child may be put on a founding yak; null applies none. Absent from a server that predates it. */
         readonly component_label_group_id: Schema.optionalKey<Schema.NullOr<Schema.String>>;
+        /** The label each verb's yaks carry; a verb with none is absent. */
+        readonly verb_label_ids: Schema.optionalKey<Schema.$Record<Schema.String, Schema.String>>;
+        /** The most new issues filed per window. */
+        readonly new_issue_cap: Schema.optionalKey<Schema.Number>;
+        readonly new_issue_window_minutes: Schema.optionalKey<Schema.Number>;
+        /** The most comments added to one cluster's issue. */
+        readonly comments_per_cluster_cap: Schema.optionalKey<Schema.Number>;
+        /** Whether a fatal yak's issue is filed as urgent. */
+        readonly fatal_urgent: Schema.optionalKey<Schema.Boolean>;
+        /** Where other orgs' reports are filed; null files them with the org's own yaks. */
+        readonly vendor_destination: Schema.optionalKey<Schema.NullOr<Schema.StructWithRest<Schema.Struct<{
+            readonly team_id: Schema.String;
+            readonly project_id: Schema.NullOr<Schema.String>;
+            readonly state_id: Schema.NullOr<Schema.String>;
+        }>, readonly [Schema.$Record<Schema.String, Schema.Unknown>]>>>;
     }>, readonly [Schema.$Record<Schema.String, Schema.Unknown>]>;
     readonly updated_at: Schema.String;
     readonly updated_by: Schema.StructWithRest<Schema.Struct<{

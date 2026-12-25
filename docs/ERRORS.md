@@ -909,7 +909,8 @@ frees a slot. Exit 1.
 ### tokens-invalid-spec
 
 `eris tokens create` was refused with `400`: the server rejected the spec, for
-example a scope on a product the org is not entitled to or on `accounts`. The
+example a scope on a product the org is not entitled to or on `accounts`, or an
+`--expires` already past by the server's clock. The
 `entitled` list in `eris --output json tokens ls` names the products. Exit 1.
 
 ### tokens-not-found
@@ -944,6 +945,12 @@ Nothing was sent. Exit 1.
 A `--scope` is not `product:access` with access `read`, `write` or `admin`
 (for example `yak:write`), or more than 16 were given. Nothing was sent. Exit 1.
 
+### tokens-expires-invalid
+
+`eris tokens create --expires` was not `30d`, `90d`, `1y` or a future instant in
+UTC (`2027-06-30T00:00:00Z`, ending in `Z`). Nothing was sent, and no token was
+minted. Exit 1.
+
 ### tokens-id-required
 
 `eris tokens revoke` was given no token id. Nothing was sent. Fix: `eris tokens
@@ -966,18 +973,22 @@ app. Exit 1.
 The endpoint refused the config (`422 invalid_config`), or `eris yak config set`
 was given names to resolve on an org with no config and no `--team`. An org's
 first set must carry `--team`, and every id must be one `eris yak discover`
-lists. Exit 1.
+lists. A cap or window over the org's plan is refused this way too. It is also
+`--vendor-project` or `--vendor-state` on an org with no vendor destination: pass
+`--vendor-team` with it. Exit 1.
 
 ### yak-config-set-empty
 
 `eris yak config set` was given no flag, so there was nothing to set. Pass
-`--team`, and optionally `--project`, `--state`, `--labels`, `--auto-route-projects`
-and `--component-label-group`. Exit 1.
+at least one; `eris yak config set --help` lists them. Exit 1.
 
 ### yak-config-bad-value
 
-A `eris yak config set` flag got a value it cannot take: `--auto-route-projects` accepts
-only `true` or `false`. Exit 1.
+A `eris yak config set` flag got a value it cannot take. `--auto-route-projects` and
+`--fatal-urgent` take `true` or `false`; `--new-issue-cap`, `--new-issue-window-minutes`
+and `--comments-per-cluster-cap` a whole number above zero; `--verb-label`
+`<verb>=<id|name|none>`, once per verb (`issue`, `suggest`, `fatal`). `--vendor-team none`
+takes no `--vendor-project` or `--vendor-state` beside it. Nothing was sent. Exit 1.
 
 ### yak-config-no-match
 
