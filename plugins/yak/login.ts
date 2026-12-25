@@ -21,14 +21,18 @@
  *
  * `eris logout` removes the token of the org this directory acts as (the
  * default unless `ERIS_ORG` or an `eris.yaml` `repo.org` selects another) and
- * keeps the default's url. No route
- * lets a bearer revoke itself, so the token stays valid server-side until it is
- * revoked (`eris tokens revoke <id>` while signed in, or the dashboard's API tokens settings); the command says so.
+ * keeps the default's url. It first asks the endpoint to revoke that token
+ * (`DELETE /v1/org/tokens/self`, which revokes the bearer it is sent and takes no
+ * id), then deletes it here whatever the answer. When the revoke is not
+ * confirmed, the command warns that the token stays valid (`logout-not-revoked`).
  *
  * Invariants:
  *   - Neither the device code nor the bearer is ever written to stdout or
  *     stderr. The user code is the one value shown, and it is not a secret on
  *     its own.
+ *   - Logout sends the stored bearer only to the url stored beside it (the built-in
+ *     default when there is none), never to `ERIS_YAKS_URL`, and never sends or
+ *     revokes `ERIS_YAKS_TOKEN`.
  *   - A grant that does not end approved writes nothing: the file is replaced
  *     once, after a token has been received, through `writeYaksFileConfig`
  *     (created 0600, renamed into place).
@@ -62,6 +66,9 @@ import {
 } from "./yak-identity";
 import type { OrgSlug } from "../../src/cli/plugin";
 import { promises as fs } from "node:fs";
+import * as Schema from "effect/Schema";
+import { selectOrgConfig } from "../../src/cli/plugin";
+import { request, type Failure } from "./yak-admin";
 
 /** The `docs/ERRORS.md` slugs this module raises (`tests/errors-doc.test.ts`). */
 export type LoginSlug =
@@ -72,7 +79,8 @@ export type LoginSlug =
   | "login-env-token-overrides"
   | "login-org-differs"
   | "login-org-mismatch"
-  | "login-url-refused";
+  | "login-url-refused"
+  | "logout-not-revoked";
 
 const DEVICE_AUTHORIZATION_PATH = "/v1/device/code";
 const DEVICE_TOKEN_PATH = "/v1/device/token";
@@ -83,6 +91,10 @@ const SLOW_DOWN_STEP_MS = 5_000;
 const MAX_TRANSIENT = 3;
 /** One request's whole exchange, headers and body. */
 const REQUEST_TIMEOUT_MS = 15_000;
+/** Revokes the bearer it is sent. The request names no token. */
+const REVOKE_SELF_PATH = "/v1/org/tokens/self";
+/** A logout waits this long for its revoke, then signs out locally. */
+const REVOKE_TIMEOUT_MS = 5_000;
 const REPLY_MAX_BYTES = 64 * 1024;
 /** The gateway caps a device label at 128 characters. */
 const MAX_LABEL = 128;
@@ -106,16 +118,19 @@ is added beside it. A repo acts as another org when its eris.yaml names it
   --no-browser   print the link without trying to open a browser
 `;
 
-const STAYS_VALID = "the token stays valid until it is revoked: 'eris tokens revoke <id>' does it (ids: 'eris tokens ls'; needs a sign-in), or Settings > API Tokens\n";
+const STAYS_VALID = "the token stays valid until it is revoked: 'eris tokens revoke <id>' does it (ids: 'eris tokens ls'; needs a sign-in), or Settings > API Tokens";
 
 export const LOGOUT_USAGE = `Usage: eris logout
 
-Remove the token of the org this directory acts as from ~/.eris/yaks.json
-(the default org, unless ERIS_ORG or the repo's eris.yaml selects another),
-keeping the default org's url. The token stays valid until it is revoked:
-run 'eris tokens revoke <id>' (ids: 'eris tokens ls', which needs a sign-in, so
-do it before logging out) or revoke it under Settings > API Tokens.
+Revoke the token of the org this directory acts as (the default org, unless
+ERIS_ORG or the repo's eris.yaml selects another) and remove it from
+~/.eris/yaks.json, keeping the default org's url. The token is removed even when
+the endpoint cannot be reached or refuses; it then stays valid, and logout says
+so: revoke it with 'eris tokens revoke <id>' (ids: 'eris tokens ls') after
+signing in again, or under Settings > API Tokens.
 `;
+
+const RevokeAck = Schema.Struct({ tokenId: Schema.String });
 
 export interface LoginDeps {
   home?: string;
@@ -568,6 +583,21 @@ export async function runLogin(args: string[], ctx: VerbContext, deps: LoginDeps
   }
 }
 
+/**
+ * Ask the endpoint that issued `token` to revoke it. `null` when the token no longer works (revoked
+ * now, or a 401 whose code says it was already dead), else why it still may.
+ */
+async function revokeStored(url: string, token: string): Promise<string | null> {
+  let dead = false;
+  const refuse = (status: number, code: string | undefined): Failure => {
+    // The codes, not the bare status: a proxy's own 401 says nothing about the token.
+    dead = status === 401 && (code === "revoked" || code === "invalid_token");
+    return { slug: "logout-not-revoked", what: `the endpoint answered ${status}${code === undefined ? "" : ` ${code}`}`, fix: "" };
+  };
+  const got = await request({ url, token }, "DELETE", REVOKE_SELF_PATH, RevokeAck, { timeoutMs: REVOKE_TIMEOUT_MS }, undefined, refuse);
+  return got.ok || dead ? null : got.failure.what;
+}
+
 export async function runLogout(args: string[], ctx: VerbContext, deps: Pick<LoginDeps, "home" | "cwd"> = {}): Promise<number> {
   const a = readArgs(plugin.rows, "logout", args, ctx, { help: LOGOUT_USAGE });
   if (a === null) return 0;
@@ -580,6 +610,14 @@ export async function runLogout(args: string[], ctx: VerbContext, deps: Pick<Log
   if ("reason" in selection) return fail(ctx, selection.slug, selection.reason, selection.fix);
   const removal = removeOrgLogin(file.value, selection.value);
   const org = selection.value.org;
+  // `{}`: the file's own sign-in, never the environment's token or url.
+  const stored = selectOrgConfig(file.value, selection.value, {});
+  let kept: string | null = "it was not sent to the endpoint";
+  if (removal.removed && "value" in stored && stored.value.config.token !== undefined) {
+    kept = await revokeStored(resolveUrl(stored.value.config, {}).value, stored.value.config.token);
+  }
+  const sayRevocation = () =>
+    ctx.stderr.write(kept === null ? "the token was revoked: the endpoint no longer accepts it\n" : renderWarnLines(`could not confirm the token was revoked (${kept}); unless it was, ${STAYS_VALID}`, "logout-not-revoked"));
 
   if (!removal.removed) {
     ctx.stdout.write(org === null ? `not logged in: no token in ${path}\n` : `not logged in to org ${org}: no token for it in ${path}\n`);
@@ -587,7 +625,7 @@ export async function runLogout(args: string[], ctx: VerbContext, deps: Pick<Log
     const written = await writeYaksFileConfig(removal.config, home);
     if ("reason" in written) return fail(ctx, written.slug, written.reason, `make ${path} writable, then run 'eris logout' again`);
     ctx.stdout.write(`logged out of org ${org}: removed its token from ${path}\n`);
-    ctx.stderr.write(STAYS_VALID);
+    sayRevocation();
   } else {
     if (removal.config.url === undefined && removal.config.orgs === undefined) {
       try {
@@ -600,7 +638,7 @@ export async function runLogout(args: string[], ctx: VerbContext, deps: Pick<Log
       if ("reason" in written) return fail(ctx, written.slug, written.reason, `make ${path} writable, then run 'eris logout' again`);
     }
     ctx.stdout.write(`logged out: removed the token from ${path}\n`);
-    ctx.stderr.write(STAYS_VALID);
+    sayRevocation();
   }
   if (yaksTokenSource({}, ctx.env) === "env") {
     ctx.stderr.write(renderWarnLines("ERIS_YAKS_TOKEN is still set, so 'eris yak' keeps authenticating with it", "login-env-token-overrides"));
