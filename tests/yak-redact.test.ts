@@ -1295,8 +1295,7 @@ describe("redact() — a credential of any length", () => {
   };
   for (const [name, [bounds, text, left]] of Object.entries(shapes)) {
     const cls = /«redacted:(.+)»/.exec(left)![1] as RedactionClass;
-    // Goes red when any character of a run past its pattern's bound ships, when the run is counted
-    // twice, or when a second pass changes the output — observed at redact().text and .total.
+    /** When any character of a run past its pattern's bound ships, when the run is counted twice, or when a second pass changes the output, a credential leaks or the summary line is wrong; observed at redact().text and .counts. */
     it(`when the ${name} is longer than its pattern's bound, it is redacted whole, once`, () => {
       for (const n of bounds.flatMap((b) => [b, b + 1, b + 2, 2 * b, 25_000])) {
         const once = redact(`before ${text(n)} after`);
@@ -1306,7 +1305,7 @@ describe("redact() — a credential of any length", () => {
     });
   }
 
-  // Goes red when a name longer than GOVERNED_NAME's bounds stops governing its value.
+  /** When a name longer than GOVERNED_NAME's bounds stops governing its value, the value ships; observed at redact().text. */
   it("when a governed name is long on either side of its word, its value is still redacted", () => {
     for (const n of [60, 61, 300]) {
       for (const name of [`${"n".repeat(n)}_TOKEN`, `TOKEN_${"n".repeat(n)}`, `"${"n".repeat(n)}-api-key"`]) {
@@ -1316,8 +1315,7 @@ describe("redact() — a credential of any length", () => {
     }
   });
 
-  // Goes red when a bound is lifted in place: the longer match swallows the name glued to the
-  // credential, and the value after it ships.
+  /** When a bound is lifted in place, the longer match swallows the name glued to the credential and the value after it ships; observed at redact().text. */
   it("when a name is glued to a long credential, the value after the name is still redacted", () => {
     const long: Record<string, string> = {
       "auth-header": `Authorization: Bearer ${"a".repeat(2050)}password= `,
@@ -1334,15 +1332,13 @@ describe("redact() — a credential of any length", () => {
     }
   });
 
-  // Goes red when text is taken for the rest of a run because a marker stands before it, and not
-  // because a pass stopped there: a report that quotes redacted text would lose what follows.
+  /** When text is taken for the rest of a run because a marker stands before it, and not because a pass stopped there, a report that quotes redacted text loses what follows; observed at redact().text. */
   it("when a report already holds a marker with text against it, the text is kept", () => {
     const text = "the scope was «redacted:aws-key»/us-east-1/s3, then `«redacted:conn-string»`.";
     expect(redact(text)).toMatchObject({ text, total: 0 });
   });
 
-  // Goes red when a long JWT is matched by a pattern that rescans the text from every `eyJ`:
-  // that takes seconds here, and this pass runs on whole trace frames.
+  /** When a long JWT is matched by a pattern that rescans the text from every `eyJ`, this input takes seconds, and the pass runs on whole trace frames; observed at the elapsed time. */
   it("when 200KB repeats a JWT's opening letters, it completes in linear time", () => {
     const start = performance.now();
     expect(redact("eyJ".repeat(66_000)).total).toBe(0);
