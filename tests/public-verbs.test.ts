@@ -40,6 +40,8 @@ const VERBS: ReadonlyArray<readonly [path: string, flags: readonly string[]]> = 
   ["bus run", ["--detach", "--replace"]],
   ["bus status", []],
   ["bus subscribe", ["--from-now", "--where", "--exclude", "--preset"]],
+  ["bus machines", []],
+  ["bus recent", ["--limit"]],
   ["bus unsubscribe", ["--member"]],
   ["bus unwatch", ["--all"]],
   ["bus pending", ["--channel-session"]],

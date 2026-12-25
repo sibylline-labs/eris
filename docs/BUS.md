@@ -482,6 +482,45 @@ owner added keep delivering, and `eris bus unwatch` removes them too.
 `pause` exits `3` with `bus-not-running` when no daemon runs, and with `bus-channel-unbound` when the session was
 never bound. `resume` starts a daemon when none runs.
 
+### machines
+
+```bash
+eris bus machines [--output json]
+```
+
+Lists the machines subscribed to your org's hub, connected ones first
+(`GET /v1/bus/machines`, with the `eris login` bearer). An org admin sees every member's
+machines; a member sees their own. It needs no daemon, session or `bus.sock`.
+`eris bus status` describes this machine's daemon; this verb reads the hub's record of every machine.
+
+- **stdout**: one line per machine,
+  `<machine>\t<connected|offline>\t<lag>\t<last_seen_at>\t<member>`. `lag` is how many
+  events the machine has not acked. `<machine>` and `<member>` are what
+  [`unsubscribe`](#unsubscribe) takes. With `--output json`, one object
+  `{"head":<seq>,"machines":[{"member_id","machine_id","cursor","lag","connected","connected_at","last_seen_at"}]}`,
+  where `head` is the newest event's seq. An empty list prints an `INFO` line on stderr.
+- **Exit codes**: `0` listed; `2` `bus-usage`; `3` `eris-login-required` (no login, or a
+  401), `bus-read-forbidden` (402 or 403), or `bus-hub-unreachable` (anything else, or no
+  answer within 10 s; it tries once). See [ERRORS.md](ERRORS.md#bus-read-forbidden).
+
+### recent
+
+```bash
+eris bus recent [--limit <n>] [--output json]
+```
+
+Lists the newest events on your org's bus, newest first (`GET /v1/bus/recent`, with the
+`eris login` bearer): a header per event, not its envelope. It needs no daemon, session or
+`bus.sock`, acks nothing and moves no cursor. An event on a pull request whose repo you
+cannot read on GitHub is left out. [`pull`](#pull) replays whole envelopes over a WebSocket
+and filters them.
+
+- **`--limit <n>`**: the newest `n` events, 1 to 50 (default 20).
+- **stdout**: one line per event, `<seq>\t<appended_at>\t<type>\t<subject>`, or with
+  `--output json` one object `{"entries":[{"seq","type","subject","appended_at"}]}`. An empty
+  list prints an `INFO` line on stderr.
+- **Exit codes**: as [`machines`](#machines); a `--limit` outside 1 to 50 is `2` `bus-usage`, and nothing is sent.
+
 ### unsubscribe
 
 ```bash
@@ -489,7 +528,7 @@ eris bus unsubscribe <machine> [--member <ULID>] [--output json]
 ```
 
 Removes a machine's subscriber row from your org's hub and closes its open
-sockets. Use it to clear a stale machine that `eris bus status` or Dash lists. It
+sockets. Use it to clear a stale machine that [`eris bus machines`](#machines) lists. It
 calls the hub directly, through the gateway
 (`DELETE /v1/bus/machines/<machine>`, with `?member=<ULID>` when `--member` is given), with the `eris login`
 bearer. It needs no daemon, session or `bus.sock`, and acts as the org the directory

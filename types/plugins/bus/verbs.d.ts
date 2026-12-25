@@ -1,10 +1,10 @@
 /** verbs.ts — the argv helpers over this plugin's own rows. */
 import { type SubIn } from "../../src/cli/gateway";
 import plugin from "./index";
-export declare const readVerbArgs: <P extends "bus" | "bus run" | "bus status" | "bus subscribe" | "bus unwatch" | "bus pending" | "bus bind" | "bus register" | "bus pause" | "bus resume" | "bus pull" | "bus unsubscribe" | "bus lease" | "bus lease revoke" | "bus send" | "bus duck" | "bus roster" | "bus channel" | "bus ack">(path: P, argv: readonly string[], io: import("../../src/sdk").ArgSinks, opts?: import("../../src/sdk").ReadOptions) => import("../../src/sdk").RowArgs<{
+export declare const readVerbArgs: <P extends "bus" | "bus run" | "bus status" | "bus subscribe" | "bus unwatch" | "bus pending" | "bus bind" | "bus register" | "bus pause" | "bus resume" | "bus pull" | "bus machines" | "bus recent" | "bus unsubscribe" | "bus lease" | "bus lease revoke" | "bus send" | "bus duck" | "bus roster" | "bus channel" | "bus ack">(path: P, argv: readonly string[], io: import("../../src/sdk").ArgSinks, opts?: import("../../src/sdk").ReadOptions) => import("../../src/sdk").RowArgs<{
     readonly bus: {
         readonly impl: "ts";
-        readonly summary: "The machine's event bus: run the hub client, subscribe or unwatch a session's subjects, ack an event, list a session's pending events, bind or register a session on the channel, pause or resume a session that moves between machines, print recent hub events, mint a sandbox lease, send a channel message, list the live channel sessions, show the daemon, serve a Claude Code channel";
+        readonly summary: "The machine's event bus: run the hub client, subscribe or unwatch a session's subjects, ack an event, list a session's pending events, bind or register a session on the channel, pause or resume a session that moves between machines, list the hub's machines and recent events, mint a sandbox lease, send a channel message, list the live channel sessions, show the daemon, serve a Claude Code channel";
     };
     readonly "bus run": {
         readonly summary: "Run the machine's bus daemon (one per bus directory; exit 0 when one already runs)";
@@ -260,6 +260,23 @@ export declare const readVerbArgs: <P extends "bus" | "bus run" | "bus status" |
         }];
         readonly pos: readonly ["pattern?"];
         readonly usage: "[<subject|glob>] [--since <seq|duration>] [--limit <n>] [--type <t>] [--action <a>]";
+    };
+    readonly "bus machines": {
+        readonly summary: "List the machines subscribed to the org's bus hub (an org admin sees every member's); prints <machine><TAB><connected|offline><TAB><lag><TAB><last seen><TAB><member>";
+        readonly json: true;
+        readonly flags: readonly [];
+        readonly usage: "";
+    };
+    readonly "bus recent": {
+        readonly summary: "List the newest events on the org's bus, newest first; prints <seq><TAB><stored at><TAB><type><TAB><subject>";
+        readonly json: true;
+        readonly flags: readonly [{
+            readonly valueName?: string | undefined;
+            readonly name: "--limit";
+            readonly takesValue: true;
+            readonly summary: string;
+        }];
+        readonly usage: "[--limit <n>]";
     };
     readonly "bus unsubscribe": {
         readonly summary: "Remove a machine's subscriber row from the hub and close its sockets; prints <machine><TAB>removed|not_found<TAB><closed>";
@@ -415,10 +432,10 @@ export declare const readVerbArgs: <P extends "bus" | "bus run" | "bus status" |
         readonly pos: readonly ["id?", "more..."];
         readonly usage: "<id|c<seq>>... | --all [--session <pid>] [--session-key <key>] [--channel-session <id>]";
     };
-}[P]> | null, usageLine: (path: "bus" | "bus run" | "bus status" | "bus subscribe" | "bus unwatch" | "bus pending" | "bus bind" | "bus register" | "bus pause" | "bus resume" | "bus pull" | "bus unsubscribe" | "bus lease" | "bus lease revoke" | "bus send" | "bus duck" | "bus roster" | "bus channel" | "bus ack") => string, groupArgs: <G extends "bus" | "bus run" | "bus status" | "bus subscribe" | "bus unwatch" | "bus pending" | "bus bind" | "bus register" | "bus pause" | "bus resume" | "bus pull" | "bus unsubscribe" | "bus lease" | "bus lease revoke" | "bus send" | "bus duck" | "bus roster" | "bus channel" | "bus ack">(group: G, argv: readonly string[]) => import("../../src/cli/gateway").BoundGroupArgs<{
+}[P]> | null, usageLine: (path: "bus" | "bus run" | "bus status" | "bus subscribe" | "bus unwatch" | "bus pending" | "bus bind" | "bus register" | "bus pause" | "bus resume" | "bus pull" | "bus machines" | "bus recent" | "bus unsubscribe" | "bus lease" | "bus lease revoke" | "bus send" | "bus duck" | "bus roster" | "bus channel" | "bus ack") => string, groupArgs: <G extends "bus" | "bus run" | "bus status" | "bus subscribe" | "bus unwatch" | "bus pending" | "bus bind" | "bus register" | "bus pause" | "bus resume" | "bus pull" | "bus machines" | "bus recent" | "bus unsubscribe" | "bus lease" | "bus lease revoke" | "bus send" | "bus duck" | "bus roster" | "bus channel" | "bus ack">(group: G, argv: readonly string[]) => import("../../src/cli/gateway").BoundGroupArgs<{
     readonly bus: {
         readonly impl: "ts";
-        readonly summary: "The machine's event bus: run the hub client, subscribe or unwatch a session's subjects, ack an event, list a session's pending events, bind or register a session on the channel, pause or resume a session that moves between machines, print recent hub events, mint a sandbox lease, send a channel message, list the live channel sessions, show the daemon, serve a Claude Code channel";
+        readonly summary: "The machine's event bus: run the hub client, subscribe or unwatch a session's subjects, ack an event, list a session's pending events, bind or register a session on the channel, pause or resume a session that moves between machines, list the hub's machines and recent events, mint a sandbox lease, send a channel message, list the live channel sessions, show the daemon, serve a Claude Code channel";
     };
     readonly "bus run": {
         readonly summary: "Run the machine's bus daemon (one per bus directory; exit 0 when one already runs)";
@@ -674,6 +691,23 @@ export declare const readVerbArgs: <P extends "bus" | "bus run" | "bus status" |
         }];
         readonly pos: readonly ["pattern?"];
         readonly usage: "[<subject|glob>] [--since <seq|duration>] [--limit <n>] [--type <t>] [--action <a>]";
+    };
+    readonly "bus machines": {
+        readonly summary: "List the machines subscribed to the org's bus hub (an org admin sees every member's); prints <machine><TAB><connected|offline><TAB><lag><TAB><last seen><TAB><member>";
+        readonly json: true;
+        readonly flags: readonly [];
+        readonly usage: "";
+    };
+    readonly "bus recent": {
+        readonly summary: "List the newest events on the org's bus, newest first; prints <seq><TAB><stored at><TAB><type><TAB><subject>";
+        readonly json: true;
+        readonly flags: readonly [{
+            readonly valueName?: string | undefined;
+            readonly name: "--limit";
+            readonly takesValue: true;
+            readonly summary: string;
+        }];
+        readonly usage: "[--limit <n>]";
     };
     readonly "bus unsubscribe": {
         readonly summary: "Remove a machine's subscriber row from the hub and close its sockets; prints <machine><TAB>removed|not_found<TAB><closed>";

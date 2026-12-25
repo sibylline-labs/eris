@@ -11,6 +11,8 @@
  *   eris bus register --agent <name> [--lane] [--channel-session] [--runtime] [--cwd]  stdout: the session id (from the env)
  *   eris bus pause|resume --channel-session <id>  stdout: <session>\t<state> (text or JSON)
  *   eris bus pull [<subject|glob>] [--since] [--limit] [--type] [--action]  stdout: recent hub events, read-only
+ *   eris bus machines                             stdout: the hub's machines, one TSV line each
+ *   eris bus recent [--limit]                     stdout: the newest events' headers, one TSV line each
  *   eris bus unsubscribe <machine> [--member <id>]  stdout: <machine>\tremoved|not_found\t<closed>
  *   eris bus lease --subscribe <patterns> [--publish <patterns>] [--caller <s>] [--ttl <n>]  stdout: the lease
  *   eris bus send --to <subject> [--kind] [--delivery] [--reply-to] [--id] [--active-within] [<body>]  stdout: <c_seq>\t<delivered>

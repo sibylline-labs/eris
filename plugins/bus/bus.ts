@@ -11,6 +11,8 @@
  *   eris bus register --agent <name> [--lane] [--channel-session] [--runtime] [--cwd]  stdout: the session id (from the env)
  *   eris bus pause|resume --channel-session <id>  stdout: <session>\t<state> (text or JSON)
  *   eris bus pull [<subject|glob>] [--since] [--limit] [--type] [--action]  stdout: recent hub events, read-only
+ *   eris bus machines                             stdout: the hub's machines, one TSV line each
+ *   eris bus recent [--limit]                     stdout: the newest events' headers, one TSV line each
  *   eris bus unsubscribe <machine> [--member <id>]  stdout: <machine>\tremoved|not_found\t<closed>
  *   eris bus lease --subscribe <patterns> [--publish <patterns>] [--caller <s>] [--ttl <n>]  stdout: the lease
  *   eris bus send --to <subject> [--kind] [--delivery] [--reply-to] [--id] [--active-within] [<body>]  stdout: <c_seq>\t<delivered>
@@ -69,6 +71,12 @@ Commands:
                           Print the newest events the hub holds for your org and
                           exit; needs no daemon or session, acks nothing, moves
                           no cursor
+  machines                List the machines subscribed to the hub (an org admin
+                          sees every member's, a member their own); print
+                          <machine><TAB>connected or offline<TAB><lag><TAB>
+                          <last seen><TAB><member>
+  recent [--limit <n>]    List the newest events' headers, newest first; print
+                          <seq><TAB><stored at><TAB><type><TAB><subject>
   unsubscribe <machine> [--member <id>]
                           Remove a machine's subscriber row from the hub and
                           close its sockets; print <machine><TAB>removed or
@@ -153,6 +161,10 @@ export async function runBus(args: string[], ctx: VerbContext): Promise<number> 
           return (await import("./verb-handoff")).runBusResume(g.rest, ctx);
         case "pull":
           return (await import("./verb-pull")).runBusPull(g.rest, ctx);
+        case "machines":
+          return (await import("./verb-reads")).runBusMachines(g.rest, ctx);
+        case "recent":
+          return (await import("./verb-reads")).runBusRecent(g.rest, ctx);
         case "unsubscribe":
           return (await import("./verb-unsubscribe")).runBusUnsubscribe(g.rest, ctx);
         case "lease":

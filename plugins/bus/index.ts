@@ -26,7 +26,7 @@ const LANE = v("--lane", "The lane the session works on", "slug");
 export default definePlugin({
   name: "bus",
   rows: {
-    bus: { impl: "ts", summary: "The machine's event bus: run the hub client, subscribe or unwatch a session's subjects, ack an event, list a session's pending events, bind or register a session on the channel, pause or resume a session that moves between machines, print recent hub events, mint a sandbox lease, send a channel message, list the live channel sessions, show the daemon, serve a Claude Code channel" },
+    bus: { impl: "ts", summary: "The machine's event bus: run the hub client, subscribe or unwatch a session's subjects, ack an event, list a session's pending events, bind or register a session on the channel, pause or resume a session that moves between machines, list the hub's machines and recent events, mint a sandbox lease, send a channel message, list the live channel sessions, show the daemon, serve a Claude Code channel" },
     "bus run": {
       summary: "Run the machine's bus daemon (one per bus directory; exit 0 when one already runs)",
       flags: [b("--detach", "Start the daemon in the background, owned by no terminal"), b("--replace", "Take over from the running daemon")],
@@ -110,6 +110,18 @@ export default definePlugin({
       ],
       pos: ["pattern?"],
       usage: "[<subject|glob>] [--since <seq|duration>] [--limit <n>] [--type <t>] [--action <a>]",
+    },
+    "bus machines": {
+      summary: "List the machines subscribed to the org's bus hub (an org admin sees every member's); prints <machine><TAB><connected|offline><TAB><lag><TAB><last seen><TAB><member>",
+      json: true,
+      flags: [],
+      usage: "",
+    },
+    "bus recent": {
+      summary: "List the newest events on the org's bus, newest first; prints <seq><TAB><stored at><TAB><type><TAB><subject>",
+      json: true,
+      flags: [v("--limit", "List the newest n events (1 to 50, default 20)", "n")],
+      usage: "[--limit <n>]",
     },
     "bus unsubscribe": {
       summary: "Remove a machine's subscriber row from the hub and close its sockets; prints <machine><TAB>removed|not_found<TAB><closed>",

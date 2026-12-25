@@ -58,6 +58,7 @@ surfaces:
       - plugins/bus/verb-lease.ts
       - plugins/bus/verb-publish.ts
       - plugins/bus/verb-pull.ts
+      - plugins/bus/verb-reads.ts
       - plugins/bus/verb-unsubscribe.ts
       - packages/bus-contract/src/channel.ts
       - scripts/vendor-gitleaks.ts
