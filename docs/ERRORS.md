@@ -1900,6 +1900,7 @@ A passing or amended `door-signoff` carrying `door: merge`, `door: deploy`, or `
 this slug too when `--artifact` resolves to a file artifact (outside a checkout with a hosted `origin`,
 or under `.git/`), because `eris gate check --unlock` rejects any non-git `door-signoff` artifact as
 `stale-head`. Commit and push the sign-off note or plan on the PR branch first, then record again.
+A `surface-widen` recorded with `--mandate` raises it over a file artifact for the same reason.
 Nothing was sent. Exit 3.
 
 The push check fetches nothing. When no local `origin/*` ref holds HEAD, it asks `git ls-remote origin`

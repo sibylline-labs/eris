@@ -91,6 +91,7 @@ import { precondition, stop, unwrap, usage } from "./failure";
 import { type Git, repoRoot } from "./git";
 import type { PulledTree, ReceiptLink } from "./index";
 import type { AcceptanceVerb } from "./mandate";
+import { SURFACE_WIDEN } from "./unlock";
 
 /** What a write needs from its run: the store, git, where relative paths resolve from, the clock and the 429 policy. */
 export interface WriteRun {
@@ -577,6 +578,14 @@ export async function recordGate(run: WriteRun, input: RecordInput): Promise<Rec
       "gate-door-signoff-unauthorized",
       `door-signoff ${verdict} requires a human --authorized grant (${authorized === undefined ? "none given" : "the --authorized grant is not a human grant; doctrine: and repo: grants never sign a door"})`,
       "Pass a human grant: --authorized '<name> asked: <request>', or a passkey mandate for the door: --mandate <handle>. A doctrine: or repo: grant never signs a door.",
+    );
+  }
+
+  if (input.mandateVerb !== undefined && input.gate === SURFACE_WIDEN && located._tag !== "git") {
+    return precondition(
+      "gate-artifact-uncommitted",
+      `--artifact ${input.artifact}: surface-widen needs a committed, pushed git file at HEAD (this path resolved to a file artifact, which 'eris gate check --unlock' rejects as stale-head)`,
+      "Commit and push the widening note on the PR branch first, then record again:\n  git add <note> && git commit -m \"...\" && git push",
     );
   }
 

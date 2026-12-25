@@ -24,6 +24,7 @@ import {
   DOOR_SIGNOFF_VERB,
   doorSignoffScope,
   extractReviewEndorseFinding,
+  GATE_BLOCKING_SEVERITIES,
   GATE_LOWER_IMPACT_VERB,
   GATE_SKIP_VERB,
   type GateActor,
@@ -133,18 +134,22 @@ export type AcceptanceVerb = typeof DOOR_SIGNOFF_VERB | typeof GATE_LOWER_IMPACT
 /** Gates whose passing receipt signs the door of their own name. */
 const SELF_NAMED_DOORS: ReadonlySet<string> = new Set([BLEED_REDUCING, REMEDIATE_GATE, SURFACE_WIDEN]);
 const DOOR_LINE = "door: ";
+const STALE_REVIEW = "review-stale:";
 
 /**
  * The acceptance a record makes, read as the store reads it from the receipt: a `door-signoff` names
  * one door on a `door: <door>` line, `bleed-reducing`, `remediate` and `surface-widen` sign their own
  * name, a review report is accepted as stale by the line `door: review-stale:<gate>`, and any other
  * record without a report lowers the class to its `--impact`. `undefined` when it makes none.
+ *
+ * An act no check would read is refused, so no use is spent on it: a `remediate` that is not a PASS, a
+ * door signed on another gate's receipt, a class nothing is above, or a report that does not pass.
  */
 function acceptanceOf(input: MandateRecordInput): { readonly verb: AcceptanceVerb; readonly scope: string } | undefined {
   const { gate, issue } = input;
   const lines = input.evidence.flatMap((e) => e.split(/\r\n|\r|\n/));
   const doors = [...new Set(lines.filter((l) => l.startsWith(DOOR_LINE)).map((l) => l.slice(DOOR_LINE.length)))];
-  const stale = `review-stale:${gate}`;
+  const stale = `${STALE_REVIEW}${gate}`;
   let door: string | undefined;
   if (gate === DOOR_SIGNOFF) {
     if (doors.length !== 1) {
@@ -155,11 +160,35 @@ function acceptanceOf(input: MandateRecordInput): { readonly verb: AcceptanceVer
       );
     }
     door = doors[0];
+    if (door !== undefined && (SELF_NAMED_DOORS.has(door) || door.startsWith(STALE_REVIEW))) {
+      precondition(
+        "mandate-act-unsupported",
+        `'door: ${door}' is not signed on a door-signoff`,
+        "Record it on its own gate: 'eris gate record remediate|surface-widen|bleed-reducing', or the review's gate with its --review-report.",
+      );
+    }
+  } else if (gate === REMEDIATE_GATE && input.verdict === "AMENDED") {
+    precondition("mandate-act-unsupported", "only a remediate PASS clears a hand-off", "Record it with --verdict PASS, or record without --mandate.");
   } else if (SELF_NAMED_DOORS.has(gate)) door = gate;
   else if (input.hasReports && doors.includes(stale)) door = stale;
 
   const verb = door !== undefined ? DOOR_SIGNOFF_VERB : GATE_LOWER_IMPACT_VERB;
   if (door === undefined && (input.hasReports || input.impact === undefined)) return undefined;
+  if (door === undefined && input.impact === "U3") {
+    precondition("mandate-act-unsupported", "U3 is the highest class and lowers nothing", "Record it without --mandate.");
+  }
+  if (input.hasReports) {
+    const reports = input.readReports();
+    const open = reports.some((r) => r.findings.some((f) => f.status === "open" && (GATE_BLOCKING_SEVERITIES as readonly string[]).includes(f.severity)));
+    const fault = open ? "it still carries open blocking/major findings" : reportEndorsable(reports, input.actor, input.actorInfo);
+    if (fault !== null) {
+      precondition(
+        "mandate-act-unsupported",
+        `a mandate covers a passing review-report: ${fault}`,
+        "Resolve the open findings and record as the independent fresh-context reviewer session that produced the report, or record without --mandate.",
+      );
+    }
+  }
   const scope = door !== undefined ? doorSignoffScope(door, issue) : gateLowerImpactScope(input.impact!, issue);
   if (scope === null) {
     precondition(

@@ -87,6 +87,11 @@ file, and appends one `gate-receipt@v2` record. stdout is the new comment's id, 
   | `--review-report` with `--evidence 'door: review-stale:<gate>'` | `door:signoff?door=review-stale:<gate>` |
   | any other record with `--impact <class>` and no `--review-report` | `gate:lower_impact?impact=<class>` |
 
+  A record `gate check` would ignore is refused the same way: an `AMENDED` `remediate`, a `door-signoff`
+  naming a door from another row of this table, `--impact U3` (nothing is above it), or a
+  `--review-report` with open blocking or major findings or not recorded by its own independent reviewer.
+  `surface-widen` also needs a committed artifact (`gate-artifact-uncommitted`).
+
   Every scope also carries `work_ref=linear:<KEY>`. `door:signoff` needs a direct passkey root;
   `gate:lower_impact` may be delegated, on a handle whose scope names exactly that class. No
   `--authorized` is needed beside it, and a `gate:lower_impact` mandate also waives a computed impact

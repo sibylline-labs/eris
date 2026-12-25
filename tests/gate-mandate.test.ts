@@ -1220,8 +1220,16 @@ describe("eris gate record --mandate on a human acceptance", () => {
   });
 
   // admits: boundary-io: an ambiguous or empty act sent to the store, where it could spend a use; refused before any request, even with no login.
-  it("refuses locally when the record names no single act", async () => {
+  it("refuses locally when the record names no single act, or one a check would never read", async () => {
+    const stale = (name: string, over: Partial<GateReviewReport>) =>
+      record("adversarial-review", ["--review-report", writeReport(name, makeEndorseReport({ findings: [], ...over })), "--evidence", STALE_LINE]);
     const bad = [
+      stale("open.md", { findings: [makeEndorseFinding({ status: "open" })] }),
+      stale("own.md", { author: { actor: SESSION } }),
+      record("door-signoff", ["--evidence", STALE_LINE]),
+      record("door-signoff", ["--evidence", "door: remediate"]),
+      record("final-gates", ["--impact", "U3"]),
+      ["record", "remediate", "--issue", ISSUE, "--verdict", "AMENDED", "--artifact", "plan.md"],
       record("door-signoff", []),
       record("door-signoff", ["--evidence", "door: U1", "--evidence", "door: U2"]),
       record("door-signoff", ["--evidence", "door: U1&extra=1"]),
@@ -1233,6 +1241,14 @@ describe("eris gate record --mandate on a human acceptance", () => {
       expect({ args, rc: r.rc, slug: /^slug: (.+)$/m.exec(r.stderr)?.[1] }).toEqual({ args, rc: 3, slug: "mandate-act-unsupported" });
     }
     expect(seen).toEqual([]);
+  });
+
+  // admits: boundary-io: a surface widening signed over a file no commit holds, which every unlock reads as stale-head after the use is spent.
+  it("refuses a surface-widen over a file artifact before anything is sent", async () => {
+    grant(doorSignoffScope("surface-widen", ISSUE)!);
+    const r = await run([...record("surface-widen", []), "--mandate", HANDLE_ROOT], SESSION_ENV);
+    expect({ rc: r.rc, slug: /^slug: (.+)$/m.exec(r.stderr)?.[1] }).toEqual({ rc: 3, slug: "gate-artifact-uncommitted" });
+    expect(uses).toEqual([]);
   });
 
   // admits: algorithmic: an ambient ERIS_MANDATE spent by an ordinary record that carries --impact, or standing in for the human grant on a door sign-off.
