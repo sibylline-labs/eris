@@ -1937,6 +1937,14 @@ An inline evidence file (`--log`, `--test-run`, `--e2e`, or one `--evidence` lin
 `--screenshot`/`--video` is over 25 MiB. A receipt is a record, not a log store: record the part the
 gate relied on (a failure summary, the last lines). Nothing was sent. Exit 2.
 
+### gate-secret-detected
+
+An inline evidence item (`--evidence`, `--log`, `--test-run`, `--e2e`, or a `--review-report` and its
+body) holds a secret: a vendored gitleaks rule (`packages/outbound-scan`) matched it. The `ERROR` line
+names the flag, which one of that flag's items it was, and the rule ids, never the text. No receipt was
+posted and no media was uploaded. This check cannot be overridden. Remove the secret from the named
+evidence and run it again. Exit 2.
+
 ### gate-actor-override
 
 `eris gate record --review-report` was given `--actor`, a gate or surface verb running inside an

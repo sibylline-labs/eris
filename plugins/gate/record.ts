@@ -4,6 +4,9 @@
  *
  * Invariants:
  *  - Every evidence file is read and checked before the first upload, so a bad flag sends nothing.
+ *  - Inline evidence (text, files, a review report and its body) passes the secret scan before
+ *    anything is uploaded or posted; a hit refuses the whole receipt, naming the flag and the rule ids,
+ *    never the text.
  *  - An upload the store recorded with other bytes posts no receipt.
  *  - A PASS/AMENDED receipt carries a gzip copy of its artifact (check re-hashes it once the file is
  *    gone), unless the bytes are not UTF-8 text, the secret scan matches, or it encodes past the cap:
@@ -220,7 +223,23 @@ function readEvidence(cwd: string, inputs: ReadonlyArray<EvidenceInput>, parsedR
     if (bytes.byteLength > INLINE_MAX_BYTES) tooLarge(flag, e.path, bytes.byteLength);
     read.push({ kind: e.kind, name: basename(e.path), content: bytes.toString("utf8") });
   }
+  refuseSecrets(read);
   return read;
+}
+
+/** Stops with `gate-secret-detected` when an inline item holds a secret. Media bytes are not text, so they are not scanned. */
+function refuseSecrets(read: ReadonlyArray<ReadEvidence>): void {
+  const nth = new Map<string, number>();
+  const leaked: string[] = [];
+  for (const e of read) {
+    if (e.kind === "screenshot" || e.kind === "video") continue;
+    const flag = e.kind === "text" ? "--evidence" : `--${e.kind}`;
+    const n = (nth.get(flag) ?? 0) + 1;
+    nth.set(flag, n);
+    const rules = [...new Set(scanStrings(e).map((h) => h.rule))];
+    if (rules.length > 0) leaked.push(`${flag} #${n} holds a secret (${rules.join(", ")})`);
+  }
+  if (leaked.length > 0) usage(`${leaked.join("; ")}; no receipt was posted`, "Remove the secret from the named evidence and re-run; this check cannot be overridden.", "gate-secret-detected");
 }
 
 /** What one receipt by `actor` vouches for: itself as a human on a human grant (excluding non-reviewer identities), and each independent report it reviewed itself. */
