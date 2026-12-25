@@ -1309,6 +1309,15 @@ describe("redactDeep() — nested value redaction for provenance", () => {
     expect(result.total).toBe(1);
   });
 
+  it("redacts a secret in an object key, keeps every entry, and changes nothing on a second pass", () => {
+    /** When keys pass through, provenance keyed by a token is stored as sent; when two keys collapse to one marker, an entry is lost. Observed at the whole redacted value, then at a server's re-run over it. */
+    const value = { env: { [GH_TOKEN]: 1, [`${GH_TOKEN.slice(0, -1)}Z`]: { branch: "main" }, github_token: true } };
+    const once = redactDeep(value);
+    expect(once.value as unknown).toEqual({ env: { "«redacted:github-token»": 1, "«redacted:github-token» (2)": { branch: "main" }, github_token: true } });
+    expect([once.counts["github-token"], once.total]).toEqual([2, 2]);
+    expect(redactDeep(once.value)).toMatchObject({ value: once.value, total: 0 });
+  });
+
   it("leaves non-string primitives (numbers, booleans, null) untouched", () => {
     const value = { pid: 1234, dirty: true, missing: null, name: "ordinary text" };
     const result = redactDeep(value);

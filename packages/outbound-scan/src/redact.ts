@@ -863,9 +863,11 @@ export interface DeepRedactionResult<T> {
 }
 
 /**
- * Redact every string leaf in an arbitrary JSON-ish value (objects, arrays,
- * strings, and pass-through primitives), accumulating one combined
- * `counts`/`total` across the whole tree.
+ * Redact every object key and string leaf in an arbitrary JSON-ish value
+ * (objects, arrays, strings, and pass-through primitives), accumulating one
+ * combined `counts`/`total` across the whole tree. The keys count because
+ * provenance is an open struct: a server that re-runs this pass reads whatever
+ * keys a client sent, and an extension names its own.
  *
  * For provenance: `provenance.git.origin_url` can carry a token
  * embedded in the URL, and this is the one function that needs to reach it
@@ -879,19 +881,25 @@ export interface DeepRedactionResult<T> {
 export function redactDeep<T>(value: T): DeepRedactionResult<T> {
   const counts = emptyCounts();
 
+  function text(s: string): string {
+    const r = redact(s);
+    for (const c of REDACTION_CLASSES) counts[c] += r.counts[c];
+    return r.text;
+  }
+
   function walk(v: unknown): unknown {
-    if (typeof v === "string") {
-      const r = redact(v);
-      for (const c of REDACTION_CLASSES) counts[c] += r.counts[c];
-      return r.text;
-    }
+    if (typeof v === "string") return text(v);
     if (Array.isArray(v)) {
       return v.map(walk);
     }
     if (v !== null && typeof v === "object") {
       const out: Record<string, unknown> = {};
       for (const [k, val] of Object.entries(v as Record<string, unknown>)) {
-        out[k] = walk(val);
+        const redacted = text(k);
+        // Two keys can redact to the same text; numbering the later one keeps its entry.
+        let key = redacted;
+        for (let n = 2; Object.hasOwn(out, key); n++) key = `${redacted} (${n})`;
+        out[key] = walk(val);
       }
       return out;
     }
