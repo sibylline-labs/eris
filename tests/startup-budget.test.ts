@@ -6,7 +6,7 @@
  * take. A CPU limit on a hosted runner measured the runner as much as eris: the same commit read 32 ms on
  * one runner and 53 ms on another, and a bare program timed beside it did not move with it. A module that
  * loads is a fact of the import graph, so the same commit gives the same answer on every runner, and an
- * eager import turns it red: 40 modules load today and 389 with `import "effect/Schema"` in a manifest.
+ * eager import turns it red: about 39 modules load today and about 159 with `import "effect/Schema"` in a manifest.
  */
 
 import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from "bun:test";
