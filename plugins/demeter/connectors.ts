@@ -13,22 +13,66 @@ import type * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import type { ErisError } from "@sibylline-labs/hera/cli";
 import type { VerbContext } from "../../src/cli/gateway";
-import { CONNECTOR_AUTHS, type DemeterAdapterShape, type DemeterConnector, type DemeterConnectorTest, type DemeterConnectorView, demeterConnectorTestFailed } from "./adapter";
-import { call, type DemeterDeps, Repo, rows } from "./call";
-import { AUTH_FIELDS, AUTH_FLAGS, type AuthField, authOf, connectorArgs, envOf, isStatic, rawConnector, Slug } from "./connector-args";
-import { pathsText, UpdateArgs, updateConnector, withTrust } from "./connector-edit";
-import { changeRow, type DryRun } from "./edit";
+import {
+  CONNECTOR_AUTHS,
+  CONNECTOR_ENV_MAX,
+  CONNECTOR_HOSTS_MAX,
+  CONNECTOR_METHODS,
+  CONNECTOR_PATHS_MAX,
+  CONNECTOR_REPOS_MAX,
+  type DemeterAdapterShape,
+  type DemeterConnector,
+  type DemeterConnectorTest,
+  type DemeterConnectorView,
+  DEMETER_RUN_TRIGGERS,
+  demeterConnectorTestFailed,
+} from "./adapter";
+import { call, type DemeterDeps, IntText, Repeated, Repo, rows, Text } from "./call";
 import { readSecret } from "./secret";
 import { readVerbArgs, type SubOf } from "./verbs";
 
+const Slug = Schema.String.check(
+  Schema.makeFilter((s: string) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(s), { expected: "a connector name of lowercase letters, digits and inner hyphens, at most 63" }),
+);
+const PathText = Schema.String.check(Schema.makeFilter((s: string) => /^\/\S{0,1023}$/.test(s), { expected: "a path that starts with /" }));
+const EnvPair = Schema.String.check(Schema.makeFilter((s: string) => /^[A-Z_][A-Z0-9_]{0,63}=/.test(s) && !s.includes("\n"), { expected: "--env as NAME=value, with NAME in capitals" }));
+
+const isStatic = (auth: string): boolean => auth.startsWith("static-");
+
+/** Which flags belong to which way of signing in: a flag for another is refused, not dropped. */
+const AUTH_FLAGS: Readonly<Record<(typeof CONNECTOR_AUTHS)[number], { readonly takes: ReadonlyArray<string>; readonly needs: ReadonlyArray<string> }>> = {
+  "gcp-wif": { takes: ["audience", "serviceAccount", "scopes"], needs: ["audience", "serviceAccount"] },
+  "oidc-bearer": { takes: ["audience", "ttl"], needs: ["audience"] },
+  "static-bearer": { takes: [], needs: [] },
+  "static-header": { takes: ["headerName"], needs: ["headerName"] },
+};
+const AUTH_FIELDS = ["audience", "serviceAccount", "scopes", "ttl", "headerName"] as const;
+
 const CreateArgs = Schema.Struct({
-  ...connectorArgs,
+  slug: Slug,
   auth: Schema.Literals(CONNECTOR_AUTHS),
+  audience: Schema.optionalKey(Text("--audience", 512)),
+  serviceAccount: Schema.optionalKey(Text("--service-account", 256)),
+  scopes: Repeated(Text("--scope", 256), "--scope", 8),
+  ttl: Schema.optionalKey(IntText("--ttl-seconds", 30, 300)),
+  headerName: Schema.optionalKey(Text("--header-name", 64)),
+  hosts: Repeated(Text("--host", 253), "--host", CONNECTOR_HOSTS_MAX),
+  methods: Repeated(Schema.Literals(CONNECTOR_METHODS), "--method", CONNECTOR_METHODS.length),
+  prefixes: Repeated(PathText, "--path-prefix", CONNECTOR_PATHS_MAX),
+  exact: Repeated(PathText, "--exact-path", CONNECTOR_PATHS_MAX),
+  repos: Repeated(Repo, "--repo", CONNECTOR_REPOS_MAX),
+  allRepos: Schema.Boolean,
+  triggers: Repeated(Schema.Literals(DEMETER_RUN_TRIGGERS), "--trigger", DEMETER_RUN_TRIGGERS.length),
+  allTriggers: Schema.Boolean,
+  env: Repeated(EnvPair, "--env", CONNECTOR_ENV_MAX),
+  kubeCluster: Schema.optionalKey(Text("--kube-cluster", 128)),
+  kubeHost: Schema.optionalKey(Text("--kube-host", 253)),
+  kubeNamespace: Schema.optionalKey(Text("--kube-namespace", 63)),
 }).check(
-  Schema.makeFilter((a) => AUTH_FLAGS[a.auth].needs.every((field) => a[field] !== undefined), {
+  Schema.makeFilter((a) => AUTH_FLAGS[a.auth].needs.every((field) => a[field as (typeof AUTH_FIELDS)[number]] !== undefined), {
     expected: "--audience and --service-account for gcp-wif, --audience for oidc-bearer, --header-name for static-header",
   }),
-  Schema.makeFilter((a) => (Object.keys(AUTH_FIELDS) as AuthField[]).every((field) => AUTH_FLAGS[a.auth].takes.includes(field) || a[field] === undefined || (field === "scopes" && a.scopes.length === 0)), {
+  Schema.makeFilter((a) => AUTH_FIELDS.every((field) => AUTH_FLAGS[a.auth].takes.includes(field) || a[field] === undefined || (field === "scopes" && a.scopes.length === 0)), {
     expected: "only the sign-in flags its --auth takes",
   }),
   Schema.makeFilter((a) => a.hosts.length > 0 && a.methods.length > 0 && a.prefixes.length + a.exact.length > 0, { expected: "at least one --host, one --method, and one --path-prefix or --exact-path" }),
@@ -39,14 +83,28 @@ const CreateArgs = Schema.Struct({
   }),
 );
 
+function authOf(a: typeof CreateArgs.Type): Readonly<Record<string, unknown>> {
+  switch (a.auth) {
+    case "gcp-wif":
+      return { kind: "gcp_wif", audience: a.audience, service_account_email: a.serviceAccount, ...(a.scopes.length === 0 ? {} : { scopes: a.scopes }) };
+    case "oidc-bearer":
+      return { kind: "oidc_bearer", audience: a.audience, ttl_seconds: a.ttl === undefined ? 60 : Number(a.ttl) };
+    case "static-bearer":
+      return { kind: "static_bearer" };
+    case "static-header":
+      return { kind: "static_header", header_name: a.headerName };
+  }
+}
+
 /** The connector a create posts, without its secret. */
 function specOf(a: typeof CreateArgs.Type): Readonly<Record<string, unknown>> {
+  const env = Object.fromEntries(a.env.map((pair) => [pair.slice(0, pair.indexOf("=")), pair.slice(pair.indexOf("=") + 1)]));
   const kubeconfig =
     a.kubeCluster === undefined ? undefined : { cluster_name: a.kubeCluster, server_host: a.kubeHost ?? a.hosts[0], ...(a.kubeNamespace === undefined ? {} : { default_namespace: a.kubeNamespace }) };
-  const projection = { ...(a.env.length === 0 ? {} : { env: envOf(a.env) }), ...(kubeconfig === undefined ? {} : { kubeconfig }) };
+  const projection = { ...(a.env.length === 0 ? {} : { env }), ...(kubeconfig === undefined ? {} : { kubeconfig }) };
   return {
     slug: a.slug,
-    auth: authOf(a.auth, a),
+    auth: authOf(a),
     rules: a.hosts.map((host) => ({ host, methods: a.methods, ...(a.exact.length === 0 ? {} : { exact_paths: a.exact }), path_prefixes: a.prefixes })),
     ...(Object.keys(projection).length === 0 ? {} : { projection }),
     repos: a.allRepos ? ["*"] : a.repos,
@@ -95,14 +153,13 @@ const viewText = (view: DemeterConnectorView): string =>
     ["name", view.slug],
     ["auth", view.auth.kind],
     ["credential", credential(view)],
-    ...view.rules.map((rule) => ["reaches", rule.host, rule.methods.join(","), pathsText(rule)]),
+    ...view.rules.map((rule) => ["reaches", rule.host, rule.methods.join(","), [...(rule.exact_paths ?? []).map((path) => `=${path}`), ...rule.path_prefixes].join(",")]),
     ["repos", view.repos.join(",")],
     ["triggers", view.triggers.join(",")],
     ...(view.trust === null ? [] : [["issuer", view.trust.issuer], ["audience", view.trust.audience], ...view.trust.subjects.map((subject) => ["subject", subject])]),
     ...googleSetup(view).map((line) => ["setup", line]),
   ]);
 
-const savedText = (c: DemeterConnector | DemeterConnectorView): string => ("trust" in c ? viewText(c) : rows([connectorRow(c)]));
 const testText = (result: DemeterConnectorTest): string => rows(result.checks.map((c) => [c.check, c.ok ? "ok" : "failed", c.error_code ?? "-", `${c.latency_ms}ms`]));
 
 // --- the verbs -----------------------------------------------------------------------------------
@@ -112,7 +169,8 @@ const create = (api: DemeterAdapterShape, a: typeof CreateArgs.Type, deps: Demet
   const secret: Effect.Effect<Redacted.Redacted<string> | null, ErisError> = isStatic(a.auth) ? readSecret(deps.readSecret) : Effect.succeed(null);
   return secret.pipe(
     Effect.flatMap((held) => api.createConnector(specOf(a), held)),
-    Effect.flatMap((made) => withTrust(api, made)),
+    // The connector exists by now, so a failed read is not a failed create.
+    Effect.flatMap((made) => (isStatic(a.auth) ? Effect.succeed(made) : api.getConnector(made.slug).pipe(Effect.orElseSucceed(() => made)))),
   );
 };
 
@@ -148,26 +206,36 @@ export async function runConnectors(sub: SubOf<"demeter connectors">, rest: stri
     case "create": {
       const a = readVerbArgs("demeter connectors create", rest, ctx);
       if (a === null) return 0;
+      const f = a.flags;
       return call(ctx, deps, {
         path: "demeter connectors create",
         args: CreateArgs,
-        raw: rawConnector(a.pos[0], a.flags),
+        raw: {
+          slug: a.pos[0],
+          auth: f["--auth"],
+          audience: f["--audience"],
+          serviceAccount: f["--service-account"],
+          scopes: f["--scope"],
+          ttl: f["--ttl-seconds"],
+          headerName: f["--header-name"],
+          hosts: f["--host"],
+          methods: f["--method"],
+          prefixes: f["--path-prefix"],
+          exact: f["--exact-path"],
+          repos: f["--repo"].map((repo) => repo.toLowerCase()),
+          allRepos: f["--all-repos"],
+          triggers: f["--trigger"],
+          allTriggers: f["--all-triggers"],
+          env: f["--env"],
+          kubeCluster: f["--kube-cluster"],
+          kubeHost: f["--kube-host"],
+          kubeNamespace: f["--kube-namespace"],
+        },
         send: (api, p) => create(api, p, deps),
         text: (made, note) => {
           note(`next: eris demeter connectors test ${made.slug}${made.repos[0] === "*" ? " --repo <owner/repo>" : ""}`);
-          return savedText(made);
+          return "trust" in made ? viewText(made) : rows([connectorRow(made)]);
         },
-      });
-    }
-    case "update": {
-      const a = readVerbArgs("demeter connectors update", rest, ctx);
-      if (a === null) return 0;
-      return call(ctx, deps, {
-        path: "demeter connectors update",
-        args: UpdateArgs,
-        raw: { ...rawConnector(a.pos[0], a.flags), clear: a.flags["--clear"], dryRun: a.flags["--dry-run"], yes: a.flags["--yes"] },
-        send: (api, p, note): Effect.Effect<DemeterConnector | DemeterConnectorView | DryRun, ErisError> => updateConnector(api, p, deps, note),
-        text: (reply) => ("dry_run" in reply ? rows([...reply.changes.map(changeRow), ["secret", reply.secret ?? "none"]]) : savedText(reply)),
       });
     }
     case "rotate-secret": {

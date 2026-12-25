@@ -31,10 +31,10 @@ export declare const updateTrigger: (api: DemeterAdapterShape, a: {
     readonly labels: readonly string[];
     readonly id: string;
     readonly subjects: readonly string[];
-    readonly dryRun: boolean;
     readonly actions: readonly string[];
     readonly eventTypes: readonly ("linear.issue" | "logfire.alert")[];
     readonly labelsNone: readonly string[];
+    readonly dryRun: boolean;
     readonly name?: string | undefined;
     readonly repo?: string | undefined;
     readonly preset?: "yak-backlog-pickup" | "logfire-alert-triage" | undefined;

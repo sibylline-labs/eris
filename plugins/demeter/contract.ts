@@ -4,7 +4,7 @@
  * Invariants:
  *  - A status or code the server may grow decodes as a string: a new run state never turns a
  *    working call into a contract mismatch.
- *  - A trigger spec, and a connector read to be edited, keep every field the server sent, so replacing one loses none.
+ *  - A trigger spec keeps every field the server sent, so replacing it loses none.
  *  - Errors are `ErisError` preconditions (exit 3). No message carries a response body: only a
  *    server code that matches `SERVER_CODE` is quoted.
  */
@@ -172,19 +172,19 @@ export const CONNECTOR_REPOS_MAX = 64;
 export const CONNECTOR_ENV_MAX = 32;
 export const CONNECTOR_SECRET_MAX = 8192;
 
-const Rest = [Schema.Record(Schema.String, Schema.Unknown)] as const;
-const ruleFields = {
-  host: Schema.String,
-  methods: Schema.Array(Schema.String),
-  exact_paths: Schema.optionalKey(Schema.Array(Schema.String)),
-  path_prefixes: Schema.Array(Schema.String),
-};
 const connectorFields = {
   connector_id: Schema.String,
   slug: Schema.String,
   /** Its kind, and the fields that kind has; a kind the server adds later still lists. */
   auth: Schema.StructWithRest(Schema.Struct({ kind: Schema.String }), [Schema.Record(Schema.String, Schema.Unknown)]),
-  rules: Schema.Array(Schema.Struct(ruleFields)),
+  rules: Schema.Array(
+    Schema.Struct({
+      host: Schema.String,
+      methods: Schema.Array(Schema.String),
+      exact_paths: Schema.optionalKey(Schema.Array(Schema.String)),
+      path_prefixes: Schema.Array(Schema.String),
+    }),
+  ),
   projection: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
   repos: Schema.Array(Schema.String),
   triggers: Schema.Array(Schema.String),
@@ -204,25 +204,6 @@ export const DemeterConnectorView = Schema.Struct({
   trust: Schema.NullOr(Schema.Struct({ issuer: Schema.String, audience: Schema.String, subjects: Schema.Array(Schema.String) })),
 });
 export type DemeterConnectorView = typeof DemeterConnectorView.Type;
-
-/** A connector read to be edited and sent back whole. Never printed: `DemeterConnectorView` is. */
-export const DemeterConnectorSource = Schema.StructWithRest(
-  Schema.Struct({
-    ...connectorFields,
-    rules: Schema.Array(Schema.StructWithRest(Schema.Struct(ruleFields), Rest)),
-    projection: Schema.optionalKey(
-      Schema.StructWithRest(
-        Schema.Struct({
-          env: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
-          kubeconfig: Schema.optionalKey(Schema.StructWithRest(Schema.Struct({ cluster_name: Schema.String, server_host: Schema.String }), Rest)),
-        }),
-        Rest,
-      ),
-    ),
-  }),
-  Rest,
-);
-export type DemeterConnectorSource = typeof DemeterConnectorSource.Type;
 
 /** `POST /connectors/:slug/test`: the checks run in order and stop at the first that fails. */
 export const DemeterConnectorTest = Schema.Struct({

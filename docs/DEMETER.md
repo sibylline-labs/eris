@@ -36,8 +36,6 @@ eris demeter connectors create       <name> --auth gcp-wif|oidc-bearer|static-be
                                      [--audience <audience>] [--service-account <email>] [--scope <url>]...
                                      [--ttl-seconds <30-300>] [--header-name <name>] [--env <NAME=value>]...
                                      [--kube-cluster <name>] [--kube-host <host>] [--kube-namespace <name>] [--output json]
-eris demeter connectors update       <name> [any flag of create] [--clear env|kubeconfig|scopes]...
-                                     [--dry-run] [--yes] [--output json]
 eris demeter connectors rotate-secret <name> [--output json]
 eris demeter connectors test         <name> [--repo <owner/repo>] [--output json]
 eris demeter connectors delete       <name> --yes [--output json]
@@ -54,7 +52,7 @@ eris demeter attach                  <runId>
 | `connect-github status`, `start`, `exchange`, `repos`, `unbind` | `/github`, `/github/install/start`, `/github/install/exchange`, `/github/repos`, `/github/installation/unbind` | admin member |
 | `templates list`, `warm`, `refresh` | `/templates`, `/templates/warm`, `/templates/refresh` | admin member |
 | `triggers list`, `create`, `update`, `enable`, `disable`, `delete` | `/triggers`, `/triggers/:id` | admin member |
-| `connectors list`, `get`, `create`, `update`, `rotate-secret`, `test`, `delete` | `/connectors`, `/connectors/:slug`, `/connectors/:slug/secret`, `/connectors/:slug/test` | admin member |
+| `connectors list`, `get`, `create`, `rotate-secret`, `test`, `delete` | `/connectors`, `/connectors/:slug`, `/connectors/:slug/secret`, `/connectors/:slug/test` | admin member |
 | `run` | `POST /runs` | any signed-in principal |
 | `runs` | `GET /runs?status&limit&cursor` | any signed-in principal |
 | `get` | `GET /runs/:id` | any signed-in principal |
@@ -131,7 +129,7 @@ overwritten.
 
 ## Editing
 
-`triggers update` and `connectors update` read the record, change only the fields your flags name, and send the whole
+`triggers update` reads the record, changes only the fields your flags name, and sends the whole
 record back.
 
 - The change goes to stderr before it is sent, one `<field>: <before> -> <after>` line per field. `--dry-run` prints it on
@@ -142,24 +140,11 @@ record back.
 
 ```
 eris demeter triggers update <triggerId> --cooldown-seconds 3600 --dry-run
-eris demeter connectors update logs-api --repo acme/app --repo acme/web
 ```
 
 A trigger's `--label` and `--labels-none` take names with `--team`, as in `create`. An edit is refused when it would leave a
 label in both lists, a `yak-backlog-pickup` trigger with no label, or a `logfire-alert-triage` trigger with no subject.
 `--preset` changes the instructions the runs get and no other field.
-
-On a connector, `--method`, `--path-prefix` and `--exact-path` apply to every host. A path flag replaces every path of both
-kinds. With `--host`, a host the connector already has keeps its own methods and paths; a new one copies the others when they
-all agree, else pass `--method` and a path.
-
-What happens to a static connector's sealed secret is printed with the change:
-
-| The edit | `secret:` |
-|---|---|
-| keeps a static sign-in, or moves between `static-bearer` and `static-header` | `kept`: the service holds on to it, and `rotate-secret` replaces it |
-| moves to a static sign-in from `gcp-wif` or `oidc-bearer` | `needed`: eris says so, then reads it from stdin or the hidden prompt |
-| moves from a static sign-in to `gcp-wif` or `oidc-bearer` | `deleted`: for good, so it needs `--yes` |
 
 ## Connectors
 
@@ -187,8 +172,6 @@ eris demeter connectors test gke-prod
 `create` and `get` print what the provider must trust: the `issuer`, the `audience`, one `subject` per repo and, for
 `gcp-wif`, the `gcloud` commands that set it up (the `setup` rows). Skip the first two once the pool exists. Keep the
 provider's `--attribute-condition`: every org shares the issuer, and the condition is what admits only yours.
-
-`update <name>` [edits](#editing) a connector in place. After it, run `test` again.
 
 A static secret is read from stdin, or typed at a prompt that shows nothing. There is no `--secret` flag, because an
 argument stays in the shell history and the process list. No verb prints a secret, and the service never returns one.

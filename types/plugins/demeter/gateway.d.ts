@@ -7,7 +7,7 @@
  *  - One attempt per call.
  *  - Only a 2xx that decodes is a success.
  *  - The attach password is wrapped `Redacted` as it is decoded and never reaches a message.
- *  - A connector's secret is unwrapped into the create, replace or rotate body and nowhere else.
+ *  - A connector's secret is unwrapped into the create or rotate body and nowhere else.
  */
 import * as Layer from "effect/Layer";
 import { type LoginBearer } from "../../src/cli/gateway";
