@@ -23,6 +23,7 @@ const OWN: Record<string, string> = {
   "bus-lease": ["obl", ORG, TAIL43].join("_"),
   "oauth-refresh": ["sor", ORG, TAIL43].join("_"),
   "oauth-code": ["soc", ORG, TAIL43].join("_"),
+  "attach-token": ["dat", ORG, TAIL43].join("_"),
 };
 const SECRETS: Record<string, string> = {
   "github-pat": GHP,

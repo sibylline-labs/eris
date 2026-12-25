@@ -78,6 +78,7 @@ const ALL_CLASSES: RedactionClass[] = [
   "bus-lease",
   "oauth-refresh",
   "oauth-code",
+  "attach-token",
   "mandate-claim",
   "aws-key",
   "github-token",
@@ -195,7 +196,7 @@ describe("redact() — positive corpus, one class each", () => {
   });
 
   // admits: algorithmic: a class run after `sk-key` or `github-token` loses only the embedded run and ships the credential's head, and a wider secret swallows the name of the assignment glued after it; pass order and match extent are visible only in redact()'s output.
-  it("when a mandate, lease, OAuth or older login credential is pasted, the whole of it is redacted under its own class", () => {
+  it("when a mandate, lease, OAuth, attach or older login credential is pasted, the whole of it is redacted under its own class", () => {
     // Each has the login token's shape under another prefix, but the claim token carries no id. A
     // secret can embed `-sk-` or `ghp_` (file header, reason 3), and text glued on is left to the
     // later passes, as for `sib_`.
@@ -205,6 +206,7 @@ describe("redact() — positive corpus, one class each", () => {
       ["bus-lease", (x) => ["obl", SIB_ULID, x].join("_")],
       ["oauth-refresh", (x) => ["sor", SIB_ULID, x].join("_")],
       ["oauth-code", (x) => ["soc", SIB_ULID, x].join("_")],
+      ["attach-token", (x) => ["dat", SIB_ULID, x].join("_")],
       ["mandate-claim", (x) => ["mct", x].join("_")],
     ];
     for (const [cls, make] of formats) {

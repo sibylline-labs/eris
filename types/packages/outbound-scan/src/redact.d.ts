@@ -15,7 +15,7 @@
  * client's — deriving from unredacted text would guarantee a mismatch on
  * every report.
  *
- * NINETEEN CLASSES, applied in a fixed pipeline order, most-specific first.
+ * TWENTY CLASSES, applied in a fixed pipeline order, most-specific first.
  * Order is load-bearing for four reasons:
  *
  *   1. A JSON-embedded GCP private key ("private_key":"-----BEGIN...") is
@@ -263,7 +263,7 @@ export interface RedactionResult {
  *  `RedactionClass` vocabulary and for what a fresh `counts` record looks
  *  like. A caller that takes a class from outside (an override flag) parses
  *  it against this tuple. */
-export declare const REDACTION_CLASSES: readonly ["pem", "jwt", "sib-token", "sibdc-code", "oly-token", "mandate-handle", "bus-lease", "oauth-refresh", "oauth-code", "mandate-claim", "aws-key", "github-token", "slack-token", "google-api-key", "sk-key", "auth-header", "gcp-private-key", "conn-string", "assignment"];
+export declare const REDACTION_CLASSES: readonly ["pem", "jwt", "sib-token", "sibdc-code", "oly-token", "mandate-handle", "bus-lease", "oauth-refresh", "oauth-code", "attach-token", "mandate-claim", "aws-key", "github-token", "slack-token", "google-api-key", "sk-key", "auth-header", "gcp-private-key", "conn-string", "assignment"];
 export type RedactionClass = (typeof REDACTION_CLASSES)[number];
 /** Options for `redact`. `skip` names classes the pass does not apply: their
  *  text stays as written, and a later class may still match it. */

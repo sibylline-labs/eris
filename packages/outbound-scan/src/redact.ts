@@ -15,7 +15,7 @@
  * client's — deriving from unredacted text would guarantee a mismatch on
  * every report.
  *
- * NINETEEN CLASSES, applied in a fixed pipeline order, most-specific first.
+ * TWENTY CLASSES, applied in a fixed pipeline order, most-specific first.
  * Order is load-bearing for four reasons:
  *
  *   1. A JSON-embedded GCP private key ("private_key":"-----BEGIN...") is
@@ -276,6 +276,7 @@ export const REDACTION_CLASSES = [
   "bus-lease",
   "oauth-refresh",
   "oauth-code",
+  "attach-token",
   "mandate-claim",
   "aws-key",
   "github-token",
@@ -337,7 +338,7 @@ const PEM_RE = /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVAT
 const JWT_RE = /eyJ[A-Za-z0-9_-]{10,500}\.[A-Za-z0-9_-]{10,500}\.[A-Za-z0-9_-]{10,500}/g;
 
 // The credentials eris is handed: the login token, its device code, and what the
-// mandate, bus and OAuth routes mint. scan.ts reads this same list to refuse
+// mandate, bus, OAuth and demeter attach routes mint. scan.ts reads this same list to refuse
 // them, so a format added here is both refused and redacted.
 //
 // Contract-shaped on purpose, not a generic prefix + run: the issuer pins each
@@ -376,6 +377,8 @@ export const ERIS_CREDENTIALS: readonly ErisCredential[] = [
   { cls: "bus-lease", prefix: "obl_", source: `obl_${ID}_${SECRET}` },
   { cls: "oauth-refresh", prefix: "sor_", source: `sor_${ID}_${SECRET}` },
   { cls: "oauth-code", prefix: "soc_", source: `soc_${ID}_${SECRET}` },
+  // The password `eris demeter attach` hands opencode.
+  { cls: "attach-token", prefix: "dat_", source: `dat_${ID}_${SECRET}` },
   // Carries no id, so its shape is the loosest here and could start inside
   // another format's secret: it runs last.
   { cls: "mandate-claim", prefix: "mct_", source: `mct_${SECRET}` },
