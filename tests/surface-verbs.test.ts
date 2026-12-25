@@ -158,19 +158,28 @@ describe("surface lock and unlock", () => {
     expect({ code: again.code, out: again.out, posts: posts.length }).toEqual({ code: 0, out: "-\n", posts: 1 });
   });
 
-  // admits: integration: a lock's grant and reason reach the receipt by two routes (the grant as a flag, the reason as an evidence line); a pasted credential on either must stop the write without being quoted, observed at the block and the request log.
+  // admits: boundary-io: a lock's grant and reason are operator text that errors quote and the receipt carries; a pasted credential must stop either verb before a refusal can print it and before a receipt is posted, naming the flag and rule and never the text, observed at the block and the request log.
   it.each([
-    ["--authorized", "--authorized holds a secret"],
-    ["--reason", "--evidence #1 holds a secret"],
-  ])("refuses a secret in %s before a receipt is posted", async (flag, named) => {
-    const handle = ["mnd", "01HZX3K5Q8W2N4R6T8V0Y2B4D6", "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-_AbCdE"].join("_");
-    const given: Record<string, string> = { "--authorized": HUMAN, "--reason": "incident in flight" };
-    given[flag] = `${given[flag]} with ${handle}`;
-    const r = await surface(["lock", "auth", ...Object.entries(given).flat()]);
-    expect({ code: r.code, posts: posts.length }).toEqual({ code: 2, posts: 0 });
+    ["lock", "--authorized", (x: string) => `Dan asked: use ${x}`],
+    ["lock", "--authorized", (x: string) => `doctrine:${x}`],
+    ["lock", "--reason", (x: string) => `the store refused ${x}`],
+    ["unlock", "--authorized", (x: string) => `doctrine:${x}`],
+    ["unlock", "--reason", (x: string) => `the store refused ${x}`],
+  ])("refuses a secret in surface %s %s before quoting or posting it", async (verb, flag, text) => {
+    const handle = ["mnd", ORG, "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-_AbCdE"].join("_");
+    if (verb === "unlock") await lock();
+    const before = posts.length;
+    const run = (value: string) => surface([verb, "auth", ...Object.entries({ "--authorized": HUMAN, "--reason": "incident in flight", [flag]: value }).flat()]);
+
+    const r = await run(text(handle));
+    expect({ code: r.code, posts: posts.length - before }).toEqual({ code: 2, posts: 0 });
     expect(r.err).toContain("slug: gate-secret-detected");
-    expect(r.err).toContain(`${named} (mandate-handle)`);
+    expect(r.err).toContain(`${flag} holds a secret (mandate-handle)`);
     expect(r.out + r.err).not.toContain(handle);
+
+    // PAIRED: the same call with the format named, not pasted, is recorded, so the refusal above is the scan's.
+    expect((await run("Dan asked: rotate the leaked `mnd_` handle")).code).toBe(0);
+    expect(posts).toHaveLength(before + 1);
   });
 
   // admits: unlocking restores the open state, and lifting needs the same human grant as locking.

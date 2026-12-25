@@ -51,6 +51,11 @@ export type EvidenceInput = {
 };
 /** Reads and strictly parses one `--review-report` file, failing with `gate-file-unreadable` or `gate-review-report-invalid`. */
 export declare function readReviewReportFile(cwd: string, path: string): ParsedGateReviewReport;
+/** The operator text a receipt carries, refused like its evidence. Runs before any error that quotes a flag, so none prints what this one withholds. */
+export declare function refuseSecretFlags(flags: {
+    readonly "--authorized"?: string | undefined;
+    readonly "--reason"?: string | undefined;
+}): void;
 /** What one receipt by `actor` vouches for: itself as a human on a human grant (excluding non-reviewer identities), and each independent report it reviewed itself. */
 export declare function vouchedBy(actor: string, authorized: string | undefined, reports: ReadonlyArray<GateReviewReport>, actorInfo?: GateActor): KnownActors;
 export interface KnownActorsOptions {
