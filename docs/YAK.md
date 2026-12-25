@@ -519,6 +519,13 @@ are `SEED`, `SESSION`, `COOKIE` or `AUTH`, as in prose such as
 characters, or 8+ with a digit, not counting any `«redacted:…»` marker inside
 it (so redacting already-redacted text changes nothing).
 
+Two things around an assignment are kept as written. The backtick that closes a
+Markdown code span opened before the name stays, so `` `API_KEY=…` `` still
+renders as code; a backtick inside a value is redacted with it. A value that is
+only `<placeholder>` parts, each of letters and hyphens and joined by `:`, such as
+`session:<member>:<grant>`, stays too; with any other text beside it, the whole
+value is redacted.
+
 **Redaction is defence in depth, not a boundary.** It is a pattern scrub, and a
 pattern scrub can always miss a shape it wasn't written for. Do not paste
 material into `eris yak` on the assumption that anything sensitive will be

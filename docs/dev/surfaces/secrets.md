@@ -61,7 +61,11 @@ because it starts with a marker (S3): `Authorization: Bearer «redacted:sk-key»
 and `fully consumes a long JSON-quoted value` assert that no
 slice of the secret survives past the old bound. Its counterweight is
 `does not swallow the closing brace or a following key`: widening a capture must not eat
-the next JSON key. `runs on past an earlier class's marker` (auth-header and assignment) and
+the next JSON key. A narrower value is safe only when what it leaves cannot be secret:
+`assignment` leaves the backtick that closes a code span, with closing punctuation, and
+`redacts a backtick that does not close such a span` and
+`redacts a value with a placeholder and anything else` pin the limits of that and of the
+`<placeholder>` rule. `runs on past an earlier class's marker` (auth-header and assignment) and
 `is an earlier class's marker, alone or with a tail` (conn-string) assert that a later pass
 still consumes a tail left after a marker.
 
@@ -71,7 +75,8 @@ still consumes a tail left after a marker.
 value, typically a quoted value under a governed name such as `"api_key": "«redacted:sk-key»"`.
 The fix is a guard in a pass that takes an arbitrary run as its value. A pass may decline
 only where declining leaves nothing but the marker and text that cannot be secret.
-`assignment` declines a value that is exactly one marker, bare or alone in quotes.
+`assignment` declines a value that is exactly one marker, bare or alone in quotes, up to
+the backtick that closes its code span.
 `auth-header` declines an exact marker after a known scheme word. `conn-string` never
 declines: its scheme and host runs take whatever is pasted against them. A guard that
 declines any value that merely starts with a marker reintroduces S2, because whatever

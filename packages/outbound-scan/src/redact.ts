@@ -71,7 +71,8 @@
  *
  *   - `assignment` declines a value that is EXACTLY one marker (`MARKER`):
  *     bare or alone in matching quotes, and ending where an unquoted value
- *     would end. The name stays, as it does for any redacted value.
+ *     would end, or at the backtick that closes its code span. The name stays,
+ *     as it does for any redacted value.
  *   - `auth-header` declines a credential that is exactly one marker, ending
  *     at whitespace, after a known scheme word (`AUTH_DECLINED`). `assignment`
  *     must honour that too, or it would take `Authorization` as a governed
@@ -219,6 +220,20 @@
  * characters, or one of up to 7 with a digit (`session: hunter`,
  * `seed: 1234567`), and the first word of a mnemonic (`seed: abandon …`; the
  * unquoted value stops at whitespace, so the words after it shipped already).
+ *
+ * CODE SPANS AND PLACEHOLDERS: reports are Markdown, and an unquoted value runs
+ * to whitespace, so `assignment` read two pieces of writing as secret text.
+ *
+ *   - The backtick that closes a code span. It is kept only when it closes a
+ *     span opened before the name and nothing but closing punctuation follows
+ *     it in the run, so a backtick inside a value (``PASSWORD=ab`cd``) is still
+ *     redacted with the whole value. Only that backtick and that punctuation
+ *     can ship because of this rule.
+ *   - A value that is only `<placeholder>` parts (`session:<member>:<grant>`).
+ *     Any other text in the value (`<placeholder>x`) and it is redacted whole.
+ *
+ * Both are decided after the value is matched and after the prose check, which
+ * still counts the backtick, so neither rule lets a value through that check.
  *
  * AUTH SCHEME (fixed): `AUTH_HEADER_RE` matched only `Bearer|Token`, so
  * `Authorization: Basic <base64>` fell through to the generic `assignment`
@@ -531,6 +546,63 @@ function isProseAssignment(groups: AssignmentGroups): boolean {
   return !isSecretShaped(groups.value);
 }
 
+// A value that is only documentation placeholders (`<grant>`, `<owning-member>:<grant>`), bare or
+// alone in matching quotes (file header, "CODE SPANS AND PLACEHOLDERS"). Letters only, short words:
+// a digit, a long run or any other text beside the brackets makes it a value.
+const PLACEHOLDER = "<[A-Za-z]{1,20}(?:-[A-Za-z]{1,20}){0,5}>";
+const PLACEHOLDERS = `${PLACEHOLDER}(?::${PLACEHOLDER}){0,7}`;
+// A value `assignment` keeps: exactly one marker, or only placeholders.
+const KEPT_VALUE_RE = new RegExp(`^(?<q>["']?)(?:${MARKER}|${PLACEHOLDERS})\\k<q>$`);
+// What may follow a code span's closing backtick up to the value's end.
+const CLOSING_PUNCTUATION_RE = /^[.;:!?)>"'*_|]*$/;
+const VALUE_END_RE = /[\s,}\]]/;
+
+/** Follows the Markdown code span open at a position, over the text the pass
+ *  KEEPS: a backtick inside a redacted value is not in the output, so it must
+ *  not count, or a second pass would see other spans. Moves forward only, so
+ *  the whole text costs O(n). */
+class CodeSpans {
+  /** Backticks in the run that opened the current span; 0 outside a span. */
+  private fence = 0;
+  private pos = 0;
+  private readonly text: string;
+  constructor(text: string) {
+    this.text = text;
+  }
+
+  /** Reads the kept text up to `end`. A blank line ends a paragraph, and with it any span. */
+  read(end: number): void {
+    const re = /`+|\n[ \t\r]*(?=\n)/g;
+    const kept = this.text.slice(this.pos, end);
+    for (let m = re.exec(kept); m !== null; m = re.exec(kept)) {
+      if (m[0][0] !== "`") this.fence = 0;
+      else if (this.fence === 0) this.fence = m[0].length;
+      else if (this.fence === m[0].length) this.fence = 0;
+    }
+    this.pos = end;
+  }
+
+  /** Passes over a value the pass redacts. */
+  skip(end: number): void {
+    this.pos = end;
+  }
+
+  /** Where the value at `start` ends: before the backticks that close the span
+   *  open there, when only closing punctuation follows them, else at `end`.
+   *  Any other text after the backticks may be the rest of a secret. */
+  valueEnd(start: number, end: number): number {
+    if (this.fence === 0) return end;
+    if (end < this.text.length && !VALUE_END_RE.test(this.text[end])) return end;
+    const value = this.text.slice(start, end);
+    for (const run of value.matchAll(/`+/g)) {
+      if (run[0].length !== this.fence) continue;
+      const closes = run.index > 0 && CLOSING_PUNCTUATION_RE.test(value.slice(run.index + this.fence));
+      return closes ? start + run.index : end;
+    }
+    return end;
+  }
+}
+
 function runWholeMatchPass(
   text: string,
   cls: RedactionClass,
@@ -566,7 +638,7 @@ function isDeclinedAuthHeader(text: string, m: RegExpExecArray, groups: Assignme
 function unquotedValueEnds(text: string): Int32Array {
   const ends = new Int32Array(text.length + 1);
   ends[text.length] = text.length;
-  for (let i = text.length - 1; i >= 0; i--) ends[i] = /[\s,}\]]/.test(text[i]) ? i : ends[i + 1];
+  for (let i = text.length - 1; i >= 0; i--) ends[i] = VALUE_END_RE.test(text[i]) ? i : ends[i + 1];
   return ends;
 }
 
@@ -582,7 +654,10 @@ function unquotedValueEnds(text: string): Int32Array {
  * tail. So when the plain scan (`ASSIGNMENT_RE`) meets such a value, a second
  * scan (`ASSIGNMENT_LED_RE`) records each marker-led value's full extent AND
  * keeps scanning inside it, and the pass redacts the union of both scans'
- * values: each overlapping or touching run becomes one marker and one count.
+ * values: each overlapping or touching run becomes one marker and one count,
+ * less a code span's closing backtick, unless it is a value to keep (file
+ * header, "CODE SPANS AND PLACEHOLDERS"). That is settled here, on the merged
+ * runs in text order, because it depends on which backticks the output keeps.
  *
  * Linear: a text with no marker-led value is scanned once. In the second scan
  * a marker-led value's regex match stops after `«redacted:`; its unquoted
@@ -638,12 +713,17 @@ function runAssignmentPass(text: string, counts: Record<RedactionClass, number>)
     }
     ranges.sort((a, b) => a[0] - b[0]);
   }
+  const spans = new CodeSpans(text);
   let out = "";
   let last = 0;
   for (let i = 0; i < ranges.length; ) {
     const start = ranges[i][0];
     let end = ranges[i][1];
     for (i++; i < ranges.length && ranges[i][0] <= end; i++) end = Math.max(end, ranges[i][1]);
+    spans.read(start);
+    end = spans.valueEnd(start, end);
+    if (KEPT_VALUE_RE.test(text.slice(start, end))) continue;
+    spans.skip(end);
     counts.assignment++;
     out += `${text.slice(last, start)}${marker("assignment")}`;
     last = end;
