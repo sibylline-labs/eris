@@ -9,7 +9,10 @@
  *    with a match decides (sessions.ts adds a supplied runtime's matches to it);
  *  - every JSON read from disk or from claude is decoded from `unknown`; a state file that does not
  *    decode reads as an empty state (the job is still found by its id);
- *  - every claude child goes through `runChild` (a deadline, `childEnv`).
+ *  - every claude child goes through `runChild` (a deadline, `childEnv`);
+ *  - Claude Code's background daemon starts a session from the env of whichever `claude --bg` started
+ *    the daemon, not this one's, so a launch and a resume restate the session's identity names in
+ *    `--settings` env, blank when unset; a secret's value is never put in argv.
  */
 import * as Schema from "effect/Schema";
 import { type Run } from "./deps";
