@@ -8,7 +8,7 @@
  *  - immutable coordinate persistence in both `~/.eris/loop/rex/sessions/<id>.json` and the claim
  *    ledger (`~/.eris/loop/claims/<ISSUE>.json`);
  *  - supplied runtime `LoopRuntime.attach` seam (deduplicated across all verbs);
- *  - `open` / `attach`, `status`, `resume` (live `send --submit` and exited recreate), `stop`
+ *  - `open` / `attach`, `status`, `resume` (live `send` + `send-key enter` and exited recreate), `stop`
  *    (`send-key ctrl+c` + `block close`), `reap` (sessions, claims, worktrees) and revert safety.
  *
  * The seam is the loop handler over the loopback gateway, sandbox HOME, fake `claude` and stateful
@@ -43,11 +43,16 @@ afterAll(() => stopServer());
 const launch = (extra: string[] = [], o: Parameters<typeof loop>[2] = {}) =>
   loop(w, ["launch", "one-shot", "ABC-7", "--cwd", w.repo, "--model", "sonnet", ...extra], o);
 
-function fakeAttachableRuntime(withAttach = true): { rt: LoopRuntime; sessions: Map<string, LoopRuntimeSession>; attached: string[][] } {
+function fakeAttachableRuntime(
+  withAttach = true,
+  opts: { defaultHeadless?: boolean; withOverview?: boolean } = {},
+): { rt: LoopRuntime; sessions: Map<string, LoopRuntimeSession>; attached: string[][]; stopped: string[] } {
   const sessions = new Map<string, LoopRuntimeSession>();
   const attached: string[][] = [];
+  const stopped: string[] = [];
   let n = 0;
   const rt: LoopRuntime = {
+    ...(opts.defaultHeadless === true ? { defaultHeadless: true } : {}),
     prepare: async (_env, input) => ({ model: input.model ?? "fast" }),
     spawn: async (_env, input) => {
       const id = `rt-sess-${++n}`;
@@ -61,6 +66,7 @@ function fakeAttachableRuntime(withAttach = true): { rt: LoopRuntime; sessions: 
     find: async (_env, ref) =>
       [...sessions.values()].filter((s) => s.id === ref || s.name.toLowerCase() === ref.toLowerCase() || loopOf(s.name, [])?.issue === ref.toUpperCase()),
     stop: async (_env, s) => {
+      stopped.push(s.id);
       sessions.set(s.id, { ...s, state: "stopped" });
     },
     resume: async (_env, s) => {
@@ -70,6 +76,7 @@ function fakeAttachableRuntime(withAttach = true): { rt: LoopRuntime; sessions: 
     failed: async () => [...sessions.values()].filter((s) => s.state === "failed"),
     status: async (_env, s, lines) => `${s.id} · ${s.name} · ${s.state}${lines.claim !== null ? `\nclaim: ${lines.claim}` : ""}`,
     working: (s) => s.state === "working",
+    ...(opts.withOverview === true ? { overview: async () => [...sessions.values()].filter((s) => s.state === "working") } : {}),
     ...(withAttach
       ? {
           attach: (_env, s) => {
@@ -80,7 +87,7 @@ function fakeAttachableRuntime(withAttach = true): { rt: LoopRuntime; sessions: 
         }
       : {}),
   };
-  return { rt, sessions, attached };
+  return { rt, sessions, attached, stopped };
 }
 
 describe("Rex multiplexer resolution and launch", () => {
@@ -192,6 +199,25 @@ describe("Rex multiplexer resolution and launch", () => {
     expect(rexCallText).not.toContain("tpm-rex");
   });
 
+  // admits: integration: a loop inside the shared container can rename it, so a launch that finds it by label alone creates a duplicate session; observed on the second launch's coordinates, the fake rex session list and the replacement after the container is gone.
+  it("reuses the remembered container session after a rename, and replaces it once it is gone", async () => {
+    /** When the container is looked up by label only, every rename fragments loops into another session: observed on rex.state().sessions. */
+    const rex = w.installRex();
+    const statePath = join(w.dir, "rex-state.json");
+    const edit = (sessions: Array<{ session_id: string; label: string }>) => writeFileSync(statePath, JSON.stringify({ ...rex.state(), sessions }));
+    const go = async (extra: string[] = []) => (JSON.parse((await launch(extra, { format: "json" })).stdout) as { rex: { session_id: string } }).rex.session_id;
+
+    const first = await go();
+    edit([{ session_id: first, label: "renamed-by-a-loop" }]);
+    expect(await go(["--force"])).toBe(first);
+    expect(rex.state().sessions).toHaveLength(1);
+
+    edit([]);
+    const replacement = await go(["--force"]);
+    expect(replacement).not.toBe(first);
+    expect(rex.state().sessions).toEqual([{ session_id: replacement, label: "eris-loops" }]);
+  });
+
   // admits: boundary-io: multiplexer probe interacts with PATH, semver ordering and live subprocess exit codes; auto must fall back silently when absent, warn once when < 1.0 or stopped, read `rex version` when whoami omits rex_version, and `--multiplexer rex` must fail closed before claiming.
   it("handles auto fallback (absent, < 1.0, stopped), version fallback, --multiplexer legacy, and fail-closed --multiplexer rex before claiming", async () => {
     /** When auto fails instead of falling back, or --multiplexer rex claims the issue before refusing, operators without Rex are broken and explicit Rex failures orphan claims: observed on exit codes, stderr warnings, gateway request logs and legacy spawns. */
@@ -286,6 +312,7 @@ describe("Rex lifecycle verbs: open/attach, status, resume, stop, reap", () => {
       rc: 0,
       stdout: [
         `${launched.session} · eris-loop-one-shot-abc-7 · working`,
+        "cockpit: rex",
         `claim: ${launched.claimId.slice(0, 8)} · ABC-7 · session ${launched.session} · since 2026-11-17T12:00:00+00:00`,
         `rex: ${launched.rex.session_id} · ${launched.rex.window_id} · ${launched.rex.block_id} · working`,
         "",
@@ -308,20 +335,27 @@ describe("Rex lifecycle verbs: open/attach, status, resume, stop, reap", () => {
     expect([legacyStatus.rc, legacyStatus.stdout.split("\n")[0]]).toEqual([0, "job00001 · eris-loop-one-shot-abc-8 · working"]);
   });
 
-  // admits: integration: resume on a live Rex block must send the continuation atomically via `rex send --submit` (not refuse as working), while resume on an exited Rex block must open a new window running `claude --resume <id>`, update index + ledger coordinates, and close the old exited block; observed on fake rex sent prompts, new window payload, index and ledger.
-  it("resumes a live Rex session via `rex send --submit`, recreates an exited Rex window with `claude --resume`, and includes failed Rex sessions in `--all`", async () => {
-    /** When resume refuses live Rex blocks or forgets to re-bind new Rex coordinates after recreate, operators cannot nudge live loops or resume crashed ones: observed on rex.state(), index records, ledger and receipts. */
+  // admits: integration: resume on a live Rex block must send the continuation via `rex send` (no removed `--submit` flag) followed by `rex send-key enter` (not refuse as working), while resume on an exited Rex block must open a new window running `claude --resume <id>`, update index + ledger coordinates, and close the old exited block; observed on fake rex sent prompts, key events, call order, new window payload, index and ledger.
+  it("resumes a live Rex session via `rex send` + `rex send-key enter`, recreates an exited Rex window with `claude --resume`, and includes failed Rex sessions in `--all`", async () => {
+    /** When resume uses the removed `--submit` flag, forgets `send-key enter`, refuses live Rex blocks, or forgets to re-bind new Rex coordinates after recreate, operators cannot nudge live loops or resume crashed ones: observed on rex.calls(), rex.state(), index records, ledger and receipts. */
     const rex = w.installRex();
     const launched = JSON.parse((await launch([], { format: "json" })).stdout) as { session: string; claimId: string; rex: { session_id: string; window_id: string; block_id: string } };
 
-    // Live block -> `rex send --submit` on stdin with continuation + claim lines.
+    // Live block -> `rex send` on stdin with continuation + claim lines, then `rex send-key enter`.
     const liveResume = await loop(w, ["resume", "ABC-7", "--prompt", "Check the failing gate."]);
     expect(liveResume).toEqual({ rc: 0, stdout: `resumed ABC-7 → loop one-shot · ${launched.session}\n`, stderr: "" });
-    const sendCall = rex.calls().find((c) => c.args.includes("send") && c.args.includes("--submit"))!;
-    expect(sendCall).toBeDefined();
+    const calls = rex.calls();
+    const sendIdx = calls.findIndex((c) => c.args.includes("send"));
+    expect(sendIdx).toBeGreaterThanOrEqual(0);
+    const sendCall = calls[sendIdx]!;
+    expect(sendCall.args).not.toContain("--submit");
+    expect(sendCall.args).toEqual(["-S", expect.any(String), "--autostart=false", "send", "-s", launched.rex.session_id, "-b", launched.rex.block_id]);
     expect(sendCall.stdin).toContain("Check the failing gate.");
     expect(sendCall.stdin).toContain(`Claim: ${launched.claimId} `);
+    const enterCall = calls[sendIdx + 1];
+    expect(enterCall?.args).toEqual(["-S", expect.any(String), "--autostart=false", "send-key", "-s", launched.rex.session_id, "-b", launched.rex.block_id, "enter"]);
     expect(rex.state().blocks[launched.rex.block_id]!.sent).toHaveLength(1);
+    expect(rex.state().blocks[launched.rex.block_id]!.keys).toEqual(["enter"]);
 
     // Exited (non-zero) block -> `resume --all` recreates the Rex window with `claude --resume <id>`, updates coordinates, closes old block.
     rex.setBlock(launched.rex.block_id, { last_exit: { exit_code: 1 } });
@@ -466,6 +500,132 @@ describe("Supplied runtime with LoopRuntime.attach and revert compatibility", ()
     const autoHeadless = await loop(w, ["launch", "one-shot", "ABC-8", "--cwd", w.repo, "--runtime", "cloud"], { defaults: headlessDefaults, format: "json" });
     expect([autoHeadless.rc, autoHeadless.stderr]).toEqual([0, ""]);
     expect(JSON.parse(autoHeadless.stdout).rex).toBeUndefined();
+  });
+
+  // admits: integration: exercises defaultHeadless auto launch (zero Rex probe/window), explicit --multiplexer rex, bare status overview deduplication, on-demand open/attach (initial attach, live reuse, re-attach after close-ui), headless resume after exited/closed pane, and close-ui (bulk, <ref>, --dry-run, PTY claude skip/refusal, unrelated session preservation, claim rex clearing, and failed-close exit 1); observed across fake runtime, fake rex, Rex index and claim ledger.
+  it("defaults defaultHeadless runtimes to headless under auto, attaches on demand via open, stays headless on resume, and closes detachable panes via close-ui without stopping sessions or touching PTY/TPM panes", async () => {
+    /** When a server-backed runtime auto-opens Rex TUI panes, idle TUIs burn CPU; when open refuses headless attachable runtimes or close-ui kills server sessions, Claude PTY panes or TPM panes, operators lose work: observed across launch, status, open, resume and close-ui. */
+    const rex = w.installRex({ version: "1.0.2-preview.2" });
+    // Seed an unrelated non-loop session in Rex (simulating a TPM/operator console pane).
+    const statePath = join(w.dir, "rex-state.json");
+    const seeded = rex.state();
+    seeded.sessions.push({ session_id: "session:tpm-console", label: "tpm/project" });
+    seeded.blocks["block:tpm-pane"] = {
+      session_id: "session:tpm-console",
+      window_id: "window:tpm-main",
+      window_label: "console",
+      block_id: "block:tpm-pane",
+      options: {},
+      last_exit: null,
+      program: "working",
+      closed: false,
+      sent: [],
+      keys: [],
+    };
+    writeFileSync(statePath, JSON.stringify(seeded));
+
+    const { rt, sessions, attached, stopped } = fakeAttachableRuntime(true, { defaultHeadless: true, withOverview: true });
+    const defaults: LoopDefaults = { ...LOOP_DEFAULTS, runtimes: { daemon: rt } };
+
+    // 1. Empty index bulk close-ui spawns no rex call.
+    const emptyClose = await loop(w, ["close-ui"], { defaults });
+    expect(emptyClose).toEqual({ rc: 0, stdout: "close-ui: closed=0 skipped_pty=0 failed=0\n", stderr: "" });
+    expect(rex.calls()).toEqual([]);
+
+    // 2. Under --multiplexer auto, defaultHeadless runtime launches headlessly with zero Rex calls.
+    const launched = await loop(w, ["launch", "one-shot", "ABC-7", "--cwd", w.repo, "--runtime", "daemon"], { defaults, format: "json" });
+    expect([launched.rc, launched.stderr]).toEqual([0, ""]);
+    const out = JSON.parse(launched.stdout) as { session: string; rex?: unknown };
+    expect([out.session, out.rex]).toEqual(["rt-sess-1", undefined]);
+    expect(attached).toEqual([]);
+    expect(rex.calls()).toEqual([]);
+    expect(listRexRecords(w.home)).toEqual([]);
+    expect(readClaim(w.home, "ABC-7")?.rex).toBeUndefined();
+
+    // Bare `status` surfaces the headless daemon loop via `overview()`.
+    const overviewHeadless = await loop(w, ["status"], { defaults });
+    expect(overviewHeadless).toEqual({ rc: 0, stdout: "rt-sess-1 · eris-loop-one-shot-abc-7 · working · cockpit: headless\n", stderr: "" });
+
+    // `close-ui <ref>` on an already-headless detachable loop is an idempotent no-op.
+    const already = await loop(w, ["close-ui", "ABC-7"], { defaults });
+    expect(already).toEqual({ rc: 0, stdout: "already headless ABC-7 → loop one-shot · rt-sess-1\n", stderr: "" });
+
+    // 3. `open <ref>` attaches a Rex window on demand, persists index coordinates, focuses + selects, and deduplicates in bare `status`.
+    const opened1 = await loop(w, ["open", "ABC-7"], { defaults, format: "json" });
+    expect([opened1.rc, opened1.stderr]).toEqual([0, ""]);
+    const openOut1 = JSON.parse(opened1.stdout) as { session: string; name: string; rex: { session_id: string; window_id: string; block_id: string } };
+    expect([openOut1.session, openOut1.name]).toEqual(["rt-sess-1", "eris-loop-one-shot-abc-7"]);
+    expect(attached).toEqual([["fake-tui", "--session", "rt-sess-1"]]);
+    expect(rex.state().selected).toEqual([{ session_id: openOut1.rex.session_id, window_id: openOut1.rex.window_id }]);
+    expect(listRexRecords(w.home).map((r) => r.id)).toEqual(["rt-sess-1"]);
+    const overviewRex = await loop(w, ["status"], { defaults });
+    expect(overviewRex.stdout).toBe("rt-sess-1 · eris-loop-one-shot-abc-7 · running · cockpit: rex\n");
+
+    // Calling `open` again while the Rex block is live reuses and focuses it without opening a duplicate.
+    const opened2 = await loop(w, ["attach", "ABC-7"], { defaults, format: "json" });
+    expect([opened2.rc, JSON.parse(opened2.stdout)]).toEqual([0, openOut1]);
+    expect(attached).toHaveLength(1);
+
+    // 4. Launch a Claude loop (PTY-hosted in Rex) AND an explicit `--multiplexer rex` daemon loop on ABC-9.
+    w.issues.set("ABC-9", { state: { name: "Todo", type: "unstarted" } });
+    const claudeLaunch = JSON.parse((await loop(w, ["launch", "one-shot", "ABC-8", "--cwd", w.repo, "--model", "sonnet"], { defaults, format: "json" })).stdout) as {
+      session: string;
+      rex: { block_id: string };
+    };
+    const explicitRex = JSON.parse(
+      (await loop(w, ["launch", "one-shot", "ABC-9", "--cwd", w.repo, "--runtime", "daemon", "--multiplexer", "rex"], { defaults, format: "json" })).stdout,
+    ) as { session: string; rex: { server: string; session_id: string; window_id: string; block_id: string } };
+    expect(readClaim(w.home, "ABC-9")?.rex).toEqual(explicitRex.rex);
+
+    // `close-ui <claude-ref>` refuses with loop-usage (exit 2) and leaves the Claude block open.
+    const refuseClaude = await loop(w, ["close-ui", "ABC-8"], { defaults });
+    expect([refuseClaude.rc, slugOf(refuseClaude.stderr)]).toEqual([2, "loop-usage"]);
+    expect(rex.state().blocks[claudeLaunch.rex.block_id]!.closed).toBe(false);
+
+    // `close-ui --dry-run` prints detachable panes and mutates nothing.
+    const dry = await loop(w, ["close-ui", "--dry-run"], { defaults });
+    expect(dry.rc).toBe(0);
+    expect(dry.stdout).toContain(`dry-run: close UI ABC-7 → loop one-shot · rt-sess-1 · ${openOut1.rex.block_id}\n`);
+    expect(dry.stdout).toContain(`dry-run: close UI ABC-9 → loop one-shot · rt-sess-2 · ${explicitRex.rex.block_id}\n`);
+    expect(dry.stdout).toContain("close-ui: closed=2 skipped_pty=1 failed=0\n");
+    expect(rex.state().blocks[openOut1.rex.block_id]!.closed).toBe(false);
+    expect(rex.state().blocks[explicitRex.rex.block_id]!.closed).toBe(false);
+
+    // Real bulk `close-ui`: closes both daemon panes WITHOUT ctrl+c or rt.stop(), clears ABC-9 claim `rex`, skips Claude PTY pane, preserves TPM pane.
+    const closed = await loop(w, ["close-ui"], { defaults, format: "json" });
+    expect([closed.rc, closed.stderr]).toEqual([0, ""]);
+    const closedLines = (JSON.parse(closed.stdout) as { lines: string[] }).lines;
+    expect(closedLines.at(-1)).toBe("close-ui: closed=2 skipped_pty=1 failed=0");
+    expect(rex.state().blocks[openOut1.rex.block_id]!.closed).toBe(true);
+    expect(rex.state().blocks[openOut1.rex.block_id]!.keys).toEqual([]);
+    expect(rex.state().blocks[explicitRex.rex.block_id]!.closed).toBe(true);
+    expect(rex.state().blocks[explicitRex.rex.block_id]!.keys).toEqual([]);
+    expect(rex.state().blocks[claudeLaunch.rex.block_id]!.closed).toBe(false);
+    expect(rex.state().blocks["block:tpm-pane"]!.closed).toBe(false);
+    expect(stopped).toEqual([]);
+    expect(sessions.get("rt-sess-1")!.state).toBe("working");
+    expect(sessions.get("rt-sess-2")!.state).toBe("working");
+    expect(listRexRecords(w.home).map((r) => r.id)).toEqual([claudeLaunch.session]);
+    expect(readClaim(w.home, "ABC-9")?.rex).toBeUndefined();
+    expect(readClaim(w.home, "ABC-9")?.multiplexer).toBeUndefined();
+
+    // 5. Re-attaching after `close-ui` opens a fresh Rex block; `resume` after an exited block stays headless instead of reopening a TUI pane.
+    const reopened = JSON.parse((await loop(w, ["open", "ABC-7"], { defaults, format: "json" })).stdout) as { rex: { block_id: string } };
+    expect(reopened.rex.block_id).not.toBe(openOut1.rex.block_id);
+    rex.setBlock(reopened.rex.block_id, { last_exit: { exit_code: 0 } });
+    sessions.set("rt-sess-1", { ...sessions.get("rt-sess-1")!, state: "idle" });
+    const resumed = await loop(w, ["resume", "ABC-7", "--prompt", "Stay headless."], { defaults });
+    expect(resumed).toEqual({ rc: 0, stdout: "resumed ABC-7 → loop one-shot · rt-sess-1\n", stderr: "" });
+    expect(rex.state().blocks[reopened.rex.block_id]!.closed).toBe(true);
+    expect(listRexRecords(w.home).some((r) => r.id === "rt-sess-1")).toBe(false);
+
+    // 6. When `rex block close` fails, bulk `close-ui` keeps the index record for retry and exits 1 (loop-launch-failed).
+    const attachedForFail = JSON.parse((await loop(w, ["open", "ABC-7"], { defaults, format: "json" })).stdout) as { rex: { block_id: string } };
+    rex.setConfig({ blockCloseFail: true });
+    const closeFail = await loop(w, ["close-ui"], { defaults });
+    expect([closeFail.rc, slugOf(closeFail.stderr)]).toEqual([1, "loop-launch-failed"]);
+    expect(closeFail.stdout).toContain("close-ui: closed=0 skipped_pty=1 failed=1\n");
+    expect(listRexRecords(w.home).some((r) => r.id === "rt-sess-1" && r.rex.block_id === attachedForFail.rex.block_id)).toBe(true);
   });
 
   // admits: boundary-io: revert compatibility (U1) requires that claim ledger files written with `multiplexer` and `rex` still decode under the pre-Rex ClaimRecord schema on disk; observed by decoding the real written claim JSON through both schemas.

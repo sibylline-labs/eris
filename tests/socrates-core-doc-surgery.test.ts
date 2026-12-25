@@ -15,20 +15,27 @@ import { describe, expect, it } from "bun:test";
 import {
   applyOps,
   canonicalizeLinear,
+  demotedEntryMd,
+  DOC_TITLE_MAX_LENGTH,
   ENTRY_TITLE_MAX_LENGTH,
   ensureDoc,
+  findEntry,
+  foldedEntryMd,
+  parseDocTitle,
   parseEntryTitleLine,
   parseTitle,
   renderDecision,
   renderPractice,
   writeDoc,
   type DocParent,
+  type DocTitle,
   type EntryIdentity,
   type FetchedDoc,
   type LinearDocPort,
   type SurgeryOp,
   type Title,
 } from "../packages/socrates-core/src/index";
+import { SOCRATES_DOC_TITLE_MAX_LENGTH } from "../plugins/socrates/socrates-contract.v1.verbs";
 
 /** An entry's own ID is the `ABC-<n>` that opens its title bullet. */
 const identity: EntryIdentity = {
@@ -501,10 +508,50 @@ describe("titles", () => {
   });
 });
 
+describe("doc titles", () => {
+  // admits: algorithmic: Linear document titles are plain-text headings bounded by the contract's 500-char limit; if parseDocTitle trims before testing LINE_BREAK, omits the 500-char cap, or applies entry-bullet autolink rejection, valid project doc titles fail with bad-title or multi-line titles slip through.
+  it.each([
+    ["", "empty"],
+    ["   ", "empty"],
+    ["two\nlines", "multi-line"],
+    ["\nTitle", "multi-line"],
+    ["Title\r", "multi-line"],
+    ["two\u2028lines", "multi-line"],
+    ["two\u2029lines", "multi-line"],
+    ["\u2028Title", "multi-line"],
+    ["Title\u2028", "multi-line"],
+    ["\u2029Title", "multi-line"],
+    ["Title\u2029", "multi-line"],
+    ["x".repeat(DOC_TITLE_MAX_LENGTH + 1), "too-long"],
+  ])("refuses %j (%s)", (title, reason) => {
+    /** When a doc title is empty, spans lines (including boundary U+2028/U+2029), or exceeds DOC_TITLE_MAX_LENGTH, creation must refuse before hitting Linear. */
+    expect(parseDocTitle(title)).toMatchObject({ ok: false, refusal: { kind: "bad-title", reason } });
+  });
+
+  // admits: contract: packages/socrates-core cannot import from plugins/, so DOC_TITLE_MAX_LENGTH must match SOCRATES_DOC_TITLE_MAX_LENGTH or validation drifts from the wire contract.
+  it("matches SOCRATES_DOC_TITLE_MAX_LENGTH from the socrates v1 contract", () => {
+    expect(DOC_TITLE_MAX_LENGTH).toBe(SOCRATES_DOC_TITLE_MAX_LENGTH);
+  });
+
+  // admits: algorithmic: when doc titles reuse the 80-char entry cap or markdown autolink check, long project names and dotted names fail every living-doc write with bad-title.
+  it("accepts titles longer than 80 chars up to DOC_TITLE_MAX_LENGTH and dotted plain-text tokens", () => {
+    const longProjectDoc = "Acme (Widget) v1.1 — Billing Console, Usage Reports & Webhooks - Load-Bearing Decisions";
+    expect(longProjectDoc.length).toBeGreaterThan(ENTRY_TITLE_MAX_LENGTH);
+    expect(parseDocTitle(longProjectDoc)).toEqual({ ok: true, title: longProjectDoc as DocTitle });
+    expect(parseDocTitle("Portal docs.example.com - Load-Bearing Decisions").ok).toBe(true);
+    expect(parseDocTitle("z".repeat(DOC_TITLE_MAX_LENGTH)).ok).toBe(true);
+  });
+});
+
 describe("ensureDoc", () => {
   const parent: DocParent = { kind: "project", id: "p1" };
   const title = (s: string): Title => {
     const r = parseTitle(s);
+    if (!r.ok) throw new Error(r.refusal.kind);
+    return r.title;
+  };
+  const docTitle = (s: string): DocTitle => {
+    const r = parseDocTitle(s);
     if (!r.ok) throw new Error(r.refusal.kind);
     return r.title;
   };
@@ -545,6 +592,14 @@ describe("ensureDoc", () => {
     const { port, created } = creatorPort(null);
     expect(await ensureDoc(port, parent, title("Test - Practices"), "# Test - Practices\n")).toMatchObject({ ok: true, status: "created" });
     expect(created).toEqual(["Test - Practices"]);
+  });
+
+  // admits: contract: ensureDoc and LinearDocPort must accept DocTitle over 80 chars alongside Title so long-named project docs create without falling back to parseTitle.
+  it("creates with a DocTitle longer than 80 characters", async () => {
+    const longTitle = "Acme (Widget) v1.1 — Billing Console, Usage Reports & Webhooks - Load-Bearing Decisions";
+    const { port, created } = creatorPort(null);
+    expect(await ensureDoc(port, parent, docTitle(longTitle), `# ${longTitle}\n`)).toMatchObject({ ok: true, status: "created" });
+    expect(created).toEqual([longTitle]);
   });
 });
 
@@ -629,5 +684,119 @@ describe("a reviewed decision entry", () => {
     const md = mk("ACME-K1");
     const chipped = md.replace("[ABC-42](https://docs.example.com/acme/issue/ABC-42)", "\\[ABC-42\\](https://docs.example.com/acme/issue/ABC-42)");
     expect(canonicalizeLinear(chipped)).toBe(canonicalizeLinear(md));
+  });
+});
+
+describe("entries under named sections", () => {
+  /** Names an entry by its readable ID, else by its `hash:` field. */
+  const named: EntryIdentity = {
+    entryId: (block) => /^[-*+] `?([A-Z]+-[A-Z]*\d+)\b/.exec(block)?.[1] ?? /^\s+[-*+] hash: ([0-9a-f]{8})$/m.exec(block)?.[1] ?? null,
+  };
+  const hash = "0c43" + "e7d3";
+  const DOC = `## Access
+
+* ABC-1: roles are derived
+  * Derive every role.
+  * superseded-by: -
+  * Resolved on ABC-42: Only for mirrored roles.
+  * Resolved on ABC-43: Re-derive on sign-in.
+
+## Product Architecture
+
+* Deploys go through CI
+  * Every deploy runs from CI.
+  * superseded-by: -
+  * hash: ${hash}
+* ABC-2: one writer per doc
+  * Serialise writes.
+
+## Superseded
+
+(none)
+
+## Open conflicts
+
+(none)
+`;
+  const apply = (body: string, op: SurgeryOp) => {
+    const result = applyOps(body, [op], named);
+    if (!result.ok) throw new Error(JSON.stringify(result.refusal));
+    return result;
+  };
+  const sectionOf = (body: string, name: string) => body.slice(body.indexOf(name) + name.length).split(/\n## /)[0]!;
+
+  // admits: algorithmic: the section lookup and the in-place field stamp are runtime markdown splicing that tsc and ast-grep cannot check.
+  it("retires an entry from a named section, whole and stamped", () => {
+    /** When supersede reads only `## Current`, or retiring needs a replacement, no entry of a sectioned doc can leave force; when the stamp re-renders the block, its amendments are lost. */
+    const { body, applied } = apply(DOC, { op: "supersede_entry", targetId: "ABC-1", supersededBy: "compost ([ABC-90](https://docs.example.com/ABC-90))" });
+    expect(applied).toEqual([{ op: "supersede_entry", id: "ABC-1" }]);
+    expect(sectionOf(body, "## Access").trim()).toBe("");
+    expect(sectionOf(body, "## Superseded").trim()).toBe(
+      [
+        "* ABC-1: roles are derived",
+        "  * Derive every role.",
+        "  * superseded-by: compost ([ABC-90](https://docs.example.com/ABC-90))",
+        "  * Resolved on ABC-42: Only for mirrored roles.",
+        "  * Resolved on ABC-43: Re-derive on sign-in.",
+      ].join("\n"),
+    );
+  });
+
+  // admits: algorithmic: idempotence of a retire is decided from the body at runtime.
+  it("skips a retire already done, and refuses one that names nothing", () => {
+    /** When a retried retire reads the parked entry as missing, a lost reply turns into a permanent refusal. */
+    const retire = { op: "supersede_entry", targetId: hash, supersededBy: "compost" } as const;
+    const once = apply(DOC, retire);
+    expect(apply(once.body, retire)).toMatchObject({ body: once.body, applied: [], skipped: [{ id: hash, reason: "seen-already" }] });
+    expect(applyOps(DOC, [{ ...retire, targetId: "ABC-9" }], named)).toEqual({ ok: false, refusal: { kind: "entry-not-found", id: "ABC-9" } });
+    expect(applyOps(DOC, [{ ...retire, supersededBy: "two\nlines" }], named)).toMatchObject({ ok: false, refusal: { kind: "bad-entry" } });
+  });
+
+  // admits: algorithmic: where a replacement lands is a runtime choice between the target's section and the named one.
+  it("puts a replacement in the target's own section, or the one named", () => {
+    /** When the replacement always goes to `## Current`, a sectioned doc refuses every supersede or files the rule under the wrong domain. */
+    const op = { op: "supersede_entry", targetId: hash, newEntryMd: "* ABC-3: deploys run from CI only\n  * Only CI deploys.", supersededBy: "ABC-3" } as const;
+    expect(sectionOf(apply(DOC, op).body, "## Product Architecture")).toContain("ABC-3");
+    const moved = apply(DOC, { ...op, section: "## Access" }).body;
+    expect(sectionOf(moved, "## Access")).toContain("ABC-3");
+    expect(sectionOf(moved, "## Product Architecture")).not.toContain("ABC-3");
+    expect(applyOps(DOC, [{ ...op, section: "## Billing" }], named)).toEqual({ ok: false, refusal: { kind: "section-not-found", section: "## Billing" } });
+  });
+
+  // admits: algorithmic: two blocks sharing an ID across sections are visible only in the body.
+  it("refuses a target two active sections both hold", () => {
+    /** When the first match wins, the other copy stays in force after its rule was retired. */
+    const twice = DOC.replace("* ABC-2: one writer per doc", "* ABC-1: a second copy");
+    expect(applyOps(twice, [{ op: "supersede_entry", targetId: "ABC-1" }], named)).toEqual({ ok: false, refusal: { kind: "ambiguous-entry", id: "ABC-1", count: 2 } });
+  });
+
+  // admits: algorithmic: the copy is built by line rewriting; its append back through the guards is the runtime check.
+  it("builds a demoted copy another doc accepts, in force and naming its origin", () => {
+    /** When the copy keeps the retired stamp it reads as superseded at its destination; when it drops fields, the history is gone once the source moves. */
+    const parked = apply(DOC, { op: "supersede_entry", targetId: hash, supersededBy: "compost" }).body;
+    const found = findEntry(parked, hash, named);
+    if (!found.ok || found.entry === null) throw new Error("not found");
+    expect(found.entry).toMatchObject({ active: false, section: "## Superseded" });
+    const copy = demotedEntryMd(found.entry.md, { from: "[Canon](<https://docs.example.com/canon>)" });
+    expect(copy.split("\n")).toEqual([
+      "* Deploys go through CI",
+      "  * Every deploy runs from CI.",
+      "  * superseded-by: -",
+      `  * hash: ${hash}`,
+      "  * demoted-from: [Canon](<https://docs.example.com/canon>)",
+    ]);
+    const renamed = demotedEntryMd("* `OLD-K1` Title\n  * Statement.", { from: `\`OLD-K1\``, handleId: "ACME-K4" });
+    expect(renamed.split("\n")).toEqual(["* `ACME-K4` Title", "  * Statement.", "  * superseded-by: -", "  * demoted-from: `OLD-K1`"]);
+    const team = "## Data\n\n(no entries yet)\n\n## Superseded\n\n(none)\n";
+    expect(sectionOf(apply(team, { op: "append_entry", section: "## Data", entryMd: copy }).body, "## Data").trim()).toBe(copy);
+  });
+
+  // admits: algorithmic: the amendments are read out of Linear-rewritten text by a runtime pattern.
+  it("names the folded entry and each amendment it absorbed", () => {
+    /** When a fold does not say what it absorbed, a reader of the crisp entry cannot find the original ruling. */
+    const chipped = "* ABC-1: roles\n  * Derive.\n  * Resolved on <issue id=\"x\">ABC-42</issue>: a\n  * Resolved on ABC-43: b: c";
+    const md = renderDecision({ handle: { id: "ACME-K5" }, title: "Roles are derived", statement: "s", scope: "org", source: { label: "PR", url: "https://docs.example.com/pr" }, date: { date: "2026-11-02" } });
+    expect(foldedEntryMd(md, { id: "ABC-1", md: chipped })).toBe(`${md}\n  - folds: \`ABC-1\`, with the amendments resolved on ABC-42, ABC-43`);
+    expect(foldedEntryMd(md, { id: hash, md: "* T\n  * S" })).toEndWith(`\n  - folds: \`${hash}\``);
   });
 });

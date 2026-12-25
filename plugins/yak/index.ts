@@ -40,7 +40,7 @@ const YAK_FLAGS = [
   { name: "--repro", takesValue: true, valueName: "command", summary: "A command that reproduces this, <= 2000 chars, stored with the cluster" },
   { name: "--repo", takesValue: true, repeatable: true, valueName: "owner/name", summary: "A repo this report concerns; derived from the git remote when omitted" },
   { name: "--no-redact", takesValue: false, summary: "Skip the secret-scrub pass (loud warning)" },
-  { name: "--vendor", takesValue: false, summary: "File a report about eris itself into the vendor's tracker, not your workspace" },
+  { name: "--vendor", takesValue: false, summary: "File a report about eris itself (an eris verb or a file under ~/.eris/harness, named in the report) into the vendor's tracker, not your workspace" },
 ] as const;
 
 /** The yak plugin, running `opts.afterLogin` after a successful `eris login`, its verbs extended by `opts.extends`. */
@@ -112,6 +112,13 @@ function basePlugin(opts: YakPluginOptions) {
         ],
         example: "eris yak clusters --days 7 --min-sightings 6",
       },
+      "yak metrics": {
+        summary: "This org's daily yak intake over a window, by verb, with totals by delivery state",
+        json: true,
+        usage: "[--days 7|30|90]",
+        flags: [{ name: "--days", takesValue: true, valueName: "7|30|90", summary: "The window to count over, in days (30 by default)" }],
+        example: "eris yak metrics --days 7",
+      },
       "yak show": {
         summary: "One yak cluster, or one observation, in full",
         json: true,
@@ -154,12 +161,14 @@ function basePlugin(opts: YakPluginOptions) {
       "yak config set": {
         summary: "Set where this org's yaks are filed (an org admin's)",
         json: true,
-        usage: "--team <id|key|name> [--project <id|name|none>] [--state <id|name|none>] [--labels <id|name,...>]",
+        usage: "--team <id|key|name> [--project <id|name|none>] [--state <id|name|none>] [--labels <id|name,...>] [--auto-route-projects <true|false>] [--component-label-group <id|name|none>]",
         flags: [
           { name: "--team", takesValue: true, valueName: "id|key|name", summary: "The Linear team yaks are filed into" },
           { name: "--project", takesValue: true, valueName: "id|name|none", summary: "The project to file into; none clears it" },
           { name: "--state", takesValue: true, valueName: "id|name|none", summary: "The state a filed yak starts in; none clears it" },
           { name: "--labels", takesValue: true, repeatable: true, valueName: "id|name,...", summary: "Labels to put on a filed yak; none clears them" },
+          { name: "--auto-route-projects", takesValue: true, valueName: "true|false", summary: "Route a founding yak with no explicit project across the team's open projects" },
+          { name: "--component-label-group", takesValue: true, valueName: "id|name|none", summary: "The label group whose one child may be put on a founding yak; none clears it" },
         ],
       },
       login: {
@@ -173,13 +182,22 @@ function basePlugin(opts: YakPluginOptions) {
         ],
       },
       logout: { impl: "ts", summary: "Remove this directory's org's token from ~/.eris/yaks.json" },
-      org: { impl: "ts", summary: "This org's members, Linear and GitHub connections, webhooks, billing, and deletion (members, connect-linear, github, connect-github, disconnect-github, webhooks, billing, delete)" },
+      org: { impl: "ts", summary: "This org's members, Linear and GitHub connections, webhooks, billing, and deletion (members, invites, connect-linear, github, connect-github, disconnect-github, webhooks, billing, delete)" },
       "org members": {
         summary: "List this org's members, deactivate one, or grant or revoke admin (an org admin's)",
         json: true,
         pos: ["action?", "first?", "second?"],
         usage: "[deactivate <member-id> | admin grant|revoke <member-id>]",
         complete: [["deactivate", "admin"]],
+      },
+      "org invites": {
+        summary: "List this org's invites, invite a GitHub user, or revoke a pending invite (an org admin's)",
+        json: true,
+        pos: ["action?", "arg?"],
+        usage: "[create <github-username> [--role member|admin] | revoke <invite-id>]",
+        complete: [["create", "revoke"]],
+        flags: [{ name: "--role", takesValue: true, valueName: "role", summary: "The role the invite grants: member (default) or admin" }],
+        example: "eris org invites create octocat --role member",
       },
       "org connect-linear": {
         summary: "Connect this org's Linear workspace through the browser, then wait until it reads connected (an org admin's)",
@@ -208,7 +226,12 @@ function basePlugin(opts: YakPluginOptions) {
         json: true,
         example: "eris org disconnect-github",
       },
-      "org billing": { summary: "Print a Stripe Checkout or Billing Portal URL for this org (checkout, portal)" },
+      "org billing": { summary: "Print a Stripe Checkout or Billing Portal URL for this org, or read its inference spend (checkout, portal, inference)" },
+      "org billing inference": {
+        summary: "This UTC month's inference spend and remaining credit for this org (any member's)",
+        json: true,
+        example: "eris org billing inference",
+      },
       "org billing checkout": {
         summary: "Print a Stripe Checkout URL for this org's subscription; pay on Stripe's page (an org admin's)",
         json: true,
@@ -343,12 +366,17 @@ function basePlugin(opts: YakPluginOptions) {
   eris org members                         {members: [{memberId, name, email, role, status, seats}]}
   eris org members deactivate <id>         {memberId, status}
   eris org members admin grant|revoke <id> {memberId, role, roleSource}
+  eris org invites                         {invites: [{id, githubUserId, githubLogin, role, status, invitedByMemberId, createdAt, expiresAt, decidedAt}]}
+  eris org invites create <user>           the invite, as listed
+  eris org invites revoke <invite-id>      the invite, status revoked
   eris org connect-linear                  the org's body from GET /v1/org/me once Linear reads connected
                                             ({orgId, memberId, role, linear: {status}, ...})
   eris org github                          {installation: {installation_id, bound_at} | null, app: {id, slug, install_url} | null}
   eris org connect-github --account <org>  the same body, once bound
   eris org disconnect-github               the same body, installation null
   eris org billing checkout|portal         {url}
+  eris org billing inference               {inference: {period, spendMicroUsd, creditCents} | null}
+  eris yak metrics                         {days, series: [{day, issue, suggest, fatal}], totals: {received, filed, pending, failed}}
   eris org webhooks logfire [revoke]       {url, path, generation, last_delivery} (url is the webhook address; last_delivery {at, status} | null, read only)
   eris org webhooks executor [rotate|revoke|delivery]
                                            {url, path, secret, generation, secretGeneration, last_delivery?} (delivery prints {last})

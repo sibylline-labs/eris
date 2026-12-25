@@ -16,14 +16,26 @@ When background loops already report back to one coordinator issue or send chann
 subscribe to that coordinator issue only — never every child issue.
 
 ```sh
-eris bus subscribe --from-now --preset tpm --exclude changed=delegate linear:issue:ABC-1
+eris bus subscribe --from-now --preset tpm linear:issue:ABC-1
 eris bus subscribe --from-now 'executor:event:my-app.job.done'
 ```
 
 - Always pass `--from-now` when you have already read the current state so stored backlog does not replay.
-- Coordinator and orchestrator sessions always pass `--preset tpm` (drops routine gate receipts,
-  doctrine notices, claim notices, check suites and workflow runs while keeping FAIL/BLOCKING verdicts).
-- Add `--exclude changed=delegate` to drop tracker delegate churn at the daemon before it reaches the session.
+- Coordinator and orchestrator sessions always pass `--preset tpm` (a project intake queue passes
+  `--preset tpm-intake`, its narrower form). The preset drops machine noise at the daemon: passing gate
+  receipts, doctrine and claim notices, check suites, workflow runs, `ci.run` progress, draft PR opens, PR
+  churn, bot PR comments and Linear field churn, while keeping hand-backs, FAIL/BLOCKING verdicts, people's
+  comments, reviews, merges, urgent and high-priority issues and state moves into Todo or Done.
+- CI runs arrive as `ci.run` events (subject `ci:run:<id>`, also on the run's `gh:pr:` and `linear:issue:`
+  subjects; a branch push is `gh.push`). The presets drop `queued`/`running` progress always, wake on
+  `failed` (its `failed_gate` and link are in the event), and wake on `passed`/`cancelled` only a session
+  that subscribed to a `gh:pr:` or `ci:run:` subject itself: `eris bus subscribe --from-now --preset tpm
+  gh:pr:<owner/repo>#<n>` to hear a PR's green run, `ci:run:*` for every run.
+- Add `--exclude <clause>` or `--where <clause>` to drop or keep any other field at the daemon. A clause is
+  `<field>=<v>,<v>` terms joined by `&` (all must hold); `|unless:<clause>` exempts, and `none` matches an
+  event that states no value. For example `--exclude 'type=gh.pull_request&action=opened&draft=true'`,
+  `--where priority=1,2`, or `--exclude 'type=gh.issue_comment&actor_kind=bot|unless:review_request=comment'`.
+  Fields include `actor_kind` (`human`, `bot`) and `priority` (`0`-`4`); `eris bus subscribe --help` lists them.
 - Exclude a noisy item under a broader subject with `'!linear:issue:ABC-2'`.
 - For read-only inspection without subscribing or spending wake turns, use `eris bus pull linear:issue:ABC-1 --since 15m`.
 
@@ -35,11 +47,8 @@ events, and re-subscribe only the live set:
 ```sh
 eris bus unwatch --all
 eris bus ack --all
-eris bus subscribe --from-now --preset tpm --exclude changed=delegate linear:issue:ABC-1
+eris bus subscribe --from-now --preset tpm linear:issue:ABC-1
 ```
-
-If your host runs an optional bus-filter sidecar (such as `/bus-filter`), cycle it off and back on
-after draining so any stale queued batches are cleared.
 
 ## 3. Ongoing hygiene
 
@@ -52,7 +61,7 @@ after draining so any stale queued batches are cleared.
 
 ## 4. Daemon health and session channels
 
-- Inspect the running daemon, hub state and every session's active patterns:
+- Inspect the running daemon, hub state, session patterns and channel push reachability (`pid`, `push_live`, `unshown_wakes` under `--output json`):
   `eris bus status`
 - Replace a stale daemon after upgrading `eris` without losing events (make-before-break):
   `eris bus run --replace --detach`

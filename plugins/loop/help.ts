@@ -23,7 +23,11 @@ Commands:
                           Claim the issue and start the loop; prints
                           'delegated <ISSUE> → loop <slug> · <session> · model <m>'
   open <ref>              Focus a Rex loop's block and select its window in Rex
+                          (attaches on demand for server-backed runtimes)
   attach <ref>            Alias for 'open'
+  close-ui [<ref>] [--dry-run]
+                          Close detachable loop Rex TUI panes without stopping
+                          server sessions or touching PTY/TPM panes
   status <ref>            A session's state, detail, claim, Rex coordinates and
                           newest message
   resume <ref> | --all [--prompt <text>] [--unclaimed]
@@ -53,7 +57,7 @@ export const HELP = {
 
 Print the loops the org this directory acts as carries in its policy, one slug
 per line (pulled first when this machine has no copy). An edited copy is refused
-(doctrine-local-modified): 'eris doctrine push' saves it, 'eris doctrine pull'
+(doctrine-local-modified): 'eris doctrine push' saves it, 'eris doctrine pull --force'
 restores the org's.
 
 Flags:
@@ -79,10 +83,12 @@ Claim the issue, pull the org's policy when the claim names a newer one, read
 the loop's body from it, and start the loop named eris-loop-<slug>-<issue> in
 --cwd. Under --multiplexer auto (the default), a healthy Rex server (>= 1.0.0)
 opens an interactive session in a dedicated Rex window under --rex-session
-(default: eris-loops) and persists its immutable coordinates; otherwise it
-falls back to the headless launch (silently when rex is absent, or with one
-WARN line when Rex is too old or stopped). --multiplexer rex fails closed
-before claiming if Rex is unavailable; --multiplexer legacy forces headless.
+(default: eris-loops) and persists its immutable coordinates — unless the
+selected runtime defaults headless (server-backed runtimes attach on demand
+via 'eris loop open <ref>'); otherwise it falls back to the headless launch
+(silently when rex is absent, or with one WARN line when Rex is too old or
+stopped). --multiplexer rex fails closed before claiming if Rex is unavailable;
+--multiplexer legacy forces headless.
 Bind the claim to the session and move the issue (and an unstarted parent) to
 In Progress. A failure after the claim releases it. Refused while a local
 session is still at work on the issue, unless --force (which also releases this
@@ -114,7 +120,12 @@ ${EXIT}`,
 
 Focus the loop's Rex block on its server and dispatch GUI selection
 ('rex do session.select') so the connected Rex app switches to that window.
-Refuses a headless session with loop-usage.
+For a headless session whose runtime supports Rex attach (or whose prior Rex
+pane was closed or exited), opens a Rex window on demand, records its
+coordinates, and focuses it. A ref naming a Linear Workbench session opens a
+new Rex window at its checkout (the one 'linear-local-coding-worker sessions
+checkout' names, else the directory it opened in). Refuses a non-attachable
+headless session with loop-usage.
 
 Flags:
   --output json  Print {"session", "name", "rex": {"server", "session_id", "window_id", "block_id"}}
@@ -124,17 +135,32 @@ ${EXIT}`,
 
 Alias for 'eris loop open': focus the loop's Rex block on its server and
 dispatch GUI selection ('rex do session.select') so the connected Rex app
-switches to that window. Refuses a headless session with loop-usage.
+switches to that window, attaching on demand when the runtime supports it.
+Refuses a non-attachable headless session with loop-usage.
 
 Flags:
   --output json  Print {"session", "name", "rex": {"server", "session_id", "window_id", "block_id"}}
+
+${EXIT}`,
+  closeUi: `Usage: eris loop close-ui [<ref>] [--dry-run] [--output json]
+
+Close Rex TUI panes for detachable server-backed loop runtimes without stopping
+their server sessions, closing PTY-hosted loops (such as Claude), or touching
+unrelated Rex panes (such as TPM sessions). With <ref>, closes that loop's
+detachable pane (idempotent when already headless; refuses PTY-hosted sessions
+with loop-usage). With no <ref>, closes every detachable loop pane indexed
+under ~/.eris/loop/rex/sessions/ and prints a summary line.
+
+Flags:
+  --dry-run      Print which loop TUI panes would be closed; change nothing
+  --output json  Print {"lines": [...]}
 
 ${EXIT}`,
   resume: `Usage: eris loop resume <ref> | --all [--prompt <text>] [--unclaimed] [--output json]
 
 Continue a session with --prompt (default: carry on from where it left off).
 For a live Rex-hosted Claude session, sends the continuation via
-'rex send --submit'; for an exited or closed Rex session, opens a new Rex
+'rex send' followed by 'rex send-key enter'; for an exited or closed Rex session, opens a new Rex
 window ('claude --resume <id>') and updates its coordinates. For a legacy
 background session, continues a finished job. A loop session holds its issue's
 claim again: this machine's claim is re-bound to it only when that claim is
@@ -150,13 +176,17 @@ Flags:
   --output json  Print {"lines": [...]}
 
 ${EXIT}`,
-  status: `Usage: eris loop status <ref>
+  status: `Usage: eris loop status [<ref>]
 
-Print '<id> · <name> · <state>', then detail:, needs:, claim: (this machine's
+With no ref, print one line per session this machine knows, ending in its
+cockpit: rex (a Rex window), workbench (a Linear Workbench session eris acp
+registered) or headless (a background job). With a ref, print
+'<id> · <name> · <state>', then cockpit:, detail:, needs:, claim: (this machine's
 ledger), also: (the other sessions the ref names), rex: (the Rex session,
 window, block ids and block state when hosted in Rex), one in-flight: line per
 running tool call (stalled: past the 25-minute budget), and the session's newest
-message. Text only: --output json is refused.
+message. A ref naming only a Workbench session prints its record, checkout and
+the claim held for its issue. Text only: --output json is refused.
 
 ${EXIT}`,
   reap: `Usage: eris loop reap [--dry-run] [--repo <abs>]... [--output json]

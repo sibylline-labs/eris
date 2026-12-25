@@ -3,11 +3,17 @@
 # the first argument is the verb's own `hctx`, never a stream or a callback a caller built, so a
 # bearer cannot be steered to stderr or a log.
 #
+# Two rules hold this:
+#  1. `mandate-handoff-stdout-only`: each printer is called by its own name with `hctx` first. It is
+#     never renamed on import, held in a variable, passed as a value or reached through a namespace,
+#     since a call under another name would go unchecked.
+#  2. `mandate-handoff-single-caller`: only plugins/mandate/issue.ts loads the module.
+#
 # Known escape: an object named `hctx` whose `stdout` is rebuilt to point at a stderr stream.
 id: mandate-handoff-stdout-only
 language: typescript
 severity: error
-message: A bearer is printed only to the verb's stdout. Pass the verb's `hctx` as the first argument.
+message: A bearer is printed only to the verb's stdout. Call the printer by its own name with the verb's `hctx` first.
 note: plugins/mandate/handoff.ts
 files:
   - plugins/**/*.ts
@@ -16,9 +22,72 @@ ignores:
   - plugins/mandate/handoff.ts
 rule:
   any:
+    # emitBearerLine(ctx.stderr.write, ...)
     - pattern: emitBearerLine($CTX, $$$ARGS)
     - pattern: emitBearerJson($CTX, $$$ARGS)
+    # Handoff.emitBearerLine(...) / Handoff["emitBearerLine"]
+    - kind: property_identifier
+      regex: ^emitBearer(Line|Json)$
+    - kind: string
+      regex: ^["'`]emitBearer(Line|Json)["'`]$
+    # const { emitBearerLine } = await import("./handoff")
+    - kind: shorthand_property_identifier_pattern
+      regex: ^emitBearer(Line|Json)$
+    # import { emitBearerLine as emit } from "./handoff"
+    - kind: import_specifier
+      all:
+        - has:
+            field: name
+            regex: ^emitBearer(Line|Json)$
+        - has:
+            field: alias
+            kind: identifier
+    # const emit = emitBearerLine / run(emitBearerLine) / { emitBearerLine } / emitBearerLine.call(...)
+    - all:
+        - any:
+            - kind: identifier
+            - kind: shorthand_property_identifier
+        - regex: ^emitBearer(Line|Json)$
+        - not:
+            inside:
+              kind: import_specifier
+        - not:
+            inside:
+              kind: call_expression
+              field: function
 constraints:
   CTX:
     not:
       regex: ^hctx$
+---
+id: mandate-handoff-single-caller
+language: typescript
+severity: error
+message: Only plugins/mandate/issue.ts loads the bearer handoff. Return the value to the verb, Redacted.
+note: plugins/mandate/issue.ts is the one caller of plugins/mandate/handoff.ts.
+files:
+  - packages/**/*.ts
+  - plugins/**/*.ts
+  - src/**/*.ts
+  - ts/**/*.ts
+ignores:
+  - plugins/mandate/issue.ts
+rule:
+  any:
+    # import ... from "./handoff" / export ... from "../mandate/handoff.ts"
+    - any:
+        - kind: import_statement
+        - kind: export_statement
+      has:
+        field: source
+        regex: ^["'](.*/)?handoff(\.[jt]s)?["']$
+    # import("./handoff") / require("./handoff")
+    - kind: call_expression
+      all:
+        - has:
+            field: function
+            regex: ^(import|require)$
+        - has:
+            field: arguments
+            has:
+              regex: ^["'`](.*/)?handoff(\.[jt]s)?["'`]$

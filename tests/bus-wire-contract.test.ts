@@ -8,6 +8,8 @@ import { describe, expect, it, setDefaultTimeout } from "bun:test";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import {
+  BUS_CI_EVENTS_PATH,
+  BUS_SERVICE_TOKEN_HEADER,
   BusServerFrame,
   decodeBusClientFrame,
   decodeBusClientFrameV3,
@@ -31,6 +33,14 @@ const ENVELOPE = {
   delivery_id: "8f2c1a8e-6f0b-4b7e-9c3d-2a1b0c9d8e7f",
   facts: { state_type: "started" },
 };
+
+describe("ci wire constants", () => {
+  // admits: boundary-io: eris and the hub disagree on the CI report route or the service-token header name; a literal only the exchange shows
+  it("names the CI report route and the service token header the gateway sets", () => {
+    expect(BUS_CI_EVENTS_PATH).toBe("/v1/bus/ci-events");
+    expect(BUS_SERVICE_TOKEN_HEADER).toBe("x-bus-service-token");
+  });
+});
 
 describe("bus-wire@3 contract", () => {
   // admits: an upstream change makes a server frame eris reads undecodable by the tolerant reader

@@ -13,9 +13,13 @@ on:
 permissions:
   contents: read
 
+# A pull request run is superseded by its next push. A push to main keys on its own commit and is
+# never cancelled, so every merged commit keeps a verdict. Keying it on the ref would not do: on a
+# merged pull request `github.ref` is the base branch, so a bot editing the body just after a merge
+# starts a run in main's group.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   # Pinned because each tool's output is what its gate reads: an unpinned tool
@@ -27,6 +31,8 @@ env:
   SHELLCHECK_SHA256: 8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198 # shellcheck-v0.11.0.linux.x86_64.tar.xz
   ASTGREP_VERSION: 0.39.9
   ASTGREP_SHA256: ef0f01cd410bf4dafaa2877d592bc5ee0c0978f9a0854a4633ed6082a48963c6 # app-x86_64-unknown-linux-gnu.zip
+  GATES_ACTION_SHA: 0c2e34ecf4900f0005bcc3454a0a553a6aee8689 # sibylline-labs/gates-action v2.1.1
+  GATES_ACTION_SHA256: 79450a46b9db9c62a957f674dc7500916df501313b52ea77080288ddf68e8fb9 # dist/gates.mjs
 
 defaults:
   run:
@@ -55,6 +61,16 @@ jobs:
           sudo apt-get install -y -qq zsh util-linux
           zsh --version
           command -v script
+
+      - name: Install gates CLI (Composable Gates v2)
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/gates.mjs" \
+            "https://raw.githubusercontent.com/sibylline-labs/gates-action/${GATES_ACTION_SHA}/dist/gates.mjs"
+          echo "${GATES_ACTION_SHA256}  $RUNNER_TEMP/gates.mjs" | sha256sum -c -
+          sudo install -m 0644 "$RUNNER_TEMP/gates.mjs" /usr/local/lib/gates.mjs
+          printf '#!/usr/bin/env sh\nexec bun --no-env-file --config=/dev/null /usr/local/lib/gates.mjs "$@"\n' > "$RUNNER_TEMP/gates"
+          sudo install -m 0755 "$RUNNER_TEMP/gates" /usr/local/bin/gates
+          gates --version
 
       - run: bun install --frozen-lockfile
       - run: bunx tsc --noEmit
@@ -252,3 +268,32 @@ jobs:
           console.log("resolved eris/sdk, eris/yak-contract and eris/yak-redact", YAKS_CONTRACT_VERSION);
           TS
           bun check.ts
+
+  gates:
+    name: gates (Composable Gates v2)
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+          package-manager-cache: false
+
+      - uses: sibylline-labs/gates-action@0c2e34ecf4900f0005bcc3454a0a553a6aee8689 # v2.1.1
+        id: gates
+        with:
+          policy: gates.yaml
+          base-ref: ${{ github.event.pull_request.base.sha }}
+          issue: PR-${{ github.event.pull_request.number }}
+          receipts: .gates/receipts
+
+      - name: Verify attestation bundle
+        run: |
+          test "${{ steps.gates.outputs.verdict }}" = "pass"
+          test -n "${{ steps.gates.outputs.attestations-sha }}"

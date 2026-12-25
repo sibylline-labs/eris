@@ -143,9 +143,10 @@ export function patternCovers(grant: SubjectPattern, requested: SubjectPattern):
 // Secret guard
 // ---------------------------------------------------------------------------
 
-/** Credential prefixes a channel body may never carry. `sib_` is the member bearer and
- *  `sibdc_` its device code; `oly_` is an older spelling of the bearer. */
-export const BUS_SECRET_PREFIXES = ["github_pat_", "lin_api_", "sibdc_", "ghp_", "gho_", "ghu_", "ghs_", "ghr_", "obl_", "oly_", "sib_", "sk_"] as const;
+/** Credential prefixes a channel body may never carry. `sib_` is the member bearer,
+ *  `sibdc_` its device code, `sor_` the OAuth refresh token, `soc_` its authorization code,
+ *  and `oly_` an older spelling of the bearer. */
+export const BUS_SECRET_PREFIXES = ["github_pat_", "lin_api_", "sibdc_", "ghp_", "gho_", "ghu_", "ghs_", "ghr_", "obl_", "oly_", "sib_", "sk_", "sor_", "soc_"] as const;
 export type BusSecretPrefix = (typeof BUS_SECRET_PREFIXES)[number];
 
 /** The fewest credential characters after a prefix that count as a secret: `sk_` alone, or a prose

@@ -47,9 +47,9 @@ const PATTERN_FILES = new Set([SELF, "packages/outbound-scan/src/gitleaks-rules.
  *  points an agent at the hosted install steps and the dash, both on that domain. */
 const CONTACT_FILES = new Set(["README.md", "CONTRIBUTING.md", "SECURITY.md", "skills/eris-yaks/SKILL.md"]);
 const LICENCE_FILES = new Set(["LICENSE", "NOTICE"]);
-/** The public product hosts, allowed in any file: the Yaks endpoint (eris's built-in default URL) and the
- *  dash, whose pages a fix line sends the operator to (the policy-save approval). */
-const PUBLIC_HOSTS = new Set(["api.sibylline.group", "dash.sibylline.group"]);
+/** The public product hosts, allowed in any file: the Yaks endpoint (eris's built-in default URL), the
+ *  dash (whose pages a fix line sends the operator to), the public docs site, and the hosted MCP endpoint. */
+const PUBLIC_HOSTS = new Set(["api.sibylline.group", "dash.sibylline.group", "docs.sibylline.group", "mcp.sibylline.group"]);
 /** The public mailboxes, allowed only in the contact files. */
 const CONTACT_ADDRESSES = new Set(["security@sibylline.group", "support@sibylline.group"]);
 
@@ -59,12 +59,51 @@ const SKIP = new Set(["bun.lock"]);
 /** Example domains a fixture may use in an email address (RFC 2606, RFC 6761). */
 const EXAMPLE_DOMAIN = /(^|\.)(example\.(com|org|net)|example|test|invalid|localhost)$/i;
 
-/** Public standards written `ABC-123`, and `ABC` itself as the placeholder; any other such label is a tracker key. */
-const STANDARD_PREFIXES = new Set(["ABC", "RFC", "UTF", "SHA", "ISO", "CVE", "CWE", "EIP", "ERC"]);
+/** Public standards written `ABC-123`, `ABC` as the placeholder, and public GitHub pull-request receipt keys (`PR-123`); any other such label is a tracker key. */
+const STANDARD_PREFIXES = new Set(["ABC", "PR", "RFC", "UTF", "SHA", "ISO", "CVE", "CWE", "EIP", "ERC"]);
+
+const RECEIPT_ATTESTATION_JWS_RE = /"attestation"\s*:\s*"(eyJ[A-Za-z0-9_-]{10,})\.([A-Za-z0-9_-]{10,})\.([A-Za-z0-9_-]{10,})"/g;
+
+/** Signed ES256 MandateStamp attestations in `.gates/receipts/*.json` are public JWS proofs verified against `.gates/jwks.json`, not bearer tokens. */
+function isReceiptAttestationJws(m: RegExpExecArray, path: string, line: string): boolean {
+  if (!path.startsWith(".gates/receipts/") || !path.endsWith(".json") || !m[0].startsWith("eyJ")) return false;
+  const pos = m.index;
+  const end = pos + m[0].length;
+  for (const att of line.matchAll(RECEIPT_ATTESTATION_JWS_RE)) {
+    const valStart = att.index! + att[0].indexOf(att[1]!);
+    const valEnd = att.index! + att[0].length - 1;
+    if (pos < valStart || end > valEnd) continue;
+    try {
+      const header = JSON.parse(Buffer.from(att[1]!, "base64url").toString("utf8")) as unknown;
+      if (
+        typeof header === "object" &&
+        header !== null &&
+        (header as { alg?: unknown }).alg === "ES256" &&
+        typeof (header as { kid?: unknown }).kid === "string" &&
+        (header as { kid: string }).kid.length > 0
+      ) {
+        return true;
+      }
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
 
 /** Public autonomy-rung enum values (`GateRung`), allowed only in the doctrine contract, the doctrine and gate plugins, docs and fixtures. */
 const GATE_RUNG_LITERALS = new Set(["R0", "R1", "R2"]);
-const DOCTRINE_RUNG_PREFIXES = ["packages/gates-contract/", "plugins/doctrine/", "plugins/gate/", "tests/fixtures/doctrine/", "examples/distribution/assets/ladder.yaml"];
+const DOCTRINE_RUNG_PREFIXES = [
+  "packages/gates-contract/",
+  "plugins/doctrine/",
+  "plugins/gate/",
+  "types/packages/gates-contract/",
+  "types/plugins/doctrine/",
+  "types/plugins/gate/",
+  "types/plugins/acp/context.d.ts",
+  "tests/fixtures/doctrine/",
+  "examples/distribution/assets/ladder.yaml",
+];
 const isDoctrineRungPath = (path: string) =>
   path === "docs/DOCTRINE.md" || DOCTRINE_RUNG_PREFIXES.some((p) => path.startsWith(p));
 
@@ -86,8 +125,9 @@ const RULES: Rule[] = [
       const rest = line.slice(m.index + m[0].length);
       if (/^-labs\b/i.test(rest)) return true;
       if (/^-labs\w/i.test(rest)) return path === "";
-      if (/^\.group\b/i.test(rest)) {
-        const host = /[\w.-]*$/.exec(line.slice(0, m.index))![0] + m[0] + ".group";
+      if (/^\\?\.group\b/i.test(rest)) {
+        // A host written inside a regex literal escapes its dots (`dash\.sibylline\.group`).
+        const host = (/[\w.\\-]*$/.exec(line.slice(0, m.index))![0] + m[0] + ".group").replaceAll("\\", "");
         return CONTACT_FILES.has(path) || PUBLIC_HOSTS.has(host.toLowerCase());
       }
       if (/^ labs\b/i.test(rest)) return LICENCE_FILES.has(path);
@@ -157,6 +197,7 @@ const RULES: Rule[] = [
       ].join("|"),
       "g",
     ),
+    allow: (m, path, line) => isReceiptAttestationJws(m, path, line),
   },
 ];
 

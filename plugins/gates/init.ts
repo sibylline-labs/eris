@@ -13,13 +13,14 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { createInterface } from "node:readline";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { Document, isMap, parseDocument } from "yaml";
 import { ErisError, HeraCli, fn } from "@sibylline-labs/hera/cli";
 import { replaceKeepingMode } from "./replace";
 import { HeraSchema } from "@sibylline-labs/hera/schema";
-import { heraCtx, loginCredential, nodeRunner, remoteSlug, repoRoot, runGit, sanitizeDisplay, type Runner, type RunResult, type VerbContext, withoutBearers } from "../../src/cli/gateway";
+import { findWorker, heraCtx, loginCredential, nodeRunner, remoteSlug, repoRoot, runGit, sanitizeDisplay, selfArgv, type Runner, type RunResult, type VerbContext, withoutBearers } from "../../src/cli/gateway";
 import { readVerbArgs } from "./verbs";
 import { GATES_CHECK, GATES_WORKFLOW, RULESET_BODY, SURFACES_STARTER } from "./init-templates";
 
@@ -33,6 +34,11 @@ where the file is absent:
   .claude/surfaces.yml         a starter surface registry
   .github/workflows/gates.yml  the 'gates' workflow (sibylline-labs/gates-action)
 
+When the Linear coding worker is installed and the Eris agents are not all
+registered with it, it then asks once whether to run 'eris workbench setup'
+(at a terminal; elsewhere it prints a hint on stderr). With no worker it does
+nothing.
+
 Prints one line per file: wrote, unchanged (already identical), kept (exists
 with other content, left alone) or, with --dry-run, would-write. A second run
 writes nothing.
@@ -43,17 +49,68 @@ writes nothing.
                     check on the default branch, through 'gh api' (admin rights
                     needed); an existing ruleset named gates is left as is
   --dry-run         Print what would be written or created; change nothing
+  --no-workbench    Do not offer to register the Eris agents with the Linear
+                    coding worker (offered only when the worker is installed)
   --help, -h        Print this usage text
 `;
 
-const Args = Schema.Struct({ org: Schema.optionalKey(HeraSchema.OrgId), applyRuleset: Schema.Boolean, dryRun: Schema.Boolean });
+const Args = Schema.Struct({ org: Schema.optionalKey(HeraSchema.OrgId), applyRuleset: Schema.Boolean, dryRun: Schema.Boolean, noWorkbench: Schema.Boolean });
 
 export interface InitDeps {
   readonly cwd?: string | undefined;
   readonly runner?: Runner | undefined;
+  /** The answer to the workbench question; a terminal prompt on stderr when absent. */
+  readonly confirm?: ((question: string) => Promise<boolean>) | undefined;
 }
 
 const GH_TIMEOUT_MS = 30_000;
+const WORKBENCH_STATUS_MS = 30_000;
+const WORKBENCH_SETUP_MS = 120_000;
+const WORKBENCH_QUESTION = "The Linear coding worker is installed. Register the Eris agents (eris-tpm, eris-loop, eris-review) with it, so Linear Workbench offers them?";
+const WORKBENCH_HINT = "note: the Linear coding worker is installed; run 'eris workbench setup' to register the Eris agents with it\n";
+
+const ttyConfirm = (question: string): Promise<boolean> =>
+  new Promise((done) => {
+    const rl = createInterface({ input: process.stdin, output: process.stderr });
+    rl.question(`${question} [y/N] `, (a) => {
+      rl.close();
+      done(/^y(es)?$/i.test(a.trim()));
+    });
+  });
+
+/** Whether `eris workbench status --output json` reports all three agents registered with this eris. */
+function allRegistered(stdout: Buffer): boolean {
+  try {
+    const v = JSON.parse(stdout.toString("utf8")) as { targets?: ReadonlyArray<{ state?: unknown }> };
+    return Array.isArray(v.targets) && v.targets.length > 0 && v.targets.every((t) => t.state === "registered");
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Offers `eris workbench setup` when the Linear coding worker is installed, and runs it as that verb
+ * (the owner of the registration) on a yes. No worker, or every agent already registered: silent.
+ * A decline, a missing terminal or a failed setup never fails the scaffold, which is already written.
+ */
+async function offerWorkbench(ctx: VerbContext, env: VerbContext["env"], runner: Runner, confirm: InitDeps["confirm"]): Promise<void> {
+  if (findWorker(env) === null) return;
+  const self = selfArgv();
+  const status = await runner.run([...self, "workbench", "status", "--output", "json"], { timeoutMs: WORKBENCH_STATUS_MS, env });
+  if (status.kind === "ok" && allRegistered(status.stdout)) return;
+  const ask = confirm ?? (process.stdin.isTTY ? ttyConfirm : undefined);
+  if (ask === undefined || !(await ask(WORKBENCH_QUESTION))) {
+    ctx.stderr.write(WORKBENCH_HINT);
+    return;
+  }
+  const setup = await runner.run([...self, "workbench", "setup", "--yes"], { timeoutMs: WORKBENCH_SETUP_MS, env });
+  if (setup.kind === "ok") {
+    ctx.stdout.write(setup.stdout.toString("utf8"));
+    return;
+  }
+  const why = setup.kind === "exit" ? setup.stderr.toString("utf8").trim() : ghWhy(setup).replace(/^gh/, "eris");
+  ctx.stderr.write(`WARN the workbench setup did not finish; the scaffold is written. Run 'eris workbench setup' to retry.\n${why === "" ? "" : `${sanitizeDisplay(why)}\n`}`);
+}
 
 const refuse = (slug: string, what: string, fix: string) => ErisError.precondition(slug, { what, fix, docs: `docs/ERRORS.md#${slug}` });
 
@@ -133,7 +190,7 @@ function listsGates(stdout: Buffer): boolean | null {
   }
 }
 
-const gatesInit = fn("Gates.init")(function* (a: typeof Args.Type, ctx: VerbContext, cwd: string, runner: Runner, out: (line: string) => void) {
+const gatesInit = fn("Gates.init")(function* (a: typeof Args.Type, ctx: VerbContext, cwd: string, runner: Runner, out: (line: string) => void, confirm: InitDeps["confirm"]) {
   const env = withoutBearers(ctx.env);
   const g = { runner, env };
   const root = yield* repoRoot(g, cwd);
@@ -228,6 +285,8 @@ const gatesInit = fn("Gates.init")(function* (a: typeof Args.Type, ctx: VerbCont
       out(`wrote\truleset ${GATES_CHECK}`);
     }
   }
+
+  if (!a.dryRun && !a.noWorkbench) yield* Effect.promise(() => offerWorkbench(ctx, env, runner, confirm));
 });
 
 /** `eris gates init`; `deps` lets a test pick the directory and the process runner. */
@@ -240,10 +299,10 @@ export async function runGatesInit(args: string[], ctx: VerbContext, deps: InitD
     name: "eris gates init",
     slug: "gates-init-usage",
     args: Args,
-    handler: (parsed, hctx) => gatesInit(parsed, ctx, cwd, deps.runner ?? nodeRunner, (line) => hctx.stdout(`${line}\n`)).pipe(Effect.asVoid),
+    handler: (parsed, hctx) => gatesInit(parsed, ctx, cwd, deps.runner ?? nodeRunner, (line) => hctx.stdout(`${line}\n`), deps.confirm).pipe(Effect.asVoid),
   });
   return verb.run(
-    { ...(org !== undefined ? { org } : {}), applyRuleset: a.flags["--apply-ruleset"], dryRun: a.flags["--dry-run"] },
+    { ...(org !== undefined ? { org } : {}), applyRuleset: a.flags["--apply-ruleset"], dryRun: a.flags["--dry-run"], noWorkbench: a.flags["--no-workbench"] },
     heraCtx(ctx, cwd),
   );
 }

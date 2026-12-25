@@ -13,6 +13,7 @@
  */
 
 import { groupArgs, readArgs, renderFailureBlock, type VerbContext, type VerbHandler } from "../../src/cli/plugin";
+import { closeUiLoops } from "./close-ui";
 import { type LoopDeps, readStdin, runOf, treeOf } from "./deps";
 import { block, LoopFailure, stop, usage } from "./failure";
 import { HELP, launchHelp, USAGE } from "./help";
@@ -89,6 +90,24 @@ async function runOpen(
   const run = runOf(ctx, defaults, deps);
   const r = await openLoop(run, a.pos[0]);
   ctx.stdout.write(ctx.format === "json" ? `${JSON.stringify(r)}\n` : `${openReceipt(r, run.legacyPrefixes)}\n`);
+  return 0;
+}
+
+async function runCloseUi(ROWS: LoopRows, args: string[], ctx: VerbContext, defaults: LoopDefaults, deps: LoopDeps): Promise<number> {
+  const a = readArgs(ROWS, "loop close-ui", args, ctx, { help: HELP.closeUi });
+  if (a === null) return 0;
+  const res = await closeUiLoops(runOf(ctx, defaults, deps), { ref: a.pos[0], dryRun: a.flags["--dry-run"] });
+  printLines(ctx, res.lines);
+  if (res.failed > 0) {
+    stop(
+      block(
+        "loop-launch-failed",
+        `close-ui could not close ${res.failed} loop UI pane${res.failed === 1 ? "" : "s"}`,
+        "Read the WARN line(s) above, check that Rex is reachable ('rex whoami'), and re-run 'eris loop close-ui'.",
+        1,
+      ),
+    );
+  }
   return 0;
 }
 
@@ -173,6 +192,8 @@ export function loopHandler(defaults: LoopDefaults = {}, deps: LoopDeps = {}): V
           return await runOpen(ROWS, "open", g.rest, ctx, defaults, deps);
         case "attach":
           return await runOpen(ROWS, "attach", g.rest, ctx, defaults, deps);
+        case "close-ui":
+          return await runCloseUi(ROWS, g.rest, ctx, defaults, deps);
         case "resume":
           return await runResume(ROWS, g.rest, ctx, defaults, deps);
         case "stop":

@@ -1,7 +1,7 @@
 /**
  * Distribution seams and parity behaviours on `gatePlugin(defaults)` and `eris/sdk`:
- * `resolveActor`, `burdenSurfaces`, `pulled(ctx, { cwd, home })`, function-form `ladderFile`,
- * `receiptLink` (`{link}` template slot, stderr note, store sha mismatch), `subcommands` dispatch
+ * `resolveActor`, `burdenSurfaces`, `pulled(ctx, { cwd, home, issue })`, function-form `ladderFile`,
+ * `receiptLink` (stderr note, store sha mismatch), `subcommands` dispatch
  * & built-in collision guard, `--asks` output on receipt listing failure, detached-worktree
  * `ls-remote` push fallback (and fail-closed on unreachable origin), oversized `final-gates.diff`
  * `diff-rebuild:` recording & re-derivation, and the lazy SDK programmatic helpers.
@@ -9,10 +9,10 @@
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it, setDefaultTimeout } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { RUNGS, sha256Hex } from "eris/gates-contract";
-import { locateArtifact } from "../plugins/gate/artifact";
+import { locateArtifact, resolveArtifact } from "../plugins/gate/artifact";
 import { liveGit, type Git } from "../plugins/gate/git";
 import {
   CliExit,
@@ -23,10 +23,10 @@ import {
   gatePlugin,
   gateRows,
   judgeGateMonotone,
+  linearReviewHandler,
   listGateReceipts,
   readGateLadder,
   recordGateReceipt,
-  renderGateProse,
   surfaceHandler,
 } from "eris/sdk";
 
@@ -208,24 +208,61 @@ describe("GateDefaults seams", () => {
     expect(actorCalls).toEqual(["(auto)", "(auto)", "(auto)"]);
   });
 
-  // admits: boundary-io: receiptLink must inject `{link}` into rendered prose, append stderr note, report store sha256 mismatch, and leave prose clean with no blank line when unset; observed across HTTP POST payload and stderr.
-  it("renders {link} with receiptLink, warns on store sha mismatch, and omits {link} cleanly when unset", async () => {
+  // admits: integration: a verb that drops the issue, or honours a --doctrine naming the org's unscoped file, judges the change under another scope's policy and the receipt says nothing of it; seen on the grant's refusal and the posted doctrine.
+  it("resolves the tree by the verb's issue, reads an owned --doctrine as the resolved one and stamps its scope", async () => {
+    const work = realpathSync(mkdtempSync(join(sandbox, "scoped-")));
+    const file = (name: string, text: string) => {
+      writeFileSync(join(work, name), text);
+      return join(work, name);
+    };
+    const doctrine = (mode: string) => `active: ci\n\n## ci\nCI\n- x\n\n\`\`\`yaml\npolicy:\n  gates:\n    e2e: ${mode}\n\`\`\`\n`;
+    const note = file("plan.md", "# plan\n");
+    const org = file("org.md", doctrine("off"));
+    const scoped = file("scoped.md", doctrine("on"));
+    const other = file("other.md", doctrine("off"));
+    const issues: (string | undefined)[] = [];
+    const resolution = { scope: "linear:team:11111111-2222-4333-8444-555555555555", mode: "complete", clamped_count: 2 } as const;
+    const defaults: GateDefaults = {
+      pulled: async (_ctx, req) => {
+        issues.push(req?.issue);
+        return { ok: true, value: { doctrineFile: scoped, profilesFile: file("profiles.yaml", "spine: [e2e]\n"), bundleSha: "0".repeat(12), resolution, owns: (f) => f === org } };
+      },
+    };
+    const deps = { cwd: work };
+    const recorded = (i: number) => store[ISSUE]![i]!.payload.doctrine;
+
+    expect((await runGate(["record", "plan-review", "--issue", ISSUE, "--verdict", "PASS", "--artifact", note, "--doctrine", "org.md"], defaults, deps)).code).toBe(0);
+    expect(recorded(0)).toMatchObject({ path: scoped, ...resolution });
+    const dodge = await runGate(["skip", "e2e", "--issue", ISSUE, "--reason", "the posture turns it off", "--authorized", "doctrine:ci", "--artifact", note, "--doctrine", org], defaults, deps);
+    expect({ code: dodge.code, err: dodge.err }).toEqual({ code: 3, err: expect.stringContaining("gate-skip-unauthorized") });
+
+    // A file the org does not own is the operator's own choice, and no scope chose it.
+    expect((await runGate(["record", "plan-review", "--issue", ISSUE, "--verdict", "PASS", "--artifact", note, "--doctrine", other], defaults, deps)).code).toBe(0);
+    expect(recorded(1)).toMatchObject({ path: other });
+    expect(recorded(1)).not.toHaveProperty("scope");
+
+    await runGate(["check", "--issue", ISSUE, "--profile", "spine"], defaults, deps);
+    await recordGateReceipt(makeCtx().ctx, defaults, { gate: "e2e", issue: ISSUE, verdict: "PASS", artifact: note, evidence: [], actor: "op@example.com" }, { home, ...deps });
+    expect(recorded(2)).toMatchObject(resolution);
+    expect(issues).toEqual(Array(5).fill(ISSUE));
+  });
+
+  // admits: boundary-io: receiptLink must append its stderr note and report a store sha256 mismatch, while the posted prose stays empty with or without it; observed across HTTP POST payload and stderr.
+  it("notes receiptLink on stderr, warns on store sha mismatch, and posts empty prose either way", async () => {
     const work = realpathSync(mkdtempSync(join(sandbox, "link-")));
     const note = join(work, "plan.md");
     writeFileSync(note, "# plan\n");
 
-    // Unset: no link line and no extra blank line before closing `+++`.
+    // Unset: empty prose.
     const plain = await runGate(["record", "plan-review", "--issue", ISSUE, "--verdict", "PASS", "--artifact", note], {}, { cwd: work });
     expect(plain.code).toBe(0);
-    expect(store[ISSUE]![0]!.prose).not.toContain("View:");
-    expect(store[ISSUE]![0]!.prose).not.toContain("\n\n\n+++");
+    expect(store[ISSUE]![0]!.prose).toBe("");
 
-    // Set: link line rendered before closing `+++` and note printed on stderr.
+    // Set: note printed on stderr; prose still empty.
     const mismatches: Array<{ url: string; storeSha: string | undefined }> = [];
     const linkDefaults: GateDefaults = {
       receiptLink: () => ({
         url: (sha) => `https://viewer.example.com/receipt/${sha}`,
-        line: (sha, url) => `- View: [receipt \`${sha.slice(0, 12)}\`](${url})`,
         note: (url) => `, View ${url}`,
         onMismatch: (url, storeSha) => mismatches.push({ url, storeSha }),
       }),
@@ -233,7 +270,7 @@ describe("GateDefaults seams", () => {
     const linked = await runGate(["record", "premise-gate", "--issue", ISSUE, "--verdict", "PASS", "--artifact", note], linkDefaults, { cwd: work });
     expect(linked.code).toBe(0);
     const sha = sha256Hex(JSON.stringify(store[ISSUE]![1]!.payload));
-    expect(store[ISSUE]![1]!.prose).toContain(`- View: [receipt \`${sha.slice(0, 12)}\`](https://viewer.example.com/receipt/${sha})\n\n+++`);
+    expect(store[ISSUE]![1]!.prose).toBe("");
     expect(linked.err).toContain(`, View https://viewer.example.com/receipt/${sha}`);
     expect(mismatches).toEqual([]);
 
@@ -287,6 +324,172 @@ describe("GateDefaults seams", () => {
         }),
       ).toThrow(/built in/);
     }
+  });
+
+  // admits: integration: a distribution that sets GateDefaults.subcommands without listing public subcommands must still inherit linear-review, monotone, and schema bound to its own resolveActor, receiptLink (stderr note, onMismatch), and pulled defaults.
+  it("merges default public subcommands with GateDefaults.subcommands and threads resolveActor and receiptLink into linear-review", async () => {
+    const work = realpathSync(mkdtempSync(join(sandbox, "merge-subs-")));
+    mkdirSync(join(work, ".claude"), { recursive: true });
+    writeFileSync(join(work, ".claude", "surfaces.yml"), "surfaces:\n  auth:\n    paths: ['src/auth/**']\n");
+    git(work, ["init", "-q", "-b", "main"]);
+    git(work, ["add", ".claude/surfaces.yml"]);
+    git(work, ["commit", "-qm", "base"]);
+
+    const head = "a".repeat(40);
+    const b64 = Buffer.from(JSON.stringify({ id: "x", type: "ai", pullRequestReviewMetadata: { version: 1, headSha: head, findings: [], followUps: [] } })).toString("base64");
+    const reviewBody = `**Linear Review** · 0 open\n\n<!-- linear:sourceMetadata:${b64} -->`;
+    const binDir = join(work, "bin");
+    mkdirSync(binDir, { recursive: true });
+    const commentJson = JSON.stringify({ id: "1", author: "linear-code[bot]", body: reviewBody, createdAt: "2026-12-10T00:00:00Z", updatedAt: "2026-12-10T00:00:00Z" });
+    writeFileSync(
+      join(binDir, "gh"),
+      `#!/bin/sh\nif [ "$1" = "pr" ] && [ "$2" = "view" ]; then\n  printf '%s\\n' '${JSON.stringify({ headRefOid: head, state: "OPEN" })}'\nelse\n  printf '%s\\n' '${commentJson.replaceAll("'", "'\\''")}'\nfi\n`,
+    );
+    chmodSync(join(binDir, "gh"), 0o755);
+
+    const mismatches: Array<{ url: string; storeSha: string | undefined }> = [];
+    let pulledCount = 0;
+    const defaults: GateDefaults = {
+      pulled: async () => {
+        pulledCount++;
+        return { ok: true, value: null };
+      },
+      resolveActor: async () => ({ actor: "session:dist-loop", actorInfo: { kind: "session", runtime: "opencode", name: "dist-worker" } }),
+      receiptLink: () => ({
+        url: (sha) => `https://viewer.example.com/receipt/${sha}`,
+        note: (url) => `, View ${url}`,
+        onMismatch: (url, storeSha) => mismatches.push({ url, storeSha }),
+      }),
+      subcommands: {
+        custom: {
+          row: { summary: "Custom gate verb", flags: [], usage: "" },
+          run: async (_args, ctx) => (ctx.stdout.write("custom-ok\n"), 0),
+        },
+      },
+    };
+
+    const rows = gateRows(defaults) as Record<string, unknown>;
+    expect(rows["gate linear-review"]).toBeDefined();
+    expect(rows["gate monotone"]).toBeDefined();
+    expect(rows["gate schema"]).toBeDefined();
+    expect(rows["gate custom"]).toBeDefined();
+
+    const help = await runGate(["--help"], defaults);
+    expect(help.code).toBe(0);
+    expect(help.out).toContain("linear-review");
+    expect(help.out).toContain("monotone");
+    expect(help.out).toContain("schema");
+    expect(help.out).toContain("custom");
+
+    const env = { PATH: `${binDir}:${process.env.PATH ?? ""}` };
+    const lr = await runGate(["linear-review", "--issue", ISSUE, "--pr", "7", "--repo", "acme/shop"], defaults, { cwd: work }, env);
+    expect(lr.code).toBe(0);
+    expect(lr.out).toStartWith(`linear-review\tPASS\t${head}\t0 open\t`);
+    const rec = store[ISSUE]![0]!;
+    const sha = sha256Hex(JSON.stringify(rec.payload));
+    expect(rec.payload.actor).toBe("session:dist-loop");
+    expect(rec.payload.actor_info).toEqual({ kind: "session", runtime: "opencode", name: "dist-worker" });
+    expect(rec.prose).toBe("");
+    expect(lr.err).toContain(`, View https://viewer.example.com/receipt/${sha}`);
+    expect(mismatches).toEqual([]);
+
+    // Mismatched store sha256 fires onMismatch on linear-review too.
+    override["POST /v1/gates/receipts"] = (s) => {
+      const b = JSON.parse(s.body) as { comment_id: string; issue: string; receipt: Record<string, unknown>; prose: string };
+      (store[b.issue] ??= []).push({ comment_id: b.comment_id, created_at: at(), marker_version: "v2", payload: b.receipt, prose: b.prose });
+      return Response.json({ comment_id: b.comment_id, issue: b.issue, gate: b.receipt.gate, created_at: at(), record_sha256: "e".repeat(64), contract_version: "gates-contract/v1" }, { status: 201 });
+    };
+    const lrMis = await runGate(["linear-review", "--issue", ISSUE, "--pr", "7", "--repo", "acme/shop"], defaults, { cwd: work }, env);
+    expect(lrMis.code).toBe(0);
+    expect(mismatches.length).toBe(1);
+    expect(mismatches[0]!.storeSha).toBe("e".repeat(64));
+
+    const sch = await runGate(["schema", "profiles"], defaults, { cwd: work });
+    expect(sch.code).toBe(0);
+    expect(JSON.parse(sch.out)).toHaveProperty("schema");
+    const mono = await runGate(["monotone", "--base", "main"], defaults, { cwd: work });
+    expect(mono.code).toBe(0);
+    expect(pulledCount).toBeGreaterThanOrEqual(4);
+  });
+
+  // admits: integration: overriding default subcommands (schema, linear-review) in GateDefaults.subcommands must win in gateRows, gate --help (without duplicate lines), and gateHandler dispatch without colliding with built-in verbs.
+  it("lets a distribution override default subcommands cleanly without duplicating help or colliding with built-ins", async () => {
+    const defaults: GateDefaults = {
+      subcommands: {
+        schema: {
+          row: { summary: "Custom schema printer", pos: ["contract?"], usage: "[custom]" },
+          usageLine: "schema [custom]\n                          Custom schema printer",
+          run: async (args, ctx) => (ctx.stdout.write(`custom-schema:${args.join(",")}\n`), 0),
+        },
+        "linear-review": {
+          row: { summary: "Custom linear review wrapper", flags: [], usage: "--custom" },
+          usageLine: "linear-review --custom\n                          Custom linear review wrapper",
+          run: async (args, ctx) => (ctx.stdout.write(`custom-lr:${args.join(",")}\n`), 0),
+        },
+      },
+    };
+    const rows = gateRows(defaults) as Record<string, { summary: string }>;
+    expect(rows["gate schema"]!.summary).toBe("Custom schema printer");
+    expect(rows["gate linear-review"]!.summary).toBe("Custom linear review wrapper");
+
+    const help = await runGate(["--help"], defaults);
+    expect(help.code).toBe(0);
+    expect(help.out).toContain("Custom schema printer");
+    expect(help.out).toContain("Custom linear review wrapper");
+    expect(help.out.match(/^\s{2}schema\b/gm)).toHaveLength(1);
+    expect(help.out.match(/^\s{2}linear-review\b/gm)).toHaveLength(1);
+
+    expect(await runGate(["schema", "ladder"], defaults)).toEqual({ code: 0, out: "custom-schema:ladder\n", err: "" });
+    expect(await runGate(["linear-review"], defaults)).toEqual({ code: 0, out: "custom-lr:\n", err: "" });
+  });
+
+  // admits: boundary-io: linearReviewHandler exported from eris/sdk must compose over GateDefaults (resolveActor, receiptLink) and render GateFailure blocks with exit 2/3 when invoked standalone outside gateHandler.
+  it("exports linearReviewHandler on eris/sdk with GateDefaults wiring and standalone GateFailure handling", async () => {
+    const work = realpathSync(mkdtempSync(join(sandbox, "sdk-lr-")));
+    git(work, ["init", "-q", "-b", "main"]);
+    const head = "b".repeat(40);
+    const b64 = Buffer.from(JSON.stringify({ id: "x", type: "ai", pullRequestReviewMetadata: { version: 1, headSha: head, findings: [], followUps: [] } })).toString("base64");
+    const reviewBody = `**Linear Review** · 0 open\n\n<!-- linear:sourceMetadata:${b64} -->`;
+    const defaults: GateDefaults = {
+      resolveActor: async () => ({ actor: "session:sdk-lr" }),
+      receiptLink: () => ({
+        url: (sha) => `https://viewer.example.com/lr/${sha}`,
+        note: (url) => `, Link ${url}`,
+      }),
+    };
+    const handler = linearReviewHandler(defaults, {
+      cwd: work,
+      home,
+      sleep: async () => {},
+      io: {
+        gh: async (args) => {
+          if (args[0] === "pr" && args[1] === "view") return { kind: "ok", code: 0, stdout: Buffer.from(JSON.stringify({ headRefOid: head, state: "OPEN" })), stderr: Buffer.alloc(0) };
+          return {
+            kind: "ok",
+            code: 0,
+            stdout: Buffer.from(JSON.stringify({ id: "1", author: "linear-code[bot]", body: reviewBody, createdAt: "2026-12-10T00:00:00Z", updatedAt: "2026-12-10T00:00:00Z" })),
+            stderr: Buffer.alloc(0),
+          };
+        },
+      },
+    });
+
+    const okRun = makeCtx();
+    const rc = await handler(["--issue", ISSUE, "--pr", "9", "--repo", "acme/shop"], okRun.ctx);
+    expect(rc).toBe(0);
+    expect(okRun.out()).toStartWith(`linear-review\tPASS\t${head}\t0 open\t`);
+    const rec = store[ISSUE]![0]!;
+    const sha = sha256Hex(JSON.stringify(rec.payload));
+    expect(rec.payload.actor).toBe("session:sdk-lr");
+    expect(rec.prose).toBe("");
+    expect(okRun.err()).toContain(`, Link https://viewer.example.com/lr/${sha}`);
+
+    // Standalone failure: missing --pr renders gate-usage block and exits 2 without throwing uncaught GateFailure.
+    const badRun = makeCtx();
+    const badRc = await handler(["--issue", ISSUE], badRun.ctx);
+    expect(badRc).toBe(2);
+    expect(badRun.out()).toBe("");
+    expect(badRun.err()).toContain("slug: gate-usage");
   });
 
   // admits: boundary-io: `--asks` callers rely on the `{"asks":...}` line even when receipt listing fails (e.g. gate-receipt-unseen or 503); verified over loopback HTTP.
@@ -426,7 +629,79 @@ describe("GateDefaults seams", () => {
     expect(chk.out).toContain("final-gates\tpass\tPASS\n");
   });
 
-  // admits: integration: lazy SDK helpers (recordGateReceipt, listGateReceipts, gateHumanSignoff, judgeGateMonotone, readGateLadder, renderGateProse) must compose end-to-end with GateDefaults without duplicating engine logic.
+  // admits: boundary-io: a final-gates.diff the secret scan withholds must still record diff-rebuild: evidence (repo and two shas, no diff bytes), or check on another machine reports drift; red if the line is missing or the token reaches the receipt.
+  it("records diff-rebuild: evidence for a secret-bearing final-gates.diff without carrying its bytes", async () => {
+    const repo = join(sandbox, "rebuild-secret-repo");
+    mkdirSync(repo, { recursive: true });
+    git(repo, ["init"]);
+    git(repo, ["remote", "add", "origin", "https://github.com/acme/widgets.git"]);
+    writeFileSync(join(repo, "notes.txt"), "seed\n");
+    git(repo, ["add", "notes.txt"]);
+    git(repo, ["commit", "-m", "base"]);
+    const baseSha = git(repo, ["rev-parse", "HEAD"]);
+    const token = `${"ghp"}_${"a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8"}`;
+    writeFileSync(join(repo, "notes.txt"), `seed\ntoken=${token}\n`);
+    git(repo, ["add", "notes.txt"]);
+    git(repo, ["commit", "-m", "adds a token"]);
+    const headSha = git(repo, ["rev-parse", "HEAD"]);
+
+    const scratch = join(sandbox, "diff-dir-secret");
+    mkdirSync(scratch, { recursive: true });
+    const diffPath = join(scratch, "final-gates.diff");
+    writeFileSync(diffPath, spawnSync("git", ["diff", "--no-ext-diff", "--no-color", baseSha, headSha], { cwd: repo }).stdout);
+    writeFileSync(join(scratch, "final-gates.base"), `${baseSha}\n`);
+
+    const rec = await runGate(["record", "final-gates", "--issue", ISSUE, "--verdict", "PASS", "--artifact", diffPath, "--impact", "U0"], {}, { cwd: repo });
+    expect(rec.code).toBe(0);
+    expect(rec.err).toContain("the secret scan matched");
+    const payload = store[ISSUE]![0]!.payload;
+    const ev = payload.evidence as Array<{ kind: string; content?: string }>;
+    expect(ev.some((e) => e.kind === "text" && e.content === `diff-rebuild: repo=acme/widgets base=${baseSha} head=${headSha}`)).toBe(true);
+    expect(JSON.stringify(payload)).not.toContain(token);
+
+    unlinkSync(diffPath);
+    const chk = await runGate(["check", "--issue", ISSUE, "--gates", "final-gates"], {}, { cwd: repo });
+    expect(chk.code).toBe(0);
+  });
+
+  // admits: boundary-io: a final-gates.diff recorded at one index-hash width (abbreviated legacy, or --full-index) must still re-derive on a checkout whose core.abbrev differs; otherwise check reports false drift.
+  for (const [label, flags] of [["legacy abbrev=12", ["-c", "core.abbrev=12"]], ["full-index", ["--full-index"]]] as const) {
+    it(`re-derives a ${label} final-gates.diff on a checkout with a different core.abbrev`, async () => {
+      const repo = join(sandbox, `abbrev-${label.replace(/\W/g, "")}`);
+      mkdirSync(repo, { recursive: true });
+      git(repo, ["init"]);
+      git(repo, ["remote", "add", "origin", "https://github.com/acme/widgets.git"]);
+      writeFileSync(join(repo, "big.txt"), "seed\n");
+      git(repo, ["add", "big.txt"]);
+      git(repo, ["commit", "-m", "base"]);
+      const baseSha = git(repo, ["rev-parse", "HEAD"]);
+      const chunks: string[] = [];
+      for (let i = 0; i < 2400; i++) chunks.push(`${sha256Hex(`abbrev-${i}`)} ${i}`);
+      writeFileSync(join(repo, "big.txt"), `${chunks.join("\n")}\n`);
+      git(repo, ["add", "big.txt"]);
+      git(repo, ["commit", "-m", "big change"]);
+      const headSha = git(repo, ["rev-parse", "HEAD"]);
+
+      const scratch = join(sandbox, `abbrev-dir-${label.replace(/\W/g, "")}`);
+      mkdirSync(scratch, { recursive: true });
+      const diffPath = join(scratch, "final-gates.diff");
+      const recorded = spawnSync("git", [...flags.filter((f) => f === "-c" || f.startsWith("core")), "diff", ...flags.filter((f) => f.startsWith("--")), "--no-ext-diff", "--no-color", baseSha, headSha], { cwd: repo });
+      writeFileSync(diffPath, recorded.stdout);
+      writeFileSync(join(scratch, "final-gates.base"), `${baseSha}\n`);
+
+      // Record under the recording clone's width, then check under a clone that abbreviates differently.
+      git(repo, ["config", "core.abbrev", "12"]);
+      const rec = await runGate(["record", "final-gates", "--issue", ISSUE, "--verdict", "PASS", "--artifact", diffPath, "--impact", "U0"], {}, { cwd: repo });
+      expect(rec.code).toBe(0);
+      git(repo, ["config", "core.abbrev", "8"]);
+      unlinkSync(diffPath);
+      const chk = await runGate(["check", "--issue", ISSUE, "--gates", "final-gates"], {}, { cwd: repo });
+      expect(chk.code).toBe(0);
+      expect(chk.out).toContain("final-gates\tpass\tPASS\n");
+    });
+  }
+
+  // admits: integration: lazy SDK helpers (recordGateReceipt, listGateReceipts, gateHumanSignoff, judgeGateMonotone, readGateLadder) must compose end-to-end with GateDefaults without duplicating engine logic and head-bind signoffs.
   it("exposes lazy programmatic gate helpers on eris/sdk", async () => {
     const work = realpathSync(mkdtempSync(join(sandbox, "sdk-helpers-")));
     const note = join(work, "artifact.md");
@@ -439,7 +714,6 @@ describe("GateDefaults seams", () => {
       resolveActor: async () => ({ actor: "session:sdk-1" }),
       receiptLink: () => ({
         url: (sha) => `https://viewer.example.com/${sha}`,
-        line: (_sha, url) => `- Link: ${url}`,
       }),
     };
     const rec = await recordGateReceipt(
@@ -454,29 +728,91 @@ describe("GateDefaults seams", () => {
     const listed = await listGateReceipts(ctx, defaults, ISSUE, { home, cwd: work, sleep: async () => {}, jitter: () => 0 });
     expect(listed.receipts.length).toBe(1);
 
-    const signoff = await gateHumanSignoff(ctx, defaults, ISSUE, "surface-widen", { home, cwd: work, sleep: async () => {}, jitter: () => 0 });
-    expect(signoff.why).toBeNull();
-    expect(new TextDecoder().decode(signoff.bytes)).toBe("# ok\n");
+    // Non-git file artifact must fail closed as stale-head in gateHumanSignoff.
+    const fileSignoff = await gateHumanSignoff(ctx, defaults, ISSUE, "surface-widen", { home, cwd: work, sleep: async () => {}, jitter: () => 0 });
+    expect(fileSignoff.why).toContain("stale-head");
 
     const loadedLadder = await readGateLadder(ladder);
     expect(loadedLadder?.classes.U2).toBe(HUMAN_BEFORE);
     expect(await readGateLadder(join(work, "missing.yaml"))).toBeNull();
 
-    const prose = await renderGateProse(rec.receipt, [], "- Link: https://viewer.example.com/x");
-    expect(prose).toContain("- Link: https://viewer.example.com/x\n\n+++");
-
-    // judgeGateMonotone on a clean git repo with no widening passes.
+    // judgeGateMonotone on a clean git repo with no widening passes, and gateHumanSignoff passes on a committed git artifact at HEAD.
     const repo = join(sandbox, "mono-repo");
     mkdirSync(join(repo, ".claude"), { recursive: true });
     git(repo, ["init"]);
+    git(repo, ["remote", "add", "origin", "https://github.com/acme/shop.git"]);
     writeFileSync(join(repo, ".claude", "surfaces.yml"), "surfaces:\n  auth:\n    paths: ['src/auth/**']\n");
-    git(repo, ["add", ".claude/surfaces.yml"]);
+    writeFileSync(join(repo, "widen.md"), "# ok\n");
+    git(repo, ["add", ".claude/surfaces.yml", "widen.md"]);
     git(repo, ["commit", "-m", "base"]);
     const baseSha = git(repo, ["rev-parse", "HEAD"]);
+    git(repo, ["update-ref", "refs/remotes/origin/main", baseSha]);
+    const gitRec = await recordGateReceipt(
+      ctx,
+      defaults,
+      { gate: "surface-widen", issue: ISSUE, verdict: "PASS", artifact: join(repo, "widen.md"), authorized: "Ada asked: widen", evidence: [{ kind: "text", content: "ok" }] },
+      { home, cwd: repo, sleep: async () => {}, jitter: () => 0 },
+    );
+    expect(gitRec.receipt.artifact._tag).toBe("git");
+    const signoff = await gateHumanSignoff(ctx, defaults, ISSUE, "surface-widen", { home, cwd: repo, sleep: async () => {}, jitter: () => 0 }, { headSha: baseSha, base: baseSha });
+    expect(signoff.why).toBeNull();
+    expect(new TextDecoder().decode(signoff.bytes)).toBe("# ok\n");
+
     const monoOut: string[] = [];
     const monoErr: string[] = [];
     await judgeGateMonotone(ctx, defaults, { base: baseSha, registry: ".claude/surfaces.yml", out: (l) => monoOut.push(l), err: (l) => monoErr.push(l) }, { home, cwd: repo });
     expect(monoOut).toEqual([]);
     expect(monoErr.join("\n")).toContain("0 tighter, 0 wider");
+  });
+
+  // admits: boundary-io: resolveArtifact must reject traversing, absolute, backslash, drive-prefixed, and .git paths for git artifacts at entry without reading files outside the repo.
+  it("rejects traversing, absolute, backslash, and .git paths in resolveArtifact for git artifacts", async () => {
+    /** When resolveArtifact passes a.path directly to join(wt.path, path) or join(root, path), a crafted git artifact reads arbitrary files outside the checkout — observed directly on resolveArtifact against a real git repo and outside secret file. */
+    const outside = join(sandbox, "outside-secret.txt");
+    const secretContent = "top-secret-outside-repo\n";
+    writeFileSync(outside, secretContent);
+    const repo = join(sandbox, "artifact-guard-repo");
+    mkdirSync(repo, { recursive: true });
+    git(repo, ["init", "-b", "main"]);
+    git(repo, ["remote", "add", "origin", "https://github.com/acme/widgets.git"]);
+    writeFileSync(join(repo, "ok.md"), "# ok\n");
+    git(repo, ["add", "ok.md"]);
+    git(repo, ["commit", "-m", "base"]);
+    const head = git(repo, ["rev-parse", "HEAD"]);
+    const g = liveGit({ PATH: process.env.PATH, HOME: home, GIT_CEILING_DIRECTORIES: sandbox });
+
+    for (const badPath of ["../outside-secret.txt", "sub/../../outside-secret.txt", outside, "/etc/passwd", "..\\outside-secret.txt", "a\\b", ".git/config", ".GIT/config", "sub/.git/HEAD", "./ok.md", "ok.md/", "", "C:/secret.txt", "ok.md\0x"]) {
+      const res = await resolveArtifact(
+        g,
+        repo,
+        { _tag: "git", repo: "acme/widgets", ref: "main", commit: head, path: badPath, sha256: sha256Hex(secretContent) },
+        ISSUE,
+      );
+      expect(res?.kind, badPath).toBe("unresolved");
+      expect(res?.kind === "unresolved" ? res.why : "", badPath).toContain("invalid git artifact path");
+    }
+
+    // In-repo symlinks pointing outside the checkout (both file and directory symlinks) must not be followed by resolveArtifact.
+    symlinkSync(outside, join(repo, "escape-link.txt"));
+    symlinkSync(sandbox, join(repo, "escape-dir"));
+    for (const linkPath of ["escape-link.txt", "escape-dir/outside-secret.txt"]) {
+      const linkRes = await resolveArtifact(
+        g,
+        repo,
+        { _tag: "git", repo: "acme/widgets", ref: "main", commit: head, path: linkPath, sha256: sha256Hex(secretContent) },
+        ISSUE,
+      );
+      expect(linkRes?.kind, linkPath).toBe("unresolved");
+    }
+
+    // Positive control: a clean repo-relative path resolves its bytes.
+    const okRes = await resolveArtifact(
+      g,
+      repo,
+      { _tag: "git", repo: "acme/widgets", ref: "main", commit: head, path: "ok.md", sha256: sha256Hex("# ok\n") },
+      ISSUE,
+    );
+    expect(okRes?.kind).toBe("bytes");
+    expect(okRes?.kind === "bytes" ? new TextDecoder().decode(okRes.bytes) : "").toBe("# ok\n");
   });
 });

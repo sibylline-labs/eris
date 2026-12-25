@@ -6,9 +6,15 @@
  * criteria (`eris/socrates-core`): the delimited block on stdout, the same block written into `--out`,
  * or `{criteria}` under `--output json`.
  *
+ * `--check` compares instead of writing: exit 0 when `--out` already holds the compiled block, else
+ * `socrates-export-drifted` (exit 1), so CI can hold a repo's criteria to its living docs.
+ *
  * Invariants:
- *   - All or nothing: a doc that is refused, missing or has no `## Current` section writes and prints
- *     nothing, so an outage never empties a repo's criteria.
+ *   - `--check` never writes, and needs `--out`.
+ *   - All or nothing except an absent project `lbd` doc (HTTP 404 `socrates_doc_not_found`), which
+ *     warns (`socrates-doc-unavailable`) and exports Canon alone: any other refusal, a missing
+ *     `canon` doc, or a doc with no section in force writes and prints nothing, so an outage never
+ *     empties a repo's criteria.
  *   - Only the block between the markers of `--out` changes, and the file is written only when it does.
  *   - Doc text is stripped of terminal controls before it is compiled.
  */
@@ -16,14 +22,15 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { scanStrings } from "eris/outbound-scan";
-import { activeEntries, compileReviewSection, reviewCriteria, spliceReviewSection, type ReviewEntry } from "eris/socrates-core";
+import { activeEntries, compileReviewSection, REVIEW_BEGIN, reviewCriteria, spliceReviewSection, type ReviewEntry } from "eris/socrates-core";
 import { readArgs, renderWarnLines, type VerbContext } from "../../src/cli/plugin";
 import { fail, printable, printableMarkdown, refuse, type SocratesCall, type SocratesDeps, sendSocrates, socratesEndpoint } from "./client";
 import { decode } from "./decode";
 import plugin from "./index";
+import type { SocratesProblem } from "./socrates-contract.v1";
 import { SOCRATES_ROUTES, SocratesConsultRequest, SocratesConsultResponse, type SocratesConsultResult } from "./socrates-contract.v1.verbs";
 
-export const EXPORT_REVIEW_USAGE = `Usage: eris socrates export-review [--project <name>] [--out <path>]
+export const EXPORT_REVIEW_USAGE = `Usage: eris socrates export-review [--project <name>] [--out <path> [--check]]
 
 Compile the active entries of Canon and the project's Load-Bearing Decisions into review criteria.
 Superseded entries are left out. The same docs always give the same text.
@@ -32,6 +39,9 @@ Superseded entries are left out. The same docs always give the same text.
   --out <path>       write the block into this file (such as REVIEW.md), between its
                      '<!-- socrates-review:begin -->' and '<!-- socrates-review:end -->' lines;
                      the rest of the file is kept, and a missing file is created
+  --check            with --out, write nothing: exit 0 when the file already holds the
+                     compiled block, exit 1 (socrates-export-drifted) when it differs,
+                     lacks the markers or is missing
 
 Without --out the block is printed. --output json prints {criteria: [{name, instructions}], omitted}
 instead of the block; each criterion fits Linear's review criterion fields.
@@ -41,12 +51,18 @@ Sign in first with 'eris login'.
 
 const FIX_REFUSAL = "pass --project <name> (the detail lists the enrolled projects); both Canon and the project's Load-Bearing Decisions must be readable";
 
+/** Whether a refusal means the living doc has not been created in Linear yet (distinct from a missing project or outage). */
+const isDocNotFound = (problem: SocratesProblem): boolean =>
+  problem.status === 404 && (problem.code === "socrates_doc_not_found" || problem.detail.includes("(socrates_doc_not_found)"));
+
 export async function runExportReview(args: string[], ctx: VerbContext, deps: SocratesDeps = {}): Promise<number> {
   const a = readArgs(plugin.rows, "socrates export-review", args, ctx, { help: EXPORT_REVIEW_USAGE });
   if (a === null) return 0;
-  const usage = "eris socrates export-review [--project <name>] [--out <path>]";
+  const usage = "eris socrates export-review [--project <name>] [--out <path> [--check]]";
   const project = a.flags["--project"];
   const out = a.flags["--out"];
+  const check = a.flags["--check"] === true;
+  if (check && typeof out !== "string") fail(ctx, "socrates-flag-required", "--check compares against a file and needs --out <path>", usage);
 
   const requests = (["canon", "lbd"] as const).map((doc) => {
     const parsed = decode(SocratesConsultRequest, { doc, ...(typeof project === "string" ? { project } : {}) });
@@ -68,10 +84,17 @@ export async function runExportReview(args: string[], ctx: VerbContext, deps: So
       refusalFix: () => FIX_REFUSAL,
     };
     const outcome = await sendSocrates(ctx, deps, endpoint, call);
-    if (outcome.kind !== "reply") refuse(ctx, outcome.problem, call);
+    if (outcome.kind !== "reply") {
+      if (request.doc === "lbd" && isDocNotFound(outcome.problem)) {
+        ctx.stderr.write(renderWarnLines(`lbd is unavailable (HTTP 404 ${printable(outcome.problem.code)}): ${printable(outcome.problem.detail)} — exporting Canon alone`, "socrates-doc-unavailable"));
+        read.push([]);
+        continue;
+      }
+      refuse(ctx, outcome.problem, call);
+    }
     if (outcome.reply.doc !== request.doc) fail(ctx, "socrates-bad-response", `asked for the ${request.doc} doc and the endpoint answered with the ${printable(outcome.reply.doc)} doc`, "check the url points at a Socrates endpoint");
     const entries = activeEntries(printableMarkdown(outcome.reply.markdown));
-    if (entries === null) fail(ctx, "socrates-export-refused", `the ${request.doc} doc has no '## Current' section; nothing was written`, "add the '## Current' heading to the doc in Linear");
+    if (entries === null) fail(ctx, "socrates-export-refused", `the ${request.doc} doc has no section in force (every '##' section is '## Superseded' or '## Open conflicts', or there is none); nothing was written`, "add a '##' section such as '## Current' to the doc in Linear");
     read.push(entries);
   }
 
@@ -88,6 +111,14 @@ export async function runExportReview(args: string[], ctx: VerbContext, deps: So
       if ((e as NodeJS.ErrnoException).code !== "ENOENT") refused("cannot be read as UTF-8 text", "pass a readable UTF-8 file");
     }
     const next = spliceReviewSection(existing, section) ?? refused("has unpaired, repeated or reordered socrates-review markers", "keep exactly one begin line followed by one end line, or delete both");
+    if (check) {
+      if (next !== existing) {
+        const why = existing === "" ? "is missing or empty" : existing.includes(REVIEW_BEGIN) ? "holds a block that differs from Canon and the project's decisions" : "has no socrates-review block";
+        fail(ctx, "socrates-export-drifted", `${printable(out)} ${why}; nothing was written`, `run 'eris socrates export-review --out ${printable(out)}' without --check and commit the result`);
+      }
+      ctx.stderr.write(`fresh ${printable(out)}\n`);
+      return 0;
+    }
     if (next !== existing) {
       try {
         await writeFile(path, next);

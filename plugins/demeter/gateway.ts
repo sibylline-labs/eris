@@ -7,6 +7,7 @@
  *  - One attempt per call.
  *  - Only a 2xx that decodes is a success.
  *  - The attach password is wrapped `Redacted` as it is decoded and never reaches a message.
+ *  - A connector's secret is unwrapped into the create or rotate body and nowhere else.
  */
 
 import * as Effect from "effect/Effect";
@@ -15,9 +16,13 @@ import * as Redacted from "effect/Redacted";
 import * as Result from "effect/Result";
 import type * as Schema from "effect/Schema";
 import { type ErisError, HeraHttp, RateLimitedError } from "@sibylline-labs/hera/cli";
-import { authorization, type LoginBearer } from "../../src/cli/gateway";
+import { authorization, bearerOriginProblem, loginUrlRefused, type LoginBearer } from "../../src/cli/gateway";
 import {
   DemeterAttachReply,
+  DemeterConnector,
+  DemeterConnectorList,
+  DemeterConnectorTest,
+  DemeterConnectorView,
   DemeterGithubView,
   DemeterInstallStart,
   DemeterRun,
@@ -29,6 +34,7 @@ import {
   DemeterTriggerRecord,
   LinearLabelCatalog,
   SERVER_CODE,
+  demeterConnectorBusy,
   demeterContractMismatch,
   demeterEntitlementLapsed,
   demeterForbidden,
@@ -40,8 +46,21 @@ import {
 } from "./contract";
 import { DemeterAdapter, type DemeterAdapterShape } from "./service";
 
+/**
+ * The runs and connectors API.
+ *
+ * @pragma:calls
+ *   calls: srn:entrypoint:olympus-gateway/demeter
+ *   gated_by: srn:contract:olympus/object/token
+ */
 export const DEMETER_PATH = "/v1/demeter";
-/** The one Linear label catalog the `eris login` bearer reaches; the yak product's route, on the same host. */
+/**
+ * The one Linear label catalog the `eris login` bearer reaches; the yak product's route, on the same host.
+ *
+ * @pragma:calls
+ *   calls: srn:entrypoint:olympus-gateway/yak
+ *   gated_by: srn:contract:olympus/object/token
+ */
 const LABEL_CATALOG_PATH = "/v1/yaks/discovery";
 const TIMEOUT_MS = 30_000;
 const REPLY_MAX_BYTES = 1024 * 1024;
@@ -74,6 +93,7 @@ function mapFailure(op: string, err: HttpFailure): ErisError {
   if (status === 401) return demeterLoginRequired(code);
   if (status === 402) return demeterEntitlementLapsed(op, code);
   if (status === 403) return demeterForbidden(op, code);
+  if (code === "connector_busy") return demeterConnectorBusy(op);
   if (status >= 500) return demeterUnreachable(`the Demeter API failed ${op} (HTTP ${status}, ${code})`);
   if (status >= 400) return demeterRefused(op, status, code);
   return demeterContractMismatch(`the Demeter API answered ${op} with HTTP ${status}`);
@@ -89,7 +109,50 @@ function mapLookupFailure(err: HttpFailure): ErisError {
   return status === 401 ? demeterLoginRequired(code) : demeterLabelLookup(`HTTP ${status}, ${code}`);
 }
 
+/** A connector secret as the one member of a request body that carries it. */
+const secretBody = (secret: Redacted.Redacted<string>): { readonly secret: string } => ({
+  // The org's own API key, not a mandate handle: its one unwrap, into the body that seals it.
+  // ast-grep-ignore: mandate-handle-confined
+  secret: Redacted.value(secret),
+});
+
+/**
+ * The adapter's methods; the trigger and template routes are an org admin's.
+ *
+ * @pragma:calls
+ *   calls: srn:entrypoint:olympus-gateway/demeter-admin
+ *   gated_by: srn:contract:olympus/object/token
+ */
 function gatewayShape(opts: GatewayDemeterOptions): DemeterAdapterShape {
+  const originProblem = bearerOriginProblem(opts.baseUrl, "the Demeter gateway URL");
+  if (originProblem !== null) {
+    const refused = Effect.fail(loginUrlRefused(originProblem));
+    return {
+      github: () => refused,
+      githubInstallStart: () => refused,
+      githubInstallExchange: () => refused,
+      githubSetRepos: () => refused,
+      githubUnbind: () => refused,
+      listTemplates: () => refused,
+      warmTemplate: () => refused,
+      refreshTemplate: () => refused,
+      listTriggers: () => refused,
+      labelCatalog: () => refused,
+      createTrigger: () => refused,
+      replaceTrigger: () => refused,
+      deleteTrigger: () => refused,
+      listConnectors: () => refused,
+      getConnector: () => refused,
+      createConnector: () => refused,
+      rotateConnectorSecret: () => refused,
+      testConnector: () => refused,
+      deleteConnector: () => refused,
+      startRun: () => refused,
+      listRuns: () => refused,
+      cancelRun: () => refused,
+      attachRun: () => refused,
+    };
+  }
   const origin = opts.baseUrl.replace(/\/+$/, "");
   const base = `${origin}${DEMETER_PATH}`;
   const common = {
@@ -111,7 +174,8 @@ function gatewayShape(opts: GatewayDemeterOptions): DemeterAdapterShape {
     githubInstallStart: (mode) => post("connect-github start", "/github/install/start", DemeterInstallStart, mode === undefined ? {} : { mode }),
     githubInstallExchange: (body) => post("connect-github exchange", "/github/install/exchange", DemeterGithubView, body),
     githubSetRepos: (repos) => post("connect-github repos", "/github/repos", DemeterGithubView, { repos }),
-    githubUnbind: () => post("connect-github unbind", "/github/installation/unbind", DemeterGithubView),
+    githubUnbind: (installationId) =>
+      post("connect-github unbind", "/github/installation/unbind", DemeterGithubView, installationId === undefined ? {} : { installation_id: installationId }),
     listTemplates: () => get("templates list", "/templates", DemeterTemplateList),
     warmTemplate: (repo) => post("templates warm", "/templates/warm", DemeterTemplate, { repo }),
     refreshTemplate: (repo) => post("templates refresh", "/templates/refresh", DemeterTemplate, { repo }),
@@ -124,6 +188,13 @@ function gatewayShape(opts: GatewayDemeterOptions): DemeterAdapterShape {
     replaceTrigger: (triggerId, spec) =>
       send("triggers replace", HeraHttp.put(`${base}/triggers/${id(triggerId)}`, { ...common, body: { ...spec }, schema: DemeterTriggerRecord })),
     deleteTrigger: (triggerId) => send("triggers delete", HeraHttp.delete(`${base}/triggers/${id(triggerId)}`, { ...common, schema: DemeterTriggerDeleted })),
+    listConnectors: () => get("connectors list", "/connectors", DemeterConnectorList),
+    getConnector: (slug) => get("connectors get", `/connectors/${id(slug)}`, DemeterConnectorView),
+    createConnector: (spec, secret) => post("connectors create", "/connectors", DemeterConnector, secret === null ? spec : { ...spec, ...secretBody(secret) }),
+    rotateConnectorSecret: (slug, secret) =>
+      send("connectors rotate-secret", HeraHttp.put(`${base}/connectors/${id(slug)}/secret`, { ...common, body: secretBody(secret), schema: DemeterConnector })),
+    testConnector: (slug, repo) => post("connectors test", `/connectors/${id(slug)}/test`, DemeterConnectorTest, repo === undefined ? {} : { repo }),
+    deleteConnector: (slug) => send("connectors delete", HeraHttp.delete(`${base}/connectors/${id(slug)}`, { ...common, schema: DemeterTriggerDeleted })),
     startRun: (body) => post("run", "/runs", DemeterRun, body),
     listRuns: (query) => {
       const qs = new URLSearchParams();
@@ -143,6 +214,13 @@ function gatewayShape(opts: GatewayDemeterOptions): DemeterAdapterShape {
   };
 }
 
+/**
+ * The live adapter, the GitHub connection routes included.
+ *
+ * @pragma:calls
+ *   calls: srn:entrypoint:olympus-gateway/demeter-github
+ *   gated_by: srn:contract:olympus/object/token
+ */
 export function gatewayDemeter(opts: GatewayDemeterOptions): Layer.Layer<DemeterAdapter> {
   return Layer.succeed(DemeterAdapter, gatewayShape(opts));
 }

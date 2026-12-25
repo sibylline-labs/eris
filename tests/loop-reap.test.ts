@@ -11,7 +11,7 @@
 
 import { afterAll, afterEach, beforeEach, describe, expect, it, setDefaultTimeout } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { LOOP_DEFAULTS } from "../plugins/index";
 import { claimPath, readClaim, writeClaim } from "../plugins/loop/claims";
@@ -109,6 +109,70 @@ describe("eris loop reap", () => {
     expect(r.stdout.trimEnd().split("\n").at(-1)).toBe(
       "reap: sessions stopped=1 failed=0 kept_working=1 · worktrees removed=1 failed=0 pruned_missing=1 kept_dirty=1 kept_open_pr=0 kept_busy=1 kept_working_loop=1 kept_unmerged=0 · claims released=2 failed=0",
     );
+  });
+
+  // admits: boundary-io: the half-deleted tree is a real git worktree with files rm'd the way a killed `git worktree remove` leaves it; no cheaper rung reproduces git's own refusal of that tree.
+  it("resumes a removal an earlier deadline cut short, and keeps a tree with anything beyond deletions", async () => {
+    /** When a merged worktree left half-deleted by a killed `git worktree remove` stays `kept_dirty` forever, reap never frees it; when a deletion plus an untracked file is treated as interrupted, reap destroys work: observed on the worktree list and the directories. */
+    for (const name of ["wt-half", "wt-half-untracked"]) {
+      git(w.repo, "worktree", "add", "-q", wt(name), "-b", name);
+      rmSync(join(wt(name), "a.txt"));
+    }
+    writeFileSync(join(wt("wt-half-untracked"), "scratch.txt"), "uncommitted\n");
+    const r = await loop(w, ["reap", "--repo", w.repo]);
+    expect(r.rc).toBe(0);
+    expect(r.stdout).toContain(`removed worktree ${wt("wt-half")} (wt-half, on-main, resuming interrupted removal)\n`);
+    expect(existsSync(wt("wt-half"))).toBe(false);
+    expect(existsSync(wt("wt-half-untracked"))).toBe(true);
+    expect(worktrees()).toContain(wt("wt-half-untracked"));
+  });
+
+  // admits: boundary-io: the archive move, git's own untracked-file refusal and the real worktree list are what decide whether a note survives; no cheaper rung reproduces them.
+  it("archives loop exhaust before removing a merged worktree, and keeps a tree holding anything else", async () => {
+    /** When reap removes a tree holding `.claude/hb-1.md` without archiving it, an uncommitted loop note is lost; when `src/foo.ts`, a tracked edit or a nested exhaust path reads as exhaust, reap destroys work: observed on the archive folder, the worktree list and the directories. */
+    const exhaust = (name: string) => {
+      git(w.repo, "worktree", "add", "-q", wt(name), "-b", name);
+      mkdirSync(join(wt(name), ".claude"), { recursive: true });
+      mkdirSync(join(wt(name), "data", "scratch"), { recursive: true });
+      writeFileSync(join(wt(name), ".claude", "hb-1.md"), "note\n");
+      writeFileSync(join(wt(name), "data", "scratch", "probe.py"), "print(1)\n");
+    };
+    exhaust("wt-exhaust");
+    exhaust("wt-src");
+    mkdirSync(join(wt("wt-src"), "src"));
+    writeFileSync(join(wt("wt-src"), "src", "foo.ts"), "x\n");
+    exhaust("wt-edit");
+    writeFileSync(join(wt("wt-edit"), "a.txt"), "edited\n");
+    exhaust("wt-nested");
+    mkdirSync(join(wt("wt-nested"), ".claude", "deep"));
+    writeFileSync(join(wt("wt-nested"), ".claude", "deep", "x.md"), "x\n");
+
+    const dry = await loop(w, ["reap", "--dry-run", "--repo", w.repo]);
+    expect(dry.stdout).toContain(`dry-run: remove worktree ${wt("wt-exhaust")} (wt-exhaust, on-main, archiving 2 exhaust files)\n`);
+    expect(existsSync(join(wt("wt-exhaust"), ".claude", "hb-1.md"))).toBe(true);
+
+    const r = await loop(w, ["reap", "--repo", w.repo]);
+    expect(r.rc).toBe(0);
+    expect(existsSync(wt("wt-exhaust"))).toBe(false);
+    for (const kept of ["wt-src", "wt-edit", "wt-nested"]) expect([kept, existsSync(wt(kept))]).toEqual([kept, true]);
+    const day = join(w.repo, ".git", "eris", "reap-archive");
+    const [date] = readdirSync(day);
+    const [dir] = readdirSync(join(day, date!));
+    expect(readFileSync(join(day, date!, dir!, ".claude", "hb-1.md"), "utf8")).toBe("note\n");
+    expect(readFileSync(join(day, date!, dir!, "data", "scratch", "probe.py"), "utf8")).toBe("print(1)\n");
+  });
+
+  // admits: boundary-io: a failed archive must leave every file in the tree; only a real unwritable destination shows it.
+  it("keeps the tree and every file when the archive cannot be written", async () => {
+    /** When a failed archive still lets the tree be removed, the notes are gone with no copy: observed on the directory, its files and the failed count. */
+    git(w.repo, "worktree", "add", "-q", wt("wt-exhaust"), "-b", "wt-exhaust");
+    mkdirSync(join(wt("wt-exhaust"), ".claude"));
+    writeFileSync(join(wt("wt-exhaust"), ".claude", "hb-1.md"), "note\n");
+    mkdirSync(join(w.repo, ".git", "eris"), { recursive: true });
+    writeFileSync(join(w.repo, ".git", "eris", "reap-archive"), "a file where the archive folder belongs\n");
+    const r = await loop(w, ["reap", "--repo", w.repo]);
+    expect(r.stdout).toContain("failed=1 pruned_missing");
+    expect(readFileSync(join(wt("wt-exhaust"), ".claude", "hb-1.md"), "utf8")).toBe("note\n");
   });
 
   it("releases no session-bound claim when the session listing cannot be read", async () => {

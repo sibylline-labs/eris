@@ -41,7 +41,9 @@
  *     distribution points `eris doctrine` at its organisation's doctrine file
  *     (docs/DOCTRINE.md#a-distributions-defaults);
  *   - the gate plugin (`gatePlugin`, with `GateDefaults`: the door-class ladder file, the pulled
- *     tree, and `reviews`, the `GateReviews` skill registry and freshness reader) and the loop plugin
+ *     tree, `reviews`, `resolveActor`, `burdenSurfaces`, `receiptLink`, and `subcommands` layered
+ *     over the default overridable subcommands `monotone`, `schema`, and `linear-review`, plus
+ *     lazy `gateHandler`, `surfaceHandler`, and `linearReviewHandler`) and the loop plugin
  *     (`loopPlugin`, with `LoopDefaults`), and the readers of the org's pulled, verified policy tree
  *     they take as defaults (`pulledTree`, `freshTree`, loaded on their first call), so a distribution
  *     composes the public gate, doctrine and loop verbs from here alone;
@@ -63,7 +65,7 @@ import type { PullDeps } from "../plugins/doctrine/pull";
 import type { GateDefaults } from "../plugins/gate";
 import type { GateDeps } from "../plugins/gate/gate";
 import type { Recorded } from "../plugins/gate/record";
-import type { GateMonotoneInput, GateRecordReceiptInput } from "../plugins/gate/sdk-helpers";
+import type { GateMonotoneInput, GateRecordReceiptInput, HumanSignoffHead } from "../plugins/gate/sdk-helpers";
 import type { LoopDefaults } from "../plugins/loop";
 import type { LoopDeps } from "../plugins/loop/deps";
 import type { Launched, LaunchInput } from "../plugins/loop/launch";
@@ -82,7 +84,7 @@ export type { Cli, ComposeOptions, Session } from "./cli/compose";
 export { composeCli, NO_ENTITLEMENTS, PluginCompositionError } from "./cli/compose";
 export type { MainOptions, ProgramOptions } from "./main";
 export { HANDLERS, main, runProgram } from "./main";
-export { PLUGINS } from "../plugins";
+export { ACP_DEFAULTS, ASK_DEFAULTS, PLUGINS } from "../plugins";
 export type { YakPluginOptions } from "../plugins/yak";
 export { yakPlugin } from "../plugins/yak";
 export type { YakClustersView, YakExtendedPath, YakExtensions, YakRankedCluster, YakReceiptView } from "../plugins/yak/points";
@@ -93,11 +95,15 @@ export type { PullDeps } from "../plugins/doctrine/pull";
 export type {
   BurdenCrossed,
   BurdenSurfacesRequest,
+  ChangeDoor,
+  ChangeImpact,
+  ChangeImpactRequest,
   GateActorRequest,
   GateDefaults,
   GateReviews,
   GateRows,
   GateSubcommand,
+  PolicyResolution,
   PulledTree,
   PulledTreeRequest,
   ReceiptLink,
@@ -105,12 +111,22 @@ export type {
   ReviewFreshness,
   ReviewFreshnessRequest,
 } from "../plugins/gate";
-export { gatePlugin, gateRows } from "../plugins/gate";
+export { gatePlugin, gateRows, linearReviewHandler, parityHandler } from "../plugins/gate";
 export { GateFailure } from "../plugins/gate/failure";
 export type { GateDeps } from "../plugins/gate/gate";
+export type { LinearReviewDeps, LinearReviewIo } from "../plugins/gate/linear-review";
+export type { ParityDelta, ParityDeps, ParityInputMode, ParityMode, ParityRecordResult, ParityReport } from "../plugins/gate/parity";
 export type { EvidenceInput as GateEvidenceInput, Recorded as GateRecorded } from "../plugins/gate/record";
-export type { GateMonotoneInput, GateRecordReceiptInput } from "../plugins/gate/sdk-helpers";
+export type { GateMonotoneInput, GateRecordReceiptInput, HumanSignoffHead } from "../plugins/gate/sdk-helpers";
 export type { GateReviewReport, ReviewMainState } from "eris/gates-contract";
+export type { AcpDefaults, AcpPolicyTree } from "../plugins/acp";
+export { acpPlugin } from "../plugins/acp";
+export type { AskActor, AskDefaults } from "../plugins/ask";
+export { askPlugin } from "../plugins/ask";
+export type { TpmDefaults } from "../plugins/tpm";
+export { tpmPlugin } from "../plugins/tpm";
+export type { WorkbenchAgentChecks, WorkbenchDefaults } from "../plugins/workbench";
+export { workbenchPlugin } from "../plugins/workbench";
 export type { LoopDefaults, LoopLegacy, LoopTree, PolicyRequest } from "../plugins/loop";
 export { loopPlugin } from "../plugins/loop";
 export type { LoopDeps } from "../plugins/loop/deps";
@@ -185,9 +201,16 @@ export async function listGateReceipts(
   return (await import("../plugins/gate/sdk-helpers")).listGateReceipts(ctx, defaults, issue, deps);
 }
 
-/** Read the latest passing human-granted receipt for `gate` on `issue`; loads on first call. */
-export async function gateHumanSignoff(ctx: VerbContext, defaults: GateDefaults, issue: string, gate: string, deps: GateDeps = {}): Promise<MonotoneSignoff> {
-  return (await import("../plugins/gate/sdk-helpers")).gateHumanSignoff(ctx, defaults, issue, gate, deps);
+/** Read the latest passing human-granted receipt for `gate` on `issue`, bound to `head` (or checkout `HEAD` when omitted); loads on first call. */
+export async function gateHumanSignoff(
+  ctx: VerbContext,
+  defaults: GateDefaults,
+  issue: string,
+  gate: string,
+  deps: GateDeps = {},
+  head?: HumanSignoffHead,
+): Promise<MonotoneSignoff> {
+  return (await import("../plugins/gate/sdk-helpers")).gateHumanSignoff(ctx, defaults, issue, gate, deps, head);
 }
 
 /** Run the monotone surface bar check against `input.base`, optionally verifying `surface-widen` on `input.issue`; loads on first call. */
@@ -200,7 +223,3 @@ export async function readGateLadder(file: string): Promise<DoorLadder | null> {
   return (await import("../plugins/gate/sdk-helpers")).readGateLadder(file);
 }
 
-/** Render one receipt's comment prose (with optional prior receipts and optional `{link}` line); loads on first call. */
-export async function renderGateProse(r: GateReceipt, priors: ReadonlyArray<GateReceipt> = [], link = ""): Promise<string> {
-  return (await import("../plugins/gate/sdk-helpers")).renderGateProse(r, priors, link);
-}

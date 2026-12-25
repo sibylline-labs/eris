@@ -79,6 +79,7 @@ Commands:
             a SessionStart hook runs it)
   reports   This org's own vendor reports with their Linear state
   clusters  This org's most-reported recent yak clusters (--days 7|30, --limit, --min-sightings)
+  metrics   This org's daily yak intake over a window (--days 7|30|90)
   show      One cluster or observation in full, by id
   retry     Requeue one failed observation (an org admin's)
   checkpoint
@@ -101,7 +102,7 @@ export const YAK_USAGE = yakUsage();
  *  `retry`, `checkpoint`, `discover`, `config get|set`.
  *  Null for a filing verb. A bare or unknown `config` word answers here. */
 async function adminHandler(verb: string, rest: string[], ctx: VerbContext, extended: YakExtended | undefined): Promise<((deps: YakVerbDeps) => Promise<number>) | null> {
-  if (verb !== "status" && verb !== "ready" && verb !== "reports" && verb !== "clusters" && verb !== "show" && verb !== "retry" && verb !== "checkpoint" && verb !== "discover" && verb !== "config") return null;
+  if (verb !== "status" && verb !== "ready" && verb !== "reports" && verb !== "clusters" && verb !== "metrics" && verb !== "show" && verb !== "retry" && verb !== "checkpoint" && verb !== "discover" && verb !== "config") return null;
   let admin: typeof import("./yak-admin");
   try {
     admin = await import("./yak-admin");
@@ -114,6 +115,7 @@ async function adminHandler(verb: string, rest: string[], ctx: VerbContext, exte
   if (verb === "ready") return async (deps) => admin.runReady(rest, ctx, adminDeps(deps));
   if (verb === "reports") return async (deps) => (await import("./yak-reports")).runReports(rest, ctx, adminDeps(deps));
   if (verb === "clusters") return async (deps) => (await import("./yak-clusters")).runClusters(rest, ctx, { ...adminDeps(deps), rows: extended?.rows, bind: binder(extended, "yak clusters", ctx) });
+  if (verb === "metrics") return async (deps) => (await import("./yak-clusters")).runMetrics(rest, ctx, adminDeps(deps));
   if (verb === "show") return async (deps) => (await import("./yak-clusters")).runShow(rest, ctx, adminDeps(deps));
   if (verb === "retry") return async (deps) => (await import("./yak-retry")).runRetry(rest, ctx, adminDeps(deps));
   if (verb === "checkpoint") return async (deps) => (await import("./yak-checkpoint")).runCheckpoint(rest, ctx, adminDeps(deps));
@@ -147,7 +149,8 @@ Commands:
   get     Show where this org's yaks are filed
   set     Set where this org's yaks are filed (an org admin's):
           --team <id|key|name> [--project <id|name|none>] [--state <id|name|none>]
-          [--labels <id|name,...>]
+          [--labels <id|name,...>] [--auto-route-projects <true|false>]
+          [--component-label-group <id|name|none>]
 
 Names resolve against 'eris yak discover'. An org's first set needs --team.
 `;

@@ -39,20 +39,21 @@ export default definePlugin({
       usage: "",
     },
     "bus subscribe": {
-      summary: "Subscribe the calling session to subjects or globs (gh:, linear:issue:*, linear:document:*, logfire:alert:*, logfire:project:<slug>, executor:app:<slug>, executor:event:<app>.<event>, executor:*), with negative (!) subjects and filters (--where, --exclude, --preset tpm); prints <pid><TAB><term> per term",
+      summary: "Subscribe the calling session to subjects or globs (gh:, linear:issue:*, linear:document:*, logfire:alert:*, logfire:project:<slug>, executor:app:<slug>, executor:event:<app>.<event>, executor:*, demeter:run:<ulid>, demeter:template:<ulid>, demeter:*, gates:policy:<slug>, ci:run:<id>), with negative (!) subjects and filters (--where, --exclude, --preset tpm|tpm-intake); prints <pid><TAB><term> per term",
       // `rd`: workbench's `--exclude` completes a domain, and the completion script keeps one set of value flags.
       flags: [
         SESSION,
         SESSION_KEY,
-        b("--from-now", "Skip the stored backlog: mark every matching stored event handled"),
-        r("--where", "Deliver only when each field holds one of its values", "field=v,..."),
-        r("--exclude", "Never deliver when the field holds one of the values", "field=v,..."),
+        b("--from-now", "Skip the stored backlog: mark every matching stored event handled (a glob does this by default)"),
+        b("--backlog", "Replay a glob's stored backlog (the newest 100 matches) instead of starting from now"),
+        r("--where", "Deliver only when the clause holds (field=v,... joined by &)", "clause"),
+        r("--exclude", "Never deliver when the clause holds (field=v,... joined by &; |unless:<clause> exempts)", "clause"),
         r("--type", "Deliver only these event types", "t,..."),
         r("--exclude-type", "Never deliver these event types", "t,..."),
-        r("--preset", "Expand a named filter preset (tpm)", "name"),
+        r("--preset", "Expand a named filter preset (tpm, tpm-intake)", "name"),
       ],
       pos: ["pattern?", "more..."],
-      usage: "<subject|glob|!subject>... [--preset tpm] [--where <field=v,...>]... [--exclude <field=v,...>]... [--type <t,...>]... [--exclude-type <t,...>]... [--from-now] [--session <pid>] [--session-key <key>]",
+      usage: "<subject|glob|!subject>... [--preset tpm|tpm-intake] [--where <clause>]... [--exclude <clause>]... [--type <t,...>]... [--exclude-type <t,...>]... [--from-now | --backlog] [--session <pid>] [--session-key <key>]",
     },
     "bus unwatch": {
       summary: "Remove subscribed patterns (or all with --all) from a session; prints <pid><TAB><pattern> per removed pattern",
@@ -127,6 +128,12 @@ export default definePlugin({
         v("--ttl", "Lease lifetime, 60 to 86400 seconds; the hub's default when absent", "seconds"),
       ],
       usage: "--subscribe <patterns> [--publish <patterns>] [--caller <session>] [--ttl <seconds>]",
+    },
+    "bus lease revoke": {
+      summary: "End a sandbox lease before it expires (its issuer or an org admin); prints <lease id><TAB><sockets closed>",
+      json: true,
+      pos: ["lease-id?"],
+      usage: "<lease id>",
     },
     "bus send": {
       summary: "Publish one channel message as the operator to a session, agent, issue, repo or lane; prints <c_seq><TAB><delivered>",

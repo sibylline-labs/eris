@@ -6,7 +6,8 @@
  *   2. help as JSON: under the json format, a help request, a bare group or
  *      the bare program prints the path's help document from the rows, before
  *      the allow-list, so a verb with no JSON rendering still describes itself
- *   3. the machine-surface allow-list
+ *   3. the machine-surface allow-list, which an unknown command word skips: its
+ *      group's dispatcher (or the router's) refuses it as unknown
  *   4. the entitlement lock, for a plugin group whose product is not bought
  *   5. the verb, with the flag stripped
  *
@@ -109,7 +110,9 @@ export async function runTsVerb(
       ctx.stdout.write(`${JSON.stringify(helpJson(helpPath, rows[helpPath], rows))}\n`);
       return 0;
     }
-    const refusal = unsupportedJsonBlock(parsed.argv[0], parsed.argv[1], parsed.format, ctx.erisDir, session?.cli.jsonSurfaces, session?.cli.jsonFix);
+    const refusal = parsed.unknownCommand
+      ? null
+      : unsupportedJsonBlock(parsed.argv[0], parsed.argv[1], parsed.format, ctx.erisDir, session?.cli.jsonSurfaces, session?.cli.jsonFix);
     if (refusal !== null) {
       ctx.stderr.write(refusal);
       return 1;
@@ -125,7 +128,14 @@ export async function runTsVerb(
     const load = handlers[verb];
     if (!load) throw new Error(`no TypeScript handler for '${verb}'`);
     const handler = await load();
-    return await handler(parsed.argv.slice(1), { ...ctx, format: parsed.format, ...(session !== undefined ? { session } : {}) });
+    const rc = await handler(parsed.argv.slice(1), { ...ctx, format: parsed.format, ...(session !== undefined ? { session } : {}) });
+    // After the verb has written everything: the notice never delays or reorders its output.
+    // Loaded only for an interactive text run, so a piped or scripted command pays nothing.
+    if (parsed.format === "text" && rc === 0 && (ctx.stderr as { isTTY?: boolean }).isTTY === true) {
+      const { printUpdateNotice } = await import("./update-check");
+      await printUpdateNotice({ verb, format: parsed.format, rc, env: ctx.env, stderr: ctx.stderr, registry: rows, help: asksForHelp(parsed.argv) });
+    }
+    return rc;
   } catch (e) {
     if (e instanceof CliExit) return e.code;
     const block = missingDependencyBlock(e, ctx.erisDir);

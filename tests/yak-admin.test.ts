@@ -329,6 +329,13 @@ describe("eris yak discover", () => {
     expect(r.stdout).toContain(`labels (team ENG):\nYak  workspace  ${LABEL_YAK}\nCLI  team       ${LABEL_CLI}\n`);
   });
 
+  it("text: label groups are listed apart from labels, so a component group can be named", async () => {
+    /** When groups are hidden from discover, an agent cannot find the name or id --component-label-group takes: observed on stdout. */
+    const r = await yak(["discover", "labels"]);
+    expect(r.stdout).toContain(`label groups (team ENG):\nArea  team  ${LABEL_GROUP}`);
+    expect(r.stdout.split("label groups")[0]).not.toContain("Area");
+  });
+
   it("--team by key asks for that team's lists; one section prints alone", async () => {
     /** When a key is not resolved to its id, discovery always answers the first team's states: observed at the second request's query. */
     const r = await yak(["discover", "states", "--team", "ops"]);
@@ -378,6 +385,23 @@ describe("eris yak discover", () => {
 });
 
 describe("eris yak config get", () => {
+  it("text: auto-route reads on or off and the component group shows its name, falling back to the id, then none", async () => {
+    /** When get prints the raw boolean or only a bare id, an operator cannot read the routing state at a glance: observed on stdout. */
+    routes["GET /v1/yaks/config"] = () =>
+      Response.json({ configured: true, ...stored({ team_id: TEAM, auto_route_projects: true, component_label_group_id: LABEL_GROUP }), names: { labels: { [LABEL_GROUP]: "Area" } } });
+    const named = await yak(["config", "get"]);
+    expect(named.stdout).toContain("auto-route projects:  on");
+    expect(named.stdout).toContain(`component group:      Area  ${LABEL_GROUP}`);
+    routes["GET /v1/yaks/config"] = () => Response.json({ configured: true, ...stored({ team_id: TEAM, auto_route_projects: false, component_label_group_id: LABEL_GROUP }) });
+    const bare = await yak(["config", "get"]);
+    expect(bare.stdout).toContain("auto-route projects:  off");
+    expect(bare.stdout).toContain(`component group:      ${LABEL_GROUP}\n`);
+    routes["GET /v1/yaks/config"] = () => Response.json({ configured: true, ...stored({ team_id: TEAM, auto_route_projects: true, component_label_group_id: null }) });
+    expect((await yak(["config", "get"])).stdout).toContain("component group:      none");
+    routes["GET /v1/yaks/config"] = () => Response.json({ configured: true, ...stored({ team_id: TEAM }) });
+    expect((await yak(["config", "get"])).stdout).not.toContain("auto-route");
+  });
+
   it("unconfigured: 'configured: no' and the next command on stderr", async () => {
     /** When get prints nothing for an unconfigured org, an agent cannot tell an empty config from a failed read: observed on stdout. */
     const r = await yak(["config", "get"]);
@@ -456,6 +480,42 @@ describe("eris yak config set", () => {
     expect(puts()[0]!.body).toEqual({ label_ids: [] });
   });
 
+  it("--component-label-group resolves a group by name or id, none clears it, and a plain label is refused before any PUT", async () => {
+    /** When a plain label is accepted as the group, routing stores an id Linear cannot treat as a group; when none is not null, the group never clears: observed in the PUT bodies and the absent PUT. */
+    routes["GET /v1/yaks/config"] = () => Response.json({ configured: true, ...stored({ team_id: TEAM }) });
+    expect((await yak(["config", "set", "--component-label-group", "area"])).rc).toBe(0);
+    expect(puts()[0]!.body).toEqual({ component_label_group_id: LABEL_GROUP });
+    requests.length = 0;
+    expect((await yak(["config", "set", "--component-label-group", LABEL_GROUP])).rc).toBe(0);
+    expect(puts()[0]!.body).toEqual({ component_label_group_id: LABEL_GROUP });
+    requests.length = 0;
+    expect((await yak(["config", "set", "--component-label-group", "none"])).rc).toBe(0);
+    expect(puts()[0]!.body).toEqual({ component_label_group_id: null });
+    expect(requests.some((q) => q.path.startsWith("/v1/yaks/discovery"))).toBe(false);
+    requests.length = 0;
+    const plain = await yak(["config", "set", "--component-label-group", "CLI"]);
+    expect(plain.rc).toBe(1);
+    expect(plain.stderr).toContain("slug: yak-config-no-match");
+    expect(plain.stderr).toContain(`fix: Area  ${LABEL_GROUP}`);
+    expect(plain.stderr).not.toContain(`CLI  ${LABEL_CLI}`);
+    expect(puts()).toHaveLength(0);
+  });
+
+  it("--auto-route-projects sends a boolean alone without a lookup; anything but true or false is refused before any PUT", async () => {
+    /** When the flag is sent as the string, or a typo is coerced to false, routing flips silently: observed in the PUT body and the absent PUT. */
+    expect((await yak(["config", "set", "--auto-route-projects", "false"])).rc).toBe(0);
+    expect(puts()[0]!.body).toEqual({ auto_route_projects: false });
+    expect(requests.some((q) => q.path.startsWith("/v1/yaks/discovery"))).toBe(false);
+    requests.length = 0;
+    expect((await yak(["config", "set", "--team", "ENG", "--auto-route-projects", "true", "--component-label-group", "Area"])).rc).toBe(0);
+    expect(puts()[0]!.body).toEqual({ team_id: TEAM, auto_route_projects: true, component_label_group_id: LABEL_GROUP });
+    requests.length = 0;
+    const bad = await yak(["config", "set", "--auto-route-projects", "yes"]);
+    expect(bad.rc).toBe(1);
+    expect(bad.stderr).toContain("slug: yak-config-bad-value");
+    expect(requests).toHaveLength(0);
+  });
+
   it("no flag at all is yak-config-set-empty, and a 422 is yak-config-invalid", async () => {
     /** When an empty set or a refused set exits 0, an agent reports a destination it never stored: observed at the exit code. */
     const empty = await yak(["config", "set"]);
@@ -516,7 +576,7 @@ describe("the parked-yak WARN on a delivered yak", () => {
 
   it("a vendor yak reads no status: the caller's config is not its destination", async () => {
     /** When a vendor report checks the caller's org, an unconfigured workspace gets a false parked WARN on a yak that files fine. */
-    const r = await yak([...FILE, "--vendor"]);
+    const r = await yak(["issue", "--summary", "eris yak status misreads a parked org", "--body", "b", "--vendor"]);
     expect(r).toEqual({ rc: 0, stdout: "recorded: obs-1\n", stderr: "" });
     expect(requests.map((q) => `${q.method} ${q.path}`)).toEqual(["POST /v1/yaks"]);
   });

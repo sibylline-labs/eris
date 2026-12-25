@@ -12,6 +12,7 @@
 import { afterEach, beforeEach, describe, expect, it, setDefaultTimeout } from "bun:test";
 import { Database } from "bun:sqlite";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import * as Effect from "effect/Effect";
@@ -21,7 +22,8 @@ import type { BusSession } from "../plugins/bus/client";
 import { RESTORE_WINDOW_MS, bindPrivate, busPaths, startBus } from "../plugins/bus/daemon";
 import { replaceBus } from "../plugins/bus/singleton";
 import type { BusHandle, StartBusOptions } from "../plugins/bus/daemon";
-import { HUB_FRAME_MAX_BYTES, backoffMs, connectUrl } from "../plugins/bus/hub";
+import { HUB_FRAME_MAX_BYTES, backoffMs, connectHub, connectUrl } from "../plugins/bus/hub";
+import { createBusLog } from "../plugins/bus/log-events";
 import { runBusSubscribe } from "../plugins/bus/verb-subscribe";
 import type { VerbContext } from "../src/cli/gateway";
 import { BUS_REPLAY_PAGE } from "eris/bus-contract";
@@ -225,7 +227,109 @@ describe("hub client", () => {
   ])("waits attempt %d (random %d) %d ms", (attempt, random, expected) => {
     expect(backoffMs(attempt, () => random)).toBeCloseTo(expected, 0);
   });
+
+  // admits: Bun's WebSocket ignores https_proxy/HTTPS_PROXY unless passed explicitly as `proxy`,
+  // so a daemon or direct client in an egress-proxied sandbox fails to reach a wss:// hub, while
+  // omitting `proxy` when unset (or for ws://) keeps direct and loopback connections untouched.
+  it("tunnels wss:// through https_proxy / HTTPS_PROXY when set and omits proxy when unset or ws://", async () => {
+    const tunnels: string[] = [];
+    const proxy = createServer((socket) =>
+      socket.once("data", (d) => {
+        tunnels.push(d.toString().split("\r\n")[0] ?? "");
+        socket.end("HTTP/1.1 403 Forbidden\r\n\r\n");
+      }),
+    );
+    await new Promise<void>((resolve) => proxy.listen(0, "127.0.0.1", resolve));
+    const addr = proxy.address();
+    if (addr === null || typeof addr === "string") throw new Error("proxy has no port");
+    const proxyUrl = `http://127.0.0.1:${addr.port}`;
+
+    const saved = {
+      https_proxy: process.env.https_proxy,
+      HTTPS_PROXY: process.env.HTTPS_PROXY,
+      no_proxy: process.env.no_proxy,
+      NO_PROXY: process.env.NO_PROXY,
+    };
+    const restoreEnv = () => {
+      for (const [k, v] of Object.entries(saved)) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+    };
+    try {
+      delete process.env.no_proxy;
+      delete process.env.NO_PROXY;
+
+      for (const envVar of ["https_proxy", "HTTPS_PROXY"] as const) {
+        delete process.env.https_proxy;
+        delete process.env.HTTPS_PROXY;
+        process.env[envVar] = proxyUrl;
+        tunnels.length = 0;
+        const failedBefore = logs.lines("bus.connect_failed").length;
+        const link = connectHub({
+          url: "https://gw.example.invalid",
+          token: TOKEN,
+          machine: `mac-${envVar.toLowerCase()}`,
+          log: createBusLog(logs.write),
+          backoff: () => 10_000,
+        });
+        try {
+          await logs.until("bus.connect_failed", failedBefore + 1);
+          // Both the WebSocket upgrade and the HTTP refusal probe must hit the proxy (2 CONNECTs);
+          // before the fix, only the fetch probe reached the proxy (1 CONNECT).
+          expect(tunnels).toEqual([
+            "CONNECT gw.example.invalid:443 HTTP/1.1",
+            "CONNECT gw.example.invalid:443 HTTP/1.1",
+          ]);
+        } finally {
+          await link.stop();
+        }
+      }
+
+      // ws:// (plain http login URL) must not route through HTTPS_PROXY even when NO_PROXY is unset.
+      tunnels.length = 0;
+      const loopback = connectHub({
+        url: hub.url,
+        token: TOKEN,
+        machine: "mac-loopback",
+        log: createBusLog(logs.write),
+        backoff: () => 10_000,
+      });
+      try {
+        await hub.until(() => hub.connected() === 1, "loopback connected with HTTPS_PROXY set");
+        expect(tunnels).toEqual([]);
+      } finally {
+        await loopback.stop();
+        await hub.until(() => hub.connected() === 0, "loopback closed");
+      }
+
+      delete process.env.https_proxy;
+      delete process.env.HTTPS_PROXY;
+      tunnels.length = 0;
+      const failedBefore = logs.lines("bus.connect_failed").length;
+      const direct = connectHub({
+        url: "https://gw.example.invalid",
+        token: TOKEN,
+        machine: "mac-no-proxy",
+        log: createBusLog(logs.write),
+        backoff: () => 10_000,
+      });
+      try {
+        await logs.until("bus.connect_failed", failedBefore + 1);
+        expect(tunnels).toEqual([]);
+      } finally {
+        await direct.stop();
+      }
+    } finally {
+      restoreEnv();
+      proxy.close();
+    }
+  });
 });
+
+/** A status session without the pending count and age `status` adds, so a test asserts the pattern state it is about. */
+const withoutPending = <S extends { readonly pending?: number; readonly oldest_pending_at?: string }>(sessions: readonly S[]): Omit<S, "pending" | "oldest_pending_at">[] =>
+  sessions.map(({ pending: _p, oldest_pending_at: _o, ...rest }) => rest);
 
 describe("startBus", () => {
   // admits: an event reaches a session that never asked for it, or misses one that did, or the
@@ -353,7 +457,7 @@ describe("startBus", () => {
     const fresh = await attach(bus, 222);
     expect(await runBusSubscribe(["linear:issue:*", "--session", "222", "--from-now"], verbCtx())).toBe(0);
     const replay = await attach(bus, 223);
-    expect(await runBusSubscribe(["linear:issue:*", "--session", "223"], verbCtx())).toBe(0);
+    expect(await runBusSubscribe(["linear:issue:*", "--session", "223", "--backlog"], verbCtx())).toBe(0);
     expect(out.join("")).toBe("222\tlinear:issue:*\n223\tlinear:issue:*\n");
 
     expect((await replay.next()).id).toBe(1);
@@ -421,7 +525,7 @@ describe("startBus", () => {
     expect(out).toEqual([]);
     const st = await call(bus, { op: "status" });
     if (st.op !== "status") throw new Error(`expected status, got ${st.op}`);
-    expect(st.sessions).toEqual([{ pid: 9001, patterns: [] }]);
+    expect(withoutPending(st.sessions)).toEqual([{ pid: 9001, patterns: [] }]);
     const pending = await call(bus, { op: "pending", ancestry: [9001] });
     expect(pending).toEqual({ op: "pending", events: [], more: 0 });
   });
@@ -531,7 +635,7 @@ describe("startBus", () => {
 
     const st = await call(bus, { op: "status" });
     if (st.op !== "status") throw new Error(`expected status, got ${st.op}`);
-    expect(st.sessions).toEqual([{ pid: 9011, patterns: ["linear:issue:ABC-1", "linear:team:ABC"] }]);
+    expect(withoutPending(st.sessions)).toEqual([{ pid: 9011, patterns: ["linear:issue:ABC-1", "linear:team:ABC"] }]);
     expect(await call(bus, request)).toMatchObject({
       op: "unwatched",
       removed: method === "removePattern" ? ["linear:issue:ABC-1"] : ["linear:issue:ABC-1", "linear:team:ABC"],
@@ -569,7 +673,7 @@ describe("startBus", () => {
 
     const status = await call(bus, { op: "status" });
     if (status.op !== "status") throw new Error(`expected status, got ${status.op}`);
-    expect(status.sessions).toEqual([
+    expect(withoutPending(status.sessions)).toEqual([
       { pid: 501, session_key: "ses_a", patterns: ["linear:issue:ABC-1"] },
       { pid: 501, session_key: "ses_b", patterns: ["linear:issue:*"] },
     ]);
@@ -596,7 +700,7 @@ describe("startBus", () => {
     expect((await again.next()).id).toBe(2);
     const status = await call(bus, { op: "status" });
     if (status.op !== "status") throw new Error(`expected status, got ${status.op}`);
-    expect(status.sessions).toEqual([{ pid: 602, session_key: "ses_r", patterns: ["linear:issue:*"] }]);
+    expect(withoutPending(status.sessions)).toEqual([{ pid: 602, session_key: "ses_r", patterns: ["linear:issue:*"] }]);
     const pending = await call(bus, { op: "pending", ancestry: [602], session_key: "ses_r" });
     if (pending.op !== "pending") throw new Error(`expected pending, got ${pending.op}`);
     expect(pending.events.map((e) => e.id)).toEqual([2]);
@@ -1492,11 +1596,16 @@ describe("startBus", () => {
     await logs.until("bus.connected", before + 1);
     hub.push(busEnvelope(5, ["linear:issue:ABC-1"]));
     expect((await a.next()).id).toBe(5);
-    await hub.until(() => hub.cursor() === 5, "the hub confirming 5");
+    // The hub's cursor moves before its confirmation reaches the daemon, so the prune has run only once the daemon logs it.
+    const deadline = Date.now() + WAIT_MS;
+    while (!logs.lines("bus.acked").some((l) => l.cursor === 5)) {
+      if (Date.now() > deadline) throw new Error(`timed out waiting for bus.acked cursor 5; log:\n${logs.text()}`);
+      await new Promise((r) => setTimeout(r, 10));
+    }
     const db = new Database(join(home, ".eris", "bus.sqlite"), { readonly: true });
     try {
       const kept = db.query<{ seq: number }, []>("SELECT seq FROM events ORDER BY seq").all().map((r) => r.seq);
-      expect(kept).toContain(5);
+      expect(kept).toEqual([5]);
     } finally {
       db.close();
     }
@@ -1929,11 +2038,17 @@ describe("startBus", () => {
   // admits: a liveness timer that ignores pong frames disconnects an idle but healthy link every
   // livenessBoundMs; whether pong resets the deadline is runtime event ordering
   it("keeps an idle hub socket connected across liveness bounds while pong frames arrive", async () => {
-    const bus = await startConnected({ pingIntervalMs: 15, livenessBoundMs: 60 });
+    // The bound is wide so a loaded runner's scheduling gap between pongs stays far below it; the
+    // wait is on pongs received plus elapsed time, so the socket provably outlives 1.5 bounds.
+    const livenessBoundMs = 400;
+    const bus = await startConnected({ pingIntervalMs: 20, livenessBoundMs });
     const session = await attach(bus, 952);
     await subscribe(bus, [952], "linear:issue:*");
-    await hub.until(() => hub.pings.length >= 4, "at least 4 pings answered with pong");
-    await Bun.sleep(30);
+    const startedAt = performance.now();
+    await hub.until(
+      () => hub.pings.length >= 4 && performance.now() - startedAt > livenessBoundMs * 1.5,
+      "pongs kept arriving past 1.5 liveness bounds",
+    );
 
     expect(logs.lines("bus.hub_lost")).toHaveLength(0);
     expect(logs.lines("bus.disconnected")).toHaveLength(0);
@@ -2256,5 +2371,263 @@ describe("channel bindings and the Claude wake bridge", () => {
     await hub.until(() => attaches().length === 3, "the re-sent attach once the hub tracks activity");
     expect(attaches()[2]).toMatchObject({ t: "session_attach", session: CC, runtime: "claude-code" });
     expect(typeof attaches()[2]?.last_active_at).toBe("string");
+  });
+
+  // admits: integration: closing a dead-PID opencode-channels socket while the hub WS stays open left zombie channel_bindings attached on the hub and silently parked waking frames with surfaced_at=NULL; spans unix socket close, liveness check, SQLite store and hub WS session_detach
+  it("prunes and detaches a dead-PID binding on push socket close without waiting for hub reconnect", async () => {
+    const DEAD = 44501;
+    let alive = true;
+    const bus = await startConnected({ claudeRunner: claudeFake().runner, isAlive: (pid) => (pid === DEAD ? alive : true) });
+    const pushSock = await attach(bus, DEAD, "opencode-channels");
+    await bind(bus, { session: "ses_zombie", runtime: "opencode", ancestry: [DEAD], session_key: "opencode-channels" });
+    await hub.until(() => attachesOf("ses_zombie").length === 1, "initial attach");
+
+    alive = false;
+    pushSock.session.close();
+
+    await hub.until(() => hub.memberFrames.some((f) => f.t === "session_detach" && f.session === "ses_zombie"), "session_detach on close");
+    await logs.until("bus.channel_pruned");
+    expect(logs.lines("bus.channel_pruned").map((l) => [l.session, l.pid])).toEqual([["ses_zombie", DEAD]]);
+    expect(await call(bus, { op: "channel_pending", session: "ses_zombie", filter: "all" })).toEqual({ op: "error", code: "unbound" });
+
+    // A frame arriving afterward must not be parked in bus.sqlite.
+    hub.sendRaw(channelEvent(1134, "queue", "ses_zombie"));
+    await Bun.sleep(50);
+    expect(logs.lines("bus.channel_frame")).toEqual([]);
+    const st = await call(bus, { op: "status" });
+    expect(st.op === "status" ? st.channel_sessions : st).toEqual([]);
+  });
+
+  // admits: integration: graceful shutdown closes opencode-channels slightly before the PID exits, and a new PID may take over one session while another is abandoned; claude-code and paused bindings must survive the same dead PID; spans onClose recheck timer, re-bind PID takeover and handoff/claude exemptions
+  it("rechecks a still-exiting PID after push close, sparing re-bound, claude-code and paused bindings", async () => {
+    const OLD = 44502;
+    const NEW = 44503;
+    const deadPids = new Set<number>();
+    const bus = await startConnected({
+      claudeRunner: claudeFake().runner,
+      isAlive: (pid) => !deadPids.has(pid),
+      channelCloseRecheckMs: 40,
+    });
+    const oldPush = await attach(bus, OLD, "opencode-channels");
+    const newPush = await attach(bus, NEW, "opencode-channels");
+    const claudeSock = await attach(bus, OLD);
+    await bind(bus, { session: "ses_abandoned", runtime: "opencode", ancestry: [OLD], session_key: "opencode-channels" });
+    await bind(bus, { session: "ses_rebound", runtime: "opencode", ancestry: [OLD], session_key: "opencode-channels" });
+    await bind(bus, { session: "ses_paused", runtime: "opencode", ancestry: [OLD], session_key: "opencode-channels" });
+    await bind(bus, { ancestry: [OLD] }); // CC (claude-code, pid: null)
+    await call(bus, { op: "session_pause", session: "ses_paused" });
+    // New server takes over ses_rebound before old server exits.
+    await bind(bus, { session: "ses_rebound", runtime: "opencode", ancestry: [NEW], session_key: "opencode-channels" });
+
+    // Old server closes its sockets while PID OLD is still alive, then finishes exiting 10 ms later.
+    oldPush.session.close();
+    claudeSock.session.close();
+    await logs.until("bus.session_detached", 2);
+    expect(hub.memberFrames.some((f) => f.t === "session_detach")).toBe(false);
+    deadPids.add(OLD);
+
+    await hub.until(() => hub.memberFrames.some((f) => f.t === "session_detach" && f.session === "ses_abandoned"), "delayed session_detach");
+    expect(hub.memberFrames.filter((f) => f.t === "session_detach").map((f) => f.session)).toEqual(["ses_abandoned"]);
+    expect(logs.lines("bus.channel_pruned").map((l) => [l.session, l.pid])).toEqual([["ses_abandoned", OLD]]);
+    expect(await call(bus, { op: "channel_pending", session: "ses_abandoned", filter: "all" })).toEqual({ op: "error", code: "unbound" });
+
+    const st = await call(bus, { op: "status" });
+    if (st.op !== "status") throw new Error(`expected status, got ${st.op}`);
+    const bySession = new Map((st.channel_sessions ?? []).map((c) => [c.session, [c.pid, c.push_live]]));
+    expect([...bySession.entries()].sort(([a], [b]) => a.localeCompare(b))).toEqual([
+      [CC, [null, false]],
+      ["ses_paused", [OLD, false]],
+      ["ses_rebound", [NEW, true]],
+    ]);
+    newPush.session.close();
+  });
+
+  // admits: integration: a dead-PID binding whose push socket already disconnected (before the recheck or after a daemon restart) must be pruned immediately on an inbound frame (never parking surfaced_at=NULL) or on the periodic sweep
+  it("prunes dead-PID bindings on inbound channel frame and on periodic sweep without parking frames", async () => {
+    const DEAD_FRAME = 44504;
+    const DEAD_SWEEP = 44505;
+    const deadPids = new Set<number>();
+    const bus = await startConnected({
+      claudeRunner: claudeFake().runner,
+      isAlive: (pid) => !deadPids.has(pid),
+      channelCloseRecheckMs: 60_000,
+      channelSweepIntervalMs: 120,
+    });
+    const s1 = await attach(bus, DEAD_FRAME, "opencode-channels");
+    const s2 = await attach(bus, DEAD_SWEEP, "opencode-channels");
+    await bind(bus, { session: "ses_frame_dead", runtime: "opencode", ancestry: [DEAD_FRAME], session_key: "opencode-channels" });
+    await bind(bus, { session: "ses_sweep_dead", runtime: "opencode", ancestry: [DEAD_SWEEP], session_key: "opencode-channels" });
+    await hub.until(() => attachesOf("ses_sweep_dead").length === 1, "both attached");
+
+    // Both sockets close while PIDs are still alive (long closeRecheck won't fire during this test).
+    s1.session.close();
+    s2.session.close();
+    await logs.until("bus.session_detached", 2);
+
+    // First PID dies and a waking frame arrives before the sweep: onChannelFrame prunes immediately instead of parking.
+    deadPids.add(DEAD_FRAME);
+    hub.sendRaw(channelEvent(1201, "queue", "ses_frame_dead"));
+    await hub.until(() => hub.memberFrames.some((f) => f.t === "session_detach" && f.session === "ses_frame_dead"), "frame-triggered detach");
+    expect(logs.lines("bus.channel_frame")).toEqual([]);
+
+    // Second PID dies with no frame arriving: the periodic sweep prunes and detaches it.
+    deadPids.add(DEAD_SWEEP);
+    await hub.until(() => hub.memberFrames.some((f) => f.t === "session_detach" && f.session === "ses_sweep_dead"), "sweep-triggered detach");
+    expect(logs.lines("bus.channel_pruned").map((l) => [l.session, l.pid])).toEqual([
+      ["ses_frame_dead", DEAD_FRAME],
+      ["ses_sweep_dead", DEAD_SWEEP],
+    ]);
+  });
+
+  const ONEOFF = "bbbbbbbb-06cc-4a51-9a6e-0b5f1c0d2e3f";
+  const IDLE = 1_000;
+
+  // admits: integration: a one-off `claude -p` session binds once through the hook and is never seen again, so it held a roster slot for 24 h; only the daemon's sweep, its store and the hub socket show the slot is freed (session_detach) and the stored row gone
+  it("detaches a hook-bound one-off session with no subscription once it has sat idle", async () => {
+    let clockMs = 1_700_000_000_000;
+    const bus = await startConnected({ now: () => new Date(clockMs), claudeRunner: claudeFake().runner, oneOffIdleMs: IDLE, channelSweepIntervalMs: 50 });
+    await bind(bus, { session: ONEOFF });
+    await hub.until(() => attachesOf(ONEOFF).length === 1, "attach");
+    expect(hub.memberFrames.some((f) => f.t === "session_detach" && f.session === ONEOFF)).toBe(false);
+    clockMs += IDLE + 1;
+    await hub.until(() => hub.memberFrames.some((f) => f.t === "session_detach" && f.session === ONEOFF), "detach of the idle one-off");
+    expect(logs.lines("bus.channel_pruned").map((l) => [l.session, l.pid])).toEqual([[ONEOFF, null]]);
+    expect(await call(bus, { op: "channel_pending", session: ONEOFF, filter: "all" })).toEqual({ op: "error", code: "unbound" });
+  });
+
+  // admits: integration: a parked session that subscribed must stay attached and still be woken by resume, which is why hook binds are exempt from the PID sweep; the idle prune must tell it from a one-off, and only the daemon's sweep plus the waker show both
+  it("keeps a parked session that holds a subscription attached and wakeable while a one-off beside it is detached", async () => {
+    let clockMs = 1_700_000_000_000;
+    const fake = claudeFake();
+    const bus = await startConnected({ now: () => new Date(clockMs), claudeRunner: fake.runner, oneOffIdleMs: IDLE, channelSweepIntervalMs: 50 });
+    await bind(bus);
+    await bind(bus, { session: ONEOFF });
+    expect((await call(bus, { op: "channel_subscribe", session: CC, patterns: ["agent:tpm"] })).op).toBe("channel_subscribed");
+    await hub.until(() => attachesOf(ONEOFF).length === 1, "attach");
+    clockMs += IDLE + 1;
+    await hub.until(() => hub.memberFrames.some((f) => f.t === "session_detach" && f.session === ONEOFF), "one-off detached");
+    expect(hub.memberFrames.some((f) => f.t === "session_detach" && f.session === CC)).toBe(false);
+    hub.sendRaw(channelEvent(1301, "queue"));
+    await logs.until("bus.wake_resumed");
+    expect(resumes(fake.calls).map((c) => c.argv[3])).toEqual([CC]);
+  });
+
+  // admits: integration: sessions an older build leaked sit in bus.sqlite and were re-attached on every start; only a restart over a real store shows them dropped without a manual step and never attached again
+  it("drops bindings an older build left behind when the daemon starts", async () => {
+    let clockMs = 1_700_000_000_000;
+    const first = await startConnected({ now: () => new Date(clockMs), claudeRunner: claudeFake().runner, oneOffIdleMs: IDLE, channelSweepIntervalMs: 60_000 });
+    await bind(first, { session: ONEOFF });
+    await bind(first, { agent: "tpm" });
+    await first.stop();
+    clockMs += IDLE + 1;
+    const before = attachesOf(ONEOFF).length;
+    const second = await startConnected({ now: () => new Date(clockMs), claudeRunner: claudeFake().runner, oneOffIdleMs: IDLE, channelSweepIntervalMs: 60_000 });
+    await hub.until(() => attaches().length >= 2, "the registered session re-attached");
+    expect(attachesOf(ONEOFF).length).toBe(before);
+    expect(await call(second, { op: "channel_pending", session: ONEOFF, filter: "all" })).toEqual({ op: "error", code: "unbound" });
+    expect(logs.lines("bus.channel_pruned").map((l) => l.session)).toEqual([ONEOFF]);
+  });
+
+  // admits: integration: a `--replace` handover overlaps two sockets of one machine, so the hub keeps the old socket's rows; the new daemon pruned the leaked bindings before it connected and never detached them, which left the org roster full. Only two daemons, one store and a hub that keeps a replaced socket's rows show it
+  it("detaches bindings pruned at start from a hub that kept them across a handover", async () => {
+    let clockMs = 1_700_000_000_000;
+    const opts = { now: () => new Date(clockMs), claudeRunner: claudeFake().runner, oneOffIdleMs: IDLE, channelSweepIntervalMs: 60_000 };
+    const first = await startConnected(opts);
+    await bind(first, { session: ONEOFF });
+    await bind(first, { agent: "tpm" });
+    await hub.until(() => hub.attached().length === 2, "both attached");
+    clockMs += IDLE + 1;
+    expect(await call(first, { op: "handover" })).toMatchObject({ op: "handing_over" });
+    await startConnected(opts);
+    await first.handedOver;
+    await hub.until(() => !hub.attached().includes(ONEOFF), "the leaked row gone from the hub");
+    expect(hub.attached()).toEqual([CC]);
+  });
+
+  // admits: integration: a detach written to a half-open socket (a laptop waking from sleep) is lost while the hub still holds the row, and the reconnect replaces that socket, so the row stays for good; only the sweep, the liveness timer, a reconnect and the hub's rows show it is sent again, that a session bound again meanwhile keeps its slot, and that a roster without the row ends it
+  it("sends a lost detach again on reconnect until a roster no longer lists the session", async () => {
+    const BACK = "cccccccc-06cc-4a51-9a6e-0b5f1c0d2e3f";
+    let clockMs = 1_700_000_000_000;
+    const bus = await startConnected({
+      now: () => new Date(clockMs),
+      claudeRunner: claudeFake().runner,
+      oneOffIdleMs: IDLE,
+      channelSweepIntervalMs: 20,
+      pingIntervalMs: 15,
+      livenessBoundMs: 200,
+    });
+    await bind(bus, { agent: "tpm" });
+    await bind(bus, { session: ONEOFF });
+    await bind(bus, { session: BACK });
+    await hub.until(() => hub.attached().length === 3, "all attached");
+    const detaches = () => hub.memberFrames.filter((f) => f.t === "session_detach").map((f) => f.session);
+
+    hub.missCloses = true;
+    hub.refuseUpgrade = 503;
+    hub.stall();
+    clockMs += IDLE + 1;
+    await logs.until("bus.channel_pruned", 2);
+    await bind(bus, { session: BACK });
+    await logs.until("bus.hub_lost");
+    expect(hub.attached()).toEqual([CC, ONEOFF, BACK].sort());
+    hub.refuseUpgrade = null;
+    await logs.until("bus.connected", 2);
+    await hub.until(() => !hub.attached().includes(ONEOFF), "the lost detach sent again");
+    expect(hub.attached()).toEqual([CC, BACK].sort());
+    expect(detaches()).toEqual([ONEOFF]);
+
+    hub.sendRaw(rosterFrame(false));
+    await rosterHeld(bus);
+    hub.missCloses = false;
+    const attachedBefore = attaches().length;
+    hub.drop();
+    await hub.until(() => attaches().length > attachedBefore, "re-attach after the roster");
+    expect(detaches()).toEqual([ONEOFF]);
+  });
+
+  // admits: integration: status() must distinguish live push connections from disconnected/parked bindings and count only unsurfaced unhandled wakes; spans SessionTable live socket state and SQLite channel_frames
+  it("status reports pid, push_live and unshown_wakes across live, disconnected and drained states", async () => {
+    const LIVE = 44506;
+    const bus = await startConnected({ claudeRunner: claudeFake().runner, isAlive: () => true });
+    const sock = await attach(bus, LIVE, "opencode-channels");
+    await bind(bus, { session: "ses_reach", runtime: "opencode", ancestry: [LIVE], session_key: "opencode-channels" });
+    await bind(bus); // CC (claude-code, hook-bound only)
+
+    const statusBySession = async () => {
+      const st = await call(bus, { op: "status" });
+      if (st.op !== "status") throw new Error(`expected status, got ${st.op}`);
+      return Object.fromEntries((st.channel_sessions ?? []).map((c) => [c.session, c]));
+    };
+
+    expect(await statusBySession()).toEqual({
+      ses_reach: { session: "ses_reach", runtime: "opencode", pid: LIVE, push_live: true, unshown_wakes: 0 },
+      [CC]: { session: CC, runtime: "claude-code", pid: null, push_live: false, unshown_wakes: 0 },
+    });
+
+    // A waking frame pushed over a live connection is surfaced immediately -> unshown_wakes stays 0.
+    hub.sendRaw(channelEvent(1, "queue", "ses_reach"));
+    await logs.until("bus.channel_frame", 1);
+    expect(await statusBySession()).toEqual({
+      ses_reach: { session: "ses_reach", runtime: "opencode", pid: LIVE, push_live: true, unshown_wakes: 0 },
+      [CC]: { session: CC, runtime: "claude-code", pid: null, push_live: false, unshown_wakes: 0 },
+    });
+
+    // Socket closes while PID stays alive -> push_live flips false; waking frames park (context does not).
+    sock.session.close();
+    await logs.until("bus.session_detached");
+    hub.sendRaw(channelEvent(2, "context", "ses_reach"));
+    hub.sendRaw(channelEvent(3, "queue", "ses_reach"));
+    hub.sendRaw(channelEvent(4, "steer", "ses_reach"));
+    await logs.until("bus.channel_frame", 4);
+    expect(await statusBySession()).toEqual({
+      ses_reach: { session: "ses_reach", runtime: "opencode", pid: LIVE, push_live: false, unshown_wakes: 2 },
+      [CC]: { session: CC, runtime: "claude-code", pid: null, push_live: false, unshown_wakes: 0 },
+    });
+
+    // Acking c3 drops unshown_wakes to 1; surfacing c4 via pending --new drops it to 0.
+    await call(bus, { op: "channel_ack", session: "ses_reach", c_seqs: [3] });
+    expect((await statusBySession()).ses_reach?.unshown_wakes).toBe(1);
+    await call(bus, { op: "channel_pending", session: "ses_reach", filter: "new" });
+    expect((await statusBySession()).ses_reach?.unshown_wakes).toBe(0);
   });
 });

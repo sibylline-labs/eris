@@ -26,8 +26,9 @@
  */
 
 import { PLUGINS } from "../plugins";
-import { asksForHelp, locateVerb } from "./cli/args";
+import { asksForHelp, locateVerb, parseGlobal } from "./cli/args";
 import { type Cli, composeCli, NO_ENTITLEMENTS, type Session } from "./cli/compose";
+import { FailureRecorder } from "./cli/failure-record";
 import { sanitizeDisplay } from "./cli/output";
 import { ARGV_SHAPES_NO_ASSETS, REGISTRY } from "./cli/registry";
 import { route, type Impl } from "./cli/router";
@@ -147,28 +148,51 @@ async function resolveErisDir(argv: readonly string[], rawEnv: Record<string, st
   }
 }
 
+/** Whether the caller reads stdout as JSON. A refused format asks for nothing: which one was meant is what the refusal is about. */
+function asksForJson(argv: readonly string[], cli: Cli): boolean {
+  try {
+    const parsed = parseGlobal(argv, "", { rows: cli.registry });
+    return parsed.format === "json" || parsed.ownJson === true;
+  } catch {
+    return false;
+  }
+}
+
 export async function main(
   argv: readonly string[],
   rawEnv: Record<string, string | undefined> = process.env,
   opts: MainOptions = {},
 ): Promise<number> {
   const env: Record<string, string | undefined> = { ...rawEnv };
-  const stdout = opts.stdout ?? process.stdout;
-  const stderr = opts.stderr ?? process.stderr;
-  const erisDir = await resolveErisDir(argv, rawEnv, stderr);
-  if (erisDir === null) return 1;
-  for (const k of SHIM_ENV) delete env[k];
-
   const cli = opts.cli ?? defaultCli();
-  const session: Session = { cli, entitled: opts.entitlements ?? NO_ENTITLEMENTS };
-  const r = route(argv, opts.table ?? cli.table);
-
-  const { runTsVerb } = await import("./cli/ts-verb");
-  if (r.kind === "unknown") {
-    return runTsVerb(UNKNOWN_VERB, argv, { erisDir, env, stdout, stderr }, { [UNKNOWN_VERB]: async () => unknownCommand(r.verb) }, session);
+  const streams = { stdout: opts.stdout ?? process.stdout, stderr: opts.stderr ?? process.stderr };
+  const recorder = asksForJson(argv, cli) ? new FailureRecorder(streams.stdout, streams.stderr) : null;
+  const { stdout, stderr } = recorder ?? streams;
+  try {
+    let code = 1;
+    const erisDir = await resolveErisDir(argv, rawEnv, stderr);
+    if (erisDir !== null) {
+      for (const k of SHIM_ENV) delete env[k];
+      const session: Session = { cli, entitled: opts.entitlements ?? NO_ENTITLEMENTS };
+      const r = route(argv, opts.table ?? cli.table);
+      const { runTsVerb } = await import("./cli/ts-verb");
+      const ctx: CliContext = { erisDir, env, stdout, stderr };
+      code =
+        r.kind === "unknown"
+          ? await runTsVerb(UNKNOWN_VERB, argv, ctx, { [UNKNOWN_VERB]: () => Promise.resolve(unknownCommand(r.verb)) }, session)
+          : await runTsVerb(r.verb, argv, ctx, cli.handlers, session);
+    }
+    recorder?.finish(code);
+    return code;
+  } catch (e) {
+    // A closed reader has nobody to answer.
+    if (!isClosedPipe(e)) recorder?.crashed(crashMessage(e));
+    throw e;
   }
-  return runTsVerb(r.verb, argv, { erisDir, env, stdout, stderr }, cli.handlers, session);
 }
+
+/** What the process entry prints after `ERROR ` for a command that threw. */
+const crashMessage = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
 /**
  * End with `code` once both streams have drained, so a pipe reader gets every
@@ -239,7 +263,7 @@ export function runProgram(opts: ProgramOptions = {}): void {
   });
   main(process.argv.slice(2), process.env, mainOpts).finally(() => clearInterval(hold)).then(exitAfterFlush, (e) => {
     if (isClosedPipe(e)) return exitAfterFlush(CLOSED_PIPE_STATUS);
-    process.stderr.write(`ERROR ${e instanceof Error ? e.message : String(e)}\n`);
+    process.stderr.write(`ERROR ${crashMessage(e)}\n`);
     exitAfterFlush(1);
   });
 }

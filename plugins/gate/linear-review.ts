@@ -21,16 +21,17 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   classifyLinearReview,
+  type ContractFailure,
   LINEAR_REVIEW_GATE,
   LINEAR_REVIEW_TRIGGER,
   type LinearReviewComment,
   linearReviewEvidence,
   type LinearReviewState,
 } from "eris/gates-contract";
-import { readArgs, type RunResult, type VerbContext, type VerbHandler } from "../../src/cli/plugin";
-import { precondition, usage } from "./failure";
-import { type GateDeps, resolveActorWith, verbFor, writeRun } from "./gate";
-import { type Git, ok, remoteSlug, run } from "./git";
+import { readArgs, renderFailureBlock, type RunResult, type VerbContext, type VerbHandler } from "../../src/cli/plugin";
+import { GateFailure, precondition, usage } from "./failure";
+import { type GateDeps, linkNote, resolveActorWith, verbFor, writeRun } from "./gate";
+import { type Git, ok, originSlug, run } from "./git";
 import { GATE_SUBCOMMAND_ROWS, type GateDefaults } from "./index";
 import { recordGate } from "./record";
 
@@ -57,6 +58,8 @@ receipt bound to that head: PASS with no open finding, BLOCKING otherwise.
   --no-wait      Read once: record a completed review, else exit 3
   --timeout      Seconds to wait (default ${DEFAULT_TIMEOUT_S})
   --poll         Seconds between reads (default ${DEFAULT_POLL_S})
+  --no-request   Never post the request: wait for a run asked for another way
+                 (Linear's own request_linear_review tool, say)
   --dry-run      Say what it would do; post and record nothing
   --actor        Who is recording the receipt (default: session:<id>)
 
@@ -84,6 +87,8 @@ export interface LinearReviewInput {
   readonly timeoutS: number;
   readonly pollS: number;
   readonly dryRun: boolean;
+  /** The run was requested some other way: post no trigger, wait for its comment. */
+  readonly noRequest?: boolean | undefined;
 }
 
 export type LinearReviewOutcome =
@@ -97,9 +102,9 @@ function ghFailed(what: string, r: RunResult): never {
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
-/** The PR's current head sha and whether it is open. */
-async function headOf(io: LinearReviewIo, input: LinearReviewInput): Promise<{ readonly head: string; readonly open: boolean }> {
-  const r = await io.gh(["pr", "view", String(input.pr), "-R", input.repo, "--json", "headRefOid,state"]);
+/** The PR's current head sha, whether it is open, and when the head commit was made (when gh names it). */
+async function headOf(io: LinearReviewIo, input: LinearReviewInput): Promise<{ readonly head: string; readonly open: boolean; readonly committedAt?: string }> {
+  const r = await io.gh(["pr", "view", String(input.pr), "-R", input.repo, "--json", "headRefOid,state,commits"]);
   if (!ok(r)) return ghFailed(`gh could not read pull request #${input.pr} on ${input.repo}`, r);
   let parsed: unknown;
   try {
@@ -109,7 +114,10 @@ async function headOf(io: LinearReviewIo, input: LinearReviewInput): Promise<{ r
   }
   const head = isRecord(parsed) && typeof parsed.headRefOid === "string" ? parsed.headRefOid.toLowerCase() : "";
   if (!/^[0-9a-f]{40}$/.test(head)) return precondition("gate-linear-review-gh", `gh named no 40-hex head for pull request #${input.pr} on ${input.repo}`, "Check the PR number and repository, then re-run.");
-  return { head, open: isRecord(parsed) && parsed.state === "OPEN" };
+  const commits = isRecord(parsed) && Array.isArray(parsed.commits) ? parsed.commits : [];
+  const last = commits.at(-1);
+  const committedAt = isRecord(last) && typeof last.committedDate === "string" ? last.committedDate : undefined;
+  return { head, open: isRecord(parsed) && parsed.state === "OPEN", ...(committedAt !== undefined ? { committedAt } : {}) };
 }
 
 /** Every comment on the PR's conversation, oldest first; one JSON object per line from `gh --jq`. */
@@ -119,7 +127,7 @@ async function commentsOf(io: LinearReviewIo, input: LinearReviewInput): Promise
     "--paginate",
     `repos/${input.repo}/issues/${input.pr}/comments?per_page=100`,
     "--jq",
-    ".[] | {id: (.id|tostring), author: .user.login, body: (.body // \"\"), createdAt: .created_at, updatedAt: .updated_at}",
+    ".[] | {id: (.id|tostring), author: (.user.login // \"\"), authorType: (.user.type // \"\"), body: (.body // \"\"), createdAt: .created_at, updatedAt: .updated_at}",
   ]);
   if (!ok(r)) return ghFailed(`gh could not list the comments on pull request #${input.pr}`, r);
   const out: LinearReviewComment[] = [];
@@ -131,10 +139,25 @@ async function commentsOf(io: LinearReviewIo, input: LinearReviewInput): Promise
     } catch {
       return precondition("gate-linear-review-gh", `gh returned a comment line that is not JSON on pull request #${input.pr}`, "Re-run; check the gh version supports --jq with --paginate.");
     }
-    if (!isRecord(c) || typeof c.id !== "string" || typeof c.author !== "string" || typeof c.body !== "string" || typeof c.createdAt !== "string" || typeof c.updatedAt !== "string") {
+    if (
+      !isRecord(c) ||
+      typeof c.id !== "string" ||
+      typeof c.author !== "string" ||
+      (c.authorType !== undefined && typeof c.authorType !== "string") ||
+      typeof c.body !== "string" ||
+      typeof c.createdAt !== "string" ||
+      typeof c.updatedAt !== "string"
+    ) {
       return precondition("gate-linear-review-gh", `gh returned a comment without id, author, body or timestamps on pull request #${input.pr}`, "Re-run; check the gh version.");
     }
-    out.push({ id: c.id, author: c.author, body: c.body, createdAt: c.createdAt, updatedAt: c.updatedAt });
+    out.push({
+      id: c.id,
+      author: c.author,
+      ...(c.authorType !== undefined ? { authorType: c.authorType } : {}),
+      body: c.body,
+      createdAt: c.createdAt,
+      updatedAt: c.updatedAt,
+    });
   }
   return out;
 }
@@ -171,13 +194,13 @@ function refuseTerminal(s: LinearReviewState, input: LinearReviewInput, head: st
 
 /** One run: read, trigger at most once, wait, record. */
 export async function linearReview(io: LinearReviewIo, input: LinearReviewInput): Promise<LinearReviewOutcome> {
-  const { head, open } = await headOf(io, input);
-  let state = classifyLinearReview({ comments: await commentsOf(io, input), headSha: head });
+  const { head, open, committedAt } = await headOf(io, input);
+  let state = classifyLinearReview({ comments: await commentsOf(io, input), headSha: head, headCommittedAt: committedAt });
   if (state.state !== "completed") refuseTerminal(state, input, head);
-  if (input.dryRun) return { kind: "dry-run", state: state.state, headSha: head, wouldTrigger: state.state === "not-requested" };
+  if (input.dryRun) return { kind: "dry-run", state: state.state, headSha: head, wouldTrigger: state.state === "not-requested" && input.noRequest !== true };
 
   let triggered = false;
-  if (state.state === "not-requested") {
+  if (state.state === "not-requested" && input.noRequest !== true) {
     if (!open) return precondition("gate-linear-review-gh", `pull request #${input.pr} on ${input.repo} is not open, so no review is requested on it`, "Request a review only on an open pull request.");
     const r = await io.gh(["pr", "comment", String(input.pr), "-R", input.repo, "--body", LINEAR_REVIEW_TRIGGER]);
     if (!ok(r)) return ghFailed(`gh could not post '${LINEAR_REVIEW_TRIGGER}' on pull request #${input.pr}`, r);
@@ -199,8 +222,8 @@ export async function linearReview(io: LinearReviewIo, input: LinearReviewInput)
     if (now !== head) {
       return precondition("gate-linear-review-head-moved", `pull request #${input.pr} moved from ${head.slice(0, 12)} to ${now.slice(0, 12)} while its review was pending`, `Re-run at the new head: eris gate linear-review --issue ${input.issue} --pr ${input.pr}`);
     }
-    state = classifyLinearReview({ comments: await commentsOf(io, input), headSha: head });
-    if (state.state === "not-requested" && triggered) state = { state: "in-progress", why: "awaiting the review comment" };
+    state = classifyLinearReview({ comments: await commentsOf(io, input), headSha: head, headCommittedAt: committedAt });
+    if (state.state === "not-requested" && (triggered || input.noRequest === true)) state = { state: "in-progress", why: "awaiting the review comment" };
     if (state.state !== "completed") refuseTerminal(state, input, head);
   }
 
@@ -217,14 +240,16 @@ const positive = (raw: string | undefined, flag: string, dflt: number): number =
 
 /** The `origin` remote's `owner/repo`. */
 async function originRepo(g: Git, cwd: string): Promise<string> {
-  const r = await run(g, cwd, ["remote", "get-url", "origin"]);
-  const slug = ok(r) ? remoteSlug(captured(r.stdout)) : null;
-  return slug ?? usage(`${ROW}: this checkout has no hosted origin to name the repository`, "Pass --repo <owner/repo>.");
+  return (await originSlug(g, cwd)) ?? usage(`${ROW}: this checkout has no hosted origin to name the repository`, "Pass --repo <owner/repo>.");
 }
 
+/** What a test substitutes for `linearReviewHandler` (the gate deps plus optional `gh`, clock or record fakes). */
+export type LinearReviewDeps = GateDeps & { readonly io?: Partial<LinearReviewIo> };
+
 /** The handler, with what the build supplies; `deps` is what a test substitutes. */
-export function linearReviewHandler(defaults: GateDefaults, deps: GateDeps & { readonly io?: Partial<LinearReviewIo> } = {}): VerbHandler {
+export function linearReviewHandler(defaults: GateDefaults = {}, deps: LinearReviewDeps = {}): VerbHandler {
   return async (args: string[], ctx: VerbContext) => {
+    try {
       const a = readArgs(GATE_SUBCOMMAND_ROWS, ROW, args, ctx, { help: USAGE });
       if (a === null) return 0;
       const f = a.flags;
@@ -232,7 +257,7 @@ export function linearReviewHandler(defaults: GateDefaults, deps: GateDeps & { r
       if (missing.length > 0) usage(`${ROW}: missing ${missing.join(", ")}`, `usage: eris ${ROW} ${GATE_SUBCOMMAND_ROWS[ROW].usage}`);
       if (!/^[1-9][0-9]{0,9}$/.test(f["--pr"]!)) usage(`${ROW}: --pr ${f["--pr"]}: not a pull request number`, "Pass --pr <N>.");
       if (f["--wait"] === true && f["--no-wait"] === true) usage(`${ROW}: --wait and --no-wait are exclusive`, "Pass one of them.");
-      const v = await verbFor(ctx, defaults, deps);
+      const v = await verbFor(ctx, defaults, deps, f["--issue"]);
       const repo = f["--repo"] ?? (await originRepo(v.g, v.cwd));
       if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo)) usage(`${ROW}: --repo ${repo}: not owner/repo`, "Pass --repo <owner/repo>.");
       const input: LinearReviewInput = {
@@ -243,6 +268,7 @@ export function linearReviewHandler(defaults: GateDefaults, deps: GateDeps & { r
         timeoutS: positive(f["--timeout"], "--timeout", DEFAULT_TIMEOUT_S),
         pollS: positive(f["--poll"], "--poll", DEFAULT_POLL_S),
         dryRun: f["--dry-run"] === true,
+        noRequest: f["--no-request"] === true,
       };
       const io: LinearReviewIo = {
         gh: (ghArgs) => v.g.run(["gh", ...ghArgs], { timeoutMs: GH_TIMEOUT_MS }),
@@ -257,6 +283,7 @@ export function linearReviewHandler(defaults: GateDefaults, deps: GateDeps & { r
           const path = join(dir, `linear-review-${rec.short}.md`);
           writeFileSync(path, rec.summary);
           const who = await resolveActorWith(defaults, { flag: f["--actor"], g: v.g, cwd: v.cwd });
+          const link = defaults.receiptLink?.(ctx) ?? null;
           const res = await recordGate(await writeRun(v), {
             gate: LINEAR_REVIEW_GATE,
             issue: input.issue,
@@ -266,9 +293,9 @@ export function linearReviewHandler(defaults: GateDefaults, deps: GateDeps & { r
             evidence: rec.evidence.map((content) => ({ kind: "text" as const, content })),
             actor: who.actor,
             actorInfo: who.actorInfo,
-            receiptLink: defaults.receiptLink?.(ctx) ?? null,
+            receiptLink: link,
           });
-          ctx.stderr.write(`INFO ✓ recorded ${LINEAR_REVIEW_GATE} ${res.receipt.verdict} on ${input.issue} (artifact sha256 ${res.receipt.artifact.sha256.slice(0, 12)})\n`);
+          ctx.stderr.write(`INFO ✓ recorded ${LINEAR_REVIEW_GATE} ${res.receipt.verdict} on ${input.issue} (artifact sha256 ${res.receipt.artifact.sha256.slice(0, 12)}${linkNote(link, res)})\n`);
           return res.commentId;
         },
         ...deps.io,
@@ -282,5 +309,11 @@ export function linearReviewHandler(defaults: GateDefaults, deps: GateDeps & { r
         ctx.stdout.write(`${LINEAR_REVIEW_GATE}\t${out.verdict}\t${out.headSha}\t${out.openCount} open\t${out.commentId}\n`);
       }
       return 0;
+    } catch (e) {
+      if (!(e instanceof GateFailure)) throw e;
+      const f: ContractFailure = e.failure;
+      ctx.stderr.write(renderFailureBlock({ slug: f.slug, what: f.what, fix: f.fix, docs: f.docs }, ctx.erisDir));
+      return f.exit;
+    }
   };
 }

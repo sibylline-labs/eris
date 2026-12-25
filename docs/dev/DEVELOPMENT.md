@@ -71,7 +71,8 @@ stdout carries the payload and nothing else; stderr carries every diagnostic;
 (`output-json-unsupported`). Never add a per-command output-format flag.
 
 **Failures are slugged.** A failure writes the block from `renderFailureBlock`
-(`ts/lib/eris-fail.ts`) to stderr and nothing to stdout. Every slug has a heading
+(`ts/lib/eris-fail.ts`) to stderr and nothing to stdout; under `--output json` core adds the
+record on stdout (`src/cli/failure-record.ts`). Every slug has a heading
 in [ERRORS.md](../ERRORS.md); `tests/errors-doc.test.ts` harvests slugs from the
 source and fails on one without.
 

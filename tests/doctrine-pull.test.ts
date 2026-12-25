@@ -10,10 +10,11 @@
  */
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it, setDefaultTimeout } from "bun:test";
-import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { computeGatesBundleSha, gatesEndpoint, type GatesOrgBundle, type GatesSettings } from "eris/gates-contract";
 import { doctrineHandler } from "../plugins/doctrine/doctrine";
+import { GRACE_MS } from "../plugins/doctrine/org-tree";
 import { seedAfterLogin } from "../plugins/doctrine/pull";
 import { CliExit } from "../src/cli/ts-verb";
 
@@ -126,8 +127,8 @@ describe("eris doctrine pull", () => {
     expect(JSON.parse(r.stdout)).toEqual({ org: ORG, bundle_sha: sha, dir: realpathSync(linked()) });
   });
 
-  it("is the fix for an edited tree: path refuses it, pull replaces it without reading it, path accepts the new one", async () => {
-    /** When pull verifies the old tree first, doctrine-local-modified's own fix ('run eris doctrine pull') can never succeed; when path skips verification, an edited doctrine is trusted: observed on the exit codes and slugs. */
+  it("refuses to replace an edited tree; --force replaces it without reading it, and path accepts the new one", async () => {
+    /** When pull replaces an edited tree unasked, another session's pull discards edits waiting to be pushed; when --force verifies the old tree first, doctrine-local-modified's own fix can never succeed; when path skips verification, an edited doctrine is trusted: observed on the exit codes, slugs and the file's bytes. */
     expect((await doctrine(["pull"])).rc).toBe(0);
     appendFileSync(join(linked(), "doctrine.md"), "- an edit\n");
     const edited = await doctrine(["path"]);
@@ -135,8 +136,31 @@ describe("eris doctrine pull", () => {
     expect(edited.stdout).toBe("");
     expect(slugOf(edited.stderr)).toBe("doctrine-local-modified");
     expect(edited.stderr).toContain("doctrine.md was edited");
-    expect((await doctrine(["pull"])).rc).toBe(0);
+    expect(edited.stderr).toContain("eris doctrine push");
+    expect(edited.stderr).toContain("eris doctrine pull --force");
+    expect(edited.stderr).not.toContain("not on disk");
+    hits = [];
+    const refused = await doctrine(["pull"]);
+    expect({ rc: refused.rc, stdout: refused.stdout, slug: slugOf(refused.stderr), requests: hits.length }).toEqual({ rc: 3, stdout: "", slug: "doctrine-pull-would-discard", requests: 0 });
+    expect(readFileSync(join(linked(), "doctrine.md"), "utf8")).toContain("- an edit");
+    expect((await doctrine(["pull", "--force"])).rc).toBe(0);
     expect((await doctrine(["path"])).rc).toBe(0);
+    expect(readFileSync(join(linked(), "doctrine.md"), "utf8")).not.toContain("- an edit");
+  });
+
+  it("keeps the replaced tree for a reader that resolved it before the swap, and prunes it once it is old", async () => {
+    /** When a swap removes the previous tree at once, a gate check that resolved the link just before reads files that vanish (gate-file-unreadable); when nothing ever prunes, abandoned staging directories pile up: observed on the old tree's files after a second pull and on the directory listing after the grace period. */
+    expect((await doctrine(["pull"])).rc).toBe(0);
+    const first = realpathSync(linked());
+    routes["GET /v1/gates/policy"] = () => policyReply();
+    expect((await doctrine(["pull"])).rc).toBe(0);
+    const second = realpathSync(linked());
+    expect(second).not.toBe(first);
+    expect(readFileSync(join(first, "doctrine.md"), "utf8").length).toBeGreaterThan(0);
+    const old = new Date(Date.now() - 2 * GRACE_MS);
+    utimesSync(first, old, old);
+    expect((await doctrine(["pull"])).rc).toBe(0);
+    expect(existsSync(first)).toBe(false);
   });
 
   it("refuses a bundle whose sha the values do not hash to, and keeps the tree it had", async () => {
@@ -182,6 +206,55 @@ describe("eris doctrine pull", () => {
     expect(r.stderr).not.toContain(LOGIN);
   });
 
+  it("refuses settings ahead of this eris by naming the version and the eris that reads it, and keeps the tree it had", async () => {
+    /** When a settings key this build lacks is dropped on decode, the pull fails as an opaque sha mismatch whose fix ("update eris") may name no release: observed on the slug, the named version and eris, and the link still naming the old tree. */
+    expect((await doctrine(["pull"])).rc).toBe(0);
+    const before = readlinkSync(linked());
+    const ahead = { ...SETTINGS, future_knob: 7 };
+    const aheadSha = await computeGatesBundleSha(BUNDLE, ahead as GatesSettings);
+    routes["GET /v1/gates/policy"] = () => policyReply(aheadSha);
+    routes["GET /v1/gates/settings"] = () => Response.json({ contract: "gates-contract/v1.5", settings: ahead, settings_version: 99, min_eris: "9.9.9", bundle_sha: aheadSha });
+    const r = await doctrine(["pull"]);
+    expect(r.rc).toBe(3);
+    expect(slugOf(r.stderr)).toBe("gate-contract-mismatch");
+    expect(r.stderr).toContain("settings version 99");
+    expect(r.stderr).toContain("9.9.9");
+    expect(readlinkSync(linked())).toBe(before);
+  });
+
+  it("refuses a policy bundle ahead of this eris by naming the version and the eris that reads it, and keeps the tree it had", async () => {
+    /** When a policy bundle field this build lacks is dropped on decode, the pull fails as an opaque sha mismatch whose fix ("update eris") may name no release: observed on the slug, the named version and eris, and the link still naming the old tree. */
+    expect((await doctrine(["pull"])).rc).toBe(0);
+    const before = readlinkSync(linked());
+    const ahead = {
+      ...BUNDLE,
+      postures: {
+        ...BUNDLE.postures,
+        "rapid-prototype": {
+          ...BUNDLE.postures["rapid-prototype"],
+          policy: { ...BUNDLE.postures["rapid-prototype"]!.policy, future_dial: "on" },
+        },
+      },
+    };
+    const aheadSha = await computeGatesBundleSha(ahead as GatesOrgBundle, SETTINGS);
+    routes["GET /v1/gates/policy"] = () => Response.json({ contract: "gates-contract/v1.5", bundle: ahead, bundle_version: 99, min_eris: "9.9.9", bundle_sha: aheadSha });
+    routes["GET /v1/gates/settings"] = () => settingsReply(aheadSha);
+    const r = await doctrine(["pull"]);
+    expect(r.rc).toBe(3);
+    expect(slugOf(r.stderr)).toBe("gate-contract-mismatch");
+    expect(r.stderr).toContain("bundle version 99");
+    expect(r.stderr).toContain("9.9.9");
+    expect(readlinkSync(linked())).toBe(before);
+
+    routes["GET /v1/gates/policy"] = () => Response.json({ contract: "gates-contract/v1.5", bundle: ahead, bundle_version: 99, bundle_sha: aheadSha });
+    const noMin = await doctrine(["pull"]);
+    expect(noMin.rc).toBe(3);
+    expect(slugOf(noMin.stderr)).toBe("gate-contract-mismatch");
+    expect(noMin.stderr).toContain("bundle version 99");
+    expect(noMin.stderr).toContain("No eris release reads this bundle yet");
+    expect(readlinkSync(linked())).toBe(before);
+  });
+
   it("refuses a 200 whose body the contract does not describe", async () => {
     /** When an undecoded body reaches the tree writer, a proxy's HTML page or an older contract becomes the org's policy: observed on the slug. */
     routes["GET /v1/gates/policy"] = () => new Response("<html>login</html>", { status: 200, headers: { "content-type": "text/html" } });
@@ -204,6 +277,44 @@ describe("eris doctrine pull", () => {
     for (const url of ["http://example.invalid", "http://10.0.0.1", "ftp://x", "not a url"]) expect(gatesEndpoint(url, LOGIN, { fetch: spy }).ok).toBe(false);
     for (const url of ["https://gates.example.com", "http://localhost:8080", "http://127.0.0.1:1", "http://[::1]:2"]) expect(gatesEndpoint(url, LOGIN, { fetch: spy }).ok).toBe(true);
     expect(called).toBe(0);
+  });
+
+  // admits: algorithmic: gatesEndpoint must reject embedded userinfo (including bare @), query strings (including bare ?), fragments (including bare #), and control characters with login-url-refused without echoing raw URL parts, and normalize base.
+  it("refuses userinfo, query, fragment, and control chars in gatesEndpoint and normalizes base", () => {
+    const refused = [
+      ["userinfo with secret", "https://user:supersecret@gates.example.com", "supersecret"],
+      ["empty userinfo @", "https://@gates.example.com", "@gates"],
+      ["colon-only userinfo :@", "https://:@gates.example.com", ":@"],
+      ["zero-slash empty userinfo", "https:@gates.example.com", "@gates"],
+      ["zero-slash colon userinfo", "https::@gates.example.com", ":@"],
+      ["triple-slash empty userinfo", "https:///@gates.example.com", "@gates"],
+      ["single-slash empty userinfo", "https:/@gates.example.com", "@gates"],
+      ["backslash empty userinfo", "https:\\\\@gates.example.com", "@gates"],
+      ["query string", "https://gates.example.com/v1?token=leak", "token=leak"],
+      ["bare question mark", "https://gates.example.com/?", "?"],
+      ["fragment", "https://gates.example.com/#secretfrag", "secretfrag"],
+      ["bare hash", "https://gates.example.com/#", "#"],
+      ["embedded newline", "https://gates.example.com/\n", "\n"],
+      ["C1 CSI control char", "https://gates.example.com/\u009b2J", "\u009b"],
+      ["leading whitespace", " https://gates.example.com", "gates.example.com"],
+      ["trailing whitespace", "https://gates.example.com ", "gates.example.com"],
+      ["zero-slash scheme", "https:gates.example.com", "gates.example.com"],
+      ["triple-slash scheme", "https:///gates.example.com", "gates.example.com"],
+      ["backslash in path", "https://gates.example.com\\v1", "gates.example.com"],
+      ["plain http with secret-like hostname", "http://mysecretvalue.evil.example", "mysecretvalue"],
+    ] as const;
+    for (const [label, url, secret] of refused) {
+      const res = gatesEndpoint(url, LOGIN);
+      expect(res.ok, label).toBe(false);
+      if (!res.ok) {
+        expect(res.failure.slug, label).toBe("login-url-refused");
+        expect(`${res.failure.what} ${res.failure.fix}`, label).not.toContain(secret);
+      }
+    }
+    const norm1 = gatesEndpoint("https://GATES.EXAMPLE.COM:443/api///", LOGIN);
+    expect(norm1.ok ? norm1.value.base : null).toBe("https://gates.example.com/api");
+    const norm2 = gatesEndpoint("http://127.0.0.1:8080///", LOGIN);
+    expect(norm2.ok ? norm2.value.base : null).toBe("http://127.0.0.1:8080");
   });
 
   it("with no login: pull asks for one, path says nothing is pulled", async () => {

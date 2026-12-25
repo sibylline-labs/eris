@@ -15,9 +15,9 @@ eris doctrine check  [--file <path>] [--cite] [--output json]
 eris doctrine schema
 eris doctrine gates  [--file <path>] [--profiles <file>] [--explain]
 eris doctrine effect [--profiles <file>] [--output json] < {"contract": ..., "before": ..., "after": ...}
-eris doctrine pull   [--output json]
-eris doctrine push   [--output json]
-eris doctrine settings [show | set <key> <value>] [--output json]
+eris doctrine pull   [--force] [--output json]
+eris doctrine push   [--no-wait] [--no-open] [--output json]
+eris doctrine settings [show | set <key> <value>] [--no-wait] [--no-open] [--output json]
 eris doctrine history [--output json]
 eris doctrine set    <posture> --reason <why> --file <path> [--profiles <file>] [--actor <who>] [--issues <KEY,KEY>]
 eris doctrine path
@@ -77,6 +77,9 @@ builder or form reads both from there; nothing restates them.
 | `ceilings` | The highest autonomy rung (`R0` human first, `R1` review after, `R2` automatic) a door class may reach. |
 | `lifts` | The rung a bleed-reducing fix of a low-risk class is raised to. |
 | `remediate` | Hands a failing review to a bounded agent loop: which failures, the loop, the runtimes, the round cap. |
+| `routing` | The runtime (`claude`, `opencode`), model and effort a session runs on, with per-role entries under `roles` (`tpm`, `loop`, `review`). |
+| `review` | How pull requests are reviewed: `mechanism` (`adversarial-review`, `linear-review`, `both`, `none`) and `one-way`, the review for one-way doors (never `none`). |
+| `tpm` | The TPM hygiene audit's thresholds: `pulse_days` (7), `harmonize_days` (3), `harmonize_min_children` (5), `stale_wip_days` (5), `capture_days` (7) and `exempt_labels` (none), and `child_stall_minutes` (45), how long a Workbench TPM's child may go without a report before the TPM checks on it ([WORKBENCH.md](WORKBENCH.md#eris-tpm)). Every key is optional and defaults as shown; none of them reaches a gate, a sign-off or a floor. |
 | `ask` | Ask volume controls: the two-way timeout, the digest cadence, the per-session budget. |
 | `user_impact` | Evidence each user-impact class (U0 to U3) owes on top of its floor. |
 
@@ -90,6 +93,11 @@ in the JSON Schema under `x-eris-floor` as data a builder can show:
 - `final-gates` and `user-impact` are never `off` (they may run `lite` or `once-at-end`).
 - `lifts` names only U0 and U1 classes, at `R1` or `R2`.
 - U3 is capped at `R1` in `ceilings`.
+- An operator's override (`resolveExecutionPolicy`, `resolveReviewMechanism` in `eris/gates-contract`) may
+  pick a runtime or model and raise the profile or the review; it never lowers the profile, never
+  removes evidence a class owes, never signs a human-signed one-way door, never lowers a `both`
+  review floor on a one-way door or guarded U2/U3 change, and never drops a review that a one-way
+  door, a U2 or U3 change, or a `signoff.raise` gate needs.
 - `signoff.raise` only adds gates (an empty list is refused, since it reads as a waiver), and a
   `signoff.waive` key is refused outright.
 
@@ -103,7 +111,7 @@ policy block's YAML text: editing an inactive posture or the prose leaves it unc
 policy, policy_sha256, policy_hash, citation }] }`.
 
 Any problem prints `<file>:<line>: <message>` lines on stderr and exits 3
-([`doctrine-policy-invalid`](ERRORS.md#doctrine-policy-invalid)) with nothing on stdout. With no
+([`doctrine-policy-invalid`](ERRORS.md#doctrine-policy-invalid)) with no payload on stdout. With no
 `--file`, and no default from the build, it exits 3
 ([`doctrine-file-missing`](ERRORS.md#doctrine-file-missing)).
 
@@ -156,17 +164,24 @@ An organisation keeps its doctrine in the hosted gates service. `pull` fetches i
 
 ```
 ~/.eris/doctrine/<orgId>/manifest.json   { contract, org, bundle_sha, settings, files, pulled_at }
-                        doctrine.md profiles.yaml loops/<slug>.md
+                        doctrine.md profiles.yaml overrides.yaml mandated.yaml loops/<slug>.md
 ```
 
+- `overrides.yaml` is written only when the org scopes policy per Linear team or project,
+  `repo:<owner/name>` or `srn:...`; `mandated.yaml` only when it sets a floor. Which of them governs a
+  verb is [scoped policy](#scoped-policy)'s to say.
 - The client recomputes the bundle's `bundle_sha` from the values it decoded; a bundle whose sha
   does not match is refused (`gate-contract-mismatch`).
 - The new tree is written beside the old one, read back and verified, and only then swapped in, so a
   failed pull leaves the previous tree in place.
 - `<orgId>` is a link to the current tree; `path` prints the doctrine through it,
   `~/.eris/doctrine/<orgId>/doctrine.md`, after checking every file against the manifest. A tree
-  edited by hand fails `doctrine-local-modified`; `pull` restores it, and [`push`](#push) saves the
-  edit as the org's policy.
+  edited by hand fails `doctrine-local-modified`; [`push`](#push) saves the edit as the org's policy,
+  and `pull --force` discards it.
+- `pull` does not replace a tree you edited (`doctrine-pull-would-discard`), so a pull another
+  session runs cannot throw away edits waiting to be pushed; `--force` replaces it anyway.
+- A swap leaves the tree it replaced on disk for ten minutes, so a reader that resolved the link
+  just before the swap still reads a whole tree; the next swap removes trees older than that.
 
 - `eris login` runs a pull once the token is written. A pull that fails there is one `WARN` naming
   its slug; the login still exits 0, and `eris doctrine pull` retries it.
@@ -180,6 +195,28 @@ eris doctrine check                                  # the pulled doctrine.md, v
 eris doctrine check --file "$(eris doctrine path)"   # the same file, named
 ```
 
+## Scoped policy
+
+An org can give a Linear team, a Linear project or a repository its own policy (an override in
+`overrides.yaml`), and hold every posture and override to a floor (`mandated.yaml`). Every verb that reads
+the pulled tree (`gate`, `doctrine check|gates|effect`, `ask`, `acp`, `tpm audit`, `loop`) reads the
+policy that governs its work instead of the org default:
+
+- The work is the issue the verb names (`gate --issue`, `ask --issue`, `loop launch`), the issue a
+  Workbench loop's first prompt names, or `ERIS_ISSUE` in a launched session; else this checkout,
+  through its `origin`. `tpm audit --project` reads for that project.
+- When the org holds no floor and no override that may govern the work (one on this checkout's
+  repository; any `linear:` one when an issue is named), the verb reads the org's tree, offline.
+- Otherwise the gateway resolves it (`GET /v1/gates/policy/resolve?issue=&repo=`): the winning override
+  held to the floor, the same resolver the hosted service runs. The answer is written under
+  `~/.eris/doctrine/.scoped/` and read from there; a receipt records the scope that won. A `--doctrine`
+  naming a file in the org's tree reads the governing policy.
+- A policy that cannot be resolved stops the verb (`doctrine-scope-unresolved`, naming the floor or the
+  overrides): a gateway without the route, a failed read, or a Linear project's own override for
+  `tpm audit`, which the route resolves only by issue. The org default is never read in its place.
+- A `complete` override may carry its own loops; `loop launch` runs the governing policy's body.
+- `doctrine path` still prints the org's own `doctrine.md`.
+
 ## `push`
 
 `push` saves your edits to the pulled tree as the org's policy, on the same bearer, with
@@ -190,7 +227,7 @@ eris doctrine check --file "$(eris doctrine path)"   # the same file, named
   tree exactly as you left it.
 - A tree whose files decode to the live bundle saves nothing: no request is sent, the tree is
   re-pulled, and the verb prints `unchanged`.
-- A file a bundle does not carry (anything but `doctrine.md`, `profiles.yaml` and `loops/<slug>.md`),
+- A file a bundle does not carry (anything but `doctrine.md`, `profiles.yaml`, `overrides.yaml`, `mandated.yaml` and `loops/<slug>.md`),
   an unsupported policy or profile key the bundle contract cannot carry (named in the refusal), or a
   file that no longer decodes, is `doctrine-push-invalid` before any request.
 - The save is sent once, and judged as a save from the org's Gates settings is. The gateway refuses
@@ -198,19 +235,29 @@ eris doctrine check --file "$(eris doctrine path)"   # the same file, named
   not take is `doctrine-push-invalid`. After a save the tree is replaced by the saved bundle,
   re-rendered and verified, so YAML comments and layout in your files are normalized.
 - When the org has a Mandate, a save that loosens its policy (any loop edit, a looser posture, and so
-  on) needs a passkey approval (`doctrine-push-needs-approval`). Open
-  <https://dash.sibylline.group/gates/approve>, approve with your passkey, and rerun with the handle in
-  `ERIS_GATES_APPROVAL`. It lasts 5 minutes and covers one save. The gateway spends it only on a save
-  that needs it, so setting it on every push is safe; eris checks its shape before any request, sends
-  it only in the save's body as `mandate_handle`, and never prints it.
+  on) needs a passkey approval (`doctrine-push-needs-approval`). Unless `ERIS_GATES_APPROVAL` is set
+  or `--no-wait` is passed, eris opens a one-use, non-delegable `sr:us:mandate:org:configure?surface=gates`
+  root request (`POST /v1/mandates/requests`, lifetime from `approval_ttl_seconds` or 5 minutes) carrying
+  bearer-free context (the change summary, `CLAUDE_CODE_SESSION_ID` / `OPENCODE_SESSION_ID`, and
+  `REX_BLOCK` / `REX_SESSION` when valid), prints the sign URL to stderr (opening a browser on a TTY
+  unless `--no-open`), polls `GET /v1/mandates/requests/<id>/claim` with the `Redacted` `mct_` claim
+  token in `mandate-claim-token` (never in a URL or log), and resends the save once with the claimed
+  `mnd_` handle held `Redacted` in memory only. If the request expires before signing, eris exits 124
+  (`mandate-request-timeout`). With `--no-wait`, or when the request route is unavailable, eris falls
+  back to the manual refusal: open <https://dash.sibylline.group/gates/approve>, approve with your
+  passkey, and rerun with the handle in `ERIS_GATES_APPROVAL`. The gateway spends the handle only on a
+  save that needs it, so setting `ERIS_GATES_APPROVAL` on every push is safe; eris checks its shape
+  before any request, sends it only in the save's body as `mandate_handle`, and never prints it.
 - After a save, stderr names what it changed (`INFO changed: posture <name> changed, loop <slug>
   edited, ...`: `active`, `posture <name> added|removed|changed`, `profiles`,
-  `loop <slug> added|removed|edited`) and, for a widening, how it was authorised and why
+  `loop <slug> added|removed|edited`, `override <scope> added|removed|changed`, `mandated`) and, for a widening, how it was authorised and why
   (`INFO widened (<auth_mode>): <reasons>`). `--output json` carries the same as `changed`,
   `widened`, `reasons` and `auth_mode`.
 
 ```sh
 eris doctrine push                                   # org <orgId>\tbundle_sha <sha>\tversion <n|unchanged>
+eris doctrine push --no-open                         # print the passkey sign URL without launching a browser
+eris doctrine push --no-wait                         # fail immediately with manual ERIS_GATES_APPROVAL guidance
 ERIS_GATES_APPROVAL=<handle> eris doctrine push      # a widening save, approved with your passkey
 ```
 
@@ -235,8 +282,8 @@ seconds, `60`–`3600` or `5m`/`15m`/`30m`/`1h`, or `unset` for the 5-minute def
   `expected_version`; a save that landed in between is `doctrine-push-stale`, never overwritten.
   Setting a key to the value it holds saves nothing.
 - The save is judged as `push` is: an org admin's `eris login` (`doctrine-push-refused` otherwise),
-  and on a Mandate org a loosening setting needs `ERIS_GATES_APPROVAL=<handle>`
-  (`doctrine-push-needs-approval`).
+  and on a Mandate org a loosening setting opens the same automatic one-use passkey approval handoff
+  (unless `--no-wait` or `ERIS_GATES_APPROVAL=<handle>` is set; `--no-open` skips launching a browser).
 - A save moves the org's `bundle_sha`, so the pulled tree is stale: run `eris doctrine pull` before
   the next `push`.
 

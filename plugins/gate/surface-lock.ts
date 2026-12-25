@@ -9,10 +9,10 @@
 
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { type GateActor, isBlankGrant, isHumanGrant, listReceipts, retryRateLimited } from "eris/gates-contract";
+import { type GateActor, isAtOrAfterCutover, isBlankGrant, isHumanGrant, listReceipts, retryRateLimited } from "eris/gates-contract";
 import { precondition, unwrap, usage } from "./failure";
 import type { ReceiptLink } from "./index";
-import { lockState, SURFACE_LOCK_GATE } from "./ledger";
+import { assertOpenLedgerIntegrity, lockState, SURFACE_LOCK_GATE } from "./ledger";
 import { recordGate, type WriteRun } from "./record";
 import { issuesText, validateSurfacesYaml } from "./registry";
 
@@ -27,7 +27,7 @@ export function surfaceLedger(cwd: string, registry: string, name: string): { re
   }
   const v = validateSurfacesYaml(text);
   if (!v.ok) return usage(`${registry}: ${issuesText(v.issues)}`, "Fix each violation the line names; the registry is strict about unknown keys.");
-  const surface = v.value.surfaces[name];
+  const surface = Object.hasOwn(v.value.surfaces, name) ? v.value.surfaces[name] : undefined;
   if (surface === undefined) return usage(`${name}: not a surface in ${registry}`, `The registry names: ${Object.keys(v.value.surfaces).sort().join(", ")}.`);
   if (surface.ledger === undefined) {
     return usage(`${name}: has no ledger in ${registry}, so no action on it ever unlocks`, "A surface without a ledger is already human-signed; there is nothing to lock.");
@@ -71,7 +71,38 @@ export async function setLock(run: WriteRun, input: SetLockInput): Promise<SetLo
   if (reason === "") return usage("--reason is blank", "Say why, in words the next reader can check.");
   const { file, ledger } = surfaceLedger(run.cwd, input.registry, input.name);
   const listing = unwrap(await retryRateLimited(() => listReceipts(run.ep, ledger), run.retry));
-  if (lockState(ledger, listing.receipts).locked === (input.to === "locked")) return { kind: "noop", ledger };
+  const state = lockState(ledger, listing.receipts, {
+    surface: input.name,
+    proseCutoverAt: listing.proseCutoverAt,
+    requireMandate: listing.mandateActive === true,
+  });
+  // Locking is strictly tightening: never block the emergency kill switch (`to: "locked"`) on a corrupt non-lock row.
+  // Lifting or confirming an open ledger (`to: "open"`) must fail closed on any undecodable row or invalid marker.
+  if (input.to === "open") {
+    assertOpenLedgerIntegrity(ledger, input.name, listing, "open");
+  }
+  if (state.locked === (input.to === "locked")) return { kind: "noop", ledger };
+  if (input.to === "open") {
+    const serverTimeMissing = listing.proseCutoverAt !== undefined && (listing.serverTime === undefined || listing.serverTime === "");
+    const serverPastCutover =
+      (listing.serverTime !== undefined && listing.serverTime !== "" && isAtOrAfterCutover(listing.serverTime, listing.proseCutoverAt)) ||
+      listing.receipts.some((r) => isAtOrAfterCutover(r.createdAt, listing.proseCutoverAt));
+    const clientTime = Number.isFinite(run.now.getTime()) ? run.now.toISOString() : "";
+    const clientPastCutover = isAtOrAfterCutover(clientTime, listing.proseCutoverAt);
+    if (listing.mandateActive === true || serverTimeMissing || serverPastCutover || clientPastCutover) {
+      const why =
+        listing.mandateActive === true
+          ? `surface unlock ${input.name}: Mandate is active on this org; lifting a lock requires a direct-root v3 surface:unlock mandate stamp`
+          : serverTimeMissing
+            ? `surface unlock ${input.name}: cannot verify server time against prose_cutover_at ${listing.proseCutoverAt}; lifting a lock requires a direct-root v3 surface:unlock mandate stamp`
+            : `surface unlock ${input.name}: prose surface-lock lifts retired at ${listing.proseCutoverAt} on this org; lifting a lock requires a direct-root v3 surface:unlock mandate stamp`;
+      return precondition(
+        "surface-lock-unauthorized",
+        why,
+        "Present a direct-root v3 surface:unlock mandate stamp on the ledger issue once server stamping is enabled for this org.",
+      );
+    }
+  }
   const recorded = await recordGate(run, {
     gate: SURFACE_LOCK_GATE,
     issue: ledger,

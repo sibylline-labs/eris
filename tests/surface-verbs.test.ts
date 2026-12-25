@@ -9,7 +9,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, setDefaultTimeout } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { sha256Hex } from "eris/gates-contract";
+import { GATE_RECEIPT_SCHEMA_V3, sha256Hex, surfaceUnlockScope } from "eris/gates-contract";
 import { type GateDeps } from "../plugins/gate/gate";
 import { lockState } from "../plugins/gate/ledger";
 import { surfaceHandler } from "../plugins/gate/surface-verb";
@@ -45,6 +45,10 @@ let server: ReturnType<typeof Bun.serve>;
 let store: Record<string, StoredRow[]>;
 let posts: { comment_id: string; issue: string; receipt: Record<string, unknown> }[];
 let clock: number;
+let proseCutoverAt: string | undefined;
+let mandateActive: boolean | undefined;
+let responseDate: string | undefined;
+let invalidCount = 0;
 
 const at = () => new Date(Date.UTC(2026, 10, 17, 10, 0, clock++)).toISOString();
 
@@ -59,7 +63,17 @@ beforeAll(() => {
       if (req.method === "GET" && url.pathname === "/v1/gates/receipts") {
         const issue = url.searchParams.get("issue") ?? "";
         const receipts = (store[issue] ?? []).map((r) => ({ ...r, source: "olympus", record_sha256: null, author: { kind: "app", name: null } }));
-        return Response.json({ issue, receipts, invalid: 0, contract_version: "gates-contract/v1" });
+        return Response.json(
+          {
+            issue,
+            receipts,
+            invalid: invalidCount,
+            ...(mandateActive !== undefined ? { mandate_active: mandateActive } : {}),
+            ...(proseCutoverAt !== undefined ? { prose_cutover_at: proseCutoverAt } : {}),
+            contract_version: "gates-contract/v1",
+          },
+          responseDate !== undefined ? { headers: { date: responseDate } } : undefined,
+        );
       }
       if (req.method === "POST" && url.pathname === "/v1/gates/receipts") {
         const body = JSON.parse(await req.text()) as { comment_id: string; issue: string; receipt: { gate: string } };
@@ -91,6 +105,10 @@ beforeEach(() => {
   store = {};
   posts = [];
   clock = 0;
+  proseCutoverAt = undefined;
+  mandateActive = undefined;
+  responseDate = undefined;
+  invalidCount = 0;
 });
 
 interface Ran {
@@ -174,6 +192,51 @@ describe("surface lock and unlock", () => {
     await surface(["unlock", "auth", "--authorized", HUMAN, "--reason", "fixed"]);
     expect(lockState(LEDGER, rows()).locked).toBe(false);
   });
+
+  // admits: integration: surface digest and setLock must pass surface name + prose_cutover_at into lockState so post-cutover un-stamped prose lifts stay locked while direct-root v3 surface:unlock lifts open them.
+  it("keeps post-cutover prose lifts locked in surface digest and accepts direct-root v3 surface:unlock lifts", async () => {
+    await lock();
+    await surface(["unlock", "auth", "--authorized", HUMAN, "--reason", "prose lift"]);
+    proseCutoverAt = "2026-11-17T09:00:00.000Z";
+    const stillLocked = await surface(["digest"]);
+    expect(stillLocked.out).toContain("auth\tABC-9\t0\t0\t0\tlocked\n");
+
+    // Post-cutover prose `surface unlock` must refuse with surface-lock-unauthorized instead of writing a dead AMENDED receipt.
+    const postPosts = posts.length;
+    const refusedUnlock = await surface(["unlock", "auth", "--authorized", HUMAN, "--reason", "post-cutover prose"]);
+    expect(refusedUnlock.code).toBe(3);
+    expect(refusedUnlock.err).toContain("slug: surface-lock-unauthorized");
+    expect(posts.length).toBe(postPosts);
+
+    const ROOT = "01JZ8K3M4N5P6Q7R8S9T0V1W3R";
+    (store[LEDGER] ??= []).push({
+      comment_id: "c-v3-lift",
+      created_at: at(),
+      marker_version: "v2",
+      payload: {
+        schema: GATE_RECEIPT_SCHEMA_V3,
+        gate: "surface-lock",
+        issue: LEDGER,
+        verdict: "AMENDED",
+        artifact: { _tag: "file", path: "/x", sha256: sha256Hex("x") },
+        actor: "op@example.com",
+        evidence: [{ kind: "text", content: "lifted auth: stamped", sha256: sha256Hex("lifted auth: stamped") }],
+        recorded_at: "2026-11-17T10:00:10.000Z",
+        mandate: {
+          id: ROOT,
+          use_id: "01JZ8K3M4N5P6Q7R8S9T0V1W01",
+          root_id: ROOT,
+          scope: surfaceUnlockScope("auth", LEDGER)!,
+          chain_digest: "A".repeat(43),
+          attestation: "aa.bb.cc",
+        },
+      },
+    });
+    const lifted = await surface(["digest"]);
+    expect(lifted.out).toContain("auth\tABC-9\t0\t0\t0\topen\n");
+    const noopUnlock = await surface(["unlock", "auth", "--authorized", HUMAN]);
+    expect(noopUnlock.out).toBe("-\n");
+  });
 });
 
 describe("surface digest", () => {
@@ -205,5 +268,200 @@ describe("surface digest", () => {
     const invalid = await surface(["digest"]);
     expect(invalid.code).toBe(3);
     expect(invalid.err).toContain("gate-surfaces-invalid");
+  });
+
+  // admits: integration: open ledgers in setLock and surfaceDigest must fail closed (gate-contract-mismatch) on undecodable rows via decodeListedReceipt, while locked ledgers keep counting undecodable unlocked-* rows and honour strict timezone offsets via parseTimestampNs.
+  it("validates open ledgers via decodeListedReceipt in setLock and surfaceDigest and counts undecodable unlocked-* rows on locked ledgers", async () => {
+    const undecUnlocked: StoredRow = {
+      comment_id: "c-undec-unlock",
+      created_at: "2026-11-17T10:00:00+02:00", // 08:00:00Z, inside 24h window from 2026-11-17T09:00:00Z
+      marker_version: "v2",
+      payload: { schema: "gate-receipt@v4", gate: "unlocked-merge", issue: LEDGER },
+    };
+    store[LEDGER] = [undecUnlocked];
+
+    const openDigest = await surface(["digest"]);
+    expect(openDigest.code).toBe(3);
+    expect(openDigest.err).toContain("slug: gate-contract-mismatch");
+
+    const openUnlock = await surface(["unlock", "auth", "--authorized", HUMAN, "--reason", "check"]);
+    expect(openUnlock.code).toBe(3);
+    expect(openUnlock.err).toContain("slug: gate-contract-mismatch");
+
+    // Emergency kill switch (`surface lock`) must NOT be bricked by an undecodable non-lock row on an open ledger.
+    const emergencyLock = await lock();
+    expect(emergencyLock.code).toBe(0);
+    expect(posts).toHaveLength(1);
+
+    // Open ledger with server-reported `invalid > 0` also fails closed in `surface digest` and `surface unlock`.
+    store[LEDGER] = [];
+    invalidCount = 1;
+    const invalidDigest = await surface(["digest"]);
+    expect(invalidDigest.code).toBe(3);
+    expect(invalidDigest.err).toContain("slug: gate-contract-mismatch");
+    const invalidUnlock = await surface(["unlock", "auth", "--authorized", HUMAN, "--reason", "check"]);
+    expect(invalidUnlock.code).toBe(3);
+    expect(invalidUnlock.err).toContain("slug: gate-contract-mismatch");
+    invalidCount = 0;
+
+    // Once locked, surfaceDigest stays locked, counts the undecodable unlocked-merge row (inside window by UTC offset), and excludes out-of-window offsets.
+    store[LEDGER] = [
+      {
+        comment_id: "c-lock-1",
+        created_at: "2026-11-17T08:30:00.000Z",
+        marker_version: "v2",
+        payload: {
+          schema: "gate-receipt@v2",
+          gate: "surface-lock",
+          issue: LEDGER,
+          verdict: "PASS",
+          authorized: HUMAN,
+          artifact: { _tag: "file", path: "/x", sha256: sha256Hex("x") },
+          actor: "a",
+          evidence: [{ kind: "text", content: "locked auth: incident", sha256: sha256Hex("locked auth: incident") }],
+          recorded_at: "2026-11-17T08:30:00.000Z",
+        },
+      },
+      undecUnlocked,
+      {
+        comment_id: "c-old-offset",
+        created_at: "2026-11-16T10:30:00+02:00", // 08:30:00Z on Nov 16 -> outside 24h window starting 09:00:00Z Nov 16
+        marker_version: "v2",
+        payload: { schema: "gate-receipt@v4", gate: "unlocked-deploy", issue: LEDGER },
+      },
+    ];
+    const lockedDigest = await surface(["digest"]);
+    expect(lockedDigest.code).toBe(0);
+    expect(lockedDigest.out).toContain("auth\tABC-9\t1\t0\t0\tlocked\n");
+
+    // Lifting a locked surface whose ledger holds an undecodable row or invalid > 0 must also fail closed (zero writes).
+    const beforeLockedUnlock = posts.length;
+    const lockedUnlockUndec = await surface(["unlock", "auth", "--authorized", HUMAN, "--reason", "lift corrupt"]);
+    expect(lockedUnlockUndec.code).toBe(3);
+    expect(lockedUnlockUndec.err).toContain("slug: gate-contract-mismatch");
+    expect(posts.length).toBe(beforeLockedUnlock);
+
+    store[LEDGER] = [store[LEDGER]![0]!];
+    invalidCount = 1;
+    const lockedUnlockInvalid = await surface(["unlock", "auth", "--authorized", HUMAN, "--reason", "lift invalid"]);
+    expect(lockedUnlockInvalid.code).toBe(3);
+    expect(lockedUnlockInvalid.err).toContain("slug: gate-contract-mismatch");
+    expect(posts.length).toBe(beforeLockedUnlock);
+    invalidCount = 0;
+  });
+
+  // admits: boundary-io: CLI surface name lookup must use Object.hasOwn so constructor does not resolve Object.prototype.constructor.
+  it("refuses prototype property names such as constructor as unknown surfaces", async () => {
+    const r = await surface(["lock", "constructor", "--reason", "test", "--authorized", HUMAN]);
+    expect(r.code).toBe(2);
+    expect(r.err).toContain("constructor: not a surface in");
+    expect(r.err).not.toContain("has no ledger");
+  });
+
+  // admits: integration: lockState, surface digest, and setLock must enforce mandate_active: true even when prose_cutover_at is unset, and setLock must refuse prose unlocks against server Date / receipt timestamps (and missing/malformed Date) even when local client clock is skewed backward.
+  it("enforces mandate_active without prose_cutover_at and guards setLock against local-clock skew using server time", async () => {
+    // 1. mandate_active: true without prose_cutover_at keeps prose lift locked in digest and refuses prose surface unlock.
+    await lock();
+    await surface(["unlock", "auth", "--authorized", HUMAN, "--reason", "prose lift"]);
+    proseCutoverAt = undefined;
+    mandateActive = true;
+    const lockedUnderMandate = await surface(["digest"]);
+    expect(lockedUnderMandate.out).toContain("auth\tABC-9\t0\t0\t0\tlocked\n");
+
+    const postsBefore = posts.length;
+    const refusedUnderMandate = await surface(["unlock", "auth", "--authorized", HUMAN, "--reason", "prose under mandate"]);
+    expect(refusedUnderMandate.code).toBe(3);
+    expect(refusedUnderMandate.err).toContain("slug: surface-lock-unauthorized");
+    expect(refusedUnderMandate.err).toContain("Mandate is active");
+    expect(posts.length).toBe(postsBefore);
+
+    // Direct-root v3 surface:unlock lifts it under mandate_active: true.
+    const ROOT = "01JZ8K3M4N5P6Q7R8S9T0V1W3R";
+    (store[LEDGER] ??= []).push({
+      comment_id: "c-v3-mandate-lift",
+      created_at: at(),
+      marker_version: "v2",
+      payload: {
+        schema: GATE_RECEIPT_SCHEMA_V3,
+        gate: "surface-lock",
+        issue: LEDGER,
+        verdict: "AMENDED",
+        artifact: { _tag: "file", path: "/x", sha256: sha256Hex("x") },
+        actor: "op@example.com",
+        evidence: [{ kind: "text", content: "lifted auth: stamped", sha256: sha256Hex("lifted auth: stamped") }],
+        recorded_at: "2026-11-17T10:00:10.000Z",
+        mandate: {
+          id: ROOT,
+          use_id: "01JZ8K3M4N5P6Q7R8S9T0V1W02",
+          root_id: ROOT,
+          scope: surfaceUnlockScope("auth", LEDGER)!,
+          chain_digest: "A".repeat(43),
+          attestation: "aa.bb.cc",
+        },
+      },
+    });
+    expect((await surface(["digest"])).out).toContain("auth\tABC-9\t0\t0\t0\topen\n");
+
+    // 2. Clock skew attack: lock created BEFORE cutover (08:00Z < 10:00Z), client local clock skewed back to 2020-01-01,
+    //    but HTTP Date server time is 12:00Z (>= 10:00Z) -> setLock MUST refuse with 0 POSTs!
+    mandateActive = false;
+    store[LEDGER] = [
+      {
+        comment_id: "c-early-lock",
+        created_at: "2026-11-17T08:00:00.000Z",
+        marker_version: "v2",
+        payload: {
+          schema: "gate-receipt@v2",
+          gate: "surface-lock",
+          issue: LEDGER,
+          verdict: "PASS",
+          authorized: HUMAN,
+          artifact: { _tag: "file", path: "/x", sha256: sha256Hex("x") },
+          actor: "op@example.com",
+          evidence: [{ kind: "text", content: "locked auth: incident", sha256: sha256Hex("locked auth: incident") }],
+          recorded_at: "2026-11-17T08:00:00.000Z",
+        },
+      },
+    ];
+    proseCutoverAt = "2026-11-17T10:00:00.000Z";
+    responseDate = "Tue, 17 Nov 2026 12:00:00 GMT";
+    const skewedNow = () => new Date("2020-01-01T00:00:00.000Z");
+    const postsBeforeSkew = posts.length;
+    const skewedRefusal = await surface(["unlock", "auth", "--authorized", HUMAN, "--reason", "skewed client"], { now: skewedNow });
+    expect(skewedRefusal.code).toBe(3);
+    expect(skewedRefusal.err).toContain("slug: surface-lock-unauthorized");
+    expect(posts.length).toBe(postsBeforeSkew);
+
+    // 3. Missing Date header or malformed Date header under proseCutoverAt fails closed with 0 POSTs.
+    const stripDateFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const res = await fetch(input, init);
+      const headers = new Headers(res.headers);
+      headers.delete("date");
+      return new Response(await res.arrayBuffer(), { status: res.status, headers });
+    }) as typeof globalThis.fetch;
+    const noDateRefusal = await surface(["unlock", "auth", "--authorized", HUMAN, "--reason", "no date"], { now: skewedNow, fetch: stripDateFetch });
+    expect(noDateRefusal.code).toBe(3);
+    expect(noDateRefusal.err).toContain("slug: surface-lock-unauthorized");
+    expect(noDateRefusal.err).toContain("cannot verify server time");
+    expect(posts.length).toBe(postsBeforeSkew);
+
+    const badDateFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const res = await fetch(input, init);
+      const headers = new Headers(res.headers);
+      headers.set("date", "not-an-http-date");
+      return new Response(await res.arrayBuffer(), { status: res.status, headers });
+    }) as typeof globalThis.fetch;
+    const badDateRefusal = await surface(["unlock", "auth", "--authorized", HUMAN, "--reason", "bad date"], { now: skewedNow, fetch: badDateFetch });
+    expect(badDateRefusal.code).toBe(3);
+    expect(badDateRefusal.err).toContain("slug: surface-lock-unauthorized");
+    expect(posts.length).toBe(postsBeforeSkew);
+
+    // 4. Genuine pre-cutover (server Date 09:00Z, lock 08:00Z, local now 09:00Z all < 10:00Z) allows prose unlock!
+    responseDate = "Tue, 17 Nov 2026 09:00:00 GMT";
+    const preCutoverOk = await surface(["unlock", "auth", "--authorized", HUMAN, "--reason", "legit pre-cutover"], {
+      now: () => new Date("2026-11-17T09:00:00.000Z"),
+    });
+    expect(preCutoverOk.code).toBe(0);
+    expect(posts.length).toBe(postsBeforeSkew + 1);
   });
 });

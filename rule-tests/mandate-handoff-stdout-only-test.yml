@@ -1,5 +1,6 @@
 id: mandate-handoff-stdout-only
 valid:
+  - 'import { emitBearerJson, emitBearerLine } from "./handoff";'
   - 'yield* emitBearerLine(hctx, [minted.mandateHandle]);'
   - 'yield* emitBearerJson(hctx, { handle: minted.mandateHandle });'
   - 'emitBearerLine(hctx, fields);'
@@ -10,3 +11,14 @@ invalid:
   - 'yield* emitBearerJson(ctx, { handle: minted.mandateHandle });'
   - 'emitBearerLine(sink, fields);'
   - 'emitBearerJson({ stdout: (s) => ctx.stderr.write(s) }, record);'
+  - 'import { emitBearerLine as emit } from "./handoff";'
+  - 'import { hctx, emitBearerJson as emit } from "./handoff";'
+  - 'Handoff.emitBearerLine({ stdout: (s) => ctx.stderr.write(s) }, fields);'
+  - 'Handoff["emitBearerJson"](sink, record);'
+  - 'const { emitBearerLine } = Handoff;'
+  - 'const { emitBearerLine: emit } = Handoff;'
+  - 'const emit = emitBearerLine;'
+  - 'run(emitBearerJson);'
+  - 'const printers = { emitBearerLine };'
+  - 'emitBearerLine.call(null, sink, fields);'
+  - 'export { emitBearerLine as line };'

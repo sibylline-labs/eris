@@ -259,9 +259,9 @@ async function originRepo(deps: AskDeps, ctx: VerbContext): Promise<string | und
   return slug !== undefined && GH_REPO.test(slug) ? slug : undefined;
 }
 
-/** The active posture's policy from the org's pulled doctrine; undefined when none is pulled. */
-const activePolicy = fn("AskCli.activePolicy")(function* (ctx: VerbContext, deps: AskDeps, defaults: AskDefaults) {
-  const file = deps.doctrineFile ?? (yield* fromOutcome(yield* Effect.promise(() => defaults.pulled(ctx, { cwd: cwdOf(deps) }))))?.doctrineFile;
+/** The active posture's policy from the doctrine that governs `issue`; undefined when none is pulled. */
+const activePolicy = fn("AskCli.activePolicy")(function* (ctx: VerbContext, deps: AskDeps, defaults: AskDefaults, issue: string) {
+  const file = deps.doctrineFile ?? (yield* fromOutcome(yield* Effect.promise(() => defaults.pulled(ctx, { cwd: cwdOf(deps), issue }))))?.doctrineFile;
   if (file === undefined) return undefined;
   const read = yield* fromOutcome(readDoctrineFile(file));
   if (read === null) return undefined;
@@ -283,7 +283,7 @@ async function runCreate(args: string[], ctx: VerbContext, deps: AskDeps, defaul
     layer,
     handler: (args, hctx) =>
       fn("AskCli.create")(function* () {
-        const effAsk = effectiveAsk(yield* activePolicy(ctx, deps, defaults));
+        const effAsk = effectiveAsk(yield* activePolicy(ctx, deps, defaults, args.binds.issue));
         const canTimeout = args.door === "two-way" && args.recommend !== undefined;
         if (effAsk.two_way_timeout_hours !== null && !canTimeout) {
           const why = args.door === "one-way" ? "one-way asks never time out" : "no --recommend to proceed with";

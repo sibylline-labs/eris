@@ -1,0 +1,753 @@
+{
+ "issues": [
+  {
+   "identifier": "ABC-2474",
+   "title": "core: ratchet oxlint no-unsafe-* and no-unsafe-type-assertion into CI",
+   "url": "https://tracker.example/example/issue/ABC-2474",
+   "state": {
+    "name": "Deprioritised",
+    "type": "unstarted"
+   },
+   "priority": 4,
+   "labels": [
+    {
+     "name": "Core"
+    },
+    {
+     "name": "Tech Debt"
+    }
+   ],
+   "createdAt": "2026-10-20T09:00:00Z",
+   "updatedAt": "2026-10-20T23:00:00Z",
+   "parent": null,
+   "project": {
+    "id": "proj-core-unit",
+    "name": "Core Unit Testing"
+   },
+   "projectMilestone": null,
+   "description": "Off critical path for 10-24 cutover -> v-next backlog.",
+   "relations": [],
+   "inverseRelations": [],
+   "comments": []
+  },
+  {
+   "identifier": "ABC-3345",
+   "title": "web: browser e2e lane for the self-service launch flows",
+   "url": "https://tracker.example/example/issue/ABC-3345",
+   "state": {
+    "name": "Triage",
+    "type": "triage"
+   },
+   "priority": 2,
+   "labels": [
+    {
+     "name": "Feature"
+    }
+   ],
+   "createdAt": "2026-10-31T20:35:42Z",
+   "updatedAt": "2026-10-31T20:35:42Z",
+   "parent": null,
+   "project": {
+    "id": "proj-web-hardeni",
+    "name": "Web Hardening (Nov-13 audit)"
+   },
+   "projectMilestone": null,
+   "description": "",
+   "relations": [],
+   "inverseRelations": [],
+   "comments": []
+  },
+  {
+   "identifier": "ABC-3346",
+   "title": "[Report] e2e floor accepts an API-lane log for a UI change",
+   "url": "https://tracker.example/example/issue/ABC-3346",
+   "state": {
+    "name": "Backlog",
+    "type": "backlog"
+   },
+   "priority": 3,
+   "labels": [
+    {
+     "name": "Report"
+    },
+    {
+     "name": "Improvement"
+    }
+   ],
+   "createdAt": "2026-10-31T21:00:00Z",
+   "updatedAt": "2026-11-06T10:00:00Z",
+   "parent": null,
+   "project": {
+    "id": "proj-tooling",
+    "name": "Tooling"
+   },
+   "projectMilestone": {
+    "name": "v-next backlog",
+    "targetDate": null
+   },
+   "description": "",
+   "relations": [],
+   "inverseRelations": [],
+   "comments": []
+  },
+  {
+   "identifier": "ABC-3900",
+   "title": "autonomy: exit bar",
+   "url": "https://tracker.example/example/issue/ABC-3900",
+   "state": {
+    "name": "Done",
+    "type": "completed"
+   },
+   "priority": 2,
+   "labels": [],
+   "createdAt": "2026-11-01T09:00:00Z",
+   "updatedAt": "2026-11-20T09:00:00Z",
+   "parent": null,
+   "project": {
+    "id": "proj-gated-autono",
+    "name": "Autonomy"
+   },
+   "projectMilestone": null,
+   "description": "",
+   "relations": [],
+   "inverseRelations": [],
+   "comments": []
+  },
+  {
+   "identifier": "ABC-3991",
+   "title": "unlock: an unqualified review bar gate (adversarial-review) passes on --unlock merge",
+   "url": "https://tracker.example/example/issue/ABC-3991",
+   "state": {
+    "name": "Deprioritised",
+    "type": "unstarted"
+   },
+   "priority": 3,
+   "labels": [
+    {
+     "name": "Cli"
+    },
+    {
+     "name": "Bug"
+    }
+   ],
+   "createdAt": "2026-11-11T09:00:00Z",
+   "updatedAt": "2026-11-12T09:00:00Z",
+   "parent": null,
+   "project": {
+    "id": "proj-gated-autono",
+    "name": "Autonomy"
+   },
+   "projectMilestone": {
+    "name": "v-next backlog",
+    "targetDate": null
+   },
+   "description": "Not on exit-bar path.\nrevisit: ABC-3900\n",
+   "relations": [],
+   "inverseRelations": [],
+   "comments": []
+  },
+  {
+   "identifier": "ABC-4960",
+   "title": "apps/web: wave slice ABC-4960",
+   "url": "https://tracker.example/example/issue/ABC-4960",
+   "state": {
+    "name": "Done",
+    "type": "completed"
+   },
+   "priority": 2,
+   "labels": [
+    {
+     "name": "Core"
+    }
+   ],
+   "createdAt": "2026-11-13T16:00:00Z",
+   "updatedAt": "2026-11-17T12:00:00Z",
+   "parent": null,
+   "project": {
+    "id": "proj-web-hardeni",
+    "name": "Web Hardening (Nov-13 audit)"
+   },
+   "projectMilestone": null,
+   "description": "",
+   "relations": [
+    {
+     "type": "blocks",
+     "issue": "ABC-4976"
+    }
+   ],
+   "inverseRelations": [],
+   "comments": []
+  },
+  {
+   "identifier": "ABC-4966",
+   "title": "apps/web: wave slice ABC-4966",
+   "url": "https://tracker.example/example/issue/ABC-4966",
+   "state": {
+    "name": "Done",
+    "type": "completed"
+   },
+   "priority": 2,
+   "labels": [
+    {
+     "name": "Core"
+    }
+   ],
+   "createdAt": "2026-11-13T16:00:00Z",
+   "updatedAt": "2026-11-17T12:00:00Z",
+   "parent": null,
+   "project": {
+    "id": "proj-web-hardeni",
+    "name": "Web Hardening (Nov-13 audit)"
+   },
+   "projectMilestone": null,
+   "description": "",
+   "relations": [
+    {
+     "type": "blocks",
+     "issue": "ABC-4976"
+    }
+   ],
+   "inverseRelations": [],
+   "comments": []
+  },
+  {
+   "identifier": "ABC-4973",
+   "title": "apps/web: wave slice ABC-4973",
+   "url": "https://tracker.example/example/issue/ABC-4973",
+   "state": {
+    "name": "Done",
+    "type": "completed"
+   },
+   "priority": 2,
+   "labels": [
+    {
+     "name": "Core"
+    }
+   ],
+   "createdAt": "2026-11-13T16:00:00Z",
+   "updatedAt": "2026-11-17T12:00:00Z",
+   "parent": null,
+   "project": {
+    "id": "proj-web-hardeni",
+    "name": "Web Hardening (Nov-13 audit)"
+   },
+   "projectMilestone": null,
+   "description": "",
+   "relations": [
+    {
+     "type": "blocks",
+     "issue": "ABC-4976"
+    }
+   ],
+   "inverseRelations": [],
+   "comments": []
+  },
+  {
+   "identifier": "ABC-5240",
+   "title": "[EPIC] Web Hardening W3: performance and structure",
+   "url": "https://tracker.example/example/issue/ABC-5240",
+   "state": {
+    "name": "In Progress",
+    "type": "started"
+   },
+   "priority": 2,
+   "labels": [
+    {
+     "name": "Epic"
+    }
+   ],
+   "createdAt": "2026-11-13T15:00:00Z",
+   "updatedAt": "2026-11-18T16:00:00Z",
+   "parent": null,
+   "project": {
+    "id": "proj-web-hardeni",
+    "name": "Web Hardening (Nov-13 audit)"
+   },
+   "projectMilestone": null,
+   "description": "",
+   "relations": [],
+   "inverseRelations": [],
+   "comments": []
+  },
+  {
+   "identifier": "ABC-4974",
+   "title": "apps/web: W3 slice ABC-4974",
+   "url": "https://tracker.example/example/issue/ABC-4974",
+   "state": {
+    "name": "Done",
+    "type": "completed"
+   },
+   "priority": 3,
+   "labels": [
+    {
+     "name": "Core"
+    }
+   ],
+   "createdAt": "2026-11-13T16:08:00Z",
+   "updatedAt": "2026-11-18T15:00:00Z",
+   "parent": {
+    "identifier": "ABC-5240"
+   },
+   "project": {
+    "id": "proj-web-hardeni",
+    "name": "Web Hardening (Nov-13 audit)"
+   },
+   "projectMilestone": null,
+   "description": "",
+   "relations": [],
+   "inverseRelations": [],
+   "comments": []
+  },
+  {
+   "identifier": "ABC-4975",
+   "title": "apps/web: W3 slice ABC-4975",
+   "url": "https://tracker.example/example/issue/ABC-4975",
+   "state": {
+    "name": "Done",
+    "type": "completed"
+   },
+   "priority": 3,
+   "labels": [
+    {
+     "name": "Core"
+    }
+   ],
+   "createdAt": "2026-11-13T16:08:00Z",
+   "updatedAt": "2026-11-18T15:00:00Z",
+   "parent": {
+    "identifier": "ABC-5240"
+   },
+   "project": {
+    "id": "proj-web-hardeni",
+    "name": "Web Hardening (Nov-13 audit)"
+   },
+   "projectMilestone": null,
+   "description": "",
+   "relations": [],
+   "inverseRelations": [],
+   "comments": []
+  },
+  {
+   "identifier": "ABC-4977",
+   "title": "apps/web: W3 slice ABC-4977",
+   "url": "https://tracker.example/example/issue/ABC-4977",
+   "state": {
+    "name": "Done",
+    "type": "completed"
+   },
+   "priority": 3,
+   "labels": [
+    {
+     "name": "Core"
+    }
+   ],
+   "createdAt": "2026-11-13T16:08:00Z",
+   "updatedAt": "2026-11-18T15:00:00Z",
+   "parent": {
+    "identifier": "ABC-5240"
+   },
+   "project": {
+    "id": "proj-web-hardeni",
+    "name": "Web Hardening (Nov-13 audit)"
+   },
+   "projectMilestone": null,
+   "description": "",
+   "relations": [],
+   "inverseRelations": [],
+   "comments": []
+  },
+  {
+   "identifier": "ABC-4978",
+   "title": "apps/web: W3 slice ABC-4978",
+   "url": "https://tracker.example/example/issue/ABC-4978",
+   "state": {
+    "name": "Done",
+    "type": "completed"
+   },
+   "priority": 3,
+   "labels": [
+    {
+     "name": "Core"
+    }
+   ],
+   "createdAt": "2026-11-13T16:08:00Z",
+   "updatedAt": "2026-11-18T15:00:00Z",
+   "parent": {
+    "identifier": "ABC-5240"
+   },
+   "project": {
+    "id": "proj-web-hardeni",
+    "name": "Web Hardening (Nov-13 audit)"
+   },
+   "projectMilestone": null,
+   "description": "",
+   "relations": [],
+   "inverseRelations": [],
+   "comments": []
+  },
+  {
+   "identifier": "ABC-4976",
+   "title": "apps/web: DOM interaction tests for the forms",
+   "url": "https://tracker.example/example/issue/ABC-4976",
+   "state": {
+    "name": "Todo",
+    "type": "unstarted"
+   },
+   "priority": 3,
+   "labels": [
+    {
+     "name": "Core"
+    },
+    {
+     "name": "Tech Debt"
+    }
+   ],
+   "createdAt": "2026-11-13T16:09:00Z",
+   "updatedAt": "2026-11-18T09:00:00Z",
+   "parent": {
+    "identifier": "ABC-5240"
+   },
+   "project": {
+    "id": "proj-web-hardeni",
+    "name": "Web Hardening (Nov-13 audit)"
+   },
+   "projectMilestone": null,
+   "description": "",
+   "relations": [],
+   "inverseRelations": [
+    {
+     "type": "blocks",
+     "issue": "ABC-4960"
+    },
+    {
+     "type": "blocks",
+     "issue": "ABC-4966"
+    },
+    {
+     "type": "blocks",
+     "issue": "ABC-4973"
+    }
+   ],
+   "comments": []
+  },
+  {
+   "identifier": "ABC-5665",
+   "title": "core lint-brand-flow: cover every contracts brand, not just OrgId",
+   "url": "https://tracker.example/example/issue/ABC-5665",
+   "state": {
+    "name": "Triage",
+    "type": "triage"
+   },
+   "priority": 4,
+   "labels": [
+    {
+     "name": "Core"
+    }
+   ],
+   "createdAt": "2026-11-19T09:00:00Z",
+   "updatedAt": "2026-11-19T09:00:00Z",
+   "parent": null,
+   "project": {
+    "id": "proj-mandate",
+    "name": "Grants"
+   },
+   "projectMilestone": null,
+   "description": "",
+   "relations": [],
+   "inverseRelations": [],
+   "comments": []
+  },
+  {
+   "identifier": "ABC-4771",
+   "title": "cli: gate receipts v2",
+   "url": "https://tracker.example/example/issue/ABC-4771",
+   "state": {
+    "name": "Done",
+    "type": "completed"
+   },
+   "priority": 2,
+   "labels": [],
+   "createdAt": "2026-11-10T09:00:00Z",
+   "updatedAt": "2026-11-20T16:46:00Z",
+   "parent": null,
+   "project": {
+    "id": "proj-core-secu",
+    "name": "Core Security & Hardening"
+   },
+   "projectMilestone": null,
+   "description": "",
+   "relations": [],
+   "inverseRelations": [],
+   "comments": []
+  },
+  {
+   "identifier": "ABC-5486",
+   "title": "core: unlock merge probe",
+   "url": "https://tracker.example/example/issue/ABC-5486",
+   "state": {
+    "name": "Done",
+    "type": "completed"
+   },
+   "priority": 2,
+   "labels": [],
+   "createdAt": "2026-11-18T09:00:00Z",
+   "updatedAt": "2026-11-20T14:43:00Z",
+   "parent": null,
+   "project": {
+    "id": "proj-core-secu",
+    "name": "Core Security & Hardening"
+   },
+   "projectMilestone": null,
+   "description": "",
+   "relations": [],
+   "inverseRelations": [],
+   "comments": []
+  },
+  {
+   "identifier": "ABC-4663",
+   "title": "core surfaces: add ledger issues and audit-surfaces baselines",
+   "url": "https://tracker.example/example/issue/ABC-4663",
+   "state": {
+    "name": "Backlog",
+    "type": "backlog"
+   },
+   "priority": 3,
+   "labels": [
+    {
+     "name": "Core"
+    }
+   ],
+   "createdAt": "2026-11-12T09:00:00Z",
+   "updatedAt": "2026-11-20T12:00:00Z",
+   "parent": null,
+   "project": {
+    "id": "proj-core-secu",
+    "name": "Core Security & Hardening"
+   },
+   "projectMilestone": null,
+   "description": "",
+   "relations": [],
+   "inverseRelations": [
+    {
+     "type": "blocks",
+     "issue": "ABC-5486"
+    },
+    {
+     "type": "blocks",
+     "issue": "ABC-4771"
+    }
+   ],
+   "comments": []
+  },
+  {
+   "identifier": "ABC-5506",
+   "title": "[queue] surface High: ask de-dup key ignores the ask's identity",
+   "url": "https://tracker.example/example/issue/ABC-5506",
+   "state": {
+    "name": "Triage",
+    "type": "triage"
+   },
+   "priority": 0,
+   "labels": [
+    {
+     "name": "Core"
+    },
+    {
+     "name": "Bug"
+    }
+   ],
+   "createdAt": "2026-11-20T18:00:00Z",
+   "updatedAt": "2026-11-20T18:00:00Z",
+   "parent": null,
+   "project": {
+    "id": "proj-operator-ask",
+    "name": "Operator Queue"
+   },
+   "projectMilestone": null,
+   "description": "",
+   "relations": [],
+   "inverseRelations": [],
+   "comments": []
+  },
+  {
+   "identifier": "ABC-9001",
+   "title": "core: lint gate for unsafe casts",
+   "url": "https://tracker.example/example/issue/ABC-9001",
+   "state": {
+    "name": "Todo",
+    "type": "unstarted"
+   },
+   "priority": 2,
+   "labels": [],
+   "createdAt": "2026-11-12T09:00:00Z",
+   "updatedAt": "2026-11-12T09:00:00Z",
+   "parent": null,
+   "project": {
+    "id": "proj-core-secu",
+    "name": "Core Security & Hardening"
+   },
+   "projectMilestone": null,
+   "description": "",
+   "relations": [],
+   "inverseRelations": [
+    {
+     "type": "blocks",
+     "issue": "ABC-4771"
+    },
+    {
+     "type": "blocks",
+     "issue": "ABC-9002"
+    }
+   ],
+   "comments": []
+  },
+  {
+   "identifier": "ABC-9002",
+   "title": "cli: open blocker",
+   "url": "https://tracker.example/example/issue/ABC-9002",
+   "state": {
+    "name": "In Progress",
+    "type": "started"
+   },
+   "priority": 2,
+   "labels": [],
+   "createdAt": "2026-11-12T09:00:00Z",
+   "updatedAt": "2026-11-28T09:00:00Z",
+   "parent": null,
+   "project": {
+    "id": "proj-core-secu",
+    "name": "Core Security & Hardening"
+   },
+   "projectMilestone": null,
+   "description": "",
+   "relations": [],
+   "inverseRelations": [],
+   "comments": []
+  },
+  {
+   "identifier": "ABC-9003",
+   "title": "core: ratchet ast-grep rules",
+   "url": "https://tracker.example/example/issue/ABC-9003",
+   "state": {
+    "name": "Deprioritised",
+    "type": "unstarted"
+   },
+   "priority": 2,
+   "labels": [],
+   "createdAt": "2026-10-20T09:00:00Z",
+   "updatedAt": "2026-10-20T09:00:00Z",
+   "parent": null,
+   "project": {
+    "id": "proj-core-unit",
+    "name": "Core Unit Testing"
+   },
+   "projectMilestone": null,
+   "description": "revisit: 2027-01-15",
+   "relations": [],
+   "inverseRelations": [],
+   "comments": []
+  },
+  {
+   "identifier": "ABC-9004",
+   "title": "Brand colours on the landing page",
+   "url": "https://tracker.example/example/issue/ABC-9004",
+   "state": {
+    "name": "Deprioritised",
+    "type": "unstarted"
+   },
+   "priority": 4,
+   "labels": [],
+   "createdAt": "2026-10-20T09:00:00Z",
+   "updatedAt": "2026-10-20T09:00:00Z",
+   "parent": null,
+   "project": {
+    "id": "proj-core-unit",
+    "name": "Core Unit Testing"
+   },
+   "projectMilestone": null,
+   "description": "",
+   "relations": [],
+   "inverseRelations": [],
+   "comments": []
+  },
+  {
+   "identifier": "ABC-9005",
+   "title": "web: e2e lane for billing (absorbed)",
+   "url": "https://tracker.example/example/issue/ABC-9005",
+   "state": {
+    "name": "Triage",
+    "type": "triage"
+   },
+   "priority": 2,
+   "labels": [],
+   "createdAt": "2026-10-31T09:00:00Z",
+   "updatedAt": "2026-10-31T09:00:00Z",
+   "parent": null,
+   "project": {
+    "id": "proj-web-hardeni",
+    "name": "Web Hardening (Nov-13 audit)"
+   },
+   "projectMilestone": null,
+   "description": "",
+   "relations": [
+    {
+     "type": "related",
+     "issue": "ABC-4960"
+    }
+   ],
+   "inverseRelations": [],
+   "comments": []
+  },
+  {
+   "identifier": "ABC-9006",
+   "title": "core: test harness for sealed seams",
+   "url": "https://tracker.example/example/issue/ABC-9006",
+   "state": {
+    "name": "Todo",
+    "type": "unstarted"
+   },
+   "priority": 2,
+   "labels": [],
+   "createdAt": "2026-11-12T09:00:00Z",
+   "updatedAt": "2026-11-12T09:00:00Z",
+   "parent": null,
+   "project": {
+    "id": "proj-core-secu",
+    "name": "Core Security & Hardening"
+   },
+   "projectMilestone": null,
+   "description": "",
+   "relations": [],
+   "inverseRelations": [
+    {
+     "type": "blocks",
+     "issue": "ABC-9999"
+    }
+   ],
+   "comments": []
+  },
+  {
+   "identifier": "ABC-9007",
+   "title": "core: e2e lane retired",
+   "url": "https://tracker.example/example/issue/ABC-9007",
+   "state": {
+    "name": "Done",
+    "type": "completed"
+   },
+   "priority": 4,
+   "labels": [],
+   "createdAt": "2026-10-01T09:00:00Z",
+   "updatedAt": "2026-10-01T09:00:00Z",
+   "parent": null,
+   "project": {
+    "id": "proj-core-secu",
+    "name": "Core Security & Hardening"
+   },
+   "projectMilestone": null,
+   "description": "",
+   "relations": [],
+   "inverseRelations": [],
+   "comments": []
+  }
+ ]
+}

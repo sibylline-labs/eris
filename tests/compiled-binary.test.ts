@@ -8,7 +8,7 @@
 import { afterEach, beforeEach, describe, expect, it, setDefaultTimeout } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { binaryOnly, expectFailBlock, installRoot, type Sandbox, sandbox } from "./helpers/blackbox";
+import { binaryOnly, expectFailBlock, expectJsonFailure, installRoot, type Sandbox, sandbox } from "./helpers/blackbox";
 
 setDefaultTimeout(60_000);
 
@@ -86,7 +86,7 @@ describe.skipIf(binaryOnly("a compiled binary's own startup and refusals"))("a c
     /** When a binary honours the shim's private variable, a stray value in the caller's environment points its docs at a directory that is not its asset home, so a failure block's local docs: line names a file that does not exist — observed at that line. */
     const stray = join(sb.dir, "nonexistent");
     const r = await sb.run(REFUSED, { env: { _ERIS_SHIM_DIR: stray } });
-    expectFailBlock(r, "output-json-unsupported");
+    expectJsonFailure(r, "output-json-unsupported");
     expect(r.stderr).toContain(`docs: ${installRoot()}/docs/OUTPUT-CONTRACT.md#3-machine-surfaces\n`);
     expect(existsSync(join(installRoot(), "docs/OUTPUT-CONTRACT.md"))).toBe(true);
     expect(r.stderr).not.toContain(stray);
@@ -142,11 +142,11 @@ describe.skipIf(binaryOnly("a compiled binary's own startup and refusals"))("a c
     });
 
     it.skipIf(isRoot && byMode)("a refusal printed on a help path names no unwritten docs file", async () => {
-      /** When the help path adopts the unwritten home, any other block's local docs: line names a file under a directory that was never written — observed at the json refusal's first docs line. */
+      /** When the help path adopts the unwritten home, any other block's local docs: line names a file under a directory that was never written — observed at the refusal's first docs line. */
       // A help token on a word that names no command is still refused (a known verb's `--help` under json is its help document).
-      const r = await sb.run(["--output", "json", "completion", "no-such-shell", "--help"], { env: { ERIS_CACHE_DIR: cache } });
-      expectFailBlock(r, "output-json-unsupported");
-      expect(r.stderr).toContain("\ndocs: docs/OUTPUT-CONTRACT.md#3-machine-surfaces\n");
+      const r = await sb.run(["--output", "json", "yak", "no-such-verb", "--help"], { env: { ERIS_CACHE_DIR: cache } });
+      expectJsonFailure(r, "yak-unknown-verb");
+      expect(r.stderr).toContain("\ndocs: docs/ERRORS.md#yak-unknown-verb\n");
       expect(r.stderr).not.toContain(cache);
     });
   });

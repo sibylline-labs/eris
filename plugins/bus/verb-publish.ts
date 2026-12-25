@@ -112,6 +112,13 @@ export interface PublishOut {
   readonly stdout: (text: string) => void;
 }
 
+/**
+ * Publish one channel message.
+ *
+ * @pragma:calls
+ *   calls: srn:entrypoint:olympus-gateway/bus
+ *   gated_by: srn:contract:olympus/object/token
+ */
 export const publishChannel = fn("BusCli.publish")(function* (ctx: PublishCtx, out: PublishOut, msg: ChannelPublish) {
   const screened = screenPublish({
     channel: BUS_CHANNEL_SCHEMA,
@@ -150,4 +157,5 @@ export const publishChannel = fn("BusCli.publish")(function* (ctx: PublishCtx, o
     warn(c_seq === 0 ? `publish ${id} was already taken (a repeat id): delivered to no session again` : `publish ${id} reached no live session for ${msg.to}`, ctx.stderr);
   }
   out.stdout(out.isJson ? `${JSON.stringify({ id, c_seq, delivered })}\n` : `${c_seq}\t${delivered}\n`);
+  return { c_seq, delivered };
 });

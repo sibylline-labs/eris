@@ -7,7 +7,9 @@
 
 import * as Schema from "effect/Schema";
 import * as Explains from "./explains";
+import { ReviewPolicy, RoutingPolicy } from "./routing-schema";
 import { GateSignoffPolicy } from "./signoff";
+import { TpmPolicy } from "./tpm-policy";
 
 export * from "./signoff";
 
@@ -136,7 +138,7 @@ export const GATE_REMEDIATE_DEFAULTS = {
 const ProfileDefault = Schema.String.annotate(Explains.profileDefaultExplained).check(Schema.isPattern(KEBAB));
 const EscalateOn = Schema.Array(GateEscalation).annotate(Explains.escalateOnExplained);
 const Close = keyedRecord(KEBAB, GateCloseMode, "kebab-case close stage names", Explains.closeExplained);
-const Ceilings = doorRungs(Explains.ceilingsExplained);
+export const GateCeilings = doorRungs(Explains.ceilingsExplained);
 
 /** The door-class ladder's `classes:` map: the same rungs and caps as `ceilings`, its own explanation. */
 export const GateLadderClasses = doorRungs(Explains.ladderClassesExplained);
@@ -156,9 +158,12 @@ export const GateDoctrinePolicy = Schema.Struct({
   gates: Schema.optionalKey(Gates),
   signoff: Schema.optionalKey(GateSignoffPolicy),
   close: Schema.optionalKey(Close),
-  ceilings: Schema.optionalKey(Ceilings),
+  ceilings: Schema.optionalKey(GateCeilings),
   lifts: Schema.optionalKey(GateDoorLifts),
   remediate: Schema.optionalKey(GateRemediate),
+  routing: Schema.optionalKey(RoutingPolicy),
+  review: Schema.optionalKey(ReviewPolicy),
+  tpm: Schema.optionalKey(TpmPolicy),
   user_impact: Schema.optionalKey(UserImpact),
 }).annotate(Explains.policyDescribed);
 export type GateDoctrinePolicy = typeof GateDoctrinePolicy.Type;

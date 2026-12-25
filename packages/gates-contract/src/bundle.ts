@@ -7,7 +7,13 @@
  *  - Every posture's `policy` is a `GateDoctrinePolicy`, so decoding a bundle enforces the floor.
  *  - `active` names a posture; every `profile_default` names a profile; every posture's effective
  *    remediation loop names a loop; the loops total at most `GATES_LOOPS_MAX_BYTES` UTF-8 bytes.
+ *  - A `layer` override holds the same floor and cross-references as the postures it layers over. What a
+ *    `complete` override or the org's floor (`mandated`) makes of the default is the gateway's to judge on
+ *    a save and to compute on a read: this package resolves no scope (client.ts names the ones that may
+ *    govern, `governingScopes`).
  *  - `bundle_sha` is taken over the decoded values, so keys a lax decode dropped never reach it.
+ *  - Bundles and settings have versions: a stated `bundle_version` or `settings_version` only picks the
+ *    wording of a refusal; a value is accepted by a strict decode and a bundle by its recomputed `bundle_sha`.
  *  - `renderBundle` is a byte contract: every eris build writes the same files for the same bundle,
  *    so builds on one machine share one tree. `bundleFromFiles` reads those files back to the
  *    bundle they were rendered from.
@@ -17,8 +23,10 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import type * as SchemaIssue from "effect/SchemaIssue";
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
+import { decodeResult, decodeResultStrict } from "./decode";
 import { effectiveRemediate, GateDoctrinePolicy } from "./doctrine";
 import { readBundleSections } from "./file";
+import { GatesMandatedFloor } from "./mandated";
 import { GateProfiles } from "./profile";
 
 /** The policy surface's version. */
@@ -46,28 +54,95 @@ export type GatesPosture = typeof GatesPosture.Type;
 const utf8 = new TextEncoder();
 const loopBytes = (loops: Readonly<Record<string, string>>): number => Object.values(loops).reduce((n, body) => n + utf8.encode(body).length, 0);
 
+const PostureSlug = kebab("a kebab-case posture slug");
+const Postures = kebabKeys(GatesPosture, "kebab-case posture slugs");
+const Loops = kebabKeys(Schema.String, "kebab-case loop slugs");
+
+/**
+ * One scope's override. `complete` runs in place of the org default: what it sets replaces the org's.
+ * `layer` puts a partial `policy` over every posture and merges `profiles` by name. An absent `mode`
+ * reads as `isLayer` does.
+ */
+export const GatesScopeOverride = Schema.Struct({
+  /** Display text; the key holds the identity. */
+  label: Schema.optionalKey(Schema.String),
+  mode: Schema.optionalKey(Schema.Literals(["complete", "layer"])),
+  active: Schema.optionalKey(PostureSlug),
+  postures: Schema.optionalKey(Postures),
+  policy: Schema.optionalKey(GateDoctrinePolicy),
+  profiles: Schema.optionalKey(GateProfiles),
+  loops: Schema.optionalKey(Loops),
+}).check(
+  Schema.makeFilter((o) => o.mode !== "layer" || (o.active === undefined && o.postures === undefined && o.loops === undefined), {
+    expected: "mode: complete on an override that sets active, postures or loops",
+  }),
+);
+export type GatesScopeOverride = typeof GatesScopeOverride.Type;
+
+const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
+/** `repo:<owner/name>` or `linear:<team|project>:<uuid>` in lowercase, or `srn:<prefix>:<locator>`. */
+const SCOPE_KEY = new RegExp(`^(repo:[a-z0-9](?:[a-z0-9-]{0,38})/[a-z0-9._-]{1,100}|srn:[a-z_]+:\\S+|linear:(?:team|project):${UUID})$`);
+
+/** Whether an override layers over the org default; any other replaces it. */
+const isLayer = (key: string, o: GatesScopeOverride): boolean =>
+  o.mode === undefined ? !key.startsWith("linear:") && o.active === undefined && o.postures === undefined && o.loops === undefined : o.mode === "layer";
+
+const GatesOverrides = Schema.Record(Schema.String, GatesScopeOverride).check(
+  Schema.makeFilter((r) => Object.keys(r).every((k) => SCOPE_KEY.test(k)), {
+    expected: "scope keys: repo:<owner/name>, linear:team:<uuid> or linear:project:<uuid> in lowercase, or srn:<prefix>:<locator>",
+  }),
+);
+
+const MERGED_FIELDS = ["gates", "signoff", "close", "ceilings", "lifts", "user_impact"] as const;
+
+/** `layer` over `base`: map-valued fields and `signoff` merge per key, every other field replaces. */
+function layerPolicy(base: GateDoctrinePolicy, layer: GateDoctrinePolicy | undefined): GateDoctrinePolicy {
+  if (layer === undefined) return base;
+  const out: Record<string, unknown> = { ...base, ...layer };
+  for (const field of MERGED_FIELDS) {
+    if (base[field] !== undefined && layer[field] !== undefined) out[field] = { ...base[field], ...layer[field] };
+  }
+  return out as GateDoctrinePolicy;
+}
+
+type Layered = {
+  readonly postures: Readonly<Record<string, GatesPosture>>;
+  readonly profiles: GateProfiles;
+  readonly loops: Readonly<Record<string, string>>;
+  readonly overrides?: Readonly<Record<string, GatesScopeOverride>>;
+};
+
+/** Whether `holds` for every posture's policy, as the org default and under each `layer` override. */
+const everyPolicy = (b: Layered, holds: (policy: GateDoctrinePolicy, profiles: GateProfiles) => boolean): boolean =>
+  [{}, ...Object.entries(b.overrides ?? {}).flatMap(([key, o]) => (isLayer(key, o) ? [o] : []))].every((o: GatesScopeOverride) =>
+    Object.values(b.postures).every((p) => holds(layerPolicy(p.policy, o.policy), { ...b.profiles, ...o.profiles })),
+  );
+
 /** The org's versioned policy bundle. */
 export const GatesOrgBundle = Schema.Struct({
-  active: kebab("a kebab-case posture slug"),
-  postures: kebabKeys(GatesPosture, "kebab-case posture slugs"),
+  active: PostureSlug,
+  postures: Postures,
   profiles: GateProfiles,
-  loops: kebabKeys(Schema.String, "kebab-case loop slugs"),
+  loops: Loops,
+  overrides: Schema.optionalKey(GatesOverrides),
+  mandated: Schema.optionalKey(GatesMandatedFloor),
 }).check(
   Schema.makeFilter((b) => Object.hasOwn(b.postures, b.active), { expected: "an active posture that the postures map holds" }),
-  Schema.makeFilter((b) => Object.values(b.postures).every((p) => p.policy.profile_default === undefined || Object.hasOwn(b.profiles, p.policy.profile_default)), {
+  Schema.makeFilter((b) => everyPolicy(b, (policy, profiles) => policy.profile_default === undefined || Object.hasOwn(profiles, policy.profile_default)), {
     expected: "every posture's profile_default naming a profile in profiles",
   }),
   Schema.makeFilter(
     (b) =>
-      Object.values(b.postures).every((p) => {
-        const r = effectiveRemediate(p.policy);
+      everyPolicy(b, (policy) => {
+        const r = effectiveRemediate(policy);
         return r === undefined || Object.hasOwn(b.loops, r.loop);
       }),
     { expected: "every posture's remediation loop naming a loop in loops" },
   ),
-  Schema.makeFilter((b) => loopBytes(b.loops) <= GATES_LOOPS_MAX_BYTES, { expected: `loops totalling at most ${GATES_LOOPS_MAX_BYTES} UTF-8 bytes` }),
+  Schema.makeFilter((b) => [b, ...Object.values(b.overrides ?? {})].reduce((n, s) => n + loopBytes(s.loops ?? {}), 0) <= GATES_LOOPS_MAX_BYTES, { expected: `loops totalling at most ${GATES_LOOPS_MAX_BYTES} UTF-8 bytes` }),
 );
 export type GatesOrgBundle = typeof GatesOrgBundle.Type;
+
 
 const GITHUB_REPO = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/;
 const GITHUB_LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})(\[bot\])?$/;
@@ -85,12 +160,17 @@ export const GATES_APPROVAL_TTL_MIN_S = 60;
 export const GATES_APPROVAL_TTL_MAX_S = 3600;
 export const GATES_APPROVAL_TTL_DEFAULT_S = 300;
 
-/** The org's Gates settings. */
-export const GatesSettings = Schema.Struct({
+const PositiveInt = Schema.Number.check(Schema.makeFilter((n) => Number.isSafeInteger(n) && n > 0, { expected: "a positive integer" }));
+
+const SettingsV1 = Schema.Struct({
   skills_repo: Schema.optionalKey(Schema.String.check(Schema.isPattern(GITHUB_REPO, { expected: "owner/repo" }))),
   staleness: Schema.Literals(["soft", "hard"]),
   ci: GatesCiSettings,
-  spend_cap_calls: Schema.optionalKey(Schema.Number.check(Schema.makeFilter((n) => Number.isSafeInteger(n) && n > 0, { expected: "a positive integer" }))),
+  spend_cap_calls: Schema.optionalKey(PositiveInt),
+});
+
+const SettingsV2 = Schema.Struct({
+  ...SettingsV1.fields,
   approval_ttl_seconds: Schema.optionalKey(
     Schema.Number.check(
       Schema.makeFilter(
@@ -100,23 +180,115 @@ export const GatesSettings = Schema.Struct({
     ),
   ),
 });
+
+/** The org's Gates settings: the newest shape. */
+export const GatesSettings = SettingsV2;
 export type GatesSettings = typeof GatesSettings.Type;
 
-/** `GET /v1/gates/policy`. */
-export const GatesPolicyReply = Schema.Struct({
-  contract: Schema.Literal(GATES_POLICY_CONTRACT_VERSION),
-  bundle: GatesOrgBundle,
-  bundle_sha: GatesBundleSha,
-});
+export interface GatesSettingsShape {
+  readonly version: number;
+  readonly schema: Schema.Decoder<Partial<GatesSettings>>;
+  /** The first published eris that reads this version, or null while none does. */
+  readonly min_eris: string | null;
+}
+
+/** Every settings shape, oldest first. The last one is `GatesSettings`. */
+export const GATES_SETTINGS_VERSIONS: readonly [GatesSettingsShape, ...GatesSettingsShape[]] = [
+  { version: 1, schema: SettingsV1, min_eris: "0.3.21" },
+  { version: 2, schema: GatesSettings, min_eris: "0.5.0" },
+];
+
+/** The newest settings version this build reads. */
+export const GATES_SETTINGS_VERSION: number = GATES_SETTINGS_VERSIONS.length;
+
+/** The refusal code a Gates server answers a policy save with when the stored settings are ahead of it. */
+export const GATES_SETTINGS_VERSION_UNSUPPORTED = "settings_version_unsupported" as const;
+
+const shapeOf = (settings: unknown): GatesSettingsShape | undefined => GATES_SETTINGS_VERSIONS.find(({ schema }) => decodeResultStrict(schema, settings)._tag === "Success");
+
+/** The lowest version whose shape holds every key `settings` sets. */
+export const gatesSettingsVersionOf = (settings: GatesSettings): number => shapeOf(settings)?.version ?? GATES_SETTINGS_VERSION;
+
+/** The fields a settings reply carries beside `settings`: the version it needs, and the eris that reads it when one is published. */
+export function gatesSettingsNeeds(settings: GatesSettings): { readonly settings_version: number; readonly min_eris?: string } {
+  const settings_version = gatesSettingsVersionOf(settings);
+  const min_eris = GATES_SETTINGS_VERSIONS[settings_version - 1]?.min_eris;
+  return { settings_version, ...(min_eris == null ? {} : { min_eris }) };
+}
+
+export type OpenedGatesSettings =
+  /** Every key is known. A client still checks `bundle_sha` over `settings`. */
+  | { readonly _tag: "current"; readonly settings: GatesSettings }
+  /** The value needs a newer build. `known` is the part this build reads: never hash it, save it, or treat it as the org's whole settings. */
+  | { readonly _tag: "ahead"; readonly needs: number; readonly supports: number; readonly known: GatesSettings }
+  | { readonly _tag: "invalid" };
+
+/** Read `raw` settings from a reply, with the `settings_version` stated beside them. */
+export function openGatesSettings(raw: unknown, stated?: number | null): OpenedGatesSettings {
+  const whole = decodeResultStrict(GatesSettings, raw);
+  if (whole._tag === "Success") return { _tag: "current", settings: whole.success };
+  if (stated == null || !Number.isSafeInteger(stated) || stated <= GATES_SETTINGS_VERSION) return { _tag: "invalid" };
+  const known = decodeResult(GatesSettings, raw);
+  if (known._tag !== "Success") return { _tag: "invalid" };
+  return { _tag: "ahead", needs: stated, supports: GATES_SETTINGS_VERSION, known: known.success };
+}
+
+const SemVer = Schema.String.check(Schema.isPattern(/^\d{1,9}\.\d{1,9}\.\d{1,9}$/, { expected: "MAJOR.MINOR.PATCH" }));
+
+const policyReply = <S extends Schema.Top>(bundle: S) =>
+  Schema.Struct({
+    contract: Schema.Literal(GATES_POLICY_CONTRACT_VERSION),
+    bundle,
+    /** The bundle version the reply needs (`gatesBundleNeeds`). Absent from a server that predates it. */
+    bundle_version: Schema.optionalKey(PositiveInt),
+    /** The first published eris that reads `bundle_version`. Absent while none does. */
+    min_eris: Schema.optionalKey(SemVer),
+    bundle_sha: GatesBundleSha,
+  });
+
+/** `GET /v1/gates/policy`, as a server sends it. */
+export const GatesPolicyReply = policyReply(GatesOrgBundle);
 export type GatesPolicyReply = typeof GatesPolicyReply.Type;
 
-/** `GET /v1/gates/settings`. */
-export const GatesSettingsReply = Schema.Struct({
+/** `GET /v1/gates/policy`, as a client reads it: `bundle` stays undecoded until `openGatesOrgBundle` has judged it. */
+export const GatesPolicyWireReply = policyReply(Schema.Unknown);
+export type GatesPolicyWireReply = typeof GatesPolicyWireReply.Type;
+
+/** `GET /v1/gates/policy/resolve`: the bundle with one scope's override and the org's floor applied, decoded by the caller. */
+export const GatesResolveReply = Schema.Struct({
   contract: Schema.Literal(GATES_POLICY_CONTRACT_VERSION),
-  settings: GatesSettings,
+  bundle: Schema.Unknown,
   bundle_sha: GatesBundleSha,
+  resolution: Schema.Struct({
+    /** The scope key whose override won, or `org`. */
+    matched_scope: Schema.String,
+    mode: Schema.optionalKey(Schema.Literals(["complete", "layer"])),
+    active_posture: Schema.String,
+    candidates_checked: Schema.Array(Schema.String),
+    /** The dials the org's floor holds, as paths (`gates.plan-review`). */
+    clamped_fields: Schema.Array(Schema.String),
+  }),
 });
+export type GatesResolveReply = typeof GatesResolveReply.Type;
+
+const settingsReply = <S extends Schema.Top>(settings: S) =>
+  Schema.Struct({
+    contract: Schema.Literal(GATES_POLICY_CONTRACT_VERSION),
+    settings,
+    /** The settings version the reply needs (`gatesSettingsNeeds`). Absent from a server that predates it. */
+    settings_version: Schema.optionalKey(PositiveInt),
+    /** The first published eris that reads `settings_version`. Absent while none does. */
+    min_eris: Schema.optionalKey(SemVer),
+    bundle_sha: GatesBundleSha,
+  });
+
+/** `GET /v1/gates/settings`, as a server sends it. */
+export const GatesSettingsReply = settingsReply(GatesSettings);
 export type GatesSettingsReply = typeof GatesSettingsReply.Type;
+
+/** `GET /v1/gates/settings`, as a client reads it: `settings` stays undecoded until `openGatesSettings` has judged it. */
+export const GatesSettingsWireReply = settingsReply(Schema.Unknown);
+export type GatesSettingsWireReply = typeof GatesSettingsWireReply.Type;
 
 /** Deterministic JSON: object keys sorted, `undefined` members dropped, `undefined` array slots as `null`. */
 export function canonicalJson(value: unknown): string {
@@ -151,7 +323,7 @@ function keyedChanges(label: string, edited: string, from: Readonly<Record<strin
 
 /**
  * The parts of `base` that `next` changes, in bundle order: `active`, `posture <slug> added|removed|changed`,
- * `profiles`, `loop <slug> added|removed|edited`. Key order is not a change; equal bundles answer `[]`.
+ * `profiles`, `loop <slug> added|removed|edited`, `override <scope> added|removed|changed`, `mandated`. Key order is not a change; equal bundles answer `[]`.
  */
 export function bundleChanges(base: GatesOrgBundle, next: GatesOrgBundle): string[] {
   return [
@@ -159,12 +331,21 @@ export function bundleChanges(base: GatesOrgBundle, next: GatesOrgBundle): strin
     ...keyedChanges("posture", "changed", base.postures, next.postures),
     ...(canonicalJson(base.profiles) === canonicalJson(next.profiles) ? [] : ["profiles"]),
     ...keyedChanges("loop", "edited", base.loops, next.loops),
+    ...keyedChanges("override", "changed", base.overrides ?? {}, next.overrides ?? {}),
+    ...(canonicalJson(base.mandated ?? null) === canonicalJson(next.mandated ?? null) ? [] : ["mandated"]),
   ];
 }
 
 export const BUNDLE_DOCTRINE_FILE = "doctrine.md";
 export const BUNDLE_PROFILES_FILE = "profiles.yaml";
 export const BUNDLE_LOOPS_DIR = "loops";
+/** Written only when the bundle carries `overrides`; an empty map still hashes, so it is kept. */
+export const BUNDLE_OVERRIDES_FILE = "overrides.yaml";
+/** Written only when the bundle carries `mandated`, as `overrides.yaml` is. */
+export const BUNDLE_MANDATED_FILE = "mandated.yaml";
+const OPTIONAL_FILES = { overrides: BUNDLE_OVERRIDES_FILE, mandated: BUNDLE_MANDATED_FILE } as const;
+/** The files a bundle renders to, as a refusal lists them. */
+export const BUNDLE_FILES_TEXT = "doctrine.md, profiles.yaml, overrides.yaml, mandated.yaml, loops/<slug>.md";
 
 /** The files a bundle is written as, by path relative to the tree. */
 export function renderBundle(bundle: GatesOrgBundle): Record<string, string> {
@@ -173,13 +354,14 @@ export function renderBundle(bundle: GatesOrgBundle): Record<string, string> {
     doc.push(`## ${slug}`, p.name, ...p.bullets.map((b) => `- ${b}`), "", "```yaml", stringifyYaml({ policy: p.policy }).trimEnd(), "```", "");
   }
   const files: Record<string, string> = { [BUNDLE_DOCTRINE_FILE]: doc.join("\n"), [BUNDLE_PROFILES_FILE]: stringifyYaml(bundle.profiles) };
+  for (const key of ["overrides", "mandated"] as const) if (bundle[key] !== undefined) files[OPTIONAL_FILES[key]] = stringifyYaml(bundle[key]);
   for (const [slug, body] of Object.entries(bundle.loops)) files[`${BUNDLE_LOOPS_DIR}/${slug}.md`] = body;
   return files;
 }
 
-/** Whether `rel` is a path a bundle renders to: doctrine.md, profiles.yaml or loops/<slug>.md. */
+/** Whether `rel` is a path a bundle renders to (`BUNDLE_FILES_TEXT`). */
 export function isBundleFile(rel: string): boolean {
-  return rel === BUNDLE_DOCTRINE_FILE || rel === BUNDLE_PROFILES_FILE || (rel.startsWith(`${BUNDLE_LOOPS_DIR}/`) && rel.endsWith(".md") && rel.length > BUNDLE_LOOPS_DIR.length + 4);
+  return rel === BUNDLE_DOCTRINE_FILE || rel === BUNDLE_PROFILES_FILE || rel === BUNDLE_OVERRIDES_FILE || rel === BUNDLE_MANDATED_FILE || (rel.startsWith(`${BUNDLE_LOOPS_DIR}/`) && rel.endsWith(".md") && rel.length > BUNDLE_LOOPS_DIR.length + 4);
 }
 
 const MAX_KEY_SEGMENT = 64;
@@ -217,6 +399,10 @@ function formatUnexpectedKeyPath(path: readonly string[]): string {
   if (path[0] === "profiles" && path[1] !== undefined && path.length > 2) {
     return `${BUNDLE_PROFILES_FILE}: ${safeKeySegment(path[1])}.${path.slice(2).map(safeKeySegment).join(".")}`;
   }
+  if (path[0] === "overrides" && path[1] !== undefined && path.length > 2) {
+    return `${BUNDLE_OVERRIDES_FILE}: ${safeKeySegment(path[1])}: ${path.slice(2).map(safeKeySegment).join(".")}`;
+  }
+  if (path[0] === "mandated" && path.length > 1) return `${BUNDLE_MANDATED_FILE}: ${path.slice(1).map(safeKeySegment).join(".")}`;
   return path.map(safeKeySegment).join(".");
 }
 
@@ -224,7 +410,7 @@ const strictBundleDecoder = Schema.decodeUnknownResult(GatesOrgBundle, { errors:
 
 /**
  * Decode an operator-edited bundle strictly, refusing any undeclared object key in `doctrine.md`
- * posture `policy:` blocks or `profiles.yaml` profile structs (plus any `extraKeys` from a fence
+ * posture `policy:` blocks, `overrides.yaml`, `mandated.yaml` or `profiles.yaml` profile structs (plus any `extraKeys` from a fence
  * root), returning each refused key path without echoing values.
  */
 export function decodeOrgBundleStrict(
@@ -253,11 +439,21 @@ export function bundleFromFiles(files: Readonly<Record<string, string>>): { read
   } catch {
     return { bad: `${BUNDLE_PROFILES_FILE} is not YAML` };
   }
+  const optional: { overrides?: unknown; mandated?: unknown } = {};
+  for (const key of ["overrides", "mandated"] as const) {
+    const text = files[OPTIONAL_FILES[key]];
+    if (text === undefined) continue;
+    try {
+      optional[key] = parseYaml(text) as unknown;
+    } catch {
+      return { bad: `${OPTIONAL_FILES[key]} is not YAML` };
+    }
+  }
   const loops: Record<string, string> = {};
   for (const [rel, body] of Object.entries(files)) {
     if (rel.startsWith(`${BUNDLE_LOOPS_DIR}/`) && rel.endsWith(".md")) loops[rel.slice(BUNDLE_LOOPS_DIR.length + 1, -3)] = body;
   }
   const extraKeys = read.postures.flatMap((p) => p.extraKeys.map((k) => `${BUNDLE_DOCTRINE_FILE}: ${safeKeySegment(p.slug)}: ${safeKeySegment(k)}`));
   const postures = Object.fromEntries(read.postures.map((p) => [p.slug, { name: p.name, bullets: p.bullets, policy: p.policy }]));
-  return { value: { active: read.active, postures, profiles, loops }, extraKeys };
+  return { value: { active: read.active, postures, profiles, loops, ...optional }, extraKeys };
 }

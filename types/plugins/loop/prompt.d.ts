@@ -1,0 +1,48 @@
+/**
+ * prompt.ts — the prompt a loop session starts from: a generic header every loop reads its contract
+ * from, then the org's loop body (docs/LOOP.md#the-prompt). A house rule (how to comment, which CI
+ * runners, what a PR body cites) belongs in the org's loop body, never in this header.
+ *
+ * Header order: `Loop <slug> · target issue <ISSUE>`, then `Yak:`, `Report to:`, `Caller:`, `Model:`,
+ * `Repo:` (when `repo.session_root` starts the session outside the repo), `Stack on:` (`--stack-on`), `Context:`, `Profile:` (when derived from issue receipts and doctrine), `Claim:` (each when given), then the `Hand-back:` line, the lines a build supplies
+ * (`LoopDefaults.promptLines`, none in this build), a blank line, and the body. The build's lines come
+ * after the `Hand-back:` line, so the generic contract reads the same whatever a build adds, and they
+ * count toward the prompt's cap.
+ */
+import { type StackOn } from "./stack";
+/** The header line that hands a loop its own claim id, the value its hand-back releases. */
+export declare const claimLine: (issue: string, claimId: string) => string;
+/** `eris loop hand-back`'s arguments for this loop: `<ISSUE>[ --claim <id>][ --report-to <KEY>]`. */
+export declare const handBackArgs: (issue: string, claimId?: string, reportTo?: string) => string;
+/** The line that tells a loop how to post its hand-back. */
+export declare const handBackLine: (args: string, issue: string) => string;
+export interface ComposePromptInput {
+    readonly slug: string;
+    readonly issue: string;
+    readonly body: string;
+    readonly context?: string | undefined;
+    /** The derived effective work profile (without the leading `Profile: ` prefix), when computed from issue receipts and doctrine. */
+    readonly profile?: string | undefined;
+    readonly yak?: string | undefined;
+    readonly reportTo?: string | undefined;
+    readonly caller?: string | undefined;
+    readonly model?: string | undefined;
+    readonly claimId?: string | undefined;
+    /** The target repo, given only when the session starts elsewhere (`root`, from `repo.session_root`). */
+    readonly repo?: string | undefined;
+    readonly root?: string | undefined;
+    /** The open PR the loop stacks on (`--stack-on`). */
+    readonly stackOn?: StackOn | undefined;
+}
+/** The loop's prompt, with `extra` (a build's lines) after the `Hand-back:` line; over `BODY_MAX_BYTES` (one argv word) it is refused with `loop-usage`. */
+export declare function composePrompt(input: ComposePromptInput, extra?: ReadonlyArray<string>): string;
+/**
+ * Appended to a resumed Claude session's prompt: `claude --bg --resume` never wakes the model on a
+ * `run_in_background` Bash completion, so the session idles forever waiting on it.
+ */
+export declare const NO_BACKGROUND_LINE: string;
+/** A resume's prompt: the continuation, the no-background rule for Claude, and the claim and hand-back lines when the session holds a claim. */
+export declare const continuationPrompt: (prompt: string, held: {
+    readonly issue: string;
+    readonly claimId: string;
+} | null, runtime: string) => string;

@@ -26,6 +26,12 @@ const SUBJECT: Record<BusType, string> = {
   "logfire.alert": "logfire:project:acme-prod",
   "executor.event": "executor:event:tracker.issue.opened",
   "yak.checkpoint": "yak:observation:01M7BNXMF3T18TZRA2RYDT3A2A",
+  "demeter.run": "demeter:run:01J00000000000000000000001",
+  "demeter.template": "demeter:template:01J00000000000000000000002",
+  "linear.agent_session": "linear:issue:ABC-7",
+  "gates.policy": "gates:policy:org",
+  "gh.push": "gh:repo:acme/app",
+  "ci.run": "ci:run:ci-run-7",
 };
 
 function envelope(type: BusType, facts: BusFacts = {}, subjects: string[] = [SUBJECT[type]]): BusEnvelope {
@@ -75,7 +81,7 @@ describe("renderChannelEvent", () => {
     const { content, meta } = renderChannelEvent({ op: "event", id: 3, envelope: e });
     expect(content.split("\n")).toEqual([
       "linear.issue create · linear:issue:ABC-7, linear:project:acme-bus",
-      "actor: external · at 2026-11-05T09:30:00Z",
+      "actor: trust=external actor=octocat · at 2026-11-05T09:30:00Z",
       "facts: state_type=completed from_state_type=started changed=state,priority priority=2 merged=false",
       "link: https://github.com/acme/app/pull/12",
       "ack when handled: eris bus ack 3",
@@ -90,10 +96,23 @@ describe("renderChannelEvent", () => {
     const { content, meta } = renderChannelEvent({ op: "event", id: 5, envelope: e });
     expect(content.split("\n").slice(0, 3)).toEqual([
       `logfire.alert fired · ${alert}, logfire:project:acme-prod`,
-      "actor: external · at 2026-11-05T09:30:00Z",
+      "actor: trust=external actor=octocat · at 2026-11-05T09:30:00Z",
       "facts: rows=3",
     ]);
     expect(meta.subject).toBe(alert);
+  });
+
+  // admits: algorithmic: review_request is formatted onto the facts line; only the rendered text confirms woken sessions see it.
+  it("renders a review_request fact on a gh.issue_comment envelope", () => {
+    const pr = "gh:pr:acme/app#12";
+    const e = envelope("gh.issue_comment", { review_request: "comment" }, [pr]);
+    const { content, meta } = renderChannelEvent({ op: "event", id: 6, envelope: e });
+    expect(content.split("\n").slice(0, 3)).toEqual([
+      `gh.issue_comment created · ${pr}`,
+      "actor: trust=external actor=octocat · at 2026-11-05T09:30:00Z",
+      "facts: review_request=comment",
+    ]);
+    expect(meta.subject).toBe(pr);
   });
 });
 
@@ -104,5 +123,15 @@ describe("nextAttempt", () => {
     expect(nextAttempt(4, BACKOFF_CAP_MS - 1)).toBe(5);
     expect(nextAttempt(4, BACKOFF_CAP_MS)).toBe(0);
     expect(nextAttempt(0, BACKOFF_CAP_MS * 10)).toBe(0);
+  });
+});
+
+describe("renderChannelEvent actor", () => {
+  // admits: the actor and its kind are dropped from the body, or break the one-line `actor:` row, so a session cannot tell `linear-code[bot]` from a person without a lookup.
+  it("names the actor and its kind beside the trust on one line", () => {
+    const bot = envelope("gh.issue_comment", { actor_kind: "bot" });
+    const lines = renderChannelEvent({ op: "event", id: 8, envelope: { ...bot, actor: "linear-code[bot]" } }).content.split("\n");
+    expect(lines[1]).toBe("actor: trust=external actor=linear-code[bot] actor_kind=bot · at 2026-11-05T09:30:00Z");
+    expect(lines.some((l) => l.startsWith("facts:"))).toBe(false);
   });
 });

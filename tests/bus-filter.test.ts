@@ -58,6 +58,24 @@ function comment(n: number, facts: BusFacts, issue = "ABC-9", type: BusEnvelope[
   );
 }
 
+/** A Linear issue update naming the fields it `changed`. */
+function issueUpdate(n: number, changed: BusFacts["changed"]): BusEnvelope {
+  return Result.getOrThrow(
+    decodeBusEnvelope({
+      envelope: "bus-envelope@1",
+      type: "linear.issue",
+      action: "update",
+      subjects: ["linear:issue:ABC-9"],
+      actor: "cbeb2b49-4949-432d-83ac-e03c02c91079",
+      actor_trust: "external",
+      url: `${TRACKER}/acme/issue/ABC-9`,
+      occurred_at: "2026-11-25T10:00:00Z",
+      delivery_id: `delivery-${n}`,
+      facts: { changed },
+    }),
+  );
+}
+
 const RECEIPT_PASS = { comment_kind: "gate_receipt", gate_verdict: "pass" } as const;
 const RECEIPT_BLOCKING = { comment_kind: "gate_receipt", gate_verdict: "blocking" } as const;
 const HANDBACK = { comment_kind: "handback" } as const;
@@ -154,6 +172,60 @@ describe("subscription terms (pure)", () => {
     expect(accepts([term("!linear:issue:*")], comment(11, HANDBACK))).toBe(false);
   });
 
+  // admits: algorithmic: the tracker-churn exclude drops a pure assignee/cycle/delegate/description/estimate/labels/title update, or lets one that also moved state, parent or a project, or an urgent or high priority, go quiet.
+  it("--preset tpm drops a Linear update that only changed churn fields, never one that also changed a structural field", () => {
+    const tpm = [term("linear:issue:*"), ...PRESETS.tpm.map(term)];
+    for (const noise of [["delegate"], ["cycle"], ["labels", "assignee"], ["labels", "title"], ["description"], ["delegate", "priority"]] as const) {
+      expect(accepts(tpm, issueUpdate(20, [...noise]))).toBe(false);
+    }
+    for (const real of [["cycle", "state"], ["state"], ["parent", "title"], ["project"]] as const) {
+      expect(accepts(tpm, issueUpdate(21, [...real]))).toBe(true);
+    }
+    expect(accepts(tpm, comment(22, HANDBACK))).toBe(true);
+  });
+
+  /** A `ci.run` envelope in `action`, on the subjects an emitter sends. */
+  const ciRun = (n: number, action: BusEnvelope["action"], subjects = ["ci:run:ci-run-7", "gh:repo:acme/app", "gh:pr:acme/app#12", "linear:issue:ABC-9"]): BusEnvelope =>
+    Result.getOrThrow(
+      decodeBusEnvelope({
+        envelope: "bus-envelope@1",
+        type: "ci.run",
+        action,
+        subjects,
+        actor: "ci-runner",
+        actor_trust: "ours",
+        url: "https://github.com/acme/app/pull/12",
+        occurred_at: "2026-12-16T09:00:00Z",
+        delivery_id: `ci-${n}`,
+        facts: action === "failed" ? { failed_gate: "typecheck", ref: "refs/heads/feature/x" } : {},
+      }),
+    );
+
+  // admits: algorithmic: --preset tpm lets queued/running ci.run wake a TPM, drops a failed run, or wakes on a passed run through a bare linear:issue subscription.
+  it("--preset tpm drops ci.run progress, always wakes on a failed run, and wakes on a passed run only for an explicit gh:pr or ci:run subscription", () => {
+    const hold = (...subjects: string[]) => [...subjects.map(term), ...PRESETS.tpm.map(term)];
+    for (const subs of [["linear:issue:*"], ["linear:issue:*", "gh:pr:acme/app#12"], ["ci:run:*"]]) {
+      expect(accepts(hold(...subs), ciRun(1, "queued"))).toBe(false);
+      expect(accepts(hold(...subs), ciRun(2, "running"))).toBe(false);
+      expect(accepts(hold(...subs), ciRun(3, "failed"))).toBe(true);
+    }
+    expect(accepts(hold("linear:issue:*"), ciRun(4, "passed"))).toBe(false);
+    expect(accepts(hold("linear:issue:*"), ciRun(5, "cancelled"))).toBe(false);
+    expect(accepts(hold("linear:issue:*", "gh:pr:acme/app#12"), ciRun(6, "passed"))).toBe(true);
+    expect(accepts(hold("ci:run:ci-run-7"), ciRun(7, "passed"))).toBe(true);
+    expect(accepts(hold("gh:pr:*"), ciRun(8, "cancelled"))).toBe(true);
+    expect(accepts(hold("gh:repo:acme/app"), ciRun(9, "passed"))).toBe(false);
+    expect(accepts([term("linear:issue:*")], ciRun(10, "queued"))).toBe(true);
+  });
+
+  // admits: boundary-io: the unless-subscribed term written two ways kept twice, an empty or non-glob prefix accepted (fail open), or it dropped on a round trip.
+  it("writes unless-subscribed canonically and refuses a bad prefix", () => {
+    const written = "exclude:type=ci.run|unless:action=failed|unless-subscribed:gh:pr:,ci:run:";
+    expect(formatTerm(term(written))).toBe(written);
+    expect(formatTerm(term("exclude:type=ci.run|unless-subscribed:ci:run:"))).toBe("exclude:type=ci.run|unless-subscribed:ci:run:");
+    for (const bad of ["exclude:type=ci.run|unless-subscribed:", "exclude:type=ci.run|unless-subscribed:bogus:", "exclude:type=ci.run|unless-subscribed:gh:pr:,", "exclude:type=ci.run|unless-subscribed:*"]) expect(parseTerm(bad)).toBeNull();
+  });
+
   // admits: boundary-io: a typo'd field or value accepted as a filter that matches nothing (fail open), or two spellings of one filter kept twice.
   it("refuses an unknown field or value and writes one canonical form; flags expand through it", () => {
     for (const bad of ["where:bogus=x", "exclude:type=gh.nope", "exclude:comment_kind=", "where:=x", "!*", "exclude:type=gh.check_suite|unless:x=y"]) expect(parseTerm(bad)).toBeNull();
@@ -162,6 +234,35 @@ describe("subscription terms (pure)", () => {
       terms: ["linear:issue:ABC-1", ...PRESETS.tpm, "where:type=linear.comment", "exclude:type=gh.workflow_run"],
     });
     expect(termsOf([], { preset: ["quiet"] })).toEqual({ refused: "preset:quiet" });
+  });
+
+  // admits: algorithmic: parsing, canonical formatting, vocabulary refusal, and matching for facts.review_request are runtime filter semantics.
+  it("parses, formats and filters on facts.review_request", () => {
+    const filter = term("where:review_request=reviewer,comment,comment");
+    expect(formatTerm(filter)).toBe("where:facts.review_request=comment,reviewer");
+    expect(parseTerm("where:review_request=other")).toBeNull();
+
+    const ghEvent = (n: number, type: "gh.issue_comment" | "gh.pull_request", facts: BusFacts): BusEnvelope =>
+      Result.getOrThrow(
+        decodeBusEnvelope({
+          envelope: "bus-envelope@1",
+          type,
+          action: type === "gh.issue_comment" ? "created" : "review_requested",
+          subjects: ["gh:pr:acme/app#12", "gh:repo:acme/app"],
+          actor: "octocat",
+          actor_trust: "operator",
+          url: "https://github.com/acme/app/pull/12",
+          occurred_at: "2026-12-20T18:00:00Z",
+          delivery_id: `rr-${n}`,
+          facts,
+        }),
+      );
+
+    const sub = [term("gh:pr:acme/app#12"), filter];
+    expect(accepts(sub, ghEvent(1, "gh.issue_comment", { review_request: "comment" }))).toBe(true);
+    expect(accepts(sub, ghEvent(2, "gh.pull_request", { review_request: "reviewer" }))).toBe(true);
+    expect(accepts(sub, ghEvent(3, "gh.issue_comment", {}))).toBe(false);
+    expect(accepts(sub, ghEvent(4, "gh.pull_request", { draft: false }))).toBe(false);
   });
 });
 

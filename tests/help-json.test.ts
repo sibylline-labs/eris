@@ -31,7 +31,7 @@ async function helpDoc(argv: string[]): Promise<Record<string, unknown>> {
 
 const names = (doc: Record<string, unknown>, key: "commands" | "flags"): string[] => (doc[key] as { name: string }[]).map((c) => c.name);
 
-const SOCRATES_SUBS = ["submit", "classify", "resolve", "settings", "enrol", "discover", "consult", "export-review", "status", "policy", "evidence"].sort();
+const SOCRATES_SUBS = ["submit", "classify", "resolve", "settings", "enrol", "discover", "dream", "consult", "export-review", "status", "policy", "evidence"].sort();
 
 describe("the four journeys", () => {
   // admits: `eris --json socrates`, `eris socrates --json` and `eris socrates --help --json` answering with prose, a refusal or an unknown-command error leave an agent unable to discover a group's verbs by machine; observed at the parsed stdout of each spelling.
@@ -61,8 +61,7 @@ describe("help JSON comes before the JSON allow-list", () => {
     expect(doc.path).toBe(path.join(" "));
     // POSITIVE control: without the help token the verb still refuses the format.
     const refused = await run([...path, "--json"]);
-    expect({ rc: refused.rc, stdout: refused.stdout }).toEqual({ rc: 1, stdout: "" });
-    expect(refused.stderr).toContain("slug: output-json-unsupported");
+    expect({ rc: refused.rc, answer: JSON.parse(refused.stdout) }).toMatchObject({ rc: 1, answer: { error: { slug: "output-json-unsupported" } } });
   });
 });
 
@@ -71,7 +70,7 @@ describe("the top level", () => {
   it.each([[["--help", "--json"]], [["--json"]], [["-h", "--output", "json"]]])("%p lists the composed groups", async (argv) => {
     const doc = await helpDoc(argv);
     expect({ path: doc.path, usage: doc.usage }).toEqual({ path: "", usage: "eris <command> [args]" });
-    expect(names(doc, "commands")).toEqual(["completion", "update", "docs", "skills", "yak", "login", "logout", "org", "slack", "events", "whoami", "tokens", "socrates", "doctrine", "org-skills", "gates", "gate", "surface", "loop", "ask", "mandate", "bus", "demeter"]);
+    expect(names(doc, "commands")).toEqual(["completion", "update", "docs", "skills", "yak", "login", "logout", "org", "slack", "events", "whoami", "tokens", "socrates", "doctor", "doctrine", "org-skills", "gates", "gate", "surface", "loop", "ask", "mandate", "bus", "demeter", "acp", "workbench", "tpm"]);
     expect(names(doc, "flags")).toEqual(expect.arrayContaining(["--output", "--json", "--version", "--help"]));
   });
 });

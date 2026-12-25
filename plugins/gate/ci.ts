@@ -2,13 +2,14 @@
  * ci.ts — the pure core of `eris gate ci`: one required check driven by the org's hosted policy and
  * settings, never by a local doctrine file.
  *
- *   - `PullRequestEvent`: the five fields of GitHub's `pull_request` event the check reads, decoded
+ *   - `PullRequestEvent`: the fields of GitHub's `pull_request` event the check reads, decoded
  *     strictly (extra keys allowed), so a malformed event fails closed (`gate-ci-event-invalid`).
  *   - `issueKeyFrom`: the PR's issue key, from the head ref first, then the title.
  *   - `decideCi`: the route. A key runs the ticketed legs (profile when `check_profile_in_ci: on`,
- *     monotone, unlock); no key and an allowlisted author, or `untracked_prs: warn|allow`, runs only
- *     the surfaces leg (no registered surface may change untracked); no key under `block` fails
- *     `gate-issue-missing`.
+ *     monotone, unlock); no key and an allowlisted author, or `untracked_prs: warn|allow`, runs
+ *     the surfaces and monotone legs (no registered surface may change untracked, and no
+ *     monotone-governed file — registry, vocabularies, review skills, or ratchets — may widen);
+ *     no key under `block` fails `gate-issue-missing`.
  *   - `postureFromBundle`: the hosted bundle's doctrine, read as `readDoctrine` reads a file.
  *   - `getOnlyFetch`: the fetch the verb's one gateway endpoint is built on; a non-GET is refused
  *     before the network and reported to the caller, so the verb cannot write whatever the client exposes.
@@ -23,9 +24,10 @@ const Sha = Schema.String.check(Schema.isPattern(/^[0-9a-f]{40}$/i, { expected: 
 /** The `pull_request` event fields `gate ci` reads; every other key is allowed and ignored. */
 export const PullRequestEvent = Schema.Struct({
   pull_request: Schema.Struct({
+    number: Schema.optionalKey(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(1))),
     title: Schema.String,
     head: Schema.Struct({ ref: Schema.String, sha: Sha }),
-    base: Schema.Struct({ sha: Sha }),
+    base: Schema.Struct({ sha: Sha, repo: Schema.optionalKey(Schema.Struct({ full_name: Schema.String })) }),
     user: Schema.Struct({ login: Schema.String }),
   }),
 });
@@ -66,24 +68,29 @@ export function issueKeyFrom(ref: string, title: string): { readonly key: string
 
 export type Leg = "profile" | "monotone" | "unlock" | "surfaces";
 
-/** The route a PR takes: the ticketed legs, the untracked surfaces leg (with a WARN line), or a refusal. */
+/** The route a PR takes: the ticketed legs, the untracked surfaces + monotone legs (with an optional WARN line), or a refusal. */
 export type CiRoute =
   | { readonly kind: "ticketed"; readonly key: string; readonly legs: readonly Leg[] }
-  | { readonly kind: "untracked"; readonly warn: string | null; readonly why: "bot" | "warn" | "allow" }
+  | { readonly kind: "untracked"; readonly warn: string | null; readonly why: "bot" | "warn" | "allow"; readonly legs: readonly Leg[] }
   | { readonly kind: "missing" };
 
 export function decideCi(input: { readonly key: string | null; readonly author: string; readonly ci: GatesCiSettings }): CiRoute {
   if (input.key !== null) {
     return { kind: "ticketed", key: input.key, legs: [...(input.ci.check_profile_in_ci === "on" ? (["profile"] as const) : []), "monotone", "unlock"] };
   }
-  if (input.ci.bot_allowlist.includes(input.author)) return { kind: "untracked", warn: null, why: "bot" };
+  if (input.ci.bot_allowlist.includes(input.author)) return { kind: "untracked", warn: null, why: "bot", legs: ["surfaces", "monotone"] };
   switch (input.ci.untracked_prs) {
     case "block":
       return { kind: "missing" };
     case "warn":
-      return { kind: "untracked", warn: "WARN gate ci: the PR names no issue key (untracked_prs: warn); only its surfaces are checked", why: "warn" };
+      return {
+        kind: "untracked",
+        warn: "WARN gate ci: the PR names no issue key (untracked_prs: warn); only its surfaces and monotone bar are checked",
+        why: "warn",
+        legs: ["surfaces", "monotone"],
+      };
     case "allow":
-      return { kind: "untracked", warn: null, why: "allow" };
+      return { kind: "untracked", warn: null, why: "allow", legs: ["surfaces", "monotone"] };
   }
 }
 
@@ -95,10 +102,22 @@ export function issueMissing(ref: string, title: string): never {
   );
 }
 
-export function untrackedSurface(author: string, hits: readonly string[]): never {
+export interface UntrackedDoorHits {
+  readonly reached?: readonly { readonly surface: string; readonly door: string }[] | undefined;
+  readonly changed?: readonly string[] | undefined;
+}
+
+export function untrackedSurface(author: string, hits: readonly string[], doors: UntrackedDoorHits = {}): never {
+  const reached = doors.reached ?? [];
+  const changed = doors.changed ?? [];
+  const parts: string[] = [];
+  if (hits.length > 0) parts.push(`changes ${hits.length} path(s) on a registered surface or its registry: ${hits.join(", ")}`);
+  if (reached.length > 0) parts.push(`reaches ${reached.length} linked door(s): ${reached.map((r) => `${r.door} (${r.surface})`).join(", ")}`);
+  if (changed.length > 0) parts.push(`alters ${changed.length} linked door(s): ${changed.join(", ")}`);
+  const detail = parts.length > 0 ? parts.join("; ") : "touches a registered surface";
   return precondition(
     "gate-ci-bot-surface",
-    `the untracked PR by ${author} changes ${hits.length} path(s) on a registered surface or its registry: ${hits.join(", ")}`,
+    `the untracked PR by ${author} ${detail}`,
     "A surface change needs an issue: put its key in the PR title or branch so the ticketed legs (profile, monotone, unlock) run.",
   );
 }

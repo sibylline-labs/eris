@@ -90,7 +90,8 @@ export const runWidgets: VerbHandler = async (args, ctx) => {
   returns one of four kinds: `bare`, `help`, `sub`, or `unknown`.
 - Follow the output contract ([OUTPUT-CONTRACT.md](../OUTPUT-CONTRACT.md)):
   stdout carries the payload only, a failure is a slugged block from
-  `renderFailureBlock`, and a warning is `renderWarnLines` (both re-exported by
+  `renderFailureBlock` on `ctx.stderr` (core reads it there to print the JSON
+  failure record, so a verb never writes one), and a warning is `renderWarnLines` (both re-exported by
   the SDK, with `erisHome`, the install root a block's `docs:` path resolves under).
 - Send the `eris login` bearer with the SDK's credential resolvers:
   **`readYaksFileConfig`**, then **`resolveYaksBearer`**, which returns the
@@ -107,6 +108,9 @@ export const runWidgets: VerbHandler = async (args, ctx) => {
   and another plugin's verb with **`runErisVerb`**: both go through the
   subprocess adapter, so the deadline kills the whole tree. Never spawn one
   yourself.
+  A program with credentials of its own (`git`, `gh`) runs on
+  **`withoutBearers(env)`**, so it never inherits the login bearer or a mandate
+  handle. A handler imports it from src/cli/gateway.ts.
 - Fan work out through **`runPool(items, concurrency, worker)`**, with the concurrency from
   **`resolveConcurrency(readEnv(env, "ERIS_BATCH_CONCURRENCY"))`**: bounded, never one promise per item.
 - Read the repo's own `eris.yaml` with **`nearestErisYaml(startDir)`**: the
@@ -115,6 +119,26 @@ export const runWidgets: VerbHandler = async (args, ctx) => {
   when the nearest one cannot be read or is not YAML (the walk does not go past
   it) or a `.git` on the walk cannot be inspected (the path is that `.git`), or
   `undefined` when there is none. It never throws.
+
+### A handler that calls the hosted API
+
+Declare the call in the JSDoc of the function or constant that makes it, once per door a file calls:
+
+```ts
+/**
+ * The adapter over the asks routes.
+ *
+ * @pragma:calls
+ *   calls: srn:entrypoint:olympus-gateway/asks
+ *   gated_by: srn:contract:olympus/object/token
+ */
+```
+
+`calls` names the gateway door. `gated_by` names each credential the client presents there: the
+`eris login` token, or a bus lease. Leave it out only for a call made before any credential exists
+(the device-code login). `eris.yaml`'s `discover.paths` covers `src`, `plugins` and `packages`, so
+[pragma](https://github.com/sibylline-labs/pragma) reads every declaration, and the distribution that
+runs against the gateway checks each one against the doors it serves.
 
 ## What a plugin may import
 
@@ -146,7 +170,9 @@ instead, as core's lines do, set `jsonFix` on the plugin: your own lines, each
 `  eris <verb>` padded to column 43 with the shape after it, and each ending in a
 newline (plugins/yak/index.ts sets one).
 `json: true` on a group that has subs is refused at
-composition: it would allow subs that have no machine rendering.
+composition: it would allow subs that have no machine rendering. The exception is a row
+that is a verb itself (it declares `flags`) and also has subs, as `bus lease` and
+`bus lease revoke` do; give each such sub its own `json: true` too.
 
 ## Entitlements
 

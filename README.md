@@ -6,21 +6,30 @@ parsing, the output contract (`--output text|json`, slugged failure blocks)
 and shell completion; every verb group beyond that is a plugin composed in at
 build time.
 
-This build is the command line for a team running AI coding agents:
+This build is the command line for a team running AI coding agents (and for the
+agents themselves). Hosted guides and API references live at
+[docs.sibylline.group](https://docs.sibylline.group) ([Eris CLI docs](https://docs.sibylline.group/eris/)),
+and coding agents can also connect directly to the hosted tools and skills over
+MCP at [mcp.sibylline.group/mcp](https://mcp.sibylline.group/mcp).
 
 | Commands | What they do |
 |---|---|
-| [`eris yak`](docs/YAK.md) | File an observation about the tooling itself: a broken command, a misleading doc, a missing capability |
-| `eris socrates` | Read the team's living docs, submit a decision for review, and [export them as review criteria](docs/SOCRATES-REVIEW.md) |
-| [`eris doctrine`](docs/DOCTRINE.md), [`eris gate`](docs/GATE.md), [`eris gates init`](docs/GATES.md) | The org's review policy, the receipts that show each gate ran, and the CI check that requires them |
-| [`eris loop`](docs/LOOP.md) | Run an issue as a background agent session that holds the issue's claim |
+| [`eris yak`](docs/YAK.md), `eris login\|logout\|whoami\|org\|tokens\|slack\|events` | File an observation about the tooling itself, sign in, and manage org members, Linear/GitHub connections, webhooks, billing, tokens, Slack ask links, and archived events |
+| [`eris doctor`](docs/DOCTOR.md) | Local checkup over Claude usage, quota burn, prompts and agent setup (no account or Linear required), plus signed-in org/repo checks |
+| [`eris socrates`](docs/SOCRATES.md) | Read the team's living docs and Canon, score and submit decisions for review, resolve review Epics, and [export them as review criteria](docs/SOCRATES-REVIEW.md) |
+| [`eris doctrine`](docs/DOCTRINE.md), [`eris gate`](docs/GATE.md), [`eris surface`](docs/GATE.md#surface), [`eris gates init`](docs/GATES.md) | The org's review policy, gate receipts, per-surface kill switches, and the CI check that requires them |
+| [`eris loop`](docs/LOOP.md) | Run an issue as a managed Rex or background Claude Code session that holds the issue's claim |
 | [`eris ask`](docs/ASK.md) | Put a question to the operator and wait for the answer |
 | [`eris mandate`](docs/MANDATE.md) | Request, delegate, spend, inspect and revoke a signed, bounded permission |
 | [`eris bus`](docs/BUS.md) | Subscribe an agent session to tracker, pull request and alert events, and message other sessions |
-| [`eris demeter`](docs/DEMETER.md) | Start, list, attach to and trigger cloud agent runs |
+| [`eris demeter`](docs/DEMETER.md) | Start, list, attach to, cancel and trigger cloud agent runs |
+| [`eris workbench`](docs/WORKBENCH.md), `eris acp` | Run Eris agents (`eris-loop`, `eris-tpm`, `eris-review`) in Linear Workbench: the doctrine picks the model and profile, and the live plan streams to Workbench |
+| [`eris tpm audit`](docs/TPM.md) | Read-only hygiene audit of Linear initiatives, projects, Socrates capture, and repository review setup |
 | [`eris org-skills install`](docs/ORG-SKILLS.md) | Install your org's skills repo for your coding agents |
+| [`eris skills`](docs/SKILLS.md), `eris docs`, [`eris completion`](docs/COMPLETION.md), [`eris update`](docs/UPDATE.md) | Install bundled agent skills, lint skill trees, print the machine-readable verb reference (`eris docs --json`), emit shell completions, and inspect version/update commands |
 
-`eris login` signs in to a hosted service; each command's doc says what it needs.
+`eris login` signs in to a hosted service; each command's doc says what works
+offline and what needs a sign-in.
 
 ## Install
 
@@ -58,22 +67,32 @@ eris update                         # prints the npx / bunx / bun add -g command
 
 ## Quickstart
 
+Start locally — no account or sign-in required:
+
 ```bash
 eris --help                         # the commands this build composes
+eris --version                      # build version and release repository
+eris doctor --usage                 # offline checkup of local Claude usage and setup
+eris docs --json                    # machine-readable verb and flag reference (eris-docs/1)
 source <(eris completion zsh)       # or bash; see docs/COMPLETION.md
-eris yak --help
 ```
 
-### Filing a yak
+### Sign in and file a yak
 
 Sign in once with a device code. `eris login` shows a code to approve in the
-browser and writes the token to `~/.eris/yaks.json` (mode `0600`):
+browser, writes the token to `~/.eris/yaks.json` (mode `0600`), and pulls your
+org's doctrine policy tree:
 
 ```bash
 eris login
+eris whoami                         # verify which org this directory acts as
 ```
 
-That signs in to `https://api.sibylline.group`. For another endpoint, pass
+For a new org, `eris --help` shows the first-run setup order (`eris org
+connect-linear`, `eris org connect-github`, `eris doctrine settings`, `eris
+socrates settings`, `eris org webhooks logfire`).
+
+`eris login` signs in to `https://api.sibylline.group`. For another endpoint, pass
 `--url`, or configure it with environment variables:
 
 ```bash
@@ -153,9 +172,22 @@ local bus daemon and channels. Install it globally with `-g`:
 npx skills add sibylline-labs/eris -g --skill eris-bus
 ```
 
-With eris installed, `eris skills install eris-bus` (or bare `eris skills install` for every bundled
-skill) writes the same files without npm. `eris docs --json` prints every verb with its flags and summary, for an agent
+[`skills/eris-doctor`](skills/eris-doctor/SKILL.md) audits recent Claude Code and Claude Desktop usage locally (no account and no Linear required), spots what is burning quota or causing retry loops, rewrites high-burn prompts, and installs tailored `CLAUDE.md` and local session-guard hooks with user confirmation:
+
+```bash
+npx skills add sibylline-labs/eris -g --skill eris-doctor
+```
+
+With eris installed, `eris skills install eris-bus` or `eris skills install eris-doctor` (or bare `eris skills install` for all 8 bundled
+skills) writes the same files without npm. `eris docs --json` prints every verb with its flags and summary, for an agent
 that needs the reference ([docs/SKILLS.md](docs/SKILLS.md)).
+
+### Hosted MCP
+
+Coding agents that support streamable HTTP MCP (Claude Code, OpenCode, VS Code,
+Linear) can also connect directly to the hosted MCP server at
+`https://mcp.sibylline.group/mcp` (OAuth 2.1 with browser consent) to use
+hosted tools and skills alongside or without local CLI setup.
 
 ## Writing a plugin
 
@@ -179,9 +211,16 @@ dependency pinned to a merge commit on `main`) imports the TypeScript contract
 as `eris/yak-contract`. The `eris yak` client in this build imports it and
 posts contract v2 submissions.
 
-The client's redaction pass, [`packages/outbound-scan/src/redact.ts`](packages/outbound-scan/src/redact.ts), is
-exported as `eris/yak-redact` (`redact`, `redactDeep`), so a server that redacts a submission
-before it commits runs the same rules. The module imports nothing.
+The client's outbound secret scanner and redaction pass live in
+[`packages/outbound-scan`](packages/outbound-scan) (exported as
+`eris/outbound-scan`), and [`packages/outbound-scan/src/redact.ts`](packages/outbound-scan/src/redact.ts) is
+also exported standalone as `eris/yak-redact` (`redact`, `redactDeep`), so a
+server that redacts a submission before it commits runs the same rules. The
+redaction module imports nothing.
+
+The event bus wire contract, [`packages/bus-contract`](packages/bus-contract),
+is exported as `eris/bus-contract` (Effect Schemas for `bus-envelope@1`,
+`bus-wire@3`, `bus-channel@1`, subject globs, and the credential-prefix screen).
 
 ## Socrates doc surgery
 
@@ -216,13 +255,15 @@ The contract is [`packages/gates-contract`](packages/gates-contract), exported a
 
 ## Loops
 
-`eris loop` runs the org's loops, runbooks kept in its hosted policy, as background Claude Code
-sessions on tracker issues. Each session holds its issue's claim until it hands back; every claim,
-comment and state move is a request to the gateway on the `eris login` bearer.
+`eris loop` runs the org's loops, runbooks kept in its hosted policy, inside dedicated Rex
+windows (or as background Claude Code sessions) on tracker issues. Each session holds its
+issue's claim until it hands back; every claim, comment and state move is a request to the
+gateway on the `eris login` bearer.
 
 ```sh
 eris loop list                                              # the loops the org's policy carries
 eris loop launch one-shot ABC-123 --cwd "$PWD" --model sonnet   # claim the issue and start the loop
+eris loop open ABC-123                                      # focus the loop's Rex window (alias: attach)
 eris loop status ABC-123                                    # the session's state, claim and newest message
 eris loop hand-back ABC-123 --claim <id> < result.md        # release the claim with the hand-back
 eris loop reap --dry-run                                    # what a tidy-up would stop, release and remove
@@ -232,9 +273,13 @@ eris loop reap --dry-run                                    # what a tidy-up wou
 
 ## Documentation
 
-[docs/README.md](docs/README.md) indexes the references: the architecture,
-the output contract every command follows, every error slug, and the
-developer guides.
+- [docs/README.md](docs/README.md) indexes the in-repo references: the architecture,
+  the output contract every command follows, every error slug, every verb reference, and the
+  developer guides.
+- [docs.sibylline.group](https://docs.sibylline.group) ([Eris CLI](https://docs.sibylline.group/eris/))
+  hosts the full public documentation portal, product walkthroughs, and API references.
+- [mcp.sibylline.group/mcp](https://mcp.sibylline.group/mcp) is the hosted MCP endpoint for
+  connecting coding agents directly to hosted tools and skills.
 
 ## Contributing and security
 

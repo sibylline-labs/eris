@@ -8,6 +8,7 @@ import { describe, expect, it, setDefaultTimeout } from "bun:test";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as SchemaAST from "effect/SchemaAST";
+import { HeraSchema } from "@sibylline-labs/hera/core";
 import {
   BusEnvelope,
   matchSubject,
@@ -34,6 +35,7 @@ const ERIS_REQUIRED = [
 ] as const;
 
 const SHA = "a".repeat(40);
+const BUNDLE_SHA = "b".repeat(12);
 const ALERT_ID = "8f2c1a8e-6f0b-4b7e-9c3d-2a1b0c9d8e7f";
 const RUN_ID = "1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed";
 
@@ -118,6 +120,99 @@ const FIXTURES = [
       subscription_id: "sub_01J00000000000000000000001",
       added_later: true,
     },
+  },
+  {
+    envelope: "bus-envelope@1",
+    type: "demeter.run",
+    action: "succeeded",
+    subjects: ["demeter:run:01J00000000000000000000001", "gh:repo:acme/app", "linear:issue:ABC-42"],
+    actor: "demeter",
+    actor_trust: "ours",
+    url: "https://dash.sibylline.group/demeter/runs/01J00000000000000000000001",
+    occurred_at: "2026-12-15T18:00:00.000Z",
+    delivery_id: "demeter:run:01J00000000000000000000001:succeeded",
+    facts: {
+      run_id: "01J00000000000000000000001",
+      exported: true,
+      has_pr: true,
+      added_later: true,
+    },
+  },
+  {
+    envelope: "bus-envelope@1",
+    type: "demeter.template",
+    action: "failed",
+    subjects: ["demeter:template:01J00000000000000000000002", "gh:repo:acme/app"],
+    actor: "demeter",
+    actor_trust: "ours",
+    url: "https://dash.sibylline.group/demeter/templates",
+    occurred_at: "2026-12-15T18:01:00.000Z",
+    delivery_id: "demeter:template:01J00000000000000000000002:failed",
+    facts: {
+      template_id: "01J00000000000000000000002",
+      error_code: "install_failed",
+      added_later: true,
+    },
+  },
+  {
+    envelope: "bus-envelope@1",
+    type: "linear.agent_session",
+    action: "created",
+    subjects: ["linear:issue:ABC-42", "linear:team:ABC", "linear:project:acme-bus"],
+    actor: "cbeb2b49-4949-432d-83ac-e03c02c91079",
+    actor_trust: "operator",
+    url: `${TRACKER}/acme/issue/ABC-42`,
+    occurred_at: "2026-12-15T18:02:00.000Z",
+    delivery_id: "linear-agent-session-1",
+    facts: { added_later: true },
+  },
+  {
+    envelope: "bus-envelope@1",
+    type: "gates.policy",
+    action: "updated",
+    subjects: ["gates:policy:org"],
+    actor: "01J00000000000000000000003",
+    actor_trust: "operator",
+    url: "https://dash.sibylline.group/gates/doctrines",
+    occurred_at: "2026-12-15T18:03:00.000Z",
+    delivery_id: `gates:policy:org:${BUNDLE_SHA}`,
+    facts: { bundle_sha: BUNDLE_SHA, added_later: true },
+  },
+  {
+    envelope: "bus-envelope@1",
+    type: "gh.push",
+    action: "pushed",
+    subjects: ["gh:repo:acme/app", `gh:check:acme/app@${"b".repeat(40)}`],
+    actor: "octocat",
+    actor_trust: "external",
+    url: "https://github.com/acme/app/commit/bbbbbbbb",
+    occurred_at: "2026-12-16T09:00:00.000Z",
+    delivery_id: "gh-push-1",
+    facts: { ref: "refs/heads/feature/ci-events", head_sha: "b".repeat(40), added_later: true },
+  },
+  {
+    envelope: "bus-envelope@1",
+    type: "ci.run",
+    action: "failed",
+    subjects: ["ci:run:ci-run-7", "gh:repo:acme/app", "gh:pr:acme/app#12"],
+    actor: "ci-runner",
+    actor_trust: "ours",
+    url: "https://github.com/acme/app/pull/12",
+    occurred_at: "2026-12-16T09:05:00.000Z",
+    delivery_id: "ci-run-7:failed",
+    facts: { ref: "refs/heads/feature/ci-events", failed_gate: "typecheck", runner_size: "sib-8vcpu", added_later: true },
+  },
+  {
+    envelope: "bus-envelope@1",
+    type: "gh.issue_comment",
+    action: "created",
+    subjects: ["gh:pr:acme/app#12", "gh:repo:acme/app"],
+    actor: "octocat",
+    actor_trust: "operator",
+    url: "https://github.com/acme/app/pull/12#issuecomment-123",
+    occurred_at: "2026-12-20T18:00:00.000Z",
+    delivery_id: "gh-review-request-1",
+    facts: { review_request: "comment", added_later: true },
   },
 ] as const;
 
@@ -221,5 +316,70 @@ describe("bus-envelope@1 contract", () => {
     for (const bad of ["executor:", "executor:**", "executor:app:Bad_App", "executor:app:has.dot", "executor:event:tracker", "executor:event:tracker..opened"]) {
       expect(parseSubjectPattern(bad)).toBeNull();
     }
+  });
+
+  // admits: boundary-io: a ci.run or gh.push envelope off the wire loses ref, failed_gate or runner_size, or an unsafe ref/gate passes the strict facts decode
+  it("keeps the ci.run and gh.push facts and refuses an unsafe ref or gate name", () => {
+    const decode = Schema.decodeUnknownResult(BusEnvelope);
+    const fixtures = FIXTURES.filter((f) => f.type === "ci.run" || f.type === "gh.push");
+    expect(fixtures).toHaveLength(2);
+    const failed = Result.getOrThrow(decode(fixtures[1]));
+    expect(failed.facts).toEqual({ ref: "refs/heads/feature/ci-events", failed_gate: "typecheck", runner_size: "sib-8vcpu" });
+    for (const facts of [{ ref: "refs/heads/a..b" }, { ref: "main" }, { ref: "refs/heads/x y" }, { failed_gate: "Type Check" }, { runner_size: "8 vcpu" }]) {
+      expect(Result.isFailure(decode({ ...fixtures[1], facts }))).toBe(true);
+    }
+  });
+
+  // admits: algorithmic: the ci: glob root and ci:run id grammar are runtime regex semantics
+  it("matches ci:run subjects and the ci: glob and refuses malformed ones", () => {
+    const glob = parseSubjectPattern("ci:*");
+    const run = parseSubjectPattern("ci:run:ci-run-7");
+    if (!glob || !run) throw new Error("the vendored grammar refused a ci pattern");
+    expect(matchSubject(glob, "ci:run:ci-run-7")).toBe(true);
+    expect(matchSubject(run, "ci:run:ci-run-7")).toBe(true);
+    expect(matchSubject(run, "ci:run:ci-run-8")).toBe(false);
+    for (const bad of ["ci:", "ci:run:", "ci:run:-bad", "ci:other:7"]) expect(parseSubjectPattern(bad)).toBeNull();
+  });
+
+  // admits: algorithmic: demeter and gates subject and glob boundaries (ULID length/alphabet, policy slug grammar) are runtime regex semantics
+  it("matches demeter and gates subjects and globs and refuses malformed patterns", () => {
+    const demeterGlob = parseSubjectPattern("demeter:*");
+    const run = parseSubjectPattern("demeter:run:01J00000000000000000000001");
+    const tmpl = parseSubjectPattern("demeter:template:01J00000000000000000000002");
+    const gatesGlob = parseSubjectPattern("gates:*");
+    const policy = parseSubjectPattern("gates:policy:org");
+    if (!demeterGlob || !run || !tmpl || !gatesGlob || !policy) {
+      throw new Error("the vendored grammar refused a demeter or gates pattern");
+    }
+    expect(matchSubject(demeterGlob, "demeter:run:01J00000000000000000000001")).toBe(true);
+    expect(matchSubject(demeterGlob, "demeter:template:01J00000000000000000000002")).toBe(true);
+    expect(matchSubject(run, "demeter:run:01J00000000000000000000001")).toBe(true);
+    expect(matchSubject(run, "demeter:template:01J00000000000000000000001")).toBe(false);
+    expect(matchSubject(tmpl, "demeter:template:01J00000000000000000000002")).toBe(true);
+    expect(matchSubject(gatesGlob, "gates:policy:org")).toBe(true);
+    expect(matchSubject(policy, "gates:policy:org")).toBe(true);
+    expect(matchSubject(policy, "gates:policy:other")).toBe(false);
+    for (const bad of ["demeter:", "demeter:**", "demeter:run:short", "demeter:template:not-ulid", "gates:", "gates:policy:Bad_Slug"]) {
+      expect(parseSubjectPattern(bad)).toBeNull();
+    }
+  });
+
+  // admits: boundary-io: a gh.issue_comment or gh.pull_request envelope off the wire must preserve facts.review_request through HeraSchema.decodeResult while stripping unknown keys
+  it("preserves facts.review_request through HeraSchema.decodeResult and refuses unknown values", () => {
+    const comment = FIXTURES[FIXTURES.length - 1];
+    const commentDecoded = Result.getOrThrow(HeraSchema.decodeResult(BusEnvelope, comment));
+    expect(commentDecoded.facts).toEqual({ review_request: "comment" });
+
+    const reviewer = {
+      ...comment,
+      type: "gh.pull_request",
+      action: "review_requested",
+      delivery_id: "gh-review-request-2",
+      facts: { head_sha: SHA, review_request: "reviewer", added_later: true },
+    };
+    const reviewerDecoded = Result.getOrThrow(HeraSchema.decodeResult(BusEnvelope, reviewer));
+    expect(reviewerDecoded.facts).toEqual({ head_sha: SHA, review_request: "reviewer" });
+
+    expect(Result.isFailure(HeraSchema.decodeResult(BusEnvelope, { ...comment, facts: { review_request: "other" } }))).toBe(true);
   });
 });

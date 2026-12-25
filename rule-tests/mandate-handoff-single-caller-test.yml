@@ -1,0 +1,16 @@
+id: mandate-handoff-single-caller
+valid:
+  - 'import { runBusPause } from "./verb-handoff";'
+  - 'import { mandateHandleFromInput } from "./handle";'
+  - 'const mod = await import("./verb-handoff");'
+  - 'const word = "handoff";'
+invalid:
+  - 'import { emitBearerLine } from "./handoff";'
+  - 'import { emitBearerLine as emit } from "./handoff";'
+  - 'import * as Handoff from "../mandate/handoff";'
+  - 'import * as Handoff from "../../plugins/mandate/handoff.ts";'
+  - 'import type { HandoffCtx } from "./handoff";'
+  - 'export { emitBearerLine } from "./handoff";'
+  - 'export * from "./handoff";'
+  - 'const mod = await import("./handoff");'
+  - 'const mod = require("./handoff");'

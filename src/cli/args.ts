@@ -92,6 +92,19 @@ function rowDeclaresJson(argv: readonly string[], rows: Readonly<Record<string, 
   return path !== "" && (rows[path]!.flags ?? []).some((f) => f.name === JSON_FLAG);
 }
 
+/**
+ * Whether `argv` (the global flags stripped) names a command that does not
+ * exist: an unknown first word, or an unknown sub of a group that takes no
+ * operands or flags of its own.
+ */
+function namesUnknownCommand(argv: readonly string[], rows: Readonly<Record<string, Row>>): boolean {
+  const path = resolveHelpPath(argv, rows);
+  if (commandWords(argv).length <= (path === "" ? 0 : path.split(" ").length)) return false;
+  if (path === "") return true;
+  const row = rows[path]!;
+  return subsOf(path, rows).length > 0 && (row.pos ?? []).length === 0 && (row.flags ?? []).length === 0;
+}
+
 function formatError(got: string, home: string): GlobalFlagError {
   const what = `--output takes 'text' or 'json'${got !== "" ? ` (got '${sanitizeDisplay(got)}')` : ""}`;
   return new GlobalFlagError(
@@ -131,7 +144,10 @@ function conflictError(home: string): GlobalFlagError {
  * composed `rows`, a `--json` is left in the argv when the row the command
  * line names declares `--json` itself, unless the line asks for help: it is
  * then the row's flag, moved to the end of the flags so a group dispatcher
- * still sees its sub first.
+ * still sees its sub first. `ownJson` says that happened on a row that renders
+ * JSON, so the caller reads JSON although the format is text; a row without a
+ * rendering may use the name for something else (how to read a value).
+ * `unknownCommand` says the words name no command in `rows`.
  *
  * `--` ends the global flags. Bash dropped it; a TS verb asks to keep it
  * (`keepTerminator`) so its own parse still sees where the flags end. A `--`
@@ -141,7 +157,7 @@ export function parseGlobal(
   argv: readonly string[],
   home: string,
   opts: { keepTerminator?: boolean; rows?: Readonly<Record<string, Row>> } = {},
-): { format: OutputFormat; argv: string[] } {
+): { format: OutputFormat; argv: string[]; ownJson?: true; unknownCommand?: true } {
   const rowOwnsJson = opts.rows !== undefined && !asksForHelp(argv) && rowDeclaresJson(argv, opts.rows);
   const rest: string[] = [];
   const ownJson: string[] = [];
@@ -171,7 +187,13 @@ export function parseGlobal(
   rest.splice(flagsEnd ?? rest.length, 0, ...ownJson);
   if (fmt !== "" && fmt !== "text" && fmt !== "json") throw formatError(fmt, home);
   if (json && fmt === "text") throw conflictError(home);
-  return { format: json || fmt === "json" ? "json" : "text", argv: rest };
+  const rendersOwn = ownJson.length > 0 && opts.rows![resolveHelpPath(locateVerb(argv), opts.rows)]!.json === true;
+  return {
+    format: json || fmt === "json" ? "json" : "text",
+    argv: rest,
+    ...(rendersOwn ? { ownJson: true } : {}),
+    ...(opts.rows !== undefined && namesUnknownCommand(rest, opts.rows) ? { unknownCommand: true } : {}),
+  };
 }
 
 // --- types derived from the declaration ----------------------------------------------
@@ -337,6 +359,9 @@ export function parseRow(row: Row, argv: readonly string[]): Parsed<VerbPath> {
  *  a newline shown as `\n` (a failure block is parsed line by line). */
 const shown = (s: string): string => s.replace(/\n/g, "\\n").replace(/[\x00-\x08\x0b-\x1f\x7f]/g, "");
 
+/** An unknown flag by its name: in `--flag=value` the value may be a secret, so it is never echoed. */
+const shownFlag = (token: string): string => shown(token.split("=", 1)[0]!);
+
 function operandWords(row: Row): string {
   return (row.pos ?? [])
     .map((p) => (p.endsWith("...") ? `[${p.slice(0, -3)}...]` : p.endsWith("?") ? `[${p.slice(0, -1)}]` : `<${p}>`))
@@ -357,7 +382,7 @@ export function usageLine(path: string, row: Row = rowOf(path)): string {
 export function argErrorWhat(e: ArgError): string {
   switch (e.kind) {
     case "unknown-flag":
-      return `unknown flag '${shown(e.token)}'`;
+      return `unknown flag '${shownFlag(e.token)}'`;
     case "unexpected-arg":
       return `unexpected argument '${shown(e.token)}'`;
     case "unexpected-value":
@@ -389,7 +414,7 @@ export function argErrorText(path: string, e: ArgError, home: string, row: Row =
         home,
       );
     case "unknown-flag":
-      return `ERROR Unknown flag '${shown(e.token)}' (usage: ${usage})\n`;
+      return `ERROR Unknown flag '${shownFlag(e.token)}' (usage: ${usage})\n`;
     case "unexpected-arg": {
       const hint = row.extraHint;
       return `ERROR Unexpected arg '${shown(e.token)}'${hint !== undefined ? ` — ${hint}` : ""} (usage: ${usage})\n`;

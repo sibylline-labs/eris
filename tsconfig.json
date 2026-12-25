@@ -24,11 +24,12 @@
       "eris/socrates-core": ["./packages/socrates-core/src/index.ts"],
       "eris/gates-contract": ["./packages/gates-contract/src/index.ts"],
       "eris/bus-contract": ["./packages/bus-contract/src/index.ts"],
+      "eris/bus-contract/event-filter": ["./packages/bus-contract/src/event-filter.ts"],
       "eris/yak-redact": ["./packages/outbound-scan/src/redact.ts"],
       "eris/outbound-scan": ["./packages/outbound-scan/src/index.ts"]
     }
   },
   "include": ["bin/**/*.ts", "packages/**/*.ts", "plugins/**/*.ts", "examples/**/*.ts", "src/**/*.ts", "ts/**/*.ts", "testing/**/*.ts", "tests/**/*.ts", "scripts/**/*.ts"],
   // tests/fixtures holds inputs the tests read or run as data, never import.
-  "exclude": ["node_modules", "dist", ".claude", "tests/fixtures"]
+  "exclude": ["node_modules", "dist", "types", ".claude", "tests/fixtures"]
 }

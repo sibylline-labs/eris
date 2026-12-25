@@ -102,7 +102,7 @@ file it runs from, when it started (and uptime), the hub connection
 (`connected`, `connecting`, `refused`, `unsubscribed`, or `handing_over`; `refused` adds the
 gateway's HTTP status and problem code and the fix, `--output json` adds
 `hub_refusal`; `unsubscribed` adds a `fix` line, `eris bus run --replace`: see
-[A removed machine](#a-removed-machine-hub-unsubscribed)), and each attached session with its patterns. It never starts a daemon. With none running it fails
+[A removed machine](#a-removed-machine-hub-unsubscribed)), each attached session with its patterns, and each bound channel session with its push reachability (`pid`, `push_live`, `unshown_wakes` in `--output json`, and `pid=… push=live|off [unshown_wakes=…]` in text). It never starts a daemon. With none running it fails
 `bus-not-running` (exit 3). A lock held by a live PID with nothing answering
 fails `bus-unresponsive`. A daemon from before `status` existed fails
 `bus-protocol`.
@@ -178,7 +178,7 @@ directory you run the command from.
 ### subscribe
 
 ```bash
-eris bus subscribe 'linear:issue:*' ['!linear:issue:ABC-1' ...] [--preset tpm] [--where <field=v,...>]... [--exclude <field=v,...>]... [--type <t,...>]... [--exclude-type <t,...>]... [--from-now] [--session <pid>] [--session-key <key>]
+eris bus subscribe 'linear:issue:*' ['!linear:issue:ABC-1' ...] [--preset tpm|tpm-intake] [--where <field=v,...>]... [--exclude <field=v,...>]... [--type <t,...>]... [--exclude-type <t,...>]... [--from-now | --backlog] [--session <pid>] [--session-key <key>]
 ```
 
 Adds each pattern, in order, to a session and prints `<pid>\t<pattern>` per
@@ -195,10 +195,19 @@ once, names the state and the fix, and the daemon never reconnects.
 handled for this session (the wire's `from_now`), so only events that arrive
 after the subscribe are delivered, and `pending` does not list the older ones.
 Use it when you already read the subject's history. A peer session's backlog is
-untouched.
+untouched. A glob (`linear:issue:*`) starts from now without the flag: pass `--backlog`
+to replay its stored backlog (the newest 100 matches) instead. An exact subject still
+replays its backlog unless you pass `--from-now`.
 
-**Subscribe quietly.** Without `--from-now`, the stored backlog replays into the session, and each delivered event costs the receiving session a
-full-context turn. Pass `--from-now` by default and read the subject's history
+When the session is Claude Code started with no channel flag (`--channels` or
+`--dangerously-load-development-channels`; read from the process's command line), `subscribe`
+prints a `WARN` on stderr: unless managed settings allow the channel, its events reach it only
+on its next prompt or tool call, through the hooks, and an idle session is never woken.
+`eris bus status` marks a session whose oldest unhandled event is over 10 minutes old
+(`idle with N pending, oldest 40m00s old`), whatever the cause.
+
+**Subscribe quietly.** An exact subject's stored backlog replays into the session unless you pass `--from-now`, and each delivered event costs the receiving session a
+full-context turn. Pass `--from-now` for an exact subject and read its history
 yourself. Subscribe narrowly: an interactive session that launched a loop needs
 one `linear:issue:<KEY> --from-now` (the issue it reports to) to be woken by the
 hand-back. A `gh:pr:` subject delivers more than PR state: every `check_suite`
@@ -216,30 +225,49 @@ terms, which `eris bus run` applies before it pushes anything:
 | Term | Flag | Effect |
 |---|---|---|
 | `!<subject\|glob>` | positional | never deliver what it selects; beats every subject |
-| `where:<field>=<v>,…` | `--where`, `--type` | deliver only when the field holds one of the values; every `where` must hold |
-| `exclude:<field>=<v>,…` | `--exclude`, `--exclude-type` | never deliver when the field holds one of the values |
-| `exclude:<p>\|unless:<q>` | `--preset` | as `exclude`, except when `<q>` also holds |
+| `where:<clause>` | `--where`, `--type` | deliver only when the clause holds; every `where` must hold |
+| `exclude:<clause>` | `--exclude`, `--exclude-type` | never deliver when the clause holds |
+| `exclude:<p>\|unless:<q>` | `--preset` | as `exclude`, except when `<q>` also holds; repeat `\|unless:` for several |
+| `exclude:<p>\|unless-subscribed:<prefix>,…` | `--preset` | as `exclude`, except when the session also holds a subject term written under one of the prefixes (`gh:pr:`, `ci:run:`); combines with `unless:` |
 
-Fields are `type`, `action`, `actor_trust` and the facts `comment_kind`,
-`gate_verdict`, `state_type`, `from_state_type`, `changed`, `merged`, `draft`,
-`blocking`, `conclusion`, `review_state`, `status`, `door`, `via` (written
-`facts.<name>`; the bare name is accepted). A field or value outside
+A clause is `<field>=<v>[,<v>…]` joined by `&`, and holds when every predicate holds; a predicate
+holds when the field holds one of its values. The value `none` holds when the envelope states
+no value for the field, so `--where priority=1,2,none` also passes an event with no priority.
+For example:
+
+```sh
+eris bus subscribe --from-now 'gh:pr:acme/app#*' --exclude 'type=gh.pull_request&action=opened&draft=true'
+eris bus subscribe --from-now 'linear:issue:*' --where priority=1,2
+eris bus subscribe --from-now 'gh:pr:acme/app#*' --exclude 'type=gh.issue_comment&actor_kind=bot|unless:review_request=comment,reviewer'
+```
+
+Fields are `type`, `action`, `actor_trust` and the facts `actor_kind` (`human` or `bot`),
+`comment_kind`, `gate_verdict`, `state_type`, `from_state_type`, `changed`, `priority`
+(`0` to `4`), `merged`, `draft`, `blocking`, `conclusion`, `review_state`, `review_request`,
+`status`, `door`, `via`, `exported`, `has_pr` (written `facts.<name>`; the bare name is
+accepted). A field or value outside
 `bus-envelope@1`'s vocabularies is refused (exit 2), so a typo never filters
-nothing. Each term is stored in its canonical form, which `status` lists beside
-the subjects and `unwatch <term>` removes.
+nothing. Each term is stored in its canonical form (predicates in field order, values in
+vocabulary order, `none` last), which `status` lists beside the subjects and `unwatch <term>` removes.
 
-`--preset tpm` (for a session that manages other sessions' work) expands to
-
-```
-exclude:facts.comment_kind=gate_receipt,doctrine,close_ledger,claim_notice,deploy_wait|unless:facts.gate_verdict=fail,blocking
-exclude:type=gh.check_suite,gh.workflow_run
-```
-
-so it is woken by hand-backs, human comments, failing or blocking verdicts,
-state changes, PR reviews and merges and alerts, and never by a passing gate
-receipt, a doctrine broadcast, a claim notice, a close ledger, a deploy wait or a
-CI run. `comment_kind` and `gate_verdict` are set by the gateway from the comment
-body; a person's comment carries neither.
+Two presets are vendored with the grammar, so the daemon and the hub apply the same terms.
+`--preset tpm` (for a session that manages other sessions' work) wakes on new issues, project
+moves, urgent and high-priority issues, moves to Todo or Done, hand-backs, failing or blocking
+verdicts, reviews, ready and merged PRs, people's comments, merge-train holds, asks, failed CI
+runs and alerts. It never wakes on machine comments (passing gate receipts, doctrine broadcasts,
+claim notices, close ledgers, deploy waits, Socrates, ask mirrors, evidence), `gh.check_suite`
+or `gh.workflow_run`, `ci.run` progress, agent-session chatter, PR churn (labels, edits,
+assignments, pushes) and draft PR opens, bot PR comments, Linear field churn, or moves
+within backlog, started and canceled. A `ci.run` that passed or was cancelled wakes only a
+session holding a `gh:pr:` or `ci:run:` subject. `--preset tpm-intake` is `tpm` narrowed for a
+project intake queue: an issue update wakes only on a project move, an urgent or high priority,
+or a move into triage, Todo or Done; a Linear comment only when it is a hand-back, a review, a
+person's, or a failing or blocking verdict; a PR comment only from a person, the merge train or
+a review request. `eris bus subscribe --help` prints the same description, and the terms are in
+`packages/bus-contract/src/event-filter.ts`. A session subscribed under an earlier `tpm`
+expansion keeps that expansion's terms until it subscribes again, and still counts as holding
+`tpm`. `comment_kind`, `gate_verdict` and `actor_kind` are set by the gateway; a person's
+comment carries neither of the first two.
 
 An event a filter drops is marked handled for that session alone, as it arrives
 (or, for the stored backlog, when the filter is added or the session re-attaches),
@@ -314,10 +342,13 @@ daemon stored for that bound session (`eris bus bind`), oldest first, at most 8,
 each as a `channel c<seq> · <kind> · <delivery> · from <sender> · at <time>`
 header, the body with every line quoted `> `, and an `ack when handled: eris bus
 ack c<seq>` line. A missing local session then skips the event list instead of
-failing. `--new` lists only the channel messages no earlier `--new` listing
-showed, and marks those shown (the `PostToolUse` hook's mode, so a message is
-injected once); `--wakes` lists only unhandled `queue` and `steer` messages (the
-`Stop` hook's mode). Both list channel messages only.
+failing. `--new` lists only the events and channel messages no earlier `--new`
+listing showed that session, and marks those shown (the `PostToolUse` hook's
+mode, so each is injected once); its events are the session's subscribed,
+unhandled ones under its patterns and filters, and a shown event stays unacked
+for a plain listing. A daemon older than this flag refuses the request and
+`--new` lists channel messages only. `--wakes` lists only unhandled `queue` and
+`steer` messages (the `Stop` hook's mode), channel messages only.
 
 Prints the events that match the session's subscriptions and that it has not
 acked, oldest
@@ -371,12 +402,28 @@ The daemon sends it on `session_attach` only once the hub connection's `roster`
 carried `last_active_at` (an older hub refuses the key and drops the attach);
 the first such roster re-sends every live binding's attach with it. An ack
 re-sends the attach at most once a minute. A bind with `--session` (a push
-target) also records that session's PID: on every hub reconnect the daemon
-drops a binding whose recorded PID no longer runs, with its stored frames,
-logs `bus.channel_pruned` (`session`, `pid`) and never attaches it again.
+target) also records that session's PID: when that local push connection closes
+(with a short recheck for processes still exiting), on the daemon's periodic
+sweep, before storing an inbound channel frame, and on every hub reconnect, the
+daemon drops a binding whose recorded PID no longer runs (along with its stored
+frames), sends `session_detach` to the hub, logs `bus.channel_pruned`
+(`session`, `pid`), and never attaches it again. The hub frees a closed socket's
+sessions only when this machine has no other socket open, and a `--replace`
+handover overlaps two. So the daemon sends the detach again on each hub connect,
+before it attaches anything, until a `roster` no longer lists the session. A hub
+that already let the session go answers `session_unknown` (logged as
+`bus.hub_error`), which is harmless.
 A `claude-code` binding records no PID and is never pruned this way, even when
 its channel bind names the Claude process: a parked Claude Code session has no
 process and is woken by `claude --bg --resume` only while it stays attached. Its staleness shows as an old `last_active_at` instead.
+
+One kind of `claude-code` binding is pruned anyway: a one-off session (`claude -p`) that binds once and
+never again. A hook-bound binding with no PID, no channel subscription, no `--agent`, `--repo`, `--issue`, `--lane` or `--caller-session`, no push connection and no
+unhandled wake frame, and whose last activity is over 30 minutes old, is dropped the same way
+(`bus.channel_pruned` with `reason: idle_oneoff`, then `session_detach`). The sweep, daemon start and
+hub open all run the check, so bindings an older build leaked go without a manual step. A parked
+session that has subscribed or registered stays attached; an interactive session that was only idle
+re-binds on its next prompt.
 
 ### register
 
@@ -426,7 +473,7 @@ session (an OpenCode session). The hub gets its patterns, and its cursor moves t
 un-acked one below it. Two consequences:
 
 - The next owner also gets an event you acked out of order, above one you did not ack.
-- The hub applies `--preset tpm` and `--exclude-type`. It has no other filter, so another owner can get events that
+- The hub applies `--preset tpm` or `tpm-intake` (its expansion on the hub, however many terms the session holds locally) and `--exclude-type`. It has no other filter, so another owner can get events that
   `--where`, `--exclude` or `!subject` dropped here.
 
 After a session has been away once, only events the hub says it is owed are delivered to it. Patterns the other
@@ -494,6 +541,23 @@ without a daemon or an org-wide login. It needs no daemon, session or `bus.sock`
   (a 429, a 5xx, a malformed answer, or no answer within 10 s; it tries once).
   See [ERRORS.md](ERRORS.md#bus-lease-forbidden).
 
+### lease revoke
+
+```bash
+eris bus lease revoke <lease id> [--output json]
+```
+
+Ends a sandbox lease before it expires (`DELETE /v1/bus/leases/<id>`, with the `eris login`
+bearer): the sandbox holding it loses its connection and cannot reconnect. It needs no daemon,
+session or `bus.sock`. The id is the one `eris bus lease` printed on stderr when it minted the
+lease, never the `obl_` secret. Only the member who minted the lease or an org admin may revoke it.
+
+- **stdout**: `<lease id><TAB><sockets closed>`, or with `--output json` `{"lease_id":"…","closed":n}`.
+- **Exit codes**: `0` revoked; `2` `bus-usage` (not a lease id); `3` `eris-login-required` (no login,
+  or a 401), `bus-lease-revoke-forbidden` (402 or 403), `bus-lease-not-found` (404), or
+  `bus-hub-unreachable` (a 429, a 5xx, a malformed answer, or no answer within 10 s).
+  See [ERRORS.md](ERRORS.md#bus-lease-not-found).
+
 ### send
 
 ```bash
@@ -523,12 +587,15 @@ publish gets no answer on success.
 - **The body**: the argument, else stdin; 1 to 2048 UTF-8 bytes with no control character but
   tab, newline and return. It is screened before the login is read or anything is sent: a body
   that does not decode under the vendored `bus-channel@1` contract is refused, and so is one
-  holding a credential prefix (`ghp_`, `github_pat_`, `sk_`, `sib_`, `sibdc_`, `oly_`, `obl_`,
-  `lin_api_`, `mnd_`, `mct_`). The refusal names the prefix, never the body.
+  holding a credential prefix (`ghp_`, `gho_`, `ghu_`, `ghs_`, `ghr_`, `github_pat_`, `sk_`,
+  `sib_`, `sibdc_`, `oly_`, `obl_`, `lin_api_`, `sor_`, `soc_`, `mnd_`, `mct_`). The refusal names the prefix, never the body.
 - **stdout**: `<c_seq><TAB><delivered>`, or with `--output json` `{"id":"…","c_seq":<n>,"delivered":<n>}`.
   `c_seq` is the message's place in the org's channel stream; `delivered` how many live sessions
   took it. `delivered` 0 (a repeat id, or no live session for the subject) prints a `WARN` on
-  stderr and still exits 0.
+  stderr and still exits 0. `delivered` above 0 means the hub took the message, not that a turn
+  started: when this machine's daemon holds the `--to` session with no live push connection
+  (`eris bus status` shows `push=off`), a `WARN` on stderr says the message waits for the
+  session's next prompt or tool call.
 - **Exit codes**: `0` the hub took it; `1` `bus-send-rate-limited` (429, past the org's
   `publish_rate_per_min`; the text names the wait) or `bus-hub-unreachable` (a 5xx, a malformed
   answer, or no answer within 10 s; it tries once); `2` `bus-send-invalid` (a refused flag or body,
@@ -684,14 +751,15 @@ turn as:
 ```text
 <channel source="eris-bus" id="42" type="linear.issue" action="update" subject="linear:issue:ABC-1" actor_trust="operator">
 linear.issue update · linear:issue:ABC-1
-actor: operator · at 2026-11-05T21:52:48Z
+actor: trust=operator actor=cbeb2b49-4949-432d-83ac-e03c02c91079 · at 2026-11-05T21:52:48Z
 facts: state_type=started from_state_type=unstarted changed=state
 ack when handled: eris bus ack 42
 </channel>
 ```
 
 Everything in it comes from the envelope, which carries no prose: the
-session reads the details itself (the Linear MCP, `gh`). `facts:` lists only the
+session reads the details itself (the Linear MCP, `gh`). The `actor:` line names the trust class and the
+actor (`linear-code[bot]` or a login, `actor_kind=bot|human` when the source states it), so a session tells a bot from a person without a lookup. `facts:` lists only the
 facts the source stated, and is absent when it stated none.
 
 With no daemon it starts one in the background, as `eris bus run --detach` does
@@ -748,9 +816,10 @@ harness, so a command run from inside the session finds it without `--session`.
 
 A pattern is an exact subject (`linear:issue:ABC-1`, `linear:document:<slug>`,
 `gh:pr:owner/repo#12`, `logfire:alert:<alert uuid>`, `logfire:project:<slug>`,
-`executor:app:<slug>`, `executor:event:<app>.<event>`), or
-a glob: a `gh:`, `linear:`, `logfire:`, `yak:` or `executor:` prefix ending in its only `*`
-(`linear:issue:*`, `linear:document:*`, `logfire:alert:*`, `logfire:*`, `executor:*`).
+`executor:app:<slug>`, `executor:event:<app>.<event>`, `demeter:run:<ulid>`,
+`demeter:template:<ulid>`, `gates:policy:<slug>`, `ci:run:<id>`), or
+a glob: a `gh:`, `linear:`, `logfire:`, `yak:`, `executor:`, `demeter:`, `gates:` or `ci:` prefix ending in its only `*`
+(`linear:issue:*`, `linear:document:*`, `logfire:alert:*`, `logfire:*`, `executor:*`, `demeter:*`, `gates:*`, `ci:*`).
 `*` alone and `g*` are refused (`bus-bad-pattern`). A glob is a plain prefix
 match: `linear:issue:ABC-1*` also selects `linear:issue:ABC-12`. An event reaches
 a session when any of its subjects matches any of the session's patterns, once.
@@ -799,7 +868,7 @@ refused): any local process can write to the socket.
 | `{"op":"unwatch","ancestry":[<pid>…],"session_key"?:"<k>","pattern":"<p>"}` or `"all":true` | `{"op":"unwatched","pid":<pid>,"session_key"?:"<k>","removed":[<p>…],"stale_ms"?:<ms>,"hub_terminal"?:"refused"\|"unsubscribed"}` |
 | `{"op":"ack","ancestry":[<pid>…],"session_key"?:"<k>","id":<seq>}` | `{"op":"acked","id":<seq>,"state":"handled"\|"already"}` |
 | `{"op":"pending","ancestry":[<pid>…],"session_key"?:"<k>"}` | `{"op":"pending","events":[{"id":<seq>,"envelope":{…}}…],"more":<n>,"stale_ms"?:<ms>,"hub_terminal"?:"refused"\|"unsubscribed"}` (at most 8 events, `more` older ones not listed) |
-| `{"op":"status"}` | `{"op":"status","pid","version","build","exe","started_at","hub","sessions":[{"pid","session_key"?,"patterns":[…]}],"handoffs"?:[{"session","state"}]}` (a line of at most 1 MiB) |
+| `{"op":"status"}` | `{"op":"status","pid","version","build","exe","started_at","hub","sessions":[{"pid","session_key"?,"patterns":[…]}],"channel_sessions"?:[{"session","runtime","pid"?:<pid>\|null,"push_live"?:<bool>,"unshown_wakes"?:<n>}],"handoffs"?:[{"session","state"}]}` (a line of at most 1 MiB) |
 | `{"op":"roster"}` | `{"op":"roster","hub","received_at":"…"\|null,"sessions":[…]\|null}`: the hub's last `roster` on the current connection, null until one arrives (a line of at most 512 KiB) |
 | `{"op":"session_pause","session":"<id>"}` or `session_resume` | `{"op":"session_state","session":"<id>","state":"local"\|"paused"\|"away"}` ([pause and resume](#pause-and-resume)) |
 | `{"op":"handover"}` | `{"op":"handing_over","pid":<pid>}`, then the daemon closes every connection and the socket ([Replacing the daemon](#replacing-the-daemon)) |
@@ -899,7 +968,7 @@ events are stored, but Claude Code drops the notifications silently.
 
 The fallback is a hook. `UserPromptSubmit` runs `eris bus bind --channel-session <id>` and returns the
 output of `eris bus pending --channel-session <id>` as `additionalContext`. `PostToolUse` runs
-`pending --channel-session <id> --new`, which lists each channel message once. `Stop` runs
+`pending --channel-session <id> --new`, which lists each event and channel message once. `Stop` runs
 `pending --channel-session <id> --wakes` and blocks once while an unhandled wake is listed.
 
 ### The wake bridge

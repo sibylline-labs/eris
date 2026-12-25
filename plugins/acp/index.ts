@@ -1,0 +1,48 @@
+/**
+ * The acp plugin's manifest: `eris acp <tpm|loop|review>`, the agent a Workbench coding worker starts
+ * over stdio (docs/WORKBENCH.md). Rows plus a lazy handler thunk (docs/dev/PLUGINS.md).
+ *
+ * `acpPlugin(defaults)` is the same plugin with what a build supplies: the org's pulled, verified
+ * policy tree. The default export has none, so it reads a repository's own `doctrine.md` or the
+ * built-in defaults.
+ */
+
+import type { Outcome } from "eris/gates-contract";
+import { definePlugin, type VerbContext } from "../../src/cli/plugin";
+
+/** The org's pulled tree, verified: its doctrine and its profiles. */
+export interface AcpPolicyTree {
+  readonly doctrineFile: string;
+  readonly profilesFile: string;
+}
+
+export interface AcpDefaults {
+  /** The policy that governs `issue`, or the checkout when the session has none yet; null when no org resolves or none is pulled. Never pulls. */
+  readonly pulled?: (ctx: VerbContext, req: { readonly cwd: string; readonly home: string; readonly issue?: string | undefined }) => Promise<Outcome<AcpPolicyTree | null>>;
+  /** The repositories the Linear coding worker already knows on this machine (its known checkouts); empty when unknown. */
+  readonly checkouts?: (env: VerbContext["env"]) => Promise<ReadonlyArray<string>>;
+}
+
+const FLAGS = [
+  { name: "--doctrine", takesValue: true, file: true, valueName: "file", summary: "Read this doctrine file instead of the org's or the repository's" },
+  { name: "--trace", takesValue: true, file: true, valueName: "file", summary: "Append every frame to this file, credentials removed" },
+  { name: "--runtime", takesValue: true, valueName: "claude|opencode", summary: "Run sessions on this coding agent instead of the one the doctrine or the machine picks" },
+] as const;
+const USAGE = "[--doctrine <file>] [--trace <file>] [--runtime claude|opencode]";
+
+const ROWS = {
+  acp: { impl: "ts", summary: "The Eris agents a Linear Workbench worker runs over stdio (loop, tpm, review); 'eris workbench setup' registers them" },
+  "acp loop": { summary: "Work one issue: the doctrine picks the model and profile, and its plan streams to the host", flags: FLAGS, usage: USAGE },
+  "acp tpm": { summary: "Coordinate a project's work in the folder the session opened", flags: FLAGS, usage: USAGE },
+  "acp review": { summary: "Review a pull request without changing it: the doctrine picks an adversarial review, a Linear Review, both or none", flags: FLAGS, usage: USAGE },
+} as const;
+
+export function acpPlugin(defaults: AcpDefaults = {}) {
+  return definePlugin({
+    name: "acp",
+    rows: ROWS,
+    handlers: { acp: async () => (await import("./acp")).acpHandler(defaults) },
+  });
+}
+
+export default acpPlugin();

@@ -56,7 +56,7 @@ import { defaultOpenBrowser } from "./login";
 import { problemCode } from "./yak-admin";
 
 // A `…Slug`-named union: `tests/errors-doc.test.ts` harvests its members.
-export type OrgSlug = "org-unauthorized" | "org-admin-required" | "org-member-not-found" | "org-cannot-deactivate-self" | "org-unavailable" | "org-unknown-verb" | "org-member-id-missing" | "org-scope-denied" | "org-delete-flags" | "org-confirmation-mismatch" | "org-workspace-name-unknown" | "org-tokens-revoked" | "org-connect-unconfigured" | "org-connect-timeout" | "org-linear-workspace-missing" | "org-admin-action-invalid" | "org-last-admin" | "org-github-unconfigured" | "org-github-account-invalid" | "org-gh-unavailable" | "org-github-not-owner" | "org-github-timeout" | "org-github-unproven" | "org-github-bound-elsewhere" | "org-github-org-bound" | "org-bus-lapsed" | "org-billing-unavailable" | "org-billing-nothing-to-bill";
+export type OrgSlug = "org-unauthorized" | "org-admin-required" | "org-member-not-found" | "org-cannot-deactivate-self" | "org-unavailable" | "org-unknown-verb" | "org-member-id-missing" | "org-scope-denied" | "org-delete-flags" | "org-confirmation-mismatch" | "org-workspace-name-unknown" | "org-tokens-revoked" | "org-connect-unconfigured" | "org-connect-timeout" | "org-linear-workspace-missing" | "org-admin-action-invalid" | "org-last-admin" | "org-github-unconfigured" | "org-github-account-invalid" | "org-gh-unavailable" | "org-github-not-owner" | "org-github-timeout" | "org-github-unproven" | "org-github-bound-elsewhere" | "org-github-org-bound" | "org-bus-lapsed" | "org-billing-unavailable" | "org-billing-nothing-to-bill" | "org-invite-action-invalid" | "org-invite-id-missing" | "org-invite-not-found" | "org-invite-not-pending" | "org-invite-already-pending" | "org-invitee-is-member" | "org-invite-limit" | "org-github-user-not-found" | "org-github-username-invalid";
 
 const ORG_TIMEOUT_MS = 15_000;
 const ORG_REPLY_MAX_BYTES = 4 * 1024 * 1024;
@@ -78,6 +78,17 @@ const OrgProfile = Schema.Record(Schema.String, Schema.Unknown);
 const OrgTokens = openStruct({ tokens: Schema.Array(Schema.Record(Schema.String, Schema.Unknown)) });
 // passthrough: --output json prints the org's body as sent; only the connection's state is read here. A null `linear` is an org with no Linear workspace.
 const OrgMe = openStruct({ linear: Schema.NullOr(openStruct({ status: Schema.String, cause: Schema.optional(Schema.String) })) });
+/** `GET|POST|DELETE /v1/org/invites`: one invite as the server sends it; passthrough keeps newer fields under `--output json`. */
+const Invite = openStruct({
+  id: Schema.String,
+  githubLogin: Schema.String,
+  role: Schema.String,
+  status: Schema.String,
+  createdAt: Schema.String,
+  expiresAt: Schema.String,
+  decidedAt: Schema.NullOr(Schema.String),
+});
+const Invites = openStruct({ invites: Schema.Array(Invite) });
 const ConnectLink = openStruct({ url: Schema.String, expires_at: Schema.String });
 
 /** How often the org is asked whether Linear is connected yet, and how many consecutive failed asks end the wait. */
@@ -99,6 +110,10 @@ Commands:
   members deactivate <member-id> Deactivate a member (an org admin's)
   members admin grant <member-id>  Make a member an admin (an org admin's)
   members admin revoke <member-id> Demote an admin to member (an org admin's)
+  invites                        List this org's invites: GitHub user, role, status, expiry, id (an org admin's)
+  invites create <github-user> [--role member|admin]
+                                 Invite a GitHub user to join this org (an org admin's)
+  invites revoke <invite-id>     Revoke a pending invite (an org admin's)
   delete --export                Export org settings, members and token metadata as JSON before deleting
   delete --confirm <workspace>   Immediately and irreversibly delete this org (an org admin's)
   connect-linear [--no-browser]  Connect this org's Linear workspace through the browser (an org admin's)
@@ -133,6 +148,22 @@ prints the server's body.
   decides who may, never this command.
 `;
 
+export const INVITES_USAGE = `Usage: eris org invites [create <github-username> [--role member|admin] | revoke <invite-id>]
+
+List the invites of the org this directory acts as: GitHub user, role, status,
+expiry and the invite id. 'eris --output json org invites' prints the server's body.
+
+  eris org invites create <github-username> [--role member|admin]
+  invite a GitHub user to join this org (default role: member). The invite lasts
+  7 days; the user accepts it in the dashboard. Prints the invite.
+
+  eris org invites revoke <invite-id>   revoke a pending invite. The id is the ID
+  column of 'eris org invites'.
+
+All three are an org admin's: anyone else is refused (org-admin-required). The
+server decides who may, never this command. Declining is the invitee's, in the browser.
+`;
+
 export const CONNECT_USAGE = `Usage: eris org connect-linear [--no-browser]
 
 Connect (or reconnect) the Linear workspace of the org this directory acts as. An org
@@ -158,12 +189,13 @@ org admin's eris login. GitHub organizations only; a personal account cannot be 
 'eris --output json org connect-github' prints the server's body once bound.
 `;
 
-export const BILLING_USAGE = `Usage: eris org billing checkout | portal
+export const BILLING_USAGE = `Usage: eris org billing checkout | portal | inference
 
   checkout   print a Stripe Checkout URL for this org's subscription
   portal     print a Stripe Billing Portal URL for this org
+  inference  print this month's inference spend and remaining credit (any member's)
 
-An org admin's. Open the printed URL in a browser and pay or manage billing on Stripe's page: eris never
+checkout and portal are an org admin's. Open the printed URL in a browser and pay or manage billing on Stripe's page: eris never
 takes card details and opens nothing itself. Each run opens a new session; the URL is short-lived and meant
 for one person. 'eris --output json org billing checkout' prints the server's body ({url}). A platform with
 billing off answers org-billing-unavailable.
@@ -183,6 +215,14 @@ Print a Stripe Billing Portal URL for this org's customer, to manage its subscri
 Stripe's page. An org admin's. eris never takes card details and opens nothing itself. Each run opens a new,
 short-lived session. 'eris --output json org billing portal' prints the server's body ({url}). A platform
 with billing off answers org-billing-unavailable.
+`;
+
+export const BILLING_INFERENCE_USAGE = `Usage: eris org billing inference
+
+Print this org's inference spend this UTC month and its remaining credit: '<period>\\t<spend USD>\\t<credit USD|->'.
+Any member's. An org with no Stripe customer has nothing to read: it prints 'no inference spend' and
+'eris --output json org billing inference' prints {inference: null}. JSON: {inference: {period, spendMicroUsd,
+creditCents} | null}. A platform with billing off answers org-billing-unavailable.
 `;
 
 export const WEBHOOKS_USAGE = `Usage: eris org webhooks logfire [revoke] | executor [rotate|revoke|delivery]
@@ -266,7 +306,7 @@ export interface Failure {
 /** A success carries the org's url (`base`, no trailing slash) the request went to. */
 type Outcome<T> = { ok: true; value: T; base: string } | { ok: false; failure: Failure };
 
-type Action = "grant admin" | "revoke admin" | "deactivate a member" | "delete the org" | "export org data" | "connect Linear" | "connect GitHub" | "disconnect GitHub" | "read the Logfire webhook URL" | "revoke the Logfire webhook URL" | "read the Executor webhook credentials" | "rotate the Executor webhook signing secret" | "revoke the Executor webhook URL" | "read the Executor webhook delivery status" | "open Stripe billing";
+type Action = "grant admin" | "revoke admin" | "deactivate a member" | "delete the org" | "export org data" | "connect Linear" | "connect GitHub" | "disconnect GitHub" | "read the Logfire webhook URL" | "revoke the Logfire webhook URL" | "read the Executor webhook credentials" | "rotate the Executor webhook signing secret" | "revoke the Executor webhook URL" | "read the Executor webhook delivery status" | "open Stripe billing" | "read inference spend" | "list invites" | "create an invite" | "revoke an invite";
 
 /** The way to get the bus product, for a refusal that names its absence. */
 const BUS_FIX = "get the bus product for this org: eris org billing checkout   (if billing is off on this platform, ask the platform's operator to grant it), then run it again";
@@ -290,6 +330,8 @@ function refusal(status: number, code: string | undefined, target: string, actio
           ? "ask an org admin to run it, or to change the member's role in the dashboard's Members page"
           : action === "deactivate a member"
           ? "ask an org admin to run it, or to deactivate the member in the dashboard's Members page"
+          : action === "list invites" || action === "create an invite" || action === "revoke an invite"
+          ? "ask an org admin to run it, or to use the dashboard's Invites page"
           : action === "connect Linear"
             ? "ask an org admin to run: eris org connect-linear"
             : action === "open Stripe billing"
@@ -314,6 +356,9 @@ function refusal(status: number, code: string | undefined, target: string, actio
   }
   if (action === "open Stripe billing" && status === 503 && code === "billing_invalid_config") {
     return { slug: "org-billing-unavailable", what: `${answered}: billing is on but this platform's Stripe configuration is invalid; nothing was opened`, fix: "this is the platform's setup, not this machine's: tell the platform's operator" };
+  }
+  if (action === "read inference spend" && status === 404) {
+    return { slug: "org-billing-unavailable", what: `${answered}: billing is not turned on for this platform, so there is no inference spend to read`, fix: "this is the platform's setup, not this machine's: tell the platform's operator" };
   }
   if (action === "open Stripe billing" && status === 404) {
     return { slug: "org-billing-unavailable", what: `${answered}: billing is not turned on for this platform, so there is no Stripe session to open`, fix: "this is the platform's setup, not this machine's: tell the platform's operator" };
@@ -361,6 +406,18 @@ function refusal(status: number, code: string | undefined, target: string, actio
       return { slug: "org-scope-denied", what: `${answered}: this token does not carry the bus scope. A login carries every product the org has, so the org lacks the bus product ('eris whoami' shows \`bus none\`); a second login cannot add it`, fix: BUS_FIX };
     }
     return { slug: "org-scope-denied", what: `${answered}: this token does not carry the accounts scope`, fix: "run: eris login   (a CLI login carries it; a service token without the accounts scope does not)" };
+  }
+  if (action === "list invites" || action === "create an invite" || action === "revoke an invite") {
+    if (status === 404 && code === "invite_not_found") return { slug: "org-invite-not-found", what: `${answered}: this org has no such invite`, fix: "list the ids: eris org invites" };
+    if (status === 409 && (code === "invite_not_pending" || code === "invite_expired")) {
+      return { slug: "org-invite-not-pending", what: `${answered}: the invite is no longer pending (${code === "invite_expired" ? "it expired" : "it was accepted, declined or already revoked"}); nothing changed`, fix: "see its status: eris org invites" };
+    }
+    if (status === 409 && code === "invite_already_pending") return { slug: "org-invite-already-pending", what: `${answered}: that GitHub user already has a pending invite; nothing was created`, fix: "list it: eris org invites   (revoke it to send a new one: eris org invites revoke <invite-id>)" };
+    if (status === 409 && code === "already_org_member") return { slug: "org-invitee-is-member", what: `${answered}: that GitHub user is already a member of this org; nothing was created`, fix: "list the members: eris org members" };
+    if (status === 403 && code === "member_deactivated") return { slug: "org-invitee-is-member", what: `${answered}: that GitHub user is a deactivated member of this org; nothing was created`, fix: "an org admin can restore a deactivated member in the dashboard's Members page" };
+    if (status === 409 && code === "invite_limit_reached") return { slug: "org-invite-limit", what: `${answered}: this org is at its limit of pending invites; nothing was created`, fix: "revoke one that is no longer wanted: eris org invites revoke <invite-id>" };
+    if (status === 404 && code === "github_user_not_found") return { slug: "org-github-user-not-found", what: `${answered}: GitHub knows no user by that name; nothing was created`, fix: "check the spelling: the name is the one in github.com/<name>" };
+    if (status === 400 && code === "invalid_github_username") return { slug: "org-github-username-invalid", what: `${answered}: that is not a GitHub username; nothing was created`, fix: "eris org invites create <github-username> [--role member|admin]" };
   }
   if (status === 404 && code === "member_not_found") return { slug: "org-member-not-found", what: `${answered}: this org has no such member`, fix: "list the ids: eris org members" };
   if (status === 400 && code === "confirmation_mismatch") {
@@ -436,6 +493,13 @@ function displayName(m: typeof Member.Type): string {
   return local === undefined || local === "" ? "Unnamed member" : local;
 }
 
+/**
+ * List the org's members.
+ *
+ * @pragma:calls
+ *   calls: srn:entrypoint:olympus-gateway/org
+ *   gated_by: srn:contract:olympus/object/token
+ */
 async function runList(ctx: VerbContext, deps: OrgDeps): Promise<number> {
   const got = await request("GET", "/v1/org/members", Members, ctx, deps);
   if (!got.ok) return fail(ctx, got.failure);
@@ -483,6 +547,68 @@ async function runAdmin(op: string | undefined, id: string | undefined, ctx: Ver
   }
   ctx.stdout.write(`${got.value.memberId} is now ${plain(got.value.role)}\n`);
   return 0;
+}
+
+const INVITE_ID = /^[0-9A-HJKMNP-TV-Z]{26}$/i;
+
+const inviteRows = (invites: readonly (typeof Invite.Type)[]): string[][] =>
+  invites.map((i) => [plain(i.githubLogin), plain(i.role), plain(i.status), plain(i.expiresAt), i.id]);
+
+/**
+ * List, create or revoke the org's invites.
+ *
+ * @pragma:calls
+ *   calls: srn:entrypoint:olympus-gateway/org
+ *   gated_by: srn:contract:olympus/object/token
+ */
+async function runInvites(action: string | undefined, arg: string | undefined, role: string | undefined, ctx: VerbContext, deps: OrgDeps): Promise<number> {
+  if (action === undefined) {
+    const got = await request("GET", "/v1/org/invites", Invites, ctx, deps, { action: "list invites" });
+    if (!got.ok) return fail(ctx, got.failure);
+    if (ctx.format === "json") {
+      ctx.stdout.write(`${JSON.stringify(got.value)}\n`);
+      return 0;
+    }
+    ctx.stdout.write(table([["GITHUB", "ROLE", "STATUS", "EXPIRES", "ID"], ...inviteRows(got.value.invites)]));
+    return 0;
+  }
+  if (action === "create") {
+    if (arg === undefined || arg === "") {
+      return fail(ctx, { slug: "org-github-username-invalid", what: "eris org invites create was given no GitHub username; nothing was sent", fix: "eris org invites create <github-username> [--role member|admin]" });
+    }
+    const login = arg.startsWith("@") ? arg.slice(1) : arg;
+    if (!GITHUB_LOGIN.test(login)) {
+      return fail(ctx, { slug: "org-github-username-invalid", what: `'${plain(arg)}' is not a GitHub username; nothing was sent`, fix: "eris org invites create <github-username> [--role member|admin]" });
+    }
+    if (role !== undefined && role !== "member" && role !== "admin") {
+      return fail(ctx, { slug: "org-invite-action-invalid", what: `--role was given '${plain(role)}'; nothing was sent`, fix: "--role member   or   --role admin" });
+    }
+    const got = await request("POST", "/v1/org/invites", Invite, ctx, deps, { body: { githubUsername: login, ...(role !== undefined ? { role } : {}) }, action: "create an invite" });
+    if (!got.ok) return fail(ctx, got.failure);
+    if (ctx.format === "json") {
+      ctx.stdout.write(`${JSON.stringify(got.value)}\n`);
+      return 0;
+    }
+    ctx.stdout.write(table([["GITHUB", "ROLE", "STATUS", "EXPIRES", "ID"], ...inviteRows([got.value])]));
+    return 0;
+  }
+  if (action === "revoke") {
+    if (arg === undefined || arg === "") {
+      return fail(ctx, { slug: "org-invite-id-missing", what: "eris org invites revoke was given no invite id", fix: "eris org invites revoke <invite-id>   (the ids: eris org invites)" });
+    }
+    if (!INVITE_ID.test(arg)) {
+      return fail(ctx, { slug: "org-invite-not-found", what: `'${plain(arg)}' is not an invite id (an invite id is a 26-character ULID); nothing was sent`, fix: "list the ids: eris org invites" });
+    }
+    const got = await request("DELETE", `/v1/org/invites/${arg}`, Invite, ctx, deps, { action: "revoke an invite" });
+    if (!got.ok) return fail(ctx, got.failure);
+    if (ctx.format === "json") {
+      ctx.stdout.write(`${JSON.stringify(got.value)}\n`);
+      return 0;
+    }
+    ctx.stdout.write(`revoked ${got.value.id}\n`);
+    return 0;
+  }
+  return fail(ctx, { slug: "org-invite-action-invalid", what: `eris org invites was given '${plain(action)}'`, fix: "eris org invites   |   eris org invites create <github-username> [--role member|admin]   |   eris org invites revoke <invite-id>" });
 }
 
 async function runDelete(confirm: string | undefined, exportOnly: boolean, ctx: VerbContext, deps: OrgDeps): Promise<number> {
@@ -540,7 +666,7 @@ const MAX_WAIT_MS = 15 * 60_000;
 async function runConnectLinear(noBrowser: boolean, ctx: VerbContext, deps: OrgDeps): Promise<number> {
   const now = deps.now ?? Date.now;
   const sleep = deps.sleep ?? ((ms: number) => Bun.sleep(ms));
-  const openBrowser = deps.openBrowser ?? defaultOpenBrowser;
+  const openBrowser = deps.openBrowser ?? ((u: string) => defaultOpenBrowser(u, ctx.env));
   const pollMs = deps.pollMs ?? POLL_MS;
   const done = (body: typeof OrgMe.Type, text: string): number => {
     ctx.stdout.write(ctx.format === "json" ? `${JSON.stringify(body)}\n` : text);
@@ -620,6 +746,8 @@ async function defaultRunGh(args: readonly string[], env: VerbContext["env"], ti
 }
 
 const BillingRedirect = openStruct({ url: Schema.String });
+/** `GET /v1/org/billing/inference`: this UTC month's inference spend, or `inference: null` for an org with no Stripe customer. */
+const InferenceBilling = openStruct({ inference: Schema.NullOr(openStruct({ period: Schema.String, spendMicroUsd: Schema.Number, creditCents: Schema.NullOr(Schema.Number) })) });
 
 /** The canonical href of a Stripe-hosted page, or null: `https` on `stripe.com` or one of its subdomains,
  *  no userinfo, no port, and no control or whitespace character anywhere in the text the server sent (the
@@ -635,6 +763,22 @@ function stripePage(raw: string): string | null {
   }
   if (url.protocol !== "https:" || url.username !== "" || url.password !== "" || url.port !== "") return null;
   return url.hostname === "stripe.com" || url.hostname.endsWith(".stripe.com") ? url.href : null;
+}
+
+async function runInference(ctx: VerbContext, deps: OrgDeps): Promise<number> {
+  const got = await request("GET", "/v1/org/billing/inference", InferenceBilling, ctx, deps, { action: "read inference spend" });
+  if (!got.ok) return fail(ctx, got.failure);
+  if (ctx.format === "json") {
+    ctx.stdout.write(`${JSON.stringify({ inference: got.value.inference })}\n`);
+    return 0;
+  }
+  const i = got.value.inference;
+  if (i === null) {
+    ctx.stdout.write("no inference spend\n");
+    return 0;
+  }
+  ctx.stdout.write(`${plain(i.period)}\t${(i.spendMicroUsd / 1_000_000).toFixed(2)}\t${i.creditCents === null ? "-" : (i.creditCents / 100).toFixed(2)}\n`);
+  return 0;
 }
 
 async function runBilling(kind: "checkout" | "portal", ctx: VerbContext, deps: OrgDeps): Promise<number> {
@@ -658,6 +802,13 @@ const describeGithub = (view: typeof GithubView.Type): string =>
     ? "no GitHub App installation is bound\n"
     : `bound: installation ${view.installation.installation_id} since ${plain(view.installation.bound_at)}\n`;
 
+/**
+ * The org's GitHub connection.
+ *
+ * @pragma:calls
+ *   calls: srn:entrypoint:olympus-gateway/github
+ *   gated_by: srn:contract:olympus/object/token
+ */
 async function runGithub(ctx: VerbContext, deps: OrgDeps): Promise<number> {
   const got = await request("GET", "/v1/github", GithubView, ctx, deps, { action: "connect GitHub" });
   if (!got.ok) return fail(ctx, got.failure);
@@ -671,10 +822,22 @@ async function runGithub(ctx: VerbContext, deps: OrgDeps): Promise<number> {
 }
 
 // passthrough: --output json prints the server's body; the platform's `LogfireUrlViewSchema` (`{path, generation}`).
-/** `/v1/webhooks/logfire/<org ULID>/<token>`: the token is 32 MAC bytes as unpadded base64url. */
+/**
+ * `/v1/webhooks/logfire/<org ULID>/<token>`: the token is 32 MAC bytes as unpadded base64url.
+ *
+ * @pragma:calls
+ *   calls: srn:entrypoint:olympus-gateway/webhook-url-logfire
+ *   gated_by: srn:contract:olympus/object/token
+ */
 const LOGFIRE_WEBHOOK_PATH = /^\/v1\/webhooks\/logfire\/[0-9A-HJKMNP-TV-Z]{26}\/[A-Za-z0-9_-]{43}$/;
 const LogfireUrl = openStruct({ path: Schema.String, generation: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)) });
-/** `/v1/webhooks/executor/<org ULID>/<token>`: the token is 32 MAC bytes as unpadded base64url. */
+/**
+ * `/v1/webhooks/executor/<org ULID>/<token>`: the token is 32 MAC bytes as unpadded base64url.
+ *
+ * @pragma:calls
+ *   calls: srn:entrypoint:olympus-gateway/webhook-url-executor
+ *   gated_by: srn:contract:olympus/object/token
+ */
 const EXECUTOR_WEBHOOK_PATH = /^\/v1\/webhooks\/executor\/[0-9A-HJKMNP-TV-Z]{26}\/[A-Za-z0-9_-]{43}$/;
 /** Standard Webhooks signing secret (`whsec_` followed by base64 of 24-64 raw bytes). */
 const EXECUTOR_WEBHOOK_SECRET = /^whsec_[A-Za-z0-9+/=]{32,128}$/;
@@ -825,7 +988,7 @@ async function runConnectGithub(account: string | undefined, noBrowser: boolean,
   }
   const now = deps.now ?? Date.now;
   const sleep = deps.sleep ?? ((ms: number) => Bun.sleep(ms));
-  const openBrowser = deps.openBrowser ?? defaultOpenBrowser;
+  const openBrowser = deps.openBrowser ?? ((u: string) => defaultOpenBrowser(u, ctx.env));
   const ghTimeoutMs = deps.ghTimeoutMs ?? GH_TIMEOUT_MS;
   const runGh = deps.runGh ?? ((args: readonly string[]) => defaultRunGh(args, ctx.env, ghTimeoutMs));
   const pollMs = deps.pollMs ?? GITHUB_POLL_MS;
@@ -914,7 +1077,7 @@ export async function runOrg(args: string[], ctx: VerbContext, deps: OrgDeps = {
     ctx.stdout.write(ORG_USAGE);
     return 0;
   }
-  if (g.kind === "unknown") return unknown(ctx, g.sub, "members, delete, connect-linear, github, connect-github, disconnect-github, webhooks, billing");
+  if (g.kind === "unknown") return unknown(ctx, g.sub, "members, invites, delete, connect-linear, github, connect-github, disconnect-github, webhooks, billing");
   if (g.sub === "connect-linear") {
     const c = readArgs(plugin.rows, "org connect-linear", g.rest, ctx, { help: CONNECT_USAGE });
     if (c === null) return 0;
@@ -940,7 +1103,12 @@ export async function runOrg(args: string[], ctx: VerbContext, deps: OrgDeps = {
       ctx.stdout.write(BILLING_USAGE);
       return 0;
     }
-    if (b.kind === "unknown") return unknown(ctx, `billing ${b.sub}`, "billing checkout, billing portal");
+    if (b.kind === "unknown") return unknown(ctx, `billing ${b.sub}`, "billing checkout, billing portal, billing inference");
+    if (b.sub === "inference") {
+      const i = readArgs(plugin.rows, "org billing inference", b.rest, ctx, { help: BILLING_INFERENCE_USAGE });
+      if (i === null) return 0;
+      return runInference(ctx, deps);
+    }
     const kind = b.sub === "checkout" ? "checkout" : "portal";
     const r = kind === "checkout" ? readArgs(plugin.rows, "org billing checkout", b.rest, ctx, { help: BILLING_CHECKOUT_USAGE }) : readArgs(plugin.rows, "org billing portal", b.rest, ctx, { help: BILLING_PORTAL_USAGE });
     if (r === null) return 0;
@@ -956,6 +1124,12 @@ export async function runOrg(args: string[], ctx: VerbContext, deps: OrgDeps = {
     if (r === null) return 0;
     const [source, action] = r.pos;
     return runWebhooks(source, action, ctx, deps);
+  }
+  if (g.sub === "invites") {
+    const v = readArgs(plugin.rows, "org invites", g.rest, ctx, { help: INVITES_USAGE });
+    if (v === null) return 0;
+    const [action, arg] = v.pos;
+    return runInvites(action, arg, v.flags["--role"], ctx, deps);
   }
   if (g.sub === "delete") {
     const d = readArgs(plugin.rows, "org delete", g.rest, ctx, { help: DELETE_USAGE });

@@ -11,7 +11,7 @@
 // lift-candidate: git-read-helpers — checkout top, rev-parse, merge-base, changed paths, worktree-for-branch, remote slug
 
 import { readFileSync, statSync } from "node:fs";
-import { remoteSlug } from "../../src/cli/gateway";
+import { remoteSlug, withoutBearers } from "../../src/cli/gateway";
 import { runCommand, type RunResult } from "../../src/cli/plugin";
 
 export { remoteSlug };
@@ -27,9 +27,12 @@ export interface Git {
 const TIMEOUT_MS = 600_000;
 const INSPECT_TIMEOUT_MS = 60_000;
 
-/** Git through the SDK's subprocess adapter. */
+/**
+ * Git, and `gh`, through the SDK's subprocess adapter. A child runs without any eris bearer or capability
+ * (`GH_TOKEN` stays); `env` is the verb's own, for what reads it in this process.
+ */
 export function liveGit(env: Env): Git {
-  return { env, run: (argv, opts) => runCommand(argv, { env: opts?.env ?? env, timeoutMs: opts?.timeoutMs ?? TIMEOUT_MS }) };
+  return { env, run: (argv, opts) => runCommand(argv, { env: withoutBearers(opts?.env ?? env), timeoutMs: opts?.timeoutMs ?? TIMEOUT_MS }) };
 }
 
 /**
@@ -83,17 +86,21 @@ export async function revParse(g: Git, rev: string, dir = "."): Promise<string |
   return out === "" ? null : out;
 }
 
+const isOptionOrEmpty = (rev: string): boolean => rev === "" || /^-/.test(rev);
+
 /** The best common ancestor of `a` and `b`, or null when they share none. */
 export async function mergeBase(g: Git, dir: string, a: string, b: string): Promise<string | null> {
+  if (isOptionOrEmpty(a) || isOptionOrEmpty(b)) return null;
   const r = await inspect(g, dir, ["merge-base", a, b]);
   if (!ok(r)) return null;
   const out = captured(r.stdout);
   return out === "" ? null : out;
 }
 
-/** Every path the working tree changes against `rev` (deletes and both sides of a rename), or null when git failed. */
+/** Every path the working tree changes against `rev` (deletes, both sides of a rename, and submodule gitlink updates), or null when git failed. */
 export async function changedPaths(g: Git, dir: string, rev: string): Promise<string[] | null> {
-  const r = await inspect(g, dir, ["-c", "core.quotePath=false", "diff", "--name-only", "--no-renames", "-z", "--no-ext-diff", "--ignore-submodules=all", rev, "--"]);
+  if (isOptionOrEmpty(rev)) return null;
+  const r = await inspect(g, dir, ["-c", "core.quotePath=false", "diff", "--name-only", "--no-renames", "-z", "--no-ext-diff", "--ignore-submodules=dirty", rev, "--"]);
   return ok(r) ? r.stdout.toString("utf8").split("\0").filter((p) => p !== "") : null;
 }
 
@@ -125,6 +132,12 @@ export async function worktreeForBranch(g: Git, repo: string, branch: string): P
     else if (line === `branch refs/heads/${branch}`) hit = true;
   }
   return hit ? { path } : null;
+}
+
+/** The `origin` remote's `owner/repo`, or null when the checkout has no hosted origin. */
+export async function originSlug(g: Git, cwd: string): Promise<string | null> {
+  const r = await run(g, cwd, ["remote", "get-url", "origin"]);
+  return ok(r) ? remoteSlug(r.stdout.toString("utf8").trim()) : null;
 }
 
 /** The last path component of a slug or remote URL, minus `.git`, lowercased. */
@@ -183,16 +196,22 @@ export const NOTE_PREFIX = "thoughts/";
 
 export type CommitBound = { readonly bound: true } | { readonly bound: false; readonly why: string };
 
-/** Whether commit `c` is `head`, or an ancestor of `head` with only `NOTE_PREFIX` paths changed since. */
+const FULL_SHA = /^[0-9a-f]{40}$/i;
+
+/** Whether commit `c` is `head`, or an ancestor of `head` with only `NOTE_PREFIX` paths changed since. Both must be full 40-hex SHAs. */
 export async function commitBoundToHead(g: Git, top: string, c: string, head: string): Promise<CommitBound> {
-  if (c === head) return { bound: true };
-  if (!ok(await run(g, top, ["merge-base", "--is-ancestor", c, head]))) {
-    return { bound: false, why: `recorded at ${c.slice(0, 12)}, which is not an ancestor of the head ${head.slice(0, 12)}` };
+  if (!FULL_SHA.test(c)) return { bound: false, why: `recorded commit '${c.slice(0, 40)}' is not a full 40-hex commit sha` };
+  if (!FULL_SHA.test(head)) return { bound: false, why: `head '${head.slice(0, 40)}' is not a full 40-hex commit sha` };
+  const lc = c.toLowerCase();
+  const lh = head.toLowerCase();
+  if (lc === lh) return { bound: true };
+  if (!ok(await run(g, top, ["merge-base", "--is-ancestor", lc, lh]))) {
+    return { bound: false, why: `recorded at ${lc.slice(0, 12)}, which is not an ancestor of the head ${lh.slice(0, 12)}` };
   }
-  const diff = await run(g, top, ["-c", "core.quotePath=false", "diff", "--name-only", "--no-renames", "-z", c, head, "--"]);
-  if (!ok(diff)) return { bound: false, why: `git could not diff ${c.slice(0, 12)}..${head.slice(0, 12)}` };
+  const diff = await run(g, top, ["-c", "core.quotePath=false", "diff", "--name-only", "--no-renames", "-z", "--no-ext-diff", "--ignore-submodules=none", lc, lh, "--"]);
+  if (!ok(diff)) return { bound: false, why: `git could not diff ${lc.slice(0, 12)}..${lh.slice(0, 12)}` };
   const code = diff.stdout.toString("utf8").split("\0").filter((p) => p !== "" && !p.startsWith(NOTE_PREFIX));
-  return code.length === 0 ? { bound: true } : { bound: false, why: `${code.length} path(s) changed after it was recorded at ${c.slice(0, 12)} (${code.slice(0, 3).join(", ")})` };
+  return code.length === 0 ? { bound: true } : { bound: false, why: `${code.length} path(s) changed after it was recorded at ${lc.slice(0, 12)} (${code.slice(0, 3).join(", ")})` };
 }
 
 /** Single-word POSIX/ANSI-C shell escaping so printed commands copy cleanly even when paths hold spaces or control chars. */

@@ -34,7 +34,7 @@ import type { SessionEventFrame } from "./hub";
 import type { SessionRef } from "./local-wire";
 import type { BusLog } from "./log-events";
 import type { BusStore, HandoffState, SessionSync as StoredSync } from "./store";
-import { PRESETS, formatTerm, parseTerm, passes, subjectPatternsOf, subscribed } from "./subscription-filter";
+import { formatTerm, holdsPreset, parseTerm, passes, subjectPatternsOf, subscribed } from "./subscription-filter";
 import type { SubscriptionTerm } from "./subscription-filter";
 
 /** How long a pause waits for another machine to take the session. */
@@ -92,12 +92,19 @@ const decodePattern = HeraSchema.decodeResult(EventSubjectPattern);
 const hubSubjects = (terms: readonly SubscriptionTerm[]): string[] =>
   terms.filter((term) => term.kind === "subject").map(formatTerm).filter((written) => Result.isSuccess(decodePattern(written)));
 
-/** The part of a session's filter the hub can apply: the preset it holds whole, and the types it excludes outright. */
+/** The part of a session's filter the hub can apply: the preset it holds whole (in any expansion it was subscribed under;
+ *  `tpm-intake` when held, since it holds `tpm`'s terms too), and the types it excludes outright. Every other term is applied here,
+ *  as an event is dispatched and when a session restores. */
 function hubFilter(terms: readonly SubscriptionTerm[]): Record<string, unknown> {
   const written = new Set(terms.map(formatTerm));
-  const types = terms.flatMap((term) => (term.kind === "exclude" && term.unless === undefined && term.pred.field === "type" ? term.pred.values : []));
+  const types = terms.flatMap((term) => {
+    if (term.kind !== "exclude" || term.unless.length > 0 || term.unlessSubscribed !== undefined) return [];
+    const [only] = term.clause;
+    return term.clause.length === 1 && only !== undefined && only.field === "type" && !only.none ? only.values : [];
+  });
+  const preset = (["tpm-intake", "tpm"] as const).find((name) => holdsPreset(name, written));
   return {
-    ...(PRESETS.tpm.every((term) => written.has(term)) ? { preset: "tpm" } : {}),
+    ...(preset === undefined ? {} : { preset }),
     ...(types.length === 0 ? {} : { exclude_types: [...new Set(types)] }),
   };
 }

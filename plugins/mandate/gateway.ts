@@ -36,6 +36,7 @@ import * as Result from "effect/Result";
 import { ErisError, HeraHttp, RateLimitedError } from "@sibylline-labs/hera/cli";
 import { MemberId } from "@sibylline-labs/hera/schema";
 import * as Schema from "effect/Schema";
+import { bearerOriginProblem, loginUrlRefused } from "../../src/cli/gateway";
 import {
   MANDATE_CLAIM_TOKEN_HEADER,
   MandateId,
@@ -79,8 +80,11 @@ const KNOWN_GATEWAY_CODES = new Set<string>([
   "forbidden",
   "entitlement_required",
   "entitlement_lapsed",
+  "no_seat",
+  "feature_disabled",
   "signer_required",
   "insufficient_scope",
+  "scope_denied",
   "origin_denied",
   "admin_required",
   "not_found",
@@ -91,6 +95,7 @@ const KNOWN_GATEWAY_CODES = new Set<string>([
   "bad_request",
   "payload_too_large",
   "accounts_unavailable",
+  "flags_unavailable",
   "internal_error",
   "service_unavailable",
   "bad_gateway",
@@ -153,7 +158,27 @@ const echoed = () => mandateContractMismatch("the mandate API answered with a bo
 /** An answer may carry only the one bearer it exists to return, in `field`; anything else naming a bearer is refused. */
 const withoutField = (data: object, field: string): unknown => Object.fromEntries(Object.entries(data).filter(([k]) => k !== field));
 
-function gatewayShape(opts: GatewayMandateOptions): MandateAdapterShape {
+/**
+ * The adapter over the mandate routes.
+ *
+ * @pragma:calls
+ *   calls: srn:entrypoint:olympus-gateway/mandate
+ *   gated_by: srn:contract:olympus/object/token
+ */
+export function gatewayMandateShape(opts: GatewayMandateOptions): MandateAdapterShape {
+  const originProblem = bearerOriginProblem(opts.baseUrl, "the mandate gateway URL");
+  if (originProblem !== null) {
+    const refused = Effect.fail(loginUrlRefused(originProblem));
+    return {
+      callerPrincipal: () => refused,
+      requestRoot: () => refused,
+      claim: () => refused,
+      mintChild: () => refused,
+      revoke: () => refused,
+      readNode: () => refused,
+      use: () => refused,
+    };
+  }
   const base = `${opts.baseUrl.replace(/\/+$/, "")}${MANDATES_PATH}`;
   const url = `${base}/use`;
   const headers = { authorization: authorization(opts.auth), accept: "application/json, application/problem+json" };
@@ -175,7 +200,16 @@ function gatewayShape(opts: GatewayMandateOptions): MandateAdapterShape {
     requestRoot: (input) =>
       Effect.flatMap(
         Effect.mapError(
-          HeraHttp.post(`${base}/requests`, { headers, body: { terms: input.terms }, schema: MandateRequestCreated, ...common }),
+          HeraHttp.post(`${base}/requests`, {
+            headers,
+            body: {
+              terms: input.terms,
+              ...(input.ttlSeconds !== undefined ? { ttl_seconds: input.ttlSeconds } : {}),
+              ...(input.context !== undefined ? { context: input.context } : {}),
+            },
+            schema: MandateRequestCreated,
+            ...common,
+          }),
           (e) => mapFailure(e, "request"),
         ),
         (r) => {
@@ -310,5 +344,5 @@ function gatewayShape(opts: GatewayMandateOptions): MandateAdapterShape {
 
 /** The live layer over the mandate API. */
 export function gatewayMandate(opts: GatewayMandateOptions): Layer.Layer<MandateAdapter> {
-  return Layer.succeed(MandateAdapter, gatewayShape(opts));
+  return Layer.succeed(MandateAdapter, gatewayMandateShape(opts));
 }

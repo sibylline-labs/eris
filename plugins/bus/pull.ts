@@ -12,13 +12,14 @@
  *  - The token goes into the upgrade's `authorization` header and nowhere else.
  *  - Every server frame is `unknown` until `readFrame` decodes it as `BusServerFrame`, within
  *    `HUB_FRAME_MAX_BYTES`; one that does not is dropped.
- *  - It tries once. The scan is bounded: `PULL_SCAN_MAX` rows, one page request at a time, and a
- *    page that does not advance ends the run. The deadline resets on every server frame and the
+ *  - It tries once. The scan is bounded: `PULL_SCAN_MAX` rows, one page request at a time; the last
+ *    allowed page ends the run with the rows read, and a page that does not advance fails it. The deadline resets on every server frame and the
  *    socket closes on every exit path.
  */
 
 import * as Result from "effect/Result";
 import { HeraSchema } from "@sibylline-labs/hera/core";
+import { bearerOriginProblem } from "../../src/cli/gateway";
 import type { BusEnvelope } from "eris/bus-contract";
 import { BUS_REPLAY_PAGE, BusServerFrame } from "eris/bus-contract";
 import type { BusClientFrame, BusMachineId } from "eris/bus-contract";
@@ -50,6 +51,7 @@ export interface PullOk {
 
 export type PullFailure =
   | { readonly reason: "refused"; readonly status: number }
+  | { readonly reason: "invalid_url"; readonly what: string }
   | { readonly reason: "unreachable" | "replaced" | "timeout" | "protocol" };
 
 export interface PullOptions {
@@ -86,6 +88,10 @@ const REFUSED_UPGRADE = /Expected 101 status code: (\d{3})/;
 
 // bearer WebSocket upgrade, one request, paged reply, deadline
 export function pullFromHub(options: PullOptions): Promise<Result.Result<PullOk, PullFailure>> {
+  const originProblem = bearerOriginProblem(options.url, "the bus hub URL");
+  if (originProblem !== null) {
+    return Promise.resolve(Result.fail({ reason: "invalid_url", what: originProblem }));
+  }
   const deadlineMs = options.deadlineMs ?? PULL_DEADLINE_MS;
   const maxPages = PULL_SCAN_MAX / BUS_REPLAY_PAGE;
   return new Promise((resolve) => {
@@ -97,8 +103,11 @@ export function pullFromHub(options: PullOptions): Promise<Result.Result<PullOk,
     let from = 0;
     let cursor = 0;
     let pages = 0;
-    const ws = new BunWebSocket(connectUrl(options.url, options.machine, { ephemeral: true }), {
+    const url = connectUrl(options.url, options.machine, { ephemeral: true });
+    const proxy = url.startsWith("wss:") ? (process.env.https_proxy ?? process.env.HTTPS_PROXY) : undefined;
+    const ws = new BunWebSocket(url, {
       headers: { authorization: `Bearer ${options.token}` },
+      ...(proxy ? { proxy } : {}),
     });
 
     const settle = (result: Result.Result<PullOk, PullFailure>): void => {
@@ -162,7 +171,9 @@ export function pullFromHub(options: PullOptions): Promise<Result.Result<PullOk,
           // `floor` stays the log's own, from `hello`: a tenant may raise `replayed.floor` for withheld rows, which says
           // nothing about whether this scan reached the start of the log.
           if (!frame.more) return finish();
-          if (frame.through <= cursor || pages >= maxPages) return fail({ reason: "protocol" });
+          // At the page cap the scan ends with the rows it has; `verb-pull` notes the unsearched older rows.
+          if (pages >= maxPages) return finish();
+          if (frame.through <= cursor) return fail({ reason: "protocol" });
           return request(frame.through);
         case "acked":
           return;

@@ -22,6 +22,8 @@ export type DoctrineDefaultsSource = DoctrineDefaults | ((ctx: VerbContext) => D
 
 const DOCTRINE_FILE = { name: "--file", takesValue: true, file: true, valueName: "path", summary: "The doctrine file to read or change; the org's pulled one when a build supplies it" } as const;
 const PROFILES = { name: "--profiles", takesValue: true, file: true, valueName: "file", summary: "A YAML map of profile name to gate list; the org's pulled one when a build supplies it" } as const;
+const NO_WAIT = { name: "--no-wait", takesValue: false, summary: "Do not open or wait for a passkey approval request on a widening refusal" } as const;
+const NO_OPEN = { name: "--no-open", takesValue: false, summary: "Print the passkey approval link without opening a browser" } as const;
 
 const ROWS = {
   doctrine: { impl: "ts", summary: "Gates: the org's doctrine policy and settings (check, schema, gates, effect, set, pull, push, settings, history, path); the U2/U3 floor cannot be waived" },
@@ -50,13 +52,24 @@ const ROWS = {
     flags: [PROFILES],
     usage: '[--profiles <file>] < {"contract": "policy"|"surfaces", "before": ..., "after": ...}',
   },
-  "doctrine pull": { summary: "Fetch the org's hosted policy on the eris login bearer and write it to ~/.eris/doctrine/<orgId>/", json: true },
-  "doctrine push": { summary: "Save the org's edited policy tree as its hosted policy (PUT /v1/gates/policy); an unedited tree saves nothing", json: true },
+  "doctrine pull": {
+    summary: "Fetch the org's hosted policy on the eris login bearer and write it to ~/.eris/doctrine/<orgId>/; an edited tree is kept unless --force",
+    json: true,
+    flags: [{ name: "--force", takesValue: false, summary: "Replace a tree you edited, discarding the edits" }],
+    usage: "[--force]",
+  },
+  "doctrine push": {
+    summary: "Save the org's edited policy tree as its hosted policy (PUT /v1/gates/policy); an unedited tree saves nothing",
+    json: true,
+    flags: [NO_WAIT, NO_OPEN],
+    usage: "[--no-wait] [--no-open]",
+  },
   "doctrine settings": {
     summary: "Show the org's Gates settings, or set one (skills repo, staleness, ci.*, spend cap; an org admin's)",
     json: true,
+    flags: [NO_WAIT, NO_OPEN],
     pos: ["action?", "key?", "value?"],
-    usage: "[show | set <key> <value>]",
+    usage: "[show | set <key> <value>] [--no-wait] [--no-open]",
     complete: [["show", "set"]],
   },
   "doctrine history": { summary: "List every saved version of the org's policy, oldest first, with who saved it and whether it loosened the policy", json: true },

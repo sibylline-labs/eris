@@ -44,11 +44,13 @@ Commands:
                           takes over from the running one without a gap
   status                  Show the running daemon: pid, version, uptime, hub
                           connection, sessions and their patterns
-  subscribe <subject|glob>... [--from-now] [--session <pid>] [--session-key <key>]
+  subscribe <subject|glob>... [--from-now | --backlog] [--session <pid>] [--session-key <key>]
                           Subscribe a session to subjects (linear:issue:ABC-1)
                           or globs ending in * (linear:issue:*); print
                           <pid><TAB><pattern> per pattern;
-                          --from-now skips the stored backlog
+                          --from-now skips the stored backlog (a glob does by
+                          default; --backlog replays it); warns when the Claude
+                          Code session has no channel flag
   unwatch <subject|glob>... | --all [--session <pid>] [--session-key <key>]
                           Remove subscribed patterns (or all with --all) from a
                           session; print <pid><TAB><pattern> per removed pattern
@@ -76,6 +78,9 @@ Commands:
                           Mint an obl_ sandbox lease scoped to those subjects
                           and print it once; a sandbox connects straight to the
                           gateway with it (ERIS_BUS_LEASE, ERIS_BUS_URL)
+  lease revoke <lease id>
+                          End a sandbox lease before it expires (its issuer or an
+                          org admin); print <lease id><TAB><sockets closed>
   send --to <subject> [--kind <kind>] [--delivery <delivery>] [--reply-to <token>] [--id <id>] [--active-within <dur>] [<body>]
                           Publish one message on the org's channel as yourself
                           (body from the argument or stdin; a credential in it

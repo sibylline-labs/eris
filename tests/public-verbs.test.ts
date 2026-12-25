@@ -20,6 +20,8 @@ const VERBS: ReadonlyArray<readonly [path: string, flags: readonly string[]]> = 
   ["gates init", ["--org", "--apply-ruleset", "--dry-run"]],
   ["gate monotone", ["--base", "--registry", "--issue"]],
   ["gate schema", []],
+  ["gate linear-review", ["--issue", "--pr", "--repo", "--wait", "--no-wait", "--dry-run", "--actor"]],
+  ["gate parity", ["--old", "--new", "--corpus", "--mode", "--normalize", "--out", "--input-mode", "--timeout"]],
   ["gate remediate", ["--issue", "--on", "--doctrine", "--cwd", "--actor"]],
   ["gate check", ["--unlock"]],
   ["gate record", ["--review-report", "--mandate"]],
@@ -50,10 +52,16 @@ const VERBS: ReadonlyArray<readonly [path: string, flags: readonly string[]]> = 
   ["demeter connect-github", []],
   ["demeter templates", []],
   ["demeter triggers", []],
+  ["demeter connectors", []],
   ["demeter run", ["--repo", "--issue", "--prompt"]],
   ["demeter runs", ["--status", "--limit"]],
   ["demeter cancel", []],
   ["demeter attach", []],
+  ["workbench setup", ["--targets", "--workspace-root", "--yes"]],
+  ["workbench status", []],
+  ["workbench uninstall", ["--targets"]],
+  ["workbench doctor", []],
+  ["acp loop", ["--doctrine", "--trace"]],
 ];
 
 const UNKNOWN = /unknown (?:\S+ )?command/i;

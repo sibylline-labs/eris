@@ -9,6 +9,7 @@
 import { afterEach, beforeEach, describe, expect, it, setDefaultTimeout } from "bun:test";
 import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
+import { createServer } from "node:net";
 import { join } from "node:path";
 import * as Result from "effect/Result";
 import { attachSession } from "../plugins/bus/client";
@@ -168,6 +169,21 @@ describe("eris bus pull", () => {
     expect(hub.replays).toHaveLength(20);
   }, 60_000);
 
+  // admits: a hub whose head moves while the scan pages leaves `more` true on the last allowed page; the pull must end
+  // there with the rows it has (exit 0) and not fail bus-hub-unreachable. Only a hub that grows its log mid-scan shows it.
+  it("ends a filtered scan cleanly when the hub still has more rows at the page cap", async () => {
+    seed(2100, (n) => envelope(n, { at: "2026-01-01T00:00:00Z" }));
+    hub.beforeReplay = () => {
+      if (hub.replays.length !== 20) return;
+      hub.beforeReplay = null;
+      hub.push(envelope(2101), { deliver: false });
+    };
+    const r = await sb.run(["bus", "pull", "gh:*", "--limit", "3"], { env: login(), timeoutMs: BOOT_MS });
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stderr).not.toContain("bus-hub-unreachable");
+    expect(hub.replays).toHaveLength(20);
+  }, 60_000);
+
   // admits: A tenant raising `replayed.floor` above the scan start (withheld rows) must not hide the hint that
   // older events were not searched; the hint keys off the log's own floor from `hello`, which only a hub that answers the two differently shows.
   it("still notes unsearched older events when replayed.floor is raised above the scan start", async () => {
@@ -288,5 +304,48 @@ describe("pull selection", () => {
     const events = [5, 1, 4, 2, 3].map((seq) => ({ seq, envelope: envelope(seq) }));
     expect(selectEvents(events, noFilter, 3).map((e) => e.seq)).toEqual([3, 4, 5]);
     expect(selectEvents(events, { ...noFilter, type: "gh.pull_request" }, 3)).toEqual([]);
+  });
+});
+
+describe("eris bus pull proxy", () => {
+  // admits: Bun's WebSocket ignores https_proxy/HTTPS_PROXY unless passed explicitly as `proxy`,
+  // so `eris bus pull` in an egress-proxied sandbox fails to reach the gateway; observed at the
+  // CONNECT tunnel a loopback proxy receives when https_proxy is set vs omitted.
+  it("tunnels through https_proxy / HTTPS_PROXY when set and omits proxy when unset", async () => {
+    const tunnels: string[] = [];
+    const proxy = createServer((socket) =>
+      socket.once("data", (d) => {
+        tunnels.push(d.toString().split("\r\n")[0] ?? "");
+        socket.end("HTTP/1.1 403 Forbidden\r\n\r\n");
+      }),
+    );
+    await new Promise<void>((resolve) => proxy.listen(0, "127.0.0.1", resolve));
+    const addr = proxy.address();
+    if (addr === null || typeof addr === "string") throw new Error("proxy has no port");
+    const proxyUrl = `http://127.0.0.1:${addr.port}`;
+    try {
+      for (const env of [
+        { https_proxy: proxyUrl, HTTPS_PROXY: undefined },
+        { https_proxy: undefined, HTTPS_PROXY: proxyUrl },
+      ]) {
+        tunnels.length = 0;
+        const r = await sb.run(["bus", "pull"], {
+          env: { ERIS_YAKS_TOKEN: token, ERIS_YAKS_URL: "https://gw.example.invalid", ...env },
+          timeoutMs: BOOT_MS,
+        });
+        expect([r.status, slugOf(r), r.stdout]).toEqual([3, "bus-hub-unreachable", ""]);
+        expect(tunnels).toEqual(["CONNECT gw.example.invalid:443 HTTP/1.1"]);
+      }
+
+      tunnels.length = 0;
+      const unset = await sb.run(["bus", "pull"], {
+        env: { ERIS_YAKS_TOKEN: token, ERIS_YAKS_URL: "https://gw.example.invalid", https_proxy: undefined, HTTPS_PROXY: undefined },
+        timeoutMs: BOOT_MS,
+      });
+      expect([unset.status, slugOf(unset), unset.stdout]).toEqual([3, "bus-hub-unreachable", ""]);
+      expect(tunnels).toEqual([]);
+    } finally {
+      proxy.close();
+    }
   });
 });

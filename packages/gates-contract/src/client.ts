@@ -20,7 +20,8 @@ import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import { HeraHttp, RateLimitedError } from "@sibylline-labs/hera/http";
-import { bundleChanges, computeGatesBundleSha, GATES_POLICY_CONTRACT_VERSION, GatesBundleSha, type GatesOrgBundle, GatesPolicyReply, GatesSettings, GatesSettingsReply } from "./bundle";
+import { bundleChanges, computeGatesBundleSha, decodeOrgBundleStrict, GATES_POLICY_CONTRACT_VERSION, GATES_SETTINGS_VERSION_UNSUPPORTED, GatesBundleSha, type GatesOrgBundle, GatesPolicyWireReply, GatesResolveReply, GatesSettings, GatesSettingsWireReply, openGatesSettings } from "./bundle";
+import { GATES_BUNDLE_VERSION_UNSUPPORTED, openGatesOrgBundle } from "./bundle-versions";
 import { decodeResult } from "./decode";
 import {
   LINEAR_PATH,
@@ -30,15 +31,19 @@ import {
   LinearCommentReply,
   LinearIssueReply,
   LinearReleaseReply,
-  type TRANSITION_STATE_TYPES,
+  TRANSITION_STATE_TYPES,
   YAK_ULID_RE,
+  YAK_UUID_RE,
   YakClusterReply,
   YakObservationReply,
 } from "./linear";
 import { type ContractFailure, fail, type Outcome, succeed } from "./failure";
+import { parseTimestampMs, safeCommentId } from "./receipt";
 
 export const POLICY_PATH = "/v1/gates/policy";
 export const SETTINGS_PATH = "/v1/gates/settings";
+/** The policy that governs one issue and repo: `?issue=&repo=`. */
+export const POLICY_RESOLVE_PATH = "/v1/gates/policy/resolve";
 export const RECEIPTS_PATH = "/v1/gates/receipts";
 export const DOCTRINE_COMMENTS_PATH = "/v1/gates/doctrine-comments";
 export const ASSETS_PATH = "/v1/gates/assets";
@@ -59,6 +64,8 @@ export const X_GATES_POLICY_STALE = "x-gates-policy-stale";
 export const GATES_ASSET_HOST = ["uploads", "linear", "app"].join(".");
 
 const TIMEOUT_MS = 20_000;
+/** Receipt listings can take longer than the default exchange deadline on issues with many receipts, so they get a wider bounded timeout. */
+const LIST_TIMEOUT_MS = 60_000;
 const POLICY_REPLY_MAX_BYTES = 1024 * 1024;
 /** The server reads at most 500 comments; a listing of receipts with inline evidence stays well under this. */
 const LIST_MAX_BYTES = 8 * 1024 * 1024;
@@ -135,47 +142,153 @@ const failure = (slug: GatesClientSlug, what: string, fix: string): ContractFail
 
 /** The hosts an `http:` URL may name (`URL.hostname` lowercases and brackets IPv6, and folds `127.1` into `127.0.0.1`). */
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
+const URL_CONTROL_RE = /[\u0000-\u001f\u007f-\u009f]/;
 
-/** The endpoint for `url` and `token`, or `login-url-refused` when the URL would carry the bearer in cleartext. */
+/** True when the raw URL authority segment carries `@` (catches empty userinfo like `https:@host`, `https://@host`, `https:///@host`, `https:/@host`, or `https:\\@host` that WHATWG `URL` clears). */
+function hasRawUserinfo(raw: string): boolean {
+  const trimmed = raw.trim();
+  const match = /^https?:[/\\]*/i.exec(trimmed);
+  if (match === null) return false;
+  const rest = trimmed.slice(match[0].length);
+  const end = rest.search(/[/?#\\]/);
+  const authority = end === -1 ? rest : rest.slice(0, end);
+  return authority.includes("@");
+}
+
+/** The endpoint for `url` and `token`, or `login-url-refused` when the URL would carry the bearer in cleartext or carries userinfo, query, fragment, or control characters. */
 // lift-candidate: bearer-origin-check — https, or http on a loopback host only
 export function gatesEndpoint(url: string, token: string, opts: GatesEndpointOptions = {}): Outcome<GatesEndpoint> {
+  const refuse = (what: string) =>
+    fail(failure("login-url-refused", what, "Set ERIS_YAKS_URL to the gateway's https URL (http only for localhost, 127.0.0.1 or [::1]), or run eris login again."));
+  if (URL_CONTROL_RE.test(url)) return refuse("the eris login URL contains control characters, so the token is not sent");
+  if (url !== url.trim()) return refuse("the eris login URL has leading or trailing whitespace, so the token is not sent");
   let parsed: URL | null;
   try {
     parsed = new URL(url);
   } catch {
     parsed = null;
   }
-  if (parsed !== null && (parsed.protocol === "https:" || (parsed.protocol === "http:" && LOOPBACK_HOSTS.has(parsed.hostname)))) {
-    return succeed({
-      base: url.replace(/\/+$/, ""),
-      token,
-      fetch: opts.fetch ?? globalThis.fetch,
-      timeoutMs: opts.timeoutMs ?? TIMEOUT_MS,
-      policySha: opts.policySha,
-      onStale: opts.onStale,
-      stale: { told: false },
-    });
+  if (parsed === null) return refuse("the eris login URL is not an absolute URL, so the token is not sent");
+  if (!(parsed.protocol === "https:" || (parsed.protocol === "http:" && LOOPBACK_HOSTS.has(parsed.hostname)))) {
+    return refuse(
+      parsed.protocol === "http:"
+        ? "the eris login URL is plain http on a non-loopback host, so the token is not sent in cleartext"
+        : `the eris login URL's scheme is ${parsed.protocol}; the token goes only to https, or http on localhost, 127.0.0.1 or [::1]`,
+    );
   }
-  const what =
-    parsed === null
-      ? "the eris login URL is not an absolute URL, so the token is not sent"
-      : parsed.protocol === "http:"
-        ? `the eris login URL is plain http on ${parsed.hostname}, which is not a loopback host, so the token is not sent in cleartext`
-        : `the eris login URL's scheme is ${parsed.protocol}; the token goes only to https, or http on localhost, 127.0.0.1 or [::1]`;
-  return fail(failure("login-url-refused", what, "Set ERIS_YAKS_URL to the gateway's https URL (http only for localhost, 127.0.0.1 or [::1]), or run eris login again."));
+  if (parsed.username !== "" || parsed.password !== "" || hasRawUserinfo(url)) {
+    return refuse("the eris login URL carries embedded userinfo, so the token is not sent");
+  }
+  if (url.includes("\\") || !/^https?:\/\/[^/\\]/i.test(url)) {
+    return refuse("the eris login URL must start with https:// (or http:// on loopback) with no backslashes, so the token is not sent");
+  }
+  if (parsed.search !== "" || url.includes("?")) {
+    return refuse("the eris login URL carries a query string, so the token is not sent");
+  }
+  if (parsed.hash !== "" || url.includes("#")) {
+    return refuse("the eris login URL carries a fragment, so the token is not sent");
+  }
+  return succeed({
+    base: `${parsed.origin}${parsed.pathname.replace(/\/+$/, "")}`,
+    token,
+    fetch: opts.fetch ?? globalThis.fetch,
+    timeoutMs: opts.timeoutMs ?? TIMEOUT_MS,
+    policySha: opts.policySha,
+    onStale: opts.onStale,
+    stale: { told: false },
+  });
 }
 
 const unreachable = (what: string) => failure("gate-store-unreachable", what, "Re-run once the gateway answers; ERIS_YAKS_URL (or yaks.json's url) names the host when it is not the default.");
 const mismatch = (what: string) => failure("gate-contract-mismatch", what, "Update eris ('eris update'); if it persists, the gateway and this client disagree on the gates contract.");
+/** The policy `scopes` may govern could not be resolved, so no policy is read: never the org default. */
+export const scopeUnresolved = (scopes: readonly string[], why: string, fix: string, exit: ContractFailure["exit"] = 3): ContractFailure => ({
+  slug: "doctrine-scope-unresolved",
+  what: `the org's policy holds ${scopes.slice(0, 5).join(", ")}${scopes.length > 5 ? ` and ${scopes.length - 5} more` : ""}, which may govern here, and ${why}`,
+  fix,
+  docs: "docs/ERRORS.md#doctrine-scope-unresolved",
+  exit,
+});
 const loginRequired = (what: string) => failure("eris-login-required", what, "Run 'eris login' once on this machine (or set ERIS_YAKS_TOKEN to a sib_ service token), then re-run.");
 
-/** The problem+json `code` of a refusal, else the router envelope's `error.code`, else `HTTP <status>`; never the body text itself. */
+const MANDATE_SECRET_LEN = 43;
+
+/** Closed allow-list of gates/mandate/gateway HTTP error codes accepted in diagnostics on all requests, so upstream error bodies can never reflect bearers (`sib_`, `mnd_`, `mct_`) or any slice of them. */
+const KNOWN_GATEWAY_CODES = new Set<string>([
+  "policy_widening_requires_passkey",
+  "policy_version_conflict",
+  "policy_invalid",
+  GATES_SETTINGS_VERSION_UNSUPPORTED,
+  GATES_BUNDLE_VERSION_UNSUPPORTED,
+  "prose_authority_retired",
+  "doctrine_out_of_date",
+  "forensic_retention_off",
+  "admin_required",
+  "retention_invalid",
+  "linear_disconnected",
+  "org_not_found",
+  "invalid_token",
+  "invalid_session",
+  "unauthorized",
+  "unauthenticated",
+  "forbidden",
+  "entitlement_required",
+  "entitlement_lapsed",
+  "signer_required",
+  "insufficient_scope",
+  "scope_denied",
+  "origin_denied",
+  "admin_required",
+  "not_found",
+  "asset_not_found",
+  "artifact_not_found",
+  "issue_not_found",
+  "issue_already_claimed",
+  "state_not_found",
+  "method_not_allowed",
+  "conflict",
+  "unprocessable",
+  "unprocessable_entity",
+  "rate_limited",
+  "rate_limiter_unavailable",
+  "invalid_request",
+  "bad_request",
+  "payload_too_large",
+  "accounts_unavailable",
+  "linear_unavailable",
+  "gates_unavailable",
+  "asks_unavailable",
+  "unavailable",
+  "internal",
+  "internal_error",
+  "service_unavailable",
+  "bad_gateway",
+  "gateway_timeout",
+  "gates_store_unavailable",
+  "claim_conflict",
+  "receipt_invalid",
+]);
+
+/** Whether `text` contains the submitted `mnd_` handle or its 43-character secret suffix. */
+function containsMandateSecret(text: string, handle: MandateHandle): boolean {
+  if (text.includes(handle)) return true;
+  const secret = handle.slice(-MANDATE_SECRET_LEN);
+  return secret.length === MANDATE_SECRET_LEN && text.includes(secret);
+}
+
+/** The allow-listed problem+json `code` of a refusal (or router envelope `error.code`), else `http_<status>`; never reflects an upstream-chosen bearer or slice of `ep.token` / `mnd_` / `mct_`. */
 function problemCode(body: unknown, status: number): string {
-  if (body !== null && typeof body === "object") {
-    const b = body as { code?: unknown; error?: { code?: unknown } | null };
-    for (const code of [b.code, b.error?.code]) if (typeof code === "string" && /^[a-z0-9_.-]{1,64}$/i.test(code)) return code;
+  if (body !== null && typeof body === "object" && !Array.isArray(body)) {
+    const b = body as { code?: unknown; error?: unknown };
+    const errObj = b.error !== null && typeof b.error === "object" && !Array.isArray(b.error) ? (b.error as { code?: unknown }) : undefined;
+    for (const code of [b.code, errObj?.code]) {
+      if (typeof code !== "string") continue;
+      if (KNOWN_GATEWAY_CODES.has(code) || MANDATE_REFUSALS.has(code) || isMandateStoreCode(code)) {
+        return code;
+      }
+    }
   }
-  return `HTTP ${status}`;
+  return `http_${status}`;
 }
 
 /** `Retry-After` as milliseconds: delta-seconds or an HTTP date; null when absent or unreadable. */
@@ -206,11 +319,16 @@ interface Exchange {
   readonly body?: string | Uint8Array;
   /** Who is unreachable when the exchange fails: the gates store (default) or the asks API. */
   readonly unreachable?: (what: string) => ContractFailure;
-  /** `manual`: a 3xx is the answer, never followed. Every request with a body is sent so, since a 307 would re-post it (a mandate handle included) to the host the reply names. */
-  readonly redirect?: "manual";
 }
 
-/** One request, its reply read under the cap and parsed; a timeout, network error or oversize reply is a failure. */
+/**
+ * One request, its reply read under the cap and parsed; redirects are never followed on any method
+ * (`redirect: "manual"`), and a timeout, network error or oversize reply is a failure.
+ *
+ * @pragma:calls
+ *   calls: srn:entrypoint:olympus-gateway/gates
+ *   gated_by: srn:contract:olympus/object/token
+ */
 async function exchange(ep: GatesEndpoint, x: Exchange): Promise<Outcome<Answer>> {
   const url = `${ep.base}${x.path}`;
   const down = x.unreachable ?? unreachable;
@@ -228,7 +346,7 @@ async function exchange(ep: GatesEndpoint, x: Exchange): Promise<Outcome<Answer>
         body: x.body,
         timeoutMs,
         maxBytes: x.maxBytes,
-        ...(x.redirect !== undefined || x.body !== undefined ? { redirect: "manual" as const } : {}),
+        redirect: "manual",
         fetch: kept,
       }),
     ),
@@ -294,6 +412,46 @@ async function getJson<S extends Schema.Top>(ep: GatesEndpoint, path: string, wh
   return ok2xx(a.value) ? decoded(a.value, what, schema) : fail(storeRefusal(a.value, what));
 }
 
+/** The org policy read, opened: a bundle ahead of this build is refused naming the version and the eris that reads it. */
+async function getPolicy(ep: GatesEndpoint): Promise<Outcome<{ readonly bundle: GatesOrgBundle; readonly bundle_sha: GatesBundleSha }>> {
+  const what = "the org policy read";
+  const reply = await getJson(ep, POLICY_PATH, what, GatesPolicyWireReply, POLICY_REPLY_MAX_BYTES);
+  if (!reply.ok) return reply;
+  const opened = openGatesOrgBundle(reply.value.bundle, reply.value.bundle_version);
+  if (opened._tag === "current") return succeed({ bundle: opened.bundle, bundle_sha: reply.value.bundle_sha });
+  if (opened._tag === "ahead") {
+    const min = reply.value.min_eris;
+    return fail(
+      failure(
+        "gate-contract-mismatch",
+        `the org's Gates policy bundle needs bundle version ${opened.needs}, and this eris reads up to ${opened.supports}${min === undefined ? "" : ` (eris ${min} or later reads version ${opened.needs})`}`,
+        min === undefined ? "No eris release reads this bundle yet: ask the org admin to remove the newer field, or wait for a release that reads it." : `Update eris to ${min} or later ('eris update').`,
+      ),
+    );
+  }
+  return fail(mismatch(`the gateway answered ${what} with a bundle the gates contract does not describe`));
+}
+
+/** The org settings read, opened: settings ahead of this build are refused naming the version and the eris that reads it. */
+async function getSettings(ep: GatesEndpoint): Promise<Outcome<{ readonly settings: GatesSettings; readonly bundle_sha: GatesBundleSha }>> {
+  const what = "the org settings read";
+  const reply = await getJson(ep, SETTINGS_PATH, what, GatesSettingsWireReply, POLICY_REPLY_MAX_BYTES);
+  if (!reply.ok) return reply;
+  const opened = openGatesSettings(reply.value.settings, reply.value.settings_version);
+  if (opened._tag === "current") return succeed({ settings: opened.settings, bundle_sha: reply.value.bundle_sha });
+  if (opened._tag === "ahead") {
+    const min = reply.value.min_eris;
+    return fail(
+      failure(
+        "gate-contract-mismatch",
+        `the org's Gates settings need settings version ${opened.needs}, and this eris reads up to ${opened.supports}${min === undefined ? "" : ` (eris ${min} or later reads version ${opened.needs})`}`,
+        min === undefined ? "No eris release reads these settings yet: ask the org admin to unset the newer setting, or wait for a release that reads it." : `Update eris to ${min} or later ('eris update').`,
+      ),
+    );
+  }
+  return fail(mismatch(`the gateway answered ${what} with settings the gates contract does not describe`));
+}
+
 /** The org's policy bundle and settings, as one sha-verified pair. */
 export interface PulledPolicy {
   readonly bundle: GatesOrgBundle;
@@ -310,8 +468,8 @@ export interface PulledPolicy {
 export async function fetchOrgPolicy(ep: GatesEndpoint): Promise<Outcome<PulledPolicy>> {
   for (let attempt = 0; attempt < 2; attempt++) {
     const [policy, settings] = await Promise.all([
-      getJson(ep, POLICY_PATH, "the org policy read", GatesPolicyReply, POLICY_REPLY_MAX_BYTES),
-      getJson(ep, SETTINGS_PATH, "the org settings read", GatesSettingsReply, POLICY_REPLY_MAX_BYTES),
+      getPolicy(ep),
+      getSettings(ep),
     ]);
     if (!policy.ok) return policy;
     if (!settings.ok) return settings;
@@ -324,6 +482,82 @@ export async function fetchOrgPolicy(ep: GatesEndpoint): Promise<Outcome<PulledP
     return succeed({ bundle: policy.value.bundle, settings: settings.value.settings, bundle_sha: sha });
   }
   return fail(unreachable("the org's policy could not be read as one bundle"));
+}
+
+/** Where work runs: the issue or Linear project it is for, and the checkout's `owner/name`. */
+export interface GatesWorkplace {
+  readonly issue?: string | undefined;
+  /** The Linear project's UUID. */
+  readonly project?: string | undefined;
+  readonly repo?: string | undefined;
+}
+
+/**
+ * The parts of `bundle` that may govern work at `at` in place of the org default: `mandated`, then
+ * override keys. An issue's project and teams are Linear's to say, so with an issue named every
+ * `linear:` key may; any `srn:` (or unrecognized) scope key cannot be resolved locally and always
+ * governs so 404 fallback fails closed. Empty: the org default governs.
+ */
+export function governingScopes(bundle: GatesOrgBundle, at: GatesWorkplace): string[] {
+  const mine = new Set([...(at.repo === undefined ? [] : [`repo:${at.repo.toLowerCase()}`]), ...(at.project === undefined ? [] : [`linear:project:${at.project.toLowerCase()}`])]);
+  return [
+    ...(Object.keys(bundle.mandated ?? {}).length > 0 ? ["mandated"] : []),
+    ...Object.keys(bundle.overrides ?? {}).filter((key) => {
+      const lower = key.toLowerCase();
+      if (lower.startsWith("repo:")) return mine.has(lower);
+      if (lower.startsWith("linear:")) return mine.has(lower) || at.issue !== undefined || (at.project !== undefined && !lower.startsWith("linear:project:"));
+      return true;
+    }),
+  ];
+}
+
+/** The policy that governs one change, and how the server chose it (null: a server that resolves no scopes). */
+export interface ResolvedPolicy extends PulledPolicy {
+  readonly resolution: GatesResolveReply["resolution"] | null;
+}
+
+/**
+ * The policy for `issue` in `repo` (`GET /v1/gates/policy/resolve`) and the org's settings, as one version:
+ * the server applies the winning scope's override and the org's floor, so this client needs neither's rules.
+ * `bundle_sha` names the whole org policy, which a resolved bundle does not hash to; the bundle is decoded
+ * strictly instead, so a key this client cannot enforce is refused, never dropped.
+ *
+ * A server without the route answers 404 `not_found` and is read through `fetchOrgPolicy`: the org default
+ * when nothing scoped may govern `at`, else `doctrine-scope-unresolved` naming what may.
+ */
+export async function fetchResolvedPolicy(ep: GatesEndpoint, at: { readonly issue?: string | undefined; readonly repo?: string | undefined }): Promise<Outcome<ResolvedPolicy>> {
+  const what = "the policy resolution";
+  const query = new URLSearchParams();
+  if (at.issue !== undefined) query.set("issue", at.issue);
+  if (at.repo !== undefined) query.set("repo", at.repo);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const [answer, settings] = await Promise.all([
+      exchange(ep, { method: "GET", path: `${POLICY_RESOLVE_PATH}?${query}`, what, maxBytes: POLICY_REPLY_MAX_BYTES }),
+      getSettings(ep),
+    ]);
+    if (!answer.ok) return answer;
+    if (answer.value.status === 404 && answer.value.code === "not_found") {
+      const org = await fetchOrgPolicy(ep);
+      if (!org.ok) return org;
+      const scopes = governingScopes(org.value.bundle, at);
+      return scopes.length === 0 ? succeed({ ...org.value, resolution: null }) : fail(scopeUnresolved(scopes, "this gateway does not resolve scoped policy", "Re-run once the gateway serves GET /v1/gates/policy/resolve; the org default is not used in its place."));
+    }
+    if (!ok2xx(answer.value)) return fail(storeRefusal(answer.value, what, { receipt: true, issue: true }));
+    if (!settings.ok) return settings;
+    const reply = decoded(answer.value, what, GatesResolveReply);
+    if (!reply.ok) return reply;
+    if (reply.value.bundle_sha !== settings.value.bundle_sha) {
+      if (attempt === 0) continue;
+      return fail(unreachable(`the org's policy changed while it was read (${reply.value.bundle_sha} then ${settings.value.bundle_sha}); re-run the command`));
+    }
+    const bundle = decodeOrgBundleStrict(reply.value.bundle);
+    if (!bundle.ok) {
+      const keys = bundle.unsupportedKeys.length > 0 ? ` (${bundle.unsupportedKeys.join(", ")})` : "";
+      return fail(mismatch(`the gateway resolved a policy this eris cannot enforce${keys}`));
+    }
+    return succeed({ bundle: bundle.bundle, settings: settings.value.settings, bundle_sha: reply.value.bundle_sha, resolution: reply.value.resolution });
+  }
+  return fail(unreachable("the org's policy could not be read as one version"));
 }
 
 // --- the policy save and the doctrine-comment routes ----------------------------------------------
@@ -379,13 +613,15 @@ interface SaveTarget {
   readonly cmd: string;
   readonly stale: string;
   readonly invalid: string;
+  readonly discard?: string;
 }
 
 const POLICY_TARGET: SaveTarget = {
   noun: "policy",
   cmd: "eris doctrine push",
-  stale: "Copy your edited files out of ~/.eris/doctrine/<orgId>/, run 'eris doctrine pull', re-apply them, then 'eris doctrine push'.",
-  invalid: "Fix the edited files ('eris doctrine check --file <doctrine.md>' names doctrine problems), then 'eris doctrine push' again.",
+  stale: "Copy your edited files out of ~/.eris/doctrine/<orgId>/, run 'eris doctrine pull --force', re-apply them, then 'eris doctrine push'.",
+  invalid: "Fix the edited files ('eris doctrine check --file <doctrine.md>' names doctrine problems), then 'eris doctrine push' again (or run 'eris doctrine pull --force' to discard local edits).",
+  discard: " To discard the local edits and restore the shared tree, run 'eris doctrine pull --force'.",
 };
 
 const SETTINGS_TARGET: SaveTarget = {
@@ -399,25 +635,39 @@ const SETTINGS_TARGET: SaveTarget = {
 function pushRefusal(a: Answer, sent: boolean, t: SaveTarget = POLICY_TARGET): ContractFailure | null {
   const { status, code } = a;
   const again = `rerun with ERIS_GATES_APPROVAL=<handle> ${t.cmd} (the approval lasts 5 minutes and covers one save)`;
+  if (code === GATES_SETTINGS_VERSION_UNSUPPORTED) {
+    return failure(
+      "doctrine-push-refused",
+      `the gateway refused the ${t.noun} save: the org's stored settings are newer than the gateway reads (HTTP ${status}, ${code})`,
+      "The gateway is running an older build than the settings the org stored. Retry once it is updated, or save the settings again from 'eris doctrine settings set'.",
+    );
+  }
+  if (code === GATES_BUNDLE_VERSION_UNSUPPORTED) {
+    return failure(
+      "doctrine-push-refused",
+      `the gateway refused the ${t.noun} save: the org's stored policy bundle is newer than the gateway reads (HTTP ${status}, ${code})`,
+      "The gateway is running an older build than the policy bundle the org stored. Retry once it is updated, or push the policy again from 'eris doctrine push'.",
+    );
+  }
   if (status === 403 && code === "policy_widening_requires_passkey") {
     return failure(
       "doctrine-push-needs-approval",
       `this save loosens the org's ${t.noun}, and the org's Mandate requires a passkey approval for that (HTTP 403, ${code})`,
-      sent ? `The approval did not cover this save; approve again at ${GATES_APPROVE_URL}, then ${again}.` : `Open ${GATES_APPROVE_URL}, approve with your passkey, then ${again}.`,
+      (sent ? `The approval did not cover this save; approve again at ${GATES_APPROVE_URL}, then ${again}.` : `Open ${GATES_APPROVE_URL}, approve with your passkey, then ${again}.`) + (t.discard ?? ""),
     );
   }
   if (sent && isMandateRefusal(a)) {
     return failure(
       "doctrine-push-needs-approval",
       `the org's Mandate refused the approval sent with this save (HTTP ${status}, ${code}): it has expired, been used or revoked, or does not cover this save`,
-      `That approval cannot be used; approve again at ${GATES_APPROVE_URL}, then ${again}.`,
+      `That approval cannot be used; approve again at ${GATES_APPROVE_URL}, then ${again}.${t.discard ?? ""}`,
     );
   }
   if (status === 403 || status === 405) {
     return failure(
       "doctrine-push-refused",
       `the gateway does not take ${t.noun} saves on this bearer (HTTP ${status}, ${code})`,
-      `Sign in as an org admin with 'eris login', then rerun; service tokens and members cannot save the org's ${t.noun}. Or change it in the org's Gates settings${t.noun === "policy" ? ", then run 'eris doctrine pull'" : ""}.`,
+      `Sign in as an org admin with 'eris login', then rerun; service tokens and members cannot save the org's ${t.noun}. Or change it in the org's Gates settings${t.noun === "policy" ? ", then run 'eris doctrine pull --force'" : ""}.`,
     );
   }
   if (status === 409) {
@@ -437,12 +687,25 @@ function pushRefusal(a: Answer, sent: boolean, t: SaveTarget = POLICY_TARGET): C
   return null;
 }
 
+/** A passkey approval handle, plain (`MandateHandle`) or `Redacted`, unwrapped only inside this client. */
+export type ApprovalMandateHandle = MandateHandle | Redacted.Redacted<MandateHandle> | Redacted.Redacted<string>;
+
+/** Unwrap and shape-check an optional approval handle for a policy or settings PUT body, without echoing it. */
+function unwrapApprovalHandle(handle: ApprovalMandateHandle | undefined): Outcome<MandateHandle | undefined> {
+  if (handle === undefined) return succeed(undefined);
+  const raw = Redacted.isRedacted(handle) ? Redacted.value(handle) : handle;
+  const parsed = parseMandateHandle(raw);
+  return parsed === null
+    ? fail(mismatch("the mandate approval handle returned for the save is not a mnd_<org>_<secret> handle"))
+    : succeed(parsed);
+}
+
 /** What a policy save sends beside the bundle: the base it was edited on, and an approval when the operator has one. */
 export interface PolicySave {
   /** The live bundle the edits were made on; `changed` is taken against it. */
   readonly base: GatesOrgBundle;
   /** Sent as the body's `mandate_handle`; the gateway spends it only on a save it would otherwise refuse as a widening. */
-  readonly mandateHandle?: MandateHandle | undefined;
+  readonly mandateHandle?: ApprovalMandateHandle | undefined;
 }
 
 /**
@@ -451,13 +714,18 @@ export interface PolicySave {
  */
 export async function putOrgPolicy(ep: GatesEndpoint, bundle: GatesOrgBundle, save: PolicySave): Promise<Outcome<SavedPolicy>> {
   const what = "the org policy save";
-  const sent = save.mandateHandle !== undefined;
-  const body = JSON.stringify(sent ? { bundle, mandate_handle: save.mandateHandle } : { bundle });
+  const resolvedHandle = unwrapApprovalHandle(save.mandateHandle);
+  if (!resolvedHandle.ok) return resolvedHandle;
+  const sent = resolvedHandle.value !== undefined;
+  const body = JSON.stringify(sent ? { bundle, mandate_handle: resolvedHandle.value } : { bundle });
   const a = await exchange(ep, { method: "PUT", path: POLICY_PATH, what, maxBytes: POLICY_SAVE_REPLY_MAX_BYTES, headers: { "content-type": "application/json" }, body });
   if (!a.ok) return a;
   if (!ok2xx(a.value)) return fail(pushRefusal(a.value, sent) ?? (a.value.status === 401 || a.value.status >= 500 ? storeRefusal(a.value, what) : mismatch(`the gateway refused ${what} (HTTP ${a.value.status}, ${a.value.code})`)));
   const d = decoded(a.value, what, PolicySaveReply);
   if (!d.ok) return d;
+  if (resolvedHandle.value !== undefined && (containsMandateSecret(JSON.stringify(d.value), resolvedHandle.value) || containsMandateSecret(JSON.stringify(a.value.body), resolvedHandle.value))) {
+    return fail(mismatch(`${a.value.url} answered ${what} with a body that echoed the approval handle`));
+  }
   return succeed({
     version: d.value.version,
     bundle_sha: d.value.bundle_sha,
@@ -503,11 +771,82 @@ export async function fetchPolicyHistory(ep: GatesEndpoint): Promise<Outcome<rea
   return succeed(r.value.versions.map((v) => ({ version: v.version, bundle_sha: v.bundle_sha, saved_at: v.saved_at, widened: v.widened ?? null, reasons: v.reasons ?? [], auth_mode: v.auth_mode ?? null, settings: v.settings })));
 }
 
+// --- the org-level reads and the retention window ------------------------------------------------
+
+export const GATES_USAGE_PATH = "/v1/gates/usage";
+export const GATES_RETENTION_PATH = "/v1/gates/retention";
+export const GATES_ARCHIVE_PATH = "/v1/gates/archive";
+export const GATES_RECENT_RECEIPTS_PATH = "/v1/gates/receipts/recent";
+export const GATES_ATTESTATIONS_PATH = "/v1/gates/attestations";
+export const GATES_RECORDS_PATH = "/v1/gates/records";
+export const GATES_DOCTRINE_PATH = "/v1/gates/doctrine";
+export const GATES_REVIEWS_PATH = "/v1/gates/reviews";
+export const LINEAR_TEAMS_PATH = "/v1/linear/teams";
+export const LINEAR_PROJECTS_PATH = "/v1/linear/projects";
+
+/** The forensic retention windows, in the order the gateway lists them. */
+export const FORENSIC_RETENTION = ["off", "1y", "3y", "7y"] as const;
+export type ForensicRetention = (typeof FORENSIC_RETENTION)[number];
+
+/** The most any one of these reads may answer. The archive carries every receipt's stored text, so its page is the largest. */
+const ORG_READ_MAX_BYTES = 16 * 1024 * 1024;
+
+const GatesObject = Schema.Record(Schema.String, Schema.Unknown);
+const RetentionReply = Schema.Struct({ window: Schema.Literals(FORENSIC_RETENTION), updated_at: Schema.NullOr(Schema.String) });
+const UsageReply = Schema.Struct({
+  period: Schema.Unknown,
+  calls: Schema.Number,
+  included_calls: Schema.Number,
+  seats: Schema.Number,
+  spend_cap_calls: Schema.NullOr(Schema.Number),
+});
+
+/** The org's forensic retention window, and when it was last set (null while it never was). */
+export type GatesRetention = typeof RetentionReply.Type;
+/** The org's Gates calls this month against what its seats include and its cap. */
+export type GatesUsage = typeof UsageReply.Type;
+
+/**
+ * One GET of an org-level Gates or tracker route whose body the verbs pass through: a JSON object, else
+ * `gate-contract-mismatch`. `refusals` names a gateway answer a verb explains better than the generic
+ * refusal, keyed `<status> <code>`.
+ */
+export async function readGatesObject(ep: GatesEndpoint, path: string, what: string, refusals: Readonly<Record<string, ContractFailure>> = {}): Promise<Outcome<Readonly<Record<string, unknown>>>> {
+  const a = await exchange(ep, { method: "GET", path, what, maxBytes: ORG_READ_MAX_BYTES });
+  if (!a.ok) return a;
+  if (ok2xx(a.value)) return decoded(a.value, what, GatesObject);
+  return fail(refusals[`${a.value.status} ${a.value.code}`] ?? storeRefusal(a.value, what));
+}
+
+/** `GET /v1/gates/retention`. */
+export async function fetchGatesRetention(ep: GatesEndpoint): Promise<Outcome<GatesRetention>> {
+  const what = "the retention window read";
+  const a = await exchange(ep, { method: "GET", path: GATES_RETENTION_PATH, what, maxBytes: ORG_READ_MAX_BYTES });
+  if (!a.ok) return a;
+  return ok2xx(a.value) ? decoded(a.value, what, RetentionReply) : fail(storeRefusal(a.value, what));
+}
+
+/** `GET /v1/gates/usage`. */
+export async function fetchGatesUsage(ep: GatesEndpoint): Promise<Outcome<GatesUsage>> {
+  const what = "the usage read";
+  const a = await exchange(ep, { method: "GET", path: GATES_USAGE_PATH, what, maxBytes: ORG_READ_MAX_BYTES });
+  if (!a.ok) return a;
+  return ok2xx(a.value) ? decoded(a.value, what, UsageReply) : fail(storeRefusal(a.value, what));
+}
+
+/** `PUT /v1/gates/retention` (`{ window }`), sent once and never retried; the gateway answers only an org admin. */
+export async function putGatesRetention(ep: GatesEndpoint, window: ForensicRetention): Promise<Outcome<GatesRetention>> {
+  const what = "the retention window save";
+  const a = await exchange(ep, { method: "PUT", path: GATES_RETENTION_PATH, what, maxBytes: ORG_READ_MAX_BYTES, headers: { "content-type": "application/json" }, body: JSON.stringify({ window }) });
+  if (!a.ok) return a;
+  return ok2xx(a.value) ? decoded(a.value, what, RetentionReply) : fail(storeRefusal(a.value, what));
+}
+
 /** What a settings save sends beside the settings: the version it was edited on, and an approval when the operator has one. */
 export interface SettingsSave {
   /** The stored version the edit was made on; the gateway refuses the save (409) when a newer one exists. */
   readonly expectedVersion: number;
-  readonly mandateHandle?: MandateHandle | undefined;
+  readonly mandateHandle?: ApprovalMandateHandle | undefined;
 }
 
 /** The version a settings save made, and how the gateway judged it. */
@@ -526,13 +865,18 @@ export interface SavedSettings {
  */
 export async function putOrgSettings(ep: GatesEndpoint, settings: GatesSettings, save: SettingsSave): Promise<Outcome<SavedSettings>> {
   const what = "the org settings save";
-  const sent = save.mandateHandle !== undefined;
-  const body = JSON.stringify({ settings, expected_version: save.expectedVersion, ...(sent ? { mandate_handle: save.mandateHandle } : {}) });
+  const resolvedHandle = unwrapApprovalHandle(save.mandateHandle);
+  if (!resolvedHandle.ok) return resolvedHandle;
+  const sent = resolvedHandle.value !== undefined;
+  const body = JSON.stringify({ settings, expected_version: save.expectedVersion, ...(sent ? { mandate_handle: resolvedHandle.value } : {}) });
   const a = await exchange(ep, { method: "PUT", path: SETTINGS_PATH, what, maxBytes: POLICY_SAVE_REPLY_MAX_BYTES, headers: { "content-type": "application/json" }, body });
   if (!a.ok) return a;
   if (!ok2xx(a.value)) return fail(pushRefusal(a.value, sent, SETTINGS_TARGET) ?? (a.value.status === 401 || a.value.status >= 500 ? storeRefusal(a.value, what) : mismatch(`the gateway refused ${what} (HTTP ${a.value.status}, ${a.value.code})`)));
   const d = decoded(a.value, what, PolicySaveReply);
   if (!d.ok) return d;
+  if (resolvedHandle.value !== undefined && (containsMandateSecret(JSON.stringify(d.value), resolvedHandle.value) || containsMandateSecret(JSON.stringify(a.value.body), resolvedHandle.value))) {
+    return fail(mismatch(`${a.value.url} answered ${what} with a body that echoed the approval handle`));
+  }
   return succeed({ version: d.value.version, bundle_sha: d.value.bundle_sha, saved_at: d.value.saved_at, widened: d.value.widened ?? null, reasons: d.value.reasons ?? [], auth_mode: d.value.auth_mode ?? null });
 }
 
@@ -619,7 +963,7 @@ const ReceiptListing = Schema.Struct({
       record_sha256: Schema.optionalKey(Schema.NullOr(Schema.String)),
     }),
   ),
-  invalid: Schema.Number,
+  invalid: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
   mandate_active: Schema.optionalKey(Schema.Boolean),
   prose_cutover_at: Schema.optionalKey(Schema.NullOr(Schema.String)),
   contract_version: Schema.Literal(GATES_RECEIPTS_CONTRACT_VERSION),
@@ -634,13 +978,17 @@ const RecordReply = Schema.Struct({
   contract_version: Schema.Literal(GATES_RECEIPTS_CONTRACT_VERSION),
 });
 
-const UploadReply = Schema.Struct({ assetUrl: Schema.String, sha256: Schema.String, bytes: Schema.Number, contract_version: Schema.Literal(GATES_ASSETS_CONTRACT_VERSION) });
-const DigestReply = Schema.Struct({ sha256: Schema.String, bytes: Schema.Number, contentType: Schema.String, contract_version: Schema.Literal(GATES_ASSETS_CONTRACT_VERSION) });
+const Sha256Hex = Schema.String.check(
+  Schema.isPattern(SHA256_HEX, { expected: "a 64-character lowercase hex sha256" }),
+);
+const NonNegativeInt = Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0));
+const UploadReply = Schema.Struct({ assetUrl: Schema.String, sha256: Sha256Hex, bytes: NonNegativeInt, contract_version: Schema.Literal(GATES_ASSETS_CONTRACT_VERSION) });
+const DigestReply = Schema.Struct({ sha256: Sha256Hex, bytes: NonNegativeInt, contentType: Schema.String, contract_version: Schema.Literal(GATES_ASSETS_CONTRACT_VERSION) });
 const ArtifactReply = Schema.Struct({
-  sha256: Schema.String,
+  sha256: Sha256Hex,
   encoding: Schema.Literal("gzip+base64"),
   content: Schema.String,
-  bytes: Schema.Number,
+  bytes: NonNegativeInt,
   contract_version: Schema.Literal(GATES_ARTIFACTS_CONTRACT_VERSION),
 });
 
@@ -661,6 +1009,53 @@ export interface ReceiptListingRead {
   readonly mandateActive?: boolean | undefined;
   /** The org's cutover off prose skip authority (ISO UTC), when the gateway names one: an unstamped skip created at or after it grants nothing. */
   readonly proseCutoverAt?: string | undefined;
+  /** Server UTC time parsed from the HTTP `Date` response header (ISO-8601 UTC), `""` when present but malformed, or omitted when no `Date` header was sent. */
+  readonly serverTime?: string | undefined;
+}
+
+const HTTP_DAYS: Readonly<Record<string, number>> = {
+  Sun: 0,
+  Mon: 1,
+  Tue: 2,
+  Wed: 3,
+  Thu: 4,
+  Fri: 5,
+  Sat: 6,
+};
+
+const HTTP_MONTHS: Readonly<Record<string, number>> = {
+  Jan: 0,
+  Feb: 1,
+  Mar: 2,
+  Apr: 3,
+  May: 4,
+  Jun: 5,
+  Jul: 6,
+  Aug: 7,
+  Sep: 8,
+  Oct: 9,
+  Nov: 10,
+  Dec: 11,
+};
+
+const IMF_FIXDATE_RE = /^(Mon|Tue|Wed|Thu|Fri|Sat|Sun), (\d{2}) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (\d{4}) (\d{2}):(\d{2}):(\d{2}) GMT$/;
+
+/** Strictly parse an HTTP `Date` header (RFC 7231 IMF-fixdate) into an ISO-8601 UTC timestamp, or null when malformed, weekday-mismatched, or calendar-invalid. */
+function parseHttpDate(raw: string): string | null {
+  const m = IMF_FIXDATE_RE.exec(raw.trim());
+  if (m === null) return null;
+  const weekday = Object.hasOwn(HTTP_DAYS, m[1]!) ? HTTP_DAYS[m[1]!] : undefined;
+  const day = Number(m[2]);
+  const month = Object.hasOwn(HTTP_MONTHS, m[3]!) ? HTTP_MONTHS[m[3]!] : undefined;
+  const year = Number(m[4]);
+  const hour = Number(m[5]);
+  const minute = Number(m[6]);
+  const second = Number(m[7]);
+  if (weekday === undefined || month === undefined || day < 1 || day > 31 || hour > 23 || minute > 59 || second > 59) return null;
+  const ms = Date.UTC(year, month, day, hour, minute, second);
+  const d = new Date(ms);
+  if (d.getUTCFullYear() !== year || d.getUTCMonth() !== month || d.getUTCDate() !== day || d.getUTCDay() !== weekday) return null;
+  return d.toISOString();
 }
 
 /** The headers a receipt route sends: the bearer's, plus the pulled bundle's sha when there is one. */
@@ -678,7 +1073,7 @@ function noteStale(ep: GatesEndpoint, headers: Headers): void {
 /** Every receipt record on `issue` (`GET /v1/gates/receipts?issue=`), payloads undecoded: `decodePayload` reads each. */
 export async function listReceipts(ep: GatesEndpoint, issue: string): Promise<Outcome<ReceiptListingRead>> {
   const what = "the receipt listing";
-  const a = await exchange(ep, { method: "GET", path: `${RECEIPTS_PATH}?issue=${encodeURIComponent(issue)}`, what, maxBytes: LIST_MAX_BYTES, headers: receiptHeaders(ep) });
+  const a = await exchange(ep, { method: "GET", path: `${RECEIPTS_PATH}?issue=${encodeURIComponent(issue)}`, what, maxBytes: LIST_MAX_BYTES, timeoutMs: LIST_TIMEOUT_MS, headers: receiptHeaders(ep) });
   if (!a.ok) return a;
   if (!ok2xx(a.value)) return fail(storeRefusal(a.value, what, { receipt: true, issue: true }));
   noteStale(ep, a.value.headers);
@@ -686,15 +1081,18 @@ export async function listReceipts(ep: GatesEndpoint, issue: string): Promise<Ou
   if (!d.ok) return d;
   const cutover = d.value.prose_cutover_at;
   // An instant that does not parse would turn the cutover rule off silently: refuse the listing instead.
-  if (typeof cutover === "string" && Number.isNaN(Date.parse(cutover))) return fail(mismatch(`${a.value.url} answered ${what} with a prose_cutover_at that is not a timestamp`));
+  if (typeof cutover === "string" && parseTimestampMs(cutover) === null) return fail(mismatch(`${a.value.url} answered ${what} with a prose_cutover_at that is not a timestamp`));
   // Receipts are ordered and judged by the store's time; one that does not parse would sort and judge wrongly.
-  const undated = d.value.receipts.find((r) => Number.isNaN(Date.parse(r.created_at)));
-  if (undated !== undefined) return fail(mismatch(`${a.value.url} answered ${what} with a receipt whose created_at is not a timestamp (${undated.comment_id})`));
+  const undated = d.value.receipts.find((r) => parseTimestampMs(r.created_at) === null);
+  if (undated !== undefined) return fail(mismatch(`${a.value.url} answered ${what} with a receipt whose created_at is not a timestamp (${safeCommentId(undated.comment_id)})`));
+  const rawDate = a.value.headers.get("date");
+  const serverTime = rawDate === null ? undefined : (parseHttpDate(rawDate) ?? "");
   return succeed({
     receipts: d.value.receipts.map((r) => ({ id: r.comment_id, createdAt: r.created_at, version: r.marker_version, payload: r.payload })),
     invalid: d.value.invalid,
     ...(d.value.mandate_active !== undefined ? { mandateActive: d.value.mandate_active } : {}),
     ...(typeof cutover === "string" ? { proseCutoverAt: cutover } : {}),
+    ...(serverTime !== undefined ? { serverTime } : {}),
   });
 }
 
@@ -767,12 +1165,13 @@ export interface AppendedReceipt {
 /** Store one receipt and publish its comment (`POST /v1/gates/receipts`). One attempt: a retry is the caller's, with the same comment id. */
 export async function appendReceipt(ep: GatesEndpoint, append: ReceiptAppend): Promise<Outcome<AppendedReceipt>> {
   const what = "the receipt write";
+  const submittedHandle = append.mandateHandle !== undefined ? Redacted.value(append.mandateHandle) : undefined;
   const body = JSON.stringify({
     comment_id: append.commentId,
     issue: append.issue,
     receipt: append.receipt,
     prose: append.prose,
-    ...(append.mandateHandle !== undefined ? { mandate_handle: Redacted.value(append.mandateHandle) } : {}),
+    ...(submittedHandle !== undefined ? { mandate_handle: submittedHandle } : {}),
   });
   const a = await exchange(ep, {
     method: "POST",
@@ -793,6 +1192,9 @@ export async function appendReceipt(ep: GatesEndpoint, append: ReceiptAppend): P
   noteStale(ep, a.value.headers);
   const d = decoded(a.value, what, RecordReply);
   if (!d.ok) return d;
+  if (submittedHandle !== undefined && containsMandateSecret(JSON.stringify(a.value.body), submittedHandle)) {
+    return fail(mismatch(`${a.value.url} answered ${what} with a body that echoed the mandate handle`));
+  }
   return succeed({ id: d.value.comment_id, createdAt: d.value.created_at, ...(d.value.record_sha256 !== undefined ? { recordSha256: d.value.record_sha256 } : {}) });
 }
 
@@ -818,23 +1220,112 @@ export interface StoredAsset {
   readonly bytes: number;
 }
 
+const ANSI_ESCAPE_RE = /\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\u009b[0-?]*[ -/]*[@-~]/g;
+const CLIENT_BEARER_RE =
+  /(?:sib|sibdc|mnd|mct|obl|ghp|gho|ghu|ghs|ghr|npm)_|github_pat_|sk-ant-|sk-proj-|sk_live_|sk_test_|lin_api_|xox[baprs]-|AKIA[0-9A-Z]{8}|sk-[A-Za-z0-9]{16}/i;
+const CLIENT_LABEL_MAX = 128;
+const ASSET_FILENAME_MAX = 255;
+const MEDIA_TYPE_RE = /^[a-z0-9!#$&^_.+-]{1,64}\/[a-z0-9!#$&^_.+-]{1,64}$/i;
+
+/** Decode valid `%XX` byte sequences without throwing on malformed `%`, up to 2 passes (catches double-encoding). */
+function safePercentDecode(text: string): string {
+  let cur = text;
+  for (let pass = 0; pass < 2; pass++) {
+    if (!cur.includes("%")) break;
+    const next = cur.replace(/(?:%[0-9A-Fa-f]{2})+/g, (seq) => {
+      try {
+        return decodeURIComponent(seq);
+      } catch {
+        return seq.replace(/%([0-9A-Fa-f]{2})/g, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)));
+      }
+    });
+    if (next === cur) break;
+    cur = next;
+  }
+  return cur;
+}
+
+/** True when `text` (raw, format/control-stripped, percent-decoded, or separator-stripped case-insensitively) carries a credential prefix or reflects `token` (or any 10-char secret window of it). */
+function textReflectsToken(text: string, token: string): boolean {
+  const decodedText = safePercentDecode(text);
+  const forms = [
+    text,
+    decodedText,
+    text.replace(/[\p{Cc}\p{Cf}]+/gu, ""),
+    decodedText.replace(/[\p{Cc}\p{Cf}]+/gu, ""),
+  ];
+  for (const f of forms) {
+    if (CLIENT_BEARER_RE.test(f)) return true;
+  }
+  if (token === "") return false;
+  const tokenLower = token.toLowerCase();
+  const compactToken = tokenLower.replace(/[^a-z0-9]/g, "");
+  const compactForms = forms.map((f) => f.toLowerCase().replace(/[^a-z0-9]/g, ""));
+  if (token.length >= TOKEN_EXACT_MIN_LEN) {
+    for (const f of forms) {
+      if (f.toLowerCase().includes(tokenLower)) return true;
+    }
+    if (compactToken.length >= TOKEN_EXACT_MIN_LEN) {
+      for (const cf of compactForms) {
+        if (cf.includes(compactToken)) return true;
+      }
+    }
+  }
+  for (const secret of endpointTokenSecrets(token)) {
+    const secretLower = secret.toLowerCase();
+    const secretCompact = secretLower.replace(/[^a-z0-9]/g, "");
+    for (const f of forms) {
+      if (containsSecretWindow(f.toLowerCase(), secretLower)) return true;
+    }
+    if (secretCompact.length >= TOKEN_EXACT_MIN_LEN) {
+      for (const cf of compactForms) {
+        if (containsSecretWindow(cf, secretCompact)) return true;
+      }
+    }
+  }
+  return false;
+}
+
+/** Single-line, bounded display label for `ContractFailure.what`: checks secrets before slicing, strips ANSI/control/format chars, and collapses whitespace. */
+function safeClientLabel(raw: string, fallback: string, token = ""): string {
+  const stripped = raw.replace(ANSI_ESCAPE_RE, "").replace(/[\r\n\t\p{Cc}\p{Cf}]+/gu, " ").replace(/\s+/g, " ").trim();
+  if (stripped === "") return fallback;
+  if (textReflectsToken(raw, token) || textReflectsToken(stripped, token)) return fallback;
+  return stripped.slice(0, CLIENT_LABEL_MAX);
+}
+
+/** Normalize a validated filename into a printable ASCII HTTP header value (`x-filename`), preserving pure ASCII names verbatim while preventing `Headers.set` TypeErrors on Unicode filenames (such as macOS U+202F screenshot names). */
+function headerFilename(name: string): string {
+  return name
+    .replace(/[\s\u00a0\u202f]+/g, " ")
+    .replace(/[^\x20-\x7e]/g, (ch) => encodeURIComponent(ch))
+    .slice(0, ASSET_FILENAME_MAX);
+}
+
 /** Upload one media file (`POST /v1/gates/assets`, raw bytes). Never retried: the store keeps every upload as a new asset. */
 export async function uploadAsset(ep: GatesEndpoint, file: AssetUpload): Promise<Outcome<StoredAsset>> {
-  const what = `the upload of ${file.name}`;
+  if (URL_CONTROL_RE.test(file.name) || /[\p{Cc}\p{Cf}]/u.test(file.name) || file.name.trim() === "" || file.name.length > ASSET_FILENAME_MAX) {
+    return fail(mismatch("invalid asset filename (must be a non-empty single-line name up to 255 characters)"));
+  }
+  if (!MEDIA_TYPE_RE.test(file.contentType)) {
+    return fail(mismatch("invalid asset content-type (must be a media type such as image/png)"));
+  }
+  const label = safeClientLabel(file.name, "asset", ep.token);
+  const what = `the upload of ${label}`;
   const a = await exchange(ep, {
     method: "POST",
     path: ASSETS_PATH,
     what,
     maxBytes: ASSET_REPLY_MAX_BYTES,
     timeoutMs: ASSET_TIMEOUT_MS,
-    headers: { "content-type": file.contentType, "x-filename": file.name },
+    headers: { "content-type": file.contentType, "x-filename": headerFilename(file.name) },
     body: file.bytes,
   });
   if (!a.ok) return a;
   if (!ok2xx(a.value)) return fail(storeRefusal(a.value, what, { receipt: true }));
   const d = decoded(a.value, what, UploadReply);
   if (!d.ok) return d;
-  if (!onAssetHost(d.value.assetUrl)) return fail(mismatch(`the store returned an asset URL for ${file.name} outside ${GATES_ASSET_HOST}`));
+  if (!onAssetHost(d.value.assetUrl)) return fail(mismatch(`the store returned an asset URL for ${label} outside ${GATES_ASSET_HOST}`));
   return succeed({ assetUrl: d.value.assetUrl, sha256: d.value.sha256, bytes: d.value.bytes });
 }
 
@@ -891,6 +1382,7 @@ export const AskRow = Schema.Struct({
   binds: Schema.Struct({
     issue: Schema.String,
     pr: Schema.optionalKey(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(1))),
+    repo: Schema.optionalKey(Schema.String),
   }),
 });
 export type AskRow = typeof AskRow.Type;
@@ -909,7 +1401,13 @@ const asksUnreachable = (what: string) =>
   failure("asks-store-unreachable", what, "Re-run once the asks API answers. A create that timed out may still have landed: list the issue's asks before asking again.");
 const asksMismatch = (what: string) => failure("asks-contract-mismatch", what, "Update eris ('eris update'); if it persists, the asks API and this client disagree on the ask@1 contract.");
 
-/** The asks matching `q` (`GET /v1/asks?issue=&state=&blocking=&limit=`). */
+/**
+ * The asks matching `q` (`GET /v1/asks?issue=&state=&blocking=&limit=`).
+ *
+ * @pragma:calls
+ *   calls: srn:entrypoint:olympus-gateway/asks
+ *   gated_by: srn:contract:olympus/object/token
+ */
 export async function listAsks(ep: GatesEndpoint, q: AskQuery): Promise<Outcome<ReadonlyArray<AskRow>>> {
   const what = "the asks listing";
   const params = new URLSearchParams();
@@ -983,11 +1481,32 @@ export interface LinearStateTarget {
   readonly name?: string | undefined;
 }
 
+const LINEAR_ISSUE_KEY_RE = /^[A-Z0-9]{1,16}-[1-9][0-9]{0,8}$/;
+
+/** Bounded uppercase Linear issue key (`ABC-123`, `4U-12`): at least one letter, no whitespace, slashes, or control characters. */
+function validLinearIssueKey(key: string): boolean {
+  return LINEAR_ISSUE_KEY_RE.test(key) && /[A-Z]/.test(key);
+}
+
+const invalidIssueKey = (): ContractFailure =>
+  failure(
+    "gate-contract-mismatch",
+    "invalid issue key (expected an uppercase key such as ABC-123)",
+    "Pass a valid uppercase Linear issue key (e.g. ABC-123) with no whitespace or control characters.",
+  );
+
+/**
+ * One issue's route under the Linear API.
+ *
+ * @pragma:calls
+ *   calls: srn:entrypoint:olympus-gateway/linear
+ *   gated_by: srn:contract:olympus/object/token
+ */
 const issuePath = (key: string) => `${LINEAR_PATH}/issues/${encodeURIComponent(key)}`;
 
 /** One `/v1/linear` POST: JSON body, never a followed redirect. */
 function linearPost(ep: GatesEndpoint, path: string, what: string, body: Record<string, unknown>): Promise<Outcome<Answer>> {
-  return exchange(ep, { method: "POST", path, what, maxBytes: LINEAR_REPLY_MAX_BYTES, headers: { "content-type": "application/json" }, body: JSON.stringify(body), redirect: "manual" });
+  return exchange(ep, { method: "POST", path, what, maxBytes: LINEAR_REPLY_MAX_BYTES, headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
 }
 
 const linearRefusal = (a: Answer, what: string): ContractFailure => storeRefusal(a, what, { receipt: true, issue: true });
@@ -1000,27 +1519,101 @@ const issueState = (i: (typeof LinearIssueReply.Type)["issue"]): LinearIssueStat
 
 /** The issue's state and its parent's (`GET /v1/linear/issues/{key}`). */
 export async function getIssue(ep: GatesEndpoint, key: string): Promise<Outcome<LinearIssueState>> {
+  if (!validLinearIssueKey(key)) return fail(invalidIssueKey());
   const what = `the read of ${key}`;
-  const a = await exchange(ep, { method: "GET", path: issuePath(key), what, maxBytes: LINEAR_REPLY_MAX_BYTES, redirect: "manual" });
+  const a = await exchange(ep, { method: "GET", path: issuePath(key), what, maxBytes: LINEAR_REPLY_MAX_BYTES });
   if (!a.ok) return a;
   if (!ok2xx(a.value)) return fail(linearRefusal(a.value, what));
   const d = decoded(a.value, what, LinearIssueReply, "linear-contract/v1");
   return d.ok ? succeed(issueState(d.value.issue)) : d;
 }
 
+const TOKEN_WINDOW_LEN = 10;
+const TOKEN_EXACT_MIN_LEN = 8;
+const STRIP_HOLDER_SEP = /[._:-]/g;
+
+/** Extract the secret material from `token` (after `<prefix>_<org>_` or known single-prefix tokens, else `token` itself). */
+function endpointTokenSecrets(token: string): string[] {
+  if (token === "") return [];
+  const out: string[] = [];
+  const orgSecret = /^(?:sib|mnd|obl)_[0-9A-HJKMNP-TV-Z]{26}_(.+)$/i.exec(token);
+  if (orgSecret !== null && orgSecret[1] !== undefined && orgSecret[1].length > 0) {
+    out.push(orgSecret[1]);
+  } else {
+    const prefixed = /^(?:mct|ghp|gho|ghu|ghs|ghr|npm|lin_api)_(.+)$/i.exec(token);
+    if (prefixed !== null && prefixed[1] !== undefined && prefixed[1].length > 0) out.push(prefixed[1]);
+    else out.push(token);
+  }
+  if (token.length >= MANDATE_SECRET_LEN) {
+    const tail43 = token.slice(-MANDATE_SECRET_LEN);
+    if (!out.includes(tail43)) out.push(tail43);
+  }
+  return out;
+}
+
+/** Whether `haystack` reflects any 10-char sliding window of `secret` (or exact match when `secret` is 8..9 chars). */
+function containsSecretWindow(haystack: string, secret: string): boolean {
+  if (secret.length < TOKEN_EXACT_MIN_LEN) return false;
+  if (secret.length < TOKEN_WINDOW_LEN) return haystack.includes(secret);
+  for (let i = 0; i <= secret.length - TOKEN_WINDOW_LEN; i++) {
+    if (haystack.includes(secret.slice(i, i + TOKEN_WINDOW_LEN))) return true;
+  }
+  return false;
+}
+
+/** Whether any validated claim-holder field (individually, separator-stripped, or concatenated in any field order) reflects `token` or any 10-char window of its secret body. */
+function holderReflectsBearer(holder: typeof LinearClaimHolder.Type, token: string): boolean {
+  if (token === "") return false;
+  const fields = [holder.loop, holder.runtime, ...(holder.session_id !== null ? [holder.session_id] : [])];
+  const stripped = fields.map((f) => f.replace(STRIP_HOLDER_SEP, ""));
+  const [a = "", b = "", c = ""] = stripped;
+  const haystacks = [
+    ...fields,
+    ...stripped,
+    `${a}${b}${c}`,
+    `${a}${c}${b}`,
+    `${b}${a}${c}`,
+    `${b}${c}${a}`,
+    `${c}${a}${b}`,
+    `${c}${b}${a}`,
+  ];
+  if (token.length >= TOKEN_EXACT_MIN_LEN) {
+    const cleanToken = token.replace(STRIP_HOLDER_SEP, "");
+    for (const h of haystacks) {
+      if (h.includes(token) || (cleanToken.length >= TOKEN_EXACT_MIN_LEN && h.includes(cleanToken))) return true;
+    }
+  }
+  const secrets: string[] = [];
+  for (const s of endpointTokenSecrets(token)) {
+    secrets.push(s);
+    const clean = s.replace(STRIP_HOLDER_SEP, "");
+    if (clean !== s && clean.length >= TOKEN_EXACT_MIN_LEN) secrets.push(clean);
+  }
+  for (const secret of secrets) {
+    for (const h of haystacks) {
+      if (containsSecretWindow(h, secret)) return true;
+    }
+  }
+  return false;
+}
+
 /** The 409's `fields.holder`, or null when the body carries none this client can read. */
 function claimHolder(body: unknown): typeof LinearClaimHolder.Type | null {
-  const fields = body !== null && typeof body === "object" ? (body as { fields?: { holder?: unknown } | null }).fields : undefined;
-  const d = decodeResult(LinearClaimHolder, fields?.holder);
+  if (body === null || typeof body !== "object" || Array.isArray(body)) return null;
+  const fields = Object.hasOwn(body, "fields") ? (body as { fields?: unknown }).fields : undefined;
+  if (fields === null || typeof fields !== "object" || Array.isArray(fields)) return null;
+  const holder = Object.hasOwn(fields, "holder") ? (fields as { holder?: unknown }).holder : undefined;
+  const d = decodeResult(LinearClaimHolder, holder);
   return d._tag === "Success" ? d.success : null;
 }
 
 /**
  * Reserve `key` for a loop, or bind (refresh) the caller's reservation to a session
  * (`POST /v1/linear/issues/{key}/claim`). Another `claimId`'s live claim is `linear-issue-claimed`,
- * naming the holder. One attempt.
+ * naming the holder when its fields decode cleanly and reflect no bearer. One attempt.
  */
 export async function claimIssue(ep: GatesEndpoint, key: string, req: LinearClaimRequest): Promise<Outcome<ClaimedIssue>> {
+  if (!validLinearIssueKey(key)) return fail(invalidIssueKey());
   const what = `the claim of ${key}`;
   const a = await linearPost(ep, `${issuePath(key)}/claim`, what, {
     claim_id: req.claimId,
@@ -1031,7 +1624,7 @@ export async function claimIssue(ep: GatesEndpoint, key: string, req: LinearClai
   if (!a.ok) return a;
   if (a.value.status === 409 && a.value.code === "issue_already_claimed") {
     const h = claimHolder(a.value.body);
-    if (h !== null) {
+    if (h !== null && !holderReflectsBearer(h, ep.token)) {
       return fail(
         failure(
           "linear-issue-claimed",
@@ -1040,6 +1633,13 @@ export async function claimIssue(ep: GatesEndpoint, key: string, req: LinearClai
         ),
       );
     }
+    return fail(
+      failure(
+        "linear-issue-claimed",
+        `${key} is already claimed by another loop (holder details omitted)`,
+        "Message that loop or wait for its hand-back; nothing was claimed or spawned.",
+      ),
+    );
   }
   if (!ok2xx(a.value)) return fail(linearRefusal(a.value, what));
   const d = decoded(a.value, what, LinearClaimReply, "linear-contract/v1");
@@ -1049,6 +1649,7 @@ export async function claimIssue(ep: GatesEndpoint, key: string, req: LinearClai
 
 /** Release `claimId`'s claim on `key` (`POST .../release`); a stale id answers `released: false` with its reason. One attempt. */
 export async function releaseIssue(ep: GatesEndpoint, key: string, req: LinearReleaseRequest): Promise<Outcome<ReleasedClaim>> {
+  if (!validLinearIssueKey(key)) return fail(invalidIssueKey());
   const what = `the release of ${key}`;
   const a = await linearPost(ep, `${issuePath(key)}/release`, what, { claim_id: req.claimId, outcome: req.outcome, ...(req.body !== undefined ? { body: req.body } : {}) });
   if (!a.ok) return a;
@@ -1059,6 +1660,7 @@ export async function releaseIssue(ep: GatesEndpoint, key: string, req: LinearRe
 
 /** Post one comment on `key` as the org's app (`POST .../comments`). One attempt. */
 export async function commentIssue(ep: GatesEndpoint, key: string, body: string): Promise<Outcome<{ readonly id: string }>> {
+  if (!validLinearIssueKey(key)) return fail(invalidIssueKey());
   const what = `the comment on ${key}`;
   const a = await linearPost(ep, `${issuePath(key)}/comments`, what, { body });
   if (!a.ok) return a;
@@ -1069,11 +1671,16 @@ export async function commentIssue(ep: GatesEndpoint, key: string, body: string)
 
 /** Move `key` to a state of `to.type` (named `to.name` when given) (`POST .../transition`). A team with no such state is `linear-state-not-found`. */
 export async function transitionIssue(ep: GatesEndpoint, key: string, to: LinearStateTarget): Promise<Outcome<LinearIssueState>> {
+  if (!validLinearIssueKey(key)) return fail(invalidIssueKey());
+  if (!(TRANSITION_STATE_TYPES as readonly string[]).includes(to.type)) {
+    return fail(mismatch(`invalid transition state type (expected one of: ${TRANSITION_STATE_TYPES.join(", ")})`));
+  }
   const what = `the state update of ${key}`;
   const a = await linearPost(ep, `${issuePath(key)}/transition`, what, { state_type: to.type, ...(to.name !== undefined ? { state: to.name } : {}) });
   if (!a.ok) return a;
   if (a.value.status === 404 && a.value.code === "state_not_found") {
-    return fail(failure("linear-state-not-found", `${key}'s team has no ${to.name ?? to.type} state (${to.type})`, "Add the state to the team's workflow, or move the issue by hand."));
+    const stateLabel = to.name !== undefined ? safeClientLabel(to.name, to.type, ep.token) : to.type;
+    return fail(failure("linear-state-not-found", `${key}'s team has no ${stateLabel} state (${to.type})`, "Add the state to the team's workflow, or move the issue by hand."));
   }
   if (!ok2xx(a.value)) return fail(linearRefusal(a.value, what));
   const d = decoded(a.value, what, LinearIssueReply, "linear-contract/v1");
@@ -1081,17 +1688,38 @@ export async function transitionIssue(ep: GatesEndpoint, key: string, to: Linear
 }
 
 const yakUnresolved = (what: string, fix: string): ContractFailure => ({ ...failure("yak-unresolved", what, fix), exit: 2 });
+const YAK_CLUSTER_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+
+/** Bounded single path segment for a server-returned yak `cluster_id`: never `.` or `..`, no slashes, query/fragment/percent delimiters, whitespace, control characters, or bearer echo. */
+function validYakClusterId(cluster: string, token: string): boolean {
+  return cluster !== "." && cluster !== ".." && YAK_CLUSTER_ID_RE.test(cluster) && !textReflectsToken(cluster, token);
+}
 
 /**
  * The issue key yak `id` was filed under, on the same host and bearer: `GET /<v>/yaks/observations/<id>`
  * names its cluster, and `GET /<v>/yaks/clusters/<cluster>` its current issue (a ULID reads `/v1`, a
- * UUID `/v0`). A redirect is never followed. The key comes back as the server wrote it; the caller
- * validates it as it would a typed one.
+ * UUID `/v0`). A redirect is never followed. Both `id`, `cluster_id`, and the returned issue key are
+ * validated fail-closed before follow-up requests or returning to the caller.
+ *
+ * @pragma:calls
+ *   calls: srn:entrypoint:olympus-gateway/yak
+ *   gated_by: srn:contract:olympus/object/token
  */
 export async function resolveYakIssue(ep: GatesEndpoint, id: string): Promise<Outcome<string>> {
-  const prefix = YAK_ULID_RE.test(id) ? "/v1/yaks" : "/v0/yaks";
+  const isUlid = YAK_ULID_RE.test(id);
+  const isUuid = !isUlid && YAK_UUID_RE.test(id);
+  if (!isUlid && !isUuid) {
+    return fail(
+      failure(
+        "gate-contract-mismatch",
+        "invalid yak id (expected a 26-character ULID or 36-character UUID)",
+        "Pass a valid yak ULID or UUID with no whitespace or control characters.",
+      ),
+    );
+  }
+  const prefix = isUlid ? "/v1/yaks" : "/v0/yaks";
   const get = async <S extends Schema.Top>(path: string, what: string, missing: string, schema: S): Promise<Outcome<S["Type"]>> => {
-    const a = await exchange(ep, { method: "GET", path, what, maxBytes: YAKS_REPLY_MAX_BYTES, redirect: "manual" });
+    const a = await exchange(ep, { method: "GET", path, what, maxBytes: YAKS_REPLY_MAX_BYTES });
     if (!a.ok) return a;
     if (a.value.status === 404) return fail(yakUnresolved(missing, "Pass the issue key, or check the yak id against its 'recorded:' receipt."));
     if (!ok2xx(a.value)) return fail(storeRefusal(a.value, what));
@@ -1101,9 +1729,12 @@ export async function resolveYakIssue(ep: GatesEndpoint, id: string): Promise<Ou
   if (!obs.ok) return obs;
   const cluster = obs.value.cluster_id ?? "";
   if (cluster === "") return fail(yakUnresolved(`yak ${id} has no cluster yet`, "Re-run once the yak is clustered, or pass the issue key."));
+  if (!validYakClusterId(cluster, ep.token)) return fail(mismatch(`the gateway answered the lookup of yak ${id} with an invalid cluster_id`));
   const c = await get(`${prefix}/clusters/${encodeURIComponent(cluster)}`, `the lookup of yak ${id}'s cluster`, `yak ${id}'s cluster was not found`, YakClusterReply);
   if (!c.ok) return c;
   const key = c.value.current_issue_identifier ?? "";
   if (key === "") return fail(yakUnresolved(`yak ${id} has no tracker issue yet`, "File an issue for the yak or wait for one to be filed, then pass its key."));
-  return succeed(key);
+  const normalizedKey = key.trim().toUpperCase();
+  if (!validLinearIssueKey(normalizedKey)) return fail(mismatch(`the gateway answered the lookup of yak ${id}'s cluster with an invalid issue key`));
+  return succeed(normalizedKey);
 }
