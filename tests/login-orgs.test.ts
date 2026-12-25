@@ -34,6 +34,8 @@ let meStatus = 200;
 let meEntitlements: Record<string, string> | null = null;
 /** Whether the org has no Linear workspace, which `me` answers as `linear: null`. */
 let meNoLinear = false;
+/** The bearer of each `DELETE /v1/org/tokens/self`. */
+let revoked: (string | null)[] = [];
 const ME_TAIL = {
   entitlements: { accounts: "active", yak: "trialing" },
   features: {},
@@ -56,6 +58,10 @@ beforeAll(() => {
       if (path === "/v1/device/code") {
         return Response.json({ device_code: DEVICE_CODE, user_code: "BCDF-GHJK", verification_uri: "https://dash.example.test/device", expires_in: 600, interval: 1 });
       }
+      if (path === "/v1/org/tokens/self" && req.method === "DELETE") {
+        revoked.push(req.headers.get("authorization"));
+        return Response.json({ tokenId: "tok_1" });
+      }
       if (path === "/v1/org/me") {
         if (meStatus !== 200) return Response.json({ error: { code: "unauthorized" } }, { status: meStatus });
         const org = req.headers.get("authorization")?.split("_")[1] ?? "";
@@ -74,6 +80,7 @@ beforeEach(() => {
   meStatus = 200;
   meEntitlements = null;
   meNoLinear = false;
+  revoked = [];
   root = realpathSync(mkdtempSync(join(sandbox, "t-")));
   home = join(root, "home");
   mkdirSync(home);
@@ -249,8 +256,8 @@ describe("eris whoami", () => {
 });
 
 describe("eris logout with several orgs", () => {
-  // admits: logout in one org's repo signing every org out; file state after the verb
-  it("removes only the org this directory acts as", async () => {
+  // admits: logout in one org's repo signing every org out, or revoking another org's token; the bearers sent and the file state after each verb
+  it("revokes and removes only the org this directory acts as", async () => {
     const a = checkout("a");
     const b = checkout("b", ORG_B);
     await login(ORG_A, a);
@@ -260,10 +267,12 @@ describe("eris logout with several orgs", () => {
     expect(stored()).toEqual({ url: url(), token: bearer(ORG_A) });
     const again = await drive(runLogout as never, [], { cwd: b });
     expect(again.stdout).toBe(`not logged in to org ${ORG_B}: no token for it in ${yaksJson()}\n`);
+    expect(revoked).toEqual([`Bearer ${bearer(ORG_B)}`]);
     await login(ORG_B, a);
     const def = await drive(runLogout as never, [], { cwd: a });
     expect(def.stdout).toBe(`logged out: removed the token from ${yaksJson()}\n`);
     expect(stored()).toEqual({ url: url(), orgs: { [ORG_B]: { url: url(), token: bearer(ORG_B) } } });
+    expect(revoked).toEqual([`Bearer ${bearer(ORG_B)}`, `Bearer ${bearer(ORG_A)}`]);
   });
 });
 

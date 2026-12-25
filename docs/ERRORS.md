@@ -1026,6 +1026,14 @@ A `WARN`, exit 0: `ERIS_YAKS_TOKEN` is set, and it wins over the token in
 `eris login` (or still has one after `eris logout`). Fix: unset
 `ERIS_YAKS_TOKEN` to use the file's token.
 
+### logout-not-revoked
+
+A `WARN`, exit 0: `eris logout` removed the token from `~/.eris/yaks.json` but
+could not confirm the endpoint revoked it. The line says why: no answer, a
+refusal, or an endpoint without the revoke route. Unless the revoke did land, the
+token stays valid. Fix: sign in again and run `eris tokens revoke <id>` (ids from
+`eris tokens ls`), or revoke it on the dashboard under Settings > API Tokens.
+
 ### login-org-differs
 
 A `WARN`, exit 0. The token `eris login` just wrote is for a different org

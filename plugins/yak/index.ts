@@ -181,7 +181,7 @@ function basePlugin(opts: YakPluginOptions) {
           { name: "--no-browser", takesValue: false, summary: "Print the sign-in link instead of opening a browser" },
         ],
       },
-      logout: { impl: "ts", summary: "Remove this directory's org's token from ~/.eris/yaks.json" },
+      logout: { impl: "ts", summary: "Revoke this directory's org's token and remove it from ~/.eris/yaks.json" },
       org: { impl: "ts", summary: "This org's members, Linear and GitHub connections, webhooks, billing, and deletion (members, invites, connect-linear, github, connect-github, disconnect-github, webhooks, billing, delete)" },
       "org members": {
         summary: "List this org's members, deactivate one, or grant or revoke admin (an org admin's)",

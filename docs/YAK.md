@@ -146,9 +146,12 @@ and login says so: `logged in to org <id>: …`. Pass `--org <id>` (the id `eris
 prints) to say which org you expect: a login that lands in another org is refused
 ([`login-org-mismatch`](ERRORS.md#login-org-mismatch), exit 1) and writes nothing.
 
-`eris logout` removes the token from the file and keeps the url. The token stays
-valid until you revoke it: `eris tokens revoke <id>` (ids from `eris tokens ls`; do
-it while still signed in) or the endpoint's dashboard (Settings > API Tokens).
+`eris logout` revokes the token at the endpoint that issued it
+(`DELETE /v1/org/tokens/self`, which revokes only the token it is sent), then
+removes it from the file and keeps the url. The file's token goes only to the url
+saved beside it, and `ERIS_YAKS_TOKEN` is never sent or revoked. If the endpoint
+cannot be reached or refuses, logout still removes the token here, exits 0 and
+warns ([`logout-not-revoked`](ERRORS.md#logout-not-revoked)) that it stays valid.
 
 ### `eris tokens`: API tokens from the CLI
 
