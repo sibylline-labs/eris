@@ -27,7 +27,7 @@ To connect a coding agent directly to the hosted tools and skills over MCP, poin
 | [LOOP.md](LOOP.md) | `eris loop list\|resolve\|launch\|open\|attach\|status\|resume\|stop\|reap\|hand-back` | Run the org's loops as managed Rex or background Claude Code sessions that hold an issue's claim until their hand-back |
 | [GATES.md](GATES.md) | `eris gates init` | Scaffold the one required Gates CI check in a repo |
 | [ASK.md](ASK.md) | `eris ask`, `eris ask wait\|list\|withdraw\|stats` | Ask the operator a tracked question and wait for the answer |
-| [MANDATE.md](MANDATE.md) | `eris mandate use\|request\|mint\|revoke\|inspect` | Request, delegate, spend, read and end a signed, bounded permission |
+| [MANDATE.md](MANDATE.md) | `eris mandate use\|request\|mint\|revoke\|inspect\|list` | Request, delegate, spend, read and end a signed, bounded permission |
 | [BUS.md](BUS.md) | `eris bus run\|status\|subscribe\|unwatch\|ack\|pending\|pull\|unsubscribe\|lease\|send\|duck\|roster\|bind\|register\|pause\|resume\|channel` | Deliver tracker, pull request and alert events to agent sessions, and message between them |
 | [DEMETER.md](DEMETER.md) | `eris demeter connect-github\|templates\|triggers\|connectors\|run\|runs\|cancel\|attach` | Cloud agent runs, what triggers them and the repositories they may use |
 | [WORKBENCH.md](WORKBENCH.md) | `eris workbench setup\|status\|uninstall\|doctor`, `eris acp loop\|tpm\|review` | Register and run Eris agents (`eris-loop`, `eris-tpm`, `eris-review`) in Linear Workbench over ACP |

@@ -20,7 +20,7 @@ MCP at [mcp.sibylline.group/mcp](https://mcp.sibylline.group/mcp).
 | [`eris doctrine`](docs/DOCTRINE.md), [`eris gate`](docs/GATE.md), [`eris surface`](docs/GATE.md#surface), [`eris gates init`](docs/GATES.md) | The org's review policy, gate receipts, per-surface kill switches, and the CI check that requires them |
 | [`eris loop`](docs/LOOP.md) | Run an issue as a managed Rex or background Claude Code session that holds the issue's claim |
 | [`eris ask`](docs/ASK.md) | Put a question to the operator and wait for the answer |
-| [`eris mandate`](docs/MANDATE.md) | Request, delegate, spend, inspect and revoke a signed, bounded permission |
+| [`eris mandate`](docs/MANDATE.md) | Request, delegate, spend, inspect, list and revoke a signed, bounded permission |
 | [`eris bus`](docs/BUS.md) | Subscribe an agent session to tracker, pull request and alert events, and message other sessions |
 | [`eris demeter`](docs/DEMETER.md) | Start, list, attach to, cancel and trigger cloud agent runs |
 | [`eris workbench`](docs/WORKBENCH.md), `eris acp` | Run Eris agents (`eris-loop`, `eris-tpm`, `eris-review`) in Linear Workbench: the doctrine picks the model and profile, and the live plan streams to Workbench |

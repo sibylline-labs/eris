@@ -2,7 +2,7 @@
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import type * as Redacted from "effect/Redacted";
-import type { MandateChildTerms, MandateId, MandateNodeClaims, MandateNodeRead, MandatePrincipal, MandateRequestContext, MandateRequestTerms, MandateScope, MandateSessionId, MandateSignUrl, MandateUseGranted } from "./wire";
+import type { MandateChildTerms, MandateId, MandateList, MandateNodeClaims, MandateNodeRead, MandatePrincipal, MandateRequestContext, MandateRequestTerms, MandateScope, MandateSessionId, MandateSignUrl, MandateUseGranted } from "./wire";
 import type { MandateError } from "./contract";
 export interface MandateUseInput {
     /** The `mnd_<org>_<secret>` bearer handle, held `Redacted` until the single request-body unwrap. */
@@ -71,7 +71,13 @@ export type MandateInspectInput = {
     readonly mandateHandle: Redacted.Redacted<string>;
     readonly session: MandateSessionId;
 };
+/** Which mandates to list: those the login sees, or, for a service token, those its session holds. */
+export interface MandateListInput {
+    readonly session: MandateSessionId | null;
+}
 export interface MandateAdapterShape {
+    /** List the mandates the login may read (`GET /`); spends nothing. */
+    readonly listNodes: (input: MandateListInput) => Effect.Effect<MandateList, MandateError>;
     /** Read one mandate (`GET /:id`, `POST /leaf`); spends nothing. */
     readonly readNode: (input: MandateInspectInput) => Effect.Effect<MandateNodeRead, MandateError>;
     /** Spend one use of `input.mandateHandle` for `input.scope` from `input.session`; never retried. */

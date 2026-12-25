@@ -141,6 +141,83 @@ export declare const MandateNodeRead: Schema.Struct<{
     }>>;
 }>;
 export type MandateNodeRead = typeof MandateNodeRead.Type;
+/** One entry of `GET /v1/mandates`. The service also sends `jws`, the signed attestation; it is not decoded, so it is never printed. */
+export declare const MandateNodeSummary: Schema.Struct<{
+    readonly id: import("@sibylline-labs/hera/schema").BrandedIdSchema<"Ulid">;
+    readonly parent_id: Schema.NullOr<import("@sibylline-labs/hera/schema").BrandedIdSchema<"Ulid">>;
+    readonly root_id: import("@sibylline-labs/hera/schema").BrandedIdSchema<"Ulid">;
+    readonly digest: Schema.String;
+    readonly claims: Schema.Struct<{
+        readonly id: import("@sibylline-labs/hera/schema").BrandedIdSchema<"Ulid">;
+        /** `null` on a root. */
+        readonly parent: Schema.NullOr<Schema.Struct<{
+            readonly id: import("@sibylline-labs/hera/schema").BrandedIdSchema<"Ulid">;
+            readonly digest: Schema.String;
+        }>>;
+        readonly root_id: import("@sibylline-labs/hera/schema").BrandedIdSchema<"Ulid">;
+        readonly iat: Schema.Number;
+        readonly exp: Schema.Number;
+        readonly max_depth: Schema.Number;
+        readonly max_uses: Schema.Number;
+        readonly scopes: Schema.NonEmptyArray<Schema.String>;
+        readonly principal: Schema.Union<readonly [Schema.TaggedStruct<"member", {
+            readonly member_id: import("@sibylline-labs/hera/schema").BrandedIdSchema<"MemberId">;
+        }>, Schema.TaggedStruct<"session", {
+            readonly session_id: Schema.String;
+        }>]>;
+        /** The one session allowed to present this mandate's handle; `null` until its first call. */
+        readonly holder_session: Schema.NullOr<Schema.String>;
+    }>;
+    readonly revoked: Schema.Boolean;
+    readonly revoked_at: Schema.NullOr<Schema.String>;
+    readonly uses_spent: Schema.Number;
+    readonly signer_grant_id: Schema.NullOr<import("@sibylline-labs/hera/schema").BrandedIdSchema<"Ulid">>;
+    readonly created_at: Schema.String;
+}>;
+/** `GET /v1/mandates`: the mandates the caller may read, and the uses recorded against them. */
+export declare const MandateList: Schema.Struct<{
+    readonly visibility: Schema.Literals<readonly ["org", "subtree", "leaf"]>;
+    readonly nodes: Schema.$Array<Schema.Struct<{
+        readonly id: import("@sibylline-labs/hera/schema").BrandedIdSchema<"Ulid">;
+        readonly parent_id: Schema.NullOr<import("@sibylline-labs/hera/schema").BrandedIdSchema<"Ulid">>;
+        readonly root_id: import("@sibylline-labs/hera/schema").BrandedIdSchema<"Ulid">;
+        readonly digest: Schema.String;
+        readonly claims: Schema.Struct<{
+            readonly id: import("@sibylline-labs/hera/schema").BrandedIdSchema<"Ulid">;
+            /** `null` on a root. */
+            readonly parent: Schema.NullOr<Schema.Struct<{
+                readonly id: import("@sibylline-labs/hera/schema").BrandedIdSchema<"Ulid">;
+                readonly digest: Schema.String;
+            }>>;
+            readonly root_id: import("@sibylline-labs/hera/schema").BrandedIdSchema<"Ulid">;
+            readonly iat: Schema.Number;
+            readonly exp: Schema.Number;
+            readonly max_depth: Schema.Number;
+            readonly max_uses: Schema.Number;
+            readonly scopes: Schema.NonEmptyArray<Schema.String>;
+            readonly principal: Schema.Union<readonly [Schema.TaggedStruct<"member", {
+                readonly member_id: import("@sibylline-labs/hera/schema").BrandedIdSchema<"MemberId">;
+            }>, Schema.TaggedStruct<"session", {
+                readonly session_id: Schema.String;
+            }>]>;
+            /** The one session allowed to present this mandate's handle; `null` until its first call. */
+            readonly holder_session: Schema.NullOr<Schema.String>;
+        }>;
+        readonly revoked: Schema.Boolean;
+        readonly revoked_at: Schema.NullOr<Schema.String>;
+        readonly uses_spent: Schema.Number;
+        readonly signer_grant_id: Schema.NullOr<import("@sibylline-labs/hera/schema").BrandedIdSchema<"Ulid">>;
+        readonly created_at: Schema.String;
+    }>>;
+    readonly uses: Schema.$Array<Schema.Struct<{
+        readonly use_id: import("@sibylline-labs/hera/schema").BrandedIdSchema<"Ulid">;
+        readonly mandate_id: import("@sibylline-labs/hera/schema").BrandedIdSchema<"Ulid">;
+        readonly scope: Schema.String;
+        readonly used_at: Schema.String;
+        readonly widened_by: Schema.$Array<import("@sibylline-labs/hera/schema").BrandedIdSchema<"Ulid">>;
+    }>>;
+}>;
+export type MandateList = typeof MandateList.Type;
 /** How long a request may wait to be signed and claimed, in seconds. */
 export declare const MANDATE_REQUEST_TTL_DEFAULT = 3600;
 export declare const MANDATE_REQUEST_TTL_MIN = 60;

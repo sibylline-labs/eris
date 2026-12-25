@@ -37,6 +37,7 @@ const VERBS: ReadonlyArray<readonly [path: string, flags: readonly string[]]> = 
   ["mandate mint", ["--scope", "--parent"]],
   ["mandate revoke", ["--mandate", "--session"]],
   ["mandate inspect", ["--mandate", "--session"]],
+  ["mandate list", ["--session"]],
   ["bus run", ["--detach", "--replace"]],
   ["bus status", []],
   ["bus subscribe", ["--from-now", "--where", "--exclude", "--preset"]],

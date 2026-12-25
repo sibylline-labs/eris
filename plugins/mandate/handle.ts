@@ -114,6 +114,9 @@ const SECRET_LEN = 43;
  * one bearer it was built to return (`mandate-contract-mismatch` otherwise). Confined
  * here so no caller needs a second `Redacted.value` unwrap (`mandate-handle-confined`).
  */
+/** Whether a text holds anything shaped like a handle or claim token, for a reply read with no bearer to compare against. */
+export const containsBearerShape = (text: string): boolean => /(?:mnd|mct)_[A-Za-z0-9_-]{26,}/i.test(text);
+
 export function containsBearer(text: string, bearers: ReadonlyArray<Redacted.Redacted<string>>): boolean {
   return bearers.some((bearer) => {
     const raw = Redacted.value(bearer);

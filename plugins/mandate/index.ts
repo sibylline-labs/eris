@@ -20,7 +20,7 @@ export default definePlugin({
   rows: {
     mandate: {
       impl: "ts",
-      summary: "Spend, request, attenuate, revoke and read mandate authority online (use, request, mint, revoke, inspect)",
+      summary: "Spend, request, attenuate, revoke and read mandate authority online (use, request, mint, revoke, inspect, list)",
     },
     "mandate use": {
       summary: "Spend one use of a Mandate handle for a canonical scope; prints the use id (or MandateUseGranted under --output json)",
@@ -69,6 +69,12 @@ export default definePlugin({
       flags: [MANDATE, SESSION],
       pos: ["id?"],
       usage: "[<mandate_id> | --mandate <mnd_ handle>] [--session <id>] [--output json]",
+    },
+    "mandate list": {
+      summary: "List the mandates this login may read: id, revoked, expiry, uses and scopes; spends nothing",
+      json: true,
+      flags: [SESSION],
+      usage: "[--session <id>] [--output json]",
     },
   },
   handlers: {

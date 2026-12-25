@@ -148,6 +148,28 @@ export const MandateNodeRead = Schema.Struct({
 });
 export type MandateNodeRead = typeof MandateNodeRead.Type;
 
+/** One entry of `GET /v1/mandates`. The service also sends `jws`, the signed attestation; it is not decoded, so it is never printed. */
+export const MandateNodeSummary = Schema.Struct({
+  id: MandateId,
+  parent_id: Schema.NullOr(MandateId),
+  root_id: MandateId,
+  digest: MandateDigest,
+  claims: MandateNodeClaims,
+  revoked: Schema.Boolean,
+  revoked_at: Schema.NullOr(Schema.String),
+  uses_spent: Schema.Number,
+  signer_grant_id: Schema.NullOr(MandateId),
+  created_at: Schema.String,
+});
+
+/** `GET /v1/mandates`: the mandates the caller may read, and the uses recorded against them. */
+export const MandateList = Schema.Struct({
+  visibility: Schema.Literals(["org", "subtree", "leaf"]),
+  nodes: Schema.Array(MandateNodeSummary),
+  uses: Schema.Array(Schema.Struct({ use_id: MandateId, mandate_id: MandateId, scope: Schema.String, used_at: Schema.String, widened_by: Schema.Array(MandateId) })),
+});
+export type MandateList = typeof MandateList.Type;
+
 // --- requests ------------------------------------------------------------------------------------
 
 /** How long a request may wait to be signed and claimed, in seconds. */

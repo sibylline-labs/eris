@@ -1,4 +1,4 @@
-# `eris mandate`: use, request, mint, revoke and inspect
+# `eris mandate`: use, request, mint, revoke, inspect and list
 
 A **mandate** is a signed, bounded permission: named scopes, an expiry, a number of uses and a delegation
 depth. A member signs the root with a passkey. Whoever holds its handle (`mnd_<org>_<secret>`) can spend it or
@@ -101,6 +101,24 @@ Text prints one tab-separated `<field>  <value>` line each for `id`, `root`, `pa
 `expires`, `uses` (`<spent>/<max>`), `max_depth`, `principal` and `holder_session`, then a `scope` line per
 scope and a `use` line (`<time>  <use_id>  <scope>`) per recorded use. `--output json` prints the service's
 record: `{claims, digest, revoked, uses_spent, uses}`.
+
+## list
+
+```bash
+eris mandate list [--session <id>] [--output json]
+```
+
+Lists the mandates this login may read (`GET /v1/mandates`). Reading spends nothing, and no handle is presented:
+an `ERIS_MANDATE` in the environment is not sent. A member sees the mandates its role or its own tree covers; a
+service token sees only those its `--session` holds (default: the agent session's own).
+
+Text prints one tab-separated line per mandate, and nothing for an empty list:
+`<id>  <revoked: yes|no>  <expires: ISO time>  <spent>/<max>  <max_depth>  <scope>...`, each scope in its own
+trailing column. `--output json` prints the service's list, `{visibility, nodes, uses}`: a node is `{id,
+parent_id, root_id, digest, claims, revoked, revoked_at, uses_spent, signer_grant_id, created_at}` and a use
+`{use_id, mandate_id, scope, used_at, widened_by}`. The signed attestation (`jws`) the service sends with each
+node is never printed. A reply holding anything shaped like a handle or claim token is refused
+(`mandate-contract-mismatch`).
 
 ## Argument checks come first
 

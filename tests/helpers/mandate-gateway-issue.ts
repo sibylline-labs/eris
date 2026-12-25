@@ -149,6 +149,23 @@ export async function issueRoutes(state: MandateGatewayState, r: Recorded, path:
     return json(read);
   }
 
+  if (path === "/v1/mandates" && r.method === "GET") {
+    const session = new URL(r.path, "http://gw").searchParams.get("session");
+    const agent = state.callerKind === "agent";
+    const nodes = fake.allNodes().filter((n) => !agent || (session !== null && n.claims.holder_session === session));
+    const ids = new Set(nodes.map((n) => n.claims.id));
+    const uses = nodes.flatMap((n) => n.uses).filter((u) => ids.has(u.mandate_id));
+    return json({
+      visibility: agent ? "subtree" : "org",
+      nodes: nodes.map(nodeSummary),
+      uses: uses.map((u) => ({
+        ...u,
+        scope: state.tamper === "list-use-bearer" ? `${u.scope}#mnd_${state.orgId}_${"A".repeat(43)}` : u.scope,
+        widened_by: [],
+      })),
+    });
+  }
+
   const one = /^\/v1\/mandates\/([^/?]+)$/.exec(path);
   if (one !== null && r.method === "GET") {
     const node = fake.node(one[1]!);
@@ -161,3 +178,18 @@ export async function issueRoutes(state: MandateGatewayState, r: Recorded, path:
 }
 
 const nodeRead = (n: FakeNode) => ({ claims: n.claims, digest: n.digest, revoked: n.revoked, uses_spent: n.uses_spent, uses: n.uses });
+
+/** A list entry as the service sends it: `jws` is carried, so a client must be the one to drop it. */
+const nodeSummary = (n: FakeNode) => ({
+  id: n.claims.id,
+  parent_id: n.claims.parent?.id ?? null,
+  root_id: n.claims.root_id,
+  digest: n.digest,
+  claims: n.claims,
+  jws: "aGRy.cGF5.c2ln",
+  revoked: n.revoked,
+  revoked_at: n.revoked ? "2026-12-25T00:00:00.000Z" : null,
+  uses_spent: n.uses_spent,
+  signer_grant_id: null,
+  created_at: new Date(n.claims.iat * 1000).toISOString(),
+});

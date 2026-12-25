@@ -10,6 +10,7 @@
  *   POST /v1/mandates/:id/revoke          { handle?, session? }       → 200 { revoked: string[] }
  *   GET  /v1/mandates/:id               ?session=                   → 200 MandateNodeRead
  *   POST /v1/mandates/leaf              { handle, session }         → 200 MandateNodeRead
+ *   GET  /v1/mandates                   ?session=                   → 200 MandateList
  *
  * Invariants:
  *  - A handle or claim token stays `Redacted` until its single unwrap below: the use, mint and
@@ -43,11 +44,12 @@ import {
   type MandatePrincipal,
   MandateClaimPending,
   MandateMinted,
+  MandateList,
   MandateNodeRead,
   MandateRequestCreated,
   MandateUseGranted,
 } from "./wire";
-import { containsBearer, containsMandateHandle } from "./handle";
+import { containsBearer, containsBearerShape, containsMandateHandle } from "./handle";
 import {
   MANDATE_REQUEST_CODES,
   MANDATE_USE_CODES,
@@ -71,6 +73,8 @@ const TIMEOUT_MS = 20_000;
 const REPLY_MAX_BYTES = 64 * 1024;
 /** A node read carries up to 1000 uses. */
 const NODE_REPLY_MAX_BYTES = 1024 * 1024;
+/** A list carries every readable node and its uses. */
+const LIST_REPLY_MAX_BYTES = 4 * 1024 * 1024;
 /** Closed allow-list of gateway HTTP error codes so upstream error bodies can never reflect handle slices into stderr. */
 const KNOWN_GATEWAY_CODES = new Set<string>([
   "invalid_token",
@@ -172,6 +176,7 @@ export function gatewayMandateShape(opts: GatewayMandateOptions): MandateAdapter
       mintChild: () => refused,
       revoke: () => refused,
       readNode: () => refused,
+      listNodes: () => refused,
       use: () => refused,
     };
   }
@@ -309,6 +314,14 @@ export function gatewayMandateShape(opts: GatewayMandateOptions): MandateAdapter
           (e) => mapFailure(e, "inspect"),
         ),
         (r) => (containsBearer(JSON.stringify(r.data), [input.mandateHandle]) ? Effect.fail(echoed()) : Effect.succeed(r.data)),
+      );
+    },
+    listNodes: (input) => {
+      const query = input.session === null ? "" : `?session=${encodeURIComponent(input.session)}`;
+      return Effect.flatMap(
+        Effect.mapError(HeraHttp.get(`${base}${query}`, { headers, schema: MandateList, ...common, maxBytes: LIST_REPLY_MAX_BYTES }), (e) => mapFailure(e, "list")),
+        // No bearer was sent, so nothing in the reply may look like one.
+        (r) => (containsBearerShape(JSON.stringify(r.data)) ? Effect.fail(echoed()) : Effect.succeed(r.data)),
       );
     },
     use: (input: MandateUseInput) =>
