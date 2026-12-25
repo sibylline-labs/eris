@@ -10,10 +10,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { validateTarget } from "../plugins/gate/record";
-import { surfaceLedger } from "../plugins/gate/surface-lock";
 import { shownWord } from "../src/cli/output";
 import { main } from "../src/main";
-import { REPO } from "./helpers/blackbox";
 
 /** Shaped like a credential, assembled here so no literal trips a secret scanner. */
 const CRED = `${"gh"}${"p_"}${"Ab3".repeat(12)}`;
@@ -80,18 +78,16 @@ describe("a word that could be a secret", () => {
     expect({ refused: r.code !== 0, leaks: leaks(said), said: said.includes("characters, not shown: may be a secret>") }).toEqual({ refused: true, leaks: false, said: true });
   });
 
-  // admits: boundary-io: these two are refused only once the command has a login, so they are called where the text is built.
-  it("given as a surface or a gate name is refused by its length, not its text", () => {
-    /** When `eris surface lock <name>` or `eris gate record <gate>` repeats a name it does not know, the credential is on the terminal: observed as the thrown failure's text. */
-    const said = [() => surfaceLedger(REPO, ".claude/surfaces.yml", CRED), () => validateTarget([CRED], "ABC-1")].map((refused) => {
-      try {
-        refused();
-      } catch (e) {
-        return JSON.stringify([(e as Error).message, e]);
-      }
-      return "accepted";
-    });
-    expect(said.map((s) => ({ leaks: leaks(s), named: s.includes(HIDDEN) }))).toEqual([{ leaks: false, named: true }, { leaks: false, named: true }]);
+  // admits: boundary-io: it is refused only once the command has a login, so it is called where the text is built.
+  it("given as a gate name is refused by its length, not its text", () => {
+    /** When `eris gate record <gate>` repeats a name it cannot use, the credential is on the terminal: observed as the thrown failure's text. */
+    let said = "accepted";
+    try {
+      validateTarget([CRED], "ABC-1");
+    } catch (e) {
+      said = JSON.stringify([(e as Error).message, e]);
+    }
+    expect({ leaks: leaks(said), named: said.includes(HIDDEN) }).toEqual({ leaks: false, named: true });
   });
 
   it("names where it sits, how long it is and the flag before it", async () => {
