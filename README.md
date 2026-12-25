@@ -187,7 +187,9 @@ that needs the reference ([docs/SKILLS.md](docs/SKILLS.md)).
 Coding agents that support streamable HTTP MCP (Claude Code, OpenCode, VS Code,
 Linear) can also connect directly to the hosted MCP server at
 `https://mcp.sibylline.group/mcp` (OAuth 2.1 with browser consent) to use
-hosted tools and skills alongside or without local CLI setup.
+hosted tools and skills alongside or without local CLI setup. Linear, and Claude
+Code on the web or mobile, should use `https://mcp.sibylline.group/org/mcp`
+instead: it signs in when you add it.
 
 ## Writing a plugin
 
