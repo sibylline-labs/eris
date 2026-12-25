@@ -406,8 +406,13 @@ target) also records that session's PID: when that local push connection closes
 (with a short recheck for processes still exiting), on the daemon's periodic
 sweep, before storing an inbound channel frame, and on every hub reconnect, the
 daemon drops a binding whose recorded PID no longer runs (along with its stored
-frames), sends `session_detach` to the hub when the hub socket is open, logs
-`bus.channel_pruned` (`session`, `pid`), and never attaches it again.
+frames), sends `session_detach` to the hub, logs `bus.channel_pruned`
+(`session`, `pid`), and never attaches it again. The hub frees a closed socket's
+sessions only when this machine has no other socket open, and a `--replace`
+handover overlaps two. So the daemon sends the detach again on each hub connect,
+before it attaches anything, until a `roster` no longer lists the session. A hub
+that already let the session go answers `session_unknown` (logged as
+`bus.hub_error`), which is harmless.
 A `claude-code` binding records no PID and is never pruned this way, even when
 its channel bind names the Claude process: a parked Claude Code session has no
 process and is woken by `claude --bg --resume` only while it stays attached. Its staleness shows as an old `last_active_at` instead.
