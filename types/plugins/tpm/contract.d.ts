@@ -638,8 +638,8 @@ export declare const decodeTpmAuditSnapshot: (input: unknown) => Result.Result<{
     }[];
     readonly repos: readonly {
         readonly path: string;
-        readonly origin: string | null;
         readonly visibility: "public" | "private" | "no-remote";
+        readonly origin: string | null;
         readonly review_md_in_sync: boolean | null;
         readonly review_mechanism: "both" | "none" | "adversarial-review" | "linear-review";
         readonly gitattributes_review: boolean;
