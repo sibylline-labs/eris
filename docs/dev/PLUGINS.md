@@ -90,7 +90,8 @@ export const runWidgets: VerbHandler = async (args, ctx) => {
   returns one of four kinds: `bare`, `help`, `sub`, or `unknown`.
 - Follow the output contract ([OUTPUT-CONTRACT.md](../OUTPUT-CONTRACT.md)):
   stdout carries the payload only, a failure is a slugged block from
-  `renderFailureBlock`, and a warning is `renderWarnLines` (both re-exported by
+  `renderFailureBlock` on `ctx.stderr` (core reads it there to print the JSON
+  failure record, so a verb never writes one), and a warning is `renderWarnLines` (both re-exported by
   the SDK, with `erisHome`, the install root a block's `docs:` path resolves under).
 - Send the `eris login` bearer with the SDK's credential resolvers:
   **`readYaksFileConfig`**, then **`resolveYaksBearer`**, which returns the

@@ -409,4 +409,4 @@ target (`loop-hand-back-failed`); `2` an operand was refused before anything was
 (`loop-usage`, `loop-unknown`, `loop-session-not-found`, `loop-session-ambiguous`, `yak-unresolved`);
 `3` a precondition (not signed in, the issue claimed by another loop, the org's policy tree edited, the
 claim ledger unwritable). Every failure is the slugged block on stderr ([ERRORS.md](ERRORS.md)), with
-nothing on stdout.
+no payload on stdout.

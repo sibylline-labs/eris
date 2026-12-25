@@ -713,7 +713,7 @@ member's login gets [`yak-admin-required`](ERRORS.md#yak-admin-required). The
 dashboard's `/yak/config` page sets the same config.
 
 Unlike the three filing verbs, every failure here is the failure block on
-stderr, nothing on stdout, exit `1`. A config command that seemed to succeed
+stderr, no payload on stdout, exit `1`. A config command that seemed to succeed
 would leave the org parked. Under `--output json`, stdout is the server's body,
 bare, fields this eris does not know included. The shapes are the contract's
 (`eris/yak-contract`, `admin.ts`). Each request is bounded at 15 seconds.
@@ -745,7 +745,7 @@ stdout and an `INFO` line on stderr. `--output json` is the server's `{reports: 
 issue_identifier, issue_url, state: {name, type}, submitted_at}]}`, bare, with any key this eris does not
 know dropped. A report whose Linear state has not been recorded reads `Unknown` / `unknown`.
 
-Failures are the failure block on stderr, nothing on stdout, exit `1`:
+Failures are the failure block on stderr, no payload on stdout, exit `1`:
 [`yak-unauthorized`](ERRORS.md#yak-unauthorized), [`yak-reports-forbidden`](ERRORS.md#yak-reports-forbidden),
 [`yak-reports-unconfigured`](ERRORS.md#yak-reports-unconfigured),
 [`yak-reports-unavailable`](ERRORS.md#yak-reports-unavailable) and
@@ -784,7 +784,7 @@ only the keys given. `--stage` is one of `triaged`, `fix-started`, `pr-open`, `m
 checkpoint outside those bounds is refused before any request. Posting the same checkpoint again is a
 replay: it prints `already recorded checkpoint <id> (<stage>)` and exits `0`.
 
-Failures are the failure block on stderr, nothing on stdout, exit `1`:
+Failures are the failure block on stderr, no payload on stdout, exit `1`:
 [`vendor-report-not-found`](ERRORS.md#vendor-report-not-found),
 [`vendor-operator-required`](ERRORS.md#vendor-operator-required),
 [`yak-checkpoint-invalid`](ERRORS.md#yak-checkpoint-invalid),
@@ -822,7 +822,7 @@ window's totals by delivery state (`received`, `filed`, `pending`, `failed`). `-
 /v1/yaks/observations/:id?detail=1`. An observation's `data` is `null` once the server's retention strip has
 cleared it. Reporter text is printed with control characters removed.
 
-Failures are the failure block on stderr, nothing on stdout, exit `1`:
+Failures are the failure block on stderr, no payload on stdout, exit `1`:
 [`yak-unauthorized`](ERRORS.md#yak-unauthorized), [`yak-clusters-invalid`](ERRORS.md#yak-clusters-invalid),
 [`yak-clusters-unavailable`](ERRORS.md#yak-clusters-unavailable),
 [`yak-show-missing-id`](ERRORS.md#yak-show-missing-id), [`yak-show-not-found`](ERRORS.md#yak-show-not-found),

@@ -15,6 +15,7 @@ import { mkdirSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import {
   expectFailBlock,
+  expectJsonFailure,
   expectNoAnsi,
   expectStatus,
   expectStderrEmpty,
@@ -52,12 +53,33 @@ const REFUSED = ["--output", "json", "completion", "bash"];
 // --- §1 the stream split ---------------------------------------------------------
 
 describe("§1 the stream split", () => {
-  test("a failure writes NOTHING to stdout — the whole block is on stderr", async () => {
-    /** When a failure path prints to stdout, a consumer's JSON parse of stdout fails. */
-    const r = await sb.run(REFUSED);
+  test("a text failure writes NOTHING to stdout — the whole block is on stderr", async () => {
+    /** When a failure path prints to stdout, `v="$(eris …)"` captures the failure as the value. */
+    const r = await sb.run(["yak", "frobnicate"]);
+    expectFailBlock(r, "yak-unknown-verb");
+    expect(r.stderr).toContain("ERROR unknown yak command 'frobnicate'");
+  });
+
+  test("a JSON failure is one record on stdout, its fields the stderr block's", async () => {
+    /** When a failure leaves stdout empty under --output json, a consumer has an exit code and no reason it can parse; when the record and the block differ, it acts on the wrong one. */
+    expectJsonFailure(await sb.run(["--output", "json", "yak", "frobnicate"]), "yak-unknown-verb");
+  });
+
+  test("a failure with no slug answers with null, not an invented key", async () => {
+    /** When an unslugged failure is left out of the record, or given a made-up slug, a consumer matching on slugs misreads a mistyped flag. */
+    const r = await sb.run(["--json", "yak", "status", "--bogus"]);
     expectStatus(r, 1);
-    expectStdoutEmpty(r);
-    expect(r.stderr).toContain("ERROR 'eris completion bash' has no JSON rendering");
+    const reason = "Unknown flag '--bogus' (usage: eris yak status [<vendor-report-id>])";
+    expect(expectStdoutJson(r)).toEqual({ error: { slug: null, reason, fix: null, docs: null } });
+    expect(r.stderr).toBe(`ERROR ${reason}\n`);
+  });
+
+  test("the yak record is the filing verbs' one document, refusals included", async () => {
+    /** When core adds its own record after the yak one, stdout is two documents and neither parses. */
+    const r = await sb.run(["--output", "json", "yak", "issue", "--summary", "no body"]);
+    expectStatus(r, 1);
+    expectStderrEmpty(r);
+    expect(expectStdoutJson(r)).toMatchObject({ verb: "issue", delivered: false, error: { slug: expect.any(String) } });
   });
 
   test("a machine surface's stdout is JSON only — no diagnostics mixed in", async () => {
@@ -108,19 +130,22 @@ describe("§2 the global --output flag", () => {
   test("--output json is REFUSED where no JSON rendering exists, never degraded", async () => {
     /** When a verb with no JSON rendering degrades to text under --output json, a parser chokes on text. */
     const r = await sb.run(REFUSED);
-    expectFailBlock(r, "output-json-unsupported");
+    expectJsonFailure(r, "output-json-unsupported");
     // The refusal names where the flag IS accepted — a dead end is not actionable.
     expect(r.stderr).toMatch(/^fix: .*eris yak issue/m);
   });
 
-  test.each([[["yak", "frobnicate"]], [["completion", "zsh"]]])(
-    "a group whose subs render JSON did NOT open the group: %p refuses --output json",
-    async (argv) => {
-      /** When a group is registered wholesale, a verb with no machine rendering starts printing text to a parser. */
-      const r = await sb.run(["--output", "json", ...argv]);
-      expectFailBlock(r, "output-json-unsupported");
-    },
-  );
+  test("a group whose subs render JSON did NOT open the group: a text-only sub refuses --output json", async () => {
+    /** When a group is registered wholesale, a verb with no machine rendering starts printing text to a parser. */
+    expectJsonFailure(await sb.run(["--output", "json", "loop", "status"]), "output-json-unsupported");
+  });
+
+  test("a command that does not exist is refused as unknown, not as lacking a JSON rendering", async () => {
+    /** When a mistyped command is told it "has no JSON rendering", its caller drops the flag instead of fixing the word. */
+    const r = await sb.run(["--output", "json", "frobnicate"]);
+    expectStatus(r, 1);
+    expect(expectStdoutJson(r)).toEqual({ error: { slug: null, reason: "Unknown command: frobnicate. Run 'eris --help'", fix: null, docs: null } });
+  });
 
   test.each([[["yak"]], [["completion"]]])("a bare group under --output json prints its help document, not its usage text: %p", async (argv) => {
     /** When a bare group answers --output json with its usage text, a parser is handed prose; observed at the parsed stdout of the real entry. */
@@ -150,7 +175,7 @@ describe("§4 the failure block as a parseable format", () => {
   test("ERROR / slug: / fix: / docs: ×2, in that order, on stderr", async () => {
     /** When the block's order or count drifts, a line-prefix parser mis-assigns fields. */
     const r = await sb.run(REFUSED);
-    expectFailBlock(r, "output-json-unsupported");
+    expectJsonFailure(r, "output-json-unsupported");
   });
 
   test("the block's prefixes carry their single trailing space, byte-exact", async () => {
@@ -222,8 +247,9 @@ describe("harness controls (tests/helpers/blackbox.ts)", () => {
   });
 
   test("expectFailBlock FAILS on the wrong slug", async () => {
-    const r = await sb.run(REFUSED);
-    expectFailBlock(r, "output-json-unsupported");
+    /** When the control passes any slug, every test that names one proves nothing. */
+    const r = await sb.run(["yak", "frobnicate"]);
+    expectFailBlock(r, "yak-unknown-verb");
     fails(() => expectFailBlock(r, "not-the-slug"));
   });
 

@@ -4,7 +4,8 @@ Hard failures go through `renderFailureBlock` / `reportFailure`
 (`ts/lib/eris-fail.ts`), which print one
 actionable block and exit `1` immediately — a first failure never cascades
 into follow-on ERROR lines. Output is one-line-per-field with stable prefixes
-(all on stderr; stdout stays clean):
+(all on stderr; under `--output json` the same failure is also one JSON record on stdout,
+[OUTPUT-CONTRACT.md §4.1](OUTPUT-CONTRACT.md#41-the-json-failure-record)):
 
 ```
 ERROR <what failed>        # concrete — names the exact key/env/secret slot
@@ -67,7 +68,8 @@ one. See [OUTPUT-CONTRACT.md](OUTPUT-CONTRACT.md#2-the-flag).
 `--output json` was asked of a command that has no JSON rendering. eris refuses
 rather than falling back to the human rendering: a silent fallback hands a
 parser a table, and the caller discovers it as a JSON syntax error somewhere
-downstream instead of as a refusal here.
+downstream instead of as a refusal here. A command that does not exist is refused as
+unknown instead.
 
 The refusal's `fix:` lines name the surfaces that accept it, including every
 json row a plugin adds. Full table: [OUTPUT-CONTRACT.md](OUTPUT-CONTRACT.md#3-machine-surfaces).
@@ -1233,7 +1235,7 @@ line range of a file committed in this repo, committing it first if needed.
 `eris socrates submit --unfit` was answered with a receipt that does not echo
 `unfit`. A server that does not know the field drops it and files the
 candidate as a plain one, so the hypothesis and evidence were not read. The
-`ERROR` line names the candidate the receipt carries. Exit 1, nothing on stdout.
+`ERROR` line names the candidate the receipt carries. Exit 1, no payload on stdout.
 Fix: update the Socrates server to a version that supports unfit submits, or
 check the url points at the right endpoint.
 
@@ -2241,7 +2243,7 @@ an unknown value, a `policy:` outside a ```` ```yaml ```` fence, more than one `
 section, an `active:` that names no section, or a value that lowers the floor (a U2/U3
 requirement list without its floor, `final-gates` or `user-impact` set `off`, a `lifts` class
 other than U0/U1, a U3 ceiling above its cap, a `signoff.waive` key). `eris doctrine check` prints one
-`<file>:<line>: <message>` line per problem on stderr before the block and nothing on stdout;
+`<file>:<line>: <message>` line per problem on stderr before the block and no payload on stdout;
 `eris doctrine gates`, `eris gate check` (including `--unlock` and non-profile checks), and `eris gate ci`
 name the first. From `eris doctrine effect`, a `before` or `after` value
 that does not decode as a `policy:` block. Fix each line named; the floor is

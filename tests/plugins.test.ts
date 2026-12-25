@@ -90,7 +90,7 @@ describe("the three carried invariants", () => {
   it("the --output json allow-list comes from plugin rows and fails closed", async () => {
     /** When a plugin verb without a machine rendering accepts --output json, a parser is handed human text; when a json row is not honoured, a machine caller is refused — observed at the refusal block. */
     const refused = await run(["--output", "json", "widgets", "count", "2"], { cli: withWidgets });
-    expect({ rc: refused.rc, stdout: refused.stdout }).toEqual({ rc: 1, stdout: "" });
+    expect({ rc: refused.rc, answer: JSON.parse(refused.stdout) }).toMatchObject({ rc: 1, answer: { error: { slug: "output-json-unsupported" } } });
     expect(refused.stderr).toContain("slug: output-json-unsupported");
     // After core's own lines, the plugin's, the description at column 43 as core's shapes are.
     expect(refused.stderr).toContain("fix:   eris skills lint                         {skills, findings: [{skill, rule, message}]}\nfix:   eris widgets ping                        Reply with a pong\n");

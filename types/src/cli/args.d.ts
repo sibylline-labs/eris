@@ -55,7 +55,10 @@ export declare function resolveHelpPath(words: readonly string[], rows?: Readonl
  * composed `rows`, a `--json` is left in the argv when the row the command
  * line names declares `--json` itself, unless the line asks for help: it is
  * then the row's flag, moved to the end of the flags so a group dispatcher
- * still sees its sub first.
+ * still sees its sub first. `ownJson` says that happened on a row that renders
+ * JSON, so the caller reads JSON although the format is text; a row without a
+ * rendering may use the name for something else (how to read a value).
+ * `unknownCommand` says the words name no command in `rows`.
  *
  * `--` ends the global flags. Bash dropped it; a TS verb asks to keep it
  * (`keepTerminator`) so its own parse still sees where the flags end. A `--`
@@ -67,6 +70,8 @@ export declare function parseGlobal(argv: readonly string[], home: string, opts?
 }): {
     format: OutputFormat;
     argv: string[];
+    ownJson?: true;
+    unknownCommand?: true;
 };
 type RowOf<P extends VerbPath> = (typeof VERBS)[P];
 type FlagsOfRow<R> = [R] extends [{
