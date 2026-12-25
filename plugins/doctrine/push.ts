@@ -6,6 +6,8 @@
  *  - The live policy is read first, and a push is refused (`doctrine-push-stale`) unless its `bundle_sha` is
  *    the tree manifest's: the edits were made on that base, so saving them over a newer save would revert it.
  *  - A tree whose files decode to the base bundle saves nothing: the live policy is re-materialized.
+ *  - An edited tree holding a secret the outbound scan matches is refused before the save and before any
+ *    approval request: the gateway keeps every saved version.
  *  - The save is sent once. On any refusal the tree is left exactly as the operator left it.
  *  - `ERIS_GATES_APPROVAL`, when set, is shape-checked before any request and rides only as the PUT body's
  *    `mandate_handle`: it is a bearer capability, so no output, failure or log line carries it.
@@ -18,6 +20,7 @@ import { type ApprovalFailure, obtainGatesApproval } from "./approval";
 import plugin from "./index";
 import { materialize, orgPath, readLocalBundle } from "./org-tree";
 import { type PullDeps, resolveOrg } from "./pull";
+import { secretFailure } from "./set";
 
 const ROWS = plugin.rows;
 
@@ -47,7 +50,8 @@ Flags:
 
 Refused, with the tree left as it is, when the live policy moved since your
 pull (doctrine-push-stale), when the tree holds a file a bundle does not carry
-or does not decode (doctrine-push-invalid), when the save needs an approval or
+or does not decode (doctrine-push-invalid), when an edited file holds a
+secret (gate-secret-detected, exit 2), when the save needs an approval or
 the one sent was refused (doctrine-push-needs-approval), when an approval wait
 times out (mandate-request-timeout, exit 124), or when the bearer is
 not an org admin's (doctrine-push-refused). Prints
@@ -143,6 +147,8 @@ export async function pushOrg(ctx: VerbContext, deps: PullDeps = {}): Promise<Do
     if (!kept.ok) return kept;
     return succeed({ org, bundle_sha: live.value.bundle_sha, version: null, saved_at: null, dir: kept.value, pushed: false, widened: null, reasons: [], auth_mode: null, changed: [] });
   }
+  const leaked = secretFailure({ ...local.value.bundle });
+  if (leaked !== null) return fail(leaked);
   let saved = await putOrgPolicy(ep.value, local.value.bundle, { base: live.value.bundle, mandateHandle: approval.value });
   if (!saved.ok && saved.failure.slug === "doctrine-push-needs-approval" && approval.value === undefined && deps.noWait !== true) {
     const changed = bundleChanges(live.value.bundle, local.value.bundle);

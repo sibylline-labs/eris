@@ -10,7 +10,7 @@
  */
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it, setDefaultTimeout } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { gunzipSync } from "node:zlib";
 import { type GatesOrgBundle, policyHash, readDoctrine, renderBundle, sha256Hex } from "eris/gates-contract";
@@ -222,6 +222,39 @@ describe("eris doctrine set", () => {
     expect([managed.rc, slugOf(managed.stderr)]).toEqual([3, "doctrine-org-managed"]);
     expect(hits).toEqual([]);
     expect(readFileSync(file, "utf8")).toBe(DOCTRINE_TEXT);
+  });
+
+  it.each(["--reason", "--actor", "--issues"])("a secret in %s is refused before any request or write, and never printed", async (flag) => {
+    /** When set scans late or not at all, a credential pasted into a flag lands in the history file, in a query string or on every impacted issue: observed on the request log, the directory and the file bytes. */
+    const token = ["ghp", "a1B2c3D4".repeat(5)].join("_");
+    const flags = { "--reason": "ship faster", "--actor": "op@example.com", [flag]: flag === "--issues" ? token : `rotated ${token}` };
+    const r = await doctrine(["set", "rapid-prototype", "--file", file, ...Object.entries(flags).flat()]);
+    expect([r.rc, r.stdout, slugOf(r.stderr)]).toEqual([2, "", "gate-secret-detected"]);
+    expect(r.stderr).toContain(`${flag} holds a secret (github-pat)`);
+    expect(r.stderr).not.toContain(token);
+    expect(hits).toEqual([]);
+    expect(readdirSync(home).sort()).toEqual([".eris", "doctrine.md"]);
+    expect(readFileSync(file, "utf8")).toBe(DOCTRINE_TEXT);
+  });
+
+  it("a secret in a posture's name is refused the same way", async () => {
+    /** When only the flags are scanned, the name still leaves: the comment cites it, and it stands in for a section the snapshot withholds: observed on the request log and the file bytes. */
+    const token = ["ghp", "a1B2c3D4".repeat(5)].join("_");
+    const text = DOCTRINE_TEXT.replace("Rapid prototype", `Rapid ${token}`);
+    writeFileSync(file, text);
+    const r = await doctrine(set("rapid-prototype"));
+    expect([r.rc, slugOf(r.stderr)]).toEqual([2, "gate-secret-detected"]);
+    expect(r.stderr).not.toContain(token);
+    expect(hits).toEqual([]);
+    expect(readFileSync(file, "utf8")).toBe(text);
+  });
+
+  it("a reason citing commits, issues, public ids and variable names goes through as written", async () => {
+    /** When the scan takes an ordinary identifier for a credential, an operator cannot change the posture and say why: observed on the posted comment and the history line. */
+    const reason = `ABC-1: after ${"0a1b-2c3d".replace("-", "").repeat(5)}, mandate ${["mnd", ORG].join("_")}, ERIS_MANDATE unset`;
+    expect((await doctrine(set("rapid-prototype", [], reason))).rc).toBe(0);
+    expect(posted[0]!.body.body).toContain(`· reason: ${reason}\n`);
+    expect(JSON.parse(readFileSync(join(home, "doctrine-history.jsonl"), "utf8")).reason).toBe(reason);
   });
 
   it("a gateway that refuses the open-issues read leaves the doctrine file as it was", async () => {
