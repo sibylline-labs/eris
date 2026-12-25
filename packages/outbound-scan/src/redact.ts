@@ -93,7 +93,7 @@
  * NOT declined: the run is redacted and both classes are counted. That
  * over-counts, but declining on the marker alone would ship the tail.
  * `assignment` also redacts every assignment that begins inside such a value
- * (`runAssignmentPass`), so a tail cannot swallow an adjacent `"name": value`.
+ * (`assignmentRanges`), so a tail cannot swallow an adjacent `"name": value`.
  * No bespoke "already redacted" bookkeeping is needed.
  *
  * NO CATASTROPHIC BACKTRACKING. This runs on agent-authored text of
@@ -157,17 +157,25 @@
  * (e.g. anchored to a known key vocabulary) rather than widening this
  * general-purpose class further.
  *
- * VALUE BOUND (fixed): the unquoted/quoted value alternatives are
- * bounded to 20,000 chars — `YAK_EVIDENCE_MAX_LENGTH` in
- * `@sibylline-labs/yak-contract`, the largest of the three redacted fields — not
- * 4,096.
- * A value longer than the capture bound is only PARTIALLY replaced: the
- * captured prefix becomes a marker and everything past the bound survives as
- * plaintext directly after it, which is worse than no redaction (it *looks*
- * handled). This module deliberately does not import the schema constant —
- * it stays dependency-free by design (file header, "PURE") — so the bound is
- * a literal number here, with this comment as the cross-reference. If
- * `YAK_EVIDENCE_MAX_LENGTH` changes, this bound is the sibling to update.
+ * LONG RUNS: most patterns bound the run they take, and no bound may decide
+ * what ships. Lifting a bound in place is not the fix: the longer match would
+ * swallow a name glued to the credential (`<credential>password= <secret>`),
+ * and that name's value would ship. So every pass keeps its bounded match, and
+ * what lies past a bound is redacted as well, on top of everything the passes
+ * find:
+ *
+ *   - A pass that stops at its bound leaves a mark after its marker
+ *     (`BoundedRun`). The rest of the run stays in the text while the later
+ *     passes look for names and secrets in it, and is dropped at the end.
+ *   - A shape whose bound falls before its end (a URL's password, a JWT's
+ *     payload, a governed name) does not match at all when it is longer.
+ *     `longRuns` finds those without a bound.
+ *   - An `assignment` value is scanned for a second time without the
+ *     `VALUE_BOUND`, only in a text longer than it.
+ *
+ * `writeRanges` redacts the union of all of these and the `assignment` values.
+ * The secrets in `ERIS_CREDENTIALS` are not bounded runs: their issuer fixes
+ * the length, and text glued after one is other text.
  *
  * MINIMUM UNQUOTED VALUE LENGTH (fixed, found while rebuilding the negative
  * corpus): the unquoted value alternative requires >= 4 non-whitespace
@@ -313,6 +321,39 @@ function marker(cls: RedactionClass): string {
 // more. tests/yak-redact.test.ts holds every class's marker to it.
 const MARKER = "«redacted:[a-z-]{1,40}»";
 
+/** The run a bounded pattern ends in (file header, "LONG RUNS"). */
+interface BoundedRun {
+  /** Left after the marker when the run goes on past the pattern's bound. It is
+   *  a Unicode noncharacter, reserved for a program's internal use: no pattern
+   *  matches it as part of a token, and it is a `\b` edge as the marker is. */
+  mark: string;
+  /** One character of the run. */
+  char: RegExp;
+  /** The rest of the run, over what later passes left in it. */
+  rest: RegExp;
+}
+
+const MARKS = "\\uFDD0-\\uFDD7";
+const MARK_RE = new RegExp(`[${MARKS}]`);
+const NOT_MARKS_RE = new RegExp(`[^${MARKS}]+`, "g");
+const MARKED_RE = new RegExp(`»([${MARKS}]+)`, "g");
+
+const BOUNDED_RUNS: Partial<Record<RedactionClass, BoundedRun>> = Object.fromEntries(
+  Object.entries({
+    jwt: "[A-Za-z0-9_-]",
+    "aws-key": "[A-Za-z0-9/+=]",
+    "github-token": "[A-Za-z0-9]",
+    "slack-token": "[A-Za-z0-9-]",
+    "google-api-key": "[A-Za-z0-9_-]",
+    "sk-key": "[A-Za-z0-9_-]",
+    "auth-header": "[^\\s]",
+    "conn-string": "[^\\s/]",
+  } satisfies Partial<Record<RedactionClass, string>>).map(([cls, char], i) => [
+    cls,
+    { mark: String.fromCharCode(0xfdd0 + i), char: new RegExp(char), rest: new RegExp(`(?:${char}|${MARKER}|[${MARKS}])*`, "y") },
+  ]),
+);
+
 // --- pass definitions ------------------------------------------------------
 //
 // Each pass is a (RedactionClass, RegExp) pair. `re` must carry the `g` flag.
@@ -449,6 +490,18 @@ const GCP_PRIVATE_KEY_RE = new RegExp(`("private_key"\\s*:\\s*")(?!${MARKER}")((
 const CONN_STRING_RE =
   /[a-zA-Z][a-zA-Z0-9+.-]{0,30}:\/\/[^\s:@/]{1,255}:[^\s@/]{1,255}@[^\s/]{1,255}/g;
 
+// The shapes above without the bounds that stop a match short of its end (file
+// header, "LONG RUNS"). Each stays linear: a character class still excludes the
+// delimiter after it, and the scheme keeps its bound because no part of it is
+// secret. A JWT is matched in code (`longJwts`), since a pattern would rescan
+// the text from every `eyJ`.
+const LONG_RES: ReadonlyArray<[RedactionClass, RegExp]> = [
+  ["aws-key", /\b(?:AKIA|ASIA)[0-9A-Z]{16,}[A-Za-z0-9_-]*/g],
+  ["auth-header", new RegExp(`Authorization:\\s*(?!${AUTH_DECLINED})[A-Za-z][A-Za-z0-9._-]*\\s+[^\\s]+`, "gi")],
+  ["conn-string", /[a-zA-Z][a-zA-Z0-9+.-]{0,30}:\/\/[^\s:@/]+:[^\s@/]+@[^\s/]+/g],
+];
+const JWT_SEGMENT_RE = new RegExp(`(?:[A-Za-z0-9_-]|${MARKER}|[${MARKS}])+`, "g");
+
 // Key-name assignments: NAME=value / NAME: value, case-insensitive, where
 // NAME contains one of the governed words ANYWHERE in the identifier — see
 // file header, "NAME MATCHING". The operator must follow only optional
@@ -470,8 +523,8 @@ const CONN_STRING_RE =
 // `API_KEY` do — a literal underscore in the alternation would never match
 // a hyphenated spelling no matter how permissive the surrounding class is.
 //
-// The value alternatives are bounded to 20,000 chars (file header, "VALUE
-// BOUND") and the unquoted alternative requires >= 4 chars (file header,
+// The value alternatives are bounded to `VALUE_BOUND` chars (file header, "LONG
+// RUNS") and the unquoted alternative requires >= 4 chars (file header,
 // "MINIMUM UNQUOTED VALUE LENGTH").
 //
 // The guard directly after the operator stops this pass from treating an
@@ -500,8 +553,9 @@ const CONN_STRING_RE =
 // native code, about ten times slower on every input (`regex-no-lookbehind`).
 const AUTH_DECLINED_RE = new RegExp(`authorization:\\s*${AUTH_DECLINED}`, "iy");
 const AUTHORIZATION = "authorization";
-const GOVERNED_NAME =
-  "[A-Za-z0-9_-]{0,60}(?:SECRET|TOKEN|PASSWORD|PASSWD|PRIVATE[_-]KEY|API[_-]KEY|CREDENTIAL|ACCESS[_-]KEY|CLIENT[_-]SECRET|MNEMONIC|SEED|SESSION|COOKIE|AUTH)[A-Za-z0-9_-]{0,60}";
+const GOVERNED_WORD =
+  "(?:SECRET|TOKEN|PASSWORD|PASSWD|PRIVATE[_-]KEY|API[_-]KEY|CREDENTIAL|ACCESS[_-]KEY|CLIENT[_-]SECRET|MNEMONIC|SEED|SESSION|COOKIE|AUTH)";
+const GOVERNED_NAME = `[A-Za-z0-9_-]{0,60}${GOVERNED_WORD}[A-Za-z0-9_-]{0,60}`;
 
 // The NAME side is TWO alternatives, not one pattern with an optional
 // quote — see file header, "JSON/QUOTED NAME MATCHING" for why a single
@@ -510,8 +564,9 @@ const GOVERNED_NAME =
 // alternative keeps its own `\b` pair — a quoted match doesn't need `\b`
 // at all, because the quote character is itself an unambiguous delimiter
 // no ordinary prose produces around a bare identifier.
-const QUOTED_VALUE = `"(?:[^"\\\\\\r\\n]|\\\\.){0,20000}"|'(?:[^'\\\\\\r\\n]|\\\\.){0,20000}'`;
-const assignmentRe = (valueGuard: string, ledValue = ""): RegExp => new RegExp(
+const VALUE_BOUND = 20_000;
+const quotedValue = (max: number | ""): string => `"(?:[^"\\\\\\r\\n]|\\\\.){0,${max}}"|'(?:[^'\\\\\\r\\n]|\\\\.){0,${max}}'`;
+const assignmentRe = (valueGuard: string, ledValue = "", max: number | "" = VALUE_BOUND): RegExp => new RegExp(
   `(?:(?<q>["'])(?<qname>${GOVERNED_NAME})\\k<q>|\\b(?<uname>${GOVERNED_NAME})\\b)` +
     // The quoted exact-marker alternatives (not just a bare marker) are
     // what make this guard work with the quoted-value alternative
@@ -527,7 +582,7 @@ const assignmentRe = (valueGuard: string, ledValue = ""): RegExp => new RegExp(
     // into a less specific one, silently, for any class that can appear
     // as a governed key's JSON value.
     `(?<sep>\\s*[:=]\\s*)${valueGuard}` +
-    `(?<value>${ledValue}${QUOTED_VALUE}|[^\\s,}\\]]{4,20000})`,
+    `(?<value>${ledValue}${quotedValue(max)}|[^\\s,}\\]]{4,${max}})`,
   "gi",
 );
 
@@ -535,10 +590,17 @@ const assignmentRe = (valueGuard: string, ledValue = ""): RegExp => new RegExp(
 const EXACT_MARKER_GUARD = `(?!(?:${MARKER}|"${MARKER}"|'${MARKER}')(?![^\\s,}\\]]))`;
 const ASSIGNMENT_RE = assignmentRe(EXACT_MARKER_GUARD);
 // The same, except a value that starts with a marker matches only its opening
-// quote and `«redacted:` (group `led`), so `runAssignmentPass` can work out its
+// quote and `«redacted:` (group `led`), so `assignmentRanges` can work out its
 // extent in code and keep scanning inside it.
 const ASSIGNMENT_LED_RE = assignmentRe(EXACT_MARKER_GUARD, `(?<led>['"]?«redacted:)|`);
-const QUOTED_VALUE_RE = new RegExp(QUOTED_VALUE, "y");
+// The same as `ASSIGNMENT_RE` with no bound on the value, for a text longer than the bound.
+const ASSIGNMENT_LONG_RE = assignmentRe(EXACT_MARKER_GUARD, "", "");
+// An identifier too long for `GOVERNED_NAME`'s bounds, and what follows one that names a value. The
+// bare value needs only enough of its start to judge it: `valueEnd` finds where it ends.
+const LONG_NAME_RE = /[A-Za-z0-9_-]{61,}/g;
+const GOVERNED_WORD_RE = new RegExp(GOVERNED_WORD, "i");
+const LONG_NAME_VALUE_RE = new RegExp(`["']?(?<sep>\\s*[:=]\\s*)${EXACT_MARKER_GUARD}(?<value>${quotedValue("")}|[^\\s,}\\]]{4,64})`, "y");
+const QUOTED_VALUE_RE = new RegExp(quotedValue(VALUE_BOUND), "y");
 const MARKER_LED_RE = /['"]?«redacted:/y;
 
 // A governed name with one of these words is a credential name whatever its
@@ -640,12 +702,64 @@ function runWholeMatchPass(
   cls: RedactionClass,
   re: RegExp,
   counts: Record<RedactionClass, number>,
+  run?: BoundedRun,
 ): string {
   re.lastIndex = 0;
-  return text.replace(re, () => {
+  return text.replace(re, (match: string, start: number) => {
     counts[cls]++;
-    return marker(cls);
+    // An earlier pass's mark inside the match still has a run to finish after it.
+    const marks = MARK_RE.test(match) ? match.replace(NOT_MARKS_RE, "") : "";
+    const goesOn = run !== undefined && run.char.test(match[match.length - 1]) && run.char.test(text[start + match.length] ?? " ");
+    return `${marker(cls)}${marks}${goesOn ? run.mark : ""}`;
   });
+}
+
+/** Text to redact: a class's match, or the rest of a run whose marker stands right before it. */
+interface Range {
+  start: number;
+  end: number;
+  cls: RedactionClass | "rest";
+}
+
+/** Every JWT, whatever the length of its segments: three runs of token
+ *  characters joined by single dots, the first holding an `eyJ`. */
+function longJwts(text: string): Range[] {
+  const found: Range[] = [];
+  if (!text.includes("eyJ")) return found;
+  // A marker in a segment is not counted: one that a later pass left there cannot make text a JWT.
+  const size = (segment: string): number => segment.replace(MARKER_GLOBAL_RE, "").length;
+  const runs = [...text.matchAll(JWT_SEGMENT_RE)].map((m) => ({ start: m.index, end: m.index + m[0].length, eyJ: m[0].indexOf("eyJ"), text: m[0] }));
+  for (let i = 0; i + 2 < runs.length; i++) {
+    const [header, payload, signature] = [runs[i], runs[i + 1], runs[i + 2]];
+    if (header.eyJ === -1 || text[header.end] !== "." || payload.start !== header.end + 1) continue;
+    if (text[payload.end] !== "." || signature.start !== payload.end + 1) continue;
+    if (size(header.text.slice(header.eyJ)) < 13 || size(payload.text) < 10 || size(signature.text) < 10) continue;
+    found.push({ start: header.start + header.eyJ, end: signature.end, cls: "jwt" });
+  }
+  return found;
+}
+
+/** What the bounded passes left in place: the rest of each marked run, and the
+ *  shapes a bound kept from matching (file header, "LONG RUNS"). */
+function longRuns(text: string, on: (cls: RedactionClass) => boolean): Range[] {
+  const found: Range[] = [];
+  const read = new Map<BoundedRun, number>();
+  for (const m of text.matchAll(MARKED_RE)) {
+    const from = m.index + m[0].length;
+    for (const run of Object.values(BOUNDED_RUNS)) {
+      // A mark inside a run already read to its end adds nothing, and reading it again is quadratic.
+      if (!m[1].includes(run.mark) || from <= (read.get(run) ?? -1)) continue;
+      run.rest.lastIndex = from;
+      run.rest.test(text);
+      read.set(run, run.rest.lastIndex);
+      found.push({ start: m.index + 1, end: run.rest.lastIndex, cls: "rest" });
+    }
+  }
+  if (on("jwt")) for (const jwt of longJwts(text)) found.push(jwt);
+  for (const [cls, re] of LONG_RES) {
+    if (on(cls)) for (const m of text.matchAll(re)) found.push({ start: m.index, end: m.index + m[0].length, cls });
+  }
+  return found;
 }
 
 interface AssignmentGroups {
@@ -659,7 +773,7 @@ interface AssignmentGroups {
 
 /** True when the match is `Authorization: <scheme> <marker>`, a header
  *  auth-header declined: it is left whole and uncounted (AUTH_DECLINED_RE). */
-function isDeclinedAuthHeader(text: string, m: RegExpExecArray, groups: AssignmentGroups): boolean {
+function isDeclinedAuthHeader(text: string, m: { index: number }, groups: AssignmentGroups): boolean {
   if (groups.uname === undefined || !groups.uname.toLowerCase().endsWith(AUTHORIZATION)) return false;
   AUTH_DECLINED_RE.lastIndex = m.index + groups.uname.length - AUTHORIZATION.length;
   return AUTH_DECLINED_RE.test(text);
@@ -675,7 +789,8 @@ function unquotedValueEnds(text: string): Int32Array {
 }
 
 /**
- * The `assignment` pass. Only the VALUE is replaced; the name stays for triage.
+ * The values the `assignment` pass redacts. Only the VALUE is replaced; the name
+ * stays for triage.
  *
  * A value that starts with a marker and runs on past it
  * (`«redacted:sk-key»<tail of an over-long key>`) is ambiguous: its tail may
@@ -685,40 +800,50 @@ function unquotedValueEnds(text: string): Int32Array {
  * name, so its value would ship. Declining it covers the second and ships the
  * tail. So when the plain scan (`ASSIGNMENT_RE`) meets such a value, a second
  * scan (`ASSIGNMENT_LED_RE`) records each marker-led value's full extent AND
- * keeps scanning inside it, and the pass redacts the union of both scans'
- * values: each overlapping or touching run becomes one marker and one count,
- * less a code span's closing backtick, unless it is a value to keep (file
- * header, "CODE SPANS AND PLACEHOLDERS"). That is settled here, on the merged
- * runs in text order, because it depends on which backticks the output keeps.
+ * keeps scanning inside it, and `writeRanges` redacts the union of both scans'
+ * values.
  *
  * Linear: a text with no marker-led value is scanned once. In the second scan
  * a marker-led value's regex match stops after `«redacted:`; its unquoted
  * extent is a table lookup, and its quoted extent ends at the next matching
  * quote, so the extents cost O(n) in total.
  */
-function runAssignmentPass(text: string, counts: Record<RedactionClass, number>): string {
-  const ranges: Array<[number, number]> = [];
+function assignmentRanges(text: string): Range[] {
+  const ranges: Range[] = [];
+  const add = (start: number, end: number): void => void ranges.push({ start, end, cls: "assignment" });
   let markerLed = false;
   let ends: Int32Array | undefined;
-  const valueEnd = (valueStart: number, end: number): number => {
-    const first = text[valueStart];
-    if (first !== '"' && first !== "'") return end;
+  // Where the value that matched up to `end` stops: text glued to it is part of it.
+  const valueEnd = (end: number): number => {
+    if (end === text.length || VALUE_END_RE.test(text[end])) return end;
     ends ??= unquotedValueEnds(text);
-    return Math.max(end, Math.min(ends[end], end + 20000));
+    return ends[end];
   };
-  ASSIGNMENT_RE.lastIndex = 0;
-  for (let m = ASSIGNMENT_RE.exec(text); m !== null; m = ASSIGNMENT_RE.exec(text)) {
-    const groups = m.groups as unknown as AssignmentGroups;
-    if (isDeclinedAuthHeader(text, m, groups)) continue;
-    const end = m.index + m[0].length;
-    const valueStart = end - groups.value.length;
-    if (isProseAssignment(groups)) {
-      ASSIGNMENT_RE.lastIndex = valueStart;
-      continue;
+  for (const re of text.length > VALUE_BOUND ? [ASSIGNMENT_RE, ASSIGNMENT_LONG_RE] : [ASSIGNMENT_RE]) {
+    re.lastIndex = 0;
+    for (let m = re.exec(text); m !== null; m = re.exec(text)) {
+      const groups = m.groups as unknown as AssignmentGroups;
+      if (isDeclinedAuthHeader(text, m, groups)) continue;
+      const end = m.index + m[0].length;
+      const valueStart = end - groups.value.length;
+      if (isProseAssignment(groups)) {
+        re.lastIndex = valueStart;
+        continue;
+      }
+      MARKER_LED_RE.lastIndex = valueStart;
+      if (MARKER_LED_RE.test(text)) markerLed = true;
+      add(valueStart, valueEnd(end));
     }
-    MARKER_LED_RE.lastIndex = valueStart;
-    if (MARKER_LED_RE.test(text)) markerLed = true;
-    ranges.push([valueStart, valueEnd(valueStart, end)]);
+  }
+  for (const name of text.matchAll(LONG_NAME_RE)) {
+    if (!GOVERNED_WORD_RE.test(name[0])) continue;
+    LONG_NAME_VALUE_RE.lastIndex = name.index + name[0].length;
+    const m = LONG_NAME_VALUE_RE.exec(text);
+    if (m === null) continue;
+    const groups = { ...m.groups, uname: name[0] } as unknown as AssignmentGroups;
+    if (isDeclinedAuthHeader(text, name, groups) || isProseAssignment(groups)) continue;
+    const end = m.index + m[0].length;
+    add(end - groups.value.length, valueEnd(end));
   }
   if (markerLed) {
     const unquotedEnds = (ends ??= unquotedValueEnds(text));
@@ -733,31 +858,48 @@ function runAssignmentPass(text: string, counts: Record<RedactionClass, number>)
         continue;
       }
       if (groups.led === undefined) {
-        ranges.push([valueStart, valueEnd(valueStart, end)]);
+        add(valueStart, valueEnd(end));
         continue;
       }
       // The extent ASSIGNMENT_RE's value alternatives would give it.
       QUOTED_VALUE_RE.lastIndex = valueStart;
       const extent = QUOTED_VALUE_RE.test(text)
-        ? valueEnd(valueStart, QUOTED_VALUE_RE.lastIndex)
-        : Math.min(unquotedEnds[valueStart], valueStart + 20000);
-      ranges.push([valueStart, extent]);
+        ? valueEnd(QUOTED_VALUE_RE.lastIndex)
+        : unquotedEnds[valueStart];
+      add(valueStart, extent);
     }
-    ranges.sort((a, b) => a[0] - b[0]);
   }
+  return ranges;
+}
+
+/** Redacts the union of `ranges`: each overlapping or touching run becomes one
+ *  marker, of its most specific class, and one count per class in it, less a
+ *  code span's closing backtick, unless it is an `assignment` value to keep
+ *  (file header, "CODE SPANS AND PLACEHOLDERS"). That is settled here, on the
+ *  merged runs in text order, because it depends on which backticks the output
+ *  keeps. The rest of a run already has its marker, so it is dropped. */
+function writeRanges(text: string, ranges: Range[], counts: Record<RedactionClass, number>): string {
+  ranges.sort((a, b) => a.start - b.start);
   const spans = new CodeSpans(text);
   let out = "";
   let last = 0;
   for (let i = 0; i < ranges.length; ) {
-    const start = ranges[i][0];
-    let end = ranges[i][1];
-    for (i++; i < ranges.length && ranges[i][0] <= end; i++) end = Math.max(end, ranges[i][1]);
+    const start = ranges[i].start;
+    let end = ranges[i].end;
+    const classes = new Set<Range["cls"]>();
+    for (; i < ranges.length && ranges[i].start <= end; i++) {
+      end = Math.max(end, ranges[i].end);
+      classes.add(ranges[i].cls);
+      // A value runs to its end past any marker in it (file header, "MARKER GUARD").
+      if (classes.has("assignment")) while (end < text.length && !VALUE_END_RE.test(text[end])) end++;
+    }
     spans.read(start);
     end = spans.valueEnd(start, end);
-    if (KEPT_VALUE_RE.test(text.slice(start, end))) continue;
+    if (classes.size === 1 && classes.has("assignment") && KEPT_VALUE_RE.test(text.slice(start, end))) continue;
     spans.skip(end);
-    counts.assignment++;
-    out += `${text.slice(last, start)}${marker("assignment")}`;
+    const matched = REDACTION_CLASSES.filter((cls) => classes.has(cls));
+    for (const cls of matched) counts[cls]++;
+    out += `${text.slice(last, start)}${MARK_RE.test(text[start]) ? "" : marker(matched[0])}`;
     last = end;
   }
   return out + text.slice(last);
@@ -778,7 +920,7 @@ function runPipeline(input: string, skip: ReadonlySet<RedactionClass>): { text: 
   });
 
   if (on("pem")) text = runWholeMatchPass(text, "pem", PEM_RE, counts);
-  if (on("jwt")) text = runWholeMatchPass(text, "jwt", JWT_RE, counts);
+  if (on("jwt")) text = runWholeMatchPass(text, "jwt", JWT_RE, counts, BOUNDED_RUNS["jwt"]);
 
   // Our own credentials BEFORE aws-key / github-token / sk-key (reason 3, file header).
   for (const { cls, re } of ERIS_CREDENTIAL_PASSES) if (on(cls)) text = runWholeMatchPass(text, cls, re, counts);
@@ -787,17 +929,17 @@ function runPipeline(input: string, skip: ReadonlySet<RedactionClass>): { text: 
   // slack-token, google-api-key, sk-key and auth-header, none of which then
   // takes part of either. The key id runs again below (reason 4, file header).
   if (on("aws-key")) text = runWholeMatchPass(text, "aws-key", AWS_KEY_ID_RE, counts);
-  if (on("aws-key")) text = runWholeMatchPass(text, "aws-key", AWS_SECRET_RE, counts);
+  if (on("aws-key")) text = runWholeMatchPass(text, "aws-key", AWS_SECRET_RE, counts, BOUNDED_RUNS["aws-key"]);
 
-  if (on("github-token")) text = runWholeMatchPass(text, "github-token", GITHUB_TOKEN_RE, counts);
-  if (on("slack-token")) text = runWholeMatchPass(text, "slack-token", SLACK_TOKEN_RE, counts);
-  if (on("google-api-key")) text = runWholeMatchPass(text, "google-api-key", GOOGLE_API_KEY_RE, counts);
-  if (on("sk-key")) text = runWholeMatchPass(text, "sk-key", SK_KEY_RE, counts);
+  if (on("github-token")) text = runWholeMatchPass(text, "github-token", GITHUB_TOKEN_RE, counts, BOUNDED_RUNS["github-token"]);
+  if (on("slack-token")) text = runWholeMatchPass(text, "slack-token", SLACK_TOKEN_RE, counts, BOUNDED_RUNS["slack-token"]);
+  if (on("google-api-key")) text = runWholeMatchPass(text, "google-api-key", GOOGLE_API_KEY_RE, counts, BOUNDED_RUNS["google-api-key"]);
+  if (on("sk-key")) text = runWholeMatchPass(text, "sk-key", SK_KEY_RE, counts, BOUNDED_RUNS["sk-key"]);
 
   // auth-header BEFORE assignment (reason 2, file header).
-  if (on("auth-header")) text = runWholeMatchPass(text, "auth-header", AUTH_HEADER_RE, counts);
+  if (on("auth-header")) text = runWholeMatchPass(text, "auth-header", AUTH_HEADER_RE, counts, BOUNDED_RUNS["auth-header"]);
 
-  if (on("conn-string")) text = runWholeMatchPass(text, "conn-string", CONN_STRING_RE, counts);
+  if (on("conn-string")) text = runWholeMatchPass(text, "conn-string", CONN_STRING_RE, counts, BOUNDED_RUNS["conn-string"]);
 
   // aws-key, key id again: a later class's marker can hand an id glued to it
   // the `\b` it lacked above (reason 4, file header).
@@ -812,7 +954,9 @@ function runPipeline(input: string, skip: ReadonlySet<RedactionClass>): { text: 
   // A quoted match reconstructs `q + qname + q` (the quotes are part of the
   // preserved NAME text, same as the original design preserved an unquoted
   // name verbatim); an unquoted match reconstructs `uname` alone.
-  if (on("assignment")) text = runAssignmentPass(text, counts);
+  //
+  // The rest of every long run is redacted here too (file header, "LONG RUNS").
+  text = writeRanges(text, [...longRuns(text, on), ...(on("assignment") ? assignmentRanges(text) : [])], counts);
 
   return { text, counts };
 }

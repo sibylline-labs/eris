@@ -93,7 +93,7 @@
  * NOT declined: the run is redacted and both classes are counted. That
  * over-counts, but declining on the marker alone would ship the tail.
  * `assignment` also redacts every assignment that begins inside such a value
- * (`runAssignmentPass`), so a tail cannot swallow an adjacent `"name": value`.
+ * (`assignmentRanges`), so a tail cannot swallow an adjacent `"name": value`.
  * No bespoke "already redacted" bookkeeping is needed.
  *
  * NO CATASTROPHIC BACKTRACKING. This runs on agent-authored text of
@@ -157,17 +157,25 @@
  * (e.g. anchored to a known key vocabulary) rather than widening this
  * general-purpose class further.
  *
- * VALUE BOUND (fixed): the unquoted/quoted value alternatives are
- * bounded to 20,000 chars — `YAK_EVIDENCE_MAX_LENGTH` in
- * `@sibylline-labs/yak-contract`, the largest of the three redacted fields — not
- * 4,096.
- * A value longer than the capture bound is only PARTIALLY replaced: the
- * captured prefix becomes a marker and everything past the bound survives as
- * plaintext directly after it, which is worse than no redaction (it *looks*
- * handled). This module deliberately does not import the schema constant —
- * it stays dependency-free by design (file header, "PURE") — so the bound is
- * a literal number here, with this comment as the cross-reference. If
- * `YAK_EVIDENCE_MAX_LENGTH` changes, this bound is the sibling to update.
+ * LONG RUNS: most patterns bound the run they take, and no bound may decide
+ * what ships. Lifting a bound in place is not the fix: the longer match would
+ * swallow a name glued to the credential (`<credential>password= <secret>`),
+ * and that name's value would ship. So every pass keeps its bounded match, and
+ * what lies past a bound is redacted as well, on top of everything the passes
+ * find:
+ *
+ *   - A pass that stops at its bound leaves a mark after its marker
+ *     (`BoundedRun`). The rest of the run stays in the text while the later
+ *     passes look for names and secrets in it, and is dropped at the end.
+ *   - A shape whose bound falls before its end (a URL's password, a JWT's
+ *     payload, a governed name) does not match at all when it is longer.
+ *     `longRuns` finds those without a bound.
+ *   - An `assignment` value is scanned for a second time without the
+ *     `VALUE_BOUND`, only in a text longer than it.
+ *
+ * `writeRanges` redacts the union of all of these and the `assignment` values.
+ * The secrets in `ERIS_CREDENTIALS` are not bounded runs: their issuer fixes
+ * the length, and text glued after one is other text.
  *
  * MINIMUM UNQUOTED VALUE LENGTH (fixed, found while rebuilding the negative
  * corpus): the unquoted value alternative requires >= 4 non-whitespace
