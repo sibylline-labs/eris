@@ -1596,11 +1596,16 @@ describe("startBus", () => {
     await logs.until("bus.connected", before + 1);
     hub.push(busEnvelope(5, ["linear:issue:ABC-1"]));
     expect((await a.next()).id).toBe(5);
-    await hub.until(() => hub.cursor() === 5, "the hub confirming 5");
+    // The hub's cursor moves before its confirmation reaches the daemon, so the prune has run only once the daemon logs it.
+    const deadline = Date.now() + WAIT_MS;
+    while (!logs.lines("bus.acked").some((l) => l.cursor === 5)) {
+      if (Date.now() > deadline) throw new Error(`timed out waiting for bus.acked cursor 5; log:\n${logs.text()}`);
+      await new Promise((r) => setTimeout(r, 10));
+    }
     const db = new Database(join(home, ".eris", "bus.sqlite"), { readonly: true });
     try {
       const kept = db.query<{ seq: number }, []>("SELECT seq FROM events ORDER BY seq").all().map((r) => r.seq);
-      expect(kept).toContain(5);
+      expect(kept).toEqual([5]);
     } finally {
       db.close();
     }
