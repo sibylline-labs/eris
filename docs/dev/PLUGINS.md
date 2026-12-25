@@ -399,6 +399,35 @@ and runs. Copy its shape.
    composition, and by running the binary `build()` writes
    ([below](#testing-a-distribution)).
 
+### The mandate client
+
+A distribution verb that spends, mints or revokes a mandate calls the service through the client
+`eris mandate` runs on, `mandateClient()` from `eris/sdk`. It loads Effect and Hera, so call it in the
+handler, never in a manifest:
+
+```ts
+import * as Effect from "effect/Effect";
+import { mandateClient, type VerbHandler } from "eris/sdk";
+
+export const deploy: VerbHandler = async (_args, ctx) => {
+  const m = await mandateClient();
+  const spend = Effect.gen(function* () {
+    const mandateHandle = yield* m.requireMandateHandle(m.mandateHandleFromInput({}, ctx.env), "deploy", "ERIS_MANDATE");
+    const session = m.resolveMandateSession(undefined, ctx.env);
+    if (session === null) return 2;
+    const api = yield* m.MandateAdapter.current;
+    yield* Effect.mapError(api.use({ mandateHandle, session, scope: "sr:us:mandate:deploy:run" }), m.toErisError);
+    return 0;
+  });
+  return Effect.runPromise(Effect.provide(spend, m.liveLayer(ctx, {})));
+};
+```
+
+`liveLayer` signs in as `eris login` does; `gatewayMandate({ baseUrl, auth: loginBearer(token) })` is the
+layer under it, and a test passes its own as `liveLayer(ctx, { layer })`. The handle stays
+`effect/Redacted` from `mandateHandleFromInput` to the request. The types (`MandateAdapterShape`,
+`MandateUseInput`, `MandateDeps`, ...) are type-only exports of `eris/sdk`.
+
 ### Extending the yak verbs
 
 A distribution adds flags to `eris yak issue|suggest|fatal` and `eris yak clusters` without

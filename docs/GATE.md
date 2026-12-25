@@ -814,6 +814,10 @@ in place of this build's gate plugin:
   with the built-in `record`, `skip`, `check` or `ci` is refused by `gateRows`), with
   `recordGateReceipt`, `listGateReceipts`, `gateHumanSignoff`, `judgeGateMonotone`, `readGateLadder`,
   `gateHandler`, `surfaceHandler`, `linearReviewHandler`, `parityHandler`, and `GateFailure` exported
-  from `eris/sdk` and pure evaluators exported from `eris/gates-contract`.
+  from `eris/sdk` and pure evaluators exported from `eris/gates-contract`. `remediate` is not a default,
+  since its rounds launch on the build's own loop defaults: compose it with the row
+  `GATE_SUBCOMMAND_ROWS["gate remediate"]` and `remediateHandler(defaults, launch, {}, { runtimes })`, where
+  `launch` (`LaunchRound`) starts the round and answers its session, typically through
+  `launchLoopSession`, and `runtimes` names the runtimes the build can launch.
 
 `loopPlugin` and `freshTree` compose the loop verbs the same way, and `examples/distribution` composes all three.
