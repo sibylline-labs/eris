@@ -939,6 +939,51 @@ describe("redact() — assignment inside a Markdown code span", () => {
   });
 });
 
+describe("redact() — a credential run inside a Markdown code span", () => {
+  // Assembled, so no literal here reads as a connection string with a password.
+  const PG = "postgres" + "://u:";
+
+  it("keeps the backtick that closes the span around an Authorization header or a connection string", () => {
+    // Fails if either pass takes the closing backtick with the credential: the
+    // rest of the report then renders as code. Only the backtick comes back.
+    const cases: Array<[string, string]> = [
+      ["send `Authorization: Bearer abc123xyz` first", "send `«redacted:auth-header»` first"],
+      ["`curl -H 'Authorization: Basic abc123xyz'`", "`curl -H '«redacted:auth-header»`"],
+      ["``Authorization: Bearer ab`cd``", "``«redacted:auth-header»``"],
+      [`see \`${PG}hunter2@db\`, then`, "see `«redacted:conn-string»` then"],
+      [`(\`${PG}hunter2@db:5432\`).`, "(`«redacted:conn-string»`"],
+      [`\`DB_SECRET="${PG}hunter2@db"\``, "`DB_SECRET=«redacted:assignment»`"],
+      // The span after it opens and closes where its author wrote it.
+      ["`Authorization: Bearer abc123xyz` and `TOKEN=hunter2`", "`«redacted:auth-header»` and `TOKEN=«redacted:assignment»`"],
+    ];
+    for (const [input, expected] of cases) {
+      const once = redact(input);
+      expect(once.text, input).toBe(expected);
+      expect(redact(once.text), input).toEqual({ ...redact(""), text: once.text });
+    }
+  });
+
+  it("redacts a backtick that may belong to the credential, with the whole run", () => {
+    // Fails if a pass hands back a backtick that does not surely close a span:
+    // part of a password would ship.
+    const cases: Array<[string, string]> = [
+      // No span is open.
+      ["Authorization: Bearer abc123`", "«redacted:auth-header»"],
+      [`${PG}hunter2@db\``, "«redacted:conn-string»"],
+      // More of the credential, or a second backtick, follows the first.
+      ["`Authorization: Bearer abc`def`", "`«redacted:auth-header»"],
+      ["`Authorization: Bearer abc`def", "`«redacted:auth-header»"],
+      [`\`${PG}hunter\`2@db\``, "`«redacted:conn-string»"],
+      ["`Authorization: Bearer abc123``", "`«redacted:auth-header»"],
+      // The backtick that seems to open the span sits in a value that is redacted.
+      ["password=ab`cd Authorization: Bearer xyz789`", "password=«redacted:assignment» «redacted:auth-header»"],
+      // A blank line inside the match has already ended the span.
+      ["`Authorization:\n\nBearer abc123`", "`«redacted:auth-header»"],
+    ];
+    for (const [input, expected] of cases) expect(redact(input).text, input).toBe(expected);
+  });
+});
+
 describe("redact() — documentation placeholders", () => {
   // admits: algorithmic: goes red when a placeholder is read as a value: a report naming a claim
   // pattern or a command's argument loses the part that says what goes there.
@@ -1124,9 +1169,23 @@ describe("redact() — idempotence", () => {
     }
   });
 
+  it("a connection string that only an assignment's marker completes is redacted on the first call", () => {
+    // Goes red when redact() stops after one round: assignment replaces the
+    // character that stopped conn-string (a slash, a space, a password over its
+    // cap), so a server that redacts again gets other text and another count.
+    const url = "postgres" + "://u:";
+    for (const input of [`${url}token=ab/cd,x@db`, `${url}token="a b",x@db`, `${url}token=${"k".repeat(300)},x@db`]) {
+      const once = redact(input);
+      expect(once.text, input).toBe("«redacted:conn-string»");
+      expect(once.counts, input).toMatchObject({ assignment: 1, "conn-string": 1 });
+      expect(redact(once.text), input).toEqual({ ...redact(""), text: once.text });
+    }
+  });
+
   it("redacting twice equals redacting once over generated inputs", () => {
     // Goes red when any composition of passes leaves text a second pass matches:
-    // a marker that hands a `\b`-anchored class its boundary, a marker-led run,
+    // a marker that hands a `\b`-anchored class its boundary, a marker that
+    // completes a connection string, a marker-led run,
     // a quoted value with a tail. Seeded, so a failure reproduces; the failing
     // input is in the assertion message.
     const pieces = [
@@ -1137,6 +1196,7 @@ describe("redact() — idempotence", () => {
       "Authorization: Bearer ", "Authorization: Basic ", "postgres://u:", "@db", `${"a".repeat(31)}://u:p@db`, OBJECT_SCHEME,
       "aws_secret_access_key=", AWS_SECRET,
       "`", "`", "``", "`.", "\n\n", "<grant>", ":<owning-member>",
+      "postgres://u:token=", "a/bc,x@db",
     ];
     let state = 20261029;
     const next = (n: number): number => {

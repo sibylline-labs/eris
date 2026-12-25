@@ -93,7 +93,7 @@
  * NOT declined: the run is redacted and both classes are counted. That
  * over-counts, but declining on the marker alone would ship the tail.
  * `assignment` also redacts every assignment that begins inside such a value
- * (`runAssignmentPass`), so a tail cannot swallow an adjacent `"name": value`.
+ * (`assignmentRanges`), so a tail cannot swallow an adjacent `"name": value`.
  * No bespoke "already redacted" bookkeeping is needed.
  *
  * NO CATASTROPHIC BACKTRACKING. This runs on agent-authored text of
@@ -222,19 +222,34 @@
  * `seed: 1234567`), and the first word of a mnemonic (`seed: abandon …`; the
  * unquoted value stops at whitespace, so the words after it shipped already).
  *
- * CODE SPANS AND PLACEHOLDERS: reports are Markdown, and an unquoted value runs
- * to whitespace, so `assignment` read two pieces of writing as secret text.
+ * CODE SPANS AND PLACEHOLDERS: reports are Markdown, and an unquoted value, an
+ * `auth-header` credential and a `conn-string` host all run to whitespace, so
+ * these passes read two pieces of writing as secret text.
  *
  *   - The backtick that closes a code span. It is kept only when it closes a
- *     span opened before the name and nothing but closing punctuation follows
- *     it in the run, so a backtick inside a value (``PASSWORD=ab`cd``) is still
- *     redacted with the whole value. Only that backtick and that punctuation
- *     can ship because of this rule.
+ *     span opened before the match and nothing but closing punctuation follows
+ *     it in the run (`closingBacktick`), so a backtick inside a value
+ *     (``PASSWORD=ab`cd``) is still redacted with the whole value. `assignment`
+ *     keeps that backtick and that punctuation. `auth-header` and
+ *     `conn-string` take the whole run, and only the backtick is written back,
+ *     once `assignment` has settled which text is kept (`OwedBacktick`): the
+ *     backtick that seemed to open the span may sit in a value it redacts.
  *   - A value that is only `<placeholder>` parts (`session:<member>:<grant>`).
  *     Any other text in the value (`<placeholder>x`) and it is redacted whole.
  *
- * Both are decided after the value is matched and after the prose check, which
- * still counts the backtick, so neither rule lets a value through that check.
+ * For `assignment`, both are decided after the value is matched and after the
+ * prose check, which still counts the backtick, so neither rule lets a value
+ * through that check.
+ *
+ * FIXED POINT: a marker can complete a match for a class that already ran. In
+ * `scheme://u:token=a/b,c@db` the `/` stops `conn-string` until `assignment`
+ * replaces `a/b`. So `redact()` repeats the pipeline until a round redacts
+ * nothing, which makes it idempotent whatever the passes compose to. It ends:
+ * every redaction takes text outside a marker, or fills an empty `private_key`
+ * that then holds a marker, and no pass adds either. Text takes two rounds in
+ * practice, the last one empty. Only connection strings nested by hand take
+ * more, one each, and each needs over 255 characters: about 80 rounds at the
+ * 20,000-character field cap.
  *
  * AUTH SCHEME (fixed): `AUTH_HEADER_RE` matched only `Bearer|Token`, so
  * `Authorization: Basic <base64>` fell through to the generic `assignment`
@@ -532,7 +547,7 @@ const assignmentRe = (valueGuard: string, ledValue = ""): RegExp => new RegExp(
 const EXACT_MARKER_GUARD = `(?!(?:${MARKER}|"${MARKER}"|'${MARKER}')(?![^\\s,}\\]]))`;
 const ASSIGNMENT_RE = assignmentRe(EXACT_MARKER_GUARD);
 // The same, except a value that starts with a marker matches only its opening
-// quote and `«redacted:` (group `led`), so `runAssignmentPass` can work out its
+// quote and `«redacted:` (group `led`), so `assignmentRanges` can work out its
 // extent in code and keep scanning inside it.
 const ASSIGNMENT_LED_RE = assignmentRe(EXACT_MARKER_GUARD, `(?<led>['"]?«redacted:)|`);
 const QUOTED_VALUE_RE = new RegExp(QUOTED_VALUE, "y");
@@ -586,6 +601,37 @@ const KEPT_VALUE_RE = new RegExp(`^(?<q>["']?)(?:${MARKER}|${PLACEHOLDERS})\\k<q
 const CLOSING_PUNCTUATION_RE = /^[.;:!?)>"'*_|]*$/;
 const VALUE_END_RE = /[\s,}\]]/;
 
+/** Where, in a run a pass redacts, the backticks sit that close a code span
+ *  opened before it by `fence` backticks, or -1. Only the first backticks of
+ *  that length can close it, and only closing punctuation may follow them: any
+ *  other text may be the rest of a secret. */
+function closingBacktick(run: string, fence: number): number {
+  for (const ticks of run.matchAll(/`+/g)) {
+    if (ticks[0].length !== fence) continue;
+    const closes = ticks.index > 0 && CLOSING_PUNCTUATION_RE.test(run.slice(ticks.index + fence));
+    return closes ? ticks.index : -1;
+  }
+  return -1;
+}
+
+/** A run `auth-header` or `conn-string` redacted whole, whose last backticks may
+ *  have closed a code span. `at` is the position right after its marker. */
+interface OwedBacktick {
+  at: number;
+  run: string;
+}
+
+/** The run to judge for the match `[start, end)`, or `undefined` when its
+ *  backtick stays redacted: there is none, the length cap cut the run short, or
+ *  the match crosses a line, where a blank line may have ended the span. A
+ *  `,`, `}` or `]` at the end is dropped, since a value ends before one. */
+function owedRun(text: string, start: number, end: number): string | undefined {
+  const run = text.slice(start, end);
+  if (!run.includes("`") || /[\r\n]/.test(run)) return undefined;
+  if (end < text.length && !/\s/.test(text[end])) return undefined;
+  return run.replace(/[,}\]]+$/, "");
+}
+
 /** Follows the Markdown code span open at a position, over the text the pass
  *  KEEPS: a backtick inside a redacted value is not in the output, so it must
  *  not count, or a second pass would see other spans. Moves forward only, so
@@ -622,13 +668,17 @@ class CodeSpans {
   valueEnd(start: number, end: number): number {
     if (this.fence === 0) return end;
     if (end < this.text.length && !VALUE_END_RE.test(this.text[end])) return end;
-    const value = this.text.slice(start, end);
-    for (const run of value.matchAll(/`+/g)) {
-      if (run[0].length !== this.fence) continue;
-      const closes = run.index > 0 && CLOSING_PUNCTUATION_RE.test(value.slice(run.index + this.fence));
-      return closes ? start + run.index : end;
-    }
-    return end;
+    const closing = closingBacktick(this.text.slice(start, end), this.fence);
+    return closing === -1 ? end : start + closing;
+  }
+
+  /** The backticks to write back after a redacted run: those that close the
+   *  span open there, else none. */
+  close(run: string): string {
+    if (this.fence === 0 || closingBacktick(run, this.fence) === -1) return "";
+    const ticks = "`".repeat(this.fence);
+    this.fence = 0;
+    return ticks;
   }
 }
 
@@ -643,6 +693,36 @@ function runWholeMatchPass(
     counts[cls]++;
     return marker(cls);
   });
+}
+
+/** `runWholeMatchPass` for `auth-header` and every pass after it: also moves the
+ *  `owed` positions along with the text, and adds one for each match whose last
+ *  backtick may have closed a span. `re` has no capture group. */
+function runOwingPass(
+  text: string,
+  cls: RedactionClass,
+  re: RegExp,
+  counts: Record<RedactionClass, number>,
+  owed: OwedBacktick[],
+): { text: string; owed: OwedBacktick[] } {
+  const moved: OwedBacktick[] = [];
+  const replacement = marker(cls);
+  let next = 0;
+  let shift = 0;
+  re.lastIndex = 0;
+  const out = text.replace(re, (match: string, start: number) => {
+    const end = start + match.length;
+    for (; next < owed.length && owed[next].at <= start; next++) moved.push({ at: owed[next].at + shift, run: owed[next].run });
+    let run = owedRun(text, start, end);
+    // One inside the match is redacted with it. One at its end still ends the longer run.
+    for (; next < owed.length && owed[next].at <= end; next++) if (owed[next].at === end) run = match + owed[next].run;
+    shift += replacement.length - match.length;
+    if (run !== undefined) moved.push({ at: end + shift, run });
+    counts[cls]++;
+    return replacement;
+  });
+  for (; next < owed.length; next++) moved.push({ at: owed[next].at + shift, run: owed[next].run });
+  return { text: out, owed: moved };
 }
 
 interface AssignmentGroups {
@@ -672,7 +752,8 @@ function unquotedValueEnds(text: string): Int32Array {
 }
 
 /**
- * The `assignment` pass. Only the VALUE is replaced; the name stays for triage.
+ * The values the `assignment` pass redacts, in text order. Only the VALUE is
+ * replaced; the name stays for triage.
  *
  * A value that starts with a marker and runs on past it
  * (`«redacted:sk-key»<tail of an over-long key>`) is ambiguous: its tail may
@@ -685,15 +766,16 @@ function unquotedValueEnds(text: string): Int32Array {
  * keeps scanning inside it, and the pass redacts the union of both scans'
  * values: each overlapping or touching run becomes one marker and one count,
  * less a code span's closing backtick, unless it is a value to keep (file
- * header, "CODE SPANS AND PLACEHOLDERS"). That is settled here, on the merged
- * runs in text order, because it depends on which backticks the output keeps.
+ * header, "CODE SPANS AND PLACEHOLDERS"). That is settled in `writeAssignments`,
+ * on the merged runs in text order, because it depends on which backticks the
+ * output keeps.
  *
  * Linear: a text with no marker-led value is scanned once. In the second scan
  * a marker-led value's regex match stops after `«redacted:`; its unquoted
  * extent is a table lookup, and its quoted extent ends at the next matching
  * quote, so the extents cost O(n) in total.
  */
-function runAssignmentPass(text: string, counts: Record<RedactionClass, number>): string {
+function assignmentRanges(text: string): Array<[number, number]> {
   const ranges: Array<[number, number]> = [];
   let markerLed = false;
   let ends: Int32Array | undefined;
@@ -742,21 +824,46 @@ function runAssignmentPass(text: string, counts: Record<RedactionClass, number>)
     }
     ranges.sort((a, b) => a[0] - b[0]);
   }
+  return ranges;
+}
+
+/** Writes the pipeline's output: redacts the `assignment` values in `ranges`,
+ *  and writes back each `owed` backtick that closes a span in the kept text. */
+function writeAssignments(
+  text: string,
+  ranges: ReadonlyArray<[number, number]>,
+  owed: readonly OwedBacktick[],
+  counts: Record<RedactionClass, number>,
+): string {
   const spans = new CodeSpans(text);
   let out = "";
   let last = 0;
+  let next = 0;
+  const settleOwed = (end: number): void => {
+    for (; next < owed.length && owed[next].at <= end; next++) {
+      const { at, run } = owed[next];
+      spans.read(at);
+      out += text.slice(last, at) + spans.close(run);
+      last = at;
+    }
+  };
   for (let i = 0; i < ranges.length; ) {
     const start = ranges[i][0];
     let end = ranges[i][1];
     for (i++; i < ranges.length && ranges[i][0] <= end; i++) end = Math.max(end, ranges[i][1]);
+    settleOwed(start);
     spans.read(start);
     end = spans.valueEnd(start, end);
-    if (KEPT_VALUE_RE.test(text.slice(start, end))) continue;
+    const value = text.slice(start, end);
+    if (KEPT_VALUE_RE.test(value)) continue;
     spans.skip(end);
     counts.assignment++;
     out += `${text.slice(last, start)}${marker("assignment")}`;
     last = end;
+    // One inside the value is redacted with it. One at its end still ends the longer run.
+    for (; next < owed.length && owed[next].at <= end; next++) if (owed[next].at === end) out += spans.close(value + owed[next].run);
   }
+  settleOwed(text.length);
   return out + text.slice(last);
 }
 
@@ -792,13 +899,14 @@ function runPipeline(input: string, skip: ReadonlySet<RedactionClass>): { text: 
   if (on("sk-key")) text = runWholeMatchPass(text, "sk-key", SK_KEY_RE, counts);
 
   // auth-header BEFORE assignment (reason 2, file header).
-  if (on("auth-header")) text = runWholeMatchPass(text, "auth-header", AUTH_HEADER_RE, counts);
+  let owed: OwedBacktick[] = [];
+  if (on("auth-header")) ({ text, owed } = runOwingPass(text, "auth-header", AUTH_HEADER_RE, counts, owed));
 
-  if (on("conn-string")) text = runWholeMatchPass(text, "conn-string", CONN_STRING_RE, counts);
+  if (on("conn-string")) ({ text, owed } = runOwingPass(text, "conn-string", CONN_STRING_RE, counts, owed));
 
   // aws-key, key id again: a later class's marker can hand an id glued to it
   // the `\b` it lacked above (reason 4, file header).
-  if (on("aws-key")) text = runWholeMatchPass(text, "aws-key", AWS_KEY_ID_RE, counts);
+  if (on("aws-key")) ({ text, owed } = runOwingPass(text, "aws-key", AWS_KEY_ID_RE, counts, owed));
 
   // assignment last: the catch-all, most likely to overlap an already-handled
   // class's surface text if run earlier.
@@ -809,7 +917,7 @@ function runPipeline(input: string, skip: ReadonlySet<RedactionClass>): { text: 
   // A quoted match reconstructs `q + qname + q` (the quotes are part of the
   // preserved NAME text, same as the original design preserved an unquoted
   // name verbatim); an unquoted match reconstructs `uname` alone.
-  if (on("assignment")) text = runAssignmentPass(text, counts);
+  text = writeAssignments(text, on("assignment") ? assignmentRanges(text) : [], owed, counts);
 
   return { text, counts };
 }
@@ -820,12 +928,20 @@ function runPipeline(input: string, skip: ReadonlySet<RedactionClass>): { text: 
  * Each match is replaced with `«redacted:<class>»`. `counts` names every
  * `RedactionClass` (zero when unmatched — never an absent key) and `total` is
  * their total. Idempotent: redacting the output of `redact()` again returns the
- * same text with every count at zero (tests/yak-redact.test.ts).
+ * same text with every count at zero (file header, "FIXED POINT").
  */
 export function redact(text: string, opts: RedactOptions = {}): RedactionResult {
-  const { text: redacted, counts } = runPipeline(text, opts.skip ?? new Set<RedactionClass>());
-  const total = REDACTION_CLASSES.reduce((acc, c) => acc + counts[c], 0);
-  return { text: redacted, counts, total };
+  const skip = opts.skip ?? new Set<RedactionClass>();
+  const counts = emptyCounts();
+  let total = 0;
+  for (;;) {
+    const round = runPipeline(text, skip);
+    const found = REDACTION_CLASSES.reduce((acc, c) => acc + round.counts[c], 0);
+    if (found === 0) return { text, counts, total };
+    text = round.text;
+    total += found;
+    for (const c of REDACTION_CLASSES) counts[c] += round.counts[c];
+  }
 }
 
 /**
