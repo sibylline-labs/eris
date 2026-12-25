@@ -194,6 +194,7 @@ describe("redact() — positive corpus, one class each", () => {
     }
   });
 
+  // admits: algorithmic: a class run after `sk-key` or `github-token` loses only the embedded run and ships the credential's head, and a wider secret swallows the name of the assignment glued after it; pass order and match extent are visible only in redact()'s output.
   it("when a mandate, lease, OAuth or older login credential is pasted, the whole of it is redacted under its own class", () => {
     // Each has the login token's shape under another prefix, but the claim token carries no id. A
     // secret can embed `-sk-` or `ghp_` (file header, reason 3), and text glued on is left to the
