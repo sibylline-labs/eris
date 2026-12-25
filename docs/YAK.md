@@ -254,6 +254,24 @@ role. A revoke that would leave the org no other active admin is refused
 ([`org-last-admin`](ERRORS.md#org-last-admin)) and changes nothing. A bad sub-action is
 [`org-admin-action-invalid`](ERRORS.md#org-admin-action-invalid).
 
+### `eris org invites`: the org's invites
+
+`eris org invites` lists the invites of the org the current directory acts as (`GET /v1/org/invites`):
+GitHub user, role, status, expiry and the invite id. `eris org invites create <github-username> [--role
+member|admin]` invites a GitHub user (`POST /v1/org/invites`; a leading `@` is dropped, the role defaults
+to member on the server, and the invite lasts 7 days), and `eris org invites revoke <invite-id>` revokes a
+pending one (`DELETE /v1/org/invites/:id`). `--output json` prints the server's body. Only an org admin
+may ([`org-admin-required`](ERRORS.md#org-admin-required)); the server decides, the CLI does not pre-check
+the role. Accepting or declining an invite is the invitee's, in the browser, and is not a CLI verb. Refusals
+are slugged: [`org-invite-not-found`](ERRORS.md#org-invite-not-found),
+[`org-invite-not-pending`](ERRORS.md#org-invite-not-pending),
+[`org-invite-already-pending`](ERRORS.md#org-invite-already-pending),
+[`org-invitee-is-member`](ERRORS.md#org-invitee-is-member), [`org-invite-limit`](ERRORS.md#org-invite-limit),
+[`org-github-user-not-found`](ERRORS.md#org-github-user-not-found),
+[`org-github-username-invalid`](ERRORS.md#org-github-username-invalid),
+[`org-invite-action-invalid`](ERRORS.md#org-invite-action-invalid) and
+[`org-invite-id-missing`](ERRORS.md#org-invite-id-missing).
+
 ### `eris org connect-linear`: connect the org's Linear workspace
 
 Linear's install is browser-only, so the verb hands off to the browser the way device-code login does.

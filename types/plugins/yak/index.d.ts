@@ -368,7 +368,7 @@ export declare function yakPlugin(opts?: YakPluginOptions): import("../../src/sd
     };
     readonly org: {
         readonly impl: "ts";
-        readonly summary: "This org's members, Linear and GitHub connections, webhooks, billing, and deletion (members, connect-linear, github, connect-github, disconnect-github, webhooks, billing, delete)";
+        readonly summary: "This org's members, Linear and GitHub connections, webhooks, billing, and deletion (members, invites, connect-linear, github, connect-github, disconnect-github, webhooks, billing, delete)";
     };
     readonly "org members": {
         readonly summary: "List this org's members, deactivate one, or grant or revoke admin (an org admin's)";
@@ -376,6 +376,20 @@ export declare function yakPlugin(opts?: YakPluginOptions): import("../../src/sd
         readonly pos: readonly ["action?", "first?", "second?"];
         readonly usage: "[deactivate <member-id> | admin grant|revoke <member-id>]";
         readonly complete: readonly [readonly ["deactivate", "admin"]];
+    };
+    readonly "org invites": {
+        readonly summary: "List this org's invites, invite a GitHub user, or revoke a pending invite (an org admin's)";
+        readonly json: true;
+        readonly pos: readonly ["action?", "arg?"];
+        readonly usage: "[create <github-username> [--role member|admin] | revoke <invite-id>]";
+        readonly complete: readonly [readonly ["create", "revoke"]];
+        readonly flags: readonly [{
+            readonly name: "--role";
+            readonly takesValue: true;
+            readonly valueName: "role";
+            readonly summary: "The role the invite grants: member (default) or admin";
+        }];
+        readonly example: "eris org invites create octocat --role member";
     };
     readonly "org connect-linear": {
         readonly summary: "Connect this org's Linear workspace through the browser, then wait until it reads connected (an org admin's)";
@@ -908,7 +922,7 @@ declare const _default: import("../../src/sdk").ErisPlugin<{
     };
     readonly org: {
         readonly impl: "ts";
-        readonly summary: "This org's members, Linear and GitHub connections, webhooks, billing, and deletion (members, connect-linear, github, connect-github, disconnect-github, webhooks, billing, delete)";
+        readonly summary: "This org's members, Linear and GitHub connections, webhooks, billing, and deletion (members, invites, connect-linear, github, connect-github, disconnect-github, webhooks, billing, delete)";
     };
     readonly "org members": {
         readonly summary: "List this org's members, deactivate one, or grant or revoke admin (an org admin's)";
@@ -916,6 +930,20 @@ declare const _default: import("../../src/sdk").ErisPlugin<{
         readonly pos: readonly ["action?", "first?", "second?"];
         readonly usage: "[deactivate <member-id> | admin grant|revoke <member-id>]";
         readonly complete: readonly [readonly ["deactivate", "admin"]];
+    };
+    readonly "org invites": {
+        readonly summary: "List this org's invites, invite a GitHub user, or revoke a pending invite (an org admin's)";
+        readonly json: true;
+        readonly pos: readonly ["action?", "arg?"];
+        readonly usage: "[create <github-username> [--role member|admin] | revoke <invite-id>]";
+        readonly complete: readonly [readonly ["create", "revoke"]];
+        readonly flags: readonly [{
+            readonly name: "--role";
+            readonly takesValue: true;
+            readonly valueName: "role";
+            readonly summary: "The role the invite grants: member (default) or admin";
+        }];
+        readonly example: "eris org invites create octocat --role member";
     };
     readonly "org connect-linear": {
         readonly summary: "Connect this org's Linear workspace through the browser, then wait until it reads connected (an org admin's)";

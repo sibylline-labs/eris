@@ -182,13 +182,22 @@ function basePlugin(opts: YakPluginOptions) {
         ],
       },
       logout: { impl: "ts", summary: "Remove this directory's org's token from ~/.eris/yaks.json" },
-      org: { impl: "ts", summary: "This org's members, Linear and GitHub connections, webhooks, billing, and deletion (members, connect-linear, github, connect-github, disconnect-github, webhooks, billing, delete)" },
+      org: { impl: "ts", summary: "This org's members, Linear and GitHub connections, webhooks, billing, and deletion (members, invites, connect-linear, github, connect-github, disconnect-github, webhooks, billing, delete)" },
       "org members": {
         summary: "List this org's members, deactivate one, or grant or revoke admin (an org admin's)",
         json: true,
         pos: ["action?", "first?", "second?"],
         usage: "[deactivate <member-id> | admin grant|revoke <member-id>]",
         complete: [["deactivate", "admin"]],
+      },
+      "org invites": {
+        summary: "List this org's invites, invite a GitHub user, or revoke a pending invite (an org admin's)",
+        json: true,
+        pos: ["action?", "arg?"],
+        usage: "[create <github-username> [--role member|admin] | revoke <invite-id>]",
+        complete: [["create", "revoke"]],
+        flags: [{ name: "--role", takesValue: true, valueName: "role", summary: "The role the invite grants: member (default) or admin" }],
+        example: "eris org invites create octocat --role member",
       },
       "org connect-linear": {
         summary: "Connect this org's Linear workspace through the browser, then wait until it reads connected (an org admin's)",
@@ -357,6 +366,9 @@ function basePlugin(opts: YakPluginOptions) {
   eris org members                         {members: [{memberId, name, email, role, status, seats}]}
   eris org members deactivate <id>         {memberId, status}
   eris org members admin grant|revoke <id> {memberId, role, roleSource}
+  eris org invites                         {invites: [{id, githubUserId, githubLogin, role, status, invitedByMemberId, createdAt, expiresAt, decidedAt}]}
+  eris org invites create <user>           the invite, as listed
+  eris org invites revoke <invite-id>      the invite, status revoked
   eris org connect-linear                  the org's body from GET /v1/org/me once Linear reads connected
                                             ({orgId, memberId, role, linear: {status}, ...})
   eris org github                          {installation: {installation_id, bound_at} | null, app: {id, slug, install_url} | null}
