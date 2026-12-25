@@ -181,6 +181,6 @@ drops the URL's path prefix.
 
 0: the server answered a 2xx that matches the contract. 2: a value eris rejects, nothing sent (`demeter-usage`).
 1: a command line the shared parser rejects, nothing sent (an unknown flag, an extra argument, a flag with no
-value, or `--output` on `attach`). 3: refused or failed, with nothing on stdout, except that a failed `connectors test` still prints its checks. Each slug is in [ERRORS.md](ERRORS.md).
+value, or `--output` on `attach`). 3: refused or failed, with no payload on stdout, except that a failed `connectors test` still prints its checks. Each slug is in [ERRORS.md](ERRORS.md).
 No call is retried and no redirect is followed. `--output json` prints the reply on every verb but `attach`, as the fields eris knows: a field a newer server
 adds is dropped, except inside a trigger's spec.

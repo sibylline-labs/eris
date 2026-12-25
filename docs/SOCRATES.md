@@ -231,7 +231,7 @@ eris socrates settings team --clear [--project <name>]
 - `0` — succeeded (including an ambiguous Linear reference in settings, which prints a `WARN` listing
   candidates on stderr).
 - `1` — refused input, local validation failure, secret detected, endpoint refusal, or transport
-  failure, rendered as a single failure block on stderr with nothing on stdout.
+  failure, rendered as a single failure block on stderr with no payload on stdout.
 - `3` — not signed in (`eris-login-required`).
 
 Every `socrates-*` slug is documented in [ERRORS.md](ERRORS.md).
