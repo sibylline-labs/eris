@@ -27,7 +27,7 @@ import {
   putOrgSettings,
   succeed,
 } from "eris/gates-contract";
-import { CliExit, readArgs, renderFailureBlock, type VerbContext } from "../../src/cli/plugin";
+import { CliExit, readArgs, renderFailureBlock, shownWord, type VerbContext } from "../../src/cli/plugin";
 import { type ApprovalFailure, obtainGatesApproval } from "./approval";
 import plugin from "./index";
 import { type PullDeps, resolveOrg } from "./pull";
@@ -128,7 +128,7 @@ function shown(s: GatesSettings, key: Key): string {
 
 /** `settings` with `key` set to the text `value`, decoded through the contract's Schema: the new settings, or the usage failure. */
 export function applySetting(settings: GatesSettings, key: string, value: string): Outcome<GatesSettings> {
-  if (!(KEYS as readonly string[]).includes(key)) return fail(usage(`doctrine settings: '${key.slice(0, 40)}' is not a setting; keys: ${KEYS.join(", ")}`));
+  if (!(KEYS as readonly string[]).includes(key)) return fail(usage(`doctrine settings: '${shownWord(key)}' is not a setting; keys: ${KEYS.join(", ")}`));
   const next: Record<string, unknown> = { ...settings, ci: { ...settings.ci } };
   const ci = next.ci as Record<string, unknown>;
   const clear = value === "unset";
@@ -242,7 +242,7 @@ export async function runSettings(args: string[], ctx: VerbContext, deps: PullDe
     else for (const k of KEYS) ctx.stdout.write(`${k}\t${shown(live.value.settings, k)}\n`);
     return 0;
   }
-  if (action !== "set") stop(ctx, usage(`doctrine settings: unknown action '${action.slice(0, 40)}'`));
+  if (action !== "set") stop(ctx, usage(`doctrine settings: unknown action '${shownWord(action)}'`));
   if (key === undefined || value === undefined) stop(ctx, usage("doctrine settings set: needs <key> and <value>"));
   const done = await setSetting(
     ctx,

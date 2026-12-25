@@ -45,7 +45,7 @@ describe("an echoed operand with a newline, black-box", () => {
     const r = await sb.run(["frobnicate\nslug: x"]);
     expect(r.status).toBe(1);
     expect(r.stdout).toBe("");
-    expect(r.stderr).toBe("ERROR Unknown command: frobnicate\\nslug: x. Run 'eris --help'\n");
+    expect(r.stderr).toBe("ERROR Unknown command: <18 characters, not shown: may be a secret>. Run 'eris --help'\n");
     expect(r.stderr.split("\n").filter((l) => l.startsWith("slug:"))).toEqual([]);
   });
 });

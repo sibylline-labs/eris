@@ -11,6 +11,7 @@
 
 import { readFileSync, realpathSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { shownWord } from "../../src/cli/plugin";
 import { block, stop, usage } from "./failure";
 import type { LoopTree } from "./index";
 import { BODY_MAX_BYTES } from "./names";
@@ -34,7 +35,7 @@ export function readLoopBody(tree: LoopTree, slug: string): string {
     stop(
       block(
         "loop-unknown",
-        `the org's policy (${tree.org}, bundle ${tree.bundleSha}) has no loop ${JSON.stringify(slug)}; it carries: ${known}`,
+        `the org's policy (${tree.org}, bundle ${tree.bundleSha}) has no loop ${JSON.stringify(shownWord(slug))}; it carries: ${known}`,
         "Name one of the org's loops ('eris loop list'), or author the loop in the org's Gates settings, then run 'eris doctrine pull' and re-run.",
         2,
       ),

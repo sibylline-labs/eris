@@ -286,6 +286,11 @@ Grammar, stated exactly because consumers line-prefix-parse it:
   installed.
 - No secret value ever appears in the block. Messages name the slot or path
   being resolved, never its contents.
+- A refused word of the command line may be a value pasted without its quotes, so
+  a refusal shows it only when it is a plain word, such as a mistyped command or
+  flag. Any other word reads `<40 characters, not shown: may be a secret>`, and
+  the parser adds where it sits: `(argument 4, after --reason: quote a value that
+  holds spaces)`.
 
 **Match on the `slug:` line**, not on the `ERROR` message: messages are prose
 and may be reworded, slugs may not.

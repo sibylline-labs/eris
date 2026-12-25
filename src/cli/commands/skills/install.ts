@@ -16,7 +16,7 @@ import type { VerbHandler } from "../../../main";
 import { checkoutRoot } from "../../../runtime/home";
 import { checkTargets, InstallError, installSkill, OccupiedError, publishedSkills, type PublishedSkill, type SkillInstall } from "../../../runtime/skills";
 import { CliExit, readVerbArgs } from "../../args";
-import { sanitizeDisplay } from "../../output";
+import { sanitizeDisplay, shownWord } from "../../output";
 
 const USAGE = `Usage: eris skills install [<skill>...]
 
@@ -62,7 +62,7 @@ export const runSkillsInstall: VerbHandler = async (args, ctx) => {
   if (published.size === 0) fail("skills-unknown", "this build publishes no skills", "reinstall eris: a complete build carries its skills/ directory");
   const unknown = names.filter((n) => !published.has(n));
   if (unknown.length > 0) {
-    fail("skills-unknown", `no published skill named ${unknown.map((n) => `'${sanitizeDisplay(n)}'`).join(", ")}`, `published skills: ${available}\neris skills install <skill>    install one by name, or name none to install all`);
+    fail("skills-unknown", `no published skill named ${unknown.map((n) => `'${shownWord(n)}'`).join(", ")}`, `published skills: ${available}\neris skills install <skill>    install one by name, or name none to install all`);
   }
   const skills: PublishedSkill[] = names.map((n) => published.get(n)!);
 

@@ -29,7 +29,7 @@
  */
 
 import { renderFailureBlock } from "../../ts/lib/eris-fail";
-import { type OutputFormat, sanitizeDisplay } from "./output";
+import { type OutputFormat, sanitizeDisplay, shownWord } from "./output";
 import { type Flag, type FlagName, REGISTRY, type Row, subsOf, VERBS, type VerbPath } from "./registry";
 
 /** A verb stops early by throwing this after writing its diagnostic (re-exported
@@ -106,7 +106,7 @@ function namesUnknownCommand(argv: readonly string[], rows: Readonly<Record<stri
 }
 
 function formatError(got: string, home: string): GlobalFlagError {
-  const what = `--output takes 'text' or 'json'${got !== "" ? ` (got '${sanitizeDisplay(got)}')` : ""}`;
+  const what = `--output takes 'text' or 'json'${got !== "" ? ` (got '${shownWord(got)}')` : ""}`;
   return new GlobalFlagError(
     renderFailureBlock(
       {
@@ -223,12 +223,15 @@ export type SubOf<G extends VerbPath> = {
   [K in VerbPath]: K extends `${G} ${infer S}` ? (S extends `${string} ${string}` ? never : S) : never;
 }[VerbPath];
 
+/** Why an argv was refused. `token` and `next` are the words as typed and may be
+ *  a pasted secret: print `argErrorWhat`, or `shownWord` of them, never the word.
+ *  `at` is the word's index in the argv, `after` the value flag last seen before it. */
 export type ArgError =
-  | { readonly kind: "unknown-flag"; readonly token: string }
+  | { readonly kind: "unknown-flag"; readonly token: string; readonly at?: number }
   | { readonly kind: "missing-value"; readonly flag: string; readonly next: string | undefined; readonly inline: boolean }
   | { readonly kind: "unexpected-value"; readonly flag: string }
   | { readonly kind: "repeated-flag"; readonly flag: string }
-  | { readonly kind: "unexpected-arg"; readonly token: string };
+  | { readonly kind: "unexpected-arg"; readonly token: string; readonly at?: number; readonly after?: string };
 
 export type Parsed<P extends VerbPath> = { readonly kind: "help" } | ({ readonly kind: "ok" } & VerbArgs<P>) | { readonly kind: "error"; readonly error: ArgError };
 
@@ -280,8 +283,9 @@ export function parseRow(row: Row, argv: readonly string[]): Parsed<VerbPath> {
   const pos: string[] = [];
   const max = maxOperands(row);
   const fail = (error: ArgError): Parsed<VerbPath> => ({ kind: "error", error });
-  const operand = (a: string): Parsed<VerbPath> | null => {
-    if (pos.length >= max) return fail({ kind: "unexpected-arg", token: a });
+  let after: string | undefined;
+  const operand = (a: string, at: number): Parsed<VerbPath> | null => {
+    if (pos.length >= max) return fail({ kind: "unexpected-arg", token: a, at, ...(after !== undefined ? { after } : {}) });
     pos.push(a);
     return null;
   };
@@ -312,16 +316,17 @@ export function parseRow(row: Row, argv: readonly string[]): Parsed<VerbPath> {
       continue;
     }
     if (!a.startsWith("-") || isDashOperand(a)) {
-      const refused = operand(a);
+      const refused = operand(a, i);
       if (refused !== null) return refused;
       continue;
     }
-    if (flag === undefined) return fail({ kind: "unknown-flag", token: a });
+    if (flag === undefined) return fail({ kind: "unknown-flag", token: a, at: i });
     if (!flag.takesValue) {
       if (eq !== -1) return fail({ kind: "unexpected-value", flag: flag.name });
       values[flag.name] = true;
       continue;
     }
+    after = flag.name;
     if (flag.deferredValue === true && eq === -1) {
       if (pending !== null) return fail({ kind: "missing-value", flag: pending.name, next: a, inline: false });
       pending = flag;
@@ -345,8 +350,9 @@ export function parseRow(row: Row, argv: readonly string[]): Parsed<VerbPath> {
   }
   if (pending !== null) return fail({ kind: "missing-value", flag: pending.name, next: end !== -1 ? "--" : undefined, inline: false });
   if (end !== -1) {
-    for (const a of argv.slice(end + 1)) {
-      const refused = operand(a);
+    after = undefined;
+    for (let i = end + 1; i < argv.length; i++) {
+      const refused = operand(argv[i]!, i);
       if (refused !== null) return refused;
     }
   }
@@ -355,12 +361,20 @@ export function parseRow(row: Row, argv: readonly string[]): Parsed<VerbPath> {
 
 // --- the words of a refusal and of help --------------------------------------------------
 
-/** A value echoed into a diagnostic, on one line: C0 controls and DEL removed,
- *  a newline shown as `\n` (a failure block is parsed line by line). */
-const shown = (s: string): string => s.replace(/\n/g, "\\n").replace(/[\x00-\x08\x0b-\x1f\x7f]/g, "");
-
 /** An unknown flag by its name: in `--flag=value` the value may be a secret, so it is never echoed. */
-const shownFlag = (token: string): string => shown(token.split("=", 1)[0]!);
+const shownFlag = (token: string): string => shownWord(token.split("=", 1)[0]!);
+
+/** Where a refused word sits, when its text (`typed`) was withheld (`shown`): enough to find it on the command line. */
+function whereWithheld(typed: string, shown: string, at: number | undefined, after?: string): string {
+  if (at === undefined || shown === sanitizeDisplay(typed)) return "";
+  return ` (argument ${at + 1}${after !== undefined ? `, after ${after}: quote a value that holds spaces` : ""})`;
+}
+
+/** The refused word, quoted, and where it sits when its text is withheld. */
+function shownToken(e: Extract<ArgError, { readonly token: string }>): string {
+  if (e.kind === "unexpected-arg") return `'${shownWord(e.token)}'${whereWithheld(e.token, shownWord(e.token), e.at, e.after)}`;
+  return `'${shownFlag(e.token)}'${whereWithheld(e.token.split("=", 1)[0]!, shownFlag(e.token), e.at)}`;
+}
 
 function operandWords(row: Row): string {
   return (row.pos ?? [])
@@ -382,9 +396,9 @@ export function usageLine(path: string, row: Row = rowOf(path)): string {
 export function argErrorWhat(e: ArgError): string {
   switch (e.kind) {
     case "unknown-flag":
-      return `unknown flag '${shownFlag(e.token)}'`;
+      return `unknown flag ${shownToken(e)}`;
     case "unexpected-arg":
-      return `unexpected argument '${shown(e.token)}'`;
+      return `unexpected argument ${shownToken(e)}`;
     case "unexpected-value":
       return `${e.flag} takes no value`;
     case "repeated-flag":
@@ -393,7 +407,7 @@ export function argErrorWhat(e: ArgError): string {
       return `${e.flag} requires a value — ${
         e.next === undefined || e.next === "" || e.next === "--"
           ? "no value follows it"
-          : `the next argument is '${shown(e.next)}', which is itself a flag — not a value`
+          : `the next argument is '${shownWord(e.next)}', which is itself a flag — not a value`
       }`;
   }
 }
@@ -414,10 +428,10 @@ export function argErrorText(path: string, e: ArgError, home: string, row: Row =
         home,
       );
     case "unknown-flag":
-      return `ERROR Unknown flag '${shownFlag(e.token)}' (usage: ${usage})\n`;
+      return `ERROR Unknown flag ${shownToken(e)} (usage: ${usage})\n`;
     case "unexpected-arg": {
       const hint = row.extraHint;
-      return `ERROR Unexpected arg '${shown(e.token)}'${hint !== undefined ? ` — ${hint}` : ""} (usage: ${usage})\n`;
+      return `ERROR Unexpected arg ${shownToken(e)}${hint !== undefined ? ` — ${hint}` : ""} (usage: ${usage})\n`;
     }
     case "unexpected-value":
     case "repeated-flag":
@@ -584,7 +598,9 @@ export type GroupArgs<G extends VerbPath> =
 /**
  * A group dispatcher's first word: none (`bare`), `-h`/`--help` (`help`), one
  * of the group's subs from the registry, or anything else (`unknown`, refused
- * by the dispatcher in its own words). A leading `--` is skipped: a sub name
+ * by the dispatcher in its own words). The refused word arrives as `shownWord`
+ * gives it, so a dispatcher may print it: a mistyped sub as typed, anything
+ * that may be a secret by its length. A leading `--` is skipped: a sub name
  * never starts with a dash.
  */
 export function groupArgs<G extends VerbPath>(group: G, argv: readonly string[]): GroupArgs<G> {
@@ -598,5 +614,5 @@ export function groupArgsIn(reg: Readonly<Record<string, Row>>, group: string, a
   if (first === undefined || first === "") return { kind: "bare" };
   if (isHelpToken(first)) return { kind: "help" };
   if (subsOf(group, reg).includes(first)) return { kind: "sub", sub: first, rest: words.slice(1) };
-  return { kind: "unknown", sub: first };
+  return { kind: "unknown", sub: shownWord(first) };
 }

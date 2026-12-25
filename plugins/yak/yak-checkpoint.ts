@@ -18,7 +18,7 @@
  *   - Every failure is the failure block on stderr, nothing on stdout, exit 1.
  */
 
-import { readArgs, type VerbContext } from "../../src/cli/plugin";
+import { readArgs, shownWord, type VerbContext } from "../../src/cli/plugin";
 import * as Schema from "effect/Schema";
 import { emitJson, fail, home, request, resolveEndpoint, type AdminDeps, type Failure } from "./yak-admin";
 import { Checkpoint, oneLine, REPORT_ID, reportNotFound } from "./yak-reports";
@@ -81,7 +81,7 @@ export async function runCheckpoint(args: string[], ctx: VerbContext, deps: Admi
   if (id === undefined || id === "") return fail(ctx, invalid("eris yak checkpoint takes a vendor report id"));
   const body = checkpointBody(p.flags);
   if ("slug" in body) return fail(ctx, body);
-  if (!REPORT_ID.test(id)) return fail(ctx, reportNotFound(`'${oneLine(id).slice(0, 80)}' is not a vendor report id; nothing was sent`));
+  if (!REPORT_ID.test(id)) return fail(ctx, reportNotFound(`'${shownWord(id)}' is not a vendor report id; nothing was sent`));
   const ep = await resolveEndpoint(ctx.env, home(ctx, deps), deps.cwd ?? process.cwd());
   if (!ep.ok) return fail(ctx, ep.failure);
   const got = await request(ep.value, "POST", `/v1/yaks/vendor-reports/${encodeURIComponent(id)}/checkpoints`, Recorded, deps, body, refusal);

@@ -16,6 +16,14 @@ export type OutputFormat = "text" | "json";
  *  the machine-parsed failure block. */
 export declare function sanitizeDisplay(s: string): string;
 /**
+ * A word of the command line as a refusal may repeat it. A value pasted without
+ * its quotes arrives as an operand or a command name, before any secret scan
+ * has run, so a word is shown only when it is plain (a mistyped command or
+ * flag) or at most two characters long. Any other word is named by its length;
+ * a plain flag name keeps its name and loses only its value.
+ */
+export declare function shownWord(raw: string): string;
+/**
  * The surfaces with a machine rendering: a group maps to `true` (every sub)
  * or to the subs that qualify. Derived from the registry's `json` rows;
  * `unsupportedJsonBlock` is its only reader.

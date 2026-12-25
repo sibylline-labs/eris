@@ -17,7 +17,7 @@
  */
 
 import { scanStrings } from "eris/outbound-scan";
-import { readArgs, type VerbContext } from "../../src/cli/plugin";
+import { readArgs, shownWord, type VerbContext } from "../../src/cli/plugin";
 import { fail, postSocrates, printable, printableMarkdown, type SocratesDeps, socratesEndpoint } from "./client";
 import { decode } from "./decode";
 import plugin from "./index";
@@ -54,7 +54,7 @@ export async function runEvidence(args: string[], ctx: VerbContext, deps: Socrat
   if (asked === undefined) fail(ctx, "socrates-flag-required", "missing <fragment-id>", ID_FIX);
   const parsed = decode(SocratesEvidenceGetRequest, { fragment_id: asked });
   // A bare dot segment survives percent-encoding, and fetch resolves it to another route.
-  if (!parsed.ok || asked === "." || asked === "..") fail(ctx, "socrates-flag-required", `not a fragment id: '${printable(asked)}'`, ID_FIX);
+  if (!parsed.ok || asked === "." || asked === "..") fail(ctx, "socrates-flag-required", `not a fragment id: '${shownWord(asked)}'`, ID_FIX);
   const leaked = scanStrings(parsed.value);
   if (leaked.length > 0) fail(ctx, "socrates-secret-detected", `a secret was found in <fragment-id> (${leaked.map((h) => h.rule).join(", ")}); nothing was sent`, "pass the fragment's id; this check cannot be overridden");
 

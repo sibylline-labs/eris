@@ -19,6 +19,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import * as Schema from "effect/Schema";
 import { decodeResult } from "eris/gates-contract";
+import { shownWord } from "../../src/cli/plugin";
 import { childDetail, childEnv, type Run, runChild, which } from "./deps";
 import { block, launchFailed, stop, usage } from "./failure";
 import { ISSUE_RE, loopOf } from "./names";
@@ -118,7 +119,7 @@ export function sessionNotFound(ref: string, home: string, runtimes: ReadonlyArr
   return stop(
     block(
       "loop-session-not-found",
-      `no background session ${JSON.stringify(ref)} ${where}`,
+      `no background session ${JSON.stringify(ISSUE_RE.test(ref.trim()) ? ref : shownWord(ref))} ${where}`,
       "Pass a session id, its exact name or the issue key of a loop session ('claude agents' lists them).",
       2,
     ),

@@ -44,7 +44,7 @@ import {
   succeed,
 } from "eris/gates-contract";
 import { scanStrings } from "eris/outbound-scan";
-import { CliExit, readArgs, renderFailureBlock, runCommand, type VerbContext } from "../../src/cli/plugin";
+import { CliExit, readArgs, renderFailureBlock, runCommand, shownWord, type VerbContext } from "../../src/cli/plugin";
 import plugin from "./index";
 import { inDoctrineStore } from "./org-tree";
 import { type PullDeps, resolveOrg } from "./pull";
@@ -271,7 +271,7 @@ export async function setDoctrine(ctx: VerbContext, deps: PullDeps, input: SetIn
   if (to === undefined) {
     return fail({
       slug: "doctrine-posture-unknown",
-      what: `${input.file}: no ## ${input.posture} posture (${read.postures.map((p) => p.slug).join(", ") || "none"})`,
+      what: `${input.file}: no ## ${shownWord(input.posture)} posture (${read.postures.map((p) => p.slug).join(", ") || "none"})`,
       fix: "Pass one of the posture slugs in the doctrine file ('eris doctrine check' lists them).",
       docs: "docs/ERRORS.md#doctrine-posture-unknown",
       exit: 3,

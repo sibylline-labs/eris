@@ -46,7 +46,7 @@
  */
 
 import { homedir } from "node:os";
-import { CliExit, exitForSlug, groupArgs, readArgs, renderFailureBlock, resolveOrgBearer, type VerbContext, httpAnswer, jsonOf } from "../../src/cli/gateway";
+import { CliExit, exitForSlug, groupArgs, readArgs, renderFailureBlock, resolveOrgBearer, shownWord, type VerbContext, httpAnswer, jsonOf } from "../../src/cli/gateway";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import { HeraSchema } from "@sibylline-labs/hera/schema";
@@ -517,7 +517,7 @@ async function runDeactivate(id: string | undefined, ctx: VerbContext, deps: Org
     return fail(ctx, { slug: "org-member-id-missing", what: "eris org members deactivate was given no member id", fix: "eris org members deactivate <member-id>   (the ids: eris org members)" });
   }
   if (!MEMBER_ID.test(id)) {
-    return fail(ctx, { slug: "org-member-not-found", what: `'${id}' is not a member id (a member id is a 26-character ULID); nothing was sent`, fix: "list the ids: eris org members" });
+    return fail(ctx, { slug: "org-member-not-found", what: `'${shownWord(id)}' is not a member id (a member id is a 26-character ULID); nothing was sent`, fix: "list the ids: eris org members" });
   }
   const got = await request("POST", `/v1/org/members/${id}/deactivate`, Deactivated, ctx, deps);
   if (!got.ok) return fail(ctx, got.failure);
@@ -531,13 +531,13 @@ async function runDeactivate(id: string | undefined, ctx: VerbContext, deps: Org
 
 async function runAdmin(op: string | undefined, id: string | undefined, ctx: VerbContext, deps: OrgDeps): Promise<number> {
   if (op !== "grant" && op !== "revoke") {
-    return fail(ctx, { slug: "org-admin-action-invalid", what: `eris org members admin was given ${op === undefined ? "no action" : `'${plain(op)}'`}`, fix: "eris org members admin grant <member-id>   or   eris org members admin revoke <member-id>" });
+    return fail(ctx, { slug: "org-admin-action-invalid", what: `eris org members admin was given ${op === undefined ? "no action" : `'${shownWord(op)}'`}`, fix: "eris org members admin grant <member-id>   or   eris org members admin revoke <member-id>" });
   }
   if (id === undefined || id === "") {
     return fail(ctx, { slug: "org-member-id-missing", what: `eris org members admin ${op} was given no member id`, fix: `eris org members admin ${op} <member-id>   (the ids: eris org members)` });
   }
   if (!MEMBER_ID.test(id)) {
-    return fail(ctx, { slug: "org-member-not-found", what: `'${plain(id)}' is not a member id (a member id is a 26-character ULID); nothing was sent`, fix: "list the ids: eris org members" });
+    return fail(ctx, { slug: "org-member-not-found", what: `'${shownWord(id)}' is not a member id (a member id is a 26-character ULID); nothing was sent`, fix: "list the ids: eris org members" });
   }
   const got = await request(op === "grant" ? "POST" : "DELETE", `/v1/org/members/${id}/admin`, AdminGrant, ctx, deps, { action: op === "grant" ? "grant admin" : "revoke admin" });
   if (!got.ok) return fail(ctx, got.failure);
@@ -578,7 +578,7 @@ async function runInvites(action: string | undefined, arg: string | undefined, r
     }
     const login = arg.startsWith("@") ? arg.slice(1) : arg;
     if (!GITHUB_LOGIN.test(login)) {
-      return fail(ctx, { slug: "org-github-username-invalid", what: `'${plain(arg)}' is not a GitHub username; nothing was sent`, fix: "eris org invites create <github-username> [--role member|admin]" });
+      return fail(ctx, { slug: "org-github-username-invalid", what: `'${shownWord(arg)}' is not a GitHub username; nothing was sent`, fix: "eris org invites create <github-username> [--role member|admin]" });
     }
     if (role !== undefined && role !== "member" && role !== "admin") {
       return fail(ctx, { slug: "org-invite-action-invalid", what: `--role was given '${plain(role)}'; nothing was sent`, fix: "--role member   or   --role admin" });
@@ -597,7 +597,7 @@ async function runInvites(action: string | undefined, arg: string | undefined, r
       return fail(ctx, { slug: "org-invite-id-missing", what: "eris org invites revoke was given no invite id", fix: "eris org invites revoke <invite-id>   (the ids: eris org invites)" });
     }
     if (!INVITE_ID.test(arg)) {
-      return fail(ctx, { slug: "org-invite-not-found", what: `'${plain(arg)}' is not an invite id (an invite id is a 26-character ULID); nothing was sent`, fix: "list the ids: eris org invites" });
+      return fail(ctx, { slug: "org-invite-not-found", what: `'${shownWord(arg)}' is not an invite id (an invite id is a 26-character ULID); nothing was sent`, fix: "list the ids: eris org invites" });
     }
     const got = await request("DELETE", `/v1/org/invites/${arg}`, Invite, ctx, deps, { action: "revoke an invite" });
     if (!got.ok) return fail(ctx, got.failure);
@@ -608,7 +608,7 @@ async function runInvites(action: string | undefined, arg: string | undefined, r
     ctx.stdout.write(`revoked ${got.value.id}\n`);
     return 0;
   }
-  return fail(ctx, { slug: "org-invite-action-invalid", what: `eris org invites was given '${plain(action)}'`, fix: "eris org invites   |   eris org invites create <github-username> [--role member|admin]   |   eris org invites revoke <invite-id>" });
+  return fail(ctx, { slug: "org-invite-action-invalid", what: `eris org invites was given '${shownWord(action)}'`, fix: "eris org invites   |   eris org invites create <github-username> [--role member|admin]   |   eris org invites revoke <invite-id>" });
 }
 
 async function runDelete(confirm: string | undefined, exportOnly: boolean, ctx: VerbContext, deps: OrgDeps): Promise<number> {
@@ -867,13 +867,13 @@ async function runWebhooks(source: string | undefined, action: string | undefine
   if (source !== "logfire" && source !== "executor") {
     return unknown(
       ctx,
-      `webhooks${source === undefined ? "" : ` ${source}`}`,
+      `webhooks${source === undefined ? "" : ` ${shownWord(source)}`}`,
       "webhooks logfire [revoke], webhooks executor [rotate|revoke|delivery]",
     );
   }
   if (source === "executor") {
     if (action !== undefined && action !== "rotate" && action !== "revoke" && action !== "delivery") {
-      return unknown(ctx, `webhooks executor ${action}`, "webhooks executor, webhooks executor rotate, webhooks executor revoke, webhooks executor delivery");
+      return unknown(ctx, `webhooks executor ${shownWord(action)}`, "webhooks executor, webhooks executor rotate, webhooks executor revoke, webhooks executor delivery");
     }
     if (action === "delivery") {
       const got = await request("GET", "/v1/org/webhooks/executor/delivery", WebhookDelivery, ctx, deps, { action: "read the Executor webhook delivery status" });
@@ -921,7 +921,7 @@ async function runWebhooks(source: string | undefined, action: string | undefine
     }
     return 0;
   }
-  if (action !== undefined && action !== "revoke") return unknown(ctx, `webhooks logfire ${action}`, "webhooks logfire, webhooks logfire revoke");
+  if (action !== undefined && action !== "revoke") return unknown(ctx, `webhooks logfire ${shownWord(action)}`, "webhooks logfire, webhooks logfire revoke");
   const revoke = action === "revoke";
   const got = revoke
     ? await request("POST", "/v1/org/webhooks/logfire/revoke", LogfireUrl, ctx, deps, { action: "revoke the Logfire webhook URL" })
@@ -1141,6 +1141,6 @@ export async function runOrg(args: string[], ctx: VerbContext, deps: OrgDeps = {
   const [action, first, second] = a.pos;
   if (action === undefined) return runList(ctx, deps);
   if (action === "admin") return runAdmin(first, second, ctx, deps);
-  if (action !== "deactivate") return unknown(ctx, `members ${action}`, "members, members deactivate <member-id>, members admin grant|revoke <member-id>");
+  if (action !== "deactivate") return unknown(ctx, `members ${shownWord(action)}`, "members, members deactivate <member-id>, members admin grant|revoke <member-id>");
   return runDeactivate(first, ctx, deps);
 }

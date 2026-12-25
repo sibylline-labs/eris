@@ -183,6 +183,7 @@ describe("the package's exports", () => {
       "scanStrings",
       "secretRules",
       "selectOrgConfig",
+      "shownWord",
       "signalTree",
       "surfaceHandler",
       "tokenOrg",
