@@ -112,6 +112,13 @@ function basePlugin(opts: YakPluginOptions) {
         ],
         example: "eris yak clusters --days 7 --min-sightings 6",
       },
+      "yak metrics": {
+        summary: "This org's daily yak intake over a window, by verb, with totals by delivery state",
+        json: true,
+        usage: "[--days 7|30|90]",
+        flags: [{ name: "--days", takesValue: true, valueName: "7|30|90", summary: "The window to count over, in days (30 by default)" }],
+        example: "eris yak metrics --days 7",
+      },
       "yak show": {
         summary: "One yak cluster, or one observation, in full",
         json: true,
@@ -210,7 +217,12 @@ function basePlugin(opts: YakPluginOptions) {
         json: true,
         example: "eris org disconnect-github",
       },
-      "org billing": { summary: "Print a Stripe Checkout or Billing Portal URL for this org (checkout, portal)" },
+      "org billing": { summary: "Print a Stripe Checkout or Billing Portal URL for this org, or read its inference spend (checkout, portal, inference)" },
+      "org billing inference": {
+        summary: "This UTC month's inference spend and remaining credit for this org (any member's)",
+        json: true,
+        example: "eris org billing inference",
+      },
       "org billing checkout": {
         summary: "Print a Stripe Checkout URL for this org's subscription; pay on Stripe's page (an org admin's)",
         json: true,
@@ -351,6 +363,8 @@ function basePlugin(opts: YakPluginOptions) {
   eris org connect-github --account <org>  the same body, once bound
   eris org disconnect-github               the same body, installation null
   eris org billing checkout|portal         {url}
+  eris org billing inference               {inference: {period, spendMicroUsd, creditCents} | null}
+  eris yak metrics                         {days, series: [{day, issue, suggest, fatal}], totals: {received, filed, pending, failed}}
   eris org webhooks logfire [revoke]       {url, path, generation, last_delivery} (url is the webhook address; last_delivery {at, status} | null, read only)
   eris org webhooks executor [rotate|revoke|delivery]
                                            {url, path, secret, generation, secretGeneration, last_delivery?} (delivery prints {last})

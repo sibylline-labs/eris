@@ -27,6 +27,7 @@ eris yak config set  --team <id|key|name> [--project <id|name|none>] [--state <i
                      [--auto-route-projects <true|false>] [--component-label-group <id|name|none>]
 eris yak reports
 eris yak clusters    [--days 7|30] [--limit <1..50>] [--min-sightings <n>]
+eris yak metrics     [--days 7|30|90]
 eris yak show        <cluster-or-observation-id>
 eris yak retry       <observation-id>
 eris yak checkpoint  <vendor-report-id> --stage <stage> --note <text> [--release <v>] [--command <cmd>] [--reason <text>]
@@ -311,6 +312,12 @@ admin may ([`org-admin-required`](ERRORS.md#org-admin-required)); a platform wit
 [`org-billing-unavailable`](ERRORS.md#org-billing-unavailable). The printed URL must be an `https`
 page on `stripe.com`, else nothing is printed. Each run opens a new session. `--output json` prints the
 server's body, `{url}`.
+
+`eris org billing inference` reads `GET /v1/org/billing/inference`: this UTC month's inference spend and the
+remaining metered credit, `<period>\t<spend USD>\t<credit USD|->` (`-` when Stripe could not be read). Any member may
+read it. An org with no Stripe customer prints `no inference spend`; `--output json` is `{inference: {period,
+spendMicroUsd, creditCents} | null}`. The route exists only while billing is on, so a platform with billing off
+answers [`org-billing-unavailable`](ERRORS.md#org-billing-unavailable).
 
 ### `eris org webhooks logfire`: the Logfire alert webhook URL
 
@@ -786,6 +793,12 @@ every sighting the cluster has had, and the issue column is the Linear issue new
 none). `--output json` is `{days, clusters: [{id, kind, summary, recent_count, total_count, last_seen,
 issue_identifier, recent_by_status: {filed, pending, failed}}]}`, bare, with any key this eris does not
 know dropped.
+
+`eris yak metrics` reads `GET /v1/yaks/metrics?days=` with the same bearer: the org's daily intake, one row
+per UTC day (today last, zero-filled) split by verb (`issue`, `suggest`, `fatal`), then one stderr line with the
+window's totals by delivery state (`received`, `filed`, `pending`, `failed`). `--days` is `7`, `30` or `90`
+(default `30`) and is refused before any request otherwise ([`yak-clusters-invalid`](ERRORS.md#yak-clusters-invalid)).
+`--output json` is `{days, series: [{day, issue, suggest, fatal}], totals: {received, filed, pending, failed}}`.
 
 `eris yak show <id>` reads `GET /v1/yaks/clusters/:id`, and when that is `404` reads `GET
 /v1/yaks/observations/:id?detail=1`. An observation's `data` is `null` once the server's retention strip has

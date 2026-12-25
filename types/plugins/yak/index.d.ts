@@ -222,6 +222,18 @@ export declare function yakPlugin(opts?: YakPluginOptions): import("../../src/sd
         }];
         readonly example: "eris yak clusters --days 7 --min-sightings 6";
     };
+    readonly "yak metrics": {
+        readonly summary: "This org's daily yak intake over a window, by verb, with totals by delivery state";
+        readonly json: true;
+        readonly usage: "[--days 7|30|90]";
+        readonly flags: readonly [{
+            readonly name: "--days";
+            readonly takesValue: true;
+            readonly valueName: "7|30|90";
+            readonly summary: "The window to count over, in days (30 by default)";
+        }];
+        readonly example: "eris yak metrics --days 7";
+    };
     readonly "yak show": {
         readonly summary: "One yak cluster, or one observation, in full";
         readonly json: true;
@@ -403,7 +415,12 @@ export declare function yakPlugin(opts?: YakPluginOptions): import("../../src/sd
         readonly example: "eris org disconnect-github";
     };
     readonly "org billing": {
-        readonly summary: "Print a Stripe Checkout or Billing Portal URL for this org (checkout, portal)";
+        readonly summary: "Print a Stripe Checkout or Billing Portal URL for this org, or read its inference spend (checkout, portal, inference)";
+    };
+    readonly "org billing inference": {
+        readonly summary: "This UTC month's inference spend and remaining credit for this org (any member's)";
+        readonly json: true;
+        readonly example: "eris org billing inference";
     };
     readonly "org billing checkout": {
         readonly summary: "Print a Stripe Checkout URL for this org's subscription; pay on Stripe's page (an org admin's)";
@@ -745,6 +762,18 @@ declare const _default: import("../../src/sdk").ErisPlugin<{
         }];
         readonly example: "eris yak clusters --days 7 --min-sightings 6";
     };
+    readonly "yak metrics": {
+        readonly summary: "This org's daily yak intake over a window, by verb, with totals by delivery state";
+        readonly json: true;
+        readonly usage: "[--days 7|30|90]";
+        readonly flags: readonly [{
+            readonly name: "--days";
+            readonly takesValue: true;
+            readonly valueName: "7|30|90";
+            readonly summary: "The window to count over, in days (30 by default)";
+        }];
+        readonly example: "eris yak metrics --days 7";
+    };
     readonly "yak show": {
         readonly summary: "One yak cluster, or one observation, in full";
         readonly json: true;
@@ -926,7 +955,12 @@ declare const _default: import("../../src/sdk").ErisPlugin<{
         readonly example: "eris org disconnect-github";
     };
     readonly "org billing": {
-        readonly summary: "Print a Stripe Checkout or Billing Portal URL for this org (checkout, portal)";
+        readonly summary: "Print a Stripe Checkout or Billing Portal URL for this org, or read its inference spend (checkout, portal, inference)";
+    };
+    readonly "org billing inference": {
+        readonly summary: "This UTC month's inference spend and remaining credit for this org (any member's)";
+        readonly json: true;
+        readonly example: "eris org billing inference";
     };
     readonly "org billing checkout": {
         readonly summary: "Print a Stripe Checkout URL for this org's subscription; pay on Stripe's page (an org admin's)";
