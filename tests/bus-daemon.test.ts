@@ -2528,6 +2528,63 @@ describe("channel bindings and the Claude wake bridge", () => {
     expect(logs.lines("bus.channel_pruned").map((l) => l.session)).toEqual([ONEOFF]);
   });
 
+  // admits: integration: a `--replace` handover overlaps two sockets of one machine, so the hub keeps the old socket's rows; the new daemon pruned the leaked bindings before it connected and never detached them, which left the org roster full. Only two daemons, one store and a hub that keeps a replaced socket's rows show it
+  it("detaches bindings pruned at start from a hub that kept them across a handover", async () => {
+    let clockMs = 1_700_000_000_000;
+    const opts = { now: () => new Date(clockMs), claudeRunner: claudeFake().runner, oneOffIdleMs: IDLE, channelSweepIntervalMs: 60_000 };
+    const first = await startConnected(opts);
+    await bind(first, { session: ONEOFF });
+    await bind(first, { agent: "tpm" });
+    await hub.until(() => hub.attached().length === 2, "both attached");
+    clockMs += IDLE + 1;
+    expect(await call(first, { op: "handover" })).toMatchObject({ op: "handing_over" });
+    await startConnected(opts);
+    await first.handedOver;
+    await hub.until(() => !hub.attached().includes(ONEOFF), "the leaked row gone from the hub");
+    expect(hub.attached()).toEqual([CC]);
+  });
+
+  // admits: integration: a detach written to a half-open socket (a laptop waking from sleep) is lost while the hub still holds the row, and the reconnect replaces that socket, so the row stays for good; only the sweep, the liveness timer, a reconnect and the hub's rows show it is sent again, that a session bound again meanwhile keeps its slot, and that a roster without the row ends it
+  it("sends a lost detach again on reconnect until a roster no longer lists the session", async () => {
+    const BACK = "cccccccc-06cc-4a51-9a6e-0b5f1c0d2e3f";
+    let clockMs = 1_700_000_000_000;
+    const bus = await startConnected({
+      now: () => new Date(clockMs),
+      claudeRunner: claudeFake().runner,
+      oneOffIdleMs: IDLE,
+      channelSweepIntervalMs: 20,
+      pingIntervalMs: 15,
+      livenessBoundMs: 200,
+    });
+    await bind(bus, { agent: "tpm" });
+    await bind(bus, { session: ONEOFF });
+    await bind(bus, { session: BACK });
+    await hub.until(() => hub.attached().length === 3, "all attached");
+    const detaches = () => hub.memberFrames.filter((f) => f.t === "session_detach").map((f) => f.session);
+
+    hub.missCloses = true;
+    hub.refuseUpgrade = 503;
+    hub.stall();
+    clockMs += IDLE + 1;
+    await logs.until("bus.channel_pruned", 2);
+    await bind(bus, { session: BACK });
+    await logs.until("bus.hub_lost");
+    expect(hub.attached()).toEqual([CC, ONEOFF, BACK].sort());
+    hub.refuseUpgrade = null;
+    await logs.until("bus.connected", 2);
+    await hub.until(() => !hub.attached().includes(ONEOFF), "the lost detach sent again");
+    expect(hub.attached()).toEqual([CC, BACK].sort());
+    expect(detaches()).toEqual([ONEOFF]);
+
+    hub.sendRaw(rosterFrame(false));
+    await rosterHeld(bus);
+    hub.missCloses = false;
+    const attachedBefore = attaches().length;
+    hub.drop();
+    await hub.until(() => attaches().length > attachedBefore, "re-attach after the roster");
+    expect(detaches()).toEqual([ONEOFF]);
+  });
+
   // admits: integration: status() must distinguish live push connections from disconnected/parked bindings and count only unsurfaced unhandled wakes; spans SessionTable live socket state and SQLite channel_frames
   it("status reports pid, push_live and unshown_wakes across live, disconnected and drained states", async () => {
     const LIVE = 44506;

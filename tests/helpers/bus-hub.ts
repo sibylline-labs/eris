@@ -31,6 +31,10 @@
  * `session_unknown`. `takeSession` is another machine's attach: the socket gets `session_handover` and the
  * owed seqs are returned; `ackAway` is that machine's ack.
  *
+ * `attached(machine)` is the sessions the hub holds for that machine: an attach adds one, a `session_detach`
+ * drops it, and a closed socket drops them all only when no other socket of the machine is open, so a replaced
+ * socket leaves its rows behind.
+ *
  * `prune(n)` deletes the log's rows at or below `n` (a retention delete), so the floor is `n`.
  *
  * `push` appends an envelope at the next seq and sends it to the live socket (or, with
@@ -89,6 +93,8 @@ export interface BusHub {
   readonly acks: number[];
   /** Every `bus-wire@3` channel frame a member socket sent (`session_attach`, `subscribe`, `channel_ack`, …), parsed, in order. */
   readonly memberFrames: Array<Record<string, unknown>>;
+  /** The sessions the hub holds for `machine` (the only machine when omitted), sorted. */
+  attached(machine?: string): string[];
   /** Attach `session` as another machine of the same member: the owed seqs it is sent. */
   takeSession(session: string): number[];
   /** Ack `seq` for `session` as that other machine. */
@@ -118,6 +124,8 @@ export interface BusHub {
   /** Send `seq` again, with `envelope` in place of the appended one when given. */
   repush(seq: number, envelope?: unknown): void;
   dropAcks: boolean;
+  /** Miss the client's side going away, as the hub does for a half-open socket: its rows stay until another socket replaces it. */
+  missCloses: boolean;
   /** Runs when a `replay` frame arrives, before the hub answers it: a push from here is the live
    *  push the real hub sends between `hello` and reading the request. */
   beforeReplay: (() => void) | null;
@@ -166,6 +174,7 @@ export function startBusHub(): BusHub {
     owner: "member" | "other" | "none";
   }
   const eventSessions = new Map<string, EventSession>();
+  const attachedBy = new Map<string, Set<string>>();
   const owedSeqs = (s: EventSession): number[] =>
     [...log].filter(([seq, envelope]) => seq > s.cursor && selected(s, envelope)).map(([seq]) => seq).sort((a, b) => a - b);
   const selected = (s: EventSession, envelope: unknown): boolean =>
@@ -175,6 +184,15 @@ export function startBusHub(): BusHub {
     });
   const sendOwed = (ws: ServerWebSocket<SocketData>, session: string, s: EventSession): void => {
     for (const seq of owedSeqs(s)) ws.send(JSON.stringify({ t: "session_event", session, seq, envelope: log.get(seq) }));
+  };
+  const stopStreams = (): void => {
+    for (const s of eventSessions.values()) if (s.owner === "member") s.owner = "none";
+  };
+  const trackAttached = (machine: string, frame: Record<string, unknown>): void => {
+    const rows = attachedBy.get(machine) ?? new Set<string>();
+    attachedBy.set(machine, rows);
+    if (frame.t === "session_attach") rows.add(String(frame.session));
+    if (frame.t === "session_detach") rows.delete(String(frame.session));
   };
   /** The hub's answer to one member frame about a session's ownership or events. */
   const sessionFrame = (ws: ServerWebSocket<SocketData>, frame: Record<string, unknown>): void => {
@@ -222,8 +240,14 @@ export function startBusHub(): BusHub {
           return;
         }
         const machine = ws.data.machine;
-        live.get(machine)?.close(1000, "replaced");
+        // The new socket is live before the old one's close is handled, as on the hub: its rows pass to the new socket,
+        // and its event streams stop until each session attaches again.
+        const old = live.get(machine);
         live.set(machine, ws);
+        if (old !== undefined) {
+          stopStreams();
+          old.close(1000, "replaced");
+        }
         if (!cursors.has(machine)) cursors.set(machine, head);
         const hello = { seq_head: head, cursor: cursors.get(machine) ?? head, floor: floor() };
         hub.hellos.push(hello);
@@ -259,6 +283,7 @@ export function startBusHub(): BusHub {
         const frame = JSON.parse(String(message)) as { t: string; seq: number; after: number };
         if (frame.t !== "replay" && frame.t !== "ack") {
           hub.memberFrames.push(frame as unknown as Record<string, unknown>);
+          trackAttached(ws.data.machine, frame as unknown as Record<string, unknown>);
           sessionFrame(ws, frame as unknown as Record<string, unknown>);
           changed();
           return;
@@ -293,9 +318,10 @@ export function startBusHub(): BusHub {
       close(ws, code) {
         leaseLive.delete(ws);
         leaseSubs.delete(ws);
-        if (live.get(ws.data.machine) === ws) {
+        if (live.get(ws.data.machine) === ws && !hub.missCloses) {
           live.delete(ws.data.machine);
-          for (const s of eventSessions.values()) if (s.owner === "member") s.owner = "none";
+          attachedBy.delete(ws.data.machine);
+          stopStreams();
         }
         replaying.delete(ws);
         hub.closes.push(code);
@@ -398,6 +424,10 @@ export function startBusHub(): BusHub {
     revokeLeases() {
       for (const ws of leaseLive) ws.close(1008, "lease revoked");
     },
+    attached(machine) {
+      const key = machine ?? [...attachedBy.keys()][0];
+      return key === undefined ? [] : [...(attachedBy.get(key) ?? [])].sort();
+    },
     takeSession(session) {
       const s = eventSessions.get(session);
       if (s === undefined) throw new Error(`fixture: ${session} was never attached`);
@@ -442,6 +472,7 @@ export function startBusHub(): BusHub {
       send({ t: "event", seq, envelope: envelope ?? log.get(seq) });
     },
     dropAcks: false,
+    missCloses: false,
     refuseUpgrade: null,
     beforeReplay: null,
     replayedFloor: null,
