@@ -3,7 +3,13 @@
 # `mandate-handle-unprinted` matches names and cannot see a bearer held under a reply's field name.
 # Output belongs to the verbs, which hold the value only as `Redacted`.
 #
-# Known escape: a printer under another name (`const p = console.log; p(x)`).
+# Two rules hold this:
+#  1. `mandate-adapter-no-print`: no print call at all. Known escape: a printer under another name
+#     (`const p = console.log; p(x)`).
+#  2. `mandate-reply-bearer-wrapped`: a reply's `handle` or `claim_token` is read only as the argument
+#     of `Redacted.make`, so no error, template or variable ever holds the raw string, and a whole
+#     reply is serialised only for the echo check. Known escape: a reply held under another name and
+#     walked by `Object.values`.
 id: mandate-adapter-no-print
 language: typescript
 severity: error
@@ -18,3 +24,55 @@ rule:
   has:
     field: function
     regex: ^(console\.\w+|process\.(stdout|stderr)\.write|ok|warn|.*\.(stdout|stderr|write|log|info|warn|error|debug))$
+---
+id: mandate-reply-bearer-wrapped
+language: typescript
+severity: error
+message: A reply's raw bearer is read only into Redacted.make. Wrap it there and pass the Redacted value on.
+note: plugins/mandate/gateway.ts
+files:
+  - plugins/mandate/gateway.ts
+  - plugins/mandate/adapter.ts
+  - plugins/mandate/service.ts
+rule:
+  any:
+    # r.data.handle / r.data?.claim_token / r.data["handle"]
+    - all:
+        - any:
+            - kind: member_expression
+              has:
+                field: property
+                regex: ^(handle|claim_token)$
+            - kind: subscript_expression
+              has:
+                field: index
+                regex: ^["'`](handle|claim_token)["'`]$
+        - not:
+            inside:
+              kind: arguments
+              inside:
+                kind: call_expression
+                has:
+                  field: function
+                  regex: ^Redacted\.make$
+    # const { handle } = r.data / const { handle: raw } = r.data
+    - kind: shorthand_property_identifier_pattern
+      regex: ^(handle|claim_token)$
+    - kind: pair_pattern
+      has:
+        field: key
+        regex: ^\[?["'`]?(handle|claim_token)["'`]?\]?$
+    # JSON.stringify(r.data) anywhere but the argument of containsBearer
+    - kind: call_expression
+      all:
+        - has:
+            field: function
+            regex: ^JSON\.stringify$
+        - not:
+            inside:
+              kind: arguments
+              inside:
+                kind: call_expression
+                has:
+                  field: function
+                  regex: ^containsBearer$
