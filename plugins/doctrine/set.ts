@@ -7,6 +7,9 @@
  *
  * eris holds no tracker credential: the gateway reads the issue and writes the comment, so this file
  * frames the request and decides which issues are impacted.
+ *
+ * The caller's text and every posture's name pass the outbound secret scan (`secretFailure`) before the
+ * first write or request, so a refusal leaves the doctrine file, the history and every issue as they were.
  */
 
 import { randomUUID } from "node:crypto";
@@ -74,6 +77,23 @@ Flips within ~10 minutes coalesce into one comment per issue. Prints one
                  else git config user.email, else $USER)
   --issues       Comma-separated issue keys to consider (default: every open issue holding a gate receipt)
 `;
+
+/**
+ * The refusal when a string in `text` holds a secret, or null: each place, named by its key or dotted path,
+ * and the rules that matched, never the match. `push` and `settings set` run it on what they save.
+ */
+export function secretFailure(text: Readonly<Record<string, unknown>>): ContractFailure | null {
+  const rules = new Map<string, Set<string>>();
+  for (const h of scanStrings(text)) rules.set(h.field, (rules.get(h.field) ?? new Set()).add(h.rule));
+  if (rules.size === 0) return null;
+  return {
+    slug: "gate-secret-detected",
+    what: `${[...rules].map(([field, r]) => `${field} holds a secret (${[...r].join(", ")})`).join("; ")}; nothing was changed`,
+    fix: "Remove the secret from what is named above and re-run; this check cannot be overridden.",
+    docs: "docs/ERRORS.md#gate-secret-detected",
+    exit: 2,
+  };
+}
 
 /** Replace the `active:` line before the first `## ` heading, or prepend one, leaving every posture section verbatim. */
 export function setActiveDoctrineText(text: string, slug: string): string {
@@ -233,6 +253,8 @@ export interface SetInput {
 export async function setDoctrine(ctx: VerbContext, deps: PullDeps, input: SetInput): Promise<Outcome<ReadonlyArray<DoctrineCommentWritten>>> {
   const reason = input.reason.trim();
   if (reason === "") return fail(usageFailure("doctrine set: --reason is blank"));
+  const leaked = secretFailure({ "--reason": reason, "--actor": input.actor, "--issues": input.issues.join(",") });
+  if (leaked !== null) return fail(leaked);
   let rawText: string;
   try {
     rawText = readFileSync(input.file, "utf8");
@@ -242,6 +264,9 @@ export async function setDoctrine(ctx: VerbContext, deps: PullDeps, input: SetIn
   const read = readDoctrine(rawText);
   const bad = invalidDoctrine(input.file, read);
   if (bad !== null) return fail(bad);
+  // The comment cites a posture's name, and `snapshotPosture` falls back to it when it withholds the section.
+  const named = secretFailure({ "--file postures": read.postures.map((p) => `${p.slug} ${p.name}`) });
+  if (named !== null) return fail(named);
   const to = read.postures.find((p) => p.slug === input.posture);
   if (to === undefined) {
     return fail({

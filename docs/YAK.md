@@ -539,6 +539,7 @@ is left alone:
 | `bus-lease` | `obl_<org>_<secret>` | a bus sandbox lease |
 | `oauth-refresh` | `sor_<org>_<secret>` | an OAuth refresh token |
 | `oauth-code` | `soc_<request>_<secret>` | an OAuth authorization code |
+| `attach-token` | `dat_<org>_<secret>` | the password `eris demeter attach` hands opencode |
 
 `eris yak` redacts them. Every command that refuses on a secret (`eris socrates`, `eris gate record`,
 `eris gate skip`, `eris surface lock`, `eris loop hand-back`) refuses on them too, and names the class.

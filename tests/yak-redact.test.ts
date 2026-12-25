@@ -78,6 +78,7 @@ const ALL_CLASSES: RedactionClass[] = [
   "bus-lease",
   "oauth-refresh",
   "oauth-code",
+  "attach-token",
   "mandate-claim",
   "aws-key",
   "github-token",
@@ -195,7 +196,7 @@ describe("redact() — positive corpus, one class each", () => {
   });
 
   // admits: algorithmic: a class run after `sk-key` or `github-token` loses only the embedded run and ships the credential's head, and a wider secret swallows the name of the assignment glued after it; pass order and match extent are visible only in redact()'s output.
-  it("when a mandate, lease, OAuth or older login credential is pasted, the whole of it is redacted under its own class", () => {
+  it("when a mandate, lease, OAuth, attach or older login credential is pasted, the whole of it is redacted under its own class", () => {
     // Each has the login token's shape under another prefix, but the claim token carries no id. A
     // secret can embed `-sk-` or `ghp_` (file header, reason 3), and text glued on is left to the
     // later passes, as for `sib_`.
@@ -205,6 +206,7 @@ describe("redact() — positive corpus, one class each", () => {
       ["bus-lease", (x) => ["obl", SIB_ULID, x].join("_")],
       ["oauth-refresh", (x) => ["sor", SIB_ULID, x].join("_")],
       ["oauth-code", (x) => ["soc", SIB_ULID, x].join("_")],
+      ["attach-token", (x) => ["dat", SIB_ULID, x].join("_")],
       ["mandate-claim", (x) => ["mct", x].join("_")],
     ];
     for (const [cls, make] of formats) {
@@ -982,6 +984,38 @@ describe("redact() — a credential run inside a Markdown code span", () => {
     ];
     for (const [input, expected] of cases) expect(redact(input).text, input).toBe(expected);
   });
+
+  it("when a credential longer than its pattern's bound sits in a span, it is hidden whole and only the backtick at its true end is kept", () => {
+    /** When the rest of a long run ships, when a backtick is judged at the bound and not at the end of the run, or when a second pass changes the output, a credential leaks or the report renders as code; observed at redact().text. */
+    const q = (n: number) => "Q".repeat(n);
+    const shapes: Array<[bound: number, text: (run: string) => string, left: string]> = [
+      [2048, (run) => `Authorization: Bearer ${run}`, "«redacted:auth-header»"],
+      [255, (run) => `${PG}pw@${run}`, "«redacted:conn-string»"],
+    ];
+    for (const [bound, text, left] of shapes) {
+      // The closing backtick falls just inside the bound, on it, just past it, and far past it.
+      for (const n of [bound - 1, bound, bound + 1, 2 * bound, 19_000]) {
+        for (const fence of ["`", "``"]) {
+          const cases: Array<[string, string]> = [
+            [`see ${fence}${text(q(n))}${fence} and \`TOKEN=hunter2\``, `see ${fence}${left}${fence} and \`TOKEN=«redacted:assignment»\``],
+            [`${fence}${text(q(n))}${fence}).`, `${fence}${left}${fence}`],
+            // The first backtick may be the credential's own, wherever the bound falls.
+            [`${fence}${text(`${q(n)}${fence}${q(n)}`)}${fence} x`, `${fence}${left} x`],
+            [`${text(q(n))}${fence} x`, `${left} x`],
+          ];
+          for (const [input, expected] of cases) {
+            const once = redact(input);
+            expect({ n, text: once.text }).toEqual({ n, text: expected });
+            expect(redact(once.text)).toEqual({ ...redact(""), text: once.text });
+          }
+        }
+      }
+    }
+    // The bound of a URL's password falls before its end, so the pattern alone does not match it.
+    expect(redact(`\`${PG}${q(300)}@db\`, then`).text).toBe("`«redacted:conn-string»` then");
+    // A name past the bound still governs the value after it.
+    expect(redact(`\`Authorization: Bearer ${q(2100)}password= ${q(20)}\``).text).toBe("`«redacted:auth-header» «redacted:assignment»`");
+  });
 });
 
 describe("redact() — documentation placeholders", () => {
@@ -1326,6 +1360,83 @@ describe("redact() — pathological input does not hang", () => {
     // slack for GC/JIT noise) — an exponential blowup would instead show
     // as an order-of-magnitude jump, not a ~2x one.
     expect(ms200k).toBeLessThan(Math.max(ms100k * 6, 50));
+  });
+});
+
+// --- long runs: no pattern's bound decides what ships ---------------------------
+
+describe("redact() — a credential of any length", () => {
+  const q = (n: number) => "Q".repeat(n);
+  const seg = "a".repeat(20);
+  /** Each shape as `[the bounds it has, the text for a run of n, what is left of it]`. */
+  const shapes: Record<string, [bounds: number[], text: (n: number) => string, left: string]> = {
+    "jwt header": [[500], (n) => `eyJ${q(n)}.${seg}.${seg}`, "«redacted:jwt»"],
+    "jwt payload": [[500], (n) => `eyJ${seg}.${q(n)}.${seg}`, "«redacted:jwt»"],
+    "jwt signature": [[500], (n) => `eyJ${seg}.${seg}.${q(n)}`, "«redacted:jwt»"],
+    "aws secret": [[80], (n) => `aws_secret_access_key=${q(n)}`, "«redacted:aws-key»"],
+    "aws key id": [[16], (n) => `${"AK" + "IA"}${q(n)}`, "«redacted:aws-key»"],
+    "github token": [[255], (n) => `${"gh" + "p_"}${q(n)}`, "«redacted:github-token»"],
+    "slack token": [[128], (n) => `${"xox" + "b-"}${q(n)}`, "«redacted:slack-token»"],
+    "google api key": [[35], (n) => `${"AI" + "za"}${q(n)}`, "«redacted:google-api-key»"],
+    "sk key": [[120], (n) => `${"s" + "k-"}${q(n)}`, "«redacted:sk-key»"],
+    "authorization credential": [[2048], (n) => `Authorization: Bearer ${q(n)}`, "«redacted:auth-header»"],
+    "authorization scheme": [[41], (n) => `Authorization: ${"s".repeat(n)} ${q(20)}`, "«redacted:auth-header»"],
+    "url user": [[255], (n) => `postgres://${q(n)}:pw@db`, "«redacted:conn-string»"],
+    "url password": [[255], (n) => `postgres://user:${q(n)}@db`, "«redacted:conn-string»"],
+    "url host": [[255], (n) => `postgres://user:pw@${q(n)}`, "«redacted:conn-string»"],
+    "bare value": [[20_000], (n) => `TOKEN=${q(n)}`, "TOKEN=«redacted:assignment»"],
+    "quoted value": [[20_000], (n) => `TOKEN="${"QQQ ".repeat(n / 4)}${q(n % 4)}"`, "TOKEN=«redacted:assignment»"],
+  };
+  for (const [name, [bounds, text, left]] of Object.entries(shapes)) {
+    const cls = /«redacted:(.+)»/.exec(left)![1] as RedactionClass;
+    it(`when the ${name} is longer than its pattern's bound, it is redacted whole, once`, () => {
+      /** When any character of a run past its pattern's bound ships, when the run is counted twice, or when a second pass changes the output, a credential leaks or the summary line is wrong; observed at redact().text and .counts. */
+      for (const n of bounds.flatMap((b) => [b, b + 1, b + 2, 2 * b, 25_000])) {
+        const once = redact(`before ${text(n)} after`);
+        expect({ n, text: once.text, count: once.counts[cls] }).toEqual({ n, text: `before ${left} after`, count: 1 });
+        expect(redact(once.text)).toMatchObject({ text: once.text, total: 0 });
+      }
+    });
+  }
+
+  it("when a governed name is long on either side of its word, its value is still redacted", () => {
+    /** When a name longer than GOVERNED_NAME's bounds stops governing its value, the value ships; observed at redact().text. */
+    for (const n of [60, 61, 300]) {
+      for (const name of [`${"n".repeat(n)}_TOKEN`, `TOKEN_${"n".repeat(n)}`, `"${"n".repeat(n)}-api-key"`]) {
+        expect(redact(`${name}: ${q(20)} after`).text).toBe(`${name}: «redacted:assignment» after`);
+        expect(redact(`${name}: "${q(20)} ${q(20)}" after`).text).toBe(`${name}: «redacted:assignment» after`);
+      }
+    }
+  });
+
+  it("when a name is glued to a long credential, the value after the name is still redacted", () => {
+    /** When a bound is lifted in place, the longer match swallows the name glued to the credential and the value after it ships; observed at redact().text. */
+    const long: Record<string, string> = {
+      "auth-header": `Authorization: Bearer ${"a".repeat(2050)}password= `,
+      "conn-string": `postgres://user:${"a".repeat(300)}@dbpassword= `,
+      "github-token": `${"gh" + "p_"}${"a".repeat(300)}PASSWORD=`,
+      "sk-key": `${"s" + "k-"}${"a".repeat(200)}-api-key=`,
+      "aws-key": `aws_secret_access_key=${"a".repeat(100)}password=ab-`,
+    };
+    for (const [cls, text] of Object.entries(long)) {
+      const result = redact(`${text}${q(20)}`);
+      expect(result.text).not.toContain("Q");
+      expect(result.text).not.toContain("aaa");
+      expect(result.counts[cls as RedactionClass]).toBe(1);
+    }
+  });
+
+  it("when a report already holds a marker with text against it, the text is kept", () => {
+    /** When text is taken for the rest of a run because a marker stands before it, and not because a pass stopped there, a report that quotes redacted text loses what follows; observed at redact().text. */
+    const text = "the scope was «redacted:aws-key»/us-east-1/s3, then `«redacted:conn-string»`.";
+    expect(redact(text)).toMatchObject({ text, total: 0 });
+  });
+
+  it("when 200KB repeats a JWT's opening letters, it completes in linear time", () => {
+    /** When a long JWT is matched by a pattern that rescans the text from every `eyJ`, this input takes seconds, and the pass runs on whole trace frames; observed at the elapsed time. */
+    const start = performance.now();
+    expect(redact("eyJ".repeat(66_000)).total).toBe(0);
+    expect(performance.now() - start).toBeLessThan(1000);
   });
 });
 

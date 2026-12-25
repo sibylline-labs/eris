@@ -49,7 +49,9 @@ in plaintext. That is worse than no redaction because the output looks handled. 
 bound is an input property the author does not control: the evidence field runs to
 20,000 chars, and issuers lengthen secrets. Widening is right only where the issuer's
 length is not fixed: the secrets in `ERIS_CREDENTIALS` are exactly 43 characters, so each pattern pins 43
-and leaves anything glued on to the later passes (S1).
+and leaves anything glued on to the later passes (S1). Lifting a bound in place trades S2
+for S1, because the longer match swallows a name glued to the secret. A pattern therefore keeps its bound,
+and what lies past it is redacted as well as everything the later passes find in it (`redact.ts`, "LONG RUNS").
 
 **Concrete fingerprint:** `«redacted:assignment»` directly followed by the rest of a
 secret. A later pass that would have consumed that tail can hide it again by declining the run
@@ -59,7 +61,9 @@ because it starts with a marker (S3): `Authorization: Bearer «redacted:sk-key»
 
 **Check mode:** deterministic. `no plaintext run of the secret survives, even at 10,000 chars`,
 and `fully consumes a long JSON-quoted value` assert that no
-slice of the secret survives past the old bound. Its counterweight is
+slice of the secret survives past the old bound. `is longer than its pattern's bound` holds every bounded
+pattern to it, so a new one adds its row there, and
+`a name is glued to a long credential` pins the S1 side. The counterweight is
 `does not swallow the closing brace or a following key`: widening a capture must not eat
 the next JSON key. A narrower value is safe only when what it leaves cannot be secret:
 `assignment` leaves the backtick that closes a code span, with closing punctuation, and

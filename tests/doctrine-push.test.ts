@@ -276,6 +276,22 @@ describe("eris doctrine push", () => {
     expect(treeState()).toEqual(before);
   });
 
+  it("refuses a secret in the edited tree without a PUT or an approval request, names where it is and never prints it", async () => {
+    /** When push does not scan, a credential pasted into a loop or posture is stored in every later version of the org's policy: observed on the slug, the PUT count and the tree bytes. */
+    expect((await doctrine(["pull"])).rc).toBe(0);
+    const token = ["ghp", "a1B2c3D4".repeat(5)].join("_");
+    const path = join(linked(), "doctrine.md");
+    writeFileSync(path, readFileSync(path, "utf8").replace("The default.", `The default, with ${token}.`));
+    const before = treeState();
+    const r = await doctrine(["push"]);
+    expect([r.rc, r.stdout, slugOf(r.stderr)]).toEqual([2, "", "gate-secret-detected"]);
+    expect(r.stderr).toContain("postures.business-as-usual.bullets.0 holds a secret (github-pat)");
+    expect(r.stderr).not.toContain(token);
+    expect(puts).toEqual([]);
+    expect(hits.some((h) => h.includes("/v1/mandates"))).toBe(false);
+    expect(treeState()).toEqual(before);
+  });
+
   it.each([
     [403, "admin_required", "doctrine-push-refused"],
     [403, "policy_widening_requires_passkey", "doctrine-push-needs-approval"],

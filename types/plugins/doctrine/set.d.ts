@@ -7,13 +7,21 @@
  *
  * eris holds no tracker credential: the gateway reads the issue and writes the comment, so this file
  * frames the request and decides which issues are impacted.
+ *
+ * The caller's text and every posture's name pass the outbound secret scan (`secretFailure`) before the
+ * first write or request, so a refusal leaves the doctrine file, the history and every issue as they were.
  */
-import { type ControlEffect, type DoctrineCommentWritten, type DoctrineRead, type Outcome, type Posture, type PostureSnapshot, type Profile } from "../../packages/gates-contract/src/index";
+import { type ContractFailure, type ControlEffect, type DoctrineCommentWritten, type DoctrineRead, type Outcome, type Posture, type PostureSnapshot, type Profile } from "../../packages/gates-contract/src/index";
 import { type VerbContext } from "../../src/cli/plugin";
 import { type PullDeps } from "./pull";
 /** Flips within 10 minutes coalesce into one comment per issue. */
 export declare const DOCTRINE_COALESCE_WINDOW_MS: number;
 export declare const SET_USAGE: string;
+/**
+ * The refusal when a string in `text` holds a secret, or null: each place, named by its key or dotted path,
+ * and the rules that matched, never the match. `push` and `settings set` run it on what they save.
+ */
+export declare function secretFailure(text: Readonly<Record<string, unknown>>): ContractFailure | null;
 /** Replace the `active:` line before the first `## ` heading, or prepend one, leaving every posture section verbatim. */
 export declare function setActiveDoctrineText(text: string, slug: string): string;
 /** A posture's `## <slug>` section as a snapshot the gateway stores; a section holding a credential-shaped string, or over the cap, falls back to its heading and name. */
