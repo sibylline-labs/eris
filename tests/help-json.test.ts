@@ -61,8 +61,7 @@ describe("help JSON comes before the JSON allow-list", () => {
     expect(doc.path).toBe(path.join(" "));
     // POSITIVE control: without the help token the verb still refuses the format.
     const refused = await run([...path, "--json"]);
-    expect({ rc: refused.rc, stdout: refused.stdout }).toEqual({ rc: 1, stdout: "" });
-    expect(refused.stderr).toContain("slug: output-json-unsupported");
+    expect({ rc: refused.rc, answer: JSON.parse(refused.stdout) }).toMatchObject({ rc: 1, answer: { error: { slug: "output-json-unsupported" } } });
   });
 });
 

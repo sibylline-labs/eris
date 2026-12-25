@@ -72,7 +72,7 @@ adding `eris completion fish`:
 
 - [ ] Registry rows (group and every sub, flags exact) and a `HANDLERS` entry
 - [ ] Lazy imports: `--help` works anywhere, with nothing configured
-- [ ] stdout carries only the payload; every failure is a slugged block with an `ERRORS.md` heading and nothing on stdout
+- [ ] stdout carries only the payload; every failure is a slugged block with an `ERRORS.md` heading on stderr (core adds the JSON record, so a verb never writes one)
 - [ ] A non-prompting path if CI-facing
 - [ ] Nothing backgrounded; any fan-out bounded
 - [ ] Red-first `bun test` coverage at the CLI seam; no network

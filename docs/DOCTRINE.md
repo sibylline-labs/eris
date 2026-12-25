@@ -111,7 +111,7 @@ policy block's YAML text: editing an inactive posture or the prose leaves it unc
 policy, policy_sha256, policy_hash, citation }] }`.
 
 Any problem prints `<file>:<line>: <message>` lines on stderr and exits 3
-([`doctrine-policy-invalid`](ERRORS.md#doctrine-policy-invalid)) with nothing on stdout. With no
+([`doctrine-policy-invalid`](ERRORS.md#doctrine-policy-invalid)) with no payload on stdout. With no
 `--file`, and no default from the build, it exits 3
 ([`doctrine-file-missing`](ERRORS.md#doctrine-file-missing)).
 

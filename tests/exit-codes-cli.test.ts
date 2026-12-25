@@ -11,7 +11,7 @@ import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { ERIS, expectFailBlock, expectStatus, expectStdoutEmpty, gitInit, HAVE, REPO, type Sandbox, sandbox } from "./helpers/blackbox";
+import { ERIS, expectJsonFailure, expectStatus, expectStdoutEmpty, gitInit, HAVE, REPO, type Sandbox, sandbox } from "./helpers/blackbox";
 
 setDefaultTimeout(60_000);
 
@@ -94,9 +94,9 @@ describe("unknown flags: rejected, never absorbed", () => {
   test("the global --output flag is refused by name even by a verb that parses no flags, and the verb does not run", async () => {
     /** When `completion bash --output json` degrades instead of refusing, a parser reads shell text — or the verb runs anyway. */
     const r = await sb.run(["completion", "bash", "--output", "json"]);
-    expectFailBlock(r, "output-json-unsupported");
+    // One JSON record is all of stdout, so no completion script was printed.
+    expectJsonFailure(r, "output-json-unsupported");
     expect(r.stderr).toContain("completion bash");
-    expectStdoutEmpty(r);
     // POSITIVE control: without the flag this slug is not raised, so the refusal is the flag's.
     const plain = await sb.run(["completion", "bash"]);
     expect(plain.stderr).not.toContain("output-json-unsupported");
@@ -105,10 +105,10 @@ describe("unknown flags: rejected, never absorbed", () => {
 });
 
 describe("the failure block on stderr", () => {
-  test("a failure block is machine-parseable on stderr with stdout left clean", async () => {
+  test("a failure block is machine-parseable on stderr with the same failure as JSON on stdout", async () => {
     /** When the block or the stdout split breaks, a harness piping stdout loses the failure or parses it as payload. */
     const r = await sb.run(REFUSED);
-    expectFailBlock(r, "output-json-unsupported");
+    expectJsonFailure(r, "output-json-unsupported");
     expect(r.stderr).toMatch(/^fix: /m);
   });
 

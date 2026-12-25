@@ -90,6 +90,7 @@ its own repository, after checking it ([`UPDATE.md`](UPDATE.md)). The release is
        ├─ src/cli/            registry.ts (core's verbs) · compose.ts (core + plugins) · plugin.ts
        │                      (the SDK) · gateway.ts (its handler half) · router.ts · args.ts (argv + the global --output/--json pre-pass)
        │                      · output.ts (the json allow-list) · ts-verb.ts
+       │                      · failure-record.ts (a failure as JSON on stdout)
        ├─ src/cli/commands/   completion/ · usage.ts · version.ts · update.ts + update/
        ├─ src/runtime/        logging · process · settings · env · home
        ├─ ts/lib/eris-fail.ts the failure block

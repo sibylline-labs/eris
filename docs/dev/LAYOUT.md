@@ -26,6 +26,7 @@ src/                    # The TS program the shim and the bin run
 ├── cli/router.ts       #   the per-verb route, from the derived table
 ├── cli/args.ts         #   the registry-driven argv parser, the global --output/--json pre-pass, help as JSON
 ├── cli/output.ts       #   the --output json allow-list and its refusal block
+├── cli/failure-record.ts # the JSON record a failing command prints under --output json
 ├── cli/ts-verb.ts      #   runTsVerb: pre-pass → help JSON → allow-list → lock → handler; eris-deps-not-installed
 ├── cli/commands/       #   completion.ts + completion/ (emit.ts generates the bash/zsh script from the
 │                       #   composed registry; it imports the registry only, because every shell start
