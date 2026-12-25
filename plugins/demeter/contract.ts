@@ -91,6 +91,9 @@ export const DemeterRun = Schema.Struct({
   inference_micro_usd: Schema.Number,
   compute_micro_usd: Schema.Number,
   error_code: Schema.NullOr(Schema.String),
+  /** The run's newest words, and the first pull request they name; null until it has some, absent from an older server. */
+  summary: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  pr_url: Schema.optionalKey(Schema.NullOr(Schema.String)),
   created_at: Schema.String,
   updated_at: Schema.String,
 });
@@ -268,14 +271,14 @@ export const demeterTriggerNotFound = (id: string): ErisError =>
 export const demeterLabelLookup = (what: string): ErisError =>
   precondition(
     "demeter-label-lookup",
-    `the Linear label lookup failed: ${what}. No trigger was created`,
+    `the Linear label lookup failed: ${what}. No trigger was written`,
     "Check 'eris yak discover labels --team <KEY>' (it needs an admin and the org's Eris Yaks Linear connection), or pass label ids with no --team.",
   );
 
 export const demeterLabelUnresolved = (what: string): ErisError =>
   precondition(
     "demeter-label-unresolved",
-    `${what}. No trigger was created`,
+    `${what}. No trigger was written`,
     "Run 'eris yak discover labels --team <KEY>', then pass a name that matches one label, or the label's id.",
   );
 
@@ -284,6 +287,13 @@ export const demeterConnectorBusy = (op: string): ErisError =>
     "demeter-connector-busy",
     `the Demeter API is still deleting an earlier secret of this connector, so ${op} did not finish (connector_busy)`,
     "Run the same command again in half a minute. After a delete the connector is already gone, and only its sealed secret is left to remove.",
+  );
+
+export const demeterVersionConflict = (op: string, code: string): ErisError =>
+  precondition(
+    "demeter-version-conflict",
+    `someone else saved this record after eris read it, so ${op} changed nothing (HTTP 412, ${code})`,
+    "Run the same command again: it reads the record as it is now and shows the change against that.",
   );
 
 /** What to do about a failed check, by its code. */

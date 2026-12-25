@@ -1,6 +1,6 @@
 /**
  * demeter.ts — `eris demeter <command>`: bind GitHub, manage templates,
- * triggers and connectors (connectors.ts), dispatch, list and cancel cloud agent runs, and attach OpenCode to one.
+ * triggers and connectors (connectors.ts), dispatch, list, read and cancel cloud agent runs, and attach OpenCode to one.
  *
  * Exit status: 0 only when the server answered a 2xx that decodes; 2 `demeter-usage` (bad arguments,
  * nothing sent); 3 a refusal or failure, with empty stdout. `attach` returns OpenCode's own status
@@ -44,6 +44,8 @@ import {
 import { parseSubjectPattern } from "eris/bus-contract";
 import { call, type DemeterDeps, IntText, layerOf, present, Repeated, Repo, rows, Text, Ulid, usageError } from "./call";
 import { runConnectors } from "./connectors";
+import { changeRow, type DryRun } from "./edit";
+import { LABEL_ID, updateTrigger, UpdateTriggerArgs } from "./trigger-edit";
 import { groupArgs, readVerbArgs, usageLine, type SubOf, type VerbPath } from "./verbs";
 import type { VerbContext } from "../../src/cli/gateway";
 
@@ -64,6 +66,7 @@ const usage = () =>
     "demeter templates refresh",
     "demeter triggers list",
     "demeter triggers create",
+    "demeter triggers update",
     "demeter triggers enable",
     "demeter triggers disable",
     "demeter triggers delete",
@@ -75,6 +78,7 @@ const usage = () =>
     "demeter connectors delete",
     "demeter run",
     "demeter runs",
+    "demeter get",
     "demeter cancel",
     "demeter attach",
   ]);
@@ -225,8 +229,7 @@ async function runTemplates(sub: SubOf<"demeter templates">, rest: string[], ctx
 
 // --- triggers -------------------------------------------------------------------------------------
 
-/** A Linear label id as the trigger contract takes it: a lowercase UUID. */
-const LABEL_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const CREATE_CLEARABLE = ["labels-none", "actions"] as const;
 
 const CreateTriggerArgs = Schema.Struct({
   name: Schema.optionalKey(Text("--name", 80)),
@@ -246,6 +249,7 @@ const CreateTriggerArgs = Schema.Struct({
   ),
   actions: Repeated(Text("--action", 32), "--action", DEMETER_ACTIONS_MAX),
   cooldown: Schema.optionalKey(IntText("--cooldown-seconds", DEMETER_COOLDOWN_MIN_S, DEMETER_COOLDOWN_MAX_S)),
+  clear: Repeated(Schema.Literals(CREATE_CLEARABLE), "--clear", CREATE_CLEARABLE.length),
   disabled: Schema.Boolean,
 }).check(
   Schema.makeFilter((a) => a.projectSlug === undefined || (a.preset === "logfire-alert-triage" && a.subjects.length < DEMETER_SUBJECTS_MAX), {
@@ -259,16 +263,17 @@ const CreateTriggerArgs = Schema.Struct({
   }),
 );
 
-/** The labels a create asks for: each flag's values, else the preset's own. */
+/** The labels a create asks for: each flag's values, else none when cleared, else the preset's own. */
 function labelRefs(a: {
   readonly preset: keyof typeof PRESET_DEFAULTS;
   readonly labels: ReadonlyArray<string>;
   readonly labelsNone: ReadonlyArray<string>;
+  readonly clear: ReadonlyArray<string>;
 }): { readonly any: ReadonlyArray<string>; readonly none: ReadonlyArray<string> } {
   const preset = PRESET_DEFAULTS[a.preset];
   return {
     any: a.labels.length > 0 ? a.labels : preset.labels_any,
-    none: a.labelsNone.length > 0 ? a.labelsNone : preset.labels_none,
+    none: a.labelsNone.length > 0 ? a.labelsNone : a.clear.includes("labels-none") ? [] : preset.labels_none,
   };
 }
 
@@ -291,7 +296,7 @@ const createTrigger = (api: DemeterAdapterShape, p: typeof CreateTriggerArgs.Typ
       subjects: p.projectSlug === undefined ? p.subjects : [...p.subjects, `logfire:project:${p.projectSlug}`],
       labels_any: ids.any,
       ...(ids.none.length === 0 ? {} : { labels_none: ids.none }),
-      actions: p.actions.length > 0 ? p.actions : preset.actions,
+      actions: p.actions.length > 0 ? p.actions : p.clear.includes("actions") ? [] : preset.actions,
       cooldown_seconds: p.cooldown === undefined ? DEMETER_COOLDOWN_DEFAULT_S : Number(p.cooldown),
       enabled: !p.disabled,
     });
@@ -328,6 +333,7 @@ async function runTriggers(sub: SubOf<"demeter triggers">, rest: string[], ctx: 
           projectSlug: a.flags["--project-slug"],
           actions: a.flags["--action"],
           cooldown: a.flags["--cooldown-seconds"],
+          clear: a.flags["--clear"],
           disabled: a.flags["--disabled"],
         },
         send: (api, p) => Effect.provideService(createTrigger(api, p, resolved), DemeterAdapter, api),
@@ -335,6 +341,32 @@ async function runTriggers(sub: SubOf<"demeter triggers">, rest: string[], ctx: 
           for (const line of resolved) note(line);
           return rows([triggerRow(t)]);
         },
+      });
+    }
+    case "update": {
+      const a = readVerbArgs("demeter triggers update", rest, ctx);
+      if (a === null) return 0;
+      const f = a.flags;
+      return call(ctx, deps, {
+        path: "demeter triggers update",
+        args: UpdateTriggerArgs,
+        raw: {
+          id: a.pos[0],
+          name: f["--name"],
+          repo: lowered(f["--repo"]),
+          preset: f["--preset"],
+          eventTypes: f["--event-type"],
+          subjects: f["--subject"],
+          labels: f["--label"],
+          labelsNone: f["--labels-none"],
+          team: f["--team"],
+          actions: f["--action"],
+          cooldown: f["--cooldown-seconds"],
+          clear: f["--clear"],
+          dryRun: f["--dry-run"],
+        },
+        send: (api, p, note): Effect.Effect<DemeterTriggerRecord | DryRun, ErisError> => updateTrigger(api, p, note),
+        text: (reply) => rows("dry_run" in reply ? reply.changes.map(changeRow) : [triggerRow(reply)]),
       });
     }
     case "enable":
@@ -452,6 +484,27 @@ async function runList(args: string[], ctx: VerbContext, deps: DemeterDeps): Pro
   });
 }
 
+/** One field a line. The summary is the run's own words and may span lines, so it comes last. */
+const runText = (r: DemeterRun): string =>
+  rows([
+    ["run", r.run_id],
+    ["status", r.status],
+    ["repo", r.repo],
+    ["started by", r.member_id ?? "-"],
+    ["spent", `${usd(r.spent_micro_usd)}/${usd(r.budget_micro_usd)}`],
+    ["error", r.error_code ?? "-"],
+    ["pr", r.pr_url ?? "-"],
+    ["created", r.created_at],
+    ["updated", r.updated_at],
+    ["summary", r.summary ?? "-"],
+  ]);
+
+async function runGet(args: string[], ctx: VerbContext, deps: DemeterDeps): Promise<number> {
+  const a = readVerbArgs("demeter get", args, ctx);
+  if (a === null) return 0;
+  return call(ctx, deps, { path: "demeter get", args: Schema.Struct({ runId: Ulid }), raw: { runId: a.pos[0] }, send: (api, p) => api.getRun(p.runId), text: runText });
+}
+
 async function runCancel(args: string[], ctx: VerbContext, deps: DemeterDeps): Promise<number> {
   const a = readVerbArgs("demeter cancel", args, ctx);
   if (a === null) return 0;
@@ -508,7 +561,7 @@ const NESTED_VERBS: Readonly<Record<NestedGroup, ReadonlyArray<VerbPath>>> = {
     "demeter connect-github unbind",
   ],
   "demeter templates": ["demeter templates list", "demeter templates warm", "demeter templates refresh"],
-  "demeter triggers": ["demeter triggers list", "demeter triggers create", "demeter triggers enable", "demeter triggers disable", "demeter triggers delete"],
+  "demeter triggers": ["demeter triggers list", "demeter triggers create", "demeter triggers update", "demeter triggers enable", "demeter triggers disable", "demeter triggers delete"],
   "demeter connectors": [
     "demeter connectors list",
     "demeter connectors get",
@@ -569,6 +622,8 @@ export async function runDemeter(args: string[], ctx: VerbContext, deps: Demeter
       return runStart(g.rest, ctx, deps);
     case "runs":
       return runList(g.rest, ctx, deps);
+    case "get":
+      return runGet(g.rest, ctx, deps);
     case "cancel":
       return runCancel(g.rest, ctx, deps);
     case "attach":

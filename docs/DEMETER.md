@@ -17,7 +17,14 @@ eris demeter triggers create         --repo <owner/repo> --preset yak-backlog-pi
                                      [--name <name>] [--team <KEY>] [--label <name|id>]... [--labels-none <name|id>]...
                                      [--project-slug <slug>] [--event-type linear.issue|logfire.alert]...
                                      [--subject <glob>]... [--action <name>]...
-                                     [--cooldown-seconds <60-86400>] [--disabled] [--output json]
+                                     [--cooldown-seconds <60-86400>] [--clear labels-none|actions]...
+                                     [--disabled] [--output json]
+eris demeter triggers update         <triggerId> [--name <name>] [--repo <owner/repo>]
+                                     [--preset yak-backlog-pickup|logfire-alert-triage]
+                                     [--event-type linear.issue|logfire.alert]... [--subject <glob>]...
+                                     [--team <KEY>] [--label <name|id>]... [--labels-none <name|id>]...
+                                     [--action <name>]... [--cooldown-seconds <60-86400>]
+                                     [--clear subjects|labels|labels-none|actions]... [--dry-run] [--output json]
 eris demeter triggers enable         <triggerId> [--output json]
 eris demeter triggers disable        <triggerId> [--output json]
 eris demeter triggers delete         <triggerId> --yes [--output json]
@@ -35,6 +42,7 @@ eris demeter connectors delete       <name> --yes [--output json]
 eris demeter run                     --repo <owner/repo> (--prompt <text> | --issue <KEY>)
                                      [--profile <name>] [--budget-usd <n>] [--idempotency-key <key>] [--output json]
 eris demeter runs                    [--status <status>] [--limit <1-50>] [--cursor <cursor>] [--output json]
+eris demeter get                     <runId> [--output json]
 eris demeter cancel                  <runId> [--output json]
 eris demeter attach                  <runId>
 ```
@@ -43,10 +51,11 @@ eris demeter attach                  <runId>
 |---|---|---|
 | `connect-github status`, `start`, `exchange`, `repos`, `unbind` | `/github`, `/github/install/start`, `/github/install/exchange`, `/github/repos`, `/github/installation/unbind` | admin member |
 | `templates list`, `warm`, `refresh` | `/templates`, `/templates/warm`, `/templates/refresh` | admin member |
-| `triggers list`, `create`, `enable`, `disable`, `delete` | `/triggers`, `/triggers/:id` | admin member |
+| `triggers list`, `create`, `update`, `enable`, `disable`, `delete` | `/triggers`, `/triggers/:id` | admin member |
 | `connectors list`, `get`, `create`, `rotate-secret`, `test`, `delete` | `/connectors`, `/connectors/:slug`, `/connectors/:slug/secret`, `/connectors/:slug/test` | admin member |
 | `run` | `POST /runs` | any signed-in principal |
 | `runs` | `GET /runs?status&limit&cursor` | any signed-in principal |
+| `get` | `GET /runs/:id` | any signed-in principal |
 | `cancel` | `/runs/:id/cancel` | the member who started it, or an admin |
 | `attach` | `/runs/:id/attach` | a human member |
 
@@ -83,13 +92,14 @@ run it again with the same `--idempotency-key`, which answers the run it already
 call starts a second run.
 
 `eris demeter runs [--status <status>] [--limit <1-50>] [--cursor <cursor>]` prints one tab-separated row per run on stdout. When there are more, the next cursor goes to stderr
-(`next_cursor` under `--output json`). `eris demeter cancel <runId>` cancels an active run.
+(`next_cursor` under `--output json`). `eris demeter get <runId>` prints one run, a field a line: its status, spend, error code,
+pull request and, last, its summary, which is the run's own words and may span lines. `eris demeter cancel <runId>` cancels an active run.
 
 ## Triggers
 
-`--preset` fills what you leave out. A flag you pass replaces that field's default. `--cooldown-seconds` sets the minimum seconds between runs (`60` to `86400`, default `900`), and `--disabled` creates the trigger turned off.
+`--preset` fills what you leave out. A flag you pass replaces that field's default. `--cooldown-seconds` sets the minimum seconds between runs (`60` to `86400`, default `900`), and `--disabled` creates the trigger turned off. `--clear labels-none` and `--clear actions` send none in place of the preset's default.
 
-Use `eris demeter triggers list` to inspect triggers, `enable <triggerId>` / `disable <triggerId>` to toggle them, and `delete <triggerId> --yes` to remove one.
+Use `eris demeter triggers list` to inspect triggers, `update <triggerId>` to [edit](#editing) one, `enable <triggerId>` / `disable <triggerId>` to toggle them, and `delete <triggerId> --yes` to remove one.
 
 | Field | `yak-backlog-pickup` | `logfire-alert-triage` |
 |---|---|---|
@@ -116,6 +126,25 @@ both label flags as ids.
 `enable` and `disable` read the trigger and then replace it with only `enabled` changed, and write nothing when it
 already holds that value. The API has no partial update, so an edit someone else makes between the two calls is
 overwritten.
+
+## Editing
+
+`triggers update` reads the record, changes only the fields your flags name, and sends the whole
+record back.
+
+- The change goes to stderr before it is sent, one `<field>: <before> -> <after>` line per field. `--dry-run` prints it on
+  stdout and sends nothing. An edit that changes nothing sends nothing and exits 0.
+- A flag replaces its field's whole value: `--repo a/b` leaves `a/b` as the only repo. `--clear <field>` empties a field.
+- The edit applies to the version eris read. If someone else saved the record in between, it exits 3 with
+  `demeter-version-conflict` and nothing changes.
+
+```
+eris demeter triggers update <triggerId> --cooldown-seconds 3600 --dry-run
+```
+
+A trigger's `--label` and `--labels-none` take names with `--team`, as in `create`. An edit is refused when it would leave a
+label in both lists, a `yak-backlog-pickup` trigger with no label, or a `logfire-alert-triage` trigger with no subject.
+`--preset` changes the instructions the runs get and no other field.
 
 ## Connectors
 
@@ -179,7 +208,7 @@ drops the URL's path prefix.
 
 ## Exit status and errors
 
-0: the server answered a 2xx that matches the contract. 2: a value eris rejects, nothing sent (`demeter-usage`).
+0: the server answered a 2xx that matches the contract. 2: a value eris rejects, nothing changed (`demeter-usage`).
 1: a command line the shared parser rejects, nothing sent (an unknown flag, an extra argument, a flag with no
 value, or `--output` on `attach`). 3: refused or failed, with no payload on stdout, except that a failed `connectors test` still prints its checks. Each slug is in [ERRORS.md](ERRORS.md).
 No call is retried and no redirect is followed. `--output json` prints the reply on every verb but `attach`, as the fields eris knows: a field a newer server

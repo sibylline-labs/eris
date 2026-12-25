@@ -41,7 +41,8 @@ export interface DemeterAdapterShape {
     /** The org's Linear teams and one team's labels; the first team's when `teamId` is absent. */
     readonly labelCatalog: (teamId?: string) => Call<LinearLabelCatalog>;
     readonly createTrigger: (spec: Readonly<Record<string, unknown>>) => Call<DemeterTriggerRecord>;
-    readonly replaceTrigger: (id: string, spec: Readonly<Record<string, unknown>>) => Call<DemeterTriggerRecord>;
+    /** With `version` (the `updated_at` read), a trigger saved since is refused, not overwritten. */
+    readonly replaceTrigger: (id: string, spec: Readonly<Record<string, unknown>>, version?: string) => Call<DemeterTriggerRecord>;
     readonly deleteTrigger: (id: string) => Call<typeof DemeterTriggerDeleted.Type>;
     readonly listConnectors: () => Call<ReadonlyArray<DemeterConnector>>;
     readonly getConnector: (slug: string) => Call<DemeterConnectorView>;
@@ -52,6 +53,7 @@ export interface DemeterAdapterShape {
     readonly deleteConnector: (slug: string) => Call<typeof DemeterTriggerDeleted.Type>;
     readonly startRun: (body: DemeterStartRunBody) => Call<DemeterRun>;
     readonly listRuns: (query: DemeterRunsQuery) => Call<DemeterRunPage>;
+    readonly getRun: (runId: string) => Call<DemeterRun>;
     readonly cancelRun: (runId: string) => Call<DemeterRun>;
     readonly attachRun: (runId: string) => Call<DemeterAttach>;
 }

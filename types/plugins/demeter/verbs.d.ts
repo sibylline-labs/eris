@@ -1,10 +1,10 @@
 /** verbs.ts — the argv helpers over this plugin's own rows. */
 import { type SubIn } from "../../src/cli/gateway";
 import plugin from "./index";
-export declare const readVerbArgs: <P extends "demeter" | "demeter connect-github" | "demeter connect-github status" | "demeter connect-github start" | "demeter connect-github exchange" | "demeter connect-github repos" | "demeter connect-github unbind" | "demeter templates" | "demeter templates list" | "demeter templates warm" | "demeter templates refresh" | "demeter triggers" | "demeter triggers list" | "demeter triggers create" | "demeter triggers enable" | "demeter triggers disable" | "demeter triggers delete" | "demeter connectors" | "demeter connectors list" | "demeter connectors get" | "demeter connectors create" | "demeter connectors rotate-secret" | "demeter connectors test" | "demeter connectors delete" | "demeter run" | "demeter runs" | "demeter cancel" | "demeter attach">(path: P, argv: readonly string[], io: import("../../src/sdk").ArgSinks, opts?: import("../../src/sdk").ReadOptions) => import("../../src/sdk").RowArgs<{
+export declare const readVerbArgs: <P extends "demeter" | "demeter connect-github" | "demeter connect-github status" | "demeter connect-github start" | "demeter connect-github exchange" | "demeter connect-github repos" | "demeter connect-github unbind" | "demeter templates" | "demeter templates list" | "demeter templates warm" | "demeter templates refresh" | "demeter triggers" | "demeter triggers list" | "demeter triggers create" | "demeter triggers update" | "demeter triggers enable" | "demeter triggers disable" | "demeter triggers delete" | "demeter connectors" | "demeter connectors list" | "demeter connectors get" | "demeter connectors create" | "demeter connectors rotate-secret" | "demeter connectors test" | "demeter connectors delete" | "demeter run" | "demeter runs" | "demeter get" | "demeter cancel" | "demeter attach">(path: P, argv: readonly string[], io: import("../../src/sdk").ArgSinks, opts?: import("../../src/sdk").ReadOptions) => import("../../src/sdk").RowArgs<{
     readonly demeter: {
         readonly impl: "ts";
-        readonly summary: "Operate Demeter cloud agent runs (connect-github, templates, triggers, connectors, run, runs, cancel, attach)";
+        readonly summary: "Operate Demeter cloud agent runs (connect-github, templates, triggers, connectors, run, runs, get, cancel, attach)";
     };
     readonly "demeter connect-github": {
         readonly summary: "Bind Demeter GitHub App installations and choose allowed repos";
@@ -171,11 +171,89 @@ export declare const readVerbArgs: <P extends "demeter" | "demeter connect-githu
             readonly takesValue: true;
             readonly summary: string;
         }, {
+            readonly valueName?: string | undefined;
+            readonly name: "--clear";
+            readonly takesValue: true;
+            readonly repeatable: true;
+            readonly summary: string;
+        }, {
             readonly name: "--disabled";
             readonly takesValue: false;
             readonly summary: string;
         }];
-        readonly usage: "--repo <owner/repo> --preset yak-backlog-pickup|logfire-alert-triage [--name <name>] [--team <KEY>] [--label <name|id>]... [--labels-none <name|id>]... [--project-slug <slug>] [--event-type linear.issue|logfire.alert]... [--subject <glob>]... [--action <name>]... [--cooldown-seconds <60-86400>] [--disabled] [--output json]";
+        readonly usage: "--repo <owner/repo> --preset yak-backlog-pickup|logfire-alert-triage [--name <name>] [--team <KEY>] [--label <name|id>]... [--labels-none <name|id>]... [--project-slug <slug>] [--event-type linear.issue|logfire.alert]... [--subject <glob>]... [--action <name>]... [--cooldown-seconds <60-86400>] [--clear labels-none|actions]... [--disabled] [--output json]";
+    };
+    readonly "demeter triggers update": {
+        readonly summary: "Change the fields you name on a trigger; the change is printed before it is sent";
+        readonly json: true;
+        readonly pos: readonly ["triggerId"];
+        readonly flags: readonly [{
+            readonly valueName?: string | undefined;
+            readonly name: "--name";
+            readonly takesValue: true;
+            readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
+            readonly name: "--repo";
+            readonly takesValue: true;
+            readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
+            readonly name: "--preset";
+            readonly takesValue: true;
+            readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
+            readonly name: "--event-type";
+            readonly takesValue: true;
+            readonly repeatable: true;
+            readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
+            readonly name: "--subject";
+            readonly takesValue: true;
+            readonly repeatable: true;
+            readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
+            readonly name: "--label";
+            readonly takesValue: true;
+            readonly repeatable: true;
+            readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
+            readonly name: "--labels-none";
+            readonly takesValue: true;
+            readonly repeatable: true;
+            readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
+            readonly name: "--team";
+            readonly takesValue: true;
+            readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
+            readonly name: "--action";
+            readonly takesValue: true;
+            readonly repeatable: true;
+            readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
+            readonly name: "--cooldown-seconds";
+            readonly takesValue: true;
+            readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
+            readonly name: "--clear";
+            readonly takesValue: true;
+            readonly repeatable: true;
+            readonly summary: string;
+        }, {
+            readonly name: "--dry-run";
+            readonly takesValue: false;
+            readonly summary: "Print the change and send nothing";
+        }];
+        readonly usage: "<triggerId> [--name <name>] [--repo <owner/repo>] [--preset yak-backlog-pickup|logfire-alert-triage] [--event-type linear.issue|logfire.alert]... [--subject <glob>]... [--team <KEY>] [--label <name|id>]... [--labels-none <name|id>]... [--action <name>]... [--cooldown-seconds <60-86400>] [--clear subjects|labels|labels-none|actions]... [--dry-run] [--output json]";
     };
     readonly "demeter triggers enable": {
         readonly summary: "Turn a trigger on";
@@ -406,6 +484,12 @@ export declare const readVerbArgs: <P extends "demeter" | "demeter connect-githu
             readonly summary: string;
         }];
         readonly usage: "[--status <status>] [--limit <1-50>] [--cursor <cursor>] [--output json]";
+    };
+    readonly "demeter get": {
+        readonly summary: "Show one run, with its summary and pull request";
+        readonly json: true;
+        readonly pos: readonly ["runId"];
+        readonly usage: "<runId> [--output json]";
     };
     readonly "demeter cancel": {
         readonly summary: "Cancel a run";
@@ -418,10 +502,10 @@ export declare const readVerbArgs: <P extends "demeter" | "demeter connect-githu
         readonly pos: readonly ["runId"];
         readonly usage: "<runId>";
     };
-}[P]> | null, usageLine: (path: "demeter" | "demeter connect-github" | "demeter connect-github status" | "demeter connect-github start" | "demeter connect-github exchange" | "demeter connect-github repos" | "demeter connect-github unbind" | "demeter templates" | "demeter templates list" | "demeter templates warm" | "demeter templates refresh" | "demeter triggers" | "demeter triggers list" | "demeter triggers create" | "demeter triggers enable" | "demeter triggers disable" | "demeter triggers delete" | "demeter connectors" | "demeter connectors list" | "demeter connectors get" | "demeter connectors create" | "demeter connectors rotate-secret" | "demeter connectors test" | "demeter connectors delete" | "demeter run" | "demeter runs" | "demeter cancel" | "demeter attach") => string, groupArgs: <G extends "demeter" | "demeter connect-github" | "demeter connect-github status" | "demeter connect-github start" | "demeter connect-github exchange" | "demeter connect-github repos" | "demeter connect-github unbind" | "demeter templates" | "demeter templates list" | "demeter templates warm" | "demeter templates refresh" | "demeter triggers" | "demeter triggers list" | "demeter triggers create" | "demeter triggers enable" | "demeter triggers disable" | "demeter triggers delete" | "demeter connectors" | "demeter connectors list" | "demeter connectors get" | "demeter connectors create" | "demeter connectors rotate-secret" | "demeter connectors test" | "demeter connectors delete" | "demeter run" | "demeter runs" | "demeter cancel" | "demeter attach">(group: G, argv: readonly string[]) => import("../../src/cli/gateway").BoundGroupArgs<{
+}[P]> | null, usageLine: (path: "demeter" | "demeter connect-github" | "demeter connect-github status" | "demeter connect-github start" | "demeter connect-github exchange" | "demeter connect-github repos" | "demeter connect-github unbind" | "demeter templates" | "demeter templates list" | "demeter templates warm" | "demeter templates refresh" | "demeter triggers" | "demeter triggers list" | "demeter triggers create" | "demeter triggers update" | "demeter triggers enable" | "demeter triggers disable" | "demeter triggers delete" | "demeter connectors" | "demeter connectors list" | "demeter connectors get" | "demeter connectors create" | "demeter connectors rotate-secret" | "demeter connectors test" | "demeter connectors delete" | "demeter run" | "demeter runs" | "demeter get" | "demeter cancel" | "demeter attach") => string, groupArgs: <G extends "demeter" | "demeter connect-github" | "demeter connect-github status" | "demeter connect-github start" | "demeter connect-github exchange" | "demeter connect-github repos" | "demeter connect-github unbind" | "demeter templates" | "demeter templates list" | "demeter templates warm" | "demeter templates refresh" | "demeter triggers" | "demeter triggers list" | "demeter triggers create" | "demeter triggers update" | "demeter triggers enable" | "demeter triggers disable" | "demeter triggers delete" | "demeter connectors" | "demeter connectors list" | "demeter connectors get" | "demeter connectors create" | "demeter connectors rotate-secret" | "demeter connectors test" | "demeter connectors delete" | "demeter run" | "demeter runs" | "demeter get" | "demeter cancel" | "demeter attach">(group: G, argv: readonly string[]) => import("../../src/cli/gateway").BoundGroupArgs<{
     readonly demeter: {
         readonly impl: "ts";
-        readonly summary: "Operate Demeter cloud agent runs (connect-github, templates, triggers, connectors, run, runs, cancel, attach)";
+        readonly summary: "Operate Demeter cloud agent runs (connect-github, templates, triggers, connectors, run, runs, get, cancel, attach)";
     };
     readonly "demeter connect-github": {
         readonly summary: "Bind Demeter GitHub App installations and choose allowed repos";
@@ -588,11 +672,89 @@ export declare const readVerbArgs: <P extends "demeter" | "demeter connect-githu
             readonly takesValue: true;
             readonly summary: string;
         }, {
+            readonly valueName?: string | undefined;
+            readonly name: "--clear";
+            readonly takesValue: true;
+            readonly repeatable: true;
+            readonly summary: string;
+        }, {
             readonly name: "--disabled";
             readonly takesValue: false;
             readonly summary: string;
         }];
-        readonly usage: "--repo <owner/repo> --preset yak-backlog-pickup|logfire-alert-triage [--name <name>] [--team <KEY>] [--label <name|id>]... [--labels-none <name|id>]... [--project-slug <slug>] [--event-type linear.issue|logfire.alert]... [--subject <glob>]... [--action <name>]... [--cooldown-seconds <60-86400>] [--disabled] [--output json]";
+        readonly usage: "--repo <owner/repo> --preset yak-backlog-pickup|logfire-alert-triage [--name <name>] [--team <KEY>] [--label <name|id>]... [--labels-none <name|id>]... [--project-slug <slug>] [--event-type linear.issue|logfire.alert]... [--subject <glob>]... [--action <name>]... [--cooldown-seconds <60-86400>] [--clear labels-none|actions]... [--disabled] [--output json]";
+    };
+    readonly "demeter triggers update": {
+        readonly summary: "Change the fields you name on a trigger; the change is printed before it is sent";
+        readonly json: true;
+        readonly pos: readonly ["triggerId"];
+        readonly flags: readonly [{
+            readonly valueName?: string | undefined;
+            readonly name: "--name";
+            readonly takesValue: true;
+            readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
+            readonly name: "--repo";
+            readonly takesValue: true;
+            readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
+            readonly name: "--preset";
+            readonly takesValue: true;
+            readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
+            readonly name: "--event-type";
+            readonly takesValue: true;
+            readonly repeatable: true;
+            readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
+            readonly name: "--subject";
+            readonly takesValue: true;
+            readonly repeatable: true;
+            readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
+            readonly name: "--label";
+            readonly takesValue: true;
+            readonly repeatable: true;
+            readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
+            readonly name: "--labels-none";
+            readonly takesValue: true;
+            readonly repeatable: true;
+            readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
+            readonly name: "--team";
+            readonly takesValue: true;
+            readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
+            readonly name: "--action";
+            readonly takesValue: true;
+            readonly repeatable: true;
+            readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
+            readonly name: "--cooldown-seconds";
+            readonly takesValue: true;
+            readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
+            readonly name: "--clear";
+            readonly takesValue: true;
+            readonly repeatable: true;
+            readonly summary: string;
+        }, {
+            readonly name: "--dry-run";
+            readonly takesValue: false;
+            readonly summary: "Print the change and send nothing";
+        }];
+        readonly usage: "<triggerId> [--name <name>] [--repo <owner/repo>] [--preset yak-backlog-pickup|logfire-alert-triage] [--event-type linear.issue|logfire.alert]... [--subject <glob>]... [--team <KEY>] [--label <name|id>]... [--labels-none <name|id>]... [--action <name>]... [--cooldown-seconds <60-86400>] [--clear subjects|labels|labels-none|actions]... [--dry-run] [--output json]";
     };
     readonly "demeter triggers enable": {
         readonly summary: "Turn a trigger on";
@@ -823,6 +985,12 @@ export declare const readVerbArgs: <P extends "demeter" | "demeter connect-githu
             readonly summary: string;
         }];
         readonly usage: "[--status <status>] [--limit <1-50>] [--cursor <cursor>] [--output json]";
+    };
+    readonly "demeter get": {
+        readonly summary: "Show one run, with its summary and pull request";
+        readonly json: true;
+        readonly pos: readonly ["runId"];
+        readonly usage: "<runId> [--output json]";
     };
     readonly "demeter cancel": {
         readonly summary: "Cancel a run";

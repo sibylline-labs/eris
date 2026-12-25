@@ -1,7 +1,7 @@
 declare const _default: import("../../src/sdk").ErisPlugin<{
     readonly demeter: {
         readonly impl: "ts";
-        readonly summary: "Operate Demeter cloud agent runs (connect-github, templates, triggers, connectors, run, runs, cancel, attach)";
+        readonly summary: "Operate Demeter cloud agent runs (connect-github, templates, triggers, connectors, run, runs, get, cancel, attach)";
     };
     readonly "demeter connect-github": {
         readonly summary: "Bind Demeter GitHub App installations and choose allowed repos";
@@ -168,11 +168,89 @@ declare const _default: import("../../src/sdk").ErisPlugin<{
             readonly takesValue: true;
             readonly summary: string;
         }, {
+            readonly valueName?: string | undefined;
+            readonly name: "--clear";
+            readonly takesValue: true;
+            readonly repeatable: true;
+            readonly summary: string;
+        }, {
             readonly name: "--disabled";
             readonly takesValue: false;
             readonly summary: string;
         }];
-        readonly usage: "--repo <owner/repo> --preset yak-backlog-pickup|logfire-alert-triage [--name <name>] [--team <KEY>] [--label <name|id>]... [--labels-none <name|id>]... [--project-slug <slug>] [--event-type linear.issue|logfire.alert]... [--subject <glob>]... [--action <name>]... [--cooldown-seconds <60-86400>] [--disabled] [--output json]";
+        readonly usage: "--repo <owner/repo> --preset yak-backlog-pickup|logfire-alert-triage [--name <name>] [--team <KEY>] [--label <name|id>]... [--labels-none <name|id>]... [--project-slug <slug>] [--event-type linear.issue|logfire.alert]... [--subject <glob>]... [--action <name>]... [--cooldown-seconds <60-86400>] [--clear labels-none|actions]... [--disabled] [--output json]";
+    };
+    readonly "demeter triggers update": {
+        readonly summary: "Change the fields you name on a trigger; the change is printed before it is sent";
+        readonly json: true;
+        readonly pos: readonly ["triggerId"];
+        readonly flags: readonly [{
+            readonly valueName?: string | undefined;
+            readonly name: "--name";
+            readonly takesValue: true;
+            readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
+            readonly name: "--repo";
+            readonly takesValue: true;
+            readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
+            readonly name: "--preset";
+            readonly takesValue: true;
+            readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
+            readonly name: "--event-type";
+            readonly takesValue: true;
+            readonly repeatable: true;
+            readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
+            readonly name: "--subject";
+            readonly takesValue: true;
+            readonly repeatable: true;
+            readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
+            readonly name: "--label";
+            readonly takesValue: true;
+            readonly repeatable: true;
+            readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
+            readonly name: "--labels-none";
+            readonly takesValue: true;
+            readonly repeatable: true;
+            readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
+            readonly name: "--team";
+            readonly takesValue: true;
+            readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
+            readonly name: "--action";
+            readonly takesValue: true;
+            readonly repeatable: true;
+            readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
+            readonly name: "--cooldown-seconds";
+            readonly takesValue: true;
+            readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
+            readonly name: "--clear";
+            readonly takesValue: true;
+            readonly repeatable: true;
+            readonly summary: string;
+        }, {
+            readonly name: "--dry-run";
+            readonly takesValue: false;
+            readonly summary: "Print the change and send nothing";
+        }];
+        readonly usage: "<triggerId> [--name <name>] [--repo <owner/repo>] [--preset yak-backlog-pickup|logfire-alert-triage] [--event-type linear.issue|logfire.alert]... [--subject <glob>]... [--team <KEY>] [--label <name|id>]... [--labels-none <name|id>]... [--action <name>]... [--cooldown-seconds <60-86400>] [--clear subjects|labels|labels-none|actions]... [--dry-run] [--output json]";
     };
     readonly "demeter triggers enable": {
         readonly summary: "Turn a trigger on";
@@ -403,6 +481,12 @@ declare const _default: import("../../src/sdk").ErisPlugin<{
             readonly summary: string;
         }];
         readonly usage: "[--status <status>] [--limit <1-50>] [--cursor <cursor>] [--output json]";
+    };
+    readonly "demeter get": {
+        readonly summary: "Show one run, with its summary and pull request";
+        readonly json: true;
+        readonly pos: readonly ["runId"];
+        readonly usage: "<runId> [--output json]";
     };
     readonly "demeter cancel": {
         readonly summary: "Cancel a run";

@@ -29,7 +29,7 @@ To connect a coding agent directly to the hosted tools and skills over MCP, poin
 | [ASK.md](ASK.md) | `eris ask`, `eris ask wait\|list\|withdraw\|stats` | Ask the operator a tracked question and wait for the answer |
 | [MANDATE.md](MANDATE.md) | `eris mandate use\|request\|mint\|revoke\|inspect` | Request, delegate, spend, read and end a signed, bounded permission |
 | [BUS.md](BUS.md) | `eris bus run\|status\|subscribe\|unwatch\|ack\|pending\|pull\|machines\|recent\|unsubscribe\|lease\|send\|duck\|roster\|bind\|register\|pause\|resume\|channel` | Deliver tracker, pull request and alert events to agent sessions, and message between them |
-| [DEMETER.md](DEMETER.md) | `eris demeter connect-github\|templates\|triggers\|connectors\|run\|runs\|cancel\|attach` | Cloud agent runs, what triggers them and the repositories they may use |
+| [DEMETER.md](DEMETER.md) | `eris demeter connect-github\|templates\|triggers\|connectors\|run\|runs\|get\|cancel\|attach` | Cloud agent runs, what triggers them and the repositories they may use |
 | [WORKBENCH.md](WORKBENCH.md) | `eris workbench setup\|status\|uninstall\|doctor`, `eris acp loop\|tpm\|review` | Register and run Eris agents (`eris-loop`, `eris-tpm`, `eris-review`) in Linear Workbench over ACP |
 | [ORG-SKILLS.md](ORG-SKILLS.md) | `eris org-skills install` | Install the org's skills repo for Claude Code and OpenCode |
 | [COMPLETION.md](COMPLETION.md) | `eris completion bash\|zsh` | Shell tab completion: install and the derived command tree |

@@ -1,6 +1,6 @@
 /**
  * demeter.ts — `eris demeter <command>`: bind GitHub, manage templates,
- * triggers and connectors (connectors.ts), dispatch, list and cancel cloud agent runs, and attach OpenCode to one.
+ * triggers and connectors (connectors.ts), dispatch, list, read and cancel cloud agent runs, and attach OpenCode to one.
  *
  * Exit status: 0 only when the server answered a 2xx that decodes; 2 `demeter-usage` (bad arguments,
  * nothing sent); 3 a refusal or failure, with empty stdout. `attach` returns OpenCode's own status

@@ -40,6 +40,7 @@ interface Seen {
   readonly path: string;
   readonly authorization: string | null;
   readonly body: unknown;
+  readonly ifMatch: string | null;
 }
 let seen: Seen[] = [];
 let answer: (req: Seen) => Response;
@@ -50,7 +51,7 @@ const server = Bun.serve({
   async fetch(r) {
     const u = new URL(r.url);
     const text = await r.text();
-    const req = { method: r.method, path: `${u.pathname}${u.search}`, authorization: r.headers.get("authorization"), body: text === "" ? undefined : JSON.parse(text) };
+    const req = { method: r.method, path: `${u.pathname}${u.search}`, authorization: r.headers.get("authorization"), body: text === "" ? undefined : JSON.parse(text), ifMatch: r.headers.get("if-match") };
     seen.push(req);
     return answer(req);
   },
@@ -130,6 +131,7 @@ const WIRE: Wire[] = [
   [["run", "--repo", "acme/app", "--issue", "ABC-1"], "POST", "/runs", { repo: "acme/app", prompt: "Linear issue: ABC-1\n\nWork Linear issue ABC-1." }],
   [["runs"], "GET", "/runs", undefined],
   [["runs", "--status", "running", "--limit", "5", "--cursor", "a b"], "GET", "/runs?status=running&limit=5&cursor=a+b", undefined],
+  [["get", RUN], "GET", `/runs/${RUN}`, undefined],
   [["cancel", RUN], "POST", `/runs/${RUN}/cancel`, {}],
 ];
 
@@ -185,6 +187,19 @@ describe("eris demeter wire", () => {
     const r = await eris(["runs"]);
     expect(r.out).toBe(`${RUN}\tqueued\tacme/app\t$0.00/$5.00\t-\n`);
     expect(r.err).toBe("more runs: --cursor c2\n");
+  });
+
+  // admits: algorithmic: the run's own words are the one multi-line field, so they come last and no terminal control in them survives
+  test("get prints one field a line, the summary last, and dashes for what the server has not written", async () => {
+    answer = () => Response.json({ ...run, summary: "Fixed it.\n\u001b[31mSee the PR.", pr_url: "https://github.com/acme/app/pull/3" });
+    const r = await eris(["get", RUN]);
+    expect({ code: r.code, err: r.err }).toEqual({ code: 0, err: "" });
+    expect(r.out).toStartWith(`run\t${RUN}\nstatus\tqueued\nrepo\tacme/app\n`);
+    expect(r.out).toContain("pr\thttps://github.com/acme/app/pull/3\n");
+    expect(r.out).toContain("\nsummary\tFixed it.\n");
+    expect(r.out).not.toContain("\u001b");
+    answer = () => Response.json(run);
+    expect((await eris(["get", RUN])).out).toContain("pr\t-\n");
   });
 
   // admits: algorithmic: disable is read-then-replace, which must keep unknown spec fields, skip a no-op write and survive a failed PUT and its rerun
@@ -298,6 +313,66 @@ describe("eris demeter triggers create labels", () => {
   ])("%j is refused with nothing sent", async (argv) => {
     const r = await eris(argv);
     expect({ code: r.code, sent: seen.length }).toEqual({ code: 2, sent: 0 });
+  });
+});
+
+describe("eris demeter triggers update", () => {
+  const YAK = "7a7f8cb3-a638-433d-b0a4-1585e4250eb6";
+  const SKIP = "c88557aa-89e3-4204-a044-07185b2e2f70";
+  const stored = { ...spec, subjects: [], labels_any: [YAK], labels_none: [SKIP], actions: ["create"], cooldown_seconds: 900 };
+  const puts = () => seen.filter((s) => s.method === "PUT");
+  const holds = (held: object) => {
+    answer = (req) => Response.json(req.method === "GET" ? [{ ...trigger, trigger: held }] : { ...trigger, trigger: req.body });
+  };
+
+  // admits: algorithmic: an edit is a whole-spec PUT, so a field no flag names must go back as read, under the version read, with the change shown first
+  test("changes only the named fields, under the version it read", async () => {
+    holds(stored);
+    const r = await eris(["triggers", "update", TRIGGER, "--name", "yaks 2", "--cooldown-seconds", "60", "--clear", "labels-none", "--clear", "actions"], "json");
+    expect(r.code).toBe(0);
+    const { labels_none: _none, ...rest } = stored;
+    expect(puts().map((s) => [s.path, s.ifMatch, s.body])).toEqual([[`/v1/demeter/triggers/${TRIGGER}`, `"${AT}"`, { ...rest, name: "yaks 2", cooldown_seconds: 60, actions: [] }]]);
+    expect(r.err).toBe(`name: yaks -> yaks 2\nlabels_none: ${SKIP} -> (none)\nactions: create -> (none)\ncooldown_seconds: 900 -> 60\n`);
+    expect(JSON.parse(r.out)).toMatchObject({ trigger_id: TRIGGER, trigger: { name: "yaks 2" } });
+  });
+
+  // admits: algorithmic: --dry-run and an edit that changes nothing must write nothing and still answer
+  test("--dry-run prints the change and sends nothing; no difference sends nothing", async () => {
+    holds(stored);
+    const dry = await eris(["triggers", "update", TRIGGER, "--repo", "Acme/Web", "--dry-run"]);
+    expect(dry).toEqual({ code: 0, out: "repo\tacme/app\tacme/web\n", err: "" });
+    expect(await eris(["triggers", "update", TRIGGER, "--repo", "acme/app", "--clear", "subjects"])).toMatchObject({ code: 0, err: "no change: nothing was sent\n" });
+    expect(puts()).toEqual([]);
+  });
+
+  // admits: algorithmic: a trigger that can never fire (one label wanted and refused), or one that fires on every event of its type, reads as saved
+  test.each([
+    [stored, ["--labels-none", YAK], "both"],
+    [stored, ["--clear", "labels"], "--label"],
+    [{ ...stored, preset: "logfire-alert-triage", subjects: ["logfire:project:acme"] }, ["--clear", "subjects"], "--subject"],
+  ])("%j with %j writes nothing", async (held, flags, names) => {
+    holds(held);
+    const r = await eris(["triggers", "update", TRIGGER, ...flags]);
+    expect({ code: r.code, out: r.out, puts: puts().length }).toEqual({ code: 2, out: "", puts: 0 });
+    expect(r.err).toContain(names);
+  });
+
+  // admits: boundary-io: a trigger someone else saved after the read must not be overwritten
+  test("a stale version exits 3 with its own slug, and an unknown id is refused", async () => {
+    answer = (req) => (req.method === "PUT" ? Response.json({ code: "trigger_version_conflict" }, { status: 412 }) : Response.json([{ ...trigger, trigger: stored }]));
+    const r = await eris(["triggers", "update", TRIGGER, "--name", "x"]);
+    expect({ code: r.code, out: r.out }).toEqual({ code: 3, out: "" });
+    expect(r.err).toContain("slug: demeter-version-conflict");
+    expect((await eris(["triggers", "update", RUN, "--name", "x"])).err).toContain("trigger_not_found");
+  });
+
+  // admits: algorithmic: a preset's default is the one thing a create could not leave out
+  test("create --clear sends none in place of the preset's default", async () => {
+    const r = await eris(["triggers", "create", "--repo", "acme/app", "--preset", "yak-backlog-pickup", "--label", YAK, "--clear", "labels-none", "--clear", "actions"]);
+    expect(r.code).toBe(0);
+    expect(seen.map((s) => s.method)).toEqual(["POST"]);
+    expect(seen[0]!.body).toMatchObject({ labels_any: [YAK], actions: [] });
+    expect(seen[0]!.body).not.toHaveProperty("labels_none");
   });
 });
 

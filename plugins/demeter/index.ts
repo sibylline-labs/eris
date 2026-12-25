@@ -10,13 +10,14 @@ const v = <const N extends `--${string}`>(name: N, summary: string, valueName?: 
   ({ name, takesValue: true, summary, ...(valueName ? { valueName } : {}) }) as const;
 const SECRET_HINT = "a secret is read from stdin or a hidden prompt, never from an argument";
 const YES = { name: "--yes", takesValue: false, alias: "-y", summary: "Confirm the change" } as const;
+const DRY_RUN = { name: "--dry-run", takesValue: false, summary: "Print the change and send nothing" } as const;
 
 export default definePlugin({
   name: "demeter",
   rows: {
     demeter: {
       impl: "ts",
-      summary: "Operate Demeter cloud agent runs (connect-github, templates, triggers, connectors, run, runs, cancel, attach)",
+      summary: "Operate Demeter cloud agent runs (connect-github, templates, triggers, connectors, run, runs, get, cancel, attach)",
     },
     "demeter connect-github": { summary: "Bind Demeter GitHub App installations and choose allowed repos" },
     "demeter connect-github status": { summary: "Show every bound installation and its installed and allowed repos", json: true, usage: "[--output json]" },
@@ -71,10 +72,32 @@ export default definePlugin({
         v("--project-slug", "Fire only on this Logfire project (adds logfire:project:<slug>)", "slug"),
         r("--action", "Fire only on this event action; replaces the preset's", "name"),
         v("--cooldown-seconds", "Seconds between runs, 60 to 86400 (900 by default)", "60-86400"),
+        r("--clear", "Send none in place of the preset's default", "labels-none|actions"),
         b("--disabled", "Create the trigger turned off"),
       ],
       usage:
-        "--repo <owner/repo> --preset yak-backlog-pickup|logfire-alert-triage [--name <name>] [--team <KEY>] [--label <name|id>]... [--labels-none <name|id>]... [--project-slug <slug>] [--event-type linear.issue|logfire.alert]... [--subject <glob>]... [--action <name>]... [--cooldown-seconds <60-86400>] [--disabled] [--output json]",
+        "--repo <owner/repo> --preset yak-backlog-pickup|logfire-alert-triage [--name <name>] [--team <KEY>] [--label <name|id>]... [--labels-none <name|id>]... [--project-slug <slug>] [--event-type linear.issue|logfire.alert]... [--subject <glob>]... [--action <name>]... [--cooldown-seconds <60-86400>] [--clear labels-none|actions]... [--disabled] [--output json]",
+    },
+    "demeter triggers update": {
+      summary: "Change the fields you name on a trigger; the change is printed before it is sent",
+      json: true,
+      pos: ["triggerId"],
+      flags: [
+        v("--name", "The trigger's name", "name"),
+        v("--repo", "The repo the trigger's runs work in", "owner/repo"),
+        v("--preset", "The instructions its runs get; no other field changes with it", "yak-backlog-pickup|logfire-alert-triage"),
+        r("--event-type", "Fire on this bus event type; replaces the list", "linear.issue|logfire.alert"),
+        r("--subject", "Fire only on subjects matching this glob; replaces the list", "glob"),
+        r("--label", "Fire when the issue has any of these labels; replaces the list", "name|id"),
+        r("--labels-none", "Skip when the issue has any of these labels; replaces the list", "name|id"),
+        v("--team", "The team key that resolves label names to ids", "KEY"),
+        r("--action", "Fire only on this event action; replaces the list", "name"),
+        v("--cooldown-seconds", "Seconds between runs, 60 to 86400", "60-86400"),
+        r("--clear", "Empty this list", "subjects|labels|labels-none|actions"),
+        DRY_RUN,
+      ],
+      usage:
+        "<triggerId> [--name <name>] [--repo <owner/repo>] [--preset yak-backlog-pickup|logfire-alert-triage] [--event-type linear.issue|logfire.alert]... [--subject <glob>]... [--team <KEY>] [--label <name|id>]... [--labels-none <name|id>]... [--action <name>]... [--cooldown-seconds <60-86400>] [--clear subjects|labels|labels-none|actions]... [--dry-run] [--output json]",
     },
     "demeter triggers enable": { summary: "Turn a trigger on", json: true, pos: ["triggerId"], usage: "<triggerId> [--output json]" },
     "demeter triggers disable": { summary: "Turn a trigger off", json: true, pos: ["triggerId"], usage: "<triggerId> [--output json]" },
@@ -153,6 +176,7 @@ export default definePlugin({
       ],
       usage: "[--status <status>] [--limit <1-50>] [--cursor <cursor>] [--output json]",
     },
+    "demeter get": { summary: "Show one run, with its summary and pull request", json: true, pos: ["runId"], usage: "<runId> [--output json]" },
     "demeter cancel": { summary: "Cancel a run", json: true, pos: ["runId"], usage: "<runId> [--output json]" },
     "demeter attach": { summary: "Mint a 15-minute password and open the run's OpenCode session", pos: ["runId"], usage: "<runId>" },
   },
