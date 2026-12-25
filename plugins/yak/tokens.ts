@@ -32,6 +32,7 @@ import plugin from "./index";
 // A `…Slug`-named union: `tests/errors-doc.test.ts` harvests its members.
 export type TokensSlug =
   | "tokens-admin-required"
+  | "tokens-expires-invalid"
   | "tokens-forbidden"
   | "tokens-id-required"
   | "tokens-invalid-spec"
@@ -48,6 +49,21 @@ const TOKENS_PATH = "/v1/org/tokens";
 const MAX_NAME = 128;
 const MAX_SCOPES = 16;
 const SCOPE = /^([a-z][a-z0-9-]*):(read|write|admin)$/;
+
+/** The lifetimes `--expires` names, in days: the ones the dashboard's token form offers. */
+const LIFETIME_DAYS: ReadonlyMap<string, number> = new Map([["30d", 30], ["90d", 90], ["1y", 365]]);
+const UTC_INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?Z$/;
+
+/** The instant `--expires` names, as the server takes it, or null when it names none in the future. */
+function expiryInstant(given: string, now: number): string | null {
+  const days = LIFETIME_DAYS.get(given);
+  if (days !== undefined) return new Date(now + days * 86_400_000).toISOString();
+  const ms = UTC_INSTANT.test(given) ? Date.parse(given) : NaN;
+  if (Number.isNaN(ms) || ms <= now) return null;
+  const iso = new Date(ms).toISOString();
+  // A day the month lacks (02-30) can parse as a later date, which is not the lifetime asked for.
+  return iso.slice(0, 10) === given.slice(0, 10) ? iso : null;
+}
 
 const Scope = Schema.Struct({ product: Schema.String, access: Schema.String });
 const TokenView = Schema.Struct({
@@ -83,6 +99,8 @@ Commands:
   create --name <name> --scope <p:a>...  Mint a service token; its sib_ secret is the only line on
                                          stdout and is shown once. <p:a> is product:access
                                          (access: read, write or admin); repeat --scope.
+                                         --expires <30d|90d|1y|instant> ends it then; without it
+                                         the token never expires.
   revoke <id>                            Revoke a token
 
 Creating a service token needs an org admin's login ('eris login'); an org on the free tier
@@ -105,7 +123,7 @@ function refusal(status: number, c: string | undefined, target: string): Failure
     return { slug: "tokens-service-limit", what: `${answered}: this org holds the most live service tokens its tier allows`, fix: "list them: eris tokens ls\nrevoke one: eris tokens revoke <id>" };
   }
   if (status === 400) {
-    return { slug: "tokens-invalid-spec", what: `${answered}: the server refused the token spec`, fix: "check the scopes: each --scope is a product the org is entitled to ('eris tokens ls' prints them with --output json), and the name is not empty" };
+    return { slug: "tokens-invalid-spec", what: `${answered}: the server refused the token spec`, fix: "check the scopes: each --scope is a product the org is entitled to ('eris tokens ls' prints them with --output json), the name is not empty, and --expires is in the future by the server's clock" };
   }
   if (status === 404) {
     return { slug: "tokens-not-found", what: `${answered}: no such token in this org`, fix: "list the ids: eris tokens ls" };
@@ -158,13 +176,18 @@ async function runCreate(args: string[], ctx: VerbContext, deps: AdminDeps): Pro
   if (scopes.length > MAX_SCOPES) {
     return fail(ctx, { slug: "tokens-scope-invalid", what: `${scopes.length} scopes were given`, fix: `use at most ${MAX_SCOPES}` });
   }
+  const expires = p.flags["--expires"];
+  const expiresAt = expires === undefined ? undefined : expiryInstant(expires, Date.now());
+  if (expiresAt === null) {
+    return fail(ctx, { slug: "tokens-expires-invalid", what: `'${expires}' is not a lifetime or a future UTC instant`, fix: "use 30d, 90d or 1y, or an instant that ends in Z (for example 2027-06-30T00:00:00Z)" });
+  }
   const ep = await resolveEndpoint(ctx.env, home(ctx, deps), deps.cwd ?? process.cwd());
   if (!ep.ok) return fail(ctx, ep.failure);
-  const got = await call(ep, "POST", TOKENS_PATH, Minted, deps, { kind: "service", name, scopes });
+  const got = await call(ep, "POST", TOKENS_PATH, Minted, deps, { kind: "service", name, scopes, ...(expiresAt === undefined ? {} : { expiresAt }) });
   if (!got.ok) return fail(ctx, got.failure);
   if (ctx.format === "json") return emitJson(ctx, got.value);
   ctx.stdout.write(`${got.value.token}\n`);
-  ctx.stderr.write(`INFO ✓ minted service token ${got.value.tokenId} '${got.value.name}' (${scopeText(got.value.scopes)}); the secret on stdout is shown once and cannot be read again\n`);
+  ctx.stderr.write(`INFO ✓ minted service token ${got.value.tokenId} '${got.value.name}' (${scopeText(got.value.scopes)}; ${got.value.expiresAt === undefined ? "never expires" : `expires ${got.value.expiresAt}`}); the secret on stdout is shown once and cannot be read again\n`);
   return 0;
 }
 

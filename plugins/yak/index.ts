@@ -161,7 +161,7 @@ function basePlugin(opts: YakPluginOptions) {
       "yak config set": {
         summary: "Set where this org's yaks are filed (an org admin's)",
         json: true,
-        usage: "--team <id|key|name> [--project <id|name|none>] [--state <id|name|none>] [--labels <id|name,...>] [--auto-route-projects <true|false>] [--component-label-group <id|name|none>]",
+        usage: "--team <id|key|name> [--project <id|name|none>] [--state <id|name|none>] [--labels <id|name,...>] [--auto-route-projects <true|false>] [--component-label-group <id|name|none>] [--verb-label <verb>=<id|name|none>]... [--new-issue-cap <n>] [--new-issue-window-minutes <n>] [--comments-per-cluster-cap <n>] [--fatal-urgent <true|false>] [--vendor-team <id|key|name|none>] [--vendor-project <id|name|none>] [--vendor-state <id|name|none>]",
         flags: [
           { name: "--team", takesValue: true, valueName: "id|key|name", summary: "The Linear team yaks are filed into" },
           { name: "--project", takesValue: true, valueName: "id|name|none", summary: "The project to file into; none clears it" },
@@ -169,6 +169,14 @@ function basePlugin(opts: YakPluginOptions) {
           { name: "--labels", takesValue: true, repeatable: true, valueName: "id|name,...", summary: "Labels to put on a filed yak; none clears them" },
           { name: "--auto-route-projects", takesValue: true, valueName: "true|false", summary: "Route a founding yak with no explicit project across the team's open projects" },
           { name: "--component-label-group", takesValue: true, valueName: "id|name|none", summary: "The label group whose one child may be put on a founding yak; none clears it" },
+          { name: "--verb-label", takesValue: true, repeatable: true, valueName: "verb=id|name|none", summary: "The label a verb's yaks carry (issue, suggest or fatal); none clears that verb's" },
+          { name: "--new-issue-cap", takesValue: true, valueName: "n", summary: "The most new issues filed per window" },
+          { name: "--new-issue-window-minutes", takesValue: true, valueName: "n", summary: "The window --new-issue-cap counts over, in minutes" },
+          { name: "--comments-per-cluster-cap", takesValue: true, valueName: "n", summary: "The most comments added to one cluster's issue" },
+          { name: "--fatal-urgent", takesValue: true, valueName: "true|false", summary: "File a fatal yak's issue as urgent" },
+          { name: "--vendor-team", takesValue: true, valueName: "id|key|name|none", summary: "The team other orgs' --vendor reports are filed into; none files them with this org's own" },
+          { name: "--vendor-project", takesValue: true, valueName: "id|name|none", summary: "The vendor team's project to file into; none clears it" },
+          { name: "--vendor-state", takesValue: true, valueName: "id|name|none", summary: "The state a filed vendor report starts in; none clears it" },
         ],
       },
       login: {
@@ -303,10 +311,11 @@ function basePlugin(opts: YakPluginOptions) {
       "tokens create": {
         summary: "Mint a service token; its sib_ secret is printed once, on stdout only",
         json: true,
-        usage: "--name <name> --scope <product:access> [--scope <product:access>...]",
+        usage: "--name <name> --scope <product:access> [--scope <product:access>...] [--expires <30d|90d|1y|instant>]",
         flags: [
           { name: "--name", takesValue: true, valueName: "name", summary: "A name for the token" },
           { name: "--scope", takesValue: true, repeatable: true, valueName: "product:access", summary: "A product:access scope the token holds" },
+          { name: "--expires", takesValue: true, valueName: "30d|90d|1y|instant", summary: "When the token stops working: a lifetime, or a future UTC instant (2027-06-30T00:00:00Z); never when absent" },
         ],
         example: "eris tokens create --name ci --scope yak:write",
       },
