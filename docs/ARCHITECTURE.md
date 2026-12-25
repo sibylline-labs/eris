@@ -211,8 +211,9 @@ the script runs nothing and no helper can swallow core's text.
 **C4 — the shell only shrinks.** The shim is frozen as one total (`.sh` files,
 code lines, function definitions) by `tests/source-is-text.test.ts` against
 `tests/fixtures/ratchet-baseline.json` `FREEZE`. Growth fails; a shrink fails until the baseline is
-lowered in the same change, so freed room is never re-spent. The same file bans the quadratic
-`${v//pattern/repl}` blank test in that shell. New logic goes to TypeScript.
+lowered in the same change, so freed room is never re-spent. The baseline is listed under `eris.yaml`
+`ratchets:`, so `eris gate monotone` reports a raise as `wider`, which needs a human grant. The test
+also bans the quadratic `${v//pattern/repl}` blank test in that shell. New logic goes to TypeScript.
 
 ---
 
