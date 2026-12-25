@@ -115,17 +115,13 @@ describe.skipIf(checkoutOnly("a scan of the checkout's source files, not of the 
  * fix that explains itself is not charged for the explanation. `functions`
  * counts every definition (`name() {`, `function name() {`).
  *
- * Growth fails pointing at TypeScript. Raising the baseline stays possible —
- * for a bug fix that genuinely needs a line — and it is a reviewed line in the
- * diff, never a quiet one. A shrink fails too until the baseline is lowered, so
- * freed room is never silently re-spent.
+ * Growth fails pointing at TypeScript. The baseline is listed under `eris.yaml`
+ * `ratchets:`, so `eris gate monotone` reports a raise as `wider`, which needs a
+ * human grant. A shrink fails here until the baseline is lowered, so freed room
+ * is never silently re-spent.
  * ------------------------------------------------------------------------- */
 
-type Baseline = {
-  /** Prose header inside the JSON, so the file explains itself in a diff. */
-  _README: string[];
-  FREEZE: Record<string, number>;
-};
+type Baseline = { FREEZE: Record<string, number> };
 
 const BASELINE_PATH = "tests/fixtures/ratchet-baseline.json";
 const baseline: Baseline = JSON.parse(readFileSync(BASELINE_PATH, "utf8"));
@@ -162,8 +158,7 @@ function ratchet(actual: Record<string, number>, recorded: Record<string, number
     if (now > was) {
       out.push(
         `FREEZE ${key}: ${now} > baseline ${was} — the remaining shell is frozen. New logic goes to TypeScript ` +
-          `behind the eris TS router. If a fix genuinely needs this, ` +
-          `raise the count in ${BASELINE_PATH} in this PR so a reviewer sees it.`,
+          `behind the eris TS router. Raising ${BASELINE_PATH} needs a human grant (eris gate monotone).`,
       );
     } else if (now < was) {
       out.push(
