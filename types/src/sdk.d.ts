@@ -26,7 +26,7 @@
  *     help renderers (`helpText`, `helpJson`, `resolveHelpPath`, `asksForHelp`)
  *     included;
  *   - the outbound secret scan's rules and string scan (`secretRules`,
- *     `scanStrings`, the vendored gitleaks set eris/outbound-scan owns), so a
+ *     `scanStrings`, the set eris/outbound-scan owns), so a
  *     distribution scans what it sends with the rules core sends under;
  *   - the runtime: subprocesses (the only way eris spawns), the bounded pool
  *     (`runPool`, and the `ERIS_BATCH_*` readers), the diagnostics, the

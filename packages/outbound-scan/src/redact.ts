@@ -15,7 +15,7 @@
  * client's — deriving from unredacted text would guarantee a mismatch on
  * every report.
  *
- * THIRTEEN CLASSES, applied in a fixed pipeline order, most-specific first.
+ * NINETEEN CLASSES, applied in a fixed pipeline order, most-specific first.
  * Order is load-bearing for four reasons:
  *
  *   1. A JSON-embedded GCP private key ("private_key":"-----BEGIN...") is
@@ -30,13 +30,14 @@
  *      Running auth-header first means the marker is in place before
  *      `assignment`'s pass ever sees that text, so it is classified once, as
  *      the more specific class.
- *   3. `sib-token` and `sibdc-code` run right after `jwt`, before `aws-key`,
- *      `github-token` and `sk-key`. A token's base64url secret can itself contain `-sk-`
+ *   3. The credentials eris is handed (`ERIS_CREDENTIALS`, `sib-token` first)
+ *      run right after `jwt`, before `aws-key`, `github-token` and `sk-key`. A
+ *      token's base64url secret can itself contain `-sk-`
  *      (where `\bsk-` holds after the `-`) or `ghp_…`, so any of those classes
  *      running first would replace only the embedded run and leave
  *      `sib_<orgId>_<head>` in plaintext. It also runs before `assignment`, so
  *      `ERIS_TOKEN=sib_…` is classified once, as the more specific class.
- *   4. `aws-key`'s key-id regex runs twice: right after `sibdc-code`, and
+ *   4. `aws-key`'s key-id regex runs twice: right after those credentials, and
  *      again after `conn-string`, just before `assignment`. A marker is
  *      non-word on both sides and carries a `:`, and a pass that runs after
  *      another one meets that pass's markers. Each single position breaks
@@ -270,6 +271,12 @@ export const REDACTION_CLASSES = [
   "jwt",
   "sib-token",
   "sibdc-code",
+  "oly-token",
+  "mandate-handle",
+  "bus-lease",
+  "oauth-refresh",
+  "oauth-code",
+  "mandate-claim",
   "aws-key",
   "github-token",
   "slack-token",
@@ -329,29 +336,51 @@ const PEM_RE = /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVAT
 // (base64 of `{"`). Bounded segment lengths — no unbounded nested repetition.
 const JWT_RE = /eyJ[A-Za-z0-9_-]{10,500}\.[A-Za-z0-9_-]{10,500}\.[A-Za-z0-9_-]{10,500}/g;
 
-// `sib_` service tokens: sib_<26-char Crockford ULID>_<43 base64url>.
-// Contract-shaped on purpose, not a generic `sib_` + run: the issuer pins this
+// The credentials eris is handed: the login token, its device code, and what the
+// mandate, bus and OAuth routes mint. scan.ts reads this same list to refuse
+// them, so a format added here is both refused and redacted.
+//
+// Contract-shaped on purpose, not a generic prefix + run: the issuer pins each
 // shape, and a generic run would eat prose identifiers such as
-// `sib_service_token_rotation_policy`. The ULID part accepts either case so a
-// lower-cased paste still redacts (this pass is tuned toward over-redaction).
-// The secret is exactly `{43}`: the issuer formats and parses only 32 random
-// bytes as 43 base64url characters, so a longer run is a whole token with other
-// text glued straight onto it (`<token>Authorization: …`, `<token>PASSWORD=…`).
-// That text belongs to the later passes, which need its leading letters as
-// their anchor; a wider run would swallow them and ship what follows. No
-// leading `\b`: `x_sib_…` still redacts, and the fixed 26+1+43 structure is
-// what blocks false positives. Ordered ahead of the classes whose shapes its
+// `sib_service_token_rotation_policy`. The id part (a 26-character Crockford
+// ULID, or the device code's 8-letter user code, 20 upper-case consonants) accepts
+// either case so a lower-cased paste still redacts (this pass is tuned toward
+// over-redaction). The secret is exactly `{43}`: the issuer formats and parses
+// only 32 random bytes as 43 base64url characters, so a longer run is a whole
+// token with other text glued straight onto it (`<token>Authorization: …`,
+// `<token>PASSWORD=…`). That text belongs to the later passes, which need its
+// leading letters as their anchor; a wider run would swallow them and ship what
+// follows. No leading `\b`: `x_sib_…` still redacts, and the fixed structure is
+// what blocks false positives. Ordered ahead of the classes whose shapes a
 // secret can contain (file header, reason 3).
-const SIB_TOKEN_RE = /sib_[0-9A-Za-z]{26}_[A-Za-z0-9_-]{43}/g;
+const ID = "[0-9A-Za-z]{26}";
+const SECRET = "[A-Za-z0-9_-]{43}";
 
-// `sibdc_` device codes, what `eris login` polls with: sibdc_<8-char user
-// code>_<43 base64url>. An approved code redeems a fresh `sib_` bearer for
-// whoever polls first, so it is a credential for its ten-minute life. Shaped
-// like SIB_TOKEN_RE and for the same reasons: contract-shaped, either case in
-// the user code (the issuer's alphabet is 20 upper-case consonants), exactly 43
-// in the secret, no leading `\b`, ordered ahead of the classes its secret can
-// embed (file header, reason 3). Neither shape can occur inside the other.
-const SIBDC_CODE_RE = /sibdc_[A-Za-z]{8}_[A-Za-z0-9_-]{43}/g;
+export interface ErisCredential {
+  readonly cls: RedactionClass;
+  /** What every credential of this format starts with, in its one spelling. */
+  readonly prefix: string;
+  /** The regex source of one whole credential, prefix included. */
+  readonly source: string;
+}
+
+export const ERIS_CREDENTIALS: readonly ErisCredential[] = [
+  // The bearer `eris login` stores and `eris tokens create` mints.
+  { cls: "sib-token", prefix: "sib_", source: `sib_${ID}_${SECRET}` },
+  // What `eris login` polls with. An approved code redeems a fresh `sib_` bearer
+  // for whoever polls first, so it is a credential for its ten-minute life.
+  { cls: "sibdc-code", prefix: "sibdc_", source: `sibdc_[A-Za-z]{8}_${SECRET}` },
+  // An older spelling of the `sib_` bearer.
+  { cls: "oly-token", prefix: "oly_", source: `oly_${ID}_${SECRET}` },
+  { cls: "mandate-handle", prefix: "mnd_", source: `mnd_${ID}_${SECRET}` },
+  { cls: "bus-lease", prefix: "obl_", source: `obl_${ID}_${SECRET}` },
+  { cls: "oauth-refresh", prefix: "sor_", source: `sor_${ID}_${SECRET}` },
+  { cls: "oauth-code", prefix: "soc_", source: `soc_${ID}_${SECRET}` },
+  // Carries no id, so its shape is the loosest here and could start inside
+  // another format's secret: it runs last.
+  { cls: "mandate-claim", prefix: "mct_", source: `mct_${SECRET}` },
+];
+const ERIS_CREDENTIAL_PASSES = ERIS_CREDENTIALS.map((c) => ({ cls: c.cls, re: new RegExp(c.source, "g") }));
 
 // AWS: access-key ids (AKIA/ASIA + 16 alnum) and the aws_secret_access_key
 // assignment, as two independent matches under one class.
@@ -748,9 +777,8 @@ function runPipeline(input: string, skip: ReadonlySet<RedactionClass>): { text: 
   if (on("pem")) text = runWholeMatchPass(text, "pem", PEM_RE, counts);
   if (on("jwt")) text = runWholeMatchPass(text, "jwt", JWT_RE, counts);
 
-  // sib-token BEFORE aws-key / github-token / sk-key (reason 3, file header).
-  if (on("sib-token")) text = runWholeMatchPass(text, "sib-token", SIB_TOKEN_RE, counts);
-  if (on("sibdc-code")) text = runWholeMatchPass(text, "sibdc-code", SIBDC_CODE_RE, counts);
+  // Our own credentials BEFORE aws-key / github-token / sk-key (reason 3, file header).
+  for (const { cls, re } of ERIS_CREDENTIAL_PASSES) if (on(cls)) text = runWholeMatchPass(text, cls, re, counts);
 
   // aws-key: the key id and the secret assignment, before github-token,
   // slack-token, google-api-key, sk-key and auth-header, none of which then

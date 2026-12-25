@@ -3,8 +3,9 @@
  *
  * Two layers, in this order:
  *
- *   1. The secret scan: the vendored gitleaks rules (gitleaks-rules.ts). A hit
- *      can never be overridden. The caller refuses and sends nothing.
+ *   1. The secret scan: the vendored gitleaks rules (gitleaks-rules.ts) and the
+ *      credentials eris is handed (`ERIS_CREDENTIALS`, redact.ts). A hit can never be
+ *      overridden. The caller refuses and sends nothing.
  *   2. Our redaction classes (redact.ts): a match becomes `«redacted:<class>»`
  *      unless the caller allows that class. An allowed class is an override,
  *      and `prepareOutbound` reports what it let through so the caller can file
@@ -15,6 +16,8 @@
  *     cannot print the secret it refused.
  *   - A rule runs only on text holding one of its keywords (lowercase), and is
  *     compiled on first use, so most rules never compile for a given input.
+ *   - A credential of ours is matched by its whole shape alone: the vendored
+ *     allowlist (stopwords, placeholders) never exempts one.
  *   - `scanStrings` walks every string leaf of a value. A caller runs it over
  *     the request body it is about to send, so a field added later is scanned
  *     without being named here.
@@ -23,7 +26,7 @@ import { type RedactionClass } from "./redact";
 export interface SecretHit {
     /** The field (or the dotted path of a string leaf) the secret sits in. */
     readonly field: string;
-    /** The gitleaks rule id. */
+    /** The gitleaks rule id, or the redaction class of one of our own credentials. */
     readonly rule: string;
 }
 /** The rules that fire on `text`, by id. */

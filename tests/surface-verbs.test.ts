@@ -158,6 +158,21 @@ describe("surface lock and unlock", () => {
     expect({ code: again.code, out: again.out, posts: posts.length }).toEqual({ code: 0, out: "-\n", posts: 1 });
   });
 
+  // admits: integration: a lock's grant and reason reach the receipt by two routes (the grant as a flag, the reason as an evidence line); a pasted credential on either must stop the write without being quoted, observed at the block and the request log.
+  it.each([
+    ["--authorized", "--authorized holds a secret"],
+    ["--reason", "--evidence #1 holds a secret"],
+  ])("refuses a secret in %s before a receipt is posted", async (flag, named) => {
+    const handle = ["mnd", "01HZX3K5Q8W2N4R6T8V0Y2B4D6", "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-_AbCdE"].join("_");
+    const given: Record<string, string> = { "--authorized": HUMAN, "--reason": "incident in flight" };
+    given[flag] = `${given[flag]} with ${handle}`;
+    const r = await surface(["lock", "auth", ...Object.entries(given).flat()]);
+    expect({ code: r.code, posts: posts.length }).toEqual({ code: 2, posts: 0 });
+    expect(r.err).toContain("slug: gate-secret-detected");
+    expect(r.err).toContain(`${named} (mandate-handle)`);
+    expect(r.out + r.err).not.toContain(handle);
+  });
+
   // admits: unlocking restores the open state, and lifting needs the same human grant as locking.
   it("lifts a lock only on a human grant, and a lift of an open surface records nothing", async () => {
     await lock();

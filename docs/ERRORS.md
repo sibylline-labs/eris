@@ -1153,7 +1153,8 @@ or `conflict` candidate is given `--answer`: it is never scored. Fix: drop
 ### socrates-secret-detected
 
 A field holds a secret: a vendored gitleaks rule (gitleaks v8.30.1,
-`packages/outbound-scan`) matched the title, statement, source, project,
+`packages/outbound-scan`) or the shape of one of [eris's own credentials](YAK.md#eris-credentials)
+matched the title, statement, source, project,
 `--override-reason`, the `--hypothesis` (named `hypothesis`), an evidence
 entry's content or provenance (named `evidence.<n>` and `evidence.<n>.provenance`),
 or a string in the request body just before it was sent (for `resolve`, the
@@ -1874,7 +1875,7 @@ by the agent to its host as an error reply, not as a verb's failure block.
 ### loop-secret-detected
 
 `eris loop hand-back` found a secret in the body: a vendored gitleaks rule (`packages/outbound-scan`)
-matched it. The `ERROR` line names the rule ids, never the text. Nothing was sent: the claim is still
+or the shape of one of [eris's own credentials](YAK.md#eris-credentials) matched it. The `ERROR` line names the rule ids, never the text. Nothing was sent: the claim is still
 held and no comment was posted. This check cannot be overridden. Remove the secret from the hand-back
 and run it again. Exit 2.
 
@@ -1940,10 +1941,13 @@ gate relied on (a failure summary, the last lines). Nothing was sent. Exit 2.
 ### gate-secret-detected
 
 An inline evidence item (`--evidence`, `--log`, `--test-run`, `--e2e`, or a `--review-report` and its
-body) holds a secret: a vendored gitleaks rule (`packages/outbound-scan`) matched it. The `ERROR` line
-names the flag, which one of that flag's items it was, and the rule ids, never the text. No receipt was
-posted and no media was uploaded. This check cannot be overridden. Remove the secret from the named
-evidence and run it again. Exit 2.
+body), `--authorized` or `--reason` holds a secret: a vendored gitleaks rule (`packages/outbound-scan`)
+or the shape of one of [eris's own credentials](YAK.md#eris-credentials) matched it. Raised by
+`eris gate record`, `eris gate skip` and `eris surface lock | unlock` (whose `--reason` is recorded as,
+and named, `--evidence #1`). The `ERROR` line names the flag, which one of that flag's items it was when
+the flag repeats, and the rule ids, never the text. No
+receipt was posted and no media was uploaded. This check cannot be overridden. Remove the secret from
+what the line names and run it again. Exit 2.
 
 ### gate-actor-override
 

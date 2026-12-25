@@ -239,7 +239,20 @@ function refuseSecrets(read: ReadonlyArray<ReadEvidence>): void {
     const rules = [...new Set(scanStrings(e).map((h) => h.rule))];
     if (rules.length > 0) leaked.push(`${flag} #${n} holds a secret (${rules.join(", ")})`);
   }
-  if (leaked.length > 0) usage(`${leaked.join("; ")}; no receipt was posted`, "Remove the secret from the named evidence and re-run; this check cannot be overridden.", "gate-secret-detected");
+  stopOnSecrets(leaked);
+}
+
+/** The operator text a receipt carries, refused like its evidence. Runs before any error that quotes a flag, so none prints what this one withholds. */
+function refuseSecretFlags(flags: { readonly "--authorized"?: string | undefined; readonly "--reason"?: string | undefined }): void {
+  const leaked = Object.entries(flags).flatMap(([flag, text]) => {
+    const rules = scanStrings(text).map((h) => h.rule);
+    return rules.length > 0 ? [`${flag} holds a secret (${rules.join(", ")})`] : [];
+  });
+  stopOnSecrets(leaked);
+}
+
+function stopOnSecrets(leaked: ReadonlyArray<string>): void {
+  if (leaked.length > 0) usage(`${leaked.join("; ")}; no receipt was posted`, "Remove the secret from what is named above and re-run; this check cannot be overridden.", "gate-secret-detected");
 }
 
 /** What one receipt by `actor` vouches for: itself as a human on a human grant (excluding non-reviewer identities), and each independent report it reviewed itself. */
@@ -490,6 +503,7 @@ function pendingEndorsementOf(issue: string, endorsement: MandateRecordEndorseme
 export async function recordGate(run: WriteRun, input: RecordInput): Promise<Recorded> {
   validateTarget([input.gate], input.issue);
   validateActor(input.actor);
+  refuseSecretFlags({ "--authorized": input.authorized, "--reason": input.reason });
   if (RESERVED_GATE.test(input.gate) && input.allowReservedGate !== true) {
     usage(
       `gate ${input.gate} is reserved: only the unlock decision records an unlocked-<action> announcement`,
@@ -785,6 +799,7 @@ async function checkRepoGrant(run: WriteRun, input: SkipInput, grant: string): P
 export async function skipGate(run: WriteRun, input: SkipInput): Promise<Recorded> {
   validateTarget([input.gate], input.issue);
   validateActor(input.actor);
+  refuseSecretFlags({ "--authorized": input.authorized, "--reason": input.reason });
   const reason = input.reason.trim();
   if (reason === "") usage("--reason is blank", "Say why the gate is not run.");
   if (reason.length < MIN_REASON) usage(`--reason ${JSON.stringify(reason)}: under ${MIN_REASON} characters`, "Say why the gate is not run, in words a reviewer can check.");

@@ -505,8 +505,7 @@ to **stderr**, never stdout; under `--output json` the same information is
 `redactions.{count,classes}` on the record instead — stderr carries nothing
 either way (see [Exit codes](#--output-json) above).
 
-Classes covered: PEM private-key blocks, JWTs, `sib_` service tokens,
-`sibdc_` device codes (what `eris login` polls with),
+Classes covered: PEM private-key blocks, JWTs, [eris's own credentials](#eris-credentials),
 AWS access-key ids and `aws_secret_access_key` assignments,
 GitHub/Slack/Google/`sk-`-style API keys, `Authorization: Bearer|token …`
 headers, GCP service-account `"private_key"` values, connection strings with an
@@ -525,6 +524,24 @@ renders as code; a backtick inside a value is redacted with it. A value that is
 only `<placeholder>` parts, each of letters and hyphens and joined by `:`, such as
 `session:<member>:<grant>`, stays too; with any other text beside it, the whole
 value is redacted.
+
+<a id="eris-credentials"></a>
+**eris's own credentials** are matched by their whole shape, so naming a format (`` `sib_` tokens ``)
+is left alone:
+
+| Class | Format | What it is |
+|---|---|---|
+| `sib-token` | `sib_<org>_<secret>` | the login or service token |
+| `sibdc-code` | `sibdc_<user code>_<secret>` | the device code `eris login` polls with |
+| `oly-token` | `oly_<org>_<secret>` | an older spelling of the login token |
+| `mandate-handle` | `mnd_<org>_<secret>` | a mandate handle |
+| `mandate-claim` | `mct_<secret>` | a mandate claim token |
+| `bus-lease` | `obl_<org>_<secret>` | a bus sandbox lease |
+| `oauth-refresh` | `sor_<org>_<secret>` | an OAuth refresh token |
+| `oauth-code` | `soc_<request>_<secret>` | an OAuth authorization code |
+
+`eris yak` redacts them. Every command that refuses on a secret (`eris socrates`, `eris gate record`,
+`eris gate skip`, `eris surface lock`, `eris loop hand-back`) refuses on them too, and names the class.
 
 **Redaction is defence in depth, not a boundary.** It is a pattern scrub, and a
 pattern scrub can always miss a shape it wasn't written for. Do not paste

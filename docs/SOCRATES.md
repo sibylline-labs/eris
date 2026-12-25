@@ -135,7 +135,8 @@ candidate, a `held by the verbosity cap until <Mon-DD HH:MMZ>` line follows.
 | `--override-reason <text>` | Required with `--allow-redaction`: explains why the match is not a secret |
 
 Every field, hypothesis, evidence entry and fragment passes through `eris/outbound-scan` before any
-request leaves the machine. A Gitleaks secret match refuses the submission outright
+request leaves the machine. A Gitleaks secret match, or one of
+[eris's own credentials](YAK.md#eris-credentials), refuses the submission outright
 (`socrates-secret-detected`) and cannot be overridden; redaction classes replace matches with
 `«redacted:<class>»` and emit a `WARN` unless explicitly allowed with `--allow-redaction` and
 `--override-reason`.
