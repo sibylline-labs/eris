@@ -2922,7 +2922,7 @@ was opened, or request again. See [MANDATE.md](MANDATE.md#request).
 
 ### mandate-contract-mismatch
 
-`eris mandate use`, `request`, `mint`, `revoke` or `inspect`: the Mandate API answered with an unexpected HTTP status or a
+`eris mandate use`, `request`, `mint`, `revoke`, `inspect` or `list`: the Mandate API answered with an unexpected HTTP status or a
 body `mandate-contract/v1` does not describe, or with a body that carried a mandate
 bearer (a handle or claim token) it was not built to return; nothing is printed.
 Exit status 3. Fix: update eris (`eris update`); if it persists, the service and this
@@ -2944,7 +2944,7 @@ before anything is sent. Exit status 3. Fix: run `eris mandate revoke
 
 ### mandate-rate-limited
 
-`eris mandate use`, `request`, `mint`, `revoke` or `inspect`: the gateway rate-limited the call (HTTP 429). These verbs never retry,
+`eris mandate use`, `request`, `mint`, `revoke`, `inspect` or `list`: the gateway rate-limited the call (HTTP 429). These verbs never retry,
 so no second use can be spent. Exit
 status 3. Fix: wait for the `Retry-After` window named in the error and re-run.
 See [MANDATE.md](MANDATE.md).
@@ -3005,7 +3005,7 @@ Fix: request scopes the service mints, for example
 
 ### mandate-store-forbidden
 
-`eris mandate use`, `request`, `mint`, `revoke` or `inspect`: the gateway refused the login token (402 or 403).
+`eris mandate use`, `request`, `mint`, `revoke`, `inspect` or `list`: the gateway refused the login token (402 or 403).
 The message names the gateway's code: the org is not entitled to `mandate` (`entitlement_lapsed`),
 the product is not enabled for it (`feature_disabled`), the member has no seat (`no_seat`), or the
 token lacks `mandate:write` (`scope_denied`). Nothing was spent or printed. Exit status 3. Fix: sign
@@ -3013,7 +3013,7 @@ in with an entitled org (`eris login`) or use a token carrying `mandate:write`. 
 
 ### mandate-store-unreachable
 
-`eris mandate use`, `request`, `mint`, `revoke` or `inspect`: the gateway could not be reached (timeout, network failure,
+`eris mandate use`, `request`, `mint`, `revoke`, `inspect` or `list`: the gateway could not be reached (timeout, network failure,
 or 5xx other than `503 mandate_unavailable`, such as `flags_unavailable`). Exit status 3.
 Fix: re-run once the gateway answers; note a timed-out call may already have spent one use
 on the chain. See [MANDATE.md](MANDATE.md).

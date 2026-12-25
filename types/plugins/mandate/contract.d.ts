@@ -61,7 +61,7 @@ export declare const isMandateUseCode: (code: string) => code is MandateUseCode;
 /** `mandate-` plus the kebab-case code; a code that already starts `mandate_` is only kebab-cased. */
 export declare function mandateUseRefusalSlug(code: MandateUseCode): string;
 /** What a refused call was doing, for the refusal's `what` line. */
-export type MandateOp = "use" | "mint" | "revoke" | "request" | "claim" | "inspect";
+export type MandateOp = "use" | "mint" | "revoke" | "request" | "claim" | "inspect" | "list";
 /** A refused mandate call (exit 3): nothing was granted, minted or ended. */
 export declare function mandateRefused(code: MandateUseCode, op: MandateOp): ErisError;
 /** A refused mandate use (exit 3): nothing was granted. */

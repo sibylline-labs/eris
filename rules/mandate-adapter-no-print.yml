@@ -62,7 +62,7 @@ rule:
       has:
         field: key
         regex: ^\[?["'`]?(handle|claim_token)["'`]?\]?$
-    # JSON.stringify(r.data) anywhere but the argument of containsBearer
+    # JSON.stringify(r.data) anywhere but the argument of containsBearer or containsBearerShape
     - kind: call_expression
       all:
         - has:
@@ -75,4 +75,4 @@ rule:
                 kind: call_expression
                 has:
                   field: function
-                  regex: ^containsBearer$
+                  regex: ^containsBearer(Shape)?$

@@ -4,6 +4,7 @@ valid:
   - 'const claimToken = Redacted.make(r.data.claim_token);'
   - 'return containsBearer(JSON.stringify(withoutField(r.data, "handle")), [mandateHandle]);'
   - 'return containsBearer(JSON.stringify(r.data), [input.claimToken]);'
+  - 'return containsBearerShape(JSON.stringify(r.data)) ? Effect.fail(echoed()) : Effect.succeed(r.data);'
   - 'const body = { handle: Redacted.value(input.mandateHandle), session };'
   - 'return { mandateId: r.data.mandate_id, mandateHandle };'
 invalid:

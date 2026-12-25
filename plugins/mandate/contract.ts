@@ -42,7 +42,7 @@ export function mandateUseRefusalSlug(code: MandateUseCode): string {
 }
 
 /** What a refused call was doing, for the refusal's `what` line. */
-export type MandateOp = "use" | "mint" | "revoke" | "request" | "claim" | "inspect";
+export type MandateOp = "use" | "mint" | "revoke" | "request" | "claim" | "inspect" | "list";
 
 /** A refused mandate call (exit 3): nothing was granted, minted or ended. */
 export function mandateRefused(code: MandateUseCode, op: MandateOp): ErisError {

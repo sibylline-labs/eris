@@ -120,3 +120,6 @@ export function containsBearer(text: string, bearers: ReadonlyArray<Redacted.Red
     return text.includes(raw) || (raw.length >= SECRET_LEN && text.includes(raw.slice(-SECRET_LEN)));
   });
 }
+
+/** Whether a text holds anything shaped like a handle or claim token, for a reply read with no bearer to compare against. */
+export const containsBearerShape = (text: string): boolean => /(?:mnd|mct)_[A-Za-z0-9_-]{26,}/i.test(text);

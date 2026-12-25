@@ -2,7 +2,7 @@
 declare const _default: import("../../src/sdk").ErisPlugin<{
     readonly mandate: {
         readonly impl: "ts";
-        readonly summary: "Spend, request, attenuate, revoke and read mandate authority online (use, request, mint, revoke, inspect)";
+        readonly summary: "Spend, request, attenuate, revoke and read mandate authority online (use, request, mint, revoke, inspect, list)";
     };
     readonly "mandate use": {
         readonly summary: "Spend one use of a Mandate handle for a canonical scope; prints the use id (or MandateUseGranted under --output json)";
@@ -135,6 +135,17 @@ declare const _default: import("../../src/sdk").ErisPlugin<{
         }];
         readonly pos: readonly ["id?"];
         readonly usage: "[<mandate_id> | --mandate <mnd_ handle>] [--session <id>] [--output json]";
+    };
+    readonly "mandate list": {
+        readonly summary: "List the mandates this login may read: id, revoked, expiry, uses and scopes; spends nothing";
+        readonly json: true;
+        readonly flags: readonly [{
+            readonly valueName?: string | undefined;
+            readonly name: "--session";
+            readonly takesValue: true;
+            readonly summary: string;
+        }];
+        readonly usage: "[--session <id>] [--output json]";
     };
 }>;
 export default _default;

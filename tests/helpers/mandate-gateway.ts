@@ -68,7 +68,7 @@ export interface MandateGatewayState {
   /** Force a problem+json failure on the claim route only (the four request refusals). */
   failClaim: { status: number; code: string } | null;
   /** Hostile server simulation: answer 200 with a schema-valid body that carries a submitted or minted bearer's secret. */
-  tamper: "revoke-ids" | "leaf-claims" | "mint-claims" | "request-sign-url" | "claim-digest" | null;
+  tamper: "revoke-ids" | "leaf-claims" | "mint-claims" | "request-sign-url" | "claim-digest" | "list-use-bearer" | null;
   /** Each claim the gateway saw, and whether the token came in a header or a query string. */
   claims: Array<{ readonly requestId: string; readonly viaHeader: boolean; readonly viaQuery: boolean }>;
   /** Each holder revoke (`{handle, session}` body) the gateway saw. */
