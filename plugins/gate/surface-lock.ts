@@ -13,7 +13,7 @@ import { type GateActor, isAtOrAfterCutover, isBlankGrant, isHumanGrant, listRec
 import { precondition, unwrap, usage } from "./failure";
 import type { ReceiptLink } from "./index";
 import { assertOpenLedgerIntegrity, lockState, SURFACE_LOCK_GATE } from "./ledger";
-import { recordGate, refuseSecretFlags, type WriteRun } from "./record";
+import { recordGate, type WriteRun } from "./record";
 import { issuesText, validateSurfacesYaml } from "./registry";
 
 /** A surface of the registry at `registry` (relative to `cwd`) and the ledger that holds its lock, or a usage refusal. */
@@ -59,7 +59,6 @@ export type SetLock =
 
 /** Locks or lifts one surface. A surface already in the target state records nothing (`noop`). */
 export async function setLock(run: WriteRun, input: SetLockInput): Promise<SetLock> {
-  refuseSecretFlags({ "--authorized": input.authorized, "--reason": input.reason });
   const grant = input.authorized?.trim() ?? "";
   if (!isHumanGrant(grant)) {
     return precondition(

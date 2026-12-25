@@ -242,11 +242,8 @@ function refuseSecrets(read: ReadonlyArray<ReadEvidence>): void {
   stopOnSecrets(leaked);
 }
 
-/**
- * The operator text a receipt carries, refused like its evidence. A caller that quotes a flag in an
- * error of its own runs this first, so no refusal prints what this one withholds.
- */
-export function refuseSecretFlags(flags: { readonly "--authorized"?: string | undefined; readonly "--reason"?: string | undefined }): void {
+/** The operator text a receipt carries, refused like its evidence. Runs before any error that quotes a flag, so none prints what this one withholds. */
+function refuseSecretFlags(flags: { readonly "--authorized"?: string | undefined; readonly "--reason"?: string | undefined }): void {
   const leaked = Object.entries(flags).flatMap(([flag, text]) => {
     const rules = scanStrings(text).map((h) => h.rule);
     return rules.length > 0 ? [`${flag} holds a secret (${rules.join(", ")})`] : [];
