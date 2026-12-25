@@ -210,6 +210,8 @@ eris socrates settings enrolment [<project> [--remove]]
 eris socrates settings projects
 eris socrates settings health
 eris socrates settings usage
+eris socrates settings detail
+eris socrates settings teams <project-id>
 eris socrates settings canon [--team <key|id>] [--doc <id> | --clear]
 eris socrates settings team <team> [--project <name>]
 eris socrates settings team --clear [--project <name>]
@@ -223,6 +225,8 @@ eris socrates settings team --clear [--project <name>]
 | `settings projects` | org admin | Lists readable Linear projects and whether each is enrolled |
 | `settings health` | any member | Prints install status, granted/missing Linear scopes, webhook delivery, reconcile state, and stuck writes |
 | `settings usage` | any member | Prints no-credit usage figures (entries by state, accept/reject rates, classifications and overrides) |
+| `settings detail` | any member | Prints the open review Epic count, the label state, each project whose review Epics file on a chosen team, the enrolled projects the Linear app cannot read, and whether the stored policy was reset to defaults |
+| `settings teams <project-id>` | any member | Lists the Linear teams an enrolled project's review Epics can file on and marks the one they file on now. Takes the project's Linear id (`eris --output json socrates settings enrolment` lists each id with its name) |
 | `settings canon [--team <key\|id>] [--doc <id> \| --clear]` | read: any; write: org admin | Shows, sets, or clears the Linear document id used as org Canon, or with `--team` as that team's Canon (`consult --canon --project` reads the team's, then the org's). A bare `settings canon` lists the org's Canon and every team's, marking a Canon whose Team Home pin did not land. The document must belong to a Linear team or project, not the workspace |
 | `settings team <team> \| --clear [--project <name>]` | org admin | Sets or clears the Linear team an enrolled project's review Epics file on (takes effect from the next review Epic) |
 

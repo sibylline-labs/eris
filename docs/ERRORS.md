@@ -1382,7 +1382,8 @@ team is not one of the project's teams (the detail lists them). For
 `settings policy` and `settings canon` a 403 means the same, and a 409 on a
 policy change means it was saved by someone else since it was read: run the
 command again. For `settings projects`, a 403 means only an org admin may list them, and a 409 that
-the org's Linear connection must be restored first. For `enrol` (and `settings enrolment <project>`) a 403 means
+the org's Linear connection must be restored first. For `settings teams`, a 404 means no enrolled project has
+that id (the `fix:` line names the command that lists the ids). For `enrol` (and `settings enrolment <project>`) a 403 means
 only an org admin may enrol, a 404 that no project readable to Socrates has
 that name or id, and a 409 `linear_ref_ambiguous` that more than one project has that name (the
 `fix:` line lists each candidate's id and name: pass one id), and a 409
@@ -2519,9 +2520,9 @@ yourself (`kill <pid>`), then run `eris bus run --detach`.
 
 ### bus-hub-unreachable
 
-`eris bus pull`, `eris bus unsubscribe`, `eris bus lease`, `eris bus lease revoke` or `eris bus send` could not finish a call to the hub: the connection did not open
+`eris bus pull`, `eris bus machines`, `eris bus recent`, `eris bus unsubscribe`, `eris bus lease`, `eris bus lease revoke` or `eris bus send` could not finish a call to the hub: the connection did not open
 (or the gateway answered with a status this verb has no fix for: for `eris bus pull`
-anything other than 401, 402, 403 or 404, for `eris bus unsubscribe` anything other than 401, 402 or 403,
+anything other than 401, 402, 403 or 404, for `eris bus machines`, `eris bus recent` and `eris bus unsubscribe` anything other than 401, 402 or 403,
 such as a 404, a 429 or a 5xx), the hub sent nothing for 10 s, it closed the socket before the replay
 ended, another `eris bus pull` on this host took over the connection, or it
 sent a replay page this eris cannot use. The pull tries once and retries
@@ -2613,6 +2614,13 @@ or newer eris, including one from before `eris bus status` existed. Exit status
 402, 403 or 404: the login has no `bus` read scope or entitlement, the token is
 a service token (the bus serves members), or the gateway has no bus bound for
 the org. Nothing was read. Exit status 3. Fix: sign in as a member of an org
+entitled to the bus (`eris login`), or ask the org admin to grant it.
+
+### bus-read-forbidden
+
+`eris bus machines` or `eris bus recent` called the gateway and was refused with HTTP 402
+or 403: the login has no `bus` read scope or entitlement, or it is a service token (the bus
+serves members). Nothing is printed. Exit status 3. Fix: sign in as a member of an org
 entitled to the bus (`eris login`), or ask the org admin to grant it.
 
 ### bus-send-forbidden
@@ -2740,7 +2748,8 @@ does not have, no pattern, a pattern longer than 255 characters, both patterns
 and `--all` (or neither) on `eris bus unwatch`, no id, an id
 that is not a positive integer, a `--session` that is not a positive PID, or, for
 `eris bus pull`, a `--limit` outside 1 to 200, a `--since` that is neither a seq nor a
-duration, or a `--type` or `--action` the bus does not emit. The
+duration, or a `--type` or `--action` the bus does not emit, or, for `eris bus recent`, a `--limit`
+outside 1 to 50. The
 block's `what` names the argument. Exit status 2. Fix: `eris bus --help`,
 `eris bus subscribe --help`, `eris bus unwatch --help` or `eris bus ack --help` ([BUS.md](BUS.md)).
 

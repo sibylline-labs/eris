@@ -832,6 +832,132 @@ export declare const SocratesSettingsWriteResponse: Schema.Union<readonly [Schem
         }>>;
     }>>;
 }>]>;
+/**
+ * Two reads the gateway serves beside the v1 contract: their replies carry no `contract_version`, so
+ * they are in neither `SOCRATES_ROUTES` nor the golden file.
+ */
+export declare const SOCRATES_READ_ROUTES: {
+    readonly settings_detail: {
+        readonly method: "GET";
+        readonly path: "/v1/socrates/settings/detail";
+    };
+    readonly project_teams: {
+        readonly method: "GET";
+        readonly path: "/v1/socrates/projects/{project_id}/teams";
+    };
+};
+/** `labels.missing` is each `<team id>/<slot>` the last label run could not create; `policy_reset` is
+ *  set while the stored policy does not fit the current rubric and defaults apply in its place. */
+export declare const SocratesSettingsDetailResult: Schema.Struct<{
+    readonly open_epics: Schema.Int;
+    readonly labels: Schema.Struct<{
+        readonly state: Schema.NullOr<Schema.Literals<readonly ["installed", "provisioned", "needs_labels", "uninstalled"]>>;
+        readonly missing: Schema.$Array<Schema.String>;
+    }>;
+    readonly projects: Schema.$Array<Schema.Struct<{
+        readonly id: Schema.String;
+        readonly override: Schema.NullOr<Schema.Struct<{
+            readonly id: Schema.String;
+        }>>;
+    }>>;
+    readonly unreadable_projects: Schema.$Array<Schema.String>;
+    readonly policy_reset: Schema.NullOr<Schema.Struct<{
+        readonly stored_rubric_version: Schema.String;
+        readonly current_rubric_version: Schema.String;
+    }>>;
+}>;
+export type SocratesSettingsDetailResult = typeof SocratesSettingsDetailResult.Type;
+export declare const SocratesSettingsDetailResponse: Schema.Union<readonly [Schema.Struct<{
+    readonly open_epics: Schema.Int;
+    readonly labels: Schema.Struct<{
+        readonly state: Schema.NullOr<Schema.Literals<readonly ["installed", "provisioned", "needs_labels", "uninstalled"]>>;
+        readonly missing: Schema.$Array<Schema.String>;
+    }>;
+    readonly projects: Schema.$Array<Schema.Struct<{
+        readonly id: Schema.String;
+        readonly override: Schema.NullOr<Schema.Struct<{
+            readonly id: Schema.String;
+        }>>;
+    }>>;
+    readonly unreadable_projects: Schema.$Array<Schema.String>;
+    readonly policy_reset: Schema.NullOr<Schema.Struct<{
+        readonly stored_rubric_version: Schema.String;
+        readonly current_rubric_version: Schema.String;
+    }>>;
+}>, Schema.Struct<{
+    readonly type: Schema.String;
+    readonly title: Schema.String;
+    readonly status: Schema.Int;
+    readonly detail: Schema.String;
+    readonly code: Schema.String;
+    readonly request_id: Schema.optional<Schema.String>;
+    readonly retry_after: Schema.optional<Schema.Number>;
+    readonly kind: Schema.optional<Schema.String>;
+    readonly candidates: Schema.optional<Schema.$Array<Schema.Struct<{
+        readonly id: Schema.String;
+        readonly name: Schema.String;
+    }>>>;
+    readonly _links: Schema.optional<Schema.Struct<{
+        readonly subscribe: Schema.optional<Schema.Struct<{
+            readonly href: Schema.String;
+            readonly title: Schema.optional<Schema.String>;
+        }>>;
+        readonly settings: Schema.optional<Schema.Struct<{
+            readonly href: Schema.String;
+            readonly title: Schema.optional<Schema.String>;
+        }>>;
+    }>>;
+}>]>;
+/** `project_id` is a Linear project's id or slug id, never its name. */
+export declare const SocratesProjectTeamsRequest: Schema.Struct<{
+    readonly project_id: Schema.String;
+}>;
+export declare const SocratesProjectTeamsResult: Schema.Struct<{
+    readonly teams: Schema.$Array<Schema.Struct<{
+        readonly id: Schema.String;
+        readonly key: Schema.String;
+    }>>;
+    readonly filing_team: Schema.Struct<{
+        readonly id: Schema.String;
+        readonly key: Schema.String;
+        readonly source: Schema.Literals<readonly ["override", "lead", "first"]>;
+    }>;
+}>;
+export type SocratesProjectTeamsResult = typeof SocratesProjectTeamsResult.Type;
+export declare const SocratesProjectTeamsResponse: Schema.Union<readonly [Schema.Struct<{
+    readonly teams: Schema.$Array<Schema.Struct<{
+        readonly id: Schema.String;
+        readonly key: Schema.String;
+    }>>;
+    readonly filing_team: Schema.Struct<{
+        readonly id: Schema.String;
+        readonly key: Schema.String;
+        readonly source: Schema.Literals<readonly ["override", "lead", "first"]>;
+    }>;
+}>, Schema.Struct<{
+    readonly type: Schema.String;
+    readonly title: Schema.String;
+    readonly status: Schema.Int;
+    readonly detail: Schema.String;
+    readonly code: Schema.String;
+    readonly request_id: Schema.optional<Schema.String>;
+    readonly retry_after: Schema.optional<Schema.Number>;
+    readonly kind: Schema.optional<Schema.String>;
+    readonly candidates: Schema.optional<Schema.$Array<Schema.Struct<{
+        readonly id: Schema.String;
+        readonly name: Schema.String;
+    }>>>;
+    readonly _links: Schema.optional<Schema.Struct<{
+        readonly subscribe: Schema.optional<Schema.Struct<{
+            readonly href: Schema.String;
+            readonly title: Schema.optional<Schema.String>;
+        }>>;
+        readonly settings: Schema.optional<Schema.Struct<{
+            readonly href: Schema.String;
+            readonly title: Schema.optional<Schema.String>;
+        }>>;
+    }>>;
+}>]>;
 export declare const SocratesSettingsResult: Schema.Struct<{
     readonly policy: Schema.Struct<{
         readonly rubric_version: Schema.String;

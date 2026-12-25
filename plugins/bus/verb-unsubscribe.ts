@@ -22,7 +22,7 @@ import { heraCtx } from "../../src/cli/gateway";
 const HELP = `Usage: ${usageLine("bus unsubscribe")}
 
 Remove a machine's subscriber row from your org's bus hub and close its open
-sockets. Use it to clear a stale machine ('eris bus status' and Dash list them).
+sockets. Use it to clear a stale machine ('eris bus machines' lists them).
 It calls the hub with your 'eris login': no daemon or session is needed.
 
 Operand and flags:
