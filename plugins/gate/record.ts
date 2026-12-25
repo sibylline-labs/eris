@@ -89,6 +89,7 @@ import {
   retryRateLimited,
 } from "eris/gates-contract";
 import { scanStrings } from "eris/outbound-scan";
+import { shownWord } from "../../src/cli/plugin";
 import { locateArtifact, rebuildEvidence } from "./artifact";
 import { precondition, stop, unwrap, usage } from "./failure";
 import { type Git, repoRoot } from "./git";
@@ -135,7 +136,7 @@ export function validateTarget(gates: ReadonlyArray<string>, issue: string): voi
   if (issue.length > RECEIPT_ISSUE_MAX_LENGTH || !ISSUE_KEY.test(issue)) usage(`--issue ${safeCommentId(issue)}: not an issue key`, "Pass a key like ABC-123.");
   const bad = gates.filter((g) => g.length > RECEIPT_GATE_MAX_LENGTH || !GATE_NAME.test(g));
   if (gates.length === 0 || bad.length > 0) {
-    const shown = bad.map((g) => safeCommentId(g)).join(", ");
+    const shown = bad.map(shownWord).join(", ");
     usage(`gate name(s) not kebab-case: ${shown || "(none given)"}`, "Name gates like plan-review or posture-check.");
   }
 }

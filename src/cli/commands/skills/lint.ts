@@ -13,7 +13,7 @@ import { renderFailureBlock } from "../../../../ts/lib/eris-fail";
 import type { VerbHandler } from "../../../main";
 import { lintSkills } from "../../../runtime/skills-lint";
 import { CliExit, readVerbArgs } from "../../args";
-import { sanitizeDisplay } from "../../output";
+import { sanitizeDisplay, shownWord } from "../../output";
 
 const USAGE = `Usage: eris skills lint [<dir>]
 
@@ -42,7 +42,7 @@ export const runSkillsLint: VerbHandler = async (args, ctx) => {
   if (!existsSync(dir) || !statSync(dir).isDirectory()) {
     ctx.stderr.write(
       renderFailureBlock(
-        { slug: "skills-lint-unreadable", what: `${sanitizeDisplay(dir)} is not a directory`, fix: "eris skills lint <dir>    name a directory holding skills/ or .claude/skills/" },
+        { slug: "skills-lint-unreadable", what: `${shownWord(parsed.pos[0] ?? ".")} is not a directory`, fix: "eris skills lint <dir>    name a directory holding skills/ or .claude/skills/" },
         ctx.erisDir,
       ),
     );

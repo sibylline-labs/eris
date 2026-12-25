@@ -23,6 +23,26 @@ export function sanitizeDisplay(s: string): string {
   return s.replace(/[\x00-\x08\x0b-\x1f\x7f]/g, "").replace(/\n+$/, "").replace(/\n/g, "\\n");
 }
 
+/** Short groups of letters joined by `-` or `_`, only the first letter ever a capital: how commands and flags are spelled. */
+const PLAIN = /^[A-Za-z][a-z]{0,11}(?:[-_][a-z]{1,12})*$/;
+const isPlain = (s: string, max: number): boolean => s.length <= max && PLAIN.test(s);
+
+/**
+ * A word of the command line as a refusal may repeat it. A value pasted without
+ * its quotes arrives as an operand or a command name, before any secret scan
+ * has run, so a word is shown only when it is plain (a mistyped command or
+ * flag) or at most two characters long. Any other word is named by its length;
+ * a plain flag name keeps its name and loses only its value.
+ */
+export function shownWord(raw: string): string {
+  const s = sanitizeDisplay(raw);
+  if (s.length <= 2 || isPlain(s, 20)) return s;
+  const eq = s.indexOf("=");
+  const name = eq === -1 ? s : s.slice(0, eq);
+  if (/^--?/.test(name) && isPlain(name.replace(/^--?/, ""), 24)) return eq === -1 ? s : `${name}=${shownWord(s.slice(eq + 1))}`;
+  return `<${[...raw].length} characters, not shown: may be a secret>`;
+}
+
 /**
  * The surfaces with a machine rendering: a group maps to `true` (every sub)
  * or to the subs that qualify. Derived from the registry's `json` rows;
@@ -73,7 +93,7 @@ export function unsupportedJsonBlock(
     {
       slug: "output-json-unsupported",
       what:
-        `'eris ${sanitizeDisplay(`${g}${s !== "" ? ` ${s}` : ""}`)}' has no JSON rendering — ` +
+        `'eris ${shownWord(g)}${s !== "" ? ` ${shownWord(s)}` : ""}' has no JSON rendering — ` +
         "refusing --output json rather than printing human text a parser would read as JSON",
       fix,
       docs: "docs/OUTPUT-CONTRACT.md#3-machine-surfaces",

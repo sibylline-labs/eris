@@ -32,7 +32,7 @@ export { erisHome, renderFailureBlock, renderWarnLines } from "../../ts/lib/eris
 export { readEnv } from "../runtime/env";
 export { DEFAULT_YAKS_URL, addOrgLogin, bearerUrlRefusal, isOrgId, readYaksFileConfig, readYaksFileConfigSync, exitForSlug, removeOrgLogin, RESOLVER_OWN_HEADING_SLUGS, resolveOrgBearer, resolveOrgSelection, resolveOrgSelectionSync, resolveUrl, resolveYaksBearer, selectOrgConfig, tokenOrg, writeYaksFileConfig, yaksConfigPath, yaksTokenSource, type CredentialOutcome, type OrgBearer, type OrgFailure, type OrgSelection, type OrgSlug, type OrgView, type YaksBearer, type YaksFileConfig, type YaksOrgEntry, type YaksTokenSource, type YaksUrlSource, } from "../runtime/credentials";
 export { CliExit, flagLabel } from "./args";
-export { sanitizeDisplay } from "./output";
+export { sanitizeDisplay, shownWord } from "./output";
 /** The bounded pool a plugin fans work out through (`src/runtime/batch.ts` loads Hera on the first batch, so the completion path stays light). */
 export { resolveConcurrency, runPool } from "../runtime/batch";
 export type { RunResult } from "../runtime/process";

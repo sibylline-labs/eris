@@ -40,7 +40,7 @@ import {
   U_CLASS_CEILING,
   UNLOCK_GATE,
 } from "eris/gates-contract";
-import { nodeRunner, ok, readArgs, renderFailureBlock, type VerbContext, type VerbHandler, withoutBearers } from "../../src/cli/gateway";
+import { nodeRunner, ok, readArgs, renderFailureBlock, shownWord, type VerbContext, type VerbHandler, withoutBearers } from "../../src/cli/gateway";
 import { GateFailure } from "./failure";
 import { doctrineFileOf, type GateDeps, resolveActorWith } from "./gate";
 import { liveGit } from "./git";
@@ -286,7 +286,7 @@ export function schemaHandler(defaults: GateDefaults = {}, deps: GateDeps = {}):
     yield* offline(ctx);
     const [name = "profiles"] = a.pos;
     const contract = Object.hasOwn(CONTRACTS, name) ? CONTRACTS[name] : undefined;
-    if (contract === undefined) return refuseUsage(ctx, `gate schema: no contract '${name}' (profiles, ladder, review-report, surfaces)`, "gate schema");
+    if (contract === undefined) return refuseUsage(ctx, `gate schema: no contract '${shownWord(name)}' (profiles, ladder, review-report, surfaces)`, "gate schema");
     ctx.stdout.write(`${JSON.stringify(contract(), null, 2)}\n`);
     return 0;
   });
