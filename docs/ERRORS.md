@@ -1945,8 +1945,13 @@ body), `--authorized` or `--reason` holds a secret: a vendored gitleaks rule (`p
 or the shape of one of [eris's own credentials](YAK.md#eris-credentials) matched it. Raised by
 `eris gate record`, `eris gate skip` and `eris surface lock | unlock`. The `ERROR` line names the flag,
 which one of that flag's items it was when the flag repeats, and the rule ids, never the text. No
-receipt was posted and no media was uploaded. This check cannot be overridden. Remove the secret from
-what the line names and run it again. Exit 2.
+receipt was posted and no media was uploaded.
+
+`eris doctrine set` raises it for `--reason`, `--actor`, `--issues` or a posture's name in `--file`,
+`eris doctrine push` for the edited policy tree, and `eris doctrine settings set` for the key or value.
+The line names the flag or the place in the policy (`loops.nightly`), and nothing was changed.
+
+This check cannot be overridden. Remove the secret from what the line names and run it again. Exit 2.
 
 ### gate-actor-override
 

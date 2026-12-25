@@ -230,6 +230,9 @@ policy that governs its work instead of the org default:
 - A file a bundle does not carry (anything but `doctrine.md`, `profiles.yaml`, `overrides.yaml`, `mandated.yaml` and `loops/<slug>.md`),
   an unsupported policy or profile key the bundle contract cannot carry (named in the refusal), or a
   file that no longer decodes, is `doctrine-push-invalid` before any request.
+- An edited tree that holds a secret is [`gate-secret-detected`](ERRORS.md#gate-secret-detected) (exit 2)
+  before the save or any approval request. The error names where it is (`loops.nightly`) and the rule,
+  never the text.
 - The save is sent once, and judged as a save from the org's Gates settings is. The gateway refuses
   it unless the bearer is an org admin's `eris login` (`doctrine-push-refused`); a policy it will
   not take is `doctrine-push-invalid`. After a save the tree is replaced by the saved bundle,
@@ -280,7 +283,8 @@ seconds, `60`–`3600` or `5m`/`15m`/`30m`/`1h`, or `unset` for the 5-minute def
 
 - A `set` edits the settings of the newest stored version and sends them with that version as
   `expected_version`; a save that landed in between is `doctrine-push-stale`, never overwritten.
-  Setting a key to the value it holds saves nothing.
+  Setting a key to the value it holds saves nothing. A key or value that holds a secret is
+  [`gate-secret-detected`](ERRORS.md#gate-secret-detected) (exit 2) before any request.
 - The save is judged as `push` is: an org admin's `eris login` (`doctrine-push-refused` otherwise),
   and on a Mandate org a loosening setting opens the same automatic one-use passkey approval handoff
   (unless `--no-wait` or `ERIS_GATES_APPROVAL=<handle>` is set; `--no-open` skips launching a browser).
@@ -300,7 +304,9 @@ latest gate receipt is on a different policy. The comment reads
 within ten minutes of the first updates that comment in place. eris holds no tracker credential: the
 gateway reads the issue and writes the comment with the org's own connection. The org's pulled tree
 is never edited here (`doctrine-org-managed`); the gateway is asked before the file is written, so a
-refused request leaves the file as it was.
+refused request leaves the file as it was. `--reason`, `--actor`, `--issues` and the posture names are
+scanned for secrets before that: a match is [`gate-secret-detected`](ERRORS.md#gate-secret-detected)
+(exit 2), names the flag and the rule and never the text, and nothing is written or sent.
 
 ## A distribution's defaults
 
