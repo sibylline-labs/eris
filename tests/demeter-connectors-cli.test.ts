@@ -288,6 +288,11 @@ describe("eris demeter connectors update", () => {
     expect({ code: r.code, out: r.out, puts: puts().length }).toEqual({ code: 2, out: "", puts: 0 });
     expect(r.err).toContain("secret: v2 will be deleted for good");
     expect(r.err).toContain("--yes");
+    // Between two static sign-ins the service keeps the secret, so none is asked for.
+    const moved = await eris(["update", "logs-api", "--auth", "static-header", "--header-name", "x-api-key"]);
+    expect({ code: moved.code, reads: moved.reads, body: puts()[0]!.body }).toEqual({ code: 0, reads: 0, body: { ...spec, auth: { kind: "static_header", header_name: "x-api-key" } } });
+    expect(moved.err).toContain("secret: kept (v2)");
+    seen = [];
     expect(await eris([...argv, "--yes"])).toMatchObject({ code: 0, reads: 0 });
     expect(puts()[0]!.body).toEqual({ ...spec, auth: { kind: "oidc_bearer", audience: "https://api.example.com", ttl_seconds: 60 } });
   });
