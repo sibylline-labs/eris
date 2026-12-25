@@ -8,7 +8,7 @@
 declare const _default: import("../../src/sdk").ErisPlugin<{
     readonly bus: {
         readonly impl: "ts";
-        readonly summary: "The machine's event bus: run the hub client, subscribe or unwatch a session's subjects, ack an event, list a session's pending events, bind or register a session on the channel, pause or resume a session that moves between machines, print recent hub events, mint a sandbox lease, send a channel message, list the live channel sessions, show the daemon, serve a Claude Code channel";
+        readonly summary: "The machine's event bus: run the hub client, subscribe or unwatch a session's subjects, ack an event, list a session's pending events, bind or register a session on the channel, pause or resume a session that moves between machines, list the hub's machines and recent events, mint a sandbox lease, send a channel message, list the live channel sessions, show the daemon, serve a Claude Code channel";
     };
     readonly "bus run": {
         readonly summary: "Run the machine's bus daemon (one per bus directory; exit 0 when one already runs)";
@@ -264,6 +264,23 @@ declare const _default: import("../../src/sdk").ErisPlugin<{
         }];
         readonly pos: readonly ["pattern?"];
         readonly usage: "[<subject|glob>] [--since <seq|duration>] [--limit <n>] [--type <t>] [--action <a>]";
+    };
+    readonly "bus machines": {
+        readonly summary: "List the machines subscribed to the org's bus hub (an org admin sees every member's); prints <machine><TAB><connected|offline><TAB><lag><TAB><last seen><TAB><member>";
+        readonly json: true;
+        readonly flags: readonly [];
+        readonly usage: "";
+    };
+    readonly "bus recent": {
+        readonly summary: "List the newest events on the org's bus, newest first; prints <seq><TAB><stored at><TAB><type><TAB><subject>";
+        readonly json: true;
+        readonly flags: readonly [{
+            readonly valueName?: string | undefined;
+            readonly name: "--limit";
+            readonly takesValue: true;
+            readonly summary: string;
+        }];
+        readonly usage: "[--limit <n>]";
     };
     readonly "bus unsubscribe": {
         readonly summary: "Remove a machine's subscriber row from the hub and close its sockets; prints <machine><TAB>removed|not_found<TAB><closed>";

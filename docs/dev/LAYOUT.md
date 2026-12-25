@@ -121,7 +121,7 @@ plugins/socrates/       # `eris socrates submit|classify|resolve|discover|consul
                         #   commits after the per-repo cursor in ~/.eris/socrates/cursors.json), consult.ts (a living
                         #   doc, or a brief of six, read whole over the consult route), export-review.ts (`export-review`: Canon and the
                         #   decisions compiled into review criteria, docs/SOCRATES-REVIEW.md), settings.ts (`settings team`, and the group's routing) and
-                        #   settings-panels.ts (`settings policy|enrolment|projects|health|usage|canon` over the settings read model, and `enrol`),
+                        #   settings-panels.ts (`settings policy|enrolment|projects|health|usage|canon` over the settings read model, `detail` and `teams` over their own routes, and `enrol`),
                         #   socrates-contract.v1.ts (the vendored submit contract, unfit included) and
                         #   socrates-contract.v1.verbs.ts (classify, policy, evidence, consult, resolve,
                         #   status, settings); their golden file is tests/fixtures/socrates-contract-v1.json

@@ -103,6 +103,13 @@ export default definePlugin({
     },
     "socrates settings health": { summary: "Print the install (with its Linear scopes), webhook, reconcile and stuck-write health", json: true, usage: "" },
     "socrates settings usage": { summary: "Print the no-credit usage figures: entries, accept and reject rates, overrides", json: true, usage: "" },
+    "socrates settings detail": { summary: "Print the open review Epics, label state, filing-team overrides, unreadable projects and policy reset", json: true, usage: "" },
+    "socrates settings teams": {
+      summary: "List the Linear teams a project's review Epics can file on, and the one they file on now",
+      json: true,
+      pos: ["project-id?"],
+      usage: "<project-id>",
+    },
     "socrates settings canon": {
       summary: "Show or choose the org's Canon doc, or with --team a Linear team's (an org admin's)",
       json: true,
@@ -215,6 +222,9 @@ export default definePlugin({
   eris socrates settings health            {health: {install, webhook, reconcile, stuck}, contract_version}
   eris socrates settings usage             {usage: {window_days, entries, accept_rate, reject_rate,
                                             classifications}, contract_version}
+  eris socrates settings detail            {open_epics, labels: {state, missing}, projects: [{id,
+                                            override: {id}?}], unreadable_projects, policy_reset?}
+  eris socrates settings teams             {teams: [{id, key}], filing_team: {id, key, source}}
   eris socrates settings canon             {canon: {doc_id}, contract_version}; with --doc or --clear:
                                             the settings receipt
   eris socrates discover                   {repo, cursor, head, sources: [{kind, sha, committed_at,

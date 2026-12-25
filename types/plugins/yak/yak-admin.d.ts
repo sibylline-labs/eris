@@ -24,6 +24,9 @@
  *     Every value resolves through discovery, a UUID included, so a set never
  *     stores an id the workspace does not list (or a group label, which Linear
  *     will not apply). `none` clears a project or state, and the labels.
+ *   - The server replaces a map or object whole, so `config set` merges a verb
+ *     label or a vendor project or state over the stored value before it sends
+ *     it. A write by another admin between that read and the PUT is overwritten.
  *   - The bearer is read through the SDK's resolvers, the ones `eris yak` uses,
  *     and is never written to either stream.
  *   - One request at a time, each bounded by `ADMIN_TIMEOUT_MS` over the whole

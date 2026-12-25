@@ -25,6 +25,9 @@ eris yak discover    [teams|projects|states|labels] [--team <id|key|name>]
 eris yak config get
 eris yak config set  --team <id|key|name> [--project <id|name|none>] [--state <id|name|none>] [--labels <id|name,…>]
                      [--auto-route-projects <true|false>] [--component-label-group <id|name|none>]
+                     [--verb-label <issue|suggest|fatal>=<id|name|none>]... [--new-issue-cap <n>]
+                     [--new-issue-window-minutes <n>] [--comments-per-cluster-cap <n>] [--fatal-urgent <true|false>]
+                     [--vendor-team <id|key|name|none>] [--vendor-project <id|name|none>] [--vendor-state <id|name|none>]
 eris yak reports
 eris yak clusters    [--days 7|30] [--limit <1..50>] [--min-sightings <n>]
 eris yak metrics     [--days 7|30|90]
@@ -159,6 +162,7 @@ Settings > API Tokens page. It uses the signed-in login's bearer (the org
 ```sh
 eris tokens ls                                       # id, name, kind, scope, created, last used
 eris tokens create --name ci --scope yak:write       # prints the sib_ secret, once
+eris tokens create --name ci --scope yak:write --expires 90d
 eris tokens revoke <id>
 ```
 
@@ -171,6 +175,10 @@ eris tokens revoke <id>
   only line on stdout and is shown once: capture it
   (`TOKEN=$(eris tokens create ...)`) or it is gone. `create` never mints a
   user token: those come only from `eris login`.
+- `--expires` ends the token by itself: `30d`, `90d` or `1y` from now, or a
+  future UTC instant (`2027-06-30T00:00:00Z`). Anything else is
+  [`tokens-expires-invalid`](ERRORS.md#tokens-expires-invalid) and mints
+  nothing. Without it the token never expires. The line on stderr says which.
 - The free tier holds at most 3 live service tokens; a fourth is refused with
   `tokens-service-limit`, and `revoke` frees a slot.
 - `revoke <id>` kills a token, which stops authenticating.
@@ -687,7 +695,7 @@ receipt does not carry it). A vendor yak reads no status.
 | `eris yak status` | `GET /v1/yaks/status` | any token | `configured`, `observations`, `pending`, `oldest pending`, `last filed` | `{configured, observation_count, last_filed_issue_identifier, pending_count?, oldest_pending_received_at?}` (the last two are absent from an older server) |
 | `eris yak ready` | `GET /v1/yaks/status` | any token | one readiness line, then when to file (below) | `{ready, signed_in, endpoint, configured, last_filed_issue_identifier, fix}` |
 | `eris yak discover [kind]` | `GET /v1/yaks/discovery[?team_id=]` | org admin | the teams (the chosen one starred), and that team's projects, states (the Triage default marked) and labels, each with its id | `{teams, team_id, projects, workflow_states, labels, default_state_id}` |
-| `eris yak config get` | `GET /v1/yaks/config` | any token | `configured: no`, or the team, project, state, labels, project routing, component label group and last writer | `{configured: false}` or `{configured: true, config, updated_at, updated_by}` |
+| `eris yak config get` | `GET /v1/yaks/config` | any token | `configured: no`, or the team, project, state, labels, verb labels, project routing, component label group, caps, vendor destination and last writer | `{configured: false}` or `{configured: true, config, updated_at, updated_by}` |
 | `eris yak config set …` | `PUT /v1/yaks/config` | org admin | the stored config | `{config, updated_at, updated_by}` |
 
 `config set` sends only the keys it is given; the server merges them over the
@@ -706,6 +714,24 @@ explicit project (`--project` is the floor it falls back to; anything else is
 and `none` clears it. `config get` prints
 them as `auto-route projects: on|off` and `component group: <name>  <id>` (the id alone when the
 server sends no name). Names on a set without `--team` resolve against the stored team.
+
+`--verb-label issue=Bug` puts a label on the yaks one verb files, on top of `--labels`. It repeats,
+once per verb (`issue`, `suggest`, `fatal`); verbs it does not name keep their label, and
+`issue=none` clears one. A label group is refused, as for `--labels`.
+
+`--new-issue-cap` is the most new issues filed per `--new-issue-window-minutes`, and
+`--comments-per-cluster-cap` the most comments added to one cluster's issue. Each is a whole number
+above zero; one over the org's plan is refused by the server
+([`yak-config-invalid`](ERRORS.md#yak-config-invalid)). `--fatal-urgent true|false` sets whether a
+fatal yak's issue is filed as urgent.
+
+`--vendor-team`, `--vendor-project` and `--vendor-state` set where reports other orgs send with
+`--vendor` are filed, for the org that receives them. The project and state resolve against the
+vendor team. Moving to another vendor team clears the project and state unless the same command
+sets them; `--vendor-team none` clears the destination, so those reports file with the org's own.
+
+Verb labels and the vendor destination are read, merged and written back, so two admins setting
+them at the same moment can overwrite each other: check with `eris yak config get`.
 
 "Org admin" means a user token whose member is an admin: a person who is a
 Linear admin of the workspace approved its `eris login`. A service token or a

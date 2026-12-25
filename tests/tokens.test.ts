@@ -168,6 +168,26 @@ describe("eris tokens create", () => {
     expect(requests[0]?.body).toMatchObject({ scopes: [{ product: "yak", access: "write" }, { product: "graph", access: "read" }] });
   });
 
+  it("--expires sends the instant a lifetime or a UTC instant names, and stderr says when the token ends", async () => {
+    /** When --expires is dropped or misread, a token meant to end lives on: observed in the body the server receives and the note on stderr. */
+    routes["POST /v1/org/tokens"] = (_req, body) => Response.json({ ...mintedBody(), expiresAt: (body as { expiresAt?: string }).expiresAt }, { status: 201 });
+    const sent = () => (requests.at(-1)!.body as { expiresAt: string }).expiresAt;
+    for (const [lifetime, days] of [["30d", 30], ["90d", 90], ["1y", 365]] as const) {
+      const before = Date.now();
+      const r = await tokens(["create", "--name", "ci", "--scope", "yak:write", "--expires", lifetime]);
+      const minted = Date.parse(sent()) - days * 86_400_000;
+      expect(minted).toBeGreaterThanOrEqual(before);
+      expect(minted).toBeLessThanOrEqual(Date.now());
+      expect(r.stdout).toBe(`${MINTED}\n`);
+      expect(r.stderr).toContain(`expires ${sent()}`);
+    }
+    await tokens(["create", "--name", "ci", "--scope", "yak:write", "--expires", "2999-02-28T10:00Z"]);
+    expect(sent()).toBe("2999-02-28T10:00:00.000Z");
+    const never = await tokens(["create", "--name", "ci", "--scope", "yak:write"]);
+    expect(requests.at(-1)!.body).not.toHaveProperty("expiresAt");
+    expect(never.stderr).toContain("never expires");
+  });
+
   it("refuses the 3-free cap as tokens-service-limit: exit 1, nothing on stdout", async () => {
     /** When the 409 cap reads as a generic failure, an admin retries instead of revoking one: observed in the slug and the empty stdout. */
     routes["POST /v1/org/tokens"] = () => problem(409, "service_token_limit");
@@ -211,6 +231,8 @@ describe("eris tokens create", () => {
       [["create", "--name", "ci"], "tokens-scope-required"],
       [["create", "--name", "ci", "--scope", "yak"], "tokens-scope-invalid"],
       [["create", "--name", "ci", "--scope", "yak:owner"], "tokens-scope-invalid"],
+      // Past, no zone, a day the month lacks, a lifetime not offered, and an inherited property name.
+      ...["2020-01-01T00:00:00Z", "2999-01-01T00:00:00", "2999-02-30T00:00:00Z", "7d", "constructor"].map((v): [string[], string] => [["create", "--name", "ci", "--scope", "yak:write", "--expires", v], "tokens-expires-invalid"]),
       [["create", "--name", "x".repeat(129), "--scope", "yak:write"], "tokens-name-invalid"],
       [["create", "--name", "ci", ...Array.from({ length: 17 }, (_, i) => ["--scope", `p${i}:read`]).flat()], "tokens-scope-invalid"],
     ];
