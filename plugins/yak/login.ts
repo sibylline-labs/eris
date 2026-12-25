@@ -612,7 +612,7 @@ export async function runLogout(args: string[], ctx: VerbContext, deps: Pick<Log
   const org = selection.value.org;
   // `{}`: the file's own sign-in, never the environment's token or url.
   const stored = selectOrgConfig(file.value, selection.value, {});
-  let kept: string | null = null;
+  let kept: string | null = "it was not sent to the endpoint";
   if (removal.removed && "value" in stored && stored.value.config.token !== undefined) {
     kept = await revokeStored(resolveUrl(stored.value.config, {}).value, stored.value.config.token);
   }
