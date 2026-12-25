@@ -1,4 +1,8 @@
 /** `eris mandate`: spend, request, attenuate, revoke and read mandate authority online, for hooks, CI and agent sessions (docs/MANDATE.md). */
+/** What `mandateClient()` answers: the module client.ts. */
+export type MandateClient = typeof import("./client");
+/** The client `eris mandate` calls the mandate service through, for a distribution verb that holds a handle; it loads Effect and Hera on the first call. */
+export declare function mandateClient(): Promise<MandateClient>;
 declare const _default: import("../../src/sdk").ErisPlugin<{
     readonly mandate: {
         readonly impl: "ts";

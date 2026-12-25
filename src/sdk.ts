@@ -71,7 +71,6 @@ import type { GateDefaults } from "../plugins/gate";
 import type { GateDeps } from "../plugins/gate/gate";
 import type { Recorded } from "../plugins/gate/record";
 import type { GateMonotoneInput, GateRecordReceiptInput, HumanSignoffHead } from "../plugins/gate/sdk-helpers";
-import type { LaunchRound, RemediateOptions } from "../plugins/gate/subcommands";
 import type { LoopDefaults } from "../plugins/loop";
 import type { LoopDeps } from "../plugins/loop/deps";
 import type { Launched, LaunchInput } from "../plugins/loop/launch";
@@ -117,7 +116,7 @@ export type {
   ReviewFreshness,
   ReviewFreshnessRequest,
 } from "../plugins/gate";
-export { GATE_SUBCOMMAND_ROWS, gatePlugin, gateRows, linearReviewHandler, parityHandler } from "../plugins/gate";
+export { GATE_SUBCOMMAND_ROWS, gatePlugin, gateRows, linearReviewHandler, parityHandler, remediateHandler } from "../plugins/gate";
 export { GateFailure } from "../plugins/gate/failure";
 export type { GateDeps } from "../plugins/gate/gate";
 export type { LinearReviewDeps, LinearReviewIo } from "../plugins/gate/linear-review";
@@ -130,6 +129,8 @@ export type { AcpDefaults, AcpPolicyTree } from "../plugins/acp";
 export { acpPlugin } from "../plugins/acp";
 export type { AskActor, AskDefaults } from "../plugins/ask";
 export { askPlugin } from "../plugins/ask";
+export type { MandateClient } from "../plugins/mandate";
+export { mandateClient } from "../plugins/mandate";
 export type {
   GatewayMandateOptions,
   MandateAdapter,
@@ -205,22 +206,6 @@ export function gateHandler(defaults: GateDefaults = {}, deps: GateDeps = {}): V
 /** `eris surface`'s handler with distribution defaults and optional test deps; its code loads on the first call. */
 export function surfaceHandler(defaults: GateDefaults = {}, deps: GateDeps = {}): VerbHandler {
   return async (args, ctx) => (await import("../plugins/gate/surface-verb")).surfaceHandler(defaults, deps)(args, ctx);
-}
-
-/**
- * `eris gate remediate`'s handler, launching each round through `launch`; compose it under
- * `GateDefaults.subcommands` with the row `GATE_SUBCOMMAND_ROWS["gate remediate"]`. Its code loads on the first call.
- */
-export function remediateHandler(defaults: GateDefaults, launch: LaunchRound, deps: GateDeps = {}, opts: RemediateOptions = {}): VerbHandler {
-  return async (args, ctx) => (await import("../plugins/gate/subcommands")).remediateHandler(defaults, launch, deps, opts)(args, ctx);
-}
-
-/** What `mandateClient()` answers: the module plugins/mandate/client.ts. */
-export type MandateClient = typeof import("../plugins/mandate/client");
-
-/** The client `eris mandate` calls the mandate service through, for a distribution verb that holds a handle; it loads Effect and Hera on the first call. */
-export async function mandateClient(): Promise<MandateClient> {
-  return import("../plugins/mandate/client");
 }
 
 /** Record one gate receipt programmatically using `defaults`'s pulled tree, actor resolver, and receipt link; loads on first call. */

@@ -23,7 +23,9 @@
 import type { ContractFailure, GateActor, GateDoctrine, GateReviewReport, ReviewMainState, UClass } from "eris/gates-contract";
 import { definePlugin, type Row, type VerbContext, type VerbHandler } from "../../src/cli/plugin";
 import type { LinearReviewDeps } from "./linear-review";
+import type { GateDeps } from "./gate";
 import type { ParityDeps } from "./parity";
+import type { LaunchRound, RemediateOptions } from "./subcommands";
 
 /** The org's pulled tree, verified: its doctrine and profiles files, and the bundle sha they hash to. */
 export interface PulledTree {
@@ -378,6 +380,14 @@ export function linearReviewHandler(defaults: GateDefaults = {}, deps: LinearRev
 /** `eris gate parity`'s handler with distribution defaults and optional test deps; its code loads on the first call. */
 export function parityHandler(defaults: GateDefaults = {}, deps: ParityDeps = {}): VerbHandler {
   return async (args, ctx) => (await import("./parity")).parityHandler(defaults, deps)(args, ctx);
+}
+
+/**
+ * `eris gate remediate`'s handler, launching each round through `launch`; compose it under
+ * `GateDefaults.subcommands` with the row `GATE_SUBCOMMAND_ROWS["gate remediate"]`. Its code loads on the first call.
+ */
+export function remediateHandler(defaults: GateDefaults, launch: LaunchRound, deps: GateDeps = {}, opts: RemediateOptions = {}): VerbHandler {
+  return async (args, ctx) => (await import("./subcommands")).remediateHandler(defaults, launch, deps, opts)(args, ctx);
 }
 
 /** The gate plugin, with what the build supplies. */

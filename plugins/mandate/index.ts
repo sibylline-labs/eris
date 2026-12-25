@@ -15,6 +15,14 @@ const EXPIRES = (what: string) => v("--expires", what);
 const MAX_USES = v("--max-uses", "How many times the mandate may be spent (1 to 10000)", "n");
 const MAX_DEPTH = v("--max-depth", "How deep it may be attenuated (0 to 16; 0 is execute-only)", "n");
 
+/** What `mandateClient()` answers: the module client.ts. */
+export type MandateClient = typeof import("./client");
+
+/** The client `eris mandate` calls the mandate service through, for a distribution verb that holds a handle; it loads Effect and Hera on the first call. */
+export async function mandateClient(): Promise<MandateClient> {
+  return import("./client");
+}
+
 export default definePlugin({
   name: "mandate",
   rows: {
