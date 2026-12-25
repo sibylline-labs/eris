@@ -854,9 +854,9 @@ describe("redact() — negative corpus, prose must survive untouched", () => {
 describe("redact() — assignment inside a Markdown code span", () => {
   const V = "«redacted:assignment»";
 
+  // admits: algorithmic: goes red when the unquoted value runs through the closing backtick again:
+  // the rest of the report then renders as one open code span.
   it("keeps the backtick that closes the span, and any closing punctuation after it", () => {
-    // Goes red when the unquoted value runs through the closing backtick again:
-    // the rest of the report then renders as one open code span.
     const cases: Array<[string, string]> = [
       ["`token_endpoint_auth_method: private_key_jwt` in", `\`token_endpoint_auth_method: ${V}\` in`],
       ["set `API_KEY=hunter2`", `set \`API_KEY=${V}\``],
@@ -873,9 +873,9 @@ describe("redact() — assignment inside a Markdown code span", () => {
     }
   });
 
+  // admits: algorithmic: goes red when a backtick alone ends a value: the text after it is the rest
+  // of a secret, and it would ship right after the marker.
   it("redacts a backtick that does not close such a span, with the whole value", () => {
-    // Goes red when a backtick alone ends a value: the text after it is the rest
-    // of a secret, and it would ship right after the marker.
     const cases: Array<[string, string]> = [
       ["PASSWORD=ab`cd", `PASSWORD=${V}`],
       ["PASSWORD=abcd` next", `PASSWORD=${V} next`],
@@ -890,15 +890,15 @@ describe("redact() — assignment inside a Markdown code span", () => {
     }
   });
 
+  // admits: algorithmic: goes red when the secret-shape length check reads the value without its
+  // backtick: 15 letters and a backtick is redacted, 15 letters is not.
   it("counts a digit-free value under a word name as it did before the backtick was kept", () => {
-    // Goes red when the secret-shape length check reads the value without its
-    // backtick: 15 letters and a backtick is redacted, 15 letters is not.
     expect(redact("`session:abcdefghijklmno` x").text).toBe(`\`session:${V}\` x`);
   });
 
+  // admits: algorithmic: goes red when a marker followed by the closing backtick is read as a
+  // marker with a secret's tail, which reclassifies and counts it twice.
   it("leaves an earlier class's marker in a code span as that class", () => {
-    // Goes red when a marker followed by the closing backtick is read as a
-    // marker with a secret's tail, which reclassifies and counts it twice.
     for (const value of ["«redacted:sk-key»", "\"«redacted:sk-key»\""]) {
       const text = `\`API_KEY=${value}\`.`;
       expect(redact(text)).toMatchObject({ text, total: 0 });
@@ -907,9 +907,9 @@ describe("redact() — assignment inside a Markdown code span", () => {
 });
 
 describe("redact() — documentation placeholders", () => {
+  // admits: algorithmic: goes red when a placeholder is read as a value: a report naming a claim
+  // pattern or a command's argument loses the part that says what goes there.
   it("keeps a value made only of <placeholder> parts", () => {
-    // Goes red when a placeholder is read as a value: a report naming a claim
-    // pattern or a command's argument loses the part that says what goes there.
     for (const text of [
       "lock to `session:<owning-member>:<grant>` so calls",
       "lock to `token:<placeholder>` so",
@@ -920,9 +920,9 @@ describe("redact() — documentation placeholders", () => {
     }
   });
 
+  // admits: algorithmic: goes red when a placeholder anywhere in a value, or any text in angle
+  // brackets, is enough to keep it.
   it("redacts a value with a placeholder and anything else", () => {
-    // Goes red when a placeholder anywhere in a value, or any text in angle
-    // brackets, is enough to keep it.
     for (const value of [
       "<user>hunter2", "hunter2<user>", "<user>:hunter2", "<user>hunter2<host>", "<hunter2>", "<user_name>",
       `<${"a".repeat(21)}>`, "\"<user>\"hunter2", "\"<user>'", "<user>`hunter2",
