@@ -2854,7 +2854,7 @@ Fix: Run `eris demeter <command> --help` and pass the arguments it names.
 
 ### demeter-version-conflict
 
-`eris demeter triggers update` was refused with HTTP 412: someone else saved the record after eris read it. Nothing was changed. Exit 3.
+`eris demeter triggers update` or `connectors update` was refused with HTTP 412: someone else saved the record after eris read it. Nothing was changed. Exit 3.
 
 Fix: Run the same command again. It reads the record as it is now and prints the change against that.
 
