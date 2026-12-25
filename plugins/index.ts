@@ -6,6 +6,7 @@
  * the order of the plugin groups in `eris --help`. docs/dev/PLUGINS.md.
  */
 
+import "effect/Schema";
 import type { ErisPlugin } from "../src/cli/plugin";
 import { type AcpDefaults, acpPlugin } from "./acp";
 import { type AskDefaults, askPlugin } from "./ask";
