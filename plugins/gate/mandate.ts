@@ -1,6 +1,6 @@
 /**
- * mandate.ts — local validation for `eris gate skip --mandate`, `eris gate record --review-report --mandate`,
- * and `ERIS_MANDATE`.
+ * mandate.ts — local validation for `eris gate skip --mandate`, `eris gate record --mandate`, and
+ * `ERIS_MANDATE`.
  *
  * Invariants:
  *  - This module never spends a mandate use and never calls a mandate service. The gates store
@@ -9,7 +9,9 @@
  *  - This is the single file that reads `ERIS_MANDATE` and `flags["--mandate"]` (enforced by
  *    `mandate-handle-single-reader`).
  *  - It validates only what is known locally: handle shape (`mnd_<26-ULID>_<43-b64url>`),
- *    presenting session (`session:<id>`), and canonical `gate:skip` or `review:endorse` scope.
+ *    presenting session (`session:<id>`), and the act's canonical scope: `gate:skip`,
+ *    `review:endorse`, `door:signoff` or `gate:lower_impact`. The store reads the same act from the
+ *    receipt, so a record that names no single act is refused before anything is sent.
  *  - The validated `MandateHandle` is immediately wrapped in `effect/Redacted` and unwrapped only in
  *    `packages/gates-contract/src/client.ts` (enforced by `mandate-handle-confined`). No refusal
  *    ever echoes the handle (enforced by `mandate-handle-unprinted`).
@@ -17,23 +19,33 @@
 
 import * as Redacted from "effect/Redacted";
 import {
+  BLEED_REDUCING,
+  DOOR_SIGNOFF,
+  DOOR_SIGNOFF_VERB,
+  doorSignoffScope,
   extractReviewEndorseFinding,
+  GATE_BLOCKING_SEVERITIES,
+  GATE_LOWER_IMPACT_VERB,
   GATE_SKIP_VERB,
   type GateActor,
   type GateReviewFinding,
   type GateReviewReport,
+  type GateUserImpact,
   type GateVerdict,
+  gateLowerImpactScope,
   gateSkipScope,
   independenceFailure,
   isSubagentActor,
   MANDATE_SESSION_RE,
   type MandateHandle,
   parseMandateHandle,
+  REMEDIATE_GATE,
   REVIEW_ENDORSE_VERB,
   reviewReceiptBindingFailure,
 } from "eris/gates-contract";
 import { readEnv } from "../../src/cli/plugin";
 import { precondition } from "./failure";
+import { SURFACE_WIDEN } from "./unlock";
 
 /** The authority verb `eris gate skip --mandate` presents. */
 export const MANDATE_VERB = GATE_SKIP_VERB;
@@ -116,9 +128,85 @@ export function resolveMandateSkip(input: MandateSkipInput): Redacted.Redacted<M
   return Redacted.make(parsed);
 }
 
+/** A human acceptance a passing record makes, and the verb a mandate covers it with. */
+export type AcceptanceVerb = typeof DOOR_SIGNOFF_VERB | typeof GATE_LOWER_IMPACT_VERB;
+
+/** Gates whose passing receipt signs the door of their own name. */
+const SELF_NAMED_DOORS: ReadonlySet<string> = new Set([BLEED_REDUCING, REMEDIATE_GATE, SURFACE_WIDEN]);
+const DOOR_LINE = "door: ";
+const STALE_REVIEW = "review-stale:";
+
+/**
+ * The acceptance a record makes, read as the store reads it from the receipt: a `door-signoff` names
+ * one door on a `door: <door>` line, `bleed-reducing`, `remediate` and `surface-widen` sign their own
+ * name, a review report is accepted as stale by the line `door: review-stale:<gate>`, and any other
+ * record without a report lowers the class to its `--impact`. `undefined` when it makes none.
+ *
+ * An act no check would read is refused, so no use is spent on it: a `remediate` that is not a PASS, a
+ * door signed on another gate's receipt, a class nothing is above, or a report that does not pass.
+ */
+function acceptanceOf(input: MandateRecordInput): { readonly verb: AcceptanceVerb; readonly scope: string } | undefined {
+  const { gate, issue } = input;
+  const lines = input.evidence.flatMap((e) => e.split(/\r\n|\r|\n/));
+  const doors = [...new Set(lines.filter((l) => l.startsWith(DOOR_LINE)).map((l) => l.slice(DOOR_LINE.length)))];
+  const stale = `${STALE_REVIEW}${gate}`;
+  let door: string | undefined;
+  if (gate === DOOR_SIGNOFF) {
+    if (doors.length !== 1) {
+      precondition(
+        "mandate-act-unsupported",
+        `a door-signoff mandate covers one door, and the evidence names ${doors.length}`,
+        "Pass exactly one --evidence 'door: <door>' line; record each door on its own receipt.",
+      );
+    }
+    door = doors[0];
+    if (door !== undefined && (SELF_NAMED_DOORS.has(door) || door.startsWith(STALE_REVIEW))) {
+      precondition(
+        "mandate-act-unsupported",
+        `'door: ${door}' is not signed on a door-signoff`,
+        "Record it on its own gate: 'eris gate record remediate|surface-widen|bleed-reducing', or the review's gate with its --review-report.",
+      );
+    }
+  } else if (gate === REMEDIATE_GATE && input.verdict === "AMENDED") {
+    precondition("mandate-act-unsupported", "only a remediate PASS clears a hand-off", "Record it with --verdict PASS, or record without --mandate.");
+  } else if (SELF_NAMED_DOORS.has(gate)) door = gate;
+  else if (input.hasReports && doors.includes(stale)) door = stale;
+
+  const verb = door !== undefined ? DOOR_SIGNOFF_VERB : GATE_LOWER_IMPACT_VERB;
+  if (door === undefined && (input.hasReports || input.impact === undefined)) return undefined;
+  if (door === undefined && input.impact === "U3") {
+    precondition("mandate-act-unsupported", "U3 is the highest class and lowers nothing", "Record it without --mandate.");
+  }
+  if (input.hasReports) {
+    const reports = input.readReports();
+    const open = reports.some((r) => r.findings.some((f) => f.status === "open" && (GATE_BLOCKING_SEVERITIES as readonly string[]).includes(f.severity)));
+    const fault = open ? "it still carries open blocking/major findings" : reportEndorsable(reports, input.actor, input.actorInfo);
+    if (fault !== null) {
+      precondition(
+        "mandate-act-unsupported",
+        `a mandate covers a passing review-report: ${fault}`,
+        "Resolve the open findings and record as the independent fresh-context reviewer session that produced the report, or record without --mandate.",
+      );
+    }
+  }
+  const scope = door !== undefined ? doorSignoffScope(door, issue) : gateLowerImpactScope(input.impact!, issue);
+  if (scope === null) {
+    precondition(
+      "mandate-act-unsupported",
+      `the ${door !== undefined ? "door" : "impact class"} and issue do not form a mandate scope`,
+      "Name the door as the check prints it (for example 'door: merge' or 'door: U1:auth') and an issue key (--issue <KEY>).",
+    );
+  }
+  return { verb, scope };
+}
+
 export interface MandateRecordInput {
   readonly flags: { readonly "--mandate"?: string | undefined; readonly "--authorized"?: string | undefined };
   readonly env: Readonly<Record<string, string | undefined>>;
+  readonly gate: string;
+  /** The `--evidence` lines, which name the door a sign-off covers. */
+  readonly evidence: ReadonlyArray<string>;
+  readonly impact?: GateUserImpact | undefined;
   readonly issue: string;
   readonly actor: string;
   readonly actorInfo?: GateActor | undefined;
@@ -129,6 +217,12 @@ export interface MandateRecordInput {
 }
 
 export type MandateRecordResolution =
+  | {
+      readonly mode: "acceptance";
+      readonly mandate: Redacted.Redacted<MandateHandle>;
+      readonly verb: AcceptanceVerb;
+      readonly scope: string;
+    }
   | {
       readonly mode: "explicit";
       readonly mandate: Redacted.Redacted<MandateHandle>;
@@ -146,14 +240,16 @@ export type MandateRecordResolution =
     };
 
 /**
- * Resolve and locally validate the mandate handle for `eris gate record --review-report`, returning
- * a redacted `MandateHandle` (or deferred env validator) plus the extracted `(finding, scope)` when
- * `review:endorse` applies, or `undefined` otherwise.
+ * Resolve and locally validate the mandate handle for `eris gate record`, returning a redacted
+ * `MandateHandle` with the acceptance it covers, or (with a deferred env validator) the extracted
+ * `(finding, scope)` when `review:endorse` applies, or `undefined` otherwise.
  *
  * Precedence:
  *  - Explicit `--mandate` always enters mandate mode (validating handle shape and session before
- *    reading reports, then requiring non-BLOCKING verdict and a single refuted blocking/major
- *    finding with 0 open blocking/major findings; `--authorized` beside it is context only).
+ *    reading reports, then requiring a non-BLOCKING verdict and either an acceptance or a single
+ *    refuted blocking/major finding with 0 open ones; `--authorized` beside it is context only).
+ *  - An acceptance is covered only by an explicit `--mandate`: a session's ambient `ERIS_MANDATE`
+ *    would otherwise be spent by every record that carries `--impact`.
  *  - `ERIS_MANDATE` enters mandate mode only when `--authorized` is absent, `--review-report` is
  *    given, verdict is not `BLOCKING`, and `extractReviewEndorseFinding` finds one refuted
  *    blocking/major finding; handle/session validation is deferred until `recordGate` confirms the
@@ -178,15 +274,17 @@ export function resolveMandateRecord(input: MandateRecordInput): MandateRecordRe
     if (input.verdict === "BLOCKING") {
       precondition(
         "mandate-act-unsupported",
-        "review:endorse requires a PASS or AMENDED verdict, not BLOCKING",
-        "Resolve open findings and record PASS/AMENDED (or omit --verdict to derive it) with --review-report.",
+        "a mandate covers a PASS or AMENDED record, not BLOCKING",
+        "Record PASS/AMENDED (with --review-report, resolve open findings first or omit --verdict to derive it), or record without --mandate.",
       );
     }
+    const acceptance = acceptanceOf(input);
+    if (acceptance !== undefined) return { mode: "acceptance", mandate: Redacted.make(parsed), ...acceptance };
     if (!input.hasReports) {
       precondition(
         "mandate-act-unsupported",
-        "review:endorse requires --review-report with one refuted blocking or major finding",
-        "Pass --review-report <path> carrying one refuted blocking or major finding, or use 'eris gate skip --mandate' for a gate skip.",
+        "this record signs no door, lowers no impact class and carries no --review-report to endorse",
+        "Pass --impact <class> to lower the class or --review-report <path> with one refuted blocking or major finding, use 'eris gate skip --mandate' for a skip, or record without --mandate.",
       );
     }
     const reports = input.readReports();

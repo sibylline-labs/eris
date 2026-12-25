@@ -1111,7 +1111,7 @@ export const MANDATE_STORE_CODES = {
   revoked: { status: 401, slug: "mandate-revoked", what: "the mandate was revoked" },
   org_mismatch: { status: 401, slug: "mandate-org-mismatch", what: "the handle belongs to another org than this login" },
   mandate_session_required: { status: 422, slug: "mandate-session-required", what: "a mandate is presented from a session: --actor must be session:<id>" },
-  mandate_act_unsupported: { status: 422, slug: "mandate-act-unsupported", what: "the mandate service covers a gate skip or a review-report refutation endorsement (review:endorse) only" },
+  mandate_act_unsupported: { status: 422, slug: "mandate-act-unsupported", what: "the store stamps a mandate only on a skip, a door sign-off, a lowered impact class or a review-report endorsement (review:endorse)" },
   handle_in_receipt: { status: 422, slug: "mandate-handle-in-receipt", what: "the receipt or its prose carries a mandate handle" },
   mandate_client_supplied: { status: 422, slug: "mandate-client-supplied", what: "the receipt carries its own mandate stamp; only the store writes one" },
   mandate_unavailable: { status: 503, slug: "mandate-unavailable", what: "the mandate service is unavailable, so nothing was stamped or stored" },

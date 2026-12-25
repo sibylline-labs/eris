@@ -93,6 +93,8 @@ import { locateArtifact, rebuildEvidence } from "./artifact";
 import { precondition, stop, unwrap, usage } from "./failure";
 import { type Git, repoRoot } from "./git";
 import type { PulledTree, ReceiptLink } from "./index";
+import type { AcceptanceVerb } from "./mandate";
+import { SURFACE_WIDEN } from "./unlock";
 
 /** What a write needs from its run: the store, git, where relative paths resolve from, the clock and the 429 policy. */
 export interface WriteRun {
@@ -457,6 +459,8 @@ export interface RecordInput {
   readonly commentId?: string | undefined;
   /** Validated, redacted mandate handle for the store to spend one use and stamp Receipt v3. */
   readonly mandate?: Redacted.Redacted<MandateHandle> | undefined;
+  /** The acceptance `mandate` covers, when it is not a skip or a `review:endorse`. */
+  readonly mandateVerb?: AcceptanceVerb | undefined;
   /** Extracted `review:endorse` finding context when `mandate` accompanies `gate record --review-report`. */
   readonly mandateEndorsement?: MandateRecordEndorsement | undefined;
   /** Optional permalink noted on stderr and checked against the store's record hash. */
@@ -593,11 +597,28 @@ export async function recordGate(run: WriteRun, input: RecordInput): Promise<Rec
     usage("gate record: missing --verdict", "Pass --verdict PASS|AMENDED|BLOCKING, or pass --review-report <file> to derive it.");
   }
 
-  if (input.gate === DOOR_SIGNOFF && COPIED.has(verdict) && !isHumanGrant(authorized)) {
+  if (input.mandateVerb !== undefined && verdict === "BLOCKING") {
+    return precondition(
+      "mandate-act-unsupported",
+      `${input.mandateVerb} covers a passing record, and this review-report derives BLOCKING`,
+      "Resolve the report's open findings and record it as its independent reviewer, or record without --mandate.",
+    );
+  }
+
+  // A mandate's stamp signs the door, so prose beside it is context.
+  if (input.gate === DOOR_SIGNOFF && COPIED.has(verdict) && activeMandate === undefined && !isHumanGrant(authorized)) {
     return precondition(
       "gate-door-signoff-unauthorized",
       `door-signoff ${verdict} requires a human --authorized grant (${authorized === undefined ? "none given" : "the --authorized grant is not a human grant; doctrine: and repo: grants never sign a door"})`,
-      "Pass a human grant: --authorized '<name> asked: <request>'. A doctrine: or repo: grant never signs a door.",
+      "Pass a human grant: --authorized '<name> asked: <request>', or a passkey mandate for the door: --mandate <handle>. A doctrine: or repo: grant never signs a door.",
+    );
+  }
+
+  if (input.mandateVerb !== undefined && input.gate === SURFACE_WIDEN && located._tag !== "git") {
+    return precondition(
+      "gate-artifact-uncommitted",
+      `--artifact ${input.artifact}: surface-widen needs a committed, pushed git file at HEAD (this path resolved to a file artifact, which 'eris gate check --unlock' rejects as stale-head)`,
+      "Commit and push the widening note on the PR branch first, then record again:\n  git add <note> && git commit -m \"...\" && git push",
     );
   }
 
@@ -693,7 +714,7 @@ export async function recordGate(run: WriteRun, input: RecordInput): Promise<Rec
   // The store stamps a mandate use into a v3 record whose hash differs from the v2 sent; the same
   // hash (or none) means it kept the v2 unstamped, which grants nothing.
   if (activeMandate !== undefined && (comment.recordSha256 === undefined || comment.recordSha256 === sha)) {
-    mandateNotStamped(comment.id, authorized !== undefined, verdict);
+    mandateNotStamped(comment.id, authorized !== undefined, verdict, input.mandateVerb);
   }
   const linkMismatch = activeMandate === undefined && linkUrl !== undefined && comment.recordSha256 !== undefined && comment.recordSha256 !== sha ? (true as const) : undefined;
   return {
@@ -710,7 +731,7 @@ export async function recordGate(run: WriteRun, input: RecordInput): Promise<Rec
 }
 
 /** A mandate receipt the store kept as an unstamped v2: the mandate granted nothing. */
-function mandateNotStamped(commentId: string, proseGrant: boolean, verdict: GateVerdict): never {
+function mandateNotStamped(commentId: string, proseGrant: boolean, verdict: GateVerdict, acceptance?: AcceptanceVerb): never {
   if (verdict === "SKIPPED") {
     const judged = proseGrant
       ? "'eris gate check' judges it by its --authorized grant alone"
@@ -719,6 +740,13 @@ function mandateNotStamped(commentId: string, proseGrant: boolean, verdict: Gate
       "mandate-not-stamped",
       `the gate receipt store kept comment ${commentId} without a mandate stamp, so the mandate granted nothing: ${judged}`,
       "The gateway does not stamp Receipt v3 yet: record the skip with --authorized, or re-run once the gateway stamps mandates.",
+    );
+  }
+  if (acceptance !== undefined) {
+    return precondition(
+      "mandate-not-stamped",
+      `the gate receipt store kept comment ${commentId} without a mandate stamp, so the ${acceptance} mandate granted nothing: 'eris gate check' judges it by ${proseGrant ? "its --authorized grant alone" : "no grant at all"}`,
+      `The gateway does not stamp Receipt v3 for ${acceptance} yet: re-run once the gateway stamps mandates.`,
     );
   }
   return precondition(
