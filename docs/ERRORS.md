@@ -2776,13 +2776,13 @@ Fix: Sign in with `eris login` as a human member; GitHub, trigger, template and 
 
 ### demeter-label-lookup
 
-`demeter triggers create --team` could not read the Linear label catalog (`GET /v1/yaks/discovery`): a refusal, a failure, a redirect or an unexpected body. No trigger was created. Exit 3.
+`demeter triggers create --team` or `update --team` could not read the Linear label catalog (`GET /v1/yaks/discovery`): a refusal, a failure, a redirect or an unexpected body. No trigger was written. Exit 3.
 
 Fix: Check `eris yak discover labels --team <KEY>` (it needs an admin and the org's Eris Yaks Linear connection), or pass label ids with no `--team`.
 
 ### demeter-label-unresolved
 
-A `--label`, `--labels-none` or `--team` value did not name exactly one label or team, or one label was in both lists. No trigger was created. Exit 3.
+A `--label`, `--labels-none` or `--team` value did not name exactly one label or team, or one label was in both lists. No trigger was written. Exit 3.
 
 Fix: Run `eris yak discover labels --team <KEY>`, then pass a name that matches one label, or the label's id.
 
@@ -2812,9 +2812,15 @@ Fix: Check connectivity to the gateway. A write may have reached the server: rea
 
 ### demeter-usage
 
-An `eris demeter` argument did not match what the verb takes: a repository that is not `owner/repo`, an id that is not a ULID, a budget, limit or status out of range, a connector secret that is missing or not one line, or a destructive verb without `--yes`. Nothing was sent. Exit 2.
+An `eris demeter` argument did not match what the verb takes: a repository that is not `owner/repo`, an id that is not a ULID, a budget, limit or status out of range, a connector secret that is missing or not one line, a destructive verb without `--yes`, or an edit the record it read does not allow. Nothing was changed. Exit 2.
 
 Fix: Run `eris demeter <command> --help` and pass the arguments it names.
+
+### demeter-version-conflict
+
+`eris demeter triggers update` or `connectors update` was refused with HTTP 412: someone else saved the record after eris read it. Nothing was changed. Exit 3.
+
+Fix: Run the same command again. It reads the record as it is now and prints the change against that.
 
 ### gate-remediate-exhausted
 

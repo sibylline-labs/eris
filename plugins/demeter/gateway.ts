@@ -7,7 +7,7 @@
  *  - One attempt per call.
  *  - Only a 2xx that decodes is a success.
  *  - The attach password is wrapped `Redacted` as it is decoded and never reaches a message.
- *  - A connector's secret is unwrapped into the create or rotate body and nowhere else.
+ *  - A connector's secret is unwrapped into the create, replace or rotate body and nowhere else.
  */
 
 import * as Effect from "effect/Effect";
@@ -21,6 +21,7 @@ import {
   DemeterAttachReply,
   DemeterConnector,
   DemeterConnectorList,
+  DemeterConnectorSource,
   DemeterConnectorTest,
   DemeterConnectorView,
   DemeterGithubView,
@@ -43,6 +44,7 @@ import {
   demeterRateLimited,
   demeterRefused,
   demeterUnreachable,
+  demeterVersionConflict,
 } from "./contract";
 import { DemeterAdapter, type DemeterAdapterShape } from "./service";
 
@@ -93,6 +95,7 @@ function mapFailure(op: string, err: HttpFailure): ErisError {
   if (status === 401) return demeterLoginRequired(code);
   if (status === 402) return demeterEntitlementLapsed(op, code);
   if (status === 403) return demeterForbidden(op, code);
+  if (status === 412) return demeterVersionConflict(op, code);
   if (code === "connector_busy") return demeterConnectorBusy(op);
   if (status >= 500) return demeterUnreachable(`the Demeter API failed ${op} (HTTP ${status}, ${code})`);
   if (status >= 400) return demeterRefused(op, status, code);
@@ -143,12 +146,15 @@ function gatewayShape(opts: GatewayDemeterOptions): DemeterAdapterShape {
       deleteTrigger: () => refused,
       listConnectors: () => refused,
       getConnector: () => refused,
+      readConnector: () => refused,
       createConnector: () => refused,
+      replaceConnector: () => refused,
       rotateConnectorSecret: () => refused,
       testConnector: () => refused,
       deleteConnector: () => refused,
       startRun: () => refused,
       listRuns: () => refused,
+      getRun: () => refused,
       cancelRun: () => refused,
       attachRun: () => refused,
     };
@@ -167,6 +173,9 @@ function gatewayShape(opts: GatewayDemeterOptions): DemeterAdapterShape {
   const get = <S extends Schema.Top>(op: string, path: string, schema: S) => send(op, HeraHttp.get(`${base}${path}`, { ...common, schema }));
   const post = <S extends Schema.Top>(op: string, path: string, schema: S, body: object = {}) =>
     send(op, HeraHttp.post(`${base}${path}`, { ...common, body: { ...body }, schema }));
+  /** A replace; with `version`, of that version of the record only. */
+  const put = <S extends Schema.Top>(op: string, path: string, schema: S, body: object, version?: string | number) =>
+    send(op, HeraHttp.put(`${base}${path}`, { ...common, headers: { ...common.headers, ...(version === undefined ? {} : { "if-match": `"${version}"` }) }, body: { ...body }, schema }));
   const id = encodeURIComponent;
 
   return {
@@ -185,14 +194,15 @@ function gatewayShape(opts: GatewayDemeterOptions): DemeterAdapterShape {
         Effect.mapBoth({ onFailure: mapLookupFailure, onSuccess: (r) => r.data }),
       ),
     createTrigger: (spec) => post("triggers create", "/triggers", DemeterTriggerRecord, spec),
-    replaceTrigger: (triggerId, spec) =>
-      send("triggers replace", HeraHttp.put(`${base}/triggers/${id(triggerId)}`, { ...common, body: { ...spec }, schema: DemeterTriggerRecord })),
+    replaceTrigger: (triggerId, spec, version) => put("triggers replace", `/triggers/${id(triggerId)}`, DemeterTriggerRecord, spec, version),
     deleteTrigger: (triggerId) => send("triggers delete", HeraHttp.delete(`${base}/triggers/${id(triggerId)}`, { ...common, schema: DemeterTriggerDeleted })),
     listConnectors: () => get("connectors list", "/connectors", DemeterConnectorList),
     getConnector: (slug) => get("connectors get", `/connectors/${id(slug)}`, DemeterConnectorView),
+    readConnector: (slug) => get("connectors get", `/connectors/${id(slug)}`, DemeterConnectorSource),
     createConnector: (spec, secret) => post("connectors create", "/connectors", DemeterConnector, secret === null ? spec : { ...spec, ...secretBody(secret) }),
-    rotateConnectorSecret: (slug, secret) =>
-      send("connectors rotate-secret", HeraHttp.put(`${base}/connectors/${id(slug)}/secret`, { ...common, body: secretBody(secret), schema: DemeterConnector })),
+    replaceConnector: (slug, version, spec, secret) =>
+      put("connectors update", `/connectors/${id(slug)}`, DemeterConnector, secret === null ? spec : { ...spec, ...secretBody(secret) }, version),
+    rotateConnectorSecret: (slug, secret) => put("connectors rotate-secret", `/connectors/${id(slug)}/secret`, DemeterConnector, secretBody(secret)),
     testConnector: (slug, repo) => post("connectors test", `/connectors/${id(slug)}/test`, DemeterConnectorTest, repo === undefined ? {} : { repo }),
     deleteConnector: (slug) => send("connectors delete", HeraHttp.delete(`${base}/connectors/${id(slug)}`, { ...common, schema: DemeterTriggerDeleted })),
     startRun: (body) => post("run", "/runs", DemeterRun, body),
@@ -204,6 +214,7 @@ function gatewayShape(opts: GatewayDemeterOptions): DemeterAdapterShape {
       const q = qs.toString();
       return get("runs", q === "" ? "/runs" : `/runs?${q}`, DemeterRunPage);
     },
+    getRun: (runId) => get("get", `/runs/${id(runId)}`, DemeterRun),
     cancelRun: (runId) => post("cancel", `/runs/${id(runId)}/cancel`, DemeterRun),
     attachRun: (runId) =>
       Effect.map(post("attach", `/runs/${id(runId)}/attach`, DemeterAttachReply), (reply) => ({

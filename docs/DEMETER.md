@@ -17,7 +17,14 @@ eris demeter triggers create         --repo <owner/repo> --preset yak-backlog-pi
                                      [--name <name>] [--team <KEY>] [--label <name|id>]... [--labels-none <name|id>]...
                                      [--project-slug <slug>] [--event-type linear.issue|logfire.alert]...
                                      [--subject <glob>]... [--action <name>]...
-                                     [--cooldown-seconds <60-86400>] [--disabled] [--output json]
+                                     [--cooldown-seconds <60-86400>] [--clear labels-none|actions]...
+                                     [--disabled] [--output json]
+eris demeter triggers update         <triggerId> [--name <name>] [--repo <owner/repo>]
+                                     [--preset yak-backlog-pickup|logfire-alert-triage]
+                                     [--event-type linear.issue|logfire.alert]... [--subject <glob>]...
+                                     [--team <KEY>] [--label <name|id>]... [--labels-none <name|id>]...
+                                     [--action <name>]... [--cooldown-seconds <60-86400>]
+                                     [--clear subjects|labels|labels-none|actions]... [--dry-run] [--output json]
 eris demeter triggers enable         <triggerId> [--output json]
 eris demeter triggers disable        <triggerId> [--output json]
 eris demeter triggers delete         <triggerId> --yes [--output json]
@@ -29,12 +36,15 @@ eris demeter connectors create       <name> --auth gcp-wif|oidc-bearer|static-be
                                      [--audience <audience>] [--service-account <email>] [--scope <url>]...
                                      [--ttl-seconds <30-300>] [--header-name <name>] [--env <NAME=value>]...
                                      [--kube-cluster <name>] [--kube-host <host>] [--kube-namespace <name>] [--output json]
+eris demeter connectors update       <name> [any flag of create] [--clear env|kubeconfig|scopes]...
+                                     [--dry-run] [--yes] [--output json]
 eris demeter connectors rotate-secret <name> [--output json]
 eris demeter connectors test         <name> [--repo <owner/repo>] [--output json]
 eris demeter connectors delete       <name> --yes [--output json]
 eris demeter run                     --repo <owner/repo> (--prompt <text> | --issue <KEY>)
                                      [--profile <name>] [--budget-usd <n>] [--idempotency-key <key>] [--output json]
 eris demeter runs                    [--status <status>] [--limit <1-50>] [--cursor <cursor>] [--output json]
+eris demeter get                     <runId> [--output json]
 eris demeter cancel                  <runId> [--output json]
 eris demeter attach                  <runId>
 ```
@@ -43,10 +53,11 @@ eris demeter attach                  <runId>
 |---|---|---|
 | `connect-github status`, `start`, `exchange`, `repos`, `unbind` | `/github`, `/github/install/start`, `/github/install/exchange`, `/github/repos`, `/github/installation/unbind` | admin member |
 | `templates list`, `warm`, `refresh` | `/templates`, `/templates/warm`, `/templates/refresh` | admin member |
-| `triggers list`, `create`, `enable`, `disable`, `delete` | `/triggers`, `/triggers/:id` | admin member |
-| `connectors list`, `get`, `create`, `rotate-secret`, `test`, `delete` | `/connectors`, `/connectors/:slug`, `/connectors/:slug/secret`, `/connectors/:slug/test` | admin member |
+| `triggers list`, `create`, `update`, `enable`, `disable`, `delete` | `/triggers`, `/triggers/:id` | admin member |
+| `connectors list`, `get`, `create`, `update`, `rotate-secret`, `test`, `delete` | `/connectors`, `/connectors/:slug`, `/connectors/:slug/secret`, `/connectors/:slug/test` | admin member |
 | `run` | `POST /runs` | any signed-in principal |
 | `runs` | `GET /runs?status&limit&cursor` | any signed-in principal |
+| `get` | `GET /runs/:id` | any signed-in principal |
 | `cancel` | `/runs/:id/cancel` | the member who started it, or an admin |
 | `attach` | `/runs/:id/attach` | a human member |
 
@@ -83,13 +94,14 @@ run it again with the same `--idempotency-key`, which answers the run it already
 call starts a second run.
 
 `eris demeter runs [--status <status>] [--limit <1-50>] [--cursor <cursor>]` prints one tab-separated row per run on stdout. When there are more, the next cursor goes to stderr
-(`next_cursor` under `--output json`). `eris demeter cancel <runId>` cancels an active run.
+(`next_cursor` under `--output json`). `eris demeter get <runId>` prints one run, a field a line: its status, spend, error code,
+pull request and, last, its summary, which is the run's own words and may span lines. `eris demeter cancel <runId>` cancels an active run.
 
 ## Triggers
 
-`--preset` fills what you leave out. A flag you pass replaces that field's default. `--cooldown-seconds` sets the minimum seconds between runs (`60` to `86400`, default `900`), and `--disabled` creates the trigger turned off.
+`--preset` fills what you leave out. A flag you pass replaces that field's default. `--cooldown-seconds` sets the minimum seconds between runs (`60` to `86400`, default `900`), and `--disabled` creates the trigger turned off. `--clear labels-none` and `--clear actions` send none in place of the preset's default.
 
-Use `eris demeter triggers list` to inspect triggers, `enable <triggerId>` / `disable <triggerId>` to toggle them, and `delete <triggerId> --yes` to remove one.
+Use `eris demeter triggers list` to inspect triggers, `update <triggerId>` to [edit](#editing) one, `enable <triggerId>` / `disable <triggerId>` to toggle them, and `delete <triggerId> --yes` to remove one.
 
 | Field | `yak-backlog-pickup` | `logfire-alert-triage` |
 |---|---|---|
@@ -117,6 +129,38 @@ both label flags as ids.
 already holds that value. The API has no partial update, so an edit someone else makes between the two calls is
 overwritten.
 
+## Editing
+
+`triggers update` and `connectors update` read the record, change only the fields your flags name, and send the whole
+record back.
+
+- The change goes to stderr before it is sent, one `<field>: <before> -> <after>` line per field. `--dry-run` prints it on
+  stdout and sends nothing. An edit that changes nothing sends nothing and exits 0.
+- A flag replaces its field's whole value: `--repo a/b` leaves `a/b` as the only repo. `--clear <field>` empties a field.
+- The edit applies to the version eris read. If someone else saved the record in between, it exits 3 with
+  `demeter-version-conflict` and nothing changes.
+
+```
+eris demeter triggers update <triggerId> --cooldown-seconds 3600 --dry-run
+eris demeter connectors update logs-api --repo acme/app --repo acme/web
+```
+
+A trigger's `--label` and `--labels-none` take names with `--team`, as in `create`. An edit is refused when it would leave a
+label in both lists, a `yak-backlog-pickup` trigger with no label, or a `logfire-alert-triage` trigger with no subject.
+`--preset` changes the instructions the runs get and no other field.
+
+On a connector, `--method`, `--path-prefix` and `--exact-path` apply to every host. A path flag replaces every path of both
+kinds. With `--host`, a host the connector already has keeps its own methods and paths; a new one copies the others when they
+all agree, else pass `--method` and a path.
+
+What happens to a static connector's sealed secret is printed with the change:
+
+| The edit | `secret:` |
+|---|---|
+| keeps a static sign-in, or moves between `static-bearer` and `static-header` | `kept`: the service holds on to it, and `rotate-secret` replaces it |
+| moves to a static sign-in from `gcp-wif` or `oidc-bearer` | `needed`: eris says so, then reads it from stdin or the hidden prompt |
+| moves from a static sign-in to `gcp-wif` or `oidc-bearer` | `deleted`: for good, so it needs `--yes` |
+
 ## Connectors
 
 A connector lets a run call a service of yours without a credential ever entering the sandbox. It names the exact hosts,
@@ -143,6 +187,8 @@ eris demeter connectors test gke-prod
 `create` and `get` print what the provider must trust: the `issuer`, the `audience`, one `subject` per repo and, for
 `gcp-wif`, the `gcloud` commands that set it up (the `setup` rows). Skip the first two once the pool exists. Keep the
 provider's `--attribute-condition`: every org shares the issuer, and the condition is what admits only yours.
+
+`update <name>` [edits](#editing) a connector in place. After it, run `test` again.
 
 A static secret is read from stdin, or typed at a prompt that shows nothing. There is no `--secret` flag, because an
 argument stays in the shell history and the process list. No verb prints a secret, and the service never returns one.
@@ -179,7 +225,7 @@ drops the URL's path prefix.
 
 ## Exit status and errors
 
-0: the server answered a 2xx that matches the contract. 2: a value eris rejects, nothing sent (`demeter-usage`).
+0: the server answered a 2xx that matches the contract. 2: a value eris rejects, nothing changed (`demeter-usage`).
 1: a command line the shared parser rejects, nothing sent (an unknown flag, an extra argument, a flag with no
 value, or `--output` on `attach`). 3: refused or failed, with no payload on stdout, except that a failed `connectors test` still prints its checks. Each slug is in [ERRORS.md](ERRORS.md).
 No call is retried and no redirect is followed. `--output json` prints the reply on every verb but `attach`, as the fields eris knows: a field a newer server

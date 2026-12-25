@@ -23,6 +23,7 @@ interface Seen {
   readonly method: string;
   readonly path: string;
   readonly body: unknown;
+  readonly ifMatch: string | null;
 }
 let seen: Seen[] = [];
 let answer: (req: Seen) => Response;
@@ -31,7 +32,7 @@ const server = Bun.serve({
   port: 0,
   async fetch(r) {
     const text = await r.text();
-    const req = { method: r.method, path: new URL(r.url).pathname.replace("/v1/demeter", ""), body: text === "" ? undefined : JSON.parse(text) };
+    const req = { method: r.method, path: new URL(r.url).pathname.replace("/v1/demeter", ""), body: text === "" ? undefined : JSON.parse(text), ifMatch: r.headers.get("if-match") };
     seen.push(req);
     return answer(req);
   },
@@ -163,6 +164,7 @@ describe("a connector's secret", () => {
     [[...create, `--secret=${SECRET}`]],
     [["rotate-secret", "logs-api", "--secret", SECRET]],
     [["rotate-secret", "logs-api", `--secret=${SECRET}`]],
+    [["update", "logs-api", "--auth", "static-bearer", "--secret", SECRET]],
   ])("%j is refused before anything is sent, and the value is not echoed", async (argv) => {
     const sb = sandbox();
     try {
@@ -224,5 +226,124 @@ describe("eris demeter connectors refusals", () => {
     expect(busy.err).toContain("slug: demeter-connector-busy");
     answer = () => Response.json({ deleted: false });
     expect(await eris(["delete", "logs-api", "--yes"])).toMatchObject({ code: 0, out: "already gone\n" });
+  });
+});
+
+describe("eris demeter connectors update", () => {
+  const spec = { slug: "logs-api", auth: { kind: "static_bearer" }, rules, repos: ["acme/app"], triggers: ["manual"] };
+  const puts = () => seen.filter((s) => s.method === "PUT");
+  /** The connector the server holds, answered on every read; a PUT answers it as replaced. */
+  const holds = (record: object) => {
+    answer = (req) => Response.json(req.method === "PUT" ? { ...record, ...(req.body as object), secret: undefined, version: 8 } : { ...record, trust: null });
+  };
+
+  // admits: algorithmic: an edit is a whole-record PUT, so a field no flag names, one this build has never heard of included, must go back as read and server-owned fields must not
+  test("changes only the named field, under the version it read, and shows the change and the kept secret first", async () => {
+    const deny = [{ ...rules[0], deny_paths: ["/v1/admin"] }];
+    holds({ ...held, version: 7, rules: deny, note: "kept" });
+    const r = await eris(["update", "logs-api", "--trigger", "manual", "--trigger", "logfire.alert"], { format: "json" });
+    expect({ code: r.code, reads: r.reads }).toEqual({ code: 0, reads: 0 });
+    expect(puts()).toEqual([{ method: "PUT", path: "/connectors/logs-api", ifMatch: '"7"', body: { ...spec, rules: deny, note: "kept", triggers: ["manual", "logfire.alert"] } }]);
+    expect(r.err).toBe("triggers: manual -> manual,logfire.alert\nsecret: kept (v2)\n");
+    expect(JSON.parse(r.out)).toMatchObject({ slug: "logs-api", version: 8, triggers: ["manual", "logfire.alert"] });
+  });
+
+  // admits: algorithmic: a host edit that gives a kept host another host's paths, or a new host a reach nobody chose, widens what a run may call
+  test("a kept host keeps its own rule, and a new host copies the others only when they agree", async () => {
+    const a = { host: "a.example.com", methods: ["GET"], exact_paths: ["/api"], path_prefixes: [] };
+    const b = { host: "b.example.com", methods: ["POST"], path_prefixes: ["/v2"] };
+    holds({ ...held, rules: [a, b] });
+    expect((await eris(["update", "logs-api", "--host", "b.example.com"])).code).toBe(0);
+    expect(puts()[0]!.body).toMatchObject({ rules: [b] });
+    seen = [];
+    const mixed = await eris(["update", "logs-api", "--host", "a.example.com", "--host", "c.example.com"]);
+    expect({ code: mixed.code, puts: puts().length }).toEqual({ code: 2, puts: 0 });
+    expect(mixed.err).toContain("c.example.com");
+    expect((await eris(["update", "logs-api", "--host", "a.example.com", "--host", "c.example.com", "--method", "HEAD", "--path-prefix", "/v3"])).code).toBe(0);
+    expect(puts()[0]!.body).toMatchObject({ rules: ["a.example.com", "c.example.com"].map((host) => ({ host, methods: ["HEAD"], path_prefixes: ["/v3"] })) });
+    expect(JSON.stringify(puts()[0]!.body)).not.toContain("exact_paths");
+  });
+
+  // admits: algorithmic: the sandbox settings hold two independent parts, so an edit of one must not lose the other, and a kubeconfig must not point at a host the connector left
+  test("env and kubeconfig change apart, and --clear empties one", async () => {
+    const kubeconfig = { cluster_name: "prod", server_host: "api.example.com", default_namespace: "web" };
+    holds({ ...google, projection: { env: { A: "1", B: "2" }, kubeconfig } });
+    expect((await eris(["update", "gke-prod", "--env", "A=3", "--kube-namespace", "ops"])).code).toBe(0);
+    expect(puts()[0]!.body).toMatchObject({ projection: { env: { A: "3" }, kubeconfig: { ...kubeconfig, default_namespace: "ops" } } });
+    expect((puts()[0]!.body as { projection: { env: object } }).projection.env).toEqual({ A: "3" });
+    seen = [];
+    expect((await eris(["update", "gke-prod", "--clear", "env", "--clear", "kubeconfig"])).code).toBe(0);
+    expect(puts()[0]!.body).not.toHaveProperty("projection");
+    seen = [];
+    const moved = await eris(["update", "gke-prod", "--host", "new.example.com"]);
+    expect({ code: moved.code, puts: puts().length }).toEqual({ code: 2, puts: 0 });
+    expect(moved.err).toContain("--kube-host");
+  });
+
+  // admits: algorithmic: the service deletes a sealed secret when the sign-in stops using one, and it cannot be read back
+  test("a sign-in that drops the sealed secret says so and needs --yes", async () => {
+    holds(held);
+    const argv = ["update", "logs-api", "--auth", "oidc-bearer", "--audience", "https://api.example.com"];
+    const r = await eris(argv);
+    expect({ code: r.code, out: r.out, puts: puts().length }).toEqual({ code: 2, out: "", puts: 0 });
+    expect(r.err).toContain("secret: v2 will be deleted for good");
+    expect(r.err).toContain("--yes");
+    expect(await eris([...argv, "--yes"])).toMatchObject({ code: 0, reads: 0 });
+    expect(puts()[0]!.body).toEqual({ ...spec, auth: { kind: "oidc_bearer", audience: "https://api.example.com", ttl_seconds: 60 } });
+  });
+
+  // admits: integration: a sign-in that starts using a secret must ask for it before the PUT, send it in the body alone, and leave it out of every output
+  test("a sign-in that needs a secret says so, reads it, and never prints it", async () => {
+    holds(google);
+    const argv = ["update", "gke-prod", "--auth", "static-header", "--header-name", "x-api-key"];
+    const r = await eris(argv, { format: "json" });
+    expect({ code: r.code, reads: r.reads }).toEqual({ code: 0, reads: 1 });
+    expect(r.err).toContain("secret: needed");
+    expect(puts()[0]!.body).toMatchObject({ auth: { kind: "static_header", header_name: "x-api-key" }, secret: SECRET });
+    expect(`${r.out}${r.err}`).not.toContain(SECRET);
+    seen = [];
+    expect(await eris(argv, { secret: "" })).toMatchObject({ code: 2, out: "" });
+    expect(puts()).toEqual([]);
+  });
+
+  // admits: algorithmic: --dry-run and an edit that changes nothing must write nothing and still answer
+  test("--dry-run prints the change and sends nothing; no difference sends nothing", async () => {
+    const dry = await eris(["update", "logs-api", "--all-repos", "--dry-run"], { format: "json" });
+    expect(dry).toMatchObject({ code: 0, reads: 0, err: "" });
+    expect(JSON.parse(dry.out)).toEqual({ dry_run: true, changes: [{ field: "repos", from: "acme/app", to: "*" }], secret: "kept" });
+    const same = await eris(["update", "logs-api", "--repo", "acme/app"]);
+    expect(same).toMatchObject({ code: 0, err: "no change: nothing was sent\n" });
+    expect(same.out).toStartWith("name\tlogs-api\n");
+    expect(puts()).toEqual([]);
+  });
+
+  // admits: boundary-io: a record someone else saved after the read must not be overwritten, and the refusal must say to look again
+  test("a stale version exits 3 with its own slug", async () => {
+    answer = (req) => (req.method === "PUT" ? Response.json({ code: "connector_version_conflict" }, { status: 412 }) : Response.json(replyFor(req)));
+    const r = await eris(["update", "logs-api", "--all-repos"]);
+    expect({ code: r.code, out: r.out }).toEqual({ code: 3, out: "" });
+    expect(r.err).toContain("slug: demeter-version-conflict");
+  });
+
+  // admits: boundary-io: arguments that name no edit, or contradict each other, must read and send nothing
+  test.each([
+    [["update", "logs-api"]],
+    [["update", "logs-api", "--dry-run"]],
+    [["update", "logs-api", "--repo", "acme/app", "--all-repos"]],
+    [["update", "logs-api", "--clear", "repos"]],
+    [["update", "../runs", "--all-repos"]],
+  ])("%j sends nothing", async (argv) => {
+    const r = await eris(argv);
+    expect({ code: r.code, out: r.out, sent: seen.length }).toEqual({ code: 2, out: "", sent: 0 });
+  });
+
+  // admits: algorithmic: a flag of another sign-in, or one the new sign-in is missing, would be dropped or refused only after the edit was shown
+  test.each([
+    [["--audience", "x"]],
+    [["--auth", "static-header"]],
+    [["--auth", "gcp-wif", "--audience", AUDIENCE]],
+  ])("sign-in flags that do not fit (%j) write nothing", async (flags) => {
+    const r = await eris(["update", "logs-api", ...flags]);
+    expect({ code: r.code, out: r.out, puts: puts().length }).toEqual({ code: 2, out: "", puts: 0 });
   });
 });
