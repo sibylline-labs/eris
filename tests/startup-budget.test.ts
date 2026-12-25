@@ -38,13 +38,13 @@ describe.skipIf(checkoutOnly("it traces the checkout's own module loads; the bin
     const trace = join(sb.dir, `trace-${argv.join("-")}.txt`);
     const p = Bun.spawn([process.execPath, "--no-env-file", "--config=/dev/null", "--preload", join(REPO, "tests", "helpers", "module-trace.ts"), join(REPO, "src", "main.ts"), ...argv], {
       cwd: sb.dir,
-      env: { PATH: process.env.PATH ?? "", HOME: sb.dir, ERIS_MODULE_TRACE: trace },
+      env: { PATH: process.env.PATH ?? "", HOME: sb.dir, _ERIS_SHIM_DIR: REPO, ERIS_MODULE_TRACE: trace },
       stdin: "ignore",
       stdout: "pipe",
       stderr: "pipe",
     });
-    const [out, status] = await Promise.all([new Response(p.stdout).text(), p.exited]);
-    expect({ status, printed: out.includes(marker) }).toEqual({ status: 0, printed: true });
+    const [out, err, status] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
+    expect({ status, printed: out.includes(marker), err: status === 0 ? "" : err }).toEqual({ status: 0, printed: true, err: "" });
     const loaded = readFileSync(trace, "utf8").split("\n").filter((line) => line !== "");
     // Guard the instrument: a trace that recorded nothing would pass every assertion below.
     expect(loaded.some((path) => path.endsWith(join("src", "main.ts")))).toBe(true);
