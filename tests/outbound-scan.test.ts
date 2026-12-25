@@ -100,6 +100,30 @@ describe("the secret scan (escape catalogue)", () => {
     /** When the boundary guard reads only named fields, a field added to the body later is sent unscanned; observed at a nested leaf. */
     expect(scanStrings({ schema_version: "1.0.0", candidate: { evidence: [{ text: GHP }] } })).toEqual([{ field: "candidate.evidence.0.text", rule: "github-pat" }]);
   });
+
+  it("finds a secret in an object key at any depth, and withholds that key from the path of every hit through it", () => {
+    /** When keys go unread, a policy or body keyed by a token is sent; when the path quotes the key, the refusal itself prints the token. Observed at the whole hit list, for a vendored rule and for one of our own formats. */
+    for (const [rule, secret] of [["github-pat", GHP], ["mandate-handle", OWN["mandate-handle"]!]] as const) {
+      expect(scanStrings({ [secret]: 1 })).toEqual([{ field: "(withheld)", rule }]);
+      expect(scanStrings({ loops: { [`nightly ${secret}`]: { steps: ["ok", GHP] } } })).toEqual([
+        { field: "loops.(withheld)", rule },
+        { field: "loops.(withheld).steps.1", rule: "github-pat" },
+      ]);
+      expect(scanStrings([{ a: { [secret]: { b: null } } }])).toEqual([{ field: "0.a.(withheld)", rule }]);
+    }
+  });
+
+  it("flags no key that only names a rule, a credential format or a secret's variable", () => {
+    /** When a key that names a credential reads as one, every request with such a field is refused and nothing can override it; observed at the hits for every rule id, class, prefix and common variable name used as a key. */
+    const names = [
+      ...GITLEAKS_RULES.map((r) => r.id),
+      ...REDACTION_CLASSES,
+      ...Object.values(OWN).flatMap((secret) => [secret.slice(0, secret.indexOf("_") + 1), `${secret.slice(0, secret.indexOf("_"))}_${ORG}`]),
+      ...["GITHUB_TOKEN", "AWS_SECRET_ACCESS_KEY", "STRIPE_API_KEY", "authorization", "mandate_handle", "idempotency_key", "b5cf3ba0b86f4520dea57c80a137c1928005b753", "8e2e9a47-a0e2-4eb2-bc67-8ee6a01d44e7"],
+    ];
+    expect(names.length).toBeGreaterThan(200);
+    expect(scanStrings(Object.fromEntries(names.map((n) => [n, { [n]: "on" }])))).toEqual([]);
+  });
 });
 
 describe("prepareOutbound", () => {

@@ -18,13 +18,15 @@
  *     compiled on first use, so most rules never compile for a given input.
  *   - A credential of ours is matched by its whole shape alone: the vendored
  *     allowlist (stopwords, placeholders) never exempts one.
- *   - `scanStrings` walks every string leaf of a value. A caller runs it over
- *     the request body it is about to send, so a field added later is scanned
- *     without being named here.
+ *   - `scanStrings` walks every object key and string leaf of a value. A caller
+ *     runs it over the request body it is about to send, so a field added later
+ *     is scanned without being named here.
+ *   - The path that names a hit is built from the object's keys, so a key that
+ *     matches a rule is withheld from every path that runs through it.
  */
 import { type RedactionClass } from "./redact";
 export interface SecretHit {
-    /** The field (or the dotted path of a string leaf) the secret sits in. */
+    /** The field (or the dotted path of a key or string leaf) the secret sits in; a key that holds one reads `(withheld)`. */
     readonly field: string;
     /** The gitleaks rule id, or the redaction class of one of our own credentials. */
     readonly rule: string;
@@ -33,7 +35,7 @@ export interface SecretHit {
 export declare function secretRules(text: string): string[];
 /** Every secret in every named field. */
 export declare function scanSecrets(fields: Readonly<Record<string, string | undefined>>): SecretHit[];
-/** Every secret in every string leaf of `value`, each named by its dotted path. */
+/** Every secret in every object key and string leaf of `value`, each named by its dotted path. */
 export declare function scanStrings(value: unknown, path?: string): SecretHit[];
 export declare function isRedactionClass(s: string): s is RedactionClass;
 /** A class the caller allowed that matched, and where. */

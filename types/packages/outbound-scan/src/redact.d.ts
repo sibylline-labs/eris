@@ -341,9 +341,11 @@ export interface DeepRedactionResult<T> {
     total: number;
 }
 /**
- * Redact every string leaf in an arbitrary JSON-ish value (objects, arrays,
- * strings, and pass-through primitives), accumulating one combined
- * `counts`/`total` across the whole tree.
+ * Redact every object key and string leaf in an arbitrary JSON-ish value
+ * (objects, arrays, strings, and pass-through primitives), accumulating one
+ * combined `counts`/`total` across the whole tree. The keys count because
+ * provenance is an open struct: a server that re-runs this pass reads whatever
+ * keys a client sent, and an extension names its own.
  *
  * For provenance: `provenance.git.origin_url` can carry a token
  * embedded in the URL, and this is the one function that needs to reach it

@@ -232,7 +232,7 @@ policy that governs its work instead of the org default:
   file that no longer decodes, is `doctrine-push-invalid` before any request.
 - An edited tree that holds a secret is [`gate-secret-detected`](ERRORS.md#gate-secret-detected) (exit 2)
   before the save or any approval request. The error names where it is (`loops.nightly`) and the rule,
-  never the text.
+  never the text; a loop or posture key that holds one is refused too, and reads `(withheld)` there.
 - The save is sent once, and judged as a save from the org's Gates settings is. The gateway refuses
   it unless the bearer is an org admin's `eris login` (`doctrine-push-refused`); a policy it will
   not take is `doctrine-push-invalid`. After a save the tree is replaced by the saved bundle,

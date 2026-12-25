@@ -1949,7 +1949,8 @@ receipt was posted and no media was uploaded.
 
 `eris doctrine set` raises it for `--reason`, `--actor`, `--issues` or a posture's name in `--file`,
 `eris doctrine push` for the edited policy tree, and `eris doctrine settings set` for the key or value.
-The line names the flag or the place in the policy (`loops.nightly`), and nothing was changed.
+The line names the flag or the place in the policy (`loops.nightly`), and nothing was changed. A key
+that is itself a secret is refused too and reads `(withheld)` in that place (`loops.(withheld)`).
 
 This check cannot be overridden. Remove the secret from what the line names and run it again. Exit 2.
 

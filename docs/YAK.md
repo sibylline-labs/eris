@@ -500,7 +500,7 @@ See [OUTPUT-CONTRACT.md §3](OUTPUT-CONTRACT.md#3-machine-surfaces).
 `summary`, `body`, `evidence`, `repro`, every `--repo` hint, and the gathered provenance are scrubbed before
 anything else sees them — before the dedup key is derived, before the payload
 is validated, before the request leaves the machine. Each match is replaced
-with `«redacted:<class>»`. In text mode the count and class breakdown print
+with `«redacted:<class>»`, in an object key as in a value. In text mode the count and class breakdown print
 to **stderr**, never stdout; under `--output json` the same information is
 `redactions.{count,classes}` on the record instead — stderr carries nothing
 either way (see [Exit codes](#--output-json) above).
