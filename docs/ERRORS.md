@@ -657,7 +657,7 @@ is off on the platform, ask its operator. Exit 1.
 
 ### org-admin-required
 
-`eris org members deactivate`, `eris org delete` or `eris org connect-linear` was refused with `403
+`eris org members deactivate`, `eris org invites` (list, create or revoke), `eris org delete` or `eris org connect-linear` was refused with `403
 admin_required`: only an admin of the org can deactivate a member, delete the org or connect its
 Linear workspace, and a member's login stays a member's. Ask an org admin to run it (for a member,
 to deactivate them on the dashboard's Members page). `connect-linear` is refused before any
@@ -690,6 +690,58 @@ admin grant <member-id>` or `eris org members admin revoke <member-id>`. Exit 1.
 
 `eris org members deactivate` was given no member id. Run `eris org members deactivate
 <member-id>`. Exit 1.
+
+### org-invite-action-invalid
+
+`eris org invites` was given an action other than `create` or `revoke`, or `create` was given a
+`--role` other than `member` or `admin`. Nothing was sent. Run `eris org invites`, `eris org invites
+create <github-username> [--role member|admin]` or `eris org invites revoke <invite-id>`. Exit 1.
+
+### org-invite-id-missing
+
+`eris org invites revoke` was given no invite id. Run `eris org invites revoke <invite-id>`; the ids
+are the ID column of `eris org invites`. Exit 1.
+
+### org-invite-not-found
+
+`eris org invites revoke <id>` named an invite the org does not have (`404 invite_not_found`; another
+org's invite is the same answer). An id that is not a 26-character ULID is refused with this slug
+before anything is sent. Use an id from `eris org invites`. Exit 1.
+
+### org-invite-not-pending
+
+`eris org invites revoke <id>` named an invite that is no longer pending (`409 invite_not_pending` or
+`409 invite_expired`): it was accepted, declined, revoked already, or it expired. Nothing changed.
+`eris org invites` shows its status. Exit 1.
+
+### org-invite-already-pending
+
+`eris org invites create` named a GitHub user who already has a pending invite (`409
+invite_already_pending`). Nothing was created. Revoke the old one first with `eris org invites revoke
+<invite-id>` to send a new one. Exit 1.
+
+### org-invitee-is-member
+
+`eris org invites create` named a GitHub user who is already a member of the org (`409
+already_org_member`) or a deactivated one (`403 member_deactivated`). Nothing was created. `eris org
+members` lists the members; a deactivated member is restored in the dashboard's Members page. Exit 1.
+
+### org-invite-limit
+
+`eris org invites create` was refused (`409 invite_limit_reached`): the org is at its limit of pending
+invites. Nothing was created. Revoke one that is no longer wanted with `eris org invites revoke
+<invite-id>`. Exit 1.
+
+### org-github-user-not-found
+
+`eris org invites create` named a user GitHub does not know (`404 github_user_not_found`). Nothing was
+created. Check the spelling of the name in `github.com/<name>`. Exit 1.
+
+### org-github-username-invalid
+
+`eris org invites create` was given no GitHub username, or one that is not a GitHub username (checked
+here before anything is sent, or refused by the server with `400 invalid_github_username`). Nothing was
+created. Run `eris org invites create <github-username> [--role member|admin]`. Exit 1.
 
 ### org-delete-flags
 
