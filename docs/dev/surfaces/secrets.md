@@ -69,7 +69,9 @@ the next JSON key. A narrower value is safe only when what it leaves cannot be s
 `assignment` leaves the backtick that closes a code span, with closing punctuation, and
 `redacts a backtick that does not close such a span` and
 `redacts a value with a placeholder and anything else` pin the limits of that and of the
-`<placeholder>` rule. `runs on past an earlier class's marker` (auth-header and assignment) and
+`<placeholder>` rule. `auth-header` and `conn-string` leave less: they take the whole run, and only
+the backtick is written back, once the kept text is settled.
+`redacts a backtick that may belong to the credential` pins when it is not. `runs on past an earlier class's marker` (auth-header and assignment) and
 `is an earlier class's marker, alone or with a tail` (conn-string) assert that a later pass
 still consumes a tail left after a marker.
 
@@ -95,12 +97,16 @@ and `redact()` stops being idempotent, so redacting already-redacted text change
 
 **Concrete fingerprint:** a secret redacted as the generic `assignment` instead of its own
 class (`"api_key": "«redacted:sk-key»"` comes back as `«redacted:assignment»`), or a second
-`redact()` call that reports a nonzero total.
+`redact()` call that reports a nonzero total. The mirror case is a marker that completes a match
+for a class that already ran: in `scheme://u:token=a/b,c@db` the slash stops `conn-string` until
+`assignment` replaces `a/b`. `redact()` repeats its passes until a round finds nothing, so a new
+pass cannot reopen this.
 
 **Typical severity:** Medium. Low when only the summary line is affected.
 
 **Check mode:** deterministic. `the marker itself is never re-matched` (every class's
-marker, in each position a guard covers), `redacting twice equals redacting once`, and
+marker, in each position a guard covers), `redacting twice equals redacting once`,
+`only an assignment's marker completes`, and
 `not re-redacted and reclassified as 'assignment'` pin the decline. The S2 tests named
 `runs on past an earlier class's marker`, `is an earlier class's marker, alone or with a tail`
 and `runs straight into another assignment` pin its limits.

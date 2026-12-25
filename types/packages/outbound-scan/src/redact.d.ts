@@ -230,19 +230,35 @@
  * `seed: 1234567`), and the first word of a mnemonic (`seed: abandon …`; the
  * unquoted value stops at whitespace, so the words after it shipped already).
  *
- * CODE SPANS AND PLACEHOLDERS: reports are Markdown, and an unquoted value runs
- * to whitespace, so `assignment` read two pieces of writing as secret text.
+ * CODE SPANS AND PLACEHOLDERS: reports are Markdown, and an unquoted value, an
+ * `auth-header` credential and a `conn-string` host all run to whitespace, so
+ * these passes read two pieces of writing as secret text.
  *
  *   - The backtick that closes a code span. It is kept only when it closes a
- *     span opened before the name and nothing but closing punctuation follows
- *     it in the run, so a backtick inside a value (``PASSWORD=ab`cd``) is still
- *     redacted with the whole value. Only that backtick and that punctuation
- *     can ship because of this rule.
+ *     span opened before the match and nothing but closing punctuation follows
+ *     it in the run (`closingBacktick`), so a backtick inside a value
+ *     (``PASSWORD=ab`cd``) is still redacted with the whole value. `assignment`
+ *     keeps that backtick and that punctuation. `auth-header` and
+ *     `conn-string` take the whole run, and only the backtick is written back,
+ *     once `assignment` has settled which text is kept (`OwedBacktick`): the
+ *     backtick that seemed to open the span may sit in a value it redacts.
+ *     It is judged at the end of the run, however far past the pattern's bound
+ *     that is, and over all of the run, so a backtick at the bound is not a close.
  *   - A value that is only `<placeholder>` parts (`session:<member>:<grant>`).
  *     Any other text in the value (`<placeholder>x`) and it is redacted whole.
  *
- * Both are decided after the value is matched and after the prose check, which
- * still counts the backtick, so neither rule lets a value through that check.
+ * For `assignment`, both are decided after the value is matched and after the
+ * prose check, which still counts the backtick, so neither rule lets a value
+ * through that check.
+ *
+ * FIXED POINT: a marker can complete a match for a class that already ran. In
+ * `scheme://u:token=a/b,c@db` the `/` stops `conn-string` until `assignment`
+ * replaces `a/b`. So `redact()` repeats the pipeline until a round changes
+ * nothing, which makes it idempotent whatever the passes compose to. It ends:
+ * a round that changes the text leaves fewer characters outside the markers or
+ * fewer markers, or fills an empty `private_key` that then holds one, and no
+ * pass adds either. Text with a redaction takes two rounds, the last one empty,
+ * and nested shapes take three or four.
  *
  * AUTH SCHEME (fixed): `AUTH_HEADER_RE` matched only `Bearer|Token`, so
  * `Authorization: Basic <base64>` fell through to the generic `assignment`
@@ -292,7 +308,7 @@ export declare const ERIS_CREDENTIALS: readonly ErisCredential[];
  * Each match is replaced with `«redacted:<class>»`. `counts` names every
  * `RedactionClass` (zero when unmatched — never an absent key) and `total` is
  * their total. Idempotent: redacting the output of `redact()` again returns the
- * same text with every count at zero (tests/yak-redact.test.ts).
+ * same text with every count at zero (file header, "FIXED POINT").
  */
 export declare function redact(text: string, opts?: RedactOptions): RedactionResult;
 /**
