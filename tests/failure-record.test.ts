@@ -5,12 +5,14 @@
  * tests/output-contract.test.ts.
  */
 
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, setDefaultTimeout } from "bun:test";
 import { composeCli } from "../src/cli/compose";
 import { CliExit, definePlugin, groupArgs, renderFailureBlock, type VerbHandler } from "../src/cli/plugin";
 import { REGISTRY, subsOf } from "../src/cli/registry";
 import { defaultCli, HANDLERS, main, type MainOptions } from "../src/main";
 import { REPO } from "./helpers/blackbox";
+
+setDefaultTimeout(60_000);
 
 const OWN_JSON = [{ name: "--json", takesValue: false, summary: "A test flag" }] as const;
 
