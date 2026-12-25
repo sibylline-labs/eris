@@ -71,7 +71,8 @@
  *
  *   - `assignment` declines a value that is EXACTLY one marker (`MARKER`):
  *     bare or alone in matching quotes, and ending where an unquoted value
- *     would end. The name stays, as it does for any redacted value.
+ *     would end, or at the backtick that closes its code span. The name stays,
+ *     as it does for any redacted value.
  *   - `auth-header` declines a credential that is exactly one marker, ending
  *     at whitespace, after a known scheme word (`AUTH_DECLINED`). `assignment`
  *     must honour that too, or it would take `Authorization` as a governed
@@ -219,6 +220,20 @@
  * characters, or one of up to 7 with a digit (`session: hunter`,
  * `seed: 1234567`), and the first word of a mnemonic (`seed: abandon …`; the
  * unquoted value stops at whitespace, so the words after it shipped already).
+ *
+ * CODE SPANS AND PLACEHOLDERS: reports are Markdown, and an unquoted value runs
+ * to whitespace, so `assignment` read two pieces of writing as secret text.
+ *
+ *   - The backtick that closes a code span. It is kept only when it closes a
+ *     span opened before the name and nothing but closing punctuation follows
+ *     it in the run, so a backtick inside a value (``PASSWORD=ab`cd``) is still
+ *     redacted with the whole value. Only that backtick and that punctuation
+ *     can ship because of this rule.
+ *   - A value that is only `<placeholder>` parts (`session:<member>:<grant>`).
+ *     Any other text in the value (`<placeholder>x`) and it is redacted whole.
+ *
+ * Both are decided after the value is matched and after the prose check, which
+ * still counts the backtick, so neither rule lets a value through that check.
  *
  * AUTH SCHEME (fixed): `AUTH_HEADER_RE` matched only `Bearer|Token`, so
  * `Authorization: Basic <base64>` fell through to the generic `assignment`

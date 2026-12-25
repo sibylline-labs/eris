@@ -849,6 +849,90 @@ describe("redact() — negative corpus, prose must survive untouched", () => {
   });
 });
 
+// --- 2a. code spans and placeholders: Markdown a report is written in -----------
+
+describe("redact() — assignment inside a Markdown code span", () => {
+  const V = "«redacted:assignment»";
+
+  // admits: algorithmic: goes red when the unquoted value runs through the closing backtick again:
+  // the rest of the report then renders as one open code span.
+  it("keeps the backtick that closes the span, and any closing punctuation after it", () => {
+    const cases: Array<[string, string]> = [
+      ["`token_endpoint_auth_method: private_key_jwt` in", `\`token_endpoint_auth_method: ${V}\` in`],
+      ["set `API_KEY=hunter2`", `set \`API_KEY=${V}\``],
+      ["(see `API_KEY=hunter2`).", `(see \`API_KEY=${V}\`).`],
+      ["`API_KEY=hunter2`, then `token: hunter3`.", `\`API_KEY=${V}\`, then \`token: ${V}\`.`],
+      ["``API_KEY=hun`ter2`` ok", `\`\`API_KEY=${V}\`\` ok`],
+      ["`API_KEY=\"hunter2\"` ok", `\`API_KEY=${V}\` ok`],
+      ["`wrapped\nspan` and `API_KEY=hunter2` ok", `\`wrapped\nspan\` and \`API_KEY=${V}\` ok`],
+    ];
+    for (const [input, expected] of cases) {
+      const once = redact(input);
+      expect(once.text, input).toBe(expected);
+      expect(redact(once.text), input).toMatchObject({ text: expected, total: 0 });
+    }
+  });
+
+  // admits: algorithmic: goes red when a backtick alone ends a value: the text after it is the rest
+  // of a secret, and it would ship right after the marker.
+  it("redacts a backtick that does not close such a span, with the whole value", () => {
+    const cases: Array<[string, string]> = [
+      ["PASSWORD=ab`cd", `PASSWORD=${V}`],
+      ["PASSWORD=abcd` next", `PASSWORD=${V} next`],
+      ["`PASSWORD=ab`cd` next", `\`PASSWORD=${V} next`],
+      ["`PASSWORD=ab`.cd next", `\`PASSWORD=${V} next`],
+      ["``PASSWORD=abcd` next", `\`\`PASSWORD=${V} next`],
+      ["a `closed` span, PASSWORD=abcd` next", `a \`closed\` span, PASSWORD=${V} next`],
+      ["a stray ` here\n\nPASSWORD=abcd` next", `a stray \` here\n\nPASSWORD=${V} next`],
+    ];
+    for (const [input, expected] of cases) {
+      expect(redact(input).text, input).toBe(expected);
+    }
+  });
+
+  // admits: algorithmic: goes red when the secret-shape length check reads the value without its
+  // backtick: 15 letters and a backtick is redacted, 15 letters is not.
+  it("counts a digit-free value under a word name as it did before the backtick was kept", () => {
+    expect(redact("`session:abcdefghijklmno` x").text).toBe(`\`session:${V}\` x`);
+  });
+
+  // admits: algorithmic: goes red when a marker followed by the closing backtick is read as a
+  // marker with a secret's tail, which reclassifies and counts it twice.
+  it("leaves an earlier class's marker in a code span as that class", () => {
+    for (const value of ["«redacted:sk-key»", "\"«redacted:sk-key»\""]) {
+      const text = `\`API_KEY=${value}\`.`;
+      expect(redact(text)).toMatchObject({ text, total: 0 });
+    }
+  });
+});
+
+describe("redact() — documentation placeholders", () => {
+  // admits: algorithmic: goes red when a placeholder is read as a value: a report naming a claim
+  // pattern or a command's argument loses the part that says what goes there.
+  it("keeps a value made only of <placeholder> parts", () => {
+    for (const text of [
+      "lock to `session:<owning-member>:<grant>` so calls",
+      "lock to `token:<placeholder>` so",
+      "run eris with API_KEY=<value> set",
+      "{\"api_key\": \"<your-key>\"}",
+    ]) {
+      expect(redact(text), text).toMatchObject({ text, total: 0 });
+    }
+  });
+
+  // admits: algorithmic: goes red when a placeholder anywhere in a value, or any text in angle
+  // brackets, is enough to keep it.
+  it("redacts a value with a placeholder and anything else", () => {
+    for (const value of [
+      "<user>hunter2", "hunter2<user>", "<user>:hunter2", "<user>hunter2<host>", "<hunter2>", "<user_name>",
+      `<${"a".repeat(21)}>`, "\"<user>\"hunter2", "\"<user>'", "<user>`hunter2",
+    ]) {
+      const result = redact(`TOKEN=${value} next`);
+      expect(result.text, value).toBe("TOKEN=«redacted:assignment» next");
+    }
+  });
+});
+
 // --- 2b. documented trade-off: ambiguous NAME: value shapes ---------------------
 //
 // `seed: 4815162342 (deterministic replay)` and `- SECRET_SCANNING: enabled`
@@ -1019,6 +1103,7 @@ describe("redact() — idempotence", () => {
       AWS_KEY_ID, GH_TOKEN, SLACK_TOKEN, GOOGLE_KEY, ANTHROPIC_KEY, OVERLONG_SK, SIB_TOKEN, JWT,
       "Authorization: Bearer ", "Authorization: Basic ", "postgres://u:", "@db", `${"a".repeat(31)}://u:p@db`, OBJECT_SCHEME,
       "aws_secret_access_key=", AWS_SECRET,
+      "`", "`", "``", "`.", "\n\n", "<grant>", ":<owning-member>",
     ];
     let state = 20261029;
     const next = (n: number): number => {
