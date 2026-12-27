@@ -612,3 +612,11 @@ export async function loop(
 }
 
 export const slugOf = (stderr: string): string | undefined => /^slug: (\S+)$/m.exec(stderr)?.[1];
+
+/** The one `Stop` hook the `--settings` of a claude command line carries; undefined when it names none. */
+export function wakeHookOf(argv: readonly string[]): { readonly command: string; readonly asyncRewake?: boolean; readonly timeout?: number } | undefined {
+  const at = argv.indexOf("--settings");
+  if (at === -1) return undefined;
+  const settings = JSON.parse(argv[at + 1]!) as { hooks?: { Stop?: Array<{ hooks: Array<{ command: string; asyncRewake?: boolean; timeout?: number }> }> } };
+  return settings.hooks?.Stop?.[0]?.hooks[0];
+}

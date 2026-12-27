@@ -6,13 +6,14 @@
 import { describe, expect, it, setDefaultTimeout } from "bun:test";
 import { spawn } from "node:child_process";
 import { commandOf, startedWithoutChannelFlag } from "../plugins/bus/channel-flag";
+import { wakeSettings } from "../plugins/loop/claude";
 import { STUCK_PENDING_MS, stuckNote } from "../plugins/bus/verb-status";
 
 setDefaultTimeout(60_000);
 
 describe("startedWithoutChannelFlag", () => {
   // admits: the warning must fire only for a Claude Code command with no channel flag; a wrong match warns a user whose
-  // channel works (a flagged launch) or a session that is not Claude Code at all.
+  // channel works (a flagged launch), a loop session whose hook wakes it, or a session that is not Claude Code at all.
   it.each([
     ["claude --dangerously-skip-permissions", true],
     ["/Users/me/.local/bin/claude", true],
@@ -20,6 +21,8 @@ describe("startedWithoutChannelFlag", () => {
     ["claude --dangerously-load-development-channels plugin:eris-bus@market", false],
     ["claude --channels plugin:eris-bus@market --resume x", false],
     ["claude --channels=plugin:eris-bus@market", false],
+    [`claude --session-id abc --model opus ${wakeSettings().join(" ")} Loop tpm`, false],
+    ['claude --settings {"hooks":{}} run eris bus pending --wait', true],
     ["opencode serve --port 4096", false],
     ["bun test ./tests/foo.test.ts", false],
     ["/usr/bin/claudette --help", false],

@@ -27,7 +27,7 @@ import { claimPath, readClaim } from "../plugins/loop/claims";
 import { loopOf } from "../plugins/loop/names";
 import { listRexRecords, rexDir, versionOk } from "../plugins/loop/rex";
 import type { LoopRuntime, LoopRuntimeSession } from "../plugins/loop/runtime";
-import { loop, loopWorld, type LoopWorld, slugOf, stopServer } from "./helpers/loop-fixture";
+import { loop, loopWorld, type LoopWorld, slugOf, stopServer, wakeHookOf } from "./helpers/loop-fixture";
 
 setDefaultTimeout(60_000);
 
@@ -131,6 +131,7 @@ describe("Rex multiplexer resolution and launch", () => {
     expect(cmd.slice(0, 2)).toEqual(["/bin/sh", "-c"]);
     expect(cmd).toContain("--session-id");
     expect(cmd).toContain(out1.session);
+    expect(wakeHookOf(cmd)).toMatchObject({ asyncRewake: true });
 
     // Second launch reuses the existing `eris-loops` session via `session.new_window` with `focus: false`, keeping text receipt parity.
     const r2 = await loop(w, ["launch", "one-shot", "ABC-8", "--cwd", w.repo, "--model", "sonnet"]);
@@ -367,6 +368,7 @@ describe("Rex lifecycle verbs: open/attach, status, resume, stop, reap", () => {
     expect(readClaim(w.home, "ABC-7")).toMatchObject({ claim_id: launched.claimId, session_id: launched.session, multiplexer: "rex", rex: updatedRec.rex });
     const newBlockCmd = rex.state().blocks[updatedRec.rex.block_id]!.options.command as string[];
     expect(newBlockCmd).toContain("--resume");
+    expect(wakeHookOf(newBlockCmd)).toMatchObject({ asyncRewake: true });
     expect(newBlockCmd).toContain(launched.session);
   });
 

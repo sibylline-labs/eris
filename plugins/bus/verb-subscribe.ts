@@ -189,7 +189,7 @@ export async function runBusSubscribe(args: string[], ctx: VerbContext): Promise
         }
         if (boundPid !== null && pidStartedWithoutChannelFlag(boundPid)) {
           warn(
-            `the Claude Code session (pid ${boundPid}) was started with no channel flag: unless managed settings allow the channel, its events reach it only on its next prompt or tool call, and an idle session is never woken. Start it with --channels or --dangerously-load-development-channels (docs/BUS.md, 'Claude Code sessions').`,
+            `the Claude Code session (pid ${boundPid}) was started with no channel flag: unless managed settings allow the channel, its events reach it only on its next prompt or tool call, and an idle session is never woken. Start it with 'eris loop launch', whose sessions wake without a channel, or with --dangerously-load-development-channels; --channels registers only a plugin on Claude Code's approved list or your managed one (docs/BUS.md, 'Claude Code sessions').`,
             ctx.stderr,
           );
         }

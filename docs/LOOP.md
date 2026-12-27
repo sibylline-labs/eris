@@ -148,6 +148,10 @@ names none) is `>= 1.0.0` in semver order.
 The bus remains the sole structured wake and hand-back plane; Rex owns the PTY, visibility and
 interactive intervention only.
 
+A Claude loop session carries a hook in `--settings` that wakes it when a bus event it subscribed to
+arrives while it is idle, so a loop can subscribe, end its turn and wait
+([Loop sessions](BUS.md#loop-sessions)).
+
 ### The container session
 
 `--rex-session` names the Rex session that loop windows share. Its id is remembered per server and

@@ -1253,6 +1253,39 @@ describe("eris bus bind | pending --channel-session | ack c<seq>", () => {
     expect([unbound.status, slugOf(unbound)]).toEqual([3, "bus-channel-unbound"]);
   });
 
+  // admits: boundary-io: a loop session's Stop hook holds on this verb to wake an idle session; one that misses an event leaves the loop asleep, one that
+  // lists an event twice wakes it forever, and one that waits with nothing subscribed, or beside a newer waiter, piles up a process per turn
+  it("--wait holds until an event arrives, lists it once, and ends at once for a newer waiter or a session with no subscription", async () => {
+    const socket = join(sb.home, ".eris", "bus.sock");
+    daemon = startDaemon({ ERIS_YAKS_TOKEN: token, ERIS_YAKS_URL: hub.url });
+    await daemon.untilStderr('"bus.connected"');
+    const attached = await attachWhenUp(socket, process.pid);
+    const waitArgs = ["bus", "pending", "--channel-session", CC, "--wait"];
+    const waiter = join(sb.home, ".eris", "waiters", `${CC}.pid`);
+    expect((await sb.run(["bus", "bind", "--channel-session", CC])).status).toBe(0);
+    const unsubscribed = await sb.run(waitArgs);
+    expect([unsubscribed.status, unsubscribed.stdout]).toEqual([0, ""]);
+
+    expect((await sb.run(["bus", "subscribe", "linear:issue:*", "--session", String(process.pid)])).status).toBe(0);
+    const before = readFileSync(waiter, "utf8");
+    const older = sb.run(waitArgs, { timeoutMs: 40_000 });
+    await until(() => readFileSync(waiter, "utf8") !== before, "the first waiter", BOOT_MS);
+    const first = readFileSync(waiter, "utf8");
+    const newer = sb.run(waitArgs, { timeoutMs: 40_000 });
+    await until(() => readFileSync(waiter, "utf8") !== first, "the newer waiter", BOOT_MS);
+    const yielded = await older;
+    expect([yielded.status, yielded.stdout]).toEqual([0, ""]);
+
+    const seq = hub.push(busEnvelope(1));
+    await nextEvent(attached);
+    const woke = await newer;
+    expect([woke.status, woke.stdout.startsWith(`event ${seq}\n`)]).toEqual([0, true]);
+    const after = await sb.run(["bus", "pending", "--channel-session", CC, "--new"]);
+    expect([after.status, after.stdout]).toEqual([0, ""]);
+    const refused = await sb.run([...waitArgs, "--wakes"]);
+    expect([refused.status, slugOf(refused)]).toEqual([2, "bus-usage"]);
+  });
+
   // admits: boundary-io: the long-lived daemon is often older than the CLI a hook runs; one that refuses the shown mark must leave `--new` listing its channel messages, not exit non-zero and drop them from every PostToolUse
   it("--new against a daemon that refuses the shown mark still lists the channel messages", async () => {
     const socket = join(sb.home, ".eris", "bus.sock");

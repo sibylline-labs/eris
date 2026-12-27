@@ -6,7 +6,7 @@
  *   eris bus subscribe <subject|glob>... [--from-now] [--session] [--session-key]  stdout: <pid>\t<pattern> per pattern
  *   eris bus unwatch <subject|glob>... | --all [--session] [--session-key]  stdout: <pid>\t<pattern> (or <pid>\t--all\t<count>)
  *   eris bus ack <id|c<seq>>... [--session] [--session-key] [--channel-session]  stdout: each id (handled for that session only)
- *   eris bus pending [--session] [--session-key] [--channel-session [--new|--wakes]]  stdout: this session's unhandled events and channel messages
+ *   eris bus pending [--session] [--session-key] [--channel-session [--new|--wakes|--wait]]  stdout: this session's unhandled events and channel messages
  *   eris bus bind --channel-session <id> [--runtime] [--cwd] [--agent] [--repo] [--issue] [--lane] [--caller-session]  stdout: the session id
  *   eris bus register --agent <name> [--lane] [--channel-session] [--runtime] [--cwd]  stdout: the session id (from the env)
  *   eris bus pause|resume --channel-session <id>  stdout: <session>\t<state> (text or JSON)
