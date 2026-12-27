@@ -1887,6 +1887,14 @@ is merged or closed, or its head is on a fork. The block says which. Nothing was
 Stack on an open pull request whose branch is in this repo, fix `gh` (`gh auth status`), or launch
 without `--stack-on`. Exit 2.
 
+### loop-tpm-open-prs
+
+`eris loop stop` on a `tpm` loop found pull requests that would be left with nobody to land them: each is
+linked to an open issue of the TPM's project, open on GitHub, not a draft and not labelled `train-ready`.
+The block lists them. Nothing was stopped and no claim was released. Merge or close each one, label it
+`train-ready`, or convert it to a draft to hold it, then re-run; or pass `--force` to stop the loop and
+leave them open. Exit 3.
+
 ### asks-store-unreachable
 
 The asks API (`GET /v1/asks`) gave no answer within the deadline, the network failed, or it answered
