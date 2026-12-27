@@ -69,9 +69,11 @@ eris advisor on                             # re-enable
 Custom `--base-url` values (and `ANTHROPIC_BASE_URL` / `OPENAI_BASE_URL`) must be `https://` or
 loopback `http://` (`localhost`, `127.0.0.1`, `[::1]`).
 
-Model aliases (`fable`, `opus`, `sonnet`, `haiku`) map to sensible defaults per backend, and any
-explicit model ID (`claude-opus-5-6`, `o3`, `gemini-2.5-pro`, `anthropic/claude-opus-4-6`, etc.)
-is passed through verbatim.
+Model aliases (`fable`, `opus`, `sonnet`, `haiku`) map to current flagship models per backend
+(for example `claude-fable-5-2`, `claude-opus-5-6`, `claude-sonnet-5-6`, `claude-haiku-5-5` on
+Anthropic; `gemini-pro-latest` / `gemini-flash-latest` on Gemini; `o3` / `gpt-4.1` on OpenAI), and
+any explicit model ID (`claude-opus-5-6`, `o3`, `gemini-pro-latest`, `anthropic/claude-opus-5-6`,
+etc.) is passed through verbatim.
 
 ---
 
@@ -110,7 +112,7 @@ Consults the advisor once and writes the advice to stdout (and a compact model/t
 stderr). With `--output json` (or `--json`), prints one `eris.advisor.ask/1` JSON document:
 
 ```json
-{"schema":"eris.advisor.ask/1","model":"claude-opus-4-6","backend":"anthropic","advice":"...","usage":{"inputTokens":4120,"outputTokens":142,"cacheReadTokens":3200},"cached":true,"redactedCount":0}
+{"schema":"eris.advisor.ask/1","model":"claude-opus-5-6","backend":"anthropic","advice":"...","usage":{"inputTokens":4120,"outputTokens":142,"cacheReadTokens":3200},"cached":true,"redactedCount":0}
 ```
 
 ### `eris advisor mcp`

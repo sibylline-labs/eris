@@ -146,7 +146,7 @@ describe("eris advisor direct HTTP backends (loopback Bun.serve)", () => {
         capturedBody = (await req.json()) as Record<string, unknown>;
         return Response.json({
           id: "msg_1",
-          model: "claude-opus-4-6",
+          model: "claude-opus-5-6",
           content: [{ type: "text", text: "Fix the race in worker.ts before adding retries." }],
           usage: { input_tokens: 400, cache_read_input_tokens: 1600, cache_creation_input_tokens: 0, output_tokens: 42 },
         });
@@ -174,7 +174,7 @@ describe("eris advisor direct HTTP backends (loopback Bun.serve)", () => {
     expect({ rc: res.rc, stderr: res.stderr }).toEqual({ rc: 0, stderr: "" });
     const doc = JSON.parse(res.stdout) as { model: string; backend: string; advice: string; cached: boolean; redactedCount: number; usage: { inputTokens: number; cacheReadTokens: number; outputTokens: number } };
     expect(doc).toMatchObject({
-      model: "claude-opus-4-6",
+      model: "claude-opus-5-6",
       backend: "anthropic",
       advice: "Fix the race in worker.ts before adding retries.",
       cached: true,
@@ -184,7 +184,7 @@ describe("eris advisor direct HTTP backends (loopback Bun.serve)", () => {
 
     expect(capturedHeaders["x-api-key"]).toBe(apiKey);
     expect(capturedHeaders["anthropic-version"]).toBe("2023-06-01");
-    expect(capturedBody.model).toBe("claude-opus-4-6");
+    expect(capturedBody.model).toBe("claude-opus-5-6");
     const sysBlocks = capturedBody.system as Array<{ cache_control?: { type: string } }>;
     expect(sysBlocks[0]?.cache_control).toEqual({ type: "ephemeral" });
     const msgContent = (capturedBody.messages as Array<{ content: Array<{ text: string; cache_control?: { type: string } }> }>)[0]!.content;
@@ -241,12 +241,12 @@ describe("eris advisor direct HTTP backends (loopback Bun.serve)", () => {
     mode = "gemini";
     const gemKey = "AIza" + "SyTestKey1234567890";
     const gemRes = await runHandler(
-      ["ask", "Transaction boundary?", "--backend", "gemini", "--model", "gemini-2.5-pro", "--base-url", `http://127.0.0.1:${srv.port}/v1beta`],
+      ["ask", "Transaction boundary?", "--backend", "gemini", "--model", "opus", "--base-url", `http://127.0.0.1:${srv.port}/v1beta`],
       { home: sb.dir, format: "json", env: { GEMINI_API_KEY: gemKey } },
     );
     expect(gemRes.rc).toBe(0);
     expect(JSON.parse(gemRes.stdout).advice).toBe("Split the transaction before the network call.");
-    expect(lastPath).toBe("/v1beta/models/gemini-2.5-pro:generateContent");
+    expect(lastPath).toBe("/v1beta/models/gemini-pro-latest:generateContent");
     expect(lastQuery).toBe("");
     expect(lastHeaders["x-goog-api-key"]).toBe(gemKey);
 
@@ -320,7 +320,7 @@ describe("eris advisor local CLI subscription backends (no API key)", () => {
     expect(call.opts.env?.CLAUDECODE).toBeUndefined();
     expect(call.opts.env?.ERIS_YAKS_TOKEN).toBeUndefined();
 
-    const ocRes = await runHandler(["ask", "Schema check", "--backend", "opencode", "--model", "google/gemini-2.5-pro"], {
+    const ocRes = await runHandler(["ask", "Schema check", "--backend", "opencode", "--model", "google/gemini-pro-latest"], {
       home: sb.dir,
       format: "json",
       deps: {
@@ -483,5 +483,78 @@ describe("eris advisor black-box CLI seam & skill install", () => {
     } finally {
       srv.stop(true);
     }
+  });
+
+  // admits: integration-seam: stdio MCP framing requires a real subprocess exchanging newline-delimited JSON-RPC over stdin/stdout with zero stdout corruption.
+  it("speaks MCP stdio end-to-end (initialize -> tools/list -> tools/call) and wires/unwires harnesses via the real CLI", async () => {
+    /** When the compiled/shim entrypoint prints anything stray to stdout or breaks MCP SDK transport wiring, every coding harness disconnects on launch: observed on real stdio pipes to `eris advisor mcp`. */
+    const sb = makeBox("eris-advisor-mcp-e2e-");
+    mkdirSync(join(sb.home, ".claude"), { recursive: true });
+    mkdirSync(join(sb.home, ".config", "opencode"), { recursive: true });
+
+    const setup = await sb.run(["advisor", "setup", "--harness", "claude", "--harness", "opencode", "--output", "json"]);
+    expect({ status: setup.status, stderr: setup.stderr }).toEqual({ status: 0, stderr: "" });
+    const setupDoc = JSON.parse(setup.stdout) as { harnesses: Array<{ harness: string; action: string }>; skill: { state: string } };
+    expect(setupDoc.harnesses.map((h) => [h.harness, h.action])).toEqual([
+      ["claude", "configured"],
+      ["opencode", "configured"],
+    ]);
+    expect(setupDoc.skill.state).toBe("installed");
+    expect(existsSync(join(sb.home, ".agents", "skills", "eris-advisor", "SKILL.md"))).toBe(true);
+
+    const srv = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      async fetch() {
+        return Response.json({
+          id: "msg_mcp",
+          model: "claude-opus-5-6",
+          content: [{ type: "text", text: "Guard the mutex before awaiting I/O." }],
+          usage: { input_tokens: 120, cache_read_input_tokens: 80, cache_creation_input_tokens: 0, output_tokens: 14 },
+        });
+      },
+    });
+    try {
+      const { ERIS } = await import("./helpers/blackbox");
+      const child = Bun.spawn(
+        [ERIS, "advisor", "mcp", "--backend", "anthropic", "--model", "opus", "--base-url", `http://127.0.0.1:${srv.port}`],
+        {
+          cwd: sb.cwd,
+          env: { ...sb.env, ANTHROPIC_API_KEY: "sk-ant" + "-mcp-e2e" },
+          stdin: "pipe",
+          stdout: "pipe",
+          stderr: "pipe",
+        },
+      );
+
+      const requests = [
+        JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "test", version: "1.0" } } }),
+        JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }),
+        JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list" }),
+        JSON.stringify({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "advisor", arguments: { question: "Check async locking." } } }),
+      ].join("\n") + "\n";
+      child.stdin.write(requests);
+      child.stdin.end();
+
+      const [stdout, stderr, code] = await Promise.all([
+        new Response(child.stdout).text(),
+        new Response(child.stderr).text(),
+        child.exited,
+      ]);
+      expect({ code, stderr }).toEqual({ code: 0, stderr: "" });
+      const frames = stdout.trim().split("\n").map((l) => JSON.parse(l) as { id?: number; result?: Record<string, unknown> });
+      expect(frames.map((f) => f.id)).toEqual([1, 2, 3]);
+      expect((frames[0]!.result as { serverInfo: { name: string } }).serverInfo.name).toBe("eris-advisor");
+      expect(((frames[1]!.result as { tools: Array<{ name: string }> }).tools).map((t) => t.name)).toEqual(["advisor"]);
+      const callText = ((frames[2]!.result as { content: Array<{ text: string }> }).content[0]!).text;
+      expect(callText).toContain("Guard the mutex before awaiting I/O.");
+      expect(callText).toContain("claude-opus-5-6 · anthropic");
+    } finally {
+      srv.stop(true);
+    }
+
+    const uninstall = await sb.run(["advisor", "uninstall", "--harness", "claude", "--harness", "opencode", "--output", "json"]);
+    expect(uninstall.status).toBe(0);
+    expect((JSON.parse(uninstall.stdout) as { harnesses: Array<{ action: string }> }).harnesses.every((h) => h.action === "removed")).toBe(true);
   });
 });

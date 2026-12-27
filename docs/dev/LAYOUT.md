@@ -47,6 +47,10 @@ src/                    # The TS program the shim and the bin run
                         #   skill-kind contract check, exported from the SDK)
 ts/lib/eris-fail.ts     # the ERROR/slug/fix/docs failure block, and the WARN lines
 plugins/index.ts        # the plugins this build compiles in, composed by src/main.ts (docs/dev/PLUGINS.md)
+plugins/advisor/        # `eris advisor ask|mcp|status|set|on|off|setup|uninstall` (docs/ADVISOR.md, plugins/advisor/README.md):
+                        #   zero-Eris-auth cross-harness advisor — index.ts (manifest), advisor.ts (handlers), backends.ts
+                        #   (HTTP via HeraHttp + local CLI subscriptions), config.ts (~/.eris/advisor.json), mcp.ts (stdio MCP server),
+                        #   prompt.ts, setup.ts (Claude Code, OpenCode, Cursor, Codex wiring), transcript.ts (JSONL + git diff + redaction)
 plugins/doctrine/       # `eris doctrine check|schema|gates|effect|pull|path`: index.ts (the manifest, and doctrinePlugin(defaults), the
                         #   same plugin reading a distribution's doctrine and profiles files), doctrine.ts (the
                         #   handlers), pull.ts (pull and path, and freshTree, the tree the loop verbs read), org-tree.ts (the pulled tree: write, verify, swap), governed.ts (the policy that governs a verb's work: the org's tree, or the gateway's resolution); the contract is packages/gates-contract, imported by name (docs/DOCTRINE.md)

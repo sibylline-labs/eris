@@ -31,7 +31,7 @@ If the `eris-advisor` MCP server is connected, call the `advisor` tool directly:
 - `question` (required): your concrete plan, stuck error, or finished summary (2–5 sentences).
 - `context` (optional): key file paths, error snippets, and approaches already tried and ruled out.
 - `include_diff` (optional): set `true` for pre-completion checks so the advisor sees the live diff.
-- `model` (optional): override the default model for one call (e.g. `opus`, `fable`, `o3`, `gemini-2.5-pro`).
+- `model` (optional): override the default model for one call (e.g. `opus`, `fable`, `o3`, `gemini-pro-latest`).
 
 ### Fallback: CLI (`eris advisor ask`)
 
@@ -56,7 +56,7 @@ If the user asks to install, configure, or toggle the advisor:
 ```bash
 eris advisor setup                          # wire MCP into detected harnesses + install skill
 eris advisor status                         # check active model, ready backends & wired harnesses
-eris advisor set opus                       # or: fable, sonnet, o3, gemini-2.5-pro, any model ID
+eris advisor set opus                       # or: fable, sonnet, o3, gemini-pro-latest, any model ID
 eris advisor set --backend anthropic        # or: auto, claude, openai, openrouter, gemini, opencode, codex
 eris advisor set --limit 5                  # cap calls per MCP session (0 = unlimited)
 eris advisor off                            # pause without uninstalling

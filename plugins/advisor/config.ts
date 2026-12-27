@@ -154,16 +154,16 @@ export function parseBoundedInt(raw: string, min: number, max: number): number |
 
 const ANTHROPIC_ALIASES: Readonly<Record<string, string>> = {
   fable: "claude-fable-5-2",
-  opus: "claude-opus-4-6",
-  sonnet: "claude-sonnet-4-6",
-  haiku: "claude-haiku-4-5",
+  opus: "claude-opus-5-6",
+  sonnet: "claude-sonnet-5-6",
+  haiku: "claude-haiku-5-5",
 };
 
 const OPENROUTER_ALIASES: Readonly<Record<string, string>> = {
   fable: "anthropic/claude-fable-5-2",
-  opus: "anthropic/claude-opus-4-6",
-  sonnet: "anthropic/claude-sonnet-4-6",
-  haiku: "anthropic/claude-haiku-4-5",
+  opus: "anthropic/claude-opus-5-6",
+  sonnet: "anthropic/claude-sonnet-5-6",
+  haiku: "anthropic/claude-haiku-5-5",
 };
 
 const OPENAI_ALIASES: Readonly<Record<string, string>> = {
@@ -174,10 +174,10 @@ const OPENAI_ALIASES: Readonly<Record<string, string>> = {
 };
 
 const GEMINI_ALIASES: Readonly<Record<string, string>> = {
-  opus: "gemini-2.5-pro",
-  fable: "gemini-2.5-pro",
-  sonnet: "gemini-2.5-flash",
-  haiku: "gemini-2.5-flash",
+  opus: "gemini-pro-latest",
+  fable: "gemini-pro-latest",
+  sonnet: "gemini-flash-latest",
+  haiku: "gemini-flash-latest",
 };
 
 /** Resolve a user-facing alias or full model ID for a concrete backend. */
