@@ -3333,3 +3333,37 @@ integer such as `--days 14`. Exit `1`.
 `eris doctor --fix` attempted a safe local repair (such as tightening `~/.eris/yaks.json` permissions to
 `0600`) and the filesystem operation failed or the target was no longer a regular file. The repair is recorded
 on that check's outcome without aborting the report. Apply the listed manual fix and re-run `eris doctor`.
+
+### advisor-usage
+
+`eris advisor` was given an unknown subcommand or an invalid flag value (such as an unknown `--backend` or
+`--harness`, a non-integer `--limit` or `--max-tokens`, a missing file or question, or a non-https,
+non-loopback `--base-url`). Run `eris advisor --help` for the accepted grammar. Exit `1`.
+
+### advisor-disabled
+
+`eris advisor ask` was run while the advisor is turned off (`eris advisor off`). Re-enable it with
+`eris advisor on`, or pass `--model <model>` for a one-off consultation. Exit `1`.
+
+### advisor-backend-missing
+
+No advisor backend is available on this machine (or the explicitly requested `--backend` is missing its API
+key or CLI binary). `eris advisor` requires no Eris login: set `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`,
+`OPENROUTER_API_KEY`, or `GEMINI_API_KEY`, or install and sign in to `claude`, `opencode`, or `codex`.
+Run `eris advisor status` to see what was detected. Exit `1`.
+
+### advisor-call-failed
+
+The advisor model request failed, timed out, could not reach its endpoint, or returned an empty or error
+response. Check your provider credentials, credits, network connectivity, and model ID, then retry. Exit `1`.
+
+### advisor-config-invalid
+
+`~/.eris/advisor.json` exists but is not valid JSON or fails the advisor config schema. eris refuses rather
+than overwriting your settings. Fix or remove `~/.eris/advisor.json` and re-run `eris advisor set`. Exit `1`.
+
+### advisor-setup-failed
+
+`eris advisor setup` or `eris advisor uninstall` could not safely read or update a harness configuration file
+(for example malformed JSON in `~/.claude.json`, `~/.config/opencode/opencode.json`, or `~/.cursor/mcp.json`).
+Nothing in the broken file was overwritten. Fix the file and re-run. Exit `1`.
