@@ -211,7 +211,7 @@ export async function serveAdvisorMcp(ctx: VerbContext, opts: McpAdvisorOptions)
             },
             model: {
               type: "string",
-              description: "Optional advisor model override (e.g. opus, fable, sonnet, o3, gemini-2.5-pro, or a full model ID).",
+              description: "Optional advisor model override (e.g. opus, fable, sonnet, o3, gemini-pro-latest, or a full model ID).",
             },
             session_id: {
               type: "string",
@@ -236,31 +236,47 @@ export async function serveAdvisorMcp(ctx: VerbContext, opts: McpAdvisorOptions)
     ],
   }));
 
-  server.setRequestHandler(CallToolRequestSchema, async (request) => {
-    if (request.params.name !== "advisor") {
-      return {
-        isError: true,
-        content: [{ type: "text", text: `Unknown tool: ${request.params.name}` }],
-      };
-    }
-    const args = (request.params.arguments ?? {}) as AdvisorToolArgs;
-    const reply = await handleAdvisorToolCall(args, ctx, opts, state);
-    return {
-      content: [...reply.content],
-      ...(reply.isError ? { isError: true } : {}),
-    };
-  });
-
+  let inFlight = 0;
+  let stdinClosed = false;
   let fireStop: () => void = () => {};
   const stopped = new Promise<void>((resolve) => {
     fireStop = resolve;
   });
+  const maybeDrainStop = () => {
+    if (stdinClosed && inFlight === 0) fireStop();
+  };
+
+  server.setRequestHandler(CallToolRequestSchema, async (request) => {
+    inFlight += 1;
+    try {
+      if (request.params.name !== "advisor") {
+        return {
+          isError: true,
+          content: [{ type: "text", text: `Unknown tool: ${request.params.name}` }],
+        };
+      }
+      const args = (request.params.arguments ?? {}) as AdvisorToolArgs;
+      const reply = await handleAdvisorToolCall(args, ctx, opts, state);
+      return {
+        content: [...reply.content],
+        ...(reply.isError ? { isError: true } : {}),
+      };
+    } finally {
+      inFlight -= 1;
+      // Yield a macrotask so the MCP SDK transport flushes the JSON-RPC reply to stdout before closing.
+      if (stdinClosed && inFlight === 0) setTimeout(maybeDrainStop, 10);
+    }
+  });
 
   const transport = new StdioServerTransport();
-  transport.onclose = () => fireStop();
+  const onStdinEnd = () => {
+    stdinClosed = true;
+    setTimeout(maybeDrainStop, 20);
+  };
+  transport.onclose = onStdinEnd;
   const onSignal = () => fireStop();
-  process.stdin.once("end", onSignal);
-  process.stdin.once("close", onSignal);
+  process.stdin.once("end", onStdinEnd);
+  process.stdin.once("close", onStdinEnd);
   process.once("SIGINT", onSignal);
   process.once("SIGTERM", onSignal);
 
