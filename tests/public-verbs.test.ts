@@ -64,6 +64,14 @@ const VERBS: ReadonlyArray<readonly [path: string, flags: readonly string[]]> = 
   ["workbench uninstall", ["--targets"]],
   ["workbench doctor", []],
   ["acp loop", ["--doctrine", "--trace"]],
+  ["advisor ask", ["--model", "--backend", "--context", "--file", "--transcript", "--session", "--diff", "--stdin", "--max-tokens", "--base-url", "--no-redact"]],
+  ["advisor mcp", ["--model", "--backend", "--limit", "--max-tokens", "--base-url"]],
+  ["advisor status", []],
+  ["advisor set", ["--backend", "--limit", "--max-tokens", "--subagents", "--base-url"]],
+  ["advisor on", []],
+  ["advisor off", []],
+  ["advisor setup", ["--harness", "--model", "--backend", "--no-skill", "--dry-run"]],
+  ["advisor uninstall", ["--harness", "--dry-run"]],
 ];
 
 const UNKNOWN = /unknown (?:\S+ )?command/i;
@@ -78,7 +86,7 @@ describe("the public command surface", () => {
     expect(doc.flags.map((f) => f.name)).toEqual(expect.arrayContaining([...flags]));
   });
 
-  it.each(["gates", "org-skills", "ask", "mandate", "bus", "demeter"])("eris %s reaches its own handler", async (group) => {
+  it.each(["advisor", "gates", "org-skills", "ask", "mandate", "bus", "demeter"])("eris %s reaches its own handler", async (group) => {
     /** When a group's rows ship but its handler module cannot load (a missing package, a file left out of the binary), help served from the rows still passes: observed by running the bare group, which prints the handler's own usage text. */
     const r = await box.run([group]);
     expect({ group, status: r.status, usage: r.stdout.startsWith(`Usage: eris ${group}`) }).toEqual({ group, status: 0, usage: true });
