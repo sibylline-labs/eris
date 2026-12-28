@@ -1310,12 +1310,14 @@ function expectLinearGrowth(make: (scale: number) => string): { small: Redaction
 
 describe("redact() — pathological input does not hang", () => {
   it("200KB of 'a=' repeats grows linearly", () => {
+    /** When a pass rescans from every `=`, the time on a run of `a=` grows faster than the size; observed at the time at 800KB against the time at 200KB. */
     const { small, large } = expectLinearGrowth((k) => "a=".repeat(100_000 * k)); // 200,000 and 800,000 bytes
     expect(small.total).toBe(0);
     expect(large.total).toBe(0);
   }, HANG_TEST_TIMEOUT_MS);
 
   it("a keyword-dense pathological input (TOKEN= repeated) grows linearly", () => {
+    /** When a governed name followed by another governed name makes the assignment pass backtrack, the time grows faster than the size; observed at the time at 4x the input against the time at 1x. */
     // every "TOKEN=" is immediately followed by the next "TOKEN=" token,
     // which is itself a valid (if silly) unquoted value — assert it does not
     // hang, not a specific count.
@@ -1324,6 +1326,7 @@ describe("redact() — pathological input does not hang", () => {
   }, HANG_TEST_TIMEOUT_MS);
 
   it("a long run of unterminated PEM BEGIN markers with no END completes", () => {
+    /** When an unterminated PEM run sends a pass into a loop that does not end, redact() never returns; observed at the time at the hang ceiling (not at growth: the pass is quadratic, see the comment). */
     // Not asserted linear: PEM_RE's lazy body rescans to the end of the text from
     // every BEGIN, so this input is quadratic (it was before every redact() change
     // in this file), and only the hang ceiling holds. The size is the one the
@@ -1333,6 +1336,7 @@ describe("redact() — pathological input does not hang", () => {
   }, HANG_TEST_TIMEOUT_MS);
 
   it("200KB adversarial to ASSIGNMENT_RE's bounded-affix NAME group grows linearly", () => {
+    /** When near-miss names make the bounded-affix NAME group backtrack more than it moves forward, the time grows faster than the size; observed at the time at 800KB against the time at 200KB. */
     // Stresses the `[A-Za-z0-9_]{0,60}WORD[A-Za-z0-9_]{0,60}`
     // construction specifically: many short, space-separated identifiers,
     // most of which are near-misses of a governed word (close enough to
@@ -1348,6 +1352,7 @@ describe("redact() — pathological input does not hang", () => {
   }, HANG_TEST_TIMEOUT_MS);
 
   it("200KB of maximal \\b-boundary density (hyphen-separated single chars) stays linear, not exponential", () => {
+    /** When a `\\b` at every hyphen gives the engine a fresh start per two bytes and the pass backtracks from each, the time grows faster than the size; observed at the time at 200KB against the time at 50KB. */
     // The hyphen fix added `-` to ASSIGNMENT_RE's prefix/suffix
     // class, but `-` is NOT a `\w` character, so `\b` still fires at every
     // hyphen/letter transition — a hyphen-dense input now creates far MORE
