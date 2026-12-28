@@ -42,7 +42,7 @@ import {
   stateOf,
 } from "eris/gates-contract";
 import { fromOutcome, type GitCtx, type VerbContext } from "../../src/cli/gateway";
-import { GateFailure } from "./failure";
+import { GateFailure, invalidListingFailure } from "./failure";
 import type { GateDeps } from "./gate";
 import type { GateDefaults } from "./index";
 import { listGateReceipts, recordGateReceipt } from "./sdk-helpers";
@@ -690,11 +690,12 @@ const remediateStep = fn("Remediate.run")(function* (input: RemediateInput, comm
     try: () => listGateReceipts(input.ctx, input.gateDefaults, input.issue, gateDeps),
     catch: fromGateFailure,
   });
-  if (listing.invalid > 0) {
+  const invalidListing = invalidListingFailure(input.issue, listing.invalid, "plan remediation fail-open", "running 'eris gate remediate'");
+  if (invalidListing !== null) {
     return yield* ErisError.precondition("gate-contract-mismatch", {
-      what: `${input.issue}: ${listing.invalid} comment(s) carry a gate-receipt marker that does not decode; refusing to plan remediation fail-open`,
-      fix: `Inspect the malformed gate-receipt comment(s) on ${input.issue} before running 'eris gate remediate'.`,
-      docs: "docs/ERRORS.md#gate-contract-mismatch",
+      what: invalidListing.what,
+      fix: invalidListing.fix,
+      docs: invalidListing.docs,
     });
   }
   const state = stateOf(input.issue, listing.receipts, {
