@@ -63,8 +63,8 @@ export default definePlugin({
     },
     "bus pending": {
       summary: "Print the calling session's unhandled subscribed events and, with --channel-session, its channel messages (a hook's delivery path)",
-      flags: [SESSION, SESSION_KEY, CHANNEL_SESSION, b("--new", "List only channel messages no earlier --new listing showed"), b("--wakes", "List only unhandled queue and steer channel messages")],
-      usage: "[--session <pid>] [--session-key <key>] [--channel-session <id> [--new | --wakes]]",
+      flags: [SESSION, SESSION_KEY, CHANNEL_SESSION, b("--new", "List only channel messages no earlier --new listing showed"), b("--wakes", "List only unhandled queue and steer channel messages"), b("--wait", "Hold until something new arrives, then list it like --new (a hook that wakes an idle session)")],
+      usage: "[--session <pid>] [--session-key <key>] [--channel-session <id> [--new | --wakes | --wait]]",
     },
     "bus bind": {
       summary: "Bind a runtime session to the org's channel through the daemon (attached on the hub until 24 h after its last bind; a parked Claude Code session is woken); prints the session id",

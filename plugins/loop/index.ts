@@ -148,7 +148,7 @@ const ROWS = {
     ],
     usage: "[--dry-run] [--repo <abs>]...",
   },
-  "loop stop": { summary: "Stop a loop session, release its claim, move an In Progress issue to Todo", json: true, pos: ["ref"], usage: "<ref>" },
+  "loop stop": { summary: "Stop a loop session, release its claim, move an In Progress issue to Todo", json: true, pos: ["ref"], flags: [b("--force", "Stop a tpm loop even while its project has open PRs not labelled train-ready")], usage: "<ref> [--force]" },
   "loop hand-back": {
     summary: "Post a loop's hand-back (stdin) as the claim's release response, else a comment",
     json: true,

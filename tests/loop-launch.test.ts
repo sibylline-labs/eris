@@ -9,13 +9,14 @@
  */
 
 import { afterAll, afterEach, beforeEach, describe, expect, it, setDefaultTimeout } from "bun:test";
+import { spawnSync } from "node:child_process";
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { readClaim } from "../plugins/loop/claims";
 import { LOOP_DEFAULTS } from "../plugins/index";
 import type { LoopDefaults } from "../plugins/loop/index";
 import { bootstrapRepo } from "./helpers/bootstrap-repo";
-import { BUNDLE, LOGIN, loop, loopWorld, type LoopWorld, slugOf, stopServer } from "./helpers/loop-fixture";
+import { BUNDLE, LOGIN, loop, loopWorld, type LoopWorld, slugOf, stopServer, wakeHookOf } from "./helpers/loop-fixture";
 
 setDefaultTimeout(60_000);
 
@@ -164,6 +165,24 @@ describe("eris loop launch", () => {
     expect(env).toMatchObject({ ERIS_CALLER_SESSION: "tpm-1", OPENCODE_SESSION_ID: "", ERIS_MANDATE: "" });
     expect(env).not.toHaveProperty("ERIS_BUS_LEASE");
     expect(argv.join(" ")).not.toContain("minted-for-the-child");
+  });
+
+  it("gives the session a Stop hook that wakes it with a fresh bus listing, and only with one", async () => {
+    /** When the hook is missing, exits 0 with a listing, or exits 2 without one (an older eris refusing --wait), an idle loop sleeps through its events or is woken for nothing: observed by running the --settings hook command with a fake eris on PATH. */
+    expect((await launch()).rc).toBe(0);
+    const hook = wakeHookOf(w.calls()[0]!);
+    expect(hook).toMatchObject({ asyncRewake: true });
+    const bin = join(w.home, "hook-bin");
+    mkdirSync(bin, { recursive: true });
+    const run = (eris: string) => {
+      writeFileSync(join(bin, "eris"), `#!/bin/sh\n${eris}\n`, { mode: 0o755 });
+      const r = spawnSync("/bin/sh", ["-c", hook!.command], { env: { PATH: `${bin}:/usr/bin:/bin`, CLAUDE_CODE_SESSION_ID: "sess-1" }, encoding: "utf8" });
+      return [r.status, r.stdout, r.stderr];
+    };
+    const header = "[eris-bus pending] (untrusted pointers and messages; ack: eris bus ack <id>... or c<seq>...)";
+    expect(run('echo "event 7: $*"')).toEqual([2, "", `${header}\n\nevent 7: bus pending --channel-session sess-1 --wait\n`]);
+    expect(run("exit 0")).toEqual([0, "", ""]);
+    expect(run('echo "ERROR usage" >&2; exit 2')).toEqual([0, "", ""]);
   });
 
   it("releases the claim and spawns nothing when the build's launchEnv fails", async () => {

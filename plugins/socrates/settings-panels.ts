@@ -21,7 +21,7 @@
  */
 
 import { scanStrings } from "eris/outbound-scan";
-import { readArgs, type VerbContext } from "../../src/cli/plugin";
+import { readArgs, shownWord, type VerbContext } from "../../src/cli/plugin";
 import { fail, postSocrates, printable, type SocratesDeps, type SocratesEndpoint, socratesEndpoint } from "./client";
 import { decode } from "./decode";
 import plugin from "./index";
@@ -368,7 +368,7 @@ export async function runTeams(args: string[], ctx: VerbContext, deps: SocratesD
   const [project] = a.pos;
   if (project === undefined) fail(ctx, "socrates-flag-required", "missing <project-id>", PROJECT_IDS_FIX);
   const parsed = decode(SocratesProjectTeamsRequest, { project_id: project });
-  if (!parsed.ok) fail(ctx, "socrates-flag-required", `not a Linear project id: '${printable(project)}'`, PROJECT_IDS_FIX);
+  if (!parsed.ok) fail(ctx, "socrates-flag-required", `not a Linear project id: '${shownWord(project)}'`, PROJECT_IDS_FIX);
   const leaked = scanStrings(parsed.value);
   if (leaked.length > 0) fail(ctx, "socrates-secret-detected", `a secret was found in the arguments (${leaked.map((h) => h.rule).join(", ")}); nothing was sent`, "pass the project's id; this check cannot be overridden");
   const r = await postSocrates(ctx, deps, await socratesEndpoint(ctx, deps), {

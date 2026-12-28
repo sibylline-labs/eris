@@ -202,7 +202,8 @@ replays its backlog unless you pass `--from-now`.
 When the session is Claude Code started with no channel flag (`--channels` or
 `--dangerously-load-development-channels`; read from the process's command line), `subscribe`
 prints a `WARN` on stderr: unless managed settings allow the channel, its events reach it only
-on its next prompt or tool call, through the hooks, and an idle session is never woken.
+on its next prompt or tool call, through the hooks, and an idle session is never woken. A session
+`eris loop` started wakes through its own hook ([Loop sessions](#loop-sessions)) and gets no warning.
 `eris bus status` marks a session whose oldest unhandled event is over 10 minutes old
 (`idle with N pending, oldest 40m00s old`), whatever the cause.
 
@@ -334,7 +335,7 @@ an event from a peer. An event this session already handled is exit 0, with an
 ### pending
 
 ```bash
-eris bus pending [--session <pid>] [--session-key <key>] [--channel-session <id> [--new | --wakes]]
+eris bus pending [--session <pid>] [--session-key <key>] [--channel-session <id> [--new | --wakes | --wait]]
 ```
 
 With `--channel-session` it also prints the channel messages the
@@ -349,6 +350,13 @@ unhandled ones under its patterns and filters, and a shown event stays unacked
 for a plain listing. A daemon older than this flag refuses the request and
 `--new` lists channel messages only. `--wakes` lists only unhandled `queue` and
 `steer` messages (the `Stop` hook's mode), channel messages only.
+
+`--wait` is `--new` held open: it asks the daemon every 5 s and returns once
+there is something to list. It prints nothing and exits 0 when there is nothing
+to wait for: the session holds no subscription, its process ended, or a newer
+`--wait` for the same session took over (`~/.eris/waiters/<id>.pid` names the
+newest). It waits through a daemon restart and renews the session's binding, so a
+session idle for days still wakes. An event left unacked is not listed twice.
 
 Prints the events that match the session's subscriptions and that it has not
 acked, oldest
@@ -1001,7 +1009,8 @@ then shows `eris-bus` failed.
 Claude Code channels are a research preview, and whether one reaches the model depends on how the
 session started. An interactive session registers a plugin's channel under
 `claude --dangerously-load-development-channels plugin:<plugin>@<marketplace>`, or when managed
-settings allow the plugin. `claude --bg`, `claude -p` and the Agent SDK do not register it without
+settings allow the plugin. `--channels` does not help a plugin outside Claude Code's approved list:
+the session starts, says so in its banner, and drops the events. `claude --bg`, `claude -p` and the Agent SDK do not register it without
 such an allowlist. There the server still starts and attaches, so `eris bus subscribe` works and
 events are stored, but Claude Code drops the notifications silently.
 
@@ -1009,6 +1018,17 @@ The fallback is a hook. `UserPromptSubmit` runs `eris bus bind --channel-session
 output of `eris bus pending --channel-session <id>` as `additionalContext`. `PostToolUse` runs
 `pending --channel-session <id> --new`, which lists each event and channel message once. `Stop` runs
 `pending --channel-session <id> --wakes` and blocks once while an unhandled wake is listed.
+
+### Loop sessions
+
+A Claude session that `eris loop launch` or `eris loop resume` starts, on Rex or headless, wakes
+without a channel. Its `--settings` carry a `Stop` hook with `asyncRewake` that runs
+`eris bus pending --channel-session <id> --wait` in the background and exits 2 with the listing on
+stderr, which gives an idle session a turn. The text is headed as untrusted. Each event wakes the
+session once. The hook adds to the session's other hooks. It needs the `UserPromptSubmit` hook above
+to have bound the session, and `subscribe` prints no channel warning for such a session. A session
+resumed with its own `--settings` keeps those and gets no hook. Claude Code ends the hook after 7
+days, so a loop idle for longer sleeps until its next prompt.
 
 ### The wake bridge
 

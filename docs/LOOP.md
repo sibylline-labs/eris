@@ -18,7 +18,7 @@ eris loop attach <ref>             [--output json]
 eris loop close-ui [<ref>]         [--dry-run] [--output json]
 eris loop status [<ref>]
 eris loop resume <ref> | --all [--prompt <text>] [--unclaimed] [--output json]
-eris loop stop <ref>               [--output json]
+eris loop stop <ref>               [--force] [--output json]
 eris loop reap [--dry-run] [--repo <abs>]... [--output json]
 eris loop hand-back <ISSUE> [--claim <id>] [--report-to <KEY>] [--outcome handed_back|aborted] [--output json] < body
 ```
@@ -148,6 +148,10 @@ names none) is `>= 1.0.0` in semver order.
 The bus remains the sole structured wake and hand-back plane; Rex owns the PTY, visibility and
 interactive intervention only.
 
+A Claude loop session carries a hook in `--settings` that wakes it when a bus event it subscribed to
+arrives while it is idle, so a loop can subscribe, end its turn and wait
+([Loop sessions](BUS.md#loop-sessions)).
+
 ### The container session
 
 `--rex-session` names the Rex session that loop windows share. Its id is remembered per server and
@@ -250,6 +254,18 @@ closes any attached Rex block). When this machine's claim on its issue is bound 
 session, it releases the claim (`aborted`) and moves the issue back to Todo, but only while it is In
 Progress: In Review, Blocked and every other state stand. A session that holds no claim touches
 neither. The receipt is `stopped <ISSUE> → loop <slug> · <id>`.
+
+A `tpm` loop lands its project's pull requests, so stopping one can leave them with nobody to merge
+them. Before it stops a loop whose slug is `tpm`, the verb reads the TPM's issue and every open issue of
+that issue's project (with no project, its open sub-issues), takes the `github.com` pull requests linked
+on them, and asks GitHub (`gh pr list`, one call per repo) which are open. If any is not a draft and not
+labelled `train-ready`, it refuses with [`loop-tpm-open-prs`](ERRORS.md#loop-tpm-open-prs) (exit 3),
+lists them, and stops nothing. `--force` skips the check. A pull request linked to no issue, or only to a
+closed one, is not seen.
+
+The check never strands an operator: when the gateway or GitHub cannot be read (offline, signed out, no
+`gh`), one WARN names what was not checked and the loop is stopped. Pull requests that were found before
+the failure still refuse. Every other loop stops without any of these reads.
 
 ## status
 

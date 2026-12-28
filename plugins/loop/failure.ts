@@ -5,7 +5,7 @@
  *
  * Exit codes: 1 the runtime failed to start or stop, or a hand-back reached no target; 2 an operand was
  * refused before anything was claimed or spawned; 3 a precondition (not signed in, the issue claimed
- * by another loop, the org's policy tree edited, the ledger unwritable).
+ * by another loop, the org's policy tree edited, the ledger unwritable, a tpm loop with open PRs).
  */
 
 import type { ContractFailure, Outcome } from "eris/gates-contract";
@@ -20,7 +20,8 @@ export type LoopSlug =
   | "loop-session-ambiguous"
   | "loop-claim-ledger-unwritable"
   | "loop-secret-detected"
-  | "loop-stack-on-unresolved";
+  | "loop-stack-on-unresolved"
+  | "loop-tpm-open-prs";
 
 /** A slugged failure with the loop's wider exit range (the client's are 2 or 3). */
 export interface LoopBlock extends Omit<ContractFailure, "exit"> {

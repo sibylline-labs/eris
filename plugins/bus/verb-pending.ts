@@ -1,6 +1,6 @@
 /**
  * verb-pending.ts — `eris bus pending [--session <pid>] [--session-key <key>] [--channel-session <id>
- * [--new | --wakes]]`: print the calling session's unhandled
+ * [--new | --wakes | --wait]]`: print the calling session's unhandled
  * subscribed events (unhandled by that session: an ack is per session) and, with `--channel-session`,
  * the channel messages the daemon stored for that bound session, for a hook to hand to a session whose
  * channel Claude Code drops (`claude --bg`). stdout is empty when none are pending; each event is the
@@ -13,6 +13,7 @@
  *    shows each once. Its events are the session's subscribed, unhandled ones under the same patterns
  *    and filters as a plain listing; a daemon that predates the shown mark refuses the request
  *    (`bus-protocol`) and `--new` then lists channel messages only, as it always did.
+ *  - `--wait` is `--new` held open until it has something to list (pending-wait.ts).
  *  - `--wakes` lists channel messages only; with `--channel-session` and no flag, or with `--new`, a
  *    missing local session skips the envelope list instead of failing it (a hook may run before the
  *    channel server attaches).
@@ -25,7 +26,9 @@ import { BusSessionId } from "eris/bus-contract";
 import type { ChannelPendingFilter } from "./local-wire";
 import { readVerbArgs, usageLine } from "./verbs";
 import type { VerbContext } from "../../src/cli/gateway";
-import { SESSION_FLAGS_HELP, SessionArg, SessionKeyArg, busSession, sessionFlags, sessionTarget, warnHub } from "./verb-common";
+import { SESSION_FLAGS_HELP, SessionArg, SessionKeyArg, busSession, busTargetFor, sessionFlags, sessionTarget, warnHub } from "./verb-common";
+import type { BusSend } from "./verb-common";
+import { waitForFresh } from "./pending-wait";
 import { renderChannelEvent, renderChannelFrame } from "./verb-channel";
 import { heraCtx } from "../../src/cli/gateway";
 
@@ -47,8 +50,11 @@ ${SESSION_FLAGS_HELP}
                  showed this session, and mark these shown (a hook that runs
                  after every tool call)
   --wakes        Only unhandled channel messages that wake (queue, steer)
+  --wait         Like --new, but hold until there is something to list. Prints
+                 nothing when there is nothing to wait for: the session has no
+                 subscription or has ended, or a newer --wait took over
 
-Reads only, except that --new marks what it lists as shown.
+Reads only, except that --new and --wait mark what they list as shown.
 
 Exit status: 0 listed (or nothing pending); 2 the arguments were refused; 3 no
 daemon running (bus-not-running), no session (bus-no-session) or no binding
@@ -61,13 +67,43 @@ const PendingArgs = Schema.Struct({
   sessionKey: SessionKeyArg,
   channelSession: Schema.optionalKey(BusSessionId),
   filter: Schema.Literals(["all", "new", "wakes"]),
+  wait: Schema.Boolean,
 });
+
+/** One listing: the blocks to print, oldest first. */
+const listing = (args: typeof PendingArgs.Type, target: ReturnType<typeof sessionTarget>, send: BusSend, ctx: VerbContext): Effect.Effect<readonly string[], ErisError> =>
+  fn("BusCli.pendingList")(function* () {
+    const blocks: string[] = [];
+    if (args.filter === "all" || args.filter === "new") {
+      const fresh = args.filter === "new";
+      const request = { op: "pending" as const, ...target, ...(fresh ? { shown_to: args.channelSession } : {}) };
+      const envelopes =
+        args.channelSession === undefined
+          ? yield* send(request, "pending")
+          : yield* Effect.catch(send(request, "pending"), (err: ErisError) =>
+              err.slug === "bus-no-session" || (fresh && err.slug === "bus-protocol") ? Effect.succeed(null) : Effect.fail(err),
+            );
+      if (envelopes !== null) {
+        warnHub(envelopes, ctx.stderr);
+        for (const event of envelopes.events) blocks.push(`event ${event.id}\n${renderChannelEvent({ op: "event", ...event }).content}\n`);
+        if (envelopes.more > 0) blocks.push(`${envelopes.more} older unhandled event(s) not shown: ack these, then run eris bus pending again\n`);
+      }
+    }
+    if (args.channelSession !== undefined) {
+      const filter: ChannelPendingFilter = args.filter;
+      const reply = yield* send({ op: "channel_pending", session: args.channelSession, filter }, "channel_pending");
+      for (const frame of reply.frames) blocks.push(`${renderChannelFrame(frame)}\n`);
+      if (reply.more > 0) blocks.push(`${reply.more} older channel message(s) not shown: ack these, then run eris bus pending again\n`);
+    }
+    return blocks;
+  })();
 
 export async function runBusPending(args: string[], ctx: VerbContext): Promise<number> {
   const a = readVerbArgs("bus pending", args, ctx, { help: HELP });
   if (a === null) return 0;
   const isNew = a.flags["--new"] === true;
   const wakes = a.flags["--wakes"] === true;
+  const wait = a.flags["--wait"] === true;
   const channelSession = a.flags["--channel-session"];
   const verb = HeraCli.verb({
     name: "eris bus pending",
@@ -75,38 +111,22 @@ export async function runBusPending(args: string[], ctx: VerbContext): Promise<n
     args: PendingArgs,
     handler: (args, hctx) =>
       fn("BusCli.pending")(function* () {
-        if (isNew && wakes) {
-          return yield* ErisError.usage("bus-usage", { what: "--new and --wakes are exclusive", fix: "Pass one of them.", docs: "docs/ERRORS.md#bus-usage" });
+        if ([isNew, wakes, wait].filter(Boolean).length > 1) {
+          return yield* ErisError.usage("bus-usage", { what: "--new, --wakes and --wait are exclusive", fix: "Pass one of them.", docs: "docs/ERRORS.md#bus-usage" });
         }
         if (args.filter !== "all" && args.channelSession === undefined) {
-          return yield* ErisError.usage("bus-usage", { what: `--${args.filter} needs --channel-session`, fix: "Name the bound session: --channel-session <id>.", docs: "docs/ERRORS.md#bus-usage" });
+          return yield* ErisError.usage("bus-usage", { what: `--${args.wait ? "wait" : args.filter} needs --channel-session`, fix: "Name the bound session: --channel-session <id>.", docs: "docs/ERRORS.md#bus-usage" });
         }
         const send = yield* busSession(ctx);
-        const blocks: string[] = [];
-        if (args.filter === "all" || args.filter === "new") {
-          const fresh = args.filter === "new";
-          const request = { op: "pending" as const, ...sessionTarget(args), ...(fresh ? { shown_to: args.channelSession } : {}) };
-          const envelopes =
-            args.channelSession === undefined
-              ? yield* send(request, "pending")
-              : yield* Effect.catch(send(request, "pending"), (err: ErisError) =>
-                  err.slug === "bus-no-session" || (fresh && err.slug === "bus-protocol") ? Effect.succeed(null) : Effect.fail(err),
-                );
-          if (envelopes !== null) {
-            warnHub(envelopes, ctx.stderr);
-            for (const event of envelopes.events) blocks.push(`event ${event.id}\n${renderChannelEvent({ op: "event", ...event }).content}\n`);
-            if (envelopes.more > 0) blocks.push(`${envelopes.more} older unhandled event(s) not shown: ack these, then run eris bus pending again\n`);
-          }
-        }
-        if (args.channelSession !== undefined) {
-          const filter: ChannelPendingFilter = args.filter;
-          const reply = yield* send({ op: "channel_pending", session: args.channelSession, filter }, "channel_pending");
-          for (const frame of reply.frames) blocks.push(`${renderChannelFrame(frame)}\n`);
-          if (reply.more > 0) blocks.push(`${reply.more} older channel message(s) not shown: ack these, then run eris bus pending again\n`);
-        }
+        const target = sessionTarget(args);
+        const list = listing(args, target, send, ctx);
+        const blocks =
+          args.wait && args.channelSession !== undefined
+            ? yield* waitForFresh({ send, dir: (yield* busTargetFor(ctx)).paths.dir, channelSession: args.channelSession, ancestry: target.ancestry, sessionKey: target.session_key, cwd: process.cwd(), list })
+            : yield* list;
         if (blocks.length > 0) hctx.stdout(blocks.join("\n"));
       })(),
   });
-  const filter = isNew ? "new" : wakes ? "wakes" : "all";
-  return verb.run({ ...sessionFlags({ "--session": a.flags["--session"], "--session-key": a.flags["--session-key"] }, ctx.env), ...(typeof channelSession === "string" ? { channelSession } : {}), filter }, heraCtx(ctx));
+  const filter = isNew || wait ? "new" : wakes ? "wakes" : "all";
+  return verb.run({ ...sessionFlags({ "--session": a.flags["--session"], "--session-key": a.flags["--session-key"] }, ctx.env), ...(typeof channelSession === "string" ? { channelSession } : {}), filter, wait }, heraCtx(ctx));
 }

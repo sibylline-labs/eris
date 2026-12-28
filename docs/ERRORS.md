@@ -1887,6 +1887,14 @@ is merged or closed, or its head is on a fork. The block says which. Nothing was
 Stack on an open pull request whose branch is in this repo, fix `gh` (`gh auth status`), or launch
 without `--stack-on`. Exit 2.
 
+### loop-tpm-open-prs
+
+`eris loop stop` on a `tpm` loop found pull requests that would be left with nobody to land them: each is
+linked to an open issue of the TPM's project, open on GitHub, not a draft and not labelled `train-ready`.
+The block lists them. Nothing was stopped and no claim was released. Merge or close each one, label it
+`train-ready`, or convert it to a draft to hold it, then re-run; or pass `--force` to stop the loop and
+leave them open. Exit 3.
+
 ### asks-store-unreachable
 
 The asks API (`GET /v1/asks`) gave no answer within the deadline, the network failed, or it answered
@@ -1983,6 +1991,7 @@ A passing or amended `door-signoff` carrying `door: merge`, `door: deploy`, or `
 this slug too when `--artifact` resolves to a file artifact (outside a checkout with a hosted `origin`,
 or under `.git/`), because `eris gate check --unlock` rejects any non-git `door-signoff` artifact as
 `stale-head`. Commit and push the sign-off note or plan on the PR branch first, then record again.
+A `surface-widen` recorded with `--mandate` raises it over a file artifact for the same reason.
 Nothing was sent. Exit 3.
 
 The push check fetches nothing. When no local `origin/*` ref holds HEAD, it asks `git ls-remote origin`
@@ -1994,7 +2003,8 @@ seconds, or a descendant tip this checkout lacks, also reads as not pushed.
 `eris gate record door-signoff` with `--verdict PASS` or `AMENDED` was given no `--authorized` grant, or a
 grant that is not a human one (`doctrine:` and `repo:` grants never sign a door). `eris gate check` and
 `eris gate check --unlock` reject any passing `door-signoff` lacking a human grant, so recording it fails
-closed before uploading assets or posting anything. Pass `--authorized '<name> asked: <request>'`. Exit 3.
+closed before uploading assets or posting anything. Pass `--authorized '<name> asked: <request>'`, or a
+passkey mandate for the door with `--mandate <handle>`. Exit 3.
 
 ### gate-skip-unauthorized
 
@@ -2333,10 +2343,11 @@ record the skip with `--authorized`. The handle is never printed. See [GATE.md](
 
 ### mandate-not-covered
 
-`eris gate skip --mandate` or `eris gate record --review-report --mandate` (or `ERIS_MANDATE`): the
-gate receipt store refused the mandate use with `not_covered` (403): no scope on the mandate covers
-`gate:skip` for this gate and issue, or a direct-root `review:endorse` for this finding and issue
-(delegated children and role mandates do not cover `review:endorse`). No receipt was stored. Exit
+`eris gate skip --mandate` or `eris gate record --mandate` (or `ERIS_MANDATE`): the gate receipt store
+refused the mandate use with `not_covered` (403): no scope on the mandate covers `gate:skip` for this
+gate and issue, a direct-root `door:signoff` for this door or `review:endorse` for this finding
+(delegated children and role mandates cover neither), or a `gate:lower_impact` that names exactly this
+class. No receipt was stored. Exit
 status 3. Fix: ask the mandate's holder for a handle that covers this act from this session, or
 record with `--authorized`. The handle is never printed. See [GATE.md](GATE.md#skip).
 
@@ -2383,8 +2394,10 @@ or record with `--authorized`. The handle is never printed. See [GATE.md](GATE.m
 
 ### mandate-act-unsupported
 
-`eris gate skip --mandate` or `eris gate record --review-report --mandate` (or `ERIS_MANDATE`): the
-act does not form a canonical `gate:skip` scope or a valid `review:endorse` endorsement (which
+`eris gate skip --mandate` or `eris gate record --mandate` (or `ERIS_MANDATE`): the receipt names no
+single act a mandate covers. It is not a skip, a `door-signoff` naming exactly one door, a `remediate`,
+`surface-widen` or `bleed-reducing` pass, a stale review accepted by its `door: review-stale:<gate>`
+line, or a record that lowers the class with `--impact`, and it is no valid `review:endorse` (which
 requires a passing `PASS`/`AMENDED` receipt with `--review-report` carrying 0 open blocking/major
 findings, exactly 1 refuted blocking/major finding, and a valid finding/issue scope; refused locally
 before sending, or by the store with `422 mandate_act_unsupported`). No receipt was stored. Exit
@@ -2417,12 +2430,12 @@ The handle is never printed. See [GATE.md](GATE.md#skip).
 
 ### mandate-not-stamped
 
-`eris gate skip --mandate` or `eris gate record --review-report --mandate`: the store answered with
-the hash of the unstamped `gate-receipt@v2` eris sent (or no hash), so it kept the receipt without a
+`eris gate skip --mandate` or `eris gate record --mandate`: the store answered with the hash of the unstamped `gate-receipt@v2` eris sent (or no hash), so it kept the receipt without a
 mandate stamp: a gateway that predates Receipt v3 ignores `mandate_handle`. The mandate granted
 nothing. On `skip` with no `--authorized` beside it, `eris gate check` reads it `unauthorized-skip`
 (with `--authorized`, `check` judges it by that prose grant alone). On `record --review-report`,
-`check` judges the review report without a mandate endorsement. Exit status 3. Fix: record with
+`check` judges the review report without a mandate endorsement; on any other record it judges the
+receipt by its `--authorized` grant, or by none. Exit status 3. Fix: record with
 `--authorized` (for skips), or re-run once the gateway stamps mandates.
 
 ### mandate-handle-malformed
@@ -3320,3 +3333,37 @@ integer such as `--days 14`. Exit `1`.
 `eris doctor --fix` attempted a safe local repair (such as tightening `~/.eris/yaks.json` permissions to
 `0600`) and the filesystem operation failed or the target was no longer a regular file. The repair is recorded
 on that check's outcome without aborting the report. Apply the listed manual fix and re-run `eris doctor`.
+
+### advisor-usage
+
+`eris advisor` was given an unknown subcommand or an invalid flag value (such as an unknown `--backend` or
+`--harness`, a non-integer `--limit` or `--max-tokens`, a missing file or question, or a non-https,
+non-loopback `--base-url`). Run `eris advisor --help` for the accepted grammar. Exit `1`.
+
+### advisor-disabled
+
+`eris advisor ask` was run while the advisor is turned off (`eris advisor off`). Re-enable it with
+`eris advisor on`, or pass `--model <model>` for a one-off consultation. Exit `1`.
+
+### advisor-backend-missing
+
+No advisor backend is available on this machine (or the explicitly requested `--backend` is missing its API
+key or CLI binary). `eris advisor` requires no Eris login: set `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`,
+`OPENROUTER_API_KEY`, or `GEMINI_API_KEY`, or install and sign in to `claude`, `opencode`, or `codex`.
+Run `eris advisor status` to see what was detected. Exit `1`.
+
+### advisor-call-failed
+
+The advisor model request failed, timed out, could not reach its endpoint, or returned an empty or error
+response. Check your provider credentials, credits, network connectivity, and model ID, then retry. Exit `1`.
+
+### advisor-config-invalid
+
+`~/.eris/advisor.json` exists but is not valid JSON or fails the advisor config schema. eris refuses rather
+than overwriting your settings. Fix or remove `~/.eris/advisor.json` and re-run `eris advisor set`. Exit `1`.
+
+### advisor-setup-failed
+
+`eris advisor setup` or `eris advisor uninstall` could not safely read or update a harness configuration file
+(for example malformed JSON in `~/.claude.json`, `~/.config/opencode/opencode.json`, or `~/.cursor/mcp.json`).
+Nothing in the broken file was overwritten. Fix the file and re-run. Exit `1`.

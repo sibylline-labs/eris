@@ -87,7 +87,11 @@ export const runWidgets: VerbHandler = async (args, ctx) => {
   `null`. A refusal is written to stderr and the command stops with exit 1. Never
   parse argv by hand (core's `adhoc-argv-parse` rule explains why).
 - **`groupArgs(rows, group, argv)`** reads a group handler's first word and
-  returns one of four kinds: `bare`, `help`, `sub`, or `unknown`.
+  returns one of four kinds: `bare`, `help`, `sub`, or `unknown`. An unknown
+  `sub` is safe to print: a word that may be a secret arrives as its length.
+- **`shownWord(word)`** is how a refusal names an operand it does not accept.
+  Never print the operand itself: a credential pasted without quotes arrives as
+  one ([OUTPUT-CONTRACT.md §4](../OUTPUT-CONTRACT.md#4-the-failure-block)).
 - Follow the output contract ([OUTPUT-CONTRACT.md](../OUTPUT-CONTRACT.md)):
   stdout carries the payload only, a failure is a slugged block from
   `renderFailureBlock` on `ctx.stderr` (core reads it there to print the JSON

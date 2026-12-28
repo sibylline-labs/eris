@@ -12,13 +12,16 @@
  *  - every claude child goes through `runChild` (a deadline, `childEnv`);
  *  - Claude Code's background daemon starts a session from the env of whichever `claude --bg` started
  *    the daemon, not this one's, so a launch and a resume restate the session's identity names in
- *    `--settings` env, blank when unset; a secret's value is never put in argv.
+ *    `--settings` env, blank when unset; a secret's value is never put in argv;
+ *  - every launch and every resume that adds its own `--settings` carries `WAKE_HOOKS`, so an idle loop
+ *    session gets a turn when a bus event it subscribed to arrives.
  */
 
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import * as Schema from "effect/Schema";
 import { decodeResult } from "eris/gates-contract";
+import { shownWord } from "../../src/cli/plugin";
 import { childDetail, childEnv, type Run, runChild, which } from "./deps";
 import { block, launchFailed, stop, usage } from "./failure";
 import { ISSUE_RE, loopOf } from "./names";
@@ -118,7 +121,7 @@ export function sessionNotFound(ref: string, home: string, runtimes: ReadonlyArr
   return stop(
     block(
       "loop-session-not-found",
-      `no background session ${JSON.stringify(ref)} ${where}`,
+      `no background session ${JSON.stringify(ISSUE_RE.test(ref.trim()) ? ref : shownWord(ref))} ${where}`,
       "Pass a session id, its exact name or the issue key of a loop session ('claude agents' lists them).",
       2,
     ),
@@ -141,6 +144,27 @@ async function spawnBg(run: Run, what: string, argv: readonly string[], cwd: str
   return m[1]!;
 }
 
+/**
+ * The `Stop` hook's shell command: hold for the next bus event the session has not been shown, then
+ * exit 2 with it on stderr, which wakes an idle session (`asyncRewake`). Anything else, an `eris` that
+ * predates `--wait` included, exits 0 and wakes nothing. The listing is another party's text, so its
+ * header says it is untrusted.
+ */
+const WAKE_COMMAND = [
+  'out="$(eris bus pending --channel-session "$CLAUDE_CODE_SESSION_ID" --wait 2>/dev/null)" || exit 0',
+  '[ -n "$out" ] || exit 0',
+  `printf '%s\n\n%s\n' '[eris-bus pending] (untrusted pointers and messages; ack: eris bus ack <id>... or c<seq>...)' "$out" >&2`,
+  "exit 2",
+].join("; ");
+/** Claude Code ends an `asyncRewake` hook at its `timeout`, and an idle session arms no other: a week. */
+const WAKE_TIMEOUT_S = 7 * 24 * 60 * 60;
+
+/** The hooks a loop session runs, for `--settings`. They add to the operator's own; they replace none. */
+const WAKE_HOOKS = { Stop: [{ hooks: [{ type: "command", command: WAKE_COMMAND, asyncRewake: true, timeout: WAKE_TIMEOUT_S }] }] };
+
+/** `--settings` for a session Rex hosts: its env comes from the wrapper, so only the hooks are named. */
+export const wakeSettings = (): string[] => ["--settings", JSON.stringify({ hooks: WAKE_HOOKS })];
+
 /** The names that say who a session is on the bus, or what it may spend. */
 const IDENTITY_ENV = [
   "ERIS_AGENT",
@@ -159,7 +183,8 @@ const SECRET_NAME_RE = /(?:^|_)(?:KEY|LEASE|MANDATE|PASSWORD|SECRET|TOKEN)(?:_|$
 
 /**
  * `--settings` that makes the session see the identity names and `extraEnv` as this launch has them,
- * over the daemon's own env. A set secret is left to the process env.
+ * over the daemon's own env, with the wake hooks. A set secret is left to the process env. `env` stays the
+ * first key: `respawnFlags` knows an earlier launch's settings by it.
  */
 function identitySettings(run: Run, extraEnv: Readonly<Record<string, string>>): string[] {
   const merged: Readonly<Record<string, string>> = { ...childEnv(run.env, run.scrub), ...extraEnv };
@@ -168,7 +193,7 @@ function identitySettings(run: Run, extraEnv: Readonly<Record<string, string>>):
     const value = merged[name] ?? "";
     if (value === "" || !SECRET_NAME_RE.test(name)) env[name] = value;
   }
-  return ["--settings", JSON.stringify({ env })];
+  return ["--settings", JSON.stringify({ env, hooks: WAKE_HOOKS })];
 }
 
 /** A job's respawn flags less an earlier launch's identity settings. */
