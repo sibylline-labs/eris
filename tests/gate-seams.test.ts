@@ -841,6 +841,7 @@ describe("GateDefaults seams", () => {
       git(repo, ["config", "branch.wt.merge", "refs/heads/one"]);
       git(repo, ["config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"]);
       expect(await recorded()).toEqual(["branch=wt pushed=one"]);
+      git(repo, ["update-ref", "-d", "refs/remotes/origin/wt"]);
       commit("unpushed.txt");
       expect(await recorded()).toEqual(["branch=wt", "recorded as"]);
       git(repo, ["checkout", "-q", "--detach"]);
