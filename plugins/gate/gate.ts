@@ -39,7 +39,7 @@ import {
 } from "eris/gates-contract";
 import { CliExit, groupArgs, readArgs, renderFailureBlock, type Row, type VerbContext, type VerbHandler } from "../../src/cli/plugin";
 import { detectRuntimeSession, resolveActor } from "./actor";
-import { FINAL_GATES, recordedCommits, targetRoot } from "./artifact";
+import { targetRoot } from "./artifact";
 import { owedWarning, readBurdenRubric } from "./burden";
 import { checkGates, listingReceiptsWithAt } from "./check";
 import { assertValidListing, GateFailure, precondition, stop, unwrap, usage } from "./failure";
@@ -473,12 +473,14 @@ function copyWarn(v: Verb, artifact: string, res: Awaited<ReturnType<typeof reco
   }
 }
 
-/** A final-gates receipt that names no branch passes for any branch of the issue that holds its commit, so say so while it can be put right. */
-function branchWarn(v: Verb, receipt: Awaited<ReturnType<typeof recordGate>>["receipt"]): void {
-  if (receipt.gate !== FINAL_GATES || receipt.verdict === "BLOCKING") return;
-  const at = recordedCommits(receipt);
-  if (at.length > 0 && at.every((x) => x.branches.length === 0)) {
-    v.ctx.stderr.write(`WARN ${receipt.gate}: HEAD is detached, so the receipt names no branch and check cannot hold it to one; check out the pull request's branch and record it again\n`);
+/** Say, while it can be put right, that check will not be able to hold a final-gates receipt to its pull request's branch. */
+function branchWarn(v: Verb, res: Awaited<ReturnType<typeof recordGate>>): void {
+  const at = res.recordedAt;
+  if (at === undefined || res.receipt.verdict === "BLOCKING") return;
+  if (at.branch === undefined) {
+    v.ctx.stderr.write(`WARN ${res.receipt.gate}: HEAD is detached, so the receipt names no branch and check cannot hold it to one; check out the pull request's branch and record it again\n`);
+  } else if (at.unpushed !== undefined) {
+    v.ctx.stderr.write(`WARN ${res.receipt.gate}: recorded as ${at.branch}, which tracks ${at.unpushed} and is not pushed; if the pull request is ${at.unpushed}, push and record it again, or 'eris gate ci' reads it as another branch's\n`);
   }
 }
 
@@ -595,7 +597,7 @@ async function runRecord(rows: GateRows, args: string[], ctx: VerbContext, defau
   });
   ctx.stdout.write(`${res.commentId}\n`);
   copyWarn(v, artifact, res);
-  branchWarn(v, res.receipt);
+  branchWarn(v, res);
   if (res.owedLacking !== undefined && res.owedLacking.length > 0) {
     ctx.stderr.write(`${owedWarning(res.receipt.gate, res.owedLacking)}\n`);
   }

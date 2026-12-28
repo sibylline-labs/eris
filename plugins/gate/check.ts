@@ -833,7 +833,7 @@ async function sliceGap(input: Pick<CheckInput, "g" | "cwd" | "head">, r: GateRe
     const onBranch = branches.length === 0 ? "unknown" : await isCheckedBranch(input, top, head, branches);
     if (onBranch === "no") return { kind: "other", why: `${at}, which is not the branch checked here` };
     if (!(await isAncestor(g, top, commit, head))) {
-      if (complete || onBranch === "unknown") return { kind: "other", why: `${at}, which is not in the history of ${head.slice(0, 12)}${complete ? "" : " as far as this shallow clone holds it"}` };
+      if (complete) return { kind: "other", why: `${at}, which is not in the history of ${head.slice(0, 12)}` };
       unchecked = `${at}, and this shallow clone does not hold enough history to place it; fetch the full history`;
       continue;
     }
@@ -847,9 +847,8 @@ async function sliceGap(input: Pick<CheckInput, "g" | "cwd" | "head">, r: GateRe
 /**
  * Whether the branch being checked goes by one of `branches`: it is the event's (`head.branch`), else the
  * checked-out one, else, for a detached or explicit head, any branch whose tip it is. `unknown` when nothing
- * says: no branch is at the head, one of `branches` only holds it further back, or one is what the
- * checked-out branch tracks and `origin` has none of its own name, since a renamed checkout of that branch
- * and a new branch cut from it look the same.
+ * says: no branch is at the head, or one of `branches` is what the checked-out one tracks and `origin` has
+ * none of its own name, since a renamed checkout of that branch and a new branch cut from it look the same.
  */
 async function isCheckedBranch(input: Pick<CheckInput, "g" | "head">, top: string, head: string, branches: ReadonlyArray<string>): Promise<"yes" | "no" | "unknown"> {
   const { g } = input;
@@ -860,10 +859,7 @@ async function isCheckedBranch(input: Pick<CheckInput, "g" | "head">, top: strin
     return upstream !== undefined && branches.includes(upstream) && (await revParse(g, `refs/remotes/origin/${local}`, top)) === null ? "unknown" : "no";
   }
   const names = await branchesAt(g, top, head);
-  if (names.some((n) => branches.includes(n))) return "yes";
-  if (names.length === 0) return "unknown";
-  for (const b of branches) for (const ref of [`refs/heads/${b}`, `refs/remotes/origin/${b}`]) if (await isAncestor(g, top, head, ref)) return "unknown";
-  return "no";
+  return names.length === 0 ? "unknown" : names.some((n) => branches.includes(n)) ? "yes" : "no";
 }
 
 /** The issue's listing, re-read on `delays` until it holds every `expect` id, or `gate-receipt-unseen`. */

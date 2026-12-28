@@ -46,12 +46,17 @@ export declare function checkedOutBranch(g: Git, top: string): Promise<{
 /** The names of the branches, local or on `origin`, whose tip is `head`; `where` narrows them. */
 export declare function branchesAt(g: Git, top: string, head: string, where?: readonly string[]): Promise<ReadonlyArray<string>>;
 /**
- * record's `recorded-at:` evidence: `cwd`'s repo, HEAD and branch; null outside a checkout with a hosted
- * `origin`. `branch` is the checked-out one, or for a detached HEAD the only branch at it. When `origin` has
- * none of that name, `pushed` is the one on `origin` at HEAD (the tracked one, else the only one): the pull
- * request's name. A tracked branch that is behind HEAD is not named: this one may be stacked on it.
+ * record's `recorded-at:` evidence: the repo, HEAD and checked-out branch of `dir`'s checkout (a committed
+ * artifact's own, else where record runs); null outside a checkout with a hosted `origin`. `pushed` is the
+ * pull request's name when that differs: the branch it tracks, or with none of its own name on `origin` the
+ * only one there, and only when that is at HEAD. `unpushed` names a tracked branch that is not: this one may
+ * be its next push or a new branch stacked on it, so the receipt cannot say, and record warns.
  */
-export declare function recordedAtEvidence(g: Git, cwd: string): Promise<string | null>;
+export declare function recordedAtEvidence(g: Git, dir: string): Promise<{
+    readonly line: string;
+    readonly branch: string | undefined;
+    readonly unpushed: string | undefined;
+} | null>;
 /** Where a receipt says it was recorded; `branches` is every name its branch goes by, none when it names none. */
 export interface RecordedAt {
     readonly repo: string;
@@ -59,8 +64,8 @@ export interface RecordedAt {
     readonly branches: ReadonlyArray<string>;
 }
 /**
- * Every place a receipt names: its `recorded-at:` evidence, else its `git` artifact's commit and ref and its
- * `diff-rebuild:` line. A line quoted inside other text is not one.
+ * Every place a receipt names: the `recorded-at:` evidence record appended (the last, so one the caller
+ * passed is not it), else its `git` artifact's commit and ref and its `diff-rebuild:` line.
  */
 export declare function recordedCommits(r: GateReceipt): ReadonlyArray<RecordedAt>;
 export type Resolved = {

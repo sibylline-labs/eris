@@ -19,7 +19,7 @@
 
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { basename, extname, isAbsolute, resolve } from "node:path";
+import { basename, dirname, extname, isAbsolute, resolve } from "node:path";
 import { gzipSync } from "node:zlib";
 import type * as Redacted from "effect/Redacted";
 import {
@@ -483,6 +483,8 @@ export interface Recorded {
   readonly owedLacking?: ReadonlyArray<EvidenceKind> | undefined;
   /** True when a PASS/AMENDED door-signoff was recorded over a file artifact (which `--unlock` rejects as stale-head). */
   readonly unboundDoorSignoff?: true | undefined;
+  /** Where a `final-gates` receipt says it was recorded, and the tracked branch it could not tell from its own. */
+  readonly recordedAt?: { readonly branch: string | undefined; readonly unpushed: string | undefined } | undefined;
   readonly linkUrl?: string | undefined;
   readonly linkMismatch?: true | undefined;
 }
@@ -689,8 +691,8 @@ export async function recordGate(run: WriteRun, input: RecordInput): Promise<Rec
   const rebuild = (copied === "too-large" || copied === "secret") && located._tag === "file" ? await timedStep(run, "the diff rebuild evidence", () => rebuildEvidence(run.g, run.cwd, input.artifact, artifactSha)) : null;
   if (rebuild !== null) evidence.push({ kind: "text", content: rebuild, sha256: sha256Hex(rebuild) });
   // Which branch the final gates ran on, for check to hold the receipt to (check.ts `sliceGap`): a file artifact names none.
-  const recordedAt = input.gate === FINAL_GATES ? await recordedAtEvidence(run.g, run.cwd) : null;
-  if (recordedAt !== null) evidence.push({ kind: "text", content: recordedAt, sha256: sha256Hex(recordedAt) });
+  const recordedAt = input.gate === FINAL_GATES ? await recordedAtEvidence(run.g, located._tag === "git" ? dirname(resolve(run.cwd, input.artifact)) : run.cwd) : null;
+  if (recordedAt !== null) evidence.push({ kind: "text", content: recordedAt.line, sha256: sha256Hex(recordedAt.line) });
   const [firstRubric, ...moreRubrics] = input.rubrics ?? [];
   const receipt: GateReceiptV2 = {
     schema: GATE_RECEIPT_SCHEMA,
@@ -734,6 +736,7 @@ export async function recordGate(run: WriteRun, input: RecordInput): Promise<Rec
     secretRules,
     ...(owedLacking.length > 0 ? { owedLacking } : {}),
     ...(unboundDoorSignoff !== undefined ? { unboundDoorSignoff } : {}),
+    ...(recordedAt !== null ? { recordedAt: { branch: recordedAt.branch, unpushed: recordedAt.unpushed } } : {}),
     ...(linkUrl !== undefined ? { linkUrl } : {}),
     ...(linkMismatch !== undefined ? { linkMismatch } : {}),
   };

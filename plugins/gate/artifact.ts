@@ -202,23 +202,25 @@ export async function branchesAt(g: Git, top: string, head: string, where: reado
 }
 
 /**
- * record's `recorded-at:` evidence: `cwd`'s repo, HEAD and branch; null outside a checkout with a hosted
- * `origin`. `branch` is the checked-out one, or for a detached HEAD the only branch at it. When `origin` has
- * none of that name, `pushed` is the one on `origin` at HEAD (the tracked one, else the only one): the pull
- * request's name. A tracked branch that is behind HEAD is not named: this one may be stacked on it.
+ * record's `recorded-at:` evidence: the repo, HEAD and checked-out branch of `dir`'s checkout (a committed
+ * artifact's own, else where record runs); null outside a checkout with a hosted `origin`. `pushed` is the
+ * pull request's name when that differs: the branch it tracks, or with none of its own name on `origin` the
+ * only one there, and only when that is at HEAD. `unpushed` names a tracked branch that is not: this one may
+ * be its next push or a new branch stacked on it, so the receipt cannot say, and record warns.
  */
-export async function recordedAtEvidence(g: Git, cwd: string): Promise<string | null> {
-  const root = await repoRoot(g, cwd);
+export async function recordedAtEvidence(g: Git, dir: string): Promise<{ readonly line: string; readonly branch: string | undefined; readonly unpushed: string | undefined } | null> {
+  const root = await repoRoot(g, dir);
   const slug = root === null ? null : await originSlug(g, root);
   const head = root === null ? null : await revParse(g, "HEAD", root);
   if (root === null || slug === null || head === null) return null;
-  const only = (names: ReadonlyArray<string>) => (names.length === 1 ? names[0] : undefined);
-  const { local, upstream } = await checkedOutBranch(g, root);
-  const branch = local ?? only(await branchesAt(g, root, head));
-  const ownName = branch === undefined || (await revParse(g, `refs/remotes/origin/${branch}`, root)) !== null;
-  const atOrigin = ownName ? [] : await branchesAt(g, root, head, ["refs/remotes/origin"]);
-  const pushed = upstream !== undefined && atOrigin.includes(upstream) ? upstream : only(atOrigin);
-  return `recorded-at: repo=${slug} head=${head}${branch !== undefined ? ` branch=${branch}` : ""}${pushed !== undefined ? ` pushed=${pushed}` : ""}`;
+  const { local: branch, upstream } = await checkedOutBranch(g, root);
+  const at = branch === undefined ? "" : ` branch=${branch}`;
+  const done = (pushed?: string, unpushed?: string) => ({ line: `recorded-at: repo=${slug} head=${head}${at}${pushed !== undefined ? ` pushed=${pushed}` : ""}`, branch, unpushed });
+  if (branch === undefined || upstream === branch) return done();
+  const atOrigin = await branchesAt(g, root, head, ["refs/remotes/origin"]);
+  if (upstream !== undefined && atOrigin.includes(upstream)) return done(upstream);
+  if ((await revParse(g, `refs/remotes/origin/${branch}`, root)) !== null) return done();
+  return done(atOrigin.length === 1 ? atOrigin[0] : undefined, atOrigin.length === 1 ? undefined : upstream);
 }
 
 /** Where a receipt says it was recorded; `branches` is every name its branch goes by, none when it names none. */
@@ -229,8 +231,8 @@ export interface RecordedAt {
 }
 
 /**
- * Every place a receipt names: its `recorded-at:` evidence, else its `git` artifact's commit and ref and its
- * `diff-rebuild:` line. A line quoted inside other text is not one.
+ * Every place a receipt names: the `recorded-at:` evidence record appended (the last, so one the caller
+ * passed is not it), else its `git` artifact's commit and ref and its `diff-rebuild:` line.
  */
 export function recordedCommits(r: GateReceipt): ReadonlyArray<RecordedAt> {
   const texts = r.evidence.flatMap((e) => (e.kind === "text" ? [e.content] : []));
@@ -238,7 +240,7 @@ export function recordedCommits(r: GateReceipt): ReadonlyArray<RecordedAt> {
     const m = RECORDED_AT_LINE.exec(t);
     return m === null ? [] : [{ repo: m[1]!, commit: m[2]!, branches: [m[3], m[4]].filter((b): b is string => b !== undefined) }];
   });
-  if (at.length > 0) return at;
+  if (at.length > 0) return at.slice(-1);
   const a = r.artifact;
   const own: RecordedAt[] = a._tag === "git" && a.commit !== undefined ? [{ repo: a.repo, commit: a.commit, branches: /^[0-9a-f]{40}$/i.test(a.ref) ? [] : [a.ref] }] : [];
   const rebuilt = texts.flatMap((t): RecordedAt[] => {
