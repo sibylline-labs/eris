@@ -138,7 +138,7 @@ async function runStatus(ROWS: LoopRows, args: string[], ctx: VerbContext, defau
 async function runReap(ROWS: LoopRows, args: string[], ctx: VerbContext, defaults: LoopDefaults, deps: LoopDeps): Promise<number> {
   const a = readArgs(ROWS, "loop reap", args, ctx, { help: HELP.reap });
   if (a === null) return 0;
-  printLines(ctx, await reapLoops(runOf(ctx, defaults, deps), { dryRun: a.flags["--dry-run"], repos: a.flags["--repo"] }));
+  printLines(ctx, await reapLoops(runOf(ctx, defaults, deps), { dryRun: a.flags["--dry-run"], worktreesOnly: a.flags["--worktrees-only"], repos: a.flags["--repo"] }));
   return 0;
 }
 

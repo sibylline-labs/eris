@@ -1037,6 +1037,14 @@ A `WARN`, exit 0: `ERIS_YAKS_TOKEN` is set, and it wins over the token in
 `eris login` (or still has one after `eris logout`). Fix: unset
 `ERIS_YAKS_TOKEN` to use the file's token.
 
+### logout-not-revoked
+
+A `WARN`, exit 0: `eris logout` removed the token from `~/.eris/yaks.json` but
+could not confirm the endpoint revoked it. The line says why: no answer, a
+refusal, or an endpoint without the revoke route. Unless the revoke did land, the
+token stays valid. Fix: sign in again and run `eris tokens revoke <id>` (ids from
+`eris tokens ls`), or revoke it on the dashboard under Settings > API Tokens.
+
 ### login-org-differs
 
 A `WARN`, exit 0. The token `eris login` just wrote is for a different org
@@ -2732,6 +2740,40 @@ newer eris wrote it. Nothing was migrated. Exit status 3. Fix: upgrade eris
 store mints a new machine id, and the hub starts a new machine's cursor at the
 head, so events the old store had not acked are not pushed again.
 
+### bus-store-unwritable
+
+`eris bus run` could not write a pushed event to `bus.sqlite`. An event is acked
+only once it is stored, so none arrive until the store takes one. The daemon stays
+up and tries again, waiting longer each time up to 30 s, and goes back to normal on
+its own once a write lands. `eris bus status` shows the code and since when, the
+other bus verbs warn, and `bus.log` has a `bus.store_failed {seq, error, code}`
+line per try. Not a failure block: those commands keep their exit status. Fix, by
+code:
+
+| Code | Fix |
+|---|---|
+| `SQLITE_FULL` | Free disk space on the volume that holds `bus.sqlite` |
+| `SQLITE_READONLY`, `SQLITE_CANTOPEN`, `SQLITE_PERM` | Make `bus.sqlite` and its directory yours to write (`ls -l ~/.eris/bus.sqlite*`) |
+| `SQLITE_BUSY`, `SQLITE_LOCKED` | Close whatever else has the file open (`lsof ~/.eris/bus.sqlite`) |
+| `SQLITE_CORRUPT`, `SQLITE_NOTADB` | Stop the daemon (`kill <pid>`, the `pid` in `eris bus status`) and wait for it to exit, move `bus.sqlite`, `bus.sqlite-wal` and `bus.sqlite-shm` aside together, then run `eris bus run --detach` |
+| anything else (`SQLITE_IOERR`, …) | Check the disk and the permissions |
+
+A fresh store is a new machine to the hub, whose cursor starts at the head, so
+events the old store had not acked are not pushed again. Never move the files while
+a daemon runs: it still holds them open.
+
+### bus-machine-duplicate
+
+Another machine connects to the bus with this machine's id, usually because one was
+restored from a backup of the other or cloned from its disk. The hub keeps one
+socket per machine id, so each daemon replaces the other's and both miss events.
+The daemon reports it after three replacements within a minute, then waits longer
+between reconnects, up to 30 s. `eris bus status` shows it with since when, the
+other bus verbs warn, and `bus.log` has one `bus.hub_contested` line. Not a failure
+block. Fix: on one of the two machines, the copy by preference, run
+`eris bus run --new-machine-id --detach`. See
+[Two machines, one id](BUS.md#two-machines-one-id).
+
 ### bus-hub-refused
 
 The gateway refused `eris bus run`'s hub upgrade with a 401 or 403 (the
@@ -2868,7 +2910,7 @@ Fix: Run `eris demeter <command> --help` and pass the arguments it names.
 
 ### demeter-version-conflict
 
-`eris demeter triggers update` was refused with HTTP 412: someone else saved the record after eris read it. Nothing was changed. Exit 3.
+`eris demeter triggers update` or `connectors update` was refused with HTTP 412: someone else saved the record after eris read it. Nothing was changed. Exit 3.
 
 Fix: Run the same command again. It reads the record as it is now and prints the change against that.
 
@@ -2978,7 +3020,7 @@ was opened, or request again. See [MANDATE.md](MANDATE.md#request).
 
 ### mandate-contract-mismatch
 
-`eris mandate use`, `request`, `mint`, `revoke` or `inspect`: the Mandate API answered with an unexpected HTTP status or a
+`eris mandate use`, `request`, `mint`, `revoke`, `inspect` or `list`: the Mandate API answered with an unexpected HTTP status or a
 body `mandate-contract/v1` does not describe, or with a body that carried a mandate
 bearer (a handle or claim token) it was not built to return; nothing is printed.
 Exit status 3. Fix: update eris (`eris update`); if it persists, the service and this
@@ -3000,7 +3042,7 @@ before anything is sent. Exit status 3. Fix: run `eris mandate revoke
 
 ### mandate-rate-limited
 
-`eris mandate use`, `request`, `mint`, `revoke` or `inspect`: the gateway rate-limited the call (HTTP 429). These verbs never retry,
+`eris mandate use`, `request`, `mint`, `revoke`, `inspect` or `list`: the gateway rate-limited the call (HTTP 429). These verbs never retry,
 so no second use can be spent. Exit
 status 3. Fix: wait for the `Retry-After` window named in the error and re-run.
 See [MANDATE.md](MANDATE.md).
@@ -3061,7 +3103,7 @@ Fix: request scopes the service mints, for example
 
 ### mandate-store-forbidden
 
-`eris mandate use`, `request`, `mint`, `revoke` or `inspect`: the gateway refused the login token (402 or 403).
+`eris mandate use`, `request`, `mint`, `revoke`, `inspect` or `list`: the gateway refused the login token (402 or 403).
 The message names the gateway's code: the org is not entitled to `mandate` (`entitlement_lapsed`),
 the product is not enabled for it (`feature_disabled`), the member has no seat (`no_seat`), or the
 token lacks `mandate:write` (`scope_denied`). Nothing was spent or printed. Exit status 3. Fix: sign
@@ -3069,7 +3111,7 @@ in with an entitled org (`eris login`) or use a token carrying `mandate:write`. 
 
 ### mandate-store-unreachable
 
-`eris mandate use`, `request`, `mint`, `revoke` or `inspect`: the gateway could not be reached (timeout, network failure,
+`eris mandate use`, `request`, `mint`, `revoke`, `inspect` or `list`: the gateway could not be reached (timeout, network failure,
 or 5xx other than `503 mandate_unavailable`, such as `flags_unavailable`). Exit status 3.
 Fix: re-run once the gateway answers; note a timed-out call may already have spent one use
 on the chain. See [MANDATE.md](MANDATE.md).
@@ -3367,3 +3409,23 @@ than overwriting your settings. Fix or remove `~/.eris/advisor.json` and re-run 
 `eris advisor setup` or `eris advisor uninstall` could not safely read or update a harness configuration file
 (for example malformed JSON in `~/.claude.json`, `~/.config/opencode/opencode.json`, or `~/.cursor/mcp.json`).
 Nothing in the broken file was overwritten. Fix the file and re-run. Exit `1`.
+
+### settings-unknown-verb
+
+`eris settings` was given a command it does not have. The `fix:` line lists the commands; today that is `notifications`.
+
+### settings-flag-invalid
+
+A channel flag (`--push`, `--slack` or `--email`) was given a value other than `on` or `off`. Nothing was sent. Pass `on` or `off`.
+
+### settings-unreachable
+
+`eris settings notifications` could not reach the gateway within 30 seconds, or the connection failed. Nothing changed on the server that eris can see; check the URL `eris login` wrote and your connection, then run it again.
+
+### settings-refused
+
+The gateway answered with a refusal. A 401 means the login was rejected: run `eris login`. A 403 means the bearer is not a member's own: a service token cannot read or change a member's notifications, so sign in as a member. A 400 means the request named no channel or an unknown one. Any other status carries the gateway's own detail.
+
+### settings-bad-response
+
+The answer was not the member's notification preferences (a proxy page, an outage, a different service), or a success status with the wrong body. Nothing in it is trusted or printed. Check the URL points at the gateway eris login wrote.

@@ -39,6 +39,9 @@ let server: ReturnType<typeof Bun.serve>;
 let start: Handler;
 let polls: Handler[];
 const requests: { path: string; contentType: string; body: Record<string, string>; auth: string | null }[] = [];
+/** What `DELETE /v1/org/tokens/self` answers, and each request that reached it: method, url tail, raw body, bearer. */
+let revoke: () => Response;
+const revokes: { method: string; target: string; body: string; auth: string | null }[] = [];
 
 beforeAll(() => {
   mkdirSync(join(REPO, ".scratch"), { recursive: true });
@@ -50,6 +53,10 @@ beforeAll(() => {
       const path = new URL(req.url).pathname;
       const contentType = req.headers.get("content-type") ?? "";
       const text = await req.text();
+      if (path === "/v1/org/tokens/self") {
+        revokes.push({ method: req.method, target: path + new URL(req.url).search, body: text, auth: req.headers.get("authorization") });
+        return revoke();
+      }
       const body: Record<string, string> = contentType.startsWith("application/json")
         ? (JSON.parse(text) as Record<string, string>)
         : Object.fromEntries(new URLSearchParams(text));
@@ -78,6 +85,8 @@ afterAll(() => {
 beforeEach(() => {
   home = realpathSync(mkdtempSync(join(sandbox, "home-")));
   requests.length = 0;
+  revokes.length = 0;
+  revoke = () => problem(404, "not_found", "no such endpoint");
   start = () => started();
   polls = [];
 });
@@ -292,6 +301,62 @@ describe("eris logout", () => {
 
     const again = await drive(runLogout, []);
     expect({ rc: again.rc, stdout: again.stdout }).toEqual({ rc: 0, stdout: "not logged in: no token in " + yaksJson() + "\n" });
+  });
+});
+
+describe("eris logout revokes the token it removes", () => {
+  const signedIn = (at: string) => {
+    mkdirSync(join(home, ".eris"), { recursive: true });
+    writeFileSync(yaksJson(), JSON.stringify({ url: at, token: TOKEN }), { mode: 0o600 });
+  };
+
+  it("sends the stored bearer to its own url and names no token, whatever the environment holds", async () => {
+    /** When logout resolves its bearer or url from the environment, ERIS_YAKS_TOKEN is revoked or the stored token goes to another host, and the logged-out token stays live: observed at the request the endpoint receives. */
+    signedIn(url());
+    revoke = () => Response.json({ tokenId: "tok_1" });
+    const r = await drive(runLogout, [], { env: { PATH: process.env.PATH, HOME: home, ERIS_YAKS_TOKEN: "env-token", ERIS_YAKS_URL: "http://127.0.0.1:1" } });
+    expect(r.rc).toBe(0);
+    expectNoSecret(r);
+    expect(revokes).toEqual([{ method: "DELETE", target: "/v1/org/tokens/self", body: "", auth: `Bearer ${TOKEN}` }]);
+    expect(r.stderr).toContain("the token was revoked");
+    expect(r.stderr).not.toContain("logout-not-revoked");
+    expect(JSON.parse(readFileSync(yaksJson(), "utf8"))).toEqual({ url: url() });
+  });
+
+  it("removes the token and warns that it stays valid when the revoke is not confirmed", async () => {
+    /** When an unconfirmed revoke blocks the local delete, an offline machine cannot sign out; when it is reported as a revoke, a live token is believed dead: observed at yaks.json and the warning. */
+    const html = (status: number) => () => new Response("<html>proxy</html>", { status, headers: { "content-type": "text/html" } });
+    const unconfirmed: [string, () => Response][] = [
+      ["404 not_found", () => problem(404, "not_found", "no such endpoint")],
+      ["403 scope_denied", () => problem(403, "scope_denied", "not this token")],
+      ["503 accounts_unavailable", () => problem(503, "accounts_unavailable", "try later")],
+      ["answered 401)", html(401)],
+      ["answered 200", html(200)],
+    ];
+    for (const [why, answer] of unconfirmed) {
+      signedIn(url());
+      revoke = answer;
+      const r = await drive(runLogout, []);
+      expectNoSecret(r);
+      expect({ why, rc: r.rc, file: JSON.parse(readFileSync(yaksJson(), "utf8")) }).toEqual({ why, rc: 0, file: { url: url() } });
+      expect(r.stderr).toContain("slug: logout-not-revoked");
+      expect(r.stderr).toContain(why);
+    }
+    signedIn("http://127.0.0.1:1");
+    const offline = await drive(runLogout, []);
+    expect({ rc: offline.rc, file: JSON.parse(readFileSync(yaksJson(), "utf8")) }).toEqual({ rc: 0, file: { url: "http://127.0.0.1:1" } });
+    expect(offline.stderr).toContain("slug: logout-not-revoked");
+  });
+
+  it("does not warn when the endpoint says the token was already dead", async () => {
+    /** When a refused dead token reads as a failed revoke, a user is sent to revoke a token that is gone: observed at stderr. */
+    for (const code of ["revoked", "invalid_token"]) {
+      signedIn(url());
+      revoke = () => problem(401, code, "no longer valid");
+      const r = await drive(runLogout, []);
+      expect({ code, rc: r.rc, warned: r.stderr.includes("logout-not-revoked") }).toEqual({ code, rc: 0, warned: false });
+      expect(JSON.parse(readFileSync(yaksJson(), "utf8"))).toEqual({ url: url() });
+    }
   });
 });
 

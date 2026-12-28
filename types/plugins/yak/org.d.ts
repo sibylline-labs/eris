@@ -41,7 +41,7 @@
  *     `url`, the path joined to the org's url, since the path alone is not an address.
  *   - One request, bounded by `ORG_TIMEOUT_MS` over the whole exchange. `connect-linear` is a
  *     sequence of such requests whose wait ends at the link's expiry, never later than `MAX_WAIT_MS`.
- *   - The link the server minted is opened only when it is an http(s) url, and is printed on
+ *   - The link the server minted is opened only when it is a validated https (or loopback http) url, and is printed on
  *     stderr alone (stdout is the payload).
  */
 import { type VerbContext } from "../../src/cli/gateway";
@@ -103,9 +103,10 @@ export declare function request<S extends Schema.Top>(method: "GET" | "POST" | "
     body?: unknown;
     action?: Action;
     refuse?: (status: number, code: string | undefined, target: string, retryAfter: string | null) => Failure | null;
+    rejectEcho?: (value: S["Type"]) => readonly string[];
 }): Promise<Outcome<S["Type"]>>;
 export declare function fail(ctx: VerbContext, failure: Failure): number;
-/** A server string for a terminal: control characters (escapes, newlines) become `?`. */
+/** A server string for a terminal: control and invisible Unicode format characters (escapes, newlines, bidi overrides) become `?`. */
 export declare const plain: (text: string) => string;
 export declare function runOrg(args: string[], ctx: VerbContext, deps?: OrgDeps): Promise<number>;
 export {};

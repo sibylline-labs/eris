@@ -48,3 +48,5 @@ export type TargetChanges = {
 export declare function targetChanges(artifact: Uint8Array): TargetChanges | null;
 /** The kinds a passing `gate` receipt owes by its artifact's bytes: a `screenshot` for a `define-future` over a non-empty delta. */
 export declare function owedBy(gate: string, artifact: Uint8Array): EvidenceKind[];
+/** The stderr warning printed when a receipt owes artifact-derived evidence it does not carry. */
+export declare function owedWarning(gate: string, lacking: ReadonlyArray<EvidenceKind>): string;

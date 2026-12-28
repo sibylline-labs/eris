@@ -5,8 +5,8 @@
  * the agent and lane across the session's later plain binds (a Claude Code hook binds every prompt,
  * OpenCode every turn), which inherit every identity field they omit.
  *
- * The session is `--channel-session`, else `ERIS_SESSION_ID` (runtime `sdk`), else
- * `OPENCODE_SESSION_ID` (runtime `opencode`), else `CLAUDE_CODE_SESSION_ID` (runtime `claude-code`);
+ * The session is `--channel-session`, else `ERIS_SESSION_ID` (runtime `sdk`), else the session of the runtime
+ * this runs in (`runtimeSession`, as `eris bus subscribe` finds it): `CLAUDE_CODE_SESSION_ID` or `OPENCODE_SESSION_ID`;
  * `--runtime` overrides the runtime (`claude-code` for `--channel-session`, as `eris bus bind`).
  *
  * Invariants:

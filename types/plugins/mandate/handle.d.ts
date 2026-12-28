@@ -58,3 +58,5 @@ export declare function containsMandateHandle(text: string, mandateHandle: Redac
  * here so no caller needs a second `Redacted.value` unwrap (`mandate-handle-confined`).
  */
 export declare function containsBearer(text: string, bearers: ReadonlyArray<Redacted.Redacted<string>>): boolean;
+/** Whether a text holds anything shaped like a handle or claim token, for a reply read with no bearer to compare against. */
+export declare const containsBearerShape: (text: string) => boolean;

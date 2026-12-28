@@ -47,6 +47,8 @@ src/                    # The TS program the shim and the bin run
                         #   skill-kind contract check, exported from the SDK)
 ts/lib/eris-fail.ts     # the ERROR/slug/fix/docs failure block, and the WARN lines
 plugins/index.ts        # the plugins this build compiles in, composed by src/main.ts (docs/dev/PLUGINS.md)
+plugins/settings/       # `eris settings notifications` (docs/SETTINGS.md): index.ts (manifest), settings.ts (the GET and PUT of
+                        #   /v1/doorbell/preferences on the login bearer), contract.ts (the wire shapes)
 plugins/advisor/        # `eris advisor ask|mcp|status|set|on|off|setup|uninstall` (docs/ADVISOR.md, plugins/advisor/README.md):
                         #   zero-Eris-auth cross-harness advisor — index.ts (manifest), advisor.ts (handlers), backends.ts
                         #   (HTTP via HeraHttp + local CLI subscriptions), config.ts (~/.eris/advisor.json), mcp.ts (stdio MCP server),
@@ -97,7 +99,8 @@ plugins/bus/            # `eris bus`: bus.ts (the group), verb-<name>.ts (one pe
                         #   (the gateway socket), store.ts (bus.sqlite), local-wire.ts (the bus.sock protocol), singleton.ts (one daemon per org),
                         #   session-sync.ts (a session's hub mirror and its handoff between machines), direct.ts (a lease with no daemon) (docs/BUS.md)
 plugins/demeter/        # `eris demeter`: demeter.ts (the verbs), call.ts (the shape each verb takes), connectors.ts (`demeter connectors`),
-                        #   trigger-edit.ts (`triggers update`, in place), edit.ts (the change an edit states before it sends), secret.ts (a connector's secret, from stdin or a hidden prompt), contract.ts,
+                        #   connector-args.ts (what create and update share), connector-edit.ts and trigger-edit.ts (`update`, in place), edit.ts (the
+                        #   change an edit states before it sends), secret.ts (a connector's secret, from stdin or a hidden prompt), contract.ts,
                         #   gateway.ts, labels.ts (label names to ids), opencode.ts (attach) (docs/DEMETER.md)
 plugins/workbench/      # `eris workbench setup|status|uninstall|doctor` (docs/WORKBENCH.md): workbench.ts (the verbs),
                         #   worker.ts (the Linear coding worker's CLI and settings file)

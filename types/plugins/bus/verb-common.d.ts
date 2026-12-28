@@ -24,6 +24,10 @@ export declare function warnHub(reply: {
     readonly stale_ms?: number;
     readonly hub_terminal?: "refused" | "unsubscribed";
 }, stderr: VerbContext["stderr"]): void;
+/** The `docs/ERRORS.md` heading for a store that refuses events. */
+export declare const STORE_FAULT_SLUG = "bus-store-unwritable";
+/** What an operator does about a store that refuses events with `code`; the daemon retries on its own. */
+export declare function storeFaultFix(code: string, db: string): string;
 /** A PID or an event id as typed: a positive integer below 10^15 (inside the safe-integer range). */
 export declare const PositiveIntArg: (expected: string) => Schema.String;
 export declare const SessionArg: Schema.optionalKey<Schema.String>;
@@ -39,6 +43,15 @@ export declare function sessionFlags(flags: Readonly<Record<string, string | und
     session?: string;
     sessionKey?: string;
 };
+/**
+ * The session of the runtime this process runs in, or null. A shell can hold the id of a runtime it is not in (one
+ * started from the other, or a host that resumed it), so `CLAUDECODE`, then `OPENCODE=1`, decides, and an id alone
+ * decides only when it is the only one. `register` and the session verbs both ask here, so neither takes a leaked id.
+ */
+export declare function runtimeSession(env: Readonly<Record<string, string | undefined>>): {
+    readonly session: string;
+    readonly runtime: "claude-code" | "opencode";
+} | null;
 /** Which session a request names: the ancestry (or `--session`'s PID) and, for a keyed session, its key. */
 export declare function sessionTarget(args: {
     readonly session?: string;
