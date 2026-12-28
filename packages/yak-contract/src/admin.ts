@@ -12,16 +12,30 @@
  *    keeps its stored value; `null` clears a nullable id. The server merges the
  *    patch over the stored config and refuses (422) a merge without a team, so
  *    an org's first patch carries `team_id`.
+ *  - A map or an object in a patch replaces the stored one whole, so a client
+ *    that changes one entry sends the others too.
  *  - Every id is a Linear id, a UUID. No field holds a secret.
  */
 
 import * as Schema from "effect/Schema";
+import { YakVerb } from "./v2";
 
 /** The keys an open object does not name: kept, where a plain `Schema.Struct` drops them. */
 const Unnamed = Schema.Record(Schema.String, Schema.Unknown);
 
 /** A Linear id: they are UUIDs. */
 export const LinearId = Schema.String.check(Schema.isPattern(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i, { expected: "a UUID" }));
+
+/** A cap or a window: a whole number above zero. Its ceiling is the org's plan, which the server checks. */
+const Count = Schema.Int.check(Schema.isGreaterThan(0));
+
+/** Where an org files the reports other orgs send it. `null` for the project or state is the team's default. */
+export const YakVendorDestination = Schema.Struct({
+  team_id: LinearId,
+  project_id: Schema.NullOr(LinearId),
+  state_id: Schema.NullOr(LinearId),
+});
+export type YakVendorDestination = typeof YakVendorDestination.Type;
 
 /** The keys of an org's yak config a client sets. */
 export const YakConfigPatch = Schema.Struct({
@@ -31,11 +45,18 @@ export const YakConfigPatch = Schema.Struct({
   label_ids: Schema.optionalKey(Schema.Array(LinearId)),
   auto_route_projects: Schema.optionalKey(Schema.Boolean),
   component_label_group_id: Schema.optionalKey(Schema.NullOr(LinearId)),
+  verb_label_ids: Schema.optionalKey(Schema.Record(YakVerb, Schema.optionalKey(LinearId))),
+  new_issue_cap: Schema.optionalKey(Count),
+  new_issue_window_minutes: Schema.optionalKey(Count),
+  comments_per_cluster_cap: Schema.optionalKey(Count),
+  fatal_urgent: Schema.optionalKey(Schema.Boolean),
+  vendor_destination: Schema.optionalKey(Schema.NullOr(YakVendorDestination)),
 });
 export type YakConfigPatch = typeof YakConfigPatch.Type;
 
-/** An org's stored yak config: where its yaks are filed. Fields past these
- *  (caps, per-verb and per-component label maps) pass through. */
+/** An org's stored yak config: where its yaks are filed, and how many. Fields
+ *  past these pass through. Every optional key is absent from a server that
+ *  predates it. */
 export const YakConfig = Schema.StructWithRest(Schema.Struct({
   team_id: Schema.String,
   project_id: Schema.NullOr(Schema.String),
@@ -45,6 +66,17 @@ export const YakConfig = Schema.StructWithRest(Schema.Struct({
   auto_route_projects: Schema.optionalKey(Schema.Boolean),
   /** The Linear label group whose one child may be put on a founding yak; null applies none. Absent from a server that predates it. */
   component_label_group_id: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  /** The label each verb's yaks carry; a verb with none is absent. */
+  verb_label_ids: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+  /** The most new issues filed per window. */
+  new_issue_cap: Schema.optionalKey(Schema.Number),
+  new_issue_window_minutes: Schema.optionalKey(Schema.Number),
+  /** The most comments added to one cluster's issue. */
+  comments_per_cluster_cap: Schema.optionalKey(Schema.Number),
+  /** Whether a fatal yak's issue is filed as urgent. */
+  fatal_urgent: Schema.optionalKey(Schema.Boolean),
+  /** Where other orgs' reports are filed; null files them with the org's own yaks. */
+  vendor_destination: Schema.optionalKey(Schema.NullOr(Schema.StructWithRest(Schema.Struct({ team_id: Schema.String, project_id: Schema.NullOr(Schema.String), state_id: Schema.NullOr(Schema.String) }), [Unnamed]))),
 }), [Unnamed]);
 export type YakConfig = typeof YakConfig.Type;
 

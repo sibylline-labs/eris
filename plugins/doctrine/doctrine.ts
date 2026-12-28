@@ -72,7 +72,7 @@ posture, the active one marked '*'. With --cite: print the active posture's
 citation '<Display name> (<slug>@<policy-hash>)'. JSON: { active, policy_hash,
 citation, postures: [{ slug, name, line, section, policy, policy_sha256,
 policy_hash, citation }] }. Any problem prints '<file>:<line>: <message>' lines
-on stderr and exits 3 with nothing on stdout.
+on stderr and exits 3 with no payload on stdout.
 `;
 
 const SCHEMA_USAGE = `Usage: eris doctrine schema

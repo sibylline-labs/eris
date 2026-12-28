@@ -5,7 +5,7 @@
  *
  * Invariants:
  *  - the body is refused before anything is sent: blank, over `HAND_BACK_MAX` characters, or holding a
- *    secret a vendored gitleaks rule matches (`loop-secret-detected`, the same scan `gate record` runs);
+ *    secret the outbound scan matches (`loop-secret-detected`, the same scan `gate record` runs);
  *  - a release that answered (released or not) drops the ledger entry while it still names the claim,
  *    in whichever ledger directory holds it;
  *    a stale claim (`superseded`, `not_claimed`) or a failed release falls back to the comment;

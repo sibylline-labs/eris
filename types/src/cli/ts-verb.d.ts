@@ -6,7 +6,8 @@
  *   2. help as JSON: under the json format, a help request, a bare group or
  *      the bare program prints the path's help document from the rows, before
  *      the allow-list, so a verb with no JSON rendering still describes itself
- *   3. the machine-surface allow-list
+ *   3. the machine-surface allow-list, which an unknown command word skips: its
+ *      group's dispatcher (or the router's) refuses it as unknown
  *   4. the entitlement lock, for a plugin group whose product is not bought
  *   5. the verb, with the flag stripped
  *

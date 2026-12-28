@@ -17,8 +17,9 @@
  *   socrates-graduation-pending     a project whose work is all done that still has open Epics or missing captures
  *
  * Invariants:
- *  - capture is judged on comments in order: a submitted candidate settles it, then the last
- *    nothing-to-capture at or after the last launch, then the launch's grace;
+ *  - capture is judged on comments in order: a submitted candidate settles it, then an unmatched
+ *    nothing-to-capture at or after the launch — or within `grace_minutes` before a `## Close-out`
+ *    comment carrying the launch — then the launch's grace;
  *  - an Epic is in scope when its project id or name matches a project in the snapshot, or always when
  *    the snapshot names no project.
  */
@@ -30,6 +31,7 @@ const NON_SHIPPING_LABELS = new Set(["epic", "harmonize", "load-bearing decision
 const REVIEW_LABELS = new Set([...NON_SHIPPING_LABELS].filter((l) => l !== "epic"));
 const SUBMITTED_RE = /\bcand_[0-9A-Z]{20,}\b|(?:already\s+)?submitted:\s*cand_/i;
 const LAUNCH_RE = /socrates-capture:\s*(?:launched|spawned)/i;
+const CLOSEOUT_RE = /^## Close-out\b/m;
 const NOTHING_RE = /\bnothing to capture\b/i;
 const OWNED_ELSEWHERE_RE = /\b(?:owning_layer|owned-elsewhere)\b/i;
 const CODE_TEST_DOC_RE = /(?:\b(?:tests?|src|docs)\/|\.test\.)/i;
@@ -83,7 +85,8 @@ function capture(issues: readonly TpmIssue[], enrolled: ReadonlySet<string>, now
     if (cited.has(i.key)) continue;
     const comments = [...i.comments].sort((a, b) => ms(a.created_at) - ms(b.created_at));
     let launchAt: number | null = null;
-    let lastNothing: { at: number; body: string } | null = null;
+    let pendingNothing: { at: number; body: string } | null = null;
+    let lastSettlingNothing: { at: number; body: string } | null = null;
     let skipped: string | null = null;
     let submitted = false;
     for (const c of comments) {
@@ -91,14 +94,44 @@ function capture(issues: readonly TpmIssue[], enrolled: ReadonlySet<string>, now
         submitted = true;
         break;
       }
-      if (LAUNCH_RE.test(c.body)) launchAt = ms(c.created_at);
-      if (NOTHING_RE.test(c.body)) lastNothing = { at: ms(c.created_at), body: c.body };
+      const at = ms(c.created_at);
+      if (LAUNCH_RE.test(c.body)) {
+        // Post-merge close-out posts its `## Close-out` row after spawning capture and running later
+        // steps, so a fast session's unmatched `nothing to capture` can land just before it.
+        if (CLOSEOUT_RE.test(c.body) && pendingNothing !== null && at - pendingNothing.at <= grace) {
+          launchAt = null;
+          lastSettlingNothing = pendingNothing;
+          pendingNothing = null;
+        } else {
+          launchAt = at;
+          pendingNothing = null;
+          lastSettlingNothing = null;
+        }
+      }
+      if (NOTHING_RE.test(c.body)) {
+        if (launchAt !== null) {
+          launchAt = null;
+          lastSettlingNothing = { at, body: c.body };
+          pendingNothing = null;
+        } else {
+          pendingNothing = { at, body: c.body };
+          lastSettlingNothing = { at, body: c.body };
+        }
+      }
       const row = SKIPPED_ROW_RE.exec(c.body);
       if (row !== null) skipped = `${(row[1] as string).trim()}: ${(row[2] as string).trim().slice(0, 120)}`;
     }
     if (submitted) continue;
-    if (lastNothing !== null && (launchAt === null || lastNothing.at >= launchAt)) {
-      if (OWNED_ELSEWHERE_RE.test(lastNothing.body) && CODE_TEST_DOC_RE.test(lastNothing.body) && !PRD_ID_RE.test(lastNothing.body)) {
+    if (launchAt !== null) {
+      if (nowMs - launchAt > grace) {
+        perIssue.push(
+          found("socrates-capture-silent", i.key, `socrates-capture launched ${new Date(launchAt).toISOString()} (${age(nowMs - launchAt)} ago) with no capture result comment`, `inspect the launched capture session or run socrates-capture for ${i.key}`, i.url),
+        );
+      }
+      continue;
+    }
+    if (lastSettlingNothing !== null) {
+      if (OWNED_ELSEWHERE_RE.test(lastSettlingNothing.body) && CODE_TEST_DOC_RE.test(lastSettlingNothing.body) && !PRD_ID_RE.test(lastSettlingNothing.body)) {
         perIssue.push(
           found(
             "socrates-capture-suspect",
@@ -107,14 +140,6 @@ function capture(issues: readonly TpmIssue[], enrolled: ReadonlySet<string>, now
             `spot-check ${i.key} PR decisions and re-run socrates-capture under updated owning_layer guidance if real decisions were dropped`,
             i.url,
           ),
-        );
-      }
-      continue;
-    }
-    if (launchAt !== null) {
-      if (nowMs - launchAt > grace) {
-        perIssue.push(
-          found("socrates-capture-silent", i.key, `socrates-capture launched ${new Date(launchAt).toISOString()} (${age(nowMs - launchAt)} ago) with no capture result comment`, `inspect the launched capture session or run socrates-capture for ${i.key}`, i.url),
         );
       }
       continue;

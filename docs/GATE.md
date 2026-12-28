@@ -44,12 +44,16 @@ file, and appends one `gate-receipt@v2` record. stdout is the new comment's id, 
   pushed (`gate-artifact-uncommitted` otherwise). Any other file is recorded by absolute path.
 - A PASS or AMENDED receipt carries a gzip copy of the artifact (up to 48 KiB encoded) that `check`
   re-hashes once the file itself is gone. No copy is carried when the bytes are not UTF-8 text or the
-  secret scan matches; a `WARN` names why.
+  secret scan matches; a `WARN` names why. A `final-gates.diff` too large to carry, or withheld by the
+  secret scan, is bound to git instead: the receipt carries a `diff-rebuild: repo=… base=… head=…`
+  evidence line (no diff bytes) and `check` re-derives the diff from it.
 - Evidence: `--evidence <text>` (repeatable), `--log`, `--test-run`, `--e2e` (text files up to 16 KiB,
   carried inline with their sha256), `--review-report <file>` (a `review-report@1` file: YAML
   frontmatter with no `verdict` key plus prose body, strictly validated before anything is sent,
   stored with its canonical sha256, and rendered with a findings summary and prose preview),
   `--screenshot`, `--video` (up to 25 MiB, uploaded; `check` re-reads the stored asset's digest).
+  Everything carried inline, `--authorized` and `--reason` pass the secret scan first: a match refuses the record
+  ([`gate-secret-detected`](ERRORS.md#gate-secret-detected), exit 2) and names the rule, never the text.
 - `--artifact <path>` is required for a plain `record`. With `--review-report`, `--artifact` defaults to the first report file, `--actor` is refused ([`gate-actor-override`](ERRORS.md#gate-actor-override), exit 3, before any network call: the recording actor is bound to the runtime session or local user), and `--verdict` may be
   omitted: `record` derives `PASS` or `BLOCKING` from the report's findings, reviewer independence,
   actor binding, and refutation endorsements across the issue's prior receipts. Inside an active
@@ -76,9 +80,29 @@ file, and appends one `gate-receipt@v2` record. stdout is the new comment's id, 
   fresh context, and matching recording actor). A `--authorized` flag beside `--mandate` is stored
   as context only; `--authorized` without `--mandate` ignores `ERIS_MANDATE`. Clean or non-report
   records never spend an ambient `ERIS_MANDATE`.
+- `--mandate <handle>` on any other passing record covers the human acceptance the record makes. Each
+  record makes at most one, and one that makes none is refused before anything is sent
+  (`mandate-act-unsupported`):
+
+  | Record | Scope the use must cover |
+  |---|---|
+  | `door-signoff` with exactly one `--evidence 'door: <door>'` | `door:signoff?door=<door>` |
+  | `remediate`, `surface-widen` or `bleed-reducing` | `door:signoff?door=<gate>` |
+  | `--review-report` with `--evidence 'door: review-stale:<gate>'` | `door:signoff?door=review-stale:<gate>` |
+  | any other record with `--impact <class>` and no `--review-report` | `gate:lower_impact?impact=<class>` |
+
+  A record `gate check` would ignore is refused the same way: an `AMENDED` `remediate`, a `door-signoff`
+  naming a door from another row of this table, `--impact U3` (nothing is above it), or a
+  `--review-report` with open blocking or major findings or not recorded by its own independent reviewer.
+  `surface-widen` also needs a committed artifact (`gate-artifact-uncommitted`).
+
+  Every scope also carries `work_ref=linear:<KEY>`. `door:signoff` needs a direct passkey root;
+  `gate:lower_impact` may be delegated, on a handle whose scope names exactly that class. No
+  `--authorized` is needed beside it, and a `gate:lower_impact` mandate also waives a computed impact
+  floor. `ERIS_MANDATE` is never read for these: pass the handle in `--mandate`.
 - `--rubric <name@version>` (repeatable) records each rubric the artifact was judged against.
-- `--impact U0|U1|U2|U3` proposes the issue's user-impact class; `--authorized <grant>` is the only
-  way a later receipt may lower a U2 or U3 class.
+- `--impact U0|U1|U2|U3` proposes the issue's user-impact class. A later receipt lowers a U2 or U3
+  class only with `--authorized <grant>` or a `gate:lower_impact` mandate.
 - A write the store rate-limits is retried a bounded number of times under the same comment id,
   which the store dedupes on.
 
@@ -474,8 +498,8 @@ once per head, since each run bills:
 | What the comments say for the head | What it does |
 |---|---|
 | a completed review of this head | records it, posting nothing |
-| a `@linear review` comment newer than every Linear Review comment | waits for it, posting nothing |
-| no review, or only a review of an older head | posts `@linear review` (an open PR only), then waits |
+| a `@linear review` comment newer than every Linear Review comment (and not older than the head commit) | waits for it, posting nothing |
+| no review, or only a review of an older head (an older head's run still reading active included) | posts `@linear review` (an open PR only), then waits |
 | the latest review stopped (`review-stopped.svg`) | `gate-linear-review-stopped`, exit 3 |
 | the workspace is out of review credits | `gate-linear-review-credits`, exit 3 |
 | anything it cannot read (bad review metadata, a count that disagrees, a new format) | `gate-linear-review-unknown`, exit 3 |
@@ -818,6 +842,10 @@ in place of this build's gate plugin:
   with the built-in `record`, `skip`, `check` or `ci` is refused by `gateRows`), with
   `recordGateReceipt`, `listGateReceipts`, `gateHumanSignoff`, `judgeGateMonotone`, `readGateLadder`,
   `gateHandler`, `surfaceHandler`, `linearReviewHandler`, `parityHandler`, and `GateFailure` exported
-  from `eris/sdk` and pure evaluators exported from `eris/gates-contract`.
+  from `eris/sdk` and pure evaluators exported from `eris/gates-contract`. `remediate` is not a default,
+  since its rounds launch on the build's own loop defaults: compose it with the row
+  `GATE_SUBCOMMAND_ROWS["gate remediate"]` and `remediateHandler(defaults, launch, {}, { runtimes })`, where
+  `launch` (`LaunchRound`) starts the round and answers its session, typically through
+  `launchLoopSession`, and `runtimes` names the runtimes the build can launch.
 
 `loopPlugin` and `freshTree` compose the loop verbs the same way, and `examples/distribution` composes all three.

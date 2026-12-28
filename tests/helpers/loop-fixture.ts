@@ -52,6 +52,10 @@ export interface HeldClaim {
 export interface Issue {
   state: { name: string; type: string };
   parent?: string;
+  /** The id of the project the issue is in. */
+  project?: string;
+  /** The URLs attached to the issue, as the tracker links its pull requests. */
+  links?: string[];
 }
 
 export interface Seen {
@@ -525,7 +529,17 @@ export function stopServer(): void {
 const issueNode = (w: LoopWorld, key: string) => {
   const i = w.issues.get(key)!;
   const parent = i.parent !== undefined ? { identifier: i.parent, state: w.issues.get(i.parent)?.state ?? { name: "Todo", type: "unstarted" } } : null;
-  return { identifier: key, state: i.state, parent };
+  const attachments = { nodes: (i.links ?? []).map((url) => ({ url })), pageInfo: { hasNextPage: false, endCursor: null } };
+  return { identifier: key, state: i.state, parent, project: i.project !== undefined ? { id: i.project, name: i.project } : null, attachments };
+};
+
+/** `GET /v1/linear/issues`: the filtered issues, one a page, so a reader that stops at the first page misses the rest. */
+const issueList = (w: LoopWorld, q: URLSearchParams): Response => {
+  const closed = q.getAll("exclude_state_type");
+  const keys = [...w.issues].filter(([, i]) => !closed.includes(i.state.type) && (q.has("project") ? i.project === q.get("project") : i.parent === q.get("parent"))).map(([k]) => k);
+  const at = q.has("after") ? keys.indexOf(q.get("after")!) + 1 : 0;
+  const key = keys[at];
+  return Response.json({ issues: { nodes: key === undefined ? [] : [issueNode(w, key)], pageInfo: { hasNextPage: at + 1 < keys.length, endCursor: key ?? null } }, contract_version: V1 });
 };
 
 async function answer(req: Request): Promise<Response> {
@@ -538,6 +552,7 @@ async function answer(req: Request): Promise<Response> {
   if (refused !== undefined) return refused();
   if (req.method === "GET" && url.pathname === "/v1/gates/policy") return Response.json({ contract: "gates-contract/v1.5", bundle: w.bundle, bundle_sha: w.liveSha });
   if (req.method === "GET" && url.pathname === "/v1/gates/settings") return Response.json({ contract: "gates-contract/v1.5", settings: SETTINGS, bundle_sha: w.liveSha });
+  if (req.method === "GET" && url.pathname === "/v1/linear/issues") return issueList(w, url.searchParams);
   const m = /^\/v1\/linear\/issues\/([A-Z]+-\d+)(?:\/(claim|release|comments|transition))?$/.exec(url.pathname);
   if (m === null) return problem(404, "not_found");
   const key = m[1]!;
@@ -612,3 +627,11 @@ export async function loop(
 }
 
 export const slugOf = (stderr: string): string | undefined => /^slug: (\S+)$/m.exec(stderr)?.[1];
+
+/** The one `Stop` hook the `--settings` of a claude command line carries; undefined when it names none. */
+export function wakeHookOf(argv: readonly string[]): { readonly command: string; readonly asyncRewake?: boolean; readonly timeout?: number } | undefined {
+  const at = argv.indexOf("--settings");
+  if (at === -1) return undefined;
+  const settings = JSON.parse(argv[at + 1]!) as { hooks?: { Stop?: Array<{ hooks: Array<{ command: string; asyncRewake?: boolean; timeout?: number }> }> } };
+  return settings.hooks?.Stop?.[0]?.hooks[0];
+}

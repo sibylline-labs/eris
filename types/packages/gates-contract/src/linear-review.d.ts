@@ -112,6 +112,8 @@ export declare function isLinearReviewTrigger(c: LinearReviewComment): boolean;
 export declare function classifyLinearReview(input: {
     readonly comments: ReadonlyArray<LinearReviewComment>;
     readonly headSha: string;
+    /** When the head commit was made: a request older than it asked for an earlier head, so it never waits on this one. */
+    readonly headCommittedAt?: string | undefined;
 }): LinearReviewState;
 /** The `{ pr, headSha }` a receipt names in its one `pr: <N> @ <sha>` evidence line, or null (none, or several that differ). */
 export declare function linearReviewHead(receipt: Pick<GateReceipt, "evidence">): {

@@ -6,11 +6,13 @@
  *   eris bus subscribe <subject|glob>... [--from-now] [--session] [--session-key]  stdout: <pid>\t<pattern> per pattern
  *   eris bus unwatch <subject|glob>... | --all [--session] [--session-key]  stdout: <pid>\t<pattern> (or <pid>\t--all\t<count>)
  *   eris bus ack <id|c<seq>>... [--session] [--session-key] [--channel-session]  stdout: each id (handled for that session only)
- *   eris bus pending [--session] [--session-key] [--channel-session [--new|--wakes]]  stdout: this session's unhandled events and channel messages
+ *   eris bus pending [--session] [--session-key] [--channel-session [--new|--wakes|--wait]]  stdout: this session's unhandled events and channel messages
  *   eris bus bind --channel-session <id> [--runtime] [--cwd] [--agent] [--repo] [--issue] [--lane] [--caller-session]  stdout: the session id
  *   eris bus register --agent <name> [--lane] [--channel-session] [--runtime] [--cwd]  stdout: the session id (from the env)
  *   eris bus pause|resume --channel-session <id>  stdout: <session>\t<state> (text or JSON)
  *   eris bus pull [<subject|glob>] [--since] [--limit] [--type] [--action]  stdout: recent hub events, read-only
+ *   eris bus machines                             stdout: the hub's machines, one TSV line each
+ *   eris bus recent [--limit]                     stdout: the newest events' headers, one TSV line each
  *   eris bus unsubscribe <machine> [--member <id>]  stdout: <machine>\tremoved|not_found\t<closed>
  *   eris bus lease --subscribe <patterns> [--publish <patterns>] [--caller <s>] [--ttl <n>]  stdout: the lease
  *   eris bus send --to <subject> [--kind] [--delivery] [--reply-to] [--id] [--active-within] [<body>]  stdout: <c_seq>\t<delivered>
@@ -44,11 +46,13 @@ Commands:
                           takes over from the running one without a gap
   status                  Show the running daemon: pid, version, uptime, hub
                           connection, sessions and their patterns
-  subscribe <subject|glob>... [--from-now] [--session <pid>] [--session-key <key>]
+  subscribe <subject|glob>... [--from-now | --backlog] [--session <pid>] [--session-key <key>]
                           Subscribe a session to subjects (linear:issue:ABC-1)
                           or globs ending in * (linear:issue:*); print
                           <pid><TAB><pattern> per pattern;
-                          --from-now skips the stored backlog
+                          --from-now skips the stored backlog (a glob does by
+                          default; --backlog replays it); warns when the Claude
+                          Code session has no channel flag
   unwatch <subject|glob>... | --all [--session <pid>] [--session-key <key>]
                           Remove subscribed patterns (or all with --all) from a
                           session; print <pid><TAB><pattern> per removed pattern
@@ -58,7 +62,7 @@ Commands:
                           pushed to it again, and stays pending for every
                           other session; c<seq> marks a channel message of the
                           bound session; print each id
-  pending [--session <pid>] [--session-key <key>] [--channel-session <id> [--new | --wakes]]
+  pending [--session <pid>] [--session-key <key>] [--channel-session <id> [--new | --wakes | --wait]]
                           Print this session's unhandled subscribed events and,
                           with --channel-session, its channel messages (a
                           hook's delivery path); reads only, but --new marks
@@ -67,6 +71,12 @@ Commands:
                           Print the newest events the hub holds for your org and
                           exit; needs no daemon or session, acks nothing, moves
                           no cursor
+  machines                List the machines subscribed to the hub (an org admin
+                          sees every member's, a member their own); print
+                          <machine><TAB>connected or offline<TAB><lag><TAB>
+                          <last seen><TAB><member>
+  recent [--limit <n>]    List the newest events' headers, newest first; print
+                          <seq><TAB><stored at><TAB><type><TAB><subject>
   unsubscribe <machine> [--member <id>]
                           Remove a machine's subscriber row from the hub and
                           close its sockets; print <machine><TAB>removed or
@@ -76,6 +86,9 @@ Commands:
                           Mint an obl_ sandbox lease scoped to those subjects
                           and print it once; a sandbox connects straight to the
                           gateway with it (ERIS_BUS_LEASE, ERIS_BUS_URL)
+  lease revoke <lease id>
+                          End a sandbox lease before it expires (its issuer or an
+                          org admin); print <lease id><TAB><sockets closed>
   send --to <subject> [--kind <kind>] [--delivery <delivery>] [--reply-to <token>] [--id <id>] [--active-within <dur>] [<body>]
                           Publish one message on the org's channel as yourself
                           (body from the argument or stdin; a credential in it
@@ -148,6 +161,10 @@ export async function runBus(args: string[], ctx: VerbContext): Promise<number> 
           return (await import("./verb-handoff")).runBusResume(g.rest, ctx);
         case "pull":
           return (await import("./verb-pull")).runBusPull(g.rest, ctx);
+        case "machines":
+          return (await import("./verb-reads")).runBusMachines(g.rest, ctx);
+        case "recent":
+          return (await import("./verb-reads")).runBusRecent(g.rest, ctx);
         case "unsubscribe":
           return (await import("./verb-unsubscribe")).runBusUnsubscribe(g.rest, ctx);
         case "lease":

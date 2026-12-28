@@ -33,6 +33,7 @@ describe("scan", () => {
     ["the contact domain outside the contact files", "docs/a.md", `mail security@${ORG}.group`, "private-org"],
     ["another host on the contact domain outside the contact files", "src/a.ts", `https://admin.${ORG}.group`, "private-org"],
     ["a host that only ends in the public endpoint's name", "src/a.ts", `https://evilapi.${ORG}.group`, "private-org"],
+    ["an unlisted host written with escaped dots in a regex literal", "src/a.ts", `/^https:\\/\\/admin\\.${ORG}\\.group$/`, "private-org"],
     ["a host that only ends in the public docs or MCP host name", "docs/a.md", `https://evildocs.${ORG}.group https://evilmcp.${ORG}.group`, "private-org"],
     ["a personal email", "README.md", `ask ${"dan" + "@"}corp.io`, "email"],
     ["a tracker label", "src/a.ts", `// fixed in ${"QR" + "X"}-1100`, "tracker-label"],
@@ -65,6 +66,7 @@ describe("scan", () => {
     ["the security address in SECURITY.md", "SECURITY.md", `Email security@${ORG}.group.`],
     ["the support address in CONTRIBUTING.md", "CONTRIBUTING.md", `Write to support@${ORG}.group.`],
     ["the hosted install steps and support address in the eris-yaks skill", "skills/eris-yaks/SKILL.md", `https://yak.${ORG}.group/install.md · support@${ORG}.group`],
+    ["a public host written with escaped dots in a regex literal", "src/a.ts", `/^https:\\/\\/dash\\.${ORG}\\.group\\//`],
     ["the public Yaks endpoint, eris's default URL, in source", "plugins/yak/yak-identity.ts", `"https://api.${ORG}.group"`],
     ["the public dash, a fix line's approval page, in source", "packages/gates-contract/src/client.ts", `"https://dash.${ORG}.group/gates/approve"`],
     ["the public docs site in docs", "docs/README.md", `https://docs.${ORG}.group/eris/`],
@@ -123,6 +125,39 @@ describe("the tree scan", () => {
       symlinkSync(join(outside, "leak.txt"), join(repo, "file-link"));
       const r = Bun.spawnSync(["bun", SCRIPT], { cwd: repo, env: { ...process.env, ...PINNED } });
       expect({ rc: r.exitCode, stdout: r.stdout.toString(), stderr: r.stderr.toString() }).toEqual({ rc: 0, stdout: "", stderr: "scrub-check: clean\n" });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("the history scan", () => {
+  it("reports a leak in a deleted file and in an old commit message, each at its own object", () => {
+    /** When the batched object read loses its place (a multi-byte character, a binary blob, a tree between two blobs), a leak that a later commit deleted passes the gate or is pinned on the wrong file — observed at the CLI's exit and output. */
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "scrub-history-")));
+    try {
+      const git = (...args: string[]) => {
+        const r = Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args], { cwd: dir });
+        if (r.exitCode !== 0) throw new Error(r.stderr.toString());
+        return r.stdout.toString().trim();
+      };
+      const leak = `${"gs" + "://"}bucket/x`;
+      mkdirSync(join(dir, "sub"));
+      writeFileSync(join(dir, "a.txt"), "naïve café — ✓\n");
+      writeFileSync(join(dir, "b.bin"), Buffer.from([0, 10, 255, 10]));
+      writeFileSync(join(dir, "sub", "leak.txt"), `é\n${leak}`);
+      writeFileSync(join(dir, "z.txt"), "");
+      git("init", "-q");
+      git("add", "-A");
+      git("commit", "-q", "-m", "init", "-m", `copied from ${leak}`);
+      const [blob, commit] = [git("rev-parse", "HEAD:sub/leak.txt"), git("rev-parse", "HEAD")];
+      git("rm", "-q", "sub/leak.txt");
+      git("commit", "-q", "-m", "remove it");
+      const r = Bun.spawnSync(["bun", SCRIPT, "--history"], { cwd: dir, env: { ...process.env, ...PINNED } });
+      expect({ rc: r.exitCode, stdout: r.stdout.toString() }).toEqual({
+        rc: 1,
+        stdout: `${blob!.slice(0, 10)}:sub/leak.txt:2: [bucket-path] ${leak}\ncommit ${commit!.slice(0, 10)}:3: [bucket-path] copied from ${leak}\n`,
+      });
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

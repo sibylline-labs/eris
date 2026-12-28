@@ -26,6 +26,9 @@ import { readVerbArgs, usageLine } from "./verbs";
 import type { VerbContext } from "../../src/cli/gateway";
 import { heraCtx } from "../../src/cli/gateway";
 import { ActiveWithinArg, activeWithinSeconds, invalid, publishChannel } from "./verb-publish";
+import { busTargetFor } from "./verb-common";
+import { probeDaemon } from "./singleton";
+import { warn } from "../../src/cli/gateway";
 
 const HELP = `Usage: ${usageLine("bus send")}
 
@@ -52,7 +55,10 @@ Flags:
 
 Prints <c_seq><TAB><delivered>: where the message sits in the org's channel
 stream, and how many live sessions took it. 0<TAB>0 (a repeat id, or no live
-session for the subject) also warns on stderr.
+session for the subject) also warns on stderr. A <delivered> above 0 means the hub took
+the message, not that a turn started: when this machine's daemon holds the --to session
+with no live push connection, a warning on stderr says the message waits for the session's
+next prompt or tool call.
 
 Exit status: 0 the hub took the message; 1 rate-limited (bus-send-rate-limited)
 or the gateway did not answer (bus-hub-unreachable); 2 the message was refused
@@ -71,6 +77,23 @@ const SendArgs = Schema.Struct({
   activeWithin: Schema.optionalKey(ActiveWithinArg),
   body: Schema.optionalKey(Schema.String),
 });
+
+/**
+ * `delivered` counts the hub taking the message for a live session, not a turn starting. When this
+ * machine's daemon (never started for this) holds a binding for `session` with no live push, say so:
+ * the message waits until the session's next prompt or tool call.
+ */
+const warnDeaf = (ctx: VerbContext, session: string) =>
+  fn("BusCli.sendWarnDeaf")(function* () {
+    const target = yield* busTargetFor(ctx).pipe(Effect.option);
+    if (target._tag === "None") return;
+    const probe = yield* probeDaemon(target.value.paths.socket);
+    if (probe.kind !== "running") return;
+    const binding = (probe.status.channel_sessions ?? []).find((c) => c.session === session);
+    if (binding !== undefined && binding.push_live === false) {
+      warn(`session ${session} has no live push connection on this machine: 'delivered' means the hub took the message, and it waits for the session's next prompt or tool call (a session without the eris-bus channel is not woken while idle)`, ctx.stderr);
+    }
+  })();
 
 export interface BusSendDeps {
   /** The body stdin would carry; tests inject it. */
@@ -99,7 +122,7 @@ export async function runBusSend(args: string[], ctx: VerbContext, deps: BusSend
         const text =
           args.body ?? (yield* Effect.try({ try: () => deps.stdin ?? readFileSync(0, "utf8"), catch: () => invalid("no body argument, and stdin could not be read") }));
         const kind = args.kind ?? "agent.nudge";
-        yield* publishChannel(ctx, hctx, {
+        const sent = yield* publishChannel(ctx, hctx, {
           to: args.to,
           kind,
           delivery: args.delivery ?? (kind === "duck.context" ? "context" : "queue"),
@@ -108,6 +131,7 @@ export async function runBusSend(args: string[], ctx: VerbContext, deps: BusSend
           id: args.id,
           activeWithinSeconds: args.activeWithin === undefined ? undefined : (activeWithinSeconds(args.activeWithin) ?? undefined),
         });
+        if (sent.delivered > 0 && args.to.startsWith("session:")) yield* warnDeaf(ctx, args.to.slice("session:".length));
       })(),
   });
   return verb.run(typed, heraCtx(ctx));

@@ -98,7 +98,7 @@ describe("classifyLinearReview", () => {
 
     for (const active of ["running", "in_progress", "in-progress", "pending", "queued"]) {
       expect(classifyLinearReview({ headSha: HEAD, comments: [comment(BOT, meta({ runState: active, headSha: HEAD, findings: [] }), 1)] }).state, active).toBe("in-progress");
-      expect(classifyLinearReview({ headSha: HEAD, comments: [comment(BOT, meta({ runState: active, headSha: OLD, findings: [] }), 1)] }).state, `${active}-old`).toBe("in-progress");
+      expect(classifyLinearReview({ headSha: HEAD, comments: [comment(BOT, meta({ runState: active, headSha: OLD, findings: [] }), 1)] }), `${active}-old`).toEqual({ state: "not-requested", staleHead: OLD });
     }
 
     for (const unrecognized of ["failed", "error", "cancelled", "canceled", "", "Completed"]) {
@@ -157,6 +157,16 @@ describe("classifyLinearReview", () => {
     expect(classifyLinearReview({ headSha: HEAD, comments: [stale, comment("dev", "@linear review", 5)] }).state).toBe("in-progress");
     expect(classifyLinearReview({ headSha: HEAD, comments: [comment("dev", "@linear review", 0), stale] }).state).toBe("not-requested");
     expect(classifyLinearReview({ headSha: HEAD, comments: [comment(BOT, stoppedBody(), 1), comment("dev", "@Linear Review please", 2)] }).state).toBe("in-progress");
+  });
+
+  // admits: boundary-io: a run still reading active on an earlier head, or a request made before the head commit, must not hold a newer head in-progress forever (the verb would never post); red if either reads in-progress.
+  it("never waits on a prior head's active run or a request older than the head commit", () => {
+    const running = comment(BOT, meta({ runState: "running", headSha: OLD }), 2);
+    expect(classifyLinearReview({ headSha: HEAD, comments: [comment("dev", "@linear review", 1), running] })).toEqual({ state: "not-requested", staleHead: OLD });
+    const stuck = [comment("dev", "@linear review", 1), comment(BOT, "Confirmation required", 2)];
+    expect(classifyLinearReview({ headSha: HEAD, comments: stuck }).state).toBe("in-progress");
+    expect(classifyLinearReview({ headSha: HEAD, comments: stuck, headCommittedAt: at(5) })).toEqual({ state: "not-requested", staleHead: null });
+    expect(classifyLinearReview({ headSha: HEAD, comments: [comment("dev", "@linear review", 6)], headCommittedAt: at(5) }).state).toBe("in-progress");
   });
 
   // admits: boundary-io: GitHub REST comments from non-bot users or plain linear-code must never spoof Linear Review verdicts; runtime author and user.type validation cannot be held by types.

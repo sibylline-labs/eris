@@ -4,6 +4,9 @@
  *
  * Invariants:
  *  - Every evidence file is read and checked before the first upload, so a bad flag sends nothing.
+ *  - Inline evidence (text, files, a review report and its body) passes the secret scan before
+ *    anything is uploaded or posted; a hit refuses the whole receipt, naming the flag and the rule ids,
+ *    never the text.
  *  - An upload the store recorded with other bytes posts no receipt.
  *  - A PASS/AMENDED receipt carries a gzip copy of its artifact (check re-hashes it once the file is
  *    gone), unless the bytes are not UTF-8 text, the secret scan matches, or it encodes past the cap:
@@ -86,10 +89,13 @@ import {
   retryRateLimited,
 } from "eris/gates-contract";
 import { scanStrings } from "eris/outbound-scan";
+import { shownWord } from "../../src/cli/plugin";
 import { locateArtifact, rebuildEvidence } from "./artifact";
 import { assertValidListing, precondition, stop, unwrap, usage } from "./failure";
 import { type Git, repoRoot } from "./git";
 import type { PulledTree, ReceiptLink } from "./index";
+import type { AcceptanceVerb } from "./mandate";
+import { SURFACE_WIDEN } from "./unlock";
 
 /** What a write needs from its run: the store, git, where relative paths resolve from, the clock and the 429 policy. */
 export interface WriteRun {
@@ -132,7 +138,7 @@ export function validateTarget(gates: ReadonlyArray<string>, issue: string): voi
   if (issue.length > RECEIPT_ISSUE_MAX_LENGTH || !ISSUE_KEY.test(issue)) usage(`--issue ${safeCommentId(issue)}: not an issue key`, "Pass a key like ABC-123.");
   const bad = gates.filter((g) => g.length > RECEIPT_GATE_MAX_LENGTH || !GATE_NAME.test(g));
   if (gates.length === 0 || bad.length > 0) {
-    const shown = bad.map((g) => safeCommentId(g)).join(", ");
+    const shown = bad.map(shownWord).join(", ");
     usage(`gate name(s) not kebab-case: ${shown || "(none given)"}`, "Name gates like plan-review or posture-check.");
   }
 }
@@ -220,7 +226,36 @@ function readEvidence(cwd: string, inputs: ReadonlyArray<EvidenceInput>, parsedR
     if (bytes.byteLength > INLINE_MAX_BYTES) tooLarge(flag, e.path, bytes.byteLength);
     read.push({ kind: e.kind, name: basename(e.path), content: bytes.toString("utf8") });
   }
+  refuseSecrets(read);
   return read;
+}
+
+/** Stops with `gate-secret-detected` when an inline item holds a secret. Media bytes are not text, so they are not scanned. */
+function refuseSecrets(read: ReadonlyArray<ReadEvidence>): void {
+  const nth = new Map<string, number>();
+  const leaked: string[] = [];
+  for (const e of read) {
+    if (e.kind === "screenshot" || e.kind === "video") continue;
+    const flag = e.kind === "text" ? "--evidence" : `--${e.kind}`;
+    const n = (nth.get(flag) ?? 0) + 1;
+    nth.set(flag, n);
+    const rules = [...new Set(scanStrings(e).map((h) => h.rule))];
+    if (rules.length > 0) leaked.push(`${flag} #${n} holds a secret (${rules.join(", ")})`);
+  }
+  stopOnSecrets(leaked);
+}
+
+/** The operator text a receipt carries, refused like its evidence. Runs before any error that quotes a flag, so none prints what this one withholds. */
+export function refuseSecretFlags(flags: { readonly "--authorized"?: string | undefined; readonly "--reason"?: string | undefined }): void {
+  const leaked = Object.entries(flags).flatMap(([flag, text]) => {
+    const rules = scanStrings(text).map((h) => h.rule);
+    return rules.length > 0 ? [`${flag} holds a secret (${rules.join(", ")})`] : [];
+  });
+  stopOnSecrets(leaked);
+}
+
+function stopOnSecrets(leaked: ReadonlyArray<string>): void {
+  if (leaked.length > 0) usage(`${leaked.join("; ")}; no receipt was posted`, "Remove the secret from what is named above and re-run; this check cannot be overridden.", "gate-secret-detected");
 }
 
 /** What one receipt by `actor` vouches for: itself as a human on a human grant (excluding non-reviewer identities), and each independent report it reviewed itself. */
@@ -425,6 +460,8 @@ export interface RecordInput {
   readonly commentId?: string | undefined;
   /** Validated, redacted mandate handle for the store to spend one use and stamp Receipt v3. */
   readonly mandate?: Redacted.Redacted<MandateHandle> | undefined;
+  /** The acceptance `mandate` covers, when it is not a skip or a `review:endorse`. */
+  readonly mandateVerb?: AcceptanceVerb | undefined;
   /** Extracted `review:endorse` finding context when `mandate` accompanies `gate record --review-report`. */
   readonly mandateEndorsement?: MandateRecordEndorsement | undefined;
   /** Optional permalink noted on stderr and checked against the store's record hash. */
@@ -471,6 +508,7 @@ function pendingEndorsementOf(issue: string, endorsement: MandateRecordEndorseme
 export async function recordGate(run: WriteRun, input: RecordInput): Promise<Recorded> {
   validateTarget([input.gate], input.issue);
   validateActor(input.actor);
+  refuseSecretFlags({ "--authorized": input.authorized, "--reason": input.reason });
   if (RESERVED_GATE.test(input.gate) && input.allowReservedGate !== true) {
     usage(
       `gate ${input.gate} is reserved: only the unlock decision records an unlocked-<action> announcement`,
@@ -560,11 +598,28 @@ export async function recordGate(run: WriteRun, input: RecordInput): Promise<Rec
     usage("gate record: missing --verdict", "Pass --verdict PASS|AMENDED|BLOCKING, or pass --review-report <file> to derive it.");
   }
 
-  if (input.gate === DOOR_SIGNOFF && COPIED.has(verdict) && !isHumanGrant(authorized)) {
+  if (input.mandateVerb !== undefined && verdict === "BLOCKING") {
+    return precondition(
+      "mandate-act-unsupported",
+      `${input.mandateVerb} covers a passing record, and this review-report derives BLOCKING`,
+      "Resolve the report's open findings and record it as its independent reviewer, or record without --mandate.",
+    );
+  }
+
+  // A mandate's stamp signs the door, so prose beside it is context.
+  if (input.gate === DOOR_SIGNOFF && COPIED.has(verdict) && activeMandate === undefined && !isHumanGrant(authorized)) {
     return precondition(
       "gate-door-signoff-unauthorized",
       `door-signoff ${verdict} requires a human --authorized grant (${authorized === undefined ? "none given" : "the --authorized grant is not a human grant; doctrine: and repo: grants never sign a door"})`,
-      "Pass a human grant: --authorized '<name> asked: <request>'. A doctrine: or repo: grant never signs a door.",
+      "Pass a human grant: --authorized '<name> asked: <request>', or a passkey mandate for the door: --mandate <handle>. A doctrine: or repo: grant never signs a door.",
+    );
+  }
+
+  if (input.mandateVerb !== undefined && input.gate === SURFACE_WIDEN && located._tag !== "git") {
+    return precondition(
+      "gate-artifact-uncommitted",
+      `--artifact ${input.artifact}: surface-widen needs a committed, pushed git file at HEAD (this path resolved to a file artifact, which 'eris gate check --unlock' rejects as stale-head)`,
+      "Commit and push the widening note on the PR branch first, then record again:\n  git add <note> && git commit -m \"...\" && git push",
     );
   }
 
@@ -626,8 +681,8 @@ export async function recordGate(run: WriteRun, input: RecordInput): Promise<Rec
 
   const { copy: encoded, copied, secretRules } = copyOfBytes(artifactBytes, COPIED.has(verdict));
   const artifact = encoded !== undefined ? { ...located, copy: encoded } : located;
-  // A diff too large to carry is bound to git instead: check re-derives it from the recorded base and head.
-  const rebuild = copied === "too-large" && located._tag === "file" ? await timedStep(run, "the diff rebuild evidence", () => rebuildEvidence(run.g, run.cwd, input.artifact, artifactSha)) : null;
+  // A diff too large to carry, or one the secret scan withheld, is bound to git instead: check re-derives it from the recorded base and head (the line names a repo and two shas, no diff bytes).
+  const rebuild = (copied === "too-large" || copied === "secret") && located._tag === "file" ? await timedStep(run, "the diff rebuild evidence", () => rebuildEvidence(run.g, run.cwd, input.artifact, artifactSha)) : null;
   if (rebuild !== null) evidence.push({ kind: "text", content: rebuild, sha256: sha256Hex(rebuild) });
   const [firstRubric, ...moreRubrics] = input.rubrics ?? [];
   const receipt: GateReceiptV2 = {
@@ -660,7 +715,7 @@ export async function recordGate(run: WriteRun, input: RecordInput): Promise<Rec
   // The store stamps a mandate use into a v3 record whose hash differs from the v2 sent; the same
   // hash (or none) means it kept the v2 unstamped, which grants nothing.
   if (activeMandate !== undefined && (comment.recordSha256 === undefined || comment.recordSha256 === sha)) {
-    mandateNotStamped(comment.id, authorized !== undefined, verdict);
+    mandateNotStamped(comment.id, authorized !== undefined, verdict, input.mandateVerb);
   }
   const linkMismatch = activeMandate === undefined && linkUrl !== undefined && comment.recordSha256 !== undefined && comment.recordSha256 !== sha ? (true as const) : undefined;
   return {
@@ -677,7 +732,7 @@ export async function recordGate(run: WriteRun, input: RecordInput): Promise<Rec
 }
 
 /** A mandate receipt the store kept as an unstamped v2: the mandate granted nothing. */
-function mandateNotStamped(commentId: string, proseGrant: boolean, verdict: GateVerdict): never {
+function mandateNotStamped(commentId: string, proseGrant: boolean, verdict: GateVerdict, acceptance?: AcceptanceVerb): never {
   if (verdict === "SKIPPED") {
     const judged = proseGrant
       ? "'eris gate check' judges it by its --authorized grant alone"
@@ -686,6 +741,13 @@ function mandateNotStamped(commentId: string, proseGrant: boolean, verdict: Gate
       "mandate-not-stamped",
       `the gate receipt store kept comment ${commentId} without a mandate stamp, so the mandate granted nothing: ${judged}`,
       "The gateway does not stamp Receipt v3 yet: record the skip with --authorized, or re-run once the gateway stamps mandates.",
+    );
+  }
+  if (acceptance !== undefined) {
+    return precondition(
+      "mandate-not-stamped",
+      `the gate receipt store kept comment ${commentId} without a mandate stamp, so the ${acceptance} mandate granted nothing: 'eris gate check' judges it by ${proseGrant ? "its --authorized grant alone" : "no grant at all"}`,
+      `The gateway does not stamp Receipt v3 for ${acceptance} yet: re-run once the gateway stamps mandates.`,
     );
   }
   return precondition(
@@ -766,6 +828,7 @@ async function checkRepoGrant(run: WriteRun, input: SkipInput, grant: string): P
 export async function skipGate(run: WriteRun, input: SkipInput): Promise<Recorded> {
   validateTarget([input.gate], input.issue);
   validateActor(input.actor);
+  refuseSecretFlags({ "--authorized": input.authorized, "--reason": input.reason });
   const reason = input.reason.trim();
   if (reason === "") usage("--reason is blank", "Say why the gate is not run.");
   if (reason.length < MIN_REASON) usage(`--reason ${JSON.stringify(reason)}: under ${MIN_REASON} characters`, "Say why the gate is not run, in words a reviewer can check.");

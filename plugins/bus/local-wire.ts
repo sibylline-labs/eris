@@ -138,7 +138,8 @@ export const LocalRequest = Schema.Union([
   }),
   /** Mark every stored event the session's subjects select handled for it (`eris bus ack --all`); answered `acked_many`. */
   Schema.Struct({ op: Schema.Literal("ack_all"), ancestry: Ancestry, session_key: OptionalKey }),
-  Schema.Struct({ op: Schema.Literal("pending"), ancestry: Ancestry, session_key: OptionalKey }),
+  /** `shown_to` names a bound channel session: list only the events not yet shown to it, and mark those listed shown (`pending --new`). */
+  Schema.Struct({ op: Schema.Literal("pending"), ancestry: Ancestry, session_key: OptionalKey, shown_to: Schema.optionalKey(BusSessionId) }),
   Schema.Struct({ op: Schema.Literal("status") }),
   Schema.Struct({ op: Schema.Literal("roster") }),
   ChannelBindRequest,
@@ -183,7 +184,14 @@ export const LocalHubTerminal = Schema.Literals(["refused", "unsubscribed"]);
 export type LocalHubTerminal = typeof LocalHubTerminal.Type;
 
 /** One attached session and the patterns it holds, as `status` reports it. */
-export const LocalSessionStatus = Schema.Struct({ pid: PositiveId, session_key: OptionalKey, patterns: Schema.Array(Pattern) });
+export const LocalSessionStatus = Schema.Struct({
+  pid: PositiveId,
+  session_key: OptionalKey,
+  patterns: Schema.Array(Pattern),
+  /** How many stored events the session has not handled, and when the oldest arrived (both absent from an older daemon; the time absent when none is pending). */
+  pending: Schema.optionalKey(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))),
+  oldest_pending_at: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(64))),
+});
 
 /** How many items remain or wait (zero or more). */
 const Remainder = Schema.Number.check(Schema.isInt(), Schema.isBetween({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER }));

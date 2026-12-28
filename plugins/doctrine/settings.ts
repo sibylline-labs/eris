@@ -8,6 +8,7 @@
  *  - A `set` that leaves the settings as they are sends nothing.
  *  - `ERIS_GATES_APPROVAL`, when set, rides only as the PUT body's `mandate_handle` (see push.ts): no
  *    output, failure or log line carries it.
+ *  - A key or value holding a secret the outbound scan matches is refused before any request.
  *  - The save is sent once; a refusal changes nothing.
  */
 
@@ -26,11 +27,12 @@ import {
   putOrgSettings,
   succeed,
 } from "eris/gates-contract";
-import { CliExit, readArgs, renderFailureBlock, type VerbContext } from "../../src/cli/plugin";
+import { CliExit, readArgs, renderFailureBlock, shownWord, type VerbContext } from "../../src/cli/plugin";
 import { type ApprovalFailure, obtainGatesApproval } from "./approval";
 import plugin from "./index";
 import { type PullDeps, resolveOrg } from "./pull";
 import { approvalFrom, type DoctrinePushOutcome } from "./push";
+import { secretFailure } from "./set";
 
 const ROWS = plugin.rows;
 
@@ -67,7 +69,7 @@ Set prints '<orgId>\\t<bundle_sha>\\t<version|unchanged>', then on stderr
 JSON: { org, bundle_sha, version, saved_at, pushed, widened, reasons, auth_mode, changed, settings }.
 Refusals: doctrine-push-refused (not an org admin's bearer), doctrine-push-needs-approval,
 mandate-request-timeout (exit 124), doctrine-push-stale (the settings moved since they were
-read), doctrine-push-invalid.
+read), doctrine-push-invalid, gate-secret-detected (the key or value holds a secret, exit 2).
 `;
 
 export const HISTORY_USAGE = `Usage: eris doctrine history [--output json]
@@ -126,7 +128,7 @@ function shown(s: GatesSettings, key: Key): string {
 
 /** `settings` with `key` set to the text `value`, decoded through the contract's Schema: the new settings, or the usage failure. */
 export function applySetting(settings: GatesSettings, key: string, value: string): Outcome<GatesSettings> {
-  if (!(KEYS as readonly string[]).includes(key)) return fail(usage(`doctrine settings: '${key.slice(0, 40)}' is not a setting; keys: ${KEYS.join(", ")}`));
+  if (!(KEYS as readonly string[]).includes(key)) return fail(usage(`doctrine settings: '${shownWord(key)}' is not a setting; keys: ${KEYS.join(", ")}`));
   const next: Record<string, unknown> = { ...settings, ci: { ...settings.ci } };
   const ci = next.ci as Record<string, unknown>;
   const clear = value === "unset";
@@ -177,6 +179,8 @@ export interface SettingsSet {
 
 /** Set `key` on the org this directory acts as: the save's outcome, or the failure. */
 export async function setSetting(ctx: VerbContext, deps: PullDeps, key: string, value: string): Promise<DoctrinePushOutcome<SettingsSet>> {
+  const leaked = secretFailure({ "<key>": key, "<value>": value });
+  if (leaked !== null) return fail(leaked);
   const approval = approvalFrom(ctx.env, "settings");
   if (!approval.ok) return approval;
   const resolved = await resolveOrg(ctx, deps, "there are no org settings to save");
@@ -238,7 +242,7 @@ export async function runSettings(args: string[], ctx: VerbContext, deps: PullDe
     else for (const k of KEYS) ctx.stdout.write(`${k}\t${shown(live.value.settings, k)}\n`);
     return 0;
   }
-  if (action !== "set") stop(ctx, usage(`doctrine settings: unknown action '${action.slice(0, 40)}'`));
+  if (action !== "set") stop(ctx, usage(`doctrine settings: unknown action '${shownWord(action)}'`));
   if (key === undefined || value === undefined) stop(ctx, usage("doctrine settings set: needs <key> and <value>"));
   const done = await setSetting(
     ctx,

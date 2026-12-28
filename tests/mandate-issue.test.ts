@@ -119,8 +119,7 @@ describe("eris mandate request", () => {
     const d = tmp();
     const { fake, state } = freshState();
     const running = cli(["request", "--scope", SCOPE, "--wait"], d, state, { now: () => T0 * 1000 });
-    while (fake.requests().length === 0) await Bun.sleep(5);
-    await Bun.sleep(40); // at least one `pending` poll before the signer approves
+    while (state.claims.length === 0) await Bun.sleep(5); // one `pending` poll before the signer approves
     fake.signNext();
     const run = await running;
     expect(run.rc).toBe(0);
@@ -340,6 +339,24 @@ describe("mandate request, mint and revoke refusals", () => {
     expect([down.rc, down.stdout]).toEqual([3, ""]);
     expect(down.stderr).toContain("slug: mandate-unavailable");
   });
+
+  // admits: boundary-io: a gateway refusal's status and problem+json code cross real HTTP; an unlisted code degrades to http_<status> and hides why the call was refused
+  it("names the gateway's own refusal code", async () => {
+    const d = tmp();
+    const { state } = freshState();
+    for (const [status, code, slug] of [
+      [403, "scope_denied", "mandate-store-forbidden"],
+      [402, "no_seat", "mandate-store-forbidden"],
+      [403, "feature_disabled", "mandate-store-forbidden"],
+      [503, "flags_unavailable", "mandate-store-unreachable"],
+    ] as const) {
+      state.fail = { status, code };
+      const run = await cli(["request", "--scope", SCOPE], d, state, { now: () => T0 * 1000 });
+      expect([code, run.rc, run.stdout]).toEqual([code, 3, ""]);
+      expect(run.stderr).toContain(`slug: ${slug}`);
+      expect(run.stderr).toContain(`${code})`);
+    }
+  });
 });
 
 const UNORDERED = "sr:us:mandate:surface:widen?work_ref=linear:ABC-5383&surface=auth";
@@ -433,11 +450,10 @@ describe("hostile 200 answers", () => {
 });
 
 describe("request, claim and redirect refusals", () => {
-  // admits: boundary-io: each service refusal code maps to its own slug only at its exact status, and a 3xx must never be followed with a bearer in flight; both are transport behaviour
-  it("maps every request refusal to its slug and refuses to follow a redirect on all four routes", async () => {
+  // admits: boundary-io: each service refusal code maps to its own slug only at its exact status, both read off a real response
+  it("maps every request refusal to its slug", async () => {
     const d = tmp();
-    const { fake, state } = freshState();
-    const root = mintRoot(fake);
+    const { state } = freshState();
     const claimCases: Array<[number, string, string]> = [
       [404, "unknown_request", "mandate-unknown-request"],
       [409, "request_expired", "mandate-request-expired"],
@@ -467,25 +483,40 @@ describe("request, claim and redirect refusals", () => {
     state.fail = { status: 500, code: "unknown_request" };
     expect((await cli(["request", "--scope", SCOPE], d, state, { now: () => T0 * 1000 })).stderr).toContain("slug: mandate-store-unreachable");
     state.fail = null;
+  });
 
+  // admits: boundary-io: whether a 307 is followed with a bearer in flight is transport behaviour, and each route sets it on its own call
+  it("refuses to follow a redirect on each route that carries a bearer", async () => {
+    const d = tmp();
+    const { fake, state } = freshState();
+    const root = mintRoot(fake);
+    const request = ["request", "--scope", SCOPE];
+    const mint = ["mint", "--scope", SCOPE, "--parent", root.handle, "--session", SESSION];
     // A live attacker origin: a followed redirect would land a request here with the bearer in it.
     const attacker = await startRegistry(async () => ({ status: 200, body: "{}" }));
-    state.redirectTo = { status: 307, location: `${attacker.url}/steal` };
-    const before = reg!.requests.length;
-    for (const args of [
-      ["request", "--scope", SCOPE],
-      ["request", "--scope", SCOPE, "--wait", "--timeout", "5s"],
-      ["mint", "--scope", SCOPE, "--parent", root.handle, "--session", SESSION],
-      ["revoke", root.id, "--mandate", root.handle, "--session", SESSION],
-    ]) {
-      const run = await cli(args, d, state, { now: () => T0 * 1000 });
-      expect([args[0], run.rc, run.stdout]).toEqual([args[0], 3, ""]);
-      expect(run.stderr).toContain("slug: mandate-store-unreachable");
+    try {
+      for (const [path, args] of [
+        [/\/requests$/, request],
+        [/\/claim$/, [...request, "--wait", "--timeout", "5s"]],
+        [/\/status$/, mint],
+        [/\/children$/, mint],
+        [/\/revoke$/, ["revoke", root.id, "--mandate", root.handle, "--session", SESSION]],
+        [/\/leaf$/, ["inspect", "--mandate", root.handle, "--session", SESSION]],
+        [new RegExp(`/${root.id}$`), ["inspect", root.id]],
+      ] as const) {
+        state.redirectTo = { status: 307, location: `${attacker.url}/steal`, path };
+        const before = reg?.requests.length ?? 0;
+        const run = await cli([...args], d, state, { now: () => T0 * 1000 });
+        expect([path, run.rc, run.stdout]).toEqual([path, 3, ""]);
+        expect(run.stderr).toContain("slug: mandate-store-unreachable");
+        // The redirected route was reached once, and nothing was sent after it.
+        const sent = reg!.requests.slice(before).map((r) => r.path.split("?")[0]!);
+        expect(sent.filter((p) => path.test(p))).toEqual([sent.at(-1)!]);
+        expect(attacker.requests).toEqual([]);
+      }
+    } finally {
+      await attacker.close();
     }
-    // One request per verb, none of them re-sent to the redirect target (`--wait` stops at its first, the request itself).
-    expect(reg!.requests.length - before).toBe(4);
-    expect(attacker.requests).toEqual([]);
-    await attacker.close();
   });
 });
 

@@ -23,7 +23,7 @@
  */
 
 import { scanStrings } from "eris/outbound-scan";
-import { readArgs, type VerbContext } from "../../src/cli/plugin";
+import { readArgs, shownWord, type VerbContext } from "../../src/cli/plugin";
 import { checkEntryStatement, checkEntryTitle } from "./answers";
 import { fail, postSocrates, printable, type SocratesDeps, socratesEndpoint } from "./client";
 import { decode } from "./decode";
@@ -130,7 +130,7 @@ export async function runResolve(args: string[], ctx: VerbContext, deps: Socrate
   const [epic] = a.pos;
   if (epic === undefined) fail(ctx, "socrates-flag-required", "missing <epic>", "eris socrates resolve <epic>: the closed Epic's Socrates comment prints the exact command");
   if (!decode(SocratesResolveRequest.fields.epic, epic).ok) {
-    fail(ctx, "socrates-flag-required", `not an Epic identifier: '${printable(epic)}'`, "eris socrates resolve <epic>: the closed Epic's Socrates comment prints the exact command");
+    fail(ctx, "socrates-flag-required", `not an Epic identifier: '${shownWord(epic)}'`, "eris socrates resolve <epic>: the closed Epic's Socrates comment prints the exact command");
   }
 
   const amendments = await readAmendments(ctx, deps, a.flags["--amend"] ?? []);
