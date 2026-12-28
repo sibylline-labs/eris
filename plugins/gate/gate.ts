@@ -479,8 +479,8 @@ function branchWarn(v: Verb, res: Awaited<ReturnType<typeof recordGate>>): void 
   if (at === undefined || res.receipt.verdict === "BLOCKING") return;
   if (at.branch === undefined) {
     v.ctx.stderr.write(`WARN ${res.receipt.gate}: HEAD is detached, so the receipt names no branch and check cannot hold it to one; check out the pull request's branch and record it again\n`);
-  } else if (at.unpushed !== undefined) {
-    v.ctx.stderr.write(`WARN ${res.receipt.gate}: recorded as ${at.branch}, which tracks ${at.unpushed} and is not pushed; if the pull request is ${at.unpushed}, push and record it again, or 'eris gate ci' reads it as another branch's\n`);
+  } else if (at.unsure.length > 0) {
+    v.ctx.stderr.write(`WARN ${res.receipt.gate}: recorded as ${at.branch}; if the pull request's branch is ${at.unsure.join(" or ")}, track it, push, and record it again, or 'eris gate ci' reads the receipt as another branch's\n`);
   }
 }
 

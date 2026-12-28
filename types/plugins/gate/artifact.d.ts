@@ -49,13 +49,14 @@ export declare function branchesAt(g: Git, top: string, head: string, where?: re
  * record's `recorded-at:` evidence: the repo, HEAD and checked-out branch of `dir`'s checkout (a committed
  * artifact's own, else where record runs); null outside a checkout with a hosted `origin`. `pushed` is the
  * pull request's name when that differs: the branch it tracks, or with none of its own name on `origin` the
- * only one there, and only when that is at HEAD. `unpushed` names a tracked branch that is not: this one may
- * be its next push or a new branch stacked on it, so the receipt cannot say, and record warns.
+ * only one there, and only when that is at HEAD. `unsure` lists the names it may go by when that cannot be
+ * told, for record to warn: a tracked branch not at HEAD (this is its next push, or is stacked on it), or
+ * several at HEAD.
  */
 export declare function recordedAtEvidence(g: Git, dir: string): Promise<{
     readonly line: string;
     readonly branch: string | undefined;
-    readonly unpushed: string | undefined;
+    readonly unsure: ReadonlyArray<string>;
 } | null>;
 /** Where a receipt says it was recorded; `branches` is every name its branch goes by, none when it names none. */
 export interface RecordedAt {

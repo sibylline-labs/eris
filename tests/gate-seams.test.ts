@@ -796,6 +796,33 @@ describe("GateDefaults seams", () => {
       expect(await check()).toBe("pass 0 warned");
     });
 
+    // admits: integration: a branch name used again, or an older receipt that names no branch, must still be held to the commit: one already merged, or in no history here, is another change's.
+    it("holds the commit as well as the name, and warns when a receipt names neither", async () => {
+      const one = git(repo, ["rev-parse", "HEAD"]);
+      const stale = git(repo, ["rev-parse", "main"]);
+      git(repo, ["checkout", "-q", "main"]);
+      git(repo, ["merge", "-q", "--no-ff", "--no-edit", "one"]);
+      push("main");
+      git(repo, ["checkout", "-q", "-B", "one", "main"]);
+      commit("reused.txt");
+      expect(await check()).toBe("other-branch 3");
+      expect(await check("--base", stale)).toBe("other-branch 3");
+      git(repo, ["checkout", "-q", "-B", "one", stale]);
+      commit("rebased.txt");
+      expect(await check()).toBe("other-branch 3");
+      const payload = store[ISSUE]!.at(-1)!.payload;
+      const text = (content: string) => [{ kind: "text", content, sha256: sha256Hex(content) }];
+      payload.evidence = text(`diff-rebuild: repo=acme/widgets base=${stale} head=${one}`);
+      expect(await check()).toBe("other-branch 3");
+      payload.evidence = text(`see the old line\nrecorded-at: repo=acme/widgets head=${one} branch=zzz`);
+      expect(await check()).toBe("pass 0 warned");
+      payload.artifact = { _tag: "git", repo: "acme/widgets", ref: "zzz", commit: git(repo, ["rev-parse", "HEAD"]), path: "one.txt", sha256: sha256Hex("rebased.txt\n") };
+      payload.artifact = { ...(payload.artifact as object), path: "rebased.txt" };
+      expect(await check()).toBe("pass 0");
+      commit("more.txt");
+      expect(await check()).toBe("other-branch 3");
+    });
+
     // admits: integration: gate ci knows a pull request by the name it is pushed under, so a receipt that names only the local branch, or none, is refused there or passes for any slice; seen on the stored line and record's stderr.
     it("names the branch as pushed, and warns when it cannot", async () => {
       const recorded = async () => {
@@ -806,6 +833,9 @@ describe("GateDefaults seams", () => {
       start("wt");
       expect(await recorded()).toEqual(["branch=wt pushed=one"]);
       push("staging");
+      expect(await recorded()).toEqual(["branch=wt", "recorded as"]);
+      push("wt");
+      git(repo, ["update-ref", "-d", "refs/remotes/origin/staging"]);
       expect(await recorded()).toEqual(["branch=wt"]);
       git(repo, ["config", "branch.wt.remote", "origin"]);
       git(repo, ["config", "branch.wt.merge", "refs/heads/one"]);
@@ -829,6 +859,9 @@ describe("GateDefaults seams", () => {
       expect(r.code).toBe(0);
       expect(await checkIn(repo)).toBe("other-branch 3");
       expect(await checkIn(two)).toBe("pass 0");
+      symlinkSync(join(two, "proof.md"), join(repo, "linked.md"));
+      expect((await runGate(["record", "final-gates", "--issue", ISSUE, "--verdict", "PASS", "--artifact", "linked.md", "--impact", "U0"], {}, { cwd: repo })).code).toBe(0);
+      expect(await checkIn(repo)).toBe("other-branch 3");
     });
   });
 

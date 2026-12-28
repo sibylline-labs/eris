@@ -51,7 +51,8 @@ file, and appends one `gate-receipt@v2` record. stdout is the new comment's id, 
   the checkout that holds a committed artifact, else of the one `record` runs in. `pushed` is the name the
   branch has on `origin` at that commit, when it differs. `check` needs them to tell
   [which branch](#one-issue-several-pull-requests) the final gates ran on. A `WARN` says when the receipt names
-  no branch (a detached HEAD), or cannot name the pull request's (it tracks another branch and is not pushed).
+  no branch (a detached HEAD), or cannot name the pull request's (it tracks another branch and is not pushed,
+  or tracks none and `origin` has several there).
 - Evidence: `--evidence <text>` (repeatable), `--log`, `--test-run`, `--e2e` (text files up to 16 KiB,
   carried inline with their sha256), `--review-report <file>` (a `review-report@1` file: YAML
   frontmatter with no `verdict` key plus prose body, strictly validated before anything is sent,

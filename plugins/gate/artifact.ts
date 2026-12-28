@@ -205,22 +205,24 @@ export async function branchesAt(g: Git, top: string, head: string, where: reado
  * record's `recorded-at:` evidence: the repo, HEAD and checked-out branch of `dir`'s checkout (a committed
  * artifact's own, else where record runs); null outside a checkout with a hosted `origin`. `pushed` is the
  * pull request's name when that differs: the branch it tracks, or with none of its own name on `origin` the
- * only one there, and only when that is at HEAD. `unpushed` names a tracked branch that is not: this one may
- * be its next push or a new branch stacked on it, so the receipt cannot say, and record warns.
+ * only one there, and only when that is at HEAD. `unsure` lists the names it may go by when that cannot be
+ * told, for record to warn: a tracked branch not at HEAD (this is its next push, or is stacked on it), or
+ * several at HEAD.
  */
-export async function recordedAtEvidence(g: Git, dir: string): Promise<{ readonly line: string; readonly branch: string | undefined; readonly unpushed: string | undefined } | null> {
+export async function recordedAtEvidence(g: Git, dir: string): Promise<{ readonly line: string; readonly branch: string | undefined; readonly unsure: ReadonlyArray<string> } | null> {
   const root = await repoRoot(g, dir);
   const slug = root === null ? null : await originSlug(g, root);
   const head = root === null ? null : await revParse(g, "HEAD", root);
   if (root === null || slug === null || head === null) return null;
   const { local: branch, upstream } = await checkedOutBranch(g, root);
   const at = branch === undefined ? "" : ` branch=${branch}`;
-  const done = (pushed?: string, unpushed?: string) => ({ line: `recorded-at: repo=${slug} head=${head}${at}${pushed !== undefined ? ` pushed=${pushed}` : ""}`, branch, unpushed });
+  const done = (pushed?: string, unsure: ReadonlyArray<string> = []) => ({ line: `recorded-at: repo=${slug} head=${head}${at}${pushed !== undefined ? ` pushed=${pushed}` : ""}`, branch, unsure });
   if (branch === undefined || upstream === branch) return done();
   const atOrigin = await branchesAt(g, root, head, ["refs/remotes/origin"]);
   if (upstream !== undefined && atOrigin.includes(upstream)) return done(upstream);
   if ((await revParse(g, `refs/remotes/origin/${branch}`, root)) !== null) return done();
-  return done(atOrigin.length === 1 ? atOrigin[0] : undefined, atOrigin.length === 1 ? undefined : upstream);
+  if (atOrigin.length === 1) return done(atOrigin[0]);
+  return done(undefined, upstream !== undefined ? [upstream] : atOrigin);
 }
 
 /** Where a receipt says it was recorded; `branches` is every name its branch goes by, none when it names none. */
