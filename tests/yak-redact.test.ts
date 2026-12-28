@@ -1285,7 +1285,7 @@ const GROWTH = 4; // the large input is this many times the small one
 const MAX_RATIO = 10; // linear gives 4, a quadratic pass 16
 const HANG_CEILING_MS = 20_000; // only a hang reaches this, on any runner
 const HANG_TEST_TIMEOUT_MS = 60_000; // bun's 5 s default would end a slow runner's test first
-const MIN_MS = 1; // below the timer's resolution a ratio says nothing
+const MIN_MS = 2; // a time this short is timer and GC noise, and a ratio over it says nothing
 
 /** The fastest of three runs: noise only ever adds time. */
 function redactBest(input: string): { ms: number; result: RedactionResult } {
@@ -1309,8 +1309,8 @@ function expectLinearGrowth(make: (scale: number) => string): { small: Redaction
 }
 
 describe("redact() — pathological input does not hang", () => {
-  it("50KB of 'a=' repeats grows linearly", () => {
-    const { small, large } = expectLinearGrowth((k) => "a=".repeat(6_250 * k)); // 12,500 and 50,000 bytes
+  it("200KB of 'a=' repeats grows linearly", () => {
+    const { small, large } = expectLinearGrowth((k) => "a=".repeat(100_000 * k)); // 200,000 and 800,000 bytes
     expect(small.total).toBe(0);
     expect(large.total).toBe(0);
   }, HANG_TEST_TIMEOUT_MS);
@@ -1319,7 +1319,7 @@ describe("redact() — pathological input does not hang", () => {
     // every "TOKEN=" is immediately followed by the next "TOKEN=" token,
     // which is itself a valid (if silly) unquoted value — assert it does not
     // hang, not a specific count.
-    const { large } = expectLinearGrowth((k) => "TOKEN=".repeat(2_500 * k));
+    const { large } = expectLinearGrowth((k) => "TOKEN=".repeat(60_000 * k));
     expect(large.total).toBeGreaterThanOrEqual(0);
   }, HANG_TEST_TIMEOUT_MS);
 
@@ -1343,7 +1343,7 @@ describe("redact() — pathological input does not hang", () => {
     // pathological-input tests.
     const nearMisses = ["TOKE", "SECRE", "PASSWOR", "CREDENTIA", "SESSIO", "COOKI", "AUT"];
     const chunk = nearMisses.map((w) => `${w}_${w}_value`).join(" ") + " ";
-    const { large } = expectLinearGrowth((k) => chunk.repeat(Math.ceil((50_000 * k) / chunk.length)));
+    const { large } = expectLinearGrowth((k) => chunk.repeat(Math.ceil((200_000 * k) / chunk.length)));
     expect(large.total).toBe(0);
   }, HANG_TEST_TIMEOUT_MS);
 
