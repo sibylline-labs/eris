@@ -52,6 +52,11 @@
  * likewise a bar `linear-review` prints the `eris gate linear-review` row (`LINEAR_REVIEW_DISPATCH`).
  * A review already recorded at the head, or naming no commit, is never re-dispatched.
  *
+ * A merge that crosses any of these also reads which other open pull requests own commits in its range
+ * (`readContained`): each prints `@contains`, and one, or a listing `gh` cannot give, keeps the merge
+ * human-signed whatever its door, since this issue's receipts say nothing of that pull request's. A
+ * checkout with no hosted origin has none to read.
+ *
  * Anything short of that falls back to a human: the issue's latest `door-signoff` signs it when it
  * passes with a human `--authorized` grant (never `doctrine:`), is bound to the PR head as a bar gate
  * is, carries a `door: <action>` evidence line (plus `hard-rule: <id>` when overriding a hard rule);
@@ -99,6 +104,7 @@ import {
 import { targetChanges } from "./burden";
 import { type CheckInput, type Checking, humanGrantGap, type Judged, type Latest, listingReceiptsWithAt, readListing, recordedBytes, statusOf } from "./check";
 import { assertValidListing, precondition, stop, unwrap } from "./failure";
+import { readContained } from "./contained";
 import { effectiveClass, lowerImpactGrantGap } from "./floor";
 import { changedPaths, type CommitBound, commitBoundToHead, type Git, mergeBase, ok, originSlug, repoRoot, revParse, run, shellQuote, untrackedFiles } from "./git";
 import type { ChangeImpact, ChangeImpactRequest, GateReviews, ReceiptLink } from "./index";
@@ -847,6 +853,19 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
   }
 
   const reasons: string[] = [];
+  if (input.action === "merge" && origin !== null) {
+    const contained = await readContained(g, top, origin, { tip, head, pr: input.pr });
+    if ("why" in contained) {
+      reasons.push(`the open pull requests this diff may carry could not be read: ${contained.why}; 'gh' needs a login (GH_TOKEN in CI) that can read pull requests`);
+    } else if (contained.pulls.length > 0) {
+      for (const p of contained.pulls) input.out(`@contains\t#${p.number}\t${p.head.slice(0, 12)}`);
+      const named = contained.pulls.map((p) => `#${p.number}`).join(", ");
+      reasons.push(
+        `open pull request ${named} owns commits in this diff against ${input.base}, so this merge would ship them on this issue's receipts: merge ${named} first, or point this pull request at the branch it is stacked on and pass that as --base` +
+          (input.pr === undefined ? " (if one is this branch's own pull request, push HEAD to it and pass --pr <N>)" : ""),
+      );
+    }
+  }
   // Empty string fails closed inside review-report judging when neither `input.repo` nor a hosted `origin` exists.
   const expectedRepo = input.repo ?? origin ?? "";
   const read = input.doctrine.read;

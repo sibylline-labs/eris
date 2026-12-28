@@ -15,6 +15,7 @@ import { liveGit } from "../plugins/gate/git";
 import { announcedHeads, announceUnlocked, assertOpenLedgerIntegrity, budgetSlotStatus, commentIdFor, countUnlocked } from "../plugins/gate/ledger";
 import { surfaceHandler } from "../plugins/gate/surface-verb";
 import { hardRule, ttlMs } from "../plugins/gate/unlock";
+import { type FakeGh, fakeGh } from "./helpers/fake-gh";
 
 setDefaultTimeout(60_000);
 
@@ -43,6 +44,7 @@ interface StoredRow {
 
 let sandbox: string;
 let home: string;
+let gh: FakeGh;
 let server: ReturnType<typeof Bun.serve>;
 let store: Record<string, StoredRow[]>;
 let invalidByIssue: Record<string, number> = {};
@@ -66,7 +68,7 @@ async function runGate(args: string[], defaults: GateDefaults = {}, deps: GateDe
   let err = "";
   const ctx = {
     erisDir: REPO,
-    env: { PATH: process.env.PATH, HOME: home, GIT_CEILING_DIRECTORIES: sandbox, ...extraEnv },
+    env: { PATH: gh.path, HOME: home, GIT_CEILING_DIRECTORIES: sandbox, ...extraEnv },
     stdout: { write: (s: string) => ((out += s), true) },
     stderr: { write: (s: string) => ((err += s), true) },
     isTty: false,
@@ -139,6 +141,7 @@ function makeRepoWithSurface(name: string) {
 beforeAll(() => {
   mkdirSync(join(REPO, ".scratch"), { recursive: true });
   sandbox = realpathSync(mkdtempSync(join(REPO, ".scratch", "gate-unlock-")));
+  gh = fakeGh(sandbox);
   server = Bun.serve({
     port: 0,
     hostname: "127.0.0.1",
@@ -438,7 +441,7 @@ describe("gate check --unlock", () => {
         actor: "session:announcer",
         cwd: f.repo,
         top: f.repo,
-        g: liveGit({ PATH: process.env.PATH, HOME: home, GIT_CEILING_DIRECTORIES: sandbox }),
+        g: liveGit({ PATH: gh.path, HOME: home, GIT_CEILING_DIRECTORIES: sandbox }),
         now: new Date("2026-11-17T12:00:00.000Z"),
         readRetry: { delaysMs: [], maxWaitMs: 0, sleep: async () => {}, jitter: () => 0 },
         writeRetry: { delaysMs: [], maxWaitMs: 0, sleep: async () => {}, jitter: () => 0 },
@@ -466,7 +469,7 @@ describe("gate check --unlock", () => {
           actor: "session:announcer",
           cwd: f.repo,
           top: f.repo,
-          g: liveGit({ PATH: process.env.PATH, HOME: home, GIT_CEILING_DIRECTORIES: sandbox }),
+          g: liveGit({ PATH: gh.path, HOME: home, GIT_CEILING_DIRECTORIES: sandbox }),
           now: new Date("2026-11-17T12:00:00.000Z"),
           readRetry: { delaysMs: [], maxWaitMs: 0, sleep: async () => {}, jitter: () => 0 },
           writeRetry: { delaysMs: [], maxWaitMs: 0, sleep: async () => {}, jitter: () => 0 },
@@ -669,7 +672,7 @@ describe("gate check --unlock", () => {
         actor: "session:announcer",
         cwd: reachRepo,
         top: reachRepo,
-        g: liveGit({ PATH: process.env.PATH, HOME: home, GIT_CEILING_DIRECTORIES: sandbox }),
+        g: liveGit({ PATH: gh.path, HOME: home, GIT_CEILING_DIRECTORIES: sandbox }),
         now: new Date("2026-11-17T12:00:00.000Z"),
         readRetry: { delaysMs: [], maxWaitMs: 0, sleep: async () => {}, jitter: () => 0 },
         writeRetry: { delaysMs: [], maxWaitMs: 0, sleep: async () => {}, jitter: () => 0 },
@@ -712,7 +715,7 @@ describe("gate check --unlock", () => {
         actor: "session:announcer",
         cwd: reachRepo,
         top: reachRepo,
-        g: liveGit({ PATH: process.env.PATH, HOME: home, GIT_CEILING_DIRECTORIES: sandbox }),
+        g: liveGit({ PATH: gh.path, HOME: home, GIT_CEILING_DIRECTORIES: sandbox }),
         now: new Date("2026-11-17T12:00:00.000Z"),
         readRetry: { delaysMs: [], maxWaitMs: 0, sleep: async () => {}, jitter: () => 0 },
         writeRetry: { delaysMs: [], maxWaitMs: 0, sleep: async () => {}, jitter: () => 0 },
@@ -752,7 +755,7 @@ describe("gate check --unlock", () => {
         actor: "session:announcer",
         cwd: govRepo,
         top: govRepo,
-        g: liveGit({ PATH: process.env.PATH, HOME: home, GIT_CEILING_DIRECTORIES: sandbox }),
+        g: liveGit({ PATH: gh.path, HOME: home, GIT_CEILING_DIRECTORIES: sandbox }),
         now: new Date("2026-11-17T12:00:00.000Z"),
         readRetry: { delaysMs: [], maxWaitMs: 0, sleep: async () => {}, jitter: () => 0 },
         writeRetry: { delaysMs: [], maxWaitMs: 0, sleep: async () => {}, jitter: () => 0 },
@@ -1033,6 +1036,7 @@ describe("gate check --unlock", () => {
       ghPath,
       [
         "#!/bin/sh",
+        'if [ "$1 $2" = "api graphql" ]; then printf "%s\\t%s\\t%s\\n" "$FAKE_GH_EXPECT_PR" "$FAKE_GH_HEAD" "$FAKE_GH_HEAD"; exit 0; fi',
         'if [ "$1" != "pr" ] || [ "$2" != "view" ] || [ "$3" != "$FAKE_GH_EXPECT_PR" ] || [ "$4" != "-R" ] || [ "$5" != "acme/widgets" ] || [ "$6" != "--json" ] || [ "$7" != "headRefOid" ] || [ "$#" -ne 7 ]; then',
         '  echo "unexpected gh argv: $*" >&2',
         "  exit 2",
@@ -1047,6 +1051,7 @@ describe("gate check --unlock", () => {
       PATH: `${binDir}:${process.env.PATH ?? ""}`,
       FAKE_GH_EXPECT_PR: pr,
       FAKE_GH_OUT: out,
+      FAKE_GH_HEAD: /[0-9a-f]{40}/.exec(out)?.[0] ?? "",
       ...(exit !== undefined ? { FAKE_GH_EXIT: exit } : {}),
     });
 
@@ -1344,7 +1349,7 @@ describe("gate check --unlock", () => {
     try {
       digCode = await surfaceHandler({}, { home, cwd: f.repo, now: () => new Date("2026-11-17T12:00:00.000Z") })(["digest", "--since", `${200_000_000}d`], {
         erisDir: REPO,
-        env: { PATH: process.env.PATH, HOME: home, GIT_CEILING_DIRECTORIES: sandbox },
+        env: { PATH: gh.path, HOME: home, GIT_CEILING_DIRECTORIES: sandbox },
         stdout: { write: () => true },
         stderr: { write: (s: string) => ((digErr += s), true) },
         format: "text" as const,
@@ -1724,7 +1729,7 @@ describe("gate check --unlock", () => {
     invalidByIssue[LEDGER] = 2;
     const epRes = gatesEndpoint(`http://127.0.0.1:${server.port}`, LOGIN);
     if (!epRes.ok) throw new Error("ep");
-    const g = liveGit({ PATH: process.env.PATH, HOME: home, GIT_CEILING_DIRECTORIES: sandbox });
+    const g = liveGit({ PATH: gh.path, HOME: home, GIT_CEILING_DIRECTORIES: sandbox });
     const baseAnnounce = {
       ep: epRes.value,
       action: "merge" as const,
@@ -1871,7 +1876,7 @@ describe("gate check --unlock", () => {
     const baselineAt = store[LEDGER]![0]!.created_at;
     const epRes = gatesEndpoint(`http://127.0.0.1:${server.port}`, LOGIN);
     if (!epRes.ok) throw new Error("ep");
-    const g = liveGit({ PATH: process.env.PATH, HOME: home, GIT_CEILING_DIRECTORIES: sandbox });
+    const g = liveGit({ PATH: gh.path, HOME: home, GIT_CEILING_DIRECTORIES: sandbox });
 
     let preReads = 0;
     let releasePre!: () => void;

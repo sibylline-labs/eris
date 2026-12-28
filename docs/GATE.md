@@ -433,6 +433,26 @@ human, against `.claude/surfaces.yml` at the merge-base of `--base` (default `or
   gate (`linear-review`) sits in the bar so PR-number binding is verified, and it names the pull request
   in a `linear-review` dispatch row (`<N>` when absent).
 
+#### Other open pull requests in the diff
+
+An issue's receipts speak for its own pull request. A stacked one judged against `main` also carries its
+parent's commits, so on `--unlock merge`, once anything is crossed, check lists the open pull requests on
+`origin` with `gh` and prints one `@contains\t#<n>\t<head>` row per other one that owns a commit in
+`<base>..<head>`. Any row keeps the merge human-signed, whatever this issue's door reads. Merge the parent
+first, or point this pull request at the branch it is stacked on and pass that branch as `--base`.
+
+- A parent that gained commits after this branch left it still counts: one shared commit is enough.
+- A pull request stacked on this head is not carried by it, so a stack's parent merges normally. If a child
+  was pointed at `main` before its parent merged and the parent has since moved on, both name each other:
+  point the child back at the parent's branch.
+- Another pull request at this same head counts. With no `--pr`, the only one at this head is taken as the
+  judged one; when several are, all count.
+- A listing `gh` cannot give (no login, no network, a host that is not GitHub), or one without `--pr <N>`,
+  needs a human too, never reading as "none". In CI, set `GH_TOKEN` to a token with `pull-requests: read`.
+- A human `door-signoff` at this head signs all of it, the carried commits included.
+- A parent that was closed unmerged, or rebased after this branch left it, is not seen. A checkout with no
+  hosted `origin` has none to list.
+
 #### Doors a surface links (`entrypoints:`)
 
 A surface may name the external doors it owns by graph id, `entrypoints: [srn:entrypoint:<host>/<door>]`
@@ -759,7 +779,10 @@ registry, vocabularies, registered review skills, and `eris.yaml`-declared ratch
 `@ci\t<leg>\t<pass|fail>`.
 
 The check needs the PR's base and head commits in the checkout (`fetch-depth: 0`); it accepts the
-merge commit a `pull_request` workflow checks out, judging the PR head that is its second parent.
+merge commit a `pull_request` workflow checks out, judging the PR head that is its second parent. The unlock
+leg also needs `gh` with `GH_TOKEN` set (`${{ github.token }}` with `pull-requests: read` is enough) to list the
+[other open pull requests in the diff](#other-open-pull-requests-in-the-diff); without it, a PR that crosses a
+surface needs a human sign-off.
 
 ### Ratchets
 

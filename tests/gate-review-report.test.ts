@@ -54,6 +54,7 @@ import { knownActors } from "../plugins/gate/record";
 import { surfaceHandler } from "../plugins/gate/surface-verb";
 import { checkUnlock, humanSignoff } from "../plugins/gate/unlock";
 import { CliExit } from "../src/cli/ts-verb";
+import { type FakeGh, fakeGh } from "./helpers/fake-gh";
 
 setDefaultTimeout(60_000);
 
@@ -578,12 +579,14 @@ describe("gate record --review-report, gate check, and gatePlugin({ reviews }) s
   let bundle: GatesOrgBundle;
   let settings: GatesSettings;
   let mandateActive: boolean | undefined;
+  let gh: FakeGh;
   let invalidByIssue: Record<string, number> = {};
   let asks: Array<Record<string, unknown>> = [];
 
   beforeAll(() => {
     mkdirSync(join(REPO, ".scratch"), { recursive: true });
     sandbox = realpathSync(mkdtempSync(join(REPO, ".scratch", "gate-review-")));
+    gh = fakeGh(sandbox);
     server = Bun.serve({
       port: 0,
       hostname: "127.0.0.1",
@@ -688,7 +691,7 @@ describe("gate record --review-report, gate check, and gatePlugin({ reviews }) s
     let err = "";
     const ctx = {
       erisDir: REPO,
-      env: { HOME: home, PATH: process.env.PATH, GIT_CEILING_DIRECTORIES: sandbox, ...opts.env },
+      env: { HOME: home, PATH: gh.path, GIT_CEILING_DIRECTORIES: sandbox, ...opts.env },
       stdout: { write: (s: string) => ((out += s), true) },
       stderr: { write: (s: string) => ((err += s), true) },
       format: "text" as const,
@@ -1504,6 +1507,7 @@ describe("gate record --review-report, gate check, and gatePlugin({ reviews }) s
     });
 
     const eventPath = join(sandbox, "event.json");
+    gh.list([[9, headSha, [headSha]]]);
     writeFileSync(
       eventPath,
       JSON.stringify({
@@ -1562,7 +1566,7 @@ describe("gate record --review-report, gate check, and gatePlugin({ reviews }) s
       headSha,
       registry: ".claude/surfaces.yml",
       cwd: dir,
-      g: memoReads(liveGit({ HOME: home, PATH: process.env.PATH, GIT_CEILING_DIRECTORIES: sandbox })),
+      g: memoReads(liveGit({ HOME: home, PATH: gh.path, GIT_CEILING_DIRECTORIES: sandbox })),
       doctrine: { file: "doctrine.md", read: readDoctrine("active: auto\n\n## auto\n\nAuto posture.\n\n```yaml\npolicy:\n  signoff:\n    unlock: on\n```\n") },
       reviews: distReviews,
       now: new Date("2026-11-20T10:00:00.000Z"),
@@ -1594,7 +1598,7 @@ describe("gate record --review-report, gate check, and gatePlugin({ reviews }) s
         headSha,
         registry: ".claude/surfaces.yml",
         cwd: dir,
-        g: memoReads(liveGit({ HOME: home, PATH: process.env.PATH, GIT_CEILING_DIRECTORIES: sandbox })),
+        g: memoReads(liveGit({ HOME: home, PATH: gh.path, GIT_CEILING_DIRECTORIES: sandbox })),
         doctrine: { file: "doctrine.md", read: readDoctrine("active: auto\n\n## auto\n\nAuto posture.\n\n```yaml\npolicy:\n  signoff:\n    unlock: on\n```\n") },
         reviews: distReviews,
         now: new Date("2026-11-20T10:00:00.000Z"),
@@ -1653,7 +1657,7 @@ describe("gate record --review-report, gate check, and gatePlugin({ reviews }) s
         headSha,
         registry: ".claude/surfaces.yml",
         cwd: dir,
-        g: memoReads(liveGit({ HOME: home, PATH: process.env.PATH, GIT_CEILING_DIRECTORIES: sandbox })),
+        g: memoReads(liveGit({ HOME: home, PATH: gh.path, GIT_CEILING_DIRECTORIES: sandbox })),
         doctrine: { file: "doctrine.md", read: readDoctrine("active: auto\n\n## auto\n\nAuto posture.\n\n```yaml\npolicy:\n  signoff:\n    unlock: on\n```\n") },
         reviews: distReviews,
         now: new Date("2026-11-20T10:00:00.000Z"),
@@ -1692,7 +1696,7 @@ describe("gate record --review-report, gate check, and gatePlugin({ reviews }) s
       headSha,
       registry: ".claude/surfaces.yml",
       cwd: dir,
-      g: memoReads(liveGit({ HOME: home, PATH: process.env.PATH, GIT_CEILING_DIRECTORIES: sandbox })),
+      g: memoReads(liveGit({ HOME: home, PATH: gh.path, GIT_CEILING_DIRECTORIES: sandbox })),
       doctrine: { file: "doctrine.md", read: readDoctrine("active: auto\n\n## auto\n\nAuto posture.\n\n```yaml\npolicy:\n  signoff:\n    unlock: on\n```\n") },
       reviews: distReviews,
       now: new Date("2026-11-20T10:00:00.000Z"),
@@ -1705,7 +1709,7 @@ describe("gate record --review-report, gate check, and gatePlugin({ reviews }) s
     // humanSignoff must also thread mandate_active: a door-signoff carrying an un-stamped human-endorsed review-report fails under mandate_active=true and passes under mandate_active=false.
     const signoffInput = {
       ep: ep.value,
-      g: memoReads(liveGit({ HOME: home, PATH: process.env.PATH, GIT_CEILING_DIRECTORIES: sandbox })),
+      g: memoReads(liveGit({ HOME: home, PATH: gh.path, GIT_CEILING_DIRECTORIES: sandbox })),
       cwd: dir,
       readRetry: { delaysMs: [], maxWaitMs: 0, sleep: async () => {}, jitter: () => 0 },
       reviews: distReviews,
@@ -1754,7 +1758,7 @@ describe("gate record --review-report, gate check, and gatePlugin({ reviews }) s
         headSha,
         registry: ".claude/surfaces.yml",
         cwd: dir,
-        g: memoReads(liveGit({ HOME: home, PATH: process.env.PATH, GIT_CEILING_DIRECTORIES: sandbox })),
+        g: memoReads(liveGit({ HOME: home, PATH: gh.path, GIT_CEILING_DIRECTORIES: sandbox })),
         doctrine: { file: "doctrine.md", read: readDoctrine("active: auto\n\n## auto\n\nAuto posture.\n\n```yaml\npolicy:\n  signoff:\n    unlock: on\n```\n") },
         reviews: distReviews,
         now: new Date("2026-11-20T10:00:00.000Z"),
@@ -1778,7 +1782,7 @@ describe("gate record --review-report, gate check, and gatePlugin({ reviews }) s
         headSha,
         registry: ".claude/surfaces.yml",
         cwd: dir,
-        g: memoReads(liveGit({ HOME: home, PATH: process.env.PATH, GIT_CEILING_DIRECTORIES: sandbox })),
+        g: memoReads(liveGit({ HOME: home, PATH: gh.path, GIT_CEILING_DIRECTORIES: sandbox })),
         doctrine: { file: "doctrine.md", read: readDoctrine("active: auto\n\n## auto\n\nAuto posture.\n\n```yaml\npolicy:\n  signoff:\n    unlock: on\n```\n") },
         reviews: distReviews,
         now: new Date("2026-11-20T10:00:00.000Z"),
@@ -1880,7 +1884,7 @@ describe("gate record --review-report, gate check, and gatePlugin({ reviews }) s
           headSha,
           registry: ".claude/surfaces.yml",
           cwd: dir,
-          g: memoReads(liveGit({ HOME: home, PATH: process.env.PATH, GIT_CEILING_DIRECTORIES: sandbox })),
+          g: memoReads(liveGit({ HOME: home, PATH: gh.path, GIT_CEILING_DIRECTORIES: sandbox })),
           doctrine: { file: "doctrine.md", read: readDoctrine("active: auto\n\n## auto\n\nAuto posture.\n\n```yaml\npolicy:\n  signoff:\n    unlock: on\n```\n") },
           reviews,
           now: new Date("2026-11-20T10:00:00.000Z"),

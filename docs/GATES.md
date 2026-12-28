@@ -10,7 +10,7 @@ Scaffolds a repo's **Gates CI check**: the one required GitHub check, `gates`, t
 |------|---------|
 | `eris.yaml` | `repo.org`. An existing file gains the one key through the YAML document, so comments, layout, long lines and the file mode survive; with no file, a minimal `repo:\n  org: <ulid>\n` is created |
 | `.claude/surfaces.yml` | a starter registry with one placeholder surface whose path matches no file (it gates nothing). An empty registry does not validate, so the placeholder is what lets the file validate from the first commit; replace it with real surfaces |
-| `.github/workflows/gates.yml` | workflow `gates` on `pull_request` (`opened`, `synchronize`, `reopened`, `edited`, `ready_for_review`), `permissions: contents: read`, one job `gates` on `ubuntu-latest`: `actions/checkout` pinned by commit SHA with `fetch-depth: 0`, then `sibylline-labs/gates-action@v1` with `token: ${{ secrets.GATES_TOKEN }}` |
+| `.github/workflows/gates.yml` | workflow `gates` on `pull_request` (`opened`, `synchronize`, `reopened`, `edited`, `ready_for_review`), `permissions: contents: read` and `pull-requests: read`, one job `gates` on `ubuntu-latest` with `GH_TOKEN: ${{ github.token }}` (the unlock leg lists the open pull requests with it, [GATE.md](GATE.md#other-open-pull-requests-in-the-diff)): `actions/checkout` pinned by commit SHA with `fetch-depth: 0`, then `sibylline-labs/gates-action@v1` with `token: ${{ secrets.GATES_TOKEN }}` |
 
 The workflow reads the repo secret `GATES_TOKEN` (a `gates:read` service token for the org); the verb does not create it.
 

@@ -230,6 +230,8 @@ async function unlock(
     base?: string;
     headSha?: string;
     pr?: number;
+    /** The open pull requests GitHub lists, `[number, head, commits]`; null: `gh` has no login. Default: `pr` alone. */
+    openPrs?: ReadonlyArray<readonly [number, string, ReadonlyArray<string>]> | null;
     changeImpact?: (req: ChangeImpactRequest) => Promise<ChangeImpact | null>;
   } = {},
 ): Promise<{ rc: number; stdout: string; stderr: string }> {
@@ -243,6 +245,14 @@ async function unlock(
   const g = memoReads({
     env: baseGit.env,
     run: (argv, runOpts) => {
+      if (argv[0] === "gh" && argv[1] === "api") {
+        const rows = opts.openPrs === undefined ? (opts.pr === undefined ? [] : [[opts.pr, headSha, [headSha]] as const]) : opts.openPrs;
+        if (rows === null || !argv.includes("owner=acme") || !argv.includes("name=shop")) {
+          return Promise.resolve({ kind: "exit" as const, code: 4, stdout: Buffer.alloc(0), stderr: Buffer.from("To get started with GitHub CLI, please run:  gh auth login") });
+        }
+        const tsv = rows.map(([n, h, c]) => `${n}\t${h}\t${c.join(",")}\n`).join("");
+        return Promise.resolve({ kind: "ok" as const, code: 0, stdout: Buffer.from(tsv), stderr: Buffer.alloc(0) });
+      }
       if (argv[0] === "gh") {
         const expected = ["gh", "pr", "view", String(opts.pr), "-R", "acme/shop", "--json", "headRefOid"];
         if (JSON.stringify(argv) !== JSON.stringify(expected)) {
@@ -301,6 +311,73 @@ async function runGate(args: string[], cwd = sandbox): Promise<{ code: number; o
     throw e;
   }
 }
+
+describe("checkUnlock merge: the diff carries another open pull request", () => {
+  /** `main` <- parent (crosses auth) <- child, checked out on the child; the parent then gains `late`. */
+  function stack() {
+    const { d, head: parent, base } = shop();
+    git(d, "checkout", "-q", "-b", "child");
+    write(d, "src/other.ts", "y\n");
+    git(d, "commit", "-qam", "child");
+    const child = git(d, "rev-parse", "HEAD");
+    git(d, "checkout", "-q", "feat");
+    write(d, "src/auth/login.ts", "export const a = 3;\n");
+    git(d, "commit", "-qam", "late");
+    const late = git(d, "rev-parse", "HEAD");
+    git(d, "checkout", "-q", "child");
+    return { d, base, parent, child, late };
+  }
+
+  // admits: integration: a two-way child retargeted to main answered not-needed over its parent's unsigned one-way change; seen on the exit and the @unlock row, with git's real ancestry.
+  it("a two-way child holding an open parent's commits needs a human, also after the parent gains a commit", async () => {
+    const { d, parent, child, late } = stack();
+    const issue = [scoped("U1", child)];
+    const held = await unlock(d, { issue, pr: 20, openPrs: [[9, parent, [parent]], [20, child, [parent, child]]] });
+    expect({ rc: held.rc, rows: held.stdout.split("\n").filter((l) => /^@(contains|door|unlock)\t/.test(l)) }).toEqual({
+      rc: 3,
+      rows: [`@contains\t#9\t${parent.slice(0, 12)}`, `@door\ttwo-way\trung ${AUTO} (U1:auth)`, "@unlock\thuman\tmerge"],
+    });
+    expect(held.stderr).toContain("open pull request #9 owns");
+    const moved = await unlock(d, { issue, pr: 20, openPrs: [[20, child, [parent, child]], [9, late, [parent, late]]] });
+    expect({ rc: moved.rc, row: moved.stdout.split("\n")[0] }).toEqual({ rc: 3, row: `@contains\t#9\t${late.slice(0, 12)}` });
+  });
+
+  // admits: integration: an over-broad check blocks every legitimate stack: the parent under its children, the child judged on its parent's branch, a child whose parent merged, unrelated pull requests.
+  it("leaves the parent of a stack, a child judged on its parent's branch, and unrelated pull requests alone", async () => {
+    const { d, parent, child, late } = stack();
+    const last = async (opts: Parameters<typeof unlock>[1]) => (await unlock(d, opts)).stdout.split("\n").at(-2);
+    const issue = [scoped("U1", child)];
+    expect(await last({ issue, pr: 20, base: "feat", openPrs: [[9, late, [parent, late]], [20, child, [child]]] })).toBe("@unlock\tnot-needed\tmerge");
+    expect(await last({ issue, openPrs: [[20, child, [parent, child]], [31, "a".repeat(40), ["b".repeat(40)]]] })).toBe("@unlock\tnot-needed\tmerge");
+    git(d, "checkout", "-q", "--detach", parent);
+    expect(await last({ issue: [scoped("U1", parent)], pr: 9, openPrs: [[9, parent, [parent]], [20, child, [parent, child]]] })).toBe("@unlock\tnot-needed\tmerge");
+  });
+
+  // admits: boundary-io: a second open pull request at the same head lends its lenient issue to the first; without --pr nothing says which one is judged.
+  it("counts another pull request at this same head, and both when --pr does not say which is judged", async () => {
+    const { d, head } = shop();
+    const issue = [scoped("U1", head)];
+    const openPrs = [[9, head, [head]], [20, head, [head]]] as const;
+    const contains = (r: { stdout: string }) => r.stdout.split("\n").filter((l) => l.startsWith("@contains")).map((l) => l.split("\t")[1]);
+    expect(contains(await unlock(d, { issue, pr: 20, openPrs }))).toEqual(["#9"]);
+    expect(contains(await unlock(d, { issue, openPrs }))).toEqual(["#9", "#20"]);
+  });
+
+  // admits: boundary-io: a listing gh cannot give, or one that omits the judged pull request, read as "no other pull request" clears the merge unseen; a human sign-off must still hold.
+  it("needs a human when the listing cannot be read or omits the judged pull request", async () => {
+    const { d, head } = shop();
+    const issue = [scoped("U1", head)];
+    const dead = await unlock(d, { issue, pr: 20, openPrs: null });
+    expect({ rc: dead.rc, last: dead.stdout.split("\n").at(-2) }).toEqual({ rc: 3, last: "@unlock\thuman\tmerge" });
+    expect(dead.stderr).toContain("gh auth login");
+    const partial = await unlock(d, { issue, pr: 20, openPrs: [] });
+    expect({ rc: partial.rc, named: partial.stderr.includes("does not list #20") }).toEqual({ rc: 3, named: true });
+    const garbled = await unlock(d, { issue, openPrs: [[9, "not-a-sha", []]] });
+    expect(garbled.rc).toBe(3);
+    const signed = await unlock(d, { issue: [...issue, bound("door-signoff", head, ISSUE, { authorized: "Pat asked: ship it", evidence: [line("door: merge")] })], openPrs: null });
+    expect({ rc: signed.rc, last: signed.stdout.split("\n").at(-2) }).toEqual({ rc: 0, last: "@unlock\thuman-signed\tmerge" });
+  });
+});
 
 describe("checkUnlock merge: the door decides the bar", () => {
   // admits: integration: a two-way change crossing a tier-1 path demanded sign-off or a review before the merge door check existed.

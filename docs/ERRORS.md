@@ -2158,7 +2158,9 @@ reason: the hosted posture holds two-way merges (`signoff.two-way: human`) or do
 not met (`no-report`, `not-clean`; a review gate, one with `review` as a kebab segment, reads `no-report` without a `review-report@1` even unqualified) or is one this build does not judge (`unjudged`); the surface does
 not list `merge` under `one_way_unlock`; it is not on the base registry yet; its ledger has no fresh
 passing `audit-surfaces` baseline, the change budget since it is spent, or no `unlocked-merge`
-announcement names this head; the surface is locked; or the diff touches a governance file (the
+announcement names this head; the surface is locked; another open pull request owns commits in the diff
+(an `@contains` row), or `gh` could not list the open pull requests
+([GATE.md](GATE.md#other-open-pull-requests-in-the-diff)); or the diff touches a governance file (the
 registry, a registered vocabulary or review skill) without committed `HEAD` being strictly tighter
 with no uncommitted governance edits (any `wider` row across every scope, zero `tighter` governance
 rows on `surface`, `vocabulary`, or `review-skill`, a `review-skill` `entry` registration, a newly
