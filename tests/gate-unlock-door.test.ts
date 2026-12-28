@@ -233,8 +233,8 @@ async function unlock(
     pr?: number;
     /** The open pull requests GitHub lists, `[number, head, commits, base = main]`; null: `gh` has no login. Default: the judged one alone. */
     openPrs?: ReadonlyArray<readonly [number, string, ReadonlyArray<string>, string?]> | null;
-    /** The host the listing must ask; the fake refuses any other. */
-    ghHost?: string;
+    /** The host the listing must ask; null: gh's default. The fake refuses any other. */
+    ghHost?: string | null;
     changeImpact?: (req: ChangeImpactRequest) => Promise<ChangeImpact | null>;
   } = {},
 ): Promise<{ rc: number; stdout: string; stderr: string }> {
@@ -250,7 +250,7 @@ async function unlock(
     run: (argv, runOpts) => {
       if (argv[0] === "gh" && argv[1] === "api") {
         const rows = opts.openPrs === undefined ? [[opts.pr ?? 1, headSha, [headSha]] as const] : opts.openPrs;
-        const asked = ["owner=acme", "name=shop", "--paginate", "--hostname", opts.ghHost ?? "github.com"].every((a) => argv.includes(a)) && argv.some((a) => a.includes("states:OPEN"));
+        const asked = ["owner=acme", "name=shop", "--paginate"].every((a) => argv.includes(a)) && argv[argv.indexOf("--hostname") + 1] === (opts.ghHost === null ? "gh" : (opts.ghHost ?? "github.com")) && argv.some((a) => a.includes("states:OPEN"));
         if (rows === null || !asked) {
           return Promise.resolve({ kind: "exit" as const, code: 4, stdout: Buffer.alloc(0), stderr: Buffer.from("To get started with GitHub CLI, please run:  gh auth login") });
         }
@@ -258,7 +258,7 @@ async function unlock(
         return Promise.resolve({ kind: "ok" as const, code: 0, stdout: Buffer.from(tsv), stderr: Buffer.alloc(0) });
       }
       if (argv[0] === "gh") {
-        const expected = ["gh", "pr", "view", String(opts.pr), "-R", "acme/shop", "--json", "headRefOid,baseRefName"];
+        const expected = ["gh", "pr", "view", String(opts.pr), "-R", "github.com/acme/shop", "--json", "headRefOid,baseRefName"];
         if (JSON.stringify(argv) !== JSON.stringify(expected)) {
           return Promise.resolve({ kind: "exit" as const, code: 1, stdout: Buffer.alloc(0), stderr: Buffer.from(`unexpected gh argv: ${argv.join(" ")}`) });
         }
@@ -354,12 +354,16 @@ describe("checkUnlock merge: the diff carries another open pull request", () => 
     const absorbed = await unlock(d, { issue, pr: 20, openPrs: [[9, late, [parent, child, late]], [20, child, [parent, child]]] });
     expect({ rc: absorbed.rc, row: absorbed.stdout.split("\n")[0] }).toEqual({ rc: 3, row: `@contains\t#9\t${late.slice(0, 12)}` });
     const narrowed = await unlock(d, { issue, pr: 20, base: parent, openPrs: [[9, parent, [parent]], [20, child, [parent, child]]] });
-    expect({ rc: narrowed.rc, named: narrowed.stderr.includes("#20 targets main, and --base is not on it") }).toEqual({ rc: 3, named: true });
+    const offTarget = "#20 targets main, and --base does not leave it where this head does";
+    expect({ rc: narrowed.rc, named: narrowed.stderr.includes(offTarget) }).toEqual({ rc: 3, named: true });
+    // With no --pr, the child's own diff crosses nothing, so only the base says to ask GitHub.
+    const hidden = await unlock(d, { issue, base: parent, openPrs: [[9, parent, [parent]], [20, child, [parent, child]]] });
+    expect({ rc: hidden.rc, named: hidden.stderr.includes(offTarget) }).toEqual({ rc: 3, named: true });
     write(d, "src/auth/login.ts", "export const a = 9;\n");
     git(d, "commit", "-qam", "child crosses auth too");
     const head = git(d, "rev-parse", "HEAD");
     const noPr = await unlock(d, { issue: [scoped("U1", head)], base: parent, openPrs: [[9, parent, [parent]], [20, head, [parent, child, head]]] });
-    expect({ rc: noPr.rc, named: noPr.stderr.includes("#20 targets main, and --base is not on it") }).toEqual({ rc: 3, named: true });
+    expect({ rc: noPr.rc, named: noPr.stderr.includes(offTarget) }).toEqual({ rc: 3, named: true });
   });
 
   // admits: integration: an over-broad check blocks every legitimate stack: the parent under its children, the child judged on its parent's branch, a child whose parent merged, unrelated pull requests.
@@ -400,6 +404,10 @@ describe("checkUnlock merge: the diff carries another open pull request", () => 
     git(d, "remote", "set-url", "origin", "https://gitlab.example.com/acme/shop.git");
     expect((await unlock(d, { issue })).rc).toBe(3);
     expect((await unlock(d, { issue, ghHost: "gitlab.example.com" })).rc).toBe(0);
+    for (const url of ["git@github.com-work:acme/shop.git", "http://proxy@127.0.0.1:41729/git/acme/shop"]) {
+      git(d, "remote", "set-url", "origin", url);
+      expect({ url, rc: (await unlock(d, { issue, ghHost: null })).rc }).toEqual({ url, rc: 0 });
+    }
     git(d, "remote", "set-url", "origin", "git@github.com:acme/shop.git");
     const signed = await unlock(d, { issue: [...issue, bound("door-signoff", head, ISSUE, { authorized: "Pat asked: ship it", evidence: [line("door: merge")] })], openPrs: null });
     expect({ rc: signed.rc, last: signed.stdout.split("\n").at(-2) }).toEqual({ rc: 0, last: "@unlock\thuman-signed\tmerge" });

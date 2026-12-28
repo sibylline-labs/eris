@@ -154,6 +154,7 @@ function shop(change: (d: string) => void = (d) => write(d, "src/auth/login.ts",
   git(d, "remote", "add", "origin", "git@github.com:acme/shop.git");
   git(d, "add", "-A");
   git(d, "commit", "-q", "-m", "base");
+  git(d, "update-ref", "refs/remotes/origin/main", "HEAD");
   git(d, "checkout", "-q", "-b", "feat");
   change(d);
   write(d, "review.md", NOTE);

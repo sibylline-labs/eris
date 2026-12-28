@@ -428,8 +428,8 @@ human, against `.claude/surfaces.yml` at the merge-base of `--base` (default `or
   governed surface locks and budget slots after writes before returning `unlocked`.
 - `--pr <N>` resolves PR `#<N>`'s head commit through `gh` against the checkout's `origin` remote and
   refuses (`gate-unlock-unresolved`, exit 3) if `gh` fails, `--head-sha` disagrees, or `HEAD` is
-  neither the PR head nor the clean two-parent merge of `--base` and the PR head, or if `--base` is not on
-  the branch the PR targets (an older commit of it only widens the diff) — so running from an
+  neither the PR head nor the clean two-parent merge of `--base` and the PR head, or, on a
+  merge, if `--base` does not leave the branch the PR targets where the PR head does — so running from an
   unrelated branch never answers `@unlock not-needed`. It is required when an external PR-scoped review
   gate (`linear-review`) sits in the bar so PR-number binding is verified, and it names the pull request
   in a `linear-review` dispatch row (`<N>` when absent).
@@ -437,7 +437,7 @@ human, against `.claude/surfaces.yml` at the merge-base of `--base` (default `or
 #### Other open pull requests in the diff
 
 An issue's receipts speak for its own pull request. A stacked one judged against `main` also carries its
-parent's commits, so on `--unlock merge`, once anything is crossed, check lists the open pull requests with
+parent's commits, so on `--unlock merge`, once anything is crossed or `--base` is off origin's default branch, check lists the open pull requests with
 `gh` and prints one `@contains\t#<n>\t<head>` row per other one that owns a commit in `<base>..<head>`. Any
 row keeps the merge human-signed, whatever this issue's door reads.
 
@@ -447,14 +447,15 @@ row keeps the merge human-signed, whatever this issue's door reads.
 - The judged pull request is `--pr`, else the only one at this head. When several are at this head and none is
   named, all count.
 - What cannot be answered needs a human, never reading as "none": `gh` fails (no login, no network, a host it
-  is not signed in to), the listing does not name the judged pull request, or `--base` is not on the branch
-  that pull request targets. In CI, set `GH_TOKEN` to a token with `pull-requests: read`.
+  is not signed in to), the listing does not name the judged pull request, or `--base` does not leave the
+  branch that pull request targets where this head does (pass `--base origin/<that branch>`). In CI, set `GH_TOKEN` to a token with `pull-requests: read`.
 - A human `door-signoff` at this head signs all of it, the carried commits included.
 
 It is read once, at the check: a pull request opened or given another base later is not seen until the next
 run. Also not seen: a parent closed without merging, rebased after this branch left it, or given this branch as
 its base, and a shared commit past the first 100 GitHub lists for a pull request. A checkout with no hosted
-`origin`, when nothing else names the repo, has none to list.
+`origin`, when nothing else names the repo, has none to list. An open pull request from a fork counts like any
+other, so one that contains this head holds it until it is closed or a human signs.
 
 #### Doors a surface links (`entrypoints:`)
 

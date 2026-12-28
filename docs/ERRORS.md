@@ -2199,8 +2199,8 @@ a door neither side of the change declares. A link nobody can check is never rea
 the link, or run the build that reads the estate's doors
 ([GATE.md](GATE.md#doors-a-surface-links-entrypoints)). Exit 3.
 
-`--pr <N>` raises it when `gh` cannot read that pull request, when its head is not the one checked out, or when
-`--base` is not on the branch it targets: pass `--base origin/<branch>`, or fetch that branch. Exit 3.
+`--pr <N>` raises it when `gh` cannot read that pull request, when its head is not the one checked out, or, on a merge, when
+`--base` does not leave the branch it targets where the head does: pass `--base origin/<branch>`, or fetch that branch. Exit 3.
 
 ### gate-linear-review-gh
 

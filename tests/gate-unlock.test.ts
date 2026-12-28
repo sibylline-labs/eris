@@ -1042,7 +1042,7 @@ describe("gate check --unlock", () => {
       [
         "#!/bin/sh",
         'if [ "$1 $2" = "api graphql" ]; then printf "%s\\t%s\\tmain\\t%s\\n" "$FAKE_GH_EXPECT_PR" "$FAKE_GH_HEAD" "$FAKE_GH_HEAD"; exit 0; fi',
-        'if [ "$1" != "pr" ] || [ "$2" != "view" ] || [ "$3" != "$FAKE_GH_EXPECT_PR" ] || [ "$4" != "-R" ] || [ "$5" != "acme/widgets" ] || [ "$6" != "--json" ] || [ "$7" != "headRefOid,baseRefName" ] || [ "$#" -ne 7 ]; then',
+        'if [ "$1" != "pr" ] || [ "$2" != "view" ] || [ "$3" != "$FAKE_GH_EXPECT_PR" ] || [ "$4" != "-R" ] || [ "$5" != "github.com/acme/widgets" ] || [ "$6" != "--json" ] || [ "$7" != "headRefOid,baseRefName" ] || [ "$#" -ne 7 ]; then',
         '  echo "unexpected gh argv: $*" >&2',
         "  exit 2",
         "fi",
@@ -1627,6 +1627,7 @@ describe("gate check --unlock", () => {
     git(repo, ["add", "README.md"]);
     git(repo, ["commit", "-m", "base"]);
     const baseSha = git(repo, ["rev-parse", "HEAD"]);
+    git(repo, ["update-ref", "refs/remotes/origin/main", baseSha]);
     git(repo, ["checkout", "-b", "feat"]);
     writeFileSync(join(repo, "README.md"), "changed\n");
     git(repo, ["add", "README.md"]);

@@ -10,7 +10,7 @@
  * question that cannot be answered is `why`, never an empty answer.
  */
 
-import { type Git, ok, revParse, run } from "./git";
+import { type Git, mergeBase, ok, revParse, run, shellQuote } from "./git";
 
 /** One open pull request: its head, the branch it targets, and (up to its first 100) commits past that branch. */
 export interface OpenPull {
@@ -44,29 +44,44 @@ function parseOpenPulls(text: string): OpenPull[] | null {
 
 /**
  * The host `gh` must ask, from `origin`'s URL: `remoteSlug` drops it, and a same-named repo on gh's
- * default host would answer for this one. An SSH alias (no dot) names none, so gh's default stands.
+ * default host would answer for this one. Undefined, for gh's default, when the URL names no real one:
+ * an SSH alias (`work`, `github.com-work`), an IP address, or a git proxy (`/git/<owner>/<repo>`).
  */
-function ghHost(url: string): string | undefined {
-  const host = /^(?:https?|ssh|git):\/\/(?:[^@/]*@)?([^/:]+)/.exec(url)?.[1] ?? /^(?:[^/@\s]+@)?([^/:\s]+):/.exec(url)?.[1];
-  if (host === undefined || !host.includes(".")) return undefined;
-  return host.toLowerCase().replace(/^(?:www|ssh)\.github\.com$/, "github.com");
+export async function originHost(g: Git, top: string): Promise<string | undefined> {
+  const r = await run(g, top, ["remote", "get-url", "origin"]);
+  const url = ok(r) ? r.stdout.toString("utf8").trim() : "";
+  const host = (/^(?:https?|ssh|git):\/\/(?:[^@/]*@)?([^/:]+)/.exec(url)?.[1] ?? /^(?:[^/@\s]+@)?([^/:\s]+):/.exec(url)?.[1])?.toLowerCase();
+  if (host === undefined || !/\.[a-z]+$/.test(host) || /\/git\/[^/]+\/[^/]+$/.test(url)) return undefined;
+  return host.replace(/^(?:www|ssh)\.github\.com$/, "github.com");
 }
 
 /**
- * Why `tip` is not a base pull request `pr`, which targets `target`, can be judged from; null when it is.
- * An older commit of that branch only widens the range; any other base hides commits the merge ships.
+ * Why `tip` is not a base to judge `head`, pull request `pr`'s, from; null when it is. The range must
+ * leave the branch the pull request targets where `head` left it: a later start hides commits the merge
+ * ships, and an earlier one reads the bar from an older registry.
  */
-export async function baseGap(g: Git, top: string, tip: string, pr: number, target: string): Promise<string | null> {
-  const at = await revParse(g, `refs/remotes/origin/${target}`, top);
-  if (at === null) return `#${pr} targets ${target}, which has no origin ref in this checkout: run 'git fetch origin ${target}'`;
-  return ok(await run(g, top, ["merge-base", "--is-ancestor", tip, at])) ? null : `#${pr} targets ${target}, and --base is not on it: pass --base origin/${target}`;
+export async function baseGap(g: Git, top: string, tip: string, head: string, pr: number, target: string): Promise<string | null> {
+  const ref = `refs/remotes/origin/${target}`;
+  const at = await revParse(g, ref, top);
+  if (at === null) return `#${pr} targets ${target}, which has no origin ref in this checkout: run git fetch origin ${shellQuote(`+refs/heads/${target}:${ref}`)}`;
+  const [want, got] = await Promise.all([mergeBase(g, top, at, head), mergeBase(g, top, tip, head)]);
+  return want !== null && want === got ? null : `#${pr} targets ${target}, and --base does not leave it where this head does: pass --base ${shellQuote(`origin/${target}`)}`;
+}
+
+/** Whether `tip` is on origin's default branch (`origin/HEAD`, else `origin/main` or `origin/master`), as far as this checkout knows. */
+export async function onDefaultBranch(g: Git, top: string, tip: string): Promise<boolean> {
+  for (const name of ["HEAD", "main", "master"]) {
+    const at = await revParse(g, `refs/remotes/origin/${name}`, top);
+    if (at !== null) return ok(await run(g, top, ["merge-base", "--is-ancestor", tip, at]));
+  }
+  return false;
 }
 
 /**
  * The open pull requests on `slug`, other than the judged one, that own a commit in `tip..head`. The
  * judged one is `pr`, else the only one at `head`. One that holds `head` itself counts too: a parent
  * that merged this branch in looks the same as a child pointed at the wrong base, and only the second
- * can be put right by its base. With `pr`, the caller has already held `tip` to its base.
+ * can be put right by its base.
  */
 export async function readContained(
   g: Git,
@@ -75,8 +90,7 @@ export async function readContained(
   at: { readonly tip: string; readonly head: string; readonly pr?: number | undefined },
 ): Promise<Contained> {
   const [owner, name] = slug.split("/");
-  const url = await run(g, top, ["remote", "get-url", "origin"]);
-  const host = ok(url) ? ghHost(url.stdout.toString("utf8").trim()) : undefined;
+  const host = await originHost(g, top);
   const [range, listed] = await Promise.all([
     run(g, top, ["rev-list", at.head, `^${at.tip}`, "--"]),
     g.run(
@@ -95,7 +109,7 @@ export async function readContained(
   const own = at.pr !== undefined ? pulls.find((p) => p.number === at.pr) : atHead.length === 1 ? atHead[0] : undefined;
   if (at.pr !== undefined && own === undefined) return { why: `gh's listing for ${slug} does not list #${at.pr}, so it is not complete or #${at.pr} is not open` };
   if (atHead.length === 0) return { why: `gh's listing for ${slug} has no open pull request at ${at.head.slice(0, 12)}: push this head to its pull request first` };
-  const gap = own === undefined || at.pr !== undefined ? null : await baseGap(g, top, at.tip, own.number, own.base);
+  const gap = own === undefined ? null : await baseGap(g, top, at.tip, at.head, own.number, own.base);
   if (gap !== null) return { why: gap };
   const inRange = new Set(range.stdout.toString("utf8").split("\n").filter((l) => l !== ""));
   return { pulls: pulls.filter((p) => p !== own && (inRange.has(p.head) || [...p.commits].some((c) => inRange.has(c)))).sort((a, b) => a.number - b.number) };

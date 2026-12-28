@@ -24,15 +24,24 @@ export type Contained = {
     readonly why: string;
 };
 /**
- * Why `tip` is not a base pull request `pr`, which targets `target`, can be judged from; null when it is.
- * An older commit of that branch only widens the range; any other base hides commits the merge ships.
+ * The host `gh` must ask, from `origin`'s URL: `remoteSlug` drops it, and a same-named repo on gh's
+ * default host would answer for this one. Undefined, for gh's default, when the URL names no real one:
+ * an SSH alias (`work`, `github.com-work`), an IP address, or a git proxy (`/git/<owner>/<repo>`).
  */
-export declare function baseGap(g: Git, top: string, tip: string, pr: number, target: string): Promise<string | null>;
+export declare function originHost(g: Git, top: string): Promise<string | undefined>;
+/**
+ * Why `tip` is not a base to judge `head`, pull request `pr`'s, from; null when it is. The range must
+ * leave the branch the pull request targets where `head` left it: a later start hides commits the merge
+ * ships, and an earlier one reads the bar from an older registry.
+ */
+export declare function baseGap(g: Git, top: string, tip: string, head: string, pr: number, target: string): Promise<string | null>;
+/** Whether `tip` is on origin's default branch (`origin/HEAD`, else `origin/main` or `origin/master`), as far as this checkout knows. */
+export declare function onDefaultBranch(g: Git, top: string, tip: string): Promise<boolean>;
 /**
  * The open pull requests on `slug`, other than the judged one, that own a commit in `tip..head`. The
  * judged one is `pr`, else the only one at `head`. One that holds `head` itself counts too: a parent
  * that merged this branch in looks the same as a child pointed at the wrong base, and only the second
- * can be put right by its base. With `pr`, the caller has already held `tip` to its base.
+ * can be put right by its base.
  */
 export declare function readContained(g: Git, top: string, slug: string, at: {
     readonly tip: string;
