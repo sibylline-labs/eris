@@ -73,7 +73,11 @@ the next JSON key. A narrower value is safe only when what it leaves cannot be s
 the backtick is written back, once the kept text is settled.
 `redacts a backtick that may belong to the credential` pins when it is not. `runs on past an earlier class's marker` (auth-header and assignment) and
 `is an earlier class's marker, alone or with a tail` (conn-string) assert that a later pass
-still consumes a tail left after a marker.
+still consumes a tail left after a marker. An unquoted value also ends at whitespace, so a
+recovery phrase needs its own scan: `a recovery phrase follows a MNEMONIC or SEED name` pins that no
+word of it ships, and `words after a seed label are prose` pins the other side. A name taken off the
+governed list is the same risk: `an author name is not a credential name` pins which names are, and
+`a value under an author name holds a secret` pins what stays redacted under them.
 
 ## S3: Marker re-match and double count
 
