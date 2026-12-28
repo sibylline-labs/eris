@@ -8,6 +8,7 @@
 
 import type { ErisPlugin } from "../src/cli/plugin";
 import { type AcpDefaults, acpPlugin } from "./acp";
+import advisor from "./advisor";
 import { type AskDefaults, askPlugin } from "./ask";
 import bus from "./bus";
 import demeter from "./demeter";
@@ -19,6 +20,7 @@ import gates from "./gates";
 import { type LoopDefaults, loopPlugin } from "./loop";
 import mandate from "./mandate";
 import orgSkills from "./org-skills";
+import settings from "./settings";
 import socrates from "./socrates";
 import { tpmPlugin } from "./tpm";
 import { workbenchPlugin } from "./workbench";
@@ -27,6 +29,9 @@ import { yakPlugin } from "./yak";
 /** `eris login` pulls the signed-in org's policy once the token is written (a WARN when it cannot). */
 const yak = yakPlugin({ afterLogin: async () => (await import("./doctrine/pull")).seedAfterLogin() });
 
+/** Runtimes `eris gate remediate` can launch on this build's loop defaults (built-in `claude` plus supplied runtimes). */
+const loopRuntimes = (): readonly string[] => ["claude", ...Object.keys(LOOP_DEFAULTS.runtimes ?? {})];
+
 /** The gate verbs read the org's pulled, verified tree for their doctrine, profiles and policy sha; `monotone`, `schema` and `linear-review` come from `gatePlugin` by default. */
 const GATE_DEFAULTS: GateDefaults = {
   pulled: async (ctx, req) => (await import("./doctrine/pull")).pulledTree(ctx, req),
@@ -34,7 +39,7 @@ const GATE_DEFAULTS: GateDefaults = {
   subcommands: {
     remediate: {
       row: GATE_SUBCOMMAND_ROWS["gate remediate"],
-      run: async (args, ctx) => (await import("./gate/subcommands")).remediateHandler(GATE_DEFAULTS, launchRound)(args, ctx),
+      run: async (args, ctx) => (await import("./gate/subcommands")).remediateHandler(GATE_DEFAULTS, launchRound, {}, { runtimes: loopRuntimes() })(args, ctx),
     },
   },
 };
@@ -82,4 +87,4 @@ const workbench = workbenchPlugin({
 /** `eris tpm audit` reads the org's pulled, verified doctrine for its thresholds and review routing, never pulling one itself. */
 const tpm = tpmPlugin({ pulled: async (ctx, req) => (await import("./doctrine/pull")).pulledTree(ctx, req) });
 
-export const PLUGINS: readonly ErisPlugin[] = [yak, socrates, doctor, doctrine, orgSkills, gates, gate, loop, ask, mandate, bus, demeter, acp, workbench, tpm];
+export const PLUGINS: readonly ErisPlugin[] = [yak, socrates, doctor, advisor, doctrine, orgSkills, gates, gate, loop, ask, mandate, bus, demeter, acp, workbench, tpm, settings];

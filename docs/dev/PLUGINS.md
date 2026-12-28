@@ -87,10 +87,15 @@ export const runWidgets: VerbHandler = async (args, ctx) => {
   `null`. A refusal is written to stderr and the command stops with exit 1. Never
   parse argv by hand (core's `adhoc-argv-parse` rule explains why).
 - **`groupArgs(rows, group, argv)`** reads a group handler's first word and
-  returns one of four kinds: `bare`, `help`, `sub`, or `unknown`.
+  returns one of four kinds: `bare`, `help`, `sub`, or `unknown`. An unknown
+  `sub` is safe to print: a word that may be a secret arrives as its length.
+- **`shownWord(word)`** is how a refusal names an operand it does not accept.
+  Never print the operand itself: a credential pasted without quotes arrives as
+  one ([OUTPUT-CONTRACT.md §4](../OUTPUT-CONTRACT.md#4-the-failure-block)).
 - Follow the output contract ([OUTPUT-CONTRACT.md](../OUTPUT-CONTRACT.md)):
   stdout carries the payload only, a failure is a slugged block from
-  `renderFailureBlock`, and a warning is `renderWarnLines` (both re-exported by
+  `renderFailureBlock` on `ctx.stderr` (core reads it there to print the JSON
+  failure record, so a verb never writes one), and a warning is `renderWarnLines` (both re-exported by
   the SDK, with `erisHome`, the install root a block's `docs:` path resolves under).
 - Send the `eris login` bearer with the SDK's credential resolvers:
   **`readYaksFileConfig`**, then **`resolveYaksBearer`**, which returns the
@@ -107,6 +112,9 @@ export const runWidgets: VerbHandler = async (args, ctx) => {
   and another plugin's verb with **`runErisVerb`**: both go through the
   subprocess adapter, so the deadline kills the whole tree. Never spawn one
   yourself.
+  A program with credentials of its own (`git`, `gh`) runs on
+  **`withoutBearers(env)`**, so it never inherits the login bearer or a mandate
+  handle. A handler imports it from src/cli/gateway.ts.
 - Fan work out through **`runPool(items, concurrency, worker)`**, with the concurrency from
   **`resolveConcurrency(readEnv(env, "ERIS_BATCH_CONCURRENCY"))`**: bounded, never one promise per item.
 - Read the repo's own `eris.yaml` with **`nearestErisYaml(startDir)`**: the
@@ -115,6 +123,26 @@ export const runWidgets: VerbHandler = async (args, ctx) => {
   when the nearest one cannot be read or is not YAML (the walk does not go past
   it) or a `.git` on the walk cannot be inspected (the path is that `.git`), or
   `undefined` when there is none. It never throws.
+
+### A handler that calls the hosted API
+
+Declare the call in the JSDoc of the function or constant that makes it, once per door a file calls:
+
+```ts
+/**
+ * The adapter over the asks routes.
+ *
+ * @pragma:calls
+ *   calls: srn:entrypoint:olympus-gateway/asks
+ *   gated_by: srn:contract:olympus/object/token
+ */
+```
+
+`calls` names the gateway door. `gated_by` names each credential the client presents there: the
+`eris login` token, or a bus lease. Leave it out only for a call made before any credential exists
+(the device-code login). `eris.yaml`'s `discover.paths` covers `src`, `plugins` and `packages`, so
+[pragma](https://github.com/sibylline-labs/pragma) reads every declaration, and the distribution that
+runs against the gateway checks each one against the doors it serves.
 
 ## What a plugin may import
 
@@ -146,7 +174,9 @@ instead, as core's lines do, set `jsonFix` on the plugin: your own lines, each
 `  eris <verb>` padded to column 43 with the shape after it, and each ending in a
 newline (plugins/yak/index.ts sets one).
 `json: true` on a group that has subs is refused at
-composition: it would allow subs that have no machine rendering.
+composition: it would allow subs that have no machine rendering. The exception is a row
+that is a verb itself (it declares `flags`) and also has subs, as `bus lease` and
+`bus lease revoke` do; give each such sub its own `json: true` too.
 
 ## Entitlements
 
@@ -372,6 +402,35 @@ and runs. Copy its shape.
 5. **Test** by driving `main(argv, env, { cli })` with the distribution's
    composition, and by running the binary `build()` writes
    ([below](#testing-a-distribution)).
+
+### The mandate client
+
+A distribution verb that spends, mints or revokes a mandate calls the service through the client
+`eris mandate` runs on, `mandateClient()` from `eris/sdk`. It loads Effect and Hera, so call it in the
+handler, never in a manifest:
+
+```ts
+import * as Effect from "effect/Effect";
+import { mandateClient, type VerbHandler } from "eris/sdk";
+
+export const deploy: VerbHandler = async (_args, ctx) => {
+  const m = await mandateClient();
+  const spend = Effect.gen(function* () {
+    const mandateHandle = yield* m.requireMandateHandle(m.mandateHandleFromInput({}, ctx.env), "deploy", "ERIS_MANDATE");
+    const session = m.resolveMandateSession(undefined, ctx.env);
+    if (session === null) return 2;
+    const api = yield* m.MandateAdapter.current;
+    yield* Effect.mapError(api.use({ mandateHandle, session, scope: "sr:us:mandate:deploy:run" }), m.toErisError);
+    return 0;
+  });
+  return Effect.runPromise(Effect.provide(spend, m.liveLayer(ctx, {})));
+};
+```
+
+`liveLayer` signs in as `eris login` does; `gatewayMandate({ baseUrl, auth: loginBearer(token) })` is the
+layer under it, and a test passes its own as `liveLayer(ctx, { layer })`. The handle stays
+`effect/Redacted` from `mandateHandleFromInput` to the request. The types (`MandateAdapterShape`,
+`MandateUseInput`, `MandateDeps`, ...) are type-only exports of `eris/sdk`.
 
 ### Extending the yak verbs
 

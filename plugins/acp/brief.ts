@@ -4,7 +4,8 @@
  *
  * Invariants:
  *  - it names an MCP tool only when the session was handed that tool's server, and gives a fallback for
- *    one a host may not carry (a Workbench worker's `linear` server had no `submit_diff_evidence`);
+ *    one a host may not carry; there is no evidence-card tool on a `linear` server (observed live): evidence reaches
+ *    Linear Reviews as the pull request's description, which `update_diff` writes;
  *  - it asks for gate receipts only when a login resolves; signed out, it says not to;
  *  - a one-way door is always left for a human to answer: the agent names it on an `eris-door:` line and
  *    stops, and eris asks the user (doors.ts);
@@ -66,7 +67,7 @@ const listed = (surfaces: SurfacesFile): string[] => {
 function loopLines(i: BriefInput): string[] {
   const has = (server: string): boolean => i.servers.includes(server);
   const evidence = [
-    ...(has("linear") ? ["if the `linear` server has a `submit_diff_evidence` tool, call it with what you ran and what it showed; if it has none, put that evidence in the pull request's description"] : []),
+    ...(has("linear") ? ["write what you ran and what it showed into the pull request's description, which is what Linear Reviews shows: read it with the `linear` server's `get_diff` (`urlOrId` is the pull request's URL), then call `update_diff` with that URL and a `description` that keeps the existing text and adds an evidence section (`description` replaces the whole text). The server has no separate evidence tool"] : []),
     ...(has("linear_workbench") ? ["call the `linear_workbench` server's `monitor_pull_request` tool with the pull request's URL"] : []),
   ];
   return [

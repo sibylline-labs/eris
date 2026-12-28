@@ -47,7 +47,11 @@
  *    it is recorded as skipped (`store.skip`), logged `bus.seq_skipped {seq}` at error, and the
  *    cursor passes it, so a later reconnect does not replay the log above it. Its
  *    content is never stored or dispatched.
- *  - A failed store write sends no ack: the hub socket closes 1011 and the backoff reconnects.
+ *  - A failed store write sends no ack: the hub socket closes 1011 and the backoff reconnects, waiting longer each
+ *    time until a new event row commits (`hub.recovered`). The hello's own write is not that proof: every connect makes it.
+ *  - The machine id belongs to the device it was bound to (`store.claimMachineId`): a store copied to another device
+ *    starts there with a new id and none of the copied channel bindings. A handing-over daemon ignores
+ *    `session_handover`: a successor under a new id takes its sessions, and the store they share must not call them away.
  *  - A seq at or below the acked prefix, or one already stored, is never dispatched again; an
  *    event a session handled is never pushed to that session again (the store's per-session mark,
  *    the table's sent-once set), and stays pending for every other session.
@@ -78,9 +82,19 @@
  *    one sender of `session_attach`. Its channel frames wake nothing and its dead push PID drops nothing.
  *  - The hub's `channel_ack` settles every message up to its `c_seq`, so the one sent is the highest handled
  *    with none unhandled below it (`store.channelAckable`).
- *  - On each hub open, a binding whose recorded push PID no longer runs is dropped with its frames
- *    (`bus.channel_pruned`) and never attached. A Claude Code hook bind records no PID and is never
- *    pruned this way: a parked Claude session must stay attached to be woken.
+ *  - A binding whose recorded push PID no longer runs is dropped with its frames
+ *    (`bus.channel_pruned`) and detached from the hub (`session_detach`) when its local push
+ *    connection closes (with a short recheck for graceful shutdowns), on the periodic channel
+ *    sweep, before storing an inbound channel frame, and on hub open (never attached). A Claude
+ *    Code hook bind records no PID and is never pruned this way: a parked Claude session must stay
+ *    attached to be woken.
+ *  - The hub drops a closed socket's sessions only when no other socket of this machine is open, and a
+ *    handover or a half-open socket overlaps two. So every dropped session is detached explicitly
+ *    (`detachOnHub`), and again on each hub open until a roster no longer lists it.
+ *  - A hook bind with nothing to wake it for (no PID, no channel pattern, no agent/repo/issue/lane/caller
+ *    identity, no unhandled wake frame, no push connection) is a one-off `claude -p` session: it is pruned
+ *    and detached the same way once idle `ONEOFF_IDLE_MS` (on the sweep, at daemon start and on hub open,
+ *    so bindings an older build leaked go without a manual step). A prompt's bind refreshes the idle clock.
  */
 import * as Effect from "effect/Effect";
 import { ErisError } from "@sibylline-labs/hera/cli";
@@ -108,6 +122,12 @@ export declare const ACK_DEBOUNCE_EVENTS = 10;
 export declare const PRUNE_EVERY = 256;
 /** The least time between two hub re-attaches a session's local `channel_ack` causes (each one makes the hub push the org a roster). */
 export declare const CHANNEL_TOUCH_RESEND_MS = 60000;
+/** How long after a local push connection closes to recheck whether its PID has finished exiting. */
+export declare const CHANNEL_CLOSE_RECHECK_MS = 1000;
+/** How often to sweep for dead-PID and expired channel bindings while the hub stays open. */
+export declare const CHANNEL_SWEEP_INTERVAL_MS = 30000;
+/** How long a hook-bound Claude session with no subscription may sit idle before its binding is pruned: a one-off (`claude -p`) never binds again, an interactive one binds on every prompt. */
+export declare const ONEOFF_IDLE_MS: number;
 /** How long a handing-over daemon holds its hub socket for the new daemon's connect to replace it. */
 export declare const HANDOVER_DEADLINE_MS = 15000;
 export declare const LOCK_NAME = "bus.lock";
@@ -168,6 +188,12 @@ export interface StartBusOptions {
     readonly pingIntervalMs?: number | undefined;
     /** Silence bound before a hub socket is treated as lost; `HUB_LIVENESS_BOUND_MS` when absent. */
     readonly livenessBoundMs?: number | undefined;
+    /** How long a hub socket holds before a fault is over; `HUB_SETTLED_MS` when absent. */
+    readonly hubSettleMs?: number | undefined;
+    /** This device's id (`readDeviceId`), which the machine id is bound to; null or absent when it has none. */
+    readonly deviceId?: string | null | undefined;
+    /** Take a new machine id, whatever the store holds (`eris bus run --new-machine-id`). */
+    readonly newMachineId?: boolean | undefined;
     /** The host name a first start mints the machine id from; `os.hostname()` when absent. */
     readonly hostname?: string | undefined;
     /** Opens the store; `openBusStore` when absent. */
@@ -189,6 +215,12 @@ export interface StartBusOptions {
     } | undefined;
     /** How long a paused session waits for another machine to take it (session-sync.ts default when absent). */
     readonly pauseMaxMs?: number | undefined;
+    /** How long after a local push socket closes to recheck a still-alive PID; `CHANNEL_CLOSE_RECHECK_MS` when absent. */
+    readonly channelCloseRecheckMs?: number | undefined;
+    /** How long a subscription-less hook binding may sit idle before it is pruned; `ONEOFF_IDLE_MS` when absent. */
+    readonly oneOffIdleMs?: number | undefined;
+    /** How often to sweep for dead-PID and expired channel bindings; `CHANNEL_SWEEP_INTERVAL_MS` when absent. */
+    readonly channelSweepIntervalMs?: number | undefined;
     /** Retention of `bus.sqlite`; `EVENTS_KEEP`, `EVENTS_MAX_AGE_MS` and `PRUNE_EVERY` when absent. */
     readonly retention?: {
         readonly keep?: number;

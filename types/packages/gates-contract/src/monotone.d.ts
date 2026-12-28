@@ -44,7 +44,7 @@ export interface MonotoneSignoff {
  * edit of the same file: `sha256:<12 hex>`, `deleted`, or `symlink -> <target>`.
  */
 export declare function contentTag(f: FileState | Uint8Array): string;
-/** The effort qualifiers of an unlock gate, weakest first. */
+/** The effort qualifiers of an unlock gate, weakest first (shared with `GATE_REVIEW_EFFORTS` and `ROUTING_EFFORTS`). */
 export declare const EFFORTS: readonly ["low", "medium", "high", "xhigh", "max"];
 /** The tab-separated payload line a row prints as, and the line a `surface-widen` artifact must carry. */
 export declare const rowLine: (d: Dim) => string;

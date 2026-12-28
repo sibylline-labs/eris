@@ -30,12 +30,20 @@
  */
 import * as Layer from "effect/Layer";
 import { type MandateAuth } from "./contract";
-import { MandateAdapter } from "./service";
+import { MandateAdapter, type MandateAdapterShape } from "./service";
 export declare const MANDATES_PATH = "/v1/mandates";
 export interface GatewayMandateOptions {
     readonly baseUrl: string;
     readonly auth: MandateAuth;
     readonly fetch?: typeof globalThis.fetch | undefined;
 }
+/**
+ * The adapter over the mandate routes.
+ *
+ * @pragma:calls
+ *   calls: srn:entrypoint:olympus-gateway/mandate
+ *   gated_by: srn:contract:olympus/object/token
+ */
+export declare function gatewayMandateShape(opts: GatewayMandateOptions): MandateAdapterShape;
 /** The live layer over the mandate API. */
 export declare function gatewayMandate(opts: GatewayMandateOptions): Layer.Layer<MandateAdapter>;

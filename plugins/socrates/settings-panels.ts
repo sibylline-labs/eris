@@ -1,8 +1,9 @@
 /**
- * settings-panels.ts — `eris socrates settings policy|enrolment|health|usage|canon`, the CLI side of
+ * settings-panels.ts — `eris socrates settings policy|enrolment|projects|health|usage|detail|teams|canon`, the CLI side of
  * the dash's settings panels. Loaded with ./settings.ts, which routes the group.
  *
- * Every read is the one `GET /v1/socrates/settings` read model; the writes are the admin-only
+ * Every read is the one `GET /v1/socrates/settings` read model, except `projects`, `detail` and `teams`,
+ * which have a route each; the writes are the admin-only
  * `PUT .../settings/policy` and `PUT .../settings/canon`. The server owns the admin check, the
  * policy version and the hash; these verbs name the change and print the receipt.
  *
@@ -13,18 +14,19 @@
  *     refused (409) and never overwritten. A change that changes nothing sends nothing.
  *   - `--preview` sends nothing but the read: it prints the draft's difference from the served
  *     policy. The hash a save would carry is the server's, so it is not shown.
- *   - Nothing leaves the machine before `eris/outbound-scan` has run over the write's body.
+ *   - Nothing leaves the machine before `eris/outbound-scan` has run over the write's body, or over the
+ *     project id `teams` puts in its path.
  *   - Text a server sent is shown only after control characters are stripped; `--output json` prints
  *     the decoded reply.
  */
 
 import { scanStrings } from "eris/outbound-scan";
-import { readArgs, type VerbContext } from "../../src/cli/plugin";
+import { readArgs, shownWord, type VerbContext } from "../../src/cli/plugin";
 import { fail, postSocrates, printable, type SocratesDeps, type SocratesEndpoint, socratesEndpoint } from "./client";
 import { decode } from "./decode";
 import plugin from "./index";
-import { SOCRATES_CONTRACT_VERSION, type SocratesProblem } from "./socrates-contract.v1";
-import { SOCRATES_ROUTES, SocratesPolicy, SocratesSettingsCanonRequest, SocratesSettingsEnrolmentRequest, SocratesSettingsEnrolmentResponse, SocratesSettingsPolicyRequest, SocratesSettingsProjectsResponse, SocratesSettingsResponse, type SocratesSettingsResult, SocratesSettingsWriteResponse } from "./socrates-contract.v1.verbs";
+import { SOCRATES_CONTRACT_VERSION, SOCRATES_TEAM_CANON_VERSION, type SocratesProblem } from "./socrates-contract.v1";
+import { SOCRATES_ROUTES, SOCRATES_READ_ROUTES, SocratesPolicy, SocratesProjectTeamsRequest, SocratesProjectTeamsResponse, SocratesSettingsCanonRequest, SocratesSettingsDetailResponse, SocratesSettingsEnrolmentRequest, SocratesSettingsEnrolmentResponse, SocratesSettingsPolicyRequest, SocratesSettingsProjectsResponse, SocratesSettingsResponse, type SocratesSettingsResult, SocratesSettingsWriteResponse } from "./socrates-contract.v1.verbs";
 
 type Policy = typeof SocratesPolicy.Type;
 
@@ -119,16 +121,53 @@ rates, and classifications with their overrides.
 Sign in first with 'eris login'.
 `;
 
-export const CANON_USAGE = `Usage: eris socrates settings canon [--doc <id> | --clear]
+export const DETAIL_USAGE = `Usage: eris socrates settings detail
 
-Show which Linear document is the org's Canon, or choose it (an org admin's). 'eris socrates
-consult --canon' reads the chosen document afterwards.
+Print what the settings panels do not: how many review Epics are open across the org, the state of
+the Socrates labels in Linear, each project whose review Epics file on a chosen team, the enrolled
+projects the Linear app cannot read, and whether the stored policy was reset to defaults because it
+does not fit the current rubric.
 
-  --doc <id>  the Linear document id to use as Canon
-  --clear     remove the choice
+Projects and teams are shown by Linear id; 'eris --output json socrates settings enrolment' lists
+each project's id with its name.
 
---output json prints {canon: {doc_id}, contract_version}; with --doc or --clear, the saved receipt
-{rubric_version, policy_version, policy_hash, policy, canon_doc_id, contract_version}.
+--output json prints {open_epics, labels: {state, missing}, projects: [{id, override: {id} | null}],
+unreadable_projects, policy_reset: {stored_rubric_version, current_rubric_version} | null}.
+
+Sign in first with 'eris login'.
+`;
+
+export const TEAMS_USAGE = `Usage: eris socrates settings teams <project-id>
+
+List the Linear teams an enrolled project's review Epics can file on, and mark the one the next review
+Epic files on with where that came from (override, lead or first). To choose another, an org admin
+runs 'eris socrates settings team <team> --project <name>'.
+
+  <project-id>  the Linear project's id, not its name; 'eris --output json socrates settings enrolment'
+                lists each enrolled project's id and name
+
+Prints '<key> <team id>' per team, the filing team's line ending '(files here, <source>)'.
+--output json prints {teams: [{id, key}], filing_team: {id, key, source}}.
+
+Sign in first with 'eris login'.
+`;
+
+export const CANON_USAGE = `Usage: eris socrates settings canon [--team <key|id>] [--doc <id> | --clear]
+
+Show which Linear documents are the Canon, or choose one (an org admin's): the org's, or with --team
+one Linear team's. A bare 'settings canon' lists the org's Canon and every team's. 'eris socrates
+consult --canon' reads them afterwards, a project's team Canon first and then the org's.
+
+  --team <key|id>  the Linear team whose Canon to show, choose or clear; omit it for the org's
+  --doc <id>       the Linear document id to use as Canon; it must belong to a Linear team or project
+  --clear          remove the choice
+
+Prints 'canon: <id>' for the org and 'team <KEY>: <id>' for each team, with '(pin failed)' after a
+Canon whose Team Home pin did not land.
+
+--output json prints {canon: {doc_id, pinned?, teams?: [{team: {id, key}, doc_id, pinned, updated_at}]},
+contract_version}; with --doc or --clear, the saved receipt {rubric_version, policy_version,
+policy_hash, policy, canon_doc_id, team_canon?: {team, doc_id, url?, pinned?}, contract_version}.
 
 Sign in first with 'eris login'.
 `;
@@ -292,6 +331,62 @@ export async function runUsage(args: string[], ctx: VerbContext, deps: SocratesD
   return 0;
 }
 
+/** `settings detail`. */
+export async function runDetail(args: string[], ctx: VerbContext, deps: SocratesDeps): Promise<number> {
+  if (readArgs(plugin.rows, "socrates settings detail", args, ctx, { help: DETAIL_USAGE }) === null) return 0;
+  const { path } = SOCRATES_READ_ROUTES.settings_detail;
+  const r = await postSocrates(ctx, deps, await socratesEndpoint(ctx, deps), {
+    method: "GET",
+    path,
+    query: {},
+    decoder: SocratesSettingsDetailResponse,
+    subject: "the settings detail read",
+    badResponseFix: badWriteFix(path),
+  });
+  if (ctx.format === "json") return json(ctx, r);
+  const overrides = r.projects.flatMap((p) => (p.override === null ? [] : [`  ${printable(p.id)} files on team ${printable(p.override.id)}`]));
+  const reset = r.policy_reset;
+  ctx.stdout.write(
+    [
+      `open review Epics: ${r.open_epics}`,
+      `labels: ${r.labels.state ?? "not checked yet"}${r.labels.missing.length === 0 ? "" : `; missing: ${r.labels.missing.map(printable).join(", ")}`}`,
+      `filing-team overrides: ${overrides.length} of ${r.projects.length} enrolled project(s)`,
+      ...overrides,
+      `unreadable projects: ${r.unreadable_projects.length === 0 ? "none" : `${r.unreadable_projects.map(printable).join(", ")} (the Linear app cannot see their team, so their docs are not written)`}`,
+      reset === null ? "policy: fits the current rubric" : `policy: gates and threshold were reset to defaults: the stored policy (${printable(reset.stored_rubric_version)}) does not fit ${printable(reset.current_rubric_version)}; an org admin saves one with 'eris socrates settings policy' to clear this`,
+    ].join("\n") + "\n",
+  );
+  return 0;
+}
+
+const PROJECT_IDS_FIX = "pass an enrolled project's Linear id: 'eris --output json socrates settings enrolment' lists each id with its name";
+
+/** `settings teams <project-id>`. */
+export async function runTeams(args: string[], ctx: VerbContext, deps: SocratesDeps): Promise<number> {
+  const a = readArgs(plugin.rows, "socrates settings teams", args, ctx, { help: TEAMS_USAGE });
+  if (a === null) return 0;
+  const [project] = a.pos;
+  if (project === undefined) fail(ctx, "socrates-flag-required", "missing <project-id>", PROJECT_IDS_FIX);
+  const parsed = decode(SocratesProjectTeamsRequest, { project_id: project });
+  if (!parsed.ok) fail(ctx, "socrates-flag-required", `not a Linear project id: '${shownWord(project)}'`, PROJECT_IDS_FIX);
+  const leaked = scanStrings(parsed.value);
+  if (leaked.length > 0) fail(ctx, "socrates-secret-detected", `a secret was found in the arguments (${leaked.map((h) => h.rule).join(", ")}); nothing was sent`, "pass the project's id; this check cannot be overridden");
+  const r = await postSocrates(ctx, deps, await socratesEndpoint(ctx, deps), {
+    method: "GET",
+    path: SOCRATES_READ_ROUTES.project_teams.path.replace("{project_id}", parsed.value.project_id),
+    query: {},
+    decoder: SocratesProjectTeamsResponse,
+    subject: "the project's teams read",
+    refusalFix: (status) => (status === 404 ? PROJECT_IDS_FIX : undefined),
+    badResponseFix: badWriteFix(SOCRATES_READ_ROUTES.project_teams.path),
+  });
+  if (ctx.format === "json") return json(ctx, r);
+  const files = r.filing_team;
+  const listed = r.teams.some((t) => t.id === files.id) ? r.teams : [...r.teams, files];
+  ctx.stdout.write(`${listed.map((t) => `${printable(t.key)} ${printable(t.id)}${t.id === files.id ? ` (files here, ${files.source})` : ""}`).join("\n")}\n`);
+  return 0;
+}
+
 // --- policy -----------------------------------------------------------------
 
 interface Change {
@@ -422,25 +517,41 @@ export async function runPolicy(args: string[], ctx: VerbContext, deps: Socrates
 
 // --- canon ------------------------------------------------------------------
 
+const pinNote = (pinned: boolean | null | undefined): string => (pinned === false ? " (pin failed)" : "");
+
 /** `settings canon`. */
 export async function runCanon(args: string[], ctx: VerbContext, deps: SocratesDeps): Promise<number> {
   const a = readArgs(plugin.rows, "socrates settings canon", args, ctx, { help: CANON_USAGE });
   if (a === null) return 0;
   const doc = a.flags["--doc"];
   const clear = a.flags["--clear"] === true;
-  const usage = "eris socrates settings canon [--doc <id> | --clear]";
+  const team = a.flags["--team"];
+  const usage = "eris socrates settings canon [--team <key|id>] [--doc <id> | --clear]";
   if (doc !== undefined && clear) fail(ctx, "socrates-flag-required", "pass either --doc <id> or --clear, not both", usage);
 
   const endpoint = await socratesEndpoint(ctx, deps);
   if (doc === undefined && !clear) {
     const r = await readSettings(ctx, deps, endpoint);
+    if (team !== undefined) {
+      const bound = (r.canon.teams ?? []).find((t) => t.team.id === team || t.team.key.toLowerCase() === team.toLowerCase());
+      if (ctx.format === "json") return json(ctx, { canon: { doc_id: r.canon.doc_id, teams: bound === undefined ? [] : [bound] }, contract_version: r.contract_version });
+      ctx.stdout.write(bound === undefined ? `no Canon doc is chosen for team ${printable(team)}\n` : `team ${printable(bound.team.key)}: ${printable(bound.doc_id)}${pinNote(bound.pinned)}\n`);
+      return 0;
+    }
     if (ctx.format === "json") return json(ctx, { canon: r.canon, contract_version: r.contract_version });
-    ctx.stdout.write(r.canon.doc_id === null ? "no Canon doc is chosen\n" : `canon: ${printable(r.canon.doc_id)}\n`);
+    const lines = [r.canon.doc_id === null ? "no Canon doc is chosen" : `canon: ${printable(r.canon.doc_id)}${pinNote(r.canon.pinned)}`];
+    for (const t of r.canon.teams ?? []) lines.push(`team ${printable(t.team.key)}: ${printable(t.doc_id)}${pinNote(t.pinned)}`);
+    ctx.stdout.write(`${lines.join("\n")}\n`);
     return 0;
   }
 
-  const parsed = decode(SocratesSettingsCanonRequest, { schema_version: SOCRATES_CONTRACT_VERSION, doc: clear ? null : doc });
-  if (!parsed.ok) fail(ctx, "socrates-flag-required", `not a document id: ${printable(parsed.issues.map((i) => i.message).join(", "))}`, usage);
+  // Only a team write sends the newer version: a server that predates team Canons refuses it rather than storing the doc as the org's.
+  const parsed = decode(SocratesSettingsCanonRequest, {
+    schema_version: team === undefined ? SOCRATES_CONTRACT_VERSION : SOCRATES_TEAM_CANON_VERSION,
+    doc: clear ? null : doc,
+    ...(team === undefined ? {} : { team }),
+  });
+  if (!parsed.ok) fail(ctx, "socrates-flag-required", `not a document id or team: ${printable(parsed.issues.map((i) => i.message).join(", "))}`, usage);
   const leaked = scanStrings(parsed.value);
   if (leaked.length > 0) fail(ctx, "socrates-secret-detected", `a secret was found in the arguments (${leaked.map((h) => h.rule).join(", ")}); nothing was sent`, "pass the document's id; this check cannot be overridden");
   const receipt = await postSocrates(ctx, deps, endpoint, {
@@ -453,6 +564,12 @@ export async function runCanon(args: string[], ctx: VerbContext, deps: SocratesD
     badResponseFix: badWriteFix(SOCRATES_ROUTES.settings_canon.path),
   });
   if (ctx.format === "json") return json(ctx, receipt);
+  if (team !== undefined) {
+    const t = receipt.team_canon;
+    const label = printable(t?.team.key ?? team);
+    ctx.stdout.write(t?.doc_id == null ? `team ${label} canon cleared\n` : `team ${label}: ${printable(t.doc_id)}${pinNote(t.pinned)}\n`);
+    return 0;
+  }
   ctx.stdout.write(receipt.canon_doc_id === null ? "canon cleared\n" : `canon: ${printable(receipt.canon_doc_id)}\n`);
   return 0;
 }

@@ -80,7 +80,11 @@ export const oneLine = (max: number) =>
 
 export const Url = upTo(SOCRATES_SOURCE_MAX_LENGTH).check(Schema.isPattern(/^https?:\/\/[^\s\u0000-\u001f\u007f-\u009f\\`/?#]+[^\s\u0000-\u001f\u007f-\u009f\\`]*$/, { expected: "must be an absolute http(s) URL" }));
 
-export const Version = Schema.Literal(SOCRATES_CONTRACT_VERSION);
+/** The version a team Canon write sends, so a server that predates team Canons refuses it instead of storing it as the org Canon. */
+export const SOCRATES_TEAM_CANON_VERSION = "1.1.0" as const;
+
+/** A request or reply carries either version; only a team Canon write sends the newer one. */
+export const Version = Schema.Literals([SOCRATES_CONTRACT_VERSION, SOCRATES_TEAM_CANON_VERSION]);
 
 export const SocratesEvidenceKind = Schema.Literals(["code", "doc", "session_utterance"]);
 export const SocratesCandidateState = Schema.Literals(["pending", "filed", "needs_input", "resolved", "rejected"]);

@@ -39,7 +39,7 @@ export const SLACK_USAGE = `Usage: eris slack <command>
 
 Commands:
   link <link-url> [--confirm]  Show the Slack account a link would bind to you; --confirm binds it
-  unlink                            Remove your Slack link
+  unlink                       Remove your Slack link
 
 The org and member are the ones this directory acts as ('eris whoami').
 `;
@@ -114,7 +114,7 @@ const sayWho = (p: typeof Preview.Type): string => {
 
 async function runLink(arg: string | undefined, confirm: boolean, ctx: VerbContext, deps: OrgDeps): Promise<number> {
   if (arg === undefined || arg === "") {
-    return fail(ctx, { slug: "slack-code-missing", what: "eris slack link was given no link or code", fix: "eris slack link <link-url> [--confirm]   (press an ask button in Slack for the link)" });
+    return fail(ctx, { slug: "slack-code-missing", what: "eris slack link was given no link", fix: "eris slack link <link-url> [--confirm]   (press an ask button in Slack for the link)" });
   }
   const parsed = codeOf(arg);
   if (!parsed.ok) return fail(ctx, { slug: parsed.slug, what: `${parsed.what}; nothing was sent`, fix: "give the full 'Link Slack account' URL Slack sent you" });

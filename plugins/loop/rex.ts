@@ -447,10 +447,11 @@ export const rexStateWord = (s: RexBlockState): string =>
 export const rexLine = (c: RexCoords, s: RexBlockState): string =>
   `rex: ${c.session_id} · ${c.window_id} · ${c.block_id} · ${rexStateWord(s)}${s.kind === "unknown" ? ` (${s.why})` : ""}`;
 
-/** Paste `text` and press Enter atomically via `rex send --submit` on stdin. */
+/** Send `text` on stdin via `rex send`, then press Enter via `rex send-key enter` (Rex 1.0 GA removed `--submit`). */
 export async function rexSubmit(run: Run, coords: RexCoords, text: string): Promise<void> {
   const bin = rexBin(run);
-  await rexCall(run, bin, coords.server, ["send", "--submit", "-s", coords.session_id, "-b", coords.block_id], "send --submit", text);
+  await rexCall(run, bin, coords.server, ["send", "-s", coords.session_id, "-b", coords.block_id], "send", text);
+  await rexCall(run, bin, coords.server, ["send-key", "-s", coords.session_id, "-b", coords.block_id, "enter"], "send-key enter");
 }
 
 /**

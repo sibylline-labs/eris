@@ -40,6 +40,13 @@ export interface SessionContext {
     /** Repository-relative paths that differ from the branch point, untracked files included. */
     readonly changed: ReadonlyArray<string>;
 }
+export interface LoginState {
+    readonly signedIn: boolean;
+    /** Configured gateway URL (`undefined` when unconfigured standalone default; `null` when config/org selection failed and must fail closed). */
+    readonly gatewayUrl: string | null | undefined;
+}
+/** Resolve login state and the configured gateway URL for `cwd` (`resolveOrgBearer` when signed in, else `resolveUrl`; config/org-selection failures return `gatewayUrl: null` to fail closed). Reads local config/env only. */
+export declare const resolveLogin: (env: Record<string, string | undefined>, home: string, cwd: string) => Effect.Effect<LoginState, never, never>;
 /** Whether a login on this machine resolves for `cwd`. Reads the credentials file only. */
 export declare const signedIn: (env: Record<string, string | undefined>, home: string, cwd: string) => Effect.Effect<boolean, never, never>;
 /** The doctrine and profiles in force for a directory. */
@@ -56,6 +63,7 @@ export declare const loadDoctrine: (input: ContextInput, root: string) => Effect
             readonly stale_wip_days?: number | undefined;
             readonly capture_days?: number | undefined;
             readonly exempt_labels?: readonly string[] | undefined;
+            readonly child_stall_minutes?: number | undefined;
         } | undefined;
         readonly review?: {
             readonly mechanism?: "both" | "none" | "adversarial-review" | "linear-review" | undefined;
@@ -148,6 +156,7 @@ export declare const loadContext: (input: ContextInput) => Effect.Effect<{
             readonly stale_wip_days?: number | undefined;
             readonly capture_days?: number | undefined;
             readonly exempt_labels?: readonly string[] | undefined;
+            readonly child_stall_minutes?: number | undefined;
         } | undefined;
         readonly review?: {
             readonly mechanism?: "both" | "none" | "adversarial-review" | "linear-review" | undefined;

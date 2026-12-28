@@ -1014,6 +1014,99 @@ describe("runYak — the ingress contract v2 (202 + v2 receipt, route workspace)
   });
 });
 
+describe("runYak — --vendor names the eris surface it is about", () => {
+  function recordingIngress() {
+    const requests: Array<{ method: string; body: unknown }> = [];
+    const server = Bun.serve({
+      port: 0,
+      fetch: async (req) => {
+        const body = req.method === "POST" ? ((await req.json()) as { idempotency_key: string }) : undefined;
+        requests.push({ method: req.method, body });
+        if (body === undefined) return new Response("not found", { status: 404 });
+        return Response.json({ id: "obs-vendor", idempotency_key: body.idempotency_key, replay: false, contract_version: "2.0.0" }, { status: 202 });
+      },
+    });
+    return { server, requests };
+  }
+
+  it("a --vendor report about a repo's own CLI is refused with yak-vendor-unowned and sends nothing", async () => {
+    // admits: an agent copying `--vendor` onto a report about its own repo's tooling files it into the
+    // vendor's tracker; observed as the exit code, the slug, and zero requests at the ingress.
+    const home = await freshHome();
+    const { server, requests } = recordingIngress();
+    try {
+      const result = await runYak(
+        baseOpts({
+          argv: ["issue", "--vendor", "--summary", "wt new resolves a relative dir against the parent of the cwd", "--body", "wt new ../x put the worktree one level up"],
+          env: { ERIS_YAKS_URL: server.url.toString(), ERIS_YAKS_TOKEN: "t" },
+          home,
+          cwd: home,
+        }),
+      );
+      expect(result.exitCode).toBe(1);
+      expect(result.stdout).toBe("");
+      expect(result.stderr).toContain("slug: yak-vendor-unowned");
+      expect(result.stderr).toContain("drop --vendor");
+      expect(requests).toHaveLength(0);
+    } finally {
+      server.stop(true);
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+
+  it("json mode: the refusal is a bare record naming the slug, exit 1", async () => {
+    // admits: a scripted caller branching on `delivered` reads a refused vendor yak as anything but undelivered.
+    const home = await freshHome();
+    try {
+      const result = await runYak(
+        baseOpts({ argv: ["suggest", "--vendor", "--summary", "acme-mode skill names the wrong linter", "--body", "b"], env: { ERIS_OUTPUT: "json" }, home, cwd: home }),
+      );
+      expect(result.exitCode).toBe(1);
+      expect(result.stderr).toBe("");
+      expect(JSON.parse(result.stdout)).toMatchObject({ verb: "suggest", delivered: false, error: { slug: "yak-vendor-unowned" } });
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+
+  it("a --vendor report naming a ~/.eris/harness path or an eris verb is sent on the vendor route", async () => {
+    // admits: the check refusing a genuine eris report (a harness skill path in the body, an eris verb in --repro);
+    // observed as each one POST reaching the ingress with route vendor.
+    const home = await freshHome();
+    const { server, requests } = recordingIngress();
+    try {
+      for (const argv of [
+        ["issue", "--vendor", "--summary", "yak skill names a flag the CLI rejects", "--body", "~/.eris/harness/skills/yak/SKILL.md says --foo"],
+        ["fatal", "--vendor", "--summary", "config pull hangs", "--body", "b", "--repro", "eris config pull dev"],
+      ]) {
+        const result = await runYak(baseOpts({ argv, env: { ERIS_YAKS_URL: server.url.toString(), ERIS_YAKS_TOKEN: "t" }, home, cwd: home }));
+        expect(result.exitCode).toBe(0);
+        expect(result.stdout).toBe("recorded: obs-vendor\n");
+      }
+      expect(requests.filter((r) => r.method === "POST").map((r) => (r.body as { route: string }).route)).toEqual(["vendor", "vendor"]);
+    } finally {
+      server.stop(true);
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+
+  it("a workspace yak with the same text is sent: the check binds --vendor only", async () => {
+    // admits: the ownership check leaking onto the default route, refusing an org's own-tooling yak.
+    const home = await freshHome();
+    const { server, requests } = recordingIngress();
+    try {
+      const result = await runYak(
+        baseOpts({ argv: ["issue", "--summary", "wt new resolves a relative dir wrong", "--body", "b"], env: { ERIS_YAKS_URL: server.url.toString(), ERIS_YAKS_TOKEN: "t" }, home, cwd: home }),
+      );
+      expect(result.exitCode).toBe(0);
+      expect((requests.find((r) => r.method === "POST")!.body as { route: string }).route).toBe("workspace");
+    } finally {
+      server.stop(true);
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("runYak — the ingress refuses the report (401, 402, 413 each warn on their own slug; exit 0)", () => {
   /** A loopback ingress answering `status` to every request, recording what reached it. */
   function refusingIngress(status: number) {

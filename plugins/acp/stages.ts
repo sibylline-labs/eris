@@ -62,6 +62,8 @@ const DOOR_PREFIX = "eris-door:";
 const CHOICE_PREFIX = "eris-choice:";
 /** The worker's marker that finishes a reply without notifying anyone. */
 export const QUIET_MARKER = "<!-- linear:status:quiet -->";
+/** The worker's marker that finishes a reply without notifying anyone and keeps listening for what the session says next. */
+export const WAITING_MARKER = "<!-- linear:status:waiting -->";
 const FINDING_PREFIX = "eris-finding:";
 const REVIEW_DONE = "eris-review: done";
 /** Longer than any line the filter takes out: a held line past this is prose. */

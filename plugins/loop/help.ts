@@ -23,14 +23,18 @@ Commands:
                           Claim the issue and start the loop; prints
                           'delegated <ISSUE> → loop <slug> · <session> · model <m>'
   open <ref>              Focus a Rex loop's block and select its window in Rex
+                          (attaches on demand for server-backed runtimes)
   attach <ref>            Alias for 'open'
+  close-ui [<ref>] [--dry-run]
+                          Close detachable loop Rex TUI panes without stopping
+                          server sessions or touching PTY/TPM panes
   status <ref>            A session's state, detail, claim, Rex coordinates and
                           newest message
   resume <ref> | --all [--prompt <text>] [--unclaimed]
                           Continue a session, holding its claim again
-  stop <ref>              Stop a session, release its claim, move an In Progress
+  stop <ref> [--force]    Stop a session, release its claim, move an In Progress
                           issue to Todo
-  reap [--dry-run] [--repo <abs>]...
+  reap [--dry-run] [--worktrees-only] [--repo <abs>]...
                           Stop finished sessions, release their claims, remove
                           clean finished worktrees
   hand-back <ISSUE> [--claim <id>] [--report-to <KEY>] [--outcome <o>] < body
@@ -45,7 +49,8 @@ const EXIT = `Exit status: 0 done; 1 the runtime or multiplexer failed to start,
 (loop-launch-failed); 2 an operand was refused before anything was claimed or
 spawned (loop-usage, loop-unknown, loop-session-not-found,
 loop-session-ambiguous); 3 a precondition (not signed in, the issue claimed by
-another loop, the org's policy tree edited). See docs/LOOP.md.
+another loop, the org's policy tree edited, a tpm loop with open PRs). See
+docs/LOOP.md.
 `;
 
 export const HELP = {
@@ -79,10 +84,12 @@ Claim the issue, pull the org's policy when the claim names a newer one, read
 the loop's body from it, and start the loop named eris-loop-<slug>-<issue> in
 --cwd. Under --multiplexer auto (the default), a healthy Rex server (>= 1.0.0)
 opens an interactive session in a dedicated Rex window under --rex-session
-(default: eris-loops) and persists its immutable coordinates; otherwise it
-falls back to the headless launch (silently when rex is absent, or with one
-WARN line when Rex is too old or stopped). --multiplexer rex fails closed
-before claiming if Rex is unavailable; --multiplexer legacy forces headless.
+(default: eris-loops) and persists its immutable coordinates — unless the
+selected runtime defaults headless (server-backed runtimes attach on demand
+via 'eris loop open <ref>'); otherwise it falls back to the headless launch
+(silently when rex is absent, or with one WARN line when Rex is too old or
+stopped). --multiplexer rex fails closed before claiming if Rex is unavailable;
+--multiplexer legacy forces headless.
 Bind the claim to the session and move the issue (and an unstarted parent) to
 In Progress. A failure after the claim releases it. Refused while a local
 session is still at work on the issue, unless --force (which also releases this
@@ -114,9 +121,12 @@ ${EXIT}`,
 
 Focus the loop's Rex block on its server and dispatch GUI selection
 ('rex do session.select') so the connected Rex app switches to that window.
-A ref naming a Linear Workbench session opens a new Rex window at its checkout
-(the one 'linear-local-coding-worker sessions checkout' names, else the directory
-it opened in). Refuses a headless session with loop-usage.
+For a headless session whose runtime supports Rex attach (or whose prior Rex
+pane was closed or exited), opens a Rex window on demand, records its
+coordinates, and focuses it. A ref naming a Linear Workbench session opens a
+new Rex window at its checkout (the one 'linear-local-coding-worker sessions
+checkout' names, else the directory it opened in). Refuses a non-attachable
+headless session with loop-usage.
 
 Flags:
   --output json  Print {"session", "name", "rex": {"server", "session_id", "window_id", "block_id"}}
@@ -126,17 +136,32 @@ ${EXIT}`,
 
 Alias for 'eris loop open': focus the loop's Rex block on its server and
 dispatch GUI selection ('rex do session.select') so the connected Rex app
-switches to that window. Refuses a headless session with loop-usage.
+switches to that window, attaching on demand when the runtime supports it.
+Refuses a non-attachable headless session with loop-usage.
 
 Flags:
   --output json  Print {"session", "name", "rex": {"server", "session_id", "window_id", "block_id"}}
+
+${EXIT}`,
+  closeUi: `Usage: eris loop close-ui [<ref>] [--dry-run] [--output json]
+
+Close Rex TUI panes for detachable server-backed loop runtimes without stopping
+their server sessions, closing PTY-hosted loops (such as Claude), or touching
+unrelated Rex panes (such as TPM sessions). With <ref>, closes that loop's
+detachable pane (idempotent when already headless; refuses PTY-hosted sessions
+with loop-usage). With no <ref>, closes every detachable loop pane indexed
+under ~/.eris/loop/rex/sessions/ and prints a summary line.
+
+Flags:
+  --dry-run      Print which loop TUI panes would be closed; change nothing
+  --output json  Print {"lines": [...]}
 
 ${EXIT}`,
   resume: `Usage: eris loop resume <ref> | --all [--prompt <text>] [--unclaimed] [--output json]
 
 Continue a session with --prompt (default: carry on from where it left off).
 For a live Rex-hosted Claude session, sends the continuation via
-'rex send --submit'; for an exited or closed Rex session, opens a new Rex
+'rex send' followed by 'rex send-key enter'; for an exited or closed Rex session, opens a new Rex
 window ('claude --resume <id>') and updates its coordinates. For a legacy
 background session, continues a finished job. A loop session holds its issue's
 claim again: this machine's claim is re-bound to it only when that claim is
@@ -165,7 +190,8 @@ message. A ref naming only a Workbench session prints its record, checkout and
 the claim held for its issue. Text only: --output json is refused.
 
 ${EXIT}`,
-  reap: `Usage: eris loop reap [--dry-run] [--repo <abs>]... [--output json]
+  reap: `Usage: eris loop reap [--dry-run] [--worktrees-only] [--repo <abs>]...
+                      [--output json]
 
 Stop finished loop sessions (done or blocked background jobs, and exited,
 closed, or unclaimed done/idle Rex windows), release their claims and
@@ -173,20 +199,35 @@ reservations a launch never bound (after 15 minutes), and remove worktrees that
 are clean, idle, unused by a working loop, and merged (a closed or merged pull
 request, or HEAD on main). Never --force. The last line is a summary.
 
+A tpm loop is idle between wakes, so one that is still there is kept with its
+claim and its worktree, and a 'kept' line names it. 'eris loop stop' ends one.
+
 Flags:
   --dry-run      Print what would be done; change nothing
+  --worktrees-only
+                 Remove finished worktrees only: stop no session, release no
+                 claim, and keep the worktree of every loop still running
   --repo         A repo whose worktrees are reaped (absolute); repeatable.
                  Default: the clones in ~/.eris/clones.json and every session's repo
   --output json  Print {"lines": [...]}
 
 ${EXIT}`,
-  stop: `Usage: eris loop stop <ref> [--output json]
+  stop: `Usage: eris loop stop <ref> [--force] [--output json]
 
 Stop the session (interrupting with Ctrl+C and closing the Rex block when
 hosted in Rex). When this machine's claim on its issue is bound to this very
 session, release it (aborted) and move the issue to Todo only while it is In
 Progress (In Review, Blocked and the rest stand). A session holding no claim
 touches neither. Prints 'stopped <ISSUE> → loop <slug> · <id>'.
+
+A tpm loop is refused (loop-tpm-open-prs, exit 3, nothing stopped) while an open
+issue of its project links a GitHub PR that is open, not a draft and not labelled
+train-ready. The PRs are read with gh. When the gateway or GitHub cannot be read,
+one WARN says what was not checked and the loop is stopped.
+
+Flags:
+  --force        Stop a tpm loop without checking its open PRs
+  --output json  Print {"lines": [...]}
 
 ${EXIT}`,
   handBack: `Usage: eris loop hand-back <ISSUE> [--claim <id>] [--report-to <KEY>]

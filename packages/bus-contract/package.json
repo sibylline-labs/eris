@@ -6,7 +6,8 @@
   "private": false,
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./event-filter": "./src/event-filter.ts"
   },
   "files": [
     "src"

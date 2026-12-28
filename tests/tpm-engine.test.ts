@@ -101,6 +101,30 @@ describe("review checks", () => {
   });
 });
 
+describe("Socrates over-filing and unregistered-PRD checks", () => {
+  const soc = (over: Partial<NonNullable<TpmAuditSnapshot["socrates"]>>) => ({ enrolled_project_ids: ["project-1"], epics: [], pending_candidates: 0, oldest_pending_at: null, ...over });
+  const card = (key: string, pr: string): TpmIssue =>
+    issue(key, { parent: "ABC-1", labels: ["Load-Bearing Decision"], description: `Body.\n\n* Kind: decision\n* Source: [github.com/o/r/pull/${pr}](<https://github.com/o/r/pull/${pr}>) · Evidence: x` });
+  const overfiled = (issues: TpmIssue[]) => ids(fakeSnapshot({ projects: [fakeProject(fresh)], socrates: soc({}), issues })).filter((f) => f.startsWith("socrates-capture-overfiled"));
+  const prd = { project_id: "project-1", title: "Example PRD", url: null };
+  const unregistered = (issues: TpmIssue[], approved = [prd]) => ids(fakeSnapshot({ projects: [fakeProject(fresh)], socrates: soc({ approved_prds: approved }), issues })).filter((f) => f.startsWith("socrates-prd-unregistered"));
+
+  // admits: algorithmic: the more-than-two-cards-from-one-PR threshold; three cards from one PR fire, two do not, and three cards across two PRs do not.
+  it("fires on a third decision card from one PR in one Epic only", () => {
+    expect(overfiled([card("A-1", "9"), card("A-2", "9"), card("A-3", "9")])).toEqual(["socrates-capture-overfiled ABC-1"]);
+    expect(overfiled([card("A-1", "9"), card("A-2", "9")])).toEqual([]);
+    expect(overfiled([card("A-1", "9"), card("A-2", "9"), card("A-3", "10")])).toEqual([]);
+  });
+
+  // admits: algorithmic: an Approved PRD with no `PRD authored:` issue fires and registering it clears it; no PRD read stays silent.
+  it("fires for an Approved PRD with no registered issue until one is filed", () => {
+    expect(unregistered([])).toEqual(["socrates-prd-unregistered Example project"]);
+    expect(unregistered([issue("A-9", { title: "PRD authored: Example", labels: ["PRD"] })])).toEqual([]);
+    expect(unregistered([], [])).toEqual([]);
+    expect(ids(fakeSnapshot({ projects: [fakeProject(fresh)], socrates: soc({}), issues: [] })).filter((f) => f.startsWith("socrates-prd-unregistered"))).toEqual([]);
+  });
+});
+
 describe("Socrates Epic checks", () => {
   const soc = (over: Partial<NonNullable<TpmAuditSnapshot["socrates"]>>) => ({ enrolled_project_ids: ["project-1"], epics: [], pending_candidates: 0, oldest_pending_at: null, ...over });
   const epic = (over: object) => ({ issue: "ABC-1", project_id: "project-1", day: "2026-12-13", open_children: 1, ...over });
@@ -121,6 +145,37 @@ describe("Socrates Epic checks", () => {
     const s = soc({ epics: [epic({}), epic({ issue: "ABC-2", project_id: "other", open_children: 9 })], pending_candidates: 1, oldest_pending_at: "2026-12-14T11:30:00.000Z" });
     expect(ids(fakeSnapshot({ projects: [fakeProject(fresh)], socrates: s }))).toEqual([]);
   });
+
+  // admits: algorithmic: a carry-over review Epic with 0 open children whose Done child awaits a Socrates clarification answer must emit operator-harmonize (socrates-harmonize-owed), never tpm-apply (socrates-epic-ready-to-resolve), across comment order, repeated questions, replies, quotes, re-asked questions, and canceled children; observed on the finding id, bucket and evidence.
+  it("routes empty review Epics with unanswered carry-over Done children to operator-harmonize instead of ready-to-resolve", () => {
+    const q = { created_at: "2026-12-13T10:00:00.000Z", body: "**Socrates** · carried over, not applied. One question before this entry can be applied:\n\nHow should this be worded?" };
+    const q2 = { created_at: "2026-12-14T10:00:00.000Z", body: "**Socrates** · carried over, not applied. One question before this entry can be applied:\n\nStill awaiting reply." };
+    const prior = { created_at: "2026-12-12T10:00:00.000Z", body: "Clarification before carry-over." };
+    const reply = { created_at: "2026-12-14T09:00:00.000Z", body: "apply as filed" };
+    const quoted = { created_at: "2026-12-14T09:30:00.000Z", body: "> **Socrates** · carried over, not applied.\n\nApply as filed." };
+    const run = (issues: TpmIssue[]) => {
+      const out = auditTpm(fakeSnapshot({ projects: [fakeProject(fresh)], socrates: soc({ epics: [epic({ open_children: 0, day: null })] }), issues }), TPM_POLICY_DEFAULTS, NOW);
+      if (!out.ok) throw new Error("truncated");
+      return out.report.findings.filter((f) => f.id === "socrates-epic-ready-to-resolve" || f.id === "socrates-harmonize-owed");
+    };
+
+    const unanswered = run([issue("ABC-2", { parent: "ABC-1", state: DONE, labels: ["Load-Bearing Decision"], comments: [q2, prior, q] })]);
+    expect(unanswered.map((f) => [f.id, f.bucket, f.ref])).toEqual([["socrates-harmonize-owed", "operator-harmonize", "ABC-1"]]);
+    expect(unanswered[0]?.evidence).toContain("ABC-2");
+    expect(unanswered[0]?.fix).toContain("ABC-2");
+
+    const reasked = run([issue("ABC-2", { parent: "ABC-1", state: DONE, labels: ["Load-Bearing Decision"], comments: [prior, q, reply, q2] })]);
+    expect(reasked.map((f) => f.id)).toEqual(["socrates-harmonize-owed"]);
+
+    const answered = run([issue("ABC-2", { parent: "ABC-1", state: DONE, labels: ["Load-Bearing Decision"], comments: [prior, q, reply] })]);
+    expect(answered.map((f) => [f.id, f.bucket])).toEqual([["socrates-epic-ready-to-resolve", "tpm-apply"]]);
+
+    const quotedReply = run([issue("ABC-2", { parent: "ABC-1", state: DONE, labels: ["Load-Bearing Decision"], comments: [q, quoted] })]);
+    expect(quotedReply.map((f) => f.id)).toEqual(["socrates-epic-ready-to-resolve"]);
+
+    const canceledChild = run([issue("ABC-2", { parent: "ABC-1", state: { name: "Canceled", type: "canceled" }, labels: ["Load-Bearing Decision"], comments: [q] })]);
+    expect(canceledChild.map((f) => f.id)).toEqual(["socrates-epic-ready-to-resolve"]);
+  });
 });
 
 describe("execution checks", () => {
@@ -136,6 +191,35 @@ describe("execution checks", () => {
     ];
     const got = ids(fakeSnapshot({ projects: [], socrates: null, issues }));
     expect(got.filter((f) => f.startsWith("parent-") || f.startsWith("epic-"))).toEqual(["parent-has-estimate ABC-1", "epic-straggler-held ABC-1", "parent-has-estimate ABC-4"]);
+  });
+
+  // admits: a Socrates review Epic held by Backlog stragglers raising epic-straggler-held, whose fix (unparent and close) breaks Socrates auto-resolution; observed on the finding ids.
+  it("leaves Socrates review Epics to the Socrates family", () => {
+    const issues = [
+      issue("ABC-1", { title: "Socrates review · Dec-09", labels: ["Harmonize"] }),
+      issue("ABC-2", { parent: "ABC-1", state: DONE }),
+      issue("ABC-3", { parent: "ABC-1" }),
+    ];
+    expect(ids(fakeSnapshot({ projects: [], socrates: null, issues })).filter((f) => f.startsWith("epic-"))).toEqual([]);
+  });
+
+  // admits: algorithmic: C20 flags exactly the issues whose state type is triage, with age, priority and labels in the evidence; a scope with none stays clean, whatever the state's display name.
+  it("flags every Triage issue and nothing else", () => {
+    const triage = (key: string, over: Partial<TpmIssue> = {}) => issue(key, { state: { name: "Triage", type: "triage" }, ...over });
+    const issues = [
+      triage("ABC-1", { priority: 3, labels: ["Bug", "CLI"], created_at: "2026-12-04T12:00:00.000Z", url: "https://linear.example/ABC-1" }),
+      triage("ABC-2", { state: { name: "Inbox", type: "triage" }, title: "unrelated chore" }),
+      issue("ABC-3", { state: { name: "Backlog", type: "backlog" } }),
+      issue("ABC-4", { state: { name: "Triage review", type: "started" } }),
+    ];
+    const out = auditTpm(fakeSnapshot({ projects: [], socrates: null, issues }), TPM_POLICY_DEFAULTS, NOW);
+    if (!out.ok) throw new Error("truncated");
+    const c20 = out.report.findings.filter((f) => f.id === "triage-inbox-nonzero");
+    expect(c20.map((f) => f.ref)).toEqual(["ABC-1", "ABC-2"]);
+    expect(c20[0]).toMatchObject({ family: "execution", bucket: "tpm-apply", url: "https://linear.example/ABC-1" });
+    expect(c20[0]?.evidence).toBe("Triage for 10.0d; P3; labels Bug, CLI");
+    expect(c20[1]?.evidence).toContain("no labels");
+    expect(ids(fakeSnapshot({ projects: [], socrates: null, issues: [issues[2] as TpmIssue, issues[3] as TpmIssue] }))).toEqual([]);
   });
 
   // admits: algorithmic: a Workbench session untouched past stale_wip_days wakes the operator; a recent one does not.
@@ -161,5 +245,44 @@ describe("report rules", () => {
     const issues = Array.from({ length: TPM_LIMITS.findings }, (_, n) => issue(`AB-${n}`, { priority: 0, title: "lint gate" }));
     const out = auditTpm(fakeSnapshot({ projects: [], socrates: null, sessions, issues }), TPM_POLICY_DEFAULTS, NOW);
     expect(out.ok).toBe(false);
+  });
+});
+
+describe("narrowing the audit: --exclude-project and --skip-review-files", () => {
+  const noCapture = (project_id: string, project_name: string, key: string) =>
+    issue(key, { project_id, project_name, state: DONE, completed_at: "2026-12-13T00:00:00.000Z", updated_at: "2026-12-13T00:00:00.000Z" });
+  const base = (): TpmAuditSnapshot =>
+    fakeSnapshot({
+      projects: [fakeProject({ ...fresh, id: "project-1", name: "Mine" }), fakeProject({ ...fresh, id: "project-2", name: "Other lane", priority: 0 })],
+      initiatives: [fakeInitiative({ project_ids: ["project-1", "project-2"] })],
+      issues: [noCapture("project-1", "Mine", "A-1"), noCapture("project-2", "Other lane", "B-2")],
+      socrates: { enrolled_project_ids: ["project-1"], epics: [], pending_candidates: 0, oldest_pending_at: null },
+      repos: [fakeRepo({ gitattributes_review: false, review_md: false })],
+    });
+  const run = (s: TpmAuditSnapshot, opts: Parameters<typeof auditTpm>[3]) => {
+    const out = auditTpm(s, TPM_POLICY_DEFAULTS, NOW, opts);
+    if (!out.ok) throw new Error("truncated");
+    return out.report;
+  };
+
+  // admits: algorithmic: an excluded lane must vanish from every family at once (container, capture, execution) and a ref matching nothing must surface as unresolved; both are runtime joins over snapshot rows, observed in the report's findings and unresolved.
+  it("drops an excluded project's findings by name or id and reports a ref that matched nothing", () => {
+    const all = run(base(), {});
+    expect(all.findings.some((f) => f.evidence.includes("B-2") || f.ref.includes("Other lane") || f.ref === "project-2")).toBe(true);
+    const r = run(base(), { excludeProjects: ["other lane", "nope"] });
+    expect(r.findings.some((f) => f.evidence.includes("B-2") || f.ref.includes("Other lane") || f.ref === "project-2")).toBe(false);
+    expect(run(base(), { excludeProjects: ["project-2"] }).findings).toEqual(r.findings);
+    expect(r.unresolved?.map((u) => u.ref)).toEqual(["nope"]);
+  });
+
+  // admits: algorithmic: the three git-file review checks are filtered by id after the checks run, and the other review findings must survive; observed in the report's finding ids.
+  it("skips only the three git-file review findings", () => {
+    const s = { ...base(), repos: [fakeRepo({ gitattributes_review: false, review_md: false, visibility: "public", review_mechanism: "linear-review" })] };
+    const on = run(s, { skipReviewFiles: true }).findings.map((f) => f.id);
+    const off = run(s, {}).findings.map((f) => f.id);
+    expect(off).toEqual(expect.arrayContaining(["review-gitattributes-missing", "review-md-missing", "review-policy-visibility-mismatch"]));
+    expect(on).toContain("review-policy-visibility-mismatch");
+    expect(on).not.toContain("review-gitattributes-missing");
+    expect(on).not.toContain("review-md-missing");
   });
 });

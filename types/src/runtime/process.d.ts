@@ -83,6 +83,15 @@ export interface Runner {
 }
 export declare function childEnv(env?: Record<string, string | undefined>): Record<string, string>;
 /**
+ * Spawn a fire-and-forget detached child (for example a desktop browser opener) using an argv
+ * array only, `shell: false`, `stdio: "ignore"`, `detached: true`, and `child.unref()`, so it
+ * never blocks the caller or inherits pipes/signals. Swallows spawn errors best-effort.
+ */
+export declare function spawnDetached(argv: readonly string[], opts?: {
+    readonly env?: Record<string, string | undefined>;
+    readonly cwd?: string;
+}): boolean;
+/**
  * Signal every process in the trees rooted at `roots`, plus `known` pids
  * enumerated earlier (they may have reparented to PID 1 since). Groups first
  * (reaching anything spawned into a target's group after the snapshot), never

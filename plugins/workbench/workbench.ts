@@ -225,9 +225,11 @@ export const workbenchHandler =
         const Args = Schema.Struct({ roles: Roles });
         return verb("uninstall", Args, { roles: rolesIn(a.flags["--targets"]) }, (p) => uninstall(p.roles, ctx, deps));
       }
-      case "status":
-        if (readVerbArgs("workbench status", g.rest, ctx) === null) return 0;
+      case "status": {
+        const row = defaults.statusRow ?? "workbench status";
+        if (bindRows({ [row]: plugin.rows["workbench status"] }).readVerbArgs(row, g.rest, ctx) === null) return 0;
         return verb("status", NoArgs, {}, () => statusVerb(ctx, defaults, deps));
+      }
       case "doctor": {
         if (readVerbArgs("workbench doctor", g.rest, ctx) === null) return 0;
         let healthy = true;

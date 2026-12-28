@@ -45,6 +45,9 @@ export type PullFailure = {
     readonly reason: "refused";
     readonly status: number;
 } | {
+    readonly reason: "invalid_url";
+    readonly what: string;
+} | {
     readonly reason: "unreachable" | "replaced" | "timeout" | "protocol";
 };
 export interface PullOptions {

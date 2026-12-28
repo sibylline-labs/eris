@@ -524,6 +524,67 @@
           {"projects": []}
         ]
       }
+    },
+    "dream": {
+      "request": {
+        "accept": [
+          {"schema_version": "1.0.0", "dry_run": true},
+          {"schema_version": "1.0.0", "dry_run": false, "team": "ENG"},
+          {"schema_version": "1.0.0", "dry_run": false, "reset_tombstones": true, "hash": "12345678"}
+        ],
+        "reject": [
+          {},
+          {"schema_version": "1.0.0"},
+          {"schema_version": "1.0.0", "dry_run": "yes"},
+          {"schema_version": "1.0.0", "dry_run": true, "hash": "12345678"},
+          {"schema_version": "1.0.0", "dry_run": true, "reset_tombstones": true, "hash": "123456"}
+        ]
+      },
+      "response": {
+        "accept": [
+          {"run_id": "dream_01JB8Z5Q9K", "status": "done", "dry_run": true, "proposals": [{"action": "demote", "entry": "entry_3", "entry_hash": "12345678", "doc": {"tier": "org", "title": "Canon", "url": "https://tracker.example.com/document/canon"}, "to": {"kind": "canon", "name": "ENG"}, "title": "Widget API retries", "statement": "The widget API retries twice.", "reason": "Only one team's service follows this rule.", "evidence": ["Every project the entry names files on ENG."], "dormant": false}], "suppressed": [{"action": "retire", "entry": "entry_1", "entry_hash": "deadbeef", "cooldown_until": "2026-11-27T12:00:00Z"}], "contract_version": "1.0.0"},
+          {"run_id": "dream_01JB8Z5Q9K", "status": "running", "dry_run": false, "proposals": [], "suppressed": [], "contract_version": "1.0.0"},
+          {"run_id": "dream_01JB8Z5Q9K", "status": "failed", "dry_run": false, "proposals": [], "suppressed": [], "contract_version": "1.0.0", "code": "agent_deadline"},
+          {"run_id": null, "status": "reset", "dry_run": false, "proposals": [], "suppressed": [], "tombstones_cleared": 2, "contract_version": "1.0.0"},
+          {"type": "urn:hera:error:admin_required", "title": "Forbidden", "status": 403, "detail": "Only an org admin can run a Canon dream", "code": "admin_required"}
+        ],
+        "reject": [
+          {},
+          {"ok": true},
+          null,
+          {"run_id": "dream_01JB8Z5Q9K", "status": "queued", "dry_run": false, "proposals": [], "suppressed": [], "contract_version": "1.0.0"},
+          {"run_id": "dream_01JB8Z5Q9K", "status": "done", "dry_run": true, "proposals": [{"action": "graduate", "entry": "entry_3", "entry_hash": "12345678", "doc": {"tier": "org", "title": "Canon", "url": "https://tracker.example.com/document/canon"}, "to": {"kind": "canon", "name": "ENG"}, "title": "Widget API retries", "statement": "The widget API retries twice.", "reason": "Only one team's service follows this rule.", "evidence": ["Every project the entry names files on ENG."], "dormant": false}], "suppressed": [{"action": "retire", "entry": "entry_1", "entry_hash": "deadbeef", "cooldown_until": "2026-11-27T12:00:00Z"}], "contract_version": "1.0.0"},
+          {"run_id": "dream_01JB8Z5Q9K", "status": "done", "dry_run": true, "proposals": [{"action": "demote", "entry": "entry_3", "entry_hash": "DEADBEEF", "doc": {"tier": "org", "title": "Canon", "url": "https://tracker.example.com/document/canon"}, "to": {"kind": "canon", "name": "ENG"}, "title": "Widget API retries", "statement": "The widget API retries twice.", "reason": "Only one team's service follows this rule.", "evidence": ["Every project the entry names files on ENG."], "dormant": false}], "suppressed": [{"action": "retire", "entry": "entry_1", "entry_hash": "deadbeef", "cooldown_until": "2026-11-27T12:00:00Z"}], "contract_version": "1.0.0"}
+        ]
+      }
+    },
+    "dream_get": {
+      "request": {
+        "accept": [
+          {"run_id": "dream_01JB8Z5Q9K"}
+        ],
+        "reject": [
+          {},
+          {"run_id": "  "}
+        ]
+      },
+      "response": {
+        "accept": [
+          {"run_id": "dream_01JB8Z5Q9K", "status": "done", "dry_run": true, "proposals": [{"action": "demote", "entry": "entry_3", "entry_hash": "12345678", "doc": {"tier": "org", "title": "Canon", "url": "https://tracker.example.com/document/canon"}, "to": {"kind": "canon", "name": "ENG"}, "title": "Widget API retries", "statement": "The widget API retries twice.", "reason": "Only one team's service follows this rule.", "evidence": ["Every project the entry names files on ENG."], "dormant": false}], "suppressed": [{"action": "retire", "entry": "entry_1", "entry_hash": "deadbeef", "cooldown_until": "2026-11-27T12:00:00Z"}], "contract_version": "1.0.0"},
+          {"run_id": "dream_01JB8Z5Q9K", "status": "running", "dry_run": false, "proposals": [], "suppressed": [], "contract_version": "1.0.0"},
+          {"run_id": "dream_01JB8Z5Q9K", "status": "failed", "dry_run": false, "proposals": [], "suppressed": [], "contract_version": "1.0.0", "code": "agent_deadline"},
+          {"run_id": null, "status": "reset", "dry_run": false, "proposals": [], "suppressed": [], "tombstones_cleared": 2, "contract_version": "1.0.0"},
+          {"type": "urn:hera:error:admin_required", "title": "Forbidden", "status": 403, "detail": "Only an org admin can run a Canon dream", "code": "admin_required"}
+        ],
+        "reject": [
+          {},
+          {"ok": true},
+          null,
+          {"run_id": "dream_01JB8Z5Q9K", "status": "queued", "dry_run": false, "proposals": [], "suppressed": [], "contract_version": "1.0.0"},
+          {"run_id": "dream_01JB8Z5Q9K", "status": "done", "dry_run": true, "proposals": [{"action": "graduate", "entry": "entry_3", "entry_hash": "12345678", "doc": {"tier": "org", "title": "Canon", "url": "https://tracker.example.com/document/canon"}, "to": {"kind": "canon", "name": "ENG"}, "title": "Widget API retries", "statement": "The widget API retries twice.", "reason": "Only one team's service follows this rule.", "evidence": ["Every project the entry names files on ENG."], "dormant": false}], "suppressed": [{"action": "retire", "entry": "entry_1", "entry_hash": "deadbeef", "cooldown_until": "2026-11-27T12:00:00Z"}], "contract_version": "1.0.0"},
+          {"run_id": "dream_01JB8Z5Q9K", "status": "done", "dry_run": true, "proposals": [{"action": "demote", "entry": "entry_3", "entry_hash": "DEADBEEF", "doc": {"tier": "org", "title": "Canon", "url": "https://tracker.example.com/document/canon"}, "to": {"kind": "canon", "name": "ENG"}, "title": "Widget API retries", "statement": "The widget API retries twice.", "reason": "Only one team's service follows this rule.", "evidence": ["Every project the entry names files on ENG."], "dormant": false}], "suppressed": [{"action": "retire", "entry": "entry_1", "entry_hash": "deadbeef", "cooldown_until": "2026-11-27T12:00:00Z"}], "contract_version": "1.0.0"}
+        ]
+      }
     }
   }
 }

@@ -27,6 +27,8 @@ export interface WorkbenchAgentChecks {
 }
 export interface WorkbenchDefaults {
     readonly agents?: WorkbenchAgentChecks;
+    /** The row the `status` sub is mounted under when a build names it otherwise (`"workbench agents"`): usage and refusals say that name. */
+    readonly statusRow?: `workbench ${string}`;
 }
 export declare function workbenchPlugin(defaults?: WorkbenchDefaults): import("../../src/sdk").ErisPlugin<{
     readonly workbench: {

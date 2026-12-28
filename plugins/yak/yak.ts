@@ -54,6 +54,7 @@ import {
 import { DASH_CONFIG_PAGE, readStatus } from "./yak-admin";
 import type { ApplyHook, HookOutcome } from "./extension";
 import { YAK_FILING, YAK_RECEIPT, type YakReceiptView } from "./points";
+import { VENDOR_UNOWNED_FIX, VENDOR_UNOWNED_REASON, namesErisSurface, type VendorOwnershipSlug } from "./vendor-ownership";
 import { flagLines } from "./usage";
 import { formatRedactionSummary } from "eris/outbound-scan";
 import type { YakVerb } from "eris/yak-contract";
@@ -230,8 +231,10 @@ const flagBlock = (added = ""): string => `flags:
                                target repo this report concerns; auto-derived from this
                                process's own git remote when omitted
 ${added}  --no-redact                  skip the secret-scrub pass (loud warning)
-  --vendor                     file a report about eris itself into the vendor's tracker,
-                               not your workspace
+  --vendor                     file a report about eris itself (an eris verb, or a file
+                               under ~/.eris/harness) into the vendor's tracker, not your
+                               workspace; the report must name that verb or path. Your
+                               repo's own skills, prompts, scripts and CLIs: leave it off
   --help, -h                   show this message
 `;
 
@@ -427,6 +430,21 @@ export async function runYak(opts: RunYakOptions): Promise<RunYakResult> {
     );
   }
   const { summary, body, evidence } = inputsOutcome.value;
+
+  // A vendor report names the eris surface it is about, before any credential or network read.
+  if (flags.vendor && !namesErisSurface({ summary, body, evidence, repro: flags.repro })) {
+    return misuseResult(
+      "yak-vendor-unowned" satisfies VendorOwnershipSlug,
+      VENDOR_UNOWNED_REASON,
+      erisHomeDir,
+      noRedactWarning,
+      jsonOutput,
+      verb,
+      undefined,
+      flags.noRedact,
+      VENDOR_UNOWNED_FIX,
+    );
+  }
 
   // --- identity: config file, token, url, device id ------------------------
   const bearerOutcome = await resolveOrgBearer({ home, env, cwd: opts.cwd ?? process.cwd() });

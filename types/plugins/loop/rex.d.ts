@@ -145,7 +145,7 @@ export declare function rexBlockState(run: Run, coords: RexCoords): Promise<RexB
 export declare const rexStateWord: (s: RexBlockState) => string;
 /** `rex: <session> · <window> · <block> · <state>`: the line status prints for a Rex session. */
 export declare const rexLine: (c: RexCoords, s: RexBlockState) => string;
-/** Paste `text` and press Enter atomically via `rex send --submit` on stdin. */
+/** Send `text` on stdin via `rex send`, then press Enter via `rex send-key enter` (Rex 1.0 GA removed `--submit`). */
 export declare function rexSubmit(run: Run, coords: RexCoords, text: string): Promise<void>;
 /**
  * Close the block, ending its program; a block already gone counts as closed. With `interrupt: true`

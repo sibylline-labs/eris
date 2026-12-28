@@ -24,6 +24,9 @@
  *     Every value resolves through discovery, a UUID included, so a set never
  *     stores an id the workspace does not list (or a group label, which Linear
  *     will not apply). `none` clears a project or state, and the labels.
+ *   - The server replaces a map or object whole, so `config set` merges a verb
+ *     label or a vendor project or state over the stored value before it sends
+ *     it. A write by another admin between that read and the PUT is overwritten.
  *   - The bearer is read through the SDK's resolvers, the ones `eris yak` uses,
  *     and is never written to either stream.
  *   - One request at a time, each bounded by `ADMIN_TIMEOUT_MS` over the whole
@@ -77,6 +80,13 @@ export declare function table(rows: readonly (readonly string[])[]): string;
 export declare const home: (ctx: VerbContext, deps: AdminDeps) => string;
 /** The org's status, or null when it could not be read: the parked-yak check
  *  after a submit (./yak.ts) calls it and stays silent on null. */
+/**
+ * The org's intake status.
+ *
+ * @pragma:calls
+ *   calls: srn:entrypoint:olympus-gateway/yak
+ *   gated_by: srn:contract:olympus/object/token
+ */
 export declare function readStatus(url: string, token: string, deps: AdminDeps): Promise<YakStatus | null>;
 /** `GET /v1/org/me`: the caller's member and org, read through the same bounded request as the admin verbs. Fields beyond the three named pass through untouched, so `--output json` can print the body as-is. */
 declare const OrgMe: Schema.StructWithRest<Schema.Struct<{
@@ -85,6 +95,13 @@ declare const OrgMe: Schema.StructWithRest<Schema.Struct<{
     readonly role: Schema.String;
 }>, readonly [Schema.$Record<Schema.String, Schema.Unknown>]>;
 export type OrgMe = typeof OrgMe.Type;
+/**
+ * The signed-in org.
+ *
+ * @pragma:calls
+ *   calls: srn:entrypoint:olympus-gateway/org
+ *   gated_by: srn:contract:olympus/object/token
+ */
 export declare function readOrgMe(url: string, token: string, deps: AdminDeps): Promise<Outcome<OrgMe>>;
 export declare function runStatus(args: string[], ctx: VerbContext, deps?: AdminDeps): Promise<number>;
 /** `eris --output json yak ready`. `configured` and `last_filed_issue_identifier`

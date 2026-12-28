@@ -16,7 +16,7 @@ describe.skipIf(checkoutOnly("reads ci.yml and the script from the checkout"))("
   it("covers every ci.yml job and runs only ci.yml's own run: text", () => {
     /** When ci.yml gains a job, renames one, or rewrites a gate's `run:` line, the local runner silently stops running what CI runs and a push goes red that ci-local passed. */
     expect(gateDrift(CI, GATES)).toEqual([]);
-    expect(GATES.map((g) => g.job)).toEqual(["bun", "binary-oracle", "ast-grep", "shellcheck", "scrub", "npm-pack"]);
+    expect(GATES.map((g) => g.job)).toEqual(["bun", "binary-oracle", "ast-grep", "shellcheck", "scrub", "npm-pack", "gates"]);
   });
 
   it("reports a new job, a missing job and an edited run: line", () => {
@@ -76,7 +76,7 @@ describe.skipIf(checkoutOnly("spawns the script from the checkout"))("the script
     /** When --only stops validating, a typo runs zero gates and the verdict reads passed. */
     const r = Bun.spawnSync(["bun", join(REPO, "scripts/ci-local.ts"), "--only", "nope"], { cwd: REPO, env: { ...process.env, ERIS_CI_REMOTE_CMD: "" } });
     expect(r.exitCode).toBe(2);
-    expect(r.stderr.toString()).toContain("gates: bun, binary-oracle, ast-grep, shellcheck, scrub, npm-pack");
+    expect(r.stderr.toString()).toContain("gates: bun, binary-oracle, ast-grep, shellcheck, scrub, npm-pack, gates");
   });
 
   it("exits with the offloaded command's status and runs it from the root", () => {

@@ -24,6 +24,7 @@ import { LOOP_DEFAULTS } from "../../plugins/index";
 import type { LoopDefaults } from "../../plugins/loop";
 import { loopHandler, type LoopDeps } from "../../plugins/loop/handlers";
 import { CliExit } from "../../src/cli/ts-verb";
+import { bootstrapRepo } from "./bootstrap-repo";
 
 export const REPO = resolve(import.meta.dir, "..", "..");
 export const ORG = "01HZX3K5Q8W2N4R6T8V0Y2B4D6";
@@ -51,6 +52,10 @@ export interface HeldClaim {
 export interface Issue {
   state: { name: string; type: string };
   parent?: string;
+  /** The id of the project the issue is in. */
+  project?: string;
+  /** The URLs attached to the issue, as the tracker links its pull requests. */
+  links?: string[];
 }
 
 export interface Seen {
@@ -68,6 +73,7 @@ export interface FakeRexConfig {
   whoamiErr: string;
   doFail: boolean;
   blockCallFail: boolean;
+  blockCloseFail?: boolean;
   /** When true, `session.create` / `session.new_window` actually executes the block's `command` in `cwd`. */
   runCommand: boolean;
   /** Extra env simulating variables inherited from the Rex server's own process when `runCommand` is true. */
@@ -277,6 +283,17 @@ if (args[0] === "block" && args[1] === "call") {
   }
 }
 if (args[0] === "send") {
+  for (let i = 1; i < args.length; i++) {
+    const a = args[i];
+    if (a === "-b" || a === "--block" || a === "-s" || a === "--session" || a === "-w" || a === "--window") {
+      i++;
+      continue;
+    }
+    if (a.startsWith("-")) {
+      process.stderr.write("Error: unknown flag: " + a.split("=")[0] + "\\n");
+      process.exit(2);
+    }
+  }
   const bid = flagOf(args, "-b");
   const block = state.blocks[bid];
   if (!block || block.closed) {
@@ -299,6 +316,10 @@ if (args[0] === "send-key") {
   process.exit(0);
 }
 if (args[0] === "block" && args[1] === "close") {
+  if (cfg.blockCloseFail) {
+    process.stderr.write("Error: close refused\\n");
+    process.exit(4);
+  }
   const bid = args[args.length - 1];
   const block = state.blocks[bid];
   if (!block || block.closed) {
@@ -405,6 +426,7 @@ export async function loopWorld(): Promise<LoopWorld> {
   const bin = join(dir, "bin");
   const repo = join(dir, "repo");
   for (const d of [home, bin, repo, join(home, ".eris")]) mkdirSync(d, { recursive: true, mode: 0o700 });
+  bootstrapRepo(repo);
   writeFileSync(join(bin, "claude"), FAKE_CLAUDE, { mode: 0o755 });
   chmodSync(join(bin, "claude"), 0o755);
   const seen: Seen[] = [];
@@ -507,7 +529,17 @@ export function stopServer(): void {
 const issueNode = (w: LoopWorld, key: string) => {
   const i = w.issues.get(key)!;
   const parent = i.parent !== undefined ? { identifier: i.parent, state: w.issues.get(i.parent)?.state ?? { name: "Todo", type: "unstarted" } } : null;
-  return { identifier: key, state: i.state, parent };
+  const attachments = { nodes: (i.links ?? []).map((url) => ({ url })), pageInfo: { hasNextPage: false, endCursor: null } };
+  return { identifier: key, state: i.state, parent, project: i.project !== undefined ? { id: i.project, name: i.project } : null, attachments };
+};
+
+/** `GET /v1/linear/issues`: the filtered issues, one a page, so a reader that stops at the first page misses the rest. */
+const issueList = (w: LoopWorld, q: URLSearchParams): Response => {
+  const closed = q.getAll("exclude_state_type");
+  const keys = [...w.issues].filter(([, i]) => !closed.includes(i.state.type) && (q.has("project") ? i.project === q.get("project") : i.parent === q.get("parent"))).map(([k]) => k);
+  const at = q.has("after") ? keys.indexOf(q.get("after")!) + 1 : 0;
+  const key = keys[at];
+  return Response.json({ issues: { nodes: key === undefined ? [] : [issueNode(w, key)], pageInfo: { hasNextPage: at + 1 < keys.length, endCursor: key ?? null } }, contract_version: V1 });
 };
 
 async function answer(req: Request): Promise<Response> {
@@ -520,6 +552,7 @@ async function answer(req: Request): Promise<Response> {
   if (refused !== undefined) return refused();
   if (req.method === "GET" && url.pathname === "/v1/gates/policy") return Response.json({ contract: "gates-contract/v1.5", bundle: w.bundle, bundle_sha: w.liveSha });
   if (req.method === "GET" && url.pathname === "/v1/gates/settings") return Response.json({ contract: "gates-contract/v1.5", settings: SETTINGS, bundle_sha: w.liveSha });
+  if (req.method === "GET" && url.pathname === "/v1/linear/issues") return issueList(w, url.searchParams);
   const m = /^\/v1\/linear\/issues\/([A-Z]+-\d+)(?:\/(claim|release|comments|transition))?$/.exec(url.pathname);
   if (m === null) return problem(404, "not_found");
   const key = m[1]!;
@@ -594,3 +627,11 @@ export async function loop(
 }
 
 export const slugOf = (stderr: string): string | undefined => /^slug: (\S+)$/m.exec(stderr)?.[1];
+
+/** The one `Stop` hook the `--settings` of a claude command line carries; undefined when it names none. */
+export function wakeHookOf(argv: readonly string[]): { readonly command: string; readonly asyncRewake?: boolean; readonly timeout?: number } | undefined {
+  const at = argv.indexOf("--settings");
+  if (at === -1) return undefined;
+  const settings = JSON.parse(argv[at + 1]!) as { hooks?: { Stop?: Array<{ hooks: Array<{ command: string; asyncRewake?: boolean; timeout?: number }> }> } };
+  return settings.hooks?.Stop?.[0]?.hooks[0];
+}

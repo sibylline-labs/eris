@@ -15,7 +15,9 @@
  *  - The profile only rises: an override or an escalation trigger can move `spine` to `deep`, and
  *    nothing moves `deep` to `spine`.
  *  - A review is never dropped where a floor needs one: a one-way door, a U2 or U3 class, or a
- *    surface whose `signoff.raise` names a review gate resolves to a mechanism that runs it.
+ *    surface whose `signoff.raise` names a review gate resolves to a mechanism that runs it; when
+ *    the posture configures `both` for a one-way door (or guarded U2/U3 change), an override cannot
+ *    lower it to a single review or `none`.
  *  - `unlockReviewGates` only adds to a merge bar: with no `policy.review` it answers the review gates
  *    `signoff.raise` names and nothing else, so a posture written before that block keeps its bar.
  *  - Every refused part of an override is returned in `refused`, so the caller can say why.

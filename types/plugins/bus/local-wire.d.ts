@@ -128,6 +128,7 @@ export declare const LocalRequest: Schema.Union<readonly [Schema.Struct<{
     readonly op: Schema.Literal<"pending">;
     readonly ancestry: Schema.$Array<Schema.Number>;
     readonly session_key: Schema.optionalKey<Schema.String>;
+    readonly shown_to: Schema.optionalKey<Schema.String>;
 }>, Schema.Struct<{
     readonly op: Schema.Literal<"status">;
 }>, Schema.Struct<{
@@ -179,7 +180,7 @@ export declare const LocalEvent: Schema.Struct<{
     readonly envelope: Schema.Struct<{
         readonly envelope: Schema.Literal<"bus-envelope@1">;
         readonly type: Schema.Literals<readonly ("ask" | "linear.issue" | "linear.comment" | "linear.document" | "gh.pull_request" | "gh.pull_request_review" | "gh.pull_request_review_comment" | "gh.issue_comment" | "gh.check_suite" | "gh.workflow_run" | "gh.push" | "logfire.alert" | "executor.event" | "yak.checkpoint" | "demeter.run" | "demeter.template" | "linear.agent_session" | "gates.policy" | "ci.run")[]>;
-        readonly action: Schema.Literals<readonly ("fixed" | "cancelled" | "failed" | "update" | "edited" | "released" | "answered" | "withdrawn" | "deleted" | "cleared" | "completed" | "stopped" | "in_progress" | "closed" | "opened" | "create" | "errored" | "remove" | "assigned" | "auto_merge_disabled" | "auto_merge_enabled" | "converted_to_draft" | "demilestoned" | "dequeued" | "enqueued" | "labeled" | "locked" | "milestoned" | "ready_for_review" | "reopened" | "review_request_removed" | "review_requested" | "stacked" | "synchronize" | "unassigned" | "unlabeled" | "unlocked" | "dismissed" | "submitted" | "created" | "pinned" | "unpinned" | "requested" | "rerequested" | "pushed" | "fired" | "emitted" | "triaged" | "fix-started" | "pr-open" | "merged" | "wont-fix" | "queued" | "running" | "waiting_human" | "succeeded" | "budget_exceeded" | "exported" | "warmed" | "prompted" | "updated" | "passed")[]>;
+        readonly action: Schema.Literals<readonly ("fixed" | "cancelled" | "failed" | "update" | "edited" | "released" | "answered" | "withdrawn" | "deleted" | "cleared" | "running" | "in_progress" | "queued" | "completed" | "stopped" | "closed" | "opened" | "updated" | "create" | "errored" | "remove" | "assigned" | "auto_merge_disabled" | "auto_merge_enabled" | "converted_to_draft" | "demilestoned" | "dequeued" | "enqueued" | "labeled" | "locked" | "milestoned" | "ready_for_review" | "reopened" | "review_request_removed" | "review_requested" | "stacked" | "synchronize" | "unassigned" | "unlabeled" | "unlocked" | "dismissed" | "submitted" | "created" | "pinned" | "unpinned" | "requested" | "rerequested" | "pushed" | "fired" | "emitted" | "triaged" | "fix-started" | "pr-open" | "merged" | "wont-fix" | "waiting_human" | "succeeded" | "budget_exceeded" | "exported" | "warmed" | "prompted" | "passed")[]>;
         readonly subjects: Schema.$Array<Schema.brand<Schema.String, "BusSubject">>;
         readonly actor: Schema.String;
         readonly actor_trust: Schema.Literals<readonly ["operator", "ours", "external"]>;
@@ -189,7 +190,7 @@ export declare const LocalEvent: Schema.Struct<{
         readonly facts: Schema.Struct<{
             readonly state_type: Schema.optionalKey<Schema.Literals<readonly ["triage", "backlog", "unstarted", "started", "completed", "canceled"]>>;
             readonly from_state_type: Schema.optionalKey<Schema.Literals<readonly ["triage", "backlog", "unstarted", "started", "completed", "canceled"]>>;
-            readonly changed: Schema.optionalKey<Schema.$Array<Schema.Literals<readonly ["assignee", "cycle", "delegate", "description", "due_date", "estimate", "labels", "parent", "priority", "project", "project_milestone", "state", "title"]>>>;
+            readonly changed: Schema.optionalKey<Schema.$Array<Schema.Literals<readonly ["assignee", "cycle", "delegate", "description", "due_date", "estimate", "labels", "parent", "priority", "project", "project_milestone", "state", "title", "other"]>>>;
             readonly priority: Schema.optionalKey<Schema.Number>;
             readonly merged: Schema.optionalKey<Schema.Boolean>;
             readonly draft: Schema.optionalKey<Schema.Boolean>;
@@ -203,7 +204,7 @@ export declare const LocalEvent: Schema.Struct<{
             readonly door: Schema.optionalKey<Schema.Literals<readonly ["one-way", "two-way"]>>;
             readonly blocking: Schema.optionalKey<Schema.Boolean>;
             readonly via: Schema.optionalKey<Schema.Literals<readonly ["slack", "cli", "dash", "timeout"]>>;
-            readonly comment_kind: Schema.optionalKey<Schema.Literals<readonly ["gate_receipt", "doctrine", "close_ledger", "claim_notice", "deploy_wait", "review_verdict", "handback"]>>;
+            readonly comment_kind: Schema.optionalKey<Schema.Literals<readonly ["gate_receipt", "doctrine", "close_ledger", "claim_notice", "deploy_wait", "review_verdict", "handback", "socrates_bot", "ask_mirror", "evidence", "train_hold"]>>;
             readonly gate_verdict: Schema.optionalKey<Schema.Literals<readonly ["pass", "fail", "blocking"]>>;
             readonly rows: Schema.optionalKey<Schema.Number>;
             readonly app: Schema.optionalKey<Schema.String>;
@@ -220,6 +221,11 @@ export declare const LocalEvent: Schema.Struct<{
             readonly ref: Schema.optionalKey<Schema.String>;
             readonly failed_gate: Schema.optionalKey<Schema.String>;
             readonly runner_size: Schema.optionalKey<Schema.String>;
+            readonly document_id: Schema.optionalKey<Schema.String>;
+            readonly container: Schema.optionalKey<Schema.Literals<readonly ["project", "team", "initiative", "issue", "workspace"]>>;
+            readonly container_id: Schema.optionalKey<Schema.String>;
+            readonly actor_type: Schema.optionalKey<Schema.Literals<readonly ["user", "oauth_client", "integration", "external_user", "unknown"]>>;
+            readonly actor_kind: Schema.optionalKey<Schema.Literals<readonly ["human", "bot"]>>;
         }>;
     }>;
 }>;
@@ -235,11 +241,20 @@ export declare const LocalSessionStatus: Schema.Struct<{
     readonly pid: Schema.Number;
     readonly session_key: Schema.optionalKey<Schema.String>;
     readonly patterns: Schema.$Array<Schema.String>;
+    /** How many stored events the session has not handled, and when the oldest arrived (both absent from an older daemon; the time absent when none is pending). */
+    readonly pending: Schema.optionalKey<Schema.Number>;
+    readonly oldest_pending_at: Schema.optionalKey<Schema.String>;
 }>;
 /** One live channel binding, as `status` reports it. */
 export declare const LocalChannelBindingStatus: Schema.Struct<{
     readonly session: Schema.String;
     readonly runtime: Schema.Literals<readonly ["claude-code", "opencode", "sdk"]>;
+    /** Push target PID, or null when the binding records none (e.g. a Claude Code session); absent from an older daemon. */
+    readonly pid: Schema.optionalKey<Schema.NullOr<Schema.Number>>;
+    /** Whether a live local push connection currently serves this binding; absent from an older daemon. */
+    readonly push_live: Schema.optionalKey<Schema.Boolean>;
+    /** Count of stored unhandled, unsurfaced waking (`queue` or `steer`) frames; absent from an older daemon. */
+    readonly unshown_wakes: Schema.optionalKey<Schema.Number>;
 }>;
 /** Where a session stands between this machine and another: delivered here, held while it moves, or held elsewhere. */
 export declare const LocalHandoffState: Schema.Literals<readonly ["local", "paused", "away"]>;
@@ -253,6 +268,11 @@ export declare const LocalHubRefusal: Schema.Struct<{
     readonly status: Schema.Number;
     readonly code: Schema.optionalKey<Schema.String>;
     readonly at: Schema.String;
+}>;
+/** The store refusing writes: the store error's code and when it first refused. */
+export declare const LocalStoreFault: Schema.Struct<{
+    readonly code: Schema.String;
+    readonly since: Schema.String;
 }>;
 /** What `eris bus status` and a starting `eris bus run` read about the running daemon. */
 export declare const LocalStatus: Schema.Struct<{
@@ -268,15 +288,33 @@ export declare const LocalStatus: Schema.Struct<{
         readonly code: Schema.optionalKey<Schema.String>;
         readonly at: Schema.String;
     }>>;
+    /** Present while the store refuses events, so none arrive. */
+    readonly store_fault: Schema.optionalKey<Schema.Struct<{
+        readonly code: Schema.String;
+        readonly since: Schema.String;
+    }>>;
+    /** Present while another machine keeps taking this machine id's hub socket. */
+    readonly hub_contested: Schema.optionalKey<Schema.Struct<{
+        readonly since: Schema.String;
+    }>>;
     readonly sessions: Schema.$Array<Schema.Struct<{
         readonly pid: Schema.Number;
         readonly session_key: Schema.optionalKey<Schema.String>;
         readonly patterns: Schema.$Array<Schema.String>;
+        /** How many stored events the session has not handled, and when the oldest arrived (both absent from an older daemon; the time absent when none is pending). */
+        readonly pending: Schema.optionalKey<Schema.Number>;
+        readonly oldest_pending_at: Schema.optionalKey<Schema.String>;
     }>>;
     /** Absent from an older daemon: never read as "no bindings". */
     readonly channel_sessions: Schema.optionalKey<Schema.$Array<Schema.Struct<{
         readonly session: Schema.String;
         readonly runtime: Schema.Literals<readonly ["claude-code", "opencode", "sdk"]>;
+        /** Push target PID, or null when the binding records none (e.g. a Claude Code session); absent from an older daemon. */
+        readonly pid: Schema.optionalKey<Schema.NullOr<Schema.Number>>;
+        /** Whether a live local push connection currently serves this binding; absent from an older daemon. */
+        readonly push_live: Schema.optionalKey<Schema.Boolean>;
+        /** Count of stored unhandled, unsurfaced waking (`queue` or `steer`) frames; absent from an older daemon. */
+        readonly unshown_wakes: Schema.optionalKey<Schema.Number>;
     }>>>;
     /** The paused and away sessions; absent when there are none, and from an older daemon. */
     readonly handoffs: Schema.optionalKey<Schema.$Array<Schema.Struct<{
@@ -360,7 +398,7 @@ export declare const LocalReply: Schema.Union<readonly [Schema.Struct<{
     readonly envelope: Schema.Struct<{
         readonly envelope: Schema.Literal<"bus-envelope@1">;
         readonly type: Schema.Literals<readonly ("ask" | "linear.issue" | "linear.comment" | "linear.document" | "gh.pull_request" | "gh.pull_request_review" | "gh.pull_request_review_comment" | "gh.issue_comment" | "gh.check_suite" | "gh.workflow_run" | "gh.push" | "logfire.alert" | "executor.event" | "yak.checkpoint" | "demeter.run" | "demeter.template" | "linear.agent_session" | "gates.policy" | "ci.run")[]>;
-        readonly action: Schema.Literals<readonly ("fixed" | "cancelled" | "failed" | "update" | "edited" | "released" | "answered" | "withdrawn" | "deleted" | "cleared" | "completed" | "stopped" | "in_progress" | "closed" | "opened" | "create" | "errored" | "remove" | "assigned" | "auto_merge_disabled" | "auto_merge_enabled" | "converted_to_draft" | "demilestoned" | "dequeued" | "enqueued" | "labeled" | "locked" | "milestoned" | "ready_for_review" | "reopened" | "review_request_removed" | "review_requested" | "stacked" | "synchronize" | "unassigned" | "unlabeled" | "unlocked" | "dismissed" | "submitted" | "created" | "pinned" | "unpinned" | "requested" | "rerequested" | "pushed" | "fired" | "emitted" | "triaged" | "fix-started" | "pr-open" | "merged" | "wont-fix" | "queued" | "running" | "waiting_human" | "succeeded" | "budget_exceeded" | "exported" | "warmed" | "prompted" | "updated" | "passed")[]>;
+        readonly action: Schema.Literals<readonly ("fixed" | "cancelled" | "failed" | "update" | "edited" | "released" | "answered" | "withdrawn" | "deleted" | "cleared" | "running" | "in_progress" | "queued" | "completed" | "stopped" | "closed" | "opened" | "updated" | "create" | "errored" | "remove" | "assigned" | "auto_merge_disabled" | "auto_merge_enabled" | "converted_to_draft" | "demilestoned" | "dequeued" | "enqueued" | "labeled" | "locked" | "milestoned" | "ready_for_review" | "reopened" | "review_request_removed" | "review_requested" | "stacked" | "synchronize" | "unassigned" | "unlabeled" | "unlocked" | "dismissed" | "submitted" | "created" | "pinned" | "unpinned" | "requested" | "rerequested" | "pushed" | "fired" | "emitted" | "triaged" | "fix-started" | "pr-open" | "merged" | "wont-fix" | "waiting_human" | "succeeded" | "budget_exceeded" | "exported" | "warmed" | "prompted" | "passed")[]>;
         readonly subjects: Schema.$Array<Schema.brand<Schema.String, "BusSubject">>;
         readonly actor: Schema.String;
         readonly actor_trust: Schema.Literals<readonly ["operator", "ours", "external"]>;
@@ -370,7 +408,7 @@ export declare const LocalReply: Schema.Union<readonly [Schema.Struct<{
         readonly facts: Schema.Struct<{
             readonly state_type: Schema.optionalKey<Schema.Literals<readonly ["triage", "backlog", "unstarted", "started", "completed", "canceled"]>>;
             readonly from_state_type: Schema.optionalKey<Schema.Literals<readonly ["triage", "backlog", "unstarted", "started", "completed", "canceled"]>>;
-            readonly changed: Schema.optionalKey<Schema.$Array<Schema.Literals<readonly ["assignee", "cycle", "delegate", "description", "due_date", "estimate", "labels", "parent", "priority", "project", "project_milestone", "state", "title"]>>>;
+            readonly changed: Schema.optionalKey<Schema.$Array<Schema.Literals<readonly ["assignee", "cycle", "delegate", "description", "due_date", "estimate", "labels", "parent", "priority", "project", "project_milestone", "state", "title", "other"]>>>;
             readonly priority: Schema.optionalKey<Schema.Number>;
             readonly merged: Schema.optionalKey<Schema.Boolean>;
             readonly draft: Schema.optionalKey<Schema.Boolean>;
@@ -384,7 +422,7 @@ export declare const LocalReply: Schema.Union<readonly [Schema.Struct<{
             readonly door: Schema.optionalKey<Schema.Literals<readonly ["one-way", "two-way"]>>;
             readonly blocking: Schema.optionalKey<Schema.Boolean>;
             readonly via: Schema.optionalKey<Schema.Literals<readonly ["slack", "cli", "dash", "timeout"]>>;
-            readonly comment_kind: Schema.optionalKey<Schema.Literals<readonly ["gate_receipt", "doctrine", "close_ledger", "claim_notice", "deploy_wait", "review_verdict", "handback"]>>;
+            readonly comment_kind: Schema.optionalKey<Schema.Literals<readonly ["gate_receipt", "doctrine", "close_ledger", "claim_notice", "deploy_wait", "review_verdict", "handback", "socrates_bot", "ask_mirror", "evidence", "train_hold"]>>;
             readonly gate_verdict: Schema.optionalKey<Schema.Literals<readonly ["pass", "fail", "blocking"]>>;
             readonly rows: Schema.optionalKey<Schema.Number>;
             readonly app: Schema.optionalKey<Schema.String>;
@@ -401,6 +439,11 @@ export declare const LocalReply: Schema.Union<readonly [Schema.Struct<{
             readonly ref: Schema.optionalKey<Schema.String>;
             readonly failed_gate: Schema.optionalKey<Schema.String>;
             readonly runner_size: Schema.optionalKey<Schema.String>;
+            readonly document_id: Schema.optionalKey<Schema.String>;
+            readonly container: Schema.optionalKey<Schema.Literals<readonly ["project", "team", "initiative", "issue", "workspace"]>>;
+            readonly container_id: Schema.optionalKey<Schema.String>;
+            readonly actor_type: Schema.optionalKey<Schema.Literals<readonly ["user", "oauth_client", "integration", "external_user", "unknown"]>>;
+            readonly actor_kind: Schema.optionalKey<Schema.Literals<readonly ["human", "bot"]>>;
         }>;
     }>;
 }>, Schema.Struct<{
@@ -410,7 +453,7 @@ export declare const LocalReply: Schema.Union<readonly [Schema.Struct<{
         readonly envelope: Schema.Struct<{
             readonly envelope: Schema.Literal<"bus-envelope@1">;
             readonly type: Schema.Literals<readonly ("ask" | "linear.issue" | "linear.comment" | "linear.document" | "gh.pull_request" | "gh.pull_request_review" | "gh.pull_request_review_comment" | "gh.issue_comment" | "gh.check_suite" | "gh.workflow_run" | "gh.push" | "logfire.alert" | "executor.event" | "yak.checkpoint" | "demeter.run" | "demeter.template" | "linear.agent_session" | "gates.policy" | "ci.run")[]>;
-            readonly action: Schema.Literals<readonly ("fixed" | "cancelled" | "failed" | "update" | "edited" | "released" | "answered" | "withdrawn" | "deleted" | "cleared" | "completed" | "stopped" | "in_progress" | "closed" | "opened" | "create" | "errored" | "remove" | "assigned" | "auto_merge_disabled" | "auto_merge_enabled" | "converted_to_draft" | "demilestoned" | "dequeued" | "enqueued" | "labeled" | "locked" | "milestoned" | "ready_for_review" | "reopened" | "review_request_removed" | "review_requested" | "stacked" | "synchronize" | "unassigned" | "unlabeled" | "unlocked" | "dismissed" | "submitted" | "created" | "pinned" | "unpinned" | "requested" | "rerequested" | "pushed" | "fired" | "emitted" | "triaged" | "fix-started" | "pr-open" | "merged" | "wont-fix" | "queued" | "running" | "waiting_human" | "succeeded" | "budget_exceeded" | "exported" | "warmed" | "prompted" | "updated" | "passed")[]>;
+            readonly action: Schema.Literals<readonly ("fixed" | "cancelled" | "failed" | "update" | "edited" | "released" | "answered" | "withdrawn" | "deleted" | "cleared" | "running" | "in_progress" | "queued" | "completed" | "stopped" | "closed" | "opened" | "updated" | "create" | "errored" | "remove" | "assigned" | "auto_merge_disabled" | "auto_merge_enabled" | "converted_to_draft" | "demilestoned" | "dequeued" | "enqueued" | "labeled" | "locked" | "milestoned" | "ready_for_review" | "reopened" | "review_request_removed" | "review_requested" | "stacked" | "synchronize" | "unassigned" | "unlabeled" | "unlocked" | "dismissed" | "submitted" | "created" | "pinned" | "unpinned" | "requested" | "rerequested" | "pushed" | "fired" | "emitted" | "triaged" | "fix-started" | "pr-open" | "merged" | "wont-fix" | "waiting_human" | "succeeded" | "budget_exceeded" | "exported" | "warmed" | "prompted" | "passed")[]>;
             readonly subjects: Schema.$Array<Schema.brand<Schema.String, "BusSubject">>;
             readonly actor: Schema.String;
             readonly actor_trust: Schema.Literals<readonly ["operator", "ours", "external"]>;
@@ -420,7 +463,7 @@ export declare const LocalReply: Schema.Union<readonly [Schema.Struct<{
             readonly facts: Schema.Struct<{
                 readonly state_type: Schema.optionalKey<Schema.Literals<readonly ["triage", "backlog", "unstarted", "started", "completed", "canceled"]>>;
                 readonly from_state_type: Schema.optionalKey<Schema.Literals<readonly ["triage", "backlog", "unstarted", "started", "completed", "canceled"]>>;
-                readonly changed: Schema.optionalKey<Schema.$Array<Schema.Literals<readonly ["assignee", "cycle", "delegate", "description", "due_date", "estimate", "labels", "parent", "priority", "project", "project_milestone", "state", "title"]>>>;
+                readonly changed: Schema.optionalKey<Schema.$Array<Schema.Literals<readonly ["assignee", "cycle", "delegate", "description", "due_date", "estimate", "labels", "parent", "priority", "project", "project_milestone", "state", "title", "other"]>>>;
                 readonly priority: Schema.optionalKey<Schema.Number>;
                 readonly merged: Schema.optionalKey<Schema.Boolean>;
                 readonly draft: Schema.optionalKey<Schema.Boolean>;
@@ -434,7 +477,7 @@ export declare const LocalReply: Schema.Union<readonly [Schema.Struct<{
                 readonly door: Schema.optionalKey<Schema.Literals<readonly ["one-way", "two-way"]>>;
                 readonly blocking: Schema.optionalKey<Schema.Boolean>;
                 readonly via: Schema.optionalKey<Schema.Literals<readonly ["slack", "cli", "dash", "timeout"]>>;
-                readonly comment_kind: Schema.optionalKey<Schema.Literals<readonly ["gate_receipt", "doctrine", "close_ledger", "claim_notice", "deploy_wait", "review_verdict", "handback"]>>;
+                readonly comment_kind: Schema.optionalKey<Schema.Literals<readonly ["gate_receipt", "doctrine", "close_ledger", "claim_notice", "deploy_wait", "review_verdict", "handback", "socrates_bot", "ask_mirror", "evidence", "train_hold"]>>;
                 readonly gate_verdict: Schema.optionalKey<Schema.Literals<readonly ["pass", "fail", "blocking"]>>;
                 readonly rows: Schema.optionalKey<Schema.Number>;
                 readonly app: Schema.optionalKey<Schema.String>;
@@ -451,6 +494,11 @@ export declare const LocalReply: Schema.Union<readonly [Schema.Struct<{
                 readonly ref: Schema.optionalKey<Schema.String>;
                 readonly failed_gate: Schema.optionalKey<Schema.String>;
                 readonly runner_size: Schema.optionalKey<Schema.String>;
+                readonly document_id: Schema.optionalKey<Schema.String>;
+                readonly container: Schema.optionalKey<Schema.Literals<readonly ["project", "team", "initiative", "issue", "workspace"]>>;
+                readonly container_id: Schema.optionalKey<Schema.String>;
+                readonly actor_type: Schema.optionalKey<Schema.Literals<readonly ["user", "oauth_client", "integration", "external_user", "unknown"]>>;
+                readonly actor_kind: Schema.optionalKey<Schema.Literals<readonly ["human", "bot"]>>;
             }>;
         }>;
     }>>;
@@ -470,15 +518,33 @@ export declare const LocalReply: Schema.Union<readonly [Schema.Struct<{
         readonly code: Schema.optionalKey<Schema.String>;
         readonly at: Schema.String;
     }>>;
+    /** Present while the store refuses events, so none arrive. */
+    readonly store_fault: Schema.optionalKey<Schema.Struct<{
+        readonly code: Schema.String;
+        readonly since: Schema.String;
+    }>>;
+    /** Present while another machine keeps taking this machine id's hub socket. */
+    readonly hub_contested: Schema.optionalKey<Schema.Struct<{
+        readonly since: Schema.String;
+    }>>;
     readonly sessions: Schema.$Array<Schema.Struct<{
         readonly pid: Schema.Number;
         readonly session_key: Schema.optionalKey<Schema.String>;
         readonly patterns: Schema.$Array<Schema.String>;
+        /** How many stored events the session has not handled, and when the oldest arrived (both absent from an older daemon; the time absent when none is pending). */
+        readonly pending: Schema.optionalKey<Schema.Number>;
+        readonly oldest_pending_at: Schema.optionalKey<Schema.String>;
     }>>;
     /** Absent from an older daemon: never read as "no bindings". */
     readonly channel_sessions: Schema.optionalKey<Schema.$Array<Schema.Struct<{
         readonly session: Schema.String;
         readonly runtime: Schema.Literals<readonly ["claude-code", "opencode", "sdk"]>;
+        /** Push target PID, or null when the binding records none (e.g. a Claude Code session); absent from an older daemon. */
+        readonly pid: Schema.optionalKey<Schema.NullOr<Schema.Number>>;
+        /** Whether a live local push connection currently serves this binding; absent from an older daemon. */
+        readonly push_live: Schema.optionalKey<Schema.Boolean>;
+        /** Count of stored unhandled, unsurfaced waking (`queue` or `steer`) frames; absent from an older daemon. */
+        readonly unshown_wakes: Schema.optionalKey<Schema.Number>;
     }>>>;
     /** The paused and away sessions; absent when there are none, and from an older daemon. */
     readonly handoffs: Schema.optionalKey<Schema.$Array<Schema.Struct<{

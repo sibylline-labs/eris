@@ -5,8 +5,8 @@ depth. A member signs the root with a passkey. Whoever holds its handle (`mnd_<o
 mint a narrower child from it, from the one session the handle is bound to. `eris mandate` calls the hosted
 mandate service with the `eris login` bearer.
 
-For `gate:skip` and `review:endorse`, use [`eris gate skip --mandate`](GATE.md#skip) and
-[`eris gate record --review-report --mandate`](GATE.md#record) instead of `eris mandate use`: the gates service
+For `gate:skip`, use [`eris gate skip --mandate`](GATE.md#skip), and for `door:signoff`,
+`gate:lower_impact` and `review:endorse`, [`eris gate record --mandate`](GATE.md#record), instead of `eris mandate use`: the gates service
 spends the use in the same step as it writes the receipt, so spending one first would spend two.
 
 ## use
@@ -64,6 +64,7 @@ Asks a member to sign a passkey root. The terms are exactly the flags: `--scope`
 - **Without `--wait`:** stdout is one tab-separated line `request_id  sign_url  claim_token  expires_at` (`--output json`: the same four keys). The claim token is the one bearer of the request; this is the only time it is shown. stderr carries one summary line (text mode only).
 - **With `--wait`:** stderr gets `sign: <url>` for the signer; the verb polls `GET /v1/mandates/requests/<id>/claim` every 2 s (the claim token in the `mandate-claim-token` header, never a URL) while the answer is `pending`, then prints the minted `mnd_` handle alone on stdout (`--output json`: `{mandate_id, handle}`). It sleeps the poll interval or what is left of the wait, whichever is shorter, polls once more at the deadline, and stops at `--timeout` or the request's `expires_at`, whichever is first: exit `124`, `mandate-request-timeout`. Capture the handle with `ERIS_MANDATE=$(eris mandate request --scope <sri> --wait)`.
 - **A claim is never retried.** The first claim after signing mints the handle; if its answer is lost the next claim is `mandate-already-claimed`. Only `pending` is polled.
+- **Request context (`mandate-contract/v1`):** `POST /v1/mandates/requests` also accepts optional `ttl_seconds` (`60`–`86400`) and optional bearer-free `context` (`summary`: 1–280 non-control characters, `session`: `MandateSessionId`, `rex_target`: `session:<id>` or `block:<id>`), used by `eris doctrine push` and `eris doctrine settings set` to show the pending change in the passkey ceremony without entering the signed root digest.
 
 ## mint
 

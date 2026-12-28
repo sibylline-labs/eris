@@ -43,5 +43,15 @@ export interface PublishOut {
     readonly isJson: boolean;
     readonly stdout: (text: string) => void;
 }
-export declare const publishChannel: (ctx: PublishCtx, out: PublishOut, msg: ChannelPublish) => Effect.Effect<undefined, ErisError, never>;
+/**
+ * Publish one channel message.
+ *
+ * @pragma:calls
+ *   calls: srn:entrypoint:olympus-gateway/bus
+ *   gated_by: srn:contract:olympus/object/token
+ */
+export declare const publishChannel: (ctx: PublishCtx, out: PublishOut, msg: ChannelPublish) => Effect.Effect<{
+    c_seq: number;
+    delivered: number;
+}, ErisError, never>;
 export {};

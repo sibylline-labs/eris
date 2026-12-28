@@ -94,7 +94,7 @@ describe("eris slack link", () => {
 
   it("refuses a missing or malformed link before any request, without echoing the input", async () => {
     /** When a bad input is sent anyway, the server sees an arbitrary string and a typo'd secret lands in a log: observed in zero requests and the absent input text. */
-    for (const [args, slug] of [[["link"], "slack-code-missing"], [["link", "https://dash.example.test/slack/link"], "slack-code-invalid"], [["link", "https://dash.example.test/slack/link?code=bad%20code!"], "slack-code-invalid"], [["link", "bad code!"], "slack-link-not-url"]] as const) {
+    for (const [args, slug] of [[["link"], "slack-code-missing"], [["link", "https://dash.example.test/slack/link"], "slack-code-invalid"], [["link", "https://dash.example.test/slack/link?code=bad%20code!"], "slack-code-invalid"], [["link", "bad code!"], "slack-link-not-url"], [["link", `https://dash.example.test/slack/link?code=${"a".repeat(65)}`], "slack-code-invalid"]] as const) {
       const r = await run([...args]);
       expect([r.code, r.stdout, r.stderr.includes(slug), r.stderr.includes("bad code!")]).toEqual([1, "", true, false]);
     }
@@ -125,7 +125,7 @@ describe("eris slack link, edge inputs", () => {
   it("refuses anything but a full URL without printing it, including dash-led and double-dash codes", async () => {
     /** When a bare or dash-led code reaches the parser or is sent, the CLI fails or echoes a live single-use secret to stderr: observed as zero requests and the code absent from both streams for every spelling. */
     const DOUBLE = "--AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-_AbC";
-    for (const args of [["link", DASHED], ["link", DASHED, "--confirm"], ["link", "--confirm", DASHED], ["link", DOUBLE], ["link", "--code", DASHED], ["link", `--code=${DOUBLE}`], ["link", CODE], ["link", LINK, DASHED], ["link", "ftp://x/?code=" + CODE]]) {
+    for (const args of [["link", DASHED], ["link", DASHED, "--confirm"], ["link", "--confirm", DASHED], ["link", DOUBLE], ["link", "--code", DASHED], ["link", `--code=${DOUBLE}`], ["link", CODE], ["link", LINK, DASHED], ["link", LINK, CODE], ["link", LINK, LINK], ["link", "ftp://x/?code=" + CODE]]) {
       const r = await run(args);
       expect([r.code, r.stdout, r.stderr.includes("slack-link-not-url"), r.stderr.includes(DASHED), r.stderr.includes(DOUBLE), r.stderr.includes(CODE)]).toEqual([1, "", true, false, false, false]);
     }

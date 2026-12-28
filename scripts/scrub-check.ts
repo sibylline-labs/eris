@@ -59,8 +59,37 @@ const SKIP = new Set(["bun.lock"]);
 /** Example domains a fixture may use in an email address (RFC 2606, RFC 6761). */
 const EXAMPLE_DOMAIN = /(^|\.)(example\.(com|org|net)|example|test|invalid|localhost)$/i;
 
-/** Public standards written `ABC-123`, and `ABC` itself as the placeholder; any other such label is a tracker key. */
-const STANDARD_PREFIXES = new Set(["ABC", "RFC", "UTF", "SHA", "ISO", "CVE", "CWE", "EIP", "ERC"]);
+/** Public standards written `ABC-123`, `ABC` as the placeholder, and public GitHub pull-request receipt keys (`PR-123`); any other such label is a tracker key. */
+const STANDARD_PREFIXES = new Set(["ABC", "PR", "RFC", "UTF", "SHA", "ISO", "CVE", "CWE", "EIP", "ERC"]);
+
+const RECEIPT_ATTESTATION_JWS_RE = /"attestation"\s*:\s*"(eyJ[A-Za-z0-9_-]{10,})\.([A-Za-z0-9_-]{10,})\.([A-Za-z0-9_-]{10,})"/g;
+
+/** Signed ES256 MandateStamp attestations in `.gates/receipts/*.json` are public JWS proofs verified against `.gates/jwks.json`, not bearer tokens. */
+function isReceiptAttestationJws(m: RegExpExecArray, path: string, line: string): boolean {
+  if (!path.startsWith(".gates/receipts/") || !path.endsWith(".json") || !m[0].startsWith("eyJ")) return false;
+  const pos = m.index;
+  const end = pos + m[0].length;
+  for (const att of line.matchAll(RECEIPT_ATTESTATION_JWS_RE)) {
+    const valStart = att.index! + att[0].indexOf(att[1]!);
+    const valEnd = att.index! + att[0].length - 1;
+    if (pos < valStart || end > valEnd) continue;
+    try {
+      const header = JSON.parse(Buffer.from(att[1]!, "base64url").toString("utf8")) as unknown;
+      if (
+        typeof header === "object" &&
+        header !== null &&
+        (header as { alg?: unknown }).alg === "ES256" &&
+        typeof (header as { kid?: unknown }).kid === "string" &&
+        (header as { kid: string }).kid.length > 0
+      ) {
+        return true;
+      }
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
 
 /** Public autonomy-rung enum values (`GateRung`), allowed only in the doctrine contract, the doctrine and gate plugins, docs and fixtures. */
 const GATE_RUNG_LITERALS = new Set(["R0", "R1", "R2"]);
@@ -96,8 +125,9 @@ const RULES: Rule[] = [
       const rest = line.slice(m.index + m[0].length);
       if (/^-labs\b/i.test(rest)) return true;
       if (/^-labs\w/i.test(rest)) return path === "";
-      if (/^\.group\b/i.test(rest)) {
-        const host = /[\w.-]*$/.exec(line.slice(0, m.index))![0] + m[0] + ".group";
+      if (/^\\?\.group\b/i.test(rest)) {
+        // A host written inside a regex literal escapes its dots (`dash\.sibylline\.group`).
+        const host = (/[\w.\\-]*$/.exec(line.slice(0, m.index))![0] + m[0] + ".group").replaceAll("\\", "");
         return CONTACT_FILES.has(path) || PUBLIC_HOSTS.has(host.toLowerCase());
       }
       if (/^ labs\b/i.test(rest)) return LICENCE_FILES.has(path);
@@ -167,6 +197,7 @@ const RULES: Rule[] = [
       ].join("|"),
       "g",
     ),
+    allow: (m, path, line) => isReceiptAttestationJws(m, path, line),
   },
 ];
 
@@ -259,11 +290,14 @@ function scanPullRequest(file: string, extra: readonly Rule[], known: KnownShas)
   return parts?.flatMap((p) => scan("", p.text, { where: p.where, known, extra: [...extra, ...(p.extra ?? [])] }));
 }
 
-function git(...args: string[]): string {
-  const r = spawnSync("git", args, { encoding: "utf8", maxBuffer: 1 << 30 });
-  if (r.status !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr}`);
+function gitBytes(args: readonly string[], input?: string): Buffer {
+  const r = spawnSync("git", args, { input, maxBuffer: 1 << 30 });
+  if (r.error) throw new Error(`git ${args.join(" ")}: ${r.error.message}`);
+  if (r.status !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr.toString("utf8")}`);
   return r.stdout;
 }
+
+const git = (...args: string[]): string => gitBytes(args).toString("utf8");
 
 /** This repository's commits reachable from HEAD, plus every `uses: owner/action@<sha>` pin. */
 function knownShas(): Set<string> {
@@ -291,20 +325,40 @@ function scanTree(known: KnownShas, extra: readonly Rule[]): Hit[] {
     });
 }
 
+/** Each object's type and bytes, in the order asked, from one `git cat-file --batch`. Its reply per
+ *  object is `<sha> <type> <size>\n<bytes>\n`; any other header (a missing object) throws. */
+function* readObjects(shas: readonly string[]): Generator<{ type: string; bytes: Buffer }> {
+  const out = gitBytes(["cat-file", "--batch"], shas.map((s) => `${s}\n`).join(""));
+  let at = 0;
+  for (const sha of shas) {
+    const eol = out.indexOf(10, at);
+    const header = out.toString("utf8", at, eol === -1 ? out.length : eol);
+    const [got, type, size] = header.split(" ");
+    const end = eol + 1 + Number(size);
+    if (got !== sha || !type || !Number.isInteger(end) || out[end] !== 10) throw new Error(`git cat-file --batch: cannot read ${sha}: ${JSON.stringify(header)}`);
+    yield { type, bytes: out.subarray(eol + 1, end) };
+    at = end + 1;
+  }
+}
+
 /** Every blob and commit message reachable from HEAD, once each. */
 function scanHistory(known: KnownShas, extra: readonly Rule[]): Hit[] {
   const hits: Hit[] = [];
-  const seen = new Set<string>();
+  const paths = new Map<string, string>();
   for (const row of git("rev-list", "--objects", "HEAD").split("\n")) {
     const [sha, path] = row.split(" ");
-    if (!sha || !path || seen.has(sha) || SKIP.has(path)) continue;
-    seen.add(sha);
-    if (git("cat-file", "-t", sha).trim() !== "blob") continue;
-    const text = git("cat-file", "-p", sha);
-    if (!text.includes("\0")) hits.push(...scan(path, text, { where: `${sha.slice(0, 10)}:${path}`, known, extra, extraOnly: PATTERN_FILES.has(path) }));
+    if (sha && path && !paths.has(sha) && !SKIP.has(path)) paths.set(sha, path);
   }
-  for (const commit of git("rev-list", "HEAD").split("\n").filter(Boolean)) {
-    hits.push(...scan("", git("log", "-1", "--format=%B", commit), { where: `commit ${commit.slice(0, 10)}`, known, extra }));
+  const objects = readObjects([...paths.keys()]);
+  for (const [sha, path] of paths) {
+    const { type, bytes } = objects.next().value!;
+    if (type !== "blob" || bytes.includes(0)) continue;
+    hits.push(...scan(path, bytes.toString("utf8"), { where: `${sha.slice(0, 10)}:${path}`, known, extra, extraOnly: PATTERN_FILES.has(path) }));
+  }
+  // A commit message cannot hold a NUL, so NUL splits the hashes from the messages.
+  const log = git("log", "--format=%H%x00%B%x00", "HEAD").split("\0");
+  for (let i = 0; i + 1 < log.length; i += 2) {
+    hits.push(...scan("", log[i + 1]!, { where: `commit ${log[i]!.trim().slice(0, 10)}`, known, extra }));
   }
   return hits;
 }

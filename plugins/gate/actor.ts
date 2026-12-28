@@ -14,7 +14,7 @@ import { Database } from "bun:sqlite";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import type { GateActor } from "eris/gates-contract";
+import { type GateActor, isNonReviewerActor, isSessionActor } from "eris/gates-contract";
 import { type Git, ok } from "./git";
 
 export interface ResolvedActor {
@@ -156,25 +156,66 @@ async function gitConfig(g: Git, cwd: string, key: string): Promise<string> {
   return ok(r) ? r.stdout.toString("utf8").trim() : "";
 }
 
+/** Resolved active runtime session from the environment, or `ambiguous` when both Claude and OpenCode session IDs are present without a single runtime marker. */
+export type RuntimeSession =
+  | { readonly kind: "none" }
+  | { readonly kind: "ambiguous"; readonly claudeId: string; readonly openCodeId: string }
+  | { readonly kind: "claude"; readonly id: string; readonly actor: string }
+  | { readonly kind: "opencode"; readonly id: string; readonly actor: string };
+
+/** Determine which runtime session environment owns this process. */
+export function detectRuntimeSession(env: Readonly<Record<string, string | undefined>>): RuntimeSession {
+  const claudeId = nonEmpty(env.CLAUDE_CODE_SESSION_ID);
+  const openCodeId = nonEmpty(env.OPENCODE_SESSION_ID);
+  if (claudeId !== undefined && openCodeId !== undefined) {
+    if (claudeId === openCodeId) {
+      return env.OPENCODE === "1" && nonEmpty(env.CLAUDECODE) === undefined
+        ? { kind: "opencode", id: openCodeId, actor: `session:${openCodeId}` }
+        : { kind: "claude", id: claudeId, actor: `session:${claudeId}` };
+    }
+    const isOpenCode = env.OPENCODE === "1";
+    const isClaude = nonEmpty(env.CLAUDECODE) !== undefined;
+    if (isOpenCode && !isClaude) return { kind: "opencode", id: openCodeId, actor: `session:${openCodeId}` };
+    if (isClaude && !isOpenCode) return { kind: "claude", id: claudeId, actor: `session:${claudeId}` };
+    return { kind: "ambiguous", claudeId, openCodeId };
+  }
+  if (claudeId !== undefined) return { kind: "claude", id: claudeId, actor: `session:${claudeId}` };
+  if (openCodeId !== undefined) return { kind: "opencode", id: openCodeId, actor: `session:${openCodeId}` };
+  return { kind: "none" };
+}
+
+/** The active runtime session actor (`session:<id>`) from `CLAUDE_CODE_SESSION_ID` or `OPENCODE_SESSION_ID`, or undefined outside one (or when ambiguous). */
+export function runtimeSessionActor(env: Readonly<Record<string, string | undefined>>): string | undefined {
+  const detected = detectRuntimeSession(env);
+  return detected.kind === "claude" || detected.kind === "opencode" ? detected.actor : undefined;
+}
+
+/** Canonicalise a session actor string (`SESSION: id` / invisible format chars -> `session:<id>`) and build its `actorInfo`. */
+function resolveSessionActor(raw: string, home: string, env: Readonly<Record<string, string | undefined>>): ResolvedActor {
+  const cleaned = raw.normalize("NFKC").replace(/[\p{Cf}\p{Cc}\u034F]/gu, "").trim();
+  const sid = cleaned.slice("session:".length).trim();
+  const bridgeEnv = sid === nonEmpty(env.CLAUDE_CODE_SESSION_ID) ? env.CLAUDE_CODE_BRIDGE_SESSION_ID : undefined;
+  return { actor: `session:${sid}`, actorInfo: sid.startsWith("ses_") ? openCodeSession(home, sid) : claudeSession(home, sid, bridgeEnv) };
+}
+
 /** The receipt's actor key and display metadata, from `--actor` or the environment. */
 export async function resolveActor(input: { readonly flag?: string | undefined; readonly g: Git; readonly cwd: string }): Promise<ResolvedActor> {
   const env = input.g.env;
   const home = nonEmpty(env.HOME) ?? homedir();
   const flag = nonEmpty(input.flag);
   if (flag !== undefined) {
-    if (flag.startsWith("doctrine:")) return { actor: flag };
-    if (flag.startsWith("session:")) {
-      const sid = flag.slice("session:".length).trim();
-      return { actor: flag, actorInfo: sid.startsWith("ses_") ? openCodeSession(home, sid) : claudeSession(home, sid, env.CLAUDE_CODE_BRIDGE_SESSION_ID) };
-    }
+    if (isNonReviewerActor(flag)) return { actor: flag };
+    if (isSessionActor(flag)) return resolveSessionActor(flag, home, env);
     return { actor: flag, actorInfo: { kind: "human", name: flag.replace(/^@+/, "").trim() || flag } };
   }
-  const claudeId = nonEmpty(env.CLAUDE_CODE_SESSION_ID);
-  if (claudeId !== undefined) return { actor: `session:${claudeId}`, actorInfo: claudeSession(home, claudeId, env.CLAUDE_CODE_BRIDGE_SESSION_ID) };
-  const openCodeId = nonEmpty(env.OPENCODE_SESSION_ID);
-  if (openCodeId !== undefined) return { actor: `session:${openCodeId}`, actorInfo: openCodeSession(home, openCodeId) };
+  const detected = detectRuntimeSession(env);
+  if (detected.kind === "claude") return { actor: detected.actor, actorInfo: claudeSession(home, detected.id, env.CLAUDE_CODE_BRIDGE_SESSION_ID) };
+  if (detected.kind === "opencode") return { actor: detected.actor, actorInfo: openCodeSession(home, detected.id) };
+  if (detected.kind === "ambiguous") return { actor: `session:${detected.claudeId}`, actorInfo: claudeSession(home, detected.claudeId, env.CLAUDE_CODE_BRIDGE_SESSION_ID) };
   const email = await gitConfig(input.g, input.cwd, "user.email");
   const gitName = await gitConfig(input.g, input.cwd, "user.name");
   const actor = email || nonEmpty(env.USER) || "unknown";
+  if (isNonReviewerActor(actor)) return { actor };
+  if (isSessionActor(actor)) return resolveSessionActor(actor, home, env);
   return { actor, actorInfo: { kind: "human", name: (gitName || actor).replace(/^@+/, "").trim() || actor } };
 }

@@ -13,5 +13,12 @@ export declare function unsubscribeUrl(url: string, machine: string, member?: st
 type HttpFailure = RateLimitedError | Exclude<Parameters<typeof ErisError.fromHttpError>[0], RateLimitedError>;
 /** The refusal that names a failed unsubscribe's fix. */
 export declare function unsubscribeRefusal(err: HttpFailure): ErisError;
+/**
+ * Remove a machine's subscriber row.
+ *
+ * @pragma:calls
+ *   calls: srn:entrypoint:olympus-gateway/bus
+ *   gated_by: srn:contract:olympus/object/token
+ */
 export declare function runBusUnsubscribe(args: string[], ctx: VerbContext): Promise<number>;
 export {};

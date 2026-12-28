@@ -8,6 +8,7 @@ import { describe, expect, it, setDefaultTimeout } from "bun:test";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as SchemaAST from "effect/SchemaAST";
+import { HeraSchema } from "@sibylline-labs/hera/core";
 import {
   BusEnvelope,
   matchSubject,
@@ -201,6 +202,18 @@ const FIXTURES = [
     delivery_id: "ci-run-7:failed",
     facts: { ref: "refs/heads/feature/ci-events", failed_gate: "typecheck", runner_size: "sib-8vcpu", added_later: true },
   },
+  {
+    envelope: "bus-envelope@1",
+    type: "gh.issue_comment",
+    action: "created",
+    subjects: ["gh:pr:acme/app#12", "gh:repo:acme/app"],
+    actor: "octocat",
+    actor_trust: "operator",
+    url: "https://github.com/acme/app/pull/12#issuecomment-123",
+    occurred_at: "2026-12-20T18:00:00.000Z",
+    delivery_id: "gh-review-request-1",
+    facts: { review_request: "comment", added_later: true },
+  },
 ] as const;
 
 describe("bus-envelope@1 contract", () => {
@@ -349,5 +362,24 @@ describe("bus-envelope@1 contract", () => {
     for (const bad of ["demeter:", "demeter:**", "demeter:run:short", "demeter:template:not-ulid", "gates:", "gates:policy:Bad_Slug"]) {
       expect(parseSubjectPattern(bad)).toBeNull();
     }
+  });
+
+  // admits: boundary-io: a gh.issue_comment or gh.pull_request envelope off the wire must preserve facts.review_request through HeraSchema.decodeResult while stripping unknown keys
+  it("preserves facts.review_request through HeraSchema.decodeResult and refuses unknown values", () => {
+    const comment = FIXTURES[FIXTURES.length - 1];
+    const commentDecoded = Result.getOrThrow(HeraSchema.decodeResult(BusEnvelope, comment));
+    expect(commentDecoded.facts).toEqual({ review_request: "comment" });
+
+    const reviewer = {
+      ...comment,
+      type: "gh.pull_request",
+      action: "review_requested",
+      delivery_id: "gh-review-request-2",
+      facts: { head_sha: SHA, review_request: "reviewer", added_later: true },
+    };
+    const reviewerDecoded = Result.getOrThrow(HeraSchema.decodeResult(BusEnvelope, reviewer));
+    expect(reviewerDecoded.facts).toEqual({ head_sha: SHA, review_request: "reviewer" });
+
+    expect(Result.isFailure(HeraSchema.decodeResult(BusEnvelope, { ...comment, facts: { review_request: "other" } }))).toBe(true);
   });
 });

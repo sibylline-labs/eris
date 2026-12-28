@@ -25,9 +25,11 @@ const ROWS = {
       { name: "--snapshot", takesValue: true, file: true, valueName: "file", summary: "Audit a saved tpm-audit/v1 snapshot offline instead of reading anything" },
       { name: "--review-criteria", takesValue: true, file: true, valueName: "file", summary: "Workspace Review Criteria as JSON (Linear MCP list_review_criteria)" },
       { name: "--closing-project", takesValue: true, repeatable: true, valueName: "ref", summary: "A project about to be marked Completed (id or name); flags what would be stranded in it" },
+      { name: "--exclude-project", takesValue: true, repeatable: true, valueName: "ref", summary: "A project (id or exact name) another TPM owns; its issues, review Epics and findings are left out (repeatable)" },
+      { name: "--skip-review-files", takesValue: false, summary: "Leave out the review findings that ask for git-file edits (.gitattributes, REVIEW.md)" },
       { name: "--strict", takesValue: false, summary: "Exit 2 when any read leg was skipped" },
     ],
-    usage: "[--initiative <ref> | --project <ref> | --repo <path> | --snapshot <file>] [--review-criteria <file>] [--closing-project <ref>]... [--strict]",
+    usage: "[--initiative <ref> | --project <ref> | --repo <path> | --snapshot <file>] [--review-criteria <file>] [--closing-project <ref>]... [--exclude-project <ref>]... [--skip-review-files] [--strict]",
   },
 } as const;
 

@@ -50,6 +50,10 @@
     "./bus-contract": {
       "types": "./types/packages/bus-contract/src/index.d.ts",
       "default": "./packages/bus-contract/src/index.ts"
+    },
+    "./bus-contract/event-filter": {
+      "types": "./types/packages/bus-contract/src/event-filter.d.ts",
+      "default": "./packages/bus-contract/src/event-filter.ts"
     }
   },
   "files": [

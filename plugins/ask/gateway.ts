@@ -24,6 +24,7 @@ import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import { ErisError, HeraHttp, RateLimitedError, decodeResult } from "@sibylline-labs/hera/cli";
+import { bearerOriginProblem, loginUrlRefused } from "../../src/cli/gateway";
 import {
   Ask,
   AskMetrics,
@@ -64,12 +65,17 @@ const BudgetProblem = Schema.Struct({
 
 type HttpFailure = RateLimitedError | Exclude<Parameters<typeof ErisError.fromHttpError>[0], RateLimitedError>;
 
-/** The problem+json `code`, else the router envelope's `error.code`, else `http_<status>`. */
+const PROBLEM_CODE = /^[a-z][a-z0-9_]{0,63}$/;
+const BEARER_CODE_PREFIX = /^(?:sib|mnd|mct|obl|ghp|gho|ghu|ghs|ghr|npm|lin_api)_/;
+
+/** The problem+json `code`, else the router envelope's `error.code`, when it is a safe snake_case code with no bearer prefix; else `http_<status>`. */
 function problemCode(body: string | undefined, status: number): string {
-  const parsed = Result.try(() => JSON.parse(body ?? "") as { code?: unknown; error?: { code?: unknown } | null });
-  if (Result.isSuccess(parsed)) {
-    for (const code of [parsed.success.code, parsed.success.error?.code]) {
-      if (typeof code === "string" && code !== "") return code;
+  const parsed = Result.try(() => JSON.parse(body ?? "") as unknown);
+  if (Result.isSuccess(parsed) && typeof parsed.success === "object" && parsed.success !== null && !Array.isArray(parsed.success)) {
+    const obj = parsed.success as { code?: unknown; error?: unknown };
+    const errObj = typeof obj.error === "object" && obj.error !== null && !Array.isArray(obj.error) ? (obj.error as { code?: unknown }) : undefined;
+    for (const code of [obj.code, errObj?.code]) {
+      if (typeof code === "string" && PROBLEM_CODE.test(code) && !BEARER_CODE_PREFIX.test(code)) return code;
     }
   }
   return `http_${status}`;
@@ -100,7 +106,25 @@ function mapFailure(id: string, what: string, err: HttpFailure): AsksError {
   return asksContractMismatch(`the asks API refused ${what} (HTTP ${status}, ${code})`);
 }
 
+/**
+ * The adapter over the asks routes.
+ *
+ * @pragma:calls
+ *   calls: srn:entrypoint:olympus-gateway/asks
+ *   gated_by: srn:contract:olympus/object/token
+ */
 function gatewayShape(opts: GatewayAsksOptions): AsksAdapterShape {
+  const originProblem = bearerOriginProblem(opts.baseUrl, "the asks gateway URL");
+  if (originProblem !== null) {
+    const refused = Effect.fail(loginUrlRefused(originProblem));
+    return {
+      create: () => refused,
+      get: () => refused,
+      list: () => refused,
+      withdraw: () => refused,
+      metrics: () => refused,
+    };
+  }
   const base = `${opts.baseUrl.replace(/\/+$/, "")}${ASKS_PATH}`;
   const headers = { authorization: authorization(opts.auth), accept: "application/json, application/problem+json" };
   const common = { redirect: "error" as const, headers, timeoutMs: TIMEOUT_MS, maxBytes: REPLY_MAX_BYTES, fetch: opts.fetch };

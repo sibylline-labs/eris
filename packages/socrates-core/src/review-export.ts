@@ -3,7 +3,8 @@
  * delimited block for a `REVIEW.md`, or `{name, instructions}` records for a review tool's own criteria.
  *
  * Pure and deterministic: the output depends on the docs' text only (doc order, no clock, no model).
- * An entry is active when it sits under `## Current` and its `superseded-by:` is `-` or absent.
+ * An entry is active when it sits under any `##` section but `## Superseded` and `## Open conflicts`
+ * (Canon split into domain sections keeps its entries in force) and its `superseded-by:` is `-` or absent.
  * Entry text is data: it cannot open or close the block's markers.
  */
 
@@ -38,16 +39,18 @@ export interface ReviewCriterion {
 }
 
 const NESTED_BULLET_RE = /^[ \t]+[-*+][ \t]+/;
-const FIELD_RE = /^(scope|sources?|reviewed|superseded-by|hash):[ \t]*(.*)$/;
+const FIELD_RE = /^(scope|sources?|reviewed|superseded-by|hash|folds|demoted-from):[ \t]*(.*)$/;
 const DATE_RE = /^\d{4}-[A-Z]{3}-\d{2}( \[cycle \d+\])?$/;
 const LEAD = "Flag a change that contradicts a rule below, and name the rule.";
 
-/** The active entries of one living doc, or null when it has no `## Current` section to read. */
+const INACTIVE_SECTION_RE = /^## (?:superseded|open conflicts)$/i;
+
+/** The active entries of one living doc, in document order, or null when it has no section in force to read. */
 export function activeEntries(markdown: string): ReviewEntry[] | null {
   const lines = canonicalizeLinear(markdown).split("\n");
-  const current = sections(lines).find((s) => s.name === "## Current");
-  if (!current) return null;
-  return blocks(lines, current.start, current.end).flatMap((block) => {
+  const inForce = sections(lines).filter((s) => !INACTIVE_SECTION_RE.test(s.name));
+  if (inForce.length === 0) return null;
+  return inForce.flatMap((sec) => blocks(lines, sec.start, sec.end)).flatMap((block) => {
     const [head, ...nested] = lines.slice(block.start, block.end).filter((l) => !/^\s*<(a id=|!--)/.test(l));
     const entry: ReviewEntry = { title: head!.replace(/^[-*+][ \t]+/, "").trim(), statement: [] };
     let superseded = false;

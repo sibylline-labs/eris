@@ -7,9 +7,9 @@
  * runtime's `prepare` last) → `claude` on PATH (built-in runtime) → resolve multiplexer (refusing
  * `--multiplexer rex` before any request or claim) → resolve a yak id → the `--stack-on` PR, read
  * with `gh` in `--cwd` → the live-session check over legacy Claude, Rex and every supplied runtime
- * (unless `--force`) → `--force` releases the ledger's prior claim → reserve the claim (unless
- * `--unclaimed` or a claimless slug) → the org's tree, pulled when the claim names a newer bundle →
- * the body of the loop from the policy that governs the issue → the prompt (the build's lines after the `Hand-back:` line) → spawn (in Rex or
+ * (unless `--force`) → one WARN naming the repo bootstrap parts `--cwd` lacks → `--force` releases
+ * the ledger's prior claim → reserve the claim (unless `--unclaimed` or a claimless slug) → the
+ * org's tree, pulled when the claim names a newer bundle → the body of the loop from the policy that governs the issue → the prompt (the build's lines after the `Hand-back:` line) → spawn (in Rex or
  * headless) → bind (persisting Rex coordinates when on Rex) → In Progress → the receipt.
  *
  * Invariants:

@@ -1047,12 +1047,35 @@
               "lower": "More exemptions: labelled containers can go quiet without a finding.",
               "stricter": "less"
             }
+          },
+          "child_stall_minutes": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string",
+                "enum": [
+                  "Infinity",
+                  "-Infinity",
+                  "NaN"
+                ]
+              }
+            ],
+            "description": "Minutes a TPM session's child may work without a report before the session checks on it (an integer from 1 to 1440). Guards against a child agent hanging without anyone being told. Stricter: Fewer minutes: a hang is told sooner, and a long quiet step is checked on too. Looser: More minutes: a hung child sits longer before anyone is told.",
+            "x-eris-explain": {
+              "summary": "Minutes a TPM session's child may work without a report before the session checks on it (an integer from 1 to 1440).",
+              "protects": "a child agent hanging without anyone being told.",
+              "raise": "Fewer minutes: a hang is told sooner, and a long quiet step is checked on too.",
+              "lower": "More minutes: a hung child sits longer before anyone is told.",
+              "stricter": "less"
+            }
           }
         },
         "additionalProperties": true,
-        "description": "The TPM hygiene audit's thresholds: pulse cadence, harmonize nudges, stale work, capture lookback and exempt labels. It never changes a gate, a sign-off or a floor. Guards against a hygiene audit running on thresholds nobody chose. Stricter: Tighter thresholds: more findings, raised sooner. Looser: Looser thresholds: fewer findings, and drift is seen later.",
+        "description": "The TPM hygiene audit's thresholds (pulse cadence, harmonize nudges, stale work, capture lookback, exempt labels) and how long a TPM session's child may go without a report. It never changes a gate, a sign-off or a floor. Guards against a hygiene audit running on thresholds nobody chose. Stricter: Tighter thresholds: more findings, raised sooner. Looser: Looser thresholds: fewer findings, and drift is seen later.",
         "x-eris-explain": {
-          "summary": "The TPM hygiene audit's thresholds: pulse cadence, harmonize nudges, stale work, capture lookback and exempt labels. It never changes a gate, a sign-off or a floor.",
+          "summary": "The TPM hygiene audit's thresholds (pulse cadence, harmonize nudges, stale work, capture lookback, exempt labels) and how long a TPM session's child may go without a report. It never changes a gate, a sign-off or a floor.",
           "protects": "a hygiene audit running on thresholds nobody chose.",
           "raise": "Tighter thresholds: more findings, raised sooner.",
           "lower": "Looser thresholds: fewer findings, and drift is seen later."

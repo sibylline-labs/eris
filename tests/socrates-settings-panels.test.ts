@@ -1,5 +1,5 @@
 /**
- * `eris socrates settings policy|enrolment|health|usage|canon`: the CLI side of the dash's settings
+ * `eris socrates settings policy|enrolment|projects|health|usage|detail|teams|canon`: the CLI side of the dash's settings
  * panels, driven in-process against a stateful loopback `Bun.serve` standing in for the endpoint, so
  * every request crosses real HTTP. The token is assembled at runtime so no literal trips a secret
  * scanner.
@@ -29,15 +29,20 @@ let server: ReturnType<typeof Bun.serve>;
 let state: Record<string, any>;
 let refuse: { method: string; path: string; status: number; code: string } | undefined;
 let garble = false;
+let teamWrite: ((body: any) => Record<string, unknown>) | undefined;
 let answer: { status: number; body: unknown } | undefined;
 let projectsBody: unknown;
+let detail: Record<string, any>;
+/** The two reads that carry no contract_version answer with these fields beside their own. */
+const envelope = (reply: Record<string, unknown>) => Response.json({ ok: true, ...reply, data: reply, request_id: "req_1" });
+const TEAMS = { teams: [{ id: "team_1", key: "ENG" }, { id: "team_2", key: "OPS" }], filing_team: { id: "team_2", key: "OPS", source: "override" } };
 const requests: { method: string; path: string; search: string; auth: string | null; body: any }[] = [];
 
 const problem = (status: number, code: string, detail: string) =>
   Response.json({ type: `urn:hera:error:${code}`, title: code, status, detail, code }, { status, headers: { "content-type": "application/problem+json" } });
 
 /** The read model the endpoint holds now, built from the stored policy, hash and Canon choice. */
-const view = () => ({ ...state.served, policy: { ...state.served.policy, version: state.version, policy_hash: state.hash, policy: state.policy }, canon: { doc_id: state.canon } });
+const view = () => ({ ...state.served, policy: { ...state.served.policy, version: state.version, policy_hash: state.hash, policy: state.policy }, canon: { ...state.served.canon, doc_id: state.canon } });
 
 beforeAll(() => {
   server = Bun.serve({
@@ -59,9 +64,12 @@ beforeAll(() => {
         return Response.json(receipt());
       }
       if (req.method === "PUT" && url.pathname === "/v1/socrates/settings/canon") {
+        if (body.team !== undefined && teamWrite !== undefined) return Response.json({ ...receipt(), ...teamWrite(body) });
         state.canon = body.doc;
         return Response.json(receipt());
       }
+      if (req.method === "GET" && url.pathname === "/v1/socrates/settings/detail") return envelope(detail);
+      if (req.method === "GET" && url.pathname === `/v1/socrates/projects/${ENROLLED_ID}/teams`) return envelope(TEAMS);
       if (req.method === "GET" && url.pathname === "/v1/socrates/settings/projects") {
         if (answer !== undefined) return Response.json(answer.body, { status: answer.status, headers: { "content-type": "application/problem+json" } });
         return Response.json(projectsBody ?? golden.messages.settings_projects.response.accept[0]);
@@ -85,8 +93,10 @@ beforeEach(() => {
   requests.length = 0;
   refuse = undefined;
   garble = false;
+  teamWrite = undefined;
   answer = undefined;
   projectsBody = undefined;
+  detail = { open_epics: 3, labels: { state: "provisioned", missing: [] }, projects: [{ id: ENROLLED_ID, override: { id: "team_2" } }, { id: "proj_2", override: null }], unreadable_projects: [], policy_reset: null };
   state = { served: structuredClone(SERVED), version: 3, hash: HASH_A, policy: structuredClone(SERVED.policy.policy), canon: null };
 });
 
@@ -293,6 +303,45 @@ describe("settings canon", () => {
   });
 });
 
+describe("settings canon --team", () => {
+  const TEAM_RECEIPT = (doc: string | null) => ({ team: { id: "team_1", key: "ENG" }, doc_id: doc, pinned: false });
+
+  it("--team --doc sends schema_version 1.1.0 and the team, while an org write keeps 1.0.0", async () => {
+    /** When a team write goes out as 1.0.0 or without the team, a server that predates team Canons stores the doc as the org Canon; observed in the PUT body. */
+    teamWrite = (body) => ({ team_canon: TEAM_RECEIPT(body.doc), contract_version: "1.1.0" });
+    const set = await drive(["settings", "canon", "--team", "ENG", "--doc", "doc_team"]);
+    expect(set).toMatchObject({ rc: 0, stdout: "team ENG: doc_team (pin failed)\n" });
+    expect(puts()[0]!.body).toEqual({ schema_version: "1.1.0", doc: "doc_team", team: "ENG" });
+    await drive(["settings", "canon", "--doc", "doc_org"]);
+    expect(puts()[1]!.body).toEqual({ schema_version: "1.0.0", doc: "doc_org" });
+  });
+
+  it("--team --clear sends null and prints that the team's Canon is cleared", async () => {
+    /** When --clear with --team clears the org Canon instead, an admin loses the wrong binding; observed in the PUT body and stdout. */
+    teamWrite = (body) => ({ team_canon: TEAM_RECEIPT(body.doc), contract_version: "1.1.0" });
+    const r = await drive(["settings", "canon", "--team", "ENG", "--clear"]);
+    expect(r).toMatchObject({ rc: 0, stdout: "team ENG canon cleared\n" });
+    expect(puts()[0]!.body).toEqual({ schema_version: "1.1.0", doc: null, team: "ENG" });
+  });
+
+  it("a bare settings canon lists the org Canon and every team Canon, and --team shows one", async () => {
+    /** When the list drops the teams or the pin failure, an admin cannot see which Canons exist or that a pin did not land; observed on stdout and in the JSON. */
+    state.canon = "doc_org";
+    state.served.canon = { teams: [{ team: { id: "team_1", key: "ENG" }, doc_id: "doc_team", pinned: false, updated_at: "2026-12-20T00:00:00.000Z" }, { team: { id: "team_2", key: "OPS" }, doc_id: "doc_ops", pinned: true, updated_at: "2026-12-20T00:00:00.000Z" }] } as never;
+    expect((await drive(["settings", "canon"])).stdout).toBe("canon: doc_org\nteam ENG: doc_team (pin failed)\nteam OPS: doc_ops\n");
+    expect((await drive(["settings", "canon", "--team", "ops"])).stdout).toBe("team OPS: doc_ops\n");
+    expect((await drive(["settings", "canon", "--team", "NONE"])).stdout).toBe("no Canon doc is chosen for team NONE\n");
+    expect(JSON.parse((await drive(["settings", "canon"], { format: "json" })).stdout).canon.teams).toHaveLength(2);
+  });
+
+  it("refuses a secret in --team before anything leaves the machine", async () => {
+    /** When --team is not scanned, a pasted token travels in the PUT body; observed as the slug and an empty request log. */
+    const r = await drive(["settings", "canon", "--team", GITHUB_TOKEN, "--doc", "d"]);
+    expect(r.slug).toBe("socrates-secret-detected");
+    expect(requests).toHaveLength(0);
+  });
+});
+
 describe("enrol", () => {
   // admits: boundary-io: the verb sending a project name the server cannot match, or reporting success on a refused write; the request and the exit code only exist over real HTTP.
   it("enrol <project> sends the name and enrolled: true to the route and prints the id it resolved to", async () => {
@@ -476,5 +525,45 @@ describe("settings projects", () => {
     state.served.health.install.state = "provisioned";
     state.served.health.install.missing_labels = [];
     expect((await drive(["settings", "health"])).stdout).not.toContain("fix:");
+  });
+});
+
+describe("settings detail and teams", () => {
+  // admits: boundary-io: a sub the group does not route falls through to the `team` write, so the method and path on the wire are the proof each is its own read.
+  it("each is one GET on its own route, and --output json is the reply without the server's envelope fields", async () => {
+    const d = await drive(["settings", "detail"], { format: "json" });
+    const t = await drive(["settings", "teams", ENROLLED_ID], { format: "json" });
+    expect([d.rc, JSON.parse(d.stdout)]).toEqual([0, detail]);
+    expect([t.rc, JSON.parse(t.stdout)]).toEqual([0, TEAMS]);
+    expect(requests.map((r) => `${r.method} ${r.path}${r.search} ${r.auth}`)).toEqual([`GET /v1/socrates/settings/detail Bearer ${TOKEN}`, `GET /v1/socrates/projects/${ENROLLED_ID}/teams Bearer ${TOKEN}`]);
+  });
+
+  // admits: boundary-io: missing labels, an unreadable project and a policy reset each need someone to act; a dropped branch prints a healthy org.
+  it("detail prints the healthy lines, then each problem the server reports", async () => {
+    expect((await drive(["settings", "detail"])).stdout).toBe(
+      `open review Epics: 3\nlabels: provisioned\nfiling-team overrides: 1 of 2 enrolled project(s)\n  ${ENROLLED_ID} files on team team_2\nunreadable projects: none\npolicy: fits the current rubric\n`,
+    );
+    detail = { ...detail, labels: { state: null, missing: ["team_1/harmonize\u001b[2J"] }, unreadable_projects: ["proj_2"], policy_reset: { stored_rubric_version: "rubric@v1", current_rubric_version: "rubric@v2" } };
+    const bad = (await drive(["settings", "detail"])).stdout;
+    expect(bad).toContain("labels: not checked yet; missing: team_1/harmonize[2J\n");
+    expect(bad).toContain("unreadable projects: proj_2 (");
+    expect(bad).toContain("the stored policy (rubric@v1) does not fit rubric@v2");
+  });
+
+  // admits: boundary-io: the marked line is how an operator learns where the next review Epic goes; a team the project left can still be the filing team.
+  it("teams marks the filing team", async () => {
+    expect((await drive(["settings", "teams", ENROLLED_ID])).stdout).toBe("ENG team_1\nOPS team_2 (files here, override)\n");
+  });
+
+  // admits: boundary-io: the argument becomes part of a URL, so a name, a path or a token must stop before any request; a 404 must say where ids are.
+  it("teams refuses a bad argument before sending, and names where the ids are on a 404", async () => {
+    for (const [arg, slug] of [[undefined, "socrates-flag-required"], ["../settings", "socrates-flag-required"], ["My Project", "socrates-flag-required"], [GITHUB_TOKEN, "socrates-secret-detected"]] as const) {
+      const r = await drive(["settings", "teams", ...(arg === undefined ? [] : [arg])]);
+      expect([r.rc === 0, r.slug, r.stdout]).toEqual([false, slug, ""]);
+    }
+    expect(requests).toHaveLength(0);
+    const missing = await drive(["settings", "teams", "proj_9"]);
+    expect([missing.slug, missing.stdout, requests.length]).toEqual(["socrates-refused", "", 1]);
+    expect(missing.stderr).toContain("eris --output json socrates settings enrolment");
   });
 });

@@ -14,6 +14,7 @@ import { getOnlyFetch, issueKeyFrom, type KeySource } from "../plugins/gate/ci";
 import { getOnlyEndpoint } from "../plugins/gate/ci-verb";
 import { GateFailure } from "../plugins/gate/failure";
 import { gateHandler } from "../plugins/gate/gate";
+import type { ChangeDoor, ChangeImpact, GateDefaults } from "../plugins/gate/index";
 import { classifyMonotone, type Dim, type MonotoneSide } from "../plugins/gate/monotone";
 import { validateSurfacesYaml } from "../plugins/gate/registry";
 import { CliExit } from "../src/cli/ts-verb";
@@ -53,6 +54,8 @@ let seen: { method: string; path: string; search: string }[];
 let clock: number;
 let settings: GatesSettings;
 let bundle: GatesOrgBundle;
+/** What `/v1/asks` returns; filtered by `issue` query param when present. */
+let asks: Array<Record<string, unknown>> = [];
 /** What `/policy/resolve` answers for its query; null: a gateway without the route. */
 let resolver: ((query: URLSearchParams) => { status?: number; body: Record<string, unknown> }) | null;
 
@@ -73,7 +76,10 @@ async function route(method: string, url: URL): Promise<Response> {
     const issue = url.searchParams.get("issue") ?? "";
     return Response.json({ issue, receipts: store[issue] ?? [], invalid: 0, contract_version: "gates-contract/v1" });
   }
-  if (method === "GET" && url.pathname === "/v1/asks") return Response.json({ asks: [] });
+  if (method === "GET" && url.pathname === "/v1/asks") {
+    const issue = url.searchParams.get("issue");
+    return Response.json({ asks: issue === null ? asks : asks.filter((a) => (a.binds as { issue?: string }).issue === issue) });
+  }
   return Response.json({ status: 404, code: "not_found" }, { status: 404, headers: { "content-type": "application/problem+json" } });
 }
 
@@ -105,6 +111,7 @@ beforeEach(() => {
   clock = 0;
   settings = ci();
   bundle = BUNDLE;
+  asks = [];
   resolver = null;
 });
 
@@ -153,13 +160,24 @@ function shop(change: (d: string) => void = (d) => write(d, "src/auth/login.ts",
 }
 
 /** The recorded fixture event with the checkout's shas filled in, and `pr` overriding its fields. */
-function event(head: string, base: string, pr: { title?: string; ref?: string; login?: string } = {}): string {
+function event(head: string, base: string, pr: { title?: string; ref?: string; login?: string; number?: number | null; repo?: string } = {}): string {
   const ev = JSON.parse(readFileSync(join(REPO, "tests", "fixtures", "gate-ci", "pull_request.json"), "utf8"));
   ev.pull_request.head.sha = head;
   ev.pull_request.base.sha = base;
   if (pr.title !== undefined) ev.pull_request.title = pr.title;
   if (pr.ref !== undefined) ev.pull_request.head.ref = pr.ref;
   if (pr.login !== undefined) ev.pull_request.user.login = pr.login;
+  if (pr.number === null) {
+    delete ev.number;
+    delete ev.pull_request.number;
+  } else if (pr.number !== undefined) {
+    ev.number = pr.number;
+    ev.pull_request.number = pr.number;
+  }
+  if (pr.repo !== undefined) {
+    ev.pull_request.base.repo = { full_name: pr.repo };
+    ev.repository.full_name = pr.repo;
+  }
   const file = join(realpathSync(mkdtempSync(join(sandbox, "event-"))), "event.json");
   writeFileSync(file, JSON.stringify(ev));
   return file;
@@ -207,7 +225,7 @@ interface Ran {
   err: string;
 }
 
-async function gateCi(cwd: string, ev: string): Promise<Ran> {
+async function gateCi(cwd: string, ev: string, extraDefaults: Partial<GateDefaults> = {}): Promise<Ran> {
   let out = "";
   let err = "";
   const ctx = {
@@ -218,7 +236,7 @@ async function gateCi(cwd: string, ev: string): Promise<Ran> {
     format: "text" as const,
   };
   try {
-    return { code: await gateHandler({ reviews: freshReviews }, { home, cwd, now: () => NOW, sleep: async () => {}, jitter: () => 0 })(["ci", "--event", ev], ctx), out, err };
+    return { code: await gateHandler({ reviews: freshReviews, ...extraDefaults }, { home, cwd, now: () => NOW, sleep: async () => {}, jitter: () => 0 })(["ci", "--event", ev], ctx), out, err };
   } catch (e) {
     if (e instanceof CliExit) return { code: e.code, out, err };
     throw e;
@@ -424,6 +442,12 @@ describe("eris gate ci: a ticketed PR", () => {
     expect(r.out).toEndWith("@ci\tunlock\tfail\n");
     expect(r.err).toContain("slug: gate-monotone-wider");
     expect(r.err).not.toContain("gate monotone");
+
+    // An uncommitted working-tree revert of the widened registry must not mask the committed PR head in gate ci's monotone leg.
+    write(d, ".claude/surfaces.yml", REGISTRY);
+    const dirty = await gateCi(d, event(head, base));
+    expect(dirty.code).toBe(3);
+    expect(dirty.out).toContain("@monotone\tsurface\tauth\tpaths\twider\tremoved src/session.ts\n@ci\tmonotone\tfail\n");
   });
 
   // admits: integration: a keyed PR raising an eris.yaml-declared ratchet must fail the monotone leg with the ratchet row, read from the
@@ -466,7 +490,7 @@ describe("eris gate ci: an untracked PR", () => {
 
     settings = ci({ untracked_prs: "warn" });
     const warned = await gateCi(d, ev);
-    expect({ code: warned.code, out: warned.out }).toEqual({ code: 0, out: `${await policyRow()}@issue\t-\tnone\n@ci\tsurfaces\tpass\n` });
+    expect({ code: warned.code, out: warned.out }).toEqual({ code: 0, out: `${await policyRow()}@issue\t-\tnone\n@ci\tsurfaces\tpass\n@ci\tmonotone\tpass\n` });
     expect(warned.err).toContain("WARN gate ci: the PR names no issue key");
   });
 
@@ -474,8 +498,289 @@ describe("eris gate ci: an untracked PR", () => {
   it("fails an allowlisted bot's PR that touches a registered surface (gate-ci-bot-surface), naming each path", async () => {
     const { d, head, base } = shop();
     const r = await gateCi(d, event(head, base, { ref: "renovate/lib-2.x", title: "Update lib", login: "renovate[bot]" }));
-    expect({ code: r.code, out: r.out }).toEqual({ code: 3, out: `${await policyRow()}@issue\t-\tnone\n@surface-path\tsrc/auth/login.ts\n` });
+    expect({ code: r.code, out: r.out }).toEqual({ code: 3, out: `${await policyRow()}@issue\t-\tnone\n@surface-path\tsrc/auth/login.ts\n@ci\tsurfaces\tfail\n@ci\tmonotone\tpass\n` });
     expect(r.err).toContain("slug: gate-ci-bot-surface");
+  });
+
+  // admits: integration: untracked PRs (bot_allowlist and untracked_prs: warn|allow) must run the monotone leg with no surface-widen waiver, failing closed on widened ratchets, vocabularies, and review skills while allowing clean ratchet tightening.
+  it("runs monotone on untracked PRs (bot, warn, allow) and blocks widened ratchets, vocabularies, and review skills", async () => {
+    const frozen = (lines: number) => `${JSON.stringify({ baseline: { "src/big.ts": { lines } } })}\n`;
+
+    // 1. Allowlisted bot raising an eris.yaml ratchet fails gate-monotone-wider (GET-only).
+    const ratchetWiden = shop(
+      (dir) => write(dir, "scripts/size.frozen.json", frozen(1200)),
+      (dir) => {
+        write(dir, "eris.yaml", "service: shop\nratchets:\n  - scripts/size.frozen.json\n");
+        write(dir, "scripts/size.frozen.json", frozen(1100));
+      },
+    );
+    seen = [];
+    const botRatchet = await gateCi(ratchetWiden.d, event(ratchetWiden.head, ratchetWiden.base, { ref: "renovate/lib-2.x", title: "Update lib", login: "renovate[bot]" }));
+    expect(botRatchet.code).toBe(3);
+    expect(botRatchet.out).toContain("@ci\tsurfaces\tpass\n");
+    expect(botRatchet.out).toContain("@monotone\tratchet\tscripts/size.frozen.json#/baseline/src~1big.ts/lines\tvalue\twider\t1100 -> 1200\n@ci\tmonotone\tfail\n");
+    expect(botRatchet.err).toContain("slug: gate-monotone-wider");
+    expect([...new Set(seen.map((s) => s.method))]).toEqual(["GET"]);
+
+    // 2. Untracked PR under untracked_prs: allow editing a surface vocabulary non-monotonically fails gate-monotone-wider.
+    settings = ci({ untracked_prs: "allow" });
+    const vocabWiden = shop(
+      (dir) => write(dir, "thoughts/vocabulary/auth.md", "## AU1 — Altered\nWeakened.\n"),
+      (dir) => write(dir, "thoughts/vocabulary/auth.md", "## AU1 — Original\nStrict.\n"),
+    );
+    const allowVocab = await gateCi(vocabWiden.d, event(vocabWiden.head, vocabWiden.base, { ref: "chore/docs", title: "tidy docs", login: "alice" }));
+    expect(allowVocab.code).toBe(3);
+    expect(allowVocab.out).toContain("@monotone\tvocabulary\tthoughts/vocabulary/auth.md\tclasses\twider\t");
+    expect(allowVocab.out).toContain("@ci\tmonotone\tfail\n");
+    expect(allowVocab.err).toContain("slug: gate-monotone-wider");
+
+    // 3. Untracked PR under untracked_prs: warn editing a registered review skill fails gate-monotone-wider.
+    settings = ci({ untracked_prs: "warn" });
+    const skillEdit = shop(
+      (dir) => write(dir, "skills/code-quality-review/SKILL.md", "# tampered\n"),
+      (dir) => {
+        write(dir, "skills/code-quality-review/SKILL.md", "# review\n");
+        write(dir, "skills/code-quality-review/references/classes.md", "## C1 — Check\n");
+      },
+    );
+    const warnSkill = await gateCi(skillEdit.d, event(skillEdit.head, skillEdit.base, { ref: "chore/skill", title: "edit skill", login: "alice" }));
+    expect(warnSkill.code).toBe(3);
+    expect(warnSkill.out).toContain("@monotone\treview-skill\tcode-quality-review\tfile\twider\tSKILL.md changed");
+    expect(warnSkill.out).toContain("@ci\tmonotone\tfail\n");
+    expect(warnSkill.err).toContain("slug: gate-monotone-wider");
+
+    // 4. Positive control: an untracked bot PR that tightens a ratchet passes both surfaces and monotone.
+    settings = ci();
+    const ratchetTighten = shop(
+      (dir) => write(dir, "scripts/size.frozen.json", frozen(900)),
+      (dir) => {
+        write(dir, "eris.yaml", "service: shop\nratchets:\n  - scripts/size.frozen.json\n");
+        write(dir, "scripts/size.frozen.json", frozen(1100));
+      },
+    );
+    const botTight = await gateCi(ratchetTighten.d, event(ratchetTighten.head, ratchetTighten.base, { ref: "renovate/lib-2.x", title: "Shrink bundle", login: "renovate[bot]" }));
+    expect(botTight.code).toBe(0);
+    expect(botTight.out).toContain("@ci\tsurfaces\tpass\n");
+    expect(botTight.out).toContain("@monotone\tratchet\tscripts/size.frozen.json#/baseline/src~1big.ts/lines\tvalue\ttighter\t1100 -> 900\n@ci\tmonotone\tpass\n");
+
+    // 5. Event base.repo disagreeing with checkout origin fails closed before running any leg.
+    const wrongRepo = await gateCi(ratchetTighten.d, event(ratchetTighten.head, ratchetTighten.base, { ref: "renovate/lib-2.x", title: "Shrink bundle", login: "renovate[bot]", repo: "other/repo" }));
+    expect(wrongRepo.code).toBe(3);
+    expect(wrongRepo.err).toContain("slug: gate-unlock-unresolved");
+    expect(wrongRepo.err).toContain("does not match checkout origin");
+  });
+
+  // admits: integration: surfacesLeg on untracked PRs previously ignored baseReg linked entrypoints, allowing bot/untracked edits outside paths: that reach or alter a linked door to bypass gate-ci-bot-surface; spans real git diff, registry decode, verifiedHeadSha, and changeImpact seam.
+  it("checks linked entrypoints in surfacesLeg for untracked PRs and fails closed on reached/altered doors or unverified door facts", async () => {
+    /** When surfacesLeg skips readLinkedDoors, an untracked PR touching a file reached by a linked door or altering a linked door passes gate ci — observed via gate-ci-bot-surface and gate-unlock-unresolved across bot_allowlist and untracked_prs: allow/warn. */
+    const DOOR = "srn:door:shop-api/public";
+    const LINKED_REG = REGISTRY.replace("    change_budget: 2\n", `    change_budget: 2\n    entrypoints: [${DOOR}]\n`);
+    const doors =
+      (...ds: ChangeDoor[]) =>
+      async (): Promise<ChangeImpact> => ({ ingress: [], refusals: [], doors: ds });
+    const { d, head, base } = shop(
+      (dir) => write(dir, "src/other.ts", "updated outside auth paths\n"),
+      (dir) => write(dir, ".claude/surfaces.yml", LINKED_REG),
+    );
+    const botEv = event(head, base, { ref: "renovate/lib-2.x", title: "Update lib", login: "renovate[bot]" });
+
+    // 1. Reached linked door outside paths: fails gate-ci-bot-surface and prints @reach.
+    seen = [];
+    const reached = await gateCi(d, botEv, { changeImpact: doors({ id: DOOR, reaches: "srn:service:shop-db (src/other.ts)" }) });
+    expect(reached.code).toBe(3);
+    expect(reached.out).toContain(`@reach\tauth\t${DOOR}\tsrn:service:shop-db (src/other.ts)\n`);
+    expect(reached.out).toContain("@ci\tsurfaces\tfail\n");
+    expect(reached.err).toContain("slug: gate-ci-bot-surface");
+    expect(reached.err).toContain(DOOR);
+    expect([...new Set(seen.map((s) => s.method))]).toEqual(["GET"]);
+
+    // 2. Removed or altered linked door under untracked_prs: allow fails gate-ci-bot-surface and prints @entrypoint-changed.
+    settings = ci({ untracked_prs: "allow" });
+    const allowEv = event(head, base, { ref: "chore/tidy", title: "tidy", login: "alice" });
+    for (const change of ["removed", "changed"] as const) {
+      const altered = await gateCi(d, allowEv, { changeImpact: doors({ id: DOOR, change }) });
+      expect(altered.code, change).toBe(3);
+      expect(altered.out, change).toContain(`@entrypoint-changed\tauth\t${DOOR}\n`);
+      expect(altered.out, change).toContain("@ci\tsurfaces\tfail\n");
+      expect(altered.err, change).toContain("slug: gate-ci-bot-surface");
+    }
+
+    // 3. Missing changeImpact, null impact, dangling door, or checkout HEAD mismatch all fail closed (gate-unlock-unresolved).
+    const noReader = await gateCi(d, botEv);
+    expect(noReader.code).toBe(3);
+    expect(noReader.out).toContain("@ci\tsurfaces\tfail\n");
+    expect(noReader.err).toContain("slug: gate-unlock-unresolved");
+    expect(noReader.err).toContain("reads no door facts");
+
+    const nullImpact = await gateCi(d, botEv, { changeImpact: async () => null });
+    expect(nullImpact.code).toBe(3);
+    expect(nullImpact.err).toContain("slug: gate-unlock-unresolved");
+
+    const dangling = await gateCi(d, botEv, { changeImpact: doors({ id: "srn:door:shop-api/other" }) });
+    expect(dangling.code).toBe(3);
+    expect(dangling.err).toContain("slug: gate-unlock-unresolved");
+    expect(dangling.err).toContain("neither side of the change declares");
+
+    // 4. Positive control: unreached and unaltered linked door passes cleanly (both direct HEAD and GitHub-style merge commit).
+    settings = ci();
+    const clean = await gateCi(d, botEv, { changeImpact: doors({ id: DOOR }) });
+    expect(clean.code).toBe(0);
+    expect(clean.out).toContain("@ci\tsurfaces\tpass\n@ci\tmonotone\tpass\n");
+
+    // Checkout sitting on base (not PR head / merge commit) fails closed before trusting changeImpact.
+    git(d, "checkout", "-q", "main");
+    const staleHead = await gateCi(d, botEv, { changeImpact: doors({ id: DOOR }) });
+    expect(staleHead.code).toBe(3);
+    expect(staleHead.out).toContain("@ci\tsurfaces\tfail\n");
+    expect(staleHead.err).toContain("slug: gate-unlock-unresolved");
+    expect(staleHead.err).toContain("is not the checkout HEAD");
+
+    // 5. Untracked PR branched before `main` added a surface path or linked entrypoint is still blocked using base tip's registry.
+    const { d: movedDir, head: prHead } = shop((dir) => write(dir, "src/payments/client.ts", "export const p = 2;\n"));
+    git(movedDir, "checkout", "-q", "main");
+    const movedReg = REGISTRY.replace(
+      "    change_budget: 2\n",
+      `    change_budget: 2\n  payments:\n    paths:\n      - src/payments/**\n    entrypoints: [${DOOR}]\n`,
+    );
+    write(movedDir, ".claude/surfaces.yml", movedReg);
+    git(movedDir, "add", ".claude/surfaces.yml");
+    git(movedDir, "commit", "-q", "-m", "main adds payments surface and linked door");
+    const movedBase = git(movedDir, "rev-parse", "main");
+    // Simulate GitHub Actions merge commit of movedBase + prHead.
+    git(movedDir, "checkout", "-q", "--detach", movedBase);
+    git(movedDir, "merge", "-q", "--no-ff", "-m", "merge pr", prHead);
+    const movedEv = event(prHead, movedBase, { ref: "renovate/lib-2.x", title: "Update lib", login: "renovate[bot]" });
+    const movedBlocked = await gateCi(movedDir, movedEv, { changeImpact: doors({ id: DOOR, reaches: "srn:service:pay (src/payments/client.ts)" }) });
+    expect(movedBlocked.code).toBe(3);
+    expect(movedBlocked.out).toContain("@surface-path\tsrc/payments/client.ts\n");
+    expect(movedBlocked.out).toContain(`@reach\tpayments\t${DOOR}\tsrn:service:pay (src/payments/client.ts)\n`);
+    expect(movedBlocked.out).toContain("@ci\tsurfaces\tfail\n");
+    expect(movedBlocked.err).toContain("slug: gate-ci-bot-surface");
+  });
+});
+
+describe("eris gate ci: PR-scoped blocking asks", () => {
+  // admits: integration: a PR-scoped blocking ask on a multi-repo issue must not eject a sibling PR in another repo, while an ask for this PR or an issue-wide ask still blocks merge; observed through the full gate ci profile leg.
+  it("ignores blocking asks scoped to another PR or repo on the same issue, while holding on this PR's ask and issue-wide asks", async () => {
+    const { d, head, base } = shop((dir) => write(dir, "src/other.ts", "y\n"));
+    bundle = { ...BUNDLE, profiles: { ci: ["final-gates"] } };
+    put("ABC-1", bound("final-gates", head, "ABC-1", { user_impact: "U0" }));
+    const ask = (id: string, binds: Record<string, unknown>) => ({ id, question: `Hold ${id}?`, door: "one-way", blocking: true, state: "open", binds, schema: "ask@1" });
+    const ev = event(head, base, { number: 768, repo: "acme/shop" });
+
+    // Other PR number AND same PR number in another repo must not block acme/shop#768.
+    asks = [
+      ask("ask_other_pr", { issue: "ABC-1", pr: 1462, repo: "acme/api" }),
+      ask("ask_same_num_other_repo", { issue: "ABC-1", pr: 768, repo: "acme/api" }),
+    ];
+    const clear = await gateCi(d, ev);
+    expect(clear.code).toBe(0);
+    expect(clear.out).toContain("@asks\tclear\t0\n");
+
+    // Ask bound to this exact PR (acme/shop#768) blocks.
+    asks = [ask("ask_this_pr", { issue: "ABC-1", pr: 768, repo: "acme/shop" })];
+    const heldPr = await gateCi(d, ev);
+    expect(heldPr.code).toBe(3);
+    expect(heldPr.out).toContain("@asks\topen\t1\n");
+    expect(heldPr.err).toContain("ask_this_pr");
+
+    // Issue-wide ask (no binds.pr) blocks every PR on the issue.
+    asks = [ask("ask_issue_wide", { issue: "ABC-1" })];
+    const heldIssue = await gateCi(d, ev);
+    expect(heldIssue.code).toBe(3);
+    expect(heldIssue.out).toContain("@asks\topen\t1\n");
+    expect(heldIssue.err).toContain("ask_issue_wide");
+  });
+
+  // admits: integration: eris gate ci must forward pull_request.number into checkUnlock so cross-PR linear-review receipts fail closed in CI and matching PR receipts unlock without calling gh.
+  it("enforces linear-review PR-number binding inside gate ci unlock leg using pull_request.number", async () => {
+    settings = ci({ check_profile_in_ci: "off" });
+    bundle = {
+      ...BUNDLE,
+      postures: {
+        ci: {
+          ...BUNDLE.postures.ci!,
+          policy: { ...BUNDLE.postures.ci!.policy, signoff: { "one-way": "human", "two-way": "self", unlock: "on", raise: { auth: { merge: ["linear-review"] } } } },
+        },
+      },
+    };
+    const { d, head, base } = shop();
+    put("ABC-1", reviewed(bound("adversarial-review", head), { dir: d, base, head, surface: "auth" }));
+    put("ABC-1", bound("posture-check", head));
+    put("ABC-1", fileReceipt("linear-review", "ABC-1", { evidence: [text(`pr: 7 @ ${head}`), text("findings: 0 open")] }));
+    ledger(head);
+
+    // Pull request 8 must reject pull request 7's linear-review receipt and dispatch for pull request 8.
+    const wrongPr = await gateCi(d, event(head, base, { number: 8, repo: "acme/shop" }));
+    expect(wrongPr.code).toBe(3);
+    expect(wrongPr.out).toContain("linear-review\tstale-head\tPASS\n");
+    expect(wrongPr.out).toContain("@dispatch\tlinear-review\teris gate linear-review --issue ABC-1 --pr 8\n");
+    expect(wrongPr.out).toContain("@ci\tunlock\tfail\n");
+
+    // Event omitting pull_request.number must also fail closed when linear-review sits in the bar.
+    const missingPr = await gateCi(d, event(head, base, { number: null, repo: "acme/shop" }));
+    expect(missingPr.code).toBe(3);
+    expect(missingPr.out).toContain("linear-review\tstale-head\tPASS\n");
+    expect(missingPr.out).toContain("@ci\tunlock\tfail\n");
+    expect(missingPr.err).toContain("requires --pr <N>");
+
+    // Pull request 7 passes cleanly without invoking gh.
+    const rightPr = await gateCi(d, event(head, base, { number: 7, repo: "acme/shop" }));
+    expect(rightPr.code).toBe(0);
+    expect(rightPr.out).toContain("linear-review\tpass\tPASS\n");
+    expect(rightPr.out).toContain("@unlock\tunlocked\tmerge\n@ci\tunlock\tpass\n");
+  });
+
+  // admits: integration: eris gate ci monotone leg must head-bind surface-widen receipts so file-artifact or earlier-commit widenings fail closed (including ratchet-only widenings) while head-bound surface-widen passes.
+  it("requires head-bound surface-widen receipts in gate ci monotone leg", async () => {
+    settings = ci({ check_profile_in_ci: "off" });
+    const frozen = (lines: number) => `${JSON.stringify({ baseline: { "src/big.ts": { lines } } })}\n`;
+    const { d, head, base } = shop(
+      (dir) => write(dir, "scripts/size.frozen.json", frozen(1200)),
+      (dir) => {
+        write(dir, "eris.yaml", "service: shop\nratchets:\n  - scripts/size.frozen.json\n");
+        write(dir, "scripts/size.frozen.json", frozen(1100));
+      },
+    );
+    const widenRow = "ratchet\tscripts/size.frozen.json#/baseline/src~1big.ts/lines\tvalue\twider\t1100 -> 1200\n";
+
+    // 1. File-artifact surface-widen fails closed as stale-head in CI monotone leg.
+    const widenFile = join(home, "widen.tsv");
+    writeFileSync(widenFile, widenRow);
+    put("ABC-1", {
+      ...bound("surface-widen", "", "ABC-1"),
+      authorized: "Pat asked: widen ratchet",
+      artifact: { _tag: "file", path: widenFile, sha256: sha256Hex(widenRow) },
+    });
+    const fileRes = await gateCi(d, event(head, base));
+    expect(fileRes.code).toBe(3);
+    expect(fileRes.out).toContain("@ci\tmonotone\tfail\n");
+    expect(fileRes.err).toContain("stale-head");
+
+    // 2. Head-bound surface-widen passes CI monotone leg.
+    write(d, "thoughts/widen.tsv", widenRow);
+    git(d, "add", "thoughts/widen.tsv");
+    git(d, "commit", "-q", "-m", "commit widen rows");
+    const widenHead = git(d, "rev-parse", "HEAD");
+    store = {};
+    put("ABC-1", {
+      ...bound("surface-widen", widenHead, "ABC-1"),
+      authorized: "Pat asked: widen ratchet",
+      artifact: { _tag: "git", repo: "acme/shop", ref: "feat", commit: widenHead, path: "thoughts/widen.tsv", sha256: sha256Hex(widenRow) },
+    });
+    const boundRes = await gateCi(d, event(widenHead, base));
+    expect(boundRes.code).toBe(0);
+    expect(boundRes.out).toContain("@ci\tmonotone\tpass\n");
+
+    // 3. A subsequent code commit invalidates the earlier surface-widen receipt in CI monotone leg.
+    write(d, "src/other.ts", "more code\n");
+    git(d, "add", "src/other.ts");
+    git(d, "commit", "-q", "-m", "code after widen");
+    const laterHead = git(d, "rev-parse", "HEAD");
+    const staleRes = await gateCi(d, event(laterHead, base));
+    expect(staleRes.code).toBe(3);
+    expect(staleRes.out).toContain("@ci\tmonotone\tfail\n");
+    expect(staleRes.err).toContain("stale-head");
   });
 });
 
@@ -554,6 +859,7 @@ describe("classifyMonotone", () => {
     ["severity_floor raised", edit("severity_floor: medium", "severity_floor: high"), "severity_floor", "wider"],
     ["a ledger added", edit("    severity_floor: medium\n", "    severity_floor: medium\n    ledger: ABC-9\n"), "ledger", "wider"],
     ["the registry deleted", null, "registry", "wider"],
+    ["an entrypoint linked", edit("    severity_floor: medium\n", "    severity_floor: medium\n    entrypoints: [srn:entrypoint:api/public]\n"), "entrypoints", "tighter"],
   ];
   for (const [name, head, field, want] of cases) {
     // admits: algorithmic: a dimension compared in the wrong direction lets a widening through unsigned; it spans two revisions of one YAML file, which no type or lint sees.
@@ -563,4 +869,28 @@ describe("classifyMonotone", () => {
       expect(rows.some((r) => r.verdict === "wider")).toBe(want === "wider");
     });
   }
+
+  // admits: algorithmic: a dropped door link frees the changes behind it from the surface's bar, so it must read wider; two revisions of one YAML file, which no type or lint sees.
+  it("an entrypoint unlinked: entrypoints reads wider", () => {
+    const linked = edit("    severity_floor: medium\n", "    severity_floor: medium\n    entrypoints: [srn:entrypoint:api/public]\n");
+    const rows: Dim[] = classifyMonotone(side(linked), side(BASE_YAML), []);
+    expect(rows.find((r) => r.field === "entrypoints")).toMatchObject({ verdict: "wider", detail: "removed srn:entrypoint:api/public" });
+  });
+
+  // admits: boundary-io: a malformed, repeated or doubly-owned door link must fail the registry decode, never read as linked to nothing.
+  it("refuses an entrypoint that is not a door id, repeats, or is linked by two surfaces", () => {
+    const reg = (a: string, b = "") => `surfaces:\n  a:\n    paths: [x/**]\n    entrypoints: [${a}]\n${b}`;
+    expect(validateSurfacesYaml(reg("srn:entrypoint:api/public")).ok).toBe(true);
+    expect(validateSurfacesYaml(reg("srn:door:api/public")).ok).toBe(true);
+    for (const bad of [
+      reg("srn:service:api"),
+      reg("srn:svc:api"),
+      reg("srn:entrypoint:api/public, srn:entrypoint:api/public"),
+      reg("srn:door:api/public, srn:door:api/public"),
+      reg("srn:entrypoint:api/public", "  b:\n    paths: [y/**]\n    entrypoints: [srn:entrypoint:api/public]\n"),
+      reg("srn:door:api/public", "  b:\n    paths: [y/**]\n    entrypoints: [srn:door:api/public]\n"),
+    ]) {
+      expect(validateSurfacesYaml(bad).ok).toBe(false);
+    }
+  });
 });

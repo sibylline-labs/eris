@@ -10,9 +10,13 @@ eris socrates export-review --project "<name>" --output json      # criteria rec
 eris socrates export-review --project "<name>" --out REVIEW.md --check   # CI: exit 1 when REVIEW.md is stale
 ```
 
-An entry is exported when it is under `## Current` and its `superseded-by:` is `-`. Its title, hash and
+An entry is exported when it sits under any `##` section but `## Superseded` and `## Open conflicts`, and its `superseded-by:` is `-`. Its title, hash and
 statement are exported; sources, scope and dates are not. A statement over 2000 characters is cut and
-says so; a block over 100000 characters leaves the later entries out and says how many.
+says so; a block over 100000 characters leaves the later entries out and says how many. When an
+enrolled project has no Load-Bearing Decisions doc in Linear yet (HTTP 404 `socrates_doc_not_found`),
+`export-review` warns (`socrates-doc-unavailable`) and exports Canon alone with
+`### Load-bearing decisions` set to `(none)`; a missing Canon doc or any other refusal still exits
+`1` (`socrates-refused`) and writes nothing.
 
 Only the lines between `<!-- socrates-review:begin -->` and `<!-- socrates-review:end -->` are
 rewritten. A file without them gets the block appended. Unpaired or repeated markers are refused.

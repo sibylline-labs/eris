@@ -90,7 +90,7 @@ export const directConfig = fn("BusDirect.config")(function* (env: Env) {
   const insecure = bearerOriginProblem(url, BUS_URL_ENV);
   if (insecure !== null) {
     return yield* ErisError.precondition("bus-direct-url-required", {
-      what: insecure.replace("the token is not sent", "the lease is not sent"),
+      what: insecure.replaceAll("the token", "the lease"),
       fix: `Set ${BUS_URL_ENV} to the gateway's https URL (http only for localhost, 127.0.0.1 or [::1]).`,
       docs: docs("bus-direct-url-required"),
     });

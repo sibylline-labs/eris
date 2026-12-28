@@ -45,9 +45,23 @@ describe("activeEntries", () => {
     expect(entries).toEqual([{ title: "Errors are problem+json", hash: HASH, statement: ["Every 4xx and 5xx body is RFC 7807.", "Amended: a 3xx carries no body."] }]);
   });
 
-  // admits: a renamed heading reads as zero rules and empties REVIEW.md; observed at the null the verb refuses on.
-  it("returns null for a doc with no Current section", () => {
-    expect(activeEntries("## Decisions\n\n* A\n")).toBeNull();
+  // admits: a Canon split into domain sections exports nothing when only `## Current` is read; observed at the entries returned.
+  it("reads every section in force, in document order, and none of Superseded or Open conflicts", () => {
+    const split = "## Authz\n\n* A\n  * Rule A.\n\n## Errors\n\n* B\n  * Rule B.\n\n## Open conflicts\n\n* C\n  * Contested.\n\n## Superseded\n\n* D\n  * Old.\n";
+    expect(activeEntries(split)!.map((e) => e.title)).toEqual(["A", "B"]);
+  });
+
+  // admits: a doc with nothing in force reads as zero rules and empties REVIEW.md; observed at the null the verb refuses on.
+  it("returns null for a doc with no section in force", () => {
+    expect(activeEntries("* A\n")).toBeNull();
+    expect(activeEntries("## Superseded\n\n* A\n  * Old.\n")).toBeNull();
+  });
+
+  // admits: a folds: line leaking into the exported statement; observed at the statement text.
+  it("keeps the folds field out of the statement", () => {
+    const [newId, oldId, issue] = [["ACME", "P7"], ["REG", "AUTH", "1"], ["ABC", "1"]].map((p) => p.join("-"));
+    const folded = activeEntries(`## Authz\n\n* \`${newId}\` Roles are derived\n  * Re-derive on sign-in.\n  * folds: \`${oldId}\`, with the amendments resolved on ${issue}\n`)!;
+    expect(folded[0]!.statement).toEqual(["Re-derive on sign-in."]);
   });
 });
 

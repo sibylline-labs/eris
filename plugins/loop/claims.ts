@@ -144,6 +144,25 @@ export function dropHeldClaim(ledger: Ledger, issue: string, claimId: string): v
   for (const dir of ledger.dirs) dropClaimIn(dir, issue, claimId);
 }
 
+/**
+ * Strip `rex` and `multiplexer` from the local claim record for `issue` while it is bound to
+ * `sessionId`. Used when a detachable runtime's Rex UI pane is closed (`close-ui`) or stays
+ * headless on `resume`, so Workbench's claim guard never treats the closed Rex block as a dead
+ * loop. A write failure only warns.
+ */
+export function clearClaimRex(ledger: Ledger, issue: string, sessionId: string, warn?: Warn): void {
+  const held = heldClaim(ledger, issue);
+  if (held === null || held.record.session_id !== sessionId) return;
+  if (held.record.rex === undefined && held.record.multiplexer === undefined) return;
+  const { rex: _rex, multiplexer: _mux, ...base } = held.record;
+  try {
+    writeClaimIn(ledger.dirs[0], base);
+    if (held.dir !== ledger.dirs[0]) dropClaimIn(held.dir, issue, held.record.claim_id);
+  } catch (e) {
+    warn?.(`eris loop: ${(e as Error).message}`);
+  }
+}
+
 export interface Reserved {
   readonly claimId: string;
   /** The org's live policy sha the claim reply carried, when it carried one. */

@@ -35,6 +35,7 @@ export { readEnv } from "../runtime/env";
 export {
   DEFAULT_YAKS_URL,
   addOrgLogin,
+  bearerUrlRefusal,
   isOrgId,
   readYaksFileConfig,
   readYaksFileConfigSync,
@@ -64,7 +65,7 @@ export {
   type YaksUrlSource,
 } from "../runtime/credentials";
 export { CliExit, flagLabel } from "./args";
-export { sanitizeDisplay } from "./output";
+export { sanitizeDisplay, shownWord } from "./output";
 /** The bounded pool a plugin fans work out through (`src/runtime/batch.ts` loads Hera on the first batch, so the completion path stays light). */
 export { resolveConcurrency, runPool } from "../runtime/batch";
 export type { RunResult } from "../runtime/process";

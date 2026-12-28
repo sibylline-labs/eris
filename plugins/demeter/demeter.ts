@@ -1,19 +1,17 @@
 /**
- * demeter.ts — `eris demeter <command>`: bind GitHub, manage templates and
- * triggers, dispatch, list and cancel cloud agent runs, and attach OpenCode to one.
+ * demeter.ts — `eris demeter <command>`: bind GitHub, manage templates,
+ * triggers and connectors (connectors.ts), dispatch, list, read and cancel cloud agent runs, and attach OpenCode to one.
  *
  * Exit status: 0 only when the server answered a 2xx that decodes; 2 `demeter-usage` (bad arguments,
  * nothing sent); 3 a refusal or failure, with empty stdout. `attach` returns OpenCode's own status
  * once it has started. No call is retried.
  */
 
-import { homedir } from "node:os";
 import * as Effect from "effect/Effect";
-import type * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import { ErisError, HeraCli, fn } from "@sibylline-labs/hera/cli";
 import { HeraSchema } from "@sibylline-labs/hera/schema";
-import { readEnv, sanitizeDisplay } from "../../src/cli/gateway";
+import { heraCtx, sanitizeDisplay } from "../../src/cli/gateway";
 import {
   DEMETER_ACTIONS_MAX,
   DEMETER_API_BODY_MAX_BYTES,
@@ -41,24 +39,17 @@ import {
   resolveLabels,
   type ResolvedLabel,
   demeterTriggerNotFound,
-  gatewayDemeter,
   liveOpencode,
-  type OpencodeLauncher,
 } from "./adapter";
-import { loginBearer } from "../../src/cli/gateway";
 import { parseSubjectPattern } from "eris/bus-contract";
-import { heraCtx } from "../../src/cli/gateway";
-import { loginLayer } from "../../src/cli/gateway";
+import { call, type DemeterDeps, IntText, layerOf, present, Repeated, Repo, rows, Text, Ulid, usageError } from "./call";
+import { runConnectors } from "./connectors";
+import { changeRow, type DryRun } from "./edit";
+import { LABEL_ID, updateTrigger, UpdateTriggerArgs } from "./trigger-edit";
 import { groupArgs, readVerbArgs, usageLine, type SubOf, type VerbPath } from "./verbs";
 import type { VerbContext } from "../../src/cli/gateway";
 
-export interface DemeterDeps {
-  /** A `DemeterAdapter` layer to run on instead of the `eris login` gateway (tests). */
-  readonly layer?: Layer.Layer<DemeterAdapter>;
-  readonly fetchImpl?: typeof globalThis.fetch;
-  readonly opencode?: OpencodeLauncher;
-  readonly cwd?: string;
-}
+export type { DemeterDeps } from "./call";
 
 const groupUsage = (group: string, intro: string, lines: ReadonlyArray<VerbPath>): string =>
   `Usage: eris ${group} <command>\n\n${intro}\n\nCommands:\n${lines.map((p) => `  ${usageLine(p)}`).join("\n")}\n`;
@@ -75,35 +66,25 @@ const usage = () =>
     "demeter templates refresh",
     "demeter triggers list",
     "demeter triggers create",
+    "demeter triggers update",
     "demeter triggers enable",
     "demeter triggers disable",
     "demeter triggers delete",
+    "demeter connectors list",
+    "demeter connectors get",
+    "demeter connectors create",
+    "demeter connectors update",
+    "demeter connectors rotate-secret",
+    "demeter connectors test",
+    "demeter connectors delete",
     "demeter run",
     "demeter runs",
+    "demeter get",
     "demeter cancel",
     "demeter attach",
   ]);
 
 // --- argument schemas ------------------------------------------------------------------
-
-const Text = (label: string, max: number) =>
-  Schema.String.check(Schema.makeFilter((s: string) => s.length > 0 && s.length <= max, { expected: `${label} of 1 to ${max} characters` }));
-
-/** A repeatable flag's values, bounded in count as the server bounds them. */
-const Repeated = <S extends Schema.Top>(item: S, flag: string, max: number) =>
-  Schema.Array(item).check(Schema.makeFilter((list: ReadonlyArray<unknown>) => list.length <= max, { expected: `${flag} at most ${max} times` }));
-
-const Repo = Schema.String.check(
-  Schema.makeFilter((s: string) => /^[a-z0-9][a-z0-9-]{0,38}\/[a-z0-9._-]{1,100}$/.test(s), { expected: "a repository as owner/repo" }),
-);
-const Ulid = Schema.String.check(Schema.makeFilter((s: string) => /^[0-7][0-9A-HJKMNP-TV-Z]{25}$/.test(s), { expected: "a ULID id" }));
-
-const IntText = (label: string, min: number, max: number) =>
-  Schema.String.check(
-    Schema.makeFilter((s: string) => /^[0-9]{1,15}$/.test(s) && Number(s) >= min && Number(s) <= max, {
-      expected: `${label} as an integer between ${min} and ${max}`,
-    }),
-  );
 
 const BudgetUsd = Schema.String.check(
   Schema.makeFilter((s: string) => /^[0-9]{1,3}(\.[0-9]{1,6})?$/.test(s) && Number(s) > 0 && Number(s) <= DEMETER_RUN_BUDGET_MAX_USD, {
@@ -113,66 +94,13 @@ const BudgetUsd = Schema.String.check(
 
 const lowered = (s: string | undefined): string | undefined => s?.toLowerCase();
 
-/** `raw` without its absent members: an optional key is left out, never set to `undefined`. */
-const present = (raw: Readonly<Record<string, unknown>>): Record<string, unknown> =>
-  Object.fromEntries(Object.entries(raw).filter(([, v]) => v !== undefined));
-
-const usageError = (what: string, path: VerbPath): ErisError =>
-  ErisError.usage("demeter-usage", { what, fix: `Run it as: ${usageLine(path)}`, docs: "docs/ERRORS.md#demeter-usage" });
-
-// --- the one verb shape ------------------------------------------------------------------
-
-function layerOf(ctx: VerbContext, deps: DemeterDeps): Layer.Layer<DemeterAdapter, ErisError> {
-  if (deps.layer !== undefined) return deps.layer;
-  return loginLayer(
-    ctx.env,
-    readEnv(ctx.env, "HOME") ?? homedir(),
-    (login) => gatewayDemeter({ baseUrl: login.url, auth: loginBearer(login.token), fetch: deps.fetchImpl }),
-    deps.cwd ?? process.cwd(),
-  );
-}
-
-/** Decode `raw` (a refusal sends nothing and reads no credential), send, then print the reply. */
-function call<A, R, Reply>(
-  ctx: VerbContext,
-  deps: DemeterDeps,
-  spec: {
-    readonly path: VerbPath;
-    readonly args: Schema.Codec<A, R>;
-    readonly raw: Readonly<Record<string, unknown>>;
-    readonly send: (api: DemeterAdapterShape, args: A) => Effect.Effect<Reply, ErisError>;
-    readonly text: (reply: Reply, note: (line: string) => void) => string;
-  },
-): Promise<number> {
-  const verb = HeraCli.verb({
-    name: `eris ${spec.path}`,
-    slug: "demeter-usage",
-    args: spec.args,
-    layer: layerOf(ctx, deps),
-    handler: (parsed, hctx) =>
-      fn("DemeterCli.call")(function* () {
-        const reply = yield* spec.send(yield* DemeterAdapter.current, parsed);
-        if (hctx.isJson) hctx.stdout(`${JSON.stringify(reply)}\n`);
-        else hctx.stdout(sanitizeLines(spec.text(reply, (line) => hctx.stderr(`${sanitizeDisplay(line)}\n`))));
-      })(),
-  });
-  return verb.run(present(spec.raw), heraCtx(ctx, deps.cwd));
-}
-
-/** Server strings reach the terminal with their control characters removed; tabs and newlines stay. */
-const sanitizeLines = (text: string): string =>
-  text
-    .split("\n")
-    .map((line) => line.split("\t").map(sanitizeDisplay).join("\t"))
-    .join("\n");
-
 // --- text renderings -----------------------------------------------------------------------
 
 const usd = (micro: number): string => `$${(micro / 1_000_000).toFixed(2)}`;
-const rows = (lines: ReadonlyArray<ReadonlyArray<string>>): string => lines.map((cells) => `${cells.join("\t")}\n`).join("");
 
 const runRow = (r: DemeterRun): string[] => [r.run_id, r.status, r.repo, `${usd(r.spent_micro_usd)}/${usd(r.budget_micro_usd)}`, r.error_code ?? "-"];
-const templateRow = (t: DemeterTemplate): string[] => [t.repo, t.status, t.step ?? "-", t.error_code ?? "-", t.template_id];
+const freshness = (stale: boolean | undefined): string => (stale === undefined ? "-" : stale ? "stale" : "fresh");
+const templateRow = (t: DemeterTemplate): string[] => [t.repo, t.status, t.step ?? "-", t.error_code ?? "-", t.template_id, t.eris_version ?? "-", t.base_image_digest ?? "-", freshness(t.stale)];
 const triggerRow = (t: DemeterTriggerRecord): string[] => [t.trigger_id, t.trigger.enabled ? "enabled" : "disabled", t.trigger.preset, t.trigger.repo, t.trigger.name];
 
 const githubText = (view: DemeterGithubView): string => {
@@ -302,8 +230,7 @@ async function runTemplates(sub: SubOf<"demeter templates">, rest: string[], ctx
 
 // --- triggers -------------------------------------------------------------------------------------
 
-/** A Linear label id as the trigger contract takes it: a lowercase UUID. */
-const LABEL_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const CREATE_CLEARABLE = ["labels-none", "actions"] as const;
 
 const CreateTriggerArgs = Schema.Struct({
   name: Schema.optionalKey(Text("--name", 80)),
@@ -323,6 +250,7 @@ const CreateTriggerArgs = Schema.Struct({
   ),
   actions: Repeated(Text("--action", 32), "--action", DEMETER_ACTIONS_MAX),
   cooldown: Schema.optionalKey(IntText("--cooldown-seconds", DEMETER_COOLDOWN_MIN_S, DEMETER_COOLDOWN_MAX_S)),
+  clear: Repeated(Schema.Literals(CREATE_CLEARABLE), "--clear", CREATE_CLEARABLE.length),
   disabled: Schema.Boolean,
 }).check(
   Schema.makeFilter((a) => a.projectSlug === undefined || (a.preset === "logfire-alert-triage" && a.subjects.length < DEMETER_SUBJECTS_MAX), {
@@ -336,16 +264,17 @@ const CreateTriggerArgs = Schema.Struct({
   }),
 );
 
-/** The labels a create asks for: each flag's values, else the preset's own. */
+/** The labels a create asks for: each flag's values, else none when cleared, else the preset's own. */
 function labelRefs(a: {
   readonly preset: keyof typeof PRESET_DEFAULTS;
   readonly labels: ReadonlyArray<string>;
   readonly labelsNone: ReadonlyArray<string>;
+  readonly clear: ReadonlyArray<string>;
 }): { readonly any: ReadonlyArray<string>; readonly none: ReadonlyArray<string> } {
   const preset = PRESET_DEFAULTS[a.preset];
   return {
     any: a.labels.length > 0 ? a.labels : preset.labels_any,
-    none: a.labelsNone.length > 0 ? a.labelsNone : preset.labels_none,
+    none: a.labelsNone.length > 0 ? a.labelsNone : a.clear.includes("labels-none") ? [] : preset.labels_none,
   };
 }
 
@@ -368,7 +297,7 @@ const createTrigger = (api: DemeterAdapterShape, p: typeof CreateTriggerArgs.Typ
       subjects: p.projectSlug === undefined ? p.subjects : [...p.subjects, `logfire:project:${p.projectSlug}`],
       labels_any: ids.any,
       ...(ids.none.length === 0 ? {} : { labels_none: ids.none }),
-      actions: p.actions.length > 0 ? p.actions : preset.actions,
+      actions: p.actions.length > 0 ? p.actions : p.clear.includes("actions") ? [] : preset.actions,
       cooldown_seconds: p.cooldown === undefined ? DEMETER_COOLDOWN_DEFAULT_S : Number(p.cooldown),
       enabled: !p.disabled,
     });
@@ -405,6 +334,7 @@ async function runTriggers(sub: SubOf<"demeter triggers">, rest: string[], ctx: 
           projectSlug: a.flags["--project-slug"],
           actions: a.flags["--action"],
           cooldown: a.flags["--cooldown-seconds"],
+          clear: a.flags["--clear"],
           disabled: a.flags["--disabled"],
         },
         send: (api, p) => Effect.provideService(createTrigger(api, p, resolved), DemeterAdapter, api),
@@ -412,6 +342,32 @@ async function runTriggers(sub: SubOf<"demeter triggers">, rest: string[], ctx: 
           for (const line of resolved) note(line);
           return rows([triggerRow(t)]);
         },
+      });
+    }
+    case "update": {
+      const a = readVerbArgs("demeter triggers update", rest, ctx);
+      if (a === null) return 0;
+      const f = a.flags;
+      return call(ctx, deps, {
+        path: "demeter triggers update",
+        args: UpdateTriggerArgs,
+        raw: {
+          id: a.pos[0],
+          name: f["--name"],
+          repo: lowered(f["--repo"]),
+          preset: f["--preset"],
+          eventTypes: f["--event-type"],
+          subjects: f["--subject"],
+          labels: f["--label"],
+          labelsNone: f["--labels-none"],
+          team: f["--team"],
+          actions: f["--action"],
+          cooldown: f["--cooldown-seconds"],
+          clear: f["--clear"],
+          dryRun: f["--dry-run"],
+        },
+        send: (api, p, note): Effect.Effect<DemeterTriggerRecord | DryRun, ErisError> => updateTrigger(api, p, note),
+        text: (reply) => rows("dry_run" in reply ? reply.changes.map(changeRow) : [triggerRow(reply)]),
       });
     }
     case "enable":
@@ -529,6 +485,27 @@ async function runList(args: string[], ctx: VerbContext, deps: DemeterDeps): Pro
   });
 }
 
+/** One field a line. The summary is the run's own words and may span lines, so it comes last. */
+const runText = (r: DemeterRun): string =>
+  rows([
+    ["run", r.run_id],
+    ["status", r.status],
+    ["repo", r.repo],
+    ["started by", r.member_id ?? "-"],
+    ["spent", `${usd(r.spent_micro_usd)}/${usd(r.budget_micro_usd)}`],
+    ["error", r.error_code ?? "-"],
+    ["pr", r.pr_url ?? "-"],
+    ["created", r.created_at],
+    ["updated", r.updated_at],
+    ["summary", r.summary ?? "-"],
+  ]);
+
+async function runGet(args: string[], ctx: VerbContext, deps: DemeterDeps): Promise<number> {
+  const a = readVerbArgs("demeter get", args, ctx);
+  if (a === null) return 0;
+  return call(ctx, deps, { path: "demeter get", args: Schema.Struct({ runId: Ulid }), raw: { runId: a.pos[0] }, send: (api, p) => api.getRun(p.runId), text: runText });
+}
+
 async function runCancel(args: string[], ctx: VerbContext, deps: DemeterDeps): Promise<number> {
   const a = readVerbArgs("demeter cancel", args, ctx);
   if (a === null) return 0;
@@ -574,7 +551,7 @@ async function runAttach(args: string[], ctx: VerbContext, deps: DemeterDeps): P
 
 // --- dispatch ----------------------------------------------------------------------------------------
 
-type NestedGroup = "demeter connect-github" | "demeter templates" | "demeter triggers";
+type NestedGroup = "demeter connect-github" | "demeter templates" | "demeter triggers" | "demeter connectors";
 
 const NESTED_VERBS: Readonly<Record<NestedGroup, ReadonlyArray<VerbPath>>> = {
   "demeter connect-github": [
@@ -585,7 +562,16 @@ const NESTED_VERBS: Readonly<Record<NestedGroup, ReadonlyArray<VerbPath>>> = {
     "demeter connect-github unbind",
   ],
   "demeter templates": ["demeter templates list", "demeter templates warm", "demeter templates refresh"],
-  "demeter triggers": ["demeter triggers list", "demeter triggers create", "demeter triggers enable", "demeter triggers disable", "demeter triggers delete"],
+  "demeter triggers": ["demeter triggers list", "demeter triggers create", "demeter triggers update", "demeter triggers enable", "demeter triggers disable", "demeter triggers delete"],
+  "demeter connectors": [
+    "demeter connectors list",
+    "demeter connectors get",
+    "demeter connectors create",
+    "demeter connectors update",
+    "demeter connectors rotate-secret",
+    "demeter connectors test",
+    "demeter connectors delete",
+  ],
 };
 
 function unknown(group: string, sub: string, ctx: VerbContext, help: string): number {
@@ -630,10 +616,16 @@ export async function runDemeter(args: string[], ctx: VerbContext, deps: Demeter
       const n = nested("demeter triggers", g.rest, ctx);
       return typeof n === "number" ? n : runTriggers(n.sub, n.rest, ctx, deps);
     }
+    case "connectors": {
+      const n = nested("demeter connectors", g.rest, ctx);
+      return typeof n === "number" ? n : runConnectors(n.sub, n.rest, ctx, deps);
+    }
     case "run":
       return runStart(g.rest, ctx, deps);
     case "runs":
       return runList(g.rest, ctx, deps);
+    case "get":
+      return runGet(g.rest, ctx, deps);
     case "cancel":
       return runCancel(g.rest, ctx, deps);
     case "attach":

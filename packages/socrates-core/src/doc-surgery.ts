@@ -42,8 +42,13 @@ export type Refusal =
 export type SurgeryOp =
   /** Insert a rendered entry at the top of `section` (null: the top of a sectionless doc). */
   | { op: "append_entry"; section: string | null; entryMd: string }
-  /** Move entry `targetId` from `## Current` to the top of `## Superseded` (optionally re-rendered), then append `newEntryMd` to Current. */
-  | { op: "supersede_entry"; targetId: string; newEntryMd: string; supersededEntryMd?: string }
+  /**
+   * Move entry `targetId` out of the active section that holds it to the top of `## Superseded`, re-rendered as
+   * `supersededEntryMd` when given, with its `superseded-by:` field set to `supersededBy` when given. `newEntryMd`,
+   * the entry that replaces it, goes to the top of `section` (the target's own section when omitted); without one the
+   * entry is retired, and an entry already under `## Superseded` is skipped.
+   */
+  | { op: "supersede_entry"; targetId: string; newEntryMd?: string; section?: string; supersededEntryMd?: string; supersededBy?: string }
   /** Replace the narrative under `section` (up to the next heading or `---`). */
   | { op: "replace_section"; section: string; bodyMd: string }
   /** Replace the one register-table row keyed `` `decisionId` ``. */
@@ -61,8 +66,12 @@ declare const verified: unique symbol;
 export type VerifiedBody = string & { readonly [verified]: true };
 
 declare const titled: unique symbol;
-/** A title that is one line of 1–80 characters with nothing Linear autolinks. Only `parseTitle` mints one. */
+/** An entry title that is one line of 1–80 characters with nothing Linear autolinks. Only `parseTitle` mints one. */
 export type Title = string & { readonly [titled]: true };
+
+declare const docTitled: unique symbol;
+/** A Linear document title that is one non-empty line of 1–500 characters. Only `parseDocTitle` mints one. */
+export type DocTitle = string & { readonly [docTitled]: true };
 
 export interface FetchedDoc {
   readonly id: string;
@@ -79,8 +88,8 @@ export interface DocParent {
 export interface LinearDocPort {
   fetch(docId: string): Promise<FetchedDoc | null>;
   write(docId: string, body: VerifiedBody): Promise<void>;
-  findByTitle(parent: DocParent, title: Title): Promise<FetchedDoc | null>;
-  create(parent: DocParent, title: Title, body: VerifiedBody): Promise<FetchedDoc>;
+  findByTitle(parent: DocParent, title: DocTitle | Title): Promise<FetchedDoc | null>;
+  create(parent: DocParent, title: DocTitle | Title, body: VerifiedBody): Promise<FetchedDoc>;
 }
 
 export interface OpReceipt {
@@ -126,12 +135,20 @@ const PLACEHOLDER_RE = /^\((?:no entries yet|none)\)$/;
 const H1_RE = /^#\s+\S/;
 const H2_RE = /^##\s+(.+?)\s*$/;
 const TOP_BULLET_RE = /^[-*+][ \t]/;
+/** Sections whose entries are not in force. */
+const INACTIVE_SECTION_RE = /^## (?:superseded|open conflicts)$/i;
+const SUPERSEDED_SECTION = "## Superseded";
+const SUPERSEDED_BY_RE = /^([ \t]+[-*+][ \t]+superseded-by:).*$/;
+const NESTED_BULLET_RE = /^([ \t]+[-*+][ \t]+)/;
 const ANCHOR_LINE_RE = /^\s*<a id="[^"]+"><\/a>\s*$/;
 // A register row: its first cell is a code-spanned ID, backticks possibly escaped.
 const ROW_KEY_RE = /^\|\s*\\?`([^`\\|]+)\\?`\s*\|/;
 
-/** The longest entry or doc title, counted on the bare title: an entry's readable-ID handle is not part of it. */
+/** The longest entry title, counted on the bare title: an entry's readable-ID handle is not part of it. */
 export const ENTRY_TITLE_MAX_LENGTH = 80;
+
+/** The longest Linear document title. Matches `SOCRATES_DOC_TITLE_MAX_LENGTH` in the socrates v1 contract. */
+export const DOC_TITLE_MAX_LENGTH = 500;
 
 /** Every character a renderer or a Linear body treats as a line end: a title or row that carries one is not one line. */
 export const LINE_BREAK = /[\r\n\u2028\u2029]/;
@@ -183,7 +200,7 @@ export function canonicalizeLinear(body: string): string {
 // ---------------------------------------------------------------------------
 // Titles
 
-/** Parse a doc or entry title. Linear autolinks a bare `name.tld`, after which the stored title never matches the sent one. */
+/** Parse an entry title. Linear autolinks a bare `name.tld`, after which the stored title never matches the sent one. */
 export function parseTitle(raw: string): { ok: true; title: Title } | Refused {
   const refuse = (reason: Extract<Refusal, { kind: "bad-title" }>["reason"]): Refused => ({ ok: false, refusal: { kind: "bad-title", reason, title: raw } });
   if (LINE_BREAK.test(raw)) return refuse("multi-line");
@@ -192,6 +209,16 @@ export function parseTitle(raw: string): { ok: true; title: Title } | Refused {
   if (title.length > ENTRY_TITLE_MAX_LENGTH) return refuse("too-long");
   if (AUTOLINKABLE_RE.test(title.replace(TITLE_LINK_SAFE_RE, " "))) return refuse("autolinkable");
   return { ok: true, title: title as Title };
+}
+
+/** Parse a Linear document title. Document titles are plain-text headings, not markdown, so they take no autolink check and use `DOC_TITLE_MAX_LENGTH`. */
+export function parseDocTitle(raw: string): { ok: true; title: DocTitle } | Refused {
+  const refuse = (reason: Extract<Refusal, { kind: "bad-title" }>["reason"]): Refused => ({ ok: false, refusal: { kind: "bad-title", reason, title: raw } });
+  if (LINE_BREAK.test(raw)) return refuse("multi-line");
+  const title = raw.trim();
+  if (title === "") return refuse("empty");
+  if (title.length > DOC_TITLE_MAX_LENGTH) return refuse("too-long");
+  return { ok: true, title: title as DocTitle };
 }
 
 /** An entry's top bullet line: the readable-ID handle in a code span, then the title. */
@@ -364,11 +391,72 @@ function insertTop(body: string, section: string | null, entryLines: string[]): 
   return { ok: true, body: [...lead, ...entryLines, ...rest, ...lines.slice(end)].join("\n") };
 }
 
-function findEntry(lines: string[], sec: Section, id: string, identity: EntryIdentity): { ok: true; block: Block } | Refused {
-  const hits = blocks(lines, sec.start, sec.end).filter((b) => identity.entryId(canonicalizeLinear(lines.slice(b.start, b.end).join("\n"))) === id);
-  if (hits.length === 0) return refuse({ kind: "entry-not-found", id });
-  if (hits.length > 1) return refuse({ kind: "ambiguous-entry", id, count: hits.length });
-  return { ok: true, block: hits[0]! };
+/** Every block named `id` in the sections `within` accepts, with the section that holds it. */
+function entryHits(lines: string[], id: string, identity: EntryIdentity, within: (section: Section) => boolean): { block: Block; section: Section }[] {
+  return sections(lines)
+    .filter(within)
+    .flatMap((section) =>
+      blocks(lines, section.start, section.end)
+        .filter((b) => identity.entryId(canonicalizeLinear(lines.slice(b.start, b.end).join("\n"))) === id)
+        .map((block) => ({ block, section })),
+    );
+}
+
+const isActive = (section: Section): boolean => !INACTIVE_SECTION_RE.test(section.name);
+
+/** An entry as a doc holds it: its block, the section it sits in, and whether it is in force there. */
+export interface HeldEntry {
+  readonly md: string;
+  readonly section: string;
+  readonly active: boolean;
+}
+
+/** The entry `id` names: the one in force, else the newest one under `## Superseded`, else null. An ID two active entries share is refused. */
+export function findEntry(body: string, id: string, identity: EntryIdentity): { ok: true; entry: HeldEntry | null } | Refused {
+  const lines = body.replace(/\r\n?/g, "\n").split("\n");
+  const held = ({ block, section }: { block: Block; section: Section }, active: boolean): HeldEntry => ({
+    md: lines.slice(block.start, block.end).join("\n"),
+    section: section.name,
+    active,
+  });
+  const active = entryHits(lines, id, identity, isActive);
+  if (active.length > 1) return refuse({ kind: "ambiguous-entry", id, count: active.length });
+  if (active.length === 1) return { ok: true, entry: held(active[0]!, true) };
+  const [parked] = entryHits(lines, id, identity, (s) => s.name === SUPERSEDED_SECTION);
+  return { ok: true, entry: parked === undefined ? null : held(parked, false) };
+}
+
+/** `entryLines` with `field` (`name: value`) as its last nested bullet, in the block's own bullet style. */
+function withField(entryLines: readonly string[], field: string): string[] {
+  const bullet = entryLines.map((l) => NESTED_BULLET_RE.exec(l)?.[1]).find((b) => b !== undefined) ?? "  - ";
+  return [...entryLines, `${bullet}${field}`];
+}
+
+/** `entryLines` with its `superseded-by:` field set to `by`, added when the block has none. */
+function withSupersededBy(entryLines: readonly string[], by: string): string[] {
+  const at = entryLines.findIndex((l) => SUPERSEDED_BY_RE.test(l));
+  if (at < 0) return withField(entryLines, `superseded-by: ${by}`);
+  return entryLines.map((l, i) => (i === at ? l.replace(SUPERSEDED_BY_RE, (_, name: string) => `${name} ${by}`) : l));
+}
+
+/**
+ * The copy of entry block `md` another doc takes: every field kept, in force again (`superseded-by: -`), and a
+ * `demoted-from:` field naming where it came from. `handleId` gives it a readable ID of the destination's, in place
+ * of any it had; without one it keeps its own. `from` is one line.
+ */
+export function demotedEntryMd(md: string, { from, handleId }: { readonly from: string; readonly handleId?: string }): string {
+  const lines = withSupersededBy(md.replace(/\n+$/, "").split("\n"), "-").map((line) => {
+    if (handleId === undefined || !TOP_BULLET_RE.test(line)) return line;
+    return `${line.slice(0, 2)}\`${handleId}\` ${line.slice(2).trimStart().replace(HANDLE_PREFIX_RE, "")}`;
+  });
+  return withField(lines, `demoted-from: ${from}`).join("\n");
+}
+
+/** The entry `md` that folds the entry `foldedMd`, known as `foldedId`, into one: a `folds:` field names it and each issue an amendment on it was resolved on. */
+export function foldedEntryMd(md: string, folded: { readonly id: string; readonly md: string }): string {
+  const resolvedOn = [...canonicalizeLinear(folded.md).matchAll(/^[ \t]+- Resolved on ([^:\n]+):/gm)].map((m) => m[1]!.trim());
+  const amendments = resolvedOn.length === 0 ? "" : `, with the amendments resolved on ${[...new Set(resolvedOn)].join(", ")}`;
+  return withField(md.replace(/\n+$/, "").split("\n"), `folds: \`${folded.id}\`${amendments}`).join("\n");
 }
 
 function replaceSection(body: string, section: string, bodyMd: string): Step {
@@ -427,17 +515,24 @@ export function applyOps(body: string, ops: readonly SurgeryOp[], identity: Entr
         break;
       }
       case "supersede_entry": {
-        const entry = checkEntry(op.newEntryMd, identity);
-        if (!entry.ok) return entry;
-        if (entryIds(cur, identity).includes(entry.id)) {
+        const entry = op.newEntryMd === undefined ? null : checkEntry(op.newEntryMd, identity);
+        if (entry !== null && !entry.ok) return entry;
+        if (entry !== null && entryIds(cur, identity).includes(entry.id)) {
           skipped.push({ op: op.op, id: entry.id, reason: "seen-already" });
           continue;
         }
+        if (op.supersededBy !== undefined && (op.supersededBy.trim() === "" || LINE_BREAK.test(op.supersededBy))) {
+          return refuse({ kind: "bad-entry", reason: "superseded-by is one non-empty line" });
+        }
+        const held = findEntry(cur, op.targetId, identity);
+        if (!held.ok) return held;
+        if (entry === null && held.entry !== null && !held.entry.active) {
+          skipped.push({ op: op.op, id: op.targetId, reason: "seen-already" });
+          continue;
+        }
         const lines = cur.split("\n");
-        const current = sections(lines).find((s) => s.name === "## Current");
-        if (!current) return refuse({ kind: "section-not-found", section: "## Current" });
-        const target = findEntry(lines, current, op.targetId, identity);
-        if (!target.ok) return target;
+        const [target] = entryHits(lines, op.targetId, identity, isActive);
+        if (target === undefined) return refuse({ kind: "entry-not-found", id: op.targetId });
         let moved = lines.slice(target.block.start, target.block.end);
         if (op.supersededEntryMd !== undefined) {
           const rerendered = checkEntry(op.supersededEntryMd, identity);
@@ -445,13 +540,16 @@ export function applyOps(body: string, ops: readonly SurgeryOp[], identity: Entr
           if (rerendered.id !== op.targetId) return refuse({ kind: "bad-entry", reason: `the re-rendered superseded entry is ${rerendered.id}, not ${op.targetId}` });
           moved = rerendered.lines;
         }
+        if (op.supersededBy !== undefined) moved = withSupersededBy(moved, op.supersededBy);
         let cut = target.block.end;
-        while (cut < current.end && lines[cut]!.trim() === "") cut++;
-        const without = [...lines.slice(0, target.block.start), ...lines.slice(cut)].join("\n");
-        const parked = insertTop(without, "## Superseded", moved);
+        while (cut < target.section.end && lines[cut]!.trim() === "") cut++;
+        // The last entry's blank line stays, so the next heading never follows a bullet directly.
+        const gap = cut === target.section.end && cut < lines.length ? [""] : [];
+        const without = [...lines.slice(0, target.block.start), ...gap, ...lines.slice(cut)].join("\n");
+        const parked = insertTop(without, SUPERSEDED_SECTION, moved);
         if (!parked.ok) return parked;
-        step = insertTop(parked.body, "## Current", entry.lines);
-        if (step.ok) applied.push({ op: op.op, id: entry.id });
+        step = entry === null ? parked : insertTop(parked.body, op.section ?? target.section.name, entry.lines);
+        if (step.ok) applied.push({ op: op.op, id: entry === null ? op.targetId : entry.id });
         break;
       }
       case "replace_section":
@@ -542,7 +640,7 @@ export async function writeDoc(port: LinearDocPort, docId: string, ops: readonly
  * lookup succeeded and found none. A lookup that fails refuses: read as "absent", a
  * transient error would mint a duplicate.
  */
-export async function ensureDoc(port: LinearDocPort, parent: DocParent, title: Title, initialBody: string): Promise<EnsureResult> {
+export async function ensureDoc(port: LinearDocPort, parent: DocParent, title: DocTitle | Title, initialBody: string): Promise<EnsureResult> {
   let existing: FetchedDoc | null;
   try {
     existing = await port.findByTitle(parent, title);

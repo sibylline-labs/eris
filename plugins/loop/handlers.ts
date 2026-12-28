@@ -5,7 +5,7 @@
  * stdout carries only the payload; every diagnostic goes to stderr. Exit status: 0 done; 1 the
  * runtime failed to start or stop, or a hand-back reached no target; 2 an operand refused before
  * anything was claimed or spawned; 3 a precondition (not signed in, the issue claimed by another
- * loop, the org's policy tree edited).
+ * loop, the org's policy tree edited, a tpm loop with open PRs).
  *
  * The handler parses with `loopRows(defaults)`, the rows the manifest composed for the same defaults,
  * so a flag a runtime declares is one the parser accepts. A build's `afterHandBack` runs once a
@@ -13,6 +13,7 @@
  */
 
 import { groupArgs, readArgs, renderFailureBlock, type VerbContext, type VerbHandler } from "../../src/cli/plugin";
+import { closeUiLoops } from "./close-ui";
 import { type LoopDeps, readStdin, runOf, treeOf } from "./deps";
 import { block, LoopFailure, stop, usage } from "./failure";
 import { HELP, launchHelp, USAGE } from "./help";
@@ -92,6 +93,24 @@ async function runOpen(
   return 0;
 }
 
+async function runCloseUi(ROWS: LoopRows, args: string[], ctx: VerbContext, defaults: LoopDefaults, deps: LoopDeps): Promise<number> {
+  const a = readArgs(ROWS, "loop close-ui", args, ctx, { help: HELP.closeUi });
+  if (a === null) return 0;
+  const res = await closeUiLoops(runOf(ctx, defaults, deps), { ref: a.pos[0], dryRun: a.flags["--dry-run"] });
+  printLines(ctx, res.lines);
+  if (res.failed > 0) {
+    stop(
+      block(
+        "loop-launch-failed",
+        `close-ui could not close ${res.failed} loop UI pane${res.failed === 1 ? "" : "s"}`,
+        "Read the WARN line(s) above, check that Rex is reachable ('rex whoami'), and re-run 'eris loop close-ui'.",
+        1,
+      ),
+    );
+  }
+  return 0;
+}
+
 /** The receipt lines, as text or as `{lines}`. */
 const printLines = (ctx: VerbContext, lines: ReadonlyArray<string>): void => void ctx.stdout.write(ctx.format === "json" ? `${JSON.stringify({ lines })}\n` : lines.map((l) => `${l}\n`).join(""));
 
@@ -105,7 +124,7 @@ async function runResume(ROWS: LoopRows, args: string[], ctx: VerbContext, defau
 async function runStop(ROWS: LoopRows, args: string[], ctx: VerbContext, defaults: LoopDefaults, deps: LoopDeps): Promise<number> {
   const a = readArgs(ROWS, "loop stop", args, ctx, { help: HELP.stop });
   if (a === null) return 0;
-  printLines(ctx, [await stopLoop(runOf(ctx, defaults, deps), a.pos[0])]);
+  printLines(ctx, [await stopLoop(runOf(ctx, defaults, deps), a.pos[0], { force: a.flags["--force"] })]);
   return 0;
 }
 
@@ -119,7 +138,7 @@ async function runStatus(ROWS: LoopRows, args: string[], ctx: VerbContext, defau
 async function runReap(ROWS: LoopRows, args: string[], ctx: VerbContext, defaults: LoopDefaults, deps: LoopDeps): Promise<number> {
   const a = readArgs(ROWS, "loop reap", args, ctx, { help: HELP.reap });
   if (a === null) return 0;
-  printLines(ctx, await reapLoops(runOf(ctx, defaults, deps), { dryRun: a.flags["--dry-run"], repos: a.flags["--repo"] }));
+  printLines(ctx, await reapLoops(runOf(ctx, defaults, deps), { dryRun: a.flags["--dry-run"], worktreesOnly: a.flags["--worktrees-only"], repos: a.flags["--repo"] }));
   return 0;
 }
 
@@ -173,6 +192,8 @@ export function loopHandler(defaults: LoopDefaults = {}, deps: LoopDeps = {}): V
           return await runOpen(ROWS, "open", g.rest, ctx, defaults, deps);
         case "attach":
           return await runOpen(ROWS, "attach", g.rest, ctx, defaults, deps);
+        case "close-ui":
+          return await runCloseUi(ROWS, g.rest, ctx, defaults, deps);
         case "resume":
           return await runResume(ROWS, g.rest, ctx, defaults, deps);
         case "stop":

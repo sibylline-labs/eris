@@ -33,6 +33,13 @@ export interface OpencodeLauncher {
 }
 
 // a child that owns the terminal, which Hera's piped Runner cannot run
+/**
+ * Attach to a run's session with its minted password.
+ *
+ * @pragma:calls
+ *   calls: srn:entrypoint:olympus-gateway/demeter-attach
+ *   gated_by: srn:service:olympus-demeter-proxy
+ */
 export const liveOpencode: OpencodeLauncher = {
   available: (env) => Bun.which("opencode", { PATH: env.PATH ?? "" }) !== null,
   run: (spec) => {

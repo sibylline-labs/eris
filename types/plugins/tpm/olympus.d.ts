@@ -31,7 +31,7 @@ export interface Gateway {
     readonly fetch?: typeof globalThis.fetch | undefined;
 }
 export type LegFailure = {
-    readonly kind: "unauthorized" | "unreachable" | "bad-reply" | "not-found" | "truncated";
+    readonly kind: "unauthorized" | "unreachable" | "bad-reply" | "not-found" | "truncated" | "invalid-url";
     readonly what: string;
 };
 export type Leg<A> = {
@@ -41,7 +41,13 @@ export type Leg<A> = {
     readonly ok: false;
     readonly failure: LegFailure;
 };
-/** The initiative `ref` (UUID, short key `I-28`, slug or Linear initiative URL) and every sub-initiative under it, breadth first, at most `PAGE_CEILINGS.initiatives` reads. */
+/**
+ * The initiative `ref` (UUID, short key `I-28`, slug or Linear initiative URL) and every sub-initiative under it, breadth first, at most `PAGE_CEILINGS.initiatives` reads.
+ *
+ * @pragma:calls
+ *   calls: srn:entrypoint:olympus-gateway/linear
+ *   gated_by: srn:contract:olympus/object/token
+ */
 export declare function readInitiatives(gw: Gateway, ref: string): Promise<Leg<TpmInitiative[]>>;
 /** How far back completed issues are read: `captureDays` before `nowMs`. */
 export interface IssueWindow {
@@ -61,4 +67,11 @@ export declare function projectMatcher(ref: string): ((p: {
 }) => boolean) | LegFailure;
 export declare function readLinearProject(gw: Gateway, ref: string, window: IssueWindow): Promise<Leg<LinearRead>>;
 export declare function readLinearInitiative(gw: Gateway, ref: string, window: IssueWindow): Promise<Leg<LinearRead>>;
+/**
+ * Read the Socrates settings and status.
+ *
+ * @pragma:calls
+ *   calls: srn:entrypoint:olympus-gateway/socrates
+ *   gated_by: srn:contract:olympus/object/token
+ */
 export declare function readSocrates(gw: Gateway): Promise<Leg<TpmSocrates>>;

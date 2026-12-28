@@ -200,7 +200,7 @@ describe("submitYak — redaction ordering and evidence normalization (no networ
     const result = await submitYak({
       ...BASE_PARAMS,
       body: secretBody,
-      url: "http://example.invalid",
+      url: "https://example.invalid",
       token: "t",
       fetchImpl: fetchImpl as unknown as typeof fetch,
     });
@@ -241,7 +241,7 @@ describe("submitYak — redaction ordering and evidence normalization (no networ
     await submitYak({
       ...BASE_PARAMS,
       body: secretBody,
-      url: "http://example.invalid",
+      url: "https://example.invalid",
       token: "t",
       fetchImpl: fetchImpl as unknown as typeof fetch,
     });
@@ -263,7 +263,7 @@ describe("submitYak — redaction ordering and evidence normalization (no networ
       ...BASE_PARAMS,
       body: secretBody,
       noRedact: true,
-      url: "http://example.invalid",
+      url: "https://example.invalid",
       token: "t",
       fetchImpl: fetchImpl as unknown as typeof fetch,
     });
@@ -288,7 +288,7 @@ describe("submitYak — redaction ordering and evidence normalization (no networ
     const result = await submitYak({
       ...BASE_PARAMS,
       body: "nothing sensitive here",
-      url: "http://example.invalid",
+      url: "https://example.invalid",
       token: "t",
       fetchImpl: fetchImpl as unknown as typeof fetch,
     });
@@ -306,13 +306,13 @@ describe("submitYak — redaction ordering and evidence normalization (no networ
     const withEmptyEvidence = await submitYak({
       ...BASE_PARAMS,
       evidence: "",
-      url: "http://example.invalid",
+      url: "https://example.invalid",
       token: "t",
       fetchImpl: fetchImpl as unknown as typeof fetch,
     });
     const withNoEvidence = await submitYak({
       ...BASE_PARAMS,
-      url: "http://example.invalid",
+      url: "https://example.invalid",
       token: "t",
       fetchImpl: fetchImpl as unknown as typeof fetch,
     });
@@ -334,7 +334,7 @@ describe("submitYak — redaction ordering and evidence normalization (no networ
     await submitYak({
       ...BASE_PARAMS,
       evidence: "",
-      url: "http://example.invalid",
+      url: "https://example.invalid",
       token: "t",
       fetchImpl: fetchImpl as unknown as typeof fetch,
     });
@@ -353,7 +353,7 @@ describe("submitYak — redaction ordering and evidence normalization (no networ
     await submitYak({
       ...BASE_PARAMS,
       evidence: "a real stack trace",
-      url: "http://example.invalid",
+      url: "https://example.invalid",
       token: "t",
       fetchImpl: fetchImpl as unknown as typeof fetch,
     });
@@ -371,7 +371,7 @@ describe("submitYak — --repro rides in provenance.repro.command", () => {
       return new Response(JSON.stringify(freshReceipt({ idempotency_key: sent.idempotency_key })), { status: 200 });
     });
 
-    await submitYak({ ...BASE_PARAMS, url: "http://example.invalid", token: "t", fetchImpl: fetchImpl as unknown as typeof fetch });
+    await submitYak({ ...BASE_PARAMS, url: "https://example.invalid", token: "t", fetchImpl: fetchImpl as unknown as typeof fetch });
 
     const sent = JSON.parse(sentBody);
     expect(sent.provenance).toBeUndefined();
@@ -389,7 +389,7 @@ describe("submitYak — --repro rides in provenance.repro.command", () => {
     await submitYak({
       ...BASE_PARAMS,
       repro: "",
-      url: "http://example.invalid",
+      url: "https://example.invalid",
       token: "t",
       fetchImpl: fetchImpl as unknown as typeof fetch,
     });
@@ -408,7 +408,7 @@ describe("submitYak — --repro rides in provenance.repro.command", () => {
     await submitYak({
       ...BASE_PARAMS,
       repro: "eris config check dev",
-      url: "http://example.invalid",
+      url: "https://example.invalid",
       token: "t",
       fetchImpl: fetchImpl as unknown as typeof fetch,
     });
@@ -430,7 +430,7 @@ describe("submitYak — --repro rides in provenance.repro.command", () => {
       ...BASE_PARAMS,
       repro: "make test",
       provenance: { device: { hostname: "dev-box" } },
-      url: "http://example.invalid",
+      url: "https://example.invalid",
       token: "t",
       fetchImpl: fetchImpl as unknown as typeof fetch,
     });
@@ -452,7 +452,7 @@ describe("submitYak — --repro rides in provenance.repro.command", () => {
     const result = await submitYak({
       ...BASE_PARAMS,
       repro: secretRepro,
-      url: "http://example.invalid",
+      url: "https://example.invalid",
       token: "t",
       fetchImpl: fetchImpl as unknown as typeof fetch,
     });
@@ -470,7 +470,7 @@ describe("submitYak — --repro rides in provenance.repro.command", () => {
     const withoutRepro = await submitYak({
       ...BASE_PARAMS,
       noRedact: true,
-      url: "http://example.invalid",
+      url: "https://example.invalid",
       token: "t",
       fetchImpl: mock(async (_url: string, init?: RequestInit) => {
         const sent = JSON.parse(String(init?.body));
@@ -481,7 +481,7 @@ describe("submitYak — --repro rides in provenance.repro.command", () => {
       ...BASE_PARAMS,
       repro: "a completely different repro command",
       noRedact: true,
-      url: "http://example.invalid",
+      url: "https://example.invalid",
       token: "t",
       fetchImpl: mock(async (_url: string, init?: RequestInit) => {
         const sent = JSON.parse(String(init?.body));
@@ -518,7 +518,7 @@ describe("submitYak — --repro rides in provenance.repro.command", () => {
       ...BASE_PARAMS,
       verb: "fatal",
       repro: secretRepro,
-      url: "http://example.invalid",
+      url: "https://example.invalid",
       token: "t",
       fetchImpl: fetchImpl as unknown as typeof fetch,
     });
@@ -545,7 +545,7 @@ describe("submitYak — local validation (never a truncation)", () => {
       ...BASE_PARAMS,
       body: tooLong,
       noRedact: true, // keep the length exact — no marker substitution
-      url: "http://example.invalid",
+      url: "https://example.invalid",
       token: "t",
       fetchImpl: fetchImpl as unknown as typeof fetch,
     });
@@ -569,7 +569,7 @@ describe("submitYak — local validation (never a truncation)", () => {
       ...BASE_PARAMS,
       repro: tooLong,
       noRedact: true, // keep the length exact — no marker substitution
-      url: "http://example.invalid",
+      url: "https://example.invalid",
       token: "t",
       fetchImpl: fetchImpl as unknown as typeof fetch,
     });
@@ -599,7 +599,7 @@ describe("submitYak — over-length device_id/execution_id and redaction-caused 
     const result = await submitYak({
       ...BASE_PARAMS,
       deviceId: tooLong,
-      url: "http://example.invalid",
+      url: "https://example.invalid",
       token: "t",
       fetchImpl: fetchImpl as unknown as typeof fetch,
     });
@@ -620,7 +620,7 @@ describe("submitYak — over-length device_id/execution_id and redaction-caused 
     const result = await submitYak({
       ...BASE_PARAMS,
       executionId: tooLong,
-      url: "http://example.invalid",
+      url: "https://example.invalid",
       token: "t",
       fetchImpl: fetchImpl as unknown as typeof fetch,
     });
@@ -650,7 +650,7 @@ describe("submitYak — over-length device_id/execution_id and redaction-caused 
     const result = await submitYak({
       ...BASE_PARAMS,
       summary: rawSummary,
-      url: "http://example.invalid",
+      url: "https://example.invalid",
       token: "t",
       fetchImpl: fetchImpl as unknown as typeof fetch,
     });
@@ -675,7 +675,7 @@ describe("submitYak — over-length device_id/execution_id and redaction-caused 
       ...BASE_PARAMS,
       summary: tooLong,
       noRedact: true, // no marker growth in play — the raw text alone is over
-      url: "http://example.invalid",
+      url: "https://example.invalid",
       token: "t",
       fetchImpl: fetchImpl as unknown as typeof fetch,
     });
@@ -694,7 +694,7 @@ describe("submitYak — over-length device_id/execution_id and redaction-caused 
     const result = await submitYak({
       ...BASE_PARAMS,
       repro: rawRepro,
-      url: "http://example.invalid",
+      url: "https://example.invalid",
       token: "t",
       fetchImpl: fetchImpl as unknown as typeof fetch,
     });
@@ -717,7 +717,7 @@ describe("submitYak — over-length device_id/execution_id and redaction-caused 
       ...BASE_PARAMS,
       repro: tooLong,
       noRedact: true,
-      url: "http://example.invalid",
+      url: "https://example.invalid",
       token: "t",
       fetchImpl: fetchImpl as unknown as typeof fetch,
     });
@@ -742,7 +742,7 @@ describe("submitYak — --repo rides in provenance.repo.target_repos", () => {
 
   it("omits provenance.repo.target_repos entirely when no --repo was given and no provenance was gathered", async () => {
     const { fetchImpl, getSentBody } = fetchStub();
-    await submitYak({ ...BASE_PARAMS, url: "http://example.invalid", token: "t", fetchImpl });
+    await submitYak({ ...BASE_PARAMS, url: "https://example.invalid", token: "t", fetchImpl });
     const sent = getSentBody();
     expect(sent.provenance).toBeUndefined();
     expect(sent.repo).toBeUndefined();
@@ -750,7 +750,7 @@ describe("submitYak — --repo rides in provenance.repo.target_repos", () => {
 
   it("a single explicit --repo lands at provenance.repo.target_repos as a one-element array, not a top-level field", async () => {
     const { fetchImpl, getSentBody } = fetchStub();
-    await submitYak({ ...BASE_PARAMS, repoHints: ["acme/widgets"], url: "http://example.invalid", token: "t", fetchImpl });
+    await submitYak({ ...BASE_PARAMS, repoHints: ["acme/widgets"], url: "https://example.invalid", token: "t", fetchImpl });
     const sent = getSentBody();
     expect(sent.provenance).toEqual({ repo: { target_repos: ["acme/widgets"] } });
     expect(sent.repo).toBeUndefined();
@@ -762,7 +762,7 @@ describe("submitYak — --repo rides in provenance.repo.target_repos", () => {
     await submitYak({
       ...BASE_PARAMS,
       repoHints: ["acme/widgets", "acme/gadgets"],
-      url: "http://example.invalid",
+      url: "https://example.invalid",
       token: "t",
       fetchImpl,
     });
@@ -774,7 +774,7 @@ describe("submitYak — --repo rides in provenance.repo.target_repos", () => {
     await submitYak({
       ...BASE_PARAMS,
       repoHints: ["acme/widgets", "acme/gadgets", "acme/widgets"],
-      url: "http://example.invalid",
+      url: "https://example.invalid",
       token: "t",
       fetchImpl,
     });
@@ -786,7 +786,7 @@ describe("submitYak — --repo rides in provenance.repo.target_repos", () => {
     await submitYak({
       ...BASE_PARAMS,
       repoHints: ["owner/repo", "acme/gadgets", "Owner/Repo", "OWNER/REPO"],
-      url: "http://example.invalid",
+      url: "https://example.invalid",
       token: "t",
       fetchImpl,
     });
@@ -799,7 +799,7 @@ describe("submitYak — --repo rides in provenance.repo.target_repos", () => {
       ...BASE_PARAMS,
       repoHints: ["acme/widgets"],
       provenance: { repo: { service: "widgets-api" } },
-      url: "http://example.invalid",
+      url: "https://example.invalid",
       token: "t",
       fetchImpl,
     });
@@ -812,7 +812,7 @@ describe("submitYak — --repo rides in provenance.repo.target_repos", () => {
       ...BASE_PARAMS,
       repoHints: ["acme/widgets"],
       provenance: { device: { hostname: "dev-box" } },
-      url: "http://example.invalid",
+      url: "https://example.invalid",
       token: "t",
       fetchImpl,
     });
@@ -827,7 +827,7 @@ describe("submitYak — --repo rides in provenance.repo.target_repos", () => {
     const result = await submitYak({
       ...BASE_PARAMS,
       repoHints: [secretHint],
-      url: "http://example.invalid",
+      url: "https://example.invalid",
       token: "t",
       fetchImpl,
     });
@@ -844,7 +844,7 @@ describe("submitYak — --repo rides in provenance.repo.target_repos", () => {
     const without = await submitYak({
       ...BASE_PARAMS,
       noRedact: true,
-      url: "http://example.invalid",
+      url: "https://example.invalid",
       token: "t",
       fetchImpl: fetchStub().fetchImpl,
     });
@@ -852,7 +852,7 @@ describe("submitYak — --repo rides in provenance.repo.target_repos", () => {
       ...BASE_PARAMS,
       repoHints: ["acme/widgets", "acme/gadgets"],
       noRedact: true,
-      url: "http://example.invalid",
+      url: "https://example.invalid",
       token: "t",
       fetchImpl: fetchStub().fetchImpl,
     });
@@ -865,7 +865,7 @@ describe("submitYak — --repo rides in provenance.repo.target_repos", () => {
     await submitYak({
       ...BASE_PARAMS,
       repoHints: ["  ", "acme/widgets", ""],
-      url: "http://example.invalid",
+      url: "https://example.invalid",
       token: "t",
       fetchImpl,
     });
@@ -874,7 +874,7 @@ describe("submitYak — --repo rides in provenance.repo.target_repos", () => {
 
   it("every --repo given resolving to blank -> no provenance.repo.target_repos field at all (never [])", async () => {
     const { fetchImpl, getSentBody } = fetchStub();
-    await submitYak({ ...BASE_PARAMS, repoHints: ["   "], url: "http://example.invalid", token: "t", fetchImpl });
+    await submitYak({ ...BASE_PARAMS, repoHints: ["   "], url: "https://example.invalid", token: "t", fetchImpl });
     const sent = getSentBody();
     expect(sent.provenance).toBeUndefined();
   });
@@ -887,7 +887,7 @@ describe("submitYak — --repo rides in provenance.repo.target_repos", () => {
       ...BASE_PARAMS,
       repoHints: [tooLong],
       noRedact: true,
-      url: "http://example.invalid",
+      url: "https://example.invalid",
       token: "t",
       fetchImpl: fetchImpl as unknown as typeof fetch,
     });
@@ -909,7 +909,7 @@ describe("submitYak — --repo rides in provenance.repo.target_repos", () => {
     const result = await submitYak({
       ...BASE_PARAMS,
       repoHints: [rawHint],
-      url: "http://example.invalid",
+      url: "https://example.invalid",
       token: "t",
       fetchImpl: fetchImpl as unknown as typeof fetch,
     });
@@ -929,7 +929,7 @@ describe("submitYak — --repo rides in provenance.repo.target_repos", () => {
     const result = await submitYak({
       ...BASE_PARAMS,
       repoHints: hints,
-      url: "http://example.invalid",
+      url: "https://example.invalid",
       token: "t",
       fetchImpl: fetchImpl as unknown as typeof fetch,
     });
@@ -945,7 +945,7 @@ describe("submitYak — --repo rides in provenance.repo.target_repos", () => {
   it("exactly the max number of --repo hints is accepted", async () => {
     const { fetchImpl, getSentBody } = fetchStub();
     const hints = Array.from({ length: YAK_REPO_HINTS_MAX_COUNT }, (_, i) => `acme/repo-${i}`);
-    const result = await submitYak({ ...BASE_PARAMS, repoHints: hints, url: "http://example.invalid", token: "t", fetchImpl });
+    const result = await submitYak({ ...BASE_PARAMS, repoHints: hints, url: "https://example.invalid", token: "t", fetchImpl });
     expect(result.status).toBe("delivered");
     expect(getSentBody().provenance.repo.target_repos).toHaveLength(YAK_REPO_HINTS_MAX_COUNT);
   });
@@ -957,7 +957,7 @@ describe("submitYak — --repo rides in provenance.repo.target_repos", () => {
     await submitYak({
       ...BASE_PARAMS,
       provenance: { git: { origin_url: "https://github.com/acme/widgets.git" } },
-      url: "http://example.invalid",
+      url: "https://example.invalid",
       token: "t",
       fetchImpl,
     });
@@ -969,7 +969,7 @@ describe("submitYak — --repo rides in provenance.repo.target_repos", () => {
     await submitYak({
       ...BASE_PARAMS,
       provenance: { git: { origin_url: "https://github.com/acme/widgets" } },
-      url: "http://example.invalid",
+      url: "https://example.invalid",
       token: "t",
       fetchImpl,
     });
@@ -981,7 +981,7 @@ describe("submitYak — --repo rides in provenance.repo.target_repos", () => {
     await submitYak({
       ...BASE_PARAMS,
       provenance: { git: { origin_url: "git@github.com:acme/widgets.git" } },
-      url: "http://example.invalid",
+      url: "https://example.invalid",
       token: "t",
       fetchImpl,
     });
@@ -993,7 +993,7 @@ describe("submitYak — --repo rides in provenance.repo.target_repos", () => {
     await submitYak({
       ...BASE_PARAMS,
       provenance: { git: { origin_url: "ssh://git@github.com/acme/widgets.git" } },
-      url: "http://example.invalid",
+      url: "https://example.invalid",
       token: "t",
       fetchImpl,
     });
@@ -1007,7 +1007,7 @@ describe("submitYak — --repo rides in provenance.repo.target_repos", () => {
     await submitYak({
       ...BASE_PARAMS,
       provenance: { git: { origin_url: "https://gitlab.example.com/group/subgroup/project.git" } },
-      url: "http://example.invalid",
+      url: "https://example.invalid",
       token: "t",
       fetchImpl,
     });
@@ -1019,7 +1019,7 @@ describe("submitYak — --repo rides in provenance.repo.target_repos", () => {
     await submitYak({
       ...BASE_PARAMS,
       provenance: { git: { origin_url: "git@gitlab.example.com:top/mid/sub/project.git" } },
-      url: "http://example.invalid",
+      url: "https://example.invalid",
       token: "t",
       fetchImpl,
     });
@@ -1031,7 +1031,7 @@ describe("submitYak — --repo rides in provenance.repo.target_repos", () => {
     await submitYak({
       ...BASE_PARAMS,
       provenance: { git: { origin_url: "/home/user/repos/myproject" } },
-      url: "http://example.invalid",
+      url: "https://example.invalid",
       token: "t",
       fetchImpl,
     });
@@ -1044,7 +1044,7 @@ describe("submitYak — --repo rides in provenance.repo.target_repos", () => {
     await submitYak({
       ...BASE_PARAMS,
       provenance: { git: { origin_url: "file:///home/user/repos/myproject" } },
-      url: "http://example.invalid",
+      url: "https://example.invalid",
       token: "t",
       fetchImpl,
     });
@@ -1057,7 +1057,7 @@ describe("submitYak — --repo rides in provenance.repo.target_repos", () => {
       await submitYak({
         ...BASE_PARAMS,
         provenance: { git: { origin_url: origin } },
-        url: "http://example.invalid",
+        url: "https://example.invalid",
         token: "t",
         fetchImpl,
       });
@@ -1070,7 +1070,7 @@ describe("submitYak — --repo rides in provenance.repo.target_repos", () => {
     await submitYak({
       ...BASE_PARAMS,
       provenance: { git: { origin_url: "C:\\Users\\foo\\repos\\myproject" } },
-      url: "http://example.invalid",
+      url: "https://example.invalid",
       token: "t",
       fetchImpl,
     });
@@ -1082,7 +1082,7 @@ describe("submitYak — --repo rides in provenance.repo.target_repos", () => {
     await submitYak({
       ...BASE_PARAMS,
       provenance: { git: { origin_url: "repos/myproject" } },
-      url: "http://example.invalid",
+      url: "https://example.invalid",
       token: "t",
       fetchImpl,
     });
@@ -1097,7 +1097,7 @@ describe("submitYak — --repo rides in provenance.repo.target_repos", () => {
     await submitYak({
       ...BASE_PARAMS,
       provenance: { git: { origin_url: "«redacted:conn-string»/acme/widgets.git" } },
-      url: "http://example.invalid",
+      url: "https://example.invalid",
       token: "t",
       fetchImpl,
     });
@@ -1113,7 +1113,7 @@ describe("submitYak — --repo rides in provenance.repo.target_repos", () => {
     await submitYak({
       ...BASE_PARAMS,
       provenance: { git: { origin_url: `https://github.com/acme/${hugeSegment}.git` } },
-      url: "http://example.invalid",
+      url: "https://example.invalid",
       token: "t",
       fetchImpl,
     });
@@ -1129,7 +1129,7 @@ describe("submitYak — --repo rides in provenance.repo.target_repos", () => {
     await submitYak({
       ...BASE_PARAMS,
       provenance: { git: { origin_url: `https://github.com/acme/${name}.git` } },
-      url: "http://example.invalid",
+      url: "https://example.invalid",
       token: "t",
       fetchImpl,
     });
@@ -1143,7 +1143,7 @@ describe("submitYak — --repo rides in provenance.repo.target_repos", () => {
     await submitYak({
       ...BASE_PARAMS,
       provenance: { repo: { service: "widgets-api" }, git: { origin_url: "https://github.com/acme/widgets.git" } },
-      url: "http://example.invalid",
+      url: "https://example.invalid",
       token: "t",
       fetchImpl,
     });
@@ -1155,7 +1155,7 @@ describe("submitYak — --repo rides in provenance.repo.target_repos", () => {
     await submitYak({
       ...BASE_PARAMS,
       provenance: { repo: { service: "widgets-api" } },
-      url: "http://example.invalid",
+      url: "https://example.invalid",
       token: "t",
       fetchImpl,
     });
@@ -1167,7 +1167,7 @@ describe("submitYak — --repo rides in provenance.repo.target_repos", () => {
     await submitYak({
       ...BASE_PARAMS,
       provenance: { git: { origin_url: "not-a-url" } },
-      url: "http://example.invalid",
+      url: "https://example.invalid",
       token: "t",
       fetchImpl,
     });
@@ -1181,7 +1181,7 @@ describe("submitYak — --repo rides in provenance.repo.target_repos", () => {
       ...BASE_PARAMS,
       repoHints: ["acme/gadgets"],
       provenance: { git: { origin_url: "https://github.com/acme/widgets.git" } },
-      url: "http://example.invalid",
+      url: "https://example.invalid",
       token: "t",
       fetchImpl,
     });
@@ -1482,7 +1482,7 @@ describe("submitYak — transport failure outcomes (real network conditions, no 
     const start = Date.now();
     const result = await submitYak({
       ...BASE_PARAMS,
-      url: "http://example.invalid",
+      url: "https://example.invalid",
       token: "t",
       timeoutMs: 100,
       fetchImpl: fetchImpl as unknown as typeof fetch,
@@ -1653,7 +1653,7 @@ describe("submitYak — the whole-body byte cap (YAK_REQUEST_MAX_BYTES) is check
     ...BASE_PARAMS,
     noRedact: true,
     provenance: { harness: { pad } },
-    url: "http://example.invalid",
+    url: "https://example.invalid",
     token: "t",
     fetchImpl,
   });
@@ -1701,6 +1701,28 @@ describe("submitYak — the whole-body byte cap (YAK_REQUEST_MAX_BYTES) is check
     expect(pad.length).toBeLessThan(YAK_REQUEST_MAX_BYTES);
     const result = await submitYak(padded(pad, fetchImpl));
     expect(result.status === "warn" && result.slug).toBe("yak-payload-too-large");
+    expect(bodies).toHaveLength(0);
+  });
+
+  // admits: boundary-io: direct submitYak callers bypassing resolveOrgBearer must still be blocked with login-url-refused before any HTTP request or bearer transmission.
+  it("refuses cleartext non-loopback and malformed URLs with login-url-refused before calling fetch", async () => {
+    /** When submitYak skips bearerOriginProblem, a direct caller with a plain http:// or malformed URL transmits the bearer in cleartext: observed on the SubmitResult slug and fetch call count. */
+    const { fetchImpl, bodies } = recordingFetch();
+    for (const badUrl of [
+      "http://example.invalid",
+      "http://10.0.0.1:8787",
+      "https://user:secret@example.invalid",
+      "https://example.invalid/?q=1",
+      "https://example.invalid/#frag",
+      "https://example.invalid/\n",
+    ]) {
+      const res = await submitYak({ ...BASE_PARAMS, url: badUrl, token: "t", fetchImpl });
+      expect(res.status, badUrl).toBe("warn");
+      if (res.status === "warn") {
+        expect(res.slug, badUrl).toBe("login-url-refused");
+        expect(res.reason, badUrl).not.toContain("secret");
+      }
+    }
     expect(bodies).toHaveLength(0);
   });
 });

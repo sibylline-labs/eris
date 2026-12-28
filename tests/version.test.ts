@@ -14,7 +14,7 @@ import { buildInChild } from "eris/sdk/testing";
 import { PLUGINS } from "../plugins";
 import { build, type BuildOptions } from "../src/build";
 import { main } from "../src/main";
-import { checkoutOnly, expectFailBlock, REPO, type Sandbox, sandbox } from "./helpers/blackbox";
+import { checkoutOnly, expectJsonFailure, REPO, type Sandbox, sandbox } from "./helpers/blackbox";
 
 setDefaultTimeout(120_000);
 
@@ -47,7 +47,7 @@ describe("eris --version from a checkout", () => {
     expect({ rc: near.rc, stdout: near.stdout }).toEqual({ rc: 1, stdout: "" });
     expect(near.stderr).toContain("ERROR Unknown command: --versions");
     const refused = await run(["--output", "json", "completion", "bash"]);
-    expect({ rc: refused.rc, stdout: refused.stdout }).toEqual({ rc: 1, stdout: "" });
+    expect({ rc: refused.rc, answer: JSON.parse(refused.stdout) }).toMatchObject({ rc: 1, answer: { error: { slug: "output-json-unsupported" } } });
     expect(refused.stderr).toContain("slug: output-json-unsupported");
     // PAIRED: the surfaces the refusal names include the new one.
     expect(refused.stderr).toContain("fix:   eris --version");
@@ -117,13 +117,14 @@ describe.skipIf(checkoutOnly("builds its own binaries from this checkout's sourc
     /** When the docs base is not baked in, a distribution's failure blocks link to this repository's headings, which do not describe its own slugs — observed at the second docs: line of the same refusal from two binaries. */
     const refusal = ["--output", "json", "completion", "bash"];
     const mine = await sb.run(refusal, { program: tagged });
-    expect({ status: mine.status, stdout: mine.stdout }).toEqual({ status: 1, stdout: "" });
+    expect(mine.status).toBe(1);
+    expect((JSON.parse(mine.stdout) as { error: { docs: string } }).error.docs).toBe("https://docs.example.com/eris/blob/main/docs/OUTPUT-CONTRACT.md#3-machine-surfaces");
     expect(mine.stderr).toContain("\nslug: output-json-unsupported\n");
     expect(mine.stderr.split("\n").filter((l) => l.startsWith("docs: "))).toHaveLength(2);
     expect(mine.stderr).toContain("\ndocs: https://docs.example.com/eris/blob/main/docs/OUTPUT-CONTRACT.md#3-machine-surfaces\n");
     expect(mine.stderr).not.toContain("github.com/sibylline-labs");
     const theirs = await sb.run(refusal, { program: plain });
-    expectFailBlock(theirs, "output-json-unsupported");
+    expectJsonFailure(theirs, "output-json-unsupported");
     expect(theirs.stderr).toContain("\ndocs: https://github.com/sibylline-labs/eris/blob/main/docs/OUTPUT-CONTRACT.md#3-machine-surfaces\n");
   });
 });

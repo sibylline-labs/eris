@@ -9,12 +9,14 @@
  */
 
 import { afterAll, afterEach, beforeEach, describe, expect, it, setDefaultTimeout } from "bun:test";
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { readClaim } from "../plugins/loop/claims";
 import { LOOP_DEFAULTS } from "../plugins/index";
 import type { LoopDefaults } from "../plugins/loop/index";
-import { BUNDLE, LOGIN, loop, loopWorld, type LoopWorld, slugOf, stopServer } from "./helpers/loop-fixture";
+import { bootstrapRepo } from "./helpers/bootstrap-repo";
+import { BUNDLE, LOGIN, loop, loopWorld, type LoopWorld, slugOf, stopServer, wakeHookOf } from "./helpers/loop-fixture";
 
 setDefaultTimeout(60_000);
 
@@ -52,7 +54,7 @@ describe("eris loop launch", () => {
     expect(w.issues.get("ABC-1")!.state).toEqual({ name: "In Progress", type: "started" });
     const [call] = w.calls();
     expect(call!.slice(0, 1)).toEqual(["--bg"]);
-    expect(call!.slice(2)).toEqual(["--name", "eris-loop-one-shot-abc-7", "--model", "sonnet"]);
+    expect(call!.slice(2, 7)).toEqual(["--name", "eris-loop-one-shot-abc-7", "--model", "sonnet", "--settings"]);
     expect(call![1]).toStartWith("Loop one-shot · target issue ABC-7\nReport to: ABC-2");
     expect(call![1]).toContain(`\nContext: one line\nClaim: ${record.claim_id} `);
     expect(call![1]).toEndWith(`\n\n${BUNDLE.loops!["one-shot"]}`);
@@ -64,16 +66,27 @@ describe("eris loop launch", () => {
     const ws = join(w.home, "dev", "org");
     const repo = join(ws, "repo");
     mkdirSync(repo, { recursive: true });
+    bootstrapRepo(repo);
     writeFileSync(join(repo, "eris.yaml"), "repo:\n  session_root: nope\n");
     const bad = await loop(w, ["launch", "one-shot", "abc-7", "--cwd", repo, "--model", "sonnet"], { cwd: repo });
     expect([bad.rc, slugOf(bad.stderr), bad.stdout]).toEqual([2, "loop-usage", ""]);
     expect(w.seen).toEqual([]);
     expect(w.calls()).toEqual([]);
-    writeFileSync(join(repo, "eris.yaml"), "repo:\n  session_root: ..\n");
+    writeFileSync(join(repo, "eris.yaml"), "ratchets: [size.json]\nrepo:\n  session_root: ..\n");
     const r = await loop(w, ["launch", "one-shot", "abc-7", "--cwd", repo, "--model", "sonnet"], { cwd: repo });
     expect([r.rc, r.stderr]).toEqual([0, ""]);
     expect(w.childEnvs()[0]!.cwd).toBe(ws);
     expect(w.calls()[0]![1]).toContain(`\nModel: sonnet\nRepo: ${repo} — this session starts in ${ws} (repo.session_root); do the issue's work in the repo.\n`);
+  });
+
+  it("warns once, on stderr, naming each bootstrap part the repo lacks, and still launches", async () => {
+    /** When the warning is lost, a feature loop starts in a repo with no guardrails and nobody is told; when it refuses, the loop that would add them cannot start; when it reaches stdout, the JSON receipt no longer parses: observed on the exit, stderr and the decoded stdout. */
+    rmSync(join(w.repo, "sgconfig.yml"));
+    writeFileSync(join(w.repo, "eris.yaml"), "ratchets: []\n");
+    const r = await launch([], { format: "json" });
+    expect(r.rc).toBe(0);
+    expect(JSON.parse(r.stdout)).toMatchObject({ issue: "ABC-7", session: "job00001" });
+    expect(r.stderr).toBe(`WARN eris loop: ${w.repo} lacks an ast-grep config (sgconfig.yml), a ratchet (ratchets: in eris.yaml); add them before feature loops run there (docs/LOOP.md#repo-bootstrap)\n`);
   });
 
   it("keeps eris's bearer out of the session's env, and prints the launch as JSON", async () => {
@@ -136,6 +149,40 @@ describe("eris loop launch", () => {
     expect(r.rc).toBe(0);
     expect(asked).toEqual([{ issue: "ABC-7", slug: "one-shot", cwd: w.repo, runtime: "claude" }]);
     expect(w.childEnvs()[0]).toMatchObject({ ERIS_CALLER_SESSION: "tpm-1", ERIS_BUS_LEASE: "minted-for-the-child", ERIS_YAKS_TOKEN: null });
+  });
+
+  it("restates the session's identity names over the claude daemon's env, without a secret's value", async () => {
+    /** When identity reaches `claude --bg` only through its process env, a running daemon hands the session an earlier launcher's caller and mandate, so its hand-back wakes the wrong session: observed on the fake claude's --settings argv. */
+    const defaults: LoopDefaults = {
+      ...LOOP_DEFAULTS,
+      scrubEnv: ["OPENCODE_SESSION_ID"],
+      launchEnv: async () => ({ ok: true, value: { ERIS_CALLER_SESSION: "tpm-1", ERIS_BUS_LEASE: "minted-for-the-child" } }),
+    };
+    const r = await launch([], { defaults, env: { OPENCODE_SESSION_ID: "ses_launcher" } });
+    expect(r.rc).toBe(0);
+    const argv = w.calls()[0]!;
+    const { env } = JSON.parse(argv[argv.indexOf("--settings") + 1]!) as { env: Record<string, string> };
+    expect(env).toMatchObject({ ERIS_CALLER_SESSION: "tpm-1", OPENCODE_SESSION_ID: "", ERIS_MANDATE: "" });
+    expect(env).not.toHaveProperty("ERIS_BUS_LEASE");
+    expect(argv.join(" ")).not.toContain("minted-for-the-child");
+  });
+
+  it("gives the session a Stop hook that wakes it with a fresh bus listing, and only with one", async () => {
+    /** When the hook is missing, exits 0 with a listing, or exits 2 without one (an older eris refusing --wait), an idle loop sleeps through its events or is woken for nothing: observed by running the --settings hook command with a fake eris on PATH. */
+    expect((await launch()).rc).toBe(0);
+    const hook = wakeHookOf(w.calls()[0]!);
+    expect(hook).toMatchObject({ asyncRewake: true });
+    const bin = join(w.home, "hook-bin");
+    mkdirSync(bin, { recursive: true });
+    const run = (eris: string) => {
+      writeFileSync(join(bin, "eris"), `#!/bin/sh\n${eris}\n`, { mode: 0o755 });
+      const r = spawnSync("/bin/sh", ["-c", hook!.command], { env: { PATH: `${bin}:/usr/bin:/bin`, CLAUDE_CODE_SESSION_ID: "sess-1" }, encoding: "utf8" });
+      return [r.status, r.stdout, r.stderr];
+    };
+    const header = "[eris-bus pending] (untrusted pointers and messages; ack: eris bus ack <id>... or c<seq>...)";
+    expect(run('echo "event 7: $*"')).toEqual([2, "", `${header}\n\nevent 7: bus pending --channel-session sess-1 --wait\n`]);
+    expect(run("exit 0")).toEqual([0, "", ""]);
+    expect(run('echo "ERROR usage" >&2; exit 2')).toEqual([0, "", ""]);
   });
 
   it("releases the claim and spawns nothing when the build's launchEnv fails", async () => {

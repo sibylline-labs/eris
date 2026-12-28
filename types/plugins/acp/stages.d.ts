@@ -29,11 +29,13 @@ export declare function planUpdate(stages: ReadonlyArray<Stage>, current: string
     entries: {
         content: string;
         priority: "medium";
-        status: "pending" | "completed" | "in_progress";
+        status: "pending" | "in_progress" | "completed";
     }[];
 };
 /** The worker's marker that finishes a reply without notifying anyone. */
 export declare const QUIET_MARKER = "<!-- linear:status:quiet -->";
+/** The worker's marker that finishes a reply without notifying anyone and keeps listening for what the session says next. */
+export declare const WAITING_MARKER = "<!-- linear:status:waiting -->";
 /** The longest door a line may name; the rest is cut. */
 export declare const DOOR_TEXT_MAX = 500;
 export interface Taken {

@@ -25,10 +25,10 @@ describe("the grammar", () => {
 
   it("an undeclared flag is refused, wherever it sits", () => {
     /** When the parser lets an undeclared flag through, `KEY=value --nosuchflag` writes the value and drops the flag at exit 0. */
-    expect(err(parseRow(row, ["dev", "--bogus"]))).toEqual({ kind: "unknown-flag", token: "--bogus" });
-    expect(err(parseRow(row, ["--bogus", "dev"]))).toEqual({ kind: "unknown-flag", token: "--bogus" });
-    expect(err(parseRow(row, ["-x"]))).toEqual({ kind: "unknown-flag", token: "-x" });
-    expect(err(parseRow(row, ["--bogus=1"]))).toEqual({ kind: "unknown-flag", token: "--bogus=1" });
+    expect(err(parseRow(row, ["dev", "--bogus"]))).toEqual({ kind: "unknown-flag", token: "--bogus", at: 1 });
+    expect(err(parseRow(row, ["--bogus", "dev"]))).toEqual({ kind: "unknown-flag", token: "--bogus", at: 0 });
+    expect(err(parseRow(row, ["-x"]))).toEqual({ kind: "unknown-flag", token: "-x", at: 0 });
+    expect(err(parseRow(row, ["--bogus=1"]))).toEqual({ kind: "unknown-flag", token: "--bogus=1", at: 0 });
   });
 
   it("a value flag reads the next word or its `=` form, and never swallows the next flag", () => {
@@ -56,13 +56,13 @@ describe("the grammar", () => {
 
   it("a word past the declared operands is refused; `-`, a negative number and anything after `--` are operands", () => {
     /** When an extra word is dropped, `widget list dev --bogus` lists dev at rc 0 and `note add <node> -- "-x"` refuses a statement it documents. */
-    expect(err(parseRow(row, ["dev", "n", "extra"]))).toEqual({ kind: "unexpected-arg", token: "extra" });
+    expect(err(parseRow(row, ["dev", "n", "extra"]))).toEqual({ kind: "unexpected-arg", token: "extra", at: 2 });
     const p = parseRow(row, ["dev", "--", "-5"]);
     expect(p.kind === "ok" ? p.pos : p).toEqual(["dev", "-5"]);
     const q = parseRow(row, ["--", "--yes", "-"]);
     expect(q.kind === "ok" ? q.pos : q).toEqual(["--yes", "-"]);
     expect(flag(q, "--yes")).toBe(false);
-    expect(err(parseRow(row, ["dev", "--", "a", "b"]))).toEqual({ kind: "unexpected-arg", token: "b" });
+    expect(err(parseRow(row, ["dev", "--", "a", "b"]))).toEqual({ kind: "unexpected-arg", token: "b", at: 3 });
     const rest = parseRow({ summary: "s", pos: ["env", "words..."] }, ["a", "b", "c"]);
     expect(rest.kind === "ok" ? rest.pos : rest).toEqual(["a", "b", "c"]);
   });
@@ -176,7 +176,7 @@ describe("the historic fixes, as cases over the rows they were found on", () => 
     };
     expect(from(["dev", "--from", "--yes", "seed.env"])).toEqual({ from: "seed.env", yes: true, pos: ["dev"] });
     expect(from(["dev", "--from", "-seed.env", "--yes"])).toEqual({ from: "-seed.env", yes: true, pos: ["dev"] });
-    expect(err(parseRow(rowAt("widget set"), ["dev", "--from", "--yes", "-x"]))).toEqual({ kind: "unknown-flag", token: "-x" });
+    expect(err(parseRow(rowAt("widget set"), ["dev", "--from", "--yes", "-x"]))).toEqual({ kind: "unknown-flag", token: "-x", at: 3 });
     expect(err(parseRow(rowAt("widget set"), ["dev", "--from", "--yes"]))).toEqual(expect.objectContaining({ kind: "missing-value", flag: "--from" }));
   });
 });
@@ -186,7 +186,7 @@ describe("the words", () => {
     /** When the refusal loses the usage or echoes a control character, the operator cannot see the shape, or a newline forges a failure-block line. */
     expect(usageLine("note ls", rowAt("note ls"))).toBe("eris note ls <node> [--edge <edge_id>] [--token-env NAME]");
     expect(argErrorText("note ls", { kind: "unknown-flag", token: "--x\u0007\nslug: y" }, "/h", rowAt("note ls"))).toBe(
-      "ERROR Unknown flag '--x\\nslug: y' (usage: eris note ls <node> [--edge <edge_id>] [--token-env NAME])\n",
+      "ERROR Unknown flag '<12 characters, not shown: may be a secret>' (usage: eris note ls <node> [--edge <edge_id>] [--token-env NAME])\n",
     );
     expect(argErrorText("note add", { kind: "unexpected-arg", token: "word" }, "/h", rowAt("note add"))).toBe(
       `ERROR Unexpected arg 'word' — quote the statement (usage: eris note add <node> "<statement>" [--edge <edge_id>] [--scope <scope>] [--token-env NAME])\n`,

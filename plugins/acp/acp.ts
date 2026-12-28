@@ -20,8 +20,8 @@ import * as Schema from "effect/Schema";
 import { ErisError, fn, HeraCli } from "@sibylline-labs/hera/cli";
 import { ACP_ROLES, type AcpRole, gatesEndpoint, ROUTING_RUNTIMES } from "eris/gates-contract";
 import { bindRows, heraCtx, nodeRunner, openDuplex, readEnv, repoRoot, resolveOrgBearer, sanitizeDisplay, VERSION, type VerbContext, type VerbHandler, withoutBearers } from "../../src/cli/gateway";
-import { type ContextInput, loadContext, loadDoctrine, signedIn } from "./context";
-import { type Door, recordSignoff } from "./doors";
+import { type ContextInput, loadContext, loadDoctrine, resolveLogin } from "./context";
+import { type Door, headShaOf, recordSignoff, signHostsForGateway } from "./doors";
 import plugin, { type AcpDefaults } from "./index";
 import { runProxy } from "./proxy";
 import { reviewScope } from "./pull-request";
@@ -55,11 +55,14 @@ const Args = Schema.Struct({
   runtime: Schema.optionalKey(Schema.Literals(ROUTING_RUNTIMES)),
 });
 
-/** The runtime the doctrine routes `role` to, for the directory the agent started in; none when it does not read. */
-const routedRuntime = fn("Acp.routedRuntime")(function* (input: ContextInput, role: AcpRole) {
+/** The runtime the doctrine routes `role` to, for the directory the agent started in; warns and returns undefined when it does not read. */
+const routedRuntime = fn("Acp.routedRuntime")(function* (input: ContextInput, role: AcpRole, warn: (line: string) => void) {
   const root = (yield* repoRoot(input.git, input.cwd)) ?? input.cwd;
   const read = yield* Effect.result(loadDoctrine(input, root));
-  if (Result.isFailure(read)) return undefined;
+  if (Result.isFailure(read)) {
+    warn(`could not read doctrine for runtime routing (${read.failure.slug}); falling back to default runtime`);
+    return undefined;
+  }
   const routing = read.success.policy?.routing;
   return routing?.roles?.[role]?.runtime ?? routing?.runtime;
 });
@@ -91,11 +94,11 @@ const session = fn("Acp.session")(function* (a: typeof Args.Type, ctx: VerbConte
   const doctrineFlag = a.doctrine === undefined ? undefined : resolve(cwd, a.doctrine);
   const input = { ctx, defaults, git, home, doctrineFlag };
   if (doctrineFlag !== undefined) yield* loadDoctrine({ ...input, cwd }, cwd);
-  const runtime = yield* findRuntime(ctx.env, a.runtime ?? (yield* routedRuntime({ ...input, cwd }, a.role)));
+  const runtime = yield* findRuntime(ctx.env, a.runtime ?? (yield* routedRuntime({ ...input, cwd }, a.role, (line) => note("WARN", line))));
   const known = a.role === "tpm" && defaults.checkouts !== undefined ? yield* Effect.promise(() => defaults.checkouts!(ctx.env)) : [];
   const trace = a.trace === undefined ? () => {} : yield* openTrace(resolve(cwd, a.trace));
-  const login = yield* signedIn(ctx.env, home, cwd);
-  if (!login) note("INFO", "standalone: nobody is signed in to eris, so no gate receipts are recorded ('eris login' turns them on)");
+  const login = yield* resolveLogin(ctx.env, home, cwd);
+  if (!login.signedIn) note("INFO", "standalone: nobody is signed in to eris, so no gate receipts are recorded ('eris login' turns them on)");
   const child = yield* openDuplex(runtime.argv, { cwd, env: { ...withoutBearers(ctx.env), ...runtime.env }, graceMs: CLOSE_GRACE_MS }).pipe(
     Effect.mapError((e) =>
       ErisError.precondition("acp-runtime-missing", {
@@ -114,9 +117,11 @@ const session = fn("Acp.session")(function* (a: typeof Args.Type, ctx: VerbConte
     toHost: (line) => void ctx.stdout.write(line),
     runtime: child,
     context: (dir, issue) => loadContext({ ...input, cwd: dir, issue }),
-    signedIn: login,
+    signedIn: login.signedIn,
+    signUrlHosts: signHostsForGateway(login.gatewayUrl),
     workspace: (dir) => workspaceOf(git, dir, known),
-    recordDoor: (door: Door, dir: string) => recordSignoff({ door, cwd: dir, git, env: ctx.env }),
+    snapshotHead: (dir: string) => headShaOf(git, dir),
+    recordDoor: (door: Door, dir: string, expectedHead?: string | null) => recordSignoff({ door, cwd: dir, git, env: ctx.env, expectedHead }),
     reviewer: {
       scope: (dir, ref, c) => reviewScope({ runner: nodeRunner, env: ctx.env, git, cwd: dir }, ref, c),
       tree: (dir) => treeState({ git, cwd: dir }),
@@ -130,7 +135,7 @@ const session = fn("Acp.session")(function* (a: typeof Args.Type, ctx: VerbConte
       env: ctx.env,
       runner: nodeRunner,
       now: () => Date.now(),
-      ...(login
+      ...(login.signedIn
         ? {
             started: async (issue: string) => {
               const bearer = await resolveOrgBearer({ home, env: { ...ctx.env }, cwd });

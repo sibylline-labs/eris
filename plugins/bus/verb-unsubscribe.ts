@@ -22,7 +22,7 @@ import { heraCtx } from "../../src/cli/gateway";
 const HELP = `Usage: ${usageLine("bus unsubscribe")}
 
 Remove a machine's subscriber row from your org's bus hub and close its open
-sockets. Use it to clear a stale machine ('eris bus status' and Dash list them).
+sockets. Use it to clear a stale machine ('eris bus machines' lists them).
 It calls the hub with your 'eris login': no daemon or session is needed.
 
 Operand and flags:
@@ -82,6 +82,13 @@ export function unsubscribeRefusal(err: HttpFailure): ErisError {
   });
 }
 
+/**
+ * Remove a machine's subscriber row.
+ *
+ * @pragma:calls
+ *   calls: srn:entrypoint:olympus-gateway/bus
+ *   gated_by: srn:contract:olympus/object/token
+ */
 export async function runBusUnsubscribe(args: string[], ctx: VerbContext): Promise<number> {
   const a = readVerbArgs("bus unsubscribe", args, ctx, { help: HELP });
   if (a === null) return 0;

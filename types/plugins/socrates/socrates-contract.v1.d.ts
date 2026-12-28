@@ -55,7 +55,10 @@ export declare const keyed: <S extends Schema.Top>(value: S) => Schema.$Record<S
 export declare const nonBlank: (max: number) => Schema.String;
 export declare const oneLine: (max: number) => Schema.String;
 export declare const Url: Schema.String;
-export declare const Version: Schema.Literal<"1.0.0">;
+/** The version a team Canon write sends, so a server that predates team Canons refuses it instead of storing it as the org Canon. */
+export declare const SOCRATES_TEAM_CANON_VERSION: "1.1.0";
+/** A request or reply carries either version; only a team Canon write sends the newer one. */
+export declare const Version: Schema.Literals<readonly ["1.0.0", "1.1.0"]>;
 export declare const SocratesEvidenceKind: Schema.Literals<readonly ["code", "doc", "session_utterance"]>;
 export declare const SocratesCandidateState: Schema.Literals<readonly ["pending", "filed", "needs_input", "resolved", "rejected"]>;
 export declare const SocratesEvidenceContent: Schema.String;
@@ -179,7 +182,7 @@ export type SocratesUnfit = typeof SocratesUnfit.Type;
  * `unfit`: the stamp of a candidate the rubric cannot express; `classification` and `unfit` are exclusive.
  */
 export declare const SocratesSubmitRequest: Schema.Struct<{
-    readonly schema_version: Schema.Literal<"1.0.0">;
+    readonly schema_version: Schema.Literals<readonly ["1.0.0", "1.1.0"]>;
     readonly candidate: Schema.Struct<{
         readonly kind: Schema.Literals<readonly ["decision", "practice", "prd", "conflict"]>;
         readonly title: Schema.String;
@@ -244,7 +247,7 @@ export declare const SocratesSubmitReceipt: Schema.Struct<{
     }>>;
     readonly held_until: Schema.optional<Schema.String>;
     readonly held_reason: Schema.optional<Schema.Literal<"verbosity_cap">>;
-    readonly contract_version: Schema.Literal<"1.0.0">;
+    readonly contract_version: Schema.Literals<readonly ["1.0.0", "1.1.0"]>;
 }>;
 export type SocratesSubmitReceipt = typeof SocratesSubmitReceipt.Type;
 export declare const HalLink: Schema.Struct<{
@@ -297,7 +300,7 @@ export declare const SocratesSubmitResponse: Schema.Union<readonly [Schema.Struc
     }>>;
     readonly held_until: Schema.optional<Schema.String>;
     readonly held_reason: Schema.optional<Schema.Literal<"verbosity_cap">>;
-    readonly contract_version: Schema.Literal<"1.0.0">;
+    readonly contract_version: Schema.Literals<readonly ["1.0.0", "1.1.0"]>;
 }>, Schema.Struct<{
     readonly type: Schema.String;
     readonly title: Schema.String;

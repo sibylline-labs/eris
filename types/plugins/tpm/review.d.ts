@@ -7,6 +7,7 @@
  *   review-policy-visibility-mismatch   a public repo routed to `linear-review` alone
  *   review-criteria-gap                 with `--review-criteria`: a private repo under `linear-review` / `both` with no
  *                                       enabled workspace criterion naming it (or only disabled ones)
+ *   repo-bootstrap-incomplete           a repo, whatever its mechanism, lacking a part of the bootstrap loops rely on
  *
  * Invariant: a public repo is never asked for workspace criteria (Linear's review agent does not read it),
  * and a repo with no hosted origin is never matched against criteria.

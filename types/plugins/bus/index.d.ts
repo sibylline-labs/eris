@@ -8,7 +8,7 @@
 declare const _default: import("../../src/sdk").ErisPlugin<{
     readonly bus: {
         readonly impl: "ts";
-        readonly summary: "The machine's event bus: run the hub client, subscribe or unwatch a session's subjects, ack an event, list a session's pending events, bind or register a session on the channel, pause or resume a session that moves between machines, print recent hub events, mint a sandbox lease, send a channel message, list the live channel sessions, show the daemon, serve a Claude Code channel";
+        readonly summary: "The machine's event bus: run the hub client, subscribe or unwatch a session's subjects, ack an event, list a session's pending events, bind or register a session on the channel, pause or resume a session that moves between machines, list the hub's machines and recent events, mint a sandbox lease, send a channel message, list the live channel sessions, show the daemon, serve a Claude Code channel";
     };
     readonly "bus run": {
         readonly summary: "Run the machine's bus daemon (one per bus directory; exit 0 when one already runs)";
@@ -20,8 +20,12 @@ declare const _default: import("../../src/sdk").ErisPlugin<{
             readonly name: "--replace";
             readonly takesValue: false;
             readonly summary: string;
+        }, {
+            readonly name: "--new-machine-id";
+            readonly takesValue: false;
+            readonly summary: string;
         }];
-        readonly usage: "[--detach] [--replace]";
+        readonly usage: "[--detach] [--replace] [--new-machine-id]";
     };
     readonly "bus status": {
         readonly summary: "Show the running bus daemon: pid, version, uptime, hub connection, sessions and patterns";
@@ -30,7 +34,7 @@ declare const _default: import("../../src/sdk").ErisPlugin<{
         readonly usage: "";
     };
     readonly "bus subscribe": {
-        readonly summary: "Subscribe the calling session to subjects or globs (gh:, linear:issue:*, linear:document:*, logfire:alert:*, logfire:project:<slug>, executor:app:<slug>, executor:event:<app>.<event>, executor:*, demeter:run:<ulid>, demeter:template:<ulid>, demeter:*, gates:policy:<slug>, ci:run:<id>), with negative (!) subjects and filters (--where, --exclude, --preset tpm); prints <pid><TAB><term> per term";
+        readonly summary: "Subscribe the calling session to subjects or globs (gh:, linear:issue:*, linear:document:*, logfire:alert:*, logfire:project:<slug>, executor:app:<slug>, executor:event:<app>.<event>, executor:*, demeter:run:<ulid>, demeter:template:<ulid>, demeter:*, gates:policy:<slug>, ci:run:<id>), with negative (!) subjects and filters (--where, --exclude, --preset tpm|tpm-intake); prints <pid><TAB><term> per term";
         readonly flags: readonly [{
             readonly valueName?: string | undefined;
             readonly name: "--session";
@@ -43,6 +47,10 @@ declare const _default: import("../../src/sdk").ErisPlugin<{
             readonly summary: string;
         }, {
             readonly name: "--from-now";
+            readonly takesValue: false;
+            readonly summary: string;
+        }, {
+            readonly name: "--backlog";
             readonly takesValue: false;
             readonly summary: string;
         }, {
@@ -77,7 +85,7 @@ declare const _default: import("../../src/sdk").ErisPlugin<{
             readonly summary: string;
         }];
         readonly pos: readonly ["pattern?", "more..."];
-        readonly usage: "<subject|glob|!subject>... [--preset tpm] [--where <field=v,...>]... [--exclude <field=v,...>]... [--type <t,...>]... [--exclude-type <t,...>]... [--from-now] [--session <pid>] [--session-key <key>]";
+        readonly usage: "<subject|glob|!subject>... [--preset tpm|tpm-intake] [--where <clause>]... [--exclude <clause>]... [--type <t,...>]... [--exclude-type <t,...>]... [--from-now | --backlog] [--session <pid>] [--session-key <key>]";
     };
     readonly "bus unwatch": {
         readonly summary: "Remove subscribed patterns (or all with --all) from a session; prints <pid><TAB><pattern> per removed pattern";
@@ -124,8 +132,12 @@ declare const _default: import("../../src/sdk").ErisPlugin<{
             readonly name: "--wakes";
             readonly takesValue: false;
             readonly summary: string;
+        }, {
+            readonly name: "--wait";
+            readonly takesValue: false;
+            readonly summary: string;
         }];
-        readonly usage: "[--session <pid>] [--session-key <key>] [--channel-session <id> [--new | --wakes]]";
+        readonly usage: "[--session <pid>] [--session-key <key>] [--channel-session <id> [--new | --wakes | --wait]]";
     };
     readonly "bus bind": {
         readonly summary: "Bind a runtime session to the org's channel through the daemon (attached on the hub until 24 h after its last bind; a parked Claude Code session is woken); prints the session id";
@@ -261,6 +273,23 @@ declare const _default: import("../../src/sdk").ErisPlugin<{
         readonly pos: readonly ["pattern?"];
         readonly usage: "[<subject|glob>] [--since <seq|duration>] [--limit <n>] [--type <t>] [--action <a>]";
     };
+    readonly "bus machines": {
+        readonly summary: "List the machines subscribed to the org's bus hub (an org admin sees every member's); prints <machine><TAB><connected|offline><TAB><lag><TAB><last seen><TAB><member>";
+        readonly json: true;
+        readonly flags: readonly [];
+        readonly usage: "";
+    };
+    readonly "bus recent": {
+        readonly summary: "List the newest events on the org's bus, newest first; prints <seq><TAB><stored at><TAB><type><TAB><subject>";
+        readonly json: true;
+        readonly flags: readonly [{
+            readonly valueName?: string | undefined;
+            readonly name: "--limit";
+            readonly takesValue: true;
+            readonly summary: string;
+        }];
+        readonly usage: "[--limit <n>]";
+    };
     readonly "bus unsubscribe": {
         readonly summary: "Remove a machine's subscriber row from the hub and close its sockets; prints <machine><TAB>removed|not_found<TAB><closed>";
         readonly json: true;
@@ -298,6 +327,12 @@ declare const _default: import("../../src/sdk").ErisPlugin<{
             readonly summary: string;
         }];
         readonly usage: "--subscribe <patterns> [--publish <patterns>] [--caller <session>] [--ttl <seconds>]";
+    };
+    readonly "bus lease revoke": {
+        readonly summary: "End a sandbox lease before it expires (its issuer or an org admin); prints <lease id><TAB><sockets closed>";
+        readonly json: true;
+        readonly pos: readonly ["lease-id?"];
+        readonly usage: "<lease id>";
     };
     readonly "bus send": {
         readonly summary: "Publish one channel message as the operator to a session, agent, issue, repo or lane; prints <c_seq><TAB><delivered>";

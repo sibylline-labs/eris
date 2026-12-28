@@ -48,8 +48,10 @@ length) shorter than the real secret, so the match ends mid-secret.
 in plaintext. That is worse than no redaction because the output looks handled. The
 bound is an input property the author does not control: the evidence field runs to
 20,000 chars, and issuers lengthen secrets. Widening is right only where the issuer's
-length is not fixed: `sib_` secrets are exactly 43 characters, so `SIB_TOKEN_RE` pins 43
-and leaves anything glued on to the later passes (S1).
+length is not fixed: the secrets in `ERIS_CREDENTIALS` are exactly 43 characters, so each pattern pins 43
+and leaves anything glued on to the later passes (S1). Lifting a bound in place trades S2
+for S1, because the longer match swallows a name glued to the secret. A pattern therefore keeps its bound,
+and what lies past it is redacted as well as everything the later passes find in it (`redact.ts`, "LONG RUNS").
 
 **Concrete fingerprint:** `«redacted:assignment»` directly followed by the rest of a
 secret. A later pass that would have consumed that tail can hide it again by declining the run
@@ -59,9 +61,17 @@ because it starts with a marker (S3): `Authorization: Bearer «redacted:sk-key»
 
 **Check mode:** deterministic. `no plaintext run of the secret survives, even at 10,000 chars`,
 and `fully consumes a long JSON-quoted value` assert that no
-slice of the secret survives past the old bound. Its counterweight is
+slice of the secret survives past the old bound. `is longer than its pattern's bound` holds every bounded
+pattern to it, so a new one adds its row there, and
+`a name is glued to a long credential` pins the S1 side. The counterweight is
 `does not swallow the closing brace or a following key`: widening a capture must not eat
-the next JSON key. `runs on past an earlier class's marker` (auth-header and assignment) and
+the next JSON key. A narrower value is safe only when what it leaves cannot be secret:
+`assignment` leaves the backtick that closes a code span, with closing punctuation, and
+`redacts a backtick that does not close such a span` and
+`redacts a value with a placeholder and anything else` pin the limits of that and of the
+`<placeholder>` rule. `auth-header` and `conn-string` leave less: they take the whole run, and only
+the backtick is written back, once the kept text is settled.
+`redacts a backtick that may belong to the credential` pins when it is not. `runs on past an earlier class's marker` (auth-header and assignment) and
 `is an earlier class's marker, alone or with a tail` (conn-string) assert that a later pass
 still consumes a tail left after a marker.
 
@@ -71,7 +81,8 @@ still consumes a tail left after a marker.
 value, typically a quoted value under a governed name such as `"api_key": "«redacted:sk-key»"`.
 The fix is a guard in a pass that takes an arbitrary run as its value. A pass may decline
 only where declining leaves nothing but the marker and text that cannot be secret.
-`assignment` declines a value that is exactly one marker, bare or alone in quotes.
+`assignment` declines a value that is exactly one marker, bare or alone in quotes, up to
+the backtick that closes its code span.
 `auth-header` declines an exact marker after a known scheme word. `conn-string` never
 declines: its scheme and host runs take whatever is pasted against them. A guard that
 declines any value that merely starts with a marker reintroduces S2, because whatever
@@ -86,12 +97,16 @@ and `redact()` stops being idempotent, so redacting already-redacted text change
 
 **Concrete fingerprint:** a secret redacted as the generic `assignment` instead of its own
 class (`"api_key": "«redacted:sk-key»"` comes back as `«redacted:assignment»`), or a second
-`redact()` call that reports a nonzero total.
+`redact()` call that reports a nonzero total. The mirror case is a marker that completes a match
+for a class that already ran: in `scheme://u:token=a/b,c@db` the slash stops `conn-string` until
+`assignment` replaces `a/b`. `redact()` repeats its passes until a round finds nothing, so a new
+pass cannot reopen this.
 
 **Typical severity:** Medium. Low when only the summary line is affected.
 
 **Check mode:** deterministic. `the marker itself is never re-matched` (every class's
-marker, in each position a guard covers), `redacting twice equals redacting once`, and
+marker, in each position a guard covers), `redacting twice equals redacting once`,
+`only an assignment's marker completes`, and
 `not re-redacted and reclassified as 'assignment'` pin the decline. The S2 tests named
 `runs on past an earlier class's marker`, `is an earlier class's marker, alone or with a tail`
 and `runs straight into another assignment` pin its limits.

@@ -55,7 +55,7 @@ installed eris-socrates -> ~/.agents/skills/eris-socrates
 `state` is `installed`, `updated` or `unchanged`; a link's `state` is `linked`, `replaced` or
 `unchanged`. `links` is empty when `~/.claude` does not exist. Exit `0`.
 
-Failures, each the slugged block with nothing on stdout and exit `1`:
+Failures, each the slugged block with no payload on stdout and exit `1`:
 [`skills-unknown`](ERRORS.md#skills-unknown), [`skills-target-occupied`](ERRORS.md#skills-target-occupied),
 [`skills-install-failed`](ERRORS.md#skills-install-failed).
 
@@ -135,7 +135,7 @@ The order is fixed: every `kind-*` finding first, then the contract findings, ea
 ```
 
 Exit `1` when there is any finding, in either rendering; `0` when there is none. A `<dir>` that does
-not exist or is not a directory is refused with nothing on stdout, exit `1`
+not exist or is not a directory is refused with no payload on stdout, exit `1`
 ([`skills-lint-unreadable`](ERRORS.md#skills-lint-unreadable)).
 
 The same check is in the SDK, for a repository that runs it in-process: `lintSkills(dir)` returns

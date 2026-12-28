@@ -156,6 +156,7 @@ export declare const DoctrinePolicy: Schema.Struct<{
         readonly stale_wip_days: Schema.optionalKey<Schema.Number>;
         readonly capture_days: Schema.optionalKey<Schema.Number>;
         readonly exempt_labels: Schema.optionalKey<Schema.$Array<Schema.String>>;
+        readonly child_stall_minutes: Schema.optionalKey<Schema.Number>;
     }>>;
 }>;
 export type DoctrinePolicy = typeof DoctrinePolicy.Type;

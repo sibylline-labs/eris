@@ -1,7 +1,7 @@
 /**
  * local.ts — the standalone read adapter: what this machine can say without an eris login. Each repo
- * in scope (its origin, visibility, review rules, REVIEW.md and the review mechanism doctrine routes it
- * to), its open PRs through `gh`, and the local Workbench session records.
+ * in scope (its origin, visibility, review rules, REVIEW.md, missing bootstrap parts and the review
+ * mechanism doctrine routes it to), its open PRs through `gh`, and the local Workbench session records.
  *
  * Invariants:
  *  - reads only: git and gh are run with read verbs (`remote get-url`, `repo view`, `pr list`), each
@@ -14,8 +14,9 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import * as Effect from "effect/Effect";
 import { type ReviewMechanism, resolveReviewMechanism } from "eris/gates-contract";
-import { type Runner, readWorkbenchSessions, remoteSlug, runErisVerb, withoutBearers } from "../../src/cli/gateway";
+import { missingBootstrap, type Runner, readWorkbenchSessions, remoteSlug, runErisVerb, withoutBearers } from "../../src/cli/gateway";
 import { TPM_LIMITS, type TpmPullRequest, type TpmRepo, type TpmSession, type TpmSkippedLeg } from "./contract";
 
 const DEADLINE_MS = 30_000;
@@ -26,6 +27,8 @@ export interface LocalDeps {
   readonly home: string;
   /** Whether `eris socrates export-review --check` may run (it reads the signed-in org's Canon). */
   readonly signedIn: boolean;
+  /** The audited project's name, forwarded as `--project` so an org with several Socrates projects still checks. */
+  readonly socratesProject?: string;
 }
 
 export interface LocalRead {
@@ -59,8 +62,11 @@ async function visibilityOf(deps: LocalDeps, origin: string): Promise<TpmRepo["v
 
 async function reviewMdInSync(deps: LocalDeps, path: string): Promise<boolean | null> {
   if (!deps.signedIn) return null;
-  const r = await runErisVerb(["socrates", "export-review", "--out", join(path, "REVIEW.md"), "--check"], { env: { ...deps.env }, timeoutMs: DEADLINE_MS, cwd: path });
-  return r.kind === "ok" ? true : r.kind === "exit" && r.code === 1 ? false : null;
+  const r = await runErisVerb(["socrates", "export-review", ...(deps.socratesProject !== undefined ? ["--project", deps.socratesProject] : []), "--out", join(path, "REVIEW.md"), "--check"], { env: { ...deps.env }, timeoutMs: DEADLINE_MS, cwd: path });
+  if (r.kind === "ok") return true;
+  // Exit 1 also carries `socrates-refused` (several enrolled projects, no --project): that is a check
+  // that did not run, never drift.
+  return r.kind === "exit" && r.code === 1 && /^slug: socrates-export-drifted$/m.test(text(r.stderr)) ? false : null;
 }
 
 const PR_FIELDS = "number,url,createdAt,isDraft,mergeable,labels";
@@ -89,6 +95,7 @@ export async function readLocal(deps: LocalDeps, paths: readonly string[], polic
   const prs: TpmPullRequest[] = [];
   const skipped: TpmSkippedLeg[] = [];
   let ghFailed = false;
+  let reviewMdUnchecked = false;
   const mechanism: ReviewMechanism = resolveReviewMechanism({ policy, door: "two-way" }).mechanism;
   for (const path of paths.slice(0, TPM_LIMITS.repos)) {
     const url = await run(deps, ["git", "-C", path, "remote", "get-url", "origin"]);
@@ -105,6 +112,8 @@ export async function readLocal(deps: LocalDeps, paths: readonly string[], polic
       }
     }
     const reviewMd = existsSync(join(path, "REVIEW.md"));
+    const inSync = reviewMd ? await reviewMdInSync(deps, path) : null;
+    if (reviewMd && deps.signedIn && inSync === null) reviewMdUnchecked = true;
     repos.push({
       path,
       origin,
@@ -112,10 +121,12 @@ export async function readLocal(deps: LocalDeps, paths: readonly string[], polic
       review_mechanism: mechanism,
       gitattributes_review: hasReviewRule(path),
       review_md: reviewMd,
-      review_md_in_sync: reviewMd ? await reviewMdInSync(deps, path) : null,
+      review_md_in_sync: inSync,
+      bootstrap_missing: await Effect.runPromise(missingBootstrap(path)),
     });
   }
   if (ghFailed) skipped.push({ leg: "github", reason: "gh is missing, signed out or refused a read: visibility and open PRs were not read" });
+  if (reviewMdUnchecked) skipped.push({ leg: "socrates", reason: "`eris socrates export-review --check` could not run (an org with several Socrates projects needs --project): REVIEW.md drift was not checked" });
   const sessions = readWorkbenchSessions(deps.home, nowMs)
     .slice(0, TPM_LIMITS.sessions)
     .flatMap((s) => {

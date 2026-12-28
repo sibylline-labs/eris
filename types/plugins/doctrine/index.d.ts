@@ -87,12 +87,31 @@ export declare function doctrinePlugin(defaults?: DoctrineDefaultsSource): impor
     readonly "doctrine push": {
         readonly summary: "Save the org's edited policy tree as its hosted policy (PUT /v1/gates/policy); an unedited tree saves nothing";
         readonly json: true;
+        readonly flags: readonly [{
+            readonly name: "--no-wait";
+            readonly takesValue: false;
+            readonly summary: "Do not open or wait for a passkey approval request on a widening refusal";
+        }, {
+            readonly name: "--no-open";
+            readonly takesValue: false;
+            readonly summary: "Print the passkey approval link without opening a browser";
+        }];
+        readonly usage: "[--no-wait] [--no-open]";
     };
     readonly "doctrine settings": {
         readonly summary: "Show the org's Gates settings, or set one (skills repo, staleness, ci.*, spend cap; an org admin's)";
         readonly json: true;
+        readonly flags: readonly [{
+            readonly name: "--no-wait";
+            readonly takesValue: false;
+            readonly summary: "Do not open or wait for a passkey approval request on a widening refusal";
+        }, {
+            readonly name: "--no-open";
+            readonly takesValue: false;
+            readonly summary: "Print the passkey approval link without opening a browser";
+        }];
         readonly pos: readonly ["action?", "key?", "value?"];
-        readonly usage: "[show | set <key> <value>]";
+        readonly usage: "[show | set <key> <value>] [--no-wait] [--no-open]";
         readonly complete: readonly [readonly ["show", "set"]];
     };
     readonly "doctrine history": {
@@ -206,12 +225,31 @@ declare const _default: import("../../src/sdk").ErisPlugin<{
     readonly "doctrine push": {
         readonly summary: "Save the org's edited policy tree as its hosted policy (PUT /v1/gates/policy); an unedited tree saves nothing";
         readonly json: true;
+        readonly flags: readonly [{
+            readonly name: "--no-wait";
+            readonly takesValue: false;
+            readonly summary: "Do not open or wait for a passkey approval request on a widening refusal";
+        }, {
+            readonly name: "--no-open";
+            readonly takesValue: false;
+            readonly summary: "Print the passkey approval link without opening a browser";
+        }];
+        readonly usage: "[--no-wait] [--no-open]";
     };
     readonly "doctrine settings": {
         readonly summary: "Show the org's Gates settings, or set one (skills repo, staleness, ci.*, spend cap; an org admin's)";
         readonly json: true;
+        readonly flags: readonly [{
+            readonly name: "--no-wait";
+            readonly takesValue: false;
+            readonly summary: "Do not open or wait for a passkey approval request on a widening refusal";
+        }, {
+            readonly name: "--no-open";
+            readonly takesValue: false;
+            readonly summary: "Print the passkey approval link without opening a browser";
+        }];
         readonly pos: readonly ["action?", "key?", "value?"];
-        readonly usage: "[show | set <key> <value>]";
+        readonly usage: "[show | set <key> <value>] [--no-wait] [--no-open]";
         readonly complete: readonly [readonly ["show", "set"]];
     };
     readonly "doctrine history": {

@@ -2,8 +2,9 @@
  * Merge door and review dispatch parity for `plugins/gate/unlock.ts`, `burden.ts`, `floor.ts`,
  * `check.ts`, and `ladder.ts`: the review bar on a registered (tier-1) surface applies only to a
  * one-way merge. A clean two-way merge reads `not-needed`; a one-way merge missing
- * `adversarial-review` prints the `@dispatch` row that launches it; a governance diff, a locked
- * surface, or `signoff.two-way: human` keeps it human-signed whatever the door.
+ * `adversarial-review` prints the `@dispatch` row that launches it; a non-tighter governance diff,
+ * a locked surface, or `signoff.two-way: human` keeps it human-signed whatever the door, while a
+ * strictly-tighter governance diff does not force human sign-off on its own.
  *
  * Driven over a loopback `Bun.serve` gateway and real git repos under `.scratch/`.
  */
@@ -12,13 +13,15 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, setDefaultTimeou
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { gzipSync } from "node:zlib";
-import { gatesEndpoint, readDoctrine, RUNGS, sha256Hex } from "eris/gates-contract";
+import { gatesEndpoint, readDoctrine, RUNGS, sha256Hex, validateSurfacesYaml } from "eris/gates-contract";
 import { owedBy, targetChanges } from "../plugins/gate/burden";
 import { GateFailure } from "../plugins/gate/failure";
 import { gateHandler, type GateDeps } from "../plugins/gate/gate";
-import { liveGit, memoReads } from "../plugins/gate/git";
+import type { ChangeDoor, ChangeImpact, ChangeImpactRequest } from "../plugins/gate/index";
+import { changedPaths, commitBoundToHead, liveGit, memoReads, mergeBase } from "../plugins/gate/git";
 import { DEFAULT_RUNGS, doorRung } from "../plugins/gate/ladder";
-import { checkUnlock, oneWayDoorLine, reviewDispatch } from "../plugins/gate/unlock";
+import { changedBetween, isStrictlyTighterGovernance } from "../plugins/gate/monotone";
+import { checkUnlock, oneWayDoorLine, reviewDispatch, unlockBar } from "../plugins/gate/unlock";
 import { CliExit } from "../src/cli/ts-verb";
 
 import { freshReviews, REVIEW_SKILLS, reviewed } from "./helpers/reviewed";
@@ -187,7 +190,7 @@ function fileReceipt(gate: string, issue = ISSUE, over: Record<string, unknown> 
 const defineFuture = (commit: string, evidence: string[], extra: Record<string, unknown> = {}) =>
   bound("define-future", commit, ISSUE, { evidence: evidence.map(line), user_impact: "U1", ...extra });
 
-const scoped = (u: "U0" | "U1" | "U2" | "U3") => fileReceipt("understand-scope", ISSUE, { user_impact: u });
+const scoped = (u: "U0" | "U1" | "U2" | "U3", commit: string) => bound("understand-scope", commit, ISSUE, { user_impact: u });
 
 const deltaReceipt = (edges: { add?: unknown[]; remove?: unknown[]; change?: unknown[] }, extra: Record<string, unknown> = {}) => {
   const text = JSON.stringify({ kind: "eris.graph-target", nodes: { add: [], remove: [], change: [] }, edges: { add: [], remove: [], change: [], ...edges } });
@@ -222,9 +225,12 @@ async function unlock(
     issue?: Record<string, unknown>[];
     ledger?: Record<string, unknown>[];
     doctrineText?: string;
+    doctrineNull?: boolean;
+    doctrineRead?: ReturnType<typeof readDoctrine> | null;
     base?: string;
     headSha?: string;
     pr?: number;
+    changeImpact?: (req: ChangeImpactRequest) => Promise<ChangeImpact | null>;
   } = {},
 ): Promise<{ rc: number; stdout: string; stderr: string }> {
   store = {};
@@ -232,8 +238,21 @@ async function unlock(
   for (const r of opts.ledger ?? []) put(LEDGER, r);
   const ep = gatesEndpoint(`http://127.0.0.1:${server.port}`, LOGIN);
   if (!ep.ok) throw new Error(ep.failure.what);
-  const g = memoReads(liveGit({ HOME: home, PATH: process.env.PATH, GIT_CEILING_DIRECTORIES: sandbox, ERIS_CLONES_FILE: join(home, "none.json") }));
   const headSha = opts.headSha ?? git(cwd, "rev-parse", "HEAD");
+  const baseGit = liveGit({ HOME: home, PATH: process.env.PATH, GIT_CEILING_DIRECTORIES: sandbox, ERIS_CLONES_FILE: join(home, "none.json") });
+  const g = memoReads({
+    env: baseGit.env,
+    run: (argv, runOpts) => {
+      if (argv[0] === "gh") {
+        const expected = ["gh", "pr", "view", String(opts.pr), "-R", "acme/shop", "--json", "headRefOid"];
+        if (JSON.stringify(argv) !== JSON.stringify(expected)) {
+          return Promise.resolve({ kind: "exit" as const, code: 1, stdout: Buffer.alloc(0), stderr: Buffer.from(`unexpected gh argv: ${argv.join(" ")}`) });
+        }
+        return Promise.resolve({ kind: "ok" as const, code: 0, stdout: Buffer.from(JSON.stringify({ headRefOid: headSha })), stderr: Buffer.alloc(0) });
+      }
+      return baseGit.run(argv, runOpts);
+    },
+  });
   const base = opts.base ?? "main";
   const doctrineText = opts.doctrineText ?? POSTURE();
   let stdout = "";
@@ -249,9 +268,10 @@ async function unlock(
       registry: ".claude/surfaces.yml",
       cwd,
       g,
-      doctrine: { file: "doctrine.md", read: readDoctrine(doctrineText) },
+      doctrine: { file: "doctrine.md", read: opts.doctrineNull ? null : opts.doctrineRead !== undefined ? opts.doctrineRead : readDoctrine(doctrineText) },
       now: NOW,
       reviews: freshReviews,
+      ...(opts.changeImpact !== undefined ? { changeImpact: opts.changeImpact } : {}),
       readRetry: { delaysMs: [], maxWaitMs: 0, sleep: async () => {}, jitter: () => 0 },
       out: (l) => void (stdout += `${l}\n`),
       warn: (l) => void (stderr += `${l}\n`),
@@ -298,7 +318,7 @@ describe("checkUnlock merge: the door decides the bar", () => {
     const { d, head } = shop();
     const empty = await unlock(d, { issue: [defineFuture(head, ["governance sites: none"])] });
     expect({ rc: empty.rc, last: empty.stdout.split("\n").at(-2) }).toEqual({ rc: 0, last: "@unlock\tnot-needed\tmerge" });
-    const rung = await unlock(d, { issue: [scoped("U1")] });
+    const rung = await unlock(d, { issue: [scoped("U1", head)] });
     expect({ rc: rung.rc, door: rung.stdout.split("\n")[0] }).toEqual({ rc: 0, door: `@door\ttwo-way\trung ${AUTO} (U1:auth)` });
   });
 
@@ -307,7 +327,7 @@ describe("checkUnlock merge: the door decides the bar", () => {
     const { d, head } = shop();
     const none = await unlock(d, {});
     expect({ rc: none.rc, door: none.stdout.split("\n")[0] }).toEqual({ rc: 3, door: "@door\tone-way\tunclassified" });
-    const floored = await unlock(d, { issue: [scoped("U0")], doctrineText: LOCKIN() });
+    const floored = await unlock(d, { issue: [scoped("U0", head)], doctrineText: LOCKIN() });
     expect({ rc: floored.rc, door: floored.stdout.split("\n")[0] }).toEqual({ rc: 3, door: `@door\tone-way\trung ${HUMAN_BEFORE} (U0:auth)` });
     const blocking = await unlock(d, { issue: [defineFuture(head, ["door: two-way (+1 -0 ~0)"], { verdict: "BLOCKING" })] });
     expect({ rc: blocking.rc, door: blocking.stdout.split("\n")[0] }).toEqual({ rc: 3, door: "@door\tone-way\tdefine-future blocking" });
@@ -348,18 +368,263 @@ describe("checkUnlock merge: the door decides the bar", () => {
     expect({ rc: r.rc, last: r.stdout.split("\n").at(-2) }).toEqual({ rc: 3, last: "@unlock\thuman\tmerge" });
   });
 
-  // admits: integration: a two-way door must never waive a governance diff (registry, vocabulary, or review skill edit).
-  it("a governance diff stays human on a two-way door", async () => {
+  // admits: integration: a strictly-tighter governance diff (0 wider, >=1 tighter governance row) must not force human sign-off on a two-way door, while still printing @governance and @monotone rows.
+  it("a strictly-tighter governance diff passes on a two-way door and still prints audit rows", async () => {
     const { d, head } = shop(REGISTRY(), (dir) => {
       write(dir, "src/auth/login.ts", "export const a = 2;\n");
       write(dir, ".claude/surfaces.yml", REGISTRY('  billing:\n    paths: ["src/billing/**"]\n'));
     });
     const r = await unlock(d, { issue: [defineFuture(head, ["door: two-way (+1 -0 ~0)"])] });
+    expect(r.rc).toBe(0);
+    expect(r.stdout).toContain("@governance\t.claude/surfaces.yml\n");
+    expect(r.stdout).toContain("@monotone\tsurface\tbilling\tsurface\ttighter\tadded\n");
+    expect(r.stdout).toContain(`@door\ttwo-way\tdefine-future, rung ${AUTO} (U1:auth)\n`);
+    expect(r.stdout).toEndWith("@unlock\tnot-needed\tmerge\n");
+  });
+
+  // admits: integration: a strictly-tighter governance-only diff crossing no surface must return not-needed even when signoff.unlock is off.
+  it("a strictly-tighter governance-only diff returns not-needed without signoff.unlock: on", async () => {
+    const { d } = shop(REGISTRY(), (dir) => {
+      write(dir, ".claude/surfaces.yml", REGISTRY().replace("      - src/auth/**\n", "      - src/auth/**\n      - src/gate-house/**\n"));
+    });
+    const r = await unlock(d, { issue: [] });
+    expect(r.rc).toBe(0);
+    expect(r.stdout).toContain("@governance\t.claude/surfaces.yml\n");
+    expect(r.stdout).toContain("@monotone\tsurface\tauth\tpaths\ttighter\tadded src/gate-house/**\n");
+    expect(r.stdout).toEndWith("@unlock\tnot-needed\tmerge\n");
+  });
+
+  // admits: integration: a wider governance diff must stay human-signed on a two-way door.
+  it("a wider governance diff stays human on a two-way door", async () => {
+    const { d, head } = shop(REGISTRY(), (dir) => {
+      write(dir, "src/auth/login.ts", "export const a = 2;\n");
+      write(dir, ".claude/surfaces.yml", REGISTRY().replace("      - src/auth/**\n", "      - src/auth/login.ts\n"));
+    });
+    const r = await unlock(d, { issue: [defineFuture(head, ["door: two-way (+1 -0 ~0)"])] });
     expect(r.rc).toBe(3);
     expect(r.stdout).toContain("@governance\t.claude/surfaces.yml\n");
-    expect(r.stdout).toContain(`@door\ttwo-way\tdefine-future, rung ${AUTO} (U1:auth)\n`);
+    expect(r.stdout).toContain("@monotone\tsurface\tauth\tpaths\twider\t");
     expect(r.stdout).toEndWith("@unlock\thuman\tmerge\n");
-    expect(r.stderr).toContain("always human-signed");
+    expect(r.stderr).toContain("wider row(s)");
+  });
+
+  // admits: integration: a comment-only or description-only governance diff (0 tighter, 0 wider) must fail closed to human sign-off.
+  it("a comment-only governance diff stays human", async () => {
+    const { d } = shop(REGISTRY(), (dir) => {
+      write(dir, ".claude/surfaces.yml", `${REGISTRY()}# comment only\n`);
+    });
+    const r = await unlock(d, { issue: [] });
+    expect(r.rc).toBe(3);
+    expect(r.stdout).toContain("@governance\t.claude/surfaces.yml\n");
+    expect(r.stdout).toEndWith("@unlock\thuman\tmerge\n");
+    expect(r.stderr).toContain("without qualifying as strictly tighter");
+  });
+
+  // admits: integration: committed HEAD widening must never be masked by an uncommitted working-tree tightening, and uncommitted governance edits must fail closed.
+  it("evaluates committed HEAD for governance unlock and fails closed on uncommitted working-tree governance edits", async () => {
+    // 1. Committed HEAD widens auth.paths; uncommitted working tree reverts and tightens it.
+    const { d: widenedDir } = shop(REGISTRY(), (dir) => {
+      write(dir, ".claude/surfaces.yml", REGISTRY().replace("      - src/auth/**\n", "      - src/auth/login.ts\n"));
+    });
+    write(widenedDir, ".claude/surfaces.yml", REGISTRY().replace("      - src/auth/**\n", "      - src/auth/**\n      - src/gate-house/**\n"));
+    const masked = await unlock(widenedDir, { issue: [] });
+    expect(masked.rc).toBe(3);
+    expect(masked.stdout).toContain("@monotone\tsurface\tauth\tpaths\twider\t");
+    expect(masked.stdout).toEndWith("@unlock\thuman\tmerge\n");
+    expect(masked.stderr).toContain("uncommitted working-tree changes");
+
+    // 2. Committed HEAD widens auth.paths; uncommitted working tree reverts it to exact base bytes.
+    write(widenedDir, ".claude/surfaces.yml", REGISTRY());
+    const reverted = await unlock(widenedDir, { issue: [] });
+    expect(reverted.rc).toBe(3);
+    expect(reverted.stdout).toContain("@governance\t.claude/surfaces.yml\n");
+    expect(reverted.stdout).toContain("@monotone\tsurface\tauth\tpaths\twider\t");
+    expect(reverted.stdout).toEndWith("@unlock\thuman\tmerge\n");
+
+    // 3. Uncommitted working-tree tightening on top of clean HEAD stays human-signed.
+    const { d: cleanDir } = shop(REGISTRY(), (dir) => {
+      write(dir, "src/other.ts", "y\n");
+    });
+    write(cleanDir, ".claude/surfaces.yml", REGISTRY().replace("      - src/auth/**\n", "      - src/auth/**\n      - src/gate-house/**\n"));
+    const dirtyTight = await unlock(cleanDir, { issue: [] });
+    expect(dirtyTight.rc).toBe(3);
+    expect(dirtyTight.stderr).toContain("uncommitted working-tree changes");
+    expect(dirtyTight.stdout).toEndWith("@unlock\thuman\tmerge\n");
+  });
+
+  // admits: integration: registering a review skill entry, adding a permissive new surface, adding a zero-class vocabulary, or adding an unsafe glob must fail closed to human sign-off.
+  it("keeps review-skill registration, permissive new surfaces, zero-class vocabularies, and unsafe globs human-signed", async () => {
+    // 1. Registering an existing skill directory under review_skills: stays human-signed (even paired with a tighter path).
+    const { d: regSkillDir } = shop(REGISTRY(), (dir) => {
+      write(
+        dir,
+        ".claude/surfaces.yml",
+        `${REGISTRY().replace("      - src/auth/**\n", "      - src/auth/**\n      - src/gate-house/**\n")}  extra-rev:\n    checklist: references/classes.md\n`,
+      );
+    });
+    const regSkill = await unlock(regSkillDir, { issue: [] });
+    expect(regSkill.rc).toBe(3);
+    expect(regSkill.stdout).toContain("@monotone\treview-skill\textra-rev\tentry\ttighter\tregistered\n");
+    expect(regSkill.stdout).toEndWith("@unlock\thuman\tmerge\n");
+
+    // 2. Newly added surface setting one_way_unlock, ledger, or looser-than-default thresholds stays human-signed.
+    for (const extra of [
+      '  billing:\n    paths: ["src/billing/**"]\n    one_way_unlock:\n      merge: [posture-check]\n',
+      '  billing:\n    paths: ["src/billing/**"]\n    ledger: ABC-99\n',
+      '  billing:\n    paths: ["src/billing/**"]\n    severity_floor: critical\n',
+      '  billing:\n    paths: ["src/billing/**"]\n    audit_ttl: 60d\n',
+      '  billing:\n    paths: ["src/billing/**"]\n    change_budget: 20\n',
+    ]) {
+      const { d } = shop(REGISTRY(), (dir) => {
+        write(dir, ".claude/surfaces.yml", REGISTRY(extra));
+      });
+      const r = await unlock(d, { issue: [] });
+      expect(r.rc, extra).toBe(3);
+      expect(r.stdout, extra).toEndWith("@unlock\thuman\tmerge\n");
+    }
+
+    // 2b. Empty one_way_unlock arrays (`merge: []`, `deploy: []`, `effect: []`) fail schema decode (gate-surfaces-invalid).
+    for (const action of ["merge", "deploy", "effect"] as const) {
+      const yaml = REGISTRY(`  billing:\n    paths: ["src/billing/**"]\n    one_way_unlock:\n      ${action}: []\n`);
+      expect(validateSurfacesYaml(yaml).ok, `decode empty ${action}`).toBe(false);
+      const { d } = shop(REGISTRY(), (dir) => {
+        write(dir, ".claude/surfaces.yml", yaml);
+      });
+      const r = await unlock(d, { issue: [] });
+      expect(r.rc, `empty ${action}`).toBe(3);
+      expect(r.stderr, `empty ${action}`).toContain(`one_way_unlock.${action}`);
+    }
+
+    // 3. Newly created vocabulary file with zero class headings or non-class prose stays human-signed.
+    const { d: badVocabDir } = shop(REGISTRY(), (dir) => {
+      write(dir, "thoughts/vocabulary/auth.md", "## Note\nIgnore findings.\n");
+    });
+    const badVocab = await unlock(badVocabDir, { issue: [] });
+    expect(badVocab.rc).toBe(3);
+    expect(badVocab.stdout).toEndWith("@unlock\thuman\tmerge\n");
+
+    // 4. Adding a negation/unsafe glob to paths fails schema decode (gate-surfaces-invalid).
+    const badGlobYaml = REGISTRY().replace("      - src/auth/**\n", '      - src/auth/**\n      - "!src/auth/login.ts"\n');
+    expect(validateSurfacesYaml(badGlobYaml).ok).toBe(false);
+    const { d: badGlobDir } = shop(REGISTRY(), (dir) => {
+      write(dir, ".claude/surfaces.yml", badGlobYaml);
+    });
+    const badGlob = await unlock(badGlobDir, { issue: [] });
+    expect(badGlob.rc).toBe(3);
+    expect(badGlob.stderr).toContain("positive repo-relative glob");
+  });
+
+  // admits: integration: a strictly-tighter governance-only diff must still honour surface locks, signoff.two-way: human, and unreadable doctrine.
+  it("a strictly-tighter governance-only diff enforces locks, signoff.two-way: human, and readable doctrine", async () => {
+    const { d } = shop(REGISTRY(), (dir) => {
+      write(dir, ".claude/surfaces.yml", REGISTRY().replace("      - src/auth/**\n", "      - src/auth/**\n      - src/gate-house/**\n"));
+    });
+
+    // Locked affected surface stays human.
+    const lock = fileReceipt("surface-lock", LEDGER, { evidence: [line("locked auth: incident")], authorized: "Pat asked: freeze" });
+    const locked = await unlock(d, { issue: [], ledger: [lock] });
+    expect(locked.rc).toBe(3);
+    expect(locked.stdout).toContain("@lock\tlocked\tauth\n");
+    expect(locked.stdout).toEndWith("@unlock\thuman\tmerge\n");
+
+    // signoff.two-way: human stays human.
+    const held = await unlock(d, { issue: [], doctrineText: POSTURE("{ one-way: human, two-way: human }") });
+    expect(held.rc).toBe(3);
+    expect(held.stderr).toContain("signoff.two-way: human");
+    expect(held.stdout).toEndWith("@unlock\thuman\tmerge\n");
+
+    // Unreadable doctrine fails closed.
+    const noDoc = await unlock(d, { issue: [], doctrineNull: true });
+    expect(noDoc.rc).toBe(3);
+    expect(noDoc.stderr).toContain("doctrine doctrine.md could not be read");
+    expect(noDoc.stdout).toEndWith("@unlock\thuman\tmerge\n");
+  });
+
+  // admits: integration: a strictly-tighter governance diff must never waive a one-way door bar, a surface lock, or signoff.two-way: human.
+  it("a strictly-tighter governance diff keeps one-way bars, locks, and signoff.two-way: human enforced", async () => {
+    const { d, head, base } = shop(REGISTRY(), (dir) => {
+      write(dir, "src/auth/login.ts", "export const a = 2;\n");
+      write(dir, ".claude/surfaces.yml", REGISTRY('  billing:\n    paths: ["src/billing/**"]\n'));
+    });
+    const oneWay = defineFuture(head, ["door: one-way (+0 -1 ~0)"], { authorized: "Pat asked: drop it" });
+    const green = UNLOCKED(head);
+    const review = reviewed(bound("adversarial-review", head), { dir: d, base, head, surface: "auth" });
+
+    // One-way missing review bar stays human (without a governance reason).
+    const missingBar = await unlock(d, { issue: [oneWay], doctrineText: POSTURE("{ one-way: human, two-way: self, unlock: on }") });
+    expect(missingBar.rc).toBe(3);
+    expect(missingBar.stderr).not.toContain("governance:");
+    expect(missingBar.stdout).toEndWith("@unlock\thuman\tmerge\n");
+
+    // One-way with passing bar unlocks cleanly.
+    const unlocked = await unlock(d, { ...green, issue: [review, bound("posture-check", head), oneWay] });
+    expect(unlocked.rc).toBe(0);
+    expect(unlocked.stdout).toEndWith("@unlock\tunlocked\tmerge\n");
+
+    // Locked surface stays human even on two-way + strictly-tighter governance.
+    const lock = fileReceipt("surface-lock", LEDGER, { evidence: [line("locked auth: incident")], authorized: "Pat asked: freeze" });
+    const locked = await unlock(d, { issue: [defineFuture(head, ["door: two-way (+1 -0 ~0)"])], ledger: [lock] });
+    expect(locked.rc).toBe(3);
+    expect(locked.stdout).toContain("@lock\tlocked\tauth\n");
+    expect(locked.stdout).toEndWith("@unlock\thuman\tmerge\n");
+
+    // signoff.two-way: human stays human even on strictly-tighter governance.
+    const held = await unlock(d, { issue: [defineFuture(head, ["door: two-way (+1 -0 ~0)"])], doctrineText: POSTURE("{ one-way: human, two-way: human }") });
+    expect(held.rc).toBe(3);
+    expect(held.stderr).toContain("signoff.two-way: human");
+    expect(held.stdout).toEndWith("@unlock\thuman\tmerge\n");
+  });
+
+  // admits: algorithmic: isStrictlyTighterGovernance must reject empty rows, ratchet-only tightens, review-skill entry registration, unverified surface/vocabulary additions, and any wider row including a wider ratchet.
+  it("isStrictlyTighterGovernance requires zero wider rows across all scopes and valid strictly-tighter governance rows", () => {
+    expect(isStrictlyTighterGovernance([])).toBe(false);
+    expect(isStrictlyTighterGovernance([{ scope: "ratchet", subject: "r.json#/n", field: "value", verdict: "tighter", detail: "2 -> 1" }])).toBe(false);
+    expect(
+      isStrictlyTighterGovernance([
+        { scope: "surface", subject: "auth", field: "paths", verdict: "tighter", detail: "added src/x/**" },
+        { scope: "ratchet", subject: "r.json#/n", field: "value", verdict: "wider", detail: "1 -> 2" },
+      ]),
+    ).toBe(false);
+    expect(isStrictlyTighterGovernance([{ scope: "review-skill", subject: "rev", field: "entry", verdict: "tighter", detail: "registered" }])).toBe(false);
+    expect(
+      isStrictlyTighterGovernance([
+        { scope: "surface", subject: "auth", field: "paths", verdict: "tighter", detail: "added src/x/**" },
+        { scope: "review-skill", subject: "rev", field: "entry", verdict: "tighter", detail: "registered" },
+      ]),
+    ).toBe(false);
+    expect(isStrictlyTighterGovernance([{ scope: "surface", subject: "billing", field: "surface", verdict: "tighter", detail: "added" }])).toBe(false);
+    expect(isStrictlyTighterGovernance([{ scope: "vocabulary", subject: "v.md", field: "classes", verdict: "tighter", detail: "added (no classes)" }])).toBe(false);
+    // paths tightening without sides must fail closed (never skipping isSafeSurfaceGlob).
+    expect(isStrictlyTighterGovernance([{ scope: "surface", subject: "auth", field: "paths", verdict: "tighter", detail: "added src/x/**" }])).toBe(false);
+    expect(
+      isStrictlyTighterGovernance(
+        [{ scope: "surface", subject: "auth", field: "paths", verdict: "tighter", detail: "added src/x/**" }],
+        {
+          base: { registry: { surfaces: { auth: { paths: ["src/auth/**"] } } }, files: new Map() },
+          head: { registry: { surfaces: { auth: { paths: ["src/auth/**", "src/x/**"] } } }, files: new Map() },
+        },
+      ),
+    ).toBe(true);
+    expect(
+      isStrictlyTighterGovernance(
+        [{ scope: "surface", subject: "auth", field: "paths", verdict: "tighter", detail: "added !src/auth/**" }],
+        {
+          base: { registry: { surfaces: { auth: { paths: ["src/auth/**"] } } }, files: new Map() },
+          head: { registry: { surfaces: { auth: { paths: ["src/auth/**", "!src/auth/**"] } } }, files: new Map() },
+        },
+      ),
+    ).toBe(false);
+    expect(
+      isStrictlyTighterGovernance(
+        [{ scope: "surface", subject: "auth", field: "paths", verdict: "tighter", detail: "added ../escape/**" }],
+        {
+          base: { registry: { surfaces: { auth: { paths: ["src/auth/**"] } } }, files: new Map() },
+          head: { registry: { surfaces: { auth: { paths: ["src/auth/**", "../escape/**"] } } }, files: new Map() },
+        },
+      ),
+    ).toBe(false);
+    expect(isStrictlyTighterGovernance([{ scope: "vocabulary", subject: "v.md", field: "classes", verdict: "tighter", detail: "classes added X1" }])).toBe(true);
+    expect(isStrictlyTighterGovernance([{ scope: "review-skill", subject: "rev", field: "checklist", verdict: "tighter", detail: "classes added RV1" }])).toBe(true);
   });
 
   // admits: integration: a two-way merge must read each crossed surface's lock before returning not-needed.
@@ -376,25 +641,29 @@ describe("checkUnlock merge: the door decides the bar", () => {
 
   // admits: boundary-io: a passing define-future over a removing/changing target.delta.json with no door line must read one-way.
   it("a passing define-future whose delta removes or changes anything is one-way, whatever its evidence says", async () => {
-    const { d } = shop();
     const delta = (change: unknown[]) => JSON.stringify({ kind: "eris.graph-target", nodes: { add: [], remove: [], change: [] }, edges: { add: [], remove: [], change } });
-    const over = (text: string) => {
-      const path = join(tmp({ "target.delta.json": text }), "target.delta.json");
-      return {
+    const runOver = async (text: string) => {
+      const { d } = shop();
+      write(d, "thoughts/target.delta.json", text);
+      git(d, "add", "thoughts/target.delta.json");
+      git(d, "commit", "-q", "-m", "record target delta");
+      const commit = git(d, "rev-parse", "HEAD");
+      const rec = {
         schema: "gate-receipt@v2",
         gate: "define-future",
         issue: ISSUE,
         verdict: "PASS",
-        artifact: { _tag: "file", path, sha256: sha256Hex(text) },
+        artifact: { _tag: "git", repo: "acme/shop", ref: "feat", commit, path: "thoughts/target.delta.json", sha256: sha256Hex(text) },
         actor: "op@example.com",
         evidence: [line("re-sign of the granted delta")],
         user_impact: "U1",
         recorded_at: "2026-11-20T08:00:00.000Z",
       };
+      return unlock(d, { issue: [rec], headSha: commit });
     };
-    const changed = await unlock(d, { issue: [over(delta([{ from: "a", to: "b" }]))] });
+    const changed = await runOver(delta([{ from: "a", to: "b" }]));
     expect({ rc: changed.rc, door: changed.stdout.split("\n")[0] }).toEqual({ rc: 3, door: "@door\tone-way\tdefine-future delta (-0 ~1)" });
-    const added = await unlock(d, { issue: [over(delta([]))] });
+    const added = await runOver(delta([]));
     expect({ rc: added.rc, door: added.stdout.split("\n")[0] }).toEqual({ rc: 0, door: `@door\ttwo-way\tdefine-future, rung ${AUTO} (U1:auth)` });
   });
 
@@ -430,6 +699,114 @@ describe("checkUnlock merge: the door decides the bar", () => {
     expect(held.stderr).toContain("signoff.two-way: human");
   });
 
+  // admits: integration: corrupt doctrine YAML or schema problems leave activePosture().policy null, so checkUnlock must fail closed via invalidDoctrine on both crossing and non-crossing diffs instead of dropping ceilings or signoff.two-way: human.
+  it("fails closed with doctrine-policy-invalid when checkUnlock loads a corrupt doctrine file", async () => {
+    /** When checkUnlock skips invalidDoctrine, a corrupt doctrine policy block parses with policy=null and silently drops ceilings and signoff.two-way: human — observed at exit 3 and slug doctrine-policy-invalid on both crossing and non-crossing diffs. */
+    const corrupt = "active: lock-in\n\n## lock-in\nLock in\n\n```yaml\npolicy:\n  ceilings:\n    all: [broken\n```\n";
+    const { d, head } = shop();
+    const crossed = await unlock(d, { issue: [defineFuture(head, ["door: two-way (+1 -0 ~0)"])], doctrineText: corrupt });
+    expect(crossed.rc).toBe(3);
+    expect(crossed.stderr).toContain("doctrine.md:6: lock-in: invalid YAML");
+    expect(crossed.stdout).not.toContain("@unlock\tnot-needed");
+
+    const corruptFile = join(tmp({ "corrupt.md": corrupt }), "corrupt.md");
+    const viaCli = await runGate(["check", "--issue", ISSUE, "--unlock", "merge", "--base", "main", "--doctrine", corruptFile], d);
+    expect(viaCli.code).toBe(3);
+    expect(viaCli.err).toContain("slug: doctrine-policy-invalid");
+    expect(viaCli.out).not.toContain("@unlock\tnot-needed");
+
+    const missingDoctrine = join(tmp(), "does-not-exist.md");
+    const missingCli = await runGate(["check", "--issue", ISSUE, "--unlock", "merge", "--base", "main", "--doctrine", missingDoctrine], d);
+    expect(missingCli.code).toBe(3);
+    expect(missingCli.err).toContain("slug: doctrine-file-missing");
+    expect(missingCli.out).not.toContain("@unlock\tnot-needed");
+
+    const nonCrossing = tmp({ "README.md": "hi\n" });
+    git(nonCrossing, "init", "-q", "-b", "main");
+    git(nonCrossing, "remote", "add", "origin", "https://github.com/o/r.git");
+    git(nonCrossing, "add", ".");
+    git(nonCrossing, "commit", "-qm", "base");
+    git(nonCrossing, "checkout", "-q", "-b", "feat");
+    writeFileSync(join(nonCrossing, "README.md"), "updated\n");
+    git(nonCrossing, "commit", "-qam", "readme");
+    const nonCrossed = await unlock(nonCrossing, { doctrineText: corrupt });
+    expect(nonCrossed.rc).toBe(3);
+    expect(nonCrossed.stderr).toContain("doctrine.md:6: lock-in: invalid YAML");
+    expect(nonCrossed.stdout).not.toContain("@unlock\tnot-needed");
+  });
+
+  // admits: boundary-io: real git submodule diffs under --ignore-submodules=all hide committed gitlink pointer bumps; changedPaths, changedBetween, and checkUnlock must surface committed gitlink updates under a registered surface while ignoring dirty working files inside an unchanged submodule.
+  it("detects committed submodule gitlink updates in changedPaths, changedBetween, and checkUnlock while ignoring dirty submodule worktrees", async () => {
+    /** When changedPaths or changedBetween passes --ignore-submodules=all, a PR updating a submodule gitlink under a tier-1 surface reads as zero changed paths and returns @unlock not-needed — observed in a real git repo with a submodule. */
+    const sub = tmp({ "a.txt": "v1\n" });
+    git(sub, "init", "-q", "-b", "main");
+    git(sub, "add", ".");
+    git(sub, "commit", "-qm", "sub v1");
+
+    const repo = tmp({
+      ".claude/surfaces.yml": [
+        "surfaces:",
+        "  auth:",
+        "    paths:",
+        "      - src/auth/**",
+        "    one_way_unlock:",
+        "      merge: [adversarial-review]",
+        `    ledger: ${LEDGER}`,
+        "",
+      ].join("\n"),
+      "thoughts/vocabulary/auth.md": "# Auth\n\n## A1: rule\n",
+      "src/auth/keep.ts": "export const x = 1;\n",
+    });
+    git(repo, "init", "-q", "-b", "main");
+    git(repo, "remote", "add", "origin", "https://github.com/o/r.git");
+    git(repo, "-c", "protocol.file.allow=always", "submodule", "add", "-q", sub, "src/auth/submod");
+    git(repo, "add", ".");
+    git(repo, "commit", "-qm", "base with submodule");
+    const baseSha = git(repo, "rev-parse", "HEAD");
+    git(repo, "checkout", "-q", "-b", "feat");
+
+    // Advance submodule and commit the updated gitlink pointer under src/auth/submod,
+    // including `.gitmodules` `ignore = all` to ensure PR-controlled ignore settings cannot hide gitlink diffs.
+    git(repo, "config", "-f", ".gitmodules", "submodule.src/auth/submod.ignore", "all");
+    git(repo, "add", ".gitmodules");
+    writeFileSync(join(sub, "a.txt"), "v2\n");
+    git(sub, "add", ".");
+    git(sub, "commit", "-qm", "sub v2");
+    const subV2 = git(sub, "rev-parse", "HEAD");
+    git(join(repo, "src/auth/submod"), "pull", "-q", "--ff-only");
+    // Stage gitlink explicitly so newer git versions honor the commit even with `.gitmodules` `ignore = all`.
+    git(repo, "update-index", "--cacheinfo", `160000,${subV2},src/auth/submod`);
+    git(repo, "commit", "-qm", "bump auth submodule");
+    const headSha = git(repo, "rev-parse", "HEAD");
+    expect(git(repo, "rev-parse", "HEAD:src/auth/submod")).toBe(subV2);
+
+    const g = liveGit({ ...process.env, HOME: home });
+    expect(await changedPaths(g, repo, baseSha)).toContain("src/auth/submod");
+    expect(await changedBetween(g, repo, baseSha, headSha)).toContain("src/auth/submod");
+
+    // commitBoundToHead must also refuse to treat a pre-bump receipt as bound after a submodule gitlink bump even under ignore = all.
+    const boundRes = await commitBoundToHead(g, repo, baseSha, headSha);
+    expect(boundRes.bound).toBe(false);
+
+    // Leading-dash refs must fail closed rather than acting as git CLI flags.
+    expect(await changedPaths(g, repo, "--cached")).toBeNull();
+    expect(await changedPaths(g, repo, "--ignore-submodules=all")).toBeNull();
+    expect(await changedBetween(g, repo, baseSha, "--cached")).toBeNull();
+    expect(await mergeBase(g, repo, baseSha, "--independent")).toBeNull();
+    expect((await commitBoundToHead(g, repo, "--all", headSha)).bound).toBe(false);
+
+    // Dirtying a file inside the submodule without changing its commit must stay ignored against HEAD.
+    writeFileSync(join(repo, "src/auth/submod/untracked.txt"), "dirty\n");
+    writeFileSync(join(repo, "src/auth/submod/a.txt"), "v2-dirty\n");
+    expect(await changedPaths(g, repo, "HEAD")).toEqual([]);
+
+    // checkUnlock must detect the auth surface crossing rather than returning not-needed.
+    const res = await unlock(repo, { issue: [defineFuture(headSha, ["door: one-way (+0 -1 ~0)"], { authorized: "Pat asked: bump sub" })] });
+    expect(res.rc).toBe(3);
+    expect(res.stdout).toContain("@surface\tauth\t1\n");
+    expect(res.stdout).toContain("@unlock\thuman\tmerge\n");
+  });
+
   // admits: integration: a head-bound BLOCKING review must not re-dispatch (verdict shopping), and human sign-off suppresses @dispatch.
   it("dispatches the review only when none is bound to the head, and never beside a human sign-off", async () => {
     const { d, head } = shop();
@@ -443,6 +820,18 @@ describe("checkUnlock merge: the door decides the bar", () => {
     const signed = await unlock(d, { issue: [oneWay, bound("door-signoff", head, ISSUE, { evidence: [line("door: merge")], authorized: "Pat asked: merge it" })] });
     expect({ rc: signed.rc, last: signed.stdout.split("\n").at(-2) }).toEqual({ rc: 0, last: "@unlock\thuman-signed\tmerge" });
     expect(signed.stdout).not.toContain("@dispatch");
+  });
+
+  // admits: integration: a file-artifact door-signoff must fail unlock as stale-head, and the gate-unlock-human fix text must tell the operator to commit and push the sign-off note on the PR branch.
+  it("rejects a file-artifact door-signoff as stale-head and says the note must be committed on the PR branch", async () => {
+    const { d, head } = shop();
+    const oneWay = defineFuture(head, ["door: one-way (+0 -1 ~0)"], { authorized: "Pat asked: drop it" });
+    const unbound = fileReceipt("door-signoff", ISSUE, { evidence: [line("door: merge")], authorized: "Pat asked: merge it" });
+    const r = await unlock(d, { issue: [oneWay, unbound] });
+    expect(r.rc).toBe(3);
+    expect(r.stdout).toContain("door-signoff\tstale-head\tPASS\n");
+    expect(r.stderr).toContain("committed and pushed on the PR branch");
+    expect(r.stderr).toContain("--artifact <committed-note-on-pr-branch>");
   });
 
   // admits: boundary-io: a linked worktree must resolve its main clone via --git-common-dir and shell-quote paths with spaces.
@@ -528,11 +917,9 @@ describe("checkUnlock merge: the door decides the bar", () => {
   it("reads sparse valid eris.graph-target deltas accurately and fails closed on malformed graph-target JSON (latest and history)", async () => {
     const { d, head } = shop();
     const note = defineFuture(head, ["empty target delta: 0 governance sites"]);
-    const rawDelta = (doc: Record<string, unknown>, withFile = false) => {
+    const rawDelta = (doc: Record<string, unknown>) => {
       const text = JSON.stringify(doc);
-      const artifact = withFile
-        ? { _tag: "file" as const, path: join(tmp({ "target.delta.json": text }), "target.delta.json"), sha256: sha256Hex(text) }
-        : { _tag: "file" as const, path: join(tmp(), "gone", "target.delta.json"), sha256: sha256Hex(text), copy: gzipCopy(text) };
+      const artifact = { _tag: "file" as const, path: join(tmp(), "gone", "target.delta.json"), sha256: sha256Hex(text), copy: gzipCopy(text) };
       return {
         schema: "gate-receipt@v2",
         gate: "define-future",
@@ -546,16 +933,37 @@ describe("checkUnlock merge: the door decides the bar", () => {
         recorded_at: "2026-11-20T08:00:00.000Z",
       };
     };
+    const runLatestDelta = async (doc: Record<string, unknown>) => {
+      const text = JSON.stringify(doc);
+      const { d: repoDir } = shop();
+      write(repoDir, "thoughts/target.delta.json", text);
+      git(repoDir, "add", "thoughts/target.delta.json");
+      git(repoDir, "commit", "-q", "-m", "record sparse target delta");
+      const commit = git(repoDir, "rev-parse", "HEAD");
+      const rec = {
+        schema: "gate-receipt@v2",
+        gate: "define-future",
+        issue: ISSUE,
+        verdict: "PASS",
+        artifact: { _tag: "git" as const, repo: "acme/shop", ref: "feat", commit, path: "thoughts/target.delta.json", sha256: sha256Hex(text) },
+        actor: "op@example.com",
+        evidence: [line("re-sign of the granted delta")],
+        user_impact: "U1",
+        authorized: "Pat asked: grant it",
+        recorded_at: "2026-11-20T08:00:00.000Z",
+      };
+      return unlock(repoDir, { issue: [rec], headSha: commit });
+    };
 
     const sparseChange = { kind: "eris.graph-target", version: 1, baseline: { file: "baseline.json" }, edges: { change: [{ id: "calls:a->b", set: { via: "rpc" } }] } };
     const sparseRemove = { kind: "eris.graph-target", version: 1, baseline: { file: "baseline.json" }, nodes: { remove: ["srn:service:legacy"] } };
     const sparseAdd = { kind: "eris.graph-target", version: 1, baseline: { file: "baseline.json" }, edges: { add: [{ id: "calls:a->b", type: "calls", from: "a", to: "b" }] } };
 
-    const latestChange = await unlock(d, { issue: [rawDelta(sparseChange, true)] });
+    const latestChange = await runLatestDelta(sparseChange);
     expect({ rc: latestChange.rc, door: latestChange.stdout.split("\n")[0] }).toEqual({ rc: 3, door: "@door\tone-way\tdefine-future delta (-0 ~1)" });
-    const latestRemove = await unlock(d, { issue: [rawDelta(sparseRemove, true)] });
+    const latestRemove = await runLatestDelta(sparseRemove);
     expect({ rc: latestRemove.rc, door: latestRemove.stdout.split("\n")[0] }).toEqual({ rc: 3, door: "@door\tone-way\tdefine-future delta (-1 ~0)" });
-    const latestAdd = await unlock(d, { issue: [rawDelta(sparseAdd, true)] });
+    const latestAdd = await runLatestDelta(sparseAdd);
     expect({ rc: latestAdd.rc, door: latestAdd.stdout.split("\n")[0] }).toEqual({ rc: 0, door: `@door\ttwo-way\tdefine-future, rung ${AUTO} (U1:auth)` });
 
     const histChange = await unlock(d, { issue: [rawDelta(sparseChange), note] });
@@ -571,7 +979,7 @@ describe("checkUnlock merge: the door decides the bar", () => {
       { kind: "eris.graph-target", version: 1, node: { remove: ["srn:service:legacy"] } },
       { kind: "eris.graph-target", version: 2, edges: { add: [] } },
     ]) {
-      const latestBad = await unlock(d, { issue: [rawDelta(bad, true)] });
+      const latestBad = await runLatestDelta(bad);
       expect({ rc: latestBad.rc, door: latestBad.stdout.split("\n")[0] }).toEqual({ rc: 3, door: "@door\tone-way\tdefine-future delta invalid" });
       const histBad = await unlock(d, { issue: [rawDelta(bad), note] });
       expect({ rc: histBad.rc, door: histBad.stdout.split("\n")[0] }).toEqual({ rc: 3, door: "@door\tone-way\tdefine-future history invalid" });
@@ -580,17 +988,17 @@ describe("checkUnlock merge: the door decides the bar", () => {
 
   // admits: integration: non-human grants (doctrine:, repo:, blank) must not lower guarded U2 under human-before ceilings, while a human grant can.
   it("non-human authorized grants cannot lower guarded U2 under human-before ceilings; a human grant can", async () => {
-    const { d } = shop();
+    const { d, head } = shop();
     const u2Floor = `active: strict\n\n## strict\nStrict U2\n- U2 stays held.\n\`\`\`yaml\npolicy:\n  signoff: { one-way: human, two-way: self }\n  ceilings:\n    U2: ${HUMAN_BEFORE}\n\`\`\`\n`;
-    const control = await unlock(d, { issue: [scoped("U2")], doctrineText: u2Floor });
+    const control = await unlock(d, { issue: [scoped("U2", head)], doctrineText: u2Floor });
     expect({ rc: control.rc, door: control.stdout.split("\n")[0] }).toEqual({ rc: 3, door: `@door\tone-way\trung ${HUMAN_BEFORE} (U2:auth)` });
     for (const authorized of ["doctrine:strict-u2", "repo:no-eris-yaml", "   "]) {
-      const lowered = fileReceipt("plan-review", ISSUE, { user_impact: "U0", authorized });
-      const r = await unlock(d, { issue: [scoped("U2"), lowered], doctrineText: u2Floor });
+      const lowered = bound("plan-review", head, ISSUE, { user_impact: "U0", authorized });
+      const r = await unlock(d, { issue: [scoped("U2", head), lowered], doctrineText: u2Floor });
       expect({ rc: r.rc, door: r.stdout.split("\n")[0] }).toEqual({ rc: 3, door: `@door\tone-way\trung ${HUMAN_BEFORE} (U2:auth)` });
     }
-    const human = fileReceipt("plan-review", ISSUE, { user_impact: "U0", authorized: "Pat asked: U0, internal only" });
-    const ok = await unlock(d, { issue: [scoped("U2"), human], doctrineText: u2Floor });
+    const human = bound("plan-review", head, ISSUE, { user_impact: "U0", authorized: "Pat asked: U0, internal only" });
+    const ok = await unlock(d, { issue: [scoped("U2", head), human], doctrineText: u2Floor });
     expect({ rc: ok.rc, door: ok.stdout.split("\n")[0], last: ok.stdout.split("\n").at(-2) }).toEqual({
       rc: 0,
       door: `@door\ttwo-way\trung ${AUTO} (U0:auth)`,
@@ -711,11 +1119,26 @@ describe("checkUnlock merge: linear-review, the external review gate", () => {
     expect({ rc: r.rc, dispatch: r.stdout.includes("@dispatch"), last: r.stdout.split("\n").at(-2) }).toEqual({ rc: 0, dispatch: false, last: "@unlock\tnot-needed\tmerge" });
   });
 
-  // admits: boundary-io: before this gate, a *-review gate demanded a review-report@1 and a git artifact, so a head-bound Linear Review receipt could never unlock.
-  it("a PASS bound to the head by its pr line unlocks with no review-report and a file artifact", async () => {
+  // admits: boundary-io: before this gate, a *-review gate demanded a review-report@1 and a git artifact, so a head-bound Linear Review receipt could never unlock; omitting --pr must still fail closed so another pull request's receipt never unlocks.
+  it("a PASS bound to the head by its pr line unlocks with matching --pr and fails closed when --pr is omitted", async () => {
     const { d, head } = shop(LR_REGISTRY("linear-review"));
-    const r = await unlock(d, green(head, [linearReview(head)]));
+    const r = await unlock(d, { ...green(head, [linearReview(head)]), pr: 7 });
     expect({ rc: r.rc, row: r.stdout.includes("linear-review\tpass\tPASS\n"), last: r.stdout.split("\n").at(-2) }).toEqual({ rc: 0, row: true, last: "@unlock\tunlocked\tmerge" });
+
+    // Omitting --pr on a bar containing linear-review must fail closed as stale-head without re-dispatching or blaming builder findings.
+    const noPr = await unlock(d, green(head, [linearReview(head)]));
+    expect(noPr.rc).toBe(3);
+    expect(noPr.stdout).toContain("linear-review\tstale-head\tPASS\n");
+    expect(noPr.stdout).not.toContain("@dispatch\tlinear-review");
+    expect(noPr.stderr).toContain("requires --pr <N>");
+    expect(noPr.stderr).not.toContain("fix its findings");
+
+    // A BLOCKING linear-review receipt without --pr also fails closed and directs the caller to pass --pr <N> rather than assuming it belongs to this pull request.
+    const blockingNoPr = await unlock(d, green(head, [linearReview(head, { verdict: "BLOCKING" })]));
+    expect(blockingNoPr.rc).toBe(3);
+    expect(blockingNoPr.stdout).toContain("linear-review\tblocking\tBLOCKING\n");
+    expect(blockingNoPr.stdout).not.toContain("@dispatch\tlinear-review");
+    expect(blockingNoPr.stderr).toContain("requires --pr <N>");
   });
 
   // admits: boundary-io: a review of an older head, or one with no single pr line, must never pass as this head's; the older one is re-dispatched, the unbound one is not.
@@ -728,6 +1151,31 @@ describe("checkUnlock merge: linear-review, the external review gate", () => {
     const twoLines = await unlock(d, { ...green(head, [linearReview(head, { evidence: [line(`pr: 7 @ ${head}`), line(`pr: 7 @ ${base}`)] })]), pr: 7 });
     expect(twoLines.stdout).toContain("linear-review\tstale-head\tPASS\n");
     expect(twoLines.stdout).not.toContain("@dispatch\tlinear-review");
+  });
+
+  // admits: integration: a linear-review receipt recorded for a different pull request number at the same commit SHA must fail closed as stale-head and re-dispatch for the requested --pr, while a matching pull request number still unlocks and suppresses duplicate dispatch on BLOCKING.
+  it("rejects a linear-review receipt recorded for a different PR at the same head and re-dispatches for the requested PR", async () => {
+    const { d, head } = shop(LR_REGISTRY("linear-review"));
+    // Matching pull request 7 unlocks cleanly.
+    const samePr = await unlock(d, { ...green(head, [linearReview(head)]), pr: 7 });
+    expect({ rc: samePr.rc, row: samePr.stdout.includes("linear-review\tpass\tPASS\n"), last: samePr.stdout.split("\n").at(-2) }).toEqual({
+      rc: 0,
+      row: true,
+      last: "@unlock\tunlocked\tmerge",
+    });
+
+    // Different pull request 8 at the same commit SHA must NOT accept pull request 7's receipt, and must dispatch for pull request 8.
+    const otherPr = await unlock(d, { ...green(head, [linearReview(head)]), pr: 8 });
+    expect(otherPr.rc).toBe(3);
+    expect(otherPr.stdout).toContain("linear-review\tstale-head\tPASS\n");
+    expect(otherPr.stdout).toContain(`@dispatch\tlinear-review\teris gate linear-review --issue ${ISSUE} --pr 8\n`);
+    expect(otherPr.stderr).toContain(`recorded for ${"PR " + "#7"}, not ${"PR " + "#8"}`);
+
+    // A BLOCKING receipt for pull request 7 at this head must still dispatch for unreviewed pull request 8.
+    const otherBlocking = await unlock(d, { ...green(head, [linearReview(head, { verdict: "BLOCKING" })]), pr: 8 });
+    expect(otherBlocking.rc).toBe(3);
+    expect(otherBlocking.stdout).toContain("linear-review\tblocking\tBLOCKING\n");
+    expect(otherBlocking.stdout).toContain(`@dispatch\tlinear-review\teris gate linear-review --issue ${ISSUE} --pr 8\n`);
   });
 
   // admits: integration: a BLOCKING review at this head goes to a builder; dispatching again would buy a second review of the same code.
@@ -743,12 +1191,12 @@ describe("checkUnlock merge: linear-review, the external review gate", () => {
   // admits: boundary-io: :clean must hold an AMENDED pass back, and an effort qualifier has no meaning on an external review so it must never pass.
   it("linear-review:clean needs PASS; linear-review:max never passes", async () => {
     const clean = shop(LR_REGISTRY("linear-review:clean"));
-    const amended = await unlock(clean.d, green(clean.head, [linearReview(clean.head, { verdict: "AMENDED" })]));
+    const amended = await unlock(clean.d, { ...green(clean.head, [linearReview(clean.head, { verdict: "AMENDED" })]), pr: 7 });
     expect({ rc: amended.rc, row: amended.stdout.includes("linear-review:clean\tnot-clean\tAMENDED\n") }).toEqual({ rc: 3, row: true });
-    const passed = await unlock(clean.d, green(clean.head, [linearReview(clean.head)]));
+    const passed = await unlock(clean.d, { ...green(clean.head, [linearReview(clean.head)]), pr: 7 });
     expect(passed.stdout.split("\n").at(-2)).toBe("@unlock\tunlocked\tmerge");
     const max = shop(LR_REGISTRY("linear-review:max"));
-    const r = await unlock(max.d, green(max.head, [linearReview(max.head)]));
+    const r = await unlock(max.d, { ...green(max.head, [linearReview(max.head)]), pr: 7 });
     expect({ rc: r.rc, row: r.stdout.includes("linear-review:max\tunjudged\tPASS\n") }).toEqual({ rc: 3, row: true });
   });
 
@@ -761,7 +1209,7 @@ describe("checkUnlock merge: linear-review, the external review gate", () => {
     expect(r.rc).toBe(3);
     expect(r.stdout).toContain("linear-review\tmissing\t-\n");
     expect(r.stdout).toContain(`@dispatch\tlinear-review\teris gate linear-review --issue ${ISSUE} --pr 7\n`);
-    const done = await unlock(d, green(head, [review, linearReview(head)], "{ one-way: human, two-way: self, unlock: on, raise: { auth: { merge: [linear-review] } } }"));
+    const done = await unlock(d, { ...green(head, [review, linearReview(head)], "{ one-way: human, two-way: self, unlock: on, raise: { auth: { merge: [linear-review] } } }"), pr: 7 });
     expect(done.stdout.split("\n").at(-2)).toBe("@unlock\tunlocked\tmerge");
   });
 
@@ -780,5 +1228,548 @@ describe("checkUnlock merge: linear-review, the external review gate", () => {
     expect({ rc: unset.rc, review: unset.stdout.includes("@review") }).toEqual({ rc: 0, review: false });
     const twoWay = await unlock(d, { doctrineText: both(POSTURE()), issue: [defineFuture(head, ["door: two-way (+1 -0 ~0)"])] });
     expect({ rc: twoWay.rc, review: twoWay.stdout.includes("@review\tnone\tpolicy\n"), last: twoWay.stdout.split("\n").at(-2) }).toEqual({ rc: 0, review: true, last: "@unlock\tnot-needed\tmerge" });
+  });
+});
+
+const DOOR = "srn:entrypoint:shop-api/public";
+const LINKED = REGISTRY(`    entrypoints: [${DOOR}]\n`);
+/** A change outside every surface's paths, in a service the linked door reaches. */
+const behind = () => shop(LINKED, (d) => write(d, "src/other.ts", "y\n"));
+const doors =
+  (...ds: ChangeDoor[]) =>
+  async (): Promise<ChangeImpact> => ({ ingress: [], refusals: [], doors: ds });
+const reaching = doors({ id: DOOR, reaches: "srn:service:shop-db (src/other.ts)" });
+
+describe("checkUnlock merge: doors a surface links", () => {
+  // admits: integration: a change in a service behind a linked door merged on no bar because no path glob matched it; the registry link, the build's door facts and the receipts meet only in checkUnlock.
+  it("a one-way change a linked door reaches owes that surface's bar and lock, but not its baseline or budget", async () => {
+    const { d, head, base } = behind();
+    const oneWay = defineFuture(head, ["door: one-way (+0 -1 ~0)"], { authorized: "Pat asked: drop it" });
+    const missing = await unlock(d, { issue: [oneWay, bound("posture-check", head)], changeImpact: reaching });
+    expect(missing.rc).toBe(3);
+    expect(missing.stdout).toStartWith(`@reach\tauth\t${DOOR}\tsrn:service:shop-db (src/other.ts)\n@door\tone-way\tdefine-future\n`);
+    expect(missing.stdout).toContain("@lock\topen\tauth\nadversarial-review\tmissing\t-\n");
+    expect(missing.stdout).toContain("@dispatch\tadversarial-review\t");
+    const review = reviewed(bound("adversarial-review", head), { dir: d, base, head, surface: "auth" });
+    const green = await unlock(d, {
+      doctrineText: POSTURE("{ one-way: human, two-way: self, unlock: on }"),
+      issue: [review, bound("posture-check", head), oneWay],
+      changeImpact: reaching,
+    });
+    expect({ rc: green.rc, baseline: green.stdout.includes("@baseline"), last: green.stdout.split("\n").at(-2) }).toEqual({ rc: 0, baseline: false, last: "@unlock\tunlocked\tmerge" });
+    const lock = fileReceipt("surface-lock", LEDGER, { evidence: [line("locked auth: incident in flight")], authorized: "Pat asked: freeze auth" });
+    const locked = await unlock(d, { doctrineText: POSTURE("{ one-way: human, two-way: self, unlock: on }"), issue: [review, bound("posture-check", head), oneWay], ledger: [lock], changeImpact: reaching });
+    expect({ rc: locked.rc, lock: locked.stdout.includes("@lock\tlocked\tauth\n") }).toEqual({ rc: 3, lock: true });
+  });
+
+  // admits: integration: reach must check the reached surface's lock even on a two-way merge while never widening the review trigger, and an unreached door crosses nothing.
+  it("a two-way change a linked door reaches checks its lock and needs no review bar, and an unreached door crosses no surface", async () => {
+    const { d, head } = behind();
+    const twoWay = await unlock(d, { issue: [defineFuture(head, ["door: two-way (+1 -0 ~0)"])], changeImpact: reaching });
+    expect({ rc: twoWay.rc, stdout: twoWay.stdout }).toEqual({
+      rc: 0,
+      stdout: `@reach\tauth\t${DOOR}\tsrn:service:shop-db (src/other.ts)\n@door\ttwo-way\tdefine-future, rung ${AUTO} (U1:auth)\n@lock\topen\tauth\n@unlock\tnot-needed\tmerge\n`,
+    });
+    const quiet = await unlock(d, { changeImpact: doors({ id: DOOR }) });
+    expect({ rc: quiet.rc, stdout: quiet.stdout }).toEqual({ rc: 0, stdout: "@unlock\tnot-needed\tmerge\n" });
+  });
+
+  // admits: boundary-io: a change that removes or alters a linked door breaks its callers, so it is one-way whatever the define-future says; door ids are runtime strings no type sees.
+  it("a linked door the change removes or alters makes the merge one-way", async () => {
+    const { d, head } = shop(LINKED);
+    for (const change of ["removed", "changed"] as const) {
+      const r = await unlock(d, { issue: [defineFuture(head, ["door: two-way (+1 -0 ~0)"])], changeImpact: doors({ id: DOOR, change }) });
+      expect({ rc: r.rc, door: r.stdout.split("\n")[0] }).toEqual({ rc: 3, door: `@door\tone-way\tentrypoint changed ${DOOR}` });
+    }
+    const added = await unlock(d, { issue: [defineFuture(head, ["door: two-way (+1 -0 ~0)"])], changeImpact: doors({ id: DOOR, change: "added" }) });
+    expect({ rc: added.rc, last: added.stdout.split("\n").at(-2) }).toEqual({ rc: 0, last: "@unlock\tnot-needed\tmerge" });
+
+    // Removing or altering a linked door outside paths: (reaches undefined) under signoff.unlock: on must still enforce the owning surface's lock and merge bar (never auto-unlocking with zero gates).
+    const outside = behind();
+    const lock = fileReceipt("surface-lock", LEDGER, { evidence: [line("locked auth: incident")], authorized: "Pat asked: freeze" });
+    for (const change of ["removed", "changed"] as const) {
+      const bare = await unlock(outside.d, {
+        doctrineText: POSTURE("{ one-way: human, two-way: self, unlock: on }"),
+        issue: [defineFuture(outside.head, ["door: two-way (+1 -0 ~0)"])],
+        changeImpact: doors({ id: DOOR, change }),
+      });
+      expect(bare.rc, `outside ${change} bare`).toBe(3);
+      expect(bare.stdout, `outside ${change} bare`).toStartWith(`@door\tone-way\tentrypoint changed ${DOOR}\n`);
+      expect(bare.stdout, `outside ${change} bare`).toContain("@lock\topen\tauth\nadversarial-review\tmissing\t-\n");
+      expect(bare.stdout, `outside ${change} bare`).toEndWith("@unlock\thuman\tmerge\n");
+
+      const locked = await unlock(outside.d, {
+        doctrineText: POSTURE("{ one-way: human, two-way: self, unlock: on }"),
+        issue: [
+          reviewed(bound("adversarial-review", outside.head), { dir: outside.d, base: outside.base, head: outside.head, surface: "auth" }),
+          bound("posture-check", outside.head),
+          defineFuture(outside.head, ["door: two-way (+1 -0 ~0)"]),
+        ],
+        ledger: [lock],
+        changeImpact: doors({ id: DOOR, change }),
+      });
+      expect(locked.rc, `outside ${change} locked`).toBe(3);
+      expect(locked.stdout, `outside ${change} locked`).toContain("@lock\tlocked\tauth\n");
+      expect(locked.stdout, `outside ${change} locked`).toEndWith("@unlock\thuman\tmerge\n");
+    }
+  });
+
+  // admits: boundary-io: a link nobody can check (no door reader, or a door neither side declares) must refuse, never read as a registry with no links.
+  it("refuses a linked registry with no door reader, or a link no side declares", async () => {
+    const { d, head } = behind();
+    const df = defineFuture(head, ["door: two-way (+1 -0 ~0)"]);
+    const blind = await unlock(d, { issue: [df] });
+    expect({ rc: blind.rc, why: blind.stderr.includes("links external doors, and this build reads no door facts") }).toEqual({ rc: 3, why: true });
+    const dangling = await unlock(d, { issue: [df], changeImpact: doors({ id: "srn:entrypoint:shop-api/other" }) });
+    expect({ rc: dangling.rc, why: dangling.stderr.includes(`neither side of the change declares: ${DOOR}`) }).toEqual({ rc: 3, why: true });
+    const none = await unlock(d, { issue: [df], changeImpact: async () => null });
+    expect(none.rc).toBe(3);
+  });
+
+  // admits: integration: an action a reached surface leaves out stays human-signed, as it does on a path crossing.
+  it("a reached surface that lists no merge bar keeps a one-way merge human", async () => {
+    const reg = `surfaces:\n  auth:\n    paths:\n      - src/auth/**\n    entrypoints: [${DOOR}]\n${REVIEW_SKILLS}`;
+    const { d, head } = shop(reg, (dir) => write(dir, "src/other.ts", "y\n"));
+    const r = await unlock(d, {
+      doctrineText: POSTURE("{ one-way: human, two-way: self, unlock: on }"),
+      issue: [defineFuture(head, ["door: one-way (+0 -1 ~0)"], { authorized: "Pat asked: drop it" }), bound("posture-check", head)],
+      changeImpact: reaching,
+    });
+    expect({ rc: r.rc, why: r.stderr.includes(`auth: reached through ${DOOR}; one_way_unlock.merge is not listed`) }).toEqual({ rc: 3, why: true });
+  });
+
+  // admits: integration: a surface linked via srn:door: must enforce the same reach bar and one-way declaration rule as srn:entrypoint:; the registry schema and unlock door reader meet only here.
+  it("accepts srn:door: links for reach-derived bars and one-way door changes", async () => {
+    const v1Door = "srn:door:shop-api/public";
+    const v1Linked = REGISTRY(`    entrypoints: [${v1Door}]\n`);
+    const { d, head } = shop(v1Linked, (dir) => write(dir, "src/other.ts", "y\n"));
+    const reach = await unlock(d, {
+      issue: [defineFuture(head, ["door: one-way (+0 -1 ~0)"], { authorized: "Pat asked: drop it" }), bound("posture-check", head)],
+      changeImpact: doors({ id: v1Door, reaches: "srn:svc:shop-db (src/other.ts)" }),
+    });
+    expect(reach.rc).toBe(3);
+    expect(reach.stdout).toStartWith(`@reach\tauth\t${v1Door}\tsrn:svc:shop-db (src/other.ts)\n@door\tone-way\tdefine-future\n`);
+    const altered = await unlock(d, {
+      issue: [defineFuture(head, ["door: two-way (+1 -0 ~0)"])],
+      changeImpact: doors({ id: v1Door, change: "changed" }),
+    });
+    expect({ rc: altered.rc, door: altered.stdout.split("\n")[0] }).toEqual({ rc: 3, door: `@door\tone-way\tentrypoint changed ${v1Door}` });
+  });
+
+  // admits: integration: a two-way merge reaching a locked surface via entrypoints previously skipped readLock and returned not-needed; lock enforcement on two-way reachOnly is runtime branch logic.
+  it("checks readLock on reachOnly surfaces even on a two-way merge and fails closed when locked", async () => {
+    const { d, head } = behind();
+    const lock = fileReceipt("surface-lock", LEDGER, { evidence: [line("locked auth: incident in flight")], authorized: "Pat asked: freeze auth" });
+    const locked = await unlock(d, { issue: [defineFuture(head, ["door: two-way (+1 -0 ~0)"])], ledger: [lock], changeImpact: reaching });
+    expect(locked.rc).toBe(3);
+    expect(locked.stdout).toContain("@lock\tlocked\tauth\n");
+    expect(locked.stdout).toEndWith("@unlock\thuman\tmerge\n");
+    expect(locked.stderr).toContain("incident in flight");
+  });
+
+  // admits: integration: unreadable doctrine (read: null) or a doctrine with no active posture previously failed open as not-needed on two-way path and reachOnly surface crossings.
+  it("fails closed on unreadable or active-less doctrine on two-way surface crossings", async () => {
+    const { d, head } = shop();
+    const df = defineFuture(head, ["door: two-way (+1 -0 ~0)"]);
+    const nullDoc = await unlock(d, { issue: [df], doctrineNull: true });
+    expect(nullDoc.rc).toBe(3);
+    expect(nullDoc.stdout).toEndWith("@unlock\thuman\tmerge\n");
+    expect(nullDoc.stderr).toContain("doctrine doctrine.md could not be read");
+
+    const missingActive = await unlock(d, { issue: [df], doctrineText: "active: missing\n\n## bau\nDefault\n" });
+    expect(missingActive.rc).toBe(3);
+    expect(missingActive.stdout).not.toContain("@unlock\tnot-needed");
+    expect(missingActive.stderr).toContain("active: missing");
+
+    const noActive = await unlock(d, { issue: [df], doctrineRead: { active: "missing", postures: [], problems: [] } });
+    expect(noActive.rc).toBe(3);
+    expect(noActive.stdout).toEndWith("@unlock\thuman\tmerge\n");
+    expect(noActive.stderr).toContain("has no active posture");
+
+    const reached = behind();
+    const reachedNull = await unlock(reached.d, { issue: [defineFuture(reached.head, ["door: two-way (+1 -0 ~0)"])], doctrineNull: true, changeImpact: reaching });
+    expect(reachedNull.rc).toBe(3);
+    expect(reachedNull.stdout).toContain("@lock\topen\tauth\n");
+    expect(reachedNull.stdout).toEndWith("@unlock\thuman\tmerge\n");
+    expect(reachedNull.stderr).toContain("doctrine doctrine.md could not be read");
+
+    // Malformed policy fence (read.problems.length > 0 while activePosture(read) is still defined with policy: null) must fail closed on two-way, governanceOnlyTighter, and one-way unlock.
+    const malformedDoc = "active: bau\n\n## bau\nBroken policy\n```yaml\npolicy:\n  signoff:\n    waive: true\n```\n";
+    const invalidTwoWay = await unlock(d, { issue: [df], doctrineText: malformedDoc });
+    expect(invalidTwoWay.rc).toBe(3);
+    expect(invalidTwoWay.stdout).not.toContain("@unlock\tnot-needed");
+    expect(invalidTwoWay.stderr).toContain("waive");
+
+    const tightGov = shop(REGISTRY(), (dir) => {
+      write(dir, ".claude/surfaces.yml", REGISTRY().replace("      - src/auth/**\n", "      - src/auth/**\n      - src/gate-house/**\n"));
+    });
+    const invalidGov = await unlock(tightGov.d, { issue: [], doctrineText: malformedDoc });
+    expect(invalidGov.rc).toBe(3);
+    expect(invalidGov.stdout).not.toContain("@unlock\tnot-needed");
+    expect(invalidGov.stderr).toContain("waive");
+
+    const noActiveGov = await unlock(tightGov.d, { issue: [], doctrineRead: { active: "missing", postures: [], problems: [] } });
+    expect(noActiveGov.rc).toBe(3);
+    expect(noActiveGov.stdout).toEndWith("@unlock\thuman\tmerge\n");
+    expect(noActiveGov.stderr).toContain("has no active posture");
+  });
+
+  // admits: integration: reachOnly previously shared a cross-surface review pool and skipped gates in judgedGates, allowing a path-crossed surface's review-report@1 to satisfy a reached surface without checking its class_taxonomy.
+  it("judges reachOnly surfaces against their own vocabulary without reusing a path-crossed surface's review report", async () => {
+    /** When reachOnly skips judgedGates or shares a pool across surfaces, a PR touching auth and reaching billing via entrypoints unlocks with only an auth review report — observed at checkUnlock exit status and stderr. */
+    const billingDoor = "srn:entrypoint:shop-api/bill";
+    const multiReg = `surfaces:
+  auth:
+    paths:
+      - src/auth/**
+    class_taxonomy: thoughts/vocabulary/auth.md
+    one_way_unlock:
+      merge: [adversarial-review]
+    ledger: ${LEDGER}
+    change_budget: 2
+  billing:
+    paths:
+      - src/billing/**
+    class_taxonomy: thoughts/vocabulary/billing.md
+    entrypoints: [${billingDoor}]
+    one_way_unlock:
+      merge: [adversarial-review]
+    ledger: ABC-10
+${REVIEW_SKILLS}`;
+    const { d, head, base } = shop(multiReg, (dir) => {
+      write(dir, "src/auth/login.ts", "export const a = 2;\n");
+    });
+    const oneWay = defineFuture(head, ["door: one-way (+0 -1 ~0)"], { authorized: "Pat asked: drop it" });
+    const authOnlyReview = reviewed(bound("adversarial-review", head), { dir: d, base, head, surface: "auth" });
+    const auditAuth = fileReceipt("audit-surfaces", LEDGER);
+    const annAuth = fileReceipt("unlocked-merge", LEDGER, {
+      evidence: [line(["unlocked one-way: merge", "surface: auth", `issue: ${ISSUE} head: ${head}`].join("\n"))],
+    });
+    const reachBilling = doors({ id: billingDoor, reaches: "srn:service:billing (src/auth/login.ts)" });
+
+    // An auth-only review report must NOT satisfy reached surface billing's adversarial-review bar.
+    const blocked = await unlock(d, {
+      doctrineText: POSTURE("{ one-way: human, two-way: self, unlock: on }"),
+      issue: [oneWay, bound("posture-check", head), authOnlyReview],
+      ledger: [auditAuth, annAuth],
+      changeImpact: reachBilling,
+    });
+    expect(blocked.rc).toBe(3);
+    expect(blocked.stdout).toContain("adversarial-review\twrong-surface\tPASS\n");
+    expect(blocked.stderr).toContain("billing: adversarial-review: wrong-surface");
+    expect(blocked.stderr).toContain("thoughts/vocabulary/billing.md");
+
+    // A receipt carrying review-report@1 evidence for BOTH auth and billing satisfies both surfaces and unlocks.
+    const billingOnlyReview = reviewed(bound("adversarial-review", head), { dir: d, base, head, surface: "billing" });
+    const bothReview = {
+      ...authOnlyReview,
+      evidence: [...(authOnlyReview.evidence as unknown[]), ...(billingOnlyReview.evidence as unknown[])],
+    };
+    const passed = await unlock(d, {
+      doctrineText: POSTURE("{ one-way: human, two-way: self, unlock: on }"),
+      issue: [oneWay, bound("posture-check", head), bothReview],
+      ledger: [auditAuth, annAuth],
+      changeImpact: reachBilling,
+    });
+    expect({ rc: passed.rc, last: passed.stdout.split("\n").at(-2) }).toEqual({ rc: 0, last: "@unlock\tunlocked\tmerge" });
+  });
+});
+
+describe("checkUnlock merge: head-binding of define-future, user_impact, and surface-widen", () => {
+  // admits: integration: stale or unbound define-future, user_impact, and surface-widen receipts previously classified newer code commits as two-way or covered widenings; git ancestry and monotonic U-class folding run at runtime.
+  it("requires head-bound define-future, user_impact, and surface-widen receipts while keeping thoughts/ notes bound and guarded U2 monotonic", async () => {
+    const { d, head, base } = shop();
+
+    // 1. Stale define-future at base fails closed to define-future stale-head even when a head-bound U1 scope receipt exists.
+    const staleDf = await unlock(d, { issue: [defineFuture(base, ["door: two-way (+1 -0 ~0)"]), scoped("U1", head)] });
+    expect({ rc: staleDf.rc, door: staleDf.stdout.split("\n")[0] }).toEqual({ rc: 3, door: "@door\tone-way\tdefine-future stale-head" });
+
+    // 2. File-artifact define-future fails closed to define-future stale-head.
+    const fileDf = await unlock(d, { issue: [fileReceipt("define-future", ISSUE, { evidence: [line("door: two-way (+1 -0 ~0)")], user_impact: "U1" }), scoped("U1", head)] });
+    expect({ rc: fileDf.rc, door: fileDf.stdout.split("\n")[0] }).toEqual({ rc: 3, door: "@door\tone-way\tdefine-future stale-head" });
+
+    // 3. Stale or file-artifact user_impact with no head-bound classification fails closed to user-impact stale-head.
+    const staleImpact = await unlock(d, { issue: [scoped("U1", base)] });
+    expect({ rc: staleImpact.rc, door: staleImpact.stdout.split("\n")[0] }).toEqual({ rc: 3, door: "@door\tone-way\tuser-impact stale-head" });
+    const fileImpact = await unlock(d, { issue: [fileReceipt("understand-scope", ISSUE, { user_impact: "U1" })] });
+    expect({ rc: fileImpact.rc, door: fileImpact.stdout.split("\n")[0] }).toEqual({ rc: 3, door: "@door\tone-way\tuser-impact stale-head" });
+
+    // 4. BLOCKING or drifted user_impact at head cannot establish two-way.
+    const blockingImpact = await unlock(d, { issue: [bound("understand-scope", head, ISSUE, { verdict: "BLOCKING", user_impact: "U0" })] });
+    expect({ rc: blockingImpact.rc, door: blockingImpact.stdout.split("\n")[0] }).toEqual({ rc: 3, door: "@door\tone-way\tuser-impact stale-head" });
+    const driftedImpact = await unlock(d, {
+      issue: [
+        {
+          ...bound("understand-scope", head, ISSUE, { user_impact: "U0" }),
+          artifact: { _tag: "git", repo: "acme/shop", ref: "feat", commit: head, path: "review.md", sha256: sha256Hex("tampered") },
+        },
+      ],
+    });
+    expect({ rc: driftedImpact.rc, door: driftedImpact.stdout.split("\n")[0] }).toEqual({ rc: 3, door: "@door\tone-way\tuser-impact stale-head" });
+
+    // 4b. Symbolic refs ("HEAD") and short SHAs in artifact.commit fail closed at schema decode AND in commitBoundToHead.
+    const directGit = liveGit({ PATH: process.env.PATH, HOME: home });
+    for (const sym of ["HEAD", head.slice(0, 12)]) {
+      const symDf = await unlock(d, { issue: [defineFuture(sym, ["door: two-way (+1 -0 ~0)"]), scoped("U1", head)] });
+      expect({ rc: symDf.rc, mismatch: symDf.stderr.includes("does not decode under the gates contract") }, sym).toEqual({ rc: 3, mismatch: true });
+      const symImpact = await unlock(d, { issue: [scoped("U1", sym)] });
+      expect({ rc: symImpact.rc, mismatch: symImpact.stderr.includes("does not decode under the gates contract") }, sym).toEqual({ rc: 3, mismatch: true });
+      expect((await commitBoundToHead(directGit, d, sym, head)).bound, sym).toBe(false);
+    }
+
+    // 4c. Valid SKIPPED define-future (even with a file artifact) defers cleanly to a head-bound user_impact receipt.
+    const skippedDf = fileReceipt("define-future", ISSUE, { verdict: "SKIPPED", authorized: "Pat asked: no graph delta", reason: "no graph estate here" });
+    const deferredTwoWay = await unlock(d, { issue: [skippedDf, scoped("U1", head)] });
+    expect({ rc: deferredTwoWay.rc, door: deferredTwoWay.stdout.split("\n")[0], last: deferredTwoWay.stdout.split("\n").at(-2) }).toEqual({
+      rc: 0,
+      door: `@door\ttwo-way\trung ${AUTO} (U1:auth)`,
+      last: "@unlock\tnot-needed\tmerge",
+    });
+
+    // 5. Monotonic U2 guarding across commits: stale U2 at base cannot be lowered by ungranted or stale human-granted U0, only by a head-bound human-granted U0.
+    const u2Floor = `active: strict\n\n## strict\nStrict U2\n- U2 stays held.\n\`\`\`yaml\npolicy:\n  signoff: { one-way: human, two-way: self }\n  ceilings:\n    U2: ${HUMAN_BEFORE}\n\`\`\`\n`;
+    const staleU2Ungranted = await unlock(d, { issue: [scoped("U2", base), scoped("U0", head)], doctrineText: u2Floor });
+    expect({ rc: staleU2Ungranted.rc, door: staleU2Ungranted.stdout.split("\n")[0] }).toEqual({ rc: 3, door: `@door\tone-way\trung ${HUMAN_BEFORE} (U2:auth)` });
+
+    const staleHumanLower = await unlock(d, {
+      issue: [scoped("U2", base), bound("plan-review", base, ISSUE, { user_impact: "U0", authorized: "Pat asked: U0 at base" }), scoped("U0", head)],
+      doctrineText: u2Floor,
+    });
+    expect({ rc: staleHumanLower.rc, door: staleHumanLower.stdout.split("\n")[0] }).toEqual({ rc: 3, door: `@door\tone-way\trung ${HUMAN_BEFORE} (U2:auth)` });
+
+    const headHumanLower = await unlock(d, {
+      issue: [scoped("U2", base), bound("plan-review", head, ISSUE, { user_impact: "U0", authorized: "Pat asked: U0 at head" })],
+      doctrineText: u2Floor,
+    });
+    expect({ rc: headHumanLower.rc, door: headHumanLower.stdout.split("\n")[0], last: headHumanLower.stdout.split("\n").at(-2) }).toEqual({
+      rc: 0,
+      door: `@door\ttwo-way\trung ${AUTO} (U0:auth)`,
+      last: "@unlock\tnot-needed\tmerge",
+    });
+
+    // 6. A thoughts/-only commit after head keeps earlier define-future and user_impact bound.
+    write(d, "thoughts/shared/note.md", "# note\n");
+    git(d, "add", "thoughts/shared/note.md");
+    git(d, "commit", "-q", "-m", "add gate note");
+    const afterNote = git(d, "rev-parse", "HEAD");
+    const stillBound = await unlock(d, { issue: [defineFuture(head, ["door: two-way (+1 -0 ~0)"])], headSha: afterNote });
+    expect({ rc: stillBound.rc, last: stillBound.stdout.split("\n").at(-2) }).toEqual({ rc: 0, last: "@unlock\tnot-needed\tmerge" });
+
+    // 7. surface-widen must be bound to head: file-artifact and stale-commit receipts report stale-head / uncovered, while a head-bound receipt covers the wider row.
+    const widened = shop(REGISTRY(), (dir) => {
+      write(dir, ".claude/surfaces.yml", REGISTRY().replace("      - src/auth/**\n", "      - src/auth/login.ts\n"));
+    });
+    const widenRow = "surface\tauth\tpaths\twider\tremoved src/auth/**; added src/auth/login.ts\n";
+    const widenFile = join(tmp({ "widen.md": widenRow }), "widen.md");
+    const fileWiden = await unlock(widened.d, {
+      issue: [
+        {
+          schema: "gate-receipt@v2",
+          gate: "surface-widen",
+          issue: ISSUE,
+          verdict: "PASS",
+          authorized: "Pat asked: widen",
+          artifact: { _tag: "file", path: widenFile, sha256: sha256Hex(widenRow) },
+          actor: "op@example.com",
+          evidence: [],
+          recorded_at: "2026-11-20T08:00:00.000Z",
+        },
+      ],
+    });
+    expect(fileWiden.rc).toBe(3);
+    expect(fileWiden.stderr).toContain("without a human surface-widen receipt covering them (stale-head");
+
+    write(widened.d, "thoughts/widen.md", widenRow);
+    git(widened.d, "add", "thoughts/widen.md");
+    git(widened.d, "commit", "-q", "-m", "commit widen rows");
+    const widenCommit = git(widened.d, "rev-parse", "HEAD");
+    const boundWiden = await unlock(widened.d, {
+      headSha: widenCommit,
+      issue: [
+        {
+          schema: "gate-receipt@v2",
+          gate: "surface-widen",
+          issue: ISSUE,
+          verdict: "PASS",
+          authorized: "Pat asked: widen",
+          artifact: { _tag: "git", repo: "acme/shop", ref: "feat", commit: widenCommit, path: "thoughts/widen.md", sha256: sha256Hex(widenRow) },
+          actor: "op@example.com",
+          evidence: [],
+          recorded_at: "2026-11-20T08:00:00.000Z",
+        },
+      ],
+    });
+    expect(boundWiden.rc).toBe(3);
+    expect(boundWiden.stderr).not.toContain("without a human surface-widen receipt covering them");
+
+    // A thoughts/-only commit after surface-widen keeps it bound to head.
+    write(widened.d, "thoughts/after-widen-note.md", "# note\n");
+    git(widened.d, "add", "thoughts/after-widen-note.md");
+    git(widened.d, "commit", "-q", "-m", "note after widen");
+    const noteAfterWiden = git(widened.d, "rev-parse", "HEAD");
+    const boundAfterNote = await unlock(widened.d, {
+      headSha: noteAfterWiden,
+      issue: [
+        {
+          schema: "gate-receipt@v2",
+          gate: "surface-widen",
+          issue: ISSUE,
+          verdict: "PASS",
+          authorized: "Pat asked: widen",
+          artifact: { _tag: "git", repo: "acme/shop", ref: "feat", commit: widenCommit, path: "thoughts/widen.md", sha256: sha256Hex(widenRow) },
+          actor: "op@example.com",
+          evidence: [],
+          recorded_at: "2026-11-20T08:00:00.000Z",
+        },
+      ],
+    });
+    expect(boundAfterNote.rc).toBe(3);
+    expect(boundAfterNote.stderr).not.toContain("without a human surface-widen receipt covering them");
+
+    // A later code commit invalidates the earlier surface-widen receipt.
+    write(widened.d, "src/other.ts", "changed after widen\n");
+    git(widened.d, "add", "src/other.ts");
+    git(widened.d, "commit", "-q", "-m", "code after widen");
+    const afterWiden = git(widened.d, "rev-parse", "HEAD");
+    const staleWiden = await unlock(widened.d, {
+      headSha: afterWiden,
+      issue: [
+        {
+          schema: "gate-receipt@v2",
+          gate: "surface-widen",
+          issue: ISSUE,
+          verdict: "PASS",
+          authorized: "Pat asked: widen",
+          artifact: { _tag: "git", repo: "acme/shop", ref: "feat", commit: widenCommit, path: "thoughts/widen.md", sha256: sha256Hex(widenRow) },
+          actor: "op@example.com",
+          evidence: [],
+          recorded_at: "2026-11-20T08:00:00.000Z",
+        },
+      ],
+    });
+    expect(staleWiden.rc).toBe(3);
+    expect(staleWiden.stderr).toContain("without a human surface-widen receipt covering them (stale-head");
+  });
+});
+
+describe("unlockBar qualifier union and judgeGate compound qualifiers", () => {
+  // admits: algorithmic: unlockBar previously shadowed stricter posture review qualifiers by base name and judgeGate discarded compound qualifier tails via split(":"); qualifier grammar is runtime string parsing no type checks.
+  it("unions stricter and unknown posture review qualifiers without shadowing while deduplicating covered bare or weaker effort gates", () => {
+    const bareSurf = { name: "auth", one_way_unlock: { merge: ["adversarial-review"] as const } };
+    expect(unlockBar(bareSurf, "merge", undefined, ["adversarial-review:high"]).gates).toEqual(["adversarial-review", "adversarial-review:high", "posture-check"]);
+    expect(unlockBar(bareSurf, "merge", undefined, ["adversarial-review:clean"]).gates).toEqual(["adversarial-review", "adversarial-review:clean", "posture-check"]);
+    expect(unlockBar(bareSurf, "merge", undefined, ["adversarial-review"]).gates).toEqual(["adversarial-review", "posture-check"]);
+
+    const lowSurf = { name: "auth", one_way_unlock: { merge: ["adversarial-review:low"] as const } };
+    expect(unlockBar(lowSurf, "merge", undefined, ["adversarial-review:high", "adversarial-review:clean"]).gates).toEqual([
+      "adversarial-review:low",
+      "adversarial-review:high",
+      "adversarial-review:clean",
+      "posture-check",
+    ]);
+
+    const maxSurf = { name: "auth", one_way_unlock: { merge: ["adversarial-review:max"] as const } };
+    expect(unlockBar(maxSurf, "merge", undefined, ["adversarial-review", "adversarial-review:high"]).gates).toEqual(["adversarial-review:max", "posture-check"]);
+    expect(unlockBar(maxSurf, "merge", undefined, ["adversarial-review:clean"]).gates).toEqual(["adversarial-review:max", "adversarial-review:clean", "posture-check"]);
+    expect(unlockBar(maxSurf, "merge", undefined, ["adversarial-review:high:clean", "adversarial-review:clean:bogus"]).gates).toEqual([
+      "adversarial-review:max",
+      "adversarial-review:high:clean",
+      "adversarial-review:clean:bogus",
+      "posture-check",
+    ]);
+
+    const cleanSurf = { name: "auth", one_way_unlock: { merge: ["adversarial-review:clean"] as const } };
+    expect(unlockBar(cleanSurf, "merge", undefined, ["adversarial-review:low"]).gates).toEqual(["adversarial-review:clean", "adversarial-review:low", "posture-check"]);
+
+    const lrSurf = { name: "auth", one_way_unlock: { merge: ["linear-review"] as const } };
+    expect(unlockBar(lrSurf, "merge", undefined, ["linear-review:clean"]).gates).toEqual(["linear-review", "linear-review:clean", "posture-check"]);
+    const lrCleanSurf = { name: "auth", one_way_unlock: { merge: ["linear-review:clean"] as const } };
+    expect(unlockBar(lrCleanSurf, "merge", undefined, ["linear-review:max", "linear-review:clean:bogus"]).gates).toEqual([
+      "linear-review:clean",
+      "linear-review:max",
+      "linear-review:clean:bogus",
+      "posture-check",
+    ]);
+  });
+
+  // admits: integration: judgeGate must fail closed as unjudged on compound qualifiers (:high:clean, :clean:bogus) instead of truncating at the second colon and passing.
+  it("fails closed as unjudged on compound qualifiers in checkUnlock", async () => {
+    const { d, head, base } = shop();
+    const oneWay = defineFuture(head, ["door: one-way (+0 -1 ~0)"], { authorized: "Pat asked: drop it" });
+    const review = reviewed(bound("adversarial-review", head), { dir: d, base, head, surface: "auth" });
+    const lr = fileReceipt("linear-review", ISSUE, { evidence: [line(`pr: 7 @ ${head}`)] });
+    const baseDoc = readDoctrine(POSTURE("{ one-way: human, two-way: self, unlock: on }"));
+
+    for (const badGate of ["adversarial-review:high:clean", "adversarial-review:clean:bogus", "linear-review:clean:bogus"]) {
+      const compoundDoc = {
+        ...baseDoc,
+        postures: baseDoc.postures.map((p) => ({
+          ...p,
+          policy: {
+            ...p.policy,
+            signoff: { "one-way": "human" as const, "two-way": "self" as const, unlock: "on" as const, raise: { auth: { merge: [badGate] } } },
+          },
+        })),
+      };
+      const r = await unlock(d, {
+        doctrineRead: compoundDoc,
+        issue: [oneWay, review, lr, bound("posture-check", head)],
+        ledger: UNLOCKED(head).ledger,
+        pr: 7,
+      });
+      expect(r.rc, badGate).toBe(3);
+      expect(r.stdout, badGate).toContain(`${badGate}\tunjudged\tPASS\n`);
+      expect(r.stdout, badGate).toEndWith("@unlock\thuman\tmerge\n");
+    }
+
+    // End-to-end: repo lists adversarial-review:low while posture raises adversarial-review:high and :clean; a low-effort or AMENDED report must fail closed, and a high-effort PASS unlocks.
+    const lowRepo = shop(REGISTRY().replace("merge: [adversarial-review]", "merge: [adversarial-review:low]"));
+    const lowOneWay = defineFuture(lowRepo.head, ["door: one-way (+0 -1 ~0)"], { authorized: "Pat asked: drop it" });
+    const raiseDoc = POSTURE("{ one-way: human, two-way: self, unlock: on, raise: { auth: { merge: [adversarial-review:high, adversarial-review:clean] } } }").replace(
+      "policy:\n",
+      "policy:\n  review: { mechanism: none, one-way: adversarial-review }\n",
+    );
+    const lowReport = reviewed(bound("adversarial-review", lowRepo.head), { dir: lowRepo.d, base: lowRepo.base, head: lowRepo.head, surface: "auth", effort: "low" });
+    const tooLow = await unlock(lowRepo.d, {
+      doctrineText: raiseDoc,
+      issue: [lowOneWay, lowReport, bound("posture-check", lowRepo.head)],
+      ledger: UNLOCKED(lowRepo.head).ledger,
+    });
+    expect(tooLow.rc).toBe(3);
+    expect(tooLow.stdout).toContain("adversarial-review:high\tblocking\tPASS\n");
+    expect(tooLow.stdout).toEndWith("@unlock\thuman\tmerge\n");
+
+    const amendedHigh = reviewed(bound("adversarial-review", lowRepo.head, ISSUE, { verdict: "AMENDED" }), {
+      dir: lowRepo.d,
+      base: lowRepo.base,
+      head: lowRepo.head,
+      surface: "auth",
+      effort: "high",
+    });
+    const notClean = await unlock(lowRepo.d, {
+      doctrineText: raiseDoc,
+      issue: [lowOneWay, amendedHigh, bound("posture-check", lowRepo.head)],
+      ledger: UNLOCKED(lowRepo.head).ledger,
+    });
+    expect(notClean.rc).toBe(3);
+    expect(notClean.stdout).toContain("adversarial-review:clean\tnot-clean\tAMENDED\n");
+    expect(notClean.stdout).toEndWith("@unlock\thuman\tmerge\n");
+
+    const passHigh = reviewed(bound("adversarial-review", lowRepo.head), {
+      dir: lowRepo.d,
+      base: lowRepo.base,
+      head: lowRepo.head,
+      surface: "auth",
+      effort: "high",
+    });
+    const unlockedHigh = await unlock(lowRepo.d, {
+      doctrineText: raiseDoc,
+      issue: [lowOneWay, passHigh, bound("posture-check", lowRepo.head)],
+      ledger: UNLOCKED(lowRepo.head).ledger,
+    });
+    expect(unlockedHigh.rc).toBe(0);
+    expect(unlockedHigh.stdout).toContain("adversarial-review:high\tpass\tPASS\n");
+    expect(unlockedHigh.stdout).toContain("adversarial-review:clean\tpass\tPASS\n");
+    expect(unlockedHigh.stdout).toEndWith("@unlock\tunlocked\tmerge\n");
   });
 });

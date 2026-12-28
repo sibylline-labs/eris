@@ -18,7 +18,7 @@ export const FIRST_CONTACT = "first-contact";
 export const INGRESS_LINE = /^ingress:\s*\S/i;
 /** The gate a declared replacement owes on the pre-merge floor, whatever the user-impact class. */
 export const PARITY = "parity";
-/** The evidence line that declares a replaced target (or `none <reason>`) on any receipt of the issue. */
+/** The evidence line that declares a replaced target (or `none <reason>`, `none; <reason>`, etc.) on a gate's latest receipt. */
 export const REPLACES_LINE = /^replaces:\s*\S/i;
 /** Comparison modes accepted on a passing `parity` receipt. */
 export const PARITY_MODES = ["identical", "redesign"] as const;
@@ -29,9 +29,9 @@ const HEX = /\b([0-9a-f]{7,40})\b/i;
 const KEY_REF = /\b[A-Z][A-Z0-9]{0,9}(?:-[A-Z0-9]*\d[A-Z0-9]*)+\b|\bD\d+\b/;
 const NAMED_REF = /\b(?:decision|adr|lbd|issue)\s+#?\d+\b|(?:^|[\s(])#\d+\b|https?:\/\/\S+/i;
 
-/** Whether a `replaces:` value is an explicit non-replacement declaration (`none <reason>` or `none (<why>)`), never bare `none`. */
+/** Whether a `replaces:` value is an explicit non-replacement declaration (`none <reason>`, `none; <reason>`, or `none (<why>)`), never bare `none`. */
 export function isReplacesNone(value: string): boolean {
-  const m = /^none(?:\s+(.+)|[:(](.+))$/i.exec(value.trim());
+  const m = /^none(?:\s+(.+)|[:;,.\-–—(](.+))$/i.exec(value.trim());
   if (m === null) return false;
   const reason = (m[1] ?? m[2] ?? "").replace(/[()]/g, "").trim();
   return /[A-Za-z0-9]/.test(reason);

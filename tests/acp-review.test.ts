@@ -50,7 +50,9 @@ describe("the review a pull request gets", () => {
     ["rapid-prototype", TIER1, "adversarial-review", "both", 3],
     ["business-as-usual", PLAIN, undefined, "adversarial-review", 1],
     ["business-as-usual", TIER1, undefined, "both", 3],
-    ["business-as-usual", TIER1, "none", "linear-review", 3],
+    ["business-as-usual", TIER1, "none", "both", 3],
+    ["business-as-usual", TIER1, "linear-review", "both", 3],
+    ["rapid-prototype", TIER1, "linear-review", "both", 3],
   ] as const)("%s, %p, asked %p: %s", (posture, files, asked, mechanism, level) => {
     const scope = doorOf({ surfaces, surfacesProblem: null }, files, true);
     const r = resolveReviewMechanism({ policy: POSTURES[posture], door: scope.door, surfaces: scope.surfaces.map((s) => s.name), override: { review: asked } });

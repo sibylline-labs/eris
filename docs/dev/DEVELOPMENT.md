@@ -71,7 +71,8 @@ stdout carries the payload and nothing else; stderr carries every diagnostic;
 (`output-json-unsupported`). Never add a per-command output-format flag.
 
 **Failures are slugged.** A failure writes the block from `renderFailureBlock`
-(`ts/lib/eris-fail.ts`) to stderr and nothing to stdout. Every slug has a heading
+(`ts/lib/eris-fail.ts`) to stderr and nothing to stdout; under `--output json` core adds the
+record on stdout (`src/cli/failure-record.ts`). Every slug has a heading
 in [ERRORS.md](../ERRORS.md); `tests/errors-doc.test.ts` harvests slugs from the
 source and fails on one without.
 
@@ -88,8 +89,9 @@ capped by `ERIS_BATCH_CONCURRENCY` (`src/runtime/batch.ts`).
 whole exchange, a reply has a byte cap, and a request with the login bearer follows no
 redirect. A handler that maps refusals itself calls `httpAnswer` (`src/cli/gateway.ts`).
 `no-raw-fetch-outside-hera` and `no-zod-imports` hold both. Hera and Effect load inside
-handlers only: `tests/startup-budget.test.ts` holds `eris --version` and `eris completion`
-under 50 ms on the binary. `Schema.Record` drops an entry whose key fails its key schema,
+handlers only: `tests/startup-budget.test.ts` traces the modules `eris --version` and
+`eris completion` load and fails when Hera or Effect is among them (a CPU limit measured the
+hosted runner as much as eris). `Schema.Record` drops an entry whose key fails its key schema,
 so a key rule that must refuse is a filter over the whole map.
 
 **Every bun eris launches carries `--no-env-file --config=/dev/null`**, so a

@@ -41,8 +41,13 @@ export declare function profilesJsonSchema(): Record<string, unknown>;
 export declare function surfacesJsonSchema(): Record<string, unknown>;
 /** `GateReviewReportV1` as Draft 2020-12 JSON Schema plus `x-eris-review-report` contract metadata. */
 export declare function reviewReportJsonSchema(): Record<string, unknown>;
+/** Build-level options for `remediateHandler`. */
+export interface RemediateOptions {
+    /** Runtimes this build can launch; absent leaves `remediate.runtime.default` unchanged. */
+    readonly runtimes?: ReadonlyArray<string> | undefined;
+}
 /** `eris gate remediate`, with what the build supplies; `deps` is what a test substitutes. */
-export declare function remediateHandler(defaults: GateDefaults, launch: LaunchRound, deps?: GateDeps): VerbHandler;
+export declare function remediateHandler(defaults: GateDefaults, launch: LaunchRound, deps?: GateDeps, opts?: RemediateOptions): VerbHandler;
 /** `eris gate schema`, with what the build supplies; `deps` is what a test substitutes. */
 export declare function schemaHandler(defaults?: GateDefaults, deps?: GateDeps): VerbHandler;
 /** `eris gate monotone`, with what the build supplies; `deps` is what a test substitutes. */

@@ -12,7 +12,7 @@
  * Signing a request is a person's job, so a test signs through `fake.signNext` directly.
  */
 
-import { parseMandateHandle, type MandatePrincipal } from "../../plugins/mandate/wire";
+import { parseMandateHandle, type MandatePrincipal, type MandateRequestContext } from "../../plugins/mandate/wire";
 import type { Answer, Recorded } from "./loopback";
 import type { FakeNode, Terms } from "./mandate-fake";
 import { REFUSAL_STATUS, type MandateGatewayState } from "./mandate-gateway";
@@ -61,7 +61,10 @@ export async function issueRoutes(state: MandateGatewayState, r: Recorded, path:
 
   if (path === "/v1/mandates/requests" && r.method === "POST") {
     try {
-      const created = fake.createRequest(body.terms as Terms);
+      const created = fake.createRequest(body.terms as Terms, {
+        ...(typeof body.ttl_seconds === "number" ? { ttl_seconds: body.ttl_seconds } : {}),
+        ...(body.context !== undefined ? { context: body.context as MandateRequestContext } : {}),
+      });
       if (state.tamper === "request-sign-url") {
         return json({ ...created, sign_url: `https://dash.example/mandate/requests/${created.claim_token.slice("mct_".length)}` });
       }

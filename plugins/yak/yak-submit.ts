@@ -58,7 +58,7 @@
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import { HeraSchema, type HeraSchemaIssue } from "@sibylline-labs/hera/schema";
-import { httpAnswer, jsonOf } from "../../src/cli/gateway";
+import { bearerOriginProblem, httpAnswer, jsonOf } from "../../src/cli/gateway";
 import {
   YakSubmission,
   YakReceipt,
@@ -332,6 +332,13 @@ export const DEFAULT_SUBMIT_TIMEOUT_MS = 30_000;
 /** A receipt is four short fields. */
 const RECEIPT_MAX_BYTES = 64 * 1024;
 
+/**
+ * Where a yak is posted.
+ *
+ * @pragma:calls
+ *   calls: srn:entrypoint:olympus-gateway/yak
+ *   gated_by: srn:contract:olympus/object/token
+ */
 const YAKS_INGRESS_PATH = "/v1/yaks";
 
 /** Warn-class slugs (environment/config/transport — never the
@@ -353,7 +360,8 @@ export type SubmitWarnSlug =
   | "yak-payload-too-large"
   | "yak-transport-error"
   | "yak-identity-id-too-long"
-  | "yak-redaction-overflow";
+  | "yak-redaction-overflow"
+  | "login-url-refused";
 
 /** What trims a body back under the whole-body cap: shared by the endpoint's 413
  *  row and the local pre-check, so both rungs give the same remedy. */
@@ -863,6 +871,10 @@ function resolveTargetRepoHints(
  * back as a typed `SubmitResult`.
  */
 export async function submitYak(params: SubmitParams): Promise<SubmitResult> {
+  const originProblem = bearerOriginProblem(params.url, "the Yaks URL");
+  if (originProblem !== null) {
+    return { status: "warn", slug: "login-url-refused", reason: originProblem };
+  }
   const timeoutMs = params.timeoutMs ?? DEFAULT_SUBMIT_TIMEOUT_MS;
 
   // --- step 2: redact (BEFORE key derivation) ------------------------------

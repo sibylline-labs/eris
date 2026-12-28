@@ -14,23 +14,40 @@
  *     a review gate (`isReviewGate`) passes only on a review-report@1, qualified or not; a qualifier
  *     this build cannot judge never passes, and review-report evidence reads blocking unless `reviews`
  *     is supplied; an external review gate (`EXTERNAL_REVIEW_GATES`, `linear-review`) carries no
- *     report: it binds to the head through its one `pr: <N> @ <sha>` evidence line, and takes only
- *     the `:clean` qualifier;
+ *     report: it binds to the head and pull request through its one `pr: <N> @ <sha>` evidence line
+ *     (requiring `--pr <N>`), and takes only the `:clean` qualifier;
  *   the surface's ledger issue holds a passing `audit-surfaces` receipt younger than `audit_ttl`, fewer
  *     than `change_budget` `unlocked-<action>` receipts since it, and an announcement for this head
  *     (or `--announce` writes it now, re-reading the lock first);
  *   the surface is not locked;
  *   no hard rule applies: a deploy to a system another owner holds, or a data-destroying effect,
  *     never unlocks (constants, never config);
- *   the diff touches no governance file: the registry, a registered vocabulary or a registered review
- *     skill (either side). Such a diff sets the bar itself, so it always reads human, and the monotone
- *     rows against the merge-base are printed and named in the reason; a wider row no human
- *     `surface-widen` receipt covers is its own reason.
+ *   the diff touches no governance file (the registry, a registered vocabulary or a registered review
+ *     skill, either side) unless committed `HEAD` monotone proves it strictly tighter with no
+ *     uncommitted governance edits (zero wider rows across every scope, at least one tighter row on
+ *     `surface`, `vocabulary`, or `review-skill`, no `review-skill` `entry` registration, no newly
+ *     added surface configuring `one_way_unlock`, `ledger`, or thresholds looser than defaults, no
+ *     zero-class/non-class new vocabulary or checklist, and positive repo-relative added globs).
+ *     The monotone rows against the merge-base are always printed, and every affected base surface's
+ *     lock and `signoff.two-way: human` / readable doctrine still apply; any wider row (with no human
+ *     `surface-widen` receipt naming it as its own reason) or non-tighter governance edit keeps the
+ *     action human-signed.
  *
- * A merge first reads the change's door (`mergeDoor`): the bar is for one-way doors only. A two-way
- * merge prints `@door two-way` and `@unlock not-needed` unless it is a governance diff, a crossed
- * surface is locked, or the posture holds two-way doors for a human. A one-way merge whose
- * `adversarial-review` has no receipt bound to the head prints, on the human path only, the
+ * A surface that links external doors (`entrypoints:`, merge-base registry) is also crossed, on a merge, by
+ * a change one of its doors reaches (`GateDefaults.changeImpact`'s `doors`): it prints `@reach`, checks
+ * that surface's lock on every merge (including two-way), and on a one-way merge adds that surface's bar
+ * (its baseline and budget stay with changes to its own paths). A linked door the change removes or alters
+ * makes the merge one-way. A registry that links doors with no `changeImpact`, or a link no side declares,
+ * refuses (`gate-unlock-unresolved`).
+ *
+ * A merge first reads the change's door (`mergeDoor`): the bar is for one-way doors only. Non-skipped
+ * `define-future`, `user_impact`, and `surface-widen` receipts must be bound to the PR head (stale or
+ * unbound receipts fail closed to one-way / uncovered while earlier `define-future` history and guarded
+ * `U2`/`U3` classes remain monotonic). A two-way merge prints `@door two-way` and `@unlock not-needed`
+ * unless it carries a non-tighter governance diff, a crossed or reached surface is locked, doctrine cannot
+ * be read or has no active posture, or the posture holds two-way doors for a human. Hard rules run before
+ * any `not-needed` return, including when no surface, governance file, or linked door is crossed. A one-way
+ * merge whose `adversarial-review` has no receipt bound to the head prints, on the human path only, the
  * `@dispatch` row that launches that review loop (`REVIEW_DISPATCH`), so the merging actor runs it;
  * likewise a bar `linear-review` prints the `eris gate linear-review` row (`LINEAR_REVIEW_DISPATCH`).
  * A review already recorded at the head, or naming no commit, is never re-dispatched.
@@ -40,9 +57,9 @@
  * is, carries a `door: <action>` evidence line (plus `hard-rule: <id>` when overriding a hard rule);
  * else `gate-unlock-human`, naming every reason.
  */
-import { type DoctrinePolicy, type DoctrineRead, type GateActor, type GateReceipt, type GatesEndpoint, type SurfacesFile, type RetryOpts } from "../../packages/gates-contract/src/index";
+import { type DoctrinePolicy, type DoctrineRead, type GateActor, type GateReceipt, type GatesEndpoint, type SurfacesFile, type RetryOpts, type UClass } from "../../packages/gates-contract/src/index";
 import { type Git } from "./git";
-import type { GateReviews, ReceiptLink } from "./index";
+import type { ChangeImpact, ChangeImpactRequest, GateReviews, ReceiptLink } from "./index";
 import { UNLOCKED_GATES, type UnlockAction } from "./ledger";
 import { type Signoff } from "./monotone";
 import { type MatchedSurface } from "./registry";
@@ -98,9 +115,21 @@ export declare function mergeDoor(input: {
         readonly bytes: Uint8Array | null;
     }> | undefined;
     readonly classed: ReadonlyArray<GateReceipt>;
+    /** Pre-resolved head-bound effective class (when supplied, overrides `effectiveClass(classed)`). */
+    readonly effectiveUClass?: {
+        readonly cls: UClass | undefined;
+        readonly stale?: boolean | undefined;
+    } | undefined;
+    /** Optional issue key, store timestamp map, cutover instant, and Mandate enforcement forwarded when falling back to `effectiveClass(classed)`. */
+    readonly issue?: string | undefined;
+    readonly receiptAt?: ReadonlyMap<GateReceipt, string> | undefined;
+    readonly proseCutoverAt?: string | undefined;
+    readonly requireMandate?: boolean | undefined;
     readonly policy: DoctrinePolicy | null | undefined;
     readonly posture: string | undefined;
     readonly crossings: ReadonlyArray<string>;
+    /** Linked external doors (`entrypoints:`) whose declaration the change removes or alters. */
+    readonly changedDoors?: ReadonlyArray<string> | undefined;
 }): MergeDoor;
 /**
  * A define-future door line that names a one-way door: labelled `one-way`, or any of whose counts,
@@ -118,12 +147,18 @@ export interface UnlockInput {
     readonly action: UnlockAction;
     /** The PR's base ref or sha: the bar's registry is read at the merge-base of it and HEAD. */
     readonly base: string;
+    /** Expected `<owner>/<repo>` slug (e.g. from GitHub `pull_request.base.repo.full_name`); must agree with `origin` when both exist. */
+    readonly repo?: string | undefined;
     /** The PR head the receipts must be bound to: omitted defaults to the checkout's HEAD. */
     readonly headSha?: string | undefined;
-    /** The pull request number, named in a `linear-review` dispatch row (`<N>` when absent). */
+    /** The pull request number: verifies HEAD matches the PR head via `gh` (unless `prHeadVerified` is set by a trusted CI event alongside `headSha`), binds `linear-review` receipts to this PR (required when an external PR-scoped review gate sits in the bar), and names it in dispatch rows (`<N>` when absent). */
     readonly pr?: number | undefined;
+    /** True only when a trusted caller (e.g. `eris gate ci` reading GitHub's `pull_request` event) already coupled `pr` and `headSha`; `verifiedHeadSha` still verifies `headSha` against the checkout. */
+    readonly prHeadVerified?: boolean | undefined;
     /** The registry path, relative to the repo root. */
     readonly registry: string;
+    /** True when `--registry` was passed explicitly; refuses instead of reading a missing path as "no registry". */
+    readonly registryExplicit?: boolean | undefined;
     /** For `deploy`: the `owner/repo` that owns the deployed system (hard rule: must match origin). */
     readonly target?: string | undefined;
     /** For `effect`: the effect kind (hard rule: never contains a data-destroying segment). */
@@ -141,6 +176,8 @@ export interface UnlockInput {
     };
     /** Distribution review-report judging (`gatePlugin({ reviews })`); absent fails closed as `blocking`. */
     readonly reviews?: GateReviews | undefined;
+    /** The build's door reader (`GateDefaults.changeImpact`), read on a merge when the registry links doors. */
+    readonly changeImpact?: ((req: ChangeImpactRequest) => Promise<ChangeImpact | null>) | undefined;
     readonly now: Date;
     /** The 429 policy of the receipt reads. */
     readonly readRetry: RetryOpts;
@@ -157,25 +194,58 @@ export interface UnlockInput {
 export type Decision = "unlocked" | "human-signed" | "not-needed";
 /**
  * The bar's gates for one surface and action, and whether the surface does not list the action at all.
- * `review` is what the posture's review funnel asks for; a gate the bar already holds, qualified or not, is not added twice.
+ * `review` is what the posture's review funnel asks for; stricter or unknown qualifiers are unioned rather than shadowed.
  */
 export declare function unlockBar(surface: Pick<MatchedSurface, "name" | "one_way_unlock">, action: UnlockAction, raise: Readonly<Record<string, Partial<Record<UnlockAction, ReadonlyArray<string>>>>> | undefined, review?: ReadonlyArray<string>): {
     readonly gates: readonly string[];
     readonly unlisted: boolean;
 };
+/** Printable ASCII only (`0x20..0x7E`): refuses control chars, invisible Unicode, Variation Selectors, combining marks, non-ASCII whitespace, and homoglyphs so tokens can never be hidden, split, or fused. */
+export declare const PRINTABLE_ASCII: RegExp;
 /** The hard rule that keeps this action with a human whatever the evidence, or null. */
 export declare function hardRule(action: UnlockAction, facts: {
     readonly target?: string | undefined;
     readonly effectKind?: string | undefined;
     readonly origin: string | null;
 }): string | null;
-/** `30d` / `720h` in milliseconds. */
+/** `30d` / `720h` in milliseconds, or `NaN` when `ttl` does not match `AUDIT_TTL` or exceeds safe integer precision. */
 export declare function ttlMs(ttl: string): number;
 /**
  * The registry committed at `rev`, decoded; null only when `rev`'s tree has no such path. Any other git
  * failure refuses (`gate-unlock-unresolved`): read as "no registry", it would pass a surface diff.
  */
 export declare function registryAt(g: Git, top: string, rev: string, path: string): Promise<SurfacesFile | null>;
-/** The issue's latest receipt for `gate` and, when it is a passing human-granted one, its artifact bytes. */
-export declare function humanSignoff(input: Pick<UnlockInput, "ep" | "g" | "cwd" | "readRetry" | "reviews">, issue: string, gate: string): Promise<Signoff>;
+/** A linked door the change reaches, and the surface that links it. */
+export interface Reached {
+    readonly surface: string;
+    readonly door: string;
+    readonly via: string;
+}
+/** Each external door a registry links (`entrypoints:`), to the surface that links it. */
+export declare function linkedDoors(registry: SurfacesFile | null): Map<string, string>;
+/**
+ * What the change does to the doors `linked` names: the ones it reaches, and the ones whose declaration
+ * it removes or alters. A link with no reader, or naming a door neither side declares, refuses.
+ */
+export declare function readLinkedDoors(linked: ReadonlyMap<string, string>, read: UnlockInput["changeImpact"], req: ChangeImpactRequest, registry: string): Promise<{
+    readonly reached: Reached[];
+    readonly changed: string[];
+}>;
+/**
+ * The event's head sha, resolved, when it is the checkout's HEAD or the PR parent of the merge commit
+ * CI checks out: `HEAD^2` of a two-parent merge whose first parent is the base tip and whose tree is
+ * git's clean merge of the two. Any other sha refuses, so the bar is never judged at a head that is not
+ * the one checked out.
+ */
+export declare function verifiedHeadSha(g: Git, top: string, headSha: string, checkout: string, tip: string, pr?: number): Promise<string>;
+/** Head binding target for `humanSignoff` / `gateHumanSignoff`: requires a git artifact bound to `headSha` (relative to `base`). */
+export interface HumanSignoffHead {
+    readonly headSha: string;
+    readonly base: string;
+    readonly repo?: string | undefined;
+}
+/** The issue's latest receipt for `gate` and, when it is a passing human-granted receipt bound to `head` (or checkout `HEAD` when omitted), its artifact bytes. */
+export declare function humanSignoff(input: Pick<UnlockInput, "ep" | "g" | "cwd" | "readRetry" | "reviews"> & {
+    readonly head?: HumanSignoffHead | undefined;
+}, issue: string, gate: string): Promise<Signoff>;
 export declare function checkUnlock(input: UnlockInput): Promise<Decision>;

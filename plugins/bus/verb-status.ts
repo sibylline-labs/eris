@@ -8,11 +8,11 @@
 
 import * as Effect from "effect/Effect";
 import { ErisError, HeraCli, fn } from "@sibylline-labs/hera/cli";
-import { HUB_REFUSED_FIX, HUB_REFUSED_SLUG, HUB_UNSUBSCRIBED_FIX } from "./hub";
+import { HUB_CONTESTED_FIX, HUB_CONTESTED_SLUG, HUB_REFUSED_FIX, HUB_REFUSED_SLUG, HUB_UNSUBSCRIBED_FIX } from "./hub";
 import { formatUptime, lockHolder, probeDaemon } from "./singleton";
 import { readVerbArgs, usageLine } from "./verbs";
 import type { VerbContext } from "../../src/cli/gateway";
-import { busTargetFor } from "./verb-common";
+import { STORE_FAULT_SLUG, busTargetFor, storeFaultFix } from "./verb-common";
 import { heraCtx } from "../../src/cli/gateway";
 
 const HELP = `Usage: ${usageLine("bus status")}
@@ -21,14 +21,27 @@ Show the bus daemon running for this directory's org (its bus directory: $ERIS_B
 for the default org; orgs/<org id> under it for another org): its pid, eris version and build, the file it runs from, when it
 started, whether its hub connection is up (connected, connecting, refused
 by the gateway with its HTTP status and problem code, unsubscribed after the
-hub removed this machine, or handing_over to a replacing daemon), and each attached session with its
-patterns, then the channel sessions and any that are paused or away. It never starts a daemon.
+hub removed this machine, or handing_over to a replacing daemon), why no events
+arrive when its store refuses them or another machine uses this machine's id
+(since when, and the fix), and each attached session with its
+patterns (a session whose oldest unhandled event is over 10 minutes old is marked 'idle with N pending': it is not taking its events, which a session started without the channel flag receives only on its next prompt or tool call), then the channel sessions (with push reachability and unshown wake count) and any that are paused or away. It never starts a daemon.
 
 Exit status: 0 a daemon answered; 3 none is running (bus-not-running), one
 holds the lock but does not answer (bus-unresponsive), or one too old to
 report its status is running (bus-protocol).
 See docs/BUS.md.
 `;
+
+/** How long an event may wait unhandled before `status` marks its session. */
+export const STUCK_PENDING_MS = 10 * 60_000;
+
+/** The tab-led mark for a session holding events it has not taken for over `STUCK_PENDING_MS`, or "". */
+export function stuckNote(pending: number | undefined, oldestAt: string | undefined, now: number): string {
+  if (pending === undefined || pending === 0 || oldestAt === undefined) return "";
+  const age = now - Date.parse(oldestAt);
+  if (!Number.isFinite(age) || age < STUCK_PENDING_MS) return "";
+  return `\tidle with ${pending} pending, oldest ${formatUptime(oldestAt, new Date(now))} old`;
+}
 
 export async function runBusStatus(args: string[], ctx: VerbContext): Promise<number> {
   const a = readVerbArgs("bus status", args, ctx, { help: HELP });
@@ -93,13 +106,38 @@ export async function runBusStatus(args: string[], ctx: VerbContext): Promise<nu
                 ["docs", `docs/ERRORS.md#${HUB_REFUSED_SLUG}`],
               );
             }
+            const fault = status.store_fault;
+            if (fault !== undefined) {
+              lines.push(
+                ["store", `refuses events: ${fault.code} (since ${fault.since}); none arrive until it takes one`],
+                ["fix", storeFaultFix(fault.code, paths.db)],
+                ["docs", `docs/ERRORS.md#${STORE_FAULT_SLUG}`],
+              );
+            }
+            if (status.hub_contested !== undefined) {
+              lines.push(
+                ["machine", `another machine connects with this machine's id (since ${status.hub_contested.since}); each replaces the other`],
+                ["fix", HUB_CONTESTED_FIX],
+                ["docs", `docs/ERRORS.md#${HUB_CONTESTED_SLUG}`],
+              );
+            }
             if (status.hub === "unsubscribed") lines.push(["fix", `the hub removed this machine and the daemon does not reconnect: ${HUB_UNSUBSCRIBED_FIX}`]);
             const out = lines.map(([k, v]) => `${k!.padEnd(9)}${v}\n`).join("");
             const sessions = status.sessions
-              .map((s) => `  ${s.pid}${s.session_key === undefined ? "" : ` (${s.session_key})`}\t${s.patterns.length === 0 ? "(no patterns)" : s.patterns.join(" ")}\n`)
+              .map((s) => {
+                const stuck = stuckNote(s.pending, s.oldest_pending_at, Date.now());
+                return `  ${s.pid}${s.session_key === undefined ? "" : ` (${s.session_key})`}\t${s.patterns.length === 0 ? "(no patterns)" : s.patterns.join(" ")}${stuck}\n`;
+              })
               .join("");
             const bound = status.channel_sessions ?? [];
-            const channels = bound.length === 0 ? "" : `channels ${bound.length}\n${bound.map((c) => `  ${c.session}\t${c.runtime}\n`).join("")}`;
+            const channelLine = (c: (typeof bound)[number]): string => {
+              const details: string[] = [];
+              if (c.pid !== undefined && c.pid !== null) details.push(`pid=${c.pid}`);
+              if (c.push_live !== undefined) details.push(c.push_live ? "push=live" : "push=off");
+              if (c.unshown_wakes !== undefined && c.unshown_wakes > 0) details.push(`unshown_wakes=${c.unshown_wakes}`);
+              return `  ${c.session}\t${c.runtime}${details.length === 0 ? "" : `\t${details.join(" ")}`}\n`;
+            };
+            const channels = bound.length === 0 ? "" : `channels ${bound.length}\n${bound.map(channelLine).join("")}`;
             const moved = status.handoffs ?? [];
             const handoffs = moved.length === 0 ? "" : `handoffs ${moved.length}\n${moved.map((h) => `  ${h.session}\t${h.state}\n`).join("")}`;
             hctx.stdout(out + sessions + channels + handoffs);

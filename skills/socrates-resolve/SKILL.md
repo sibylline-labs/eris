@@ -38,7 +38,7 @@ with **Socrates** is Socrates' own, never a reviewer's. For each sub-issue:
   not marked Done by a person, drop that `--amend` and run again. For an unwritten Done conflict,
   PRD, practice or decision that carries an edit instruction, fix the `--amend` or hold it pending:
   never drop it and resolve.
-  `socrates-amend-ignored` is an `ERROR` failure (exit 1, empty stdout), never a `WARN`: the Epic is
+  `socrates-amend-ignored` is an `ERROR` failure (exit 1, no receipt on stdout), never a `WARN`: the Epic is
   already resolved without that edit and running again changes nothing, so fix the named entry in
   the living docs by hand.
 - **Conflict or supersession:** the reviewer's latest comment is the answer. Resolve carries it,
