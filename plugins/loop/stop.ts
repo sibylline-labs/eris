@@ -21,7 +21,7 @@ import { heldClaim, releaseClaim } from "./claims";
 import { stopClaude } from "./claude";
 import { endpoint, type Run, runtimeEnv } from "./deps";
 import { block, LoopFailure, stop, usage } from "./failure";
-import { loopOf } from "./names";
+import { loopOf, TPM_SLUG } from "./names";
 import { openTpmPrs, TRAIN_READY } from "./open-prs";
 import { dropRexRecord, rexClose } from "./rex";
 import { findSession, sessionIdOf, sessionNameOf } from "./sessions";
@@ -34,9 +34,6 @@ export function sessionReceipt(verb: string, id: string, name: string, legacyPre
   const l = loopOf(name, legacyPrefixes);
   return l !== null ? `${verb} ${l.issue} → loop ${l.slug} · ${id}` : `${verb} ${name.trim() || id} · ${id}`;
 }
-
-/** The loop that manages a project's issues and lands their pull requests. */
-const TPM_SLUG = "tpm";
 
 /** Refuse to stop the tpm loop on `issue` while pull requests it manages are open and not handed on. */
 async function refuseOpenPrs(run: Run, issue: string): Promise<void> {

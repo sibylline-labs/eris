@@ -16,6 +16,9 @@ import { dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { shownWord } from "../../src/cli/plugin";
 import { usage } from "./failure";
 
+/** The loop that manages a project's issues and lands their pull requests; it is idle between wakes. */
+export const TPM_SLUG = "tpm";
+
 /** A loop body's cap. The prompt is one argv word; macOS caps argv plus environ at 1 MiB. */
 export const BODY_MAX_BYTES = 256 * 1024;
 export const CONTEXT_MAX = 1024;
