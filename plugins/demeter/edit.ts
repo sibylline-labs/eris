@@ -10,10 +10,11 @@ export interface Change {
   readonly to: string | null;
 }
 
-/** What `--dry-run` answers. */
+/** What `--dry-run` answers. `secret` is there for a connector alone. */
 export interface DryRun {
   readonly dry_run: true;
   readonly changes: ReadonlyArray<Change>;
+  readonly secret?: "none" | "kept" | "needed" | "deleted";
 }
 
 export type Facts = ReadonlyMap<string, unknown>;

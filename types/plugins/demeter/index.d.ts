@@ -394,6 +394,125 @@ declare const _default: import("../../src/sdk").ErisPlugin<{
         }];
         readonly usage: "<name> --auth gcp-wif|oidc-bearer|static-bearer|static-header --host <host>... --method <METHOD>... (--path-prefix </path> | --exact-path </path>)... (--repo <owner/repo>... | --all-repos) (--trigger <kind>... | --all-triggers) [--audience <audience>] [--service-account <email>] [--scope <url>]... [--ttl-seconds <30-300>] [--header-name <name>] [--env <NAME=value>]... [--kube-cluster <name>] [--kube-host <host>] [--kube-namespace <name>] [--output json]";
     };
+    readonly "demeter connectors update": {
+        readonly summary: "Change the fields you name on a connector; the change, and what happens to its secret, is printed before it is sent";
+        readonly json: true;
+        readonly pos: readonly ["name"];
+        readonly extraHint: "a secret is read from stdin or a hidden prompt, never from an argument";
+        readonly flags: readonly [{
+            readonly valueName?: string | undefined;
+            readonly name: "--auth";
+            readonly takesValue: true;
+            readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
+            readonly name: "--audience";
+            readonly takesValue: true;
+            readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
+            readonly name: "--service-account";
+            readonly takesValue: true;
+            readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
+            readonly name: "--scope";
+            readonly takesValue: true;
+            readonly repeatable: true;
+            readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
+            readonly name: "--ttl-seconds";
+            readonly takesValue: true;
+            readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
+            readonly name: "--header-name";
+            readonly takesValue: true;
+            readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
+            readonly name: "--host";
+            readonly takesValue: true;
+            readonly repeatable: true;
+            readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
+            readonly name: "--method";
+            readonly takesValue: true;
+            readonly repeatable: true;
+            readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
+            readonly name: "--path-prefix";
+            readonly takesValue: true;
+            readonly repeatable: true;
+            readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
+            readonly name: "--exact-path";
+            readonly takesValue: true;
+            readonly repeatable: true;
+            readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
+            readonly name: "--repo";
+            readonly takesValue: true;
+            readonly repeatable: true;
+            readonly summary: string;
+        }, {
+            readonly name: "--all-repos";
+            readonly takesValue: false;
+            readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
+            readonly name: "--trigger";
+            readonly takesValue: true;
+            readonly repeatable: true;
+            readonly summary: string;
+        }, {
+            readonly name: "--all-triggers";
+            readonly takesValue: false;
+            readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
+            readonly name: "--env";
+            readonly takesValue: true;
+            readonly repeatable: true;
+            readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
+            readonly name: "--kube-cluster";
+            readonly takesValue: true;
+            readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
+            readonly name: "--kube-host";
+            readonly takesValue: true;
+            readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
+            readonly name: "--kube-namespace";
+            readonly takesValue: true;
+            readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
+            readonly name: "--clear";
+            readonly takesValue: true;
+            readonly repeatable: true;
+            readonly summary: string;
+        }, {
+            readonly name: "--dry-run";
+            readonly takesValue: false;
+            readonly summary: "Print the change and send nothing";
+        }, {
+            readonly name: "--yes";
+            readonly takesValue: false;
+            readonly alias: "-y";
+            readonly summary: "Allow an edit that deletes the sealed secret";
+        }];
+        readonly usage: "<name> [--auth gcp-wif|oidc-bearer|static-bearer|static-header] [--audience <audience>] [--service-account <email>] [--scope <url>]... [--ttl-seconds <30-300>] [--header-name <name>] [--host <host>]... [--method <METHOD>]... [--path-prefix </path>]... [--exact-path </path>]... [--repo <owner/repo>... | --all-repos] [--trigger <kind>... | --all-triggers] [--env <NAME=value>]... [--kube-cluster <name>] [--kube-host <host>] [--kube-namespace <name>] [--clear env|kubeconfig|scopes]... [--dry-run] [--yes] [--output json]";
+    };
     readonly "demeter connectors rotate-secret": {
         readonly summary: "Replace a static connector's secret, read from stdin or a hidden prompt";
         readonly json: true;
