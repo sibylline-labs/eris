@@ -21,14 +21,18 @@
  *
  * `eris logout` removes the token of the org this directory acts as (the
  * default unless `ERIS_ORG` or an `eris.yaml` `repo.org` selects another) and
- * keeps the default's url. No route
- * lets a bearer revoke itself, so the token stays valid server-side until it is
- * revoked (`eris tokens revoke <id>` while signed in, or the dashboard's API tokens settings); the command says so.
+ * keeps the default's url. It first asks the endpoint to revoke that token
+ * (`DELETE /v1/org/tokens/self`, which revokes the bearer it is sent and takes no
+ * id), then deletes it here whatever the answer. When the revoke is not
+ * confirmed, the command warns that the token stays valid (`logout-not-revoked`).
  *
  * Invariants:
  *   - Neither the device code nor the bearer is ever written to stdout or
  *     stderr. The user code is the one value shown, and it is not a secret on
  *     its own.
+ *   - Logout sends the stored bearer only to the url stored beside it (the built-in
+ *     default when there is none), never to `ERIS_YAKS_URL`, and never sends or
+ *     revokes `ERIS_YAKS_TOKEN`.
  *   - A grant that does not end approved writes nothing: the file is replaced
  *     once, after a token has been received, through `writeYaksFileConfig`
  *     (created 0600, renamed into place).
@@ -46,9 +50,9 @@
  */
 import { type VerbContext } from "../../src/cli/gateway";
 /** The `docs/ERRORS.md` slugs this module raises (`tests/errors-doc.test.ts`). */
-export type LoginSlug = "login-unreachable" | "login-refused" | "login-denied" | "login-expired" | "login-env-token-overrides" | "login-org-differs" | "login-org-mismatch" | "login-url-refused";
+export type LoginSlug = "login-unreachable" | "login-refused" | "login-denied" | "login-expired" | "login-env-token-overrides" | "login-org-differs" | "login-org-mismatch" | "login-url-refused" | "logout-not-revoked";
 export declare const LOGIN_USAGE = "Usage: eris login [--url <url>] [--org <id>] [--no-browser]\n\nSign this machine in with a device code: approve the code shown here in your\nbrowser, and the token is written to ~/.eris/yaks.json (mode 0600), where\n'eris yak' reads it. ERIS_YAKS_TOKEN, when set, still wins over the file.\n\nOne machine can be signed in to several orgs. The token belongs to the org\nyou are signed in to in the browser when you approve. The first login, or a\nlogin to the same org, is this machine's default org; a login to another org\nis added beside it. A repo acts as another org when its eris.yaml names it\n(repo: {org: <org id>}) or ERIS_ORG is set; 'eris whoami' shows which.\n\n  --org <id>     the org you expect to land on (the id 'eris whoami' prints):\n                 a login that ends in another org is refused and writes nothing\n  --url <url>    the endpoint (default: $ERIS_YAKS_URL, then the url\n                 already in ~/.eris/yaks.json, then https://api.sibylline.group)\n  --no-browser   print the link without trying to open a browser\n";
-export declare const LOGOUT_USAGE = "Usage: eris logout\n\nRemove the token of the org this directory acts as from ~/.eris/yaks.json\n(the default org, unless ERIS_ORG or the repo's eris.yaml selects another),\nkeeping the default org's url. The token stays valid until it is revoked:\nrun 'eris tokens revoke <id>' (ids: 'eris tokens ls', which needs a sign-in, so\ndo it before logging out) or revoke it under Settings > API Tokens.\n";
+export declare const LOGOUT_USAGE = "Usage: eris logout\n\nRevoke the token of the org this directory acts as (the default org, unless\nERIS_ORG or the repo's eris.yaml selects another) and remove it from\n~/.eris/yaks.json, keeping the default org's url. The token is removed even when\nthe endpoint cannot be reached or refuses; it then stays valid, and logout says\nso: revoke it with 'eris tokens revoke <id>' (ids: 'eris tokens ls') after\nsigning in again, or under Settings > API Tokens.\n";
 export interface LoginDeps {
     home?: string;
     /** The directory whose org selection applies; the process's cwd when absent. */
