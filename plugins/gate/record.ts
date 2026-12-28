@@ -91,6 +91,7 @@ import {
 import { scanStrings } from "eris/outbound-scan";
 import { shownWord } from "../../src/cli/plugin";
 import { locateArtifact, rebuildEvidence } from "./artifact";
+import { type EvidenceKind, owedBy, unmet } from "./burden";
 import { precondition, stop, unwrap, usage } from "./failure";
 import { type Git, repoRoot } from "./git";
 import type { PulledTree, ReceiptLink } from "./index";
@@ -478,6 +479,8 @@ export interface Recorded {
   readonly mandateStamped?: true | undefined;
   readonly copied: CopyOutcome;
   readonly secretRules: ReadonlyArray<string>;
+  /** Artifact-derived evidence kinds owed by a passing receipt that are absent from `receipt.evidence`. */
+  readonly owedLacking?: ReadonlyArray<EvidenceKind> | undefined;
   /** True when a PASS/AMENDED door-signoff was recorded over a file artifact (which `--unlock` rejects as stale-head). */
   readonly unboundDoorSignoff?: true | undefined;
   readonly linkUrl?: string | undefined;
@@ -680,6 +683,7 @@ export async function recordGate(run: WriteRun, input: RecordInput): Promise<Rec
   }
 
   const { copy: encoded, copied, secretRules } = copyOfBytes(artifactBytes, COPIED.has(verdict));
+  const owedLacking = COPIED.has(verdict) ? unmet(owedBy(input.gate, artifactBytes), evidence) : [];
   const artifact = encoded !== undefined ? { ...located, copy: encoded } : located;
   // A diff too large to carry, or one the secret scan withheld, is bound to git instead: check re-derives it from the recorded base and head (the line names a repo and two shas, no diff bytes).
   const rebuild = (copied === "too-large" || copied === "secret") && located._tag === "file" ? await timedStep(run, "the diff rebuild evidence", () => rebuildEvidence(run.g, run.cwd, input.artifact, artifactSha)) : null;
@@ -725,6 +729,7 @@ export async function recordGate(run: WriteRun, input: RecordInput): Promise<Rec
     ...(activeMandate !== undefined ? { mandateStamped: true as const } : {}),
     copied,
     secretRules,
+    ...(owedLacking.length > 0 ? { owedLacking } : {}),
     ...(unboundDoorSignoff !== undefined ? { unboundDoorSignoff } : {}),
     ...(linkUrl !== undefined ? { linkUrl } : {}),
     ...(linkMismatch !== undefined ? { linkMismatch } : {}),

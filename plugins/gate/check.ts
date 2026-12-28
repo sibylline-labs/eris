@@ -104,7 +104,7 @@ import {
   vocabularyClasses,
 } from "eris/gates-contract";
 import { rebuildDiff, resolveArtifact, resolveTargetHead, targetRoot } from "./artifact";
-import { type BurdenRubric, burdenOf, type EvidenceKind, owedBy, unmet } from "./burden";
+import { type BurdenRubric, burdenOf, type EvidenceKind, owedBy, owedWarning, unmet } from "./burden";
 import { precondition, stop, unwrap } from "./failure";
 import { effectiveClass } from "./floor";
 import { frontendTouch } from "./frontend";
@@ -1137,12 +1137,7 @@ export async function checkGates(input: CheckInput): Promise<void> {
     for (const o of owed) {
       for (const k of o.kinds) required.add(k);
       for (const k of o.lacking) missing.add(k);
-      if (o.lacking.length > 0) {
-        input.warn(
-          `WARN burden: ${o.gate}'s artifact is a non-empty target delta; its receipt carries no ${o.lacking.join(", ")} ` +
-            "(eris graph diff <baseline.json> <target.delta.json> --image <png>, then record it again with --screenshot <png>)",
-        );
-      }
+      if (o.lacking.length > 0) input.warn(owedWarning(o.gate, o.lacking));
     }
     const req = [...required].sort();
     const miss = [...missing].sort();

@@ -40,7 +40,7 @@ import {
 import { CliExit, groupArgs, readArgs, renderFailureBlock, type Row, type VerbContext, type VerbHandler } from "../../src/cli/plugin";
 import { detectRuntimeSession, resolveActor } from "./actor";
 import { targetRoot } from "./artifact";
-import { readBurdenRubric } from "./burden";
+import { owedWarning, readBurdenRubric } from "./burden";
 import { checkGates, listingReceiptsWithAt } from "./check";
 import { GateFailure, precondition, stop, unwrap, usage } from "./failure";
 import { type Git, liveGit, memoReads, originSlug } from "./git";
@@ -582,6 +582,12 @@ async function runRecord(rows: GateRows, args: string[], ctx: VerbContext, defau
   });
   ctx.stdout.write(`${res.commentId}\n`);
   copyWarn(v, artifact, res);
+  if (res.owedLacking !== undefined && res.owedLacking.length > 0) {
+    ctx.stderr.write(`${owedWarning(res.receipt.gate, res.owedLacking)}\n`);
+  }
+  if (addedReplaces.length > 0) {
+    ctx.stderr.write(`WARN gate record: appended ${addedReplaces.join(", ")} (parity receipt now owed)\n`);
+  }
   const stampNote = res.mandateStamped === true ? `, mandate stamped, record ${res.recordSha256?.slice(0, 12)}` : storedNote(res.recordSha256);
   ctx.stderr.write(`INFO ✓ recorded ${res.receipt.gate} ${res.receipt.verdict} on ${res.receipt.issue} (artifact sha256 ${res.receipt.artifact.sha256.slice(0, 12)}${stampNote}${linkNote(link, res)})\n`);
   return 0;
