@@ -1,5 +1,5 @@
 /**
- * mandate.ts — `eris mandate <command>`: `use` here; request, mint and revoke in issue.ts; inspect in inspect.ts.
+ * mandate.ts — `eris mandate <command>`: `use` here; request, mint and revoke in issue.ts; inspect in inspect.ts; list in list.ts.
  * `use` spends one use of a mandate bearer handle online, for hooks and CI.
  *
  *   eris mandate use --scope <sri> [--mandate <mnd_ handle>] [--session <id>] [--output json]
@@ -62,6 +62,8 @@ Commands:
       End a mandate and every live child
   inspect [<mandate_id>] [--mandate <mnd_ handle>] [--session <id>] [--output json]
       Read a mandate's scopes, expiry and uses; spends nothing
+  list [--session <id>] [--output json]
+      List the mandates this login may read; spends nothing
 
 Handles and claim tokens print only as the payload of request --wait, request and mint.
 
@@ -169,6 +171,8 @@ export async function runMandate(args: string[], ctx: VerbContext, deps: Mandate
           return (await import("./issue")).runMandateRevoke(g.rest, ctx, deps);
         case "inspect":
           return (await import("./inspect")).runMandateInspect(g.rest, ctx, deps);
+        case "list":
+          return (await import("./list")).runMandateList(g.rest, ctx, deps);
         default:
           return runUse(g.rest, ctx, deps);
       }
