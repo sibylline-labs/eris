@@ -1,5 +1,5 @@
 /**
- * verb-run.ts — `eris bus run [--detach] [--replace]`: the bus
+ * verb-run.ts — `eris bus run [--detach] [--replace] [--new-machine-id]`: the bus
  * daemon. It reads the `eris login` credential (which refuses a login URL that is not https, or
  * http on a loopback host: src/cli/gateway.ts), starts the daemon (daemon.ts) and
  * holds it until SIGINT or SIGTERM, or until a newer `eris bus run --replace` takes over; then it
@@ -24,6 +24,7 @@ import { info } from "../../src/cli/gateway";
 import { startBus } from "./daemon";
 import type { BusPaths } from "./daemon";
 import { describeDaemon, lockHolder, probeDaemon, replaceBus, selfIdentity, startDetached, staleWarning, staleness } from "./singleton";
+import { readDeviceId } from "./machine-id";
 import { loginCredential } from "../../src/cli/gateway";
 import { readVerbArgs, usageLine } from "./verbs";
 import type { VerbContext } from "../../src/cli/gateway";
@@ -54,6 +55,11 @@ Flags:
                event is missed) and exits 0. A daemon too old to hand over is
                stopped with SIGTERM. With --detach, a replace that cannot
                take over fails bus-start-failed, and bus.log says why
+  --new-machine-id
+               --replace, with a new machine id: for a machine copied or
+               restored from another, whose copied store connects as that one,
+               so each replaces the other. The new id starts at the newest
+               event, and the store's channel sessions bind again
 
 Without --detach it runs in the foreground until SIGINT (Ctrl-C) or SIGTERM,
 or until another eris bus run --replace takes over. Signed in with 'eris
@@ -124,7 +130,7 @@ function replacePid(ctx: VerbContext): number | undefined {
 }
 
 /** `--detach`: ensure one runs (or, with `--replace`, start a replacing one) and name it. */
-const runDetached = fn("BusCli.runDetached")(function* (ctx: VerbContext, target: BusTarget, replace: boolean, home: string) {
+const runDetached = fn("BusCli.runDetached")(function* (ctx: VerbContext, target: BusTarget, replace: boolean, newMachineId: boolean, home: string) {
   const paths = target.paths;
   if (!replace) {
     const ensured = yield* ensureFor(ctx);
@@ -137,7 +143,7 @@ const runDetached = fn("BusCli.runDetached")(function* (ctx: VerbContext, target
   // A legacy daemon reports no status: the lock names it.
   const oldPid = before.kind === "running" ? before.status.pid : (lockHolder(paths) ?? undefined);
   const { _ERIS_BUS_REPLACE_PID: _drop, ...env } = ctx.env;
-  const status = yield* startDetached(paths, daemonEnv(target, env), oldPid);
+  const status = yield* startDetached(paths, daemonEnv(target, env), oldPid, undefined, undefined, newMachineId ? ["--new-machine-id"] : undefined);
   info(`${describeDaemon(status, new Date())} ${oldPid === undefined ? "started" : `replaced pid ${oldPid}`} for ${paths.dir}`, ctx.stderr);
 });
 
@@ -145,7 +151,8 @@ export async function runBusRun(args: string[], ctx: VerbContext): Promise<numbe
   const a = readVerbArgs("bus run", args, ctx, { help: HELP });
   if (a === null) return 0;
   const home = ctx.env.HOME ?? homedir();
-  const replace = a.flags["--replace"] === true || replacePid(ctx) !== undefined;
+  const newMachineId = a.flags["--new-machine-id"] === true;
+  const replace = newMachineId || a.flags["--replace"] === true || replacePid(ctx) !== undefined;
   const detach = a.flags["--detach"] === true;
   const verb = HeraCli.verb({
     name: "eris bus run",
@@ -154,7 +161,7 @@ export async function runBusRun(args: string[], ctx: VerbContext): Promise<numbe
       fn("BusCli.run")(function* () {
         const target = yield* busTargetFor(ctx);
         const paths = target.paths;
-        if (detach) return yield* runDetached(ctx, target, replace, home);
+        if (detach) return yield* runDetached(ctx, target, replace, newMachineId, home);
         const login = yield* loginCredential(ctx.env, home);
         if (replace) {
           const replaced = yield* replaceBus({ paths, onlyPid: replacePid(ctx), warn: (line) => info(line, ctx.stderr) });
@@ -163,7 +170,7 @@ export async function runBusRun(args: string[], ctx: VerbContext): Promise<numbe
         const latch = signalLatch();
         yield* Effect.ensuring(
           Effect.gen(function* () {
-            const started = yield* Effect.result(startBus({ dir: paths.dir, identity: selfIdentity(), login, stderr: (t) => void ctx.stderr.write(t) }));
+            const started = yield* Effect.result(startBus({ dir: paths.dir, identity: selfIdentity(), login, deviceId: readDeviceId(home), newMachineId, stderr: (t) => void ctx.stderr.write(t) }));
             if (started._tag === "Failure") {
               if (started.failure.slug === "bus-already-running") return yield* alreadyRunning(ctx, paths);
               return yield* Effect.fail(started.failure);

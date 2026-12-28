@@ -158,6 +158,30 @@ describe("surface lock and unlock", () => {
     expect({ code: again.code, out: again.out, posts: posts.length }).toEqual({ code: 0, out: "-\n", posts: 1 });
   });
 
+  // admits: boundary-io: a lock's grant and reason are operator text that errors quote and the receipt carries; a pasted credential must stop either verb before a refusal can print it and before a receipt is posted, naming the flag and rule and never the text, observed at the block and the request log.
+  it.each([
+    ["lock", "--authorized", (x: string) => `Dan asked: use ${x}`],
+    ["lock", "--authorized", (x: string) => `doctrine:${x}`],
+    ["lock", "--reason", (x: string) => `the store refused ${x}`],
+    ["unlock", "--authorized", (x: string) => `doctrine:${x}`],
+    ["unlock", "--reason", (x: string) => `the store refused ${x}`],
+  ])("refuses a secret in surface %s %s before quoting or posting it", async (verb, flag, text) => {
+    const handle = ["mnd", ORG, "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-_AbCdE"].join("_");
+    if (verb === "unlock") await lock();
+    const before = posts.length;
+    const run = (value: string) => surface([verb, "auth", ...Object.entries({ "--authorized": HUMAN, "--reason": "incident in flight", [flag]: value }).flat()]);
+
+    const r = await run(text(handle));
+    expect({ code: r.code, posts: posts.length - before }).toEqual({ code: 2, posts: 0 });
+    expect(r.err).toContain("slug: gate-secret-detected");
+    expect(r.err).toContain(`${flag} holds a secret (mandate-handle)`);
+    expect(r.out + r.err).not.toContain(handle);
+
+    // PAIRED: the same call with the format named, not pasted, is recorded, so the refusal above is the scan's.
+    expect((await run("Dan asked: rotate the leaked `mnd_` handle")).code).toBe(0);
+    expect(posts).toHaveLength(before + 1);
+  });
+
   // admits: unlocking restores the open state, and lifting needs the same human grant as locking.
   it("lifts a lock only on a human grant, and a lift of an open surface records nothing", async () => {
     await lock();

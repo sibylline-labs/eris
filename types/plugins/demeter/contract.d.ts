@@ -4,7 +4,7 @@
  * Invariants:
  *  - A status or code the server may grow decodes as a string: a new run state never turns a
  *    working call into a contract mismatch.
- *  - A trigger spec keeps every field the server sent, so replacing it loses none.
+ *  - A trigger spec, and a connector read to be edited, keep every field the server sent, so replacing one loses none.
  *  - Errors are `ErisError` preconditions (exit 3). No message carries a response body: only a
  *    server code that matches `SERVER_CODE` is quoted.
  */
@@ -62,6 +62,9 @@ export declare const DemeterRun: Schema.Struct<{
     readonly inference_micro_usd: Schema.Number;
     readonly compute_micro_usd: Schema.Number;
     readonly error_code: Schema.NullOr<Schema.String>;
+    /** The run's newest words, and the first pull request they name; null until it has some, absent from an older server. */
+    readonly summary: Schema.optionalKey<Schema.NullOr<Schema.String>>;
+    readonly pr_url: Schema.optionalKey<Schema.NullOr<Schema.String>>;
     readonly created_at: Schema.String;
     readonly updated_at: Schema.String;
 }>;
@@ -78,6 +81,9 @@ export declare const DemeterRunPage: Schema.Struct<{
         readonly inference_micro_usd: Schema.Number;
         readonly compute_micro_usd: Schema.Number;
         readonly error_code: Schema.NullOr<Schema.String>;
+        /** The run's newest words, and the first pull request they name; null until it has some, absent from an older server. */
+        readonly summary: Schema.optionalKey<Schema.NullOr<Schema.String>>;
+        readonly pr_url: Schema.optionalKey<Schema.NullOr<Schema.String>>;
         readonly created_at: Schema.String;
         readonly updated_at: Schema.String;
     }>>;
@@ -199,10 +205,10 @@ export declare const DemeterConnector: Schema.Struct<{
         readonly kind: Schema.String;
     }>, readonly [Schema.$Record<Schema.String, Schema.Unknown>]>;
     rules: Schema.$Array<Schema.Struct<{
-        readonly host: Schema.String;
-        readonly methods: Schema.$Array<Schema.String>;
-        readonly exact_paths: Schema.optionalKey<Schema.$Array<Schema.String>>;
-        readonly path_prefixes: Schema.$Array<Schema.String>;
+        host: Schema.String;
+        methods: Schema.$Array<Schema.String>;
+        exact_paths: Schema.optionalKey<Schema.$Array<Schema.String>>;
+        path_prefixes: Schema.$Array<Schema.String>;
     }>>;
     projection: Schema.optionalKey<Schema.$Record<Schema.String, Schema.Unknown>>;
     repos: Schema.$Array<Schema.String>;
@@ -222,10 +228,10 @@ export declare const DemeterConnectorList: Schema.$Array<Schema.Struct<{
         readonly kind: Schema.String;
     }>, readonly [Schema.$Record<Schema.String, Schema.Unknown>]>;
     rules: Schema.$Array<Schema.Struct<{
-        readonly host: Schema.String;
-        readonly methods: Schema.$Array<Schema.String>;
-        readonly exact_paths: Schema.optionalKey<Schema.$Array<Schema.String>>;
-        readonly path_prefixes: Schema.$Array<Schema.String>;
+        host: Schema.String;
+        methods: Schema.$Array<Schema.String>;
+        exact_paths: Schema.optionalKey<Schema.$Array<Schema.String>>;
+        path_prefixes: Schema.$Array<Schema.String>;
     }>>;
     projection: Schema.optionalKey<Schema.$Record<Schema.String, Schema.Unknown>>;
     repos: Schema.$Array<Schema.String>;
@@ -249,10 +255,10 @@ export declare const DemeterConnectorView: Schema.Struct<{
         readonly kind: Schema.String;
     }>, readonly [Schema.$Record<Schema.String, Schema.Unknown>]>;
     readonly rules: Schema.$Array<Schema.Struct<{
-        readonly host: Schema.String;
-        readonly methods: Schema.$Array<Schema.String>;
-        readonly exact_paths: Schema.optionalKey<Schema.$Array<Schema.String>>;
-        readonly path_prefixes: Schema.$Array<Schema.String>;
+        host: Schema.String;
+        methods: Schema.$Array<Schema.String>;
+        exact_paths: Schema.optionalKey<Schema.$Array<Schema.String>>;
+        path_prefixes: Schema.$Array<Schema.String>;
     }>>;
     readonly projection: Schema.optionalKey<Schema.$Record<Schema.String, Schema.Unknown>>;
     readonly repos: Schema.$Array<Schema.String>;
@@ -264,6 +270,35 @@ export declare const DemeterConnectorView: Schema.Struct<{
     readonly updated_at: Schema.String;
 }>;
 export type DemeterConnectorView = typeof DemeterConnectorView.Type;
+/** A connector read to be edited and sent back whole. Never printed: `DemeterConnectorView` is. */
+export declare const DemeterConnectorSource: Schema.StructWithRest<Schema.Struct<{
+    readonly rules: Schema.$Array<Schema.StructWithRest<Schema.Struct<{
+        host: Schema.String;
+        methods: Schema.$Array<Schema.String>;
+        exact_paths: Schema.optionalKey<Schema.$Array<Schema.String>>;
+        path_prefixes: Schema.$Array<Schema.String>;
+    }>, readonly [Schema.$Record<Schema.String, Schema.Unknown>]>>;
+    readonly projection: Schema.optionalKey<Schema.StructWithRest<Schema.Struct<{
+        readonly env: Schema.optionalKey<Schema.$Record<Schema.String, Schema.String>>;
+        readonly kubeconfig: Schema.optionalKey<Schema.StructWithRest<Schema.Struct<{
+            readonly cluster_name: Schema.String;
+            readonly server_host: Schema.String;
+        }>, readonly [Schema.$Record<Schema.String, Schema.Unknown>]>>;
+    }>, readonly [Schema.$Record<Schema.String, Schema.Unknown>]>>;
+    readonly connector_id: Schema.String;
+    readonly slug: Schema.String;
+    readonly auth: Schema.StructWithRest<Schema.Struct<{
+        readonly kind: Schema.String;
+    }>, readonly [Schema.$Record<Schema.String, Schema.Unknown>]>;
+    readonly repos: Schema.$Array<Schema.String>;
+    readonly triggers: Schema.$Array<Schema.String>;
+    readonly has_secret: Schema.Boolean;
+    readonly secret_version: Schema.Number;
+    readonly version: Schema.Number;
+    readonly created_at: Schema.String;
+    readonly updated_at: Schema.String;
+}>, readonly [Schema.$Record<Schema.String, Schema.Unknown>]>;
+export type DemeterConnectorSource = typeof DemeterConnectorSource.Type;
 /** `POST /connectors/:slug/test`: the checks run in order and stop at the first that fails. */
 export declare const DemeterConnectorTest: Schema.Struct<{
     readonly ok: Schema.Boolean;
@@ -299,4 +334,5 @@ export declare const demeterTriggerNotFound: (id: string) => ErisError;
 export declare const demeterLabelLookup: (what: string) => ErisError;
 export declare const demeterLabelUnresolved: (what: string) => ErisError;
 export declare const demeterConnectorBusy: (op: string) => ErisError;
+export declare const demeterVersionConflict: (op: string, code: string) => ErisError;
 export declare const demeterConnectorTestFailed: (slug: string, check: string, code: string) => ErisError;

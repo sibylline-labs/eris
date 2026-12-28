@@ -29,7 +29,7 @@ import { PLUGINS } from "../plugins";
 import { asksForHelp, locateVerb, parseGlobal } from "./cli/args";
 import { type Cli, composeCli, NO_ENTITLEMENTS, type Session } from "./cli/compose";
 import { FailureRecorder } from "./cli/failure-record";
-import { sanitizeDisplay } from "./cli/output";
+import { sanitizeDisplay, shownWord } from "./cli/output";
 import { ARGV_SHAPES_NO_ASSETS, REGISTRY } from "./cli/registry";
 import { route, type Impl } from "./cli/router";
 import { adoptSourceIdentity, adoptSourceRoot, adoptUnwrittenHome, type DistributionIdentity, HomeUnwritableError, isCompiled, resolveInstallRoot } from "./runtime/home";
@@ -87,7 +87,7 @@ export const UNKNOWN_VERB = "\0unknown";
 const unknownCommand =
   (verb: string): VerbHandler =>
   async (_args, ctx) => {
-    ctx.stderr.write(`ERROR Unknown command: ${sanitizeDisplay(verb)}. Run 'eris --help'\n`);
+    ctx.stderr.write(`ERROR Unknown command: ${shownWord(verb)}. Run 'eris --help'\n`);
     return 1;
   };
 

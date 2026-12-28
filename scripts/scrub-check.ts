@@ -290,11 +290,14 @@ function scanPullRequest(file: string, extra: readonly Rule[], known: KnownShas)
   return parts?.flatMap((p) => scan("", p.text, { where: p.where, known, extra: [...extra, ...(p.extra ?? [])] }));
 }
 
-function git(...args: string[]): string {
-  const r = spawnSync("git", args, { encoding: "utf8", maxBuffer: 1 << 30 });
-  if (r.status !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr}`);
+function gitBytes(args: readonly string[], input?: string): Buffer {
+  const r = spawnSync("git", args, { input, maxBuffer: 1 << 30 });
+  if (r.error) throw new Error(`git ${args.join(" ")}: ${r.error.message}`);
+  if (r.status !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr.toString("utf8")}`);
   return r.stdout;
 }
+
+const git = (...args: string[]): string => gitBytes(args).toString("utf8");
 
 /** This repository's commits reachable from HEAD, plus every `uses: owner/action@<sha>` pin. */
 function knownShas(): Set<string> {
@@ -322,20 +325,40 @@ function scanTree(known: KnownShas, extra: readonly Rule[]): Hit[] {
     });
 }
 
+/** Each object's type and bytes, in the order asked, from one `git cat-file --batch`. Its reply per
+ *  object is `<sha> <type> <size>\n<bytes>\n`; any other header (a missing object) throws. */
+function* readObjects(shas: readonly string[]): Generator<{ type: string; bytes: Buffer }> {
+  const out = gitBytes(["cat-file", "--batch"], shas.map((s) => `${s}\n`).join(""));
+  let at = 0;
+  for (const sha of shas) {
+    const eol = out.indexOf(10, at);
+    const header = out.toString("utf8", at, eol === -1 ? out.length : eol);
+    const [got, type, size] = header.split(" ");
+    const end = eol + 1 + Number(size);
+    if (got !== sha || !type || !Number.isInteger(end) || out[end] !== 10) throw new Error(`git cat-file --batch: cannot read ${sha}: ${JSON.stringify(header)}`);
+    yield { type, bytes: out.subarray(eol + 1, end) };
+    at = end + 1;
+  }
+}
+
 /** Every blob and commit message reachable from HEAD, once each. */
 function scanHistory(known: KnownShas, extra: readonly Rule[]): Hit[] {
   const hits: Hit[] = [];
-  const seen = new Set<string>();
+  const paths = new Map<string, string>();
   for (const row of git("rev-list", "--objects", "HEAD").split("\n")) {
     const [sha, path] = row.split(" ");
-    if (!sha || !path || seen.has(sha) || SKIP.has(path)) continue;
-    seen.add(sha);
-    if (git("cat-file", "-t", sha).trim() !== "blob") continue;
-    const text = git("cat-file", "-p", sha);
-    if (!text.includes("\0")) hits.push(...scan(path, text, { where: `${sha.slice(0, 10)}:${path}`, known, extra, extraOnly: PATTERN_FILES.has(path) }));
+    if (sha && path && !paths.has(sha) && !SKIP.has(path)) paths.set(sha, path);
   }
-  for (const commit of git("rev-list", "HEAD").split("\n").filter(Boolean)) {
-    hits.push(...scan("", git("log", "-1", "--format=%B", commit), { where: `commit ${commit.slice(0, 10)}`, known, extra }));
+  const objects = readObjects([...paths.keys()]);
+  for (const [sha, path] of paths) {
+    const { type, bytes } = objects.next().value!;
+    if (type !== "blob" || bytes.includes(0)) continue;
+    hits.push(...scan(path, bytes.toString("utf8"), { where: `${sha.slice(0, 10)}:${path}`, known, extra, extraOnly: PATTERN_FILES.has(path) }));
+  }
+  // A commit message cannot hold a NUL, so NUL splits the hashes from the messages.
+  const log = git("log", "--format=%H%x00%B%x00", "HEAD").split("\0");
+  for (let i = 0; i + 1 < log.length; i += 2) {
+    hits.push(...scan("", log[i + 1]!, { where: `commit ${log[i]!.trim().slice(0, 10)}`, known, extra }));
   }
   return hits;
 }

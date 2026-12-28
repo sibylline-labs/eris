@@ -32,7 +32,8 @@ export declare function call<A, R, Reply>(ctx: VerbContext, deps: DemeterDeps, s
     readonly path: VerbPath;
     readonly args: Schema.Codec<A, R>;
     readonly raw: Readonly<Record<string, unknown>>;
-    readonly send: (api: DemeterAdapterShape, args: A) => Effect.Effect<Reply, ErisError>;
+    /** `note` writes a line to stderr at once, for what must be said before a write is sent. */
+    readonly send: (api: DemeterAdapterShape, args: A, note: (line: string) => void) => Effect.Effect<Reply, ErisError>;
     readonly text: (reply: Reply, note: (line: string) => void) => string;
     /** The refusal a decoded reply still carries (a failed check): raised after the reply is printed. */
     readonly failed?: (reply: Reply, args: A) => ErisError | null;

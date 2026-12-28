@@ -20,7 +20,7 @@ gateway /v1/bus/connect ──ws──▶ eris bus run ──▶ ~/.eris/bus.sql
 ### run
 
 ```bash
-eris bus run [--detach] [--replace]
+eris bus run [--detach] [--replace] [--new-machine-id]
 ```
 
 One daemon serves each bus directory, and each org has its own
@@ -40,6 +40,8 @@ INFO eris bus run (pid 4242, eris v0.11.0, up 3m12s) is already running for /Use
   when one is already running.
 - **`--replace`** takes over from the running daemon
   ([Replacing the daemon](#replacing-the-daemon)).
+- **`--new-machine-id`** does the same under a new machine id
+  ([Two machines, one id](#two-machines-one-id)).
 
 You rarely run it by hand. `subscribe`, `unwatch`, `ack`, `pending` and `channel` start a
 detached daemon themselves when nothing answers on the socket, after checking
@@ -89,7 +91,23 @@ server frame or `pong` arrives within 45 s (a half-open TCP socket after a VPN
 or edge drop, or a server close that never completed TCP EOF), it logs
 `bus.hub_lost {silent_ms, attempt, retry_ms}` at warn, terminates the socket,
 and reconnects. A dropped or lost connection reconnects after 1 s, doubling to
-a 30 s cap with ±20 % jitter; a `hello` resets the backoff.
+a 30 s cap with ±20 % jitter; a `hello` resets the backoff, except while the
+link is at fault:
+
+- **The store refuses writes** (a full disk, a read-only or damaged
+  `bus.sqlite`). Nothing is acked, the socket closes 1011 and
+  `bus.store_failed {seq?, error, code}` is logged. Connecting again proves
+  nothing, so the wait keeps growing until one new event is stored. See
+  `docs/ERRORS.md#bus-store-unwritable`.
+- **Another machine uses this machine id.** Three closes `1000 "replaced"` within
+  60 s log `bus.hub_contested {replaced, window_ms, fix}`. A daemon that is handing
+  over never reconnects, so `--replace` is never counted. See
+  `docs/ERRORS.md#bus-machine-duplicate`.
+
+A socket that then holds for 60 s ends either (`bus.hub_settled`). Until then
+`eris bus status` names the fault, since when, and the fix, and every verb that
+makes sure a daemon runs (`subscribe`, `unwatch`, `ack`, `pending`, `bind`,
+`register`, …) repeats it as a `WARN` on stderr.
 
 ### status
 
@@ -102,7 +120,9 @@ file it runs from, when it started (and uptime), the hub connection
 (`connected`, `connecting`, `refused`, `unsubscribed`, or `handing_over`; `refused` adds the
 gateway's HTTP status and problem code and the fix, `--output json` adds
 `hub_refusal`; `unsubscribed` adds a `fix` line, `eris bus run --replace`: see
-[A removed machine](#a-removed-machine-hub-unsubscribed)), each attached session with its patterns, and each bound channel session with its push reachability (`pid`, `push_live`, `unshown_wakes` in `--output json`, and `pid=… push=live|off [unshown_wakes=…]` in text). It never starts a daemon. With none running it fails
+[A removed machine](#a-removed-machine-hub-unsubscribed); a store that refuses events adds a
+`store` line and a machine id in use elsewhere a `machine` line, each with its fix, as
+`store_fault {code, since}` and `hub_contested {since}` in `--output json`), each attached session with its patterns, and each bound channel session with its push reachability (`pid`, `push_live`, `unshown_wakes` in `--output json`, and `pid=… push=live|off [unshown_wakes=…]` in text). It never starts a daemon. With none running it fails
 `bus-not-running` (exit 3). A lock held by a live PID with nothing answering
 fails `bus-unresponsive`. A daemon from before `status` existed fails
 `bus-protocol`.
@@ -202,7 +222,8 @@ replays its backlog unless you pass `--from-now`.
 When the session is Claude Code started with no channel flag (`--channels` or
 `--dangerously-load-development-channels`; read from the process's command line), `subscribe`
 prints a `WARN` on stderr: unless managed settings allow the channel, its events reach it only
-on its next prompt or tool call, through the hooks, and an idle session is never woken.
+on its next prompt or tool call, through the hooks, and an idle session is never woken. A session
+`eris loop` started wakes through its own hook ([Loop sessions](#loop-sessions)) and gets no warning.
 `eris bus status` marks a session whose oldest unhandled event is over 10 minutes old
 (`idle with N pending, oldest 40m00s old`), whatever the cause.
 
@@ -334,7 +355,7 @@ an event from a peer. An event this session already handled is exit 0, with an
 ### pending
 
 ```bash
-eris bus pending [--session <pid>] [--session-key <key>] [--channel-session <id> [--new | --wakes]]
+eris bus pending [--session <pid>] [--session-key <key>] [--channel-session <id> [--new | --wakes | --wait]]
 ```
 
 With `--channel-session` it also prints the channel messages the
@@ -349,6 +370,13 @@ unhandled ones under its patterns and filters, and a shown event stays unacked
 for a plain listing. A daemon older than this flag refuses the request and
 `--new` lists channel messages only. `--wakes` lists only unhandled `queue` and
 `steer` messages (the `Stop` hook's mode), channel messages only.
+
+`--wait` is `--new` held open: it asks the daemon every 5 s and returns once
+there is something to list. It prints nothing and exits 0 when there is nothing
+to wait for: the session holds no subscription, its process ended, or a newer
+`--wait` for the same session took over (`~/.eris/waiters/<id>.pid` names the
+newest). It waits through a daemon restart and renews the session's binding, so a
+session idle for days still wakes. An event left unacked is not listed twice.
 
 Prints the events that match the session's subscriptions and that it has not
 acked, oldest
@@ -433,8 +461,12 @@ eris bus register --agent <name> [--lane <slug>] [--channel-session <id>] [--run
 
 Registers the calling runtime session on the channel as `agent:<name>` (and
 `lane:<slug>`), without naming the session, so a skill step can run it as is. The session is `--channel-session`,
-else `$ERIS_SESSION_ID` (runtime `sdk`), else `$OPENCODE_SESSION_ID` (runtime
-`opencode`), else `$CLAUDE_CODE_SESSION_ID` (runtime `claude-code`); `--runtime`
+else `$ERIS_SESSION_ID` (runtime `sdk`), else the session of the runtime it runs
+in. A shell can hold both runtimes' ids, one of them inherited: with `CLAUDECODE`
+set it is `$CLAUDE_CODE_SESSION_ID` (runtime `claude-code`), else with `OPENCODE=1`
+it is `$OPENCODE_SESSION_ID` (runtime `opencode`), as for
+[`subscribe`](#which-session); with neither set, `$CLAUDE_CODE_SESSION_ID`, else
+`$OPENCODE_SESSION_ID`. `--runtime`
 overrides the runtime, which is `claude-code` for `--channel-session`, as in
 `bind`. It sends one `channel_bind` carrying only the session, runtime, cwd,
 agent and lane, so the repo, issue and caller the session was bound with are
@@ -482,6 +514,45 @@ owner added keep delivering, and `eris bus unwatch` removes them too.
 `pause` exits `3` with `bus-not-running` when no daemon runs, and with `bus-channel-unbound` when the session was
 never bound. `resume` starts a daemon when none runs.
 
+### machines
+
+```bash
+eris bus machines [--output json]
+```
+
+Lists the machines subscribed to your org's hub, connected ones first
+(`GET /v1/bus/machines`, with the `eris login` bearer). An org admin sees every member's
+machines; a member sees their own. It needs no daemon, session or `bus.sock`.
+`eris bus status` describes this machine's daemon; this verb reads the hub's record of every machine.
+
+- **stdout**: one line per machine,
+  `<machine>\t<connected|offline>\t<lag>\t<last_seen_at>\t<member>`. `lag` is how many
+  events the machine has not acked. `<machine>` and `<member>` are what
+  [`unsubscribe`](#unsubscribe) takes. With `--output json`, one object
+  `{"head":<seq>,"machines":[{"member_id","machine_id","cursor","lag","connected","connected_at","last_seen_at"}]}`,
+  where `head` is the newest event's seq. An empty list prints an `INFO` line on stderr.
+- **Exit codes**: `0` listed; `2` `bus-usage`; `3` `eris-login-required` (no login, or a
+  401), `bus-read-forbidden` (402 or 403), or `bus-hub-unreachable` (anything else, or no
+  answer within 10 s; it tries once). See [ERRORS.md](ERRORS.md#bus-read-forbidden).
+
+### recent
+
+```bash
+eris bus recent [--limit <n>] [--output json]
+```
+
+Lists the newest events on your org's bus, newest first (`GET /v1/bus/recent`, with the
+`eris login` bearer): a header per event, not its envelope. It needs no daemon, session or
+`bus.sock`, acks nothing and moves no cursor. An event on a pull request whose repo you
+cannot read on GitHub is left out. [`pull`](#pull) replays whole envelopes over a WebSocket
+and filters them.
+
+- **`--limit <n>`**: the newest `n` events, 1 to 50 (default 20).
+- **stdout**: one line per event, `<seq>\t<appended_at>\t<type>\t<subject>`, or with
+  `--output json` one object `{"entries":[{"seq","type","subject","appended_at"}]}`. An empty
+  list prints an `INFO` line on stderr.
+- **Exit codes**: as [`machines`](#machines); a `--limit` outside 1 to 50 is `2` `bus-usage`, and nothing is sent.
+
 ### unsubscribe
 
 ```bash
@@ -489,7 +560,7 @@ eris bus unsubscribe <machine> [--member <ULID>] [--output json]
 ```
 
 Removes a machine's subscriber row from your org's hub and closes its open
-sockets. Use it to clear a stale machine that `eris bus status` or Dash lists. It
+sockets. Use it to clear a stale machine that [`eris bus machines`](#machines) lists. It
 calls the hub directly, through the gateway
 (`DELETE /v1/bus/machines/<machine>`, with `?member=<ULID>` when `--member` is given), with the `eris login`
 bearer. It needs no daemon, session or `bus.sock`, and acts as the org the directory
@@ -838,7 +909,7 @@ forwarded ephemeral upgrade with `x-bus-ephemeral: 1`.
 | Path | What | Mode |
 |---|---|---|
 | `~/.eris/` | Created 0700 when absent; an existing directory's mode is left as it is | 0700 when created |
-| `~/.eris/bus.sqlite` (and `-wal`, `-shm`) | Every pushed event (`seq`, `delivery_id`, the envelope, `received_at`), with its subjects indexed in `event_subjects`. Events at or below the cursor the hub confirmed are pruned past the newest 10,000 or after 30 days, except an event a kept session pattern selects that the session has not acked. Each session's patterns (`session_patterns`) and acks (`handled`: one row per session and event), keyed by `(pid, session_key)`, where `''` is the keyless session: both are kept across a restart or handover for a 10-minute re-attach window. A keyless session's are deleted when it closes and pruned for dead PIDs at start; a keyed session's are orphaned when it closes and adopted by the same key attaching under any PID within the window (an `opencode serve` restart), then expire. And `meta` (`schema`, `machine_id`, the mirrored hub cursor and head) | 0600 |
+| `~/.eris/bus.sqlite` (and `-wal`, `-shm`) | Every pushed event (`seq`, `delivery_id`, the envelope, `received_at`), with its subjects indexed in `event_subjects`. Events at or below the cursor the hub confirmed are pruned past the newest 10,000 or after 30 days, except an event a kept session pattern selects that the session has not acked. Each session's patterns (`session_patterns`) and acks (`handled`: one row per session and event), keyed by `(pid, session_key)`, where `''` is the keyless session: both are kept across a restart or handover for a 10-minute re-attach window. A keyless session's are deleted when it closes and pruned for dead PIDs at start; a keyed session's are orphaned when it closes and adopted by the same key attaching under any PID within the window (an `opencode serve` restart), then expire. And `meta` (`schema`, `machine_id`, `machine_device`, the mirrored hub cursor and head) | 0600 |
 | `~/.eris/bus.sock` | The local socket, present only while `eris bus run` runs; bound in a 0700 staging directory (`.s`), made 0600, then moved into place | 0600 |
 | `~/.eris/bus.lock` | The one-per-directory lock; its `pid` file names the daemon; stale when that PID is dead or `ps` shows it is not `eris bus run` | — |
 | `~/.eris/bus.log` (and `bus.log.1`) | A detached daemon's stderr: JSON `bus.*` lines, plus a failure block when its start fails | 0600 |
@@ -851,6 +922,26 @@ daemon keeps the same files under `orgs/<org id>/` in that root
 The machine id is minted once, as `<hostname-slug>-<8 hex>`, and kept in `meta`.
 The hub keys its cursor by (member, machine), so a fresh `bus.sqlite` is a new
 machine to the hub, whose cursor starts at the head.
+
+#### Two machines, one id
+
+A machine restored from a backup of another, or cloned from its disk, holds a copy
+of that machine's `bus.sqlite`, and with it its machine id. The hub keeps one socket
+per id, so the two daemons replace each other for as long as both run, and each
+misses events.
+
+- **At start.** `meta.machine_device` records `~/.eris/device-id` as it was when the
+  id was bound. When the file now names another device, the daemon mints a new id,
+  logs `bus.machine_rekeyed {replaced, reason}` and drops the copied channel
+  bindings, which are the other machine's sessions. With no `device-id`, or a store
+  from before this record, the id is kept.
+- **While running.** A copy that carried `device-id` with it looks the same as the
+  original, so the replaced sockets give it away
+  (`docs/ERRORS.md#bus-machine-duplicate`). Run `eris bus run --new-machine-id
+  --detach` on one of the two, the copy by preference.
+
+A new id starts at the head: events the old id had not yet received are not sent to
+it. Stored events and their acks stay, and each session binds again on its next prompt.
 
 The socket path must fit a unix socket address (103 bytes on macOS);
 `bus-socket-path` refuses a longer `bus.sock` path.
@@ -962,7 +1053,8 @@ then shows `eris-bus` failed.
 Claude Code channels are a research preview, and whether one reaches the model depends on how the
 session started. An interactive session registers a plugin's channel under
 `claude --dangerously-load-development-channels plugin:<plugin>@<marketplace>`, or when managed
-settings allow the plugin. `claude --bg`, `claude -p` and the Agent SDK do not register it without
+settings allow the plugin. `--channels` does not help a plugin outside Claude Code's approved list:
+the session starts, says so in its banner, and drops the events. `claude --bg`, `claude -p` and the Agent SDK do not register it without
 such an allowlist. There the server still starts and attaches, so `eris bus subscribe` works and
 events are stored, but Claude Code drops the notifications silently.
 
@@ -970,6 +1062,17 @@ The fallback is a hook. `UserPromptSubmit` runs `eris bus bind --channel-session
 output of `eris bus pending --channel-session <id>` as `additionalContext`. `PostToolUse` runs
 `pending --channel-session <id> --new`, which lists each event and channel message once. `Stop` runs
 `pending --channel-session <id> --wakes` and blocks once while an unhandled wake is listed.
+
+### Loop sessions
+
+A Claude session that `eris loop launch` or `eris loop resume` starts, on Rex or headless, wakes
+without a channel. Its `--settings` carry a `Stop` hook with `asyncRewake` that runs
+`eris bus pending --channel-session <id> --wait` in the background and exits 2 with the listing on
+stderr, which gives an idle session a turn. The text is headed as untrusted. Each event wakes the
+session once. The hook adds to the session's other hooks. It needs the `UserPromptSubmit` hook above
+to have bound the session, and `subscribe` prints no channel warning for such a session. A session
+resumed with its own `--settings` keeps those and gets no hook. Claude Code ends the hook after 7
+days, so a loop idle for longer sleeps until its next prompt.
 
 ### The wake bridge
 

@@ -4,6 +4,9 @@
  *
  * Invariants:
  *  - Every evidence file is read and checked before the first upload, so a bad flag sends nothing.
+ *  - Inline evidence (text, files, a review report and its body) passes the secret scan before
+ *    anything is uploaded or posted; a hit refuses the whole receipt, naming the flag and the rule ids,
+ *    never the text.
  *  - An upload the store recorded with other bytes posts no receipt.
  *  - A PASS/AMENDED receipt carries a gzip copy of its artifact (check re-hashes it once the file is
  *    gone), unless the bytes are not UTF-8 text, the secret scan matches, or it encodes past the cap:
@@ -17,6 +20,7 @@ import type * as Redacted from "effect/Redacted";
 import { type GateActor, type GateInlineKind, type GateMediaKind, type GateReceipt, type GateReceiptV2, type GateReviewEffort, type GateReviewFinding, type GateReviewReport, type GatesEndpoint, type GateUserImpact, type GateVerdict, type KnownActors, type MandateHandle, type ParsedGateReviewReport, type RetryOpts } from "../../packages/gates-contract/src/index";
 import { type Git } from "./git";
 import type { PulledTree, ReceiptLink } from "./index";
+import type { AcceptanceVerb } from "./mandate";
 /** What a write needs from its run: the store, git, where relative paths resolve from, the clock and the 429 policy. */
 export interface WriteRun {
     readonly ep: GatesEndpoint;
@@ -48,6 +52,11 @@ export type EvidenceInput = {
 };
 /** Reads and strictly parses one `--review-report` file, failing with `gate-file-unreadable` or `gate-review-report-invalid`. */
 export declare function readReviewReportFile(cwd: string, path: string): ParsedGateReviewReport;
+/** The operator text a receipt carries, refused like its evidence. Runs before any error that quotes a flag, so none prints what this one withholds. */
+export declare function refuseSecretFlags(flags: {
+    readonly "--authorized"?: string | undefined;
+    readonly "--reason"?: string | undefined;
+}): void;
 /** What one receipt by `actor` vouches for: itself as a human on a human grant (excluding non-reviewer identities), and each independent report it reviewed itself. */
 export declare function vouchedBy(actor: string, authorized: string | undefined, reports: ReadonlyArray<GateReviewReport>, actorInfo?: GateActor): KnownActors;
 export interface KnownActorsOptions {
@@ -105,6 +114,8 @@ export interface RecordInput {
     readonly commentId?: string | undefined;
     /** Validated, redacted mandate handle for the store to spend one use and stamp Receipt v3. */
     readonly mandate?: Redacted.Redacted<MandateHandle> | undefined;
+    /** The acceptance `mandate` covers, when it is not a skip or a `review:endorse`. */
+    readonly mandateVerb?: AcceptanceVerb | undefined;
     /** Extracted `review:endorse` finding context when `mandate` accompanies `gate record --review-report`. */
     readonly mandateEndorsement?: MandateRecordEndorsement | undefined;
     /** Optional permalink noted on stderr and checked against the store's record hash. */

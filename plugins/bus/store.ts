@@ -215,6 +215,12 @@ export interface BusStore {
   ackable(cursor: number): number;
   /** This machine's bus id, minted once as `<host-slug>-<8 hex>`. */
   machineId(): BusMachineId;
+  /**
+   * `machineId`, bound to this machine's `device` id. An id bound to another device came with a copied store, so a
+   * new one is minted, as `fresh` asks for outright; `replaced` is the old one. The channel bindings go with it: they
+   * are the other machine's sessions. A null `device`, or a store bound to none yet, never replaces the id.
+   */
+  claimMachineId(device: string | null, fresh: boolean): { readonly id: BusMachineId; readonly replaced: BusMachineId | null };
   setHubPosition(cursor: number, head?: number): void;
   /** Keep `pattern` (as written) for `session`; a repeat is a no-op. */
   savePattern(session: SessionRef, pattern: string): void;
@@ -601,6 +607,12 @@ export function openBusStore(path: string, options: OpenBusStoreOptions = {}): B
   );
   const sessionPids = db.query<{ pid: number }, []>("SELECT pid FROM session_patterns WHERE session_key = '' UNION SELECT pid FROM handled WHERE session_key = ''");
 
+  const mintMachineId = (): BusMachineId => {
+    const minted = Result.getOrThrow(daemonMachineId(options.hostname ?? osHostname(), randomBytes(4).toString("hex")));
+    putMeta.run("machine_id", minted);
+    return minted;
+  };
+
   const metaNumber = (key: string): number | null => {
     const row = getMeta.get(key);
     return row === null ? null : Number(row.v);
@@ -979,9 +991,18 @@ export function openBusStore(path: string, options: OpenBusStoreOptions = {}): B
         }
         return decoded.success;
       }
-      const minted = Result.getOrThrow(daemonMachineId(options.hostname ?? osHostname(), randomBytes(4).toString("hex")));
-      putMeta.run("machine_id", minted);
-      return minted;
+      return mintMachineId();
+    },
+
+    claimMachineId(device, fresh) {
+      const current = this.machineId();
+      const bound = getMeta.get("machine_device")?.v ?? null;
+      const replace = fresh || (device !== null && bound !== null && bound !== device);
+      if (replace) for (const row of liveBindings.all("")) this.dropChannelBinding(row.session_id);
+      return writing(db, () => {
+        if (device !== null && bound !== device) putMeta.run("machine_device", device);
+        return replace ? { id: mintMachineId(), replaced: current } : { id: current, replaced: null };
+      });
     },
 
     setHubPosition(cursor, head) {

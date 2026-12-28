@@ -47,6 +47,10 @@ src/                    # The TS program the shim and the bin run
                         #   skill-kind contract check, exported from the SDK)
 ts/lib/eris-fail.ts     # the ERROR/slug/fix/docs failure block, and the WARN lines
 plugins/index.ts        # the plugins this build compiles in, composed by src/main.ts (docs/dev/PLUGINS.md)
+plugins/advisor/        # `eris advisor ask|mcp|status|set|on|off|setup|uninstall` (docs/ADVISOR.md, plugins/advisor/README.md):
+                        #   zero-Eris-auth cross-harness advisor — index.ts (manifest), advisor.ts (handlers), backends.ts
+                        #   (HTTP via HeraHttp + local CLI subscriptions), config.ts (~/.eris/advisor.json), mcp.ts (stdio MCP server),
+                        #   prompt.ts, setup.ts (Claude Code, OpenCode, Cursor, Codex wiring), transcript.ts (JSONL + git diff + redaction)
 plugins/doctrine/       # `eris doctrine check|schema|gates|effect|pull|path`: index.ts (the manifest, and doctrinePlugin(defaults), the
                         #   same plugin reading a distribution's doctrine and profiles files), doctrine.ts (the
                         #   handlers), pull.ts (pull and path, and freshTree, the tree the loop verbs read), org-tree.ts (the pulled tree: write, verify, swap), governed.ts (the policy that governs a verb's work: the org's tree, or the gateway's resolution); the contract is packages/gates-contract, imported by name (docs/DOCTRINE.md)
@@ -56,7 +60,7 @@ plugins/loop/           # `eris loop list|resolve|launch|status|resume|stop|reap
                         #   endpoint, the child env and the subprocess seam), names.ts (operand normalisers), target.ts (key or
                         #   yak id), claims.ts (the claim and its ledger, primary and legacy directories), body.ts (a body from the verified tree), prompt.ts
                         #   (the header), claude.ts (the background-job runtime: ~/.claude/jobs, claude --bg, stop, agents),
-                        #   transitions.ts (In Progress and Todo moves), launch.ts, hand-back.ts, stop.ts, resume.ts, status.ts
+                        #   transitions.ts (In Progress and Todo moves), launch.ts, hand-back.ts, stop.ts, open-prs.ts (the PRs a tpm loop would leave open), resume.ts, status.ts
                         #   (a job's state, in-flight calls, newest message), reap.ts and reap-worktrees.ts (docs/LOOP.md)
 plugins/gate/           # `eris gate record|skip|check|monotone|schema|remediate|linear-review|ci`: index.ts (the manifest, and gatePlugin(defaults): the ladder file and the
                         #   org's pulled tree a build supplies), gate.ts (the command line and the one failure render), record.ts
@@ -88,13 +92,14 @@ plugins/ask/            # `eris ask`: index.ts (askPlugin(defaults): the asker a
                         #   adapter.ts (docs/ASK.md)
 plugins/mandate/        # `eris mandate`: mandate.ts (the group and `use`), issue.ts (request, mint, revoke), inspect.ts,
                         #   handle.ts (the one reader of a handle), handoff.ts (the one print of a bearer), gateway.ts (HTTP),
-                        #   contract.ts (refusals), wire.ts (the vendored service contract) (docs/MANDATE.md)
+                        #   contract.ts (refusals), wire.ts (the vendored service contract), client.ts (what `mandateClient()` in `eris/sdk` loads) (docs/MANDATE.md)
 plugins/bus/            # `eris bus`: bus.ts (the group), verb-<name>.ts (one per verb), daemon.ts (`eris bus run`), hub.ts
                         #   (the gateway socket), store.ts (bus.sqlite), local-wire.ts (the bus.sock protocol), singleton.ts (one daemon per org),
                         #   session-sync.ts (a session's hub mirror and its handoff between machines), direct.ts (a lease with no daemon) (docs/BUS.md)
 plugins/demeter/        # `eris demeter`: demeter.ts (the verbs), call.ts (the shape each verb takes), connectors.ts (`demeter connectors`),
-                        #   secret.ts (a connector's secret, from stdin or a hidden prompt), contract.ts, gateway.ts, labels.ts (label names to ids),
-                        #   opencode.ts (attach) (docs/DEMETER.md)
+                        #   connector-args.ts (what create and update share), connector-edit.ts and trigger-edit.ts (`update`, in place), edit.ts (the
+                        #   change an edit states before it sends), secret.ts (a connector's secret, from stdin or a hidden prompt), contract.ts,
+                        #   gateway.ts, labels.ts (label names to ids), opencode.ts (attach) (docs/DEMETER.md)
 plugins/workbench/      # `eris workbench setup|status|uninstall|doctor` (docs/WORKBENCH.md): workbench.ts (the verbs),
                         #   worker.ts (the Linear coding worker's CLI and settings file)
 plugins/org-skills/     # `eris org-skills install`: org-skills.ts, checkout.ts (the skills repo through your git), wire.ts
@@ -120,7 +125,7 @@ plugins/socrates/       # `eris socrates submit|classify|resolve|discover|consul
                         #   commits after the per-repo cursor in ~/.eris/socrates/cursors.json), consult.ts (a living
                         #   doc, or a brief of six, read whole over the consult route), export-review.ts (`export-review`: Canon and the
                         #   decisions compiled into review criteria, docs/SOCRATES-REVIEW.md), settings.ts (`settings team`, and the group's routing) and
-                        #   settings-panels.ts (`settings policy|enrolment|projects|health|usage|canon` over the settings read model, and `enrol`),
+                        #   settings-panels.ts (`settings policy|enrolment|projects|health|usage|canon` over the settings read model, `detail` and `teams` over their own routes, and `enrol`),
                         #   socrates-contract.v1.ts (the vendored submit contract, unfit included) and
                         #   socrates-contract.v1.verbs.ts (classify, policy, evidence, consult, resolve,
                         #   status, settings); their golden file is tests/fixtures/socrates-contract-v1.json
@@ -128,7 +133,7 @@ plugins/yak/            # `eris yak` as a plugin: index.ts (the manifest: rows +
                         #   (the dispatcher), yak.ts (the core), points.ts, extension.ts and usage.ts (the hook points a distribution extends the verbs at, what runs them, and their help lines), yak-{identity,context,submit}.ts, yak-reports.ts (`eris yak reports`, the org's own vendor reports with their Linear state), yak-clusters.ts (`eris yak clusters` and `eris yak show`, the hot clusters and one cluster or observation),
                         #   login.ts (`eris login`/`logout`, the device-code client), whoami.ts (`eris whoami`, the org a directory acts as), tokens.ts (`eris tokens ls|create|revoke`, an org's API tokens), org.ts (`eris org members [deactivate <id>]`, `eris org connect-linear` and `eris org delete --export|--confirm`, over the gateway's bearer `/v1/org/members`, `/v1/org/linear/connect`, `/v1/org/me`, `/v1/org/tokens` and `/v1/org/deletion` routes), yak-setup.ts (mints the bearer; docs/YAK.md); the wire contract is packages/yak-contract, imported by name
 packages/outbound-scan/ # what runs over text before it leaves the machine, `eris/outbound-scan`: src/redact.ts
-                        #   (our redaction classes; imports nothing; package.json also exports it as `eris/yak-redact`),
+                        #   (our redaction classes, and the formats of eris's own credentials, which scan.ts refuses on; imports nothing; package.json also exports it as `eris/yak-redact`),
                         #   src/gitleaks-rules.ts (generated by scripts/vendor-gitleaks.ts from a pinned gitleaks tag, MIT),
                         #   src/scan.ts (the secret scan, never overridable, and prepareOutbound)
 packages/yak-contract/  # the Yaks wire contract v2, a bun workspace package that builds standalone;

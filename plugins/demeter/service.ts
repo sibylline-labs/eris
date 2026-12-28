@@ -5,6 +5,7 @@ import type * as Redacted from "effect/Redacted";
 import type { ErisError } from "@sibylline-labs/hera/cli";
 import type {
   DemeterConnector,
+  DemeterConnectorSource,
   DemeterConnectorTest,
   DemeterConnectorView,
   DemeterGithubView,
@@ -59,17 +60,23 @@ export interface DemeterAdapterShape {
   /** The org's Linear teams and one team's labels; the first team's when `teamId` is absent. */
   readonly labelCatalog: (teamId?: string) => Call<LinearLabelCatalog>;
   readonly createTrigger: (spec: Readonly<Record<string, unknown>>) => Call<DemeterTriggerRecord>;
-  readonly replaceTrigger: (id: string, spec: Readonly<Record<string, unknown>>) => Call<DemeterTriggerRecord>;
+  /** With `version` (the `updated_at` read), a trigger saved since is refused, not overwritten. */
+  readonly replaceTrigger: (id: string, spec: Readonly<Record<string, unknown>>, version?: string) => Call<DemeterTriggerRecord>;
   readonly deleteTrigger: (id: string) => Call<typeof DemeterTriggerDeleted.Type>;
   readonly listConnectors: () => Call<ReadonlyArray<DemeterConnector>>;
   readonly getConnector: (slug: string) => Call<DemeterConnectorView>;
+  /** The connector as an edit sends it back: every field the server sent. */
+  readonly readConnector: (slug: string) => Call<DemeterConnectorSource>;
   /** `secret` is unwrapped into the request body alone. */
   readonly createConnector: (spec: Readonly<Record<string, unknown>>, secret: Redacted.Redacted<string> | null) => Call<DemeterConnector>;
+  /** Replace the connector read at `version`; one saved since is refused. Without `secret`, the service keeps a static connector's own. */
+  readonly replaceConnector: (slug: string, version: number, spec: Readonly<Record<string, unknown>>, secret: Redacted.Redacted<string> | null) => Call<DemeterConnector>;
   readonly rotateConnectorSecret: (slug: string, secret: Redacted.Redacted<string>) => Call<DemeterConnector>;
   readonly testConnector: (slug: string, repo?: string) => Call<DemeterConnectorTest>;
   readonly deleteConnector: (slug: string) => Call<typeof DemeterTriggerDeleted.Type>;
   readonly startRun: (body: DemeterStartRunBody) => Call<DemeterRun>;
   readonly listRuns: (query: DemeterRunsQuery) => Call<DemeterRunPage>;
+  readonly getRun: (runId: string) => Call<DemeterRun>;
   readonly cancelRun: (runId: string) => Call<DemeterRun>;
   readonly attachRun: (runId: string) => Call<DemeterAttach>;
 }

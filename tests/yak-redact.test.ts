@@ -72,6 +72,14 @@ const ALL_CLASSES: RedactionClass[] = [
   "pem",
   "jwt",
   "sib-token",
+  "sibdc-code",
+  "oly-token",
+  "mandate-handle",
+  "bus-lease",
+  "oauth-refresh",
+  "oauth-code",
+  "attach-token",
+  "mandate-claim",
   "aws-key",
   "github-token",
   "slack-token",
@@ -184,6 +192,33 @@ describe("redact() — positive corpus, one class each", () => {
         expect(result.counts["sibdc-code"], label).toBe(1);
         assertZeroExcept(result, "sibdc-code");
       }
+    }
+  });
+
+  // admits: algorithmic: a class run after `sk-key` or `github-token` loses only the embedded run and ships the credential's head, and a wider secret swallows the name of the assignment glued after it; pass order and match extent are visible only in redact()'s output.
+  it("when a mandate, lease, OAuth, attach or older login credential is pasted, the whole of it is redacted under its own class", () => {
+    // Each has the login token's shape under another prefix, but the claim token carries no id. A
+    // secret can embed `-sk-` or `ghp_` (file header, reason 3), and text glued on is left to the
+    // later passes, as for `sib_`.
+    const formats: Array<[RedactionClass, (secret: string) => string]> = [
+      ["oly-token", (x) => ["oly", SIB_ULID, x].join("_")],
+      ["mandate-handle", (x) => ["mnd", SIB_ULID, x].join("_")],
+      ["bus-lease", (x) => ["obl", SIB_ULID, x].join("_")],
+      ["oauth-refresh", (x) => ["sor", SIB_ULID, x].join("_")],
+      ["oauth-code", (x) => ["soc", SIB_ULID, x].join("_")],
+      ["attach-token", (x) => ["dat", SIB_ULID, x].join("_")],
+      ["mandate-claim", (x) => ["mct", x].join("_")],
+    ];
+    for (const [cls, make] of formats) {
+      for (const secret of [SIB_SECRET, "aaaaaaaa" + "-sk" + "-" + "B".repeat(31), "abc" + GH_TOKEN]) {
+        const result = redact(`ran with ${make(secret)} and ERIS_X_TOKEN=${make(secret)}`);
+        expect(result.text, cls).toBe(`ran with «redacted:${cls}» and ERIS_X_TOKEN=«redacted:${cls}»`);
+        expect(result.counts[cls], cls).toBe(2);
+        assertZeroExcept(result, cls);
+        expect(redact(result.text).total, cls).toBe(0);
+      }
+      const glued = redact(`${make(SIB_SECRET)}PASSWORD=hunter2-super-secret`);
+      expect(glued.text, cls).toBe(`«redacted:${cls}»PASSWORD=«redacted:assignment»`);
     }
   });
 
@@ -849,6 +884,167 @@ describe("redact() — negative corpus, prose must survive untouched", () => {
   });
 });
 
+// --- 2a. code spans and placeholders: Markdown a report is written in -----------
+
+describe("redact() — assignment inside a Markdown code span", () => {
+  const V = "«redacted:assignment»";
+
+  // admits: algorithmic: goes red when the unquoted value runs through the closing backtick again:
+  // the rest of the report then renders as one open code span.
+  it("keeps the backtick that closes the span, and any closing punctuation after it", () => {
+    const cases: Array<[string, string]> = [
+      ["`token_endpoint_auth_method: private_key_jwt` in", `\`token_endpoint_auth_method: ${V}\` in`],
+      ["set `API_KEY=hunter2`", `set \`API_KEY=${V}\``],
+      ["(see `API_KEY=hunter2`).", `(see \`API_KEY=${V}\`).`],
+      ["`API_KEY=hunter2`, then `token: hunter3`.", `\`API_KEY=${V}\`, then \`token: ${V}\`.`],
+      ["``API_KEY=hun`ter2`` ok", `\`\`API_KEY=${V}\`\` ok`],
+      ["`API_KEY=\"hunter2\"` ok", `\`API_KEY=${V}\` ok`],
+      ["`wrapped\nspan` and `API_KEY=hunter2` ok", `\`wrapped\nspan\` and \`API_KEY=${V}\` ok`],
+    ];
+    for (const [input, expected] of cases) {
+      const once = redact(input);
+      expect(once.text, input).toBe(expected);
+      expect(redact(once.text), input).toMatchObject({ text: expected, total: 0 });
+    }
+  });
+
+  // admits: algorithmic: goes red when a backtick alone ends a value: the text after it is the rest
+  // of a secret, and it would ship right after the marker.
+  it("redacts a backtick that does not close such a span, with the whole value", () => {
+    const cases: Array<[string, string]> = [
+      ["PASSWORD=ab`cd", `PASSWORD=${V}`],
+      ["PASSWORD=abcd` next", `PASSWORD=${V} next`],
+      ["`PASSWORD=ab`cd` next", `\`PASSWORD=${V} next`],
+      ["`PASSWORD=ab`.cd next", `\`PASSWORD=${V} next`],
+      ["``PASSWORD=abcd` next", `\`\`PASSWORD=${V} next`],
+      ["a `closed` span, PASSWORD=abcd` next", `a \`closed\` span, PASSWORD=${V} next`],
+      ["a stray ` here\n\nPASSWORD=abcd` next", `a stray \` here\n\nPASSWORD=${V} next`],
+    ];
+    for (const [input, expected] of cases) {
+      expect(redact(input).text, input).toBe(expected);
+    }
+  });
+
+  // admits: algorithmic: goes red when the secret-shape length check reads the value without its
+  // backtick: 15 letters and a backtick is redacted, 15 letters is not.
+  it("counts a digit-free value under a word name as it did before the backtick was kept", () => {
+    expect(redact("`session:abcdefghijklmno` x").text).toBe(`\`session:${V}\` x`);
+  });
+
+  // admits: algorithmic: goes red when a marker followed by the closing backtick is read as a
+  // marker with a secret's tail, which reclassifies and counts it twice.
+  it("leaves an earlier class's marker in a code span as that class", () => {
+    for (const value of ["«redacted:sk-key»", "\"«redacted:sk-key»\""]) {
+      const text = `\`API_KEY=${value}\`.`;
+      expect(redact(text)).toMatchObject({ text, total: 0 });
+    }
+  });
+});
+
+describe("redact() — a credential run inside a Markdown code span", () => {
+  // Assembled, so no literal here reads as a connection string with a password.
+  const PG = "postgres" + "://u:";
+
+  it("keeps the backtick that closes the span around an Authorization header or a connection string", () => {
+    // Fails if either pass takes the closing backtick with the credential: the
+    // rest of the report then renders as code. Only the backtick comes back.
+    const cases: Array<[string, string]> = [
+      ["send `Authorization: Bearer abc123xyz` first", "send `«redacted:auth-header»` first"],
+      ["`curl -H 'Authorization: Basic abc123xyz'`", "`curl -H '«redacted:auth-header»`"],
+      ["``Authorization: Bearer ab`cd``", "``«redacted:auth-header»``"],
+      [`see \`${PG}hunter2@db\`, then`, "see `«redacted:conn-string»` then"],
+      [`(\`${PG}hunter2@db:5432\`).`, "(`«redacted:conn-string»`"],
+      [`\`DB_SECRET="${PG}hunter2@db"\``, "`DB_SECRET=«redacted:assignment»`"],
+      // The span after it opens and closes where its author wrote it.
+      ["`Authorization: Bearer abc123xyz` and `TOKEN=hunter2`", "`«redacted:auth-header»` and `TOKEN=«redacted:assignment»`"],
+    ];
+    for (const [input, expected] of cases) {
+      const once = redact(input);
+      expect(once.text, input).toBe(expected);
+      expect(redact(once.text), input).toEqual({ ...redact(""), text: once.text });
+    }
+  });
+
+  it("redacts a backtick that may belong to the credential, with the whole run", () => {
+    // Fails if a pass hands back a backtick that does not surely close a span:
+    // part of a password would ship.
+    const cases: Array<[string, string]> = [
+      // No span is open.
+      ["Authorization: Bearer abc123`", "«redacted:auth-header»"],
+      [`${PG}hunter2@db\``, "«redacted:conn-string»"],
+      // More of the credential, or a second backtick, follows the first.
+      ["`Authorization: Bearer abc`def`", "`«redacted:auth-header»"],
+      ["`Authorization: Bearer abc`def", "`«redacted:auth-header»"],
+      [`\`${PG}hunter\`2@db\``, "`«redacted:conn-string»"],
+      ["`Authorization: Bearer abc123``", "`«redacted:auth-header»"],
+      // The backtick that seems to open the span sits in a value that is redacted.
+      ["password=ab`cd Authorization: Bearer xyz789`", "password=«redacted:assignment» «redacted:auth-header»"],
+      // A blank line inside the match has already ended the span.
+      ["`Authorization:\n\nBearer abc123`", "`«redacted:auth-header»"],
+    ];
+    for (const [input, expected] of cases) expect(redact(input).text, input).toBe(expected);
+  });
+
+  it("when a credential longer than its pattern's bound sits in a span, it is hidden whole and only the backtick at its true end is kept", () => {
+    /** When the rest of a long run ships, when a backtick is judged at the bound and not at the end of the run, or when a second pass changes the output, a credential leaks or the report renders as code; observed at redact().text. */
+    const q = (n: number) => "Q".repeat(n);
+    const shapes: Array<[bound: number, text: (run: string) => string, left: string]> = [
+      [2048, (run) => `Authorization: Bearer ${run}`, "«redacted:auth-header»"],
+      [255, (run) => `${PG}pw@${run}`, "«redacted:conn-string»"],
+    ];
+    for (const [bound, text, left] of shapes) {
+      // The closing backtick falls just inside the bound, on it, just past it, and far past it.
+      for (const n of [bound - 1, bound, bound + 1, 2 * bound, 19_000]) {
+        for (const fence of ["`", "``"]) {
+          const cases: Array<[string, string]> = [
+            [`see ${fence}${text(q(n))}${fence} and \`TOKEN=hunter2\``, `see ${fence}${left}${fence} and \`TOKEN=«redacted:assignment»\``],
+            [`${fence}${text(q(n))}${fence}).`, `${fence}${left}${fence}`],
+            // The first backtick may be the credential's own, wherever the bound falls.
+            [`${fence}${text(`${q(n)}${fence}${q(n)}`)}${fence} x`, `${fence}${left} x`],
+            [`${text(q(n))}${fence} x`, `${left} x`],
+          ];
+          for (const [input, expected] of cases) {
+            const once = redact(input);
+            expect({ n, text: once.text }).toEqual({ n, text: expected });
+            expect(redact(once.text)).toEqual({ ...redact(""), text: once.text });
+          }
+        }
+      }
+    }
+    // The bound of a URL's password falls before its end, so the pattern alone does not match it.
+    expect(redact(`\`${PG}${q(300)}@db\`, then`).text).toBe("`«redacted:conn-string»` then");
+    // A name past the bound still governs the value after it.
+    expect(redact(`\`Authorization: Bearer ${q(2100)}password= ${q(20)}\``).text).toBe("`«redacted:auth-header» «redacted:assignment»`");
+  });
+});
+
+describe("redact() — documentation placeholders", () => {
+  // admits: algorithmic: goes red when a placeholder is read as a value: a report naming a claim
+  // pattern or a command's argument loses the part that says what goes there.
+  it("keeps a value made only of <placeholder> parts", () => {
+    for (const text of [
+      "lock to `session:<owning-member>:<grant>` so calls",
+      "lock to `token:<placeholder>` so",
+      "run eris with API_KEY=<value> set",
+      "{\"api_key\": \"<your-key>\"}",
+    ]) {
+      expect(redact(text), text).toMatchObject({ text, total: 0 });
+    }
+  });
+
+  // admits: algorithmic: goes red when a placeholder anywhere in a value, or any text in angle
+  // brackets, is enough to keep it.
+  it("redacts a value with a placeholder and anything else", () => {
+    for (const value of [
+      "<user>hunter2", "hunter2<user>", "<user>:hunter2", "<user>hunter2<host>", "<hunter2>", "<user_name>",
+      `<${"a".repeat(21)}>`, "\"<user>\"hunter2", "\"<user>'", "<user>`hunter2",
+    ]) {
+      const result = redact(`TOKEN=${value} next`);
+      expect(result.text, value).toBe("TOKEN=«redacted:assignment» next");
+    }
+  });
+});
+
 // --- 2b. documented trade-off: ambiguous NAME: value shapes ---------------------
 //
 // `seed: 4815162342 (deterministic replay)` and `- SECRET_SCANNING: enabled`
@@ -1007,9 +1203,23 @@ describe("redact() — idempotence", () => {
     }
   });
 
+  it("a connection string that only an assignment's marker completes is redacted on the first call", () => {
+    // Goes red when redact() stops after one round: assignment replaces the
+    // character that stopped conn-string (a slash, a space, a password over its
+    // cap), so a server that redacts again gets other text and another count.
+    const url = "postgres" + "://u:";
+    for (const input of [`${url}token=ab/cd,x@db`, `${url}token="a b",x@db`, `${url}token=${"k".repeat(300)},x@db`]) {
+      const once = redact(input);
+      expect(once.text, input).toBe("«redacted:conn-string»");
+      expect(once.counts, input).toMatchObject({ assignment: 1, "conn-string": 1 });
+      expect(redact(once.text), input).toEqual({ ...redact(""), text: once.text });
+    }
+  });
+
   it("redacting twice equals redacting once over generated inputs", () => {
     // Goes red when any composition of passes leaves text a second pass matches:
-    // a marker that hands a `\b`-anchored class its boundary, a marker-led run,
+    // a marker that hands a `\b`-anchored class its boundary, a marker that
+    // completes a connection string, a marker-led run,
     // a quoted value with a tail. Seeded, so a failure reproduces; the failing
     // input is in the assertion message.
     const pieces = [
@@ -1019,6 +1229,8 @@ describe("redact() — idempotence", () => {
       AWS_KEY_ID, GH_TOKEN, SLACK_TOKEN, GOOGLE_KEY, ANTHROPIC_KEY, OVERLONG_SK, SIB_TOKEN, JWT,
       "Authorization: Bearer ", "Authorization: Basic ", "postgres://u:", "@db", `${"a".repeat(31)}://u:p@db`, OBJECT_SCHEME,
       "aws_secret_access_key=", AWS_SECRET,
+      "`", "`", "``", "`.", "\n\n", "<grant>", ":<owning-member>",
+      "postgres://u:token=", "a/bc,x@db",
     ];
     let state = 20261029;
     const next = (n: number): number => {
@@ -1151,6 +1363,83 @@ describe("redact() — pathological input does not hang", () => {
   });
 });
 
+// --- long runs: no pattern's bound decides what ships ---------------------------
+
+describe("redact() — a credential of any length", () => {
+  const q = (n: number) => "Q".repeat(n);
+  const seg = "a".repeat(20);
+  /** Each shape as `[the bounds it has, the text for a run of n, what is left of it]`. */
+  const shapes: Record<string, [bounds: number[], text: (n: number) => string, left: string]> = {
+    "jwt header": [[500], (n) => `eyJ${q(n)}.${seg}.${seg}`, "«redacted:jwt»"],
+    "jwt payload": [[500], (n) => `eyJ${seg}.${q(n)}.${seg}`, "«redacted:jwt»"],
+    "jwt signature": [[500], (n) => `eyJ${seg}.${seg}.${q(n)}`, "«redacted:jwt»"],
+    "aws secret": [[80], (n) => `aws_secret_access_key=${q(n)}`, "«redacted:aws-key»"],
+    "aws key id": [[16], (n) => `${"AK" + "IA"}${q(n)}`, "«redacted:aws-key»"],
+    "github token": [[255], (n) => `${"gh" + "p_"}${q(n)}`, "«redacted:github-token»"],
+    "slack token": [[128], (n) => `${"xox" + "b-"}${q(n)}`, "«redacted:slack-token»"],
+    "google api key": [[35], (n) => `${"AI" + "za"}${q(n)}`, "«redacted:google-api-key»"],
+    "sk key": [[120], (n) => `${"s" + "k-"}${q(n)}`, "«redacted:sk-key»"],
+    "authorization credential": [[2048], (n) => `Authorization: Bearer ${q(n)}`, "«redacted:auth-header»"],
+    "authorization scheme": [[41], (n) => `Authorization: ${"s".repeat(n)} ${q(20)}`, "«redacted:auth-header»"],
+    "url user": [[255], (n) => `postgres://${q(n)}:pw@db`, "«redacted:conn-string»"],
+    "url password": [[255], (n) => `postgres://user:${q(n)}@db`, "«redacted:conn-string»"],
+    "url host": [[255], (n) => `postgres://user:pw@${q(n)}`, "«redacted:conn-string»"],
+    "bare value": [[20_000], (n) => `TOKEN=${q(n)}`, "TOKEN=«redacted:assignment»"],
+    "quoted value": [[20_000], (n) => `TOKEN="${"QQQ ".repeat(n / 4)}${q(n % 4)}"`, "TOKEN=«redacted:assignment»"],
+  };
+  for (const [name, [bounds, text, left]] of Object.entries(shapes)) {
+    const cls = /«redacted:(.+)»/.exec(left)![1] as RedactionClass;
+    it(`when the ${name} is longer than its pattern's bound, it is redacted whole, once`, () => {
+      /** When any character of a run past its pattern's bound ships, when the run is counted twice, or when a second pass changes the output, a credential leaks or the summary line is wrong; observed at redact().text and .counts. */
+      for (const n of bounds.flatMap((b) => [b, b + 1, b + 2, 2 * b, 25_000])) {
+        const once = redact(`before ${text(n)} after`);
+        expect({ n, text: once.text, count: once.counts[cls] }).toEqual({ n, text: `before ${left} after`, count: 1 });
+        expect(redact(once.text)).toMatchObject({ text: once.text, total: 0 });
+      }
+    });
+  }
+
+  it("when a governed name is long on either side of its word, its value is still redacted", () => {
+    /** When a name longer than GOVERNED_NAME's bounds stops governing its value, the value ships; observed at redact().text. */
+    for (const n of [60, 61, 300]) {
+      for (const name of [`${"n".repeat(n)}_TOKEN`, `TOKEN_${"n".repeat(n)}`, `"${"n".repeat(n)}-api-key"`]) {
+        expect(redact(`${name}: ${q(20)} after`).text).toBe(`${name}: «redacted:assignment» after`);
+        expect(redact(`${name}: "${q(20)} ${q(20)}" after`).text).toBe(`${name}: «redacted:assignment» after`);
+      }
+    }
+  });
+
+  it("when a name is glued to a long credential, the value after the name is still redacted", () => {
+    /** When a bound is lifted in place, the longer match swallows the name glued to the credential and the value after it ships; observed at redact().text. */
+    const long: Record<string, string> = {
+      "auth-header": `Authorization: Bearer ${"a".repeat(2050)}password= `,
+      "conn-string": `postgres://user:${"a".repeat(300)}@dbpassword= `,
+      "github-token": `${"gh" + "p_"}${"a".repeat(300)}PASSWORD=`,
+      "sk-key": `${"s" + "k-"}${"a".repeat(200)}-api-key=`,
+      "aws-key": `aws_secret_access_key=${"a".repeat(100)}password=ab-`,
+    };
+    for (const [cls, text] of Object.entries(long)) {
+      const result = redact(`${text}${q(20)}`);
+      expect(result.text).not.toContain("Q");
+      expect(result.text).not.toContain("aaa");
+      expect(result.counts[cls as RedactionClass]).toBe(1);
+    }
+  });
+
+  it("when a report already holds a marker with text against it, the text is kept", () => {
+    /** When text is taken for the rest of a run because a marker stands before it, and not because a pass stopped there, a report that quotes redacted text loses what follows; observed at redact().text. */
+    const text = "the scope was «redacted:aws-key»/us-east-1/s3, then `«redacted:conn-string»`.";
+    expect(redact(text)).toMatchObject({ text, total: 0 });
+  });
+
+  it("when 200KB repeats a JWT's opening letters, it completes in linear time", () => {
+    /** When a long JWT is matched by a pattern that rescans the text from every `eyJ`, this input takes seconds, and the pass runs on whole trace frames; observed at the elapsed time. */
+    const start = performance.now();
+    expect(redact("eyJ".repeat(66_000)).total).toBe(0);
+    expect(performance.now() - start).toBeLessThan(1000);
+  });
+});
+
 // --- 5. redactDeep() — nested JSON-ish provenance ------------------------------
 
 describe("redactDeep() — nested value redaction for provenance", () => {
@@ -1187,6 +1476,15 @@ describe("redactDeep() — nested value redaction for provenance", () => {
     expect((result.value as typeof provenance).git.branch).toBe("main");
     expect(result.counts["sib-token"]).toBe(1);
     expect(result.total).toBe(1);
+  });
+
+  it("redacts a secret in an object key, keeps every entry, and changes nothing on a second pass", () => {
+    /** When keys pass through, provenance keyed by a token is stored as sent; when two keys collapse to one marker, an entry is lost. Observed at the whole redacted value, then at a server's re-run over it. */
+    const value = { env: { [GH_TOKEN]: 1, [`${GH_TOKEN.slice(0, -1)}Z`]: { branch: "main" }, github_token: true } };
+    const once = redactDeep(value);
+    expect(once.value as unknown).toEqual({ env: { "«redacted:github-token»": 1, "«redacted:github-token» (2)": { branch: "main" }, github_token: true } });
+    expect([once.counts["github-token"], once.total]).toEqual([2, 2]);
+    expect(redactDeep(once.value)).toMatchObject({ value: once.value, total: 0 });
   });
 
   it("leaves non-string primitives (numbers, booleans, null) untouched", () => {

@@ -16,6 +16,7 @@ MCP at [mcp.sibylline.group/mcp](https://mcp.sibylline.group/mcp).
 |---|---|
 | [`eris yak`](docs/YAK.md), `eris login\|logout\|whoami\|org\|tokens\|slack\|events` | File an observation about the tooling itself, sign in, and manage org members, Linear/GitHub connections, webhooks, billing, tokens, Slack ask links, and archived events |
 | [`eris doctor`](docs/DOCTOR.md) | Local checkup over Claude usage, quota burn, prompts and agent setup (no account or Linear required), plus signed-in org/repo checks |
+| [`eris advisor`](docs/ADVISOR.md) | Cross-harness, zero-account advisor model consultation (CLI, stdio MCP server, and one-command setup for Claude Code, OpenCode, Cursor, Codex) |
 | [`eris socrates`](docs/SOCRATES.md) | Read the team's living docs and Canon, score and submit decisions for review, resolve review Epics, and [export them as review criteria](docs/SOCRATES-REVIEW.md) |
 | [`eris doctrine`](docs/DOCTRINE.md), [`eris gate`](docs/GATE.md), [`eris surface`](docs/GATE.md#surface), [`eris gates init`](docs/GATES.md) | The org's review policy, gate receipts, per-surface kill switches, and the CI check that requires them |
 | [`eris loop`](docs/LOOP.md) | Run an issue as a managed Rex or background Claude Code session that holds the issue's claim |
@@ -73,6 +74,7 @@ Start locally — no account or sign-in required:
 eris --help                         # the commands this build composes
 eris --version                      # build version and release repository
 eris doctor --usage                 # offline checkup of local Claude usage and setup
+eris advisor setup                  # wire a cross-harness advisor MCP server (no Eris login required)
 eris docs --json                    # machine-readable verb and flag reference (eris-docs/1)
 source <(eris completion zsh)       # or bash; see docs/COMPLETION.md
 ```
@@ -187,7 +189,9 @@ that needs the reference ([docs/SKILLS.md](docs/SKILLS.md)).
 Coding agents that support streamable HTTP MCP (Claude Code, OpenCode, VS Code,
 Linear) can also connect directly to the hosted MCP server at
 `https://mcp.sibylline.group/mcp` (OAuth 2.1 with browser consent) to use
-hosted tools and skills alongside or without local CLI setup.
+hosted tools and skills alongside or without local CLI setup. Linear, and Claude
+Code on the web or mobile, should use `https://mcp.sibylline.group/org/mcp`
+instead: it signs in when you add it.
 
 ## Writing a plugin
 

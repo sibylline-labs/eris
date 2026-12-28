@@ -47,7 +47,11 @@
  *    it is recorded as skipped (`store.skip`), logged `bus.seq_skipped {seq}` at error, and the
  *    cursor passes it, so a later reconnect does not replay the log above it. Its
  *    content is never stored or dispatched.
- *  - A failed store write sends no ack: the hub socket closes 1011 and the backoff reconnects.
+ *  - A failed store write sends no ack: the hub socket closes 1011 and the backoff reconnects, waiting longer each
+ *    time until a new event row commits (`hub.recovered`). The hello's own write is not that proof: every connect makes it.
+ *  - The machine id belongs to the device it was bound to (`store.claimMachineId`): a store copied to another device
+ *    starts there with a new id and none of the copied channel bindings. A handing-over daemon ignores
+ *    `session_handover`: a successor under a new id takes its sessions, and the store they share must not call them away.
  *  - A seq at or below the acked prefix, or one already stored, is never dispatched again; an
  *    event a session handled is never pushed to that session again (the store's per-session mark,
  *    the table's sent-once set), and stays pending for every other session.
@@ -184,6 +188,12 @@ export interface StartBusOptions {
     readonly pingIntervalMs?: number | undefined;
     /** Silence bound before a hub socket is treated as lost; `HUB_LIVENESS_BOUND_MS` when absent. */
     readonly livenessBoundMs?: number | undefined;
+    /** How long a hub socket holds before a fault is over; `HUB_SETTLED_MS` when absent. */
+    readonly hubSettleMs?: number | undefined;
+    /** This device's id (`readDeviceId`), which the machine id is bound to; null or absent when it has none. */
+    readonly deviceId?: string | null | undefined;
+    /** Take a new machine id, whatever the store holds (`eris bus run --new-machine-id`). */
+    readonly newMachineId?: boolean | undefined;
     /** The host name a first start mints the machine id from; `os.hostname()` when absent. */
     readonly hostname?: string | undefined;
     /** Opens the store; `openBusStore` when absent. */

@@ -13,7 +13,11 @@
 
 import { readFileSync, realpathSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve, sep } from "node:path";
+import { shownWord } from "../../src/cli/plugin";
 import { usage } from "./failure";
+
+/** The loop that manages a project's issues and lands their pull requests; it is idle between wakes. */
+export const TPM_SLUG = "tpm";
 
 /** A loop body's cap. The prompt is one argv word; macOS caps argv plus environ at 1 MiB. */
 export const BODY_MAX_BYTES = 256 * 1024;
@@ -37,20 +41,20 @@ const chars = (s: string): number => [...s].length;
 export const oneLine = (raw: string): string => raw.split(/\s+/).filter((w) => w !== "").join(" ");
 
 export function normaliseSlug(raw: string): string {
-  if (raw.includes("/") || raw.includes("\\") || raw.includes("..")) usage(`loop name ${JSON.stringify(raw)} must not contain '/', '\\' or '..'`);
+  if (raw.includes("/") || raw.includes("\\") || raw.includes("..")) usage(`loop name ${JSON.stringify(shownWord(raw))} must not contain '/', '\\' or '..'`);
   const slug = raw
     .trim()
     .toLowerCase()
     .replace(/\s+/g, "-")
     .replace(/[^a-z0-9_-]/g, "");
-  if (slug === "") usage(`loop name ${JSON.stringify(raw)} has no usable characters (keeps a-z, 0-9, '_', '-')`);
-  if (slug.length > SLUG_MAX) usage(`loop name ${JSON.stringify(raw)} is over ${SLUG_MAX} characters`);
+  if (slug === "") usage(`loop name ${JSON.stringify(shownWord(raw))} has no usable characters (keeps a-z, 0-9, '_', '-')`);
+  if (slug.length > SLUG_MAX) usage(`loop name ${JSON.stringify(shownWord(raw))} is over ${SLUG_MAX} characters`);
   return slug;
 }
 
 export function normaliseIssue(raw: string): string {
   const issue = raw.trim();
-  if (!ISSUE_RE.test(issue)) usage(`issue ${JSON.stringify(raw)} must be an issue key like ABC-123 (or a yak id)`);
+  if (!ISSUE_RE.test(issue)) usage(`issue ${JSON.stringify(shownWord(raw))} must be an issue key like ABC-123 (or a yak id)`);
   return issue.toUpperCase();
 }
 

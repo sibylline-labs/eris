@@ -27,7 +27,7 @@ import type { GatesEndpoint } from "eris/gates-contract";
 import { missingBootstrap } from "../../src/cli/gateway";
 import { readLoopBody } from "./body";
 import { bindClaim, heldClaim, releaseClaim, type Reserved, reserveClaim, type RexCoords, RUNTIME } from "./claims";
-import { claudeOnPath, liveSessions, spawnClaude } from "./claude";
+import { claudeOnPath, liveSessions, spawnClaude, wakeSettings } from "./claude";
 import { childEnv, endpoint, type Run, runtimeEnv, treeOf } from "./deps";
 import { block, launchFailed, LoopFailure, stop, unwrap, usage } from "./failure";
 import { checkCwd, HAND_BACK_MAX, loopOf, normaliseCaller, normaliseContext, normaliseModel, normaliseReportTo, normaliseSlug, sessionName, sessionRoot } from "./names";
@@ -225,7 +225,7 @@ export async function launchLoop(run: Run, input: LaunchInput): Promise<Launched
     const windowLabel = `${slug}-${issue}`;
     if (rt === null && host !== null) {
       const id = randomUUID();
-      const argv = [claude!, "--session-id", id, "--name", name, "--model", model, prompt];
+      const argv = [claude!, "--session-id", id, "--name", name, "--model", model, ...wakeSettings(), prompt];
       const coords = await openRexWindow(run, {
         host,
         sessionLabel: rexSession,

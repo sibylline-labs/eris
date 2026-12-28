@@ -208,6 +208,15 @@ export interface BusStore {
     ackable(cursor: number): number;
     /** This machine's bus id, minted once as `<host-slug>-<8 hex>`. */
     machineId(): BusMachineId;
+    /**
+     * `machineId`, bound to this machine's `device` id. An id bound to another device came with a copied store, so a
+     * new one is minted, as `fresh` asks for outright; `replaced` is the old one. The channel bindings go with it: they
+     * are the other machine's sessions. A null `device`, or a store bound to none yet, never replaces the id.
+     */
+    claimMachineId(device: string | null, fresh: boolean): {
+        readonly id: BusMachineId;
+        readonly replaced: BusMachineId | null;
+    };
     setHubPosition(cursor: number, head?: number): void;
     /** Keep `pattern` (as written) for `session`; a repeat is a no-op. */
     savePattern(session: SessionRef, pattern: string): void;

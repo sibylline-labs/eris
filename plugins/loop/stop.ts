@@ -1,6 +1,11 @@
 /**
  * stop.ts — `eris loop stop`: stop a loop session, release its claim and move its issue back to Todo.
  *
+ * A tpm loop is refused first (`loop-tpm-open-prs`, exit 3, nothing stopped) while its project still has
+ * open pull requests nobody else will land (open-prs.ts), unless `--force`. What that check could not
+ * read warns and never holds up the stop: an operator offline must still be able to stop a broken TPM.
+ * No other loop, and no forced stop, makes a request for it.
+ *
  * Order: the runtime stop (a failure stops here, nothing released) → when the ledger's claim for the
  * issue is bound to this very session, release it (`aborted`; a failed release warns, the gateway's
  * expiry clears it) and move the issue to Todo while it is In Progress → the receipt. A session that
@@ -15,8 +20,9 @@
 import { heldClaim, releaseClaim } from "./claims";
 import { stopClaude } from "./claude";
 import { endpoint, type Run, runtimeEnv } from "./deps";
-import { LoopFailure, usage } from "./failure";
-import { loopOf } from "./names";
+import { block, LoopFailure, stop, usage } from "./failure";
+import { loopOf, TPM_SLUG } from "./names";
+import { openTpmPrs, TRAIN_READY } from "./open-prs";
 import { dropRexRecord, rexClose } from "./rex";
 import { findSession, sessionIdOf, sessionNameOf } from "./sessions";
 import { stopIssue } from "./transitions";
@@ -29,12 +35,29 @@ export function sessionReceipt(verb: string, id: string, name: string, legacyPre
   return l !== null ? `${verb} ${l.issue} → loop ${l.slug} · ${id}` : `${verb} ${name.trim() || id} · ${id}`;
 }
 
-/** Stop the session `ref` names; the receipt line. */
-export async function stopLoop(run: Run, ref: string | undefined): Promise<string> {
+/** Refuse to stop the tpm loop on `issue` while pull requests it manages are open and not handed on. */
+async function refuseOpenPrs(run: Run, issue: string): Promise<void> {
+  const { open, unread } = await openTpmPrs(run, issue);
+  if (unread.length > 0) run.warn(`eris loop: could not check every open PR of the tpm loop on ${issue}${open.length === 0 ? ", so stopping it without that check" : ""}: ${unread.join("; ")}`);
+  if (open.length === 0) return;
+  stop(
+    block(
+      "loop-tpm-open-prs",
+      `the tpm loop on ${issue} still has ${open.length} open PR${open.length === 1 ? "" : "s"} not labelled ${TRAIN_READY}: ${open.join(", ")}`,
+      `Merge, close, label (${TRAIN_READY}) or convert each to a draft, then re-run; or pass --force to stop the loop and leave them open.`,
+      3,
+    ),
+  );
+}
+
+/** Stop the session `ref` names; the receipt line. `force` skips the tpm loop's open-PR check. */
+export async function stopLoop(run: Run, ref: string | undefined, opts: { readonly force?: boolean } = {}): Promise<string> {
   const clean = ref?.trim() ?? "";
   if (clean === "") usage("stop requires <session id|name|ISSUE>");
   const s = await findSession(run, clean);
   const [id, name] = [sessionIdOf(s), sessionNameOf(s)];
+  const l = loopOf(name, run.legacyPrefixes);
+  if (l?.slug === TPM_SLUG && opts.force !== true) await refuseOpenPrs(run, l.issue);
   if (s.kind === "claude") {
     await stopClaude(run, s.job);
   } else if (s.kind === "rex") {
@@ -51,7 +74,6 @@ export async function stopLoop(run: Run, ref: string | undefined): Promise<strin
       dropRexRecord(run.home, s.rex.rec.id);
     }
   }
-  const l = loopOf(name, run.legacyPrefixes);
   const held = l === null ? null : heldClaim(run.ledger, l.issue);
   if (l !== null && held !== null && held.record.session_id === id) {
     const ep = await endpoint(run);

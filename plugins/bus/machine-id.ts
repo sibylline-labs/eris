@@ -4,6 +4,8 @@
  * when empty; the id is decoded through `BusMachineId`, so a result is always one the hub accepts.
  */
 
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import * as Result from "effect/Result";
 import { HeraSchema } from "@sibylline-labs/hera/core";
 import { BusMachineId } from "eris/bus-contract";
@@ -23,6 +25,20 @@ function hostSlug(hostname: string): string {
 /** The daemon's machine id, minted once per bus store: `<host slug>-<8 hex>`. */
 export function daemonMachineId(hostname: string, hex8: string): Result.Result<BusMachineId, unknown> {
   return decodeMachineId(`${hostSlug(hostname)}-${hex8}`);
+}
+
+/** The longest device id read, in characters. */
+const DEVICE_ID_MAX = 200;
+
+/** This device's id, from `<home>/.eris/device-id`; null when there is none to read. The bus only reads it. */
+export function readDeviceId(home: string): string | null {
+  let id: string;
+  try {
+    id = readFileSync(join(home, ".eris", "device-id"), "utf8").trim();
+  } catch {
+    return null;
+  }
+  return id === "" || id.length > DEVICE_ID_MAX ? null : id;
 }
 
 /** The id `eris bus pull` connects as: one hub subscriber row per member and host, never the daemon's. */

@@ -18,8 +18,8 @@ eris loop attach <ref>             [--output json]
 eris loop close-ui [<ref>]         [--dry-run] [--output json]
 eris loop status [<ref>]
 eris loop resume <ref> | --all [--prompt <text>] [--unclaimed] [--output json]
-eris loop stop <ref>               [--output json]
-eris loop reap [--dry-run] [--repo <abs>]... [--output json]
+eris loop stop <ref>               [--force] [--output json]
+eris loop reap [--dry-run] [--worktrees-only] [--repo <abs>]... [--output json]
 eris loop hand-back <ISSUE> [--claim <id>] [--report-to <KEY>] [--outcome handed_back|aborted] [--output json] < body
 ```
 
@@ -101,7 +101,11 @@ successor's entry survives its predecessor's late hand-back.
    open a dedicated window labelled `<slug>-<issue>` in `--rex-session` running interactive
    `claude --session-id <uuid> --name <name> --model <m> <prompt>` (or the supplied runtime's
    `attach` command after `spawn`), and persist its immutable coordinates; otherwise run headless
-   (`claude --bg <prompt> --name eris-loop-<slug>-<issue> --model <m>`).
+   (`claude --bg <prompt> --name eris-loop-<slug>-<issue> --model <m>`). Claude Code's background
+   daemon starts a session from the env of whichever `claude --bg` started the daemon, so the headless
+   launch and resume also pass the session's identity names, and `launchEnv`'s, in `--settings` env,
+   blank when unset. A set secret (a lease, a mandate) is never put in argv, so on a daemon that is
+   already running it may not reach the session.
 8. Bind the claim to the session (persisting `multiplexer: "rex"` and `rex` coordinates in the local
    ledger when on Rex; re-sending once after 3 s when the gateway opened no agent session), then
    move the issue, and its parent, to In Progress while each is unstarted. A closed issue is never
@@ -143,6 +147,10 @@ names none) is `>= 1.0.0` in semver order.
 
 The bus remains the sole structured wake and hand-back plane; Rex owns the PTY, visibility and
 interactive intervention only.
+
+A Claude loop session carries a hook in `--settings` that wakes it when a bus event it subscribed to
+arrives while it is idle, so a loop can subscribe, end its turn and wait
+([Loop sessions](BUS.md#loop-sessions)).
 
 ### The container session
 
@@ -247,6 +255,18 @@ session, it releases the claim (`aborted`) and moves the issue back to Todo, but
 Progress: In Review, Blocked and every other state stand. A session that holds no claim touches
 neither. The receipt is `stopped <ISSUE> → loop <slug> · <id>`.
 
+A `tpm` loop lands its project's pull requests, so stopping one can leave them with nobody to merge
+them. Before it stops a loop whose slug is `tpm`, the verb reads the TPM's issue and every open issue of
+that issue's project (with no project, its open sub-issues), takes the `github.com` pull requests linked
+on them, and asks GitHub (`gh pr list`, one call per repo) which are open. If any is not a draft and not
+labelled `train-ready`, it refuses with [`loop-tpm-open-prs`](ERRORS.md#loop-tpm-open-prs) (exit 3),
+lists them, and stops nothing. `--force` skips the check. A pull request linked to no issue, or only to a
+closed one, is not seen.
+
+The check never strands an operator: when the gateway or GitHub cannot be read (offline, signed out, no
+`gh`), one WARN names what was not checked and the loop is stopped. Pull requests that were found before
+the failure still refuse. Every other loop stops without any of these reads.
+
 ## status
 
 `eris loop status` with no ref lists every session this machine knows, one per line, ending in its
@@ -292,6 +312,12 @@ dir 0700, file 0600). The record ends when the host closes the session (`session
   each Rex-hosted loop window whose block has exited, is already closed, or is live reporting
   `done`/`idle` with no claim bound to it. Working sessions are kept (protecting their worktrees),
   and sessions that are not loops are never touched.
+- It never stops a tpm loop that is still there. A tpm loop is done or idle whenever it waits for its
+  next wake, so reap keeps it, its claim and its worktree, whether or not its project has open pull
+  requests, counts it in `kept_working` and prints
+  `kept session <id> (<name>, <state>): a tpm loop waits between wakes; end it with 'eris loop stop <ISSUE>'`
+  (`kept Rex session …` in Rex). One whose Rex block has exited or closed, or whose job is gone, is
+  tidied like any other loop.
 - It releases (`aborted`) each ledger claim for `claude` whose legacy session is done, blocked or
   gone (only when `claude agents --json` was read) or whose Rex block is `exited` or `closed` (never
   when `live` or `unknown`). A reservation a launch never bound is released once its `claimed_at` is
@@ -300,6 +326,10 @@ dir 0700, file 0600). The record ends when the host closes the session (`session
   `~/.eris/clones.json` and every session's repo) that is a directory no process has its cwd in, no
   working loop runs in, `git status --porcelain` shows clean, has no open pull request, and is merged (a
   closed or merged pull request on its branch, or `HEAD` an ancestor of `origin/main` or `main`).
+  Live interactive Claude Code sessions (`kind: "interactive"` in `claude agents --json`), registered
+  Workbench sessions, and unarchived OpenCode sessions in `~/.local/share/opencode/opencode.db`
+  (`session_v2`, busy, suspended, or updated within seven days) protect their directories too,
+  counted in `kept_working_loop`.
   Removal is `git worktree remove` under a ten-minute deadline, never `--force`; a worktree whose
   directory is gone is pruned. A worktree whose status is only unstaged deletions (a removal an
   earlier deadline cut short; every file is still in `HEAD`) is treated as clean, and removal resumes
@@ -310,6 +340,11 @@ dir 0700, file 0600). The record ends when the host closes the session (`session
   without `--force`. It never deletes exhaust, and a failed archive keeps the tree and counts
   `failed`. Any tracked edit, staged change or other untracked path (`src/foo.ts`, a nested
   `.claude/x/y`) keeps the tree `kept_dirty`.
+
+`--worktrees-only` does the last step alone: it stops, closes and drops no session, releases no claim
+or reservation, and prunes no Workbench record. A loop session it finds running, a finished one
+included, is counted in `kept_working` and keeps its worktree, so stop a session first
+(`eris loop stop <ref>`) to have its worktree removed.
 
 `--dry-run` prints `dry-run:` lines for what it would do and changes nothing. The last line is the
 summary: `reap: sessions stopped=… failed=… kept_working=… · worktrees removed=… failed=… pruned_missing=…
