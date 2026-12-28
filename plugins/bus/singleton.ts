@@ -299,15 +299,16 @@ const awaitAnswer = fn("BusSingleton.awaitAnswer")(function* (
   }
 });
 
-/** Spawn a detached `eris bus run --replace` and wait until a daemon other than `notPid` answers. */
+/** Spawn a detached `eris bus run --replace` (or `args`, which must replace too) and wait until a daemon other than `notPid` answers. */
 export const startDetached = fn("BusSingleton.startDetached")(function* (
   paths: BusPaths,
   env: Readonly<Record<string, string | undefined>>,
   notPid?: number,
   spawnDaemon: SpawnDaemon = spawnDetachedDaemon,
   deadlineMs?: number,
+  args: readonly string[] = ["--replace"],
 ) {
-  const started = spawnDaemon(paths, { ...env, [DETACHED_ENV]: "1" }, ["--replace"]);
+  const started = spawnDaemon(paths, { ...env, [DETACHED_ENV]: "1" }, args);
   const answer = yield* awaitAnswer(paths, started, deadlineMs ?? START_DEADLINE_MS + RELEASE_DEADLINE_MS, notPid, true);
   return answer.kind === "running" ? answer.status : null;
 });

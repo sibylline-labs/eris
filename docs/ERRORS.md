@@ -2732,6 +2732,40 @@ newer eris wrote it. Nothing was migrated. Exit status 3. Fix: upgrade eris
 store mints a new machine id, and the hub starts a new machine's cursor at the
 head, so events the old store had not acked are not pushed again.
 
+### bus-store-unwritable
+
+`eris bus run` could not write a pushed event to `bus.sqlite`. An event is acked
+only once it is stored, so none arrive until the store takes one. The daemon stays
+up and tries again, waiting longer each time up to 30 s, and goes back to normal on
+its own once a write lands. `eris bus status` shows the code and since when, the
+other bus verbs warn, and `bus.log` has a `bus.store_failed {seq, error, code}`
+line per try. Not a failure block: those commands keep their exit status. Fix, by
+code:
+
+| Code | Fix |
+|---|---|
+| `SQLITE_FULL` | Free disk space on the volume that holds `bus.sqlite` |
+| `SQLITE_READONLY`, `SQLITE_CANTOPEN`, `SQLITE_PERM` | Make `bus.sqlite` and its directory yours to write (`ls -l ~/.eris/bus.sqlite*`) |
+| `SQLITE_BUSY`, `SQLITE_LOCKED` | Close whatever else has the file open (`lsof ~/.eris/bus.sqlite`) |
+| `SQLITE_CORRUPT`, `SQLITE_NOTADB` | Stop the daemon (`kill <pid>`, the `pid` in `eris bus status`) and wait for it to exit, move `bus.sqlite`, `bus.sqlite-wal` and `bus.sqlite-shm` aside together, then run `eris bus run --detach` |
+| anything else (`SQLITE_IOERR`, …) | Check the disk and the permissions |
+
+A fresh store is a new machine to the hub, whose cursor starts at the head, so
+events the old store had not acked are not pushed again. Never move the files while
+a daemon runs: it still holds them open.
+
+### bus-machine-duplicate
+
+Another machine connects to the bus with this machine's id, usually because one was
+restored from a backup of the other or cloned from its disk. The hub keeps one
+socket per machine id, so each daemon replaces the other's and both miss events.
+The daemon reports it after three replacements within a minute, then waits longer
+between reconnects, up to 30 s. `eris bus status` shows it with since when, the
+other bus verbs warn, and `bus.log` has one `bus.hub_contested` line. Not a failure
+block. Fix: on one of the two machines, the copy by preference, run
+`eris bus run --new-machine-id --detach`. See
+[Two machines, one id](BUS.md#two-machines-one-id).
+
 ### bus-hub-refused
 
 The gateway refused `eris bus run`'s hub upgrade with a 401 or 403 (the

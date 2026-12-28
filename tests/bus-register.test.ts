@@ -73,7 +73,9 @@ describe("eris bus register", () => {
   it.each([
     ["a Claude Code env", { CLAUDE_CODE_SESSION_ID: CC }, CC, "claude-code"],
     ["an OpenCode env", { OPENCODE_SESSION_ID: "ses_tpm_oc" }, "ses_tpm_oc", "opencode"],
-  ])("binds the env session with agent:tpm from %s", async (_label, env, session, runtime) => {
+    ["a Claude Code env holding another session's OpenCode id", { CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: CC, OPENCODE: "1", OPENCODE_SESSION_ID: "ses_other" }, CC, "claude-code"],
+    ["an OpenCode env holding the id of the Claude Code session that started it", { OPENCODE: "1", OPENCODE_SESSION_ID: "ses_tpm_oc", CLAUDE_CODE_SESSION_ID: CC }, "ses_tpm_oc", "opencode"],
+  ] as ReadonlyArray<readonly [string, Record<string, string>, string, string]>)("binds the env session with agent:tpm from %s", async (_label, env, session, runtime) => {
     await startDaemon();
     const r = await register(["--agent", "tpm", "--lane", "ops"], env);
     expect([r.status, r.stdout]).toEqual([0, `${session}\n`]);

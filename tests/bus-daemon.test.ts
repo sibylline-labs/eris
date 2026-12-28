@@ -11,7 +11,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, setDefaultTimeout } from "bun:test";
 import { Database } from "bun:sqlite";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -24,6 +24,7 @@ import { replaceBus } from "../plugins/bus/singleton";
 import type { BusHandle, StartBusOptions } from "../plugins/bus/daemon";
 import { HUB_FRAME_MAX_BYTES, backoffMs, connectHub, connectUrl } from "../plugins/bus/hub";
 import { createBusLog } from "../plugins/bus/log-events";
+import { runBusStatus } from "../plugins/bus/verb-status";
 import { runBusSubscribe } from "../plugins/bus/verb-subscribe";
 import type { VerbContext } from "../src/cli/gateway";
 import { BUS_REPLAY_PAGE } from "eris/bus-contract";
@@ -128,6 +129,20 @@ async function call(bus: BusHandle, request: LocalRequest): Promise<LocalReply> 
   const reply = await requestBus(bus.socketPath, request);
   if (Result.isFailure(reply)) throw new Error(`requestBus failed: ${JSON.stringify(reply.failure)}`);
   return reply.success;
+}
+
+/** A verb context on the test's bus directory, and what the verb printed. */
+function capture(): { readonly ctx: VerbContext; readonly out: () => string; readonly err: () => string } {
+  let out = "";
+  let err = "";
+  const ctx = {
+    env: { HOME: home, ERIS_YAKS_TOKEN: TOKEN, ERIS_YAKS_URL: hub.url },
+    stdout: { write: (t: string) => void (out += t) },
+    stderr: { write: (t: string) => void (err += t) },
+    format: "text",
+    erisDir: join(home, ".eris"),
+  } as unknown as VerbContext;
+  return { ctx, out: () => out, err: () => err };
 }
 
 interface Attached {
@@ -1236,6 +1251,129 @@ describe("startBus", () => {
     expect((await session.next()).id).toBe(2);
     await hub.until(() => hub.cursor() === 2, "cursor 2");
     expect(hub.acks).toEqual([1, 2]);
+  });
+
+  // admits: [integration] a daemon whose store refuses every event write reconnects at the shortest wait for ever, and
+  // nobody is told: each hello resets the wait although no event was stored. The injected backoff sees each attempt.
+  it("waits longer on each reconnect while the store refuses event writes, and names the fault until one lands", async () => {
+    let refusing = true;
+    const failing = (path: string, opts?: Parameters<typeof openBusStore>[1]): BusStore => {
+      const store = openBusStore(path, opts);
+      return {
+        ...store,
+        insert(seq, envelope) {
+          if (refusing) throw Object.assign(new Error(`disk full at ${path}`), { name: "SQLiteError", code: "SQLITE_FULL" });
+          return store.insert(seq, envelope);
+        },
+      };
+    };
+    const attempts: number[] = [];
+    const bus = await startConnected({ openStore: failing, backoff: (attempt) => (attempts.push(attempt), 10) });
+    await attach(bus, 602);
+    hub.push(busEnvelope(1));
+    await hub.until(() => hub.hellos.length >= 5, "four reconnects");
+    expect(attempts.slice(0, 4)).toEqual([0, 1, 2, 3]);
+    expect(logs.lines("bus.store_failed")[0]).toMatchObject({ seq: 1, error: "SQLiteError", code: "SQLITE_FULL" });
+
+    const first = logs.lines("bus.store_failed")[0]?.timestamp as string;
+    const status = await call(bus, { op: "status" });
+    if (status.op !== "status") throw new Error("not a status");
+    expect(status.store_fault?.code).toBe("SQLITE_FULL");
+    expect(Math.abs(Date.parse(status.store_fault?.since ?? "") - Date.parse(first))).toBeLessThan(1000);
+    const shown = capture();
+    expect(await runBusStatus([], shown.ctx)).toBe(0);
+    expect(shown.out()).toContain("SQLITE_FULL");
+    expect(shown.out()).toContain("docs/ERRORS.md#bus-store-unwritable");
+    const warned = capture();
+    expect(await runBusSubscribe(["linear:issue:*", "--session", "602"], warned.ctx)).toBe(0);
+    expect(warned.err()).toContain("cannot store events (SQLITE_FULL since ");
+
+    refusing = false;
+    await hub.until(() => hub.cursor() === 1, "seq 1 stored and acked");
+    expect(await call(bus, { op: "status" })).not.toHaveProperty("store_fault");
+    const before = attempts.length;
+    hub.drop();
+    await logs.until("bus.connected", hub.hellos.length + 1);
+    expect(attempts[before]).toBe(0);
+  });
+
+  // admits: [integration] two machines on one copied store replace each other's socket at the shortest wait for ever and
+  // neither says why; only two daemons against one hub produce the replacement.
+  it("backs off and names the cause when another daemon with the same machine id keeps replacing it, until that one stops", async () => {
+    const attempts: number[] = [];
+    const seeded = await startConnected();
+    await seeded.stop();
+    const copy = join(root, "copy");
+    mkdirSync(copy, { mode: 0o700 });
+    copyFileSync(busPaths(join(home, ".eris")).db, busPaths(copy).db);
+
+    const mine = await startConnected({ backoff: (attempt) => (attempts.push(attempt), 5), hubSettleMs: 300 });
+    const other = await start({ dir: copy, backoff: () => 5, stderr: () => {} });
+    expect(other.machineId).toBe(mine.machineId);
+    await hub.until(() => attempts.some((attempt) => attempt >= 3), "the wait to grow");
+    expect(logs.lines("bus.hub_contested")).toHaveLength(1);
+    expect(await call(mine, { op: "status" })).toMatchObject({ hub_contested: { since: expect.any(String) } });
+    const shown = capture();
+    expect(await runBusStatus([], shown.ctx)).toBe(0);
+    expect(shown.out()).toContain("eris bus run --new-machine-id --detach");
+
+    await other.stop();
+    await logs.until("bus.hub_settled");
+    expect(await call(mine, { op: "status" })).not.toHaveProperty("hub_contested");
+  });
+
+  // admits: [integration] a handover replaces the old daemon's socket with the same machine id, so counting it would report
+  // a duplicate machine on every upgrade.
+  it("never reads repeated handovers as another machine", async () => {
+    let bus = await startConnected();
+    for (let i = 0; i < 4; i++) {
+      await call(bus, { op: "handover" });
+      const next = await startConnected();
+      await bus.handedOver;
+      bus = next;
+    }
+    expect(hub.closes).toEqual([1000, 1000, 1000, 1000]);
+    expect(logs.lines("bus.hub_contested")).toEqual([]);
+    expect(await call(bus, { op: "status" })).not.toHaveProperty("hub_contested");
+  });
+
+  // admits: [integration] a successor under a new machine id takes the sessions, and the hub tells the daemon still
+  // handing over; marking them away in the store both share would leave the successor deaf to them.
+  it("a handing-over daemon does not mark a session its successor took as away", async () => {
+    const first = await startConnected();
+    await call(first, { op: "channel_bind", session: "ses_taken", runtime: "opencode" });
+    await hub.until(() => hub.attached().includes("ses_taken"), "the attach");
+    await call(first, { op: "handover" });
+    hub.takeSession("ses_taken");
+    hub.push(busEnvelope(1));
+    await hub.until(() => hub.cursor() === 1, "the old daemon reading past the session_handover");
+
+    const next = await startConnected();
+    await first.handedOver;
+    expect(await call(next, { op: "status" })).not.toHaveProperty("handoffs");
+  });
+
+  // admits: [integration] a store copied to another machine keeps connecting as the first one and takes its sessions; the
+  // id, the bindings and what the hub is sent meet only here.
+  it("takes a new machine id, without the copied sessions, on another device; the same device keeps its id", async () => {
+    const first = await startConnected({ deviceId: "device-a" });
+    await call(first, { op: "channel_bind", session: "ses_first", runtime: "opencode" });
+    await first.stop();
+
+    const again = await startConnected({ deviceId: "device-a" });
+    expect(again.machineId).toBe(first.machineId);
+    await hub.until(() => hub.attached(first.machineId).includes("ses_first"), "the kept session");
+    await again.stop();
+
+    const moved = await startConnected({ deviceId: "device-b" });
+    expect(moved.machineId).not.toBe(first.machineId);
+    expect(logs.lines("bus.machine_rekeyed")).toEqual([expect.objectContaining({ replaced: first.machineId, reason: "device" })]);
+    expect(await call(moved, { op: "status" })).toMatchObject({ channel_sessions: [] });
+    expect(hub.attached(moved.machineId)).toEqual([]);
+    await moved.stop();
+
+    const forced = await startConnected({ deviceId: "device-b", newMachineId: true });
+    expect(forced.machineId).not.toBe(moved.machineId);
   });
 
   // admits: a frame the contract refuses is acted on or acked, so a malformed or hostile push is

@@ -33,10 +33,13 @@ export const BUS_LOG_EVENTS = [
   "bus.handed_over",
   "bus.handover_started",
   "bus.handover_timeout",
+  "bus.hub_contested",
   "bus.hub_error",
   "bus.hub_lost",
   "bus.hub_refused",
+  "bus.hub_settled",
   "bus.hub_unsubscribed",
+  "bus.machine_rekeyed",
   "bus.replay_requested",
   "bus.request_failed",
   "bus.request_refused",
@@ -71,3 +74,11 @@ export function createBusLog(stderr: (text: string) => void): BusLog {
 
 /** What a log line says about a caught error: its name, never its message. */
 export const errorName = (error: unknown): string => (error instanceof Error ? error.name : "unknown");
+
+const STORE_CODE = /^SQLITE_[A-Z_]{1,40}$/;
+
+/** A store error's stable code (`SQLITE_FULL`), else its name; never its message. */
+export function storeErrorCode(error: unknown): string {
+  const code = typeof error === "object" && error !== null && "code" in error ? error.code : undefined;
+  return typeof code === "string" && STORE_CODE.test(code) ? code : errorName(error);
+}
