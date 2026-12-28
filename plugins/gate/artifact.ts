@@ -179,7 +179,7 @@ export async function rebuildDiff(g: Git, cwd: string, evidence: ReadonlyArray<s
 export const FINAL_GATES = "final-gates";
 
 /** The evidence item that says where a `final-gates` receipt was recorded: a branch pushed under another name carries both. */
-const RECORDED_AT_LINE = /^recorded-at: repo=(\S+) head=([0-9a-f]{40})(?: branch=(\S+))?(?: pushed=(\S+))?$/;
+const RECORDED_AT_LINE = /^recorded-at: repo=(\S+) head=([0-9a-f]{40})(?: branch=([^ ]+))?(?: pushed=([^ ]+))?$/;
 
 /** The branch checked out in `top`, and the `origin` branch it tracks; undefined where it has none. */
 export async function checkedOutBranch(g: Git, top: string): Promise<{ readonly local?: string | undefined; readonly upstream?: string | undefined }> {

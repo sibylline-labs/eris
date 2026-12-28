@@ -39,7 +39,7 @@ import {
 } from "eris/gates-contract";
 import { CliExit, groupArgs, readArgs, renderFailureBlock, type Row, type VerbContext, type VerbHandler } from "../../src/cli/plugin";
 import { detectRuntimeSession, resolveActor } from "./actor";
-import { targetRoot } from "./artifact";
+import { FINAL_GATES, targetRoot } from "./artifact";
 import { owedWarning, readBurdenRubric } from "./burden";
 import { checkGates, listingReceiptsWithAt } from "./check";
 import { assertValidListing, GateFailure, precondition, stop, unwrap, usage } from "./failure";
@@ -476,7 +476,11 @@ function copyWarn(v: Verb, artifact: string, res: Awaited<ReturnType<typeof reco
 /** Say, while it can be put right, that check will not be able to hold a final-gates receipt to its pull request's branch. */
 function branchWarn(v: Verb, res: Awaited<ReturnType<typeof recordGate>>): void {
   const at = res.recordedAt;
-  if (at === undefined || res.receipt.verdict === "BLOCKING") return;
+  if (res.receipt.gate !== FINAL_GATES || res.receipt.verdict === "BLOCKING") return;
+  if (at === undefined) {
+    v.ctx.stderr.write(`WARN ${res.receipt.gate}: not recorded in a checkout with a hosted origin, so the receipt names no commit and check cannot hold it to a branch\n`);
+    return;
+  }
   if (at.branch === undefined) {
     v.ctx.stderr.write(`WARN ${res.receipt.gate}: HEAD is detached, so the receipt names no branch and check cannot hold it to one; check out the pull request's branch and record it again\n`);
   } else if (at.unsure.length > 0) {

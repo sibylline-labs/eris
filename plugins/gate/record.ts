@@ -692,6 +692,7 @@ export async function recordGate(run: WriteRun, input: RecordInput): Promise<Rec
   if (rebuild !== null) evidence.push({ kind: "text", content: rebuild, sha256: sha256Hex(rebuild) });
   // Which branch the final gates ran on, for check to hold the receipt to (check.ts `sliceGap`): a file artifact names none.
   const recordedAt = input.gate === FINAL_GATES ? await recordedAtEvidence(run.g, located._tag === "git" ? dirname(realpathSync(resolve(run.cwd, input.artifact))) : run.cwd) : null;
+  if (recordedAt !== null && scanStrings(recordedAt.line).length > 0) stopOnSecrets(["the branch name holds a secret"]);
   if (recordedAt !== null) evidence.push({ kind: "text", content: recordedAt.line, sha256: sha256Hex(recordedAt.line) });
   const [firstRubric, ...moreRubrics] = input.rubrics ?? [];
   const receipt: GateReceiptV2 = {

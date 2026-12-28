@@ -237,24 +237,31 @@ also be the checked branch's own. Otherwise the row reads `other-branch` and fai
   event's head ref under `gate ci`, else the checked-out branch, else, for a detached or `--head-sha` head, a
   branch whose tip it is. A branch pushed under another name goes by both.
 - **Each commit** it names must be in the head's history and not already on the base (`--base`, or origin's
-  default branch), so a branch name used again does not pass on its earlier work.
+  default branch), so a branch name used again does not pass on work that is already merged. A squash merge
+  hides that: keep the branch, merge the default branch back into it, and its next pull request still passes on
+  the last one's receipt. Start the next slice on a new branch.
 - Commits added after the receipt do not change the answer, and neither does the merge: a head on the default
   branch is no slice, so `check` on `main` reads as it always did.
 
 Record `final-gates` again after a rebase or a rename, or when the receipt was recorded before the work was
-committed. Where the local branch and the pull request's have different names, push before recording. Only the latest receipt is read, so while two slices are open, recording one
-makes the other read `other-branch` until its own is recorded again. A SKIPPED `final-gates` is not held to a
-branch: it covers the issue.
+committed. Where the local branch and the pull request's have different names, push before recording. Record in a
+checkout of the pull request's own repo: with `--head-sha`, and under `gate ci`, a receipt from a fork, from the
+repo's old name, or over an artifact committed in another repo reads `other-branch`.
+
+Only the latest receipt is read, so while two slices are open, recording one makes the other read `other-branch`
+until its own is recorded again. A SKIPPED `final-gates` is not held to a branch: it covers the issue. `--pr`
+picks no branch here: from a checkout of the default branch, name the pull request's head with `--head-sha`.
 
 The row passes with a `WARN` when the question cannot be answered here:
 
 - the receipt names no commit or no branch (recorded before receipts carried `recorded-at:`, or detached);
 - no branch is known to be the one checked: a merge checkout, or a branch cut from the recorded one (`git
   checkout -b two origin/one`) and not pushed yet, which looks like a renamed checkout of it;
-- the clone is shallow and does not reach the commit (a complete clone that lacks it fails the row);
+- the clone is shallow, so it may not show the commit or whether it is merged (a complete clone that lacks the
+  commit fails the row);
 - origin's default branch is not known and there is no `--base`;
-- the receipt names another repo and there is no `--head-sha`, or the check runs outside a checkout with a
-  hosted `origin`.
+- the receipt names another repo and there is no `--head-sha`, `--repo` names one with no checkout here, or the
+  check runs outside a checkout with a hosted `origin`.
 
 ### Evidence shapes
 
@@ -491,7 +498,7 @@ row keeps the merge human-signed, whatever this issue's door reads.
 - A human `door-signoff` at this head signs all of it, the carried commits included.
 
 It is read once, at the check: a pull request opened or given another base later is not seen until the next
-run. Also not seen: a parent closed without merging, rebased after this branch left it, or given this branch as
+run, and re-running an old CI job replays the old event's base. Also not seen: a parent closed without merging, rebased after this branch left it, or given this branch as
 its base, and a shared commit past the first 100 GitHub lists for a pull request. A checkout with no hosted
 `origin`, when nothing else names the repo, has none to list. An open pull request from a fork counts like any
 other, so one that contains this head holds it until it is closed or a human signs.

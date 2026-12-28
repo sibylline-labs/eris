@@ -776,6 +776,8 @@ describe("GateDefaults seams", () => {
       const shallow = clone("shallow", "--depth", "1");
       expect(await checkIn(shallow)).toBe("pass 0 warned");
       // As actions/checkout leaves a pull request's merge commit: no branch at it either.
+      const reaching = clone("reaching", "--depth", "2");
+      expect(await checkIn(reaching)).toBe("pass 0 warned");
       git(shallow, ["checkout", "-q", "--detach"]);
       git(shallow, ["commit", "-q", "--allow-empty", "-m", "merge ref"]);
       expect(await checkIn(shallow)).toBe("pass 0 warned");
@@ -842,10 +844,21 @@ describe("GateDefaults seams", () => {
       git(repo, ["config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"]);
       expect(await recorded()).toEqual(["branch=wt pushed=one"]);
       git(repo, ["update-ref", "-d", "refs/remotes/origin/wt"]);
+      // The same local name, pushed as the next slice's branch, is not the one that was recorded.
+      commit("slice-two.txt");
+      expect(await check()).toBe("pass 0");
+      push("slice-two");
+      git(repo, ["config", "branch.wt.merge", "refs/heads/slice-two"]);
+      expect(await check()).toBe("other-branch 3");
+      git(repo, ["config", "branch.wt.merge", "refs/heads/one"]);
       commit("unpushed.txt");
       expect(await recorded()).toEqual(["branch=wt", "recorded as"]);
       git(repo, ["checkout", "-q", "--detach"]);
       expect(await recorded()).toEqual(["", "HEAD is detached"]);
+      const held = store[ISSUE]!.length;
+      start(["ghp", "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"].join("_"));
+      const leak = await runGate(["record", "final-gates", "--issue", ISSUE, "--verdict", "PASS", "--artifact", join(repo, ".git", "eris", "final-gates.diff"), "--impact", "U0"], {}, { cwd: repo });
+      expect({ code: leak.code, named: leak.err.includes("gate-secret-detected"), quoted: leak.err.includes("A1b2C3"), sent: store[ISSUE]!.length - held }).toEqual({ code: 2, named: true, quoted: false, sent: 0 });
     });
 
     // admits: integration: a committed artifact recorded from another slice's worktree took that directory's branch, so the wrong slice passed and its own was refused.

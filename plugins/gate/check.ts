@@ -838,6 +838,7 @@ async function sliceGap(input: Pick<CheckInput, "g" | "cwd" | "head">, r: GateRe
       continue;
     }
     for (const b of bases) if (await isAncestor(g, top, commit, b)) return { kind: "other", why: `${at}, which is already on the base` };
+    if (!complete) unchecked = `${at}, and this shallow clone may not show whether that is already on the base; fetch the full history`;
     if (onBranch === "unknown") unchecked = branches.length === 0 ? `${at}, on a branch it does not name` : `${at}, and no branch here is known to be the one checked`;
     else if (bases.length === 0) unchecked = `${at}, and origin's default branch is not known here; pass --base`;
   }
@@ -855,7 +856,9 @@ async function isCheckedBranch(input: Pick<CheckInput, "g" | "head">, top: strin
   if (input.head?.branch !== undefined) return branches.includes(input.head.branch) ? "yes" : "no";
   const { local, upstream } = await checkedOutBranch(g, top);
   if (local !== undefined && (await revParse(g, "HEAD", top)) === head) {
-    if (branches.includes(local)) return "yes";
+    // A local name used again and pushed under a new one is the new one's.
+    const pushedAs = upstream !== undefined && upstream !== local && (await revParse(g, `refs/remotes/origin/${upstream}`, top)) === head ? upstream : local;
+    if (branches.includes(pushedAs)) return "yes";
     return upstream !== undefined && branches.includes(upstream) && (await revParse(g, `refs/remotes/origin/${local}`, top)) === null ? "unknown" : "no";
   }
   const names = await branchesAt(g, top, head);
