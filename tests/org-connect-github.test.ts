@@ -10,11 +10,13 @@
  * scanner. The live run against a real GitHub org is a separate, human step.
  */
 
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "bun:test";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, setDefaultTimeout } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { runOrg, type GhResult } from "../plugins/yak/org";
 import { CliExit } from "../src/cli/ts-verb";
+
+setDefaultTimeout(60_000);
 
 const REPO = resolve(import.meta.dir, "..");
 const ORG = "01HZX3K5Q8W2N4R6T8V0Y2B4D6";
@@ -91,13 +93,18 @@ function fakeGh(opts: { listsUntilInstalled?: number; listCode?: number; token?:
   return { run, calls };
 }
 
-async function run(args: string[], gh: ReturnType<typeof fakeGh> | null = fakeGh(), format: "text" | "json" = "text", over: { PATH?: string; ghTimeoutMs?: number } = {}) {
+async function run(
+  args: string[],
+  gh: ReturnType<typeof fakeGh> | null = fakeGh(),
+  format: "text" | "json" = "text",
+  over: { PATH?: string; ghTimeoutMs?: number; env?: Readonly<Record<string, string | undefined>> } = {},
+) {
   const out = { stdout: "", stderr: "" };
   const opened: string[] = [];
   let clock = Date.now();
   const ctx = {
     erisDir: REPO,
-    env: { PATH: over.PATH ?? process.env.PATH, HOME: home },
+    env: { ...over.env, PATH: over.PATH ?? process.env.PATH, HOME: home },
     format,
     stdout: { write: (s: string) => ((out.stdout += s), true) },
     stderr: { write: (s: string) => ((out.stderr += s), true) },
@@ -237,6 +244,121 @@ describe("connect-github's github.com pins and gh resilience", () => {
     const r = await run(["connect-github", "--account", "acme"], fakeGh({ listsUntilInstalled: 3, failListCalls: [2] }));
     expect(r.code).toBe(0);
     expect(seen.map((s) => s.method)).toEqual(["GET", "POST"]);
+  });
+
+  // admits: boundary-io: WHATWG URL silently strips control chars and empty userinfo and normalizes backslashes, letting spoofed or terminal-injecting install URLs print to stderr or launch the browser.
+  it("rejects install_url with userinfo, control/format chars, whitespace, backslashes, or ports before stderr or browser", async () => {
+    /** When connect-github checks only URL fields without rejecting raw control/format chars, whitespace, backslashes, or userinfo, spoofed github.com links reach stderr or the OS browser opener: observed in stderr and opened. */
+    const badUrls = [
+      "https://evil.example" + "@github.com/apps/platform-app/installations/new",
+      "https://user:pass" + "@github.com/apps/platform-app/installations/new",
+      "https://" + "@github.com/apps/platform-app/installations/new",
+      "https://github.com/apps/platform-app\nforged",
+      "https://github.com/apps/platform-app\rforged",
+      "https://github.com/apps/platform-app\tforged",
+      "https://github.com/apps/platform-app\x1b[31m",
+      "https://github.com/apps/platform-app\u202eforged",
+      " https://github.com/apps/platform-app/installations/new",
+      "https://github.com/apps/platform-app/installations/new ",
+      "https://github.com\\apps/platform-app/installations/new",
+      "https:/github.com/apps/platform-app/installations/new",
+      "https://github.com:443/apps/platform-app/installations/new",
+      "https://github.com:/apps/platform-app/installations/new",
+      "https://github.com:8443/apps/platform-app/installations/new",
+      "https://github.com/apps/",
+      "https://github.com/apps//",
+      "https://github.com/apps/platform-app/installations/new?redirect=https://evil.example",
+      "https://github.com/apps/platform-app/installations/new#frag",
+      "https://github.com/apps/%252e%252e/login/oauth/authorize",
+      "https://github.com/apps/other-evil-app/installations/new",
+      "https://github.com/apps/../login/oauth/authorize",
+      "http://127.0.0.1/apps/platform-app/installations/new",
+      `https://github.com/apps/${TOKEN}/installations/new`,
+    ];
+    for (const url of badUrls) {
+      appOverride = { ...APP, install_url: url };
+      const r = await run(["connect-github", "--account", "acme"], fakeGh({ listsUntilInstalled: 1 }));
+      expect([url, r.code]).toEqual([url, 1]);
+      expect(r.opened, url).toEqual([]);
+      expect(r.stderr, url).toContain("slug: org-unavailable");
+      expect(r.stderr, url).not.toContain("Install the GitHub App");
+      expect(r.stderr, url).not.toContain(TOKEN);
+    }
+
+    // Hostile app.slug carrying bearer echo or Bidi override fails closed before stderr or browser.
+    for (const badSlug of [TOKEN, "platform-app\u202eevil"]) {
+      appOverride = { ...APP, slug: badSlug };
+      const r = await run(["connect-github", "--account", "acme"], fakeGh({ listsUntilInstalled: 1 }));
+      expect(r.code, badSlug).toBe(1);
+      expect(r.opened, badSlug).toEqual([]);
+      expect(r.stderr, badSlug).not.toContain(TOKEN);
+      expect(r.stderr, badSlug).not.toContain("\u202e");
+    }
+
+    // Valid uppercase scheme/host canonicalizes to lowercase href before printing and opening.
+    appOverride = { ...APP, install_url: "HTTPS://GITHUB.COM/apps/platform-app/installations/new" };
+    const ok = await run(["connect-github", "--account", "acme"], fakeGh({ listsUntilInstalled: 1 }));
+    expect(ok.code).toBe(0);
+    expect(ok.opened).toEqual(["https://github.com/apps/platform-app/installations/new"]);
+    expect(ok.stderr).toContain("https://github.com/apps/platform-app/installations/new");
+  });
+
+  // admits: boundary-io: defaultRunGh spawns an external gh subprocess; raw env spread leaks ERIS_YAKS_TOKEN, ERIS_MANDATE, ERIS_GATES_APPROVAL, ERIS_BUS_LEASE, and BUN_CONFIG_VERBOSE_FETCH, which no type or lint rule sees.
+  it("strips eris bearers, capabilities, and BUN_CONFIG_VERBOSE_FETCH from the spawned gh environment", async () => {
+    /** When defaultRunGh passes raw ctx.env to Bun.spawn, eris tokens, capabilities, and verbose-fetch flags leak into the gh subprocess: observed via the dumped environment of a stand-in gh executable on PATH. */
+    const envBin = join(sandbox, "env-bin");
+    mkdirSync(envBin, { recursive: true });
+    const dump = join(sandbox, "gh-env.txt");
+    writeFileSync(
+      join(envBin, "gh"),
+      `#!/bin/sh\nenv > '${dump}'\nif [ "$1" = "api" ]; then\n  echo "${INSTALLATION}"\n  exit 0\nfi\nif [ "$1" = "auth" ]; then\n  echo "${GH_TOKEN}"\n  exit 0\nfi\nexit 1\n`,
+      { mode: 0o755 },
+    );
+    const mandateVal = ["mnd", ORG, "A".repeat(43)].join("_");
+    const approvalVal = ["mnd", ORG, "B".repeat(43)].join("_");
+    const leaseVal = ["ebl", ORG, "C".repeat(43)].join("_");
+    const olympusSecret = ["oly", "secret", "val"].join("_");
+    const opencodePass = ["oc", "pass", "secret"].join("_");
+    const r = await run(["connect-github", "--account", "acme"], null, "text", {
+      PATH: `${envBin}:/usr/bin:/bin`,
+      ghTimeoutMs: 5_000,
+      env: {
+        ERIS_YAKS_TOKEN: TOKEN,
+        eris_yaks_token: TOKEN,
+        ERIS_MANDATE: mandateVal,
+        ERIS_GATES_APPROVAL: approvalVal,
+        ERIS_BUS_LEASE: leaseVal,
+        ERIS_ATTACH_PASSWORD: opencodePass,
+        OLYMPUS_API_SECRET: olympusSecret,
+        OLYMPUS_BEARER: olympusSecret,
+        OPENCODE_PASSWORD: opencodePass,
+        BUN_CONFIG_VERBOSE_FETCH: "curl",
+        bun_config_verbose_fetch: "curl",
+        GH_TOKEN: GH_TOKEN,
+      },
+    });
+    expect(r.code).toBe(0);
+    const childEnvDump = readFileSync(dump, "utf8");
+    for (const leakedKey of [
+      "ERIS_YAKS_TOKEN=",
+      "eris_yaks_token=",
+      "ERIS_MANDATE=",
+      "ERIS_GATES_APPROVAL=",
+      "ERIS_BUS_LEASE=",
+      "ERIS_ATTACH_PASSWORD=",
+      "OLYMPUS_API_SECRET=",
+      "OLYMPUS_BEARER=",
+      "OPENCODE_PASSWORD=",
+      "BUN_CONFIG_VERBOSE_FETCH=",
+      "bun_config_verbose_fetch=",
+    ]) {
+      expect(childEnvDump, leakedKey).not.toContain(leakedKey);
+    }
+    for (const leakedVal of [TOKEN, mandateVal, approvalVal, leaseVal, olympusSecret, opencodePass]) {
+      expect(childEnvDump).not.toContain(leakedVal);
+    }
+    expect(childEnvDump).toContain(`GH_TOKEN=${GH_TOKEN}`);
+    expect(childEnvDump).toContain(`HOME=${home}`);
   });
 
   it("runs the real gh from the caller's PATH and kills one that hangs", async () => {
