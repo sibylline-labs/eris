@@ -10,6 +10,8 @@
  *  - `loopOf` also reads a build's legacy prefixes (`LoopDefaults.legacy`), passed by every caller, so a
  *    loop started under an older name is still found by its issue; nothing is ever named with one.
  */
+/** The loop that manages a project's issues and lands their pull requests; it is idle between wakes. */
+export declare const TPM_SLUG = "tpm";
 /** A loop body's cap. The prompt is one argv word; macOS caps argv plus environ at 1 MiB. */
 export declare const BODY_MAX_BYTES: number;
 export declare const CONTEXT_MAX = 1024;

@@ -34,7 +34,7 @@ Commands:
                           Continue a session, holding its claim again
   stop <ref> [--force]    Stop a session, release its claim, move an In Progress
                           issue to Todo
-  reap [--dry-run] [--repo <abs>]...
+  reap [--dry-run] [--worktrees-only] [--repo <abs>]...
                           Stop finished sessions, release their claims, remove
                           clean finished worktrees
   hand-back <ISSUE> [--claim <id>] [--report-to <KEY>] [--outcome <o>] < body
@@ -190,7 +190,8 @@ message. A ref naming only a Workbench session prints its record, checkout and
 the claim held for its issue. Text only: --output json is refused.
 
 ${EXIT}`,
-  reap: `Usage: eris loop reap [--dry-run] [--repo <abs>]... [--output json]
+  reap: `Usage: eris loop reap [--dry-run] [--worktrees-only] [--repo <abs>]...
+                      [--output json]
 
 Stop finished loop sessions (done or blocked background jobs, and exited,
 closed, or unclaimed done/idle Rex windows), release their claims and
@@ -198,8 +199,14 @@ reservations a launch never bound (after 15 minutes), and remove worktrees that
 are clean, idle, unused by a working loop, and merged (a closed or merged pull
 request, or HEAD on main). Never --force. The last line is a summary.
 
+A tpm loop is idle between wakes, so one that is still there is kept with its
+claim and its worktree, and a 'kept' line names it. 'eris loop stop' ends one.
+
 Flags:
   --dry-run      Print what would be done; change nothing
+  --worktrees-only
+                 Remove finished worktrees only: stop no session, release no
+                 claim, and keep the worktree of every loop still running
   --repo         A repo whose worktrees are reaped (absolute); repeatable.
                  Default: the clones in ~/.eris/clones.json and every session's repo
   --output json  Print {"lines": [...]}

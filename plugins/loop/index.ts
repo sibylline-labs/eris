@@ -138,9 +138,10 @@ const ROWS = {
     json: true,
     flags: [
       b("--dry-run", "Print what would be done; change nothing"),
+      b("--worktrees-only", "Remove finished worktrees; stop no session and release no claim"),
       { name: "--repo", takesValue: true, repeatable: true, valueName: "abs", summary: "A repo whose worktrees are reaped, repeated for each; the known clones by default" },
     ],
-    usage: "[--dry-run] [--repo <abs>]...",
+    usage: "[--dry-run] [--worktrees-only] [--repo <abs>]...",
   },
   "loop stop": { summary: "Stop a loop session, release its claim, move an In Progress issue to Todo", json: true, pos: ["ref"], flags: [b("--force", "Stop a tpm loop even while its project has open PRs not labelled train-ready")], usage: "<ref> [--force]" },
   "loop hand-back": {

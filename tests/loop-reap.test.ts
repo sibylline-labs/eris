@@ -18,7 +18,8 @@ import { LOOP_DEFAULTS } from "../plugins/index";
 import { claimPath, readClaim, writeClaim } from "../plugins/loop/claims";
 import { runOf } from "../plugins/loop/deps";
 import { busyProcessCwds, OPENCODE_SESSION_IDLE_MS } from "../plugins/loop/reap-worktrees";
-import { loop, loopWorld, type LoopWorld, REPO, slugOf, stopServer } from "./helpers/loop-fixture";
+import { listRexRecords } from "../plugins/loop/rex";
+import { BUNDLE, loop, LOOP_BODY, loopWorld, type LoopWorld, REPO, slugOf, stopServer } from "./helpers/loop-fixture";
 
 setDefaultTimeout(60_000);
 
@@ -73,6 +74,23 @@ async function sessions() {
   writeClaim(w.home, { issue: "ABC-9", claim_id: "stale-reserve-01", loop: "fixer", runtime: "claude", session_id: null, claimed_at: "2026-11-17T11:40:00+00:00" });
   w.issues.set("ABC-10", { state: { name: "Todo", type: "unstarted" } });
   writeClaim(w.home, { issue: "ABC-10", claim_id: "fresh-reserve-1", loop: "fixer", runtime: "claude", session_id: null, claimed_at: "2026-11-17T11:55:00+00:00" });
+}
+
+/** Add the tpm loop to the org's policy, so a test can launch one. */
+const tpmPolicy = () => w.setBundle({ ...BUNDLE, loops: { ...BUNDLE.loops, tpm: LOOP_BODY } });
+
+/** Launch a loop in a Rex window; its session id and block. */
+async function launchRex(slug: string, issue: string, cwd: string, extra: string[] = []) {
+  if (!w.issues.has(issue)) w.issues.set(issue, { state: { name: "Todo", type: "unstarted" } });
+  const r = await loop(w, ["launch", slug, issue, "--cwd", cwd, "--model", "sonnet", ...extra], { format: "json" });
+  expect(r.rc).toBe(0);
+  return JSON.parse(r.stdout) as { session: string; rex: { block_id: string } };
+}
+
+/** Make `claude agents --json` list exactly one interactive session, as Claude Code prints one: no `id`, no `state`. */
+function interactiveRow(sessionId: string, name: string, cwd: string) {
+  const row = JSON.stringify([{ pid: 123, cwd, kind: "interactive", sessionId, name, status: "idle" }]);
+  writeFileSync(join(w.dir, "bin", "claude"), `#!/bin/sh\n[ "$1" = agents ] || exit 9\ncat <<'ROWS'\n${row}\nROWS\n`, { mode: 0o755 });
 }
 
 describe("eris loop reap", () => {
@@ -212,7 +230,7 @@ describe("eris loop reap", () => {
     expect(cwds[0]).not.toBe(realpathSync(target));
   });
 
-  // admits: sqlite-query: OpenCode TUI/server sessions keep OS cwd off the worktree, so only reading session_v2 protects busy, suspended, and recently paused worktrees while archived or stale ones still reap.
+  // admits: boundary-io: OpenCode TUI/server sessions keep OS cwd off the worktree, so only reading session_v2 protects busy, suspended, and recently paused worktrees while archived or stale ones still reap.
   it("keeps worktrees of busy, suspended, or recently paused OpenCode sessions and reaps archived or stale ones", async () => {
     /** When reap ignores ~/.local/share/opencode/opencode.db session_v2 rows (or keeps archived/stale rows forever), a paused OpenCode session loses its worktree mid-session or finished worktrees leak indefinitely: observed on worktree existence and the reap summary. */
     const now = Date.parse("2026-11-17T12:00:00Z");
@@ -252,27 +270,93 @@ describe("eris loop reap", () => {
     expect(existsSync(wt("wt-merged"))).toBe(false);
   });
 
-  // admits: schema-boundary: interactive rows from `claude agents --json` omit `id` and `state`; requiring `id` drops them silently and exposes live interactive worktrees to reap.
+  // admits: boundary-io: interactive rows from `claude agents --json` omit `id` and `state`; requiring `id` drops them silently and exposes live interactive worktrees to reap.
   it("decodes interactive Claude rows without id or state, keeps their worktrees and claims, and never stops them", async () => {
     /** When AgentRow requires `id` or reap only protects `state === "working"`, a live idle interactive Claude session's worktree is removed between turns and its claim is released as gone: observed on worktree existence, claim survival, and reap summary. */
     w.claims.set("ABC-11", { claimId: "interactive-clm", loop: "one-shot", runtime: "claude", session_id: "int-uuid-1", agent_session_id: null });
     writeClaim(w.home, { issue: "ABC-11", claim_id: "interactive-clm", loop: "one-shot", runtime: "claude", session_id: "int-uuid-1", claimed_at: "2026-11-17T11:00:00+00:00" });
-    writeFileSync(
-      join(w.dir, "bin", "claude"),
-      `#!/bin/sh
-if [ "$1" = "agents" ]; then
-  printf '%s' '[{"pid":123,"cwd":${JSON.stringify(wt("wt-merged"))},"kind":"interactive","sessionId":"int-uuid-1","name":"eris-loop-one-shot-abc-11","status":"idle"}]'
-  exit 0
-fi
-exit 9
-`,
-      { mode: 0o755 },
-    );
+    interactiveRow("int-uuid-1", "eris-loop-one-shot-abc-11", wt("wt-merged"));
     const r = await loop(w, ["reap", "--repo", w.repo]);
     expect(r.rc).toBe(0);
     expect(existsSync(wt("wt-merged"))).toBe(true);
     expect(w.claims.has("ABC-11")).toBe(true);
     expect(r.stdout.trimEnd().split("\n").at(-1)).toContain("kept_working=1");
     expect(r.stdout.trimEnd().split("\n").at(-1)).toContain("kept_working_loop=1");
+  });
+
+  // admits: integration: whether a tpm loop outlives a reap is decided across the claude listing, the Rex block, the ledger, the gateway and git; no type or lint sees that a `done` state means "waiting".
+  it("keeps a tpm loop waiting between wakes, its claim and its worktree, headless or in Rex, and still reaps one whose block has exited", async () => {
+    /** When reap reads a tpm loop's done or idle as finished, the session that would land its project's pull requests is ended between two wakes: observed on the job, the Rex blocks and index, the gateway's claims, the worktrees and the kept lines. */
+    await tpmPolicy();
+    git(w.repo, "worktree", "add", "-q", wt("wt-tpm-rex"), "-b", "tpm-rex");
+    expect((await loop(w, ["launch", "tpm", "ABC-7", "--cwd", wt("wt-merged"), "--model", "sonnet"])).rc).toBe(0);
+    expect((await loop(w, ["launch", "one-shot", "ABC-8", "--cwd", w.repo, "--model", "sonnet"])).rc).toBe(0);
+    w.setJob("job00001", { state: "done" });
+    w.setJob("job00002", { state: "done" });
+    const rex = w.installRex();
+    const idle = await launchRex("tpm", "ABC-11", wt("wt-tpm-rex"), ["--unclaimed"]);
+    const exited = await launchRex("tpm", "ABC-12", w.repo);
+    rex.setBlock(idle.rex.block_id, { program: "idle" });
+    rex.setBlock(exited.rex.block_id, { last_exit: { exit_code: 0 } });
+
+    const r = await loop(w, ["reap", "--repo", w.repo]);
+    expect(r.rc).toBe(0);
+    expect(r.stdout).toContain("kept session job00001 (eris-loop-tpm-abc-7, done): a tpm loop waits between wakes; end it with 'eris loop stop ABC-7'\n");
+    expect(r.stdout).toContain(`kept Rex session ${idle.session} (eris-loop-tpm-abc-11, idle): a tpm loop waits between wakes; end it with 'eris loop stop ABC-11'\n`);
+    expect([w.job("job00001").state, w.job("job00002").state]).toEqual(["done", "stopped"]);
+    expect([w.claims.has("ABC-7"), w.claims.has("ABC-8"), w.claims.has("ABC-12")]).toEqual([true, false, false]);
+    expect(rex.state().blocks[idle.rex.block_id]!.closed).toBe(false);
+    expect(rex.state().blocks[exited.rex.block_id]!.closed).toBe(true);
+    expect(listRexRecords(w.home).map((rec) => rec.id)).toEqual([idle.session]);
+    expect([existsSync(wt("wt-merged")), existsSync(wt("wt-tpm-rex"))]).toEqual([true, true]);
+  });
+
+  // admits: integration: a session renamed in Claude no longer reads as a loop, so only the ledger record still says its claim is a tpm loop's.
+  it("keeps the claim of a tpm loop whose session was renamed", async () => {
+    /** When the claim step tells a tpm loop by its session's name alone, renaming the session gives its issue away on the next reap: observed on the gateway's claims. */
+    await tpmPolicy();
+    expect((await loop(w, ["launch", "tpm", "ABC-7", "--cwd", w.repo, "--model", "sonnet"])).rc).toBe(0);
+    w.setJob("job00001", { state: "blocked", name: "my tpm" });
+    expect((await loop(w, ["reap", "--repo", w.repo])).rc).toBe(0);
+    expect(w.job("job00001").state).toBe("blocked");
+    expect(w.claims.has("ABC-7")).toBe(true);
+  });
+
+  // admits: integration: the flag's promise is about what is absent from three systems (claude, Rex, the gateway) while git still loses a tree; only a run across them shows it.
+  it("with --worktrees-only removes finished worktrees and touches no session, claim or reservation", async () => {
+    /** When --worktrees-only still stops a session, releases a claim or removes the directory of a session it left running, a caller cleaning up one merge ends somebody else's loop: observed on the claude and Rex calls, the gateway's writes, the ledger, the Rex index and the worktrees. */
+    await sessions();
+    git(w.repo, "worktree", "add", "-q", wt("wt-idle"), "-b", "idle");
+    const rex = w.installRex();
+    const idle = await launchRex("one-shot", "ABC-11", wt("wt-idle"), ["--unclaimed"]);
+    const exited = await launchRex("one-shot", "ABC-12", w.repo);
+    rex.setBlock(idle.rex.block_id, { program: "idle" });
+    rex.setBlock(exited.rex.block_id, { last_exit: { exit_code: 0 } });
+    w.seen.length = 0;
+
+    const r = await loop(w, ["reap", "--worktrees-only", "--repo", w.repo]);
+    expect(r.rc).toBe(0);
+    expect(w.calls().filter((c) => c[0] === "stop")).toEqual([]);
+    expect([w.job("job00001").state, w.job("job00002").state]).toEqual(["done", "working"]);
+    expect(w.seen.filter((s) => s.method === "POST")).toEqual([]);
+    for (const issue of ["ABC-7", "ABC-8", "ABC-9", "ABC-10", "ABC-12"]) expect([issue, readClaim(w.home, issue) !== null]).toEqual([issue, true]);
+    for (const l of [idle, exited]) expect(rex.state().blocks[l.rex.block_id]!.closed).toBe(false);
+    expect(listRexRecords(w.home).map((rec) => rec.id).sort()).toEqual([idle.session, exited.session].sort());
+    expect([existsSync(wt("wt-merged")), existsSync(wt("wt-idle"))]).toEqual([false, true]);
+    expect(r.stdout.split("\n")[0]).toStartWith("removed worktree ");
+    expect(r.stdout.trimEnd().split("\n").at(-1)).toStartWith("reap: sessions stopped=0 failed=0 ");
+    expect(r.stdout.trimEnd()).toEndWith("claims released=0 failed=0");
+  });
+
+  // admits: integration: one session shows up both as a Rex block and as an interactive Claude row; only running both listings shows which one decides.
+  it("frees the worktree of a finished Rex loop that Claude also lists as interactive", async () => {
+    /** When the interactive row of a loop reap has just closed still protects its directory, a finished loop's worktree is never removed in the run that ends it: observed on the block and the worktree. */
+    const rex = w.installRex();
+    const done = await launchRex("one-shot", "ABC-11", wt("wt-merged"), ["--unclaimed"]);
+    rex.setBlock(done.rex.block_id, { program: "done" });
+    interactiveRow(done.session, "eris-loop-one-shot-abc-11", wt("wt-merged"));
+    expect((await loop(w, ["reap", "--repo", w.repo])).rc).toBe(0);
+    expect(rex.state().blocks[done.rex.block_id]!.closed).toBe(true);
+    expect(existsSync(wt("wt-merged"))).toBe(false);
   });
 });
