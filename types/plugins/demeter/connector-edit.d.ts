@@ -59,8 +59,8 @@ export declare const updateConnector: (api: DemeterAdapterShape, a: {
     readonly allRepos: boolean;
     readonly allTriggers: boolean;
     readonly dryRun: boolean;
-    readonly ttl?: string | undefined;
     readonly audience?: string | undefined;
+    readonly ttl?: string | undefined;
     readonly auth?: "gcp-wif" | "oidc-bearer" | "static-bearer" | "static-header" | undefined;
     readonly serviceAccount?: string | undefined;
     readonly headerName?: string | undefined;
