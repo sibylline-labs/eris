@@ -74,6 +74,7 @@ import {
 } from "eris/gates-contract";
 import { scanStrings } from "eris/outbound-scan";
 import { locateArtifact, rebuildEvidence } from "./artifact";
+import { type EvidenceKind, owedBy, unmet } from "./burden";
 import { precondition, stop, unwrap, usage } from "./failure";
 import { type Git, repoRoot } from "./git";
 import type { PulledTree, ReceiptLink } from "./index";
@@ -344,6 +345,8 @@ export interface Recorded {
   readonly mandateStamped?: true | undefined;
   readonly copied: CopyOutcome;
   readonly secretRules: ReadonlyArray<string>;
+  /** Artifact-derived evidence kinds owed by a passing receipt that are absent from `receipt.evidence`. */
+  readonly owedLacking?: ReadonlyArray<EvidenceKind> | undefined;
   readonly linkUrl?: string | undefined;
   readonly linkMismatch?: true | undefined;
 }
@@ -479,6 +482,7 @@ export async function recordGate(run: WriteRun, input: RecordInput): Promise<Rec
   }
 
   const { copy: encoded, copied, secretRules } = copyOfBytes(artifactBytes, COPIED.has(verdict));
+  const owedLacking = COPIED.has(verdict) ? unmet(owedBy(input.gate, artifactBytes), evidence) : [];
   const artifact = encoded !== undefined ? { ...located, copy: encoded } : located;
   // A diff too large to carry is bound to git instead: check re-derives it from the recorded base and head.
   const rebuild = copied === "too-large" && located._tag === "file" ? await rebuildEvidence(run.g, run.cwd, input.artifact, artifactSha) : null;
@@ -522,6 +526,7 @@ export async function recordGate(run: WriteRun, input: RecordInput): Promise<Rec
     ...(activeMandate !== undefined ? { mandateStamped: true as const } : {}),
     copied,
     secretRules,
+    ...(owedLacking.length > 0 ? { owedLacking } : {}),
     ...(linkUrl !== undefined ? { linkUrl } : {}),
     ...(linkMismatch !== undefined ? { linkMismatch } : {}),
   };

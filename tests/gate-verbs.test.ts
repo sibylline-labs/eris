@@ -655,6 +655,51 @@ describe("burden", () => {
     expect(r.err).toContain("slug: gate-burden-unresolved");
     expect(seen).toEqual([]);
   });
+
+  // admits: integration: recording a passing define-future over a non-empty delta without --screenshot must warn on stderr immediately (matching check's burden warning) while staying silent when satisfied, empty, or BLOCKING; stderr is runtime CLI output.
+  it("warns at record time when a passing define-future delta lacks a screenshot, and stays silent otherwise", async () => {
+    const delta = `${JSON.stringify({
+      kind: "eris.graph-target",
+      version: 1,
+      baseline: { file: "baseline.json" },
+      edges: { add: [{ id: "calls:srn:service:a->srn:service:b", type: "calls", from: "srn:service:a", to: "srn:service:b" }] },
+    })}\n`;
+    const empty = `${JSON.stringify({ kind: "eris.graph-target", version: 1, baseline: { file: "baseline.json" } })}\n`;
+    const deltaPath = join(home, "target.delta.json");
+    const emptyPath = join(home, "empty.delta.json");
+    const pngPath = join(home, "diff.png");
+    writeFileSync(deltaPath, delta);
+    writeFileSync(emptyPath, empty);
+    writeFileSync(pngPath, "png");
+
+    override["POST /v1/gates/assets"] = (s) =>
+      Response.json(
+        { asset_url: `https://${ASSET_HOST}/diff.png`, sha256: sha256Hex(s.body), bytes: Buffer.byteLength(s.body), content_type: "image/png", contract_version: "gates-contract/v1.1" },
+        { status: 201 },
+      );
+
+    const bare = await gate(["record", "define-future", "--issue", ISSUE, "--verdict", "PASS", "--artifact", deltaPath, "--actor", "a@example.com"]);
+    expect(bare.code).toBe(0);
+    expect(bare.out.trim()).not.toContain("WARN");
+    expect(bare.err).toContain("WARN burden: define-future's artifact is a non-empty target delta; its receipt carries no screenshot");
+    expect(bare.err).toContain("eris graph diff <baseline.json> <target.delta.json> --image <png>");
+
+    const amended = await gate(["record", "define-future", "--issue", ISSUE, "--verdict", "AMENDED", "--artifact", deltaPath, "--actor", "a@example.com"]);
+    expect(amended.code).toBe(0);
+    expect(amended.err).toContain("WARN burden: define-future's artifact is a non-empty target delta; its receipt carries no screenshot");
+
+    const met = await gate(["record", "define-future", "--issue", ISSUE, "--verdict", "PASS", "--artifact", deltaPath, "--screenshot", pngPath, "--actor", "a@example.com"]);
+    expect(met.code).toBe(0);
+    expect(met.err).not.toContain("WARN burden:");
+
+    const none = await gate(["record", "define-future", "--issue", ISSUE, "--verdict", "PASS", "--artifact", emptyPath, "--actor", "a@example.com"]);
+    expect(none.code).toBe(0);
+    expect(none.err).not.toContain("WARN burden:");
+
+    const blocking = await gate(["record", "define-future", "--issue", ISSUE, "--verdict", "BLOCKING", "--artifact", deltaPath, "--actor", "a@example.com"]);
+    expect(blocking.code).toBe(0);
+    expect(blocking.err).not.toContain("WARN burden:");
+  });
 });
 
 describe("the pulled tree", () => {
@@ -770,8 +815,10 @@ describe("a build that computes the change's impact", () => {
     expect(undeclared.out).toContain(`@parity\tundeclared\t${TARGET}\n`);
     expect(undeclared.err).toContain(`@parity undeclared: the change replaces target(s) no receipt declares: ${TARGET}`);
 
-    // Recording final-gates auto-appends `replaces: <ref>` when not yet declared.
-    expect((await record("final-gates", replacing, "--impact", "U0")).code).toBe(0);
+    // Recording final-gates auto-appends `replaces: <ref>` when not yet declared and warns on stderr.
+    const recorded = await record("final-gates", replacing, "--impact", "U0");
+    expect(recorded.code).toBe(0);
+    expect(recorded.err).toContain(`WARN gate record: appended replaces: ${TARGET} (parity receipt now owed)`);
     expect(posts().at(-1)!.receipt.evidence).toContainEqual(expect.objectContaining({ kind: "text", content: `replaces: ${TARGET}` }));
 
     // Now declared, so @parity undeclared clears, and parity is required on the pre-merge floor.
@@ -809,7 +856,9 @@ describe("a build that computes the change's impact", () => {
     // False-positive escape: an earlier receipt declaring `replaces: none <reason>` suppresses auto-append and clears @parity undeclared.
     store[ISSUE] = [];
     expect((await record("understand-scope", replacing, "--impact", "U0", "--evidence", "replaces: none (renamed local helper only)")).code).toBe(0);
-    expect((await record("final-gates", replacing, "--impact", "U0")).code).toBe(0);
+    const clearedRecord = await record("final-gates", replacing, "--impact", "U0");
+    expect(clearedRecord.code).toBe(0);
+    expect(clearedRecord.err).not.toContain("WARN gate record: appended");
     const finalEv = posts().at(-1)!.receipt.evidence as Array<{ content?: string }>;
     expect(finalEv.some((e) => e.content === `replaces: ${TARGET}`)).toBe(false);
     const cleared = await check("final-gates", replacing);

@@ -59,7 +59,12 @@ file, and appends one `gate-receipt@v2` record. stdout is the new comment's id, 
   (`gate-impact-below-floor`) unless `--authorized` carries a human grant; a floor gate's receipt
   (`final-gates`, `user-impact`) gains one `ingress: <door>` line per door the change adds or widens
   (so `deployed` owes its `first-contact`), and one `replaces: <ref>` line per detected replacement
-  not already declared on the issue (unless `replaces: none <reason>` is explicitly declared).
+  not already declared on the issue (unless `replaces: none <reason>` is explicitly declared),
+  printing a `WARN` on stderr naming each auto-appended `replaces:` target so callers know a `parity`
+  receipt is now owed.
+- A passing (`PASS` or `AMENDED`) `define-future` receipt over a non-empty `eris.graph-target` delta
+  with no `--screenshot` still records (exit 0) and prints the same `WARN burden:` line on stderr
+  that `check` raises, pointing at `eris graph diff ... --image <png>`.
 - `--mandate <handle>` (or `ERIS_MANDATE` when `--authorized` is absent and `--review-report` carries
   one unendorsed refuted `blocking`/`major` finding with no open `blocking`/`major` findings):
   validates handle shape, `session:<id>` actor, and canonical
