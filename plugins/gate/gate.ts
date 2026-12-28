@@ -322,6 +322,7 @@ export interface Verb {
   readonly g: Git;
   readonly now: Date;
   readonly pulled: PulledTree | null;
+  readonly extraSecretRules: GateDefaults["extraSecretRules"];
   readonly endpoint: () => Promise<GatesEndpoint>;
   readonly retry: (delaysMs: ReadonlyArray<number>, maxWaitMs: number, onRetry?: (waitMs: number, attempt: number) => void) => RetryOpts;
 }
@@ -354,6 +355,7 @@ export async function verbFor(ctx: VerbContext, defaults: GateDefaults, deps: Ga
     g: liveGit(ctx.env),
     now: (deps.now ?? (() => new Date()))(),
     pulled,
+    extraSecretRules: defaults.extraSecretRules,
     endpoint: async () =>
       (ep ??= await storeEndpoint({
         home,
@@ -376,7 +378,7 @@ export function doctrineFileOf(pulled: PulledTree | null, flag: string | undefin
 
 export const writeRun = async (v: Verb, g = v.g): Promise<WriteRun> => {
   const progress = (line: string) => v.ctx.stderr.write(`${line}\n`);
-  return { ep: await timedStep({ progress }, "the gateway endpoint (credentials and discovery)", () => v.endpoint()), g, cwd: v.cwd, now: v.now, pulled: v.pulled, retry: v.retry(RECORD_RETRY_DELAYS_MS, RECORD_RETRY_MAX_WAIT_MS), progress };
+  return { ep: await timedStep({ progress }, "the gateway endpoint (credentials and discovery)", () => v.endpoint()), g, cwd: v.cwd, now: v.now, pulled: v.pulled, retry: v.retry(RECORD_RETRY_DELAYS_MS, RECORD_RETRY_MAX_WAIT_MS), progress, extraSecretRules: v.extraSecretRules };
 };
 
 /**
@@ -817,6 +819,7 @@ async function runCheck(rows: GateRows, args: string[], ctx: VerbContext, defaul
     writeRetry: v.retry(RECORD_RETRY_DELAYS_MS, RECORD_RETRY_MAX_WAIT_MS),
     burden,
     pulled: v.pulled,
+    extraSecretRules: defaults.extraSecretRules,
     ...(doctrineFile !== undefined ? { doctrine: { file: doctrineFile, read: doctrineRead(doctrineFile) } } : {}),
     ladder: { read: () => (ladderFile === undefined ? null : readLadder(ladderFile)) },
     ...(defaults.changeImpact !== undefined ? { changeImpact: defaults.changeImpact } : {}),

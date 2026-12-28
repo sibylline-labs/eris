@@ -161,6 +161,8 @@ export interface CheckInput {
   readonly writeRetry: RetryOpts;
   /** The tree `doctrine` came from, so a doctrine skip records its scope. */
   readonly pulled?: PulledTree | null | undefined;
+  /** The build's own secret rules, for the scan of a doctrine skip's write. */
+  readonly extraSecretRules?: GateDefaults["extraSecretRules"] | undefined;
   /** The burden: its rubric, and the crossing its surfaces are looked up in (resolved before the store is read). */
   readonly burden?: { readonly rubric: BurdenRubric; readonly crossing: () => Promise<Crossed> } | undefined;
   /** The doctrine file and its read (null: no file). Absent: no doctrine, so every `doctrine:` skip is stale. */
@@ -1029,7 +1031,7 @@ export async function checkGates(input: CheckInput): Promise<void> {
     input.head?.repo === undefined
       ? Promise.resolve(input.cwd)
       : (repoCwdPromise ??= targetRoot(input.g, input.cwd, input.head.repo));
-  const writeRun = (cwd: string) => ({ ep: input.ep, g: input.g, cwd, now: input.now, retry: input.writeRetry, pulled: input.pulled });
+  const writeRun = (cwd: string) => ({ ep: input.ep, g: input.g, cwd, now: input.now, retry: input.writeRetry, pulled: input.pulled, extraSecretRules: input.extraSecretRules });
   const idCol = (id: string | undefined): string => (input.ids === true ? `\t${id ?? "-"}` : "");
   for (const gate of input.gates) {
     const mode = gateMode(posture?.policy, gate);

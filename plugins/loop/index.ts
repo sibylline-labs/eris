@@ -16,6 +16,7 @@
  */
 
 import type { Outcome } from "eris/gates-contract";
+import type { ExtraSecretRules } from "eris/outbound-scan";
 import { definePlugin, type VerbContext } from "../../src/cli/plugin";
 import type { ComposePromptInput } from "./prompt";
 import type { LoopRuntime, LoopRuntimeFlag } from "./runtime";
@@ -78,6 +79,11 @@ export interface LoopDefaults {
    * releases the claim it reserved, before anything is spawned.
    */
   readonly launchEnv?: (ctx: VerbContext, input: LaunchEnvInput) => Promise<Outcome<Readonly<Record<string, string>>>>;
+  /**
+   * Secret rules a distribution adds to the built-in scan of a hand-back's body: given a text, the ids of
+   * the rules that match it. It can only refuse more. One that throws refuses the hand-back. Absent adds none.
+   */
+  readonly extraSecretRules?: ExtraSecretRules;
   /** Run once a hand-back reached every target, best effort: a failure only warns. */
   readonly afterHandBack?: (ctx: VerbContext, input: { readonly issue: string }) => Promise<void>;
 }

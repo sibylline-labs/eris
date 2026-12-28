@@ -6,7 +6,8 @@
  *  - Every evidence file is read and checked before the first upload, so a bad flag sends nothing.
  *  - Inline evidence (text, files, a review report and its body) passes the secret scan before
  *    anything is uploaded or posted; a hit refuses the whole receipt, naming the flag and the rule ids,
- *    never the text.
+ *    never the text. A build's own rules (`WriteRun.extraSecretRules`) run beside the built-in ones wherever
+ *    this file scans, and a scan that throws refuses the receipt too.
  *  - An upload the store recorded with other bytes posts no receipt.
  *  - A PASS/AMENDED receipt carries a gzip copy of its artifact (check re-hashes it once the file is
  *    gone), unless the bytes are not UTF-8 text, the secret scan matches, or it encodes past the cap:
@@ -88,7 +89,7 @@ import {
   type RetryOpts,
   retryRateLimited,
 } from "eris/gates-contract";
-import { scanStrings } from "eris/outbound-scan";
+import { type ExtraSecretRules, scanStrings } from "eris/outbound-scan";
 import { locateArtifact, rebuildEvidence } from "./artifact";
 import { precondition, stop, unwrap, usage } from "./failure";
 import { type Git, repoRoot } from "./git";
@@ -105,6 +106,8 @@ export interface WriteRun {
   readonly pulled?: PulledTree | null | undefined;
   /** Told, on stderr, of a step still running after `SLOW_STEP_MS`, so a slow record names what it waits on. */
   readonly progress?: ((line: string) => void) | undefined;
+  /** The build's own secret rules (`GateDefaults.extraSecretRules`), run beside the built-in ones. */
+  readonly extraSecretRules?: ExtraSecretRules | undefined;
 }
 
 /** How long a step runs before it is named on stderr. */
@@ -130,6 +133,15 @@ export async function timedStep<A>(run: Pick<WriteRun, "progress">, label: strin
 
 const ACTOR_BEARER_TOKEN_RE = /(?:^|[^A-Za-z0-9_])(?:mnd|mct|sib)_[A-Za-z0-9_-]{16,}/i;
 
+/** The secret rules that match anywhere in `value`, once each. A scan that cannot run stops the write, quoting neither the text nor the error. */
+function secretRulesIn(value: unknown, extra: ExtraSecretRules | undefined): string[] {
+  try {
+    return [...new Set(scanStrings(value, "", extra).map((h) => h.rule))];
+  } catch {
+    return usage("the secret scan could not run, so the text was not checked; no receipt was posted", "Fix the extra secret rules this eris build supplies, or update eris, and re-run; this check cannot be overridden.", "gate-secret-detected");
+  }
+}
+
 /** Gate names and issue keys are checked before anything is hashed or sent. */
 export function validateTarget(gates: ReadonlyArray<string>, issue: string): void {
   if (issue.length > RECEIPT_ISSUE_MAX_LENGTH || !ISSUE_KEY.test(issue)) usage(`--issue ${safeCommentId(issue)}: not an issue key`, "Pass a key like ABC-123.");
@@ -141,8 +153,8 @@ export function validateTarget(gates: ReadonlyArray<string>, issue: string): voi
 }
 
 /** Actor identity is checked before local I/O or gateway writes (never echoing bearer-shaped or control-char inputs). */
-function validateActor(actor: string): void {
-  if (!isValidReceiptActor(actor) || ACTOR_BEARER_TOKEN_RE.test(actor) || scanStrings(actor).length > 0) {
+function validateActor(actor: string, extra: ExtraSecretRules | undefined): void {
+  if (!isValidReceiptActor(actor) || ACTOR_BEARER_TOKEN_RE.test(actor) || secretRulesIn(actor, extra).length > 0) {
     usage("--actor is invalid", "Pass a non-blank single-line actor identifier without control/bidi characters or credential tokens (at most 256 characters).");
   }
 }
@@ -194,7 +206,7 @@ export function readReviewReportFile(cwd: string, path: string): ParsedGateRevie
   return parsed.value;
 }
 
-function readEvidence(cwd: string, inputs: ReadonlyArray<EvidenceInput>, parsedReports?: ReadonlyMap<string, ParsedGateReviewReport>): ReadEvidence[] {
+function readEvidence(cwd: string, inputs: ReadonlyArray<EvidenceInput>, parsedReports: ReadonlyMap<string, ParsedGateReviewReport> | undefined, extra: ExtraSecretRules | undefined): ReadEvidence[] {
   const read: ReadEvidence[] = [];
   for (const e of inputs) {
     if (e.kind === "text") {
@@ -223,12 +235,12 @@ function readEvidence(cwd: string, inputs: ReadonlyArray<EvidenceInput>, parsedR
     if (bytes.byteLength > INLINE_MAX_BYTES) tooLarge(flag, e.path, bytes.byteLength);
     read.push({ kind: e.kind, name: basename(e.path), content: bytes.toString("utf8") });
   }
-  refuseSecrets(read);
+  refuseSecrets(read, extra);
   return read;
 }
 
 /** Stops with `gate-secret-detected` when an inline item holds a secret. Media bytes are not text, so they are not scanned. */
-function refuseSecrets(read: ReadonlyArray<ReadEvidence>): void {
+function refuseSecrets(read: ReadonlyArray<ReadEvidence>, extra: ExtraSecretRules | undefined): void {
   const nth = new Map<string, number>();
   const leaked: string[] = [];
   for (const e of read) {
@@ -236,16 +248,16 @@ function refuseSecrets(read: ReadonlyArray<ReadEvidence>): void {
     const flag = e.kind === "text" ? "--evidence" : `--${e.kind}`;
     const n = (nth.get(flag) ?? 0) + 1;
     nth.set(flag, n);
-    const rules = [...new Set(scanStrings(e).map((h) => h.rule))];
+    const rules = secretRulesIn(e, extra);
     if (rules.length > 0) leaked.push(`${flag} #${n} holds a secret (${rules.join(", ")})`);
   }
   stopOnSecrets(leaked);
 }
 
 /** The operator text a receipt carries, refused like its evidence. Runs before any error that quotes a flag, so none prints what this one withholds. */
-export function refuseSecretFlags(flags: { readonly "--authorized"?: string | undefined; readonly "--reason"?: string | undefined }): void {
+export function refuseSecretFlags(flags: { readonly "--authorized"?: string | undefined; readonly "--reason"?: string | undefined }, extra?: ExtraSecretRules): void {
   const leaked = Object.entries(flags).flatMap(([flag, text]) => {
-    const rules = scanStrings(text).map((h) => h.rule);
+    const rules = secretRulesIn(text, extra);
     return rules.length > 0 ? [`${flag} holds a secret (${rules.join(", ")})`] : [];
   });
   stopOnSecrets(leaked);
@@ -358,10 +370,10 @@ function scannable(bytes: Uint8Array): string | null {
   }
 }
 
-function copyOfBytes(bytes: Uint8Array, copyable = true): { readonly copy?: GateArtifactCopy; readonly copied: CopyOutcome; readonly secretRules: string[] } {
+function copyOfBytes(bytes: Uint8Array, copyable: boolean, extra: ExtraSecretRules | undefined): { readonly copy?: GateArtifactCopy; readonly copied: CopyOutcome; readonly secretRules: string[] } {
   const wanted = copyable && bytes.byteLength > 0;
   const text = wanted ? scannable(bytes) : null;
-  const secretRules = text === null ? [] : [...new Set(scanStrings(text).map((h) => h.rule))];
+  const secretRules = text === null ? [] : secretRulesIn(text, extra);
   const encoded = text !== null && secretRules.length === 0 ? { encoding: "gzip+base64" as const, content: gzipSync(bytes).toString("base64"), bytes: bytes.byteLength } : undefined;
   const copied: CopyOutcome = !copyable
     ? "not-copied"
@@ -378,11 +390,11 @@ function copyOfBytes(bytes: Uint8Array, copyable = true): { readonly copy?: Gate
 }
 
 /** The active posture's snapshot a receipt carries. */
-function snapshotDoctrine(path: string, bytes: Buffer): GateDoctrine {
+function snapshotDoctrine(path: string, bytes: Buffer, extra: ExtraSecretRules | undefined): GateDoctrine {
   const posture = activePosture(readDoctrine(bytes.toString("utf8")));
   if (posture === undefined) return { path, sha256: sha256Hex(bytes) };
   const sectionBytes = Buffer.from(posture.section, "utf8");
-  const { copy } = copyOfBytes(sectionBytes);
+  const { copy } = copyOfBytes(sectionBytes, true, extra);
   const hash = policyHash(posture);
   return {
     path,
@@ -502,8 +514,8 @@ function pendingEndorsementOf(issue: string, endorsement: MandateRecordEndorseme
 /** Hash, snapshot, upload, and append one receipt. */
 export async function recordGate(run: WriteRun, input: RecordInput): Promise<Recorded> {
   validateTarget([input.gate], input.issue);
-  validateActor(input.actor);
-  refuseSecretFlags({ "--authorized": input.authorized, "--reason": input.reason });
+  validateActor(input.actor, run.extraSecretRules);
+  refuseSecretFlags({ "--authorized": input.authorized, "--reason": input.reason }, run.extraSecretRules);
   if (RESERVED_GATE.test(input.gate) && input.allowReservedGate !== true) {
     usage(
       `gate ${input.gate} is reserved: only the unlock decision records an unlocked-<action> announcement`,
@@ -520,10 +532,10 @@ export async function recordGate(run: WriteRun, input: RecordInput): Promise<Rec
     input.doctrine === undefined
       ? undefined
       : {
-          ...snapshotDoctrine(input.doctrine, input.doctrineBytes ?? readFileFor(run.cwd, input.doctrine, "--doctrine")),
+          ...snapshotDoctrine(input.doctrine, input.doctrineBytes ?? readFileFor(run.cwd, input.doctrine, "--doctrine"), run.extraSecretRules),
           ...(input.doctrine === run.pulled?.doctrineFile ? run.pulled.resolution : {}),
         };
-  const read = readEvidence(run.cwd, input.evidence, input.parsedReports);
+  const read = readEvidence(run.cwd, input.evidence, input.parsedReports, run.extraSecretRules);
   const reports = read.filter((e): e is Extract<ReadEvidence, { readonly kind: "review-report" }> => e.kind === "review-report");
   // A derived verdict judges each report as check will: bound to this record's actor, with the issue's known actors.
   const derive = reports.length > 0 && input.verdict === undefined;
@@ -627,6 +639,8 @@ export async function recordGate(run: WriteRun, input: RecordInput): Promise<Rec
     unboundDoorSignoff = true;
   }
 
+  // Scanned before the first upload, so a scan that cannot run sends nothing.
+  const { copy: encoded, copied, secretRules } = copyOfBytes(artifactBytes, COPIED.has(verdict), run.extraSecretRules);
   const evidence: GateEvidence[] = [];
   for (const e of read) {
     if (e.kind === "review-report") {
@@ -657,7 +671,6 @@ export async function recordGate(run: WriteRun, input: RecordInput): Promise<Rec
     evidence.push({ kind: e.kind, name: e.name, content_type: e.contentType, bytes: e.bytes.byteLength, sha256, asset_url: stored.assetUrl });
   }
 
-  const { copy: encoded, copied, secretRules } = copyOfBytes(artifactBytes, COPIED.has(verdict));
   const artifact = encoded !== undefined ? { ...located, copy: encoded } : located;
   // A diff too large to carry, or one the secret scan withheld, is bound to git instead: check re-derives it from the recorded base and head (the line names a repo and two shas, no diff bytes).
   const rebuild = (copied === "too-large" || copied === "secret") && located._tag === "file" ? await timedStep(run, "the diff rebuild evidence", () => rebuildEvidence(run.g, run.cwd, input.artifact, artifactSha)) : null;
@@ -798,8 +811,8 @@ async function checkRepoGrant(run: WriteRun, input: SkipInput, grant: string): P
 /** Writes a SKIPPED receipt carrying why, on whose grant, and who recorded it. */
 export async function skipGate(run: WriteRun, input: SkipInput): Promise<Recorded> {
   validateTarget([input.gate], input.issue);
-  validateActor(input.actor);
-  refuseSecretFlags({ "--authorized": input.authorized, "--reason": input.reason });
+  validateActor(input.actor, run.extraSecretRules);
+  refuseSecretFlags({ "--authorized": input.authorized, "--reason": input.reason }, run.extraSecretRules);
   const reason = input.reason.trim();
   if (reason === "") usage("--reason is blank", "Say why the gate is not run.");
   if (reason.length < MIN_REASON) usage(`--reason ${JSON.stringify(reason)}: under ${MIN_REASON} characters`, "Say why the gate is not run, in words a reviewer can check.");

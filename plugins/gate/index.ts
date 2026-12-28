@@ -8,7 +8,8 @@
  * and profiles are read when `--doctrine` and `--profiles` are absent and whose bundle sha the receipt
  * routes send, `reviews` (review-skill registry and freshness reader), `resolveActor` (custom actor
  * attribution), `burdenSurfaces` (whole-estate surface crossing resolver), `receiptLink` (optional
- * permalink rendered in receipt comments), and `subcommands` (distribution `eris gate <sub>` verbs,
+ * permalink rendered in receipt comments), `extraSecretRules` (secret rules of its own, run beside the
+ * built-in scan), and `subcommands` (distribution `eris gate <sub>` verbs,
  * layered over the default overridable subcommands `monotone`, `schema`, and `linear-review`). The
  * default export has no distribution overrides.
  *
@@ -21,6 +22,7 @@
  */
 
 import type { ContractFailure, GateActor, GateDoctrine, GateReviewReport, ReviewMainState, UClass } from "eris/gates-contract";
+import type { ExtraSecretRules } from "eris/outbound-scan";
 import { definePlugin, type Row, type VerbContext, type VerbHandler } from "../../src/cli/plugin";
 import type { LinearReviewDeps } from "./linear-review";
 import type { GateDeps } from "./gate";
@@ -188,6 +190,11 @@ export interface GateDefaults {
   readonly changeImpact?: (req: ChangeImpactRequest) => Promise<ChangeImpact | null>;
   /** Optional receipt permalink renderer; absent records with no link. */
   readonly receiptLink?: (ctx: VerbContext) => ReceiptLink | null;
+  /**
+   * Secret rules a distribution adds to the built-in scan of what a receipt carries: given a text, the ids
+   * of the rules that match it. It can only refuse more. One that throws refuses the receipt. Absent adds none.
+   */
+  readonly extraSecretRules?: ExtraSecretRules;
   /** Extra `gate <sub>` verbs composed under `eris gate`; keys are bare subcommand names (`demote`, `remediate`, ...). */
   readonly subcommands?: Readonly<Record<string, GateSubcommand>>;
   /** Optional override for the `gate` group row summary (for example, listing distribution subcommands). */
