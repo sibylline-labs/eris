@@ -10,7 +10,7 @@
  * question that cannot be answered is `why`, never an empty answer.
  */
 
-import { type Git, mergeBase, ok, revParse, run, shellQuote } from "./git";
+import { type Git, isAncestor, mergeBase, ok, revParse, run, shellQuote } from "./git";
 
 /** One open pull request: its head, the branch it targets, and (up to its first 100) commits past that branch. */
 export interface OpenPull {
@@ -65,17 +65,23 @@ export async function baseGap(g: Git, top: string, tip: string, head: string, pr
   const ref = `refs/remotes/origin/${target}`;
   const at = await revParse(g, ref, top);
   if (at === null) return `#${pr} targets ${target}, which has no origin ref in this checkout: run git fetch origin ${shellQuote(`+refs/heads/${target}:${ref}`)}`;
-  const [on, want, got] = await Promise.all([run(g, top, ["merge-base", "--is-ancestor", tip, at]), mergeBase(g, top, at, head), mergeBase(g, top, tip, head)]);
-  return ok(on) && want !== null && want === got ? null : `#${pr} targets ${target}, and --base does not leave it where this head does: pass --base ${shellQuote(`origin/${target}`)}`;
+  const [on, want, got] = await Promise.all([isAncestor(g, top, tip, at), mergeBase(g, top, at, head), mergeBase(g, top, tip, head)]);
+  return on && want !== null && want === got ? null : `#${pr} targets ${target}, and --base does not leave it where this head does: pass --base ${shellQuote(`origin/${target}`)}`;
 }
 
-/** Whether `tip` is on origin's default branch (`origin/HEAD`, else `origin/main` or `origin/master`), as far as this checkout knows. */
-export async function onDefaultBranch(g: Git, top: string, tip: string): Promise<boolean> {
+/** The commit of origin's default branch (`origin/HEAD`, else `origin/main` or `origin/master`) as far as this checkout knows, or null. */
+export async function defaultTip(g: Git, top: string): Promise<string | null> {
   for (const name of ["HEAD", "main", "master"]) {
     const at = await revParse(g, `refs/remotes/origin/${name}`, top);
-    if (at !== null) return ok(await run(g, top, ["merge-base", "--is-ancestor", tip, at]));
+    if (at !== null) return at;
   }
-  return false;
+  return null;
+}
+
+/** Whether `tip` is on origin's default branch, as far as this checkout knows. */
+export async function onDefaultBranch(g: Git, top: string, tip: string): Promise<boolean> {
+  const at = await defaultTip(g, top);
+  return at !== null && (await isAncestor(g, top, tip, at));
 }
 
 /**

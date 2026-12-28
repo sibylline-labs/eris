@@ -276,13 +276,15 @@ remediate PASS) exit 3; ok and pending exit 0.
                  and exits 3 unless the passing receipts carry every kind those
                  surfaces require
   --base         The ref the change forked from (origin/main): what --burden,
-                 --unlock, the frontend roots and a computed impact measure
+                 --unlock, the frontend roots and a computed impact measure, and
+                 where the commits a final-gates receipt may name start
   --pr           With a terminal gate (final-gates): also read the open
                  blocking asks bound to this pull request number. With
                  --unlock: verify HEAD matches the PR head via gh and --base
-                 is on the branch it targets (refusing otherwise), bind external PR-scoped review gates
-                 (linear-review) to this PR (required when linear-review sits
-                 in the bar), and name the PR in a linear-review dispatch row
+                 is on the branch it targets (refusing otherwise), bind
+                 external PR-scoped review gates (linear-review) to this PR
+                 (required when linear-review sits in the bar), and name the
+                 PR in a linear-review dispatch row
   --asks         Read the asks whatever the gates, and print the result as one
                  JSON line ('{"asks":{...}}') after the rows
   --dry-run      Observe only: with --profile, a gate the posture sets 'off' (or
@@ -296,7 +298,8 @@ remediate PASS) exit 3; ok and pending exit 0.
                  (and --pr asks context) on standalone --gates/--profile checks
                  without affecting cross-repo checks when omitted; with --unlock,
                  must match the checkout's hosted origin
-  --head-sha     PR head commit sha to check review-report@1 targets (or --unlock) against
+  --head-sha     PR head commit sha to check review-report@1 targets, the branch
+                 a final-gates receipt was recorded on, or --unlock against
                  (default: checkout HEAD of the target repo)
   --diff-sha256  PR diff sha256 to check review-report@1 targets against
                  (default: merge-base diff to the target head)

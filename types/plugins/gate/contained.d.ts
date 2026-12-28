@@ -36,7 +36,9 @@ export declare function originHost(g: Git, top: string): Promise<string | undefi
  * git names one of several merge-bases, the same one for a parent's branch that has merged the target in.
  */
 export declare function baseGap(g: Git, top: string, tip: string, head: string, pr: number, target: string): Promise<string | null>;
-/** Whether `tip` is on origin's default branch (`origin/HEAD`, else `origin/main` or `origin/master`), as far as this checkout knows. */
+/** The commit of origin's default branch (`origin/HEAD`, else `origin/main` or `origin/master`) as far as this checkout knows, or null. */
+export declare function defaultTip(g: Git, top: string): Promise<string | null>;
+/** Whether `tip` is on origin's default branch, as far as this checkout knows. */
 export declare function onDefaultBranch(g: Git, top: string, tip: string): Promise<boolean>;
 /**
  * The open pull requests on `slug`, other than the judged one, that own a commit in `tip..head`. The

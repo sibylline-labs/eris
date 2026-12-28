@@ -2042,8 +2042,9 @@ it is a comment on this issue (`eris gate record` printed it). Exit 3.
 ### gate-check-failed
 
 At least one gate `eris gate check` judged does not pass: a row reads `missing`, `bad-digest`,
-`blocking`, `incomplete`, `review-stale`, `unresolved`, `drift`, `unauthorized-skip`, `doctrine-stale`
-or `forbidden`, the `burden` row reads `unmet`, a `deployed` check on a declared ingress has no passing
+`blocking`, `incomplete`, `review-stale`, `unresolved`, `drift`, `other-branch` (a `final-gates` receipt
+recorded for another branch of the issue, [GATE.md](GATE.md#one-issue-several-pull-requests)),
+`unauthorized-skip`, `doctrine-stale` or `forbidden`, the `burden` row reads `unmet`, a `deployed` check on a declared ingress has no passing
 `first-contact`, `@impact` reads `refused`, `below` or `undeclared`, `@parity` reads `undeclared`,
 the user-impact floor is `unmet` (including a missing, skipped, or incomplete `parity` receipt when
 an active `replaces:` target is declared) or `unclassified`, a

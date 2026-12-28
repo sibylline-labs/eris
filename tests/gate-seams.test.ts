@@ -643,6 +643,81 @@ describe("GateDefaults seams", () => {
     expect(chk.out).toContain("final-gates\tpass\tPASS\n");
   });
 
+  // admits: integration: an issue that ships as several pull requests read the newest slice's final-gates PASS for whichever branch was checked, so an unproven slice exited 0; seen on the row and exit through record, check and git's real ancestry.
+  it("fails --profile on a final-gates receipt recorded for another slice's branch, and leaves a single pull request alone", async () => {
+    const repo = join(sandbox, "slices");
+    mkdirSync(repo, { recursive: true });
+    git(repo, ["init", "-q", "-b", "main"]);
+    git(repo, ["remote", "add", "origin", "https://github.com/acme/widgets.git"]);
+    const commit = (file: string) => {
+      writeFileSync(join(repo, file), `${file}\n`);
+      git(repo, ["add", file]);
+      git(repo, ["commit", "-qm", file]);
+      return git(repo, ["rev-parse", "HEAD"]);
+    };
+    const push = (branch: string) => git(repo, ["update-ref", `refs/remotes/origin/${branch}`, "HEAD"]);
+    commit("base.txt");
+    push("main");
+    const profiles = join(sandbox, "slices-profiles.yaml");
+    writeFileSync(profiles, "ship: [final-gates]\n");
+    mkdirSync(join(repo, ".git", "eris"), { recursive: true });
+    const note = join(repo, ".git", "eris", "final-gates.diff");
+    writeFileSync(note, "the slice's diff\n");
+    const record = () => runGate(["record", "final-gates", "--issue", ISSUE, "--verdict", "PASS", "--artifact", note, "--impact", "U0"], {}, { cwd: repo });
+    const check = async (...extra: string[]) => {
+      const r = await runGate(["check", "--issue", ISSUE, "--profile", "ship", "--profiles", profiles, ...extra], {}, { cwd: repo });
+      return { code: r.code, row: r.out.split("\n")[0] };
+    };
+    const pass = { code: 0, row: "final-gates\tpass\tPASS" };
+    const other = { code: 3, row: "final-gates\tother-branch\tPASS" };
+
+    git(repo, ["checkout", "-qb", "one"]);
+    const one = commit("one.txt");
+    push("one");
+    expect((await record()).code).toBe(0);
+    expect(await check()).toEqual(pass);
+    const later = commit("one-later.txt");
+    expect(await check()).toEqual(pass);
+
+    // A slice stacked on the first carries the recorded commit, but it is the first branch's.
+    push("one");
+    git(repo, ["checkout", "-qb", "stacked"]);
+    commit("stacked.txt");
+    expect(await check()).toEqual(other);
+    expect(await check("--base", "refs/remotes/origin/one")).toEqual(other);
+
+    // Squash-merged: main and the merged branch still answer for the one pull request; the next slice does not.
+    git(repo, ["checkout", "-q", "main"]);
+    git(repo, ["merge", "-q", "--squash", "one"]);
+    git(repo, ["commit", "-qm", "squash one"]);
+    push("main");
+    expect(await check()).toEqual(pass);
+    git(repo, ["checkout", "-qb", "two"]);
+    const two = commit("two.txt");
+    expect(await check()).toEqual(other);
+    expect(await check("--base", "HEAD")).toEqual(other);
+    expect(await check("--head-sha", later)).toEqual(pass);
+    expect(await check("--head-sha", "0".repeat(40))).toEqual(other);
+
+    // Merged with a merge commit, the recorded commit is in the next slice's history, through main.
+    git(repo, ["checkout", "-q", "main"]);
+    git(repo, ["merge", "-q", "--no-edit", "one"]);
+    push("main");
+    git(repo, ["checkout", "-qb", "three"]);
+    commit("three.txt");
+    expect(git(repo, ["merge-base", one, "HEAD"])).toBe(one);
+    expect(await check()).toEqual(other);
+
+    git(repo, ["checkout", "-q", "two"]);
+    expect((await record()).code).toBe(0);
+    expect(await check()).toEqual(pass);
+    // A receipt over a committed artifact names its commit itself.
+    store[ISSUE]!.at(-1)!.payload.evidence = [];
+    store[ISSUE]!.at(-1)!.payload.artifact = { _tag: "git", repo: "acme/widgets", ref: "one", commit: one, path: "one.txt", sha256: sha256Hex("one.txt\n") };
+    expect(await check()).toEqual(other);
+    expect(two).not.toBe(one);
+  });
+
   // admits: boundary-io: a final-gates.diff the secret scan withholds must still record diff-rebuild: evidence (repo and two shas, no diff bytes), or check on another machine reports drift; red if the line is missing or the token reaches the receipt.
   it("records diff-rebuild: evidence for a secret-bearing final-gates.diff without carrying its bytes", async () => {
     const repo = join(sandbox, "rebuild-secret-repo");

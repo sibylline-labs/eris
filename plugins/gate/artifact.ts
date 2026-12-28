@@ -24,9 +24,9 @@
 import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
-import { type GateArtifact, headMatches, isSafeGitArtifactPath, sha256Hex } from "eris/gates-contract";
+import { type GateArtifact, type GateReceipt, headMatches, isSafeGitArtifactPath, sha256Hex } from "eris/gates-contract";
 import { precondition } from "./failure";
-import { cloneRoot, commitBoundToHead, type Git, ok, remoteSlug, repoRoot, revParse, run, worktreeForBranch } from "./git";
+import { cloneRoot, commitBoundToHead, type Git, isAncestor, ok, remoteSlug, repoRoot, revParse, run, worktreeForBranch } from "./git";
 
 const real = (p: string): string => {
   try {
@@ -41,10 +41,6 @@ const sameRepo = (a: string, b: string): boolean => a.toLowerCase() === b.toLowe
 async function originSlug(g: Git, dir: string): Promise<string | null> {
   const r = await run(g, dir, ["remote", "get-url", "origin"]);
   return ok(r) ? remoteSlug(r.stdout.toString("utf8")) : null;
-}
-
-async function isAncestor(g: Git, dir: string, ancestor: string, descendant: string): Promise<boolean> {
-  return ok(await run(g, dir, ["merge-base", "--is-ancestor", ancestor, descendant]));
 }
 
 const statusArgs = (path: string) => ["-c", "core.quotePath=false", "status", "--porcelain", "--untracked-files=all", "--", path];
@@ -177,6 +173,32 @@ export async function rebuildDiff(g: Git, cwd: string, evidence: ReadonlyArray<s
     }
   }
   return null;
+}
+
+/** The gate a slice's last proof is recorded under. */
+export const FINAL_GATES = "final-gates";
+
+/** The evidence line that says which commit a `final-gates` receipt over a file was recorded at. */
+const RECORDED_AT_LINE = /^recorded-at: repo=(\S+) head=([0-9a-f]{40})$/;
+
+/** record's `recorded-at:` line for a `file` artifact: `cwd`'s repo and HEAD; null outside a checkout with a hosted `origin`. */
+export async function recordedAtEvidence(g: Git, cwd: string): Promise<string | null> {
+  const root = await repoRoot(g, cwd);
+  const slug = root === null ? null : await originSlug(g, root);
+  const head = root === null ? null : await revParse(g, "HEAD", root);
+  return slug === null || head === null ? null : `recorded-at: repo=${slug} head=${head}`;
+}
+
+/** Every commit a receipt says it was recorded at: its `git` artifact's, and each `recorded-at:` and `diff-rebuild:` line's. */
+export function recordedCommits(r: GateReceipt): ReadonlyArray<{ readonly repo: string; readonly commit: string }> {
+  const own = r.artifact._tag === "git" && r.artifact.commit !== undefined ? [{ repo: r.artifact.repo, commit: r.artifact.commit }] : [];
+  const named = r.evidence.flatMap((e) => (e.kind === "text" ? e.content.split("\n") : [])).flatMap((line) => {
+    const at = RECORDED_AT_LINE.exec(line);
+    if (at !== null) return [{ repo: at[1]!, commit: at[2]! }];
+    const rebuilt = REBUILD_LINE.exec(line);
+    return rebuilt !== null ? [{ repo: rebuilt[1]!, commit: rebuilt[3]! }] : [];
+  });
+  return [...own, ...named];
 }
 
 export type Resolved = { readonly kind: "bytes"; readonly bytes: Uint8Array } | { readonly kind: "unresolved"; readonly why: string };

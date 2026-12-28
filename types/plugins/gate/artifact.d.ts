@@ -20,7 +20,7 @@
  *      that differs is returned, so it reads `drift` whatever the branch names.
  * Nothing found is `unresolved`, never a guess.
  */
-import { type GateArtifact } from "../../packages/gates-contract/src/index";
+import { type GateArtifact, type GateReceipt } from "../../packages/gates-contract/src/index";
 import { type Git } from "./git";
 /** record's view of `path`: a `git` locator for a committed, pushed file in a hosted checkout, else an absolute `file`. */
 export declare function locateArtifact(g: Git, cwd: string, path: string, sha256: string): Promise<GateArtifact>;
@@ -36,6 +36,15 @@ export declare function rebuildEvidence(g: Git, cwd: string, path: string, sha25
  * bytes hash to `sha256`.
  */
 export declare function rebuildDiff(g: Git, cwd: string, evidence: ReadonlyArray<string>, sha256: string): Promise<Uint8Array | null>;
+/** The gate a slice's last proof is recorded under. */
+export declare const FINAL_GATES = "final-gates";
+/** record's `recorded-at:` line for a `file` artifact: `cwd`'s repo and HEAD; null outside a checkout with a hosted `origin`. */
+export declare function recordedAtEvidence(g: Git, cwd: string): Promise<string | null>;
+/** Every commit a receipt says it was recorded at: its `git` artifact's, and each `recorded-at:` and `diff-rebuild:` line's. */
+export declare function recordedCommits(r: GateReceipt): ReadonlyArray<{
+    readonly repo: string;
+    readonly commit: string;
+}>;
 export type Resolved = {
     readonly kind: "bytes";
     readonly bytes: Uint8Array;

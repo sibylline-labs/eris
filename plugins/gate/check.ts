@@ -16,6 +16,8 @@
  *   PASS/AMENDED, artifact not found anywhere    → unresolved        (fails)
  *   PASS/AMENDED, artifact re-hashed differently → drift             (fails)
  *   PASS/AMENDED, same sha256                    → pass
+ *   a `final-gates` pass recorded at a commit that is not the checked branch's own
+ *                                                → other-branch      (fails, `sliceGap`)
  *
  * The live artifact decides when it can be read; only when it is unresolved or gone does a stored
  * copy answer (the receipt's own, else the store's under its sha256), and only when its bytes re-hash.
@@ -103,13 +105,14 @@ import {
   retryRateLimited,
   vocabularyClasses,
 } from "eris/gates-contract";
-import { rebuildDiff, resolveArtifact, resolveTargetHead, targetRoot } from "./artifact";
+import { FINAL_GATES, rebuildDiff, recordedCommits, resolveArtifact, resolveTargetHead, targetRoot } from "./artifact";
+import { defaultTip } from "./contained";
 import { type BurdenRubric, burdenOf, type EvidenceKind, owedBy, owedWarning, unmet } from "./burden";
 import { assertValidListing, precondition, stop, unwrap } from "./failure";
 import { effectiveClass } from "./floor";
 import { frontendTouch } from "./frontend";
 import { DEPLOYED, FIRST_CONTACT, PARITY, shapeGap } from "./shape";
-import { commitBoundToHead, type Git, ok, originSlug, repoRoot, revParse, run } from "./git";
+import { commitBoundToHead, type Git, isAncestor, ok, originSlug, repoRoot, revParse, run } from "./git";
 import type { GateDefaults, GateReviews, PulledTree } from "./index";
 import { activeReplaces, anyDeclaredIngress, judgeImpact, undeclaredReplaces } from "./impact";
 import { BLEED_REDUCING, type DoorLadder, DOOR_SIGNOFF, doorRungs, RUNG_MEANS } from "./ladder";
@@ -123,6 +126,7 @@ export type GateStatus =
   | "blocking"
   | "unresolved"
   | "drift"
+  | "other-branch"
   | "pass"
   | "incomplete"
   | "skipped"
@@ -133,10 +137,10 @@ export type GateStatus =
   | "forbidden"
   | "absent";
 
-const FAILING: ReadonlySet<GateStatus> = new Set(["missing", "bad-digest", "blocking", "unresolved", "drift", "incomplete", "unauthorized-skip", "doctrine-stale", "review-stale", "forbidden"]);
+const FAILING: ReadonlySet<GateStatus> = new Set(["missing", "bad-digest", "blocking", "unresolved", "drift", "other-branch", "incomplete", "unauthorized-skip", "doctrine-stale", "review-stale", "forbidden"]);
 
 /** The gates that end a run: checking one also refuses an open blocking ask. */
-export const TERMINAL_GATES: ReadonlyArray<string> = ["final-gates"];
+export const TERMINAL_GATES: ReadonlyArray<string> = [FINAL_GATES];
 
 /** About 31 s across 8 reads: the store's observed read lag is seconds to about a minute. */
 export const EXPECT_RETRY_DELAYS_MS: ReadonlyArray<number> = [250, 500, 1000, 2000, 4000, 8000, 15000];
@@ -788,6 +792,61 @@ async function r0SignoffHeadGap(c: Checking, signoff: Latest): Promise<string | 
   return b.bound ? null : `stale-head (${b.why})`;
 }
 
+/**
+ * Whether a `final-gates` receipt was recorded on the branch being checked: every commit it names must be
+ * one of that branch's own, in `<base>..<head>`. An issue that ships as several pull requests has one
+ * latest receipt, so the next slice would otherwise read green on the previous slice's.
+ *
+ * `head` is `--head-sha`, else the checkout's HEAD; the base is `--base`, else origin's default branch. A
+ * commit on another pushed branch this one is stacked on is that branch's, not this one's. A head already
+ * on the default branch is no slice, so it is `same`. `unchecked` keeps the pass and says why: nothing
+ * here ties the receipt or the directory to a branch.
+ */
+async function sliceGap(input: Pick<CheckInput, "g" | "cwd" | "head">, r: GateReceipt): Promise<{ readonly kind: "same" } | { readonly kind: "other" | "unchecked"; readonly why: string }> {
+  const { g } = input;
+  const explicit = input.head?.headSha;
+  const named = recordedCommits(r);
+  if (named.length === 0) return { kind: "unchecked", why: "the receipt names no commit; record it again to bind it" };
+  const top = input.head?.repo === undefined ? await repoRoot(g, input.cwd) : await targetRoot(g, input.cwd, input.head.repo);
+  if (top === null) return { kind: "unchecked", why: input.head?.repo === undefined ? "this directory is not a git checkout" : `no checkout of ${input.head.repo} here or in ~/.eris/clones.json` };
+  const slug = input.head?.repo ?? (await originSlug(g, top));
+  if (slug === null) return { kind: "unchecked", why: "this checkout has no hosted origin" };
+  const head = await revParse(g, explicit ?? "HEAD", top);
+  if (head === null) return { kind: "other", why: `${explicit ?? "HEAD"} names no commit in this checkout of ${slug}` };
+  const main = await defaultTip(g, top);
+  if (main !== null && (await isAncestor(g, top, head, main))) return { kind: "same" };
+  const base = (input.head?.base === undefined ? null : await revParse(g, input.head.base, top)) ?? main;
+  const elsewhere: string[] = [];
+  for (const { repo, commit } of named) {
+    const at = `recorded at ${commit.slice(0, 12)}`;
+    if (repo.toLowerCase() !== slug.toLowerCase()) {
+      if (explicit !== undefined) return { kind: "other", why: `${at} in ${repo}, not ${slug}` };
+      elsewhere.push(repo);
+      continue;
+    }
+    if (commit.toLowerCase() === head) continue;
+    if (!(await isAncestor(g, top, commit, head))) return { kind: "other", why: `${at}, which is not in the history of ${head.slice(0, 12)}` };
+    if (base !== null && (await isAncestor(g, top, commit, base))) return { kind: "other", why: `${at}, which is already on the base` };
+    const parent = await stackedOn(g, top, commit, head, base);
+    if (parent !== null) return { kind: "other", why: `${at}, a commit of ${parent}, which this branch is stacked on` };
+  }
+  return elsewhere.length > 0 ? { kind: "unchecked", why: `it was recorded in ${elsewhere[0]}, and this is a checkout of ${slug}` } : { kind: "same" };
+}
+
+/** A pushed branch, not the checked-out one, that `head` is stacked on and that holds `commit`; null when there is none. */
+async function stackedOn(g: Git, top: string, commit: string, head: string, base: string | null): Promise<string | null> {
+  const refs = await run(g, top, ["for-each-ref", "--format=%(objectname) %(refname:lstrip=3)", `--contains=${commit}`, `--merged=${head}`, ...(base !== null ? [`--no-merged=${base}`] : []), "refs/remotes/origin"]);
+  if (!ok(refs)) return null;
+  const branch = await run(g, top, ["symbolic-ref", "--quiet", "--short", "HEAD"]);
+  const own = ok(branch) ? branch.stdout.toString("utf8").trim() : "";
+  for (const line of refs.stdout.toString("utf8").split("\n")) {
+    const at = line.indexOf(" ");
+    const name = line.slice(at + 1);
+    if (at > 0 && line.slice(0, at) !== head && name !== "HEAD" && name !== own) return name;
+  }
+  return null;
+}
+
 /** The issue's listing, re-read on `delays` until it holds every `expect` id, or `gate-receipt-unseen`. */
 export async function readListing(input: Pick<CheckInput, "ep" | "issue" | "expect" | "expectDelaysMs" | "sleep" | "readRetry">): Promise<ReceiptListingRead> {
   const delays = input.expectDelaysMs ?? EXPECT_RETRY_DELAYS_MS;
@@ -863,6 +922,8 @@ const CHECK_FIX =
   "missing: run the gate, then 'eris gate record <gate> --issue <KEY> --verdict <v> --artifact <path>'.\n" +
   "blocking: resolve the findings, re-run the gate and record its new verdict.\n" +
   "drift: the artifact changed after it passed; re-run the gate on it and record again.\n" +
+  "other-branch: the receipt was recorded for another branch of this issue, or before this one was rebased. Run the final gates on\n" +
+  "  this branch and record final-gates again, or run check from the branch it was recorded on (--head-sha <sha> names its head).\n" +
   "unresolved: run check from a checkout of the artifact's or review target's repo (or list that clone in ~/.eris/clones.json),\n" +
   "  pass --head-sha and --diff-sha256 for review-report targets, or commit the artifact on the issue's branch;\n" +
   "  a receipt with no verifying stored copy can only be recorded again.\n" +
@@ -1006,7 +1067,7 @@ export async function checkGates(input: CheckInput): Promise<void> {
   }
   const active = activePosture(doctrine);
   const posture = input.applyModes === true ? active : undefined;
-  const finalChecked = input.gates.includes("final-gates");
+  const finalChecked = input.gates.includes(FINAL_GATES);
 
   const issueList = (c.input.issueReceipts ?? []).filter((r) => r.issue === input.issue);
   const parityOwed = activeReplaces(issueList, c.input.receiptAt ?? new Map(), { issue: input.issue }).size > 0;
@@ -1024,7 +1085,7 @@ export async function checkGates(input: CheckInput): Promise<void> {
   const idCol = (id: string | undefined): string => (input.ids === true ? `\t${id ?? "-"}` : "");
   for (const gate of input.gates) {
     const mode = gateMode(posture?.policy, gate);
-    if (mode === "once-at-end" && gate !== "final-gates" && !finalChecked) {
+    if (mode === "once-at-end" && gate !== FINAL_GATES && !finalChecked) {
       input.out(`${gate}\tdeferred\t-${idCol(undefined)}`);
       continue;
     }
@@ -1087,6 +1148,11 @@ export async function checkGates(input: CheckInput): Promise<void> {
       }
     }
     const r = l?.receipt;
+    if (gate === FINAL_GATES && s.status === "pass" && r !== undefined) {
+      const slice = await sliceGap(input, r);
+      if (slice.kind === "other") s = { status: "other-branch", why: slice.why };
+      else if (slice.kind === "unchecked") input.warn(`WARN ${gate}: which branch it was recorded for is not checked: ${slice.why}`);
+    }
     input.out(`${gate}\t${s.status}\t${r?.verdict ?? "-"}${idCol(l?.id)}`);
     if (s.why !== undefined) input.warn(`WARN ${gate}: ${s.status}: ${s.why}`);
     if (FAILING.has(s.status)) failing.push(`${gate} (${s.status})`);

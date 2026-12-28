@@ -187,6 +187,8 @@ const artifactFile = () => {
 };
 
 const posts = () => seen.filter((s) => s.method === "POST" && s.path === "/v1/gates/receipts").map((s) => JSON.parse(s.body) as { comment_id: string; receipt: Record<string, unknown>; prose: string });
+/** A final-gates receipt's text evidence bar the `recorded-at:` line naming whatever commit the suite runs at. */
+const declared = (evidence: unknown) => (evidence as { content: string }[]).map((e) => e.content).filter((c) => !c.startsWith("recorded-at: "));
 
 const report: GateReviewReport = {
   schema: "review-report@1",
@@ -1534,7 +1536,7 @@ describe("a build that computes the change's impact", () => {
     expect(undeclared.out).toContain("@impact\tundeclared\tU0\n");
 
     expect((await record("final-gates", adds, "--impact", "U0")).code).toBe(0);
-    expect(posts()[0]!.receipt.evidence).toEqual([expect.objectContaining({ kind: "text", content: `ingress: ${DOOR}` })]);
+    expect(declared(posts()[0]!.receipt.evidence)).toEqual([`ingress: ${DOOR}`]);
     const before = await check("final-gates", adds);
     expect(before.code).toBe(0);
     expect(before.out).toContain("first-contact\tdeferred\t-\n@impact\tpass\tU0\n");
@@ -1564,7 +1566,7 @@ describe("a build that computes the change's impact", () => {
       const rec = await record("final-gates", adds, "--impact", "U0", "--evidence", line);
       expect(rec.code, label).toBe(0);
       // Already declared via normalized evidenceLines, so ingressEvidence suppresses duplicate attachment.
-      expect(posts()[0]!.receipt.evidence, label).toEqual([expect.objectContaining({ kind: "text", content: line })]);
+      expect(declared(posts()[0]!.receipt.evidence), label).toEqual([line]);
 
       const before = await check("final-gates", adds);
       expect(before.code, label).toBe(0);

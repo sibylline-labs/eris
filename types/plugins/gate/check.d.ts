@@ -16,6 +16,8 @@
  *   PASS/AMENDED, artifact not found anywhere    → unresolved        (fails)
  *   PASS/AMENDED, artifact re-hashed differently → drift             (fails)
  *   PASS/AMENDED, same sha256                    → pass
+ *   a `final-gates` pass recorded at a commit that is not the checked branch's own
+ *                                                → other-branch      (fails, `sliceGap`)
  *
  * The live artifact decides when it can be read; only when it is unresolved or gone does a stored
  * copy answer (the receipt's own, else the store's under its sha256), and only when its bytes re-hash.
@@ -45,7 +47,7 @@ import type { GateDefaults, GateReviews, PulledTree } from "./index";
 import { type DoorLadder } from "./ladder";
 import { type SurfaceBar } from "./remediate";
 import type { Crossed } from "./surfaces";
-export type GateStatus = "missing" | "bad-digest" | "blocking" | "unresolved" | "drift" | "pass" | "incomplete" | "skipped" | "unauthorized-skip" | "doctrine-stale" | "review-stale" | "deferred" | "forbidden" | "absent";
+export type GateStatus = "missing" | "bad-digest" | "blocking" | "unresolved" | "drift" | "other-branch" | "pass" | "incomplete" | "skipped" | "unauthorized-skip" | "doctrine-stale" | "review-stale" | "deferred" | "forbidden" | "absent";
 /** The gates that end a run: checking one also refuses an open blocking ask. */
 export declare const TERMINAL_GATES: ReadonlyArray<string>;
 /** About 31 s across 8 reads: the store's observed read lag is seconds to about a minute. */
