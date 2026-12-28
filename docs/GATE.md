@@ -47,9 +47,9 @@ file, and appends one `gate-receipt@v2` record. stdout is the new comment's id, 
   secret scan matches; a `WARN` names why. A `final-gates.diff` too large to carry, or withheld by the
   secret scan, is bound to git instead: the receipt carries a `diff-rebuild: repo=… base=… head=…`
   evidence line (no diff bytes) and `check` re-derives the diff from it.
-- A `final-gates` receipt over a file also carries `recorded-at: repo=… head=…`, the checkout's HEAD when it
-  was recorded: a file names no commit, and `check` needs one to tell
-  [which branch](#one-issue-several-pull-requests) the final gates ran on.
+- A `final-gates` receipt over a file also carries `recorded-at: repo=… head=… branch=…`: the checkout's HEAD
+  and branch when it was recorded (the name it is pushed under, when that differs). A file names neither, and
+  `check` needs both to tell [which branch](#one-issue-several-pull-requests) the final gates ran on.
 - Evidence: `--evidence <text>` (repeatable), `--log`, `--test-run`, `--e2e` (text files up to 16 KiB,
   carried inline with their sha256), `--review-report <file>` (a `review-report@1` file: YAML
   frontmatter with no `verdict` key plus prose body, strictly validated before anything is sent,
@@ -219,7 +219,7 @@ rebuild `--expect` from the fourth column of non-`@`, non-`burden` rows without 
 | `review-stale` | a review report's skill or vocabulary moved on `main` (or could not be verified) and the receipt carries neither a matching direct-root v3 `door:signoff` stamp (`door=review-stale:<gate>`) nor (when Mandate is inactive and pre-cutover) a human grant; a vocabulary edit on `HEAD` that is strictly monotone-tighter than `main` is judged against `HEAD` | no |
 | `unresolved` | the artifact's repo has no checkout here, in `~/.eris/clones.json` or the harness clone and no stored copy verifies, or a review report's target head/diff cannot be resolved from a local checkout or explicit `--head-sha` / `--diff-sha256` | no |
 | `drift` | the artifact or review-report target changed after it passed | no |
-| `other-branch` | a `final-gates` receipt passes, but it was recorded for another branch: a commit it names is not one of the checked branch's own ([Slices](#one-issue-several-pull-requests)) | no |
+| `other-branch` | a `final-gates` receipt passes, but it was recorded on another branch, or at a commit that is not the checked branch's own ([Slices](#one-issue-several-pull-requests)) | no |
 | `unauthorized-skip` | SKIPPED with no grant, a v3 `SKIPPED` whose `mandate.scope` does not match `gate:skip` for `(gate, issue)`, or an unstamped one created at or after the org's [prose cutover](#cutover-off-prose-skip-authority) | no |
 | `doctrine-stale` | a doctrine or `repo:no-eris-yaml` skip the posture or repo no longer bears out | no |
 | `forbidden` | a profile's forbidden gate that has a receipt | no |
@@ -228,21 +228,25 @@ rebuild `--expect` from the fourth column of non-`@`, non-`burden` rows without 
 
 `check` reads a gate's latest receipt on the issue, whichever pull request it was recorded for. For
 `final-gates` that would let the next slice read green on the last slice's proof, so a passing receipt must
-also be the checked branch's own: each commit it names (its committed artifact's, its `recorded-at:` or
-`diff-rebuild:` line's) must be in the head's history and not on the base. Otherwise the row reads
-`other-branch` and fails.
+also be the checked branch's own. Otherwise the row reads `other-branch` and fails.
 
-- The head is `--head-sha`, else the checkout's `HEAD`. The base is `--base`, else origin's default branch.
-  `gate ci` takes both from the event.
-- Commits added after the receipt do not change the answer, and neither does the merge: a head that is on the
-  default branch is no slice, so `check` on `main` reads as it always did.
-- For a branch stacked on another, a commit the parent's pushed branch holds is the parent's. When that branch
-  has moved on or is not fetched here, pass `--base origin/<parent>`.
-- Only the latest receipt is read. When two slices are open at once, recording one makes the other read
-  `other-branch` until its own final gates are recorded again. So does a rebase after recording.
-- The row passes with a `WARN` when nothing ties the receipt to a branch: it names no commit (recorded before
-  receipts carried `recorded-at:`), it names another repo and no `--head-sha` was given, or the check does not
-  run in a checkout with a hosted `origin`.
+- **The branch** the receipt names (`recorded-at:`, or its committed artifact's) must be the one checked: the
+  event's head ref under `gate ci`, else the checked-out branch, else, for a detached or `--head-sha` head, a
+  branch whose tip it is.
+- **Each commit** it names must be in the head's history and not already on the base (`--base`, or origin's
+  default branch), so a branch name used again does not pass on its earlier work.
+- Commits added after the receipt do not change the answer, and neither does the merge: a head on the default
+  branch is no slice, so `check` on `main` reads as it always did.
+
+Record `final-gates` again after a rebase, after renaming the branch, or when the first receipt was recorded
+before the work was committed. Only the latest receipt is read, so while two slices are open, recording one
+makes the other read `other-branch` until its own is recorded again. A SKIPPED `final-gates` is not held to a
+branch: it covers the issue.
+
+The row passes with a `WARN` when the question cannot be answered: the receipt names no commit or no branch
+(recorded before receipts carried `recorded-at:`), no branch here is known to be the one checked (a merge
+checkout), the commit is missing from a shallow clone, the receipt names another repo and no `--head-sha` was
+given, or the check does not run in a checkout with a hosted `origin`.
 
 ### Evidence shapes
 

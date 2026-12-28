@@ -643,12 +643,9 @@ describe("GateDefaults seams", () => {
     expect(chk.out).toContain("final-gates\tpass\tPASS\n");
   });
 
-  // admits: integration: an issue that ships as several pull requests read the newest slice's final-gates PASS for whichever branch was checked, so an unproven slice exited 0; seen on the row and exit through record, check and git's real ancestry.
-  it("fails --profile on a final-gates receipt recorded for another slice's branch, and leaves a single pull request alone", async () => {
-    const repo = join(sandbox, "slices");
-    mkdirSync(repo, { recursive: true });
-    git(repo, ["init", "-q", "-b", "main"]);
-    git(repo, ["remote", "add", "origin", "https://github.com/acme/widgets.git"]);
+  describe("a final-gates receipt and the branch it was recorded on", () => {
+    let repo: string;
+    let n = 0;
     const commit = (file: string) => {
       writeFileSync(join(repo, file), `${file}\n`);
       git(repo, ["add", file]);
@@ -656,66 +653,117 @@ describe("GateDefaults seams", () => {
       return git(repo, ["rev-parse", "HEAD"]);
     };
     const push = (branch: string) => git(repo, ["update-ref", `refs/remotes/origin/${branch}`, "HEAD"]);
-    commit("base.txt");
-    push("main");
-    const profiles = join(sandbox, "slices-profiles.yaml");
-    writeFileSync(profiles, "ship: [final-gates]\n");
-    mkdirSync(join(repo, ".git", "eris"), { recursive: true });
-    const note = join(repo, ".git", "eris", "final-gates.diff");
-    writeFileSync(note, "the slice's diff\n");
-    const record = () => runGate(["record", "final-gates", "--issue", ISSUE, "--verdict", "PASS", "--artifact", note, "--impact", "U0"], {}, { cwd: repo });
-    const check = async (...extra: string[]) => {
-      const r = await runGate(["check", "--issue", ISSUE, "--profile", "ship", "--profiles", profiles, ...extra], {}, { cwd: repo });
-      return { code: r.code, row: r.out.split("\n")[0] };
+    const start = (branch: string) => git(repo, ["checkout", "-q", "--no-track", "-b", branch]);
+    const record = async (cwd = repo) => {
+      const r = await runGate(["record", "final-gates", "--issue", ISSUE, "--verdict", "PASS", "--artifact", join(repo, ".git", "eris", "final-gates.diff"), "--impact", "U0"], {}, { cwd });
+      expect(r.code).toBe(0);
     };
-    const pass = { code: 0, row: "final-gates\tpass\tPASS" };
-    const other = { code: 3, row: "final-gates\tother-branch\tPASS" };
+    /** The final-gates row, the exit, and whether a WARN says the branch went unchecked. */
+    const check = async (...extra: string[]) => {
+      const r = await runGate(["check", "--issue", ISSUE, "--profile", "ship", "--profiles", join(sandbox, "ship.yaml"), ...extra], {}, { cwd: repo });
+      return [r.out.split("\n")[0]!.split("\t")[1], r.code, ...(r.err.includes("which branch it was recorded for is not checked") ? ["warned"] : [])].join(" ");
+    };
+    const squash = (branch: string) => {
+      git(repo, ["checkout", "-q", "main"]);
+      git(repo, ["merge", "-q", "--squash", branch]);
+      git(repo, ["commit", "-qm", `squash ${branch}`]);
+      push("main");
+    };
 
-    git(repo, ["checkout", "-qb", "one"]);
-    const one = commit("one.txt");
-    push("one");
-    expect((await record()).code).toBe(0);
-    expect(await check()).toEqual(pass);
-    const later = commit("one-later.txt");
-    expect(await check()).toEqual(pass);
+    beforeEach(async () => {
+      repo = join(sandbox, `slices-${n++}`);
+      mkdirSync(join(repo, ".git"), { recursive: true });
+      git(repo, ["init", "-q", "-b", "main"]);
+      git(repo, ["remote", "add", "origin", "https://github.com/acme/widgets.git"]);
+      mkdirSync(join(repo, ".git", "eris"), { recursive: true });
+      writeFileSync(join(repo, ".git", "eris", "final-gates.diff"), "the slice's diff\n");
+      writeFileSync(join(sandbox, "ship.yaml"), "ship: [final-gates]\n");
+      commit("base.txt");
+      push("main");
+      start("one");
+      commit("one.txt");
+      push("one");
+      await record();
+    });
 
-    // A slice stacked on the first carries the recorded commit, but it is the first branch's.
-    push("one");
-    git(repo, ["checkout", "-qb", "stacked"]);
-    commit("stacked.txt");
-    expect(await check()).toEqual(other);
-    expect(await check("--base", "refs/remotes/origin/one")).toEqual(other);
+    // admits: integration: an issue that ships as several pull requests read the newest slice's PASS for whichever branch was checked, so an unproven slice exited 0; seen on the row and exit through record, check and real git.
+    it("fails the next slice, stacked or not, before and after the first one merges", async () => {
+      expect(await check()).toBe("pass 0");
+      const first = git(repo, ["rev-parse", "HEAD"]);
+      start("two");
+      const two = commit("two.txt");
+      push("two");
+      expect(await check()).toBe("other-branch 3");
+      expect(await check("--base", "HEAD")).toBe("other-branch 3");
+      // From the parent's checkout, --head-sha names the child.
+      git(repo, ["checkout", "-q", "one"]);
+      expect(await check("--head-sha", two)).toBe("other-branch 3");
+      expect(await check("--head-sha", "0".repeat(40))).toBe("other-branch 3");
+      // Squash-merged and deleted: nothing but the recorded name still says the commit was the parent's.
+      squash("one");
+      git(repo, ["branch", "-qD", "one"]);
+      git(repo, ["update-ref", "-d", "refs/remotes/origin/one"]);
+      git(repo, ["checkout", "-q", "two"]);
+      expect(await check("--base", "origin/main")).toBe("other-branch 3");
+      await record();
+      expect(await check()).toBe("pass 0");
+      // Another repo's receipt answers for no head in this one.
+      git(repo, ["remote", "set-url", "origin", "https://github.com/acme/gadgets.git"]);
+      expect(await check()).toBe("pass 0 warned");
+      expect(await check("--head-sha", two)).toBe("other-branch 3");
+      expect(first).not.toBe(two);
+    });
 
-    // Squash-merged: main and the merged branch still answer for the one pull request; the next slice does not.
-    git(repo, ["checkout", "-q", "main"]);
-    git(repo, ["merge", "-q", "--squash", "one"]);
-    git(repo, ["commit", "-qm", "squash one"]);
-    push("main");
-    expect(await check()).toEqual(pass);
-    git(repo, ["checkout", "-qb", "two"]);
-    const two = commit("two.txt");
-    expect(await check()).toEqual(other);
-    expect(await check("--base", "HEAD")).toEqual(other);
-    expect(await check("--head-sha", later)).toEqual(pass);
-    expect(await check("--head-sha", "0".repeat(40))).toEqual(other);
+    // admits: integration: the slice rule must cost a single pull request nothing: later commits, main after the merge, a detached or renamed checkout, a second ref on its commit.
+    it("leaves a single pull request's receipt alone", async () => {
+      push("staging");
+      const later = commit("later.txt");
+      expect(await check()).toBe("pass 0");
+      expect(await check("--head-sha", later)).toBe("pass 0");
+      git(repo, ["checkout", "-q", "--detach"]);
+      expect(await check()).toBe("pass 0");
+      git(repo, ["checkout", "-q", "--detach", "main"]);
+      git(repo, ["merge", "-q", "--no-ff", "--no-edit", "one"]);
+      expect(await check()).toBe("pass 0 warned");
+      // A local name that tracks the pull request's branch, with a commit not pushed yet.
+      git(repo, ["checkout", "-q", "-b", "wt", "refs/remotes/origin/one"]);
+      git(repo, ["config", "branch.wt.remote", "origin"]);
+      git(repo, ["config", "branch.wt.merge", "refs/heads/one"]);
+      git(repo, ["config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"]);
+      commit("unpushed.txt");
+      expect(await check()).toBe("pass 0 warned");
+      push("wt");
+      expect(await check()).toBe("other-branch 3");
+      squash("one");
+      expect(await check()).toBe("pass 0");
+    });
 
-    // Merged with a merge commit, the recorded commit is in the next slice's history, through main.
-    git(repo, ["checkout", "-q", "main"]);
-    git(repo, ["merge", "-q", "--no-edit", "one"]);
-    push("main");
-    git(repo, ["checkout", "-qb", "three"]);
-    commit("three.txt");
-    expect(git(repo, ["merge-base", one, "HEAD"])).toBe(one);
-    expect(await check()).toEqual(other);
-
-    git(repo, ["checkout", "-q", "two"]);
-    expect((await record()).code).toBe(0);
-    expect(await check()).toEqual(pass);
-    // A receipt over a committed artifact names its commit itself.
-    store[ISSUE]!.at(-1)!.payload.evidence = [];
-    store[ISSUE]!.at(-1)!.payload.artifact = { _tag: "git", repo: "acme/widgets", ref: "one", commit: one, path: "one.txt", sha256: sha256Hex("one.txt\n") };
-    expect(await check()).toEqual(other);
-    expect(two).not.toBe(one);
+    // admits: integration: a branch name used again, or an older receipt that names no branch, must still be held to the commit: one already merged, or in no history here, is another change's.
+    it("holds the commit as well as the name, and warns when a receipt names neither", async () => {
+      const one = git(repo, ["rev-parse", "HEAD"]);
+      const stale = git(repo, ["rev-parse", "main"]);
+      git(repo, ["checkout", "-q", "main"]);
+      git(repo, ["merge", "-q", "--no-ff", "--no-edit", "one"]);
+      push("main");
+      git(repo, ["checkout", "-q", "-B", "one", "main"]);
+      commit("reused.txt");
+      expect(await check()).toBe("other-branch 3");
+      expect(await check("--base", stale)).toBe("other-branch 3");
+      git(repo, ["checkout", "-q", "-B", "one", stale]);
+      commit("rebased.txt");
+      expect(await check()).toBe("other-branch 3");
+      const payload = store[ISSUE]!.at(-1)!.payload;
+      const text = (content: string) => [{ kind: "text", content, sha256: sha256Hex(content) }];
+      payload.evidence = text(`diff-rebuild: repo=acme/widgets base=${stale} head=${one}`);
+      expect(await check()).toBe("other-branch 3");
+      payload.evidence = text(`see the old line\nrecorded-at: repo=acme/widgets head=${one} branch=zzz`);
+      expect(await check()).toBe("pass 0 warned");
+      payload.artifact = { _tag: "git", repo: "acme/widgets", ref: "zzz", commit: git(repo, ["rev-parse", "HEAD"]), path: "one.txt", sha256: sha256Hex("rebased.txt\n") };
+      payload.artifact = { ...(payload.artifact as object), path: "rebased.txt" };
+      expect(await check()).toBe("pass 0");
+      commit("more.txt");
+      expect(await check()).toBe("other-branch 3");
+    });
   });
 
   // admits: boundary-io: a final-gates.diff the secret scan withholds must still record diff-rebuild: evidence (repo and two shas, no diff bytes), or check on another machine reports drift; red if the line is missing or the token reaches the receipt.

@@ -16,7 +16,7 @@
  *   PASS/AMENDED, artifact not found anywhere    → unresolved        (fails)
  *   PASS/AMENDED, artifact re-hashed differently → drift             (fails)
  *   PASS/AMENDED, same sha256                    → pass
- *   a `final-gates` pass recorded at a commit that is not the checked branch's own
+ *   a `final-gates` pass recorded on another branch, or at a commit not the checked branch's own
  *                                                → other-branch      (fails, `sliceGap`)
  *
  * The live artifact decides when it can be read; only when it is unresolved or gone does a stored
@@ -103,6 +103,8 @@ export interface CheckInput {
         readonly headSource?: ReviewHeadSource | undefined;
         readonly diffSha256?: string | undefined;
         readonly base?: string | undefined;
+        /** The branch `headSha` is the head of, when a trusted event names it (`gate ci`). */
+        readonly branch?: string | undefined;
     } | undefined;
     /** The issue's decoded receipts, which `knownActors` reads per gate; `checkGates` populates this from its listing. */
     readonly issueReceipts?: ReadonlyArray<GateReceipt> | undefined;

@@ -38,13 +38,25 @@ export declare function rebuildEvidence(g: Git, cwd: string, path: string, sha25
 export declare function rebuildDiff(g: Git, cwd: string, evidence: ReadonlyArray<string>, sha256: string): Promise<Uint8Array | null>;
 /** The gate a slice's last proof is recorded under. */
 export declare const FINAL_GATES = "final-gates";
-/** record's `recorded-at:` line for a `file` artifact: `cwd`'s repo and HEAD; null outside a checkout with a hosted `origin`. */
+/** The branch checked out in `top`, and the `origin` branch it tracks; undefined where it has none. */
+export declare function checkedOutBranch(g: Git, top: string): Promise<{
+    readonly local?: string | undefined;
+    readonly upstream?: string | undefined;
+}>;
+/**
+ * record's `recorded-at:` evidence for a `file` artifact: `cwd`'s repo, HEAD and branch; null outside a
+ * checkout with a hosted `origin`. A branch pushed under another name is recorded by that name, which is
+ * the pull request's.
+ */
 export declare function recordedAtEvidence(g: Git, cwd: string): Promise<string | null>;
-/** Every commit a receipt says it was recorded at: its `git` artifact's, and each `recorded-at:` and `diff-rebuild:` line's. */
-export declare function recordedCommits(r: GateReceipt): ReadonlyArray<{
+/** Where a receipt says it was recorded. */
+export interface RecordedAt {
     readonly repo: string;
     readonly commit: string;
-}>;
+    readonly branch?: string | undefined;
+}
+/** Every commit a receipt names: its `git` artifact's, and its `recorded-at:` and `diff-rebuild:` evidence. A line quoted inside other text is not one. */
+export declare function recordedCommits(r: GateReceipt): ReadonlyArray<RecordedAt>;
 export type Resolved = {
     readonly kind: "bytes";
     readonly bytes: Uint8Array;

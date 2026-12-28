@@ -178,27 +178,57 @@ export async function rebuildDiff(g: Git, cwd: string, evidence: ReadonlyArray<s
 /** The gate a slice's last proof is recorded under. */
 export const FINAL_GATES = "final-gates";
 
-/** The evidence line that says which commit a `final-gates` receipt over a file was recorded at. */
-const RECORDED_AT_LINE = /^recorded-at: repo=(\S+) head=([0-9a-f]{40})$/;
+/** The evidence item that says which commit, on which branch, a `final-gates` receipt over a file was recorded at. */
+const RECORDED_AT_LINE = /^recorded-at: repo=(\S+) head=([0-9a-f]{40})(?: branch=(\S+))?$/;
 
-/** record's `recorded-at:` line for a `file` artifact: `cwd`'s repo and HEAD; null outside a checkout with a hosted `origin`. */
+/** The branch checked out in `top`, and the `origin` branch it tracks; undefined where it has none. */
+export async function checkedOutBranch(g: Git, top: string): Promise<{ readonly local?: string | undefined; readonly upstream?: string | undefined }> {
+  const name = async (args: readonly string[], prefix: string): Promise<string | undefined> => {
+    const r = await run(g, top, args);
+    const full = ok(r) ? r.stdout.toString("utf8").trim() : "";
+    return full.startsWith(prefix) ? full.slice(prefix.length) : undefined;
+  };
+  const local = await name(["symbolic-ref", "--quiet", "HEAD"], "refs/heads/");
+  if (local === undefined) return {};
+  return { local, upstream: await name(["rev-parse", "--symbolic-full-name", "@{upstream}"], "refs/remotes/origin/") };
+}
+
+/**
+ * record's `recorded-at:` evidence for a `file` artifact: `cwd`'s repo, HEAD and branch; null outside a
+ * checkout with a hosted `origin`. A branch pushed under another name is recorded by that name, which is
+ * the pull request's.
+ */
 export async function recordedAtEvidence(g: Git, cwd: string): Promise<string | null> {
   const root = await repoRoot(g, cwd);
   const slug = root === null ? null : await originSlug(g, root);
   const head = root === null ? null : await revParse(g, "HEAD", root);
-  return slug === null || head === null ? null : `recorded-at: repo=${slug} head=${head}`;
+  if (root === null || slug === null || head === null) return null;
+  const { local, upstream } = await checkedOutBranch(g, root);
+  const pushed = upstream !== undefined && (await revParse(g, `refs/remotes/origin/${upstream}`, root)) === head;
+  const branch = pushed ? upstream : local;
+  return `recorded-at: repo=${slug} head=${head}${branch !== undefined ? ` branch=${branch}` : ""}`;
 }
 
-/** Every commit a receipt says it was recorded at: its `git` artifact's, and each `recorded-at:` and `diff-rebuild:` line's. */
-export function recordedCommits(r: GateReceipt): ReadonlyArray<{ readonly repo: string; readonly commit: string }> {
-  const own = r.artifact._tag === "git" && r.artifact.commit !== undefined ? [{ repo: r.artifact.repo, commit: r.artifact.commit }] : [];
-  const named = r.evidence.flatMap((e) => (e.kind === "text" ? e.content.split("\n") : [])).flatMap((line) => {
-    const at = RECORDED_AT_LINE.exec(line);
-    if (at !== null) return [{ repo: at[1]!, commit: at[2]! }];
-    const rebuilt = REBUILD_LINE.exec(line);
+/** Where a receipt says it was recorded. */
+export interface RecordedAt {
+  readonly repo: string;
+  readonly commit: string;
+  readonly branch?: string | undefined;
+}
+
+/** Every commit a receipt names: its `git` artifact's, and its `recorded-at:` and `diff-rebuild:` evidence. A line quoted inside other text is not one. */
+export function recordedCommits(r: GateReceipt): ReadonlyArray<RecordedAt> {
+  const a = r.artifact;
+  const own: RecordedAt[] = a._tag === "git" && a.commit !== undefined ? [{ repo: a.repo, commit: a.commit, branch: /^[0-9a-f]{40}$/i.test(a.ref) ? undefined : a.ref }] : [];
+  const named = r.evidence.flatMap((e): RecordedAt[] => {
+    if (e.kind !== "text") return [];
+    const at = RECORDED_AT_LINE.exec(e.content);
+    if (at !== null) return [{ repo: at[1]!, commit: at[2]!, branch: at[3] }];
+    const rebuilt = REBUILD_LINE.exec(e.content);
     return rebuilt !== null ? [{ repo: rebuilt[1]!, commit: rebuilt[3]! }] : [];
   });
-  return [...own, ...named];
+  // A too-large diff carries both lines: the one that names the branch answers for the commit.
+  return [...own, ...named].filter((x, _, all) => x.branch !== undefined || !all.some((y) => y.branch !== undefined && y.commit === x.commit));
 }
 
 export type Resolved = { readonly kind: "bytes"; readonly bytes: Uint8Array } | { readonly kind: "unresolved"; readonly why: string };

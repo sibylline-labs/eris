@@ -421,6 +421,23 @@ describe("eris gate ci: a ticketed PR", () => {
     expect(noLogin.err).toContain("GH_TOKEN in CI");
   });
 
+  // admits: integration: once a stack's parent is squash-merged and deleted, only the event's head ref tells the child from the branch whose final-gates it would pass on; seen on the profile leg.
+  it("fails the profile leg on a final-gates receipt recorded for another branch", async () => {
+    bundle = { ...BUNDLE, profiles: { ci: ["final-gates"] } };
+    const { d, head: recorded, base } = shop((x) => write(x, "src/other.ts", "y\n"));
+    write(d, "src/next.ts", "n\n");
+    git(d, "add", "-A");
+    git(d, "commit", "-qm", "next");
+    const head = git(d, "rev-parse", "HEAD");
+    const row = async (branch: string) => {
+      store = {};
+      put("ABC-1", { ...fileReceipt("final-gates", "ABC-1"), user_impact: "U0", evidence: [text(`recorded-at: repo=acme/shop head=${recorded} branch=${branch}`)] });
+      return (await gateCi(d, event(head, base, { ref: "alice/abc-1-child", repo: "acme/shop" }))).out.split("\n").find((l) => l.startsWith("final-gates\t"));
+    };
+    expect(await row("alice/abc-1-parent")).toBe("final-gates\tother-branch\tPASS");
+    expect(await row("alice/abc-1-child")).toBe("final-gates\tpass\tPASS");
+  });
+
   // admits: integration: a surface diff with no human sign-off must fail the unlock leg (never pass a one-way merge unsigned); observed at the leg row and the slug.
   it("fails the unlock leg on a surface diff with no door-signoff (gate-unlock-human)", async () => {
     settings = ci({ check_profile_in_ci: "off" });
