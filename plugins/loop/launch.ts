@@ -27,7 +27,7 @@ import type { GatesEndpoint } from "eris/gates-contract";
 import { missingBootstrap } from "../../src/cli/gateway";
 import { readLoopBody } from "./body";
 import { bindClaim, heldClaim, releaseClaim, type Reserved, reserveClaim, type RexCoords, RUNTIME } from "./claims";
-import { claudeOnPath, liveSessions, spawnClaude } from "./claude";
+import { claudeOnPath, liveSessions, spawnClaude, wakeSettings } from "./claude";
 import { childEnv, endpoint, type Run, runtimeEnv, treeOf } from "./deps";
 import { block, launchFailed, LoopFailure, stop, unwrap, usage } from "./failure";
 import { checkCwd, HAND_BACK_MAX, loopOf, normaliseCaller, normaliseContext, normaliseModel, normaliseReportTo, normaliseSlug, sessionName, sessionRoot } from "./names";
@@ -46,6 +46,7 @@ import {
 } from "./rex";
 import type { LoopRuntime, LoopRuntimeFlags } from "./runtime";
 import { normaliseStackOn, resolveStackOn, type StackOn } from "./stack";
+import { deriveLoopProfile } from "./profile";
 import { resolveTarget } from "./target";
 import { startIssue } from "./transitions";
 
@@ -201,7 +202,21 @@ export async function launchLoop(run: Run, input: LaunchInput): Promise<Launched
   try {
     const tree = await treeOf(run.defaults, run, { cwd, claimSha: reserved?.bundleSha, issue });
     const body = readLoopBody(tree, slug);
-    const header: ComposePromptInput = { slug, issue, body, context, yak, reportTo, caller, model, claimId, stackOn, ...(root !== cwd ? { repo: cwd, root } : {}) };
+    const derived = await deriveLoopProfile(run, { body, tree, issue, cwd, ep });
+    const header: ComposePromptInput = {
+      slug,
+      issue,
+      body,
+      context,
+      ...(derived !== null ? { profile: derived.line } : {}),
+      yak,
+      reportTo,
+      caller,
+      model,
+      claimId,
+      stackOn,
+      ...(root !== cwd ? { repo: cwd, root } : {}),
+    };
     const prompt = composePrompt(header, run.defaults.promptLines?.({ ...header, cwd }) ?? []);
     const env = run.defaults.launchEnv === undefined ? {} : unwrap(await run.defaults.launchEnv(run.ctx, { issue, slug, cwd, runtime }));
     const mergedEnv = { ...childEnv(run.env, run.scrub), ...env };
@@ -210,7 +225,7 @@ export async function launchLoop(run: Run, input: LaunchInput): Promise<Launched
     const windowLabel = `${slug}-${issue}`;
     if (rt === null && host !== null) {
       const id = randomUUID();
-      const argv = [claude!, "--session-id", id, "--name", name, "--model", model, prompt];
+      const argv = [claude!, "--session-id", id, "--name", name, "--model", model, ...wakeSettings(), prompt];
       const coords = await openRexWindow(run, {
         host,
         sessionLabel: rexSession,

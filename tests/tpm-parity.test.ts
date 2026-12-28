@@ -311,6 +311,50 @@ describe("parity: Socrates capture", () => {
     expect(socPairs(r)).toEqual([["A-20", "socrates-capture-silent"]]);
   });
 
+  // admits: algorithmic: pre-close-out nothing-to-capture matching settles fast captures while keeping already-matched, stale, and standalone launches loud.
+  it("settles a close-out launch with a recent unmatched nothing-to-capture only", () => {
+    const closeout = "## Close-out — org/repo#10 (TPM approve 2026-12-10) · profile tpm-merge\n| socrates | done | socrates-capture: launched · ses_123 |";
+    const r = capture([
+      cIssue("A-30", {
+        comments: [
+          ["2026-12-10T19:00:00Z", "nothing to capture: typo fix only."],
+          ["2026-12-10T19:01:19Z", closeout],
+        ],
+      }),
+      cIssue("A-31", {
+        comments: [
+          ["2026-12-10T19:00:00Z", "nothing to capture: rejected: owning_layer (owned-elsewhere) in src/core/foo.ts."],
+          ["2026-12-10T19:00:30Z", closeout],
+        ],
+      }),
+      cIssue("A-32", {
+        comments: [
+          ["2026-12-10T19:00:00Z", closeout],
+          ["2026-12-10T19:02:00Z", "nothing to capture: first PR settled."],
+          ["2026-12-10T19:05:00Z", closeout.replace("#10", "#11")],
+        ],
+      }),
+      cIssue("A-33", {
+        comments: [
+          ["2026-12-10T18:40:00Z", "nothing to capture: older than grace window."],
+          ["2026-12-10T19:00:00Z", closeout],
+        ],
+      }),
+      cIssue("A-34", {
+        comments: [
+          ["2026-12-10T19:00:00Z", "nothing to capture: prior run."],
+          ["2026-12-10T19:01:00Z", "| socrates | done | socrates-capture: launched · ses_manual |"],
+        ],
+      }),
+    ]);
+    expect(socPairs(r)).toEqual([
+      ["A-31", "socrates-capture-suspect"],
+      ["A-32", "socrates-capture-silent"],
+      ["A-33", "socrates-capture-silent"],
+      ["A-34", "socrates-capture-silent"],
+    ]);
+  });
+
   // admits: algorithmic: owned-elsewhere false-rejection detection, keeping a clean nothing-to-capture and a submitted receipt quiet.
   it("flags a suspect owned-elsewhere rejection", () => {
     const r = capture([

@@ -10,14 +10,16 @@
  *   socrates-capture-suspect        a nothing-to-capture citing owned-elsewhere alongside code/test/doc paths, and no PRD id
  *   socrates-capture-overfiled      a review Epic holding more than `OVERFILED_MAX` decision cards whose Source is one PR
  *   socrates-prd-unregistered       an enrolled project with an Approved PRD and no `PRD authored:` issue
- *   socrates-harmonize-owed         an open review Epic older than `harmonize_days`, or with >= `harmonize_min_children`
- *   socrates-epic-ready-to-resolve  an open review Epic with no open children
+ *   socrates-harmonize-owed         an open review Epic older than `harmonize_days`, with >= `harmonize_min_children`,
+ *                                   or with 0 open children while a Done child awaits a Socrates clarification answer
+ *   socrates-epic-ready-to-resolve  an open review Epic with no open children and no Done child awaiting a Socrates answer
  *   socrates-candidates-stuck       pending candidates whose oldest waits past `candidate_grace_minutes`
  *   socrates-graduation-pending     a project whose work is all done that still has open Epics or missing captures
  *
  * Invariants:
- *  - capture is judged on comments in order: a submitted candidate settles it, then the last
- *    nothing-to-capture at or after the last launch, then the launch's grace;
+ *  - capture is judged on comments in order: a submitted candidate settles it, then an unmatched
+ *    nothing-to-capture at or after the launch — or within `grace_minutes` before a `## Close-out`
+ *    comment carrying the launch — then the launch's grace;
  *  - an Epic is in scope when its project id or name matches a project in the snapshot, or always when
  *    the snapshot names no project.
  */
@@ -29,6 +31,7 @@ const NON_SHIPPING_LABELS = new Set(["epic", "harmonize", "load-bearing decision
 const REVIEW_LABELS = new Set([...NON_SHIPPING_LABELS].filter((l) => l !== "epic"));
 const SUBMITTED_RE = /\bcand_[0-9A-Z]{20,}\b|(?:already\s+)?submitted:\s*cand_/i;
 const LAUNCH_RE = /socrates-capture:\s*(?:launched|spawned)/i;
+const CLOSEOUT_RE = /^## Close-out\b/m;
 const NOTHING_RE = /\bnothing to capture\b/i;
 const OWNED_ELSEWHERE_RE = /\b(?:owning_layer|owned-elsewhere)\b/i;
 const CODE_TEST_DOC_RE = /(?:\b(?:tests?|src|docs)\/|\.test\.)/i;
@@ -38,6 +41,7 @@ const PRD_AUTHORED_PREFIX = "prd authored:";
 /** A review Epic may hold this many decision cards from one PR before it reads as over-filed. */
 export const OVERFILED_MAX = 2;
 const SKIPPED_ROW_RE = /\|\s*socrates\s*\|\s*(n\/a|held|fault|started)\s*\|\s*([^|\n]+)/i;
+const CARRIED_OVER_RE = /^\*\*Socrates\*\*\s*·\s*carried over, not applied\b/i;
 const ISSUE_KEY_RE = /\b[A-Z]{2,}-\d+\b/g;
 
 const labelsOf = (i: TpmIssue): Set<string> => new Set(i.labels.map(lower));
@@ -81,7 +85,8 @@ function capture(issues: readonly TpmIssue[], enrolled: ReadonlySet<string>, now
     if (cited.has(i.key)) continue;
     const comments = [...i.comments].sort((a, b) => ms(a.created_at) - ms(b.created_at));
     let launchAt: number | null = null;
-    let lastNothing: { at: number; body: string } | null = null;
+    let pendingNothing: { at: number; body: string } | null = null;
+    let lastSettlingNothing: { at: number; body: string } | null = null;
     let skipped: string | null = null;
     let submitted = false;
     for (const c of comments) {
@@ -89,14 +94,44 @@ function capture(issues: readonly TpmIssue[], enrolled: ReadonlySet<string>, now
         submitted = true;
         break;
       }
-      if (LAUNCH_RE.test(c.body)) launchAt = ms(c.created_at);
-      if (NOTHING_RE.test(c.body)) lastNothing = { at: ms(c.created_at), body: c.body };
+      const at = ms(c.created_at);
+      if (LAUNCH_RE.test(c.body)) {
+        // Post-merge close-out posts its `## Close-out` row after spawning capture and running later
+        // steps, so a fast session's unmatched `nothing to capture` can land just before it.
+        if (CLOSEOUT_RE.test(c.body) && pendingNothing !== null && at - pendingNothing.at <= grace) {
+          launchAt = null;
+          lastSettlingNothing = pendingNothing;
+          pendingNothing = null;
+        } else {
+          launchAt = at;
+          pendingNothing = null;
+          lastSettlingNothing = null;
+        }
+      }
+      if (NOTHING_RE.test(c.body)) {
+        if (launchAt !== null) {
+          launchAt = null;
+          lastSettlingNothing = { at, body: c.body };
+          pendingNothing = null;
+        } else {
+          pendingNothing = { at, body: c.body };
+          lastSettlingNothing = { at, body: c.body };
+        }
+      }
       const row = SKIPPED_ROW_RE.exec(c.body);
       if (row !== null) skipped = `${(row[1] as string).trim()}: ${(row[2] as string).trim().slice(0, 120)}`;
     }
     if (submitted) continue;
-    if (lastNothing !== null && (launchAt === null || lastNothing.at >= launchAt)) {
-      if (OWNED_ELSEWHERE_RE.test(lastNothing.body) && CODE_TEST_DOC_RE.test(lastNothing.body) && !PRD_ID_RE.test(lastNothing.body)) {
+    if (launchAt !== null) {
+      if (nowMs - launchAt > grace) {
+        perIssue.push(
+          found("socrates-capture-silent", i.key, `socrates-capture launched ${new Date(launchAt).toISOString()} (${age(nowMs - launchAt)} ago) with no capture result comment`, `inspect the launched capture session or run socrates-capture for ${i.key}`, i.url),
+        );
+      }
+      continue;
+    }
+    if (lastSettlingNothing !== null) {
+      if (OWNED_ELSEWHERE_RE.test(lastSettlingNothing.body) && CODE_TEST_DOC_RE.test(lastSettlingNothing.body) && !PRD_ID_RE.test(lastSettlingNothing.body)) {
         perIssue.push(
           found(
             "socrates-capture-suspect",
@@ -105,14 +140,6 @@ function capture(issues: readonly TpmIssue[], enrolled: ReadonlySet<string>, now
             `spot-check ${i.key} PR decisions and re-run socrates-capture under updated owning_layer guidance if real decisions were dropped`,
             i.url,
           ),
-        );
-      }
-      continue;
-    }
-    if (launchAt !== null) {
-      if (nowMs - launchAt > grace) {
-        perIssue.push(
-          found("socrates-capture-silent", i.key, `socrates-capture launched ${new Date(launchAt).toISOString()} (${age(nowMs - launchAt)} ago) with no capture result comment`, `inspect the launched capture session or run socrates-capture for ${i.key}`, i.url),
         );
       }
       continue;
@@ -174,6 +201,17 @@ export function epicsInScope(soc: TpmSocrates, projects: readonly TpmProject[], 
 
 const epicMatches = (e: TpmReviewEpic, p: TpmProject): boolean => e.project_id === p.id || (e.project != null && (lower(e.project) === lower(p.name) || e.project === p.id));
 
+/** Completed children of `epicKey` whose latest chronological comment is an unanswered Socrates carry-over question. */
+function awaitingClarification(issues: readonly TpmIssue[], epicKey: string): TpmIssue[] {
+  const out: TpmIssue[] = [];
+  for (const i of issues) {
+    if (i.parent !== epicKey || i.state.type !== "completed" || i.comments.length === 0) continue;
+    const last = [...i.comments].sort((a, b) => ms(a.created_at) - ms(b.created_at))[i.comments.length - 1]!;
+    if (CARRIED_OVER_RE.test(last.body.trim())) out.push(i);
+  }
+  return out.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+}
+
 export function socratesChecks(input: { readonly socrates: TpmSocrates; readonly projects: readonly TpmProject[]; readonly issues: readonly TpmIssue[] }, nowMs: number, t: TpmThresholds): CheckResult {
   const { socrates: soc, projects, issues } = input;
   const enrolled = new Set(soc.enrolled_project_ids);
@@ -204,6 +242,22 @@ export function socratesChecks(input: { readonly socrates: TpmSocrates; readonly
   const epicFindings = [];
   for (const e of epics) {
     if (e.open_children === 0) {
+      const awaiting = awaitingClarification(issues, e.issue);
+      if (awaiting.length > 0) {
+        const keys = awaiting.map((i) => i.key);
+        const more = keys.length > 5 ? ` (+${keys.length - 5} more)` : "";
+        const listed = `${keys.slice(0, 5).join(", ")}${more}`;
+        const noun = keys.length === 1 ? "1 Done child awaits" : `${keys.length} Done children await`;
+        epicFindings.push(
+          found(
+            "socrates-harmonize-owed",
+            e.issue,
+            `review Epic${e.project != null ? ` for ${e.project}` : ""}: ${noun} a Socrates clarification answer (${listed})`,
+            `answer the Socrates question on ${listed}, then close ${e.issue}`,
+          ),
+        );
+        continue;
+      }
       epicFindings.push(found("socrates-epic-ready-to-resolve", e.issue, `review Epic${e.project != null ? ` for ${e.project}` : ""} has 0 open children`, `resolve it: \`eris socrates resolve\` on ${e.issue}`));
       continue;
     }

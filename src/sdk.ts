@@ -26,7 +26,7 @@
  *     help renderers (`helpText`, `helpJson`, `resolveHelpPath`, `asksForHelp`)
  *     included;
  *   - the outbound secret scan's rules and string scan (`secretRules`,
- *     `scanStrings`, the vendored gitleaks set eris/outbound-scan owns), so a
+ *     `scanStrings`, the set eris/outbound-scan owns), so a
  *     distribution scans what it sends with the rules core sends under;
  *   - the runtime: subprocesses (the only way eris spawns), the bounded pool
  *     (`runPool`, and the `ERIS_BATCH_*` readers), the diagnostics, the
@@ -43,7 +43,8 @@
  *   - the gate plugin (`gatePlugin`, with `GateDefaults`: the door-class ladder file, the pulled
  *     tree, `reviews`, `resolveActor`, `burdenSurfaces`, `receiptLink`, and `subcommands` layered
  *     over the default overridable subcommands `monotone`, `schema`, and `linear-review`, plus
- *     lazy `gateHandler`, `surfaceHandler`, and `linearReviewHandler`) and the loop plugin
+ *     lazy `gateHandler`, `surfaceHandler`, `linearReviewHandler`, and `remediateHandler`, which launches
+ *     its round through the distribution's own `LaunchRound`) and the loop plugin
  *     (`loopPlugin`, with `LoopDefaults`), and the readers of the org's pulled, verified policy tree
  *     they take as defaults (`pulledTree`, `freshTree`, loaded on their first call), so a distribution
  *     composes the public gate, doctrine and loop verbs from here alone;
@@ -51,6 +52,10 @@
  *     (`LoopRuntime`, `LoopRuntimeEnv`, `LoopRuntimeSession`), the prompt-lines input
  *     (`ComposePromptInput`), `LoopFailure` (how a runtime refuses), and `launchLoopSession`, a
  *     launch without argv for a distribution verb that starts a loop itself (loaded on its first call);
+ *   - the mandate client (`mandateClient`, loaded on its first call): the adapter, its gateway and
+ *     `eris login` layers, the handle readers and the session resolver `eris mandate` runs on, so a
+ *     distribution verb that spends or mints a mandate keeps no client of its own
+ *     (docs/dev/PLUGINS.md#the-mandate-client);
  *   - `build()`, which compiles a distribution (src/build.ts), loaded on its
  *     first call so a plugin manifest importing this module stays light on the
  *     completion path.
@@ -65,7 +70,7 @@ import type { PullDeps } from "../plugins/doctrine/pull";
 import type { GateDefaults } from "../plugins/gate";
 import type { GateDeps } from "../plugins/gate/gate";
 import type { Recorded } from "../plugins/gate/record";
-import type { GateMonotoneInput, GateRecordReceiptInput } from "../plugins/gate/sdk-helpers";
+import type { GateMonotoneInput, GateRecordReceiptInput, HumanSignoffHead } from "../plugins/gate/sdk-helpers";
 import type { LoopDefaults } from "../plugins/loop";
 import type { LoopDeps } from "../plugins/loop/deps";
 import type { Launched, LaunchInput } from "../plugins/loop/launch";
@@ -111,18 +116,35 @@ export type {
   ReviewFreshness,
   ReviewFreshnessRequest,
 } from "../plugins/gate";
-export { gatePlugin, gateRows, linearReviewHandler, parityHandler } from "../plugins/gate";
+export { GATE_SUBCOMMAND_ROWS, gatePlugin, gateRows, linearReviewHandler, parityHandler, remediateHandler } from "../plugins/gate";
 export { GateFailure } from "../plugins/gate/failure";
 export type { GateDeps } from "../plugins/gate/gate";
 export type { LinearReviewDeps, LinearReviewIo } from "../plugins/gate/linear-review";
 export type { ParityDelta, ParityDeps, ParityInputMode, ParityMode, ParityRecordResult, ParityReport } from "../plugins/gate/parity";
 export type { EvidenceInput as GateEvidenceInput, Recorded as GateRecorded } from "../plugins/gate/record";
-export type { GateMonotoneInput, GateRecordReceiptInput } from "../plugins/gate/sdk-helpers";
+export type { GateMonotoneInput, GateRecordReceiptInput, HumanSignoffHead } from "../plugins/gate/sdk-helpers";
+export type { LaunchRound, RemediateOptions, RoundLaunch } from "../plugins/gate/subcommands";
 export type { GateReviewReport, ReviewMainState } from "eris/gates-contract";
 export type { AcpDefaults, AcpPolicyTree } from "../plugins/acp";
 export { acpPlugin } from "../plugins/acp";
 export type { AskActor, AskDefaults } from "../plugins/ask";
 export { askPlugin } from "../plugins/ask";
+export type { MandateClient } from "../plugins/mandate";
+export { mandateClient } from "../plugins/mandate";
+export type {
+  GatewayMandateOptions,
+  MandateAdapter,
+  MandateAdapterShape,
+  MandateAuth,
+  MandateError,
+  MandateMintedChild,
+  MandateMintInput,
+  MandateRevokeInput,
+  MandateUseCode,
+  MandateUseInput,
+} from "../plugins/mandate/adapter";
+export type { MandateDeps } from "../plugins/mandate/common";
+export type { MandateHandleRead } from "../plugins/mandate/handle";
 export type { TpmDefaults } from "../plugins/tpm";
 export { tpmPlugin } from "../plugins/tpm";
 export type { WorkbenchAgentChecks, WorkbenchDefaults } from "../plugins/workbench";
@@ -201,9 +223,16 @@ export async function listGateReceipts(
   return (await import("../plugins/gate/sdk-helpers")).listGateReceipts(ctx, defaults, issue, deps);
 }
 
-/** Read the latest passing human-granted receipt for `gate` on `issue`; loads on first call. */
-export async function gateHumanSignoff(ctx: VerbContext, defaults: GateDefaults, issue: string, gate: string, deps: GateDeps = {}): Promise<MonotoneSignoff> {
-  return (await import("../plugins/gate/sdk-helpers")).gateHumanSignoff(ctx, defaults, issue, gate, deps);
+/** Read the latest passing human-granted receipt for `gate` on `issue`, bound to `head` (or checkout `HEAD` when omitted); loads on first call. */
+export async function gateHumanSignoff(
+  ctx: VerbContext,
+  defaults: GateDefaults,
+  issue: string,
+  gate: string,
+  deps: GateDeps = {},
+  head?: HumanSignoffHead,
+): Promise<MonotoneSignoff> {
+  return (await import("../plugins/gate/sdk-helpers")).gateHumanSignoff(ctx, defaults, issue, gate, deps, head);
 }
 
 /** Run the monotone surface bar check against `input.base`, optionally verifying `surface-widen` on `input.issue`; loads on first call. */

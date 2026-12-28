@@ -10,14 +10,16 @@
  *   socrates-capture-suspect        a nothing-to-capture citing owned-elsewhere alongside code/test/doc paths, and no PRD id
  *   socrates-capture-overfiled      a review Epic holding more than `OVERFILED_MAX` decision cards whose Source is one PR
  *   socrates-prd-unregistered       an enrolled project with an Approved PRD and no `PRD authored:` issue
- *   socrates-harmonize-owed         an open review Epic older than `harmonize_days`, or with >= `harmonize_min_children`
- *   socrates-epic-ready-to-resolve  an open review Epic with no open children
+ *   socrates-harmonize-owed         an open review Epic older than `harmonize_days`, with >= `harmonize_min_children`,
+ *                                   or with 0 open children while a Done child awaits a Socrates clarification answer
+ *   socrates-epic-ready-to-resolve  an open review Epic with no open children and no Done child awaiting a Socrates answer
  *   socrates-candidates-stuck       pending candidates whose oldest waits past `candidate_grace_minutes`
  *   socrates-graduation-pending     a project whose work is all done that still has open Epics or missing captures
  *
  * Invariants:
- *  - capture is judged on comments in order: a submitted candidate settles it, then the last
- *    nothing-to-capture at or after the last launch, then the launch's grace;
+ *  - capture is judged on comments in order: a submitted candidate settles it, then an unmatched
+ *    nothing-to-capture at or after the launch — or within `grace_minutes` before a `## Close-out`
+ *    comment carrying the launch — then the launch's grace;
  *  - an Epic is in scope when its project id or name matches a project in the snapshot, or always when
  *    the snapshot names no project.
  */

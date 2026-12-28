@@ -102,8 +102,8 @@ A claim is never retried: if the answer is lost the handle is lost with it (requ
 The claim token and the handle are never written to stderr, logs or error messages.
 
 Exit status: 0 printed; 2 invalid arguments (mandate-usage, nothing sent); 3 not signed in,
-refused, rate limited, unreachable or contract mismatch, with empty stdout; 124 --wait ended
-unsigned (mandate-request-timeout).
+refused, rate limited, unreachable or contract mismatch, with no payload on stdout; 124 --wait
+ended unsigned (mandate-request-timeout).
 See docs/MANDATE.md.
 `;
 

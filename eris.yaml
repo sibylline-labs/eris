@@ -36,3 +36,11 @@ ci:
       npm-pack:
         run: bun scripts/ci-local.ts --only npm-pack
         failures: '^::error title=([^:]+)::'
+      gates:
+        run: bun scripts/ci-local.ts --only gates
+        failures: '^\(fail\) (.+?)(?: \[[\d.]+m?s\])?$'
+
+# Shrink-only baselines: `eris gate monotone` reports a raised value as `wider` and exits 3 unless a
+# human granted it (docs/GATE.md#ratchets).
+ratchets:
+  - tests/fixtures/ratchet-baseline.json

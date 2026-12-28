@@ -16,6 +16,7 @@
  *    a `mandate` and writes v3.
  */
 import * as Schema from "effect/Schema";
+import { type ContractFailure, type Outcome } from "./failure";
 import { isGateReviewReportEvidence } from "./review-report";
 export declare const GATE_RECEIPT_SCHEMA = "gate-receipt@v2";
 export declare const GATE_RECEIPT_SCHEMA_V1 = "gate-receipt@v1";
@@ -30,6 +31,25 @@ export type GateVerdict = typeof GateVerdict.Type;
 /** Gate names are kebab-case slugs; issue keys are tracker identifiers (`ABC-123`). */
 export declare const GATE_NAME: RegExp;
 export declare const ISSUE_KEY: RegExp;
+/** A lowercase 64-character hexadecimal SHA-256 digest. */
+export declare const SHA256_HEX: RegExp;
+export declare const RECEIPT_GATE_MAX_LENGTH = 128;
+export declare const RECEIPT_ISSUE_MAX_LENGTH = 64;
+export declare const RECEIPT_ACTOR_MAX_LENGTH = 256;
+/**
+ * Parse an ISO-8601 timestamp with an explicit timezone (`Z` or `±HH:MM` / `±HHMM`) into UTC
+ * epoch milliseconds, or `null` when malformed, timezone-less, or calendar-invalid (such as
+ * Feb 30). Never falls back to host local time or JS engine quirks like `Date.parse("0")`.
+ */
+export declare function parseTimestampMs(raw: string): number | null;
+/**
+ * Parse an ISO-8601 timestamp with an explicit timezone (`Z` or `±HH:MM` / `±HHMM`) into UTC
+ * epoch nanoseconds (`bigint`), preserving sub-millisecond fractional digits up to 9 places
+ * for exact chronological ordering, or `null` when invalid.
+ */
+export declare function parseTimestampNs(raw: string): bigint | null;
+/** True when `actor` is a non-blank single-line visible actor identifier (at most 256 characters, no control, line-separator, or Unicode bidi characters). */
+export declare function isValidReceiptActor(actor: string): boolean;
 /** Inline evidence is capped so a receipt stays a comment, not a log store. */
 export declare const INLINE_MAX_BYTES: number;
 /** An encoded artifact copy past this is left out of the receipt (the store caps a decoded copy at 1 MiB). */
@@ -72,6 +92,10 @@ export declare const GateActor: Schema.Struct<{
     readonly launched_by: Schema.optionalKey<Schema.String>;
 }>;
 export type GateActor = typeof GateActor.Type;
+/** A full 40-character hexadecimal git commit SHA (case-insensitive to match stored records and `commitBoundToHead`). */
+export declare const GIT_COMMIT_SHA: RegExp;
+/** True when `path` is a safe repo-relative POSIX path for a `git` gate artifact (no traversal, backslashes, NUL, drive prefix, `.git` segment in any case, or leading/trailing `/`). */
+export declare function isSafeGitArtifactPath(path: string): boolean;
 /** What the gate judged: a file in a git repo at a ref, located by the repo's origin slug. */
 export declare const GateGitArtifact: Schema.TaggedStruct<"git", {
     readonly repo: Schema.String;
@@ -164,7 +188,7 @@ export declare const GateEvidence: Schema.Union<readonly [Schema.Struct<{
             readonly diff_sha256: Schema.String;
         }>;
         readonly surface: Schema.String;
-        readonly effort: Schema.Literals<readonly ["low", "medium", "high", "max"]>;
+        readonly effort: Schema.Literals<readonly ["low", "medium", "high", "xhigh", "max"]>;
         readonly reviewer: Schema.Struct<{
             readonly actor: Schema.String;
             readonly model: Schema.String;
@@ -286,7 +310,7 @@ export declare const GateReceiptV2: Schema.Struct<{
                 readonly diff_sha256: Schema.String;
             }>;
             readonly surface: Schema.String;
-            readonly effort: Schema.Literals<readonly ["low", "medium", "high", "max"]>;
+            readonly effort: Schema.Literals<readonly ["low", "medium", "high", "xhigh", "max"]>;
             readonly reviewer: Schema.Struct<{
                 readonly actor: Schema.String;
                 readonly model: Schema.String;
@@ -325,10 +349,26 @@ export declare const GateReceiptV2: Schema.Struct<{
     readonly recorded_at: Schema.String;
 }>;
 export type GateReceiptV2 = typeof GateReceiptV2.Type;
+/** The Mandate verb covering `SKIPPED` gate receipts (`gate:skip`). */
+export declare const GATE_SKIP_VERB = "gate:skip";
+/** The Mandate verb covering user-impact class lowering and floor waivers (`gate:lower_impact`, `role_eligible: true`). */
+export declare const GATE_LOWER_IMPACT_VERB = "gate:lower_impact";
+/** The Mandate verb covering human door sign-offs, surface widenings, stale-review acceptance, and remediation hand-off clears (`door:signoff`, `role_eligible: false`). */
+export declare const DOOR_SIGNOFF_VERB = "door:signoff";
+/** The Mandate verb covering lifting a surface kill-switch lock (`surface:unlock`). */
+export declare const SURFACE_UNLOCK_VERB = "surface:unlock";
 /** A harness session id (`session:<id>` or bare runtime id) a mandate can bind to. */
 export declare const MANDATE_SESSION_RE: RegExp;
 /** Parse `raw` as a mandate scope and return its canonical form (`sr:us:mandate:<domain>:<action>[?k=v(&k=v)*]`, keys sorted, at most 16, no handle-shaped value), or null. */
 export declare function canonicalMandateScope(raw: unknown): string | null;
+/** Canonical `gate:skip` mandate scope for skipping `gate` on `issue`, or `null` when invalid. */
+export declare function gateSkipScope(gate: string, issue: string): string | null;
+/** Canonical `gate:lower_impact` mandate scope for lowering `issue`'s user-impact class to `impact`, or `null` when invalid. */
+export declare function gateLowerImpactScope(impact: string, issue: string): string | null;
+/** Canonical `door:signoff` mandate scope for signing off `door` on `issue`, or `null` when invalid. */
+export declare function doorSignoffScope(door: string, issue: string): string | null;
+/** Canonical `surface:unlock` mandate scope for lifting `surface`'s kill-switch lock on `ledger`, or `null` when invalid. */
+export declare function surfaceUnlockScope(surface: string, ledger: string): string | null;
 /** The mandate use the gateway stamped a v3 receipt with: public ids, digests and the signed attestation only. */
 export declare const GateMandateStamp: Schema.Struct<{
     readonly id: Schema.String;
@@ -431,7 +471,7 @@ export declare const GateReceiptV3: Schema.Struct<{
                 readonly diff_sha256: Schema.String;
             }>;
             readonly surface: Schema.String;
-            readonly effort: Schema.Literals<readonly ["low", "medium", "high", "max"]>;
+            readonly effort: Schema.Literals<readonly ["low", "medium", "high", "xhigh", "max"]>;
             readonly reviewer: Schema.Struct<{
                 readonly actor: Schema.String;
                 readonly model: Schema.String;
@@ -506,3 +546,66 @@ export type DecodedPayload = {
 };
 /** A record's payload as a receipt of `version`, or invalid; the gateway lists a stamped v3 under version "v2". */
 export declare function decodePayload(version: "v1" | "v2", json: unknown): DecodedPayload;
+/**
+ * Whether an instant `at` falls at or after an org's `cutover` instant (strict explicit-timezone
+ * ISO-8601 UTC epoch ns). Returns `false` when `cutover` is absent; fails closed (`true`) when
+ * `cutover` is set and either `at` or `cutover` does not parse.
+ */
+export declare function isAtOrAfterCutover(at: string, cutover: string | undefined): boolean;
+/**
+ * Whether `receipt` is a server-stamped `gate-receipt@v3` carrying a structurally valid
+ * `MandateStamp` matching canonical `expected.scope` (and `expected.issue` when supplied, plus
+ * direct-root `id === root_id` when `expected.directRootOnly` is true). Fails closed on null/non-object
+ * receipts or stamps, non-canonical expected scopes, issue mismatch, non-string or inherited fields,
+ * malformed stamp fields, or scope mismatch.
+ */
+export declare function hasValidMandateStamp(receipt: GateReceipt, expected: {
+    readonly scope: string | null;
+    readonly issue?: string | undefined;
+    readonly directRootOnly?: boolean | undefined;
+}): boolean;
+/** Whether `receipt` is a `SKIPPED` receipt carrying a server-stamped v3 `gate:skip` `MandateStamp` matching `(receipt.gate, expectedIssue ?? receipt.issue)`. */
+export declare function hasValidSkipMandateStamp(receipt: GateReceipt, expectedIssue?: string): boolean;
+/** Whether `receipt` is a `PASS`/`AMENDED` receipt carrying `user_impact === impact` and a server-stamped v3 `gate:lower_impact` `MandateStamp` matching `(impact, expectedIssue ?? receipt.issue)`. */
+export declare function hasValidLowerImpactStamp(receipt: GateReceipt, impact: GateUserImpact, expectedIssue?: string, opts?: {
+    readonly directRootOnly?: boolean | undefined;
+}): boolean;
+/** Whether `receipt` is a `PASS`/`AMENDED` receipt carrying a server-stamped v3 `door:signoff` `MandateStamp` matching `(door, expectedIssue ?? receipt.issue)` (requiring direct human passkey root `id === root_id` by default). */
+export declare function hasValidDoorSignoffStamp(receipt: GateReceipt, door: string, expectedIssue?: string, opts?: {
+    readonly directRootOnly?: boolean | undefined;
+}): boolean;
+/** Whether `receipt` is a `surface-lock` `AMENDED` receipt carrying a server-stamped v3 `surface:unlock` `MandateStamp` matching `(surface, expectedLedger ?? receipt.issue)` (requiring direct human passkey root `id === root_id` by default). */
+export declare function hasValidSurfaceUnlockStamp(receipt: GateReceipt, surface: string, expectedLedger?: string, opts?: {
+    readonly directRootOnly?: boolean | undefined;
+}): boolean;
+/** A structured listing row whose `createdAt` parsed to UTC epoch ms/ns and whose payload decoded as a receipt. */
+export interface DecodedListedReceipt {
+    readonly receipt: GateReceipt;
+    readonly version: "v1" | "v2";
+    readonly at: string;
+    readonly atMs: number;
+    readonly atNs: bigint;
+    readonly id: string;
+}
+/** Sanitize an untrusted comment id before embedding it in a diagnostic line (strips control chars, caps at 128 chars). */
+export declare const safeCommentId: (id: string) => string;
+/**
+ * Build the fail-closed `gate-contract-mismatch` failure for an undecodable structured receipt
+ * row in a listing, distinguishing unknown `gate-receipt@*` schema versions from malformed
+ * records without echoing raw untrusted payload text.
+ */
+export declare function describeUndecodableReceipt(row: {
+    readonly id: string;
+    readonly version: "v1" | "v2";
+    readonly payload: unknown;
+}, issue: string): ContractFailure;
+/**
+ * Decode one structured receipt listing row, failing closed (`gate-contract-mismatch`) on an
+ * unparseable `createdAt` timestamp, an unknown receipt schema version, or a malformed payload.
+ */
+export declare function decodeListedReceipt(row: {
+    readonly id: string;
+    readonly createdAt: string;
+    readonly version: "v1" | "v2";
+    readonly payload: unknown;
+}, issue: string): Outcome<DecodedListedReceipt>;

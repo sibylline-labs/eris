@@ -4,6 +4,9 @@
  *
  * Invariants:
  *  - Every evidence file is read and checked before the first upload, so a bad flag sends nothing.
+ *  - Inline evidence (text, files, a review report and its body) passes the secret scan before
+ *    anything is uploaded or posted; a hit refuses the whole receipt, naming the flag and the rule ids,
+ *    never the text.
  *  - An upload the store recorded with other bytes posts no receipt.
  *  - A PASS/AMENDED receipt carries a gzip copy of its artifact (check re-hashes it once the file is
  *    gone), unless the bytes are not UTF-8 text, the secret scan matches, or it encodes past the cap:
@@ -14,9 +17,10 @@
  *  - The write is retried on a 429 with the same comment id, which the gateway dedupes on.
  */
 import type * as Redacted from "effect/Redacted";
-import { type GateActor, type GateInlineKind, type GateMediaKind, type GateReceipt, type GateReceiptV2, type GateReviewFinding, type GateReviewReport, type GatesEndpoint, type GateUserImpact, type GateVerdict, type KnownActors, type MandateHandle, type ParsedGateReviewReport, type RetryOpts } from "../../packages/gates-contract/src/index";
+import { type GateActor, type GateInlineKind, type GateMediaKind, type GateReceipt, type GateReceiptV2, type GateReviewEffort, type GateReviewFinding, type GateReviewReport, type GatesEndpoint, type GateUserImpact, type GateVerdict, type KnownActors, type MandateHandle, type ParsedGateReviewReport, type RetryOpts } from "../../packages/gates-contract/src/index";
 import { type Git } from "./git";
 import type { PulledTree, ReceiptLink } from "./index";
+import type { AcceptanceVerb } from "./mandate";
 /** What a write needs from its run: the store, git, where relative paths resolve from, the clock and the 429 policy. */
 export interface WriteRun {
     readonly ep: GatesEndpoint;
@@ -48,15 +52,31 @@ export type EvidenceInput = {
 };
 /** Reads and strictly parses one `--review-report` file, failing with `gate-file-unreadable` or `gate-review-report-invalid`. */
 export declare function readReviewReportFile(cwd: string, path: string): ParsedGateReviewReport;
-/** What one receipt by `actor` vouches for: itself as a human on a human grant, and each report it reviewed itself. */
-export declare function vouchedBy(actor: string, authorized: string | undefined, reports: ReadonlyArray<GateReviewReport>): KnownActors;
+/** The operator text a receipt carries, refused like its evidence. Runs before any error that quotes a flag, so none prints what this one withholds. */
+export declare function refuseSecretFlags(flags: {
+    readonly "--authorized"?: string | undefined;
+    readonly "--reason"?: string | undefined;
+}): void;
+/** What one receipt by `actor` vouches for: itself as a human on a human grant (excluding non-reviewer identities), and each independent report it reviewed itself. */
+export declare function vouchedBy(actor: string, authorized: string | undefined, reports: ReadonlyArray<GateReviewReport>, actorInfo?: GateActor): KnownActors;
+export interface KnownActorsOptions {
+    /** When supplied, prior review-report receipts vouch into `reviewed` only if their skill is registered. */
+    readonly reviewSkills?: ReadonlyArray<string> | undefined;
+    /** When supplied, prior review-report receipts vouch into `reviewed` only if their effort meets the bar. */
+    readonly requiredEffort?: GateReviewEffort | undefined;
+    /** When supplied, prior review-report receipts vouch into `reviewed` and `endorsed` only if `target.repo` matches (case-insensitive). */
+    readonly expectedRepo?: string | undefined;
+    /** When supplied, a passing receipt vouches into `humans` only when this predicate admits it (e.g. pre-cutover check). */
+    readonly humanGrantAllowed?: ((receipt: GateReceipt) => boolean) | undefined;
+}
 /**
- * The actors `issue`'s receipts vouch for on `gate`: each review-report's reviewer, with its
- * findings, on a receipt for `gate` that reviewer recorded; each human-grant receipt's actor; and
- * each refuted blocking/major finding backed by a server-stamped direct-root (`id === root_id`)
- * `review:endorse` `MandateStamp` on a passing `gate-receipt@v3` for `(issue, gate)`.
+ * The actors `issue`'s receipts vouch for on `gate`: each digest-verified review-report's reviewer,
+ * with its findings, on a receipt for `gate` that independent reviewer recorded (satisfying any
+ * supplied registered-skill / effort / repository bar); each passing human-grant receipt's actor;
+ * and each refuted blocking/major finding backed by a server-stamped direct-root (`id === root_id`)
+ * `review:endorse` `MandateStamp` on a passing independent `gate-receipt@v3` for `(issue, gate)`.
  */
-export declare function knownActors(issue: string, gate: string, receipts: ReadonlyArray<GateReceipt>, also?: KnownActors): KnownActors;
+export declare function knownActors(issue: string, gate: string, receipts: ReadonlyArray<GateReceipt>, also?: KnownActors, opts?: KnownActorsOptions): KnownActors;
 /** What became of a PASS/AMENDED artifact's copy. */
 export type CopyOutcome = "carried" | "not-copied" | "empty" | "not-text" | "secret" | "too-large";
 /** Local metadata for a `review:endorse` mandate accompanying `gate record --review-report`. */
@@ -94,6 +114,8 @@ export interface RecordInput {
     readonly commentId?: string | undefined;
     /** Validated, redacted mandate handle for the store to spend one use and stamp Receipt v3. */
     readonly mandate?: Redacted.Redacted<MandateHandle> | undefined;
+    /** The acceptance `mandate` covers, when it is not a skip or a `review:endorse`. */
+    readonly mandateVerb?: AcceptanceVerb | undefined;
     /** Extracted `review:endorse` finding context when `mandate` accompanies `gate record --review-report`. */
     readonly mandateEndorsement?: MandateRecordEndorsement | undefined;
     /** Optional permalink noted on stderr and checked against the store's record hash. */
@@ -109,6 +131,8 @@ export interface Recorded {
     readonly mandateStamped?: true | undefined;
     readonly copied: CopyOutcome;
     readonly secretRules: ReadonlyArray<string>;
+    /** True when a PASS/AMENDED door-signoff was recorded over a file artifact (which `--unlock` rejects as stale-head). */
+    readonly unboundDoorSignoff?: true | undefined;
     readonly linkUrl?: string | undefined;
     readonly linkMismatch?: true | undefined;
 }

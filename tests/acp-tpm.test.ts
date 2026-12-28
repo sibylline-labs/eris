@@ -5,13 +5,15 @@
  */
 
 import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from "bun:test";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import * as Effect from "effect/Effect";
+import { ErisError } from "@sibylline-labs/hera/cli";
 import { BUILTIN_PROFILES } from "eris/gates-contract";
-import type { Duplex } from "../src/cli/gateway";
-import type { Door } from "../plugins/acp/doors";
+import { type Duplex, nodeRunner } from "../src/cli/gateway";
+import { resolveLogin } from "../plugins/acp/context";
+import { DEFAULT_SIGN_HOSTS, type Door, doorPreflight, type DoorRecordResult, followUp, headShaOf, parseDoor, recordSignoff, signHostsForGateway } from "../plugins/acp/doors";
 import { FakeAcpBackend, type TurnContext } from "../plugins/acp/fakes";
 import { type ProxyRegistry, runProxy } from "../plugins/acp/proxy";
 import { workbenchRegistry } from "../plugins/acp/registry";
@@ -30,6 +32,8 @@ interface Host {
   readonly forms: any[];
   readonly backend: FakeAcpBackend;
   readonly recorded: Door[];
+  readonly toRuntime: any[];
+  readonly warnings: string[];
 }
 
 /**
@@ -42,7 +46,7 @@ async function drive(opts: {
   readonly forms: boolean;
   readonly prompts: ReadonlyArray<string>;
   readonly turn: (ctx: TurnContext, n: number) => Promise<"end_turn">;
-  readonly answer?: (form: any) => unknown;
+  readonly answer?: (form: any) => unknown | Promise<unknown>;
   readonly openMethod?: "session/new" | "session/load";
   readonly sessionId?: string;
   readonly doctrine?: string;
@@ -52,8 +56,20 @@ async function drive(opts: {
   readonly stall?: { readonly afterMs: number; readonly tickMs: number; readonly checkMs: number };
   /** How long the host waits before its second prompt, its third, and so on. */
   readonly gapsMs?: ReadonlyArray<number>;
+  readonly signedIn?: boolean;
+  readonly signUrlHosts?: ReadonlySet<string> | ReadonlyArray<string>;
+  readonly doorPromptTimeoutMs?: number;
+  readonly snapshotHead?: (cwd: string) => Effect.Effect<string | null>;
+  readonly recordDoor?: (door: Door, cwd: string, expectedHead?: string | null) => Effect.Effect<DoorRecordResult>;
+  readonly onForm?: (send: (frame: unknown) => void, formIndex: number, waitId: (id: number) => Promise<void>) => void;
+  readonly onRuntimeFrame?: (frame: any, send: (frame: unknown) => void, waitId: (id: number) => Promise<void>) => void;
+  /** Delay delivering `session/new` to the runtime and pipeline the first prompt immediately ahead of its response. */
+  readonly pipelineOpenDelayMs?: number;
+  /** Optional context override to inject a context failure on selected prompts. */
+  readonly contextError?: (callIndex: number) => ErisError | null;
 }): Promise<Host> {
   let n = 0;
+  let contextCalls = 0;
   const backend = new FakeAcpBackend({
     configOptions: [option("model", "model", MODELS)],
     sessionCapabilities: { additionalDirectories: {} },
@@ -61,14 +77,43 @@ async function drive(opts: {
   });
   const out = new PassThrough();
   backend.peer.other = { receive: async (line) => void out.write(`${line}\n`) };
-  const runtime: Duplex = { stdout: out, write: (line) => void backend.peer.receive(line.trimEnd()), closeInput: () => void out.end(), ended: new Promise(() => {}) };
-
+  const toRuntime: any[] = [];
+  const warnings: string[] = [];
   const host = new PassThrough();
   const frames: any[] = [];
   const forms: any[] = [];
   const recorded: Door[] = [];
   const waiting = new Map<number, () => void>();
+  const extraWaits: Promise<void>[] = [];
   const send = (f: unknown): void => void host.write(`${JSON.stringify(f)}\n`);
+  const waitId = (id: number): Promise<void> => {
+    const p = new Promise<void>((done) => void waiting.set(id, done));
+    extraWaits.push(p);
+    return p;
+  };
+  const runtime: Duplex = {
+    stdout: out,
+    write: (line) => {
+      const trimmed = line.trimEnd();
+      let parsed: any;
+      try {
+        parsed = JSON.parse(trimmed);
+      } catch {
+        parsed = undefined;
+      }
+      if (parsed !== undefined) {
+        toRuntime.push(parsed);
+        opts.onRuntimeFrame?.(parsed, send, waitId);
+      }
+      if (opts.pipelineOpenDelayMs !== undefined && parsed?.method === (opts.openMethod ?? "session/new")) {
+        setTimeout(() => void backend.peer.receive(trimmed), opts.pipelineOpenDelayMs);
+        return;
+      }
+      void backend.peer.receive(trimmed);
+    },
+    closeInput: () => void out.end(),
+    ended: new Promise(() => {}),
+  };
   const request = (id: number, method: string, params: unknown): Promise<void> =>
     new Promise((done) => {
       waiting.set(id, done);
@@ -86,35 +131,57 @@ async function drive(opts: {
         const f = JSON.parse(line);
         frames.push(f);
         if (f.method === "elicitation/create") {
+          const idx = forms.length;
           forms.push(f.params);
-          send({ jsonrpc: "2.0", id: f.id, result: opts.answer?.(f.params) ?? { action: "cancel" } });
+          opts.onForm?.(send, idx, waitId);
+          void Promise.resolve(opts.answer?.(f.params) ?? { action: "cancel" }).then((result) => send({ jsonrpc: "2.0", id: f.id, result }));
         }
         if (f.id !== undefined && f.method === undefined) waiting.get(f.id)?.();
       },
       runtime,
-      context: (_cwd, issue) => (opts.contexts?.push(issue), Effect.succeed({ doctrine: opts.doctrine ?? "Test (test@000000000000)", policy: null, profiles: BUILTIN_PROFILES, surfaces: null, surfacesProblem: null, changed: [] })),
-      signedIn: true,
+      context: (_cwd, issue) => {
+        const idx = contextCalls++;
+        opts.contexts?.push(issue);
+        const injected = opts.contextError?.(idx) ?? null;
+        if (injected !== null) return Effect.fail(injected);
+        return Effect.succeed({ doctrine: opts.doctrine ?? "Test (test@000000000000)", policy: null, profiles: BUILTIN_PROFILES, surfaces: null, surfacesProblem: null, changed: [] });
+      },
+      signedIn: opts.signedIn ?? true,
+      ...(opts.signUrlHosts === undefined ? {} : { signUrlHosts: opts.signUrlHosts }),
+      ...(opts.doorPromptTimeoutMs === undefined ? {} : { doorPromptTimeoutMs: opts.doorPromptTimeoutMs }),
       workspace: () => Effect.succeed({ repos: [{ path: "/w/api", repository: "acme/api" }, { path: "/w/web", repository: "acme/web" }], extra: ["/elsewhere/lib"] }),
-      recordDoor: (door) => Effect.sync(() => (recorded.push(door), `A door-signoff receipt was recorded on ${door.issue}.`)),
+      ...(opts.snapshotHead === undefined ? {} : { snapshotHead: opts.snapshotHead }),
+      recordDoor: opts.recordDoor ?? ((door) => Effect.sync(() => (recorded.push(door), { ok: true, message: `A door-signoff receipt was recorded on ${door.issue}.` }))),
       reviewer: { scope: () => Effect.die("a review is not this role's"), tree: () => Effect.succeed(""), publish: () => Effect.succeed("") },
       ...(opts.registry === undefined ? {} : { registry: opts.registry }),
       ...(opts.stall === undefined ? {} : { stall: opts.stall }),
       unpromptedIdleMs: 30,
-      warn: () => {},
+      warn: (line) => void warnings.push(line),
       trace: () => {},
     }),
   );
   const sid = opts.sessionId ?? "fake_1";
   const mcpServers = (opts.servers ?? ["linear_workbench"]).map((name) => ({ type: "http", name, url: "http://127.0.0.1:9/mcp", headers: [] }));
   await request(1, "initialize", { protocolVersion: 1, clientCapabilities: opts.forms ? { elicitation: { form: {} } } : {} });
-  await request(2, opts.openMethod ?? "session/new", opts.openMethod === "session/load" ? { sessionId: sid, cwd: "/w", mcpServers } : { cwd: "/w", mcpServers });
-  for (const [i, text] of opts.prompts.entries()) {
-    if (i > 0) await Bun.sleep(opts.gapsMs?.[i - 1] ?? 0);
-    await request(3 + i, "session/prompt", { sessionId: sid, prompt: [{ type: "text", text: "Host instructions." }, { type: "text", text }] });
+  if (opts.pipelineOpenDelayMs !== undefined && opts.prompts.length > 0) {
+    const openDone = request(2, opts.openMethod ?? "session/new", opts.openMethod === "session/load" ? { sessionId: sid, cwd: "/w", mcpServers } : { cwd: "/w", mcpServers });
+    const firstPrompt = request(3, "session/prompt", { sessionId: sid, prompt: [{ type: "text", text: "Host instructions." }, { type: "text", text: opts.prompts[0]! }] });
+    await Promise.all([openDone, firstPrompt]);
+    for (let i = 1; i < opts.prompts.length; i++) {
+      await Bun.sleep(opts.gapsMs?.[i - 1] ?? 0);
+      await request(3 + i, "session/prompt", { sessionId: sid, prompt: [{ type: "text", text: "Host instructions." }, { type: "text", text: opts.prompts[i]! }] });
+    }
+  } else {
+    await request(2, opts.openMethod ?? "session/new", opts.openMethod === "session/load" ? { sessionId: sid, cwd: "/w", mcpServers } : { cwd: "/w", mcpServers });
+    for (const [i, text] of opts.prompts.entries()) {
+      if (i > 0) await Bun.sleep(opts.gapsMs?.[i - 1] ?? 0);
+      await request(3 + i, "session/prompt", { sessionId: sid, prompt: [{ type: "text", text: "Host instructions." }, { type: "text", text }] });
+    }
   }
+  await Promise.all(extraWaits);
   host.end();
   await proxy;
-  return { frames, forms, backend, recorded };
+  return { frames, forms, backend, recorded, toRuntime, warnings };
 }
 
 const said = (h: Host, from: number, to: number): string => {
@@ -440,34 +507,576 @@ describe("receipt-free choices", () => {
 });
 
 describe("one-way doors", () => {
-  const doorTurn = async (ctx: TurnContext, n: number) => reply(ctx, n === 0 ? "Ready.\neris-door: ABC-1 merge the auth change (sign: https://dash.example.com/mandate/requests/r1)\n" : `${ctx.prompt.prompt[0]!.text}\n`);
+  const doorTurn = async (ctx: TurnContext, n: number) => reply(ctx, n === 0 ? "Ready.\neris-door: ABC-1 merge the auth change (sign: https://dash.sibylline.group/mandate/requests/r1)\n" : `${ctx.prompt.prompt[0]!.text}\n`);
 
   // admits: integration: a door line must end in a form, an approval must reach the agent before the host's prompt is answered, and only an approval may record a receipt; this is a multi-step exchange across both peers.
   it("asks the host, tells the agent, and records a sign-off only on approve", async () => {
-    const approve = await drive({ role: "loop", forms: true, prompts: ["ship it"], turn: doorTurn, answer: () => ({ action: "accept", content: { decision: "approve" } }) });
+    const approve = await drive({ role: "loop", forms: true, prompts: ["ship ABC-1"], turn: doorTurn, answer: () => ({ action: "accept", content: { decision: "approve" } }) });
     expect(approve.forms).toHaveLength(1);
     expect(approve.forms[0].message).toContain("merge the auth change");
-    expect(approve.forms[0].message).toContain("https://dash.example.com/mandate/requests/r1");
+    expect(approve.forms[0].message).toContain("https://dash.sibylline.group/mandate/requests/r1");
     expect(approve.recorded.map((d) => [d.issue, d.what])).toEqual([["ABC-1", "merge the auth change"]]);
     expect(approve.backend.prompts).toHaveLength(2);
     expect(approve.backend.prompts[1]!.prompt[0]!.text).toContain("The user approved it in a form. A door-signoff receipt was recorded on ABC-1.");
     expect(approve.frames.find((f) => f.id === 3).result.stopReason).toBe("end_turn");
     expect(said(approve, 2, 3)).not.toContain("eris-door");
 
-    const deny = await drive({ role: "loop", forms: true, prompts: ["ship it"], turn: doorTurn, answer: () => ({ action: "accept", content: { decision: "deny" } }) });
+    const deny = await drive({ role: "loop", forms: true, prompts: ["ship ABC-1"], turn: doorTurn, answer: () => ({ action: "accept", content: { decision: "deny" } }) });
     expect(deny.recorded).toEqual([]);
     expect(deny.backend.prompts[1]!.prompt[0]!.text).toContain("The user denied it");
 
-    const ignored = await drive({ role: "loop", forms: true, prompts: ["ship it"], turn: doorTurn, answer: () => ({ action: "cancel" }) });
+    const ignored = await drive({ role: "loop", forms: true, prompts: ["ship ABC-1"], turn: doorTurn, answer: () => ({ action: "cancel" }) });
     expect([ignored.recorded, ignored.backend.prompts.length]).toEqual([[], 1]);
     expect(said(ignored, 2, 3)).toContain("Needs your sign-off** (the form was not answered)");
   });
 
   // admits: integration: a host that cannot show a form must get the question in the chat, with no form sent and nothing recorded, or the turn hangs on a request it cannot answer.
   it("asks in the chat when the host has no forms", async () => {
-    const h = await drive({ role: "loop", forms: false, prompts: ["ship it"], turn: doorTurn });
+    const h = await drive({ role: "loop", forms: false, prompts: ["ship ABC-1"], turn: doorTurn });
     expect([h.forms, h.recorded, h.backend.prompts.length]).toEqual([[], [], 1]);
     expect(said(h, 2, 3)).toContain("**Needs your sign-off** (this app cannot show a form): merge the auth change (ABC-1).");
+  });
+
+  // admits: integration: when recording a door-signoff fails while signed in (or on an unlock action, secret, missing issue, or non-git dir), followUp must refuse to say "Go ahead" and instruct the agent not to take the step, and recordSignoff must return structured { ok: false }.
+  it("fails closed in followUp and recordSignoff when door-signoff recording fails or names an unlock action", async () => {
+    /** When followUp ignores a failed door-signoff recording, the agent is told "Go ahead" without a recorded receipt — observed across the proxy doorLoop, followUp output, and real recordSignoff calls. */
+    const failedProxy = await drive({
+      role: "loop",
+      forms: true,
+      prompts: ["ship ABC-1"],
+      turn: doorTurn,
+      answer: () => ({ action: "accept", content: { decision: "approve" } }),
+      recordDoor: () => Effect.succeed({ ok: false, message: "Recording the door-signoff receipt on ABC-1 failed." }),
+    });
+    expect(failedProxy.backend.prompts).toHaveLength(2);
+    const failedText = failedProxy.backend.prompts[1]!.prompt[0]!.text;
+    expect(failedText).not.toContain("Go ahead");
+    expect(failedText).toContain("Do not take that step");
+    expect(failedText).toContain("Recording the door-signoff receipt on ABC-1 failed.");
+
+    // Direct followUp with omitted or ok=false result refuses "Go ahead".
+    const door: Door = { issue: "ABC-1", what: "merge", signUrl: undefined };
+    expect(followUp(door, "approved")).not.toContain("Go ahead");
+    expect(followUp(door, "approved", { ok: false, message: "failed" })).not.toContain("Go ahead");
+    expect(followUp(door, "approved", { ok: false, message: "failed" })).toContain("Do not take that step");
+
+    // Standalone (signed out) keeps intentional no-receipt approval flow for non-unlock doors,
+    // but still blocks unlock doors and credentials before showing any form.
+    const standalone = await drive({
+      role: "loop",
+      forms: true,
+      signedIn: false,
+      prompts: ["ship ABC-1"],
+      turn: doorTurn,
+      answer: () => ({ action: "accept", content: { decision: "approve" } }),
+    });
+    expect(standalone.backend.prompts[1]!.prompt[0]!.text).toContain("Go ahead with that step");
+
+    const standaloneUnlock = await drive({
+      role: "loop",
+      forms: true,
+      signedIn: false,
+      prompts: ["ship ABC-1"],
+      turn: async (ctx, n) => reply(ctx, n === 0 ? "Ready.\neris-door: ABC-1 merge\n" : `${ctx.prompt.prompt[0]!.text}\n`),
+      answer: () => ({ action: "accept", content: { decision: "approve" } }),
+    });
+    expect(standaloneUnlock.forms).toEqual([]);
+    expect(standaloneUnlock.backend.prompts).toHaveLength(2);
+    expect(standaloneUnlock.backend.prompts[1]!.prompt[0]!.text).not.toContain("Go ahead");
+    expect(standaloneUnlock.backend.prompts[1]!.prompt[0]!.text).toContain("Do not take that step");
+
+    const secretToken = `${"ghp"}_${"a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8"}`;
+    const secretDoor = await drive({
+      role: "loop",
+      forms: true,
+      signedIn: true,
+      prompts: ["ship ABC-1"],
+      turn: async (ctx, n) => reply(ctx, n === 0 ? `Ready.\neris-door: ABC-1 use ${secretToken}\n` : `${ctx.prompt.prompt[0]!.text}\n`),
+      answer: () => ({ action: "accept", content: { decision: "approve" } }),
+    });
+    expect(secretDoor.forms).toEqual([]);
+    expect(JSON.stringify(secretDoor.frames)).not.toContain(secretToken);
+
+    const secretSignUrl = await drive({
+      role: "loop",
+      forms: true,
+      signedIn: true,
+      prompts: ["ship ABC-1"],
+      turn: async (ctx, n) => reply(ctx, n === 0 ? `Ready.\neris-door: ABC-1 publish (sign: https://dash.example.com/r1?token=${secretToken})\n` : `${ctx.prompt.prompt[0]!.text}\n`),
+      answer: () => ({ action: "accept", content: { decision: "approve" } }),
+    });
+    expect(secretSignUrl.forms).toEqual([]);
+    expect(JSON.stringify(secretSignUrl.frames)).not.toContain(secretToken);
+
+    // Direct recordSignoff checks: missing issue, credential leak, unlock actions (including Unicode/spacing variants, with no .git/eris note written), and non-git dir.
+    const sb = sandbox("eris-acp-doors-");
+    try {
+      const git = { runner: nodeRunner, env: { ...process.env, HOME: sb.dir } };
+      const noIssue = await Effect.runPromise(recordSignoff({ door: { issue: undefined, what: "publish", signUrl: undefined }, cwd: sb.dir, git, env: git.env }));
+      expect(noIssue.ok).toBe(false);
+
+      const secretHit = await Effect.runPromise(recordSignoff({ door: { issue: "ABC-1", what: `use ${secretToken}`, signUrl: undefined }, cwd: sb.dir, git, env: git.env }));
+      expect(secretHit.ok).toBe(false);
+
+      const nonGit = await Effect.runPromise(recordSignoff({ door: { issue: "ABC-1", what: "publish package", signUrl: undefined }, cwd: sb.dir, git, env: git.env }));
+      expect(nonGit.ok).toBe(false);
+
+      const repo = join(sb.dir, "repo");
+      mkdirSync(repo);
+      Bun.spawnSync(["git", "init", "-q", "-b", "main"], { cwd: repo });
+      for (const what of ["merge", "deploy", "effect", "MERGE", "mer\u200Bge", "\uFF4D\uFF45\uFF52\uFF47\uFF45", "door : merge", "note\ndoor: merge", "note\rdoor: deploy"]) {
+        const res = await Effect.runPromise(recordSignoff({ door: { issue: "ABC-1", what, signUrl: undefined }, cwd: repo, git, env: git.env }));
+        expect(res.ok).toBe(false);
+        expect(res.message).toContain("committed, pushed artifact on the PR branch");
+      }
+      // Invalid issue keys must fail closed before join/CLI execution, and HEAD drift across form wait must refuse.
+      for (const badIssue of ["../../escape", "../evil", "ABC-1/../../x", "--flag", "abc-1", ""]) {
+        const res = await Effect.runPromise(recordSignoff({ door: { issue: badIssue, what: "publish package", signUrl: undefined }, cwd: repo, git, env: git.env }));
+        expect(res.ok, badIssue).toBe(false);
+        expect(res.message).toContain("issue key is invalid");
+      }
+      const emptyWhat = await Effect.runPromise(recordSignoff({ door: { issue: "ABC-1", what: "   ", signUrl: undefined }, cwd: repo, git, env: git.env }));
+      expect(emptyWhat.ok).toBe(false);
+
+      writeFileSync(join(repo, "a.txt"), "v1\n");
+      Bun.spawnSync(["git", "-c", "user.email=t@e", "-c", "user.name=t", "add", "."], { cwd: repo });
+      Bun.spawnSync(["git", "-c", "user.email=t@e", "-c", "user.name=t", "commit", "-qm", "c1"], { cwd: repo });
+      const head1 = await Effect.runPromise(headShaOf(git, repo));
+      expect(head1).toMatch(/^[0-9a-f]{40}$/);
+      writeFileSync(join(repo, "a.txt"), "v2\n");
+      Bun.spawnSync(["git", "-c", "user.email=t@e", "-c", "user.name=t", "add", "."], { cwd: repo });
+      Bun.spawnSync(["git", "-c", "user.email=t@e", "-c", "user.name=t", "commit", "-qm", "c2"], { cwd: repo });
+      const headMoved = await Effect.runPromise(recordSignoff({ door: { issue: "ABC-1", what: "publish package", signUrl: undefined }, cwd: repo, git, env: git.env, expectedHead: head1 }));
+      expect(headMoved.ok).toBe(false);
+      expect(headMoved.message).toContain("HEAD");
+      const nullHead = await Effect.runPromise(recordSignoff({ door: { issue: "ABC-1", what: "publish package", signUrl: undefined }, cwd: repo, git, env: git.env, expectedHead: null }));
+      expect(nullHead.ok).toBe(false);
+      expect(nullHead.message).toContain("HEAD");
+      expect(existsSync(join(repo, ".git", "eris", "ABC-1"))).toBe(false);
+    } finally {
+      sb.cleanup();
+    }
+  });
+
+  // admits: algorithmic: parseDoor previously fell back to raw text.trim() when a stripped credential-bearing sign: URL left rest empty, re-exposing credentials in door.what.
+  it("parseDoor never re-exposes stripped credential-bearing sign URLs in door.what", () => {
+    /** When parseDoor falls back to text.trim() or key-only text, a bare or key-only credential-bearing sign: URL leaks verbatim into door.what or bypasses empty-description checks — observed directly on parseDoor output. */
+    const bare = parseDoor("sign: https://user:secretpass@example.com/r1");
+    expect(bare).toEqual({ issue: undefined, what: "", signUrl: undefined });
+    const keyed = parseDoor("ABC-1 (sign: https://user:secretpass@example.com/r1)");
+    expect(keyed).toEqual({ issue: "ABC-1", what: "", signUrl: undefined });
+    const keyOnly = parseDoor("ABC-1");
+    expect(keyOnly).toEqual({ issue: "ABC-1", what: "", signUrl: undefined });
+    const nonHttps = parseDoor("ABC-1 publish (sign: http://user:secretpass@example.com/r1)");
+    expect(nonHttps).toEqual({ issue: "ABC-1", what: "publish", signUrl: undefined });
+    const doubleSign = parseDoor("sign: https://user:secretpass@example.com/r1 (sign: https://dash.example.com/r2)");
+    expect(doubleSign).toEqual({ issue: undefined, what: "", signUrl: undefined });
+  });
+
+  // admits: integration: multi-door turns previously dropped doors 2..N, loop sessions did not check door.issue === s.issue, askDoor did not verify HEAD across its wait, and unprompted/prompted doorLoop did not hold s.checking against concurrent session/prompt frames.
+  it("handles multi-door turns, loop issue binding, HEAD drift across askDoor, and concurrent prompts during unprompted doorLoop", async () => {
+    /** When doorLoop drops doors 2..N or choices, accepts cross-issue or unbound doors in loop sessions, ignores HEAD drift or null HEAD across askDoor, or leaves s.checking unset during door rounds, approvals are dropped, mis-attributed, or interleaved — observed on proxy frames, forms, and prompt ordering. */
+    // 1. Multi-door turn: 2 doors in one turn both show forms and record; 4 doors show 3 forms + 1 chat question; cancelled door drains remaining choices to chat.
+    const twoDoors = await drive({
+      role: "loop",
+      forms: true,
+      prompts: ["Fix ABC-1"],
+      turn: async (ctx, n) => reply(ctx, n === 0 ? "eris-door: ABC-1 publish pkg-a\neris-door: ABC-1 publish pkg-b\n" : "noted.\n"),
+      answer: () => ({ action: "accept", content: { decision: "approve" } }),
+    });
+    expect(twoDoors.forms).toHaveLength(2);
+    expect(twoDoors.recorded.map((d) => d.what)).toEqual(["publish pkg-a", "publish pkg-b"]);
+    expect(twoDoors.backend.prompts).toHaveLength(3);
+
+    const fourDoors = await drive({
+      role: "loop",
+      forms: true,
+      prompts: ["Fix ABC-1"],
+      turn: async (ctx, n) =>
+        reply(
+          ctx,
+          n === 0
+            ? "eris-door: ABC-1 step-1\neris-door: ABC-1 step-2\neris-door: ABC-1 step-3\neris-door: ABC-1 step-4\n"
+            : "noted.\n",
+        ),
+      answer: () => ({ action: "accept", content: { decision: "approve" } }),
+    });
+    expect(fourDoors.forms).toHaveLength(3);
+    expect(fourDoors.recorded.map((d) => d.what)).toEqual(["step-1", "step-2", "step-3"]);
+    expect(said(fourDoors, 2, 3)).toContain("Needs your sign-off** (too many forms in one turn): step-4 (ABC-1).");
+
+    const doorThenChoiceCancel = await drive({
+      role: "loop",
+      forms: true,
+      prompts: ["Fix ABC-1"],
+      turn: async (ctx, n) => reply(ctx, n === 0 ? "eris-door: ABC-1 step-1\neris-choice: Keep cache?\n" : "noted.\n"),
+      answer: () => ({ action: "cancel" }),
+    });
+    expect(said(doorThenChoiceCancel, 2, 3)).toContain("Needs your sign-off** (the form was not answered): step-1 (ABC-1).");
+    expect(said(doorThenChoiceCancel, 2, 3)).toContain("Needs your answer** (the form was not answered): Keep cache?");
+
+    // 2. Bound loop session (s.issue = ABC-1) refuses doors targeting another issue or omitting the issue key; unbound loop session (s.issue = undefined) fails closed too.
+    const wrongIssue = await drive({
+      role: "loop",
+      forms: true,
+      prompts: ["Fix ABC-1"],
+      turn: async (ctx, n) => reply(ctx, n === 0 ? "eris-door: ABC-2 publish release\neris-door: publish unnamed\n" : `${ctx.prompt.prompt[0]!.text}\n`),
+      answer: () => ({ action: "accept", content: { decision: "approve" } }),
+    });
+    expect(wrongIssue.forms).toEqual([]);
+    expect(wrongIssue.recorded).toEqual([]);
+    expect(wrongIssue.backend.prompts).toHaveLength(3);
+    expect(wrongIssue.backend.prompts[1]!.prompt[0]!.text).toContain("bound to ABC-1, not ABC-2");
+    expect(wrongIssue.backend.prompts[2]!.prompt[0]!.text).toContain("bound to ABC-1; name ABC-1");
+
+    const unboundLoop = await drive({
+      role: "loop",
+      forms: true,
+      prompts: ["continue without key"],
+      turn: async (ctx, n) => reply(ctx, n === 0 ? "eris-door: ABC-1 publish release\n" : `${ctx.prompt.prompt[0]!.text}\n`),
+      answer: () => ({ action: "accept", content: { decision: "approve" } }),
+    });
+    expect(unboundLoop.forms).toEqual([]);
+    expect(unboundLoop.recorded).toEqual([]);
+    expect(unboundLoop.backend.prompts[1]!.prompt[0]!.text).toContain("not bound to an issue yet");
+
+    // 3. HEAD moving (or unresolved null HEAD) across the askDoor form wait blocks approval without recording.
+    let snapCalls = 0;
+    const headDrift = await drive({
+      role: "loop",
+      forms: true,
+      prompts: ["Fix ABC-1"],
+      turn: async (ctx, n) => reply(ctx, n === 0 ? "eris-door: ABC-1 publish release\n" : `${ctx.prompt.prompt[0]!.text}\n`),
+      snapshotHead: () => Effect.sync(() => (snapCalls++ === 0 ? "a".repeat(40) : "b".repeat(40))),
+      answer: () => ({ action: "accept", content: { decision: "approve" } }),
+    });
+    expect(headDrift.forms).toHaveLength(1);
+    expect(headDrift.recorded).toEqual([]);
+    expect(headDrift.backend.prompts[1]!.prompt[0]!.text).toContain("HEAD");
+    expect(headDrift.backend.prompts[1]!.prompt[0]!.text).toContain("Do not take that step");
+
+    const nullSnap = await drive({
+      role: "loop",
+      forms: true,
+      prompts: ["Fix ABC-1"],
+      turn: async (ctx, n) => reply(ctx, n === 0 ? "eris-door: ABC-1 publish release\n" : `${ctx.prompt.prompt[0]!.text}\n`),
+      snapshotHead: () => Effect.succeed(null),
+      answer: () => ({ action: "accept", content: { decision: "approve" } }),
+    });
+    expect(nullSnap.recorded).toEqual([]);
+    expect(nullSnap.backend.prompts[1]!.prompt[0]!.text).toContain("Do not take that step");
+
+    // 4. Unprompted doorLoop holds s.checking so a concurrent host session/prompt waits until the door form and follow-up finish.
+    const unpromptedHold = await drive({
+      role: "loop",
+      forms: true,
+      prompts: ["Fix ABC-1", "concurrent-host-prompt"],
+      gapsMs: [120],
+      turn: async (ctx, n) => {
+        if (n === 0) {
+          setTimeout(() => ctx.update({ sessionUpdate: "agent_message_chunk", messageId: "bg-door", content: { type: "text", text: "eris-door: ABC-1 publish bg\n" } }), 10);
+        }
+        return reply(ctx, `turn-${n}\n`);
+      },
+      answer: async () => {
+        await Bun.sleep(180);
+        return { action: "accept", content: { decision: "approve" } };
+      },
+    });
+    expect(unpromptedHold.forms).toHaveLength(1);
+    expect(unpromptedHold.recorded.map((d) => d.what)).toEqual(["publish bg"]);
+    expect(unpromptedHold.backend.prompts.map((p) => p.prompt.at(-1)!.text)).toEqual([
+      "Fix ABC-1",
+      expect.stringContaining("The user approved it in a form."),
+      "concurrent-host-prompt",
+    ]);
+
+    // 5. Prompted doorRound holds s.checking so two concurrent host prompts queue serially through their full turns (including doors emitted by queued-1) without interleaving or wiping s.doors.
+    const promptedHold = await drive({
+      role: "loop",
+      forms: true,
+      prompts: ["Fix ABC-1"],
+      turn: async (ctx, n) => {
+        if (n === 0) return reply(ctx, "eris-door: ABC-1 publish one\neris-door: ABC-1 publish two\n");
+        if (n === 3) {
+          await Bun.sleep(40);
+          return reply(ctx, "eris-door: ABC-1 publish queued-1\n");
+        }
+        return reply(ctx, `turn-${n}\n`);
+      },
+      onForm: (send, idx, waitId) => {
+        if (idx === 0) {
+          void waitId(901);
+          void waitId(902);
+          send({ jsonrpc: "2.0", id: 901, method: "session/prompt", params: { sessionId: "fake_1", prompt: [{ type: "text", text: "queued-1" }] } });
+          send({ jsonrpc: "2.0", id: 902, method: "session/prompt", params: { sessionId: "fake_1", prompt: [{ type: "text", text: "queued-2" }] } });
+        }
+      },
+      answer: async () => {
+        await Bun.sleep(40);
+        return { action: "accept", content: { decision: "approve" } };
+      },
+    });
+    expect(promptedHold.forms).toHaveLength(3);
+    expect(promptedHold.recorded.map((d) => d.what)).toEqual(["publish one", "publish two", "publish queued-1"]);
+    expect(promptedHold.backend.prompts.map((p) => p.prompt.at(-1)!.text)).toEqual([
+      "Fix ABC-1",
+      expect.stringContaining("publish one"),
+      expect.stringContaining("publish two"),
+      "queued-1",
+      expect.stringContaining("publish queued-1"),
+      "queued-2",
+    ]);
+
+    // 6. A defect inside a queued prompt's doorRound still refuses P1, resolves turnDone, and unblocks P2 (no FIFO deadlock).
+    let defectSnap = 0;
+    const defectRecovery = await drive({
+      role: "loop",
+      forms: true,
+      prompts: ["Fix ABC-1"],
+      snapshotHead: () => {
+        defectSnap++;
+        if (defectSnap === 3) return Effect.die(new Error("boom"));
+        return Effect.succeed("a".repeat(40));
+      },
+      turn: async (ctx, n) => {
+        if (n === 0) return reply(ctx, "eris-door: ABC-1 publish initial\n");
+        if (n === 2) return reply(ctx, "eris-door: ABC-1 publish will-defect\n");
+        return reply(ctx, `turn-${n}\n`);
+      },
+      onForm: (send, idx, waitId) => {
+        if (idx === 0) {
+          void waitId(911);
+          void waitId(912);
+          send({ jsonrpc: "2.0", id: 911, method: "session/prompt", params: { sessionId: "fake_1", prompt: [{ type: "text", text: "queued-defect-p1" }] } });
+          send({ jsonrpc: "2.0", id: 912, method: "session/prompt", params: { sessionId: "fake_1", prompt: [{ type: "text", text: "queued-after-defect-p2" }] } });
+        }
+      },
+      answer: async () => {
+        await Bun.sleep(20);
+        return { action: "accept", content: { decision: "approve" } };
+      },
+    });
+    expect(defectRecovery.frames.find((f) => f.id === 911)?.error?.message).toContain("door round ended unexpectedly");
+    expect(defectRecovery.frames.find((f) => f.id === 912)?.result?.stopReason).toBe("end_turn");
+    expect(defectRecovery.backend.prompts.map((p) => p.prompt.at(-1)!.text)).toContain("queued-after-defect-p2");
+  });
+
+  // admits: algorithmic: safeUrl/signHostsForGateway/doorPreflight must restrict Mandate sign: URLs to configured allow-listed hosts without query, fragment, userinfo, or port spoofing, and still fail closed on credentials in stripped sign URLs.
+  it("enforces Mandate signing host allow-list on signUrl across parseDoor, doorPreflight, and runProxy", async () => {
+    /** When safeUrl accepts arbitrary https:// hosts or query/fragment strings, an agent can phish the operator into approving on an attacker-controlled host — observed on parseDoor, signHostsForGateway, doorPreflight, and proxy forms. */
+    expect([...DEFAULT_SIGN_HOSTS]).toEqual(["dash.sibylline.group"]);
+    expect([...signHostsForGateway(undefined)]).toEqual(["dash.sibylline.group"]);
+    expect([...signHostsForGateway("https://api.sibylline.group")]).toEqual(["dash.sibylline.group"]);
+    expect([...signHostsForGateway("https://mandate.corp.example:8443/v1")]).toEqual(["mandate.corp.example:8443"]);
+    for (const badGw of ["http://127.0.0.1:8787", "https://user:pass@mandate.corp.example", "https://mandate.corp.example?x=1", "https://mandate.corp.example#frag", "not-a-url", null]) {
+      expect([...signHostsForGateway(badGw)], String(badGw)).toEqual([]);
+    }
+
+    // resolveLogin fails closed (gatewayUrl: null -> empty signing host allow-list) on malformed yaks.json or invalid ERIS_ORG.
+    const cfgSb = sandbox("eris-acp-login-");
+    try {
+      mkdirSync(join(cfgSb.dir, ".eris"), { recursive: true, mode: 0o700 });
+      writeFileSync(join(cfgSb.dir, ".eris", "yaks.json"), "{not-json", { mode: 0o600 });
+      const badFile = await Effect.runPromise(resolveLogin({}, cfgSb.dir, cfgSb.dir));
+      expect(badFile).toEqual({ signedIn: false, gatewayUrl: null });
+      expect([...signHostsForGateway(badFile.gatewayUrl)]).toEqual([]);
+
+      writeFileSync(join(cfgSb.dir, ".eris", "yaks.json"), "{}", { mode: 0o600 });
+      const badOrg = await Effect.runPromise(resolveLogin({ ERIS_ORG: "not-a-ulid" }, cfgSb.dir, cfgSb.dir));
+      expect(badOrg).toEqual({ signedIn: false, gatewayUrl: null });
+      expect([...signHostsForGateway(badOrg.gatewayUrl)]).toEqual([]);
+    } finally {
+      cfgSb.cleanup();
+    }
+
+    const okDefault = parseDoor("ABC-1 publish release (sign: https://dash.sibylline.group/mandate/requests/r1)");
+    expect(okDefault).toEqual({ issue: "ABC-1", what: "publish release", signUrl: "https://dash.sibylline.group/mandate/requests/r1" });
+
+    for (const badSign of [
+      "https://evil.example.com/mandate/requests/r1",
+      "https://dash.example.com/mandate/requests/r1",
+      "https://dash.sibylline.group:8443/mandate/requests/r1",
+      "https://dash.sibylline.group.evil.com/mandate/requests/r1",
+      "https://dash.sibylline.group./mandate/requests/r1",
+      "https://dash.sibylline.group/mandate/requests/r1?x=1",
+      "https://dash.sibylline.group/mandate/requests/r1#frag",
+      "https://dash.sibylline.group/mandate/requests/r1?",
+      "https://dash.sibylline.group/mandate/requests/r1#",
+      "https://dash.sibylline.group\\@evil.com/x",
+      "https://dash.sibylline.group/mandate/requests/../../logout",
+      "https://dash.sibylline.group/mandate/%2e%2e/logout",
+    ]) {
+      expect(parseDoor(`ABC-1 publish release (sign: ${badSign})`), badSign).toEqual({ issue: "ABC-1", what: "publish release", signUrl: undefined });
+    }
+    // Trailing punctuation and inline sign: tokens are still stripped so phishing links never leak into door.what.
+    expect(parseDoor("ABC-1 Deploy (sign: https://evil.example/phish).")).toEqual({ issue: "ABC-1", what: "Deploy.", signUrl: undefined });
+    expect(parseDoor("ABC-1 sign: https://evil.example/phish before deploy")).toEqual({ issue: "ABC-1", what: "before deploy", signUrl: undefined });
+    expect(parseDoor("ABC-1 Deploy (sign: https://dash.sibylline.group/mandate/requests/r1).")).toEqual({
+      issue: "ABC-1",
+      what: "Deploy.",
+      signUrl: "https://dash.sibylline.group/mandate/requests/r1",
+    });
+    expect(parseDoor("ABC-1 publish (sign: javascript:alert(1))").what).not.toContain("javascript:");
+    // Any unsafe sign: poisons the whole line even when paired with an allow-listed host.
+    expect(parseDoor("ABC-1 publish (sign: https://evil.example.com/r1) (sign: https://dash.sibylline.group/mandate/requests/r2)")).toEqual({
+      issue: "ABC-1",
+      what: "publish",
+      signUrl: undefined,
+    });
+
+    // Direct doorPreflight also strips disallowed signUrl on hand-constructed Door objects and rejects secrets in raw sign URLs.
+    const directPf = doorPreflight({ issue: "ABC-1", what: "publish", signUrl: "https://evil.example.com/mandate/requests/r1" });
+    expect(directPf).toEqual({ kind: "ok", what: "publish", signUrl: undefined });
+
+    // Custom configured gateway host via proxy signUrlHosts permits only that host and strips the default host.
+    const customHosts = signHostsForGateway("https://mandate.corp.example");
+    const customAllowed = await drive({
+      role: "loop",
+      forms: true,
+      signUrlHosts: customHosts,
+      prompts: ["ship ABC-1"],
+      turn: async (ctx, n) =>
+        reply(
+          ctx,
+          n === 0
+            ? "eris-door: ABC-1 publish one (sign: https://mandate.corp.example/mandate/requests/r1)\neris-door: ABC-1 publish two (sign: https://dash.sibylline.group/mandate/requests/r2)\n"
+            : "ok\n",
+        ),
+      answer: () => ({ action: "accept", content: { decision: "approve" } }),
+    });
+    expect(customAllowed.forms).toHaveLength(2);
+    expect(customAllowed.forms[0].message).toContain("https://mandate.corp.example/mandate/requests/r1");
+    expect(customAllowed.forms[1].message).not.toContain("dash.sibylline.group");
+  });
+
+  // admits: integration: a session/prompt pipelined ahead of session/new resolving must still mark s.inTurn = true inside prompt() (preventing false unprompted release mid-turn) and reset s.inTurn = false on early refusal.
+  it("marks s.inTurn on pipelined session/prompt ahead of session/new and resets on early refusal", async () => {
+    /** When fromHost looks up sessions.get(sessionId) before opening resolves, s is undefined and s.inTurn stays false for the first turn, causing unprompted idle timers to fire mid-turn — observed across a pipelined session/new + session/prompt exchange. */
+    let formShownBeforeTurnDone = false;
+    let turnDone = false;
+    const pipelined = await drive({
+      role: "loop",
+      forms: true,
+      pipelineOpenDelayMs: 40,
+      prompts: ["Fix ABC-1"],
+      turn: async (ctx, n) => {
+        if (n === 0) {
+          ctx.update({ sessionUpdate: "agent_message_chunk", messageId: "m1", content: { type: "text", text: "eris-door: ABC-1 publish pipelined\n" } });
+          // Wait longer than unpromptedIdleMs (30ms): if s.inTurn were false, unprompted() would fire mid-turn.
+          await Bun.sleep(90);
+          turnDone = true;
+          return "end_turn";
+        }
+        return reply(ctx, "done\n");
+      },
+      onForm: () => {
+        if (!turnDone) formShownBeforeTurnDone = true;
+      },
+      answer: () => ({ action: "accept", content: { decision: "approve" } }),
+    });
+    expect(formShownBeforeTurnDone).toBe(false);
+    expect(pipelined.forms).toHaveLength(1);
+    expect(pipelined.recorded.map((d) => d.what)).toEqual(["publish pipelined"]);
+
+    // Early refusal on a pipelined first prompt must clear s.inTurn = false so subsequent prompts / unprompted messages are not wedged.
+    const refusedThenOk = await drive({
+      role: "loop",
+      forms: true,
+      pipelineOpenDelayMs: 30,
+      prompts: ["Fix ABC-1", "Fix ABC-1 retry"],
+      contextError: (idx) => (idx === 0 ? ErisError.precondition("acp-doctrine-invalid", { what: "bad doctrine", fix: "fix", docs: "docs/ERRORS.md#acp-doctrine-invalid" }) : null),
+      turn: async (ctx) => reply(ctx, "recovered\n"),
+    });
+    expect(refusedThenOk.frames.find((f) => f.id === 3)?.error?.message).toContain("acp-doctrine-invalid");
+    expect(refusedThenOk.frames.find((f) => f.id === 4)?.result?.stopReason).toBe("end_turn");
+  });
+
+  // admits: integration: doorLoop ownPrompt calls must time out with session/cancel, drain remaining doors/choices, warn, clean ownPrompts, and release s.checking so queued host prompts run (both prompted and unprompted).
+  it("bounds doorLoop ownPrompt with timeout, cancels hung runtime turn, and unblocks queued host prompts", async () => {
+    /** When doorLoop awaits ownPrompt without a timeout, a hung runtime reply to a door follow-up holds s.checking indefinitely and deadlocks queued host prompts — observed on prompted and unprompted door rounds with a hanging follow-up turn. */
+    const promptedHang = await drive({
+      role: "loop",
+      forms: true,
+      doorPromptTimeoutMs: 80,
+      prompts: ["Fix ABC-1"],
+      turn: async (ctx, n) => {
+        if (n === 0) return reply(ctx, "eris-door: ABC-1 publish first\neris-door: ABC-1 publish second\n");
+        if (n === 1) {
+          // Hang longer than doorPromptTimeoutMs on the door follow-up prompt.
+          await Bun.sleep(400);
+          return reply(ctx, "too late\n");
+        }
+        return reply(ctx, `after-timeout-${n}\n`);
+      },
+      onForm: (send, idx, waitId) => {
+        if (idx === 0) {
+          void waitId(951);
+          send({ jsonrpc: "2.0", id: 951, method: "session/prompt", params: { sessionId: "fake_1", prompt: [{ type: "text", text: "queued-after-timeout" }] } });
+        }
+      },
+      answer: () => ({ action: "accept", content: { decision: "approve" } }),
+    });
+    expect(promptedHang.toRuntime.some((f) => f.method === "session/cancel" && f.params?.sessionId === "fake_1")).toBe(true);
+    expect(promptedHang.warnings.some((w) => w.includes("did not finish the door follow-up in time"))).toBe(true);
+    expect(promptedHang.frames.find((f) => f.id === 3)?.error?.message).toContain("did not finish the door follow-up in time");
+    // Second door from turn 0 must be drained to chat instead of silently dropped or stalling.
+    expect(said(promptedHang, 2, 3)).toContain("Needs your sign-off** (the previous step failed): publish second (ABC-1).");
+    // Queued host prompt 951 must be unblocked and finish cleanly.
+    expect(promptedHang.frames.find((f) => f.id === 951)?.result?.stopReason).toBe("end_turn");
+    expect(promptedHang.backend.prompts.map((p) => p.prompt.at(-1)!.text)).toContain("queued-after-timeout");
+
+    // Unprompted door round timeout surfaces the error in chat and releases s.checking for the next host prompt.
+    const unpromptedHang = await drive({
+      role: "loop",
+      forms: true,
+      doorPromptTimeoutMs: 80,
+      prompts: ["Fix ABC-1", "after-unprompted-timeout"],
+      gapsMs: [120],
+      turn: async (ctx, n) => {
+        if (n === 0) {
+          setTimeout(() => ctx.update({ sessionUpdate: "agent_message_chunk", messageId: "bg-hang", content: { type: "text", text: "eris-door: ABC-1 publish bg-hang\n" } }), 10);
+          return reply(ctx, "turn-0\n");
+        }
+        if (n === 1) {
+          await Bun.sleep(400);
+          return reply(ctx, "bg-late\n");
+        }
+        return reply(ctx, "recovered-host\n");
+      },
+      answer: () => ({ action: "accept", content: { decision: "approve" } }),
+    });
+    expect(unpromptedHang.toRuntime.some((f) => f.method === "session/cancel" && f.params?.sessionId === "fake_1")).toBe(true);
+    expect(unpromptedHang.frames.find((f) => f.id === 4)?.result?.stopReason).toBe("end_turn");
+    expect(said(unpromptedHang, 3, 4)).toContain("did not finish the door follow-up in time");
+
+    // Unprompted blocked unlock door that emits QUIET_MARKER before timing out must NOT append QUIET_MARKER after the error notice,
+    // and late chunks emitted during cancel drain must be dropped without bleeding into the next prompt.
+    const quietBlockedHang = await drive({
+      role: "loop",
+      forms: true,
+      doorPromptTimeoutMs: 80,
+      prompts: ["Fix ABC-1", "clean-next-prompt"],
+      gapsMs: [120],
+      turn: async (ctx, n) => {
+        if (n === 0) {
+          setTimeout(() => ctx.update({ sessionUpdate: "agent_message_chunk", messageId: "bg-unlock", content: { type: "text", text: "eris-door: ABC-1 merge\n" } }), 10);
+          return reply(ctx, "turn-0\n");
+        }
+        if (n === 1) {
+          ctx.update({ sessionUpdate: "agent_message_chunk", messageId: "m-quiet", content: { type: "text", text: `${QUIET_MARKER}\n` } });
+          setTimeout(() => ctx.update({ sessionUpdate: "agent_message_chunk", messageId: "m-late", content: { type: "text", text: "eris-door: ABC-1 stale-late-door\n" } }), 100);
+          await Bun.sleep(120);
+          return "end_turn";
+        }
+        return reply(ctx, "next-turn-ok\n");
+      },
+    });
+    expect(quietBlockedHang.forms).toEqual([]);
+    const betweenUnprompted = said(quietBlockedHang, 3, 4);
+    expect(betweenUnprompted).toContain("did not finish the door follow-up in time");
+    expect(betweenUnprompted).not.toContain(QUIET_MARKER);
+    expect(quietBlockedHang.frames.find((f) => f.id === 4)?.result?.stopReason).toBe("end_turn");
   });
 });
 

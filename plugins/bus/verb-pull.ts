@@ -19,7 +19,7 @@ import { info, sanitizeDisplay } from "../../src/cli/gateway";
 import { ErisError, HeraCli, fn } from "@sibylline-labs/hera/cli";
 import { BUS_ACTIONS, BUS_TYPES, SUBJECT_MAX, matchSubject, parseSubjectPattern } from "eris/bus-contract";
 import type { BusAction, BusType, SubjectPattern } from "eris/bus-contract";
-import { loginRequired } from "../../src/cli/gateway";
+import { loginRequired, loginUrlRefused } from "../../src/cli/gateway";
 import { pullMachineId } from "./machine-id";
 import { PULL_LIMIT_DEFAULT, PULL_SCAN_MAX, pullFromHub } from "./pull";
 import type { PullFailure, PulledEvent } from "./pull";
@@ -118,6 +118,7 @@ const docs = (slug: string) => `docs/ERRORS.md#${slug}`;
 
 /** The refusal that names a failed pull's fix. */
 export function refusalFor(failure: PullFailure): ErisError {
+  if (failure.reason === "invalid_url") return loginUrlRefused(failure.what);
   if (failure.reason === "refused") {
     if (failure.status === 401) return loginRequired("the gateway refused the eris login token (401)");
     if (failure.status === 402 || failure.status === 403 || failure.status === 404) {

@@ -1,0 +1,89 @@
+[
+  {
+    "schema": "gate-receipt@v2",
+    "gate": "audit-surfaces",
+    "issue": "PR-341",
+    "verdict": "PASS",
+    "user_impact": "U1",
+    "actor": "audit-surfaces:pr-341",
+    "recorded_at": "2026-12-25T19:06:26.000Z",
+    "artifact": {
+      "_tag": "file",
+      "path": "audit-surfaces-PR-341.md",
+      "sha256": "117bc68d649740dc1db3d6ee9aaf08632668b04620785763e7f05569e65eff43",
+      "copy": {
+        "encoding": "gzip+base64",
+        "content": "H4sIAAAAAAACE21WTXPbNhC961dgJoc4Gn1YsmTLvjmdtslMp8lYSXslCCwpVCSgAqAVdfTj+xagZMXJwTQpLXbfvn1vqTfisYsbIa0Wa1KeYhDrzldSEb7QJj6Iz0/jm8VsMBiL4fCJdi6Y6PzhYTgURTDloWmMpXEjyzAlb0KR4t7LQEK5tkUCDpzd399Vy/vV8v76bnWtlnp1rdVtdTe/04v5fDlb3lbX8/limU+nwqQvEyzUTMlVNSsX13JWlnQrFW7nd3KhV4vbe3VzO1vRbLa6SOA8n4wbEq20sja2FoFCMM6OxH5j1EZoo4V1Uew9yqVItZG2pon4ZEnInGSEELGTXjYNNaKSduy6OEllvshvzrrWUEgYtVNhqul5GjKBYSpB7aTVhbgqHr/OChGdwM2qeDf6WXTI/PcH1n38+obDeT4MsLPmmXyQjVCNDOgnAfmLvDYqMTUcfn5cr4fDBLsyVnPfzuKwCX17g8GbN2Kt3A533GjoynEPYpSK9A+icWrbk7OTcfMgil3TgcgwrWWkE/Axh01iKIQnqYWxouqaBh36zq4pFvhk8POD6KTkgxxLVRcoK/C3RtbIxi0XIbrdJ9srk1O9wuBJOa9zkhNHtZc2DtSG1DbkE1JtZU35SBgrZ6OXKk6DV9MUHDjBRHzBYU8hClelRAXPD211Db0NILOhIKTnIWQitSgPmdgdOh54+rfj04xjT4hjbcley7KWxk4S9b/0kxsc8604iicKXRNx8/fmII6D43g8Pv8hDOLBd6oh6fGfYVraCwVJikxc4BFLCD2q7GUH/H5vAjcUO2/DRHwEGK0D66JQHAjKNFWSCzsvwtbsdmw65m0ictn5RdnChA8drPQ7M1aIEA3Ka1JGo/x+41D9kCWDbI2p4ijrDnqSLezlTdsi/7NsOspcByUt2LVBlFQ5EGYyeVIp2kVGCnJtfQJzM8JlwZclX+74sgIwpjm6DsA1nj6wCMss/BG6fzaEYUAHmnaEi2WVl+goUEMqpnXQwsbR2bSyYHUTmE0A2Uiv0/jz3GH8gG5TT9pU1QnY7SVLzMA6Qmi9gnnWPn5C7T9I1+Q/2kg1PHVgYaHMqfmJeBRQOQBGA3sbnmcFJwjDROz7QesTVYyhSQk5gJ03EsGhpJANPx2SLRF/MrO0ATygkZwplQiRyYLai3GRBBKiPASRT+bu1rORWM/xd/MD03/yXoyRPBgsXWeBAF4EIMy/lX6Lu94nOdXX8+5aiKsAN9l4EuC7V/I+QwzcEXmPlHuD9xR9g0YAxxJSoZf+/OsC9+Kqkk04YKDkFWZ8WeARHJWBqxfjMVvcefMfYemiGkvSsl2TTyJ9i2kl2hf6Dy87JnvlcoTHwYDhZymFPgCn8O0DzxOYqHfp3nUN0iXDcI8t+RrizBY67SJFZnd6P/VzPUMs4Y6kkMCTH/RwgU6ibk6eUvBMzrJJWsmdQFQj8MlWOxn1lXR46YMq90x5cf36bJJ/0uZKrb9srsHlvipKKDvyLuRL+G7hY9fis/S+OIrZEkUCGrgGN6ZJU3wPDNsHwGxROME6L7sjlAO14tQP0SjI26OCHH8Y0FHMXx97Iqik4B8s373tes92Nj2MoCMlebsm7UmuMo4Gy+x7o/K4IdCXgYirViqsrh7GSGx4cZ4egDjw1inhPU+1CdEfRnipbDERK85v4tbgxwpe3hbbkw/tSPKLhAuMxD/O2P7hXTImau28sRyRfsi8AIQmoXjXsDOho5YRB2w2Vrmvu5aNAJvqJi3Mlx0HanjJ4ccSBO7xOad2/Q8qVMIfzPYWbaht4+rJ4H+dd/+2SwoAAA==",
+        "bytes": 2635
+      }
+    },
+    "evidence": [
+      {
+        "kind": "text",
+        "content": "surface: auth, secrets; taxonomy: docs/dev/surfaces/auth.md (sha256 ce1f9beae8a66674c814e1b4e0ac0c8a07c2d5ebfd8c297f8e8307c1e00617ca), docs/dev/surfaces/secrets.md (sha256 7489170604466ab5856f019b8261a48834b779f5147d35615be37affee1fe2c5)",
+        "sha256": "e2743f20d544a006ba3cb20314581912016d65841b0408c5086d971ed51e9d48"
+      },
+      {
+        "kind": "text",
+        "content": "classes: AU1, AU2, AU3, AU4, AU5, AU6, AU7, AU8, S1, S2, S3",
+        "sha256": "6c651c76e2d289b3bf0928a3197d4ecedda0eafe0b7ecbaa85cf75ffe98b368f"
+      },
+      {
+        "kind": "text",
+        "content": "head: 4c1ca8f1b40a1bbe6acb4027a4d8469c3618e118",
+        "sha256": "9dfe76facadbc496ddf9e47b65411177cc2a054471985cbe03b7d7c2e26fd56b"
+      },
+      {
+        "kind": "text",
+        "content": "result: PASS (one sub-surface, the surface lock write path; no finding on this change)",
+        "sha256": "a6cc1a4e5df0670e8f5a08cb9e9880b1aad46ce80e5602110871578241f9c218"
+      }
+    ]
+  },
+  {
+    "schema": "gate-receipt@v2",
+    "gate": "adversarial-review",
+    "issue": "PR-341",
+    "verdict": "PASS",
+    "user_impact": "U1",
+    "actor": "adversarial-review:pr-341",
+    "recorded_at": "2026-12-25T19:06:26.000Z",
+    "artifact": {
+      "_tag": "file",
+      "path": "adversarial-review-PR-341.md",
+      "sha256": "3c576c06f5461e07131375e7716cce95f096763f2958f485a8041dd443fe47d8",
+      "copy": {
+        "encoding": "gzip+base64",
+        "content": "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",
+        "bytes": 5923
+      }
+    },
+    "evidence": [
+      {
+        "kind": "text",
+        "content": "surface: auth, secrets; taxonomy: docs/dev/surfaces/auth.md (sha256 ce1f9beae8a66674c814e1b4e0ac0c8a07c2d5ebfd8c297f8e8307c1e00617ca), docs/dev/surfaces/secrets.md (sha256 7489170604466ab5856f019b8261a48834b779f5147d35615be37affee1fe2c5)",
+        "sha256": "e2743f20d544a006ba3cb20314581912016d65841b0408c5086d971ed51e9d48"
+      },
+      {
+        "kind": "text",
+        "content": "classes: AU1, AU2, AU3, AU4, AU5, AU6, AU7, AU8, S1, S2, S3",
+        "sha256": "6c651c76e2d289b3bf0928a3197d4ecedda0eafe0b7ecbaa85cf75ffe98b368f"
+      },
+      {
+        "kind": "text",
+        "content": "head: 4c1ca8f1b40a1bbe6acb4027a4d8469c3618e118",
+        "sha256": "9dfe76facadbc496ddf9e47b65411177cc2a054471985cbe03b7d7c2e26fd56b"
+      },
+      {
+        "kind": "text",
+        "content": "result: PASS (0 findings on this change; one older item outside the diff routed to the backlog)",
+        "sha256": "fc41b6a7362306f5a7471f30cdcfc9421595699b3528cd817321a90e69d958fe"
+      },
+      {
+        "kind": "text",
+        "content": "model: google/gemini-4-neon, fresh context, not the author",
+        "sha256": "3ef31d56cbd2280608939e0fbab82fa451b67381f1c694e70b238df46d2a5ea1"
+      }
+    ]
+  }
+]

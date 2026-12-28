@@ -21,10 +21,10 @@
  * Nothing found is `unresolved`, never a guess.
  */
 
-import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
-import { type GateArtifact, headMatches, sha256Hex } from "eris/gates-contract";
+import { type GateArtifact, headMatches, isSafeGitArtifactPath, sha256Hex } from "eris/gates-contract";
 import { precondition } from "./failure";
 import { cloneRoot, commitBoundToHead, type Git, ok, remoteSlug, repoRoot, revParse, run, worktreeForBranch } from "./git";
 
@@ -189,6 +189,36 @@ const readOr = (p: string): Uint8Array | null => {
   }
 };
 
+/**
+ * Read a repo-relative regular file strictly confined inside `root`: rejects unsafe paths,
+ * symlinks at any ancestor or leaf component, non-regular files, and any `realpathSync` escape
+ * outside `root`.
+ */
+function readConfinedGitFile(root: string, relPath: string): Uint8Array | null {
+  if (!isSafeGitArtifactPath(relPath)) return null;
+  const parts = relPath.split("/");
+  let cur = root;
+  for (let i = 0; i < parts.length; i++) {
+    cur = join(cur, parts[i]!);
+    try {
+      const st = lstatSync(cur);
+      if (st.isSymbolicLink()) return null;
+      if (i < parts.length - 1 ? !st.isDirectory() : !st.isFile()) return null;
+    } catch {
+      return null;
+    }
+  }
+  try {
+    const realRoot = realpathSync(root);
+    const realTarget = realpathSync(cur);
+    const rel = relative(realRoot, realTarget).split("\\").join("/");
+    if (rel === "" || rel === ".." || rel.startsWith("../") || isAbsolute(rel)) return null;
+  } catch {
+    return null;
+  }
+  return readOr(cur);
+}
+
 const nonEmpty = (v: string | undefined): string | undefined => (v !== undefined && v.trim() !== "" ? v : undefined);
 
 /** The harness clone the installer keeps: `ERIS_HARNESS_CLONE`, else `~/.eris/harness`. */
@@ -240,7 +270,7 @@ async function atRef(g: Git, root: string, branch: string, path: string, explici
         }
       }
     }
-    return readOr(join(wt.path, path));
+    return readConfinedGitFile(wt.path, path);
   }
   for (const rev of explicitRevs ?? (await orderedBranchRevs(g, root, branch))) {
     if ((await revParse(g, rev, root)) === null) continue;
@@ -252,7 +282,7 @@ async function atRef(g: Git, root: string, branch: string, path: string, explici
 
 /** Ranks several checkouts of one repo by (holds `commit` at or before its tip, tip dominance, has a worktree on `ref`, has `commit`, order). */
 async function rankRoots(g: Git, roots: ReadonlyArray<string>, ref: string, path: string, commit?: string) {
-  if (roots.length <= 1) return { roots, dirtyWorktreePaths: [] as ReadonlyArray<string> };
+  if (roots.length <= 1) return { roots, dirtyWorktreeFiles: [] as ReadonlyArray<{ readonly root: string; readonly path: string }> };
   const scored: Array<{ root: string; idx: number; wtPath: string | null; tipSha: string | null; dirtyWorktree: boolean; atOrAfterCommit: boolean; dominatedBy: number; hasWorktree: boolean; hasCommit: boolean }> = [];
   for (const [idx, root] of roots.entries()) {
     const wt = await worktreeForBranch(g, root, ref);
@@ -290,10 +320,10 @@ async function rankRoots(g: Git, roots: ReadonlyArray<string>, ref: string, path
       Number(y.hasCommit) - Number(x.hasCommit) ||
       x.idx - y.idx,
   );
-  const dirtyWorktreePaths = scored
+  const dirtyWorktreeFiles = scored
     .filter((s) => s.dirtyWorktree && s.wtPath !== null && (commit !== undefined ? s.atOrAfterCommit : s.dominatedBy === 0))
-    .map((s) => join(s.wtPath!, path));
-  return { roots: scored.map((s) => s.root) as ReadonlyArray<string>, dirtyWorktreePaths: dirtyWorktreePaths as ReadonlyArray<string> };
+    .map((s) => ({ root: s.wtPath!, path }));
+  return { roots: scored.map((s) => s.root) as ReadonlyArray<string>, dirtyWorktreeFiles: dirtyWorktreeFiles as ReadonlyArray<{ readonly root: string; readonly path: string }> };
 }
 
 /** The issue's branches, local before `origin/`, each in refname order. */
@@ -318,15 +348,18 @@ export async function resolveArtifact(g: Git, cwd: string, a: GateArtifact, issu
     const bytes = readOr(isAbsolute(a.path) ? a.path : resolve(cwd, a.path));
     return bytes === null ? null : { kind: "bytes", bytes };
   }
+  if (!isSafeGitArtifactPath(a.path)) {
+    return { kind: "unresolved", why: "invalid git artifact path: must be a repo-relative path without '..', '.', backslashes, '.git', or a leading '/'" };
+  }
   const roots = await candidateRoots(g, cwd, a.repo);
   if (roots.length === 0) return { kind: "unresolved", why: `no checkout of ${a.repo} here or in the clone-root map` };
-  const { roots: ranked, dirtyWorktreePaths } = await rankRoots(g, roots, a.ref, a.path, a.commit);
+  const { roots: ranked, dirtyWorktreeFiles } = await rankRoots(g, roots, a.ref, a.path, a.commit);
   for (const root of ranked) {
     const atRecorded = await atRef(g, root, a.ref, a.path);
     if (atRecorded !== null) {
       if (sha256Hex(atRecorded) === a.sha256) {
-        for (const dirtyFile of dirtyWorktreePaths) {
-          const dirtyBytes = readOr(dirtyFile);
+        for (const dirtyFile of dirtyWorktreeFiles) {
+          const dirtyBytes = readConfinedGitFile(dirtyFile.root, dirtyFile.path);
           if (dirtyBytes !== null && sha256Hex(dirtyBytes) !== a.sha256) return { kind: "bytes", bytes: dirtyBytes };
         }
       }
@@ -335,7 +368,7 @@ export async function resolveArtifact(g: Git, cwd: string, a: GateArtifact, issu
   }
   const copies: Uint8Array[] = [];
   for (const root of ranked) {
-    const checkout = readOr(join(root, a.path));
+    const checkout = readConfinedGitFile(root, a.path);
     if (checkout !== null) copies.push(checkout);
     for (const b of await issueBranches(g, root, issue)) {
       const bytes = await atRef(g, root, b.branch, a.path, [b.ref]);
@@ -356,22 +389,44 @@ export interface TargetHead {
   readonly diffSha256?: string | undefined;
 }
 
+type RecordedReviewBase =
+  | { readonly kind: "base"; readonly base: string }
+  | { readonly kind: "absent" }
+  | { readonly kind: "invalid" };
+
+const INVALID_BASE_CHARS = /[\s\u0000-\u001f\u007f]/;
+
 /**
- * The base recorded in `<git-dir>/eris/review-<pr>/context.json`, or undefined when none is recorded.
+ * The base recorded in `<git-dir>/eris/review-<pr>/context.json`.
  * A merged PR's head is an ancestor of origin/main, so its diff digest is only reproducible against
- * its recorded base. A value that could read as a git option is ignored.
+ * its recorded base. Distinguishes absent (`ENOENT`) from corrupt, unreadable, or malformed
+ * `context.json` (including option-shaped or control-character `base` values), failing closed on
+ * the latter instead of falling back to `origin/main`.
  */
-async function recordedReviewBase(g: Git, root: string, pr: number): Promise<string | undefined> {
+async function recordedReviewBase(g: Git, root: string, pr: number): Promise<RecordedReviewBase> {
+  if (!Number.isSafeInteger(pr) || pr <= 0) return { kind: "invalid" };
   const gd = await run(g, root, ["rev-parse", "--absolute-git-dir"]);
-  if (!ok(gd)) return undefined;
-  const file = join(gd.stdout.toString("utf8").trim(), "eris", `review-${pr}`, "context.json");
+  if (!ok(gd)) return { kind: "invalid" };
+  const gitDir = gd.stdout.toString("utf8").trim();
+  if (gitDir === "") return { kind: "invalid" };
+  const file = join(gitDir, "eris", `review-${pr}`, "context.json");
+  let text: string;
   try {
-    const raw: unknown = JSON.parse(readFileSync(file, "utf8"));
-    const b = typeof raw === "object" && raw !== null ? (raw as { base?: unknown }).base : undefined;
-    return typeof b === "string" && b !== "" && !/^-/.test(b) ? b : undefined;
-  } catch {
-    return undefined;
+    text = readFileSync(file, "utf8");
+  } catch (e) {
+    const code = (e as { code?: unknown } | null)?.code;
+    return code === "ENOENT" ? { kind: "absent" } : { kind: "invalid" };
   }
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    return { kind: "invalid" };
+  }
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw) || !Object.hasOwn(raw, "base")) return { kind: "invalid" };
+  const b = (raw as { base?: unknown }).base;
+  if (typeof b !== "string" || b === "" || /^-/.test(b) || INVALID_BASE_CHARS.test(b)) return { kind: "invalid" };
+  return { kind: "base", base: b };
 }
 
 /**
@@ -379,9 +434,9 @@ async function recordedReviewBase(g: Git, root: string, pr: number): Promise<str
  * for `pr`, else `origin/main` exists in the checkout, the sha256 of its diff to `rev`) for a review
  * report's `target.repo`, using the same repo lookup as `resolveArtifact`. When `reportHead` resolves
  * to an ancestor of `rev` with only `thoughts/` changed since, resolves to that recorded commit and
- * its diff. Returns null when no checkout of `repo` is present. An explicit `rev` whose commit,
- * merge-base or diff cannot be read in the checkout fails closed: its diff digest is "", which no
- * report matches.
+ * its diff. Returns null when no checkout of `repo` is present. When the commit, `base`, merge-base,
+ * or diff cannot be verified in the checkout (including option-shaped `rev` or `base`), fails closed
+ * with `diffSha256: ""`, which no report matches.
  */
 export async function resolveTargetHead(
   g: Git,
@@ -410,18 +465,29 @@ export async function resolveTargetHead(
   }
   if (prHead === null || prHead === "") return rev !== undefined ? { headSha: rev, diffSha256: "" } : null;
   let headSha = prHead;
-  if (reportHead !== undefined && !headMatches(reportHead, prHead)) {
+  if (reportHead !== undefined && reportHead !== "" && !/^-/.test(reportHead) && !headMatches(reportHead, prHead)) {
     const recorded = await revParse(g, reportHead, headRoot);
     if (recorded !== null && headMatches(reportHead, recorded)) {
       const bound = await commitBoundToHead(g, headRoot, recorded, prHead);
       if (bound.bound) headSha = recorded;
     }
   }
-  const unverified: TargetHead = rev !== undefined ? { headSha, diffSha256: "" } : { headSha };
-  const baseRef = base ?? (pr === undefined ? undefined : await recordedReviewBase(g, headRoot, pr)) ?? "origin/main";
+  const unverified: TargetHead = { headSha, diffSha256: "" };
+  if (base !== undefined && (base === "" || /^-/.test(base))) return unverified;
+  let baseRef: string;
+  if (base !== undefined) {
+    baseRef = base;
+  } else if (pr !== undefined) {
+    const recorded = await recordedReviewBase(g, headRoot, pr);
+    if (recorded.kind === "invalid") return unverified;
+    baseRef = recorded.kind === "base" ? recorded.base : "origin/main";
+  } else {
+    baseRef = "origin/main";
+  }
+  if (baseRef === "" || /^-/.test(baseRef)) return unverified;
   const mb = await run(g, headRoot, ["merge-base", baseRef, headSha]);
   const fork = ok(mb) ? mb.stdout.toString("utf8").trim() : "";
-  if (fork === "") return unverified;
-  const diff = await run(g, headRoot, ["diff", "--no-ext-diff", "--no-color", fork, headSha]);
+  if (fork === "" || /^-/.test(fork)) return unverified;
+  const diff = await run(g, headRoot, ["diff", "--no-ext-diff", "--no-color", "--ignore-submodules=none", fork, headSha, "--"]);
   return ok(diff) ? { headSha, diffSha256: sha256Hex(diff.stdout) } : unverified;
 }

@@ -17,8 +17,9 @@
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import { decodeResult } from "eris/gates-contract";
-import { httpAnswer, jsonOf } from "../../src/cli/gateway";
+import { bearerOriginProblem, httpAnswer, jsonOf } from "../../src/cli/gateway";
 import { TPM_INITIATIVE_STATUSES, TPM_LIMITS, TPM_PROJECT_STATES, type TpmInitiative, type TpmIssue, type TpmProject, type TpmReviewEpic, type TpmSocrates } from "./contract";
+import { isReviewEpic } from "./socrates";
 
 /**
  * The page ceilings one audit may spend: at most 20 initiative reads, 10 project pages, per project 80 pages of open
@@ -32,7 +33,7 @@ export interface Gateway {
   readonly fetch?: typeof globalThis.fetch | undefined;
 }
 
-export type LegFailure = { readonly kind: "unauthorized" | "unreachable" | "bad-reply" | "not-found" | "truncated"; readonly what: string };
+export type LegFailure = { readonly kind: "unauthorized" | "unreachable" | "bad-reply" | "not-found" | "truncated" | "invalid-url"; readonly what: string };
 export type Leg<A> = { readonly ok: true; readonly value: A } | { readonly ok: false; readonly failure: LegFailure };
 
 const PageInfo = Schema.Struct({ hasNextPage: Schema.Boolean, endCursor: Schema.optionalKey(Schema.NullOr(Schema.String)) });
@@ -112,7 +113,9 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** One GET, decoded; any non-2xx, unreachable host or undecodable body is a failed leg. */
 async function get<S extends Schema.Top>(gw: Gateway, path: string, query: Record<string, string | readonly string[]>, schema: S, what: string): Promise<Leg<S["Type"]>> {
-  const url = new URL(path, gw.url);
+  const originProblem = bearerOriginProblem(gw.url, "the eris login URL");
+  if (originProblem !== null) return { ok: false, failure: { kind: "invalid-url", what: originProblem } };
+  const url = new URL(`${gw.url.replace(/\/+$/, "")}${path}`);
   for (const [k, v] of Object.entries(query)) for (const one of typeof v === "string" ? [v] : v) url.searchParams.append(k, one);
   const got = await httpAnswer({ method: "GET", url: url.toString(), headers: { authorization: `Bearer ${gw.token}`, accept: "application/json" }, timeoutMs: 60_000, maxBytes: 16 * 1024 * 1024, fetch: gw.fetch });
   if (got.kind !== "answer") return { ok: false, failure: { kind: "unreachable", what: `${what}: ${got.kind === "timeout" ? "timed out" : got.message}` } };
@@ -330,7 +333,8 @@ async function pagedIssues(gw: Gateway, projectId: string, query: Record<string,
 
 /**
  * One project's issues without its closed history: every open issue, the completed ones inside `captureDays` (plus the newest
- * one older, so the project still shows done work), and the completed children of each open parent that has open children.
+ * one older, so the project still shows done work), and the completed children of each open parent that has open children or
+ * each empty open review Epic (with comments, so unanswered carry-over questions remain visible past `captureDays`).
  * Canceled and duplicate issues are never read; the audit needs them only as blocker targets, which stay unresolved.
  */
 async function readIssues(gw: Gateway, projectId: string, captureDays: number, nowMs: number): Promise<Leg<TpmIssue[]>> {
@@ -351,10 +355,17 @@ async function readIssues(gw: Gateway, projectId: string, captureDays: number, n
   const rows = [...open.value, ...(recent.length > 0 ? recent : done.value.slice(0, 1))];
   const have = new Set(rows.map((i) => i.key));
   const openKeys = new Set(open.value.map((i) => i.key));
-  const parents = [...new Set(open.value.filter((i) => i.parent !== null && openKeys.has(i.parent)).map((i) => i.parent!))];
-  if (parents.length > PAGE_CEILINGS.parentReads) return legFail("truncated", `project ${projectId}: more than ${PAGE_CEILINGS.parentReads} open parents with open children`);
+  const openWithChildren = new Set(open.value.filter((i) => i.parent !== null && openKeys.has(i.parent)).map((i) => i.parent!));
+  const emptyReviewEpics = new Set(open.value.filter((i) => isReviewEpic(i) && !openWithChildren.has(i.key)).map((i) => i.key));
+  const parents = [...new Set([...openWithChildren, ...emptyReviewEpics])];
+  if (parents.length > PAGE_CEILINGS.parentReads) return legFail("truncated", `project ${projectId}: more than ${PAGE_CEILINGS.parentReads} open parents with open children or empty review Epics`);
   for (const parent of parents) {
-    const kids = await pagedIssues(gw, projectId, { parent, exclude_state_type: ["canceled", "duplicate", ...OPEN_TYPES] }, PAGE_CEILINGS.completedPagesPerProject, `completed children of ${parent}`);
+    const query: Record<string, string | readonly string[]> = {
+      parent,
+      exclude_state_type: ["canceled", "duplicate", ...OPEN_TYPES],
+      ...(emptyReviewEpics.has(parent) ? { include: FULL } : {}),
+    };
+    const kids = await pagedIssues(gw, projectId, query, PAGE_CEILINGS.completedPagesPerProject, `completed children of ${parent}`);
     if (!kids.ok) return kids;
     for (const k of kids.value) if (!have.has(k.key)) { have.add(k.key); rows.push(k); }
   }

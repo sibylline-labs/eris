@@ -23,7 +23,7 @@ export type SurfacesValidationResult = {
 export declare function validateSurfacesYaml(text: string): SurfacesValidationResult;
 /** One line per issue, as the `gate-surfaces-invalid` block names them. */
 export declare const issuesText: (issues: ReadonlyArray<SurfacesIssue>) => string;
-/** Expand brace alternation `{a,b}` (nested braces included); unbalanced braces are literal. */
+/** Expand brace alternation `{a,b}` (nested braces included, capped at `MAX_SURFACE_GLOB_EXPANSIONS`); unbalanced braces are literal. */
 export declare function expandBraces(pattern: string): string[];
 /** A brace-expanded v1 surface glob (`*`, `**`, `?`) as an anchored regular expression. */
 export declare function globToRegex(pattern: string): string;

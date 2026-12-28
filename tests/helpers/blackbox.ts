@@ -287,14 +287,32 @@ function report(r: Run, why: string): string {
   return `${why}\n--- status ---\n${r.status}\n--- stdout ---\n${r.stdout}\n--- stderr ---\n${r.stderr}`;
 }
 
+const DOCS_BASE = "https://github.com/sibylline-labs/eris/blob/main";
+
 /**
  * The whole OUTPUT-CONTRACT §4 grammar in one assertion: exactly one `ERROR `
  * line, exactly one `slug: ` line carrying <slug>, exactly two `docs: ` lines
  * (local, then GitHub), order ERROR < slug < every fix < docs, the prefixes
- * INCLUDING their single trailing space, exit 1, and nothing on stdout. The
+ * INCLUDING their single trailing space, exit 1, and nothing on stdout (a text
+ * run: `expectJsonFailure` is the JSON one). The
  * GitHub line is under `docsBase`: core's, unless a distribution ran.
  */
-export function expectFailBlock(r: Run, slug: string, docsBase = "https://github.com/sibylline-labs/eris/blob/main"): void {
+export function expectFailBlock(r: Run, slug: string, docsBase = DOCS_BASE): void {
+  const problems = failBlockProblems(r, slug, docsBase);
+  if (r.stdoutBytes.length !== 0) problems.push("expected empty stdout");
+  expect(problems, report(r, problems.join("; "))).toEqual([]);
+}
+
+/** The failure of a command line that asked for JSON: the same block on stderr, and on stdout
+ *  one record whose fields are that block's (docs/OUTPUT-CONTRACT.md#41-the-json-failure-record). */
+export function expectJsonFailure(r: Run, slug: string, docsBase = DOCS_BASE): void {
+  const problems = failBlockProblems(r, slug, docsBase);
+  expect(problems, report(r, problems.join("; "))).toEqual([]);
+  const field = (p: string) => r.stderr.split("\n").filter((l) => l.startsWith(p)).map((l) => l.slice(p.length));
+  expect(expectStdoutJson(r)).toEqual({ error: { slug, reason: field("ERROR ")[0], fix: field("fix: ").join("\n") || null, docs: field("docs: ")[1] } });
+}
+
+function failBlockProblems(r: Run, slug: string, docsBase: string): string[] {
   const lines = r.stderr.split("\n");
   const idx = (p: string) => lines.map((l, i) => (l.startsWith(p) ? i : -1)).filter((i) => i >= 0);
   const errs = idx("ERROR ");
@@ -314,8 +332,7 @@ export function expectFailBlock(r: Run, slug: string, docsBase = "https://github
   }
   if (!lines.some((l) => l.startsWith(`docs: ${docsBase}/`))) problems.push("expected the GitHub docs: line");
   if (r.status !== 1) problems.push(`expected exit 1, got ${r.status}`);
-  if (r.stdoutBytes.length !== 0) problems.push("expected empty stdout");
-  expect(problems, report(r, problems.join("; "))).toEqual([]);
+  return problems;
 }
 
 /** Byte-exact: a lone newline on stdout is still contamination for `v=$(eris …); [ -z "$v" ]`. */

@@ -326,6 +326,22 @@ describe("indexed pattern queries and retention", () => {
     expect(store.unhandledMatching([], 10, s(1))).toEqual([]);
   });
 
+  // admits: `status` marks a stuck session from this timestamp; it must name the oldest event the session has not
+  // handled (not the newest, not another session's), and be null once nothing is pending
+  it("names when the oldest unhandled event was stored, and null when none waits", () => {
+    const store = openStore();
+    const p = [pattern("linear:issue:*")];
+    expect(store.oldestUnhandledAt(p, s(1))).toBeNull();
+    store.insert(1, busEnvelope(1, ["linear:issue:ABC-1"]));
+    store.insert(2, busEnvelope(2, ["linear:issue:ABC-2"]));
+    const first = store.oldestUnhandledAt(p, s(1));
+    expect(first !== null && Number.isFinite(Date.parse(first))).toBe(true);
+    store.markHandled(1, s(1));
+    store.markHandled(2, s(1));
+    expect([store.oldestUnhandledAt(p, s(1)), store.oldestUnhandledAt([], s(2))]).toEqual([null, null]);
+    expect(store.oldestUnhandledAt(p, s(2))).toBe(first);
+  });
+
   // admits: retention deletes rows above the hub-acked seq (a hole ackable then stalls on), keeps
   // pruned events' subjects or marks, or never deletes at all; SQL on a file
   it("prunes only a prefix at or below the acked seq, past the kept count or the age, with its subjects and marks", () => {
@@ -351,6 +367,30 @@ describe("indexed pattern queries and retention", () => {
     const left = (t: string): number => check.query<{ n: number }, []>(`SELECT COUNT(*) AS n FROM ${t} WHERE seq <= 10`).get()?.n ?? -1;
     expect([left("events"), left("event_subjects"), left("handled")]).toEqual([0, 0, 0]);
     expect(check.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM event_subjects").get()?.n).toBe(2);
+    check.close();
+  });
+
+  // admits: a shown mark that is shared across sessions, hides the event from a plain listing, or outlives its event or its binding either re-injects an event every tool call or silently drops one a session never saw; SQL on a file
+  it("shows an event once per channel session, leaves it unhandled, and forgets the mark with the event or the binding", () => {
+    const store = openStore();
+    const both = [pattern("linear:issue:*")];
+    for (let n = 1; n <= 3; n++) store.insert(n, busEnvelope(n));
+    const ids = (shownTo?: string): number[] => store.unhandledMatching(both, 10, s(1), shownTo).map((e) => e.seq);
+
+    expect([ids("sess-a"), store.countUnhandled(both, s(1), "sess-a")]).toEqual([[1, 2, 3], 3]);
+    store.markShown("sess-a", [1, 2]);
+    store.markShown("sess-a", [2]);
+    expect([ids("sess-a"), store.countUnhandled(both, s(1), "sess-a"), ids("sess-b"), ids()]).toEqual([[3], 1, [1, 2, 3], [1, 2, 3]]);
+
+    store.dropChannelBinding("sess-a");
+    expect(ids("sess-a")).toEqual([1, 2, 3]);
+
+    store.markShown("sess-b", [1, 2, 3]);
+    expect(store.prune({ upTo: 2, keep: 0, before: "2999-01-01T00:00:00.000Z" })).toEqual([1, 2]);
+    store.close();
+    open.splice(0);
+    const check = new Database(dbPath, { readonly: true });
+    expect(check.query<{ seq: number }, []>("SELECT seq FROM event_shown ORDER BY seq").all().map((r) => r.seq)).toEqual([3]);
     check.close();
   });
 
@@ -569,5 +609,34 @@ describe("channel bindings and frames", () => {
     expect(second.channelBinding(SESSION)).toBeNull();
     const schemaAfter = new Database(dbPath).query<{ v: string }, []>("SELECT v FROM meta WHERE k = 'schema'").get()?.v;
     expect(schemaAfter).toBe(schemaBefore);
+  });
+
+  // admits: boundary-io: unshownWakeCounts must exclude context frames, surfaced wakes and handled wakes across sessions; SQL predicate semantics over channel_frames are runtime-only
+  it("counts only unhandled unsurfaced waking frames per session", () => {
+    const store = openStore();
+    const OTHER = "ses_other";
+    const otherFrame = (c_seq: number, delivery: "queue" | "steer" | "context"): LocalChannelFrame =>
+      Schema.decodeUnknownSync(LocalChannelFrame)({
+        c_seq,
+        session: OTHER,
+        from: "operator",
+        sent_at: "2026-11-18T01:00:00.000Z",
+        message: { channel: "bus-channel@1", kind: "agent.nudge", to: `session:${OTHER}`, delivery, body: `body ${c_seq}`, reply_to: null },
+      });
+    store.insertChannelFrame(frame(1, "context"), at(1));
+    store.insertChannelFrame(frame(2, "queue"), at(2));
+    store.insertChannelFrame(frame(3, "steer"), at(3));
+    store.insertChannelFrame(otherFrame(10, "queue"), at(4));
+
+    expect(Object.fromEntries(store.unshownWakeCounts())).toEqual({ [SESSION]: 2, [OTHER]: 1 });
+
+    store.markChannelSurfaced(SESSION, 2, at(5));
+    expect(Object.fromEntries(store.unshownWakeCounts())).toEqual({ [SESSION]: 1, [OTHER]: 1 });
+
+    store.markChannelHandled(SESSION, 3, at(6));
+    expect(Object.fromEntries(store.unshownWakeCounts())).toEqual({ [OTHER]: 1 });
+
+    store.dropChannelBinding(OTHER);
+    expect(Object.fromEntries(store.unshownWakeCounts())).toEqual({});
   });
 });

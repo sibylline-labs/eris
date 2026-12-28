@@ -4,7 +4,7 @@
  *   bun scripts/ci-local.ts [--only <gate,…>] [--skip <gate,…>]
  *
  * One gate per ci.yml job, named by the job id, in the workflow's order: `bun`,
- * `binary-oracle`, `ast-grep`, `shellcheck`, `scrub`, `npm-pack`. Every gate runs
+ * `binary-oracle`, `ast-grep`, `shellcheck`, `scrub`, `npm-pack`, `gates`. Every gate runs
  * even after one fails, as CI's independent jobs do, and the verdict comes last;
  * exit 1 when any failed, 2 on misuse.
  *
@@ -215,6 +215,12 @@ export const GATES: Gate[] = [
     job: "npm-pack",
     ciRun: [],
     run: (ciText) => runJobSteps(ciText, "npm-pack"),
+  },
+  {
+    name: "gates",
+    job: "gates",
+    ciRun: [],
+    run: () => sh("bun test tests/gates-policy.test.ts"),
   },
 ];
 

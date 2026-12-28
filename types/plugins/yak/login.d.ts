@@ -46,7 +46,7 @@
  */
 import { type VerbContext } from "../../src/cli/gateway";
 /** The `docs/ERRORS.md` slugs this module raises (`tests/errors-doc.test.ts`). */
-export type LoginSlug = "login-unreachable" | "login-refused" | "login-denied" | "login-expired" | "login-env-token-overrides" | "login-org-differs" | "login-org-mismatch";
+export type LoginSlug = "login-unreachable" | "login-refused" | "login-denied" | "login-expired" | "login-env-token-overrides" | "login-org-differs" | "login-org-mismatch" | "login-url-refused";
 export declare const LOGIN_USAGE = "Usage: eris login [--url <url>] [--org <id>] [--no-browser]\n\nSign this machine in with a device code: approve the code shown here in your\nbrowser, and the token is written to ~/.eris/yaks.json (mode 0600), where\n'eris yak' reads it. ERIS_YAKS_TOKEN, when set, still wins over the file.\n\nOne machine can be signed in to several orgs. The token belongs to the org\nyou are signed in to in the browser when you approve. The first login, or a\nlogin to the same org, is this machine's default org; a login to another org\nis added beside it. A repo acts as another org when its eris.yaml names it\n(repo: {org: <org id>}) or ERIS_ORG is set; 'eris whoami' shows which.\n\n  --org <id>     the org you expect to land on (the id 'eris whoami' prints):\n                 a login that ends in another org is refused and writes nothing\n  --url <url>    the endpoint (default: $ERIS_YAKS_URL, then the url\n                 already in ~/.eris/yaks.json, then https://api.sibylline.group)\n  --no-browser   print the link without trying to open a browser\n";
 export declare const LOGOUT_USAGE = "Usage: eris logout\n\nRemove the token of the org this directory acts as from ~/.eris/yaks.json\n(the default org, unless ERIS_ORG or the repo's eris.yaml selects another),\nkeeping the default org's url. The token stays valid until it is revoked:\nrun 'eris tokens revoke <id>' (ids: 'eris tokens ls', which needs a sign-in, so\ndo it before logging out) or revoke it under Settings > API Tokens.\n";
 export interface LoginDeps {
@@ -62,6 +62,19 @@ export interface LoginDeps {
     /** Run after the token is written and the success line printed; its outcome never changes the exit. */
     afterLogin?: (ctx: VerbContext) => Promise<void>;
 }
-export declare function defaultOpenBrowser(url: string): Promise<void>;
+/**
+ * Parse and validate an RFC 8628 verification URI (`verification_uri` or `verification_uri_complete`):
+ * permits `https:` (or `http:` on `localhost`, `127.0.0.1`, or `[::1]` only) with no control chars,
+ * whitespace, backslashes, or embedded userinfo, while preserving query parameters.
+ */
+export declare function validateVerificationUri(raw: string): string | null;
+export interface OpenBrowserOptions {
+    readonly isTTY?: boolean;
+    readonly platform?: NodeJS.Platform;
+    readonly run?: (cmd: string[], cwd: string, timeoutMs: number, opts?: {
+        readonly env?: Readonly<Record<string, string>>;
+    }) => Promise<unknown>;
+}
+export declare function defaultOpenBrowser(url: string, env?: Readonly<Record<string, string | undefined>>, opts?: OpenBrowserOptions): Promise<void>;
 export declare function runLogin(args: string[], ctx: VerbContext, deps?: LoginDeps): Promise<number>;
 export declare function runLogout(args: string[], ctx: VerbContext, deps?: Pick<LoginDeps, "home" | "cwd">): Promise<number>;

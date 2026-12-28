@@ -76,6 +76,10 @@ export declare const MANDATE_REQUEST_CODES: {
         readonly status: 409;
         readonly what: "the request was not signed and claimed before it expired";
     };
+    readonly request_rejected: {
+        readonly status: 409;
+        readonly what: "the request was rejected by a signer";
+    };
     readonly already_signed: {
         readonly status: 409;
         readonly what: "the request was already signed";

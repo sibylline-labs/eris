@@ -25,8 +25,12 @@ eris yak discover    [teams|projects|states|labels] [--team <id|key|name>]
 eris yak config get
 eris yak config set  --team <id|key|name> [--project <id|name|none>] [--state <id|name|none>] [--labels <id|name,…>]
                      [--auto-route-projects <true|false>] [--component-label-group <id|name|none>]
+                     [--verb-label <issue|suggest|fatal>=<id|name|none>]... [--new-issue-cap <n>]
+                     [--new-issue-window-minutes <n>] [--comments-per-cluster-cap <n>] [--fatal-urgent <true|false>]
+                     [--vendor-team <id|key|name|none>] [--vendor-project <id|name|none>] [--vendor-state <id|name|none>]
 eris yak reports
 eris yak clusters    [--days 7|30] [--limit <1..50>] [--min-sightings <n>]
+eris yak metrics     [--days 7|30|90]
 eris yak show        <cluster-or-observation-id>
 eris yak retry       <observation-id>
 eris yak checkpoint  <vendor-report-id> --stage <stage> --note <text> [--release <v>] [--command <cmd>] [--reason <text>]
@@ -123,16 +127,22 @@ eris login
 That signs in to `https://api.sibylline.group`. For another endpoint that
 offers device login, pass `--url https://yaks.example.com`.
 
-It prints a link and a short code (and opens the link in a browser when stderr
-is a terminal; `--no-browser` skips that). Approve the code there, and the
-token the endpoint mints is written to `~/.eris/yaks.json` with the url beside
-it, so later runs need no `--url`. The file is replaced only after a token
-arrives, via a temp file created `0600` and renamed into place: a denied or
-expired code writes nothing (`login-denied`, `login-expired`, exit 1). Neither
-the device code nor the token is printed; the short code is the one value
-shown, and it is useless without the approval. Without `--url` the url is
-`ERIS_YAKS_URL`, then the file's own `url`, then the default. The CLI follows RFC 8628: it
-polls `/v1/device/token` at the advertised interval and slows down when told to.
+It prints a link and a short code (and opens the link in a browser with a
+minimal allowlisted desktop environment when stderr is a local non-SSH desktop
+terminal; `--no-browser` skips that). Verification links must parse as `https:`
+(or loopback `http:`) with no embedded userinfo, backslashes, or control
+characters; malformed or secret-echoing device-authorization responses are
+refused (`login-refused`, exit 1) before anything is printed or opened. Approve
+the code there, and the token the endpoint mints is written to
+`~/.eris/yaks.json` with the url beside it, so later runs need no `--url`. The
+file is replaced only after a token arrives, via a temp file created `0600` and
+renamed into place: a denied or expired code writes nothing (`login-denied`,
+`login-expired`, exit 1). Neither the device code nor the token is printed
+(error codes and token names returned by the server are bounded and checked for
+live secret echoes before printing); the short code is the one value shown, and
+it is useless without the approval. Without `--url` the url is `ERIS_YAKS_URL`,
+then the file's own `url`, then the default. The CLI follows RFC 8628: it polls
+`/v1/device/token` at the advertised interval and slows down when told to.
 
 The token belongs to whichever org the browser is signed in to when you approve,
 and login says so: `logged in to org <id>: …`. Pass `--org <id>` (the id `eris whoami`
@@ -152,6 +162,7 @@ Settings > API Tokens page. It uses the signed-in login's bearer (the org
 ```sh
 eris tokens ls                                       # id, name, kind, scope, created, last used
 eris tokens create --name ci --scope yak:write       # prints the sib_ secret, once
+eris tokens create --name ci --scope yak:write --expires 90d
 eris tokens revoke <id>
 ```
 
@@ -164,6 +175,10 @@ eris tokens revoke <id>
   only line on stdout and is shown once: capture it
   (`TOKEN=$(eris tokens create ...)`) or it is gone. `create` never mints a
   user token: those come only from `eris login`.
+- `--expires` ends the token by itself: `30d`, `90d` or `1y` from now, or a
+  future UTC instant (`2027-06-30T00:00:00Z`). Anything else is
+  [`tokens-expires-invalid`](ERRORS.md#tokens-expires-invalid) and mints
+  nothing. Without it the token never expires. The line on stderr says which.
 - The free tier holds at most 3 live service tokens; a fourth is refused with
   `tokens-service-limit`, and `revoke` frees a slot.
 - `revoke <id>` kills a token, which stops authenticating.
@@ -247,6 +262,24 @@ role. A revoke that would leave the org no other active admin is refused
 ([`org-last-admin`](ERRORS.md#org-last-admin)) and changes nothing. A bad sub-action is
 [`org-admin-action-invalid`](ERRORS.md#org-admin-action-invalid).
 
+### `eris org invites`: the org's invites
+
+`eris org invites` lists the invites of the org the current directory acts as (`GET /v1/org/invites`):
+GitHub user, role, status, expiry and the invite id. `eris org invites create <github-username> [--role
+member|admin]` invites a GitHub user (`POST /v1/org/invites`; a leading `@` is dropped, the role defaults
+to member on the server, and the invite lasts 7 days), and `eris org invites revoke <invite-id>` revokes a
+pending one (`DELETE /v1/org/invites/:id`). `--output json` prints the server's body. Only an org admin
+may ([`org-admin-required`](ERRORS.md#org-admin-required)); the server decides, the CLI does not pre-check
+the role. Accepting or declining an invite is the invitee's, in the browser, and is not a CLI verb. Refusals
+are slugged: [`org-invite-not-found`](ERRORS.md#org-invite-not-found),
+[`org-invite-not-pending`](ERRORS.md#org-invite-not-pending),
+[`org-invite-already-pending`](ERRORS.md#org-invite-already-pending),
+[`org-invitee-is-member`](ERRORS.md#org-invitee-is-member), [`org-invite-limit`](ERRORS.md#org-invite-limit),
+[`org-github-user-not-found`](ERRORS.md#org-github-user-not-found),
+[`org-github-username-invalid`](ERRORS.md#org-github-username-invalid),
+[`org-invite-action-invalid`](ERRORS.md#org-invite-action-invalid) and
+[`org-invite-id-missing`](ERRORS.md#org-invite-id-missing).
+
 ### `eris org connect-linear`: connect the org's Linear workspace
 
 Linear's install is browser-only, so the verb hands off to the browser the way device-code login does.
@@ -305,6 +338,12 @@ admin may ([`org-admin-required`](ERRORS.md#org-admin-required)); a platform wit
 [`org-billing-unavailable`](ERRORS.md#org-billing-unavailable). The printed URL must be an `https`
 page on `stripe.com`, else nothing is printed. Each run opens a new session. `--output json` prints the
 server's body, `{url}`.
+
+`eris org billing inference` reads `GET /v1/org/billing/inference`: this UTC month's inference spend and the
+remaining metered credit, `<period>\t<spend USD>\t<credit USD|->` (`-` when Stripe could not be read). Any member may
+read it. An org with no Stripe customer prints `no inference spend`; `--output json` is `{inference: {period,
+spendMicroUsd, creditCents} | null}`. The route exists only while billing is on, so a platform with billing off
+answers [`org-billing-unavailable`](ERRORS.md#org-billing-unavailable).
 
 ### `eris org webhooks logfire`: the Logfire alert webhook URL
 
@@ -461,13 +500,12 @@ See [OUTPUT-CONTRACT.md §3](OUTPUT-CONTRACT.md#3-machine-surfaces).
 `summary`, `body`, `evidence`, `repro`, every `--repo` hint, and the gathered provenance are scrubbed before
 anything else sees them — before the dedup key is derived, before the payload
 is validated, before the request leaves the machine. Each match is replaced
-with `«redacted:<class>»`. In text mode the count and class breakdown print
+with `«redacted:<class>»`, in an object key as in a value. In text mode the count and class breakdown print
 to **stderr**, never stdout; under `--output json` the same information is
 `redactions.{count,classes}` on the record instead — stderr carries nothing
 either way (see [Exit codes](#--output-json) above).
 
-Classes covered: PEM private-key blocks, JWTs, `sib_` service tokens,
-`sibdc_` device codes (what `eris login` polls with),
+Classes covered: PEM private-key blocks, JWTs, [eris's own credentials](#eris-credentials),
 AWS access-key ids and `aws_secret_access_key` assignments,
 GitHub/Slack/Google/`sk-`-style API keys, `Authorization: Bearer|token …`
 headers, GCP service-account `"private_key"` values, connection strings with an
@@ -479,6 +517,32 @@ are `SEED`, `SESSION`, `COOKIE` or `AUTH`, as in prose such as
 `authorized: /pls`, needs a secret-shaped unquoted value as well: 16+
 characters, or 8+ with a digit, not counting any `«redacted:…»` marker inside
 it (so redacting already-redacted text changes nothing).
+
+Two things around an assignment are kept as written. The backtick that closes a
+Markdown code span opened before the name stays, so `` `API_KEY=…` `` still
+renders as code; a backtick inside a value is redacted with it. A value that is
+only `<placeholder>` parts, each of letters and hyphens and joined by `:`, such as
+`session:<member>:<grant>`, stays too; with any other text beside it, the whole
+value is redacted.
+
+<a id="eris-credentials"></a>
+**eris's own credentials** are matched by their whole shape, so naming a format (`` `sib_` tokens ``)
+is left alone:
+
+| Class | Format | What it is |
+|---|---|---|
+| `sib-token` | `sib_<org>_<secret>` | the login or service token |
+| `sibdc-code` | `sibdc_<user code>_<secret>` | the device code `eris login` polls with |
+| `oly-token` | `oly_<org>_<secret>` | an older spelling of the login token |
+| `mandate-handle` | `mnd_<org>_<secret>` | a mandate handle |
+| `mandate-claim` | `mct_<secret>` | a mandate claim token |
+| `bus-lease` | `obl_<org>_<secret>` | a bus sandbox lease |
+| `oauth-refresh` | `sor_<org>_<secret>` | an OAuth refresh token |
+| `oauth-code` | `soc_<request>_<secret>` | an OAuth authorization code |
+| `attach-token` | `dat_<org>_<secret>` | the password `eris demeter attach` hands opencode |
+
+`eris yak` redacts them. Every command that refuses on a secret (`eris socrates`, `eris gate record`,
+`eris gate skip`, `eris surface lock`, `eris loop hand-back`) refuses on them too, and names the class.
 
 **Redaction is defence in depth, not a boundary.** It is a pattern scrub, and a
 pattern scrub can always miss a shape it wasn't written for. Do not paste
@@ -656,7 +720,7 @@ receipt does not carry it). A vendor yak reads no status.
 | `eris yak status` | `GET /v1/yaks/status` | any token | `configured`, `observations`, `pending`, `oldest pending`, `last filed` | `{configured, observation_count, last_filed_issue_identifier, pending_count?, oldest_pending_received_at?}` (the last two are absent from an older server) |
 | `eris yak ready` | `GET /v1/yaks/status` | any token | one readiness line, then when to file (below) | `{ready, signed_in, endpoint, configured, last_filed_issue_identifier, fix}` |
 | `eris yak discover [kind]` | `GET /v1/yaks/discovery[?team_id=]` | org admin | the teams (the chosen one starred), and that team's projects, states (the Triage default marked) and labels, each with its id | `{teams, team_id, projects, workflow_states, labels, default_state_id}` |
-| `eris yak config get` | `GET /v1/yaks/config` | any token | `configured: no`, or the team, project, state, labels, project routing, component label group and last writer | `{configured: false}` or `{configured: true, config, updated_at, updated_by}` |
+| `eris yak config get` | `GET /v1/yaks/config` | any token | `configured: no`, or the team, project, state, labels, verb labels, project routing, component label group, caps, vendor destination and last writer | `{configured: false}` or `{configured: true, config, updated_at, updated_by}` |
 | `eris yak config set …` | `PUT /v1/yaks/config` | org admin | the stored config | `{config, updated_at, updated_by}` |
 
 `config set` sends only the keys it is given; the server merges them over the
@@ -676,13 +740,31 @@ and `none` clears it. `config get` prints
 them as `auto-route projects: on|off` and `component group: <name>  <id>` (the id alone when the
 server sends no name). Names on a set without `--team` resolve against the stored team.
 
+`--verb-label issue=Bug` puts a label on the yaks one verb files, on top of `--labels`. It repeats,
+once per verb (`issue`, `suggest`, `fatal`); verbs it does not name keep their label, and
+`issue=none` clears one. A label group is refused, as for `--labels`.
+
+`--new-issue-cap` is the most new issues filed per `--new-issue-window-minutes`, and
+`--comments-per-cluster-cap` the most comments added to one cluster's issue. Each is a whole number
+above zero; one over the org's plan is refused by the server
+([`yak-config-invalid`](ERRORS.md#yak-config-invalid)). `--fatal-urgent true|false` sets whether a
+fatal yak's issue is filed as urgent.
+
+`--vendor-team`, `--vendor-project` and `--vendor-state` set where reports other orgs send with
+`--vendor` are filed, for the org that receives them. The project and state resolve against the
+vendor team. Moving to another vendor team clears the project and state unless the same command
+sets them; `--vendor-team none` clears the destination, so those reports file with the org's own.
+
+Verb labels and the vendor destination are read, merged and written back, so two admins setting
+them at the same moment can overwrite each other: check with `eris yak config get`.
+
 "Org admin" means a user token whose member is an admin: a person who is a
 Linear admin of the workspace approved its `eris login`. A service token or a
 member's login gets [`yak-admin-required`](ERRORS.md#yak-admin-required). The
 dashboard's `/yak/config` page sets the same config.
 
 Unlike the three filing verbs, every failure here is the failure block on
-stderr, nothing on stdout, exit `1`. A config command that seemed to succeed
+stderr, no payload on stdout, exit `1`. A config command that seemed to succeed
 would leave the org parked. Under `--output json`, stdout is the server's body,
 bare, fields this eris does not know included. The shapes are the contract's
 (`eris/yak-contract`, `admin.ts`). Each request is bounded at 15 seconds.
@@ -714,7 +796,7 @@ stdout and an `INFO` line on stderr. `--output json` is the server's `{reports: 
 issue_identifier, issue_url, state: {name, type}, submitted_at}]}`, bare, with any key this eris does not
 know dropped. A report whose Linear state has not been recorded reads `Unknown` / `unknown`.
 
-Failures are the failure block on stderr, nothing on stdout, exit `1`:
+Failures are the failure block on stderr, no payload on stdout, exit `1`:
 [`yak-unauthorized`](ERRORS.md#yak-unauthorized), [`yak-reports-forbidden`](ERRORS.md#yak-reports-forbidden),
 [`yak-reports-unconfigured`](ERRORS.md#yak-reports-unconfigured),
 [`yak-reports-unavailable`](ERRORS.md#yak-reports-unavailable) and
@@ -753,7 +835,7 @@ only the keys given. `--stage` is one of `triaged`, `fix-started`, `pr-open`, `m
 checkpoint outside those bounds is refused before any request. Posting the same checkpoint again is a
 replay: it prints `already recorded checkpoint <id> (<stage>)` and exits `0`.
 
-Failures are the failure block on stderr, nothing on stdout, exit `1`:
+Failures are the failure block on stderr, no payload on stdout, exit `1`:
 [`vendor-report-not-found`](ERRORS.md#vendor-report-not-found),
 [`vendor-operator-required`](ERRORS.md#vendor-operator-required),
 [`yak-checkpoint-invalid`](ERRORS.md#yak-checkpoint-invalid),
@@ -781,11 +863,17 @@ none). `--output json` is `{days, clusters: [{id, kind, summary, recent_count, t
 issue_identifier, recent_by_status: {filed, pending, failed}}]}`, bare, with any key this eris does not
 know dropped.
 
+`eris yak metrics` reads `GET /v1/yaks/metrics?days=` with the same bearer: the org's daily intake, one row
+per UTC day (today last, zero-filled) split by verb (`issue`, `suggest`, `fatal`), then one stderr line with the
+window's totals by delivery state (`received`, `filed`, `pending`, `failed`). `--days` is `7`, `30` or `90`
+(default `30`) and is refused before any request otherwise ([`yak-clusters-invalid`](ERRORS.md#yak-clusters-invalid)).
+`--output json` is `{days, series: [{day, issue, suggest, fatal}], totals: {received, filed, pending, failed}}`.
+
 `eris yak show <id>` reads `GET /v1/yaks/clusters/:id`, and when that is `404` reads `GET
 /v1/yaks/observations/:id?detail=1`. An observation's `data` is `null` once the server's retention strip has
 cleared it. Reporter text is printed with control characters removed.
 
-Failures are the failure block on stderr, nothing on stdout, exit `1`:
+Failures are the failure block on stderr, no payload on stdout, exit `1`:
 [`yak-unauthorized`](ERRORS.md#yak-unauthorized), [`yak-clusters-invalid`](ERRORS.md#yak-clusters-invalid),
 [`yak-clusters-unavailable`](ERRORS.md#yak-clusters-unavailable),
 [`yak-show-missing-id`](ERRORS.md#yak-show-missing-id), [`yak-show-not-found`](ERRORS.md#yak-show-not-found),

@@ -28,8 +28,8 @@ export declare const mintLease: (env: Readonly<Record<string, string | undefined
     readonly can_subscribe: readonly string[];
     readonly can_publish: readonly string[];
     readonly mode?: "sandbox" | "member_session" | undefined;
-    readonly caller_session?: string | null | undefined;
     readonly ttl_seconds?: number | undefined;
+    readonly caller_session?: string | null | undefined;
 }) => Effect.Effect<{
     url: string;
     lease_id: string;

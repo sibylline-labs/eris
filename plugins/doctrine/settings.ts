@@ -8,6 +8,7 @@
  *  - A `set` that leaves the settings as they are sends nothing.
  *  - `ERIS_GATES_APPROVAL`, when set, rides only as the PUT body's `mandate_handle` (see push.ts): no
  *    output, failure or log line carries it.
+ *  - A key or value holding a secret the outbound scan matches is refused before any request.
  *  - The save is sent once; a refusal changes nothing.
  */
 
@@ -26,14 +27,16 @@ import {
   putOrgSettings,
   succeed,
 } from "eris/gates-contract";
-import { CliExit, readArgs, renderFailureBlock, type VerbContext } from "../../src/cli/plugin";
+import { CliExit, readArgs, renderFailureBlock, shownWord, type VerbContext } from "../../src/cli/plugin";
+import { type ApprovalFailure, obtainGatesApproval } from "./approval";
 import plugin from "./index";
 import { type PullDeps, resolveOrg } from "./pull";
-import { approvalFrom } from "./push";
+import { approvalFrom, type DoctrinePushOutcome } from "./push";
+import { secretFailure } from "./set";
 
 const ROWS = plugin.rows;
 
-export const SETTINGS_USAGE = `Usage: eris doctrine settings [show | set <key> <value>] [--output json]
+export const SETTINGS_USAGE = `Usage: eris doctrine settings [show | set <key> <value>] [--no-wait] [--no-open] [--output json]
 
 Show the org's Gates settings (GET /v1/gates/settings), or set one key with
 PUT /v1/gates/settings on the 'eris login' bearer of an org admin. Keys:
@@ -46,18 +49,27 @@ PUT /v1/gates/settings on the 'eris login' bearer of an org admin. Keys:
   approval_ttl_seconds      default CLI passkey approval lifetime in seconds (60-3600, or 5m/15m/30m/1h), or 'unset'
 
 When the org has a Mandate, a save that loosens its settings needs a passkey
-approval: get one at ${GATES_APPROVE_URL} and rerun with
-ERIS_GATES_APPROVAL=<handle> eris doctrine settings set <key> <value> (defaults
-to 5 minutes unless approval_ttl_seconds is set, covers one save, and is never
-printed). Setting a key to the value it holds saves nothing. A save changes the
-org's bundle_sha: run 'eris doctrine pull' before the next 'eris doctrine push'.
+approval. Unless ERIS_GATES_APPROVAL is set or --no-wait is passed, eris opens
+a one-use approval request, prints the sign URL to stderr (opening a browser on
+a TTY unless --no-open), waits for the passkey signature, and resends the save
+once with the claimed handle held in memory only. You can also get a handle at
+${GATES_APPROVE_URL} and rerun with ERIS_GATES_APPROVAL=<handle> eris doctrine
+settings set <key> <value> (defaults to 5 minutes unless approval_ttl_seconds is
+set, covers one save, and is never printed). Setting a key to the value it holds
+saves nothing. A save changes the org's bundle_sha: run 'eris doctrine pull'
+before the next 'eris doctrine push'.
+
+Flags:
+  --no-wait   On 'set', do not open or wait for a passkey approval request on a widening refusal
+  --no-open   On 'set', print the passkey approval link without opening a browser
 
 Show prints '<key>\\t<value>' per key; JSON: { org, bundle_sha, settings }.
 Set prints '<orgId>\\t<bundle_sha>\\t<version|unchanged>', then on stderr
 'INFO changed: <key>' and, for a loosening, 'INFO widened (<auth_mode>): ...';
 JSON: { org, bundle_sha, version, saved_at, pushed, widened, reasons, auth_mode, changed, settings }.
 Refusals: doctrine-push-refused (not an org admin's bearer), doctrine-push-needs-approval,
-doctrine-push-stale (the settings moved since they were read), doctrine-push-invalid.
+mandate-request-timeout (exit 124), doctrine-push-stale (the settings moved since they were
+read), doctrine-push-invalid, gate-secret-detected (the key or value holds a secret, exit 2).
 `;
 
 export const HISTORY_USAGE = `Usage: eris doctrine history [--output json]
@@ -89,7 +101,7 @@ const usage = (what: string): ContractFailure => ({
   exit: 2,
 });
 
-function stop(ctx: VerbContext, f: ContractFailure): never {
+function stop(ctx: VerbContext, f: ContractFailure | ApprovalFailure): never {
   ctx.stderr.write(renderFailureBlock({ slug: f.slug, what: f.what, fix: f.fix, docs: f.docs }, ctx.erisDir));
   throw new CliExit(f.exit);
 }
@@ -116,7 +128,7 @@ function shown(s: GatesSettings, key: Key): string {
 
 /** `settings` with `key` set to the text `value`, decoded through the contract's Schema: the new settings, or the usage failure. */
 export function applySetting(settings: GatesSettings, key: string, value: string): Outcome<GatesSettings> {
-  if (!(KEYS as readonly string[]).includes(key)) return fail(usage(`doctrine settings: '${key.slice(0, 40)}' is not a setting; keys: ${KEYS.join(", ")}`));
+  if (!(KEYS as readonly string[]).includes(key)) return fail(usage(`doctrine settings: '${shownWord(key)}' is not a setting; keys: ${KEYS.join(", ")}`));
   const next: Record<string, unknown> = { ...settings, ci: { ...settings.ci } };
   const ci = next.ci as Record<string, unknown>;
   const clear = value === "unset";
@@ -166,7 +178,9 @@ export interface SettingsSet {
 }
 
 /** Set `key` on the org this directory acts as: the save's outcome, or the failure. */
-export async function setSetting(ctx: VerbContext, deps: PullDeps, key: string, value: string): Promise<Outcome<SettingsSet>> {
+export async function setSetting(ctx: VerbContext, deps: PullDeps, key: string, value: string): Promise<DoctrinePushOutcome<SettingsSet>> {
+  const leaked = secretFailure({ "<key>": key, "<value>": value });
+  if (leaked !== null) return fail(leaked);
   const approval = approvalFrom(ctx.env, "settings");
   if (!approval.ok) return approval;
   const resolved = await resolveOrg(ctx, deps, "there are no org settings to save");
@@ -191,7 +205,21 @@ export async function setSetting(ctx: VerbContext, deps: PullDeps, key: string, 
   if (canonicalJson(next.value) === canonicalJson(latest.settings)) {
     return succeed({ org, bundle_sha: latest.bundle_sha, version: null, saved_at: null, pushed: false, widened: null, reasons: [], auth_mode: null, changed: [], settings: latest.settings });
   }
-  const saved = await putOrgSettings(ep.value, next.value, { expectedVersion: latest.version, mandateHandle: approval.value });
+  let saved = await putOrgSettings(ep.value, next.value, { expectedVersion: latest.version, mandateHandle: approval.value });
+  if (!saved.ok && saved.failure.slug === "doctrine-push-needs-approval" && approval.value === undefined && deps.noWait !== true) {
+    const handoff = await obtainGatesApproval({
+      ctx,
+      bearer,
+      deps,
+      summary: `Set Gates setting ${key} = ${value}`,
+      fallbackSummary: `Set Gates setting ${key}`,
+      ttlSeconds: latest.settings.approval_ttl_seconds,
+    });
+    if (handoff.kind === "failed") return { ok: false, failure: handoff.failure };
+    if (handoff.kind === "approved") {
+      saved = await putOrgSettings(ep.value, next.value, { expectedVersion: latest.version, mandateHandle: handoff.mandateHandle });
+    }
+  }
   if (!saved.ok) return saved;
   const { version, saved_at, widened, reasons, auth_mode, bundle_sha } = saved.value;
   return succeed({ org, bundle_sha, version, saved_at, pushed: true, widened, reasons, auth_mode, changed: [key], settings: next.value });
@@ -214,9 +242,18 @@ export async function runSettings(args: string[], ctx: VerbContext, deps: PullDe
     else for (const k of KEYS) ctx.stdout.write(`${k}\t${shown(live.value.settings, k)}\n`);
     return 0;
   }
-  if (action !== "set") stop(ctx, usage(`doctrine settings: unknown action '${action.slice(0, 40)}'`));
+  if (action !== "set") stop(ctx, usage(`doctrine settings: unknown action '${shownWord(action)}'`));
   if (key === undefined || value === undefined) stop(ctx, usage("doctrine settings set: needs <key> and <value>"));
-  const done = await setSetting(ctx, deps, key, value);
+  const done = await setSetting(
+    ctx,
+    {
+      ...deps,
+      ...(a.flags["--no-wait"] === true ? { noWait: true } : {}),
+      ...(a.flags["--no-open"] === true ? { noOpen: true } : {}),
+    },
+    key,
+    value,
+  );
   if (!done.ok) stop(ctx, done.failure);
   const p = done.value;
   if (ctx.format === "json") {

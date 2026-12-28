@@ -47,10 +47,12 @@ import { ErisError } from "@sibylline-labs/hera/cli";
 import { type AcpRole } from "../../packages/gates-contract/src/index";
 import { type Duplex } from "../../src/cli/gateway";
 import { type SessionContext } from "./context";
-import { type Door } from "./doors";
+import { type Door, type DoorRecordResult } from "./doors";
 import { type PullRef, type ReviewScope } from "./pull-request";
 import type { PublishInput } from "./review";
 import { type Workspace } from "./tpm";
+/** How long `doorLoop` waits for the runtime to finish a door/choice follow-up prompt before cancelling the turn. */
+export declare const DOOR_PROMPT_TIMEOUT_MS: number;
 /** Where a session is recorded for `eris loop` to see (src/runtime/workbench-sessions.ts), and the check that keeps two loops off one issue. */
 export interface ProxyRegistry {
     /** A session opened in `cwd`. */
@@ -87,8 +89,10 @@ export interface ProxyInput {
     readonly signedIn: boolean;
     /** A TPM's repositories and the checkouts outside its folder. */
     readonly workspace: (cwd: string) => Effect.Effect<Workspace>;
-    /** Record `door-signoff` for a door the operator approved; the line to tell the agent. */
-    readonly recordDoor: (door: Door, cwd: string) => Effect.Effect<string>;
+    /** Current git HEAD SHA for `cwd` (or null), snapshotted before showing a door form and verified after. */
+    readonly snapshotHead?: (cwd: string) => Effect.Effect<string | null>;
+    /** Record `door-signoff` for a door the operator approved; structured pass/fail and line to tell the agent. */
+    readonly recordDoor: (door: Door, cwd: string, expectedHead?: string | null) => Effect.Effect<DoorRecordResult>;
     readonly reviewer: ProxyReviewer;
     readonly warn: (line: string) => void;
     readonly registry?: ProxyRegistry;
@@ -98,6 +102,10 @@ export interface ProxyInput {
         readonly tickMs: number;
         readonly checkMs: number;
     };
+    /** Allowed `https:` hosts (`host` or `host:port`) for Mandate `sign:` URLs in `eris-door:` lines; defaults to `DEFAULT_SIGN_HOSTS`. */
+    readonly signUrlHosts?: ReadonlySet<string> | ReadonlyArray<string> | undefined;
+    /** How long `doorLoop` waits for the runtime to finish a follow-up prompt before cancelling it; absent, `DOOR_PROMPT_TIMEOUT_MS`. */
+    readonly doorPromptTimeoutMs?: number | undefined;
     /** How long a message the runtime started itself may stay silent before it counts as ended; absent, `UNPROMPTED_IDLE_MS`. */
     readonly unpromptedIdleMs?: number;
     /** Sees every line each way, as it was sent. */

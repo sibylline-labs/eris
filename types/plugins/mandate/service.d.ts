@@ -2,7 +2,7 @@
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import type * as Redacted from "effect/Redacted";
-import type { MandateChildTerms, MandateId, MandateNodeClaims, MandateNodeRead, MandatePrincipal, MandateRequestTerms, MandateScope, MandateSessionId, MandateSignUrl, MandateUseGranted } from "./wire";
+import type { MandateChildTerms, MandateId, MandateNodeClaims, MandateNodeRead, MandatePrincipal, MandateRequestContext, MandateRequestTerms, MandateScope, MandateSessionId, MandateSignUrl, MandateUseGranted } from "./wire";
 import type { MandateError } from "./contract";
 export interface MandateUseInput {
     /** The `mnd_<org>_<secret>` bearer handle, held `Redacted` until the single request-body unwrap. */
@@ -15,6 +15,10 @@ export interface MandateUseInput {
 export interface MandateRequestInput {
     /** What the requested root grants; the signer sees exactly this. */
     readonly terms: MandateRequestTerms;
+    /** Optional pending-request lifetime in seconds (`60..86400`); defaults to the service default. */
+    readonly ttlSeconds?: number | undefined;
+    /** Optional bearer-free display and return-routing metadata (never enters the signed root digest). */
+    readonly context?: MandateRequestContext | undefined;
 }
 /** An opened request: the claim token comes back once, `Redacted`. */
 export interface MandateRequestOpened {

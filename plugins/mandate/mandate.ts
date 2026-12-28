@@ -91,7 +91,7 @@ The handle is never written to stdout, stderr, logs, or error messages.
 
 Exit status: 0 granted; 2 invalid arguments (mandate-usage, nothing sent); 3 not
 signed in, missing/malformed handle, missing session, refused by the Mandate
-service, rate limited, unreachable, or contract mismatch, with empty stdout.
+service, rate limited, unreachable, or contract mismatch, with no payload on stdout.
 See docs/MANDATE.md.
 `;
 

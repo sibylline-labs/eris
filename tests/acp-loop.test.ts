@@ -74,6 +74,7 @@ describe("eris acp loop, signed out", () => {
     const frames = parse(r.stdout);
     expect(frames.find((f) => f.id === 2).result.sessionId).toBe("fake_1");
     expect(frames.find((f) => f.id === 3).error.message).toStartWith("acp-doctrine-invalid:");
+    expect(r.stderr).toContain("WARN could not read doctrine for runtime routing (acp-doctrine-invalid)");
     expect(r.status).toBe(0);
   });
 

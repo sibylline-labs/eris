@@ -13,6 +13,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, 
 import { join, resolve } from "node:path";
 import {
   addOrgLogin,
+  bearerUrlRefusal,
   readYaksFileConfig,
   readYaksFileConfigSync,
   removeOrgLogin,
@@ -334,5 +335,55 @@ describe("the store on disk", () => {
       const r = await resolveOrgBearer({ home, env: {}, cwd });
       expect("value" in r && r.value.url).toBe(url);
     }
+  });
+
+  // admits: algorithmic: WHATWG URL clears empty userinfo forms (including zero/slash/backslash @) and strips tab/newline; bearerUrlRefusal and resolveOrgBearer must reject all userinfo, query, fragment, and control-char URLs with login-url-refused without echoing secrets.
+  it("refuses userinfo (including WHATWG slash/backslash forms), query, fragment, and control chars in bearerUrlRefusal and resolveOrgBearer", async () => {
+    /** When bearerUrlRefusal only checks scheme and loopback, login URLs carrying embedded credentials, empty userinfo (@), query strings, fragments, or control characters pass resolveOrgBearer: observed on bearerUrlRefusal and resolveOrgBearer outcomes. */
+    const home = join(root, "home");
+    const cwd = checkout("repo-a", "service: a\n");
+    const bad: ReadonlyArray<readonly [string, string, string]> = [
+      ["userinfo with secret", "https://user:supersecret@gates.example.com", "supersecret"],
+      ["empty userinfo @", "https://@gates.example.com", "@gates"],
+      ["colon-only userinfo :@", "https://:@gates.example.com", ":@"],
+      ["zero-slash empty userinfo", "https:@gates.example.com", "@gates"],
+      ["zero-slash colon userinfo", "https::@gates.example.com", ":@"],
+      ["triple-slash empty userinfo", "https:///@gates.example.com", "@gates"],
+      ["single-slash empty userinfo", "https:/@gates.example.com", "@gates"],
+      ["backslash empty userinfo", "https:\\\\@gates.example.com", "@gates"],
+      ["mixed slash/backslash userinfo", "https://\\@gates.example.com", "@gates"],
+      ["loopback with userinfo", "http://user:pw@127.0.0.1:8080", "pw"],
+      ["loopback empty userinfo", "http://@localhost:8080", "@localhost"],
+      ["query string", "https://gates.example.com/v1?token=leak", "token=leak"],
+      ["bare question mark", "https://gates.example.com/?", "?"],
+      ["fragment", "https://gates.example.com/#secretfrag", "secretfrag"],
+      ["bare hash", "https://gates.example.com/#", "#"],
+      ["embedded newline", "https://gates.example.com/\n", "\n"],
+      ["embedded tab", "https://gates.example.com/\t", "\t"],
+      ["C1 CSI control char", "https://gates.example.com/\u009b2J", "\u009b"],
+      ["leading whitespace", " https://gates.example.com", "gates.example.com"],
+      ["trailing whitespace", "https://gates.example.com ", "gates.example.com"],
+      ["zero-slash scheme", "https:gates.example.com", "gates.example.com"],
+      ["single-slash scheme", "https:/gates.example.com", "gates.example.com"],
+      ["triple-slash scheme", "https:///gates.example.com", "gates.example.com"],
+      ["backslash scheme", "https:\\\\gates.example.com", "gates.example.com"],
+      ["backslash in path", "https://gates.example.com\\v1", "gates.example.com"],
+      ["plain http with secret-like hostname", "http://mysecretvalue.evil.example", "mysecretvalue"],
+    ];
+    for (const [label, url, secret] of bad) {
+      const reason = bearerUrlRefusal(url);
+      expect(reason, label).not.toBeNull();
+      expect(reason!, label).not.toContain(secret);
+      writeStore(home, { url: URL_A, token: TOKEN_A });
+      const fromEnv = await resolveOrgBearer({ home, env: { ERIS_YAKS_URL: url }, cwd });
+      expect("slug" in fromEnv && fromEnv.slug, label).toBe("login-url-refused");
+      if ("reason" in fromEnv) {
+        expect(`${fromEnv.reason} ${fromEnv.fix}`, label).not.toContain(secret);
+        expect(`${fromEnv.reason} ${fromEnv.fix}`, label).not.toContain(B64);
+      }
+    }
+    // Positive control: `@` inside the path (not authority) remains valid.
+    expect(bearerUrlRefusal("https://gates.example.com/@org")).toBeNull();
+    expect(bearerUrlRefusal("http://127.0.0.1:8080/api")).toBeNull();
   });
 });

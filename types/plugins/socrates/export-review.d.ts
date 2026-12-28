@@ -11,8 +11,10 @@
  *
  * Invariants:
  *   - `--check` never writes, and needs `--out`.
- *   - All or nothing: a doc that is refused, missing or has no section in force writes and prints
- *     nothing, so an outage never empties a repo's criteria.
+ *   - All or nothing except an absent project `lbd` doc (HTTP 404 `socrates_doc_not_found`), which
+ *     warns (`socrates-doc-unavailable`) and exports Canon alone: any other refusal, a missing
+ *     `canon` doc, or a doc with no section in force writes and prints nothing, so an outage never
+ *     empties a repo's criteria.
  *   - Only the block between the markers of `--out` changes, and the file is written only when it does.
  *   - Doc text is stripped of terminal controls before it is compiled.
  */

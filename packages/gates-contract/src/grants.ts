@@ -27,8 +27,12 @@ export const DEFINE_FUTURE_GATE = "define-future";
 /** The pre-authorized skip grant for `define-future` when the target git repo has no root `eris.yaml`. */
 export const NO_ERIS_YAML_GRANT = "repo:no-eris-yaml";
 
-/** Leading whitespace, punctuation, symbols, format and control characters dropped after NFKC. */
-const unwrap = (grant: string): string => grant.normalize("NFKC").replace(/^[\s\p{P}\p{S}\p{Cf}\p{Cc}]+/u, "");
+/** Strip NFKC-normalised invisible format/control chars everywhere, then leading whitespace/punctuation/symbols. */
+const unwrap = (grant: string): string =>
+  grant
+    .normalize("NFKC")
+    .replace(/[\p{Cf}\p{Cc}\u034F]/gu, "")
+    .replace(/^[\s\p{P}\p{S}]+/u, "");
 
 /** Whether a grant claims doctrine authority by its first word, well-formed or not (`doctrines:`, `“Doctrine`). */
 export function doctrineShaped(grant: string): boolean {
@@ -42,7 +46,7 @@ export function repoGrantShaped(grant: string): boolean {
 
 /** Whether a grant has no visible text: empty, or only whitespace, format (`U+200B`, `U+FEFF`) and control characters. */
 export function isBlankGrant(grant: string): boolean {
-  return /^[\s\p{Cf}\p{Cc}]*$/u.test(grant);
+  return /^[\s\p{Cf}\p{Cc}\u034F]*$/u.test(grant);
 }
 
 /** A human grant: set, not blank, and neither a doctrine nor a repo grant in any spelling. */
@@ -55,11 +59,14 @@ export function doctrineGrantPosture(grant: string): string | null {
   return /^doctrine:\S+$/.test(grant) ? grant.slice(DOCTRINE_GRANT.length) : null;
 }
 
-const isFile = (p: string): boolean => {
+type ManifestProbe = "present" | "absent" | { readonly error: string };
+
+const probeFile = (p: string): ManifestProbe => {
   try {
-    return statSync(p).isFile();
-  } catch {
-    return false;
+    return statSync(p).isFile() ? "present" : "absent";
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException | null)?.code;
+    return code === "ENOENT" ? "absent" : { error: code ?? "stat-failed" };
   }
 };
 
@@ -69,9 +76,13 @@ const isFile = (p: string): boolean => {
  */
 export function noErisYamlSkipBlocker(roots: ReadonlyArray<string>, gate: string): string | null {
   if (gate !== DEFINE_FUTURE_GATE) return `only ${DEFINE_FUTURE_GATE} is skipped when a repo has no eris.yaml, not ${gate}`;
-  if (roots.length === 0) return "not inside a git repository";
-  const withManifest = roots.find((top) => top !== "" && isFile(`${top}/eris.yaml`));
-  if (withManifest !== undefined) return `${withManifest}/eris.yaml exists`;
+  const valid = roots.filter((top) => top.trim() !== "");
+  if (valid.length === 0) return "not inside a git repository";
+  for (const top of valid) {
+    const probed = probeFile(`${top}/eris.yaml`);
+    if (probed === "present") return `${top}/eris.yaml exists`;
+    if (typeof probed === "object") return `cannot verify ${top}/eris.yaml (${probed.error})`;
+  }
   return null;
 }
 

@@ -71,6 +71,7 @@ function stop(ctx: VerbContext, s: Stop): never {
 const badInput = (what: string, fix: string): Stop => ({ slug: "tpm-audit-bad-input", what, fix, exit: 2 });
 
 function legStop(f: LegFailure): Stop {
+  if (f.kind === "invalid-url") return { slug: "login-url-refused", what: f.what, fix: "Set ERIS_YAKS_URL to the gateway's https URL (http only for localhost, 127.0.0.1 or [::1]), or run 'eris login' again.", exit: 3 };
   if (f.kind === "truncated") return { slug: "tpm-audit-truncated", what: f.what, fix: "narrow the scope (--project, or a sub-initiative) so it fits the audit's page ceilings", exit: 2 };
   if (f.kind === "unauthorized") return { slug: "eris-login-required", what: f.what, fix: "Run 'eris login' once on this machine, then re-run.", exit: 3 };
   if (f.kind === "not-found") return badInput(f.what, "check the reference: a UUID, slug, short key (I-28) or exact name");
@@ -203,6 +204,9 @@ async function snapshotFor(ctx: VerbContext, defaults: TpmDefaults, deps: TpmDep
   let policy = await doctrinePolicy(ctx, defaults, cwd, home, repos);
   const window = { captureDays: effectiveTpmPolicy(policy).capture_days, nowMs: now.getTime() };
   const bearer = await resolveOrgBearer({ home, env: { ...ctx.env }, cwd });
+  if ("reason" in bearer && bearer.slug !== "eris-login-required") {
+    throw { slug: bearer.slug, what: bearer.reason, fix: bearer.fix, exit: 3 } satisfies Stop;
+  }
   const gw: Gateway | null = "reason" in bearer ? null : { url: bearer.value.url, token: bearer.value.token, fetch: deps.fetch };
   const skipped: TpmSkippedLeg[] = [];
 

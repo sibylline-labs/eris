@@ -19,6 +19,7 @@ import { resolve } from "node:path";
 import {
   COPY_MAX_BYTES,
   type ContractFailure,
+  GATE_LOWER_IMPACT_VERB,
   GATE_REVIEW_EFFORTS,
   GATE_USER_IMPACTS,
   GATE_VERDICTS,
@@ -26,18 +27,22 @@ import {
   type GateUserImpact,
   type GateVerdict,
   type GatesEndpoint,
+  isBlankGrant,
+  isValidTargetRepo,
   listReceipts,
   readDoctrineFile,
   readProfiles,
   type RetryOpts,
   retryRateLimited,
+  sameActor,
   UNLOCK_ACTIONS,
 } from "eris/gates-contract";
 import { CliExit, groupArgs, readArgs, renderFailureBlock, type Row, type VerbContext, type VerbHandler } from "../../src/cli/plugin";
-import { resolveActor } from "./actor";
+import { detectRuntimeSession, resolveActor } from "./actor";
+import { targetRoot } from "./artifact";
 import { readBurdenRubric } from "./burden";
-import { checkGates, latestListingReceipts } from "./check";
-import { GateFailure, stop, unwrap, usage } from "./failure";
+import { checkGates, listingReceiptsWithAt } from "./check";
+import { GateFailure, precondition, stop, unwrap, usage } from "./failure";
 import { type Git, liveGit, memoReads, originSlug } from "./git";
 import { ingressEvidence, isFloorGate, parseReplacesLines, refuseBelowFloor, replacesEvidence } from "./impact";
 import { DEFAULT_GATE_SUBCOMMAND_ROWS, type GateDefaults, type GateRows, gateRows, type PulledTree, type ReceiptLink, type ResolvedGateActor } from "./index";
@@ -48,7 +53,7 @@ import { type EvidenceInput, readReviewReportFile, recordGate, skipGate, timedSt
 import { evidenceLines } from "./shape";
 import { storeEndpoint } from "./store";
 import { discoverPathsSurfaces } from "./surfaces";
-import { checkUnlock } from "./unlock";
+import { checkUnlock, PRINTABLE_ASCII } from "./unlock";
 
 /** What the network, the clock and the waits are in a test; the process's own when absent. */
 export interface GateDeps {
@@ -133,14 +138,18 @@ the receipt; no flag takes comment text.
   --impact       The user-impact class: U0, U1, U2 or U3. A build that computes
                  the change's class refuses a lower one with no human grant
   --base         The ref such a build measures the change from (origin/main)
-  --authorized   The human grant behind this receipt ('<name> asked: ...'); the
-                 only way a later receipt may lower a U2/U3 class. Beside
+  --authorized   The human grant behind this receipt ('<name> asked: ...').
+                 Lowering a U2/U3 class takes this or a mandate. Beside
                  --mandate, recorded as context; the stamp authorizes.
-  --mandate      A direct-root passkey mandate handle (mnd_<org>_<secret>; else
-                 ERIS_MANDATE when --authorized is absent and --review-report
-                 has one unendorsed refuted blocking/major finding). Presented
-                 from a session:<id> actor; the gateway spends one use of
-                 review:endorse and stamps gate-receipt@v3.
+  --mandate      A mandate handle (mnd_<org>_<secret>), presented from a
+                 session:<id> actor: the gateway spends one use and stamps
+                 gate-receipt@v3. It covers a door sign-off (door-signoff with
+                 --evidence 'door: <door>', remediate, surface-widen,
+                 bleed-reducing), a stale review (--evidence
+                 'door: review-stale:<gate>'), a refuted finding on
+                 --review-report, or else the class --impact names. All but the
+                 last need a direct passkey root. ERIS_MANDATE is read only for
+                 a refuted finding, when --authorized is absent
   --evidence     One text evidence line; repeat for several
   --log, --test-run, --e2e
                  A text file (at most 16 KiB) carried inline with its sha256
@@ -153,7 +162,8 @@ the receipt; no flag takes comment text.
                  .mov), at most 25 MiB, uploaded to the store's private asset
                  storage; 'check' re-reads the stored asset's digest
   --actor        Who ran the gate (default: the Claude Code or OpenCode
-                 session, else git's user.email)
+                 session, else git's user.email; refused with --review-report
+                 and whenever it differs from an active runtime session)
 
 stdout: the new comment's id.
 `;
@@ -249,7 +259,8 @@ remediate PASS) exit 3; ok and pending exit 0.
                  no receipt in a git repo with no root eris.yaml gets a SKIPPED
                  recorded by repo:no-eris-yaml. Any doctrine or repo:no-eris-yaml
                  skip counts only while that condition still holds (else
-                 doctrine-stale, exit 3). With --profile the posture's
+                 doctrine-stale, exit 3). On a floor check (final-gates,
+                 user-impact, or --profile), the posture's
                  policy.user_impact[class] also raises the floor
   --expect       Comment ids 'eris gate record' printed. The store's reads lag
                  its writes, so check re-reads (about 30 s) until one listing
@@ -267,7 +278,11 @@ remediate PASS) exit 3; ok and pending exit 0.
   --base         The ref the change forked from (origin/main): what --burden,
                  --unlock, the frontend roots and a computed impact measure
   --pr           With a terminal gate (final-gates): also read the open
-                 blocking asks bound to this pull request number
+                 blocking asks bound to this pull request number. With
+                 --unlock: verify HEAD matches the PR head via gh (refusing
+                 otherwise), bind external PR-scoped review gates
+                 (linear-review) to this PR (required when linear-review sits
+                 in the bar), and name the PR in a linear-review dispatch row
   --asks         Read the asks whatever the gates, and print the result as one
                  JSON line ('{"asks":{...}}') after the rows
   --dry-run      Observe only: with --profile, a gate the posture sets 'off' (or
@@ -276,7 +291,11 @@ remediate PASS) exit 3; ok and pending exit 0.
                  is recorded. Refused with --unlock (omit --announce to observe
                  --unlock without writing)
   --effort       Minimum effort required of review-report@1 evidence
-                 (low, medium, high or max)
+                 (low, medium, high, xhigh or max)
+  --repo         Expected <owner>/<repo> slug to bind review-report@1 target.repo
+                 (and --pr asks context) on standalone --gates/--profile checks
+                 without affecting cross-repo checks when omitted; with --unlock,
+                 must match the checkout's hosted origin
   --head-sha     PR head commit sha to check review-report@1 targets (or --unlock) against
                  (default: checkout HEAD of the target repo)
   --diff-sha256  PR diff sha256 to check review-report@1 targets against
@@ -365,10 +384,51 @@ export const writeRun = async (v: Verb, g = v.g): Promise<WriteRun> => {
   return { ep: await timedStep({ progress }, "the gateway endpoint (credentials and discovery)", () => v.endpoint()), g, cwd: v.cwd, now: v.now, pulled: v.pulled, retry: v.retry(RECORD_RETRY_DELAYS_MS, RECORD_RETRY_MAX_WAIT_MS), progress };
 };
 
-/** Resolve actor through `defaults.resolveActor` when supplied, else public `resolveActor`. */
+/**
+ * Resolve actor through `defaults.resolveActor` when supplied, else public `resolveActor`.
+ * Inside an active runtime session (`CLAUDE_CODE_SESSION_ID` or `OPENCODE_SESSION_ID`), refuses
+ * ambiguous dual-session environments, refuses any `--actor` that differs from the runtime session,
+ * canonicalises matching spellings to the live session identity, and verifies any custom
+ * `defaults.resolveActor` still resolves to the active runtime session.
+ */
 export async function resolveActorWith(defaults: GateDefaults, input: { readonly flag?: string | undefined; readonly g: Git; readonly cwd: string }): Promise<ResolvedGateActor> {
-  if (defaults.resolveActor !== undefined) return defaults.resolveActor({ flag: input.flag, cwd: input.cwd, env: input.g.env });
-  return resolveActor(input);
+  const detected = detectRuntimeSession(input.g.env);
+  if (detected.kind === "ambiguous") {
+    precondition(
+      "gate-actor-override",
+      "both CLAUDE_CODE_SESSION_ID and OPENCODE_SESSION_ID are set without a single active runtime marker",
+      "Unset the inherited session variable so exactly one runtime session is active, then re-run.",
+    );
+  }
+  const live = detected.kind === "claude" || detected.kind === "opencode" ? detected.actor : undefined;
+  let flag = input.flag;
+  if (flag !== undefined) {
+    const trimmed = flag.trim();
+    if (live !== undefined) {
+      if (isBlankGrant(trimmed) || !sameActor(trimmed, live)) {
+        precondition(
+          "gate-actor-override",
+          "--actor cannot differ from the active runtime session",
+          "Omit --actor to record as the active runtime session, or run the command from the actor's own session.",
+        );
+      }
+      flag = undefined;
+    } else if (isBlankGrant(trimmed)) {
+      usage("--actor is blank", "Pass a non-empty actor identity or omit --actor.");
+    }
+  }
+  if (defaults.resolveActor !== undefined) {
+    const resolved = await defaults.resolveActor({ flag, cwd: input.cwd, env: input.g.env });
+    if (live !== undefined && (isBlankGrant(resolved.actor) || !sameActor(resolved.actor, live))) {
+      precondition(
+        "gate-actor-override",
+        `resolved actor ${resolved.actor || "(blank)"} does not match the active runtime session ${live}`,
+        "Fix the distribution resolveActor hook so active runtime sessions resolve to the live session identity.",
+      );
+    }
+    return resolved;
+  }
+  return resolveActor({ ...input, flag });
 }
 
 /** Optional INFO-line suffix and mismatch notification for a `ReceiptLink`. */
@@ -389,7 +449,7 @@ function impactOf(raw: string | undefined): GateUserImpact | undefined {
 
 function effortOf(raw: string | undefined): GateReviewEffort | undefined {
   if (raw === undefined) return undefined;
-  return (GATE_REVIEW_EFFORTS as readonly string[]).includes(raw) ? (raw as GateReviewEffort) : usage(`--effort ${raw}: not a review effort`, "Pass --effort low, medium, high or max.");
+  return (GATE_REVIEW_EFFORTS as readonly string[]).includes(raw) ? (raw as GateReviewEffort) : usage(`--effort ${raw}: not a review effort`, "Pass --effort low, medium, high, xhigh or max.");
 }
 
 const FILE_EVIDENCE = ["log", "test-run", "e2e", "review-report", "screenshot", "video"] as const;
@@ -401,6 +461,11 @@ function copyWarn(v: Verb, artifact: string, res: Awaited<ReturnType<typeof reco
     const bound = res.receipt.evidence.some((e) => e.kind === "text" && "content" in e && e.content.startsWith("diff-rebuild: "));
     v.ctx.stderr.write(
       `WARN ${artifact}: no copy carried (encoded past ${COPY_MAX_BYTES} bytes); ${bound ? "check re-derives it from the recorded base and head" : "check needs the live file"}\n`,
+    );
+  }
+  if (res.unboundDoorSignoff === true) {
+    v.ctx.stderr.write(
+      `WARN ${res.receipt.gate}: --artifact ${artifact} is not a committed git file at HEAD; 'eris gate check --unlock' rejects file artifacts as stale-head. Commit and push the note on the PR branch if this sign-off is for an unlock check.\n`,
     );
   }
 }
@@ -419,6 +484,13 @@ async function runRecord(rows: GateRows, args: string[], ctx: VerbContext, defau
     ...(fl["--verdict"] === undefined && reports.length === 0 ? ["--verdict"] : []),
     ...(fl["--artifact"] === undefined && reports.length === 0 ? ["--artifact"] : []),
   ]);
+  if (reports.length > 0 && fl["--actor"] !== undefined) {
+    precondition(
+      "gate-actor-override",
+      "--actor cannot be passed with --review-report: a review report's recording actor is bound to the runtime session (or local user) that runs the command",
+      "Run 'eris gate record <gate> --issue <KEY> --review-report <file>' from the reviewer's own session without --actor.",
+    );
+  }
   const say = { progress: (l: string) => ctx.stderr.write(`${l}\n`) };
   const v = await timedStep(say, "the org's pulled policy", () => verbFor(ctx, defaults, deps, fl["--issue"]));
   const verdict = fl["--verdict"] === undefined ? undefined : verdictOf(fl["--verdict"]);
@@ -435,34 +507,42 @@ async function runRecord(rows: GateRows, args: string[], ctx: VerbContext, defau
       }
       return cached.report;
     });
-  const endorsement = resolveMandateRecord({
+  const impact = impactOf(fl["--impact"]);
+  const given = fl["--evidence"] ?? [];
+  const presented = resolveMandateRecord({
     flags: fl,
     env: ctx.env,
+    gate,
+    evidence: given,
+    impact,
     issue: fl["--issue"]!,
     actor: who.actor,
+    actorInfo: who.actorInfo,
     verdict,
     hasReports: reports.length > 0,
     readReports: readReportsOnce,
   });
   const link = defaults.receiptLink?.(ctx) ?? null;
-  const impact = impactOf(fl["--impact"]);
-  const given = fl["--evidence"] ?? [];
   const change =
     defaults.changeImpact !== undefined && (impact !== undefined || isFloorGate(gate))
       ? await timedStep(say, "the change-impact diff against the base", () => defaults.changeImpact!({ cwd: v.cwd, base: fl["--base"] ?? "origin/main", env: ctx.env }))
       : null;
-  refuseBelowFloor(impact, change, fl["--authorized"]);
+  const waiverEvidence = refuseBelowFloor(impact, change, fl["--authorized"], {
+    given,
+    hasMandate: presented?.mode === "acceptance" && presented.verb === GATE_LOWER_IMPACT_VERB,
+  });
   let addedReplaces: string[] = [];
   if (isFloorGate(gate) && (change?.replaces?.length ?? 0) > 0) {
     const givenDecl = parseReplacesLines(evidenceLines(given));
     if (!(givenDecl.noneDeclared && givenDecl.targets.size === 0)) {
       const ep = await v.endpoint();
       const listing = unwrap(await retryRateLimited(() => listReceipts(ep, fl["--issue"]!), v.retry(RECORD_RETRY_DELAYS_MS, RECORD_RETRY_MAX_WAIT_MS)));
-      const prior = latestListingReceipts(listing.receipts, fl["--issue"]!);
-      addedReplaces = replacesEvidence(change, given, prior);
+      const prior = listingReceiptsWithAt(listing.receipts, fl["--issue"]!);
+      const priorForIssue = prior.receipts.filter((r) => r.issue === fl["--issue"]!);
+      addedReplaces = replacesEvidence(change, given, priorForIssue, prior.receiptAt);
     }
   }
-  const texts = isFloorGate(gate) ? [...given, ...ingressEvidence(change, given), ...addedReplaces] : given;
+  const texts = [...given, ...waiverEvidence, ...(isFloorGate(gate) ? [...ingressEvidence(change, given), ...addedReplaces] : [])];
   const evidence: EvidenceInput[] = [
     ...texts.map((content): EvidenceInput => ({ kind: "text", content })),
     ...FILE_EVIDENCE.flatMap((kind) => (fl[`--${kind}`] ?? []).map((path): EvidenceInput => ({ kind, path }))),
@@ -481,21 +561,23 @@ async function runRecord(rows: GateRows, args: string[], ctx: VerbContext, defau
     actor: who.actor,
     actorInfo: who.actorInfo,
     receiptLink: link,
-    ...(endorsement !== undefined
-      ? endorsement.mode === "explicit"
-        ? {
-            mandate: endorsement.mandate,
-            mandateEndorsement: { mode: "explicit" as const, finding: endorsement.finding, findingId: endorsement.findingId, scope: endorsement.scope },
-          }
-        : {
-            mandateEndorsement: {
-              mode: "env" as const,
-              resolveMandate: endorsement.resolveMandate,
-              finding: endorsement.finding,
-              findingId: endorsement.findingId,
-              scope: endorsement.scope,
-            },
-          }
+    ...(presented?.mode === "acceptance" ? { mandate: presented.mandate, mandateVerb: presented.verb } : {}),
+    ...(presented?.mode === "explicit"
+      ? {
+          mandate: presented.mandate,
+          mandateEndorsement: { mode: "explicit" as const, finding: presented.finding, findingId: presented.findingId, scope: presented.scope },
+        }
+      : {}),
+    ...(presented?.mode === "env"
+      ? {
+          mandateEndorsement: {
+            mode: "env" as const,
+            resolveMandate: presented.resolveMandate,
+            finding: presented.finding,
+            findingId: presented.findingId,
+            scope: presented.scope,
+          },
+        }
       : {}),
   });
   ctx.stdout.write(`${res.commentId}\n`);
@@ -514,6 +596,11 @@ async function runSkip(rows: GateRows, args: string[], ctx: VerbContext, default
   const v = await verbFor(ctx, defaults, deps, fl["--issue"]);
   const who = await resolveActorWith(defaults, { flag: fl["--actor"], g: v.g, cwd: v.cwd });
   const impact = impactOf(fl["--impact"]);
+  if (defaults.changeImpact !== undefined && impact !== undefined) {
+    const say = { progress: (l: string) => ctx.stderr.write(`${l}\n`) };
+    const change = await timedStep(say, "the change-impact diff against the base", () => defaults.changeImpact!({ cwd: v.cwd, base: "origin/main", env: ctx.env }));
+    refuseBelowFloor(impact, change, undefined, { forSkip: true });
+  }
   const mandate = resolveMandateSkip({ flags: fl, env: ctx.env, gate, issue: fl["--issue"]!, actor: who.actor });
   const link = defaults.receiptLink?.(ctx) ?? null;
   const res = await skipGate(await writeRun(v), {
@@ -550,6 +637,10 @@ async function runCheck(rows: GateRows, args: string[], ctx: VerbContext, defaul
   if (a === null) return 0;
   const fl = a.flags;
   const list = (raw: string | undefined) => (raw ?? "").split(",").map((x) => x.trim()).filter((x) => x !== "");
+  const repoFlag = fl["--repo"];
+  if (repoFlag !== undefined && !isValidTargetRepo(repoFlag)) {
+    refuse(rows, ctx, `gate check: --repo takes a hosted <owner>/<repo> slug, got '${repoFlag}'`, "gate check");
+  }
   if (fl["--unlock"] !== undefined) {
     required(rows, ctx, "gate check", fl["--issue"] === undefined ? ["--issue"] : []);
     const action = fl["--unlock"];
@@ -563,17 +654,55 @@ async function runCheck(rows: GateRows, args: string[], ctx: VerbContext, defaul
       refuse(rows, ctx, "gate check: --dry-run observes a --gates or --profile check; omit --announce to observe --unlock without writing", "gate check");
     }
     if (!(UNLOCK_ACTIONS as readonly string[]).includes(action)) refuse(rows, ctx, `gate check: --unlock ${action}: not merge, deploy or effect`, "gate check");
-    if (action === "deploy" && fl["--target"] === undefined) refuse(rows, ctx, "gate check: --unlock deploy needs --target <owner/repo> (the repo that owns the deployed system)", "gate check");
-    if (action === "effect" && fl["--effect-kind"] === undefined) refuse(rows, ctx, "gate check: --unlock effect needs --effect-kind <kind>", "gate check");
+    const rawTarget = fl["--target"];
+    const rawEffectKind = fl["--effect-kind"];
+    const target = rawTarget?.trim();
+    const effectKind = rawEffectKind?.trim();
+    if (action === "deploy" && (rawTarget === undefined || target === undefined || isBlankGrant(rawTarget) || !PRINTABLE_ASCII.test(rawTarget))) {
+      refuse(rows, ctx, "gate check: --unlock deploy needs --target <owner/repo> (the repo that owns the deployed system)", "gate check");
+    }
+    if (action === "effect" && (rawEffectKind === undefined || effectKind === undefined || isBlankGrant(rawEffectKind) || !PRINTABLE_ASCII.test(rawEffectKind) || !/[a-z0-9]/i.test(effectKind))) {
+      refuse(rows, ctx, "gate check: --unlock effect needs --effect-kind <kind>", "gate check");
+    }
     const unlockPr = fl["--pr"];
     if (unlockPr !== undefined && !/^[1-9][0-9]{0,9}$/.test(unlockPr)) refuse(rows, ctx, `gate check: --pr takes a pull request number, got '${unlockPr}'`, "gate check");
     const v = await verbFor(ctx, defaults, deps, fl["--issue"]);
     const g = memoReads(v.g);
+    if (repoFlag !== undefined) {
+      const origin = await originSlug(g, v.cwd);
+      if (origin === null) {
+        stop({
+          slug: "gate-unlock-unresolved",
+          what: `--repo ${repoFlag}: this checkout has no hosted origin to verify against`,
+          fix: "Run check --unlock from a checkout whose origin points to the target repository.",
+          docs: "docs/ERRORS.md#gate-unlock-unresolved",
+          exit: 3,
+        });
+      }
+      if (origin.toLowerCase() !== repoFlag.toLowerCase()) {
+        stop({
+          slug: "gate-unlock-unresolved",
+          what: `expected repo ${repoFlag} does not match checkout origin ${origin}`,
+          fix: "Run check --unlock from a checkout of the target repository.",
+          docs: "docs/ERRORS.md#gate-unlock-unresolved",
+          exit: 3,
+        });
+      }
+    }
     const doctrineFile = doctrineFileOf(v.pulled, fl["--doctrine"], v.cwd);
     let doctrineRead = null;
     if (doctrineFile !== undefined) {
       const read = readDoctrineFile(doctrineFile);
       if (!read.ok) stop({ ...read.failure, fix: "Check the file's permissions, or pass --doctrine <path>." });
+      if (read.value === null) {
+        stop({
+          slug: "doctrine-file-missing",
+          what: `${doctrineFile}: doctrine file does not exist`,
+          fix: "Check the path passed to --doctrine, or re-run 'eris doctrine pull'.",
+          docs: "docs/ERRORS.md#doctrine-file-missing",
+          exit: 3,
+        });
+      }
       doctrineRead = read.value;
     }
     const ep = await v.endpoint();
@@ -588,11 +717,13 @@ async function runCheck(rows: GateRows, args: string[], ctx: VerbContext, defaul
       issue: fl["--issue"]!,
       action: action as UnlockAction,
       base: fl["--base"] ?? "origin/main",
+      ...(repoFlag !== undefined ? { repo: repoFlag } : {}),
       ...(fl["--head-sha"] !== undefined ? { headSha: fl["--head-sha"] } : {}),
       ...(unlockPr !== undefined ? { pr: Number(unlockPr) } : {}),
       registry: fl["--registry"] ?? ".claude/surfaces.yml",
-      ...(fl["--target"] !== undefined ? { target: fl["--target"] } : {}),
-      ...(fl["--effect-kind"] !== undefined ? { effectKind: fl["--effect-kind"] } : {}),
+      registryExplicit: fl["--registry"] !== undefined,
+      ...(target !== undefined ? { target } : {}),
+      ...(effectKind !== undefined ? { effectKind } : {}),
       expect: list(fl["--expect"]),
       expectDelaysMs: deps.expectDelaysMs,
       sleep: deps.sleep ?? ((ms: number) => Bun.sleep(ms)),
@@ -640,13 +771,38 @@ async function runCheck(rows: GateRows, args: string[], ctx: VerbContext, defaul
       ? undefined
       : {
           rubric: readBurdenRubric(burdenFlag),
-          crossing: () => (defaults.burdenSurfaces !== undefined ? defaults.burdenSurfaces({ cwd: v.cwd, base, env: g.env }) : discoverPathsSurfaces(g, v.cwd, base)),
+          crossing: async () => {
+            let burdenCwd = v.cwd;
+            if (repoFlag !== undefined) {
+              const resolved = await targetRoot(g, v.cwd, repoFlag);
+              if (resolved === null) {
+                precondition(
+                  "gate-burden-unresolved",
+                  `--repo ${repoFlag}: no checkout of ${repoFlag} here or in ~/.eris/clones.json`,
+                  "Run check --burden --repo from a checkout of that repository, or list its clone in ~/.eris/clones.json.",
+                );
+              }
+              burdenCwd = resolved;
+            }
+            return defaults.burdenSurfaces !== undefined
+              ? defaults.burdenSurfaces({ cwd: burdenCwd, base, env: g.env })
+              : discoverPathsSurfaces(g, burdenCwd, base);
+          },
         };
   const doctrineFile = doctrineFileOf(v.pulled, fl["--doctrine"], v.cwd);
   const ladderFile = fl["--ladder"] !== undefined ? resolve(v.cwd, fl["--ladder"]) : defaultLadder(defaults, ctx);
   const doctrineRead = (file: string) => () => {
     const read = readDoctrineFile(file);
     if (!read.ok) stop({ ...read.failure, fix: "Check the file's permissions, or pass --doctrine <path>." });
+    if (read.value === null) {
+      stop({
+        slug: "doctrine-file-missing",
+        what: `${file}: doctrine file does not exist`,
+        fix: "Check the path passed to --doctrine, or re-run 'eris doctrine pull'.",
+        docs: "docs/ERRORS.md#doctrine-file-missing",
+        exit: 3,
+      });
+    }
     return read.value;
   };
   const requiredEffort = effortOf(fl["--effort"]);
@@ -654,6 +810,7 @@ async function runCheck(rows: GateRows, args: string[], ctx: VerbContext, defaul
   const diffSha256 = fl["--diff-sha256"];
   const ep = await v.endpoint();
   const delays = CHECK_RATE_LIMIT_DELAYS_MS;
+  const asksOrigin = prFlag !== undefined ? await originSlug(g, v.cwd) : null;
   await checkGates({
     ep,
     issue: fl["--issue"]!,
@@ -680,10 +837,19 @@ async function runCheck(rows: GateRows, args: string[], ctx: VerbContext, defaul
     ...(fl["--dry-run"] === true ? { readOnly: true as const } : {}),
     ...(defaults.reviews !== undefined ? { reviews: defaults.reviews } : {}),
     ...(requiredEffort !== undefined ? { requiredEffort } : {}),
-    ...(headSha !== undefined || diffSha256 !== undefined || base !== undefined ? { head: { headSha, diffSha256, base } } : {}),
+    ...(headSha !== undefined || diffSha256 !== undefined || base !== undefined || repoFlag !== undefined
+      ? { head: { headSha, diffSha256, base, ...(repoFlag !== undefined ? { repo: repoFlag } : {}) } }
+      : {}),
+    ...(fl["--registry"] !== undefined ? { registry: fl["--registry"] } : {}),
     now: v.now,
     asks: {
-      ...(prFlag !== undefined ? { pr: Number(prFlag), repo: (await originSlug(g, v.cwd)) ?? undefined } : {}),
+      ...(prFlag !== undefined
+        ? {
+            pr: Number(prFlag),
+            repo: repoFlag ?? asksOrigin ?? undefined,
+            repoTrusted: repoFlag === undefined || (asksOrigin !== null && asksOrigin.toLowerCase() === repoFlag.toLowerCase()),
+          }
+        : {}),
       json: fl["--asks"] === true,
     },
   });

@@ -136,7 +136,9 @@ export declare const startDetached: (paths: BusPaths, env: Readonly<Record<strin
     readonly sessions: readonly {
         readonly pid: number;
         readonly patterns: readonly string[];
+        readonly pending?: number | undefined;
         readonly session_key?: string | undefined;
+        readonly oldest_pending_at?: string | undefined;
     }[];
     readonly build: string | null;
     readonly exe: string;
@@ -148,8 +150,11 @@ export declare const startDetached: (paths: BusPaths, env: Readonly<Record<strin
         readonly code?: string | undefined;
     } | undefined;
     readonly channel_sessions?: readonly {
-        readonly session: string;
         readonly runtime: "opencode" | "claude-code" | "sdk";
+        readonly session: string;
+        readonly pid?: number | null | undefined;
+        readonly push_live?: boolean | undefined;
+        readonly unshown_wakes?: number | undefined;
     }[] | undefined;
     readonly handoffs?: readonly {
         readonly session: string;
@@ -195,7 +200,9 @@ export declare const ensureBus: (opts: EnsureOptions) => Effect.Effect<{
         readonly sessions: readonly {
             readonly pid: number;
             readonly patterns: readonly string[];
+            readonly pending?: number | undefined;
             readonly session_key?: string | undefined;
+            readonly oldest_pending_at?: string | undefined;
         }[];
         readonly build: string | null;
         readonly exe: string;
@@ -207,8 +214,11 @@ export declare const ensureBus: (opts: EnsureOptions) => Effect.Effect<{
             readonly code?: string | undefined;
         } | undefined;
         readonly channel_sessions?: readonly {
-            readonly session: string;
             readonly runtime: "opencode" | "claude-code" | "sdk";
+            readonly session: string;
+            readonly pid?: number | null | undefined;
+            readonly push_live?: boolean | undefined;
+            readonly unshown_wakes?: number | undefined;
         }[] | undefined;
         readonly handoffs?: readonly {
             readonly session: string;
@@ -225,7 +235,9 @@ export declare const ensureBus: (opts: EnsureOptions) => Effect.Effect<{
         readonly sessions: readonly {
             readonly pid: number;
             readonly patterns: readonly string[];
+            readonly pending?: number | undefined;
             readonly session_key?: string | undefined;
+            readonly oldest_pending_at?: string | undefined;
         }[];
         readonly build: string | null;
         readonly exe: string;
@@ -237,8 +249,11 @@ export declare const ensureBus: (opts: EnsureOptions) => Effect.Effect<{
             readonly code?: string | undefined;
         } | undefined;
         readonly channel_sessions?: readonly {
-            readonly session: string;
             readonly runtime: "opencode" | "claude-code" | "sdk";
+            readonly session: string;
+            readonly pid?: number | null | undefined;
+            readonly push_live?: boolean | undefined;
+            readonly unshown_wakes?: number | undefined;
         }[] | undefined;
         readonly handoffs?: readonly {
             readonly session: string;
@@ -255,7 +270,9 @@ export declare const ensureBus: (opts: EnsureOptions) => Effect.Effect<{
         readonly sessions: readonly {
             readonly pid: number;
             readonly patterns: readonly string[];
+            readonly pending?: number | undefined;
             readonly session_key?: string | undefined;
+            readonly oldest_pending_at?: string | undefined;
         }[];
         readonly build: string | null;
         readonly exe: string;
@@ -267,8 +284,11 @@ export declare const ensureBus: (opts: EnsureOptions) => Effect.Effect<{
             readonly code?: string | undefined;
         } | undefined;
         readonly channel_sessions?: readonly {
-            readonly session: string;
             readonly runtime: "opencode" | "claude-code" | "sdk";
+            readonly session: string;
+            readonly pid?: number | null | undefined;
+            readonly push_live?: boolean | undefined;
+            readonly unshown_wakes?: number | undefined;
         }[] | undefined;
         readonly handoffs?: readonly {
             readonly session: string;

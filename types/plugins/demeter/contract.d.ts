@@ -62,6 +62,9 @@ export declare const DemeterRun: Schema.Struct<{
     readonly inference_micro_usd: Schema.Number;
     readonly compute_micro_usd: Schema.Number;
     readonly error_code: Schema.NullOr<Schema.String>;
+    /** The run's newest words, and the first pull request they name; null until it has some, absent from an older server. */
+    readonly summary: Schema.optionalKey<Schema.NullOr<Schema.String>>;
+    readonly pr_url: Schema.optionalKey<Schema.NullOr<Schema.String>>;
     readonly created_at: Schema.String;
     readonly updated_at: Schema.String;
 }>;
@@ -78,6 +81,9 @@ export declare const DemeterRunPage: Schema.Struct<{
         readonly inference_micro_usd: Schema.Number;
         readonly compute_micro_usd: Schema.Number;
         readonly error_code: Schema.NullOr<Schema.String>;
+        /** The run's newest words, and the first pull request they name; null until it has some, absent from an older server. */
+        readonly summary: Schema.optionalKey<Schema.NullOr<Schema.String>>;
+        readonly pr_url: Schema.optionalKey<Schema.NullOr<Schema.String>>;
         readonly created_at: Schema.String;
         readonly updated_at: Schema.String;
     }>>;
@@ -299,4 +305,5 @@ export declare const demeterTriggerNotFound: (id: string) => ErisError;
 export declare const demeterLabelLookup: (what: string) => ErisError;
 export declare const demeterLabelUnresolved: (what: string) => ErisError;
 export declare const demeterConnectorBusy: (op: string) => ErisError;
+export declare const demeterVersionConflict: (op: string, code: string) => ErisError;
 export declare const demeterConnectorTestFailed: (slug: string, check: string, code: string) => ErisError;

@@ -70,6 +70,19 @@ describe("eris tpm audit: standalone, no login, no network", () => {
     expect(r.stdout).toBe("");
   });
 
+  // admits: boundary-io: resolver refusals other than eris-login-required (such as login-url-refused) must surface with their own slug and exit 3 on both --project and default --repo scopes instead of collapsing to eris-login-required or silently skipping.
+  it("surfaces login-url-refused on both --project and --repo scopes when ERIS_YAKS_URL is refused", async () => {
+    /** When snapshotFor collapses every resolveOrgBearer refusal to null, plain http ERIS_YAKS_URL is misreported as eris-login-required on --project and silently skipped on --repo: observed on exit code, stdout, and stderr slug. */
+    const sb = sandbox("eris-tpm-");
+    const env = { ERIS_YAKS_URL: "http://evil.example", ERIS_YAKS_TOKEN: ["sib", "01JZ8K3M4N5P6Q7R8S9T0V1W2Z", "A".repeat(43)].join("_") };
+    for (const args of [["tpm", "audit", "--project", "p1"], ["tpm", "audit"]]) {
+      const r = await sb.run(args, { env });
+      expect(r.status, args.join(" ")).toBe(3);
+      expect(r.stderr, args.join(" ")).toContain("slug: login-url-refused");
+      expect(r.stdout, args.join(" ")).toBe("");
+    }
+  });
+
   // admits: boundary-io: an unreadable or malformed --snapshot (or two scopes) must exit 2 with the slug, never audit an empty snapshot as clean.
   it("fails closed on bad input", async () => {
     const sb = sandbox("eris-tpm-");

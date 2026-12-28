@@ -19,6 +19,7 @@
 
 import * as Result from "effect/Result";
 import { HeraSchema } from "@sibylline-labs/hera/core";
+import { bearerOriginProblem } from "../../src/cli/gateway";
 import type { BusEnvelope } from "eris/bus-contract";
 import { BUS_REPLAY_PAGE, BusServerFrame } from "eris/bus-contract";
 import type { BusClientFrame, BusMachineId } from "eris/bus-contract";
@@ -50,6 +51,7 @@ export interface PullOk {
 
 export type PullFailure =
   | { readonly reason: "refused"; readonly status: number }
+  | { readonly reason: "invalid_url"; readonly what: string }
   | { readonly reason: "unreachable" | "replaced" | "timeout" | "protocol" };
 
 export interface PullOptions {
@@ -86,6 +88,10 @@ const REFUSED_UPGRADE = /Expected 101 status code: (\d{3})/;
 
 // bearer WebSocket upgrade, one request, paged reply, deadline
 export function pullFromHub(options: PullOptions): Promise<Result.Result<PullOk, PullFailure>> {
+  const originProblem = bearerOriginProblem(options.url, "the bus hub URL");
+  if (originProblem !== null) {
+    return Promise.resolve(Result.fail({ reason: "invalid_url", what: originProblem }));
+  }
   const deadlineMs = options.deadlineMs ?? PULL_DEADLINE_MS;
   const maxPages = PULL_SCAN_MAX / BUS_REPLAY_PAGE;
   return new Promise((resolve) => {

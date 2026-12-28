@@ -66,6 +66,7 @@ export const mandateUseRefused = (code: MandateUseCode): ErisError => mandateRef
 export const MANDATE_REQUEST_CODES = {
   unknown_request: { status: 404, what: "no such request, or the claim token does not match it" },
   request_expired: { status: 409, what: "the request was not signed and claimed before it expired" },
+  request_rejected: { status: 409, what: "the request was rejected by a signer" },
   already_signed: { status: 409, what: "the request was already signed" },
   already_claimed: { status: 409, what: "the request was already claimed; its handle is not shown twice" },
   scope_unregistered: { status: 422, what: "a scope names a verb the mandate service does not mint" },
@@ -98,6 +99,8 @@ export function mandateRequestRefused(code: MandateRequestCode, op: MandateOp): 
               ? "Shorten --expires (a root lives at most 30 days) and run the request again."
               : code === "root_terms_exceeded"
                 ? "Request the secret read scope alone with --max-depth 0 --max-uses 1 --expires 15m, and run the request again."
+              : code === "request_rejected"
+                ? "Request a new mandate if it is still needed; a rejected request cannot be signed or claimed."
               : "Check the request id and the claim token printed by 'eris mandate request'.",
     docs: docs(slug),
   });

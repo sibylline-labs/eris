@@ -50,7 +50,10 @@ brief. `socrates-prd-unregistered` flags an enrolled project with an Approved PR
 `PRD authored: …`; file it once with `eris socrates submit --kind prd`. A snapshot carries Approved
 PRDs in `socrates.approved_prds`; without that field the check stays silent. `socrates-capture-suspect`
 does not fire when the `nothing to capture` comment cites a PRD id, since naming the PRD as owner is
-the normal result for a PR that implements a locked PRD.
+the normal result for a PR that implements a locked PRD. `socrates-epic-ready-to-resolve` stays quiet
+(and `socrates-harmonize-owed` fires in `operator-harmonize` instead) when a completed child of an
+empty review Epic has an unanswered `**Socrates** · carried over, not applied` comment as its latest
+comment.
 
 A reference a check could not follow (a blocker or revisit key outside the scope) is listed under
 `unresolved`, never counted as a finding. `--exclude-project <ref>` (repeatable; a project id or exact name, case-insensitive) leaves out a lane another TPM owns:

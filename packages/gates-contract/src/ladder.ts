@@ -3,11 +3,28 @@
  * `doorRung` evaluation (R0 human-before, R1 human-after, R2 auto). Zero filesystem I/O.
  */
 
+import { HeraSchema, type HeraSchemaError } from "@sibylline-labs/hera/schema";
+import type * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import { described, explained } from "./explain";
 import { type DoctrinePolicy, LadderClasses, type Rung, RUNGS, U_CLASS_CEILING, type UClass } from "./policy";
 
-export const DoorLadder = Schema.Struct({ ladder: Schema.optionalKey(Schema.String), classes: LadderClasses });
+const ladderLabelExplained = explained({
+  summary: "An optional label naming this ladder file (for example door-ladder@1).",
+  protects: "confusion over which ladder version is in force.",
+  raise: "No effect on gating: the label only names the file.",
+  lower: "No effect on gating: the label only names the file.",
+});
+const ladderDescribed = described("The door-class ladder (the --ladder file): how much human review each class of change gets.");
+
+export const DoorLadder = Schema.Struct({
+  ladder: Schema.optionalKey(Schema.String.annotate(ladderLabelExplained)),
+  classes: LadderClasses,
+}).annotate(ladderDescribed);
 export type DoorLadder = typeof DoorLadder.Type;
+
+/** Synchronously decode `input` against `DoorLadder` through `HeraSchema`. */
+export const decodeDoorLadder = (input: unknown): Result.Result<DoorLadder, HeraSchemaError> => HeraSchema.decodeResult(DoorLadder, input);
 
 /** The rung of a door the ladder does not name and no U-class decides (`all`): human-after. */
 export const DEFAULT_RUNG: Rung = "R1";
@@ -49,17 +66,20 @@ export interface DoorRung {
   readonly liftedBy?: string;
 }
 
-/** The rung `u` sits on across `crossings` (none: the bare class). */
-export function doorRung(input: {
+export interface DoorRungInput {
   readonly ladder: DoorLadder | null;
   readonly policy: DoctrinePolicy | null | undefined;
   readonly posture: string | undefined;
   readonly u: UClass;
   readonly crossings: ReadonlyArray<string>;
   readonly bleedReducing: boolean;
-}): DoorRung {
+}
+
+/** The rung `u` sits on for each distinct crossing in `crossings`, sorted (none: the bare class). */
+export function doorRungs(input: DoorRungInput): DoorRung[] {
   const classes = input.ladder?.classes ?? {};
-  const each = (input.crossings.length === 0 ? [undefined] : [...input.crossings].sort()).map((crossing): DoorRung => {
+  const targets: ReadonlyArray<string | undefined> = input.crossings.length === 0 ? [undefined] : [...new Set(input.crossings)].sort();
+  return targets.map((crossing): DoorRung => {
     const stated = rungAt(classes, input.u, crossing) ?? DEFAULT_RUNGS[input.u];
     const lift = input.bleedReducing ? rungAt(input.policy?.lifts ?? {}, input.u, crossing) : undefined;
     const lifted = lift === undefined ? stated : higher(stated, lift);
@@ -77,5 +97,9 @@ export function doorRung(input: {
       ...(liftedBy !== undefined ? { liftedBy } : {}),
     };
   });
-  return each.reduce((a, b) => (RUNGS.indexOf(b.rung) < RUNGS.indexOf(a.rung) ? b : a));
+}
+
+/** The strictest rung `u` sits on across `crossings` (none: the bare class). */
+export function doorRung(input: DoorRungInput): DoorRung {
+  return doorRungs(input).reduce((a, b) => (RUNGS.indexOf(b.rung) < RUNGS.indexOf(a.rung) ? b : a));
 }

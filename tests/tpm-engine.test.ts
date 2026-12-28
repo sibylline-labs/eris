@@ -145,6 +145,37 @@ describe("Socrates Epic checks", () => {
     const s = soc({ epics: [epic({}), epic({ issue: "ABC-2", project_id: "other", open_children: 9 })], pending_candidates: 1, oldest_pending_at: "2026-12-14T11:30:00.000Z" });
     expect(ids(fakeSnapshot({ projects: [fakeProject(fresh)], socrates: s }))).toEqual([]);
   });
+
+  // admits: algorithmic: a carry-over review Epic with 0 open children whose Done child awaits a Socrates clarification answer must emit operator-harmonize (socrates-harmonize-owed), never tpm-apply (socrates-epic-ready-to-resolve), across comment order, repeated questions, replies, quotes, re-asked questions, and canceled children; observed on the finding id, bucket and evidence.
+  it("routes empty review Epics with unanswered carry-over Done children to operator-harmonize instead of ready-to-resolve", () => {
+    const q = { created_at: "2026-12-13T10:00:00.000Z", body: "**Socrates** · carried over, not applied. One question before this entry can be applied:\n\nHow should this be worded?" };
+    const q2 = { created_at: "2026-12-14T10:00:00.000Z", body: "**Socrates** · carried over, not applied. One question before this entry can be applied:\n\nStill awaiting reply." };
+    const prior = { created_at: "2026-12-12T10:00:00.000Z", body: "Clarification before carry-over." };
+    const reply = { created_at: "2026-12-14T09:00:00.000Z", body: "apply as filed" };
+    const quoted = { created_at: "2026-12-14T09:30:00.000Z", body: "> **Socrates** · carried over, not applied.\n\nApply as filed." };
+    const run = (issues: TpmIssue[]) => {
+      const out = auditTpm(fakeSnapshot({ projects: [fakeProject(fresh)], socrates: soc({ epics: [epic({ open_children: 0, day: null })] }), issues }), TPM_POLICY_DEFAULTS, NOW);
+      if (!out.ok) throw new Error("truncated");
+      return out.report.findings.filter((f) => f.id === "socrates-epic-ready-to-resolve" || f.id === "socrates-harmonize-owed");
+    };
+
+    const unanswered = run([issue("ABC-2", { parent: "ABC-1", state: DONE, labels: ["Load-Bearing Decision"], comments: [q2, prior, q] })]);
+    expect(unanswered.map((f) => [f.id, f.bucket, f.ref])).toEqual([["socrates-harmonize-owed", "operator-harmonize", "ABC-1"]]);
+    expect(unanswered[0]?.evidence).toContain("ABC-2");
+    expect(unanswered[0]?.fix).toContain("ABC-2");
+
+    const reasked = run([issue("ABC-2", { parent: "ABC-1", state: DONE, labels: ["Load-Bearing Decision"], comments: [prior, q, reply, q2] })]);
+    expect(reasked.map((f) => f.id)).toEqual(["socrates-harmonize-owed"]);
+
+    const answered = run([issue("ABC-2", { parent: "ABC-1", state: DONE, labels: ["Load-Bearing Decision"], comments: [prior, q, reply] })]);
+    expect(answered.map((f) => [f.id, f.bucket])).toEqual([["socrates-epic-ready-to-resolve", "tpm-apply"]]);
+
+    const quotedReply = run([issue("ABC-2", { parent: "ABC-1", state: DONE, labels: ["Load-Bearing Decision"], comments: [q, quoted] })]);
+    expect(quotedReply.map((f) => f.id)).toEqual(["socrates-epic-ready-to-resolve"]);
+
+    const canceledChild = run([issue("ABC-2", { parent: "ABC-1", state: { name: "Canceled", type: "canceled" }, labels: ["Load-Bearing Decision"], comments: [q] })]);
+    expect(canceledChild.map((f) => f.id)).toEqual(["socrates-epic-ready-to-resolve"]);
+  });
 });
 
 describe("execution checks", () => {
