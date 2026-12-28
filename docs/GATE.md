@@ -239,7 +239,8 @@ also be the checked branch's own. Otherwise the row reads `other-branch` and fai
 - **Each commit** it names must be in the head's history and not already on the base (`--base`, or origin's
   default branch), so a branch name used again does not pass on work that is already merged. A squash merge
   hides that: keep the branch, merge the default branch back into it, and its next pull request still passes on
-  the last one's receipt. Start the next slice on a new branch.
+  the last one's receipt. Start the next slice on a new branch, locally too: a local
+  name used again answers for its last receipt until it tracks, and is pushed to, the new branch.
 - Commits added after the receipt do not change the answer, and neither does the merge: a head on the default
   branch is no slice, so `check` on `main` reads as it always did.
 

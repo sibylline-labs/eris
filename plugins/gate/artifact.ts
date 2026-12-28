@@ -179,7 +179,7 @@ export async function rebuildDiff(g: Git, cwd: string, evidence: ReadonlyArray<s
 export const FINAL_GATES = "final-gates";
 
 /** The evidence item that says where a `final-gates` receipt was recorded: a branch pushed under another name carries both. */
-const RECORDED_AT_LINE = /^recorded-at: repo=(\S+) head=([0-9a-f]{40})(?: branch=([^ ]+))?(?: pushed=([^ ]+))?$/;
+const RECORDED_AT_LINE = /^recorded-at: repo=(\S+) head=([0-9a-f]{40})(?: branch=([^ \x00-\x1f\x7f]+))?(?: pushed=([^ \x00-\x1f\x7f]+))?$/;
 
 /** The branch checked out in `top`, and the `origin` branch it tracks; undefined where it has none. */
 export async function checkedOutBranch(g: Git, top: string): Promise<{ readonly local?: string | undefined; readonly upstream?: string | undefined }> {
@@ -209,14 +209,14 @@ export async function branchesAt(g: Git, top: string, head: string, where: reado
  * told, for record to warn: a tracked branch not at HEAD (this is its next push, or is stacked on it), or
  * several at HEAD.
  */
-export async function recordedAtEvidence(g: Git, dir: string): Promise<{ readonly line: string; readonly branch: string | undefined; readonly unsure: ReadonlyArray<string> } | null> {
+export async function recordedAtEvidence(g: Git, dir: string): Promise<{ readonly line: string; readonly branch: string | undefined; readonly pushed: string | undefined; readonly unsure: ReadonlyArray<string> } | null> {
   const root = await repoRoot(g, dir);
   const slug = root === null ? null : await originSlug(g, root);
   const head = root === null ? null : await revParse(g, "HEAD", root);
   if (root === null || slug === null || head === null) return null;
   const { local: branch, upstream } = await checkedOutBranch(g, root);
   const at = branch === undefined ? "" : ` branch=${branch}`;
-  const done = (pushed?: string, unsure: ReadonlyArray<string> = []) => ({ line: `recorded-at: repo=${slug} head=${head}${at}${pushed !== undefined ? ` pushed=${pushed}` : ""}`, branch, unsure });
+  const done = (pushed?: string, unsure: ReadonlyArray<string> = []) => ({ line: `recorded-at: repo=${slug} head=${head}${at}${pushed !== undefined ? ` pushed=${pushed}` : ""}`, branch, pushed, unsure });
   if (branch === undefined || upstream === branch) return done();
   const atOrigin = await branchesAt(g, root, head, ["refs/remotes/origin"]);
   if (upstream !== undefined && atOrigin.includes(upstream)) return done(upstream);

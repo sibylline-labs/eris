@@ -858,7 +858,13 @@ describe("GateDefaults seams", () => {
       const held = store[ISSUE]!.length;
       start(["ghp", "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"].join("_"));
       const leak = await runGate(["record", "final-gates", "--issue", ISSUE, "--verdict", "PASS", "--artifact", join(repo, ".git", "eris", "final-gates.diff"), "--impact", "U0"], {}, { cwd: repo });
-      expect({ code: leak.code, named: leak.err.includes("gate-secret-detected"), quoted: leak.err.includes("A1b2C3"), sent: store[ISSUE]!.length - held }).toEqual({ code: 2, named: true, quoted: false, sent: 0 });
+      const sent = store[ISSUE]!.length - held;
+      // A repo name beside a sha is no secret, whatever vendor it names.
+      start("plain");
+      git(repo, ["remote", "set-url", "origin", "https://github.com/acme/cloudflare-workers.git"]);
+      expect((await recorded())[0]).toBe("branch=plain");
+      git(repo, ["remote", "set-url", "origin", "https://github.com/acme/widgets.git"]);
+      expect({ code: leak.code, named: leak.err.includes("gate-secret-detected"), quoted: leak.err.includes("A1b2C3"), sent }).toEqual({ code: 2, named: true, quoted: false, sent: 0 });
     });
 
     // admits: integration: a committed artifact recorded from another slice's worktree took that directory's branch, so the wrong slice passed and its own was refused.

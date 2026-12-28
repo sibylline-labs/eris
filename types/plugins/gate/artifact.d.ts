@@ -56,6 +56,7 @@ export declare function branchesAt(g: Git, top: string, head: string, where?: re
 export declare function recordedAtEvidence(g: Git, dir: string): Promise<{
     readonly line: string;
     readonly branch: string | undefined;
+    readonly pushed: string | undefined;
     readonly unsure: ReadonlyArray<string>;
 } | null>;
 /** Where a receipt says it was recorded; `branches` is every name its branch goes by, none when it names none. */
