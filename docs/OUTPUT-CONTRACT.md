@@ -189,7 +189,7 @@ under `--output json`.
 | `eris loop hand-back` | text: one `handed back <ISSUE> · …` line per write that landed. JSON: one bare record `{lines: [...], failed: [...]}`. A target that got nothing is `loop-hand-back-failed`, exit `1`, after the lines for what landed ([LOOP.md](LOOP.md#hand-back)) | accepted | experimental |
 
 Additional plugin JSON surfaces (`doctor`, `advisor ask|status|set|on|off|setup|uninstall`, `org-skills install`, `gate linear-review`,
-`loop open|attach`, `ask stats`, `mandate`, `bus`, `demeter`, `workbench`, `tpm audit`) are
+`loop open|attach`, `settings notifications`, `ask stats`, `mandate`, `bus`, `demeter`, `workbench`, `tpm audit`) are
 documented in each plugin's reference doc ([docs/README.md](README.md));
 `eris --help` and `eris docs --json` always print the live composed allow-list.
 

@@ -3401,3 +3401,23 @@ than overwriting your settings. Fix or remove `~/.eris/advisor.json` and re-run 
 `eris advisor setup` or `eris advisor uninstall` could not safely read or update a harness configuration file
 (for example malformed JSON in `~/.claude.json`, `~/.config/opencode/opencode.json`, or `~/.cursor/mcp.json`).
 Nothing in the broken file was overwritten. Fix the file and re-run. Exit `1`.
+
+### settings-unknown-verb
+
+`eris settings` was given a command it does not have. The `fix:` line lists the commands; today that is `notifications`.
+
+### settings-flag-invalid
+
+A channel flag (`--push`, `--slack` or `--email`) was given a value other than `on` or `off`. Nothing was sent. Pass `on` or `off`.
+
+### settings-unreachable
+
+`eris settings notifications` could not reach the gateway within 30 seconds, or the connection failed. Nothing changed on the server that eris can see; check the URL `eris login` wrote and your connection, then run it again.
+
+### settings-refused
+
+The gateway answered with a refusal. A 401 means the login was rejected: run `eris login`. A 403 means the bearer is not a member's own: a service token cannot read or change a member's notifications, so sign in as a member. A 400 means the request named no channel or an unknown one. Any other status carries the gateway's own detail.
+
+### settings-bad-response
+
+The answer was not the member's notification preferences (a proxy page, an outage, a different service), or a success status with the wrong body. Nothing in it is trusted or printed. Check the URL points at the gateway eris login wrote.
