@@ -25,6 +25,9 @@ eris yak discover    [teams|projects|states|labels] [--team <id|key|name>]
 eris yak config get
 eris yak config set  --team <id|key|name> [--project <id|name|none>] [--state <id|name|none>] [--labels <id|name,…>]
                      [--auto-route-projects <true|false>] [--component-label-group <id|name|none>]
+                     [--verb-label <issue|suggest|fatal>=<id|name|none>]... [--new-issue-cap <n>]
+                     [--new-issue-window-minutes <n>] [--comments-per-cluster-cap <n>] [--fatal-urgent <true|false>]
+                     [--vendor-team <id|key|name|none>] [--vendor-project <id|name|none>] [--vendor-state <id|name|none>]
 eris yak reports
 eris yak clusters    [--days 7|30] [--limit <1..50>] [--min-sightings <n>]
 eris yak metrics     [--days 7|30|90]
@@ -159,6 +162,7 @@ Settings > API Tokens page. It uses the signed-in login's bearer (the org
 ```sh
 eris tokens ls                                       # id, name, kind, scope, created, last used
 eris tokens create --name ci --scope yak:write       # prints the sib_ secret, once
+eris tokens create --name ci --scope yak:write --expires 90d
 eris tokens revoke <id>
 ```
 
@@ -171,6 +175,10 @@ eris tokens revoke <id>
   only line on stdout and is shown once: capture it
   (`TOKEN=$(eris tokens create ...)`) or it is gone. `create` never mints a
   user token: those come only from `eris login`.
+- `--expires` ends the token by itself: `30d`, `90d` or `1y` from now, or a
+  future UTC instant (`2027-06-30T00:00:00Z`). Anything else is
+  [`tokens-expires-invalid`](ERRORS.md#tokens-expires-invalid) and mints
+  nothing. Without it the token never expires. The line on stderr says which.
 - The free tier holds at most 3 live service tokens; a fourth is refused with
   `tokens-service-limit`, and `revoke` frees a slot.
 - `revoke <id>` kills a token, which stops authenticating.
@@ -492,13 +500,12 @@ See [OUTPUT-CONTRACT.md §3](OUTPUT-CONTRACT.md#3-machine-surfaces).
 `summary`, `body`, `evidence`, `repro`, every `--repo` hint, and the gathered provenance are scrubbed before
 anything else sees them — before the dedup key is derived, before the payload
 is validated, before the request leaves the machine. Each match is replaced
-with `«redacted:<class>»`. In text mode the count and class breakdown print
+with `«redacted:<class>»`, in an object key as in a value. In text mode the count and class breakdown print
 to **stderr**, never stdout; under `--output json` the same information is
 `redactions.{count,classes}` on the record instead — stderr carries nothing
 either way (see [Exit codes](#--output-json) above).
 
-Classes covered: PEM private-key blocks, JWTs, `sib_` service tokens,
-`sibdc_` device codes (what `eris login` polls with),
+Classes covered: PEM private-key blocks, JWTs, [eris's own credentials](#eris-credentials),
 AWS access-key ids and `aws_secret_access_key` assignments,
 GitHub/Slack/Google/`sk-`-style API keys, `Authorization: Bearer|token …`
 headers, GCP service-account `"private_key"` values, connection strings with an
@@ -510,6 +517,32 @@ are `SEED`, `SESSION`, `COOKIE` or `AUTH`, as in prose such as
 `authorized: /pls`, needs a secret-shaped unquoted value as well: 16+
 characters, or 8+ with a digit, not counting any `«redacted:…»` marker inside
 it (so redacting already-redacted text changes nothing).
+
+Two things around an assignment are kept as written. The backtick that closes a
+Markdown code span opened before the name stays, so `` `API_KEY=…` `` still
+renders as code; a backtick inside a value is redacted with it. A value that is
+only `<placeholder>` parts, each of letters and hyphens and joined by `:`, such as
+`session:<member>:<grant>`, stays too; with any other text beside it, the whole
+value is redacted.
+
+<a id="eris-credentials"></a>
+**eris's own credentials** are matched by their whole shape, so naming a format (`` `sib_` tokens ``)
+is left alone:
+
+| Class | Format | What it is |
+|---|---|---|
+| `sib-token` | `sib_<org>_<secret>` | the login or service token |
+| `sibdc-code` | `sibdc_<user code>_<secret>` | the device code `eris login` polls with |
+| `oly-token` | `oly_<org>_<secret>` | an older spelling of the login token |
+| `mandate-handle` | `mnd_<org>_<secret>` | a mandate handle |
+| `mandate-claim` | `mct_<secret>` | a mandate claim token |
+| `bus-lease` | `obl_<org>_<secret>` | a bus sandbox lease |
+| `oauth-refresh` | `sor_<org>_<secret>` | an OAuth refresh token |
+| `oauth-code` | `soc_<request>_<secret>` | an OAuth authorization code |
+| `attach-token` | `dat_<org>_<secret>` | the password `eris demeter attach` hands opencode |
+
+`eris yak` redacts them. Every command that refuses on a secret (`eris socrates`, `eris gate record`,
+`eris gate skip`, `eris surface lock`, `eris loop hand-back`) refuses on them too, and names the class.
 
 **Redaction is defence in depth, not a boundary.** It is a pattern scrub, and a
 pattern scrub can always miss a shape it wasn't written for. Do not paste
@@ -687,7 +720,7 @@ receipt does not carry it). A vendor yak reads no status.
 | `eris yak status` | `GET /v1/yaks/status` | any token | `configured`, `observations`, `pending`, `oldest pending`, `last filed` | `{configured, observation_count, last_filed_issue_identifier, pending_count?, oldest_pending_received_at?}` (the last two are absent from an older server) |
 | `eris yak ready` | `GET /v1/yaks/status` | any token | one readiness line, then when to file (below) | `{ready, signed_in, endpoint, configured, last_filed_issue_identifier, fix}` |
 | `eris yak discover [kind]` | `GET /v1/yaks/discovery[?team_id=]` | org admin | the teams (the chosen one starred), and that team's projects, states (the Triage default marked) and labels, each with its id | `{teams, team_id, projects, workflow_states, labels, default_state_id}` |
-| `eris yak config get` | `GET /v1/yaks/config` | any token | `configured: no`, or the team, project, state, labels, project routing, component label group and last writer | `{configured: false}` or `{configured: true, config, updated_at, updated_by}` |
+| `eris yak config get` | `GET /v1/yaks/config` | any token | `configured: no`, or the team, project, state, labels, verb labels, project routing, component label group, caps, vendor destination and last writer | `{configured: false}` or `{configured: true, config, updated_at, updated_by}` |
 | `eris yak config set …` | `PUT /v1/yaks/config` | org admin | the stored config | `{config, updated_at, updated_by}` |
 
 `config set` sends only the keys it is given; the server merges them over the
@@ -706,6 +739,24 @@ explicit project (`--project` is the floor it falls back to; anything else is
 and `none` clears it. `config get` prints
 them as `auto-route projects: on|off` and `component group: <name>  <id>` (the id alone when the
 server sends no name). Names on a set without `--team` resolve against the stored team.
+
+`--verb-label issue=Bug` puts a label on the yaks one verb files, on top of `--labels`. It repeats,
+once per verb (`issue`, `suggest`, `fatal`); verbs it does not name keep their label, and
+`issue=none` clears one. A label group is refused, as for `--labels`.
+
+`--new-issue-cap` is the most new issues filed per `--new-issue-window-minutes`, and
+`--comments-per-cluster-cap` the most comments added to one cluster's issue. Each is a whole number
+above zero; one over the org's plan is refused by the server
+([`yak-config-invalid`](ERRORS.md#yak-config-invalid)). `--fatal-urgent true|false` sets whether a
+fatal yak's issue is filed as urgent.
+
+`--vendor-team`, `--vendor-project` and `--vendor-state` set where reports other orgs send with
+`--vendor` are filed, for the org that receives them. The project and state resolve against the
+vendor team. Moving to another vendor team clears the project and state unless the same command
+sets them; `--vendor-team none` clears the destination, so those reports file with the org's own.
+
+Verb labels and the vendor destination are read, merged and written back, so two admins setting
+them at the same moment can overwrite each other: check with `eris yak config get`.
 
 "Org admin" means a user token whose member is an admin: a person who is a
 Linear admin of the workspace approved its `eris login`. A service token or a

@@ -4,7 +4,7 @@
  * Invariants:
  *  - A status or code the server may grow decodes as a string: a new run state never turns a
  *    working call into a contract mismatch.
- *  - A trigger spec keeps every field the server sent, so replacing it loses none.
+ *  - A trigger spec, and a connector read to be edited, keep every field the server sent, so replacing one loses none.
  *  - Errors are `ErisError` preconditions (exit 3). No message carries a response body: only a
  *    server code that matches `SERVER_CODE` is quoted.
  */
@@ -91,6 +91,9 @@ export const DemeterRun = Schema.Struct({
   inference_micro_usd: Schema.Number,
   compute_micro_usd: Schema.Number,
   error_code: Schema.NullOr(Schema.String),
+  /** The run's newest words, and the first pull request they name; null until it has some, absent from an older server. */
+  summary: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  pr_url: Schema.optionalKey(Schema.NullOr(Schema.String)),
   created_at: Schema.String,
   updated_at: Schema.String,
 });
@@ -169,19 +172,19 @@ export const CONNECTOR_REPOS_MAX = 64;
 export const CONNECTOR_ENV_MAX = 32;
 export const CONNECTOR_SECRET_MAX = 8192;
 
+const Rest = [Schema.Record(Schema.String, Schema.Unknown)] as const;
+const ruleFields = {
+  host: Schema.String,
+  methods: Schema.Array(Schema.String),
+  exact_paths: Schema.optionalKey(Schema.Array(Schema.String)),
+  path_prefixes: Schema.Array(Schema.String),
+};
 const connectorFields = {
   connector_id: Schema.String,
   slug: Schema.String,
   /** Its kind, and the fields that kind has; a kind the server adds later still lists. */
   auth: Schema.StructWithRest(Schema.Struct({ kind: Schema.String }), [Schema.Record(Schema.String, Schema.Unknown)]),
-  rules: Schema.Array(
-    Schema.Struct({
-      host: Schema.String,
-      methods: Schema.Array(Schema.String),
-      exact_paths: Schema.optionalKey(Schema.Array(Schema.String)),
-      path_prefixes: Schema.Array(Schema.String),
-    }),
-  ),
+  rules: Schema.Array(Schema.Struct(ruleFields)),
   projection: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
   repos: Schema.Array(Schema.String),
   triggers: Schema.Array(Schema.String),
@@ -201,6 +204,25 @@ export const DemeterConnectorView = Schema.Struct({
   trust: Schema.NullOr(Schema.Struct({ issuer: Schema.String, audience: Schema.String, subjects: Schema.Array(Schema.String) })),
 });
 export type DemeterConnectorView = typeof DemeterConnectorView.Type;
+
+/** A connector read to be edited and sent back whole. Never printed: `DemeterConnectorView` is. */
+export const DemeterConnectorSource = Schema.StructWithRest(
+  Schema.Struct({
+    ...connectorFields,
+    rules: Schema.Array(Schema.StructWithRest(Schema.Struct(ruleFields), Rest)),
+    projection: Schema.optionalKey(
+      Schema.StructWithRest(
+        Schema.Struct({
+          env: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+          kubeconfig: Schema.optionalKey(Schema.StructWithRest(Schema.Struct({ cluster_name: Schema.String, server_host: Schema.String }), Rest)),
+        }),
+        Rest,
+      ),
+    ),
+  }),
+  Rest,
+);
+export type DemeterConnectorSource = typeof DemeterConnectorSource.Type;
 
 /** `POST /connectors/:slug/test`: the checks run in order and stop at the first that fails. */
 export const DemeterConnectorTest = Schema.Struct({
@@ -268,14 +290,14 @@ export const demeterTriggerNotFound = (id: string): ErisError =>
 export const demeterLabelLookup = (what: string): ErisError =>
   precondition(
     "demeter-label-lookup",
-    `the Linear label lookup failed: ${what}. No trigger was created`,
+    `the Linear label lookup failed: ${what}. No trigger was written`,
     "Check 'eris yak discover labels --team <KEY>' (it needs an admin and the org's Eris Yaks Linear connection), or pass label ids with no --team.",
   );
 
 export const demeterLabelUnresolved = (what: string): ErisError =>
   precondition(
     "demeter-label-unresolved",
-    `${what}. No trigger was created`,
+    `${what}. No trigger was written`,
     "Run 'eris yak discover labels --team <KEY>', then pass a name that matches one label, or the label's id.",
   );
 
@@ -284,6 +306,13 @@ export const demeterConnectorBusy = (op: string): ErisError =>
     "demeter-connector-busy",
     `the Demeter API is still deleting an earlier secret of this connector, so ${op} did not finish (connector_busy)`,
     "Run the same command again in half a minute. After a delete the connector is already gone, and only its sealed secret is left to remove.",
+  );
+
+export const demeterVersionConflict = (op: string, code: string): ErisError =>
+  precondition(
+    "demeter-version-conflict",
+    `someone else saved this record after eris read it, so ${op} changed nothing (HTTP 412, ${code})`,
+    "Run the same command again: it reads the record as it is now and shows the change against that.",
   );
 
 /** What to do about a failed check, by its code. */

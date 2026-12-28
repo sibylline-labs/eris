@@ -22,14 +22,16 @@ To connect a coding agent directly to the hosted tools and skills over MCP, poin
 | [SOCRATES.md](SOCRATES.md) | `eris socrates consult\|classify\|submit\|status\|resolve\|discover\|evidence\|policy\|export-review\|enrol\|settings` | Read living docs and Canon, score and submit decision candidates, manage enrolled Linear projects and settings, and resolve review Epics |
 | [SOCRATES-REVIEW.md](SOCRATES-REVIEW.md) | `eris socrates export-review` | Compile Canon and Load-Bearing Decisions into deterministic PR review criteria (`REVIEW.md` or Linear Review Criteria) |
 | [DOCTOR.md](DOCTOR.md) | `eris doctor` | Offline checkup over local Claude usage, quota burn, agent setup, and any signed-in org or `eris.yaml` repo |
+| [SETTINGS.md](SETTINGS.md) | `eris settings notifications` | Read and change which channels (push, Slack, email) notify you |
+| [ADVISOR.md](ADVISOR.md) | `eris advisor ask\|mcp\|status\|set\|on\|off\|setup\|uninstall` | Cross-harness, zero-Eris-auth advisor model consultation (CLI + stdio MCP server + harness setup) |
 | [DOCTRINE.md](DOCTRINE.md) | `eris doctrine check\|schema\|gates\|effect\|set\|pull\|push\|settings\|history\|path` | Validate doctrine postures, inspect JSON Schema and effective gate maps, diff policy effects, and sync hosted org policy bundles |
 | [GATE.md](GATE.md) | `eris gate record\|skip\|check\|monotone\|schema\|remediate\|linear-review\|ci`, `eris surface lock\|unlock\|digest` | Record a gate receipt on an issue, skip a gate on a grant, and check that every gate a change owes passes |
 | [LOOP.md](LOOP.md) | `eris loop list\|resolve\|launch\|open\|attach\|status\|resume\|stop\|reap\|hand-back` | Run the org's loops as managed Rex or background Claude Code sessions that hold an issue's claim until their hand-back |
 | [GATES.md](GATES.md) | `eris gates init` | Scaffold the one required Gates CI check in a repo |
 | [ASK.md](ASK.md) | `eris ask`, `eris ask wait\|list\|withdraw\|stats` | Ask the operator a tracked question and wait for the answer |
 | [MANDATE.md](MANDATE.md) | `eris mandate use\|request\|mint\|revoke\|inspect\|list` | Request, delegate, spend, read and end a signed, bounded permission |
-| [BUS.md](BUS.md) | `eris bus run\|status\|subscribe\|unwatch\|ack\|pending\|pull\|unsubscribe\|lease\|send\|duck\|roster\|bind\|register\|pause\|resume\|channel` | Deliver tracker, pull request and alert events to agent sessions, and message between them |
-| [DEMETER.md](DEMETER.md) | `eris demeter connect-github\|templates\|triggers\|connectors\|run\|runs\|cancel\|attach` | Cloud agent runs, what triggers them and the repositories they may use |
+| [BUS.md](BUS.md) | `eris bus run\|status\|subscribe\|unwatch\|ack\|pending\|pull\|machines\|recent\|unsubscribe\|lease\|send\|duck\|roster\|bind\|register\|pause\|resume\|channel` | Deliver tracker, pull request and alert events to agent sessions, and message between them |
+| [DEMETER.md](DEMETER.md) | `eris demeter connect-github\|templates\|triggers\|connectors\|run\|runs\|get\|cancel\|attach` | Cloud agent runs, what triggers them and the repositories they may use |
 | [WORKBENCH.md](WORKBENCH.md) | `eris workbench setup\|status\|uninstall\|doctor`, `eris acp loop\|tpm\|review` | Register and run Eris agents (`eris-loop`, `eris-tpm`, `eris-review`) in Linear Workbench over ACP |
 | [ORG-SKILLS.md](ORG-SKILLS.md) | `eris org-skills install` | Install the org's skills repo for Claude Code and OpenCode |
 | [COMPLETION.md](COMPLETION.md) | `eris completion bash\|zsh` | Shell tab completion: install and the derived command tree |

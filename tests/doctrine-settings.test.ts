@@ -210,6 +210,19 @@ describe("eris doctrine settings", () => {
     expect((await doctrine(["settings", "set", "staleness"])).rc).toBe(2);
   });
 
+  // admits: a repo name may hold a token's characters, so the settings Schema takes one and it would be stored and put
+  // on the approval page; observed as no request at all and exit 2.
+  it("refuses a secret as the key or the value before any request, without echoing it", async () => {
+    const token = ["ghp", "a1B2c3D4".repeat(5)].join("_");
+    for (const [args, where] of [[["skills_repo", `acme/${token}`], "<value>"], [[token, "x"], "<key>"]] as const) {
+      const r = await doctrine(["settings", "set", ...args]);
+      expect([r.rc, r.stdout, slugOf(r.stderr)]).toEqual([2, "", "gate-secret-detected"]);
+      expect(r.stderr).toContain(`${where} holds a secret (github-pat)`);
+      expect(r.stderr).not.toContain(token);
+    }
+    expect(hits).toEqual([]);
+  });
+
   // admits: a stale read-modify-write overwriting a save made after this one read; observed as the 409 slug.
   it("a save landing between the read and the PUT is refused, doctrine-push-stale, never overwritten", async () => {
     putAnswer = problem(409, "policy_version_conflict");

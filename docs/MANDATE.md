@@ -5,8 +5,8 @@ depth. A member signs the root with a passkey. Whoever holds its handle (`mnd_<o
 mint a narrower child from it, from the one session the handle is bound to. `eris mandate` calls the hosted
 mandate service with the `eris login` bearer.
 
-For `gate:skip` and `review:endorse`, use [`eris gate skip --mandate`](GATE.md#skip) and
-[`eris gate record --review-report --mandate`](GATE.md#record) instead of `eris mandate use`: the gates service
+For `gate:skip`, use [`eris gate skip --mandate`](GATE.md#skip), and for `door:signoff`,
+`gate:lower_impact` and `review:endorse`, [`eris gate record --mandate`](GATE.md#record), instead of `eris mandate use`: the gates service
 spends the use in the same step as it writes the receipt, so spending one first would spend two.
 
 ## use

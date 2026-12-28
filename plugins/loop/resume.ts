@@ -25,7 +25,7 @@ import { randomBytes } from "node:crypto";
 import { statSync } from "node:fs";
 import type { GatesEndpoint } from "eris/gates-contract";
 import { bindClaim, clearClaimRex, heldClaim, releaseClaim, reserveClaim, type RexCoords, RUNTIME } from "./claims";
-import { claudeOnPath, listJobs, refuseWorking, resumeClaude, trimmed } from "./claude";
+import { claudeOnPath, listJobs, refuseWorking, resumeClaude, trimmed, wakeSettings } from "./claude";
 import { childEnv, endpoint, type Run, runtimeEnv } from "./deps";
 import { launchFailed, LoopFailure, unwrap, usage } from "./failure";
 import { HAND_BACK_MAX, loopOf, normaliseResumePrompt } from "./names";
@@ -140,7 +140,7 @@ async function resumeOne(run: Run, ep: () => Promise<GatesEndpoint>, s: LoopSess
           sessionLabel,
           windowLabel,
           cwd,
-          argv: [claude, "--resume", s.rec.id, next],
+          argv: [claude, "--resume", s.rec.id, ...wakeSettings(), next],
           env: mergedEnv,
           unset,
           idempotencyKey: `eris-loop-resume:${s.rec.id}:${randomBytes(6).toString("hex")}`,

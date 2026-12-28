@@ -331,6 +331,39 @@ export const SocratesSettingsReceipt = Schema.Struct({
 export type SocratesSettingsReceipt = typeof SocratesSettingsReceipt.Type;
 export const SocratesSettingsWriteResponse = Schema.Union([SocratesSettingsReceipt, SocratesProblem]);
 
+// --- settings detail and project teams --------------------------------------
+
+/**
+ * Two reads the gateway serves beside the v1 contract: their replies carry no `contract_version`, so
+ * they are in neither `SOCRATES_ROUTES` nor the golden file.
+ */
+export const SOCRATES_READ_ROUTES = {
+  settings_detail: { method: "GET", path: "/v1/socrates/settings/detail" },
+  project_teams: { method: "GET", path: "/v1/socrates/projects/{project_id}/teams" },
+} as const;
+
+/** `labels.missing` is each `<team id>/<slot>` the last label run could not create; `policy_reset` is
+ *  set while the stored policy does not fit the current rubric and defaults apply in its place. */
+export const SocratesSettingsDetailResult = Schema.Struct({
+  open_epics: NonNegativeInt,
+  labels: Schema.Struct({ state: Schema.NullOr(Schema.Literals(["installed", "provisioned", "needs_labels", "uninstalled"])), missing: Schema.Array(Schema.String) }),
+  projects: Schema.Array(Schema.Struct({ id: Id, override: Schema.NullOr(Schema.Struct({ id: Id })) })),
+  unreadable_projects: Schema.Array(Id),
+  policy_reset: Schema.NullOr(Schema.Struct({ stored_rubric_version: RubricVersion, current_rubric_version: RubricVersion })),
+});
+export type SocratesSettingsDetailResult = typeof SocratesSettingsDetailResult.Type;
+export const SocratesSettingsDetailResponse = Schema.Union([SocratesSettingsDetailResult, SocratesProblem]);
+
+/** `project_id` is a Linear project's id or slug id, never its name. */
+export const SocratesProjectTeamsRequest = Schema.Struct({ project_id: Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{1,128}$/, { expected: "a Linear project id" })) });
+
+export const SocratesProjectTeamsResult = Schema.Struct({
+  teams: Schema.Array(TeamRef),
+  filing_team: SocratesSettingsTeamReceipt.fields.filing_team,
+});
+export type SocratesProjectTeamsResult = typeof SocratesProjectTeamsResult.Type;
+export const SocratesProjectTeamsResponse = Schema.Union([SocratesProjectTeamsResult, SocratesProblem]);
+
 const Rate = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)).check(Schema.isLessThanOrEqualTo(1));
 
 export const SocratesSettingsResult = Schema.Struct({

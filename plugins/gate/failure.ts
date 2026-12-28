@@ -3,7 +3,7 @@
  * in the handler (gate.ts) and rendered with the SDK's `renderFailureBlock`. A failure the gates client
  * returns (an `Outcome`) is thrown as one too, unchanged, so its slug and exit reach the caller.
  *
- * Exit codes: 2 when the command line is wrong (`gate-usage`, a too-large evidence file), 3 when a
+ * Exit codes: 2 when the command line is wrong (`gate-usage`, evidence that is too large or holds a secret), 3 when a
  * file, receipt or remote answer the verb needs is missing or does not hold.
  */
 
@@ -16,6 +16,7 @@ export type GateSlug =
   | "gate-profile-unknown"
   | "gate-file-unreadable"
   | "gate-evidence-too-large"
+  | "gate-secret-detected"
   | "gate-artifact-uncommitted"
   | "gate-door-signoff-unauthorized"
   | "gate-skip-unauthorized"

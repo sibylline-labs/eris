@@ -7,5 +7,7 @@ import * as Result from "effect/Result";
 import { BusMachineId } from "../../packages/bus-contract/src/index";
 /** The daemon's machine id, minted once per bus store: `<host slug>-<8 hex>`. */
 export declare function daemonMachineId(hostname: string, hex8: string): Result.Result<BusMachineId, unknown>;
+/** This device's id, from `<home>/.eris/device-id`; null when there is none to read. The bus only reads it. */
+export declare function readDeviceId(home: string): string | null;
 /** The id `eris bus pull` connects as: one hub subscriber row per member and host, never the daemon's. */
 export declare function pullMachineId(hostname: string): BusMachineId;

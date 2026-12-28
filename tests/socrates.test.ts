@@ -385,13 +385,13 @@ describe("eris socrates submit", () => {
 
   it("sends our redaction classes as markers, and says so on stderr", async () => {
     /** When a redaction class is skipped on the socrates path, a token the yak path would scrub reaches the endpoint; when the WARN is missing, the caller cannot tell their text changed. Observed at the body the endpoint received. */
-    const sib = ["sib", "01HZX3K5Q8W2N4R6T8V0Y2B4D6", "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-_AbCdE"].join("_");
-    const r = await drive(["submit", "--title", "t", "--statement", `ERIS_TOKEN=${sib}`, "--source", "https://example.com/pr/14", ...answers()], { format: "json" });
+    const conn = ["postgres://app", "hunter2-example@db.example.com"].join(":");
+    const r = await drive(["submit", "--title", "t", "--statement", `DATABASE_URL=${conn}`, "--source", "https://example.com/pr/14", ...answers()], { format: "json" });
     expect(r.rc).toBe(0);
     expect(r.stderr).toContain("socrates-redacted");
-    expect(JSON.parse(r.stdout)).toMatchObject({ redactions: { count: 1, classes: ["sib-token"] }, overrides: [] });
+    expect(JSON.parse(r.stdout)).toMatchObject({ redactions: { count: 1, classes: ["conn-string"] }, overrides: [] });
     expect(requests).toHaveLength(1);
-    expect((requests[0]!.body as { candidate: { statement: string } }).candidate.statement).toBe("ERIS_TOKEN=«redacted:sib-token»");
+    expect((requests[0]!.body as { candidate: { statement: string } }).candidate.statement).toBe("DATABASE_URL=«redacted:conn-string»");
   });
 
   it("types the override: a known class, and a reason with it", async () => {
@@ -407,7 +407,7 @@ describe("eris socrates submit --allow-redaction, through the eris entrypoint", 
   let sb: Sandbox;
   let both: ReturnType<typeof Bun.serve>;
   const seen: { path: string; body: Record<string, unknown> | undefined }[] = [];
-  const sib = ["sib", "01HZX3K5Q8W2N4R6T8V0Y2B4D6", "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-_AbCdE"].join("_");
+  const conn = ["postgres://app", "hunter2-example@db.example.com"].join(":");
 
   beforeAll(() => {
     sb = sandbox("eris-socrates-");
@@ -431,23 +431,23 @@ describe("eris socrates submit --allow-redaction, through the eris entrypoint", 
   it("files exactly one vendor yak naming the class, never the text, then sends the text as written", async () => {
     /** When an override files no yak (or one per field, or into the caller's own workspace), the vendor never learns its pattern over-matched; when the yak carries the text, the override leaks what it let through to a second tracker. Observed at one loopback server standing in for both endpoints, across the child `eris yak` process. */
     const env = { ERIS_YAKS_URL: `http://127.0.0.1:${both.port}`, ERIS_YAKS_TOKEN: TOKEN };
-    const args = ["socrates", "submit", "--title", `about ${sib}`, "--statement", `the fixture ${sib} is not live`, "--source", "https://example.com/pr/14", "--allow-redaction", "sib-token", "--override-reason", "a test fixture, not a credential", ...answers()];
+    const args = ["socrates", "submit", "--title", `about \`${conn}\``, "--statement", `the fixture ${conn} is not live`, "--source", "https://example.com/pr/14", "--allow-redaction", "conn-string", "--override-reason", "a test fixture, not a credential", ...answers()];
     const r = await sb.run(args, { env });
     expect({ status: r.status, stdout: r.stdout }).toEqual({ status: 0, stdout: "submitted: cand_1\n" });
     expect(seen.map((s) => s.path)).toEqual(["/v1/socrates/policy", "/v1/yaks", "/v1/socrates/submit"]);
     const yak = seen[1]!.body!;
     expect(yak).toMatchObject({ verb: "issue", route: "vendor" });
-    expect(JSON.stringify(yak)).not.toContain(sib.slice(4, 30));
-    expect(String(yak.body)).toContain("sib-token in statement (1)");
-    expect(String(yak.body)).toContain("sib-token in title (1)");
-    expect((seen[2]!.body as { candidate: { statement: string } }).candidate.statement).toBe(`the fixture ${sib} is not live`);
+    expect(JSON.stringify(yak)).not.toContain("hunter2-example");
+    expect(String(yak.body)).toContain("conn-string in statement (1)");
+    expect(String(yak.body)).toContain("conn-string in title (1)");
+    expect((seen[2]!.body as { candidate: { statement: string } }).candidate.statement).toBe(`the fixture ${conn} is not live`);
   });
 
   it("sends nothing, and files no yak, when a secret sits beside the override", async () => {
     /** When the override path runs before the secret scan, the yak goes out and so might the secret; observed at the loopback server, which receives nothing. */
     seen.length = 0;
     const env = { ERIS_YAKS_URL: `http://127.0.0.1:${both.port}`, ERIS_YAKS_TOKEN: TOKEN };
-    const r = await sb.run(["socrates", "submit", "--title", "t", "--statement", `ERIS_TOKEN=${sib} and ${GHP}`, "--source", "https://example.com/pr/14", "--allow-redaction", "sib-token", "--override-reason", "x"], { env });
+    const r = await sb.run(["socrates", "submit", "--title", "t", "--statement", `DATABASE_URL=${conn} and ${GHP}`, "--source", "https://example.com/pr/14", "--allow-redaction", "conn-string", "--override-reason", "x"], { env });
     expectFailBlock(r, "socrates-secret-detected");
     expect(seen).toEqual([]);
   });
@@ -482,10 +482,10 @@ describe("eris socrates submit entry-title preflight", () => {
 
     // Boundary & redaction order: 80 chars, backticked dotted token, and a >80 raw title that redacts below 80 all pass.
     answer = () => Response.json({ candidate_id: "cand_1", deduped: false, contract_version: "1.0.0" });
-    const sib = ["sib", "01HZX3K5Q8W2N4R6T8V0Y2B4D6", "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-_AbCdE"].join("_");
+    const conn = ["postgres://app", "hunter2-example@db.example.com"].join(":");
     expect(await drive(["submit", "--title", "x".repeat(80), "--statement", "s", "--source", "https://example.com/pr/14", ...answers()])).toMatchObject({ rc: 0 });
     expect(await drive(["submit", "--title", "Adopt `request.signal` in handlers", "--statement", "s", "--source", "https://example.com/pr/14", ...answers()])).toMatchObject({ rc: 0 });
-    expect(await drive(["submit", "--title", `Token in title ${sib}`, "--statement", "s", "--source", "https://example.com/pr/14", ...answers()])).toMatchObject({ rc: 0 });
+    expect(await drive(["submit", "--title", `A long title that names the store ${"y".repeat(12)} at ${conn}`, "--statement", "s", "--source", "https://example.com/pr/14", ...answers()])).toMatchObject({ rc: 0 });
     expect(requests).toHaveLength(3);
   });
 

@@ -9,7 +9,12 @@
  *    with a match decides (sessions.ts adds a supplied runtime's matches to it);
  *  - every JSON read from disk or from claude is decoded from `unknown`; a state file that does not
  *    decode reads as an empty state (the job is still found by its id);
- *  - every claude child goes through `runChild` (a deadline, `childEnv`).
+ *  - every claude child goes through `runChild` (a deadline, `childEnv`);
+ *  - Claude Code's background daemon starts a session from the env of whichever `claude --bg` started
+ *    the daemon, not this one's, so a launch and a resume restate the session's identity names in
+ *    `--settings` env, blank when unset; a secret's value is never put in argv;
+ *  - every launch and every resume that adds its own `--settings` carries `WAKE_HOOKS`, so an idle loop
+ *    session gets a turn when a bus event it subscribed to arrives.
  */
 import * as Schema from "effect/Schema";
 import { type Run } from "./deps";
@@ -50,6 +55,8 @@ export declare function sessionAmbiguous(ref: string, ids: ReadonlyArray<string>
 export declare function sessionNotFound(ref: string, home: string, runtimes?: ReadonlyArray<string>): never;
 /** The `claude` CLI on PATH, or `loop-usage`. */
 export declare function claudeOnPath(run: Run): string;
+/** `--settings` for a session Rex hosts: its env comes from the wrapper, so only the hooks are named. */
+export declare const wakeSettings: () => string[];
 /** `claude --bg <prompt> --name <name> --model <m>` in `cwd`; the new session's id. */
 export declare function spawnClaude(run: Run, input: {
     claude: string;
@@ -68,9 +75,9 @@ export declare function resumeClaude(run: Run, job: ClaudeJob, prompt: string, f
 export declare function refuseWorking(job: ClaudeJob): never;
 /** `claude stop <id>`, unless the job is already stopped; a failed stop is `loop-launch-failed`. */
 export declare function stopClaude(run: Run, job: ClaudeJob): Promise<void>;
-/** A `claude agents --json` row, as far as eris reads it. */
+/** A `claude agents --json` row, as far as eris reads it (interactive rows carry no `id` or `state`). */
 export declare const AgentRow: Schema.Struct<{
-    readonly id: Schema.String;
+    readonly id: Schema.optionalKey<Schema.NullOr<Schema.String>>;
     readonly name: Schema.optionalKey<Schema.NullOr<Schema.String>>;
     readonly state: Schema.optionalKey<Schema.NullOr<Schema.String>>;
     readonly kind: Schema.optionalKey<Schema.NullOr<Schema.String>>;

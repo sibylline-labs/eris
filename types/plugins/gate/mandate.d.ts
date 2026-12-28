@@ -1,6 +1,6 @@
 /**
- * mandate.ts — local validation for `eris gate skip --mandate`, `eris gate record --review-report --mandate`,
- * and `ERIS_MANDATE`.
+ * mandate.ts — local validation for `eris gate skip --mandate`, `eris gate record --mandate`, and
+ * `ERIS_MANDATE`.
  *
  * Invariants:
  *  - This module never spends a mandate use and never calls a mandate service. The gates store
@@ -9,13 +9,15 @@
  *  - This is the single file that reads `ERIS_MANDATE` and `flags["--mandate"]` (enforced by
  *    `mandate-handle-single-reader`).
  *  - It validates only what is known locally: handle shape (`mnd_<26-ULID>_<43-b64url>`),
- *    presenting session (`session:<id>`), and canonical `gate:skip` or `review:endorse` scope.
+ *    presenting session (`session:<id>`), and the act's canonical scope: `gate:skip`,
+ *    `review:endorse`, `door:signoff` or `gate:lower_impact`. The store reads the same act from the
+ *    receipt, so a record that names no single act is refused before anything is sent.
  *  - The validated `MandateHandle` is immediately wrapped in `effect/Redacted` and unwrapped only in
  *    `packages/gates-contract/src/client.ts` (enforced by `mandate-handle-confined`). No refusal
  *    ever echoes the handle (enforced by `mandate-handle-unprinted`).
  */
 import * as Redacted from "effect/Redacted";
-import { type GateActor, type GateReviewFinding, type GateReviewReport, type GateVerdict, type MandateHandle } from "../../packages/gates-contract/src/index";
+import { DOOR_SIGNOFF_VERB, GATE_LOWER_IMPACT_VERB, type GateActor, type GateReviewFinding, type GateReviewReport, type GateUserImpact, type GateVerdict, type MandateHandle } from "../../packages/gates-contract/src/index";
 /** The authority verb `eris gate skip --mandate` presents. */
 export declare const MANDATE_VERB = "gate:skip";
 /** The authority verb `eris gate record --review-report --mandate` presents. */
@@ -45,12 +47,18 @@ export interface MandateSkipInput {
  *    non-blank (an empty/whitespace `ERIS_MANDATE` is treated as unset).
  */
 export declare function resolveMandateSkip(input: MandateSkipInput): Redacted.Redacted<MandateHandle> | undefined;
+/** A human acceptance a passing record makes, and the verb a mandate covers it with. */
+export type AcceptanceVerb = typeof DOOR_SIGNOFF_VERB | typeof GATE_LOWER_IMPACT_VERB;
 export interface MandateRecordInput {
     readonly flags: {
         readonly "--mandate"?: string | undefined;
         readonly "--authorized"?: string | undefined;
     };
     readonly env: Readonly<Record<string, string | undefined>>;
+    readonly gate: string;
+    /** The `--evidence` lines, which name the door a sign-off covers. */
+    readonly evidence: ReadonlyArray<string>;
+    readonly impact?: GateUserImpact | undefined;
     readonly issue: string;
     readonly actor: string;
     readonly actorInfo?: GateActor | undefined;
@@ -60,6 +68,11 @@ export interface MandateRecordInput {
     readonly readReports: () => ReadonlyArray<GateReviewReport>;
 }
 export type MandateRecordResolution = {
+    readonly mode: "acceptance";
+    readonly mandate: Redacted.Redacted<MandateHandle>;
+    readonly verb: AcceptanceVerb;
+    readonly scope: string;
+} | {
     readonly mode: "explicit";
     readonly mandate: Redacted.Redacted<MandateHandle>;
     readonly finding: GateReviewFinding;

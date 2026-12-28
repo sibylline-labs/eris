@@ -308,7 +308,7 @@ export declare function yakPlugin(opts?: YakPluginOptions): import("../../src/sd
     readonly "yak config set": {
         readonly summary: "Set where this org's yaks are filed (an org admin's)";
         readonly json: true;
-        readonly usage: "--team <id|key|name> [--project <id|name|none>] [--state <id|name|none>] [--labels <id|name,...>] [--auto-route-projects <true|false>] [--component-label-group <id|name|none>]";
+        readonly usage: "--team <id|key|name> [--project <id|name|none>] [--state <id|name|none>] [--labels <id|name,...>] [--auto-route-projects <true|false>] [--component-label-group <id|name|none>] [--verb-label <verb>=<id|name|none>]... [--new-issue-cap <n>] [--new-issue-window-minutes <n>] [--comments-per-cluster-cap <n>] [--fatal-urgent <true|false>] [--vendor-team <id|key|name|none>] [--vendor-project <id|name|none>] [--vendor-state <id|name|none>]";
         readonly flags: readonly [{
             readonly name: "--team";
             readonly takesValue: true;
@@ -340,6 +340,47 @@ export declare function yakPlugin(opts?: YakPluginOptions): import("../../src/sd
             readonly takesValue: true;
             readonly valueName: "id|name|none";
             readonly summary: "The label group whose one child may be put on a founding yak; none clears it";
+        }, {
+            readonly name: "--verb-label";
+            readonly takesValue: true;
+            readonly repeatable: true;
+            readonly valueName: "verb=id|name|none";
+            readonly summary: "The label a verb's yaks carry (issue, suggest or fatal); none clears that verb's";
+        }, {
+            readonly name: "--new-issue-cap";
+            readonly takesValue: true;
+            readonly valueName: "n";
+            readonly summary: "The most new issues filed per window";
+        }, {
+            readonly name: "--new-issue-window-minutes";
+            readonly takesValue: true;
+            readonly valueName: "n";
+            readonly summary: "The window --new-issue-cap counts over, in minutes";
+        }, {
+            readonly name: "--comments-per-cluster-cap";
+            readonly takesValue: true;
+            readonly valueName: "n";
+            readonly summary: "The most comments added to one cluster's issue";
+        }, {
+            readonly name: "--fatal-urgent";
+            readonly takesValue: true;
+            readonly valueName: "true|false";
+            readonly summary: "File a fatal yak's issue as urgent";
+        }, {
+            readonly name: "--vendor-team";
+            readonly takesValue: true;
+            readonly valueName: "id|key|name|none";
+            readonly summary: "The team other orgs' --vendor reports are filed into; none files them with this org's own";
+        }, {
+            readonly name: "--vendor-project";
+            readonly takesValue: true;
+            readonly valueName: "id|name|none";
+            readonly summary: "The vendor team's project to file into; none clears it";
+        }, {
+            readonly name: "--vendor-state";
+            readonly takesValue: true;
+            readonly valueName: "id|name|none";
+            readonly summary: "The state a filed vendor report starts in; none clears it";
         }];
     };
     readonly login: {
@@ -559,7 +600,7 @@ export declare function yakPlugin(opts?: YakPluginOptions): import("../../src/sd
     readonly "tokens create": {
         readonly summary: "Mint a service token; its sib_ secret is printed once, on stdout only";
         readonly json: true;
-        readonly usage: "--name <name> --scope <product:access> [--scope <product:access>...]";
+        readonly usage: "--name <name> --scope <product:access> [--scope <product:access>...] [--expires <30d|90d|1y|instant>]";
         readonly flags: readonly [{
             readonly name: "--name";
             readonly takesValue: true;
@@ -571,6 +612,11 @@ export declare function yakPlugin(opts?: YakPluginOptions): import("../../src/sd
             readonly repeatable: true;
             readonly valueName: "product:access";
             readonly summary: "A product:access scope the token holds";
+        }, {
+            readonly name: "--expires";
+            readonly takesValue: true;
+            readonly valueName: "30d|90d|1y|instant";
+            readonly summary: "When the token stops working: a lifetime, or a future UTC instant (2027-06-30T00:00:00Z); never when absent";
         }];
         readonly example: "eris tokens create --name ci --scope yak:write";
     };
@@ -862,7 +908,7 @@ declare const _default: import("../../src/sdk").ErisPlugin<{
     readonly "yak config set": {
         readonly summary: "Set where this org's yaks are filed (an org admin's)";
         readonly json: true;
-        readonly usage: "--team <id|key|name> [--project <id|name|none>] [--state <id|name|none>] [--labels <id|name,...>] [--auto-route-projects <true|false>] [--component-label-group <id|name|none>]";
+        readonly usage: "--team <id|key|name> [--project <id|name|none>] [--state <id|name|none>] [--labels <id|name,...>] [--auto-route-projects <true|false>] [--component-label-group <id|name|none>] [--verb-label <verb>=<id|name|none>]... [--new-issue-cap <n>] [--new-issue-window-minutes <n>] [--comments-per-cluster-cap <n>] [--fatal-urgent <true|false>] [--vendor-team <id|key|name|none>] [--vendor-project <id|name|none>] [--vendor-state <id|name|none>]";
         readonly flags: readonly [{
             readonly name: "--team";
             readonly takesValue: true;
@@ -894,6 +940,47 @@ declare const _default: import("../../src/sdk").ErisPlugin<{
             readonly takesValue: true;
             readonly valueName: "id|name|none";
             readonly summary: "The label group whose one child may be put on a founding yak; none clears it";
+        }, {
+            readonly name: "--verb-label";
+            readonly takesValue: true;
+            readonly repeatable: true;
+            readonly valueName: "verb=id|name|none";
+            readonly summary: "The label a verb's yaks carry (issue, suggest or fatal); none clears that verb's";
+        }, {
+            readonly name: "--new-issue-cap";
+            readonly takesValue: true;
+            readonly valueName: "n";
+            readonly summary: "The most new issues filed per window";
+        }, {
+            readonly name: "--new-issue-window-minutes";
+            readonly takesValue: true;
+            readonly valueName: "n";
+            readonly summary: "The window --new-issue-cap counts over, in minutes";
+        }, {
+            readonly name: "--comments-per-cluster-cap";
+            readonly takesValue: true;
+            readonly valueName: "n";
+            readonly summary: "The most comments added to one cluster's issue";
+        }, {
+            readonly name: "--fatal-urgent";
+            readonly takesValue: true;
+            readonly valueName: "true|false";
+            readonly summary: "File a fatal yak's issue as urgent";
+        }, {
+            readonly name: "--vendor-team";
+            readonly takesValue: true;
+            readonly valueName: "id|key|name|none";
+            readonly summary: "The team other orgs' --vendor reports are filed into; none files them with this org's own";
+        }, {
+            readonly name: "--vendor-project";
+            readonly takesValue: true;
+            readonly valueName: "id|name|none";
+            readonly summary: "The vendor team's project to file into; none clears it";
+        }, {
+            readonly name: "--vendor-state";
+            readonly takesValue: true;
+            readonly valueName: "id|name|none";
+            readonly summary: "The state a filed vendor report starts in; none clears it";
         }];
     };
     readonly login: {
@@ -1113,7 +1200,7 @@ declare const _default: import("../../src/sdk").ErisPlugin<{
     readonly "tokens create": {
         readonly summary: "Mint a service token; its sib_ secret is printed once, on stdout only";
         readonly json: true;
-        readonly usage: "--name <name> --scope <product:access> [--scope <product:access>...]";
+        readonly usage: "--name <name> --scope <product:access> [--scope <product:access>...] [--expires <30d|90d|1y|instant>]";
         readonly flags: readonly [{
             readonly name: "--name";
             readonly takesValue: true;
@@ -1125,6 +1212,11 @@ declare const _default: import("../../src/sdk").ErisPlugin<{
             readonly repeatable: true;
             readonly valueName: "product:access";
             readonly summary: "A product:access scope the token holds";
+        }, {
+            readonly name: "--expires";
+            readonly takesValue: true;
+            readonly valueName: "30d|90d|1y|instant";
+            readonly summary: "When the token stops working: a lifetime, or a future UTC instant (2027-06-30T00:00:00Z); never when absent";
         }];
         readonly example: "eris tokens create --name ci --scope yak:write";
     };

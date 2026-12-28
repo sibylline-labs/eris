@@ -220,6 +220,12 @@ export const LocalHubRefusal = Schema.Struct({
   at: Schema.String.check(Schema.isMaxLength(64)),
 });
 
+/** The store refusing writes: the store error's code and when it first refused. */
+export const LocalStoreFault = Schema.Struct({
+  code: Schema.String.check(Schema.isMaxLength(64)),
+  since: Schema.String.check(Schema.isMaxLength(64)),
+});
+
 /** What `eris bus status` and a starting `eris bus run` read about the running daemon. */
 export const LocalStatus = Schema.Struct({
   op: Schema.Literal("status"),
@@ -230,6 +236,10 @@ export const LocalStatus = Schema.Struct({
   started_at: Schema.String.check(Schema.isMaxLength(64)),
   hub: LocalHubState,
   hub_refusal: Schema.optionalKey(LocalHubRefusal),
+  /** Present while the store refuses events, so none arrive. */
+  store_fault: Schema.optionalKey(LocalStoreFault),
+  /** Present while another machine keeps taking this machine id's hub socket. */
+  hub_contested: Schema.optionalKey(Schema.Struct({ since: Schema.String.check(Schema.isMaxLength(64)) })),
   sessions: Schema.Array(LocalSessionStatus),
   /** Absent from an older daemon: never read as "no bindings". */
   channel_sessions: Schema.optionalKey(Schema.Array(LocalChannelBindingStatus)),

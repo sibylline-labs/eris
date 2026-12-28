@@ -31,9 +31,10 @@ afterAll(() => {
   rmSync(tmp, { recursive: true, force: true });
 });
 
-/** Top-level entries a copied checkout does not need: dependencies, VCS state, worktrees and bulk. */
+/** Top-level entries a copied checkout does not need: dependencies, VCS state, worktrees, bulk, and
+ *  `dist`, which other test files write to and delete from while this copy walks the tree. */
 const CHECKOUT_COPY_SKIP = new Set([
-  "node_modules", ".git", ".claude", "data", "thoughts", "research", "tests", "docs", ".idea", ".ok", ".ruff_cache", ".scratch",
+  "node_modules", ".git", ".claude", "dist", "data", "thoughts", "research", "tests", "docs", ".idea", ".ok", ".ruff_cache", ".scratch",
 ]);
 
 /** A copy of this checkout whose node_modules is present and empty: the install a pull
