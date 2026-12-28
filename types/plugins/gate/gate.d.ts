@@ -39,6 +39,7 @@ export interface Verb {
     readonly g: Git;
     readonly now: Date;
     readonly pulled: PulledTree | null;
+    readonly extraSecretRules: GateDefaults["extraSecretRules"];
     readonly endpoint: () => Promise<GatesEndpoint>;
     readonly retry: (delaysMs: ReadonlyArray<number>, maxWaitMs: number, onRetry?: (waitMs: number, attempt: number) => void) => RetryOpts;
 }

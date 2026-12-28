@@ -408,6 +408,7 @@ supplies none behaves exactly as this one.
 | `claimless` | Loop slugs that launch and resume as if `--unclaimed`: no claim, no status write, and only a session of the same loop counts in the live check. |
 | `scrubEnv` | Env names no loop child inherits, beside the built-in ones. An entry ending `*` drops every name it prefixes. It applies to every `claude` child and to the env a supplied runtime is handed. |
 | `launchEnv` | Names a launch or a resume adds to the session's env, told the issue, slug, cwd and runtime. They are added after the scrub, so a name `scrubEnv` drops from the launcher's env can still be set here for the child. A failed outcome stops the verb with its failure block and releases the claim it reserved, before anything is spawned. |
+| `extraSecretRules` | Rules of the distribution's own, added to the built-in secret scan of a `hand-back` body: given the text, the ids of the rules that match. It can only refuse more: a match is [`loop-secret-detected`](ERRORS.md#loop-secret-detected), and so is a function that throws or answers no list. A rule id is printed, so it must not quote the text. |
 | `afterHandBack` | Runs once a hand-back reached every target. A failure prints a `WARN` line and the verb still exits 0. |
 
 With runtimes supplied, a `<ref>` resolves over the Claude jobs and every runtime's `find` together:

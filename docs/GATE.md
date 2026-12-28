@@ -805,7 +805,7 @@ one `@digest` line for the pulse.
 ## A distribution's gate
 
 A distribution composes these verbs from `eris/sdk` alone:
-`gatePlugin({ ladderFile, pulled, reviews, resolveActor, burdenSurfaces, changeImpact, receiptLink, subcommands, gateSummary })`
+`gatePlugin({ ladderFile, pulled, reviews, resolveActor, burdenSurfaces, changeImpact, receiptLink, extraSecretRules, subcommands, gateSummary })`
 in place of this build's gate plugin:
 
 - `pulled` (typically `pulledTree`) reads the org's verified policy tree. It is given the `--issue` a verb
@@ -831,6 +831,13 @@ in place of this build's gate plugin:
   unreadable change is never a pass. Without it, the class is the agent's own and ingress or
   replacement declarations are written by hand;
 - `receiptLink` builds an optional permalink for a receipt and notes it on stderr;
+- `extraSecretRules` (`(text) => ruleIds`) adds rules of the distribution's own to the built-in secret scan,
+  wherever `record`, `skip`, `linear-review`, `surface lock|unlock`, the skips `check` records itself and
+  `recordGateReceipt` run it. It can only refuse more: the built-in rules always run, and a match is
+  [`gate-secret-detected`](ERRORS.md#gate-secret-detected) (or a copy not carried) as for a built-in one. A
+  function that throws, or answers no list, refuses the receipt. A rule id is printed, so it must not quote
+  the text. The announcements `check --unlock --announce` writes, whose words eris composes, pass the
+  built-in scan only;
 - `subcommands` adds or overrides `eris gate <sub>` verbs (`monotone`, `schema`, `linear-review`,
   and `parity` are included by default and receive the distribution's `GateDefaults`, while colliding
   with the built-in `record`, `skip`, `check` or `ci` is refused by `gateRows`), with
