@@ -128,8 +128,12 @@ declare const _default: import("../../src/sdk").ErisPlugin<{
             readonly name: "--wakes";
             readonly takesValue: false;
             readonly summary: string;
+        }, {
+            readonly name: "--wait";
+            readonly takesValue: false;
+            readonly summary: string;
         }];
-        readonly usage: "[--session <pid>] [--session-key <key>] [--channel-session <id> [--new | --wakes]]";
+        readonly usage: "[--session <pid>] [--session-key <key>] [--channel-session <id> [--new | --wakes | --wait]]";
     };
     readonly "bus bind": {
         readonly summary: "Bind a runtime session to the org's channel through the daemon (attached on the hub until 24 h after its last bind; a parked Claude Code session is woken); prints the session id";

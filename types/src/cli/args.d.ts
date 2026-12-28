@@ -102,9 +102,13 @@ export type VerbArgs<P extends VerbPath> = RowArgs<RowOf<P>>;
 export type SubOf<G extends VerbPath> = {
     [K in VerbPath]: K extends `${G} ${infer S}` ? (S extends `${string} ${string}` ? never : S) : never;
 }[VerbPath];
+/** Why an argv was refused. `token` and `next` are the words as typed and may be
+ *  a pasted secret: print `argErrorWhat`, or `shownWord` of them, never the word.
+ *  `at` is the word's index in the argv, `after` the value flag last seen before it. */
 export type ArgError = {
     readonly kind: "unknown-flag";
     readonly token: string;
+    readonly at?: number;
 } | {
     readonly kind: "missing-value";
     readonly flag: string;
@@ -119,6 +123,8 @@ export type ArgError = {
 } | {
     readonly kind: "unexpected-arg";
     readonly token: string;
+    readonly at?: number;
+    readonly after?: string;
 };
 export type Parsed<P extends VerbPath> = {
     readonly kind: "help";
@@ -223,7 +229,9 @@ export type GroupArgs<G extends VerbPath> = {
 /**
  * A group dispatcher's first word: none (`bare`), `-h`/`--help` (`help`), one
  * of the group's subs from the registry, or anything else (`unknown`, refused
- * by the dispatcher in its own words). A leading `--` is skipped: a sub name
+ * by the dispatcher in its own words). The refused word arrives as `shownWord`
+ * gives it, so a dispatcher may print it: a mistyped sub as typed, anything
+ * that may be a secret by its length. A leading `--` is skipped: a sub name
  * never starts with a dash.
  */
 export declare function groupArgs<G extends VerbPath>(group: G, argv: readonly string[]): GroupArgs<G>;

@@ -31,7 +31,7 @@ import {
   putGatesRetention,
   readGatesObject,
 } from "eris/gates-contract";
-import { CliExit, readArgs, RESOLVER_OWN_HEADING_SLUGS, renderFailureBlock, resolveOrgBearer, type VerbContext } from "../../src/cli/plugin";
+import { CliExit, readArgs, RESOLVER_OWN_HEADING_SLUGS, renderFailureBlock, resolveOrgBearer, shownWord, type VerbContext } from "../../src/cli/plugin";
 import plugin from "./index";
 
 const ROWS = plugin.rows;
@@ -104,7 +104,7 @@ export async function runShow(args: string[], ctx: VerbContext, deps: ReadsDeps 
   if (kind === undefined || ref === undefined || !(kind in SHOW_KINDS)) {
     return stop(ctx, usageFailure("gates show takes a kind and a sha", `use: eris gates show <${Object.keys(SHOW_KINDS).join("|")}> <sha>`));
   }
-  if (!/^[0-9a-f]{12,64}$/.test(ref)) return stop(ctx, usageFailure(`'${ref.slice(0, 20)}' is not a lowercase hex sha`, "pass the record sha a receipt comment or 'eris gates recent' names"));
+  if (!/^[0-9a-f]{12,64}$/.test(ref)) return stop(ctx, usageFailure(`'${shownWord(ref)}' is not a lowercase hex sha`, "pass the record sha a receipt comment or 'eris gates recent' names"));
   const ep = await endpoint(ctx, deps);
   const got = await readGatesObject(ep, `${SHOW_KINDS[kind as ShowKind]}/${ref}`, `the ${kind} read`);
   if (!got.ok) return stop(ctx, got.failure);
@@ -128,7 +128,7 @@ export async function runRetention(args: string[], ctx: VerbContext, deps: Reads
   const a = readArgs(ROWS, "gates retention", args, ctx);
   if (a === null) return 0;
   const [action = "show", window, extra] = a.pos;
-  if (action !== "show" && action !== "set") return stop(ctx, usageFailure(`gates retention: unknown action '${action.slice(0, 20)}'`, "use: eris gates retention [show | set <off|1y|3y|7y> [--dry-run]]"));
+  if (action !== "show" && action !== "set") return stop(ctx, usageFailure(`gates retention: unknown action '${shownWord(action)}'`, "use: eris gates retention [show | set <off|1y|3y|7y> [--dry-run]]"));
   if (action === "show" && window !== undefined) return stop(ctx, usageFailure("gates retention show takes no window", "use: eris gates retention show"));
   if (action === "set" && (window === undefined || extra !== undefined || !(FORENSIC_RETENTION as readonly string[]).includes(window))) {
     return stop(ctx, usageFailure(`gates retention set needs one window of ${FORENSIC_RETENTION.join(", ")}`, "use: eris gates retention set <off|1y|3y|7y> [--dry-run]"));

@@ -210,19 +210,28 @@ declare const ROWS: {
             readonly takesValue: false;
             readonly summary: string;
         }, {
+            readonly name: "--worktrees-only";
+            readonly takesValue: false;
+            readonly summary: string;
+        }, {
             readonly name: "--repo";
             readonly takesValue: true;
             readonly repeatable: true;
             readonly valueName: "abs";
             readonly summary: "A repo whose worktrees are reaped, repeated for each; the known clones by default";
         }];
-        readonly usage: "[--dry-run] [--repo <abs>]...";
+        readonly usage: "[--dry-run] [--worktrees-only] [--repo <abs>]...";
     };
     readonly "loop stop": {
         readonly summary: "Stop a loop session, release its claim, move an In Progress issue to Todo";
         readonly json: true;
         readonly pos: readonly ["ref"];
-        readonly usage: "<ref>";
+        readonly flags: readonly [{
+            readonly name: "--force";
+            readonly takesValue: false;
+            readonly summary: string;
+        }];
+        readonly usage: "<ref> [--force]";
     };
     readonly "loop hand-back": {
         readonly summary: "Post a loop's hand-back (stdin) as the claim's release response, else a comment";
@@ -393,19 +402,28 @@ export declare function loopPlugin(defaults?: LoopDefaults): import("../../src/s
             readonly takesValue: false;
             readonly summary: string;
         }, {
+            readonly name: "--worktrees-only";
+            readonly takesValue: false;
+            readonly summary: string;
+        }, {
             readonly name: "--repo";
             readonly takesValue: true;
             readonly repeatable: true;
             readonly valueName: "abs";
             readonly summary: "A repo whose worktrees are reaped, repeated for each; the known clones by default";
         }];
-        readonly usage: "[--dry-run] [--repo <abs>]...";
+        readonly usage: "[--dry-run] [--worktrees-only] [--repo <abs>]...";
     };
     readonly "loop stop": {
         readonly summary: "Stop a loop session, release its claim, move an In Progress issue to Todo";
         readonly json: true;
         readonly pos: readonly ["ref"];
-        readonly usage: "<ref>";
+        readonly flags: readonly [{
+            readonly name: "--force";
+            readonly takesValue: false;
+            readonly summary: string;
+        }];
+        readonly usage: "<ref> [--force]";
     };
     readonly "loop hand-back": {
         readonly summary: "Post a loop's hand-back (stdin) as the claim's release response, else a comment";
@@ -561,19 +579,28 @@ declare const _default: import("../../src/sdk").ErisPlugin<{
             readonly takesValue: false;
             readonly summary: string;
         }, {
+            readonly name: "--worktrees-only";
+            readonly takesValue: false;
+            readonly summary: string;
+        }, {
             readonly name: "--repo";
             readonly takesValue: true;
             readonly repeatable: true;
             readonly valueName: "abs";
             readonly summary: "A repo whose worktrees are reaped, repeated for each; the known clones by default";
         }];
-        readonly usage: "[--dry-run] [--repo <abs>]...";
+        readonly usage: "[--dry-run] [--worktrees-only] [--repo <abs>]...";
     };
     readonly "loop stop": {
         readonly summary: "Stop a loop session, release its claim, move an In Progress issue to Todo";
         readonly json: true;
         readonly pos: readonly ["ref"];
-        readonly usage: "<ref>";
+        readonly flags: readonly [{
+            readonly name: "--force";
+            readonly takesValue: false;
+            readonly summary: string;
+        }];
+        readonly usage: "<ref> [--force]";
     };
     readonly "loop hand-back": {
         readonly summary: "Post a loop's hand-back (stdin) as the claim's release response, else a comment";

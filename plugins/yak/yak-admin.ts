@@ -34,7 +34,7 @@
  */
 
 import { homedir } from "node:os";
-import { bearerOriginProblem, exitForSlug, httpAnswer, jsonOf, readArgs, renderFailureBlock, resolveOrgBearer, type VerbContext } from "../../src/cli/gateway";
+import { bearerOriginProblem, exitForSlug, httpAnswer, jsonOf, readArgs, renderFailureBlock, resolveOrgBearer, shownWord, type VerbContext } from "../../src/cli/gateway";
 import {
   LinearId,
   YakConfigRead,
@@ -432,7 +432,7 @@ export async function runDiscover(args: string[], ctx: VerbContext, deps: AdminD
   if (p === null) return 0;
   const kindArg = p.pos[0];
   if (kindArg !== undefined && !isKind(kindArg)) {
-    return fail(ctx, { slug: "yak-discover-unknown-kind", what: `unknown discover kind '${kindArg}'`, fix: `use one of: ${DISCOVER_KINDS.join(", ")}` });
+    return fail(ctx, { slug: "yak-discover-unknown-kind", what: `unknown discover kind '${shownWord(kindArg)}'`, fix: `use one of: ${DISCOVER_KINDS.join(", ")}` });
   }
   const ep = await resolveEndpoint(ctx.env, home(ctx, deps), deps.cwd ?? process.cwd());
   if (!ep.ok) return fail(ctx, ep.failure);

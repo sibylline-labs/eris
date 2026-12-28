@@ -5,12 +5,15 @@
  * channel server still starts and attaches, and the notifications are dropped silently. The
  * daemon cannot see the drop, so the one thing a verb can observe is the process's own command line.
  *
+ * A session whose command line carries a wake hook (`eris bus pending --wait`, as `eris loop` launches
+ * it) gets a turn when an event arrives though its channel is dropped, so it counts as reachable.
+ *
  * `ps` is the same reader `busRunState` uses; a missing `ps`, a dead PID or a command that is not
  * Claude Code answers "unknown" and no warning follows.
  */
-/** Whether `command` is Claude Code started with no channel flag; false for anything else. */
+/** Whether `command` is Claude Code started with neither a channel flag nor a wake hook; false for anything else. */
 export declare function startedWithoutChannelFlag(command: string): boolean;
 /** What `ps` says `pid` runs, or null when `ps` is missing, fails, times out or prints nothing. */
 export declare function commandOf(pid: number): string | null;
-/** True when `pid` is a Claude Code process started with no channel flag. */
+/** True when `pid` is a Claude Code process started with neither a channel flag nor a wake hook. */
 export declare function pidStartedWithoutChannelFlag(pid: number): boolean;
