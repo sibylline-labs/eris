@@ -29,8 +29,8 @@ export default definePlugin({
     bus: { impl: "ts", summary: "The machine's event bus: run the hub client, subscribe or unwatch a session's subjects, ack an event, list a session's pending events, bind or register a session on the channel, pause or resume a session that moves between machines, list the hub's machines and recent events, mint a sandbox lease, send a channel message, list the live channel sessions, show the daemon, serve a Claude Code channel" },
     "bus run": {
       summary: "Run the machine's bus daemon (one per bus directory; exit 0 when one already runs)",
-      flags: [b("--detach", "Start the daemon in the background, owned by no terminal"), b("--replace", "Take over from the running daemon")],
-      usage: "[--detach] [--replace]",
+      flags: [b("--detach", "Start the daemon in the background, owned by no terminal"), b("--replace", "Take over from the running daemon"), b("--new-machine-id", "Take over with a new machine id, for a machine copied from another")],
+      usage: "[--detach] [--replace] [--new-machine-id]",
     },
     "bus status": {
       summary: "Show the running bus daemon: pid, version, uptime, hub connection, sessions and patterns",

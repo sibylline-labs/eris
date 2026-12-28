@@ -128,8 +128,8 @@ export interface StartedDaemon {
 }
 export type SpawnDaemon = (paths: BusPaths, env: Readonly<Record<string, string | undefined>>, args: readonly string[]) => StartedDaemon;
 export declare const spawnDetachedDaemon: SpawnDaemon;
-/** Spawn a detached `eris bus run --replace` and wait until a daemon other than `notPid` answers. */
-export declare const startDetached: (paths: BusPaths, env: Readonly<Record<string, string | undefined>>, notPid?: number | undefined, spawnDaemon?: SpawnDaemon | undefined, deadlineMs?: number | undefined) => Effect.Effect<{
+/** Spawn a detached `eris bus run --replace` (or `args`, which must replace too) and wait until a daemon other than `notPid` answers. */
+export declare const startDetached: (paths: BusPaths, env: Readonly<Record<string, string | undefined>>, notPid?: number | undefined, spawnDaemon?: SpawnDaemon | undefined, deadlineMs?: number | undefined, args?: readonly string[] | undefined) => Effect.Effect<{
     readonly op: "status";
     readonly version: string;
     readonly pid: number;
@@ -148,6 +148,13 @@ export declare const startDetached: (paths: BusPaths, env: Readonly<Record<strin
         readonly at: string;
         readonly status: number;
         readonly code?: string | undefined;
+    } | undefined;
+    readonly store_fault?: {
+        readonly code: string;
+        readonly since: string;
+    } | undefined;
+    readonly hub_contested?: {
+        readonly since: string;
     } | undefined;
     readonly channel_sessions?: readonly {
         readonly runtime: "opencode" | "claude-code" | "sdk";
@@ -213,6 +220,13 @@ export declare const ensureBus: (opts: EnsureOptions) => Effect.Effect<{
             readonly status: number;
             readonly code?: string | undefined;
         } | undefined;
+        readonly store_fault?: {
+            readonly code: string;
+            readonly since: string;
+        } | undefined;
+        readonly hub_contested?: {
+            readonly since: string;
+        } | undefined;
         readonly channel_sessions?: readonly {
             readonly runtime: "opencode" | "claude-code" | "sdk";
             readonly session: string;
@@ -248,6 +262,13 @@ export declare const ensureBus: (opts: EnsureOptions) => Effect.Effect<{
             readonly status: number;
             readonly code?: string | undefined;
         } | undefined;
+        readonly store_fault?: {
+            readonly code: string;
+            readonly since: string;
+        } | undefined;
+        readonly hub_contested?: {
+            readonly since: string;
+        } | undefined;
         readonly channel_sessions?: readonly {
             readonly runtime: "opencode" | "claude-code" | "sdk";
             readonly session: string;
@@ -282,6 +303,13 @@ export declare const ensureBus: (opts: EnsureOptions) => Effect.Effect<{
             readonly at: string;
             readonly status: number;
             readonly code?: string | undefined;
+        } | undefined;
+        readonly store_fault?: {
+            readonly code: string;
+            readonly since: string;
+        } | undefined;
+        readonly hub_contested?: {
+            readonly since: string;
         } | undefined;
         readonly channel_sessions?: readonly {
             readonly runtime: "opencode" | "claude-code" | "sdk";

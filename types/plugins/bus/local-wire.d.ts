@@ -269,6 +269,11 @@ export declare const LocalHubRefusal: Schema.Struct<{
     readonly code: Schema.optionalKey<Schema.String>;
     readonly at: Schema.String;
 }>;
+/** The store refusing writes: the store error's code and when it first refused. */
+export declare const LocalStoreFault: Schema.Struct<{
+    readonly code: Schema.String;
+    readonly since: Schema.String;
+}>;
 /** What `eris bus status` and a starting `eris bus run` read about the running daemon. */
 export declare const LocalStatus: Schema.Struct<{
     readonly op: Schema.Literal<"status">;
@@ -282,6 +287,15 @@ export declare const LocalStatus: Schema.Struct<{
         readonly status: Schema.Number;
         readonly code: Schema.optionalKey<Schema.String>;
         readonly at: Schema.String;
+    }>>;
+    /** Present while the store refuses events, so none arrive. */
+    readonly store_fault: Schema.optionalKey<Schema.Struct<{
+        readonly code: Schema.String;
+        readonly since: Schema.String;
+    }>>;
+    /** Present while another machine keeps taking this machine id's hub socket. */
+    readonly hub_contested: Schema.optionalKey<Schema.Struct<{
+        readonly since: Schema.String;
     }>>;
     readonly sessions: Schema.$Array<Schema.Struct<{
         readonly pid: Schema.Number;
@@ -503,6 +517,15 @@ export declare const LocalReply: Schema.Union<readonly [Schema.Struct<{
         readonly status: Schema.Number;
         readonly code: Schema.optionalKey<Schema.String>;
         readonly at: Schema.String;
+    }>>;
+    /** Present while the store refuses events, so none arrive. */
+    readonly store_fault: Schema.optionalKey<Schema.Struct<{
+        readonly code: Schema.String;
+        readonly since: Schema.String;
+    }>>;
+    /** Present while another machine keeps taking this machine id's hub socket. */
+    readonly hub_contested: Schema.optionalKey<Schema.Struct<{
+        readonly since: Schema.String;
     }>>;
     readonly sessions: Schema.$Array<Schema.Struct<{
         readonly pid: Schema.Number;

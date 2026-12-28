@@ -5,8 +5,8 @@
  * the agent and lane across the session's later plain binds (a Claude Code hook binds every prompt,
  * OpenCode every turn), which inherit every identity field they omit.
  *
- * The session is `--channel-session`, else `ERIS_SESSION_ID` (runtime `sdk`), else
- * `OPENCODE_SESSION_ID` (runtime `opencode`), else `CLAUDE_CODE_SESSION_ID` (runtime `claude-code`);
+ * The session is `--channel-session`, else `ERIS_SESSION_ID` (runtime `sdk`), else the session of the runtime
+ * this runs in (`runtimeSession`, as `eris bus subscribe` finds it): `CLAUDE_CODE_SESSION_ID` or `OPENCODE_SESSION_ID`;
  * `--runtime` overrides the runtime (`claude-code` for `--channel-session`, as `eris bus bind`).
  *
  * Invariants:
@@ -20,13 +20,12 @@
 import { resolve } from "node:path";
 import * as Schema from "effect/Schema";
 import { ErisError, HeraCli, fn } from "@sibylline-labs/hera/cli";
-import { readEnv } from "../../src/cli/gateway";
 import { BUS_SESSION_RUNTIMES, BusAgentName, BusLaneSlug, BusSessionId } from "eris/bus-contract";
 import { CHANNEL_CWD_MAX } from "./local-wire";
 import { ClaudeSessionId } from "./wake";
 import { readVerbArgs, usageLine } from "./verbs";
 import type { VerbContext } from "../../src/cli/gateway";
-import { ask } from "./verb-common";
+import { ask, runtimeSession } from "./verb-common";
 import { heraCtx } from "../../src/cli/gateway";
 
 const HELP = `Usage: ${usageLine("bus register")}
@@ -36,9 +35,9 @@ message to agent:<name> (or lane:<slug>) reaches it. The session's later plain b
 Code hook on every prompt, OpenCode on a turn) keep the agent and lane.
 Prints the session id.
 
-The session is --channel-session, else $ERIS_SESSION_ID (runtime sdk), else
-$OPENCODE_SESSION_ID (runtime opencode), else $CLAUDE_CODE_SESSION_ID (runtime
-claude-code).
+The session is --channel-session, else $ERIS_SESSION_ID (runtime sdk), else the
+session of the runtime this runs in: $CLAUDE_CODE_SESSION_ID (runtime
+claude-code), or in OpenCode $OPENCODE_SESSION_ID (runtime opencode).
 
 Flags:
   --agent <name>           Required. Join agent:<name>
@@ -70,22 +69,13 @@ const RegisterArgs = Schema.Struct({
   ),
 );
 
-/** Where a runtime names its own session, in precedence order, with the runtime each implies. */
-const SESSION_ENVS = [
-  ["ERIS_SESSION_ID", "sdk"],
-  ["OPENCODE_SESSION_ID", "opencode"],
-  ["CLAUDE_CODE_SESSION_ID", "claude-code"],
-] as const;
-
 /** The session and runtime the flags or env name; none when neither does. */
 function sessionOf(flags: Readonly<Record<string, string | undefined>>, env: Readonly<Record<string, string | undefined>>): { session?: string; runtime: string } {
   const flagged = flags["--channel-session"];
   if (flagged !== undefined) return { session: flagged, runtime: flags["--runtime"] ?? "claude-code" };
-  for (const [name, runtime] of SESSION_ENVS) {
-    const value = readEnv(env, name)?.trim();
-    if (value !== undefined && value !== "") return { session: value, runtime: flags["--runtime"] ?? runtime };
-  }
-  return { runtime: flags["--runtime"] ?? "claude-code" };
+  const sdk = env.ERIS_SESSION_ID?.trim() ?? "";
+  const found = sdk !== "" ? { session: sdk, runtime: "sdk" } : runtimeSession(env);
+  return { ...found, runtime: flags["--runtime"] ?? found?.runtime ?? "claude-code" };
 }
 
 /** The flags a register carries, omitting the absent ones (the args struct refuses an explicit undefined). */

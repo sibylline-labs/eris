@@ -8,11 +8,11 @@
 
 import * as Effect from "effect/Effect";
 import { ErisError, HeraCli, fn } from "@sibylline-labs/hera/cli";
-import { HUB_REFUSED_FIX, HUB_REFUSED_SLUG, HUB_UNSUBSCRIBED_FIX } from "./hub";
+import { HUB_CONTESTED_FIX, HUB_CONTESTED_SLUG, HUB_REFUSED_FIX, HUB_REFUSED_SLUG, HUB_UNSUBSCRIBED_FIX } from "./hub";
 import { formatUptime, lockHolder, probeDaemon } from "./singleton";
 import { readVerbArgs, usageLine } from "./verbs";
 import type { VerbContext } from "../../src/cli/gateway";
-import { busTargetFor } from "./verb-common";
+import { STORE_FAULT_SLUG, busTargetFor, storeFaultFix } from "./verb-common";
 import { heraCtx } from "../../src/cli/gateway";
 
 const HELP = `Usage: ${usageLine("bus status")}
@@ -21,7 +21,9 @@ Show the bus daemon running for this directory's org (its bus directory: $ERIS_B
 for the default org; orgs/<org id> under it for another org): its pid, eris version and build, the file it runs from, when it
 started, whether its hub connection is up (connected, connecting, refused
 by the gateway with its HTTP status and problem code, unsubscribed after the
-hub removed this machine, or handing_over to a replacing daemon), and each attached session with its
+hub removed this machine, or handing_over to a replacing daemon), why no events
+arrive when its store refuses them or another machine uses this machine's id
+(since when, and the fix), and each attached session with its
 patterns (a session whose oldest unhandled event is over 10 minutes old is marked 'idle with N pending': it is not taking its events, which a session started without the channel flag receives only on its next prompt or tool call), then the channel sessions (with push reachability and unshown wake count) and any that are paused or away. It never starts a daemon.
 
 Exit status: 0 a daemon answered; 3 none is running (bus-not-running), one
@@ -102,6 +104,21 @@ export async function runBusStatus(args: string[], ctx: VerbContext): Promise<nu
                 ["refused", `${answer} (since ${refusal.at}); the daemon does not retry`],
                 ["fix", HUB_REFUSED_FIX],
                 ["docs", `docs/ERRORS.md#${HUB_REFUSED_SLUG}`],
+              );
+            }
+            const fault = status.store_fault;
+            if (fault !== undefined) {
+              lines.push(
+                ["store", `refuses events: ${fault.code} (since ${fault.since}); none arrive until it takes one`],
+                ["fix", storeFaultFix(fault.code, paths.db)],
+                ["docs", `docs/ERRORS.md#${STORE_FAULT_SLUG}`],
+              );
+            }
+            if (status.hub_contested !== undefined) {
+              lines.push(
+                ["machine", `another machine connects with this machine's id (since ${status.hub_contested.since}); each replaces the other`],
+                ["fix", HUB_CONTESTED_FIX],
+                ["docs", `docs/ERRORS.md#${HUB_CONTESTED_SLUG}`],
               );
             }
             if (status.hub === "unsubscribed") lines.push(["fix", `the hub removed this machine and the daemon does not reconnect: ${HUB_UNSUBSCRIBED_FIX}`]);

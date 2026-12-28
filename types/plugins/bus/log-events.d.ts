@@ -8,7 +8,7 @@
  * Hera's redaction still runs over every value.
  */
 import type { HeraEventLoggerSync } from "@sibylline-labs/hera/core";
-export declare const BUS_LOG_EVENTS: readonly ["bus.acked", "bus.channel_attach_failed", "bus.channel_attached", "bus.channel_bound", "bus.channel_daemon_stale", "bus.channel_detached", "bus.channel_ensure_failed", "bus.channel_event", "bus.channel_expired", "bus.channel_frame", "bus.channel_pruned", "bus.channel_stopped", "bus.connect_failed", "bus.connected", "bus.disconnected", "bus.frame_refused", "bus.gap", "bus.gap_skipped", "bus.handed_over", "bus.handover_started", "bus.handover_timeout", "bus.hub_error", "bus.hub_lost", "bus.hub_refused", "bus.hub_unsubscribed", "bus.replay_requested", "bus.request_failed", "bus.request_refused", "bus.seq_skipped", "bus.session_attached", "bus.session_detached", "bus.session_dropped", "bus.session_handed_over", "bus.session_paused", "bus.session_resumed", "bus.sessions_pruned", "bus.started", "bus.stopped", "bus.store_failed", "bus.wake_expired", "bus.wake_failed", "bus.wake_forked", "bus.wake_held", "bus.wake_resumed"];
+export declare const BUS_LOG_EVENTS: readonly ["bus.acked", "bus.channel_attach_failed", "bus.channel_attached", "bus.channel_bound", "bus.channel_daemon_stale", "bus.channel_detached", "bus.channel_ensure_failed", "bus.channel_event", "bus.channel_expired", "bus.channel_frame", "bus.channel_pruned", "bus.channel_stopped", "bus.connect_failed", "bus.connected", "bus.disconnected", "bus.frame_refused", "bus.gap", "bus.gap_skipped", "bus.handed_over", "bus.handover_started", "bus.handover_timeout", "bus.hub_contested", "bus.hub_error", "bus.hub_lost", "bus.hub_refused", "bus.hub_settled", "bus.hub_unsubscribed", "bus.machine_rekeyed", "bus.replay_requested", "bus.request_failed", "bus.request_refused", "bus.seq_skipped", "bus.session_attached", "bus.session_detached", "bus.session_dropped", "bus.session_handed_over", "bus.session_paused", "bus.session_resumed", "bus.sessions_pruned", "bus.started", "bus.stopped", "bus.store_failed", "bus.wake_expired", "bus.wake_failed", "bus.wake_forked", "bus.wake_held", "bus.wake_resumed"];
 export type BusLogEvent = (typeof BUS_LOG_EVENTS)[number];
 /** The service name on every line. */
 export declare const BUS_SERVICE = "eris-bus";
@@ -17,3 +17,5 @@ export type BusLog = HeraEventLoggerSync<BusLogEvent>;
 export declare function createBusLog(stderr: (text: string) => void): BusLog;
 /** What a log line says about a caught error: its name, never its message. */
 export declare const errorName: (error: unknown) => string;
+/** A store error's stable code (`SQLITE_FULL`), else its name; never its message. */
+export declare function storeErrorCode(error: unknown): string;
