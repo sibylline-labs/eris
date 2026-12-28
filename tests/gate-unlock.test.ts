@@ -1085,6 +1085,12 @@ describe("gate check --unlock", () => {
     expect(onPrHead.err).toContain("slug: gate-unlock-human");
     expect(onPrHead.out).toContain("@surface\tauth\t");
 
+    // 2a. The base check is a merge's: a deploy after the target branch is gone is not refused for it.
+    const onGoneTarget = (action: string[]) =>
+      runGate(["check", "--issue", ISSUE, "--unlock", ...action, "--base", f.baseSha, "--pr", "12", "--doctrine", f.doctrineFile], {}, { cwd: f.repo }, ghEnv("12", JSON.stringify({ headRefOid: f.headSha, baseRefName: "gone" })));
+    expect((await onGoneTarget(["merge"])).err).toContain("targets gone");
+    expect((await onGoneTarget(["deploy", "--target", "acme/widgets"])).err).not.toContain("targets gone");
+
     // 2b. Uncommitted working-tree revert of a committed `auth` surface file at verified PR head still refuses (never @unlock not-needed).
     git(f.repo, ["checkout", f.baseSha, "--", "src/auth/login.ts"]);
     try {

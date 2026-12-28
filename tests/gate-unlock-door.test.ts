@@ -366,6 +366,32 @@ describe("checkUnlock merge: the diff carries another open pull request", () => 
     expect({ rc: noPr.rc, named: noPr.stderr.includes(offTarget) }).toEqual({ rc: 3, named: true });
   });
 
+  // admits: integration: git names one of several merge-bases, so after both branches of a stack merged main a base on the parent passed for one on main; an older base read the bar from an older registry.
+  it("refuses a base on the parent after both branches merged main, and one older than the branch point", async () => {
+    const { d, base, child } = stack();
+    git(d, "checkout", "-q", "main");
+    write(d, "src/main-only.ts", "m\n");
+    git(d, "add", "-A");
+    git(d, "commit", "-qm", "main moves");
+    git(d, "update-ref", "refs/remotes/origin/main", "HEAD");
+    for (const b of ["feat", "child"]) {
+      git(d, "checkout", "-q", b);
+      git(d, "merge", "-q", "--no-edit", "main");
+    }
+    git(d, "update-ref", "refs/remotes/origin/feat", "feat");
+    const head = git(d, "rev-parse", "HEAD");
+    const parentHead = git(d, "rev-parse", "feat");
+    const p = git(d, "rev-parse", `${child}^`);
+    const openPrs = [[9, parentHead, [p, parentHead]], [20, head, [p, child, head]]] as const;
+    for (const wrong of ["feat", base]) {
+      for (const pr of [20, undefined]) {
+        if (wrong === base && pr === undefined) continue;
+        const r = await unlock(d, { issue: [scoped("U1", head)], base: wrong, openPrs, ...(pr !== undefined ? { pr } : {}) });
+        expect({ wrong, pr, rc: r.rc, named: r.stderr.includes("#20 targets main, and --base") }).toEqual({ wrong, pr, rc: 3, named: true });
+      }
+    }
+  });
+
   // admits: integration: an over-broad check blocks every legitimate stack: the parent under its children, the child judged on its parent's branch, a child whose parent merged, unrelated pull requests.
   it("leaves the parent of a stack, a child judged on its parent's branch, and unrelated pull requests alone", async () => {
     const { d, parent, child, late } = stack();
@@ -386,6 +412,7 @@ describe("checkUnlock merge: the diff carries another open pull request", () => 
     const contains = (r: { stdout: string }) => r.stdout.split("\n").filter((l) => l.startsWith("@contains")).map((l) => l.split("\t")[1]);
     expect(contains(await unlock(d, { issue, pr: 20, openPrs }))).toEqual(["#9"]);
     expect(contains(await unlock(d, { issue, openPrs }))).toEqual(["#9", "#20"]);
+    expect(contains(await unlock(d, { issue, openPrs, base: head }))).toEqual(["#9", "#20"]);
   });
 
   // admits: boundary-io: a listing gh cannot give, or one that omits the judged pull request, read as "no other pull request" clears the merge unseen; a human sign-off must still hold.

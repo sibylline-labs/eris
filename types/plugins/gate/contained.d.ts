@@ -30,9 +30,10 @@ export type Contained = {
  */
 export declare function originHost(g: Git, top: string): Promise<string | undefined>;
 /**
- * Why `tip` is not a base to judge `head`, pull request `pr`'s, from; null when it is. The range must
- * leave the branch the pull request targets where `head` left it: a later start hides commits the merge
- * ships, and an earlier one reads the bar from an older registry.
+ * Why `tip` is not a base to judge `head`, pull request `pr`'s, from; null when it is. `tip` must be on
+ * the branch the pull request targets, or the range leaves out commits the merge ships; and both must
+ * share `head`'s merge-base, or the bar is read from an older registry. The second alone is not enough:
+ * git names one of several merge-bases, the same one for a parent's branch that has merged the target in.
  */
 export declare function baseGap(g: Git, top: string, tip: string, head: string, pr: number, target: string): Promise<string | null>;
 /** Whether `tip` is on origin's default branch (`origin/HEAD`, else `origin/main` or `origin/master`), as far as this checkout knows. */

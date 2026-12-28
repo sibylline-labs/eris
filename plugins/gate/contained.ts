@@ -56,16 +56,17 @@ export async function originHost(g: Git, top: string): Promise<string | undefine
 }
 
 /**
- * Why `tip` is not a base to judge `head`, pull request `pr`'s, from; null when it is. The range must
- * leave the branch the pull request targets where `head` left it: a later start hides commits the merge
- * ships, and an earlier one reads the bar from an older registry.
+ * Why `tip` is not a base to judge `head`, pull request `pr`'s, from; null when it is. `tip` must be on
+ * the branch the pull request targets, or the range leaves out commits the merge ships; and both must
+ * share `head`'s merge-base, or the bar is read from an older registry. The second alone is not enough:
+ * git names one of several merge-bases, the same one for a parent's branch that has merged the target in.
  */
 export async function baseGap(g: Git, top: string, tip: string, head: string, pr: number, target: string): Promise<string | null> {
   const ref = `refs/remotes/origin/${target}`;
   const at = await revParse(g, ref, top);
   if (at === null) return `#${pr} targets ${target}, which has no origin ref in this checkout: run git fetch origin ${shellQuote(`+refs/heads/${target}:${ref}`)}`;
-  const [want, got] = await Promise.all([mergeBase(g, top, at, head), mergeBase(g, top, tip, head)]);
-  return want !== null && want === got ? null : `#${pr} targets ${target}, and --base does not leave it where this head does: pass --base ${shellQuote(`origin/${target}`)}`;
+  const [on, want, got] = await Promise.all([run(g, top, ["merge-base", "--is-ancestor", tip, at]), mergeBase(g, top, at, head), mergeBase(g, top, tip, head)]);
+  return ok(on) && want !== null && want === got ? null : `#${pr} targets ${target}, and --base does not leave it where this head does: pass --base ${shellQuote(`origin/${target}`)}`;
 }
 
 /** Whether `tip` is on origin's default branch (`origin/HEAD`, else `origin/main` or `origin/master`), as far as this checkout knows. */
@@ -112,5 +113,5 @@ export async function readContained(
   const gap = own === undefined ? null : await baseGap(g, top, at.tip, at.head, own.number, own.base);
   if (gap !== null) return { why: gap };
   const inRange = new Set(range.stdout.toString("utf8").split("\n").filter((l) => l !== ""));
-  return { pulls: pulls.filter((p) => p !== own && (inRange.has(p.head) || [...p.commits].some((c) => inRange.has(c)))).sort((a, b) => a.number - b.number) };
+  return { pulls: pulls.filter((p) => p !== own && (p.head === at.head || inRange.has(p.head) || [...p.commits].some((c) => inRange.has(c)))).sort((a, b) => a.number - b.number) };
 }

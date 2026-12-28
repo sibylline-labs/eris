@@ -449,6 +449,9 @@ row keeps the merge human-signed, whatever this issue's door reads.
 - What cannot be answered needs a human, never reading as "none": `gh` fails (no login, no network, a host it
   is not signed in to), the listing does not name the judged pull request, or `--base` does not leave the
   branch that pull request targets where this head does (pass `--base origin/<that branch>`). In CI, set `GH_TOKEN` to a token with `pull-requests: read`.
+- Pass `--pr` whenever there is one. Without it, a diff that crosses nothing from a base on the default branch
+  is answered without asking GitHub, with a `WARN`, so a pull request that targets another long-lived branch
+  (`release`) can carry commits this check never saw.
 - A human `door-signoff` at this head signs all of it, the carried commits included.
 
 It is read once, at the check: a pull request opened or given another base later is not seen until the next
@@ -786,7 +789,7 @@ The check needs the PR's base and head commits in the checkout (`fetch-depth: 0`
 merge commit a `pull_request` workflow checks out, judging the PR head that is its second parent. The unlock
 leg also needs `gh` with `GH_TOKEN` set (`${{ github.token }}` with `pull-requests: read` is enough) to list the
 [other open pull requests in the diff](#other-open-pull-requests-in-the-diff); without it, a PR that crosses a
-surface needs a human sign-off.
+surface, or whose base is not the default branch, needs a human sign-off.
 
 ### Ratchets
 

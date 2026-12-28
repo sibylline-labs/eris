@@ -877,6 +877,9 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
     }
   }
   if (nothingCrossed && reasons.length === 0) {
+    if (input.action === "merge" && input.pr === undefined && baseHeld && listedRepo !== null) {
+      input.warn(`WARN no --pr, so --base ${input.base} was not checked against the branch the pull request targets`);
+    }
     input.out(`@unlock\tnot-needed\t${input.action}`);
     return "not-needed";
   }
