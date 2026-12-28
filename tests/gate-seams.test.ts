@@ -629,6 +629,41 @@ describe("GateDefaults seams", () => {
     expect(chk.out).toContain("final-gates\tpass\tPASS\n");
   });
 
+  // admits: boundary-io: a final-gates.diff the secret scan withholds must still record diff-rebuild: evidence (repo and two shas, no diff bytes), or check on another machine reports drift; red if the line is missing or the token reaches the receipt.
+  it("records diff-rebuild: evidence for a secret-bearing final-gates.diff without carrying its bytes", async () => {
+    const repo = join(sandbox, "rebuild-secret-repo");
+    mkdirSync(repo, { recursive: true });
+    git(repo, ["init"]);
+    git(repo, ["remote", "add", "origin", "https://github.com/acme/widgets.git"]);
+    writeFileSync(join(repo, "notes.txt"), "seed\n");
+    git(repo, ["add", "notes.txt"]);
+    git(repo, ["commit", "-m", "base"]);
+    const baseSha = git(repo, ["rev-parse", "HEAD"]);
+    const token = `${"ghp"}_${"a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8"}`;
+    writeFileSync(join(repo, "notes.txt"), `seed\ntoken=${token}\n`);
+    git(repo, ["add", "notes.txt"]);
+    git(repo, ["commit", "-m", "adds a token"]);
+    const headSha = git(repo, ["rev-parse", "HEAD"]);
+
+    const scratch = join(sandbox, "diff-dir-secret");
+    mkdirSync(scratch, { recursive: true });
+    const diffPath = join(scratch, "final-gates.diff");
+    writeFileSync(diffPath, spawnSync("git", ["diff", "--no-ext-diff", "--no-color", baseSha, headSha], { cwd: repo }).stdout);
+    writeFileSync(join(scratch, "final-gates.base"), `${baseSha}\n`);
+
+    const rec = await runGate(["record", "final-gates", "--issue", ISSUE, "--verdict", "PASS", "--artifact", diffPath, "--impact", "U0"], {}, { cwd: repo });
+    expect(rec.code).toBe(0);
+    expect(rec.err).toContain("the secret scan matched");
+    const payload = store[ISSUE]![0]!.payload;
+    const ev = payload.evidence as Array<{ kind: string; content?: string }>;
+    expect(ev.some((e) => e.kind === "text" && e.content === `diff-rebuild: repo=acme/widgets base=${baseSha} head=${headSha}`)).toBe(true);
+    expect(JSON.stringify(payload)).not.toContain(token);
+
+    unlinkSync(diffPath);
+    const chk = await runGate(["check", "--issue", ISSUE, "--gates", "final-gates"], {}, { cwd: repo });
+    expect(chk.code).toBe(0);
+  });
+
   // admits: boundary-io: a final-gates.diff recorded at one index-hash width (abbreviated legacy, or --full-index) must still re-derive on a checkout whose core.abbrev differs; otherwise check reports false drift.
   for (const [label, flags] of [["legacy abbrev=12", ["-c", "core.abbrev=12"]], ["full-index", ["--full-index"]]] as const) {
     it(`re-derives a ${label} final-gates.diff on a checkout with a different core.abbrev`, async () => {

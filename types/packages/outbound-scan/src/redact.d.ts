@@ -15,7 +15,7 @@
  * client's — deriving from unredacted text would guarantee a mismatch on
  * every report.
  *
- * THIRTEEN CLASSES, applied in a fixed pipeline order, most-specific first.
+ * TWENTY CLASSES, applied in a fixed pipeline order, most-specific first.
  * Order is load-bearing for four reasons:
  *
  *   1. A JSON-embedded GCP private key ("private_key":"-----BEGIN...") is
@@ -30,13 +30,14 @@
  *      Running auth-header first means the marker is in place before
  *      `assignment`'s pass ever sees that text, so it is classified once, as
  *      the more specific class.
- *   3. `sib-token` and `sibdc-code` run right after `jwt`, before `aws-key`,
- *      `github-token` and `sk-key`. A token's base64url secret can itself contain `-sk-`
+ *   3. The credentials eris is handed (`ERIS_CREDENTIALS`, `sib-token` first)
+ *      run right after `jwt`, before `aws-key`, `github-token` and `sk-key`. A
+ *      token's base64url secret can itself contain `-sk-`
  *      (where `\bsk-` holds after the `-`) or `ghp_…`, so any of those classes
  *      running first would replace only the embedded run and leave
  *      `sib_<orgId>_<head>` in plaintext. It also runs before `assignment`, so
  *      `ERIS_TOKEN=sib_…` is classified once, as the more specific class.
- *   4. `aws-key`'s key-id regex runs twice: right after `sibdc-code`, and
+ *   4. `aws-key`'s key-id regex runs twice: right after those credentials, and
  *      again after `conn-string`, just before `assignment`. A marker is
  *      non-word on both sides and carries a `:`, and a pass that runs after
  *      another one meets that pass's markers. Each single position breaks
@@ -71,7 +72,8 @@
  *
  *   - `assignment` declines a value that is EXACTLY one marker (`MARKER`):
  *     bare or alone in matching quotes, and ending where an unquoted value
- *     would end. The name stays, as it does for any redacted value.
+ *     would end, or at the backtick that closes its code span. The name stays,
+ *     as it does for any redacted value.
  *   - `auth-header` declines a credential that is exactly one marker, ending
  *     at whitespace, after a known scheme word (`AUTH_DECLINED`). `assignment`
  *     must honour that too, or it would take `Authorization` as a governed
@@ -91,7 +93,7 @@
  * NOT declined: the run is redacted and both classes are counted. That
  * over-counts, but declining on the marker alone would ship the tail.
  * `assignment` also redacts every assignment that begins inside such a value
- * (`runAssignmentPass`), so a tail cannot swallow an adjacent `"name": value`.
+ * (`assignmentRanges`), so a tail cannot swallow an adjacent `"name": value`.
  * No bespoke "already redacted" bookkeeping is needed.
  *
  * NO CATASTROPHIC BACKTRACKING. This runs on agent-authored text of
@@ -155,17 +157,25 @@
  * (e.g. anchored to a known key vocabulary) rather than widening this
  * general-purpose class further.
  *
- * VALUE BOUND (fixed): the unquoted/quoted value alternatives are
- * bounded to 20,000 chars — `YAK_EVIDENCE_MAX_LENGTH` in
- * `@sibylline-labs/yak-contract`, the largest of the three redacted fields — not
- * 4,096.
- * A value longer than the capture bound is only PARTIALLY replaced: the
- * captured prefix becomes a marker and everything past the bound survives as
- * plaintext directly after it, which is worse than no redaction (it *looks*
- * handled). This module deliberately does not import the schema constant —
- * it stays dependency-free by design (file header, "PURE") — so the bound is
- * a literal number here, with this comment as the cross-reference. If
- * `YAK_EVIDENCE_MAX_LENGTH` changes, this bound is the sibling to update.
+ * LONG RUNS: most patterns bound the run they take, and no bound may decide
+ * what ships. Lifting a bound in place is not the fix: the longer match would
+ * swallow a name glued to the credential (`<credential>password= <secret>`),
+ * and that name's value would ship. So every pass keeps its bounded match, and
+ * what lies past a bound is redacted as well, on top of everything the passes
+ * find:
+ *
+ *   - A pass that stops at its bound leaves a mark after its marker
+ *     (`BoundedRun`). The rest of the run stays in the text while the later
+ *     passes look for names and secrets in it, and is dropped at the end.
+ *   - A shape whose bound falls before its end (a URL's password, a JWT's
+ *     payload, a governed name) does not match at all when it is longer.
+ *     `longRuns` finds those without a bound.
+ *   - An `assignment` value is scanned for a second time without the
+ *     `VALUE_BOUND`, only in a text longer than it.
+ *
+ * `writeRanges` redacts the union of all of these and the `assignment` values.
+ * The secrets in `ERIS_CREDENTIALS` are not bounded runs: their issuer fixes
+ * the length, and text glued after one is other text.
  *
  * MINIMUM UNQUOTED VALUE LENGTH (fixed, found while rebuilding the negative
  * corpus): the unquoted value alternative requires >= 4 non-whitespace
@@ -220,6 +230,36 @@
  * `seed: 1234567`), and the first word of a mnemonic (`seed: abandon …`; the
  * unquoted value stops at whitespace, so the words after it shipped already).
  *
+ * CODE SPANS AND PLACEHOLDERS: reports are Markdown, and an unquoted value, an
+ * `auth-header` credential and a `conn-string` host all run to whitespace, so
+ * these passes read two pieces of writing as secret text.
+ *
+ *   - The backtick that closes a code span. It is kept only when it closes a
+ *     span opened before the match and nothing but closing punctuation follows
+ *     it in the run (`closingBacktick`), so a backtick inside a value
+ *     (``PASSWORD=ab`cd``) is still redacted with the whole value. `assignment`
+ *     keeps that backtick and that punctuation. `auth-header` and
+ *     `conn-string` take the whole run, and only the backtick is written back,
+ *     once `assignment` has settled which text is kept (`OwedBacktick`): the
+ *     backtick that seemed to open the span may sit in a value it redacts.
+ *     It is judged at the end of the run, however far past the pattern's bound
+ *     that is, and over all of the run, so a backtick at the bound is not a close.
+ *   - A value that is only `<placeholder>` parts (`session:<member>:<grant>`).
+ *     Any other text in the value (`<placeholder>x`) and it is redacted whole.
+ *
+ * For `assignment`, both are decided after the value is matched and after the
+ * prose check, which still counts the backtick, so neither rule lets a value
+ * through that check.
+ *
+ * FIXED POINT: a marker can complete a match for a class that already ran. In
+ * `scheme://u:token=a/b,c@db` the `/` stops `conn-string` until `assignment`
+ * replaces `a/b`. So `redact()` repeats the pipeline until a round changes
+ * nothing, which makes it idempotent whatever the passes compose to. It ends:
+ * a round that changes the text leaves fewer characters outside the markers or
+ * fewer markers, or fills an empty `private_key` that then holds one, and no
+ * pass adds either. Text with a redaction takes two rounds, the last one empty,
+ * and nested shapes take three or four.
+ *
  * AUTH SCHEME (fixed): `AUTH_HEADER_RE` matched only `Bearer|Token`, so
  * `Authorization: Basic <base64>` fell through to the generic `assignment`
  * pass, which eats only the scheme word (`AUTH` is a governed name) and
@@ -247,20 +287,28 @@ export interface RedactionResult {
  *  `RedactionClass` vocabulary and for what a fresh `counts` record looks
  *  like. A caller that takes a class from outside (an override flag) parses
  *  it against this tuple. */
-export declare const REDACTION_CLASSES: readonly ["pem", "jwt", "sib-token", "sibdc-code", "aws-key", "github-token", "slack-token", "google-api-key", "sk-key", "auth-header", "gcp-private-key", "conn-string", "assignment"];
+export declare const REDACTION_CLASSES: readonly ["pem", "jwt", "sib-token", "sibdc-code", "oly-token", "mandate-handle", "bus-lease", "oauth-refresh", "oauth-code", "attach-token", "mandate-claim", "aws-key", "github-token", "slack-token", "google-api-key", "sk-key", "auth-header", "gcp-private-key", "conn-string", "assignment"];
 export type RedactionClass = (typeof REDACTION_CLASSES)[number];
 /** Options for `redact`. `skip` names classes the pass does not apply: their
  *  text stays as written, and a later class may still match it. */
 export interface RedactOptions {
     skip?: ReadonlySet<RedactionClass>;
 }
+export interface ErisCredential {
+    readonly cls: RedactionClass;
+    /** What every credential of this format starts with, in its one spelling. */
+    readonly prefix: string;
+    /** The regex source of one whole credential, prefix included. */
+    readonly source: string;
+}
+export declare const ERIS_CREDENTIALS: readonly ErisCredential[];
 /**
  * Redact secret material from a single string. Pure, synchronous, no I/O.
  *
  * Each match is replaced with `«redacted:<class>»`. `counts` names every
  * `RedactionClass` (zero when unmatched — never an absent key) and `total` is
  * their total. Idempotent: redacting the output of `redact()` again returns the
- * same text with every count at zero (tests/yak-redact.test.ts).
+ * same text with every count at zero (file header, "FIXED POINT").
  */
 export declare function redact(text: string, opts?: RedactOptions): RedactionResult;
 /**
@@ -293,9 +341,11 @@ export interface DeepRedactionResult<T> {
     total: number;
 }
 /**
- * Redact every string leaf in an arbitrary JSON-ish value (objects, arrays,
- * strings, and pass-through primitives), accumulating one combined
- * `counts`/`total` across the whole tree.
+ * Redact every object key and string leaf in an arbitrary JSON-ish value
+ * (objects, arrays, strings, and pass-through primitives), accumulating one
+ * combined `counts`/`total` across the whole tree. The keys count because
+ * provenance is an open struct: a server that re-runs this pass reads whatever
+ * keys a client sent, and an extension names its own.
  *
  * For provenance: `provenance.git.origin_url` can carry a token
  * embedded in the URL, and this is the one function that needs to reach it

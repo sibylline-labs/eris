@@ -73,9 +73,10 @@ describe("eris mandate inspect", () => {
     for (const format of [[], ["--output", "json"]]) {
       const r = await inspect(["--mandate", root.handle, "--session", SESSION, ...format]);
       expectStatus(r, 3);
-      expectStdoutEmpty(r);
+      if (format.length === 0) expectStdoutEmpty(r);
+      else expect(expectStdoutJson(r)).toMatchObject({ error: { slug: "mandate-contract-mismatch" } });
       expect(r.stderr).toContain("slug: mandate-contract-mismatch");
-      expect(r.stderr).not.toContain(parseMandateHandle(root.handle)!.secret);
+      expect(r.stdout + r.stderr).not.toContain(parseMandateHandle(root.handle)!.secret);
     }
   });
 

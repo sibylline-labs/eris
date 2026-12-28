@@ -32,7 +32,7 @@ Commands:
                           newest message
   resume <ref> | --all [--prompt <text>] [--unclaimed]
                           Continue a session, holding its claim again
-  stop <ref>              Stop a session, release its claim, move an In Progress
+  stop <ref> [--force]    Stop a session, release its claim, move an In Progress
                           issue to Todo
   reap [--dry-run] [--repo <abs>]...
                           Stop finished sessions, release their claims, remove
@@ -49,7 +49,8 @@ const EXIT = `Exit status: 0 done; 1 the runtime or multiplexer failed to start,
 (loop-launch-failed); 2 an operand was refused before anything was claimed or
 spawned (loop-usage, loop-unknown, loop-session-not-found,
 loop-session-ambiguous); 3 a precondition (not signed in, the issue claimed by
-another loop, the org's policy tree edited). See docs/LOOP.md.
+another loop, the org's policy tree edited, a tpm loop with open PRs). See
+docs/LOOP.md.
 `;
 
 export const HELP = {
@@ -204,13 +205,22 @@ Flags:
   --output json  Print {"lines": [...]}
 
 ${EXIT}`,
-  stop: `Usage: eris loop stop <ref> [--output json]
+  stop: `Usage: eris loop stop <ref> [--force] [--output json]
 
 Stop the session (interrupting with Ctrl+C and closing the Rex block when
 hosted in Rex). When this machine's claim on its issue is bound to this very
 session, release it (aborted) and move the issue to Todo only while it is In
 Progress (In Review, Blocked and the rest stand). A session holding no claim
 touches neither. Prints 'stopped <ISSUE> → loop <slug> · <id>'.
+
+A tpm loop is refused (loop-tpm-open-prs, exit 3, nothing stopped) while an open
+issue of its project links a GitHub PR that is open, not a draft and not labelled
+train-ready. The PRs are read with gh. When the gateway or GitHub cannot be read,
+one WARN says what was not checked and the loop is stopped.
+
+Flags:
+  --force        Stop a tpm loop without checking its open PRs
+  --output json  Print {"lines": [...]}
 
 ${EXIT}`,
   handBack: `Usage: eris loop hand-back <ISSUE> [--claim <id>] [--report-to <KEY>]

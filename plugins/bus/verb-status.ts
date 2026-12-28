@@ -22,13 +22,24 @@ for the default org; orgs/<org id> under it for another org): its pid, eris vers
 started, whether its hub connection is up (connected, connecting, refused
 by the gateway with its HTTP status and problem code, unsubscribed after the
 hub removed this machine, or handing_over to a replacing daemon), and each attached session with its
-patterns, then the channel sessions (with push reachability and unshown wake count) and any that are paused or away. It never starts a daemon.
+patterns (a session whose oldest unhandled event is over 10 minutes old is marked 'idle with N pending': it is not taking its events, which a session started without the channel flag receives only on its next prompt or tool call), then the channel sessions (with push reachability and unshown wake count) and any that are paused or away. It never starts a daemon.
 
 Exit status: 0 a daemon answered; 3 none is running (bus-not-running), one
 holds the lock but does not answer (bus-unresponsive), or one too old to
 report its status is running (bus-protocol).
 See docs/BUS.md.
 `;
+
+/** How long an event may wait unhandled before `status` marks its session. */
+export const STUCK_PENDING_MS = 10 * 60_000;
+
+/** The tab-led mark for a session holding events it has not taken for over `STUCK_PENDING_MS`, or "". */
+export function stuckNote(pending: number | undefined, oldestAt: string | undefined, now: number): string {
+  if (pending === undefined || pending === 0 || oldestAt === undefined) return "";
+  const age = now - Date.parse(oldestAt);
+  if (!Number.isFinite(age) || age < STUCK_PENDING_MS) return "";
+  return `\tidle with ${pending} pending, oldest ${formatUptime(oldestAt, new Date(now))} old`;
+}
 
 export async function runBusStatus(args: string[], ctx: VerbContext): Promise<number> {
   const a = readVerbArgs("bus status", args, ctx, { help: HELP });
@@ -96,7 +107,10 @@ export async function runBusStatus(args: string[], ctx: VerbContext): Promise<nu
             if (status.hub === "unsubscribed") lines.push(["fix", `the hub removed this machine and the daemon does not reconnect: ${HUB_UNSUBSCRIBED_FIX}`]);
             const out = lines.map(([k, v]) => `${k!.padEnd(9)}${v}\n`).join("");
             const sessions = status.sessions
-              .map((s) => `  ${s.pid}${s.session_key === undefined ? "" : ` (${s.session_key})`}\t${s.patterns.length === 0 ? "(no patterns)" : s.patterns.join(" ")}\n`)
+              .map((s) => {
+                const stuck = stuckNote(s.pending, s.oldest_pending_at, Date.now());
+                return `  ${s.pid}${s.session_key === undefined ? "" : ` (${s.session_key})`}\t${s.patterns.length === 0 ? "(no patterns)" : s.patterns.join(" ")}${stuck}\n`;
+              })
               .join("");
             const bound = status.channel_sessions ?? [];
             const channelLine = (c: (typeof bound)[number]): string => {

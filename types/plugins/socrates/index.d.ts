@@ -272,6 +272,17 @@ declare const _default: import("../../src/sdk").ErisPlugin<{
         readonly json: true;
         readonly usage: "";
     };
+    readonly "socrates settings detail": {
+        readonly summary: "Print the open review Epics, label state, filing-team overrides, unreadable projects and policy reset";
+        readonly json: true;
+        readonly usage: "";
+    };
+    readonly "socrates settings teams": {
+        readonly summary: "List the Linear teams a project's review Epics can file on, and the one they file on now";
+        readonly json: true;
+        readonly pos: readonly ["project-id?"];
+        readonly usage: "<project-id>";
+    };
     readonly "socrates settings canon": {
         readonly summary: "Show or choose the org's Canon doc, or with --team a Linear team's (an org admin's)";
         readonly json: true;

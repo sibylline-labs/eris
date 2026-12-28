@@ -402,6 +402,31 @@ describe("eris yak config get", () => {
     expect((await yak(["config", "get"])).stdout).not.toContain("auto-route");
   });
 
+  it("text: verb labels by name, the caps, fatal-urgent and the vendor destination each have a row", async () => {
+    /** When get omits a key set can write, an operator cannot confirm what a set stored: observed on stdout. */
+    routes["GET /v1/yaks/config"] = () =>
+      Response.json({
+        configured: true,
+        ...stored({
+          team_id: TEAM,
+          verb_label_ids: { issue: LABEL_CLI, fatal: LABEL_YAK },
+          new_issue_cap: 7,
+          new_issue_window_minutes: 90,
+          comments_per_cluster_cap: 12,
+          fatal_urgent: false,
+          vendor_destination: { team_id: OTHER_TEAM, project_id: null, state_id: TRIAGE },
+        }),
+        names: { labels: { [LABEL_CLI]: "CLI" } },
+      });
+    const { stdout } = await yak(["config", "get"]);
+    expect(stdout).toMatch(new RegExp(`^verb labels: +issue=CLI, fatal=${LABEL_YAK}$`, "m"));
+    expect(stdout).toMatch(/^new issue cap: +7$/m);
+    expect(stdout).toMatch(/^new issue window: +90 minutes$/m);
+    expect(stdout).toMatch(/^comments cap: +12$/m);
+    expect(stdout).toMatch(/^fatal urgent: +off$/m);
+    expect(stdout).toMatch(new RegExp(`^vendor destination: +team ${OTHER_TEAM}, project none, state ${TRIAGE}$`, "m"));
+  });
+
   it("unconfigured: 'configured: no' and the next command on stderr", async () => {
     /** When get prints nothing for an unconfigured org, an agent cannot tell an empty config from a failed read: observed on stdout. */
     const r = await yak(["config", "get"]);
@@ -514,6 +539,78 @@ describe("eris yak config set", () => {
     expect(bad.rc).toBe(1);
     expect(bad.stderr).toContain("slug: yak-config-bad-value");
     expect(requests).toHaveLength(0);
+  });
+
+  it("--verb-label changes the verbs it names and keeps the rest; none drops one; a group label is refused before any PUT", async () => {
+    /** When the map is sent with only the named verb, the server, which replaces maps whole, drops the other verbs' labels: observed in the PUT body. */
+    routes["GET /v1/yaks/config"] = () => Response.json({ configured: true, ...stored({ team_id: TEAM, verb_label_ids: { issue: LABEL_YAK, fatal: LABEL_YAK } }) });
+    expect((await yak(["config", "set", "--verb-label", "issue=cli", "--verb-label", `suggest=${LABEL_YAK}`])).rc).toBe(0);
+    expect(puts()[0]!.body).toEqual({ verb_label_ids: { issue: LABEL_CLI, suggest: LABEL_YAK, fatal: LABEL_YAK } });
+    requests.length = 0;
+    expect((await yak(["config", "set", "--verb-label", "fatal=none"])).rc).toBe(0);
+    expect(puts()[0]!.body).toEqual({ verb_label_ids: { issue: LABEL_YAK } });
+    requests.length = 0;
+    const group = await yak(["config", "set", "--verb-label", "issue=Area"]);
+    expect(group.stderr).toContain("slug: yak-config-no-match");
+    expect(puts()).toHaveLength(0);
+  });
+
+  it("the caps, the window and --fatal-urgent are sent as numbers and a boolean, with no lookup", async () => {
+    /** When a cap is sent as the string the server 422s it: observed in the PUT body. */
+    const r = await yak(["config", "set", "--new-issue-cap", "5", "--new-issue-window-minutes", "30", "--comments-per-cluster-cap", "8", "--fatal-urgent", "false"]);
+    expect(r.rc).toBe(0);
+    expect(requests.map((q) => q.method)).toEqual(["PUT"]);
+    expect(puts()[0]!.body).toEqual({ new_issue_cap: 5, new_issue_window_minutes: 30, comments_per_cluster_cap: 8, fatal_urgent: false });
+  });
+
+  it("a value a flag cannot take is yak-config-bad-value and sends nothing", async () => {
+    /** When a typo is coerced (0, 1.5, an unknown verb, a verb named twice), a cap or label nobody asked for is stored: observed in the slug and the empty request log. */
+    for (const bad of [
+      ["--new-issue-cap", "0"],
+      ["--new-issue-cap", "1.5"],
+      ["--new-issue-window-minutes", "1h"],
+      ["--comments-per-cluster-cap", "99999999999999999999"],
+      ["--fatal-urgent", "yes"],
+      ["--verb-label", "CLI"],
+      ["--verb-label", "bug=CLI"],
+      ["--verb-label", "issue="],
+      ["--verb-label", "issue=CLI", "--verb-label", "issue=Yak"],
+      ["--vendor-team", "none", "--vendor-state", "Triage"],
+    ]) {
+      const r = await yak(["config", "set", ...bad]);
+      expect({ bad, rc: r.rc, stdout: r.stdout }).toEqual({ bad, rc: 1, stdout: "" });
+      expect(r.stderr).toContain("slug: yak-config-bad-value");
+    }
+    expect(requests).toHaveLength(0);
+  });
+
+  it("the vendor destination is sent whole, resolved in its own team, and --vendor-team none clears it", async () => {
+    /** When a vendor flag sends a partial object the server 422s it, and when it resolves in the main team the report files into the wrong board: observed in the discovery query and the PUT body. */
+    const vendor = { team_id: OTHER_TEAM, project_id: PROJECT, state_id: BACKLOG };
+    routes["GET /v1/yaks/config"] = () => Response.json({ configured: true, ...stored({ team_id: TEAM, vendor_destination: vendor }) });
+    expect((await yak(["config", "set", "--vendor-state", "Triage"])).rc).toBe(0);
+    expect(requests.filter((q) => q.path.startsWith("/v1/yaks/discovery")).map((q) => q.path)).toEqual([`/v1/yaks/discovery?team_id=${OTHER_TEAM}`]);
+    expect(puts()[0]!.body).toEqual({ vendor_destination: { ...vendor, state_id: TRIAGE } });
+    requests.length = 0;
+    // The same team keeps its project and state; another team starts without them.
+    expect((await yak(["config", "set", "--vendor-team", "OPS", "--vendor-project", "none"])).rc).toBe(0);
+    expect(puts()[0]!.body).toEqual({ vendor_destination: { ...vendor, project_id: null } });
+    requests.length = 0;
+    expect((await yak(["config", "set", "--vendor-team", "ENG"])).rc).toBe(0);
+    expect(puts()[0]!.body).toEqual({ vendor_destination: { team_id: TEAM, project_id: null, state_id: null } });
+    requests.length = 0;
+    expect((await yak(["config", "set", "--vendor-team", "none"])).rc).toBe(0);
+    expect(puts()[0]!.body).toEqual({ vendor_destination: null });
+  });
+
+  it("--vendor-project with no vendor destination stored names --vendor-team, and nothing is PUT", async () => {
+    /** When the main team stands in for a missing vendor team, a destination nobody chose is stored: observed on stderr and the absent PUT. */
+    routes["GET /v1/yaks/config"] = () => Response.json({ configured: true, ...stored({ team_id: TEAM, vendor_destination: null }) });
+    const r = await yak(["config", "set", "--vendor-project", "Tooling"]);
+    expect(r.rc).toBe(1);
+    expect(r.stderr).toContain("slug: yak-config-invalid");
+    expect(r.stderr).toContain("--vendor-team");
+    expect(puts()).toHaveLength(0);
   });
 
   it("no flag at all is yak-config-set-empty, and a 422 is yak-config-invalid", async () => {

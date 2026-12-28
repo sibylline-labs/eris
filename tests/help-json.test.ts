@@ -61,8 +61,7 @@ describe("help JSON comes before the JSON allow-list", () => {
     expect(doc.path).toBe(path.join(" "));
     // POSITIVE control: without the help token the verb still refuses the format.
     const refused = await run([...path, "--json"]);
-    expect({ rc: refused.rc, stdout: refused.stdout }).toEqual({ rc: 1, stdout: "" });
-    expect(refused.stderr).toContain("slug: output-json-unsupported");
+    expect({ rc: refused.rc, answer: JSON.parse(refused.stdout) }).toMatchObject({ rc: 1, answer: { error: { slug: "output-json-unsupported" } } });
   });
 });
 
@@ -71,7 +70,7 @@ describe("the top level", () => {
   it.each([[["--help", "--json"]], [["--json"]], [["-h", "--output", "json"]]])("%p lists the composed groups", async (argv) => {
     const doc = await helpDoc(argv);
     expect({ path: doc.path, usage: doc.usage }).toEqual({ path: "", usage: "eris <command> [args]" });
-    expect(names(doc, "commands")).toEqual(["completion", "update", "docs", "skills", "yak", "login", "logout", "org", "slack", "events", "whoami", "tokens", "socrates", "doctor", "doctrine", "org-skills", "gates", "gate", "surface", "loop", "ask", "mandate", "bus", "demeter", "acp", "workbench", "tpm"]);
+    expect(names(doc, "commands")).toEqual(["completion", "update", "docs", "skills", "yak", "login", "logout", "org", "slack", "events", "whoami", "tokens", "socrates", "doctor", "advisor", "doctrine", "org-skills", "gates", "gate", "surface", "loop", "ask", "mandate", "bus", "demeter", "acp", "workbench", "tpm"]);
     expect(names(doc, "flags")).toEqual(expect.arrayContaining(["--output", "--json", "--version", "--help"]));
   });
 });

@@ -65,7 +65,8 @@ export function call<A, R, Reply>(
     readonly path: VerbPath;
     readonly args: Schema.Codec<A, R>;
     readonly raw: Readonly<Record<string, unknown>>;
-    readonly send: (api: DemeterAdapterShape, args: A) => Effect.Effect<Reply, ErisError>;
+    /** `note` writes a line to stderr at once, for what must be said before a write is sent. */
+    readonly send: (api: DemeterAdapterShape, args: A, note: (line: string) => void) => Effect.Effect<Reply, ErisError>;
     readonly text: (reply: Reply, note: (line: string) => void) => string;
     /** The refusal a decoded reply still carries (a failed check): raised after the reply is printed. */
     readonly failed?: (reply: Reply, args: A) => ErisError | null;
@@ -78,9 +79,10 @@ export function call<A, R, Reply>(
     layer: layerOf(ctx, deps),
     handler: (parsed, hctx) =>
       fn("DemeterCli.call")(function* () {
-        const reply = yield* spec.send(yield* DemeterAdapter.current, parsed);
+        const note = (line: string): void => hctx.stderr(`${sanitizeDisplay(line)}\n`);
+        const reply = yield* spec.send(yield* DemeterAdapter.current, parsed, note);
         if (hctx.isJson) hctx.stdout(`${JSON.stringify(reply)}\n`);
-        else hctx.stdout(sanitizeLines(spec.text(reply, (line) => hctx.stderr(`${sanitizeDisplay(line)}\n`))));
+        else hctx.stdout(sanitizeLines(spec.text(reply, note)));
         const refusal = spec.failed?.(reply, parsed) ?? null;
         if (refusal !== null) return yield* refusal;
       })(),

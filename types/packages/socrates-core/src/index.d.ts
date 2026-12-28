@@ -1,4 +1,4 @@
-export { applyOps, canonicalizeLinear, demotedEntryMd, ENTRY_HANDLE_ID, ensureDoc, entryTitleLine, findEntry, foldedEntryMd, LINE_BREAK, parseEntryTitleLine, parseTitle, writeDoc, type ApplyResult, type DocParent, type EnsureResult, type EntryIdentity, type FetchedDoc, type HeldEntry, type LinearDocPort, type OpReceipt, type Refusal, type SkippedOp, type SurgeryOp, type Title, type VerifiedBody, type WriteResult, } from "./doc-surgery";
+export { applyOps, canonicalizeLinear, demotedEntryMd, DOC_TITLE_MAX_LENGTH, ENTRY_HANDLE_ID, ensureDoc, entryTitleLine, findEntry, foldedEntryMd, LINE_BREAK, parseDocTitle, parseEntryTitleLine, parseTitle, writeDoc, type ApplyResult, type DocParent, type DocTitle, type EnsureResult, type EntryIdentity, type FetchedDoc, type HeldEntry, type LinearDocPort, type OpReceipt, type Refusal, type SkippedOp, type SurgeryOp, type Title, type VerifiedBody, type WriteResult, } from "./doc-surgery";
 export * from "./consult-view";
 export * from "./entry-id";
 export * from "./issue-entry";

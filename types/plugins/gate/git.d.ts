@@ -19,7 +19,10 @@ export interface Git {
         readonly timeoutMs?: number;
     }): Promise<RunResult>;
 }
-/** Git through the SDK's subprocess adapter. */
+/**
+ * Git, and `gh`, through the SDK's subprocess adapter. A child runs without any eris bearer or capability
+ * (`GH_TOKEN` stays); `env` is the verb's own, for what reads it in this process.
+ */
 export declare function liveGit(env: Env): Git;
 /**
  * `g` with each distinct git invocation run once: a later identical call (same argv, `g`'s own env)

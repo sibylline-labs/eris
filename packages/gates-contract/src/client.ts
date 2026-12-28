@@ -221,6 +221,9 @@ const KNOWN_GATEWAY_CODES = new Set<string>([
   GATES_BUNDLE_VERSION_UNSUPPORTED,
   "prose_authority_retired",
   "doctrine_out_of_date",
+  "forensic_retention_off",
+  "admin_required",
+  "retention_invalid",
   "linear_disconnected",
   "org_not_found",
   "invalid_token",
@@ -773,6 +776,77 @@ export async function fetchPolicyHistory(ep: GatesEndpoint): Promise<Outcome<rea
   return succeed(r.value.versions.map((v) => ({ version: v.version, bundle_sha: v.bundle_sha, saved_at: v.saved_at, widened: v.widened ?? null, reasons: v.reasons ?? [], auth_mode: v.auth_mode ?? null, settings: v.settings })));
 }
 
+// --- the org-level reads and the retention window ------------------------------------------------
+
+export const GATES_USAGE_PATH = "/v1/gates/usage";
+export const GATES_RETENTION_PATH = "/v1/gates/retention";
+export const GATES_ARCHIVE_PATH = "/v1/gates/archive";
+export const GATES_RECENT_RECEIPTS_PATH = "/v1/gates/receipts/recent";
+export const GATES_ATTESTATIONS_PATH = "/v1/gates/attestations";
+export const GATES_RECORDS_PATH = "/v1/gates/records";
+export const GATES_DOCTRINE_PATH = "/v1/gates/doctrine";
+export const GATES_REVIEWS_PATH = "/v1/gates/reviews";
+export const LINEAR_TEAMS_PATH = "/v1/linear/teams";
+export const LINEAR_PROJECTS_PATH = "/v1/linear/projects";
+
+/** The forensic retention windows, in the order the gateway lists them. */
+export const FORENSIC_RETENTION = ["off", "1y", "3y", "7y"] as const;
+export type ForensicRetention = (typeof FORENSIC_RETENTION)[number];
+
+/** The most any one of these reads may answer. The archive carries every receipt's stored text, so its page is the largest. */
+const ORG_READ_MAX_BYTES = 16 * 1024 * 1024;
+
+const GatesObject = Schema.Record(Schema.String, Schema.Unknown);
+const RetentionReply = Schema.Struct({ window: Schema.Literals(FORENSIC_RETENTION), updated_at: Schema.NullOr(Schema.String) });
+const UsageReply = Schema.Struct({
+  period: Schema.Unknown,
+  calls: Schema.Number,
+  included_calls: Schema.Number,
+  seats: Schema.Number,
+  spend_cap_calls: Schema.NullOr(Schema.Number),
+});
+
+/** The org's forensic retention window, and when it was last set (null while it never was). */
+export type GatesRetention = typeof RetentionReply.Type;
+/** The org's Gates calls this month against what its seats include and its cap. */
+export type GatesUsage = typeof UsageReply.Type;
+
+/**
+ * One GET of an org-level Gates or tracker route whose body the verbs pass through: a JSON object, else
+ * `gate-contract-mismatch`. `refusals` names a gateway answer a verb explains better than the generic
+ * refusal, keyed `<status> <code>`.
+ */
+export async function readGatesObject(ep: GatesEndpoint, path: string, what: string, refusals: Readonly<Record<string, ContractFailure>> = {}): Promise<Outcome<Readonly<Record<string, unknown>>>> {
+  const a = await exchange(ep, { method: "GET", path, what, maxBytes: ORG_READ_MAX_BYTES });
+  if (!a.ok) return a;
+  if (ok2xx(a.value)) return decoded(a.value, what, GatesObject);
+  return fail(refusals[`${a.value.status} ${a.value.code}`] ?? storeRefusal(a.value, what));
+}
+
+/** `GET /v1/gates/retention`. */
+export async function fetchGatesRetention(ep: GatesEndpoint): Promise<Outcome<GatesRetention>> {
+  const what = "the retention window read";
+  const a = await exchange(ep, { method: "GET", path: GATES_RETENTION_PATH, what, maxBytes: ORG_READ_MAX_BYTES });
+  if (!a.ok) return a;
+  return ok2xx(a.value) ? decoded(a.value, what, RetentionReply) : fail(storeRefusal(a.value, what));
+}
+
+/** `GET /v1/gates/usage`. */
+export async function fetchGatesUsage(ep: GatesEndpoint): Promise<Outcome<GatesUsage>> {
+  const what = "the usage read";
+  const a = await exchange(ep, { method: "GET", path: GATES_USAGE_PATH, what, maxBytes: ORG_READ_MAX_BYTES });
+  if (!a.ok) return a;
+  return ok2xx(a.value) ? decoded(a.value, what, UsageReply) : fail(storeRefusal(a.value, what));
+}
+
+/** `PUT /v1/gates/retention` (`{ window }`), sent once and never retried; the gateway answers only an org admin. */
+export async function putGatesRetention(ep: GatesEndpoint, window: ForensicRetention): Promise<Outcome<GatesRetention>> {
+  const what = "the retention window save";
+  const a = await exchange(ep, { method: "PUT", path: GATES_RETENTION_PATH, what, maxBytes: ORG_READ_MAX_BYTES, headers: { "content-type": "application/json" }, body: JSON.stringify({ window }) });
+  if (!a.ok) return a;
+  return ok2xx(a.value) ? decoded(a.value, what, RetentionReply) : fail(storeRefusal(a.value, what));
+}
+
 /** What a settings save sends beside the settings: the version it was edited on, and an approval when the operator has one. */
 export interface SettingsSave {
   /** The stored version the edit was made on; the gateway refuses the save (409) when a newer one exists. */
@@ -1052,7 +1126,7 @@ export const MANDATE_STORE_CODES = {
   revoked: { status: 401, slug: "mandate-revoked", what: "the mandate was revoked" },
   org_mismatch: { status: 401, slug: "mandate-org-mismatch", what: "the handle belongs to another org than this login" },
   mandate_session_required: { status: 422, slug: "mandate-session-required", what: "a mandate is presented from a session: --actor must be session:<id>" },
-  mandate_act_unsupported: { status: 422, slug: "mandate-act-unsupported", what: "the mandate service covers a gate skip or a review-report refutation endorsement (review:endorse) only" },
+  mandate_act_unsupported: { status: 422, slug: "mandate-act-unsupported", what: "the store stamps a mandate only on a skip, a door sign-off, a lowered impact class or a review-report endorsement (review:endorse)" },
   handle_in_receipt: { status: 422, slug: "mandate-handle-in-receipt", what: "the receipt or its prose carries a mandate handle" },
   mandate_client_supplied: { status: 422, slug: "mandate-client-supplied", what: "the receipt carries its own mandate stamp; only the store writes one" },
   mandate_unavailable: { status: 503, slug: "mandate-unavailable", what: "the mandate service is unavailable, so nothing was stamped or stored" },
