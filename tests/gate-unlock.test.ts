@@ -64,6 +64,11 @@ function git(dir: string, args: string[]): string {
 }
 
 async function runGate(args: string[], defaults: GateDefaults = {}, deps: GateDeps = {}, extraEnv: Record<string, string | undefined> = {}) {
+  // The checkout's own head is the one open pull request.
+  if (deps.cwd !== undefined) {
+    const head = git(deps.cwd, ["rev-parse", "HEAD"]);
+    gh.list([[1, head, [head]]]);
+  }
   let out = "";
   let err = "";
   const ctx = {
@@ -1036,8 +1041,8 @@ describe("gate check --unlock", () => {
       ghPath,
       [
         "#!/bin/sh",
-        'if [ "$1 $2" = "api graphql" ]; then printf "%s\\t%s\\t%s\\n" "$FAKE_GH_EXPECT_PR" "$FAKE_GH_HEAD" "$FAKE_GH_HEAD"; exit 0; fi',
-        'if [ "$1" != "pr" ] || [ "$2" != "view" ] || [ "$3" != "$FAKE_GH_EXPECT_PR" ] || [ "$4" != "-R" ] || [ "$5" != "acme/widgets" ] || [ "$6" != "--json" ] || [ "$7" != "headRefOid" ] || [ "$#" -ne 7 ]; then',
+        'if [ "$1 $2" = "api graphql" ]; then printf "%s\\t%s\\tmain\\t%s\\n" "$FAKE_GH_EXPECT_PR" "$FAKE_GH_HEAD" "$FAKE_GH_HEAD"; exit 0; fi',
+        'if [ "$1" != "pr" ] || [ "$2" != "view" ] || [ "$3" != "$FAKE_GH_EXPECT_PR" ] || [ "$4" != "-R" ] || [ "$5" != "acme/widgets" ] || [ "$6" != "--json" ] || [ "$7" != "headRefOid,baseRefName" ] || [ "$#" -ne 7 ]; then',
         '  echo "unexpected gh argv: $*" >&2',
         "  exit 2",
         "fi",
@@ -1061,7 +1066,7 @@ describe("gate check --unlock", () => {
       ["check", "--issue", ISSUE, "--unlock", "merge", "--base", f.baseSha, "--pr", "12", "--doctrine", f.doctrineFile],
       {},
       { cwd: f.repo },
-      ghEnv("12", JSON.stringify({ headRefOid: f.headSha })),
+      ghEnv("12", JSON.stringify({ headRefOid: f.headSha, baseRefName: "main" })),
     );
     expect(wrongBranch.code).toBe(3);
     expect(wrongBranch.err).toContain("slug: gate-unlock-unresolved");
@@ -1074,7 +1079,7 @@ describe("gate check --unlock", () => {
       ["check", "--issue", ISSUE, "--unlock", "merge", "--base", f.baseSha, "--pr", "12", "--doctrine", f.doctrineFile],
       {},
       { cwd: f.repo },
-      ghEnv("12", JSON.stringify({ headRefOid: f.headSha })),
+      ghEnv("12", JSON.stringify({ headRefOid: f.headSha, baseRefName: "main" })),
     );
     expect(onPrHead.code).toBe(3);
     expect(onPrHead.err).toContain("slug: gate-unlock-human");
@@ -1087,7 +1092,7 @@ describe("gate check --unlock", () => {
         ["check", "--issue", ISSUE, "--unlock", "merge", "--base", f.baseSha, "--pr", "12", "--doctrine", f.doctrineFile],
         {},
         { cwd: f.repo },
-        ghEnv("12", JSON.stringify({ headRefOid: f.headSha })),
+        ghEnv("12", JSON.stringify({ headRefOid: f.headSha, baseRefName: "main" })),
       );
       expect(revertedWorktree.code).toBe(3);
       expect(revertedWorktree.err).toContain("slug: gate-unlock-human");
@@ -1103,7 +1108,7 @@ describe("gate check --unlock", () => {
       ["check", "--issue", ISSUE, "--unlock", "merge", "--base", f.baseSha, "--pr", "13", "--doctrine", f.doctrineFile],
       {},
       { cwd: f.repo },
-      ghEnv("13", JSON.stringify({ headRefOid: docsPrSha })),
+      ghEnv("13", JSON.stringify({ headRefOid: docsPrSha, baseRefName: "main" })),
     );
     expect(cleanDocs.code).toBe(0);
     expect(cleanDocs.out).toContain("@unlock\tnot-needed\tmerge\n");
@@ -1112,7 +1117,7 @@ describe("gate check --unlock", () => {
       ["check", "--issue", ISSUE, "--unlock", "merge", "--base", f.baseSha, "--pr", "13", "--head-sha", docsPrSha.toUpperCase(), "--doctrine", f.doctrineFile],
       {},
       { cwd: f.repo },
-      ghEnv("13", JSON.stringify({ headRefOid: docsPrSha.toUpperCase() })),
+      ghEnv("13", JSON.stringify({ headRefOid: docsPrSha.toUpperCase(), baseRefName: "main" })),
     );
     expect(matchingUpper.code).toBe(0);
     expect(matchingUpper.out).toContain("@unlock\tnot-needed\tmerge\n");
@@ -1123,7 +1128,7 @@ describe("gate check --unlock", () => {
       ["check", "--issue", ISSUE, "--unlock", "merge", "--base", f.baseSha, "--pr", "13", "--doctrine", f.doctrineFile],
       {},
       { cwd: f.repo },
-      ghEnv("13", JSON.stringify({ headRefOid: docsPrSha })),
+      ghEnv("13", JSON.stringify({ headRefOid: docsPrSha, baseRefName: "main" })),
     );
     expect(ciMerge.code).toBe(0);
     expect(ciMerge.out).toContain("@unlock\tnot-needed\tmerge\n");
@@ -1133,7 +1138,7 @@ describe("gate check --unlock", () => {
       ["check", "--issue", ISSUE, "--unlock", "merge", "--base", f.baseSha, "--pr", "13", "--doctrine", f.doctrineFile],
       {},
       { cwd: f.repo },
-      ghEnv("13", JSON.stringify({ headRefOid: docsPrSha })),
+      ghEnv("13", JSON.stringify({ headRefOid: docsPrSha, baseRefName: "main" })),
     );
     expect(tamperedMerge.code).toBe(3);
     expect(tamperedMerge.err).toContain("slug: gate-unlock-unresolved");
@@ -1144,7 +1149,7 @@ describe("gate check --unlock", () => {
       ["check", "--issue", ISSUE, "--unlock", "merge", "--base", f.baseSha, "--pr", "13", "--head-sha", unrelatedSha, "--doctrine", f.doctrineFile],
       {},
       { cwd: f.repo },
-      ghEnv("13", JSON.stringify({ headRefOid: docsPrSha })),
+      ghEnv("13", JSON.stringify({ headRefOid: docsPrSha, baseRefName: "main" })),
     );
     expect(mismatch.code).toBe(3);
     expect(mismatch.err).toContain("slug: gate-unlock-unresolved");
@@ -1155,7 +1160,7 @@ describe("gate check --unlock", () => {
         ["check", "--issue", ISSUE, "--unlock", "merge", "--base", f.baseSha, "--pr", badPr, "--doctrine", f.doctrineFile],
         {},
         { cwd: f.repo },
-        ghEnv(badPr, JSON.stringify({ headRefOid: docsPrSha })),
+        ghEnv(badPr, JSON.stringify({ headRefOid: docsPrSha, baseRefName: "main" })),
       );
       expect(invalidPr.code).toBe(1);
       expect(invalidPr.err).toContain("--pr takes a pull request number");
@@ -1172,7 +1177,7 @@ describe("gate check --unlock", () => {
     expect(ghErr.err).toContain("slug: gate-unlock-unresolved");
     expect(ghErr.err).toContain("gh could not read pull request #13");
 
-    for (const badPayload of ["not-json", "{}", JSON.stringify({ headRefOid: null }), JSON.stringify({ headRefOid: "abc123" })]) {
+    for (const badPayload of ["not-json", "{}", JSON.stringify({ headRefOid: null, baseRefName: "main" }), JSON.stringify({ headRefOid: "abc123", baseRefName: "main" })]) {
       const badJson = await runGate(
         ["check", "--issue", ISSUE, "--unlock", "merge", "--base", f.baseSha, "--pr", "13", "--doctrine", f.doctrineFile],
         {},
@@ -1190,7 +1195,7 @@ describe("gate check --unlock", () => {
       ["check", "--issue", ISSUE, "--unlock", "merge", "--base", f.baseSha, "--pr", "13", "--doctrine", f.doctrineFile],
       {},
       { cwd: f.repo },
-      ghEnv("13", JSON.stringify({ headRefOid: docsPrSha })),
+      ghEnv("13", JSON.stringify({ headRefOid: docsPrSha, baseRefName: "main" })),
     );
     expect(noOrigin.code).toBe(3);
     expect(noOrigin.err).toContain("slug: gate-unlock-unresolved");

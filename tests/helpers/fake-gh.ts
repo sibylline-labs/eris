@@ -1,6 +1,6 @@
 /**
  * A `gh` on PATH that answers one call, the open pull request listing `--unlock merge` reads, from a
- * TSV file (`<number> <head> <commit,...>` per line, `gh api --jq`'s own output shape). Any other call,
+ * TSV file (`<number> <head> <base> <commit,...>` per line, `gh api --jq`'s own output shape). Any other call,
  * and a listing whose file is absent, exits 4 as a `gh` with no login does.
  */
 
@@ -11,7 +11,7 @@ export interface FakeGh {
   /** PATH with the fake first. */
   readonly path: string;
   /** The rows the next listing prints; null makes it fail. */
-  list(rows: ReadonlyArray<readonly [number: number, head: string, commits: ReadonlyArray<string>]> | null): void;
+  list(rows: ReadonlyArray<readonly [number: number, head: string, commits: ReadonlyArray<string>, base?: string]> | null): void;
 }
 
 export function fakeGh(dir: string): FakeGh {
@@ -22,7 +22,7 @@ export function fakeGh(dir: string): FakeGh {
   chmodSync(join(bin, "gh"), 0o755);
   const list: FakeGh["list"] = (rows) => {
     if (rows === null) rmSync(file, { force: true });
-    else writeFileSync(file, rows.map(([n, head, commits]) => `${n}\t${head}\t${commits.join(",")}\n`).join(""));
+    else writeFileSync(file, rows.map(([n, head, commits, base = "main"]) => `${n}\t${head}\t${base}\t${commits.join(",")}\n`).join(""));
   };
   list([]);
   return { path: `${bin}:${process.env.PATH ?? ""}`, list };

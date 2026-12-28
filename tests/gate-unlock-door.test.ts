@@ -135,6 +135,7 @@ function shop(registry = REGISTRY(), change: (d: string) => void = (d) => write(
   git(d, "remote", "add", "origin", "git@github.com:acme/shop.git");
   git(d, "add", "-A");
   git(d, "commit", "-q", "-m", "base");
+  git(d, "update-ref", "refs/remotes/origin/main", "HEAD");
   git(d, "checkout", "-q", "-b", "feat");
   change(d);
   write(d, "review.md", REVIEW_DOC);
@@ -230,8 +231,10 @@ async function unlock(
     base?: string;
     headSha?: string;
     pr?: number;
-    /** The open pull requests GitHub lists, `[number, head, commits]`; null: `gh` has no login. Default: `pr` alone. */
-    openPrs?: ReadonlyArray<readonly [number, string, ReadonlyArray<string>]> | null;
+    /** The open pull requests GitHub lists, `[number, head, commits, base = main]`; null: `gh` has no login. Default: the judged one alone. */
+    openPrs?: ReadonlyArray<readonly [number, string, ReadonlyArray<string>, string?]> | null;
+    /** The host the listing must ask; the fake refuses any other. */
+    ghHost?: string;
     changeImpact?: (req: ChangeImpactRequest) => Promise<ChangeImpact | null>;
   } = {},
 ): Promise<{ rc: number; stdout: string; stderr: string }> {
@@ -246,19 +249,20 @@ async function unlock(
     env: baseGit.env,
     run: (argv, runOpts) => {
       if (argv[0] === "gh" && argv[1] === "api") {
-        const rows = opts.openPrs === undefined ? (opts.pr === undefined ? [] : [[opts.pr, headSha, [headSha]] as const]) : opts.openPrs;
-        if (rows === null || !argv.includes("owner=acme") || !argv.includes("name=shop")) {
+        const rows = opts.openPrs === undefined ? [[opts.pr ?? 1, headSha, [headSha]] as const] : opts.openPrs;
+        const asked = ["owner=acme", "name=shop", "--paginate", "--hostname", opts.ghHost ?? "github.com"].every((a) => argv.includes(a)) && argv.some((a) => a.includes("states:OPEN"));
+        if (rows === null || !asked) {
           return Promise.resolve({ kind: "exit" as const, code: 4, stdout: Buffer.alloc(0), stderr: Buffer.from("To get started with GitHub CLI, please run:  gh auth login") });
         }
-        const tsv = rows.map(([n, h, c]) => `${n}\t${h}\t${c.join(",")}\n`).join("");
+        const tsv = rows.map(([n, h, c, b = "main"]) => `${n}\t${h}\t${b}\t${c.join(",")}\n`).join("");
         return Promise.resolve({ kind: "ok" as const, code: 0, stdout: Buffer.from(tsv), stderr: Buffer.alloc(0) });
       }
       if (argv[0] === "gh") {
-        const expected = ["gh", "pr", "view", String(opts.pr), "-R", "acme/shop", "--json", "headRefOid"];
+        const expected = ["gh", "pr", "view", String(opts.pr), "-R", "acme/shop", "--json", "headRefOid,baseRefName"];
         if (JSON.stringify(argv) !== JSON.stringify(expected)) {
           return Promise.resolve({ kind: "exit" as const, code: 1, stdout: Buffer.alloc(0), stderr: Buffer.from(`unexpected gh argv: ${argv.join(" ")}`) });
         }
-        return Promise.resolve({ kind: "ok" as const, code: 0, stdout: Buffer.from(JSON.stringify({ headRefOid: headSha })), stderr: Buffer.alloc(0) });
+        return Promise.resolve({ kind: "ok" as const, code: 0, stdout: Buffer.from(JSON.stringify({ headRefOid: headSha, baseRefName: opts.openPrs?.find(([n]) => n === opts.pr)?.[3] ?? "main" })), stderr: Buffer.alloc(0) });
       }
       return baseGit.run(argv, runOpts);
     },
@@ -342,15 +346,32 @@ describe("checkUnlock merge: the diff carries another open pull request", () => 
     expect({ rc: moved.rc, row: moved.stdout.split("\n")[0] }).toEqual({ rc: 3, row: `@contains\t#9\t${late.slice(0, 12)}` });
   });
 
+  // admits: integration: merging the child branch into its open parent, or judging the child against its parent's branch while it targets main, flipped the hold to not-needed with no new sign-off.
+  it("still holds after the parent merges the child in, and when --base is not the branch the pull request targets", async () => {
+    const { d, parent, child, late } = stack();
+    git(d, "update-ref", "refs/remotes/origin/feat", parent);
+    const issue = [scoped("U1", child)];
+    const absorbed = await unlock(d, { issue, pr: 20, openPrs: [[9, late, [parent, child, late]], [20, child, [parent, child]]] });
+    expect({ rc: absorbed.rc, row: absorbed.stdout.split("\n")[0] }).toEqual({ rc: 3, row: `@contains\t#9\t${late.slice(0, 12)}` });
+    const narrowed = await unlock(d, { issue, pr: 20, base: parent, openPrs: [[9, parent, [parent]], [20, child, [parent, child]]] });
+    expect({ rc: narrowed.rc, named: narrowed.stderr.includes("#20 targets main, and --base is not on it") }).toEqual({ rc: 3, named: true });
+    write(d, "src/auth/login.ts", "export const a = 9;\n");
+    git(d, "commit", "-qam", "child crosses auth too");
+    const head = git(d, "rev-parse", "HEAD");
+    const noPr = await unlock(d, { issue: [scoped("U1", head)], base: parent, openPrs: [[9, parent, [parent]], [20, head, [parent, child, head]]] });
+    expect({ rc: noPr.rc, named: noPr.stderr.includes("#20 targets main, and --base is not on it") }).toEqual({ rc: 3, named: true });
+  });
+
   // admits: integration: an over-broad check blocks every legitimate stack: the parent under its children, the child judged on its parent's branch, a child whose parent merged, unrelated pull requests.
   it("leaves the parent of a stack, a child judged on its parent's branch, and unrelated pull requests alone", async () => {
     const { d, parent, child, late } = stack();
     const last = async (opts: Parameters<typeof unlock>[1]) => (await unlock(d, opts)).stdout.split("\n").at(-2);
     const issue = [scoped("U1", child)];
-    expect(await last({ issue, pr: 20, base: "feat", openPrs: [[9, late, [parent, late]], [20, child, [child]]] })).toBe("@unlock\tnot-needed\tmerge");
+    git(d, "update-ref", "refs/remotes/origin/feat", late);
+    expect(await last({ issue, pr: 20, base: "feat", openPrs: [[9, late, [parent, late]], [20, child, [child], "feat"]] })).toBe("@unlock\tnot-needed\tmerge");
     expect(await last({ issue, openPrs: [[20, child, [parent, child]], [31, "a".repeat(40), ["b".repeat(40)]]] })).toBe("@unlock\tnot-needed\tmerge");
     git(d, "checkout", "-q", "--detach", parent);
-    expect(await last({ issue: [scoped("U1", parent)], pr: 9, openPrs: [[9, parent, [parent]], [20, child, [parent, child]]] })).toBe("@unlock\tnot-needed\tmerge");
+    expect(await last({ issue: [scoped("U1", parent)], pr: 9, openPrs: [[9, parent, [parent]], [20, child, [child], "feat"]] })).toBe("@unlock\tnot-needed\tmerge");
   });
 
   // admits: boundary-io: a second open pull request at the same head lends its lenient issue to the first; without --pr nothing says which one is judged.
@@ -373,7 +394,13 @@ describe("checkUnlock merge: the diff carries another open pull request", () => 
     const partial = await unlock(d, { issue, pr: 20, openPrs: [] });
     expect({ rc: partial.rc, named: partial.stderr.includes("does not list #20") }).toEqual({ rc: 3, named: true });
     const garbled = await unlock(d, { issue, openPrs: [[9, "not-a-sha", []]] });
-    expect(garbled.rc).toBe(3);
+    expect({ rc: garbled.rc, named: garbled.stderr.includes("does not parse") }).toEqual({ rc: 3, named: true });
+    const foreign = await unlock(d, { issue, openPrs: [[31, "a".repeat(40), ["b".repeat(40)]]] });
+    expect({ rc: foreign.rc, named: foreign.stderr.includes("no open pull request at") }).toEqual({ rc: 3, named: true });
+    git(d, "remote", "set-url", "origin", "https://gitlab.example.com/acme/shop.git");
+    expect((await unlock(d, { issue })).rc).toBe(3);
+    expect((await unlock(d, { issue, ghHost: "gitlab.example.com" })).rc).toBe(0);
+    git(d, "remote", "set-url", "origin", "git@github.com:acme/shop.git");
     const signed = await unlock(d, { issue: [...issue, bound("door-signoff", head, ISSUE, { authorized: "Pat asked: ship it", evidence: [line("door: merge")] })], openPrs: null });
     expect({ rc: signed.rc, last: signed.stdout.split("\n").at(-2) }).toEqual({ rc: 0, last: "@unlock\thuman-signed\tmerge" });
   });

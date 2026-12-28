@@ -2159,7 +2159,7 @@ not met (`no-report`, `not-clean`; a review gate, one with `review` as a kebab s
 not list `merge` under `one_way_unlock`; it is not on the base registry yet; its ledger has no fresh
 passing `audit-surfaces` baseline, the change budget since it is spent, or no `unlocked-merge`
 announcement names this head; the surface is locked; another open pull request owns commits in the diff
-(an `@contains` row), or `gh` could not list the open pull requests
+(an `@contains` row), or which ones do is not known
 ([GATE.md](GATE.md#other-open-pull-requests-in-the-diff)); or the diff touches a governance file (the
 registry, a registered vocabulary or review skill) without committed `HEAD` being strictly tighter
 with no uncommitted governance edits (any `wider` row across every scope, zero `tighter` governance
@@ -2198,6 +2198,9 @@ head nor a clean two-parent merge onto `--base`. Run from the PR's worktree or c
 a door neither side of the change declares. A link nobody can check is never read as no link: fix
 the link, or run the build that reads the estate's doors
 ([GATE.md](GATE.md#doors-a-surface-links-entrypoints)). Exit 3.
+
+`--pr <N>` raises it when `gh` cannot read that pull request, when its head is not the one checked out, or when
+`--base` is not on the branch it targets: pass `--base origin/<branch>`, or fetch that branch. Exit 3.
 
 ### gate-linear-review-gh
 

@@ -1875,6 +1875,7 @@ describe("gate record --review-report, gate check, and gatePlugin({ reviews }) s
     const runUnlock = async (base: string, reviews = freshReviews()) => {
       const out: string[] = [];
       let err: GateFailure | undefined;
+      gh.list([[1, headSha, [headSha]]]);
       try {
         await checkUnlock({
           ep: ep.value,

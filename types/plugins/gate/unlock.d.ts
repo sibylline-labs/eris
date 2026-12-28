@@ -55,7 +55,7 @@
  * A merge that crosses any of these also reads which other open pull requests own commits in its range
  * (`readContained`): each prints `@contains`, and one, or a listing `gh` cannot give, keeps the merge
  * human-signed whatever its door, since this issue's receipts say nothing of that pull request's. A
- * checkout with no hosted origin has none to read.
+ * checkout with no hosted origin, and no repo named by the caller, has none to read.
  *
  * Anything short of that falls back to a human: the issue's latest `door-signoff` signs it when it
  * passes with a human `--authorized` grant (never `doctrine:`), is bound to the PR head as a bar gate

@@ -279,8 +279,8 @@ remediate PASS) exit 3; ok and pending exit 0.
                  --unlock, the frontend roots and a computed impact measure
   --pr           With a terminal gate (final-gates): also read the open
                  blocking asks bound to this pull request number. With
-                 --unlock: verify HEAD matches the PR head via gh (refusing
-                 otherwise), bind external PR-scoped review gates
+                 --unlock: verify HEAD matches the PR head via gh and --base
+                 is on the branch it targets (refusing otherwise), bind external PR-scoped review gates
                  (linear-review) to this PR (required when linear-review sits
                  in the bar), and name the PR in a linear-review dispatch row
   --asks         Read the asks whatever the gates, and print the result as one

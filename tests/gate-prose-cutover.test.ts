@@ -398,6 +398,7 @@ describe("check --unlock merge after the cutover", () => {
     git(d, "remote", "add", "origin", "git@github.com:acme/shop.git");
     git(d, "add", "-A");
     git(d, "commit", "-q", "-m", "base");
+    git(d, "update-ref", "refs/remotes/origin/main", "HEAD");
     git(d, "checkout", "-q", "-b", "feat");
     write(d, "src/auth/login.ts", "export const a = 2;\n");
     git(d, "add", "-A");
@@ -420,6 +421,7 @@ describe("check --unlock merge after the cutover", () => {
     const unlock = async () => {
       let stdout = "";
       try {
+        gh.list([[1, head, [head]]]);
         await checkUnlock({
           ep: ep.value,
           issue: ISSUE,
@@ -553,6 +555,7 @@ describe("check --unlock merge after the cutover", () => {
     git(d, "remote", "add", "origin", "git@github.com:acme/shop.git");
     git(d, "add", "-A");
     git(d, "commit", "-q", "-m", "base");
+    git(d, "update-ref", "refs/remotes/origin/main", "HEAD");
     git(d, "checkout", "-q", "-b", "feat");
     write(d, "src/auth/login.ts", "export const a = 2;\n");
     git(d, "add", "-A");
@@ -573,6 +576,7 @@ describe("check --unlock merge after the cutover", () => {
     const runUnlock = async () => {
       let stdout = "";
       try {
+        gh.list([[1, head, [head]]]);
         const decision = await checkUnlock({
           ep: ep.value,
           issue: ISSUE,
@@ -816,6 +820,7 @@ describe("check --unlock merge after the cutover", () => {
     git(d, "remote", "add", "origin", "git@github.com:acme/shop.git");
     git(d, "add", "-A");
     git(d, "commit", "-q", "-m", "base");
+    git(d, "update-ref", "refs/remotes/origin/main", "HEAD");
     git(d, "checkout", "-q", "-b", "feat");
     write(d, "src/auth/login.ts", "export const a = 2;\n");
     git(d, "add", "-A");
@@ -838,6 +843,7 @@ describe("check --unlock merge after the cutover", () => {
     const runUnlock = async () => {
       let stdout = "";
       try {
+        gh.list([[1, c3, [c3]]]);
         await checkUnlock({
           ep: epRes.value,
           issue: ISSUE,
