@@ -105,7 +105,7 @@ import {
   retryRateLimited,
   vocabularyClasses,
 } from "eris/gates-contract";
-import { checkedOutBranch, FINAL_GATES, rebuildDiff, recordedCommits, resolveArtifact, resolveTargetHead, targetRoot } from "./artifact";
+import { branchesAt, checkedOutBranch, FINAL_GATES, rebuildDiff, recordedCommits, resolveArtifact, resolveTargetHead, targetRoot } from "./artifact";
 import { defaultTip } from "./contained";
 import { type BurdenRubric, burdenOf, type EvidenceKind, owedBy, owedWarning, unmet } from "./burden";
 import { assertValidListing, precondition, stop, unwrap } from "./failure";
@@ -818,46 +818,52 @@ async function sliceGap(input: Pick<CheckInput, "g" | "cwd" | "head">, r: GateRe
   if (main !== null && (await isAncestor(g, top, head, main))) return { kind: "same" };
   const base = input.head?.base === undefined ? null : await revParse(g, input.head.base, top);
   const bases = [main, base].filter((b): b is string => b !== null);
+  const shallow = await run(g, top, ["rev-parse", "--is-shallow-repository"]);
+  // Only a complete clone can say a commit is not in the head's history.
+  const complete = ok(shallow) && shallow.stdout.toString("utf8").trim() === "false";
   let unchecked: string | undefined;
-  for (const { repo, commit, branch } of named) {
-    const at = `recorded at ${commit.slice(0, 12)}${branch !== undefined ? ` on ${branch}` : ""}`;
+  for (const { repo, commit, branches } of named) {
+    const at = `recorded at ${commit.slice(0, 12)}${branches.length > 0 ? ` on ${branches.join(", pushed as ")}` : ""}`;
     if (repo.toLowerCase() !== slug.toLowerCase()) {
       if (explicit !== undefined) return { kind: "other", why: `${at} in ${repo}, not ${slug}` };
       unchecked = `it was recorded in ${repo}, and this is a checkout of ${slug}`;
       continue;
     }
     if (commit.toLowerCase() === head) continue;
-    const onBranch = branch === undefined ? "unknown" : await isCheckedBranch(input, top, head, branch);
+    const onBranch = branches.length === 0 ? "unknown" : await isCheckedBranch(input, top, head, branches);
     if (onBranch === "no") return { kind: "other", why: `${at}, which is not the branch checked here` };
-    if ((await revParse(g, commit, top)) === null) {
-      if (onBranch === "unknown") return { kind: "other", why: `${at}, a commit this checkout does not hold: fetch its full history if it is this branch's` };
-      unchecked = `${at}, a commit this checkout does not hold; fetch its full history to check it`;
+    if (!(await isAncestor(g, top, commit, head))) {
+      if (complete || onBranch === "unknown") return { kind: "other", why: `${at}, which is not in the history of ${head.slice(0, 12)}${complete ? "" : " as far as this shallow clone holds it"}` };
+      unchecked = `${at}, and this shallow clone does not hold enough history to place it; fetch the full history`;
       continue;
     }
-    if (!(await isAncestor(g, top, commit, head))) return { kind: "other", why: `${at}, which is not in the history of ${head.slice(0, 12)}` };
     for (const b of bases) if (await isAncestor(g, top, commit, b)) return { kind: "other", why: `${at}, which is already on the base` };
-    if (onBranch === "unknown") unchecked = branch === undefined ? `${at}, on a branch it does not name` : `${at}, and no branch here is known to be the one checked`;
+    if (onBranch === "unknown") unchecked = branches.length === 0 ? `${at}, on a branch it does not name` : `${at}, and no branch here is known to be the one checked`;
+    else if (bases.length === 0) unchecked = `${at}, and origin's default branch is not known here; pass --base`;
   }
   return unchecked !== undefined ? { kind: "unchecked", why: unchecked } : { kind: "same" };
 }
 
 /**
- * Whether `branch` is the one being checked: the event's (`head.branch`), else the checked-out one, else,
- * for a detached or explicit head, any branch whose tip it is. `unknown` when none is, or when `branch` is
- * only what the checked-out one tracks and it was never pushed under its own name: a renamed checkout of
- * that branch and a new branch cut from it look the same.
+ * Whether the branch being checked goes by one of `branches`: it is the event's (`head.branch`), else the
+ * checked-out one, else, for a detached or explicit head, any branch whose tip it is. `unknown` when nothing
+ * says: no branch is at the head, one of `branches` only holds it further back, or one is what the
+ * checked-out branch tracks and `origin` has none of its own name, since a renamed checkout of that branch
+ * and a new branch cut from it look the same.
  */
-async function isCheckedBranch(input: Pick<CheckInput, "g" | "head">, top: string, head: string, branch: string): Promise<"yes" | "no" | "unknown"> {
+async function isCheckedBranch(input: Pick<CheckInput, "g" | "head">, top: string, head: string, branches: ReadonlyArray<string>): Promise<"yes" | "no" | "unknown"> {
   const { g } = input;
-  if (input.head?.branch !== undefined) return input.head.branch === branch ? "yes" : "no";
+  if (input.head?.branch !== undefined) return branches.includes(input.head.branch) ? "yes" : "no";
   const { local, upstream } = await checkedOutBranch(g, top);
   if (local !== undefined && (await revParse(g, "HEAD", top)) === head) {
-    if (local === branch) return "yes";
-    return upstream === branch && (await revParse(g, `refs/remotes/origin/${local}`, top)) === null ? "unknown" : "no";
+    if (branches.includes(local)) return "yes";
+    return upstream !== undefined && branches.includes(upstream) && (await revParse(g, `refs/remotes/origin/${local}`, top)) === null ? "unknown" : "no";
   }
-  const refs = await run(g, top, ["for-each-ref", `--points-at=${head}`, "--format=%(refname)", "refs/heads", "refs/remotes/origin"]);
-  const names = ok(refs) ? refs.stdout.toString("utf8").split("\n").map((x) => x.replace(/^refs\/(?:heads|remotes\/origin)\//, "")).filter((x) => x !== "" && x !== "HEAD") : [];
-  return names.length === 0 ? "unknown" : names.includes(branch) ? "yes" : "no";
+  const names = await branchesAt(g, top, head);
+  if (names.some((n) => branches.includes(n))) return "yes";
+  if (names.length === 0) return "unknown";
+  for (const b of branches) for (const ref of [`refs/heads/${b}`, `refs/remotes/origin/${b}`]) if (await isAncestor(g, top, head, ref)) return "unknown";
+  return "no";
 }
 
 /** The issue's listing, re-read on `delays` until it holds every `expect` id, or `gate-receipt-unseen`. */

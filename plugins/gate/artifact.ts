@@ -178,8 +178,8 @@ export async function rebuildDiff(g: Git, cwd: string, evidence: ReadonlyArray<s
 /** The gate a slice's last proof is recorded under. */
 export const FINAL_GATES = "final-gates";
 
-/** The evidence item that says which commit, on which branch, a `final-gates` receipt over a file was recorded at. */
-const RECORDED_AT_LINE = /^recorded-at: repo=(\S+) head=([0-9a-f]{40})(?: branch=(\S+))?$/;
+/** The evidence item that says where a `final-gates` receipt was recorded: a branch pushed under another name carries both. */
+const RECORDED_AT_LINE = /^recorded-at: repo=(\S+) head=([0-9a-f]{40})(?: branch=(\S+))?(?: pushed=(\S+))?$/;
 
 /** The branch checked out in `top`, and the `origin` branch it tracks; undefined where it has none. */
 export async function checkedOutBranch(g: Git, top: string): Promise<{ readonly local?: string | undefined; readonly upstream?: string | undefined }> {
@@ -193,42 +193,59 @@ export async function checkedOutBranch(g: Git, top: string): Promise<{ readonly 
   return { local, upstream: await name(["rev-parse", "--symbolic-full-name", "@{upstream}"], "refs/remotes/origin/") };
 }
 
+/** The names of the branches, local or on `origin`, whose tip is `head`; `where` narrows them. */
+export async function branchesAt(g: Git, top: string, head: string, where: readonly string[] = ["refs/heads", "refs/remotes/origin"]): Promise<ReadonlyArray<string>> {
+  const refs = await run(g, top, ["for-each-ref", `--points-at=${head}`, "--format=%(refname)", ...where]);
+  if (!ok(refs)) return [];
+  const names = refs.stdout.toString("utf8").split("\n").map((x) => x.replace(/^refs\/(?:heads|remotes\/origin)\//, ""));
+  return [...new Set(names.filter((x) => x !== "" && x !== "HEAD"))];
+}
+
 /**
- * record's `recorded-at:` evidence for a `file` artifact: `cwd`'s repo, HEAD and branch; null outside a
- * checkout with a hosted `origin`. A branch pushed under another name is recorded by that name, which is
- * the pull request's.
+ * record's `recorded-at:` evidence: `cwd`'s repo, HEAD and branch; null outside a checkout with a hosted
+ * `origin`. `branch` is the checked-out one, or for a detached HEAD the only branch at it. When `origin` has
+ * none of that name, `pushed` is the one on `origin` at HEAD (the tracked one, else the only one): the pull
+ * request's name. A tracked branch that is behind HEAD is not named: this one may be stacked on it.
  */
 export async function recordedAtEvidence(g: Git, cwd: string): Promise<string | null> {
   const root = await repoRoot(g, cwd);
   const slug = root === null ? null : await originSlug(g, root);
   const head = root === null ? null : await revParse(g, "HEAD", root);
   if (root === null || slug === null || head === null) return null;
+  const only = (names: ReadonlyArray<string>) => (names.length === 1 ? names[0] : undefined);
   const { local, upstream } = await checkedOutBranch(g, root);
-  const pushed = upstream !== undefined && (await revParse(g, `refs/remotes/origin/${upstream}`, root)) === head;
-  const branch = pushed ? upstream : local;
-  return `recorded-at: repo=${slug} head=${head}${branch !== undefined ? ` branch=${branch}` : ""}`;
+  const branch = local ?? only(await branchesAt(g, root, head));
+  const ownName = branch === undefined || (await revParse(g, `refs/remotes/origin/${branch}`, root)) !== null;
+  const atOrigin = ownName ? [] : await branchesAt(g, root, head, ["refs/remotes/origin"]);
+  const pushed = upstream !== undefined && atOrigin.includes(upstream) ? upstream : only(atOrigin);
+  return `recorded-at: repo=${slug} head=${head}${branch !== undefined ? ` branch=${branch}` : ""}${pushed !== undefined ? ` pushed=${pushed}` : ""}`;
 }
 
-/** Where a receipt says it was recorded. */
+/** Where a receipt says it was recorded; `branches` is every name its branch goes by, none when it names none. */
 export interface RecordedAt {
   readonly repo: string;
   readonly commit: string;
-  readonly branch?: string | undefined;
+  readonly branches: ReadonlyArray<string>;
 }
 
-/** Every commit a receipt names: its `git` artifact's, and its `recorded-at:` and `diff-rebuild:` evidence. A line quoted inside other text is not one. */
+/**
+ * Every place a receipt names: its `recorded-at:` evidence, else its `git` artifact's commit and ref and its
+ * `diff-rebuild:` line. A line quoted inside other text is not one.
+ */
 export function recordedCommits(r: GateReceipt): ReadonlyArray<RecordedAt> {
-  const a = r.artifact;
-  const own: RecordedAt[] = a._tag === "git" && a.commit !== undefined ? [{ repo: a.repo, commit: a.commit, branch: /^[0-9a-f]{40}$/i.test(a.ref) ? undefined : a.ref }] : [];
-  const named = r.evidence.flatMap((e): RecordedAt[] => {
-    if (e.kind !== "text") return [];
-    const at = RECORDED_AT_LINE.exec(e.content);
-    if (at !== null) return [{ repo: at[1]!, commit: at[2]!, branch: at[3] }];
-    const rebuilt = REBUILD_LINE.exec(e.content);
-    return rebuilt !== null ? [{ repo: rebuilt[1]!, commit: rebuilt[3]! }] : [];
+  const texts = r.evidence.flatMap((e) => (e.kind === "text" ? [e.content] : []));
+  const at = texts.flatMap((t): RecordedAt[] => {
+    const m = RECORDED_AT_LINE.exec(t);
+    return m === null ? [] : [{ repo: m[1]!, commit: m[2]!, branches: [m[3], m[4]].filter((b): b is string => b !== undefined) }];
   });
-  // A too-large diff carries both lines: the one that names the branch answers for the commit.
-  return [...own, ...named].filter((x, _, all) => x.branch !== undefined || !all.some((y) => y.branch !== undefined && y.commit === x.commit));
+  if (at.length > 0) return at;
+  const a = r.artifact;
+  const own: RecordedAt[] = a._tag === "git" && a.commit !== undefined ? [{ repo: a.repo, commit: a.commit, branches: /^[0-9a-f]{40}$/i.test(a.ref) ? [] : [a.ref] }] : [];
+  const rebuilt = texts.flatMap((t): RecordedAt[] => {
+    const m = REBUILD_LINE.exec(t);
+    return m === null ? [] : [{ repo: m[1]!, commit: m[3]!, branches: [] }];
+  });
+  return [...own, ...rebuilt];
 }
 
 export type Resolved = { readonly kind: "bytes"; readonly bytes: Uint8Array } | { readonly kind: "unresolved"; readonly why: string };

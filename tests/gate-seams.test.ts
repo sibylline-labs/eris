@@ -659,8 +659,9 @@ describe("GateDefaults seams", () => {
       expect(r.code).toBe(0);
     };
     /** The final-gates row, the exit, and whether a WARN says the branch went unchecked. */
-    const check = async (...extra: string[]) => {
-      const r = await runGate(["check", "--issue", ISSUE, "--profile", "ship", "--profiles", join(sandbox, "ship.yaml"), ...extra], {}, { cwd: repo });
+    const check = (...extra: string[]) => checkIn(repo, ...extra);
+    const checkIn = async (cwd: string, ...extra: string[]) => {
+      const r = await runGate(["check", "--issue", ISSUE, "--profile", "ship", "--profiles", join(sandbox, "ship.yaml"), ...extra], {}, { cwd });
       return [r.out.split("\n")[0]!.split("\t")[1], r.code, ...(r.err.includes("which branch it was recorded for is not checked") ? ["warned"] : [])].join(" ");
     };
     const squash = (branch: string) => {
@@ -707,6 +708,19 @@ describe("GateDefaults seams", () => {
       expect(await check("--base", "origin/main")).toBe("other-branch 3");
       await record();
       expect(await check()).toBe("pass 0");
+      // Recorded before its first push, a child that tracks its parent is not the parent's, even once merged into it.
+      git(repo, ["update-ref", "refs/remotes/origin/one", first]);
+      git(repo, ["checkout", "-q", "-b", "three", "refs/remotes/origin/one"]);
+      git(repo, ["config", "branch.three.remote", "origin"]);
+      git(repo, ["config", "branch.three.merge", "refs/heads/one"]);
+      git(repo, ["config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"]);
+      commit("three.txt");
+      await record();
+      git(repo, ["checkout", "-q", "--no-track", "-b", "one", first]);
+      git(repo, ["merge", "-q", "--no-ff", "--no-edit", "three"]);
+      expect(await check()).toBe("other-branch 3");
+      git(repo, ["checkout", "-q", "two"]);
+      await record();
       // Another repo's receipt answers for no head in this one.
       git(repo, ["remote", "set-url", "origin", "https://github.com/acme/gadgets.git"]);
       expect(await check()).toBe("pass 0 warned");
@@ -732,10 +746,64 @@ describe("GateDefaults seams", () => {
       git(repo, ["config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"]);
       commit("unpushed.txt");
       expect(await check()).toBe("pass 0 warned");
+      // Recorded once pushed, it goes by the pull request's name too, which is all another checkout has.
+      push("one");
+      await record();
+      const recorded = git(repo, ["rev-parse", "HEAD"]);
+      git(repo, ["checkout", "-q", "--no-track", "-B", "one", "wt"]);
+      commit("after.txt");
+      expect(await check()).toBe("pass 0");
+      git(repo, ["checkout", "-q", "wt"]);
       push("wt");
-      expect(await check()).toBe("other-branch 3");
+      await record();
+      expect(JSON.stringify(store[ISSUE]!.at(-1)!.payload.evidence)).toContain(`head=${recorded} branch=wt"`);
+      // Detached mid-branch with another ref on the commit: nothing says it is another branch's.
+      git(repo, ["checkout", "-q", "one"]);
+      await record();
+      commit("tip.txt");
+      git(repo, ["update-ref", "refs/remotes/origin/staging", "HEAD~1"]);
+      git(repo, ["checkout", "-q", "--detach", "HEAD~1"]);
+      expect(await check("--head-sha", git(repo, ["rev-parse", "HEAD"]))).toBe("pass 0");
+      git(repo, ["checkout", "-q", "one"]);
       squash("one");
       expect(await check()).toBe("pass 0");
+    });
+
+    // admits: boundary-io: a commit no ref reaches is absent from CI's clone, so "not here" read as "cannot tell" passed a rebased or reused branch there; only a shallow clone cannot tell. Observed in real clones.
+    it("tells a commit missing from a complete clone from one a shallow clone cut off", async () => {
+      const clone = (name: string, ...args: string[]) => {
+        const dir = join(sandbox, `${name}-${n}`);
+        git(sandbox, ["clone", "-q", "--branch", "one", ...args, `file://${repo}`, dir]);
+        git(dir, ["remote", "set-url", "origin", "https://github.com/acme/widgets.git"]);
+        return dir;
+      };
+      commit("later.txt");
+      expect(await checkIn(clone("shallow", "--depth", "1"))).toBe("pass 0 warned");
+      git(repo, ["checkout", "-q", "-B", "one", "main"]);
+      commit("rebased.txt");
+      git(repo, ["update-ref", "-d", "refs/remotes/origin/one"]);
+      git(repo, ["symbolic-ref", "HEAD", "refs/heads/main"]);
+      expect(await checkIn(clone("full"))).toBe("other-branch 3");
+    });
+
+    // admits: integration: --base is what tells a release branch's merged work from the branch's own, and with no default branch known an unheld name must not pass in silence.
+    it("holds the commit to --base too, and warns when no base is known", async () => {
+      commit("later.txt");
+      git(repo, ["update-ref", "refs/heads/release", "HEAD~1"]);
+      expect(await check()).toBe("pass 0");
+      expect(await check("--base", "release")).toBe("other-branch 3");
+      git(repo, ["update-ref", "-d", "refs/remotes/origin/main"]);
+      expect(await check()).toBe("pass 0 warned");
+    });
+
+    // admits: integration: a receipt recorded on a detached HEAD held no branch and said nothing, so the next slice passed on it; seen on record's stderr.
+    it("names the branch at a detached HEAD, and warns when there is none", async () => {
+      git(repo, ["update-ref", "-d", "refs/remotes/origin/one"]);
+      git(repo, ["checkout", "-q", "--detach"]);
+      const args = ["record", "final-gates", "--issue", ISSUE, "--verdict", "PASS", "--artifact", join(repo, ".git", "eris", "final-gates.diff"), "--impact", "U0"];
+      expect((await runGate(args, {}, { cwd: repo })).err).not.toContain("names no branch");
+      commit("nowhere.txt");
+      expect((await runGate(args, {}, { cwd: repo })).err).toContain("names no branch");
     });
 
     // admits: integration: a branch name used again, or an older receipt that names no branch, must still be held to the commit: one already merged, or in no history here, is another change's.

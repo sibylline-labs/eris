@@ -43,19 +43,25 @@ export declare function checkedOutBranch(g: Git, top: string): Promise<{
     readonly local?: string | undefined;
     readonly upstream?: string | undefined;
 }>;
+/** The names of the branches, local or on `origin`, whose tip is `head`; `where` narrows them. */
+export declare function branchesAt(g: Git, top: string, head: string, where?: readonly string[]): Promise<ReadonlyArray<string>>;
 /**
- * record's `recorded-at:` evidence for a `file` artifact: `cwd`'s repo, HEAD and branch; null outside a
- * checkout with a hosted `origin`. A branch pushed under another name is recorded by that name, which is
- * the pull request's.
+ * record's `recorded-at:` evidence: `cwd`'s repo, HEAD and branch; null outside a checkout with a hosted
+ * `origin`. `branch` is the checked-out one, or for a detached HEAD the only branch at it. When `origin` has
+ * none of that name, `pushed` is the one on `origin` at HEAD (the tracked one, else the only one): the pull
+ * request's name. A tracked branch that is behind HEAD is not named: this one may be stacked on it.
  */
 export declare function recordedAtEvidence(g: Git, cwd: string): Promise<string | null>;
-/** Where a receipt says it was recorded. */
+/** Where a receipt says it was recorded; `branches` is every name its branch goes by, none when it names none. */
 export interface RecordedAt {
     readonly repo: string;
     readonly commit: string;
-    readonly branch?: string | undefined;
+    readonly branches: ReadonlyArray<string>;
 }
-/** Every commit a receipt names: its `git` artifact's, and its `recorded-at:` and `diff-rebuild:` evidence. A line quoted inside other text is not one. */
+/**
+ * Every place a receipt names: its `recorded-at:` evidence, else its `git` artifact's commit and ref and its
+ * `diff-rebuild:` line. A line quoted inside other text is not one.
+ */
 export declare function recordedCommits(r: GateReceipt): ReadonlyArray<RecordedAt>;
 export type Resolved = {
     readonly kind: "bytes";

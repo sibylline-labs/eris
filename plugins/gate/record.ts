@@ -688,8 +688,8 @@ export async function recordGate(run: WriteRun, input: RecordInput): Promise<Rec
   // A diff too large to carry, or one the secret scan withheld, is bound to git instead: check re-derives it from the recorded base and head (the line names a repo and two shas, no diff bytes).
   const rebuild = (copied === "too-large" || copied === "secret") && located._tag === "file" ? await timedStep(run, "the diff rebuild evidence", () => rebuildEvidence(run.g, run.cwd, input.artifact, artifactSha)) : null;
   if (rebuild !== null) evidence.push({ kind: "text", content: rebuild, sha256: sha256Hex(rebuild) });
-  // A file names no commit, so check could not tell which branch the final gates ran on (check.ts `sliceGap`).
-  const recordedAt = input.gate === FINAL_GATES && located._tag === "file" ? await recordedAtEvidence(run.g, run.cwd) : null;
+  // Which branch the final gates ran on, for check to hold the receipt to (check.ts `sliceGap`): a file artifact names none.
+  const recordedAt = input.gate === FINAL_GATES ? await recordedAtEvidence(run.g, run.cwd) : null;
   if (recordedAt !== null) evidence.push({ kind: "text", content: recordedAt, sha256: sha256Hex(recordedAt) });
   const [firstRubric, ...moreRubrics] = input.rubrics ?? [];
   const receipt: GateReceiptV2 = {

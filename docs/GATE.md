@@ -47,9 +47,10 @@ file, and appends one `gate-receipt@v2` record. stdout is the new comment's id, 
   secret scan matches; a `WARN` names why. A `final-gates.diff` too large to carry, or withheld by the
   secret scan, is bound to git instead: the receipt carries a `diff-rebuild: repo=… base=… head=…`
   evidence line (no diff bytes) and `check` re-derives the diff from it.
-- A `final-gates` receipt over a file also carries `recorded-at: repo=… head=… branch=…`: the checkout's HEAD
-  and branch when it was recorded (the name it is pushed under, when that differs). A file names neither, and
-  `check` needs both to tell [which branch](#one-issue-several-pull-requests) the final gates ran on.
+- A `final-gates` receipt also carries `recorded-at: repo=… head=… branch=… pushed=…`: the checkout's HEAD and
+  branch, and, when `origin` has no branch of that name, the one there at the same commit: the name it is pushed as. `check` needs them to tell
+  [which branch](#one-issue-several-pull-requests) the final gates ran on. Recorded on a detached HEAD that no
+  one branch is at, it names none, and a `WARN` says so.
 - Evidence: `--evidence <text>` (repeatable), `--log`, `--test-run`, `--e2e` (text files up to 16 KiB,
   carried inline with their sha256), `--review-report <file>` (a `review-report@1` file: YAML
   frontmatter with no `verdict` key plus prose body, strictly validated before anything is sent,
@@ -230,7 +231,7 @@ rebuild `--expect` from the fourth column of non-`@`, non-`burden` rows without 
 `final-gates` that would let the next slice read green on the last slice's proof, so a passing receipt must
 also be the checked branch's own. Otherwise the row reads `other-branch` and fails.
 
-- **The branch** the receipt names (`recorded-at:`, or its committed artifact's) must be the one checked: the
+- **The branch** the receipt names (`recorded-at:`, else its committed artifact's) must be the one checked: the
   event's head ref under `gate ci`, else the checked-out branch, else, for a detached or `--head-sha` head, a
   branch whose tip it is.
 - **Each commit** it names must be in the head's history and not already on the base (`--base`, or origin's
@@ -238,15 +239,20 @@ also be the checked branch's own. Otherwise the row reads `other-branch` and fai
 - Commits added after the receipt do not change the answer, and neither does the merge: a head on the default
   branch is no slice, so `check` on `main` reads as it always did.
 
-Record `final-gates` again after a rebase, after renaming the branch, or when the first receipt was recorded
-before the work was committed. Only the latest receipt is read, so while two slices are open, recording one
+Record `final-gates` again after a rebase, after renaming the branch, after first pushing it under another
+name, or when the first receipt was recorded before the work was committed. Only the latest receipt is read, so while two slices are open, recording one
 makes the other read `other-branch` until its own is recorded again. A SKIPPED `final-gates` is not held to a
 branch: it covers the issue.
 
-The row passes with a `WARN` when the question cannot be answered: the receipt names no commit or no branch
-(recorded before receipts carried `recorded-at:`), no branch here is known to be the one checked (a merge
-checkout), the commit is missing from a shallow clone, the receipt names another repo and no `--head-sha` was
-given, or the check does not run in a checkout with a hosted `origin`.
+The row passes with a `WARN` when the question cannot be answered here:
+
+- the receipt names no commit or no branch (recorded before receipts carried `recorded-at:`, or detached);
+- no branch is known to be the one checked: a merge checkout, or a branch cut from the recorded one (`git
+  checkout -b two origin/one`) and not pushed yet, which looks like a renamed checkout of it;
+- the clone is shallow and does not reach the commit (a complete clone that lacks it fails the row);
+- origin's default branch is not known and there is no `--base`;
+- the receipt names another repo and there is no `--head-sha`, or the check runs outside a checkout with a
+  hosted `origin`.
 
 ### Evidence shapes
 
