@@ -47,6 +47,12 @@ file, and appends one `gate-receipt@v2` record. stdout is the new comment's id, 
   secret scan matches; a `WARN` names why. A `final-gates.diff` too large to carry, or withheld by the
   secret scan, is bound to git instead: the receipt carries a `diff-rebuild: repo=… base=… head=…`
   evidence line (no diff bytes) and `check` re-derives the diff from it.
+- A `final-gates` receipt also carries `recorded-at: repo=… head=… branch=… pushed=…`: the HEAD and branch of
+  the checkout that holds a committed artifact, else of the one `record` runs in. `pushed` is the name the
+  branch has on `origin` at that commit, when it differs. `check` needs them to tell
+  [which branch](#one-issue-several-pull-requests) the final gates ran on. A `WARN` says when the receipt names
+  no branch (a detached HEAD), or cannot name the pull request's (it tracks another branch and is not pushed,
+  or tracks none and `origin` has several there).
 - Evidence: `--evidence <text>` (repeatable), `--log`, `--test-run`, `--e2e` (text files up to 16 KiB,
   carried inline with their sha256), `--review-report <file>` (a `review-report@1` file: YAML
   frontmatter with no `verdict` key plus prose body, strictly validated before anything is sent,
@@ -216,9 +222,47 @@ rebuild `--expect` from the fourth column of non-`@`, non-`burden` rows without 
 | `review-stale` | a review report's skill or vocabulary moved on `main` (or could not be verified) and the receipt carries neither a matching direct-root v3 `door:signoff` stamp (`door=review-stale:<gate>`) nor (when Mandate is inactive and pre-cutover) a human grant; a vocabulary edit on `HEAD` that is strictly monotone-tighter than `main` is judged against `HEAD` | no |
 | `unresolved` | the artifact's repo has no checkout here, in `~/.eris/clones.json` or the harness clone and no stored copy verifies, or a review report's target head/diff cannot be resolved from a local checkout or explicit `--head-sha` / `--diff-sha256` | no |
 | `drift` | the artifact or review-report target changed after it passed | no |
+| `other-branch` | a `final-gates` receipt passes, but it was recorded on another branch, or at a commit that is not the checked branch's own ([Slices](#one-issue-several-pull-requests)) | no |
 | `unauthorized-skip` | SKIPPED with no grant, a v3 `SKIPPED` whose `mandate.scope` does not match `gate:skip` for `(gate, issue)`, or an unstamped one created at or after the org's [prose cutover](#cutover-off-prose-skip-authority) | no |
 | `doctrine-stale` | a doctrine or `repo:no-eris-yaml` skip the posture or repo no longer bears out | no |
 | `forbidden` | a profile's forbidden gate that has a receipt | no |
+
+### One issue, several pull requests
+
+`check` reads a gate's latest receipt on the issue, whichever pull request it was recorded for. For
+`final-gates` that would let the next slice read green on the last slice's proof, so a passing receipt must
+also be the checked branch's own. Otherwise the row reads `other-branch` and fails.
+
+- **The branch** the receipt names (`recorded-at:`, else its committed artifact's) must be the one checked: the
+  event's head ref under `gate ci`, else the checked-out branch, else, for a detached or `--head-sha` head, a
+  branch whose tip it is. A branch pushed under another name goes by both.
+- **Each commit** it names must be in the head's history and not already on the base (`--base`, or origin's
+  default branch), so a branch name used again does not pass on work that is already merged. A squash merge
+  hides that: keep the branch, merge the default branch back into it, and its next pull request still passes on
+  the last one's receipt. Start the next slice on a new branch, locally too: a local
+  name used again answers for its last receipt until it tracks, and is pushed to, the new branch.
+- Commits added after the receipt do not change the answer, and neither does the merge: a head on the default
+  branch is no slice, so `check` on `main` reads as it always did.
+
+Record `final-gates` again after a rebase or a rename, or when the receipt was recorded before the work was
+committed. Where the local branch and the pull request's have different names, push before recording. Record in a
+checkout of the pull request's own repo: with `--head-sha`, and under `gate ci`, a receipt from a fork, from the
+repo's old name, or over an artifact committed in another repo reads `other-branch`.
+
+Only the latest receipt is read, so while two slices are open, recording one makes the other read `other-branch`
+until its own is recorded again. A SKIPPED `final-gates` is not held to a branch: it covers the issue. `--pr`
+picks no branch here: from a checkout of the default branch, name the pull request's head with `--head-sha`.
+
+The row passes with a `WARN` when the question cannot be answered here:
+
+- the receipt names no commit or no branch (recorded before receipts carried `recorded-at:`, or detached);
+- no branch is known to be the one checked: a merge checkout, or a branch cut from the recorded one (`git
+  checkout -b two origin/one`) and not pushed yet, which looks like a renamed checkout of it;
+- the clone is shallow, so it may not show the commit or whether it is merged (a complete clone that lacks the
+  commit fails the row);
+- origin's default branch is not known and there is no `--base`;
+- the receipt names another repo and there is no `--head-sha`, `--repo` names one with no checkout here, or the
+  check runs outside a checkout with a hosted `origin`.
 
 ### Evidence shapes
 
@@ -428,10 +472,37 @@ human, against `.claude/surfaces.yml` at the merge-base of `--base` (default `or
   governed surface locks and budget slots after writes before returning `unlocked`.
 - `--pr <N>` resolves PR `#<N>`'s head commit through `gh` against the checkout's `origin` remote and
   refuses (`gate-unlock-unresolved`, exit 3) if `gh` fails, `--head-sha` disagrees, or `HEAD` is
-  neither the PR head nor the clean two-parent merge of `--base` and the PR head — so running from an
+  neither the PR head nor the clean two-parent merge of `--base` and the PR head, or, on a
+  merge, if `--base` does not leave the branch the PR targets where the PR head does — so running from an
   unrelated branch never answers `@unlock not-needed`. It is required when an external PR-scoped review
   gate (`linear-review`) sits in the bar so PR-number binding is verified, and it names the pull request
   in a `linear-review` dispatch row (`<N>` when absent).
+
+#### Other open pull requests in the diff
+
+An issue's receipts speak for its own pull request. A stacked one judged against `main` also carries its
+parent's commits, so on `--unlock merge`, once anything is crossed or `--base` is off origin's default branch, check lists the open pull requests with
+`gh` and prints one `@contains\t#<n>\t<head>` row per other one that owns a commit in `<base>..<head>`. Any
+row keeps the merge human-signed, whatever this issue's door reads.
+
+- One shared commit is enough, so a parent that gained commits, or merged this branch in, still counts.
+- A child pointed at `main` before its parent merged shares the parent's commits too, so it holds the
+  parent as well. Give the child its parent's branch as base, then judge it with `--base origin/<that branch>`.
+- The judged pull request is `--pr`, else the only one at this head. When several are at this head and none is
+  named, all count.
+- What cannot be answered needs a human, never reading as "none": `gh` fails (no login, no network, a host it
+  is not signed in to), the listing does not name the judged pull request, or `--base` does not leave the
+  branch that pull request targets where this head does (pass `--base origin/<that branch>`). In CI, set `GH_TOKEN` to a token with `pull-requests: read`.
+- Pass `--pr` whenever there is one. Without it, a diff that crosses nothing from a base on the default branch
+  is answered without asking GitHub, with a `WARN`, so a pull request that targets another long-lived branch
+  (`release`) can carry commits this check never saw.
+- A human `door-signoff` at this head signs all of it, the carried commits included.
+
+It is read once, at the check: a pull request opened or given another base later is not seen until the next
+run, and re-running an old CI job replays the old event's base. Also not seen: a parent closed without merging, rebased after this branch left it, or given this branch as
+its base, and a shared commit past the first 100 GitHub lists for a pull request. A checkout with no hosted
+`origin`, when nothing else names the repo, has none to list. An open pull request from a fork counts like any
+other, so one that contains this head holds it until it is closed or a human signs.
 
 #### Doors a surface links (`entrypoints:`)
 
@@ -759,7 +830,10 @@ registry, vocabularies, registered review skills, and `eris.yaml`-declared ratch
 `@ci\t<leg>\t<pass|fail>`.
 
 The check needs the PR's base and head commits in the checkout (`fetch-depth: 0`); it accepts the
-merge commit a `pull_request` workflow checks out, judging the PR head that is its second parent.
+merge commit a `pull_request` workflow checks out, judging the PR head that is its second parent. The unlock
+leg also needs `gh` with `GH_TOKEN` set (`${{ github.token }}` with `pull-requests: read` is enough) to list the
+[other open pull requests in the diff](#other-open-pull-requests-in-the-diff); without it, a PR that crosses a
+surface, or whose base is not the default branch, needs a human sign-off.
 
 ### Ratchets
 

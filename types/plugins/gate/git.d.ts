@@ -39,6 +39,8 @@ export declare function repoRoot(g: Git, dir?: string): Promise<string | null>;
 export declare function revParse(g: Git, rev: string, dir?: string): Promise<string | null>;
 /** The best common ancestor of `a` and `b`, or null when they share none. */
 export declare function mergeBase(g: Git, dir: string, a: string, b: string): Promise<string | null>;
+/** Whether `ancestor` is `descendant` or in its history; no when either does not resolve. */
+export declare function isAncestor(g: Git, dir: string, ancestor: string, descendant: string): Promise<boolean>;
 /** Every path the working tree changes against `rev` (deletes, both sides of a rename, and submodule gitlink updates), or null when git failed. */
 export declare function changedPaths(g: Git, dir: string, rev: string): Promise<string[] | null>;
 /** Untracked, non-ignored paths relative to `dir` (the toplevel), or null when git failed. */

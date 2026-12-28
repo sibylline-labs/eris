@@ -97,6 +97,11 @@ export async function mergeBase(g: Git, dir: string, a: string, b: string): Prom
   return out === "" ? null : out;
 }
 
+/** Whether `ancestor` is `descendant` or in its history; no when either does not resolve. */
+export async function isAncestor(g: Git, dir: string, ancestor: string, descendant: string): Promise<boolean> {
+  return ok(await run(g, dir, ["merge-base", "--is-ancestor", ancestor, descendant]));
+}
+
 /** Every path the working tree changes against `rev` (deletes, both sides of a rename, and submodule gitlink updates), or null when git failed. */
 export async function changedPaths(g: Git, dir: string, rev: string): Promise<string[] | null> {
   if (isOptionOrEmpty(rev)) return null;

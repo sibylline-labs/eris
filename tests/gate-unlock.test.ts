@@ -15,6 +15,7 @@ import { liveGit } from "../plugins/gate/git";
 import { announcedHeads, announceUnlocked, assertOpenLedgerIntegrity, budgetSlotStatus, commentIdFor, countUnlocked } from "../plugins/gate/ledger";
 import { surfaceHandler } from "../plugins/gate/surface-verb";
 import { hardRule, ttlMs } from "../plugins/gate/unlock";
+import { type FakeGh, fakeGh } from "./helpers/fake-gh";
 
 setDefaultTimeout(60_000);
 
@@ -43,6 +44,7 @@ interface StoredRow {
 
 let sandbox: string;
 let home: string;
+let gh: FakeGh;
 let server: ReturnType<typeof Bun.serve>;
 let store: Record<string, StoredRow[]>;
 let invalidByIssue: Record<string, number> = {};
@@ -62,11 +64,16 @@ function git(dir: string, args: string[]): string {
 }
 
 async function runGate(args: string[], defaults: GateDefaults = {}, deps: GateDeps = {}, extraEnv: Record<string, string | undefined> = {}) {
+  // The checkout's own head is the one open pull request.
+  if (deps.cwd !== undefined) {
+    const head = git(deps.cwd, ["rev-parse", "HEAD"]);
+    gh.list([[1, head, [head]]]);
+  }
   let out = "";
   let err = "";
   const ctx = {
     erisDir: REPO,
-    env: { PATH: process.env.PATH, HOME: home, GIT_CEILING_DIRECTORIES: sandbox, ...extraEnv },
+    env: { PATH: gh.path, HOME: home, GIT_CEILING_DIRECTORIES: sandbox, ...extraEnv },
     stdout: { write: (s: string) => ((out += s), true) },
     stderr: { write: (s: string) => ((err += s), true) },
     isTty: false,
@@ -139,6 +146,7 @@ function makeRepoWithSurface(name: string) {
 beforeAll(() => {
   mkdirSync(join(REPO, ".scratch"), { recursive: true });
   sandbox = realpathSync(mkdtempSync(join(REPO, ".scratch", "gate-unlock-")));
+  gh = fakeGh(sandbox);
   server = Bun.serve({
     port: 0,
     hostname: "127.0.0.1",
@@ -438,7 +446,7 @@ describe("gate check --unlock", () => {
         actor: "session:announcer",
         cwd: f.repo,
         top: f.repo,
-        g: liveGit({ PATH: process.env.PATH, HOME: home, GIT_CEILING_DIRECTORIES: sandbox }),
+        g: liveGit({ PATH: gh.path, HOME: home, GIT_CEILING_DIRECTORIES: sandbox }),
         now: new Date("2026-11-17T12:00:00.000Z"),
         readRetry: { delaysMs: [], maxWaitMs: 0, sleep: async () => {}, jitter: () => 0 },
         writeRetry: { delaysMs: [], maxWaitMs: 0, sleep: async () => {}, jitter: () => 0 },
@@ -466,7 +474,7 @@ describe("gate check --unlock", () => {
           actor: "session:announcer",
           cwd: f.repo,
           top: f.repo,
-          g: liveGit({ PATH: process.env.PATH, HOME: home, GIT_CEILING_DIRECTORIES: sandbox }),
+          g: liveGit({ PATH: gh.path, HOME: home, GIT_CEILING_DIRECTORIES: sandbox }),
           now: new Date("2026-11-17T12:00:00.000Z"),
           readRetry: { delaysMs: [], maxWaitMs: 0, sleep: async () => {}, jitter: () => 0 },
           writeRetry: { delaysMs: [], maxWaitMs: 0, sleep: async () => {}, jitter: () => 0 },
@@ -669,7 +677,7 @@ describe("gate check --unlock", () => {
         actor: "session:announcer",
         cwd: reachRepo,
         top: reachRepo,
-        g: liveGit({ PATH: process.env.PATH, HOME: home, GIT_CEILING_DIRECTORIES: sandbox }),
+        g: liveGit({ PATH: gh.path, HOME: home, GIT_CEILING_DIRECTORIES: sandbox }),
         now: new Date("2026-11-17T12:00:00.000Z"),
         readRetry: { delaysMs: [], maxWaitMs: 0, sleep: async () => {}, jitter: () => 0 },
         writeRetry: { delaysMs: [], maxWaitMs: 0, sleep: async () => {}, jitter: () => 0 },
@@ -712,7 +720,7 @@ describe("gate check --unlock", () => {
         actor: "session:announcer",
         cwd: reachRepo,
         top: reachRepo,
-        g: liveGit({ PATH: process.env.PATH, HOME: home, GIT_CEILING_DIRECTORIES: sandbox }),
+        g: liveGit({ PATH: gh.path, HOME: home, GIT_CEILING_DIRECTORIES: sandbox }),
         now: new Date("2026-11-17T12:00:00.000Z"),
         readRetry: { delaysMs: [], maxWaitMs: 0, sleep: async () => {}, jitter: () => 0 },
         writeRetry: { delaysMs: [], maxWaitMs: 0, sleep: async () => {}, jitter: () => 0 },
@@ -752,7 +760,7 @@ describe("gate check --unlock", () => {
         actor: "session:announcer",
         cwd: govRepo,
         top: govRepo,
-        g: liveGit({ PATH: process.env.PATH, HOME: home, GIT_CEILING_DIRECTORIES: sandbox }),
+        g: liveGit({ PATH: gh.path, HOME: home, GIT_CEILING_DIRECTORIES: sandbox }),
         now: new Date("2026-11-17T12:00:00.000Z"),
         readRetry: { delaysMs: [], maxWaitMs: 0, sleep: async () => {}, jitter: () => 0 },
         writeRetry: { delaysMs: [], maxWaitMs: 0, sleep: async () => {}, jitter: () => 0 },
@@ -1033,7 +1041,8 @@ describe("gate check --unlock", () => {
       ghPath,
       [
         "#!/bin/sh",
-        'if [ "$1" != "pr" ] || [ "$2" != "view" ] || [ "$3" != "$FAKE_GH_EXPECT_PR" ] || [ "$4" != "-R" ] || [ "$5" != "acme/widgets" ] || [ "$6" != "--json" ] || [ "$7" != "headRefOid" ] || [ "$#" -ne 7 ]; then',
+        'if [ "$1 $2" = "api graphql" ]; then printf "%s\\t%s\\tmain\\t%s\\n" "$FAKE_GH_EXPECT_PR" "$FAKE_GH_HEAD" "$FAKE_GH_HEAD"; exit 0; fi',
+        'if [ "$1" != "pr" ] || [ "$2" != "view" ] || [ "$3" != "$FAKE_GH_EXPECT_PR" ] || [ "$4" != "-R" ] || [ "$5" != "github.com/acme/widgets" ] || [ "$6" != "--json" ] || [ "$7" != "headRefOid,baseRefName" ] || [ "$#" -ne 7 ]; then',
         '  echo "unexpected gh argv: $*" >&2',
         "  exit 2",
         "fi",
@@ -1047,6 +1056,7 @@ describe("gate check --unlock", () => {
       PATH: `${binDir}:${process.env.PATH ?? ""}`,
       FAKE_GH_EXPECT_PR: pr,
       FAKE_GH_OUT: out,
+      FAKE_GH_HEAD: /[0-9a-f]{40}/.exec(out)?.[0] ?? "",
       ...(exit !== undefined ? { FAKE_GH_EXIT: exit } : {}),
     });
 
@@ -1056,7 +1066,7 @@ describe("gate check --unlock", () => {
       ["check", "--issue", ISSUE, "--unlock", "merge", "--base", f.baseSha, "--pr", "12", "--doctrine", f.doctrineFile],
       {},
       { cwd: f.repo },
-      ghEnv("12", JSON.stringify({ headRefOid: f.headSha })),
+      ghEnv("12", JSON.stringify({ headRefOid: f.headSha, baseRefName: "main" })),
     );
     expect(wrongBranch.code).toBe(3);
     expect(wrongBranch.err).toContain("slug: gate-unlock-unresolved");
@@ -1069,11 +1079,17 @@ describe("gate check --unlock", () => {
       ["check", "--issue", ISSUE, "--unlock", "merge", "--base", f.baseSha, "--pr", "12", "--doctrine", f.doctrineFile],
       {},
       { cwd: f.repo },
-      ghEnv("12", JSON.stringify({ headRefOid: f.headSha })),
+      ghEnv("12", JSON.stringify({ headRefOid: f.headSha, baseRefName: "main" })),
     );
     expect(onPrHead.code).toBe(3);
     expect(onPrHead.err).toContain("slug: gate-unlock-human");
     expect(onPrHead.out).toContain("@surface\tauth\t");
+
+    // 2a. The base check is a merge's: a deploy after the target branch is gone is not refused for it.
+    const onGoneTarget = (action: string[]) =>
+      runGate(["check", "--issue", ISSUE, "--unlock", ...action, "--base", f.baseSha, "--pr", "12", "--doctrine", f.doctrineFile], {}, { cwd: f.repo }, ghEnv("12", JSON.stringify({ headRefOid: f.headSha, baseRefName: "gone" })));
+    expect((await onGoneTarget(["merge"])).err).toContain("targets gone");
+    expect((await onGoneTarget(["deploy", "--target", "acme/widgets"])).err).not.toContain("targets gone");
 
     // 2b. Uncommitted working-tree revert of a committed `auth` surface file at verified PR head still refuses (never @unlock not-needed).
     git(f.repo, ["checkout", f.baseSha, "--", "src/auth/login.ts"]);
@@ -1082,7 +1098,7 @@ describe("gate check --unlock", () => {
         ["check", "--issue", ISSUE, "--unlock", "merge", "--base", f.baseSha, "--pr", "12", "--doctrine", f.doctrineFile],
         {},
         { cwd: f.repo },
-        ghEnv("12", JSON.stringify({ headRefOid: f.headSha })),
+        ghEnv("12", JSON.stringify({ headRefOid: f.headSha, baseRefName: "main" })),
       );
       expect(revertedWorktree.code).toBe(3);
       expect(revertedWorktree.err).toContain("slug: gate-unlock-human");
@@ -1098,7 +1114,7 @@ describe("gate check --unlock", () => {
       ["check", "--issue", ISSUE, "--unlock", "merge", "--base", f.baseSha, "--pr", "13", "--doctrine", f.doctrineFile],
       {},
       { cwd: f.repo },
-      ghEnv("13", JSON.stringify({ headRefOid: docsPrSha })),
+      ghEnv("13", JSON.stringify({ headRefOid: docsPrSha, baseRefName: "main" })),
     );
     expect(cleanDocs.code).toBe(0);
     expect(cleanDocs.out).toContain("@unlock\tnot-needed\tmerge\n");
@@ -1107,7 +1123,7 @@ describe("gate check --unlock", () => {
       ["check", "--issue", ISSUE, "--unlock", "merge", "--base", f.baseSha, "--pr", "13", "--head-sha", docsPrSha.toUpperCase(), "--doctrine", f.doctrineFile],
       {},
       { cwd: f.repo },
-      ghEnv("13", JSON.stringify({ headRefOid: docsPrSha.toUpperCase() })),
+      ghEnv("13", JSON.stringify({ headRefOid: docsPrSha.toUpperCase(), baseRefName: "main" })),
     );
     expect(matchingUpper.code).toBe(0);
     expect(matchingUpper.out).toContain("@unlock\tnot-needed\tmerge\n");
@@ -1118,7 +1134,7 @@ describe("gate check --unlock", () => {
       ["check", "--issue", ISSUE, "--unlock", "merge", "--base", f.baseSha, "--pr", "13", "--doctrine", f.doctrineFile],
       {},
       { cwd: f.repo },
-      ghEnv("13", JSON.stringify({ headRefOid: docsPrSha })),
+      ghEnv("13", JSON.stringify({ headRefOid: docsPrSha, baseRefName: "main" })),
     );
     expect(ciMerge.code).toBe(0);
     expect(ciMerge.out).toContain("@unlock\tnot-needed\tmerge\n");
@@ -1128,7 +1144,7 @@ describe("gate check --unlock", () => {
       ["check", "--issue", ISSUE, "--unlock", "merge", "--base", f.baseSha, "--pr", "13", "--doctrine", f.doctrineFile],
       {},
       { cwd: f.repo },
-      ghEnv("13", JSON.stringify({ headRefOid: docsPrSha })),
+      ghEnv("13", JSON.stringify({ headRefOid: docsPrSha, baseRefName: "main" })),
     );
     expect(tamperedMerge.code).toBe(3);
     expect(tamperedMerge.err).toContain("slug: gate-unlock-unresolved");
@@ -1139,7 +1155,7 @@ describe("gate check --unlock", () => {
       ["check", "--issue", ISSUE, "--unlock", "merge", "--base", f.baseSha, "--pr", "13", "--head-sha", unrelatedSha, "--doctrine", f.doctrineFile],
       {},
       { cwd: f.repo },
-      ghEnv("13", JSON.stringify({ headRefOid: docsPrSha })),
+      ghEnv("13", JSON.stringify({ headRefOid: docsPrSha, baseRefName: "main" })),
     );
     expect(mismatch.code).toBe(3);
     expect(mismatch.err).toContain("slug: gate-unlock-unresolved");
@@ -1150,7 +1166,7 @@ describe("gate check --unlock", () => {
         ["check", "--issue", ISSUE, "--unlock", "merge", "--base", f.baseSha, "--pr", badPr, "--doctrine", f.doctrineFile],
         {},
         { cwd: f.repo },
-        ghEnv(badPr, JSON.stringify({ headRefOid: docsPrSha })),
+        ghEnv(badPr, JSON.stringify({ headRefOid: docsPrSha, baseRefName: "main" })),
       );
       expect(invalidPr.code).toBe(1);
       expect(invalidPr.err).toContain("--pr takes a pull request number");
@@ -1167,7 +1183,7 @@ describe("gate check --unlock", () => {
     expect(ghErr.err).toContain("slug: gate-unlock-unresolved");
     expect(ghErr.err).toContain("gh could not read pull request #13");
 
-    for (const badPayload of ["not-json", "{}", JSON.stringify({ headRefOid: null }), JSON.stringify({ headRefOid: "abc123" })]) {
+    for (const badPayload of ["not-json", "{}", JSON.stringify({ headRefOid: null, baseRefName: "main" }), JSON.stringify({ headRefOid: "abc123", baseRefName: "main" })]) {
       const badJson = await runGate(
         ["check", "--issue", ISSUE, "--unlock", "merge", "--base", f.baseSha, "--pr", "13", "--doctrine", f.doctrineFile],
         {},
@@ -1185,7 +1201,7 @@ describe("gate check --unlock", () => {
       ["check", "--issue", ISSUE, "--unlock", "merge", "--base", f.baseSha, "--pr", "13", "--doctrine", f.doctrineFile],
       {},
       { cwd: f.repo },
-      ghEnv("13", JSON.stringify({ headRefOid: docsPrSha })),
+      ghEnv("13", JSON.stringify({ headRefOid: docsPrSha, baseRefName: "main" })),
     );
     expect(noOrigin.code).toBe(3);
     expect(noOrigin.err).toContain("slug: gate-unlock-unresolved");
@@ -1344,7 +1360,7 @@ describe("gate check --unlock", () => {
     try {
       digCode = await surfaceHandler({}, { home, cwd: f.repo, now: () => new Date("2026-11-17T12:00:00.000Z") })(["digest", "--since", `${200_000_000}d`], {
         erisDir: REPO,
-        env: { PATH: process.env.PATH, HOME: home, GIT_CEILING_DIRECTORIES: sandbox },
+        env: { PATH: gh.path, HOME: home, GIT_CEILING_DIRECTORIES: sandbox },
         stdout: { write: () => true },
         stderr: { write: (s: string) => ((digErr += s), true) },
         format: "text" as const,
@@ -1617,6 +1633,7 @@ describe("gate check --unlock", () => {
     git(repo, ["add", "README.md"]);
     git(repo, ["commit", "-m", "base"]);
     const baseSha = git(repo, ["rev-parse", "HEAD"]);
+    git(repo, ["update-ref", "refs/remotes/origin/main", baseSha]);
     git(repo, ["checkout", "-b", "feat"]);
     writeFileSync(join(repo, "README.md"), "changed\n");
     git(repo, ["add", "README.md"]);
@@ -1724,7 +1741,7 @@ describe("gate check --unlock", () => {
     invalidByIssue[LEDGER] = 2;
     const epRes = gatesEndpoint(`http://127.0.0.1:${server.port}`, LOGIN);
     if (!epRes.ok) throw new Error("ep");
-    const g = liveGit({ PATH: process.env.PATH, HOME: home, GIT_CEILING_DIRECTORIES: sandbox });
+    const g = liveGit({ PATH: gh.path, HOME: home, GIT_CEILING_DIRECTORIES: sandbox });
     const baseAnnounce = {
       ep: epRes.value,
       action: "merge" as const,
@@ -1871,7 +1888,7 @@ describe("gate check --unlock", () => {
     const baselineAt = store[LEDGER]![0]!.created_at;
     const epRes = gatesEndpoint(`http://127.0.0.1:${server.port}`, LOGIN);
     if (!epRes.ok) throw new Error("ep");
-    const g = liveGit({ PATH: process.env.PATH, HOME: home, GIT_CEILING_DIRECTORIES: sandbox });
+    const g = liveGit({ PATH: gh.path, HOME: home, GIT_CEILING_DIRECTORIES: sandbox });
 
     let preReads = 0;
     let releasePre!: () => void;

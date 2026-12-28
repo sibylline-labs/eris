@@ -140,8 +140,9 @@ describe("eris gates init: the scaffold", () => {
     const wf = parse(read(d, ".github/workflows/gates.yml")) as Record<string, any>;
     expect(wf.name).toBe("gates");
     expect(wf.on.pull_request.types).toEqual(["opened", "synchronize", "reopened", "edited", "ready_for_review"]);
-    expect(wf.permissions).toEqual({ contents: "read" });
+    expect(wf.permissions).toEqual({ contents: "read", "pull-requests": "read" });
     const job = wf.jobs.gates;
+    expect(job.env).toEqual({ GH_TOKEN: "${{ github.token }}" });
     expect(job["runs-on"]).toBe("ubuntu-latest");
     expect(job.steps[0].uses).toMatch(/^actions\/checkout@[0-9a-f]{40}$/);
     expect(job.steps[0].with).toEqual({ "fetch-depth": 0 });

@@ -136,6 +136,11 @@ export interface Recorded {
     readonly owedLacking?: ReadonlyArray<EvidenceKind> | undefined;
     /** True when a PASS/AMENDED door-signoff was recorded over a file artifact (which `--unlock` rejects as stale-head). */
     readonly unboundDoorSignoff?: true | undefined;
+    /** Where a `final-gates` receipt says it was recorded, and the `origin` names its pull request may go by when that is not known. */
+    readonly recordedAt?: {
+        readonly branch: string | undefined;
+        readonly unsure: ReadonlyArray<string>;
+    } | undefined;
     readonly linkUrl?: string | undefined;
     readonly linkMismatch?: true | undefined;
 }

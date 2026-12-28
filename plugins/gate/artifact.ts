@@ -24,9 +24,9 @@
 import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
-import { type GateArtifact, headMatches, isSafeGitArtifactPath, sha256Hex } from "eris/gates-contract";
+import { type GateArtifact, type GateReceipt, headMatches, isSafeGitArtifactPath, sha256Hex } from "eris/gates-contract";
 import { precondition } from "./failure";
-import { cloneRoot, commitBoundToHead, type Git, ok, remoteSlug, repoRoot, revParse, run, worktreeForBranch } from "./git";
+import { cloneRoot, commitBoundToHead, type Git, isAncestor, ok, remoteSlug, repoRoot, revParse, run, worktreeForBranch } from "./git";
 
 const real = (p: string): string => {
   try {
@@ -41,10 +41,6 @@ const sameRepo = (a: string, b: string): boolean => a.toLowerCase() === b.toLowe
 async function originSlug(g: Git, dir: string): Promise<string | null> {
   const r = await run(g, dir, ["remote", "get-url", "origin"]);
   return ok(r) ? remoteSlug(r.stdout.toString("utf8")) : null;
-}
-
-async function isAncestor(g: Git, dir: string, ancestor: string, descendant: string): Promise<boolean> {
-  return ok(await run(g, dir, ["merge-base", "--is-ancestor", ancestor, descendant]));
 }
 
 const statusArgs = (path: string) => ["-c", "core.quotePath=false", "status", "--porcelain", "--untracked-files=all", "--", path];
@@ -177,6 +173,83 @@ export async function rebuildDiff(g: Git, cwd: string, evidence: ReadonlyArray<s
     }
   }
   return null;
+}
+
+/** The gate a slice's last proof is recorded under. */
+export const FINAL_GATES = "final-gates";
+
+/** The evidence item that says where a `final-gates` receipt was recorded: a branch pushed under another name carries both. */
+const RECORDED_AT_LINE = /^recorded-at: repo=(\S+) head=([0-9a-f]{40})(?: branch=([^ \x00-\x1f\x7f]+))?(?: pushed=([^ \x00-\x1f\x7f]+))?$/;
+
+/** The branch checked out in `top`, and the `origin` branch it tracks; undefined where it has none. */
+export async function checkedOutBranch(g: Git, top: string): Promise<{ readonly local?: string | undefined; readonly upstream?: string | undefined }> {
+  const name = async (args: readonly string[], prefix: string): Promise<string | undefined> => {
+    const r = await run(g, top, args);
+    const full = ok(r) ? r.stdout.toString("utf8").trim() : "";
+    return full.startsWith(prefix) ? full.slice(prefix.length) : undefined;
+  };
+  const local = await name(["symbolic-ref", "--quiet", "HEAD"], "refs/heads/");
+  if (local === undefined) return {};
+  return { local, upstream: await name(["rev-parse", "--symbolic-full-name", "@{upstream}"], "refs/remotes/origin/") };
+}
+
+/** The names of the branches, local or on `origin`, whose tip is `head`; `where` narrows them. */
+export async function branchesAt(g: Git, top: string, head: string, where: readonly string[] = ["refs/heads", "refs/remotes/origin"]): Promise<ReadonlyArray<string>> {
+  const refs = await run(g, top, ["for-each-ref", `--points-at=${head}`, "--format=%(refname)", ...where]);
+  if (!ok(refs)) return [];
+  const names = refs.stdout.toString("utf8").split("\n").map((x) => x.replace(/^refs\/(?:heads|remotes\/origin)\//, ""));
+  return [...new Set(names.filter((x) => x !== "" && x !== "HEAD"))];
+}
+
+/**
+ * record's `recorded-at:` evidence: the repo, HEAD and checked-out branch of `dir`'s checkout (a committed
+ * artifact's own, else where record runs); null outside a checkout with a hosted `origin`. `pushed` is the
+ * pull request's name when that differs: the branch it tracks, or with none of its own name on `origin` the
+ * only one there, and only when that is at HEAD. `unsure` lists the names it may go by when that cannot be
+ * told, for record to warn: a tracked branch not at HEAD (this is its next push, or is stacked on it), or
+ * several at HEAD.
+ */
+export async function recordedAtEvidence(g: Git, dir: string): Promise<{ readonly line: string; readonly branch: string | undefined; readonly pushed: string | undefined; readonly unsure: ReadonlyArray<string> } | null> {
+  const root = await repoRoot(g, dir);
+  const slug = root === null ? null : await originSlug(g, root);
+  const head = root === null ? null : await revParse(g, "HEAD", root);
+  if (root === null || slug === null || head === null) return null;
+  const { local: branch, upstream } = await checkedOutBranch(g, root);
+  const at = branch === undefined ? "" : ` branch=${branch}`;
+  const done = (pushed?: string, unsure: ReadonlyArray<string> = []) => ({ line: `recorded-at: repo=${slug} head=${head}${at}${pushed !== undefined ? ` pushed=${pushed}` : ""}`, branch, pushed, unsure });
+  if (branch === undefined || upstream === branch) return done();
+  const atOrigin = await branchesAt(g, root, head, ["refs/remotes/origin"]);
+  if (upstream !== undefined && atOrigin.includes(upstream)) return done(upstream);
+  if ((await revParse(g, `refs/remotes/origin/${branch}`, root)) !== null) return done();
+  if (atOrigin.length === 1) return done(atOrigin[0]);
+  return done(undefined, upstream !== undefined ? [upstream] : atOrigin);
+}
+
+/** Where a receipt says it was recorded; `branches` is every name its branch goes by, none when it names none. */
+export interface RecordedAt {
+  readonly repo: string;
+  readonly commit: string;
+  readonly branches: ReadonlyArray<string>;
+}
+
+/**
+ * Every place a receipt names: the `recorded-at:` evidence record appended (the last, so one the caller
+ * passed is not it), else its `git` artifact's commit and ref and its `diff-rebuild:` line.
+ */
+export function recordedCommits(r: GateReceipt): ReadonlyArray<RecordedAt> {
+  const texts = r.evidence.flatMap((e) => (e.kind === "text" ? [e.content] : []));
+  const at = texts.flatMap((t): RecordedAt[] => {
+    const m = RECORDED_AT_LINE.exec(t);
+    return m === null ? [] : [{ repo: m[1]!, commit: m[2]!, branches: [m[3], m[4]].filter((b): b is string => b !== undefined) }];
+  });
+  if (at.length > 0) return at.slice(-1);
+  const a = r.artifact;
+  const own: RecordedAt[] = a._tag === "git" && a.commit !== undefined ? [{ repo: a.repo, commit: a.commit, branches: /^[0-9a-f]{40}$/i.test(a.ref) ? [] : [a.ref] }] : [];
+  const rebuilt = texts.flatMap((t): RecordedAt[] => {
+    const m = REBUILD_LINE.exec(t);
+    return m === null ? [] : [{ repo: m[1]!, commit: m[3]!, branches: [] }];
+  });
+  return [...own, ...rebuilt];
 }
 
 export type Resolved = { readonly kind: "bytes"; readonly bytes: Uint8Array } | { readonly kind: "unresolved"; readonly why: string };

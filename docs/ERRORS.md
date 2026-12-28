@@ -2042,8 +2042,9 @@ it is a comment on this issue (`eris gate record` printed it). Exit 3.
 ### gate-check-failed
 
 At least one gate `eris gate check` judged does not pass: a row reads `missing`, `bad-digest`,
-`blocking`, `incomplete`, `review-stale`, `unresolved`, `drift`, `unauthorized-skip`, `doctrine-stale`
-or `forbidden`, the `burden` row reads `unmet`, a `deployed` check on a declared ingress has no passing
+`blocking`, `incomplete`, `review-stale`, `unresolved`, `drift`, `other-branch` (a `final-gates` receipt
+recorded for another branch of the issue, [GATE.md](GATE.md#one-issue-several-pull-requests)),
+`unauthorized-skip`, `doctrine-stale` or `forbidden`, the `burden` row reads `unmet`, a `deployed` check on a declared ingress has no passing
 `first-contact`, `@impact` reads `refused`, `below` or `undeclared`, `@parity` reads `undeclared`,
 the user-impact floor is `unmet` (including a missing, skipped, or incomplete `parity` receipt when
 an active `replaces:` target is declared) or `unclassified`, a
@@ -2158,7 +2159,9 @@ reason: the hosted posture holds two-way merges (`signoff.two-way: human`) or do
 not met (`no-report`, `not-clean`; a review gate, one with `review` as a kebab segment, reads `no-report` without a `review-report@1` even unqualified) or is one this build does not judge (`unjudged`); the surface does
 not list `merge` under `one_way_unlock`; it is not on the base registry yet; its ledger has no fresh
 passing `audit-surfaces` baseline, the change budget since it is spent, or no `unlocked-merge`
-announcement names this head; the surface is locked; or the diff touches a governance file (the
+announcement names this head; the surface is locked; another open pull request owns commits in the diff
+(an `@contains` row), or which ones do is not known
+([GATE.md](GATE.md#other-open-pull-requests-in-the-diff)); or the diff touches a governance file (the
 registry, a registered vocabulary or review skill) without committed `HEAD` being strictly tighter
 with no uncommitted governance edits (any `wider` row across every scope, zero `tighter` governance
 rows on `surface`, `vocabulary`, or `review-skill`, a `review-skill` `entry` registration, a newly
@@ -2196,6 +2199,9 @@ head nor a clean two-parent merge onto `--base`. Run from the PR's worktree or c
 a door neither side of the change declares. A link nobody can check is never read as no link: fix
 the link, or run the build that reads the estate's doors
 ([GATE.md](GATE.md#doors-a-surface-links-entrypoints)). Exit 3.
+
+`--pr <N>` raises it when `gh` cannot read that pull request, when its head is not the one checked out, or, on a merge, when
+`--base` does not leave the branch it targets where the head does: pass `--base origin/<branch>`, or fetch that branch. Exit 3.
 
 ### gate-linear-review-gh
 

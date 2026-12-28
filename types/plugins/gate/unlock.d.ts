@@ -52,6 +52,11 @@
  * likewise a bar `linear-review` prints the `eris gate linear-review` row (`LINEAR_REVIEW_DISPATCH`).
  * A review already recorded at the head, or naming no commit, is never re-dispatched.
  *
+ * A merge that crosses any of these, or is judged from a base off origin's default branch, also reads which other open pull requests own commits in its range
+ * (`readContained`): each prints `@contains`, and one, or a listing `gh` cannot give, keeps the merge
+ * human-signed whatever its door, since this issue's receipts say nothing of that pull request's. A
+ * checkout with no hosted origin, and no repo named by the caller, has none to read.
+ *
  * Anything short of that falls back to a human: the issue's latest `door-signoff` signs it when it
  * passes with a human `--authorized` grant (never `doctrine:`), is bound to the PR head as a bar gate
  * is, carries a `door: <action>` evidence line (plus `hard-rule: <id>` when overriding a hard rule);

@@ -18,8 +18,8 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
-import { basename, extname, isAbsolute, resolve } from "node:path";
+import { readFileSync, realpathSync } from "node:fs";
+import { basename, dirname, extname, isAbsolute, resolve } from "node:path";
 import { gzipSync } from "node:zlib";
 import type * as Redacted from "effect/Redacted";
 import {
@@ -90,7 +90,7 @@ import {
 } from "eris/gates-contract";
 import { scanStrings } from "eris/outbound-scan";
 import { shownWord } from "../../src/cli/plugin";
-import { locateArtifact, rebuildEvidence } from "./artifact";
+import { FINAL_GATES, locateArtifact, rebuildEvidence, recordedAtEvidence } from "./artifact";
 import { type EvidenceKind, owedBy, unmet } from "./burden";
 import { assertValidListing, precondition, stop, unwrap, usage } from "./failure";
 import { type Git, repoRoot } from "./git";
@@ -483,6 +483,8 @@ export interface Recorded {
   readonly owedLacking?: ReadonlyArray<EvidenceKind> | undefined;
   /** True when a PASS/AMENDED door-signoff was recorded over a file artifact (which `--unlock` rejects as stale-head). */
   readonly unboundDoorSignoff?: true | undefined;
+  /** Where a `final-gates` receipt says it was recorded, and the `origin` names its pull request may go by when that is not known. */
+  readonly recordedAt?: { readonly branch: string | undefined; readonly unsure: ReadonlyArray<string> } | undefined;
   readonly linkUrl?: string | undefined;
   readonly linkMismatch?: true | undefined;
 }
@@ -688,6 +690,11 @@ export async function recordGate(run: WriteRun, input: RecordInput): Promise<Rec
   // A diff too large to carry, or one the secret scan withheld, is bound to git instead: check re-derives it from the recorded base and head (the line names a repo and two shas, no diff bytes).
   const rebuild = (copied === "too-large" || copied === "secret") && located._tag === "file" ? await timedStep(run, "the diff rebuild evidence", () => rebuildEvidence(run.g, run.cwd, input.artifact, artifactSha)) : null;
   if (rebuild !== null) evidence.push({ kind: "text", content: rebuild, sha256: sha256Hex(rebuild) });
+  // Which branch the final gates ran on, for check to hold the receipt to (check.ts `sliceGap`): a file artifact names none.
+  const recordedAt = input.gate === FINAL_GATES ? await recordedAtEvidence(run.g, located._tag === "git" ? dirname(realpathSync(resolve(run.cwd, input.artifact))) : run.cwd) : null;
+  // The names alone: beside the commit's sha, a repo named for a vendor reads as that vendor's key.
+  if (recordedAt !== null && [recordedAt.branch, recordedAt.pushed].some((name) => scanStrings(name).length > 0)) stopOnSecrets(["the branch name holds a secret"]);
+  if (recordedAt !== null) evidence.push({ kind: "text", content: recordedAt.line, sha256: sha256Hex(recordedAt.line) });
   const [firstRubric, ...moreRubrics] = input.rubrics ?? [];
   const receipt: GateReceiptV2 = {
     schema: GATE_RECEIPT_SCHEMA,
@@ -731,6 +738,7 @@ export async function recordGate(run: WriteRun, input: RecordInput): Promise<Rec
     secretRules,
     ...(owedLacking.length > 0 ? { owedLacking } : {}),
     ...(unboundDoorSignoff !== undefined ? { unboundDoorSignoff } : {}),
+    ...(recordedAt !== null ? { recordedAt: { branch: recordedAt.branch, unsure: recordedAt.unsure } } : {}),
     ...(linkUrl !== undefined ? { linkUrl } : {}),
     ...(linkMismatch !== undefined ? { linkMismatch } : {}),
   };

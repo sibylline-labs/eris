@@ -52,6 +52,11 @@
  * likewise a bar `linear-review` prints the `eris gate linear-review` row (`LINEAR_REVIEW_DISPATCH`).
  * A review already recorded at the head, or naming no commit, is never re-dispatched.
  *
+ * A merge that crosses any of these, or is judged from a base off origin's default branch, also reads which other open pull requests own commits in its range
+ * (`readContained`): each prints `@contains`, and one, or a listing `gh` cannot give, keeps the merge
+ * human-signed whatever its door, since this issue's receipts say nothing of that pull request's. A
+ * checkout with no hosted origin, and no repo named by the caller, has none to read.
+ *
  * Anything short of that falls back to a human: the issue's latest `door-signoff` signs it when it
  * passes with a human `--authorized` grant (never `doctrine:`), is bound to the PR head as a bar gate
  * is, carries a `door: <action>` evidence line (plus `hard-rule: <id>` when overriding a hard rule);
@@ -99,6 +104,7 @@ import {
 import { targetChanges } from "./burden";
 import { type CheckInput, type Checking, humanGrantGap, type Judged, type Latest, listingReceiptsWithAt, readListing, recordedBytes, statusOf } from "./check";
 import { assertValidListing, precondition, stop, unwrap } from "./failure";
+import { baseGap, onDefaultBranch, originHost, readContained } from "./contained";
 import { effectiveClass, lowerImpactGrantGap } from "./floor";
 import { changedPaths, type CommitBound, commitBoundToHead, type Git, mergeBase, ok, originSlug, repoRoot, revParse, run, shellQuote, untrackedFiles } from "./git";
 import type { ChangeImpact, ChangeImpactRequest, GateReviews, ReceiptLink } from "./index";
@@ -467,11 +473,11 @@ const GH_TIMEOUT_MS = 60_000;
 const SHA_40 = /^[0-9a-f]{40}$/i;
 
 /**
- * Resolve pull request `pr`'s head commit sha via `gh` against the checkout's `origin` remote.
+ * Resolve pull request `pr`'s head commit sha and the branch it targets via `gh` against the checkout's `origin` remote.
  * Fails closed (`gate-unlock-unresolved`) when `pr` is invalid, origin is not hosted, `gh` fails,
  * or the reply names no 40-hex `headRefOid`.
  */
-async function resolvePrHead(g: Git, top: string, pr: number): Promise<string> {
+async function resolvePrHead(g: Git, top: string, pr: number): Promise<{ readonly oid: string; readonly target: string }> {
   if (!Number.isSafeInteger(pr) || pr <= 0) return unresolved(`--pr ${pr}: not a positive pull request number`, "Pass --pr <N> with a valid pull request number.");
   const slug = await originSlug(g, top);
   if (slug === null) {
@@ -480,7 +486,8 @@ async function resolvePrHead(g: Git, top: string, pr: number): Promise<string> {
       "Run from a checkout whose origin points to GitHub, or omit --pr and pass --head-sha <sha> from the PR head checkout.",
     );
   }
-  const r = await g.run(["gh", "pr", "view", String(pr), "-R", slug, "--json", "headRefOid"], { timeoutMs: GH_TIMEOUT_MS });
+  const host = await originHost(g, top);
+  const r = await g.run(["gh", "pr", "view", String(pr), "-R", host === undefined ? slug : `${host}/${slug}`, "--json", "headRefOid,baseRefName"], { timeoutMs: GH_TIMEOUT_MS });
   if (!ok(r)) {
     const detail = r.kind === "exit" ? `exit ${r.code}: ${r.stderr.toString("utf8").trim().slice(0, 300)}` : r.kind;
     return unresolved(
@@ -504,7 +511,9 @@ async function resolvePrHead(g: Git, top: string, pr: number): Promise<string> {
       `Check that pull request #${pr} exists on ${slug}, then re-run.`,
     );
   }
-  return oid;
+  const target = (parsed as { baseRefName?: unknown }).baseRefName;
+  if (typeof target !== "string" || target === "") return unresolved(`--pr ${pr}: gh returned no baseRefName for pull request #${pr} on ${slug}`, "Update gh, then re-run.");
+  return { oid, target };
 }
 
 /**
@@ -777,6 +786,7 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
     );
   }
   let expectedHead = input.headSha;
+  let target: string | undefined;
   if (input.pr !== undefined) {
     if (!Number.isSafeInteger(input.pr) || input.pr <= 0) {
       return unresolved(`--pr ${input.pr}: not a positive pull request number`, "Pass --pr <N> with a valid pull request number.");
@@ -787,7 +797,8 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
     if (input.prHeadVerified === true && input.headSha !== undefined) {
       expectedHead = input.headSha.toLowerCase();
     } else {
-      const prHead = await resolvePrHead(g, top, input.pr);
+      const { oid: prHead, target: prTarget } = await resolvePrHead(g, top, input.pr);
+      target = prTarget;
       if (input.headSha !== undefined && input.headSha.toLowerCase() !== prHead) {
         return unresolved(
           `--head-sha ${input.headSha.slice(0, 12)} does not match PR #${input.pr} head ${prHead.slice(0, 12)}`,
@@ -798,6 +809,11 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
     }
   }
   const head = expectedHead === undefined ? checkout : await verifiedHeadSha(g, top, expectedHead, checkout, tip, input.pr);
+  if (input.action === "merge" && input.pr !== undefined && target !== undefined) {
+    // Before any answer: a base off the branch the pull request targets can hide even that anything is crossed.
+    const gap = await baseGap(g, top, tip, head, input.pr, target);
+    if (gap !== null) return unresolved(`--pr ${input.pr}: ${gap}`, "Judge the pull request from the branch it targets.");
+  }
   const committed = await changedBetween(g, top, fork, "HEAD");
   const tracked = await changedPaths(g, top, fork);
   const untracked = await untrackedFiles(g, top);
@@ -841,12 +857,33 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
   if (input.repo !== undefined && origin !== null && input.repo.toLowerCase() !== origin.toLowerCase()) {
     return unresolved(`expected repo ${input.repo} does not match checkout origin ${origin}`, "Run check --unlock from a checkout of the target repository.");
   }
-  if (crossings.length === 0 && governed.length === 0 && doorFacts.changed.length === 0 && never === null) {
+  const nothingCrossed = crossings.length === 0 && governed.length === 0 && doorFacts.changed.length === 0 && never === null;
+  // A diff that crosses nothing owes nothing, unless its base may hide what it crosses: `--pr` was held to
+  // its target above; anything else judged off the default branch asks GitHub which branch it targets.
+  const baseHeld = input.action !== "merge" || target !== undefined || !nothingCrossed || (await onDefaultBranch(g, top, tip));
+  const listedRepo = input.repo ?? origin;
+  const reasons: string[] = [];
+  if (input.action === "merge" && listedRepo !== null && !(nothingCrossed && baseHeld)) {
+    const contained = await readContained(g, top, listedRepo, { tip, head, pr: input.pr });
+    if ("why" in contained) {
+      reasons.push(`the open pull requests this diff may carry are not known: ${contained.why}`);
+    } else if (contained.pulls.length > 0) {
+      for (const p of contained.pulls) input.out(`@contains\t#${p.number}\t${p.head.slice(0, 12)}`);
+      const named = contained.pulls.map((p) => `#${p.number}`).join(", ");
+      reasons.push(
+        `open pull request ${named} owns commits in this diff, so this merge would ship them on this issue's receipts: merge ${named} first, or give the stacked pull request the branch it is stacked on as its base` +
+          (input.pr === undefined ? " (pass --pr <N> if one of them is the pull request judged here)" : ""),
+      );
+    }
+  }
+  if (nothingCrossed && reasons.length === 0) {
+    if (input.action === "merge" && input.pr === undefined && baseHeld && listedRepo !== null) {
+      input.warn(`WARN no --pr, so --base ${input.base} was not checked against the branch the pull request targets`);
+    }
     input.out(`@unlock\tnot-needed\t${input.action}`);
     return "not-needed";
   }
 
-  const reasons: string[] = [];
   // Empty string fails closed inside review-report judging when neither `input.repo` nor a hosted `origin` exists.
   const expectedRepo = input.repo ?? origin ?? "";
   const read = input.doctrine.read;
