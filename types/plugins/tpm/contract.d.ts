@@ -609,7 +609,7 @@ export declare const decodeTpmAuditSnapshot: (input: unknown) => Result.Result<{
         readonly id: string;
         readonly name: string;
         readonly url: string;
-        readonly state: "backlog" | "started" | "completed" | "canceled" | "paused" | "planned";
+        readonly state: "paused" | "backlog" | "started" | "completed" | "canceled" | "planned";
         readonly priority: number;
         readonly progress: number;
         readonly lead_id: string | null;
@@ -622,7 +622,7 @@ export declare const decodeTpmAuditSnapshot: (input: unknown) => Result.Result<{
         readonly last_update_at: string | null;
         readonly updates: number;
         readonly transitions: readonly {
-            readonly to: "backlog" | "started" | "completed" | "canceled" | "paused" | "planned";
+            readonly to: "paused" | "backlog" | "started" | "completed" | "canceled" | "planned";
             readonly at: string;
         }[];
         readonly initiative_ids: readonly string[];
