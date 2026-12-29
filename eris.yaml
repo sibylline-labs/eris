@@ -12,32 +12,32 @@ discover:
   language: typescript
   paths: [src, plugins, packages]
 
-# The local stand-in for .github/workflows/ci.yml: scripts/ci-local.ts runs one
-# gate per CI job, and `eris baseline record|diff` runs each gate below.
+# Single verification authority: .github/workflows/ci.yml, `bun run ci`, and
+# `eris baseline record|diff` all run gates through scripts/ci.ts.
 ci:
   local:
-    command: bun scripts/ci-local.ts
+    command: bun scripts/ci.ts
     gates:
       bun:
-        run: bun scripts/ci-local.ts --only bun
+        run: bun scripts/ci.ts --only bun
         failures: '^\(fail\) (.+?)(?: \[[\d.]+m?s\])?$'
       binary-oracle:
-        run: bun scripts/ci-local.ts --only binary-oracle
+        run: bun scripts/ci.ts --only binary-oracle
         failures: '^\(fail\) (.+?)(?: \[[\d.]+m?s\])?$'
       ast-grep:
-        run: bun scripts/ci-local.ts --only ast-grep
+        run: bun scripts/ci.ts --only ast-grep
         failures: '^\s*error\[([^\]]+)\]'
       shellcheck:
-        run: bun scripts/ci-local.ts --only shellcheck
+        run: bun scripts/ci.ts --only shellcheck
         failures: '^In (\S+) line \d+:\n(?:.*\n)*?.*\^-+ (SC\d+)'
       scrub:
-        run: bun scripts/ci-local.ts --only scrub
+        run: bun scripts/ci.ts --only scrub
         failures: '^scrub-check: (.+)$'
       npm-pack:
-        run: bun scripts/ci-local.ts --only npm-pack
+        run: bun scripts/ci.ts --only npm-pack
         failures: '^::error title=([^:]+)::'
       gates:
-        run: bun scripts/ci-local.ts --only gates
+        run: bun scripts/ci.ts --only gates
         failures: '^\(fail\) (.+?)(?: \[[\d.]+m?s\])?$'
 
 # Shrink-only baselines: `eris gate monotone` reports a raised value as `wider` and exits 3 unless a
