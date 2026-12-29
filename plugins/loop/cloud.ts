@@ -71,7 +71,7 @@ export interface CloudApi {
 /** The run calls on the bearer of the org `cwd` acts as. */
 export async function cloudApi(run: Run, cwd: string): Promise<CloudApi> {
   const bearer = await login(run, cwd);
-  return { api: await demeterRunsGateway({ baseUrl: bearer.url, token: bearer.token, fetch: run.fetch }), org: bearer.org ?? undefined };
+  return { api: await Effect.runPromise(demeterRunsGateway({ baseUrl: bearer.url, token: bearer.token, fetch: run.fetch })), org: bearer.org ?? undefined };
 }
 
 /** `run` acting as the org the pointer's run was started in. */

@@ -94,11 +94,11 @@ export type DemeterRunsGateway = Pick<DemeterAdapterShape, "startRun" | "getRun"
 /** The bounds of a run start (`plugins/demeter/run-start.ts`), read before any request or credential. */
 export declare const demeterRunRules: () => Promise<typeof import("../../plugins/demeter/run-start")>;
 /** The live run calls of `plugins/demeter/gateway.ts`, loaded lazily: one client, with its bearer confinement and error mapping, for every plugin. */
-export declare function demeterRunsGateway(opts: {
+export declare const demeterRunsGateway: (opts: {
     readonly baseUrl: string;
     readonly token: string;
     readonly fetch?: typeof globalThis.fetch | undefined;
-}): Promise<DemeterRunsGateway>;
+}) => Effect.Effect<DemeterRunsGateway, never, never>;
 /**
  * Build a validated bearer-free `MandateRequestContext` from a pending change summary and the
  * caller's session/Rex environment (`CLAUDE_CODE_SESSION_ID` / `OPENCODE_SESSION_ID`, `REX_BLOCK` /

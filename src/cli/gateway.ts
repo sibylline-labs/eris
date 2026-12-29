@@ -158,10 +158,14 @@ export type DemeterRunsGateway = Pick<DemeterAdapterShape, "startRun" | "getRun"
 export const demeterRunRules = () => import("../../plugins/demeter/run-start");
 
 /** The live run calls of `plugins/demeter/gateway.ts`, loaded lazily: one client, with its bearer confinement and error mapping, for every plugin. */
-export async function demeterRunsGateway(opts: { readonly baseUrl: string; readonly token: string; readonly fetch?: typeof globalThis.fetch | undefined }): Promise<DemeterRunsGateway> {
-  const { gatewayShape } = await import("../../plugins/demeter/gateway");
+export const demeterRunsGateway = fn("Demeter.runsGateway")(function* (opts: {
+  readonly baseUrl: string;
+  readonly token: string;
+  readonly fetch?: typeof globalThis.fetch | undefined;
+}): Effect.fn.Return<DemeterRunsGateway> {
+  const { gatewayShape } = yield* Effect.promise(() => import("../../plugins/demeter/gateway"));
   return gatewayShape({ baseUrl: opts.baseUrl, auth: loginBearer(opts.token), fetch: opts.fetch });
-}
+});
 
 const REX_BARE_ID = /^[A-Za-z0-9-]{1,64}$/;
 const HAS_BEARER_PREFIX = /(?:mnd|mct)_/i;
