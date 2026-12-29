@@ -64,14 +64,37 @@ function isWaiter(file: string): boolean {
 const unlessAway = <A>(effect: Effect.Effect<A, ErisError>): Effect.Effect<A | null, ErisError> =>
   Effect.catch(effect, (err: ErisError) => (err.slug === "bus-not-running" ? Effect.succeed(null) : Effect.fail(err)));
 
+interface HeldSession {
+  readonly pid: number;
+  readonly session_key?: string;
+  readonly patterns: readonly string[];
+}
+
+/**
+ * The session `ancestry` holds under exactly `key`, as its PID and whether it subscribed. A keyed
+ * lookup whose ancestry misses (a harness that detaches its shell) takes the sole session under
+ * `key`; none or several give null, and a keyless lookup is ancestry-only.
+ */
+export function holderIn(
+  sessions: readonly HeldSession[],
+  ancestry: readonly number[],
+  key: string | undefined,
+): { readonly pid: number; readonly subscribed: boolean } | null {
+  const subscribedOf = (s: HeldSession) => subjectPatternsOf(s.patterns.flatMap((p) => parseTerm(p) ?? [])).length > 0;
+  const keyed = (s: HeldSession) => s.session_key === key;
+  for (const pid of ancestry) {
+    const held = sessions.find((s) => s.pid === pid && keyed(s));
+    if (held !== undefined) return { pid, subscribed: subscribedOf(held) };
+  }
+  if (key === undefined) return null;
+  const sole = sessions.filter(keyed);
+  return sole.length === 1 ? { pid: sole[0]!.pid, subscribed: subscribedOf(sole[0]!) } : null;
+}
+
 /** The PID the session is attached under and whether it subscribed, or null when it is not attached. */
 const holderOf = fn("BusCli.waitHolder")(function* (w: WaitInput) {
   const status = yield* unlessAway(w.send({ op: "status" }, "status"));
-  for (const pid of w.ancestry) {
-    const held = status?.sessions.find((s) => s.pid === pid && s.session_key === w.sessionKey);
-    if (held !== undefined) return { pid, subscribed: subjectPatternsOf(held.patterns.flatMap((p) => parseTerm(p) ?? [])).length > 0 };
-  }
-  return null;
+  return status === null ? null : holderIn(status.sessions, w.ancestry, w.sessionKey);
 });
 
 /** The first fresh listing for the session, or empty when there is nothing left to wait for. */

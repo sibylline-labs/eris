@@ -28,5 +28,20 @@ export interface WaitInput {
     /** One `--new` listing; empty when nothing is fresh. */
     readonly list: Effect.Effect<readonly string[], ErisError>;
 }
+interface HeldSession {
+    readonly pid: number;
+    readonly session_key?: string;
+    readonly patterns: readonly string[];
+}
+/**
+ * The session `ancestry` holds under exactly `key`, as its PID and whether it subscribed. A keyed
+ * lookup whose ancestry misses (a harness that detaches its shell) takes the sole session under
+ * `key`; none or several give null, and a keyless lookup is ancestry-only.
+ */
+export declare function holderIn(sessions: readonly HeldSession[], ancestry: readonly number[], key: string | undefined): {
+    readonly pid: number;
+    readonly subscribed: boolean;
+} | null;
 /** The first fresh listing for the session, or empty when there is nothing left to wait for. */
 export declare const waitForFresh: (w: WaitInput) => Effect.Effect<readonly string[], ErisError, never>;
+export {};

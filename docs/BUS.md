@@ -330,7 +330,9 @@ many, and prints the count (the wire's `ack_all`).
 
 Run inside the subscribed session, `ack` and `unwatch` need no `--session` or
 `--session-key`: the session is the first in this process's ancestry (or the one
-`$ERIS_BUS_SESSION_KEY` / `$OPENCODE_SESSION_ID` names). When that session is not
+`$ERIS_BUS_SESSION_KEY` / `$OPENCODE_SESSION_ID` names). With a key, a process outside the
+session's ancestry (a harness that detaches its shell) still reaches the one session attached
+under that key; two sessions under one key refuse. When that session is not
 attached right now (parked, or the daemon was replaced) but the store keeps its
 rows within the restore window, the ack or unwatch lands on those rows, and the
 session gets the result when it re-attaches.

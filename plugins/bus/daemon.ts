@@ -326,6 +326,7 @@ export interface BusHandle {
  *    connection's subscriptions die with it, and its late `detach` is a no-op. Refs that differ
  *    only in key are separate sessions.
  *  - A ref resolves by exact key: a keyless lookup never lands on a keyed session, nor the reverse.
+ *    A keyed lookup whose ancestry misses lands on the key's sole session, never on one of several.
  *  - An event goes to a session at most once, whichever path (dispatch or catch-up) sends it, and
  *    never once it is handled.
  *  - At most `SESSIONS_MAX` sessions and `PATTERNS_PER_SESSION_MAX` distinct patterns each.
@@ -343,7 +344,10 @@ export interface SessionTable<C> {
   attach(ref: SessionRef, conn: C): { readonly replaced?: C } | "full";
   /** Forget whatever session `conn` owns; a no-op for a connection that owns none. */
   detach(conn: C): void;
-  /** The first pid in `ancestry` with a session under exactly `key`, as its ref, or `null`. */
+  /** The first pid in `ancestry` with a session under exactly `key`, as its ref. For a non-null
+   *  `key` with no ancestry hit (a harness that detaches its shell from the attached process), the
+   *  one session attached under `key`; `null` when none or several hold it. A keyless lookup is
+   *  ancestry-only. */
   resolve(ancestry: readonly number[], key: string | null): SessionRef | null;
   /** The subject patterns `ref`'s session holds; none for a ref with no session. */
   patternsOf(ref: SessionRef): SubjectPattern[];
@@ -437,7 +441,14 @@ export function createSessionTable<C>(): SessionTable<C> {
         const session = sessions.get(idOf({ pid, key }));
         if (session !== undefined) return session.ref;
       }
-      return null;
+      if (key === null) return null;
+      let sole: SessionRef | null = null;
+      for (const session of sessions.values()) {
+        if (session.ref.key !== key) continue;
+        if (sole !== null) return null;
+        sole = session.ref;
+      }
+      return sole;
     },
 
     connectionOf(ref) {
