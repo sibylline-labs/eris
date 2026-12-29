@@ -163,18 +163,26 @@ export interface Attempt {
 export const attemptsDir = (home: string): string => join(home, ".eris", "loop", "cloud");
 const attemptFile = (home: string, issue: string, slug: string): string => join(attemptsDir(home), `${issue}-${slug}.json`);
 
-/** The attempt this launch makes: the unanswered one of the same loop and issue, else a new one. `force` never repeats. */
+/**
+ * The attempt this launch makes: the unanswered one of the same loop and issue, else a new one. `force`
+ * never repeats. A record that is there and cannot be read refuses, since its run may be going under a key
+ * nobody here knows.
+ */
 export function attemptFor(run: Run, issue: string, slug: string, force: boolean): Attempt {
-  let held: typeof AttemptRecord.Type | null = null;
+  const file = attemptFile(run.home, issue, slug);
+  let held: typeof AttemptRecord.Type | null;
   try {
-    held = decodeOr(AttemptRecord, parseJson(readFileSync(attemptFile(run.home, issue, slug), "utf8")));
-  } catch {
-    // no attempt is waiting for an answer
+    held = decodeOr(AttemptRecord, parseJson(readFileSync(file, "utf8")));
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return { id: randomUUID(), repeat: false };
+    held = null;
   }
-  if (held === null) return { id: randomUUID(), repeat: false };
   if (force) {
-    run.warn(`eris loop: an earlier cloud start of loop ${slug} on ${issue} (${held.created_at}) was never answered, and may be running; 'eris demeter runs' lists it`);
+    run.warn(`eris loop: an earlier cloud start of loop ${slug} on ${issue}${held === null ? "" : ` (${held.created_at})`} was never answered, and may be running; 'eris demeter runs' lists it`);
     return { id: randomUUID(), repeat: false };
+  }
+  if (held === null) {
+    return stop(block("loop-launch-failed", `an earlier cloud start of loop ${slug} on ${issue} was never answered, and its record ${file} cannot be read, so nothing was launched`, "Look for its run with 'eris demeter runs', then launch again with --force.", 1));
   }
   run.warn(`eris loop: repeating the cloud start of ${held.created_at}, whose answer was lost: if it went through, this is that run, with the operands it was started with`);
   return { id: held.id, repeat: true };

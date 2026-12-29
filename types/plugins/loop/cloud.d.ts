@@ -85,7 +85,11 @@ export interface Attempt {
     readonly repeat: boolean;
 }
 export declare const attemptsDir: (home: string) => string;
-/** The attempt this launch makes: the unanswered one of the same loop and issue, else a new one. `force` never repeats. */
+/**
+ * The attempt this launch makes: the unanswered one of the same loop and issue, else a new one. `force`
+ * never repeats. A record that is there and cannot be read refuses, since its run may be going under a key
+ * nobody here knows.
+ */
 export declare function attemptFor(run: Run, issue: string, slug: string, force: boolean): Attempt;
 /** Forget an answered attempt. */
 export declare const settleAttempt: (run: Run, issue: string, slug: string) => void;

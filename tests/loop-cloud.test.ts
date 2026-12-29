@@ -9,7 +9,7 @@
 
 import { afterAll, afterEach, beforeEach, describe, expect, it, setDefaultTimeout } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { existsSync, readdirSync, statSync } from "node:fs";
+import { existsSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { attemptsDir } from "../plugins/loop/cloud";
 import { readClaim, writeClaim } from "../plugins/loop/claims";
@@ -187,6 +187,20 @@ describe("launch --host demeter", () => {
     w.refuse.set(`POST ${RUNS}`, start);
     await launched();
     expect(runs).toHaveLength(1);
+  });
+
+  // admits: boundary-io: the record of an unanswered start is a file, and a damaged one is not the same as none.
+  it("refuses over an attempt record it cannot read, unless forced", async () => {
+    /** When a damaged record reads as no record, the new key pays for a second run beside the first: observed on the count of starts. */
+    w.refuse.set(`POST ${RUNS}`, () => (start(), down()));
+    await launch();
+    writeFileSync(join(attemptsDir(w.home), attempts()[0]!), "{");
+    w.refuse.set(`POST ${RUNS}`, start);
+    const r = await launch();
+    expect([r.rc, slugOf(r.stderr), starts().length, w.claims.size]).toEqual([1, "loop-launch-failed", 1, 0]);
+    const forced = await launch(["--force"]);
+    expect([forced.rc, starts().length]).toEqual([0, 2]);
+    expect(forced.stderr).toContain("may be running");
   });
 
   // admits: integration: an unclaimed launch has no 409 to stop it, so the only guard against a second paid run is what the service says of the first.
