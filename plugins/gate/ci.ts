@@ -4,7 +4,7 @@
  *
  *   - `PullRequestEvent`: the fields of GitHub's `pull_request` event the check reads, decoded
  *     strictly (extra keys allowed), so a malformed event fails closed (`gate-ci-event-invalid`).
- *   - `issueKeyFrom`: the PR's issue key, from the head ref first, then the title.
+ *   - `issueKeyFrom`: the PR's issue key, from the head ref first, then the title, then the body.
  *   - `decideCi`: the route. A key runs the ticketed legs (profile when `check_profile_in_ci: on`,
  *     monotone, unlock); no key and an allowlisted author, or `untracked_prs: warn|allow`, runs
  *     the surfaces and monotone legs (no registered surface may change untracked, and no
@@ -26,6 +26,7 @@ export const PullRequestEvent = Schema.Struct({
   pull_request: Schema.Struct({
     number: Schema.optionalKey(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(1))),
     title: Schema.String,
+    body: Schema.optionalKey(Schema.NullOr(Schema.String)),
     head: Schema.Struct({ ref: Schema.String, sha: Sha }),
     base: Schema.Struct({ sha: Sha, repo: Schema.optionalKey(Schema.Struct({ full_name: Schema.String })) }),
     user: Schema.Struct({ login: Schema.String }),
@@ -52,18 +53,21 @@ export function decodeEvent(where: string, text: string): PullRequestEvent {
   return eventInvalid(`${where}: not a pull_request event (${first === undefined ? "undecodable" : `${first.path.join(".") || "event"}: ${first.message}`})`);
 }
 
-const REF_KEY = /(?:^|\/)([a-z]{2,5}-[0-9]+)(?:-|$)/i;
+const REF_KEY = /(?:^|\/)([a-z]{2,5}-[0-9]+)(?:[-/]|$)/i;
 const TITLE_KEY = /\b([A-Z]{2,5}-[0-9]+)\b/;
+const BODY_KEY = /^\s*(?:part of|closes|fixes|related to)\s+([a-z]{2,5}-[0-9]+)\b/im;
 
 /** Where a PR's issue key came from. */
-export type KeySource = "ref" | "title" | "none";
+export type KeySource = "ref" | "title" | "body" | "none";
 
-/** The issue key and where it was read: the head ref's `<team>-<n>` segment first, then the title. */
-export function issueKeyFrom(ref: string, title: string): { readonly key: string | null; readonly from: KeySource } {
+/** The issue key and where it was read: the head ref's `<team>-<n>` segment (any case, ended by `-`, `/` or the end) first, then the title, then a `Part of|Closes|Fixes|Related to <KEY>` line of the body. */
+export function issueKeyFrom(ref: string, title: string, body?: string | null): { readonly key: string | null; readonly from: KeySource } {
   const r = REF_KEY.exec(ref);
   if (r !== null) return { key: r[1]!.toUpperCase(), from: "ref" };
   const t = TITLE_KEY.exec(title);
-  return t !== null ? { key: t[1]!, from: "title" } : { key: null, from: "none" };
+  if (t !== null) return { key: t[1]!, from: "title" };
+  const b = BODY_KEY.exec(body ?? "");
+  return b !== null ? { key: b[1]!.toUpperCase(), from: "body" } : { key: null, from: "none" };
 }
 
 export type Leg = "profile" | "monotone" | "unlock" | "surfaces";
@@ -98,7 +102,7 @@ export function issueMissing(ref: string, title: string): never {
   return precondition(
     "gate-issue-missing",
     `the PR names no issue key (head ref ${ref}, title ${JSON.stringify(title)}), and the org's untracked_prs is block`,
-    "Put the issue key in the PR title (ABC-123: ...) or the branch name (<you>/abc-123-...); a title edit re-runs the check.",
+    "Put the issue key in the branch name (abc-123/...), the PR title (ABC-123: ...) or a `Part of ABC-123` body line; a title edit re-runs the check.",
   );
 }
 

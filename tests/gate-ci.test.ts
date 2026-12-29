@@ -260,11 +260,20 @@ describe("issueKeyFrom", () => {
       ["abc-12", "ABC-99 title", { key: "ABC-12", from: "ref" }],
       ["feat", "ABC-7: fix the gate", { key: "ABC-7", from: "title" }],
       ["feat", "[ABC-1234] fix", { key: "ABC-1234", from: "title" }],
+      ["skw-8135/unpause-eris-ask", "Unpause", { key: "SKW-8135", from: "ref" }],
+      ["feat", "Unpause", { key: null, from: "none" }],
       ["renovate/abc-lib-2.x", "Update lib", { key: null, from: "none" }],
       ["feat", "bump XABCX-12a", { key: null, from: "none" }],
       ["feat", "no key here", { key: null, from: "none" }],
     ];
     expect(table.map(([ref, title]) => issueKeyFrom(ref, title))).toEqual(table.map(([, , want]) => want));
+  });
+
+  // admits: algorithmic: a contributing PR keeps its key out of the title, so the body line is the only key; a prose mention must not count.
+  it("falls back to a `Part of KEY` body line, never a prose mention", () => {
+    expect(issueKeyFrom("feat", "Unpause", "Summary\n\nPart of skw-8135\n")).toEqual({ key: "SKW-8135", from: "body" });
+    expect(issueKeyFrom("feat", "Unpause", "see ABC-9 for context")).toEqual({ key: null, from: "none" });
+    expect(issueKeyFrom("feat", "Unpause", null)).toEqual({ key: null, from: "none" });
   });
 });
 

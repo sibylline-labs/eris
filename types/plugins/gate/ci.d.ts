@@ -4,7 +4,7 @@
  *
  *   - `PullRequestEvent`: the fields of GitHub's `pull_request` event the check reads, decoded
  *     strictly (extra keys allowed), so a malformed event fails closed (`gate-ci-event-invalid`).
- *   - `issueKeyFrom`: the PR's issue key, from the head ref first, then the title.
+ *   - `issueKeyFrom`: the PR's issue key, from the head ref first, then the title, then the body.
  *   - `decideCi`: the route. A key runs the ticketed legs (profile when `check_profile_in_ci: on`,
  *     monotone, unlock); no key and an allowlisted author, or `untracked_prs: warn|allow`, runs
  *     the surfaces and monotone legs (no registered surface may change untracked, and no
@@ -21,6 +21,7 @@ export declare const PullRequestEvent: Schema.Struct<{
     readonly pull_request: Schema.Struct<{
         readonly number: Schema.optionalKey<Schema.Number>;
         readonly title: Schema.String;
+        readonly body: Schema.optionalKey<Schema.NullOr<Schema.String>>;
         readonly head: Schema.Struct<{
             readonly ref: Schema.String;
             readonly sha: Schema.String;
@@ -42,9 +43,9 @@ export declare function eventInvalid(what: string): never;
 /** The event file's text, decoded, or `gate-ci-event-invalid` naming why. */
 export declare function decodeEvent(where: string, text: string): PullRequestEvent;
 /** Where a PR's issue key came from. */
-export type KeySource = "ref" | "title" | "none";
-/** The issue key and where it was read: the head ref's `<team>-<n>` segment first, then the title. */
-export declare function issueKeyFrom(ref: string, title: string): {
+export type KeySource = "ref" | "title" | "body" | "none";
+/** The issue key and where it was read: the head ref's `<team>-<n>` segment (any case, ended by `-`, `/` or the end) first, then the title, then a `Part of|Closes|Fixes|Related to <KEY>` line of the body. */
+export declare function issueKeyFrom(ref: string, title: string, body?: string | null): {
     readonly key: string | null;
     readonly from: KeySource;
 };

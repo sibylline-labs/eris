@@ -802,8 +802,9 @@ stdout, in order:
 - `@policy\t<bundle_sha>\t<active posture>`
 - `@scope\t<scope key|org>\t<complete|layer|->\t<fields the floor holds|->`: how the gateway chose the
   policy; absent from a gateway that resolves no scopes.
-- `@issue\t<KEY|->\t<ref|title|none>`: the issue key from the head ref (`<you>/abc-123-...`) first,
-  then the title (`ABC-123: ...`).
+- `@issue\t<KEY|->\t<ref|title|body|none>`: the issue key from the head ref (`<you>/abc-123-...` or
+  `abc-123/...`, any case) first, then the title (`ABC-123: ...`), then a `Part of|Closes|Fixes|Related to
+  <KEY>` line of the PR body.
 - each leg's rows, then `@ci\t<leg>\t<pass|fail|skipped>`.
 
 A PR with an issue key runs three legs, each to the end, and the check fails with the first failing
