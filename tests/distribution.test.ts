@@ -551,6 +551,13 @@ describe.skipIf(checkoutOnly("builds its own binary from this checkout's source"
     expect(await run(["demo", "heavy"])).toEqual({ rc: 0, stdout: "heavy module loaded\n", stderr: "" });
   });
 
+  it("loads a module from the caller's disk", async () => {
+    /** When build() drops `codeFromDisk`, a binary compiled ahead of time refuses every file its bundle does not hold, so a verb that evaluates a repository's config works from source and fails once installed: observed at the compiled fixture's output. */
+    const file = join(sb.dir, "on-disk.ts");
+    writeFileSync(file, 'const from: string = "disk";\nexport default `loaded from ${from}`;\n');
+    expect(await sb.run(["demo", "load", file], { program: outfile })).toMatchObject({ status: 0, stdout: "loaded from disk\n", stderr: "" });
+  });
+
   it("reports the identity it was built with, not the one its entry hands runProgram", async () => {
     /** When the entry's `runProgram({ identity })` overrides what `build()` baked, a binary reports (and `eris update` fetches from) whatever its entry says rather than what it was built and released as: observed at the compiled fixture's `--version` and a failure block's docs base. */
     const v = await sb.run(["--version"], { program: outfile });
