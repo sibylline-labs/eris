@@ -96,16 +96,18 @@ describe("a ref for a loop on another host", () => {
   });
 
   // admits: fault-injection: an unreachable host must never read as a finished loop; a release or a dropped pointer here would free the issue under a live loop, which only the gateway log and the pointer file show.
-  it.each([["status", []], ["open", []], ["resume", []], ["stop", ["--force"]]] as const)("%s changes nothing when the host cannot be reached", async (verb, flags) => {
+  it("changes nothing when the host cannot be reached, whichever verb asked", async () => {
     /** When a down host is taken for a finished loop, the claim is released while the loop still works: observed as writes at the gateway, commands started, and the pointer. */
     const l = await launch();
     mini.set({ status: "down", detail: "connection refused" });
     const before = [writes(), sent()];
-    const r = await loop(w, [verb, "ABC-7", ...flags]);
-    expect([r.rc, slugOf(r.stderr), r.stdout]).toEqual([3, "loop-host-unusable", ""]);
-    expect(r.stderr).toContain("mini, where the loop on ABC-7 runs, cannot be reached: down (connection refused). Nothing was changed, and whether anything still runs there is unknown");
-    expect([writes(), sent()]).toEqual(before);
-    expect([w.claims.get("ABC-7")?.claimId, w.issues.get("ABC-7")!.state.type, pointed()]).toEqual([l.claimId, "started", [l.session]]);
+    for (const args of [["status", "ABC-7"], ["open", "ABC-7"], ["resume", "ABC-7"], ["stop", "ABC-7", "--force"]]) {
+      const r = await loop(w, args);
+      expect([args[0], r.rc, slugOf(r.stderr), r.stdout]).toEqual([args[0], 3, "loop-host-unusable", ""]);
+      expect(r.stderr).toContain("mini, where the loop on ABC-7 runs, cannot be reached: down (connection refused). Nothing was changed, and whether anything still runs there is unknown");
+      expect([writes(), sent()]).toEqual(before);
+      expect([w.claims.get("ABC-7")?.claimId, w.issues.get("ABC-7")!.state.type, pointed()]).toEqual([l.claimId, "started", [l.session]]);
+    }
   });
 
   // admits: fault-injection: the stop ran but its answer was lost; saying "stopped" or "failed" would both be guesses. The fake drops the terminal's output to stage it.
