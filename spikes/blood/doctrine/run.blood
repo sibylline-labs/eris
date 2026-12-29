@@ -1,0 +1,237 @@
+/// `eris doctrine path | gates | check`: the three offline verbs over a pulled tree or a named file.
+namespace doctrine
+
+priv struct Files { doctrine: Option<str>, profiles: Option<str> }
+
+pub fn run(argv: [str]) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    try { verb(argv)? } catch {
+        core.Exit { code } => code,
+        Refused { block, code } => { let _ = core.stop(block, code); code },
+        Unported { what } => { let _ = core.unported(what); 70 },
+        std.sys.IoError { .. } => 1,
+    }
+}
+
+priv fn verb(argv: [str]) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { core.Exit, Refused, Unported, std.sys.IoError } {
+    if argv.len() < 2 || argv[0] != "doctrine" { fail Unported { what: "this command line" } }
+    let file = core.Flag { name: "--file", takes_value: true }
+    let flags: Vec<core.Flag> = match argv[1] {
+        "path" => [],
+        "gates" => [move file, core.Flag { name: "--profiles", takes_value: true }],
+        "check" => [move file, core.Flag { name: "--cite" }],
+        _ => fail Unported { what: "eris doctrine ${argv[1]}" },
+    }
+    let formats: u64 = 0
+    for w in argv[2..argv.len()] {
+        if w.is_empty() || w.ends_with("=") { fail Unported { what: "an empty argument" } }
+        if w == "--json" || w == "--output" || w.starts_with("--output=") { formats += 1 }
+    }
+    let a = core.parse_args(argv[2..argv.len()], flags) catch { core.BadArg { why } => fail Unported { what: "this command line ($why)" } }
+    if a.help || a.pos.len() > 0 || formats > 1 { fail Unported { what: "this command line" } }
+    if a.json && argv[1] != "check" { fail Unported { what: "--output json on eris doctrine ${argv[1]}" } }
+    let .Some(home) = std.sys.Env.var("HOME") else { fail Unported { what: "an unset HOME" } }
+    let out = std.bytes.Bytes.new()
+    match argv[1] {
+        "path" => path(home, mut out)?,
+        "gates" => gates(home, a, mut out)?,
+        _ => try { check(home, a, mut out)? } catch {
+            Refused { block, code } => { if a.json { answer_failure(block)? }; fail Refused { block: block.clone(), code } }
+            Unported { what } => fail Unported { what: what.clone() },
+            std.sys.IoError { path, kind } => fail std.sys.IoError { path: path.clone(), kind },
+        },
+    }
+    std.sys.Stdio.write_out(out.view_of())?
+    0
+}
+
+/// The JSON record a failing command owes a caller that asked for JSON (src/cli/failure-record.ts).
+priv fn answer_failure(b: core.Block) needs { std.sys.Stdio } fails { Unported, std.sys.IoError } {
+    let record = Val.Obj([
+        Entry { key: "slug", val: .Str(b.slug.clone()) },
+        Entry { key: "reason", val: .Str(b.what.clone()) },
+        Entry { key: "fix", val: .Str(b.fix.clone()) },
+        Entry { key: "docs", val: .Str("${core.DOCS_BASE}/docs/ERRORS.md#${b.slug}") },
+    ])
+    let out = std.bytes.Bytes.new()
+    write_json(mut out, .Obj([Entry { key: "error", val: move record }]), false)?
+    out.push_byte('\n')
+    std.sys.Stdio.write_out(out.view_of())?
+}
+
+priv fn acting_org(home: str) -> Option<str> needs { std.sys.Env, std.sys.Fs } fails { Unported, std.sys.IoError } { resolve_org(home, std.sys.Fs.resolve(".")?)? }
+
+priv fn path(home: str, mut out: std.bytes.Bytes) needs { std.sys.Env, std.sys.Fs } fails { Refused, Unported, std.sys.IoError } {
+    let fix = "Run 'eris login', then 'eris doctrine pull'; or pass --file <path> to the verb that reads it."
+    let .Some(org) = acting_org(home)? else { fail refuse("doctrine-file-missing", "eris doctrine path: no signed-in org resolves for this directory, so no org policy is pulled", fix) }
+    if org_tree(home, org)?.is_none() { fail refuse("doctrine-file-missing", "eris doctrine path: no org policy is pulled for org $org", fix) }
+    out.push_str("${org_path(home, org)}/doctrine.md\n")
+}
+
+/// The files a verb reads when its flag is absent: the org's verified tree through its link, or none.
+priv fn pulled(home: str) -> Files needs { std.sys.Env, std.sys.Fs } fails { Refused, Unported, std.sys.IoError } {
+    let none = Files { doctrine: .None, profiles: .None }
+    let .Some(org) = acting_org(home)? else { return none }
+    let .Some(dir) = org_tree(home, org)? else { return none }
+    org_governs(dir, org)?
+    let at = org_path(home, org)
+    Files { doctrine: .Some("$at/doctrine.md"), profiles: .Some("$at/profiles.yaml") }
+}
+
+priv fn hash_of(p: Posture) -> Option<str> { if p.sha is .Some(s) { .Some(s[0..12].clone()) } else { .None } }
+
+priv fn cite(p: Posture) -> str {
+    let name = js_trim_end(js_trim_start(p.name))
+    let shown = if name.is_empty() { p.slug.clone() } else { name.to_owned() }
+    if hash_of(p) is .Some(h) { "$shown (${p.slug}@$h)" } else { "$shown (${p.slug})" }
+}
+
+/// The posture `active:` names. A doctrine that repeats a slug answers with its first section.
+priv fn active_of(d: Doctrine) -> Option<view Posture> from { d } {
+    let .Some(a) = d.active else { return .None }
+    for i in 0..d.postures.len() { if d.postures[i].slug == a { return .Some(d.postures[i]) } }
+    .None
+}
+
+priv fn or_null(v: Option<str>) -> Val { if v is .Some(s) { .Str(s.clone()) } else { .Null } }
+
+priv fn check(home: str, a: core.Args, mut out: std.bytes.Bytes) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Refused, Unported, std.sys.IoError } {
+    let named = a.value("--file")
+    if named.is_none() { named = pulled(home)?.doctrine }
+    let .Some(file) = named else {
+        fail refuse("doctrine-file-missing", "eris doctrine check: no --file names a doctrine file, this build names none, and no org policy is pulled", "Pass --file <path>, or run 'eris login', then 'eris doctrine pull'.")
+    }
+    let .Some(text) = read_utf8(file) else { fail refuse("doctrine-file-missing", "$file: cannot read the doctrine file", "Pass --file <path> naming a readable doctrine file.") }
+    let d = read_doctrine(text)?
+    if d.problems.len() > 0 {
+        let lines = ""
+        for p in d.problems { lines.push("$file:${p.line}: ${p.message}\n") }
+        std.sys.Stdio.write_err_bytes(lines)?
+        fail refuse(
+            "doctrine-policy-invalid",
+            "$file: ${d.problems.len()} doctrine problem(s), listed above",
+            "Fix each line named above; a U2/U3 requirement list must keep the floor, final-gates / user-impact are never off,\nand lifts names only U0/U1 classes (never all, U2 or U3) at R1 or R2.",
+        )
+    }
+    let active = active_of(d)
+    if a.has("--cite") {
+        if active is .Some(p) { out.push_str("${cite(p)}\n") }
+        return
+    }
+    if !a.json {
+        for p in d.postures { out.push_str("${if d.active == .Some(p.slug.clone()) { "*" } else { " " }}${p.slug}\t${if p.policy.is_none() { "no-policy" } else { "policy" }}\n") }
+        return
+    }
+    let postures: Vec<Val> = []
+    for p in d.postures.view_of() {
+        postures.push(.Obj([
+            Entry { key: "slug", val: .Str(p.slug.clone()) },
+            Entry { key: "name", val: .Str(p.name.clone()) },
+            Entry { key: "line", val: .Num(p.line.to_f64()) },
+            Entry { key: "section", val: .Str(p.section.clone()) },
+            Entry { key: "policy", val: if p.policy is .Some(v) { v.clone() } else { Val.Null } },
+            Entry { key: "policy_sha256", val: or_null(p.sha) },
+            Entry { key: "policy_hash", val: or_null(hash_of(p)) },
+            Entry { key: "citation", val: .Str(cite(p)) },
+        ]))
+    }
+    let doc = Val.Obj([
+        Entry { key: "active", val: or_null(d.active) },
+        Entry { key: "policy_hash", val: if active is .Some(p) { or_null(hash_of(p)) } else { Val.Null } },
+        Entry { key: "citation", val: if active is .Some(p) { Val.Str(cite(p)) } else { Val.Null } },
+        Entry { key: "postures", val: .Arr(move postures) },
+    ])
+    write_json(mut out, doc, false)?
+    out.push_byte('\n')
+}
+
+/// The profiles in force, as `(profile, required gates)`: the file's, else the built-in spine and deep.
+priv fn read_profiles(file: Option<str>) -> Vec<(str, Vec<str>)> needs { std.sys.Fs } fails { Refused, Unported } {
+    let .Some(f) = file else {
+        return [
+            ("spine", ["premise-gate", "plan-review", "final-gates"]),
+            ("deep", ["premise-gate", "define-future", "sdk-check", "state-machine-gate", "plan-review", "final-gates"]),
+        ]
+    }
+    let fix = "Point --profiles at a YAML map of profile name to a non-empty list of kebab-case gate names,\nor to { require: [<gate>, ...], forbid: [<gate>, ...] } with no gate in both lists."
+    let unreadable = "--profiles $f: cannot read or parse the file"
+    let .Some(text) = read_utf8(f) else { fail refuse("gate-profile-unreadable", unreadable, fix) }
+    let doc = try { parse_yaml(text)? } catch {
+        YamlError.Bad | YamlError.Dup => fail refuse("gate-profile-unreadable", unreadable, fix),
+        YamlError.Odd => fail Unported { what: "a YAML tag or collection key in $f" },
+    }
+    let .Some(ok) = accept(s_profiles(), move doc) else { fail refuse("gate-profile-unreadable", "--profiles $f: not a map of profile name to a gate list or { require, forbid }", fix) }
+    let out: Vec<(str, Vec<str>)> = []
+    if ok.0 is .Obj(es) { for e in es { out.push((e.key.clone(), if e.val.get("require") is .Some(r) { items_of(r) } else { items_of(e.val) })) } }
+    out
+}
+
+/// `gates.<gate>`, else `close.<gate>` (anything but off is on), else on.
+priv fn gate_mode(policy: Val, gate: str) -> str {
+    if policy.get("gates") is .Some(g) && text_at(g, gate) is .Some(m) { return m }
+    if policy.get("close") is .Some(c) && text_at(c, gate) is .Some(m) { return if m == "off" { "off" } else { "on" } }
+    "on"
+}
+
+priv const REQS: [str; 4] = ["revert-path", "zero-downtime", "e2e", "rollback-rehearsal"]
+
+/// What class `U<n>` owes: its floor and the posture's raise, in the contract's order.
+priv fn owed(policy: Val, n: u64) -> Vec<str> {
+    let floor: u64 = if n == 2 { 3 } else if n == 3 { 4 } else { n }
+    let raise: Vec<str> = if policy.get("user_impact") is .Some(u) && u.get("U$n") is .Some(l) { items_of(l) } else { [] }
+    let out: Vec<str> = []
+    for i in 0..4 { if i < floor || raise.contains(REQS[i]) { out.push(REQS[i].clone()) } }
+    out
+}
+
+priv fn setting(block: Option<view Val>, key: str, fallback: str) -> str fails { Unported } {
+    let .Some(b) = block else { return fallback.clone() }
+    let .Some(v) = b.get(key) else { return fallback.clone() }
+    if v is .Num(n) { js_int(n)? } else { v.text().to_owned() }
+}
+
+priv fn gates(home: str, a: core.Args, mut out: std.bytes.Bytes) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Refused, Unported, std.sys.IoError } {
+    let defaults: Option<Files> = .None
+    let named = a.value("--file")
+    if named.is_none() {
+        let f = pulled(home)?
+        named = f.doctrine.clone()
+        defaults = .Some(move f)
+    }
+    let .Some(file) = named else { return }
+    if (try stat_target(file)) is .Err(_) { return }
+    let .Some(text) = read_utf8(file) else { fail refuse("doctrine-file-missing", "$file: cannot read the doctrine file", "Check the file's permissions, or pass --file <path>.") }
+    let d = read_doctrine(text)?
+    if d.problems.len() > 0 {
+        let more = if d.problems.len() > 1 { " (and ${d.problems.len() - 1} more)" } else { "" }
+        fail refuse("doctrine-policy-invalid", "$file:${d.problems[0].line}: ${d.problems[0].message}$more", "Run 'eris doctrine check --file <path>' and fix each line it names.")
+    }
+    let .Some(posture) = active_of(d) else { return }
+    let .Some(policy) = posture.policy else { return }
+    let profiles_file = a.value("--profiles")
+    if profiles_file.is_none() {
+        if defaults.is_none() { defaults = .Some(pulled(home)?) }
+        if defaults is .Some(f) { profiles_file = f.profiles.clone() }
+    }
+    for p in read_profiles(profiles_file)? {
+        for g in p.1 { out.push_str("${p.0}\t$g\t${gate_mode(policy, g)}\n") }
+    }
+    for n in 0..4 {
+        let reqs = owed(policy, n)
+        if reqs.len() > 0 { out.push_str("@user-impact\tU$n\t${std.text.join(reqs, ",")}\n") }
+    }
+    if policy.get("lifts") is .Some(l) && l is .Obj(es) { for e in es { out.push_str("@lift\t${e.key}\t${e.val.text()}\n") } }
+    if policy.get("remediate") is .Some(r) {
+        let on = if r.get("on") is .Some(o) { items_of(o) } else { [] }
+        let rt = r.get("runtime")
+        out.push_str("@remediate\ton\t${std.text.join(on, ",")}\n")
+        out.push_str("@remediate\tloop\t${setting(.Some(r), "loop", "follow-up")?}\n")
+        out.push_str("@remediate\truntime\t${setting(rt, "default", "opencode/vertex")?}→${setting(rt, "escalate", "claude")?}\n")
+        out.push_str("@remediate\tmax_rounds\t${setting(.Some(r), "max_rounds", "2")?}\n")
+        out.push_str("@remediate\tscope\t${setting(.Some(r), "scope", "findings-only")?}\n")
+    }
+    let ask = policy.get("ask")
+    out.push_str("@ask\tmode\t${setting(ask, "mode", "active")?}\n")
+    out.push_str("@ask\ttwo_way_timeout\t${setting(ask, "two_way_timeout", "none")?}\n")
+    out.push_str("@ask\tdigest\t${setting(ask, "digest", "off")?}\n")
+    out.push_str("@ask\tsession_budget\t${setting(ask, "session_budget", "5")?}\n")
+}

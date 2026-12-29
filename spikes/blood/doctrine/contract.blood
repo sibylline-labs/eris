@@ -1,0 +1,386 @@
+/// gates-contract/v1.5 as Schemas: the doctrine `policy:` block, profiles, the org bundle, its settings and
+/// the pulled tree's manifest. Field order is the TypeScript's, because it is the order issues print in.
+namespace doctrine
+
+pub const CONTRACT: str = "gates-contract/v1.5"
+const KEBAB_WANT: str = "a string matching the RegExp ^[a-z0-9]+(-[a-z0-9]+)*$$"
+
+// --- the patterns, by hand -------------------------------------------------------------------------
+
+pub fn one_of(s: str, set: [str]) -> bool {
+    for x in set { if x == s { return true } }
+    false
+}
+priv fn lower_digit(b: u8) -> bool { (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') }
+priv fn alnum(b: u8) -> bool { lower_digit(b) || (b >= 'A' && b <= 'Z') }
+
+pub fn kebab(s: str) -> bool {
+    let b: [u8] = s
+    if b.len() == 0 || b[0] == '-' || b[b.len() - 1] == '-' { return false }
+    for i in 0..b.len() {
+        if b[i] == '-' { if b[i - 1] == '-' { return false } } else if !lower_digit(b[i]) { return false }
+    }
+    true
+}
+
+/// `<head>` or `<head>:<kebab>`, when `head` accepts what stands before the colon.
+priv fn qualified(s: str, head: str -> bool) -> bool {
+    let at = s.find(":") ?? s.len()
+    let first = s[0..at].clone()
+    head(first) && (at == s.len() || kebab(s[at + 1..s.len()]))
+}
+
+priv fn door_head(s: str) -> bool { s == "all" || (s.len() == 2 && s.byte(0) == 'U' && s.byte(1) >= '0' && s.byte(1) <= '3') }
+priv fn lift_head(s: str) -> bool { s == "U0" || s == "U1" }
+
+priv fn all_bytes(s: str, ok: fn(u8) -> bool) -> bool {
+    let bs: [u8] = s
+    for b in bs { if !ok(b) { return false } }
+    true
+}
+priv fn login_byte(b: u8) -> bool { alnum(b) || b == '-' }
+priv fn repo_byte(b: u8) -> bool { alnum(b) || b == '.' || b == '_' || b == '-' }
+priv fn model_byte(b: u8) -> bool { alnum(b) || b == '.' || b == '_' || b == ':' || b == '/' || b == '@' || b == '-' }
+priv fn hex_byte(b: u8) -> bool { (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f') }
+priv fn prefix_byte(b: u8) -> bool { (b >= 'a' && b <= 'z') || b == '_' }
+
+priv fn github_owner(s: str) -> bool { s.len() >= 1 && s.len() <= 39 && s.byte(0) != '-' && all_bytes(s, login_byte) }
+priv fn github_repo(s: str) -> bool {
+    let at = s.find("/") ?? s.len()
+    if at == s.len() { return false }
+    let name = s[at + 1..s.len()]
+    github_owner(s[0..at]) && name.len() >= 1 && name.len() <= 100 && all_bytes(name, repo_byte)
+}
+priv fn uuid(s: str) -> bool {
+    if s.len() != 36 { return false }
+    for i in 0..36 {
+        let dash = i == 8 || i == 13 || i == 18 || i == 23
+        if dash != (s.byte(i) == '-') || (!dash && !hex_byte(s.byte(i))) { return false }
+    }
+    true
+}
+priv fn scope_key(s: str) -> bool {
+    if s.starts_with("repo:") {
+        let rest = s[5..s.len()]
+        for i in 0..rest.len() { if rest.byte(i) >= 'A' && rest.byte(i) <= 'Z' { return false } }
+        return github_repo(rest)
+    }
+    if s.starts_with("linear:team:") { return uuid(s[12..s.len()]) }
+    if s.starts_with("linear:project:") { return uuid(s[15..s.len()]) }
+    if !s.starts_with("srn:") { return false }
+    let rest = s[4..s.len()]
+    let at = rest.find(":") ?? 0
+    at > 0 && all_bytes(rest[0..at], prefix_byte) && at + 1 < rest.len() && !has_js_space(rest[at + 1..rest.len()])
+}
+
+/// Hours of a two-way timeout: `.Some(0)` for `none`, `.None` when it is out of the contract.
+pub fn timeout_hours(s: str) -> Option<u64> {
+    if s == "none" { return .Some(0) }
+    if s.len() < 2 || !s.ends_with("h") || s.byte(0) == '0' || s.byte(0) == '+' { return .None }
+    let n = std.num.parse_u64(s[0..s.len() - 1]) ?? 0
+    if n >= 4 && n <= 720 { .Some(n) } else { .None }
+}
+
+// --- the checks ------------------------------------------------------------------------------------
+
+priv fn every_key(v: Val, ok: fn(str) -> bool) -> bool {
+    if v is .Obj(es) { for e in es { if !ok(e.key) { return false } } }
+    true
+}
+priv fn int_in(v: Val, lo: f64, hi: f64) -> bool { if v is .Num(n) { is_int(n) && n >= lo && n <= hi } else { false } }
+pub fn items_of(v: Val) -> Vec<str> {
+    let out: Vec<str> = []
+    if v is .Arr(xs) { for x in xs { out.push(x.text().to_owned()) } }
+    out
+}
+priv fn count(v: Val) -> u64 { if v is .Arr(xs) { xs.len() } else { 0 } }
+
+priv fn c_kebab(v: Val) -> bool { kebab(v.text()) }
+priv fn c_kebab_keys(v: Val) -> bool { every_key(v, kebab) }
+priv fn c_floor_gates(v: Val) -> bool { text_at(v, "final-gates") != .Some("off") && text_at(v, "user-impact") != .Some("off") }
+priv fn c_door_keys(v: Val) -> bool { every_key(v, { k => qualified(k, door_head) }) }
+priv fn c_lift_keys(v: Val) -> bool { every_key(v, { k => qualified(k, lift_head) }) }
+priv fn c_lift(v: Val) -> bool { qualified(v.text(), lift_head) }
+priv fn c_u3_cap(v: Val) -> bool {
+    if v is .Obj(es) { for e in es { if (e.key == "U3" || e.key.starts_with("U3:")) && e.val.text() == "R2" { return false } } }
+    true
+}
+priv fn c_u2(v: Val) -> bool { let l = items_of(v); l.contains("revert-path") && l.contains("zero-downtime") && l.contains("e2e") }
+priv fn c_u3(v: Val) -> bool { c_u2(v) && items_of(v).contains("rollback-rehearsal") }
+priv fn c_some(v: Val) -> bool { count(v) > 0 }
+priv fn c_runtime(v: Val) -> bool {
+    let s = v.text()
+    if s == "claude" || s == "opencode" { return true }
+    s.starts_with("opencode/") && one_of(s[9..s.len()], ["follow", "vertex", "anthropic", "go", "hybrid"])
+}
+priv fn c_rounds(v: Val) -> bool { int_in(v, 1.0, 5.0) }
+priv fn c_days(v: Val) -> bool { int_in(v, 1.0, 90.0) }
+priv fn c_children(v: Val) -> bool { int_in(v, 1.0, 100.0) }
+priv fn c_minutes(v: Val) -> bool { int_in(v, 1.0, 1440.0) }
+priv fn c_budget(v: Val) -> bool { int_in(v, 1.0, 20.0) }
+priv fn c_positive(v: Val) -> bool { int_in(v, 1.0, 9007199254740991.0) }
+priv fn c_ttl(v: Val) -> bool { int_in(v, 60.0, 3600.0) }
+priv fn c_unlock_gate(v: Val) -> bool { qualified(v.text(), kebab) }
+priv fn c_raise_keys(v: Val) -> bool { every_key(v, { k => k == "*" || kebab(k) }) }
+priv fn c_no_waive(v: Val) -> bool { !v.has("waive") }
+priv fn c_model(v: Val) -> bool { let s = v.text(); s.len() >= 1 && s.len() <= 256 && alnum(s.byte(0)) && all_bytes(s, model_byte) }
+priv fn c_one_way_review(v: Val) -> bool { v.text() != "none" }
+priv fn c_label(v: Val) -> bool { !js_trim_end(v.text()).is_empty() && js_len(v.text()) <= 80 }
+priv fn c_labels(v: Val) -> bool {
+    let l = items_of(v)
+    for i in 0..l.len() { for j in 0..i { if l[i] == l[j] { return false } } }
+    l.len() <= 50
+}
+priv fn c_timeout(v: Val) -> bool { timeout_hours(v.text()).is_some() }
+priv fn c_not_both(v: Val) -> bool {
+    let .Some(f) = v.get("forbid") else { return true }
+    let .Some(r) = v.get("require") else { return true }
+    let required = items_of(r)
+    for g in items_of(f) { if required.contains(g) { return false } }
+    true
+}
+priv fn c_nonempty(v: Val) -> bool { !v.text().is_empty() }
+priv fn c_sha(v: Val) -> bool { v.text().len() == 12 && all_bytes(v.text(), hex_byte) }
+priv fn c_org(v: Val) -> bool { is_org_id(v.text()) }
+priv fn c_repo(v: Val) -> bool { github_repo(v.text()) }
+priv fn c_login(v: Val) -> bool {
+    let s = v.text()
+    github_owner(s[0..if s.ends_with("[bot]") { s.len() - 5 } else { s.len() }])
+}
+priv fn c_scope_keys(v: Val) -> bool { every_key(v, scope_key) }
+priv fn c_layer(v: Val) -> bool { text_at(v, "mode") != .Some("layer") || !(v.has("active") || v.has("postures") || v.has("loops")) }
+
+// --- the policy --------------------------------------------------------------------------------------
+
+priv fn s_kebab() -> Schema { s_of(.Str).check(c_kebab, KEBAB_WANT) }
+priv fn s_req() -> Schema { s_lit(["revert-path", "zero-downtime", "e2e", "rollback-rehearsal"]) }
+priv fn s_reqs() -> Schema { s_arr(s_req()) }
+priv fn s_escalate() -> Schema { s_arr(s_lit(["one-way-door", "cross-repo-seam", "U1", "U2", "U3"])) }
+priv fn s_mechanism() -> Schema { s_lit(["adversarial-review", "linear-review", "both", "none"]) }
+priv fn s_gate_name() -> Schema { s_of(.Str).check(c_kebab, "a kebab-case gate name") }
+priv fn s_days() -> Schema { s_of(.Num).check(c_days, "an integer from 1 to 90") }
+
+priv fn s_raised() -> Schema {
+    s_arr(s_of(.Str).check(c_unlock_gate, "a kebab-case gate name with optional :qualifier (e.g. adversarial-review:max)"))
+        .check(c_some, "at least one gate: an empty raise list reads as a waiver, and doctrine only raises")
+}
+priv fn s_raise() -> Schema {
+    s_rec(s_struct([opt("merge", s_raised()), opt("deploy", s_raised()), opt("effect", s_raised())]))
+        .check(c_raise_keys, "raise keys: a kebab-case surface name, or * for every surface")
+}
+priv fn s_ceilings() -> Schema {
+    s_rec(s_lit(["R0", "R1", "R2"]))
+        .check(c_door_keys, "door classes: all, U0-U3, or U<n>:<crossing>")
+        .check(c_u3_cap, "no U3 class above R1 (U3 is capped at R1)")
+}
+priv fn s_review() -> Schema {
+    s_struct([
+        opt("mechanism", s_mechanism()),
+        opt("one-way", s_mechanism().check(c_one_way_review, "a review for one-way doors: adversarial-review, linear-review or both, never none")),
+    ])
+}
+priv fn s_route(move more: Vec<Field>) -> Schema {
+    let fields: Vec<Field> = [
+        opt("runtime", s_lit(["claude", "opencode"])),
+        opt("model", s_of(.Str).check(c_model, "a model id of at most 256 characters")),
+        opt("effort", s_lit(["low", "medium", "high", "xhigh", "max"])),
+    ]
+    for f in move more { fields.push(f) }
+    s_struct(move fields)
+}
+
+/// `GateDoctrinePolicy`, or with `full` the `DoctrinePolicy` that `doctrine check` reads: `ask` typed, and
+/// `signoff.waive` typed only to be refused.
+pub fn s_policy(full: bool) -> Schema {
+    let signoff: Vec<Field> = [
+        opt("one-way", s_lit(["human", "self"])),
+        opt("two-way", s_lit(["human", "self"])),
+        opt("unlock", s_lit(["on", "off"])),
+        opt("raise", s_raise()),
+    ]
+    if full { signoff.push(opt("waive", s_of(.Any))) }
+    let signoff_schema = s_struct(move signoff)
+    if full { signoff_schema = (move signoff_schema).check(c_no_waive, "no signoff.waive: doctrine only raises a surface's unlock bar, never waives a repo-declared gate") }
+    let runtime = "claude, opencode, or opencode/<follow|vertex|anthropic|go|hybrid>"
+    let fields: Vec<Field> = [
+        opt("profile_default", s_kebab()),
+        opt("escalate_on", s_escalate()),
+        opt("gates", s_rec(s_lit(["on", "lite", "once-at-end", "off"]))
+            .check(c_kebab_keys, "kebab-case gate names")
+            .check(c_floor_gates, "final-gates and user-impact not off (they enforce the user-impact floor; use lite or once-at-end)")),
+        opt("signoff", move signoff_schema),
+        opt("close", s_rec(s_lit(["on", "file-only", "off"])).check(c_kebab_keys, "kebab-case close stage names")),
+        opt("ceilings", s_ceilings()),
+        opt("lifts", s_rec(s_lit(["R1", "R2"])).check(c_lift_keys, "lift classes U0, U1 or U<0|1>:<crossing>; never all, U2 or U3 (their sign-off is the floor)")),
+        opt("remediate", s_struct([
+            req("on", s_arr(s_lit(["final-gates-fail", "unlock-gate-fail"])).check(c_some, "at least one of final-gates-fail, unlock-gate-fail")),
+            opt("loop", s_kebab()),
+            opt("runtime", s_struct([opt("default", s_of(.Str).check(c_runtime, runtime)), opt("escalate", s_of(.Str).check(c_runtime, runtime))])),
+            opt("max_rounds", s_of(.Num).check(c_rounds, "an integer from 1 to 5")),
+            opt("scope", s_lit(["findings-only"])),
+        ])),
+        opt("routing", s_route([opt("roles", s_struct([opt("tpm", s_route([])), opt("loop", s_route([])), opt("review", s_route([]))]))])),
+        opt("review", s_review()),
+        opt("tpm", s_struct([
+            opt("pulse_days", s_days()),
+            opt("harmonize_days", s_days()),
+            opt("harmonize_min_children", s_of(.Num).check(c_children, "an integer from 1 to 100")),
+            opt("stale_wip_days", s_days()),
+            opt("capture_days", s_days()),
+            opt("exempt_labels", s_arr(s_of(.Str).check(c_label, "a label name of 1 to 80 characters")).check(c_labels, "at most 50 distinct labels")),
+            opt("child_stall_minutes", s_of(.Num).check(c_minutes, "an integer from 1 to 1440")),
+        ])),
+    ]
+    if full {
+        fields.push(opt("ask", s_struct([
+            opt("mode", s_lit(["active", "paused"])),
+            opt("two_way_timeout", s_of(.Str).check(c_timeout, "none, or <n>h with n from 4 to 720 (a two-way ask is never answered by timeout sooner than 4h)")),
+            opt("digest", s_lit(["off", "hourly", "daily"])),
+            opt("session_budget", s_of(.Num).check(c_budget, "an integer from 1 to 20")),
+        ])))
+    }
+    fields.push(opt("user_impact", s_struct([
+        opt("U0", s_reqs()),
+        opt("U1", s_reqs()),
+        opt("U2", s_reqs().check(c_u2, "a list holding revert-path, zero-downtime, e2e (the U2 floor cannot be waived)")),
+        opt("U3", s_reqs().check(c_u3, "a list holding revert-path, zero-downtime, e2e, rollback-rehearsal (the U3 floor cannot be waived)")),
+    ])))
+    s_struct(move fields)
+}
+
+// --- profiles, the bundle, the manifest ----------------------------------------------------------------
+
+pub fn s_profiles() -> Schema {
+    let required = s_arr(s_gate_name()).check(c_some, "at least one gate")
+    let guarded = s_struct([req("require", s_arr(s_gate_name()).check(c_some, "at least one gate")), opt("forbid", s_arr(s_gate_name()))])
+        .check(c_not_both, "no gate both required and forbidden")
+    s_rec(s_of(.Either { list: Box.new(move required), other: Box.new(move guarded) })).check(c_kebab_keys, "kebab-case profile names")
+}
+
+priv fn s_postures() -> Schema {
+    s_rec(s_struct([
+        req("name", s_of(.Str).check(c_nonempty, "a name")),
+        req("bullets", s_arr(s_of(.Str))),
+        req("policy", s_policy(false)),
+    ])).check(c_kebab_keys, "kebab-case posture slugs")
+}
+priv fn s_loops() -> Schema { s_rec(s_of(.Str)).check(c_kebab_keys, "kebab-case loop slugs") }
+
+priv fn s_overrides() -> Schema {
+    s_rec(s_struct([
+        opt("label", s_of(.Str)),
+        opt("mode", s_lit(["complete", "layer"])),
+        opt("active", s_kebab()),
+        opt("postures", s_postures()),
+        opt("policy", s_policy(false)),
+        opt("profiles", s_profiles()),
+        opt("loops", s_loops()),
+    ]).check(c_layer, "mode: complete on an override that sets active, postures or loops")).check(c_scope_keys, "scope keys")
+}
+
+priv fn s_mandated() -> Schema {
+    s_struct([
+        opt("gates", s_rec(s_lit(["on", "once-at-end", "lite"])).check(c_kebab_keys, "kebab-case gate names")),
+        opt("required_gates", s_arr(s_gate_name())),
+        opt("signoff", s_struct([opt("one-way", s_lit(["human"])), opt("two-way", s_lit(["human"])), opt("unlock", s_lit(["off"])), opt("raise", s_raise())])),
+        opt("review", s_review()),
+        opt("user_impact", s_struct([opt("U0", s_reqs()), opt("U1", s_reqs()), opt("U2", s_reqs()), opt("U3", s_reqs())])),
+        opt("close", s_rec(s_lit(["on", "file-only"])).check(c_kebab_keys, "kebab-case close stage names")),
+        opt("ceilings", s_ceilings()),
+        opt("escalate_on", s_escalate()),
+        opt("forbid_lifts", s_arr(s_of(.Str).check(c_lift, "a lift class"))),
+    ])
+}
+
+pub fn s_bundle() -> Schema {
+    s_struct([
+        req("active", s_kebab()),
+        req("postures", s_postures()),
+        req("profiles", s_profiles()),
+        req("loops", s_loops()),
+        opt("overrides", s_overrides()),
+        opt("mandated", s_mandated()),
+    ])
+        .check(c_active_exists, "an active posture that the postures map holds")
+        .check(c_profiles_exist, "every posture's profile_default naming a profile in profiles")
+        .check(c_loops_exist, "every posture's remediation loop naming a loop in loops")
+        .check(c_loops_fit, "loops totalling at most 262144 UTF-8 bytes")
+}
+
+priv fn c_active_exists(b: Val) -> bool {
+    let .Some(ps) = b.get("postures") else { return false }
+    ps.has(text_at(b, "active") ?? "")
+}
+
+/// A `layer` override: the policies it makes of the org's postures are held to the org's cross-references.
+priv fn is_layer(key: str, o: Val) -> bool {
+    if text_at(o, "mode") is .Some(m) { return m == "layer" }
+    !key.starts_with("linear:") && !(o.has("active") || o.has("postures") || o.has("loops"))
+}
+
+/// `field` of `base` with `layer` put over it: a scalar or whole-block field replaces.
+priv fn layered(base: Val, layer: Option<view Val>, field: str) -> Option<view Val> from { base, layer } {
+    if layer is .Some(l) { if l.get(field) is .Some(v) { return .Some(v) } }
+    base.get(field)
+}
+
+priv fn policy_holds(b: Val, base: Val, layer: Option<view Val>, over: Option<view Val>, loops: bool) -> bool {
+    if loops {
+        let .Some(r) = layered(base, layer, "remediate") else { return true }
+        let .Some(have) = b.get("loops") else { return false }
+        return have.has(text_at(r, "loop") ?? "follow-up")
+    }
+    let .Some(p) = layered(base, layer, "profile_default") else { return true }
+    if b.get("profiles") is .Some(ps) && ps.has(p.text()) { return true }
+    if over is .Some(ps) { return ps.has(p.text()) }
+    false
+}
+
+priv fn every_policy(b: Val, loops: bool) -> bool {
+    let .Some(postures) = b.get("postures") else { return false }
+    let .Obj(ps) = postures else { return false }
+    for p in ps {
+        let .Some(policy) = p.val.get("policy") else { return false }
+        if !policy_holds(b, policy, .None, .None, loops) { return false }
+        if b.get("overrides") is .Some(os) && os is .Obj(es) {
+            for o in es {
+                if is_layer(o.key, o.val) && !policy_holds(b, policy, o.val.get("policy"), o.val.get("profiles"), loops) { return false }
+            }
+        }
+    }
+    true
+}
+priv fn c_profiles_exist(b: Val) -> bool { every_policy(b, false) }
+priv fn c_loops_exist(b: Val) -> bool { every_policy(b, true) }
+
+priv fn loop_bytes(scope: Val) -> u64 {
+    let n: u64 = 0
+    if scope.get("loops") is .Some(l) && l is .Obj(es) { for e in es { n += e.val.text().len() } }
+    n
+}
+priv fn c_loops_fit(b: Val) -> bool {
+    let n = loop_bytes(b)
+    if b.get("overrides") is .Some(os) && os is .Obj(es) { for o in es { n += loop_bytes(o.val) } }
+    n <= 262144
+}
+
+pub fn s_manifest() -> Schema {
+    s_struct([
+        req("contract", s_lit([CONTRACT])),
+        req("org", s_of(.Str).check(c_org, "a 26-character org ULID")),
+        req("bundle_sha", s_of(.Str).check(c_sha, "12 lowercase hex characters")),
+        req("settings", s_struct([
+            opt("skills_repo", s_of(.Str).check(c_repo, "owner/repo")),
+            req("staleness", s_lit(["soft", "hard"])),
+            req("ci", s_struct([
+                req("check_profile_in_ci", s_lit(["on", "off"])),
+                req("untracked_prs", s_lit(["block", "warn", "allow"])),
+                req("bot_allowlist", s_arr(s_of(.Str).check(c_login, "a GitHub login, optionally ending [bot]"))),
+            ])),
+            opt("spend_cap_calls", s_of(.Num).check(c_positive, "a positive integer")),
+            opt("approval_ttl_seconds", s_of(.Num).check(c_ttl, "an integer between 60 and 3600")),
+        ])),
+        req("files", s_rec(s_of(.Str))),
+        req("pulled_at", s_of(.Str)),
+    ])
+}

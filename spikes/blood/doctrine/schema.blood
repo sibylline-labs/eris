@@ -1,0 +1,137 @@
+/// The slice of Effect Schema the contract uses: decode, strip undeclared keys, and collect every issue
+/// in the words packages/gates-contract/src/decode.ts prints.
+namespace doctrine
+
+pub struct Check { ok: fn(Val) -> bool, want: str }
+
+pub struct Field { name: str, schema: Schema, required: bool }
+
+pub enum Shape {
+    Str,
+    Num,
+    Any,
+    Lit { vals: Vec<str> },
+    Struct { fields: Vec<Field> },
+    Rec { value: Box<Schema> },
+    Arr { item: Box<Schema> },
+    /// A list, or the struct form of the same thing.
+    Either { list: Box<Schema>, other: Box<Schema> },
+}
+
+pub struct Schema { shape: Shape, checks: Vec<Check> }
+
+pub fn s_of(move shape: Shape) -> Schema { Schema { shape: move shape, checks: [] } }
+pub fn s_lit(move vals: Vec<str>) -> Schema { s_of(.Lit { vals: move vals }) }
+pub fn s_struct(move fields: Vec<Field>) -> Schema { s_of(.Struct { fields: move fields }) }
+pub fn s_rec(move value: Schema) -> Schema { s_of(.Rec { value: Box.new(move value) }) }
+pub fn s_arr(move item: Schema) -> Schema { s_of(.Arr { item: Box.new(move item) }) }
+
+pub fn Schema.check(move s: Schema, ok: fn(Val) -> bool, want: str) -> Schema {
+    s.checks.push(Check { ok, want: want.clone() })
+    s
+}
+
+pub fn opt(name: str, move schema: Schema) -> Field { Field { name: name.clone(), schema: move schema, required: false } }
+pub fn req(name: str, move schema: Schema) -> Field { Field { name: name.clone(), schema: move schema, required: true } }
+
+pub struct Issue { path: str, message: str }
+
+/// What a decode found: every issue, and whether any key was undeclared (which a strict decode refuses).
+pub struct Found { issues: Vec<Issue>, extra: bool }
+
+priv fn describe(s: Schema) -> str {
+    if s.checks.len() > 0 { return s.checks[s.checks.len() - 1].want.clone() }
+    match s.shape {
+        .Str => "string",
+        .Num => "number",
+        .Any => "unknown",
+        .Lit { vals } => {
+            let out = ""
+            for i in 0..vals.len() { out.push(if i > 0 { " | \"" } else { "\"" }); out.push(vals[i]); out.push("\"") }
+            out
+        }
+        .Struct { .. } | .Rec { .. } => "object",
+        .Arr { .. } | .Either { .. } => "array",
+    }
+}
+
+priv fn add(mut found: Found, move message: str) { found.issues.push(Issue { path: "", message: move message }) }
+
+/// Name `key` in front of the path of every issue from index `from` on.
+priv fn under(mut found: Found, from: u64, key: str) {
+    for i in from..found.issues.len() {
+        let rest = std.mem.take(mut found.issues[i].path)
+        found.issues[i].path = if rest.is_empty() { key.clone() } else { "$key.$rest" }
+    }
+}
+
+pub fn decode(s: Schema, move v: Val, mut found: Found) -> Val {
+    let before = found.issues.len()
+    let fits = match s.shape {
+        .Any => true,
+        .Str => v is .Str(_),
+        .Num => v is .Num(_),
+        .Lit { vals } => v is .Str(_) && vals.contains(v.text().to_owned()),
+        .Struct { .. } | .Rec { .. } => v is .Obj(_),
+        .Arr { .. } => v is .Arr(_),
+        .Either { .. } => v is .Arr(_) | .Obj(_),
+    }
+    if !fits {
+        let any = if s.shape is .Lit { .. } { "any of: " } else { "" }
+        add(mut found, "Expected $any${describe(s)}")
+        return .Null
+    }
+    let out: Val = match s.shape {
+        .Struct { fields } => {
+            let .Obj(es) = move v else { return .Null }
+            let kept: Vec<Entry> = []
+            let used: u64 = 0
+            for f in fields {
+                let hit = es.find_index { e => e.key == f.name }
+                if hit is .Some(i) {
+                    used += 1
+                    let from = found.issues.len()
+                    let val = decode(f.schema, std.mem.replace(mut es[i].val, Val.Null), mut found)
+                    under(mut found, from, f.name)
+                    kept.push(Entry { key: f.name.clone(), val: move val })
+                } else if f.required {
+                    found.issues.push(Issue { path: f.name.clone(), message: "Missing required key" })
+                }
+            }
+            if used < es.len() { found.extra = true }
+            .Obj(move kept)
+        }
+        .Rec { value } => {
+            let .Obj(es) = move v else { return .Null }
+            for i in 0..es.len() {
+                let from = found.issues.len()
+                es[i].val = decode(value.view(), std.mem.replace(mut es[i].val, Val.Null), mut found)
+                under(mut found, from, "$$key")
+            }
+            .Obj(move es)
+        }
+        .Arr { item } => {
+            let .Arr(items) = move v else { return .Null }
+            for i in 0..items.len() {
+                let from = found.issues.len()
+                items[i] = decode(item.view(), std.mem.replace(mut items[i], Val.Null), mut found)
+                under(mut found, from, "$i")
+            }
+            .Arr(move items)
+        }
+        .Either { list, other } => if v is .Arr(_) { decode(list.view(), move v, mut found) } else { decode(other.view(), move v, mut found) },
+        _ => move v,
+    }
+    // A check reads only a value whose shape held.
+    if found.issues.len() == before {
+        for c in s.checks { if !(c.ok)(out) { add(mut found, "Expected ${c.want}") } }
+    }
+    out
+}
+
+/// The decoded value, or `.None` when it has any issue.
+pub fn accept(s: Schema, move v: Val) -> Option<(Val, bool)> {
+    let found = Found { issues: [], extra: false }
+    let out = decode(s, move v, mut found)
+    if found.issues.is_empty() { .Some((move out, found.extra)) } else { .None }
+}

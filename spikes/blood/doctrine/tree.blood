@@ -1,0 +1,290 @@
+/// The org this directory acts as, and its pulled tree under ~/.eris/doctrine/<orgId>, verified offline.
+namespace doctrine
+
+/// A failure block and the exit code it ends with.
+pub struct Refused { block: core.Block, code: u8 }
+
+pub fn refuse(slug: str, what: str, fix: str) -> Refused {
+    Refused { block: core.Block { slug: slug.clone(), what: what.clone(), fix: fix.clone() }, code: 3 }
+}
+
+/// Node's `statSync`. `std.sys.Fs.stat` answers for a link itself, so it would judge the link's mode, not the file's.
+pub fn stat_target(path: str) -> std.sys.Stat needs { std.sys.Fs } fails { std.sys.IoError } { std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))? }
+
+// --- the org --------------------------------------------------------------------------------------------
+
+pub fn is_org_id(s: str) -> bool {
+    if s.len() != 26 { return false }
+    for i in 0..26 { if !"0123456789ABCDEFGHJKMNPQRSTVWXYZ".contains(s[i..i + 1]) { return false } }
+    true
+}
+
+/// The org a `sib_<org>_<secret>` bearer claims.
+priv fn token_org(t: str) -> Option<str> {
+    if t.len() != 74 || !t.starts_with("sib_") || t.byte(30) != '_' { return .None }
+    for i in 31..74 {
+        let b = t.byte(i)
+        if !((b >= '0' && b <= '9') || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || b == '_' || b == '-') { return .None }
+    }
+    let org = t[4..30].clone()
+    if is_org_id(org) { .Some(org) } else { .None }
+}
+
+priv fn full(v: Val, key: str) -> Option<str> {
+    let .Some(s) = text_at(v, key) else { return .None }
+    if s.is_empty() { .None } else { .Some(s) }
+}
+
+/// The org whose login bearer resolves here, `.None` for every reason one does not: `path` and the
+/// verbs' defaults treat them all alike (`resolveOrgBearer` in src/runtime/credentials.ts).
+pub fn resolve_org(home: str, cwd: str) -> Option<str> needs { std.sys.Env, std.sys.Fs } fails { Unported } {
+    let file: Val = .Obj([])
+    let path = "$home/.eris/yaks.json"
+    match (try stat_target(path)) {
+        .Ok(st) => {
+            if (st.mode & 0o044u16) != 0u16 { return .None }
+            let .Some(raw) = read_utf8(path) else { return .None }
+            let .Some(v) = parse_json(raw) else { return .None }
+            if !(v is .Obj(_)) { return .None }
+            file = move v
+        }
+        .Err(e) => if e.kind != std.sys.IoKind.NotFound { return .None },
+    }
+    let named: Option<str> = std.sys.Env.var_non_empty("ERIS_ORG")
+    if named is .Some(o) { if !is_org_id(o) { return .None } }
+    else {
+        match manifest_org(home, cwd)? {
+            .Default => {}
+            .Org(o) => named = .Some(o.clone()),
+            .Refused => return .None,
+        }
+    }
+    let env_token = std.sys.Env.var_non_empty("ERIS_YAKS_TOKEN")
+    let env_url = std.sys.Env.var_non_empty("ERIS_YAKS_URL")
+    let token = full(file, "token")
+    let default_org: Option<str> = if token is .Some(t) { token_org(t) } else { .None }
+    let url = full(file, "url")
+    let org: Option<str> = .None
+    if named is .Some(want) {
+        let from_default = default_org is .Some(d) && d == want
+        let entry_url: Option<str> = .None
+        let entry_token: Option<str> = .None
+        if from_default {
+            entry_url = url.clone()
+            entry_token = token.clone()
+        } else if file.get("orgs") is .Some(orgs) && orgs.get(want) is .Some(e) && text_at(e, "token") is .Some(t) {
+            if token_org(t) is .Some(o) && o == want {
+                entry_token = .Some(t.clone())
+                entry_url = full(e, "url")
+            }
+        }
+        if env_token is .Some(t) {
+            if token_org(t) != .Some(want.clone()) { return .None }
+            url = move entry_url
+        } else {
+            if entry_token.is_none() { return .None }
+            if entry_url.is_some() { url = move entry_url }
+        }
+        token = move entry_token
+        org = .Some(want.clone())
+    } else {
+        org = if env_token is .Some(t) { token_org(t) } else { move default_org }
+    }
+    if env_token.is_none() && token.is_none() { return .None }
+    if env_url.is_some() { url = move env_url }
+    if url is .Some(u) { if !sendable(u)? { return .None } }
+    else if env_token.is_some() { return .None }
+    org
+}
+
+/// Whether the bearer may go to `url` (`bearerUrlRefusal`). A host spelling only a URL parser can judge is unported.
+priv fn sendable(url: str) -> bool fails { Unported } {
+    let bs: [u8] = url
+    for b in bs { if b <= 0x20 || b == 0x7f || b == '?' || b == '#' || b == '@' || b == '\\' { return false } }
+    let rest = if url.starts_with("https://") { url[8..url.len()] } else if url.starts_with("http://") { url[7..url.len()] } else { fail Unported { what: "this login URL" } }
+    let host = rest[0..rest.find("/") ?? rest.len()]
+    let colon = if host.starts_with("[::1]") { 5 } else { host.find(":") ?? host.len() }
+    let name = host[0..colon]
+    for i in colon + 1..std.num.max(host.len(), colon + 1) { if host.byte(i) < '0' || host.byte(i) > '9' { fail Unported { what: "this login URL" } } }
+    if name == "[::1]" || name == "localhost" || name == "127.0.0.1" { return true }
+    let letters = false
+    for i in 0..name.len() {
+        let b = name.byte(i)
+        if b >= 'a' && b <= 'z' { letters = true } else if !((b >= '0' && b <= '9') || b == '.' || b == '-') { fail Unported { what: "this login URL" } }
+    }
+    if !letters { fail Unported { what: "this login URL" } }
+    url.starts_with("https://")
+}
+
+priv enum Selected { Default, Org { org: str }, Refused }
+
+/// `repo.org` in the nearest manifest at or above `cwd`, up to the checkout root, home, or `/`.
+priv fn manifest_org(home: str, cwd: str) -> Selected needs { std.sys.Fs } fails { Unported } {
+    let dir = cwd.clone()
+    let stop = std.path.normalize(home)
+    for _ in 0..64 {
+        if dir == stop { return .Default }
+        if !"$dir/".contains("/node_modules/") {
+            let ts = "$dir/eris.config.ts"
+            if !absent(ts) { fail Unported { what: ts } }
+            let path = "$dir/eris.yaml"
+            if !absent(path) {
+                let .Some(raw) = read_utf8(path) else { return .Refused }
+                let v = try { parse_yaml(raw)? } catch {
+                    YamlError.Bad => return .Refused,
+                    YamlError.Dup | YamlError.Odd => fail Unported { what: "the YAML in $path" },
+                }
+                if v.get("repo") is .Some(repo) && repo.get("org") is .Some(o) {
+                    return if is_org_id(o.text()) { .Org(o.text().to_owned()) } else { .Refused }
+                }
+            }
+        }
+        if is_checkout(dir) is .Some(root) { if root { return .Default } } else { return .Refused }
+        let up = std.path.parent(dir) ?? "/"
+        if up == dir { return .Default }
+        dir = up
+    }
+    .Default
+}
+
+priv fn missing(e: std.sys.IoError) -> bool { e.kind == std.sys.IoKind.NotFound || e.kind == std.sys.IoKind.NotDir }
+priv fn absent(path: str) -> bool needs { std.sys.Fs } { if (try stat_target(path)) is .Err(e) { missing(e) } else { false } }
+
+/// Whether `dir` is a git checkout's root; `.None` when its `.git` cannot be inspected.
+priv fn is_checkout(dir: str) -> Option<bool> needs { std.sys.Fs } {
+    match (try stat_target("$dir/.git")) {
+        .Err(e) => if missing(e) { .Some(false) } else { .None },
+        .Ok(st) => {
+            if st.kind == .Dir {
+                return match (try stat_target("$dir/.git/HEAD")) { .Ok(_) => .Some(true), .Err(e) => if missing(e) { .Some(false) } else { .None } }
+            }
+            if st.kind != .File { return .Some(false) }
+            let .Some(text) = read_utf8("$dir/.git") else { return .None }
+            .Some(text.starts_with("gitdir:"))
+        }
+    }
+}
+
+/// `readFileSync(path, "utf8")`: bytes that are not UTF-8 become U+FFFD. `.None` when it throws.
+pub fn read_utf8(path: str) -> Option<str> needs { std.sys.Fs } {
+    if (try std.sys.Fs.read(path)) is .Ok(bytes) { .Some(std.Vec.into_str_lossy(bytes.clone())) } else { .None }
+}
+
+// --- the tree -------------------------------------------------------------------------------------------
+
+pub fn org_path(home: str, org: str) -> str { std.path.normalize("$home/.eris/doctrine/$org") }
+
+priv fn modified(org: str, what: str) -> Refused {
+    refuse(
+        "doctrine-local-modified",
+        "~/.eris/doctrine/$org/: $what, so it no longer matches the org's policy this machine pulled",
+        "Run 'eris doctrine push' to save the edits as the org's policy, or 'eris doctrine pull --force' to discard them and restore the org's policy.",
+    )
+}
+
+priv fn unpushable(org: str, what: str) -> Refused {
+    refuse(
+        "doctrine-push-invalid",
+        "~/.eris/doctrine/$org/: $what, so it cannot be pushed",
+        "Fix or remove the named file ('eris doctrine check --file <doctrine.md>' names doctrine problems), then 'eris doctrine push' again; or run 'eris doctrine pull --force' to discard local edits.",
+    )
+}
+
+/// Every file but the manifest, by relative path, in JavaScript's sort order.
+priv fn list_tree(dir: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out: Vec<str> = []
+    for e in std.sys.Fs.list(dir)? {
+        if e.name == "manifest.json" { continue }
+        if e.kind == .Dir && e.name == "loops" {
+            for l in std.sys.Fs.list("$dir/loops")? { out.push("loops/${l.name}") }
+        } else { out.push(e.name.clone()) }
+    }
+    out.sort_by { (a: str, b: str) -> Ordering => js_cmp(a, b) }
+    out
+}
+
+/// The decoded manifest, and the sentence naming what is wrong with it otherwise.
+priv fn read_manifest(dir: str, org: str) -> Val needs { std.sys.Fs } fails { NotBundle } {
+    let .Some(raw) = read_utf8("$dir/manifest.json") else { fail NotBundle { why: "manifest.json is unreadable" } }
+    let .Some(v) = parse_json(raw) else { fail NotBundle { why: "manifest.json is unreadable" } }
+    let .Some(m) = accept(s_manifest(), move v) else { fail NotBundle { why: "manifest.json is not a manifest" } }
+    let named = text_at(m.0, "org") ?? ""
+    if named != org { fail NotBundle { why: "manifest.json names org $named" } }
+    let (manifest, _) = move m
+    manifest
+}
+
+/// `computeGatesBundleSha`: 12 hex of the SHA-256 over the canonical JSON of `{ bundle, settings }`.
+priv fn bundle_sha(bundle: Val, manifest: Val) -> str fails { Unported } {
+    let out = std.bytes.Bytes.with_capacity(65536)
+    out.push_str("{\"bundle\":")
+    write_json(mut out, bundle, true)?
+    out.push_str(",\"settings\":")
+    if manifest.get("settings") is .Some(s) { write_json(mut out, s, true)? }
+    out.push_byte('}')
+    sha256_hex(out.view_of())[0..12].clone()
+}
+
+/// Verify a tree against its manifest: the file set, each file's sha256, then the bundle's own sha.
+priv fn verify_tree(dir: str, org: str) -> Val needs { std.sys.Fs } fails { NotBundle, Unported } {
+    let manifest = read_manifest(dir, org)?
+    let present = list_tree(dir) catch { std.sys.IoError { .. } => fail NotBundle { why: "its files are unreadable" } }
+    let .Some(hashes) = manifest.get("files") else { fail NotBundle { why: "" } }
+    let expected = keys_of(hashes)
+    expected.sort_by { (a: str, b: str) -> Ordering => js_cmp(a, b) }
+    for p in present { if !hashes.has(p) { fail NotBundle { why: "$p was added" } } }
+    for p in expected { if !present.contains(p) { fail NotBundle { why: "$p was removed" } } }
+    let files: Vec<Entry> = []
+    for rel in expected {
+        let bytes = std.sys.Fs.read("$dir/$rel") catch { std.sys.IoError { .. } => fail NotBundle { why: "$rel is unreadable" } }
+        if sha256_hex(bytes) != (text_at(hashes, rel) ?? "") { fail NotBundle { why: "$rel was edited" } }
+        files.push(Entry { key: rel.clone(), val: .Str(std.Vec.into_str_lossy(move bytes)) })
+    }
+    let (raw, _) = bundle_from(move files)?
+    let .Some(ok) = accept(s_bundle(), move raw) else { fail NotBundle { why: "its files no longer decode as a policy bundle" } }
+    let (bundle, _) = move ok
+    let sha = bundle_sha(bundle, manifest)?
+    let want = text_at(manifest, "bundle_sha") ?? ""
+    if sha != want { fail NotBundle { why: "its bundle hashes to $sha, not $want" } }
+    manifest
+}
+
+/// The verified tree's real directory, `.None` when the org has none.
+pub fn org_tree(home: str, org: str) -> Option<str> needs { std.sys.Fs } fails { Refused, Unported } {
+    let link = org_path(home, org)
+    if (try std.sys.Fs.lstat(link)) is .Err(_) { return .None }
+    // `Fs.resolve` answers for a link whose target is gone, where realpath throws.
+    if (try stat_target(link)) is .Err(_) { fail modified(org, "its link names no tree") }
+    let dir = std.sys.Fs.resolve(link) catch { std.sys.IoError { .. } => fail modified(org, "its link names no tree") }
+    let _ = verify_tree(dir, org) catch { NotBundle { why } => fail modified(org, why), Unported { what } => fail Unported { what: what.clone() } }
+    .Some(dir)
+}
+
+priv fn is_bundle_file(rel: str) -> bool {
+    one_of(rel, ["doctrine.md", "profiles.yaml", "overrides.yaml", "mandated.yaml"]) || (rel.starts_with("loops/") && rel.ends_with(".md") && rel.len() > 9)
+}
+
+/// `governedTree` for a verb: the tree read again as a push would read it (`readLocalBundle`), its sha taken
+/// again, and refused as unported when a scope or a floor could govern instead of the org's own policy.
+pub fn org_governs(dir: str, org: str) needs { std.sys.Fs } fails { Refused, Unported } {
+    let bundle = local_bundle(dir, org) catch { NotBundle { why } => fail unpushable(org, why), Unported { what } => fail Unported { what: what.clone() } }
+    if bundle.has("mandated") { fail Unported { what: "an org floor (mandated.yaml)" } }
+    if bundle.get("overrides") is .Some(o) && keys_of(o).len() > 0 { fail Unported { what: "scoped policy (overrides.yaml)" } }
+}
+
+priv fn local_bundle(dir: str, org: str) -> Val needs { std.sys.Fs } fails { NotBundle, Unported } {
+    let manifest = read_manifest(dir, org)?
+    let present = list_tree(dir) catch { std.sys.IoError { .. } => fail NotBundle { why: "its files are unreadable" } }
+    for p in present { if !is_bundle_file(p) { fail NotBundle { why: "$p is not part of a policy bundle (doctrine.md, profiles.yaml, overrides.yaml, mandated.yaml, loops/<slug>.md)" } } }
+    let files: Vec<Entry> = []
+    for rel in present {
+        let .Some(text) = read_utf8("$dir/$rel") else { fail NotBundle { why: "$rel is unreadable" } }
+        files.push(Entry { key: rel.clone(), val: .Str(text) })
+    }
+    let (raw, extra_fence) = bundle_from(move files)?
+    let .Some(ok) = accept(s_bundle(), move raw) else { fail NotBundle { why: "its files do not decode as a policy bundle" } }
+    let (bundle, extra) = move ok
+    if extra || extra_fence { fail Unported { what: "a pulled tree with keys the bundle contract does not carry" } }
+    let _ = bundle_sha(bundle, manifest)?
+    bundle
+}

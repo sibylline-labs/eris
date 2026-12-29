@@ -1,0 +1,17 @@
+namespace doctrine
+
+test "canonical JSON sorts by UTF-16 unit and escapes as JSON.stringify does" {
+    let v = parse_json("{\"b\":1,\"a\":[\"\\u0001\\u007f/\\b\"],\"\u{ff5e}\":null,\"\u{1f980}\":true}") ?? Val.Null
+    let out = std.bytes.Bytes.new()
+    write_json(mut out, v, true)?
+    assert out.to_str()? == "{\"a\":[\"\\u0001\u{7f}/\\b\"],\"b\":1,\"\u{1f980}\":true,\"\u{ff5e}\":null}"
+}
+
+test "array-index keys come first, as an object holds them" {
+    assert std.text.join(keys_of(parse_yaml("b: 1\n10: 2\n\"2\": 3\n")?), ",") == "2,10,b"
+}
+
+test "a floor a policy drops is named" {
+    let d = read_doctrine("active: a\n\n## a\nA\n\n```yaml\npolicy:\n  user_impact: {U2: [e2e]}\n```\n")?
+    assert d.problems.len() == 1 && d.problems[0].line == 6 && d.postures[0].policy.is_none()
+}

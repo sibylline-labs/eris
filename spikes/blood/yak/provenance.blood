@@ -1,0 +1,151 @@
+/// Best-effort provenance (plugins/yak/yak-context.ts): six categories, each omitted when nothing in it was measured.
+namespace yak
+
+pub enum Fact { Text { s: str }, Number { n: i64 }, Truth { on: bool }, List { items: Vec<str> } }
+
+pub struct Category { name: str, facts: Vec<(str, Fact)> }
+
+priv const GIT_PROBE_TIMEOUT_NS: u64 = 500_000_000
+
+priv fn put(mut c: Category, key: str, value: Option<str>) {
+    if value is .Some(v) { if !v.is_empty() { c.facts.push((key.clone(), Fact.Text { s: v.clone() })) } }
+}
+
+priv fn from_env(name: str, vars: [(str, str)]) -> Category needs { std.sys.Env } {
+    let c = Category { name: name.clone(), facts: [] }
+    for v in vars { put(mut c, v.0, std.sys.Env.var(v.1)) }
+    c
+}
+
+priv fn probe(args: [str], cwd: str) -> std.sys.Command {
+    let c = std.sys.command("git")
+    for a in args { std.sys.arg(mut c, a) }
+    std.sys.in_dir(mut c, cwd)
+    std.sys.timeout(mut c, GIT_PROBE_TIMEOUT_NS)
+    c.stderr = .Null
+    c
+}
+
+/// Five `git` probes at once, each reaped, each capped at 500ms. `dirty` is measured whenever `status` answered.
+priv fn gather_git(cwd: str) -> Category needs { std.sys.Process } {
+    let probes: Vec<std.sys.Command> = [
+        probe(["rev-parse", "--show-toplevel"], cwd),
+        probe(["config", "--get", "remote.origin.url"], cwd),
+        probe(["rev-parse", "--abbrev-ref", "HEAD"], cwd),
+        probe(["rev-parse", "HEAD"], cwd),
+        probe(["status", "--porcelain"], cwd),
+    ]
+    let c = Category { name: "git", facts: [] }
+    let out: Vec<std.sys.Output> = std.sys.run_batch(probes, probes.len()) ?? []
+    let keys = ["root", "origin_url", "branch", "head_sha"]
+    for i in 0..out.len() {
+        let answered = !out[i].timed_out && out[i].status is .Code(0)
+        if !answered { continue }
+        let text = out[i].stdout.trim()
+        if i < keys.len() { put(mut c, keys[i], .Some(text)) } else { c.facts.push(("dirty", Fact.Truth { on: !text.is_empty() })) }
+    }
+    c
+}
+
+/// Every category, in the wire schema's order.
+pub fn gather(cwd: str, ppid: i32) -> Vec<Category> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { core.Exit } {
+    let execution = from_env("execution", [("claude_code_session_id", "CLAUDE_CODE_SESSION_ID"), ("claude_code_host_session_id", "CLAUDE_CODE_HOST_SESSION_ID"), ("entrypoint", "CLAUDE_CODE_ENTRYPOINT")])
+    let harness = from_env("harness", [("claudecode", "CLAUDECODE"), ("ai_agent", "AI_AGENT"), ("claude_agent_sdk_version", "CLAUDE_AGENT_SDK_VERSION")])
+    let device = Category { name: "device", facts: [] }
+    put(mut device, "hostname", .Some(std.sys.Env.hostname() ?? ""))
+    put(mut device, "platform", .Some(if std.os.linux() { "linux" } else { "darwin" }))
+    put(mut device, "arch", .Some(if std.os.host_arch_raw() is .Some(.X86_64) { "x64" } else { "arm64" }))
+    let process = Category { name: "process", facts: [] }
+    put(mut process, "cwd", .Some(cwd.clone()))
+    process.facts.push(("pid", Fact.Number { n: std.sys.Process.pid().to_i64() }))
+    process.facts.push(("ppid", Fact.Number { n: ppid.to_i64() }))
+    put(mut process, "shell", std.sys.Env.var("SHELL"))
+    let repo = Category { name: "repo", facts: [] }
+    put(mut repo, "service", nearest_service(cwd)?)
+    [process, device, harness, repo, gather_git(cwd), execution]
+}
+
+priv fn is_word(b: u8) -> bool { is_alpha(b) || is_digit(b) || b == '_' || b == '.' || b == '-' }
+
+priv fn all_word(s: str) -> bool {
+    let b: [u8] = s
+    for c in b { if !is_word(c) { return false } }
+    b.len() > 0
+}
+
+pub enum Hint { None, Repo { name: str }, Unported }
+
+/// `[user@]host[:port]` that `new URL()` takes as it stands.
+priv fn plain_authority(a: str) -> bool {
+    let at: u64 = if (try std.text.rfind(a, "@")) is .Ok(i) { i + 1 } else { 0 }
+    let rest = a[at..a.len()].clone()
+    if rest.starts_with("[") { return rest.contains("]") }
+    let colon = rest.find(":") ?? rest.len()
+    let port = if colon < rest.len() { std.num.parse_u64(rest[colon + 1..rest.len()]) ?? 65_536 } else { 0 }
+    all_word(rest[0..colon].clone()) && port <= 65_535
+}
+
+/// yak-submit.ts `deriveRepoHintFromGitUrl`: `owner[/group]/name` from a remote's URL, never from a local path.
+/// `new URL()` rewrites a path with escapes or dot segments; one of those, or an odd host, is refused as unported.
+pub fn repo_hint(origin: str) -> Hint {
+    let url = origin.trim()
+    if url.is_empty() || url.starts_with("/") || url.starts_with("./") || url.starts_with("../") { return .None }
+    if url.len() > 2 && is_alpha(url.byte(0)) && url.byte(1) == ':' && (url.byte(2) == '/' || url.byte(2) == '\\') { return .None }
+    let path = ""
+    let user = url.find("@") ?? 0
+    let colon = if user > 0 { url.find_from(":", user) ?? 0 } else { 0 }
+    let scheme = url.find("://") ?? 0
+    if colon > user + 1 && colon + 1 < url.len() && all_word(url[0..user].clone()) && all_word(url[user + 1..colon].clone()) {
+        path = url[colon + 1..url.len()].clone()
+    } else if scheme > 0 && is_scheme(url[0..scheme].clone()) {
+        if url[0..scheme].clone().lower() == "file" { return .None }
+        let rest = url[scheme + 3..url.len()].clone()
+        let end = rest.len()
+        for i in 0..rest.len() { if rest.byte(i) == '?' || rest.byte(i) == '#' { end = i; break } }
+        let slash = rest.find("/") ?? end
+        if slash >= end { return .None }
+        if !plain_authority(rest[0..slash].clone()) { return .Unported }
+        path = rest[slash..end].clone()
+        for seg in path.split("/") { if seg == "." || seg == ".." || (!seg.is_empty() && !all_word(seg) && !seg.starts_with("~")) { return .Unported } }
+    } else if url.contains("«redacted:") {
+        return after_marker(url)
+    } else {
+        return .None
+    }
+    if path.ends_with(".git/") { path = path[0..path.len() - 5].clone() } else if path.ends_with(".git") { path = path[0..path.len() - 4].clone() }
+    let segments = path.split("/").filter { s => !s.is_empty() }
+    if segments.len() < 2 { return .None }
+    .Repo { name: std.text.join(segments, "/") }
+}
+
+priv fn is_scheme(s: str) -> bool {
+    let b: [u8] = s
+    for c in b { if !(is_alpha(c) || is_digit(c) || c == '+' || c == '.' || c == '-') { return false } }
+    is_alpha(b[0])
+}
+
+/// The last two segments of a URL whose credentials became a marker.
+priv fn after_marker(url: str) -> Hint {
+    let s = if url.ends_with("/") { url[0..url.len() - 1].clone() } else { url.clone() }
+    if s.ends_with(".git") { s = s[0..s.len() - 4].clone() }
+    let parts = s.split("/")
+    if parts.len() < 2 { return .None }
+    let name = parts[parts.len() - 1].clone()
+    let before = parts[parts.len() - 2].clone()
+    let b: [u8] = before
+    let from = b.len()
+    while from > 0 && is_word(b[from - 1]) { from -= 1 }
+    while from < b.len() && !(is_alpha(b[from]) || is_digit(b[from])) { from += 1 }
+    if from == b.len() || !all_word(name) || !(is_alpha(name.byte(0)) || is_digit(name.byte(0))) { return .None }
+    .Repo { name: "${before[from..before.len()].clone()}/$name" }
+}
+
+test "repo_hint: remotes give owner/name, local paths give nothing" {
+    assert repo_hint("git@gitlab.example.com:group/sub/widget.git") is .Repo("group/sub/widget")
+    assert repo_hint("https://github.com/example/widget.git") is .Repo("example/widget")
+    assert repo_hint("ssh://git@host:22/a/b/") is .Repo("a/b")
+    assert repo_hint("«redacted:conn-string»/example/widget.git") is .Repo("example/widget")
+    assert repo_hint("/srv/git/widget.git") is .None
+    assert repo_hint("file:///srv/git/widget.git") is .None
+    assert repo_hint("https://github.com/widget") is .None
+}

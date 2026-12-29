@@ -1,0 +1,195 @@
+/// A doctrine.md read twice over: `read_doctrine` for the verbs, `bundle_sections` for the pulled tree's sha.
+namespace doctrine
+
+pub struct Problem { line: u64, message: str }
+
+pub struct Posture { slug: str, name: str, line: u64, section: str, policy: Option<Val>, sha: Option<str> }
+
+pub struct Doctrine { active: Option<str>, postures: Vec<Posture>, problems: Vec<Problem> }
+
+/// Lines `from..to` of the file are the section's body; line `from - 1` is its heading.
+priv struct Section { slug: str, from: u64, to: u64 }
+
+pub fn sha256_hex(bytes: [u8]) -> str { std.enc.hex_32(std.crypto.sha256(bytes)) }
+
+/// `text.split(/\r?\n/)`.
+priv fn lines_of(text: str) -> Vec<view str> from { text } {
+    let out: Vec<view str> = []
+    let at: u64 = 0
+    while (try text.find_from("\n", at)) is .Ok(nl) {
+        let end = if nl > at && text.byte(nl - 1) == '\r' { nl - 1 } else { nl }
+        let line: view str = text[at..end]
+        out.push(line)
+        at = nl + 1
+    }
+    let last: view str = text[at..text.len()]
+    out.push(last)
+    out
+}
+
+/// `/^<head>\s*(\S+)\s*$/`, with at least one space after `head` when `gap`.
+priv fn word_after(line: str, head: str, gap: bool) -> Option<str> {
+    if !line.starts_with(head) { return .None }
+    let rest = line[head.len()..line.len()]
+    let word = js_trim_end(js_trim_start(rest))
+    if word.is_empty() || has_js_space(word) || (gap && js_trim_start(rest).len() == rest.len()) { return .None }
+    .Some(word.to_owned())
+}
+
+/// `/^<head>\s*$/`.
+priv fn only(line: str, head: str) -> bool { line.starts_with(head) && js_trim_end(line[head.len()..line.len()]).is_empty() }
+
+priv fn sections(lines: Vec<view str>) -> (Option<str>, Vec<Section>) {
+    let active: Option<str> = .None
+    let out: Vec<Section> = []
+    for i in 0..lines.len() {
+        if word_after(lines[i], "##", true) is .Some(slug) {
+            if out.len() > 0 { out[out.len() - 1].to = i }
+            out.push(Section { slug, from: i + 1, to: lines.len() })
+        } else if out.is_empty() && active.is_none() {
+            active = word_after(lines[i], "active:", false)
+        }
+    }
+    (move active, move out)
+}
+
+priv struct Fence { line: u64, yaml: str, value: Val, extra: bool }
+
+/// The section's fenced `policy:` value, or the problems that stopped it being read. YAML the parser
+/// refuses is `Unported`: the TypeScript prints the npm parser's own words for it.
+priv fn fenced(s: Section, lines: Vec<view str>, mut problems: Vec<Problem>) -> Option<Fence> fails { Unported } {
+    let before = problems.len()
+    let blocks: Vec<(u64, str)> = []
+    let open: Option<u64> = .None
+    for i in s.from..s.to {
+        if open is .Some(at) {
+            if only(lines[i], "```") {
+                let yaml_text = ""
+                for j in at + 1..i { if j > at + 1 { yaml_text.push("\n") }; yaml_text.push(lines[j]) }
+                blocks.push((at + 1, move yaml_text))
+                open = .None
+            }
+        } else if only(lines[i], "```yaml") || only(lines[i], "```yml") {
+            open = .Some(i)
+        } else if only(lines[i], "policy:") {
+            problems.push(Problem { line: i + 1, message: "${s.slug}: a policy: block must sit in a ```yaml fence" })
+        }
+    }
+    if open is .Some(at) { problems.push(Problem { line: at + 1, message: "${s.slug}: unclosed ```yaml fence" }) }
+    let found: Vec<Fence> = []
+    for b in move blocks {
+        let doc = try { parse_yaml(b.1)? } catch { YamlError.Bad | YamlError.Dup | YamlError.Odd => fail Unported { what: "a yaml fence the YAML parser refuses" } }
+        let .Obj(es) = move doc else { continue }
+        let .Some(at) = es.find_index { e => e.key == "policy" } else { continue }
+        found.push(Fence { line: b.0, yaml: b.1.clone(), value: std.mem.replace(mut es[at].val, Val.Null), extra: es.len() > 1 })
+    }
+    if found.len() > 1 { problems.push(Problem { line: found[1].line, message: "${s.slug}: more than one policy: block" }) }
+    if problems.len() > before || found.is_empty() { return .None }
+    .Some(found.remove(0) ?? Fence { line: 0, yaml: "", value: .Null, extra: false })
+}
+
+priv fn section_text(s: Section, lines: Vec<view str>) -> str {
+    let end = s.to
+    while end > s.from && js_trim_end(lines[end - 1]).is_empty() { end -= 1 }
+    let out = "## ${s.slug}"
+    for i in s.from..end { out.push("\n"); out.push(lines[i]) }
+    out.push("\n")
+    out
+}
+
+priv fn name_of(s: Section, lines: Vec<view str>) -> str { if s.from < lines.len() { lines[s.from].to_owned() } else { "" } }
+
+priv fn active_problem(active: Option<str>, secs: Vec<Section>, mut problems: Vec<Problem>) {
+    let .Some(a) = active else { return }
+    for s in secs { if s.slug == a { return } }
+    problems.push(Problem { line: 1, message: "active: $a names no ## section" })
+}
+
+pub fn read_doctrine(text: str) -> Doctrine fails { Unported } {
+    let lines = lines_of(text)
+    let (active, secs) = sections(lines)
+    let schema = s_policy(true)
+    let problems: Vec<Problem> = []
+    let postures: Vec<Posture> = []
+    for s in secs {
+        let policy: Option<Val> = .None
+        let sha: Option<str> = .None
+        if fenced(s, lines, mut problems)? is .Some(f) {
+            let found = Found { issues: [], extra: false }
+            let value = decode(schema, f.value.clone(), mut found)
+            if found.issues.is_empty() {
+                policy = .Some(move value)
+                sha = .Some(sha256_hex(f.yaml))
+            }
+            for i in found.issues {
+                let at = if i.path.is_empty() { "policy" } else { "policy.${i.path}" }
+                problems.push(Problem { line: f.line, message: "${s.slug}: $at: ${i.message}" })
+            }
+        }
+        postures.push(Posture { slug: s.slug.clone(), name: name_of(s, lines), line: s.from, section: section_text(s, lines), policy: move policy, sha: move sha })
+    }
+    active_problem(active, secs, mut problems)
+    Doctrine { active: move active, postures: move postures, problems: move problems }
+}
+
+/// Why files are not a bundle, as the refusal names it.
+pub struct NotBundle { why: str }
+
+/// `/^-\s(.*)$/`: `.` stops at a line terminator, so a bullet that holds one is not a bullet.
+priv fn bullet(line: str) -> Option<str> {
+    if !line.starts_with("-") || line.len() < 2 { return .None }
+    let gap = std.text.decode_char(line, 1)
+    if !js_space(gap.c) { return .None }
+    let rest = line[1 + gap.len..line.len()]
+    for c in rest.chars() { if c == 13 || c == 0x2028 || c == 0x2029 { return .None } }
+    .Some(rest.clone())
+}
+
+/// The undecoded bundle a tree's files hold, and whether a fence carried a key beside `policy:`.
+pub fn bundle_from(move files: Vec<Entry>) -> (Val, bool) fails { NotBundle, Unported } {
+    let tree = Val.Obj(move files)
+    let text = text_at(tree, "doctrine.md") ?? ""
+    let lines = lines_of(text)
+    let (active, secs) = sections(lines)
+    let problems: Vec<Problem> = []
+    let postures: Vec<Entry> = []
+    let extra = false
+    for s in secs {
+        let bullets: Vec<Val> = []
+        for i in s.from + 1..std.num.max(s.to, s.from + 1) {
+            let line: str = lines[i].to_owned()
+            let .Some(b) = bullet(line) else { break }
+            bullets.push(.Str(b))
+        }
+        let posture: Vec<Entry> = [Entry { key: "name", val: .Str(name_of(s, lines)) }, Entry { key: "bullets", val: .Arr(move bullets) }]
+        if fenced(s, lines, mut problems)? is .Some(f) {
+            extra = extra || f.extra
+            posture.push(Entry { key: "policy", val: f.value.clone() })
+        }
+        put(mut postures, s.slug.clone(), .Obj(move posture))
+    }
+    active_problem(active, secs, mut problems)
+    if problems.len() > 0 { fail NotBundle { why: "doctrine.md line ${problems[0].line}: ${problems[0].message}" } }
+    let out: Vec<Entry> = [
+        Entry { key: "active", val: if active is .Some(a) { Val.Str(a.clone()) } else { Val.Null } },
+        Entry { key: "postures", val: .Obj(move postures) },
+        Entry { key: "profiles", val: yaml_file("profiles.yaml", text_at(tree, "profiles.yaml") ?? "")? },
+    ]
+    for name in ["overrides", "mandated"] {
+        if text_at(tree, "$name.yaml") is .Some(t) { out.push(Entry { key: name.clone(), val: yaml_file("$name.yaml", t)? }) }
+    }
+    let loops: Vec<Entry> = []
+    let .Obj(rest) = move tree else { fail NotBundle { why: "" } }
+    for f in move rest {
+        if f.key.starts_with("loops/") && f.key.ends_with(".md") { loops.push(Entry { key: f.key[6..f.key.len() - 3].clone(), val: f.val }) }
+    }
+    out.push(Entry { key: "loops", val: .Obj(move loops) })
+    (.Obj(move out), extra)
+}
+
+priv fn yaml_file(name: str, text: str) -> Val fails { NotBundle, Unported } {
+    try { parse_yaml(text)? } catch {
+        YamlError.Bad | YamlError.Dup => fail NotBundle { why: "$name is not YAML" },
+        YamlError.Odd => fail Unported { what: "a YAML tag or collection key in $name" },
+    }
+}

@@ -1,0 +1,221 @@
+/// What every ported verb shares: argv, the failure block, the org bearer and one bounded HTTP exchange.
+namespace core
+
+/// End the command with this status; the diagnostic is already on stderr. Raise it with `fail core.stop(..)`.
+@derive(Copy, Show) pub struct Exit { code: u8 }
+
+pub struct Block { slug: str, what: str, fix: str = "", docs: str = "" }
+
+const DOCS_BASE: str = "https://github.com/sibylline-labs/eris/blob/main"
+
+/// The `ERROR`/`slug:`/`fix:`/`docs:` block, byte for byte as ts/lib/eris-fail.ts renders it.
+pub fn render_block(b: Block, home: str) -> str {
+    let out = "ERROR ${b.what}\nslug: ${b.slug}\n"
+    if !b.fix.is_empty() {
+        for line in b.fix.split("\n") { out.push("fix: $line\n") }
+    }
+    let rel = if b.docs.is_empty() { "docs/ERRORS.md#${b.slug}" } else { b.docs.clone() }
+    out.push("docs: $home/$rel\ndocs: $DOCS_BASE/$rel\n")
+    out
+}
+
+pub fn eris_home() -> str needs { std.sys.Env } { std.sys.Env.var("ERIS_DIR") ?? "." }
+
+pub fn stop(b: Block, code: u8) -> Exit needs { std.sys.Env, std.sys.Stdio } {
+    let _ = try std.sys.Stdio.write_err_bytes(render_block(b, eris_home()))
+    Exit { code }
+}
+
+pub fn warn(reason: str, slug: str) needs { std.sys.Stdio } {
+    let _ = try std.sys.Stdio.write_err_bytes("WARN $reason\nslug: $slug\n")
+}
+
+/// Drop C0/C1 controls, so server text cannot drive the terminal.
+pub fn printable(text: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(text.len())
+    for c in text.chars() {
+        if c < 0x20u32 || (c >= 0x7fu32 && c <= 0x9fu32) { continue }
+        let _ = out.push_scalar(c)
+    }
+    out.to_str() ?? ""
+}
+
+// --- argv ---------------------------------------------------------------------------------------
+
+pub struct Flag { name: str, takes_value: bool = false, repeatable: bool = false }
+
+pub struct Args { json: bool, help: bool, values: Vec<(str, str)>, on: Vec<str>, pos: Vec<str> }
+
+pub fn Args.has(a: Args, name: str) -> bool { a.on.contains(name) }
+
+pub fn Args.value(a: Args, name: str) -> Option<str> {
+    for kv in a.values { if kv.0 == name { return .Some(kv.1.clone()) } }
+    .None
+}
+
+pub fn Args.all(a: Args, name: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for kv in a.values { if kv.0 == name { out.push(kv.1.clone()) } }
+    out
+}
+
+pub struct BadArg { why: str }
+
+/// The grammar of src/cli/args.ts for one leaf verb: joined or spaced values, `--` ends flags, `--output json` / `--json` anywhere.
+pub fn parse_args(argv: [str], flags: Vec<Flag>) -> Args fails { BadArg } {
+    let a = Args { json: false, help: false, values: [], on: [], pos: [] }
+    let i: u64 = 0
+    while i < argv.len() {
+        let w = argv[i].clone()
+        i += 1
+        if w == "--" {
+            while i < argv.len() { a.pos.push(argv[i].clone()); i += 1 }
+            break
+        }
+        if w == "-h" || w == "--help" { a.help = true; continue }
+        if w == "--json" { a.json = true; continue }
+        if !w.starts_with("-") || w == "-" { a.pos.push(w); continue }
+        let eq = w.find("=") ?? w.len()
+        let name = w[0..eq].clone()
+        let joined = eq < w.len()
+        if name == "--output" {
+            let v = if joined { w[eq + 1..w.len()].clone() } else if i < argv.len() { i += 1; argv[i - 1].clone() } else { "" }
+            if v != "json" && v != "text" { fail BadArg { why: "--output takes 'text' or 'json'" } }
+            a.json = v == "json"
+            continue
+        }
+        let known = false
+        for f in flags {
+            if f.name != name { continue }
+            known = true
+            if !f.takes_value {
+                if joined { fail BadArg { why: "$name takes no value" } }
+                a.on.push(name.clone())
+                break
+            }
+            if !joined && (i >= argv.len() || (argv[i].starts_with("-") && argv[i].len() > 1)) { fail BadArg { why: "$name needs a value" } }
+            let v = if joined { w[eq + 1..w.len()].clone() } else { i += 1; argv[i - 1].clone() }
+            if !f.repeatable && a.value(name).is_some() { fail BadArg { why: "$name given twice" } }
+            a.values.push((name.clone(), v))
+            break
+        }
+        if !known { fail BadArg { why: "unknown option $name" } }
+    }
+    a
+}
+
+// --- the org bearer -------------------------------------------------------------------------------
+
+pub struct Bearer { url: str, token: str, org: Option<str> }
+
+priv fn is_ulid(s: str) -> bool {
+    if s.len() != 26 { return false }
+    for i in 0..26 { if !"0123456789ABCDEFGHJKMNPQRSTVWXYZ".contains(s[i..i + 1]) { return false } }
+    true
+}
+
+/// The org a `sib_<org>_<secret>` bearer claims.
+pub fn token_org(t: str) -> Option<str> {
+    if t.len() != 74 || !t.starts_with("sib_") || t.byte(30) != '_' { return .None }
+    let org = t[4..30].clone()
+    if is_ulid(org) { .Some(org) } else { .None }
+}
+
+priv fn loopback_or_https(url: str) -> bool {
+    if url.contains("?") || url.contains("#") || url.contains("@") || url.contains("\\") { return false }
+    if url.starts_with("https://") { return true }
+    if !url.starts_with("http://") { return false }
+    let rest = url[7..url.len()].clone()
+    let end = rest.find("/") ?? rest.len()
+    let host = rest[0..end].clone()
+    let colon = host.find(":") ?? host.len()
+    let name = host[0..colon].clone()
+    name == "127.0.0.1" || name == "localhost"
+}
+
+priv fn login_required() -> Block {
+    Block { slug: "eris-login-required", what: "not signed in: run 'eris login', or set ERIS_YAKS_TOKEN", fix: "run 'eris login'" }
+}
+
+/// The default org's bearer from `~/.eris/yaks.json`, `ERIS_YAKS_URL` / `ERIS_YAKS_TOKEN` over it.
+/// `ERIS_ORG` and a manifest that names `repo.org` are not ported: both are refused, never ignored.
+pub fn resolve_bearer(home: str, cwd: str) -> Bearer needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Exit } {
+    if std.sys.Env.var_non_empty("ERIS_ORG").is_some() { fail unported("ERIS_ORG") }
+    let path = "$home/.eris/yaks.json"
+    let url = ""
+    let token = ""
+    if (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))) is .Ok(st) {
+        if (st.mode & 0o044u16) != 0u16 {
+            fail stop(Block { slug: "yak-config-permissive", what: "$path is group- or world-readable — refusing to read a bearer-token file with permissive bits", fix: "fix or remove $path, then run 'eris login' again" }, 1)
+        }
+        let parsed = try {
+            let raw = std.sys.Fs.read(path)?
+            let c = std.json.Cursor.new(raw)
+            (c.str_or("url", "")?, c.str_or("token", "")?)
+        } catch {
+            _ => fail stop(Block { slug: "yak-config-malformed", what: "$path is not valid JSON", fix: "fix or remove $path, then run 'eris login' again" }, 1)
+        }
+        url = parsed.0.clone()
+        token = parsed.1.clone()
+    }
+    walk_manifests(home, cwd)?
+    let env_token = std.sys.Env.var_non_empty("ERIS_YAKS_TOKEN")
+    let env_url = std.sys.Env.var_non_empty("ERIS_YAKS_URL")
+    if env_url is .Some(u) { url = u.clone() }
+    if env_token is .Some(t) { token = t.clone() }
+    if token.is_empty() { fail stop(login_required(), 3) }
+    if url.is_empty() { url = "https://api.sibylline.group" }
+    if !loopback_or_https(url) {
+        fail stop(Block { slug: "login-url-refused", what: "the eris login URL is not https or loopback http, so the token is not sent", fix: "set ERIS_YAKS_URL to the gateway's https URL (http only for localhost, 127.0.0.1 or [::1]), or run 'eris login' again" }, 1)
+    }
+    while url.ends_with("/") { url = url[0..url.len() - 1].clone() }
+    let org = token_org(token)
+    Bearer { url, token, org }
+}
+
+pub fn unported(what: str) -> Exit needs { std.sys.Env, std.sys.Stdio } {
+    stop(Block { slug: "blood-port-unported", what: "$what is outside this port", fix: "run the TypeScript eris" }, 70)
+}
+
+/// The same directory walk as `resolveOrgSelection`: stop at the checkout root, home, or `/`.
+priv fn walk_manifests(home: str, cwd: str) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Exit } {
+    let dir = cwd.clone()
+    for _ in 0..64 {
+        if dir == home || dir.is_empty() { return }
+        for name in ["eris.config.ts", "eris.yaml"] {
+            let got: Option<str> = try std.sys.Fs.read_text("$dir/$name")
+            if got is .Some(raw) {
+                if name == "eris.config.ts" || raw.contains("\n  org:") { fail unported("$dir/$name naming an org") }
+            }
+        }
+        if std.sys.Fs.exists("$dir/.git") ?? false { return }
+        dir = std.path.parent(dir) ?? ""
+        if dir == "/" { return }
+    }
+}
+
+// --- HTTP -------------------------------------------------------------------------------------------
+
+pub struct Answer { status: u16, body: Vec<u8> }
+
+/// One exchange, no retry, no redirect, bounded reply. Plain http only ever reaches loopback (`resolve_bearer`).
+pub fn exchange(method: http.Method, url: str, token: str, accept: str, body: Option<str>, max_bytes: u64) -> Answer needs { http.Client } fails { http.ClientError, http.InvalidHeader } {
+    let req = http.ClientRequest.new(method, url).with_bearer(token)?.with_header("accept", accept)?.with_max_response_bytes(max_bytes)
+    if body is .Some(b) { req = (move req).with_json_body(b) }
+    let r = http.Client.execute(req)?
+    Answer { status: r.status, body: r.body.clone() }
+}
+
+/// `fetch` errors a verb prints; the TS client's own wording differs, so parity runs compare the slug.
+pub fn describe(e: http.ClientError) -> str { e.describe() }
+
+test "failure block matches the grammar" {
+    let b = Block { slug: "a-b", what: "it broke", fix: "one\ntwo" }
+    assert render_block(b, "/r") == "ERROR it broke\nslug: a-b\nfix: one\nfix: two\ndocs: /r/docs/ERRORS.md#a-b\ndocs: https://github.com/sibylline-labs/eris/blob/main/docs/ERRORS.md#a-b\n"
+}
+
+test "argv: joined, spaced, json, terminator" {
+    let a = parse_args(["--file=x", "--n", "1", "--json", "--", "--p"], [Flag { name: "--file", takes_value: true }, Flag { name: "--n", takes_value: true }])?
+    assert a.value("--file") == .Some("x") && a.value("--n") == .Some("1") && a.json && a.pos.len() == 1
+    assert (try parse_args(["--nope"], [])) is .Err
+}

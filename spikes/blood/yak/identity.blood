@@ -1,0 +1,237 @@
+/// Who is calling: the sign-in, the org a directory selects, the device id and the execution id
+/// (src/runtime/credentials.ts and plugins/yak/yak-identity.ts).
+namespace yak
+
+/// The one libc call std does not wrap: the caller's shell is this process's parent.
+pub extern service Parent {
+    fn getppid() -> i32 = "getppid"
+}
+
+pub struct Refusal { slug: str, what: str, fix: str = "" }
+
+pub struct Login { url: str, token: str }
+
+/// Node's wording for a failed `open`, which the messages carry.
+pub fn open_failure(kind: std.sys.IoKind, path: str) -> str {
+    match kind {
+        .NotFound => "ENOENT: no such file or directory, open '$path'"
+        .Denied => "EACCES: permission denied, open '$path'"
+        .NotDir => "ENOTDIR: not a directory, open '$path'"
+        .IsDir => "EISDIR: illegal operation on a directory, read"
+        _ => kind.message()
+    }
+}
+
+priv fn malformed(path: str, why: str) -> Refusal { Refusal { slug: "yak-config-malformed", what: "$path $why" } }
+
+priv fn octal(mode: u64) -> str { "${(mode >> 6) & 7}${(mode >> 3) & 7}${mode & 7}" }
+
+/// `Fs.stat` reports on a symlink itself, so every stat here is the following one, as `statSync` is.
+/// `~/.eris/yaks.json`: the mode is judged before a byte is read, and a refusal never carries the token.
+priv fn read_config(home: str) -> Login needs { std.sys.Fs } fails { Refusal } {
+    let path = std.path.join(home, ".eris/yaks.json")
+    let st = try { std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))? } catch {
+        std.sys.IoError { kind, .. } => {
+            if kind is .NotFound { return Login { url: "", token: "" } }
+            fail malformed("cannot stat $path:", kind.message())
+        }
+    }
+    let mode = st.mode.to_u64() & 0o777
+    if (mode & 0o044) != 0 {
+        fail Refusal { slug: "yak-config-permissive", what: "$path is group- or world-readable (mode ${octal(mode)}) — refusing to read a bearer-token file with permissive bits" }
+    }
+    let raw = try { std.sys.Fs.read(path)? } catch {
+        std.sys.IoError { kind, .. } => fail malformed("cannot read $path:", open_failure(kind, path))
+    }
+    let doc = try { std.json.Value.parse_bytes(raw)? } catch { _ => fail malformed(path, "is not valid JSON") }
+    if !doc.is_object() { fail malformed(path, "must be a JSON object") }
+    Login { url: text_field(doc, "url"), token: text_field(doc, "token") }
+}
+
+priv fn text_field(doc: std.json.Value, key: str) -> str {
+    if doc.get_view(key) is .Some(v) { v.as_str() ?? "" } else { "" }
+}
+
+priv enum Marker { Root, Inside }
+
+/// git-checkout.ts `probeGitCheckoutRoot`: a `.git` directory holding HEAD, or a `.git` file that points at one.
+priv fn checkout(dir: str) -> Marker needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { core.Exit } {
+    let marker = std.path.join(dir, ".git")
+    let st = try { std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(marker))? } catch {
+        std.sys.IoError { kind, .. } => {
+            if kind is .NotFound | .NotDir { return .Inside }
+            fail core.unported("an uninspectable $marker")
+        }
+    }
+    if st.kind is .Dir {
+        return if (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str("$marker/HEAD"))) is .Ok(_) { .Root } else { .Inside }
+    }
+    if !(st.kind is .File) { return .Inside }
+    let head: Vec<u8> = std.sys.Fs.read(marker) ?? []
+    if std.bytes.starts_with(head, "gitdir:") { .Root } else { .Inside }
+}
+
+pub enum Manifest { Absent, Broken { why: str }, Yaml { doc: yaml.Doc } }
+
+/// The one manifest in `dir`. `eris.config.ts` is TypeScript that this port does not read, so it is refused.
+priv fn manifest(dir: str) -> Manifest needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { core.Exit } {
+    if (try std.sys.Fs.read("$dir/eris.config.ts")) is .Ok(_) { fail core.unported("$dir/eris.config.ts") }
+    let raw = try { std.sys.Fs.read("$dir/eris.yaml")? } catch {
+        std.sys.IoError { kind, .. } => {
+            if kind is .NotFound | .NotDir { return .Absent }
+            fail core.unported("an unreadable $dir/eris.yaml")
+        }
+    }
+    let doc = try { yaml.parse_bytes(raw)? } catch { yaml.Error { .. } => { return .Broken { why: "not YAML" } } }
+    .Yaml { doc }
+}
+
+/// `resolveOrgSelection`, for the default org only: a manifest that names an org is refused as unported, never ignored.
+priv fn select_default_org(home: str, cwd: str) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { core.Exit, Refusal } {
+    if std.sys.Env.var_non_empty("ERIS_ORG").is_some() { fail core.unported("ERIS_ORG") }
+    let dir = cwd.clone()
+    for _ in 0..64 {
+        if dir == home { return }
+        if !dir.split("/").contains("node_modules") {
+            match manifest(dir)? {
+                .Absent => {}
+                .Broken { why } => fail Refusal { slug: "org-selector-invalid", what: "$dir/eris.yaml is $why, so the org it may select is unknown" }
+                .Yaml { doc } => {
+                    if doc.root_id() is .Some(root) {
+                        if doc.get(root, "repo") is .Some(repo) {
+                            if doc.get(repo, "org").is_some() { fail core.unported("$dir/eris.yaml naming an org") }
+                        }
+                    }
+                }
+            }
+        }
+        if checkout(dir)? is .Root { return }
+        let up = std.path.parent(dir) ?? "/"
+        if up == dir { return }
+        dir = up
+    }
+}
+
+/// `nearestErisYaml`'s `service:`, for provenance: the first manifest up to the checkout root decides.
+pub fn nearest_service(cwd: str) -> Option<str> needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { core.Exit } {
+    let dir = cwd.clone()
+    for _ in 0..64 {
+        match manifest(dir)? {
+            .Absent => {}
+            .Broken { .. } => { return .None }
+            .Yaml { doc } => {
+                let root = doc.root_id()?
+                let id = doc.get(root, "service")?
+                // A plain scalar that reads as a number, a boolean or null is not a string in the TypeScript's parse.
+                let plain = doc.kind(id) is .Scalar && doc.scalar_style(id) is .Plain
+                if plain && (doc.as_f64(id).is_some() || doc.as_i64(id).is_some() || doc.as_bool(id).is_some()) { return .None }
+                let service = doc.as_str(id)?
+                return if service.is_empty() || (plain && (service == "~" || service == "null")) { .None } else { .Some(service) }
+            }
+        }
+        if checkout(dir)? is .Root { return .None }
+        let up = std.path.parent(dir) ?? "/"
+        if up == dir { return .None }
+        dir = up
+    }
+    .None
+}
+
+priv const URL_FIX: str = "set ERIS_YAKS_URL to the gateway's https URL (http only for localhost, 127.0.0.1 or [::1]), or run 'eris login' again"
+
+/// credentials.ts `bearerUrlRefusal`: why the bearer may not go to `url`, or none when it may.
+pub fn url_refusal(url: str, label: str) -> Option<str> {
+    for c in url.chars() { if c < 0x20u32 || (c >= 0x7fu32 && c <= 0x9fu32) { return .Some("$label contains control characters, so the token is not sent") } }
+    if url.trim() != url { return .Some("$label has leading or trailing whitespace, so the token is not sent") }
+    let colon = url.find(":") ?? 0
+    if colon == 0 || !is_alpha(url.byte(0)) { return .Some("$label is not an absolute URL, so the token is not sent") }
+    let scheme = url[0..colon].clone().lower()
+    if scheme != "http" && scheme != "https" { return .Some("$label's scheme is $scheme:; the token goes only to https, or http on localhost, 127.0.0.1 or [::1]") }
+    let at = colon + 1
+    while at < url.len() && (url.byte(at) == '/' || url.byte(at) == '\\') { at += 1 }
+    let end = at
+    while end < url.len() && !"/\\?#".contains(url[end..end + 1]) { end += 1 }
+    let authority = url[at..end].clone()
+    if authority.is_empty() { return .Some("$label is not an absolute URL, so the token is not sent") }
+    let host = if (try authority.find("@")) is .Ok(user) { authority[user + 1..authority.len()].clone() } else { authority.clone() }
+    let name = if host.starts_with("[") { host[0..(host.find("]") ?? host.len() - 1) + 1].clone() } else { host[0..host.find(":") ?? host.len()].clone() }
+    let loopback = name.lower() == "localhost" || name == "127.0.0.1" || name == "[::1]"
+    if scheme == "http" && !loopback { return .Some("$label is plain http on a non-loopback host, so the token is not sent in cleartext") }
+    if authority.contains("@") { return .Some("$label carries embedded userinfo, so the token is not sent") }
+    if url.contains("\\") || at != colon + 3 { return .Some("$label must start with https:// (or http:// on loopback) with no backslashes, so the token is not sent") }
+    if url.contains("?") { return .Some("$label carries a query string, so the token is not sent") }
+    if url.contains("#") { return .Some("$label carries a fragment, so the token is not sent") }
+    .None
+}
+
+/// `resolveOrgBearer` for the default org.
+pub fn resolve_login(home: str, cwd: str) -> Login needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { core.Exit, Refusal } {
+    let file = read_config(home)?
+    select_default_org(home, cwd)?
+    let named = std.sys.Env.var("ERIS_YAKS_URL") ?? ""
+    let url = if !named.is_empty() { named } else { file.url.clone() }
+    let token = std.sys.Env.var("ERIS_YAKS_TOKEN") ?? ""
+    if token.is_empty() {
+        token = file.token.clone()
+        if token.is_empty() { fail Refusal { slug: "eris-login-required", what: "not signed in: run 'eris login', or set ERIS_YAKS_TOKEN", fix: "run 'eris login'" } }
+        if url.is_empty() { url = "https://api.sibylline.group" }
+    } else if url.is_empty() {
+        fail Refusal { slug: "yak-url-unresolved", what: "ERIS_YAKS_TOKEN is set but no Yaks URL is, so the token is not sent to https://api.sibylline.group: set ERIS_YAKS_URL to the endpoint that token belongs to, or unset ERIS_YAKS_TOKEN and run 'eris login'" }
+    }
+    if url_refusal(url, "the eris login URL") is .Some(why) { fail Refusal { slug: "login-url-refused", what: why, fix: URL_FIX } }
+    Login { url, token }
+}
+
+/// `~/.eris/device-id`, minted once: a v4 uuid, 0600, written beside its place, synced and renamed.
+pub fn device_id(home: str) -> str needs { std.sys.Fs, std.sys.Random } fails { Refusal } {
+    let path = std.path.join(home, ".eris/device-id")
+    try {
+        let id = std.text.from_utf8_lossy(std.sys.Fs.read(path)?).trim()
+        if !id.is_empty() { return id }
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            if !(kind is .NotFound) { fail Refusal { slug: "yak-device-id-unwritable", what: "cannot read $path: ${open_failure(kind, path)}" } }
+        }
+    }
+    let minted = mint_uuid()
+    try {
+        std.sys.Fs.make_dir_all(std.path.join(home, ".eris"))?
+        let f = std.sys.AtomicFile.create(path, 0o600u32)?
+        try { f.write_all("$minted\n")? } catch {
+            e => {
+                std.sys.AtomicFile.abort(move f)
+                fail e
+            }
+        }
+        std.sys.AtomicFile.commit_with(move f, .Some(.Stable))?
+    } catch {
+        std.sys.IoError { kind, .. } => fail Refusal { slug: "yak-device-id-unwritable", what: "cannot mint device id at $path: ${open_failure(kind, path)}" }
+    }
+    let on_disk = std.text.from_utf8_lossy(std.sys.Fs.read(path) ?? []).trim()
+    if on_disk.is_empty() { minted } else { on_disk }
+}
+
+priv fn mint_uuid() -> str needs { std.sys.Random } {
+    let b: Vec<u8> = std.sys.Random.bytes(16) ?? Vec.filled<u8>(16, 0u8)
+    b[6] = (b[6] & 0x0fu8) | 0x40u8
+    b[8] = (b[8] & 0x3fu8) | 0x80u8
+    let h = std.enc.hex_str(b)
+    "${h[0..8]}-${h[8..12]}-${h[12..16]}-${h[16..20]}-${h[20..32]}"
+}
+
+/// `resolveExecutionId`: an explicit id, the Claude Code sessions, else the caller's shell.
+pub fn execution_id(ppid: i32) -> str needs { std.sys.Env } {
+    for name in ["ERIS_YAK_EXECUTION_ID", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_HOST_SESSION_ID"] {
+        if std.sys.Env.var_non_empty(name) is .Some(v) { return v.clone() }
+    }
+    "shell:$ppid"
+}
+
+test "url_refusal: loopback http and https pass, everything else says why" {
+    assert url_refusal("http://127.0.0.1:81/s/x", "U").is_none()
+    assert url_refusal("https://api.example.com", "U").is_none()
+    assert url_refusal("http://example.com", "U") == .Some("U is plain http on a non-loopback host, so the token is not sent in cleartext")
+    assert url_refusal("https://a@b.com", "U") == .Some("U carries embedded userinfo, so the token is not sent")
+    assert url_refusal("https:///b.com", "U") == .Some("U must start with https:// (or http:// on loopback) with no backslashes, so the token is not sent")
+    assert url_refusal("nope", "U") == .Some("U is not an absolute URL, so the token is not sent")
+}

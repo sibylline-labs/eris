@@ -1,0 +1,313 @@
+/// The submission pipeline of plugins/yak/yak-submit.ts, in its order: redact, omit empty evidence, derive the key from
+/// the redacted text, validate, cap the body's bytes, one POST, compare the key with the receipt's.
+namespace yak
+
+priv const CONTRACT_VERSION: str = "2.0.0"
+priv const SUMMARY_MAX: u64 = 200
+priv const BODY_MAX: u64 = 4_000
+priv const EVIDENCE_MAX: u64 = 20_000
+priv const ID_MAX: u64 = 200
+priv const REPRO_MAX: u64 = 2_000
+priv const HINT_MAX: u64 = 200
+priv const REQUEST_MAX_BYTES: u64 = 262_144
+priv const RECEIPT_MAX_BYTES: u64 = 65_536
+/// What the client may buffer. `ClientFetch` loses the status of a reply over its own limit, so the cut to `max` is made here.
+priv const BUFFER_MAX_BYTES: u64 = 4_194_304
+priv const SUBMIT_TIMEOUT_MS: u64 = 30_000
+priv const STATUS_TIMEOUT_MS: u64 = 5_000
+priv const TRIM: str = "trim --evidence, --repro or the --repo hints (or a very large environment value eris copies into provenance)"
+
+/// redact.ts `REDACTION_CLASSES`: the order a summary lists them in.
+priv const CLASSES: [str; 20] = ["pem", "jwt", "sib-token", "sibdc-code", "oly-token", "mandate-handle", "bus-lease", "oauth-refresh", "oauth-code", "attach-token", "mandate-claim", "aws-key", "github-token", "slack-token", "google-api-key", "sk-key", "auth-header", "gcp-private-key", "conn-string", "assignment"]
+
+pub struct Redactions { counts: Vec<u64>, skipped: bool }
+
+pub fn Redactions.none(skipped: bool) -> Redactions { Redactions { counts: Vec.filled<u64>(20, 0u64), skipped } }
+
+pub fn Redactions.total(r: Redactions) -> u64 {
+    let n: u64 = 0
+    for c in r.counts { n += c }
+    n
+}
+
+pub fn Redactions.classes(r: Redactions) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 0..CLASSES.len() { if r.counts[i] > 0 { out.push(CLASSES[i].clone()) } }
+    out
+}
+
+/// One text through the scrub, its findings added to the tally; the text itself when the pass is skipped.
+priv fn Redactions.scrub(mut r: Redactions, text: str) -> str {
+    if r.skipped { return text.clone() }
+    let done = scan.redact(text)
+    for hit in done.counts { for i in 0..CLASSES.len() { if CLASSES[i] == hit.0 { r.counts[i] += hit.1 } } }
+    done.text.clone()
+}
+
+/// Length as JavaScript counts it, in UTF-16 units.
+pub fn units(s: str) -> u64 {
+    let n: u64 = 0
+    let bytes: [u8] = s
+    for b in bytes { if (b & 0xc0u8) != 0x80u8 { n += if b >= 0xf0u8 { 2 } else { 1 } } }
+    n
+}
+
+pub struct Report {
+    verb: str
+    summary: str
+    body: str
+    evidence: Option<str>
+    repro: Option<str>
+    no_redact: bool
+    vendor: bool
+    device_id: str
+    execution_id: str
+}
+
+pub struct Receipt { id: str, key: str, replay: bool, version: str }
+
+pub enum Outcome { Delivered { receipt: Receipt }, Warn { slug: str, why: str }, Misuse { slug: str, why: str } }
+
+pub struct Submitted { outcome: Outcome, redactions: Redactions, key: str }
+
+priv fn field(mut out: std.bytes.Bytes, name: str, value: str) {
+    std.json.push_str(mut out, name)
+    out.push_byte(':')
+    std.json.push_str(mut out, value)
+}
+
+/// v2.ts `deriveIdempotencyKey`: sha256 over the ids, the verb and the canonical JSON of the text fields.
+pub fn derive_key(device: str, execution: str, verb: str, summary: str, body: str, evidence: Option<str>) -> str {
+    let m = std.bytes.Bytes.with_capacity(summary.len() + body.len() + 1024)
+    m.push_str("$device\n$execution\n$verb\n{")
+    field(mut m, "summary", summary)
+    m.push_byte(',')
+    field(mut m, "body", body)
+    if evidence is .Some(e) {
+        m.push_byte(',')
+        field(mut m, "evidence", e)
+    }
+    m.push_byte('}')
+    std.enc.hex_32(std.crypto.sha256(m))
+}
+
+priv fn overflow(what: str, raw: u64, max: u64, grown: u64) -> Outcome {
+    .Warn { slug: "yak-redaction-overflow", why: "$what was $raw chars (within the $max max) before redaction, but the secret-scrub pass grew it to $grown chars — the original text is fine; retry with --no-redact if it contains no real secret" }
+}
+
+/// One text field over its bound: ours when redaction grew it, the caller's otherwise.
+priv fn too_long(name: str, raw: str, sent: str, max: u64) -> Option<Outcome> {
+    let n = units(sent)
+    if n <= max { return .None }
+    let before = units(raw)
+    if before <= max { return .Some(overflow(name, before, max, n)) }
+    .Some(.Misuse { slug: "yak-$name-too-long", why: "$name is $n chars, exceeds the max of $max — shorten it (redaction may have grown it; check with --no-redact) rather than relying on the server to truncate" })
+}
+
+priv fn id_too_long(name: str, id: str, source: str) -> Option<Outcome> {
+    let n = units(id)
+    if n <= ID_MAX { return .None }
+    .Some(.Warn { slug: "yak-identity-id-too-long", why: "$name is $n chars, exceeds the max of $ID_MAX — this comes from $source, not from anything this call passed; check that value, not the report" })
+}
+
+priv fn push_fact(mut out: std.bytes.Bytes, f: Fact) {
+    match f {
+        .Text(s) => std.json.push_str(mut out, s)
+        .Number(n) => out.push_i64(n)
+        .Truth(on) => out.push_str(if on { "true" } else { "false" })
+        .List(items) => {
+            out.push_byte('[')
+            for i in 0..items.len() {
+                if i > 0 { out.push_byte(',') }
+                std.json.push_str(mut out, items[i])
+            }
+            out.push_byte(']')
+        }
+    }
+}
+
+priv fn push_provenance(mut out: std.bytes.Bytes, cats: Vec<Category>) {
+    let some = false
+    for c in cats {
+        if c.facts.is_empty() { continue }
+        out.push_str(if some { "," } else { ",\"provenance\":{" })
+        some = true
+        std.json.push_str(mut out, c.name)
+        out.push_str(":{")
+        for i in 0..c.facts.len() {
+            if i > 0 { out.push_byte(',') }
+            std.json.push_str(mut out, c.facts[i].0)
+            out.push_byte(':')
+            push_fact(mut out, c.facts[i].1)
+        }
+        out.push_byte('}')
+    }
+    if some { out.push_byte('}') }
+}
+
+/// `redactDeep` over the gathered record: each key and each string, category names included.
+priv fn redact_provenance(mut r: Redactions, cats: Vec<Category>) -> Vec<Category> {
+    let out: Vec<Category> = []
+    for c in cats {
+        if c.facts.is_empty() {
+            out.push(c.clone())
+            continue
+        }
+        let done = Category { name: r.scrub(c.name), facts: [] }
+        for f in c.facts {
+            let key = r.scrub(f.0)
+            let value = match f.1 { .Text(s) => Fact.Text { s: r.scrub(s) }, other => other.clone() }
+            done.facts.push((key, value))
+        }
+        out.push(done)
+    }
+    out
+}
+
+priv fn origin_of(cats: Vec<Category>) -> str {
+    for c in cats { if c.name == "git" { for f in c.facts { if f.0 == "origin_url" { if f.1 is .Text(s) { return s.clone() } } } } }
+    ""
+}
+
+pub fn submit(login: Login, rep: Report, gathered: Vec<Category>) -> Submitted needs { http.Client, std.sys.Env, std.sys.Stdio } fails { core.Exit } {
+    let r = Redactions.none(rep.no_redact)
+    if url_refusal(login.url, "the Yaks URL") is .Some(why) { return Submitted { outcome: .Warn { slug: "login-url-refused", why }, redactions: r, key: "" } }
+    let summary = r.scrub(rep.summary)
+    let body = r.scrub(rep.body)
+    let evidence: Option<str> = .None
+    if rep.evidence is .Some(e) { let t = r.scrub(e); if !t.is_empty() { evidence = .Some(t) } }
+    let repro = ""
+    if rep.repro is .Some(c) { repro = r.scrub(c) }
+    let cats = redact_provenance(mut r, gathered)
+
+    let key = derive_key(rep.device_id, rep.execution_id, rep.verb, summary, body, evidence)
+    if too_long("repro", rep.repro ?? "", repro, REPRO_MAX) is .Some(o) { return Submitted { outcome: o, redactions: r, key } }
+    match repo_hint(origin_of(cats)) {
+        .Repo { name } => { if units(name) <= HINT_MAX { cats[3].facts.insert(0, ("target_repos", Fact.List { items: [name.clone()] })) ?? () } }
+        .Unported => fail core.unported("a git remote whose path needs URL normalising")
+        .None => {}
+    }
+    if !repro.is_empty() { cats.push(Category { name: "repro", facts: [("command", Fact.Text { s: repro })] }) }
+
+    let checks = [
+        too_long("summary", rep.summary, summary, SUMMARY_MAX),
+        too_long("body", rep.body, body, BODY_MAX),
+        too_long("evidence", rep.evidence ?? "", evidence ?? "", EVIDENCE_MAX),
+        id_too_long("device_id", rep.device_id, "~/.eris/device-id"),
+        id_too_long("execution_id", rep.execution_id, "CLAUDE_CODE_SESSION_ID/CLAUDE_CODE_HOST_SESSION_ID (or the shell ppid)"),
+    ]
+    for c in checks { if c is .Some(o) { return Submitted { outcome: o.clone(), redactions: r, key } } }
+
+    let w = std.bytes.Bytes.with_capacity(summary.len() + body.len() + (evidence ?? "").len() + 4096)
+    w.push_str("{\"schema_version\":\"$CONTRACT_VERSION\",\"verb\":\"${rep.verb}\",\"route\":\"${if rep.vendor { "vendor" } else { "workspace" }}\",")
+    field(mut w, "summary", summary)
+    w.push_byte(',')
+    field(mut w, "body", body)
+    if evidence is .Some(e) { w.push_byte(','); field(mut w, "evidence", e) }
+    w.push_byte(',')
+    field(mut w, "device_id", rep.device_id)
+    w.push_byte(',')
+    field(mut w, "execution_id", rep.execution_id)
+    w.push_byte(',')
+    field(mut w, "idempotency_key", key)
+    push_provenance(mut w, cats)
+    w.push_byte('}')
+    if w.len() > REQUEST_MAX_BYTES {
+        return Submitted { outcome: .Warn { slug: "yak-payload-too-large", why: "the submission is ${w.len()} bytes, over the $REQUEST_MAX_BYTES-byte cap the yaks endpoint enforces; nothing was sent — $TRIM" }, redactions: r, key }
+    }
+    let outcome = post(login, std.bytes.Bytes.into_vec(move w))
+    Submitted { outcome, redactions: r, key }
+}
+
+priv enum Answer { Reply { status: u16, body: Vec<u8> }, Timeout, Unreachable { why: str } }
+
+/// One exchange, no retry and no redirect followed. A reply past `max` keeps its status and reads as cut-off text.
+priv fn ask(method: http.Method, url: str, token: str, body: Option<Vec<u8>>, timeout_ms: u64, max: u64) -> Answer needs { http.Client } {
+    let limits = http.ClientTimeout { connect_ms: timeout_ms, headers_ms: timeout_ms, total_ms: timeout_ms, idle_ms: timeout_ms }
+    try {
+        let req = http.ClientRequest.new(method, url).with_bearer(token)?.with_timeout(limits).with_max_response_bytes(BUFFER_MAX_BYTES)
+        if body is .Some(b) { req = (move req).with_header("content-type", "application/json")?.with_bytes_body(b.clone()) }
+        let got = http.Client.execute(req)?
+        if got.status == 301u16 || got.status == 302u16 || got.status == 303u16 || got.status == 307u16 || got.status == 308u16 {
+            return .Unreachable { why: "UnexpectedRedirect fetching \"$url\"" }
+        }
+        .Reply { status: got.status, body: got.body[0..std.num.min(got.body.len(), max)].to_vec() }
+    } catch {
+        http.InvalidHeader.EmptyName | http.InvalidHeader.BadNameByte { .. } | http.InvalidHeader.BadValueByte { .. } | http.InvalidHeader.EmptyBearerToken => .Unreachable { why: "the bearer is not a header value" }
+        http.ClientError.Response { .. } => .Unreachable { why: "the reply is malformed or too large" }
+        http.ClientError.Request { kind, .. } => if kind is .Timeout { .. } | .Cancelled { .Timeout } else { .Unreachable { why: "Unable to connect. Is the computer able to access the url?" } }
+    }
+}
+
+/// Bun answers with the standard phrase; the http package does not hand on the one that was sent.
+priv fn reason_phrase(status: u16) -> str {
+    match status {
+        400u16 => " Bad Request", 401u16 => " Unauthorized", 402u16 => " Payment Required", 403u16 => " Forbidden", 404u16 => " Not Found",
+        405u16 => " Method Not Allowed", 409u16 => " Conflict", 410u16 => " Gone", 413u16 => " Payload Too Large", 415u16 => " Unsupported Media Type",
+        422u16 => " Unprocessable Entity", 429u16 => " Too Many Requests", 500u16 => " Internal Server Error", 502u16 => " Bad Gateway",
+        503u16 => " Service Unavailable", 504u16 => " Gateway Timeout",
+        _ => ""
+    }
+}
+
+priv fn trim_slashes(url: str) -> str {
+    let end = url.len()
+    while end > 0 && url.byte(end - 1) == '/' { end -= 1 }
+    url[0..end].clone()
+}
+
+priv fn transport(why: str) -> Outcome { .Warn { slug: "yak-transport-error", why: why.clone() } }
+
+priv fn post(login: Login, move wire: Vec<u8>) -> Outcome needs { http.Client } {
+    let url = "${trim_slashes(login.url)}/v1/yaks"
+    match ask(.Post, url, login.token, .Some(wire), SUBMIT_TIMEOUT_MS, RECEIPT_MAX_BYTES) {
+        .Timeout => .Warn { slug: "yak-timeout", why: "yaks endpoint did not respond within ${SUBMIT_TIMEOUT_MS}ms ($url)" }
+        .Unreachable { why } => .Warn { slug: "yak-unreachable", why: "cannot reach yaks endpoint at $url: $why" }
+        .Reply { status, body } => {
+            if status < 200u16 || status > 299u16 {
+                let said = "yaks endpoint responded $status${reason_phrase(status)} for $url"
+                return match status {
+                    401u16 => .Warn { slug: "yak-unauthorized", why: "$said — the endpoint rejected the bearer token; check the token in ~/.eris/yaks.json or ERIS_YAKS_TOKEN, and that it is registered with the endpoint" }
+                    402u16 => .Warn { slug: "yak-not-entitled", why: "$said — this workspace is not entitled to Yaks (its plan or seat does not include it)" }
+                    413u16 => .Warn { slug: "yak-payload-too-large", why: "$said — the submission exceeded the endpoint's whole-body size cap; $TRIM" }
+                    _ => transport(said)
+                }
+            }
+            let doc = try { std.json.Value.parse_bytes(body)? } catch { _ => { return transport("yaks endpoint returned an unparseable $status for $url") } }
+            if read_receipt(doc) is .Some(receipt) { return .Delivered { receipt } }
+            transport("yaks endpoint returned a $status that does not match the receipt contract")
+        }
+    }
+}
+
+priv fn read_receipt(doc: std.json.Value) -> Option<Receipt> {
+    .Some(Receipt {
+        id: doc.get_view("id")?.as_str()?
+        key: doc.get_view("idempotency_key")?.as_str()?
+        replay: doc.get_view("replay")?.as_bool()?
+        version: doc.get_view("contract_version")?.as_str()?
+    })
+}
+
+priv fn count_or_absent(doc: std.json.Value, key: str) -> bool {
+    if doc.get_view(key) is .Some(v) { v.as_u64().is_some() } else { true }
+}
+
+/// The org's `configured`, or none when the status did not answer in its contract's shape.
+pub fn read_status(login: Login) -> Option<bool> needs { http.Client } {
+    if url_refusal(login.url, "the Yaks URL").is_some() { return .None }
+    let got = ask(.Get, "${trim_slashes(login.url)}/v1/yaks/status", login.token, .None, STATUS_TIMEOUT_MS, BUFFER_MAX_BYTES)
+    let .Reply { status, body } = got else { return .None }
+    if status < 200u16 || status > 299u16 { return .None }
+    let doc = try { std.json.Value.parse_bytes(body)? } catch { _ => { return .None } }
+    let configured = doc.get_view("configured")?.as_bool()?
+    let filed = doc.get_view("last_filed_issue_identifier")?
+    let oldest = if doc.get_view("oldest_pending_received_at") is .Some(v) { v.is_null() || v.is_str() } else { true }
+    if doc.get_view("observation_count").is_none() || !count_or_absent(doc, "observation_count") || !count_or_absent(doc, "pending_count") || !oldest || !(filed.is_null() || filed.is_str()) { return .None }
+    .Some(configured)
+}
+
+test "derive_key: the contract's vector for absent and present evidence" {
+    assert derive_key("d", "e", "issue", "s", "b", .None) != derive_key("d", "e", "issue", "s", "b", .Some(""))
+    assert units("a😀é") == 4
+}

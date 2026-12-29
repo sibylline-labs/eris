@@ -1,0 +1,168 @@
+/// `eris yak issue|suggest`, narrow port: `--repo`, `eris.config.ts` and a selected org end in `core.unported`.
+namespace yak
+
+priv struct Texts { summary: str, body: str, evidence: Option<str> }
+
+/// One field from its inline flag, its file, or stdin; the bytes are never trimmed, because the key is derived from them.
+priv fn read_field(label: str, inline: Option<str>, file: Option<str>) -> Option<str> needs { std.sys.Fs, std.sys.Stdio } fails { Misuse } {
+    if inline.is_some() && file.is_some() { fail Misuse { slug: "yak-$label-conflicting-source", what: "--$label and --$label-file are mutually exclusive — pass exactly one" } }
+    if inline is .Some(t) { return .Some(t.clone()) }
+    let .Some(path) = file else { return .None }
+    if path == "-" {
+        if std.sys.Stdio.is_tty(0) {
+            fail Misuse { slug: "yak-stdin-is-a-tty", what: "--$label-file - reads stdin, but stdin is a terminal — pipe input instead, e.g. cat report.txt | eris yak issue --summary \"…\" --$label-file -" }
+        }
+        let bytes = try { std.sys.Stdio.read_all_bytes(1_073_741_824)? } catch {
+            std.sys.IoError { kind, .. } => fail Misuse { slug: "yak-$label-file-unreadable", what: "cannot read stdin for --$label-file -: ${kind.message()}" }
+        }
+        return .Some(std.text.from_utf8_lossy(bytes))
+    }
+    let raw = try { std.sys.Fs.read(path)? } catch {
+        std.sys.IoError { kind, .. } => {
+            let why = if kind is .IsDir { "Directories cannot be read like files" } else { open_failure(kind, path) }
+            fail Misuse { slug: "yak-$label-file-unreadable", what: "cannot read --$label-file $path: $why" }
+        }
+    }
+    // `Bun.file().text()` drops a leading byte-order mark; stdin keeps it.
+    let from: u64 = if std.bytes.starts_with(raw, "\u{feff}") { 3 } else { 0 }
+    .Some(std.text.from_utf8_lossy(raw[from..raw.len()]))
+}
+
+priv fn read_texts(f: Flags) -> Texts needs { std.sys.Fs, std.sys.Stdio } fails { Misuse } {
+    if f.body_file == .Some("-") && f.evidence_file == .Some("-") {
+        fail Misuse { slug: "yak-stdin-conflict", what: "--body-file - and --evidence-file - both read stdin — only one stdin exists; pass the other as --evidence <text> or a real file path" }
+    }
+    let summary = (f.summary ?? "").clone()
+    if summary.is_empty() { fail Misuse { slug: "yak-summary-required", what: "missing required --summary" } }
+    let body = read_field("body", f.body, f.body_file)? ?? ""
+    if body.is_empty() { fail Misuse { slug: "yak-body-required", what: "missing required --body or --body-file" } }
+    Texts { summary, body, evidence: read_field("evidence", f.evidence, f.evidence_file)? }
+}
+
+priv fn is_edge(c: u8) -> bool { !(is_alpha(c) || is_digit(c) || c == '_') }
+
+/// `\beris\b`, any case: vendor-ownership.ts's test that a vendor report names what it is about.
+priv fn names_eris(text: str) -> bool {
+    let low = text.lower()
+    let b: [u8] = low
+    let at: u64 = 0
+    while at + 4 <= b.len() {
+        let hit = low.find_from("eris", at) ?? b.len()
+        if hit == b.len() { return false }
+        if (hit == 0 || is_edge(b[hit - 1])) && (hit + 4 == b.len() || is_edge(b[hit + 4])) { return true }
+        at = hit + 1
+    }
+    false
+}
+
+/// The two streams of one run: text mode writes diagnostics, JSON mode one record on stdout and nothing else.
+priv struct Voice { verb: str, json: bool, no_redact: bool }
+
+priv fn say(out: str, err: str) needs { std.sys.Stdio } {
+    if !out.is_empty() { let _ = try std.sys.Stdio.write_out(out) }
+    if !err.is_empty() { let _ = try std.sys.Stdio.write_err_bytes(err) }
+}
+
+priv fn warn_line(why: str, slug: str) -> str { "WARN $why\nslug: $slug\n" }
+
+priv fn Voice.prefix(v: Voice, r: Redactions) -> str {
+    let out = if v.no_redact { warn_line("--no-redact is set — the secret-scrub pass will NOT run on this submission", "yak-no-redact") } else { "" }
+    let n = r.total()
+    if n > 0 { out.push("$n ${if n == 1 { "redaction" } else { "redactions" }}: ${std.text.join(r.classes(), ", ")}\n") }
+    out
+}
+
+priv fn redactions_json(r: Redactions) -> str {
+    let classes = r.classes().map { c => "\"$c\"" }
+    "{\"count\":${r.total()},\"classes\":[${std.text.join(classes, ",")}],\"skipped\":${r.skipped}}"
+}
+
+priv fn quoted(s: str) -> str {
+    let b = std.bytes.Bytes.with_capacity(s.len() + 2)
+    std.json.push_str(mut b, s)
+    b.to_str() ?? ""
+}
+
+/// An undelivered yak: the caller's mistake ends in the failure block and `code`, the environment's in a WARN and 0.
+priv fn Voice.undelivered(v: Voice, slug: str, why: str, fix: str, code: u8, key: str, r: Redactions) -> u8 needs { std.sys.Env, std.sys.Stdio } {
+    if v.json {
+        let id = if key.is_empty() || code != 0u8 { "" } else { "\"idempotency_key\":\"$key\"," }
+        say("{\"verb\":\"${v.verb}\",\"delivered\":false,$id\"redactions\":${redactions_json(r)},\"error\":{\"slug\":\"$slug\",\"reason\":${quoted(why)}}}\n", "")
+    } else {
+        let block = if code == 0u8 { warn_line(why, slug) } else { core.render_block(core.Block { slug: slug.clone(), what: why.clone(), fix: fix.clone() }, core.eris_home()) }
+        say("", "${v.prefix(r)}$block")
+    }
+    code
+}
+
+priv fn Voice.delivered(v: Voice, receipt: Receipt, s: Submitted, configured: Option<bool>) needs { std.sys.Stdio } {
+    let drift = receipt.key != s.key
+    if v.json {
+        let org = if configured is .Some(on) { ",\"configured\":$on" } else { "" }
+        say("{\"verb\":\"${v.verb}\",\"delivered\":true,\"id\":${quoted(receipt.id)},\"idempotency_key\":${quoted(receipt.key)},\"replay\":${receipt.replay},\"contract_version\":${quoted(receipt.version)},\"key_mismatch\":$drift,\"redactions\":${redactions_json(s.redactions)}$org}\n", "")
+        return
+    }
+    let err = v.prefix(s.redactions)
+    if drift { err.push(warn_line("locally-derived idempotency key does not match the receipt's — possible canonicalization drift between this CLI and the Yaks endpoint", "yak-key-mismatch")) }
+    if configured == .Some(false) {
+        err.push(warn_line("yak ${receipt.id} is parked: this org has no destination for its yaks, so nothing files to Linear until an admin sets one: eris yak discover teams, then eris yak config set --team <key> (or the dashboard's /yak/config page)", "yak-parked-unconfigured"))
+    }
+    say("${if receipt.replay { "already recorded" } else { "recorded" }}: ${receipt.id}\n", err)
+}
+
+pub fn run(argv: [str]) -> u8 needs { Parent, http.Client, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio } {
+    try { dispatch(argv)? } catch { core.Exit { code } => code }
+}
+
+priv fn dispatch(argv: [str]) -> u8 needs { Parent, http.Client, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio } fails { core.Exit } {
+    let home = std.sys.Env.var("HOME") ?? ""
+    if home.is_empty() { fail core.unported("an unset HOME") }
+    if (try std.sys.Fs.read("$home/.eris/settings.json")) is .Ok(_) { fail core.unported("~/.eris/settings.json") }
+    let (json, words) = match split_global(argv) {
+        .Unported { what } => fail core.unported(what)
+        .Line { json, words } => (json, words.clone())
+    }
+    let at: u64 = if words.len() > 1 && words[1] == "--" && !json { 2 } else { 1 }
+    if words.len() <= at || words[0] != "yak" || (words[at] != "issue" && words[at] != "suggest") { fail core.unported("every command but 'yak issue' and 'yak suggest'") }
+    let verb = words[at].clone()
+    let v = Voice { verb: verb.clone(), json, no_redact: false }
+    let flags = match parse(verb, words.view_of()[at + 1..words.len()]) {
+        .Help => {
+            if json { fail core.unported("--help with --output json") }
+            say(usage(verb), "")
+            return 0u8
+        }
+        .Bad { why } => { return v.undelivered(why.slug, why.what, why.fix, 1u8, "", Redactions.none(false)) }
+        .Ok { flags } => flags.clone()
+    }
+    if flags.repo { fail core.unported("--repo") }
+    v.no_redact = flags.no_redact
+    let untouched = Redactions.none(flags.no_redact)
+    let texts = try { read_texts(flags)? } catch { Misuse { slug, what, fix } => { return v.undelivered(slug, what, fix, 1u8, "", untouched) } }
+    if flags.vendor && !names_eris(texts.summary) && !names_eris(texts.body) && !names_eris(texts.evidence ?? "") && !names_eris(flags.repro ?? "") {
+        return v.undelivered(
+            "yak-vendor-unowned",
+            "--vendor files into the eris vendor's tracker, and this report never names eris: not an eris verb, not a path under ~/.eris/",
+            "if the obstacle is your repo's own skill, prompt template, script or CLI, drop --vendor so it files into your org's tracker; if it is eris or a file under ~/.eris/harness, name that verb or path in --summary or --body",
+            1u8, "", untouched)
+    }
+    let cwd = std.sys.Fs.resolve(".") ?? ""
+    let who = try { (resolve_login(home, cwd)?, device_id(home)?) } catch {
+        Refusal { slug, what, fix } => {
+            let code = if slug == "eris-login-required" { 3u8 } else { 0u8 }
+            return v.undelivered(slug, what, fix, code, "", untouched)
+        }
+        core.Exit { code } => fail core.Exit { code }
+    }
+    let ppid = Parent.getppid()
+    let rep = Report { verb, summary: texts.summary, body: texts.body, evidence: texts.evidence, repro: flags.repro, no_redact: flags.no_redact, vendor: flags.vendor, device_id: who.1, execution_id: execution_id(ppid) }
+    let s = submit(who.0, rep, gather(cwd, ppid)?)?
+    match s.outcome {
+        .Misuse { slug, why } => v.undelivered(slug, why, "", 1u8, s.key, s.redactions)
+        .Warn { slug, why } => v.undelivered(slug, why, "", 0u8, s.key, s.redactions)
+        .Delivered { receipt } => {
+            v.delivered(receipt, s, if flags.vendor { .None } else { read_status(who.0) })
+            0u8
+        }
+    }
+}

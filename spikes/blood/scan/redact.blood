@@ -1,0 +1,1092 @@
+/// The redaction pass (packages/outbound-scan/src/redact.ts, whose header says why each class and order is what it is).
+///
+/// The patterns are matched by hand over UTF-8 bytes. Offsets are bytes; every length a pattern bounds is counted in
+/// UTF-16 units, as a JavaScript RegExp without the `u` flag counts it.
+namespace scan
+
+/// The classes in `REDACTION_CLASSES` order; a class is its index here.
+priv const CLASSES: [str; 20] = [
+    "pem", "jwt", "sib-token", "sibdc-code", "oly-token", "mandate-handle", "bus-lease", "oauth-refresh", "oauth-code", "attach-token",
+    "mandate-claim", "aws-key", "github-token", "slack-token", "google-api-key", "sk-key", "auth-header", "gcp-private-key", "conn-string", "assignment",
+]
+priv const JWT: u64 = 1
+priv const AWS_KEY: u64 = 11
+priv const GITHUB: u64 = 12
+priv const SLACK: u64 = 13
+priv const GOOGLE: u64 = 14
+priv const SK: u64 = 15
+priv const AUTH_HEADER: u64 = 16
+priv const GCP: u64 = 17
+priv const CONN: u64 = 18
+priv const ASSIGNMENT: u64 = 19
+/// Not a class: the rest of a run whose marker stands right before it.
+priv const REST: u64 = 20
+
+priv const VALUE_BOUND: u64 = 20000
+priv const NO_BOUND: u64 = std.u64.MAX
+priv const LED: str = "«redacted:"
+
+pub struct Redacted { text: str, counts: Vec<(str, u64)> }
+
+/// `redact(text)`: the text with each finding replaced, and a count per class that fired, in class order.
+pub fn redact(text: str) -> Redacted {
+    let counts: Vec<u64> = Vec.filled(CLASSES.len, 0u64)
+    let now = text.clone()
+    // The pipeline repeats until a round changes nothing (FIXED POINT).
+    while true {
+        let round: Vec<u64> = Vec.filled(CLASSES.len, 0u64)
+        let next = pipeline(now, mut round)
+        if next == now { break }
+        now = move next
+        for i in 0..CLASSES.len { counts[i] += round[i] }
+    }
+    let fired: Vec<(str, u64)> = []
+    for i in 0..CLASSES.len { if counts[i] > 0 { fired.push((CLASSES[i].clone(), counts[i])) } }
+    Redacted { text: now, counts: fired }
+}
+
+priv fn pipeline(input: str, mut counts: Vec<u64>) -> str {
+    let text = redact_gcp(input, mut counts)
+    text = whole(move text, 0, .Pem, mut counts)
+    text = whole(move text, JWT, .Jwt, mut counts)
+    for i in 0..CREDENTIALS.len() { text = whole(move text, 2 + i, .Own { i }, mut counts) }
+    text = whole(move text, AWS_KEY, .AwsId, mut counts)
+    text = whole(move text, AWS_KEY, .AwsSecret, mut counts)
+    text = whole(move text, GITHUB, .Github, mut counts)
+    text = whole(move text, SLACK, .Slack, mut counts)
+    text = whole(move text, GOOGLE, .Google, mut counts)
+    text = whole(move text, SK, .Sk, mut counts)
+    let owed: Vec<Owed> = []
+    text = owing(move text, AUTH_HEADER, .Auth { bound: 2048 }, mut counts, mut owed)
+    text = owing(move text, CONN, .Conn { bound: 255 }, mut counts, mut owed)
+    text = owing(move text, AWS_KEY, .AwsId, mut counts, mut owed)
+    let ranges = long_runs(text)
+    assignment_ranges(text, mut ranges)
+    write_ranges(text, move ranges, owed, mut counts)
+}
+
+// --- characters -------------------------------------------------------------------------------------
+
+/// The width of the JavaScript `\s` at `i`, else 0.
+priv fn space(b: [u8], i: u64) -> u64 {
+    if i >= b.len { return 0 }
+    let c = b[i]
+    if c < 0x80u8 { return if c == ' ' || (c >= 9u8 && c <= 13u8) { 1 } else { 0 } }
+    if c == 0xc2u8 { return if b[i + 1] == 0xa0u8 { 2 } else { 0 } }
+    let hit = match c {
+        0xe1u8 => b[i + 1] == 0x9au8 && b[i + 2] == 0x80u8,
+        0xe2u8 => (b[i + 1] == 0x80u8 && (b[i + 2] <= 0x8au8 || b[i + 2] == 0xa8u8 || b[i + 2] == 0xa9u8 || b[i + 2] == 0xafu8))
+            || (b[i + 1] == 0x81u8 && b[i + 2] == 0x9fu8),
+        0xe3u8 => b[i + 1] == 0x80u8 && b[i + 2] == 0x80u8,
+        0xefu8 => b[i + 1] == 0xbbu8 && b[i + 2] == 0xbfu8,
+        _ => false,
+    }
+    if hit { 3 } else { 0 }
+}
+
+priv fn skip_space(b: [u8], from: u64) -> u64 {
+    let i = from
+    while true {
+        let w = space(b, i)
+        if w == 0 { return i }
+        i += w
+    }
+    i
+}
+
+/// The byte width of the character at `i`.
+priv fn width(b: [u8], i: u64) -> u64 {
+    let c = b[i]
+    if c < 0x80u8 { 1 } else if c < 0xe0u8 { 2 } else if c < 0xf0u8 { 3 } else { 4 }
+}
+
+/// UTF-16 units in a character of `w` bytes.
+priv fn units(w: u64) -> u64 { if w == 4 { 2 } else { 1 } }
+
+priv fn is_word(b: [u8], i: u64) -> bool { i < b.len && (is_alnum(b[i]) || b[i] == '_') }
+/// `\b` at `i`.
+priv fn boundary(b: [u8], i: u64) -> bool { (i > 0 && is_word(b, i - 1)) != is_word(b, i) }
+
+/// A mark is U+FDD0..U+FDD7: the index of the bounded run it stands for, or `.None`.
+priv fn mark_at(b: [u8], i: u64) -> Option<u64> {
+    if i + 2 < b.len && b[i] == 0xefu8 && b[i + 1] == 0xb7u8 && b[i + 2] >= 0x90u8 && b[i + 2] <= 0x97u8 { .Some((b[i + 2] - 0x90u8).to_u64()) } else { .None }
+}
+
+/// `[\s,}\]]`, or the end of the text.
+priv fn ends_value(b: [u8], i: u64) -> bool {
+    if i >= b.len { return true }
+    let c = b[i]
+    c == ',' || c == '}' || c == ']' || space(b, i) > 0
+}
+
+priv fn starts_at(b: [u8], i: u64, lit: str) -> bool {
+    let l: [u8] = lit
+    i + l.len <= b.len && std.bytes.eq(b[i..i + l.len], l)
+}
+
+/// `lit` is lowercase; ASCII case only, as the `i` flag folds these literals.
+priv fn folds_at(b: [u8], i: u64, lit: str) -> bool {
+    if i + lit.len() > b.len { return false }
+    for k in 0..lit.len() { if std.text.ascii_lower(b[i + k]) != lit.byte(k) { return false } }
+    true
+}
+
+/// Where the one whole marker at `i` ends, else 0 (`«redacted:[a-z-]{1,40}»`).
+priv fn marker_at(b: [u8], i: u64, icase: bool) -> u64 {
+    if i >= b.len || b[i] != 0xc2u8 { return 0 }
+    if !(if icase { folds_at(b, i, LED) } else { starts_at(b, i, LED) }) { return 0 }
+    let from = i + LED.len()
+    let j = from
+    while j < b.len && j - from <= 40 && (b[j] == '-' || (b[j] >= 'a' && b[j] <= 'z') || (icase && is_alpha(b[j]))) { j += 1 }
+    if j == from || j - from > 40 || !starts_at(b, j, "»") { return 0 }
+    j + 2
+}
+
+priv fn marker(cls: u64) -> str { "«redacted:${CLASSES[cls]}»" }
+
+priv fn is_token_at(b: [u8], i: u64) -> bool { i < b.len && is_token(b[i]) }
+
+/// Where the run of token characters from `i` ends, at most `max` on.
+priv fn token_run(b: [u8], i: u64, max: u64) -> u64 {
+    let j = i
+    while j < b.len && j - i < max && is_token(b[j]) { j += 1 }
+    j
+}
+
+// --- the bounded runs (LONG RUNS) ---------------------------------------------------------------------
+
+/// The bounded run a pattern ends in, by the index of the mark it leaves. A key id has none: `\b` ends it.
+priv fn Shape.run(s: Shape) -> Option<u64> {
+    match s {
+        .Jwt => .Some(0),
+        .AwsSecret => .Some(1),
+        .Github => .Some(2),
+        .Slack => .Some(3),
+        .Google => .Some(4),
+        .Sk => .Some(5),
+        .Auth { .. } => .Some(6),
+        .Conn { .. } => .Some(7),
+        .Pem | .Own { .. } | .AwsId => .None,
+    }
+}
+
+/// Whether the character at `i` is one of run `r`'s.
+priv fn in_run(b: [u8], i: u64, r: u64) -> bool {
+    if i >= b.len { return false }
+    let c = b[i]
+    match r {
+        1 => is_alnum(c) || c == '/' || c == '+' || c == '=',
+        2 => is_alnum(c),
+        3 => is_alnum(c) || c == '-',
+        6 => space(b, i) == 0,
+        7 => c != '/' && space(b, i) == 0,
+        _ => is_token(c),
+    }
+}
+
+/// Where the rest of run `r` from `i` ends, over the markers and marks later passes left in it.
+priv fn rest_of(b: [u8], from: u64, r: u64) -> u64 {
+    let i = from
+    while i < b.len {
+        if in_run(b, i, r) { i += width(b, i); continue }
+        let m = marker_at(b, i, false)
+        if m > 0 { i = m; continue }
+        if mark_at(b, i) is .Some(_) { i += 3; continue }
+        break
+    }
+    i
+}
+
+// --- the patterns ---------------------------------------------------------------------------------------
+
+@derive(Copy) priv enum Shape {
+    Pem,
+    Jwt,
+    Own { i: u64 },
+    AwsId,
+    AwsSecret,
+    Github,
+    Slack,
+    Google,
+    Sk,
+    Auth { bound: u64 },
+    Conn { bound: u64 },
+}
+
+/// The first match of `s` at or after `from`.
+priv fn Shape.find(s: Shape, text: str, from: u64) -> Option<regex.Span> {
+    match s {
+        .Pem => find_pem(text, from),
+        .Jwt => find_jwt(text, from),
+        .Own { i } => find_credential(CREDENTIALS[i], text, from),
+        .AwsId => find_aws_id(text, from, false),
+        .AwsSecret => find_aws_secret(text, from),
+        .Github => find_github(text, from),
+        .Slack => find_slack(text, from),
+        .Google => find_google(text, from),
+        .Sk => find_sk(text, from),
+        .Auth { bound } => find_auth(text, from, bound),
+        .Conn { bound } => find_conn(text, from, bound),
+    }
+}
+
+priv fn after(text: str, lit: str, from: u64) -> Option<u64> { try text.find_from(lit, from) }
+
+/// Where `-----<word> [A-Z ]*PRIVATE KEY-----` ends when its dashes and word end at `i`, else 0.
+priv fn pem_label(b: [u8], i: u64) -> u64 {
+    let j = i
+    while j < b.len && (b[j] == ' ' || (b[j] >= 'A' && b[j] <= 'Z')) { j += 1 }
+    if j >= i + 11 && starts_at(b, j - 11, "PRIVATE KEY") && starts_at(b, j, "-----") { j + 5 } else { 0 }
+}
+
+priv fn find_pem(text: str, from: u64) -> Option<regex.Span> {
+    let b: [u8] = text
+    let at = from
+    while after(text, "-----BEGIN ", at) is .Some(lo) {
+        at = lo + 1
+        let body = pem_label(b, lo + 11)
+        if body == 0 { continue }
+        let e = body
+        while after(text, "-----END ", e) is .Some(close) {
+            let hi = pem_label(b, close + 9)
+            if hi > 0 { return .Some(regex.Span { lo, hi }) }
+            e = close + 1
+        }
+        // No END after this BEGIN, so none after a later one.
+        return .None
+    }
+    .None
+}
+
+priv fn find_jwt(text: str, from: u64) -> Option<regex.Span> {
+    let b: [u8] = text
+    let at = from
+    while after(text, "eyJ", at) is .Some(lo) {
+        at = lo + 1
+        let h = token_run(b, lo + 3, 501)
+        if h - lo - 3 < 10 || h - lo - 3 > 500 || h >= b.len || b[h] != '.' { continue }
+        let p = token_run(b, h + 1, 501)
+        if p - h - 1 < 10 || p - h - 1 > 500 || p >= b.len || b[p] != '.' { continue }
+        let hi = token_run(b, p + 1, 500)
+        if hi - p - 1 >= 10 { return .Some(regex.Span { lo, hi }) }
+    }
+    .None
+}
+
+/// `long`: with no bound, and on to the end of the token run (LONG RUNS).
+priv fn find_aws_id(text: str, from: u64, long: bool) -> Option<regex.Span> {
+    let b: [u8] = text
+    let at = from
+    while after(text, "IA", at) is .Some(ia) {
+        at = ia + 1
+        if ia < from + 2 || !(starts_at(b, ia - 2, "AK") || starts_at(b, ia - 2, "AS")) || !boundary(b, ia - 2) { continue }
+        let j = ia + 2
+        while j < b.len && (is_digit(b[j]) || (b[j] >= 'A' && b[j] <= 'Z')) { j += 1 }
+        if long {
+            if j - ia - 2 >= 16 { return .Some(regex.Span { lo: ia - 2, hi: token_run(b, j, NO_BOUND) }) }
+        } else if j - ia - 2 == 16 && !is_word(b, j) { return .Some(regex.Span { lo: ia - 2, hi: j }) }
+    }
+    .None
+}
+
+priv fn find_aws_secret(text: str, from: u64) -> Option<regex.Span> {
+    let b: [u8] = text
+    let at = from
+    while (try text.find_fold_from("aws_secret_access_key", at)) is .Ok(lo) {
+        at = lo + 1
+        let i = operator(b, lo + 21)
+        if i == 0 { continue }
+        if i < b.len && (b[i] == '"' || b[i] == '\'') { i += 1 }
+        let j = i
+        while j - i < 80 && in_run(b, j, 1) { j += 1 }
+        if j - i < 20 { continue }
+        if j < b.len && (b[j] == '"' || b[j] == '\'') { j += 1 }
+        return .Some(regex.Span { lo, hi: j })
+    }
+    .None
+}
+
+/// Where `\s*[:=]\s*` at `i` ends, else 0.
+priv fn operator(b: [u8], i: u64) -> u64 {
+    let j = skip_space(b, i)
+    if j < b.len && (b[j] == ':' || b[j] == '=') { skip_space(b, j + 1) } else { 0 }
+}
+
+priv fn find_github(text: str, from: u64) -> Option<regex.Span> {
+    let b: [u8] = text
+    let at = from
+    while after(text, "gh", at) is .Some(lo) {
+        at = lo + 1
+        if lo + 4 > b.len || b[lo + 3] != '_' { continue }
+        let k = b[lo + 2]
+        if k != 'p' && k != 'o' && k != 'u' && k != 's' && k != 'r' { continue }
+        let j = lo + 4
+        while j - lo - 4 < 255 && in_run(b, j, 2) { j += 1 }
+        if j - lo - 4 >= 36 { return .Some(regex.Span { lo, hi: j }) }
+    }
+    .None
+}
+
+priv fn find_slack(text: str, from: u64) -> Option<regex.Span> {
+    let b: [u8] = text
+    let at = from
+    while after(text, "xox", at) is .Some(lo) {
+        at = lo + 1
+        if lo + 5 > b.len || b[lo + 4] != '-' { continue }
+        let k = b[lo + 3]
+        if k != 'b' && k != 'a' && k != 'p' && k != 'r' && k != 's' { continue }
+        let j = lo + 5
+        while j - lo - 5 < 128 && in_run(b, j, 3) { j += 1 }
+        if j - lo - 5 >= 10 { return .Some(regex.Span { lo, hi: j }) }
+    }
+    .None
+}
+
+priv fn find_google(text: str, from: u64) -> Option<regex.Span> {
+    let b: [u8] = text
+    let at = from
+    while after(text, "AIza", at) is .Some(lo) {
+        at = lo + 1
+        let j = token_run(b, lo + 4, 35)
+        if j == lo + 39 { return .Some(regex.Span { lo, hi: j }) }
+    }
+    .None
+}
+
+priv fn find_sk(text: str, from: u64) -> Option<regex.Span> {
+    let b: [u8] = text
+    let at = from
+    while after(text, "sk-", at) is .Some(lo) {
+        at = lo + 1
+        if !boundary(b, lo) { continue }
+        let i = lo + 3
+        let p: u64 = if starts_at(b, i, "ant-") { 4 } else if starts_at(b, i, "proj-") { 5 } else { 0 }
+        let j = token_run(b, i + p, 120)
+        if j - i - p >= 20 { return .Some(regex.Span { lo, hi: j }) }
+        // Too short after the vendor word: the word may itself be the key's start.
+        if p > 0 && j - i >= 20 { return .Some(regex.Span { lo, hi: j }) }
+    }
+    .None
+}
+
+/// `(?:Bearer|…)\s+<marker>(?!\S)` at `i`: a header whose credential is one earlier class's marker.
+priv fn declined(b: [u8], i: u64) -> bool {
+    for w in ["bearer", "basic", "token", "digest", "negotiate", "ntlm", "oauth", "dpop"] {
+        if !folds_at(b, i, w) { continue }
+        let j = skip_space(b, i + w.len())
+        if j == i + w.len() { return false }
+        let m = marker_at(b, j, true)
+        return m > 0 && (m == b.len || space(b, m) > 0)
+    }
+    false
+}
+
+/// A bound of `NO_BOUND` lifts the scheme's bound with the credential's.
+priv fn find_auth(text: str, from: u64, bound: u64) -> Option<regex.Span> {
+    let b: [u8] = text
+    let at = from
+    while (try text.find_fold_from("authorization:", at)) is .Ok(lo) {
+        at = lo + 1
+        let i = skip_space(b, lo + 14)
+        if i >= b.len || !is_alpha(b[i]) || declined(b, i) { continue }
+        let j = i
+        while j < b.len && (is_token(b[j]) || b[j] == '.') { j += 1 }
+        if bound != NO_BOUND && j - i > 41 { continue }
+        let c = skip_space(b, j)
+        if c == j || c == b.len { continue }
+        return .Some(regex.Span { lo, hi: non_space(b, c, bound) })
+    }
+    .None
+}
+
+/// Where the run of non-space characters from `i` ends, at most `bound` units on.
+priv fn non_space(b: [u8], from: u64, bound: u64) -> u64 {
+    let i = from
+    let n: u64 = 0
+    while i < b.len && space(b, i) == 0 {
+        let w = width(b, i)
+        n += units(w)
+        if n > bound { break }
+        i += w
+    }
+    i
+}
+
+priv fn is_scheme(c: u8) -> bool { is_alnum(c) || c == '+' || c == '.' || c == '-' }
+
+/// `scheme://user:password@host`, each run after the scheme 1 to `bound` units.
+priv fn find_conn(text: str, from: u64, bound: u64) -> Option<regex.Span> {
+    let b: [u8] = text
+    let at = from
+    while after(text, "://", at) is .Some(sep) {
+        at = sep + 1
+        // The scheme is a letter and up to 30 more, and the leftmost match takes the earliest letter.
+        let lo = sep
+        let s = sep
+        while s > from && sep - s < 31 && is_scheme(b[s - 1]) {
+            s -= 1
+            if is_alpha(b[s]) { lo = s }
+        }
+        if lo == sep { continue }
+        let user = part(b, sep + 3, bound, true)
+        if user == 0 || b[user] != ':' { continue }
+        let pass = part(b, user + 1, bound, false)
+        if pass == 0 || b[pass] != '@' { continue }
+        let h = pass + 1
+        let j = h
+        let n: u64 = 0
+        while in_run(b, j, 7) {
+            let w = width(b, j)
+            n += units(w)
+            if n > bound { break }
+            j += w
+        }
+        if j > h { return .Some(regex.Span { lo, hi: j }) }
+    }
+    .None
+}
+
+/// The end of a user (`colon` stops it) or a password: the `:`, `@` or `/` after 1 to `bound` units, else 0.
+priv fn part(b: [u8], from: u64, bound: u64, colon: bool) -> u64 {
+    let i = from
+    let n: u64 = 0
+    while i < b.len {
+        let c = b[i]
+        if c == '@' || c == '/' || (colon && c == ':') { return if n > 0 { i } else { 0 } }
+        if space(b, i) > 0 { return 0 }
+        let w = width(b, i)
+        n += units(w)
+        if n > bound { return 0 }
+        i += w
+    }
+    0
+}
+
+// --- the passes --------------------------------------------------------------------------------------------
+
+/// What stands in for `text[m]`: its marker, then the mark of every run still to be finished after it.
+/// The flag says the class's own run goes on past the match.
+priv fn replacement(text: str, m: regex.Span, cls: u64, s: Shape) -> (str, bool) {
+    let b: [u8] = text
+    let out = marker(cls)
+    marks_of(b, m.lo, m.hi, mut out)
+    let .Some(r) = s.run() else { return (out, false) }
+    let last = m.hi - 1
+    while (b[last] & 0xc0u8) == 0x80u8 { last -= 1 }
+    let goes_on = in_run(b, last, r) && in_run(b, m.hi, r)
+    if goes_on { out.push(MARKS[r]) }
+    (out, goes_on)
+}
+
+priv const MARKS: [str; 8] = ["\u{FDD0}", "\u{FDD1}", "\u{FDD2}", "\u{FDD3}", "\u{FDD4}", "\u{FDD5}", "\u{FDD6}", "\u{FDD7}"]
+
+/// Every mark in `b[lo..hi]`, in order.
+priv fn marks_of(b: [u8], lo: u64, hi: u64, mut out: str) {
+    let i = lo
+    while i < hi {
+        let at = std.bytes.find_byte(b, i, hi, 0xefu8)
+        if at >= hi { return }
+        if mark_at(b, at) is .Some(k) { out.push(MARKS[k]) }
+        i = at + 1
+    }
+}
+
+priv fn redact_gcp(text: str, mut counts: Vec<u64>) -> str {
+    let b: [u8] = text
+    let out = ""
+    let last: u64 = 0
+    let at: u64 = 0
+    while after(text, "\"private_key\"", at) is .Some(lo) {
+        at = lo + 1
+        let i = skip_space(b, lo + 13)
+        if i >= b.len || b[i] != ':' { continue }
+        i = skip_space(b, i + 1)
+        if i >= b.len || b[i] != '"' { continue }
+        i += 1
+        let m = marker_at(b, i, false)
+        if m > 0 && m < b.len && b[m] == '"' { continue }
+        let j = json_string_end(b, i)
+        if j == b.len { continue }
+        out.push(text[last..i])
+        out.push(marker(GCP))
+        counts[GCP] += 1
+        last = j
+        at = j + 1
+    }
+    if last == 0 { return text.clone() }
+    out.push(text[last..text.len()])
+    out
+}
+
+/// The unescaped `"` that ends a JSON string from `i`, else the end of the text.
+priv fn json_string_end(b: [u8], from: u64) -> u64 {
+    let i = from
+    while i < b.len {
+        if b[i] == '"' { return i }
+        if b[i] == '\\' {
+            if i + 1 >= b.len || line_end(b, i + 1) { return b.len }
+            i += 1 + width(b, i + 1)
+        } else { i += 1 }
+    }
+    b.len
+}
+
+/// What JavaScript's `.` does not match.
+priv fn line_end(b: [u8], i: u64) -> bool {
+    b[i] == '\n' || b[i] == '\r' || (b[i] == 0xe2u8 && b[i + 1] == 0x80u8 && (b[i + 2] == 0xa8u8 || b[i + 2] == 0xa9u8))
+}
+
+priv fn whole(move text: str, cls: u64, s: Shape, mut counts: Vec<u64>) -> str {
+    let out = ""
+    let last: u64 = 0
+    while s.find(text, last) is .Some(m) {
+        out.push(text[last..m.lo])
+        out.push(replacement(text, m, cls, s).0)
+        counts[cls] += 1
+        last = m.hi
+    }
+    if last == 0 { return text }
+    out.push(text[last..text.len()])
+    out
+}
+
+/// The text `auth-header` or `conn-string` took, kept to judge whether it ends in the backticks that close a code
+/// span. `at` is the position right after its marker, before any mark.
+priv struct Owed { at: u64, run: str }
+
+/// `whole` for `auth-header` and every pass after it: also moves the `owed` positions along with the text, and adds
+/// one for each match that may have taken a closing backtick, or that goes on past its bound.
+priv fn owing(move text: str, cls: u64, s: Shape, mut counts: Vec<u64>, mut owed: Vec<Owed>) -> str {
+    let out = ""
+    let last: u64 = 0
+    let moved: Vec<Owed> = []
+    let next: u64 = 0
+    while s.find(text, last) is .Some(m) {
+        out.push(text[last..m.lo])
+        while next < owed.len() && owed[next].at <= m.lo {
+            moved.push(Owed { at: owed[next].at - last + out.len() - (m.lo - last), run: owed[next].run.clone() })
+            next += 1
+        }
+        let inside = next
+        while next < owed.len() && owed[next].at <= m.hi { next += 1 }
+        let (put, goes_on) = replacement(text, m, cls, s)
+        if goes_on || next > inside || has_tick_or_line_end(text, m) {
+            moved.push(Owed { at: out.len() + marker(cls).len(), run: as_taken(text, m.lo, m.hi, owed, inside, next) })
+        }
+        out.push(put)
+        counts[cls] += 1
+        last = m.hi
+    }
+    if last == 0 { return text }
+    while next < owed.len() {
+        moved.push(Owed { at: owed[next].at - last + out.len(), run: owed[next].run.clone() })
+        next += 1
+    }
+    owed = move moved
+    out.push(text[last..text.len()])
+    out
+}
+
+priv fn has_tick_or_line_end(text: str, m: regex.Span) -> bool {
+    let b: [u8] = text
+    for i in m.lo..m.hi { if b[i] == '`' || b[i] == '\n' || b[i] == '\r' { return true } }
+    false
+}
+
+/// `text[lo..hi]` as it stood before the passes that left `owed[a..z]` in it: each run put back after its marker, the marks dropped.
+priv fn as_taken(text: str, lo: u64, hi: u64, owed: Vec<Owed>, a: u64, z: u64) -> str {
+    let joined = ""
+    let last = lo
+    for i in a..z {
+        joined.push(text[last..owed[i].at])
+        joined.push(owed[i].run)
+        last = owed[i].at
+    }
+    joined.push(text[last..hi])
+    let b: [u8] = joined
+    let out = ""
+    let from: u64 = 0
+    let i: u64 = 0
+    while i < b.len {
+        if mark_at(b, i) is .Some(_) {
+            out.push(joined[from..i])
+            i += 3
+            from = i
+        } else { i += 1 }
+    }
+    if from == 0 { return joined.clone() }
+    out.push(joined[from..joined.len()])
+    out
+}
+
+// --- long runs ----------------------------------------------------------------------------------------------
+
+/// Text to redact: a class's match, or the rest of a run whose marker stands right before it.
+@derive(Copy) priv struct Range { lo: u64, hi: u64, cls: u64 }
+
+priv fn long_runs(text: str) -> Vec<Range> {
+    let b: [u8] = text
+    let found: Vec<Range> = []
+    let read: [u64; 8] = [0; 8]
+    let at: u64 = 0
+    while after(text, "»", at) is .Some(q) {
+        at = q + 2
+        let bits: [bool; 8] = [false; 8]
+        while mark_at(b, at) is .Some(k) { bits[k] = true; at += 3 }
+        if at == q + 2 { continue }
+        for r in 0..8 {
+            // A mark inside a run already read to its end adds nothing, and reading it again is quadratic.
+            if !bits[r] || at <= read[r] { continue }
+            read[r] = rest_of(b, at, r)
+            found.push(Range { lo: q + 2, hi: read[r], cls: REST })
+        }
+    }
+    long_jwts(text, mut found)
+    let i: u64 = 0
+    while find_aws_id(text, i, true) is .Some(m) { found.push(Range { lo: m.lo, hi: m.hi, cls: AWS_KEY }); i = m.hi }
+    i = 0
+    while find_auth(text, i, NO_BOUND) is .Some(m) { found.push(Range { lo: m.lo, hi: m.hi, cls: AUTH_HEADER }); i = m.hi }
+    i = 0
+    while find_conn(text, i, NO_BOUND) is .Some(m) { found.push(Range { lo: m.lo, hi: m.hi, cls: CONN }); i = m.hi }
+    found
+}
+
+/// Every JWT, whatever the length of its segments: three runs of token characters joined by single dots, the first holding an `eyJ`.
+priv fn long_jwts(text: str, mut found: Vec<Range>) {
+    let b: [u8] = text
+    let at: u64 = 0
+    while after(text, "eyJ", at) is .Some(e) {
+        // The segment's first `eyJ` is this one: `at` is past every earlier segment.
+        let h = rest_of(b, e, 0)
+        at = h
+        if h >= b.len || b[h] != '.' { continue }
+        let p = rest_of(b, h + 1, 0)
+        if p >= b.len || b[p] != '.' { continue }
+        let s = rest_of(b, p + 1, 0)
+        if residue(text[e..h]).0 < 13 || residue(text[h + 1..p]).0 < 10 || residue(text[p + 1..s]).0 < 10 { continue }
+        found.push(Range { lo: e, hi: s, cls: JWT })
+    }
+}
+
+/// The UTF-16 length of `s` without the markers in it, and whether a digit is left.
+priv fn residue(s: str) -> (u64, bool) {
+    let b: [u8] = s
+    let n: u64 = 0
+    let digit = false
+    let i: u64 = 0
+    while i < b.len {
+        let m = marker_at(b, i, false)
+        if m > 0 { i = m; continue }
+        if is_digit(b[i]) { digit = true }
+        let w = width(b, i)
+        n += units(w)
+        i += w
+    }
+    (n, digit)
+}
+
+// --- assignments --------------------------------------------------------------------------------------------
+
+/// The length of the governed word at `i`, else 0.
+priv fn governed(b: [u8], i: u64) -> u64 {
+    let c = std.text.ascii_lower(b[i])
+    match c {
+        's' => if folds_at(b, i, "secret") { 6 } else if folds_at(b, i, "session") { 7 } else if folds_at(b, i, "seed") { 4 } else { 0 },
+        't' => if folds_at(b, i, "token") { 5 } else { 0 },
+        'p' => if folds_at(b, i, "password") { 8 } else if folds_at(b, i, "passwd") { 6 } else { two_words(b, i, "private", "key") },
+        'a' => if folds_at(b, i, "auth") { 4 } else {
+            let n = two_words(b, i, "api", "key")
+            if n > 0 { n } else { two_words(b, i, "access", "key") }
+        },
+        'c' => if folds_at(b, i, "credential") { 10 } else if folds_at(b, i, "cookie") { 6 } else { two_words(b, i, "client", "secret") },
+        'm' => if folds_at(b, i, "mnemonic") { 8 } else { 0 },
+        _ => 0,
+    }
+}
+
+priv fn two_words(b: [u8], i: u64, first: str, second: str) -> u64 {
+    let j = i + first.len()
+    if folds_at(b, i, first) && j < b.len && (b[j] == '_' || b[j] == '-') && folds_at(b, j + 1, second) { first.len() + 1 + second.len() } else { 0 }
+}
+
+/// A governed name, with its operator and value.
+priv struct Assignment {
+    /// The match's first byte, the opening quote of a quoted name.
+    at: u64,
+    name_lo: u64,
+    name_hi: u64,
+    quoted: bool,
+    value: u64,
+    end: u64,
+    /// The value matched only its opening quote and `«redacted:`.
+    led: bool,
+}
+
+/// The first `ASSIGNMENT_RE` match at or after `from`. `led` also matches a value that starts with a marker, by its start alone.
+///
+/// A name runs to the end of its run of token characters, since the operator (or the closing quote) has to follow it,
+/// so each run is judged once.
+priv fn find_assignment(b: [u8], from: u64, led: bool, bound: u64) -> Option<Assignment> {
+    let i = from
+    while i < b.len {
+        if !is_token(b[i]) { i += 1; continue }
+        let lo = i
+        i = token_run(b, i, NO_BOUND)
+        if i == b.len { return .None }
+        let quoted = b[i] == '"' || b[i] == '\''
+        if quoted && !(lo > from && b[lo - 1] == b[i]) { continue }
+        let v = operator(b, if quoted { i + 1 } else { i })
+        if v == 0 { continue }
+        let s = if quoted { if quoted_name(b, lo, i) { lo } else { i } } else { bare_name(b, lo, i) }
+        if s == i || exact_marker(b, v, true) { continue }
+        let at = if quoted { lo - 1 } else { s }
+        if led {
+            let q = if v < b.len && (b[v] == '"' || b[v] == '\'') { v + 1 } else { v }
+            if folds_at(b, q, LED) { return .Some(Assignment { at, name_lo: s, name_hi: i, quoted, value: v, end: q + LED.len(), led: true }) }
+        }
+        let end = value_at(b, v, bound, bound)
+        if end == 0 { continue }
+        return .Some(Assignment { at, name_lo: s, name_hi: i, quoted, value: v, end, led: false })
+    }
+    .None
+}
+
+/// Whether `b[lo..hi]` is a governed word with at most 60 characters on either side.
+priv fn quoted_name(b: [u8], lo: u64, hi: u64) -> bool {
+    if hi - lo > 134 { return false }
+    for w in lo..hi {
+        if w - lo > 60 { return false }
+        let n = governed(b, w)
+        if n > 0 && hi - w - n <= 60 { return true }
+    }
+    false
+}
+
+/// Where the leftmost unquoted governed name that ends at `hi` starts, else `hi`.
+priv fn bare_name(b: [u8], lo: u64, hi: u64) -> u64 {
+    if b[hi - 1] == '-' { return hi }
+    // The words that can govern a name ending here start in its last 74 characters.
+    let first = if hi - lo > 74 { hi - 74 } else { lo }
+    let w = first
+    while w < hi {
+        let n = governed(b, w)
+        if n > 0 && hi - w - n <= 60 { break }
+        w += 1
+    }
+    if w == hi { return hi }
+    let s = if w - lo > 60 { w - 60 } else { lo }
+    while s < hi {
+        if boundary(b, s) {
+            // A later word serves when the start has passed this one.
+            for x in s..std.num.min(hi, s + 61) {
+                let n = governed(b, x)
+                if n > 0 && hi - x - n <= 60 { return s }
+            }
+        }
+        s += 1
+    }
+    hi
+}
+
+/// `EXACT_MARKER_GUARD`: the value at `v` is one marker, bare or alone in matching quotes, and ends there.
+priv fn exact_marker(b: [u8], v: u64, icase: bool) -> bool {
+    if v >= b.len { return false }
+    let q = b[v] == '"' || b[v] == '\''
+    let m = marker_at(b, if q { v + 1 } else { v }, icase)
+    if m == 0 { return false }
+    if !q { return ends_value(b, m) }
+    m < b.len && b[m] == b[v] && ends_value(b, m + 1)
+}
+
+/// Where the value at `v` ends: a quoted string of at most `quoted` items, else 4 to `bare` characters up to a value's end; 0 for none.
+priv fn value_at(b: [u8], v: u64, quoted: u64, bare: u64) -> u64 {
+    let q = quoted_value(b, v, quoted)
+    if q > 0 { return q }
+    let i = v
+    let n: u64 = 0
+    while !ends_value(b, i) {
+        let w = width(b, i)
+        if n + units(w) > bare { break }
+        n += units(w)
+        i += w
+    }
+    if n >= 4 { i } else { 0 }
+}
+
+/// Where the quoted string at `v` ends, past its closing quote, on one line and of at most `max` items; else 0.
+priv fn quoted_value(b: [u8], v: u64, max: u64) -> u64 {
+    if v >= b.len || (b[v] != '"' && b[v] != '\'') { return 0 }
+    let i = v + 1
+    let n: u64 = 0
+    while i < b.len && n <= max {
+        let c = b[i]
+        if c == b[v] { return i + 1 }
+        if c == '\n' || c == '\r' { return 0 }
+        if c == '\\' {
+            if i + 1 >= b.len || line_end(b, i + 1) { return 0 }
+            i += 1
+        }
+        let w = width(b, i)
+        n += units(w)
+        i += w
+    }
+    0
+}
+
+/// `Authorization: <scheme> <marker>`, a header auth-header declined.
+priv fn is_declined_header(b: [u8], a: Assignment) -> bool {
+    if a.quoted || a.name_hi - a.name_lo < 13 || !folds_at(b, a.name_hi - 13, "authorization") || b[a.name_hi] != ':' { return false }
+    declined(b, skip_space(b, a.name_hi + 1))
+}
+
+/// A prose-colliding word name (`authorized: brief`) whose unquoted, non-marker value is not secret-shaped.
+priv fn is_prose(text: str, a: Assignment) -> bool {
+    if a.led { return false }
+    let b: [u8] = text
+    let lower = false
+    for i in a.name_lo..a.name_hi {
+        if !is_alpha(b[i]) { return false }
+        if b[i] >= 'a' { lower = true }
+    }
+    if !lower { return false }
+    for i in a.name_lo..a.name_hi {
+        // Letters only, so the two-word credential names cannot occur.
+        for w in ["secret", "token", "password", "passwd", "credential", "mnemonic"] { if i + w.len() <= a.name_hi && folds_at(b, i, w) { return false } }
+    }
+    if b[a.value] == '"' || b[a.value] == '\'' || starts_at(b, a.value, LED) { return false }
+    let i = a.value
+    while i < a.end {
+        let m = marker_at(b, i, false)
+        // A marker with text glued after it: the text may be the tail of a secret.
+        if m > 0 && m < a.end { return false }
+        i += 1
+    }
+    let (n, digit) = residue(text[a.value..a.end])
+    !(n >= 16 || (n >= 8 && digit))
+}
+
+/// Finds where an unquoted value ends, remembering the last run it read so that asking again inside it costs nothing.
+priv struct Ends { lo: u64 = 1, hi: u64 = 0 }
+
+priv fn Ends.of(mut e: Ends, b: [u8], from: u64) -> u64 {
+    if from >= e.lo && from <= e.hi { return e.hi }
+    let i = from
+    while !ends_value(b, i) { i += width(b, i) }
+    e.lo = from
+    e.hi = i
+    i
+}
+
+/// The values the `assignment` pass redacts; only the value is replaced.
+priv fn assignment_ranges(text: str, mut ranges: Vec<Range>) {
+    let b: [u8] = text
+    let marker_led = false
+    let ends = Ends {}
+    let long = b.len > VALUE_BOUND && utf16_len(text) > VALUE_BOUND
+    for round in 0..(if long { 2u64 } else { 1u64 }) {
+        let at: u64 = 0
+        while find_assignment(b, at, false, if round == 0 { VALUE_BOUND } else { NO_BOUND }) is .Some(a) {
+            at = a.end
+            if is_declined_header(b, a) { continue }
+            if is_prose(text, a) { at = a.value; continue }
+            if led_at(b, a.value) { marker_led = true }
+            ranges.push(Range { lo: a.value, hi: ends.of(b, a.end), cls: ASSIGNMENT })
+        }
+    }
+    long_names(text, mut ends, mut ranges)
+    if !marker_led { return }
+    let at: u64 = 0
+    while find_assignment(b, at, true, VALUE_BOUND) is .Some(a) {
+        at = a.end
+        if is_declined_header(b, a) { continue }
+        if is_prose(text, a) { at = a.value; continue }
+        let to = a.end
+        if a.led {
+            // The extent `ASSIGNMENT_RE`'s value alternatives would give it.
+            let q = quoted_value(b, a.value, VALUE_BOUND)
+            to = if q > 0 { q } else { a.value }
+        }
+        ranges.push(Range { lo: a.value, hi: ends.of(b, to), cls: ASSIGNMENT })
+    }
+}
+
+priv fn led_at(b: [u8], v: u64) -> bool { starts_at(b, if b[v] == '"' || b[v] == '\'' { v + 1 } else { v }, LED) }
+
+/// Names too long for a governed name's bounds.
+priv fn long_names(text: str, mut ends: Ends, mut ranges: Vec<Range>) {
+    let b: [u8] = text
+    let i: u64 = 0
+    while i < b.len {
+        if !is_token(b[i]) { i += 1; continue }
+        let lo = i
+        i = token_run(b, i, NO_BOUND)
+        if i - lo < 61 || i == b.len { continue }
+        let v = operator(b, if b[i] == '"' || b[i] == '\'' { i + 1 } else { i })
+        if v == 0 || exact_marker(b, v, false) { continue }
+        let named = false
+        for w in lo..i { if governed(b, w) > 0 && w + governed(b, w) <= i { named = true; break } }
+        if !named { continue }
+        let end = value_at(b, v, NO_BOUND, 64)
+        if end == 0 { continue }
+        let a = Assignment { at: lo, name_lo: lo, name_hi: i, quoted: false, value: v, end, led: false }
+        if is_declined_header(b, a) || is_prose(text, a) { continue }
+        ranges.push(Range { lo: v, hi: ends.of(b, end), cls: ASSIGNMENT })
+    }
+}
+
+// --- code spans and the output --------------------------------------------------------------------------------
+
+/// What may follow a code span's closing backtick up to the value's end.
+priv fn closes(c: u8) -> bool {
+    c == '.' || c == ';' || c == ':' || c == '!' || c == '?' || c == ')' || c == '>' || c == '"' || c == '\'' || c == '*' || c == '_' || c == '|'
+}
+
+/// Where, in a run a pass redacts, the backticks sit that close a code span opened before it by `fence` backticks, or `.None`.
+priv fn closing_backtick(run: str, fence: u64) -> Option<u64> {
+    let b: [u8] = run
+    let i: u64 = 0
+    while i < b.len {
+        if b[i] != '`' { i += 1; continue }
+        let lo = i
+        while i < b.len && b[i] == '`' { i += 1 }
+        if i - lo != fence { continue }
+        if lo == 0 { return .None }
+        for k in i..b.len { if !closes(b[k]) { return .None } }
+        return .Some(lo)
+    }
+    .None
+}
+
+/// The Markdown code span open at a position, over the text the pass keeps.
+priv struct Spans { fence: u64 = 0, pos: u64 = 0 }
+
+/// Reads the kept text up to `end`. A blank line ends a paragraph, and with it any span.
+priv fn Spans.read(mut s: Spans, b: [u8], end: u64) {
+    let i = s.pos
+    s.pos = end
+    while i < end {
+        if b[i] == '`' {
+            let lo = i
+            while i < end && b[i] == '`' { i += 1 }
+            if s.fence == 0 { s.fence = i - lo } else if s.fence == i - lo { s.fence = 0 }
+        } else if b[i] == '\n' {
+            i += 1
+            while i < end && (b[i] == ' ' || b[i] == '\t' || b[i] == '\r') { i += 1 }
+            if i < end && b[i] == '\n' { s.fence = 0 }
+        } else { i += 1 }
+    }
+}
+
+/// Where the value at `start` ends: before the backticks that close the span open there, else at `end`.
+priv fn Spans.value_end(s: Spans, text: str, start: u64, end: u64) -> u64 {
+    if s.fence == 0 || !ends_value(text, end) { return end }
+    if closing_backtick(text[start..end], s.fence) is .Some(at) { start + at } else { end }
+}
+
+/// The backticks to write back after a run redacted to its end: those that close the span open there, else none.
+priv fn Spans.close(mut s: Spans, run: str) -> str {
+    if s.fence == 0 || run.contains("\r") || run.contains("\n") { return "" }
+    let end = run.len()
+    while end > 0 && (run.byte(end - 1) == ',' || run.byte(end - 1) == '}' || run.byte(end - 1) == ']') { end -= 1 }
+    if closing_backtick(run[0..end], s.fence) is .None { return "" }
+    let ticks = ""
+    for _ in 0..s.fence { ticks.push("`") }
+    s.fence = 0
+    ticks
+}
+
+/// `KEPT_VALUE_RE`: exactly one marker, or only `<placeholder>` parts, bare or alone in matching quotes.
+priv fn is_kept(b: [u8]) -> bool {
+    if b.len == 0 { return false }
+    let lo: u64 = 0
+    let hi = b.len
+    if b[0] == '"' || b[0] == '\'' {
+        if b.len < 2 || b[hi - 1] != b[0] { return false }
+        lo = 1
+        hi -= 1
+    }
+    let m = marker_at(b, lo, false)
+    if m > 0 { return m == hi }
+    let i = lo
+    for _ in 0..8 {
+        if i >= hi || b[i] != '<' { return false }
+        i += 1
+        for word in 0..7 {
+            let from = i
+            while i < hi && is_alpha(b[i]) { i += 1 }
+            if i == from || i - from > 20 || i >= hi { return false }
+            i += 1
+            if b[i - 1] == '>' { break }
+            if b[i - 1] != '-' || word >= 5 { return false }
+        }
+        if i == hi { return true }
+        if b[i] != ':' { return false }
+        i += 1
+    }
+    false
+}
+
+priv struct Writer { out: str = "", last: u64 = 0, next: u64 = 0, spans: Spans = Spans {} }
+
+/// Writes back each `owed` backtick before `before` that closes a span in the kept text.
+priv fn Writer.settle(mut w: Writer, text: str, owed: Vec<Owed>, before: u64) {
+    let b: [u8] = text
+    while w.next < owed.len() && owed[w.next].at < before {
+        let at = owed[w.next].at
+        w.spans.read(b, at)
+        if at >= b.len || space(b, at) > 0 {
+            w.out.push(text[w.last..at])
+            w.out.push(w.spans.close(owed[w.next].run))
+            w.last = at
+        }
+        w.next += 1
+    }
+}
+
+/// Redacts the union of `ranges`: each overlapping or touching run of them becomes one marker, of its most specific
+/// class, and one count per class in it.
+priv fn write_ranges(text: str, move ranges: Vec<Range>, owed: Vec<Owed>, mut counts: Vec<u64>) -> str {
+    if ranges.is_empty() && owed.is_empty() { return text.clone() }
+    let b: [u8] = text
+    ranges.sort_by { (x: Range, y: Range) -> Ordering => x.lo.cmp(y.lo) }
+    let w = Writer {}
+    let i: u64 = 0
+    while i < ranges.len() {
+        let start = ranges[i].lo
+        let end = ranges[i].hi
+        let has: [bool; 21] = [false; 21]
+        while i < ranges.len() && ranges[i].lo <= end {
+            end = std.num.max(end, ranges[i].hi)
+            has[ranges[i].cls] = true
+            i += 1
+            // A value runs to its end past any marker in it (MARKER GUARD).
+            if has[ASSIGNMENT] { while !ends_value(b, end) { end += width(b, end) } }
+        }
+        w.settle(text, owed, start)
+        w.spans.read(b, start)
+        let to = w.next
+        while to < owed.len() && owed[to].at <= end { to += 1 }
+        // A header or a URL is redacted to its end, and at most its backtick comes back.
+        let whole = to > w.next || has[AUTH_HEADER] || has[CONN]
+        if !whole { end = w.spans.value_end(text, start, end) }
+        let only_assignment = has[ASSIGNMENT]
+        for c in 0..21 { if has[c] && c != ASSIGNMENT { only_assignment = false } }
+        if only_assignment && is_kept(b[start..end]) { continue }
+        let taken = w.next
+        w.next = to
+        let ticks = if whole && ends_value(b, end) { w.spans.close(as_taken(text, start, end, owed, taken, to)) } else { "" }
+        w.spans.pos = end
+        w.out.push(text[w.last..start])
+        let marked = mark_at(b, start) is .Some(_)
+        for c in 0..CLASSES.len {
+            if !has[c] { continue }
+            if !marked { w.out.push(marker(c)); marked = true }
+            counts[c] += 1
+        }
+        w.out.push(ticks)
+        w.last = end
+    }
+    w.settle(text, owed, NO_BOUND)
+    w.out.push(text[w.last..text.len()])
+    move w.out
+}

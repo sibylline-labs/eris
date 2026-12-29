@@ -1,0 +1,267 @@
+/// The JSON-shaped value every file here decodes to, with the parts of JavaScript's object model the
+/// contract leans on: last key wins in place, array-index keys first, UTF-16 key order when sorted.
+namespace doctrine
+
+pub struct Entry { key: str, val: Val }
+
+pub enum Val { Null, Bool { b: bool }, Num { n: f64 }, Str { s: str }, Arr { items: Vec<Val> }, Obj { entries: Vec<Entry> } }
+
+pub fn Val.get(v: Val, key: str) -> Option<view Val> {
+    if v is .Obj(es) {
+        for i in 0..es.len() { if es[i].key == key { return .Some(es[i].val) } }
+    }
+    .None
+}
+
+pub fn Val.has(v: Val, key: str) -> bool { v.get(key).is_some() }
+
+/// The text of a string value; "" for any other kind, so ask `is_str` where the difference matters.
+pub fn Val.text(v: Val) -> view str { if v is .Str(s) { s } else { "" } }
+
+pub fn Val.is_str(v: Val) -> bool { v is .Str(_) }
+
+pub fn text_at(v: Val, key: str) -> Option<str> {
+    if v.get(key) is .Some(x) && x.is_str() { .Some(x.text().to_owned()) } else { .None }
+}
+
+pub fn keys_of(v: Val) -> Vec<str> {
+    let out: Vec<str> = []
+    if v is .Obj(es) { for e in es { out.push(e.key.clone()) } }
+    out
+}
+
+pub fn put(mut es: Vec<Entry>, move key: str, move val: Val) {
+    for i in 0..es.len() {
+        if es[i].key == key { es[i].val = move val; return }
+    }
+    es.push(Entry { key: move key, val: move val })
+}
+
+/// Whether JavaScript orders `k` as an array index, ahead of every other key.
+priv fn index_key(k: str) -> Option<u64> {
+    if k.is_empty() || k.len() > 10 || (k.len() > 1 && k.byte(0) == '0') { return .None }
+    let kb: [u8] = k
+    for b in kb { if b < '0' || b > '9' { return .None } }
+    let n = std.num.parse_u64(k) ?? 4294967295
+    if n < 4294967295 { .Some(n) } else { .None }
+}
+
+/// The object a JavaScript engine would hold after setting `es` in order.
+pub fn js_object(move es: Vec<Entry>) -> Val {
+    let any = false
+    for e in es { if index_key(e.key).is_some() { any = true; break } }
+    if any {
+        // Stable: a non-index key keeps its place after every index key.
+        es.sort_by_key { e => index_key(e.key) ?? 4294967295 }
+    }
+    .Obj(move es)
+}
+
+/// JavaScript's default sort: by UTF-16 code unit. UTF-8 byte order differs only for a surrogate pair
+/// (lead byte F0 and up) against U+E000 to U+FFFF (lead byte EE or EF).
+pub fn js_cmp(a: str, b: str) -> Ordering {
+    let x: [u8] = a
+    let y: [u8] = b
+    let n = std.num.min(x.len(), y.len())
+    for i in 0..n {
+        if x[i] != y[i] {
+            if x[i] >= 0xee && y[i] >= 0xee && (x[i] >= 0xf0) != (y[i] >= 0xf0) { return y[i].cmp(x[i]) }
+            return x[i].cmp(y[i])
+        }
+    }
+    x.len().cmp(y.len())
+}
+
+pub fn js_space(c: u32) -> bool {
+    (c >= 9 && c <= 13) || c == 32 || c == 0xa0 || c == 0x1680 || (c >= 0x2000 && c <= 0x200a) || c == 0x2028 || c == 0x2029 || c == 0x202f || c == 0x205f || c == 0x3000 || c == 0xfeff
+}
+
+pub fn js_trim_start(s: str) -> view str {
+    let at: u64 = 0
+    while at < s.len() {
+        let d = std.text.decode_char(s, at)
+        if !js_space(d.c) { break }
+        at += d.len
+    }
+    s[at..s.len()]
+}
+
+pub fn js_trim_end(s: str) -> view str {
+    let end = s.len()
+    while end > 0 {
+        let at = s.floor_char_boundary(end - 1)
+        if !js_space(std.text.decode_char(s, at).c) { break }
+        end = at
+    }
+    s[0..end]
+}
+
+pub fn has_js_space(s: str) -> bool {
+    for c in s.chars() { if js_space(c) { return true } }
+    false
+}
+
+/// UTF-16 length, as `String.length` counts it.
+pub fn js_len(s: str) -> u64 {
+    let n: u64 = 0
+    for c in s.chars() { n += if c > 0xffff { 2 } else { 1 } }
+    n
+}
+
+pub struct Unported { what: str }
+
+/// `JSON.stringify` of one value; `sorted` gives the contract's `canonicalJson` instead.
+pub fn write_json(mut out: std.bytes.Bytes, v: Val, sorted: bool) fails { Unported } {
+    match v {
+        .Null => out.push_str("null"),
+        .Bool(b) => out.push_str(if b { "true" } else { "false" }),
+        .Num(n) => out.push_str(js_int(n)?),
+        .Str(s) => std.json.push_str(mut out, s),
+        .Arr(items) => {
+            out.push_byte('[')
+            for i in 0..items.len() {
+                if i > 0 { out.push_byte(',') }
+                write_json(mut out, items[i], sorted)?
+            }
+            out.push_byte(']')
+        }
+        .Obj(es) => {
+            let order: Vec<u64> = Vec.with_capacity(es.len())
+            for i in 0..es.len() { order.push(i) }
+            if sorted { order.sort_by { (a: u64, b: u64) -> Ordering => js_cmp(es[a].key, es[b].key) } }
+            out.push_byte('{')
+            for i in 0..order.len() {
+                if i > 0 { out.push_byte(',') }
+                std.json.push_str(mut out, es[order[i]].key)
+                out.push_byte(':')
+                write_json(mut out, es[order[i]].val, sorted)?
+            }
+            out.push_byte('}')
+        }
+    }
+}
+
+pub fn is_int(n: f64) -> bool { n >= -9007199254740991.0 && n <= 9007199254740991.0 && n.to_i64().to_f64() == n }
+
+/// `String(n)` for a safe integer. Every number the contract accepts is one.
+pub fn js_int(n: f64) -> str fails { Unported } {
+    if !is_int(n) { fail Unported { what: "a number that is not a safe integer" } }
+    "${n.to_i64()}"
+}
+
+// --- JSON and YAML text ---------------------------------------------------------------------------
+
+/// `JSON.parse`, or `.None` where it throws.
+pub fn parse_json(text: str) -> Option<Val> {
+    if (try std.json.Value.parse(text)) is .Ok(v) { .Some(from_json(v)) } else { .None }
+}
+
+priv fn from_json(v: std.json.Value) -> Val {
+    match v {
+        .Null => .Null,
+        .Bool(b) => .Bool(b),
+        .Number { .. } => .Num(v.as_f64() ?? 0.0),
+        .Str(s) => .Str(s.clone()),
+        .List { items } => {
+            let out: Vec<Val> = []
+            for i in 0..items.len() { out.push(from_json(items.get(i))) }
+            .Arr(move out)
+        }
+        .Object { keys, values } => {
+            let out: Vec<Entry> = []
+            for i in 0..keys.len() { put(mut out, keys.get(i).clone(), from_json(values.get(i))) }
+            js_object(move out)
+        }
+    }
+}
+
+/// Bad: the text is not YAML. Dup: a map repeats a key, which the npm parser refuses too.
+@derive(Copy, Eq) pub enum YamlError { Bad, Dup, Odd }
+
+/// What the npm `yaml` package's `parse` returns (YAML 1.2 core schema, unique keys). Tags, alias keys and
+/// collection keys are `Odd`: nothing the contract holds needs them, so they are refused, not guessed.
+pub fn parse_yaml(text: str) -> Val fails { YamlError } {
+    let opts = yaml.Options { validate_aliases: true, ..yaml.Options.default() }
+    let (parts_ways, may_refuse) = doubts(text)
+    if parts_ways { fail YamlError.Odd }
+    // A block scalar the text ends in keeps its line break in npm's reading, written or not.
+    let whole = if text.ends_with("\n") { text.clone() } else { "$text\n" }
+    let doc = try { yaml.parse_with(whole, opts)? } catch { _ => fail if may_refuse { YamlError.Odd } else { YamlError.Bad } }
+    let .Some(root) = doc.root_id() else { return .Null }
+    from_yaml(doc, root)?
+}
+
+/// Where the two parsers were seen to disagree (a differential fuzz against npm `yaml` 2.9.1): text they may
+/// both accept and read differently, and text this one may refuse though npm takes it.
+priv fn doubts(text: str) -> (bool, bool) {
+    let differ = text.starts_with("...") || text.starts_with("\t") || text.contains("\n\t") || text.contains("\n...")
+    let refuse = text.contains("?") || text.contains("]:") || text.contains("}:") || text.contains("'") || text.contains("\"")
+    let fresh = true
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if b == '\r' && (i + 1 == text.len() || text.byte(i + 1) != '\n') { differ = true }
+        if fresh && (b == '}' || b == ']' || b == ':') { refuse = true }
+        fresh = b == '\n' || (fresh && (b == ' ' || b == '-'))
+    }
+    (differ, refuse)
+}
+
+priv fn from_yaml(doc: yaml.Doc, at: yaml.NodeId) -> Val fails { YamlError } {
+    let .Some(id) = doc.resolve(at) else { fail YamlError.Bad }
+    if doc.tag(id).is_some() { fail YamlError.Odd }
+    match doc.kind(id) {
+        .Doc => if doc.first_child(id) is .Some(c) { from_yaml(doc, c)? } else { .Null },
+        .Alias => fail YamlError.Bad,
+        .Scalar => scalar(doc, id),
+        .Seq => {
+            let out: Vec<Val> = []
+            let cur = doc.first_child(id)
+            while cur is .Some(c) {
+                out.push(from_yaml(doc, c)?)
+                cur = doc.next_child(id, c)
+            }
+            .Arr(move out)
+        }
+        .Map => {
+            let seen: Vec<Val> = []
+            let out: Vec<Entry> = []
+            let cur = doc.first_child(id)
+            while cur is .Some(k) {
+                if doc.kind(k) != .Scalar || doc.tag(k).is_some() { fail YamlError.Odd }
+                let key = scalar(doc, k)
+                for s in seen { if same_scalar(s, key) { fail YamlError.Dup } }
+                let name = match key {
+                    .Str(s) => s.clone(),
+                    .Bool(b) => if b { "true" } else { "false" },
+                    .Num(n) => js_int(n) catch { Unported { .. } => fail YamlError.Odd },
+                    _ => "",
+                }
+                seen.push(move key)
+                let .Some(v) = doc.next_child(id, k) else { fail YamlError.Bad }
+                put(mut out, move name, from_yaml(doc, v)?)
+                cur = doc.next_child(id, v)
+            }
+            js_object(move out)
+        }
+    }
+}
+
+priv fn same_scalar(a: Val, b: Val) -> bool {
+    match a {
+        .Null => b is .Null,
+        .Bool(x) => b is .Bool(y) && x == y,
+        .Num(x) => b is .Num(y) && x == y,
+        .Str(x) => b is .Str(y) && x == y,
+        _ => false,
+    }
+}
+
+priv fn scalar(doc: yaml.Doc, id: yaml.NodeId) -> Val {
+    if doc.scalar_style(id) == .Plain {
+        if doc.is_null(id) { return .Null }
+        if doc.as_bool(id) is .Some(b) { return .Bool(b) }
+        if doc.as_f64(id) is .Some(n) { return .Num(n) }
+        if doc.as_u64(id) is .Some(n) { return .Num(n.to_f64()) }
+    }
+    .Str(doc.as_str(id) ?? "")
+}

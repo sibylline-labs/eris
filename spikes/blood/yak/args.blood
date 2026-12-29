@@ -1,0 +1,242 @@
+/// The argv of `eris yak issue|suggest`: src/cli/args.ts for one row, and yak.ts's reading of its refusals.
+namespace yak
+
+pub struct Flags {
+    summary: Option<str> = .None
+    body: Option<str> = .None
+    body_file: Option<str> = .None
+    evidence: Option<str> = .None
+    evidence_file: Option<str> = .None
+    repro: Option<str> = .None
+    repo: bool = false
+    no_redact: bool = false
+    vendor: bool = false
+}
+
+pub struct Misuse { slug: str, what: str, fix: str = "" }
+
+pub enum Parsed { Help, Bad { why: Misuse }, Ok { flags: Flags } }
+
+pub enum Global { Unported { what: str }, Line { json: bool, words: Vec<str> } }
+
+/// The `--output` / `--json` pre-pass: both are global, so they are stripped wherever they stand before `--`.
+pub fn split_global(argv: [str]) -> Global {
+    let words: Vec<str> = []
+    let json = false
+    let format = ""
+    let i: u64 = 0
+    while i < argv.len() {
+        let a = argv[i].clone()
+        i += 1
+        if a == "--" {
+            if words.len() > 0 { words.push(a) }
+            while i < argv.len() { words.push(argv[i].clone()); i += 1 }
+        } else if a == "--json" {
+            json = true
+        } else if a == "--output" {
+            if i >= argv.len() { return .Unported { what: "--output without a format" } }
+            format = argv[i].clone()
+            if format.is_empty() { return .Unported { what: "--output without a format" } }
+            i += 1
+        } else if a.starts_with("--output=") {
+            format = a[9..a.len()].clone()
+        } else {
+            words.push(a)
+        }
+    }
+    if format != "" && format != "text" && format != "json" { return .Unported { what: "an unknown --output format" } }
+    if json && format == "text" { return .Unported { what: "--json with --output text" } }
+    .Line { json: json || format == "json", words }
+}
+
+priv fn is_alpha(b: u8) -> bool { (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') }
+priv fn is_digit(b: u8) -> bool { b >= '0' && b <= '9' }
+
+/// output.ts `sanitizeDisplay`: control characters dropped, line breaks spelled out.
+priv fn sanitize(s: str) -> str {
+    let kept = std.bytes.Bytes.with_capacity(s.len())
+    let bytes: [u8] = s
+    for b in bytes {
+        if (b < 0x20u8 && b != '\t' && b != '\n') || b == 0x7fu8 { continue }
+        kept.push_byte(b)
+    }
+    let end = kept.len()
+    while end > 0 && kept.view_of()[end - 1] == '\n' { end -= 1 }
+    let out = std.bytes.Bytes.with_capacity(end)
+    for b in kept.view_of()[0..end] { if b == '\n' { out.push_str("\\n") } else { out.push_byte(b) } }
+    out.to_str() ?? ""
+}
+
+/// `^[A-Za-z][a-z]{0,11}(?:[-_][a-z]{1,12})*$`, at most `max` characters.
+priv fn is_plain(s: str, max: u64) -> bool {
+    if s.is_empty() || s.len() > max || !is_alpha(s.byte(0)) { return false }
+    let run: u64 = 1
+    let first = true
+    for i in 1..s.len() {
+        let b = s.byte(i)
+        if b == '-' || b == '_' {
+            if run == 0 { return false }
+            run = 0
+            first = false
+        } else if b >= 'a' && b <= 'z' {
+            run += 1
+            if run > 12 { return false }
+        } else {
+            return false
+        }
+    }
+    first || run > 0
+}
+
+/// output.ts `shownWord`: a word echoed only when it is spelled like a command or a flag.
+pub fn shown_word(raw: str) -> str {
+    let s = sanitize(raw)
+    if units(s) <= 2 || is_plain(s, 20) { return s }
+    let eq = s.find("=") ?? s.len()
+    let dashes: u64 = if s.starts_with("--") { 2 } else if s.starts_with("-") { 1 } else { 0 }
+    if dashes > 0 && eq >= dashes && is_plain(s[dashes..eq].clone(), 24) {
+        if eq == s.len() { return s }
+        return "${s[0..eq].clone()}=${shown_word(s[eq + 1..s.len()].clone())}"
+    }
+    let n: u64 = 0
+    for _c in raw.chars() { n += 1 }
+    "<$n characters, not shown: may be a secret>"
+}
+
+priv fn where_withheld(typed: str, shown: str, at: u64, after: str) -> str {
+    if shown == sanitize(typed) { return "" }
+    let hint = if after.is_empty() { "" } else { ", after $after: quote a value that holds spaces" }
+    " (argument ${at + 1}$hint)"
+}
+
+/// `-` alone and a negative number are operands.
+priv fn is_operand(a: str) -> bool { !a.starts_with("-") || a == "-" || is_digit(a.byte(1)) }
+
+/// `^--?[A-Za-z]`: a word in a value's place that is really the next flag.
+priv fn looks_like_flag(a: str) -> bool {
+    if !a.starts_with("-") || a.len() < 2 { return false }
+    let at: u64 = if a.byte(1) == '-' { 2 } else { 1 }
+    a.len() > at && is_alpha(a.byte(at))
+}
+
+priv fn unexpected(verb: str, token: str, at: u64, after: str) -> Parsed {
+    let shown = shown_word(token)
+    .Bad { why: Misuse {
+        slug: "yak-positional-arg"
+        what: "unexpected argument '$shown'${where_withheld(token, shown, at, after)}; eris yak takes its text through flags: --summary and --body (or --body-file)"
+        fix: "eris yak $verb --summary \"<one line>\" --body \"<what happened>\""
+    } }
+}
+
+priv fn missing_value(flag: str, next: str) -> Parsed {
+    let why = if next.is_empty() { "no value follows it" } else { "the next argument is '${shown_word(next)}', which is itself a flag — not a value" }
+    .Bad { why: Misuse { slug: "yak-flag-missing-value", what: "$flag requires a value — $why" } }
+}
+
+priv fn bad_flag(what: str) -> Parsed { .Bad { why: Misuse { slug: "yak-unknown-flag", what: what.clone() } } }
+
+/// The row-driven parse of the words after the verb.
+pub fn parse(verb: str, argv: [str]) -> Parsed {
+    let end: u64 = argv.len()
+    for i in 0..argv.len() { if argv[i] == "--" { end = i; break } }
+    for i in 0..end { if argv[i] == "-h" || argv[i] == "--help" { return .Help } }
+    let f = Flags {}
+    let after = ""
+    let i: u64 = 0
+    while i < end {
+        let a = argv[i].clone()
+        let at = i
+        i += 1
+        if is_operand(a) { return unexpected(verb, a, at, after) }
+        let eq = if a.starts_with("--") { a.find("=") ?? a.len() } else { a.len() }
+        let name = a[0..eq].clone()
+        let joined = eq < a.len()
+        if name == "--no-redact" || name == "--vendor" {
+            if joined { return bad_flag("$name takes no value") }
+            if name == "--vendor" { f.vendor = true } else { f.no_redact = true }
+            continue
+        }
+        let taken = match name {
+            "--summary" => f.summary.is_some()
+            "--body" => f.body.is_some()
+            "--body-file" => f.body_file.is_some()
+            "--evidence" => f.evidence.is_some()
+            "--evidence-file" => f.evidence_file.is_some()
+            "--repro" => f.repro.is_some()
+            "--repo" => false
+            _ => {
+                let word = a[0..a.find("=") ?? a.len()].clone()
+                let shown = shown_word(word)
+                return bad_flag("unknown flag '$shown'${where_withheld(word, shown, at, "")}")
+            }
+        }
+        after = name.clone()
+        let value = ""
+        if joined {
+            value = a[eq + 1..a.len()].clone()
+            if value.is_empty() { return missing_value(name, "") }
+        } else {
+            if i >= end { return missing_value(name, "") }
+            value = argv[i].clone()
+            if value.is_empty() || looks_like_flag(value) { return missing_value(name, value) }
+            i += 1
+        }
+        if taken { return bad_flag("$name was given more than once — one value is kept, so the other would be dropped") }
+        match name {
+            "--summary" => { f.summary = .Some(value) }
+            "--body" => { f.body = .Some(value) }
+            "--body-file" => { f.body_file = .Some(value) }
+            "--evidence" => { f.evidence = .Some(value) }
+            "--evidence-file" => { f.evidence_file = .Some(value) }
+            "--repro" => { f.repro = .Some(value) }
+            _ => { f.repo = true }
+        }
+    }
+    if end + 1 < argv.len() { return unexpected(verb, argv[end + 1], end + 1, "") }
+    .Ok { flags: f }
+}
+
+priv const FLAG_BLOCK: str = r#"flags:
+  --summary <text>             required, <= 200 chars
+  --body <text>                required (mutually exclusive with --body-file)
+  --body-file <path|->         required (mutually exclusive with --body); - reads stdin
+  --evidence <text>            optional, <= 20000 chars
+  --evidence-file <path|->     optional (mutually exclusive with --evidence); - reads stdin
+  --repro <command>            optional, <= 2000 chars — a command that reproduces this,
+                               stored with the cluster
+  --repo <owner/name>          optional, repeatable, <= 200 chars each, <= 20 total — a
+                               target repo this report concerns; auto-derived from this
+                               process's own git remote when omitted
+  --no-redact                  skip the secret-scrub pass (loud warning)
+  --vendor                     file a report about eris itself (an eris verb, or a file
+                               under ~/.eris/harness) into the vendor's tracker, not your
+                               workspace; the report must name that verb or path. Your
+                               repo's own skills, prompts, scripts and CLIs: leave it off
+  --help, -h                   show this message
+"#
+
+priv const ABOUT: str = r#"Land a durable, deduplicated observation with the Yaks endpoint. For a
+harness/tooling problem hit mid-task — never for the task's own outcome.
+"#
+
+priv const SETUP: str = r#"Setup: 'eris login' writes ~/.eris/yaks.json ({"url", "token"}, mode 0600;
+the url defaults to https://api.sibylline.group); or export ERIS_YAKS_URL /
+ERIS_YAKS_TOKEN.
+"#
+
+/// `eris yak <verb> --help`.
+pub fn usage(verb: str) -> str {
+    let about = if verb == "issue" {
+        ("A harness/tooling defect, confirmed or suspected", r#"eris yak issue --summary "a hook blocks a legal edit" --body "the pre-edit hook refused a change the rule allows" --repro "<the command>""#)
+    } else {
+        ("An improvement to the harness: a missing capability or a better way of working", r#"eris yak suggest --summary "a --dry-run flag for eris yak" --body "I wanted to see the payload before it was sent""#)
+    }
+    "usage: eris yak $verb [flags]\n\n${about.0}.\n\n$ABOUT\n$FLAG_BLOCK\nexample:\n  ${about.1}\n\n$SETUP"
+}
+
+test "shown_word: commands and flags are echoed, anything else is counted" {
+    assert shown_word("text") == "text"
+    assert shown_word("--sumary") == "--sumary"
+    assert shown_word("two words") == "<9 characters, not shown: may be a secret>"
+    assert shown_word("--a=Zz9") == "--a=<3 characters, not shown: may be a secret>"
+}

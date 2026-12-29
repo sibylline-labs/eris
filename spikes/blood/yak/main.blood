@@ -1,0 +1,7 @@
+namespace yak
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }), Parent } {
+        run(std.os.args())
+    }
+}

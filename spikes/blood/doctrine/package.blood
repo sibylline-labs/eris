@@ -1,0 +1,9 @@
+Package {
+    name: "doctrine"
+    version: "0.1.0"
+    entry: "doctrine.main"
+    deps: [
+        Dep { name: "core", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
+        Dep { name: "yaml", source: .Blood }
+    ]
+}

@@ -1,0 +1,196 @@
+/// Secret scanning over outbound text (packages/outbound-scan/src/scan.ts). redact.blood holds the redaction pass.
+///
+/// Every length the TypeScript counts is in UTF-16 units, so `utf16_len` stands where it says `.length`.
+namespace scan
+
+priv struct Rule {
+    id: str,
+    pattern: str,
+    keywords: Vec<str>,
+    entropy: f64 = -1.0,
+    /// 0: gitleaks' default, the first group that took text.
+    group: u64 = 0,
+    allow: Vec<str> = [],
+    allow_words: Vec<str> = [],
+    /// `allow` reads the whole match, not the secret.
+    allow_match: bool = false,
+}
+
+/// The rule ids that hit in any of `texts`, in `scanStrings` order; empty when clean.
+pub fn strings(texts: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    let s = Scanner.new()
+    for t in texts { s.scan(t, mut out) }
+    out
+}
+
+/// The rules that fire on one text (`secretRules`).
+pub fn rules_of(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let s = Scanner.new()
+    s.scan(text, mut out)
+    out
+}
+
+/// Each rule's matcher, compiled the first time a text holds one of its keywords.
+priv struct Scanner {
+    rules: Vec<Option<regex.Pike>>,
+    global: Vec<regex.Pike>,
+}
+
+priv fn Scanner.new() -> Scanner {
+    let rules: Vec<Option<regex.Pike>> = Vec.with_capacity(RULES.len())
+    for _ in 0..RULES.len() { rules.push(.None) }
+    Scanner { rules, global: [] }
+}
+
+priv fn Scanner.scan(mut s: Scanner, text: str, mut out: Vec<str>) {
+    let lower = js_lower(text)
+    for i in 0..RULES.len() {
+        let r = RULES[i]
+        let near = r.keywords.is_empty()
+        for k in r.keywords { if lower.contains(k) { near = true; break } }
+        if near && s.hits(i, text) { out.push(r.id.clone()) }
+    }
+    for c in CREDENTIALS { if find_credential(c, text, 0) is .Some(_) { out.push(c.cls.clone()) } }
+}
+
+/// A pattern of ours. `every pattern compiles` holds them, so a refusal here is a broken build and traps.
+priv fn compile(pattern: str) -> regex.Pike {
+    let got = try regex.pike_unicode(pattern)
+    assert got is .Ok(_)
+    let .Ok(p) = move got else { return compile("a") }
+    p
+}
+
+priv fn Scanner.hits(mut s: Scanner, i: u64, text: str) -> bool {
+    let r = RULES[i]
+    if s.rules[i] is .None { s.rules[i] = .Some(compile(r.pattern)) }
+    let .Some(p) = s.rules[i] else { return false }
+    let w = p.work()
+    let bytes: [u8] = text
+    let from: u64 = 0
+    while regex.captures_bytes(p, mut w, bytes, from) is .Some(m) {
+        let .Some(whole) = m.get(0) else { return false }
+        if whole.hi == whole.lo { from = whole.hi + 1; continue }
+        from = whole.hi
+        let sp = secret_of(r, m)
+        if sp.lo == sp.hi { continue }
+        let secret = text[sp.lo..sp.hi]
+        if r.entropy >= 0.0 && entropy(secret) <= r.entropy { continue }
+        if allowed(mut s.global, r, secret, text[whole.lo..whole.hi]) { continue }
+        return true
+    }
+    false
+}
+
+/// The rule's own group, else the first group that took text, else the whole match.
+priv fn secret_of(r: Rule, m: regex.Captures) -> regex.Span {
+    if r.group > 0 { return m.get(r.group) ?? regex.Span { lo: 0, hi: 0 } }
+    for g in 1..m.len() { if m.get(g) is .Some(sp) && sp.hi > sp.lo { return sp } }
+    m.get(0) ?? regex.Span { lo: 0, hi: 0 }
+}
+
+priv fn is_match(p: regex.Pike, text: str) -> bool {
+    let w = p.work()
+    regex.find_first_bytes(p, mut w, text, 0) is .Some(_)
+}
+
+priv fn allowed(mut global: Vec<regex.Pike>, r: Rule, secret: str, whole: str) -> bool {
+    let lower = js_lower(secret)
+    for w in GLOBAL_STOPWORDS { if lower.contains(w) { return true } }
+    for i in 0..GLOBAL_ALLOW.len() {
+        if i == global.len() { global.push(compile(GLOBAL_ALLOW[i])) }
+        if is_match(global[i], secret) { return true }
+    }
+    for w in r.allow_words { if lower.contains(w) { return true } }
+    for a in r.allow { if is_match(compile(a), if r.allow_match { whole } else { secret }) { return true } }
+    false
+}
+
+/// Shannon entropy per character, over the UTF-16 length as the TypeScript divides it.
+priv fn entropy(s: str) -> f64 {
+    let seen: Vec<(std.text.Char, u64)> = []
+    for c in s.chars() {
+        let known = false
+        for e in mut seen { if e.0 == c { e.1 += 1; known = true; break } }
+        if !known { seen.push((c, 1)) }
+    }
+    let n = utf16_len(s).to_f64()
+    let h: f64 = 0.0
+    for e in seen {
+        let p = e.1.to_f64() / n
+        h -= p * p.log2()
+    }
+    h
+}
+
+priv fn utf16_len(s: str) -> u64 {
+    let b: [u8] = s
+    let n: u64 = 0
+    for x in b {
+        if (x & 0xc0u8) != 0x80u8 { n += 1 }
+        if x >= 0xf0u8 { n += 1 }
+    }
+    n
+}
+
+/// `toLowerCase` as far as an ASCII needle can see it: two characters outside ASCII lower to ASCII letters,
+/// the Kelvin sign to `k` and a dotted capital I to `i` and a combining dot.
+priv fn js_lower(s: str) -> str {
+    let out = std.text.ascii_lower_str(s)
+    if out.contains("\u{212A}") { out = out.replace("\u{212A}", "k") }
+    if out.contains("\u{130}") { out = out.replace("\u{130}", "i\u{307}") }
+    out
+}
+
+/// A credential eris is handed (`ERIS_CREDENTIALS`): `prefix`, an id of `id` characters and `_` (none when 0), 43 base64url characters.
+priv struct Credential { cls: str, prefix: str, id: u64 = 26, digits: bool = true }
+
+priv const CREDENTIALS: Vec<Credential> = [
+    Credential { cls: "sib-token", prefix: "sib_" },
+    Credential { cls: "sibdc-code", prefix: "sibdc_", id: 8, digits: false },
+    Credential { cls: "oly-token", prefix: "oly_" },
+    Credential { cls: "mandate-handle", prefix: "mnd_" },
+    Credential { cls: "bus-lease", prefix: "obl_" },
+    Credential { cls: "oauth-refresh", prefix: "sor_" },
+    Credential { cls: "oauth-code", prefix: "soc_" },
+    Credential { cls: "attach-token", prefix: "dat_" },
+    Credential { cls: "mandate-claim", prefix: "mct_", id: 0 },
+]
+
+priv fn is_alpha(b: u8) -> bool { (b | 0x20u8) >= 'a' && (b | 0x20u8) <= 'z' }
+priv fn is_digit(b: u8) -> bool { b >= '0' && b <= '9' }
+priv fn is_alnum(b: u8) -> bool { is_alpha(b) || is_digit(b) }
+/// `[A-Za-z0-9_-]`
+priv fn is_token(b: u8) -> bool { is_alnum(b) || b == '_' || b == '-' }
+
+/// The first whole credential at or after `from`.
+priv fn find_credential(c: Credential, text: str, from: u64) -> Option<regex.Span> {
+    let b: [u8] = text
+    let at = from
+    while (try text.find_from(c.prefix, at)) is .Ok(lo) {
+        at = lo + 1
+        let i = lo + c.prefix.len()
+        let end = i + 43 + (if c.id > 0 { c.id + 1 } else { 0 })
+        if end > b.len { return .None }
+        let ok = true
+        for j in 0..c.id { if !is_alpha(b[i + j]) && !(c.digits && is_digit(b[i + j])) { ok = false; break } }
+        if !ok { continue }
+        if c.id > 0 {
+            if b[i + c.id] != '_' { continue }
+            i += c.id + 1
+        }
+        for j in 0..43 { if !is_token(b[i + j]) { ok = false; break } }
+        if ok { return .Some(regex.Span { lo, hi: end }) }
+    }
+    .None
+}
+
+test "every pattern compiles" {
+    for r in RULES {
+        let _ = regex.pike_unicode(r.pattern)?
+        for a in r.allow { let _ = regex.pike_unicode(a)? }
+    }
+    for a in GLOBAL_ALLOW { let _ = regex.pike_unicode(a)? }
+}

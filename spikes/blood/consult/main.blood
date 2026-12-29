@@ -1,0 +1,15 @@
+namespace consult
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
+        try { run()?; 0 } catch { core.Exit { code } => code, _ => 9 }
+    }
+}
+
+fn run() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, http.Client } fails { core.Exit, http.ClientError, http.InvalidHeader, std.sys.IoError } {
+    let home = std.sys.Env.var("HOME") ?? ""
+    let cwd = std.sys.Fs.resolve(".")?
+    let b = core.resolve_bearer(home, cwd)?
+    let a = core.exchange(.Get, "${b.url}/v1/x", b.token, "application/json", .None, 8388608)?
+    std.sys.Stdio.write_out("${a.status} ${a.body.len()}\n")?
+}

@@ -1,0 +1,12 @@
+Package {
+    name: "yak"
+    version: "0.1.0"
+    entry: "yak.main"
+    deps: [
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "core", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
+        Dep { name: "scan", caps: [] }
+        Dep { name: "yaml", source: .Blood }
+    ]
+    ffi: Ffi { symbols: ["getppid"] }
+}
