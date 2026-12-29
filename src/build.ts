@@ -3,7 +3,8 @@
  * this repository's (scripts/build.ts), or another repository's that depends on
  * this package and calls `build` from `eris/sdk` (docs/dev/PLUGINS.md#distributions).
  * It builds for the host unless given a `target`. The host's binary is compiled
- * ahead of time to machine code (`AOT`); a build for any other target is bytecode.
+ * ahead of time to machine code (`AOT`); a build for any other target, or on a
+ * bun older than 1.5.0, is bytecode. `BuildResult.aot` says which one was built.
  *
  * What the binary carries:
  *
@@ -129,6 +130,8 @@ export interface BuildResult {
   buildId: string;
   assets: number;
   releaseRepo: string;
+  /** True when the binary is machine code, false when it is bytecode. */
+  aot: boolean;
 }
 
 const isSource = (rel: string) => /\.tsx?$/.test(rel);
@@ -256,10 +259,9 @@ export async function build(opts: BuildOptions): Promise<BuildResult> {
   const buildId = opts.tag ? `${opts.tag}-${hash}` : hash;
 
   const platform = opts.target !== undefined ? opts.target.replace(/^bun-/, "") : `${process.platform}-${process.arch}`;
-  // Bun compiles machine code for its host only, so a build for another platform is bytecode.
-  const aot = AOT && platform === `${process.platform}-${process.arch}`;
-  // An older bun ignores `compile.aot`, and the binary would parse its whole bundle on every launch.
-  if (aot && Bun.semver.order(Bun.version, AOT_BUN) < 0) throw new Error(`an ahead-of-time build needs bun ${AOT_BUN} or later; this is bun ${Bun.version}`);
+  // Bun compiles machine code for its host only. An older bun ignores `compile.aot` without an error,
+  // and with no bytecode either the binary would parse its whole bundle on every launch.
+  const aot = AOT && platform === `${process.platform}-${process.arch}` && Bun.semver.order(Bun.version, AOT_BUN) >= 0;
   const outfile = resolve(root, opts.outfile ?? join("dist", `eris-${platform}`));
   const result = await Bun.build({
     entrypoints: [entry],
@@ -289,5 +291,5 @@ export async function build(opts: BuildOptions): Promise<BuildResult> {
   if (!result.success) {
     throw new Error(`bun build failed:\n${result.logs.map((l) => String(l)).join("\n")}`);
   }
-  return { outfile, buildId, assets: Object.keys(sorted).length, releaseRepo };
+  return { outfile, buildId, assets: Object.keys(sorted).length, releaseRepo, aot };
 }

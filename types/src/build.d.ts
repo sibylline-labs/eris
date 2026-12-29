@@ -3,7 +3,8 @@
  * this repository's (scripts/build.ts), or another repository's that depends on
  * this package and calls `build` from `eris/sdk` (docs/dev/PLUGINS.md#distributions).
  * It builds for the host unless given a `target`. The host's binary is compiled
- * ahead of time to machine code (`AOT`); a build for any other target is bytecode.
+ * ahead of time to machine code (`AOT`); a build for any other target, or on a
+ * bun older than 1.5.0, is bytecode. `BuildResult.aot` says which one was built.
  *
  * What the binary carries:
  *
@@ -95,6 +96,8 @@ export interface BuildResult {
     buildId: string;
     assets: number;
     releaseRepo: string;
+    /** True when the binary is machine code, false when it is bytecode. */
+    aot: boolean;
 }
 /** Each `docs/*.md` the source's code names (not its comments, not `docs/dev/`), from the first doc root that has it. */
 export declare function namedDocs(sources: readonly {
