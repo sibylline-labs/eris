@@ -2792,9 +2792,9 @@ Another machine connects to the bus with this machine's id, usually because one 
 restored from a backup of the other or cloned from its disk. The hub keeps one
 socket per machine id, so each daemon replaces the other's and both miss events.
 The daemon reports it after three replacements within a minute, then waits longer
-between reconnects, up to 30 s. `eris bus status` shows it with since when, the
-other bus verbs warn, and `bus.log` has one `bus.hub_contested` line. Not a failure
-block. Fix: on one of the two machines, the copy by preference, run
+between reconnects, up to 30 s. `eris bus status` shows it with since when,
+`eris doctor` fails `bus.machine-id`, the other bus verbs warn, and `bus.log` has one
+`bus.hub_contested` line. Not a failure block. Fix: on one of the two machines, the copy by preference, run
 `eris bus run --new-machine-id --detach`. See
 [Two machines, one id](BUS.md#two-machines-one-id).
 

@@ -4,13 +4,14 @@
  *     thrash, and project scaffolding checks over local Claude transcripts.
  *   - `install.*` (scope: `"machine"`): env overrides and `~/.eris/yaks.json`
  *     permissions (quietly local-only when the user has never signed in).
- *   - `identity.*` & `repo.*` (scope: `"org"` | `"repo"`): run only when
+ *   - `identity.*`, `bus.*` & `repo.*` (scope: `"org"` | `"repo"`): run only when
  *     signed in or inside an `eris.yaml` repo.
  */
 
 import { join } from "node:path";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
 import { ErisError, fn } from "@sibylline-labs/hera/cli";
 import { HeraSchema, type OrgId } from "@sibylline-labs/hera/core";
 import {
@@ -466,6 +467,37 @@ const identityToken: Check = {
     })(),
 };
 
+const BUS_STATUS_TIMEOUT_MS = 10_000;
+/** The part of `eris bus status --output json` this check reads; `hub_contested` is there only while two machines share an id. */
+const BusStatusJson = Schema.Struct({ hub_contested: Schema.optionalKey(Schema.Struct({ since: Schema.String })) });
+const decodeBusStatus = HeraSchema.decodeResult(Schema.fromJsonString(BusStatusJson));
+
+const busMachineId: Check = {
+  id: "bus.machine-id",
+  surface: "bus",
+  scope: "org",
+  run: (c) =>
+    Effect.promise(async (): Promise<Finding> => {
+      const org = c.org!;
+      const res = await c.deps.runVerb(["bus", "status", "--output", "json"], {
+        env: { ...c.deps.env, ERIS_ORG: org.id },
+        timeoutMs: BUS_STATUS_TIMEOUT_MS,
+        cwd: c.deps.cwd,
+      });
+      if (res.kind !== "ok") return pass(`no running bus daemon answered for org ${org.id}, so its machine id was not checked`);
+      const status = decodeBusStatus(res.stdout.toString("utf8"));
+      if (Result.isFailure(status)) return pass(`the bus daemon for org ${org.id} gave a status doctor does not read, so its machine id was not checked`);
+      const contested = status.success.hub_contested;
+      if (contested === undefined) return pass(`no other machine uses this machine's bus id in org ${org.id}`);
+      return {
+        status: "fail",
+        summary: `another machine connects to the bus with this machine's id in org ${org.id}, so both miss events`,
+        evidence: [`each has been replacing the other's connection since ${contested.since}`, "usual cause: one was restored from a backup of the other, or cloned from its disk"],
+        fix: `On the copy, run: ${org.isDefault ? "" : `ERIS_ORG=${org.id} `}eris bus run --new-machine-id --detach`,
+      };
+    }),
+};
+
 const identityRepoOrg: Check = {
   id: "identity.repo-org",
   surface: "identity",
@@ -529,6 +561,7 @@ export const INFRA_CHECKS: readonly Check[] = [
   installEnvOverrides,
   installTokenFileMode,
   identityToken,
+  busMachineId,
   identityRepoOrg,
   repoErisYaml,
 ];
