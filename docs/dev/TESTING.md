@@ -25,7 +25,9 @@ ERIS_BIN=$PWD/dist/eris-darwin-arm64 bun test ./tests # every suite; the black-b
 
 `ERIS_BIN` swaps `ERIS` in `tests/helpers/blackbox.ts` for the compiled binary, and
 every binary process in the run shares one asset cache (`.scratch/oracle-cache`), so the
-race-safe first-run write is exercised by the suites' own parallelism. A test about the
+race-safe first-run write is exercised by the suites' own parallelism. The host's binary is
+machine code, which bun compiles per platform, so `ci.yml` runs the oracle on Linux and on macOS.
+A test about the
 checkout itself (the shim, a copy of the tree, the shell surface) is guarded by
 `checkoutOnly("<reason>")` and skips; a test of the binary's own behaviour by
 `binaryOnly("<reason>")` (`tests/compiled-binary.test.ts`). `rg 'checkoutOnly\(' tests` is the

@@ -39,7 +39,7 @@ export function nextEntryId(body: string, prefix: string): string {
 }
 
 function entryNumbers(body: string, prefix: string): number[] {
-  // The left boundary is checked in code: a lookbehind would make the pinned bun interpret the whole pattern.
+  // The left boundary is checked in code: a lookbehind would make bun 1.3 interpret the whole pattern.
   const pattern = new RegExp(`${prefix}([1-9][0-9]*)(?![0-9A-Za-z])`, "g");
   const seen = new Set<number>();
   for (const match of body.matchAll(pattern)) {

@@ -53,7 +53,7 @@ under a tag that names another.
 
 1. **plan** validates the tag against `^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$`
    and the existing-tag rule above, and decides pre-release or not.
-2. **build**, once per platform on a native runner (a bun compile targets its host):
+2. **build**, once per platform on a native runner (an ahead-of-time compile targets only its host):
    `bun scripts/build.ts --tag <tag>`, then the whole suite against the binary
    (`ERIS_BIN=<binary> bun test ./tests`), then a check that `eris --version` starts
    with `eris <tag> (`, then the upload. A red leg publishes nothing.

@@ -224,7 +224,8 @@ describe("eris bus pull", () => {
     expect(r.status, r.stderr).toBe(0);
     expect(r.stdout.trimEnd().split("\n")).toHaveLength(4);
     expect(hub.acks).toEqual(acksBefore);
-    expect(hub.connected()).toBe(1);
+    // The hub hears of the pull's socket closing only after the pull has exited.
+    await hub.until(() => hub.connected() === 1, "the pull's socket to close, leaving the daemon's");
     expect(hub.cursor(daemonMachine)).toBe(hub.head());
     expect(cursorBefore).not.toBeNull();
 

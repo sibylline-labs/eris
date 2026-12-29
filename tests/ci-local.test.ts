@@ -40,7 +40,7 @@ describe.skipIf(checkoutOnly("reads ci.yml, eris.config.ts, package.json and scr
 
   it("delegates ci.yml code gates to scripts/ci.ts on sib-8vcpu with fork fallback", () => {
     /** When ci.yml duplicates gate commands or drops fetch-depth/fork fallback, CI drifts from scripts/ci.ts or runs fork code on self-hosted runners. */
-    expect(Object.keys(ci.jobs)).toEqual(["ci", "gates"]);
+    expect(Object.keys(ci.jobs)).toEqual(["ci", "binary-oracle-macos", "gates"]);
     const ciJob = ci.jobs.ci!;
     expect(ciJob["runs-on"]).toBe(
       "${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'sib-8vcpu' || 'ubuntu-latest' }}",
@@ -53,6 +53,17 @@ describe.skipIf(checkoutOnly("reads ci.yml, eris.config.ts, package.json and scr
     expect(ci.jobs.gates?.["runs-on"]).toBe(
       "${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'sib-4vcpu' || 'ubuntu-latest' }}",
     );
+  });
+
+  it("runs the binary oracle on the macOS runner that builds the darwin release", () => {
+    /** When this job goes, or drifts to another runner than release.yml's darwin leg, a macOS-only failure of the machine-code binary first shows at release time, observed in the two parsed workflows. */
+    const macos = ci.jobs["binary-oracle-macos"]!;
+    const release = Bun.YAML.parse(readFileSync(join(REPO, ".github/workflows/release.yml"), "utf8")) as {
+      jobs: { build: { strategy: { matrix: { include: { os: string; target: string }[] } } } };
+    };
+    const darwin = release.jobs.build.strategy.matrix.include.find((m) => m.target === "darwin-arm64");
+    expect(macos["runs-on"]).toBe(darwin!.os);
+    expect(macos.steps?.flatMap((s) => s.run ?? []).slice(-2)).toEqual(["bun scripts/build.ts", 'ERIS_BIN="$PWD/dist/eris-darwin-arm64" bun test ./tests']);
   });
 
   it("points package.json and eris.config.ts at scripts/ci.ts with matching gate names", () => {

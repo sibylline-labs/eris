@@ -198,7 +198,7 @@ rule-tests/             #   are read through readEnv), plugin-manifest-lazy-hand
                         #   runtime-imports-no-testing (the program never imports testing/),
                         #   mandate-handle-* and mandate-* (a mandate bearer is read, sent and printed in named files only),
                         #   no-raw-fetch-outside-hera + no-zod-imports (HTTP through HeraHttp, shapes as Effect Schemas),
-                        #   regex-no-lookbehind (the pinned bun interprets a lookbehind pattern)
+                        #   regex-no-lookbehind (bun 1.3 interprets a lookbehind pattern)
 tests/                  # `bun test ./tests` — the whole suite. helpers/blackbox.ts drives the real
                         #   `./eris` in a physical per-test sandbox (PATH fakes, hideReal); helpers/plugins/
                         #   holds a tripwire plugin; helpers/release-fixture.ts is GitHub's releases API
