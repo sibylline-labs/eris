@@ -27,6 +27,10 @@
       "types": "./types/testing/index.d.ts",
       "default": "./testing/index.ts"
     },
+    "./config": {
+      "types": "./types/src/config.d.ts",
+      "default": "./src/config.ts"
+    },
     "./yak-contract": {
       "types": "./types/packages/yak-contract/src/index.d.ts",
       "default": "./packages/yak-contract/src/index.ts"

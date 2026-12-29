@@ -6,7 +6,8 @@ the result.
 
 ## What reports itself
 
-`eris gate monotone` records its verdict once it has one. A distribution's own checks can do the same
+`eris gate monotone` records its verdict once it has one. A verb that runs several checks records each
+under its own name. A distribution's own checks can do the same
 ([For a distribution](#for-a-distribution)). `--help`, a usage error or a failed precondition is not a
 verdict, so it records nothing.
 

@@ -23,11 +23,14 @@
  * Everything here is on the completion path through the manifests: it imports
  * only modules that path already loads.
  */
+import { MANIFEST_FILES, manifestSyntax, parseManifestText, TWO_MANIFESTS } from "../runtime/eris-config";
 import type { HeraCliExtensionSpec } from "@sibylline-labs/hera/cli/manifest";
 import type { CliContext, VerbContext, VerbHandler } from "../main";
 import type { RunResult } from "../runtime/process";
 import { type ArgSinks, type GroupArgs, type ReadOptions, type RowArgs } from "./args";
 import type { CompletionDomain, Flag, FlagName, Row, SlotWord } from "./registry";
+export { type ConfigMember, type ConfigNode, configValue, ERIS_CONFIG_TS, type ErisConfigRead, ERIS_YAML, type ManifestFileName, readErisConfig } from "../runtime/eris-config";
+export { MANIFEST_FILES, manifestSyntax, parseManifestText, TWO_MANIFESTS };
 export { erisHome, renderFailureBlock, renderWarnLines } from "../../ts/lib/eris-fail";
 export { readEnv } from "../runtime/env";
 export { DEFAULT_YAKS_URL, addOrgLogin, bearerUrlRefusal, isOrgId, readYaksFileConfig, readYaksFileConfigSync, exitForSlug, removeOrgLogin, RESOLVER_OWN_HEADING_SLUGS, resolveOrgBearer, resolveOrgSelection, resolveOrgSelectionSync, resolveUrl, resolveYaksBearer, selectOrgConfig, tokenOrg, writeYaksFileConfig, yaksConfigPath, yaksTokenSource, type CredentialOutcome, type OrgBearer, type OrgFailure, type OrgSelection, type OrgSlug, type OrgSurface, type OrgView, type YaksBearer, type YaksFileConfig, type YaksOrgEntry, type YaksTokenSource, type YaksUrlSource, } from "../runtime/credentials";
@@ -115,12 +118,12 @@ export declare function runCommand(argv: readonly string[], opts: {
     input?: string | Buffer;
 }): Promise<RunResult>;
 /**
- * The nearest `eris.yaml` at or above `startDir`, parsed but never merged
+ * The nearest manifest (`eris.config.ts` or `eris.yaml`) at or above `startDir`, parsed but never merged
  * (no root/leaf merge, no excludes or overrides): its path and its YAML value.
  * The walk stops at the enclosing git checkout's root (a `.git` directory holding
  * `HEAD`, or a `.git` file starting `gitdir:`; a stray empty `.git` is not one), so it never reads a sibling repo's manifest above this one, and
  * at a hard depth bound. The nearest manifest wins even when it is unreadable
- * or not YAML: that is `{ok: false, path, error}`, never a throw, and the walk
+ * or does not parse, and when a directory holds both files: that is `{ok: false, path, error}`, never a throw, and the walk
  * does not go past it, so a caller that must not ignore a broken manifest can
  * refuse it. A `.git` on the walk that cannot be inspected (EACCES, EIO, ...)
  * is `{ok: false}` too, with that `.git` as the path: whether the walk has left

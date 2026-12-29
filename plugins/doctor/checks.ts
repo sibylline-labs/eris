@@ -9,7 +9,7 @@
  *     signed in or inside an `eris.yaml` repo.
  */
 
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
@@ -595,16 +595,16 @@ const repoErisYaml: Check = {
   run: (c) =>
     Effect.promise(async (): Promise<Finding> => {
       const found = await nearestErisYaml(c.deps.cwd);
-      if (found === undefined) return pass("no eris.yaml governs this directory");
+      if (found === undefined) return pass("no eris manifest governs this directory");
       if (!found.ok) {
         return {
           status: "fail",
           summary: `${found.path} could not be read or parsed`,
           evidence: [found.error],
-          fix: `Fix the YAML syntax in ${found.path}.`,
+          fix: `Fix ${found.path} (docs/CONFIG.md): one manifest per directory, and one that parses.`,
         };
       }
-      return pass(`eris.yaml parses cleanly (${found.path})`);
+      return pass(`${basename(found.path)} parses cleanly (${found.path})`);
     }),
 };
 
