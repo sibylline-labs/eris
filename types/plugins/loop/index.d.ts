@@ -58,9 +58,10 @@ export interface LoopDefaults {
     readonly policy?: (ctx: VerbContext, req: PolicyRequest) => Promise<Outcome<LoopTree>>;
     /** Runtimes beside the built-in `claude`, by the name `--runtime` takes. */
     readonly runtimes?: Readonly<Record<string, LoopRuntime>>;
-    /** Lines a launch prompt carries after its `Hand-back:` line, before the loop's body. */
+    /** Lines a launch prompt carries after its `Hand-back:` line, before the loop's body. `tree` is the policy tree the launch read its body from. */
     readonly promptLines?: (input: ComposePromptInput & {
         readonly cwd: string;
+        readonly tree: LoopTree;
     }) => ReadonlyArray<string>;
     /** Older session names and ledger directories that status, stop, resume, reap and the live check also read. */
     readonly legacy?: LoopLegacy;

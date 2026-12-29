@@ -164,7 +164,7 @@ export function effects(schema: Schema.Top, before: unknown, after: unknown): Co
 /** The ask block as it takes effect: the timeout as the policy writes it (`none` or `<n>h`), the budget as a number. */
 function askView(policy: DoctrinePolicy | null | undefined): Json {
   const a = effectiveAsk(policy);
-  return { two_way_timeout: a.two_way_timeout_hours === null ? "none" : `${a.two_way_timeout_hours}h`, digest: a.digest, session_budget: a.session_budget };
+  return { mode: a.mode, two_way_timeout: a.two_way_timeout_hours === null ? "none" : `${a.two_way_timeout_hours}h`, digest: a.digest, session_budget: a.session_budget };
 }
 
 /** The signoff block as it takes effect: `unlock` defaults to `"off"`, and `raise` shares one surface key universe across both sides. */

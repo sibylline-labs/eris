@@ -1084,6 +1084,24 @@
       "ask": {
         "type": "object",
         "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "active",
+              "paused"
+            ],
+            "description": "Whether a loop may put its questions to the operator as asks: active (default), paused. Guards against a loop waiting on a question nobody is there to answer. Stricter: active: questions reach a human as asks while the work is under way. Looser: paused: a loop settles what it can and hands the rest back when it ends.",
+            "x-eris-explain": {
+              "summary": "Whether a loop may put its questions to the operator as asks: active (default), paused.",
+              "values": {
+                "active": "A loop puts its questions to the operator with `eris ask`.",
+                "paused": "A loop creates no ask and waits on none; it hands its questions back instead."
+              },
+              "protects": "a loop waiting on a question nobody is there to answer.",
+              "raise": "active: questions reach a human as asks while the work is under way.",
+              "lower": "paused: a loop settles what it can and hands the rest back when it ends."
+            }
+          },
           "two_way_timeout": {
             "type": "string",
             "description": "How long a two-way ask with a recommendation waits before it is answered with that recommendation: none (default), or <n>h from 4 to 720. A one-way ask never times out. Guards against a decision that is not irreversible stalling a build while nobody answers. Stricter: No timeout, or a longer one: a two-way ask waits for a human longer. Looser: A shorter timeout: the recommendation is taken sooner, with less human review.",
@@ -1139,9 +1157,9 @@
           }
         },
         "additionalProperties": true,
-        "description": "Ask volume controls: the two-way timeout, the digest cadence and the per-session budget. Guards against asks stalling a build, or flooding the operator. Stricter: Tighter limits: fewer open asks and slower timeouts, more waiting for a human. Looser: Looser limits: more asks open at once, recommendations taken sooner.",
+        "description": "Ask controls: the mode, the two-way timeout, the digest cadence and the per-session budget. Guards against asks stalling a build, or flooding the operator. Stricter: Tighter limits: fewer open asks and slower timeouts, more waiting for a human. Looser: Looser limits: more asks open at once, recommendations taken sooner.",
         "x-eris-explain": {
-          "summary": "Ask volume controls: the two-way timeout, the digest cadence and the per-session budget.",
+          "summary": "Ask controls: the mode, the two-way timeout, the digest cadence and the per-session budget.",
           "protects": "asks stalling a build, or flooding the operator.",
           "raise": "Tighter limits: fewer open asks and slower timeouts, more waiting for a human.",
           "lower": "Looser limits: more asks open at once, recommendations taken sooner."

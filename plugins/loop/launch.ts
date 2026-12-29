@@ -241,7 +241,7 @@ export async function launchLoop(run: Run, input: LaunchInput): Promise<Launched
       stackOn,
       ...(root !== cwd ? { repo: cwd, root } : {}),
     };
-    const prompt = composePrompt(header, run.defaults.promptLines?.({ ...header, cwd }) ?? []);
+    const prompt = composePrompt(header, run.defaults.promptLines?.({ ...header, cwd, tree }) ?? []);
     const env = {
       ...(run.defaults.launchEnv === undefined ? {} : unwrap(await run.defaults.launchEnv(run.ctx, { issue, slug, cwd, runtime }))),
       // Named outright, so it holds over whatever a build reads from this process's own env.

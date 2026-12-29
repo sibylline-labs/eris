@@ -132,6 +132,7 @@ export declare const loadDoctrine: (input: ContextInput, root: string) => Effect
             readonly U3?: readonly ("revert-path" | "zero-downtime" | "e2e" | "rollback-rehearsal")[] | undefined;
         } | undefined;
         readonly ask?: {
+            readonly mode?: "active" | "paused" | undefined;
             readonly two_way_timeout?: string | undefined;
             readonly digest?: "off" | "hourly" | "daily" | undefined;
             readonly session_budget?: number | undefined;
@@ -225,6 +226,7 @@ export declare const loadContext: (input: ContextInput) => Effect.Effect<{
             readonly U3?: readonly ("revert-path" | "zero-downtime" | "e2e" | "rollback-rehearsal")[] | undefined;
         } | undefined;
         readonly ask?: {
+            readonly mode?: "active" | "paused" | undefined;
             readonly two_way_timeout?: string | undefined;
             readonly digest?: "off" | "hourly" | "daily" | undefined;
             readonly session_budget?: number | undefined;

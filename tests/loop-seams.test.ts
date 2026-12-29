@@ -10,7 +10,7 @@
  */
 
 import { afterAll, afterEach, beforeEach, describe, expect, it, setDefaultTimeout } from "bun:test";
-import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { LOOP_DEFAULTS } from "../plugins/index";
 import type { LoopDefaults } from "../plugins/loop";
@@ -236,12 +236,12 @@ describe("prompt lines, claimless loops, the env scrub and the hand-back hook", 
   // admits: integration: when a build's prompt lines land before the Hand-back line, or a claimless slug still claims, the generic contract a loop parses moves or a review loop takes the issue from its builder; observed on the spawned prompt and the gateway's requests.
   it("puts the build's prompt lines after the Hand-back line, and launches a claimless loop with no claim", async () => {
     /** When the build's lines precede the Hand-back line, a loop's parser reads a house line where its contract was; when claimless is ignored, a reviewing loop claims and moves its builder's issue: observed on the prompt text, the promptLines input and the gateway's requests. */
-    const seen: Array<{ claimId?: string | undefined; cwd: string }> = [];
+    const seen: Array<{ claimId?: string | undefined; cwd: string; body: string }> = [];
     const defaults: LoopDefaults = {
       ...LOOP_DEFAULTS,
       claimless: ["fixer"],
       promptLines: (input) => {
-        seen.push({ claimId: input.claimId, cwd: input.cwd });
+        seen.push({ claimId: input.claimId, cwd: input.cwd, body: readFileSync(join(input.tree.dir, "loops", "one-shot.md"), "utf8") });
         return ["House: one", "House: two"];
       },
     };
@@ -250,7 +250,7 @@ describe("prompt lines, claimless loops, the env scrub and the hand-back hook", 
     expect(w.calls()[0]![1]).toEndWith(
       `\nHand-back: post your hand-back once, with \`eris loop hand-back ABC-7 --claim ${claimId} --report-to ABC-2 < <file>\` (the body on stdin): it releases ABC-7's claim with the hand-back as its response, and comments wherever no claim holds.\nHouse: one\nHouse: two\n\n${BUNDLE.loops!["one-shot"]}`,
     );
-    expect(seen).toEqual([{ claimId, cwd: w.repo }]);
+    expect(seen).toEqual([{ claimId, cwd: w.repo, body: BUNDLE.loops!["one-shot"]! }]);
 
     w.seen.length = 0;
     const r = await loop(w, ["launch", "fixer", "ABC-2", "--cwd", w.repo, "--model", "sonnet"], { defaults });
