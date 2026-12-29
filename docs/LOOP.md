@@ -13,13 +13,13 @@ eris loop resolve <ISSUE|YAK-ID>   [--output json]
 eris loop launch <loop> <ISSUE|YAK-ID> --cwd <abs> --model <m> [--host <local|rex-host>]
                  [--runtime <name>] [--multiplexer <auto|rex|legacy>] [--rex-session <label>]
                  [--report-to <KEY>] [--caller <name>] [--caller-session <id>] [--context <text>] [--stack-on <PR>] [--force] [--unclaimed] [--output json]
-eris loop open <ref>               [--output json]
-eris loop attach <ref>             [--output json]
+eris loop open <ref>               [--app <label>] [--output json]
+eris loop attach <ref>             [--app <label>] [--output json]
 eris loop close-ui [<ref>]         [--dry-run] [--output json]
 eris loop status [<ref>]
 eris loop resume <ref> | --all [--prompt <text>] [--unclaimed] [--output json]
 eris loop stop <ref>               [--force] [--output json]
-eris loop reap [--dry-run] [--worktrees-only] [--repo <abs>]... [--output json]
+eris loop reap [--host <local|rex-host|all>] [--dry-run] [--worktrees-only] [--repo <abs>]... [--output json]
 eris loop hand-back <ISSUE> [--claim <id>] [--report-to <KEY>] [--outcome handed_back|aborted] [--output json] < body
 ```
 
@@ -137,15 +137,50 @@ ledger entry, the checkout, the env file and the transcript stay together where 
 
 The receipt ends with ` · on <label>`, and the JSON has `host` and `rex.server` set to it.
 
-A pointer is not a claim. `stop` and `reap` here release only what `~/.eris/loop/claims/` names, and nothing
-there names the host's claim, so tend the loop with the `eris loop` verbs on its host. `--force` releases the
-host's prior claim, not this machine's: stop a loop held here first.
+A pointer is not a claim: nothing in `~/.eris/loop/claims/` here names the host's claim. The other verbs follow
+the pointer to [the loop on its host](#loops-on-another-host). `--force` releases the host's prior claim, not
+this machine's: stop a loop held here first.
 
 The hand-back wakes the launching session across machines when the build sends such a wake: the launch hands
 the host this session's bus id as `--caller-session`, which reaches the loop as `ERIS_CALLER_SESSION`. No
 credential is sent. A login, a token or a mandate in this environment stays here.
 
 `--host demeter` is reserved for cloud runs and refused.
+
+### Loops on another host
+
+A `<ref>` that names a loop launched with `--host` needs no `--host` again. `status`, `open` (and `attach`),
+`resume` and `stop` find its pointer and run on its host, through that machine's own eris, in the checkout the
+loop was launched in. So a `stop` releases the claim and moves the issue exactly as it does there, and each
+receipt ends ` · on <label>`.
+
+- **The host cannot be used.** Down, no longer listed, another machine at its address, Rex or eris missing or
+  too old, or the checkout gone: the verb refuses (`loop-host-unusable`, exit 3; an unlisted label is
+  `loop-host-unknown`, exit 2). Nothing changes on either machine or in the tracker. An unreachable loop is
+  never taken for a finished one.
+- **The result is lost.** The command is never sent again. `loop-launch-failed` says what may have happened and
+  names the terminal to look at.
+- **The ref also names a session here.** `stop` and `resume` refuse with `loop-session-ambiguous`, which lists
+  the ids; pass one. `status` and `open` go to the host unless the session here is working, and `status` lists
+  the ones here on an `also here:` line.
+- **`status`** prints the host's own text with a `host:` line second. With no ref it lists each loop on another
+  host as `not asked`, without contacting the host.
+- **`open`** shows the window in this machine's Rex app, which must be attached to the host. An app has the same
+  label on every server it is attached to, so the one attached to the Rex server here is passed on as `--app`.
+  When that is not exactly one app, a `WARN` says so and the host uses the only app attached to it.
+
+`resume --all` and `close-ui` cover this machine only.
+
+A pointer outlives the hand-back, because the session can still be read and resumed:
+
+| Event | Pointer |
+|---|---|
+| the loop hands back, or its session is idle or exits | kept |
+| `stop` succeeds | removed |
+| `reap --host` finds that the host has stopped the session or no longer knows it | removed |
+| `resume` continues under a new session id | moved to that id |
+| the same loop is launched on the same host again without `--force` | the earlier one is removed |
+| the host cannot be reached, or a result is lost | kept |
 
 ### Repo bootstrap
 
@@ -221,13 +256,14 @@ leak through. `REX_*`, `TERM*`, `COLORTERM`, `PWD`, `OLDPWD`, `SHLVL` and `_` ar
 `eris loop open <ref>` (and its alias `eris loop attach <ref>`) focuses the loop's Rex block on its
 server (`rex -S <server> --autostart=false focus <block_id> -s <session_id>`) and dispatches GUI
 selection (`rex -S <server> --autostart=false do session.select session_id=<sid> window_id=<wid>`)
-so the connected Rex app switches straight to that window. When `<ref>` names a headless session of
+so the connected Rex app switches straight to that window. Rex refuses to choose when several apps are
+attached to the server; `--app <label>` (`rex client ls`) names one. When `<ref>` names a headless session of
 a runtime that offers `attach` (or one whose prior Rex pane was closed or exited), `open` resolves
 Rex (`--multiplexer rex` rules), opens a Rex window running the runtime's `attach` command under
 `eris-loops`, persists its immutable coordinates in `~/.eris/loop/rex/sessions/<id>.json`, cleans up
 any prior exited block best-effort, and focuses and selects the new window. Calling `open` while a
 live Rex block already exists reuses and focuses it without opening a duplicate. Text output:
-`opened <ISSUE> → loop <slug> · <session> · <block_id>`; JSON: `{"session", "name", "rex"}`. A
+`opened <ISSUE> → loop <slug> · <session> · <block_id>[ · on <host>]`; JSON: `{"session", "name", "rex", "host"?}`. A
 non-attachable headless session with no Rex coordinates refuses with `loop-usage` (exit 2).
 
 ## close-ui
@@ -383,6 +419,14 @@ or reservation, and prunes no Workbench record. A loop session it finds running,
 included, is counted in `kept_working` and keeps its worktree, so stop a session first
 (`eris loop stop <ref>`) to have its worktree removed.
 
+`--host <label>` runs all of this on a Rex host instead, through its own eris, and `--host all` on this machine
+and then on every host `rex hosts list` prints or a pointer names. A bare `reap` never leaves this machine. The
+host reaps as the org this directory names (else its default org), its lines are printed as `<label>: …`, and a
+`forgot` line names each pointer dropped for a loop that has ended. With `all`, a host with no eris and no
+pointer to it is skipped with a line; any other host that cannot be swept is a `WARN`, the rest are still swept,
+and the verb then fails with `loop-host-unusable` (exit 3). `--repo` names a path on the reaped machine, so it
+is refused with `all`.
+
 `--dry-run` prints `dry-run:` lines for what it would do and changes nothing. The last line is the
 summary: `reap: sessions stopped=… failed=… kept_working=… · worktrees removed=… failed=… pruned_missing=…
 kept_dirty=… kept_open_pr=… kept_busy=… kept_working_loop=… kept_unmerged=… · claims released=… failed=…`,
@@ -480,5 +524,5 @@ on a refusal. A supplied runtime refuses the same way. The runtime contract is e
 target (`loop-hand-back-failed`); `2` an operand was refused before anything was claimed or spawned
 (`loop-usage`, `loop-unknown`, `loop-host-unknown`, `loop-session-not-found`, `loop-session-ambiguous`,
 `yak-unresolved`); `3` a precondition (not signed in, the issue claimed by another loop, the org's policy
-tree edited, the claim ledger unwritable, a `--host` that cannot take a launch). Every failure is the slugged block on stderr ([ERRORS.md](ERRORS.md)), with
+tree edited, the claim ledger unwritable, a host that cannot be used). Every failure is the slugged block on stderr ([ERRORS.md](ERRORS.md)), with
 no payload on stdout.

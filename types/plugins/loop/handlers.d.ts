@@ -7,6 +7,8 @@
  * anything was claimed or spawned; 3 a precondition (not signed in, the issue claimed by another
  * loop, the org's policy tree edited, a tpm loop with open PRs).
  *
+ * `status`, `open`, `resume` and `stop` ask route.ts first whether the ref names a loop on another host.
+ *
  * The handler parses with `loopRows(defaults)`, the rows the manifest composed for the same defaults,
  * so a flag a runtime declares is one the parser accepts. A build's `afterHandBack` runs once a
  * hand-back reached every target, and its failure only warns.

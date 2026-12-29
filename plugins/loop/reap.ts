@@ -49,7 +49,7 @@ const REAPED_AGENT_STATES: ReadonlySet<string> = new Set(["done", "blocked"]);
 const REAPED_REX_PROGRAMS: ReadonlySet<string> = new Set(["done", "idle"]);
 
 /** What a reap may do: `dryRun` changes nothing, `worktreesOnly` leaves every session and claim alone. */
-interface ReapMode {
+export interface ReapMode {
   readonly dryRun: boolean;
   readonly worktreesOnly: boolean;
 }

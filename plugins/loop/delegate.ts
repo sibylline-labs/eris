@@ -11,7 +11,6 @@
  *  - a checkout stands for `--cwd` only when its `origin` is the same repo; a path that does not exist
  *    here is the operator's word for a directory on the host and is passed as it is;
  *  - every refusal before the launch command is sent leaves no claim anywhere;
- *  - the host's failure keeps its slug and exit code; its WARN lines are relayed;
  *  - an origin's userinfo is dropped on the host, before anything is printed.
  */
 
@@ -22,11 +21,11 @@ import { BusSessionId } from "eris/bus-contract";
 import { readEnv } from "../../src/cli/plugin";
 import { RexCoords, RUNTIME } from "./claims";
 import { type Run, runChild } from "./deps";
-import { block, launchFailed, type LoopBlock, stop, usage } from "./failure";
-import { type HostRun, type RemoteHost, resolveHost, runOnHost, unusable } from "./host";
+import { launchFailed, stop, usage } from "./failure";
+import { erisOnHost, type RemoteHost, resolveHost, runOnHost, unusable } from "./host";
 import type { Launched } from "./launch";
 import { mainCheckout, sessionName } from "./names";
-import { writePointer } from "./pointers";
+import { dropPointer, listPointers, writePointer } from "./pointers";
 import { decodeOr, parseJson } from "./rex";
 import type { LoopRuntimeFlags } from "./runtime";
 
@@ -180,40 +179,25 @@ function launchArgv(run: Run, o: HostLaunch, cwd: string): string[] {
   ];
 }
 
-/** The host's failure as this verb's own: the slug and fix its block names, else its last words. */
-function refusalOf(host: string, r: HostRun): LoopBlock {
-  const exit = r.code === 2 || r.code === 3 ? r.code : 1;
-  const m = /^ERROR ([\s\S]*?)\nslug: ([a-z0-9-]+)\n((?:fix: .*\n)*)/m.exec(r.stderr);
-  // A flag its parser does not know is refused before anything runs there.
-  const unread = m === null ? /^ERROR Unknown flag '(--[a-z-]+)'/m.exec(r.stderr) : null;
-  if (unread !== null) return block("loop-host-unusable", `eris on ${host} is too old for this launch: it does not know ${unread[1]!}`, `Run 'eris update' on ${host}, then re-run.`, 3);
-  if (m === null) {
-    const said = (r.stderr.trim() || r.stdout.trim()).slice(-2000);
-    return block("loop-launch-failed", `the launch on ${host} failed (rc=${r.code})${said === "" ? "" : `: ${said}`}`, `Run 'eris doctor' on ${host}, fix what it names, then re-run.`, exit);
-  }
-  const fix = m[3]!.split("\n").flatMap((l) => (l.startsWith("fix: ") ? [l.slice("fix: ".length)] : [])).join("\n");
-  return { slug: m[2]!, what: `on ${host}: ${m[1]!}`, fix: fix === "" ? `Fix it on ${host}, then re-run.` : `On ${host}: ${fix}`, docs: `docs/ERRORS.md#${m[2]!}`, exit };
-}
-
 /** Launch the loop on the Rex host `o.label` and record where it runs. */
 export async function launchOnHost(run: Run, o: HostLaunch): Promise<Launched> {
   const host = await resolveHost(run, o.label);
   const cwd = await checkoutOn(run, host, o.cwd);
-  const unknown = "a loop may have started there and hold its claim";
-  const r = await runOnHost(run, host, launchArgv(run, o, cwd), LAUNCH_TIMEOUT_S, (why, look) =>
-    stop(block("loop-launch-failed", `${why}: ${unknown}`, `Look before you relaunch: '${look}', then 'eris loop status' on ${host.label}.`, 1)),
-  );
-  for (const line of r.stderr.split("\n")) if (line.startsWith("WARN ")) run.warn(`${host.label}: ${line.slice("WARN ".length)}`);
-  if (r.code !== 0) return stop(refusalOf(host.label, r));
+  const verb = { what: "this launch", argv: launchArgv(run, o, cwd), cwd: null, timeoutS: LAUNCH_TIMEOUT_S, unknown: "a loop may have started there and hold its claim" };
+  const r = await erisOnHost(run, host, verb);
+  if (!r.ok) return stop(r.failure);
   const reply = decodeOr(Reply, parseJson(r.stdout));
-  if (reply === null) return launchFailed(`the launch on ${host.label} printed no receipt this build can read, and ${unknown}`);
+  if (reply === null) return launchFailed(`the launch on ${host.label} printed no receipt this build can read, and ${verb.unknown}`);
   const { rex: there, ...rest } = reply;
   // The host names its server by its own socket; from here it is reached by the label.
   const rex: RexCoords | undefined = there === undefined ? undefined : { ...there, server: host.label };
+  const name = sessionName(reply.slug, reply.issue);
+  // An unforced launch is refused there while the loop's earlier session is at work, so that one has ended.
+  if (!o.force) for (const p of listPointers(run.home)) if (p.host === host.label && p.name === name) dropPointer(run.home, p.session_id);
   writePointer(run, {
     issue: reply.issue,
     loop: reply.slug,
-    name: sessionName(reply.slug, reply.issue),
+    name,
     runtime: reply.runtime,
     model: reply.model,
     session_id: reply.session,

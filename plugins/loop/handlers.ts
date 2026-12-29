@@ -7,6 +7,8 @@
  * anything was claimed or spawned; 3 a precondition (not signed in, the issue claimed by another
  * loop, the org's policy tree edited, a tpm loop with open PRs).
  *
+ * `status`, `open`, `resume` and `stop` ask route.ts first whether the ref names a loop on another host.
+ *
  * The handler parses with `loopRows(defaults)`, the rows the manifest composed for the same defaults,
  * so a flag a runtime declares is one the parser accepts. A build's `afterHandBack` runs once a
  * hand-back reached every target, and its failure only warns.
@@ -22,8 +24,8 @@ import { handBack } from "./hand-back";
 import { launchLoop, launchReceipt } from "./launch";
 import { normaliseIssue } from "./names";
 import { openLoop, openReceipt } from "./open";
-import { reapLoops } from "./reap";
 import { resumeLoop } from "./resume";
+import { missedHosts, reapHosts, remoteLoop, remoteOpen, remoteResume, remoteStatus, remoteStop } from "./route";
 import { loopStatus } from "./status";
 import { stopLoop } from "./stop";
 import { resolveTarget } from "./target";
@@ -90,7 +92,10 @@ async function runOpen(
   const a = readArgs(ROWS, path, args, ctx, { help: verb === "open" ? HELP.open : HELP.attach });
   if (a === null) return 0;
   const run = runOf(ctx, defaults, deps);
-  const r = await openLoop(run, a.pos[0]);
+  const app = a.flags["--app"]?.trim();
+  if (app === "") usage("--app must name a Rex app by its label ('rex client ls')");
+  const remote = await remoteLoop(run, a.pos[0], true);
+  const r = remote !== null ? await remoteOpen(run, remote, app) : await openLoop(run, a.pos[0], app);
   ctx.stdout.write(ctx.format === "json" ? `${JSON.stringify(r)}\n` : `${openReceipt(r, run.legacyPrefixes)}\n`);
   return 0;
 }
@@ -119,28 +124,37 @@ const printLines = (ctx: VerbContext, lines: ReadonlyArray<string>): void => voi
 async function runResume(ROWS: LoopRows, args: string[], ctx: VerbContext, defaults: LoopDefaults, deps: LoopDeps): Promise<number> {
   const a = readArgs(ROWS, "loop resume", args, ctx, { help: HELP.resume });
   if (a === null) return 0;
-  printLines(ctx, await resumeLoop(runOf(ctx, defaults, deps), { ref: a.pos[0], all: a.flags["--all"], prompt: a.flags["--prompt"], unclaimed: a.flags["--unclaimed"] }));
+  const run = runOf(ctx, defaults, deps);
+  const input = { ref: a.pos[0], all: a.flags["--all"], prompt: a.flags["--prompt"], unclaimed: a.flags["--unclaimed"] };
+  const remote = await remoteLoop(run, input.ref, false);
+  printLines(ctx, remote !== null ? await remoteResume(run, remote, input) : await resumeLoop(run, input));
   return 0;
 }
 
 async function runStop(ROWS: LoopRows, args: string[], ctx: VerbContext, defaults: LoopDefaults, deps: LoopDeps): Promise<number> {
   const a = readArgs(ROWS, "loop stop", args, ctx, { help: HELP.stop });
   if (a === null) return 0;
-  printLines(ctx, [await stopLoop(runOf(ctx, defaults, deps), a.pos[0], { force: a.flags["--force"] })]);
+  const run = runOf(ctx, defaults, deps);
+  const remote = await remoteLoop(run, a.pos[0], false);
+  printLines(ctx, [remote !== null ? await remoteStop(run, remote, a.flags["--force"]) : await stopLoop(run, a.pos[0], { force: a.flags["--force"] })]);
   return 0;
 }
 
 async function runStatus(ROWS: LoopRows, args: string[], ctx: VerbContext, defaults: LoopDefaults, deps: LoopDeps): Promise<number> {
   const a = readArgs(ROWS, "loop status", args, ctx, { help: HELP.status });
   if (a === null) return 0;
-  ctx.stdout.write(await loopStatus(runOf(ctx, defaults, deps), a.pos[0]));
+  const run = runOf(ctx, defaults, deps);
+  const remote = await remoteLoop(run, a.pos[0], true);
+  ctx.stdout.write(remote !== null ? await remoteStatus(run, remote) : await loopStatus(run, a.pos[0]));
   return 0;
 }
 
 async function runReap(ROWS: LoopRows, args: string[], ctx: VerbContext, defaults: LoopDefaults, deps: LoopDeps): Promise<number> {
   const a = readArgs(ROWS, "loop reap", args, ctx, { help: HELP.reap });
   if (a === null) return 0;
-  printLines(ctx, await reapLoops(runOf(ctx, defaults, deps), { dryRun: a.flags["--dry-run"], worktreesOnly: a.flags["--worktrees-only"], repos: a.flags["--repo"] }));
+  const r = await reapHosts(runOf(ctx, defaults, deps), a.flags["--host"], { dryRun: a.flags["--dry-run"], worktreesOnly: a.flags["--worktrees-only"], repos: a.flags["--repo"] });
+  printLines(ctx, r.lines);
+  if (r.missed.length > 0) missedHosts(r.missed);
   return 0;
 }
 

@@ -41,6 +41,8 @@ export interface Opened {
   readonly session: string;
   readonly name: string;
   readonly rex: RexCoords;
+  /** The Rex host the loop runs on, when it is not this machine. */
+  readonly host?: string;
 }
 
 /** Existing `raw` directory, else `fallback`. */
@@ -54,17 +56,17 @@ function existingDir(raw: string | undefined, fallback: string): string {
   }
 }
 
-/** `opened <ISSUE> → loop <slug> · <id> · <block_id>` for a loop session, else `opened <name|id> · <id> · <block_id>`. */
+/** `opened <ISSUE> → loop <slug> · <id> · <block_id>[ · on <host>]` for a loop session, else `opened <name|id> · <id> · <block_id>`. */
 export const openReceipt = (r: Opened, legacyPrefixes: ReadonlyArray<string>): string =>
-  `${sessionReceipt("opened", r.session, r.name, legacyPrefixes)} · ${r.rex.block_id}`;
+  `${sessionReceipt("opened", r.session, r.name, legacyPrefixes)} · ${r.rex.block_id}${r.host !== undefined ? ` · on ${r.host}` : ""}`;
 
-/** Focus the Rex block for `ref` and select its tab in the connected Rex app (attaching on demand when supported). */
-export async function openLoop(run: Run, ref: string | undefined): Promise<Opened> {
+/** Focus the Rex block for `ref` and select its tab in the connected Rex app, or the one labelled `app` (attaching on demand when supported). */
+export async function openLoop(run: Run, ref: string | undefined, app?: string): Promise<Opened> {
   const clean = ref?.trim() ?? "";
   if (clean === "") usage("open requires <session id|name|ISSUE>");
   const matches = await matchSessions(run, clean);
   const workbench = workbenchMatches(run, clean);
-  if (matches.length === 0 && workbench.length > 0) return openWorkbench(run, clean, workbench);
+  if (matches.length === 0 && workbench.length > 0) return openWorkbench(run, clean, workbench, app);
   if (matches.length === 0) notFound(run, clean);
   let target = matches[0]!;
   if (matches.length > 1) {
@@ -77,7 +79,7 @@ export async function openLoop(run: Run, ref: string | undefined): Promise<Opene
 
   if (target.kind === "runtime" && target.rt.attach !== undefined) {
     if (target.rex !== undefined && target.rex.state.kind === "live") {
-      await rexOpenInApp(run, target.rex.rec.rex);
+      await rexOpenInApp(run, target.rex.rec.rex, app);
       return { session: id, name, rex: target.rex.rec.rex };
     }
     if (target.rex === undefined || target.rex.state.kind === "closed" || target.rex.state.kind === "exited") {
@@ -118,19 +120,19 @@ export async function openLoop(run: Run, ref: string | undefined): Promise<Opene
           // old exited TUI block cleanup is best effort after the new window is live
         }
       }
-      await rexOpenInApp(run, coords);
+      await rexOpenInApp(run, coords, app);
       return { session: id, name, rex: coords };
     }
   }
 
   const coords = rexCoordsOf(target);
-  if (coords === undefined && workbench.length > 0) return openWorkbench(run, clean, workbench);
+  if (coords === undefined && workbench.length > 0) return openWorkbench(run, clean, workbench, app);
   if (coords === undefined) {
     usage(
       `session ${id} (${name}) is not running in Rex`,
       "Only loops launched in Rex (or runtimes with Rex attach) can be opened in Rex; use 'eris loop status <ref>' to inspect a headless session.",
     );
   }
-  await rexOpenInApp(run, coords);
+  await rexOpenInApp(run, coords, app);
   return { session: id, name, rex: coords };
 }

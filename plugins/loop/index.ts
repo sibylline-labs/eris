@@ -87,6 +87,7 @@ const v = <const N extends `--${string}`>(name: N, summary: string, valueName?: 
 const b = <const N extends `--${string}`>(name: N, summary: string) => ({ name, takesValue: false, summary }) as const;
 
 const REPORT_TO = v("--report-to", "An issue key the hand-back is also posted on", "KEY");
+const APP = v("--app", "The Rex app to show it in, by label ('rex client ls'); this machine's for a loop on another host, else the only one attached", "label");
 const UNCLAIMED = b("--unclaimed", "Run with no claim and no status write");
 
 const ROWS = {
@@ -114,8 +115,8 @@ const ROWS = {
     ],
     usage: "<loop> <ISSUE|YAK-ID> --cwd <abs> --model <m> [--host <local|rex-host>] [--runtime <name>] [--multiplexer <auto|rex|legacy>] [--rex-session <label>] [--report-to <KEY>] [--caller <name>] [--caller-session <id>] [--context <text>] [--stack-on <PR>] [--force] [--unclaimed]",
   },
-  "loop open": { summary: "Focus a Rex loop's block and select its window in the connected Rex app (or attach on demand)", json: true, pos: ["ref"], usage: "<ref>" },
-  "loop attach": { summary: "Alias for 'loop open': focus a Rex loop's block and select its window in Rex (or attach on demand)", json: true, pos: ["ref"], usage: "<ref>" },
+  "loop open": { summary: "Focus a Rex loop's block and select its window in the connected Rex app (or attach on demand)", json: true, pos: ["ref"], flags: [APP], usage: "<ref> [--app <label>]" },
+  "loop attach": { summary: "Alias for 'loop open': focus a Rex loop's block and select its window in Rex (or attach on demand)", json: true, pos: ["ref"], flags: [APP], usage: "<ref> [--app <label>]" },
   "loop close-ui": {
     summary: "Close detachable loop Rex TUI panes without stopping server sessions or touching PTY/TPM panes",
     json: true,
@@ -139,11 +140,12 @@ const ROWS = {
     summary: "Stop finished loop sessions, release their claims, remove clean finished worktrees",
     json: true,
     flags: [
+      v("--host", "The machine to reap: local (the default), a Rex host's label, or all (this machine, then every Rex host)", "local|rex-host|all"),
       b("--dry-run", "Print what would be done; change nothing"),
       b("--worktrees-only", "Remove finished worktrees; stop no session and release no claim"),
       { name: "--repo", takesValue: true, repeatable: true, valueName: "abs", summary: "A repo whose worktrees are reaped, repeated for each; the known clones by default" },
     ],
-    usage: "[--dry-run] [--worktrees-only] [--repo <abs>]...",
+    usage: "[--host <local|rex-host|all>] [--dry-run] [--worktrees-only] [--repo <abs>]...",
   },
   "loop stop": { summary: "Stop a loop session, release its claim, move an In Progress issue to Todo", json: true, pos: ["ref"], flags: [b("--force", "Stop a tpm loop even while its project has open PRs not labelled train-ready")], usage: "<ref> [--force]" },
   "loop hand-back": {
@@ -158,7 +160,7 @@ const ROWS = {
 const JSON_FIX = `  eris loop list                           {loops}
   eris loop resolve                        {issue, yak?}
   eris loop launch                         {issue, slug, session, runtime, model, claimId?, yak?, stackOn?, rex?, host?}
-  eris loop open|attach                    {session, name, rex}
+  eris loop open|attach                    {session, name, rex, host?}
   eris loop close-ui                       {lines}
   eris loop resume|stop|reap               {lines}
   eris loop hand-back                      {lines, failed}

@@ -171,5 +171,10 @@ export declare function rexSubmit(run: Run, coords: RexCoords, text: string): Pr
 export declare function rexClose(run: Run, coords: RexCoords, opts?: {
     readonly interrupt?: boolean;
 }): Promise<void>;
-/** Focus the block on the server, then ask the connected Rex app to show its session and window. */
-export declare function rexOpenInApp(run: Run, coords: RexCoords): Promise<void>;
+/**
+ * The label of the Rex app running on this machine, or null when there is not exactly one. An app has the
+ * same label on every server it is attached to, and here it is the one attached over the local socket.
+ */
+export declare function thisMachinesApp(run: Run): Promise<string | null>;
+/** Focus the block on the server, then ask a connected Rex app to show its session and window: the one labelled `app`, else the only one. */
+export declare function rexOpenInApp(run: Run, coords: RexCoords, app?: string): Promise<void>;

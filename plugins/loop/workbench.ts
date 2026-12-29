@@ -75,7 +75,7 @@ export interface WorkbenchOpened {
 }
 
 /** Open a Rex window at `ref`'s session's checkout and focus it. */
-export async function openWorkbench(run: Run, ref: string, matches: ReadonlyArray<WorkbenchSession>): Promise<WorkbenchOpened> {
+export async function openWorkbench(run: Run, ref: string, matches: ReadonlyArray<WorkbenchSession>, app?: string): Promise<WorkbenchOpened> {
   if (matches.length > 1) sessionAmbiguous(ref, matches.map((m) => m.session_id));
   const s = matches[0]!;
   const path = await checkoutOf(run, s);
@@ -92,6 +92,6 @@ export async function openWorkbench(run: Run, ref: string, matches: ReadonlyArra
     unset: rexUnsetNames(run.env, run.scrub, env),
     idempotencyKey: `eris-workbench:${s.session_id}`,
   });
-  await rexOpenInApp(run, coords);
+  await rexOpenInApp(run, coords, app);
   return { session: s.session_id, name: workbenchName(s), rex: coords };
 }

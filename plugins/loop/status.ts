@@ -8,7 +8,8 @@
  * supplied runtime's session is rendered by its runtime, handed the `claim:` and `also:` values.
  *
  * Invariants:
- *  - `status` with no ref lists every session and its cockpit (`rex`, `workbench` or `headless`); a
+ *  - `status` with no ref lists every session and its cockpit (`rex`, `workbench` or `headless`), and each
+ *    loop launched on another host without asking that host; a ref naming one is route.ts's; a
  *    ref prints a `cockpit:` line, and a ref naming only a registered Workbench session prints its
  *    record, the checkout the worker names and the claim the ledger holds for its issue;
  *  - several sessions matching one ref show the single working one, else the newest (`updatedAt`, then
@@ -29,6 +30,7 @@ import { claudeAgents, type ClaudeJob, listJobs, readJobState, sessionAmbiguous,
 import { type Run, runtimeEnv } from "./deps";
 import { usage } from "./failure";
 import { loopOf, oneLine } from "./names";
+import { listPointers } from "./pointers";
 import { listRexRecords, rexBlockState, rexLine, rexStateWord } from "./rex";
 import { isWorking, type LoopSession, matchSessions, notFound, rexCoordsOf, sessionIdOf, sessionNameOf, sessionStateOf } from "./sessions";
 import { checkoutOf, workbenchMatches, workbenchName, workbenchSessions } from "./workbench";
@@ -216,7 +218,7 @@ async function workbenchStatus(run: Run, matches: ReadonlyArray<WorkbenchSession
   return `${lines.join("\n")}\n`;
 }
 
-/** Every loop session this machine knows, one per line, each with its cockpit: Rex sessions, registered Workbench sessions and working headless sessions. */
+/** Every loop session this machine knows, one per line, each with its cockpit: Rex sessions, registered Workbench sessions, working headless sessions, and the loops it launched on other hosts. */
 async function loopOverview(run: Run): Promise<string> {
   const rexRecords = listRexRecords(run.home);
   const rexIds = new Set(rexRecords.map((r) => `${r.runtime}:${r.id}`));
@@ -235,7 +237,8 @@ async function loopOverview(run: Run): Promise<string> {
       runtimeHeadless.push(`${s.id} · ${s.name.trim() || "(unnamed)"} · ${s.state || "working"} · cockpit: headless`);
     }
   }
-  return [...rex, ...workbench, ...headless, ...runtimeHeadless].map((l) => `${l}\n`).join("");
+  const remote = listPointers(run.home).map((p) => `${p.session_id} · ${p.name} · not asked · cockpit: ${p.rex !== undefined ? "rex" : "headless"} · host: ${p.host}`);
+  return [...rex, ...workbench, ...headless, ...runtimeHeadless, ...remote].map((l) => `${l}\n`).join("");
 }
 
 /** The status text for the session `ref` names (ends with a newline); with no `ref`, every session and its cockpit. */

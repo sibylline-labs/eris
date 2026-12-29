@@ -8,7 +8,8 @@
  * supplied runtime's session is rendered by its runtime, handed the `claim:` and `also:` values.
  *
  * Invariants:
- *  - `status` with no ref lists every session and its cockpit (`rex`, `workbench` or `headless`); a
+ *  - `status` with no ref lists every session and its cockpit (`rex`, `workbench` or `headless`), and each
+ *    loop launched on another host without asking that host; a ref naming one is route.ts's; a
  *    ref prints a `cockpit:` line, and a ref naming only a registered Workbench session prints its
  *    record, the checkout the worker names and the claim the ledger holds for its issue;
  *  - several sessions matching one ref show the single working one, else the newest (`updatedAt`, then
