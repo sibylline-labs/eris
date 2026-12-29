@@ -185,6 +185,8 @@ export type HttpAnswer = {
 export declare function httpAnswer(ask: HttpAsk): Promise<HttpAnswer>;
 /** `text` as JSON, or undefined when it is not. */
 export declare function jsonOf(text: string): unknown;
+export * from "./checks-contract";
+export { type CheckFinding, type CheckResult, type CheckRunDeps, type NoteCheck, sendCheckRun, withCheckRun } from "./check-run";
 /** `env` without a capability its holder alone may spend: what a process that outlives or serves another session gets. */
 export declare function withoutCapabilities(env: Env): Record<string, string | undefined>;
 /** `env` without any eris, gateway, or opencode bearer/secret: what a program with credentials of its own (git, gh, opencode) runs with. */

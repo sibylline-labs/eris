@@ -2808,9 +2808,9 @@ Another machine connects to the bus with this machine's id, usually because one 
 restored from a backup of the other or cloned from its disk. The hub keeps one
 socket per machine id, so each daemon replaces the other's and both miss events.
 The daemon reports it after three replacements within a minute, then waits longer
-between reconnects, up to 30 s. `eris bus status` shows it with since when, the
-other bus verbs warn, and `bus.log` has one `bus.hub_contested` line. Not a failure
-block. Fix: on one of the two machines, the copy by preference, run
+between reconnects, up to 30 s. `eris bus status` shows it with since when,
+`eris doctor` fails `bus.machine-id`, the other bus verbs warn, and `bus.log` has one
+`bus.hub_contested` line. Not a failure block. Fix: on one of the two machines, the copy by preference, run
 `eris bus run --new-machine-id --detach`. See
 [Two machines, one id](BUS.md#two-machines-one-id).
 
@@ -3449,6 +3449,26 @@ than overwriting your settings. Fix or remove `~/.eris/advisor.json` and re-run 
 `eris advisor setup` or `eris advisor uninstall` could not safely read or update a harness configuration file
 (for example malformed JSON in `~/.claude.json`, `~/.config/opencode/opencode.json`, or `~/.cursor/mcp.json`).
 Nothing in the broken file was overwritten. Fix the file and re-run. Exit `1`.
+
+### checks-unknown-verb
+
+`eris checks` was given a command it does not have. Use `report` or `stats`.
+
+### checks-usage
+
+An argument of `eris checks report` or `eris checks stats` is missing or invalid; the message names it. Nothing was sent. Exit 2.
+
+### checks-unreachable
+
+`eris checks stats` got no answer from the gateway within 30 seconds, or a server error. Nothing is printed on stdout. Check your connection, then run it again. Exit 3.
+
+### checks-refused
+
+The gateway refused to show check runs. A 403 means the credential may upload runs but not read them, so sign in as a member with `eris login`. A 404 means the URL `eris login` wrote is not a gateway that serves `/v1/checks`. Exit 3.
+
+### checks-bad-response
+
+The answer was not a `checks/v1` summary (a proxy page, a different service, or a newer contract). Nothing in it is printed. Check the URL `eris login` wrote, and update eris. Exit 3.
 
 ### settings-unknown-verb
 

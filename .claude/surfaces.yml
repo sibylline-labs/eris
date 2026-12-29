@@ -44,6 +44,8 @@ surfaces:
       - plugins/loop/resume.ts
       - plugins/loop/reap.ts
       - src/cli/gateway.ts
+      - src/cli/check-run.ts
+      - plugins/checks/checks.ts
       - plugins/ask/gateway.ts
       - plugins/mandate/**
       - plugins/demeter/gateway.ts
@@ -64,6 +66,7 @@ surfaces:
       - scripts/vendor-gitleaks.ts
       - tests/yak-redact.test.ts
       - tests/tokens.test.ts
+      - tests/checks.test.ts
       - tests/outbound-scan.test.ts
       - tests/org.test.ts
       - tests/org-send-sites.test.ts
@@ -113,7 +116,7 @@ surfaces:
       the bearer GET-only: `eris gate ci` builds its one endpoint on a fetch
       that refuses any other method before the network), loop/deps.ts, loop/claims.ts, loop/target.ts, loop/launch.ts, loop/hand-back.ts, loop/stop.ts, loop/resume.ts and loop/reap.ts carry it to the /v1/linear and yak routes (deps.ts also keeps it out of every loop child's env), tokens.ts mints and prints a service token's secret once, discover.ts strips a remote url's
       credentials before keeping it; cli/gateway.ts pairs the login bearer with its host for ask, mandate,
-      demeter, org-skills and bus, which send it only there, plugins/mandate reads, sends and hands over
+      demeter, org-skills and bus, which send it only there, cli/check-run.ts sends a check run on that bearer or on `ERIS_CHECKS_TOKEN`, and checks/checks.ts reads the summary, plugins/mandate reads, sends and hands over
       mandate handles and claim tokens, demeter/opencode.ts passes an attach password in a child's
       environment, org-skills strips eris credentials from the git it runs, bus/verb-lease.ts mints and
       prints a lease once, bus/direct.ts sends it, and bus-contract's channel.ts refuses a credential in a

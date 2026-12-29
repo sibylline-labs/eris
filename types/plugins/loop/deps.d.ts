@@ -61,7 +61,7 @@ export declare function login(run: Run, cwd?: string): Promise<OrgBearer>;
 /** The gates endpoint on `login`'s bearer. */
 export declare function endpoint(run: Run, cwd?: string): Promise<GatesEndpoint>;
 /**
- * A loop child's env: the caller's, minus `CLAUDECODE`, `CLAUDE_CODE_*`, eris's bearer and each name in
+ * A loop child's env: the caller's, minus `CLAUDECODE`, `CLAUDE_CODE_*`, eris's bearers and each name in
  * `scrub` (an entry ending `*` drops every name it prefixes; `[]` for none).
  */
 export declare function childEnv(env: Readonly<Record<string, string | undefined>>, scrub: ReadonlyArray<string>): Record<string, string>;

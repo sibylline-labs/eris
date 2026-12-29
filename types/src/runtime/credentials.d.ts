@@ -234,3 +234,9 @@ export declare function resolveOrgBearer(opts: {
     slug: OrgSlug | "yak-config-permissive" | "yak-config-malformed" | "eris-login-required" | "yak-url-unresolved" | "login-url-refused";
     fix: string;
 }>;
+/**
+ * The bearer a check run is reported with (src/cli/check-run.ts): `ERIS_CHECKS_TOKEN` when set, an
+ * upload-only service token for CI, else `resolveOrgBearer`'s. The checks token takes the
+ * `ERIS_YAKS_TOKEN` path, so it too is refused without a named URL, over cleartext, or for another org.
+ */
+export declare function resolveChecksBearer(opts: Parameters<typeof resolveOrgBearer>[0]): ReturnType<typeof resolveOrgBearer>;

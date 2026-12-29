@@ -16,6 +16,7 @@ MCP at [mcp.sibylline.group/mcp](https://mcp.sibylline.group/mcp).
 |---|---|
 | [`eris yak`](docs/YAK.md), `eris login\|logout\|whoami\|org\|tokens\|slack\|events` | File an observation about the tooling itself, sign in, and manage org members, Linear/GitHub connections, webhooks, billing, tokens, Slack ask links, and archived events |
 | [`eris doctor`](docs/DOCTOR.md) | Local checkup over Claude usage, quota burn, prompts and agent setup (no account or Linear required), plus signed-in org/repo checks |
+| [`eris checks`](docs/CHECKS.md) | See which checks run, what they catch and what gets fixed, and report your own check's verdict |
 | [`eris settings`](docs/SETTINGS.md) | Read and change your own notification channels (push, Slack, email) |
 | [`eris advisor`](docs/ADVISOR.md) | Cross-harness, zero-account advisor model consultation (CLI, stdio MCP server, and one-command setup for Claude Code, OpenCode, Cursor, Codex) |
 | [`eris socrates`](docs/SOCRATES.md) | Read the team's living docs and Canon, score and submit decisions for review, resolve review Epics, and [export them as review criteria](docs/SOCRATES-REVIEW.md) |

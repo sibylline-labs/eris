@@ -357,6 +357,11 @@ export function jsonOf(text: string): unknown {
   }
 }
 
+// --- check runs ----------------------------------------------------------------------------------
+
+export * from "./checks-contract";
+export { type CheckFinding, type CheckResult, type CheckRunDeps, type NoteCheck, sendCheckRun, withCheckRun } from "./check-run";
+
 // --- this program --------------------------------------------------------------------------------
 
 /** What `env` holds that can spend or approve something: a mandate handle, a policy approval, a bus lease. */

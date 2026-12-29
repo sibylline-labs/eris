@@ -104,11 +104,11 @@ export async function endpoint(run: Run, cwd = run.cwd): Promise<GatesEndpoint> 
   return unwrap(gatesEndpoint(bearer.url, bearer.token, { fetch: run.fetch }));
 }
 
-/** eris's own bearer, which no loop child inherits. */
-const SCRUBBED_ENV = new Set(["ERIS_YAKS_TOKEN"]);
+/** eris's own bearers, which no loop child inherits. */
+const SCRUBBED_ENV = new Set(["ERIS_YAKS_TOKEN", "ERIS_CHECKS_TOKEN"]);
 
 /**
- * A loop child's env: the caller's, minus `CLAUDECODE`, `CLAUDE_CODE_*`, eris's bearer and each name in
+ * A loop child's env: the caller's, minus `CLAUDECODE`, `CLAUDE_CODE_*`, eris's bearers and each name in
  * `scrub` (an entry ending `*` drops every name it prefixes; `[]` for none).
  */
 export function childEnv(env: Readonly<Record<string, string | undefined>>, scrub: ReadonlyArray<string>): Record<string, string> {
