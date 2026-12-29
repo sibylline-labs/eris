@@ -1070,10 +1070,10 @@ org. `eris whoami` shows which org is selected and why.
 ### org-selector-invalid
 
 The org this directory acts as cannot be determined, so nothing was sent.
-Either `ERIS_ORG`, or `repo.org` in an `eris.yaml`, is not an org id (26
-uppercase Crockford base32 characters, the id `eris whoami` prints), or an
-`eris.yaml` between this directory and the checkout root cannot be read or
-parsed, or a `.git` on that walk cannot be inspected (so whether the checkout
+Either `ERIS_ORG`, or `repo.org` in an `eris.config.ts` or `eris.yaml`, is not an org id (26
+uppercase Crockford base32 characters, the id `eris whoami` prints), or a
+manifest between this directory and the checkout root cannot be read or
+parsed, or one directory holds both files, or a `.git` on that walk cannot be inspected (so whether the checkout
 root was reached is unknown). A broken manifest might be the one that selects an
 org, so it is never skipped. Fix: correct the id or the manifest, make the named
 `.git` readable, or remove the selector.
@@ -2068,7 +2068,7 @@ passkey mandate for the door with `--mandate <handle>`. Exit 3.
 grant that is not exactly `doctrine:<posture>`, has no `--doctrine` file, or names a posture that is
 not the active one or does not set the gate `off` (the block names the doctrine's sha256 it judged
 and, when the active posture does turn the gate off, the exact flags it accepts); or a `repo` grant
-that is not exactly `repo:no-eris-yaml` on `define-future` in a git repo with no root `eris.yaml`.
+that is not exactly `repo:no-eris-yaml` on `define-future` in a git repo with no root manifest.
 Run the gate, or skip it on a human grant (`--authorized '<name> asked: <request>'`). Nothing was
 sent. Exit 3.
 
@@ -2116,7 +2116,7 @@ non-empty list of evidence kinds (`text`, `log`, `test-run`, `e2e`, `screenshot`
 
 `eris gate check --burden` could not say which surfaces the change crosses: the directory is not in a
 git checkout, `--base` names no commit or shares no history with HEAD, git could not list the
-changes, the checkout has no root `eris.yaml`, the root opts nothing into discovery
+changes, the checkout has no root manifest, the root opts nothing into discovery
 (`discover.language` + `discover.paths`) or its discover block cannot be read, or the estate has leaf
 `eris.yaml` files under the root (this build resolves surfaces from the root's claims only, so a
 leaf's narrower claim could own a changed path). Exit 3.
@@ -2124,7 +2124,7 @@ leaf's narrower claim could own a changed path). Exit 3.
 ### gate-frontend-unresolved
 
 `eris gate check` could not say whether the change touches a frontend root, which decides whether the
-floor's `e2e` row needs a browser run: the root `eris.yaml` cannot be read or is not YAML,
+floor's `e2e` row needs a browser run: the root manifest cannot be read or is not YAML,
 `repo.frontend_roots` is not a list of repo-relative directories, git could not list the changes, or
 roots are listed and the base (`--base`, the PR's base under `gate ci`, else `origin/main`) names no
 commit sharing history with HEAD. Fetch the base branch, or fix the list. Exit 3.
@@ -2174,7 +2174,7 @@ Exit 3.
 ### gate-monotone-wider
 
 `eris gate ci`'s monotone leg found that the `.claude/surfaces.yml` diff, a surface vocabulary, a
-registered review skill or a ratchet file the root `eris.yaml` declares widens the surface bar on at
+registered review skill or a ratchet file the root manifest declares widens the surface bar on at
 least one dimension; the `@monotone` rows name
 each. The issue's latest `surface-widen` receipt is missing, does not pass, carries no human
 `--authorized` grant (a `doctrine:` grant never approves a widening), or its artifact lacks one of the
@@ -2192,7 +2192,7 @@ changes or read a file at the merge-base. Check out the PR with `fetch-depth: 0`
 ### gate-ratchet-invalid
 
 `eris gate ci`'s monotone leg could not read a ratchet as declared, so it fails closed rather than read
-it as unchanged: the root `eris.yaml` on one side is not YAML or is a symlink; its `ratchets:` is not a
+it as unchanged: the root manifest on one side is not YAML or is a symlink; its `ratchets:` is not a
 list of unique repo-relative file paths (no absolute path, `.` or `..` segment); a declared file is not
 JSON or is a symlink; or a file declared on both sides exists on neither. The failure names the file
 and the side (`merge-base` or `working tree`). Fix the file, or list only existing files under
@@ -2995,10 +2995,11 @@ finishes; it then reports the open round as `pending`.
 
 ### gates-init-eris-yaml-invalid
 
-`eris gates init` found an `eris.yaml` it cannot add `repo.org` to without
-rewriting it: the file is not valid YAML, its top level is not a mapping, or its
-`repo` key is not a mapping. Exit status 3, nothing written. Fix: repair
-`eris.yaml` (or move it aside so a minimal one is created), then run again.
+`eris gates init` found a manifest (`eris.config.ts` or `eris.yaml`) it cannot add `repo.org` to without
+rewriting it: the file does not parse, its top level is not a mapping, its
+`repo` key is not a mapping, both files exist, or it is an `eris.config.ts` that names no
+`repo.org` (eris does not edit TypeScript). Exit status 3, nothing written. Fix: repair the
+file, or add the `repo.org` line the message prints, then run again.
 
 ### gates-init-not-a-repo
 

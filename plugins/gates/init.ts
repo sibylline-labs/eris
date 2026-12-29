@@ -21,6 +21,7 @@ import { ErisError, HeraCli, fn } from "@sibylline-labs/hera/cli";
 import { replaceKeepingMode } from "./replace";
 import { HeraSchema } from "@sibylline-labs/hera/schema";
 import { findWorker, heraCtx, loginCredential, nodeRunner, remoteSlug, repoRoot, runGit, sanitizeDisplay, selfArgv, type Runner, type RunResult, type VerbContext, withoutBearers } from "../../src/cli/gateway";
+import { configValue, ERIS_CONFIG_TS, ERIS_YAML, readErisConfig, TWO_MANIFESTS } from "../../src/cli/plugin";
 import { readVerbArgs } from "./verbs";
 import { GATES_CHECK, GATES_WORKFLOW, RULESET_BODY, SURFACES_STARTER } from "./init-templates";
 
@@ -122,7 +123,7 @@ function orgId(raw: string): string | null {
 
 const readIfPresent = (abs: string): string | null => (existsSync(abs) ? readFileSync(abs, "utf8") : null);
 
-type Manifest = { readonly doc: Document; readonly org: unknown } | { readonly invalid: string };
+type Manifest = { readonly doc: Document | null; readonly org: unknown } | { readonly invalid: string };
 
 /** An existing eris.yaml as a document (comments kept), or why it cannot take the one key. */
 function readManifest(text: string): Manifest {
@@ -130,6 +131,14 @@ function readManifest(text: string): Manifest {
   if (doc.errors.length > 0) return { invalid: `it is not valid YAML (${doc.errors[0]?.message.split("\n")[0] ?? "parse error"})` };
   if (doc.contents !== null && !isMap(doc.contents)) return { invalid: "its top level is not a mapping" };
   return { doc, org: doc.getIn(["repo", "org"]) };
+}
+
+/** An existing eris.config.ts: the org it names, and no document, since eris never edits it. */
+function readConfig(text: string): Manifest {
+  const read = readErisConfig(text);
+  if (!read.ok) return { invalid: `line ${read.line}: ${read.error}` };
+  const { repo } = configValue(read.node) as { repo?: unknown };
+  return { doc: null, org: typeof repo === "object" && repo !== null && "org" in repo ? repo.org : undefined };
 }
 
 /** `doc` with `repo.org` set, serialised without folding long lines; null when `repo` is not a mapping. */
@@ -198,11 +207,15 @@ const gatesInit = fn("Gates.init")(function* (a: typeof Args.Type, ctx: VerbCont
     return yield* refuse("gates-init-not-a-repo", `${sanitizeDisplay(cwd)} is not inside a git checkout`, "Run 'eris gates init' from inside the repo to scaffold.");
   }
 
-  const yamlPath = join(root, "eris.yaml");
-  const yamlText = readIfPresent(yamlPath);
-  const manifest = yamlText === null ? null : readManifest(yamlText);
+  const configText = readIfPresent(join(root, ERIS_CONFIG_TS));
+  const yamlText = readIfPresent(join(root, ERIS_YAML));
+  if (configText !== null && yamlText !== null) {
+    return yield* refuse("gates-init-eris-yaml-invalid", TWO_MANIFESTS, "Delete the one this repo no longer uses, then run 'eris gates init' again.");
+  }
+  const named = configText !== null ? ERIS_CONFIG_TS : ERIS_YAML;
+  const manifest = configText !== null ? readConfig(configText) : yamlText === null ? null : readManifest(yamlText);
   if (manifest !== null && "invalid" in manifest) {
-    return yield* refuse("gates-init-eris-yaml-invalid", `eris.yaml cannot take repo.org: ${manifest.invalid}`, "Fix eris.yaml (or move it aside), then run 'eris gates init' again.");
+    return yield* refuse("gates-init-eris-yaml-invalid", `${named} cannot take repo.org: ${manifest.invalid}`, `Fix ${named} (or move it aside), then run 'eris gates init' again.`);
   }
   const have = manifest?.org;
 
@@ -218,14 +231,17 @@ const gatesInit = fn("Gates.init")(function* (a: typeof Args.Type, ctx: VerbCont
   if (have !== undefined && have !== null && String(have) !== org) {
     return yield* refuse(
       "gates-init-org-conflict",
-      `eris.yaml already names repo.org ${sanitizeDisplay(String(have))}, not ${org}`,
-      "Run without --org (or with the org eris.yaml names); to change the repo's org, edit repo.org in eris.yaml yourself.",
+      `${named} already names repo.org ${sanitizeDisplay(String(have))}, not ${org}`,
+      `Run without --org (or with the org ${named} names); to change the repo's org, edit repo.org in ${named} yourself.`,
     );
   }
 
   let yamlStep: Step;
   if (manifest === null) yamlStep = { rel: "eris.yaml", state: "write", text: new Document({ repo: { org } }).toString() };
-  else if (have === org) yamlStep = { rel: "eris.yaml", state: "unchanged", text: "" };
+  else if (have === org) yamlStep = { rel: named, state: "unchanged", text: "" };
+  else if (manifest.doc === null) {
+    return yield* refuse("gates-init-eris-yaml-invalid", `${named} names no repo.org, and eris does not edit TypeScript`, `Add repo: { org: "${org}" } to ${named}, then run 'eris gates init' again.`);
+  }
   else {
     const edited = withOrg(manifest.doc, org);
     if (edited === null) {

@@ -42,6 +42,7 @@
 import { promises as fs, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
+import { ERIS_CONFIG_TS, MANIFEST_FILES, type ManifestFileName, manifestSyntax, parseManifestText, TWO_MANIFESTS } from "./eris-config";
 import { probeGitCheckoutRoot } from "./git-checkout";
 
 /** `{ value }` on success, `{ reason, slug }` on failure: `"reason" in outcome` tells them apart. */
@@ -291,7 +292,7 @@ export function resolveYaksBearer(
 
 // --- Org selection -------------------------------------------------------------
 
-/** Which org a directory acts as, and why: `ERIS_ORG`, `repo.org` in an `eris.yaml`, or the default. */
+/** Which org a directory acts as, and why: `ERIS_ORG`, `repo.org` in a manifest (`path` names it, an `eris.config.ts` included), or the default. */
 export type OrgSelection =
   | { readonly org: string; readonly source: "env" }
   | { readonly org: string; readonly source: "eris.yaml"; readonly path: string }
@@ -376,7 +377,7 @@ function manifestOrg(value: unknown): { kind: "absent" } | { kind: "org"; org: s
 
 /**
  * The org this directory acts as: `ERIS_ORG` when set, else `repo.org` in the
- * nearest `eris.yaml` at or above `cwd` that names one, stopping at the
+ * nearest manifest (`eris.config.ts` or `eris.yaml`) at or above `cwd` that names one, stopping at the
  * enclosing checkout's root (a `.git` entry), the home directory (its own
  * manifest and everything above it are never read) and a hard depth bound, else
  * the default org. A manifest inside a `node_modules` tree is a dependency's, never
@@ -407,11 +408,11 @@ export function resolveOrgSelectionSync(env: Record<string, string | undefined>,
   let dir = cwd;
   for (let i = 0; i < ORG_WALK_MAX_DEPTH; i++) {
     if (home !== "" && dir === resolve(home)) break;
-    const path = join(dir, "eris.yaml");
-    let raw: string | undefined;
-    if (!dir.split(sep).includes("node_modules")) {
+    const manifests: { name: ManifestFileName; path: string; raw: string }[] = [];
+    for (const name of dir.split(sep).includes("node_modules") ? [] : MANIFEST_FILES) {
+      const path = join(dir, name);
       try {
-        raw = readFileSync(path, "utf8");
+        manifests.push({ name, path, raw: readFileSync(path, "utf8") });
       } catch (err) {
         const code = (err as NodeJS.ErrnoException).code;
         if (code !== "ENOENT" && code !== "ENOTDIR") {
@@ -419,12 +420,17 @@ export function resolveOrgSelectionSync(env: Record<string, string | undefined>,
         }
       }
     }
-    if (raw !== undefined) {
+    const [manifest, second] = manifests;
+    if (second !== undefined) {
+      return { reason: `in ${dir}, ${TWO_MANIFESTS}: the org they select is unknown`, slug: "org-selector-invalid", fix: `delete ${second.path} once ${ERIS_CONFIG_TS} holds its settings, then run the command again` };
+    }
+    if (manifest !== undefined) {
+      const { name, path, raw } = manifest;
       let parsed: unknown;
       try {
-        parsed = Bun.YAML.parse(raw);
+        parsed = parseManifestText(name, raw);
       } catch {
-        return { reason: `${path} is not YAML, so the org it may select is unknown`, slug: "org-selector-invalid", fix: `fix ${path}, then run the command again` };
+        return { reason: `${path} is ${manifestSyntax(name)}, so the org it may select is unknown`, slug: "org-selector-invalid", fix: `fix ${path}, then run the command again` };
       }
       const found = manifestOrg(parsed);
       if (found.kind === "org") return { value: { org: found.org, source: "eris.yaml", path } };

@@ -21,6 +21,7 @@ To connect a coding agent directly to the hosted tools and skills over MCP, poin
 | [YAK.md](YAK.md) | `eris yak …`, `eris login`, `eris logout`, `eris whoami`, `eris tokens`, `eris org members\|connect-linear\|github\|connect-github\|disconnect-github\|billing\|webhooks\|delete`, `eris slack link\|unlink`, `eris events list\|parked` | Land durable, deduplicated observations with a Yaks endpoint, and manage sign-in, org connections, webhooks, tokens, Slack ask links, and archived events |
 | [SOCRATES.md](SOCRATES.md) | `eris socrates consult\|classify\|submit\|status\|resolve\|discover\|evidence\|policy\|export-review\|enrol\|settings` | Read living docs and Canon, score and submit decision candidates, manage enrolled Linear projects and settings, and resolve review Epics |
 | [SOCRATES-REVIEW.md](SOCRATES-REVIEW.md) | `eris socrates export-review` | Compile Canon and Load-Bearing Decisions into deterministic PR review criteria (`REVIEW.md` or Linear Review Criteria) |
+| [CONFIG.md](CONFIG.md) | `eris.config.ts` | The repo's typed manifest: what it holds, and what eris refuses to read |
 | [DOCTOR.md](DOCTOR.md) | `eris doctor` | Offline checkup over local Claude usage, quota burn, agent setup, and any signed-in org or `eris.yaml` repo |
 | [CHECKS.md](CHECKS.md) | `eris checks report\|stats` | Report a check's verdict, and see runs, failures, top findings and catches |
 | [SETTINGS.md](SETTINGS.md) | `eris settings notifications` | Read and change which channels (push, Slack, email) notify you |
