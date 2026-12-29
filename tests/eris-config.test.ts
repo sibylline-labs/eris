@@ -10,6 +10,8 @@ import { join } from "node:path";
 import { nearestErisYaml } from "../src/cli/plugin";
 import { frontendTouch } from "../plugins/gate/frontend";
 import { liveGit } from "../plugins/gate/git";
+import { judgeMonotone } from "../plugins/gate/monotone";
+import { discoverPathsSurfaces } from "../plugins/gate/surfaces";
 import { resolveOrgSelection } from "../src/runtime/credentials";
 import { configValue, readErisConfig } from "../src/runtime/eris-config";
 
@@ -111,9 +113,9 @@ describe("either manifest file", () => {
     expect(await resolveOrgSelection({}, dir)).toMatchObject({ slug: "org-selector-invalid" });
   });
 
-  it("carries the frontend roots across a move from eris.yaml", async () => {
-    /** When a gate reads one side's file name only, moving the manifest drops the frontend roots it declared, and the change that moves it owes no browser run: observed over a move, from the working tree and at a commit. */
-    const dir = repo("gates", { "eris.yaml": `service: svc\nrepo: { frontend_roots: [web] }\n`, "web/a.tsx": "", "src/a.ts": "" });
+  it("carries the gates' own settings across a move from eris.yaml", async () => {
+    /** When a gate reads one side's file name only, moving the manifest drops the frontend roots and discover claims it declared, and the change that moves it is judged on nothing: observed at both readers over a move, and over a leaf manifest of either name. */
+    const dir = repo("gates", { "eris.yaml": `service: svc\nrepo: { frontend_roots: [web] }\ndiscover: { language: typescript, paths: [src] }\n`, "web/a.tsx": "", "src/a.ts": "" });
     const base = git(dir, "rev-parse", "HEAD");
     rmSync(join(dir, "eris.yaml"));
     writeFileSync(join(dir, "eris.config.ts"), CONFIG);
@@ -125,6 +127,30 @@ describe("either manifest file", () => {
     const g = liveGit(process.env);
     for (const at of [undefined, head]) {
       expect(await frontendTouch(g, dir, base, at)).toEqual({ roots: ["web"], paths: ["web/a.tsx"] });
+      expect((await discoverPathsSurfaces(g, dir, base, at)).surfaces).toEqual(["svc"]);
     }
+    mkdirSync(join(dir, "apps"));
+    writeFileSync(join(dir, "apps/eris.config.ts"), CONFIG);
+    expect(discoverPathsSurfaces(g, dir, base)).rejects.toMatchObject({ failure: { slug: "gate-burden-unresolved" } });
+  });
+
+  it("reads a ratchet moved to eris.config.ts as unchanged, and one dropped on the way as wider", async () => {
+    /** When the monotone reader knows eris.yaml alone, moving a repo to eris.config.ts either blocks on every ratchet or, once the base has moved too, frees them all: observed at the verdict of a move that carries the list and of one that does not. */
+    const yaml = "service: svc\nratchets: [baseline.json]\n";
+    const dir = repo("ratchet", { "eris.yaml": yaml, "baseline.json": '{"n": 3}\n' });
+    const base = git(dir, "rev-parse", "HEAD");
+    const rows: string[] = [];
+    const judge = () => judgeMonotone({ cwd: dir, base, registry: ".claude/surfaces.yml", g: liveGit(process.env), out: (l) => rows.push(l), err: () => {} });
+    rmSync(join(dir, "eris.yaml"));
+    writeFileSync(join(dir, "eris.config.ts"), 'export default { service: "svc", ratchets: ["baseline.json"] };\n');
+    await judge();
+    expect(rows.filter((r) => r.includes("\twider\t"))).toEqual([]);
+    writeFileSync(join(dir, "baseline.json"), '{"n": 4}\n');
+    await expect(judge()).rejects.toMatchObject({ failure: { slug: "gate-monotone-wider" } });
+    writeFileSync(join(dir, "baseline.json"), '{"n": 3}\n');
+    writeFileSync(join(dir, "eris.config.ts"), 'export default { service: "svc" };\n');
+    await expect(judge()).rejects.toMatchObject({ failure: { slug: "gate-monotone-wider" } });
+    writeFileSync(join(dir, "eris.yaml"), yaml);
+    await expect(judge()).rejects.toMatchObject({ failure: { slug: "gate-ratchet-invalid" } });
   });
 });

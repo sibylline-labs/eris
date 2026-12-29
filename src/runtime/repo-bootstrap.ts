@@ -14,6 +14,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import * as Effect from "effect/Effect";
 import { fn } from "@sibylline-labs/hera/cli";
+import { MANIFEST_FILES, parseManifestText } from "./eris-config";
 
 const LINT_CONFIG = /^(\.oxlintrc\.jsonc?|oxlint\.config\.[cm]?[jt]s|eslint\.config\.[cm]?[jt]s|\.eslintrc(\.(json|ya?ml|[cm]?js))?|biome\.jsonc?|\.?ruff\.toml|\.golangci\.(ya?ml|toml|json)|\.?clippy\.toml)$/;
 
@@ -43,9 +44,11 @@ function hasLintConfig(root: string): boolean {
 }
 
 function declaresRatchet(root: string): boolean {
+  const name = MANIFEST_FILES.find((file) => isFile(join(root, file)));
+  if (name === undefined) return false;
   let doc: unknown;
   try {
-    doc = Bun.YAML.parse(read(join(root, "eris.yaml")));
+    doc = parseManifestText(name, read(join(root, name)));
   } catch {
     return false;
   }
@@ -62,7 +65,7 @@ export const missingBootstrap = fn("Repo.missingBootstrap")(function* (root: str
       ["an ast-grep config (sgconfig.yml)", any("sgconfig.yml", "sgconfig.yaml")],
       ["a lint config (such as .oxlintrc.json)", hasLintConfig(root)],
       ["a surface registry (.claude/surfaces.yml)", any(".claude/surfaces.yml")],
-      ["a ratchet (ratchets: in eris.yaml)", declaresRatchet(root)],
+      ["a ratchet (ratchets in eris.config.ts or eris.yaml)", declaresRatchet(root)],
     ];
     return parts.filter(([, present]) => !present).map(([name]) => name);
   });
