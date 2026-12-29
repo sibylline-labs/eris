@@ -727,7 +727,8 @@ JSON file the root `eris.yaml` lists under `ratchets:` at the
 merge-base of `--base` and `HEAD` against the working tree, untracked files included. It prints
 one `<surface|vocabulary|review-skill|ratchet>\t<subject>\t<field>\t<tighter|wider>\t<detail>` row per
 changed dimension (unchanged ones print nothing; a `monotone:` summary goes to stderr) and exits 3
-(`gate-monotone-wider`) when any row is `wider`.
+(`gate-monotone-wider`) when any row is `wider`. Each verdict is recorded as a check run
+([CHECKS.md](CHECKS.md)), which never changes the exit code.
 
 | Dimension | Tighter | Wider |
 |---|---|---|

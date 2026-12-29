@@ -30,7 +30,7 @@ loop session. A loop session is named `eris-loop-<slug>-<issue>`.
 The built-in runtime is Claude Code: on Rex it runs interactively (`claude --session-id <uuid>`) in
 its own kept-open window; in legacy headless mode it runs as a `claude --bg` background job under
 `~/.claude/jobs/<id>/state.json`. Every child runs under a deadline, with the caller's env less its
-Claude Code session markers (`CLAUDECODE`, `CLAUDE_CODE_*`) and eris's bearer (`ERIS_YAKS_TOKEN`).
+Claude Code session markers (`CLAUDECODE`, `CLAUDE_CODE_*`) and eris's bearers (`ERIS_YAKS_TOKEN`, `ERIS_CHECKS_TOKEN`).
 A build can add other runtimes and older names beside these ([Distribution seams](#distribution-seams));
 this build adds none.
 

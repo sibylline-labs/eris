@@ -59,7 +59,7 @@ export declare function runtimeEnv(run: Run, cwd?: string, extra?: Readonly<Reco
 /** The gates endpoint on the `eris login` bearer of the org `cwd` acts as; no login stops with `eris-login-required`. */
 export declare function endpoint(run: Run, cwd?: string): Promise<GatesEndpoint>;
 /**
- * A loop child's env: the caller's, minus `CLAUDECODE`, `CLAUDE_CODE_*`, eris's bearer and each name in
+ * A loop child's env: the caller's, minus `CLAUDECODE`, `CLAUDE_CODE_*`, eris's bearers and each name in
  * `scrub` (an entry ending `*` drops every name it prefixes; `[]` for none).
  */
 export declare function childEnv(env: Readonly<Record<string, string | undefined>>, scrub: ReadonlyArray<string>): Record<string, string>;
