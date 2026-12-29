@@ -238,7 +238,10 @@ export interface SessionTable<C> {
     } | "full";
     /** Forget whatever session `conn` owns; a no-op for a connection that owns none. */
     detach(conn: C): void;
-    /** The first pid in `ancestry` with a session under exactly `key`, as its ref, or `null`. */
+    /** The first pid in `ancestry` with a session under exactly `key`, as its ref. For a non-null
+     *  `key` with no ancestry hit (a harness that detaches its shell from the attached process), the
+     *  one session attached under `key`; `null` when none or several hold it. A keyless lookup is
+     *  ancestry-only. */
     resolve(ancestry: readonly number[], key: string | null): SessionRef | null;
     /** The subject patterns `ref`'s session holds; none for a ref with no session. */
     patternsOf(ref: SessionRef): SubjectPattern[];
