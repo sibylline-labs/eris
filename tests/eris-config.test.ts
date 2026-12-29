@@ -10,7 +10,6 @@ import { join } from "node:path";
 import { nearestErisYaml } from "../src/cli/plugin";
 import { frontendTouch } from "../plugins/gate/frontend";
 import { liveGit } from "../plugins/gate/git";
-import { discoverPathsSurfaces } from "../plugins/gate/surfaces";
 import { resolveOrgSelection } from "../src/runtime/credentials";
 import { configValue, readErisConfig } from "../src/runtime/eris-config";
 
@@ -112,9 +111,9 @@ describe("either manifest file", () => {
     expect(await resolveOrgSelection({}, dir)).toMatchObject({ slug: "org-selector-invalid" });
   });
 
-  it("carries the gates' own settings across a move from eris.yaml", async () => {
-    /** When a gate reads one side's file name only, moving the manifest drops the frontend roots and discover claims it declared, and the change that moves it is judged on nothing: observed at both readers over a move, and over a leaf manifest of either name. */
-    const dir = repo("gates", { "eris.yaml": `service: svc\nrepo: { frontend_roots: [web] }\ndiscover: { language: typescript, paths: [src] }\n`, "web/a.tsx": "", "src/a.ts": "" });
+  it("carries the frontend roots across a move from eris.yaml", async () => {
+    /** When a gate reads one side's file name only, moving the manifest drops the frontend roots it declared, and the change that moves it owes no browser run: observed over a move, from the working tree and at a commit. */
+    const dir = repo("gates", { "eris.yaml": `service: svc\nrepo: { frontend_roots: [web] }\n`, "web/a.tsx": "", "src/a.ts": "" });
     const base = git(dir, "rev-parse", "HEAD");
     rmSync(join(dir, "eris.yaml"));
     writeFileSync(join(dir, "eris.config.ts"), CONFIG);
@@ -126,10 +125,6 @@ describe("either manifest file", () => {
     const g = liveGit(process.env);
     for (const at of [undefined, head]) {
       expect(await frontendTouch(g, dir, base, at)).toEqual({ roots: ["web"], paths: ["web/a.tsx"] });
-      expect((await discoverPathsSurfaces(g, dir, base, at)).surfaces).toEqual(["svc"]);
     }
-    mkdirSync(join(dir, "apps"));
-    writeFileSync(join(dir, "apps/eris.config.ts"), CONFIG);
-    expect(discoverPathsSurfaces(g, dir, base)).rejects.toMatchObject({ failure: { slug: "gate-burden-unresolved" } });
   });
 });

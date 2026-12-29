@@ -10,7 +10,7 @@
  * drop or shadow a merge-base claim; an identical-path tie yields every tied service); a path no
  * claim covers crosses nothing.
  *
- * This build reads the claims of the checkout's root manifest only (refusing symlinks and
+ * This build reads the claims of the checkout's root `eris.yaml` only (refusing symlinks and
  * gitlinks). An estate with leaf manifests under the root on either side is refused
  * (`gate-burden-unresolved`) rather than resolved from the root alone: a leaf's narrower claim would
  * own its paths, so the root's answer could name the wrong surface. An estate that opts no manifest
@@ -25,5 +25,5 @@ export interface Crossed {
     /** Every surface the estate claims, crossed or not (a rubric name outside it is likely a typo). */
     readonly known: ReadonlyArray<string>;
 }
-/** The surfaces the change since `base` crosses (against explicit 40-hex `headSha` when given, else working tree), by the root manifest's `discover.paths`. */
+/** The surfaces the change since `base` crosses (against explicit 40-hex `headSha` when given, else working tree), by the root `eris.yaml`'s `discover.paths`. */
 export declare function discoverPathsSurfaces(g: Git, cwd: string, base: string, headSha?: string): Promise<Crossed>;

@@ -59,8 +59,6 @@ export interface ErisConfig {
             readonly gates?: Readonly<Record<string, CiGate>>;
         };
     };
-    /** Repo-relative JSON baselines that may only shrink (docs/GATE.md#ratchets). */
-    readonly ratchets?: readonly string[];
     readonly socrates?: {
         readonly policy?: Readonly<Record<string, unknown>>;
     };
