@@ -73,13 +73,14 @@ export function checkSource(env: Env): CheckSource {
  * detached, so its own variables fill what git cannot say. Any other detached checkout is named by its
  * commit: a shared name would pair one commit's failure with another's pass.
  */
-async function readCheckout(env: Env, cwd: string, runner: Runner): Promise<{ readonly repo?: string | undefined; readonly ref?: string | undefined; readonly sha?: string | undefined }> {
-  const git = async (...args: string[]): Promise<string | undefined> => {
-    const r = await runner.run(["git", "-C", cwd, ...args], { timeoutMs: GIT_TIMEOUT_MS, env: withoutBearers(env) });
+const readCheckout = fn("Checks.checkout")(function* (env: Env, cwd: string, runner: Runner) {
+  const git = fn("Checks.git")(function* (...args: string[]) {
+    const r = yield* Effect.promise(() => runner.run(["git", "-C", cwd, ...args], { timeoutMs: GIT_TIMEOUT_MS, env: withoutBearers(env) }));
     const out = r.kind === "ok" ? r.stdout.toString("utf8").trim() : "";
     return out === "" ? undefined : out;
-  };
-  const [origin, branch, sha] = await Promise.all([git("remote", "get-url", "origin"), git("symbolic-ref", "--short", "-q", "HEAD"), git("rev-parse", "-q", "--verify", "HEAD")]);
+  });
+  const reads = [git("remote", "get-url", "origin"), git("symbolic-ref", "--short", "-q", "HEAD"), git("rev-parse", "-q", "--verify", "HEAD")] as const;
+  const [origin, branch, sha] = yield* Effect.all(reads, { concurrency: reads.length });
   const hosted = set(env, "GITHUB_ACTIONS") === "true";
   const slug = origin === undefined ? undefined : (remoteSlug(origin) ?? undefined);
   return {
@@ -87,7 +88,7 @@ async function readCheckout(env: Env, cwd: string, runner: Runner): Promise<{ re
     ref: branch ?? (hosted ? (set(env, "GITHUB_HEAD_REF") ?? set(env, "GITHUB_REF_NAME")) : undefined) ?? sha,
     sha,
   };
-}
+});
 
 /** `findings` as the contract takes them: usable slugs, largest first, cut to its maxima; the total still counts the rest. */
 function countsOf(findings: readonly CheckFinding[]): Pick<CheckRunSubmission, "finding_counts" | "total_findings"> {
@@ -117,7 +118,7 @@ const upload = fn("Checks.upload")(function* (ctx: VerbContext, result: CheckRes
   const bearer = yield* Effect.promise(() => resolveChecksBearer({ home: deps.home ?? ctx.env.HOME ?? homedir(), env: ctx.env, cwd }));
   if ("reason" in bearer) return bearer.slug === "eris-login-required" ? LOGGED_OUT : notRecorded(bearer.reason);
 
-  const at = yield* Effect.promise(() => readCheckout(ctx.env, cwd, deps.runner ?? nodeRunner));
+  const at = yield* readCheckout(ctx.env, cwd, deps.runner ?? nodeRunner);
   if (at.repo === undefined) return notRecorded("this directory has no 'origin' remote that names an owner/name repository");
   if (at.ref === undefined) return notRecorded("this checkout has no commit yet");
   const run = decodeResult(CheckRunSubmission, {
