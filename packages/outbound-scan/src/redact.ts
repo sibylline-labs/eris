@@ -107,8 +107,8 @@
  * quantifiers either side of a fixed-literal alternation, not a lookahead —
  * so a worst-case backtrack is O(60) per candidate `\b` position, never
  * exponential in input length. See the "pathological input" tests for the
- * exercised worst cases. No pattern carries a lookbehind either: the bun this
- * repo pins cannot compile one to native code, so the whole pattern would run
+ * exercised worst cases. No pattern carries a lookbehind either: bun 1.3
+ * cannot compile one to native code, so the whole pattern would run there
  * in the regex interpreter, about ten times slower on every input
  * (`rules/regex-no-lookbehind.yml`).
  *
@@ -566,7 +566,7 @@ const JWT_SEGMENT_RE = new RegExp(`(?:[A-Za-z0-9_-]|${MARKER}|[${MARKS}])+`, "g"
 // «redacted:…»` is not), and it is `AUTH_HEADER_RE`'s declined shape exactly:
 // colon directly after the name, then `AUTH_DECLINED`.
 // The replace callback checks it, sticky, at the matched name: a lookbehind
-// in `ASSIGNMENT_RE` would keep the pinned bun from compiling the pattern to
+// in `ASSIGNMENT_RE` would keep bun 1.3 from compiling the pattern to
 // native code, about ten times slower on every input (`regex-no-lookbehind`).
 const AUTH_DECLINED_RE = new RegExp(`authorization:\\s*${AUTH_DECLINED}`, "iy");
 const AUTHORIZATION = "authorization";

@@ -9,7 +9,7 @@
   },
   "type": "module",
   "engines": {
-    "bun": ">=1.4.4"
+    "bun": ">=1.5.0"
   },
   "bin": {
     "eris": "bin/eris.ts"
@@ -89,7 +89,7 @@
   "publishConfig": {
     "access": "public"
   },
-  "packageManager": "bun@1.4.4",
+  "packageManager": "bun@1.5.0",
   "workspaces": [
     "packages/*"
   ],
@@ -108,7 +108,7 @@
   "devDependencies": {
     "@types/node": "26.6.5",
     "ajv": "8.20.0",
-    "bun-types": "1.4.4",
+    "bun-types": "1.5.0",
     "typescript": "^6.0.3"
   }
 }

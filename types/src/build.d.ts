@@ -2,7 +2,8 @@
  * build.ts — compile an eris distribution into one executable with `Bun.build`:
  * this repository's (scripts/build.ts), or another repository's that depends on
  * this package and calls `build` from `eris/sdk` (docs/dev/PLUGINS.md#distributions).
- * It builds for the host unless given a `target`.
+ * It builds for the host unless given a `target`. The host's binary is compiled
+ * ahead of time to machine code (`AOT`); a build for any other target is bytecode.
  *
  * What the binary carries:
  *

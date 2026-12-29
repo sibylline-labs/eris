@@ -2,7 +2,8 @@
  * build.ts — compile an eris distribution into one executable with `Bun.build`:
  * this repository's (scripts/build.ts), or another repository's that depends on
  * this package and calls `build` from `eris/sdk` (docs/dev/PLUGINS.md#distributions).
- * It builds for the host unless given a `target`.
+ * It builds for the host unless given a `target`. The host's binary is compiled
+ * ahead of time to machine code (`AOT`); a build for any other target is bytecode.
  *
  * What the binary carries:
  *
@@ -78,6 +79,9 @@ const DEV_DOC = /^docs\/dev\//;
 
 /** Parses TS/TSX, so a comment is dropped and a string or regex literal that looks like one is kept. */
 const TRANSPILERS = { ts: new Bun.Transpiler({ loader: "ts" }), tsx: new Bun.Transpiler({ loader: "tsx" }) };
+
+/** How the program is compiled: machine code when true. Set it false to go back to bytecode, on every target. */
+const AOT = true;
 
 const TAG = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
@@ -250,17 +254,19 @@ export async function build(opts: BuildOptions): Promise<BuildResult> {
   const buildId = opts.tag ? `${opts.tag}-${hash}` : hash;
 
   const platform = opts.target !== undefined ? opts.target.replace(/^bun-/, "") : `${process.platform}-${process.arch}`;
+  // Bun compiles machine code for its host only, so a build for another platform is bytecode.
+  const aot = AOT && platform === `${process.platform}-${process.arch}`;
   const outfile = resolve(root, opts.outfile ?? join("dist", `eris-${platform}`));
   const result = await Bun.build({
     entrypoints: [entry],
-    // Bytecode: the binary starts from precompiled bytecode rather than parsing its whole bundle
-    // on every launch (`--version` measured 80–90 ms → 10 ms). Bytecode needs ESM output for
-    // the entry's top-level await. No minify: a completion helper reads function names off the
-    // stack.
-    bytecode: true,
+    // Both modes exist to spare a launch from parsing the whole bundle. Bytecode needs ESM output for
+    // the entry's top-level await; ahead-of-time output ignores `format`. No minify: a completion
+    // helper reads function names off the stack.
+    bytecode: !aot,
     format: "esm",
     compile: {
       outfile,
+      aot,
       ...(opts.target !== undefined ? { target: opts.target } : {}),
       autoloadDotenv: false,
       autoloadBunfig: false,
