@@ -738,7 +738,7 @@ export declare const decodeTpmAuditReport: (input: unknown) => Result.Result<{
         readonly kind: "repo" | "project" | "initiative";
         readonly ref: string;
     };
-    readonly exit: 0 | 1 | 2;
+    readonly exit: 0 | 2 | 1;
     readonly findings: readonly {
         readonly bucket: "tpm-apply" | "operator-harmonize" | "operator-decision";
         readonly fix: string;

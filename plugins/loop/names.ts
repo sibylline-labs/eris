@@ -11,11 +11,11 @@
  *    loop started under an older name is still found by its issue; nothing is ever named with one.
  */
 
-import { readFileSync, realpathSync, statSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve, sep } from "node:path";
 import * as Schema from "effect/Schema";
 import { BusSessionId } from "eris/bus-contract";
-import { shownWord } from "../../src/cli/plugin";
+import { MANIFEST_FILES, parseManifestText, shownWord } from "../../src/cli/plugin";
 import { usage } from "./failure";
 
 /** The loop that manages a project's issues and lands their pull requests; it is idle between wakes. */
@@ -143,14 +143,16 @@ export function mainCheckout(repo: string): string {
 }
 
 /**
- * The directory a loop session starts in: `repo.session_root` in `<repo>/eris.yaml`, else `repo`.
+ * The directory a loop session starts in: `repo.session_root` in `<repo>`'s manifest, else `repo`.
  * A relative value resolves against the repo's main checkout (so `..` names one dir from a worktree
  * too), `~/` against `home`. The root must exist, must be the main checkout or an ancestor of it, and
  * must sit below `home` (never `home` or above it): a repo's manifest cannot move a session out of its
  * own tree.
  */
 export function sessionRoot(repo: string, home: string): string {
-  const manifest = join(repo, "eris.yaml");
+  const name = MANIFEST_FILES.find((file) => existsSync(join(repo, file)));
+  if (name === undefined) return repo;
+  const manifest = join(repo, name);
   let raw: string;
   try {
     raw = readFileSync(manifest, "utf8");
@@ -159,7 +161,7 @@ export function sessionRoot(repo: string, home: string): string {
   }
   let parsed: unknown;
   try {
-    parsed = Bun.YAML.parse(raw);
+    parsed = parseManifestText(name, raw);
   } catch (e) {
     return usage(`${manifest} cannot be parsed to read repo.session_root: ${(e as Error).message}`, `Fix ${manifest}, then re-run.`);
   }

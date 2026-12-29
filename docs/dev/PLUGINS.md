@@ -117,7 +117,7 @@ export const runWidgets: VerbHandler = async (args, ctx) => {
   handle. A handler imports it from src/cli/gateway.ts.
 - Fan work out through **`runPool(items, concurrency, worker)`**, with the concurrency from
   **`resolveConcurrency(readEnv(env, "ERIS_BATCH_CONCURRENCY"))`**: bounded, never one promise per item.
-- Read the repo's own `eris.yaml` with **`nearestErisYaml(startDir)`**: the
+- Read the repo's own manifest (`eris.config.ts` or `eris.yaml`, [CONFIG.md](../CONFIG.md)) with **`nearestErisYaml(startDir)`**: the
   nearest one at or above `startDir`, stopping at the git checkout's root, as
   `{ok: true, path, value}` (parsed, never merged), `{ok: false, path, error}`
   when the nearest one cannot be read or is not YAML (the walk does not go past

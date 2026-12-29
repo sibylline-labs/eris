@@ -1070,10 +1070,10 @@ org. `eris whoami` shows which org is selected and why.
 ### org-selector-invalid
 
 The org this directory acts as cannot be determined, so nothing was sent.
-Either `ERIS_ORG`, or `repo.org` in an `eris.yaml`, is not an org id (26
-uppercase Crockford base32 characters, the id `eris whoami` prints), or an
-`eris.yaml` between this directory and the checkout root cannot be read or
-parsed, or a `.git` on that walk cannot be inspected (so whether the checkout
+Either `ERIS_ORG`, or `repo.org` in an `eris.config.ts` or `eris.yaml`, is not an org id (26
+uppercase Crockford base32 characters, the id `eris whoami` prints), or a
+manifest between this directory and the checkout root cannot be read or
+parsed, or one directory holds both files, or a `.git` on that walk cannot be inspected (so whether the checkout
 root was reached is unknown). A broken manifest might be the one that selects an
 org, so it is never skipped. Fix: correct the id or the manifest, make the named
 `.git` readable, or remove the selector.
@@ -2124,7 +2124,7 @@ leaf's narrower claim could own a changed path). Exit 3.
 ### gate-frontend-unresolved
 
 `eris gate check` could not say whether the change touches a frontend root, which decides whether the
-floor's `e2e` row needs a browser run: the root `eris.yaml` cannot be read or is not YAML,
+floor's `e2e` row needs a browser run: the root manifest cannot be read or parsed,
 `repo.frontend_roots` is not a list of repo-relative directories, git could not list the changes, or
 roots are listed and the base (`--base`, the PR's base under `gate ci`, else `origin/main`) names no
 commit sharing history with HEAD. Fetch the base branch, or fix the list. Exit 3.
@@ -2995,10 +2995,11 @@ finishes; it then reports the open round as `pending`.
 
 ### gates-init-eris-yaml-invalid
 
-`eris gates init` found an `eris.yaml` it cannot add `repo.org` to without
-rewriting it: the file is not valid YAML, its top level is not a mapping, or its
-`repo` key is not a mapping. Exit status 3, nothing written. Fix: repair
-`eris.yaml` (or move it aside so a minimal one is created), then run again.
+`eris gates init` found a manifest (`eris.config.ts` or `eris.yaml`) it cannot add `repo.org` to without
+rewriting it: the file does not parse, its top level is not a mapping, its
+`repo` key is not a mapping, both files exist, or it is an `eris.config.ts` that names no
+`repo.org` (eris does not edit TypeScript). Exit status 3, nothing written. Fix: repair the
+file, or add the `repo.org` line the message prints, then run again.
 
 ### gates-init-not-a-repo
 

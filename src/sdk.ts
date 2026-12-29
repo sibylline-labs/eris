@@ -56,6 +56,8 @@
  *     `eris login` layers, the handle readers and the session resolver `eris mandate` runs on, so a
  *     distribution verb that spends or mints a mandate keeps no client of its own
  *     (docs/dev/PLUGINS.md#the-mandate-client);
+ *   - `readErisConfig`, the static reader of `eris.config.ts`, with `MANIFEST_FILES` and
+ *     `parseManifestText` for either manifest file (docs/CONFIG.md);
  *   - `withCheckRun`, which reports the verdict a distribution's own check notes to the checks service
  *     (docs/CHECKS.md), loaded on its first call;
  *   - `build()`, which compiles a distribution (src/build.ts), loaded on its
@@ -106,11 +108,13 @@ export type {
   ChangeDoor,
   ChangeImpact,
   ChangeImpactRequest,
+  DstObligation,
   GateActorRequest,
   GateDefaults,
   GateReviews,
   GateRows,
   GateSubcommand,
+  ObligationsRequest,
   PolicyResolution,
   PulledTree,
   PulledTreeRequest,

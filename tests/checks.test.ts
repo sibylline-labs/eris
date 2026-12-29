@@ -205,6 +205,25 @@ describe("a run that cannot be recorded", () => {
     expect(withCheckRun(ctx, async (note) => { note(failing); throw boom; }, { cwd: dir })).rejects.toBe(boom);
   });
 
+  it("sends one run per check a verb notes, and one notice when none is recorded", async () => {
+    /** When a verb that runs two checks reports only the last, the other never shows in the stats; when each prints its own notice, a signed-out run repeats itself: observed at the requests and at stderr. */
+    checkout();
+    const { ctx, out } = context({ ERIS_YAKS_TOKEN: LOGIN });
+    const both = async (note: (r: { tool: string; verdict: "pass" | "fail"; findings: { slug: string; count: number }[] }) => void) => {
+      note({ tool: "lint", verdict: "fail", findings: [] });
+      note({ tool: "lint", verdict: "pass", findings: [] });
+      note({ tool: "lint.overrides", verdict: "fail", findings: [{ slug: "override-x", count: 2 }] });
+      return 0;
+    };
+    expect(await withCheckRun(ctx, both, { cwd: dir })).toBe(0);
+    const sent = requests.map((r) => r.body as { tool: string; verdict: string; finding_counts: unknown }).sort((a, b) => a.tool.localeCompare(b.tool));
+    expect(sent).toMatchObject([{ tool: "lint", verdict: "pass" }, { tool: "lint.overrides", verdict: "fail", finding_counts: { "override-x": 2 } }]);
+    expect(out.stderr).toBe("");
+    answer = () => new Response(null, { status: 503 });
+    await withCheckRun(ctx, both, { cwd: dir });
+    expect(out.stderr.match(/^WARN /gm)).toHaveLength(1);
+  });
+
   it("is not a run at all when the body reached no verdict", async () => {
     /** When help or a usage error is sent as a run, stats count checks that never ran. */
     checkout();

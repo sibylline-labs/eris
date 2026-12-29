@@ -366,7 +366,7 @@ After the gate rows, in this order:
   notes) and cross-repo checks outside the artifact's repo verify artifact hash integrity only
   (`--unlock` always requires a head-bound committed `git` artifact).
 - A change under a frontend root needs a browser run for its `e2e` row. The roots are
-  `repo.frontend_roots` (a list of repo-relative directories) in the checkout's root `eris.yaml`,
+  `repo.frontend_roots` (a list of repo-relative directories) in the checkout's root manifest (`eris.config.ts` or `eris.yaml`),
   read from both the target head (working tree when `--head-sha` is omitted, or the committed
   `--head-sha` tree when supplied, rejecting symlinks/gitlinks) and the merge-base, so a change cannot
   drop its own. When the class owes `e2e` and a changed path since the base (`--base`, the PR's base
@@ -806,6 +806,10 @@ stdout, in order:
 - `@issue\t<KEY|->\t<ref|title|none>`: the issue key from the head ref (`<you>/abc-123-...`) first,
   then the title (`ABC-123: ...`).
 - each leg's rows, then `@ci\t<leg>\t<pass|fail|skipped>`.
+- `@obligation\t<id>\t<kind>\t<service>\t<subject>\t<min seeds>`, last, in a build that reads them
+  (`GateDefaults.obligations`): one property the checkout's declarations require a deterministic-simulation
+  suite to prove. `<id>` is the `pragma-dst-obligation@1` id a run attests to. The rows state what is owed;
+  the check does not judge whether it was attested. It fails when they cannot be read.
 
 A PR with an issue key runs three legs, each to the end, and the check fails with the first failing
 leg's failure:

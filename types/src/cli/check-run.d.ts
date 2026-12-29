@@ -1,15 +1,17 @@
 /**
  * check-run.ts — reports a check's verdict to `POST /v1/checks/runs` (docs/CHECKS.md).
  *
- * A check's body calls `note` once it has a verdict; `withCheckRun` times the body and sends the run
- * when it ends. A body that never calls `note` (help, a usage error, a failed precondition) reached no
+ * A check's body calls `note` once it has a verdict, once per check when it runs several; `withCheckRun`
+ * times the body and sends the runs together when it ends. A body that never calls `note` (help, a usage error, a failed precondition) reached no
  * verdict and sends nothing.
  *
  * Invariants:
  *  - Reporting never changes a check: `withCheckRun` answers the body's own status, or throws what the
  *    body threw, and `sendCheckRun` never throws.
  *  - One attempt, and at most `CHECK_UPLOAD_TIMEOUT_MS` for the whole exchange.
- *  - A run that was not recorded is one WARN on stderr, and none under `ERIS_QUIET_NOTICES=1`.
+ *  - A run that was not recorded is one WARN on stderr, however many runs met the same reason, and none
+ *    under `ERIS_QUIET_NOTICES=1`.
+ *  - One run per check name: a second note for the same `tool` replaces the first.
  *  - The bearer is `resolveChecksBearer`'s, sent to the URL paired with it and never past a redirect.
  */
 import { type Runner } from "../runtime/process";
@@ -42,6 +44,6 @@ type Env = VerbContext["env"];
 export declare function checkSource(env: Env): CheckSource;
 /** Send one run, and WARN when it was not recorded. Never throws. */
 export declare function sendCheckRun(ctx: VerbContext, result: CheckResult, durationMs: number, deps?: CheckRunDeps): Promise<void>;
-/** Run a check and report the verdict it notes. Answers the body's status, or throws what the body threw. */
+/** Run a check and report each verdict it notes. Answers the body's status, or throws what the body threw. */
 export declare function withCheckRun(ctx: VerbContext, body: (note: NoteCheck) => Promise<number>, deps?: CheckRunDeps): Promise<number>;
 export {};
