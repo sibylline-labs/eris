@@ -22,6 +22,7 @@ import type { ContractFailure } from "../../packages/gates-contract/src/index";
 import type { MandateClaimInput, MandateClaimOutcome, MandateRequestInput, MandateRequestOpened } from "../../plugins/mandate/service";
 import type { MandateRequestContext, MandateScope } from "../../plugins/mandate/wire";
 import type { Runner, RunResult } from "../runtime/process";
+import type { CheckFinding, CheckResult, CheckRunDeps, NoteCheck } from "./check-run";
 import { type ArgSinks, type OrgSelection, type ReadOptions, type Row, type VerbContext } from "./plugin";
 export * from "./plugin";
 export { claimActiveText, clearWorkbenchSessions, findWorker, heldLoopClaim, matchWorkbenchSessions, openWorkbenchSession, pruneWorkbenchSessions, readWorkbenchSessions, removeWorkbenchSession, rexBlockAlive, SESSION_IDLE_MS, sessionsDir, touchWorkbenchSession, WORKER_BIN, workerCheckout, type Exec, type HeldLoopClaim, type WorkbenchSession, } from "../runtime/workbench-sessions";
@@ -172,6 +173,12 @@ export type HttpAnswer = {
 export declare function httpAnswer(ask: HttpAsk): Promise<HttpAnswer>;
 /** `text` as JSON, or undefined when it is not. */
 export declare function jsonOf(text: string): unknown;
+export * from "./checks-contract";
+export type { CheckFinding, CheckResult, CheckRunDeps, NoteCheck };
+/** Run a check and report the verdict it notes to the checks service (src/cli/check-run.ts, loaded on the first call). */
+export declare function withCheckRun(ctx: VerbContext, body: (note: NoteCheck) => Promise<number>, deps?: CheckRunDeps): Promise<number>;
+/** Report one verdict; a run that is not recorded is a WARN, never a failure. */
+export declare function sendCheckRun(ctx: VerbContext, result: CheckResult, durationMs: number, deps?: CheckRunDeps): Promise<void>;
 /** `env` without a capability its holder alone may spend: what a process that outlives or serves another session gets. */
 export declare function withoutCapabilities(env: Env): Record<string, string | undefined>;
 /** `env` without any eris, gateway, or opencode bearer/secret: what a program with credentials of its own (git, gh, opencode) runs with. */

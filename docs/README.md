@@ -22,6 +22,7 @@ To connect a coding agent directly to the hosted tools and skills over MCP, poin
 | [SOCRATES.md](SOCRATES.md) | `eris socrates consult\|classify\|submit\|status\|resolve\|discover\|evidence\|policy\|export-review\|enrol\|settings` | Read living docs and Canon, score and submit decision candidates, manage enrolled Linear projects and settings, and resolve review Epics |
 | [SOCRATES-REVIEW.md](SOCRATES-REVIEW.md) | `eris socrates export-review` | Compile Canon and Load-Bearing Decisions into deterministic PR review criteria (`REVIEW.md` or Linear Review Criteria) |
 | [DOCTOR.md](DOCTOR.md) | `eris doctor` | Offline checkup over local Claude usage, quota burn, agent setup, and any signed-in org or `eris.yaml` repo |
+| [CHECKS.md](CHECKS.md) | `eris checks report\|stats` | Report a check's verdict, and see runs, failures, top findings and catches |
 | [SETTINGS.md](SETTINGS.md) | `eris settings notifications` | Read and change which channels (push, Slack, email) notify you |
 | [ADVISOR.md](ADVISOR.md) | `eris advisor ask\|mcp\|status\|set\|on\|off\|setup\|uninstall` | Cross-harness, zero-Eris-auth advisor model consultation (CLI + stdio MCP server + harness setup) |
 | [DOCTRINE.md](DOCTRINE.md) | `eris doctrine check\|schema\|gates\|effect\|set\|pull\|push\|settings\|history\|path` | Validate doctrine postures, inspect JSON Schema and effective gate maps, diff policy effects, and sync hosted org policy bundles |

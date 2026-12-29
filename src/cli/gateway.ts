@@ -27,6 +27,7 @@ import { bearerUrlRefusal } from "../runtime/credentials";
 import { identity, isCompiled } from "../runtime/home";
 import type { Runner, RunResult } from "../runtime/process";
 import { usageLine } from "./args";
+import type { CheckFinding, CheckResult, CheckRunDeps, NoteCheck } from "./check-run";
 import { type ArgSinks, groupArgs, type OrgSelection, readArgs, readEnv, type ReadOptions, RESOLVER_OWN_HEADING_SLUGS, resolveOrgBearer, type Row, tokenOrg, type VerbContext } from "./plugin";
 
 export * from "./plugin";
@@ -333,6 +334,21 @@ export function jsonOf(text: string): unknown {
   } catch {
     return undefined;
   }
+}
+
+// --- check runs ----------------------------------------------------------------------------------
+
+export * from "./checks-contract";
+export type { CheckFinding, CheckResult, CheckRunDeps, NoteCheck };
+
+/** Run a check and report the verdict it notes to the checks service (src/cli/check-run.ts, loaded on the first call). */
+export async function withCheckRun(ctx: VerbContext, body: (note: NoteCheck) => Promise<number>, deps: CheckRunDeps = {}): Promise<number> {
+  return (await import("./check-run")).withCheckRun(ctx, body, deps);
+}
+
+/** Report one verdict; a run that is not recorded is a WARN, never a failure. */
+export async function sendCheckRun(ctx: VerbContext, result: CheckResult, durationMs: number, deps: CheckRunDeps = {}): Promise<void> {
+  return (await import("./check-run")).sendCheckRun(ctx, result, durationMs, deps);
 }
 
 // --- this program --------------------------------------------------------------------------------

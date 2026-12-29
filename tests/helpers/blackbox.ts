@@ -153,6 +153,8 @@ const STRIP_ENV = [
   // A developer's own Yaks credentials: a sandboxed `eris yak` must never file a real report.
   "ERIS_YAKS_URL",
   "ERIS_YAKS_TOKEN",
+  "ERIS_CHECKS_TOKEN",
+  "ERIS_QUIET_NOTICES",
   // The bus directory: a test's daemon lives under its own HOME, never the machine's.
   "ERIS_BUS_DIR",
   "ERIS_BUS_DIRECT",

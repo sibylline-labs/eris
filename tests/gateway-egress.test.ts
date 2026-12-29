@@ -59,6 +59,7 @@ describe("a redirected call", () => {
     [["org", "members"]],
     [["yak", "status"]],
     [["socrates", "status"]],
+    [["checks", "stats"]],
     [["socrates", "settings", "teams", "proj_1"]],
     [["socrates", "resolve", "ABC-1"]],
     [["login", "--url", "<gateway>"]],

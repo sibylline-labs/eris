@@ -314,7 +314,7 @@ const ENV_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const shQuote = (v: string): string => `'${v.replaceAll("'", `'\\''`)}'`;
 
 /** Always scrubbed from a Rex terminal even if inherited from the Rex server's own env. */
-const ALWAYS_UNSET = ["CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_HOST_SESSION_ID", "ERIS_YAKS_TOKEN"];
+const ALWAYS_UNSET = ["CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_HOST_SESSION_ID", "ERIS_YAKS_TOKEN", "ERIS_CHECKS_TOKEN"];
 
 /** Every name the env file must `unset` so the Rex server's own env cannot leak into the loop child. */
 export function rexUnsetNames(

@@ -575,3 +575,17 @@ export async function resolveOrgBearer(opts: {
   }
   return { value: { ...bearer.value, org: view.value.org, isDefault: view.value.isDefault, selection: selection.value } };
 }
+
+/**
+ * The bearer a check run is reported with (src/cli/check-run.ts): `ERIS_CHECKS_TOKEN` when set, an
+ * upload-only service token for CI, else `resolveOrgBearer`'s. The checks token takes the
+ * `ERIS_YAKS_TOKEN` path, so it too is refused without a named URL, over cleartext, or for another org.
+ */
+export async function resolveChecksBearer(opts: Parameters<typeof resolveOrgBearer>[0]): ReturnType<typeof resolveOrgBearer> {
+  const token = opts.env.ERIS_CHECKS_TOKEN;
+  if (token === undefined || token === "") return resolveOrgBearer(opts);
+  const found = await resolveOrgBearer({ ...opts, env: { ...opts.env, ERIS_YAKS_TOKEN: token } });
+  if (!("reason" in found)) return found;
+  const named = (text: string): string => text.replaceAll("ERIS_YAKS_TOKEN", "ERIS_CHECKS_TOKEN");
+  return { ...found, reason: named(found.reason), fix: named(found.fix) };
+}

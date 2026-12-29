@@ -3434,6 +3434,26 @@ than overwriting your settings. Fix or remove `~/.eris/advisor.json` and re-run 
 (for example malformed JSON in `~/.claude.json`, `~/.config/opencode/opencode.json`, or `~/.cursor/mcp.json`).
 Nothing in the broken file was overwritten. Fix the file and re-run. Exit `1`.
 
+### checks-unknown-verb
+
+`eris checks` was given a command it does not have. Use `report` or `stats`.
+
+### checks-usage
+
+An argument of `eris checks report` or `eris checks stats` is missing or invalid; the message names it. Nothing was sent. Exit 2.
+
+### checks-unreachable
+
+`eris checks stats` got no answer from the gateway within 30 seconds, or a server error. Nothing is printed on stdout. Check your connection, then run it again. Exit 3.
+
+### checks-refused
+
+The gateway refused to show check runs. A 403 means the credential may upload runs but not read them, so sign in as a member with `eris login`. A 404 means the URL `eris login` wrote is not a gateway that serves `/v1/checks`. Exit 3.
+
+### checks-bad-response
+
+The answer was not a `checks/v1` summary (a proxy page, a different service, or a newer contract). Nothing in it is printed. Check the URL `eris login` wrote, and update eris. Exit 3.
+
 ### settings-unknown-verb
 
 `eris settings` was given a command it does not have. The `fix:` line lists the commands; today that is `notifications`.

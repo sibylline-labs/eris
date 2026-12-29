@@ -56,6 +56,8 @@
  *     `eris login` layers, the handle readers and the session resolver `eris mandate` runs on, so a
  *     distribution verb that spends or mints a mandate keeps no client of its own
  *     (docs/dev/PLUGINS.md#the-mandate-client);
+ *   - `withCheckRun`, which reports the verdict a distribution's own check notes to the checks service
+ *     (docs/CHECKS.md), loaded on its first call;
  *   - `build()`, which compiles a distribution (src/build.ts), loaded on its
  *     first call so a plugin manifest importing this module stays light on the
  *     completion path.
@@ -64,6 +66,7 @@
  */
 
 import type { BuildOptions, BuildResult } from "./build";
+import type { CheckRunDeps, NoteCheck } from "./cli/check-run";
 import type { VerbContext, VerbHandler } from "./cli/plugin";
 import type { DoctrineDefaultsSource } from "../plugins/doctrine";
 import type { PullDeps } from "../plugins/doctrine/pull";
@@ -167,6 +170,7 @@ export type { SkillFinding, SkillKind, SkillKindRead } from "./runtime/skills-li
 export { lintSkills, readSkillKind, SKILL_KINDS } from "./runtime/skills-lint";
 export type { ErisFailureInput } from "../ts/lib/eris-fail";
 export type { BuildOptions, BuildResult, BuildStub } from "./build";
+export type { CheckFinding, CheckResult, CheckRunDeps, NoteCheck } from "./cli/check-run";
 
 /** Compile a distribution into one executable (src/build.ts). */
 export async function build(opts: BuildOptions): Promise<BuildResult> {
@@ -245,3 +249,7 @@ export async function readGateLadder(file: string): Promise<DoorLadder | null> {
   return (await import("../plugins/gate/sdk-helpers")).readGateLadder(file);
 }
 
+/** Run a check and report the verdict it notes to the checks service, as `eris gate monotone` does (docs/CHECKS.md); its code loads on the first call. */
+export async function withCheckRun(ctx: VerbContext, body: (note: NoteCheck) => Promise<number>, deps: CheckRunDeps = {}): Promise<number> {
+  return (await import("./cli/check-run")).withCheckRun(ctx, body, deps);
+}
