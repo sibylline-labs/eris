@@ -126,7 +126,7 @@ const secretBody = (secret: Redacted.Redacted<string>): { readonly secret: strin
  *   calls: srn:entrypoint:olympus-gateway/demeter-admin
  *   gated_by: srn:contract:olympus/object/token
  */
-function gatewayShape(opts: GatewayDemeterOptions): DemeterAdapterShape {
+export function gatewayShape(opts: GatewayDemeterOptions): DemeterAdapterShape {
   const originProblem = bearerOriginProblem(opts.baseUrl, "the Demeter gateway URL");
   if (originProblem !== null) {
     const refused = Effect.fail(loginUrlRefused(originProblem));

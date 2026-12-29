@@ -67,6 +67,7 @@ async function runLaunch(ROWS: LoopRows, args: string[], ctx: VerbContext, defau
     caller: f["--caller"],
     callerSession: f["--caller-session"],
     host: f["--host"],
+    budgetUsd: f["--budget-usd"],
     context: f["--context"],
     stackOn: f["--stack-on"],
     force: f["--force"],

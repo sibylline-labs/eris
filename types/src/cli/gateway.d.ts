@@ -19,6 +19,7 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import { ErisError, type HeraCliCtxInput } from "@sibylline-labs/hera/cli";
 import type { ContractFailure } from "../../packages/gates-contract/src/index";
+import type { DemeterAdapterShape } from "../../plugins/demeter/service";
 import type { MandateClaimInput, MandateClaimOutcome, MandateRequestInput, MandateRequestOpened } from "../../plugins/mandate/service";
 import type { MandateRequestContext, MandateScope } from "../../plugins/mandate/wire";
 import type { Runner, RunResult } from "../runtime/process";
@@ -86,6 +87,18 @@ export declare const mandateRequestGateway: (opts: {
     readonly token: string;
     readonly fetch?: typeof globalThis.fetch | undefined;
 }) => Effect.Effect<MandateRequestGateway, ErisError, never>;
+export type { DemeterRun } from "../../plugins/demeter/contract";
+export type { DemeterModel, DemeterStartRunBody } from "../../plugins/demeter/service";
+/** Demeter's run calls and the bounds of a start, for a plugin that starts and tends runs. */
+export type DemeterRunsGateway = Pick<DemeterAdapterShape, "startRun" | "getRun" | "cancelRun">;
+/** The bounds of a run start (`plugins/demeter/run-start.ts`), read before any request or credential. */
+export declare const demeterRunRules: () => Promise<typeof import("../../plugins/demeter/run-start")>;
+/** The live run calls of `plugins/demeter/gateway.ts`, loaded lazily: one client, with its bearer confinement and error mapping, for every plugin. */
+export declare function demeterRunsGateway(opts: {
+    readonly baseUrl: string;
+    readonly token: string;
+    readonly fetch?: typeof globalThis.fetch | undefined;
+}): Promise<DemeterRunsGateway>;
 /**
  * Build a validated bearer-free `MandateRequestContext` from a pending change summary and the
  * caller's session/Rex environment (`CLAUDE_CODE_SESSION_ID` / `OPENCODE_SESSION_ID`, `REX_BLOCK` /

@@ -10,8 +10,8 @@ write the verbs make is a request to the gateway on the `eris login` bearer
 ```
 eris loop list                    [--output json]
 eris loop resolve <ISSUE|YAK-ID>   [--output json]
-eris loop launch <loop> <ISSUE|YAK-ID> --cwd <abs> --model <m> [--host <local|rex-host>]
-                 [--runtime <name>] [--multiplexer <auto|rex|legacy>] [--rex-session <label>]
+eris loop launch <loop> <ISSUE|YAK-ID> --cwd <abs> --model <m> [--host <local|rex-host|demeter>]
+                 [--budget-usd <n>] [--runtime <name>] [--multiplexer <auto|rex|legacy>] [--rex-session <label>]
                  [--report-to <KEY>] [--caller <name>] [--caller-session <id>] [--context <text>] [--stack-on <PR>] [--force] [--unclaimed] [--output json]
 eris loop open <ref>               [--app <label>] [--output json]
 eris loop attach <ref>             [--app <label>] [--output json]
@@ -19,7 +19,7 @@ eris loop close-ui [<ref>]         [--dry-run] [--output json]
 eris loop status [<ref>]
 eris loop resume <ref> | --all [--prompt <text>] [--unclaimed] [--output json]
 eris loop stop <ref>               [--force] [--output json]
-eris loop reap [--host <local|rex-host|all>] [--dry-run] [--worktrees-only] [--repo <abs>]... [--output json]
+eris loop reap [--host <local|rex-host|demeter|all>] [--dry-run] [--worktrees-only] [--repo <abs>]... [--output json]
 eris loop hand-back <ISSUE> [--claim <id>] [--report-to <KEY>] [--outcome handed_back|aborted] [--output json] < body
 ```
 
@@ -112,7 +112,8 @@ successor's entry survives its predecessor's late hand-back.
    reopened; a failed move only warns.
 
 `--host` says which machine runs these steps, and `--runtime` which agent the session is; the two are
-independent. `--host local` is the default. Any other label is [another host](#hosts).
+independent. `--host local` is the default, `--host demeter` is a [cloud run](#cloud-runs), and any other label
+is [another host](#hosts).
 
 ### Hosts
 
@@ -144,8 +145,6 @@ this machine's: stop a loop held here first.
 The hand-back wakes the launching session across machines when the build sends such a wake: the launch hands
 the host this session's bus id as `--caller-session`, which reaches the loop as `ERIS_CALLER_SESSION`. No
 credential is sent. A login, a token or a mandate in this environment stays here.
-
-`--host demeter` is reserved for cloud runs and refused.
 
 ### Loops on another host
 
@@ -181,6 +180,59 @@ A pointer outlives the hand-back, because the session can still be read and resu
 | `resume` continues under a new session id | moved to that id |
 | the same loop is launched on the same host again without `--force` | the earlier one is removed |
 | the host cannot be reached, or a result is lost | kept |
+
+### Cloud runs
+
+`--host demeter` runs the loop as a [Demeter](DEMETER.md) cloud run on the github.com repository `--cwd` is a checkout
+of. **It costs money**: a run spends up to `--budget-usd` (at most 100; the service's own default without it, which the
+launch prints). There is no eris to hand the launch to, so this machine does every step of [launch](#launch) itself, with
+the run in place of the session:
+
+```
+eris loop launch one-shot ABC-123 --cwd <abs> --host demeter
+```
+
+- **Runtime.** Cloud runs use OpenCode. `--runtime` is `opencode` when you leave it out, and `claude` or any other is
+  refused before anything is claimed.
+- **Model.** `--model <provider>/<model>[#variant]` is optional; without it the service picks.
+- **Refused, never ignored.** `--multiplexer rex`, `--rex-session`, `--caller-session` and a runtime's own flags mean
+  nothing to a cloud run, so each is `loop-usage`.
+- **The prompt** is the one a local loop gets, plus a `Host:` line that tells the loop which branch it may push.
+  `--report-to`, `--caller`, `--context` and `--stack-on` travel in it. It is capped at 32,768 characters. Nothing else
+  leaves this machine: no login, no environment, and none of what a build's `launchEnv` supplies.
+- **Time.** The run may take up to four hours, the most the service allows.
+
+**The claim is held here.** The sandbox can comment on an issue and move it, but it cannot release a claim. When the loop
+hands back, its text is posted as a comment on the issue and on `--report-to`, and the claim stays until this machine
+releases it: `eris loop reap` does, once the run has ended, and `eris loop stop` does when you cancel it.
+
+**Being woken.** The hand-back is a comment, so a session subscribed to the issue it lands on is woken by it. A run that
+fails hands nothing back, so subscribe to the run too. The launch prints the command:
+
+```
+eris bus subscribe --from-now linear:issue:<KEY> demeter:run:<runId>
+```
+
+**When the answer to a start is lost** (`loop-launch-failed`), a run may have started. The launch releases the claim and
+keeps a record of the attempt in `~/.eris/loop/cloud/`. Run the same launch again: it claims under the same id and sends the
+same idempotency key, so the service answers the run it already started, or starts it now. Either way there is one run. If
+that run has already ended, the launch says so and forgets the attempt, and the next one starts afresh. `--force` starts a
+new run without waiting to learn about the old one, and warns that the old one may be running.
+
+The pointer has `host: "demeter"`, the run id as its session, and the org the run was started in. The verbs follow it:
+
+| Verb | On a cloud run |
+|---|---|
+| `status` | the run's status, spend, error code, pull request and newest words, with this machine's claim |
+| `open`, `attach` | a Rex window here running [`eris demeter attach`](DEMETER.md#attach); a second `open` finds the same window. Without Rex, run that command yourself. Only a running or failed run can be opened |
+| `stop` | cancels the run, then releases the claim, moves the issue to Todo as [stop](#stop) does, and removes the pointer. The claim goes only once the service says the run is stopping or has ended |
+| `reap` | for each run that has ended, releases the claim and removes the pointer. A bare `reap` does this for the cloud loops launched here, `--host demeter` does it alone, and `--host all` includes it |
+| `resume` | refused: a cloud run ends for good. Launch the loop again |
+
+A run counts as finished only when the service says it is. When the service does not answer, answers something eris cannot
+read, or names a status this build does not know, the claim, the pointer and the issue stay as they are. `status` and `stop`
+then fail with the Demeter error, a bare `reap` prints a `WARN` for each run it could not ask about, and `reap --host
+demeter` or `--host all` also exits 3.
 
 ### Repo bootstrap
 
@@ -419,6 +471,10 @@ or reservation, and prunes no Workbench record. A loop session it finds running,
 included, is counted in `kept_working` and keeps its worktree, so stop a session first
 (`eris loop stop <ref>`) to have its worktree removed.
 
+It also tends the [cloud runs](#cloud-runs) launched from this machine, whose claims are in this ledger: the claim of one that
+has ended is released, and so is a cloud reservation no start ever bound, after the same 15 minutes. With no cloud loop
+launched here, no request is made.
+
 `--host <label>` runs all of this on a Rex host instead, through its own eris, and `--host all` on this machine
 and then on every host `rex hosts list` prints or a pointer names. A bare `reap` never leaves this machine. The
 host reaps as the org this directory names (else its default org), its lines are printed as `<label>: …`, and a
@@ -465,6 +521,7 @@ Yak: <id>                                  (when launched from a yak id)
 Report to: <KEY> — the hand-back command below also posts your hand-back on <KEY>.
 Caller: <name>                             (--caller)
 Model: <model>                             (--model)
+Host: demeter — you run in a cloud sandbox, ... push that branch with `git push origin HEAD` ... (--host demeter)
 Repo: <--cwd> — this session starts in <root> (repo.session_root); do the issue's work in the repo.
 Stack on: #<n> <url> — branch from origin/<head>, open your PR with `gh pr create --base <head>`, ... (--stack-on)
 Context: <one line>                        (--context)
@@ -474,7 +531,7 @@ Hand-back: post your hand-back once, with `eris loop hand-back <ISSUE> --claim <
 ```
 
 Each line but the first and the last appears only when its value was given. The whole prompt is one
-argv word, so it is capped at 256 KiB (`loop-usage`).
+argv word, so it is capped at 256 KiB (`loop-usage`); a cloud run's is capped at 32,768 characters.
 
 ## Stacking on an open pull request
 
@@ -499,11 +556,11 @@ supplies none behaves exactly as this one.
 | `LoopDefaults` field | What it does |
 |---|---|
 | `runtimes` | Runtimes beside the built-in `claude`, keyed by the name `--runtime` takes. Each implements `LoopRuntime`: `prepare` (normalise the model and its flags before any request, refusing with `loop-usage`), `spawn`, `live`, `find`, `stop`, `resume`, `failed`, `status`, `working`, and optionally `defaultHeadless` (when `true`, `--multiplexer auto` launches headlessly without probing Rex, `resume` stays headless when no live Rex pane exists, and `close-ui` may close its Rex pane without stopping the session), `overview` (active sessions listed by bare `eris loop status` as `cockpit: headless`, deduplicated against Rex records), and `attach` (an argv to open in a Rex window on `--multiplexer rex`, `open`, or non-`defaultHeadless` `auto`/`resume`; omitting it keeps the runtime headless under `auto` and refuses under `--multiplexer rex`). Its `flags` join the `loop launch` row, and each is refused unless that runtime is selected. A runtime named `claude`, or a flag that is a built-in launch flag, is a build error. |
-| `promptLines` | Lines the launch prompt carries after its `Hand-back:` line, before the blank line and the body. It is handed the header's values, `--cwd`, and the policy tree (`LoopTree`) the body was read from. The lines count toward the 256 KiB cap. |
+| `promptLines` | Lines the launch prompt carries after its `Hand-back:` line, before the blank line and the body. It is handed the header's values (`hostLine` is set only for a cloud run), `--cwd`, and the policy tree (`LoopTree`) the body was read from. The lines count toward the 256 KiB cap. |
 | `legacy` | Older session-name prefixes (`<prefix><slug>-<issue>`) and claim-ledger directories. Status, stop, resume, reap and the live check read them beside `eris-loop-` and `~/.eris/loop/claims`. Nothing is named or written with them: a re-bound claim moves to the primary ledger, and a released one is removed from whichever directory held it. Reap treats each ledger file as its own record. |
 | `claimless` | Loop slugs that launch and resume as if `--unclaimed`: no claim, no status write, and only a session of the same loop counts in the live check. |
 | `scrubEnv` | Env names no loop child inherits, beside the built-in ones. An entry ending `*` drops every name it prefixes. It applies to every `claude` child and to the env a supplied runtime is handed. |
-| `launchEnv` | Names a launch or a resume adds to the session's env, told the issue, slug, cwd and runtime. They are added after the scrub, so a name `scrubEnv` drops from the launcher's env can still be set here for the child. A failed outcome stops the verb with its failure block and releases the claim it reserved, before anything is spawned. |
+| `launchEnv` | Names a launch or a resume adds to the session's env, told the issue, slug, cwd and runtime. They are added after the scrub, so a name `scrubEnv` drops from the launcher's env can still be set here for the child. Not called for a cloud run, which takes no environment. A failed outcome stops the verb with its failure block and releases the claim it reserved, before anything is spawned. |
 | `afterHandBack` | Runs once a hand-back reached every target. A failure prints a `WARN` line and the verb still exits 0. |
 
 With runtimes supplied, a `<ref>` resolves over the Claude jobs and every runtime's `find` together:

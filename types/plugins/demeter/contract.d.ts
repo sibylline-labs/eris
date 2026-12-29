@@ -326,6 +326,7 @@ export declare const SERVER_CODE: RegExp;
 export declare const demeterLoginRequired: (code: string) => ErisError;
 export declare const demeterEntitlementLapsed: (op: string, code: string) => ErisError;
 export declare const demeterForbidden: (op: string, code: string) => ErisError;
+/** `cause` is the server's code, for a caller that acts on one. */
 export declare const demeterRefused: (op: string, status: number, code: string) => ErisError;
 export declare const demeterRateLimited: (op: string, retryAfterMs: number | null) => ErisError;
 export declare const demeterUnreachable: (what: string) => ErisError;

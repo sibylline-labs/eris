@@ -162,7 +162,7 @@ async function reapSessions(run: Run, rexRecords: ReadonlyArray<RexRecord>, mode
 const agentRowFor = (session: string, rows: ReadonlyArray<AgentRow>): AgentRow | undefined => rows.find((row) => session === row.id || session === (row.sessionId ?? ""));
 
 /** When the ledger says the claim was taken: its `claimed_at`, else the file's mtime. */
-function claimedAt(dir: string, issue: string, raw: string): number | null {
+export function claimedAt(dir: string, issue: string, raw: string): number | null {
   const at = Date.parse(raw);
   if (!Number.isNaN(at)) return at;
   try {
@@ -173,7 +173,7 @@ function claimedAt(dir: string, issue: string, raw: string): number | null {
 }
 
 /** Each ledger file, directory by directory (primary first), each its own record. */
-function ledgerFiles(run: Run): ReadonlyArray<{ readonly dir: string; readonly issue: string }> {
+export function ledgerFiles(run: Run): ReadonlyArray<{ readonly dir: string; readonly issue: string }> {
   return run.ledger.dirs.flatMap((dir) => {
     try {
       return readdirSync(dir)

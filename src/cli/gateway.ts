@@ -21,6 +21,7 @@ import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import { decodeResult, ErisError, fn, type HeraCliCtxInput, HeraHttp, RateLimitedError } from "@sibylline-labs/hera/cli";
 import type { ContractFailure } from "eris/gates-contract";
+import type { DemeterAdapterShape } from "../../plugins/demeter/service";
 import type { MandateClaimInput, MandateClaimOutcome, MandateRequestInput, MandateRequestOpened } from "../../plugins/mandate/service";
 import type { MandateRequestContext, MandateScope } from "../../plugins/mandate/wire";
 import { bearerUrlRefusal } from "../runtime/credentials";
@@ -144,6 +145,23 @@ export const mandateRequestGateway = fn("Mandate.requestGateway")(function* (opt
     claim: (input) => Effect.mapError(shape.claim(input), toErisError),
   };
 });
+
+// --- cloud runs ------------------------------------------------------------------------------------
+
+export type { DemeterRun } from "../../plugins/demeter/contract";
+export type { DemeterModel, DemeterStartRunBody } from "../../plugins/demeter/service";
+
+/** Demeter's run calls and the bounds of a start, for a plugin that starts and tends runs. */
+export type DemeterRunsGateway = Pick<DemeterAdapterShape, "startRun" | "getRun" | "cancelRun">;
+
+/** The bounds of a run start (`plugins/demeter/run-start.ts`), read before any request or credential. */
+export const demeterRunRules = () => import("../../plugins/demeter/run-start");
+
+/** The live run calls of `plugins/demeter/gateway.ts`, loaded lazily: one client, with its bearer confinement and error mapping, for every plugin. */
+export async function demeterRunsGateway(opts: { readonly baseUrl: string; readonly token: string; readonly fetch?: typeof globalThis.fetch | undefined }): Promise<DemeterRunsGateway> {
+  const { gatewayShape } = await import("../../plugins/demeter/gateway");
+  return gatewayShape({ baseUrl: opts.baseUrl, auth: loginBearer(opts.token), fetch: opts.fetch });
+}
 
 const REX_BARE_ID = /^[A-Za-z0-9-]{1,64}$/;
 const HAS_BEARER_PREFIX = /(?:mnd|mct)_/i;

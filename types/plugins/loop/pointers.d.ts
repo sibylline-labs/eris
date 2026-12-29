@@ -1,16 +1,18 @@
 /**
- * pointers.ts — this machine's record of each loop it launched on another host: which host runs the
- * session and where in that host's Rex it is (docs/LOOP.md#hosts).
+ * pointers.ts — this machine's record of each loop it launched on another host or in the cloud: which host
+ * runs the session and where in Rex it is (docs/LOOP.md#hosts).
  *
  * One file per session, `~/.eris/loop/pointers/<session>.json`. It is not a claim: the host that runs the
  * loop holds the claim and its ledger entry, and `stop` and `reap` here release only what
- * `~/.eris/loop/claims/` names, so a pointer never lives there. The verbs that follow it are in route.ts.
+ * `~/.eris/loop/claims/` names, so a pointer never lives there. The verbs that follow it are in route.ts. A
+ * cloud run (`host` is `demeter`) has no eris of its own to hold a claim, so its claim is in the ledger here.
  *
  * Invariants:
  *  - a pointer outlives the hand-back, since the session can still be read and resumed. It goes only when
  *    the host says the session was stopped or is gone, never because the host did not answer;
  *  - a record is written whole and owner-only (dir 0700, file 0600);
- *  - `rex.server` is the host's label, the name `rex -S` reaches it by from this machine;
+ *  - `rex.server` is the host's label, the name `rex -S` reaches it by from this machine; for a cloud run it
+ *    is the server here that shows the run;
  *  - a record that does not decode reads as absent.
  */
 import * as Schema from "effect/Schema";
@@ -23,10 +25,12 @@ export declare const LoopPointer: Schema.Struct<{
     readonly runtime: Schema.String;
     readonly model: Schema.String;
     readonly session_id: Schema.String;
-    /** The Rex host's label. */
+    /** The Rex host's label, or `demeter`. */
     readonly host: Schema.String;
-    /** The repo's checkout on the host. */
+    /** The repo's checkout on the host; for a cloud run, the one here it was launched from. */
     readonly cwd: Schema.String;
+    /** The org a cloud run was started in; absent on a Rex host's pointer, and when the bearer named none. */
+    readonly org: Schema.optionalKey<Schema.String>;
     readonly created_at: Schema.String;
     /** The claim the launch took on the host; absent for an unclaimed launch. */
     readonly claim_id: Schema.optionalKey<Schema.String>;

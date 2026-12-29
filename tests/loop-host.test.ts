@@ -106,7 +106,6 @@ describe("launch --host <rex-host>", () => {
 
   const refusals: ReadonlyArray<[string, string, Partial<FakeRexHost>, number, string, RegExp]> = [
     ["an unlisted label", "nosuch", {}, 2, "loop-host-unknown", /is not one of your Rex hosts \(mini\)/],
-    ["demeter", "demeter", {}, 2, "loop-usage", /cannot run a loop on Demeter/],
     ["a host that is down", "mini", { status: "down", detail: "connection refused" }, 3, "loop-host-unusable", /down \(connection refused\)/],
     ["an address that is now another machine", "mini", { detail: "a different machine answers" }, 3, "loop-host-unusable", /may not be the machine you added/],
     ["a Rex server that is too old", "mini", { version: "0.9.4" }, 3, "loop-host-unusable", /runs Rex 0\.9\.4/],

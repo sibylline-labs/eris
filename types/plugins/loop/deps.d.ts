@@ -12,7 +12,7 @@
  *  - a child that cannot run, times out or is killed is a value, never a throw; the verb words it.
  */
 import { type GatesEndpoint, type RetryOpts } from "../../packages/gates-contract/src/index";
-import { type VerbContext } from "../../src/cli/plugin";
+import { type OrgBearer, type VerbContext } from "../../src/cli/plugin";
 import { type Ledger } from "./claims";
 import { type LoopDefaults, type LoopTree } from "./index";
 import type { LoopRuntime, LoopRuntimeEnv } from "./runtime";
@@ -56,7 +56,9 @@ export interface Run {
 export declare function runOf(ctx: VerbContext, defaults: LoopDefaults, deps: LoopDeps): Run;
 /** What a supplied runtime runs on, acting from `cwd`: the run's clock and the scrubbed child env. */
 export declare function runtimeEnv(run: Run, cwd?: string, extra?: Readonly<Record<string, string>>): LoopRuntimeEnv;
-/** The gates endpoint on the `eris login` bearer of the org `cwd` acts as; no login stops with `eris-login-required`. */
+/** The `eris login` bearer of the org `cwd` acts as; no login stops with `eris-login-required`. */
+export declare function login(run: Run, cwd?: string): Promise<OrgBearer>;
+/** The gates endpoint on `login`'s bearer. */
 export declare function endpoint(run: Run, cwd?: string): Promise<GatesEndpoint>;
 /**
  * A loop child's env: the caller's, minus `CLAUDECODE`, `CLAUDE_CODE_*`, eris's bearer and each name in

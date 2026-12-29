@@ -13,13 +13,15 @@
  * headless) → bind (persisting Rex coordinates when on Rex) → In Progress → the receipt.
  *
  * `--host <rex-host>` stops after the operands and this machine's live check: that host's eris runs the
- * order above, and this machine keeps a pointer (delegate.ts).
+ * order above, and this machine keeps a pointer (delegate.ts). `--host demeter` runs the whole order here,
+ * with a cloud run (cloud.ts) in place of the spawn, and also keeps a pointer.
  *
  * Invariants:
  *  - any failure after the reserve releases it (`aborted`, the reason as its body) before the verb stops;
  *  - an unclaimed launch writes no tracker state: the In Progress move follows the claim;
  *  - a runtime flag is accepted only with the runtime that declares it;
  *  - the ledger and the receipt name the runtime the session runs on;
+ *  - a cloud run gets nothing from this process's env and no `launchEnv`: it takes a prompt, never a credential;
  *  - a `--stack-on` PR that is not open in the `--cwd` repo is refused before the live check and the claim;
  *  - the receipt is `delegated <ISSUE>[ (yak <8>)] → loop <slug> · <session>[ · model <model>][ · stacked on #<n>][ · on <host>]`.
  */
@@ -43,8 +45,10 @@ export interface LaunchInput {
     readonly runtime?: string | undefined;
     /** The runtime-declared launch flags, by name (`--pool`), as passed (absent: undefined). */
     readonly runtimeFlags?: LoopRuntimeFlags | undefined;
-    /** `--host`: `local` (the default) or the label of the Rex host the launch runs on. */
+    /** `--host`: `local` (the default), the label of the Rex host the launch runs on, or `demeter`. */
     readonly host?: string | undefined;
+    /** `--budget-usd`: a cloud run's spend cap; refused anywhere else. */
+    readonly budgetUsd?: string | undefined;
     /** `--caller-session`: the bus session the hand-back wakes, for a launch that does not run in the launcher's own env. */
     readonly callerSession?: string | undefined;
     /** `--multiplexer`: `auto` (default), `rex`, or `legacy`. */
@@ -63,7 +67,7 @@ export interface Launched {
     readonly yak?: string;
     readonly stackOn?: StackOn;
     readonly rex?: RexCoords;
-    /** The Rex host the loop runs on, when it is not this machine; `rex.server` then names it too. */
+    /** Where the loop runs, when it is not this machine: a Rex host, which `rex.server` then names too, or `demeter`. */
     readonly host?: string;
 }
 /** `delegated <ISSUE>[ (yak <8>)] → loop <slug> · <session>[ · model <model>][ · stacked on #<n>][ · on <host>]`. */
