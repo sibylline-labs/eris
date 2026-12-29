@@ -11,7 +11,6 @@
  *  - a checkout stands for `--cwd` only when its `origin` is the same repo; a path that does not exist
  *    here is the operator's word for a directory on the host and is passed as it is;
  *  - every refusal before the launch command is sent leaves no claim anywhere;
- *  - the host's failure keeps its slug and exit code; its WARN lines are relayed;
  *  - an origin's userinfo is dropped on the host, before anything is printed.
  */
 import { type Run } from "./deps";

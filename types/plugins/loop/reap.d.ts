@@ -32,7 +32,7 @@ import { type Run } from "./deps";
 /** A reservation older than this whose launch never bound a session is orphaned. */
 export declare const ORPHAN_RESERVATION_MS: number;
 /** What a reap may do: `dryRun` changes nothing, `worktreesOnly` leaves every session and claim alone. */
-interface ReapMode {
+export interface ReapMode {
     readonly dryRun: boolean;
     readonly worktreesOnly: boolean;
 }
@@ -40,4 +40,3 @@ interface ReapMode {
 export declare function reapLoops(run: Run, opts: ReapMode & {
     readonly repos: ReadonlyArray<string>;
 }): Promise<ReadonlyArray<string>>;
-export {};

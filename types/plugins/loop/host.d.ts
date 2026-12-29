@@ -1,6 +1,7 @@
 /**
  * host.ts — another machine's Rex server as the place a loop runs: `--host`'s value, the check that the
- * host can take a launch, and one command run there with its output read back (docs/LOOP.md#hosts).
+ * host answers, one command run there with its output read back, and one eris verb run there with its
+ * refusal kept as this verb's own (docs/LOOP.md#hosts).
  *
  * A command runs in a session of its own on the host, through the user's login shell, so it finds the
  * programs a terminal there would. The terminal is also the way back: the wrapper prints the exit
@@ -13,12 +14,14 @@
  *  - `local` and `demeter` are reserved, so a Rex host with either label is never reached by it;
  *  - no credential goes to the host: its own `eris login` and environment serve what runs there;
  *  - a command is sent once. When its result is lost, its session is left open and the caller is told how
- *    to look at it, since what it did is unknown.
+ *    to look at it, since what it did is unknown;
+ *  - a host's refusal keeps its slug and exit code, and its WARN lines are relayed.
  */
 import { type Run } from "./deps";
+import { type LoopBlock } from "./failure";
 /** Where a loop runs when `--host` is absent: this machine. */
 export declare const HOST_LOCAL = "local";
-/** A Rex host that answered and can take a launch. */
+/** A Rex host that answered and can run a loop. */
 export interface RemoteHost {
     readonly bin: string;
     /** The label as the host list spells it: what `-S` and the pointer record name. */
@@ -32,12 +35,41 @@ export interface HostRun {
 }
 /** `--host`'s Rex host label, or null for this machine. */
 export declare function normaliseHost(raw: string | undefined): string | null;
-/** The host cannot take a launch (exit 3): nothing was claimed. */
+/** The host cannot be used (exit 3): nothing was sent to it. */
 export declare const unusable: (what: string, fix: string) => never;
-/** The listed Rex host `label` names, reachable and new enough, or a refusal. */
-export declare function resolveHost(run: Run, label: string): Promise<RemoteHost>;
+/** The labels of the Rex hosts this machine lists, and the CLI that listed them. */
+export declare function listHosts(run: Run, who: string): Promise<{
+    readonly bin: string;
+    readonly labels: ReadonlyArray<string>;
+}>;
+/** The listed Rex host `label` names, reachable and new enough, or a refusal in which `who` names it. */
+export declare function resolveHost(run: Run, label: string, who?: string): Promise<RemoteHost>;
 /**
  * Run `argv` on the host to completion within `timeoutS` and read back what it said. `lost` words the
  * refusal when no result came back, from why and the command that shows the terminal.
  */
 export declare function runOnHost(run: Run, host: RemoteHost, argv: readonly string[], timeoutS: number, lost: (why: string, look: string) => never): Promise<HostRun>;
+/** One eris verb to run on a host. */
+export interface HostVerb {
+    /** What the verb is, in a refusal: `the stop`. */
+    readonly what: string;
+    readonly argv: readonly string[];
+    /** The directory it runs in, which picks the org it acts as; null for the host's home. */
+    readonly cwd: string | null;
+    readonly timeoutS: number;
+    /** What may have happened when no result comes back. */
+    readonly unknown: string;
+}
+/** What the verb printed, or the host's refusal; `noEris` when there is no eris to refuse. */
+export type HostReply = {
+    readonly ok: true;
+    readonly stdout: string;
+} | {
+    readonly ok: false;
+    readonly failure: LoopBlock;
+    readonly noEris: boolean;
+};
+/** The verb's result never came back: `loop-launch-failed`, saying what may have happened and where to look. */
+export declare const lostVerb: (host: RemoteHost, v: Pick<HostVerb, "unknown">, why: string, look: string) => never;
+/** Run one eris verb on the host, once, relaying its WARN lines. */
+export declare function erisOnHost(run: Run, host: RemoteHost, v: HostVerb): Promise<HostReply>;

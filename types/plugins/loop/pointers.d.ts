@@ -4,9 +4,11 @@
  *
  * One file per session, `~/.eris/loop/pointers/<session>.json`. It is not a claim: the host that runs the
  * loop holds the claim and its ledger entry, and `stop` and `reap` here release only what
- * `~/.eris/loop/claims/` names, so a pointer never lives there.
+ * `~/.eris/loop/claims/` names, so a pointer never lives there. The verbs that follow it are in route.ts.
  *
  * Invariants:
+ *  - a pointer outlives the hand-back, since the session can still be read and resumed. It goes only when
+ *    the host says the session was stopped or is gone, never because the host did not answer;
  *  - a record is written whole and owner-only (dir 0700, file 0600);
  *  - `rex.server` is the host's label, the name `rex -S` reaches it by from this machine;
  *  - a record that does not decode reads as absent.
@@ -26,9 +28,9 @@ export declare const LoopPointer: Schema.Struct<{
     /** The repo's checkout on the host. */
     readonly cwd: Schema.String;
     readonly created_at: Schema.String;
-    /** The claim the host holds for the loop; absent for an unclaimed launch. */
+    /** The claim the launch took on the host; absent for an unclaimed launch. */
     readonly claim_id: Schema.optionalKey<Schema.String>;
-    /** Absent when the session runs headless on the host. */
+    /** Where its Rex window was when it was launched or last opened; absent when it ran headless. */
     readonly rex: Schema.optionalKey<Schema.Struct<{
         readonly server: Schema.String;
         readonly session_id: Schema.String;
@@ -40,5 +42,9 @@ export type LoopPointer = typeof LoopPointer.Type;
 export declare const pointersDir: (home: string) => string;
 /** Record a loop on another host; a failure only warns, since the loop is already running there. */
 export declare function writePointer(run: Run, pointer: LoopPointer): void;
+/** Forget a session on another host. The session itself is untouched. */
+export declare function dropPointer(home: string, session: string): void;
 /** Every pointer that decodes, sorted by file name. */
 export declare function listPointers(home: string): ReadonlyArray<LoopPointer>;
+/** The pointers `ref` names, in the first tier that matches: session id (or block id), then exact name, then issue key. */
+export declare function matchPointers(home: string, ref: string): ReadonlyArray<LoopPointer>;

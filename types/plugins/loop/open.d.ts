@@ -22,8 +22,10 @@ export interface Opened {
     readonly session: string;
     readonly name: string;
     readonly rex: RexCoords;
+    /** The Rex host the loop runs on, when it is not this machine. */
+    readonly host?: string;
 }
-/** `opened <ISSUE> → loop <slug> · <id> · <block_id>` for a loop session, else `opened <name|id> · <id> · <block_id>`. */
+/** `opened <ISSUE> → loop <slug> · <id> · <block_id>[ · on <host>]` for a loop session, else `opened <name|id> · <id> · <block_id>`. */
 export declare const openReceipt: (r: Opened, legacyPrefixes: ReadonlyArray<string>) => string;
-/** Focus the Rex block for `ref` and select its tab in the connected Rex app (attaching on demand when supported). */
-export declare function openLoop(run: Run, ref: string | undefined): Promise<Opened>;
+/** Focus the Rex block for `ref` and select its tab in the connected Rex app, or the one labelled `app` (attaching on demand when supported). */
+export declare function openLoop(run: Run, ref: string | undefined, app?: string): Promise<Opened>;

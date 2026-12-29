@@ -79,6 +79,8 @@ export interface FakeRexConfig {
   runCommand: boolean;
   /** Extra env simulating variables inherited from the Rex server's own process when `runCommand` is true. */
   serverEnv?: Record<string, string>;
+  /** The labels of the Rex apps attached to this server; the first runs on this machine. Unset: one app, which takes any selection. */
+  apps?: string[];
   /** The Rex hosts `rex hosts list` names, by label; a call with `-S <label>` runs a session's command there. */
   hosts?: Record<string, FakeRexHost>;
 }
@@ -116,7 +118,7 @@ export interface FakeRexState {
   blocks: Record<string, FakeRexBlock>;
   idempotency: Record<string, unknown>;
   focused: Array<{ session_id: string; block_id: string }>;
-  selected: Array<{ session_id: string; window_id: string | null }>;
+  selected: Array<{ session_id: string; window_id: string | null; app?: string }>;
 }
 
 export interface FakeRexCall {
@@ -186,10 +188,12 @@ const save = () => writeFileSync(statePath, JSON.stringify(state));
 // Strip global options (-S <server>, --autostart=false, --autostart)
 const args = [];
 let serverArg = null;
+let clientArg = null;
 for (let i = 0; i < rawArgs.length; i++) {
   const a = rawArgs[i];
   if (a === "-S" || a === "--server") { serverArg = rawArgs[++i]; continue; }
   if (a.startsWith("--autostart")) continue;
+  if (a.startsWith("--client=")) { clientArg = a.slice("--client=".length); continue; }
   args.push(a);
 }
 
@@ -240,6 +244,11 @@ if (args[0] === "hosts" && args[1] === "check") {
 }
 if (args[0] === "whoami" && cfg.hosts?.[serverArg] !== undefined) {
   process.stdout.write(JSON.stringify({ endpoint: "http://" + serverArg + ":7297", rex_version: cfg.hosts[serverArg].version }) + "\\n");
+  process.exit(0);
+}
+if (args[0] === "client" && args[1] === "ls") {
+  const clients = (cfg.apps ?? []).map((label, i) => ({ client_id: "client:" + i, info: { kind: "app", label }, principal: { kind: i === 0 ? "peer" : "tailscale" }, connection_state: "connected" }));
+  process.stdout.write(JSON.stringify({ clients: [...clients, { client_id: "client:cli", info: { kind: "cli" }, principal: { kind: "peer" }, connection_state: "connected" }] }) + "\\n");
   process.exit(0);
 }
 if (args[0] === "wait") {
@@ -402,13 +411,17 @@ if (args[0] === "do" && args[1] === "session.select") {
     process.stderr.write("Error: no app client offers session.select\\n");
     process.exit(1);
   }
+  if (clientArg !== null ? !(cfg.apps ?? []).includes(clientArg) : (cfg.apps ?? []).length > 1) {
+    process.stderr.write(clientArg !== null ? 'Error: client target "' + clientArg + '" not found\\n' : "Error: client target default is ambiguous: multiple app clients are connected\\n");
+    process.exit(3);
+  }
   const sidArg = args.find((a) => a.startsWith("session_id="))?.slice("session_id=".length) ?? "";
   const widArg = args.find((a) => a.startsWith("window_id="))?.slice("window_id=".length) ?? null;
   if (!state.sessions.some((s) => s.session_id === sidArg)) {
     process.stderr.write("Error: SessionNotFoundOnServerError\\n");
     process.exit(1);
   }
-  state.selected.push({ session_id: sidArg, window_id: widArg });
+  state.selected.push({ session_id: sidArg, window_id: widArg, ...(clientArg !== null ? { app: clientArg } : {}) });
   save();
   process.exit(0);
 }
@@ -499,6 +512,7 @@ function fakeRex(dir: string, bin: string, env: Record<string, string | undefine
     blockCallFail: opts.blockCallFail ?? false,
     runCommand: opts.runCommand ?? false,
     ...(opts.serverEnv !== undefined ? { serverEnv: opts.serverEnv } : {}),
+    ...(opts.apps !== undefined ? { apps: opts.apps } : {}),
   };
   const initial: FakeRexState = { nextId: 0, sessions: [], blocks: {}, idempotency: {}, focused: [], selected: [] };
   writeFileSync(cfgPath, JSON.stringify(cfg));
@@ -553,6 +567,7 @@ export async function loopWorld(): Promise<LoopWorld> {
   writeFileSync(log, "");
   writeFileSync(`${log}.env`, "");
   const env: Record<string, string | undefined> = { PATH: pathWithoutHostRex(dir, bin), HOME: home, FAKE_CLAUDE_LOG: log, FAKE_CLAUDE_DIR: dir };
+  const hosts: Record<string, FakeRexHost> = {};
   const world: LoopWorld = {
     home,
     dir,
@@ -581,7 +596,8 @@ export async function loopWorld(): Promise<LoopWorld> {
       let host: FakeRexHost = { status: "reachable", version: "1.0.1", env: theirEnv };
       const set = (patch: Partial<FakeRexHost>): void => {
         host = { ...host, ...patch };
-        rex.setConfig({ hosts: { [label]: host } });
+        hosts[label] = host;
+        rex.setConfig({ hosts });
       };
       set({});
       return { home: theirHome, env: theirEnv, rex: theirs, set };

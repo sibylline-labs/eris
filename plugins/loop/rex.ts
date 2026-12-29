@@ -478,9 +478,35 @@ export async function rexClose(run: Run, coords: RexCoords, opts: { readonly int
   if (r.code !== 0 && !/not found/i.test(childDetail(r))) launchFailed(`rex block close failed (rc=${r.code}): ${childDetail(r)}`);
 }
 
-/** Focus the block on the server, then ask the connected Rex app to show its session and window. */
-export async function rexOpenInApp(run: Run, coords: RexCoords): Promise<void> {
+const ClientList = Schema.Struct({
+  clients: Schema.Array(
+    Schema.Struct({
+      info: Schema.optionalKey(Schema.NullOr(Schema.Struct({ kind: Schema.optionalKey(Schema.String), label: Schema.optionalKey(Schema.String) }))),
+      principal: Schema.optionalKey(Schema.NullOr(Schema.Struct({ kind: Schema.optionalKey(Schema.String) }))),
+      connection_state: Schema.optionalKey(Schema.String),
+    }),
+  ),
+});
+
+/**
+ * The label of the Rex app running on this machine, or null when there is not exactly one. An app has the
+ * same label on every server it is attached to, and here it is the one attached over the local socket.
+ */
+export async function thisMachinesApp(run: Run): Promise<string | null> {
+  const r = await runChild(run, [rexBin(run), "--autostart=false", "client", "ls", "--json"], { timeoutMs: REX_TIMEOUT_MS });
+  const listed = r.kind === "exited" && r.code === 0 ? decodeOr(ClientList, parseJson(r.stdout)) : null;
+  const labels = new Set(
+    (listed?.clients ?? []).flatMap((c) =>
+      c.info?.kind === "app" && c.principal?.kind === "peer" && (c.connection_state ?? "connected") === "connected" && (c.info.label ?? "") !== "" ? [c.info.label!] : [],
+    ),
+  );
+  return labels.size === 1 ? [...labels][0]! : null;
+}
+
+/** Focus the block on the server, then ask a connected Rex app to show its session and window: the one labelled `app`, else the only one. */
+export async function rexOpenInApp(run: Run, coords: RexCoords, app?: string): Promise<void> {
   const bin = rexBin(run);
   await rexCall(run, bin, coords.server, ["focus", coords.block_id, "-s", coords.session_id], "focus");
-  await rexCall(run, bin, coords.server, ["do", "session.select", `session_id=${coords.session_id}`, `window_id=${coords.window_id}`], "do session.select");
+  const client = app === undefined ? [] : [`--client=${app}`];
+  await rexCall(run, bin, coords.server, [...client, "do", "session.select", `session_id=${coords.session_id}`, `window_id=${coords.window_id}`], "do session.select");
 }

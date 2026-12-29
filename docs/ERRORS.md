@@ -1848,7 +1848,8 @@ Rex server or app, the working directory) and re-run. Exit 1.
 
 With `--host`, it also means the launch was sent and its result never came back, or could not be read. A loop
 may then be running on the host and holding the claim, and the block says so: look at the terminal it names
-and at `eris loop status` on the host before you relaunch.
+and at `eris loop status` on the host before you relaunch. The same holds for a `status`, `open`, `resume`,
+`stop` or `reap` that ran on another host: the block says what may have happened, and the pointer is kept.
 
 ### loop-hand-back-failed
 
@@ -1893,17 +1894,22 @@ and run it again. Exit 2.
 
 ### loop-host-unknown
 
-`eris loop launch --host <label>` named a label that `rex hosts list` does not print. The label is checked
-against that list and never dialled as a network address. Nothing was claimed or spawned on either machine.
-Pass a listed label (any case), or add the host with `rex hosts add <label> <endpoint>`. Exit 2.
+A label that `rex hosts list` does not print: the one `eris loop launch --host` or `reap --host` was given, or
+the host a loop was launched on, since removed or renamed. The label is checked against that list and never
+dialled as a network address. Nothing was changed on either machine. Pass a listed label (any case), or add the
+host with `rex hosts add <label> <endpoint>`. Exit 2.
 
 ### loop-host-unusable
 
-The Rex host `eris loop launch --host <label>` named cannot take a launch: the `rex` CLI is not on PATH
-here, `rex hosts` failed, the host is down or not reachable from here, its address now answers as another
-machine, its Rex server is older than `1.0.0`, it has no `eris` on its login shell's PATH, or its eris is
-too old to know a flag the launch passes. The block says which. Nothing was claimed or spawned on either
-machine. Fix that on the machine it names and re-run, or launch with `--host local`. Exit 3.
+The Rex host an `eris loop` verb needs cannot be used: the one `launch --host` or `reap --host` named, or the
+one the loop a `<ref>` names was launched on. The `rex` CLI is not on PATH here, `rex hosts` failed, the host is
+down or not reachable from here, its address now answers as another machine, its Rex server is older than
+`1.0.0`, it has no `eris` on its login shell's PATH, its eris is too old to know a flag it was passed, or it no
+longer has the checkout the loop was launched in. The block says which. Nothing was changed on either machine
+or in the tracker, and whether the loop still runs is unknown. Fix that on the machine it names and re-run.
+
+`eris loop reap --host all` also ends with it when some hosts were not swept: the lines for the others were
+printed first, and a `WARN` says why for each. Exit 3.
 
 ### loop-stack-on-unresolved
 
