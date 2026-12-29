@@ -22,7 +22,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        pkg: [doctrine, consult, yak, gate, ladder]
+        pkg: [yak, doctrine, consult, gate, ladder]
     runs-on: sib-8vcpu
     timeout-minutes: 25
     env:

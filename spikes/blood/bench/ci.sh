@@ -19,6 +19,7 @@ bun spikes/blood/scan/gen.ts >spikes/blood/scan/rules.blood
 (cd spikes/blood; "$BLOOD" pkg lock; for p in "${PKGS[@]}"; do [ "$p" = ladder ] || "$BLOOD" build "$p.main" -o "$S/bin/$p"; done)
 bun spikes/blood/bench/bench.ts --record "${PKGS[@]}"
 "$B15" --no-env-file spikes/blood/bench/build-tuned.ts aot-pgo "$S/bin/ts15-aot-pgo" "$(ls "$S"/order/*.order | paste -sd, -)"
+for p in "${PKGS[@]}"; do [ "$p" = ladder ] || "$B15" --no-env-file spikes/blood/bench/build-tuned.ts aot-lean "$S/bin/ts15-aot-lean-$p" "$p"; done
 ls -la "$S/bin" dist
 echo "::endgroup::"
 

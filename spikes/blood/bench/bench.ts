@@ -28,6 +28,7 @@ const contenders = (pkg: string): Record<string, string[]> => present({
   "bun1.5-jit": [join(BIN, "ts15-jit")],
   "bun1.5-aot": [join(BIN, "ts15-aot")],
   "bun1.5-aot-pgo": [join(BIN, "ts15-aot-pgo")],
+  "bun1.5-aot-lean": [join(BIN, `ts15-aot-lean-${pkg}`)],
   blood: [join(BIN, pkg)],
   "aot-hello": [join(BIN, "floor")],
   floor: ["/usr/bin/true"],
@@ -66,9 +67,9 @@ for (const pkg of pkgs) {
   mkdirSync(dir, { recursive: true });
   const { setup } = await import(join(W, "spikes/blood", pkg, "fixture.ts"));
   const fx: { cases: Case[]; stop(): Promise<void> } = await setup(dir);
-  // Linux refuses any single argument of 128 KiB or more, whichever program it is for.
-  const tooLong = (c: Case) => process.platform === "linux" && c.argv.some((a) => Buffer.byteLength(a) >= 131_072);
-  for (const c of fx.cases.filter(tooLong)) console.log(`SKIPPED ${pkg} / ${c.name}: an argument over Linux's 128 KiB limit`);
+  // Linux refuses any single argument or environment entry of 128 KiB or more, whichever program it is for.
+  const tooLong = (c: Case) => process.platform === "linux" && [...c.argv, ...Object.entries(c.env).map((e) => e.join("="))].some((a) => Buffer.byteLength(a) >= 131_072);
+  for (const c of fx.cases.filter(tooLong)) console.log(`SKIPPED ${pkg} / ${c.name}: an argument or variable over Linux's 128 KiB limit`);
   fx.cases = fx.cases.filter((c) => !tooLong(c));
   const who = contenders(pkg);
   if (record) {
@@ -97,7 +98,9 @@ for (const pkg of pkgs) {
     for (const c of fx.cases.filter((x) => x.bench)) {
       const names = Object.keys(who);
       const got: Record<string, Ran[]> = Object.fromEntries(names.map((n) => [n, []]));
-      const want = (await run(TS, c)).code;
+      const ref = await run(TS, c);
+      const want = ref.code;
+      if (who["bun1.5-aot-lean"] !== undefined && (await run(who["bun1.5-aot-lean"], c)).out !== ref.out) throw new Error(`${pkg}/${c.name}: the lean build's output differs`);
       for (let i = -3; i < runs; i++) {
         for (let k = 0; k < names.length; k++) {
           const n = names[(k + i + 3) % names.length]!;
