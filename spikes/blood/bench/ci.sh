@@ -14,6 +14,7 @@ echo "::group::build"
 bun scripts/build.ts
 for m in jit aot aot-record; do "$B15" --no-env-file spikes/blood/bench/build-tuned.ts "$m" "$S/bin/ts15-$m"; done
 echo 'console.log("hi")' >"$S/floor.ts"; "$B15" compile "$S/floor.ts" --outfile "$S/bin/floor"
+bun spikes/blood/scan/gen.ts >spikes/blood/scan/rules.blood
 (cd spikes/blood; "$BLOOD" pkg lock; for p in "${PKGS[@]}"; do "$BLOOD" build "$p.main" -o "$S/bin/$p"; done)
 bun spikes/blood/bench/bench.ts --record "${PKGS[@]}"
 "$B15" --no-env-file spikes/blood/bench/build-tuned.ts aot-pgo "$S/bin/ts15-aot-pgo" "$(ls "$S"/order/*.order | paste -sd, -)"
