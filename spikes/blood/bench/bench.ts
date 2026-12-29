@@ -43,6 +43,19 @@ async function run(cmd: string[], c: Case): Promise<Ran> {
   return { code, out, err, ms, cpuMs: Number(u.cpuTime.total) / 1000, rssMb: u.maxRSS / (u.maxRSS < 1_000_000 ? 1024 : 1048576) };
 }
 
+/**
+ * Peak memory, in its own pass. Linux charges a child the peak of whatever forked it, so a bun parent's own size
+ * would hide every child's; GNU time is small enough not to.
+ */
+const GNU_TIME = process.platform === "linux" && existsSync("/usr/bin/time") ? "/usr/bin/time" : undefined;
+async function peakMb(cmd: string[], c: Case): Promise<number> {
+  if (process.platform !== "linux") return (await run(cmd, c)).rssMb;
+  if (GNU_TIME === undefined) return Number.NaN;
+  const out = join(W, "data/scratch/rss");
+  await run([GNU_TIME, "-q", "-f", "%M", "-o", out, ...cmd], c);
+  return Number((await Bun.file(out).text()).trim()) / 1024;
+}
+
 const q = (xs: number[], p: number) => [...xs].sort((a, b) => a - b)[Math.min(xs.length - 1, Math.floor(xs.length * p))]!;
 const errOf = (r: Ran) => r.err.split("\n").filter((l) => !l.startsWith("docs: /")).join("\n");
 
@@ -53,6 +66,10 @@ for (const pkg of pkgs) {
   mkdirSync(dir, { recursive: true });
   const { setup } = await import(join(W, "spikes/blood", pkg, "fixture.ts"));
   const fx: { cases: Case[]; stop(): Promise<void> } = await setup(dir);
+  // Linux refuses any single argument of 128 KiB or more, whichever program it is for.
+  const tooLong = (c: Case) => process.platform === "linux" && c.argv.some((a) => Buffer.byteLength(a) >= 131_072);
+  for (const c of fx.cases.filter(tooLong)) console.log(`SKIPPED ${pkg} / ${c.name}: an argument over Linux's 128 KiB limit`);
+  fx.cases = fx.cases.filter((c) => !tooLong(c));
   const who = contenders(pkg);
   if (record) {
     mkdirSync(join(W, "data/scratch/order"), { recursive: true });
@@ -67,7 +84,7 @@ for (const pkg of pkgs) {
   let aotSame = 0;
   for (const c of fx.cases) {
     const a = await run(TS, c);
-    const b = await run(who.blood!, c);
+    const b = who.blood === undefined ? a : await run(who.blood, c);
     const aot = await run(who["bun1.5-aot"]!, c);
     if (aot.code !== a.code || aot.out !== a.out || errOf(aot) !== errOf(a)) console.log(`AOT DIFFERS ${pkg} / ${c.name}: ${aot.code}\n${(aot.out + aot.err).slice(0, 400)}`);
     else aotSame++;
@@ -89,10 +106,12 @@ for (const pkg of pkgs) {
           if (i >= 0) got[n]!.push(r);
         }
       }
+      const peak: Record<string, number> = {};
+      for (const n of names) peak[n] = q(await Array.fromAsync({ length: 5 }, () => peakMb(who[n]!, c)), 0.5);
       console.log(`\n${pkg} / ${c.name}  (n=${runs})`);
       for (const n of names) {
         const r = got[n]!;
-        const row = { pkg, case: c.name, who: n, p50: q(r.map((x) => x.ms), 0.5), p95: q(r.map((x) => x.ms), 0.95), min: Math.min(...r.map((x) => x.ms)), cpu: q(r.map((x) => x.cpuMs), 0.5), rss: q(r.map((x) => x.rssMb), 0.5) };
+        const row = { pkg, case: c.name, who: n, p50: q(r.map((x) => x.ms), 0.5), p95: q(r.map((x) => x.ms), 0.95), min: Math.min(...r.map((x) => x.ms)), cpu: q(r.map((x) => x.cpuMs), 0.5), rss: peak[n]! };
         results.push(row);
         console.log(`  ${n.padEnd(15)} p50 ${row.p50.toFixed(1).padStart(6)} ms  p95 ${row.p95.toFixed(1).padStart(6)}  min ${row.min.toFixed(1).padStart(6)}  cpu ${row.cpu.toFixed(1).padStart(6)} ms  rss ${row.rss.toFixed(0).padStart(4)} MB`);
       }

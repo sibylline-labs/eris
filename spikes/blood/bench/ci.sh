@@ -14,8 +14,9 @@ echo "::group::build"
 bun scripts/build.ts
 for m in jit aot aot-record; do "$B15" --no-env-file spikes/blood/bench/build-tuned.ts "$m" "$S/bin/ts15-$m"; done
 echo 'console.log("hi")' >"$S/floor.ts"; "$B15" compile "$S/floor.ts" --outfile "$S/bin/floor"
+"$B15" compile spikes/blood/bench/stages.ts --outfile "$S/bin/stages"
 bun spikes/blood/scan/gen.ts >spikes/blood/scan/rules.blood
-(cd spikes/blood; "$BLOOD" pkg lock; for p in "${PKGS[@]}"; do "$BLOOD" build "$p.main" -o "$S/bin/$p"; done)
+(cd spikes/blood; "$BLOOD" pkg lock; for p in "${PKGS[@]}"; do [ "$p" = ladder ] || "$BLOOD" build "$p.main" -o "$S/bin/$p"; done)
 bun spikes/blood/bench/bench.ts --record "${PKGS[@]}"
 "$B15" --no-env-file spikes/blood/bench/build-tuned.ts aot-pgo "$S/bin/ts15-aot-pgo" "$(ls "$S"/order/*.order | paste -sd, -)"
 ls -la "$S/bin" dist
@@ -23,3 +24,6 @@ echo "::endgroup::"
 
 { echo "$(nproc) vCPU, $(lscpu | sed -n 's/^Model name: *//p'), load $(cut -d' ' -f1-3 /proc/loadavg)"; } | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
 bun spikes/blood/bench/bench.ts --runs "${RUNS:-150}" "${PKGS[@]}"
+
+# What an AOT eris spends before any verb runs, in ms (medians of 40).
+bun -e 'const r=Array.from({length:40},()=>JSON.parse(Bun.spawnSync([process.argv[1]]).stdout.toString()));for(const k of Object.keys(r[0]))console.log("stage",k,r.map(x=>x[k]).sort((a,b)=>a-b)[20].toFixed(2))' "$S/bin/stages" | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
