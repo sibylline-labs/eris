@@ -384,7 +384,7 @@ and runs. Copy its shape.
    | `releaseRepo` | `owner/name` the binary's own releases are published to, reported by `releaseRepo()` and `eris --version` and read by the release `eris update`. Default: `sibylline-labs/eris`. |
    | `versionExtra` | One printable line `eris --version` prints after the version line, and `extra` in its JSON record: the core a distribution was built on. Default: none. |
    | `docsBase` | An https URL (no query, fragment or space) the doc paths in a failure block's second `docs:` line are appended to, so a distribution links its own docs. Default: this repository's public docs. |
-   | `outfile`, `target`, `tag` | The output path (default `dist/eris-<os>-<arch>`), a bun compile target (default: the host, compiled ahead of time to machine code; any other target is bytecode), and a release tag: prefixed to the build id, printed by `eris --version` and compared by the release `eris update` (an untagged build reports `dev`). |
+   | `outfile`, `target`, `tag` | The output path (default `dist/eris-<os>-<arch>`), a bun compile target (default: the host, compiled ahead of time to machine code, which `build()` refuses to do on a bun older than 1.5.0; any other target is bytecode), and a release tag: prefixed to the build id, printed by `eris --version` and compared by the release `eris update` (an untagged build reports `dev`). |
 
    `eris --version` and `eris update` are core's: a distribution gets both. Core's `eris update`
    only prints the npm commands for this package. A distribution that publishes compiled

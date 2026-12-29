@@ -82,6 +82,8 @@ const TRANSPILERS = { ts: new Bun.Transpiler({ loader: "ts" }), tsx: new Bun.Tra
 
 /** How the program is compiled: machine code when true. Set it false to go back to bytecode, on every target. */
 const AOT = true;
+/** The first bun that compiles ahead of time. */
+const AOT_BUN = "1.5.0";
 
 const TAG = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
@@ -256,6 +258,8 @@ export async function build(opts: BuildOptions): Promise<BuildResult> {
   const platform = opts.target !== undefined ? opts.target.replace(/^bun-/, "") : `${process.platform}-${process.arch}`;
   // Bun compiles machine code for its host only, so a build for another platform is bytecode.
   const aot = AOT && platform === `${process.platform}-${process.arch}`;
+  // An older bun ignores `compile.aot`, and the binary would parse its whole bundle on every launch.
+  if (aot && Bun.semver.order(Bun.version, AOT_BUN) < 0) throw new Error(`an ahead-of-time build needs bun ${AOT_BUN} or later; this is bun ${Bun.version}`);
   const outfile = resolve(root, opts.outfile ?? join("dist", `eris-${platform}`));
   const result = await Bun.build({
     entrypoints: [entry],
