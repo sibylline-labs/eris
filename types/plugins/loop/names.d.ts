@@ -33,11 +33,15 @@ export declare function normaliseIssue(raw: string): string;
 export declare function normaliseContext(raw: string | undefined): string | undefined;
 export declare function normaliseReportTo(raw: string | undefined): string | undefined;
 export declare function normaliseCaller(raw: string | undefined): string | undefined;
+/** `--caller-session`: the bus session id the hand-back wakes. */
+export declare function normaliseCallerSession(raw: string | undefined): string | undefined;
 /** `--model` is required: without it the session would inherit whatever model the machine's settings name. */
 export declare function normaliseModel(raw: string | undefined): string;
 export declare function normaliseResumePrompt(raw: string | undefined): string;
 /** `--cwd`: an absolute, existing directory that is not `$HOME` (an untrusted workspace there fails the session). */
 export declare function checkCwd(raw: string, home: string): string;
+/** The main checkout a repo dir belongs to: a worktree's `.git` file names `<main>/.git/worktrees/<n>`; anything else is its own. */
+export declare function mainCheckout(repo: string): string;
 /**
  * The directory a loop session starts in: `repo.session_root` in `<repo>/eris.yaml`, else `repo`.
  * A relative value resolves against the repo's main checkout (so `..` names one dir from a worktree

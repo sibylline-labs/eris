@@ -9,7 +9,7 @@
  */
 import type { ContractFailure, Outcome } from "../../packages/gates-contract/src/index";
 /** The `docs/ERRORS.md` slugs the loop verbs raise themselves (`tests/errors-doc.test.ts`). */
-export type LoopSlug = "loop-usage" | "loop-unknown" | "loop-launch-failed" | "loop-hand-back-failed" | "loop-session-not-found" | "loop-session-ambiguous" | "loop-claim-ledger-unwritable" | "loop-secret-detected" | "loop-stack-on-unresolved" | "loop-tpm-open-prs";
+export type LoopSlug = "loop-usage" | "loop-unknown" | "loop-launch-failed" | "loop-hand-back-failed" | "loop-session-not-found" | "loop-session-ambiguous" | "loop-claim-ledger-unwritable" | "loop-secret-detected" | "loop-stack-on-unresolved" | "loop-host-unknown" | "loop-host-unusable" | "loop-tpm-open-prs";
 /** A slugged failure with the loop's wider exit range (the client's are 2 or 3). */
 export interface LoopBlock extends Omit<ContractFailure, "exit"> {
     readonly exit: 1 | 2 | 3;

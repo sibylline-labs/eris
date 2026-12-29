@@ -10,9 +10,9 @@ write the verbs make is a request to the gateway on the `eris login` bearer
 ```
 eris loop list                    [--output json]
 eris loop resolve <ISSUE|YAK-ID>   [--output json]
-eris loop launch <loop> <ISSUE|YAK-ID> --cwd <abs> --model <m> [--runtime <name>]
-                 [--multiplexer <auto|rex|legacy>] [--rex-session <label>] [--report-to <KEY>]
-                 [--caller <name>] [--context <text>] [--stack-on <PR>] [--force] [--unclaimed] [--output json]
+eris loop launch <loop> <ISSUE|YAK-ID> --cwd <abs> --model <m> [--host <local|rex-host>]
+                 [--runtime <name>] [--multiplexer <auto|rex|legacy>] [--rex-session <label>]
+                 [--report-to <KEY>] [--caller <name>] [--caller-session <id>] [--context <text>] [--stack-on <PR>] [--force] [--unclaimed] [--output json]
 eris loop open <ref>               [--output json]
 eris loop attach <ref>             [--output json]
 eris loop close-ui [<ref>]         [--dry-run] [--output json]
@@ -110,6 +110,42 @@ successor's entry survives its predecessor's late hand-back.
    ledger when on Rex; re-sending once after 3 s when the gateway opened no agent session), then
    move the issue, and its parent, to In Progress while each is unstarted. A closed issue is never
    reopened; a failed move only warns.
+
+`--host` says which machine runs these steps, and `--runtime` which agent the session is; the two are
+independent. `--host local` is the default. Any other label is [another host](#hosts).
+
+### Hosts
+
+`--host <label>` runs the launch on another machine you reach as a Rex host (`rex hosts list`; labels match
+in any case). That machine's eris does all of the steps above, on its own `eris login`, so the claim, the
+ledger entry, the checkout, the env file and the transcript stay together where the session runs. In order:
+
+1. Operands are normalised here, and unless `--force` a session on this machine at work on the issue refuses
+   the launch, as for a local one.
+2. The host is found and checked: listed (`loop-host-unknown`, exit 2), reachable, still the machine that was
+   added, and running Rex `>= 1.0.0` (`loop-host-unusable`, exit 3).
+3. The host's checkout is found by its `origin`, whichever URL form each side uses. It looks at the same path,
+   at the same path under the host's home, at both again for the main checkout when `--cwd` is a worktree,
+   then at the entries of the host's `~/.eris/clones.json` with the repo's name. No match is `loop-usage`. A
+   `--cwd` that does not exist here is taken as a path on the host.
+4. The host runs `eris loop launch` with every operand, through a login shell in a Rex session of its own that
+   is ended once its output is read. A refusal there is reported here with its own slug and exit code, and its
+   `WARN` lines are relayed. If no result comes back within 5 minutes, or the connection drops, the launch is
+   never sent again: `loop-launch-failed` says a loop may be running and names the terminal to look at.
+5. This machine writes a pointer, `~/.eris/loop/pointers/<session>.json` (owner-only): the issue, loop,
+   session, claim id, `host`, the checkout on the host, and `rex` with `server` set to the host's label.
+
+The receipt ends with ` · on <label>`, and the JSON has `host` and `rex.server` set to it.
+
+A pointer is not a claim. `stop` and `reap` here release only what `~/.eris/loop/claims/` names, and nothing
+there names the host's claim, so tend the loop with the `eris loop` verbs on its host. `--force` releases the
+host's prior claim, not this machine's: stop a loop held here first.
+
+The hand-back wakes the launching session across machines when the build sends such a wake: the launch hands
+the host this session's bus id as `--caller-session`, which reaches the loop as `ERIS_CALLER_SESSION`. No
+credential is sent. A login, a token or a mandate in this environment stays here.
+
+`--host demeter` is reserved for cloud runs and refused.
 
 ### Repo bootstrap
 
@@ -233,7 +269,8 @@ is `loop-usage` before any claim. With no key the session starts in `--cwd`.
 
 Any failure during or after step 5 releases the reserved claim (`aborted`, best-effort by its claim id)
 before the verb stops, except `linear-issue-claimed` (another holder owns the issue).
-The receipt is `delegated <ISSUE>[ (yak <8>)] → loop <slug> · <session>[ · model <m>]` (Claude always names its model).
+The receipt is `delegated <ISSUE>[ (yak <8>)] → loop <slug> · <session>[ · model <m>][ · stacked on #<n>][ · on <host>]`
+(Claude always names its model).
 
 ## hand-back
 
@@ -441,7 +478,7 @@ on a refusal. A supplied runtime refuses the same way. The runtime contract is e
 
 `0` done; `1` the runtime failed to start or stop (`loop-launch-failed`) or a hand-back reached no
 target (`loop-hand-back-failed`); `2` an operand was refused before anything was claimed or spawned
-(`loop-usage`, `loop-unknown`, `loop-session-not-found`, `loop-session-ambiguous`, `yak-unresolved`);
-`3` a precondition (not signed in, the issue claimed by another loop, the org's policy tree edited, the
-claim ledger unwritable). Every failure is the slugged block on stderr ([ERRORS.md](ERRORS.md)), with
+(`loop-usage`, `loop-unknown`, `loop-host-unknown`, `loop-session-not-found`, `loop-session-ambiguous`,
+`yak-unresolved`); `3` a precondition (not signed in, the issue claimed by another loop, the org's policy
+tree edited, the claim ledger unwritable, a `--host` that cannot take a launch). Every failure is the slugged block on stderr ([ERRORS.md](ERRORS.md)), with
 no payload on stdout.

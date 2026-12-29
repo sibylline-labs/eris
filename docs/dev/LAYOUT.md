@@ -62,7 +62,8 @@ plugins/loop/           # `eris loop list|resolve|launch|status|resume|stop|reap
                         #   endpoint, the child env and the subprocess seam), names.ts (operand normalisers), target.ts (key or
                         #   yak id), claims.ts (the claim and its ledger, primary and legacy directories), body.ts (a body from the verified tree), prompt.ts
                         #   (the header), claude.ts (the background-job runtime: ~/.claude/jobs, claude --bg, stop, agents),
-                        #   transitions.ts (In Progress and Todo moves), launch.ts, hand-back.ts, stop.ts, open-prs.ts (the PRs a tpm loop would leave open), resume.ts, status.ts
+                        #   transitions.ts (In Progress and Todo moves), launch.ts, host.ts, delegate.ts and pointers.ts (a launch
+                        #   on another Rex host: reaching it, running it there, the pointer kept here), hand-back.ts, stop.ts, open-prs.ts (the PRs a tpm loop would leave open), resume.ts, status.ts
                         #   (a job's state, in-flight calls, newest message), reap.ts and reap-worktrees.ts (docs/LOOP.md)
 plugins/gate/           # `eris gate record|skip|check|monotone|schema|remediate|linear-review|ci`: index.ts (the manifest, and gatePlugin(defaults): the ladder file and the
                         #   org's pulled tree a build supplies), gate.ts (the command line and the one failure render), record.ts

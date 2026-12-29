@@ -1846,6 +1846,10 @@ no attach command; or a `rex` control call (`session.create`, `session.new_windo
 claim (`aborted`, the reason as its body) before failing. Fix what the detail names (the runtime CLI,
 Rex server or app, the working directory) and re-run. Exit 1.
 
+With `--host`, it also means the launch was sent and its result never came back, or could not be read. A loop
+may then be running on the host and holding the claim, and the block says so: look at the terminal it names
+and at `eris loop status` on the host before you relaunch.
+
 ### loop-hand-back-failed
 
 `eris loop hand-back` posted on some targets but not on the ones the block names; a WARN line above it
@@ -1886,6 +1890,20 @@ by the agent to its host as an error reply, not as a verb's failure block.
 or the shape of one of [eris's own credentials](YAK.md#eris-credentials) matched it. The `ERROR` line names the rule ids, never the text. Nothing was sent: the claim is still
 held and no comment was posted. This check cannot be overridden. Remove the secret from the hand-back
 and run it again. Exit 2.
+
+### loop-host-unknown
+
+`eris loop launch --host <label>` named a label that `rex hosts list` does not print. The label is checked
+against that list and never dialled as a network address. Nothing was claimed or spawned on either machine.
+Pass a listed label (any case), or add the host with `rex hosts add <label> <endpoint>`. Exit 2.
+
+### loop-host-unusable
+
+The Rex host `eris loop launch --host <label>` named cannot take a launch: the `rex` CLI is not on PATH
+here, `rex hosts` failed, the host is down or not reachable from here, its address now answers as another
+machine, its Rex server is older than `1.0.0`, it has no `eris` on its login shell's PATH, or its eris is
+too old to know a flag the launch passes. The block says which. Nothing was claimed or spawned on either
+machine. Fix that on the machine it names and re-run, or launch with `--host local`. Exit 3.
 
 ### loop-stack-on-unresolved
 

@@ -75,6 +75,19 @@ export type RexProbe = {
     readonly absent: boolean;
     readonly why: string;
 };
+export declare const Created: Schema.Struct<{
+    readonly window_id: Schema.NullOr<Schema.String>;
+    readonly block_ids: Schema.NullOr<Schema.$Array<Schema.NullOr<Schema.String>>>;
+}>;
+export declare const CreatedSession: Schema.Struct<{
+    readonly session_id: Schema.String;
+    readonly initial_windows: Schema.optionalKey<Schema.NullOr<Schema.$Array<Schema.Struct<{
+        readonly window_id: Schema.NullOr<Schema.String>;
+        readonly block_ids: Schema.NullOr<Schema.$Array<Schema.NullOr<Schema.String>>>;
+    }>>>>;
+}>;
+export declare const decodeOr: <S extends Schema.Top>(schema: S, raw: unknown) => S["Type"] | null;
+export declare function parseJson(text: string): unknown;
 /** The first `x.y.z[-pre]` in `raw`, or null. */
 export declare const versionIn: (raw: string) => string | null;
 /** Whether `version` is at least `REX_MIN_VERSION` in semver order (`1.0.2-preview.2` is; `1.0.0-rc.1` is not). */
@@ -88,6 +101,8 @@ export declare function normaliseRexSession(raw: string | undefined): string;
 /** The Rex a launch runs on (null: the headless launch), per `--multiplexer`. */
 export declare function resolveMultiplexer(run: Run, mode: Multiplexer): Promise<RexHost | null>;
 export declare const rexDir: (home: string) => string;
+/** Write `path` whole (temp file + rename) in `dir`, owner-only (dir 0700, file 0600). */
+export declare function writeOwnerOnly(dir: string, path: string, text: string): void;
 /** Record a Rex session; a failure only warns (the session runs, and `rex` still lists its window). */
 export declare function writeRexRecord(run: Run, record: RexRecord): void;
 export declare function dropRexRecord(home: string, id: string): void;
@@ -99,6 +114,8 @@ export declare function matchRexRecords(home: string, ref: string, legacyPrefixe
 export declare const rexRecordFor: (home: string, id: string) => RexRecord | null;
 /** The `rex` CLI to address a recorded block with: the PATH's, else `loop-launch-failed`. */
 export declare function rexBin(run: Run): string;
+/** `rex -S <server> <args>`'s stdout; a call that fails is `loop-launch-failed`. */
+export declare function rexCall(run: Run, bin: string, server: string, args: readonly string[], what: string, input?: string): Promise<string>;
 /** Every name the env file must `unset` so the Rex server's own env cannot leak into the loop child. */
 export declare function rexUnsetNames(rawEnv: Readonly<Record<string, string | undefined>>, scrub: ReadonlyArray<string>, child: Readonly<Record<string, string>>): ReadonlyArray<string>;
 /** The env file's text: an `export` per name the child gets, an `unset` per name it must not inherit from the server. */
