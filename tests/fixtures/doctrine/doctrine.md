@@ -31,6 +31,7 @@ policy:
     on: [final-gates-fail]
     max_rounds: 3
   ask:
+    mode: paused
     two_way_timeout: 24h
     digest: daily
     session_budget: 3

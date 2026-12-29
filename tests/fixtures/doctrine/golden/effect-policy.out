@@ -9,6 +9,7 @@ ceilings.all: unset → R1. A lower ceiling (toward R0) makes more changes wait 
 lifts.U0: unset → R2. Low-risk bleed fixes close with review after the fact (R1) or automatically (R2); never U2 or U3.
 remediate.on: final-gates-fail → final-gates-fail, unlock-gate-fail. More triggers: more failures are first handed to an agent loop to fix. Adds unlock-gate-fail: A gate a surface's one-way unlock requires failed.
 remediate.max_rounds: 2 → 4. More rounds: the loop keeps trying longer, using agent time, before a human looks.
+ask.mode: active → paused. Whether a loop may put its questions to the operator as asks: active (default), paused. paused: A loop creates no ask and waits on none; it hands its questions back instead.
 ask.two_way_timeout: 24h → none. How long a two-way ask with a recommendation waits before it is answered with that recommendation: none (default), or <n>h from 4 to 720. A one-way ask never times out.
 ask.digest: off → hourly. How non-blocking asks are rolled up for the operator: off (default), hourly, daily. hourly: Non-blocking asks are rolled into one hourly digest.
 ask.session_budget: 5 → 2. A smaller budget: a session must wait for answers before it asks more.

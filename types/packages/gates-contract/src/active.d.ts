@@ -5,7 +5,7 @@
  */
 import { type ContractFailure, type Outcome } from "./failure";
 import { type DoctrineRead, type Posture } from "./file";
-import { type AskDigest, type DoctrinePolicy } from "./policy";
+import { type AskDigest, type AskMode, type DoctrinePolicy } from "./policy";
 export type Mode = NonNullable<DoctrinePolicy["gates"]>[string];
 /** The doctrine file's read, or null when there is no file at `file`. */
 export declare function readDoctrineFile(file: string): Outcome<DoctrineRead | null>;
@@ -24,17 +24,19 @@ export declare function policyHash(p: Pick<Posture, "policy_sha256">): string | 
  * `<Display name> (<slug>)` when the posture has no `policy:` block.
  */
 export declare function citePosture(p: Pick<Posture, "slug" | "name" | "policy_sha256">): string;
-/** A posture's ask volume controls with the defaults filled in. */
+/** A posture's ask controls with the defaults filled in. */
 export interface EffectiveAsk {
+    /** Whether a loop may put its questions to the operator as asks. */
+    readonly mode: AskMode;
     /** Hours a two-way ask with a recommendation waits before the doctrine answers it; null is no timeout. */
     readonly two_way_timeout_hours: number | null;
     readonly digest: AskDigest;
     readonly session_budget: number;
 }
 /**
- * The posture's `ask` block with defaults applied: no timeout, no digest, the default session
- * budget. Total, unlike `effectiveRemediate`: the budget applies whether or not a block (or a
- * doctrine file) exists.
+ * The posture's `ask` block with defaults applied: active mode, no timeout, no digest, the default
+ * session budget. Total, unlike `effectiveRemediate`: the budget applies whether or not a block (or
+ * a doctrine file) exists.
  */
 export declare function effectiveAsk(policy: DoctrinePolicy | null | undefined): EffectiveAsk;
 /** One `[key, value]` per effective ask setting, in a fixed order (`@ask` rows of `doctrine gates`). */
