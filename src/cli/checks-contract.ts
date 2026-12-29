@@ -35,6 +35,11 @@ const Count = (minimum: number) => Schema.Int.check(Schema.isBetween({ minimum, 
 /** What git allows in a ref name: no whitespace and no control character. */
 const Ref = matching(255, /^[^\s\p{Cc}~^:?*[\\]+$/u, "a git ref");
 
+const countsWithinTotal = Schema.makeFilter(
+  (run: { readonly finding_counts: Readonly<Record<string, number>>; readonly total_findings: number }) => Object.values(run.finding_counts).reduce((sum, n) => sum + n, 0) <= run.total_findings,
+  { expected: "total_findings no lower than the sum of finding_counts" },
+);
+
 /** The body of `POST /v1/checks/runs`. */
 export const CheckRunSubmission = Schema.Struct({
   tool: CheckTool,
@@ -46,10 +51,11 @@ export const CheckRunSubmission = Schema.Struct({
   duration_ms: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: CHECK_DURATION_MAX_MS })),
   finding_counts: Schema.Record(CheckSlug, Count(1)).check(Schema.isMaxProperties(CHECK_SLUGS_MAX)),
   total_findings: Count(0),
-});
+}).check(countsWithinTotal);
 export type CheckRunSubmission = typeof CheckRunSubmission.Type;
 
-const Tally = { runs: Schema.Int, passed: Schema.Int, failed: Schema.Int };
+const Total = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
+const Tally = { runs: Total, passed: Total, failed: Total };
 
 /** The reply of `GET /v1/checks/summary`. Each breakdown is largest first. */
 export const ChecksSummary = Schema.Struct({
@@ -60,8 +66,8 @@ export const ChecksSummary = Schema.Struct({
   by_tool: Schema.Array(Schema.Struct({ tool: CheckTool, ...Tally })),
   by_source: Schema.Array(Schema.Struct({ source: CheckSource, ...Tally })),
   /** Over failing runs alone: how many carried the slug, and how many findings they counted for it. */
-  top_slugs: Schema.Array(Schema.Struct({ slug: CheckSlug, runs: Schema.Int, findings: Schema.Int })),
+  top_slugs: Schema.Array(Schema.Struct({ slug: CheckSlug, runs: Total, findings: Total })),
   /** A catch: a failing run that carried the slug, then a pass of the same check on the same repo and ref within a day. */
-  catches: Schema.Struct({ total: Schema.Int, by_slug: Schema.Array(Schema.Struct({ slug: CheckSlug, catches: Schema.Int })) }),
+  catches: Schema.Struct({ total: Total, by_slug: Schema.Array(Schema.Struct({ slug: CheckSlug, catches: Total })) }),
 });
 export type ChecksSummary = typeof ChecksSummary.Type;
