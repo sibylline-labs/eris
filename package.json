@@ -97,7 +97,7 @@
     "emit-types": "bun scripts/emit-types.ts",
     "typecheck": "bunx tsc --noEmit",
     "test": "bun test",
-    "ci": "bun scripts/ci-local.ts"
+    "ci": "bun scripts/ci.ts"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.2",

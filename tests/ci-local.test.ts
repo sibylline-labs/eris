@@ -1,42 +1,93 @@
 import { describe, expect, it, setDefaultTimeout } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { CI_YML, GATES, gateDrift, remoteDelegation } from "../scripts/ci-local";
+import { ALL_CI_GATES, parseCiArgs, remoteDelegation, SERIAL_CI_GATES, SUITE_COMMAND } from "../scripts/ci";
 import { checkoutOnly, REPO } from "./helpers/blackbox";
 
 setDefaultTimeout(60_000);
 
+interface CiStep {
+  uses?: string;
+  with?: Record<string, unknown>;
+  run?: string;
+}
+
+interface CiWorkflow {
+  concurrency?: { group?: string; "cancel-in-progress"?: string };
+  jobs: Record<string, { "runs-on"?: string; if?: string; steps?: CiStep[] }>;
+}
+
 /**
- * scripts/ci-local.ts stands in for ci.yml on a laptop. It is only worth running
- * while it runs what CI runs, so ci.yml is the oracle here.
+ * `scripts/ci.ts` is the single verification authority. `ci.yml`, `eris.yaml`,
+ * `package.json`, and the `scripts/ci-local.ts` compatibility wrapper all
+ * delegate to it.
  */
-describe.skipIf(checkoutOnly("reads ci.yml and the script from the checkout"))("ci-local stays in step with ci.yml", () => {
-  const CI = readFileSync(CI_YML, "utf8");
+describe.skipIf(checkoutOnly("reads ci.yml, eris.yaml, package.json and scripts from the checkout"))("unified ci.ts authority", () => {
+  const ciText = readFileSync(join(REPO, ".github/workflows/ci.yml"), "utf8");
+  const ci = Bun.YAML.parse(ciText) as CiWorkflow;
+  const erisYaml = Bun.YAML.parse(readFileSync(join(REPO, "eris.yaml"), "utf8")) as {
+    ci?: { local?: { command?: string; gates?: Record<string, { run?: string }> } };
+  };
+  const pkg = JSON.parse(readFileSync(join(REPO, "package.json"), "utf8")) as { scripts?: Record<string, string> };
 
-  it("covers every ci.yml job and runs only ci.yml's own run: text", () => {
-    /** When ci.yml gains a job, renames one, or rewrites a gate's `run:` line, the local runner silently stops running what CI runs and a push goes red that ci-local passed. */
-    expect(gateDrift(CI, GATES)).toEqual([]);
-    expect(GATES.map((g) => g.job)).toEqual(["bun", "binary-oracle", "ast-grep", "shellcheck", "scrub", "npm-pack", "gates"]);
+  it("defines the expected ordered gates and runs heavy suites serially", () => {
+    /** When a gate is dropped or binary-oracle runs beside bun, CI loses coverage or races on dist/ and worker count. */
+    expect(ALL_CI_GATES).toEqual(["bun", "binary-oracle", "ast-grep", "shellcheck", "scrub", "npm-pack", "gates"]);
+    expect(SERIAL_CI_GATES).toEqual(["bun", "binary-oracle"]);
+    expect(SUITE_COMMAND).toEqual(["test", "--parallel=6", "--no-orphans", "./tests"]);
   });
 
-  it("reports a new job, a missing job and an edited run: line", () => {
-    /** The positive pair of the check above: a drift it is meant to catch is reported, so an empty list is not the checker going blind. */
-    const drifted = CI.replace("run: shellcheck -s sh -S warning eris", "run: shellcheck -s sh eris")
-      .replace("  scrub:\n", "  scrub-renamed:\n")
-      .replace("jobs:\n", "jobs:\n  audit:\n    runs-on: x\n    steps:\n      - run: bun audit\n");
-    expect(gateDrift(drifted, GATES)).toEqual([
-      "ci.yml job `audit` has no gate",
-      "ci.yml job `scrub-renamed` has no gate",
-      "gate `shellcheck` runs `shellcheck -s sh -S warning eris`, which job `shellcheck` does not",
-      "gate `scrub` names ci.yml job `scrub`, which does not exist",
-    ]);
+  it("delegates ci.yml code gates to scripts/ci.ts on sib-8vcpu with fork fallback", () => {
+    /** When ci.yml duplicates gate commands or drops fetch-depth/fork fallback, CI drifts from scripts/ci.ts or runs fork code on self-hosted runners. */
+    expect(Object.keys(ci.jobs)).toEqual(["ci", "gates"]);
+    const ciJob = ci.jobs.ci!;
+    expect(ciJob["runs-on"]).toBe(
+      "${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'sib-8vcpu' || 'ubuntu-latest' }}",
+    );
+    const checkout = ciJob.steps?.find((s) => s.uses?.startsWith("actions/checkout@"));
+    expect(checkout?.with?.["fetch-depth"]).toBe(0);
+    expect(checkout?.with?.["persist-credentials"]).toBe(false);
+    expect(ciJob.steps?.some((s) => s.run?.trim() === "bun scripts/ci.ts")).toBe(true);
+    expect(ciJob.steps?.some((s) => s.run?.includes("sudo install"))).toBe(false);
+    expect(ci.jobs.gates?.["runs-on"]).toBe(
+      "${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'sib-4vcpu' || 'ubuntu-latest' }}",
+    );
   });
 
-  it("runs both test jobs on the worker count the oracle cache is keyed for", () => {
-    /** When a ci.yml test step drops `--parallel=6 --no-orphans`, CI runs one process while local runs six and a worker race shows on one side only. */
-    const lines = CI.split("\n").filter((l) => /^\s*(- )?run: bun test /.test(l));
-    expect(lines.length).toBe(2);
-    for (const l of lines) expect(l).toContain("bun test --parallel=6 --no-orphans ./tests");
+  it("points package.json and eris.yaml at scripts/ci.ts with matching gate names", () => {
+    /** When package.json or eris.yaml drifts from scripts/ci.ts, local runs and baseline recording invoke stale commands. */
+    expect(pkg.scripts?.ci).toBe("bun scripts/ci.ts");
+    expect(erisYaml.ci?.local?.command).toBe("bun scripts/ci.ts");
+    const yamlGates = erisYaml.ci?.local?.gates ?? {};
+    expect(Object.keys(yamlGates)).toEqual([...ALL_CI_GATES]);
+    for (const gate of ALL_CI_GATES) {
+      expect(yamlGates[gate]?.run).toBe(`bun scripts/ci.ts --only ${gate}`);
+    }
+  });
+});
+
+describe("parseCiArgs", () => {
+  it("parses --all, --only, --skip, --list and --help", () => {
+    /** When CLI flag parsing drops a selector or ignores --skip, the wrong subset of gates runs silently. */
+    expect(parseCiArgs([])).toEqual({ ok: true, mode: "all", gates: ALL_CI_GATES });
+    expect(parseCiArgs(["--all"])).toEqual({ ok: true, mode: "all", gates: ALL_CI_GATES });
+    expect(parseCiArgs(["--only", "scrub,shellcheck"])).toEqual({ ok: true, mode: "only", gates: ["shellcheck", "scrub"] });
+    expect(parseCiArgs(["--skip", "bun,binary-oracle"])).toEqual({
+      ok: true,
+      mode: "skip",
+      gates: ["ast-grep", "shellcheck", "scrub", "npm-pack", "gates"],
+    });
+    expect(parseCiArgs(["--only", "scrub,shellcheck", "--skip", "scrub"])).toEqual({ ok: true, mode: "only", gates: ["shellcheck"] });
+    expect(parseCiArgs(["--list"])).toEqual({ ok: true, mode: "list" });
+    expect(parseCiArgs(["--help"])).toEqual({ ok: true, mode: "help" });
+  });
+
+  it("rejects unknown gates, empty results, and conflicting flags", () => {
+    /** When invalid arguments pass silently, zero gates run and CI reports green. */
+    expect(parseCiArgs(["--only", "nope"]).ok).toBe(false);
+    expect(parseCiArgs(["--only", ""]).ok).toBe(false);
+    expect(parseCiArgs(["--only", "scrub", "--skip", "scrub"]).ok).toBe(false);
+    expect(parseCiArgs(["--all", "--only", "scrub"]).ok).toBe(false);
   });
 });
 
@@ -71,17 +122,24 @@ describe("the offload hook", () => {
   });
 });
 
-describe.skipIf(checkoutOnly("spawns the script from the checkout"))("the script as run", () => {
-  it("rejects an unknown gate with exit 2 and names the gates", () => {
-    /** When --only stops validating, a typo runs zero gates and the verdict reads passed. */
-    const r = Bun.spawnSync(["bun", join(REPO, "scripts/ci-local.ts"), "--only", "nope"], { cwd: REPO, env: { ...process.env, ERIS_CI_REMOTE_CMD: "" } });
+describe.skipIf(checkoutOnly("spawns the scripts from the checkout"))("the scripts as run", () => {
+  it.each(["scripts/ci.ts", "scripts/ci-local.ts"])("%s rejects an unknown gate with exit 2 and names the gates", (script) => {
+    /** When --only stops validating on either the authority or compatibility wrapper, a typo runs zero gates and reports green. */
+    const r = Bun.spawnSync(["bun", join(REPO, script), "--only", "nope"], { cwd: REPO, env: { ...process.env, ERIS_CI_REMOTE_CMD: "" } });
     expect(r.exitCode).toBe(2);
     expect(r.stderr.toString()).toContain("gates: bun, binary-oracle, ast-grep, shellcheck, scrub, npm-pack, gates");
   });
 
+  it("lists all gates in order with --list", () => {
+    /** When --list drifts from ALL_CI_GATES, callers inspecting available gates get a wrong list. */
+    const r = Bun.spawnSync(["bun", join(REPO, "scripts/ci.ts"), "--list"], { cwd: REPO, env: { ...process.env, ERIS_CI_REMOTE_CMD: "" } });
+    expect(r.exitCode).toBe(0);
+    expect(r.stdout.toString().trim().split("\n")).toEqual([...ALL_CI_GATES]);
+  });
+
   it("exits with the offloaded command's status and runs it from the root", () => {
     /** When the hook swallows the remote status, a failed remote run reads as green. */
-    const r = Bun.spawnSync(["bun", join(REPO, "scripts/ci-local.ts"), "--only", "scrub"], {
+    const r = Bun.spawnSync(["bun", join(REPO, "scripts/ci.ts"), "--only", "scrub"], {
       cwd: REPO,
       env: { ...process.env, ERIS_CI_REMOTE_CMD: "bun -e process.exit(7)", ERIS_IN_REMOTE_POD: "", GITHUB_ACTIONS: "" },
     });
@@ -90,7 +148,7 @@ describe.skipIf(checkoutOnly("spawns the script from the checkout"))("the script
 
   it("refuses to offload again from inside the far side", () => {
     /** When ERIS_IN_REMOTE_POD=1 is ignored, the offloaded run re-delegates; here it must reach the local arg parser instead. */
-    const r = Bun.spawnSync(["bun", join(REPO, "scripts/ci-local.ts"), "--only", "nope"], {
+    const r = Bun.spawnSync(["bun", join(REPO, "scripts/ci.ts"), "--only", "nope"], {
       cwd: REPO,
       env: { ...process.env, ERIS_CI_REMOTE_CMD: "bun -e process.exit(7)", ERIS_IN_REMOTE_POD: "1" },
     });
