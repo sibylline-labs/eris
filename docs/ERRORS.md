@@ -1106,7 +1106,10 @@ everything inside it or drop it, and when `submit --override` is given without
 characters. `eris socrates resolve` raises it when the
 Epic is missing or is not an identifier (blank, or over 200 characters);
 nothing was sent. Fix: pass the Epic's identifier, as the Epic's Socrates
-comment prints the command.
+comment prints the command. `eris socrates settings assets` raises it when the
+project is missing, when a value does not fit its flag or a list is over 50
+entries (the `ERROR` line names the flag), and, with no list flag, when no
+active project or more than one has that name; nothing was written.
 
 ### socrates-amend-invalid
 
@@ -1281,12 +1284,15 @@ Fix: none needed; run
 
 ### socrates-repo-policy-invalid
 
-The nearest `eris.yaml` sets a `socrates` block that a repo may not set. A
-repo's layer can only make the org's policy stricter, so `socrates` holds only
-`policy`, and `policy` only these keys:
+The nearest `eris.yaml` or `eris.config.ts` sets a `socrates` block that a repo
+may not set. The block holds only `project`, `surfaces` and `policy`. A repo's
+policy layer can only make the org's policy stricter, so `policy` holds only
+these keys:
 
 ```yaml
 socrates:
+  project: Platform       # the enrolled project's Linear name or id
+  surfaces: [docs, mcp]   # at most 50 kinds: lowercase letters, digits, hyphens
   policy:
     threshold: 5          # a number >= 0, at least the org's threshold
     gates:
@@ -1403,7 +1409,9 @@ team is not one of the project's teams (the detail lists them). For
 policy change means it was saved by someone else since it was read: run the
 command again. For `settings projects`, a 403 means only an org admin may list them, and a 409 that
 the org's Linear connection must be restored first. For `settings teams`, a 404 means no enrolled project has
-that id (the `fix:` line names the command that lists the ids). For `enrol` (and `settings enrolment <project>`) a 403 means
+that id (the `fix:` line names the command that lists the ids). For `settings assets`, a 403 means only an org
+admin may bind a project's assets, and a 404 that the project is not enrolled (the detail lists those that are)
+or that the server does not serve the route yet. For `scope`, a 404 means the latter. For `enrol` (and `settings enrolment <project>`) a 403 means
 only an org admin may enrol, a 404 that no project readable to Socrates has
 that name or id, and a 409 `linear_ref_ambiguous` that more than one project has that name (the
 `fix:` line lists each candidate's id and name: pass one id), and a 409

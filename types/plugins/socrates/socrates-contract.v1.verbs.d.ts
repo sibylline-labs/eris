@@ -96,6 +96,7 @@ export declare const SocratesEscalation: Schema.Literals<readonly ["off", "evide
 export declare const SocratesReporting: Schema.Literals<readonly ["pulse", "epic_comment", "none"]>;
 export declare const SocratesResolveOutcome: Schema.Literals<readonly ["resolved", "queued"]>;
 export declare const IsoDatetime: Schema.String;
+export declare const ProjectHint: Schema.String;
 export declare const SocratesClassifyRequest: Schema.Struct<{
     readonly schema_version: Schema.Literals<readonly ["1.0.0", "1.1.0"]>;
     readonly rubric_version: Schema.String;
@@ -934,6 +935,130 @@ export declare const SocratesProjectTeamsResponse: Schema.Union<readonly [Schema
         readonly key: Schema.String;
         readonly source: Schema.Literals<readonly ["override", "lead", "first"]>;
     }>;
+}>, Schema.Struct<{
+    readonly type: Schema.String;
+    readonly title: Schema.String;
+    readonly status: Schema.Int;
+    readonly detail: Schema.String;
+    readonly code: Schema.String;
+    readonly request_id: Schema.optional<Schema.String>;
+    readonly retry_after: Schema.optional<Schema.Number>;
+    readonly kind: Schema.optional<Schema.String>;
+    readonly candidates: Schema.optional<Schema.$Array<Schema.Struct<{
+        readonly id: Schema.String;
+        readonly name: Schema.String;
+    }>>>;
+    readonly _links: Schema.optional<Schema.Struct<{
+        readonly subscribe: Schema.optional<Schema.Struct<{
+            readonly href: Schema.String;
+            readonly title: Schema.optional<Schema.String>;
+        }>>;
+        readonly settings: Schema.optional<Schema.Struct<{
+            readonly href: Schema.String;
+            readonly title: Schema.optional<Schema.String>;
+        }>>;
+    }>>;
+}>]>;
+/** Two routes the gateway serves beside the v1 contract, so neither is in `SOCRATES_ROUTES` nor the golden file. */
+export declare const SOCRATES_SCOPE_ROUTES: {
+    readonly settings_assets: {
+        readonly method: "PUT";
+        readonly path: "/v1/socrates/settings/assets";
+    };
+    readonly scope: {
+        readonly method: "GET";
+        readonly path: "/v1/socrates/scope";
+    };
+};
+/** The most entries one asset list holds. */
+export declare const SOCRATES_ASSETS_MAX = 50;
+/** What an enrolled project owns outside Linear. */
+export declare const SocratesProjectAssets: Schema.Struct<{
+    readonly repos: Schema.$Array<Schema.String>;
+    readonly packages: Schema.$Array<Schema.String>;
+    readonly urls: Schema.$Array<Schema.String>;
+    readonly surfaces: Schema.$Array<Schema.String>;
+}>;
+export type SocratesProjectAssets = typeof SocratesProjectAssets.Type;
+/** A list left out keeps its stored value; one sent replaces it. `optionalKey`, not `optional`, so a refusal names the entry at fault. */
+export declare const SocratesSettingsAssetsRequest: Schema.Struct<{
+    readonly schema_version: Schema.Literals<readonly ["1.0.0", "1.1.0"]>;
+    readonly project: Schema.String;
+    readonly repos: Schema.optionalKey<Schema.$Array<Schema.String>>;
+    readonly packages: Schema.optionalKey<Schema.$Array<Schema.String>>;
+    readonly urls: Schema.optionalKey<Schema.$Array<Schema.String>>;
+    readonly surfaces: Schema.optionalKey<Schema.$Array<Schema.String>>;
+}>;
+/** All four lists as stored after the write. */
+export declare const SocratesSettingsAssetsReceipt: Schema.Struct<{
+    readonly contract_version: Schema.Literals<readonly ["1.0.0", "1.1.0"]>;
+    readonly repos: Schema.$Array<Schema.String>;
+    readonly packages: Schema.$Array<Schema.String>;
+    readonly urls: Schema.$Array<Schema.String>;
+    readonly surfaces: Schema.$Array<Schema.String>;
+    readonly project: Schema.String;
+}>;
+export type SocratesSettingsAssetsReceipt = typeof SocratesSettingsAssetsReceipt.Type;
+export declare const SocratesSettingsAssetsResponse: Schema.Union<readonly [Schema.Struct<{
+    readonly contract_version: Schema.Literals<readonly ["1.0.0", "1.1.0"]>;
+    readonly repos: Schema.$Array<Schema.String>;
+    readonly packages: Schema.$Array<Schema.String>;
+    readonly urls: Schema.$Array<Schema.String>;
+    readonly surfaces: Schema.$Array<Schema.String>;
+    readonly project: Schema.String;
+}>, Schema.Struct<{
+    readonly type: Schema.String;
+    readonly title: Schema.String;
+    readonly status: Schema.Int;
+    readonly detail: Schema.String;
+    readonly code: Schema.String;
+    readonly request_id: Schema.optional<Schema.String>;
+    readonly retry_after: Schema.optional<Schema.Number>;
+    readonly kind: Schema.optional<Schema.String>;
+    readonly candidates: Schema.optional<Schema.$Array<Schema.Struct<{
+        readonly id: Schema.String;
+        readonly name: Schema.String;
+    }>>>;
+    readonly _links: Schema.optional<Schema.Struct<{
+        readonly subscribe: Schema.optional<Schema.Struct<{
+            readonly href: Schema.String;
+            readonly title: Schema.optional<Schema.String>;
+        }>>;
+        readonly settings: Schema.optional<Schema.Struct<{
+            readonly href: Schema.String;
+            readonly title: Schema.optional<Schema.String>;
+        }>>;
+    }>>;
+}>]>;
+/** Every actively enrolled project. `team_id` is absent until the server has read the project from Linear. */
+export declare const SocratesScopeResult: Schema.Struct<{
+    readonly canon_hash: Schema.optionalKey<Schema.String>;
+    readonly projects: Schema.$Array<Schema.Struct<{
+        readonly canon_hash: Schema.optionalKey<Schema.String>;
+        readonly repos: Schema.$Array<Schema.String>;
+        readonly packages: Schema.$Array<Schema.String>;
+        readonly urls: Schema.$Array<Schema.String>;
+        readonly surfaces: Schema.$Array<Schema.String>;
+        readonly id: Schema.String;
+        readonly name: Schema.String;
+        readonly team_id: Schema.optionalKey<Schema.String>;
+    }>>;
+    readonly contract_version: Schema.Literals<readonly ["1.0.0", "1.1.0"]>;
+}>;
+export type SocratesScopeResult = typeof SocratesScopeResult.Type;
+export declare const SocratesScopeResponse: Schema.Union<readonly [Schema.Struct<{
+    readonly canon_hash: Schema.optionalKey<Schema.String>;
+    readonly projects: Schema.$Array<Schema.Struct<{
+        readonly canon_hash: Schema.optionalKey<Schema.String>;
+        readonly repos: Schema.$Array<Schema.String>;
+        readonly packages: Schema.$Array<Schema.String>;
+        readonly urls: Schema.$Array<Schema.String>;
+        readonly surfaces: Schema.$Array<Schema.String>;
+        readonly id: Schema.String;
+        readonly name: Schema.String;
+        readonly team_id: Schema.optionalKey<Schema.String>;
+    }>>;
+    readonly contract_version: Schema.Literals<readonly ["1.0.0", "1.1.0"]>;
 }>, Schema.Struct<{
     readonly type: Schema.String;
     readonly title: Schema.String;
