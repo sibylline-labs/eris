@@ -12,6 +12,7 @@
  * org's tree, pulled when the claim names a newer bundle → the body of the loop from the policy that governs the issue → the prompt (the build's lines after the `Hand-back:` line) → spawn (in Rex or
  * headless) → bind (persisting Rex coordinates when on Rex) → In Progress → the receipt.
  *
+ * `--host auto` stops there too: place.ts picks a host and calls this launch again with its name.
  * `--host <rex-host>` stops after the operands and this machine's live check: that host's eris runs the
  * order above, and this machine keeps a pointer (delegate.ts). `--host demeter` runs the whole order here,
  * with a cloud run (cloud.ts) in place of the spawn, and also keeps a pointer.
@@ -19,6 +20,8 @@
  * Invariants:
  *  - any failure after the reserve releases it (`aborted`, the reason as its body) before the verb stops;
  *  - an unclaimed launch writes no tracker state: the In Progress move follows the claim;
+ *  - a launch with `--max-loops` holds one of this machine's slots from before the claim until its session
+ *    exists, or is refused with nothing claimed (capacity.ts);
  *  - a runtime flag is accepted only with the runtime that declares it;
  *  - the ledger and the receipt name the runtime the session runs on;
  *  - a cloud run gets nothing from this process's env and no `launchEnv`: it takes a prompt, never a credential;
@@ -27,6 +30,7 @@
  */
 import { type RexCoords } from "./claims";
 import { type Run } from "./deps";
+import { type Placement } from "./place";
 import type { LoopRuntimeFlags } from "./runtime";
 import { type StackOn } from "./stack";
 export interface LaunchInput {
@@ -45,10 +49,14 @@ export interface LaunchInput {
     readonly runtime?: string | undefined;
     /** The runtime-declared launch flags, by name (`--pool`), as passed (absent: undefined). */
     readonly runtimeFlags?: LoopRuntimeFlags | undefined;
-    /** `--host`: `local` (the default), the label of the Rex host the launch runs on, or `demeter`. */
+    /** `--host`: `local` (the default), the label of the Rex host the launch runs on, `demeter`, or `auto`. */
     readonly host?: string | undefined;
     /** `--budget-usd`: a cloud run's spend cap; refused anywhere else. */
     readonly budgetUsd?: string | undefined;
+    /** `--max-loops`: refuse when the machine that would run the loop already runs this many. */
+    readonly maxLoops?: string | undefined;
+    /** `--allow-cloud-overflow`: `--host auto` may start a paid cloud run when no host has room. */
+    readonly allowCloudOverflow?: boolean | undefined;
     /** `--caller-session`: the bus session the hand-back wakes, for a launch that does not run in the launcher's own env. */
     readonly callerSession?: string | undefined;
     /** `--multiplexer`: `auto` (default), `rex`, or `legacy`. */
@@ -69,6 +77,8 @@ export interface Launched {
     readonly rex?: RexCoords;
     /** Where the loop runs, when it is not this machine: a Rex host, which `rex.server` then names too, or `demeter`. */
     readonly host?: string;
+    /** What `--host auto` measured and chose. */
+    readonly placement?: Placement;
 }
 /** `delegated <ISSUE>[ (yak <8>)] → loop <slug> · <session>[ · model <model>][ · stacked on #<n>][ · on <host>]`. */
 export declare const launchReceipt: (r: Launched) => string;

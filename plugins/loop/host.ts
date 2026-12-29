@@ -11,8 +11,9 @@
  * Invariants:
  *  - a label is looked up in `rex hosts list` before it reaches `-S`: `-S` reads a label it does not know
  *    as a network address and dials it;
- *  - `local` and `demeter` are reserved, so a Rex host with either label is never reached by it; `demeter`
- *    is a cloud run (cloud.ts), which no function below serves;
+ *  - `local`, `demeter` and `auto` are reserved, so a Rex host with such a label is never reached by it;
+ *    `demeter` is a cloud run (cloud.ts) and `auto` a choice among hosts (place.ts), which no function below
+ *    serves;
  *  - no credential goes to the host: its own `eris login` and environment serve what runs there;
  *  - a command is sent once. When its result is lost, its session is left open and the caller is told how
  *    to look at it, since what it did is unknown;
@@ -29,6 +30,10 @@ import { CreatedSession, decodeOr, parseJson, REX_MIN_VERSION, versionIn, versio
 export const HOST_LOCAL = "local";
 /** A Demeter cloud run (cloud.ts): not a Rex host. */
 export const HOST_DEMETER = "demeter";
+/** The least loaded machine with room (place.ts): not a Rex host. */
+export const HOST_AUTO = "auto";
+/** Every machine, for a verb that takes more than one. */
+export const HOST_ALL = "all";
 /** `rex hosts` tries every endpoint within its own `--timeout` (10 s), so this bounds a stuck CLI. */
 const HOSTS_TIMEOUT_MS = 15_000;
 
@@ -52,12 +57,12 @@ const HostChecks = Schema.Struct({
 });
 const Whoami = Schema.Struct({ rex_version: Schema.String });
 
-/** `--host`'s Rex host label, `HOST_DEMETER` for a cloud run, or null for this machine. */
+/** `--host`'s Rex host label, `HOST_DEMETER` for a cloud run, `HOST_AUTO` for the least loaded machine, or null for this one. */
 export function normaliseHost(raw: string | undefined): string | null {
   const label = (raw ?? HOST_LOCAL).trim();
-  if (label === "" || label.length > 128 || /[\r\n]/.test(label)) usage(`--host ${JSON.stringify(raw)} must be 'local' or the label of a Rex host ('rex hosts list'), or 'demeter'`);
+  if (label === "" || label.length > 128 || /[\r\n]/.test(label)) usage(`--host ${JSON.stringify(raw)} must be 'local' or the label of a Rex host ('rex hosts list'), 'demeter' or 'auto'`);
   const word = label.toLowerCase();
-  if (word === HOST_DEMETER) return HOST_DEMETER;
+  if (word === HOST_DEMETER || word === HOST_AUTO) return word;
   return word === HOST_LOCAL ? null : label;
 }
 
@@ -95,7 +100,12 @@ export async function resolveHost(run: Run, label: string, who = `--host ${label
       ),
     );
   }
-  const check = (await ask(run, bin, who, HostChecks, ["hosts", "check", named])).hosts.find((h) => h.label === named);
+  return readyHost(run, bin, named, who);
+}
+
+/** The listed host `named`, reachable within `reachS` seconds and new enough, or a refusal in which `who` names it. */
+export async function readyHost(run: Run, bin: string, named: string, who: string, reachS?: number): Promise<RemoteHost> {
+  const check = (await ask(run, bin, who, HostChecks, ["hosts", "check", named, ...(reachS === undefined ? [] : [`--timeout=${reachS}s`])])).hosts.find((h) => h.label === named);
   if (check?.status !== "reachable") {
     return unusable(
       `${who} cannot be reached: ${check?.status ?? "no answer"}${check?.detail !== undefined ? ` (${check.detail})` : ""}`,
@@ -183,9 +193,9 @@ function refusalOf(host: string, v: HostVerb, r: HostRun): LoopBlock {
   if (r.code === NO_DIR) return block("loop-host-unusable", `${host} no longer has ${v.cwd ?? ""}, the checkout the loop was launched in`, `Restore the checkout on ${host}, or run the verb there.`, 3);
   const exit = r.code === 2 || r.code === 3 ? r.code : 1;
   const m = /^ERROR ([\s\S]*?)\nslug: ([a-z0-9-]+)\n((?:fix: .*\n)*)/m.exec(r.stderr);
-  // A flag its parser does not know is refused before anything runs there.
-  const unread = m === null ? /^ERROR Unknown flag '(--[a-z-]+)'/m.exec(r.stderr) : null;
-  if (unread !== null) return block("loop-host-unusable", `eris on ${host} is too old for ${v.what}: it does not know ${unread[1]!}`, `Run 'eris update' on ${host}, then re-run.`, 3);
+  // A flag or verb its parser does not know is refused before anything runs there.
+  const unread = m === null ? /^ERROR Unknown (?:flag '(--[a-z-]+)'|loop command: ([a-z-]+))/m.exec(r.stderr) : null;
+  if (unread !== null) return block("loop-host-unusable", `eris on ${host} is too old for ${v.what}: it does not know ${unread[1] ?? `'eris loop ${unread[2]!}'`}`, `Run 'eris update' on ${host}, then re-run.`, 3);
   if (m === null) {
     const said = (r.stderr.trim() || r.stdout.trim()).slice(-2000);
     return block("loop-launch-failed", `${v.what} on ${host} failed (rc=${r.code})${said === "" ? "" : `: ${said}`}`, `Run 'eris doctor' on ${host}, fix what it names, then re-run.`, exit);

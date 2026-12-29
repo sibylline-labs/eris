@@ -10,9 +10,10 @@ write the verbs make is a request to the gateway on the `eris login` bearer
 ```
 eris loop list                    [--output json]
 eris loop resolve <ISSUE|YAK-ID>   [--output json]
-eris loop launch <loop> <ISSUE|YAK-ID> --cwd <abs> --model <m> [--host <local|rex-host|demeter>]
-                 [--budget-usd <n>] [--runtime <name>] [--multiplexer <auto|rex|legacy>] [--rex-session <label>]
+eris loop launch <loop> <ISSUE|YAK-ID> --cwd <abs> --model <m> [--host <local|rex-host|demeter|auto>]
+                 [--max-loops <n>] [--allow-cloud-overflow] [--budget-usd <n>] [--runtime <name>] [--multiplexer <auto|rex|legacy>] [--rex-session <label>]
                  [--report-to <KEY>] [--caller <name>] [--caller-session <id>] [--context <text>] [--stack-on <PR>] [--force] [--unclaimed] [--output json]
+eris loop capacity [--host <local|rex-host|all>] [--max-loops <n>] [--output json]
 eris loop open <ref>               [--app <label>] [--output json]
 eris loop attach <ref>             [--app <label>] [--output json]
 eris loop close-ui [<ref>]         [--dry-run] [--output json]
@@ -112,8 +113,8 @@ successor's entry survives its predecessor's late hand-back.
    reopened; a failed move only warns.
 
 `--host` says which machine runs these steps, and `--runtime` which agent the session is; the two are
-independent. `--host local` is the default, `--host demeter` is a [cloud run](#cloud-runs), and any other label
-is [another host](#hosts).
+independent. `--host local` is the default, `--host demeter` is a [cloud run](#cloud-runs), `--host auto`
+[picks a machine](#auto-placement), and any other label is [another host](#hosts).
 
 ### Hosts
 
@@ -233,6 +234,82 @@ A run counts as finished only when the service says it is. When the service does
 read, or names a status this build does not know, the claim, the pointer and the issue stay as they are. `status` and `stop`
 then fail with the Demeter error, a bare `reap` prints a `WARN` for each run it could not ask about, and `reap --host
 demeter` or `--host all` also exits 3.
+
+### Auto placement
+
+`--host auto` puts the loop on the least loaded of your machines: this one and every Rex host in `rex hosts list`.
+
+```
+eris loop launch one-shot ABC-123 --cwd <abs> --model opus --host auto
+```
+
+1. Every machine is measured at once, each by its own eris ([capacity](#capacity)). A host that does not answer within 4
+   seconds is passed over.
+2. A machine is left out when it is at its cap, its memory pressure is critical, it has no checkout of the repo, it cannot
+   run the runtime, it is not signed in to the repo's org, or `hosts.json` keeps the loop off it. Each one is a single
+   `WARN` line with the reason.
+3. The rest are ordered: normal memory pressure before `warn`, then the smaller share of the cap in use, then this machine
+   before the others.
+4. The launch runs on the first, exactly as `--host <that machine>` would. If it filled up in the meantime, the next one is
+   tried. Any other refusal ends the launch, since a loop may already exist.
+
+`--cwd` must be a directory on this machine. When no machine can take the loop, the launch refuses with
+`loop-no-capacity` (exit 3) and nothing is claimed.
+
+The JSON has `placement`: the `host` picked (`local` for this machine) and `hosts`, what each one reported, with `skipped`
+on those passed over.
+
+**Two launches at once.** The machine that runs the loop checks its cap itself, before it claims, and counts the launches
+already in progress there. So two `--host auto` launches never both take the last slot, even from two different machines.
+When several race, one can be refused although a slot is still free. A launch that names its host has no cap unless you
+pass `--max-loops`, and is counted only once its session exists, so it can bring a machine over its cap.
+
+**Paid cloud runs.** `--host auto` never starts one by itself. `--allow-cloud-overflow`, or `"cloud_overflow": true` in
+`hosts.json`, lets it start a [cloud run](#cloud-runs) when no machine can take the loop, and only when the launch says
+`--runtime opencode`, the one runtime the cloud has. The flag with any other runtime is refused; the setting then has no
+effect. `--budget-usd` caps the run. The limits of a cloud run apply to it, `--caller-session` and runtime flags included.
+
+### Capacity
+
+`eris loop capacity [--host <local|rex-host|all>]` prints how many loops a machine runs, its cap and whether it has room:
+
+```
+local · 3 of 10 loops, memory normal · room
+mini · skipped: cannot be reached: down (connection refused)
+```
+
+JSON: `{"hosts": [{"host", "loops", "starting", "max_loops", "memory", "runtimes", "signed_in"} | {"host", "skipped"}]}`.
+`--host all` exits 0 whatever it finds; `eris doctor` shows the same list.
+
+- **Loops** are this machine's loop sessions still at work: background jobs, Rex windows, and the sessions a supplied
+  runtime lists (one that lists none is not counted). A finished loop still at its prompt in Rex does not count, by the rule
+  [reap](#reap) closes it by: idle or done, with no claim. It still holds memory until it is reaped. A `tpm` loop counts
+  while it waits, and so does a loop Rex cannot answer for.
+- **`starting`** is the number of capped launches in progress.
+- **Memory** is the kernel's own word on macOS, and on Linux the share of memory available: under 10% is `warn`, under 5%
+  `critical`. It is null anywhere else, which rules nothing out.
+
+The caps are in `~/.eris/hosts.json`. Every key is optional:
+
+```json
+{
+  "hosts": {
+    "local": { "max_loops": 4 },
+    "mini": { "max_loops": 10, "runtimes": ["claude"], "repos": ["acme/widgets"] }
+  },
+  "cloud_overflow": false
+}
+```
+
+| Key | Meaning |
+|---|---|
+| `max_loops` | loops the machine runs at once, 0 to 1000; 0 keeps `--host auto` off it. **10 when unset**, a guess for a 16 GB laptop, so set your own |
+| `runtimes` | the only runtimes `--host auto` places there |
+| `repos` | the only repositories, as `owner/repo`, `--host auto` places there |
+| `cloud_overflow` | whether `--host auto` may start a paid cloud run (`false`) |
+
+`local` is the machine the file is on; the other keys are Rex host labels. When a host's own file sets `local.max_loops`
+too, the lower of the two holds. A file that cannot be read is `loop-hosts-invalid` (exit 3), never the default.
 
 ### Repo bootstrap
 

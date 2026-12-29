@@ -58,14 +58,14 @@ plugins/advisor/        # `eris advisor ask|mcp|status|set|on|off|setup|uninstal
 plugins/doctrine/       # `eris doctrine check|schema|gates|effect|pull|path`: index.ts (the manifest, and doctrinePlugin(defaults), the
                         #   same plugin reading a distribution's doctrine and profiles files), doctrine.ts (the
                         #   handlers), pull.ts (pull and path, and freshTree, the tree the loop verbs read), org-tree.ts (the pulled tree: write, verify, swap), governed.ts (the policy that governs a verb's work: the org's tree, or the gateway's resolution); the contract is packages/gates-contract, imported by name (docs/DOCTRINE.md)
-plugins/loop/           # `eris loop list|resolve|launch|status|resume|stop|reap|hand-back`: index.ts (the manifest, and loopPlugin(defaults): the org's verified
+plugins/loop/           # `eris loop list|resolve|launch|capacity|status|resume|stop|reap|hand-back`: index.ts (the manifest, and loopPlugin(defaults): the org's verified
                         #   tree and the distribution seams a build supplies, and loopRows), runtime.ts (the LoopRuntime contract a
                         #   build's runtime implements), sessions.ts (a ref resolved over every runtime), handlers.ts (the dispatch and the one failure render), help.ts, deps.ts (the
                         #   endpoint, the child env and the subprocess seam), names.ts (operand normalisers), target.ts (key or
                         #   yak id), claims.ts (the claim and its ledger, primary and legacy directories), body.ts (a body from the verified tree), prompt.ts
                         #   (the header), claude.ts (the background-job runtime: ~/.claude/jobs, claude --bg, stop, agents),
                         #   transitions.ts (In Progress and Todo moves), launch.ts, host.ts, delegate.ts and pointers.ts (a launch
-                        #   on another Rex host: reaching it, running it there, the pointer kept here), route.ts (the other verbs on that host, and reap --host), cloud.ts and cloud-verbs.ts (--host demeter: the start of a cloud run, and the verbs on one), hand-back.ts, stop.ts, open-prs.ts (the PRs a tpm loop would leave open), resume.ts, status.ts
+                        #   on another Rex host: reaching it, running it there, the pointer kept here), route.ts (the other verbs on that host, and reap --host), cloud.ts and cloud-verbs.ts (--host demeter: the start of a cloud run, and the verbs on one), capacity.ts and place.ts (loops against a machine's cap, and --host auto over every host), hand-back.ts, stop.ts, open-prs.ts (the PRs a tpm loop would leave open), resume.ts, status.ts
                         #   (a job's state, in-flight calls, newest message), reap.ts and reap-worktrees.ts (docs/LOOP.md)
 plugins/gate/           # `eris gate record|skip|check|monotone|schema|remediate|linear-review|ci`: index.ts (the manifest, and gatePlugin(defaults): the ladder file and the
                         #   org's pulled tree a build supplies), gate.ts (the command line and the one failure render), record.ts

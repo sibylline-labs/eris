@@ -12,6 +12,7 @@
  * org's tree, pulled when the claim names a newer bundle → the body of the loop from the policy that governs the issue → the prompt (the build's lines after the `Hand-back:` line) → spawn (in Rex or
  * headless) → bind (persisting Rex coordinates when on Rex) → In Progress → the receipt.
  *
+ * `--host auto` stops there too: place.ts picks a host and calls this launch again with its name.
  * `--host <rex-host>` stops after the operands and this machine's live check: that host's eris runs the
  * order above, and this machine keeps a pointer (delegate.ts). `--host demeter` runs the whole order here,
  * with a cloud run (cloud.ts) in place of the spawn, and also keeps a pointer.
@@ -19,6 +20,8 @@
  * Invariants:
  *  - any failure after the reserve releases it (`aborted`, the reason as its body) before the verb stops;
  *  - an unclaimed launch writes no tracker state: the In Progress move follows the claim;
+ *  - a launch with `--max-loops` holds one of this machine's slots from before the claim until its session
+ *    exists, or is refused with nothing claimed (capacity.ts);
  *  - a runtime flag is accepted only with the runtime that declares it;
  *  - the ledger and the receipt name the runtime the session runs on;
  *  - a cloud run gets nothing from this process's env and no `launchEnv`: it takes a prompt, never a credential;
@@ -34,21 +37,21 @@ import { missingBootstrap } from "../../src/cli/gateway";
 import { readLoopBody } from "./body";
 import { bindClaim, heldClaim, releaseClaim, type Reserved, reserveClaim, type RexCoords, RUNTIME } from "./claims";
 import { claudeOnPath, liveSessions, spawnClaude, wakeSettings } from "./claude";
+import { normaliseMaxLoops, readHostsPolicy, rexLoops, takeSlot, type Ticket } from "./capacity";
 import { attemptFor, type CloudPlan, CLOUD_RUNTIME, cloudHostLine, cloudNote, cloudPointers, planCloud, refuseLiveCloud, settleAttempt, startCloud } from "./cloud";
 import { childEnv, endpoint, type Run, runtimeEnv, treeOf } from "./deps";
 import { launchOnHost } from "./delegate";
 import { block, launchFailed, LoopFailure, stop, unwrap, usage } from "./failure";
-import { HOST_DEMETER, normaliseHost } from "./host";
+import { HOST_AUTO, HOST_DEMETER, normaliseHost } from "./host";
 import { checkCwd, HAND_BACK_MAX, ISSUE_RE, loopOf, normaliseCaller, normaliseCallerSession, normaliseContext, normaliseModel, normaliseReportTo, normaliseSlug, sessionName, sessionRoot } from "./names";
+import { launchAuto, type Placement } from "./place";
 import { dropPointer, writePointer } from "./pointers";
 import { type ComposePromptInput, composePrompt } from "./prompt";
 import {
-  listRexRecords,
   normaliseMultiplexer,
   normaliseRexSession,
   openRexWindow,
   resolveMultiplexer,
-  rexBlockState,
   type RexHost,
   rexStateWord,
   rexUnsetNames,
@@ -76,10 +79,14 @@ export interface LaunchInput {
   readonly runtime?: string | undefined;
   /** The runtime-declared launch flags, by name (`--pool`), as passed (absent: undefined). */
   readonly runtimeFlags?: LoopRuntimeFlags | undefined;
-  /** `--host`: `local` (the default), the label of the Rex host the launch runs on, or `demeter`. */
+  /** `--host`: `local` (the default), the label of the Rex host the launch runs on, `demeter`, or `auto`. */
   readonly host?: string | undefined;
   /** `--budget-usd`: a cloud run's spend cap; refused anywhere else. */
   readonly budgetUsd?: string | undefined;
+  /** `--max-loops`: refuse when the machine that would run the loop already runs this many. */
+  readonly maxLoops?: string | undefined;
+  /** `--allow-cloud-overflow`: `--host auto` may start a paid cloud run when no host has room. */
+  readonly allowCloudOverflow?: boolean | undefined;
   /** `--caller-session`: the bus session the hand-back wakes, for a launch that does not run in the launcher's own env. */
   readonly callerSession?: string | undefined;
   /** `--multiplexer`: `auto` (default), `rex`, or `legacy`. */
@@ -101,6 +108,8 @@ export interface Launched {
   readonly rex?: RexCoords;
   /** Where the loop runs, when it is not this machine: a Rex host, which `rex.server` then names too, or `demeter`. */
   readonly host?: string;
+  /** What `--host auto` measured and chose. */
+  readonly placement?: Placement;
 }
 
 /** `delegated <ISSUE>[ (yak <8>)] → loop <slug> · <session>[ · model <model>][ · stacked on #<n>][ · on <host>]`. */
@@ -137,22 +146,8 @@ function flagsFor(run: Run, runtime: string, rt: LoopRuntime | null, passed: Loo
 
 /** Live Rex-hosted Claude loop sessions on `issue` (with `slug`, only that loop's); never runs `rex` when the index is empty. */
 async function liveRexSessions(run: Run, issue: string, slug?: string): Promise<ReadonlyArray<string>> {
-  const records = listRexRecords(run.home).filter((r) => {
-    if (r.runtime !== RUNTIME) return false;
-    const l = loopOf(r.name, run.legacyPrefixes);
-    return l !== null && l.issue === issue && (slug === undefined || l.slug === slug);
-  });
-  if (records.length === 0) return [];
-  const held = heldClaim(run.ledger, issue);
-  const out: string[] = [];
-  for (const rec of records) {
-    const state = await rexBlockState(run, rec.rex);
-    if (state.kind !== "live") continue;
-    const claimBound = held !== null && held.record.session_id === rec.id;
-    if (state.program === "done" && !claimBound) continue;
-    out.push(`${rec.id} · ${rec.name} · ${rexStateWord(state)}`);
-  }
-  return out;
+  const loops = await rexLoops(run, (l) => l.issue === issue && (slug === undefined || l.slug === slug));
+  return loops.flatMap(({ rec, state, claimed }) => (state.kind === "live" && (state.program !== "done" || claimed) ? [`${rec.id} · ${rec.name} · ${rexStateWord(state)}`] : []));
 }
 
 /** Refuse while a session on this machine is at work on `issue`: any loop's, or for an unclaimed launch only `slug`'s. */
@@ -164,14 +159,41 @@ async function refuseLive(run: Run, issue: string, slug: string, unclaimed: bool
   if (live.length > 0) usage(`${issue} already has a live loop session: ${live.join("; ")}`, "Message it, stop it ('eris loop stop <id>'), or relaunch with --force.");
 }
 
+/** Whether `--host auto` may start a cloud run, from the flag or `hosts.json`; a flag that could do nothing is refused. */
+function overflowAllowed(run: Run, input: LaunchInput, place: string | null): boolean {
+  const asked = input.allowCloudOverflow ?? false;
+  if (asked && place !== HOST_AUTO) usage("--allow-cloud-overflow is read only with --host auto", "Drop it, or launch with --host auto.");
+  if (place !== HOST_AUTO) return false;
+  // The cloud runs one runtime, so a launch that did not name it never changes agent to get there.
+  if (input.runtime === CLOUD_RUNTIME) return asked || readHostsPolicy(run.home).cloudOverflow;
+  if (asked) usage(`--allow-cloud-overflow needs --runtime ${CLOUD_RUNTIME}: a cloud run cannot run ${input.runtime ?? RUNTIME}`, `Drop it, or pass --runtime ${CLOUD_RUNTIME}.`);
+  return false;
+}
+
 export async function launchLoop(run: Run, input: LaunchInput): Promise<Launched> {
+  const held: Ticket[] = [];
+  try {
+    return await launchHolding(run, input, held);
+  } finally {
+    for (const t of held) t.drop();
+  }
+}
+
+/** The launch, adding to `held` the slot it takes on this machine. */
+async function launchHolding(run: Run, input: LaunchInput, held: Ticket[]): Promise<Launched> {
   if (input.loop === undefined || input.issue === undefined) usage("launch requires <loop> <ISSUE|YAK-ID>");
   if (input.cwd === undefined) usage("launch requires --cwd <abs>: the target repo the session runs in");
   const slug = normaliseSlug(input.loop);
   const place = normaliseHost(input.host);
   const inCloud = place === HOST_DEMETER;
-  const hostLabel = inCloud ? null : place;
-  if (!inCloud && input.budgetUsd !== undefined) usage("--budget-usd caps a cloud run's spend, and is read only with --host demeter", "Drop --budget-usd, or launch with --host demeter.");
+  const auto = place === HOST_AUTO;
+  const hostLabel = inCloud || auto ? null : place;
+  const overflow = overflowAllowed(run, input, place);
+  const maxLoops = normaliseMaxLoops(input.maxLoops);
+  if (inCloud && maxLoops !== undefined) usage("--max-loops caps a machine's loops, and a cloud run is on none", "Drop --max-loops.");
+  if (!inCloud && !overflow && input.budgetUsd !== undefined) {
+    usage("--budget-usd caps a cloud run's spend, and is read only with --host demeter, or --host auto when it may overflow there", "Drop --budget-usd, or launch with --host demeter.");
+  }
   // On another host, `--cwd` is resolved there (delegate.ts).
   const cwd = hostLabel === null ? checkCwd(input.cwd, run.home) : input.cwd;
   // Where the session starts (repo.session_root); the org, policy, origin and env still read the repo, `cwd`.
@@ -187,14 +209,28 @@ export async function launchLoop(run: Run, input: LaunchInput): Promise<Launched
     ? await planCloud(run, { cwd, runtime: input.runtime, runtimeFlags: input.runtimeFlags ?? {}, model: input.model, budgetUsd: input.budgetUsd, multiplexer, rexSession: input.rexSession, callerSession })
     : null;
   const runtime = cloud !== null ? CLOUD_RUNTIME : (input.runtime ?? RUNTIME);
-  const rt = cloud !== null ? null : runtimeNamed(run, input.runtime);
+  // This build may run no local loop on the cloud's runtime: with overflow allowed, the cloud is then the only place.
+  const cloudOnly = overflow && !run.runtimes.some(([n]) => n === CLOUD_RUNTIME);
+  const rt = cloud !== null || cloudOnly ? null : runtimeNamed(run, input.runtime);
   const flags = cloud !== null ? {} : flagsFor(run, runtime, rt, input.runtimeFlags ?? {});
   const unclaimed = input.unclaimed || (run.defaults.claimless ?? []).includes(slug);
+  if (auto) {
+    if (rt === null && !cloudOnly) normaliseModel(input.model);
+    const { allowCloudOverflow: _, budgetUsd, ...rest } = input;
+    return launchAuto(run, {
+      cwd,
+      runtime,
+      maxLoops,
+      overflow,
+      cloudOnly,
+      place: (host, cap) => launchLoop(run, { ...rest, host, ...(host === HOST_DEMETER ? { budgetUsd, maxLoops: undefined } : { maxLoops: cap?.toString() }) }),
+    });
+  }
   if (hostLabel !== null) {
     if (!isAbsolute(cwd)) usage(`--cwd ${JSON.stringify(cwd)} must be an absolute path`);
     const model = rt === null ? normaliseModel(input.model) : input.model;
     if (!input.force && ISSUE_RE.test(input.issue.trim())) await refuseLive(run, input.issue.trim().toUpperCase(), slug, unclaimed, run.cwd);
-    return launchOnHost(run, { label: hostLabel, slug, issue: input.issue, cwd, runtime, model, flags, multiplexer, rexSession, reportTo, caller, callerSession, context, stackPr, force: input.force, unclaimed: input.unclaimed });
+    return launchOnHost(run, { label: hostLabel, slug, issue: input.issue, cwd, runtime, model, flags, multiplexer, rexSession, reportTo, caller, callerSession, context, stackPr, force: input.force, unclaimed: input.unclaimed, maxLoops });
   }
   const model = cloud !== null ? cloud.model : rt === null ? normaliseModel(input.model) : (await rt.prepare(runtimeEnv(run, cwd), { model: input.model, flags })).model;
   const claude = rt === null && cloud === null ? claudeOnPath(run) : null;
@@ -219,6 +255,7 @@ export async function launchLoop(run: Run, input: LaunchInput): Promise<Launched
   const stackOn = stackPr === undefined ? undefined : await resolveStackOn(run, stackPr, cwd);
   if (!input.force) await refuseLive(run, issue, slug, unclaimed, cwd);
   if (cloud !== null && !input.force) await refuseLiveCloud(run, issue, unclaimed ? slug : undefined);
+  if (maxLoops !== undefined) held.push(await takeSlot(run, maxLoops));
   const attempt = cloud !== null ? attemptFor(run, issue, slug, input.force) : undefined;
   // A warning, never a refusal: the loop that adds the missing parts is launched here too.
   const missing = await Effect.runPromise(missingBootstrap(cwd));

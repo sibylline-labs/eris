@@ -23,6 +23,8 @@ export type LoopSlug =
   | "loop-stack-on-unresolved"
   | "loop-host-unknown"
   | "loop-host-unusable"
+  | "loop-hosts-invalid"
+  | "loop-no-capacity"
   | "loop-tpm-open-prs";
 
 /** A slugged failure with the loop's wider exit range (the client's are 2 or 3). */

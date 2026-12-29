@@ -150,9 +150,9 @@ appendFileSync(process.env.FAKE_CLAUDE_LOG + ".env", JSON.stringify({ cwd: proce
 const flag = (n) => { const i = args.indexOf(n); return i < 0 ? undefined : args[i + 1]; };
 if (args[0] === "--bg") {
   if (process.env.FAKE_CLAUDE_FAIL) { process.stderr.write("claude: the daemon is down\\n"); process.exit(1); }
-  const countFile = join(process.env.FAKE_CLAUDE_DIR, "count");
-  const n = (existsSync(countFile) ? Number(readFileSync(countFile, "utf8")) : 0) + 1;
-  writeFileSync(countFile, String(n));
+  // One directory per number, so launches that race never share an id.
+  let n = 1;
+  for (;; n++) try { mkdirSync(join(process.env.FAKE_CLAUDE_DIR, "claude-" + n)); break; } catch (e) { if (e.code !== "EEXIST") throw e; }
   const id = "job" + String(n).padStart(5, "0");
   const resume = flag("--resume");
   let name = flag("--name");
@@ -174,7 +174,7 @@ if (args[0] === "--bg") {
 /** Stateful fake `rex` executable implementing the Rex 1.0.2 control surface used by `plugins/loop/rex.ts`. */
 const FAKE_REX = `#!/usr/bin/env -S bun --no-env-file --config=/dev/null
 const { spawnSync } = require("node:child_process");
-const { appendFileSync, readFileSync, writeFileSync } = require("node:fs");
+const { appendFileSync, mkdirSync, readFileSync, rmdirSync, writeFileSync } = require("node:fs");
 const cfgPath = process.env.FAKE_REX_CONFIG;
 const statePath = process.env.FAKE_REX_STATE;
 const logPath = process.env.FAKE_REX_LOG;
@@ -182,8 +182,23 @@ const rawArgs = process.argv.slice(2);
 const stdin = readFileSync(0, "utf8");
 appendFileSync(logPath, JSON.stringify({ args: rawArgs, stdin }) + "\\n");
 const cfg = JSON.parse(readFileSync(cfgPath, "utf8"));
+// Calls that overlap take turns on the state file, except while a session's command runs.
+const lock = statePath + ".lock";
+let held = false;
+const hold = () => { while (!held) try { mkdirSync(lock); held = true; } catch (e) { if (e.code !== "EEXIST") throw e; Bun.sleepSync(2); } };
+const release = () => { if (held) rmdirSync(lock); held = false; };
+process.on("exit", release);
+hold();
 const state = JSON.parse(readFileSync(statePath, "utf8"));
 const save = () => writeFileSync(statePath, JSON.stringify(state));
+const unheld = (run) => {
+  save();
+  release();
+  const r = run();
+  hold();
+  Object.assign(state, JSON.parse(readFileSync(statePath, "utf8")));
+  return r;
+};
 
 // Strip global options (-S <server>, --autostart=false, --autostart)
 const args = [];
@@ -210,18 +225,17 @@ const runBlockCommand = (block, sid) => {
   const remote = cfg.hosts?.[serverArg];
   if (remote !== undefined) {
     const seen = cmd.map((a) => ((remote.hides ?? []).includes(a) ? a + ".absent" : a));
-    const ran = spawnSync(seen[0], seen.slice(1), { cwd: remote.env.HOME, env: remote.env, encoding: "utf8" });
-    block.commandExitCode = ran.status;
+    const ran = unheld(() => spawnSync(seen[0], seen.slice(1), { cwd: remote.env.HOME, env: remote.env, encoding: "utf8" }));
     const lost = remote.loseOutputOf !== undefined && cmd.some((a) => a.includes(remote.loseOutputOf));
-    block.output = lost ? "" : ran.stdout;
+    Object.assign(state.blocks[block.block_id], { commandExitCode: ran.status, output: lost ? "" : ran.stdout });
     return;
   }
-  const res = spawnSync(cmd[0], cmd.slice(1), {
+  const res = unheld(() => spawnSync(cmd[0], cmd.slice(1), {
     cwd: typeof block.options?.cwd === "string" ? block.options.cwd : process.cwd(),
     env: { PATH: process.env.PATH, HOME: process.env.HOME, REX_SESSION: sid, TERM: "xterm-256color", ...(cfg.serverEnv ?? {}) },
     encoding: "utf8",
-  });
-  block.commandExitCode = res.status;
+  }));
+  state.blocks[block.block_id].commandExitCode = res.status;
 };
 
 if (args[0] === "version") {
@@ -557,6 +571,8 @@ export async function loopWorld(): Promise<LoopWorld> {
   const repo = join(dir, "repo");
   for (const d of [home, bin, repo, join(home, ".eris")]) mkdirSync(d, { recursive: true, mode: 0o700 });
   bootstrapRepo(repo);
+  // The real level would let this machine's own load decide a placement test.
+  writeFileSync(join(bin, "sysctl"), "#!/bin/sh\necho 1\n", { mode: 0o755 });
   writeFileSync(join(bin, "claude"), FAKE_CLAUDE, { mode: 0o755 });
   chmodSync(join(bin, "claude"), 0o755);
   const seen: Seen[] = [];

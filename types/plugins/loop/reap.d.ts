@@ -31,6 +31,8 @@
 import { type Run } from "./deps";
 /** A reservation older than this whose launch never bound a session is orphaned. */
 export declare const ORPHAN_RESERVATION_MS: number;
+/** What a finished loop's program reports in Rex. */
+export declare const REAPED_REX_PROGRAMS: ReadonlySet<string>;
 /** What a reap may do: `dryRun` changes nothing, `worktreesOnly` leaves every session and claim alone. */
 export interface ReapMode {
     readonly dryRun: boolean;
