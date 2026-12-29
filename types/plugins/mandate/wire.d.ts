@@ -272,7 +272,7 @@ export declare const MandateRequestCreate: Schema.Struct<{
     }>>;
 }>;
 export type MandateRequestCreate = typeof MandateRequestCreate.Type;
-/** Where a signer opens a request: an https origin and a plain path, holding no query, escape or bearer prefix. */
+/** Where a signer opens a request: an https origin and a plain path (port at most 65535, no `..` segment), holding no query, escape or bearer prefix. */
 export declare const MandateSignUrl: Schema.String;
 export type MandateSignUrl = typeof MandateSignUrl.Type;
 export declare const MandateRequestCreated: Schema.Struct<{

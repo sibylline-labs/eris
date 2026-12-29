@@ -116,6 +116,10 @@ export interface BuildOptions extends DistributionIdentity {
    *  package.json and the lockfile. This package's own source is always added. */
   readonly sourceRoots?: readonly string[];
   readonly stubs?: readonly BuildStub[];
+  /** The program imports or requires files that only its caller's machine has (a config file to
+   *  evaluate, say). A binary compiled ahead of time refuses to run them unless this is true; it is
+   *  then slightly larger and slower. Bytecode always can. Default: false. */
+  readonly codeFromDisk?: boolean;
   /** Default: `<root>/dist/eris-<os>-<arch>`, for the target. */
   readonly outfile?: string;
   /** A bun compile target (`bun-linux-x64`); the host's when absent. */
@@ -273,6 +277,7 @@ export async function build(opts: BuildOptions): Promise<BuildResult> {
     compile: {
       outfile,
       aot,
+      ...(aot && opts.codeFromDisk === true ? { aotAllowCodeFromDisk: true } : {}),
       ...(opts.target !== undefined ? { target: opts.target } : {}),
       autoloadDotenv: false,
       autoloadBunfig: false,
