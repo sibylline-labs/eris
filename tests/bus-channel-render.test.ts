@@ -32,6 +32,8 @@ const SUBJECT: Record<BusType, string> = {
   "gates.policy": "gates:policy:org",
   "gh.push": "gh:repo:acme/app",
   "ci.run": "ci:run:ci-run-7",
+  "mandate.request": "mandate:request:01MB1BA6BBZ7ASV3WB7ZG48RCX",
+  "mandate.node": "mandate:node:01MB1BA6BBZ7ASV3WB7ZG48RCX",
 };
 
 function envelope(type: BusType, facts: BusFacts = {}, subjects: string[] = [SUBJECT[type]]): BusEnvelope {
