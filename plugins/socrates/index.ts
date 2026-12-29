@@ -164,11 +164,12 @@ export default definePlugin({
     "socrates export-review": {
       summary: "Compile Canon and the project's decisions into review criteria",
       json: true,
-      usage: "[--project <name>] [--out <path> [--check]]",
+      usage: "[--project <name>] [--out <path> [--check]] [--public]",
       flags: [
         { name: "--project", takesValue: true, valueName: "name", summary: "The enrolled project; required when the org enrols several" },
         { name: "--out", takesValue: true, file: true, valueName: "path", summary: "Write the block into this file, such as REVIEW.md" },
         { name: "--check", takesValue: false, summary: "Write nothing; exit 1 when --out's block differs from the compiled one" },
+        { name: "--public", takesValue: false, summary: "Omit hashes and deterministically scrub tracker keys, private links and internal labels for public repos" },
       ],
     },
     "socrates status": {

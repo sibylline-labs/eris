@@ -417,7 +417,7 @@ declare const _default: import("../../src/sdk").ErisPlugin<{
     readonly "socrates export-review": {
         readonly summary: "Compile Canon and the project's decisions into review criteria";
         readonly json: true;
-        readonly usage: "[--project <name>] [--out <path> [--check]]";
+        readonly usage: "[--project <name>] [--out <path> [--check]] [--public]";
         readonly flags: readonly [{
             readonly name: "--project";
             readonly takesValue: true;
@@ -433,6 +433,10 @@ declare const _default: import("../../src/sdk").ErisPlugin<{
             readonly name: "--check";
             readonly takesValue: false;
             readonly summary: "Write nothing; exit 1 when --out's block differs from the compiled one";
+        }, {
+            readonly name: "--public";
+            readonly takesValue: false;
+            readonly summary: "Omit hashes and deterministically scrub tracker keys, private links and internal labels for public repos";
         }];
     };
     readonly "socrates status": {

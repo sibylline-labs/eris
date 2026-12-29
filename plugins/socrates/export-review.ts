@@ -30,7 +30,7 @@ import plugin from "./index";
 import type { SocratesProblem } from "./socrates-contract.v1";
 import { SOCRATES_ROUTES, SocratesConsultRequest, SocratesConsultResponse, type SocratesConsultResult } from "./socrates-contract.v1.verbs";
 
-export const EXPORT_REVIEW_USAGE = `Usage: eris socrates export-review [--project <name>] [--out <path> [--check]]
+export const EXPORT_REVIEW_USAGE = `Usage: eris socrates export-review [--project <name>] [--out <path> [--check]] [--public]
 
 Compile the active entries of Canon and the project's Load-Bearing Decisions into review criteria.
 Superseded entries are left out. The same docs always give the same text.
@@ -42,6 +42,9 @@ Superseded entries are left out. The same docs always give the same text.
   --check            with --out, write nothing: exit 0 when the file already holds the
                      compiled block, exit 1 (socrates-export-drifted) when it differs,
                      lacks the markers or is missing
+  --public           omit entry hashes and deterministically scrub private links, tracker keys
+                     and internal labels so the block is safe to commit in a public repository;
+                     pass --public with --check as well
 
 Without --out the block is printed. --output json prints {criteria: [{name, instructions}], omitted}
 instead of the block; each criterion fits Linear's review criterion fields.
@@ -58,10 +61,11 @@ const isDocNotFound = (problem: SocratesProblem): boolean =>
 export async function runExportReview(args: string[], ctx: VerbContext, deps: SocratesDeps = {}): Promise<number> {
   const a = readArgs(plugin.rows, "socrates export-review", args, ctx, { help: EXPORT_REVIEW_USAGE });
   if (a === null) return 0;
-  const usage = "eris socrates export-review [--project <name>] [--out <path> [--check]]";
+  const usage = "eris socrates export-review [--project <name>] [--out <path> [--check]] [--public]";
   const project = a.flags["--project"];
   const out = a.flags["--out"];
   const check = a.flags["--check"] === true;
+  const isPublic = a.flags["--public"] === true;
   if (check && typeof out !== "string") fail(ctx, "socrates-flag-required", "--check compares against a file and needs --out <path>", usage);
 
   const requests = (["canon", "lbd"] as const).map((doc) => {
@@ -99,7 +103,8 @@ export async function runExportReview(args: string[], ctx: VerbContext, deps: So
   }
 
   const sources = { canon: read[0]!, decisions: read[1]! };
-  const { section, omitted } = compileReviewSection(sources);
+  const compileOpts = isPublic ? { public: true } : undefined;
+  const { section, omitted } = compileReviewSection(sources, compileOpts);
 
   if (typeof out === "string") {
     const path = resolve(deps.cwd ?? process.cwd(), out);
@@ -114,7 +119,8 @@ export async function runExportReview(args: string[], ctx: VerbContext, deps: So
     if (check) {
       if (next !== existing) {
         const why = existing === "" ? "is missing or empty" : existing.includes(REVIEW_BEGIN) ? "holds a block that differs from Canon and the project's decisions" : "has no socrates-review block";
-        fail(ctx, "socrates-export-drifted", `${printable(out)} ${why}; nothing was written`, `run 'eris socrates export-review --out ${printable(out)}' without --check and commit the result`);
+        const publicFlag = isPublic ? " --public" : "";
+        fail(ctx, "socrates-export-drifted", `${printable(out)} ${why}; nothing was written`, `run 'eris socrates export-review${publicFlag} --out ${printable(out)}' without --check and commit the result`);
       }
       ctx.stderr.write(`fresh ${printable(out)}\n`);
       return 0;
@@ -130,7 +136,7 @@ export async function runExportReview(args: string[], ctx: VerbContext, deps: So
   }
 
   if (omitted > 0) ctx.stderr.write(renderWarnLines(`${omitted} entries did not fit the REVIEW.md section and are not listed in it`, "socrates-export-truncated"));
-  if (ctx.format === "json") ctx.stdout.write(`${JSON.stringify({ criteria: reviewCriteria(sources), omitted })}\n`);
+  if (ctx.format === "json") ctx.stdout.write(`${JSON.stringify({ criteria: reviewCriteria(sources, compileOpts), omitted })}\n`);
   else if (typeof out !== "string") ctx.stdout.write(section);
   return 0;
 }

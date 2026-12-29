@@ -24,7 +24,7 @@ eris socrates discover      [--since <rev>] [--limit <n>] [--output json]
 eris socrates discover      --advance <rev> [--output json]
 eris socrates evidence      <fragment-id> [--output json]
 eris socrates policy        [--cached] [--output json]
-eris socrates export-review [--project <name>] [--out <path> [--check]] [--output json]
+eris socrates export-review [--project <name>] [--out <path> [--check]] [--public] [--output json]
 eris socrates dream         [--team <key|id>] [--dry-run | --apply] [--output json]
 eris socrates dream         --run <id> | --reset-tombstones [--hash <8hex>] [--team <key|id>] [--apply] [--output json]
 eris socrates enrol         <project> [--remove] [--output json]
@@ -169,7 +169,7 @@ A `decision` must carry either `--answer` or `--unfit`, a `practice` must carry 
 ## `export-review`
 
 ```bash
-eris socrates export-review [--project <name>] [--out <path> [--check]] [--output json]
+eris socrates export-review [--project <name>] [--out <path> [--check]] [--public] [--output json]
 ```
 
 Deterministically compiles current Canon and project Load-Bearing Decisions into review criteria
