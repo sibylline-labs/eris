@@ -164,7 +164,13 @@ pub fn resolve_bearer(home: str, cwd: str) -> Bearer needs { std.sys.Env, std.sy
     if env_url is .Some(u) { url = u.clone() }
     if env_token is .Some(t) { token = t.clone() }
     if token.is_empty() { fail stop(login_required(), 3) }
-    if url.is_empty() { url = "https://api.sibylline.group" }
+    if url.is_empty() {
+        // An env token belongs to an endpoint someone named; it is never sent to the default host by omission.
+        if env_token.is_some() {
+            fail stop(Block { slug: "yak-url-unresolved", what: "ERIS_YAKS_TOKEN is set but no Yaks URL is, so the token is not sent", fix: "set ERIS_YAKS_URL to the endpoint that token belongs to, or unset ERIS_YAKS_TOKEN and run 'eris login'" }, 1)
+        }
+        url = "https://api.sibylline.group"
+    }
     if !loopback_or_https(url) {
         fail stop(Block { slug: "login-url-refused", what: "the eris login URL is not https or loopback http, so the token is not sent", fix: "set ERIS_YAKS_URL to the gateway's https URL (http only for localhost, 127.0.0.1 or [::1]), or run 'eris login' again" }, 1)
     }

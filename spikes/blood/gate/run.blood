@@ -1,0 +1,92 @@
+/// `eris gate check | record` over the slice this port carries (plugins/gate/{gate,check,record}.ts).
+namespace gate
+
+/// What a verb runs with once its command line has parsed.
+struct Verb { home: str, cwd: str }
+
+pub fn run(argv: [str]) -> u8 needs { http.Client, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio } {
+    try { dispatch(argv)?; 0 } catch { core.Exit { code } => code }
+}
+
+priv fn dispatch(argv: [str]) needs { http.Client, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio } fails { core.Exit } {
+    if argv.len() < 2 || argv[0] != "gate" { fail core.unported("this command line") }
+    if argv[1] == "check" { run_check(argv[2..argv.len()])? } else if argv[1] == "record" { run_record(argv[2..argv.len()])? } else { fail core.unported("eris gate ${argv[1]}") }
+}
+
+fn verb() -> Verb needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { core.Exit } {
+    let home = std.sys.Env.var("HOME") ?? ""
+    if !home.starts_with("/") || (home.len() > 1 && home.ends_with("/")) { fail core.unported("a HOME that is not a plain absolute path") }
+    let cwd = std.sys.Fs.resolve(".") catch { _ => fail core.unported("a current directory that cannot be read") }
+    Verb { home, cwd }
+}
+
+/// A command line missing a required flag: the block naming the usage, exit 1.
+fn refuse(what: str, usage: str) -> core.Exit needs { std.sys.Env, std.sys.Stdio } {
+    core.stop(core.Block { slug: "gate-usage", what: what.clone(), fix: "usage: $usage" }, 1)
+}
+
+/// The command line parsed but names something it may not: exit 2.
+fn usage(what: str, fix: str) -> core.Exit needs { std.sys.Env, std.sys.Stdio } {
+    core.stop(core.Block { slug: "gate-usage", what: what.clone(), fix: fix.clone() }, 2)
+}
+
+/// Parse a verb's flags. Any refusal of the grammar itself, `--help` and `--json` are left to the TypeScript.
+fn read_flags(argv: [str], flags: Vec<core.Flag>, operands: u64) -> core.Args needs { std.sys.Env, std.sys.Stdio } fails { core.Exit } {
+    let a = match (try core.parse_args(argv, flags)) { .Ok(a) => a, .Err(e) => fail core.unported("this command line (${e.why})") }
+    if a.help || a.json { fail core.unported("--help or --json") }
+    if a.pos.len() > operands { fail core.unported("an extra operand") }
+    for kv in a.values { if kv.1.is_empty() { fail core.unported("an empty ${kv.0}") } }
+    a
+}
+
+/// Gate names and the issue key, checked before anything is sent.
+fn validate_target(gates: Vec<str>, issue: str) needs { std.sys.Env, std.sys.Stdio } fails { core.Exit } {
+    if !is_issue_key(issue) {
+        let .Some(shown) = safe_id(issue) else { fail core.unported("a non-ASCII --issue") }
+        fail usage("--issue $shown: not an issue key", "Pass a key like ABC-123.")
+    }
+    let bad: Vec<str> = []
+    for g in gates {
+        if is_gate_name(g) { continue }
+        let .Some(w) = shown_word(g) else { fail core.unported("a non-ASCII gate name") }
+        bad.push(w)
+    }
+    if gates.is_empty() || !bad.is_empty() {
+        let shown = if bad.is_empty() { "(none given)" } else { std.text.join(bad, ", ") }
+        fail usage("gate name(s) not kebab-case: $shown", "Name gates like plan-review or posture-check.")
+    }
+}
+
+/// `^[A-Za-z][a-z]{0,11}(?:[-_][a-z]{1,12})*$` within `max` characters.
+priv fn is_plain(s: str, max: u64) -> bool {
+    if s.is_empty() || s.len() > max || !(is_lower(s.byte(0)) || is_upper(s.byte(0))) { return false }
+    let run: u64 = 1
+    for i in 1..s.len() {
+        let c = s.byte(i)
+        if c == '-' || c == '_' {
+            if run == 0 { return false }
+            run = 0
+        } else {
+            run += 1
+            if !is_lower(c) || run > 12 { return false }
+        }
+    }
+    run > 0
+}
+
+/// `shownWord` for printable ASCII: a word that may be a secret is named by its length.
+fn shown_word(s: str) -> Option<str> {
+    for i in 0..s.len() { if s.byte(i) < 0x20 || s.byte(i) >= 0x7f { return .None } }
+    if s.len() <= 2 || is_plain(s, 20) { return .Some(s.clone()) }
+    if s.starts_with("-") { return .None }
+    .Some("<${s.len()} characters, not shown: may be a secret>")
+}
+
+fn out(line: str) needs { std.sys.Stdio } { let _ = try std.sys.Stdio.write_out("$line\n") }
+
+fn warn(line: str) needs { std.sys.Stdio } { let _ = try std.sys.Stdio.write_err_bytes("$line\n") }
+
+test "words a refusal may repeat" {
+    assert shown_word("plan_review") == .Some("plan_review") && shown_word("Plan") == .Some("Plan")
+    assert shown_word("abcdefghijklmnop") == .Some("<16 characters, not shown: may be a secret>") && shown_word("PLAN").is_some()
+}

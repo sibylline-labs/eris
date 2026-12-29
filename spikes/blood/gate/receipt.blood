@@ -1,0 +1,300 @@
+/// The gate-receipt@v2 contract as packages/gates-contract/src/{receipt,client}.ts decodes it. Every row of a
+/// listing is decoded in full, judged or not: a record that does not decode stops the check.
+namespace gate
+
+/// Why a payload is not a receipt this port reads: `Bad` is the contract's own refusal, `Unported` is ours.
+@derive(Eq, Show) enum Undecodable { Bad, Unported { what: str } }
+
+struct Copy { content: str, bytes: f64 }
+
+struct Artifact { is_git: bool, repo: str, ref: str, commit: Option<str>, path: str, sha256: str, copy: Option<Copy> }
+
+struct Evidence { kind: str, content: str, sha256: str }
+
+struct Receipt { gate: str, issue: str, verdict: str, artifact: Artifact, authorized: Option<str>, evidence: Vec<Evidence> }
+
+/// A UTC instant: epoch milliseconds, then the nanoseconds below them.
+@derive(Copy, Eq) struct At { ms: i64, sub: u64 }
+
+fn at_ge(a: At, b: At) -> bool { a.ms > b.ms || (a.ms == b.ms && a.sub >= b.sub) }
+
+struct Row { id: str, created_at: str, at: At, version: str }
+
+// --- character classes --------------------------------------------------------------------------------
+
+fn is_digit(c: u8) -> bool { c >= '0' && c <= '9' }
+fn is_lower(c: u8) -> bool { c >= 'a' && c <= 'z' }
+fn is_upper(c: u8) -> bool { c >= 'A' && c <= 'Z' }
+fn is_alnum(c: u8) -> bool { is_digit(c) || is_lower(c) || is_upper(c) }
+
+fn is_hex(s: str, len: u64, upper: bool) -> bool {
+    if s.len() != len { return false }
+    for i in 0..len {
+        let c = s.byte(i)
+        if !(is_digit(c) || (c >= 'a' && c <= 'f') || (upper && c >= 'A' && c <= 'F')) { return false }
+    }
+    true
+}
+
+/// `^[a-z0-9]+(-[a-z0-9]+)*$`, at most 128 characters.
+fn is_gate_name(s: str) -> bool {
+    if s.is_empty() || s.len() > 128 { return false }
+    let dash = true
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if c == '-' {
+            if dash { return false }
+            dash = true
+        } else {
+            if !(is_digit(c) || is_lower(c)) { return false }
+            dash = false
+        }
+    }
+    !dash
+}
+
+/// `^[A-Z][A-Z0-9]*-[0-9]+$`, at most 64 characters.
+fn is_issue_key(s: str) -> bool {
+    if s.len() > 64 || s.is_empty() || !is_upper(s.byte(0)) { return false }
+    let dash = s.find("-") ?? s.len()
+    if dash + 1 >= s.len() { return false }
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if i < dash && !(is_upper(c) || is_digit(c)) { return false }
+        if i > dash && !is_digit(c) { return false }
+    }
+    true
+}
+
+fn utf16_len(s: str) -> u64 {
+    let n: u64 = 0
+    for c in s.chars() { n += if c >= 0x10000u32 { 2 } else { 1 } }
+    n
+}
+
+/// `isValidReceiptActor`. Visibility of an all-non-ASCII actor turns on Unicode categories this port does not hold.
+fn actor_ok(s: str) -> bool fails { Undecodable } {
+    if utf16_len(s) > 256 { return false }
+    let visible = false
+    let wide = false
+    for c in s.chars() {
+        if c < 0x20u32 || (c >= 0x7fu32 && c <= 0x9fu32) || c == 0x61cu32 || c == 0x200eu32 || c == 0x200fu32 { return false }
+        if (c >= 0x2028u32 && c <= 0x202eu32) || (c >= 0x2066u32 && c <= 0x2069u32) { return false }
+        if c > 0x20u32 && c < 0x7fu32 { visible = true }
+        if c >= 0x80u32 { wide = true }
+    }
+    if !visible && wide { fail .Unported { what: "a receipt actor with no ASCII character" } }
+    visible
+}
+
+fn is_safe_git_path(p: str) -> bool {
+    if p.is_empty() || p.contains("\0") || p.contains("\\") || p.starts_with("/") || p.ends_with("/") { return false }
+    if p.len() >= 2 && p.byte(1) == ':' && (is_lower(p.byte(0)) || is_upper(p.byte(0))) { return false }
+    for seg in p.split("/") {
+        if seg == "" || seg == "." || seg == ".." || std.text.ascii_lower_str(seg) == ".git" { return false }
+    }
+    true
+}
+
+// --- timestamps ----------------------------------------------------------------------------------------
+
+/// `len` digits at `at`, or none.
+fn digits(s: str, at: u64, len: u64) -> Option<i64> {
+    if at + len > s.len() { return .None }
+    let n: i64 = 0
+    for i in at..at + len {
+        let c = s.byte(i)
+        if !is_digit(c) { return .None }
+        n = n * 10 + (c - '0').to_i64()
+    }
+    .Some(n)
+}
+
+fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
+    let y = if month <= 2 { year - 1 } else { year }
+    let era = y / 400
+    let yoe = y - era * 400
+    let mp = (month + 9) % 12
+    let doy = (153 * mp + 2) / 5 + day - 1
+    era * 146097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719468
+}
+
+fn month_days(year: i64, month: i64) -> i64 {
+    if month == 2 { return if (year % 4 == 0 && year % 100 != 0) || year % 400 == 0 { 29 } else { 28 } }
+    if month == 4 || month == 6 || month == 9 || month == 11 { 30 } else { 31 }
+}
+
+/// `parseIsoParts`: an ISO-8601 instant with an explicit zone, or none.
+fn parse_at(s: str) -> Option<At> {
+    if s.len() > 64 || s.len() < 20 { return .None }
+    if s.byte(4) != '-' || s.byte(7) != '-' || s.byte(13) != ':' || s.byte(16) != ':' { return .None }
+    let t = s.byte(10)
+    if t != 'T' && t != 't' && t != ' ' { return .None }
+    let year = digits(s, 0, 4)?
+    let month = digits(s, 5, 2)?
+    let day = digits(s, 8, 2)?
+    let hour = digits(s, 11, 2)?
+    let minute = digits(s, 14, 2)?
+    let second = digits(s, 17, 2)?
+    let i: u64 = 19
+    let ms: i64 = 0
+    let sub: u64 = 0
+    if s.byte(i) == '.' {
+        i += 1
+        let from = i
+        while i < s.len() && is_digit(s.byte(i)) {
+            let d = (s.byte(i) - '0').to_u64()
+            let k = i - from
+            if k < 3 { ms = ms * 10 + d.to_i64() } else if k < 9 { sub = sub * 10 + d }
+            i += 1
+        }
+        let n = i - from
+        if n == 0 { return .None }
+        for _ in std.num.min(n, 3)..3 { ms = ms * 10 }
+        if n > 3 { for _ in std.num.min(n, 9)..9 { sub = sub * 10 } }
+    }
+    if i >= s.len() { return .None }
+    let offset: i64 = 0
+    let z = s.byte(i)
+    if z == 'Z' || z == 'z' {
+        if i + 1 != s.len() { return .None }
+    } else {
+        if z != '+' && z != '-' { return .None }
+        let h = digits(s, i + 1, 2)?
+        let at = if i + 3 < s.len() && s.byte(i + 3) == ':' { i + 4 } else { i + 3 }
+        let m = digits(s, at, 2)?
+        if at + 2 != s.len() || h > 23 || m > 59 { return .None }
+        offset = (h * 60 + m) * 60000
+        if z == '-' { offset = -offset }
+    }
+    // Date.UTC reads a year below 100 as 19xx, so the TypeScript's own round trip refuses it.
+    if year < 100 || month < 1 || month > 12 || day < 1 || day > month_days(year, month) { return .None }
+    if hour > 23 || minute > 59 || second > 59 { return .None }
+    let secs = days_from_civil(year, month, day) * 86400 + hour * 3600 + minute * 60 + second
+    .Some(At { ms: secs * 1000 + ms - offset, sub })
+}
+
+// --- decoding ------------------------------------------------------------------------------------------
+
+fn need_str(n: std.json.DocNode, key: str) -> str fails { Undecodable } {
+    let .Some(v) = n.get(key) else { fail .Bad }
+    v.as_str() ?? fail_bad()?
+}
+
+fn fail_bad() -> str fails { Undecodable } { fail .Bad }
+
+fn opt_str(n: std.json.DocNode, key: str) -> Option<str> fails { Undecodable } {
+    let .Some(v) = n.get(key) else { return .None }
+    let .Some(s) = v.as_str() else { fail .Bad }
+    .Some(s)
+}
+
+fn need_sha(n: std.json.DocNode, key: str) -> str fails { Undecodable } {
+    let s = need_str(n, key)?
+    if !is_hex(s, 64, false) { fail .Bad }
+    s
+}
+
+fn opt_copy(n: std.json.DocNode) -> Option<Copy> fails { Undecodable } {
+    let .Some(c) = n.get("copy") else { return .None }
+    if need_str(c, "encoding")? != "gzip+base64" { fail .Bad }
+    let content = need_str(c, "content")?
+    let .Some(b) = c.get("bytes") else { fail .Bad }
+    let .Some(bytes) = b.as_f64() else { fail .Bad }
+    .Some(Copy { content, bytes })
+}
+
+fn decode_artifact(n: std.json.DocNode) -> Artifact fails { Undecodable } {
+    let tag = need_str(n, "_tag")?
+    if tag == "file" {
+        return Artifact { is_git: false, repo: "", ref: "", commit: .None, path: need_str(n, "path")?, sha256: need_sha(n, "sha256")?, copy: opt_copy(n)? }
+    }
+    if tag != "git" { fail .Bad }
+    let commit = opt_str(n, "commit")?
+    if commit is .Some(c) { if !is_hex(c, 40, true) { fail .Bad } }
+    let path = need_str(n, "path")?
+    if !is_safe_git_path(path) { fail .Bad }
+    Artifact { is_git: true, repo: need_str(n, "repo")?, ref: need_str(n, "ref")?, commit, path, sha256: need_sha(n, "sha256")?, copy: opt_copy(n)? }
+}
+
+fn decode_evidence(n: std.json.DocNode) -> Evidence fails { Undecodable } {
+    let kind = need_str(n, "kind")?
+    if kind == "screenshot" || kind == "video" || kind == "review-report" { fail .Unported { what: "$kind evidence" } }
+    if kind != "text" && kind != "log" && kind != "test-run" && kind != "e2e" { fail .Bad }
+    let _ = opt_str(n, "name")?
+    Evidence { kind, content: need_str(n, "content")?, sha256: need_sha(n, "sha256")? }
+}
+
+fn check_doctrine(d: std.json.DocNode) fails { Undecodable } {
+    let _ = need_str(d, "path")?
+    let _ = need_sha(d, "sha256")?
+    for k in ["name", "posture", "policy_hash", "scope"] { let _ = opt_str(d, k)? }
+    let _ = opt_copy(d)?
+    if opt_str(d, "mode")? is .Some(m) { if m != "complete" && m != "layer" { fail .Bad } }
+    if d.get("clamped_count") is .Some(c) { if !c.is_number() { fail .Bad } }
+}
+
+fn check_actor_info(a: std.json.DocNode) fails { Undecodable } {
+    let kind = need_str(a, "kind")?
+    if kind != "session" && kind != "human" { fail .Bad }
+    let _ = need_str(a, "name")?
+    for k in ["runtime", "url", "launched_by"] { let _ = opt_str(a, k)? }
+}
+
+/// `decodePayload("v2", ..)`: every field checked, undeclared keys dropped.
+fn decode_receipt(n: std.json.DocNode) -> Receipt fails { Undecodable } {
+    let schema = need_str(n, "schema")?
+    if schema == "gate-receipt@v3" { fail .Unported { what: "a gate-receipt@v3 record" } }
+    if schema != "gate-receipt@v2" { fail .Bad }
+    let gate = need_str(n, "gate")?
+    let issue = need_str(n, "issue")?
+    if !is_gate_name(gate) || !is_issue_key(issue) { fail .Bad }
+    let verdict = need_str(n, "verdict")?
+    if verdict != "PASS" && verdict != "AMENDED" && verdict != "BLOCKING" && verdict != "SKIPPED" { fail .Bad }
+    let .Some(art) = n.get("artifact") else { fail .Bad }
+    let artifact = decode_artifact(art)?
+    if n.get("rubrics") is .Some(r) {
+        if !r.is_array() || r.len() == 0 { fail .Bad }
+        let it = r.elems()
+        while it.next(r) is .Some(x) { if !x.is_str() { fail .Bad } }
+    }
+    if n.get("doctrine") is .Some(d) { check_doctrine(d)? }
+    if opt_str(n, "user_impact")? is .Some(u) { if u != "U0" && u != "U1" && u != "U2" && u != "U3" { fail .Bad } }
+    let authorized = opt_str(n, "authorized")?
+    let _ = opt_str(n, "reason")?
+    if !actor_ok(need_str(n, "actor")?)? { fail .Bad }
+    if n.get("actor_info") is .Some(a) { check_actor_info(a)? }
+    let .Some(ev) = n.get("evidence") else { fail .Bad }
+    if !ev.is_array() { fail .Bad }
+    let evidence: Vec<Evidence> = []
+    let it = ev.elems()
+    while it.next(ev) is .Some(e) { evidence.push(decode_evidence(e)?) }
+    if parse_at(need_str(n, "recorded_at")?).is_none() { fail .Bad }
+    Receipt { gate, issue, verdict, artifact, authorized, evidence }
+}
+
+/// `safeCommentId` for an ASCII id; any other id is left to the TypeScript.
+fn safe_id(id: str) -> Option<str> {
+    let out = ""
+    for c in id.chars() {
+        if c >= 0x7fu32 { return .None }
+        if c < 0x20u32 { out.push(" ") } else { let b: u8 = c.to_u8(); out.push_byte(b) }
+    }
+    let t = out.trim()
+    if t.len() > 128 { t = t[0..128].clone() }
+    if t.is_empty() { .Some("(unknown)") } else { .Some(t) }
+}
+
+test "instants" {
+    assert parse_at("1970-01-01T00:00:00Z") == .Some(At { ms: 0, sub: 0 })
+    assert parse_at("2026-11-02T12:00:00.000000001+02:00") == .Some(At { ms: 1793613600000, sub: 1 })
+    assert parse_at("2024-02-29 23:59:59.1z") == .Some(At { ms: 1709251199100, sub: 0 })
+    assert parse_at("2026-02-30T10:00:00Z").is_none() && parse_at("2026-11-02T08:59:58").is_none() && parse_at("0099-01-01T00:00:00Z").is_none()
+    assert parse_at("2026-11-02T12:00:00.Z").is_none() && parse_at("2026-11-02T12:00:00+0200x").is_none()
+}
+
+test "names" {
+    assert is_gate_name("plan-review") && !is_gate_name("a--b") && !is_gate_name("-a") && !is_gate_name("a-")
+    assert is_issue_key("ABC-7") && !is_issue_key("abc-7") && !is_issue_key("ABC-") && !is_issue_key("ABC") && !is_issue_key("A-1-2")
+    assert !is_safe_git_path("a/.GIT/x") && !is_safe_git_path("../a") && !is_safe_git_path("c:/x") && is_safe_git_path("a/b.md")
+}

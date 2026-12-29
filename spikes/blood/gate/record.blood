@@ -1,0 +1,395 @@
+/// `eris gate record <gate> --issue --verdict --artifact [--evidence]... [--actor]`: hash the artifact, prove it is
+/// committed and pushed, scan what goes out, attach a gzip copy, and POST one gate-receipt@v2 (plugins/gate/record.ts).
+namespace gate
+
+priv const INLINE_MAX: u64 = 16384
+priv const COPY_MAX: u64 = 49152
+
+struct Actor { key: str, name: str }
+
+fn run_record(argv: [str]) needs { http.Client, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio } fails { core.Exit } {
+    let a = read_flags(argv, [
+        core.Flag { name: "--issue", takes_value: true }
+        core.Flag { name: "--verdict", takes_value: true }
+        core.Flag { name: "--artifact", takes_value: true }
+        core.Flag { name: "--evidence", takes_value: true, repeatable: true }
+        core.Flag { name: "--actor", takes_value: true }
+    ], 1)?
+    let gate = if a.pos.is_empty() { "" } else { a.pos[0].clone() }
+    let missing: Vec<str> = []
+    if gate.is_empty() { missing.push("<gate>") }
+    for f in ["--issue", "--verdict", "--artifact"] { if a.value(f).is_none() { missing.push(f.clone()) } }
+    if !missing.is_empty() { fail refuse("gate record: missing ${std.text.join(missing, ", ")}", "eris gate record $RECORD_USAGE") }
+    if is_gate_name(gate) && !is_ported_gate(gate) { fail core.unported("the gate $gate") }
+    let v = verb()?
+    refuse_policy_tree(v.home, v.cwd)?
+    let now = iso_now()
+    let verdict = a.value("--verdict") ?? ""
+    if verdict == "SKIPPED" { fail core.unported("--verdict SKIPPED") }
+    if verdict != "PASS" && verdict != "AMENDED" && verdict != "BLOCKING" {
+        fail usage("--verdict $verdict: not PASS, AMENDED or BLOCKING", "Pass --verdict PASS|AMENDED|BLOCKING.")
+    }
+    let g = Git.live(v.home, false)
+    let who = resolve_actor(mut g, v.cwd, a.value("--actor"))?
+    let ep = endpoint(v.home, v.cwd)?
+    let issue = a.value("--issue") ?? ""
+    let path = a.value("--artifact") ?? ""
+    validate_target([gate.clone()], issue)?
+    if !(actor_ok(who.key) ?? false) || !scan.strings([who.key.clone()]).is_empty() {
+        fail usage("--actor is invalid", "Pass a non-blank single-line actor identifier without control/bidi characters or credential tokens (at most 256 characters).")
+    }
+
+    let bytes = std.sys.Fs.read(if path.starts_with("/") { path.clone() } else { absolute(v.cwd, path) }) catch {
+        _ => fail core.stop(core.Block { slug: "gate-file-unreadable", what: "--artifact $path: cannot read the file", fix: "Pass the path of an existing file to --artifact (relative paths resolve from the current directory)." }, 3)
+    }
+    let sha = sha_hex(bytes)
+    let located = locate(mut g, v.cwd, path, sha)?
+    let evidence = read_evidence(a.all("--evidence"))?
+    let copied = copy_of(bytes, verdict != "BLOCKING")
+    if (copied.how == "too-large" || copied.how == "secret") && !located.is_git && (std.path.file_name(located.path) ?? "") == "final-gates.diff" {
+        fail core.unported("a diff bound to git by a diff-rebuild line")
+    }
+    let draft = Draft { gate: gate.clone(), issue: issue.clone(), verdict: verdict.clone(), who, evidence, now, artifact: Artifact { sha256: sha.clone(), copy: copied.copy, ..located } }
+    // The TypeScript names the record by the digest of its own rendering, then renders it again in the body.
+    if sha_hex(render_receipt(draft).view_of()).len() != 64 { fail core.unported("a receipt with no digest") }
+    let id = std.Uuid.v4() catch { _ => fail core.unported("a machine with no random source") }
+    let stored = append(ep, id.text(), draft)?
+    out(stored.0)
+    if copied.how == "not-text" { warn("WARN $path: no copy carried: not UTF-8 text (or binary), so the secret scan cannot read it; check needs the live file") }
+    if copied.how == "secret" { warn("WARN $path: no copy carried: the secret scan matched ${std.text.join(copied.rules, ", ")}; check needs the live file") }
+    if copied.how == "too-large" {
+        let bound = false
+        for e in draft.evidence { if e.content.starts_with("diff-rebuild: ") { bound = true } }
+        warn("WARN $path: no copy carried (encoded past $COPY_MAX bytes); ${if bound { "check re-derives it from the recorded base and head" } else { "check needs the live file" }}")
+    }
+    let note = if stored.1 is .Some(s) { ", stored record ${s[0..std.num.min(s.len(), 12)]}" } else { "" }
+    warn("INFO ✓ recorded $gate $verdict on $issue (artifact sha256 ${sha[0..12]}$note)")
+}
+
+// --- who records ------------------------------------------------------------------------------------------
+
+/// The `--actor` flag, else git's identity, else `$USER`. A session actor is left to the TypeScript, which names
+/// it from the runtime's own files.
+priv fn resolve_actor(mut g: Git, cwd: str, flag: Option<str>) -> Actor needs { std.sys.Env, std.sys.Process, std.sys.Stdio } fails { core.Exit } {
+    for k in ["CLAUDE_CODE_SESSION_ID", "OPENCODE_SESSION_ID"] {
+        if !(std.sys.Env.var(k) ?? "").trim().is_empty() { fail core.unported("a receipt recorded from a runtime session ($k)") }
+    }
+    if flag is .Some(f) {
+        let key = f.trim()
+        if key.is_empty() { fail usage("--actor is blank", "Pass a non-empty actor identity or omit --actor.") }
+        require_plain_actor(key)?
+        return Actor { name: display_name(key, key), key }
+    }
+    let e = git(mut g, cwd, ["config", "user.email"])?
+    let email = (g.text(e) ?? "").trim()
+    let n = git(mut g, cwd, ["config", "user.name"])?
+    let name = (g.text(n) ?? "").trim()
+    let key = if !email.is_empty() { email } else {
+        let user = (std.sys.Env.var("USER") ?? "").trim()
+        if user.is_empty() { "unknown" } else { user }
+    }
+    require_plain_actor(key)?
+    Actor { name: display_name(if name.is_empty() { key } else { name }, key), key }
+}
+
+/// Only an email or handle: a session, subagent, doctrine or repo actor in any spelling reads differently.
+priv fn require_plain_actor(key: str) needs { std.sys.Env, std.sys.Stdio } fails { core.Exit } {
+    let named = false
+    for i in 0..key.len() {
+        let c = key.byte(i)
+        if is_alnum(c) { named = true } else if c != '@' && c != '.' && c != '_' && c != '+' && c != '-' {
+            fail core.unported("an actor that is not a plain email or handle")
+        }
+    }
+    let k = std.text.ascii_lower_str(key)
+    for w in ["session", "agent", "doctrine", "repo", "mnd_", "mct_", "sib_"] { if k.contains(w) { fail core.unported("an actor that may name a session or a grant") } }
+    if !named { fail core.unported("an actor with no letter or digit") }
+}
+
+/// The name shown beside the key, its leading `@`s off.
+priv fn display_name(raw: str, key: str) -> str {
+    let i: u64 = 0
+    while i < raw.len() && raw.byte(i) == '@' { i += 1 }
+    let t = raw[i..raw.len()].clone().trim()
+    if t.is_empty() { key.clone() } else { t }
+}
+
+// --- where the artifact is -----------------------------------------------------------------------------------
+
+priv fn uncommitted(what: str, fix: str) -> core.Exit needs { std.sys.Env, std.sys.Stdio } {
+    core.stop(core.Block { slug: "gate-artifact-uncommitted", what: what.clone(), fix: fix.clone() }, 3)
+}
+
+/// A `git` locator for a committed, pushed file in a hosted checkout, else an absolute `file`.
+priv fn locate(mut g: Git, cwd: str, path: str, sha: str) -> Artifact needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { core.Exit } {
+    let raw = if path.starts_with("/") { path.clone() } else { absolute(cwd, path) }
+    let abs = std.sys.Fs.resolve(raw) ?? raw
+    let file = Artifact { is_git: false, repo: "", ref: "", commit: .None, path: abs.clone(), sha256: sha.clone(), copy: .None }
+    let .Some(root) = repo_root(mut g, std.path.parent(abs) ?? "/")? else { return file }
+    let .Some(slug) = origin_slug(mut g, root)? else { return file }
+    let top = std.sys.Fs.resolve(root) ?? root
+    let prefix = if top == "/" { "/" } else { "$top/" }
+    if !abs.starts_with(prefix) { return file }
+    let rel = abs[prefix.len()..abs.len()].clone()
+    if rel.is_empty() || rel == ".git" || rel.starts_with(".git/") { return file }
+    let not_committed = "--artifact $path: in-repo artifact $rel is not committed at HEAD (commit and push first)"
+    let commit_fix = "Commit and push first:\n  git add $rel && git commit -m \"...\" && git push"
+    let .Some(commit) = rev_parse(mut g, "HEAD", root)? else { fail uncommitted(not_committed, commit_fix) }
+    let status = status_of(mut g, root, rel)?
+    let blob = show(mut g, root, "HEAD", rel)?
+    let clean = (status ?? "dirty").is_empty()
+    let held = match blob { .Some(b) => sha_hex(b) == sha, .None => false }
+    if !clean || !held { fail uncommitted(not_committed, commit_fix) }
+    if !pushed_to_origin(mut g, root, commit)? {
+        fail uncommitted("--artifact $path: commit ${commit[0..12]} holding $rel is not pushed to origin (commit and push first)", "Commit and push first:\n  git push -u origin HEAD")
+    }
+    let b = git(mut g, root, ["symbolic-ref", "--quiet", "--short", "HEAD"])?
+    let branch = (g.text(b) ?? "").trim()
+    Artifact { is_git: true, repo: slug, ref: if branch.is_empty() { commit.clone() } else { branch }, commit: .Some(commit), path: rel, sha256: sha.clone(), copy: .None }
+}
+
+/// Whether `origin` holds `commit`: the local remote refs, else `ls-remote`'s tips, else a local tip that reaches it.
+priv fn pushed_to_origin(mut g: Git, root: str, commit: str) -> bool needs { std.sys.Env, std.sys.Process, std.sys.Stdio } fails { core.Exit } {
+    let local = git(mut g, root, ["for-each-ref", "--contains=$commit", "--format=%(refname)", "refs/remotes/origin"])?
+    if g.text(local) is .Some(t) { if !t.trim().is_empty() { return true } }
+    g.timeout_ns = 60_000_000_000
+    defer g.timeout_ns = 600_000_000_000
+    let remote = git(mut g, root, ["ls-remote", "origin"])?
+    let .Some(listed) = g.text(remote) else { return false }
+    let tips: std.Set<str> = Set.new()
+    for l in listed.split("\n") {
+        let sha = l[0..l.find("\t") ?? l.len()].clone().trim()
+        if !sha.is_empty() { let _ = tips.insert(sha) }
+    }
+    if tips.contains(commit) { return true }
+    let held = git(mut g, root, ["cat-file", "--batch-all-objects", "--unordered", "--batch-check=%(objectname) %(objecttype)"])?
+    let .Some(objects) = g.text(held) else { return false }
+    let found: Vec<str> = []
+    for l in objects.split("\n") {
+        if !l.ends_with(" commit") { continue }
+        let sha = l[0..l.len() - 7].clone()
+        if tips.contains(sha) && !found.contains(sha) { found.push(sha) }
+    }
+    let i: u64 = 0
+    while i < found.len() {
+        let end = std.num.min(i + 1000, found.len())
+        let args: Vec<str> = ["rev-list", "--max-count=1", commit.clone(), "--not"]
+        for k in i..end { args.push(found[k].clone()) }
+        let r = git(mut g, root, args)?
+        if g.text(r) is .Some(t) { if t.trim().is_empty() { return true } }
+        i = end
+    }
+    false
+}
+
+// --- what goes out --------------------------------------------------------------------------------------------
+
+/// Each `--evidence` text with its digest; one that is too long or holds a secret refuses the whole receipt.
+priv fn read_evidence(texts: Vec<str>) -> Vec<Evidence> needs { std.sys.Env, std.sys.Stdio } fails { core.Exit } {
+    for t in texts {
+        if t.len() > INLINE_MAX {
+            fail core.stop(core.Block { slug: "gate-evidence-too-large", what: "--evidence (text): ${t.len()} bytes; inline evidence is at most $INLINE_MAX", fix: "Record the part of the file the gate relied on (a failure summary, the last lines of a log)." }, 2)
+        }
+    }
+    let leaked: Vec<str> = []
+    for i in 0..texts.len() {
+        let rules = distinct(scan.strings(["kind", "text", "content", texts[i].clone()]))
+        if !rules.is_empty() { leaked.push("--evidence #${i + 1} holds a secret (${std.text.join(rules, ", ")})") }
+    }
+    if !leaked.is_empty() {
+        fail core.stop(core.Block { slug: "gate-secret-detected", what: "${std.text.join(leaked, "; ")}; no receipt was posted", fix: "Remove the secret from what is named above and re-run; this check cannot be overridden." }, 2)
+    }
+    let out: Vec<Evidence> = []
+    for t in texts { out.push(Evidence { kind: "text", content: t.clone(), sha256: sha_hex(std.bytes.of_str(t)) }) }
+    out
+}
+
+priv fn distinct(xs: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for x in xs { if !out.contains(x) { out.push(x.clone()) } }
+    out
+}
+
+priv struct Copied { how: str, copy: Option<Copy> = .None, rules: Vec<str> = [] }
+
+/// The gzip copy a passing receipt carries, or why it carries none.
+priv fn copy_of(bytes: Vec<u8>, wanted: bool) -> Copied {
+    if !wanted { return Copied { how: "not-copied" } }
+    if bytes.is_empty() { return Copied { how: "empty" } }
+    let text = match (try bytes.to_str()) { .Ok(t) => t, .Err(_) => return Copied { how: "not-text" } }
+    if text.contains("\0") { return Copied { how: "not-text" } }
+    let rules = distinct(scan.strings([text]))
+    if !rules.is_empty() { return Copied { how: "secret", rules } }
+    let content = std.enc.base64_str(std.compress.gzip.compress_level(bytes, 6), .Standard)
+    if content.len() > COPY_MAX { return Copied { how: "too-large" } }
+    Copied { how: "carried", copy: .Some(Copy { content, bytes: bytes.len().to_f64() }) }
+}
+
+priv struct Draft { gate: str, issue: str, verdict: str, artifact: Artifact, who: Actor, evidence: Vec<Evidence>, now: str }
+
+/// `"key":"value"` as JSON.stringify writes it, after a comma unless it opens the object.
+priv fn field(mut b: std.bytes.Bytes, open: bool, key: str, value: str) {
+    b.push_str(if open { "{\"" } else { ",\"" })
+    b.push_str(key)
+    b.push_str("\":")
+    std.json.push_str(mut b, value)
+}
+
+/// The receipt, its keys in the order the TypeScript writes them.
+priv fn render_receipt(d: Draft) -> std.bytes.Bytes {
+    let b = std.bytes.Bytes.with_capacity(4096)
+    field(mut b, true, "schema", "gate-receipt@v2")
+    field(mut b, false, "gate", d.gate)
+    field(mut b, false, "issue", d.issue)
+    field(mut b, false, "verdict", d.verdict)
+    b.push_str(",\"artifact\":")
+    let a = d.artifact
+    field(mut b, true, "_tag", if a.is_git { "git" } else { "file" })
+    if a.is_git {
+        field(mut b, false, "repo", a.repo)
+        field(mut b, false, "ref", a.ref)
+        if a.commit is .Some(c) { field(mut b, false, "commit", c) }
+    }
+    field(mut b, false, "path", a.path)
+    field(mut b, false, "sha256", a.sha256)
+    if a.copy is .Some(c) {
+        b.push_str(",\"copy\":")
+        field(mut b, true, "encoding", "gzip+base64")
+        field(mut b, false, "content", c.content)
+        b.push_str(",\"bytes\":")
+        b.push_u64(c.bytes.to_u64())
+        b.push_str("}")
+    }
+    b.push_str("}")
+    field(mut b, false, "actor", d.who.key)
+    b.push_str(",\"actor_info\":")
+    field(mut b, true, "kind", "human")
+    field(mut b, false, "name", d.who.name)
+    b.push_str("},\"evidence\":[")
+    for i in 0..d.evidence.len() {
+        if i > 0 { b.push_str(",") }
+        let e = d.evidence[i]
+        field(mut b, true, "kind", e.kind)
+        field(mut b, false, "content", e.content)
+        field(mut b, false, "sha256", e.sha256)
+        b.push_str("}")
+    }
+    b.push_str("]")
+    field(mut b, false, "recorded_at", d.now)
+    b.push_str("}")
+    b
+}
+
+/// Store the receipt and publish its comment: the comment id, and the record's sha256 when the store names one.
+priv fn append(ep: Endpoint, id: str, d: Draft) -> (str, Option<str>) needs { http.Client, std.sys.Env, std.sys.Stdio } fails { core.Exit } {
+    require_linear_key(d.issue)?
+    let what = "the receipt write"
+    let b = std.bytes.Bytes.with_capacity(4096)
+    field(mut b, true, "comment_id", id)
+    field(mut b, false, "issue", d.issue)
+    b.push_str(",\"receipt\":")
+    b.push_bytes(render_receipt(d).view_of())
+    b.push_str(",\"prose\":\"\"}")
+    let body = b.to_str() catch { _ => fail core.unported("a receipt that is not UTF-8") }
+    let r = exchange(ep, .Post, "/v1/gates/receipts", what, 65536, 20, .Some(body))?
+    if !r.ok2xx() {
+        if r.status == 422u16 && r.code == "prose_authority_retired" { fail core.unported("an org past its prose cutover") }
+        fail store_refusal(r, what, true)
+    }
+    note_stale(r)
+    let got = try {
+        let doc = std.json.Doc.parse_bytes(r.body)?
+        let n = doc.root()
+        if need_str(n, "contract_version")? != "gates-contract/v1" { fail Undecodable.Bad }
+        let _ = need_str(n, "gate")?
+        (need_str(n, "comment_id")?, need_str(n, "issue")?, need_str(n, "created_at")?, opt_str(n, "record_sha256")?)
+    } catch { _ => fail core.unported("a receipt-write reply the gates contract does not describe") }
+    if got.1 != d.issue { fail contract_mismatch("${r.url} answered $what for a different issue") }
+    if parse_at(got.2).is_none() { fail contract_mismatch("${r.url} answered $what with a created_at that is not a timestamp") }
+    let text = std.text.from_utf8_lossy(r.body)
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        if c >= 0x7f || c == '%' || c == '\\' { fail core.unported("a receipt-write reply with escaped or non-ASCII text") }
+    }
+    if reflects_token(text, ep.token) { fail contract_mismatch("${r.url} answered $what with a body that echoed a credential") }
+    (got.0.clone(), got.3.clone())
+}
+
+/// `textReflectsToken` over plain ASCII: a credential prefix, or any 10-character window of the token's secret.
+fn reflects_token(text: str, token: str) -> bool {
+    let t = std.text.ascii_lower_str(text)
+    for p in ["sib_", "sibdc_", "mnd_", "mct_", "obl_", "ghp_", "gho_", "ghu_", "ghs_", "ghr_", "npm_", "github_pat_", "sk-ant-", "sk-proj-", "sk_live_", "sk_test_", "lin_api_", "xoxb-", "xoxa-", "xoxp-", "xoxr-", "xoxs-"] {
+        if t.contains(p) { return true }
+    }
+    if run_after(t, "akia", 8) || run_after(t, "sk-", 16) { return true }
+    let low = std.text.ascii_lower_str(token)
+    let compact = squeeze(t)
+    if t.contains(low) || compact.contains(squeeze(low)) { return true }
+    let secrets: Vec<str> = []
+    secrets.push(if core.token_org(token).is_some() { low[31..low.len()].clone() } else { low.clone() })
+    if low.len() >= 43 { secrets.push(low[low.len() - 43..low.len()].clone()) }
+    for s in distinct(secrets) { if has_window(t, s) || has_window(compact, squeeze(s)) { return true } }
+    false
+}
+
+/// `key` followed by at least `n` letters or digits.
+priv fn run_after(t: str, key: str, n: u64) -> bool {
+    loop (from: u64 = 0) {
+        let at = t.find_from(key, from) ?? t.len()
+        if at >= t.len() { break false }
+        let i = at + key.len()
+        while i < t.len() && is_alnum(t.byte(i)) { i += 1 }
+        if i - at - key.len() >= n { break true }
+        continue(at + 1)
+    }
+}
+
+priv fn squeeze(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    for i in 0..s.len() { let c = s.byte(i); if is_digit(c) || is_lower(c) { out.push_byte(c) } }
+    out.to_str() ?? ""
+}
+
+priv fn has_window(hay: str, secret: str) -> bool {
+    if secret.len() < 8 { return false }
+    if secret.len() < 10 { return hay.contains(secret) }
+    for i in 0..secret.len() - 9 { if hay.contains(secret[i..i + 10]) { return true } }
+    false
+}
+
+/// `new Date().toISOString()`.
+priv fn iso_now() -> str needs { std.sys.Clock } { iso(std.sys.Clock.wall().ns / 1000000) }
+
+priv fn iso(ms: i64) -> str {
+    let days = ms / 86400000
+    let rest = (ms - days * 86400000).to_u64()
+    // Inverse of days_from_civil, for the years after 1970.
+    let z = days + 719468
+    let era = z / 146097
+    let doe = z - era * 146097
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+    let mp = (5 * doy + 2) / 153
+    let day = doy - (153 * mp + 2) / 5 + 1
+    let month = if mp < 10 { mp + 3 } else { mp - 9 }
+    let year = yoe + era * 400 + (if month <= 2 { 1 } else { 0 })
+    "${pad(year.to_u64(), 4)}-${pad(month.to_u64(), 2)}-${pad(day.to_u64(), 2)}T${pad(rest / 3600000, 2)}:${pad(rest / 60000 % 60, 2)}:${pad(rest / 1000 % 60, 2)}.${pad(rest % 1000, 3)}Z"
+}
+
+priv fn pad(n: u64, width: u64) -> str {
+    let s = "$n"
+    let out = ""
+    for _ in std.num.min(s.len(), width)..width { out.push("0") }
+    out.push(s)
+    out
+}
+
+test "toISOString" {
+    assert iso(1709251199100) == "2024-02-29T23:59:59.100Z" && iso(0) == "1970-01-01T00:00:00.000Z" && iso(1793613600001) == "2026-11-02T10:00:00.001Z"
+}
+
+test "a reply that echoes the token" {
+    let secret = "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-_AbCdE"
+    let token = "sib_01HZX3K5Q8W2N4R6T8V0Y2B4D6_$secret"
+    assert reflects_token("{\"x\":\"efghijklmn\"}", token) && !reflects_token("{\"comment_id\":\"feedface-0000\"}", token) && reflects_token("sk-ant-x", token)
+}

@@ -1,0 +1,449 @@
+/// Git reads and where an artifact's bytes live: plugins/gate/{git,artifact}.ts. The commands, their order and
+/// which of them repeat (never, under `memo`) are the TypeScript's.
+namespace gate
+
+struct Ran { ok: bool, out: Vec<u8> }
+
+struct Git { env: Vec<str>, home: str, clones: str, harness: str, memo: bool, timeout_ns: u64, seen: Map<str, u64>, runs: Vec<Ran> }
+
+/// A variable git must not inherit: any eris, gateway or opencode bearer (`withoutBearers`), and bun's fetch tracing.
+priv fn withheld(key: str) -> bool {
+    let k = std.text.ascii_upper_str(key)
+    if k == "ERIS_MANDATE" || k == "ERIS_GATES_APPROVAL" || k == "ERIS_BUS_LEASE" || k == "BUN_CONFIG_VERBOSE_FETCH" { return true }
+    if k.starts_with("ERIS_") || k.starts_with("OLYMPUS_") {
+        for s in ["TOKEN", "SECRET", "KEY", "PASSWORD", "PASS", "BEARER", "CREDENTIAL", "LEASE", "APPROVAL", "MANDATE"] {
+            if k.ends_with(s) { return true }
+        }
+    }
+    if k.starts_with("OPENCODE_") {
+        for s in ["PASSWORD", "TOKEN", "SECRET", "KEY"] { if k.ends_with(s) { return true } }
+    }
+    false
+}
+
+fn Git.live(home: str, memo: bool) -> Git needs { std.sys.Env } {
+    let env: Vec<str> = []
+    for kv in std.sys.Env.vars() { if !withheld(kv.0) { env.push("${kv.0}=${kv.1}") } }
+    let clones = std.sys.Env.var_non_empty("ERIS_CLONES_FILE") ?? "$home/.eris/clones.json"
+    let named = std.sys.Env.var("ERIS_HARNESS_CLONE") ?? ""
+    let harness = if named.trim().is_empty() { std.path.normalize("$home/.eris/harness") } else { named }
+    Git { env, home: home.clone(), clones, harness, memo, timeout_ns: 600_000_000_000, seen: Map.new(), runs: [] }
+}
+
+/// Run `git -C <dir> <args>` (once per distinct argv under `memo`) and return its slot in `runs`.
+fn git(mut g: Git, dir: str, args: [str]) -> u64 needs { std.sys.Env, std.sys.Process, std.sys.Stdio } fails { core.Exit } {
+    let key = dir.clone()
+    for a in args { key.push("\0"); key.push(a) }
+    if g.memo { if g.seen.get_cloned(key) is .Some(i) { return i } }
+    let cmd = std.sys.command("git")
+    if !dir.is_empty() { cmd.args.push("-C"); cmd.args.push(dir.clone()) }
+    for a in args { cmd.args.push(a.clone()) }
+    cmd.env = .Some(g.env.clone())
+    cmd.timeout_ns = g.timeout_ns
+    let ran = match (try std.sys.run_bytes(cmd, 0)) {
+        .Ok(r) => {
+            if r.truncated { fail core.unported("a git output past the capture limit") }
+            let ok = !r.timed_out && r.status == std.sys.Exit.Code { code: 0 }
+            Ran { ok, out: r.stdout }
+        }
+        .Err(_) => Ran { ok: false, out: [] }
+    }
+    g.runs.push(move ran)
+    let at = g.runs.len() - 1
+    if g.memo { g.seen.insert(move key, at) }
+    at
+}
+
+fn Git.ok(g: Git, i: u64) -> bool { g.runs[i].ok }
+
+/// The output as text, or none when the command failed.
+fn Git.text(g: Git, i: u64) -> Option<str> { if g.runs[i].ok { .Some(std.text.from_utf8_lossy(g.runs[i].out)) } else { .None } }
+
+/// `$( … )`: every trailing newline removed.
+priv fn captured(s: str) -> str {
+    let end = s.len()
+    while end > 0 && s.byte(end - 1) == '\n' { end -= 1 }
+    s[0..end].clone()
+}
+
+fn repo_root(mut g: Git, dir: str) -> Option<str> needs { std.sys.Env, std.sys.Process, std.sys.Stdio } fails { core.Exit } {
+    let r = git(mut g, dir, ["rev-parse", "--show-toplevel"])?
+    let .Some(t) = g.text(r) else { return .None }
+    .Some(captured(t))
+}
+
+fn rev_parse(mut g: Git, rev: str, dir: str) -> Option<str> needs { std.sys.Env, std.sys.Process, std.sys.Stdio } fails { core.Exit } {
+    let spec = rev.clone()
+    spec.push("^{commit}")
+    let r = git(mut g, dir, ["rev-parse", "--verify", "--quiet", spec])?
+    let .Some(t) = g.text(r) else { return .None }
+    let out = captured(t)
+    if out.is_empty() { .None } else { .Some(out) }
+}
+
+fn is_ancestor(mut g: Git, dir: str, ancestor: str, descendant: str) -> bool needs { std.sys.Env, std.sys.Process, std.sys.Stdio } fails { core.Exit } {
+    let r = git(mut g, dir, ["merge-base", "--is-ancestor", ancestor.clone(), descendant.clone()])?
+    g.ok(r)
+}
+
+/// `git status` of one path, trimmed; none when git failed.
+fn status_of(mut g: Git, dir: str, path: str) -> Option<str> needs { std.sys.Env, std.sys.Process, std.sys.Stdio } fails { core.Exit } {
+    let r = git(mut g, dir, ["-c", "core.quotePath=false", "status", "--porcelain", "--untracked-files=all", "--", path.clone()])?
+    let .Some(t) = g.text(r) else { return .None }
+    .Some(t.trim())
+}
+
+priv fn strip_slashes(s: str) -> str {
+    let end = s.len()
+    while end > 0 && s.byte(end - 1) == '/' { end -= 1 }
+    s[0..end].clone()
+}
+
+/// `owner/name` from a hosted remote URL (https, ssh://, scp-like), or none (src/cli/gateway.ts `remoteSlug`).
+fn remote_slug(url: str) -> Option<str> {
+    let u = url.trim()
+    if u.contains("\n") { return .None }
+    let path = ""
+    for scheme in ["https://", "http://", "ssh://", "git://"] {
+        if !u.starts_with(scheme) { continue }
+        let rest = u[scheme.len()..u.len()].clone()
+        let slash = rest.find("/") ?? 0
+        if slash > 0 { path = rest[slash + 1..rest.len()].clone() }
+    }
+    if path.is_empty() {
+        let .Some(colon) = (try u.find(":")).ok() else { return .None }
+        let host = u[0..colon].clone()
+        let at = host.find("@") ?? host.len()
+        if at == 0 { return .None }
+        let name = if at < host.len() { host[at + 1..host.len()].clone() } else { host.clone() }
+        if name.is_empty() || name.contains("@") || host.contains("/") || host.contains(" ") || host.contains("\t") { return .None }
+        path = u[colon + 1..u.len()].clone()
+        if path.is_empty() || path.starts_with("/") { return .None }
+    }
+    path = strip_slashes(path)
+    if path.ends_with(".git") { path = path[0..path.len() - 4].clone() }
+    let parts: Vec<str> = []
+    for p in path.split("/") { if !p.is_empty() { parts.push(p.clone()) } }
+    let n = parts.len()
+    if n != 2 && !(n > 2 && parts[n - 3] == "git") { return .None }
+    for p in [parts[n - 2].clone(), parts[n - 1].clone()] {
+        for i in 0..p.len() {
+            let c = p.byte(i)
+            if !(is_alnum(c) || c == '_' || c == '.' || c == '-') { return .None }
+        }
+    }
+    .Some("${parts[n - 2]}/${parts[n - 1]}")
+}
+
+fn origin_slug(mut g: Git, dir: str) -> Option<str> needs { std.sys.Env, std.sys.Process, std.sys.Stdio } fails { core.Exit } {
+    let r = git(mut g, dir, ["remote", "get-url", "origin"])?
+    let .Some(t) = g.text(r) else { return .None }
+    remote_slug(t)
+}
+
+/// The path of the worktree with `branch` checked out, or none.
+fn worktree_for(mut g: Git, repo: str, branch: str) -> Option<str> needs { std.sys.Env, std.sys.Process, std.sys.Stdio } fails { core.Exit } {
+    let r = git(mut g, repo, ["worktree", "list", "--porcelain"])?
+    let .Some(t) = g.text(r) else { return .None }
+    let want = "branch refs/heads/$branch"
+    let path = ""
+    let hit = false
+    for line in t.split("\n") {
+        if line.is_empty() {
+            if hit { return .Some(path) }
+            path = ""
+            continue
+        }
+        if line.starts_with("worktree ") { path = line[9..line.len()].clone() } else if line == want { hit = true }
+    }
+    if hit { .Some(path) } else { .None }
+}
+
+// --- the clone-root map ---------------------------------------------------------------------------------
+
+priv fn repo_name(raw: str) -> str {
+    let s = strip_slashes(raw)
+    if s.ends_with(".git") { s = s[0..s.len() - 4].clone() }
+    s = strip_slashes(s)
+    s = s[(if s.contains("/") { (std.text.rfind(s, "/") ?? 0) + 1 } else { 0 })..s.len()].clone()
+    s = s[(if s.contains(":") { (std.text.rfind(s, ":") ?? 0) + 1 } else { 0 })..s.len()].clone()
+    std.text.ascii_lower_str(s)
+}
+
+/// The clone map's `slug -> path` rows; none when the file is absent, not a map, or holds a value that is not text.
+priv fn clone_rows(file: str) -> Vec<(str, str)> needs { std.sys.Fs } {
+    let rows: Vec<(str, str)> = []
+    let raw = std.sys.Fs.read(file) ?? []
+    let doc = match (try std.json.Doc.parse_bytes(raw)) { .Ok(d) => d, .Err(_) => return [] }
+    let .Some(clones) = doc.root().get("clones") else { return [] }
+    if !clones.is_object() { return [] }
+    let it = clones.fields()
+    while it.next(clones) is .Some(f) {
+        let .Some(v) = f.value.as_str() else { return [] }
+        let k = f.key_str()
+        let known = false
+        for i in 0..rows.len() { if rows[i].0 == k { rows[i].1 = v.clone(); known = true } }
+        if !known { rows.push((k, v)) }
+    }
+    rows
+}
+
+/// The recorded checkout of `slug`: its exact key, else the one entry with the same repo name.
+fn clone_root(file: str, slug: str) -> Option<str> needs { std.sys.Fs } {
+    if slug.is_empty() { return .None }
+    let rows = clone_rows(file)
+    let path = ""
+    for r in rows { if r.0 == slug { path = captured(r.1) } }
+    if path.is_empty() || path == "null" {
+        let want = repo_name(slug)
+        let hits: u64 = 0
+        for r in rows { if !want.is_empty() && repo_name(r.0) == want { hits += 1; path = r.1.clone() } }
+        if hits != 1 { return .None }
+    }
+    if path.is_empty() || path == "null" { return .None }
+    if (try std.sys.Fs.stat("$path/.git")).is_ok() { .Some(path) } else { .None }
+}
+
+// --- where an artifact lives ------------------------------------------------------------------------------
+
+priv fn real(p: str) -> str needs { std.sys.Fs } { std.sys.Fs.resolve(p) ?? p.clone() }
+
+/// `path.resolve(cwd, p)`.
+fn absolute(cwd: str, p: str) -> str { if p.starts_with("/") { std.path.normalize(p) } else { std.path.normalize("$cwd/$p") } }
+
+/// Distinct local checkouts of `repo`: the cwd's, the clone-root map's, then the harness clone.
+fn candidate_roots(mut g: Git, cwd: str, repo: str) -> Vec<str> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { core.Exit } {
+    let raw: Vec<str> = []
+    if repo_root(mut g, cwd)? is .Some(r) { raw.push(r) }
+    let clones = g.clones.clone()
+    if clone_root(clones, repo) is .Some(r) { raw.push(r) }
+    let hc = if g.harness.starts_with("/") { g.harness.clone() } else { absolute(cwd, g.harness) }
+    if (try std.sys.Fs.stat("$hc/.git")).is_ok() { raw.push(hc) }
+    let seen: Vec<str> = []
+    let roots: Vec<str> = []
+    let want = std.text.lower(repo)
+    for c in raw {
+        if c.trim().is_empty() { continue }
+        let dir = if c.starts_with("/") { c.clone() } else { absolute(cwd, c) }
+        let key = real(dir)
+        if seen.contains(key) { continue }
+        let slug = origin_slug(mut g, dir)? ?? ""
+        if std.text.lower(slug) != want { continue }
+        seen.push(key)
+        roots.push(dir)
+    }
+    roots
+}
+
+/// The bytes of a regular file strictly inside `root`: no symlink on the way, no escape, else none.
+priv fn read_confined(root: str, rel: str) -> Option<Vec<u8>> needs { std.sys.Fs } {
+    if !is_safe_git_path(rel) { return .None }
+    let cur = root.clone()
+    let parts = rel.split("/")
+    for i in 0..parts.len() {
+        cur = "$cur/${parts[i]}"
+        let st = (try std.sys.Fs.lstat(cur)).ok()?
+        let wanted = if i + 1 < parts.len() { st.kind is .Dir } else { st.kind is .File }
+        if !wanted { return .None }
+    }
+    let rr = (try std.sys.Fs.resolve(root)).ok()?
+    let rt = (try std.sys.Fs.resolve(cur)).ok()?
+    if !rt.starts_with(if rr == "/" { "/" } else { "$rr/" }) { return .None }
+    (try std.sys.Fs.read(cur)).ok()
+}
+
+/// Candidate revs for `ref`: `origin/<ref>` leads when the local branch is its strict ancestor.
+priv fn ordered_revs(mut g: Git, root: str, ref: str) -> Vec<str> needs { std.sys.Env, std.sys.Process, std.sys.Stdio } fails { core.Exit } {
+    let local = "refs/heads/$ref"
+    let remote = "refs/remotes/origin/$ref"
+    let l = rev_parse(mut g, local, root)?
+    let r = rev_parse(mut g, remote, root)?
+    if l is .Some(ls) {
+        if r is .Some(rs) {
+            if ls != rs { if is_ancestor(mut g, root, ls, rs)? { return [remote, local, ref.clone()] } }
+        }
+    }
+    [local, remote, ref.clone()]
+}
+
+/// `git show <rev>:<path>`'s bytes, or none.
+fn show(mut g: Git, root: str, rev: str, path: str) -> Option<Vec<u8>> needs { std.sys.Env, std.sys.Process, std.sys.Stdio } fails { core.Exit } {
+    let r = git(mut g, root, ["show", "$rev:$path"])?
+    if g.ok(r) { .Some(g.runs[r].out.clone()) } else { .None }
+}
+
+/// The bytes at `path` as `branch` (or `explicit`, one rev) holds them; none when it holds no file there.
+priv fn at_ref(mut g: Git, root: str, branch: str, path: str, explicit: str) -> Option<Vec<u8>> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { core.Exit } {
+    if worktree_for(mut g, root, branch)? is .Some(wt) {
+        if explicit.is_empty() {
+            if rev_parse(mut g, "refs/remotes/origin/$branch", root)? is .Some(remote) {
+                if rev_parse(mut g, "HEAD", wt)? is .Some(head) {
+                    if head != remote {
+                        if is_ancestor(mut g, root, head, remote)? {
+                            if status_of(mut g, wt, path)? is .Some(s) {
+                                if s.is_empty() { return show(mut g, root, "refs/remotes/origin/$branch", path)? }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return read_confined(wt, path)
+    }
+    let revs: Vec<str> = []
+    if explicit.is_empty() { revs = ordered_revs(mut g, root, branch)? } else { revs.push(explicit.clone()) }
+    for rev in revs {
+        if rev_parse(mut g, rev, root)?.is_none() { continue }
+        return show(mut g, root, rev, path)?
+    }
+    .None
+}
+
+priv struct Scored { root: str, idx: u64, wt: Option<str>, tip: Option<str>, dirty: bool, at_or_after: bool, dominated: u64, has_commit: bool }
+
+priv struct Ranked { roots: Vec<str>, dirty: Vec<str> }
+
+priv fn flag(b: bool) -> u64 { if b { 1 } else { 0 } }
+
+/// Several checkouts of one repo, best first: holds `commit`, tip dominance, a worktree on `ref`, has `commit`, order.
+priv fn rank_roots(mut g: Git, roots: Vec<str>, ref: str, path: str, commit: Option<str>) -> Ranked needs { std.sys.Env, std.sys.Process, std.sys.Stdio } fails { core.Exit } {
+    if roots.len() <= 1 { return Ranked { roots: roots.clone(), dirty: [] } }
+    let scored: Vec<Scored> = []
+    for idx in 0..roots.len() {
+        let root = roots[idx].clone()
+        let wt = worktree_for(mut g, root, ref)?
+        let dirty = false
+        let tip: Option<str> = .None
+        if wt is .Some(w) {
+            let head = rev_parse(mut g, "HEAD", w)?
+            let remote = rev_parse(mut g, "refs/remotes/origin/$ref", root)?
+            let st = status_of(mut g, w, path)?
+            if st is .Some(s) { dirty = !s.is_empty() }
+            tip = head.clone()
+            if head is .Some(h) {
+                if remote is .Some(r) {
+                    if !dirty && h != r { if is_ancestor(mut g, root, h, r)? { tip = .Some(r.clone()) } }
+                }
+            }
+        } else {
+            for rev in ordered_revs(mut g, root, ref)? {
+                tip = rev_parse(mut g, rev, root)?
+                if tip.is_some() { break }
+            }
+        }
+        let has_commit = false
+        let at_or_after = false
+        if commit is .Some(c) {
+            let peeled = c.clone()
+            peeled.push("^{commit}")
+            has_commit = rev_parse(mut g, peeled, root)?.is_some()
+            if has_commit { if tip is .Some(t) { at_or_after = t == c || is_ancestor(mut g, root, c, t)? } }
+        }
+        scored.push(Scored { root, idx, wt, tip, dirty, at_or_after, dominated: 0, has_commit })
+    }
+    for i in 0..scored.len() {
+        for j in 0..scored.len() {
+            if i == j { continue }
+            let older = scored[j].tip.clone()
+            let newer = scored[i].tip.clone()
+            if older is .Some(o) {
+                if newer is .Some(n) {
+                    if o != n {
+                        let at = scored[i].root.clone()
+                        if is_ancestor(mut g, at, o, n)? { scored[j].dominated += 1 }
+                    }
+                }
+            }
+        }
+    }
+    scored.sort_by { (x: Scored, y: Scored) -> Ordering =>
+        let a = flag(y.at_or_after).cmp(flag(x.at_or_after))
+        let b = x.dominated.cmp(y.dominated)
+        let c = flag(y.wt.is_some()).cmp(flag(x.wt.is_some()))
+        let d = flag(y.has_commit).cmp(flag(x.has_commit))
+        if a != .Equal { a } else if b != .Equal { b } else if c != .Equal { c } else if d != .Equal { d } else { x.idx.cmp(y.idx) }
+    }
+    let out = Ranked { roots: [], dirty: [] }
+    for s in scored {
+        out.roots.push(s.root.clone())
+        let leads = if commit.is_some() { s.at_or_after } else { s.dominated == 0 }
+        if s.dirty && leads { if s.wt is .Some(w) { out.dirty.push(w.clone()) } }
+    }
+    out
+}
+
+/// The issue's branches, local before `origin/`, each in refname order: `(branch, ref)`.
+priv fn issue_branches(mut g: Git, root: str, issue: str) -> Vec<(str, str)> needs { std.sys.Env, std.sys.Process, std.sys.Stdio } fails { core.Exit } {
+    let r = git(mut g, root, ["for-each-ref", "--format=%(refname)", "refs/heads", "refs/remotes/origin"])?
+    let .Some(t) = g.text(r) else { return [] }
+    let key = std.text.ascii_lower_str(issue)
+    let out: Vec<(str, str)> = []
+    for prefix in ["refs/heads/", "refs/remotes/origin/"] {
+        let refs: Vec<str> = []
+        for l in t.split("\n") { if l.starts_with(prefix) { refs.push(l.clone()) } }
+        refs.sort()
+        for ref in refs {
+            let branch = ref[prefix.len()..ref.len()].clone()
+            if branch != "HEAD" && keyed(branch, key) { out.push((branch, ref.clone())) }
+        }
+    }
+    out
+}
+
+/// `(^|/)<key>(-|$)`, case-insensitive.
+priv fn keyed(branch: str, key: str) -> bool {
+    let b = std.text.ascii_lower_str(branch)
+    loop (from: u64 = 0) {
+        let at = b.find_from(key, from) ?? b.len()
+        if at >= b.len() { break false }
+        let end = at + key.len()
+        if (at == 0 || b.byte(at - 1) == '/') && (end == b.len() || b.byte(end) == '-') { break true }
+        continue(at + 1)
+    }
+}
+
+fn sha_hex(b: [u8]) -> str { std.enc.hex_32(std.crypto.sha256(b)) }
+
+enum Found { Bytes { bytes: Vec<u8> }, Unresolved { why: str }, Gone }
+
+/// An artifact's current bytes. A `file` path that cannot be read is `Gone`.
+fn resolve_artifact(mut g: Git, cwd: str, a: Artifact, issue: str) -> Found needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { core.Exit } {
+    if !a.is_git {
+        let p = if a.path.starts_with("/") { a.path.clone() } else { absolute(cwd, a.path) }
+        return match (try std.sys.Fs.read(p)) { .Ok(bytes) => .Bytes { bytes }, .Err(_) => .Gone }
+    }
+    let roots = candidate_roots(mut g, cwd, a.repo)?
+    if roots.is_empty() { return .Unresolved { why: "no checkout of ${a.repo} here or in the clone-root map" } }
+    let ranked = rank_roots(mut g, roots, a.ref, a.path, a.commit)?
+    for root in ranked.roots {
+        if at_ref(mut g, root, a.ref, a.path, "")? is .Some(bytes) {
+            if sha_hex(bytes) == a.sha256 {
+                for d in ranked.dirty {
+                    if read_confined(d, a.path) is .Some(edited) { if sha_hex(edited) != a.sha256 { return .Bytes { bytes: edited } } }
+                }
+            }
+            return .Bytes { bytes }
+        }
+    }
+    let copies: Vec<Vec<u8>> = []
+    for root in ranked.roots {
+        if read_confined(root, a.path) is .Some(b) { copies.push(b) }
+        for b in issue_branches(mut g, root, issue)? {
+            if at_ref(mut g, root, b.0, a.path, b.1)? is .Some(bytes) { copies.push(bytes) }
+        }
+    }
+    if copies.is_empty() { return .Unresolved { why: "${a.path} is not at ${a.ref} in ${ranked.roots[0]}, nor in its checkout or an $issue branch" } }
+    // A copy that differs answers, so it reads drift whatever the branch names.
+    for c in copies { if sha_hex(c) != a.sha256 { return .Bytes { bytes: c.clone() } } }
+    .Bytes { bytes: copies[0].clone() }
+}
+
+test "remote slugs" {
+    assert remote_slug("https://github.com/a/b.git\n") == .Some("a/b") && remote_slug("git@github.com:a/b.git") == .Some("a/b")
+    assert remote_slug("ssh://git@h/a/b/") == .Some("a/b") && remote_slug("http://proxy/git/a/b") == .Some("a/b")
+    assert remote_slug("/srv/git/thing").is_none() && remote_slug("https://h/a").is_none() && remote_slug("host:/a/b").is_none() && remote_slug("https://h/x/a/b").is_none()
+}
+
+test "issue-keyed branches" {
+    assert keyed("team/ABC-7-old", "abc-7") && keyed("abc-7", "abc-7") && !keyed("abc-70", "abc-7") && !keyed("xabc-7", "abc-7") && keyed("xabc-7/abc-7", "abc-7")
+}

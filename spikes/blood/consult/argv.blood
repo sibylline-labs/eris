@@ -1,0 +1,202 @@
+/// The command line as src/cli/args.ts reads it: the global `--output` pre-pass, then the row's flags.
+namespace consult
+
+priv const FLAGS: [str; 6] = ["--canon", "--practices", "--brief", "--org-canon", "--index", "--raw"]
+priv const VALUES: [str; 5] = ["--project", "--team", "--get", "--query", "--section"]
+
+priv struct Line { json: bool, words: Vec<str> }
+
+priv struct Asked { on: Vec<str>, values: Vec<(str, str)> }
+
+priv fn given(a: Asked, flag: str) -> bool { a.on.contains(flag) }
+
+priv fn value_of(a: Asked, flag: str) -> Option<str> {
+    for kv in a.values { if kv.0 == flag { return .Some(kv.1.clone()) } }
+    .None
+}
+
+priv fn values_of(a: Asked, flag: str) -> Vec<str> { [kv.1.clone() for kv in a.values if kv.0 == flag] }
+
+/// End the command with a slugged block; under `--output json` stdout answers with the same failure as a record.
+priv fn die(json: bool, b: core.Block, code: u8) -> core.Exit needs { std.sys.Env, std.sys.Stdio } {
+    let exit = core.stop(b, code)
+    if json {
+        let rel = if b.docs.is_empty() { "docs/ERRORS.md#${b.slug}" } else { b.docs.clone() }
+        record(b.what, .Some(b.slug.clone()), b.fix, "https://github.com/sibylline-labs/eris/blob/main/$rel")
+    }
+    exit
+}
+
+/// End the command with a bare `ERROR` line, which carries no slug.
+priv fn die_line(json: bool, what: str) -> core.Exit needs { std.sys.Stdio } {
+    let _ = try std.sys.Stdio.write_err_bytes("ERROR $what\n")
+    if json { record(what, .None, "", "") }
+    core.Exit { code: 1 }
+}
+
+priv fn record(reason: str, slug: Option<str>, fix: str, docs: str) needs { std.sys.Stdio } {
+    let out = std.bytes.Bytes.new()
+    out.push_str("{\"error\":{\"slug\":")
+    if slug is .Some(s) { std.json.push_str(mut out, s) } else { out.push_str("null") }
+    out.push_str(",\"reason\":")
+    std.json.push_str(mut out, reason)
+    out.push_str(",\"fix\":")
+    if fix.is_empty() { out.push_str("null") } else { std.json.push_str(mut out, fix) }
+    out.push_str(",\"docs\":")
+    if docs.is_empty() { out.push_str("null") } else { std.json.push_str(mut out, docs) }
+    out.push_str("}}\n")
+    let _ = try std.sys.Stdio.write_out(out)
+}
+
+// --- a word a refusal may repeat ----------------------------------------------------------------------
+
+priv fn sanitize(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    let b: [u8] = s
+    for c in b { if (c >= ' ' && c != 0x7fu8) || c == '\n' || c == '\t' { out.push_byte(c) } }
+    let clean = out.to_str() ?? ""
+    let end = clean.len()
+    while end > 0 && clean.byte(end - 1) == '\n' { end -= 1 }
+    std.text.replace(clean[0..end].clone(), "\n", "\\n")
+}
+
+/// Short groups of letters joined by `-` or `_`, only the first letter ever a capital.
+priv fn plain(b: [u8], max: u64) -> bool {
+    if b.is_empty() || b.len() > max || !(upper(b[0]) || (b[0] >= 'a' && b[0] <= 'z')) { return false }
+    let run: u64 = 1
+    let i: u64 = 1
+    while i < b.len() {
+        if b[i] >= 'a' && b[i] <= 'z' { run += 1 } else if (b[i] == '-' || b[i] == '_') && run > 0 { run = 0 } else { return false }
+        if run > 12 { return false }
+        i += 1
+    }
+    run > 0
+}
+
+priv fn shown_word(raw: str) -> str {
+    let s = sanitize(raw)
+    if utf16_len(s) <= 2 || plain(s, 20) { return s }
+    let eq = s.find("=") ?? s.len()
+    let dashes: u64 = if s.starts_with("--") { 2 } else if s.starts_with("-") { 1 } else { 0 }
+    if dashes > 0 && dashes <= eq && plain(s[dashes..eq], 24) {
+        if eq == s.len() { return s }
+        let rest = shown_word(s[eq + 1..s.len()].clone())
+        return "${s[0..eq]}=$rest"
+    }
+    let n: u64 = 0
+    for _ in raw.chars() { n += 1 }
+    "<$n characters, not shown: may be a secret>"
+}
+
+/// The refused word, quoted, and where it sits when its text is withheld.
+priv fn shown_token(word: str, at: u64, after: str) -> str {
+    let shown = shown_word(word)
+    if shown == sanitize(word) { return "'$shown'" }
+    let tail = if after.is_empty() { "" } else { ", after $after: quote a value that holds spaces" }
+    "'$shown' (argument ${at + 1}$tail)"
+}
+
+priv fn listed(all: [str], s: str) -> bool {
+    for x in all { if x == s { return true } }
+    false
+}
+
+// --- the parse --------------------------------------------------------------------------------------
+
+/// `--output text|json` and `--json`, read anywhere before `--`; the first two words must be this verb's.
+priv fn global(argv: [str]) -> Line needs { std.sys.Env, std.sys.Stdio } fails { core.Exit } {
+    let words: Vec<str> = []
+    let format = ""
+    let json = false
+    let i: u64 = 0
+    while i < argv.len() {
+        let a = argv[i]
+        i += 1
+        if a == "--" {
+            if !words.is_empty() { words.push("--") }
+            while i < argv.len() { words.push(argv[i].clone()); i += 1 }
+        } else if a == "--output" {
+            if i >= argv.len() || argv[i].is_empty() { fail unknown_format("") }
+            format = argv[i].clone()
+            i += 1
+        } else if a.starts_with("--output=") {
+            format = a[9..a.len()].clone()
+        } else if a == "--json" { json = true } else { words.push(a.clone()) }
+    }
+    if !format.is_empty() && format != "text" && format != "json" { fail unknown_format(format) }
+    if json && format == "text" {
+        fail core.stop(core.Block { slug: "output-format-conflict", what: "--json asks for --output json, and --output text was given too", fix: "eris --json <command>            machine rendering (JSON on stdout), the same as --output json\neris --output text <command>     human rendering (the default)", docs: "docs/OUTPUT-CONTRACT.md#2-the-flag" }, 1)
+    }
+    if words.len() < 2 || words[0] != "socrates" || words[1] != "consult" { fail core.unported("a command other than 'socrates consult'") }
+    Line { json: json || format == "json", words: words.slice(2, words.len()) }
+}
+
+priv fn unknown_format(got: str) -> core.Exit needs { std.sys.Env, std.sys.Stdio } {
+    let shown = if got.is_empty() { "" } else { " (got '${shown_word(got)}')" }
+    core.stop(core.Block { slug: "output-format-unknown", what: "--output takes 'text' or 'json'$shown", fix: "eris --output json <command>     machine rendering (JSON on stdout)\neris --output text <command>     human rendering (the default)", docs: "docs/OUTPUT-CONTRACT.md#2-the-flag" }, 1)
+}
+
+priv fn missing_value(json: bool, flag: str, next: str) -> core.Exit needs { std.sys.Env, std.sys.Stdio } {
+    let why = if next.is_empty() { "no value follows it" } else { "the next argument is '${shown_word(next)}', which is itself a flag \u{2014} not a value" }
+    die(json, core.Block { slug: "flag-value-missing", what: "$flag requires a value \u{2014} $why", fix: "pass the value immediately after the flag:\n  $flag <value>\nor in the joined form:\n  $flag=<value>" }, 1)
+}
+
+priv fn bad_line(json: bool, what: str) -> core.Exit needs { std.sys.Stdio } { die_line(json, "$what (usage: $USAGE_LINE)") }
+
+/// The row's flags; `.None` once help is printed.
+priv fn flags_of(l: Line) -> Option<Asked> needs { std.sys.Env, std.sys.Stdio } fails { core.Exit, std.sys.IoError } {
+    let end = l.words.index_of("--") ?? l.words.len()
+    for i in 0..end {
+        if l.words[i] == "-h" || l.words[i] == "--help" {
+            if l.json { fail core.unported("help as JSON") }
+            std.sys.Stdio.write_out(HELP)?
+            return .None
+        }
+    }
+    let asked = Asked { on: [], values: [] }
+    let after = ""
+    let i: u64 = 0
+    while i < end {
+        let a = l.words[i]
+        let at = i
+        i += 1
+        if !a.starts_with("-") || a == "-" || (a.len() > 1 && digit(a.byte(1))) { fail bad_line(l.json, "Unexpected arg ${shown_token(a, at, after)}") }
+        let eq = if a.starts_with("--") { a.find("=") ?? a.len() } else { a.len() }
+        let name = a[0..eq].clone()
+        if listed(FLAGS, name) {
+            if eq < a.len() { fail bad_line(l.json, "$name takes no value") }
+            if !given(asked, name) { asked.on.push(move name) }
+            continue
+        }
+        if !listed(VALUES, name) { fail bad_line(l.json, "Unknown flag ${shown_token(a[0..a.find("=") ?? a.len()].clone(), at, "")}") }
+        after = name.clone()
+        let value = ""
+        if eq < a.len() {
+            value = a[eq + 1..a.len()].clone()
+            if value.is_empty() { fail missing_value(l.json, name, "") }
+        } else {
+            if i >= end || l.words[i].is_empty() { fail missing_value(l.json, name, "") }
+            if flag_like(l.words[i]) { fail missing_value(l.json, name, l.words[i]) }
+            value = l.words[i].clone()
+            i += 1
+        }
+        if name != "--get" && name != "--section" && value_of(asked, name).is_some() {
+            fail bad_line(l.json, "$name was given more than once \u{2014} one value is kept, so the other would be dropped")
+        }
+        asked.values.push((move name, move value))
+    }
+    if end + 1 < l.words.len() { fail bad_line(l.json, "Unexpected arg ${shown_token(l.words[end + 1], end + 1, "")}") }
+    .Some(asked)
+}
+
+/// `/^--?[A-Za-z]/`.
+priv fn flag_like(b: [u8]) -> bool {
+    let at: u64 = if has_at(b, 0, "--") { 2 } else if has_at(b, 0, "-") { 1 } else { return false }
+    at < b.len() && word(b[at]) && !digit(b[at]) && b[at] != '_'
+}
+
+test "a refusal repeats only a plain word" {
+    assert shown_word("--nope") == "--nope" && shown_word("My") == "My"
+    assert shown_word("--name=Secret99") == "--name=<8 characters, not shown: may be a secret>"
+    assert shown_word("Project2") == "<8 characters, not shown: may be a secret>"
+}

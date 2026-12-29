@@ -18,10 +18,15 @@ defaults:
 
 jobs:
   bench:
+    # One port per runner: every build of a verb is timed on the same machine, and no port shares it with another.
+    strategy:
+      fail-fast: false
+      matrix:
+        pkg: [doctrine, consult, yak, gate]
     runs-on: sib-8vcpu
     timeout-minutes: 25
     env:
-      PKGS: doctrine yak
+      PKGS: ${{ matrix.pkg }}
       BUN15_SHA256: a88270d43012c3dd0bf41f1977af753851c383b179c889ae1dba822c43533b8e
       BLOOD_SHA256: 48d8559540831112ae35d5699db990eec5176566eee8e3ac29505fd34e62c1e6
     steps:
@@ -43,6 +48,6 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: results
+          name: results-${{ matrix.pkg }}
           path: data/scratch/results.json
           if-no-files-found: ignore

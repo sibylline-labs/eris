@@ -1,0 +1,102 @@
+/// The org bearer as src/runtime/credentials.ts resolves it for a directory that names no org. `core.resolve_bearer`
+/// drops the file's mode from its refusal, sends an env token to the default host, and answers no JSON record.
+namespace consult
+
+priv struct Endpoint { base: str, token: str }
+
+priv const NEW_URL: str = "set ERIS_YAKS_URL to the gateway's https URL (http only for localhost, 127.0.0.1 or [::1]), or run 'eris login' again"
+
+priv fn octal(mode: u16) -> str { "${(mode >> 6u16) & 7u16}${(mode >> 3u16) & 7u16}${mode & 7u16}" }
+
+/// `~/.eris/yaks.json`'s url and token, refused unread when others can read it.
+priv fn login_file(json: bool, home: str) -> (str, str) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { core.Exit } {
+    let path = "$home/.eris/yaks.json"
+    let fix = "fix or remove $path, then run 'eris login' again"
+    let st = try { std.sys.Fs.stat(path)? } catch {
+        std.sys.IoError { kind: .NotFound, .. } => return ("", ""),
+        _ => fail core.unported("an unreadable $path"),
+    }
+    if (st.mode & 0o044u16) != 0u16 {
+        fail die(json, core.Block { slug: "yak-config-permissive", what: "$path is group- or world-readable (mode ${octal(st.mode)}) \u{2014} refusing to read a bearer-token file with permissive bits", fix }, 1)
+    }
+    let raw = try { std.sys.Fs.read(path)? } catch { _ => fail core.unported("an unreadable $path") }
+    let doc = try { std.json.Doc.parse_bytes(raw)? } catch { _ => fail die(json, core.Block { slug: "yak-config-malformed", what: "$path is not valid JSON", fix }, 1) }
+    let root = doc.root()
+    if !root.is_object() { fail die(json, core.Block { slug: "yak-config-malformed", what: "$path must be a JSON object", fix }, 1) }
+    (text_field(root, "url") ?? "", text_field(root, "token") ?? "")
+}
+
+/// Refuse a directory whose manifest may choose an org: the walk stops at the checkout root, the home directory or `/`.
+priv fn no_org(home: str, cwd: str) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { core.Exit } {
+    if std.sys.Env.var_non_empty("ERIS_ORG").is_some() { fail core.unported("ERIS_ORG") }
+    let dir = cwd.clone()
+    for _ in 0..64 {
+        if dir == home { return }
+        for name in ["eris.config.ts", "eris.yaml"] {
+            let path = std.path.join(dir, name)
+            let raw = try { std.sys.Fs.read(path)? } catch {
+                std.sys.IoError { kind: .NotFound | .NotDir, .. } => continue,
+                _ => fail core.unported("an unreadable $path"),
+            }
+            if name == "eris.config.ts" || std.bytes.find(raw, 0, raw.len(), "org") < raw.len() { fail core.unported("$path, which may name an org") }
+        }
+        if std.sys.Fs.exists(std.path.join(dir, ".git")) ?? false { return }
+        let up = std.path.parent(dir) ?? "/"
+        if up == dir || dir == "/" { return }
+        dir = move up
+    }
+}
+
+/// The host of `http://host[:port][/..]` spelled the plain way, or `.None`.
+priv fn plain_host(url: str, scheme: str) -> Option<str> {
+    let rest = url[scheme.len()..url.len()].clone()
+    let authority = rest[0..rest.find("/") ?? rest.len()].clone()
+    let host = if authority.starts_with("[::1]") { "[::1]" } else { authority[0..authority.find(":") ?? authority.len()].clone() }
+    let port = authority[host.len()..authority.len()].clone()
+    if host.is_empty() { return .None }
+    let b: [u8] = port
+    for k in 0..b.len() { if (k == 0 && b[k] != ':') || (k > 0 && !digit(b[k])) { return .None } }
+    if host == "[::1]" { return .Some(host) }
+    let letter = false
+    let h: [u8] = host
+    for c in h {
+        if c >= 'a' && c <= 'z' { letter = true } else if !digit(c) && c != '.' && c != '-' { return .None }
+    }
+    if letter || host == "127.0.0.1" { .Some(host) } else { .None }
+}
+
+/// The url and bearer `eris login` wrote, `ERIS_YAKS_URL` and `ERIS_YAKS_TOKEN` over them.
+priv fn endpoint(json: bool) -> Endpoint needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { core.Exit, std.sys.IoError } {
+    let home = std.sys.Env.var("HOME") ?? ""
+    let cwd = std.sys.Fs.resolve(".")?
+    let file = login_file(json, home)?
+    no_org(home, cwd)?
+    let env_token = std.sys.Env.var_non_empty("ERIS_YAKS_TOKEN")
+    let token = env_token ?? file.1.clone()
+    if token.is_empty() { fail die(json, core.Block { slug: "eris-login-required", what: "not signed in: run 'eris login', or set ERIS_YAKS_TOKEN", fix: "run 'eris login'" }, 3) }
+    let url = std.sys.Env.var_non_empty("ERIS_YAKS_URL") ?? file.0.clone()
+    if url.is_empty() {
+        if std.sys.Env.var_non_empty("ERIS_YAKS_TOKEN").is_some() {
+            let fix = "set ERIS_YAKS_URL to the endpoint that token belongs to, or unset ERIS_YAKS_TOKEN and run 'eris login'"
+            fail die(json, core.Block { slug: "yak-url-unresolved", what: "ERIS_YAKS_TOKEN is set but no Yaks URL is, so the token is not sent to https://api.sibylline.group: $fix", fix }, 1)
+        }
+        url = "https://api.sibylline.group"
+    }
+    for odd in ["?", "#", "@", "\\", " "] { if url.contains(odd) { fail core.unported("a gateway url holding '$odd'") } }
+    if printable_markdown(url).len() != url.len() { fail core.unported("a gateway url holding a control character") }
+    let secure = url.starts_with("https://")
+    if !secure && !url.starts_with("http://") { fail core.unported("a gateway url that is neither http:// nor https://") }
+    let .Some(host) = plain_host(url, if secure { "https://" } else { "http://" }) else { fail core.unported("a gateway url with this host") }
+    if !secure && host != "localhost" && host != "127.0.0.1" && host != "[::1]" {
+        fail die(json, core.Block { slug: "login-url-refused", what: "the eris login URL is plain http on a non-loopback host, so the token is not sent in cleartext", fix: NEW_URL }, 1)
+    }
+    while url.ends_with("/") { url = url[0..url.len() - 1].clone() }
+    Endpoint { base: url, token }
+}
+
+test "a host is read only when it is spelled plainly" {
+    assert plain_host("http://127.0.0.1:80/x", "http://") == .Some("127.0.0.1")
+    assert plain_host("http://[::1]:80", "http://") == .Some("[::1]")
+    assert plain_host("http://127.1/", "http://").is_none()
+    assert plain_host("http://a:b/", "http://").is_none()
+}

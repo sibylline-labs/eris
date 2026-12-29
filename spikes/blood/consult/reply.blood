@@ -1,0 +1,160 @@
+/// The consult route's response, decoded as its schema does (socrates-contract.v1{,.verbs}.ts): the result, else a
+/// problem+json error, else nothing. Unknown keys are dropped; a known key of another shape refuses the whole body.
+namespace consult
+
+priv struct Source { tier: str, team_key: Option<str>, title: str, url: str }
+
+priv struct Doc { doc: str, title: str, url: str, markdown: str, fetched_at: str, sources: Option<Vec<Source>>, version: str }
+
+priv struct Problem { status: u64, detail: str, code: str, kind: Option<str>, candidates: Vec<(str, str)>, subscribe: Option<str>, settings: Option<str> }
+
+priv enum Reply { Doc { doc: Doc }, Problem { problem: Problem }, Neither, LoneSurrogate }
+
+priv fn text_field(n: std.json.DocNode, key: str) -> Option<str> {
+    let .Some(v) = n.get(key) else { return .None }
+    v.as_str()
+}
+
+/// An optional string: absent is `.Some(.None)`, any other shape `.None`.
+priv fn optional_text(n: std.json.DocNode, key: str) -> Option<Option<str>> {
+    if n.get(key).is_none() { return .Some(.None) }
+    let .Some(s) = text_field(n, key) else { return .None }
+    .Some(.Some(s))
+}
+
+/// 1 to `max` UTF-16 units, not all whitespace.
+priv fn non_blank(s: str, max: u64) -> bool { utf16_len(s) <= max && !trim(s).is_empty() }
+
+/// An absolute http(s) url of at most 2048 characters.
+priv fn is_url(s: str) -> bool {
+    let b: [u8] = s
+    let start: u64 = if s.starts_with("http://") { 7 } else if s.starts_with("https://") { 8 } else { return false }
+    if start >= b.len() || utf16_len(s) > 2048 || holds("/?#", b[start]) { return false }
+    for i in start..b.len() {
+        let c = b[i]
+        if c < ' ' || c == 0x7fu8 || c == '\\' || c == '`' || ws_at(b, i) > 0 { return false }
+        if c == 0xc2u8 && b[i + 1] < 0xa0u8 { return false }
+    }
+    true
+}
+
+priv fn two_digits(b: [u8], i: u64, low: u64, high: u64) -> bool {
+    if i + 2 > b.len() || !digit(b[i]) || !digit(b[i + 1]) { return false }
+    let n = (b[i] - '0').to_u64() * 10 + (b[i + 1] - '0').to_u64()
+    n >= low && n <= high
+}
+
+/// An ISO 8601 datetime with an offset.
+priv fn is_datetime(b: [u8]) -> bool {
+    if b.len() < 20 { return false }
+    for i in 0..4 { if !digit(b[i]) { return false } }
+    if b[4] != '-' || b[7] != '-' || b[10] != 'T' || b[13] != ':' || b[16] != ':' { return false }
+    if !two_digits(b, 5, 1, 12) || !two_digits(b, 8, 1, 31) || !two_digits(b, 11, 0, 23) || !two_digits(b, 14, 0, 59) || !two_digits(b, 17, 0, 59) { return false }
+    let i: u64 = 19
+    if b[i] == '.' {
+        i += 1
+        while i < b.len() && digit(b[i]) { i += 1 }
+        if i == 20 { return false }
+    }
+    if i >= b.len() { return false }
+    if b[i] == 'Z' { return i + 1 == b.len() }
+    (b[i] == '+' || b[i] == '-') && i + 6 == b.len() && two_digits(b, i + 1, 0, 23) && b[i + 3] == ':' && two_digits(b, i + 4, 0, 59)
+}
+
+priv fn source_of(n: std.json.DocNode) -> Option<Source> {
+    let tier = text_field(n, "tier")?
+    let team_key = optional_text(n, "team_key")?
+    let title = text_field(n, "title")?
+    let url = text_field(n, "url")?
+    let keyed = if team_key is .Some(k) { non_blank(k, 200) } else { true }
+    if (tier != "team" && tier != "org") || !keyed || !non_blank(title, 500) || !is_url(url) { return .None }
+    .Some(Source { tier, team_key, title, url })
+}
+
+priv fn doc_of(n: std.json.DocNode) -> Option<Doc> {
+    let doc = text_field(n, "doc")?
+    if !listed(["one_pager", "lbd", "ka", "retro", "canon", "practices"], doc) { return .None }
+    let title = text_field(n, "title")?
+    let url = text_field(n, "url")?
+    let markdown = text_field(n, "markdown")?
+    let fetched_at = text_field(n, "fetched_at")?
+    let version = text_field(n, "contract_version")?
+    if !non_blank(title, 500) || !is_url(url) || utf16_len(markdown) > 1_000_000 || !is_datetime(fetched_at) || (version != "1.0.0" && version != "1.1.0") { return .None }
+    let sources: Option<Vec<Source>> = .None
+    if n.get("sources") is .Some(list) {
+        if !list.is_array() { return .None }
+        let all: Vec<Source> = []
+        let it = list.elems()
+        while it.next(list) is .Some(e) { all.push(source_of(e)?) }
+        sources = .Some(all)
+    }
+    .Some(Doc { doc, title, url, markdown, fetched_at, sources, version })
+}
+
+/// An optional HAL link under `links`: its href.
+priv fn link_of(links: std.json.DocNode, key: str) -> Option<Option<str>> {
+    let .Some(link) = links.get(key) else { return .Some(.None) }
+    let href = text_field(link, "href")?
+    if !is_url(href) || optional_text(link, "title").is_none() { return .None }
+    .Some(.Some(href))
+}
+
+priv fn is_problem_type(s: str) -> bool {
+    let prefix = "urn:hera:error:"
+    if !s.starts_with(prefix) || s.len() == prefix.len() { return false }
+    let b: [u8] = s
+    for i in prefix.len()..b.len() {
+        let lead = b[i] >= 'a' && b[i] <= 'z'
+        if !lead && (i == prefix.len() || !(digit(b[i]) || b[i] == '_')) { return false }
+    }
+    true
+}
+
+priv fn problem_of(n: std.json.DocNode) -> Option<Problem> {
+    let kind_urn = text_field(n, "type")?
+    let _title = text_field(n, "title")?
+    let status = (n.get("status")?).as_f64()?
+    let detail = text_field(n, "detail")?
+    let code = text_field(n, "code")?
+    let _request = optional_text(n, "request_id")?
+    let kind = optional_text(n, "kind")?
+    if !is_problem_type(kind_urn) || !(status >= 400.0 && status <= 599.0) || status.to_u64().to_f64() != status { return .None }
+    if n.get("retry_after") is .Some(r) { if !r.is_number() { return .None } }
+    let candidates: Vec<(str, str)> = []
+    if n.get("candidates") is .Some(list) {
+        if !list.is_array() { return .None }
+        let it = list.elems()
+        while it.next(list) is .Some(c) { candidates.push((text_field(c, "id")?, text_field(c, "name")?)) }
+    }
+    let subscribe: Option<str> = .None
+    let settings: Option<str> = .None
+    if n.get("_links") is .Some(links) {
+        if !links.is_object() { return .None }
+        subscribe = link_of(links, "subscribe")?
+        settings = link_of(links, "settings")?
+    }
+    .Some(Problem { status: status.to_u64(), detail, code, kind, candidates, subscribe, settings })
+}
+
+/// The body as `TextDecoder` then `JSON.parse` read it. JavaScript keeps an unpaired `\ud800` that no `str` can hold,
+/// so a body with one is told apart from a malformed one.
+priv fn decode_reply(body: [u8]) -> Reply {
+    let text = std.text.from_utf8_lossy(if has_at(body, 0, "\u{feff}") { body[3..body.len()] } else { body })
+    let depth: u64 = 100_000
+    let parsed = try std.json.Doc.parse_with(text, std.json.ParseOptions { max_depth: depth, surrogates: .Reject })
+    let .Ok(doc) = parsed else {
+        return if (try std.json.Doc.parse_with(text, std.json.ParseOptions { max_depth: depth, surrogates: .Replace })) is .Ok(_) { .LoneSurrogate } else { .Neither }
+    }
+    let root = doc.root()
+    match move doc_of(root) {
+        .Some(d) => .Doc(move d),
+        .None => match move problem_of(root) { .Some(p) => .Problem(move p), .None => .Neither },
+    }
+}
+
+test "shapes the schema takes and refuses" {
+    assert is_datetime("2026-11-04T12:00:00.000Z") && is_datetime("2026-11-04T12:00:00+01:00")
+    assert !is_datetime("2026-13-04T12:00:00Z") && !is_datetime("2026-11-04T12:00:00") && !is_datetime("2026-11-04T12:00:00.Z")
+    assert is_url("https://a/?q=\u{e9}") && !is_url("https:///a") && !is_url("ftp://a") && !is_url("https://a b") && !is_url("https://")
+    assert is_problem_type("urn:hera:error:not_found") && !is_problem_type("urn:hera:error:_x") && !is_problem_type("urn:hera:error:")
+}

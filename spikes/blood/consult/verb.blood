@@ -1,0 +1,378 @@
+/// `eris socrates consult` (plugins/socrates/{consult,client}.ts): the flags checked and scanned, one GET per doc in
+/// order, then every doc projected and printed at once, so a refusal leaves no half-brief behind.
+namespace consult
+
+priv const PATH: str = "/v1/socrates/consult"
+priv const MAX_BYTES: u64 = 8_388_608
+priv const CHECK_URL: str = "check the url points at a Socrates endpoint"
+
+priv struct Ask { doc: str, project: Option<str>, team: Option<str>, scope: str }
+
+priv struct Skipped { doc: str, problem: Problem }
+
+priv struct Shown { doc: Doc, view: View }
+
+/// The command, stdout and stderr included; what `main` exits with.
+pub fn run(argv: [str]) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, http.Client } {
+    // The TypeScript client asks for a compressed reply and expands it, so this one does.
+    provide { http.Client.Decompress(MAX_BYTES) } { status_of(argv) }
+}
+
+priv fn status_of(argv: [str]) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, http.Client } {
+    try { consult(argv)?; 0 } catch {
+        core.Exit { code } => code,
+        std.sys.IoError { kind: .BrokenPipe, .. } => 141,
+        std.sys.IoError { path, kind } => { std.sys.Stdio.eprintln("ERROR $path: $kind"); 1 },
+    }
+}
+
+priv fn usage(json: bool, what: str) -> core.Exit needs { std.sys.Env, std.sys.Stdio } {
+    die(json, core.Block { slug: "socrates-flag-required", what: what.clone(), fix: USAGE_LINE }, 1)
+}
+
+/// A repeatable comma-separated flag's trimmed values.
+priv fn split_list(json: bool, a: Asked, flag: str) -> Vec<str> needs { std.sys.Env, std.sys.Stdio } fails { core.Exit } {
+    let out: Vec<str> = []
+    for raw in values_of(a, flag) {
+        for part in raw.split(",") {
+            let p = trim(part)
+            if p.is_empty() { fail usage(json, "$flag requires a non-empty value") }
+            out.push(p.to_owned())
+        }
+    }
+    out
+}
+
+priv fn consult(argv: [str]) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, http.Client } fails { core.Exit, std.sys.IoError } {
+    let settings: Option<std.sys.Stat> = try std.sys.Fs.stat("${std.sys.Env.var("HOME") ?? ""}/.eris/settings.json")
+    if settings.is_some() { fail core.unported("~/.eris/settings.json") }
+    let line = global(argv)?
+    let json = line.json
+    let .Some(a) = flags_of(line)? else { return }
+
+    let chosen = [f.clone() for f in ["--canon", "--practices", "--brief"] if given(a, f)]
+    if chosen.len() > 1 { fail usage(json, "pass one of --canon, --practices, --brief, not ${std.text.join(chosen, " and ")}") }
+    if given(a, "--index") && given(a, "--raw") { fail usage(json, "pass --index or --raw, not both") }
+    let mode: Mode = if given(a, "--index") { .Index } else if given(a, "--raw") { .Raw } else { .Compact }
+    let refs = split_list(json, a, "--get")?
+    let sections = split_list(json, a, "--section")?
+    let filter = Filter { refs, sections, query: value_of(a, "--query") }
+    if filter.query is .Some(q) { if trim(q).is_empty() { fail usage(json, "--query requires non-empty text") } }
+
+    let project = value_of(a, "--project")
+    let team = value_of(a, "--team")
+    let org = given(a, "--org-canon")
+    if (team.is_some() || org) && !given(a, "--canon") { fail usage(json, "${if team.is_some() { "--team" } else { "--org-canon" }} reads a Canon: pass --canon with it") }
+    if team.is_some() && project.is_some() { fail usage(json, "pass --project or --team, not both: a project's team Canon follows its Linear team") }
+    if org && (team.is_some() || project.is_some()) { fail usage(json, "--org-canon reads the org Canon alone: drop --project and --team") }
+    let project_ok = if project is .Some(p) { non_blank(p, 255) } else { true }
+    let team_ok = if team is .Some(t) { non_blank(t, 200) } else { true }
+    if !project_ok || !team_ok { fail usage(json, "not a project or team name: must not be blank") }
+
+    let docs: Vec<str> = if given(a, "--canon") { ["canon"] } else if given(a, "--practices") { ["practices"] } else { ["one_pager", "lbd", "canon", "ka", "retro", "practices"] }
+    let tier = if org { "org" } else if project.is_some() || team.is_some() { "effective" } else { "" }
+    let asks = [Ask { doc: d.clone(), project: project.clone(), team: team.clone(), scope: if d == "canon" { tier.clone() } else { "" } } for d in docs]
+    let hits = scan.strings(outbound(asks[0], filter))
+    if !hits.is_empty() {
+        fail die(json, core.Block { slug: "socrates-secret-detected", what: "a secret was found in the arguments (${std.text.join(hits, ", ")}); nothing was sent", fix: "remove the secret from the arguments; this check cannot be overridden" }, 1)
+    }
+
+    let at = endpoint(json)?
+    let brief = asks.len() > 1
+    let read: Vec<Doc> = []
+    let skipped: Vec<Skipped> = []
+    for ask in asks {
+        match move send(json, at, ask)? {
+            .Ok(d) => read.push(move d),
+            .Err(p) => {
+                if !brief || (p.status != 404 && p.status != 409) { fail refuse(json, p, ask.doc) }
+                skipped.push(Skipped { doc: ask.doc.clone(), problem: move p })
+            },
+        }
+    }
+    if read.is_empty() { fail refuse(json, skipped[0].problem, skipped[0].doc) }
+    warn_skipped(skipped)
+    for d in read { if d.doc == "canon" && tier == "effective" { warn_legs(d, project, team) } }
+
+    if filters(filter) {
+        let sigma: Vec<str> = [filter.query.clone() ?? ""]
+        sigma.append_cloned(filter.refs)
+        sigma.append_cloned(filter.sections)
+        if (sigma.any { s => has_sigma(s) }) || (read.any { d => has_sigma(d.markdown) }) { fail core.unported("filtering text that holds a capital sigma") }
+    }
+    let shown: Vec<Shown> = []
+    for d in move read {
+        let view = render_doc(d.markdown, mode, filter)
+        shown.push(Shown { doc: move d, view: move view })
+    }
+    let missing = [r.clone() for r in filter.refs if !(shown.any { s => s.view.matched.contains(lower(r)) })]
+    if !missing.is_empty() { core.warn("requested ref(s) not found in active entries: ${std.text.join([core.printable(r) for r in missing], ", ")}", "socrates-ref-not-found") }
+
+    if json {
+        std.sys.Stdio.write_out(as_json(shown, skipped, missing, mode, filters(filter)))?
+        return
+    }
+    let out = std.bytes.Bytes.new()
+    let any = false
+    for s in shown {
+        if filters(filter) && s.view.markdown.is_empty() { continue }
+        if any && brief { out.push_byte('\n') }
+        any = true
+        if brief { out.push_str("<!-- eris socrates consult: ${s.doc.doc} ${core.printable(s.doc.url).replace(">", "%3E")} -->\n") }
+        let clean = printable_markdown(s.view.markdown)
+        out.push_bytes(clean)
+        if !clean.is_empty() && clean.view_of()[clean.len() - 1] != '\n' { out.push_byte('\n') }
+    }
+    if !any { out.push_str("(no matching entries)\n") }
+    std.sys.Stdio.write_out(out)?
+}
+
+/// What `scanStrings` walks: every key and value of the first request, the refs, the sections and the query.
+priv fn outbound(ask: Ask, filter: Filter) -> Vec<str> {
+    let out: Vec<str> = ["request", "doc", ask.doc.clone()]
+    if ask.project is .Some(p) { out.push("project"); out.push(p.clone()) }
+    if !ask.scope.is_empty() { out.push("scope"); out.push(ask.scope.clone()) }
+    if ask.team is .Some(t) { out.push("team"); out.push(t.clone()) }
+    out.push("refs")
+    out.append_cloned(filter.refs)
+    out.push("sections")
+    out.append_cloned(filter.sections)
+    if filter.query is .Some(q) { out.push("query"); out.push(q.clone()) }
+    out
+}
+
+// --- the exchange -----------------------------------------------------------------------------------
+
+/// `application/x-www-form-urlencoded`, as `URLSearchParams` writes a value.
+priv fn push_form(mut out: std.bytes.Bytes, s: str) {
+    let b: [u8] = s
+    for c in b {
+        if (word(c) || c == '*' || c == '-' || c == '.') { out.push_byte(c) } else if c == ' ' { out.push_byte('+') } else {
+            out.push_byte('%')
+            out.push_hex(c.to_u64(), 2, .Upper)
+        }
+    }
+}
+
+priv fn url_of(base: str, ask: Ask) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("$base$PATH?doc=${ask.doc}")
+    if ask.project is .Some(p) { out.push_str("&project="); push_form(mut out, p) }
+    if ask.team is .Some(t) { out.push_str("&team="); push_form(mut out, t) }
+    if !ask.scope.is_empty() { out.push_str("&scope=${ask.scope}") }
+    out.to_str() ?? ""
+}
+
+priv fn get(url: str, token: str) -> core.Answer needs { http.Client } fails { http.ClientError, http.InvalidHeader } {
+    let limit = http.ClientTimeout { connect_ms: 30_000, headers_ms: 30_000, total_ms: 30_000, idle_ms: 30_000 }
+    let req = http.ClientRequest.get(url).with_header("accept", "application/json, application/problem+json")?.with_bearer(token)?.with_timeout(limit).with_max_response_bytes(MAX_BYTES)
+    let http.ClientResponse { status, body, .. } = http.Client.execute(req)?
+    core.Answer { status, body }
+}
+
+/// One GET, no retry, no redirect followed: the doc, or the gateway's refusal.
+priv fn send(json: bool, at: Endpoint, ask: Ask) -> Result<Doc, Problem> needs { std.sys.Env, std.sys.Stdio, http.Client } fails { core.Exit } {
+    let url = url_of(at.base, ask)
+    let sent = try { get(url, at.token)? } catch {
+        // The TypeScript reads the first 8 MiB and refuses what no longer parses, naming a status this error lacks.
+        http.ClientError.Response { kind: .BodyTooLarge { .. }, .. } => fail core.unported("a reply over 8 MiB"),
+        http.ClientError.Request { kind: .Timeout { .. }, .. } => fail unreachable(json, url, "no answer within 30s"),
+        http.ClientError.Request { kind, .. } => fail unreachable(json, url, core.printable("$kind")),
+        http.ClientError.Response { kind, .. } => fail unreachable(json, url, core.printable("$kind")),
+        _ => fail unreachable(json, url, "the bearer cannot go in a header"),
+    }
+    if sent.status == 301 || sent.status == 302 || sent.status == 303 || sent.status == 307 || sent.status == 308 { fail unreachable(json, url, "it answered with a redirect") }
+    match move decode_reply(sent.body) {
+        .Doc(d) => {
+            if sent.status < 200 || sent.status > 299 { fail bad_response(json, "$url answered HTTP ${sent.status} with a receipt", CHECK_URL) }
+            if d.doc != ask.doc { fail bad_response(json, "asked for the ${ask.doc} doc and the endpoint answered with the ${d.doc} doc", CHECK_URL) }
+            .Ok(move d)
+        },
+        .Problem(p) => .Err(move p),
+        .LoneSurrogate => fail core.unported("a reply holding an unpaired surrogate"),
+        .Neither => {
+            let fix = if sent.status == 404 || sent.status == 405 { "this endpoint does not serve $PATH: update the server, or $CHECK_URL" } else { CHECK_URL }
+            fail bad_response(json, "$url answered HTTP ${sent.status} with a body that is neither a receipt nor a problem+json error", fix)
+        },
+    }
+}
+
+priv fn unreachable(json: bool, url: str, why: str) -> core.Exit needs { std.sys.Env, std.sys.Stdio } {
+    die(json, core.Block { slug: "socrates-unreachable", what: "cannot reach $url: $why", fix: "check the url and your connection, then run the command again" }, 1)
+}
+
+priv fn bad_response(json: bool, what: str, fix: str) -> core.Exit needs { std.sys.Env, std.sys.Stdio } {
+    die(json, core.Block { slug: "socrates-bad-response", what: what.clone(), fix: fix.clone() }, 1)
+}
+
+/// The block for a refusal: the subscribe link, then a login, then the setting's link, then the status's own fix.
+priv fn refuse(json: bool, p: Problem, doc: str) -> core.Exit needs { std.sys.Env, std.sys.Stdio } {
+    if p.status == 409 && p.code == "linear_ref_ambiguous" { return ambiguous(json, p, doc) }
+    let what = "the endpoint refused the $doc doc: ${core.printable(p.detail)} (${core.printable(p.code)}, HTTP ${p.status})"
+    if p.subscribe is .Some(href) { return die(json, core.Block { slug: "socrates-not-entitled", what, fix: "subscribe: ${core.printable(href)}" }, 1) }
+    let fix = if p.status == 401 { "run 'eris login' to sign this machine in again" } else if p.settings is .Some(href) { "open ${core.printable(href)} to change the setting" } else {
+        match p.status {
+            404 => "pass --project <name>: the detail lists the enrolled projects, and a doc the project has not created yet is not served",
+            409 => "ask an org admin to choose a Canon doc in Socrates settings",
+            _ => "check the $doc doc, then run the command again",
+        }
+    }
+    die(json, core.Block { slug: "socrates-refused", what, fix }, 1)
+}
+
+/// An ambiguous Linear name is the user's to retype: the candidates, and exit 0.
+priv fn ambiguous(json: bool, p: Problem, doc: str) -> core.Exit needs { std.sys.Stdio } {
+    if json {
+        let out = std.bytes.Bytes.new()
+        out.push_str("{\"ambiguous\":{\"kind\":")
+        if p.kind is .Some(k) { std.json.push_str(mut out, k) } else { out.push_str("null") }
+        out.push_str(",\"candidates\":[")
+        for i in 0..p.candidates.len() {
+            out.push_str(if i > 0 { ",{\"id\":" } else { "{\"id\":" })
+            std.json.push_str(mut out, p.candidates[i].0)
+            out.push_str(",\"name\":")
+            std.json.push_str(mut out, p.candidates[i].1)
+            out.push_byte('}')
+        }
+        out.push_str("]}}\n")
+        let _ = try std.sys.Stdio.write_out(out)
+        return core.Exit { code: 0 }
+    }
+    let kind = if p.kind is .Some(k) { "Linear ${core.printable(k)} name" } else { "Linear name" }
+    let list = ""
+    for c in p.candidates { list.push("\n  ${core.printable(c.0)}  ${core.printable(c.1)}") }
+    if !list.is_empty() { list.push("\nrun the command again with one candidate's id") }
+    core.warn("the $doc doc: the $kind matches more than one object, so nothing was changed$list", "socrates-ref-ambiguous")
+    core.Exit { code: 0 }
+}
+
+priv fn warn_skipped(skipped: Vec<Skipped>) needs { std.sys.Stdio } {
+    let absent: Vec<str> = []
+    for s in skipped {
+        let p = s.problem
+        if p.status == 404 && p.code == "not_found" && p.settings.is_none() { absent.push(s.doc.clone()); continue }
+        let why = if p.settings is .Some(href) { "open ${core.printable(href)} to change the setting" } else { core.printable(p.detail) }
+        core.warn("${s.doc} is unavailable (HTTP ${p.status} ${core.printable(p.code)}): $why", "socrates-doc-unavailable")
+    }
+    if !absent.is_empty() { core.warn("absent docs (not created yet): ${std.text.join(absent, ", ")}", "socrates-doc-unavailable") }
+}
+
+/// A two-tier Canon that came back with one tier says which is unset.
+priv fn warn_legs(d: Doc, project: Option<str>, team: Option<str>) needs { std.sys.Stdio } {
+    let .Some(sources) = d.sources else { return }
+    let subject = if team is .Some(t) { "team $t" } else { "project ${project ?? ""}" }
+    if !(sources.any { s => s.tier == "team" }) { core.warn("the Canon for $subject's team is not chosen: printing the org Canon alone", "socrates-canon-leg-unset") }
+    if !(sources.any { s => s.tier == "org" }) { core.warn("the org Canon is not chosen: printing the team Canon alone", "socrates-canon-leg-unset") }
+}
+
+// --- JSON -------------------------------------------------------------------------------------------
+
+priv fn push_pair(mut out: std.bytes.Bytes, key: str, value: str) {
+    out.push_byte('"')
+    out.push_str(key)
+    out.push_str("\":")
+    std.json.push_str(mut out, value)
+}
+
+priv fn push_list(mut out: std.bytes.Bytes, items: Vec<str>) {
+    out.push_byte('[')
+    for i in 0..items.len() {
+        if i > 0 { out.push_byte(',') }
+        std.json.push_str(mut out, items[i])
+    }
+    out.push_byte(']')
+}
+
+/// A doc's own fields, `markdown` in place of its text.
+priv fn push_doc(mut out: std.bytes.Bytes, d: Doc, markdown: str) {
+    out.push_byte('{')
+    push_pair(mut out, "doc", d.doc)
+    out.push_byte(',')
+    push_pair(mut out, "title", d.title)
+    out.push_byte(',')
+    push_pair(mut out, "url", d.url)
+    out.push_byte(',')
+    push_pair(mut out, "markdown", markdown)
+    out.push_byte(',')
+    push_pair(mut out, "fetched_at", d.fetched_at)
+    if d.sources is .Some(sources) {
+        out.push_str(",\"sources\":[")
+        for i in 0..sources.len() {
+            let s = sources[i]
+            out.push_str(if i > 0 { ",{" } else { "{" })
+            push_pair(mut out, "tier", s.tier)
+            if s.team_key is .Some(k) { out.push_byte(','); push_pair(mut out, "team_key", k) }
+            out.push_byte(',')
+            push_pair(mut out, "title", s.title)
+            out.push_byte(',')
+            push_pair(mut out, "url", s.url)
+            out.push_byte('}')
+        }
+        out.push_byte(']')
+    }
+    out.push_byte(',')
+    push_pair(mut out, "contract_version", d.version)
+}
+
+priv fn push_entries(mut out: std.bytes.Bytes, entries: Vec<Entry>) {
+    out.push_byte('[')
+    for i in 0..entries.len() {
+        let e = entries[i]
+        out.push_str(if i > 0 { ",{" } else { "{" })
+        if !e.id.is_empty() { push_pair(mut out, "id", e.id); out.push_byte(',') }
+        if !e.hash.is_empty() { push_pair(mut out, "hash", e.hash); out.push_byte(',') }
+        if !e.folds.is_empty() { out.push_str("\"folds\":"); push_list(mut out, e.folds); out.push_byte(',') }
+        push_pair(mut out, "ref", handle_of(e))
+        out.push_byte(',')
+        push_pair(mut out, "title", e.title)
+        out.push_byte(',')
+        push_pair(mut out, "section", e.section)
+        out.push_str(",\"statements\":")
+        push_list(mut out, e.statements)
+        out.push_byte('}')
+    }
+    out.push_byte(']')
+}
+
+/// The one record: the docs as served, or, once a view or filter flag is given, as projected with their entries.
+priv fn as_json(shown: Vec<Shown>, skipped: Vec<Skipped>, missing: Vec<str>, mode: Mode, filtering: bool) -> std.bytes.Bytes {
+    let projected = mode != .Compact || filtering
+    let out = std.bytes.Bytes.new()
+    out.push_byte('{')
+    if projected { push_pair(mut out, "view", match mode { .Compact => "compact", .Index => "index", .Raw => "raw" }); out.push_byte(',') }
+    out.push_str("\"docs\":[")
+    let any = false
+    for s in shown {
+        if filtering && s.view.markdown.is_empty() { continue }
+        if any { out.push_byte(',') }
+        any = true
+        push_doc(mut out, s.doc, if projected { s.view.markdown } else { s.doc.markdown })
+        if projected && s.view.structured {
+            out.push_str(",\"entries\":")
+            push_entries(mut out, s.view.entries)
+            out.push_str(",\"open_conflicts\":")
+            push_entries(mut out, s.view.conflicts)
+            out.push_str(",\"superseded_omitted\":")
+            out.push_u64(s.view.superseded)
+        }
+        out.push_byte('}')
+    }
+    out.push_str("],\"unavailable\":[")
+    for i in 0..skipped.len() {
+        let p = skipped[i].problem
+        out.push_str(if i > 0 { ",{" } else { "{" })
+        push_pair(mut out, "doc", skipped[i].doc)
+        out.push_str(",\"status\":${p.status},")
+        push_pair(mut out, "code", p.code)
+        out.push_byte(',')
+        push_pair(mut out, "detail", p.detail)
+        if p.settings is .Some(href) { out.push_byte(','); push_pair(mut out, "settings", href) }
+        out.push_byte('}')
+    }
+    out.push_byte(']')
+    if projected && !missing.is_empty() { out.push_str(",\"missing_refs\":"); push_list(mut out, missing) }
+    out.push_byte(',')
+    push_pair(mut out, "contract_version", shown[0].doc.version)
+    out.push_str("}\n")
+    out
+}

@@ -1,0 +1,40 @@
+/// `CONSULT_USAGE` and the row's usage line, copied from plugins/socrates/consult.ts.
+namespace consult
+
+priv const USAGE_LINE: str = "eris socrates consult [--canon | --practices | --brief] [--project <name> | --team <key|id>] [--org-canon] [--index | --raw] [--get <ref>...] [--query <text>] [--section <name>...]"
+
+priv const HELP: str = r#"Usage: eris socrates consult [--canon | --practices | --brief] [--project <name> | --team <key|id>] [--org-canon] [--index | --raw] [--get <ref>...] [--query <text>] [--section <name>...]
+
+Read living docs from the Socrates endpoint and print active entries (compact by default).
+
+  --canon              the Canon: with --project or --team, the team's Canon then the org's; alone, the org's
+  --practices          the project's Practices doc
+  --brief              the project's 1-Pager, Load-Bearing Decisions, then Canon (the project's team Canon and
+                       the org's), Key Assumptions, Retro Findings and Practices, each under a
+                       '<!-- eris socrates consult: <doc> <url> -->' line (the default when no flag is given)
+  --project <name>     the enrolled project; required when the org enrols several
+  --team <key|id>      with --canon: that Linear team's Canon then the org's (not with --project)
+  --org-canon          with --canon: the org's Canon only (not with --project or --team)
+  --index              one-line index per active entry (1-Pager intact) for progressive lookup
+  --raw                verbatim Linear markdown including sources, metadata and superseded entries
+  --get <ref>          fetch specific entries by ID, 8-hex hash, or an ID the entry folded (repeatable or comma-separated)
+  --query <text>       filter active entries matching all whitespace-separated terms
+  --section <name>     filter active entries whose section heading contains this text (repeatable)
+
+Compact text output omits '## Superseded' and metadata lines (sources, scope, dates) while keeping
+entry IDs/hashes, statements, active amendments and '## Open conflicts'. Combine '--get <ref>' with
+'--raw' to inspect full sources for one entry.
+
+A doc the org does not have is skipped in a brief with a WARN naming it (and the settings link when the
+endpoint sent one); a brief that read nothing fails. '--canon' with no Canon doc chosen fails with the
+link to the setting. When only one of the team and org Canons is chosen, that one is printed with a WARN
+naming the other; only when neither is chosen does it fail. Doc text is shown with terminal control
+characters removed.
+
+--output json prints {docs: [{doc, title, url, markdown, fetched_at, contract_version, sources?}],
+unavailable: [{doc, status, code, detail, settings?}], contract_version}; a Canon doc carries sources:
+[{tier, team_key?, title, url}] when the endpoint served it by tier. With --index, --get, --query or --section,
+each doc carries its projected markdown and entries, plus view and missing_refs at top level.
+
+Sign in first with 'eris login'.
+"#

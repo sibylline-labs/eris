@@ -1,0 +1,319 @@
+/// The login a directory acts as (src/runtime/credentials.ts) and the gates client (packages/gates-contract/src/client.ts).
+/// The org selectors (`ERIS_ORG`, a manifest on the walk) are refused, never ignored.
+namespace gate
+
+priv const LOGIN_FIX: str = "Run 'eris login' once on this machine (or set ERIS_YAKS_TOKEN to a sib_ service token), then re-run."
+priv const UPDATE_FIX: str = "Update eris ('eris update'); if it persists, the gateway and this client disagree on the gates contract."
+
+struct Endpoint { base: str, token: str }
+
+struct Login { url: str, token: str, org: Option<str> }
+
+/// Why no bearer resolved, as the gate verbs print it (exit 3).
+struct NoLogin { slug: str, what: str, fix: str }
+
+/// `resolveOrgBearer`: the file under its mode check, the manifest walk, then `ERIS_YAKS_*` over the file.
+fn resolve_login(home: str, cwd: str) -> Result<Login, NoLogin> needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { core.Exit } {
+    let path = "$home/.eris/yaks.json"
+    let url = ""
+    let token = ""
+    match (try std.sys.Fs.stat(path)) {
+        .Ok(st) => {
+            if st.kind is .Symlink { fail core.unported("a symlinked $path") }
+            if (st.mode & 0o044u16) != 0u16 {
+                let m = (st.mode & 0o777u16).to_u64()
+                return .Err(NoLogin { slug: "eris-login-required", what: "$path is group- or world-readable (mode ${m / 64}${m / 8 % 8}${m % 8}) — refusing to read a bearer-token file with permissive bits", fix: LOGIN_FIX })
+            }
+            let raw = std.sys.Fs.read(path) catch { _ => fail core.unported("an unreadable $path") }
+            let doc = match (try std.json.Doc.parse_bytes(raw)) {
+                .Ok(d) => d
+                .Err(_) => return .Err(NoLogin { slug: "eris-login-required", what: "$path is not valid JSON", fix: LOGIN_FIX })
+            }
+            if !doc.root().is_object() { return .Err(NoLogin { slug: "eris-login-required", what: "$path must be a JSON object", fix: LOGIN_FIX }) }
+            if doc.root().get("url") is .Some(v) { url = v.as_str() ?? "" }
+            if doc.root().get("token") is .Some(v) { token = v.as_str() ?? "" }
+        }
+        .Err(e) => { if !(e.kind is .NotFound) { fail core.unported("a $path that cannot be inspected") } }
+    }
+    if std.sys.Env.var_non_empty("ERIS_ORG").is_some() { fail core.unported("ERIS_ORG") }
+    walk_manifests(home, cwd)?
+    let named = !url.is_empty()
+    if std.sys.Env.var_non_empty("ERIS_YAKS_URL") is .Some(u) { url = u.clone(); named = true }
+    if url.is_empty() { url = "https://api.sibylline.group" }
+    if std.sys.Env.var_non_empty("ERIS_YAKS_TOKEN") is .Some(t) {
+        token = t.clone()
+        if !named {
+            let fix = "set ERIS_YAKS_URL to the endpoint that token belongs to, or unset ERIS_YAKS_TOKEN and run 'eris login'"
+            return .Err(NoLogin { slug: "yak-url-unresolved", what: "ERIS_YAKS_TOKEN is set but no Yaks URL is, so the token is not sent to $url: $fix", fix })
+        }
+    }
+    if token.is_empty() { return .Err(NoLogin { slug: "eris-login-required", what: "not signed in: run 'eris login', or set ERIS_YAKS_TOKEN", fix: LOGIN_FIX }) }
+    if !plain_url(url) { fail core.unported("a login URL that is not plain http(s)://host[:port][/path]") }
+    if url.starts_with("http://") && !loopback(url) {
+        return .Err(NoLogin { slug: "login-url-refused", what: "the eris login URL is plain http on a non-loopback host, so the token is not sent in cleartext", fix: "set ERIS_YAKS_URL to the gateway's https URL (http only for localhost, 127.0.0.1 or [::1]), or run 'eris login' again" })
+    }
+    let org = core.token_org(token)
+    .Ok(Login { url, token, org })
+}
+
+/// A URL that `new URL` leaves as it is written, so no parser is needed to know where it goes.
+priv fn plain_url(url: str) -> bool {
+    let rest = if url.starts_with("https://") { url[8..url.len()].clone() } else if url.starts_with("http://") { url[7..url.len()].clone() } else { return false }
+    let slash = rest.find("/") ?? rest.len()
+    let host = rest[0..slash].clone()
+    let colon = host.find(":") ?? host.len()
+    if colon == 0 { return false }
+    for i in 0..host.len() {
+        let c = host.byte(i)
+        if i < colon && !(is_lower(c) || is_digit(c) || c == '.' || c == '-') { return false }
+        if i > colon && !is_digit(c) { return false }
+    }
+    // A numeric host may be an address in another spelling, and a default port is dropped.
+    if is_digit(host.byte(colon - 1)) && host[0..colon] != "127.0.0.1" { return false }
+    if colon < host.len() {
+        let port = host[colon + 1..host.len()].clone()
+        if port.is_empty() || port.len() > 5 || port.starts_with("0") || port == "80" || port == "443" { return false }
+    }
+    for i in slash..rest.len() {
+        let c = rest.byte(i)
+        if !(is_alnum(c) || c == '/' || c == '-' || c == '_') { return false }
+    }
+    true
+}
+
+priv fn loopback(url: str) -> bool {
+    let rest = url[7..url.len()].clone()
+    for h in ["127.0.0.1", "localhost"] {
+        if rest == h || rest.starts_with("$h:") || rest.starts_with("$h/") { return true }
+    }
+    false
+}
+
+/// The directory walk of `resolveOrgSelection`: up to the checkout root, home or `/`. Any manifest on it is refused here.
+priv fn walk_manifests(home: str, cwd: str) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { core.Exit } {
+    let dir = cwd.clone()
+    for _ in 0..64 {
+        if dir == home { return }
+        if !"$dir/".contains("/node_modules/") {
+            for name in ["eris.config.ts", "eris.yaml"] {
+                match (try std.sys.Fs.read(if dir == "/" { "/$name" } else { "$dir/$name" })) {
+                    .Ok(_) => fail core.unported("$dir/$name, which may select an org,")
+                    .Err(e) => { if !(e.kind is .NotFound) && !(e.kind is .NotDir) { fail core.unported("an unreadable $dir/$name") } }
+                }
+            }
+        }
+        if checkout_root(dir)? { return }
+        if dir == "/" { return }
+        dir = std.path.parent(dir) ?? "/"
+    }
+}
+
+/// A `.git` directory holding a HEAD, or a `.git` file that starts `gitdir:`.
+priv fn checkout_root(dir: str) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { core.Exit } {
+    let marker = "$dir/.git"
+    let st = match (try std.sys.Fs.lstat(marker)) {
+        .Ok(s) => s
+        .Err(e) => { if e.kind is .NotFound | .NotDir { return false } else { fail core.unported("an uninspectable $marker") } }
+    }
+    if st.kind is .Dir { return (try std.sys.Fs.lstat("$marker/HEAD")).is_ok() }
+    if !(st.kind is .File) { fail core.unported("a $marker that is neither a file nor a directory") }
+    let raw = std.sys.Fs.read(marker) catch { _ => fail core.unported("an unreadable $marker") }
+    std.bytes.starts_with(raw, b"gitdir:")
+}
+
+/// The gates endpoint, or the login failure as a gate verb prints it.
+fn endpoint(home: str, cwd: str) -> Endpoint needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { core.Exit } {
+    match resolve_login(home, cwd)? {
+        .Ok(l) => {
+            let base = l.url.clone()
+            while base.ends_with("/") { base = base[0..base.len() - 1].clone() }
+            Endpoint { base, token: l.token }
+        }
+        .Err(n) => fail core.stop(core.Block { slug: n.slug.clone(), what: n.what.clone(), fix: n.fix.clone() }, 3)
+    }
+}
+
+/// The org's pulled policy tree is outside this port: with none pulled the TypeScript reads null, and so does this.
+fn refuse_policy_tree(home: str, cwd: str) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { core.Exit } {
+    if resolve_login(home, cwd)? is .Ok(l) {
+        if l.org is .Some(org) {
+            if (try std.sys.Fs.lstat("$home/.eris/doctrine/$org")).is_ok() { fail core.unported("a pulled org policy (~/.eris/doctrine/$org)") }
+        }
+    }
+}
+
+// --- one exchange -----------------------------------------------------------------------------------------
+
+struct Reply { url: str, status: u16, code: str, body: Vec<u8>, headers: http.ClientHeaders }
+
+priv const KNOWN_CODES: [str; 68] = [
+    "policy_widening_requires_passkey", "policy_version_conflict", "policy_invalid", "settings_version_unsupported", "bundle_version_unsupported",
+    "prose_authority_retired", "doctrine_out_of_date", "forensic_retention_off", "admin_required", "retention_invalid", "linear_disconnected",
+    "org_not_found", "invalid_token", "invalid_session", "unauthorized", "unauthenticated", "forbidden", "entitlement_required", "entitlement_lapsed",
+    "signer_required", "insufficient_scope", "scope_denied", "origin_denied", "not_found", "asset_not_found", "artifact_not_found", "issue_not_found",
+    "issue_already_claimed", "state_not_found", "method_not_allowed", "conflict", "unprocessable", "unprocessable_entity", "rate_limited",
+    "rate_limiter_unavailable", "invalid_request", "bad_request", "payload_too_large", "accounts_unavailable", "linear_unavailable", "gates_unavailable",
+    "asks_unavailable", "unavailable", "internal", "internal_error", "service_unavailable", "bad_gateway", "gateway_timeout", "gates_store_unavailable",
+    "claim_conflict", "receipt_invalid", "agent_root", "widened", "mandate_out_of_path", "expired", "not_covered", "exhausted", "revoked",
+    "unknown_mandate", "org_mismatch", "mandate_session_required", "mandate_act_unsupported", "handle_in_receipt", "mandate_client_supplied",
+    "mandate_unavailable", "", "", "",
+]
+
+/// The allow-listed `code` (or `error.code`) of a refusal's body, else `http_<status>`.
+priv fn problem_code(body: [u8], status: u16) -> str {
+    if (try std.json.Doc.parse_bytes(body)) is .Ok(d) {
+        let root = d.root()
+        let found: Vec<str> = []
+        if root.get("code") is .Some(c) { if c.as_str() is .Some(s) { found.push(s) } }
+        if root.get("error") is .Some(e) { if e.get("code") is .Some(c) { if c.as_str() is .Some(s) { found.push(s) } } }
+        for f in found { for k in KNOWN_CODES { if !k.is_empty() && k == f { return f.clone() } } }
+    }
+    "http_$status"
+}
+
+fn contract_mismatch(what: str) -> core.Exit needs { std.sys.Env, std.sys.Stdio } {
+    core.stop(core.Block { slug: "gate-contract-mismatch", what: what.clone(), fix: UPDATE_FIX }, 3)
+}
+
+priv fn unreachable(what: str) -> core.Exit needs { std.sys.Env, std.sys.Stdio } {
+    core.stop(core.Block { slug: "gate-store-unreachable", what: what.clone(), fix: "Re-run once the gateway answers; ERIS_YAKS_URL (or yaks.json's url) names the host when it is not the default." }, 3)
+}
+
+/// One request with no redirect and no retry, its reply read under the cap and parsed as JSON.
+fn exchange(ep: Endpoint, method: http.Method, path: str, what: str, max: u64, secs: u64, body: Option<str>) -> Reply needs { http.Client, std.sys.Env, std.sys.Stdio } fails { core.Exit } {
+    let url = "${ep.base}$path"
+    let shown = url[0..url.find("?") ?? url.len()].clone()
+    let req = try {
+        http.ClientRequest.new(method, url).with_bearer(ep.token)?.with_header("accept", "application/json, application/problem+json")?
+    } catch { _ => fail core.unported("a bearer that is not a header value") }
+    let ms = secs * 1000
+    req = (move req).with_max_response_bytes(max).with_timeout(http.ClientTimeout { connect_ms: ms, headers_ms: ms, total_ms: ms, idle_ms: ms })
+    if body is .Some(b) { req = (move req).with_json_body(b) }
+    let r = match (try http.Client.execute(req)) {
+        .Ok(r) => r
+        .Err(e) => {
+            let why = "a network error"
+            match e {
+                .Request { kind, .. } => { if kind is .Timeout { why = "no answer within ${secs}s" } }
+                .Response { kind, .. } => { if kind is .BodyTooLarge { fail contract_mismatch("$shown answered $what with a reply over the $max-byte cap") } }
+            }
+            fail unreachable("cannot reach $shown for $what ($why)")
+        }
+    }
+    // A 2xx body is parsed once, by the caller that reads it.
+    let code = if r.is_ok() { "" } else { problem_code(r.body, r.status) }
+    let http.ClientResponse { status, headers, body: bytes, .. } = move r
+    Reply { url: shown, status, code, body: bytes, headers }
+}
+
+fn Reply.ok2xx(r: Reply) -> bool { r.status >= 200u16 && r.status <= 299u16 }
+
+/// The gates store's refusal for a non-2xx answer. A 429 is refused: the TypeScript waits and retries it.
+fn store_refusal(r: Reply, what: str, issue: bool) -> core.Exit needs { std.sys.Env, std.sys.Stdio } {
+    let s = r.status
+    if s == 401u16 { return core.stop(core.Block { slug: "eris-login-required", what: "the gateway rejected the stored login token (${r.code})", fix: LOGIN_FIX }, 3) }
+    if s == 402u16 || s == 403u16 {
+        return core.stop(core.Block { slug: "gate-store-forbidden", what: "the gateway refused the token for $what (${r.code})", fix: "Sign in with an account whose org has Gates ('eris login'), or ask the org admin to grant it." }, 3)
+    }
+    if s == 429u16 { return core.unported("a rate-limited $what") }
+    if issue && s == 404u16 && r.code == "issue_not_found" {
+        return core.stop(core.Block { slug: "linear-issue-not-found", what: "the tracker has no such issue visible to your org", fix: "Check the issue key (e.g. ABC-123) and that it is not archived." }, 3)
+    }
+    if s == 409u16 && r.code == "doctrine_out_of_date" {
+        return core.stop(core.Block { slug: "doctrine-out-of-date", what: "the gateway refused the receipt: this machine's copy of the org's policy is not the live one, and the org requires it (staleness: hard)", fix: "Run 'eris doctrine pull', then re-run the command. Nothing was recorded." }, 3)
+    }
+    if s == 409u16 && (r.code == "linear_disconnected" || r.code == "org_not_found") { return unreachable("the gateway has no tracker connection for your org (${r.code})") }
+    if s >= 500u16 { return unreachable("the gateway failed $what (HTTP $s, ${r.code})") }
+    contract_mismatch("the gateway refused $what (HTTP $s, ${r.code})")
+}
+
+/// The one WARN a receipt reply that marks this machine's policy stale earns.
+fn note_stale(r: Reply) needs { std.sys.Stdio } {
+    let stale = r.headers.get("x-gates-policy-stale") ?? ""
+    if stale != "soft" && stale != "hard" { return }
+    let live = r.headers.get("x-gates-policy-sha") ?? ""
+    let named = if is_hex(live, 12, false) { " (live bundle $live)" } else { "" }
+    let _ = try std.sys.Stdio.write_err_bytes("WARN this machine's copy of the org's policy is not the live one$named: run 'eris doctrine pull'\n")
+}
+
+/// `validLinearIssueKey`, which bounds an already-valid issue key further.
+fn require_linear_key(issue: str) needs { std.sys.Env, std.sys.Stdio } fails { core.Exit } {
+    let dash = issue.find("-") ?? 0
+    let n = issue.len() - dash - 1
+    if dash > 16 || n > 9 || issue.byte(dash + 1) == '0' {
+        fail core.stop(core.Block { slug: "gate-contract-mismatch", what: "invalid issue key (expected an uppercase key such as ABC-123)", fix: "Pass a valid uppercase Linear issue key (e.g. ABC-123) with no whitespace or control characters." }, 3)
+    }
+}
+
+// --- the receipt listing ------------------------------------------------------------------------------------
+
+/// A listing's rows (payloads stay in the parsed body, in the same order) and the org's prose cutover.
+struct Listing { rows: Vec<Row>, cutover: Option<str>, invalid: u64 }
+
+priv fn listing_rows(root: std.json.DocNode) -> (Vec<Row>, u64, Option<str>, str) fails { Undecodable } {
+    if need_str(root, "contract_version")? != "gates-contract/v1" { fail .Bad }
+    if root.get("mandate_active") is .Some(m) { if !m.is_bool() { fail .Bad } }
+    let cutover: Option<str> = .None
+    if root.get("prose_cutover_at") is .Some(c) { if !c.is_null() { cutover = opt_str(root, "prose_cutover_at")? } }
+    let .Some(inv) = root.get("invalid") else { fail .Bad }
+    let .Some(invalid) = inv.as_u64() else { fail .Bad }
+    let .Some(list) = root.get("receipts") else { fail .Bad }
+    if !list.is_array() { fail .Bad }
+    let rows: Vec<Row> = []
+    let it = list.elems()
+    while it.next(list) is .Some(r) {
+        let version = need_str(r, "marker_version")?
+        if version != "v1" && version != "v2" { fail .Bad }
+        if opt_str(r, "source")? is .Some(s) { if s != "olympus" && s != "marker" { fail .Bad } }
+        if r.get("record_sha256") is .Some(h) { if !h.is_null() && !h.is_str() { fail .Bad } }
+        if r.get("payload").is_none() { fail .Unported { what: "a listed receipt with no payload" } }
+        rows.push(Row { id: need_str(r, "comment_id")?, created_at: need_str(r, "created_at")?, at: At { ms: 0, sub: 0 }, version })
+    }
+    (rows, invalid, cutover, need_str(root, "issue")?)
+}
+
+/// `GET /v1/gates/receipts?issue=`, answered 2xx.
+fn fetch_listing(ep: Endpoint, issue: str) -> Reply needs { http.Client, std.sys.Env, std.sys.Stdio } fails { core.Exit } {
+    require_linear_key(issue)?
+    let r = exchange(ep, .Get, "/v1/gates/receipts?issue=$issue", "the receipt listing", 8388608, 60, .None)?
+    if !r.ok2xx() { fail store_refusal(r, "the receipt listing", true) }
+    note_stale(r)
+    r
+}
+
+/// The listing in `root`, its instants parsed; a listing the contract does not describe is refused.
+fn read_listing(url: str, root: std.json.DocNode, issue: str) -> Listing needs { std.sys.Env, std.sys.Stdio } fails { core.Exit } {
+    let what = "the receipt listing"
+    let got = listing_rows(root) catch { _ => fail core.unported("a receipt listing the gates contract does not describe") }
+    if got.3 != issue { fail contract_mismatch("$url answered $what for a different issue") }
+    if got.2 is .Some(c) { if parse_at(c).is_none() { fail contract_mismatch("$url answered $what with a prose_cutover_at that is not a timestamp") } }
+    let rows: Vec<Row> = []
+    for row in got.0 {
+        let .Some(at) = parse_at(row.created_at) else {
+            let .Some(id) = safe_id(row.id) else { fail core.unported("a comment id that is not ASCII") }
+            fail contract_mismatch("$url answered $what with a receipt whose created_at is not a timestamp ($id)")
+        }
+        rows.push(Row { id: row.id.clone(), created_at: row.created_at.clone(), at, version: row.version.clone() })
+    }
+    Listing { rows, cutover: got.2.clone(), invalid: got.1 }
+}
+
+// --- the artifact copy ----------------------------------------------------------------------------------------
+
+/// The copy the store holds under `sha256`, or none (404 `artifact_not_found`).
+fn stored_copy(ep: Endpoint, sha256: str) -> Option<Copy> needs { http.Client, std.sys.Env, std.sys.Stdio } fails { core.Exit } {
+    let what = "the artifact copy read"
+    let r = exchange(ep, .Get, "/v1/gates/artifacts/$sha256", what, 4194304, 20, .None)?
+    if r.status == 404u16 && r.code == "artifact_not_found" { return .None }
+    if !r.ok2xx() { fail store_refusal(r, what, false) }
+    let d = std.json.Doc.parse_bytes(r.body) catch { _ => fail core.unported("an artifact copy that is not JSON") }
+    let got = try {
+        let n = d.root()
+        let .Some(b) = n.get("bytes") else { fail Undecodable.Bad }
+        let .Some(bytes) = b.as_u64() else { fail Undecodable.Bad }
+        if need_str(n, "encoding")? != "gzip+base64" || need_str(n, "contract_version")? != "gates-contract/v1.2" { fail Undecodable.Bad }
+        (need_sha(n, "sha256")?, Copy { content: need_str(n, "content")?, bytes: bytes.to_f64() })
+    } catch { _ => fail core.unported("an artifact copy the gates contract does not describe") }
+    if got.0 != sha256 { fail contract_mismatch("the store answered the artifact copy for ${sha256[0..12]} with ${got.0[0..12]}'s") }
+    .Some(got.1.clone())
+}

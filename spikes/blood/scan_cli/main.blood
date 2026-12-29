@@ -1,0 +1,34 @@
+/// The parity CLI: `scan rules [FILE]` prints the ids that fire, one a line; `scan redact [FILE]` the redacted text, then its counts on stderr.
+/// `scan batch FILE` reads a JSON array of strings and prints one JSON line for each: its ids, its redacted text and its counts.
+namespace scan_cli
+
+@derive(std.Json) priv struct Line { rules: Vec<str>, text: str, counts: Vec<Count> }
+@derive(std.Json) priv struct Count { cls: str, n: u64 }
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        try { run()?; 0 } catch { _ => 2 }
+    }
+}
+
+fn run() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let a = std.os.args()
+    let mode = a.get_cloned(0) ?? "rules"
+    let input = if a.len() > 1 { std.sys.Fs.read_text(a[1])? } else { std.sys.Stdio.read_all_bytes(std.u64.MAX)?.to_str()? }
+    if mode == "batch" {
+        for t in std.json.decode<Vec<str>>(input)? {
+            let r = scan.redact(t)
+            let counts: Vec<Count> = []
+            for c in r.counts { counts.push(Count { cls: c.0.clone(), n: c.1 }) }
+            std.sys.Stdio.write_out("${std.json.encode(Line { rules: scan.rules_of(t), text: r.text.clone(), counts })}\n")?
+        }
+        return
+    }
+    if mode == "redact" {
+        let r = scan.redact(input)
+        std.sys.Stdio.write_out(r.text)?
+        for c in r.counts { std.sys.Stdio.eprintln("${c.0} ${c.1}") }
+        return
+    }
+    for id in scan.strings([input]) { std.sys.Stdio.write_out("$id\n")? }
+}

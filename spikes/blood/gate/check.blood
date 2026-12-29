@@ -1,0 +1,243 @@
+/// `eris gate check --issue K --gates a,b,c [--ids]` for the gates judged on their verdict and artifact alone.
+/// A gate, flag or receipt outside that is refused through `core.unported`: a status is never guessed.
+namespace gate
+
+/// Gates whose judgement needs more than their own receipt: the floor and terminal sets, the evidence-shaped
+/// ones, sign-offs, remediation, and define-future (which owes evidence by its artifact and has its own grant).
+fn is_ported_gate(g: str) -> bool {
+    for x in ["final-gates", "user-impact", "revert-path", "zero-downtime", "e2e", "rollback-rehearsal", "door-signoff", "bleed-reducing", "remediate", "deployed", "first-contact", "parity", "define-future", "surface-widen", "surface-lock"] {
+        if x == g { return false }
+    }
+    !g.starts_with("unlocked-")
+}
+
+struct Judged { status: str, why: str = "" }
+
+/// The receipt that decides a gate.
+priv struct Latest { row: u64, at: At }
+
+fn run_check(argv: [str]) needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { core.Exit } {
+    let a = read_flags(argv, [core.Flag { name: "--issue", takes_value: true }, core.Flag { name: "--gates", takes_value: true }, core.Flag { name: "--ids" }], 0)?
+    let missing: Vec<str> = []
+    if a.value("--issue").is_none() { missing.push("--issue") }
+    if a.value("--gates").is_none() { missing.push("--gates or --profile") }
+    if !missing.is_empty() { fail refuse("gate check: missing ${std.text.join(missing, ", ")}", "eris gate check $CHECK_USAGE") }
+    let issue = a.value("--issue") ?? ""
+    let gates: Vec<str> = []
+    for g in (a.value("--gates") ?? "").split(",") { if !g.trim().is_empty() { gates.push(g.trim()) } }
+    for g in gates { if !is_ported_gate(g) { fail core.unported("the gate $g") } }
+    let v = verb()?
+    refuse_policy_tree(v.home, v.cwd)?
+    let g = Git.live(v.home, true)
+    let ep = endpoint(v.home, v.cwd)?
+    validate_target(gates, issue)?
+    check_gates(ep, mut g, v.cwd, issue, gates, a.has("--ids"))?
+}
+
+/// Decode every payload of a listing, in order; one that does not decode stops the check.
+fn decode_rows(root: std.json.DocNode, l: Listing, issue: str) -> Vec<Receipt> needs { std.sys.Env, std.sys.Stdio } fails { core.Exit } {
+    let out: Vec<Receipt> = []
+    let .Some(list) = root.get("receipts") else { return out }
+    let it = list.elems()
+    for row in l.rows {
+        let .Some(entry) = it.next(list) else { break }
+        let .Some(p) = entry.get("payload") else { break }
+        if parse_at(row.created_at).is_none() { fail core.unported("a receipt with no instant") }
+        if row.version == "v1" { fail core.unported("a gate-receipt@v1 record") }
+        match (try decode_receipt(p)) {
+            .Ok(r) => out.push(r)
+            .Err(.Unported { what }) => fail core.unported(what)
+            .Err(.Bad) => fail undecodable(row, p, issue)
+        }
+    }
+    out
+}
+
+/// `describeUndecodableReceipt`: the record is named, its text never echoed.
+priv fn undecodable(row: Row, p: std.json.DocNode, issue: str) -> core.Exit needs { std.sys.Env, std.sys.Stdio } {
+    let .Some(id) = safe_id(row.id) else { return core.unported("a comment id that is not ASCII") }
+    let schema = need_str(p, "schema") ?? ""
+    if schema != "gate-receipt@v1" && schema != "gate-receipt@v2" && schema != "gate-receipt@v3" && is_schema_label(schema) {
+        return contract_mismatch("receipt comment $id on $issue uses unsupported schema $schema; this eris reads gate-receipt@v1, gate-receipt@v2 and gate-receipt@v3")
+    }
+    let gate = need_str(p, "gate") ?? ""
+    let note = if gate.len() <= 64 && is_gate_name(gate) { ", gate $gate" } else { "" }
+    core.stop(core.Block {
+        slug: "gate-contract-mismatch",
+        what: "receipt comment $id on $issue (marker ${row.version}$note) does not decode under the gates contract",
+        fix: "Update eris ('eris update'), or inspect comment $id on $issue; an undecodable receipt record is never ignored.",
+    }, 3)
+}
+
+/// `^gate-receipt@[A-Za-z0-9._-]{1,32}$`
+priv fn is_schema_label(s: str) -> bool {
+    if !s.starts_with("gate-receipt@") || s.len() < 14 || s.len() > 45 { return false }
+    for i in 13..s.len() {
+        let c = s.byte(i)
+        if !(is_alnum(c) || c == '.' || c == '_' || c == '-') { return false }
+    }
+    true
+}
+
+/// Fail closed when the store itself could not read some marker.
+fn refuse_invalid(l: Listing, issue: str, verb: str, fix_verb: str) needs { std.sys.Env, std.sys.Stdio } fails { core.Exit } {
+    if l.invalid == 0 { return }
+    fail core.stop(core.Block {
+        slug: "gate-contract-mismatch",
+        what: "$issue: ${l.invalid} comment(s) carry a gate-receipt marker that does not decode; refusing to $verb",
+        fix: "Inspect the malformed gate-receipt comment(s) on $issue before $fix_verb.",
+    }, 3)
+}
+
+priv fn check_gates(ep: Endpoint, mut g: Git, cwd: str, issue: str, gates: Vec<str>, ids: bool) needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { core.Exit } {
+    let reply = fetch_listing(ep, issue)?
+    let doc = std.json.Doc.parse_bytes(reply.body) catch { _ => fail core.unported("a receipt listing that is not JSON") }
+    let l = read_listing(reply.url, doc.root(), issue)?
+    refuse_invalid(l, issue, "judge gates fail-open", "running 'eris gate check'")?
+    let receipts = decode_rows(doc.root(), l, issue)?
+    let latest: Map<str, Latest> = Map.new()
+    for i in 0..receipts.len() {
+        let r = receipts[i]
+        if r.issue != issue { continue }
+        if r.gate == "remediate" { fail core.unported("an issue with a remediation receipt") }
+        if !gates.contains(r.gate) { continue }
+        let at = l.rows[i].at
+        let newer = match latest.get_view(r.gate) { .Some(prev) => at_ge(at, prev.at), .None => true }
+        if newer { latest.insert(r.gate.clone(), Latest { row: i, at }) }
+    }
+    // The TypeScript reads every receipt's declarations here; no gate this port judges owes anything by them.
+    let _ = declared_lines(receipts, l, issue)
+    let failing: Vec<str> = []
+    for gate in gates {
+        let row: Option<u64> = match latest.get_view(gate) { .Some(x) => .Some(x.row), .None => .None }
+        let s = match row {
+            .Some(i) => judge(ep, mut g, cwd, issue, receipts[i], l.rows[i], l.cutover)?
+            .None => Judged { status: "missing" }
+        }
+        let verdict = match row { .Some(i) => receipts[i].verdict.clone(), .None => "-" }
+        let id = if !ids { "" } else { match row { .Some(i) => "\t${l.rows[i].id}", .None => "\t-" } }
+        out("$gate\t${s.status}\t$verdict$id")
+        if !s.why.is_empty() { warn("WARN $gate: ${s.status}: ${s.why}") }
+        if s.status != "pass" && s.status != "skipped" { failing.push("$gate (${s.status})") }
+    }
+    // `stateOf` decodes the listing again to look for remediation rounds.
+    let again = decode_rows(doc.root(), l, issue)?
+    for r in again { if r.issue == issue && r.gate == "remediate" { fail core.unported("an issue with a remediation receipt") } }
+    if !failing.is_empty() {
+        fail core.stop(core.Block { slug: "gate-check-failed", what: "${failing.len()} of ${gates.len()} gate(s) do not pass on $issue: ${std.text.join(failing, ", ")}", fix: CHECK_FIX }, 3)
+    }
+}
+
+/// How many `ingress:` lines any receipt, and `replaces:` lines each gate's latest passing receipt, declare.
+priv fn declared_lines(receipts: Vec<Receipt>, l: Listing, issue: str) -> u64 {
+    let n: u64 = 0
+    let passing: Map<str, Latest> = Map.new()
+    for i in 0..receipts.len() {
+        let r = receipts[i]
+        if r.issue != issue { continue }
+        for e in r.evidence { if e.kind == "text" { n += lines_with(e.content, "ingress:") } }
+        if r.verdict != "PASS" && r.verdict != "AMENDED" { continue }
+        let at = l.rows[i].at
+        let newer = match passing.get_view(r.gate) { .Some(prev) => at_ge(at, prev.at), .None => true }
+        if newer { passing.insert(r.gate.clone(), Latest { row: i, at }) }
+    }
+    passing.for_each { (_k: str, x: Latest) -> () =>
+        for e in receipts[x.row].evidence {
+            if e.kind == "text" && sha_hex(std.bytes.of_str(e.content)) == e.sha256 { n += lines_with(e.content, "replaces:") }
+        }
+    }
+    n
+}
+
+/// Lines of `text` that start with `key` once their bullet, backticks and whitespace are off.
+priv fn lines_with(text: str, key: str) -> u64 {
+    let n: u64 = 0
+    for line in text.split("\n") {
+        let c = line.trim()
+        if c.starts_with("- ") || c.starts_with("* ") { c = c[2..c.len()].clone() }
+        c = c.replace("`", "").trim()
+        if std.text.ascii_lower_str(c).starts_with(key) { n += 1 }
+    }
+    n
+}
+
+/// The status of a gate's latest receipt.
+priv fn judge(ep: Endpoint, mut g: Git, cwd: str, issue: str, r: Receipt, row: Row, cutover: Option<str>) -> Judged needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { core.Exit } {
+    for i in 0..r.evidence.len() {
+        let e = r.evidence[i]
+        if sha_hex(std.bytes.of_str(e.content)) != e.sha256 { return Judged { status: "bad-digest", why: "evidence[$i] (${e.kind}) does not match its sha256" } }
+    }
+    if r.verdict == "BLOCKING" { return Judged { status: "blocking" } }
+    if r.verdict == "SKIPPED" { return judge_skip(r, row, cutover)? }
+    let live = Judged { status: "drift", why: "the artifact is gone" }
+    match resolve_artifact(mut g, cwd, r.artifact, issue)? {
+        .Bytes { bytes } => return Judged { status: if sha_hex(bytes) == r.artifact.sha256 { "pass" } else { "drift" } }
+        .Unresolved { why } => live = Judged { status: "unresolved", why }
+        .Gone => ()
+    }
+    // The live artifact always wins; a stored copy answers only when it cannot be read.
+    let copy = match r.artifact.copy {
+        .Some(c) => Copy { content: c.content.clone(), bytes: c.bytes }
+        .None => match stored_copy(ep, r.artifact.sha256)? {
+            .Some(c) => c
+            .None => {
+                if !r.artifact.is_git {
+                    for e in r.evidence { if e.kind == "text" && e.content.starts_with("diff-rebuild:") { fail core.unported("an artifact re-derived from a diff-rebuild line") } }
+                }
+                return if live.status == "drift" { Judged { status: "drift" } } else { live }
+            }
+        }
+    }
+    if copy_verifies(copy, r.artifact.sha256)? { return Judged { status: "pass", why: "read from the stored copy (${live.why})" } }
+    Judged { status: live.status.clone(), why: "${live.why}; the stored copy did not verify" }
+}
+
+/// Whether a copy decodes to its recorded length and `sha256`. A copy only a laxer decoder could read is refused, not judged.
+priv fn copy_verifies(c: Copy, sha256: str) -> bool needs { std.sys.Env, std.sys.Stdio } fails { core.Exit } {
+    let packed = std.enc.base64_decode_vec(c.content, .Standard) catch { _ => fail core.unported("an artifact copy that is not canonical base64") }
+    if packed.len() < 2 || packed[0] != 0x1f || packed[1] != 0x8b { return false }
+    let bytes = std.compress.gzip.decompress(packed, 67108864) catch { _ => fail core.unported("an artifact copy that does not unpack") }
+    bytes.len().to_f64() == c.bytes && sha_hex(bytes) == sha256
+}
+
+/// A SKIPPED receipt: retired past the org's prose cutover, else it holds on a human grant.
+priv fn judge_skip(r: Receipt, row: Row, cutover: Option<str>) -> Judged needs { std.sys.Env, std.sys.Stdio } fails { core.Exit } {
+    if cutover is .Some(c) {
+        if parse_at(c) is .Some(cut) {
+            if at_ge(row.at, cut) { return Judged { status: "unauthorized-skip", why: "prose skip authority retired at $c on this org; skip with --mandate" } }
+        }
+    }
+    let unsigned = Judged { status: "unauthorized-skip", why: "a SKIPPED receipt with no --authorized grant; record it with 'eris gate skip'" }
+    match r.authorized {
+        .None => unsigned
+        .Some(grant) => match is_human_grant(grant) {
+            .Some(true) => Judged { status: "skipped" }
+            .Some(false) => unsigned
+            .None => fail core.unported("a skip on the grant this receipt names")
+        }
+    }
+}
+
+/// Whether a grant is human prose, blank (`false`), or one this port does not judge (`none`): a doctrine or repo
+/// grant in any spelling, or a first word whose reading turns on Unicode normalisation.
+fn is_human_grant(grant: str) -> Option<bool> {
+    let i: u64 = 0
+    while i < grant.len() && !is_alnum(grant.byte(i)) {
+        if grant.byte(i) < 0x20 || grant.byte(i) >= 0x7f { return .None }
+        i += 1
+    }
+    if i == grant.len() {
+        // Only punctuation: visible, so human; only spaces: blank.
+        return .Some(!grant.trim().is_empty())
+    }
+    for k in i..std.num.min(i + 9, grant.len()) { if grant.byte(k) < 0x20 || grant.byte(k) >= 0x7f { return .None } }
+    let word = std.text.ascii_lower_str(grant[i..std.num.min(i + 9, grant.len())].clone())
+    if word.starts_with("doctrine") { return .None }
+    if word.starts_with("repo") && (word.len() == 4 || !is_alnum(word.byte(4))) { return .None }
+    .Some(true)
+}
+
+test "grants" {
+    assert is_human_grant("Pat asked: skip it — now") == .Some(true) && is_human_grant("  ") == .Some(false) && is_human_grant("report says") == .Some(true)
+    assert is_human_grant("doctrine:x").is_none() && is_human_grant("'Repo:no").is_none() && is_human_grant("repo").is_none() && is_human_grant("Pat\u{200b}").is_none()
+}
