@@ -107,8 +107,8 @@
  * quantifiers either side of a fixed-literal alternation, not a lookahead —
  * so a worst-case backtrack is O(60) per candidate `\b` position, never
  * exponential in input length. See the "pathological input" tests for the
- * exercised worst cases. No pattern carries a lookbehind either: bun 1.3
- * cannot compile one to native code, so the whole pattern would run there
+ * exercised worst cases. No pattern carries a lookbehind either: the bun this
+ * repo pins cannot compile one to native code, so the whole pattern would run
  * in the regex interpreter, about ten times slower on every input
  * (`rules/regex-no-lookbehind.yml`).
  *
