@@ -3,7 +3,7 @@
  *
  *   bun scripts/ci.ts [--all | --only <gate,...> | --skip <gate,...> | --list | --help]
  *
- * `.github/workflows/ci.yml`, `eris.yaml` (`ci.local`), and `package.json`
+ * `.github/workflows/ci.yml`, `eris.config.ts` (`ci.local`), and `package.json`
  * (`bun run ci`) all run gates through this script. `scripts/ci-local.ts`
  * remains as a thin compatibility wrapper.
  *
@@ -15,6 +15,7 @@
  *   - `scrub`         `bun scripts/scrub-check.ts --history` (+ `--denylist` when `ERIS_SCRUB_DENYLIST` is set)
  *   - `npm-pack`      pack tarball, dry-run publish, global npm/bun install probes, cwd preload isolation, consumer subpath imports
  *   - `gates`         `bun test tests/gates-policy.test.ts`
+ *   - `pragma`        `pragma lint . --strict` over the `pragma.ts` rules
  *
  * Light gates run in parallel; `bun` and `binary-oracle` run serially afterward
  * so their 6-worker suites and `dist/` handling never contend.
@@ -277,6 +278,7 @@ const GATES = {
   scrub: runScrubGate,
   "npm-pack": runNpmPackGate,
   gates: (ctx) => run(ctx, [process.execPath, "test", "tests/gates-policy.test.ts"]),
+  pragma: (ctx) => run(ctx, ["bunx", "pragma", "lint", ".", "--strict"]),
 } satisfies Record<string, (ctx: Context) => Promise<GateOutput>>;
 
 export type CiGateName = keyof typeof GATES;

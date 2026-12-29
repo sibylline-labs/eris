@@ -106,6 +106,7 @@
     "yaml": "2.9.1"
   },
   "devDependencies": {
+    "@sibylline-labs/pragma": "2.0.0-alpha6",
     "@types/node": "26.6.5",
     "ajv": "8.20.0",
     "bun-types": "1.4.4",

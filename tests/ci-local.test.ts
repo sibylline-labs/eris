@@ -2,6 +2,7 @@ import { describe, expect, it, setDefaultTimeout } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ALL_CI_GATES, parseCiArgs, remoteDelegation, SERIAL_CI_GATES, SUITE_COMMAND } from "../scripts/ci";
+import { parseManifestText } from "../src/runtime/eris-config";
 import { checkoutOnly, REPO } from "./helpers/blackbox";
 
 setDefaultTimeout(60_000);
@@ -18,21 +19,21 @@ interface CiWorkflow {
 }
 
 /**
- * `scripts/ci.ts` is the single verification authority. `ci.yml`, `eris.yaml`,
+ * `scripts/ci.ts` is the single verification authority. `ci.yml`, `eris.config.ts`,
  * `package.json`, and the `scripts/ci-local.ts` compatibility wrapper all
  * delegate to it.
  */
-describe.skipIf(checkoutOnly("reads ci.yml, eris.yaml, package.json and scripts from the checkout"))("unified ci.ts authority", () => {
+describe.skipIf(checkoutOnly("reads ci.yml, eris.config.ts, package.json and scripts from the checkout"))("unified ci.ts authority", () => {
   const ciText = readFileSync(join(REPO, ".github/workflows/ci.yml"), "utf8");
   const ci = Bun.YAML.parse(ciText) as CiWorkflow;
-  const erisYaml = Bun.YAML.parse(readFileSync(join(REPO, "eris.yaml"), "utf8")) as {
+  const erisConfig = parseManifestText("eris.config.ts", readFileSync(join(REPO, "eris.config.ts"), "utf8")) as {
     ci?: { local?: { command?: string; gates?: Record<string, { run?: string }> } };
   };
   const pkg = JSON.parse(readFileSync(join(REPO, "package.json"), "utf8")) as { scripts?: Record<string, string> };
 
   it("defines the expected ordered gates and runs heavy suites serially", () => {
     /** When a gate is dropped or binary-oracle runs beside bun, CI loses coverage or races on dist/ and worker count. */
-    expect(ALL_CI_GATES).toEqual(["bun", "binary-oracle", "ast-grep", "shellcheck", "scrub", "npm-pack", "gates"]);
+    expect(ALL_CI_GATES).toEqual(["bun", "binary-oracle", "ast-grep", "shellcheck", "scrub", "npm-pack", "gates", "pragma"]);
     expect(SERIAL_CI_GATES).toEqual(["bun", "binary-oracle"]);
     expect(SUITE_COMMAND).toEqual(["test", "--parallel=6", "--no-orphans", "./tests"]);
   });
@@ -54,14 +55,14 @@ describe.skipIf(checkoutOnly("reads ci.yml, eris.yaml, package.json and scripts 
     );
   });
 
-  it("points package.json and eris.yaml at scripts/ci.ts with matching gate names", () => {
-    /** When package.json or eris.yaml drifts from scripts/ci.ts, local runs and baseline recording invoke stale commands. */
+  it("points package.json and eris.config.ts at scripts/ci.ts with matching gate names", () => {
+    /** When package.json or eris.config.ts drifts from scripts/ci.ts, local runs and baseline recording invoke stale commands. */
     expect(pkg.scripts?.ci).toBe("bun scripts/ci.ts");
-    expect(erisYaml.ci?.local?.command).toBe("bun scripts/ci.ts");
-    const yamlGates = erisYaml.ci?.local?.gates ?? {};
-    expect(Object.keys(yamlGates)).toEqual([...ALL_CI_GATES]);
+    expect(erisConfig.ci?.local?.command).toBe("bun scripts/ci.ts");
+    const gates = erisConfig.ci?.local?.gates ?? {};
+    expect(Object.keys(gates)).toEqual([...ALL_CI_GATES]);
     for (const gate of ALL_CI_GATES) {
-      expect(yamlGates[gate]?.run).toBe(`bun scripts/ci.ts --only ${gate}`);
+      expect(gates[gate]?.run).toBe(`bun scripts/ci.ts --only ${gate}`);
     }
   });
 });
@@ -75,7 +76,7 @@ describe("parseCiArgs", () => {
     expect(parseCiArgs(["--skip", "bun,binary-oracle"])).toEqual({
       ok: true,
       mode: "skip",
-      gates: ["ast-grep", "shellcheck", "scrub", "npm-pack", "gates"],
+      gates: ["ast-grep", "shellcheck", "scrub", "npm-pack", "gates", "pragma"],
     });
     expect(parseCiArgs(["--only", "scrub,shellcheck", "--skip", "scrub"])).toEqual({ ok: true, mode: "only", gates: ["shellcheck"] });
     expect(parseCiArgs(["--list"])).toEqual({ ok: true, mode: "list" });
