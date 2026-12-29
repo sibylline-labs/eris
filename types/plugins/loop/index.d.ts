@@ -111,6 +111,15 @@ declare const ROWS: {
             readonly summary: string;
         }, {
             readonly valueName?: string | undefined;
+            readonly name: "--max-loops";
+            readonly takesValue: true;
+            readonly summary: string;
+        }, {
+            readonly name: "--allow-cloud-overflow";
+            readonly takesValue: false;
+            readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
             readonly name: "--budget-usd";
             readonly takesValue: true;
             readonly summary: string;
@@ -168,7 +177,23 @@ declare const ROWS: {
             readonly takesValue: false;
             readonly summary: string;
         }];
-        readonly usage: "<loop> <ISSUE|YAK-ID> --cwd <abs> --model <m> [--host <local|rex-host|demeter>] [--budget-usd <n>] [--runtime <name>] [--multiplexer <auto|rex|legacy>] [--rex-session <label>] [--report-to <KEY>] [--caller <name>] [--caller-session <id>] [--context <text>] [--stack-on <PR>] [--force] [--unclaimed]";
+        readonly usage: "<loop> <ISSUE|YAK-ID> --cwd <abs> --model <m> [--host <local|rex-host|demeter|auto>] [--max-loops <n>] [--allow-cloud-overflow] [--budget-usd <n>] [--runtime <name>] [--multiplexer <auto|rex|legacy>] [--rex-session <label>] [--report-to <KEY>] [--caller <name>] [--caller-session <id>] [--context <text>] [--stack-on <PR>] [--force] [--unclaimed]";
+    };
+    readonly "loop capacity": {
+        readonly summary: "How many loops a machine runs, its cap, and whether it has room for another";
+        readonly json: true;
+        readonly flags: readonly [{
+            readonly valueName?: string | undefined;
+            readonly name: "--host";
+            readonly takesValue: true;
+            readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
+            readonly name: "--max-loops";
+            readonly takesValue: true;
+            readonly summary: string;
+        }];
+        readonly usage: "[--host <local|rex-host|all>] [--max-loops <n>]";
     };
     readonly "loop open": {
         readonly summary: "Focus a Rex loop's block and select its window in the connected Rex app (or attach on demand)";
@@ -335,6 +360,15 @@ export declare function loopPlugin(defaults?: LoopDefaults): import("../../src/s
             readonly summary: string;
         }, {
             readonly valueName?: string | undefined;
+            readonly name: "--max-loops";
+            readonly takesValue: true;
+            readonly summary: string;
+        }, {
+            readonly name: "--allow-cloud-overflow";
+            readonly takesValue: false;
+            readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
             readonly name: "--budget-usd";
             readonly takesValue: true;
             readonly summary: string;
@@ -392,7 +426,23 @@ export declare function loopPlugin(defaults?: LoopDefaults): import("../../src/s
             readonly takesValue: false;
             readonly summary: string;
         }];
-        readonly usage: "<loop> <ISSUE|YAK-ID> --cwd <abs> --model <m> [--host <local|rex-host|demeter>] [--budget-usd <n>] [--runtime <name>] [--multiplexer <auto|rex|legacy>] [--rex-session <label>] [--report-to <KEY>] [--caller <name>] [--caller-session <id>] [--context <text>] [--stack-on <PR>] [--force] [--unclaimed]";
+        readonly usage: "<loop> <ISSUE|YAK-ID> --cwd <abs> --model <m> [--host <local|rex-host|demeter|auto>] [--max-loops <n>] [--allow-cloud-overflow] [--budget-usd <n>] [--runtime <name>] [--multiplexer <auto|rex|legacy>] [--rex-session <label>] [--report-to <KEY>] [--caller <name>] [--caller-session <id>] [--context <text>] [--stack-on <PR>] [--force] [--unclaimed]";
+    };
+    readonly "loop capacity": {
+        readonly summary: "How many loops a machine runs, its cap, and whether it has room for another";
+        readonly json: true;
+        readonly flags: readonly [{
+            readonly valueName?: string | undefined;
+            readonly name: "--host";
+            readonly takesValue: true;
+            readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
+            readonly name: "--max-loops";
+            readonly takesValue: true;
+            readonly summary: string;
+        }];
+        readonly usage: "[--host <local|rex-host|all>] [--max-loops <n>]";
     };
     readonly "loop open": {
         readonly summary: "Focus a Rex loop's block and select its window in the connected Rex app (or attach on demand)";
@@ -544,6 +594,15 @@ declare const _default: import("../../src/sdk").ErisPlugin<{
             readonly summary: string;
         }, {
             readonly valueName?: string | undefined;
+            readonly name: "--max-loops";
+            readonly takesValue: true;
+            readonly summary: string;
+        }, {
+            readonly name: "--allow-cloud-overflow";
+            readonly takesValue: false;
+            readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
             readonly name: "--budget-usd";
             readonly takesValue: true;
             readonly summary: string;
@@ -601,7 +660,23 @@ declare const _default: import("../../src/sdk").ErisPlugin<{
             readonly takesValue: false;
             readonly summary: string;
         }];
-        readonly usage: "<loop> <ISSUE|YAK-ID> --cwd <abs> --model <m> [--host <local|rex-host|demeter>] [--budget-usd <n>] [--runtime <name>] [--multiplexer <auto|rex|legacy>] [--rex-session <label>] [--report-to <KEY>] [--caller <name>] [--caller-session <id>] [--context <text>] [--stack-on <PR>] [--force] [--unclaimed]";
+        readonly usage: "<loop> <ISSUE|YAK-ID> --cwd <abs> --model <m> [--host <local|rex-host|demeter|auto>] [--max-loops <n>] [--allow-cloud-overflow] [--budget-usd <n>] [--runtime <name>] [--multiplexer <auto|rex|legacy>] [--rex-session <label>] [--report-to <KEY>] [--caller <name>] [--caller-session <id>] [--context <text>] [--stack-on <PR>] [--force] [--unclaimed]";
+    };
+    readonly "loop capacity": {
+        readonly summary: "How many loops a machine runs, its cap, and whether it has room for another";
+        readonly json: true;
+        readonly flags: readonly [{
+            readonly valueName?: string | undefined;
+            readonly name: "--host";
+            readonly takesValue: true;
+            readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
+            readonly name: "--max-loops";
+            readonly takesValue: true;
+            readonly summary: string;
+        }];
+        readonly usage: "[--host <local|rex-host|all>] [--max-loops <n>]";
     };
     readonly "loop open": {
         readonly summary: "Focus a Rex loop's block and select its window in the connected Rex app (or attach on demand)";

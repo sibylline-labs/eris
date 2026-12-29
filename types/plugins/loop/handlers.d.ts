@@ -1,6 +1,6 @@
 /**
  * handlers.ts — `eris loop <command>`: the dispatch, the one place a failure is rendered, and the
- * read-only verbs `list` and `resolve` (docs/LOOP.md).
+ * read-only verbs `list`, `resolve` and `capacity` (docs/LOOP.md).
  *
  * stdout carries only the payload; every diagnostic goes to stderr. Exit status: 0 done; 1 the
  * runtime failed to start or stop, or a hand-back reached no target; 2 an operand refused before

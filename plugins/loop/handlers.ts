@@ -1,6 +1,6 @@
 /**
  * handlers.ts — `eris loop <command>`: the dispatch, the one place a failure is rendered, and the
- * read-only verbs `list` and `resolve` (docs/LOOP.md).
+ * read-only verbs `list`, `resolve` and `capacity` (docs/LOOP.md).
  *
  * stdout carries only the payload; every diagnostic goes to stderr. Exit status: 0 done; 1 the
  * runtime failed to start or stop, or a hand-back reached no target; 2 an operand refused before
@@ -15,15 +15,18 @@
  */
 
 import { groupArgs, readArgs, renderFailureBlock, type VerbContext, type VerbHandler } from "../../src/cli/plugin";
+import { normaliseMaxLoops } from "./capacity";
 import { closeUiLoops } from "./close-ui";
 import { type LoopDeps, readStdin, runOf, treeOf } from "./deps";
 import { block, LoopFailure, stop, usage } from "./failure";
 import { HELP, launchHelp, USAGE } from "./help";
 import { type LoopDefaults, type LoopRows, loopRows, runtimeFlagsOf, runtimesOf } from "./index";
 import { handBack } from "./hand-back";
+import { HOST_ALL, HOST_AUTO, HOST_DEMETER, normaliseHost } from "./host";
 import { launchLoop, launchReceipt } from "./launch";
 import { normaliseIssue } from "./names";
 import { openLoop, openReceipt } from "./open";
+import { loadLine, measureAll, measureHere, measureHost } from "./place";
 import { resumeLoop } from "./resume";
 import { missedHosts, reapHosts, remoteLoop, remoteOpen, remoteResume, remoteStatus, remoteStop } from "./route";
 import { loopStatus } from "./status";
@@ -68,6 +71,8 @@ async function runLaunch(ROWS: LoopRows, args: string[], ctx: VerbContext, defau
     callerSession: f["--caller-session"],
     host: f["--host"],
     budgetUsd: f["--budget-usd"],
+    maxLoops: f["--max-loops"],
+    allowCloudOverflow: f["--allow-cloud-overflow"],
     context: f["--context"],
     stackOn: f["--stack-on"],
     force: f["--force"],
@@ -78,6 +83,18 @@ async function runLaunch(ROWS: LoopRows, args: string[], ctx: VerbContext, defau
     rexSession: f["--rex-session"],
   });
   ctx.stdout.write(ctx.format === "json" ? `${JSON.stringify(r)}\n` : `${launchReceipt(r)}\n`);
+  return 0;
+}
+
+async function runCapacity(ROWS: LoopRows, args: string[], ctx: VerbContext, defaults: LoopDefaults, deps: LoopDeps): Promise<number> {
+  const a = readArgs(ROWS, "loop capacity", args, ctx, { help: HELP.capacity });
+  if (a === null) return 0;
+  const run = runOf(ctx, defaults, deps);
+  const cap = normaliseMaxLoops(a.flags["--max-loops"]);
+  const label = normaliseHost(a.flags["--host"]);
+  if (label === HOST_DEMETER || label === HOST_AUTO) usage(`--host ${label} is not a machine to measure`, "Pass local, a Rex host's label, or all.");
+  const hosts = label === null ? [await measureHere(run, cap)] : label.toLowerCase() === HOST_ALL ? await measureAll(run, null, cap) : [await measureHost(run, label, cap)];
+  ctx.stdout.write(ctx.format === "json" ? `${JSON.stringify({ hosts })}\n` : hosts.map((h) => `${loadLine(h)}\n`).join(""));
   return 0;
 }
 
@@ -205,6 +222,8 @@ export function loopHandler(defaults: LoopDefaults = {}, deps: LoopDeps = {}): V
           return await runList(ROWS, g.rest, ctx, defaults, deps);
         case "launch":
           return await runLaunch(ROWS, g.rest, ctx, defaults, deps);
+        case "capacity":
+          return await runCapacity(ROWS, g.rest, ctx, defaults, deps);
         case "open":
           return await runOpen(ROWS, "open", g.rest, ctx, defaults, deps);
         case "attach":

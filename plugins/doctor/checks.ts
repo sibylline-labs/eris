@@ -4,6 +4,7 @@
  *     thrash, and project scaffolding checks over local Claude transcripts.
  *   - `install.*` (scope: `"machine"`): env overrides and `~/.eris/yaks.json`
  *     permissions (quietly local-only when the user has never signed in).
+ *   - `loop.capacity` (scope: `"machine"`): this machine's loops against its cap, and each Rex host's.
  *   - `identity.*`, `bus.*` & `repo.*` (scope: `"org"` | `"repo"`): run only when
  *     signed in or inside an `eris.yaml` repo.
  */
@@ -498,6 +499,42 @@ const busMachineId: Check = {
     }),
 };
 
+/** Longer than `loop capacity` gives a host that does not answer. */
+const CAPACITY_TIMEOUT_MS = 60_000;
+/** The part of `eris loop capacity --output json` this check reads. */
+const CapacityJson = Schema.Struct({
+  hosts: Schema.Array(
+    Schema.Struct({
+      host: Schema.String,
+      loops: Schema.optionalKey(Schema.Number),
+      max_loops: Schema.optionalKey(Schema.Number),
+      memory: Schema.optionalKey(Schema.NullOr(Schema.String)),
+      skipped: Schema.optionalKey(Schema.String),
+    }),
+  ),
+});
+const decodeCapacity = HeraSchema.decodeResult(Schema.fromJsonString(CapacityJson));
+
+const loopCapacity: Check = {
+  id: "loop.capacity",
+  surface: "loop",
+  scope: "machine",
+  run: (c) =>
+    Effect.promise(async (): Promise<Finding> => {
+      const res = await c.deps.runVerb(["loop", "capacity", "--host", "all", "--output", "json"], { env: { ...c.deps.env }, timeoutMs: CAPACITY_TIMEOUT_MS, cwd: c.deps.cwd });
+      if (res.kind === "exit" && res.stderr.toString("utf8").includes("\nslug: loop-hosts-invalid\n")) {
+        return { status: "fail", summary: "~/.eris/hosts.json cannot be used, so no loop can be placed with --host auto", evidence: [res.stderr.toString("utf8").split("\n")[0]!.replace(/^ERROR /, "")], fix: "Correct ~/.eris/hosts.json (docs/LOOP.md#capacity shows its shape), or remove it." };
+      }
+      const reply = res.kind === "ok" ? decodeCapacity(res.stdout.toString("utf8")) : null;
+      if (reply === null || Result.isFailure(reply)) return pass("'eris loop capacity' did not answer, so no machine's loops were counted");
+      // A sleeping or full host is ordinary, so it is told and never a warning.
+      return pass(
+        "loops running on this machine and each Rex host",
+        reply.success.hosts.map((h) => (h.skipped !== undefined ? `${h.host}: not measured: ${h.skipped}` : `${h.host}: ${h.loops} of ${h.max_loops} loops${h.memory ? `, memory ${h.memory}` : ""}`)),
+      );
+    }),
+};
+
 const identityRepoOrg: Check = {
   id: "identity.repo-org",
   surface: "identity",
@@ -560,6 +597,7 @@ export const INFRA_CHECKS: readonly Check[] = [
   installUpdateAvailable,
   installEnvOverrides,
   installTokenFileMode,
+  loopCapacity,
   identityToken,
   busMachineId,
   identityRepoOrg,

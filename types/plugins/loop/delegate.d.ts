@@ -14,6 +14,7 @@
  *  - an origin's userinfo is dropped on the host, before anything is printed.
  */
 import { type Run } from "./deps";
+import { type RemoteHost } from "./host";
 import type { Launched } from "./launch";
 import type { LoopRuntimeFlags } from "./runtime";
 /** The launch's operands, normalised, for the host's `eris loop launch`. */
@@ -35,8 +36,14 @@ export interface HostLaunch {
     readonly stackPr: number | undefined;
     readonly force: boolean;
     readonly unclaimed: boolean;
+    /** The cap the host checks before it claims; undefined for none. */
+    readonly maxLoops: number | undefined;
 }
 /** A remote URL as `host/path`, lowercase, less its scheme, userinfo, port and `.git`: one key for the ssh and https forms of a repo. */
 export declare function originKey(url: string): string | null;
+/** `cwd`'s origin as `originKey` spells it; null when it has none. */
+export declare function originOf(run: Run, cwd: string): Promise<string | null>;
+/** The checkout on the host that stands for `--cwd`. */
+export declare function checkoutOn(run: Run, host: RemoteHost, cwd: string): Promise<string>;
 /** Launch the loop on the Rex host `o.label` and record where it runs. */
 export declare function launchOnHost(run: Run, o: HostLaunch): Promise<Launched>;

@@ -52,6 +52,8 @@ export interface HostLaunch {
   readonly stackPr: number | undefined;
   readonly force: boolean;
   readonly unclaimed: boolean;
+  /** The cap the host checks before it claims; undefined for none. */
+  readonly maxLoops: number | undefined;
 }
 
 /** The reply of the host's `eris loop launch --output json`. */
@@ -110,14 +112,19 @@ async function probe(run: Run, host: RemoteHost, dirs: readonly string[]): Promi
   return { eris: /^eris$/m.test(head), dirs: found, clones: decodeOr(Clones, parseJson(clones))?.clones ?? {} };
 }
 
+/** `cwd`'s origin as `originKey` spells it; null when it has none. */
+export async function originOf(run: Run, cwd: string): Promise<string | null> {
+  const r = await runChild(run, ["git", "remote", "get-url", "origin"], { cwd });
+  return r.kind === "exited" && r.code === 0 ? originKey(r.stdout) : null;
+}
+
 /** The checkout on the host that stands for `--cwd`. */
-async function checkoutOn(run: Run, host: RemoteHost, cwd: string): Promise<string> {
+export async function checkoutOn(run: Run, host: RemoteHost, cwd: string): Promise<string> {
   const here = isDir(cwd);
   let origin: string | null = null;
   let paths = [cwd];
   if (here) {
-    const r = await runChild(run, ["git", "remote", "get-url", "origin"], { cwd });
-    origin = r.kind === "exited" && r.code === 0 ? originKey(r.stdout) : null;
+    origin = await originOf(run, cwd);
     if (origin === null) return usage(`--cwd ${cwd} has no origin remote to find it by on ${host.label}`, `Add its origin, or pass the checkout's path on ${host.label}.`);
     const underHome = (p: string): string[] => {
       const rel = relative(run.home, p);
@@ -164,6 +171,7 @@ function launchArgv(run: Run, o: HostLaunch, cwd: string): string[] {
     ["--caller-session", callerSession],
     ["--context", o.context],
     ["--stack-on", o.stackPr?.toString()],
+    ["--max-loops", o.maxLoops?.toString()],
   ];
   return [
     "eris",

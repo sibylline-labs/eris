@@ -11,8 +11,9 @@
  * Invariants:
  *  - a label is looked up in `rex hosts list` before it reaches `-S`: `-S` reads a label it does not know
  *    as a network address and dials it;
- *  - `local` and `demeter` are reserved, so a Rex host with either label is never reached by it; `demeter`
- *    is a cloud run (cloud.ts), which no function below serves;
+ *  - `local`, `demeter` and `auto` are reserved, so a Rex host with such a label is never reached by it;
+ *    `demeter` is a cloud run (cloud.ts) and `auto` a choice among hosts (place.ts), which no function below
+ *    serves;
  *  - no credential goes to the host: its own `eris login` and environment serve what runs there;
  *  - a command is sent once. When its result is lost, its session is left open and the caller is told how
  *    to look at it, since what it did is unknown;
@@ -24,6 +25,10 @@ import { type LoopBlock } from "./failure";
 export declare const HOST_LOCAL = "local";
 /** A Demeter cloud run (cloud.ts): not a Rex host. */
 export declare const HOST_DEMETER = "demeter";
+/** The least loaded machine with room (place.ts): not a Rex host. */
+export declare const HOST_AUTO = "auto";
+/** Every machine, for a verb that takes more than one. */
+export declare const HOST_ALL = "all";
 /** A Rex host that answered and can run a loop. */
 export interface RemoteHost {
     readonly bin: string;
@@ -36,7 +41,7 @@ export interface HostRun {
     readonly stdout: string;
     readonly stderr: string;
 }
-/** `--host`'s Rex host label, `HOST_DEMETER` for a cloud run, or null for this machine. */
+/** `--host`'s Rex host label, `HOST_DEMETER` for a cloud run, `HOST_AUTO` for the least loaded machine, or null for this one. */
 export declare function normaliseHost(raw: string | undefined): string | null;
 /** The host cannot be used (exit 3): nothing was sent to it. */
 export declare const unusable: (what: string, fix: string) => never;
@@ -47,6 +52,8 @@ export declare function listHosts(run: Run, who: string): Promise<{
 }>;
 /** The listed Rex host `label` names, reachable and new enough, or a refusal in which `who` names it. */
 export declare function resolveHost(run: Run, label: string, who?: string): Promise<RemoteHost>;
+/** The listed host `named`, reachable within `reachS` seconds and new enough, or a refusal in which `who` names it. */
+export declare function readyHost(run: Run, bin: string, named: string, who: string, reachS?: number): Promise<RemoteHost>;
 /**
  * Run `argv` on the host to completion within `timeoutS` and read back what it said. `lost` words the
  * refusal when no result came back, from why and the command that shows the terminal.

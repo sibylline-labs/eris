@@ -366,3 +366,22 @@ describe("eris doctor bus.machine-id", () => {
     }
   });
 });
+
+describe("eris doctor loop.capacity", () => {
+  // admits: [boundary-io] the finding crosses a child eris and its JSON or its failure block; a renamed field or slug turns a broken hosts.json into a silent pass.
+  it("lists this machine's loops against its cap, and fails on a hosts.json nothing can read", async () => {
+    /** When doctor misreads the capacity reply, a machine that refuses every placed loop looks healthy: observed on the check's status and evidence in `eris doctor --output json`. */
+    sb = sandbox("eris-doctor-loops-");
+    const erisDir = join(sb.home, ".eris");
+    mkdirSync(erisDir, { recursive: true, mode: 0o700 });
+    const check = async (hosts: string) => {
+      writeFileSync(join(erisDir, "hosts.json"), hosts);
+      const res = await sb.run(["doctor", "--output", "json"]);
+      return (JSON.parse(res.stdout) as { checks: Array<{ id: string; status: string; evidence: string[] }> }).checks.find((c) => c.id === "loop.capacity")!;
+    };
+    const ok = await check('{"hosts":{"local":{"max_loops":4}}}');
+    expect(ok.status).toBe("pass");
+    expect(ok.evidence[0]).toStartWith("local: 0 of 4 loops");
+    expect((await check("{")).status).toBe("fail");
+  });
+});

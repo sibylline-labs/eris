@@ -20,7 +20,7 @@ import { sessionAmbiguous } from "./claude";
 import { cloudOpen, cloudResume, cloudStatus, cloudStop, reapCloud } from "./cloud-verbs";
 import type { Run } from "./deps";
 import { block, launchFailed, LoopFailure, stop, usage } from "./failure";
-import { erisOnHost, HOST_DEMETER, type HostReply, type HostVerb, listHosts, normaliseHost, type RemoteHost, resolveHost, runOnHost } from "./host";
+import { erisOnHost, HOST_ALL, HOST_AUTO, HOST_DEMETER, type HostReply, type HostVerb, listHosts, normaliseHost, type RemoteHost, resolveHost, runOnHost } from "./host";
 import { normaliseResumePrompt } from "./names";
 import type { Opened } from "./open";
 import { dropPointer, listPointers, type LoopPointer, matchPointers, writePointer } from "./pointers";
@@ -28,9 +28,6 @@ import { reapLoops, type ReapMode } from "./reap";
 import type { ResumeInput } from "./resume";
 import { decodeOr, parseJson, thisMachinesApp } from "./rex";
 import { isWorking, matchSessions, sessionIdOf, sessionStateOf } from "./sessions";
-
-/** `reap --host all`: this machine, then every host. */
-const HOST_ALL = "all";
 
 /** A loop on another host, and the finished sessions here that the same ref names. */
 export interface RemoteLoop {
@@ -208,6 +205,7 @@ async function reapHere(run: Run, o: ReapInput): Promise<{ readonly lines: Reado
 export async function reapHosts(run: Run, raw: string | undefined, o: ReapInput): Promise<Reaped> {
   const label = normaliseHost(raw);
   if (label === null) return { lines: (await reapHere(run, o)).lines, missed: [] };
+  if (label === HOST_AUTO) usage("--host auto picks a machine for a launch, and names none to reap", "Pass --host all to reap every machine.");
   if (label === HOST_DEMETER) {
     if (o.worktreesOnly || o.repos.length > 0) usage("--worktrees-only and --repo have no effect on demeter: a cloud run leaves no worktree", "Drop them, or reap this machine or a Rex host.");
     const { lines, complete } = await reapCloud(run, o.dryRun);

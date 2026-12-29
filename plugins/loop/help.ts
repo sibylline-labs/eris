@@ -17,13 +17,17 @@ Commands:
   list                    The loops the org's policy carries
   resolve <ISSUE|YAK-ID>  The issue key an operand names
   launch <loop> <ISSUE|YAK-ID> --cwd <abs> --model <m>
-         [--host <local|rex-host|demeter>] [--budget-usd <n>]
+         [--host <local|rex-host|demeter|auto>] [--max-loops <n>]
+         [--allow-cloud-overflow] [--budget-usd <n>]
          [--runtime <name>] [--multiplexer <auto|rex|legacy>]
          [--rex-session <label>]
          [--report-to <KEY>] [--caller <name>] [--caller-session <id>]
          [--context <text>] [--stack-on <PR>] [--force] [--unclaimed]
                           Claim the issue and start the loop; prints
                           'delegated <ISSUE> → loop <slug> · <session> · model <m>'
+  capacity [--host <local|rex-host|all>] [--max-loops <n>]
+                          How many loops a machine runs, its cap, and whether
+                          it has room for another
   open <ref> [--app <label>]
                           Focus a Rex loop's block and select its window in Rex
                           (attaches on demand for server-backed runtimes)
@@ -53,8 +57,8 @@ const EXIT = `Exit status: 0 done; 1 the runtime or multiplexer failed to start,
 (loop-launch-failed); 2 an operand was refused before anything was claimed or
 spawned (loop-usage, loop-unknown, loop-host-unknown, loop-session-not-found,
 loop-session-ambiguous); 3 a precondition (not signed in, the issue claimed by
-another loop, the org's policy tree edited, a host that cannot be used, a tpm
-loop with open PRs). See docs/LOOP.md.
+another loop, the org's policy tree edited, a host that cannot be used, no
+machine with room, a tpm loop with open PRs). See docs/LOOP.md.
 `;
 
 export const HELP = {
@@ -80,7 +84,8 @@ Flags:
 
 ${EXIT}`,
   launch: `Usage: eris loop launch <loop> <ISSUE|YAK-ID> --cwd <abs> --model <m>
-         [--host <local|rex-host|demeter>] [--budget-usd <n>]
+         [--host <local|rex-host|demeter|auto>] [--max-loops <n>]
+         [--allow-cloud-overflow] [--budget-usd <n>]
          [--runtime <name>] [--multiplexer <auto|rex|legacy>]
          [--rex-session <label>]
          [--report-to <KEY>] [--caller <name>] [--caller-session <id>]
@@ -122,12 +127,28 @@ money, up to --budget-usd. When the answer to a start is lost, the claim is
 released and the launch fails; run the same launch again and it takes over the
 run that start made, if it made one, instead of paying for a second.
 
+--host auto measures this machine and every Rex host at once ('eris loop
+capacity') and launches on the least loaded one with room, as --host <that one>
+would. A machine that is asleep, full or unfit is one WARN line. The cap is
+max_loops in ~/.eris/hosts.json (default 10), and the machine checks it again
+before it claims, so two such launches never both take the last slot. When no
+machine has room, nothing is claimed (loop-no-capacity). It never starts a paid
+cloud run unless --allow-cloud-overflow or "cloud_overflow": true in hosts.json
+says so, and then only with --runtime opencode.
+
 Flags:
   --cwd          The target repo (absolute, not $HOME); its org's policy is used
-  --host         Where the loop runs: local (the default), a Rex host's label, or
-                 demeter for a cloud run
+  --host         Where the loop runs: local (the default), a Rex host's label,
+                 demeter for a cloud run, or auto for the least loaded of
+                 your machines
+  --max-loops    Refuse, before the claim, when the machine already runs this
+                 many loops. With --host auto, lowers every machine's cap
+  --allow-cloud-overflow
+                 Let --host auto start a paid cloud run when none of your
+                 machines can take the loop. Needs --runtime opencode
   --budget-usd   A cloud run's spend cap in dollars, at most 100 (default: the
-                 service's own). Refused without --host demeter
+                 service's own). Refused without --host demeter,
+                 or --host auto when it may overflow there
   --model        Claude's model (an alias such as sonnet or opus, or a full name).
                  On demeter: <provider>/<model>[#variant], and optional
   --runtime      The runtime the session runs on: claude (the default), or one
@@ -147,7 +168,24 @@ Flags:
   --output json  Print {"issue", "slug", "session", "runtime", "model",
                  "claimId"?, "yak"?, "stackOn"?: {"pr", "head", "base", "url"},
                  "rex"?: {"server", "session_id", "window_id", "block_id"},
-                 "host"?}
+                 "host"?, "placement"?: {"host", "hosts": [...]}}
+
+${EXIT}`,
+  capacity: `Usage: eris loop capacity [--host <local|rex-host|all>] [--max-loops <n>]
+         [--output json]
+
+Print how many loops a machine runs, its cap, its memory pressure and whether it
+has room for another. It starts nothing. A machine is measured by its own eris.
+With --host all, a host that cannot be measured is listed as skipped with the
+reason, and the exit status is still 0.
+
+The cap is max_loops in ~/.eris/hosts.json, 10 when unset. See docs/LOOP.md.
+
+Flags:
+  --host         local (the default), a Rex host's label, or all
+  --max-loops    A cap to measure against, when lower than the machine's own
+  --output json  Print {"hosts": [{"host", "loops", "starting", "max_loops",
+                 "memory", "runtimes", "signed_in"} | {"host", "skipped"}]}
 
 ${EXIT}`,
   open: `Usage: eris loop open <ref> [--app <label>] [--output json]

@@ -1901,6 +1901,20 @@ or the shape of one of [eris's own credentials](YAK.md#eris-credentials) matched
 held and no comment was posted. This check cannot be overridden. Remove the secret from the hand-back
 and run it again. Exit 2.
 
+### loop-hosts-invalid
+
+`~/.eris/hosts.json`, which holds the loop cap of each machine, cannot be read or is not in the shape
+[LOOP.md](LOOP.md#capacity) shows. `eris loop capacity`, and a launch with `--host auto` or `--max-loops`, refuse rather
+than guess a cap. Nothing was claimed or started. Correct the file, or remove it for the default cap. Exit 3.
+
+### loop-no-capacity
+
+No machine can take the loop, so nothing was claimed or started. From `eris loop launch --host auto`, the `ERROR` line
+gives the reason for this machine and each Rex host: it is at its cap, its memory pressure is critical, it could not be
+reached, it has no checkout of the repo, or it cannot run the runtime. From a launch with `--max-loops`, the one machine
+named is full. Wait for a loop to finish, end finished ones with `eris loop reap`, raise `max_loops` in
+`~/.eris/hosts.json`, or name a host with `--host`, which has no cap. Exit 3.
+
 ### loop-host-unknown
 
 A label that `rex hosts list` does not print: the one `eris loop launch --host` or `reap --host` was given, or
@@ -1913,7 +1927,7 @@ host with `rex hosts add <label> <endpoint>`. Exit 2.
 The Rex host an `eris loop` verb needs cannot be used: the one `launch --host` or `reap --host` named, or the
 one the loop a `<ref>` names was launched on. The `rex` CLI is not on PATH here, `rex hosts` failed, the host is
 down or not reachable from here, its address now answers as another machine, its Rex server is older than
-`1.0.0`, it has no `eris` on its login shell's PATH, its eris is too old to know a flag it was passed, or it no
+`1.0.0`, it has no `eris` on its login shell's PATH, its eris is too old to know a flag or verb it was passed, or it no
 longer has the checkout the loop was launched in. The block says which. Nothing was changed on either machine
 or in the tracker, and whether the loop still runs is unknown. Fix that on the machine it names and re-run.
 
