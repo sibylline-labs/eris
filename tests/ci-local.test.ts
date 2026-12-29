@@ -62,7 +62,7 @@ describe.skipIf(checkoutOnly("reads ci.yml, eris.yaml, package.json and scripts 
     };
     const darwin = release.jobs.build.strategy.matrix.include.find((m) => m.target === "darwin-arm64");
     expect(macos["runs-on"]).toBe(darwin!.os);
-    expect(macos.steps?.some((s) => s.run?.trim() === "bun scripts/ci.ts --only binary-oracle")).toBe(true);
+    expect(macos.steps?.flatMap((s) => s.run ?? []).slice(-2)).toEqual(["bun scripts/build.ts", 'ERIS_BIN="$PWD/dist/eris-darwin-arm64" bun test ./tests']);
   });
 
   it("points package.json and eris.yaml at scripts/ci.ts with matching gate names", () => {

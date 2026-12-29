@@ -97,7 +97,9 @@ jobs:
       - run: bun scripts/ci.ts
 
   # The release ships a machine-code binary per platform, and the `ci` job's oracle proves only the
-  # Linux one. This runs the same oracle on the macOS runner release.yml builds on.
+  # Linux one. This runs the oracle on the macOS runner release.yml builds on, and as release.yml
+  # does, one test file at a time: that runner is too small for scripts/ci.ts's six workers, and the
+  # tests that compare timings fail on it.
   binary-oracle-macos:
     name: binary oracle (darwin-arm64)
     runs-on: macos-latest
@@ -112,7 +114,8 @@ jobs:
           bun-version-file: .bun-version
 
       - run: bun install --frozen-lockfile
-      - run: bun scripts/ci.ts --only binary-oracle
+      - run: bun scripts/build.ts
+      - run: ERIS_BIN="$PWD/dist/eris-darwin-arm64" bun test ./tests
 
   gates:
     name: gates (Composable Gates v2)
