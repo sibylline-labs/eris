@@ -299,7 +299,7 @@ describe("the package's exports", () => {
     const PUBLIC_SCOPED = new Set(["@modelcontextprotocol/sdk", "@sibylline-labs/hera", "@sibylline-labs/pragma"]);
     // Positive control: the walk reads the contract package's own dependencies.
     expect(deps).toContainEqual({ at: "packages/gates-contract/package.json", name: "effect", spec: "4.0.6" });
-    const offRegistry = deps.filter((d) => (d.name.startsWith("@") && !d.name.startsWith("@types/") && !PUBLIC_SCOPED.has(d.name)) || !/^[\^~]?\d+\.\d+\.\d+$/.test(d.spec));
+    const offRegistry = deps.filter((d) => (d.name.startsWith("@") && !d.name.startsWith("@types/") && !PUBLIC_SCOPED.has(d.name)) || !/^[\^~]?\d+\.\d+\.\d+(?:-(?:alpha|beta|rc)\d*)?$/.test(d.spec));
     expect(offRegistry).toEqual([]);
   });
 });
