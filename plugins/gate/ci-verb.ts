@@ -47,10 +47,10 @@ that governs the PR's issue and repo: the org's override for that project, team
 or repo when it has one, held to the org's floor. Every request is a GET;
 nothing is recorded. Prints '@policy\\t<bundle_sha>\\t<active posture>',
 '@scope\\t<scope key|org>\\t<complete|layer|->\\t<fields the floor holds|->',
-'@issue\\t<KEY|->\\t<ref|title|none>', each leg's rows, then
+'@issue\\t<KEY|->\\t<ref|title|body|none>', each leg's rows, then
 '@ci\\t<leg>\\t<pass|fail|skipped>'. Exit 0 only when every leg passes.
 
-  A PR with an issue key (head ref '<you>/abc-123-...', else the title) runs:
+  A PR with an issue key (head ref '<you>/abc-123-...' or 'abc-123/...', else the title, else a 'Part of <KEY>' body line) runs:
     profile   the hosted posture's profile_default (default spine), checked
               as 'gate check --profile --dry-run' does: a gate the posture sets
               off reads skipped (when settings.ci.check_profile_in_ci is on)
@@ -170,7 +170,7 @@ export async function runCi(args: string[], ctx: VerbContext, defaults: GateDefa
 
   const { ep, held } = await getOnlyEndpoint({ home, env: ctx.env, cwd, fetch: deps.fetch });
   const pr = ev.pull_request;
-  const { key, from } = issueKeyFrom(pr.head.ref, pr.title);
+  const { key, from } = issueKeyFrom(pr.head.ref, pr.title, pr.body);
   const g = memoReads(liveGit(ctx.env));
   const localOrigin = await originSlug(g, cwd);
   const eventRepo = pr.base.repo?.full_name;
