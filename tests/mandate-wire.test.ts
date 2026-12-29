@@ -22,6 +22,7 @@ import {
   MandateRequestContext,
   MandateRequestCreate,
   MandateRequestCreated,
+  MandateSignUrl,
   MandateScope,
   MandateUseGranted,
   parseMandateHandle,
@@ -70,6 +71,18 @@ describe("mandate-contract/v1, as the client reads it", () => {
   });
 
   // admits: algorithmic: verifies case-insensitive bearer lookaheads, C0/DEL/C1 control-char exclusion, 280-char summary bound, and strict session/block rex_target grammar that static types cannot enforce.
+  // admits: a sign_url the contract refuses (port above 65535, `..` segment) decodes as granted, so a link a signer is sent can leave its path; observed here at the decode of MandateRequestCreated.
+  it("refuses a sign_url port above 65535 or a `..` path segment, and accepts a plain https link", () => {
+    const ok = (url: string) => Result.isSuccess(Schema.decodeUnknownResult(MandateSignUrl)(url));
+    expect(ok("https://sign.example.com/requests/abc")).toBe(true);
+    expect(ok("https://sign.example.com:65535/requests/abc")).toBe(true);
+    expect(ok("https://sign.example.com:65536/requests/abc")).toBe(false);
+    expect(ok("https://sign.example.com:99999/requests/abc")).toBe(false);
+    expect(ok("https://sign.example.com/requests/../abc")).toBe(false);
+    expect(ok("https://sign.example.com/requests/..")).toBe(false);
+    expect(ok("https://sign.example.com/requests/mnd_abc")).toBe(false);
+  });
+
   it("validates MandateRequestContext and rejects bearer prefixes, control bytes, overlong summaries and arbitrary URLs", () => {
     /** When MandateRequestContext admits a bearer prefix, control escape or URL, the approval ceremony displays untrusted links or persists secrets in context metadata. */
     const decodeCtx = Schema.decodeUnknownResult(MandateRequestContext, { onExcessProperty: "error" });
