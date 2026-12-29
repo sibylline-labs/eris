@@ -3,8 +3,11 @@
  *
  * Invariants:
  *  - a worktree is removed only when it is a directory, no process has its cwd inside it, no working
- *    loop runs in it, `git status --porcelain` is clean, no pull request on its branch is open, and its
- *    branch has a closed or merged pull request or its HEAD is an ancestor of `origin/main` or `main`;
+ *    loop runs in it, no active claim matches its relative path, branch or `<gitdir>/eris/<ISSUE>`,
+ *    `git status --porcelain` is clean, no pull request on its branch is open, and its branch has a
+ *    closed or merged pull request or its HEAD is an ancestor of `origin/main` or `main` with worktree
+ *    gitdir activity at least `FRESH_WORKTREE_GRACE_MS` old (failing closed when gitdir metadata cannot
+ *    be read);
  *  - removal is `git worktree remove <path>` under a ten-minute deadline (a large tree outlives the
  *    default child deadline, and a kill mid-removal leaves the tree half-deleted), so git itself refuses
  *    a dirty or locked tree;
@@ -22,8 +25,8 @@
  */
 
 import { Database } from "bun:sqlite";
-import { copyFileSync, lstatSync, mkdirSync, readFileSync, realpathSync, statSync, unlinkSync } from "node:fs";
-import { dirname, isAbsolute, join, sep } from "node:path";
+import { copyFileSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, unlinkSync } from "node:fs";
+import { basename, dirname, isAbsolute, join, sep } from "node:path";
 import * as Schema from "effect/Schema";
 import { readEnv, resolveConcurrency, runPool } from "../../src/cli/plugin";
 import { type AgentRow, listJobs } from "./claude";
@@ -60,12 +63,10 @@ const kindOf = (path: string): "dir" | "file" | "denied" | "missing" => {
   }
 };
 
-/** The primary checkout `path` belongs to: itself when it holds a `.git` dir, its main repo when its `.git` file points into `<root>/.git/worktrees/`. */
-export function primaryRepoRoot(path: string): string | null {
+/** The per-worktree git admin dir named by `<path>/.git` (`gitdir: <dir>`), or null when unreadable or not a worktree. */
+function worktreeGitDir(path: string): string | null {
   const dotGit = join(path, ".git");
-  const k = kindOf(dotGit);
-  if (k === "dir") return realpathOr(path);
-  if (k !== "file") return null;
+  if (kindOf(dotGit) !== "file") return null;
   let first: string;
   try {
     first = (readFileSync(dotGit, "utf8").split(/\r?\n/)[0] ?? "").trim();
@@ -74,7 +75,16 @@ export function primaryRepoRoot(path: string): string | null {
   }
   if (!first.startsWith("gitdir:")) return null;
   const raw = first.slice("gitdir:".length).trim();
-  const gitdir = realpathOr(isAbsolute(raw) ? raw : join(path, raw));
+  return raw === "" ? null : realpathOr(isAbsolute(raw) ? raw : join(path, raw));
+}
+
+/** The primary checkout `path` belongs to: itself when it holds a `.git` dir, its main repo when its `.git` file points into `<root>/.git/worktrees/`. */
+export function primaryRepoRoot(path: string): string | null {
+  const dotGit = join(path, ".git");
+  const k = kindOf(dotGit);
+  if (k === "dir") return realpathOr(path);
+  const gitdir = worktreeGitDir(path);
+  if (gitdir === null) return null;
   const parent = dirname(gitdir);
   if (!parent.endsWith(`${sep}worktrees`) || !dirname(parent).endsWith(`${sep}.git`)) return null;
   const primary = dirname(dirname(parent));
@@ -204,6 +214,9 @@ export function parseWorktreesPorcelain(text: string): ReadonlyArray<Readonly<Re
   return entries;
 }
 
+/** How long a no-PR `on-main` worktree stays protected after creation or `<gitdir>/eris/` writes. */
+export const FRESH_WORKTREE_GRACE_MS = 2 * 60 * 60 * 1000;
+
 /** `git worktree remove` outlives `CHILD_TIMEOUT_MS` on a large tree; killing it mid-way is what leaves a tree half-deleted. */
 export const REMOVE_TIMEOUT_MS = 600_000;
 
@@ -247,6 +260,83 @@ function archiveExhaust(wt: string, files: ReadonlyArray<string>, dest: string):
 }
 
 const within = (candidate: string, root: string): boolean => candidate === root || candidate.startsWith(root + sep);
+const ISSUE_TOKEN_RE = /[A-Z]+-[0-9]+/g;
+const isAlnum = (ch: string): boolean => (ch >= "A" && ch <= "Z") || (ch >= "0" && ch <= "9");
+
+/** Upper-case `ABC-123` issue-key tokens in `text` bounded by non-alphanumeric characters (no lookbehind). */
+function issueTokensIn(text: string): ReadonlyArray<string> {
+  const upper = text.toUpperCase();
+  const out: string[] = [];
+  for (const m of upper.matchAll(ISSUE_TOKEN_RE)) {
+    const start = m.index;
+    const end = start + m[0].length;
+    const prev = start > 0 ? upper[start - 1]! : "";
+    const next = end < upper.length ? upper[end]! : "";
+    if ((prev === "" || !isAlnum(prev)) && (next === "" || !isAlnum(next))) out.push(m[0]);
+  }
+  return out;
+}
+
+/** True when the worktree's repo-relative path (or basename outside root), branch or `<gitdir>/eris/<KEY>` names an active claimed issue. */
+function worktreeMatchesClaim(path: string, real: string, root: string, branch: string, claimedIssues: ReadonlySet<string>): boolean {
+  if (claimedIssues.size === 0) return false;
+  const rel = within(real, root) ? real.slice(root.length + 1) : basename(real);
+  for (const token of [...issueTokensIn(rel), ...issueTokensIn(branch)]) {
+    if (claimedIssues.has(token)) return true;
+  }
+  const gitdir = worktreeGitDir(path);
+  if (gitdir === null) return false;
+  try {
+    for (const entry of readdirSync(join(gitdir, "eris"))) {
+      if (claimedIssues.has(entry.toUpperCase())) return true;
+    }
+  } catch {
+    // No eris/ gate-notes directory in this worktree's gitdir.
+  }
+  return false;
+}
+
+const GITDIR_STATIC_FILES = ["gitdir", "HEAD", "commondir"] as const;
+
+/**
+ * Latest mtime among the worktree gitdir's static creation files (`gitdir`, `HEAD`, `commondir`) and
+ * depth-2 `<gitdir>/eris/` entries, or null when unreadable (fail closed). Deliberately omits the
+ * `<gitdir>` directory itself and `index`, which `git status` touches via `index.lock`.
+ */
+function worktreeActivityMs(path: string): number | null {
+  const gitdir = worktreeGitDir(path);
+  if (gitdir === null) return null;
+  let latest: number | null = null;
+  const record = (p: string) => {
+    try {
+      const m = statSync(p).mtimeMs;
+      if (latest === null || m > latest) latest = m;
+    } catch {
+      // Missing or concurrently removed entry.
+    }
+  };
+  for (const name of GITDIR_STATIC_FILES) record(join(gitdir, name));
+  if (latest === null) return null;
+  const erisDir = join(gitdir, "eris");
+  try {
+    const entries = readdirSync(erisDir, { withFileTypes: true });
+    record(erisDir);
+    for (const e of entries) {
+      const child = join(erisDir, e.name);
+      record(child);
+      if (!e.isDirectory()) continue;
+      try {
+        for (const grand of readdirSync(child)) record(join(child, grand));
+      } catch {
+        // Unreadable or removed child directory.
+      }
+    }
+  } catch {
+    // No eris/ directory in this worktree's gitdir.
+  }
+  return latest;
+}
+
 const PrRow = Schema.Struct({ state: Schema.optionalKey(Schema.NullOr(Schema.String)) });
 
 async function prStates(run: Run, gh: string | null, slug: string | null, branch: string, cwd: string): Promise<ReadonlyArray<string>> {
@@ -276,6 +366,7 @@ interface InspectCtx {
   readonly root: string;
   readonly busy: ReadonlyArray<string>;
   readonly working: ReadonlyArray<string>;
+  readonly claimedIssues: ReadonlySet<string>;
 }
 
 async function inspect(run: Run, wt: Readonly<Record<string, string>>, ctx: InspectCtx): Promise<Verdict> {
@@ -287,14 +378,19 @@ async function inspect(run: Run, wt: Readonly<Record<string, string>>, ctx: Insp
   const real = realpathOr(path);
   if (ctx.busy.some((b) => within(b, real))) return { keep: "kept_busy" };
   if (ctx.working.some((w) => within(w, real))) return { keep: "kept_working_loop" };
+  const branch = (wt.branch ?? "").replace(/^refs\/heads\//, "");
+  if (worktreeMatchesClaim(path, real, ctx.root, branch, ctx.claimedIssues)) return { keep: "kept_working_loop" };
   const st = await git(run, ["git", "status", "--porcelain", "--untracked-files=all"], path);
   const cls = st.code === 0 ? classifyStatus(st.stdout) : null;
   if (cls === null) return { keep: "kept_dirty" };
   const extra = { ...(cls.resume ? { resume: true as const } : {}), ...(cls.exhaust.length > 0 ? { exhaust: cls.exhaust } : {}) };
-  const states = await prStates(run, ctx.gh, ctx.slug, (wt.branch ?? "").replace(/^refs\/heads\//, ""), ctx.root);
+  const states = await prStates(run, ctx.gh, ctx.slug, branch, ctx.root);
   if (states.includes("OPEN")) return { keep: "kept_open_pr" };
   if (states.length > 0) return { remove: `pr:${states.join(",")}`, ...extra };
-  return (await isAncestorOfMain(run, path)) ? { remove: "on-main", ...extra } : { keep: "kept_unmerged" };
+  if (!(await isAncestorOfMain(run, path))) return { keep: "kept_unmerged" };
+  const activity = worktreeActivityMs(path);
+  if (activity === null || run.now() - activity < FRESH_WORKTREE_GRACE_MS) return { keep: "kept_unmerged" };
+  return { remove: "on-main", ...extra };
 }
 
 async function archiveFor(run: Run, root: string, wt: string, files: ReadonlyArray<string>): Promise<string | null> {
@@ -322,17 +418,25 @@ async function archiveFor(run: Run, root: string, wt: string, files: ReadonlyArr
 /** Remove (or, dry-run, list) every finished worktree under `roots`; each action is a line on `out`. */
 export async function reapWorktrees(
   run: Run,
-  input: { readonly roots: ReadonlyArray<string>; readonly busy: ReadonlyArray<string>; readonly working: ReadonlyArray<string>; readonly dryRun: boolean; readonly out: string[] },
+  input: {
+    readonly roots: ReadonlyArray<string>;
+    readonly busy: ReadonlyArray<string>;
+    readonly working: ReadonlyArray<string>;
+    readonly claimedIssues?: ReadonlySet<string>;
+    readonly dryRun: boolean;
+    readonly out: string[];
+  },
 ): Promise<WorktreeReapSummary> {
   const n: WorktreeReapSummary = { removed: 0, failed: 0, pruned_missing: 0, kept_dirty: 0, kept_open_pr: 0, kept_busy: 0, kept_working_loop: 0, kept_unmerged: 0 };
   const gh = which("gh", run.env);
   const concurrency = resolveConcurrency(readEnv(run.env, "ERIS_BATCH_CONCURRENCY"));
+  const claimedIssues = input.claimedIssues ?? new Set<string>();
   for (const root of input.roots) {
     const list = await git(run, ["git", "worktree", "list", "--porcelain"], root);
     if (list.code !== 0) continue;
     const slug = githubSlug((await git(run, ["git", "remote", "get-url", "origin"], root)).stdout);
     const wts = parseWorktreesPorcelain(list.stdout).slice(1);
-    const ctx: InspectCtx = { gh, slug, root, busy: input.busy, working: input.working };
+    const ctx: InspectCtx = { gh, slug, root, busy: input.busy, working: input.working, claimedIssues };
     const verdicts = await runPool(wts, concurrency, (wt) => inspect(run, wt, ctx));
     let prune = false;
     for (const [i, v] of verdicts.entries()) {

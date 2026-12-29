@@ -527,11 +527,15 @@ dir 0700, file 0600). The record ends when the host closes the session (`session
 - It removes each worktree of the repos (`--repo`, repeatable; default the clones in
   `~/.eris/clones.json` and every session's repo) that is a directory no process has its cwd in, no
   working loop runs in, `git status --porcelain` shows clean, has no open pull request, and is merged (a
-  closed or merged pull request on its branch, or `HEAD` an ancestor of `origin/main` or `main`).
+  closed or merged pull request on its branch, or `HEAD` an ancestor of `origin/main` or `main` whose
+  worktree gitdir metadata and `<git-dir>/eris/` entries are at least two hours old — so a freshly
+  created worktree with no pull request yet is kept as `kept_unmerged` until it ages out or a pull
+  request merges).
   Live interactive Claude Code sessions (`kind: "interactive"` in `claude agents --json`), registered
-  Workbench sessions, and unarchived OpenCode sessions in `~/.local/share/opencode/opencode.db`
-  (`session_v2`, busy, suspended, or updated within seven days) protect their directories too,
-  counted in `kept_working_loop`.
+  Workbench sessions, unarchived OpenCode sessions in `~/.local/share/opencode/opencode.db`
+  (`session_v2`, busy, suspended, or updated within seven days), and any active claim still held in the
+  ledger (matching a worktree's repo-relative path, branch name, or `<git-dir>/eris/<ISSUE>`) protect
+  their worktrees too, counted in `kept_working_loop`.
   Removal is `git worktree remove` under a ten-minute deadline, never `--force`; a worktree whose
   directory is gone is pruned. A worktree whose status is only unstaged deletions (a removal an
   earlier deadline cut short; every file is still in `HEAD`) is treated as clean, and removal resumes

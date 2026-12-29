@@ -17,7 +17,7 @@
  * is assembled at runtime so no literal trips a secret scanner.
  */
 
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { computeGatesBundleSha, type GatesOrgBundle, type GatesSettings } from "eris/gates-contract";
 import { LOOP_DEFAULTS } from "../../plugins/index";
@@ -747,6 +747,15 @@ export async function loop(
 }
 
 export const slugOf = (stderr: string): string | undefined => /^slug: (\S+)$/m.exec(stderr)?.[1];
+
+/** Backdate a worktree's static gitdir files (`gitdir`, `HEAD`, `commondir`) past the freshness grace window. */
+export function ageWorktree(wtPath: string, ms = Date.parse("2026-11-17T08:00:00Z")): void {
+  const first = (readFileSync(join(wtPath, ".git"), "utf8").split(/\r?\n/)[0] ?? "").trim();
+  const raw = first.replace(/^gitdir:\s*/, "");
+  const gitdir = raw.startsWith("/") ? raw : resolve(wtPath, raw);
+  const t = new Date(ms);
+  for (const name of ["gitdir", "HEAD", "commondir"]) utimesSync(join(gitdir, name), t, t);
+}
 
 /** The one `Stop` hook the `--settings` of a claude command line carries; undefined when it names none. */
 export function wakeHookOf(argv: readonly string[]): { readonly command: string; readonly asyncRewake?: boolean; readonly timeout?: number } | undefined {

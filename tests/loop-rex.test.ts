@@ -27,7 +27,7 @@ import { claimPath, readClaim } from "../plugins/loop/claims";
 import { loopOf } from "../plugins/loop/names";
 import { listRexRecords, rexDir, versionOk } from "../plugins/loop/rex";
 import type { LoopRuntime, LoopRuntimeSession } from "../plugins/loop/runtime";
-import { loop, loopWorld, type LoopWorld, slugOf, stopServer, wakeHookOf } from "./helpers/loop-fixture";
+import { ageWorktree, loop, loopWorld, type LoopWorld, slugOf, stopServer, wakeHookOf } from "./helpers/loop-fixture";
 
 setDefaultTimeout(60_000);
 
@@ -407,6 +407,8 @@ describe("Rex lifecycle verbs: open/attach, status, resume, stop, reap", () => {
     const wtDone = join(w.dir, "wt-done");
     git(w.repo, "worktree", "add", "-q", wtLive, "-b", "live-branch");
     git(w.repo, "worktree", "add", "-q", wtDone, "-b", "done-branch");
+    ageWorktree(wtLive);
+    ageWorktree(wtDone);
 
     const rex = w.installRex();
     const liveL = JSON.parse((await loop(w, ["launch", "one-shot", "ABC-7", "--cwd", wtLive, "--model", "sonnet"], { format: "json" })).stdout) as { session: string; rex: { block_id: string } };

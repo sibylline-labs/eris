@@ -13,7 +13,7 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { openWorkbenchSession, sessionsDir } from "../src/runtime/workbench-sessions";
-import { loop, loopWorld, type LoopWorld, slugOf, stopServer } from "./helpers/loop-fixture";
+import { ageWorktree, loop, loopWorld, type LoopWorld, slugOf, stopServer } from "./helpers/loop-fixture";
 
 setDefaultTimeout(60_000);
 
@@ -86,6 +86,7 @@ describe("eris loop with a Workbench session", () => {
     /** When reap ignores the registry, it deletes the worktree a live Workbench session is working in: observed on the dry-run's remove lines and kept_working_loop. */
     const bare = join(realpathSync(w.dir), "unregistered");
     git(w.repo, "worktree", "add", "-q", bare, "-b", "bare");
+    ageWorktree(bare);
     const r = await loop(w, ["reap", "--dry-run", "--repo", w.repo], { env: workerEnv });
     expect(r.rc).toBe(0);
     expect(r.stdout).toContain(`dry-run: remove worktree ${bare} (bare, on-main)\n`);
