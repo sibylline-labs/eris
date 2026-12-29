@@ -253,6 +253,40 @@ describe("eris whoami", () => {
     const after = await drive(runWhoami as never, [], { cwd: c });
     expect({ rc: after.rc, first: after.stdout.split("\n")[0] }).toEqual({ rc: 0, first: `org: ${ORG_C}` });
   });
+
+  // admits: whoami hiding a distinct repo.tracker_org or letting a malformed repo.tracker_org slip past; observed on stdout/stderr over real HTTP.
+  it("reports tracker org when repo.tracker_org differs from repo.org, omits it under ERIS_ORG, and fails closed when invalid", async () => {
+    const a = checkout("a");
+    await login(ORG_A, a);
+    await login(ORG_B, a);
+
+    const split = join(root, "split");
+    mkdirSync(join(split, ".git"), { recursive: true });
+    writeFileSync(join(split, ".git", "HEAD"), "ref: refs/heads/main\n");
+    writeFileSync(join(split, "eris.yaml"), `service: split\nrepo:\n  org: ${ORG_B}\n  tracker_org: ${ORG_A}\n`);
+
+    const shown = await drive(runWhoami as never, [], { cwd: split });
+    expect(shown.rc).toBe(0);
+    expect(shown.stdout).toContain(`org: ${ORG_B}\nwhy: repo.org in ${join(split, "eris.yaml")}\ntracker org: ${ORG_A} (default) (repo.tracker_org in ${join(split, "eris.yaml")})\n`);
+
+    // Explicit ERIS_ORG overrides both surfaces, so no separate tracker org line appears.
+    const pinned = await drive(runWhoami as never, [], { cwd: split, env: { PATH: process.env.PATH, HOME: home, ERIS_ORG: ORG_B } });
+    expect(pinned.rc).toBe(0);
+    expect(pinned.stdout).not.toContain("tracker org:");
+
+    // Unsigned-in tracker_org is flagged in the line.
+    writeFileSync(join(split, "eris.yaml"), `service: split\nrepo:\n  org: ${ORG_B}\n  tracker_org: ${ORG_C}\n`);
+    const unsigned = await drive(runWhoami as never, [], { cwd: split });
+    expect(unsigned.rc).toBe(0);
+    expect(unsigned.stdout).toContain(`tracker org: ${ORG_C} (not signed in) (repo.tracker_org in ${join(split, "eris.yaml")})\n`);
+
+    // Malformed tracker_org fails closed.
+    writeFileSync(join(split, "eris.yaml"), `service: split\nrepo:\n  org: ${ORG_B}\n  tracker_org: bogus\n`);
+    const bad = await drive(runWhoami as never, [], { cwd: split });
+    expect(bad.rc).toBe(1);
+    expect(bad.stderr).toContain("org-selector-invalid");
+    expect(bad.stderr).toContain("repo.tracker_org");
+  });
 });
 
 describe("eris logout with several orgs", () => {

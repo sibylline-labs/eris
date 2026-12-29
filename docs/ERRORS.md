@@ -1061,22 +1061,22 @@ to the org you expected, then run `eris login --org <id>` again. Exit 1.
 
 ### org-not-signed-in
 
-This directory selects an org (`ERIS_ORG`, or `repo.org` in the nearest
-`eris.yaml` that names one), but `~/.eris/yaks.json` holds no token for it.
-Nothing was sent: the default org's token is never used in its place. Fix:
-run `eris login`, and approve the code while the browser is signed in to that
-org. `eris whoami` shows which org is selected and why.
+This directory selects an org (`ERIS_ORG`, or `repo.tracker_org` / `repo.org` in
+the nearest `eris.yaml` that names one), but `~/.eris/yaks.json` holds no token
+for it. Nothing was sent: the default org's token is never used in its place.
+Fix: run `eris login`, and approve the code while the browser is signed in to
+that org. `eris whoami` shows which org is selected and why.
 
 ### org-selector-invalid
 
 The org this directory acts as cannot be determined, so nothing was sent.
-Either `ERIS_ORG`, or `repo.org` in an `eris.yaml`, is not an org id (26
-uppercase Crockford base32 characters, the id `eris whoami` prints), or an
-`eris.yaml` between this directory and the checkout root cannot be read or
-parsed, or a `.git` on that walk cannot be inspected (so whether the checkout
-root was reached is unknown). A broken manifest might be the one that selects an
-org, so it is never skipped. Fix: correct the id or the manifest, make the named
-`.git` readable, or remove the selector.
+Either `ERIS_ORG`, `repo.org`, or `repo.tracker_org` in an `eris.yaml`, is not
+an org id (26 uppercase Crockford base32 characters, the id `eris whoami`
+prints), or an `eris.yaml` between this directory and the checkout root cannot
+be read or parsed, or a `.git` on that walk cannot be inspected (so whether the
+checkout root was reached is unknown). A broken manifest might be the one that
+selects an org, so it is never skipped. Fix: correct the id or the manifest,
+make the named `.git` readable, or remove the selector.
 
 ### org-token-mismatch
 
@@ -1787,9 +1787,12 @@ the verb prints one `WARN` naming `eris doctrine pull` instead. Exit 3.
 
 ### linear-issue-not-found
 
-The gateway's tracker connection has no issue with this key visible to your org (HTTP 404
-`issue_not_found`) on a receipt read or write. Check the issue key and that the issue is not archived.
-Exit 3.
+The gateway's tracker connection has no issue with this key visible to the
+queried org (HTTP 404 `issue_not_found`) on a receipt or tracker read or write;
+when the bearer carries an org id prefix, the error names that org. Check the
+issue key and that the issue is not archived; when the repo's issues live in a
+different org from `repo.org`, set `repo.tracker_org` in `eris.yaml` (or
+`ERIS_ORG=<org id>`). Exit 3.
 
 ### linear-rate-limited
 

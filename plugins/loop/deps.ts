@@ -89,7 +89,7 @@ export function runtimeEnv(run: Run, cwd = run.cwd, extra: Readonly<Record<strin
 
 /** The `eris login` bearer of the org `cwd` acts as; no login stops with `eris-login-required`. */
 export async function login(run: Run, cwd = run.cwd): Promise<OrgBearer> {
-  const bearer = await resolveOrgBearer({ home: run.home, env: run.env, cwd });
+  const bearer = await resolveOrgBearer({ home: run.home, env: run.env, cwd, surface: "tracker" });
   if ("reason" in bearer) {
     const slug = RESOLVER_OWN_HEADING_SLUGS.has(bearer.slug) ? bearer.slug : "eris-login-required";
     const fix = slug === "eris-login-required" ? "Run 'eris login' once on this machine (or set ERIS_YAKS_TOKEN to a sib_ service token), then re-run." : bearer.fix;

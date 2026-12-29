@@ -39,7 +39,7 @@ through the outbound secret scrubber before truncation.
 | `loop.capacity` | `machine` | How many loops this machine and each Rex host run, against its cap, with its memory pressure (see [LOOP.md](LOOP.md#capacity)). Fails only when `~/.eris/hosts.json` cannot be read; a host that is asleep or full is reported, not warned about |
 | `identity.token` | `org` | Signed-in bearer verification via `eris whoami` (runs only for signed-in orgs) |
 | `bus.machine-id` | `org` | Another machine connecting to the bus with this machine's id, as after a disk clone or a restored backup; each replaces the other and both miss events (see [`bus-machine-duplicate`](ERRORS.md#bus-machine-duplicate)). Passes when no bus daemon runs |
-| `identity.repo-org` | `repo` | Current repo's `repo.org` / `ERIS_ORG` matches a signed-in org (runs only when `eris.yaml` is present) |
+| `identity.repo-org` | `repo` | Current repo's `repo.org`, `repo.tracker_org`, or `ERIS_ORG` matches a signed-in org (runs only when `eris.yaml` is present) |
 | `repo.eris-yaml` | `repo` | Nearest `eris.yaml` parses cleanly (runs only when `eris.yaml` is present) |
 
 ## Flags

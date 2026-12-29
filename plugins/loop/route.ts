@@ -162,7 +162,7 @@ type ReapInput = ReapMode & { readonly repos: ReadonlyArray<string> };
 
 /** Run the host's own reap, as the org this directory names, then drop the pointers it leaves with no session. */
 async function sweep(run: Run, label: string, who: string, o: ReapInput): Promise<{ readonly lines: ReadonlyArray<string> } | Extract<HostReply, { ok: false }>> {
-  const org = resolveOrgSelectionSync(run.env, run.cwd, run.home);
+  const org = resolveOrgSelectionSync(run.env, run.cwd, run.home, { surface: "tracker" });
   if ("reason" in org) return stop({ slug: org.slug, what: org.reason, fix: org.fix, docs: `docs/ERRORS.md#${org.slug}`, exit: 3 });
   const host = await reach(run, label, who);
   const verb: HostVerb = {

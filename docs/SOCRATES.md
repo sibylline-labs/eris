@@ -4,9 +4,9 @@
 locally against `rubric@v4`, submits candidates for review, manages enrolled Linear projects and
 settings, compiles decisions into PR review criteria, and resolves closed review Epics.
 
-All verbs that contact the Socrates endpoint use the `eris login` bearer of the org the current
-directory acts as (`ERIS_ORG`, else `repo.org` in the nearest `eris.yaml`, else the default org;
-see [YAK.md](YAK.md#more-than-one-org-repoorg-and-eris-whoami)). `classify`, `discover`, and
+All verbs that contact the Socrates endpoint use the `eris login` bearer of the tracker org the
+current directory acts as (`ERIS_ORG`, else `repo.tracker_org` or `repo.org` in the nearest
+`eris.yaml`, else the default org; see [YAK.md](YAK.md#more-than-one-org-repoorg-and-eris-whoami)). `classify`, `discover`, and
 `policy --cached` run locally with no network request.
 
 ```

@@ -138,7 +138,7 @@ const session = fn("Acp.session")(function* (a: typeof Args.Type, ctx: VerbConte
       ...(login.signedIn
         ? {
             started: async (issue: string) => {
-              const bearer = await resolveOrgBearer({ home, env: { ...ctx.env }, cwd });
+              const bearer = await resolveOrgBearer({ home, env: { ...ctx.env }, cwd, surface: "tracker" });
               if ("reason" in bearer) return note("WARN", `could not move ${issue} to In Progress: ${bearer.reason}`);
               const ep = gatesEndpoint(bearer.value.url, bearer.value.token);
               if (!ep.ok) return note("WARN", `could not move ${issue} to In Progress: ${ep.failure.what}`);

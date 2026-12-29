@@ -54,8 +54,8 @@ this machine authors a loop:
 ## list
 
 `eris loop list` prints the slugs the org's tree carries, one per line, sorted. JSON:
-`{"loops": [...]}`. The org is the one the current directory acts as (`ERIS_ORG`, else `repo.org` in
-the nearest `eris.yaml`, else the default org).
+`{"loops": [...]}`. The org is the tracker org the current directory acts as (`ERIS_ORG`, else
+`repo.tracker_org` or `repo.org` in the nearest `eris.yaml`, else the default org).
 
 ## resolve
 

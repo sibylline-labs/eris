@@ -291,10 +291,13 @@ export function resolveYaksBearer(
 
 // --- Org selection -------------------------------------------------------------
 
-/** Which org a directory acts as, and why: `ERIS_ORG`, `repo.org` in an `eris.yaml`, or the default. */
+/** Which org surface a command acts on: `"default"` (`repo.org`) or `"tracker"` (`repo.tracker_org`, else `repo.org`). */
+export type OrgSurface = "default" | "tracker";
+
+/** Which org a directory acts as, and why: `ERIS_ORG`, `repo.org` / `repo.tracker_org` in an `eris.yaml`, or the default. */
 export type OrgSelection =
   | { readonly org: string; readonly source: "env" }
-  | { readonly org: string; readonly source: "eris.yaml"; readonly path: string }
+  | { readonly org: string; readonly source: "eris.yaml"; readonly path: string; readonly field?: "repo.tracker_org" }
   | { readonly org: null; readonly source: "default" };
 
 export type OrgSlug = "org-not-signed-in" | "org-selector-invalid" | "org-token-mismatch";
@@ -364,37 +367,55 @@ export type OrgFailure = { reason: string; slug: OrgSlug; fix: string };
 /** A checkout never nests this deep; the bound keeps a symlink cycle from making the walk unbounded. */
 const ORG_WALK_MAX_DEPTH = 64;
 
-/** The org named by `repo.org` in one parsed manifest: absent, a valid id, or invalid. */
-function manifestOrg(value: unknown): { kind: "absent" } | { kind: "org"; org: string } | { kind: "invalid" } {
+/** The org named by `repo.tracker_org` (on the tracker surface) or `repo.org` in one parsed manifest: absent, a valid id, or invalid. */
+function manifestOrg(
+  value: unknown,
+  surface: OrgSurface = "default",
+):
+  | { kind: "absent" }
+  | { kind: "org"; org: string; field?: "repo.tracker_org" }
+  | { kind: "invalid"; field: "repo.org" | "repo.tracker_org" } {
   if (value === null || typeof value !== "object" || Array.isArray(value)) return { kind: "absent" };
   const repo = (value as Record<string, unknown>).repo;
   if (repo === null || typeof repo !== "object" || Array.isArray(repo)) return { kind: "absent" };
+  if (surface === "tracker" && Object.hasOwn(repo, "tracker_org")) {
+    const trackerOrg = (repo as Record<string, unknown>).tracker_org;
+    return isOrgId(trackerOrg) ? { kind: "org", org: trackerOrg, field: "repo.tracker_org" } : { kind: "invalid", field: "repo.tracker_org" };
+  }
   if (!Object.hasOwn(repo, "org")) return { kind: "absent" };
   const org = (repo as Record<string, unknown>).org;
-  return isOrgId(org) ? { kind: "org", org } : { kind: "invalid" };
+  return isOrgId(org) ? { kind: "org", org } : { kind: "invalid", field: "repo.org" };
 }
 
 /**
- * The org this directory acts as: `ERIS_ORG` when set, else `repo.org` in the
- * nearest `eris.yaml` at or above `cwd` that names one, stopping at the
- * enclosing checkout's root (a `.git` entry), the home directory (its own
- * manifest and everything above it are never read) and a hard depth bound, else
- * the default org. A manifest inside a `node_modules` tree is a dependency's, never
- * the repo's, so it is not read. A malformed id, or a manifest on the walk that cannot be read
- * or parsed, fails `org-selector-invalid`: a broken manifest might be the one
- * selecting an org, so it is never skipped. So does a `.git` on the walk that
- * cannot be inspected: whether the walk has left the checkout is then unknown.
+ * The org this directory acts as: `ERIS_ORG` when set, else `repo.tracker_org`
+ * (when `opts.surface === "tracker"` and set) or `repo.org` in the nearest
+ * `eris.yaml` at or above `cwd` that names one, stopping at the enclosing
+ * checkout's root (a `.git` entry), the home directory (its own manifest and
+ * everything above it are never read) and a hard depth bound, else the default
+ * org. A manifest inside a `node_modules` tree is a dependency's, never the
+ * repo's, so it is not read. A malformed id, or a manifest on the walk that
+ * cannot be read or parsed, fails `org-selector-invalid`: a broken manifest
+ * might be the one selecting an org, so it is never skipped. So does a `.git`
+ * on the walk that cannot be inspected: whether the walk has left the checkout
+ * is then unknown.
  */
 export async function resolveOrgSelection(
   env: Record<string, string | undefined>,
   cwd: string,
   home: string = homedir(),
+  opts?: { readonly surface?: OrgSurface },
 ): Promise<{ value: OrgSelection } | OrgFailure> {
-  return resolveOrgSelectionSync(env, cwd, home);
+  return resolveOrgSelectionSync(env, cwd, home, opts);
 }
 
 /** `resolveOrgSelection` for a synchronous caller: the same walk, the same outcomes. */
-export function resolveOrgSelectionSync(env: Record<string, string | undefined>, cwd: string, home: string = homedir()): { value: OrgSelection } | OrgFailure {
+export function resolveOrgSelectionSync(
+  env: Record<string, string | undefined>,
+  cwd: string,
+  home: string = homedir(),
+  opts?: { readonly surface?: OrgSurface },
+): { value: OrgSelection } | OrgFailure {
   const fromEnv = env.ERIS_ORG;
   if (fromEnv !== undefined && fromEnv.length > 0) {
     if (isOrgId(fromEnv)) return { value: { org: fromEnv, source: "env" } };
@@ -404,6 +425,7 @@ export function resolveOrgSelectionSync(env: Record<string, string | undefined>,
       fix: "set ERIS_ORG to the org id 'eris whoami' prints, or unset it",
     };
   }
+  const surface: OrgSurface = opts?.surface ?? "default";
   let dir = cwd;
   for (let i = 0; i < ORG_WALK_MAX_DEPTH; i++) {
     if (home !== "" && dir === resolve(home)) break;
@@ -426,10 +448,16 @@ export function resolveOrgSelectionSync(env: Record<string, string | undefined>,
       } catch {
         return { reason: `${path} is not YAML, so the org it may select is unknown`, slug: "org-selector-invalid", fix: `fix ${path}, then run the command again` };
       }
-      const found = manifestOrg(parsed);
-      if (found.kind === "org") return { value: { org: found.org, source: "eris.yaml", path } };
+      const found = manifestOrg(parsed, surface);
+      if (found.kind === "org") {
+        return { value: found.field === undefined ? { org: found.org, source: "eris.yaml", path } : { org: found.org, source: "eris.yaml", path, field: found.field } };
+      }
       if (found.kind === "invalid") {
-        return { reason: `repo.org in ${path} is not an org id (26 uppercase Crockford base32 characters)`, slug: "org-selector-invalid", fix: `set repo.org in ${path} to the org id 'eris whoami' prints, or remove it` };
+        return {
+          reason: `${found.field} in ${path} is not an org id (26 uppercase Crockford base32 characters)`,
+          slug: "org-selector-invalid",
+          fix: `set ${found.field} in ${path} to the org id 'eris whoami' prints, or remove it`,
+        };
       }
     }
     const checkout = probeGitCheckoutRoot(dir);
@@ -474,7 +502,7 @@ export function selectOrgConfig(
     return { value: { config: top, org: envToken !== undefined ? tokenOrg(envToken) : defaultOrg, isDefault: true } };
   }
   const org = selection.org;
-  const why = selection.source === "env" ? "ERIS_ORG" : `repo.org in ${selection.path}`;
+  const why = selection.source === "env" ? "ERIS_ORG" : `${selection.field ?? "repo.org"} in ${selection.path}`;
   const isDefault = defaultOrg === org;
   const entry: YaksFileConfig | undefined = isDefault ? top : file.orgs?.[org];
   if (envToken !== undefined) {
@@ -557,13 +585,14 @@ export async function resolveOrgBearer(opts: {
   env: Record<string, string | undefined>;
   cwd: string;
   flag?: string;
+  surface?: OrgSurface;
 }): Promise<
   | { value: OrgBearer }
   | { reason: string; slug: OrgSlug | "yak-config-permissive" | "yak-config-malformed" | "eris-login-required" | "yak-url-unresolved" | "login-url-refused"; fix: string }
 > {
   const file = await readYaksFileConfig(opts.home);
   if ("reason" in file) return { reason: file.reason, slug: file.slug, fix: `fix or remove ${yaksConfigPath(opts.home)}, then run 'eris login' again` };
-  const selection = await resolveOrgSelection(opts.env, opts.cwd, opts.home);
+  const selection = await resolveOrgSelection(opts.env, opts.cwd, opts.home, opts.surface === undefined ? undefined : { surface: opts.surface });
   if ("reason" in selection) return selection;
   const view = selectOrgConfig(file.value, selection.value, opts.env);
   if ("reason" in view) return view;

@@ -215,29 +215,35 @@ upgrade every copy of `eris` on the machine before signing in to a second org.
 Each command acts as one org, chosen in this order:
 
 1. `ERIS_ORG=<org id>`, when set;
-2. `repo.org` in the nearest `eris.yaml` that names one, from the current
-   directory up to the checkout root (the directory holding `.git`) or the
-   home directory, whichever comes first (a manifest at home or above is never
-   read);
+2. `repo.tracker_org` (for tracker and governance verbs — `gate`, `doctrine`,
+   `gates` reads, `loop`, `ask`, `socrates`, `tpm`, `mandate` and `acp` — when
+   set), else `repo.org`, in the nearest `eris.yaml` that names one, from the
+   current directory up to the checkout root (the directory holding `.git`) or
+   the home directory, whichever comes first (a manifest at home or above is
+   never read);
 3. the default org.
 
 ```yaml
 # eris.yaml at a repo's root
 repo:
   org: 01HZX3K5Q8W2N4R6T8V0Y2B4D6
+  # Optional: when this repo's Linear issues, gate receipts, doctrine, loops,
+  # asks and Socrates docs live in a different org from repo.org.
+  tracker_org: 01J0AAAAAAAAAAAAAAAAAAAAAB
 ```
 
 A repo that selects an org this machine is not signed in to fails with
 [`org-not-signed-in`](ERRORS.md#org-not-signed-in) before anything is sent. The
-default org's token is never used in its place. A malformed id, or an
-`eris.yaml` on the walk that cannot be parsed, fails with
-[`org-selector-invalid`](ERRORS.md#org-selector-invalid). With
-`ERIS_YAKS_TOKEN` set, a repo that selects an org accepts the variable only
+default org's token is never used in its place. A malformed `ERIS_ORG`,
+`repo.org` or `repo.tracker_org` id, or an `eris.yaml` on the walk that cannot
+be parsed, fails with [`org-selector-invalid`](ERRORS.md#org-selector-invalid).
+With `ERIS_YAKS_TOKEN` set, a repo that selects an org accepts the variable only
 when it is a token for that org ([`org-token-mismatch`](ERRORS.md#org-token-mismatch)).
 
 `eris whoami` prints the org the current directory acts as, why that org was
-chosen, where its token comes from (the file or `ERIS_YAKS_TOKEN`), the url, and
-every org the machine is signed in to. It then asks the org (`GET /v1/org/me`)
+chosen (plus `tracker org:` when `repo.tracker_org` selects a different org for
+tracker and governance verbs), where its token comes from (the file or
+`ERIS_YAKS_TOKEN`), the url, and every org the machine is signed in to. It then asks the org (`GET /v1/org/me`)
 for your role, its tier, its Linear connection (`no workspace` for an org that has none) and its entitlements. `--output json` prints that answer exactly as the server sent
 it. It never prints a token, and exits 1 (`yak-unauthorized` when the bearer is
 rejected, `yak-admin-unavailable` when the endpoint does not answer) rather than
