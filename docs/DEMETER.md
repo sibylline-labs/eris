@@ -89,6 +89,9 @@ Paused per-repo template checkpoints speed up run startup:
 Pass `--repo <owner/repo>` with either `--prompt <text>` or `--issue <KEY>` (or both). `--issue` and `--profile` have no separate fields in the start-run request, so eris writes them as the first lines of the
 prompt. `--issue` alone is a whole prompt. `--budget-usd` is at most 100; omitted, the server applies its default.
 
+To run one of the org's loops on an issue, with its claim, use
+[`eris loop launch --host demeter`](LOOP.md#cloud-runs) instead: `run` sends a bare prompt and claims nothing.
+
 `run` makes one attempt. After a failure that may have reached the server, either read `eris demeter runs`, or
 run it again with the same `--idempotency-key`, which answers the run it already started. Without a key, a second
 call starts a second run.

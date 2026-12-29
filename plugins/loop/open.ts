@@ -46,7 +46,7 @@ export interface Opened {
 }
 
 /** Existing `raw` directory, else `fallback`. */
-function existingDir(raw: string | undefined, fallback: string): string {
+export function existingDir(raw: string | undefined, fallback: string): string {
   const clean = (raw ?? "").trim();
   if (clean === "") return fallback;
   try {

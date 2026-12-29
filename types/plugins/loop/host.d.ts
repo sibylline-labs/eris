@@ -11,7 +11,8 @@
  * Invariants:
  *  - a label is looked up in `rex hosts list` before it reaches `-S`: `-S` reads a label it does not know
  *    as a network address and dials it;
- *  - `local` and `demeter` are reserved, so a Rex host with either label is never reached by it;
+ *  - `local` and `demeter` are reserved, so a Rex host with either label is never reached by it; `demeter`
+ *    is a cloud run (cloud.ts), which no function below serves;
  *  - no credential goes to the host: its own `eris login` and environment serve what runs there;
  *  - a command is sent once. When its result is lost, its session is left open and the caller is told how
  *    to look at it, since what it did is unknown;
@@ -21,6 +22,8 @@ import { type Run } from "./deps";
 import { type LoopBlock } from "./failure";
 /** Where a loop runs when `--host` is absent: this machine. */
 export declare const HOST_LOCAL = "local";
+/** A Demeter cloud run (cloud.ts): not a Rex host. */
+export declare const HOST_DEMETER = "demeter";
 /** A Rex host that answered and can run a loop. */
 export interface RemoteHost {
     readonly bin: string;
@@ -33,7 +36,7 @@ export interface HostRun {
     readonly stdout: string;
     readonly stderr: string;
 }
-/** `--host`'s Rex host label, or null for this machine. */
+/** `--host`'s Rex host label, `HOST_DEMETER` for a cloud run, or null for this machine. */
 export declare function normaliseHost(raw: string | undefined): string | null;
 /** The host cannot be used (exit 3): nothing was sent to it. */
 export declare const unusable: (what: string, fix: string) => never;

@@ -49,19 +49,19 @@ export declare const updateConnector: (api: DemeterAdapterShape, a: {
     readonly slug: string;
     readonly clear: readonly ("env" | "scopes" | "kubeconfig")[];
     readonly scopes: readonly string[];
-    readonly repos: readonly string[];
-    readonly exact: readonly string[];
     readonly methods: readonly ("GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "HEAD")[];
-    readonly triggers: readonly ("manual" | "linear.issue" | "gh.pull_request" | "gh.issue_comment" | "logfire.alert")[];
+    readonly repos: readonly string[];
+    readonly triggers: readonly ("manual" | "linear.issue" | "logfire.alert" | "gh.issue_comment" | "gh.pull_request")[];
+    readonly exact: readonly string[];
     readonly yes: boolean;
     readonly hosts: readonly string[];
     readonly prefixes: readonly string[];
     readonly allRepos: boolean;
     readonly allTriggers: boolean;
     readonly dryRun: boolean;
+    readonly auth?: "gcp-wif" | "oidc-bearer" | "static-bearer" | "static-header" | undefined;
     readonly audience?: string | undefined;
     readonly ttl?: string | undefined;
-    readonly auth?: "gcp-wif" | "oidc-bearer" | "static-bearer" | "static-header" | undefined;
     readonly serviceAccount?: string | undefined;
     readonly headerName?: string | undefined;
     readonly kubeCluster?: string | undefined;
@@ -72,18 +72,18 @@ export declare const updateConnector: (api: DemeterAdapterShape, a: {
     readonly version: number;
     readonly updated_at: string;
     readonly created_at: string;
-    readonly repos: readonly string[];
+    readonly connector_id: string;
+    readonly auth: {
+        readonly [x: string]: unknown;
+        readonly kind: string;
+    };
     readonly rules: readonly {
         readonly host: string;
         readonly methods: readonly string[];
         readonly path_prefixes: readonly string[];
         readonly exact_paths?: readonly string[] | undefined;
     }[];
-    readonly connector_id: string;
-    readonly auth: {
-        readonly [x: string]: unknown;
-        readonly kind: string;
-    };
+    readonly repos: readonly string[];
     readonly triggers: readonly string[];
     readonly has_secret: boolean;
     readonly secret_version: number;

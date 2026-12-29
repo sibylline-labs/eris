@@ -65,7 +65,7 @@ plugins/loop/           # `eris loop list|resolve|launch|status|resume|stop|reap
                         #   yak id), claims.ts (the claim and its ledger, primary and legacy directories), body.ts (a body from the verified tree), prompt.ts
                         #   (the header), claude.ts (the background-job runtime: ~/.claude/jobs, claude --bg, stop, agents),
                         #   transitions.ts (In Progress and Todo moves), launch.ts, host.ts, delegate.ts and pointers.ts (a launch
-                        #   on another Rex host: reaching it, running it there, the pointer kept here), route.ts (the other verbs on that host, and reap --host), hand-back.ts, stop.ts, open-prs.ts (the PRs a tpm loop would leave open), resume.ts, status.ts
+                        #   on another Rex host: reaching it, running it there, the pointer kept here), route.ts (the other verbs on that host, and reap --host), cloud.ts and cloud-verbs.ts (--host demeter: the start of a cloud run, and the verbs on one), hand-back.ts, stop.ts, open-prs.ts (the PRs a tpm loop would leave open), resume.ts, status.ts
                         #   (a job's state, in-flight calls, newest message), reap.ts and reap-worktrees.ts (docs/LOOP.md)
 plugins/gate/           # `eris gate record|skip|check|monotone|schema|remediate|linear-review|ci`: index.ts (the manifest, and gatePlugin(defaults): the ladder file and the
                         #   org's pulled tree a build supplies), gate.ts (the command line and the one failure render), record.ts
@@ -101,7 +101,7 @@ plugins/mandate/        # `eris mandate`: mandate.ts (the group and `use`), issu
 plugins/bus/            # `eris bus`: bus.ts (the group), verb-<name>.ts (one per verb), daemon.ts (`eris bus run`), hub.ts
                         #   (the gateway socket), store.ts (bus.sqlite), local-wire.ts (the bus.sock protocol), singleton.ts (one daemon per org),
                         #   session-sync.ts (a session's hub mirror and its handoff between machines), direct.ts (a lease with no daemon) (docs/BUS.md)
-plugins/demeter/        # `eris demeter`: demeter.ts (the verbs), call.ts (the shape each verb takes), connectors.ts (`demeter connectors`),
+plugins/demeter/        # `eris demeter`: demeter.ts (the verbs), call.ts (the shape each verb takes), run-start.ts (what a start may carry, shared with `loop launch`), connectors.ts (`demeter connectors`),
                         #   connector-args.ts (what create and update share), connector-edit.ts and trigger-edit.ts (`update`, in place), edit.ts (the
                         #   change an edit states before it sends), secret.ts (a connector's secret, from stdin or a hidden prompt), contract.ts,
                         #   gateway.ts, labels.ts (label names to ids), opencode.ts (attach) (docs/DEMETER.md)

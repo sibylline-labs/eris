@@ -244,8 +244,8 @@ export const DemeterAttachReply = Schema.Struct({
 /** The only shape of a server error code a message may quote. */
 export const SERVER_CODE = /^[a-z][a-z0-9_]{0,63}$/;
 
-const precondition = (slug: string, what: string, fix: string): ErisError =>
-  ErisError.precondition(slug, { what, fix, docs: `docs/ERRORS.md#${slug}` });
+const precondition = (slug: string, what: string, fix: string, cause?: string): ErisError =>
+  ErisError.precondition(slug, { what, fix, docs: `docs/ERRORS.md#${slug}`, ...(cause === undefined ? {} : { cause }) });
 
 export const demeterLoginRequired = (code: string): ErisError =>
   precondition("eris-login-required", `the Demeter API rejected the stored login token (${code})`, "Run 'eris login' to sign in.");
@@ -264,11 +264,13 @@ export const demeterForbidden = (op: string, code: string): ErisError =>
     "Sign in with 'eris login' as a human member; GitHub, trigger, template and connector verbs need the admin role.",
   );
 
+/** `cause` is the server's code, for a caller that acts on one. */
 export const demeterRefused = (op: string, status: number, code: string): ErisError =>
   precondition(
     "demeter-refused",
     `the Demeter API refused ${op} (HTTP ${status}, ${code})`,
     "Check the arguments and the code against docs/DEMETER.md; a 404 can also mean the route is not deployed yet.",
+    code,
   );
 
 export const demeterRateLimited = (op: string, retryAfterMs: number | null): ErisError =>

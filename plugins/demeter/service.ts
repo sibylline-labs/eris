@@ -18,11 +18,22 @@ import type {
   LinearLabelCatalog,
 } from "./contract";
 
+/** An OpenCode model as the service takes it. */
+export interface DemeterModel {
+  readonly id: string;
+  readonly providerID: string;
+  readonly variant?: string;
+}
+
 export interface DemeterStartRunBody {
   readonly repo: string;
   readonly prompt: string;
   readonly budget_micro_usd?: number | undefined;
   readonly idempotency_key?: string | undefined;
+  /** Absent: the service's default model. */
+  readonly model?: DemeterModel | undefined;
+  /** Absent: the service's 45 minutes. */
+  readonly max_wall_seconds?: number | undefined;
 }
 
 export interface DemeterExchangeBody {

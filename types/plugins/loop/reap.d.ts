@@ -36,6 +36,13 @@ export interface ReapMode {
     readonly dryRun: boolean;
     readonly worktreesOnly: boolean;
 }
+/** When the ledger says the claim was taken: its `claimed_at`, else the file's mtime. */
+export declare function claimedAt(dir: string, issue: string, raw: string): number | null;
+/** Each ledger file, directory by directory (primary first), each its own record. */
+export declare function ledgerFiles(run: Run): ReadonlyArray<{
+    readonly dir: string;
+    readonly issue: string;
+}>;
 /** Reap sessions, claims and worktrees; the stdout lines, the `reap:` summary last. */
 export declare function reapLoops(run: Run, opts: ReapMode & {
     readonly repos: ReadonlyArray<string>;

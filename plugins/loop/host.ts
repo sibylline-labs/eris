@@ -11,7 +11,8 @@
  * Invariants:
  *  - a label is looked up in `rex hosts list` before it reaches `-S`: `-S` reads a label it does not know
  *    as a network address and dials it;
- *  - `local` and `demeter` are reserved, so a Rex host with either label is never reached by it;
+ *  - `local` and `demeter` are reserved, so a Rex host with either label is never reached by it; `demeter`
+ *    is a cloud run (cloud.ts), which no function below serves;
  *  - no credential goes to the host: its own `eris login` and environment serve what runs there;
  *  - a command is sent once. When its result is lost, its session is left open and the caller is told how
  *    to look at it, since what it did is unknown;
@@ -26,8 +27,8 @@ import { CreatedSession, decodeOr, parseJson, REX_MIN_VERSION, versionIn, versio
 
 /** Where a loop runs when `--host` is absent: this machine. */
 export const HOST_LOCAL = "local";
-/** Reserved for cloud runs; this build has no backend for it. */
-const HOST_DEMETER = "demeter";
+/** A Demeter cloud run (cloud.ts): not a Rex host. */
+export const HOST_DEMETER = "demeter";
 /** `rex hosts` tries every endpoint within its own `--timeout` (10 s), so this bounds a stuck CLI. */
 const HOSTS_TIMEOUT_MS = 15_000;
 
@@ -51,12 +52,12 @@ const HostChecks = Schema.Struct({
 });
 const Whoami = Schema.Struct({ rex_version: Schema.String });
 
-/** `--host`'s Rex host label, or null for this machine. */
+/** `--host`'s Rex host label, `HOST_DEMETER` for a cloud run, or null for this machine. */
 export function normaliseHost(raw: string | undefined): string | null {
   const label = (raw ?? HOST_LOCAL).trim();
-  if (label === "" || label.length > 128 || /[\r\n]/.test(label)) usage(`--host ${JSON.stringify(raw)} must be 'local' or the label of a Rex host ('rex hosts list')`);
+  if (label === "" || label.length > 128 || /[\r\n]/.test(label)) usage(`--host ${JSON.stringify(raw)} must be 'local' or the label of a Rex host ('rex hosts list'), or 'demeter'`);
   const word = label.toLowerCase();
-  if (word === HOST_DEMETER) usage("--host demeter: this build cannot run a loop on Demeter", "Launch with --host local or a Rex host's label, or start a cloud run with 'eris demeter run'.");
+  if (word === HOST_DEMETER) return HOST_DEMETER;
   return word === HOST_LOCAL ? null : label;
 }
 

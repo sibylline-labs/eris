@@ -1826,7 +1826,9 @@ An `eris loop` operand was refused before anything was claimed, requested or spa
 `/`, `\` or `..`, an issue that is not a key, a `--cwd` that is relative, missing or `$HOME`, a missing
 `--model`, an invalid `--multiplexer` or `--rex-session`, a `--context` or `--prompt` over 1,024
 characters, a blank or oversized hand-back, a loop body off its caps, `loop open` on a non-attachable
-headless session with no Rex coordinates, `loop close-ui <ref>` on a PTY-hosted session whose UI
+headless session with no Rex coordinates or on a cloud run that is not running, `loop resume` on a cloud
+run, an operand `--host demeter` cannot honour (another `--runtime` than `opencode`, a checkout that is not
+on github.com, a Rex or wake flag) or `--budget-usd` without it, `loop close-ui <ref>` on a PTY-hosted session whose UI
 cannot be closed without stopping the session, or the `claude` CLI not on PATH. The block names the
 operand. Correct it and re-run (`eris loop <command> --help`). Exit 2.
 
@@ -1850,6 +1852,13 @@ With `--host`, it also means the launch was sent and its result never came back,
 may then be running on the host and holding the claim, and the block says so: look at the terminal it names
 and at `eris loop status` on the host before you relaunch. The same holds for a `status`, `open`, `resume`,
 `stop` or `reap` that ran on another host: the block says what may have happened, and the pointer is kept.
+
+With `--host demeter`, it means the start was sent and its answer never came back or could not be read: a cloud
+run may have started and be spending. The claim was released. Run the same launch again, with no `--force`: it
+repeats the start under the same key, so it takes over that run if there is one and never starts a second. It is
+also raised when the repeat finds that the earlier run has already ended, in which case the next launch starts a
+new one, and when `stop` was answered but the run is still at work, in which case the claim is kept
+([LOOP.md](LOOP.md#cloud-runs)).
 
 ### loop-hand-back-failed
 
@@ -1909,7 +1918,8 @@ longer has the checkout the loop was launched in. The block says which. Nothing 
 or in the tracker, and whether the loop still runs is unknown. Fix that on the machine it names and re-run.
 
 `eris loop reap --host all` also ends with it when some hosts were not swept: the lines for the others were
-printed first, and a `WARN` says why for each. Exit 3.
+printed first, and a `WARN` says why for each. `demeter` among them, or with `--host demeter`, means at least one
+cloud run could not be asked about, so it and its claim were kept. Exit 3.
 
 ### loop-stack-on-unresolved
 

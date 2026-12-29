@@ -17,8 +17,9 @@ Commands:
   list                    The loops the org's policy carries
   resolve <ISSUE|YAK-ID>  The issue key an operand names
   launch <loop> <ISSUE|YAK-ID> --cwd <abs> --model <m>
-         [--host <local|rex-host>] [--runtime <name>]
-         [--multiplexer <auto|rex|legacy>] [--rex-session <label>]
+         [--host <local|rex-host|demeter>] [--budget-usd <n>]
+         [--runtime <name>] [--multiplexer <auto|rex|legacy>]
+         [--rex-session <label>]
          [--report-to <KEY>] [--caller <name>] [--caller-session <id>]
          [--context <text>] [--stack-on <PR>] [--force] [--unclaimed]
                           Claim the issue and start the loop; prints
@@ -36,8 +37,8 @@ Commands:
                           Continue a session, holding its claim again
   stop <ref> [--force]    Stop a session, release its claim, move an In Progress
                           issue to Todo
-  reap [--host <local|rex-host|all>] [--dry-run] [--worktrees-only]
-       [--repo <abs>]...
+  reap [--host <local|rex-host|demeter|all>] [--dry-run]
+       [--worktrees-only] [--repo <abs>]...
                           Stop finished sessions, release their claims, remove
                           clean finished worktrees
   hand-back <ISSUE> [--claim <id>] [--report-to <KEY>] [--outcome <o>] < body
@@ -79,8 +80,9 @@ Flags:
 
 ${EXIT}`,
   launch: `Usage: eris loop launch <loop> <ISSUE|YAK-ID> --cwd <abs> --model <m>
-         [--host <local|rex-host>] [--runtime <name>]
-         [--multiplexer <auto|rex|legacy>] [--rex-session <label>]
+         [--host <local|rex-host|demeter>] [--budget-usd <n>]
+         [--runtime <name>] [--multiplexer <auto|rex|legacy>]
+         [--rex-session <label>]
          [--report-to <KEY>] [--caller <name>] [--caller-session <id>]
          [--context <text>] [--stack-on <PR>] [--force] [--unclaimed]
          [--output json]
@@ -111,19 +113,33 @@ machine keeps a pointer under ~/.eris/loop/pointers/. An unlisted label is
 loop-host-unknown; a host that cannot take a launch is loop-host-unusable. status, open, resume and
 stop then follow the pointer to the host with no --host of their own.
 
+--host demeter runs the loop as a Demeter cloud run on --cwd's github.com repo.
+It runs on OpenCode: --runtime defaults to opencode there, and any other runtime
+is refused before anything is claimed. --model is optional
+(<provider>/<model>[#variant]). This machine claims the issue, and 'stop' or
+'reap' releases the claim once the run is stopped or has ended. A run costs
+money, up to --budget-usd. When the answer to a start is lost, the claim is
+released and the launch fails; run the same launch again and it takes over the
+run that start made, if it made one, instead of paying for a second.
+
 Flags:
   --cwd          The target repo (absolute, not $HOME); its org's policy is used
-  --host         Where the loop runs: local (the default), or a Rex host's label
-  --model        Claude's model (an alias such as sonnet or opus, or a full name)
+  --host         Where the loop runs: local (the default), a Rex host's label, or
+                 demeter for a cloud run
+  --budget-usd   A cloud run's spend cap in dollars, at most 100 (default: the
+                 service's own). Refused without --host demeter
+  --model        Claude's model (an alias such as sonnet or opus, or a full name).
+                 On demeter: <provider>/<model>[#variant], and optional
   --runtime      The runtime the session runs on: claude (the default), or one
-                 this build supplies
+                 this build supplies. On demeter: opencode, the default there
   --multiplexer  Where the session runs: auto (default), rex, or legacy
   --rex-session  The Rex session label loop windows open in (default: eris-loops)
   --report-to    An issue key the hand-back is also posted on
   --caller       The launching session's name, for the loop to message
   --caller-session
                  The bus session the hand-back wakes. Set for you with --host;
-                 a local launch takes it from its own environment
+                 a local launch takes it from its own environment. Refused on
+                 demeter, where the hand-back arrives as comments on the issue
   --context      One line of context for the loop (at most 1024 characters)
   --stack-on     An open PR (123 or #123) in the --cwd repo the loop stacks on
   --force        Launch beside a live session; release the prior claim
@@ -193,7 +209,7 @@ claim again: this machine's claim is re-bound to it only when that claim is
 bound to this very session, else a fresh one is reserved (refused while another
 loop holds the issue, unless --unclaimed). --all resumes every failed loop
 session here whose issue is open. A loop launched on another host is resumed
-there. Prints 'resumed <ISSUE> → loop <slug> · <id>' per
+there; a cloud run cannot be resumed. Prints 'resumed <ISSUE> → loop <slug> · <id>' per
 session.
 
 Flags:
@@ -213,11 +229,12 @@ ledger), also: (the other sessions the ref names), rex: (the Rex session,
 window, block ids and block state when hosted in Rex), one in-flight: line per
 running tool call (stalled: past the 25-minute budget), and the session's newest
 message. A loop launched on another host is read there, and a host: line names
-it; with no ref it is listed as 'not asked'. A ref naming only a Workbench session prints its record, checkout and
+it; with no ref it is listed as 'not asked'. A cloud run also prints what it has
+spent, its error code and its pull request. A ref naming only a Workbench session prints its record, checkout and
 the claim held for its issue. Text only: --output json is refused.
 
 ${EXIT}`,
-  reap: `Usage: eris loop reap [--host <local|rex-host|all>] [--dry-run]
+  reap: `Usage: eris loop reap [--host <local|rex-host|demeter|all>] [--dry-run]
                       [--worktrees-only] [--repo <abs>]... [--output json]
 
 Stop finished loop sessions (done or blocked background jobs, and exited,
@@ -233,8 +250,13 @@ claim and its worktree, and a 'kept' line names it. 'eris loop stop' ends one.
 there that have ended. --host all reaps this machine and then every Rex host; a
 host that cannot be swept is a WARN, and the verb then exits 3.
 
+A cloud loop's claim is held here, so a reap of this machine also asks Demeter
+about each cloud loop launched from it, releases the claim of a run that has
+ended and forgets it. One it cannot ask about is kept, with a WARN. --host
+demeter does this alone, and exits 3 when a run could not be asked about.
+
 Flags:
-  --host         local (the default), a Rex host's label, or all
+  --host         local (the default), a Rex host's label, demeter, or all
   --dry-run      Print what would be done; change nothing
   --worktrees-only
                  Remove finished worktrees only: stop no session, release no
@@ -251,7 +273,8 @@ hosted in Rex). When this machine's claim on its issue is bound to this very
 session, release it (aborted) and move the issue to Todo only while it is In
 Progress (In Review, Blocked and the rest stand). A session holding no claim
 touches neither. A loop launched on another host is stopped there, by its own
-eris; a host that cannot be reached changes nothing. Prints 'stopped <ISSUE> → loop <slug> · <id>'.
+eris; a host that cannot be reached changes nothing. A cloud run is cancelled,
+and its claim released once Demeter says it is stopping. Prints 'stopped <ISSUE> → loop <slug> · <id>'.
 
 A tpm loop is refused (loop-tpm-open-prs, exit 3, nothing stopped) while an open
 issue of its project links a GitHub PR that is open, not a draft and not labelled

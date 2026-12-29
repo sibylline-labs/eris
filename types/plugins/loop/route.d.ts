@@ -1,12 +1,12 @@
 /**
  * route.ts — tending a loop that runs on another host (docs/LOOP.md#loops-on-another-host): which refs
  * name one, `status`, `open`, `resume` and `stop` run there by that host's own eris, and
- * `reap --host <label|all>`.
+ * `reap --host <label|all>`. A pointer to a cloud run goes to cloud-verbs.ts instead.
  *
  * Invariants:
  *  - a verb asks `remoteLoop` before it looks for a session here, so a ref for a loop on a host never
  *    reaches this machine's stop, resume or claim ledger;
- *  - the host's eris does the whole verb: nothing here writes tracker state or a claim;
+ *  - a Rex host's eris does the whole verb: nothing here writes tracker state or a claim;
  *  - the host is sent the session id the pointer holds, never the ref, so it cannot pick another session;
  *  - a verb runs in the checkout the loop was launched in, which picks the org it acts as;
  *  - a host that cannot be reached, or whose result is lost, changes no pointer. A pointer goes only when
@@ -43,7 +43,7 @@ export interface Reaped {
     /** The hosts that were not swept, each already warned about. */
     readonly missed: ReadonlyArray<string>;
 }
-/** `eris loop reap [--host <local|label|all>]`: this machine (the default), one host, or this machine and then every host. */
+/** `eris loop reap [--host <local|label|demeter|all>]`: this machine (the default), one host, the cloud loops alone, or this machine and then every host. */
 export declare function reapHosts(run: Run, raw: string | undefined, o: ReapInput): Promise<Reaped>;
 /** The failure for the hosts a `--host all` reap did not sweep, raised after the lines for those it did. */
 export declare const missedHosts: (missed: ReadonlyArray<string>) => never;

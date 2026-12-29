@@ -11,7 +11,7 @@
  */
 import * as Layer from "effect/Layer";
 import { type LoginBearer } from "../../src/cli/gateway";
-import { DemeterAdapter } from "./service";
+import { DemeterAdapter, type DemeterAdapterShape } from "./service";
 /**
  * The runs and connectors API.
  *
@@ -25,6 +25,14 @@ export interface GatewayDemeterOptions {
     readonly auth: LoginBearer;
     readonly fetch?: typeof globalThis.fetch | undefined;
 }
+/**
+ * The adapter's methods; the trigger and template routes are an org admin's.
+ *
+ * @pragma:calls
+ *   calls: srn:entrypoint:olympus-gateway/demeter-admin
+ *   gated_by: srn:contract:olympus/object/token
+ */
+export declare function gatewayShape(opts: GatewayDemeterOptions): DemeterAdapterShape;
 /**
  * The live adapter, the GitHub connection routes included.
  *
