@@ -241,10 +241,15 @@ export const MandateRequestCreate = Schema.Struct({
 });
 export type MandateRequestCreate = typeof MandateRequestCreate.Type;
 
-/** Where a signer opens a request: an https origin and a plain path, holding no query, escape or bearer prefix. */
+/** An optional `:port`, 0 to 65535. */
+const HTTPS_PORT_SOURCE = "(?::(?:[0-9]{1,4}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5]))?";
+
+/** Where a signer opens a request: an https origin and a plain path (port at most 65535, no `..` segment), holding no query, escape or bearer prefix. */
 export const MandateSignUrl = Schema.String.check(
   Schema.isPattern(
-    /^(?![\s\S]*(?:[mM][nN][dD]|[mM][cC][tT])_)https:\/\/[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?(?::[0-9]{1,5})?(?:\/[A-Za-z0-9._~\/-]*)?$/,
+    new RegExp(
+      `^(?![\\s\\S]*(?:[mM][nN][dD]|[mM][cC][tT])_)(?![\\s\\S]*/\\.\\.(?:/|$))https://[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?${HTTPS_PORT_SOURCE}(?:/[A-Za-z0-9._~/-]*)?$`,
+    ),
     { identifier: "MandateSignUrl", expected: "an https origin and a plain path holding no bearer" },
   ),
   Schema.isMaxLength(2048),
