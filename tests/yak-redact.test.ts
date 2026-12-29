@@ -1287,25 +1287,30 @@ const HANG_CEILING_MS = 20_000; // only a hang reaches this, on any runner
 const HANG_TEST_TIMEOUT_MS = 60_000; // bun's 5 s default would end a slow runner's test first
 const MIN_MS = 2; // a time this short is timer and GC noise, and a ratio over it says nothing
 
-/** The fastest of three runs: noise only ever adds time. */
-function redactBest(input: string): { ms: number; result: RedactionResult } {
-  let ms = Infinity;
-  let result!: RedactionResult;
-  for (let i = 0; i < 3; i++) {
-    const start = performance.now();
-    result = redact(input);
-    ms = Math.min(ms, performance.now() - start);
-  }
-  return { ms, result };
-}
+const MIN_ROUNDS = 3;
+const MAX_ROUNDS = 12;
 
-/** Redacts `make(1)` and `make(GROWTH)`, an input GROWTH times the size, and asserts the time grew by about GROWTH. */
+/**
+ * Redacts `make(1)` and `make(GROWTH)`, an input GROWTH times the size, and asserts the time grew by about
+ * GROWTH. Noise only ever adds time, so each size keeps its fastest run, and the two are timed in turn so a
+ * busy spell on the machine falls on both. A ratio still too high after MIN_ROUNDS is timed again, up to
+ * MAX_ROUNDS: more rounds bring a linear pass down to its own ratio, and a quadratic one stays at 16.
+ */
 function expectLinearGrowth(make: (scale: number) => string): { small: RedactionResult; large: RedactionResult } {
-  const small = redactBest(make(1));
-  const large = redactBest(make(GROWTH));
-  expect(large.ms).toBeLessThan(HANG_CEILING_MS);
-  expect(large.ms / Math.max(small.ms, MIN_MS)).toBeLessThan(MAX_RATIO);
-  return { small: small.result, large: large.result };
+  const inputs = [make(1), make(GROWTH)] as const;
+  const best = [Infinity, Infinity];
+  const results: RedactionResult[] = [];
+  const ratio = (): number => best[1]! / Math.max(best[0]!, MIN_MS);
+  for (let round = 0; round < MIN_ROUNDS || (round < MAX_ROUNDS && ratio() >= MAX_RATIO && best[1]! < HANG_CEILING_MS / MAX_ROUNDS); round++) {
+    for (const [i, input] of inputs.entries()) {
+      const start = performance.now();
+      results[i] = redact(input);
+      best[i] = Math.min(best[i]!, performance.now() - start);
+    }
+  }
+  expect(best[1]!).toBeLessThan(HANG_CEILING_MS);
+  expect(ratio()).toBeLessThan(MAX_RATIO);
+  return { small: results[0]!, large: results[1]! };
 }
 
 describe("redact() — pathological input does not hang", () => {
@@ -1332,7 +1337,9 @@ describe("redact() — pathological input does not hang", () => {
     // in this file), and only the hang ceiling holds. The size is the one the
     // old 2000 ms limit was set on.
     const pathological = `${BEGIN_RSA}\n`.repeat(2_000) + "x".repeat(20_000);
-    expect(redactBest(pathological).ms).toBeLessThan(HANG_CEILING_MS);
+    const start = performance.now();
+    redact(pathological);
+    expect(performance.now() - start).toBeLessThan(HANG_CEILING_MS);
   }, HANG_TEST_TIMEOUT_MS);
 
   it("200KB adversarial to ASSIGNMENT_RE's bounded-affix NAME group grows linearly", () => {
