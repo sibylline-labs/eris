@@ -16,7 +16,7 @@ name: release
 #     job refuses (rebuild it with `--ref <tag>`):
 #       gh workflow run release.yml --ref <branch> -f tag=v0.3.0-rc.1 -f prerelease=true
 #
-# Each target builds NATIVELY on its own runner: a bun compile targets its host.
+# Each target builds NATIVELY on its own runner: an ahead-of-time compile targets only its host.
 #
 # Secrets: none. The npm job holds no token: it publishes through npm trusted
 # publishing, exchanging the job's GitHub OIDC token (`id-token: write`) for a
