@@ -24,6 +24,7 @@ import { LOOP_DEFAULTS } from "../../plugins/index";
 import type { LoopDefaults } from "../../plugins/loop";
 import { loopHandler, type LoopDeps } from "../../plugins/loop/handlers";
 import { CliExit } from "../../src/cli/ts-verb";
+import { ERIS } from "./blackbox";
 import { bootstrapRepo } from "./bootstrap-repo";
 
 export const REPO = resolve(import.meta.dir, "..", "..");
@@ -78,6 +79,21 @@ export interface FakeRexConfig {
   runCommand: boolean;
   /** Extra env simulating variables inherited from the Rex server's own process when `runCommand` is true. */
   serverEnv?: Record<string, string>;
+  /** The Rex hosts `rex hosts list` names, by label; a call with `-S <label>` runs a session's command there. */
+  hosts?: Record<string, FakeRexHost>;
+}
+
+/** Another machine's Rex server, as the fake answers for it. */
+export interface FakeRexHost {
+  status: "reachable" | "down" | "not reachable from here";
+  detail?: string;
+  version: string;
+  /** The env a command on that machine starts with: its own HOME, PATH and fake state. */
+  env: Record<string, string>;
+  /** Paths that machine does not have: both share this disk, so an argument naming one is sent on as an absent path. */
+  hides?: string[];
+  /** What a command with an argument holding this printed is dropped, as a connection lost before the read does. */
+  loseOutputOf?: string;
 }
 
 export interface FakeRexBlock {
@@ -184,9 +200,18 @@ const nextUuid = (prefix) => {
 };
 
 const runBlockCommand = (block, sid) => {
-  if (!cfg.runCommand) return;
+  if (!cfg.runCommand && cfg.hosts?.[serverArg] === undefined) return;
   const cmd = block.options?.command;
   if (!Array.isArray(cmd) || cmd.length === 0) return;
+  const remote = cfg.hosts?.[serverArg];
+  if (remote !== undefined) {
+    const seen = cmd.map((a) => ((remote.hides ?? []).includes(a) ? a + ".absent" : a));
+    const ran = spawnSync(seen[0], seen.slice(1), { cwd: remote.env.HOME, env: remote.env, encoding: "utf8" });
+    block.commandExitCode = ran.status;
+    const lost = remote.loseOutputOf !== undefined && cmd.some((a) => a.includes(remote.loseOutputOf));
+    block.output = lost ? "" : ran.stdout;
+    return;
+  }
   const res = spawnSync(cmd[0], cmd.slice(1), {
     cwd: typeof block.options?.cwd === "string" ? block.options.cwd : process.cwd(),
     env: { PATH: process.env.PATH, HOME: process.env.HOME, REX_SESSION: sid, TERM: "xterm-256color", ...(cfg.serverEnv ?? {}) },
@@ -197,6 +222,36 @@ const runBlockCommand = (block, sid) => {
 
 if (args[0] === "version") {
   process.stdout.write(cfg.cliVersion + "\\n");
+  process.exit(0);
+}
+if (args[0] === "hosts" && args[1] === "list") {
+  const hosts = Object.keys(cfg.hosts ?? {}).map((label) => ({ host: { id: "host:" + label, label, endpoints: ["http://" + label + ":7297"] }, from: "home", held: false }));
+  process.stdout.write(JSON.stringify({ home: { label: "", endpoint: cfg.endpoint, this_machine: true, reached: true }, hosts, warnings: [] }) + "\\n");
+  process.exit(0);
+}
+if (args[0] === "hosts" && args[1] === "check") {
+  const h = cfg.hosts?.[args[2]];
+  if (h === undefined) {
+    process.stderr.write('Error: no host has that label: "' + args[2] + '"\\n');
+    process.exit(1);
+  }
+  process.stdout.write(JSON.stringify({ hosts: [{ label: args[2], id: "host:" + args[2], status: h.status, ...(h.detail !== undefined ? { detail: h.detail } : {}), attempts: [] }] }) + "\\n");
+  process.exit(0);
+}
+if (args[0] === "whoami" && cfg.hosts?.[serverArg] !== undefined) {
+  process.stdout.write(JSON.stringify({ endpoint: "http://" + serverArg + ":7297", rex_version: cfg.hosts[serverArg].version }) + "\\n");
+  process.exit(0);
+}
+if (args[0] === "wait") {
+  process.exit(state.blocks[args[1]]?.commandExitCode ?? 3);
+}
+if (args[0] === "capture") {
+  process.stdout.write((state.blocks[flagOf(args, "-b")]?.output ?? "") + "\\n");
+  process.exit(0);
+}
+if (args[0] === "kill") {
+  state.sessions = state.sessions.filter((x) => x.session_id !== args[1]);
+  save();
   process.exit(0);
 }
 if (args[0] === "whoami") {
@@ -389,6 +444,14 @@ function pathWithoutHostRex(dir: string, bin: string): string {
   return kept.join(":");
 }
 
+export interface OtherHost {
+  readonly home: string;
+  readonly env: Record<string, string>;
+  /** That machine's own Rex server. */
+  readonly rex: FakeRex;
+  set(patch: Partial<FakeRexHost>): void;
+}
+
 export interface LoopWorld {
   readonly home: string;
   readonly dir: string;
@@ -405,6 +468,11 @@ export interface LoopWorld {
   setBundle(b: GatesOrgBundle): Promise<void>;
   /** Install a stateful fake `rex` on PATH in this world. */
   installRex(opts?: Partial<FakeRexConfig>): FakeRex;
+  /**
+   * Another machine this one reaches as the Rex host `label`: its own HOME with its own login to the same
+   * gateway, its own fake Rex server, the real eris CLI on its PATH, and the fake `claude`.
+   */
+  installHost(rex: FakeRex, label: string): OtherHost;
   /** Every `claude` call's argv, in order. */
   calls(): string[][];
   /** Each `claude` call's working directory and the session markers and bearer its env carried. */
@@ -413,6 +481,54 @@ export interface LoopWorld {
   job(id: string): Record<string, unknown>;
   setJob(id: string, patch: Record<string, unknown>): void;
   close(): void;
+}
+
+/** Install the fake `rex` in `bin`, its config, state and call log in `dir`, and name them in `env`. */
+function fakeRex(dir: string, bin: string, env: Record<string, string | undefined>, opts: Partial<FakeRexConfig>): FakeRex {
+  const cfgPath = join(dir, "rex-config.json");
+  const statePath = join(dir, "rex-state.json");
+  const rexLog = join(dir, "rex-calls.jsonl");
+  const endpoint = opts.endpoint ?? `unix://${join(dir, "rex.sock")}`;
+  const cfg: FakeRexConfig = {
+    endpoint,
+    version: opts.version ?? "1.0.2-preview.2",
+    cliVersion: opts.cliVersion ?? "rex 1.0.2-preview.2",
+    whoamiRc: opts.whoamiRc ?? 0,
+    whoamiErr: opts.whoamiErr ?? "Error: no Rex server is running, and autostart is disabled",
+    doFail: opts.doFail ?? false,
+    blockCallFail: opts.blockCallFail ?? false,
+    runCommand: opts.runCommand ?? false,
+    ...(opts.serverEnv !== undefined ? { serverEnv: opts.serverEnv } : {}),
+  };
+  const initial: FakeRexState = { nextId: 0, sessions: [], blocks: {}, idempotency: {}, focused: [], selected: [] };
+  writeFileSync(cfgPath, JSON.stringify(cfg));
+  writeFileSync(statePath, JSON.stringify(initial));
+  writeFileSync(rexLog, "");
+  writeFileSync(join(bin, "rex"), FAKE_REX, { mode: 0o755 });
+  chmodSync(join(bin, "rex"), 0o755);
+  env.FAKE_REX_CONFIG = cfgPath;
+  env.FAKE_REX_STATE = statePath;
+  env.FAKE_REX_LOG = rexLog;
+  return {
+    endpoint,
+    calls: () =>
+      readFileSync(rexLog, "utf8")
+        .split("\n")
+        .filter((l) => l !== "")
+        .map((l) => JSON.parse(l) as FakeRexCall),
+    state: () => JSON.parse(readFileSync(statePath, "utf8")) as FakeRexState,
+    setConfig: (patch) => {
+      const cur = JSON.parse(readFileSync(cfgPath, "utf8")) as FakeRexConfig;
+      writeFileSync(cfgPath, JSON.stringify({ ...cur, ...patch }));
+    },
+    setBlock: (blockId, patch) => {
+      const cur = JSON.parse(readFileSync(statePath, "utf8")) as FakeRexState;
+      const b = cur.blocks[blockId];
+      if (b === undefined) throw new Error(`fake rex: unknown block ${blockId}`);
+      cur.blocks[blockId] = { ...b, ...patch };
+      writeFileSync(statePath, JSON.stringify(cur));
+    },
+  };
 }
 
 let server: ReturnType<typeof Bun.serve> | null = null;
@@ -452,51 +568,23 @@ export async function loopWorld(): Promise<LoopWorld> {
       world.bundle = b;
       world.liveSha = await computeGatesBundleSha(b, SETTINGS);
     },
-    installRex: (opts = {}) => {
-      const cfgPath = join(dir, "rex-config.json");
-      const statePath = join(dir, "rex-state.json");
-      const rexLog = join(dir, "rex-calls.jsonl");
-      const endpoint = opts.endpoint ?? `unix://${join(dir, "rex.sock")}`;
-      const cfg: FakeRexConfig = {
-        endpoint,
-        version: opts.version ?? "1.0.2-preview.2",
-        cliVersion: opts.cliVersion ?? "rex 1.0.2-preview.2",
-        whoamiRc: opts.whoamiRc ?? 0,
-        whoamiErr: opts.whoamiErr ?? "Error: no Rex server is running, and autostart is disabled",
-        doFail: opts.doFail ?? false,
-        blockCallFail: opts.blockCallFail ?? false,
-        runCommand: opts.runCommand ?? false,
-        ...(opts.serverEnv !== undefined ? { serverEnv: opts.serverEnv } : {}),
+    installRex: (opts = {}) => fakeRex(dir, bin, env, opts),
+    installHost: (rex, label) => {
+      const there = join(dir, `host-${label}`);
+      const theirBin = join(there, "bin");
+      const theirHome = join(there, "home");
+      for (const d of [theirBin, join(theirHome, ".eris")]) mkdirSync(d, { recursive: true, mode: 0o700 });
+      writeFileSync(join(theirHome, ".eris", "yaks.json"), readFileSync(join(home, ".eris", "yaks.json")), { mode: 0o600 });
+      writeFileSync(join(theirBin, "eris"), `#!/bin/sh\nexec '${ERIS}' "$@"\n`, { mode: 0o755 });
+      const theirEnv: Record<string, string> = { PATH: `${theirBin}:${env.PATH}`, HOME: theirHome, FAKE_CLAUDE_LOG: log, FAKE_CLAUDE_DIR: dir };
+      const theirs = fakeRex(there, theirBin, theirEnv, { endpoint: `unix://${join(there, "rex.sock")}` });
+      let host: FakeRexHost = { status: "reachable", version: "1.0.1", env: theirEnv };
+      const set = (patch: Partial<FakeRexHost>): void => {
+        host = { ...host, ...patch };
+        rex.setConfig({ hosts: { [label]: host } });
       };
-      const initial: FakeRexState = { nextId: 0, sessions: [], blocks: {}, idempotency: {}, focused: [], selected: [] };
-      writeFileSync(cfgPath, JSON.stringify(cfg));
-      writeFileSync(statePath, JSON.stringify(initial));
-      writeFileSync(rexLog, "");
-      writeFileSync(join(bin, "rex"), FAKE_REX, { mode: 0o755 });
-      chmodSync(join(bin, "rex"), 0o755);
-      env.FAKE_REX_CONFIG = cfgPath;
-      env.FAKE_REX_STATE = statePath;
-      env.FAKE_REX_LOG = rexLog;
-      return {
-        endpoint,
-        calls: () =>
-          readFileSync(rexLog, "utf8")
-            .split("\n")
-            .filter((l) => l !== "")
-            .map((l) => JSON.parse(l) as FakeRexCall),
-        state: () => JSON.parse(readFileSync(statePath, "utf8")) as FakeRexState,
-        setConfig: (patch) => {
-          const cur = JSON.parse(readFileSync(cfgPath, "utf8")) as FakeRexConfig;
-          writeFileSync(cfgPath, JSON.stringify({ ...cur, ...patch }));
-        },
-        setBlock: (blockId, patch) => {
-          const cur = JSON.parse(readFileSync(statePath, "utf8")) as FakeRexState;
-          const b = cur.blocks[blockId];
-          if (b === undefined) throw new Error(`fake rex: unknown block ${blockId}`);
-          cur.blocks[blockId] = { ...b, ...patch };
-          writeFileSync(statePath, JSON.stringify(cur));
-        },
-      };
+      set({});
+      return { home: theirHome, env: theirEnv, rex: theirs, set };
     },
     childEnvs: () =>
       readFileSync(`${log}.env`, "utf8")

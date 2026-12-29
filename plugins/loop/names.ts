@@ -13,6 +13,8 @@
 
 import { readFileSync, realpathSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve, sep } from "node:path";
+import * as Schema from "effect/Schema";
+import { BusSessionId } from "eris/bus-contract";
 import { shownWord } from "../../src/cli/plugin";
 import { usage } from "./failure";
 
@@ -79,6 +81,14 @@ export function normaliseCaller(raw: string | undefined): string | undefined {
   return caller === "" ? undefined : caller;
 }
 
+/** `--caller-session`: the bus session id the hand-back wakes. */
+export function normaliseCallerSession(raw: string | undefined): string | undefined {
+  if (raw === undefined) return undefined;
+  const id = raw.trim();
+  if (!Schema.is(BusSessionId)(id)) usage(`--caller-session ${JSON.stringify(shownWord(raw))} must be a bus session id`);
+  return id;
+}
+
 /** `--model` is required: without it the session would inherit whatever model the machine's settings name. */
 export function normaliseModel(raw: string | undefined): string {
   if (raw === undefined || raw.trim() === "") usage("--model is required (an alias such as sonnet or opus, or a full model name)");
@@ -117,7 +127,7 @@ export function checkCwd(raw: string, home: string): string {
 }
 
 /** The main checkout a repo dir belongs to: a worktree's `.git` file names `<main>/.git/worktrees/<n>`; anything else is its own. */
-function mainCheckout(repo: string): string {
+export function mainCheckout(repo: string): string {
   let git: string;
   try {
     if (!statSync(join(repo, ".git")).isFile()) return repo;

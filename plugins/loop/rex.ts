@@ -84,11 +84,11 @@ export type RexProbe =
   | { readonly ok: false; readonly absent: boolean; readonly why: string };
 
 const Whoami = Schema.Struct({ endpoint: Schema.optionalKey(Schema.String), rex_version: Schema.optionalKey(Schema.String) });
-const Created = Schema.Struct({
+export const Created = Schema.Struct({
   window_id: Schema.NullOr(Schema.String),
   block_ids: Schema.NullOr(Schema.Array(Schema.NullOr(Schema.String))),
 });
-const CreatedSession = Schema.Struct({
+export const CreatedSession = Schema.Struct({
   session_id: Schema.String,
   initial_windows: Schema.optionalKey(Schema.NullOr(Schema.Array(Created))),
 });
@@ -100,12 +100,12 @@ const Process = Schema.Struct({ last_exit: Schema.optionalKey(Schema.NullOr(Exit
 const ProgramRecord = Schema.Struct({ state: Schema.optionalKey(Schema.NullOr(Schema.String)) });
 const ProgramStatus = Schema.Struct({ records: Schema.optionalKey(Schema.NullOr(Schema.Array(ProgramRecord))) });
 
-const decodeOr = <S extends Schema.Top>(schema: S, raw: unknown): S["Type"] | null => {
+export const decodeOr = <S extends Schema.Top>(schema: S, raw: unknown): S["Type"] | null => {
   const d = decodeResult(schema, raw);
   return d._tag === "Success" ? d.success : null;
 };
 
-function parseJson(text: string): unknown {
+export function parseJson(text: string): unknown {
   try {
     return JSON.parse(text);
   } catch {
@@ -213,7 +213,8 @@ function rememberContainer(run: Run, server: string, label: string, sessionId: s
   }
 }
 
-function writeOwnerOnly(dir: string, path: string, text: string): void {
+/** Write `path` whole (temp file + rename) in `dir`, owner-only (dir 0700, file 0600). */
+export function writeOwnerOnly(dir: string, path: string, text: string): void {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   chmodSync(dir, 0o700);
   const tmp = join(dir, `.tmp-${randomBytes(6).toString("hex")}`);
@@ -296,7 +297,8 @@ export function rexBin(run: Run): string {
   return bin;
 }
 
-async function rexCall(run: Run, bin: string, server: string, args: readonly string[], what: string, input?: string): Promise<string> {
+/** `rex -S <server> <args>`'s stdout; a call that fails is `loop-launch-failed`. */
+export async function rexCall(run: Run, bin: string, server: string, args: readonly string[], what: string, input?: string): Promise<string> {
   const r = await runChild(run, [bin, "-S", server, "--autostart=false", ...args], {
     timeoutMs: REX_TIMEOUT_MS,
     ...(input !== undefined ? { input } : {}),

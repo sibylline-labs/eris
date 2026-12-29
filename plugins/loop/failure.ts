@@ -21,6 +21,8 @@ export type LoopSlug =
   | "loop-claim-ledger-unwritable"
   | "loop-secret-detected"
   | "loop-stack-on-unresolved"
+  | "loop-host-unknown"
+  | "loop-host-unusable"
   | "loop-tpm-open-prs";
 
 /** A slugged failure with the loop's wider exit range (the client's are 2 or 3). */

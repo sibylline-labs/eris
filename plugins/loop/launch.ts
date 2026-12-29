@@ -12,16 +12,20 @@
  * org's tree, pulled when the claim names a newer bundle → the body of the loop from the policy that governs the issue → the prompt (the build's lines after the `Hand-back:` line) → spawn (in Rex or
  * headless) → bind (persisting Rex coordinates when on Rex) → In Progress → the receipt.
  *
+ * `--host <rex-host>` stops after the operands and this machine's live check: that host's eris runs the
+ * order above, and this machine keeps a pointer (delegate.ts).
+ *
  * Invariants:
  *  - any failure after the reserve releases it (`aborted`, the reason as its body) before the verb stops;
  *  - an unclaimed launch writes no tracker state: the In Progress move follows the claim;
  *  - a runtime flag is accepted only with the runtime that declares it;
  *  - the ledger and the receipt name the runtime the session runs on;
  *  - a `--stack-on` PR that is not open in the `--cwd` repo is refused before the live check and the claim;
- *  - the receipt is `delegated <ISSUE>[ (yak <8>)] → loop <slug> · <session>[ · model <model>][ · stacked on #<n>]`.
+ *  - the receipt is `delegated <ISSUE>[ (yak <8>)] → loop <slug> · <session>[ · model <model>][ · stacked on #<n>][ · on <host>]`.
  */
 
 import { randomUUID } from "node:crypto";
+import { isAbsolute } from "node:path";
 import * as Effect from "effect/Effect";
 import type { GatesEndpoint } from "eris/gates-contract";
 import { missingBootstrap } from "../../src/cli/gateway";
@@ -29,8 +33,10 @@ import { readLoopBody } from "./body";
 import { bindClaim, heldClaim, releaseClaim, type Reserved, reserveClaim, type RexCoords, RUNTIME } from "./claims";
 import { claudeOnPath, liveSessions, spawnClaude, wakeSettings } from "./claude";
 import { childEnv, endpoint, type Run, runtimeEnv, treeOf } from "./deps";
+import { launchOnHost } from "./delegate";
 import { block, launchFailed, LoopFailure, stop, unwrap, usage } from "./failure";
-import { checkCwd, HAND_BACK_MAX, loopOf, normaliseCaller, normaliseContext, normaliseModel, normaliseReportTo, normaliseSlug, sessionName, sessionRoot } from "./names";
+import { normaliseHost } from "./host";
+import { checkCwd, HAND_BACK_MAX, ISSUE_RE, loopOf, normaliseCaller, normaliseCallerSession, normaliseContext, normaliseModel, normaliseReportTo, normaliseSlug, sessionName, sessionRoot } from "./names";
 import { type ComposePromptInput, composePrompt } from "./prompt";
 import {
   listRexRecords,
@@ -66,6 +72,10 @@ export interface LaunchInput {
   readonly runtime?: string | undefined;
   /** The runtime-declared launch flags, by name (`--pool`), as passed (absent: undefined). */
   readonly runtimeFlags?: LoopRuntimeFlags | undefined;
+  /** `--host`: `local` (the default) or the label of the Rex host the launch runs on. */
+  readonly host?: string | undefined;
+  /** `--caller-session`: the bus session the hand-back wakes, for a launch that does not run in the launcher's own env. */
+  readonly callerSession?: string | undefined;
   /** `--multiplexer`: `auto` (default), `rex`, or `legacy`. */
   readonly multiplexer?: string | undefined;
   /** `--rex-session`: the Rex session label loop windows open in (`eris-loops` by default). */
@@ -83,11 +93,13 @@ export interface Launched {
   readonly yak?: string;
   readonly stackOn?: StackOn;
   readonly rex?: RexCoords;
+  /** The Rex host the loop runs on, when it is not this machine; `rex.server` then names it too. */
+  readonly host?: string;
 }
 
-/** `delegated <ISSUE>[ (yak <8>)] → loop <slug> · <session>[ · model <model>][ · stacked on #<n>]`. */
+/** `delegated <ISSUE>[ (yak <8>)] → loop <slug> · <session>[ · model <model>][ · stacked on #<n>][ · on <host>]`. */
 export const launchReceipt = (r: Launched): string =>
-  `delegated ${r.issue}${r.yak !== undefined ? ` (yak ${r.yak.slice(0, 8)})` : ""} → loop ${r.slug} · ${r.session}${r.model !== "" ? ` · model ${r.model}` : ""}${r.stackOn !== undefined ? ` · stacked on #${r.stackOn.pr}` : ""}`;
+  `delegated ${r.issue}${r.yak !== undefined ? ` (yak ${r.yak.slice(0, 8)})` : ""} → loop ${r.slug} · ${r.session}${r.model !== "" ? ` · model ${r.model}` : ""}${r.stackOn !== undefined ? ` · stacked on #${r.stackOn.pr}` : ""}${r.host !== undefined ? ` · on ${r.host}` : ""}`;
 
 /** A reserve refused for any reason but another holder says the launch can run unclaimed. */
 function withUnclaimedFix(e: unknown): never {
@@ -137,22 +149,41 @@ async function liveRexSessions(run: Run, issue: string, slug?: string): Promise<
   return out;
 }
 
+/** Refuse while a session on this machine is at work on `issue`: any loop's, or for an unclaimed launch only `slug`'s. */
+async function refuseLive(run: Run, issue: string, slug: string, unclaimed: boolean, cwd: string): Promise<void> {
+  // An unclaimed follow-on loop only collides with its own slug; a claimed launch with any loop on the issue.
+  const only = unclaimed ? slug : undefined;
+  const live = [...liveSessions(run.home, run.legacyPrefixes, issue, only), ...(await liveRexSessions(run, issue, only))];
+  for (const [, r] of run.runtimes) live.push(...(await r.live(runtimeEnv(run, cwd), issue, only)));
+  if (live.length > 0) usage(`${issue} already has a live loop session: ${live.join("; ")}`, "Message it, stop it ('eris loop stop <id>'), or relaunch with --force.");
+}
+
 export async function launchLoop(run: Run, input: LaunchInput): Promise<Launched> {
   if (input.loop === undefined || input.issue === undefined) usage("launch requires <loop> <ISSUE|YAK-ID>");
   if (input.cwd === undefined) usage("launch requires --cwd <abs>: the target repo the session runs in");
   const slug = normaliseSlug(input.loop);
-  const cwd = checkCwd(input.cwd, run.home);
+  const hostLabel = normaliseHost(input.host);
+  // On another host, `--cwd` is resolved there (delegate.ts).
+  const cwd = hostLabel === null ? checkCwd(input.cwd, run.home) : input.cwd;
   // Where the session starts (repo.session_root); the org, policy, origin and env still read the repo, `cwd`.
-  const root = sessionRoot(cwd, run.home);
+  const root = hostLabel === null ? sessionRoot(cwd, run.home) : cwd;
   const context = normaliseContext(input.context);
   const reportTo = normaliseReportTo(input.reportTo);
   const caller = normaliseCaller(input.caller);
+  const callerSession = normaliseCallerSession(input.callerSession);
   const stackPr = normaliseStackOn(input.stackOn);
   const multiplexer = normaliseMultiplexer(input.multiplexer);
   const rexSession = normaliseRexSession(input.rexSession);
   const runtime = input.runtime ?? RUNTIME;
   const rt = runtimeNamed(run, input.runtime);
   const flags = flagsFor(run, runtime, rt, input.runtimeFlags ?? {});
+  const unclaimed = input.unclaimed || (run.defaults.claimless ?? []).includes(slug);
+  if (hostLabel !== null) {
+    if (!isAbsolute(cwd)) usage(`--cwd ${JSON.stringify(cwd)} must be an absolute path`);
+    const model = rt === null ? normaliseModel(input.model) : input.model;
+    if (!input.force && ISSUE_RE.test(input.issue.trim())) await refuseLive(run, input.issue.trim().toUpperCase(), slug, unclaimed, run.cwd);
+    return launchOnHost(run, { label: hostLabel, slug, issue: input.issue, cwd, runtime, model, flags, multiplexer, rexSession, reportTo, caller, callerSession, context, stackPr, force: input.force, unclaimed: input.unclaimed });
+  }
   const model = rt === null ? normaliseModel(input.model) : (await rt.prepare(runtimeEnv(run, cwd), { model: input.model, flags })).model;
   const claude = rt === null ? claudeOnPath(run) : null;
   let host: RexHost | null = null;
@@ -172,16 +203,9 @@ export async function launchLoop(run: Run, input: LaunchInput): Promise<Launched
   } else {
     host = await resolveMultiplexer(run, multiplexer);
   }
-  const unclaimed = input.unclaimed || (run.defaults.claimless ?? []).includes(slug);
   const { issue, yak } = await resolveTarget(run, input.issue, cwd);
   const stackOn = stackPr === undefined ? undefined : await resolveStackOn(run, stackPr, cwd);
-  if (!input.force) {
-    // An unclaimed follow-on loop only collides with its own slug; a claimed launch with any loop on the issue.
-    const only = unclaimed ? slug : undefined;
-    const live = [...liveSessions(run.home, run.legacyPrefixes, issue, only), ...(await liveRexSessions(run, issue, only))];
-    for (const [, r] of run.runtimes) live.push(...(await r.live(runtimeEnv(run, cwd), issue, only)));
-    if (live.length > 0) usage(`${issue} already has a live loop session: ${live.join("; ")}`, "Message it, stop it ('eris loop stop <id>'), or relaunch with --force.");
-  }
+  if (!input.force) await refuseLive(run, issue, slug, unclaimed, cwd);
   // A warning, never a refusal: the loop that adds the missing parts is launched here too.
   const missing = await Effect.runPromise(missingBootstrap(cwd));
   if (missing.length > 0) run.warn(`eris loop: ${cwd} lacks ${missing.join(", ")}; add them before feature loops run there (docs/LOOP.md#repo-bootstrap)`);
@@ -218,7 +242,11 @@ export async function launchLoop(run: Run, input: LaunchInput): Promise<Launched
       ...(root !== cwd ? { repo: cwd, root } : {}),
     };
     const prompt = composePrompt(header, run.defaults.promptLines?.({ ...header, cwd }) ?? []);
-    const env = run.defaults.launchEnv === undefined ? {} : unwrap(await run.defaults.launchEnv(run.ctx, { issue, slug, cwd, runtime }));
+    const env = {
+      ...(run.defaults.launchEnv === undefined ? {} : unwrap(await run.defaults.launchEnv(run.ctx, { issue, slug, cwd, runtime }))),
+      // Named outright, so it holds over whatever a build reads from this process's own env.
+      ...(callerSession !== undefined ? { ERIS_CALLER_SESSION: callerSession } : {}),
+    };
     const mergedEnv = { ...childEnv(run.env, run.scrub), ...env };
     const unset = rexUnsetNames(run.env, run.scrub, mergedEnv);
     const createdAt = new Date(run.now()).toISOString().replace(/\.\d{3}Z$/, "+00:00");

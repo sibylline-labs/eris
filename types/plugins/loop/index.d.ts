@@ -105,6 +105,11 @@ declare const ROWS: {
             readonly summary: string;
         }, {
             readonly valueName?: string | undefined;
+            readonly name: "--host";
+            readonly takesValue: true;
+            readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
             readonly name: "--model";
             readonly takesValue: true;
             readonly summary: string;
@@ -135,6 +140,11 @@ declare const ROWS: {
             readonly summary: string;
         }, {
             readonly valueName?: string | undefined;
+            readonly name: "--caller-session";
+            readonly takesValue: true;
+            readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
             readonly name: "--context";
             readonly takesValue: true;
             readonly summary: string;
@@ -152,7 +162,7 @@ declare const ROWS: {
             readonly takesValue: false;
             readonly summary: string;
         }];
-        readonly usage: "<loop> <ISSUE|YAK-ID> --cwd <abs> --model <m> [--runtime <name>] [--multiplexer <auto|rex|legacy>] [--rex-session <label>] [--report-to <KEY>] [--caller <name>] [--context <text>] [--stack-on <PR>] [--force] [--unclaimed]";
+        readonly usage: "<loop> <ISSUE|YAK-ID> --cwd <abs> --model <m> [--host <local|rex-host>] [--runtime <name>] [--multiplexer <auto|rex|legacy>] [--rex-session <label>] [--report-to <KEY>] [--caller <name>] [--caller-session <id>] [--context <text>] [--stack-on <PR>] [--force] [--unclaimed]";
     };
     readonly "loop open": {
         readonly summary: "Focus a Rex loop's block and select its window in the connected Rex app (or attach on demand)";
@@ -297,6 +307,11 @@ export declare function loopPlugin(defaults?: LoopDefaults): import("../../src/s
             readonly summary: string;
         }, {
             readonly valueName?: string | undefined;
+            readonly name: "--host";
+            readonly takesValue: true;
+            readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
             readonly name: "--model";
             readonly takesValue: true;
             readonly summary: string;
@@ -327,6 +342,11 @@ export declare function loopPlugin(defaults?: LoopDefaults): import("../../src/s
             readonly summary: string;
         }, {
             readonly valueName?: string | undefined;
+            readonly name: "--caller-session";
+            readonly takesValue: true;
+            readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
             readonly name: "--context";
             readonly takesValue: true;
             readonly summary: string;
@@ -344,7 +364,7 @@ export declare function loopPlugin(defaults?: LoopDefaults): import("../../src/s
             readonly takesValue: false;
             readonly summary: string;
         }];
-        readonly usage: "<loop> <ISSUE|YAK-ID> --cwd <abs> --model <m> [--runtime <name>] [--multiplexer <auto|rex|legacy>] [--rex-session <label>] [--report-to <KEY>] [--caller <name>] [--context <text>] [--stack-on <PR>] [--force] [--unclaimed]";
+        readonly usage: "<loop> <ISSUE|YAK-ID> --cwd <abs> --model <m> [--host <local|rex-host>] [--runtime <name>] [--multiplexer <auto|rex|legacy>] [--rex-session <label>] [--report-to <KEY>] [--caller <name>] [--caller-session <id>] [--context <text>] [--stack-on <PR>] [--force] [--unclaimed]";
     };
     readonly "loop open": {
         readonly summary: "Focus a Rex loop's block and select its window in the connected Rex app (or attach on demand)";
@@ -474,6 +494,11 @@ declare const _default: import("../../src/sdk").ErisPlugin<{
             readonly summary: string;
         }, {
             readonly valueName?: string | undefined;
+            readonly name: "--host";
+            readonly takesValue: true;
+            readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
             readonly name: "--model";
             readonly takesValue: true;
             readonly summary: string;
@@ -504,6 +529,11 @@ declare const _default: import("../../src/sdk").ErisPlugin<{
             readonly summary: string;
         }, {
             readonly valueName?: string | undefined;
+            readonly name: "--caller-session";
+            readonly takesValue: true;
+            readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
             readonly name: "--context";
             readonly takesValue: true;
             readonly summary: string;
@@ -521,7 +551,7 @@ declare const _default: import("../../src/sdk").ErisPlugin<{
             readonly takesValue: false;
             readonly summary: string;
         }];
-        readonly usage: "<loop> <ISSUE|YAK-ID> --cwd <abs> --model <m> [--runtime <name>] [--multiplexer <auto|rex|legacy>] [--rex-session <label>] [--report-to <KEY>] [--caller <name>] [--context <text>] [--stack-on <PR>] [--force] [--unclaimed]";
+        readonly usage: "<loop> <ISSUE|YAK-ID> --cwd <abs> --model <m> [--host <local|rex-host>] [--runtime <name>] [--multiplexer <auto|rex|legacy>] [--rex-session <label>] [--report-to <KEY>] [--caller <name>] [--caller-session <id>] [--context <text>] [--stack-on <PR>] [--force] [--unclaimed]";
     };
     readonly "loop open": {
         readonly summary: "Focus a Rex loop's block and select its window in the connected Rex app (or attach on demand)";

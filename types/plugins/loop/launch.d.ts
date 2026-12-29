@@ -12,13 +12,16 @@
  * org's tree, pulled when the claim names a newer bundle → the body of the loop from the policy that governs the issue → the prompt (the build's lines after the `Hand-back:` line) → spawn (in Rex or
  * headless) → bind (persisting Rex coordinates when on Rex) → In Progress → the receipt.
  *
+ * `--host <rex-host>` stops after the operands and this machine's live check: that host's eris runs the
+ * order above, and this machine keeps a pointer (delegate.ts).
+ *
  * Invariants:
  *  - any failure after the reserve releases it (`aborted`, the reason as its body) before the verb stops;
  *  - an unclaimed launch writes no tracker state: the In Progress move follows the claim;
  *  - a runtime flag is accepted only with the runtime that declares it;
  *  - the ledger and the receipt name the runtime the session runs on;
  *  - a `--stack-on` PR that is not open in the `--cwd` repo is refused before the live check and the claim;
- *  - the receipt is `delegated <ISSUE>[ (yak <8>)] → loop <slug> · <session>[ · model <model>][ · stacked on #<n>]`.
+ *  - the receipt is `delegated <ISSUE>[ (yak <8>)] → loop <slug> · <session>[ · model <model>][ · stacked on #<n>][ · on <host>]`.
  */
 import { type RexCoords } from "./claims";
 import { type Run } from "./deps";
@@ -40,6 +43,10 @@ export interface LaunchInput {
     readonly runtime?: string | undefined;
     /** The runtime-declared launch flags, by name (`--pool`), as passed (absent: undefined). */
     readonly runtimeFlags?: LoopRuntimeFlags | undefined;
+    /** `--host`: `local` (the default) or the label of the Rex host the launch runs on. */
+    readonly host?: string | undefined;
+    /** `--caller-session`: the bus session the hand-back wakes, for a launch that does not run in the launcher's own env. */
+    readonly callerSession?: string | undefined;
     /** `--multiplexer`: `auto` (default), `rex`, or `legacy`. */
     readonly multiplexer?: string | undefined;
     /** `--rex-session`: the Rex session label loop windows open in (`eris-loops` by default). */
@@ -56,7 +63,9 @@ export interface Launched {
     readonly yak?: string;
     readonly stackOn?: StackOn;
     readonly rex?: RexCoords;
+    /** The Rex host the loop runs on, when it is not this machine; `rex.server` then names it too. */
+    readonly host?: string;
 }
-/** `delegated <ISSUE>[ (yak <8>)] → loop <slug> · <session>[ · model <model>][ · stacked on #<n>]`. */
+/** `delegated <ISSUE>[ (yak <8>)] → loop <slug> · <session>[ · model <model>][ · stacked on #<n>][ · on <host>]`. */
 export declare const launchReceipt: (r: Launched) => string;
 export declare function launchLoop(run: Run, input: LaunchInput): Promise<Launched>;

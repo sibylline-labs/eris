@@ -16,10 +16,11 @@ org's Gates settings).
 Commands:
   list                    The loops the org's policy carries
   resolve <ISSUE|YAK-ID>  The issue key an operand names
-  launch <loop> <ISSUE|YAK-ID> --cwd <abs> --model <m> [--runtime <name>]
+  launch <loop> <ISSUE|YAK-ID> --cwd <abs> --model <m>
+         [--host <local|rex-host>] [--runtime <name>]
          [--multiplexer <auto|rex|legacy>] [--rex-session <label>]
-         [--report-to <KEY>] [--caller <name>] [--context <text>]
-         [--stack-on <PR>] [--force] [--unclaimed]
+         [--report-to <KEY>] [--caller <name>] [--caller-session <id>]
+         [--context <text>] [--stack-on <PR>] [--force] [--unclaimed]
                           Claim the issue and start the loop; prints
                           'delegated <ISSUE> → loop <slug> · <session> · model <m>'
   open <ref>              Focus a Rex loop's block and select its window in Rex
@@ -47,10 +48,10 @@ Config: 'eris login' (the claim, the policy pull, a yak lookup). See docs/LOOP.m
 
 const EXIT = `Exit status: 0 done; 1 the runtime or multiplexer failed to start, open or stop
 (loop-launch-failed); 2 an operand was refused before anything was claimed or
-spawned (loop-usage, loop-unknown, loop-session-not-found,
+spawned (loop-usage, loop-unknown, loop-host-unknown, loop-session-not-found,
 loop-session-ambiguous); 3 a precondition (not signed in, the issue claimed by
-another loop, the org's policy tree edited, a tpm loop with open PRs). See
-docs/LOOP.md.
+another loop, the org's policy tree edited, a host that cannot take a launch, a
+tpm loop with open PRs). See docs/LOOP.md.
 `;
 
 export const HELP = {
@@ -75,10 +76,12 @@ Flags:
   --output json  Print {"issue": "...", "yak"?: "..."}
 
 ${EXIT}`,
-  launch: `Usage: eris loop launch <loop> <ISSUE|YAK-ID> --cwd <abs> --model <m> [--runtime <name>]
+  launch: `Usage: eris loop launch <loop> <ISSUE|YAK-ID> --cwd <abs> --model <m>
+         [--host <local|rex-host>] [--runtime <name>]
          [--multiplexer <auto|rex|legacy>] [--rex-session <label>]
-         [--report-to <KEY>] [--caller <name>] [--context <text>]
-         [--stack-on <PR>] [--force] [--unclaimed] [--output json]
+         [--report-to <KEY>] [--caller <name>] [--caller-session <id>]
+         [--context <text>] [--stack-on <PR>] [--force] [--unclaimed]
+         [--output json]
 
 Claim the issue, pull the org's policy when the claim names a newer one, read
 the loop's body from it, and start the loop named eris-loop-<slug>-<issue> in
@@ -99,8 +102,15 @@ an open PR in --cwd's repo with gh before anything is claimed, and tells the
 loop to branch from its head, open its own PR against that head, and write
 "Stacked on #<n>" in the body.
 
+--host <label> runs all of this on another machine you reach as a Rex host
+('rex hosts list'): its eris claims the issue, holds the ledger entry and starts
+the session, on its own 'eris login'. --cwd is matched there by its origin. This
+machine keeps a pointer under ~/.eris/loop/pointers/. An unlisted label is
+loop-host-unknown; a host that cannot take a launch is loop-host-unusable.
+
 Flags:
   --cwd          The target repo (absolute, not $HOME); its org's policy is used
+  --host         Where the loop runs: local (the default), or a Rex host's label
   --model        Claude's model (an alias such as sonnet or opus, or a full name)
   --runtime      The runtime the session runs on: claude (the default), or one
                  this build supplies
@@ -108,13 +118,17 @@ Flags:
   --rex-session  The Rex session label loop windows open in (default: eris-loops)
   --report-to    An issue key the hand-back is also posted on
   --caller       The launching session's name, for the loop to message
+  --caller-session
+                 The bus session the hand-back wakes. Set for you with --host;
+                 a local launch takes it from its own environment
   --context      One line of context for the loop (at most 1024 characters)
   --stack-on     An open PR (123 or #123) in the --cwd repo the loop stacks on
   --force        Launch beside a live session; release the prior claim
   --unclaimed    Run with no claim and no status write
   --output json  Print {"issue", "slug", "session", "runtime", "model",
                  "claimId"?, "yak"?, "stackOn"?: {"pr", "head", "base", "url"},
-                 "rex"?: {"server", "session_id", "window_id", "block_id"}}
+                 "rex"?: {"server", "session_id", "window_id", "block_id"},
+                 "host"?}
 
 ${EXIT}`,
   open: `Usage: eris loop open <ref> [--output json]
