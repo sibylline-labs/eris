@@ -13,7 +13,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, setDefaultTimeou
 import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { gzipSync } from "node:zlib";
-import { type GateReviewReportEvidence, gatesEndpoint, readDoctrine, reviewReportDigest, RUNGS, sha256Hex, validateSurfacesYaml } from "eris/gates-contract";
+import { type GateReviewReportEvidence, gatesEndpoint, readDoctrine, reviewEndorseScope, reviewReportDigest, RUNGS, sha256Hex, validateSurfacesYaml } from "eris/gates-contract";
 import { owedBy, targetChanges } from "../plugins/gate/burden";
 import { GateFailure } from "../plugins/gate/failure";
 import { gateHandler, type GateDeps } from "../plugins/gate/gate";
@@ -1759,6 +1759,39 @@ ${extra}    one_way_unlock:
     expect(old.stderr).toContain("names no file at");
     // A block another surface's finding explains is passed over.
     expect((await r.judge([passed, at("./src/auth/login.ts"), r.second])).rc).toBe(0);
+  });
+
+  // admits: integration: whether a refutation holds is read from the issue's other receipts and their stamps.
+  it("takes an endorsed refutation on another surface's report as settled, by the rules of an ordinary review", async () => {
+    /** When the carry reads findings without the endorsements, a refutation a human settled still refuses the surface; when it takes any refutation, a reviewer clears their own finding: observed on the exit per endorsement. */
+    const r = rounds(fixAuth);
+    const refuted = (file: string) => {
+      const e = withFinding(r.on(r.c1, "auth"), file);
+      const report = { ...e.report, findings: e.report.findings.map((f) => ({ ...f, status: "refuted" as const, refuted_by: "op@example.com", agreed_by: ["pat@example.com"] })) };
+      return { ...e, report, sha256: reviewReportDigest(report, "") };
+    };
+    const ROOT = "01JZ8K3M4N5P6Q7R8S9T0V1W2X";
+    const stamped = (receipt: Record<string, unknown>, id = ROOT) => ({
+      ...receipt,
+      schema: "gate-receipt@v3",
+      mandate: { id, use_id: "01JZ8K3M4N5P6Q7R8S9T0V1W01", root_id: ROOT, scope: reviewEndorseScope("open-1", ISSUE)!, chain_digest: "A".repeat(43), attestation: "aa.bb.cc" },
+    });
+    const human = fileReceipt("review-note", ISSUE, { actor: "pat@example.com", authorized: "Pat asked: the finding is refuted" });
+    for (const file of ["src/billing/pay.ts", "/work/shop/src/billing/pay.ts"]) {
+      const passed = r.round(r.c1, [refuted(file), r.on(r.c1, "billing")]);
+      for (const settled of [[human, passed], [stamped(passed)]]) {
+        const out = await r.judge([...settled, r.second]);
+        expect([file, out.rc, out.stdout.includes("@carried\tadversarial-review\tbilling")]).toEqual([file, 0, true]);
+      }
+      for (const open of [passed, stamped(passed, "01JZ8K3M4N5P6Q7R8S9T0V1W2Y")]) {
+        const out = await r.judge([open, r.second]);
+        expect([file, out.rc]).toEqual([file, 3]);
+        expect(out.stderr).toContain("has an open finding on");
+      }
+    }
+    // An endorsement given after the block does not leave the block unexplained.
+    const blocked = r.round(r.c1, [refuted("src/auth/login.ts"), r.on(r.c1, "billing")], "BLOCKING");
+    expect((await r.judge([blocked, human, r.second])).rc).toBe(0);
   });
 
   // admits: integration: the pull request's diff moves with its merge-base, which only git history shows.

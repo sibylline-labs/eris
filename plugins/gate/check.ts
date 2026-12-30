@@ -80,6 +80,7 @@ import {
   invalidDoctrine,
   isAtOrAfterCutover,
   isGateMediaEvidence,
+  type KnownActors,
   isGateReviewReportEvidence,
   isHumanGrant,
   isValidTargetRepo,
@@ -435,6 +436,40 @@ export async function statusOf(c: Checking, latest: Latest | undefined, doctrine
   return gap === null ? judged : { status: "incomplete", why: gap };
 }
 
+/** The build's registered review skills, read once per check, or undefined when it names none. */
+async function registeredSkillsOf(c: Checking): Promise<ReadonlyArray<string> | undefined> {
+  const skills = c.input.reviews?.skills;
+  if (skills === undefined) return undefined;
+  const slot = c.skills ?? {};
+  slot.value ??= typeof skills === "function" ? await skills({ cwd: c.input.cwd, env: c.input.g.env }) : skills;
+  return slot.value;
+}
+
+/**
+ * Who may endorse a refutation on a report `latest` carries, and under which rules: the one context every
+ * reading of its findings takes, so a refutation never holds in one place and counts as open in another.
+ */
+export async function endorsementOf(c: Checking, latest: Latest): Promise<{ readonly known: KnownActors; readonly issue: string; readonly mandateActive: boolean }> {
+  const { issue, reviewSkills, proseCutoverAt } = c.input;
+  const registered = await registeredSkillsOf(c);
+  return {
+    issue,
+    mandateActive: c.input.mandateActive === true || isAtOrAfterCutover(latest.at, proseCutoverAt),
+    known: knownActors(issue, latest.receipt.gate, c.input.issueReceipts ?? [], undefined, {
+      reviewSkills: reviewSkills !== undefined && registered !== undefined ? reviewSkills.filter((s) => registered.includes(s)) : (reviewSkills ?? registered),
+      requiredEffort: c.input.requiredEffort,
+      expectedRepo: c.input.head?.repo,
+      humanGrantAllowed:
+        proseCutoverAt === undefined
+          ? undefined
+          : (rcpt: GateReceipt) => {
+              const at = c.input.receiptAt?.get(rcpt);
+              return at !== undefined && !isAtOrAfterCutover(at, proseCutoverAt);
+            },
+    }),
+  };
+}
+
 /** What judging a receipt's review reports found: why they do not pass, or the staleness a human accepted. */
 export type JudgedReports = { readonly failed: Judged } | { readonly accepted: readonly string[] };
 
@@ -446,14 +481,6 @@ export type JudgedReports = { readonly failed: Judged } | { readonly accepted: r
 export async function judgeReports(c: Checking, latest: Latest, reports: ReadonlyArray<GateReviewReportEvidence>): Promise<JudgedReports> {
   const r = latest.receipt;
   const accepted: string[] = [];
-  const reviewMandateEnforced = c.input.mandateActive === true || isAtOrAfterCutover(latest.at, c.input.proseCutoverAt);
-  const humanGrantAllowed =
-    c.input.proseCutoverAt === undefined
-      ? undefined
-      : (rcpt: GateReceipt) => {
-          const at = c.input.receiptAt?.get(rcpt);
-          return at !== undefined && !isAtOrAfterCutover(at, c.input.proseCutoverAt);
-        };
   for (const e of reports) {
     const reviews = c.input.reviews;
     if (reviews === undefined) {
@@ -464,17 +491,10 @@ export async function judgeReports(c: Checking, latest: Latest, reports: Readonl
       const listed = c.input.reviewSkills.length > 0 ? c.input.reviewSkills.join(", ") : "none";
       return { failed: { status: "blocking", why: `review skill ${skill} is not a registered review skill (review_skills at the merge-base: ${listed}); a human registers it` } };
     }
-    let registeredSkills: ReadonlyArray<string> | undefined;
-    if (reviews.skills !== undefined) {
-      const slot = c.skills ?? {};
-      if (slot.value === undefined) {
-        slot.value = typeof reviews.skills === "function" ? await reviews.skills({ cwd: c.input.cwd, env: c.input.g.env }) : reviews.skills;
-      }
-      registeredSkills = slot.value;
-      if (!registeredSkills.includes(skill)) {
-        const listed = registeredSkills.length > 0 ? registeredSkills.join(", ") : "none";
-        return { failed: { status: "blocking", why: `review skill ${skill} is not a registered review skill (registered: ${listed}); a human registers it` } };
-      }
+    const registeredSkills = await registeredSkillsOf(c);
+    if (registeredSkills !== undefined && !registeredSkills.includes(skill)) {
+      const listed = registeredSkills.length > 0 ? registeredSkills.join(", ") : "none";
+      return { failed: { status: "blocking", why: `review skill ${skill} is not a registered review skill (registered: ${listed}); a human registers it` } };
     }
     const unbound = reviewReceiptBindingFailure(e.report, r);
     if (unbound !== null) return { failed: { status: "blocking", why: unbound } };
@@ -506,10 +526,7 @@ export async function judgeReports(c: Checking, latest: Latest, reports: Readonl
     const tighterVocab = await tighterHeadVocabulary(c, e.report, fresh.main.vocabulary, headRev);
     const headSource: ReviewHeadSource = c.input.head?.headSource ?? (c.input.head?.headSha !== undefined ? "--head-sha" : "checkout HEAD");
     const diffSource: ReviewDiffSource = c.input.head?.diffSha256 !== undefined ? "--diff-sha256" : headSource;
-    const allowedSkills =
-      c.input.reviewSkills !== undefined && registeredSkills !== undefined
-        ? c.input.reviewSkills.filter((s) => registeredSkills!.includes(s))
-        : (c.input.reviewSkills ?? registeredSkills);
+    const endorsement = await endorsementOf(c, latest);
     const derived = deriveReviewPass(e.report, {
       requiredEffort: c.input.requiredEffort,
       expectedRepo: c.input.head?.repo,
@@ -518,14 +535,7 @@ export async function judgeReports(c: Checking, latest: Latest, reports: Readonl
       diffSha256,
       diffSource,
       vocabularyClasses: tighterVocab?.classes ?? fresh.classes,
-      issue: c.input.issue,
-      mandateActive: reviewMandateEnforced,
-      known: knownActors(c.input.issue, r.gate, c.input.issueReceipts ?? [], undefined, {
-        reviewSkills: allowedSkills,
-        requiredEffort: c.input.requiredEffort,
-        expectedRepo: c.input.head?.repo,
-        humanGrantAllowed,
-      }),
+      ...endorsement,
     });
     if (!derived.pass) return { failed: { status: derived.status, why: derived.why } };
     if (headSha === undefined || diffSha256 === undefined) {
@@ -558,7 +568,7 @@ export async function judgeReports(c: Checking, latest: Latest, reports: Readonl
         },
       };
     }
-    if (reviewMandateEnforced) {
+    if (endorsement.mandateActive) {
       return {
         failed: {
           status: "review-stale",

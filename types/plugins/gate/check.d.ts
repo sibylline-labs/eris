@@ -40,7 +40,7 @@
  * The store's reads lag its writes: `expect` names comment ids that must all be in the listing check
  * evaluates, re-read on `expectDelaysMs`, else `gate-receipt-unseen`.
  */
-import { type AskRow, type AssetDigest, type DoctrineRead, type GateArtifact, type GateArtifactCopy, type GateEvidence, type GateReceipt, type GateReviewEffort, type GateReviewReportEvidence, type GatesEndpoint, type ListedReceipt, type ReceiptListingRead, type ReviewHeadSource, type RetryOpts } from "../../packages/gates-contract/src/index";
+import { type AskRow, type AssetDigest, type DoctrineRead, type GateArtifact, type GateArtifactCopy, type GateEvidence, type GateReceipt, type GateReviewEffort, type GateReviewReportEvidence, type GatesEndpoint, type KnownActors, type ListedReceipt, type ReceiptListingRead, type ReviewHeadSource, type RetryOpts } from "../../packages/gates-contract/src/index";
 import { type BurdenRubric } from "./burden";
 import { type Git } from "./git";
 import type { GateDefaults, GateReviews, PulledTree } from "./index";
@@ -179,6 +179,15 @@ export declare function verifiedCopy(copy: GateArtifactCopy, sha256: string): Bu
 export declare function recordedBytes(ep: GatesEndpoint, g: Git, cwd: string, issue: string, artifact: GateArtifact, readRetry?: RetryOpts): Promise<Uint8Array | null>;
 /** The judged status, held to the gate's evidence shape (`shape.ts`) when it passes: a pass short of it reads `incomplete`. */
 export declare function statusOf(c: Checking, latest: Latest | undefined, doctrine: DoctrineRead | null): Promise<Judged>;
+/**
+ * Who may endorse a refutation on a report `latest` carries, and under which rules: the one context every
+ * reading of its findings takes, so a refutation never holds in one place and counts as open in another.
+ */
+export declare function endorsementOf(c: Checking, latest: Latest): Promise<{
+    readonly known: KnownActors;
+    readonly issue: string;
+    readonly mandateActive: boolean;
+}>;
 /** What judging a receipt's review reports found: why they do not pass, or the staleness a human accepted. */
 export type JudgedReports = {
     readonly failed: Judged;

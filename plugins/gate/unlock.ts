@@ -106,7 +106,7 @@ import {
   unlockReviewGates,
 } from "eris/gates-contract";
 import { targetChanges } from "./burden";
-import { badDigest, type CheckInput, type Checking, humanGrantGap, type Judged, judgeReports, type Latest, listingReceiptsWithAt, readListing, recordedBytes, statusOf } from "./check";
+import { badDigest, type CheckInput, type Checking, endorsementOf, humanGrantGap, type Judged, judgeReports, type Latest, listingReceiptsWithAt, readListing, recordedBytes, statusOf } from "./check";
 import { assertValidListing, precondition, stop, unwrap } from "./failure";
 import { baseGap, onDefaultBranch, originHost, readContained } from "./contained";
 import { effectiveClass, lowerImpactGrantGap } from "./floor";
@@ -682,7 +682,8 @@ const surfacePaths = (sides: ReadonlyArray<SurfacesFile | null>, surface: string
  * receipts, newest first. The newest one with a report on the surface decides, and a receipt newer than it is
  * passed over only when it is known to say nothing against the surface: its evidence verifies, each open
  * blocking or major finding it holds names a file of the commit it reviewed that the surface does not match,
- * and a `BLOCKING` one holds such a finding. Anything else refuses, so an older pass is never read past a
+ * and a `BLOCKING` one holds a finding on another surface. A refutation holds here by the endorsements an
+ * ordinary judgement takes (`endorsementOf`). Anything else refuses, so an older pass is never read past a
  * newer block that could be about the surface.
  *
  * The deciding receipt stands when its artifact verifies, every report it holds on the surface passes at the
@@ -726,7 +727,9 @@ async function carriedReview(
     const checking = on.judging(commit);
     const bad = await badDigest(checking, r.evidence);
     if (bad !== null) return { why: `${at}: ${bad}` };
-    const elsewhere = reports.filter((e) => !own.includes(e)).flatMap((e) => e.report.findings.filter((f) => countsOpen(f, e.report)));
+    const others = reports.filter((e) => !own.includes(e));
+    const { known, ...rules } = await endorsementOf(checking, from);
+    const elsewhere = others.flatMap((e) => e.report.findings.filter((f) => countsOpen(f, e.report, known, rules)));
     for (const f of elsewhere) {
       const file = posix.normalize(f.file);
       if (surfacePaths(sides, name, [file]).length > 0) return { why: `${at} has an open finding on ${file}` };
@@ -738,7 +741,9 @@ async function carriedReview(
       const judged = await judgeReports(checking, from, own);
       if ("failed" in judged) return { why: `${at} does not pass for ${name}: ${judged.failed.why ?? judged.failed.status}` };
     }
-    if (r.verdict === "BLOCKING" && elsewhere.length === 0) return { why: `${at} is BLOCKING with no finding elsewhere to explain it` };
+    // Read without endorsements: one given later does not undo why the reviewer blocked.
+    const explained = others.some((e) => e.report.findings.some((f) => countsOpen(f, e.report)));
+    if (r.verdict === "BLOCKING" && !explained) return { why: `${at} is BLOCKING with no finding elsewhere to explain it` };
     if (own.length === 0) continue;
 
     if (clean && r.verdict !== "PASS") return { why: `${at} is ${r.verdict}, not PASS` };

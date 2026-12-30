@@ -546,7 +546,8 @@ A re-review need not report on every surface again. When the latest receipt for 
 bound to the head and carries a report for some surface but none for `S`, `S` may rest on an earlier review.
 The newest earlier receipt with a report for `S` decides. A newer one without is passed over only when it is
 known to say nothing against `S`: its evidence verifies, each open `blocking`/`major` finding it holds names a
-file of the commit it reviewed that `S` does not match, and a `BLOCKING` one holds at least one such finding.
+file of the commit it reviewed that `S` does not match, and a `BLOCKING` one holds at least one blocking finding on another surface. A
+`refuted` finding with a valid endorsement ([Review reports](#review-reports)) is not open here either.
 A `BLOCKING` receipt with no report, or a finding whose `file` names no file there (an absolute path, a
 directory, a file the change deleted or moved), refuses, so an older pass is never read past a newer block that could be about `S`.
 
