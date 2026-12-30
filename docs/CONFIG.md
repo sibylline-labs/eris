@@ -37,6 +37,25 @@ dropped on the way is.
 `eris gates init` adds `repo.org` to an `eris.yaml`. It does not edit an `eris.config.ts`; it prints the
 line to add.
 
+## The repo's Socrates project
+
+```ts
+export default defineConfig({
+  socrates: { project: "Platform", surfaces: ["docs", "mcp"] },
+});
+```
+
+| Key | Holds |
+|---|---|
+| `socrates.project` | The enrolled project this repo belongs to: its Linear name or id |
+| `socrates.surfaces` | The kinds of surface the repo ships, at most 50: lowercase letters, digits and hyphens |
+| `socrates.policy` | The repo's [stricter scoring layer](SOCRATES.md#classify) |
+
+`eris socrates classify`, `submit` and `policy` refuse the file when the `socrates` block holds any
+other key or a value of the wrong shape
+([`socrates-repo-policy-invalid`](ERRORS.md#socrates-repo-policy-invalid)). The two keys only declare
+the binding: they enrol nothing and do not change what `eris socrates scope` prints.
+
 ## What does not belong here
 
 What the code owns, calls and exposes is architecture, and it sits in

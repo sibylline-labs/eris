@@ -85,7 +85,7 @@ export const SocratesResolveOutcome = Schema.Literals(["resolved", "queued"]);
 
 export const IsoDatetime = Schema.String.check(Schema.isPattern(/^\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/, { expected: "must be an ISO 8601 datetime with an offset" }));
 const Id = nonBlank(SOCRATES_ID_MAX_LENGTH);
-const ProjectHint = nonBlank(SOCRATES_PROJECT_MAX_LENGTH);
+export const ProjectHint = nonBlank(SOCRATES_PROJECT_MAX_LENGTH);
 const LinearScope = nonBlank(SOCRATES_KEY_MAX_LENGTH);
 const NonNegativeInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 
@@ -363,6 +363,65 @@ export const SocratesProjectTeamsResult = Schema.Struct({
 });
 export type SocratesProjectTeamsResult = typeof SocratesProjectTeamsResult.Type;
 export const SocratesProjectTeamsResponse = Schema.Union([SocratesProjectTeamsResult, SocratesProblem]);
+
+// --- project assets and the estate scope -------------------------------------
+
+/** Two routes the gateway serves beside the v1 contract, so neither is in `SOCRATES_ROUTES` nor the golden file. */
+export const SOCRATES_SCOPE_ROUTES = {
+  settings_assets: { method: "PUT", path: "/v1/socrates/settings/assets" },
+  scope: { method: "GET", path: "/v1/socrates/scope" },
+} as const;
+
+/** The most entries one asset list holds. */
+export const SOCRATES_ASSETS_MAX = 50;
+
+const isPublicUrl = (value: string): boolean => {
+  if (!/^https:\/\/[\x21-\x7e]+$/.test(value) || !URL.canParse(value)) return false;
+  const { username, password } = new URL(value);
+  return username === "" && password === "";
+};
+const assetList = <S extends Schema.Codec<string, string>>(item: S) => Schema.Array(item).check(Schema.isMaxLength(SOCRATES_ASSETS_MAX, { expected: `must hold at most ${SOCRATES_ASSETS_MAX} entries` }));
+
+const RepoSlug = upTo(140).check(Schema.isPattern(/^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/(?!\.{1,2}$)[\w.-]{1,100}$/, { expected: "must be a repo as owner/name, not a URL" }));
+const PackageName = upTo(214).check(Schema.isPattern(/^(?:@[a-z0-9][a-z0-9._~-]*\/)?[a-z0-9][a-z0-9._~-]*$/, { expected: "must be a published package name" }));
+const PublicUrl = upTo(500).check(Schema.makeFilter(isPublicUrl, { expected: "must be an https URL without credentials" }));
+const SurfaceKind = Schema.String.check(Schema.isPattern(/^[a-z0-9][a-z0-9-]{0,63}$/, { expected: "must be a surface kind: lowercase letters, digits and hyphens, such as docs or mcp" }));
+
+/** What an enrolled project owns outside Linear. */
+export const SocratesProjectAssets = Schema.Struct({
+  repos: assetList(RepoSlug),
+  packages: assetList(PackageName),
+  urls: assetList(PublicUrl),
+  surfaces: assetList(SurfaceKind),
+});
+export type SocratesProjectAssets = typeof SocratesProjectAssets.Type;
+
+/** A list left out keeps its stored value; one sent replaces it. `optionalKey`, not `optional`, so a refusal names the entry at fault. */
+export const SocratesSettingsAssetsRequest = Schema.Struct({
+  schema_version: Version,
+  project: ProjectHint,
+  repos: Schema.optionalKey(SocratesProjectAssets.fields.repos),
+  packages: Schema.optionalKey(SocratesProjectAssets.fields.packages),
+  urls: Schema.optionalKey(SocratesProjectAssets.fields.urls),
+  surfaces: Schema.optionalKey(SocratesProjectAssets.fields.surfaces),
+});
+
+/** All four lists as stored after the write. */
+export const SocratesSettingsAssetsReceipt = Schema.Struct({ project: Id, ...SocratesProjectAssets.fields, contract_version: Version });
+export type SocratesSettingsAssetsReceipt = typeof SocratesSettingsAssetsReceipt.Type;
+export const SocratesSettingsAssetsResponse = Schema.Union([SocratesSettingsAssetsReceipt, SocratesProblem]);
+
+/** Over the Canon docs in force; absent when none is chosen. */
+const CanonHash = Schema.optionalKey(Schema.String.check(Schema.isPattern(/^sha256:[0-9a-f]{64}$/, { expected: "must be a sha256 Canon hash" })));
+
+/** Every actively enrolled project. `team_id` is absent until the server has read the project from Linear. */
+export const SocratesScopeResult = Schema.Struct({
+  canon_hash: CanonHash,
+  projects: Schema.Array(Schema.Struct({ id: Id, name: ProjectHint, team_id: Schema.optionalKey(Id), ...SocratesProjectAssets.fields, canon_hash: CanonHash })),
+  contract_version: Version,
+});
+export type SocratesScopeResult = typeof SocratesScopeResult.Type;
+export const SocratesScopeResponse = Schema.Union([SocratesScopeResult, SocratesProblem]);
 
 const Rate = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)).check(Schema.isLessThanOrEqualTo(1));
 

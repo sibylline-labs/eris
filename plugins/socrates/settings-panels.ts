@@ -1,10 +1,10 @@
 /**
- * settings-panels.ts — `eris socrates settings policy|enrolment|projects|health|usage|detail|teams|canon`, the CLI side of
- * the dash's settings panels. Loaded with ./settings.ts, which routes the group.
+ * settings-panels.ts — `eris socrates settings policy|enrolment|projects|assets|health|usage|detail|teams|canon`,
+ * `eris socrates enrol` and `eris socrates scope`: the CLI side of the dash's settings panels. Loaded with ./settings.ts,
+ * which routes the group, or from ./submit.ts.
  *
- * Every read is the one `GET /v1/socrates/settings` read model, except `projects`, `detail` and `teams`,
- * which have a route each; the writes are the admin-only
- * `PUT .../settings/policy` and `PUT .../settings/canon`. The server owns the admin check, the
+ * Every read is the one `GET /v1/socrates/settings` read model, except `projects`, `detail`, `teams` and
+ * `scope` (which `assets` reads too), which have a route each; the writes are admin-only PUTs. The server owns the admin check, the
  * policy version and the hash; these verbs name the change and print the receipt.
  *
  * Invariants:
@@ -16,6 +16,7 @@
  *     policy. The hash a save would carry is the server's, so it is not shown.
  *   - Nothing leaves the machine before `eris/outbound-scan` has run over the write's body, or over the
  *     project id `teams` puts in its path.
+ *   - `assets` sends only the lists its flags name: the server keeps a list left out and replaces one sent.
  *   - Text a server sent is shown only after control characters are stripped; `--output json` prints
  *     the decoded reply.
  */
@@ -26,7 +27,7 @@ import { fail, postSocrates, printable, type SocratesDeps, type SocratesEndpoint
 import { decode } from "./decode";
 import plugin from "./index";
 import { SOCRATES_CONTRACT_VERSION, SOCRATES_TEAM_CANON_VERSION, type SocratesProblem } from "./socrates-contract.v1";
-import { SOCRATES_ROUTES, SOCRATES_READ_ROUTES, SocratesPolicy, SocratesProjectTeamsRequest, SocratesProjectTeamsResponse, SocratesSettingsCanonRequest, SocratesSettingsDetailResponse, SocratesSettingsEnrolmentRequest, SocratesSettingsEnrolmentResponse, SocratesSettingsPolicyRequest, SocratesSettingsProjectsResponse, SocratesSettingsResponse, type SocratesSettingsResult, SocratesSettingsWriteResponse } from "./socrates-contract.v1.verbs";
+import { SOCRATES_ROUTES, SOCRATES_READ_ROUTES, SOCRATES_SCOPE_ROUTES, SocratesPolicy, type SocratesProjectAssets, SocratesProjectTeamsRequest, SocratesProjectTeamsResponse, SocratesScopeResponse, type SocratesScopeResult, SocratesSettingsAssetsRequest, SocratesSettingsAssetsResponse, SocratesSettingsCanonRequest, SocratesSettingsDetailResponse, SocratesSettingsEnrolmentRequest, SocratesSettingsEnrolmentResponse, SocratesSettingsPolicyRequest, SocratesSettingsProjectsResponse, SocratesSettingsResponse, type SocratesSettingsResult, SocratesSettingsWriteResponse } from "./socrates-contract.v1.verbs";
 
 type Policy = typeof SocratesPolicy.Type;
 
@@ -95,6 +96,40 @@ Enrol a Linear project in Socrates (an org admin's), so its review Epics and liv
 Prints 'enrolled <project>: <id> (<source>)' or 'unenrolled <project>: <id>', where <id> is the
 Linear id the project resolved to. --output json prints the receipt {project, enrolled, source,
 contract_version}.
+
+Sign in first with 'eris login'.
+`;
+
+export const ASSETS_USAGE = `Usage: eris socrates settings assets <project> [--repo <owner/name>]... [--package <pkg>]...
+                                   [--url <https://...>]... [--surface <kind>]...
+
+Bind the repos, packages, URLs and surfaces an enrolled project owns (an org admin's), so
+'eris socrates scope' lists them. With no list flag, print what an active project has bound.
+
+  <project>            the enrolled project's name or Linear id
+  --repo <owner/name>  a GitHub repo, not a URL
+  --package <pkg>      a published package name, scoped or not
+  --url <https://...>  a live https URL, without credentials
+  --surface <kind>     a kind of surface, such as docs, dash or mcp
+
+Each flag repeats, up to 50 times. The values given replace that list whole; a list whose flag is
+not given keeps what it holds. The dash empties a list.
+
+--output json prints {project, repos, packages, urls, surfaces, contract_version}, where project is
+the Linear id.
+
+Sign in first with 'eris login'.
+`;
+
+export const SCOPE_USAGE = `Usage: eris socrates scope
+
+List every project actively enrolled in Socrates, with the repos, packages, URLs and surfaces bound
+to it. Graduated and unenrolled projects, and those closed in Linear, are left out. An org admin
+binds them with 'eris socrates settings assets'.
+
+--output json prints {canon_hash, projects: [{id, name, team_id, repos, packages, urls, surfaces,
+canon_hash}], contract_version}. A canon_hash is absent when no Canon doc is chosen, and a team_id
+until the server has read the project from Linear.
 
 Sign in first with 'eris login'.
 `;
@@ -280,6 +315,85 @@ export async function runEnrol(args: string[], ctx: VerbContext, deps: SocratesD
   const [project] = a.pos;
   if (project === undefined) fail(ctx, "socrates-flag-required", "missing <project>", "eris socrates enrol <project> [--remove]");
   return writeEnrolment(project, a.flags["--remove"] !== true, "eris socrates enrol <project> [--remove]", ctx, deps);
+}
+
+const ASSET_FLAGS = { repos: "--repo", packages: "--package", urls: "--url", surfaces: "--surface" } as const satisfies Record<keyof SocratesProjectAssets, string>;
+const ASSET_LISTS = Object.keys(ASSET_FLAGS) as (keyof SocratesProjectAssets)[];
+const ASSETS_FIX = "eris socrates settings assets <project> [--repo <owner/name>]... [--package <pkg>]... [--url <https://...>]... [--surface <kind>]...";
+
+const assetLines = (a: SocratesProjectAssets): string[] => ASSET_LISTS.map((k) => `  ${k}: ${a[k].length === 0 ? "none" : a[k].map(printable).join(", ")}`);
+
+async function readScope(ctx: VerbContext, deps: SocratesDeps): Promise<SocratesScopeResult> {
+  const { path } = SOCRATES_SCOPE_ROUTES.scope;
+  return postSocrates(ctx, deps, await socratesEndpoint(ctx, deps), {
+    method: "GET",
+    path,
+    query: {},
+    decoder: SocratesScopeResponse,
+    subject: "the scope read",
+    refusalFix: badWriteFix(path),
+    badResponseFix: badWriteFix(path),
+  });
+}
+
+/** `settings assets <project>`: the write, or with no list flag the read. */
+export async function runAssets(args: string[], ctx: VerbContext, deps: SocratesDeps): Promise<number> {
+  const a = readArgs(plugin.rows, "socrates settings assets", args, ctx, { help: ASSETS_USAGE });
+  if (a === null) return 0;
+  const [project] = a.pos;
+  if (project === undefined) fail(ctx, "socrates-flag-required", "missing <project>", ASSETS_FIX);
+  const lists = Object.fromEntries(ASSET_LISTS.flatMap((k) => (a.flags[ASSET_FLAGS[k]].length === 0 ? [] : [[k, a.flags[ASSET_FLAGS[k]]]])));
+  const show = (name: string, r: SocratesProjectAssets & { readonly project: string; readonly contract_version: string }): number => {
+    if (ctx.format === "json") return json(ctx, r);
+    ctx.stdout.write(`${[`${printable(name)} ${printable(r.project)}`, ...assetLines(r)].join("\n")}\n`);
+    return 0;
+  };
+
+  if (Object.keys(lists).length === 0) {
+    const scope = await readScope(ctx, deps);
+    const named = scope.projects.filter((p) => p.id === project || p.name.toLowerCase() === project.trim().toLowerCase());
+    const [only] = named;
+    if (only === undefined) fail(ctx, "socrates-flag-required", `no active project is named '${shownWord(project)}'`, "run 'eris socrates scope' for the active projects; a graduated project, or one closed in Linear, is not listed");
+    if (named.length > 1) fail(ctx, "socrates-flag-required", `more than one active project is named '${shownWord(project)}'`, `pass one project's id: ${named.map((p) => printable(p.id)).join(", ")}`);
+    const { repos, packages, urls, surfaces } = only;
+    return show(only.name, { project: only.id, repos, packages, urls, surfaces, contract_version: scope.contract_version });
+  }
+
+  const parsed = decode(SocratesSettingsAssetsRequest, { schema_version: SOCRATES_CONTRACT_VERSION, project, ...lists });
+  if (!parsed.ok) {
+    const why = parsed.issues.map((i) => {
+      const [list, at] = i.path;
+      const flag = ASSET_LISTS.find((k) => k === list);
+      return `${flag === undefined ? "<project>" : ASSET_FLAGS[flag]}${typeof at === "number" ? ` (number ${at + 1})` : ""} ${i.message}`;
+    });
+    fail(ctx, "socrates-flag-required", printable(why.join("; ")), ASSETS_FIX);
+  }
+  const leaked = scanStrings(parsed.value);
+  if (leaked.length > 0) fail(ctx, "socrates-secret-detected", `a secret was found in the arguments (${leaked.map((h) => h.rule).join(", ")}); nothing was sent`, "remove it from the value; this check cannot be overridden");
+  const { path } = SOCRATES_SCOPE_ROUTES.settings_assets;
+  const receipt = await postSocrates(ctx, deps, await socratesEndpoint(ctx, deps), {
+    path,
+    method: "PUT",
+    body: parsed.value,
+    decoder: SocratesSettingsAssetsResponse,
+    subject: "the assets change",
+    refusalFix: (status) => {
+      if (status === 403) return "ask an org admin to run this command";
+      if (status === 404) return `pass one of the enrolled projects the detail lists; if it lists none, the server does not serve ${path}: update it`;
+      return undefined;
+    },
+    badResponseFix: badWriteFix(path),
+  });
+  return show(project, receipt);
+}
+
+/** `scope`. */
+export async function runScope(args: string[], ctx: VerbContext, deps: SocratesDeps): Promise<number> {
+  if (readArgs(plugin.rows, "socrates scope", args, ctx, { help: SCOPE_USAGE }) === null) return 0;
+  const r = await readScope(ctx, deps);
+  if (ctx.format === "json") return json(ctx, r);
+  ctx.stdout.write(r.projects.length === 0 ? "no projects are actively enrolled\n" : `${r.projects.flatMap((p) => [`${printable(p.name)} ${printable(p.id)}`, ...assetLines(p)]).join("\n")}\n`);
+  return 0;
 }
 
 /** The Linear scopes row, in the dash Health panel's three states: unread, none missing, or what is missing and the fix. */

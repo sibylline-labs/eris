@@ -1,7 +1,7 @@
 /**
  * The socrates plugin's manifest: `eris socrates submit`, `classify`,
- * `resolve`, `discover`, `consult`, `export-review`, `status`, `policy` and `evidence` as registry rows plus
- * a handler thunk (docs/dev/PLUGINS.md).
+ * `resolve`, `discover`, `consult`, `export-review`, `status`, `policy`, `evidence`, `enrol`,
+ * `scope` and `settings` as registry rows plus a handler thunk (docs/dev/PLUGINS.md).
  *
  * No `product`: every install has the verbs, and the endpoint answers an
  * unentitled workspace with a subscribe link, which the verb prints.
@@ -172,7 +172,7 @@ declare const _default: import("../../src/sdk").ErisPlugin<{
         }];
     };
     readonly "socrates settings": {
-        readonly summary: "Read and change the org's Socrates settings (policy, enrolment, health, usage, Canon, team)";
+        readonly summary: "Read and change the org's Socrates settings (policy, enrolment, assets, health, usage, Canon, team)";
     };
     readonly "socrates settings team": {
         readonly summary: "Set or clear the Linear team a project's review Epics file on (an org admin's)";
@@ -248,6 +248,42 @@ declare const _default: import("../../src/sdk").ErisPlugin<{
     };
     readonly "socrates settings projects": {
         readonly summary: "List the Linear projects that can be enrolled, and which already are (an org admin's)";
+        readonly json: true;
+        readonly usage: "";
+    };
+    readonly "socrates settings assets": {
+        readonly summary: "Show the repos, packages, URLs and surfaces an enrolled project owns, or bind them (an org admin's)";
+        readonly json: true;
+        readonly pos: readonly ["project?"];
+        readonly usage: "<project> [--repo <owner/name>]... [--package <pkg>]... [--url <https://...>]... [--surface <kind>]...";
+        readonly flags: readonly [{
+            readonly name: "--repo";
+            readonly takesValue: true;
+            readonly repeatable: true;
+            readonly valueName: "owner/name";
+            readonly summary: "A GitHub repo; those given replace the list";
+        }, {
+            readonly name: "--package";
+            readonly takesValue: true;
+            readonly repeatable: true;
+            readonly valueName: "pkg";
+            readonly summary: "A published package; those given replace the list";
+        }, {
+            readonly name: "--url";
+            readonly takesValue: true;
+            readonly repeatable: true;
+            readonly valueName: "https://...";
+            readonly summary: "A live https URL; those given replace the list";
+        }, {
+            readonly name: "--surface";
+            readonly takesValue: true;
+            readonly repeatable: true;
+            readonly valueName: "kind";
+            readonly summary: "A surface kind, such as docs or mcp; those given replace the list";
+        }];
+    };
+    readonly "socrates scope": {
+        readonly summary: "List the actively enrolled projects with their repos, packages, URLs and surfaces";
         readonly json: true;
         readonly usage: "";
     };
