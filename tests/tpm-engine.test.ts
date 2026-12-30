@@ -146,6 +146,43 @@ describe("Socrates Epic checks", () => {
     expect(ids(fakeSnapshot({ projects: [fakeProject(fresh)], socrates: s }))).toEqual([]);
   });
 
+  // admits: algorithmic: filtering unenrolled projects against TpmProject.state for completed/canceled while keeping started/planned-with-work/paused enrolment checks and enrolled completed capture checks is runtime state-branch logic no type or lint rule holds.
+  it("excludes completed and canceled projects from socrates-not-enrolled while keeping active projects and enrolled completed capture checks", () => {
+    const recentDone = (key: string, project_id: string, project_name: string) =>
+      issue(key, { project_id, project_name, state: DONE, completed_at: "2026-12-13T00:00:00.000Z", updated_at: "2026-12-13T00:00:00.000Z" });
+    const completed = fakeProject({ ...fresh, id: "p-done", name: "Done project", state: "completed", completed_at: "2026-12-13T00:00:00.000Z" });
+    const canceled = fakeProject({ ...fresh, id: "p-cancel", name: "Canceled project", state: "canceled", canceled_at: "2026-12-13T00:00:00.000Z" });
+    const started = fakeProject({ ...fresh, id: "p-started", name: "Started project", state: "started" });
+    const plannedWithWork = fakeProject({ ...fresh, id: "p-planned", name: "Planned project", state: "planned", issues: { triage: 0, backlog: 0, unstarted: 0, started: 1, done: 0, canceled: 0 } });
+    const paused = fakeProject({ ...fresh, id: "p-paused", name: "Paused project", state: "paused" });
+
+    const notEnrolledIds = ids(
+      fakeSnapshot({
+        projects: [completed, canceled, started, plannedWithWork, paused],
+        socrates: soc({ enrolled_project_ids: [] }),
+        issues: [
+          recentDone("A-1", completed.id, completed.name),
+          recentDone("A-2", canceled.id, canceled.name),
+          recentDone("A-3", paused.id, paused.name),
+        ],
+      }),
+    ).filter((f) => f.startsWith("socrates-not-enrolled "));
+    expect(notEnrolledIds).toEqual([
+      "socrates-not-enrolled Paused project",
+      "socrates-not-enrolled Started project",
+      "socrates-not-enrolled Planned project",
+    ]);
+
+    const enrolledCompleted = ids(
+      fakeSnapshot({
+        projects: [completed],
+        socrates: soc({ enrolled_project_ids: [completed.id] }),
+        issues: [recentDone("A-4", completed.id, completed.name)],
+      }),
+    ).filter((f) => f.startsWith("socrates-"));
+    expect(enrolledCompleted).toEqual(["socrates-capture-missing A-4"]);
+  });
+
   // admits: algorithmic: a carry-over review Epic with 0 open children whose Done child awaits a Socrates clarification answer must emit operator-harmonize (socrates-harmonize-owed), never tpm-apply (socrates-epic-ready-to-resolve), across comment order, repeated questions, replies, quotes, re-asked questions, and canceled children; observed on the finding id, bucket and evidence.
   it("routes empty review Epics with unanswered carry-over Done children to operator-harmonize instead of ready-to-resolve", () => {
     const q = { created_at: "2026-12-13T10:00:00.000Z", body: "**Socrates** · carried over, not applied. One question before this entry can be applied:\n\nHow should this be worded?" };
