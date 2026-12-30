@@ -549,7 +549,8 @@ known to say nothing against `S`: its evidence verifies, each open `blocking`/`m
 file, at the commit it reviewed and at the head, that `S` does not match, and a `BLOCKING` one holds a finding in
 another surface's report that was open when it was recorded. A `refuted` finding with a valid endorsement
 ([Review reports](#review-reports)) is not open, unless an ordinary review would refuse its report for the reviewer,
-recorder, skill or repository. A `BLOCKING` receipt with no report, or a finding whose `file` names no such file (an
+recorder, skill or repository. The effort an endorser's own review needs is
+the one the bar of the report's surface asks for, not `S`'s. A `BLOCKING` receipt with no report, or a finding whose `file` names no such file (an
 absolute path, a directory, a file since deleted or moved), refuses, so an older pass is never read past a newer
 block that could be about `S`.
 

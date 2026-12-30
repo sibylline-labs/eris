@@ -702,8 +702,8 @@ async function carriedReview(
     readonly head: string;
     readonly registry: string;
     readonly sides: ReadonlyArray<SurfacesFile | null>;
-    /** Judges a receipt's reports as of `commit`, by the rules a report at the head is held to. */
-    readonly judging: (commit: string) => Checking;
+    /** Judges a receipt's reports on `source` as of `commit`, by the rules a report at the head is held to: the effort is the one that surface's own bar asks for. */
+    readonly judging: (commit: string, source: string) => Checking;
     /** Whether the bytes a receipt was recorded over still verify. */
     readonly verifies: (artifact: GateArtifact) => Promise<boolean>;
     /** Why a door the surface links is not known to be untouched since `commit`, or null. */
@@ -723,10 +723,10 @@ async function carriedReview(
     const a = r.artifact;
     if (a._tag !== "git" || a.commit === undefined) return { why: `${at} names no commit` };
     const commit = a.commit.toLowerCase();
-    const checking = on.judging(commit);
+    const checking = on.judging(commit, name);
     const bad = await badDigest(checking, r.evidence);
     if (bad !== null) return { why: `${at}: ${bad}` };
-    const elsewhere = await Promise.all(reports.filter((e) => !own.includes(e)).map((e) => openFindings(checking, from, e.report)));
+    const elsewhere = await Promise.all(reports.filter((e) => !own.includes(e)).map((e) => openFindings(on.judging(commit, e.report.surface), from, e.report)));
     for (const f of elsewhere.flatMap((o) => o.now)) {
       const file = posix.normalize(f.file);
       if (surfacePaths(sides, name, [file]).length > 0) return { why: `${at} has an open finding on ${file}` };
@@ -1277,6 +1277,16 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
     }
     return null;
   };
+  /** The bar `surface` sets for this action. */
+  const barOf = (surface: Pick<MatchedSurface, "name" | "one_way_unlock">) =>
+    unlockBar(surface, input.action, raise, input.action === "merge" ? unlockReviewGates({ ...reviewed, surfaces: [surface.name] }) : []);
+  /** The highest effort the bar of `surface` asks of `gate`, or undefined when it asks none; `otherwise` for a surface the merge-base registry does not hold. */
+  const effortOwed = (surface: string, gate: string, otherwise: GateReviewEffort | undefined): GateReviewEffort | undefined => {
+    if (baseRegistry === null || !Object.hasOwn(baseRegistry.surfaces, surface)) return otherwise;
+    const { one_way_unlock } = baseRegistry.surfaces[surface]!;
+    const asked = barOf({ name: surface, ...(one_way_unlock !== undefined ? { one_way_unlock } : {}) }).gates.map(splitGate).filter(([base]) => base === gate);
+    return GATE_REVIEW_EFFORTS[Math.max(...asked.map(([, qualifier]) => effortIndex(qualifier)))];
+  };
   /** Judge one bar gate owed to `surface` against its own name and vocabulary. */
   const judgeGate = async (name: string, surface: Pick<MatchedSurface, "name" | "class_taxonomy">, gate: string) => {
     const [gateName, qualifier] = splitGate(gate);
@@ -1295,7 +1305,12 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
           head,
           registry: input.registry,
           sides: [baseRegistry, headRegistry],
-          judging: (commit) => judgeOn(input.issue, { headSha: commit, headSource: "--head-sha", base: input.base, repo: expectedRepo }, requiredEffort),
+          judging: (commit, source) =>
+            judgeOn(
+              input.issue,
+              { headSha: commit, headSource: "--head-sha", base: input.base, repo: expectedRepo },
+              source === name ? requiredEffort : effortOwed(source, gateName, requiredEffort),
+            ),
           verifies: async (artifact) => (await recordedBytes(input.ep, g, input.cwd, input.issue, artifact, input.readRetry)) !== null,
           doorGap: (commit, baseMoved) => doorGapSince(name, commit, baseMoved),
         }),
@@ -1356,7 +1371,7 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
     const { ledgerListing, ledgerReceipts, locked } = await readLock(name, surface.ledger);
     if (locked) continue;
     if (twoWay) continue;
-    const bar = unlockBar(surface, input.action, raise, input.action === "merge" ? unlockReviewGates({ ...reviewed, surfaces: [name] }) : []);
+    const bar = barOf(surface);
     if (bar.unlisted) reasons.push(`${name}: one_way_unlock.${input.action} is not listed, so ${input.action} stays human-signed`);
     for (const gate of bar.gates) await judgeGate(name, surface, gate);
 
@@ -1438,7 +1453,7 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
         ]),
       ].sort();
       const surface = asBar(name);
-      const bar = unlockBar(surface, input.action, raise, unlockReviewGates({ ...reviewed, surfaces: [name] }));
+      const bar = barOf(surface);
       if (bar.unlisted) reasons.push(`${name}: reached through ${via.join(", ")}; one_way_unlock.${input.action} is not listed, so ${input.action} stays human-signed`);
       for (const gate of bar.gates) await judgeGate(name, surface, gate);
     }

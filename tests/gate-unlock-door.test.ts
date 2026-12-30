@@ -1649,7 +1649,7 @@ ${extra}    one_way_unlock:
       merge: [${bar}]
     ledger: ${name === "auth" ? LEDGER : LEDGER2}
 `;
-  const registry = (billingExtra = "", bar?: string) => `surfaces:\n${surfaceOf("auth", "", bar)}${surfaceOf("billing", billingExtra, bar)}${REVIEW_SKILLS}`;
+  const registry = (billingExtra = "", bar?: string, authBar = bar) => `surfaces:\n${surfaceOf("auth", "", authBar)}${surfaceOf("billing", billingExtra, bar)}${REVIEW_SKILLS}`;
 
   type Report = GateReviewReportEvidence;
   const withFinding = (e: Report, file: string): Report => {
@@ -1810,6 +1810,28 @@ ${extra}    one_way_unlock:
     const moved = rounds((d) => (fixAuth(d), renameSync(join(d, "src/other.ts"), join(d, "src/auth/other.ts"))));
     const was = await moved.judge([moved.round(moved.c1, [withFinding(moved.on(moved.c1, "auth"), "src/other.ts"), moved.on(moved.c1, "billing")], "BLOCKING"), moved.second]);
     expect(was.stderr).toContain(`names no file at ${moved.head.slice(0, 12)}`);
+  });
+
+  // admits: integration: which effort an endorser owes is read from another surface's bar at run time.
+  it("holds an endorser to the effort the report's own surface asks for, not the carried one's", async () => {
+    /** When the carried surface's effort decides, a stricter surface discards an endorsement the reviewed one accepts, and a laxer one takes an endorsement it refuses: observed on the exit both ways round. */
+    const judged = async (billing: string, auth: string, endorser: "medium" | "high") => {
+      const r = rounds(fixAuth, registry("", `adversarial-review:${billing}`, `adversarial-review:${auth}`));
+      const mark = (e: Report, over: Partial<Report["report"]>): Report => {
+        const finding = { ...withFinding(e, "src/billing/pay.ts").report.findings[0]!, status: "refuted" as const, refuted_by: "second@example.com" };
+        const report = { ...e.report, ...over, findings: [finding] };
+        return { ...e, report, sha256: reviewReportDigest(report, "") };
+      };
+      const auth1 = r.on(r.c1, "auth");
+      const second = mark(auth1, { effort: endorser, reviewer: { ...auth1.report.reviewer, actor: "second@example.com" } });
+      return r.judge([{ ...r.round(r.c1, [second]), actor: "second@example.com" }, r.round(r.c1, [mark(auth1, {}), r.on(r.c1, "billing")]), r.second]);
+    };
+    const accepted = await judged("high", "medium", "medium");
+    expect([accepted.rc, accepted.stdout.includes("@carried\tadversarial-review:high\tbilling")]).toEqual([0, true]);
+    const refused = await judged("medium", "high", "medium");
+    expect(refused.rc).toBe(3);
+    expect(refused.stderr).toContain("has an open finding on src/billing/pay.ts");
+    expect((await judged("medium", "high", "high")).rc).toBe(0);
   });
 
   // admits: integration: the pull request's diff moves with its merge-base, which only git history shows.
