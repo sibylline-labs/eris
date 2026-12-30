@@ -18,7 +18,6 @@
 import * as Schema from "effect/Schema";
 import { decodeResult, type DoctrineRead, type GatesCiSettings, type GatesOrgBundle, readDoctrine, renderBundle } from "eris/gates-contract";
 import { block, precondition } from "./failure";
-import type { Grandfathered } from "./index";
 
 const Sha = Schema.String.check(Schema.isPattern(/^[0-9a-f]{40}$/i, { expected: "a full 40-hex commit sha" }));
 
@@ -121,11 +120,6 @@ export function untrackedSurface(author: string, hits: readonly string[], doors:
     `the untracked PR by ${author} ${detail}`,
     "A surface change needs an issue: put its key in the PR title or branch so the ticketed legs (profile, monotone, unlock) run.",
   );
-}
-
-/** The row naming the earlier policy an issue in flight across a raise is judged on. */
-export function grandfatheredRow(g: Grandfathered): string {
-  return `@grandfathered\t${g.started_at}\t${g.posture} -> ${g.live_posture}`;
 }
 
 /** The hosted bundle's doctrine, read exactly as a pulled `doctrine.md` is. */

@@ -41,11 +41,10 @@ import { CliExit, groupArgs, readArgs, renderFailureBlock, type Row, type VerbCo
 import { detectRuntimeSession, resolveActor } from "./actor";
 import { FINAL_GATES, targetRoot } from "./artifact";
 import { owedWarning, readBurdenRubric } from "./burden";
-import { checkGates, listingReceiptsWithAt } from "./check";
+import { checkGates, grandfatheredRow, listingReceiptsWithAt } from "./check";
 import { assertValidListing, GateFailure, precondition, stop, unwrap, usage } from "./failure";
 import { type Git, liveGit, memoReads, originSlug } from "./git";
 import { ingressEvidence, isFloorGate, parseReplacesLines, refuseBelowFloor, replacesEvidence } from "./impact";
-import { grandfatheredRow } from "./ci";
 import { DEFAULT_GATE_SUBCOMMAND_ROWS, type GateDefaults, type GateRows, gateRows, type PulledTree, type ReceiptLink, type ResolvedGateActor } from "./index";
 import { readLadder } from "./ladder";
 import type { UnlockAction } from "./ledger";

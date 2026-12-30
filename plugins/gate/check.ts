@@ -113,7 +113,7 @@ import { effectiveClass } from "./floor";
 import { frontendTouch } from "./frontend";
 import { DEPLOYED, FIRST_CONTACT, PARITY, shapeGap } from "./shape";
 import { commitBoundToHead, type Git, isAncestor, ok, originSlug, repoRoot, revParse, run } from "./git";
-import type { GateDefaults, GateReviews, PulledTree } from "./index";
+import type { GateDefaults, GateReviews, Grandfathered, PulledTree } from "./index";
 import { activeReplaces, anyDeclaredIngress, judgeImpact, undeclaredReplaces } from "./impact";
 import { BLEED_REDUCING, type DoorLadder, DOOR_SIGNOFF, doorRungs, RUNG_MEANS } from "./ladder";
 import { knownActors, skipGate, validateTarget } from "./record";
@@ -990,6 +990,11 @@ function emitAsks(input: CheckInput, open: ReadonlyArray<AskRow>): void {
     const view = open.map((a) => ({ id: a.id, question: a.question, door: a.door, binds: a.binds }));
     input.out(JSON.stringify({ asks: { issue: input.issue, ...(pr !== undefined ? { pr } : {}), state: open.length === 0 ? "clear" : "open", open: view } }));
   }
+}
+
+/** The row naming the earlier policy an issue in flight across a raise is judged on. */
+export function grandfatheredRow(g: Grandfathered): string {
+  return `@grandfathered\t${g.started_at}\t${g.posture} -> ${g.live_posture}`;
 }
 
 /** Judge every named gate, print one row each and the derived rows, and stop with `gate-check-failed` unless all pass. */

@@ -16,7 +16,6 @@
  */
 import * as Schema from "effect/Schema";
 import { type DoctrineRead, type GatesCiSettings, type GatesOrgBundle } from "../../packages/gates-contract/src/index";
-import type { Grandfathered } from "./index";
 /** The `pull_request` event fields `gate ci` reads; every other key is allowed and ignored. */
 export declare const PullRequestEvent: Schema.Struct<{
     readonly pull_request: Schema.Struct<{
@@ -77,8 +76,6 @@ export interface UntrackedDoorHits {
     readonly changed?: readonly string[] | undefined;
 }
 export declare function untrackedSurface(author: string, hits: readonly string[], doors?: UntrackedDoorHits): never;
-/** The row naming the earlier policy an issue in flight across a raise is judged on. */
-export declare function grandfatheredRow(g: Grandfathered): string;
 /** The hosted bundle's doctrine, read exactly as a pulled `doctrine.md` is. */
 export declare function postureFromBundle(bundle: GatesOrgBundle): DoctrineRead;
 /** A request the GET-only fetch refused: its method and its URL without the query. */

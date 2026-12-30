@@ -43,7 +43,7 @@
 import { type AskRow, type AssetDigest, type DoctrineRead, type GateArtifact, type GateArtifactCopy, type GateReceipt, type GateReviewEffort, type GatesEndpoint, type ListedReceipt, type ReceiptListingRead, type ReviewHeadSource, type RetryOpts } from "../../packages/gates-contract/src/index";
 import { type BurdenRubric } from "./burden";
 import { type Git } from "./git";
-import type { GateDefaults, GateReviews, PulledTree } from "./index";
+import type { GateDefaults, GateReviews, Grandfathered, PulledTree } from "./index";
 import { type DoorLadder } from "./ladder";
 import { type SurfaceBar } from "./remediate";
 import type { Crossed } from "./surfaces";
@@ -211,6 +211,8 @@ export declare function askMatchesPrContext(a: AskRow, target: {
     readonly pr?: number | undefined;
     readonly repo?: string | undefined;
 }): boolean;
+/** The row naming the earlier policy an issue in flight across a raise is judged on. */
+export declare function grandfatheredRow(g: Grandfathered): string;
 /** Judge every named gate, print one row each and the derived rows, and stop with `gate-check-failed` unless all pass. */
 export declare function checkGates(input: CheckInput): Promise<void>;
 export {};
