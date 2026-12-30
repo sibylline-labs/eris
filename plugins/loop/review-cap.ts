@@ -30,8 +30,9 @@ export async function refuseReviewCap(run: Run, input: { readonly slug: string; 
   const listing = unwrap(await listReceipts(await endpoint(run, cwd), issue));
   const state = stateOf(issue, listing.receipts, { proseCutoverAt: listing.proseCutoverAt, requireMandate: listing.mandateActive === true });
   const unread = [...(state.invalidTimestamps ?? []), ...(state.invalidRounds ?? [])];
-  if (listing.invalid !== 0 || unread.length > 0) {
-    stop({
+  const rounds = state.reviews;
+  if (listing.invalid !== 0 || unread.length > 0 || rounds === undefined) {
+    return stop({
       slug: "gate-contract-mismatch",
       what: `${issue}: ${unread.length > 0 ? `receipt comment(s) ${unread.join(", ")} do` : "a comment carries a gate-receipt marker that does"} not decode; refusing to count its review rounds`,
       fix: `Inspect the malformed gate-receipt comment(s) on ${issue}, then re-run.`,
@@ -39,7 +40,6 @@ export async function refuseReviewCap(run: Run, input: { readonly slug: string; 
       exit: 3,
     });
   }
-  const rounds = state.reviews;
   // Every cap is at least 1, so an issue with no blocking review needs no doctrine read.
   if (rounds.blocking.length === 0) return;
   const tree = await treeOf(run.defaults, run, { cwd, issue });

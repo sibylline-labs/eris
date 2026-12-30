@@ -72,6 +72,8 @@ export interface RemediationState {
         readonly comment: string;
         readonly cleared?: string | undefined;
     } | undefined;
+    /** The review rounds since the last human clear; `stateOf` always sets it. */
+    readonly reviews?: ReviewCount | undefined;
     /** Whether any `remediate` receipt exists (a launch, hand-off or clear), or an unparseable timestamp was observed. */
     readonly any: boolean;
     /** Sanitized comment ids of records whose `createdAt` failed strict ISO-8601 parsing (fail closed in `remediateRow`). */
@@ -92,9 +94,7 @@ export interface RemediationStateOptions {
     readonly directRootOnly?: boolean | undefined;
 }
 /** Partitions an issue's receipt records (any order) into rounds, oldest first by UTC epoch ns (ties keep listing order); records with unparseable `createdAt` never fold and are flagged fail-closed. */
-export declare function stateOf(issue: string, records: ReadonlyArray<ListedReceipt>, opts?: RemediationStateOptions): RemediationState & {
-    readonly reviews: ReviewCount;
-};
+export declare function stateOf(issue: string, records: ReadonlyArray<ListedReceipt>, opts?: RemediationStateOptions): RemediationState;
 export declare function latestReport(state: RemediationState): DatedReport | undefined;
 /** A hand-off stands until a later human-granted `remediate` PASS clears it. */
 export declare function handOffStands(state: RemediationState): boolean;

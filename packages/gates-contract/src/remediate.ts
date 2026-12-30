@@ -80,6 +80,8 @@ export interface RemediationState {
   readonly rounds: readonly Round[];
   /** The active (or most recently cleared) `max_rounds` hand-off (a `remediate` BLOCKING), and the human-granted PASS that cleared it, if any. */
   readonly handOff?: { readonly comment: string; readonly cleared?: string | undefined } | undefined;
+  /** The review rounds since the last human clear; `stateOf` always sets it. */
+  readonly reviews?: ReviewCount | undefined;
   /** Whether any `remediate` receipt exists (a launch, hand-off or clear), or an unparseable timestamp was observed. */
   readonly any: boolean;
   /** Sanitized comment ids of records whose `createdAt` failed strict ISO-8601 parsing (fail closed in `remediateRow`). */
@@ -158,7 +160,7 @@ const REVIEW_CLEARS: ReadonlyMap<string, ReadonlyArray<string>> = new Map<string
 ]);
 
 /** Partitions an issue's receipt records (any order) into rounds, oldest first by UTC epoch ns (ties keep listing order); records with unparseable `createdAt` never fold and are flagged fail-closed. */
-export function stateOf(issue: string, records: ReadonlyArray<ListedReceipt>, opts?: RemediationStateOptions): RemediationState & { readonly reviews: ReviewCount } {
+export function stateOf(issue: string, records: ReadonlyArray<ListedReceipt>, opts?: RemediationStateOptions): RemediationState {
   const dated: Array<{ readonly row: ListedReceipt; readonly idx: number; readonly ns: bigint }> = [];
   const invalidTimestamps: string[] = [];
   for (const [idx, row] of records.entries()) {
