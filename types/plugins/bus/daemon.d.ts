@@ -75,9 +75,14 @@
  *    A frame for no binding is dropped. A local `channel_ack` marks the frame handled before the hub's is sent.
  *  - A bind inherits each identity field (agent, repo, issue, lane, caller) it omits from the live
  *    stored binding, so a hook's plain per-prompt bind keeps a registered `agent:`.
- *  - A binding's `last_active_at` is real activity (a bind, a local `channel_ack`), never a reconnect's
- *    re-attach. It rides the `session_attach` only on a hub connection whose `roster` carried the key
- *    (an older hub refuses the frame); the first such roster re-sends every live binding's attach.
+ *  - A binding's `last_active_at` is real activity (a bind, a local `channel_ack`, a Claude session's
+ *    `channel_pending`), never a reconnect's re-attach. It rides the `session_attach` only on a hub
+ *    connection whose `roster` carried the key (an older hub refuses the frame); the first such roster
+ *    re-sends only the attaches it shows an older time for.
+ *  - An open attaches the most recently active binding first, then the rest in batches of
+ *    `ATTACH_BATCH` once a roster arrives (or `ATTACH_FIRST_WAIT_MS` passes), one attach per binding.
+ *  - A `bad_frame` answering an attach stops the wave and holds every `session_attach`, across
+ *    reconnects, for a doubling backoff; the retry sends only what the roster does not list.
  *  - A paused or away session (session-sync.ts) is never attached on the hub, whatever path asks: `sendAttach` is the
  *    one sender of `session_attach`. Its channel frames wake nothing and its dead push PID drops nothing.
  *  - The hub's `channel_ack` settles every message up to its `c_seq`, so the one sent is the highest handled
@@ -91,10 +96,10 @@
  *  - The hub drops a closed socket's sessions only when no other socket of this machine is open, and a
  *    handover or a half-open socket overlaps two. So every dropped session is detached explicitly
  *    (`detachOnHub`), and again on each hub open until a roster no longer lists it.
- *  - A hook bind with nothing to wake it for (no PID, no channel pattern, no agent/repo/issue/lane/caller
- *    identity, no unhandled wake frame, no push connection) is a one-off `claude -p` session: it is pruned
- *    and detached the same way once idle `ONEOFF_IDLE_MS` (on the sweep, at daemon start and on hub open,
- *    so bindings an older build leaked go without a manual step). A prompt's bind refreshes the idle clock.
+ *  - A hook bind with nothing to wake it for (no PID, no channel pattern, no agent or lane, no unhandled
+ *    wake frame, no push connection) is a finished session: it is pruned and detached the same way once
+ *    idle `ONEOFF_IDLE_MS`, or `IDENTIFIED_IDLE_MS` when it names a repo, issue or caller (on the sweep,
+ *    at daemon start and on hub open, so bindings an older build leaked go without a manual step).
  */
 import * as Effect from "effect/Effect";
 import { ErisError } from "@sibylline-labs/hera/cli";
@@ -128,6 +133,18 @@ export declare const CHANNEL_CLOSE_RECHECK_MS = 1000;
 export declare const CHANNEL_SWEEP_INTERVAL_MS = 30000;
 /** How long a hook-bound Claude session with no subscription may sit idle before its binding is pruned: a one-off (`claude -p`) never binds again, an interactive one binds on every prompt. */
 export declare const ONEOFF_IDLE_MS: number;
+/** How long an idle hook binding that names a repo, issue or caller (a finished loop session) keeps its roster slot. */
+export declare const IDENTIFIED_IDLE_MS: number;
+/** The most attaches an open sends at once after its first, and the gap before the next batch. */
+export declare const ATTACH_BATCH = 16;
+export declare const ATTACH_BATCH_MS = 50;
+/** The longest an open waits for a roster after its first attach before it sends the rest. */
+export declare const ATTACH_FIRST_WAIT_MS = 1000;
+/** The first and longest hold on `session_attach` after the hub answers one `bad_frame`; it doubles between them. */
+export declare const ATTACH_BACKOFF_MS = 1000;
+export declare const ATTACH_BACKOFF_MAX_MS: number;
+/** How long after an attach a `bad_frame` is read as its answer. */
+export declare const ATTACH_ANSWER_MS = 5000;
 /** How long a handing-over daemon holds its hub socket for the new daemon's connect to replace it. */
 export declare const HANDOVER_DEADLINE_MS = 15000;
 export declare const LOCK_NAME = "bus.lock";
@@ -219,6 +236,10 @@ export interface StartBusOptions {
     readonly channelCloseRecheckMs?: number | undefined;
     /** How long a subscription-less hook binding may sit idle before it is pruned; `ONEOFF_IDLE_MS` when absent. */
     readonly oneOffIdleMs?: number | undefined;
+    /** The same for a binding that names a repo, issue or caller; `IDENTIFIED_IDLE_MS` when absent. */
+    readonly identifiedIdleMs?: number | undefined;
+    /** The first `bad_frame` attach hold; `ATTACH_BACKOFF_MS` when absent. */
+    readonly attachBackoffMs?: number | undefined;
     /** How often to sweep for dead-PID and expired channel bindings; `CHANNEL_SWEEP_INTERVAL_MS` when absent. */
     readonly channelSweepIntervalMs?: number | undefined;
     /** Retention of `bus.sqlite`; `EVENTS_KEEP`, `EVENTS_MAX_AGE_MS` and `PRUNE_EVERY` when absent. */
