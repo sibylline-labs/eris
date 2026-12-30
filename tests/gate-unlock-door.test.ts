@@ -232,7 +232,8 @@ async function unlock(
     headSha?: string;
     pr?: number;
     /** The open pull requests GitHub lists, `[number, head, commits, base = main]`; null: `gh` has no login. Default: the judged one alone. */
-    openPrs?: ReadonlyArray<readonly [number, string, ReadonlyArray<string>, string?]> | null;
+    /** `[number, head, commits, base?, [head ref, cross-repository, author type, author login]?]` */
+    openPrs?: ReadonlyArray<readonly [number, string, ReadonlyArray<string>, string?, (readonly [string, boolean, string, string])?]> | null;
     /** The host the listing must ask; null: gh's default. The fake refuses any other. */
     ghHost?: string | null;
     changeImpact?: (req: ChangeImpactRequest) => Promise<ChangeImpact | null>;
@@ -254,7 +255,7 @@ async function unlock(
         if (rows === null || !asked) {
           return Promise.resolve({ kind: "exit" as const, code: 4, stdout: Buffer.alloc(0), stderr: Buffer.from("To get started with GitHub CLI, please run:  gh auth login") });
         }
-        const tsv = rows.map(([n, h, c, b = "main"]) => `${n}\t${h}\t${b}\t${c.join(",")}\n`).join("");
+        const tsv = rows.map(([n, h, c, b = "main", from = ["feat", false, "User", "dev"]]) => `${n}\t${h}\t${b}\t${c.join(",")}\t${from.join("\t")}\n`).join("");
         return Promise.resolve({ kind: "ok" as const, code: 0, stdout: Buffer.from(tsv), stderr: Buffer.alloc(0) });
       }
       if (argv[0] === "gh") {
@@ -402,6 +403,27 @@ describe("checkUnlock merge: the diff carries another open pull request", () => 
     expect(await last({ issue, openPrs: [[20, child, [parent, child]], [31, "a".repeat(40), ["b".repeat(40)]]] })).toBe("@unlock\tnot-needed\tmerge");
     git(d, "checkout", "-q", "--detach", parent);
     expect(await last({ issue: [scoped("U1", parent)], pr: 9, openPrs: [[9, parent, [parent]], [20, child, [child], "feat"]] })).toBe("@unlock\tnot-needed\tmerge");
+  });
+
+  // admits: integration: a merge train's own open pull request held every pull request it was testing, so the train ejected them; an exemption keyed on less than all of branch, repository, Bot author and its login lets anyone hide a stacked change.
+  it("leaves out a merge train's own pull request, and no look-alike", async () => {
+    const { d, head } = shop();
+    const issue = [scoped("U1", head)];
+    const carried = async (from: readonly [string, boolean, string, string], pr?: number) => {
+      const r = await unlock(d, { issue, ...(pr !== undefined ? { pr } : {}), openPrs: [[20, head, [head]], [9, head, [head], "main", from]] });
+      return r.stdout.split("\n").filter((l) => l.startsWith("@contains")).map((l) => l.split("\t")[1]);
+    };
+    const train = ["train/shop/1", false, "Bot", "acme-merge-train"] as const;
+    expect(await carried(train, 20)).toEqual([]);
+    expect(await carried(train)).toEqual([]);
+    const two = await unlock(d, { issue, openPrs: [[8, head, [head], "main", train], [9, head, [head], "main", train]] });
+    expect(two.stdout).toContain("@contains\t#8\t");
+    const managed = await unlock(d, { issue, pr: 20, openPrs: [[20, head, [head], "main", ["feat", false, "User", "name_corp"]]] });
+    expect(managed.stderr).not.toContain("does not parse");
+    expect(await carried(["train/shop/1", false, "User", "acme-merge-train"], 20)).toEqual(["#9"]);
+    expect(await carried(["train/shop/1", true, "Bot", "acme-merge-train"], 20)).toEqual(["#9"]);
+    expect(await carried(["chore/bump", false, "Bot", "acme-merge-train"], 20)).toEqual(["#9"]);
+    expect(await carried(["train/shop/1", false, "Bot", "acme-coder"], 20)).toEqual(["#9"]);
   });
 
   // admits: boundary-io: a second open pull request at the same head lends its lenient issue to the first; without --pr nothing says which one is judged.

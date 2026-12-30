@@ -1,7 +1,7 @@
 /**
  * The socrates plugin's manifest: `eris socrates submit`, `classify`,
- * `resolve`, `discover`, `consult`, `export-review`, `status`, `policy` and `evidence` as registry rows plus
- * a handler thunk (docs/dev/PLUGINS.md).
+ * `resolve`, `discover`, `consult`, `export-review`, `status`, `policy`, `evidence`, `enrol`,
+ * `scope` and `settings` as registry rows plus a handler thunk (docs/dev/PLUGINS.md).
  *
  * No `product`: every install has the verbs, and the endpoint answers an
  * unentitled workspace with a subscribe link, which the verb prints.
@@ -60,7 +60,7 @@ export default definePlugin({
       usage: "<epic> [--amend <child>=<path>]...",
       flags: [{ name: "--amend", takesValue: true, repeatable: true, valueName: "child>=<path", summary: "Edit a Done child from a JSON file before it is written" }],
     },
-    "socrates settings": { summary: "Read and change the org's Socrates settings (policy, enrolment, health, usage, Canon, team)" },
+    "socrates settings": { summary: "Read and change the org's Socrates settings (policy, enrolment, assets, health, usage, Canon, team)" },
     "socrates settings team": {
       summary: "Set or clear the Linear team a project's review Epics file on (an org admin's)",
       json: true,
@@ -94,6 +94,19 @@ export default definePlugin({
       flags: [{ name: "--remove", takesValue: false, summary: "Unenrol the project instead" }],
     },
     "socrates settings projects": { summary: "List the Linear projects that can be enrolled, and which already are (an org admin's)", json: true, usage: "" },
+    "socrates settings assets": {
+      summary: "Show the repos, packages, URLs and surfaces an enrolled project owns, or bind them (an org admin's)",
+      json: true,
+      pos: ["project?"],
+      usage: "<project> [--repo <owner/name>]... [--package <pkg>]... [--url <https://...>]... [--surface <kind>]...",
+      flags: [
+        { name: "--repo", takesValue: true, repeatable: true, valueName: "owner/name", summary: "A GitHub repo; those given replace the list" },
+        { name: "--package", takesValue: true, repeatable: true, valueName: "pkg", summary: "A published package; those given replace the list" },
+        { name: "--url", takesValue: true, repeatable: true, valueName: "https://...", summary: "A live https URL; those given replace the list" },
+        { name: "--surface", takesValue: true, repeatable: true, valueName: "kind", summary: "A surface kind, such as docs or mcp; those given replace the list" },
+      ],
+    },
+    "socrates scope": { summary: "List the actively enrolled projects with their repos, packages, URLs and surfaces", json: true, usage: "" },
     "socrates enrol": {
       summary: "Enrol a Linear project in Socrates (an org admin's), or unenrol it with --remove",
       json: true,
@@ -164,11 +177,12 @@ export default definePlugin({
     "socrates export-review": {
       summary: "Compile Canon and the project's decisions into review criteria",
       json: true,
-      usage: "[--project <name>] [--out <path> [--check]]",
+      usage: "[--project <name>] [--out <path> [--check]] [--public]",
       flags: [
         { name: "--project", takesValue: true, valueName: "name", summary: "The enrolled project; required when the org enrols several" },
         { name: "--out", takesValue: true, file: true, valueName: "path", summary: "Write the block into this file, such as REVIEW.md" },
         { name: "--check", takesValue: false, summary: "Write nothing; exit 1 when --out's block differs from the compiled one" },
+        { name: "--public", takesValue: false, summary: "Export project decisions only (excluding org-wide Canon), omit hashes and scrub private references for public repos" },
       ],
     },
     "socrates status": {
@@ -219,6 +233,9 @@ export default definePlugin({
   eris socrates settings projects          {projects: [{id, name, url, enrolled, source, readable}],
                                             contract_version}
   eris socrates enrol                      the same receipt: {project, enrolled, source, contract_version}
+  eris socrates settings assets            {project, repos, packages, urls, surfaces, contract_version}
+  eris socrates scope                      {canon_hash?, projects: [{id, name, team_id?, repos, packages,
+                                            urls, surfaces, canon_hash?}], contract_version}
   eris socrates settings health            {health: {install, webhook, reconcile, stuck}, contract_version}
   eris socrates settings usage             {usage: {window_days, entries, accept_rate, reject_rate,
                                             classifications}, contract_version}

@@ -91,11 +91,14 @@ describe("the package's exports", () => {
       "BUILD_ID",
       "CliExit",
       "DEFAULT_YAKS_URL",
+      "ERIS_CONFIG_TS",
+      "ERIS_YAML",
       "GATE_SUBCOMMAND_ROWS",
       "GateFailure",
       "GlobalFlagError",
       "HANDLERS",
       "LoopFailure",
+      "MANIFEST_FILES",
       "NO_ENTITLEMENTS",
       "PLUGINS",
       "PluginCompositionError",
@@ -103,6 +106,7 @@ describe("the package's exports", () => {
       "RELEASE_UPDATE",
       "RESOLVER_OWN_HEADING_SLUGS",
       "SKILL_KINDS",
+      "TWO_MANIFESTS",
       "VERSION",
       "YAK_CLUSTERS",
       "YAK_FILING",
@@ -117,6 +121,7 @@ describe("the package's exports", () => {
       "build",
       "childEnv",
       "composeCli",
+      "configValue",
       "definePlugin",
       "doctrineHandler",
       "doctrinePlugin",
@@ -147,15 +152,18 @@ describe("the package's exports", () => {
       "loopPlugin",
       "main",
       "mandateClient",
+      "manifestSyntax",
       "nearestErisYaml",
       "nodeRunner",
       "ok",
       "onPath",
       "parityHandler",
       "parseGlobal",
+      "parseManifestText",
       "pulledTree",
       "readArgs",
       "readEnv",
+      "readErisConfig",
       "readGateLadder",
       "readSkillKind",
       "readVerbArgs",
@@ -287,11 +295,11 @@ describe("the package's exports", () => {
       const j = JSON.parse(readFileSync(join(REPO, m), "utf8")) as Record<string, Record<string, string> | undefined>;
       return ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies"].flatMap((k) => Object.entries(j[k] ?? {}).map(([name, spec]) => ({ at: m, name, spec })));
     });
-    // Scoped packages anyone can install from npm, by exact name: a third one is a decision, not a scope match.
-    const PUBLIC_SCOPED = new Set(["@modelcontextprotocol/sdk", "@sibylline-labs/hera"]);
+    // Scoped packages anyone can install from npm, by exact name: another one is a decision, not a scope match.
+    const PUBLIC_SCOPED = new Set(["@modelcontextprotocol/sdk", "@sibylline-labs/hera", "@sibylline-labs/pragma"]);
     // Positive control: the walk reads the contract package's own dependencies.
-    expect(deps).toContainEqual({ at: "packages/gates-contract/package.json", name: "effect", spec: "4.0.6" });
-    const offRegistry = deps.filter((d) => (d.name.startsWith("@") && !d.name.startsWith("@types/") && !PUBLIC_SCOPED.has(d.name)) || !/^[\^~]?\d+\.\d+\.\d+$/.test(d.spec));
+    expect(deps).toContainEqual({ at: "packages/gates-contract/package.json", name: "effect", spec: "4.2.1" });
+    const offRegistry = deps.filter((d) => (d.name.startsWith("@") && !d.name.startsWith("@types/") && !PUBLIC_SCOPED.has(d.name)) || !/^[\^~]?\d+\.\d+\.\d+(?:-(?:alpha|beta|rc)\d*)?$/.test(d.spec));
     expect(offRegistry).toEqual([]);
   });
 });
@@ -541,6 +549,13 @@ describe.skipIf(checkoutOnly("builds its own binary from this checkout's source"
     // PAIRED: from the checkout, the same verbs report this repository and load the module (the asset read from source is the source run's, above).
     expect(await run(["demo", "release"])).toEqual({ rc: 0, stdout: "sibylline-labs/eris\n", stderr: "" });
     expect(await run(["demo", "heavy"])).toEqual({ rc: 0, stdout: "heavy module loaded\n", stderr: "" });
+  });
+
+  it("loads a module from the caller's disk", async () => {
+    /** When build() drops `codeFromDisk`, a binary compiled ahead of time refuses every file its bundle does not hold, so a verb that evaluates a repository's config works from source and fails once installed: observed at the compiled fixture's output. */
+    const file = join(sb.dir, "on-disk.ts");
+    writeFileSync(file, 'const from: string = "disk";\nexport default `loaded from ${from}`;\n');
+    expect(await sb.run(["demo", "load", file], { program: outfile })).toMatchObject({ status: 0, stdout: "loaded from disk\n", stderr: "" });
   });
 
   it("reports the identity it was built with, not the one its entry hands runProgram", async () => {

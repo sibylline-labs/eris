@@ -1384,7 +1384,7 @@ describe("eris gate remediate", () => {
               const r = Bun.spawnSync([...argv], { cwd: opts?.cwd, env: opts?.env });
               return r.exitCode === 0
                 ? { kind: "ok" as const, code: 0 as const, stdout: Buffer.from(r.stdout), stderr: Buffer.from(r.stderr) }
-                : { kind: "exit" as const, code: r.exitCode, stdout: Buffer.from(r.stdout), stderr: Buffer.from(r.stderr) };
+                : { kind: "exit" as const, code: r.exitCode ?? -1, stdout: Buffer.from(r.stdout), stderr: Buffer.from(r.stderr) };
             },
           },
           env: process.env,

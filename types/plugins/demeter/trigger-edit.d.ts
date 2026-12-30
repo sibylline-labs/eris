@@ -27,10 +27,10 @@ export declare const UpdateTriggerArgs: Schema.Struct<{
     readonly dryRun: Schema.Boolean;
 }>;
 export declare const updateTrigger: (api: DemeterAdapterShape, a: {
-    readonly clear: readonly ("labels" | "subjects" | "labels-none" | "actions")[];
-    readonly labels: readonly string[];
     readonly id: string;
+    readonly labels: readonly string[];
     readonly subjects: readonly string[];
+    readonly clear: readonly ("labels" | "subjects" | "labels-none" | "actions")[];
     readonly dryRun: boolean;
     readonly actions: readonly string[];
     readonly eventTypes: readonly ("linear.issue" | "logfire.alert")[];

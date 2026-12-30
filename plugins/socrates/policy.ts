@@ -31,7 +31,7 @@ import { CliExit, nearestErisYaml, type VerbContext } from "../../src/cli/plugin
 import { fail, postSocrates, printable, type SocratesDeps, type SocratesEndpoint } from "./client";
 import { decode } from "./decode";
 import { closedStruct, SocratesRepoPolicy } from "./socrates-contract.v1";
-import { IsoDatetime, SOCRATES_ROUTES, SocratesPolicyResponse, SocratesPolicyResult } from "./socrates-contract.v1.verbs";
+import { IsoDatetime, ProjectHint, SOCRATES_ROUTES, SocratesPolicyResponse, SocratesPolicyResult, SocratesProjectAssets } from "./socrates-contract.v1.verbs";
 
 /** How long a cached policy is stamped as it stands; older is fetched again first. */
 export const POLICY_CACHE_TTL_MS = 60 * 60 * 1000;
@@ -40,8 +40,12 @@ export const POLICY_CACHE_TTL_MS = 60 * 60 * 1000;
 export const PolicyCache = Schema.Struct({ ...SocratesPolicyResult.fields, fetched_at: IsoDatetime });
 export type PolicyCache = typeof PolicyCache.Type;
 
-/** The `socrates` block of an `eris.yaml`: only `policy`. */
-const ErisYamlSocrates = closedStruct({ policy: Schema.optional(SocratesRepoPolicy) });
+/** A manifest's `socrates` block: the project the repo belongs to, its surfaces, and the policy layer. */
+const ErisYamlSocrates = closedStruct({
+  project: Schema.optionalKey(ProjectHint),
+  surfaces: Schema.optionalKey(SocratesProjectAssets.fields.surfaces),
+  policy: Schema.optional(SocratesRepoPolicy),
+});
 
 /** The repo layer and the file it came from. */
 export interface RepoLayer {
@@ -72,7 +76,7 @@ export async function readRepoPolicy(ctx: VerbContext, cwd: string): Promise<Rep
   const parsed = decode(ErisYamlSocrates, (value as Record<string, unknown>).socrates);
   if (!parsed.ok) {
     const why = parsed.issues.map((i) => `${["socrates", ...i.path].join(".")}: ${i.message}`).join("; ");
-    fail(ctx, "socrates-repo-policy-invalid", `${path}: ${printable(why)}`, "socrates.policy may only set gates.<gate>.enabled: true, threshold: <number >= 0> and auto_resolve: false");
+    fail(ctx, "socrates-repo-policy-invalid", `${path}: ${printable(why)}`, "socrates may set project (a name or id), surfaces (kinds such as docs or mcp) and policy; socrates.policy may only set gates.<gate>.enabled: true, threshold: <number >= 0> and auto_resolve: false");
   }
   return parsed.value.policy === undefined ? undefined : { path, policy: parsed.value.policy };
 }

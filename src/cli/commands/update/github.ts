@@ -16,6 +16,9 @@
  *     the redirect to storage carries no `Authorization` (storage rejects a
  *     request that has both a signature and a token), and an asset url on
  *     another host never receives it.
+ *   - Each hop is one `HeraHttp.request`. HeraHttp buffers a reply under one
+ *     deadline for the whole exchange, so the `fetch` it is given keeps the idle
+ *     deadline, and hands a 2xx body to the caller chunk by chunk.
  *   - The API base is `https://api.github.com` unless `ERIS_UPDATE_API` names
  *     another (a GitHub Enterprise host, or a test's loopback server). It must be
  *     https, or http for a loopback host only, and carry no credentials: the
@@ -26,6 +29,8 @@
  * It decides nothing about versions or files; that is src/cli/commands/update.ts.
  */
 
+import { HeraHttp, RateLimitedError } from "@sibylline-labs/hera/cli";
+import * as Effect from "effect/Effect";
 import { Refusal, reasonOf } from "./refusal";
 
 export const DEFAULT_API = "https://api.github.com/";
@@ -37,6 +42,8 @@ const MAX_REDIRECTS = 5;
 const MAX_JSON_BYTES = 4 << 20;
 export const MAX_TEXT_BYTES = 1 << 20;
 export const MAX_BINARY_BYTES = 1 << 30;
+/** The longest a timer holds: HeraHttp's whole-exchange deadline, so that only the idle one ends a slow download. */
+const NO_TOTAL_DEADLINE_MS = 2 ** 31 - 1;
 
 /** A release tag as `build()` accepts one (src/build.ts). */
 export const TAG = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
@@ -189,10 +196,11 @@ export class GitHub {
 
   /**
    * One GET with redirects followed by hand. The `Authorization` header is set per
-   * hop, for the API's origin only. The deadline restarts on every hop, and the
-   * caller restarts it per chunk while it reads the body.
+   * hop, for the API's origin only. The idle deadline restarts on every hop and on
+   * every chunk. The reply of a success has had its body given to `onChunk`; the
+   * reply of a failure is its status and headers.
    */
-  private async get(first: URL, accept: string, idleMs: number): Promise<{ res: Response; deadline: Deadline }> {
+  private async get(first: URL, accept: string, idleMs: number, limit: number, onChunk: (chunk: Uint8Array) => void): Promise<Response> {
     const deadline = new Deadline(idleMs);
     let at = first;
     try {
@@ -202,10 +210,8 @@ export class GitHub {
           headers.set("x-github-api-version", "2022-11-28");
           if (this.o.token !== undefined) headers.set("authorization", `Bearer ${this.o.token}`);
         }
-        deadline.touch();
-        const res = await fetch(at, { headers, redirect: "manual", signal: deadline.signal });
-        if (![301, 302, 303, 307, 308].includes(res.status)) return { res, deadline };
-        await res.body?.cancel();
+        const res = await this.hop(at, headers, deadline, limit, onChunk);
+        if (![301, 302, 303, 307, 308].includes(res.status)) return res;
         const location = res.headers.get("location");
         if (hops >= MAX_REDIRECTS) throw this.apiError(`${at.host} redirected ${MAX_REDIRECTS + 1} times in a row`, `retry in a few minutes; if it persists, check ${this.releasesUrl}`);
         let next: URL | undefined;
@@ -219,59 +225,82 @@ export class GitHub {
         }
         at = next;
       }
-    } catch (e) {
-      deadline.done();
-      if (e instanceof Refusal) throw e;
-      throw this.unreachable(deadline.fired ? `${at.host} did not respond within ${seconds(idleMs)}s` : `could not reach ${at.host}: ${reasonOf(e)}`);
-    }
-  }
-
-  /** Every chunk of the body to `onChunk`, refusing past `limit` bytes. */
-  private async read(res: Response, deadline: Deadline, limit: number, onChunk: (chunk: Uint8Array) => void): Promise<void> {
-    const reader = res.body?.getReader();
-    if (reader === undefined) return;
-    let total = 0;
-    try {
-      for (;;) {
-        deadline.touch();
-        const { done, value } = await reader.read();
-        if (done) return;
-        total += value.length;
-        if (total > limit) {
-          await reader.cancel();
-          throw this.apiError(`${res.url === "" ? this.host : new URL(res.url).host} sent more than ${limit} bytes`, "this is not a release eris recognises; check the release page");
-        }
-        onChunk(value);
-      }
-    } catch (e) {
-      if (e instanceof Refusal) throw e;
-      throw this.unreachable(deadline.fired ? `${this.host} stopped sending data for ${seconds(deadline.ms)}s` : `the download from ${this.host} failed: ${reasonOf(e)}`);
     } finally {
       deadline.done();
     }
   }
 
-  private async text(res: Response, deadline: Deadline, limit: number): Promise<string> {
-    const chunks: Uint8Array[] = [];
-    await this.read(res, deadline, limit, (c) => chunks.push(c));
-    return Buffer.concat(chunks).toString("utf8");
+  /** One exchange through `HeraHttp`, refusing a success body past `limit` bytes. */
+  private async hop(at: URL, headers: Headers, deadline: Deadline, limit: number, onChunk: (chunk: Uint8Array) => void): Promise<Response> {
+    let reply: Response | undefined;
+    // Why the exchange failed, in the words of whatever threw: HeraHttp wraps it.
+    let thrown: { readonly cause: unknown } | undefined;
+    const tooLarge = () => this.apiError(`${at.host} sent more than ${limit} bytes`, "this is not a release eris recognises; check the release page");
+    const send = globalThis.fetch;
+    const transport = (async (input: Parameters<typeof send>[0], init?: RequestInit) => {
+      deadline.touch();
+      const signal = init?.signal == null ? deadline.signal : AbortSignal.any([init.signal, deadline.signal]);
+      let res: Response;
+      try {
+        res = await send(input, { ...init, signal });
+      } catch (e) {
+        thrown = { cause: e };
+        throw e;
+      }
+      deadline.touch();
+      if (!res.ok || res.body === null) {
+        await res.body?.cancel();
+        const kept = new Headers(res.headers);
+        // There is no body left for HeraHttp to hold to a length.
+        kept.delete("content-length");
+        return (reply = new Response(null, { status: res.status, statusText: res.statusText, headers: kept }));
+      }
+      let total = 0;
+      const toCaller = new TransformStream<Uint8Array, Uint8Array>({
+        transform(chunk, controller) {
+          deadline.touch();
+          total += chunk.length;
+          try {
+            if (total <= limit) return onChunk(chunk);
+            thrown = { cause: tooLarge() };
+          } catch (e) {
+            thrown = { cause: e };
+          }
+          controller.error(thrown.cause);
+        },
+      });
+      return (reply = new Response(res.body.pipeThrough(toCaller), { status: res.status, statusText: res.statusText, headers: res.headers }));
+    }) as typeof globalThis.fetch;
+
+    const sent = await Effect.runPromise(
+      Effect.result(
+        HeraHttp.request({ url: at.href, headers, fetch: transport, redirect: "manual", allowRedirect: true, maxBytes: limit, timeoutMs: NO_TOTAL_DEADLINE_MS }),
+      ),
+    );
+    if (thrown?.cause instanceof Refusal) throw thrown.cause;
+    const failed = sent._tag === "Failure" && !RateLimitedError.is(sent.failure) ? sent.failure : undefined;
+    if (reply === undefined) throw this.unreachable(deadline.fired ? `${at.host} did not respond within ${seconds(deadline.ms)}s` : `could not reach ${at.host}: ${reasonOf(thrown?.cause ?? failed)}`);
+    if (failed?.reason === "PayloadTooLarge") throw tooLarge();
+    // A non-success status is the caller's to read; anything else broke the body off.
+    if (thrown !== undefined || (failed !== undefined && failed.reason !== "HttpStatusError")) {
+      throw this.unreachable(deadline.fired ? `${this.host} stopped sending data for ${seconds(deadline.ms)}s` : `the download from ${this.host} failed: ${reasonOf(thrown?.cause ?? failed?.cause)}`);
+    }
+    return reply;
   }
 
   /** The latest release, or the one tagged `tag`. */
   async release(tag: string | undefined): Promise<Release> {
     const path = tag === undefined ? "latest" : `tags/${encodeURIComponent(tag)}`;
-    const { res, deadline } = await this.get(new URL(`${this.api}/repos/${this.o.repo}/releases/${path}`), "application/vnd.github+json", this.o.apiTimeoutMs);
+    const chunks: Uint8Array[] = [];
+    const res = await this.get(new URL(`${this.api}/repos/${this.o.repo}/releases/${path}`), "application/vnd.github+json", this.o.apiTimeoutMs, MAX_JSON_BYTES, (c) => chunks.push(c));
     if (!res.ok) {
-      deadline.done();
-      await res.body?.cancel();
       throw this.refusal(res, () => this.releaseNotFound(tag));
     }
     const malformed = () => this.apiError(`${this.host} answered with something that is not a release record`, `retry in a few minutes; if it persists, check ${this.releasesUrl}`);
     let body: unknown;
     try {
-      body = JSON.parse(await this.text(res, deadline, MAX_JSON_BYTES));
-    } catch (e) {
-      if (e instanceof Refusal) throw e;
+      body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    } catch {
       throw malformed();
     }
     const r = (typeof body === "object" && body !== null ? body : {}) as Record<string, unknown>;
@@ -293,13 +322,8 @@ export class GitHub {
 
   /** An asset's bytes, to `onChunk`, in order. */
   async download(asset: Asset, limit: number, onChunk: (chunk: Uint8Array) => void): Promise<void> {
-    const { res, deadline } = await this.get(asset.url, "application/octet-stream", this.o.downloadTimeoutMs);
-    if (!res.ok) {
-      deadline.done();
-      await res.body?.cancel();
-      throw this.refusal(res, () => this.assetNotFound(asset));
-    }
-    await this.read(res, deadline, limit, onChunk);
+    const res = await this.get(asset.url, "application/octet-stream", this.o.downloadTimeoutMs, limit, onChunk);
+    if (!res.ok) throw this.refusal(res, () => this.assetNotFound(asset));
   }
 
   /** An asset's text. */

@@ -26,6 +26,7 @@ export const BUILD: BuildOptions = {
   sourceRoots: ["."],
   assetRoots: ["assets"],
   stubs: [{ match: /^\.\/heavy$/, reason: "demo-heavy-needs-checkout" }],
+  codeFromDisk: true,
   ...IDENTITY,
 };
 

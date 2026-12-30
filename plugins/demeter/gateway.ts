@@ -88,7 +88,7 @@ function serverCode(body: string | undefined, status: number): string {
 
 function mapFailure(op: string, err: HttpFailure): ErisError {
   if (RateLimitedError.is(err)) return demeterRateLimited(op, err.retryAfterSeconds == null ? null : err.retryAfterSeconds * 1000);
-  if (err.reason === "Timeout" || err.reason === "NetworkError") return demeterUnreachable(`cannot reach the Demeter API for ${op} (${err.reason})`);
+  if (err.reason === "Timeout" || err.reason === "NetworkError" || err.reason === "RedirectRefused") return demeterUnreachable(`cannot reach the Demeter API for ${op} (${err.reason})`);
   if (err.reason !== "HttpStatusError") return demeterContractMismatch(`the Demeter API answered ${op} with an unexpected body (${err.reason})`);
   const status = err.status ?? 0;
   const code = serverCode(err.body, status);

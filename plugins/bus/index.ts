@@ -173,6 +173,18 @@ export default definePlugin({
       pos: ["text?"],
       usage: "--repo <owner/name> --title <title> [--id <publish id>] [--active-within <dur>] [<text>]",
     },
+    "bus notice": {
+      summary: "Emit one content-free host.notice event (host:notice:<topic>/<host> + host:machine:<host>) onto the org's bus; prints <delivery_id>",
+      json: true,
+      flags: [
+        v("--action", "emitted (default) or cleared", "emitted|cleared"),
+        v("--tag", "Bounded signal slug (e.g. gcloud-auth, horsemen-updated)", "slug"),
+        v("--source", "Bounded emitter slug (e.g. ares, horsemen, operator)", "slug"),
+        v("--id", "Caller dedupe id (default: a new UUID)", "delivery-id"),
+      ],
+      pos: ["target?"],
+      usage: "<topic>/<host> [--action emitted|cleared] [--tag <slug>] [--source <slug>] [--id <delivery-id>]",
+    },
     "bus roster": {
       summary: "Print the org's live channel sessions as the hub last pushed them to the bus daemon (never starts one); --active-within keeps those active within a window",
       json: true,

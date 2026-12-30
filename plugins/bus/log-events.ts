@@ -13,6 +13,7 @@ import type { HeraEventLoggerSync } from "@sibylline-labs/hera/core";
 
 export const BUS_LOG_EVENTS = [
   "bus.acked",
+  "bus.attach_backoff",
   "bus.channel_attach_failed",
   "bus.channel_attached",
   "bus.channel_bound",

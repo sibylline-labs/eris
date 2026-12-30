@@ -398,6 +398,33 @@ declare const _default: import("../../src/sdk").ErisPlugin<{
         readonly pos: readonly ["text?"];
         readonly usage: "--repo <owner/name> --title <title> [--id <publish id>] [--active-within <dur>] [<text>]";
     };
+    readonly "bus notice": {
+        readonly summary: "Emit one content-free host.notice event (host:notice:<topic>/<host> + host:machine:<host>) onto the org's bus; prints <delivery_id>";
+        readonly json: true;
+        readonly flags: readonly [{
+            readonly valueName?: string | undefined;
+            readonly name: "--action";
+            readonly takesValue: true;
+            readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
+            readonly name: "--tag";
+            readonly takesValue: true;
+            readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
+            readonly name: "--source";
+            readonly takesValue: true;
+            readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
+            readonly name: "--id";
+            readonly takesValue: true;
+            readonly summary: string;
+        }];
+        readonly pos: readonly ["target?"];
+        readonly usage: "<topic>/<host> [--action emitted|cleared] [--tag <slug>] [--source <slug>] [--id <delivery-id>]";
+    };
     readonly "bus roster": {
         readonly summary: "Print the org's live channel sessions as the hub last pushed them to the bus daemon (never starts one); --active-within keeps those active within a window";
         readonly json: true;

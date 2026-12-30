@@ -115,7 +115,7 @@ describe.skipIf(checkoutOnly("a scan of the checkout's source files, not of the 
  * fix that explains itself is not charged for the explanation. `functions`
  * counts every definition (`name() {`, `function name() {`).
  *
- * Growth fails pointing at TypeScript. The baseline is listed under `eris.yaml`
+ * Growth fails pointing at TypeScript. The baseline is listed under `eris.config.ts`
  * `ratchets:`, so `eris gate monotone` reports a raise as `wider`, which needs a
  * human grant. A shrink fails here until the baseline is lowered, so freed room
  * is never silently re-spent.

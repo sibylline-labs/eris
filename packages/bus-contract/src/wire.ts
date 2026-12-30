@@ -93,6 +93,10 @@ export const BUS_LEASES_PATH = "/v1/bus/leases";
 export const BUS_PUBLISH_PATH = "/v1/bus/publish";
 /** Where a `bus:write` token reports a CI run: `POST` one `ci.run` `bus-envelope@1`. */
 export const BUS_CI_EVENTS_PATH = "/v1/bus/ci-events";
+/** Where a `bus:write` token emits a host notice: `POST` one `host.notice` `bus-envelope@1`. */
+export const BUS_HOST_NOTICES_PATH = "/v1/bus/host-notices";
+/** Canonical allowlisted `url` for `host.notice` envelopes. */
+export const BUS_HOST_NOTICES_URL = "https://dash.sibylline.group/bus";
 /** The query parameter carrying the client's `BusMachineId` on a connect. Not a header: the gateway
  * reads no client-sent `x-bus-*` header, and builds the four below from verify and this value. */
 export const BUS_MACHINE_QUERY = "machine";
@@ -101,9 +105,12 @@ export const BUS_MACHINE_QUERY = "machine";
  * (`eris bus pull`, `eris doctor`) is not listed as a machine; its `ack` is refused. */
 export const BUS_EPHEMERAL_QUERY = "ephemeral";
 
-/** The bearer route prefix that removes one of the caller's machines:
+/** The bearer route that lists machines: a `GET` answers `BusMachinesResult`, a member's own or an
+ * admin's whole org. It is also the prefix that removes one of the caller's machines:
  * `DELETE /v1/bus/machines/<machine_id>`, with `?member=<member ulid>` for an admin naming another member's. */
 export const BUS_MACHINES_PATH = "/v1/bus/machines";
+/** The bearer route that lists the org's newest log rows: `GET`, with `?limit=<1..BUS_RECENT_MAX>`. */
+export const BUS_RECENT_PATH = "/v1/bus/recent";
 /** The query parameter naming whose machine a `DELETE` removes; absent, the caller's own. */
 export const BUS_MEMBER_QUERY = "member";
 
@@ -261,7 +268,7 @@ const ChannelAckFrame = Schema.Struct({
 /** An envelope subject or a prefix glob over the envelope forms (`linear:issue:*`), never a channel subject. */
 export const EventSubjectPattern = Schema.String.check(
   Schema.isMaxLength(SUBJECT_MAX),
-  Schema.isPattern(/^(?:gh|linear|logfire|yak|executor):[!-~]+$/, { expected: "an envelope subject form" }),
+  Schema.isPattern(/^(?:gh|linear|logfire|yak|executor|demeter|gates|ci|mandate|host):[!-~]+$/, { expected: "an envelope subject form" }),
   Schema.makeFilter((raw: string) => parseSubjectPattern(raw) !== null, { expected: "a bus subject or a prefix glob" }),
 );
 const EventPatterns = Schema.Array(EventSubjectPattern).check(Schema.isMinLength(1), Schema.isMaxLength(BUS_EVENT_SUBS_MAX), Schema.isUnique());

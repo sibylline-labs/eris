@@ -90,7 +90,7 @@ function decodeBudgetProblem(body: string | undefined): ErisError | null {
 
 function mapFailure(id: string, what: string, err: HttpFailure): AsksError {
   if (RateLimitedError.is(err)) return err;
-  if (err.reason === "Timeout" || err.reason === "NetworkError") return asksUnreachable(`cannot reach ${err.url} for ${what} (${err.reason})`);
+  if (err.reason === "Timeout" || err.reason === "NetworkError" || err.reason === "RedirectRefused") return asksUnreachable(`cannot reach ${err.url} for ${what} (${err.reason})`);
   if (err.reason !== "HttpStatusError") return asksContractMismatch(`${err.url} answered ${what} with a body ask@1 does not describe (${err.reason})`);
   const status = err.status ?? 0;
   const code = problemCode(err.body, status);
