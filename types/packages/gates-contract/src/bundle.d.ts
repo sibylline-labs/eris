@@ -6,7 +6,8 @@
  * Invariants:
  *  - Every posture's `policy` is a `GateDoctrinePolicy`, so decoding a bundle enforces the floor.
  *  - `active` names a posture; every `profile_default` names a profile; every posture's effective
- *    remediation loop names a loop; the loops total at most `GATES_LOOPS_MAX_BYTES` UTF-8 bytes.
+ *    remediation loop names a loop; every `profile_gates` names profiles its scope holds, under any override;
+ *    the loops total at most `GATES_LOOPS_MAX_BYTES` UTF-8 bytes.
  *  - A `layer` override holds the same floor and cross-references as the postures it layers over. What a
  *    `complete` override or the org's floor (`mandated`) makes of the default is the gateway's to judge on
  *    a save and to compute on a read: this package resolves no scope (client.ts names the ones that may

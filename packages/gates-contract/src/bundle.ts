@@ -6,7 +6,8 @@
  * Invariants:
  *  - Every posture's `policy` is a `GateDoctrinePolicy`, so decoding a bundle enforces the floor.
  *  - `active` names a posture; every `profile_default` names a profile; every posture's effective
- *    remediation loop names a loop; the loops total at most `GATES_LOOPS_MAX_BYTES` UTF-8 bytes.
+ *    remediation loop names a loop; every `profile_gates` names profiles its scope holds, under any override;
+ *    the loops total at most `GATES_LOOPS_MAX_BYTES` UTF-8 bytes.
  *  - A `layer` override holds the same floor and cross-references as the postures it layers over. What a
  *    `complete` override or the org's floor (`mandated`) makes of the default is the gateway's to judge on
  *    a save and to compute on a read: this package resolves no scope (client.ts names the ones that may
@@ -118,6 +119,21 @@ const everyPolicy = (b: Layered, holds: (policy: GateDoctrinePolicy, profiles: G
     Object.values(b.postures).every((p) => holds(layerPolicy(p.policy, o.policy), { ...b.profiles, ...o.profiles })),
   );
 
+const raisesKnown = (policy: GateDoctrinePolicy | undefined, profiles: GateProfiles): boolean =>
+  Object.keys(policy?.profile_gates ?? {}).every((name) => Object.hasOwn(profiles, name));
+
+/**
+ * Whether every `profile_gates` names a profile its scope holds. Under a `complete` override that is
+ * the override's postures and profiles, each the org's where it sets none.
+ */
+const raisedProfilesKnown = (b: Layered): boolean =>
+  everyPolicy(b, raisesKnown) &&
+  Object.entries(b.overrides ?? {}).every(([key, o]) => {
+    if (isLayer(key, o)) return true;
+    const profiles = o.profiles ?? b.profiles;
+    return raisesKnown(o.policy, profiles) && Object.values(o.postures ?? b.postures).every((p) => raisesKnown(p.policy, profiles));
+  });
+
 /** The org's versioned policy bundle. */
 export const GatesOrgBundle = Schema.Struct({
   active: PostureSlug,
@@ -131,9 +147,7 @@ export const GatesOrgBundle = Schema.Struct({
   Schema.makeFilter((b) => everyPolicy(b, (policy, profiles) => policy.profile_default === undefined || Object.hasOwn(profiles, policy.profile_default)), {
     expected: "every posture's profile_default naming a profile in profiles",
   }),
-  Schema.makeFilter((b) => everyPolicy(b, (policy, profiles) => Object.keys(policy.profile_gates ?? {}).every((name) => Object.hasOwn(profiles, name))), {
-    expected: "every posture's profile_gates naming profiles in profiles",
-  }),
+  Schema.makeFilter(raisedProfilesKnown, { expected: "every posture's profile_gates naming profiles in profiles, under each override too" }),
   Schema.makeFilter(
     (b) =>
       everyPolicy(b, (policy) => {

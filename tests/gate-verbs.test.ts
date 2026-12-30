@@ -762,7 +762,9 @@ describe("understand-scope surface count", () => {
 
     for (const empty of ["carve-override:", "carve-override: no", "carve-override: <why it cannot be split>"]) expect((await scope(dir, empty)).code).toBe(3);
     expect((await scope(dir, "carve-override: one rename that must land in every surface at once")).code).toBe(0);
-    expect(posts()).toHaveLength(2);
+    // Brackets inside a written reason are not a placeholder.
+    expect((await scope(dir, "carve-override: Result<T> changes shape in every surface at once")).code).toBe(0);
+    expect(posts()).toHaveLength(3);
   });
 
   // admits: algorithmic: a scope is recorded before any code exists, so the declared names are the only signal; counting unregistered or repeated names, or another gate's evidence, would refuse work that is small enough.

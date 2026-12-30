@@ -76,6 +76,22 @@ describe("gates bundle versions", () => {
     expect(openGatesOrgBundle({ ...v1, overrides: { "repo:acme/shop": { policy: { profile_gates: { deeep: { "plan-review": "on" } } } } } })).toEqual({ _tag: "invalid" });
   });
 
+  // admits: algorithmic: a name no profile has raises nothing; under a complete override the names are held to the postures and profiles that scope resolves to, so a typo fails on the save and not in every client that reads the scope.
+  it("refuses a profile_gates name the scope's own profiles do not hold, under a complete override too", () => {
+    /** When complete overrides go unchecked, a typo is saved and every client then refuses the resolved policy; observed at the opened tag. */
+    const v1 = baseBundle();
+    const own = v1.postures["business-as-usual"]!;
+    const raising = (profile: string) => ({ ...own, policy: { ...own.policy, profile_gates: { [profile]: { "plan-review": "on" as const } } } });
+    const under = (override: object, base: object = v1) => openGatesOrgBundle({ ...base, overrides: { "repo:acme/shop": { mode: "complete", ...override } } })._tag;
+    const spine = v1.profiles.spine!;
+
+    expect(under({ postures: { "business-as-usual": raising("deeep") } })).toBe("invalid");
+    expect(under({ policy: { profile_gates: { deeep: { "plan-review": "on" } } } })).toBe("invalid");
+    // The override's own profiles replace the org's, for its postures and for the ones it inherits.
+    expect(under({ postures: { "business-as-usual": raising("deep") }, profiles: { spine, deep: spine } })).toBe("current");
+    expect(under({ profiles: { spine } }, { ...v1, profiles: { spine, deep: spine }, postures: { "business-as-usual": raising("deep") } })).toBe("invalid");
+  });
+
   // admits: boundary-io: prevents unknown keys from silently decoding away or corrupt bundles from masking as ahead versions.
   it("opens current, ahead (top-level and nested), and invalid bundles accurately", () => {
     const v1 = baseBundle();

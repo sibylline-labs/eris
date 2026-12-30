@@ -42,9 +42,15 @@ export function declaredSurfaces(texts: ReadonlyArray<string>): string[] {
   return [...new Set(named.map((n) => n.toLowerCase()).filter((n) => n !== ""))];
 }
 
+/** The help text's `<why ...>` left unfilled: the whole reason in one pair of brackets, not a type like `Result<T>` named in it. */
+const PLACEHOLDER = /^<[^<>]*>$/;
+
 /** Whether an evidence line says, in words a reviewer can check, why the change is not split. */
 export function carveOverridden(texts: ReadonlyArray<string>): boolean {
-  return evidenceLines(texts).some((l) => OVERRIDE_KEY.test(l) && !/<[^>]*>/.test(l) && l.replace(OVERRIDE_KEY, "").trim().length >= MIN_REASON);
+  return evidenceLines(texts)
+    .filter((l) => OVERRIDE_KEY.test(l))
+    .map((l) => l.replace(OVERRIDE_KEY, "").trim())
+    .some((why) => why.length >= MIN_REASON && !PLACEHOLDER.test(why));
 }
 
 function worktreeRegistry(top: string): SurfacesFile | null {
