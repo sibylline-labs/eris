@@ -334,6 +334,27 @@ describe("a session moving between machines", () => {
     });
   });
 
+  // admits: integration: a preset-only session (`--preset tpm` with no extra subject) still mirrors `host:notice:*` to the hub, and narrowing `host:notice:*` to an explicit `host:notice:<topic>/<host>` subject does not add `host.notice` to `exclude_types`
+  it("mirrors preset-only sessions and preserves narrowed host:notice subjects during hub sync", async () => {
+    await startDaemon();
+    await host();
+    for (const term of PRESETS.tpm) {
+      await call({ op: "subscribe", ancestry: [process.pid], session_key: S, pattern: term, from_now: true });
+    }
+    await hub.until(() => hub.eventSession(S)?.patterns.join() === "host:notice:*", "preset-only host:notice:* mirrored");
+    await call({ op: "unwatch", ancestry: [process.pid], session_key: S, pattern: "host:notice:*" });
+    await call({ op: "subscribe", ancestry: [process.pid], session_key: S, pattern: "host:notice:change/mini", from_now: true });
+    await hub.until(() => hub.eventSession(S)?.patterns.join() === "host:notice:change/mini", "narrowed host:notice pattern");
+    const frames = hub.memberFrames.filter((f) => f.t === "event_subscribe").map(({ session: _s, ...f }) => f);
+    expect(frames.at(-1)).toEqual({
+      t: "event_subscribe",
+      patterns: ["host:notice:change/mini"],
+      preset: "tpm",
+      exclude_types: ["gh.check_suite", "gh.workflow_run"],
+      from_now: true,
+    });
+  });
+
   // admits: boundary-io: the argv-to-socket path a mover runs: the state on stdout, and a slug it can tell "not on the bus" by
   it("pauses and resumes through the CLI", async () => {
     const run = (args: string[]) => sb.run(["bus", ...args], { env: { ERIS_YAKS_TOKEN: token, ERIS_YAKS_URL: hub.url }, timeoutMs: 20_000 });
