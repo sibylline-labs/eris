@@ -3,6 +3,11 @@
  * range `--unlock merge` judges (`<base>..<head>`). An issue's receipts speak for its own pull request
  * only, so a merge that carries another one ships a change whose door nobody read.
  *
+ * A merge train's own pull request is not one of them: it holds the commits of the pull requests it is
+ * testing, so counting it would make every one of them wait for it. It is known by a `train/` head
+ * branch in this same repository and a Bot author, never by the branch name alone, which anyone who
+ * can push could take.
+ *
  * GitHub's open pull request listing is the source, each with its head, base and commits. Its
  * commit-to-PR index (`associatedPullRequests`) is not: it returns nothing for the head of some open
  * pull requests. The listing must name the judged pull request, or it is some other repo's or not
@@ -16,6 +21,8 @@ export interface OpenPull {
     readonly head: string;
     readonly base: string;
     readonly commits: ReadonlySet<string>;
+    /** A merge train's own pull request: see the file header. */
+    readonly train: boolean;
 }
 /** What a merge carries besides the judged pull request, or why that is not known. */
 export type Contained = {
