@@ -54,7 +54,8 @@ for every grant read.
 ## AU3: Evidence not bound to the head or diff it authorizes
 
 **Shape:** a receipt or review report counts for a commit head it was not
-recorded at: the binding tolerance widens beyond note files (`NOTE_PREFIX`), a
+recorded at: the binding tolerance widens beyond note files (`NOTE_PREFIX`) and
+merges of a verified base that leave the net change's blobs as they were, a
 head or diff comparison is skipped when it cannot be computed, or local `HEAD`
 is read where an explicit `--head-sha` was supplied.
 
@@ -62,7 +63,9 @@ is read where an explicit `--head-sha` was supplied.
 pushed after review merges unreviewed authorization changes.
 
 **Concrete fingerprint:** edits to `boundToHead` (`plugins/gate/unlock.ts`),
-`commitBoundToHead` or `NOTE_PREFIX` (`plugins/gate/git.ts`), or
+`commitBoundToHead`, `netBoundToHead` or `NOTE_PREFIX` (`plugins/gate/git.ts`),
+`gateBoundToHead` or `MERGE_CARRIED_GATES` (`plugins/gate/check.ts`), a base the
+caller names without it being the pull request's target or on the default branch, or
 `resolveTargetHead` (`plugins/gate/artifact.ts`), or a `headSha` / `diffSha256`
 left `undefined` on a path that still passes.
 

@@ -358,10 +358,11 @@ After the gate rows, in this order:
   `prose-grant-retired`, and any delegated or mismatched v3 stamp fails as `mandate-scope-mismatch`).
   **Human-before `door-signoff` head-binding policy:** when `--head-sha <sha>` is supplied to `check`,
   a human-before `door-signoff` requires a committed `git` artifact whose commit is bound to `--head-sha`
-  (`commitBoundToHead`: `file` artifacts, missing commits, repo mismatches, or code changes after
-  sign-off fail closed as `stale-head`, matching `--unlock`). When `--head-sha` is omitted, a
+  (`file` artifacts, missing commits, repo mismatches, or code changes after sign-off fail closed as
+  `stale-head`, matching `--unlock`; [a merge of the base](#merges-of-the-base) that leaves the change
+  alone is not a code change). When `--head-sha` is omitted, a
   committed `git` `door-signoff` checked from inside a checkout of that same repository is bound to
-  checkout `HEAD` (failing closed as `stale-head` if non-`thoughts/` paths changed after sign-off),
+  checkout `HEAD` the same way (failing closed as `stale-head` if the change moved after sign-off),
   while `file`-artifact sign-offs (such as Workbench `<git-dir>/eris/` notes or out-of-tree gate
   notes) and cross-repo checks outside the artifact's repo verify artifact hash integrity only
   (`--unlock` always requires a head-bound committed `git` artifact).
@@ -439,6 +440,35 @@ prose-grant spoofing on Mandate-active orgs. Because `CLAUDE_CODE_SESSION_ID` an
 `OPENCODE_SESSION_ID` are local process environment variables, defending against a caller that
 forges its own process environment or posts directly to the receipt API requires server-authenticated
 per-session identity or cryptographic reviewer attestations.
+
+### Merges of the base
+
+A `door-signoff`, `posture-check` or `adversarial-review` receipt judges the branch's own change, so
+merging the base in does not void it by itself. The receipt stays bound when both hold:
+
+- since the recorded commit, the head's first-parent chain holds only merges of the base and commits
+  that change nothing outside `thoughts/`;
+- the branch's net change against its merge-base has the same files, modes and blobs at both commits
+  (`thoughts/` left out).
+
+So the receipt reads `stale-head` after a code commit, a conflict resolution that edits the change, a base
+commit in a file the change edits (even one git merges cleanly), an edit made inside the merge commit, or a
+merge that drops the base's side. A history or git read that does not show both falls back to the strict
+rule: only `thoughts/` may differ.
+
+Under `--unlock`, a `posture-check` or `adversarial-review` is judged per surface: a moved path voids the
+review of the surface that owns it, and leaves another surface's review alone while the change still crosses
+the owner. A path no crossed surface owns voids every review. A `door-signoff` covers the whole change, so
+any moved path voids it.
+
+The base is the branch the change lands on: `--base` when `--pr` has held it to the pull request's target,
+else origin's default branch when `--base` is on it. A plain `gate check` always uses origin's default
+branch. Any other base keeps the strict rule. Fetch before checking: a merged commit this checkout does not
+know to be on the base reads as a code change.
+
+Every other receipt keeps the strict rule: `define-future`, `surface-widen`, a `user_impact` class, `linear-review`
+and an `unlocked-<action>` announcement. `final-gates` and CI judge the merged tree, which is where a base commit that
+breaks the change from another file shows.
 
 ### Unlock (`--unlock`)
 

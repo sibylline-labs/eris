@@ -26,7 +26,7 @@ import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { type GateArtifact, type GateReceipt, headMatches, isSafeGitArtifactPath, sha256Hex } from "eris/gates-contract";
 import { precondition } from "./failure";
-import { cloneRoot, commitBoundToHead, type Git, isAncestor, ok, remoteSlug, repoRoot, revParse, run, worktreeForBranch } from "./git";
+import { cloneRoot, type CommitBound, commitBoundToHead, type Git, isAncestor, ok, remoteSlug, repoRoot, revParse, run, worktreeForBranch } from "./git";
 
 const real = (p: string): string => {
   try {
@@ -506,8 +506,8 @@ async function recordedReviewBase(g: Git, root: string, pr: number): Promise<Rec
  * Resolves `rev` (default HEAD) to a sha (and, when a merge-base with `base`, else the base recorded
  * for `pr`, else `origin/main` exists in the checkout, the sha256 of its diff to `rev`) for a review
  * report's `target.repo`, using the same repo lookup as `resolveArtifact`. When `reportHead` resolves
- * to an ancestor of `rev` with only `thoughts/` changed since, resolves to that recorded commit and
- * its diff. Returns null when no checkout of `repo` is present. When the commit, `base`, merge-base,
+ * to a commit `bind` holds to `rev` (default: an ancestor with only `thoughts/` changed since),
+ * resolves to that recorded commit and its diff. Returns null when no checkout of `repo` is present. When the commit, `base`, merge-base,
  * or diff cannot be verified in the checkout (including option-shaped `rev` or `base`), fails closed
  * with `diffSha256: ""`, which no report matches.
  */
@@ -519,6 +519,7 @@ export async function resolveTargetHead(
   rev?: string,
   reportHead?: string,
   pr?: number,
+  bind: (top: string, recorded: string, head: string) => Promise<CommitBound> = (top, recorded, head) => commitBoundToHead(g, top, recorded, head),
 ): Promise<TargetHead | null> {
   const roots = await candidateRoots(g, cwd, repo);
   if (roots.length === 0) return null;
@@ -541,7 +542,7 @@ export async function resolveTargetHead(
   if (reportHead !== undefined && reportHead !== "" && !/^-/.test(reportHead) && !headMatches(reportHead, prHead)) {
     const recorded = await revParse(g, reportHead, headRoot);
     if (recorded !== null && headMatches(reportHead, recorded)) {
-      const bound = await commitBoundToHead(g, headRoot, recorded, prHead);
+      const bound = await bind(headRoot, recorded, prHead);
       if (bound.bound) headSha = recorded;
     }
   }

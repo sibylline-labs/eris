@@ -219,6 +219,75 @@ export async function commitBoundToHead(g: Git, top: string, c: string, head: st
   return code.length === 0 ? { bound: true } : { bound: false, why: `${code.length} path(s) changed after it was recorded at ${lc.slice(0, 12)} (${code.slice(0, 3).join(", ")})` };
 }
 
+/** What changed from commit `from` to `to`, as `path -> "<modes> <blobs> <status>"`, gate notes left out; null when git failed. */
+async function netEntries(g: Git, top: string, from: string, to: string): Promise<Map<string, string> | null> {
+  const r = await run(g, top, ["diff-tree", "-r", "--raw", "-z", "--no-abbrev", "--no-renames", "--ignore-submodules=none", from, to, "--"]);
+  if (!ok(r)) return null;
+  const fields = r.stdout.toString("utf8").split("\0");
+  if (fields.pop() !== "" || fields.length % 2 !== 0) return null;
+  const out = new Map<string, string>();
+  for (let i = 0; i < fields.length; i += 2) {
+    const path = fields[i + 1]!;
+    if (!path.startsWith(NOTE_PREFIX)) out.set(path, fields[i]!);
+  }
+  return out;
+}
+
+/** The one merge-base of `a` and `b`, or null when git fails or they have none or several. */
+async function soleMergeBase(g: Git, top: string, a: string, b: string): Promise<string | null> {
+  const r = await run(g, top, ["merge-base", "--all", a, b]);
+  const found = ok(r) ? r.stdout.toString("utf8").split("\n").filter((l) => l !== "") : [];
+  return found.length === 1 ? found[0]! : null;
+}
+
+/** The base a branch lands on, and which of its changed paths void a receipt recorded before a base merge (default: any). */
+export interface NetBinding {
+  /** A commit of the branch the change lands on, verified by the caller; null keeps the strict binding. */
+  readonly base: string | null;
+  readonly voids?: ((path: string) => boolean) | undefined;
+}
+
+/**
+ * `commitBoundToHead`, decided across merges of `base` by the branch's own change: when only such merges
+ * and gate-note commits follow `c` on `head`'s first-parent chain, `c` is bound exactly when the branch's
+ * net change against its merge-base has the same blobs at both. A base commit in a file the branch
+ * changes, a conflict resolution, an edit hidden in the merge and a merge that drops the base's side each
+ * move an entry. Any other history keeps the strict answer.
+ */
+export async function netBoundToHead(g: Git, top: string, c: string, head: string, at: NetBinding): Promise<CommitBound> {
+  const strict = await commitBoundToHead(g, top, c, head);
+  if (at.base === null || ![c, head, at.base].every((s) => FULL_SHA.test(s))) return strict;
+  const [lc, lh, base] = [c.toLowerCase(), head.toLowerCase(), at.base.toLowerCase()];
+  if (lc === lh) return strict;
+  const chain = await run(g, top, ["rev-list", "--first-parent", "--parents", lh, `^${lc}`, "--"]);
+  if (!ok(chain)) return strict;
+  let next = lh;
+  let merges = 0;
+  for (const row of chain.stdout.toString("utf8").split("\n")) {
+    if (row === "") continue;
+    const [sha, first, second, ...more] = row.split(" ");
+    if (sha !== next || first === undefined || more.length > 0) return strict;
+    if (second === undefined) {
+      const own = await netEntries(g, top, first, sha);
+      if (own === null || own.size > 0) return strict;
+    } else {
+      if (!(await isAncestor(g, top, second, base))) return strict;
+      merges++;
+    }
+    next = first;
+  }
+  if (next !== lc || merges === 0) return strict;
+  const [forkThen, forkNow] = await Promise.all([soleMergeBase(g, top, base, lc), soleMergeBase(g, top, base, lh)]);
+  // A receipt recorded on the base itself has no branch change to compare.
+  if (forkThen === null || forkNow === null || forkThen === lc) return strict;
+  const [then, now] = await Promise.all([netEntries(g, top, forkThen, lc), netEntries(g, top, forkNow, lh)]);
+  if (then === null || now === null) return { bound: false, why: `git could not compare this change at ${lc.slice(0, 12)} and ${lh.slice(0, 12)}` };
+  const moved = [...new Set([...then.keys(), ...now.keys()])].filter((p) => then.get(p) !== now.get(p) && (at.voids?.(p) ?? true)).sort();
+  return moved.length === 0
+    ? { bound: true }
+    : { bound: false, why: `a merge of the base after it was recorded at ${lc.slice(0, 12)} moved ${moved.length} path(s) of this change (${moved.slice(0, 3).join(", ")})` };
+}
+
 /** Single-word POSIX/ANSI-C shell escaping so printed commands copy cleanly even when paths hold spaces or control chars. */
 // lift-candidate: shell-quote — POSIX/ANSI-C single-word shell escaping
 export function shellQuote(s: string): string {

@@ -42,7 +42,7 @@
  */
 import { type AskRow, type AssetDigest, type DoctrineRead, type GateArtifact, type GateArtifactCopy, type GateReceipt, type GateReviewEffort, type GatesEndpoint, type ListedReceipt, type ReceiptListingRead, type ReviewHeadSource, type RetryOpts } from "../../packages/gates-contract/src/index";
 import { type BurdenRubric } from "./burden";
-import { type Git } from "./git";
+import { type CommitBound, type Git, type NetBinding } from "./git";
 import type { GateDefaults, GateReviews, PulledTree } from "./index";
 import { type DoorLadder } from "./ladder";
 import { type SurfaceBar } from "./remediate";
@@ -133,6 +133,14 @@ export interface Latest {
     readonly at: string;
     readonly id?: string | undefined;
 }
+/** The gates whose receipt judges the branch's own change, so a base merge that leaves that change alone keeps it bound. */
+export declare const MERGE_CARRIED_GATES: ReadonlySet<string>;
+/**
+ * Whether `gate`'s receipt, recorded at `commit`, is bound to `head`: `netBoundToHead` for a gate in
+ * `MERGE_CARRIED_GATES`, else `commitBoundToHead`. Without `at`, the base is origin's default branch,
+ * never a ref the caller passed: a base at the head would leave no change to compare.
+ */
+export declare function gateBoundToHead(g: Git, top: string, gate: string, commit: string, head: string, at?: NetBinding): Promise<CommitBound>;
 export interface Judged {
     readonly status: GateStatus;
     readonly why?: string;
@@ -143,6 +151,8 @@ type DigestCache = Map<string, AssetDigest>;
 /** What judging one issue's receipts reads: the store, git, the directory, the issue, and optional review-report config. */
 export type JudgeOn = Pick<CheckInput, "ep" | "g" | "cwd" | "issue" | "reviews" | "reviewSkills" | "requiredEffort" | "head" | "issueReceipts" | "receiptAt" | "mandateActive" | "proseCutoverAt"> & {
     readonly warn?: ((line: string) => void) | undefined;
+    /** What `gateBoundToHead` binds a review report's head with (the unlock leg's verified base and judged surface). */
+    readonly binding?: NetBinding | undefined;
 };
 /** One check: its input plus what it has read so far. */
 export interface Checking {

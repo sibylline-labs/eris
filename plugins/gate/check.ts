@@ -112,7 +112,7 @@ import { assertValidListing, precondition, stop, unwrap } from "./failure";
 import { effectiveClass } from "./floor";
 import { frontendTouch } from "./frontend";
 import { DEPLOYED, FIRST_CONTACT, PARITY, shapeGap } from "./shape";
-import { commitBoundToHead, type Git, isAncestor, ok, originSlug, repoRoot, revParse, run } from "./git";
+import { type CommitBound, commitBoundToHead, type Git, isAncestor, netBoundToHead, type NetBinding, ok, originSlug, repoRoot, revParse, run } from "./git";
 import type { GateDefaults, GateReviews, PulledTree } from "./index";
 import { activeReplaces, anyDeclaredIngress, judgeImpact, undeclaredReplaces } from "./impact";
 import { BLEED_REDUCING, type DoorLadder, DOOR_SIGNOFF, doorRungs, RUNG_MEANS } from "./ladder";
@@ -217,6 +217,19 @@ export interface Latest {
   readonly id?: string | undefined;
 }
 
+/** The gates whose receipt judges the branch's own change, so a base merge that leaves that change alone keeps it bound. */
+export const MERGE_CARRIED_GATES: ReadonlySet<string> = new Set([DOOR_SIGNOFF, "posture-check", "adversarial-review"]);
+
+/**
+ * Whether `gate`'s receipt, recorded at `commit`, is bound to `head`: `netBoundToHead` for a gate in
+ * `MERGE_CARRIED_GATES`, else `commitBoundToHead`. Without `at`, the base is origin's default branch,
+ * never a ref the caller passed: a base at the head would leave no change to compare.
+ */
+export async function gateBoundToHead(g: Git, top: string, gate: string, commit: string, head: string, at?: NetBinding): Promise<CommitBound> {
+  if (!MERGE_CARRIED_GATES.has(gate)) return commitBoundToHead(g, top, commit, head);
+  return netBoundToHead(g, top, commit, head, at ?? { base: await defaultTip(g, top) });
+}
+
 export interface Judged {
   readonly status: GateStatus;
   readonly why?: string;
@@ -229,6 +242,8 @@ type DigestCache = Map<string, AssetDigest>;
 /** What judging one issue's receipts reads: the store, git, the directory, the issue, and optional review-report config. */
 export type JudgeOn = Pick<CheckInput, "ep" | "g" | "cwd" | "issue" | "reviews" | "reviewSkills" | "requiredEffort" | "head" | "issueReceipts" | "receiptAt" | "mandateActive" | "proseCutoverAt"> & {
   readonly warn?: ((line: string) => void) | undefined;
+  /** What `gateBoundToHead` binds a review report's head with (the unlock leg's verified base and judged surface). */
+  readonly binding?: NetBinding | undefined;
 };
 
 /** One check: its input plus what it has read so far. */
@@ -486,7 +501,9 @@ async function judge(c: Checking, latest: Latest | undefined, doctrine: Doctrine
         return { status: "blocking", why: `review-report target.repo ${e.report.target.repo} does not match expected repo ${c.input.head.repo}` };
       }
     }
-    const resolved = await resolveTargetHead(c.input.g, c.input.cwd, e.report.target.repo, c.input.head?.base, c.input.head?.headSha, e.report.target.head_sha, e.report.target.pr);
+    const resolved = await resolveTargetHead(c.input.g, c.input.cwd, e.report.target.repo, c.input.head?.base, c.input.head?.headSha, e.report.target.head_sha, e.report.target.pr, (top, recorded, head) =>
+      gateBoundToHead(c.input.g, top, r.gate, recorded, head, c.input.binding),
+    );
     const headSha = resolved?.headSha ?? c.input.head?.headSha;
     const diffSha256 = c.input.head?.diffSha256 ?? resolved?.diffSha256;
     const fresh = await reviews.freshness({
@@ -753,11 +770,11 @@ function signoffForDoor(
 /**
  * Head-binding check for an R0 (`human-before`) `door-signoff` receipt in `checkGates`:
  * - when explicit `--head-sha` is supplied, requires a committed `git` artifact bound to `--head-sha`
- *   (matching `checkUnlock`: `file` artifacts, missing commits, repo mismatches, or code commits after
- *   sign-off fail closed as `stale-head`);
+ *   (`gateBoundToHead`, matching `checkUnlock`: `file` artifacts, missing commits, repo mismatches, or code
+ *   changes after sign-off fail closed as `stale-head`);
  * - without `--head-sha`, when the receipt is a `git` artifact checked from inside a checkout of that
  *   same repo, binds its commit to checkout `HEAD` (failing closed as `stale-head` if missing a commit
- *   or if non-`thoughts/` paths changed after sign-off); `file` artifacts (e.g. Workbench or out-of-tree
+ *   or if the change moved after sign-off); `file` artifacts (e.g. Workbench or out-of-tree
  *   gate notes) and cross-repo checks without `--head-sha` verify artifact hash integrity only.
  */
 async function r0SignoffHeadGap(c: Checking, signoff: Latest): Promise<string | null> {
@@ -777,7 +794,7 @@ async function r0SignoffHeadGap(c: Checking, signoff: Latest): Promise<string | 
     if (top === null) {
       return `stale-head (no local checkout of ${a.repo} to verify head binding against ${explicitHead.slice(0, 12)})`;
     }
-    const b = await commitBoundToHead(c.input.g, top, a.commit, explicitHead);
+    const b = await gateBoundToHead(c.input.g, top, DOOR_SIGNOFF, a.commit, explicitHead);
     return b.bound ? null : `stale-head (${b.why})`;
   }
   if (a._tag !== "git") return null;
@@ -790,7 +807,7 @@ async function r0SignoffHeadGap(c: Checking, signoff: Latest): Promise<string | 
   }
   const head = await revParse(c.input.g, "HEAD", top);
   if (head === null) return "stale-head (checkout HEAD does not resolve)";
-  const b = await commitBoundToHead(c.input.g, top, a.commit, head);
+  const b = await gateBoundToHead(c.input.g, top, DOOR_SIGNOFF, a.commit, head);
   return b.bound ? null : `stale-head (${b.why})`;
 }
 

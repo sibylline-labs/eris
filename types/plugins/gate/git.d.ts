@@ -67,5 +67,19 @@ export type CommitBound = {
 };
 /** Whether commit `c` is `head`, or an ancestor of `head` with only `NOTE_PREFIX` paths changed since. Both must be full 40-hex SHAs. */
 export declare function commitBoundToHead(g: Git, top: string, c: string, head: string): Promise<CommitBound>;
+/** The base a branch lands on, and which of its changed paths void a receipt recorded before a base merge (default: any). */
+export interface NetBinding {
+    /** A commit of the branch the change lands on, verified by the caller; null keeps the strict binding. */
+    readonly base: string | null;
+    readonly voids?: ((path: string) => boolean) | undefined;
+}
+/**
+ * `commitBoundToHead`, decided across merges of `base` by the branch's own change: when only such merges
+ * and gate-note commits follow `c` on `head`'s first-parent chain, `c` is bound exactly when the branch's
+ * net change against its merge-base has the same blobs at both. A base commit in a file the branch
+ * changes, a conflict resolution, an edit hidden in the merge and a merge that drops the base's side each
+ * move an entry. Any other history keeps the strict answer.
+ */
+export declare function netBoundToHead(g: Git, top: string, c: string, head: string, at: NetBinding): Promise<CommitBound>;
 /** Single-word POSIX/ANSI-C shell escaping so printed commands copy cleanly even when paths hold spaces or control chars. */
 export declare function shellQuote(s: string): string;
