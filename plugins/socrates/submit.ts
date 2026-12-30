@@ -98,7 +98,8 @@ Commands:
             Compile Canon and the project's decisions into review criteria
   policy    Print the org's scoring policy, and refresh the cached copy
   resolve   Resolve a closed review Epic on the server and print what it did
-  settings  Read and change the org's Socrates settings (policy, enrolment, health, usage, Canon, team)
+  scope     List the actively enrolled projects with their repos, packages, URLs and surfaces
+  settings  Read and change the org's Socrates settings (policy, enrolment, assets, health, usage, Canon, team)
   status    Print the pending count, the open review Epics and one candidate's state
   submit    Submit one candidate (a decision, practice, PRD or conflict) for review
 
@@ -255,7 +256,7 @@ export async function runSocrates(args: string[], ctx: VerbContext, deps: Socrat
     ctx.stdout.write(SOCRATES_USAGE);
     return 0;
   }
-  if (g.kind === "unknown") fail(ctx, "socrates-unknown-verb", `unknown socrates command '${g.sub}'`, "use: classify, consult, discover, dream, enrol, evidence, export-review, policy, resolve, settings, status, submit\nrun 'eris socrates --help' for the command list");
+  if (g.kind === "unknown") fail(ctx, "socrates-unknown-verb", `unknown socrates command '${g.sub}'`, "use: classify, consult, discover, dream, enrol, evidence, export-review, policy, resolve, scope, settings, status, submit\nrun 'eris socrates --help' for the command list");
   if (g.sub === "classify") return (await import("./classify")).runClassify(g.rest, ctx, deps);
   if (g.sub === "consult") return (await import("./consult")).runConsult(g.rest, ctx, deps);
   if (g.sub === "export-review") return (await import("./export-review")).runExportReview(g.rest, ctx, deps);
@@ -264,6 +265,7 @@ export async function runSocrates(args: string[], ctx: VerbContext, deps: Socrat
   if (g.sub === "dream") return (await import("./dream")).runDream(g.rest, ctx, deps);
   if (g.sub === "settings") return (await import("./settings")).runSettings(g.rest, ctx, deps);
   if (g.sub === "enrol") return (await import("./settings-panels")).runEnrol(g.rest, ctx, deps);
+  if (g.sub === "scope") return (await import("./settings-panels")).runScope(g.rest, ctx, deps);
   if (g.sub === "status") return (await import("./status")).runStatus(g.rest, ctx, deps);
   if (g.sub === "policy") return (await import("./policy-verb")).runPolicy(g.rest, ctx, deps);
   if (g.sub === "evidence") return (await import("./evidence")).runEvidence(g.rest, ctx, deps);

@@ -289,8 +289,10 @@ const BOT_PR_COMMENTS =
 const TRACKER_CHURN =
   "exclude:type=linear.issue&action=update&facts.changed=assignee,cycle,delegate,description,estimate,labels,title,other,none|unless:facts.changed=parent,project,project_milestone,state|unless:facts.priority=1,2";
 const WIP_STATES = "exclude:type=linear.issue&action=update&facts.state_type=backlog,started,canceled|unless:facts.changed=project|unless:facts.priority=1,2";
+/** Host-level notices (`host:notice:<topic>/<host>`) are included by default for TPM presets. */
+const HOST_NOTICES = "host:notice:*";
 
-const TPM = [
+const TPM_EXCLUDES = [
   MACHINE_COMMENTS,
   CI_NOISE,
   CI_RUN_PROGRESS,
@@ -304,25 +306,29 @@ const TPM = [
   WIP_STATES,
 ] as const;
 
-/** Named filter sets a subscription may ask for, as written terms. */
+const TPM = [...TPM_EXCLUDES, HOST_NOTICES] as const;
+
+const TPM_INTAKE_EXTRA = [
+  "exclude:type=linear.issue&action=update|unless:facts.changed=project|unless:facts.priority=1,2|unless:facts.state_type=triage,unstarted,completed&facts.changed=state",
+  "exclude:type=linear.comment|unless:facts.comment_kind=review_verdict,handback,none|unless:facts.gate_verdict=fail,blocking",
+  "exclude:type=gh.issue_comment|unless:facts.actor_kind=human|unless:facts.comment_kind=train_hold|unless:facts.review_request=comment,reviewer",
+] as const;
+
+/** Named filter sets a subscription may ask for, as written terms (exclusions and included subjects). */
 export const PRESETS = {
   /** A TPM wakes on new issues, project moves, urgent and high-priority issues, moves to Todo or Done,
    * hand-backs, failing or blocking verdicts, reviews, ready and merged PRs, people's comments,
-   * merge-train holds, asks, failed CI runs and alerts; never on machine comments, check suites,
-   * `ci.run` progress, agent-session chatter, PR churn and draft opens, bot PR comments, tracker-field
-   * churn, or moves within backlog, started and canceled. A passed or cancelled `ci.run` wakes only a
-   * session subscribed to a `gh:pr:` or `ci:run:` subject. */
+   * merge-train holds, asks, failed CI runs, alerts, and host notices (`host:notice:*`, included by
+   * default); never on machine comments, check suites, `ci.run` progress, agent-session chatter, PR
+   * churn and draft opens, bot PR comments, tracker-field churn, or moves within backlog, started and
+   * canceled. A passed or cancelled `ci.run` wakes only a session subscribed to a `gh:pr:` or `ci:run:`
+   * subject. */
   tpm: TPM,
   /** `tpm` narrowed for a project intake queue: an issue update wakes only on a project move, an urgent or
    * high priority, or a move into triage, Todo or Done; a Linear comment only when it is a hand-back, a
    * review, a person's, or a failing or blocking verdict; a PR comment only from a person, the merge
-   * train or a review request. */
-  "tpm-intake": [
-    ...TPM,
-    "exclude:type=linear.issue&action=update|unless:facts.changed=project|unless:facts.priority=1,2|unless:facts.state_type=triage,unstarted,completed&facts.changed=state",
-    "exclude:type=linear.comment|unless:facts.comment_kind=review_verdict,handback,none|unless:facts.gate_verdict=fail,blocking",
-    "exclude:type=gh.issue_comment|unless:facts.actor_kind=human|unless:facts.comment_kind=train_hold|unless:facts.review_request=comment,reviewer",
-  ],
+   * train or a review request. Also includes `host:notice:*` by default. */
+  "tpm-intake": [...TPM, ...TPM_INTAKE_EXTRA],
 } as const satisfies Record<BusEventPreset, readonly string[]>;
 
 export type PresetName = keyof typeof PRESETS;
@@ -338,8 +344,9 @@ export const PRIOR_PRESETS: Record<PresetName, readonly (readonly string[])[]> =
     [GATE_NOISE_V1, CI_NOISE],
     [GATE_NOISE_V1, CI_NOISE, TRACKER_CHURN_V1],
     [GATE_NOISE_V1, CI_NOISE, CI_RUN_PROGRESS, CI_RUN_SETTLED, TRACKER_CHURN_V1],
+    TPM_EXCLUDES,
   ],
-  "tpm-intake": [],
+  "tpm-intake": [[...TPM_EXCLUDES, ...TPM_INTAKE_EXTRA]],
 };
 
 /** Whether `written` (canonical terms) holds a preset whole, in its current or any earlier expansion. */
@@ -353,6 +360,15 @@ const PRESET_TERMS: Record<PresetName, readonly SubscriptionTerm[]> = {
   tpm: PRESETS.tpm.flatMap((term) => parseTerm(term) ?? []),
   "tpm-intake": PRESETS["tpm-intake"].flatMap((term) => parseTerm(term) ?? []),
 };
+
+/** Subject patterns a preset includes by default (`kind === "subject"` terms in `PRESETS`). */
+const PRESET_INCLUDES: Record<PresetName, readonly SubjectPattern[]> = {
+  tpm: subjectPatternsOf(PRESET_TERMS.tpm),
+  "tpm-intake": subjectPatternsOf(PRESET_TERMS["tpm-intake"]),
+};
+
+/** The subject patterns a preset includes by default. */
+export const presetIncludesOf = (name: PresetName): readonly SubjectPattern[] => PRESET_INCLUDES[name];
 
 /** One pattern of a hub session's event subscriptions, with the filter it was subscribed with. */
 export interface EventSubscription {
@@ -374,9 +390,11 @@ export function readEventSubscription(raw: { readonly pattern: unknown; readonly
   return { pattern, preset: filter.success.preset, excludeTypes: filter.success.exclude_types };
 }
 
-/** Whether the subscription's pattern selects any of the subjects. */
+/** Whether the subscription's pattern — or any subject pattern its preset includes by default — selects any of the subjects. */
 export function eventSelected(subscription: EventSubscription, subjects: readonly string[]): boolean {
-  return subjects.some((subject) => matchSubject(subscription.pattern, subject));
+  if (subjects.some((subject) => matchSubject(subscription.pattern, subject))) return true;
+  if (subscription.preset === null) return false;
+  return PRESET_INCLUDES[subscription.preset].some((pattern) => subjects.some((subject) => matchSubject(pattern, subject)));
 }
 
 /** Whether the subscription owes the envelope: selected, its type not excluded, and passed by its preset.

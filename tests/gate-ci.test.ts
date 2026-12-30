@@ -339,6 +339,29 @@ describe("eris gate ci: a ticketed PR", () => {
   });
 
   // admits: integration: proves GET /v1/gates/policy -> fetchOrgPolicy -> postureFromBundle -> checkUnlock prints @unlock\tunlocked\tmerge with zero door-signoff receipt and strictly GET-only wire traffic when the hosted bundle sets signoff.unlock: on.
+  it("prints the simulation-test obligations a build reads, whatever the legs decided, and fails when it cannot read them", async () => {
+    /** When the rows are dropped on a failing leg, or an unreadable declaration reads as no obligation, a change merges with a property nobody was told to prove: observed at stdout and the exit for each. */
+    const { d, head, base } = shop();
+    const id = "a".repeat(64);
+    const obligations = async () => [{ obligationId: id, kind: "value-conservation", service: "shop", subject: "SpendHold", minSeedsCi: 250 }];
+    const row = `@obligation\t${id}\tvalue-conservation\tshop\tSpendHold\t250`;
+    const legFailed = await gateCi(d, event(head, base), { obligations });
+    expect(legFailed.code).not.toBe(0);
+    expect(legFailed.out.trimEnd().split("\n").at(-1)).toBe(row);
+    put("ABC-1", bound("plan-review", head));
+    put("ABC-1", reviewed(bound("adversarial-review", head), { dir: d, base, head, surface: "auth" }));
+    put("ABC-1", bound("posture-check", head));
+    put("ABC-1", signoff(head));
+    ledger(head);
+    const passed = await gateCi(d, event(head, base), { obligations });
+    expect({ code: passed.code, last: passed.out.trimEnd().split("\n").at(-1) }).toEqual({ code: 0, last: row });
+    const unread = await gateCi(d, event(head, base), {
+      obligations: async () => { throw new GateFailure({ slug: "gate-entrypoints-unreadable", what: "pragma.ts:3", fix: "fix it", docs: "docs/ERRORS.md#gate-entrypoints-unreadable", exit: 3 }); },
+    });
+    expect(unread.code).toBe(3);
+    expect(unread.err).toContain("pragma.ts:3");
+  });
+
   it("unlocks a one-way surface merge without door-signoff when the hosted bundle sets signoff.unlock: on (GET-only)", async () => {
     /** When the hosted bundle decoder drops signoff.unlock, gate ci fails gate-contract-mismatch or falls back to human-signed even when every bar gate, baseline, budget and announcement holds: observed on stdout, exit code and the loopback method log. */
     const { d, head, base } = shop();

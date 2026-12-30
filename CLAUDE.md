@@ -16,6 +16,7 @@ bunx tsc --noEmit                    # typecheck
 bun test ./tests                     # the suite
 ast-grep scan                        # rules/ over the source, error severity
 ast-grep test --skip-snapshot-tests  # the rules' own cases, rule-tests/
+bunx pragma lint . --strict          # the architecture rules in pragma.ts
 shellcheck -s sh -S warning eris
 bun scripts/build.ts                 # compiled binary -> dist/eris-<os>-<arch>
 ERIS_BIN=dist/eris-<os>-<arch> bun test ./tests   # the same suite against the binary

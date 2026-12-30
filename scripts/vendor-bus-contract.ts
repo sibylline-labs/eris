@@ -35,7 +35,7 @@ export function codeOf(source: string): string {
 export const codeDigest = (source: string): string => createHash("sha256").update(codeOf(source)).digest("hex");
 
 const COMMENT_LINE = /^\s*(?:\/\*\*?|\*|\/\/)/;
-const REFERENCE = /\b(?:SKW|ENG|HYP)-\d+\b|\bPRD-[A-Z]+(?: [A-Z]\d+(?:, ?[A-Z]\d+)*)?|\bNFR-[A-Z]+-\d+|-?\b[DRFM]\d{1,2}[a-z]?\b/g;
+const REFERENCE = /\b(?:SKW|ENG|HYP|FLUID)-\d+\b|\bPRD-[A-Z]+(?: [A-Z]\d+(?:, ?[A-Z]\d+)*)?|\bNFR-[A-Z]+-\d+|-?\b[DRFM]\d{1,2}[a-z]?\b/g;
 const TRAILING = / \/\/ .*$/;
 
 /** The source with its own tracker and internal references taken out of comment lines. */

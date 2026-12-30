@@ -56,6 +56,8 @@
  *     `eris login` layers, the handle readers and the session resolver `eris mandate` runs on, so a
  *     distribution verb that spends or mints a mandate keeps no client of its own
  *     (docs/dev/PLUGINS.md#the-mandate-client);
+ *   - `readErisConfig`, the static reader of `eris.config.ts`, with `MANIFEST_FILES` and
+ *     `parseManifestText` for either manifest file (docs/CONFIG.md);
  *   - `withCheckRun`, which reports the verdict a distribution's own check notes to the checks service
  *     (docs/CHECKS.md), loaded on its first call;
  *   - `build()`, which compiles a distribution (src/build.ts), loaded on its
@@ -98,7 +100,7 @@ export { YAK_CLUSTERS, YAK_FILING, YAK_RECEIPT, YAK_SUBMISSION } from "../plugin
 export type { DoctrineDefaults, DoctrineDefaultsSource } from "../plugins/doctrine";
 export { doctrinePlugin } from "../plugins/doctrine";
 export type { PullDeps } from "../plugins/doctrine/pull";
-export type { BurdenCrossed, BurdenSurfacesRequest, ChangeDoor, ChangeImpact, ChangeImpactRequest, GateActorRequest, GateDefaults, GateReviews, GateRows, GateSubcommand, PolicyResolution, PulledTree, PulledTreeRequest, ReceiptLink, ResolvedGateActor, ReviewFreshness, ReviewFreshnessRequest, } from "../plugins/gate";
+export type { BurdenCrossed, BurdenSurfacesRequest, ChangeDoor, ChangeImpact, ChangeImpactRequest, DstObligation, GateActorRequest, GateDefaults, GateReviews, GateRows, GateSubcommand, ObligationsRequest, PolicyResolution, PulledTree, PulledTreeRequest, ReceiptLink, ResolvedGateActor, ReviewFreshness, ReviewFreshnessRequest, } from "../plugins/gate";
 export { GATE_SUBCOMMAND_ROWS, gatePlugin, gateRows, linearReviewHandler, parityHandler, remediateHandler } from "../plugins/gate";
 export { GateFailure } from "../plugins/gate/failure";
 export type { GateDeps } from "../plugins/gate/gate";

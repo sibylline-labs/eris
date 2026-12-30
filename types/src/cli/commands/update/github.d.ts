@@ -16,6 +16,9 @@
  *     the redirect to storage carries no `Authorization` (storage rejects a
  *     request that has both a signature and a token), and an asset url on
  *     another host never receives it.
+ *   - Each hop is one `HeraHttp.request`. HeraHttp buffers a reply under one
+ *     deadline for the whole exchange, so the `fetch` it is given keeps the idle
+ *     deadline, and hands a 2xx body to the caller chunk by chunk.
  *   - The API base is `https://api.github.com` unless `ERIS_UPDATE_API` names
  *     another (a GitHub Enterprise host, or a test's loopback server). It must be
  *     https, or http for a loopback host only, and carry no credentials: the
@@ -72,13 +75,13 @@ export declare class GitHub {
     private releaseNotFound;
     /**
      * One GET with redirects followed by hand. The `Authorization` header is set per
-     * hop, for the API's origin only. The deadline restarts on every hop, and the
-     * caller restarts it per chunk while it reads the body.
+     * hop, for the API's origin only. The idle deadline restarts on every hop and on
+     * every chunk. The reply of a success has had its body given to `onChunk`; the
+     * reply of a failure is its status and headers.
      */
     private get;
-    /** Every chunk of the body to `onChunk`, refusing past `limit` bytes. */
-    private read;
-    private text;
+    /** One exchange through `HeraHttp`, refusing a success body past `limit` bytes. */
+    private hop;
     /** The latest release, or the one tagged `tag`. */
     release(tag: string | undefined): Promise<Release>;
     /** An asset's bytes, to `onChunk`, in order. */

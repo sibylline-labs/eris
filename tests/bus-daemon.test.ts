@@ -2633,6 +2633,69 @@ describe("channel bindings and the Claude wake bridge", () => {
     expect(await call(bus, { op: "channel_pending", session: ONEOFF, filter: "all" })).toEqual({ op: "error", code: "unbound" });
   });
 
+  // admits: integration: a finished loop session carries a caller_session and held a roster slot for 24 h, and a running loop whose only activity is the hook's pending read must not be pruned with it; only the sweep, the store and the hub socket show which slot is freed
+  it("detaches an idle identified session, keeping one that still reads pending and a registered agent", async () => {
+    let clockMs = 1_700_000_000_000;
+    const RUNNING = "cccccccc-06cc-4a51-9a6e-0b5f1c0d2e3f";
+    const bus = await startConnected({ now: () => new Date(clockMs), claudeRunner: claudeFake().runner, oneOffIdleMs: IDLE, identifiedIdleMs: IDLE * 4, channelSweepIntervalMs: 20 });
+    await bind(bus, { agent: "tpm" });
+    await bind(bus, { session: ONEOFF, caller_session: CC, issue: "ABC-1" });
+    await bind(bus, { session: RUNNING, caller_session: CC });
+    clockMs += IDLE * 2;
+    await call(bus, { op: "channel_pending", session: RUNNING, filter: "new" });
+    await Bun.sleep(80);
+    expect(logs.lines("bus.channel_pruned")).toEqual([]);
+    clockMs += IDLE * 3;
+    await hub.until(() => hub.memberFrames.some((f) => f.t === "session_detach" && f.session === ONEOFF), "detach of the finished loop session");
+    expect(logs.lines("bus.channel_pruned").map((l) => [l.session, l.reason])).toEqual([[ONEOFF, "idle_identified"]]);
+  });
+
+  const MANY = Array.from({ length: 40 }, (_, i) => `dddddddd-06cc-4a51-9a6e-${String(i).padStart(12, "0")}`);
+  const bindMany = async (bus: BusHandle): Promise<void> => {
+    for (const session of MANY) await bind(bus, { session });
+    await hub.until(() => hub.attached().length === MANY.length, "all attached");
+  };
+  const rosterOf = (sessions: readonly string[]) =>
+    JSON.stringify({
+      t: "roster",
+      sessions: sessions.map((session) => ({ session, runtime: "claude-code", caller_session: null, state: "idle", attached_at: "2099-01-01T00:00:00.000Z", last_active_at: "2099-01-01T00:00:00.000Z" })),
+    });
+
+  // admits: integration: the first roster after a reconnect re-sent every attach, 2N frames per connect; only the daemon's open wave against a hub socket counts them
+  it("sends one attach per binding on a reconnect whose roster is already current", async () => {
+    const bus = await startConnected({ claudeRunner: claudeFake().runner });
+    await bindMany(bus);
+    const mark = hub.memberFrames.length;
+    const sent = () => hub.memberFrames.slice(mark).filter((f) => f.t === "session_attach");
+    hub.drop();
+    await logs.until("bus.connected", 2);
+    hub.sendRaw(rosterOf(MANY));
+    await hub.until(() => sent().length === MANY.length, "every binding re-attached");
+    await Bun.sleep(100);
+    expect(sent().length).toBe(MANY.length);
+  });
+
+  // admits: integration: a full roster answered each attach with bad_frame while the daemon kept sending the rest; only the wave, its hold and the retry against a hub socket show the stop and what is sent again
+  it("stops the attach wave on bad_frame and retries only what the roster lacks", async () => {
+    const bus = await startConnected({ claudeRunner: claudeFake().runner, attachBackoffMs: 300 });
+    await bindMany(bus);
+    const mark = hub.memberFrames.length;
+    const sent = () => hub.memberFrames.slice(mark).filter((f) => f.t === "session_attach").map((f) => f.session as string);
+    hub.drop();
+    await logs.until("bus.connected", 2);
+    await hub.until(() => sent().length === 1, "the first attach alone");
+    hub.sendRaw(JSON.stringify({ t: "error", code: "bad_frame" }));
+    await logs.until("bus.attach_backoff");
+    const [first] = sent();
+    hub.sendRaw(rosterOf([first as string]));
+    await Bun.sleep(150);
+    expect(sent()).toEqual([first as string]);
+    await hub.until(() => sent().length === 2, "the retry's first attach");
+    hub.sendRaw(rosterOf(sent()));
+    await hub.until(() => sent().length === MANY.length, "the rest");
+    expect(new Set(sent()).size).toBe(MANY.length);
+  });
+
   // admits: integration: a parked session that subscribed must stay attached and still be woken by resume, which is why hook binds are exempt from the PID sweep; the idle prune must tell it from a one-off, and only the daemon's sweep plus the waker show both
   it("keeps a parked session that holds a subscription attached and wakeable while a one-off beside it is detached", async () => {
     let clockMs = 1_700_000_000_000;

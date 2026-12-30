@@ -20,6 +20,7 @@
     "paths": {
       "eris/sdk": ["./src/sdk.ts"],
       "eris/sdk/testing": ["./testing/index.ts"],
+      "eris/config": ["./src/config.ts"],
       "eris/yak-contract": ["./packages/yak-contract/src/index.ts"],
       "eris/socrates-core": ["./packages/socrates-core/src/index.ts"],
       "eris/gates-contract": ["./packages/gates-contract/src/index.ts"],

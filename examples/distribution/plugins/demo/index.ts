@@ -23,10 +23,11 @@ const NAME: CompletionDomain = {
 export default definePlugin({
   name: "demo",
   rows: {
-    demo: { impl: "ts", summary: "Example distribution plugin (hello, asset, release, heavy)" },
+    demo: { impl: "ts", summary: "Example distribution plugin (hello, asset, load, release, heavy)" },
     "demo asset": { summary: "Print the asset this build carries" },
     "demo heavy": { summary: "Load a module a compiled binary carries only as a stub" },
     "demo hello": { summary: "Greet a name", pos: ["tone", "name?"], usage: "<tone> [<name>]", complete: [["loud", "quiet"], [NAME]] },
+    "demo load": { summary: "Print the default export of a module on this machine", pos: ["file"], usage: "<file>" },
     "demo release": { summary: "Print where this build's releases are published" },
   },
   handlers: {

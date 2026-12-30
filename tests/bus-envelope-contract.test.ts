@@ -269,6 +269,23 @@ describe("bus-envelope@1 contract", () => {
     }
   });
 
+  // admits: the vendored grammar refuses a mandate pattern a waiter subscribes with, or accepts a malformed one; string semantics are runtime-only
+  it("matches the mandate subjects and refuses a malformed mandate pattern", () => {
+    const ULID = "01MB1BA6BBZ7ASV3WB7ZG48RCX";
+    const nodes = parseSubjectPattern("mandate:node:*");
+    const requests = parseSubjectPattern("mandate:request:*");
+    const one = parseSubjectPattern(`mandate:node:${ULID}`);
+    if (!nodes || !requests || !one) throw new Error("the vendored grammar refused a mandate pattern");
+    expect(matchSubject(nodes, `mandate:node:${ULID}`)).toBe(true);
+    expect(matchSubject(nodes, `mandate:request:${ULID}`)).toBe(false);
+    expect(matchSubject(requests, `mandate:request:${ULID}`)).toBe(true);
+    expect(matchSubject(one, `mandate:node:${ULID}`)).toBe(true);
+    expect(matchSubject(one, "mandate:node:01MB1BA6BBZ7ASV3WB7ZG48RCY")).toBe(false);
+    for (const bad of ["mandate:", "mandate:node:not-a-ulid", "mandate:node:**"]) {
+      expect(parseSubjectPattern(bad)).toBeNull();
+    }
+  });
+
   // admits: the vendored grammar refuses a linear:document exact subject or accepts a malformed one; string semantics are runtime-only
   it("matches linear:document subjects and refuses malformed document patterns", () => {
     const glob = parseSubjectPattern("linear:document:*");

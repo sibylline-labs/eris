@@ -58,7 +58,7 @@ describe("eris tpm audit: standalone, no login, no network", () => {
     expect(found.stdout).toContain("review-md-missing");
     expect(found.stdout).toContain("review-gitattributes-missing");
     expect(found.stdout).toContain("repo-bootstrap-incomplete");
-    expect(found.stdout).toContain("missing an agent guide (CLAUDE.md or AGENTS.md), an ast-grep config (sgconfig.yml), a lint config (such as .oxlintrc.json), a surface registry (.claude/surfaces.yml), a ratchet (ratchets: in eris.yaml)");
+    expect(found.stdout).toContain("missing an agent guide (CLAUDE.md or AGENTS.md), an ast-grep config (sgconfig.yml), a lint config (such as .oxlintrc.json), a surface registry (.claude/surfaces.yml), a ratchet (ratchets in eris.config.ts or eris.yaml)");
   });
 
   // admits: boundary-io: a Linear scope with no login must fail closed (exit 3), never fall back to a local-only audit that reads as clean.

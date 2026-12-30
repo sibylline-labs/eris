@@ -130,7 +130,7 @@ export declare function resolveYaksBearer(fileConfig: YaksFileConfig, env?: Reco
     slug: "eris-login-required" | "yak-url-unresolved";
     fix: string;
 };
-/** Which org a directory acts as, and why: `ERIS_ORG`, `repo.org` in an `eris.yaml`, or the default. */
+/** Which org a directory acts as, and why: `ERIS_ORG`, `repo.org` in a manifest (`path` names it, an `eris.config.ts` included), or the default. */
 export type OrgSelection = {
     readonly org: string;
     readonly source: "env";
@@ -157,7 +157,7 @@ export type OrgFailure = {
 };
 /**
  * The org this directory acts as: `ERIS_ORG` when set, else `repo.org` in the
- * nearest `eris.yaml` at or above `cwd` that names one, stopping at the
+ * nearest manifest (`eris.config.ts` or `eris.yaml`) at or above `cwd` that names one, stopping at the
  * enclosing checkout's root (a `.git` entry), the home directory (its own
  * manifest and everything above it are never read) and a hard depth bound, else
  * the default org. A manifest inside a `node_modules` tree is a dependency's, never

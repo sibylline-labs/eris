@@ -11,8 +11,11 @@ export class EntryIdError extends Error {
   }
 }
 
+/** A project key in a readable entry ID: an uppercase letter followed by uppercase letters or digits (`ACME`, `V2`). */
+export const ENTRY_PROJECT_KEY = "[A-Z][A-Z0-9]*";
+
 /** A project key, a dash, then the kind letters. Nothing regex-special can pass, so a prefix cannot widen a match. */
-const PREFIX_SHAPE = /^[A-Z][A-Z0-9]*-[A-Z]+$/;
+const PREFIX_SHAPE = new RegExp(`^${ENTRY_PROJECT_KEY}-[A-Z]+$`);
 
 /** A character that would make the match part of a longer token: `XACME-P3` or `B-ACME-P3` is not `ACME-P3`. */
 const TOKEN_CHAR = /[A-Za-z0-9-]/;
@@ -39,7 +42,7 @@ export function nextEntryId(body: string, prefix: string): string {
 }
 
 function entryNumbers(body: string, prefix: string): number[] {
-  // The left boundary is checked in code: a lookbehind would make the pinned bun interpret the whole pattern.
+  // The left boundary is checked in code: a lookbehind would make bun 1.3 interpret the whole pattern.
   const pattern = new RegExp(`${prefix}([1-9][0-9]*)(?![0-9A-Za-z])`, "g");
   const seen = new Set<number>();
   for (const match of body.matchAll(pattern)) {

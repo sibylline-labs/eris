@@ -1070,10 +1070,10 @@ org. `eris whoami` shows which org is selected and why.
 ### org-selector-invalid
 
 The org this directory acts as cannot be determined, so nothing was sent.
-Either `ERIS_ORG`, or `repo.org` in an `eris.yaml`, is not an org id (26
-uppercase Crockford base32 characters, the id `eris whoami` prints), or an
-`eris.yaml` between this directory and the checkout root cannot be read or
-parsed, or a `.git` on that walk cannot be inspected (so whether the checkout
+Either `ERIS_ORG`, or `repo.org` in an `eris.config.ts` or `eris.yaml`, is not an org id (26
+uppercase Crockford base32 characters, the id `eris whoami` prints), or a
+manifest between this directory and the checkout root cannot be read or
+parsed, or one directory holds both files, or a `.git` on that walk cannot be inspected (so whether the checkout
 root was reached is unknown). A broken manifest might be the one that selects an
 org, so it is never skipped. Fix: correct the id or the manifest, make the named
 `.git` readable, or remove the selector.
@@ -1106,7 +1106,10 @@ everything inside it or drop it, and when `submit --override` is given without
 characters. `eris socrates resolve` raises it when the
 Epic is missing or is not an identifier (blank, or over 200 characters);
 nothing was sent. Fix: pass the Epic's identifier, as the Epic's Socrates
-comment prints the command.
+comment prints the command. `eris socrates settings assets` raises it when the
+project is missing, when a value does not fit its flag or a list is over 50
+entries (the `ERROR` line names the flag), and, with no list flag, when no
+active project or more than one has that name; nothing was written.
 
 ### socrates-amend-invalid
 
@@ -1281,12 +1284,15 @@ Fix: none needed; run
 
 ### socrates-repo-policy-invalid
 
-The nearest `eris.yaml` sets a `socrates` block that a repo may not set. A
-repo's layer can only make the org's policy stricter, so `socrates` holds only
-`policy`, and `policy` only these keys:
+The nearest `eris.yaml` or `eris.config.ts` sets a `socrates` block that a repo
+may not set. The block holds only `project`, `surfaces` and `policy`. A repo's
+policy layer can only make the org's policy stricter, so `policy` holds only
+these keys:
 
 ```yaml
 socrates:
+  project: Platform       # the enrolled project's Linear name or id
+  surfaces: [docs, mcp]   # at most 50 kinds: lowercase letters, digits, hyphens
   policy:
     threshold: 5          # a number >= 0, at least the org's threshold
     gates:
@@ -1346,7 +1352,8 @@ prints, which reads that run and starts no other.
 ### socrates-export-drifted
 
 `eris socrates export-review --check --out <path>` found the file out of step
-with Canon and the project's Load-Bearing Decisions: its `socrates-review`
+with Canon and the project's Load-Bearing Decisions (or with the project's
+public Load-Bearing Decisions when `--public` is passed): its `socrates-review`
 block differs from the one compiled now, the file has no block, or it is
 missing. Nothing was written. Fix: run the same command without `--check` and
 commit the file it writes.
@@ -1403,7 +1410,9 @@ team is not one of the project's teams (the detail lists them). For
 policy change means it was saved by someone else since it was read: run the
 command again. For `settings projects`, a 403 means only an org admin may list them, and a 409 that
 the org's Linear connection must be restored first. For `settings teams`, a 404 means no enrolled project has
-that id (the `fix:` line names the command that lists the ids). For `enrol` (and `settings enrolment <project>`) a 403 means
+that id (the `fix:` line names the command that lists the ids). For `settings assets`, a 403 means only an org
+admin may bind a project's assets, and a 404 that the project is not enrolled (the detail lists those that are)
+or that the server does not serve the route yet. For `scope`, a 404 means the latter. For `enrol` (and `settings enrolment <project>`) a 403 means
 only an org admin may enrol, a 404 that no project readable to Socrates has
 that name or id, and a 409 `linear_ref_ambiguous` that more than one project has that name (the
 `fix:` line lists each candidate's id and name: pass one id), and a 409
@@ -1421,12 +1430,12 @@ because the endpoint said the org does not have it (HTTP 404, or 409 for a
 Canon doc nobody has chosen), and went on with the others. `eris socrates
 export-review` emits the same warning when the project's `lbd` doc returns HTTP
 404 `socrates_doc_not_found` (a stub-enrolled project with no Load-Bearing
-Decisions doc in Linear yet), and exports Canon alone with
-`### Load-bearing decisions` set to `(none)`. The line names the doc and the
-refusal, and the settings link when the endpoint sent one. Fix: open the link
-or create the doc in Linear; a brief that read nothing, or an `export-review`
-missing Canon or hitting any other refusal, fails with `socrates-refused`
-instead.
+Decisions doc in Linear yet), and exports Canon alone (or an empty
+project-decisions block under `--public`) with `### Load-bearing decisions` set
+to `(none)`. The line names the doc and the refusal, and the settings link when
+the endpoint sent one. Fix: open the link or create the doc in Linear; a brief
+that read nothing, or an `export-review` missing Canon in private mode or
+hitting any other refusal, fails with `socrates-refused` instead.
 
 ### socrates-canon-leg-unset
 
@@ -2068,7 +2077,7 @@ passkey mandate for the door with `--mandate <handle>`. Exit 3.
 grant that is not exactly `doctrine:<posture>`, has no `--doctrine` file, or names a posture that is
 not the active one or does not set the gate `off` (the block names the doctrine's sha256 it judged
 and, when the active posture does turn the gate off, the exact flags it accepts); or a `repo` grant
-that is not exactly `repo:no-eris-yaml` on `define-future` in a git repo with no root `eris.yaml`.
+that is not exactly `repo:no-eris-yaml` on `define-future` in a git repo with no root manifest.
 Run the gate, or skip it on a human grant (`--authorized '<name> asked: <request>'`). Nothing was
 sent. Exit 3.
 
@@ -2116,7 +2125,7 @@ non-empty list of evidence kinds (`text`, `log`, `test-run`, `e2e`, `screenshot`
 
 `eris gate check --burden` could not say which surfaces the change crosses: the directory is not in a
 git checkout, `--base` names no commit or shares no history with HEAD, git could not list the
-changes, the checkout has no root `eris.yaml`, the root opts nothing into discovery
+changes, the checkout has no root manifest, the root opts nothing into discovery
 (`discover.language` + `discover.paths`) or its discover block cannot be read, or the estate has leaf
 `eris.yaml` files under the root (this build resolves surfaces from the root's claims only, so a
 leaf's narrower claim could own a changed path). Exit 3.
@@ -2124,7 +2133,7 @@ leaf's narrower claim could own a changed path). Exit 3.
 ### gate-frontend-unresolved
 
 `eris gate check` could not say whether the change touches a frontend root, which decides whether the
-floor's `e2e` row needs a browser run: the root `eris.yaml` cannot be read or is not YAML,
+floor's `e2e` row needs a browser run: the root manifest cannot be read or is not YAML,
 `repo.frontend_roots` is not a list of repo-relative directories, git could not list the changes, or
 roots are listed and the base (`--base`, the PR's base under `gate ci`, else `origin/main`) names no
 commit sharing history with HEAD. Fetch the base branch, or fix the list. Exit 3.
@@ -2174,7 +2183,7 @@ Exit 3.
 ### gate-monotone-wider
 
 `eris gate ci`'s monotone leg found that the `.claude/surfaces.yml` diff, a surface vocabulary, a
-registered review skill or a ratchet file the root `eris.yaml` declares widens the surface bar on at
+registered review skill or a ratchet file the root manifest declares widens the surface bar on at
 least one dimension; the `@monotone` rows name
 each. The issue's latest `surface-widen` receipt is missing, does not pass, carries no human
 `--authorized` grant (a `doctrine:` grant never approves a widening), or its artifact lacks one of the
@@ -2192,7 +2201,7 @@ changes or read a file at the merge-base. Check out the PR with `fetch-depth: 0`
 ### gate-ratchet-invalid
 
 `eris gate ci`'s monotone leg could not read a ratchet as declared, so it fails closed rather than read
-it as unchanged: the root `eris.yaml` on one side is not YAML or is a symlink; its `ratchets:` is not a
+it as unchanged: the root manifest on one side is not YAML or is a symlink; its `ratchets:` is not a
 list of unique repo-relative file paths (no absolute path, `.` or `..` segment); a declared file is not
 JSON or is a symlink; or a file declared on both sides exists on neither. The failure names the file
 and the side (`merge-base` or `working tree`). Fix the file, or list only existing files under
@@ -2995,10 +3004,11 @@ finishes; it then reports the open round as `pending`.
 
 ### gates-init-eris-yaml-invalid
 
-`eris gates init` found an `eris.yaml` it cannot add `repo.org` to without
-rewriting it: the file is not valid YAML, its top level is not a mapping, or its
-`repo` key is not a mapping. Exit status 3, nothing written. Fix: repair
-`eris.yaml` (or move it aside so a minimal one is created), then run again.
+`eris gates init` found a manifest (`eris.config.ts` or `eris.yaml`) it cannot add `repo.org` to without
+rewriting it: the file does not parse, its top level is not a mapping, its
+`repo` key is not a mapping, both files exist, or it is an `eris.config.ts` that names no
+`repo.org` (eris does not edit TypeScript). Exit status 3, nothing written. Fix: repair the
+file, or add the `repo.org` line the message prints, then run again.
 
 ### gates-init-not-a-repo
 

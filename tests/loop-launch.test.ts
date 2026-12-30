@@ -86,7 +86,7 @@ describe("eris loop launch", () => {
     const r = await launch([], { format: "json" });
     expect(r.rc).toBe(0);
     expect(JSON.parse(r.stdout)).toMatchObject({ issue: "ABC-7", session: "job00001" });
-    expect(r.stderr).toBe(`WARN eris loop: ${w.repo} lacks an ast-grep config (sgconfig.yml), a ratchet (ratchets: in eris.yaml); add them before feature loops run there (docs/LOOP.md#repo-bootstrap)\n`);
+    expect(r.stderr).toBe(`WARN eris loop: ${w.repo} lacks an ast-grep config (sgconfig.yml), a ratchet (ratchets in eris.config.ts or eris.yaml); add them before feature loops run there (docs/LOOP.md#repo-bootstrap)\n`);
   });
 
   it("keeps eris's bearer out of the session's env, and prints the launch as JSON", async () => {
