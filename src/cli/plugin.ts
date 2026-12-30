@@ -60,6 +60,7 @@ export {
   type OrgFailure,
   type OrgSelection,
   type OrgSlug,
+  type OrgSurface,
   type OrgView,
   type YaksBearer,
   type YaksFileConfig,

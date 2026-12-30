@@ -158,8 +158,8 @@ does not decode exits 3 ([`doctrine-policy-invalid`](ERRORS.md#doctrine-policy-i
 ## `pull` and `path`
 
 An organisation keeps its doctrine in the hosted gates service. `pull` fetches it, on the
-`eris login` bearer of the org the directory acts as (`ERIS_ORG`, else `repo.org` in the nearest
-`eris.yaml`, else the machine's default org), through the gates client
+`eris login` bearer of the tracker org the directory acts as (`ERIS_ORG`, else `repo.tracker_org` or
+`repo.org` in the nearest `eris.yaml`, else the machine's default org), through the gates client
 ([dev/GATES-CLIENT.md](dev/GATES-CLIENT.md)), and writes it as files:
 
 ```

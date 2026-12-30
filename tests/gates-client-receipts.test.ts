@@ -182,6 +182,25 @@ describe("listReceipts", () => {
     expect(r.ok ? null : r.failure.slug).toBe(slug);
   });
 
+  // admits: boundary-io: linear-issue-not-found omitting the queried org ULID or pointing only at issue typos hides a repo.org vs tracker org mismatch; observed at the returned ContractFailure without echoing the bearer secret.
+  it("names the queried org ULID and repo.tracker_org fix on linear-issue-not-found without leaking the token secret", async () => {
+    const orgId = "01HZX3K5Q8W2N4R6T8V0Y2B4D6";
+    const secret = "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-_AbCdE";
+    const sibToken = ["sib", orgId, secret].join("_");
+    routes["GET /v1/gates/receipts"] = () => problem(404, "issue_not_found");
+    const ep = gatesEndpoint(`http://127.0.0.1:${server.port}`, sibToken);
+    if (!ep.ok) throw new Error(ep.failure.what);
+    const r = await listReceipts(ep.value, "ABC-1");
+    expect(r.ok).toBe(false);
+    if (!r.ok) {
+      expect(r.failure.slug).toBe("linear-issue-not-found");
+      expect(r.failure.what).toContain(`org ${orgId}`);
+      expect(r.failure.fix).toContain("repo.tracker_org");
+      expect(r.failure.fix).toContain("ERIS_ORG");
+      expect(`${r.failure.what} ${r.failure.fix}`).not.toContain(secret);
+    }
+  });
+
   // admits: boundary-io: a 429's Retry-After is what the verb's bounded retry waits on; dropping it makes a loop hammer the gateway, observed at the failure's retryAfterMs.
   it("returns a rate-limited failure carrying the Retry-After window", async () => {
     routes["GET /v1/gates/receipts"] = () => problem(429, "rate_limited", { "retry-after": "7" });

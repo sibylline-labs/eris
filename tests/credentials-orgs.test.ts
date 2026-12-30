@@ -386,4 +386,54 @@ describe("the store on disk", () => {
     expect(bearerUrlRefusal("https://gates.example.com/@org")).toBeNull();
     expect(bearerUrlRefusal("http://127.0.0.1:8080/api")).toBeNull();
   });
+
+  // admits: repo.tracker_org ignored on the tracker surface, leaking onto the default surface, or failing open instead of refusing malformed/unsigned-in selectors; observed at resolveOrgSelection and resolveOrgBearer.
+  it("routes surface: 'tracker' through repo.tracker_org (falling back to repo.org, overridden by ERIS_ORG, failing closed when invalid or unsigned in)", async () => {
+    const home = join(root, "home");
+    writeStore(home, { url: URL_A, token: TOKEN_A, orgs: { [ORG_B]: { url: URL_B, token: TOKEN_B } } });
+
+    const split = checkout("split", `service: split\nrepo:\n  org: ${ORG_B}\n  tracker_org: ${ORG_A}\n`);
+    mkdirSync(join(split, "sub"), { recursive: true });
+    writeFileSync(join(split, "sub", "eris.yaml"), "service: sub\n");
+    const splitManifest = join(split, "eris.yaml");
+
+    // Default surface keeps repo.org; tracker surface resolves repo.tracker_org (walking past a leaf without one).
+    expect(await resolveOrgSelection({}, join(split, "sub"), home)).toEqual({ value: { org: ORG_B, source: "eris.yaml", path: splitManifest } });
+    expect(await resolveOrgSelection({}, join(split, "sub"), home, { surface: "tracker" })).toEqual({
+      value: { org: ORG_A, source: "eris.yaml", path: splitManifest, field: "repo.tracker_org" },
+    });
+    expect(resolveOrgSelectionSync({}, join(split, "sub"), home, { surface: "tracker" })).toEqual({
+      value: { org: ORG_A, source: "eris.yaml", path: splitManifest, field: "repo.tracker_org" },
+    });
+
+    const defBearer = await resolveOrgBearer({ home, env: {}, cwd: split });
+    const trkBearer = await resolveOrgBearer({ home, env: {}, cwd: split, surface: "tracker" });
+    expect("value" in defBearer && [defBearer.value.org, defBearer.value.token]).toEqual([ORG_B, TOKEN_B]);
+    expect("value" in trkBearer && [trkBearer.value.org, trkBearer.value.token]).toEqual([ORG_A, TOKEN_A]);
+
+    // ERIS_ORG still overrides both surfaces.
+    expect(await resolveOrgSelection({ ERIS_ORG: ORG_C }, split, home, { surface: "tracker" })).toEqual({ value: { org: ORG_C, source: "env" } });
+
+    // Without repo.tracker_org, tracker surface falls back to repo.org cleanly.
+    const single = checkout("single", `service: single\nrepo:\n  org: ${ORG_B}\n`);
+    expect(await resolveOrgSelection({}, single, home, { surface: "tracker" })).toEqual({
+      value: { org: ORG_B, source: "eris.yaml", path: join(single, "eris.yaml") },
+    });
+
+    // Malformed repo.tracker_org fails closed on tracker surface naming repo.tracker_org.
+    const badTracker = checkout("bad-tracker", `service: bad\nrepo:\n  org: ${ORG_B}\n  tracker_org: nope\n`);
+    const badRes = await resolveOrgSelection({}, badTracker, home, { surface: "tracker" });
+    expect("slug" in badRes && [badRes.slug, badRes.reason.includes("repo.tracker_org")]).toEqual(["org-selector-invalid", true]);
+
+    // Unsigned-in repo.tracker_org fails closed (never lends repo.org or default's bearer, never echoes token secret).
+    const unsignedTracker = checkout("unsigned-tracker", `service: u\nrepo:\n  org: ${ORG_B}\n  tracker_org: ${ORG_C}\n`);
+    const uRes = await resolveOrgBearer({ home, env: {}, cwd: unsignedTracker, surface: "tracker" });
+    expect("slug" in uRes && [uRes.slug, uRes.reason.includes("repo.tracker_org")]).toEqual(["org-not-signed-in", true]);
+    expect(JSON.stringify(uRes)).not.toContain(B64);
+
+    // ERIS_YAKS_TOKEN for repo.org is refused as org-token-mismatch on tracker surface naming repo.tracker_org.
+    const mismatch = await resolveOrgBearer({ home, env: { ERIS_YAKS_TOKEN: TOKEN_B, ERIS_YAKS_URL: URL_B }, cwd: split, surface: "tracker" });
+    expect("slug" in mismatch && [mismatch.slug, mismatch.reason.includes("repo.tracker_org")]).toEqual(["org-token-mismatch", true]);
+    expect(JSON.stringify(mismatch)).not.toContain(B64);
+  });
 });

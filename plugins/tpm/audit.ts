@@ -203,7 +203,7 @@ async function snapshotFor(ctx: VerbContext, defaults: TpmDefaults, deps: TpmDep
 
   let policy = await doctrinePolicy(ctx, defaults, cwd, home, repos);
   const window = { captureDays: effectiveTpmPolicy(policy).capture_days, nowMs: now.getTime() };
-  const bearer = await resolveOrgBearer({ home, env: { ...ctx.env }, cwd });
+  const bearer = await resolveOrgBearer({ home, env: { ...ctx.env }, cwd, surface: "tracker" });
   if ("reason" in bearer && bearer.slug !== "eris-login-required") {
     throw { slug: bearer.slug, what: bearer.reason, fix: bearer.fix, exit: 3 } satisfies Stop;
   }

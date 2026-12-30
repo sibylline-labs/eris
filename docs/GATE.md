@@ -21,8 +21,8 @@ eris surface unlock <name> --authorized <grant> [--reason <why>] [--registry <pa
 eris surface digest [--since <n>h|<n>d] [--registry <path>]
 ```
 
-Every verb signs in with `eris login` (the org this directory acts as: `ERIS_ORG`, else `repo.org` in
-the nearest `eris.yaml`, else the default org); `ERIS_YAKS_TOKEN`, a `sib_` service token, wins when
+Every verb signs in with `eris login` (the tracker org this directory acts as: `ERIS_ORG`, else
+`repo.tracker_org` or `repo.org` in the nearest `eris.yaml`, else the default org); `ERIS_YAKS_TOKEN`, a `sib_` service token, wins when
 set. No `eris.yaml` is needed. The store writes the issue's comment itself, with the org's own tracker
 connection: eris never holds a tracker credential ([dev/GATES-CLIENT.md](dev/GATES-CLIENT.md)).
 

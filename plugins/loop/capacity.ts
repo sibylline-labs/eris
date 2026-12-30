@@ -241,7 +241,7 @@ export async function capacityHere(run: Run, passed: number | undefined, cwd = r
   } finally {
     db.close();
   }
-  const [loops, memory, bearer] = await Promise.all([countLoops(run), memoryPressure(run), resolveOrgBearer({ home: run.home, env: run.env, cwd })]);
+  const [loops, memory, bearer] = await Promise.all([countLoops(run), memoryPressure(run), resolveOrgBearer({ home: run.home, env: run.env, cwd, surface: "tracker" })]);
   const claude = which("claude", childEnv(run.env, run.scrub)) === null ? [] : [RUNTIME];
   return { loops, starting, max_loops, memory, runtimes: [...claude, ...run.runtimes.map(([n]) => n)], signed_in: !("reason" in bearer) };
 }

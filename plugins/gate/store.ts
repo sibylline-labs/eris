@@ -23,7 +23,7 @@ export interface StoreOptions {
 
 /** The gates endpoint on the directory's `eris login` bearer; no login stops with `eris-login-required`. */
 export async function storeEndpoint(o: StoreOptions): Promise<GatesEndpoint> {
-  const bearer = await resolveOrgBearer({ home: o.home, env: o.env, cwd: o.cwd });
+  const bearer = await resolveOrgBearer({ home: o.home, env: o.env, cwd: o.cwd, surface: "tracker" });
   if ("reason" in bearer) {
     const slug = RESOLVER_OWN_HEADING_SLUGS.has(bearer.slug) ? bearer.slug : "eris-login-required";
     const fix = slug === "eris-login-required" ? "Run 'eris login' once on this machine (or set ERIS_YAKS_TOKEN to a sib_ service token), then re-run." : bearer.fix;

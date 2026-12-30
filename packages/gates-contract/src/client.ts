@@ -300,13 +300,22 @@ function retryAfterMs(header: string | null): number | null {
   return Number.isNaN(at) ? null : Math.max(0, at - Date.now());
 }
 
-/** What the gateway answered: its status, its body parsed as JSON (or undefined), its headers and the URL asked. */
+const SIB_TOKEN_ORG_RE = /^sib_([0-9A-HJKMNP-TV-Z]{26})_[A-Za-z0-9_-]{43}$/;
+
+/** The public 26-character org ULID prefix of a `sib_` bearer, or null for any other token shape (never returns the secret). */
+function tokenOrgPrefix(token: string): string | null {
+  const match = SIB_TOKEN_ORG_RE.exec(token);
+  return match === null ? null : (match[1] as string);
+}
+
+/** What the gateway answered: its status, its body parsed as JSON (or undefined), its headers, the URL asked, and the bearer's public org id prefix. */
 interface Answer {
   readonly url: string;
   readonly status: number;
   readonly body: unknown;
   readonly code: string;
   readonly headers: Headers;
+  readonly org: string | null;
 }
 
 interface Exchange {
@@ -366,7 +375,7 @@ async function exchange(ep: GatesEndpoint, x: Exchange): Promise<Outcome<Answer>
   } catch {
     body = undefined;
   }
-  return succeed({ url: diagUrl, status, body, code: problemCode(body, status), headers });
+  return succeed({ url: diagUrl, status, body, code: problemCode(body, status), headers, org: tokenOrgPrefix(ep.token) });
 }
 
 /** A 2xx body decoded through `schema` (keys it does not name are dropped), else `gate-contract-mismatch`. */
@@ -390,7 +399,12 @@ function storeRefusal(a: Answer, what: string, opts: { receipt?: boolean; issue?
     };
   }
   if (opts.issue === true && status === 404 && code === "issue_not_found") {
-    return failure("linear-issue-not-found", "the tracker has no such issue visible to your org", "Check the issue key (e.g. ABC-123) and that it is not archived.");
+    const who = a.org !== null ? `org ${a.org}` : "your org";
+    return failure(
+      "linear-issue-not-found",
+      `the tracker has no such issue visible to ${who}`,
+      "Check the issue key (e.g. ABC-123) and that it is not archived. If this repo's issues live in another org, set repo.tracker_org in eris.yaml (or ERIS_ORG=<org id>).",
+    );
   }
   if (opts.receipt === true && status === 409 && code === "doctrine_out_of_date") {
     return failure(

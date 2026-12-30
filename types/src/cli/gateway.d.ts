@@ -23,7 +23,7 @@ import type { DemeterAdapterShape } from "../../plugins/demeter/service";
 import type { MandateClaimInput, MandateClaimOutcome, MandateRequestInput, MandateRequestOpened } from "../../plugins/mandate/service";
 import type { MandateRequestContext, MandateScope } from "../../plugins/mandate/wire";
 import type { Runner, RunResult } from "../runtime/process";
-import { type ArgSinks, type OrgSelection, type ReadOptions, type Row, type VerbContext } from "./plugin";
+import { type ArgSinks, type OrgSelection, type OrgSurface, type ReadOptions, type Row, type VerbContext } from "./plugin";
 export * from "./plugin";
 export { claimActiveText, clearWorkbenchSessions, findWorker, heldLoopClaim, matchWorkbenchSessions, openWorkbenchSession, pruneWorkbenchSessions, readWorkbenchSessions, removeWorkbenchSession, rexBlockAlive, SESSION_IDLE_MS, sessionsDir, touchWorkbenchSession, WORKER_BIN, workerCheckout, type Exec, type HeldLoopClaim, type WorkbenchSession, } from "../runtime/workbench-sessions";
 export { info, ok, warn } from "../runtime/logging";
@@ -136,7 +136,9 @@ export interface LoginCredential {
     readonly selection: OrgSelection;
 }
 /** The bearer and host for the org `cwd` acts as, or the resolver's own refusal. */
-export declare const loginCredential: (env: Readonly<Record<string, string | undefined>>, home: string, cwd?: string | undefined) => Effect.Effect<{
+export declare const loginCredential: (env: Readonly<Record<string, string | undefined>>, home: string, cwd?: string | undefined, opts?: {
+    readonly surface?: OrgSurface;
+} | undefined) => Effect.Effect<{
     token: string;
     url: string;
     org: string | null;
@@ -147,7 +149,9 @@ export declare const loginCredential: (env: Readonly<Record<string, string | und
  * A layer built on the login credential, read when the verb's layer is built: a verb decodes and
  * refuses its arguments before any credential is read.
  */
-export declare function loginLayer<A>(env: Env, home: string, build: (login: LoginCredential) => Layer.Layer<A>, cwd?: string): Layer.Layer<A, ErisError>;
+export declare function loginLayer<A>(env: Env, home: string, build: (login: LoginCredential) => Layer.Layer<A>, cwd?: string, opts?: {
+    readonly surface?: OrgSurface;
+}): Layer.Layer<A, ErisError>;
 /** `rate-limited (retry after 30s)`, whole seconds rounded up; no window is invented when the server named none. */
 export declare function rateLimitedText(r: {
     readonly retryAfterMs: number | null;
