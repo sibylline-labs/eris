@@ -6,15 +6,15 @@
     "verdict": "PASS",
     "user_impact": "U1",
     "actor": "audit-surfaces:pr-394",
-    "recorded_at": "2026-12-30T22:10:18.000Z",
+    "recorded_at": "2026-12-30T22:48:50.000Z",
     "artifact": {
       "_tag": "file",
       "path": "audit-surfaces-PR-394.md",
-      "sha256": "ed573323372a21691f056778111e383026f26c14789fc1c8661773c9fe111c2c",
+      "sha256": "982d283cfa2d5c815da77617d8a22233f889c6637f85e91b3e0dd52ff3076220",
       "copy": {
         "encoding": "gzip+base64",
-        "content": "H4sIAAAAAAACE21UwW7bOBC9+ysGyKEJYLux5bhxcvIWTbfYblM4m/ZMkyOLG0oUSKpOgHz8vqEUJ170YFkih2/evHnDE1p3qaLYhVJpJtUZm8b0fTMpVovRbcNkG8Mt49EkUjt57i0OKCoDx4q0bxI/4oj/xYFSxbSvvGMytiwR4mtisyr1+UzNynOe0j9VYKbgu8bE6Wj0TBt5pWf6k5X8/eBgrE70PHqeTCaHHwJn2NWLJc/PeVuuzuf4vFl/+XqFja3z+sE2uzHea/WvD2NaUG0bHwSHJNR8mK22xYrn88UKn9/Xd3dXVFBjU8wxBRZ5Nbu4NEavFrPLQ8ysBxoDZQgenZzQDWRBwjia0M1rfjpd38/GtL4vzq5INeSdgSitipH2KlKQEvEFIanhPbb++Hr78a8v3z5j65flfS9t4/HZ+pCmSPPIZipJ5n1hOcMAjq5Q2fPI8LWNkQ30x7owbRXAZENto3ddYsJ5CWrZOcC+QS8GtV7QM2c2k9zUwJptmzJUw7Ji7I5jmuiK9cMx0OIYSPygVUulci7SVukHSh5KZo6y2XZChYzXKVi4rbTwToVEbfBbx3Wc0lprbhOCsIq4roYHh2wXr9mKQ7YQrASHZOHogbVPBN62xM4Y2klCHyI524A/+cY90fapP1+pZgcTc4D1dwA/rm/5mnH5pr5Dd7PjXzvfV9d6Z/UTnZYCc3adR8WptpXGOdU10BHisPP7A6AGBiuNwUyohE7Vb0U4E05/z/7fvBdTaJvkTzDBp/eDL3MAVK5Bw2C80RCJeLkBpJTW4c0Qu8joVOBBAVJlEj/kiS0k9614UMbibdrAZSdUh3ui6moppjFQnIU3arLOET8ijW1gz8MYXEvbI0OLaA2LDXsiL8i2b6UojbtjfT+XWVvI40IeH3Jr1/eXffu0YyS2yA29n3ra0zy961yHVO1kGvPO6KOva5uIS3VhVqpYLotLZIoJFog5NqvmvH/oYGjoPbCKNCiItZq2XoqWezIOQ0QqHd0+Y7jf6mqkHUqNaF/vSO0DBi3l9sb3nzab283dtIb5vjF0BN3+8g08yUZLFWB1pnydpz2BKppoMeY5r9yuP4NNCR0C4SN7v4PouPWlBvGrbGT0d3G4eXD4P7P0lJAZBgAA",
-        "bytes": 1561
+        "content": "H4sIAAAAAAACE51VTW/jNhC9+1cMsIckgO1G/nZychdNu2h2s0ia9kyRo5iNJKoitUmA/Pi+IeWvRQ9tD1Eszmi+3nvDD7TpwpZ81xZKM6nO2DCkr/ej6Xo2uKuZbG24YTzqQOpJni8WHygqWvZb0q4O/IpP3DduKWyZXrauZDK2KODiKmKzLvRlprLiksd077raeMooOJqOB4P3dELv9Asr+fc7t8bqQO+D99FotP+DYwarni14csl5sb6c4PVm8+n2Coa8dPrZ1k9D/K7Un64d0owqW7tW4pC4mmW2zqdrnkxma7x+3Tw8XNGUaht89JnikNfZfGWMXs+y1d4nS4GGiNI7Dz58oBvMBQn9YEQ3h/x0vnnMhrR5nF5ckarJlQZTaZT39KI8tdIi3jBJqvkFph9v7z7++unLzzB9s/ySZls7vDauDWOkeWUzliST1FjM0AcHLFSkOmL4ynrPBgDgXCptFIKJQeXelV1gwvfi1HBZIuxR9Gk/rV30WDObUUS1Zc22CTFUzXJi7BP7MNJb1s+ngWangYQQWjVUqLL0lCv9LMBPUo1ibDophYzTobWgW2FBni0SNa3LS678mDZacxPghFP4dRVI2GebH7JN99na1opzGywo3VftAqFuW8AyxOwkoWs9lbZG/eTq8o3yt/T9VtVPYDG34P4Tgp/2tzhkXBz1t0c3Uv6AfOqucaXVb3ReSJiL66iVUjWNAFeqrsYcMRwu3cs+oEYMVhrKDOiEztU/DuFCavqcfQ/ejhTaBvknMVFP4oMrogOmXKEMA30DEPHYrQBppSnxyxCXnoFUy/0ESBVB+BAVO5Xcd8JBkcVx2paLTkrtF8W2q6SZ2mDiLHWjJ1uWxK9IY2vQcy+Da4HdM2bhrWGhYSpkF9kmKGXS2B2bx4lobSaPuTyWEdrN4yrBp0tGYovcmPdbKnsc1buJfUjXpagxWgYfXVXZQFyouVmr6WIxXSGTD6CAj75xaqVzzx0IjXn3VXnqJ4izinInTcui9L2ISIWT7TME+63eDnSJVj3gS4zUroXQQoTX//DT/f3d/cO4Avm+MOaIctP2bXkUiRa2CKtjyddR7QGlAkQLmce8Hq3+0doQgBAKPqH3GYaOtS89CF/FEKOf+X7z+DSnW7XH2w/S0FQkNdz+6iRhv7eKSIlYUw+0STRQwTpAfCynJH61+xSY9podprU4+HdXTrqrhKUiE0jrv90mM1jnZrlczrNZni/1ft9Pdvs+E2LHu2EOo8pNsc6LWa5Wl9/fDdFpgdOFyfLVIl9luKaOnCRO3Na4O0ZJSqKX3aqKeG5d7TqZzpFQPDZTHJRAErcKuqmVcDnNTkYsHILyZ9grBwnuQcgZrBQlxSuq31OgmoHtRIayCkJaIUOEaYGtJK/fDukFYDTR1ySZZXXy8R64kgMBMdFRK4hZyNiGJKGKvQekMZgoWc741QqTTQyU8FuQKr2jWlUiH9mBUB6YwK0SxMNbk9Q4pt+2ku51JwXUtXPz6Od/SMCfHSTwNyqQpEodCQAA",
+        "bytes": 2333
       }
     },
     "evidence": [
@@ -30,18 +30,18 @@
       },
       {
         "kind": "text",
-        "content": "head: e9158ddc9418b4df7fa0f78bee9a98625cbc09d1",
-        "sha256": "d8f2013bbe21916755623345c7a0b23f5363f6006fc4d9defc3d755b627fae9a"
+        "content": "head: 6d1b86b8146ed4d9d6b35e26649116314c4c71ed",
+        "sha256": "13e9648ca198d2fd0d4d6c2720c9a46c75e422a1bdf11c7069649c2c661175e1"
       },
       {
         "kind": "text",
-        "content": "after the reviewed head: efa5d9a366381245a722fe663608432b70cc69af restores the finding lookup reviewed at d719b39e22492878a1968dd5d97434dbdae08401 and edits docs; not re-read by the reviewer",
-        "sha256": "db5459989d0991dff6709c2e659fffe380f0eec82e6ac7f382647a7f568cd10f"
+        "content": "after the reviewed head: ad27c3ab8c889c265020caa8a9c30d0290f75076 regenerates one type declaration file and nothing else",
+        "sha256": "f24c54f0807a234deb68b59f834ee0289ac7752cda20551fb09a61665c57c741"
       },
       {
         "kind": "text",
-        "content": "result: PASS (one independent auditor over the whole diff, 3 rounds; 0 blocking, 0 major; 1 minor fixed after the last round, 2 minor accepted as documented, 2 nits open)",
-        "sha256": "1f51e7f296799ee9e22b1285b4d59157b17a841c21efa3d24153b18695dd6605"
+        "content": "result: PASS (independent audit over the whole diff, 6 rounds; 0 blocking, 0 major, 2 minor accepted as documented, nits open)",
+        "sha256": "a06c1bde96f14565cf84744351919e8aac927654c9d35bee01cf1e7a21bd1595"
       }
     ]
   },
@@ -52,15 +52,15 @@
     "verdict": "PASS",
     "user_impact": "U1",
     "actor": "adversarial-review:pr-394",
-    "recorded_at": "2026-12-30T22:10:18.000Z",
+    "recorded_at": "2026-12-30T22:48:50.000Z",
     "artifact": {
       "_tag": "file",
       "path": "adversarial-review-PR-394.md",
-      "sha256": "98d65f7766f02142cffa9eb51c6d28eb63ecfd23478e3f298bc9525ae6e16b2a",
+      "sha256": "a9458b125ee3c993f1ff04fbe86ec92cdf46ee12a9eb0fca39d35d53162c4eb3",
       "copy": {
         "encoding": "gzip+base64",
-        "content": "H4sIAAAAAAACE4VUy27bMBC86ysWyKEXy41jJ42cU5ImbZAnnKI90+TKYi2RAknHCeCP75CSDBc99KAXtZzdnZnlEV2qN3ZeOC1qcvymeTuil0U+LWbZs2HSRnHLuJlAYhXvWx0qElQ69hVJawK/hxFZoFComLaVrZmULkuE2IZYFaU8nohJecxj+lE5ZnJ2Y5QfZ9mOFvGVdvSdRXz8ZKe0DLTLdnme7y8ETvBXzs745JiXZXF8gs/by7uHOX4sayvX2qxGeG/Eb+tGNKNGm/gyIaMTHMUd6sukWE4LPjmZFfh8uXx9ndP039gpfnIxOT1XShazyfk+dgjJjo7oFtwgq89yuuormIOYpfBMDbsVgw8RSDnb+kRN/PPJgxFABItQv3GlkEw+6LomKZzTrFKorVWvxhh53lnNaWnBe8LNI5An4Rj8Ny2eaowiHmPrsQLDW4hx9fB8fX/39K3H6YqRdgNkYwMtUV7KZlPCoZSt8OTXum2B2WVO0B1BZVeJstZ5qrVZY7819QctPxKIrIRZ8UX33ncjXNBADikpTKJLrF7AICv2wWM7tcJ7VnlykGPJug1+wGixAmMkJwkTaUFQa2stPy7Q6ev93cvLzddhW+dNx611gO5wkzMPelgz4tCkQFy58aKOjJWdlLGa+FHzQTukuOYAvn0YhPQsnMQQwLnSdl1Acgs9es3+k24gO0kSefQ9p4ZZ+U7BQTZRBrR8aKuI/qSD3+sRSxLqTQOxdRoDCcKso62zZpX3uUDo1tJKoANt0g5lZRzBpwNZBh3ToM+pskgPpXxwerkJ2ppPXaFJlDjveIZYbxVFgj/TGSBMzx7Ltd2EcRqWy9RGXK+FD90JkF3bpsEscClOVSGmZ2fTc0CDZ9xSbJKitna9aVNLvU5+cC3Wmm4wUsl7zePYHYz6CKeSllUmaxsH53Ey6rVzME7wiYrPN4vF8+J13MD3T6xTL92B5zhPJuwHKJZ8QeCfYIoALXXgLm+k85fTIbAhFPzXUIA5sQlV7CF6ec8y1nu/jrM/93kCUI0FAAA=",
-        "bytes": 1421
+        "content": "H4sIAAAAAAACE51Vy3LjNhC86yum1gdfJMW0ZFmST97NbuJar+2yU8kZJIYiIhJgAGhlVfnjtwckbeVReR0kUcBgMNPd0zyha/2VfVDeqJo8fzW8H9PD42S2mo/uLZOxmlvGl42kNvK9N7EiRaXnUFHhbOTnOCaHLBQrpn3laiZtyhIhriHWq7I4y1RWnvGUHt3O6kAZRUez6Wj00q3QC/3ISn5+Zq9NEell9DKZTF4/CMywW8wXfH7Gebk6O8ffT9c3t2ts5LUrtsZuxnhu1K/Oj2lOjbHykJE1KR3JCX2ZrfLZis/P5yv8fbh+elrT7M+xM2zyKrtYal2s5tnyNXYIGZ2c0CeAg1vDaELv+wrWQCZXgalhv2EAoiJp79qQsJGd0wBIkAIAKAo7X6qCKURT11Qo7w3rFOpq3dMxxT3PrNeUOwCf8k4kUSDlGQQ0LX71FEV8kdalAst7sPH+9v7D55u7H/o8XTGF2yGzdZFylJduc+nCoZS9ChS2pm2Rs7s5pe4AKrtKtHM+UG3sFuedrQ+UH1KSolJ2w1fdc9+N8tEgc0yXQiWmxOoVFLLhEAOOU6tCYD1JEvJcsGljGHK0WIEwkpSUFVgQ1LraFIcrdPr0+ebh4eP3w7FOnJ5b55G6y5ukedTDlhGHJhXiyl1QtSBWdlRKNfKn5qN2SHPNEXiHOBAZWPkCUwDlFq7rApQ78NFz9g/XDWAnSgTH0GNqmXXoGBxoU2VEy8eykux3JoZXPqQkpb8aZGy9wUQCMOdp753dTPq7AOje0UahA2PTCe2KgBG8O6Jl4DFN+poqh+vBVIje5LtonD3tCk2kyMDjN0q9lZAEfSYTULZHj4ut28VpGpbr1Ias1ypE8jL2ow+uaTALXKoLvVKzxWK2RGrgjK8Um6iondvu2tRSz1MYVIu1phuMVPIr5zJ2R6M+hi2ZohoVtZPB+ZKNe+48hBNDguK7j4+P949P0wa6v2OTeukcz/MkibAfICn5ioA/QRQRXJrI3b0C5y/exMiWUPDvhgLIqV2spAfR8ivKWO/12uF0qwSnBE8YXffct7ta3Pm3nVzY66JMxplqgj9DPKyTxKISogLBAmDfG4gQG/uKbZJgOmrCMJ3jTmujf2fz/XnkYwX5Q33/zcLn2L3Ql5eXF9k8zy+Lv3PgC2yqXJervJznanl25MB97LnEhhS8wO5CZ/lykS8zvCP6d4OMs0wmCGrS2EUFOaE99kqGJB7aTmLTlFvCk0DdxhTi8ZO+tQUFZTBn7zq9xs4p6o5ez28Jk1z3yWKLGh6RAqSS6Tv6CY9WQOwUBM1xGLKoKDPd+3zPZpP0XDnrdj7ZbOJPlJKMEBhb5Q8DpclcOIgnprch8XNbK2O7mX4zuMAx1rLIpdiVKPmv3K9OKmxgnRp28YdXBBIXooE6MHTle7/HSwMirU1SqEzLHn4kbd1DWELVuoerdcFgwg+iKrwJIVaqYJDWdfPkyjRbbm//xzSF07dp+gYeTgsk3AgAAA==",
+        "bytes": 2268
       }
     },
     "evidence": [
@@ -76,18 +76,18 @@
       },
       {
         "kind": "text",
-        "content": "head: e9158ddc9418b4df7fa0f78bee9a98625cbc09d1",
-        "sha256": "d8f2013bbe21916755623345c7a0b23f5363f6006fc4d9defc3d755b627fae9a"
+        "content": "head: 6d1b86b8146ed4d9d6b35e26649116314c4c71ed",
+        "sha256": "13e9648ca198d2fd0d4d6c2720c9a46c75e422a1bdf11c7069649c2c661175e1"
       },
       {
         "kind": "text",
-        "content": "after the reviewed head: efa5d9a366381245a722fe663608432b70cc69af restores the finding lookup reviewed at d719b39e22492878a1968dd5d97434dbdae08401 and edits docs; not re-read by the reviewer",
-        "sha256": "db5459989d0991dff6709c2e659fffe380f0eec82e6ac7f382647a7f568cd10f"
+        "content": "after the reviewed head: ad27c3ab8c889c265020caa8a9c30d0290f75076 regenerates one type declaration file and nothing else",
+        "sha256": "f24c54f0807a234deb68b59f834ee0289ac7752cda20551fb09a61665c57c741"
       },
       {
         "kind": "text",
-        "content": "result: PASS (one independent reviewer over the whole diff, 3 rounds; 0 blocking, 0 major, 0 minor; 1 nit fixed after the last round)",
-        "sha256": "544fd27dbb5d84849a7205ff2ddd573cec07f34697f10c3372249b65bc6df617"
+        "content": "result: PASS (independent review over the whole diff, 6 rounds; 0 blocking, 0 major, 0 minor on the logic; the last round's one FAIL item, a stale generated type file, is fixed by the commit after the reviewed head; 1 nit open)",
+        "sha256": "8a7bbe91ae84e19cfd9f66b03bf04be6a08c28d75a62df59cdb5ec51abef4f80"
       }
     ]
   }
