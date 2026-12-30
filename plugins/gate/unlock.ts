@@ -11,7 +11,7 @@
  *   the posture sets `signoff.unlock: on`;
  *   every bar gate's latest receipt passes and is bound to the PR head: its `git` artifact's commit is
  *     the head, or an ancestor of it with only gate notes changed since (git.ts `commitBoundToHead`), or, for
- *     `posture-check`, `adversarial-review` and `door-signoff`, one whose net change a merge of the base left
+ *     `posture-check`, `adversarial-review` and `door-signoff` on a merge whose target is verified, one whose net change a merge of the base left
  *     as it was (git.ts `netBoundToHead`; a review is void only for a surface whose paths moved);
  *     a review gate (`isReviewGate`) passes only on a review-report@1, qualified or not; a qualifier
  *     this build cannot judge never passes, and review-report evidence reads blocking unless `reviews`
@@ -103,7 +103,7 @@ import {
   unlockReviewGates,
 } from "eris/gates-contract";
 import { targetChanges } from "./burden";
-import { type CheckInput, type Checking, humanGrantGap, type Judged, type Latest, gateBoundToHead, namedBinding, listingReceiptsWithAt, readListing, recordedBytes, statusOf } from "./check";
+import { type CheckInput, type Checking, humanGrantGap, type Judged, type Latest, gateBoundToHead, listingReceiptsWithAt, readListing, recordedBytes, statusOf } from "./check";
 import { assertValidListing, precondition, stop, unwrap } from "./failure";
 import { baseGap, onDefaultBranch, originHost, readContained } from "./contained";
 import { effectiveClass, lowerImpactGrantGap } from "./floor";
@@ -761,7 +761,7 @@ export async function humanSignoff(
   if (why === null) {
     if (top === null) return { why: `stale-head (${input.cwd} is not inside a git checkout)` };
     if (targetHead === null) return { why: "stale-head (HEAD does not resolve)" };
-    const b = await boundToHead(input.g, top, l.receipt, targetHead, await namedBinding(input.g, top, input.head?.base));
+    const b = await boundToHead(input.g, top, l.receipt, targetHead);
     if (!b.bound) why = `stale-head (${b.why})`;
   }
   return { why, bytes: why === null ? judged.bytes : undefined };
@@ -908,21 +908,37 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
   // A review report counts only under a review skill the merge-base registry names, never one the PR registers.
   const reviewSkills = Object.keys(baseRegistry?.review_skills ?? {}).sort();
   const { receipts: issueReceipts, receiptAt: issueReceiptAt } = listingReceiptsWithAt(listing.receipts, input.issue);
-  // The branch this change lands on, for telling a base merge from a change: `--base` once held to the
-  // pull request's target, else only when it is on origin's default branch (`namedBinding`).
+  // A merge ships the change; a deploy or an effect runs the whole tree at the head, so only a merge reads
+  // past a merge of the base, and only once `--pr` or the CI event has named the branch the change lands on.
+  const landing = input.action === "merge" && (target !== undefined || (input.pr !== undefined && input.prHeadVerified === true)) ? tip : null;
   /** The whole change: any path a base merge moved voids the receipt. */
-  const change: NetBinding = input.action === "merge" && target !== undefined ? { base: tip } : await namedBinding(g, top, input.base);
+  const change: NetBinding = { base: landing };
+  /** Whether `surface` has the same registry entry and vocabulary at both commits; an unreadable side is no. */
+  const sameSurface = async (surface: string, a: string, b: string): Promise<boolean> => {
+    const read = async (rev: string): Promise<string | null> => {
+      const spec = (await registryAt(g, top, rev, input.registry).catch(() => null))?.surfaces[surface];
+      if (spec === undefined) return null;
+      const vocabulary = await run(g, top, ["ls-tree", "-z", rev, "--", posix.normalize(vocabularyPath(surface, spec))]);
+      return ok(vocabulary) ? JSON.stringify([spec, vocabulary.stdout.toString("latin1")]) : null;
+    };
+    const [then, now] = [await read(a), await read(b)];
+    return then !== null && then === now;
+  };
   /**
-   * One surface's review. A moved path voids it unless other surfaces this change crosses own the path:
-   * their own bar then refuses it. A path nothing crossed owns (no surface, or one the merge emptied) voids
-   * every review, and any moved path voids the review of a surface a linked door crosses: it may be how the door is reached.
+   * One surface's review. It carries only while the base left the surface as the review judged it. A moved
+   * path voids it unless other surfaces this change crosses own the path: their own bar then refuses it. A
+   * path nothing crossed owns (no surface, or one the merge emptied) voids every review, as any moved path does
+   * when a linked door reaches the surface too. One crossed only through a door stays strict: which doors the change
+   * reached when it was reviewed is not known.
    */
   const bindingFor = (surface: string): NetBinding =>
-    doorSurfaces.includes(surface)
-      ? change
+    reachOnly.includes(surface)
+      ? { base: null }
       : {
           ...change,
+          sameBar: (a, b) => sameSurface(surface, a, b),
           voids: (path) => {
+            if (doorSurfaces.includes(surface)) return true;
             const owners = baseRegistry === null ? [] : matchSurfaces(baseRegistry, [path]).map((o) => o.name).filter((o) => fromBase.some((s) => s.name === o));
             return owners.length === 0 || owners.includes(surface);
           },
@@ -1194,7 +1210,7 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
       if (moved) dispatch = true;
       else if (l !== undefined && !namedCommit) reasons.push(`${name}: ${gate} names no commit, so it is not re-dispatched here: re-record it over the PR head (a git artifact)`);
       // `no-report` names its own fix (record the report at this head): there are no findings to build.
-      else if (status !== "no-report") reasons.push(`${name}: ${gate} was recorded at this head: fix its findings in a builder pass at a new head; it is not re-dispatched here`);
+      else if (status !== "no-report") reasons.push(`${name}: ${gate} covers this head: fix its findings in a builder pass at a new head; it is not re-dispatched here`);
     }
     if (gateName === LINEAR_REVIEW_DISPATCH.gate && status !== "pass" && door?.door === "one-way") {
       // As for adversarial-review: only a review the code has moved past (or one recorded for another PR)

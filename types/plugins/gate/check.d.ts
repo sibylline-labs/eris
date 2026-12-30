@@ -103,6 +103,8 @@ export interface CheckInput {
         readonly headSource?: ReviewHeadSource | undefined;
         readonly diffSha256?: string | undefined;
         readonly base?: string | undefined;
+        /** Whether `base` is the branch the pull request targets, as a trusted event names it (`gate ci`). */
+        readonly landing?: true | undefined;
         /** The branch `headSha` is the head of, when a trusted event names it (`gate ci`). */
         readonly branch?: string | undefined;
     } | undefined;
@@ -141,10 +143,10 @@ export declare const MERGE_CARRIED_GATES: ReadonlySet<string>;
  */
 export declare function gateBoundToHead(g: Git, top: string, gate: string, commit: string, head: string, at: NetBinding): Promise<CommitBound>;
 /**
- * The binding for a change that lands on `base`: its tip when it is on origin's default branch. With no
- * base the target is not known, and any other base is only the caller's word, so both keep the strict binding.
+ * The binding `head` gives a receipt: its `base` when a trusted event named that base (`landing`), else
+ * strict. A base from a flag or a default says nothing about the branch the pull request targets.
  */
-export declare function namedBinding(g: Git, top: string, base: string | undefined): Promise<NetBinding>;
+export declare function landingBinding(g: Git, top: string, head: CheckInput["head"]): Promise<NetBinding>;
 export interface Judged {
     readonly status: GateStatus;
     readonly why?: string;

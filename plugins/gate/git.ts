@@ -219,11 +219,11 @@ export async function commitBoundToHead(g: Git, top: string, c: string, head: st
   return code.length === 0 ? { bound: true } : { bound: false, why: `${code.length} path(s) changed after it was recorded at ${lc.slice(0, 12)} (${code.slice(0, 3).join(", ")})` };
 }
 
-/** What changed from commit `from` to `to`, as `path -> "<modes> <blobs> <status>"`, gate notes left out; null when git failed. */
+/** What changed from commit `from` to `to`, as `path -> "<modes> <blobs> <status>"`, gate notes left out; null when git failed. A path is its raw bytes as latin1, so two names that are not UTF-8 stay two. */
 async function netEntries(g: Git, top: string, from: string, to: string): Promise<Map<string, string> | null> {
   const r = await run(g, top, ["diff-tree", "-r", "--raw", "-z", "--no-abbrev", "--no-renames", "--ignore-submodules=none", from, to, "--"]);
   if (!ok(r)) return null;
-  const fields = r.stdout.toString("utf8").split("\0");
+  const fields = r.stdout.toString("latin1").split("\0");
   if (fields.pop() !== "" || fields.length % 2 !== 0) return null;
   const out = new Map<string, string>();
   for (let i = 0; i < fields.length; i += 2) {
@@ -258,6 +258,8 @@ export interface NetBinding {
   /** The tip of the branch the change lands on, verified by the caller; null keeps the strict binding. */
   readonly base: string | null;
   readonly voids?: ((path: string) => boolean) | undefined;
+  /** Whether what the receipt was judged against is the same at both merge-bases; false keeps the strict binding. */
+  readonly sameBar?: ((forkThen: string, forkNow: string) => Promise<boolean>) | undefined;
 }
 
 /**
@@ -294,11 +296,14 @@ export async function netBoundToHead(g: Git, top: string, c: string, head: strin
   // A receipt recorded on the base itself has no branch change to compare.
   if (forkThen === null || forkNow === null || forkThen === lc) return strict;
   for (const fork of [forkThen, forkNow]) if ((await firstParentsTo(g, top, base, fork)) === null) return strict;
+  if (at.sameBar !== undefined && !(await at.sameBar(forkThen, forkNow))) return strict;
   const [then, now] = await Promise.all([netEntries(g, top, forkThen, lc), netEntries(g, top, forkNow, lh)]);
   if (then === null || now === null) return { bound: false, why: `git could not compare this change at ${lc.slice(0, 12)} and ${lh.slice(0, 12)}` };
+  const named = (raw: string): string => Buffer.from(raw, "latin1").toString("utf8");
   const moved = [...new Set([...then.keys(), ...now.keys()])]
     // On an unmoved tree, an entry only the earlier side has is one the base now holds as reviewed.
-    .filter((p) => then.get(p) !== now.get(p) && !(strict.bound && !now.has(p)) && (at.voids?.(p) ?? true))
+    .filter((p) => then.get(p) !== now.get(p) && !(strict.bound && !now.has(p)) && (at.voids?.(named(p)) ?? true))
+    .map(named)
     .sort();
   return moved.length === 0
     ? { bound: true }

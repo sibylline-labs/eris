@@ -2232,7 +2232,8 @@ with each `@monotone` row named, and a wider row no human `surface-widen` receip
 again; strictly-tighter governance diffs print `@governance` and `@monotone` without forcing human
 sign-off on their own while still honouring surface locks, `signoff.two-way: human`, readable
 doctrine, and hard rules). A `door-signoff` on the issue that
-does not hold is named too: `stale-head` (recorded before a later code push, on a commit that is not
+does not hold is named too: `stale-head` (recorded before a later code push or a base merge that
+[moved the change](GATE.md#merges-of-the-base), on a commit that is not
 its ancestor, or over a file artifact), `wrong-action` (no `door: merge` evidence line),
 `prose-grant-retired` (un-stamped prose created at or after `prose_cutover_at`),
 `mandate-scope-mismatch` (a v3 stamp whose scope does not match `door:signoff` for the action and

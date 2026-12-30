@@ -64,8 +64,8 @@ pushed after review merges unreviewed authorization changes.
 
 **Concrete fingerprint:** edits to `boundToHead` (`plugins/gate/unlock.ts`),
 `commitBoundToHead`, `netBoundToHead` or `NOTE_PREFIX` (`plugins/gate/git.ts`),
-`gateBoundToHead` or `MERGE_CARRIED_GATES` (`plugins/gate/check.ts`), a base the
-caller names without it being the pull request's target or on the default branch, or
+`gateBoundToHead` or `MERGE_CARRIED_GATES` (`plugins/gate/check.ts`), a base
+that neither `--pr` nor the CI event has verified as the pull request's target, or
 `resolveTargetHead` (`plugins/gate/artifact.ts`), or a `headSha` / `diffSha256`
 left `undefined` on a path that still passes.
 

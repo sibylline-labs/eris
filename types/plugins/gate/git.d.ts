@@ -72,6 +72,8 @@ export interface NetBinding {
     /** The tip of the branch the change lands on, verified by the caller; null keeps the strict binding. */
     readonly base: string | null;
     readonly voids?: ((path: string) => boolean) | undefined;
+    /** Whether what the receipt was judged against is the same at both merge-bases; false keeps the strict binding. */
+    readonly sameBar?: ((forkThen: string, forkNow: string) => Promise<boolean>) | undefined;
 }
 /**
  * `commitBoundToHead`, decided across merges of `base` by the branch's own change: when only such merges

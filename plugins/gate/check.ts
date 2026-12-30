@@ -106,7 +106,7 @@ import {
   vocabularyClasses,
 } from "eris/gates-contract";
 import { branchesAt, checkedOutBranch, FINAL_GATES, rebuildDiff, recordedCommits, resolveArtifact, resolveTargetHead, targetRoot } from "./artifact";
-import { defaultTip, onDefaultBranch } from "./contained";
+import { defaultTip } from "./contained";
 import { type BurdenRubric, burdenOf, type EvidenceKind, owedBy, owedWarning, unmet } from "./burden";
 import { assertValidListing, precondition, stop, unwrap } from "./failure";
 import { effectiveClass } from "./floor";
@@ -189,6 +189,8 @@ export interface CheckInput {
         readonly headSource?: ReviewHeadSource | undefined;
         readonly diffSha256?: string | undefined;
         readonly base?: string | undefined;
+        /** Whether `base` is the branch the pull request targets, as a trusted event names it (`gate ci`). */
+        readonly landing?: true | undefined;
         /** The branch `headSha` is the head of, when a trusted event names it (`gate ci`). */
         readonly branch?: string | undefined;
       }
@@ -229,12 +231,11 @@ export function gateBoundToHead(g: Git, top: string, gate: string, commit: strin
 }
 
 /**
- * The binding for a change that lands on `base`: its tip when it is on origin's default branch. With no
- * base the target is not known, and any other base is only the caller's word, so both keep the strict binding.
+ * The binding `head` gives a receipt: its `base` when a trusted event named that base (`landing`), else
+ * strict. A base from a flag or a default says nothing about the branch the pull request targets.
  */
-export async function namedBinding(g: Git, top: string, base: string | undefined): Promise<NetBinding> {
-  const tip = base === undefined ? null : await revParse(g, base, top);
-  return { base: tip !== null && (await onDefaultBranch(g, top, tip)) ? tip : null };
+export async function landingBinding(g: Git, top: string, head: CheckInput["head"]): Promise<NetBinding> {
+  return { base: head?.landing === true && head.base !== undefined ? await revParse(g, head.base, top) : null };
 }
 
 export interface Judged {
@@ -509,7 +510,7 @@ async function judge(c: Checking, latest: Latest | undefined, doctrine: Doctrine
       }
     }
     const resolved = await resolveTargetHead(c.input.g, c.input.cwd, e.report.target.repo, c.input.head?.base, c.input.head?.headSha, e.report.target.head_sha, e.report.target.pr, async (top, recorded, head) =>
-      gateBoundToHead(c.input.g, top, r.gate, recorded, head, c.input.binding ?? (await namedBinding(c.input.g, top, c.input.head?.base))),
+      gateBoundToHead(c.input.g, top, r.gate, recorded, head, c.input.binding ?? (await landingBinding(c.input.g, top, c.input.head))),
     );
     const headSha = resolved?.headSha ?? c.input.head?.headSha;
     const diffSha256 = c.input.head?.diffSha256 ?? resolved?.diffSha256;
@@ -775,7 +776,7 @@ function signoffForDoor(
 }
 
 /**
- * Head-binding check for an R0 (`human-before`) `door-signoff` receipt in `checkGates`:
+ * Head-binding check for an R0 (`human-before`) `door-signoff`, or a `bleed-reducing`, receipt in `checkGates`:
  * - when explicit `--head-sha` is supplied, requires a committed `git` artifact bound to `--head-sha`
  *   (`gateBoundToHead`, matching `checkUnlock`: `file` artifacts, missing commits, repo mismatches, or code
  *   changes after sign-off fail closed as `stale-head`);
@@ -801,7 +802,7 @@ async function r0SignoffHeadGap(c: Checking, signoff: Latest): Promise<string | 
     if (top === null) {
       return `stale-head (no local checkout of ${a.repo} to verify head binding against ${explicitHead.slice(0, 12)})`;
     }
-    const b = await gateBoundToHead(c.input.g, top, DOOR_SIGNOFF, a.commit, explicitHead, await namedBinding(c.input.g, top, c.input.head?.base));
+    const b = await gateBoundToHead(c.input.g, top, signoff.receipt.gate, a.commit, explicitHead, await landingBinding(c.input.g, top, c.input.head));
     return b.bound ? null : `stale-head (${b.why})`;
   }
   if (a._tag !== "git") return null;
@@ -814,7 +815,7 @@ async function r0SignoffHeadGap(c: Checking, signoff: Latest): Promise<string | 
   }
   const head = await revParse(c.input.g, "HEAD", top);
   if (head === null) return "stale-head (checkout HEAD does not resolve)";
-  const b = await gateBoundToHead(c.input.g, top, DOOR_SIGNOFF, a.commit, head, await namedBinding(c.input.g, top, c.input.head?.base));
+  const b = await gateBoundToHead(c.input.g, top, signoff.receipt.gate, a.commit, head, await landingBinding(c.input.g, top, c.input.head));
   return b.bound ? null : `stale-head (${b.why})`;
 }
 

@@ -457,18 +457,24 @@ merge that drops the base's side. Any other history, one of the branch's own com
 a merge included, keeps the strict rule: only `thoughts/` may differ. A branch commit pushed onto the base by
 fast-forward cannot be told from the base's own history.
 
-Under `--unlock`, a `posture-check` or `adversarial-review` is judged per surface: a moved path voids the
-review of the surface that owns it, and leaves another surface's review alone while the change still crosses
-the owner. A path no crossed surface owns voids every review, and any moved path voids the review of a
-surface crossed through a linked door. A `door-signoff` covers the whole change, so
-any moved path voids it.
+A file the base takes exactly as reviewed does not void a receipt when the whole tree is otherwise unmoved.
 
-The base is `--base` (the event's base under `gate ci`), and it counts when `--unlock merge --pr` has held it
-to the pull request's target or when it is on origin's default branch. Any other base keeps the strict rule,
-and so does a plain `gate check` given no `--base`: the branch the change lands on is not known. Fetch before
-checking: a merged commit `--base` does not hold reads as a code change.
+This holds only for a merge into a branch eris has verified: `--unlock merge --pr <N>`, which reads the pull
+request's target, and `gate ci`, which reads it from the event. `--unlock merge` without `--pr`, a plain `gate
+check`, and `--unlock deploy` or `effect` (which run the whole tree, not the change) keep the strict rule. Fetch
+before checking: a merged commit the base ref does not hold reads as a code change.
 
-Every other receipt keeps the strict rule: `define-future`, `surface-widen`, a `user_impact` class, `linear-review`
+Under `--unlock`, a `posture-check` or `adversarial-review` is judged per surface:
+
+- a moved path voids the review of the surface that owns it, and leaves another surface's review alone while the
+  change still crosses the owner; a path no crossed surface owns voids every review;
+- a base merge that changes the surface's registry entry or vocabulary voids its review;
+- a surface crossed only through a linked door keeps the strict rule, and any moved path voids the review of one
+  that is also crossed by path.
+
+A `door-signoff` covers the whole change, so any moved path voids it.
+
+Every other receipt keeps the strict rule: `define-future`, `bleed-reducing`, `surface-widen`, a `user_impact` class, `linear-review`
 and an `unlocked-<action>` announcement. `final-gates` and CI judge the merged tree, which is where a base commit that
 breaks the change from another file shows.
 
