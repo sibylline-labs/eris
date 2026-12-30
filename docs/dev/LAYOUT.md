@@ -9,6 +9,9 @@ eris                    # POSIX sh shim: unsets BUN_CONFIG_VERBOSE_FETCH, execs 
 bin/eris.ts             # the package's `eris` command (package.json `bin`, for an npm or bun install): an
                         #   `env -S bun --no-env-file --config=/dev/null` shebang, refuses BUN_CONFIG_VERBOSE_FETCH
                         #   (eris-verbose-fetch-set), then runs src/main.ts's runProgram; tests/bin.test.ts
+eris.config.ts          # how eris and the harness run this repo (conventions, ci.local gates, ratchets)
+pragma.ts               # the architecture rules `pragma lint --strict` holds
+REVIEW.md               # what a pull request review checks
 package.json            # @sibylline-labs/eris: `bin`, `exports`, and `files`, the allow-list of what the npm
                         #   tarball holds (tests/package.test.ts reads `npm pack --dry-run`)
 src/                    # The TS program the shim and the bin run

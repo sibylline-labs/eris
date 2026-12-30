@@ -295,11 +295,11 @@ describe("the package's exports", () => {
       const j = JSON.parse(readFileSync(join(REPO, m), "utf8")) as Record<string, Record<string, string> | undefined>;
       return ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies"].flatMap((k) => Object.entries(j[k] ?? {}).map(([name, spec]) => ({ at: m, name, spec })));
     });
-    // Scoped packages anyone can install from npm, by exact name: a third one is a decision, not a scope match.
-    const PUBLIC_SCOPED = new Set(["@modelcontextprotocol/sdk", "@sibylline-labs/hera"]);
+    // Scoped packages anyone can install from npm, by exact name: another one is a decision, not a scope match.
+    const PUBLIC_SCOPED = new Set(["@modelcontextprotocol/sdk", "@sibylline-labs/hera", "@sibylline-labs/pragma"]);
     // Positive control: the walk reads the contract package's own dependencies.
     expect(deps).toContainEqual({ at: "packages/gates-contract/package.json", name: "effect", spec: "4.0.6" });
-    const offRegistry = deps.filter((d) => (d.name.startsWith("@") && !d.name.startsWith("@types/") && !PUBLIC_SCOPED.has(d.name)) || !/^[\^~]?\d+\.\d+\.\d+$/.test(d.spec));
+    const offRegistry = deps.filter((d) => (d.name.startsWith("@") && !d.name.startsWith("@types/") && !PUBLIC_SCOPED.has(d.name)) || !/^[\^~]?\d+\.\d+\.\d+(?:-(?:alpha|beta|rc)\d*)?$/.test(d.spec));
     expect(offRegistry).toEqual([]);
   });
 });
