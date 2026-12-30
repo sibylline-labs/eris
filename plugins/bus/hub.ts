@@ -290,7 +290,7 @@ function probeRefusal(options: ConnectHubOptions, signal: AbortSignal): Promise<
     Effect.match(request, {
       onSuccess: (): HubAnswer | null => null,
       onFailure: (err): HubAnswer | null => {
-        if (!RateLimitedError.is(err) && !(HeraHttpError.is(err) && err.reason === "HttpStatusError")) return null;
+        if (!RateLimitedError.is(err) && !(HeraHttpError.is(err) && (err.reason === "HttpStatusError" || err.reason === "RedirectRefused"))) return null;
         if (err.status === undefined) return null;
         const code = problemCode(err.body);
         return code === undefined ? { status: err.status } : { status: err.status, code };

@@ -6,8 +6,8 @@
       "name": "@sibylline-labs/eris",
       "dependencies": {
         "@modelcontextprotocol/sdk": "1.32.2",
-        "@sibylline-labs/hera": "0.2.3",
-        "effect": "4.0.6",
+        "@sibylline-labs/hera": "0.4.1",
+        "effect": "4.2.1",
         "yaml": "2.9.1",
       },
       "devDependencies": {
@@ -22,8 +22,8 @@
       "name": "@sibylline-labs/bus-contract",
       "version": "0.1.0",
       "dependencies": {
-        "@sibylline-labs/hera": "0.2.3",
-        "effect": "4.0.6",
+        "@sibylline-labs/hera": "0.4.1",
+        "effect": "4.2.1",
       },
       "devDependencies": {
         "bun-types": "1.5.0",
@@ -34,8 +34,8 @@
       "name": "@sibylline-labs/gates-contract",
       "version": "0.1.0",
       "dependencies": {
-        "@sibylline-labs/hera": "0.2.3",
-        "effect": "4.0.6",
+        "@sibylline-labs/hera": "0.4.1",
+        "effect": "4.2.1",
         "yaml": "2.9.1",
       },
       "devDependencies": {
@@ -51,7 +51,7 @@
       "name": "@sibylline-labs/socrates-core",
       "version": "0.1.0",
       "dependencies": {
-        "effect": "4.0.6",
+        "effect": "4.2.1",
       },
       "devDependencies": {
         "bun-types": "1.5.0",
@@ -62,8 +62,8 @@
       "name": "@sibylline-labs/yak-contract",
       "version": "0.1.0",
       "dependencies": {
-        "@sibylline-labs/hera": "0.2.3",
-        "effect": "4.0.6",
+        "@sibylline-labs/hera": "0.4.1",
+        "effect": "4.2.1",
       },
       "devDependencies": {
         "bun-types": "1.5.0",
@@ -80,7 +80,7 @@
 
     "@sibylline-labs/gates-contract": ["@sibylline-labs/gates-contract@workspace:packages/gates-contract"],
 
-    "@sibylline-labs/hera": ["@sibylline-labs/hera@0.2.3", "", { "dependencies": { "effect": "^4.0.0" }, "peerDependencies": { "@earendil-works/chord": "1.4.0", "@earendil-works/pi-ai": "1.4.0", "@earendil-works/pi-durable": "1.4.0", "@earendil-works/pi-telemetry": "1.4.0", "agents": "0.30.1" }, "optionalPeers": ["@earendil-works/chord", "@earendil-works/pi-ai", "@earendil-works/pi-durable", "@earendil-works/pi-telemetry", "agents"] }, "sha512-TC4zVxqHpogni2HG5bLcoAk6y21iAHOj6KoDIbjgzL4qEmr1LkdIwcCZkI9m/475KOokvpnFMPsEXj3/X/HGmw=="],
+    "@sibylline-labs/hera": ["@sibylline-labs/hera@0.4.1", "", { "dependencies": { "effect": "^4.0.0" }, "peerDependencies": { "@earendil-works/chord": "1.4.0", "@earendil-works/pi-ai": "1.4.0", "@earendil-works/pi-durable": "1.4.0", "@earendil-works/pi-telemetry": "1.4.0", "agents": "0.30.1" }, "optionalPeers": ["@earendil-works/chord", "@earendil-works/pi-ai", "@earendil-works/pi-durable", "@earendil-works/pi-telemetry", "agents"] }, "sha512-yluhNQ9H038EJJhcIknyiRmM+DAU2acwQsKt/FmjxCMl07jQsuG6eST0qzz9bcH3WYvRp5t8DI0SbYhpzBn2Mg=="],
 
     "@sibylline-labs/outbound-scan": ["@sibylline-labs/outbound-scan@workspace:packages/outbound-scan"],
 
@@ -128,7 +128,7 @@
 
     "ee-first": ["ee-first@1.1.1", "", {}, "sha512-WMwm9LhRUo+WUaRN+vRuETqG89IgZphVSNkdFgeb6sS/E4OrDIN7t48CAewSHXc6C8lefD8KKfr5vY61brQlow=="],
 
-    "effect": ["effect@4.0.6", "", {}, "sha512-Tc3mkzuLR6t6P9dhLt0D2GrxYtmU5td4XEJEiXCmILz53IRIfJyHsKZWjTA3xEjiwpNTtXBgI4iqYPxMztBDrw=="],
+    "effect": ["effect@4.2.1", "", {}, "sha512-8iAVVp7ERkoZ/UnvdLryTMv84qJZTdcBHDJgKuPWsfZNrIvcE+otuWtFeEXvobvCmJqoJ++V18Va7ZjNbF2+xw=="],
 
     "encodeurl": ["encodeurl@2.0.3", "", {}, "sha512-mIteYONiEfc4xWf2F1WXovh1c8npzS00vNeiUPdwFF+QlVJni+gNvpQltLMQhob8rew/bWWc/bGTuUr0EUGt0w=="],
 
@@ -279,8 +279,6 @@
     "zod": ["zod@3.25.76", "", {}, "sha512-gzUt/qt81nXsFGKIFcC3YnfEAx5NkunCfnDlvuBSSFS02bcXu4Lmea0AFIUwbLWxWPx3d9p8S5QoaujKcNQxcQ=="],
 
     "zod-to-json-schema": ["zod-to-json-schema@3.25.2", "", { "peerDependencies": { "zod": "^3.25.28 || ^4" } }, "sha512-O/PgfnpT1xKSDeQYSCfRI5Gy3hPf91mKVDuYLUHZJMiDFptvP41MSnWofm8dnCm0256ZNfZIM7DSzuSMAFnjHA=="],
-
-    "@sibylline-labs/pragma/effect": ["effect@4.2.1", "", {}, "sha512-8iAVVp7ERkoZ/UnvdLryTMv84qJZTdcBHDJgKuPWsfZNrIvcE+otuWtFeEXvobvCmJqoJ++V18Va7ZjNbF2+xw=="],
 
     "body-parser/content-type": ["content-type@2.1.0", "", {}, "sha512-mj7UPXE0jaqaOsukNZRUEfEi2AcL7C/vwmwcHV0O97eO1E1pxBZuyjlZrx5seTaNBg1U6+o35wpa35Qfcc+7ag=="],
 

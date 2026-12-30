@@ -16,8 +16,8 @@
     "typecheck": "tsc --noEmit -p ."
   },
   "dependencies": {
-    "@sibylline-labs/hera": "0.2.3",
-    "effect": "4.0.6"
+    "@sibylline-labs/hera": "0.4.1",
+    "effect": "4.2.1"
   },
   "devDependencies": {
     "bun-types": "1.5.0",

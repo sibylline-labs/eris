@@ -132,7 +132,7 @@ function problemCode(body: string | undefined, status: number): string {
 
 function mapFailure(err: HttpFailure, op: MandateOp): MandateError {
   if (RateLimitedError.is(err)) return err;
-  if (err.reason === "Timeout" || err.reason === "NetworkError") {
+  if (err.reason === "Timeout" || err.reason === "NetworkError" || err.reason === "RedirectRefused") {
     return mandateUnreachable(`cannot reach ${err.url} for the mandate ${op} (${err.reason})`);
   }
   if (err.reason !== "HttpStatusError") {
