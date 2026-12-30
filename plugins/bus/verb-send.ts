@@ -1,15 +1,16 @@
 /**
  * verb-send.ts — `eris bus send --to <subject> [--kind <k>] [--delivery <d>] [--reply-to <token>]
  * [--id <publish id>] [--active-within <dur>] [<body>]`: publish one `bus-channel@1` message on the
- * org's channel as the operator, over the gateway's member route (`POST /v1/bus/publish`, with the
- * `eris login` bearer). It needs no daemon, session or `bus.sock`.
+ * org's channel as the operator, over the running daemon's hub socket or the gateway's member route
+ * (`POST /v1/bus/publish`, with the `eris login` bearer). It needs no daemon or session
+ * (`publishChannel`).
  *
  * Invariants:
  *  - The message is screened (`screenPublish`: decoded under the vendored contract, then refused on
  *    any `BUS_SECRET_PREFIXES` token in the body) before the login is read or anything is sent: a
  *    credential never leaves the machine, and the refusal names the prefix, never the body.
- *  - Only the hub's 200 answer proves the write: any other answer, or none, exits non-zero.
- *    A socket publish gets no answer on success, which is why this verb publishes over HTTP.
+ *  - Only the hub's `published` or 200 answer proves the write: any other answer, or none, exits
+ *    non-zero.
  *  - The publish id is the hub's dedupe key: a retry with the same `--id` is answered `c_seq` 0 and
  *    delivered to nobody again.
  *

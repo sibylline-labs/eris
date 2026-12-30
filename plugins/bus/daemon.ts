@@ -114,9 +114,10 @@ import type { BusEnvelope, SubjectPattern } from "eris/bus-contract";
 import { accepts, formatTerm, parseTerm, passes, subjectPatternsOf, subscribed } from "./subscription-filter";
 import type { SubscriptionTerm } from "./subscription-filter";
 import type { BusMachineId } from "eris/bus-contract";
+import { screenPublish } from "./direct";
 import { connectHub } from "./hub";
 import type { HubLink, RosterFrame } from "./hub";
-import { LOCAL_LINE_MAX, PATTERNS_PER_SESSION_MAX, PENDING_MAX, decodeLocalRequest, encodeLocal } from "./local-wire";
+import { LOCAL_LINE_MAX, PATTERNS_PER_SESSION_MAX, PENDING_MAX, decodeLocalRequest, encodeLocal, loginDigest } from "./local-wire";
 import { keyField, sessionRefOf } from "./local-wire";
 import type { LocalErrorCode, LocalReply, LocalRequest, LocalRoster, LocalStatus, SessionRef } from "./local-wire";
 import { createBusLog, errorName, storeErrorCode } from "./log-events";
@@ -177,6 +178,8 @@ export const ATTACH_BACKOFF_MS = 1_000;
 export const ATTACH_BACKOFF_MAX_MS = 5 * 60_000;
 /** How long after an attach a `bad_frame` is read as its answer. */
 export const ATTACH_ANSWER_MS = 5_000;
+/** How long a socket publish waits for its `published` before the caller is told to use HTTP. */
+export const PUBLISH_ANSWER_MS = 5_000;
 
 /** The identity a `session_attach` carries, which a bind that omits a field inherits from the live binding. */
 const IDENTITY_FIELDS = ["agent", "repo", "issue", "lane", "caller_session"] as const;
@@ -290,6 +293,8 @@ export interface StartBusOptions {
   readonly livenessBoundMs?: number | undefined;
   /** How long a hub socket holds before a fault is over; `HUB_SETTLED_MS` when absent. */
   readonly hubSettleMs?: number | undefined;
+  /** `PUBLISH_ANSWER_MS` when absent. */
+  readonly publishAnswerMs?: number | undefined;
   /** This device's id (`readDeviceId`), which the machine id is bound to; null or absent when it has none. */
   readonly deviceId?: string | null | undefined;
   /** Take a new machine id, whatever the store holds (`eris bus run --new-machine-id`). */
@@ -899,6 +904,23 @@ function run(options: StartBusOptions, paths: BusPaths, lock: DirLockHandle): Bu
     let attachHeld: ReturnType<typeof setTimeout> | null = null;
     let attachHolds = 0;
     let attachHoldEndedAt = 0;
+    // Socket publishes awaiting their answer, by id. `hubLacksAck` marks a connection whose hub refused
+    // `ack` (`bad_frame` with no `ref`), so later publishes go straight to HTTP until the next open.
+    const publishes = new Map<string, { readonly conn: Conn; readonly timer: ReturnType<typeof setTimeout> }>();
+    let hubLacksAck = false;
+    const ownLogin = loginDigest(options.login.url, options.login.token);
+    /** Answer the publish waiting on `id`, if any: with the hub's confirmation, or `unsent`. */
+    const settlePublish = (id: string, confirmed?: { readonly c_seq: number; readonly delivered: number }): boolean => {
+      const waiting = publishes.get(id);
+      if (waiting === undefined) return false;
+      publishes.delete(id);
+      clearTimeout(waiting.timer);
+      send(waiting.conn, confirmed === undefined ? { op: "channel_publish_unsent", id } : { op: "channel_published", id, c_seq: confirmed.c_seq, delivered: confirmed.delivered });
+      return true;
+    };
+    const settleAllPublishes = (): void => {
+      for (const id of [...publishes.keys()]) settlePublish(id);
+    };
     const clearWave = (): void => {
       if (waveTimer !== null) clearTimeout(waveTimer);
       waveTimer = null;
@@ -1172,6 +1194,7 @@ function run(options: StartBusOptions, paths: BusPaths, lock: DirLockHandle): Bu
       send(conn, { op: "handing_over", pid: process.pid });
       if (handingOver) return;
       handingOver = true;
+      settleAllPublishes();
       // The new daemon's connect can replace the hub socket at any moment: nothing waits from here.
       guarded(undefined, () => void flushAck());
       clearChannelTimers();
@@ -1492,6 +1515,30 @@ function run(options: StartBusOptions, paths: BusPaths, lock: DirLockHandle): Bu
           send(conn, { op: "channel_bound", session: attach.session });
           return;
         }
+        case "channel_publish": {
+          const { id } = request;
+          const message = screenPublish(request.message);
+          if (
+            Result.isFailure(message) ||
+            request.login !== ownLogin ||
+            hubLacksAck ||
+            publishes.has(id) ||
+            hub.staleMs() !== null ||
+            !hub.send({
+              t: "publish",
+              id,
+              message: message.success,
+              ...(request.active_within_seconds === undefined ? {} : { active_within_seconds: request.active_within_seconds }),
+              ack: true,
+            })
+          ) {
+            send(conn, { op: "channel_publish_unsent", id });
+            return;
+          }
+          const timer = setTimeout(() => settlePublish(id), options.publishAnswerMs ?? PUBLISH_ANSWER_MS);
+          publishes.set(id, { conn, timer });
+          return;
+        }
         case "channel_subscribe": {
           const binding = liveBinding(request.session);
           if (binding === null) return refuse(conn, "unbound");
@@ -1655,8 +1702,17 @@ function run(options: StartBusOptions, paths: BusPaths, lock: DirLockHandle): Bu
           confirmed = Math.max(confirmed, cursor);
           if (sincePrune >= pruneEvery) prune();
         }),
-      onError: (code) => {
+      onPublished: ({ id, c_seq, delivered }) => void settlePublish(id, { c_seq, delivered }),
+      onDisconnect: () => settleAllPublishes(),
+      onError: (code, ref) => {
         log.warn("bus.hub_error", { code });
+        // A refused publish burns no id: HTTP answers it again, with the refusal the verb reports.
+        if (ref !== undefined && settlePublish(ref)) return;
+        if (code === "bad_frame" && ref === undefined && publishes.size > 0) {
+          hubLacksAck = true;
+          settleAllPublishes();
+          return;
+        }
         const now = Date.now();
         if (code !== "bad_frame" || attachHeld !== null || now - attachSentAt > ATTACH_ANSWER_MS) return;
         clearWave();
@@ -1680,6 +1736,7 @@ function run(options: StartBusOptions, paths: BusPaths, lock: DirLockHandle): Bu
       onOpen: () => {
         // A new connection may reach another hub (a rollback): its roster says again whether it tracks activity.
         hubTracksActivity = false;
+        hubLacksAck = false;
         touchResentAt.clear();
         attached.clear();
         clearWave();
@@ -1764,6 +1821,7 @@ function run(options: StartBusOptions, paths: BusPaths, lock: DirLockHandle): Bu
             return;
           }
           stopped = true;
+          settleAllPublishes();
           guarded(undefined, () => void flushAck());
           clearChannelTimers();
           waker.stop();
