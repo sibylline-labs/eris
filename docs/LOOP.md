@@ -374,10 +374,12 @@ later verb (`open`, `status`, `resume`, `stop`, `reap`) addresses the block by t
 `-S <server>`, never by mutable label. When the Rex index is empty, no verb invokes `rex`.
 
 Because Rex's persistent `options.env` is stored with the terminal and is not for secrets, the child's
-scrubbed environment (plus any names `LoopDefaults.launchEnv` supplies) is written to an owner-only
+scrubbed environment (plus `ERIS_LOOP_REX_SESSION` set to the shared session label, and any names
+`LoopDefaults.launchEnv` supplies) is written to an owner-only
 file under `~/.eris/loop/rex/env/<random>.env`. The terminal starts `/bin/sh -c` with a wrapper that
 sources the file, removes it (`rm -f`), and `exec`s the command — never placing secrets in argv or
-Rex options, and explicitly `unset`ting scrubbed names so the Rex server's own environment cannot
+Rex options, and explicitly `unset`ting scrubbed names (including `ERIS_LOOP_REX_SESSION` on non-Rex
+children) so the Rex server's own environment cannot
 leak through. `REX_*`, `TERM*`, `COLORTERM`, `PWD`, `OLDPWD`, `SHLVL` and `_` are left to Rex.
 
 ## open (alias `attach`)
@@ -599,6 +601,7 @@ Report to: <KEY> — the hand-back command below also posts your hand-back on <K
 Caller: <name>                             (--caller)
 Model: <model>                             (--model)
 Host: demeter — you run in a cloud sandbox, ... push that branch with `git push origin HEAD` ... (--host demeter)
+Rex: this loop runs in window `<slug>-<ISSUE>` of the shared Rex session `<label>`. Do not run `rex session rename` ... (when launched in Rex)
 Repo: <--cwd> — this session starts in <root> (repo.session_root); do the issue's work in the repo.
 Stack on: #<n> <url> — branch from origin/<head>, open your PR with `gh pr create --base <head>`, ... (--stack-on)
 Context: <one line>                        (--context)

@@ -8,7 +8,7 @@
 
 import { describe, expect, it } from "bun:test";
 import { LoopFailure } from "../plugins/loop/failure";
-import { composePrompt, continuationPrompt, NO_BACKGROUND_LINE } from "../plugins/loop/prompt";
+import { composePrompt, continuationPrompt, NO_BACKGROUND_LINE, rexSessionLine } from "../plugins/loop/prompt";
 
 describe("composePrompt", () => {
   it("writes every header line that was given, in order, then the body", () => {
@@ -74,5 +74,33 @@ describe("composePrompt", () => {
       "Carry on.\nClaim: claim-0002 — this loop holds ABC-7's claim until its hand-back.\nHand-back: post your hand-back once, with `eris loop hand-back ABC-7 --claim claim-0002 < <file>` (the body on stdin): it releases ABC-7's claim with the hand-back as its response, and comments wherever no claim holds.",
     );
     expect(continuationPrompt("Carry on.", null, "other")).toBe("Carry on.");
+  });
+
+  // admits: algorithmic: optional rexLine placement and shared-session rename wording in composePrompt; no type enforces prompt text or line order.
+  it("writes the Rex: shared-session header line after Model: when rexLine is given, and omits it otherwise", () => {
+    /** When a Rex-hosted loop is not told to leave the shared session's label alone and rename only its window, Rex's SessionStart hook or a skill tells every loop to run `rex session rename` so the last loop wins: observed on the composed prompt text. */
+    const line = rexSessionLine("eris-loops", "one-shot-ABC-7");
+    expect(line).toContain("eris-loops");
+    expect(line).toContain("one-shot-ABC-7");
+    expect(line).toContain("rex session rename");
+    expect(line).toContain("rex window rename");
+    const withRex = composePrompt({
+      slug: "one-shot",
+      issue: "ABC-7",
+      body: "B",
+      model: "sonnet",
+      rexLine: line,
+    });
+    expect(withRex).toBe(
+      [
+        "Loop one-shot · target issue ABC-7",
+        "Model: sonnet",
+        line,
+        "Hand-back: post your hand-back once, with `eris loop hand-back ABC-7 < <file>` (the body on stdin): it releases ABC-7's claim with the hand-back as its response, and comments wherever no claim holds.",
+        "",
+        "B",
+      ].join("\n"),
+    );
+    expect(composePrompt({ slug: "one-shot", issue: "ABC-7", body: "B", model: "sonnet" })).not.toContain("Rex:");
   });
 });

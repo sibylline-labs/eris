@@ -219,6 +219,37 @@ describe("Rex multiplexer resolution and launch", () => {
     expect(rex.state().sessions).toEqual([{ session_id: replacement, label: "eris-loops" }]);
   });
 
+  // admits: boundary-io: exercises real `/bin/sh -c WRAPPER` env-file delivery, Rex launch prompt composition, and legacy headless scrubbing across process boundaries; no type or lint enforces runtime env or prompt text.
+  it("tells Rex-hosted loops to rename only their window and exports ERIS_LOOP_REX_SESSION, while legacy launches omit both and scrub inherited ERIS_LOOP_REX_SESSION", async () => {
+    /** When a Rex launch omits the Rex: shared-session header or ERIS_LOOP_REX_SESSION, loops overwrite the shared session's label; when a legacy child inherits ERIS_LOOP_REX_SESSION, hooks misclassify a non-Rex session as shared: observed on the prompt argv, child env, and legacy --settings env. */
+    w.installRex({ runCommand: true });
+    const rRex = await launch(["--rex-session", "team-loops"], {
+      env: { FAKE_CLAUDE_ENV_KEYS: "ERIS_LOOP_REX_SESSION" },
+    });
+    expect([rRex.rc, rRex.stderr]).toEqual([0, ""]);
+    const rexPrompt = w.calls()[0]!.at(-1)!;
+    expect(rexPrompt).toContain("\nRex: ");
+    expect(rexPrompt).toContain("`one-shot-ABC-7`");
+    expect(rexPrompt).toContain("`team-loops`");
+    expect(rexPrompt).toContain("`rex session rename`");
+    expect(rexPrompt).toContain("`rex window rename <label>`");
+    expect(w.childEnvs()[0]).toMatchObject({ ERIS_LOOP_REX_SESSION: "team-loops" });
+
+    // A legacy launch spawned from inside a Rex loop scrubs ERIS_LOOP_REX_SESSION and omits the Rex: header.
+    const rLegacy = await loop(w, ["launch", "one-shot", "ABC-8", "--cwd", w.repo, "--model", "sonnet", "--multiplexer", "legacy"], {
+      env: { ERIS_LOOP_REX_SESSION: "team-loops", FAKE_CLAUDE_ENV_KEYS: "ERIS_LOOP_REX_SESSION" },
+    });
+    expect([rLegacy.rc, rLegacy.stderr]).toEqual([0, ""]);
+    const legacyCall = w.calls()[1]!;
+    const legacyPrompt = legacyCall[1]!;
+    expect(legacyPrompt).not.toContain("\nRex: ");
+    expect(w.childEnvs()[1]).toMatchObject({ ERIS_LOOP_REX_SESSION: null });
+    const settingsIdx = legacyCall.indexOf("--settings");
+    expect(settingsIdx).toBeGreaterThan(-1);
+    const settings = JSON.parse(legacyCall[settingsIdx + 1]!) as { env: Record<string, string> };
+    expect(settings.env.ERIS_LOOP_REX_SESSION).toBe("");
+  });
+
   // admits: boundary-io: multiplexer probe interacts with PATH, semver ordering and live subprocess exit codes; auto must fall back silently when absent, warn once when < 1.0 or stopped, read `rex version` when whoami omits rex_version, and `--multiplexer rex` must fail closed before claiming.
   it("handles auto fallback (absent, < 1.0, stopped), version fallback, --multiplexer legacy, and fail-closed --multiplexer rex before claiming", async () => {
     /** When auto fails instead of falling back, or --multiplexer rex claims the issue before refusing, operators without Rex are broken and explicit Rex failures orphan claims: observed on exit codes, stderr warnings, gateway request logs and legacy spawns. */

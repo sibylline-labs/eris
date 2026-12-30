@@ -47,6 +47,8 @@ export { RexCoords };
 export const REX_MIN_VERSION = "1.0.0";
 /** The Rex session loops open their windows in, unless `--rex-session` names another. */
 export const REX_SESSION_DEFAULT = "eris-loops";
+/** The env var set inside every Rex window `openRexWindow` creates, naming its shared container session. */
+export const REX_LOOP_SESSION_ENV = "ERIS_LOOP_REX_SESSION";
 /** A Rex call answers fast; a server that does not is unreachable. */
 const REX_TIMEOUT_MS = 15_000;
 /** Brief pause after Ctrl+C before closing a block so the program can handle SIGINT. */
@@ -314,7 +316,7 @@ const ENV_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const shQuote = (v: string): string => `'${v.replaceAll("'", `'\\''`)}'`;
 
 /** Always scrubbed from a Rex terminal even if inherited from the Rex server's own env. */
-const ALWAYS_UNSET = ["CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_HOST_SESSION_ID", "ERIS_YAKS_TOKEN", "ERIS_CHECKS_TOKEN"];
+const ALWAYS_UNSET = ["CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_HOST_SESSION_ID", "ERIS_YAKS_TOKEN", "ERIS_CHECKS_TOKEN", REX_LOOP_SESSION_ENV];
 
 /** Every name the env file must `unset` so the Rex server's own env cannot leak into the loop child. */
 export function rexUnsetNames(
@@ -371,7 +373,7 @@ export interface RexOpen {
 export async function openRexWindow(run: Run, o: RexOpen): Promise<RexCoords> {
   const envFile = join(envDir(run.home), `${randomBytes(12).toString("hex")}.env`);
   try {
-    writeOwnerOnly(envDir(run.home), envFile, envFileText(o.env, o.unset));
+    writeOwnerOnly(envDir(run.home), envFile, envFileText({ ...o.env, [REX_LOOP_SESSION_ENV]: o.sessionLabel }, o.unset));
   } catch (e) {
     launchFailed(`cannot write the loop's env file under ${envDir(run.home)}: ${(e as Error).message}`);
   }

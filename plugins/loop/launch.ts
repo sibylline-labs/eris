@@ -46,7 +46,7 @@ import { HOST_AUTO, HOST_DEMETER, normaliseHost } from "./host";
 import { checkCwd, HAND_BACK_MAX, ISSUE_RE, loopOf, normaliseCaller, normaliseCallerSession, normaliseContext, normaliseModel, normaliseReportTo, normaliseSlug, sessionName, sessionRoot } from "./names";
 import { launchAuto, type Placement } from "./place";
 import { dropPointer, writePointer } from "./pointers";
-import { type ComposePromptInput, composePrompt } from "./prompt";
+import { type ComposePromptInput, composePrompt, rexSessionLine } from "./prompt";
 import {
   normaliseMultiplexer,
   normaliseRexSession,
@@ -279,6 +279,7 @@ async function launchHolding(run: Run, input: LaunchInput, held: Ticket[]): Prom
     const tree = await treeOf(run.defaults, run, { cwd, claimSha: reserved?.bundleSha, issue });
     const body = readLoopBody(tree, slug);
     const derived = await deriveLoopProfile(run, { body, tree, issue, cwd, ep });
+    const windowLabel = `${slug}-${issue}`;
     const header: ComposePromptInput = {
       slug,
       issue,
@@ -291,6 +292,7 @@ async function launchHolding(run: Run, input: LaunchInput, held: Ticket[]): Prom
       model,
       claimId,
       stackOn,
+      ...(host !== null ? { rexLine: rexSessionLine(rexSession, windowLabel) } : {}),
       // A cloud run starts in its own checkout, so `repo.session_root` names nothing there.
       ...(cloud !== null ? { hostLine: cloudHostLine(stackOn !== undefined) } : root !== cwd ? { repo: cwd, root } : {}),
     };
@@ -303,7 +305,6 @@ async function launchHolding(run: Run, input: LaunchInput, held: Ticket[]): Prom
     const mergedEnv = { ...childEnv(run.env, run.scrub), ...env };
     const unset = rexUnsetNames(run.env, run.scrub, mergedEnv);
     const createdAt = new Date(run.now()).toISOString().replace(/\.\d{3}Z$/, "+00:00");
-    const windowLabel = `${slug}-${issue}`;
     if (cloud !== null && attempt !== undefined) {
       started = await startCloud(run, { plan: cloud, attempt, issue, slug, cwd, prompt });
       session = started.run.run_id;

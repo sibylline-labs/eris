@@ -104,8 +104,8 @@ export async function endpoint(run: Run, cwd = run.cwd): Promise<GatesEndpoint> 
   return unwrap(gatesEndpoint(bearer.url, bearer.token, { fetch: run.fetch }));
 }
 
-/** eris's own bearers, which no loop child inherits. */
-const SCRUBBED_ENV = new Set(["ERIS_YAKS_TOKEN", "ERIS_CHECKS_TOKEN"]);
+/** eris's own bearers and Rex-window marker, which no loop child inherits. */
+const SCRUBBED_ENV = new Set(["ERIS_YAKS_TOKEN", "ERIS_CHECKS_TOKEN", "ERIS_LOOP_REX_SESSION"]);
 
 /**
  * A loop child's env: the caller's, minus `CLAUDECODE`, `CLAUDE_CODE_*`, eris's bearers and each name in
