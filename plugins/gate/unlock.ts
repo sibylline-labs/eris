@@ -103,9 +103,9 @@ import {
   unlockReviewGates,
 } from "eris/gates-contract";
 import { targetChanges } from "./burden";
-import { type CheckInput, type Checking, humanGrantGap, type Judged, type Latest, gateBoundToHead, listingReceiptsWithAt, readListing, recordedBytes, statusOf } from "./check";
+import { type CheckInput, type Checking, humanGrantGap, type Judged, type Latest, gateBoundToHead, namedBinding, listingReceiptsWithAt, readListing, recordedBytes, statusOf } from "./check";
 import { assertValidListing, precondition, stop, unwrap } from "./failure";
-import { baseGap, defaultTip, onDefaultBranch, originHost, readContained } from "./contained";
+import { baseGap, onDefaultBranch, originHost, readContained } from "./contained";
 import { effectiveClass, lowerImpactGrantGap } from "./floor";
 import { changedPaths, type CommitBound, commitBoundToHead, type Git, mergeBase, type NetBinding, ok, originSlug, repoRoot, revParse, run, shellQuote, untrackedFiles } from "./git";
 import type { ChangeImpact, ChangeImpactRequest, GateReviews, ReceiptLink } from "./index";
@@ -541,7 +541,7 @@ export async function verifiedHeadSha(g: Git, top: string, headSha: string, chec
 }
 
 /** Whether `receipt`'s artifact is bound to `head`: `gateBoundToHead` for its gate, over the commit it names. */
-function boundToHead(g: Git, top: string, receipt: Pick<GateReceipt, "gate" | "artifact">, head: string, at?: NetBinding): Promise<CommitBound> {
+function boundToHead(g: Git, top: string, receipt: Pick<GateReceipt, "gate" | "artifact">, head: string, at: NetBinding = { base: null }): Promise<CommitBound> {
   const { artifact } = receipt;
   if (artifact._tag !== "git" || artifact.commit === undefined) return Promise.resolve({ bound: false, why: "the receipt names no commit (a file artifact)" });
   return gateBoundToHead(g, top, receipt.gate, artifact.commit, head, at);
@@ -761,7 +761,7 @@ export async function humanSignoff(
   if (why === null) {
     if (top === null) return { why: `stale-head (${input.cwd} is not inside a git checkout)` };
     if (targetHead === null) return { why: "stale-head (HEAD does not resolve)" };
-    const b = await boundToHead(input.g, top, l.receipt, targetHead);
+    const b = await boundToHead(input.g, top, l.receipt, targetHead, await namedBinding(input.g, top, input.head?.base));
     if (!b.bound) why = `stale-head (${b.why})`;
   }
   return { why, bytes: why === null ? judged.bytes : undefined };
@@ -909,22 +909,24 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
   const reviewSkills = Object.keys(baseRegistry?.review_skills ?? {}).sort();
   const { receipts: issueReceipts, receiptAt: issueReceiptAt } = listingReceiptsWithAt(listing.receipts, input.issue);
   // The branch this change lands on, for telling a base merge from a change: `--base` once held to the
-  // pull request's target, else origin's default branch when `--base` is on it. Any other base is the
-  // caller's word, so receipts keep the strict binding.
-  const landing = input.action === "merge" && target !== undefined ? tip : (await onDefaultBranch(g, top, tip)) ? await defaultTip(g, top) : null;
+  // pull request's target, else only when it is on origin's default branch (`namedBinding`).
   /** The whole change: any path a base merge moved voids the receipt. */
-  const change: NetBinding = { base: landing };
+  const change: NetBinding = input.action === "merge" && target !== undefined ? { base: tip } : await namedBinding(g, top, input.base);
   /**
    * One surface's review. A moved path voids it unless other surfaces this change crosses own the path:
-   * their own bar then refuses it. A path nothing crossed owns (no surface, or one the merge emptied) voids every review.
+   * their own bar then refuses it. A path nothing crossed owns (no surface, or one the merge emptied) voids
+   * every review, and any moved path voids the review of a surface a linked door crosses: it may be how the door is reached.
    */
-  const bindingFor = (surface: string): NetBinding => ({
-    base: landing,
-    voids: (path) => {
-      const owners = baseRegistry === null ? [] : matchSurfaces(baseRegistry, [path]).map((o) => o.name).filter((o) => fromBase.some((s) => s.name === o));
-      return owners.length === 0 || owners.includes(surface);
-    },
-  });
+  const bindingFor = (surface: string): NetBinding =>
+    doorSurfaces.includes(surface)
+      ? change
+      : {
+          ...change,
+          voids: (path) => {
+            const owners = baseRegistry === null ? [] : matchSurfaces(baseRegistry, [path]).map((o) => o.name).filter((o) => fromBase.some((s) => s.name === o));
+            return owners.length === 0 || owners.includes(surface);
+          },
+        };
   const atHead: CheckInput["head"] = { headSha: head, headSource: "--head-sha", base: input.base, repo: expectedRepo };
   const judgeOn = (
     issue: string,
@@ -1096,7 +1098,7 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
     }
     for (const item of classedOf(input.issue, listing.receipts)) {
       // A class can lower the door, so it is held to the head itself whichever gate carried it.
-      const b = await boundToHead(g, top, item.receipt, head, { base: null });
+      const b = await boundToHead(g, top, item.receipt, head);
       if (!b.bound) {
         classedItems.push({ receipt: item.receipt, at: item.at, valid: false });
         continue;

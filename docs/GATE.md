@@ -446,25 +446,27 @@ per-session identity or cryptographic reviewer attestations.
 A `door-signoff`, `posture-check` or `adversarial-review` receipt judges the branch's own change, so
 merging the base in does not void it by itself. The receipt stays bound when both hold:
 
-- since the recorded commit, the head's first-parent chain holds only merges of the base and commits
-  that change nothing outside `thoughts/`;
+- since the recorded commit, the head's first-parent chain holds only merges of the base (a commit on the
+  base's own first-parent chain) and commits that change nothing outside `thoughts/`;
 - the branch's net change against its merge-base has the same files, modes and blobs at both commits
   (`thoughts/` left out).
 
 So the receipt reads `stale-head` after a code commit, a conflict resolution that edits the change, a base
 commit in a file the change edits (even one git merges cleanly), an edit made inside the merge commit, or a
-merge that drops the base's side. A history or git read that does not show both falls back to the strict
-rule: only `thoughts/` may differ.
+merge that drops the base's side. Any other history, one of the branch's own commits having landed through
+a merge included, keeps the strict rule: only `thoughts/` may differ. A branch commit pushed onto the base by
+fast-forward cannot be told from the base's own history.
 
 Under `--unlock`, a `posture-check` or `adversarial-review` is judged per surface: a moved path voids the
 review of the surface that owns it, and leaves another surface's review alone while the change still crosses
-the owner. A path no crossed surface owns voids every review. A `door-signoff` covers the whole change, so
+the owner. A path no crossed surface owns voids every review, and any moved path voids the review of a
+surface crossed through a linked door. A `door-signoff` covers the whole change, so
 any moved path voids it.
 
-The base is the branch the change lands on: `--base` when `--pr` has held it to the pull request's target,
-else origin's default branch when `--base` is on it. A plain `gate check` always uses origin's default
-branch. Any other base keeps the strict rule. Fetch before checking: a merged commit this checkout does not
-know to be on the base reads as a code change.
+The base is `--base` (the event's base under `gate ci`), and it counts when `--unlock merge --pr` has held it
+to the pull request's target or when it is on origin's default branch. Any other base keeps the strict rule,
+and so does a plain `gate check` given no `--base`: the branch the change lands on is not known. Fetch before
+checking: a merged commit `--base` does not hold reads as a code change.
 
 Every other receipt keeps the strict rule: `define-future`, `surface-widen`, a `user_impact` class, `linear-review`
 and an `unlocked-<action>` announcement. `final-gates` and CI judge the merged tree, which is where a base commit that

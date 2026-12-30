@@ -137,10 +137,14 @@ export interface Latest {
 export declare const MERGE_CARRIED_GATES: ReadonlySet<string>;
 /**
  * Whether `gate`'s receipt, recorded at `commit`, is bound to `head`: `netBoundToHead` for a gate in
- * `MERGE_CARRIED_GATES`, else `commitBoundToHead`. Without `at`, the base is origin's default branch,
- * never a ref the caller passed: a base at the head would leave no change to compare.
+ * `MERGE_CARRIED_GATES`, else `commitBoundToHead`.
  */
-export declare function gateBoundToHead(g: Git, top: string, gate: string, commit: string, head: string, at?: NetBinding): Promise<CommitBound>;
+export declare function gateBoundToHead(g: Git, top: string, gate: string, commit: string, head: string, at: NetBinding): Promise<CommitBound>;
+/**
+ * The binding for a change that lands on `base`: its tip when it is on origin's default branch. With no
+ * base the target is not known, and any other base is only the caller's word, so both keep the strict binding.
+ */
+export declare function namedBinding(g: Git, top: string, base: string | undefined): Promise<NetBinding>;
 export interface Judged {
     readonly status: GateStatus;
     readonly why?: string;

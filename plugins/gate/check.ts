@@ -106,7 +106,7 @@ import {
   vocabularyClasses,
 } from "eris/gates-contract";
 import { branchesAt, checkedOutBranch, FINAL_GATES, rebuildDiff, recordedCommits, resolveArtifact, resolveTargetHead, targetRoot } from "./artifact";
-import { defaultTip } from "./contained";
+import { defaultTip, onDefaultBranch } from "./contained";
 import { type BurdenRubric, burdenOf, type EvidenceKind, owedBy, owedWarning, unmet } from "./burden";
 import { assertValidListing, precondition, stop, unwrap } from "./failure";
 import { effectiveClass } from "./floor";
@@ -222,12 +222,19 @@ export const MERGE_CARRIED_GATES: ReadonlySet<string> = new Set([DOOR_SIGNOFF, "
 
 /**
  * Whether `gate`'s receipt, recorded at `commit`, is bound to `head`: `netBoundToHead` for a gate in
- * `MERGE_CARRIED_GATES`, else `commitBoundToHead`. Without `at`, the base is origin's default branch,
- * never a ref the caller passed: a base at the head would leave no change to compare.
+ * `MERGE_CARRIED_GATES`, else `commitBoundToHead`.
  */
-export async function gateBoundToHead(g: Git, top: string, gate: string, commit: string, head: string, at?: NetBinding): Promise<CommitBound> {
-  if (!MERGE_CARRIED_GATES.has(gate)) return commitBoundToHead(g, top, commit, head);
-  return netBoundToHead(g, top, commit, head, at ?? { base: await defaultTip(g, top) });
+export function gateBoundToHead(g: Git, top: string, gate: string, commit: string, head: string, at: NetBinding): Promise<CommitBound> {
+  return MERGE_CARRIED_GATES.has(gate) ? netBoundToHead(g, top, commit, head, at) : commitBoundToHead(g, top, commit, head);
+}
+
+/**
+ * The binding for a change that lands on `base`: its tip when it is on origin's default branch. With no
+ * base the target is not known, and any other base is only the caller's word, so both keep the strict binding.
+ */
+export async function namedBinding(g: Git, top: string, base: string | undefined): Promise<NetBinding> {
+  const tip = base === undefined ? null : await revParse(g, base, top);
+  return { base: tip !== null && (await onDefaultBranch(g, top, tip)) ? tip : null };
 }
 
 export interface Judged {
@@ -501,8 +508,8 @@ async function judge(c: Checking, latest: Latest | undefined, doctrine: Doctrine
         return { status: "blocking", why: `review-report target.repo ${e.report.target.repo} does not match expected repo ${c.input.head.repo}` };
       }
     }
-    const resolved = await resolveTargetHead(c.input.g, c.input.cwd, e.report.target.repo, c.input.head?.base, c.input.head?.headSha, e.report.target.head_sha, e.report.target.pr, (top, recorded, head) =>
-      gateBoundToHead(c.input.g, top, r.gate, recorded, head, c.input.binding),
+    const resolved = await resolveTargetHead(c.input.g, c.input.cwd, e.report.target.repo, c.input.head?.base, c.input.head?.headSha, e.report.target.head_sha, e.report.target.pr, async (top, recorded, head) =>
+      gateBoundToHead(c.input.g, top, r.gate, recorded, head, c.input.binding ?? (await namedBinding(c.input.g, top, c.input.head?.base))),
     );
     const headSha = resolved?.headSha ?? c.input.head?.headSha;
     const diffSha256 = c.input.head?.diffSha256 ?? resolved?.diffSha256;
@@ -794,7 +801,7 @@ async function r0SignoffHeadGap(c: Checking, signoff: Latest): Promise<string | 
     if (top === null) {
       return `stale-head (no local checkout of ${a.repo} to verify head binding against ${explicitHead.slice(0, 12)})`;
     }
-    const b = await gateBoundToHead(c.input.g, top, DOOR_SIGNOFF, a.commit, explicitHead);
+    const b = await gateBoundToHead(c.input.g, top, DOOR_SIGNOFF, a.commit, explicitHead, await namedBinding(c.input.g, top, c.input.head?.base));
     return b.bound ? null : `stale-head (${b.why})`;
   }
   if (a._tag !== "git") return null;
@@ -807,7 +814,7 @@ async function r0SignoffHeadGap(c: Checking, signoff: Latest): Promise<string | 
   }
   const head = await revParse(c.input.g, "HEAD", top);
   if (head === null) return "stale-head (checkout HEAD does not resolve)";
-  const b = await gateBoundToHead(c.input.g, top, DOOR_SIGNOFF, a.commit, head);
+  const b = await gateBoundToHead(c.input.g, top, DOOR_SIGNOFF, a.commit, head, await namedBinding(c.input.g, top, c.input.head?.base));
   return b.bound ? null : `stale-head (${b.why})`;
 }
 

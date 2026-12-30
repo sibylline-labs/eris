@@ -1409,10 +1409,10 @@ describe("checkUnlock merge: receipts recorded before a merge of the base", () =
   const TWO = REGISTRY(`  billing:\n    paths:\n      - src/billing/**\n    one_way_unlock:\n      merge: [adversarial-review]\n    ledger: ABC-8\n`);
 
   /** `feat` edits both surfaces' files and is reviewed at `at`; `after` commits on it; then `onMain` lands on origin/main and is merged in, `resolve` finishing the merge. */
-  function synced(onMain: (d: string) => void, opts: { after?: (d: string) => void; resolve?: (d: string) => void } = {}) {
+  function synced(onMain: (d: string) => void, opts: { after?: (d: string) => void; resolve?: (d: string) => void; registry?: string } = {}) {
     const d = realpathSync(mkdtempSync(join(sandbox, "sync-")));
     const files = ["src/auth/login.ts", "src/billing/pay.ts"];
-    write(d, ".claude/surfaces.yml", TWO);
+    write(d, ".claude/surfaces.yml", opts.registry ?? TWO);
     write(d, "src/other.ts", "x\n");
     for (const f of files) write(d, f, LINES("a"));
     const commit = (m: string) => {
@@ -1438,7 +1438,12 @@ describe("checkUnlock merge: receipts recorded before a merge of the base", () =
     git(d, "checkout", "-q", "feat");
     if (opts.resolve === undefined) git(d, "merge", "-q", "--no-edit", "main");
     else {
-      Bun.spawnSync(["git", "merge", "-q", "--no-commit", "main"], { cwd: d, env: { PATH: process.env.PATH, HOME: home } });
+      try {
+        git(d, "merge", "-q", "--no-commit", "main");
+      } catch {
+        // A conflict exits 1 with the merge under way; anything else left no MERGE_HEAD.
+      }
+      git(d, "rev-parse", "--verify", "MERGE_HEAD");
       opts.resolve(d);
       commit("merge main");
     }
@@ -1522,6 +1527,47 @@ describe("checkUnlock merge: receipts recorded before a merge of the base", () =
     expect({ rc: r.rc, surfaces: Object.keys(got), posture: got.auth?.includes("posture-check stale-head") }).toEqual({ rc: 3, surfaces: ["auth"], posture: true });
   });
 
+  // admits: integration: a commit of the branch that landed on its own becomes the merge-base and hid the reverted half of a signed change; only a real landing makes that history.
+  it("a signed commit that landed on its own and was reverted voids the sign-off and re-dispatches the review", async () => {
+    const { d, head: first, base } = shop();
+    write(d, "src/auth/guard.ts", "export const open = false;\n");
+    git(d, "add", "--", "src/auth/guard.ts");
+    git(d, "commit", "-q", "-m", "second");
+    const at = git(d, "rev-parse", "HEAD");
+    git(d, "checkout", "-q", "main");
+    git(d, "merge", "-q", "--no-ff", "--no-edit", first);
+    // The revert keeps the note the receipts name, so only the binding can refuse them.
+    git(d, "revert", "-n", "-m", "1", "HEAD");
+    git(d, "checkout", "-q", "HEAD", "--", "review.md");
+    git(d, "commit", "-q", "-m", "revert");
+    git(d, "update-ref", "refs/remotes/origin/main", "main");
+    git(d, "checkout", "-q", "feat");
+    git(d, "merge", "-q", "--no-edit", "main");
+    const review = { ...reviewed(bound("adversarial-review", at), { dir: d, base, head: at, surface: "auth" }) };
+    const r = await unlock(d, { doctrineText: ON, issue: [review, bound("posture-check", at), signed(at)] });
+    expect({ rc: r.rc, signoff: r.stdout.includes("door-signoff\tstale-head\t"), posture: r.stdout.includes("posture-check\tstale-head\t"), dispatched: r.stdout.includes("@dispatch\tadversarial-review\t") }).toEqual({ rc: 3, signoff: true, posture: true, dispatched: true });
+  });
+
+  // admits: integration: a file landed on the base as reviewed leaves the tree as it was; reading its missing entry as a moved path voided a sign-off that still held.
+  it("keeps a sign-off when the base takes one of the signed files unchanged", async () => {
+    const s = synced((d) => write(d, "src/billing/pay.ts", LINES("A")));
+    const r = await unlock(s.d, { issue: [signed(s.at)] });
+    expect({ rc: r.rc, last: r.stdout.split("\n").at(-2) }).toEqual({ rc: 0, last: "@unlock\thuman-signed\tmerge" });
+  });
+
+  // admits: integration: a door is reached through another surface's files, so an edit there hidden in a merge changed what the reached surface's review covered.
+  it("an edit in the surface a linked door is reached through voids the reached surface's review", async () => {
+    const door = "srn:entrypoint:shop-api/public";
+    const linked = TWO.replace("    ledger: ABC-9\n", `    ledger: ABC-9\n    entrypoints: [${door}]\n`);
+    expect(linked).not.toBe(TWO);
+    const reaches = async (): Promise<ChangeImpact> => ({ ingress: [], refusals: [], doors: [{ id: door, reaches: "srn:service:shop (src/billing/pay.ts)" }] });
+    // The registry is read at the merge-base, so the linked one is seeded there.
+    const { d, at, base, head } = synced(unrelated, { registry: linked, resolve: (x) => write(x, "src/billing/pay.ts", LINES("UNREVIEWED")) });
+    const review = reviewed(bound("adversarial-review", at), { dir: d, base, head: at, surface: "auth" });
+    const r = await unlock(d, { doctrineText: ON, issue: [review, bound("posture-check", head)], ledgers: ledgersAt(head), changeImpact: reaches });
+    expect({ rc: r.rc, auth: rows(r.stdout).auth?.includes("adversarial-review pass") }).toEqual({ rc: 3, auth: false });
+  });
+
   // admits: integration: a blocking review read as moved past by a merge would buy a second verdict on the same code.
   it("a blocking review is not dispatched again after a clean merge", async () => {
     const s = synced(unrelated);
@@ -1535,7 +1581,10 @@ describe("checkUnlock merge: receipts recorded before a merge of the base", () =
     const g = liveGit({ HOME: home, PATH: process.env.PATH, GIT_CEILING_DIRECTORIES: sandbox });
     const main = git(s.d, "rev-parse", "main");
     expect((await netBoundToHead(g, s.d, s.at, s.head, { base: main })).bound).toBe(true);
+    // `s.base` is a release branch cut from main: it is on main, and main's later commits are not on it.
     for (const base of [s.head, s.at, s.base, null, "main", "f".repeat(40)]) expect((await netBoundToHead(g, s.d, s.at, s.head, { base })).bound, String(base)).toBe(false);
+    const release = await unlock(s.d, { base: s.base, doctrineText: ON, issue: [s.review, bound("posture-check", s.at), signed(s.at)], ledgers: ledgersAt(s.head) });
+    expect({ rc: release.rc, signoff: release.stdout.includes("door-signoff\tstale-head\t") }).toEqual({ rc: 3, signoff: true });
     git(s.d, "update-ref", "refs/remotes/origin/main", s.base);
     const r = await unlock(s.d, { doctrineText: ON, issue: [s.review, bound("posture-check", s.at), signed(s.at)], ledgers: ledgersAt(s.head) });
     expect({ rc: r.rc, signoff: r.stdout.includes("door-signoff\tstale-head\t") }).toEqual({ rc: 3, signoff: true });

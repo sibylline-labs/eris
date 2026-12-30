@@ -240,9 +240,22 @@ async function soleMergeBase(g: Git, top: string, a: string, b: string): Promise
   return found.length === 1 ? found[0]! : null;
 }
 
+/** `from`'s first-parent commits back to `stop`, each with its parents, newest first; null when git fails or `stop` is not on that chain. */
+async function firstParentsTo(g: Git, top: string, from: string, stop: string): Promise<string[][] | null> {
+  const r = await run(g, top, ["rev-list", "--first-parent", "--parents", from, `^${stop}`, "--"]);
+  if (!ok(r)) return null;
+  const rows = r.stdout.toString("utf8").split("\n").filter((l) => l !== "").map((l) => l.split(" "));
+  let next = from;
+  for (const [sha, first] of rows) {
+    if (sha !== next || first === undefined) return null;
+    next = first;
+  }
+  return next === stop ? rows : null;
+}
+
 /** The base a branch lands on, and which of its changed paths void a receipt recorded before a base merge (default: any). */
 export interface NetBinding {
-  /** A commit of the branch the change lands on, verified by the caller; null keeps the strict binding. */
+  /** The tip of the branch the change lands on, verified by the caller; null keeps the strict binding. */
   readonly base: string | null;
   readonly voids?: ((path: string) => boolean) | undefined;
 }
@@ -253,36 +266,40 @@ export interface NetBinding {
  * net change against its merge-base has the same blobs at both. A base commit in a file the branch
  * changes, a conflict resolution, an edit hidden in the merge and a merge that drops the base's side each
  * move an entry. Any other history keeps the strict answer.
+ *
+ * A merged commit and both merge-bases must be on `base`'s first-parent chain. One of the branch's own
+ * commits that landed through its own merge is not, and as a merge-base it would hide the part of the
+ * reviewed change that landed, reverted since or not.
  */
 export async function netBoundToHead(g: Git, top: string, c: string, head: string, at: NetBinding): Promise<CommitBound> {
   const strict = await commitBoundToHead(g, top, c, head);
   if (at.base === null || ![c, head, at.base].every((s) => FULL_SHA.test(s))) return strict;
   const [lc, lh, base] = [c.toLowerCase(), head.toLowerCase(), at.base.toLowerCase()];
   if (lc === lh) return strict;
-  const chain = await run(g, top, ["rev-list", "--first-parent", "--parents", lh, `^${lc}`, "--"]);
-  if (!ok(chain)) return strict;
-  let next = lh;
+  const since = await firstParentsTo(g, top, lh, lc);
+  if (since === null) return strict;
   let merges = 0;
-  for (const row of chain.stdout.toString("utf8").split("\n")) {
-    if (row === "") continue;
-    const [sha, first, second, ...more] = row.split(" ");
-    if (sha !== next || first === undefined || more.length > 0) return strict;
+  for (const [sha, first, second, ...more] of since) {
+    if (more.length > 0) return strict;
     if (second === undefined) {
-      const own = await netEntries(g, top, first, sha);
+      const own = await netEntries(g, top, first!, sha!);
       if (own === null || own.size > 0) return strict;
     } else {
-      if (!(await isAncestor(g, top, second, base))) return strict;
+      if ((await firstParentsTo(g, top, base, second)) === null) return strict;
       merges++;
     }
-    next = first;
   }
-  if (next !== lc || merges === 0) return strict;
+  if (merges === 0) return strict;
   const [forkThen, forkNow] = await Promise.all([soleMergeBase(g, top, base, lc), soleMergeBase(g, top, base, lh)]);
   // A receipt recorded on the base itself has no branch change to compare.
   if (forkThen === null || forkNow === null || forkThen === lc) return strict;
+  for (const fork of [forkThen, forkNow]) if ((await firstParentsTo(g, top, base, fork)) === null) return strict;
   const [then, now] = await Promise.all([netEntries(g, top, forkThen, lc), netEntries(g, top, forkNow, lh)]);
   if (then === null || now === null) return { bound: false, why: `git could not compare this change at ${lc.slice(0, 12)} and ${lh.slice(0, 12)}` };
-  const moved = [...new Set([...then.keys(), ...now.keys()])].filter((p) => then.get(p) !== now.get(p) && (at.voids?.(p) ?? true)).sort();
+  const moved = [...new Set([...then.keys(), ...now.keys()])]
+    // On an unmoved tree, an entry only the earlier side has is one the base now holds as reviewed.
+    .filter((p) => then.get(p) !== now.get(p) && !(strict.bound && !now.has(p)) && (at.voids?.(p) ?? true))
+    .sort();
   return moved.length === 0
     ? { bound: true }
     : { bound: false, why: `a merge of the base after it was recorded at ${lc.slice(0, 12)} moved ${moved.length} path(s) of this change (${moved.slice(0, 3).join(", ")})` };
