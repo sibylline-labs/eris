@@ -94,17 +94,19 @@ const formatSubjectPattern = (pattern: ReturnType<typeof presetIncludesOf>[numbe
 
 const hubSubjects = (terms: readonly SubscriptionTerm[], preset: "tpm" | "tpm-intake" | undefined): string[] => {
   const covered = new Set(preset === undefined ? [] : presetIncludesOf(preset).map(formatSubjectPattern));
-  return terms
+  const all = terms
     .filter((term) => term.kind === "subject")
     .map(formatTerm)
-    .filter((written) => !covered.has(written) && Result.isSuccess(decodePattern(written)));
+    .filter((written) => Result.isSuccess(decodePattern(written)));
+  const uncovered = all.filter((written) => !covered.has(written));
+  return uncovered.length > 0 ? uncovered : all;
 };
 
 /** The part of a session's filter the hub can apply: the preset it holds whole (in any expansion it was subscribed under;
  *  `tpm-intake` when held, since it holds `tpm`'s terms too), and the types it excludes outright. When a session holds a
- *  preset that includes `host:notice:*` but muted (`!host:notice:*`) or unwatched it locally, `host.notice` is added to
- *  `exclude_types` so hub handoff matches the local daemon. Every other term is applied here, as an event is dispatched
- *  and when a session restores. */
+ *  preset that includes `host:notice:*` but muted (`!host:notice:*`) or unwatched all `host:notice:` subjects locally,
+ *  `host.notice` is added to `exclude_types` so hub handoff matches the local daemon. Every other term is applied here,
+ *  as an event is dispatched and when a session restores. */
 function hubFilter(terms: readonly SubscriptionTerm[]): { readonly preset?: "tpm" | "tpm-intake"; readonly exclude_types?: string[] } {
   const written = new Set(terms.map(formatTerm));
   const types: string[] = terms.flatMap((term) => {
@@ -115,7 +117,8 @@ function hubFilter(terms: readonly SubscriptionTerm[]): { readonly preset?: "tpm
   const preset = (["tpm-intake", "tpm"] as const).find((name) => holdsPreset(name, written));
   if (preset !== undefined) {
     const includesHostNotices = presetIncludesOf(preset).some((p) => formatSubjectPattern(p) === "host:notice:*");
-    if (includesHostNotices && (!written.has("host:notice:*") || written.has("!host:notice:*"))) {
+    const hasHostNoticeSubject = terms.some((term) => term.kind === "subject" && formatTerm(term).startsWith("host:notice:"));
+    if (includesHostNotices && (written.has("!host:notice:*") || !hasHostNoticeSubject)) {
       types.push("host.notice");
     }
   }
