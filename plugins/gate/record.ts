@@ -635,7 +635,7 @@ export async function recordGate(run: WriteRun, input: RecordInput): Promise<Rec
 
   if (input.gate === SCOPE_GATE && COPIED.has(verdict)) {
     const texts = read.flatMap((e) => (e.kind === "text" ? [e.content] : []));
-    await timedStep(run, "the surfaces this change crosses", () => refuseMegaSlice({ g: run.g, cwd: run.cwd, base: input.base, texts }));
+    await timedStep(run, "the surfaces this change crosses", () => refuseMegaSlice({ g: run.g, cwd: run.cwd, base: input.base, texts, say: run.progress }));
   }
 
   let unboundDoorSignoff: true | undefined;

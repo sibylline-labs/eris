@@ -9,7 +9,7 @@
  *    so a scope recorded before any code is still held to the surfaces it plans to touch.
  *  - The registry is read at the fork and in the working tree, so a branch that drops a surface from
  *    `.claude/surfaces.yml` still crosses it. A registry that does not validate refuses.
- *  - With no `--base` and no `origin/main` to measure from, only the declared names count.
+ *  - With no `--base` and no `origin/main` to measure from, only the declared names count, and `say` is told.
  *  - A name neither registry holds is never counted. A repo with no registry crosses nothing.
  */
 
@@ -54,14 +54,24 @@ function worktreeRegistry(top: string): SurfacesFile | null {
   return v.ok ? v.value : surfacesInvalid(REGISTRY, issuesText(v.issues));
 }
 
+export interface SliceInput {
+  readonly g: Git;
+  readonly cwd: string;
+  readonly base?: string | undefined;
+  /** The receipt's text evidence. */
+  readonly texts: ReadonlyArray<string>;
+  readonly say?: ((line: string) => void) | undefined;
+}
+
 /** The registered surfaces a change crosses, sorted: those its branch already touches and those `texts` declare. */
-export async function crossedSurfaces(input: { readonly g: Git; readonly cwd: string; readonly base?: string | undefined; readonly texts: ReadonlyArray<string> }): Promise<string[]> {
+export async function crossedSurfaces(input: SliceInput): Promise<string[]> {
   const top = await repoRoot(input.g, input.cwd);
   if (top === null) return [];
   const fork = await mergeBase(input.g, top, input.base ?? DEFAULT_BASE, "HEAD");
   if (fork === null && input.base !== undefined) usage(`--base ${input.base}: names no commit this branch shares history with`, "Name the branch this change forked from, fetched first in a shallow clone.");
   const registries = [worktreeRegistry(top), fork === null ? null : await registryAt(input.g, top, fork, REGISTRY)].filter((r) => r !== null);
   if (registries.length === 0) return [];
+  if (fork === null) input.say?.(`WARN gate record: ${DEFAULT_BASE} shares no commit with this branch, so only the surfaces a 'surfaces:' line names are counted; pass --base <ref>`);
   const [tracked, untracked] = fork === null ? [[], []] : await Promise.all([changedPaths(input.g, top, fork), untrackedFiles(input.g, top)]);
   if (tracked === null || untracked === null) return precondition("gate-mega-slice-uncarved", "git could not list what this branch changes, so the surfaces it crosses are unknown", "Re-run; check 'git status' works in this checkout.");
   const changed = [...tracked, ...untracked];
@@ -71,7 +81,7 @@ export async function crossedSurfaces(input: { readonly g: Git; readonly cwd: st
 }
 
 /** Stops with `gate-mega-slice-uncarved` when the change crosses too many surfaces and no `carve-override:` line says why. */
-export async function refuseMegaSlice(input: Parameters<typeof crossedSurfaces>[0]): Promise<void> {
+export async function refuseMegaSlice(input: SliceInput): Promise<void> {
   if (carveOverridden(input.texts)) return;
   const crossed = await crossedSurfaces(input);
   if (crossed.length <= MAX_CROSSED_SURFACES) return;

@@ -776,6 +776,12 @@ describe("understand-scope surface count", () => {
     expect((await other("plan-review", "PASS")).code).toBe(0);
     const bare = checkout("o/r", { "README.md": "x\n" });
     expect((await scope(bare, `surfaces: ${FOUR.join(", ")}`)).code).toBe(0);
+
+    // Nothing to measure the branch from: the declared names still hold, and the gap is said.
+    git(dir, "update-ref", "-d", "refs/remotes/origin/main");
+    const unmeasured = await scope(dir, "surfaces: auth");
+    expect({ code: unmeasured.code, warned: unmeasured.err.includes("WARN gate record: origin/main shares no commit") }).toEqual({ code: 0, warned: true });
+    expect((await scope(dir, `surfaces: ${FOUR.join(", ")}`)).code).toBe(3);
   });
 });
 

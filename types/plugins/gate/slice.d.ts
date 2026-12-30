@@ -9,7 +9,7 @@
  *    so a scope recorded before any code is still held to the surfaces it plans to touch.
  *  - The registry is read at the fork and in the working tree, so a branch that drops a surface from
  *    `.claude/surfaces.yml` still crosses it. A registry that does not validate refuses.
- *  - With no `--base` and no `origin/main` to measure from, only the declared names count.
+ *  - With no `--base` and no `origin/main` to measure from, only the declared names count, and `say` is told.
  *  - A name neither registry holds is never counted. A repo with no registry crosses nothing.
  */
 import { type Git } from "./git";
@@ -21,12 +21,15 @@ export declare const MAX_CROSSED_SURFACES = 3;
 export declare function declaredSurfaces(texts: ReadonlyArray<string>): string[];
 /** Whether an evidence line says, in words a reviewer can check, why the change is not split. */
 export declare function carveOverridden(texts: ReadonlyArray<string>): boolean;
-/** The registered surfaces a change crosses, sorted: those its branch already touches and those `texts` declare. */
-export declare function crossedSurfaces(input: {
+export interface SliceInput {
     readonly g: Git;
     readonly cwd: string;
     readonly base?: string | undefined;
+    /** The receipt's text evidence. */
     readonly texts: ReadonlyArray<string>;
-}): Promise<string[]>;
+    readonly say?: ((line: string) => void) | undefined;
+}
+/** The registered surfaces a change crosses, sorted: those its branch already touches and those `texts` declare. */
+export declare function crossedSurfaces(input: SliceInput): Promise<string[]>;
 /** Stops with `gate-mega-slice-uncarved` when the change crosses too many surfaces and no `carve-override:` line says why. */
-export declare function refuseMegaSlice(input: Parameters<typeof crossedSurfaces>[0]): Promise<void>;
+export declare function refuseMegaSlice(input: SliceInput): Promise<void>;
