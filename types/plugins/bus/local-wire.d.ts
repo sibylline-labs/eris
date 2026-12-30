@@ -179,7 +179,7 @@ export declare const LocalEvent: Schema.Struct<{
     readonly id: Schema.Number;
     readonly envelope: Schema.Struct<{
         readonly envelope: Schema.Literal<"bus-envelope@1">;
-        readonly type: Schema.Literals<readonly ("ask" | "linear.issue" | "logfire.alert" | "gh.issue_comment" | "gh.pull_request" | "linear.comment" | "linear.document" | "gh.pull_request_review" | "gh.pull_request_review_comment" | "gh.check_suite" | "gh.workflow_run" | "gh.push" | "executor.event" | "yak.checkpoint" | "demeter.run" | "demeter.template" | "linear.agent_session" | "gates.policy" | "ci.run" | "mandate.request" | "mandate.node")[]>;
+        readonly type: Schema.Literals<readonly ("ask" | "linear.issue" | "logfire.alert" | "gh.issue_comment" | "gh.pull_request" | "linear.comment" | "linear.document" | "gh.pull_request_review" | "gh.pull_request_review_comment" | "gh.check_suite" | "gh.workflow_run" | "gh.push" | "executor.event" | "yak.checkpoint" | "demeter.run" | "demeter.template" | "linear.agent_session" | "gates.policy" | "ci.run" | "mandate.request" | "mandate.node" | "host.notice")[]>;
         readonly action: Schema.Literals<readonly ("update" | "fixed" | "edited" | "released" | "revoked" | "answered" | "withdrawn" | "deleted" | "cleared" | "running" | "in_progress" | "queued" | "completed" | "stopped" | "waiting_human" | "budget_exceeded" | "cancelled" | "succeeded" | "failed" | "create" | "fired" | "passed" | "closed" | "opened" | "updated" | "remove" | "assigned" | "auto_merge_disabled" | "auto_merge_enabled" | "converted_to_draft" | "demilestoned" | "dequeued" | "enqueued" | "labeled" | "locked" | "milestoned" | "ready_for_review" | "reopened" | "review_request_removed" | "review_requested" | "stacked" | "synchronize" | "unassigned" | "unlabeled" | "unlocked" | "dismissed" | "submitted" | "created" | "pinned" | "unpinned" | "requested" | "rerequested" | "pushed" | "errored" | "emitted" | "triaged" | "fix-started" | "pr-open" | "merged" | "wont-fix" | "exported" | "warmed" | "prompted" | "signed")[]>;
         readonly subjects: Schema.$Array<Schema.brand<Schema.String, "BusSubject">>;
         readonly actor: Schema.String;
@@ -229,6 +229,8 @@ export declare const LocalEvent: Schema.Struct<{
             readonly container_id: Schema.optionalKey<Schema.String>;
             readonly actor_type: Schema.optionalKey<Schema.Literals<readonly ["user", "oauth_client", "integration", "external_user", "unknown"]>>;
             readonly actor_kind: Schema.optionalKey<Schema.Literals<readonly ["human", "bot"]>>;
+            readonly source: Schema.optionalKey<Schema.String>;
+            readonly tag: Schema.optionalKey<Schema.String>;
         }>;
     }>;
 }>;
@@ -400,7 +402,7 @@ export declare const LocalReply: Schema.Union<readonly [Schema.Struct<{
     readonly id: Schema.Number;
     readonly envelope: Schema.Struct<{
         readonly envelope: Schema.Literal<"bus-envelope@1">;
-        readonly type: Schema.Literals<readonly ("ask" | "linear.issue" | "logfire.alert" | "gh.issue_comment" | "gh.pull_request" | "linear.comment" | "linear.document" | "gh.pull_request_review" | "gh.pull_request_review_comment" | "gh.check_suite" | "gh.workflow_run" | "gh.push" | "executor.event" | "yak.checkpoint" | "demeter.run" | "demeter.template" | "linear.agent_session" | "gates.policy" | "ci.run" | "mandate.request" | "mandate.node")[]>;
+        readonly type: Schema.Literals<readonly ("ask" | "linear.issue" | "logfire.alert" | "gh.issue_comment" | "gh.pull_request" | "linear.comment" | "linear.document" | "gh.pull_request_review" | "gh.pull_request_review_comment" | "gh.check_suite" | "gh.workflow_run" | "gh.push" | "executor.event" | "yak.checkpoint" | "demeter.run" | "demeter.template" | "linear.agent_session" | "gates.policy" | "ci.run" | "mandate.request" | "mandate.node" | "host.notice")[]>;
         readonly action: Schema.Literals<readonly ("update" | "fixed" | "edited" | "released" | "revoked" | "answered" | "withdrawn" | "deleted" | "cleared" | "running" | "in_progress" | "queued" | "completed" | "stopped" | "waiting_human" | "budget_exceeded" | "cancelled" | "succeeded" | "failed" | "create" | "fired" | "passed" | "closed" | "opened" | "updated" | "remove" | "assigned" | "auto_merge_disabled" | "auto_merge_enabled" | "converted_to_draft" | "demilestoned" | "dequeued" | "enqueued" | "labeled" | "locked" | "milestoned" | "ready_for_review" | "reopened" | "review_request_removed" | "review_requested" | "stacked" | "synchronize" | "unassigned" | "unlabeled" | "unlocked" | "dismissed" | "submitted" | "created" | "pinned" | "unpinned" | "requested" | "rerequested" | "pushed" | "errored" | "emitted" | "triaged" | "fix-started" | "pr-open" | "merged" | "wont-fix" | "exported" | "warmed" | "prompted" | "signed")[]>;
         readonly subjects: Schema.$Array<Schema.brand<Schema.String, "BusSubject">>;
         readonly actor: Schema.String;
@@ -450,6 +452,8 @@ export declare const LocalReply: Schema.Union<readonly [Schema.Struct<{
             readonly container_id: Schema.optionalKey<Schema.String>;
             readonly actor_type: Schema.optionalKey<Schema.Literals<readonly ["user", "oauth_client", "integration", "external_user", "unknown"]>>;
             readonly actor_kind: Schema.optionalKey<Schema.Literals<readonly ["human", "bot"]>>;
+            readonly source: Schema.optionalKey<Schema.String>;
+            readonly tag: Schema.optionalKey<Schema.String>;
         }>;
     }>;
 }>, Schema.Struct<{
@@ -458,7 +462,7 @@ export declare const LocalReply: Schema.Union<readonly [Schema.Struct<{
         readonly id: Schema.Number;
         readonly envelope: Schema.Struct<{
             readonly envelope: Schema.Literal<"bus-envelope@1">;
-            readonly type: Schema.Literals<readonly ("ask" | "linear.issue" | "logfire.alert" | "gh.issue_comment" | "gh.pull_request" | "linear.comment" | "linear.document" | "gh.pull_request_review" | "gh.pull_request_review_comment" | "gh.check_suite" | "gh.workflow_run" | "gh.push" | "executor.event" | "yak.checkpoint" | "demeter.run" | "demeter.template" | "linear.agent_session" | "gates.policy" | "ci.run" | "mandate.request" | "mandate.node")[]>;
+            readonly type: Schema.Literals<readonly ("ask" | "linear.issue" | "logfire.alert" | "gh.issue_comment" | "gh.pull_request" | "linear.comment" | "linear.document" | "gh.pull_request_review" | "gh.pull_request_review_comment" | "gh.check_suite" | "gh.workflow_run" | "gh.push" | "executor.event" | "yak.checkpoint" | "demeter.run" | "demeter.template" | "linear.agent_session" | "gates.policy" | "ci.run" | "mandate.request" | "mandate.node" | "host.notice")[]>;
             readonly action: Schema.Literals<readonly ("update" | "fixed" | "edited" | "released" | "revoked" | "answered" | "withdrawn" | "deleted" | "cleared" | "running" | "in_progress" | "queued" | "completed" | "stopped" | "waiting_human" | "budget_exceeded" | "cancelled" | "succeeded" | "failed" | "create" | "fired" | "passed" | "closed" | "opened" | "updated" | "remove" | "assigned" | "auto_merge_disabled" | "auto_merge_enabled" | "converted_to_draft" | "demilestoned" | "dequeued" | "enqueued" | "labeled" | "locked" | "milestoned" | "ready_for_review" | "reopened" | "review_request_removed" | "review_requested" | "stacked" | "synchronize" | "unassigned" | "unlabeled" | "unlocked" | "dismissed" | "submitted" | "created" | "pinned" | "unpinned" | "requested" | "rerequested" | "pushed" | "errored" | "emitted" | "triaged" | "fix-started" | "pr-open" | "merged" | "wont-fix" | "exported" | "warmed" | "prompted" | "signed")[]>;
             readonly subjects: Schema.$Array<Schema.brand<Schema.String, "BusSubject">>;
             readonly actor: Schema.String;
@@ -508,6 +512,8 @@ export declare const LocalReply: Schema.Union<readonly [Schema.Struct<{
                 readonly container_id: Schema.optionalKey<Schema.String>;
                 readonly actor_type: Schema.optionalKey<Schema.Literals<readonly ["user", "oauth_client", "integration", "external_user", "unknown"]>>;
                 readonly actor_kind: Schema.optionalKey<Schema.Literals<readonly ["human", "bot"]>>;
+                readonly source: Schema.optionalKey<Schema.String>;
+                readonly tag: Schema.optionalKey<Schema.String>;
             }>;
         }>;
     }>>;

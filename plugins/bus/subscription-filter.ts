@@ -22,6 +22,7 @@ export {
   parsePredicate,
   parseTerm,
   passes,
+  presetIncludesOf,
   subjectPatternsOf,
   subscribed,
 } from "eris/bus-contract/event-filter";

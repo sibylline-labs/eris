@@ -22,10 +22,16 @@ eris bus subscribe --from-now 'executor:event:my-app.job.done'
 
 - Always pass `--from-now` when you have already read the current state so stored backlog does not replay.
 - Coordinator and orchestrator sessions always pass `--preset tpm` (a project intake queue passes
-  `--preset tpm-intake`, its narrower form). The preset drops machine noise at the daemon: passing gate
-  receipts, doctrine and claim notices, check suites, workflow runs, `ci.run` progress, draft PR opens, PR
-  churn, bot PR comments and Linear field churn, while keeping hand-backs, FAIL/BLOCKING verdicts, people's
-  comments, reviews, merges, urgent and high-priority issues and state moves into Todo or Done.
+  `--preset tpm-intake`, its narrower form). Both presets include `host:notice:*` by default (mute
+  with `'!host:notice:*'` or `--exclude-type host.notice`) and drop machine noise at the daemon:
+  passing gate receipts, doctrine and claim notices, check suites, workflow runs, `ci.run` progress,
+  draft PR opens, PR churn, bot PR comments and Linear field churn, while keeping hand-backs,
+  FAIL/BLOCKING verdicts, people's comments, reviews, merges, urgent and high-priority issues, state
+  moves into Todo or Done, and host notices.
+- Emit content-free host notices (e.g. after re-authenticating `gcloud` on a host or changing host
+  state) without a daemon:
+  `eris bus notice change/<host> --tag gcloud-auth --source ares`
+  (publishes `host:notice:<topic>/<host>` and `host:machine:<host>`).
 - CI runs arrive as `ci.run` events (subject `ci:run:<id>`, also on the run's `gh:pr:` and `linear:issue:`
   subjects; a branch push is `gh.push`). The presets drop `queued`/`running` progress always, wake on
   `failed` (its `failed_gate` and link are in the event), and wake on `passed`/`cancelled` only a session

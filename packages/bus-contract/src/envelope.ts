@@ -44,11 +44,12 @@
  * and carries no authority, so its reader asks the mandate Worker again.
  * - A `gh.push` event names the pushed ref and commit: no commit message, author or diff. A
  * `ci.run` event names one run of a repo's CI script, its commit and the gate that failed: no log text.
- * - A subject is one of eighteen forms (`yak:observation:<id>` from, the two
+ * - A subject is one of twenty forms (`yak:observation:<id>` from, the two
  * `executor:` forms from, the two `demeter:` forms and `gates:policy:<slug>` from
- *, `ci:run:<id>` from, and the two `mandate:` forms from ). GitHub `owner/repo` is lowercase, so matching never folds
+ *, `ci:run:<id>` from, the two `mandate:` forms from, and the two
+ * `host:` forms `host:notice:<topic>/<host>` and `host:machine:<host>` from ). GitHub `owner/repo` is lowercase, so matching never folds
  * case; the normaliser lowercases. A pattern is a subject, or a prefix plus one trailing `*`
- * rooted at `gh:`, `linear:`, `logfire:`, `yak:`, `executor:`, `demeter:`, `gates:`, `ci:` or `mandate:`; the glob is a raw string
+ * rooted at `gh:`, `linear:`, `logfire:`, `yak:`, `executor:`, `demeter:`, `gates:`, `ci:`, `mandate:` or `host:`; the glob is a raw string
  * prefix, not a segment match.
  * - `delivery_id` is the source's own delivery id (Linear `webhookId` delivery, GitHub
  * `X-GitHub-Delivery`, Logfire `logfire:<alertRunId>`), the per-org dedupe key.
@@ -125,6 +126,8 @@ export const BUS_ACTIONS = {
   // `@sibylline-labs/mandate`'s wake records, one per signed request and one per node a revocation ended.
   "mandate.request": ["signed"],
   "mandate.node": ["revoked"],
+  // A host-level state change or operator notice (`POST /v1/bus/host-notices`).
+  "host.notice": ["emitted", "cleared"],
 } as const;
 
 /** The subject forms (`ParsedSubject["kind"]`) an event of each type can carry. A
@@ -152,6 +155,7 @@ export const BUS_SUBJECTS = {
   "ci.run": ["ci:run", "gh:repo", "gh:pr", "gh:check", "linear:issue"],
   "mandate.request": ["mandate:request", "mandate:node"],
   "mandate.node": ["mandate:node"],
+  "host.notice": ["host:notice", "host:machine"],
 } as const satisfies Record<keyof typeof BUS_ACTIONS, readonly ParsedSubject["kind"][]>;
 
 export type BusType = keyof typeof BUS_ACTIONS;
@@ -297,6 +301,12 @@ const CI_RUN_RE = /^ci:run:([A-Za-z0-9][A-Za-z0-9._-]{0,63})$/;
 const MANDATE_REQUEST_RE = /^mandate:request:([0-9A-HJKMNP-TV-Z]{26})$/;
 const MANDATE_NODE_RE = /^mandate:node:([0-9A-HJKMNP-TV-Z]{26})$/;
 
+/** A host notice topic slug (e.g. `change`, `horsemen`) and host slug (e.g. `mini`, `org`). */
+export const HOST_TOPIC_PATTERN = "[a-z0-9][a-z0-9._-]{0,31}";
+export const HOST_NAME_PATTERN = "[a-z0-9][a-z0-9._-]{0,63}";
+const HOST_NOTICE_RE = new RegExp(`^host:notice:(${HOST_TOPIC_PATTERN})\\/(${HOST_NAME_PATTERN})$`);
+const HOST_MACHINE_RE = new RegExp(`^host:machine:(${HOST_NAME_PATTERN})$`);
+
 /** An Executor app slug: no dot, so `<app>.<event>` splits at its first one. */
 export const EXECUTOR_APP_PATTERN = "[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?";
 /** A declared Executor event name: dotted lower-case words, at most 64 characters. */
@@ -325,6 +335,8 @@ const SUBJECT_RE = new RegExp(
     CI_RUN_RE,
     MANDATE_REQUEST_RE,
     MANDATE_NODE_RE,
+    HOST_NOTICE_RE,
+    HOST_MACHINE_RE,
   ]
     .map((re) => `(?:${re.source})`)
     .join("|"),
@@ -348,9 +360,11 @@ export type ParsedSubject =
   | { readonly kind: "gates:policy"; readonly slug: string }
   | { readonly kind: "ci:run"; readonly id: string }
   | { readonly kind: "mandate:request"; readonly id: string }
-  | { readonly kind: "mandate:node"; readonly id: string };
+  | { readonly kind: "mandate:node"; readonly id: string }
+  | { readonly kind: "host:notice"; readonly topic: string; readonly host: string }
+  | { readonly kind: "host:machine"; readonly host: string };
 
-/** Read a subject into its parts, or `null` when it is not exactly one of the eighteen forms. Total over
+/** Read a subject into its parts, or `null` when it is not exactly one of the twenty forms. Total over
  * `unknown`. */
 export function parseSubject(raw: unknown): ParsedSubject | null {
   if (typeof raw !== "string" || raw.length > SUBJECT_MAX) return null;
@@ -373,6 +387,8 @@ export function parseSubject(raw: unknown): ParsedSubject | null {
   if ((m = CI_RUN_RE.exec(raw))) return { kind: "ci:run", id: m[1]! };
   if ((m = MANDATE_REQUEST_RE.exec(raw))) return { kind: "mandate:request", id: m[1]! };
   if ((m = MANDATE_NODE_RE.exec(raw))) return { kind: "mandate:node", id: m[1]! };
+  if ((m = HOST_NOTICE_RE.exec(raw))) return { kind: "host:notice", topic: m[1]!, host: m[2]! };
+  if ((m = HOST_MACHINE_RE.exec(raw))) return { kind: "host:machine", host: m[1]! };
   return null;
 }
 
@@ -416,6 +432,10 @@ export function formatSubject(subject: ParsedSubject): string {
       return `mandate:request:${subject.id}`;
     case "mandate:node":
       return `mandate:node:${subject.id}`;
+    case "host:notice":
+      return `host:notice:${subject.topic}/${subject.host}`;
+    case "host:machine":
+      return `host:machine:${subject.host}`;
   }
 }
 
@@ -424,7 +444,7 @@ export type SubjectPattern =
   | { readonly kind: "exact"; readonly subject: string }
   | { readonly kind: "prefix"; readonly prefix: string };
 
-const PREFIX_RE = /^(?:gh|linear|logfire|yak|executor|demeter|gates|ci|mandate):[!-)+-~]*$/;
+const PREFIX_RE = /^(?:gh|linear|logfire|yak|executor|demeter|gates|ci|mandate|host):[!-)+-~]*$/;
 
 /** Read a subscription pattern, or `null`. A glob's prefix is printable ASCII with no whitespace
  * and no other `*`, and starts at one of the source roots `PREFIX_RE` lists, so `*` alone and `g*` are refused. */
@@ -465,11 +485,12 @@ const DeliveryId = Schema.String.check(
 /** A Linear issue, comment, project or document link without the title slug, a GitHub link, a Logfire alert
  * link (`logfire-us` or `logfire-eu`, an optional `alertRunId` query and nothing else), or a page on the
  * dash: a vendor report's (`/yak/support/<observation id>`), a Demeter run's
- * (`/demeter/runs/<run id>`), the Demeter templates' or the Doctrines', or the Mandate page and one root request's under it. */
+ * (`/demeter/runs/<run id>`), the Demeter templates', the Doctrines', the Bus overview page
+ * (`/bus`), or the Mandate page and one root request's under it. */
 const BusUrl = Schema.String.check(
   Schema.isMaxLength(512),
   Schema.isPattern(
-    /^(?:https:\/\/linear\.app\/[a-z0-9-]{1,64}\/(?:issue\/[A-Z0-9]{2,10}-[1-9][0-9]*(?:#comment-[0-9a-f-]{8,36})?|project\/[a-z0-9]+(?:-[a-z0-9]+)*|document\/[a-z0-9]+(?:-[a-z0-9]+)*)|https:\/\/github\.com\/[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}(?:\/[A-Za-z0-9._-]{1,100}){0,6}(?:#[A-Za-z0-9_-]{1,64})?|https:\/\/logfire-(?:us|eu)\.pydantic\.dev\/[a-z0-9][a-z0-9-]{0,62}\/[a-z0-9][a-z0-9-]{0,62}\/alerts\/[0-9a-f-]{36}(?:\?alertRunId=[0-9a-f-]{36})?|https:\/\/dash\.sibylline\.group\/(?:(?:yak\/support|demeter\/runs)\/[0-9A-HJKMNP-TV-Z]{26}|demeter\/templates|gates\/doctrines|mandate(?:\/requests\/[0-9A-HJKMNP-TV-Z]{26})?)|https:\/\/app\.executor\.sh)$/,
+    /^(?:https:\/\/linear\.app\/[a-z0-9-]{1,64}\/(?:issue\/[A-Z0-9]{2,10}-[1-9][0-9]*(?:#comment-[0-9a-f-]{8,36})?|project\/[a-z0-9]+(?:-[a-z0-9]+)*|document\/[a-z0-9]+(?:-[a-z0-9]+)*)|https:\/\/github\.com\/[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}(?:\/[A-Za-z0-9._-]{1,100}){0,6}(?:#[A-Za-z0-9_-]{1,64})?|https:\/\/logfire-(?:us|eu)\.pydantic\.dev\/[a-z0-9][a-z0-9-]{0,62}\/[a-z0-9][a-z0-9-]{0,62}\/alerts\/[0-9a-f-]{36}(?:\?alertRunId=[0-9a-f-]{36})?|https:\/\/dash\.sibylline\.group\/(?:(?:yak\/support|demeter\/runs)\/[0-9A-HJKMNP-TV-Z]{26}|demeter\/templates|gates\/doctrines|bus|mandate(?:\/requests\/[0-9A-HJKMNP-TV-Z]{26})?)|https:\/\/app\.executor\.sh)$/,
     { expected: "a Linear, GitHub, Logfire alert, dash or Executor link with no title slug" },
   ),
 );
@@ -502,7 +523,7 @@ export const ExecutorId = Schema.String.check(
 );
 
 /** A Demeter run or template id, or a mandate request or node id. */
-const UlidRef = Schema.String.check(Schema.isPattern(/^[0-9A-HJKMNP-TV-Z]{26}$/, { expected: "a ULID" }));
+const UlidRef = Schema.String.check(Schema.isPattern(/^[0-9A-HJKMNP-TV-Z]{26}$/u, { expected: "a ULID" }));
 
 /** A pushed branch or tag, as git spells it: `refs/heads/` or `refs/tags/`, then path parts of git's safe
  * ASCII characters. No part starts or ends with a dot, ends in `.lock` or holds `..`, so prose, whitespace
@@ -536,7 +557,7 @@ export const BusFacts = Schema.Struct({
   review_state: Schema.optionalKey(Schema.Literals(GH_REVIEW_STATES)), // lint-unread: wire contract field; its readers are the bus consumers, outside contracts
   review_request: Schema.optionalKey(Schema.Literals(GH_REVIEW_REQUESTS)), // lint-unread: wire contract field; its reader is the review consumer (eris acp review), outside contracts
   ask_id: Schema.optionalKey( // lint-unread: wire contract field; its readers are the bus consumers, outside contracts
-    Schema.String.check(Schema.isPattern(/^[0-9A-HJKMNP-TV-Z]{26}$/, { expected: "a ULID ask id" })),
+    Schema.String.check(Schema.isPattern(/^[0-9A-HJKMNP-TV-Z]{26}$/u, { expected: "a ULID ask id" })),
   ),
   option: Schema.optionalKey( // lint-unread: wire contract field; its readers are the bus consumers, outside contracts
     Schema.String.check(Schema.isPattern(/^[a-z0-9][a-z0-9_-]{0,39}$/, { expected: "an ask option id" })),
@@ -586,6 +607,12 @@ export const BusFacts = Schema.Struct({
   container_id: Schema.optionalKey(LinearUuid), // lint-unread: wire contract field; its readers are the bus consumers, outside contracts
   actor_type: Schema.optionalKey(Schema.Literals(LINEAR_ACTOR_TYPES)), // lint-unread: wire contract field; its readers are the bus consumers, outside contracts
   actor_kind: Schema.optionalKey(Schema.Literals(ACTOR_KINDS)), // lint-unread: wire contract field; its readers are the bus filters and consumers, outside contracts
+  source: Schema.optionalKey( // lint-unread: wire contract field; its readers are the bus consumers, outside contracts
+    Schema.String.check(Schema.isPattern(/^[a-z0-9][a-z0-9._-]{0,31}$/, { expected: "a notice source slug" })),
+  ),
+  tag: Schema.optionalKey( // lint-unread: wire contract field; its readers are the bus consumers, outside contracts
+    Schema.String.check(Schema.isPattern(/^[a-z0-9][a-z0-9._-]{0,63}$/, { expected: "a notice tag slug" })),
+  ),
 });
 export type BusFacts = typeof BusFacts.Type;
 

@@ -21,8 +21,8 @@ const HELP = `Usage: ${usageLine("bus subscribe")}
 
 Subscribe a session to one or more subjects or globs, in order; the first refusal
 stops the run and terms bound before it stay bound. A subject is exact
-(linear:issue:ABC-1, logfire:project:<slug>, executor:app:<slug>, executor:event:<app>.<event>, demeter:run:<ulid>, demeter:template:<ulid>, gates:policy:<slug>, ci:run:<id>); a glob is a gh:, linear:,
-logfire:, yak:, executor:, demeter:, gates: or ci: prefix ending in its only * (linear:issue:*, logfire:alert:*, executor:*, demeter:*, gates:*, ci:*). The session then receives every stored event that matches and
+(linear:issue:ABC-1, logfire:project:<slug>, executor:app:<slug>, executor:event:<app>.<event>, demeter:run:<ulid>, demeter:template:<ulid>, gates:policy:<slug>, ci:run:<id>, host:notice:<topic>/<host>, host:machine:<host>); a glob is a gh:, linear:,
+logfire:, yak:, executor:, demeter:, gates:, ci: or host: prefix ending in its only * (linear:issue:*, logfire:alert:*, executor:*, demeter:*, gates:*, ci:*, host:notice:*). The session then receives every stored event that matches and
 has not been acked (the newest 100), and every new one, until its connection
 closes. Prints <pid><TAB><term> per term for the session it bound to.
 
@@ -46,6 +46,8 @@ What a subject delivers (every action of each type, unless a filter drops it):
   demeter:template:<ulid>  a Demeter warm template build's completion or failure
   gates:policy:<slug>  a Doctrine policy change (org for the org-wide Doctrine)
   ci:run:<id>          one CI run's queued, running, passed, failed or cancelled events
+  host:notice:<topic>/<host>  a host-level state change or notice (e.g. change/mini)
+  host:machine:<host>  every host.notice emitted for that host
 
 Filters (kept with the session and applied by eris bus run before any push; an
 event a filter drops is marked handled for this session, so it never wakes it
@@ -57,7 +59,8 @@ and never shows in pending; removing the filter does not bring it back):
                          |unless:<clause> to exempt (repeatable)
   --type <t,...>         --where type=<t,...>
   --exclude-type <t,...> --exclude type=<t,...>
-  --preset tpm           drop machine comments (passing gate receipts, doctrine
+  --preset tpm           include host:notice:* by default (mute with !host:notice:*),
+                         and drop machine comments (passing gate receipts, doctrine
                          broadcasts, claim notices, close ledgers, deploy waits;
                          a FAIL or BLOCKING verdict still wakes), check_suite and
                          workflow_run, ci.run progress (and passed or cancelled
@@ -66,7 +69,8 @@ and never shows in pending; removing the filter does not bring it back):
                          and draft PR opens, bot PR comments, and Linear updates
                          that only changed tracker fields or moved within backlog,
                          started or canceled
-  --preset tpm-intake    tpm, narrowed for a project intake queue: an issue update
+  --preset tpm-intake    tpm, narrowed for a project intake queue: includes
+                         host:notice:* by default; an issue update
                          wakes only on a project move, urgent or high priority, or
                          a move into triage, Todo or Done; a Linear comment only
                          when it is a hand-back, a review, a person's, or a failing

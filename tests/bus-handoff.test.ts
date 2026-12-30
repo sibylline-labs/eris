@@ -283,21 +283,55 @@ describe("a session moving between machines", () => {
     ]);
   });
 
-  // admits: integration: a session holding `--preset tpm` or `tpm-intake` (as expanded when it subscribed, or as expanded now) is synced to the hub with that preset, so the next owner is woken by what the preset drops
+  // admits: integration: a session holding `--preset tpm` or `tpm-intake` (as expanded when it subscribed, or as expanded now) is synced to the hub with that preset without wasting a hub pattern slot on `host:notice:*`; prior expansions without `host:notice:*` and sessions muted with `!host:notice:*` mirror `host.notice` into `exclude_types` so hub handoff matches the local daemon
   it.each([
-    ["tpm", "the current expansion", PRESETS.tpm],
-    ["tpm", "the first earlier expansion", PRIOR_PRESETS.tpm[0]!],
-    ["tpm", "the latest earlier expansion", PRIOR_PRESETS.tpm.at(-1)!],
-    ["tpm-intake", "the current expansion", PRESETS["tpm-intake"]],
-  ] as const)("syncs preset %s to the hub for %s, beside an --exclude it cannot apply", async (preset, _label, terms) => {
+    ["tpm", "the current expansion", PRESETS.tpm, ["gh.check_suite", "gh.workflow_run"]],
+    ["tpm", "the first earlier expansion", PRIOR_PRESETS.tpm[0]!, ["gh.check_suite", "gh.workflow_run", "host.notice"]],
+    ["tpm", "the latest earlier expansion", PRIOR_PRESETS.tpm.at(-1)!, ["gh.check_suite", "gh.workflow_run", "host.notice"]],
+    ["tpm-intake", "the current expansion", PRESETS["tpm-intake"], ["gh.check_suite", "gh.workflow_run"]],
+    ["tpm-intake", "the latest earlier expansion", PRIOR_PRESETS["tpm-intake"].at(-1)!, ["gh.check_suite", "gh.workflow_run", "host.notice"]],
+  ] as const)("syncs preset %s to the hub for %s, beside an --exclude it cannot apply", async (preset, _label, terms, excludeTypes) => {
     await startDaemon();
     await host();
-    for (const term of terms) await subscribe(term);
+    for (const term of terms) {
+      await call({ op: "subscribe", ancestry: [process.pid], session_key: S, pattern: term, from_now: true });
+    }
     await subscribe("exclude:facts.changed=delegate");
     await subscribe(GLOB);
     await hub.until(() => hub.eventSession(S)?.patterns.join() === GLOB, "the pattern");
     const frames = hub.memberFrames.filter((f) => f.t === "event_subscribe").map(({ session: _s, ...f }) => f);
-    expect(frames.at(-1)).toEqual({ t: "event_subscribe", patterns: [GLOB], preset, exclude_types: ["gh.check_suite", "gh.workflow_run"], from_now: true });
+    expect(frames.at(-1)).toEqual({
+      t: "event_subscribe",
+      patterns: [GLOB],
+      preset,
+      exclude_types: [...excludeTypes],
+      from_now: true,
+    });
+  });
+
+  // admits: integration: muting preset-included `host:notice:*` with `!host:notice:*` or `unwatch` locally must sync `host.notice` into hub `exclude_types` so a moved session stays quiet on host notices
+  it("syncs host.notice into exclude_types on the hub when a preset session mutes !host:notice:*", async () => {
+    await startDaemon();
+    await host();
+    for (const term of PRESETS.tpm) {
+      await call({ op: "subscribe", ancestry: [process.pid], session_key: S, pattern: term, from_now: true });
+    }
+    await subscribe(GLOB);
+    await call({ op: "subscribe", ancestry: [process.pid], session_key: S, pattern: "!host:notice:*", from_now: true });
+    await hub.until(
+      () =>
+        hub.memberFrames.some(
+          (f) => f.t === "event_subscribe" && Array.isArray(f.exclude_types) && f.exclude_types.includes("host.notice"),
+        ),
+      "the muted host.notice exclude_types frame",
+    );
+    const frames = hub.memberFrames.filter((f) => f.t === "event_subscribe").map(({ session: _s, ...f }) => f);
+    expect(frames.at(-1)).toEqual({
+      t: "event_subscribe",
+      patterns: [GLOB],
+      preset: "tpm",
+      exclude_types: ["gh.check_suite", "gh.workflow_run", "host.notice"],
+    });
   });
 
   // admits: boundary-io: the argv-to-socket path a mover runs: the state on stdout, and a slug it can tell "not on the bus" by

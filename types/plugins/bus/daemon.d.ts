@@ -355,6 +355,7 @@ export declare function takeLock(dir: string, isBusHolder?: BusHolderCheck): Eff
  *     - linear.agent_session
  *     - gates.policy
  *     - ci.run
+ *     - host.notice
  *   role: handle
  */
 export declare const startBus: (options: StartBusOptions) => Effect.Effect<BusHandle, ErisError, never>;
