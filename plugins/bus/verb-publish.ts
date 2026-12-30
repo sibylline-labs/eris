@@ -1,13 +1,16 @@
 /**
  * verb-publish.ts — the one publish path `eris bus send` and `eris bus duck` share:
- * screen a `bus-channel@1` message, read the `eris login`, `POST /v1/bus/publish`, and print the hub's
- * answer.
+ * screen a `bus-channel@1` message, read the `eris login`, publish over the running daemon's hub
+ * socket or `POST /v1/bus/publish`, and print the hub's answer.
  *
  * Invariants:
  *  - The message is screened (`screenPublish`: decoded under the vendored contract, then refused on
  *    any `BUS_SECRET_PREFIXES` token in the body) before the login is read or anything is sent: a
  *    credential never leaves the machine, and the refusal names the prefix, never the body.
- *  - Only the hub's 200 answer proves the write: any other answer, or none, exits non-zero.
+ *  - Only the hub's `published` or 200 answer proves the write: any other answer, or none, exits non-zero.
+ *  - The daemon is never started for a publish. Whenever it does not confirm (not running, older,
+ *    offline, another login, an older hub, any refusal), the same id goes over HTTP, so every refusal
+ *    a caller sees is the gateway's.
  *  - The publish id is the hub's dedupe key: a retry with the same id is answered `c_seq` 0 and
  *    delivered to nobody again.
  *  - An activity window (`--active-within`) rides the request as `active_within_seconds`,
@@ -18,12 +21,16 @@ import { homedir } from "node:os";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
-import { warn } from "../../src/cli/gateway";
+import { readEnv, warn } from "../../src/cli/gateway";
 import { ErisError, HeraHttp, RateLimitedError, fn } from "@sibylline-labs/hera/cli";
 import { HeraSchema } from "@sibylline-labs/hera/core";
 import { BUS_CHANNEL_BODY_MAX_BYTES, BUS_CHANNEL_SCHEMA } from "eris/bus-contract";
 import { BUS_ACTIVE_WITHIN_MAX_SECONDS, BUS_PUBLISH_PATH, BusPublishId } from "eris/bus-contract";
-import { screenPublish } from "./direct";
+import { BUS_DIRECT_ENV, screenPublish } from "./direct";
+import { requestBus } from "./client";
+import { LOCAL_LINE_MAX, encodeLocal, loginDigest } from "./local-wire";
+import type { LocalRequest } from "./local-wire";
+import { busTarget } from "./singleton";
 import { loginRequired } from "../../src/cli/gateway";
 import { rateLimitedText } from "../../src/cli/gateway";
 import { loginCredential } from "../../src/cli/gateway";
@@ -34,6 +41,8 @@ const NonNegativeInt = Schema.Number.check(Schema.isInt(), Schema.isBetween({ mi
 const BusChannelPublishResult = Schema.Struct({ c_seq: NonNegativeInt, delivered: NonNegativeInt });
 
 const TIMEOUT_MS = 10_000;
+/** Past the daemon's `PUBLISH_ANSWER_MS`, so its `unsent` arrives first. */
+const DAEMON_DEADLINE_MS = 6_000;
 const REPLY_MAX_BYTES = 4096;
 const docs = (slug: string) => `docs/ERRORS.md#${slug}`;
 const decodePublishId = HeraSchema.decodeResult(BusPublishId);
@@ -112,6 +121,18 @@ export interface PublishOut {
   readonly stdout: (text: string) => void;
 }
 
+/** The daemon's confirmation of `request`, or null when HTTP must publish it. */
+const overDaemon = fn("BusCli.publishOverDaemon")(function* (ctx: PublishCtx, request: Extract<LocalRequest, { readonly op: "channel_publish" }>) {
+  // Direct mode runs no daemon; a line over the socket's cap (a heavily escaped body) would be dropped.
+  if (readEnv(ctx.env, BUS_DIRECT_ENV) === "1" || Buffer.byteLength(encodeLocal(request)) > LOCAL_LINE_MAX) return null;
+  const target = yield* Effect.orElseSucceed(busTarget(ctx.env, ctx.env.HOME ?? homedir()), () => null);
+  if (target === null) return null;
+  const answer = yield* Effect.promise(() => requestBus(target.paths.socket, request, DAEMON_DEADLINE_MS));
+  if (Result.isFailure(answer)) return null;
+  const reply = answer.success;
+  return reply.op === "channel_published" && reply.id === request.id ? { c_seq: reply.c_seq, delivered: reply.delivered } : null;
+});
+
 /**
  * Publish one channel message.
  *
@@ -144,15 +165,18 @@ export const publishChannel = fn("BusCli.publish")(function* (ctx: PublishCtx, o
   const id = msg.id ?? crypto.randomUUID();
   if (Result.isFailure(decodePublishId(id))) return yield* invalid("--id must be 1 to 64 of A-Z a-z 0-9 . _ : - and start with a letter or digit");
   const login = yield* loginCredential(ctx.env, ctx.env.HOME ?? homedir());
-  const res = yield* HeraHttp.post(`${login.url.replace(/\/+$/, "")}${BUS_PUBLISH_PATH}`, {
-    headers: { authorization: `Bearer ${login.token}` },
-    redirect: "error",
-    body: { id, message: screened.success, ...(msg.activeWithinSeconds === undefined ? {} : { active_within_seconds: msg.activeWithinSeconds }) },
-    schema: BusChannelPublishResult,
-    maxBytes: REPLY_MAX_BYTES,
-    timeoutMs: TIMEOUT_MS,
-  }).pipe(Effect.mapError(sendRefusal));
-  const { c_seq, delivered } = res.data;
+  const window = msg.activeWithinSeconds === undefined ? {} : { active_within_seconds: msg.activeWithinSeconds };
+  const confirmed = yield* overDaemon(ctx, { op: "channel_publish", login: loginDigest(login.url, login.token), id, message: screened.success, ...window });
+  const { c_seq, delivered } =
+    confirmed ??
+    (yield* HeraHttp.post(`${login.url.replace(/\/+$/, "")}${BUS_PUBLISH_PATH}`, {
+      headers: { authorization: `Bearer ${login.token}` },
+      redirect: "error",
+      body: { id, message: screened.success, ...window },
+      schema: BusChannelPublishResult,
+      maxBytes: REPLY_MAX_BYTES,
+      timeoutMs: TIMEOUT_MS,
+    }).pipe(Effect.mapError(sendRefusal))).data;
   if (delivered === 0) {
     warn(c_seq === 0 ? `publish ${id} was already taken (a repeat id): delivered to no session again` : `publish ${id} reached no live session for ${msg.to}`, ctx.stderr);
   }

@@ -89,6 +89,8 @@ export declare const LocalChannelFrame: Schema.Struct<{
     }>;
 }>;
 export type LocalChannelFrame = typeof LocalChannelFrame.Type;
+/** Names a login without carrying it: two processes hold the same gateway URL and token exactly when these match. */
+export declare function loginDigest(url: string, token: string): string;
 export declare const LocalRequest: Schema.Union<readonly [Schema.Struct<{
     readonly op: Schema.Literal<"attach">;
     readonly pid: Schema.Number;
@@ -147,6 +149,19 @@ export declare const LocalRequest: Schema.Union<readonly [Schema.Struct<{
     readonly session_key: Schema.optionalKey<Schema.String>;
     /** With a live binding, keep its stored identity (agent, repo, issue, lane, caller) and only refresh it and its push target. */
     readonly keep_identity: Schema.optionalKey<Schema.Literal<true>>;
+}>, Schema.Struct<{
+    readonly op: Schema.Literal<"channel_publish">;
+    readonly login: Schema.String;
+    readonly id: Schema.String;
+    readonly message: Schema.Struct<{
+        readonly channel: Schema.Literal<"bus-channel@1">;
+        readonly kind: Schema.Literals<readonly ["agent.steer", "agent.nudge", "agent.handback", "duck.context"]>;
+        readonly to: Schema.brand<Schema.String, "ChannelSubject">;
+        readonly delivery: Schema.Literals<readonly ["queue", "steer", "context"]>;
+        readonly body: Schema.String;
+        readonly reply_to: Schema.withDecodingDefaultKey<Schema.optionalKey<Schema.NullOr<Schema.String>>, never>;
+    }>;
+    readonly active_within_seconds: Schema.optionalKey<Schema.Number>;
 }>, Schema.Struct<{
     readonly op: Schema.Literal<"channel_subscribe">;
     readonly session: Schema.String;
@@ -632,6 +647,14 @@ export declare const LocalReply: Schema.Union<readonly [Schema.Struct<{
         readonly reply_to: Schema.withDecodingDefaultKey<Schema.optionalKey<Schema.NullOr<Schema.String>>, never>;
     }>;
     readonly op: Schema.Literal<"channel_event">;
+}>, Schema.Struct<{
+    readonly op: Schema.Literal<"channel_published">;
+    readonly id: Schema.String;
+    readonly c_seq: Schema.Number;
+    readonly delivered: Schema.Number;
+}>, Schema.Struct<{
+    readonly op: Schema.Literal<"channel_publish_unsent">;
+    readonly id: Schema.String;
 }>, Schema.Struct<{
     readonly op: Schema.Literal<"error">;
     readonly code: Schema.Literals<readonly ["no_session", "bad_pattern", "unknown_event", "bad_request", "too_many_sessions", "too_many_patterns", "unbound"]>;

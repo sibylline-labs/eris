@@ -647,9 +647,12 @@ eris bus send --to <subject> [--kind <kind>] [--delivery <delivery>] [--reply-to
 ```
 
 Publishes one `bus-channel@1` message on your org's channel as the operator, through the gateway
-(`POST /v1/bus/publish`, with the `eris login` bearer). It needs no daemon, session or `bus.sock`.
-It publishes over HTTP, not a socket, because only the hub's answer proves the write: a socket
-publish gets no answer on success.
+with the `eris login` bearer. It needs no daemon or session. When an `eris bus run` of the same
+login is connected, the message goes over its hub socket, which skips a gateway sign-in check per
+publish; otherwise, and whenever the daemon gets no confirmation (no daemon, an offline or older
+hub, a refusal), it goes to `POST /v1/bus/publish` under the same id, which the hub delivers once.
+No daemon is started for a send, and `ERIS_BUS_DIRECT=1` sends over HTTP only. Every refusal
+reported is the gateway's.
 
 - **`--to <subject>`** (required): `session:<id>`, `agent:<name>`, `issue:<KEY>`,
   `repo:<owner/name>` or `lane:<slug>`.
@@ -693,7 +696,7 @@ eris bus duck --repo <owner/name> --title <title> [--id <publish id>] [--active-
 
 Announces a failure several sessions share to every live session of a repo, as passive
 context. It publishes one `duck.context` message on `repo:<owner/name>` with delivery `context`
-through the same path as `eris bus send` (login bearer, no daemon): a session reads it as context
+through the same path as `eris bus send` (login bearer, no daemon needed): a session reads it as context
 (OpenCode as an `instructions.entry`, Claude Code through a hook's `eris bus pending --new`) and is
 never woken.
 
@@ -1000,6 +1003,7 @@ refused): any local process can write to the socket.
 | `{"op":"status"}` | `{"op":"status","pid","version","build","exe","started_at","hub","sessions":[{"pid","session_key"?,"patterns":[…]}],"channel_sessions"?:[{"session","runtime","pid"?:<pid>\|null,"push_live"?:<bool>,"unshown_wakes"?:<n>}],"handoffs"?:[{"session","state"}]}` (a line of at most 1 MiB) |
 | `{"op":"roster"}` | `{"op":"roster","hub","received_at":"…"\|null,"sessions":[…]\|null}`: the hub's last `roster` on the current connection, null until one arrives (a line of at most 512 KiB) |
 | `{"op":"session_pause","session":"<id>"}` or `session_resume` | `{"op":"session_state","session":"<id>","state":"local"\|"paused"\|"away"}` ([pause and resume](#pause-and-resume)) |
+| `{"op":"channel_publish","login":"<sha256 of url and token>","id":"<publish id>","message":{…},"active_within_seconds":<n>}` (`active_within_seconds` optional) | `{"op":"channel_published","id":"<publish id>","c_seq":<n>,"delivered":<n>}`, or `{"op":"channel_publish_unsent","id":"<publish id>"}` when the daemon has no confirmation (another login, hub offline or older, refused, or no answer within 5 s): publish over HTTP under the same id |
 | `{"op":"handover"}` | `{"op":"handing_over","pid":<pid>}`, then the daemon closes every connection and the socket ([Replacing the daemon](#replacing-the-daemon)) |
 | (pushed to an attached session) | `{"op":"event","id":<seq>,"envelope":{…}}` |
 | any refusal | `{"op":"error","code":"no_session"\|"bad_pattern"\|"unknown_event"\|"bad_request"\|"too_many_sessions"\|"too_many_patterns"}` |

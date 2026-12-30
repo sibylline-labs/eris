@@ -219,7 +219,7 @@ const REFUSALS: Record<LocalErrorCode, (req: LocalRequest) => ErisError> = {
       fix: "Pass a subject (linear:issue:ABC-1, linear:document:<slug>, logfire:project:<slug>, executor:app:<slug>, executor:event:<app>.<event>, demeter:run:<ulid>, demeter:template:<ulid>, gates:policy:<slug>, ci:run:<id>) or a glob (linear:issue:*, linear:document:*, logfire:alert:*, executor:*, demeter:*, gates:*, ci:*); see docs/BUS.md#patterns.",
       docs: docs("bus-bad-pattern"),
     }),
-  unknown_event: (req) => unknownEventRefusal("id" in req ? [req.id] : []),
+  unknown_event: (req) => unknownEventRefusal("id" in req && typeof req.id === "number" ? [req.id] : []),
   too_many_sessions: () => limit("the daemon already holds its 64 sessions"),
   too_many_patterns: () => limit("the session already holds its 32 patterns"),
   bad_request: () => protocol("the daemon refused this request line"),

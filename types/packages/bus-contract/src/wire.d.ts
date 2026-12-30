@@ -59,6 +59,9 @@
  * - A session has one owner. A `session_attach` from another socket acting for the same member takes
  * it over, and the previous owner gets `session_handover`: it stops acting for the session and does
  * not attach it again unless its user brings the session back.
+ * - A `publish` with `ack: true` is answered by `published` or by `error` naming its id. Without `ack`
+ * success is silent, so a client that cannot decode `published` never receives it. A hub that does
+ * not know `ack` refuses the frame as `bad_frame`.
  * - New frames are appended to the unions: a reader may index `BusServerFrameV3.members`.
  */
 import * as Schema from "effect/Schema";
@@ -265,6 +268,8 @@ export declare const BusChannelClientFrame: Schema.Union<readonly [Schema.Struct
         readonly reply_to: Schema.withDecodingDefaultKey<Schema.optionalKey<Schema.NullOr<Schema.String>>, never>;
     }>;
     readonly active_within_seconds: Schema.optionalKey<Schema.Number>;
+    /** Ask the hub to confirm an admitted publish with a `published` frame. */
+    readonly ack: Schema.optionalKey<Schema.Literal<true>>;
 }>, Schema.Struct<{
     readonly t: Schema.Literal<"channel_ack">;
     readonly session: Schema.String;
@@ -325,6 +330,8 @@ export declare const BusClientFrameV3: Schema.Union<readonly [Schema.Struct<{
         readonly reply_to: Schema.withDecodingDefaultKey<Schema.optionalKey<Schema.NullOr<Schema.String>>, never>;
     }>;
     readonly active_within_seconds: Schema.optionalKey<Schema.Number>;
+    /** Ask the hub to confirm an admitted publish with a `published` frame. */
+    readonly ack: Schema.optionalKey<Schema.Literal<true>>;
 }>, Schema.Struct<{
     readonly t: Schema.Literal<"channel_ack">;
     readonly session: Schema.String;
@@ -519,6 +526,11 @@ export declare const BusServerFrameV3: Schema.Union<readonly [Schema.Struct<{
     readonly t: Schema.Literal<"session_handover">;
     readonly session: Schema.String;
     readonly new_owner_machine: Schema.String;
+}>, Schema.Struct<{
+    readonly t: Schema.Literal<"published">;
+    readonly id: Schema.String;
+    readonly c_seq: Schema.Union<readonly [Schema.Number, Schema.Literal<0>]>;
+    readonly delivered: Schema.Number;
 }>]>;
 export type BusServerFrameV3 = typeof BusServerFrameV3.Type;
 /** Decode a client frame, refusing any key the schema does not declare. Synchronous, so it runs
