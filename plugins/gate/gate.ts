@@ -45,6 +45,7 @@ import { checkGates, listingReceiptsWithAt } from "./check";
 import { assertValidListing, GateFailure, precondition, stop, unwrap, usage } from "./failure";
 import { type Git, liveGit, memoReads, originSlug } from "./git";
 import { ingressEvidence, isFloorGate, parseReplacesLines, refuseBelowFloor, replacesEvidence } from "./impact";
+import { grandfatheredRow } from "./ci";
 import { DEFAULT_GATE_SUBCOMMAND_ROWS, type GateDefaults, type GateRows, gateRows, type PulledTree, type ReceiptLink, type ResolvedGateActor } from "./index";
 import { readLadder } from "./ladder";
 import type { UnlockAction } from "./ledger";
@@ -347,7 +348,7 @@ export async function verbFor(ctx: VerbContext, defaults: GateDefaults, deps: Ga
   const home = deps.home ?? ctx.env.HOME ?? homedir();
   let pulled: PulledTree | null = null;
   if (defaults.pulled !== undefined) {
-    const p = await defaults.pulled(ctx, { cwd, home, issue });
+    const p = await defaults.pulled(ctx, { cwd, home, issue, inFlight: true });
     if (!p.ok) stop(p.failure);
     pulled = p.value;
   }
@@ -732,6 +733,7 @@ async function runCheck(rows: GateRows, args: string[], ctx: VerbContext, defaul
       doctrineRead = read.value;
     }
     const ep = await v.endpoint();
+    if (v.pulled?.grandfathered !== undefined) ctx.stdout.write(`${grandfatheredRow(v.pulled.grandfathered)}\n`);
     const delays = CHECK_RATE_LIMIT_DELAYS_MS;
     const readRetry = v.retry(delays, CHECK_RATE_LIMIT_MAX_WAIT_MS, (waitMs, attempt) =>
       ctx.stderr.write(`WARN rate-limited the receipt read; retry ${attempt}/${delays.length} in ${Math.round(waitMs / 1000)}s\n`),
@@ -843,6 +845,7 @@ async function runCheck(rows: GateRows, args: string[], ctx: VerbContext, defaul
   const requiredEffort = effortOf(fl["--effort"]);
   const diffSha256 = fl["--diff-sha256"];
   const ep = await v.endpoint();
+  if (v.pulled?.grandfathered !== undefined) ctx.stdout.write(`${grandfatheredRow(v.pulled.grandfathered)}\n`);
   const delays = CHECK_RATE_LIMIT_DELAYS_MS;
   const asksOrigin = prFlag !== undefined ? await originSlug(g, v.cwd) : null;
   await checkGates({

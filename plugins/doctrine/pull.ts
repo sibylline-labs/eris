@@ -26,6 +26,8 @@ export interface PullDeps {
   readonly now?: () => Date;
   /** The issue the caller's work is for, which decides the scope its policy is resolved at (governed.ts). */
   readonly issue?: string | undefined;
+  /** Whether the caller judges `issue`'s receipts, so a policy kept for it governs (governed.ts). */
+  readonly inFlight?: true | undefined;
   /** The Linear project the caller reads, by UUID. */
   readonly project?: string | undefined;
   /** Replace an edited tree instead of refusing (`pull --force`). */
@@ -172,7 +174,7 @@ async function governed(ctx: VerbContext, deps: PullDeps): Promise<Outcome<{ org
   const tree = await orgTree(h, org);
   if (!tree.ok) return tree;
   if (tree.value === null) return succeed(null);
-  const at = await governedTree(ctx, tree.value, { home: h, cwd, issue: deps.issue, project: deps.project, fetch: deps.fetch });
+  const at = await governedTree(ctx, tree.value, { home: h, cwd, issue: deps.issue, inFlight: deps.inFlight, project: deps.project, fetch: deps.fetch });
   return at.ok ? succeed({ org, home: h, own: tree.value.dir, tree: at.value }) : at;
 }
 

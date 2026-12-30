@@ -9,6 +9,9 @@
  *  - Otherwise the gateway resolves (`GET /v1/gates/policy/resolve`): one resolver decides precedence
  *    and the floor, and this build holds no copy of it. A policy that cannot be resolved is
  *    `doctrine-scope-unresolved`, naming the scopes, never the org default.
+ *  - A verb that judges an issue's receipts (`inFlight`) asks the gateway even when nothing scoped may govern,
+ *    since an issue in flight before the org tightened its policy keeps the one it was working under. Only an
+ *    answer that kept one replaces the org's tree; one that could not be had is a WARN and the org's tree.
  *  - git runs with no eris bearer in its env.
  *  - The resolved files are derived output under the doctrine store, written again on every read, so an
  *    edit to one never takes effect.
@@ -23,6 +26,8 @@ export interface GovernedAt {
     readonly home: string;
     readonly cwd: string;
     readonly issue?: string | undefined;
+    /** Whether the verb judges `issue`'s receipts, so a policy kept for it governs. */
+    readonly inFlight?: true | undefined;
     /** The Linear project the verb reads, by UUID. */
     readonly project?: string | undefined;
     readonly fetch?: typeof globalThis.fetch | undefined;
@@ -38,6 +43,12 @@ export interface GovernedTree {
         readonly scope: string;
         readonly mode?: "complete" | "layer";
         readonly clamped_count: number;
+    };
+    /** Set when the gateway kept an earlier policy for the issue: its first receipt, the posture kept and the live one. */
+    readonly grandfathered?: {
+        readonly started_at: string;
+        readonly posture: string;
+        readonly live_posture: string;
     };
     /** Whether `file` is in the doctrine store: a `--doctrine` naming one reads the governing policy instead. */
     readonly owns: (file: string) => boolean;

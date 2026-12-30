@@ -18,6 +18,8 @@ export interface PullDeps {
     readonly now?: () => Date;
     /** The issue the caller's work is for, which decides the scope its policy is resolved at (governed.ts). */
     readonly issue?: string | undefined;
+    /** Whether the caller judges `issue`'s receipts, so a policy kept for it governs (governed.ts). */
+    readonly inFlight?: true | undefined;
     /** The Linear project the caller reads, by UUID. */
     readonly project?: string | undefined;
     /** Replace an edited tree instead of refusing (`pull --force`). */

@@ -1412,6 +1412,24 @@ describe("the pulled tree", () => {
     expect(seen[0]!.headers.get("x-eris-policy-sha")).toBe(bundleSha);
   });
 
+  // admits: integration: a check judged on the policy an issue started under that never says so, or never asks whether it is; seen on the first row and the request the tree was read by.
+  it("asks whether the issue is in flight, and prints the policy it kept before the gate rows", async () => {
+    const tree = join(home, "tree");
+    mkdirSync(tree);
+    writeFileSync(join(tree, "profiles.yaml"), "org-quick: [plan-review]\n");
+    writeFileSync(join(tree, "doctrine.md"), "active: fast\n\n## fast\n\nThe fast posture.\n");
+    const asked: unknown[] = [];
+    const defaults: GateDefaults = {
+      pulled: async (_ctx, req) => {
+        asked.push([req?.issue, req?.inFlight]);
+        return { ok: true, value: { doctrineFile: join(tree, "doctrine.md"), profilesFile: join(tree, "profiles.yaml"), bundleSha: "0".repeat(12), grandfathered: { started_at: "2026-11-02T09:00:00.000Z", posture: "fast", live_posture: "careful" } } };
+      },
+    };
+    const r = await gate(["check", "--issue", ISSUE, "--profile", "org-quick"], { defaults });
+    expect(r.out).toBe("@grandfathered\t2026-11-02T09:00:00.000Z\tfast -> careful\nplan-review\tmissing\t-\n");
+    expect(asked).toEqual([[ISSUE, true]]);
+  });
+
   // admits: boundary-io: an edited pulled tree must stop every gate verb before anything is sent; observed at the slug and the empty request log.
   it("stops on an edited tree before sending anything", async () => {
     const defaults: GateDefaults = {

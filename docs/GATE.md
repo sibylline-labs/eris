@@ -309,6 +309,24 @@ an `off` gate with no receipt gets a doctrine SKIPPED recorded for it, a `once-a
 gets a `repo:no-eris-yaml` SKIPPED. `--dry-run` prints those skips as
 `<gate>\tskipped\t<reason>` and records nothing.
 
+### In-flight issues
+
+An org that raises its policy (say from a posture that turns `plan-review` off to one that runs it) does
+not fail the issues already under way. The gateway keeps an issue whose first receipt predates the raise on
+the policy it was working under, and `check` and `ci` say so on one row:
+
+```
+@grandfathered\t<first receipt>\t<posture kept> -> <live posture>
+```
+
+- The profile, the gate modes, the `doctrine:` skips, the impact floor and the unlock bar are all judged on
+  the policy kept. `record` and `skip` cite it too.
+- Only a raise is held off. A save that loosens the policy applies at once, and so does one that loosens
+  some dials while it tightens others.
+- The org's floor (`mandated.yaml`) is always today's.
+- An issue with no receipt before the raise runs the live policy. There is no flag to ask for an earlier one.
+- When the gateway cannot be asked and nothing [scoped](DOCTRINE.md#scoped-policy) may govern, `check` prints a `WARN` and judges on the pulled policy.
+
 ### The derived rows
 
 After the gate rows, in this order:
@@ -797,7 +815,8 @@ default `$GITHUB_EVENT_PATH`), fetches the hosted policy that governs the PR and
 `eris login` bearer (`ERIS_YAKS_TOKEN` and `ERIS_YAKS_URL` on a runner), and decides under that posture: a
 locally pulled tree is never read. The gateway picks the policy from the PR's issue and repository: the
 org's override for that project, team or repository when there is one, held to the org's floor, else the
-org default. A policy that carries a key this eris cannot enforce fails `gate-contract-mismatch`. It records nothing. Every request it sends is a `GET`; the one
+org default. An issue in flight before the org tightened its policy
+[keeps the one it was working under](#in-flight-issues). A policy that carries a key this eris cannot enforce fails `gate-contract-mismatch`. It records nothing. Every request it sends is a `GET`; the one
 gateway client it builds refuses any other method before the network, and a refusal stops it with
 `gate-ci-write-refused`.
 
@@ -806,6 +825,8 @@ stdout, in order:
 - `@policy\t<bundle_sha>\t<active posture>`
 - `@scope\t<scope key|org>\t<complete|layer|->\t<fields the floor holds|->`: how the gateway chose the
   policy; absent from a gateway that resolves no scopes.
+- `@grandfathered\t<first receipt>\t<posture kept> -> <live posture>`: the issue was
+  [in flight](#in-flight-issues) before the org tightened its policy; absent otherwise.
 - `@issue\t<KEY|->\t<ref|title|none>`: the issue key from the head ref (`<you>/abc-123-...`) first,
   then the title (`ABC-123: ...`).
 - each leg's rows, then `@ci\t<leg>\t<pass|fail|skipped>`.

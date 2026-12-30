@@ -285,6 +285,19 @@ describe("eris gate ci: scoped policy", () => {
     expect(seen.some((s) => s.path === "/v1/gates/policy")).toBe(false);
   });
 
+  // admits: integration: a change in flight before the org raised its policy failing on the skips its old posture made, or passing on them with no line saying an earlier policy judged it; seen on the rows and the exit.
+  it("judges a change in flight on the policy the gateway kept for it, and says so", async () => {
+    const { d, head, base } = shop((x) => write(x, "src/other.ts", "y\n"));
+    put("ABC-1", bound("plan-review", head));
+    put("ABC-1", bound("e2e", head, "ABC-1", { verdict: "SKIPPED", authorized: "doctrine:fast", reason: "the posture turns it off" }));
+    const fast = { ...BUNDLE, active: "fast", postures: { fast: { ...BUNDLE.postures.ci!, policy: { profile_default: "ci", gates: { e2e: "off" } } } }, profiles: { ci: ["plan-review", "e2e"] } };
+    const grandfathered = { started_at: "2026-11-02T09:00:00.000Z", version: 4, live_posture: "careful" };
+    resolver = () => ({ body: { bundle: fast, resolution: { matched_scope: "org", active_posture: "fast", candidates_checked: [], clamped_fields: [], grandfathered } } });
+    const r = await gateCi(d, event(head, base));
+    expect(r.out).toContain("@scope\torg\t-\t-\n@grandfathered\t2026-11-02T09:00:00.000Z\tfast -> careful\n@issue\tABC-1\tref\nplan-review\tpass\tPASS\ne2e\tskipped\tSKIPPED\n@ci\tprofile\tpass\n");
+    expect(r.code).toBe(0);
+  });
+
   // admits: boundary-io: each is a policy this build cannot enforce or a scope nobody could read; going on under the org default would be a silent pass.
   it.each([
     ["a resolved bundle with a key this build does not know", () => ({ body: { bundle: { ...strict, postures: { strict: { ...strict.postures.strict, policy: { profile_default: "ci", novel: 1 } } } }, resolution } }), "gate-contract-mismatch"],

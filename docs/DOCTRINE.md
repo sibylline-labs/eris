@@ -206,7 +206,9 @@ policy that governs its work instead of the org default:
   Workbench loop's first prompt names, or `ERIS_ISSUE` in a launched session; else this checkout,
   through its `origin`. `tpm audit --project` reads for that project.
 - When the org holds no floor and no override that may govern the work (one on this checkout's
-  repository; any `linear:` one when an issue is named), the verb reads the org's tree, offline.
+  repository; any `linear:` one when an issue is named), the verb reads the org's tree, offline. The `gate`
+  verbs, which need the gateway anyway, still ask it whether an issue they name
+  [keeps an earlier policy](GATE.md#in-flight-issues).
 - Otherwise the gateway resolves it (`GET /v1/gates/policy/resolve?issue=&repo=`): the winning override
   held to the floor, the same resolver the hosted service runs. The answer is written under
   `~/.eris/doctrine/.scoped/` and read from there; a receipt records the scope that won. A `--doctrine`

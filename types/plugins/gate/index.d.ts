@@ -32,15 +32,25 @@ export interface PulledTree {
     readonly bundleSha: string;
     /** How a build that resolves scoped policy chose these files; a receipt recorded on them carries it. */
     readonly resolution?: PolicyResolution | undefined;
+    /** Set when these files are an earlier policy, kept for an issue that was in flight before the org tightened it. */
+    readonly grandfathered?: Grandfathered | undefined;
     /** Whether `file` is the org's own policy on this machine: a `--doctrine` naming one reads `doctrineFile`, so it cannot pick another scope's. */
     readonly owns?: ((file: string) => boolean) | undefined;
 }
 /** The scope whose policy governs, and how many of its dials the org's floor holds. */
 export type PolicyResolution = Required<Pick<GateDoctrine, "scope" | "clamped_count">> & Pick<GateDoctrine, "mode">;
+/** An issue in flight across a raise: its first receipt, the posture it keeps and the one a new issue runs. */
+export interface Grandfathered {
+    readonly started_at: string;
+    readonly posture: string;
+    readonly live_posture: string;
+}
 /** What `GateDefaults.pulled` is asked for: optional directory and home overrides, and the issue the verb names. */
 export interface PulledTreeRequest {
     /** The issue the verb acts on, which decides the scope in a build that resolves one. */
     readonly issue?: string | undefined;
+    /** The verb judges `issue`'s receipts, so a policy kept for it governs even where nothing scoped may. */
+    readonly inFlight?: true | undefined;
     readonly cwd?: string | undefined;
     readonly home?: string | undefined;
 }

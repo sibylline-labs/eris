@@ -173,6 +173,50 @@ describe("a policy with a floor and Linear overrides", () => {
     expect(hits[0]).toBe("/v1/gates/policy/resolve?repo=acme%2Fshop");
   });
 
+  const GRANDFATHERED = { started_at: "2026-11-02T09:00:00.000Z", version: 4, live_posture: "fast" };
+  /** A resolution that keeps the issue on the `careful` policy the org ran before it moved to `fast`. */
+  const kept = (matched: string) => () =>
+    Response.json({ contract: "gates-contract/v1.5", bundle: RESOLVED, bundle_sha: sha, resolution: { matched_scope: matched, active_posture: "careful", candidates_checked: [], clamped_fields: [], grandfathered: GRANDFATHERED } });
+
+  // admits: integration: an org with no scoped policy judging an issue in flight on the policy it was raised to, a verb that needs no gateway made to call one, or a gateway that cannot answer stopping the check.
+  it("asks for an issue in flight only when the verb says so, and keeps the org's own tree on any other answer", async () => {
+    await pullScoped(PLAIN);
+    const own = join(realpathSync(join(home, ".eris", "doctrine", ORG)), "doctrine.md");
+    const read = async (deps: { issue?: string; inFlight?: true }) => {
+      const { ctx, out } = ctxOf();
+      const got = await pulledTree(ctx, { home, cwd: checkout, ...deps });
+      if (!got.ok || got.value === null) throw new Error(JSON.stringify(got));
+      return { tree: got.value, stderr: out.stderr };
+    };
+    resolver = kept("org");
+    expect((await read({ issue: "ABC-7" })).tree.doctrineFile).toBe(own);
+    expect((await read({ inFlight: true })).tree.doctrineFile).toBe(own);
+    expect(hits).toEqual([]);
+
+    const flying = await read({ issue: "ABC-7", inFlight: true });
+    expect(readFileSync(flying.tree.doctrineFile, "utf8")).toContain("active: careful");
+    expect(flying.tree.grandfathered).toEqual({ started_at: GRANDFATHERED.started_at, posture: "careful", live_posture: "fast" });
+
+    resolver = resolved("org");
+    expect(await read({ issue: "ABC-8", inFlight: true })).toMatchObject({ tree: { doctrineFile: own }, stderr: "" });
+    resolver = () => problem(502, "linear_unavailable");
+    const failed = await read({ issue: "ABC-7", inFlight: true });
+    expect(failed.tree.doctrineFile).toBe(own);
+    expect(failed.stderr).toContain("gate-store-unreachable");
+  });
+
+  // admits: integration: two issues in one scope, one in flight and one new, sharing a directory, so a concurrent check reads the other's posture; seen on the first file after the second read.
+  it("keeps an in-flight issue's files apart from a new issue's in the same scope", async () => {
+    await pullScoped();
+    resolver = kept(PROJECT_KEY);
+    const flying = await pulledTree(ctxOf().ctx, { home, cwd: checkout, issue: "ABC-7" });
+    resolver = resolved(PROJECT_KEY, { ...PLAIN });
+    const fresh = await pulledTree(ctxOf().ctx, { home, cwd: checkout, issue: "ABC-8" });
+    if (!flying.ok || flying.value === null || !fresh.ok || fresh.value === null) throw new Error("unresolved");
+    expect(readFileSync(flying.value.doctrineFile, "utf8")).toContain("active: careful");
+    expect(readFileSync(fresh.value.doctrineFile, "utf8")).toContain("active: fast");
+  });
+
   const NO_ROUTE = (): typeof resolver => null;
   const FAILING = (): typeof resolver => () => problem(502, "linear_unavailable");
   // admits: boundary-io: each is a scoped policy nobody could resolve; reading the org default in its place runs a looser policy than the org set, silently.
