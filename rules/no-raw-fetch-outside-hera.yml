@@ -24,10 +24,6 @@ files:
   - ts/**/*.ts
   - plugins/**/*.ts
   - packages/*/src/**/*.ts
-ignores:
-  # `eris update` streams a release binary to disk under an idle deadline that
-  # restarts on every chunk; HeraHttp buffers a body under one fixed deadline.
-  - src/cli/commands/update/github.ts
 utils:
   fetch-name:
     kind: identifier
