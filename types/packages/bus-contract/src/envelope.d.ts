@@ -44,11 +44,12 @@
  * and carries no authority, so its reader asks the mandate Worker again.
  * - A `gh.push` event names the pushed ref and commit: no commit message, author or diff. A
  * `ci.run` event names one run of a repo's CI script, its commit and the gate that failed: no log text.
- * - A subject is one of eighteen forms (`yak:observation:<id>` from, the two
+ * - A subject is one of twenty forms (`yak:observation:<id>` from, the two
  * `executor:` forms from, the two `demeter:` forms and `gates:policy:<slug>` from
- *, `ci:run:<id>` from, and the two `mandate:` forms from ). GitHub `owner/repo` is lowercase, so matching never folds
+ *, `ci:run:<id>` from, the two `mandate:` forms from, and the two
+ * `host:` forms `host:notice:<topic>/<host>` and `host:machine:<host>` from ). GitHub `owner/repo` is lowercase, so matching never folds
  * case; the normaliser lowercases. A pattern is a subject, or a prefix plus one trailing `*`
- * rooted at `gh:`, `linear:`, `logfire:`, `yak:`, `executor:`, `demeter:`, `gates:`, `ci:` or `mandate:`; the glob is a raw string
+ * rooted at `gh:`, `linear:`, `logfire:`, `yak:`, `executor:`, `demeter:`, `gates:`, `ci:`, `mandate:` or `host:`; the glob is a raw string
  * prefix, not a segment match.
  * - `delivery_id` is the source's own delivery id (Linear `webhookId` delivery, GitHub
  * `X-GitHub-Delivery`, Logfire `logfire:<alertRunId>`), the per-org dedupe key.
