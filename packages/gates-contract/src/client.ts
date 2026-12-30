@@ -357,7 +357,7 @@ async function exchange(ep: GatesEndpoint, x: Exchange): Promise<Outcome<Answer>
   if (sent._tag === "Success") ({ status, text } = sent.success);
   else if (RateLimitedError.is(sent.failure)) [status, text] = [429, sent.failure.body ?? ""];
   else if (sent.failure.reason === "PayloadTooLarge") return fail(mismatch(`${diagUrl} answered ${x.what} with a reply over the ${x.maxBytes}-byte cap`));
-  else if (sent.failure.reason === "HttpStatusError" && sent.failure.status !== undefined) [status, text] = [sent.failure.status, sent.failure.body ?? ""];
+  else if ((sent.failure.reason === "HttpStatusError" || sent.failure.reason === "RedirectRefused") && sent.failure.status !== undefined) [status, text] = [sent.failure.status, sent.failure.body ?? ""];
   else return fail(down(`cannot reach ${diagUrl} for ${x.what} (${sent.failure.reason === "Timeout" ? `no answer within ${timeoutMs / 1000}s` : "a network error"})`));
   const headers = reply?.headers ?? new Headers();
   let body: unknown;

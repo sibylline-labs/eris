@@ -15,8 +15,8 @@
     "typecheck": "tsc --noEmit -p ."
   },
   "dependencies": {
-    "@sibylline-labs/hera": "0.2.3",
-    "effect": "4.0.6",
+    "@sibylline-labs/hera": "0.4.1",
+    "effect": "4.2.1",
     "yaml": "2.9.1"
   },
   "devDependencies": {

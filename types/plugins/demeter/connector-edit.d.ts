@@ -45,14 +45,14 @@ export declare const secretText: (plan: SecretPlan, version: number) => string;
 /** A connector whose provider trusts it by name reads back with that trust. It is saved by now, so a failed read is not a failed write. */
 export declare const withTrust: (api: DemeterAdapterShape, made: DemeterConnector) => Effect.Effect<DemeterConnector | DemeterConnectorView, ErisError>;
 export declare const updateConnector: (api: DemeterAdapterShape, a: {
-    readonly env: readonly string[];
     readonly slug: string;
-    readonly clear: readonly ("env" | "scopes" | "kubeconfig")[];
-    readonly scopes: readonly string[];
-    readonly methods: readonly ("GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "HEAD")[];
+    readonly env: readonly string[];
+    readonly methods: readonly ("HEAD" | "GET" | "POST" | "PUT" | "PATCH" | "DELETE")[];
     readonly repos: readonly string[];
     readonly triggers: readonly ("manual" | "linear.issue" | "logfire.alert" | "gh.issue_comment" | "gh.pull_request")[];
+    readonly scopes: readonly string[];
     readonly exact: readonly string[];
+    readonly clear: readonly ("env" | "kubeconfig" | "scopes")[];
     readonly yes: boolean;
     readonly hosts: readonly string[];
     readonly prefixes: readonly string[];
@@ -68,8 +68,8 @@ export declare const updateConnector: (api: DemeterAdapterShape, a: {
     readonly kubeHost?: string | undefined;
     readonly kubeNamespace?: string | undefined;
 }, deps: DemeterDeps, note: (line: string) => void) => Effect.Effect<{
-    readonly slug: string;
     readonly version: number;
+    readonly slug: string;
     readonly updated_at: string;
     readonly created_at: string;
     readonly connector_id: string;
