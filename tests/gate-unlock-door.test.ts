@@ -1579,9 +1579,59 @@ describe("checkUnlock merge: receipts recorded before a merge of the base", () =
     ["widens", TWO.replace("- src/billing/**", "- src/pay/**")],
   ])("a base merge that %s a surface over the change voids its review", async (_, before) => {
     const s = synced((d) => write(d, ".claude/surfaces.yml", TWO), { registry: before });
-    const r = await unlock(s.d, { pr: 1, doctrineText: ON, issue: [s.review, bound("posture-check", s.at)], ledgers: ledgersAt(s.head) });
+    const r = await unlock(s.d, { pr: 1, doctrineText: ON, issue: [s.review, bound("posture-check", s.at), signed(s.at)], ledgers: ledgersAt(s.head) });
     const got = rows(r.stdout);
     expect({ rc: r.rc, auth: got.auth, billing: got.billing }).toEqual({ rc: 3, auth: PASSING, billing: ["adversarial-review drift", "posture-check stale-head"] });
+    expect(r.stdout).toContain("door-signoff\tstale-head\t");
+  });
+
+  // admits: integration: CI checks out a merge commit, so the bar is read from a newer registry than either of the branch's merge-bases holds.
+  it("compares the surface with the registry the bar is read from in a merge checkout", async () => {
+    const s = synced(unrelated, { registry: REGISTRY() });
+    git(s.d, "checkout", "-q", "main");
+    write(s.d, ".claude/surfaces.yml", TWO);
+    git(s.d, "commit", "-q", "-m", "register", "--", ".claude/surfaces.yml");
+    git(s.d, "update-ref", "refs/remotes/origin/main", "main");
+    git(s.d, "checkout", "-q", "--detach", "main");
+    git(s.d, "merge", "-q", "--no-ff", "--no-edit", s.head);
+    const r = await unlock(s.d, { pr: 1, headSha: s.head, doctrineText: ON, issue: [s.review, bound("posture-check", s.at), signed(s.at)], ledgers: ledgersAt(s.head) });
+    const got = rows(r.stdout);
+    expect({ rc: r.rc, auth: got.auth, billing: got.billing, signoff: r.stdout.includes("door-signoff\tstale-head\t") }).toEqual({ rc: 3, auth: PASSING, billing: ["adversarial-review drift", "posture-check stale-head"], signoff: true });
+  });
+
+  // admits: integration: with the tree unmoved the strict rule passes, so falling back to it let a merge that drops the base's work through whenever the base also edited the registry.
+  it("a merge that drops the base's side voids the bar when the base also changed the registry", async () => {
+    const s = synced(
+      (d) => {
+        write(d, "src/auth/fix.ts", "export const fixed = true;\n");
+        write(d, ".claude/surfaces.yml", TWO.replace("change_budget: 2", "change_budget: 3"));
+      },
+      { resolve: (d) => (git(d, "rm", "-q", "-f", "src/auth/fix.ts"), git(d, "checkout", "-q", "HEAD", "--", ".claude/surfaces.yml")) },
+    );
+    expect(git(s.d, "diff", s.at, s.head)).toBe("");
+    const r = await unlock(s.d, { pr: 1, doctrineText: ON, issue: [s.review, bound("posture-check", s.at), signed(s.at)], ledgers: ledgersAt(s.head) });
+    expect({ rc: r.rc, posture: rows(r.stdout).auth?.includes("posture-check stale-head"), signoff: r.stdout.includes("door-signoff\tstale-head\t") }).toEqual({ rc: 3, posture: true, signoff: true });
+  });
+
+  // admits: integration: `--base` may name any commit merged into the target; read as the base itself, a side branch that landed made its edits to the signed files look reviewed.
+  it("reads the target's own tip, not a side branch the caller names as the base", async () => {
+    const { d, head: first } = shop();
+    write(d, "src/auth/guard.ts", "deny();\n");
+    git(d, "add", "--", "src/auth/guard.ts");
+    git(d, "commit", "-q", "-m", "second");
+    const at = git(d, "rev-parse", "HEAD");
+    git(d, "checkout", "-q", "-b", "side", first);
+    write(d, "src/auth/login.ts", "allow();\n");
+    git(d, "commit", "-q", "-m", "side", "--", "src/auth/login.ts");
+    git(d, "checkout", "-q", "main");
+    git(d, "merge", "-q", "--no-ff", "--no-edit", "side");
+    git(d, "update-ref", "refs/remotes/origin/main", "main");
+    git(d, "checkout", "-q", "feat");
+    git(d, "merge", "-q", "--no-edit", "side");
+    for (const base of ["main", "side"]) {
+      const r = await unlock(d, { pr: 1, base, doctrineText: ON, issue: [bound("posture-check", at), signed(at)] });
+      expect({ rc: r.rc, signoff: r.stdout.includes("door-signoff\tstale-head\t"), posture: r.stdout.includes("posture-check\tstale-head\t") }, base).toEqual({ rc: 3, signoff: true, posture: true });
+    }
   });
 
   // admits: boundary-io: git paths are bytes; decoded as UTF-8, a file hidden in the merge took the key of a reviewed one.

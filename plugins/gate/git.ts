@@ -258,7 +258,7 @@ export interface NetBinding {
   /** The tip of the branch the change lands on, verified by the caller; null keeps the strict binding. */
   readonly base: string | null;
   readonly voids?: ((path: string) => boolean) | undefined;
-  /** Whether what the receipt was judged against is the same at both merge-bases; false keeps the strict binding. */
+  /** Whether what the receipt was judged against is the same at both merge-bases; false voids it. Omitted: not compared. */
   readonly sameBar?: ((forkThen: string, forkNow: string) => Promise<boolean>) | undefined;
 }
 
@@ -296,7 +296,9 @@ export async function netBoundToHead(g: Git, top: string, c: string, head: strin
   // A receipt recorded on the base itself has no branch change to compare.
   if (forkThen === null || forkNow === null || forkThen === lc) return strict;
   for (const fork of [forkThen, forkNow]) if ((await firstParentsTo(g, top, base, fork)) === null) return strict;
-  if (at.sameBar !== undefined && !(await at.sameBar(forkThen, forkNow))) return strict;
+  if (at.sameBar !== undefined && !(await at.sameBar(forkThen, forkNow))) {
+    return { bound: false, why: `a merge of the base after it was recorded at ${lc.slice(0, 12)} changed the surface it was judged against` };
+  }
   const [then, now] = await Promise.all([netEntries(g, top, forkThen, lc), netEntries(g, top, forkNow, lh)]);
   if (then === null || now === null) return { bound: false, why: `git could not compare this change at ${lc.slice(0, 12)} and ${lh.slice(0, 12)}` };
   const named = (raw: string): string => Buffer.from(raw, "latin1").toString("utf8");

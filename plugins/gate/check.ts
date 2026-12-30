@@ -776,13 +776,13 @@ function signoffForDoor(
 }
 
 /**
- * Head-binding check for an R0 (`human-before`) `door-signoff`, or a `bleed-reducing`, receipt in `checkGates`:
+ * Head-binding check for an R0 (`human-before`) `door-signoff` receipt in `checkGates`:
  * - when explicit `--head-sha` is supplied, requires a committed `git` artifact bound to `--head-sha`
- *   (`gateBoundToHead`, matching `checkUnlock`: `file` artifacts, missing commits, repo mismatches, or code
- *   changes after sign-off fail closed as `stale-head`);
+ *   (matching `checkUnlock`: `file` artifacts, missing commits, repo mismatches, or code commits after
+ *   sign-off fail closed as `stale-head`);
  * - without `--head-sha`, when the receipt is a `git` artifact checked from inside a checkout of that
  *   same repo, binds its commit to checkout `HEAD` (failing closed as `stale-head` if missing a commit
- *   or if the change moved after sign-off); `file` artifacts (e.g. Workbench or out-of-tree
+ *   or if non-`thoughts/` paths changed after sign-off); `file` artifacts (e.g. Workbench or out-of-tree
  *   gate notes) and cross-repo checks without `--head-sha` verify artifact hash integrity only.
  */
 async function r0SignoffHeadGap(c: Checking, signoff: Latest): Promise<string | null> {
@@ -802,7 +802,7 @@ async function r0SignoffHeadGap(c: Checking, signoff: Latest): Promise<string | 
     if (top === null) {
       return `stale-head (no local checkout of ${a.repo} to verify head binding against ${explicitHead.slice(0, 12)})`;
     }
-    const b = await gateBoundToHead(c.input.g, top, signoff.receipt.gate, a.commit, explicitHead, await landingBinding(c.input.g, top, c.input.head));
+    const b = await commitBoundToHead(c.input.g, top, a.commit, explicitHead);
     return b.bound ? null : `stale-head (${b.why})`;
   }
   if (a._tag !== "git") return null;
@@ -815,7 +815,7 @@ async function r0SignoffHeadGap(c: Checking, signoff: Latest): Promise<string | 
   }
   const head = await revParse(c.input.g, "HEAD", top);
   if (head === null) return "stale-head (checkout HEAD does not resolve)";
-  const b = await gateBoundToHead(c.input.g, top, signoff.receipt.gate, a.commit, head, await landingBinding(c.input.g, top, c.input.head));
+  const b = await commitBoundToHead(c.input.g, top, a.commit, head);
   return b.bound ? null : `stale-head (${b.why})`;
 }
 

@@ -52,7 +52,7 @@
  * merge whose `adversarial-review` has no receipt bound to the head prints, on the human path only, the
  * `@dispatch` row that launches that review loop (`REVIEW_DISPATCH`), so the merging actor runs it;
  * likewise a bar `linear-review` prints the `eris gate linear-review` row (`LINEAR_REVIEW_DISPATCH`).
- * A review already recorded at the head, or naming no commit, is never re-dispatched.
+ * A review that covers the head (recorded at it, or bound to it), or naming no commit, is never re-dispatched.
  *
  * A merge that crosses any of these, or is judged from a base off origin's default branch, also reads which other open pull requests own commits in its range
  * (`readContained`): each prints `@contains`, and one, or a listing `gh` cannot give, keeps the merge
@@ -256,7 +256,7 @@ export interface UnlockInput {
   readonly headSha?: string | undefined;
   /** The pull request number: verifies HEAD matches the PR head via `gh` (unless `prHeadVerified` is set by a trusted CI event alongside `headSha`), binds `linear-review` receipts to this PR (required when an external PR-scoped review gate sits in the bar), and names it in dispatch rows (`<N>` when absent). */
   readonly pr?: number | undefined;
-  /** True only when a trusted caller (e.g. `eris gate ci` reading GitHub's `pull_request` event) already coupled `pr` and `headSha`; `verifiedHeadSha` still verifies `headSha` against the checkout. */
+  /** True only when a trusted caller (e.g. `eris gate ci` reading GitHub's `pull_request` event) already coupled `pr` with `headSha` and with `base`, the tip of the branch it targets; `verifiedHeadSha` still verifies `headSha` against the checkout. */
   readonly prHeadVerified?: boolean | undefined;
   /** The registry path, relative to the repo root. */
   readonly registry: string;
@@ -910,10 +910,16 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
   const { receipts: issueReceipts, receiptAt: issueReceiptAt } = listingReceiptsWithAt(listing.receipts, input.issue);
   // A merge ships the change; a deploy or an effect runs the whole tree at the head, so only a merge reads
   // past a merge of the base, and only once `--pr` or the CI event has named the branch the change lands on.
-  const landing = input.action === "merge" && (target !== undefined || (input.pr !== undefined && input.prHeadVerified === true)) ? tip : null;
-  /** The whole change: any path a base merge moved voids the receipt. */
-  const change: NetBinding = { base: landing };
-  /** Whether `surface` has the same registry entry and vocabulary at both commits; an unreadable side is no. */
+  // Under `--pr` it is that branch's own tip: `--base` may be any commit merged into it, a side branch's included.
+  const landing =
+    input.action !== "merge" || input.pr === undefined
+      ? null
+      : target !== undefined
+        ? await revParse(g, `refs/remotes/origin/${target}`, top)
+        : input.prHeadVerified === true
+          ? tip
+          : null;
+  /** Whether `surface` has the same registry entry and vocabulary at both merge-bases and at `fork`, where the bar is read; an unreadable side is no. */
   const sameSurface = async (surface: string, a: string, b: string): Promise<boolean> => {
     const read = async (rev: string): Promise<string | null> => {
       const spec = (await registryAt(g, top, rev, input.registry).catch(() => null))?.surfaces[surface];
@@ -921,8 +927,16 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
       const vocabulary = await run(g, top, ["ls-tree", "-z", rev, "--", posix.normalize(vocabularyPath(surface, spec))]);
       return ok(vocabulary) ? JSON.stringify([spec, vocabulary.stdout.toString("latin1")]) : null;
     };
-    const [then, now] = [await read(a), await read(b)];
-    return then !== null && then === now;
+    const [then, now, bar] = [await read(a), await read(b), await read(fork)];
+    return then !== null && then === now && then === bar;
+  };
+  /** The whole change: any path a base merge moved voids the receipt, as does a crossed surface it registered or changed. */
+  const change: NetBinding = {
+    base: landing,
+    sameBar: async (a, b) => {
+      for (const name of crossings) if (!(await sameSurface(name, a, b))) return false;
+      return true;
+    },
   };
   /**
    * One surface's review. It carries only while the base left the surface as the review judged it. A moved
@@ -935,7 +949,7 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
     reachOnly.includes(surface)
       ? { base: null }
       : {
-          ...change,
+          base: landing,
           sameBar: (a, b) => sameSurface(surface, a, b),
           voids: (path) => {
             if (doorSurfaces.includes(surface)) return true;

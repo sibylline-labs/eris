@@ -72,7 +72,7 @@ export interface NetBinding {
     /** The tip of the branch the change lands on, verified by the caller; null keeps the strict binding. */
     readonly base: string | null;
     readonly voids?: ((path: string) => boolean) | undefined;
-    /** Whether what the receipt was judged against is the same at both merge-bases; false keeps the strict binding. */
+    /** Whether what the receipt was judged against is the same at both merge-bases; false voids it. Omitted: not compared. */
     readonly sameBar?: ((forkThen: string, forkNow: string) => Promise<boolean>) | undefined;
 }
 /**

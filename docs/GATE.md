@@ -358,11 +358,10 @@ After the gate rows, in this order:
   `prose-grant-retired`, and any delegated or mismatched v3 stamp fails as `mandate-scope-mismatch`).
   **Human-before `door-signoff` head-binding policy:** when `--head-sha <sha>` is supplied to `check`,
   a human-before `door-signoff` requires a committed `git` artifact whose commit is bound to `--head-sha`
-  (`file` artifacts, missing commits, repo mismatches, or code changes after sign-off fail closed as
-  `stale-head`, matching `--unlock`; [a merge of the base](#merges-of-the-base) that leaves the change
-  alone is not a code change). When `--head-sha` is omitted, a
+  (`commitBoundToHead`: `file` artifacts, missing commits, repo mismatches, or code changes after
+  sign-off fail closed as `stale-head`, a merge of the base included). When `--head-sha` is omitted, a
   committed `git` `door-signoff` checked from inside a checkout of that same repository is bound to
-  checkout `HEAD` the same way (failing closed as `stale-head` if the change moved after sign-off),
+  checkout `HEAD` (failing closed as `stale-head` if non-`thoughts/` paths changed after sign-off),
   while `file`-artifact sign-offs (such as Workbench `<git-dir>/eris/` notes or out-of-tree gate
   notes) and cross-repo checks outside the artifact's repo verify artifact hash integrity only
   (`--unlock` always requires a head-bound committed `git` artifact).
@@ -455,12 +454,13 @@ So the receipt reads `stale-head` after a code commit, a conflict resolution tha
 commit in a file the change edits (even one git merges cleanly), an edit made inside the merge commit, or a
 merge that drops the base's side. Any other history, one of the branch's own commits having landed through
 a merge included, keeps the strict rule: only `thoughts/` may differ. A branch commit pushed onto the base by
-fast-forward cannot be told from the base's own history.
+fast-forward cannot be told from the base's own history. Keeping the branch's side of a conflict voids the
+receipt too: the change now reverts what the base did.
 
 A file the base takes exactly as reviewed does not void a receipt when the whole tree is otherwise unmoved.
 
-This holds only for a merge into a branch eris has verified: `--unlock merge --pr <N>`, which reads the pull
-request's target, and `gate ci`, which reads it from the event. `--unlock merge` without `--pr`, a plain `gate
+This holds only for a merge into a branch eris has verified: `--unlock merge --pr <N>`, which uses the tip of
+the pull request's target whatever `--base` names, and `gate ci`, which reads it from the event. `--unlock merge` without `--pr`, a plain `gate
 check`, and `--unlock deploy` or `effect` (which run the whole tree, not the change) keep the strict rule. Fetch
 before checking: a merged commit the base ref does not hold reads as a code change.
 
@@ -468,11 +468,13 @@ Under `--unlock`, a `posture-check` or `adversarial-review` is judged per surfac
 
 - a moved path voids the review of the surface that owns it, and leaves another surface's review alone while the
   change still crosses the owner; a path no crossed surface owns voids every review;
-- a base merge that changes the surface's registry entry or vocabulary voids its review;
+- a surface whose registry entry or vocabulary differs from the one the review was judged against voids it;
 - a surface crossed only through a linked door keeps the strict rule, and any moved path voids the review of one
   that is also crossed by path.
 
-A `door-signoff` covers the whole change, so any moved path voids it.
+A `door-signoff` covers the whole change, so any moved path voids it, and so does a base merge that registers
+or changes a surface the change crosses. It names no target branch: a pull request retargeted after signing
+is judged against its new target, so sign again after a retarget.
 
 Every other receipt keeps the strict rule: `define-future`, `bleed-reducing`, `surface-widen`, a `user_impact` class, `linear-review`
 and an `unlocked-<action>` announcement. `final-gates` and CI judge the merged tree, which is where a base commit that
@@ -591,7 +593,7 @@ reads `stale-head` (and a receipt for a different PR re-dispatches `linear-revie
 
 On a one-way merge whose bar holds `linear-review` without a passing head-bound receipt, the human
 path prints `@dispatch\tlinear-review\teris gate linear-review --issue <KEY> --pr <N>` beside any
-`adversarial-review` row. A receipt already recorded at the head (BLOCKING) is not re-dispatched:
+`adversarial-review` row. A receipt that already covers the head (BLOCKING) is not re-dispatched:
 its findings go to a builder at a new head. A two-way merge prints no dispatch (`@unlock
 not-needed`), so no review is bought for it.
 

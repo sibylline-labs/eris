@@ -52,7 +52,7 @@
  * merge whose `adversarial-review` has no receipt bound to the head prints, on the human path only, the
  * `@dispatch` row that launches that review loop (`REVIEW_DISPATCH`), so the merging actor runs it;
  * likewise a bar `linear-review` prints the `eris gate linear-review` row (`LINEAR_REVIEW_DISPATCH`).
- * A review already recorded at the head, or naming no commit, is never re-dispatched.
+ * A review that covers the head (recorded at it, or bound to it), or naming no commit, is never re-dispatched.
  *
  * A merge that crosses any of these, or is judged from a base off origin's default branch, also reads which other open pull requests own commits in its range
  * (`readContained`): each prints `@contains`, and one, or a listing `gh` cannot give, keeps the merge
@@ -160,7 +160,7 @@ export interface UnlockInput {
     readonly headSha?: string | undefined;
     /** The pull request number: verifies HEAD matches the PR head via `gh` (unless `prHeadVerified` is set by a trusted CI event alongside `headSha`), binds `linear-review` receipts to this PR (required when an external PR-scoped review gate sits in the bar), and names it in dispatch rows (`<N>` when absent). */
     readonly pr?: number | undefined;
-    /** True only when a trusted caller (e.g. `eris gate ci` reading GitHub's `pull_request` event) already coupled `pr` and `headSha`; `verifiedHeadSha` still verifies `headSha` against the checkout. */
+    /** True only when a trusted caller (e.g. `eris gate ci` reading GitHub's `pull_request` event) already coupled `pr` with `headSha` and with `base`, the tip of the branch it targets; `verifiedHeadSha` still verifies `headSha` against the checkout. */
     readonly prHeadVerified?: boolean | undefined;
     /** The registry path, relative to the repo root. */
     readonly registry: string;
