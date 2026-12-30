@@ -32,7 +32,8 @@ export declare function isHumanGrant(grant: string | undefined): grant is string
 export declare function doctrineGrantPosture(grant: string): string | null;
 /**
  * Why `repo:no-eris-yaml` does not pre-authorize skipping `gate` over the git checkouts `roots`, or
- * null when it does: the gate is `define-future`, a checkout resolved, and none has a root `eris.yaml`.
+ * null when it does: the gate is `define-future`, a checkout resolved, and none has a root manifest
+ * (`eris.config.ts` or `eris.yaml`).
  */
 export declare function noErisYamlSkipBlocker(roots: ReadonlyArray<string>, gate: string): string | null;
 /** The actor a doctrine skip is recorded under: `doctrine:<slug>@<12 hex of its policy block>`. */

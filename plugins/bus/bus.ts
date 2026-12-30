@@ -99,6 +99,10 @@ Commands:
                           Announce a shared failure to a repo's live sessions as
                           passive context (never wakes them; current for 4 h);
                           print <c_seq><TAB><delivered>
+  notice <topic>/<host> [--action emitted|cleared] [--tag <slug>] [--source <slug>] [--id <id>]
+                          Emit one content-free host.notice event onto the org's
+                          bus (host:notice:<topic>/<host> + host:machine:<host>);
+                          print <delivery_id>
   roster [--active-within <dur>]
                           Print the org's live channel sessions, as the hub last
                           pushed them to the daemon: one tab-separated line per
@@ -175,6 +179,8 @@ export async function runBus(args: string[], ctx: VerbContext): Promise<number> 
           return (await import("./verb-roster")).runBusRoster(g.rest, ctx);
         case "duck":
           return (await import("./verb-duck")).runBusDuck(g.rest, ctx);
+        case "notice":
+          return (await import("./verb-notice")).runBusNotice(g.rest, ctx);
         case "channel":
           return (await import("./verb-channel")).runBusChannel(g.rest, ctx);
       }

@@ -9,7 +9,7 @@
   },
   "type": "module",
   "engines": {
-    "bun": ">=1.4.4"
+    "bun": ">=1.5.0"
   },
   "bin": {
     "eris": "bin/eris.ts"
@@ -89,7 +89,7 @@
   "publishConfig": {
     "access": "public"
   },
-  "packageManager": "bun@1.4.4",
+  "packageManager": "bun@1.5.0",
   "workspaces": [
     "packages/*"
   ],
@@ -97,18 +97,19 @@
     "emit-types": "bun scripts/emit-types.ts",
     "typecheck": "bunx tsc --noEmit",
     "test": "bun test",
-    "ci": "bun scripts/ci-local.ts"
+    "ci": "bun scripts/ci.ts"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.2",
-    "@sibylline-labs/hera": "0.2.3",
-    "effect": "4.0.6",
+    "@sibylline-labs/hera": "0.4.1",
+    "effect": "4.2.1",
     "yaml": "2.9.1"
   },
   "devDependencies": {
+    "@sibylline-labs/pragma": "2.0.0-alpha6",
     "@types/node": "26.6.5",
     "ajv": "8.20.0",
-    "bun-types": "1.4.4",
+    "bun-types": "1.5.0",
     "typescript": "^6.0.3"
   }
 }

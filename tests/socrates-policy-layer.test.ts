@@ -118,6 +118,23 @@ describe("eris socrates classify under the repo layer and the cached org policy"
     expect(await drive(["classify", ...CANDIDATE, ...answers()])).toMatchObject({ rc: 1, slug: "socrates-repo-policy-invalid" });
   });
 
+  // admits: boundary-io: a repo that names its project in either manifest and can then no longer score a candidate; a bad surface kind or an unknown key beside it is still refused.
+  it("scores in a repo that names its project and surfaces, and refuses a bad one", async () => {
+    const manifest = join(cwd, "eris.config.ts");
+    writeFileSync(manifest, 'export default { socrates: { project: "Platform", surfaces: ["docs", "mcp"], policy: { threshold: 99 } } };\n');
+    expect(JSON.parse((await drive(["classify", ...CANDIDATE, ...answers()], { format: "json" })).stdout)).toMatchObject({ threshold: 99, repo_policy: { threshold: 99 } });
+    for (const [block, says] of [
+      ['{ project: "Platform", surfaces: ["Public Docs"] }', "socrates.surfaces.0: must be a surface kind"],
+      ['{ project: "" }', "socrates.project: must be"],
+      ['{ project: "Platform", repos: ["acme/api"] }', "must hold no key but project, surfaces, policy"],
+    ]) {
+      writeFileSync(manifest, `export default { socrates: ${block} };\n`);
+      const r = await drive(["classify", ...CANDIDATE, ...answers()]);
+      expect(r).toMatchObject({ rc: 1, slug: "socrates-repo-policy-invalid", stdout: "" });
+      expect(r.stderr).toContain(says!);
+    }
+  });
+
   // admits: an eris.yaml that does not parse dropping its repo layer, so a repo's raised threshold is silently ignored; observed at the slug naming the file.
   it("refuses an eris.yaml that is not YAML instead of scoring without its layer", async () => {
     erisYaml("socrates:\n  policy:\n    threshold: 99\n  [unclosed\n");

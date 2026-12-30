@@ -593,7 +593,7 @@ export declare const decodeTpmAuditSnapshot: (input: unknown) => Result.Result<{
         readonly visibility: "public" | "private" | "no-remote";
         readonly origin: string | null;
         readonly review_md_in_sync: boolean | null;
-        readonly review_mechanism: "both" | "none" | "adversarial-review" | "linear-review";
+        readonly review_mechanism: "adversarial-review" | "linear-review" | "both" | "none";
         readonly gitattributes_review: boolean;
         readonly review_md: boolean;
         readonly bootstrap_missing?: readonly string[] | undefined;
@@ -724,28 +724,28 @@ export declare const decodeTpmAuditSnapshot: (input: unknown) => Result.Result<{
     }[] | null | undefined;
 }, DecodeFailure>;
 export declare const decodeTpmFinding: (input: unknown) => Result.Result<{
-    readonly bucket: "tpm-apply" | "operator-harmonize" | "operator-decision";
     readonly fix: string;
     readonly id: string;
     readonly evidence: string;
     readonly ref: string;
     readonly family: "review" | "execution" | "container" | "pulse" | "socrates";
+    readonly bucket: "tpm-apply" | "operator-harmonize" | "operator-decision";
     readonly url?: string | undefined;
 }, DecodeFailure>;
 export declare const decodeTpmAuditReport: (input: unknown) => Result.Result<{
+    readonly exit: 0 | 2 | 1;
     readonly version: "tpm-audit/v1";
     readonly scope: {
         readonly kind: "repo" | "project" | "initiative";
         readonly ref: string;
     };
-    readonly exit: 0 | 2 | 1;
     readonly findings: readonly {
-        readonly bucket: "tpm-apply" | "operator-harmonize" | "operator-decision";
         readonly fix: string;
         readonly id: string;
         readonly evidence: string;
         readonly ref: string;
         readonly family: "review" | "execution" | "container" | "pulse" | "socrates";
+        readonly bucket: "tpm-apply" | "operator-harmonize" | "operator-decision";
         readonly url?: string | undefined;
     }[];
     readonly strict: boolean;

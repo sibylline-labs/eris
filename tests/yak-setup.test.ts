@@ -23,7 +23,7 @@ afterEach(() => rmSync(home, { recursive: true, force: true }));
 
 function setup(args: string[], env: Record<string, string> = {}): { rc: number; stdout: string; stderr: string } {
   const r = Bun.spawnSync(["bun", "--no-env-file", SCRIPT, ...args], { cwd: home, env: { PATH: process.env.PATH ?? "", HOME: home, ...env } });
-  return { rc: r.exitCode, stdout: r.stdout.toString(), stderr: r.stderr.toString() };
+  return { rc: r.exitCode ?? -1, stdout: r.stdout.toString(), stderr: r.stderr.toString() };
 }
 
 const dest = () => join(home, ".eris", "yaks.json");

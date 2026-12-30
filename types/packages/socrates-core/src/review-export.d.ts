@@ -30,15 +30,26 @@ export interface ReviewCriterion {
     name: string;
     instructions: string;
 }
+export interface ReviewCompileOptions {
+    /**
+     * Public-repo mode: excludes org-wide Canon (compiling project Load-Bearing Decisions only),
+     * omits entry hashes and deterministically scrubs private links, tracker keys and internal labels.
+     */
+    readonly public?: boolean;
+}
+/** Deterministically strip private links, tracker keys, register/requirements labels, internal paths and hashes from review prose. */
+export declare function scrubReviewText(text: string): string;
+/** Scrub one entry for public-repo export: drops its hash and scrubs title and statements. Null when nothing remains of the title. */
+export declare function scrubReviewEntry(entry: ReviewEntry): ReviewEntry | null;
 /** The active entries of one living doc, in document order, or null when it has no section in force to read. */
 export declare function activeEntries(markdown: string): ReviewEntry[] | null;
 /** The block between the markers, markers included, ending in a newline; `omitted` counts entries past the cap. */
-export declare function compileReviewSection(sources: ReviewSources): {
+export declare function compileReviewSection(sources: ReviewSources, options?: ReviewCompileOptions): {
     section: string;
     omitted: number;
 };
 /** The same entries as named criteria, split between entries so none passes the instructions limit. */
-export declare function reviewCriteria(sources: ReviewSources): ReviewCriterion[];
+export declare function reviewCriteria(sources: ReviewSources, options?: ReviewCompileOptions): ReviewCriterion[];
 /**
  * Put `section` into a `REVIEW.md`: over its one marker pair, or appended when it has none. Every byte
  * outside the markers is kept, and a CRLF file stays CRLF. Null when the markers are unpaired, repeated

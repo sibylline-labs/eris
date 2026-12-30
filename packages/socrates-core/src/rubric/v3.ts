@@ -53,7 +53,7 @@ const OWNED_ELSEWHERE = [
 ].map((source) => new RegExp(source, "i"));
 /**
  * Fires when a match is not vetoed by the text just before it. The repo bans regex lookbehind (it
- * drops the pinned bun to its slow interpreter), so the veto reads the prefix in code instead.
+ * drops bun 1.3 to its slow interpreter), so the veto reads the prefix in code instead.
  */
 const firesUnlessPreceded = (re: RegExp, veto: RegExp) => (s: string) => {
   for (const m of s.matchAll(re)) if (!veto.test(s.slice(0, m.index))) return true;

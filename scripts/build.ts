@@ -42,7 +42,7 @@ if (import.meta.main) {
     const args = parseArgs(process.argv.slice(2));
     const r = await build({ ...BUILD, ...args });
     process.stdout.write(`${relative(process.cwd(), r.outfile) || r.outfile}\n`);
-    process.stderr.write(`INFO build ${r.buildId}, ${r.assets} assets\n`);
+    process.stderr.write(`INFO build ${r.buildId}, ${r.assets} assets, ${r.aot ? "ahead of time" : "bytecode"}\n`);
   } catch (e) {
     process.stderr.write(`ERROR ${e instanceof Error ? e.message : String(e)}\n`);
     process.exit(1);

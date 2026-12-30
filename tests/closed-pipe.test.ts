@@ -17,12 +17,17 @@ beforeEach(() => {
 });
 afterEach(() => sb.cleanup());
 
-/** Run `eris <args>` with its stdout destroyed before it writes; resolve its exit status and stderr. */
+/**
+ * Run `eris <args>` with its stdout reader already gone; resolve its exit status and stderr.
+ * A shell holds eris back until the reader has closed: closed any later, a fast eris has
+ * written all its output into the pipe's buffer and rightly exits 0.
+ */
 function runWithClosedReader(args: string[]): Promise<{ status: number | null; stderr: string }> {
   return new Promise((resolve, reject) => {
-    const child = spawn(ERIS, args, { cwd: sb.cwd, env: sb.env, stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn("/bin/sh", ["-c", 'read -r _; exec "$0" "$@" </dev/null', ERIS, ...args], { cwd: sb.cwd, env: sb.env, stdio: ["pipe", "pipe", "pipe"] });
     let stderr = "";
     child.stderr.on("data", (d) => (stderr += d));
+    child.stdout.on("close", () => child.stdin.end("go\n"));
     child.stdout.destroy();
     child.on("error", reject);
     child.on("close", (status) => resolve({ status, stderr }));

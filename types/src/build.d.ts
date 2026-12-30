@@ -2,7 +2,9 @@
  * build.ts — compile an eris distribution into one executable with `Bun.build`:
  * this repository's (scripts/build.ts), or another repository's that depends on
  * this package and calls `build` from `eris/sdk` (docs/dev/PLUGINS.md#distributions).
- * It builds for the host unless given a `target`.
+ * It builds for the host unless given a `target`. The host's binary is compiled
+ * ahead of time to machine code (`AOT`); a build for any other target, or on a
+ * bun older than 1.5.0, is bytecode. `BuildResult.aot` says which one was built.
  *
  * What the binary carries:
  *
@@ -81,6 +83,10 @@ export interface BuildOptions extends DistributionIdentity {
      *  package.json and the lockfile. This package's own source is always added. */
     readonly sourceRoots?: readonly string[];
     readonly stubs?: readonly BuildStub[];
+    /** The program imports or requires files that only its caller's machine has (a config file to
+     *  evaluate, say). A binary compiled ahead of time refuses to run them unless this is true; it is
+     *  then slightly larger and slower. Bytecode always can. Default: false. */
+    readonly codeFromDisk?: boolean;
     /** Default: `<root>/dist/eris-<os>-<arch>`, for the target. */
     readonly outfile?: string;
     /** A bun compile target (`bun-linux-x64`); the host's when absent. */
@@ -94,6 +100,8 @@ export interface BuildResult {
     buildId: string;
     assets: number;
     releaseRepo: string;
+    /** True when the binary is machine code, false when it is bytecode. */
+    aot: boolean;
 }
 /** Each `docs/*.md` the source's code names (not its comments, not `docs/dev/`), from the first doc root that has it. */
 export declare function namedDocs(sources: readonly {

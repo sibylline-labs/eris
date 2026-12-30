@@ -381,10 +381,11 @@ and runs. Copy its shape.
    | `docRoots` | Where a `docs/*.md` the source names is looked for, in order. Default: the root, then this package. |
    | `sourceRoots` | What is hashed into the build id and scanned for docs. Default: `src`, `ts` and `plugins` where present, the entry, `package.json` and the lockfile. This package's source is always added. |
    | `stubs` | `{ match, reason }`: specifiers bundled as a module that throws `<specifier> is not bundled into the compiled eris binary (<reason>)` if evaluated, for a module the binary must not carry. |
+   | `codeFromDisk` | `true` when a verb imports or requires a file that is not in the bundle, such as a target repository's config. A binary compiled ahead of time otherwise refuses it (`it isn't in this executable`), while a run from source and a bytecode binary load it. It costs a millisecond or two at startup. Default: `false`. |
    | `releaseRepo` | `owner/name` the binary's own releases are published to, reported by `releaseRepo()` and `eris --version` and read by the release `eris update`. Default: `sibylline-labs/eris`. |
    | `versionExtra` | One printable line `eris --version` prints after the version line, and `extra` in its JSON record: the core a distribution was built on. Default: none. |
    | `docsBase` | An https URL (no query, fragment or space) the doc paths in a failure block's second `docs:` line are appended to, so a distribution links its own docs. Default: this repository's public docs. |
-   | `outfile`, `target`, `tag` | The output path (default `dist/eris-<os>-<arch>`), a bun compile target (default: the host), and a release tag: prefixed to the build id, printed by `eris --version` and compared by the release `eris update` (an untagged build reports `dev`). |
+   | `outfile`, `target`, `tag` | The output path (default `dist/eris-<os>-<arch>`), a bun compile target (default: the host, compiled ahead of time to machine code; any other target, or a bun older than 1.5.0, gives bytecode, and the result's `aot` says which), and a release tag: prefixed to the build id, printed by `eris --version` and compared by the release `eris update` (an untagged build reports `dev`). |
 
    `eris --version` and `eris update` are core's: a distribution gets both. Core's `eris update`
    only prints the npm commands for this package. A distribution that publishes compiled

@@ -61,7 +61,13 @@ export interface ErisConfig {
             readonly gates?: Readonly<Record<string, CiGate>>;
         };
     };
+    /** Repo-relative JSON baselines that may only shrink (docs/GATE.md#ratchets). */
+    readonly ratchets?: readonly string[];
     readonly socrates?: {
+        /** The enrolled project this repo belongs to: its Linear name or id. */
+        readonly project?: string;
+        /** The kinds of surface this repo ships, such as `docs`, `dash` or `mcp`; at most 50. */
+        readonly surfaces?: readonly string[];
         readonly policy?: Readonly<Record<string, unknown>>;
     };
     /** The source this file's directory answers for. */

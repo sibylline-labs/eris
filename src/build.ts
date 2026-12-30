@@ -2,7 +2,9 @@
  * build.ts — compile an eris distribution into one executable with `Bun.build`:
  * this repository's (scripts/build.ts), or another repository's that depends on
  * this package and calls `build` from `eris/sdk` (docs/dev/PLUGINS.md#distributions).
- * It builds for the host unless given a `target`.
+ * It builds for the host unless given a `target`. The host's binary is compiled
+ * ahead of time to machine code (`AOT`); a build for any other target, or on a
+ * bun older than 1.5.0, is bytecode. `BuildResult.aot` says which one was built.
  *
  * What the binary carries:
  *
@@ -79,6 +81,11 @@ const DEV_DOC = /^docs\/dev\//;
 /** Parses TS/TSX, so a comment is dropped and a string or regex literal that looks like one is kept. */
 const TRANSPILERS = { ts: new Bun.Transpiler({ loader: "ts" }), tsx: new Bun.Transpiler({ loader: "tsx" }) };
 
+/** How the program is compiled: machine code when true. Set it false to go back to bytecode, on every target. */
+const AOT = true;
+/** The first bun that compiles ahead of time. */
+const AOT_BUN = "1.5.0";
+
 const TAG = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
 export interface BuildStub {
@@ -109,6 +116,10 @@ export interface BuildOptions extends DistributionIdentity {
    *  package.json and the lockfile. This package's own source is always added. */
   readonly sourceRoots?: readonly string[];
   readonly stubs?: readonly BuildStub[];
+  /** The program imports or requires files that only its caller's machine has (a config file to
+   *  evaluate, say). A binary compiled ahead of time refuses to run them unless this is true; it is
+   *  then slightly larger and slower. Bytecode always can. Default: false. */
+  readonly codeFromDisk?: boolean;
   /** Default: `<root>/dist/eris-<os>-<arch>`, for the target. */
   readonly outfile?: string;
   /** A bun compile target (`bun-linux-x64`); the host's when absent. */
@@ -123,6 +134,8 @@ export interface BuildResult {
   buildId: string;
   assets: number;
   releaseRepo: string;
+  /** True when the binary is machine code, false when it is bytecode. */
+  aot: boolean;
 }
 
 const isSource = (rel: string) => /\.tsx?$/.test(rel);
@@ -250,17 +263,21 @@ export async function build(opts: BuildOptions): Promise<BuildResult> {
   const buildId = opts.tag ? `${opts.tag}-${hash}` : hash;
 
   const platform = opts.target !== undefined ? opts.target.replace(/^bun-/, "") : `${process.platform}-${process.arch}`;
+  // Bun compiles machine code for its host only. An older bun ignores `compile.aot` without an error,
+  // and with no bytecode either the binary would parse its whole bundle on every launch.
+  const aot = AOT && platform === `${process.platform}-${process.arch}` && Bun.semver.order(Bun.version, AOT_BUN) >= 0;
   const outfile = resolve(root, opts.outfile ?? join("dist", `eris-${platform}`));
   const result = await Bun.build({
     entrypoints: [entry],
-    // Bytecode: the binary starts from precompiled bytecode rather than parsing its whole bundle
-    // on every launch (`--version` measured 80–90 ms → 10 ms). Bytecode needs ESM output for
-    // the entry's top-level await. No minify: a completion helper reads function names off the
-    // stack.
-    bytecode: true,
+    // Both modes exist to spare a launch from parsing the whole bundle. Bytecode needs ESM output for
+    // the entry's top-level await; ahead-of-time output ignores `format`. No minify: a completion
+    // helper reads function names off the stack.
+    bytecode: !aot,
     format: "esm",
     compile: {
       outfile,
+      aot,
+      ...(aot && opts.codeFromDisk === true ? { aotAllowCodeFromDisk: true } : {}),
       ...(opts.target !== undefined ? { target: opts.target } : {}),
       autoloadDotenv: false,
       autoloadBunfig: false,
@@ -279,5 +296,5 @@ export async function build(opts: BuildOptions): Promise<BuildResult> {
   if (!result.success) {
     throw new Error(`bun build failed:\n${result.logs.map((l) => String(l)).join("\n")}`);
   }
-  return { outfile, buildId, assets: Object.keys(sorted).length, releaseRepo };
+  return { outfile, buildId, assets: Object.keys(sorted).length, releaseRepo, aot };
 }
