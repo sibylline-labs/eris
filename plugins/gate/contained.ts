@@ -3,6 +3,11 @@
  * range `--unlock merge` judges (`<base>..<head>`). An issue's receipts speak for its own pull request
  * only, so a merge that carries another one ships a change whose door nobody read.
  *
+ * A merge train's own pull request is not one of them: it holds the commits of the pull requests it is
+ * testing, so counting it would make every one of them wait for it. It is known by a `train/` head
+ * branch in this same repository and a Bot author, never by the branch name alone, which anyone who
+ * can push could take.
+ *
  * GitHub's open pull request listing is the source, each with its head, base and commits. Its
  * commit-to-PR index (`associatedPullRequests`) is not: it returns nothing for the head of some open
  * pull requests. The listing must name the judged pull request, or it is some other repo's or not
@@ -18,17 +23,19 @@ export interface OpenPull {
   readonly head: string;
   readonly base: string;
   readonly commits: ReadonlySet<string>;
+  /** A merge train's own pull request: see the file header. */
+  readonly train: boolean;
 }
 
 /** What a merge carries besides the judged pull request, or why that is not known. */
 export type Contained = { readonly pulls: ReadonlyArray<OpenPull> } | { readonly why: string };
 
 const LIST_TIMEOUT_MS = 120_000;
-const ROW = /^([1-9][0-9]*)\t([0-9a-f]{40})\t([^\t]+)\t((?:[0-9a-f]{40}(?:,[0-9a-f]{40})*)?)$/;
+const ROW = /^([1-9][0-9]*)\t([0-9a-f]{40})\t([^\t]+)\t((?:[0-9a-f]{40}(?:,[0-9a-f]{40})*)?)\t([^\t]+)\t(true|false)\t([A-Za-z]*)$/;
 const QUERY =
   "query($owner:String!,$name:String!,$endCursor:String){repository(owner:$owner,name:$name){pullRequests(states:OPEN,first:100,after:$endCursor)" +
-  "{pageInfo{hasNextPage endCursor} nodes{number headRefOid baseRefName commits(first:100){nodes{commit{oid}}}}}}}";
-const JQ = '.data.repository.pullRequests.nodes[]|[.number,.headRefOid,.baseRefName,([.commits.nodes[].commit.oid]|join(","))]|@tsv';
+  "{pageInfo{hasNextPage endCursor} nodes{number headRefOid baseRefName headRefName isCrossRepository author{__typename} commits(first:100){nodes{commit{oid}}}}}}}";
+const JQ = '.data.repository.pullRequests.nodes[]|[.number,.headRefOid,.baseRefName,([.commits.nodes[].commit.oid]|join(",")),.headRefName,.isCrossRepository,.author.__typename]|@tsv';
 
 /** The listing's rows, or null when any line is not one. */
 function parseOpenPulls(text: string): OpenPull[] | null {
@@ -37,7 +44,7 @@ function parseOpenPulls(text: string): OpenPull[] | null {
     if (line === "") continue;
     const m = ROW.exec(line);
     if (m === null) return null;
-    out.push({ number: Number(m[1]), head: m[2]!, base: m[3]!, commits: new Set(m[4] === "" ? [] : m[4]!.split(",")) });
+    out.push({ number: Number(m[1]), head: m[2]!, base: m[3]!, commits: new Set(m[4] === "" ? [] : m[4]!.split(",")), train: m[5]!.startsWith("train/") && m[6] === "false" && m[7] === "Bot" });
   }
   return out;
 }
@@ -112,12 +119,15 @@ export async function readContained(
   }
   const pulls = parseOpenPulls(listed.stdout.toString("utf8"));
   if (pulls === null) return { why: `gh's listing for ${slug} does not parse` };
-  const atHead = pulls.filter((p) => p.head === at.head);
+  // A train of one can sit at the constituent's own head; it is judged only when nothing else is there.
+  const here = pulls.filter((p) => p.head === at.head);
+  const authored = here.filter((p) => !p.train);
+  const atHead = authored.length > 0 ? authored : here;
   const own = at.pr !== undefined ? pulls.find((p) => p.number === at.pr) : atHead.length === 1 ? atHead[0] : undefined;
   if (at.pr !== undefined && own === undefined) return { why: `gh's listing for ${slug} does not list #${at.pr}, so it is not complete or #${at.pr} is not open` };
   if (atHead.length === 0) return { why: `gh's listing for ${slug} has no open pull request at ${at.head.slice(0, 12)}: push this head to its pull request first` };
   const gap = own === undefined ? null : await baseGap(g, top, at.tip, at.head, own.number, own.base);
   if (gap !== null) return { why: gap };
   const inRange = new Set(range.stdout.toString("utf8").split("\n").filter((l) => l !== ""));
-  return { pulls: pulls.filter((p) => p !== own && (p.head === at.head || inRange.has(p.head) || [...p.commits].some((c) => inRange.has(c)))).sort((a, b) => a.number - b.number) };
+  return { pulls: pulls.filter((p) => p !== own && !p.train && (p.head === at.head || inRange.has(p.head) || [...p.commits].some((c) => inRange.has(c)))).sort((a, b) => a.number - b.number) };
 }
