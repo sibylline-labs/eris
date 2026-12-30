@@ -30,7 +30,8 @@
  * (`ok`, `pending`, `violated`, or `hand-off`), and `@asks` for a terminal gate. Any failing row fails
  * the check with one `gate-check-failed` block.
  *
- * With `applyModes` (`--profile`) each gate's mode comes from the active posture: an `off` gate with
+ * With `applyModes` (`--profile`) each gate's mode comes from the active posture, raised by its
+ * `profile_gates` for that profile (a doctrine skip of a raised gate reads `doctrine-stale`): an `off` gate with
  * no receipt (or a doctrine-stale one) gets a doctrine SKIPPED written by `skipGate` (past the org's
  * prose cutover it reads skipped from the org policy and nothing is written), a `once-at-end`
  * gate reads `deferred` until `final-gates` is checked, and `define-future` with no receipt in a repo
@@ -87,6 +88,8 @@ export interface CheckInput {
         readonly read: () => DoorLadder | null;
     } | undefined;
     readonly applyModes?: boolean | undefined;
+    /** The work profile being checked: with `applyModes`, its `profile_gates` raise a gate's mode. */
+    readonly profile?: string | undefined;
     /** The build's change-impact reader, read once when a floor gate is checked (base: `head.base`, else `origin/main`). */
     readonly changeImpact?: GateDefaults["changeImpact"] | undefined;
     readonly readOnly?: true | undefined;

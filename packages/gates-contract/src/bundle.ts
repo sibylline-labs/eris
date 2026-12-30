@@ -93,7 +93,7 @@ const GatesOverrides = Schema.Record(Schema.String, GatesScopeOverride).check(
   }),
 );
 
-const MERGED_FIELDS = ["gates", "signoff", "close", "ceilings", "lifts", "user_impact"] as const;
+const MERGED_FIELDS = ["gates", "profile_gates", "signoff", "close", "ceilings", "lifts", "user_impact"] as const;
 
 /** `layer` over `base`: map-valued fields and `signoff` merge per key, every other field replaces. */
 function layerPolicy(base: GateDoctrinePolicy, layer: GateDoctrinePolicy | undefined): GateDoctrinePolicy {
@@ -130,6 +130,9 @@ export const GatesOrgBundle = Schema.Struct({
   Schema.makeFilter((b) => Object.hasOwn(b.postures, b.active), { expected: "an active posture that the postures map holds" }),
   Schema.makeFilter((b) => everyPolicy(b, (policy, profiles) => policy.profile_default === undefined || Object.hasOwn(profiles, policy.profile_default)), {
     expected: "every posture's profile_default naming a profile in profiles",
+  }),
+  Schema.makeFilter((b) => everyPolicy(b, (policy, profiles) => Object.keys(policy.profile_gates ?? {}).every((name) => Object.hasOwn(profiles, name))), {
+    expected: "every posture's profile_gates naming profiles in profiles",
   }),
   Schema.makeFilter(
     (b) =>

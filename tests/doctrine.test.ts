@@ -9,7 +9,7 @@
  * implementation these verbs were ported from, run on the same synthetic fixtures. Its output is
  * stored with one change applied: a few explanation strings that cited internal planning
  * documents or product names were reworded for this public tree, and schema.out also carries the
- * `routing`, `review` and `tpm` blocks this tree added after the port. Everything else is byte for byte
+ * `profile_gates`, `routing`, `review` and `tpm` blocks this tree added after the port. Everything else is byte for byte
  * what the reference printed.
  */
 
@@ -82,6 +82,33 @@ describe("eris doctrine: output parity with the reference implementation", () =>
     expect(bare.status).toBe(0);
     expect(bare.stdout).toContain("deep\tsdk-check\tonce-at-end\n");
     expect(bare.stdout).toBe(named.stdout);
+  });
+});
+
+describe("eris doctrine: profile_gates", () => {
+  // admits: algorithmic: an entry that lowered a gate would be a way under the posture and the org's floor, and one that leaked to another profile would slow every issue; no Schema can compare the two modes.
+  it("raises a gate on the named profile only, and never lowers one", async () => {
+    /** When the stricter of the two modes stops winning, or the profile is ignored, the printed gate map is wrong for the run it describes; observed at stdout. */
+    const s = box();
+    const file = join(s.dir, "doctrine.md");
+    const policy = "policy:\n  gates: { plan-review: off, premise-gate: lite, sdk-check: off }\n  profile_gates:\n    deep: { plan-review: on, premise-gate: once-at-end, final-gates: lite, sdk-check: once-at-end }\n";
+    await Bun.write(file, `active: fast\n\n## fast\nFast\n\n\`\`\`yaml\n${policy}\`\`\`\n`);
+    const profiles = join(s.dir, "p.yaml");
+    await Bun.write(profiles, "spine: [premise-gate, sdk-check, plan-review, final-gates]\ndeep: [premise-gate, sdk-check, plan-review, final-gates]\n");
+    const r = await s.run(["doctrine", "gates", "--file", file, "--profiles", profiles]);
+    const rows = r.stdout.split("\n").filter((l) => /^(spine|deep)\t/.test(l)).map((l) => l.split("\t"));
+    expect(rows).toEqual([
+      ["spine", "premise-gate", "lite"], ["spine", "sdk-check", "off"], ["spine", "plan-review", "off"], ["spine", "final-gates", "on"],
+      ["deep", "premise-gate", "lite"], ["deep", "sdk-check", "once-at-end"], ["deep", "plan-review", "on"], ["deep", "final-gates", "on"],
+    ]);
+  });
+
+  // admits: algorithmic: a posture switch tells every open issue what changed; an entry with no effect must stay silent and one that raises a gate must read as a raise, which only the effective-mode view can tell.
+  it("effect names the mode a profile's gate runs at, and says nothing when an entry changes nothing", async () => {
+    /** When effect compares the written entries and not the effective modes, a no-op entry reads as a change; observed at stdout. */
+    const effect = async (after: object) => (await box().run(["doctrine", "effect"], { stdin: JSON.stringify({ contract: "policy", before: { gates: { "plan-review": "off" } }, after }) })).stdout;
+    expect(await effect({ gates: { "plan-review": "off" }, profile_gates: { deep: { "plan-review": "on" } } })).toStartWith("profile_gates.deep.plan-review: off → on. Plans now get the full review");
+    expect(await effect({ gates: { "plan-review": "off" }, profile_gates: { deep: { "premise-gate": "lite" } } })).toBe("");
   });
 });
 

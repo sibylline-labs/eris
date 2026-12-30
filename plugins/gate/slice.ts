@@ -1,0 +1,85 @@
+/**
+ * slice.ts — the size guard on an `understand-scope` receipt: a change that crosses more than
+ * `MAX_CROSSED_SURFACES` registered surfaces is split before code is written, or recorded with a
+ * `carve-override: <why>` evidence line.
+ *
+ * Invariants:
+ *  - The crossing is the union of what the branch already changes (`--base`, else `origin/main`, to the
+ *    working tree, untracked files included) and the registered names on a `surfaces:` evidence line,
+ *    so a scope recorded before any code is still held to the surfaces it plans to touch.
+ *  - The registry is read at the fork and in the working tree, so a branch that drops a surface from
+ *    `.claude/surfaces.yml` still crosses it. A registry that does not validate refuses.
+ *  - With no `--base` and no `origin/main` to measure from, only the declared names count.
+ *  - A name neither registry holds is never counted. A repo with no registry crosses nothing.
+ */
+
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { matchSurfaces, type SurfacesFile } from "eris/gates-contract";
+import { precondition, usage } from "./failure";
+import { changedPaths, type Git, mergeBase, repoRoot, untrackedFiles } from "./git";
+import { issuesText, surfacesInvalid, validateSurfacesYaml } from "./registry";
+import { evidenceLines } from "./shape";
+import { registryAt } from "./unlock";
+
+/** The gate this guard holds. */
+export const SCOPE_GATE = "understand-scope";
+/** The most registered surfaces one change may cross without a `carve-override:`. */
+export const MAX_CROSSED_SURFACES = 3;
+
+const REGISTRY = ".claude/surfaces.yml";
+const DEFAULT_BASE = "origin/main";
+const SURFACES_KEY = /^surfaces:/i;
+const OVERRIDE_KEY = /^carve-override:/i;
+/** A reason shorter than this names nothing a reviewer can check. */
+const MIN_REASON = 12;
+
+/** The names on each `surfaces:` line, split on commas and whitespace. */
+export function declaredSurfaces(texts: ReadonlyArray<string>): string[] {
+  const named = evidenceLines(texts)
+    .filter((l) => SURFACES_KEY.test(l))
+    .flatMap((l) => l.replace(SURFACES_KEY, "").split(/[\s,;()]+/));
+  return [...new Set(named.map((n) => n.toLowerCase()).filter((n) => n !== ""))];
+}
+
+/** Whether an evidence line says, in words a reviewer can check, why the change is not split. */
+export function carveOverridden(texts: ReadonlyArray<string>): boolean {
+  return evidenceLines(texts).some((l) => OVERRIDE_KEY.test(l) && !/<[^>]*>/.test(l) && l.replace(OVERRIDE_KEY, "").trim().length >= MIN_REASON);
+}
+
+function worktreeRegistry(top: string): SurfacesFile | null {
+  const path = join(top, REGISTRY);
+  if (!existsSync(path)) return null;
+  const v = validateSurfacesYaml(readFileSync(path, "utf8"));
+  return v.ok ? v.value : surfacesInvalid(REGISTRY, issuesText(v.issues));
+}
+
+/** The registered surfaces a change crosses, sorted: those its branch already touches and those `texts` declare. */
+export async function crossedSurfaces(input: { readonly g: Git; readonly cwd: string; readonly base?: string | undefined; readonly texts: ReadonlyArray<string> }): Promise<string[]> {
+  const top = await repoRoot(input.g, input.cwd);
+  if (top === null) return [];
+  const fork = await mergeBase(input.g, top, input.base ?? DEFAULT_BASE, "HEAD");
+  if (fork === null && input.base !== undefined) usage(`--base ${input.base}: names no commit this branch shares history with`, "Name the branch this change forked from, fetched first in a shallow clone.");
+  const registries = [worktreeRegistry(top), fork === null ? null : await registryAt(input.g, top, fork, REGISTRY)].filter((r) => r !== null);
+  if (registries.length === 0) return [];
+  const [tracked, untracked] = fork === null ? [[], []] : await Promise.all([changedPaths(input.g, top, fork), untrackedFiles(input.g, top)]);
+  if (tracked === null || untracked === null) return precondition("gate-mega-slice-uncarved", "git could not list what this branch changes, so the surfaces it crosses are unknown", "Re-run; check 'git status' works in this checkout.");
+  const changed = [...tracked, ...untracked];
+  const declared = declaredSurfaces(input.texts);
+  const crossed = registries.flatMap((r) => [...matchSurfaces(r, changed).map((s) => s.name), ...declared.filter((name) => Object.hasOwn(r.surfaces, name))]);
+  return [...new Set(crossed)].sort();
+}
+
+/** Stops with `gate-mega-slice-uncarved` when the change crosses too many surfaces and no `carve-override:` line says why. */
+export async function refuseMegaSlice(input: Parameters<typeof crossedSurfaces>[0]): Promise<void> {
+  if (carveOverridden(input.texts)) return;
+  const crossed = await crossedSurfaces(input);
+  if (crossed.length <= MAX_CROSSED_SURFACES) return;
+  precondition(
+    "gate-mega-slice-uncarved",
+    `this change crosses ${crossed.length} registered surfaces (${crossed.join(", ")}); one pull request may cross ${MAX_CROSSED_SURFACES}`,
+    "Split the work into one pull request per surface or two and record each one's scope, or say why it cannot be split:\n" +
+      `  --evidence "carve-override: <why, ${MIN_REASON} characters or more>"\n` +
+      "On a branch stacked on another, pass --base <that branch> so only this branch's changes count.",
+  );
+}

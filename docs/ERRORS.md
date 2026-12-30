@@ -2075,6 +2075,16 @@ grant that is not a human one (`doctrine:` and `repo:` grants never sign a door)
 closed before uploading assets or posting anything. Pass `--authorized '<name> asked: <request>'`, or a
 passkey mandate for the door with `--mandate <handle>`. Exit 3.
 
+### gate-mega-slice-uncarved
+
+`eris gate record understand-scope` with `--verdict PASS` or `AMENDED` was given a change that crosses more
+than 3 surfaces registered in `.claude/surfaces.yml`, and no line saying why it is not split. The crossing is
+what the branch changes since `--base` (default `origin/main`), untracked files included, plus the registered
+names on any `--evidence 'surfaces: <name>, ...'` line. Split the work into smaller pull requests and record
+each one's scope, or pass `--evidence 'carve-override: <why>'` with a reason of 12 characters or more. On a
+branch stacked on another, pass `--base <that branch>`. It is also raised when git cannot list the branch's
+changes. Nothing was sent. Exit 3.
+
 ### gate-skip-unauthorized
 
 `eris gate skip` was given a grant that reads as a machine grant but does not hold: a `doctrine`

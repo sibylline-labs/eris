@@ -33,6 +33,7 @@ export declare const GatesPosture: Schema.Struct<{
         readonly profile_default: Schema.optionalKey<Schema.String>;
         readonly escalate_on: Schema.optionalKey<Schema.$Array<Schema.Literals<readonly ["one-way-door", "cross-repo-seam", "U1", "U2", "U3"]>>>;
         readonly gates: Schema.optionalKey<Schema.$Record<Schema.String, Schema.Literals<readonly ["on", "lite", "once-at-end", "off"]>>>;
+        readonly profile_gates: Schema.optionalKey<Schema.$Record<Schema.String, Schema.$Record<Schema.String, Schema.Literals<readonly ["on", "lite", "once-at-end"]>>>>;
         readonly signoff: Schema.optionalKey<Schema.Struct<{
             readonly "one-way": Schema.optionalKey<Schema.Literals<readonly ["human", "self"]>>;
             readonly "two-way": Schema.optionalKey<Schema.Literals<readonly ["human", "self"]>>;
@@ -117,6 +118,7 @@ export declare const GatesScopeOverride: Schema.Struct<{
             readonly profile_default: Schema.optionalKey<Schema.String>;
             readonly escalate_on: Schema.optionalKey<Schema.$Array<Schema.Literals<readonly ["one-way-door", "cross-repo-seam", "U1", "U2", "U3"]>>>;
             readonly gates: Schema.optionalKey<Schema.$Record<Schema.String, Schema.Literals<readonly ["on", "lite", "once-at-end", "off"]>>>;
+            readonly profile_gates: Schema.optionalKey<Schema.$Record<Schema.String, Schema.$Record<Schema.String, Schema.Literals<readonly ["on", "lite", "once-at-end"]>>>>;
             readonly signoff: Schema.optionalKey<Schema.Struct<{
                 readonly "one-way": Schema.optionalKey<Schema.Literals<readonly ["human", "self"]>>;
                 readonly "two-way": Schema.optionalKey<Schema.Literals<readonly ["human", "self"]>>;
@@ -187,6 +189,7 @@ export declare const GatesScopeOverride: Schema.Struct<{
         readonly profile_default: Schema.optionalKey<Schema.String>;
         readonly escalate_on: Schema.optionalKey<Schema.$Array<Schema.Literals<readonly ["one-way-door", "cross-repo-seam", "U1", "U2", "U3"]>>>;
         readonly gates: Schema.optionalKey<Schema.$Record<Schema.String, Schema.Literals<readonly ["on", "lite", "once-at-end", "off"]>>>;
+        readonly profile_gates: Schema.optionalKey<Schema.$Record<Schema.String, Schema.$Record<Schema.String, Schema.Literals<readonly ["on", "lite", "once-at-end"]>>>>;
         readonly signoff: Schema.optionalKey<Schema.Struct<{
             readonly "one-way": Schema.optionalKey<Schema.Literals<readonly ["human", "self"]>>;
             readonly "two-way": Schema.optionalKey<Schema.Literals<readonly ["human", "self"]>>;
@@ -269,6 +272,7 @@ export declare const GatesOrgBundle: Schema.Struct<{
             readonly profile_default: Schema.optionalKey<Schema.String>;
             readonly escalate_on: Schema.optionalKey<Schema.$Array<Schema.Literals<readonly ["one-way-door", "cross-repo-seam", "U1", "U2", "U3"]>>>;
             readonly gates: Schema.optionalKey<Schema.$Record<Schema.String, Schema.Literals<readonly ["on", "lite", "once-at-end", "off"]>>>;
+            readonly profile_gates: Schema.optionalKey<Schema.$Record<Schema.String, Schema.$Record<Schema.String, Schema.Literals<readonly ["on", "lite", "once-at-end"]>>>>;
             readonly signoff: Schema.optionalKey<Schema.Struct<{
                 readonly "one-way": Schema.optionalKey<Schema.Literals<readonly ["human", "self"]>>;
                 readonly "two-way": Schema.optionalKey<Schema.Literals<readonly ["human", "self"]>>;
@@ -352,6 +356,7 @@ export declare const GatesOrgBundle: Schema.Struct<{
                 readonly profile_default: Schema.optionalKey<Schema.String>;
                 readonly escalate_on: Schema.optionalKey<Schema.$Array<Schema.Literals<readonly ["one-way-door", "cross-repo-seam", "U1", "U2", "U3"]>>>;
                 readonly gates: Schema.optionalKey<Schema.$Record<Schema.String, Schema.Literals<readonly ["on", "lite", "once-at-end", "off"]>>>;
+                readonly profile_gates: Schema.optionalKey<Schema.$Record<Schema.String, Schema.$Record<Schema.String, Schema.Literals<readonly ["on", "lite", "once-at-end"]>>>>;
                 readonly signoff: Schema.optionalKey<Schema.Struct<{
                     readonly "one-way": Schema.optionalKey<Schema.Literals<readonly ["human", "self"]>>;
                     readonly "two-way": Schema.optionalKey<Schema.Literals<readonly ["human", "self"]>>;
@@ -422,6 +427,7 @@ export declare const GatesOrgBundle: Schema.Struct<{
             readonly profile_default: Schema.optionalKey<Schema.String>;
             readonly escalate_on: Schema.optionalKey<Schema.$Array<Schema.Literals<readonly ["one-way-door", "cross-repo-seam", "U1", "U2", "U3"]>>>;
             readonly gates: Schema.optionalKey<Schema.$Record<Schema.String, Schema.Literals<readonly ["on", "lite", "once-at-end", "off"]>>>;
+            readonly profile_gates: Schema.optionalKey<Schema.$Record<Schema.String, Schema.$Record<Schema.String, Schema.Literals<readonly ["on", "lite", "once-at-end"]>>>>;
             readonly signoff: Schema.optionalKey<Schema.Struct<{
                 readonly "one-way": Schema.optionalKey<Schema.Literals<readonly ["human", "self"]>>;
                 readonly "two-way": Schema.optionalKey<Schema.Literals<readonly ["human", "self"]>>;
@@ -595,6 +601,7 @@ export declare const GatesPolicyReply: Schema.Struct<{
                 readonly profile_default: Schema.optionalKey<Schema.String>;
                 readonly escalate_on: Schema.optionalKey<Schema.$Array<Schema.Literals<readonly ["one-way-door", "cross-repo-seam", "U1", "U2", "U3"]>>>;
                 readonly gates: Schema.optionalKey<Schema.$Record<Schema.String, Schema.Literals<readonly ["on", "lite", "once-at-end", "off"]>>>;
+                readonly profile_gates: Schema.optionalKey<Schema.$Record<Schema.String, Schema.$Record<Schema.String, Schema.Literals<readonly ["on", "lite", "once-at-end"]>>>>;
                 readonly signoff: Schema.optionalKey<Schema.Struct<{
                     readonly "one-way": Schema.optionalKey<Schema.Literals<readonly ["human", "self"]>>;
                     readonly "two-way": Schema.optionalKey<Schema.Literals<readonly ["human", "self"]>>;
@@ -678,6 +685,7 @@ export declare const GatesPolicyReply: Schema.Struct<{
                     readonly profile_default: Schema.optionalKey<Schema.String>;
                     readonly escalate_on: Schema.optionalKey<Schema.$Array<Schema.Literals<readonly ["one-way-door", "cross-repo-seam", "U1", "U2", "U3"]>>>;
                     readonly gates: Schema.optionalKey<Schema.$Record<Schema.String, Schema.Literals<readonly ["on", "lite", "once-at-end", "off"]>>>;
+                    readonly profile_gates: Schema.optionalKey<Schema.$Record<Schema.String, Schema.$Record<Schema.String, Schema.Literals<readonly ["on", "lite", "once-at-end"]>>>>;
                     readonly signoff: Schema.optionalKey<Schema.Struct<{
                         readonly "one-way": Schema.optionalKey<Schema.Literals<readonly ["human", "self"]>>;
                         readonly "two-way": Schema.optionalKey<Schema.Literals<readonly ["human", "self"]>>;
@@ -748,6 +756,7 @@ export declare const GatesPolicyReply: Schema.Struct<{
                 readonly profile_default: Schema.optionalKey<Schema.String>;
                 readonly escalate_on: Schema.optionalKey<Schema.$Array<Schema.Literals<readonly ["one-way-door", "cross-repo-seam", "U1", "U2", "U3"]>>>;
                 readonly gates: Schema.optionalKey<Schema.$Record<Schema.String, Schema.Literals<readonly ["on", "lite", "once-at-end", "off"]>>>;
+                readonly profile_gates: Schema.optionalKey<Schema.$Record<Schema.String, Schema.$Record<Schema.String, Schema.Literals<readonly ["on", "lite", "once-at-end"]>>>>;
                 readonly signoff: Schema.optionalKey<Schema.Struct<{
                     readonly "one-way": Schema.optionalKey<Schema.Literals<readonly ["human", "self"]>>;
                     readonly "two-way": Schema.optionalKey<Schema.Literals<readonly ["human", "self"]>>;

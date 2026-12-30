@@ -732,6 +732,53 @@ describe("check statuses", () => {
   });
 });
 
+describe("understand-scope surface count", () => {
+  const registry = (...names: string[]) => `surfaces:\n${names.map((n) => `  ${n}:\n    paths: [${n}/**]\n`).join("")}`;
+  const FOUR = ["auth", "cors", "secrets", "webhooks"];
+  const scope = (dir: string, ...evidence: string[]) =>
+    gate(["record", "understand-scope", "--issue", ISSUE, "--verdict", "PASS", "--artifact", artifactFile(), "--actor", "a@example.com", ...evidence.flatMap((e) => ["--evidence", e])], { cwd: dir });
+
+  // admits: integration: the crossing comes from a real git diff, untracked files and the registry at the fork; a guard that reads only one of them records an unsplit change, observed at the exit, the named surfaces and the POST log.
+  it("refuses a branch that crosses more than three registered surfaces until a carve-override says why", async () => {
+    /** When the branch diff, its untracked files or the fork's registry stop counting, a four-surface change records its scope unchallenged; observed at the slug and the empty POST log. */
+    const dir = checkout("o/r", { ".claude/surfaces.yml": registry(...FOUR), "README.md": "x\n" });
+    const touch = (name: string) => {
+      mkdirSync(join(dir, name), { recursive: true });
+      writeFileSync(join(dir, name, "a.ts"), "x\n");
+    };
+    for (const name of FOUR.slice(0, 3)) touch(name);
+    // The branch also drops a surface from its own registry: the fork's still counts.
+    writeFileSync(join(dir, ".claude/surfaces.yml"), registry("auth"));
+    git(dir, "add", "-A");
+    git(dir, "commit", "-qm", "three surfaces");
+    expect((await scope(dir)).code).toBe(0);
+    expect(posts()).toHaveLength(1);
+
+    touch("webhooks");
+    const refused = await scope(dir);
+    expect({ code: refused.code, posted: posts().length }).toEqual({ code: 3, posted: 1 });
+    expect(refused.err).toContain("crosses 4 registered surfaces (auth, cors, secrets, webhooks)");
+    expect(refused.err).toContain("slug: gate-mega-slice-uncarved");
+
+    for (const empty of ["carve-override:", "carve-override: no", "carve-override: <why it cannot be split>"]) expect((await scope(dir, empty)).code).toBe(3);
+    expect((await scope(dir, "carve-override: one rename that must land in every surface at once")).code).toBe(0);
+    expect(posts()).toHaveLength(2);
+  });
+
+  // admits: algorithmic: a scope is recorded before any code exists, so the declared names are the only signal; counting unregistered or repeated names, or another gate's evidence, would refuse work that is small enough.
+  it("counts the registered names a surfaces: line declares, once each, on a passing understand-scope only", async () => {
+    /** When declared names are ignored, or unregistered and repeated ones count, the guard misses planned work or blocks small work; observed at the exit code. */
+    const dir = checkout("o/r", { ".claude/surfaces.yml": registry(...FOUR) });
+    expect((await scope(dir, "surfaces: auth, cors, secrets, auth, billing, docs")).code).toBe(0);
+    expect((await scope(dir, "surfaces: auth, cors", "- Surfaces: `secrets`, `webhooks`")).code).toBe(3);
+    const other = (name: string, verdict: string) => gate(["record", name, "--issue", ISSUE, "--verdict", verdict, "--artifact", artifactFile(), "--actor", "a@example.com", "--evidence", `surfaces: ${FOUR.join(", ")}`], { cwd: dir });
+    expect((await other("understand-scope", "BLOCKING")).code).toBe(0);
+    expect((await other("plan-review", "PASS")).code).toBe(0);
+    const bare = checkout("o/r", { "README.md": "x\n" });
+    expect((await scope(bare, `surfaces: ${FOUR.join(", ")}`)).code).toBe(0);
+  });
+});
+
 describe("profiles and doctrine", () => {
   const doctrine = (gates: string) => `active: fast\n\n## fast\n\nThe fast posture.\n\n\`\`\`yaml\npolicy:\n  gates:\n${gates}\n\`\`\`\n`;
 
@@ -761,6 +808,27 @@ describe("profiles and doctrine", () => {
     put(receipt({ gate: "remediate-launch" }));
     const forbidden = await gate(["check", "--issue", ISSUE, "--profile", "guarded", "--profiles", profiles]);
     expect({ code: forbidden.code, out: forbidden.out }).toEqual({ code: 3, out: "plan-review\tskipped\tSKIPPED\nremediate-launch\tforbidden\tPASS\n" });
+  });
+
+  // admits: integration: the posture skip a run records on the default profile must not carry an escalated run past the gate; seen across the doctrine file, the stored receipt and check's rows.
+  it("holds a gate the posture raises on one profile, even over a doctrine skip already recorded", async () => {
+    /** When the profile stops reaching check, a deep run passes on the posture's skip; observed at the row, the exit and the POST log. */
+    const file = join(home, "doctrine.md");
+    writeFileSync(file, doctrine("    plan-review: off\n  profile_gates:\n    deep:\n      plan-review: on"));
+    const profiles = join(home, "profiles.yaml");
+    writeFileSync(profiles, "spine: [plan-review]\ndeep: [plan-review]\n");
+    const check = (profile: string) => gate(["check", "--issue", ISSUE, "--profile", profile, "--profiles", profiles, "--doctrine", file]);
+
+    const missing = await check("deep");
+    expect({ code: missing.code, out: missing.out, posted: posts().length }).toEqual({ code: 3, out: "plan-review\tmissing\t-\n", posted: 0 });
+    expect((await check("spine")).out).toBe("plan-review\tskipped\tSKIPPED\n");
+    const stale = await check("deep");
+    expect({ code: stale.code, out: stale.out, posted: posts().length }).toEqual({ code: 3, out: "plan-review\tdoctrine-stale\tSKIPPED\n", posted: 1 });
+    expect(stale.err).toContain("profile_gates.deep.plan-review: on");
+
+    // A human's skip still holds on any profile.
+    put(receipt({ verdict: "SKIPPED", authorized: "someone asked: skip", reason: "not needed here" }));
+    expect((await check("deep")).code).toBe(0);
   });
 
   // admits: integration: under --profile --dry-run, define-future in a git checkout with no root eris.yaml must print its repo:no-eris-yaml skip reason and record no receipt; observed at stdout, exit code and POST log.

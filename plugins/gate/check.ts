@@ -30,7 +30,8 @@
  * (`ok`, `pending`, `violated`, or `hand-off`), and `@asks` for a terminal gate. Any failing row fails
  * the check with one `gate-check-failed` block.
  *
- * With `applyModes` (`--profile`) each gate's mode comes from the active posture: an `off` gate with
+ * With `applyModes` (`--profile`) each gate's mode comes from the active posture, raised by its
+ * `profile_gates` for that profile (a doctrine skip of a raised gate reads `doctrine-stale`): an `off` gate with
  * no receipt (or a doctrine-stale one) gets a doctrine SKIPPED written by `skipGate` (past the org's
  * prose cutover it reads skipped from the org policy and nothing is written), a `once-at-end`
  * gate reads `deferred` until `final-gates` is checked, and `define-future` with no receipt in a repo
@@ -72,7 +73,6 @@ import {
   type GateReviewEffort,
   type GateReviewReport,
   type GatesEndpoint,
-  gateMode,
   hasValidDoorSignoffStamp,
   hasValidMandateStamp,
   hasValidSkipMandateStamp,
@@ -172,6 +172,8 @@ export interface CheckInput {
   /** The ladder's read (null: no file, every class R1); with a floor gate, adds the `@door` row. Absent: no `@door` row (`gate ci`). */
   readonly ladder?: { readonly read: () => DoorLadder | null } | undefined;
   readonly applyModes?: boolean | undefined;
+  /** The work profile being checked: with `applyModes`, its `profile_gates` raise a gate's mode. */
+  readonly profile?: string | undefined;
   /** The build's change-impact reader, read once when a floor gate is checked (base: `head.base`, else `origin/main`). */
   readonly changeImpact?: GateDefaults["changeImpact"] | undefined;
   readonly readOnly?: true | undefined;
@@ -992,6 +994,12 @@ function emitAsks(input: CheckInput, open: ReadonlyArray<AskRow>): void {
   }
 }
 
+/** Whether a SKIPPED receipt stands on the posture alone: no mandate stamp, and no human or repo grant. */
+function skippedByDoctrine({ receipt: r, version }: Latest): boolean {
+  if (r.verdict !== "SKIPPED" || (r.schema === GATE_RECEIPT_SCHEMA_V3 && r.mandate !== undefined)) return false;
+  return r.authorized === undefined ? version === "v1" : doctrineShaped(r.authorized);
+}
+
 /** Judge every named gate, print one row each and the derived rows, and stop with `gate-check-failed` unless all pass. */
 export async function checkGates(input: CheckInput): Promise<void> {
   validateTarget(input.gates, input.issue);
@@ -1102,15 +1110,19 @@ export async function checkGates(input: CheckInput): Promise<void> {
   const writeRun = (cwd: string) => ({ ep: input.ep, g: input.g, cwd, now: input.now, retry: input.writeRetry, pulled: input.pulled });
   const idCol = (id: string | undefined): string => (input.ids === true ? `\t${id ?? "-"}` : "");
   for (const gate of input.gates) {
-    const mode = gateMode(posture?.policy, gate);
+    const source = modeSource(posture?.policy, gate, input.profile);
+    const mode = source?.mode ?? "on";
     if (mode === "once-at-end" && gate !== FINAL_GATES && !finalChecked) {
       input.out(`${gate}\tdeferred\t-${idCol(undefined)}`);
       continue;
     }
     let l = latest.get(gate);
     let s = await statusOf(c, l, doctrine);
+    if (posture !== undefined && source?.raised === true && l !== undefined && s.status === "skipped" && skippedByDoctrine(l)) {
+      s = { status: "doctrine-stale", why: `doctrine:${posture.slug} does not skip ${gate} on the ${input.profile} profile: it sets ${source.key}: ${mode}; run the gate and record it` };
+    }
     if (mode === "off" && !(gate === PARITY && parityOwed) && posture !== undefined && input.doctrine !== undefined && (s.status === "missing" || s.status === "doctrine-stale")) {
-      const key = modeSource(posture.policy, gate)?.key ?? `gates.${gate}`;
+      const key = source?.key ?? `gates.${gate}`;
       // Past the cutover the store refuses a doctrine: skip; the org's policy is the authority.
       if (cutOver) {
         input.out(`${gate}\tskipped\torg policy ${posture.slug} sets ${key}: off${idCol(undefined)}`);

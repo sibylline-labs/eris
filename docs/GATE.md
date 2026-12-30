@@ -60,6 +60,12 @@ file, and appends one `gate-receipt@v2` record. stdout is the new comment's id, 
   `--screenshot`, `--video` (up to 25 MiB, uploaded; `check` re-reads the stored asset's digest).
   Everything carried inline, `--authorized` and `--reason` pass the secret scan first: a match refuses the record
   ([`gate-secret-detected`](ERRORS.md#gate-secret-detected), exit 2) and names the rule, never the text.
+- A passing `understand-scope` may cross at most 3 surfaces registered in `.claude/surfaces.yml`. `record`
+  counts those the branch changes since `--base` (default `origin/main`; the registry is read at the fork and
+  in the working tree) and the registered names on a `surfaces: <name>, ...` evidence line, which is how a
+  scope recorded before any code declares what it will touch. More is refused before anything is sent
+  ([`gate-mega-slice-uncarved`](ERRORS.md#gate-mega-slice-uncarved), exit 3) unless a
+  `carve-override: <why>` evidence line says why the work is not split.
 - `--artifact <path>` is required for a plain `record`. With `--review-report`, `--artifact` defaults to the first report file, `--actor` is refused ([`gate-actor-override`](ERRORS.md#gate-actor-override), exit 3, before any network call: the recording actor is bound to the runtime session or local user), and `--verdict` may be
   omitted: `record` derives `PASS` or `BLOCKING` from the report's findings, reviewer independence,
   actor binding, and refutation endorsements across the issue's prior receipts. Inside an active
@@ -224,7 +230,7 @@ rebuild `--expect` from the fourth column of non-`@`, non-`burden` rows without 
 | `drift` | the artifact or review-report target changed after it passed | no |
 | `other-branch` | a `final-gates` receipt passes, but it was recorded on another branch, or at a commit that is not the checked branch's own ([Slices](#one-issue-several-pull-requests)) | no |
 | `unauthorized-skip` | SKIPPED with no grant, a v3 `SKIPPED` whose `mandate.scope` does not match `gate:skip` for `(gate, issue)`, or an unstamped one created at or after the org's [prose cutover](#cutover-off-prose-skip-authority) | no |
-| `doctrine-stale` | a doctrine or `repo:no-eris-yaml` skip the posture or repo no longer bears out | no |
+| `doctrine-stale` | a doctrine or `repo:no-eris-yaml` skip the posture or repo no longer bears out, or a doctrine skip of a gate the posture's `profile_gates` raises on the `--profile` checked | no |
 | `forbidden` | a profile's forbidden gate that has a receipt | no |
 
 ### One issue, several pull requests

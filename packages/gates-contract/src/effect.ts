@@ -180,9 +180,19 @@ function signoffView(policy: DoctrinePolicy | null | undefined, other: DoctrineP
   };
 }
 
+/** Each gate either side raises on a profile, at the mode it runs at there: `off` when nothing raises it. */
+function profileGatesView(policy: DoctrinePolicy | null | undefined, other: DoctrinePolicy | null | undefined): Json | undefined {
+  const sides = [policy?.profile_gates ?? {}, other?.profile_gates ?? {}];
+  const profiles = [...new Set(sides.flatMap((s) => Object.keys(s)))];
+  if (profiles.length === 0) return undefined;
+  const gatesOf = (profile: string) => [...new Set(sides.flatMap((s) => Object.keys(s[profile] ?? {})))];
+  return Object.fromEntries(profiles.map((profile) => [profile, Object.fromEntries(gatesOf(profile).map((gate) => [gate, gateMode(policy, gate, profile)]))]));
+}
+
 /**
  * The policy as it takes effect, over one key universe for both sides: every
  * gate the profiles require or either side names, at its effective mode; every
+ * gate either side raises on a profile, at its effective mode there; every
  * close stage either side names, default `on`; each class's requirements as
  * floor ∪ raise; `signoff` with `unlock` default `off` and `raise` surfaces aligned; a `remediate` block with its defaults filled; an `ask` block, when either side has one, with its defaults filled. A null policy is the all-defaults posture.
  */
@@ -192,9 +202,11 @@ export function effectivePolicyView(profiles: Readonly<Record<string, Profile>>,
   for (const g of [...Object.keys(policy?.gates ?? {}), ...Object.keys(other?.gates ?? {})]) gates.add(g);
   const closes = [...new Set([...Object.keys(policy?.close ?? {}), ...Object.keys(other?.close ?? {})])];
   const signoff = signoffView(policy, other);
+  const raised = profileGatesView(policy, other);
   return {
     ...(policy ?? {}),
     gates: Object.fromEntries([...gates].map((g) => [g, gateMode(policy, g)])),
+    ...(raised !== undefined ? { profile_gates: raised } : {}),
     ...(closes.length > 0 ? { close: Object.fromEntries(closes.map((s) => [s, policy?.close?.[s] ?? "on"])) } : {}),
     ...(signoff !== undefined ? { signoff } : {}),
     user_impact: Object.fromEntries(U_CLASSES.map((u) => [u, requirementsFor(u, policy?.user_impact?.[u])])),

@@ -139,6 +139,106 @@
           }
         }
       },
+      "profile_gates": {
+        "type": "object",
+        "additionalProperties": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string",
+            "enum": [
+              "on",
+              "lite",
+              "once-at-end"
+            ],
+            "description": "How strictly a gate runs, at least, on one work profile. on: Runs in full on this profile. lite: Runs at least with the lighter rubric on this profile. once-at-end: Is judged at least once on this profile, at the final gates.",
+            "x-eris-explain": {
+              "summary": "How strictly a gate runs, at least, on one work profile.",
+              "values": {
+                "on": "Runs in full on this profile.",
+                "lite": "Runs at least with the lighter rubric on this profile.",
+                "once-at-end": "Is judged at least once on this profile, at the final gates."
+              },
+              "rank": [
+                "off",
+                "once-at-end",
+                "lite",
+                "on"
+              ]
+            }
+          },
+          "description": "The least strict mode each named gate may run at on this work profile. Guards against an issue that escalated to a stricter profile still skipping a review the posture turns off for ordinary work. Stricter: Gates run more fully on this profile, each adding its own review time to the issues on it. Looser: Gates on this profile fall back toward the posture's own mode.",
+          "x-eris-explain": {
+            "summary": "The least strict mode each named gate may run at on this work profile.",
+            "protects": "an issue that escalated to a stricter profile still skipping a review the posture turns off for ordinary work.",
+            "raise": "Gates run more fully on this profile, each adding its own review time to the issues on it.",
+            "lower": "Gates on this profile fall back toward the posture's own mode.",
+            "keys": {
+              "understand-scope": {
+                "summary": "Reads the issue, restates it, classifies its user impact and picks the review profile before any work starts.",
+                "protects": "work starting on a misread issue, or a risky change running on the light profile.",
+                "raise": "Every issue gets a written scope note and a recorded impact class first, a few minutes per issue.",
+                "lower": "Scoping is lighter, later or skipped, so a misread issue or an understated risk class is caught later, or not at all."
+              },
+              "premise-gate": {
+                "summary": "Checks each assumption a plan rests on against the real system before that plan is built.",
+                "protects": "a plan built on an assumption that turns out to be false, which costs a rewrite or a bad release.",
+                "raise": "Each load-bearing assumption gets a direct check (a probe, a query, a diff), about one extra research pass before planning.",
+                "lower": "Fewer assumptions are checked directly (none when off): faster, but a wrong assumption can reach code."
+              },
+              "define-future": {
+                "summary": "States, before any code, how the service graph should change (config keys, calls between services, queues, events), so the final check can hold the code to it.",
+                "protects": "a change quietly adding or removing a dependency between services that nobody reviewed.",
+                "raise": "Each issue writes down its intended graph change up front, and one that alters or removes something existing waits for a human.",
+                "lower": "The graph change is stated more lightly, later or not at all, so an unreviewed new dependency can ship."
+              },
+              "sdk-check": {
+                "summary": "Looks up the shared-library building blocks a plan needs and routes any missing one to the shared SDK instead of hand-rolling it.",
+                "protects": "the same plumbing (retries, HTTP, config reading) being rewritten slightly differently in every repo.",
+                "raise": "Each plan gets a catalogue lookup and gaps are filed against the SDK, a short pass before code.",
+                "lower": "A lighter, later or skipped lookup saves time, but local copies of shared plumbing pile up and drift apart."
+              },
+              "state-machine-gate": {
+                "summary": "Checks, before a pull request is marked ready, that a change touching a state machine declares its states and transitions, that every status write on a governed object goes through them, and that interleavings of awaited steps (step-k faults) leave the object in a valid state.",
+                "protects": "a status write that skips a declared transition, or a crash or interleaving between two awaited steps that leaves an object half-moved.",
+                "raise": "Each change that writes a governed status gets its transitions declared and its step-by-step fault cases run, a few extra minutes per such change.",
+                "lower": "Declared transitions and fault runs are lighter, later or skipped, so an undeclared status write or a half-applied transition can ship."
+              },
+              "plan-review": {
+                "summary": "Reviews the written plan against the design rules and the codebase's own patterns before any code is written.",
+                "protects": "a design flaw that is cheap to fix in a plan reaching code, where it costs a rewrite or a review round.",
+                "raise": "Plans now get the full review before any code, adding about one review round.",
+                "lower": "Plans get a lighter, later or no review: faster, but design flaws surface in code review or in production instead."
+              },
+              "final-gates": {
+                "summary": "Runs the closing checks before a pull request is marked ready: regressions against the starting baseline, the target graph, the code conventions and the user-impact evidence.",
+                "protects": "a change merging with a new failure, an unreviewed dependency, or no proof it can be rolled back.",
+                "raise": "Every pull request waits for the full closing checks, a few extra minutes per issue.",
+                "lower": "The checks run more lightly or once at the end; never off, because this gate enforces the no-downtime, no-customer-loss floor."
+              },
+              "user-impact": {
+                "summary": "Checks that a change proves what its user-impact class requires: a way back, zero downtime, an end-to-end run, a rehearsed rollback.",
+                "protects": "a user-visible change closing with no proven way back, or a risky one with no proof it stays up.",
+                "raise": "The evidence is checked as the work goes, and a change cannot close without it.",
+                "lower": "The evidence is checked more lightly or once at the end; never off, because this gate is the floor."
+              },
+              "research": {
+                "summary": "Caches the docs of a library the model cannot know (new, unpinned, or newer than its training) and runs one real call before a plan relies on it.",
+                "protects": "a plan built on a library API that has changed or never existed.",
+                "raise": "Each such library gets a pinned docs cache and one executed call, a short research pass.",
+                "lower": "A lighter, later or skipped research pass: a plan may trust memory of the library, which may be out of date."
+              }
+            }
+          }
+        },
+        "description": "Gates a posture runs more strictly on one work profile, by profile name then gate name; an entry only raises the mode the posture sets, never lowers it. Guards against an issue that escalated to a stricter profile still skipping a review the posture turns off for ordinary work. Stricter: Issues on the named profile get more review; other profiles are unchanged. Looser: Issues on the named profile get only the review the posture's own gate modes ask for.",
+        "x-eris-explain": {
+          "summary": "Gates a posture runs more strictly on one work profile, by profile name then gate name; an entry only raises the mode the posture sets, never lowers it.",
+          "protects": "an issue that escalated to a stricter profile still skipping a review the posture turns off for ordinary work.",
+          "raise": "Issues on the named profile get more review; other profiles are unchanged.",
+          "lower": "Issues on the named profile get only the review the posture's own gate modes ask for.",
+          "unset": "loosest"
+        }
+      },
       "signoff": {
         "type": "object",
         "properties": {
