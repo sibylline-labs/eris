@@ -5,8 +5,8 @@
  *
  * A merge train's own pull request is not one of them: it holds the commits of the pull requests it is
  * testing, so counting it would make every one of them wait for it. It is known by a `train/` head
- * branch in this same repository and a Bot author, never by the branch name alone, which anyone who
- * can push could take.
+ * branch in this same repository and a Bot author whose login ends `merge-train`, never by the branch
+ * name alone, which anyone who can push could take, nor by any Bot, which a coding agent's App is.
  *
  * GitHub's open pull request listing is the source, each with its head, base and commits. Its
  * commit-to-PR index (`associatedPullRequests`) is not: it returns nothing for the head of some open

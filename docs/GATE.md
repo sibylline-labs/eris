@@ -488,8 +488,8 @@ row keeps the merge human-signed, whatever this issue's door reads.
 - One shared commit is enough, so a parent that gained commits, or merged this branch in, still counts.
 - A child pointed at `main` before its parent merged shares the parent's commits too, so it holds the
   parent as well. Give the child its parent's branch as base, then judge it with `--base origin/<that branch>`.
-- A merge train's own pull request is left out: one opened by a Bot, from a `train/` branch of this same
-  repository. It holds the commits of the pull requests it is testing. A `train/` branch a person or a fork
+- A merge train's own pull request is left out: one opened by a Bot whose login ends `merge-train`, from a `train/`
+  branch of this same repository. It holds the commits of the pull requests it is testing. A `train/` branch a person, a fork or another Bot
   opened counts like any other.
 - The judged pull request is `--pr`, else the only one at this head. When several are at this head and none is
   named, all count.

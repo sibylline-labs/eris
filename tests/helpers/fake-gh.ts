@@ -1,6 +1,6 @@
 /**
  * A `gh` on PATH that answers one call, the open pull request listing `--unlock merge` reads, from a
- * TSV file (`<number> <head> <base> <commit,...> <head-ref> <cross-repo> <author-type>` per line, `gh api --jq`'s own output shape). Any other call,
+ * TSV file (`<number> <head> <base> <commit,...> <head-ref> <cross-repo> <author-type> <author-login>` per line, `gh api --jq`'s own output shape). Any other call,
  * and a listing whose file is absent, exits 4 as a `gh` with no login does.
  */
 
@@ -22,7 +22,7 @@ export function fakeGh(dir: string): FakeGh {
   chmodSync(join(bin, "gh"), 0o755);
   const list: FakeGh["list"] = (rows) => {
     if (rows === null) rmSync(file, { force: true });
-    else writeFileSync(file, rows.map(([n, head, commits, base = "main"]) => `${n}\t${head}\t${base}\t${commits.join(",")}\tfeat\tfalse\tUser\n`).join(""));
+    else writeFileSync(file, rows.map(([n, head, commits, base = "main"]) => `${n}\t${head}\t${base}\t${commits.join(",")}\tfeat\tfalse\tUser\tdev\n`).join(""));
   };
   list([]);
   return { path: `${bin}:${process.env.PATH ?? ""}`, list };

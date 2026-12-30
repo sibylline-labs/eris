@@ -5,8 +5,8 @@
  *
  * A merge train's own pull request is not one of them: it holds the commits of the pull requests it is
  * testing, so counting it would make every one of them wait for it. It is known by a `train/` head
- * branch in this same repository and a Bot author, never by the branch name alone, which anyone who
- * can push could take.
+ * branch in this same repository and a Bot author whose login ends `merge-train`, never by the branch
+ * name alone, which anyone who can push could take, nor by any Bot, which a coding agent's App is.
  *
  * GitHub's open pull request listing is the source, each with its head, base and commits. Its
  * commit-to-PR index (`associatedPullRequests`) is not: it returns nothing for the head of some open
@@ -31,11 +31,11 @@ export interface OpenPull {
 export type Contained = { readonly pulls: ReadonlyArray<OpenPull> } | { readonly why: string };
 
 const LIST_TIMEOUT_MS = 120_000;
-const ROW = /^([1-9][0-9]*)\t([0-9a-f]{40})\t([^\t]+)\t((?:[0-9a-f]{40}(?:,[0-9a-f]{40})*)?)\t([^\t]+)\t(true|false)\t([A-Za-z]*)$/;
+const ROW = /^([1-9][0-9]*)\t([0-9a-f]{40})\t([^\t]+)\t((?:[0-9a-f]{40}(?:,[0-9a-f]{40})*)?)\t([^\t]+)\t(true|false)\t([A-Za-z]*)\t([A-Za-z0-9-]*)$/;
 const QUERY =
   "query($owner:String!,$name:String!,$endCursor:String){repository(owner:$owner,name:$name){pullRequests(states:OPEN,first:100,after:$endCursor)" +
-  "{pageInfo{hasNextPage endCursor} nodes{number headRefOid baseRefName headRefName isCrossRepository author{__typename} commits(first:100){nodes{commit{oid}}}}}}}";
-const JQ = '.data.repository.pullRequests.nodes[]|[.number,.headRefOid,.baseRefName,([.commits.nodes[].commit.oid]|join(",")),.headRefName,.isCrossRepository,.author.__typename]|@tsv';
+  "{pageInfo{hasNextPage endCursor} nodes{number headRefOid baseRefName headRefName isCrossRepository author{__typename login} commits(first:100){nodes{commit{oid}}}}}}}";
+const JQ = '.data.repository.pullRequests.nodes[]|[.number,.headRefOid,.baseRefName,([.commits.nodes[].commit.oid]|join(",")),.headRefName,.isCrossRepository,.author.__typename,.author.login]|@tsv';
 
 /** The listing's rows, or null when any line is not one. */
 function parseOpenPulls(text: string): OpenPull[] | null {
@@ -44,7 +44,7 @@ function parseOpenPulls(text: string): OpenPull[] | null {
     if (line === "") continue;
     const m = ROW.exec(line);
     if (m === null) return null;
-    out.push({ number: Number(m[1]), head: m[2]!, base: m[3]!, commits: new Set(m[4] === "" ? [] : m[4]!.split(",")), train: m[5]!.startsWith("train/") && m[6] === "false" && m[7] === "Bot" });
+    out.push({ number: Number(m[1]), head: m[2]!, base: m[3]!, commits: new Set(m[4] === "" ? [] : m[4]!.split(",")), train: m[5]!.startsWith("train/") && m[6] === "false" && m[7] === "Bot" && m[8]!.endsWith("merge-train") });
   }
   return out;
 }
