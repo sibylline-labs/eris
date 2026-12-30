@@ -44,11 +44,12 @@
  * and carries no authority, so its reader asks the mandate Worker again.
  * - A `gh.push` event names the pushed ref and commit: no commit message, author or diff. A
  * `ci.run` event names one run of a repo's CI script, its commit and the gate that failed: no log text.
- * - A subject is one of eighteen forms (`yak:observation:<id>` from, the two
+ * - A subject is one of twenty forms (`yak:observation:<id>` from, the two
  * `executor:` forms from, the two `demeter:` forms and `gates:policy:<slug>` from
- *, `ci:run:<id>` from, and the two `mandate:` forms from ). GitHub `owner/repo` is lowercase, so matching never folds
+ *, `ci:run:<id>` from, the two `mandate:` forms from, and the two
+ * `host:` forms `host:notice:<topic>/<host>` and `host:machine:<host>` from ). GitHub `owner/repo` is lowercase, so matching never folds
  * case; the normaliser lowercases. A pattern is a subject, or a prefix plus one trailing `*`
- * rooted at `gh:`, `linear:`, `logfire:`, `yak:`, `executor:`, `demeter:`, `gates:`, `ci:` or `mandate:`; the glob is a raw string
+ * rooted at `gh:`, `linear:`, `logfire:`, `yak:`, `executor:`, `demeter:`, `gates:`, `ci:`, `mandate:` or `host:`; the glob is a raw string
  * prefix, not a segment match.
  * - `delivery_id` is the source's own delivery id (Linear `webhookId` delivery, GitHub
  * `X-GitHub-Delivery`, Logfire `logfire:<alertRunId>`), the per-org dedupe key.
@@ -484,12 +485,12 @@ const DeliveryId = Schema.String.check(
 /** A Linear issue, comment, project or document link without the title slug, a GitHub link, a Logfire alert
  * link (`logfire-us` or `logfire-eu`, an optional `alertRunId` query and nothing else), or a page on the
  * dash: a vendor report's (`/yak/support/<observation id>`), a Demeter run's
- * (`/demeter/runs/<run id>`), the Demeter templates', the Doctrines', the Bus hosts page
- * (`/bus/hosts`), or the Mandate page and one root request's under it. */
+ * (`/demeter/runs/<run id>`), the Demeter templates', the Doctrines', the Bus overview page
+ * (`/bus`), or the Mandate page and one root request's under it. */
 const BusUrl = Schema.String.check(
   Schema.isMaxLength(512),
   Schema.isPattern(
-    /^(?:https:\/\/linear\.app\/[a-z0-9-]{1,64}\/(?:issue\/[A-Z0-9]{2,10}-[1-9][0-9]*(?:#comment-[0-9a-f-]{8,36})?|project\/[a-z0-9]+(?:-[a-z0-9]+)*|document\/[a-z0-9]+(?:-[a-z0-9]+)*)|https:\/\/github\.com\/[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}(?:\/[A-Za-z0-9._-]{1,100}){0,6}(?:#[A-Za-z0-9_-]{1,64})?|https:\/\/logfire-(?:us|eu)\.pydantic\.dev\/[a-z0-9][a-z0-9-]{0,62}\/[a-z0-9][a-z0-9-]{0,62}\/alerts\/[0-9a-f-]{36}(?:\?alertRunId=[0-9a-f-]{36})?|https:\/\/dash\.sibylline\.group\/(?:(?:yak\/support|demeter\/runs)\/[0-9A-HJKMNP-TV-Z]{26}|demeter\/templates|gates\/doctrines|bus\/hosts|mandate(?:\/requests\/[0-9A-HJKMNP-TV-Z]{26})?)|https:\/\/app\.executor\.sh)$/,
+    /^(?:https:\/\/linear\.app\/[a-z0-9-]{1,64}\/(?:issue\/[A-Z0-9]{2,10}-[1-9][0-9]*(?:#comment-[0-9a-f-]{8,36})?|project\/[a-z0-9]+(?:-[a-z0-9]+)*|document\/[a-z0-9]+(?:-[a-z0-9]+)*)|https:\/\/github\.com\/[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}(?:\/[A-Za-z0-9._-]{1,100}){0,6}(?:#[A-Za-z0-9_-]{1,64})?|https:\/\/logfire-(?:us|eu)\.pydantic\.dev\/[a-z0-9][a-z0-9-]{0,62}\/[a-z0-9][a-z0-9-]{0,62}\/alerts\/[0-9a-f-]{36}(?:\?alertRunId=[0-9a-f-]{36})?|https:\/\/dash\.sibylline\.group\/(?:(?:yak\/support|demeter\/runs)\/[0-9A-HJKMNP-TV-Z]{26}|demeter\/templates|gates\/doctrines|bus|mandate(?:\/requests\/[0-9A-HJKMNP-TV-Z]{26})?)|https:\/\/app\.executor\.sh)$/,
     { expected: "a Linear, GitHub, Logfire alert, dash or Executor link with no title slug" },
   ),
 );

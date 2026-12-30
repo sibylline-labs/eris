@@ -80,7 +80,7 @@ describe("eris bus notice", () => {
     expect(body.type).toBe("host.notice");
     expect(body.action).toBe("emitted");
     expect(body.subjects).toEqual(["host:notice:change/mini", "host:machine:mini"]);
-    expect(body.url).toBe("https://dash.sibylline.group/bus/hosts");
+    expect(body.url).toBe("https://dash.sibylline.group/bus");
     expect(body.delivery_id).toBe("notice-1");
     expect(body.facts).toEqual({ source: "ares", tag: "gcloud-auth" });
   });
@@ -105,6 +105,7 @@ describe("eris bus notice", () => {
     ["bad --action", ["change/mini", "--action", "updated"]],
     ["bad --tag with spaces", ["change/mini", "--tag", "has space"]],
     ["bad --source uppercase", ["change/mini", "--source", "Ares"]],
+    ["overlong --id (>90 chars)", ["change/mini", "--id", "a".repeat(91)]],
   ])("refuses %s with exit 2 bus-usage before any request", async (_label, argv) => {
     const r = await notice(argv);
     expect([r.status, slugOf(r), r.stdout]).toEqual([2, "bus-usage", ""]);

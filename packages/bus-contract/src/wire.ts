@@ -96,7 +96,7 @@ export const BUS_CI_EVENTS_PATH = "/v1/bus/ci-events";
 /** Where a `bus:write` token emits a host notice: `POST` one `host.notice` `bus-envelope@1`. */
 export const BUS_HOST_NOTICES_PATH = "/v1/bus/host-notices";
 /** Canonical allowlisted `url` for `host.notice` envelopes. */
-export const BUS_HOST_NOTICES_URL = "https://dash.sibylline.group/bus/hosts";
+export const BUS_HOST_NOTICES_URL = "https://dash.sibylline.group/bus";
 /** The query parameter carrying the client's `BusMachineId` on a connect. Not a header: the gateway
  * reads no client-sent `x-bus-*` header, and builds the four below from verify and this value. */
 export const BUS_MACHINE_QUERY = "machine";

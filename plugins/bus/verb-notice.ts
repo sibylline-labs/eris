@@ -139,6 +139,9 @@ const emitHostNotice = fn("BusCli.notice")(function* (
     ...(input.tag === undefined ? {} : { tag: input.tag }),
   };
   const deliveryId = input.id ?? crypto.randomUUID();
+  if (deliveryId.length > 90) {
+    return yield* invalid("--id must be at most 90 characters (the gateway prefixes host:<actor>:)");
+  }
   const envelope = decodeBusEnvelope({
     envelope: BUS_ENVELOPE_SCHEMA,
     type: "host.notice",
