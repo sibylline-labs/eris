@@ -472,7 +472,7 @@ declare const _default: import("../../src/sdk").ErisPlugin<{
         }, {
             readonly name: "--public";
             readonly takesValue: false;
-            readonly summary: "Omit hashes and deterministically scrub tracker keys, private links and internal labels for public repos";
+            readonly summary: "Export project decisions only (excluding org-wide Canon), omit hashes and scrub private references for public repos";
         }];
     };
     readonly "socrates status": {

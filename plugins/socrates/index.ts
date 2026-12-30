@@ -182,7 +182,7 @@ export default definePlugin({
         { name: "--project", takesValue: true, valueName: "name", summary: "The enrolled project; required when the org enrols several" },
         { name: "--out", takesValue: true, file: true, valueName: "path", summary: "Write the block into this file, such as REVIEW.md" },
         { name: "--check", takesValue: false, summary: "Write nothing; exit 1 when --out's block differs from the compiled one" },
-        { name: "--public", takesValue: false, summary: "Omit hashes and deterministically scrub tracker keys, private links and internal labels for public repos" },
+        { name: "--public", takesValue: false, summary: "Export project decisions only (excluding org-wide Canon), omit hashes and scrub private references for public repos" },
       ],
     },
     "socrates status": {
