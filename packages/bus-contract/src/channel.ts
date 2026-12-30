@@ -219,7 +219,7 @@ export type BusSessionId = typeof BusSessionId.Type;
 
 export const BusAgentName = Schema.String.check(Schema.isPattern(new RegExp(`^${AGENT_NAME}$`), { expected: "an agent name" }));
 export const BusIssueKey = Schema.String.check(Schema.isPattern(new RegExp(`^${ISSUE_KEY}$`), { expected: "a Linear issue key" }));
-export const BusRepo = Schema.String.check(Schema.isPattern(new RegExp(`^${GH_REPO_PATTERN}$`), { expected: "a lowercase owner/repo" }));
+export const BusRepo = Schema.String.check(Schema.isPattern(new RegExp(`^${GH_REPO_PATTERN}$`, "u"), { expected: "a lowercase owner/repo" }));
 export const BusLaneSlug = Schema.String.check(Schema.isPattern(new RegExp(`^${LANE_SLUG}$`), { expected: "a lane slug" }));
 
 export const ChannelSubject = Schema.String.check(
