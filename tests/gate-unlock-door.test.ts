@@ -416,6 +416,10 @@ describe("checkUnlock merge: the diff carries another open pull request", () => 
     const train = ["train/shop/1", false, "Bot", "acme-merge-train"] as const;
     expect(await carried(train, 20)).toEqual([]);
     expect(await carried(train)).toEqual([]);
+    const two = await unlock(d, { issue, openPrs: [[8, head, [head], "main", train], [9, head, [head], "main", train]] });
+    expect(two.stdout).toContain("@contains\t#8\t");
+    const managed = await unlock(d, { issue, pr: 20, openPrs: [[20, head, [head], "main", ["feat", false, "User", "name_corp"]]] });
+    expect(managed.stderr).not.toContain("does not parse");
     expect(await carried(["train/shop/1", false, "User", "acme-merge-train"], 20)).toEqual(["#9"]);
     expect(await carried(["train/shop/1", true, "Bot", "acme-merge-train"], 20)).toEqual(["#9"]);
     expect(await carried(["chore/bump", false, "Bot", "acme-merge-train"], 20)).toEqual(["#9"]);

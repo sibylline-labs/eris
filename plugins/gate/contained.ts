@@ -31,7 +31,7 @@ export interface OpenPull {
 export type Contained = { readonly pulls: ReadonlyArray<OpenPull> } | { readonly why: string };
 
 const LIST_TIMEOUT_MS = 120_000;
-const ROW = /^([1-9][0-9]*)\t([0-9a-f]{40})\t([^\t]+)\t((?:[0-9a-f]{40}(?:,[0-9a-f]{40})*)?)\t([^\t]+)\t(true|false)\t([A-Za-z]*)\t([A-Za-z0-9-]*)$/;
+const ROW = /^([1-9][0-9]*)\t([0-9a-f]{40})\t([^\t]+)\t((?:[0-9a-f]{40}(?:,[0-9a-f]{40})*)?)\t([^\t]+)\t(true|false)\t([A-Za-z]*)\t([^\t]*)$/;
 const QUERY =
   "query($owner:String!,$name:String!,$endCursor:String){repository(owner:$owner,name:$name){pullRequests(states:OPEN,first:100,after:$endCursor)" +
   "{pageInfo{hasNextPage endCursor} nodes{number headRefOid baseRefName headRefName isCrossRepository author{__typename login} commits(first:100){nodes{commit{oid}}}}}}}";
@@ -120,6 +120,7 @@ export async function readContained(
   const pulls = parseOpenPulls(listed.stdout.toString("utf8"));
   if (pulls === null) return { why: `gh's listing for ${slug} does not parse` };
   // A train of one can sit at the constituent's own head; it is judged only when nothing else is there.
+  // With no judged pull request to tell apart, no train is left out.
   const here = pulls.filter((p) => p.head === at.head);
   const authored = here.filter((p) => !p.train);
   const atHead = authored.length > 0 ? authored : here;
@@ -129,5 +130,5 @@ export async function readContained(
   const gap = own === undefined ? null : await baseGap(g, top, at.tip, at.head, own.number, own.base);
   if (gap !== null) return { why: gap };
   const inRange = new Set(range.stdout.toString("utf8").split("\n").filter((l) => l !== ""));
-  return { pulls: pulls.filter((p) => p !== own && !p.train && (p.head === at.head || inRange.has(p.head) || [...p.commits].some((c) => inRange.has(c)))).sort((a, b) => a.number - b.number) };
+  return { pulls: pulls.filter((p) => p !== own && !(p.train && own !== undefined) && (p.head === at.head || inRange.has(p.head) || [...p.commits].some((c) => inRange.has(c)))).sort((a, b) => a.number - b.number) };
 }
