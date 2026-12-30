@@ -182,8 +182,8 @@ export declare function statusOf(c: Checking, latest: Latest | undefined, doctri
 /**
  * The blocking and major findings of `report`, on `latest`'s receipt, that count as open: `now`, by the
  * endorsements an ordinary judgement takes, and `then`, by those the issue held when the receipt was
- * recorded. A report such a judgement would refuse (its reviewer did not record it or is not independent,
- * or its skill is not registered) settles nothing: every refutation on it counts as open.
+ * recorded. On a report an ordinary judgement refuses for its recorder, independence, skill or repository, every
+ * refutation is open `now`.
  */
 export declare function openFindings(c: Checking, latest: Latest, report: GateReviewReport): Promise<{
     readonly now: readonly GateReviewFinding[];
