@@ -486,17 +486,17 @@ async function endorsementOf(c: Checking, latest: Latest, receipts: ReadonlyArra
 /**
  * The blocking and major findings of `report`, on `latest`'s receipt, that count as open: `now`, by the
  * endorsements an ordinary judgement takes, and `then`, by those the issue held when the receipt was
- * recorded. A report such a judgement would refuse (its reviewer did not record it or is not independent,
- * or its skill is not registered) settles nothing: every refutation on it counts as open.
+ * recorded. On a report an ordinary judgement refuses for its recorder, independence, skill or repository, every
+ * refutation is open `now`.
  */
 export async function openFindings(c: Checking, latest: Latest, report: GateReviewReport): Promise<{ readonly now: readonly GateReviewFinding[]; readonly then: readonly GateReviewFinding[] }> {
   const allowed = await allowedSkillsOf(c);
+  const repo = c.input.head?.repo;
   const admissible =
-    reviewReceiptBindingFailure(report, latest.receipt) === null && independenceFailure(report) === null && (allowed === undefined || allowed.includes(report.reviewer.skill.name));
-  if (!admissible) {
-    const all = report.findings.filter((f) => f.status !== "fixed" && (GATE_BLOCKING_SEVERITIES as readonly string[]).includes(f.severity));
-    return { now: all, then: all };
-  }
+    reviewReceiptBindingFailure(report, latest.receipt) === null &&
+    independenceFailure(report) === null &&
+    (allowed === undefined || allowed.includes(report.reviewer.skill.name)) &&
+    (repo === undefined || report.target.repo.toLowerCase() === repo.toLowerCase());
   const openBy = ({ known, ...rules }: Endorsement) => report.findings.filter((f) => countsOpen(f, report, known, rules));
   const recorded = parseTimestampNs(latest.at);
   // A receipt whose time does not parse is kept: an endorsement more can only leave a block unexplained.
@@ -504,7 +504,8 @@ export async function openFindings(c: Checking, latest: Latest, report: GateRevi
     const at = parseTimestampNs(c.input.receiptAt?.get(r) ?? "");
     return at === null || recorded === null || at <= recorded;
   });
-  return { now: openBy(await endorsementOf(c, latest)), then: openBy(await endorsementOf(c, latest, earlier)) };
+  const unsettled = report.findings.filter((f) => f.status !== "fixed" && (GATE_BLOCKING_SEVERITIES as readonly string[]).includes(f.severity));
+  return { now: admissible ? openBy(await endorsementOf(c, latest)) : unsettled, then: openBy(await endorsementOf(c, latest, earlier)) };
 }
 
 /** What judging a receipt's review reports found: why they do not pass, or the staleness a human accepted. */

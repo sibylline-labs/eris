@@ -1801,6 +1801,11 @@ ${extra}    one_way_unlock:
     const forged = await r.judge([human, r.round(r.c1, [{ ...e, report, sha256: reviewReportDigest(report, "") }, r.on(r.c1, "billing")]), r.second]);
     expect(forged.rc).toBe(3);
     expect(forged.stderr).toContain("has an open finding on src/billing/pay.ts");
+    // Nor does a settled finding on such a report explain a block.
+    const other = refuted("src/auth/login.ts");
+    const unlisted = { ...other.report, reviewer: { ...other.report.reviewer, skill: { ...other.report.reviewer.skill, name: "unlisted-review" } } };
+    const odd = await r.judge([human, r.round(r.c1, [{ ...other, report: unlisted, sha256: reviewReportDigest(unlisted, "") }, r.on(r.c1, "billing")], "BLOCKING"), r.second]);
+    expect(odd.stderr).toContain("is BLOCKING with no finding elsewhere to explain it");
     // A file moved into the surface after the block was recorded no longer places its finding elsewhere.
     const moved = rounds((d) => (fixAuth(d), renameSync(join(d, "src/other.ts"), join(d, "src/auth/other.ts"))));
     const was = await moved.judge([moved.round(moved.c1, [withFinding(moved.on(moved.c1, "auth"), "src/other.ts"), moved.on(moved.c1, "billing")], "BLOCKING"), moved.second]);
