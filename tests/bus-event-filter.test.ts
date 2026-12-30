@@ -9,7 +9,7 @@ import { describe, expect, it } from "bun:test";
 import * as Result from "effect/Result";
 import { decodeBusEnvelope } from "eris/bus-contract";
 import type { BusEnvelope, BusFacts } from "eris/bus-contract";
-import { PRESETS, PRIOR_PRESETS, accepts, formatTerm, holdsPreset, parseTerm } from "../plugins/bus/subscription-filter";
+import { PRESETS, PRIOR_PRESETS, accepts, formatTerm, holdsPreset, parseTerm, passes, presetIncludesOf } from "../plugins/bus/subscription-filter";
 import { termsOf } from "../plugins/bus/verb-subscribe";
 
 const term = (raw: string) => {
@@ -115,13 +115,25 @@ describe("--preset tpm and tpm-intake", () => {
     expect(accepts(intake, prComment({ actor_kind: "human" }, "3266miles"))).toBe(true);
   });
 
-  // admits: a session stored under an earlier `--preset tpm` expansion is no longer recognised, so the hub filter and a re-subscribe disagree with what it holds.
-  it("holdsPreset reads the current and every earlier tpm expansion, and each preset only whole", () => {
+  // admits: a session stored under an earlier `--preset tpm` or `tpm-intake` expansion is no longer recognised, so the hub filter and a re-subscribe disagree with what it holds.
+  it("holdsPreset reads the current and every earlier tpm and tpm-intake expansion, and each preset only whole", () => {
     expect(holdsPreset("tpm", new Set(PRESETS.tpm))).toBe(true);
     for (const prior of PRIOR_PRESETS.tpm) expect(holdsPreset("tpm", new Set(prior))).toBe(true);
     expect(holdsPreset("tpm-intake", new Set(PRESETS["tpm-intake"]))).toBe(true);
+    for (const prior of PRIOR_PRESETS["tpm-intake"]) expect(holdsPreset("tpm-intake", new Set(prior))).toBe(true);
     expect(holdsPreset("tpm-intake", new Set(PRESETS.tpm))).toBe(false);
     expect(holdsPreset("tpm", new Set(PRESETS.tpm.slice(1)))).toBe(false);
+  });
+
+  // admits: algorithmic: preset include subjects (`host:notice:*`) must match a `host.notice` event for both `tpm` and `tpm-intake` without an explicit subject argument, and `!host:notice:*` or `--exclude-type host.notice` must mute it.
+  it("tpm and tpm-intake include host:notice:* by default and honour !host:notice:* and --exclude-type host.notice", () => {
+    const notice = envelope("host.notice", "emitted", { source: "ares", tag: "gcloud-auth" }, "host:notice:change/mini", "operator");
+    expect(presetIncludesOf("tpm").map((p) => (p.kind === "prefix" ? `${p.prefix}*` : ""))).toEqual(["host:notice:*"]);
+    expect(presetIncludesOf("tpm-intake").map((p) => (p.kind === "prefix" ? `${p.prefix}*` : ""))).toEqual(["host:notice:*"]);
+    expect(passes(tpm, notice)).toBe(true);
+    expect(passes(intake, notice)).toBe(true);
+    expect(passes([...tpm, term("!host:notice:*")], notice)).toBe(false);
+    expect(passes([...tpm, term("exclude:type=host.notice")], notice)).toBe(false);
   });
 
   // admits: the flag expansion differs from the stored form, so `--preset tpm-intake` is refused or binds terms the daemon cannot read.

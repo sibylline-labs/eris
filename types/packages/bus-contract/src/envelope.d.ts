@@ -84,6 +84,7 @@ export declare const BUS_ACTIONS: {
     readonly "ci.run": readonly ["queued", "running", "passed", "failed", "cancelled"];
     readonly "mandate.request": readonly ["signed"];
     readonly "mandate.node": readonly ["revoked"];
+    readonly "host.notice": readonly ["emitted", "cleared"];
 };
 /** The subject forms (`ParsedSubject["kind"]`) an event of each type can carry. A
  * `linear.comment`, `linear.agent_session` or `ask` is emitted without a project; the bus log stamps its project on append
@@ -110,6 +111,7 @@ export declare const BUS_SUBJECTS: {
     readonly "ci.run": readonly ["ci:run", "gh:repo", "gh:pr", "gh:check", "linear:issue"];
     readonly "mandate.request": readonly ["mandate:request", "mandate:node"];
     readonly "mandate.node": readonly ["mandate:node"];
+    readonly "host.notice": readonly ["host:notice", "host:machine"];
 };
 export type BusType = keyof typeof BUS_ACTIONS;
 export type BusAction = (typeof BUS_ACTIONS)[BusType][number];
@@ -167,6 +169,9 @@ export declare const SUBJECT_MAX = 255;
 export declare const SUBJECTS_MAX = 16;
 /** A GitHub `owner/name` in lowercase: the repo grammar of the `gh:` subjects, shared with `ask@1` `binds.repo`. */
 export declare const GH_REPO_PATTERN = "[a-z0-9][a-z0-9-]{0,38}/[a-z0-9._-]{1,100}";
+/** A host notice topic slug (e.g. `change`, `horsemen`) and host slug (e.g. `mini`, `org`). */
+export declare const HOST_TOPIC_PATTERN = "[a-z0-9][a-z0-9._-]{0,31}";
+export declare const HOST_NAME_PATTERN = "[a-z0-9][a-z0-9._-]{0,63}";
 /** An Executor app slug: no dot, so `<app>.<event>` splits at its first one. */
 export declare const EXECUTOR_APP_PATTERN = "[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?";
 /** A declared Executor event name: dotted lower-case words, at most 64 characters. */
@@ -228,8 +233,15 @@ export type ParsedSubject = {
 } | {
     readonly kind: "mandate:node";
     readonly id: string;
+} | {
+    readonly kind: "host:notice";
+    readonly topic: string;
+    readonly host: string;
+} | {
+    readonly kind: "host:machine";
+    readonly host: string;
 };
-/** Read a subject into its parts, or `null` when it is not exactly one of the eighteen forms. Total over
+/** Read a subject into its parts, or `null` when it is not exactly one of the twenty forms. Total over
  * `unknown`. */
 export declare function parseSubject(raw: unknown): ParsedSubject | null;
 /** The subject string for its parts; `parseSubject(formatSubject(p))` equals `p` for every part
@@ -303,11 +315,13 @@ export declare const BusFacts: Schema.Struct<{
     readonly container_id: Schema.optionalKey<Schema.String>;
     readonly actor_type: Schema.optionalKey<Schema.Literals<readonly ["user", "oauth_client", "integration", "external_user", "unknown"]>>;
     readonly actor_kind: Schema.optionalKey<Schema.Literals<readonly ["human", "bot"]>>;
+    readonly source: Schema.optionalKey<Schema.String>;
+    readonly tag: Schema.optionalKey<Schema.String>;
 }>;
 export type BusFacts = typeof BusFacts.Type;
 export declare const BusEnvelope: Schema.Struct<{
     readonly envelope: Schema.Literal<"bus-envelope@1">;
-    readonly type: Schema.Literals<readonly ("ask" | "linear.issue" | "logfire.alert" | "gh.issue_comment" | "gh.pull_request" | "linear.comment" | "linear.document" | "gh.pull_request_review" | "gh.pull_request_review_comment" | "gh.check_suite" | "gh.workflow_run" | "gh.push" | "executor.event" | "yak.checkpoint" | "demeter.run" | "demeter.template" | "linear.agent_session" | "gates.policy" | "ci.run" | "mandate.request" | "mandate.node")[]>;
+    readonly type: Schema.Literals<readonly ("ask" | "linear.issue" | "logfire.alert" | "gh.issue_comment" | "gh.pull_request" | "linear.comment" | "linear.document" | "gh.pull_request_review" | "gh.pull_request_review_comment" | "gh.check_suite" | "gh.workflow_run" | "gh.push" | "executor.event" | "yak.checkpoint" | "demeter.run" | "demeter.template" | "linear.agent_session" | "gates.policy" | "ci.run" | "mandate.request" | "mandate.node" | "host.notice")[]>;
     readonly action: Schema.Literals<readonly ("update" | "fixed" | "edited" | "released" | "revoked" | "answered" | "withdrawn" | "deleted" | "cleared" | "running" | "in_progress" | "queued" | "completed" | "stopped" | "waiting_human" | "budget_exceeded" | "cancelled" | "succeeded" | "failed" | "create" | "fired" | "passed" | "closed" | "opened" | "updated" | "remove" | "assigned" | "auto_merge_disabled" | "auto_merge_enabled" | "converted_to_draft" | "demilestoned" | "dequeued" | "enqueued" | "labeled" | "locked" | "milestoned" | "ready_for_review" | "reopened" | "review_request_removed" | "review_requested" | "stacked" | "synchronize" | "unassigned" | "unlabeled" | "unlocked" | "dismissed" | "submitted" | "created" | "pinned" | "unpinned" | "requested" | "rerequested" | "pushed" | "errored" | "emitted" | "triaged" | "fix-started" | "pr-open" | "merged" | "wont-fix" | "exported" | "warmed" | "prompted" | "signed")[]>;
     readonly subjects: Schema.$Array<Schema.brand<Schema.String, "BusSubject">>;
     readonly actor: Schema.String;
@@ -357,6 +371,8 @@ export declare const BusEnvelope: Schema.Struct<{
         readonly container_id: Schema.optionalKey<Schema.String>;
         readonly actor_type: Schema.optionalKey<Schema.Literals<readonly ["user", "oauth_client", "integration", "external_user", "unknown"]>>;
         readonly actor_kind: Schema.optionalKey<Schema.Literals<readonly ["human", "bot"]>>;
+        readonly source: Schema.optionalKey<Schema.String>;
+        readonly tag: Schema.optionalKey<Schema.String>;
     }>;
 }>;
 export type BusEnvelope = typeof BusEnvelope.Type;

@@ -272,23 +272,25 @@ nothing. Each term is stored in its canonical form (predicates in field order, v
 vocabulary order, `none` last), which `status` lists beside the subjects and `unwatch <term>` removes.
 
 Two presets are vendored with the grammar, so the daemon and the hub apply the same terms.
-`--preset tpm` (for a session that manages other sessions' work) wakes on new issues, project
-moves, urgent and high-priority issues, moves to Todo or Done, hand-backs, failing or blocking
-verdicts, reviews, ready and merged PRs, people's comments, merge-train holds, asks, failed CI
-runs and alerts. It never wakes on machine comments (passing gate receipts, doctrine broadcasts,
-claim notices, close ledgers, deploy waits, Socrates, ask mirrors, evidence), `gh.check_suite`
-or `gh.workflow_run`, `ci.run` progress, agent-session chatter, PR churn (labels, edits,
-assignments, pushes) and draft PR opens, bot PR comments, Linear field churn, or moves
-within backlog, started and canceled. A `ci.run` that passed or was cancelled wakes only a
-session holding a `gh:pr:` or `ci:run:` subject. `--preset tpm-intake` is `tpm` narrowed for a
-project intake queue: an issue update wakes only on a project move, an urgent or high priority,
-or a move into triage, Todo or Done; a Linear comment only when it is a hand-back, a review, a
-person's, or a failing or blocking verdict; a PR comment only from a person, the merge train or
-a review request. `eris bus subscribe --help` prints the same description, and the terms are in
-`packages/bus-contract/src/event-filter.ts`. A session subscribed under an earlier `tpm`
-expansion keeps that expansion's terms until it subscribes again, and still counts as holding
-`tpm`. `comment_kind`, `gate_verdict` and `actor_kind` are set by the gateway; a person's
-comment carries neither of the first two.
+Presets can carry both filter exclusions and default-included subject patterns.
+`--preset tpm` (for a session that manages other sessions' work) includes `host:notice:*` by
+default (mute with `'!host:notice:*'` or `--exclude-type host.notice`) and wakes on new issues,
+project moves, urgent and high-priority issues, moves to Todo or Done, hand-backs, failing or
+blocking verdicts, reviews, ready and merged PRs, people's comments, merge-train holds, asks,
+failed CI runs, alerts and host notices. It never wakes on machine comments (passing gate receipts,
+doctrine broadcasts, claim notices, close ledgers, deploy waits, Socrates, ask mirrors, evidence),
+`gh.check_suite` or `gh.workflow_run`, `ci.run` progress, agent-session chatter, PR churn (labels,
+edits, assignments, pushes) and draft PR opens, bot PR comments, Linear field churn, or moves
+within backlog, started and canceled. A `ci.run` that passed or was cancelled wakes only a session
+holding a `gh:pr:` or `ci:run:` subject. `--preset tpm-intake` is `tpm` narrowed for a project
+intake queue (also including `host:notice:*` by default): an issue update wakes only on a project
+move, an urgent or high priority, or a move into triage, Todo or Done; a Linear comment only when
+it is a hand-back, a review, a person's, or a failing or blocking verdict; a PR comment only from a
+person, the merge train or a review request. `eris bus subscribe --help` prints the same
+description, and the terms are in `packages/bus-contract/src/event-filter.ts`. A session subscribed
+under an earlier `tpm` or `tpm-intake` expansion keeps that expansion's terms until it subscribes
+again, and still counts as holding the preset. `comment_kind`, `gate_verdict` and `actor_kind` are
+set by the gateway; a person's comment carries neither of the first two.
 
 An event a filter drops is marked handled for that session alone, as it arrives
 (or, for the stored backlog, when the filter is added or the session re-attaches),
@@ -697,6 +699,33 @@ never woken.
   which a reader honours; the hub keeps the frame for its own 24 hours.
 - **`--active-within`**, **`--id`**, **stdout** and **exit codes**: as `send`. A second announcement for the same problem
   is a second `duck` call; a reader takes the newest.
+
+### notice
+
+```bash
+eris bus notice <topic>/<host> [--action emitted|cleared] [--tag <slug>] [--source <slug>] [--id <delivery-id>] [--output json]
+```
+
+Emits one content-free `host.notice` `bus-envelope@1` event onto your org's event bus through the
+gateway (`POST /v1/bus/host-notices`, with the `eris login` bearer). It needs no running daemon,
+session or `bus.sock`.
+
+- **`<topic>/<host>`** (required): lowercase topic slug and host slug (e.g. `change/mini`,
+  `horsemen/org`). Publishes both `host:notice:<topic>/<host>` and `host:machine:<host>`, so
+  fleet-wide (`host:notice:*`, default-included by `--preset tpm` and `--preset tpm-intake`),
+  topic-wide (`host:notice:change/*`), exact (`host:notice:change/<host>`), and host-wide
+  (`host:machine:<host>`) subscriptions all match.
+- **`--action`**: `emitted` (default) or `cleared`.
+- **`--tag <slug>`**: optional bounded signal slug (e.g. `gcloud-auth`, `horsemen-updated`).
+- **`--source <slug>`**: optional bounded emitter slug (e.g. `ares`, `horsemen`, `operator`).
+- **`--id <delivery-id>`**: caller dedupe id (default a new UUID); retries with the same id are
+  stored once.
+- **stdout**: `<delivery_id>` (the gateway's stored dedupe key), or with `--output json`
+  `{"delivery_id":"…","action":"…","subjects":[…],"facts":{…}}`.
+- **Exit codes**: `0` enqueued (`202`); `1` `bus-send-rate-limited` (`429`) or
+  `bus-hub-unreachable` (`5xx`, malformed answer, or timeout); `2` `bus-usage` (invalid target or
+  flags, or gateway `400`/`413`); `3` `eris-login-required` (no login or `401`) or
+  `bus-send-forbidden` (`402`/`403`).
 
 ### roster
 

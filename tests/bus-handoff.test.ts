@@ -283,21 +283,28 @@ describe("a session moving between machines", () => {
     ]);
   });
 
-  // admits: integration: a session holding `--preset tpm` or `tpm-intake` (as expanded when it subscribed, or as expanded now) is synced to the hub with that preset, so the next owner is woken by what the preset drops
+  // admits: integration: a session holding `--preset tpm` or `tpm-intake` (as expanded when it subscribed, or as expanded now) is synced to the hub with that preset (and any preset-included subject such as `host:notice:*`), so the next owner is woken by what the preset keeps and quiet on what it drops
   it.each([
-    ["tpm", "the current expansion", PRESETS.tpm],
-    ["tpm", "the first earlier expansion", PRIOR_PRESETS.tpm[0]!],
-    ["tpm", "the latest earlier expansion", PRIOR_PRESETS.tpm.at(-1)!],
-    ["tpm-intake", "the current expansion", PRESETS["tpm-intake"]],
-  ] as const)("syncs preset %s to the hub for %s, beside an --exclude it cannot apply", async (preset, _label, terms) => {
+    ["tpm", "the current expansion", PRESETS.tpm, ["host:notice:*", GLOB]],
+    ["tpm", "the first earlier expansion", PRIOR_PRESETS.tpm[0]!, [GLOB]],
+    ["tpm", "the latest earlier expansion", PRIOR_PRESETS.tpm.at(-1)!, [GLOB]],
+    ["tpm-intake", "the current expansion", PRESETS["tpm-intake"], ["host:notice:*", GLOB]],
+    ["tpm-intake", "the latest earlier expansion", PRIOR_PRESETS["tpm-intake"].at(-1)!, [GLOB]],
+  ] as const)("syncs preset %s to the hub for %s, beside an --exclude it cannot apply", async (preset, _label, terms, expectedPatterns) => {
     await startDaemon();
     await host();
     for (const term of terms) await subscribe(term);
     await subscribe("exclude:facts.changed=delegate");
     await subscribe(GLOB);
-    await hub.until(() => hub.eventSession(S)?.patterns.join() === GLOB, "the pattern");
+    await hub.until(() => hub.eventSession(S)?.patterns.join() === expectedPatterns.join(), "the patterns");
     const frames = hub.memberFrames.filter((f) => f.t === "event_subscribe").map(({ session: _s, ...f }) => f);
-    expect(frames.at(-1)).toEqual({ t: "event_subscribe", patterns: [GLOB], preset, exclude_types: ["gh.check_suite", "gh.workflow_run"], from_now: true });
+    expect(frames.at(-1)).toEqual({
+      t: "event_subscribe",
+      patterns: [GLOB],
+      preset,
+      exclude_types: ["gh.check_suite", "gh.workflow_run"],
+      from_now: true,
+    });
   });
 
   // admits: boundary-io: the argv-to-socket path a mover runs: the state on stdout, and a slug it can tell "not on the bus" by

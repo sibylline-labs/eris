@@ -1708,6 +1708,7 @@ function run(options: StartBusOptions, paths: BusPaths, lock: DirLockHandle): Bu
  *     - linear.agent_session
  *     - gates.policy
  *     - ci.run
+ *     - host.notice
  *   role: handle
  */
 export const startBus = fn("Bus.start")(function* (options: StartBusOptions) {

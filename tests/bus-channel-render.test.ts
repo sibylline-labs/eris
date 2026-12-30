@@ -34,6 +34,7 @@ const SUBJECT: Record<BusType, string> = {
   "ci.run": "ci:run:ci-run-7",
   "mandate.request": "mandate:request:01MB1BA6BBZ7ASV3WB7ZG48RCX",
   "mandate.node": "mandate:node:01MB1BA6BBZ7ASV3WB7ZG48RCX",
+  "host.notice": "host:notice:change/mini",
 };
 
 function envelope(type: BusType, facts: BusFacts = {}, subjects: string[] = [SUBJECT[type]]): BusEnvelope {
@@ -115,6 +116,19 @@ describe("renderChannelEvent", () => {
       "facts: review_request=comment",
     ]);
     expect(meta.subject).toBe(pr);
+  });
+
+  // admits: algorithmic: source and tag on a host.notice envelope are rendered onto the facts line in fixed order; only the rendered text proves woken sessions see both slugs.
+  it("renders source and tag facts on a host.notice envelope", () => {
+    const notice = "host:notice:change/mini";
+    const e = envelope("host.notice", { source: "ares", tag: "gcloud-auth" }, [notice, "host:machine:mini"]);
+    const { content, meta } = renderChannelEvent({ op: "event", id: 7, envelope: e });
+    expect(content.split("\n").slice(0, 3)).toEqual([
+      `host.notice emitted · ${notice}, host:machine:mini`,
+      "actor: trust=external actor=octocat · at 2026-11-05T09:30:00Z",
+      "facts: source=ares tag=gcloud-auth",
+    ]);
+    expect(meta.subject).toBe(notice);
   });
 });
 
