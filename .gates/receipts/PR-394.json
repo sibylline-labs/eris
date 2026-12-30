@@ -1,0 +1,94 @@
+[
+  {
+    "schema": "gate-receipt@v2",
+    "gate": "audit-surfaces",
+    "issue": "PR-394",
+    "verdict": "PASS",
+    "user_impact": "U1",
+    "actor": "audit-surfaces:pr-394",
+    "recorded_at": "2026-12-30T22:10:18.000Z",
+    "artifact": {
+      "_tag": "file",
+      "path": "audit-surfaces-PR-394.md",
+      "sha256": "ed573323372a21691f056778111e383026f26c14789fc1c8661773c9fe111c2c",
+      "copy": {
+        "encoding": "gzip+base64",
+        "content": "H4sIAAAAAAACE21UwW7bOBC9+ysGyKEJYLux5bhxcvIWTbfYblM4m/ZMkyOLG0oUSKpOgHz8vqEUJ170YFkih2/evHnDE1p3qaLYhVJpJtUZm8b0fTMpVovRbcNkG8Mt49EkUjt57i0OKCoDx4q0bxI/4oj/xYFSxbSvvGMytiwR4mtisyr1+UzNynOe0j9VYKbgu8bE6Wj0TBt5pWf6k5X8/eBgrE70PHqeTCaHHwJn2NWLJc/PeVuuzuf4vFl/+XqFja3z+sE2uzHea/WvD2NaUG0bHwSHJNR8mK22xYrn88UKn9/Xd3dXVFBjU8wxBRZ5Nbu4NEavFrPLQ8ysBxoDZQgenZzQDWRBwjia0M1rfjpd38/GtL4vzq5INeSdgSitipH2KlKQEvEFIanhPbb++Hr78a8v3z5j65flfS9t4/HZ+pCmSPPIZipJ5n1hOcMAjq5Q2fPI8LWNkQ30x7owbRXAZENto3ddYsJ5CWrZOcC+QS8GtV7QM2c2k9zUwJptmzJUw7Ji7I5jmuiK9cMx0OIYSPygVUulci7SVukHSh5KZo6y2XZChYzXKVi4rbTwToVEbfBbx3Wc0lprbhOCsIq4roYHh2wXr9mKQ7YQrASHZOHogbVPBN62xM4Y2klCHyI524A/+cY90fapP1+pZgcTc4D1dwA/rm/5mnH5pr5Dd7PjXzvfV9d6Z/UTnZYCc3adR8WptpXGOdU10BHisPP7A6AGBiuNwUyohE7Vb0U4E05/z/7fvBdTaJvkTzDBp/eDL3MAVK5Bw2C80RCJeLkBpJTW4c0Qu8joVOBBAVJlEj/kiS0k9614UMbibdrAZSdUh3ui6moppjFQnIU3arLOET8ijW1gz8MYXEvbI0OLaA2LDXsiL8i2b6UojbtjfT+XWVvI40IeH3Jr1/eXffu0YyS2yA29n3ra0zy961yHVO1kGvPO6KOva5uIS3VhVqpYLotLZIoJFog5NqvmvH/oYGjoPbCKNCiItZq2XoqWezIOQ0QqHd0+Y7jf6mqkHUqNaF/vSO0DBi3l9sb3nzab283dtIb5vjF0BN3+8g08yUZLFWB1pnydpz2BKppoMeY5r9yuP4NNCR0C4SN7v4PouPWlBvGrbGT0d3G4eXD4P7P0lJAZBgAA",
+        "bytes": 1561
+      }
+    },
+    "evidence": [
+      {
+        "kind": "text",
+        "content": "surface: auth; taxonomy: docs/dev/surfaces/auth.md (sha256 76956062d401348f3e1c522710c624d4dea01ce3f5fb0ef9953163dc00a99173)",
+        "sha256": "28d1ae22fdab07ebe1e2a0c63d581039be950849856c89d43170ba8f7d3837a0"
+      },
+      {
+        "kind": "text",
+        "content": "classes: AU1, AU2, AU3, AU4, AU5, AU6, AU7, AU8",
+        "sha256": "e47e7e9936f0d029e70056e25f7a37ef388f3af187131b9e00aa89164e3e3522"
+      },
+      {
+        "kind": "text",
+        "content": "head: e9158ddc9418b4df7fa0f78bee9a98625cbc09d1",
+        "sha256": "d8f2013bbe21916755623345c7a0b23f5363f6006fc4d9defc3d755b627fae9a"
+      },
+      {
+        "kind": "text",
+        "content": "after the reviewed head: efa5d9a366381245a722fe663608432b70cc69af restores the finding lookup reviewed at d719b39e22492878a1968dd5d97434dbdae08401 and edits docs; not re-read by the reviewer",
+        "sha256": "db5459989d0991dff6709c2e659fffe380f0eec82e6ac7f382647a7f568cd10f"
+      },
+      {
+        "kind": "text",
+        "content": "result: PASS (one independent auditor over the whole diff, 3 rounds; 0 blocking, 0 major; 1 minor fixed after the last round, 2 minor accepted as documented, 2 nits open)",
+        "sha256": "1f51e7f296799ee9e22b1285b4d59157b17a841c21efa3d24153b18695dd6605"
+      }
+    ]
+  },
+  {
+    "schema": "gate-receipt@v2",
+    "gate": "adversarial-review",
+    "issue": "PR-394",
+    "verdict": "PASS",
+    "user_impact": "U1",
+    "actor": "adversarial-review:pr-394",
+    "recorded_at": "2026-12-30T22:10:18.000Z",
+    "artifact": {
+      "_tag": "file",
+      "path": "adversarial-review-PR-394.md",
+      "sha256": "98d65f7766f02142cffa9eb51c6d28eb63ecfd23478e3f298bc9525ae6e16b2a",
+      "copy": {
+        "encoding": "gzip+base64",
+        "content": "H4sIAAAAAAACE4VUy27bMBC86ysWyKEXy41jJ42cU5ImbZAnnKI90+TKYi2RAknHCeCP75CSDBc99KAXtZzdnZnlEV2qN3ZeOC1qcvymeTuil0U+LWbZs2HSRnHLuJlAYhXvWx0qElQ69hVJawK/hxFZoFComLaVrZmULkuE2IZYFaU8nohJecxj+lE5ZnJ2Y5QfZ9mOFvGVdvSdRXz8ZKe0DLTLdnme7y8ETvBXzs745JiXZXF8gs/by7uHOX4sayvX2qxGeG/Eb+tGNKNGm/gyIaMTHMUd6sukWE4LPjmZFfh8uXx9ndP039gpfnIxOT1XShazyfk+dgjJjo7oFtwgq89yuuormIOYpfBMDbsVgw8RSDnb+kRN/PPJgxFABItQv3GlkEw+6LomKZzTrFKorVWvxhh53lnNaWnBe8LNI5An4Rj8Ny2eaowiHmPrsQLDW4hx9fB8fX/39K3H6YqRdgNkYwMtUV7KZlPCoZSt8OTXum2B2WVO0B1BZVeJstZ5qrVZY7819QctPxKIrIRZ8UX33ncjXNBADikpTKJLrF7AICv2wWM7tcJ7VnlykGPJug1+wGixAmMkJwkTaUFQa2stPy7Q6ev93cvLzddhW+dNx611gO5wkzMPelgz4tCkQFy58aKOjJWdlLGa+FHzQTukuOYAvn0YhPQsnMQQwLnSdl1Acgs9es3+k24gO0kSefQ9p4ZZ+U7BQTZRBrR8aKuI/qSD3+sRSxLqTQOxdRoDCcKso62zZpX3uUDo1tJKoANt0g5lZRzBpwNZBh3ToM+pskgPpXxwerkJ2ppPXaFJlDjveIZYbxVFgj/TGSBMzx7Ltd2EcRqWy9RGXK+FD90JkF3bpsEscClOVSGmZ2fTc0CDZ9xSbJKitna9aVNLvU5+cC3Wmm4wUsl7zePYHYz6CKeSllUmaxsH53Ey6rVzME7wiYrPN4vF8+J13MD3T6xTL92B5zhPJuwHKJZ8QeCfYIoALXXgLm+k85fTIbAhFPzXUIA5sQlV7CF6ec8y1nu/jrM/93kCUI0FAAA=",
+        "bytes": 1421
+      }
+    },
+    "evidence": [
+      {
+        "kind": "text",
+        "content": "surface: auth; taxonomy: docs/dev/surfaces/auth.md (sha256 76956062d401348f3e1c522710c624d4dea01ce3f5fb0ef9953163dc00a99173)",
+        "sha256": "28d1ae22fdab07ebe1e2a0c63d581039be950849856c89d43170ba8f7d3837a0"
+      },
+      {
+        "kind": "text",
+        "content": "classes: AU1, AU2, AU3, AU4, AU5, AU6, AU7, AU8",
+        "sha256": "e47e7e9936f0d029e70056e25f7a37ef388f3af187131b9e00aa89164e3e3522"
+      },
+      {
+        "kind": "text",
+        "content": "head: e9158ddc9418b4df7fa0f78bee9a98625cbc09d1",
+        "sha256": "d8f2013bbe21916755623345c7a0b23f5363f6006fc4d9defc3d755b627fae9a"
+      },
+      {
+        "kind": "text",
+        "content": "after the reviewed head: efa5d9a366381245a722fe663608432b70cc69af restores the finding lookup reviewed at d719b39e22492878a1968dd5d97434dbdae08401 and edits docs; not re-read by the reviewer",
+        "sha256": "db5459989d0991dff6709c2e659fffe380f0eec82e6ac7f382647a7f568cd10f"
+      },
+      {
+        "kind": "text",
+        "content": "result: PASS (one independent reviewer over the whole diff, 3 rounds; 0 blocking, 0 major, 0 minor; 1 nit fixed after the last round)",
+        "sha256": "544fd27dbb5d84849a7205ff2ddd573cec07f34697f10c3372249b65bc6df617"
+      }
+    ]
+  }
+]
