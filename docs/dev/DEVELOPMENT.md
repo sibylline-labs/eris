@@ -88,6 +88,8 @@ capped by `ERIS_BATCH_CONCURRENCY` (`src/runtime/batch.ts`).
 **HTTP goes through `HeraHttp`, and shapes are Effect Schemas.** One deadline covers the
 whole exchange, a reply has a byte cap, and a request with the login bearer follows no
 redirect. A handler that maps refusals itself calls `httpAnswer` (`src/cli/gateway.ts`).
+`eris update` needs a deadline that restarts on each chunk and a body handed on as it
+arrives, so it keeps both in the `fetch` it gives `HeraHttp` (`update/github.ts`).
 `no-raw-fetch-outside-hera` and `no-zod-imports` hold both. Hera and Effect load inside
 handlers only: `tests/startup-budget.test.ts` traces the modules `eris --version` and
 `eris completion` load and fails when Hera or Effect is among them (a CPU limit measured the

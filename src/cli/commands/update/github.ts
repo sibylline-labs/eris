@@ -256,28 +256,20 @@ export class GitHub {
         return (reply = new Response(null, { status: res.status, statusText: res.statusText, headers: kept }));
       }
       let total = 0;
-      const reader = res.body.getReader();
-      const drained = new ReadableStream<Uint8Array>({
-        async pull(controller) {
+      const toCaller = new TransformStream<Uint8Array, Uint8Array>({
+        transform(chunk, controller) {
+          deadline.touch();
+          total += chunk.length;
           try {
-            const { done, value } = await reader.read();
-            if (done) return controller.close();
-            deadline.touch();
-            total += value.length;
-            if (total > limit) {
-              await reader.cancel();
-              throw tooLarge();
-            }
-            onChunk(value);
-            controller.enqueue(new Uint8Array(0));
+            if (total <= limit) return onChunk(chunk);
+            thrown = { cause: tooLarge() };
           } catch (e) {
             thrown = { cause: e };
-            controller.error(e);
           }
+          controller.error(thrown.cause);
         },
-        cancel: (reason) => reader.cancel(reason),
       });
-      return (reply = new Response(drained, { status: res.status, statusText: res.statusText, headers: res.headers }));
+      return (reply = new Response(res.body.pipeThrough(toCaller), { status: res.status, statusText: res.statusText, headers: res.headers }));
     }) as typeof globalThis.fetch;
 
     const sent = await Effect.runPromise(
@@ -286,12 +278,13 @@ export class GitHub {
       ),
     );
     if (thrown?.cause instanceof Refusal) throw thrown.cause;
-    if (thrown !== undefined || reply === undefined) {
-      const cause = thrown?.cause ?? (sent._tag === "Failure" ? sent.failure : undefined);
-      if (reply === undefined) throw this.unreachable(deadline.fired ? `${at.host} did not respond within ${seconds(deadline.ms)}s` : `could not reach ${at.host}: ${reasonOf(cause)}`);
-      throw this.unreachable(deadline.fired ? `${this.host} stopped sending data for ${seconds(deadline.ms)}s` : `the download from ${this.host} failed: ${reasonOf(cause)}`);
+    const failed = sent._tag === "Failure" && !RateLimitedError.is(sent.failure) ? sent.failure : undefined;
+    if (reply === undefined) throw this.unreachable(deadline.fired ? `${at.host} did not respond within ${seconds(deadline.ms)}s` : `could not reach ${at.host}: ${reasonOf(thrown?.cause ?? failed)}`);
+    if (failed?.reason === "PayloadTooLarge") throw tooLarge();
+    // A non-success status is the caller's to read; anything else broke the body off.
+    if (thrown !== undefined || (failed !== undefined && failed.reason !== "HttpStatusError")) {
+      throw this.unreachable(deadline.fired ? `${this.host} stopped sending data for ${seconds(deadline.ms)}s` : `the download from ${this.host} failed: ${reasonOf(thrown?.cause ?? failed?.cause)}`);
     }
-    if (sent._tag === "Failure" && !RateLimitedError.is(sent.failure) && sent.failure.reason === "PayloadTooLarge") throw tooLarge();
     return reply;
   }
 
