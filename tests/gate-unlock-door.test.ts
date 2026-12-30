@@ -1751,6 +1751,11 @@ ${extra}    one_way_unlock:
       expect([out.rc, out.stdout.includes("@carried")]).toEqual([3, false]);
       expect(out.stderr).toContain(why);
     }
+    const skipped = await r.judge([passed, r.round(r.c1, [withFinding(r.on(r.c1, "billing"), "src/billing/pay.ts")], "SKIPPED"), r.second]);
+    expect([skipped.rc, skipped.stdout.includes("@carried")]).toEqual([3, false]);
+    // A finding on a file the change deletes still names a file, so its block is placed.
+    const gone = rounds(fixAuth, registry(), (d) => rmSync(join(d, "src/other.ts")));
+    expect((await gone.judge([gone.round(gone.c1, [withFinding(gone.on(gone.c1, "auth"), "src/other.ts"), gone.on(gone.c1, "billing")], "BLOCKING"), gone.second])).rc).toBe(0);
     // A block another surface's finding explains is passed over.
     expect((await r.judge([passed, at("./src/auth/login.ts"), r.second])).rc).toBe(0);
   });
@@ -1758,7 +1763,7 @@ ${extra}    one_way_unlock:
   // admits: integration: the pull request's diff moves with its merge-base, which only git history shows.
   it("does not carry a surface the base changed, even when the merge drops that change", async () => {
     /** When only the files since the review are compared, a merge that discards the base's edit deletes it from the base with no review: observed on the exit, with an unrelated base change as the control. */
-    const moved = (file: string, how: string[]) =>
+    const moved = (file: string, how: string[], reg = registry()) =>
       rounds((d) => {
         fixAuth(d);
         git(d, "commit", "-qam", "fix");
@@ -1770,16 +1775,19 @@ ${extra}    one_way_unlock:
         git(d, "checkout", "-q", "feat");
         git(d, "merge", "-q", "--no-edit", ...how, "main");
         write(d, "src/auth/login.ts", "export const a = 4;\n");
-      });
-    const judged = async (r: ReturnType<typeof rounds>) => {
+      }, reg);
+    const judged = async (r: ReturnType<typeof rounds>, impact?: Parameters<typeof r.judge>[1]) => {
       const fork = git(r.d, "merge-base", "main", r.head);
       const auth = reviewed({ actor: "op@example.com" }, { dir: r.d, base: fork, head: r.head, surface: "auth" }).evidence[0]!;
-      return r.judge([r.first, r.round(r.head, [auth])]);
+      return r.judge([r.first, r.round(r.head, [auth])], impact);
     };
     const dropped = await judged(moved("src/billing/guard.ts", ["-s", "ours"]));
     expect(dropped.rc).toBe(3);
     expect(dropped.stderr).toContain("changed on the base and merged in since it was reviewed");
     expect((await judged(moved("docs/a.md", []))).rc).toBe(0);
+    // What the base changed behind a linked door is not readable, so the surface is reviewed again.
+    const linked = await judged(moved("docs/a.md", [], registry(`    entrypoints: [${BILLING_DOOR}]\n`)), async () => ({ ingress: [], refusals: [], doors: [{ id: BILLING_DOOR }] }));
+    expect(linked.stderr).toContain("left the base elsewhere when it was reviewed");
   });
 
   // admits: integration: the qualifier a surface owes must bind the report that answers for it.

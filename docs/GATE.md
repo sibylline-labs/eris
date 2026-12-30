@@ -546,9 +546,9 @@ A re-review need not report on every surface again. When the latest receipt for 
 bound to the head and carries a report for some surface but none for `S`, `S` may rest on an earlier review.
 The newest earlier receipt with a report for `S` decides. A newer one without is passed over only when it is
 known to say nothing against `S`: its evidence verifies, each open `blocking`/`major` finding it holds names a
-file of the commit it reviewed that `S` does not match, and a `BLOCKING` one holds at least one such finding.
-A `BLOCKING` receipt with no report, or a finding whose `file` names no file at that commit (an absolute path,
-a directory), refuses, so an older pass is never read past a newer block that could be about `S`.
+file of the change it reviewed (at its commit, or where that left the base) that `S` does not match, and a `BLOCKING` one holds at least one such finding.
+A `BLOCKING` receipt with no report, or a finding whose `file` names no such file (an absolute path, a
+directory), refuses, so an older pass is never read past a newer block that could be about `S`.
 
 The deciding receipt stands when all of these hold, where `C` is the commit it was recorded on:
 
@@ -560,8 +560,9 @@ The deciding receipt stands when all of these hold, where `C` is the commit it w
   vocabulary, nor the registry;
 - neither does the diff between the two commits where `C` and the head left the base. A base change to `S` that
   a merge brings in, or drops, needs a new review of `S`;
-- no external door `S` links in either registry (`entrypoints:`) is reached, added, removed or altered over
-  either of those ranges. A door that cannot be compared does not stand.
+- no external door `S` links in either registry (`entrypoints:`) is reached, added, removed or altered
+  between `C` and the head, and a surface that links one needs a new review once a merge moves where the change
+  left the base. A door that cannot be compared does not stand.
 
 Each surface that rests on an earlier review prints
 `@carried\t<gate>\t<surface>\t<comment-id>\t<commit>` after the gate's row, and an announcement lists that
