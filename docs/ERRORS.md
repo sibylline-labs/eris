@@ -2987,7 +2987,8 @@ Fix: Run the same command again. It reads the record as it is now and prints the
 `eris loop launch adversarial-review` found that the issue already holds `max_rounds` or more `BLOCKING`
 `adversarial-review` receipts since a human last cleared it. Nothing was claimed or spawned, and `--force`
 and `--unclaimed` do not change the answer. The cap is the active posture's `policy.remediate.max_rounds`,
-or 2 when the posture has no `remediate` block or the doctrine does not read. Exit status 3. Fix: a human
+or 2 when the posture has no `remediate` block or the pulled doctrine file has problems; a hosted policy that
+cannot be read refuses the launch. Exit status 3. Fix: a human
 reads the findings on the receipts it names and redesigns or splits the change. To allow more rounds, the
 human clears the count with a `remediate` `PASS` (`eris gate record remediate --issue <KEY> --verdict PASS
 --artifact <note> --mandate <handle>`) or a `door-signoff` `PASS`; before an org's prose cutover, without

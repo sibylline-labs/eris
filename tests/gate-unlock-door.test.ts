@@ -10,7 +10,7 @@
  */
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it, setDefaultTimeout } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { gzipSync } from "node:zlib";
 import { type GateReviewReportEvidence, gatesEndpoint, readDoctrine, reviewReportDigest, RUNGS, sha256Hex, validateSurfacesYaml } from "eris/gates-contract";
@@ -1753,9 +1753,10 @@ ${extra}    one_way_unlock:
     }
     const skipped = await r.judge([passed, r.round(r.c1, [withFinding(r.on(r.c1, "billing"), "src/billing/pay.ts")], "SKIPPED"), r.second]);
     expect([skipped.rc, skipped.stdout.includes("@carried")]).toEqual([3, false]);
-    // A finding on a file the change deletes still names a file, so its block is placed.
-    const gone = rounds(fixAuth, registry(), (d) => rmSync(join(d, "src/other.ts")));
-    expect((await gone.judge([gone.round(gone.c1, [withFinding(gone.on(gone.c1, "auth"), "src/other.ts"), gone.on(gone.c1, "billing")], "BLOCKING"), gone.second])).rc).toBe(0);
+    // The old path of a file the change moved into the surface places nothing.
+    const moved = rounds(fixAuth, registry(), (d) => (mkdirSync(join(d, "src/billing"), { recursive: true }), renameSync(join(d, "src/other.ts"), join(d, "src/billing/other.ts"))));
+    const old = await moved.judge([moved.round(moved.c1, [withFinding(moved.on(moved.c1, "auth"), "src/other.ts"), moved.on(moved.c1, "billing")], "BLOCKING"), moved.second]);
+    expect(old.stderr).toContain("names no file at");
     // A block another surface's finding explains is passed over.
     expect((await r.judge([passed, at("./src/auth/login.ts"), r.second])).rc).toBe(0);
   });

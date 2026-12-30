@@ -681,7 +681,7 @@ const surfacePaths = (sides: ReadonlyArray<SurfacesFile | null>, surface: string
  * The earlier review of `surface` that a scoped re-review leaves standing. `history` is the gate's earlier
  * receipts, newest first. The newest one with a report on the surface decides, and a receipt newer than it is
  * passed over only when it is known to say nothing against the surface: its evidence verifies, each open
- * blocking or major finding it holds names a file of the change it reviewed that the surface does not match,
+ * blocking or major finding it holds names a file of the commit it reviewed that the surface does not match,
  * and a `BLOCKING` one holds such a finding. Anything else refuses, so an older pass is never read past a
  * newer block that could be about the surface.
  *
@@ -723,7 +723,6 @@ async function carriedReview(
     const a = r.artifact;
     if (a._tag !== "git" || a.commit === undefined) return { why: `${at} names no commit` };
     const commit = a.commit.toLowerCase();
-    const forkThen = await mergeBase(g, top, on.tip, commit);
     const checking = on.judging(commit);
     const bad = await badDigest(checking, r.evidence);
     if (bad !== null) return { why: `${at}: ${bad}` };
@@ -731,9 +730,9 @@ async function carriedReview(
     for (const f of elsewhere) {
       const file = posix.normalize(f.file);
       if (surfacePaths(sides, name, [file]).length > 0) return { why: `${at} has an open finding on ${file}` };
-      // At the commit, or where it left the base: a finding may be on a file the change deletes.
-      const kinds = await Promise.all([commit, forkThen].map((rev) => (rev === null ? null : run(g, top, ["cat-file", "-t", `${rev}:${file}`]))));
-      if (!kinds.some((k) => k !== null && ok(k) && k.stdout.toString("utf8").trim() === "blob")) return { why: `${at} has an open finding on ${JSON.stringify(f.file)}, which names no file at ${commit.slice(0, 12)}, so it may be about ${name}` };
+      // Only at the commit: a path the change deleted or moved may name what is now a file of this surface.
+      const kind = await run(g, top, ["cat-file", "-t", `${commit}:${file}`]);
+      if (!ok(kind) || kind.stdout.toString("utf8").trim() !== "blob") return { why: `${at} has an open finding on ${JSON.stringify(f.file)}, which names no file at ${commit.slice(0, 12)}, so it may be about ${name}` };
     }
     if (own.length > 0) {
       const judged = await judgeReports(checking, from, own);
@@ -746,7 +745,7 @@ async function carriedReview(
     if (reportsFor(r, surface).length !== own.length) return { why: `${at} used another vocabulary for ${name}` };
     if (!(await on.verifies(a))) return { why: `${at}: its artifact does not verify` };
     if (!(await isAncestor(g, top, commit, head))) return { why: `${at} is at ${commit.slice(0, 12)}, which is not in the head's history` };
-    const forkNow = await mergeBase(g, top, on.tip, head);
+    const [forkThen, forkNow] = await Promise.all([mergeBase(g, top, on.tip, commit), mergeBase(g, top, on.tip, head)]);
     if (forkThen === null || forkNow === null) return { why: `git could not find where ${commit.slice(0, 12)} left the base` };
     const governing = [posix.normalize(on.registry), posix.normalize(surface.class_taxonomy)];
     for (const [a1, b1, what] of [
