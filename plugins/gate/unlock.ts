@@ -84,7 +84,6 @@ import {
   type GateReviewReportEvidence,
   type GatesEndpoint,
   GUARDED_CLASSES,
-  countsOpen,
   decodeListedReceipt,
   doorSignoffScope,
   invalidDoctrine,
@@ -106,7 +105,7 @@ import {
   unlockReviewGates,
 } from "eris/gates-contract";
 import { targetChanges } from "./burden";
-import { badDigest, type CheckInput, type Checking, endorsementOf, humanGrantGap, type Judged, judgeReports, type Latest, listingReceiptsWithAt, readListing, recordedBytes, statusOf } from "./check";
+import { badDigest, type CheckInput, type Checking, humanGrantGap, type Judged, judgeReports, type Latest, listingReceiptsWithAt, openFindings, readListing, recordedBytes, statusOf } from "./check";
 import { assertValidListing, precondition, stop, unwrap } from "./failure";
 import { baseGap, onDefaultBranch, originHost, readContained } from "./contained";
 import { effectiveClass, lowerImpactGrantGap } from "./floor";
@@ -681,9 +680,9 @@ const surfacePaths = (sides: ReadonlyArray<SurfacesFile | null>, surface: string
  * The earlier review of `surface` that a scoped re-review leaves standing. `history` is the gate's earlier
  * receipts, newest first. The newest one with a report on the surface decides, and a receipt newer than it is
  * passed over only when it is known to say nothing against the surface: its evidence verifies, each open
- * blocking or major finding it holds names a file of the commit it reviewed that the surface does not match,
- * and a `BLOCKING` one holds a finding on another surface. A refutation holds here by the endorsements an
- * ordinary judgement takes (`endorsementOf`). Anything else refuses, so an older pass is never read past a
+ * blocking or major finding it holds names a file, at the commit it reviewed and at the head, that the surface
+ * does not match, and a `BLOCKING` one holds a finding in another surface's report that was open when it was
+ * recorded. `openFindings` says which are open. Anything else refuses, so an older pass is never read past a
  * newer block that could be about the surface.
  *
  * The deciding receipt stands when its artifact verifies, every report it holds on the surface passes at the
@@ -727,23 +726,22 @@ async function carriedReview(
     const checking = on.judging(commit);
     const bad = await badDigest(checking, r.evidence);
     if (bad !== null) return { why: `${at}: ${bad}` };
-    const others = reports.filter((e) => !own.includes(e));
-    const { known, ...rules } = await endorsementOf(checking, from);
-    const elsewhere = others.flatMap((e) => e.report.findings.filter((f) => countsOpen(f, e.report, known, rules)));
-    for (const f of elsewhere) {
+    const elsewhere = await Promise.all(reports.filter((e) => !own.includes(e)).map((e) => openFindings(checking, from, e.report)));
+    for (const f of elsewhere.flatMap((o) => o.now)) {
       const file = posix.normalize(f.file);
       if (surfacePaths(sides, name, [file]).length > 0) return { why: `${at} has an open finding on ${file}` };
-      // Only at the commit: a path the change deleted or moved may name what is now a file of this surface.
-      const kind = await run(g, top, ["cat-file", "-t", `${commit}:${file}`]);
-      if (!ok(kind) || kind.stdout.toString("utf8").trim() !== "blob") return { why: `${at} has an open finding on ${JSON.stringify(f.file)}, which names no file at ${commit.slice(0, 12)}, so it may be about ${name}` };
+      // At the commit and still at the head: a path deleted or moved may name what is now a file of this surface.
+      for (const rev of [commit, head]) {
+        const kind = await run(g, top, ["cat-file", "-t", `${rev}:${file}`]);
+        if (!ok(kind) || kind.stdout.toString("utf8").trim() !== "blob") return { why: `${at} has an open finding on ${JSON.stringify(f.file)}, which names no file at ${rev.slice(0, 12)}, so it may be about ${name}` };
+      }
     }
     if (own.length > 0) {
       const judged = await judgeReports(checking, from, own);
       if ("failed" in judged) return { why: `${at} does not pass for ${name}: ${judged.failed.why ?? judged.failed.status}` };
     }
-    // Read without endorsements: one given later does not undo why the reviewer blocked.
-    const explained = others.some((e) => e.report.findings.some((f) => countsOpen(f, e.report)));
-    if (r.verdict === "BLOCKING" && !explained) return { why: `${at} is BLOCKING with no finding elsewhere to explain it` };
+    // As of the block: an endorsement given later does not undo why the reviewer blocked, and one given before never was why.
+    if (r.verdict === "BLOCKING" && !elsewhere.some((o) => o.then.length > 0)) return { why: `${at} is BLOCKING with no finding elsewhere to explain it` };
     if (own.length === 0) continue;
 
     if (clean && r.verdict !== "PASS") return { why: `${at} is ${r.verdict}, not PASS` };
@@ -865,6 +863,7 @@ export async function humanSignoff(
       },
       digests: new Map(),
       fresh: new Map(),
+      skills: {},
       gitRepos: [],
     },
     l,

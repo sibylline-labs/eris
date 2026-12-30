@@ -1789,9 +1789,22 @@ ${extra}    one_way_unlock:
         expect(out.stderr).toContain("has an open finding on");
       }
     }
-    // An endorsement given after the block does not leave the block unexplained.
+    // An endorsement given after the block does not leave it unexplained; one given before cannot be what it was about.
     const blocked = r.round(r.c1, [refuted("src/auth/login.ts"), r.on(r.c1, "billing")], "BLOCKING");
     expect((await r.judge([blocked, human, r.second])).rc).toBe(0);
+    const settledFirst = await r.judge([human, blocked, r.second]);
+    expect(settledFirst.rc).toBe(3);
+    expect(settledFirst.stderr).toContain("is BLOCKING with no finding elsewhere to explain it");
+    // A report its reviewer did not record settles nothing, whoever endorsed it.
+    const e = refuted("src/billing/pay.ts");
+    const report = { ...e.report, reviewer: { ...e.report.reviewer, actor: "second@example.com" } };
+    const forged = await r.judge([human, r.round(r.c1, [{ ...e, report, sha256: reviewReportDigest(report, "") }, r.on(r.c1, "billing")]), r.second]);
+    expect(forged.rc).toBe(3);
+    expect(forged.stderr).toContain("has an open finding on src/billing/pay.ts");
+    // A file moved into the surface after the block was recorded no longer places its finding elsewhere.
+    const moved = rounds((d) => (fixAuth(d), renameSync(join(d, "src/other.ts"), join(d, "src/auth/other.ts"))));
+    const was = await moved.judge([moved.round(moved.c1, [withFinding(moved.on(moved.c1, "auth"), "src/other.ts"), moved.on(moved.c1, "billing")], "BLOCKING"), moved.second]);
+    expect(was.stderr).toContain(`names no file at ${moved.head.slice(0, 12)}`);
   });
 
   // admits: integration: the pull request's diff moves with its merge-base, which only git history shows.

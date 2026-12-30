@@ -70,11 +70,15 @@ import {
   type GateEvidence,
   type GateReceipt,
   type GateReviewEffort,
+  type GateReviewFinding,
   type GateReviewReport,
   type GateReviewReportEvidence,
   type GatesEndpoint,
   gateMode,
+  countsOpen,
+  GATE_BLOCKING_SEVERITIES,
   hasValidDoorSignoffStamp,
+  independenceFailure,
   hasValidMandateStamp,
   hasValidSkipMandateStamp,
   invalidDoctrine,
@@ -445,18 +449,27 @@ async function registeredSkillsOf(c: Checking): Promise<ReadonlyArray<string> | 
   return slot.value;
 }
 
-/**
- * Who may endorse a refutation on a report `latest` carries, and under which rules: the one context every
- * reading of its findings takes, so a refutation never holds in one place and counts as open in another.
- */
-export async function endorsementOf(c: Checking, latest: Latest): Promise<{ readonly known: KnownActors; readonly issue: string; readonly mandateActive: boolean }> {
-  const { issue, reviewSkills, proseCutoverAt } = c.input;
+interface Endorsement {
+  readonly known: KnownActors;
+  readonly issue: string;
+  readonly mandateActive: boolean;
+}
+
+/** The review skills a report may name: the merge-base registry's and the build's, where each is given. */
+async function allowedSkillsOf(c: Checking): Promise<ReadonlyArray<string> | undefined> {
+  const { reviewSkills } = c.input;
   const registered = await registeredSkillsOf(c);
+  return reviewSkills !== undefined && registered !== undefined ? reviewSkills.filter((s) => registered.includes(s)) : (reviewSkills ?? registered);
+}
+
+/** Who may endorse a refutation on a report `latest` carries, and under which rules, read from `receipts` (the issue's). */
+async function endorsementOf(c: Checking, latest: Latest, receipts: ReadonlyArray<GateReceipt> = c.input.issueReceipts ?? []): Promise<Endorsement> {
+  const { issue, proseCutoverAt } = c.input;
   return {
     issue,
     mandateActive: c.input.mandateActive === true || isAtOrAfterCutover(latest.at, proseCutoverAt),
-    known: knownActors(issue, latest.receipt.gate, c.input.issueReceipts ?? [], undefined, {
-      reviewSkills: reviewSkills !== undefined && registered !== undefined ? reviewSkills.filter((s) => registered.includes(s)) : (reviewSkills ?? registered),
+    known: knownActors(issue, latest.receipt.gate, receipts, undefined, {
+      reviewSkills: await allowedSkillsOf(c),
       requiredEffort: c.input.requiredEffort,
       expectedRepo: c.input.head?.repo,
       humanGrantAllowed:
@@ -468,6 +481,30 @@ export async function endorsementOf(c: Checking, latest: Latest): Promise<{ read
             },
     }),
   };
+}
+
+/**
+ * The blocking and major findings of `report`, on `latest`'s receipt, that count as open: `now`, by the
+ * endorsements an ordinary judgement takes, and `then`, by those the issue held when the receipt was
+ * recorded. A report such a judgement would refuse (its reviewer did not record it or is not independent,
+ * or its skill is not registered) settles nothing: every refutation on it counts as open.
+ */
+export async function openFindings(c: Checking, latest: Latest, report: GateReviewReport): Promise<{ readonly now: readonly GateReviewFinding[]; readonly then: readonly GateReviewFinding[] }> {
+  const allowed = await allowedSkillsOf(c);
+  const admissible =
+    reviewReceiptBindingFailure(report, latest.receipt) === null && independenceFailure(report) === null && (allowed === undefined || allowed.includes(report.reviewer.skill.name));
+  if (!admissible) {
+    const all = report.findings.filter((f) => f.status !== "fixed" && (GATE_BLOCKING_SEVERITIES as readonly string[]).includes(f.severity));
+    return { now: all, then: all };
+  }
+  const openBy = ({ known, ...rules }: Endorsement) => report.findings.filter((f) => countsOpen(f, report, known, rules));
+  const recorded = parseTimestampNs(latest.at);
+  // A receipt whose time does not parse is kept: an endorsement more can only leave a block unexplained.
+  const earlier = (c.input.issueReceipts ?? []).filter((r) => {
+    const at = parseTimestampNs(c.input.receiptAt?.get(r) ?? "");
+    return at === null || recorded === null || at <= recorded;
+  });
+  return { now: openBy(await endorsementOf(c, latest)), then: openBy(await endorsementOf(c, latest, earlier)) };
 }
 
 /** What judging a receipt's review reports found: why they do not pass, or the staleness a human accepted. */

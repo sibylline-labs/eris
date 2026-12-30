@@ -40,7 +40,7 @@
  * The store's reads lag its writes: `expect` names comment ids that must all be in the listing check
  * evaluates, re-read on `expectDelaysMs`, else `gate-receipt-unseen`.
  */
-import { type AskRow, type AssetDigest, type DoctrineRead, type GateArtifact, type GateArtifactCopy, type GateEvidence, type GateReceipt, type GateReviewEffort, type GateReviewReportEvidence, type GatesEndpoint, type KnownActors, type ListedReceipt, type ReceiptListingRead, type ReviewHeadSource, type RetryOpts } from "../../packages/gates-contract/src/index";
+import { type AskRow, type AssetDigest, type DoctrineRead, type GateArtifact, type GateArtifactCopy, type GateEvidence, type GateReceipt, type GateReviewEffort, type GateReviewFinding, type GateReviewReport, type GateReviewReportEvidence, type GatesEndpoint, type ListedReceipt, type ReceiptListingRead, type ReviewHeadSource, type RetryOpts } from "../../packages/gates-contract/src/index";
 import { type BurdenRubric } from "./burden";
 import { type Git } from "./git";
 import type { GateDefaults, GateReviews, PulledTree } from "./index";
@@ -180,13 +180,14 @@ export declare function recordedBytes(ep: GatesEndpoint, g: Git, cwd: string, is
 /** The judged status, held to the gate's evidence shape (`shape.ts`) when it passes: a pass short of it reads `incomplete`. */
 export declare function statusOf(c: Checking, latest: Latest | undefined, doctrine: DoctrineRead | null): Promise<Judged>;
 /**
- * Who may endorse a refutation on a report `latest` carries, and under which rules: the one context every
- * reading of its findings takes, so a refutation never holds in one place and counts as open in another.
+ * The blocking and major findings of `report`, on `latest`'s receipt, that count as open: `now`, by the
+ * endorsements an ordinary judgement takes, and `then`, by those the issue held when the receipt was
+ * recorded. A report such a judgement would refuse (its reviewer did not record it or is not independent,
+ * or its skill is not registered) settles nothing: every refutation on it counts as open.
  */
-export declare function endorsementOf(c: Checking, latest: Latest): Promise<{
-    readonly known: KnownActors;
-    readonly issue: string;
-    readonly mandateActive: boolean;
+export declare function openFindings(c: Checking, latest: Latest, report: GateReviewReport): Promise<{
+    readonly now: readonly GateReviewFinding[];
+    readonly then: readonly GateReviewFinding[];
 }>;
 /** What judging a receipt's review reports found: why they do not pass, or the staleness a human accepted. */
 export type JudgedReports = {
