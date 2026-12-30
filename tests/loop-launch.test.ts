@@ -373,6 +373,18 @@ describe("eris loop launch adversarial-review: the round cap", () => {
     expect(r.stderr).toContain("max_rounds is 2");
   });
 
+  // admits: integration: the cap an org lowers reaches a machine only through a pull.
+  it("reads the cap from the hosted policy as it stands, not this machine's older copy", async () => {
+    /** When the pulled copy decides, a cap the org lowered is ignored until something else pulls: observed on the exit after the hosted cap drops. */
+    await policy({ on: ["unlock-gate-fail"], loop: "fixer", max_rounds: 3 });
+    listed([blocked(), blocked()]);
+    expect((await review(["--unclaimed"])).rc).toBe(0);
+    await policy({ on: ["unlock-gate-fail"], loop: "fixer", max_rounds: 1 });
+    const r = await review(["--unclaimed", "--force"]);
+    expect([r.rc, slugOf(r.stderr)]).toEqual([3, "gate-review-round-cap"]);
+    expect(r.stderr).toContain("max_rounds is 1");
+  });
+
   // admits: algorithmic: which receipts reset the count is a fold over stamps and time.
   it("restarts the count on a human clear only", async () => {
     /** When a human clear does not reset the count, an approved issue stays stuck; when a prose, delegated or wrong-door receipt does, an agent resets its own cap: observed on the exit per clear. */

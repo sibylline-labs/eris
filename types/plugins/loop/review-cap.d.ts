@@ -6,6 +6,7 @@
  *  - it runs before the launch takes a slot, claims or spawns, and neither `--force` nor `--unclaimed` skips it;
  *  - the cap is the governing posture's `remediate.max_rounds`; a posture with no `remediate` block, or a
  *    doctrine that does not read, falls back to the built-in default, never to no cap;
+ *  - the posture is read from the org's hosted policy as it stands, pulled when this machine's copy is older;
  *  - receipts that cannot be listed or decoded refuse the launch: an unread round is never an absent one.
  */
 import { type Run } from "./deps";

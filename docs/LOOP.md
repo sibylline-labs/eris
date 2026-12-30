@@ -126,7 +126,9 @@ independent. `--host local` is the default, `--host demeter` is a [cloud run](#c
 it sets none. The count restarts at a human clear: a passing `remediate` receipt with a direct-root
 `door:signoff` stamp for `door=remediate`, or a passing `door-signoff` stamped for `merge`, `deploy` or
 `effect`. In an org without Mandate, before its prose cutover, a human `--authorized` grant on either does the
-same. A passing review does not restart it. Receipts that cannot be listed or decoded refuse the launch.
+same. A passing review does not restart it. Receipts that cannot be listed or decoded refuse the launch. Once the issue
+holds a blocking review, the launch also reads the hosted policy, and pulls it first when this machine's copy is
+older. The count is of recorded reviews, so launches that overlap below the cap can each start.
 
 With `--host <rex-host>` that host's eris applies the cap, as it runs every other step.
 

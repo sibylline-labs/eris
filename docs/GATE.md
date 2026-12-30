@@ -544,23 +544,28 @@ there the row says which review the posture wants and blocks nothing.
 
 A re-review need not report on every surface again. When the latest receipt for a review gate passes, is
 bound to the head and carries a report for some surface but none for `S`, `S` may rest on an earlier review.
-The newest earlier receipt that speaks of `S` decides: one with a report for `S`, or one whose report on
-another surface has an open `blocking`/`major` finding on a file of `S`. An older pass is never read past it.
-It stands when all of these hold, where `C` is the commit it was recorded on:
+The newest earlier receipt with a report for `S` decides. A newer one without is passed over only when it is
+known to say nothing against `S`: its evidence verifies, each open `blocking`/`major` finding it holds names a
+file of the commit it reviewed that `S` does not match, and a `BLOCKING` one holds at least one such finding.
+A `BLOCKING` receipt with no report, or a finding whose `file` names no file at that commit (an absolute path,
+a directory), refuses, so an older pass is never read past a newer block that could be about `S`.
 
-- every report it carries for `S` passes at `C`, under the same checks a report at the head meets, the
-  bar's `:<effort>` included. A `BLOCKING` receipt can stand for `S` when a finding on another surface is what
-  blocked it; under `:clean` only a `PASS` can;
+The deciding receipt stands when all of these hold, where `C` is the commit it was recorded on:
+
+- its artifact and evidence verify, and every report it carries for `S` passes at `C`, under the same checks a
+  report at the head meets, the bar's `:<effort>` included. A `BLOCKING` receipt can stand for `S` when a
+  finding on another surface is what blocked it; under `:clean` only a `PASS` can;
 - `C` is in the head's history;
 - `git diff C..<head>` touches no path `S` matches (in the merge-base registry or the head's), nor `S`'s
   vocabulary, nor the registry;
-- no external door `S` links (`entrypoints:`) is reached, added, removed or altered between `C` and the head.
-  A door that cannot be compared does not stand.
+- neither does the diff between the two commits where `C` and the head left the base. A base change to `S` that
+  a merge brings in, or drops, needs a new review of `S`;
+- no external door `S` links in either registry (`entrypoints:`) is reached, added, removed or altered over
+  either of those ranges. A door that cannot be compared does not stand.
 
 Each surface that rests on an earlier review prints
 `@carried\t<gate>\t<surface>\t<comment-id>\t<commit>` after the gate's row, and an announcement lists that
-receipt under `bar:`. Otherwise the gate reads `wrong-surface` for `S`, with the reason. Merging the base
-branch into the pull request counts as a change to every surface file the merge brings in.
+receipt under `bar:`. Otherwise the gate reads `wrong-surface` for `S`, with the reason.
 
 #### External review gates (`linear-review`)
 

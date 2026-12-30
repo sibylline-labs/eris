@@ -6,6 +6,7 @@
  *  - it runs before the launch takes a slot, claims or spawns, and neither `--force` nor `--unclaimed` skips it;
  *  - the cap is the governing posture's `remediate.max_rounds`; a posture with no `remediate` block, or a
  *    doctrine that does not read, falls back to the built-in default, never to no cap;
+ *  - the posture is read from the org's hosted policy as it stands, pulled when this machine's copy is older;
  *  - receipts that cannot be listed or decoded refuse the launch: an unread round is never an absent one.
  */
 
@@ -15,6 +16,7 @@ import {
   ADVERSARIAL_REVIEW_GATE,
   BUNDLE_DOCTRINE_FILE,
   effectiveRemediate,
+  fetchOrgPolicy,
   GATE_REMEDIATE_DEFAULTS,
   listReceipts,
   readDoctrineFile,
@@ -27,7 +29,8 @@ import { block, stop, unwrap } from "./failure";
 export async function refuseReviewCap(run: Run, input: { readonly slug: string; readonly issue: string; readonly cwd: string }): Promise<void> {
   const { slug, issue, cwd } = input;
   if (slug !== ADVERSARIAL_REVIEW_GATE) return;
-  const listing = unwrap(await listReceipts(await endpoint(run, cwd), issue));
+  const ep = await endpoint(run, cwd);
+  const listing = unwrap(await listReceipts(ep, issue));
   const state = stateOf(issue, listing.receipts, { proseCutoverAt: listing.proseCutoverAt, requireMandate: listing.mandateActive === true });
   const unread = [...(state.invalidTimestamps ?? []), ...(state.invalidRounds ?? [])];
   const rounds = state.reviews;
@@ -42,7 +45,9 @@ export async function refuseReviewCap(run: Run, input: { readonly slug: string; 
   }
   // Every cap is at least 1, so an issue with no blocking review needs no doctrine read.
   if (rounds.blocking.length === 0) return;
-  const tree = await treeOf(run.defaults, run, { cwd, issue });
+  // The hosted policy's sha, so a cap the org has since changed is pulled before it is read.
+  const live = unwrap(await fetchOrgPolicy(ep));
+  const tree = await treeOf(run.defaults, run, { cwd, claimSha: live.bundle_sha, issue });
   const doc = readDoctrineFile(join(tree.dir, BUNDLE_DOCTRINE_FILE));
   const posture = doc.ok && doc.value !== null && doc.value.problems.length === 0 ? activePosture(doc.value) : undefined;
   const cap = effectiveRemediate(posture?.policy)?.max_rounds ?? GATE_REMEDIATE_DEFAULTS.max_rounds;

@@ -679,12 +679,17 @@ const surfacePaths = (sides: ReadonlyArray<SurfacesFile | null>, surface: string
 
 /**
  * The earlier review of `surface` that a scoped re-review leaves standing. `history` is the gate's earlier
- * receipts, newest first. The newest one that speaks of the surface decides, and an older pass is never
- * reached past it: it speaks by a report on the surface, or by an open blocking or major finding on one of
- * its files in another surface's report. It stands when every report it holds on the surface passes at the
+ * receipts, newest first. The newest one with a report on the surface decides, and a receipt newer than it is
+ * passed over only when it is known to say nothing against the surface: its evidence verifies, each open
+ * blocking or major finding it holds names a file of the commit it reviewed that the surface does not match,
+ * and a `BLOCKING` one holds such a finding. Anything else refuses, so an older pass is never read past a
+ * newer block that could be about the surface.
+ *
+ * The deciding receipt stands when its artifact verifies, every report it holds on the surface passes at the
  * commit it was recorded on, that commit is in the head's history, and nothing of the surface changed since:
  * no path its globs match on either registry side, not its vocabulary, not the registry, no door it links.
- * A `BLOCKING` receipt counts only when one of its other reports holds the finding that blocks it.
+ * That is held on both ends of the change: `commit..head`, and the two merge-bases, since a merge that
+ * takes in the base and drops its edits to the surface changes the pull request's diff and not the files.
  */
 async function carriedReview(
   surface: Pick<MatchedSurface, "name" | "class_taxonomy">,
@@ -693,46 +698,68 @@ async function carriedReview(
   on: {
     readonly g: Git;
     readonly top: string;
+    readonly tip: string;
     readonly head: string;
     readonly registry: string;
     readonly sides: ReadonlyArray<SurfacesFile | null>;
     /** Judges a receipt's reports as of `commit`, by the rules a report at the head is held to. */
     readonly judging: (commit: string) => Checking;
-    /** Why a door the surface links is not known to be untouched since `commit`, or null. */
-    readonly doorGap: (commit: string) => Promise<string | null>;
+    /** Whether the bytes a receipt was recorded over still verify. */
+    readonly verifies: (artifact: GateArtifact) => Promise<boolean>;
+    /** Why a door the surface links is not known to be untouched between two commits, or null. */
+    readonly doorGap: (from: string, to: string) => Promise<string | null>;
   },
 ): Promise<Carried> {
+  const { g, top, head, sides } = on;
   const { name } = surface;
   for (const from of history) {
     const r = from.receipt;
+    if (r.verdict === "SKIPPED") continue;
     const reports = r.evidence.filter(isGateReviewReportEvidence);
     const own = reports.filter((e) => e.report.surface === name);
-    const openIn = (es: typeof reports) => es.flatMap((e) => e.report.findings.filter((f) => countsOpen(f, e.report)));
-    const elsewhere = openIn(reports.filter((e) => !own.includes(e)));
-    const [openHere] = surfacePaths(on.sides, name, elsewhere.map((f) => posix.normalize(f.file)));
-    if (own.length === 0 && openHere === undefined) continue;
+    // A plain pass that reviewed nothing says nothing of any surface.
+    if (reports.length === 0 && r.verdict !== "BLOCKING") continue;
     const at = `the review recorded ${from.at}`;
-    if (openHere !== undefined) return { why: `${at} has an open finding on ${openHere}` };
-    if (r.verdict === "SKIPPED") return { why: `${at} is SKIPPED` };
-    if (clean && r.verdict !== "PASS") return { why: `${at} is ${r.verdict}, not PASS` };
-    if (reportsFor(r, surface).length !== own.length) return { why: `${at} used another vocabulary for ${name}` };
     const a = r.artifact;
     if (a._tag !== "git" || a.commit === undefined) return { why: `${at} names no commit` };
     const commit = a.commit.toLowerCase();
-    if (!(await isAncestor(on.g, on.top, commit, on.head))) return { why: `${at} is at ${commit.slice(0, 12)}, which is not in the head's history` };
     const checking = on.judging(commit);
     const bad = await badDigest(checking, r.evidence);
     if (bad !== null) return { why: `${at}: ${bad}` };
-    const judged = await judgeReports(checking, from, own);
-    if ("failed" in judged) return { why: `${at} does not pass for ${name}: ${judged.failed.why ?? judged.failed.status}` };
+    const elsewhere = reports.filter((e) => !own.includes(e)).flatMap((e) => e.report.findings.filter((f) => countsOpen(f, e.report)));
+    for (const f of elsewhere) {
+      const file = posix.normalize(f.file);
+      if (surfacePaths(sides, name, [file]).length > 0) return { why: `${at} has an open finding on ${file}` };
+      const kind = await run(g, top, ["cat-file", "-t", `${commit}:${file}`]);
+      if (!ok(kind) || kind.stdout.toString("utf8").trim() !== "blob") return { why: `${at} has an open finding on ${JSON.stringify(f.file)}, which names no file at ${commit.slice(0, 12)}, so it may be about ${name}` };
+    }
+    if (own.length > 0) {
+      const judged = await judgeReports(checking, from, own);
+      if ("failed" in judged) return { why: `${at} does not pass for ${name}: ${judged.failed.why ?? judged.failed.status}` };
+    }
     if (r.verdict === "BLOCKING" && elsewhere.length === 0) return { why: `${at} is BLOCKING with no finding elsewhere to explain it` };
-    const since = await changedBetween(on.g, on.top, commit, on.head);
-    if (since === null) return { why: `git could not list the changes since ${commit.slice(0, 12)}` };
+    if (own.length === 0) continue;
+
+    if (clean && r.verdict !== "PASS") return { why: `${at} is ${r.verdict}, not PASS` };
+    if (reportsFor(r, surface).length !== own.length) return { why: `${at} used another vocabulary for ${name}` };
+    if (!(await on.verifies(a))) return { why: `${at}: its artifact does not verify` };
+    if (!(await isAncestor(g, top, commit, head))) return { why: `${at} is at ${commit.slice(0, 12)}, which is not in the head's history` };
+    const [forkThen, forkNow] = await Promise.all([mergeBase(g, top, on.tip, commit), mergeBase(g, top, on.tip, head)]);
+    if (forkThen === null || forkNow === null) return { why: `git could not find where ${commit.slice(0, 12)} left the base` };
     const governing = [posix.normalize(on.registry), posix.normalize(surface.class_taxonomy)];
-    const touched = [...new Set([...surfacePaths(on.sides, name, since), ...since.filter((p) => governing.includes(p))])];
-    if (touched.length > 0) return { why: `${touched.length} path(s) of ${name} changed since it was reviewed at ${commit.slice(0, 12)} (${touched.slice(0, 3).join(", ")})` };
-    const door = await on.doorGap(commit);
-    return door === null ? { from, commit } : { why: door };
+    for (const [a1, b1, what] of [
+      [commit, head, "changed"],
+      [forkThen, forkNow, "changed on the base and merged in"],
+    ] as const) {
+      if (a1 === b1) continue;
+      const since = await changedBetween(g, top, a1, b1);
+      if (since === null) return { why: `git could not list the changes since ${commit.slice(0, 12)}` };
+      const touched = [...new Set([...surfacePaths(sides, name, since), ...since.filter((p) => governing.includes(p))])];
+      if (touched.length > 0) return { why: `${touched.length} path(s) of ${name} ${what} since it was reviewed at ${commit.slice(0, 12)} (${touched.slice(0, 3).join(", ")})` };
+      const door = await on.doorGap(a1, b1);
+      if (door !== null) return { why: door };
+    }
+    return { from, commit };
   }
   return { why: `no earlier review names ${name}` };
 }
@@ -1230,16 +1257,16 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
   let dispatchLinear = false;
   const barUsed: { readonly gate: string; readonly id: string | undefined; readonly receipt: GateReceipt | undefined }[] = [];
   const crossed: AnnouncedSurface[] = [];
-  /** Why a door `surface` links is not known to be untouched between `commit` and the head, or null. */
-  const doorGapSince = async (surface: string, commit: string): Promise<string | null> => {
-    const own = [...linkedDoors(baseRegistry)].filter(([, s]) => s === surface).map(([id]) => id);
+  /** Why a door `surface` links, on either registry side, is not known to be untouched between two commits, or null. */
+  const doorGapBetween = async (surface: string, from: string, to: string): Promise<string | null> => {
+    const own = [...new Set([baseRegistry, headRegistry].flatMap((reg) => reg?.surfaces[surface]?.entrypoints ?? []))];
     if (own.length === 0) return null;
-    const impact = input.changeImpact === undefined ? null : await input.changeImpact({ cwd: input.cwd, base: commit, headSha: head, env: g.env });
+    const impact = input.changeImpact === undefined ? null : await input.changeImpact({ cwd: input.cwd, base: from, headSha: to, env: g.env });
     const doors = new Map((impact?.doors ?? []).map((d) => [d.id, d]));
     for (const id of own) {
       const d = doors.get(id);
-      if (d === undefined) return `door ${id}, which ${surface} links, could not be compared with ${commit.slice(0, 12)}`;
-      if (d.reaches !== undefined || d.change !== undefined) return `door ${id}, which ${surface} links, was changed or reached since ${commit.slice(0, 12)}`;
+      if (d === undefined) return `door ${id}, which ${surface} links, could not be compared with ${from.slice(0, 12)}`;
+      if (d.reaches !== undefined || d.change !== undefined) return `door ${id}, which ${surface} links, was changed or reached since ${from.slice(0, 12)}`;
     }
     return null;
   };
@@ -1257,11 +1284,13 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
         carriedReview(surface, gateHistory(input.issue, gateName, listing.receipts).slice(1), clean, {
           g,
           top,
+          tip,
           head,
           registry: input.registry,
           sides: [baseRegistry, headRegistry],
           judging: (commit) => judgeOn(input.issue, { headSha: commit, headSource: "--head-sha", base: input.base, repo: expectedRepo }, requiredEffort),
-          doorGap: (commit) => doorGapSince(name, commit),
+          verifies: async (artifact) => (await recordedBytes(input.ep, g, input.cwd, input.issue, artifact, input.readRetry)) !== null,
+          doorGap: (from, to) => doorGapBetween(name, from, to),
         }),
     );
     let status = judged.status;
@@ -1284,8 +1313,8 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
       const moved = l === undefined || (namedCommit && !(await boundToHead(g, top, a, head)).bound);
       if (moved) dispatch = true;
       else if (l !== undefined && !namedCommit) reasons.push(`${name}: ${gate} names no commit, so it is not re-dispatched here: re-record it over the PR head (a git artifact)`);
-      // `no-report` names its own fix (record the report at this head): there are no findings to build.
-      else if (status !== "no-report") reasons.push(`${name}: ${gate} was recorded at this head: fix its findings in a builder pass at a new head; it is not re-dispatched here`);
+      // `no-report` and `wrong-surface` name their own fix (record the report at this head): there are no findings to build.
+      else if (status !== "no-report" && status !== "wrong-surface") reasons.push(`${name}: ${gate} was recorded at this head: fix its findings in a builder pass at a new head; it is not re-dispatched here`);
     }
     if (gateName === LINEAR_REVIEW_DISPATCH.gate && status !== "pass" && door?.door === "one-way") {
       // As for adversarial-review: only a review the code has moved past (or one recorded for another PR)

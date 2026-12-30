@@ -1658,8 +1658,9 @@ ${extra}    one_way_unlock:
   };
 
   /** Round 1 at `c1` reviews both surfaces and blocks on auth; `fix` makes the next commit, reviewed for auth alone. */
-  function rounds(fix: (d: string) => void, reg = registry()) {
+  function rounds(fix: (d: string) => void, reg = registry(), alsoFirst: (d: string) => void = () => {}) {
     const { d, head: c1, base } = shop(reg, (dir) => {
+      alsoFirst(dir);
       write(dir, "src/auth/login.ts", "export const a = 2;\n");
       write(dir, "src/billing/pay.ts", "export const p = 2;\n");
     });
@@ -1683,7 +1684,7 @@ ${extra}    one_way_unlock:
         ledger2: ledgerRows(LEDGER2, "billing"),
         ...(changeImpact !== undefined ? { changeImpact } : {}),
       });
-    return { c1, head, on, round, first, second, judge };
+    return { d, c1, head, on, round, first, second, judge };
   }
   const fixAuth = (d: string) => write(d, "src/auth/login.ts", "export const a = 3;\n");
 
@@ -1719,9 +1720,66 @@ ${extra}    one_way_unlock:
     const crossed = r.round(r.c1, [withFinding(r.on(r.c1, "auth"), "src/billing/pay.ts")], "BLOCKING");
     await refused(await r.judge([passed, crossed, r.second]), "open finding on src/billing/pay.ts");
     await refused(await r.judge([{ ...passed, verdict: "BLOCKING" }, r.second]), "no finding elsewhere to explain it");
-    await refused(await r.judge([r.round("f".repeat(40), [r.on(r.c1, "billing")]), r.second]), "not in the head's history");
+    git(r.d, "checkout", "-q", "-b", "rewritten", `${r.c1}^`);
+    git(r.d, "cherry-pick", r.c1);
+    git(r.d, "commit", "-q", "--amend", "-m", "rewritten");
+    const other = git(r.d, "rev-parse", "HEAD");
+    git(r.d, "checkout", "-q", "feat");
+    await refused(await r.judge([r.round(other, [r.on(other, "billing")]), r.second]), "not in the head's history");
     const tampered = { ...r.on(r.c1, "billing"), sha256: "0".repeat(64) };
     await refused(await r.judge([r.round(r.c1, [tampered]), r.second]), "does not match its sha256");
+    const drifted = { ...passed, artifact: { ...passed.artifact, sha256: "a".repeat(64) } };
+    await refused(await r.judge([drifted, r.second]), "its artifact does not verify");
+  });
+
+  // admits: integration: a block that cannot be placed must stop the search; findings are free text a reviewer wrote.
+  it("never reads an older pass past a newer block that could be about the surface", async () => {
+    /** When a block with no report, no finding, an unresolvable path or a broken digest is passed over, the pass it overruled unlocks the merge: observed on the exit per block. */
+    const r = rounds(fixAuth);
+    const passed = r.round(r.c1, [r.on(r.c1, "auth"), r.on(r.c1, "billing")]);
+    const at = (file: string) => r.round(r.c1, [withFinding(r.on(r.c1, "auth"), file)], "BLOCKING");
+    for (const [block, why] of [
+      [r.round(r.c1, [], "BLOCKING"), "is BLOCKING with no finding elsewhere"],
+      [r.round(r.c1, [r.on(r.c1, "auth")], "BLOCKING"), "is BLOCKING with no finding elsewhere"],
+      [at("/work/shop/src/billing/pay.ts"), "names no file at"],
+      [at("shop/src/billing/pay.ts"), "names no file at"],
+      [at("src\\billing\\pay.ts"), "names no file at"],
+      [at("src/auth"), "names no file at"],
+      [r.round(r.c1, [{ ...withFinding(r.on(r.c1, "auth"), "src/auth/login.ts"), sha256: "0".repeat(64) }], "BLOCKING"), "does not match its sha256"],
+    ] as const) {
+      const out = await r.judge([passed, block, r.second]);
+      expect([out.rc, out.stdout.includes("@carried")]).toEqual([3, false]);
+      expect(out.stderr).toContain(why);
+    }
+    // A block another surface's finding explains is passed over.
+    expect((await r.judge([passed, at("./src/auth/login.ts"), r.second])).rc).toBe(0);
+  });
+
+  // admits: integration: the pull request's diff moves with its merge-base, which only git history shows.
+  it("does not carry a surface the base changed, even when the merge drops that change", async () => {
+    /** When only the files since the review are compared, a merge that discards the base's edit deletes it from the base with no review: observed on the exit, with an unrelated base change as the control. */
+    const moved = (file: string, how: string[]) =>
+      rounds((d) => {
+        fixAuth(d);
+        git(d, "commit", "-qam", "fix");
+        git(d, "checkout", "-q", "main");
+        write(d, file, "x\n");
+        git(d, "add", "-A");
+        git(d, "commit", "-q", "-m", "main moves");
+        git(d, "update-ref", "refs/remotes/origin/main", "HEAD");
+        git(d, "checkout", "-q", "feat");
+        git(d, "merge", "-q", "--no-edit", ...how, "main");
+        write(d, "src/auth/login.ts", "export const a = 4;\n");
+      });
+    const judged = async (r: ReturnType<typeof rounds>) => {
+      const fork = git(r.d, "merge-base", "main", r.head);
+      const auth = reviewed({ actor: "op@example.com" }, { dir: r.d, base: fork, head: r.head, surface: "auth" }).evidence[0]!;
+      return r.judge([r.first, r.round(r.head, [auth])]);
+    };
+    const dropped = await judged(moved("src/billing/guard.ts", ["-s", "ours"]));
+    expect(dropped.rc).toBe(3);
+    expect(dropped.stderr).toContain("changed on the base and merged in since it was reviewed");
+    expect((await judged(moved("docs/a.md", []))).rc).toBe(0);
   });
 
   // admits: integration: the qualifier a surface owes must bind the report that answers for it.
@@ -1754,6 +1812,11 @@ ${extra}    one_way_unlock:
       expect(out.rc).toBe(3);
       expect(out.stderr).toContain(why);
     }
+    // A link the pull request itself adds counts too.
+    const linked = registry(`    entrypoints: [${BILLING_DOOR}]\n`);
+    const added = rounds((d) => (fixAuth(d), write(d, "src/other.ts", "y\n")), registry(), (d) => write(d, ".claude/surfaces.yml", linked));
+    const out = await added.judge([added.first, added.second], async () => ({ ingress: [], refusals: [], doors: [{ id: BILLING_DOOR, reaches: "srn:service:shop (src/other.ts)" }] }));
+    expect(out.stderr).toContain("was changed or reached since");
   });
 });
 
