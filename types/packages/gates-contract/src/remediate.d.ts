@@ -66,6 +66,11 @@ export interface RemediationState {
         readonly comment: string;
         readonly cleared?: string | undefined;
     } | undefined;
+    /** The `BLOCKING` `adversarial-review` receipts since the last human clear (`clearedBy`), oldest first, by sanitized comment id: what bounds a review launch. */
+    readonly reviews: {
+        readonly blocking: readonly string[];
+        readonly clearedBy?: string | undefined;
+    };
     /** Whether any `remediate` receipt exists (a launch, hand-off or clear), or an unparseable timestamp was observed. */
     readonly any: boolean;
     /** Sanitized comment ids of records whose `createdAt` failed strict ISO-8601 parsing (fail closed in `remediateRow`). */

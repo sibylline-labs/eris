@@ -540,6 +540,28 @@ closed as `unjudged`). A posture with no `review` block prints no row and
 keeps the bar `one_way_unlock` and `signoff.raise` give it. A two-way merge carries no review bar either way:
 there the row says which review the posture wants and blocks nothing.
 
+#### Re-reviewing only what changed
+
+A re-review need not report on every surface again. When the latest receipt for a review gate passes, is
+bound to the head and carries a report for some surface but none for `S`, `S` may rest on an earlier review.
+The newest earlier receipt that speaks of `S` decides: one with a report for `S`, or one whose report on
+another surface has an open `blocking`/`major` finding on a file of `S`. An older pass is never read past it.
+It stands when all of these hold, where `C` is the commit it was recorded on:
+
+- every report it carries for `S` passes at `C`, under the same checks a report at the head meets, the
+  bar's `:<effort>` included. A `BLOCKING` receipt can stand for `S` when a finding on another surface is what
+  blocked it; under `:clean` only a `PASS` can;
+- `C` is in the head's history;
+- `git diff C..<head>` touches no path `S` matches (in the merge-base registry or the head's), nor `S`'s
+  vocabulary, nor the registry;
+- no external door `S` links (`entrypoints:`) is reached, added, removed or altered between `C` and the head.
+  A door that cannot be compared does not stand.
+
+Each surface that rests on an earlier review prints
+`@carried\t<gate>\t<surface>\t<comment-id>\t<commit>` after the gate's row, and an announcement lists that
+receipt under `bar:`. Otherwise the gate reads `wrong-surface` for `S`, with the reason. Merging the base
+branch into the pull request counts as a change to every surface file the merge brings in.
+
 #### External review gates (`linear-review`)
 
 A bar gate may be an external review: `linear-review` (or `linear-review:clean`) in a surface's
@@ -702,6 +724,11 @@ When the issue has any `remediate` receipt, `eris gate check` prints
 
 `gate check` never launches anything.
 
+`eris loop launch adversarial-review` has its own bound, which holds when nobody runs `gate remediate`: it
+refuses once the issue holds `max_rounds` `BLOCKING` `adversarial-review` receipts since the last human clear
+([LOOP.md](LOOP.md#review-rounds)). The two count different things, a remediation launch and a blocking
+review, so when every round blocks, the review after the last remediation round needs the human clear first.
+
 ## schema
 
 ```bash
@@ -821,7 +848,7 @@ leg's failure:
 |---|---|
 | `profile` | when `settings.ci.check_profile_in_ci` is `on`: the hosted posture's `profile_default` (default `spine`) from the hosted bundle's profiles, as `check --profile --dry-run` does. A gate the posture sets `off` reads `skipped`. |
 | `monotone` | `.claude/surfaces.yml` (`--registry`), each surface's vocabulary, each registered review skill and each ratchet file the root manifest declares ([Ratchets](#ratchets)) at the merge-base against the head, one `@monotone\t<scope>\t<subject>\t<field>\t<tighter\|wider>\t<detail>` row per changed dimension. Any wider row fails (`gate-monotone-wider`) unless the issue's latest `surface-widen` receipt passes with a human grant, is bound to the PR head, and its artifact carries every wider row verbatim. |
-| `unlock` | whether the merge may proceed without a human on each registered surface the diff crosses. When a surface is crossed it first prints `@door\t<one-way\|two-way>\t<source>`: every signal can only close the door, so it reads one-way when the latest `define-future` (bar a valid doctrine/repo skip) does not pass or is not bound to the head, its verified artifact is a graph-target delta removing or changing anything (including sparse v1 deltas omitting empty fields) or failing strict decode, or a `door:` evidence line says `one-way` or counts `-n`, `−n` (`U+2212`), or `~n` above 0; when any earlier `define-future` on the issue (`define-future history`) has unverifiable recorded bytes, an invalid or removing/changing delta, or an inline one-way `door:` line (`text`, `log`, `test-run`, `e2e`); or when the issue has no valid head-bound `user_impact` receipt or its class's unladdered rung is human-before. A clean two-way merge with no non-tighter governance path prints `@surface` and `@lock` per crossed surface (and `@lock` per door-reached surface) and `@unlock\tnot-needed\tmerge` (a locked crossed or reached surface, unreadable/invalid/active-less doctrine, or `signoff.two-way: human` keeps it human-signed); a strictly-tighter committed governance diff with no uncommitted governance edits (zero `wider` rows across every scope, at least one `tighter` row on `surface`, `vocabulary`, or `review-skill`, no `review-skill` `entry` registration, no newly added surface setting `one_way_unlock`/`ledger` or looser-than-default thresholds, no zero-class/non-class new vocabulary, and positive repo-relative added globs) prints `@governance` and `@monotone` rows and does not force human sign-off on its own, returning `not-needed` when no surface or door is crossed, doctrine is readable and valid and does not set `signoff.two-way: human`, no affected surface is locked, and no hard rule holds. A one-way merge checks the bar's gate rows (unioning stricter posture review qualifiers and failing closed `unjudged` on unknown or compound qualifiers), `@baseline`, `@budget`, `@announce`, and `@governance` plus `@monotone` rows for a governance edit; when `adversarial-review` has no receipt bound to the head (and no receipt naming no commit) it prints `@dispatch\tadversarial-review\teris loop launch ...` with the shell-quoted main clone just before `@unlock\thuman`. It reads `unlocked` when `signoff.unlock: on` and every bar gate passes bound to the head, or `human-signed` on a passing human `door-signoff` carrying `door: merge`; anything else fails (`gate-unlock-human`), naming every reason. |
+| `unlock` | whether the merge may proceed without a human on each registered surface the diff crosses. When a surface is crossed it first prints `@door\t<one-way\|two-way>\t<source>`: every signal can only close the door, so it reads one-way when the latest `define-future` (bar a valid doctrine/repo skip) does not pass or is not bound to the head, its verified artifact is a graph-target delta removing or changing anything (including sparse v1 deltas omitting empty fields) or failing strict decode, or a `door:` evidence line says `one-way` or counts `-n`, `−n` (`U+2212`), or `~n` above 0; when any earlier `define-future` on the issue (`define-future history`) has unverifiable recorded bytes, an invalid or removing/changing delta, or an inline one-way `door:` line (`text`, `log`, `test-run`, `e2e`); or when the issue has no valid head-bound `user_impact` receipt or its class's unladdered rung is human-before. A clean two-way merge with no non-tighter governance path prints `@surface` and `@lock` per crossed surface (and `@lock` per door-reached surface) and `@unlock\tnot-needed\tmerge` (a locked crossed or reached surface, unreadable/invalid/active-less doctrine, or `signoff.two-way: human` keeps it human-signed); a strictly-tighter committed governance diff with no uncommitted governance edits (zero `wider` rows across every scope, at least one `tighter` row on `surface`, `vocabulary`, or `review-skill`, no `review-skill` `entry` registration, no newly added surface setting `one_way_unlock`/`ledger` or looser-than-default thresholds, no zero-class/non-class new vocabulary, and positive repo-relative added globs) prints `@governance` and `@monotone` rows and does not force human sign-off on its own, returning `not-needed` when no surface or door is crossed, doctrine is readable and valid and does not set `signoff.two-way: human`, no affected surface is locked, and no hard rule holds. A one-way merge checks the bar's gate rows (unioning stricter posture review qualifiers and failing closed `unjudged` on unknown or compound qualifiers), `@baseline`, `@budget`, `@announce`, and `@governance` plus `@monotone` rows for a governance edit; when `adversarial-review` has no receipt bound to the head (and no receipt naming no commit) it prints `@dispatch\tadversarial-review\teris loop launch ...` with the shell-quoted main clone just before `@unlock\thuman`. It reads `unlocked` when `signoff.unlock: on` and every bar gate passes bound to the head (or [rests on an earlier review](#re-reviewing-only-what-changed) of a surface unchanged since), or `human-signed` on a passing human `door-signoff` carrying `door: merge`; anything else fails (`gate-unlock-human`), naming every reason. |
 
 A PR with no key: under `settings.ci.untracked_prs: block` it fails (`gate-issue-missing`). An author
 on `settings.ci.bot_allowlist`, or `untracked_prs: warn` (one `WARN` line) or `allow`, runs the

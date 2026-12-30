@@ -40,7 +40,7 @@
  * The store's reads lag its writes: `expect` names comment ids that must all be in the listing check
  * evaluates, re-read on `expectDelaysMs`, else `gate-receipt-unseen`.
  */
-import { type AskRow, type AssetDigest, type DoctrineRead, type GateArtifact, type GateArtifactCopy, type GateReceipt, type GateReviewEffort, type GatesEndpoint, type ListedReceipt, type ReceiptListingRead, type ReviewHeadSource, type RetryOpts } from "../../packages/gates-contract/src/index";
+import { type AskRow, type AssetDigest, type DoctrineRead, type GateArtifact, type GateArtifactCopy, type GateEvidence, type GateReceipt, type GateReviewEffort, type GateReviewReportEvidence, type GatesEndpoint, type ListedReceipt, type ReceiptListingRead, type ReviewHeadSource, type RetryOpts } from "../../packages/gates-contract/src/index";
 import { type BurdenRubric } from "./burden";
 import { type Git } from "./git";
 import type { GateDefaults, GateReviews, PulledTree } from "./index";
@@ -167,6 +167,8 @@ export declare function listingReceiptsWithAt(records: ReadonlyArray<ListedRecei
 };
 /** Each gate's latest decoded receipt for `issue`, by the server's `created_at` UTC epoch ns (ties go to the later row); fails closed on undecodable rows or unparseable timestamps. */
 export declare function latestListingReceipts(records: ReadonlyArray<ListedReceipt>, issue: string): GateReceipt[];
+/** The first evidence item whose digest does not hold, and why, or null. A failure to read a digest is not a verdict: it stops the check. */
+export declare function badDigest(c: Checking, evidence: ReadonlyArray<GateEvidence>): Promise<string | null>;
 /** A copy's bytes when they decode to its recorded length and the artifact's sha256, else null. */
 export declare function verifiedCopy(copy: GateArtifactCopy, sha256: string): Buffer | null;
 /**
@@ -177,6 +179,18 @@ export declare function verifiedCopy(copy: GateArtifactCopy, sha256: string): Bu
 export declare function recordedBytes(ep: GatesEndpoint, g: Git, cwd: string, issue: string, artifact: GateArtifact, readRetry?: RetryOpts): Promise<Uint8Array | null>;
 /** The judged status, held to the gate's evidence shape (`shape.ts`) when it passes: a pass short of it reads `incomplete`. */
 export declare function statusOf(c: Checking, latest: Latest | undefined, doctrine: DoctrineRead | null): Promise<Judged>;
+/** What judging a receipt's review reports found: why they do not pass, or the staleness a human accepted. */
+export type JudgedReports = {
+    readonly failed: Judged;
+} | {
+    readonly accepted: readonly string[];
+};
+/**
+ * Judge `reports` (each on `latest`'s receipt) at `c.input.head`: the skill, reviewer binding, findings,
+ * classes, effort, head, diff and staleness checks. The receipt's own verdict is not read here, since one
+ * report's open finding makes the whole receipt `BLOCKING`.
+ */
+export declare function judgeReports(c: Checking, latest: Latest, reports: ReadonlyArray<GateReviewReportEvidence>): Promise<JudgedReports>;
 export interface HumanGrantOptions {
     /** Issue key the receipt must belong to (verified against `receipt.issue` and `mandate.scope`). */
     readonly issue?: string | undefined;

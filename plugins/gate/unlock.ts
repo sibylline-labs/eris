@@ -16,6 +16,8 @@
  *     is supplied; an external review gate (`EXTERNAL_REVIEW_GATES`, `linear-review`) carries no
  *     report: it binds to the head and pull request through its one `pr: <N> @ <sha>` evidence line
  *     (requiring `--pr <N>`), and takes only the `:clean` qualifier;
+ *     a passing review that names other surfaces only leaves this one to the newest earlier review that
+ *     speaks of it, which stands (`@carried`) while nothing of the surface changed since (`carriedReview`);
  *   the surface's ledger issue holds a passing `audit-surfaces` receipt younger than `audit_ttl`, fewer
  *     than `change_budget` `unlocked-<action>` receipts since it, and an announcement for this head
  *     (or `--announce` writes it now, re-reading the lock first);
@@ -79,8 +81,10 @@ import {
   type GateArtifact,
   type GateReceipt,
   type GateReviewEffort,
+  type GateReviewReportEvidence,
   type GatesEndpoint,
   GUARDED_CLASSES,
+  countsOpen,
   decodeListedReceipt,
   doorSignoffScope,
   invalidDoctrine,
@@ -102,11 +106,11 @@ import {
   unlockReviewGates,
 } from "eris/gates-contract";
 import { targetChanges } from "./burden";
-import { type CheckInput, type Checking, humanGrantGap, type Judged, type Latest, listingReceiptsWithAt, readListing, recordedBytes, statusOf } from "./check";
+import { badDigest, type CheckInput, type Checking, humanGrantGap, type Judged, judgeReports, type Latest, listingReceiptsWithAt, readListing, recordedBytes, statusOf } from "./check";
 import { assertValidListing, precondition, stop, unwrap } from "./failure";
 import { baseGap, onDefaultBranch, originHost, readContained } from "./contained";
 import { effectiveClass, lowerImpactGrantGap } from "./floor";
-import { changedPaths, type CommitBound, commitBoundToHead, type Git, mergeBase, ok, originSlug, repoRoot, revParse, run, shellQuote, untrackedFiles } from "./git";
+import { changedPaths, type CommitBound, commitBoundToHead, type Git, isAncestor, mergeBase, ok, originSlug, repoRoot, revParse, run, shellQuote, untrackedFiles } from "./git";
 import type { ChangeImpact, ChangeImpactRequest, GateReviews, ReceiptLink } from "./index";
 import { DOOR_SIGNOFF, doorRung } from "./ladder";
 import { type AnnouncedSurface, announceUnlocked, assertOpenLedgerIntegrity, budgetSlotStatus, countUnlocked, type LockCheckSurface, lockState, matchingAnnouncements, monDd, UNLOCKED_GATES, type UnlockAction } from "./ledger";
@@ -602,6 +606,15 @@ function gateReceiptsOf(issue: string, gate: string, receipts: ReadonlyArray<Lis
   });
 }
 
+/** `issue`'s receipts for `gate`, newest first in the order `latestByGate` picks its latest; fails closed on undecodable rows or unparseable timestamps. */
+function gateHistory(issue: string, gate: string, receipts: ReadonlyArray<ListedReceipt>): Latest[] {
+  return receipts
+    .map((c, idx) => ({ idx, d: unwrap(decodeListedReceipt(c, issue)) }))
+    .filter(({ d }) => d.receipt.issue === issue && d.receipt.gate === gate)
+    .sort((a, b) => (a.d.atNs > b.d.atNs ? -1 : a.d.atNs < b.d.atNs ? 1 : b.idx - a.idx))
+    .map(({ d }) => ({ receipt: d.receipt, version: d.version, at: d.at, id: d.id }));
+}
+
 /** `issue`'s receipts that propose a user-impact class, oldest first by UTC epoch ns (`effectiveClass` folds them in order); fails closed on undecodable rows or unparseable timestamps. */
 function classedOf(issue: string, receipts: ReadonlyArray<ListedReceipt>): Latest[] {
   return receipts
@@ -657,6 +670,73 @@ function reportsFor(receipt: GateReceipt, surface: Pick<MatchedSurface, "name" |
   return receipt.evidence.filter(isGateReviewReportEvidence).filter((e) => e.report.surface === surface.name && e.report.reviewer.vocabulary.path === surface.class_taxonomy);
 }
 
+/** An earlier review that still answers for a surface, or why none does. */
+type Carried = { readonly from: Latest; readonly commit: string } | { readonly why: string };
+
+/** The path globs of `surface` matched against `paths`, on either registry side. */
+const surfacePaths = (sides: ReadonlyArray<SurfacesFile | null>, surface: string, paths: readonly string[]): string[] =>
+  sides.flatMap((reg) => (reg === null ? [] : matchSurfaces(reg, paths).filter((s) => s.name === surface).flatMap((s) => s.matched_files)));
+
+/**
+ * The earlier review of `surface` that a scoped re-review leaves standing. `history` is the gate's earlier
+ * receipts, newest first. The newest one that speaks of the surface decides, and an older pass is never
+ * reached past it: it speaks by a report on the surface, or by an open blocking or major finding on one of
+ * its files in another surface's report. It stands when every report it holds on the surface passes at the
+ * commit it was recorded on, that commit is in the head's history, and nothing of the surface changed since:
+ * no path its globs match on either registry side, not its vocabulary, not the registry, no door it links.
+ * A `BLOCKING` receipt counts only when one of its other reports holds the finding that blocks it.
+ */
+async function carriedReview(
+  surface: Pick<MatchedSurface, "name" | "class_taxonomy">,
+  history: ReadonlyArray<Latest>,
+  clean: boolean,
+  on: {
+    readonly g: Git;
+    readonly top: string;
+    readonly head: string;
+    readonly registry: string;
+    readonly sides: ReadonlyArray<SurfacesFile | null>;
+    /** Judges a receipt's reports as of `commit`, by the rules a report at the head is held to. */
+    readonly judging: (commit: string) => Checking;
+    /** Why a door the surface links is not known to be untouched since `commit`, or null. */
+    readonly doorGap: (commit: string) => Promise<string | null>;
+  },
+): Promise<Carried> {
+  const { name } = surface;
+  for (const from of history) {
+    const r = from.receipt;
+    const reports = r.evidence.filter(isGateReviewReportEvidence);
+    const own = reports.filter((e) => e.report.surface === name);
+    const openIn = (es: typeof reports) => es.flatMap((e) => e.report.findings.filter((f) => countsOpen(f, e.report)));
+    const elsewhere = openIn(reports.filter((e) => !own.includes(e)));
+    const [openHere] = surfacePaths(on.sides, name, elsewhere.map((f) => posix.normalize(f.file)));
+    if (own.length === 0 && openHere === undefined) continue;
+    const at = `the review recorded ${from.at}`;
+    if (openHere !== undefined) return { why: `${at} has an open finding on ${openHere}` };
+    if (r.verdict === "SKIPPED") return { why: `${at} is SKIPPED` };
+    if (clean && r.verdict !== "PASS") return { why: `${at} is ${r.verdict}, not PASS` };
+    if (reportsFor(r, surface).length !== own.length) return { why: `${at} used another vocabulary for ${name}` };
+    const a = r.artifact;
+    if (a._tag !== "git" || a.commit === undefined) return { why: `${at} names no commit` };
+    const commit = a.commit.toLowerCase();
+    if (!(await isAncestor(on.g, on.top, commit, on.head))) return { why: `${at} is at ${commit.slice(0, 12)}, which is not in the head's history` };
+    const checking = on.judging(commit);
+    const bad = await badDigest(checking, r.evidence);
+    if (bad !== null) return { why: `${at}: ${bad}` };
+    const judged = await judgeReports(checking, from, own);
+    if ("failed" in judged) return { why: `${at} does not pass for ${name}: ${judged.failed.why ?? judged.failed.status}` };
+    if (r.verdict === "BLOCKING" && elsewhere.length === 0) return { why: `${at} is BLOCKING with no finding elsewhere to explain it` };
+    const since = await changedBetween(on.g, on.top, commit, on.head);
+    if (since === null) return { why: `git could not list the changes since ${commit.slice(0, 12)}` };
+    const governing = [posix.normalize(on.registry), posix.normalize(surface.class_taxonomy)];
+    const touched = [...new Set([...surfacePaths(on.sides, name, since), ...since.filter((p) => governing.includes(p))])];
+    if (touched.length > 0) return { why: `${touched.length} path(s) of ${name} changed since it was reviewed at ${commit.slice(0, 12)} (${touched.slice(0, 3).join(", ")})` };
+    const door = await on.doorGap(commit);
+    return door === null ? { from, commit } : { why: door };
+  }
+  return { why: `no earlier review names ${name}` };
+}
+
 /** A gate named for a review: `review` is one of its kebab segments (`adversarial-review`); an external review gate is judged apart. */
 const isReviewGate = (gate: string): boolean => !EXTERNAL_REVIEW_GATES.has(gate) && gate.split("-").includes("review");
 
@@ -665,7 +745,9 @@ const isReviewGate = (gate: string): boolean => !EXTERNAL_REVIEW_GATES.has(gate)
  * only on a receipt carrying a review-report@1 for this surface (at that effort or above): the
  * skill, reviewer-identity and freshness checks run only on a report, so a bare verdict would skip
  * them all. `:clean` passes only on a `PASS`; any other qualifier never passes. A receipt that carries reports must carry one for this surface and its
- * vocabulary, qualified or not.
+ * vocabulary, qualified or not, except that `carry` may answer with an earlier review of a surface the
+ * latest one does not name; the latest is then judged without this surface's effort, which the earlier
+ * report owes instead.
  */
 async function judgeBarGate(
   surface: Pick<MatchedSurface, "name" | "class_taxonomy">,
@@ -673,7 +755,8 @@ async function judgeBarGate(
   qualifier: string | undefined,
   latest: Latest | undefined,
   judge: (requiredEffort: GateReviewEffort | undefined) => Promise<Judged>,
-): Promise<{ readonly status: string; readonly why?: string | undefined }> {
+  carry: (requiredEffort: GateReviewEffort | undefined, clean: boolean) => Promise<Carried>,
+): Promise<{ readonly status: string; readonly why?: string | undefined; readonly carried?: Extract<Carried, { readonly from: Latest }> | undefined }> {
   if (EXTERNAL_REVIEW_GATES.has(gate)) {
     // An external review carries no review-report@1, so it has no effort to judge: only `:clean` is read.
     if (qualifier !== undefined && qualifier !== CLEAN_QUALIFIER) {
@@ -688,16 +771,20 @@ async function judgeBarGate(
   if (qualifier !== undefined && effort === undefined && qualifier !== CLEAN_QUALIFIER) {
     return { status: "unjudged", why: `the :${qualifier} qualifier is not one eris judges (${[...GATE_REVIEW_EFFORTS, CLEAN_QUALIFIER].join(", ")}), so it never unlocks` };
   }
-  const judged = await judge(effort);
+  const reports: ReadonlyArray<GateReviewReportEvidence> = latest?.receipt.evidence.filter(isGateReviewReportEvidence) ?? [];
+  const reviewed = reports.length > 0;
+  const elsewhere = isReviewGate(gate) && reviewed && !reports.some((e) => e.report.surface === surface.name);
+  const judged = await judge(elsewhere ? undefined : effort);
   if (judged.status !== "pass" || latest === undefined) return judged;
-  const reviewed = latest.receipt.evidence.some(isGateReviewReportEvidence);
   const fix = `record ${gate} with a review-report@1 for surface ${surface.name} (vocabulary ${surface.class_taxonomy})${effort !== undefined ? ` at effort ${effort} or above` : ""}`;
   if ((effort !== undefined || isReviewGate(gate)) && !reviewed) return { status: "no-report", why: `the receipt carries no review-report@1; ${fix}` };
-  if (reviewed && reportsFor(latest.receipt, surface).length === 0) {
-    return { status: "wrong-surface", why: `no review-report@1 on the receipt names surface ${surface.name} and vocabulary ${surface.class_taxonomy}; ${fix}` };
+  const carried = elsewhere ? await carry(effort, qualifier === CLEAN_QUALIFIER) : undefined;
+  if (reviewed && reportsFor(latest.receipt, surface).length === 0 && !(carried !== undefined && "from" in carried)) {
+    const earlier = carried !== undefined ? `, and no earlier one stands for it (${carried.why})` : "";
+    return { status: "wrong-surface", why: `no review-report@1 on the receipt names surface ${surface.name} and vocabulary ${surface.class_taxonomy}${earlier}; ${fix}` };
   }
   if (qualifier === CLEAN_QUALIFIER && latest.receipt.verdict !== "PASS") return { status: "not-clean", why: `the latest receipt is ${latest.receipt.verdict}, not PASS; re-run it clean and record PASS` };
-  return judged;
+  return carried !== undefined && "from" in carried ? { ...judged, carried } : judged;
 }
 
 /** Head binding target for `humanSignoff` / `gateHumanSignoff`: requires a git artifact bound to `headSha` (relative to `base`). */
@@ -1143,11 +1230,40 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
   let dispatchLinear = false;
   const barUsed: { readonly gate: string; readonly id: string | undefined; readonly receipt: GateReceipt | undefined }[] = [];
   const crossed: AnnouncedSurface[] = [];
+  /** Why a door `surface` links is not known to be untouched between `commit` and the head, or null. */
+  const doorGapSince = async (surface: string, commit: string): Promise<string | null> => {
+    const own = [...linkedDoors(baseRegistry)].filter(([, s]) => s === surface).map(([id]) => id);
+    if (own.length === 0) return null;
+    const impact = input.changeImpact === undefined ? null : await input.changeImpact({ cwd: input.cwd, base: commit, headSha: head, env: g.env });
+    const doors = new Map((impact?.doors ?? []).map((d) => [d.id, d]));
+    for (const id of own) {
+      const d = doors.get(id);
+      if (d === undefined) return `door ${id}, which ${surface} links, could not be compared with ${commit.slice(0, 12)}`;
+      if (d.reaches !== undefined || d.change !== undefined) return `door ${id}, which ${surface} links, was changed or reached since ${commit.slice(0, 12)}`;
+    }
+    return null;
+  };
   /** Judge one bar gate owed to `surface` against its own name and vocabulary. */
   const judgeGate = async (name: string, surface: Pick<MatchedSurface, "name" | "class_taxonomy">, gate: string) => {
     const [gateName, qualifier] = splitGate(gate);
     const l = latest.get(gateName);
-    const judged = await judgeBarGate(surface, gateName, qualifier, l, (requiredEffort) => statusOf(judgeOn(input.issue, atHead, requiredEffort), l, read));
+    const judged = await judgeBarGate(
+      surface,
+      gateName,
+      qualifier,
+      l,
+      (requiredEffort) => statusOf(judgeOn(input.issue, atHead, requiredEffort), l, read),
+      (requiredEffort, clean) =>
+        carriedReview(surface, gateHistory(input.issue, gateName, listing.receipts).slice(1), clean, {
+          g,
+          top,
+          head,
+          registry: input.registry,
+          sides: [baseRegistry, headRegistry],
+          judging: (commit) => judgeOn(input.issue, { headSha: commit, headSource: "--head-sha", base: input.base, repo: expectedRepo }, requiredEffort),
+          doorGap: (commit) => doorGapSince(name, commit),
+        }),
+    );
     let status = judged.status;
     if (status === "pass" && l !== undefined) {
       const b = await barBoundToHead(g, top, gateName, l.receipt, head, input.pr);
@@ -1185,6 +1301,11 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
       } else reasons.push(`${name}: ${gate} was recorded at this head: fix its findings in a builder pass at a new head; it is not re-dispatched here`);
     }
     if (status === "pass" && !barUsed.some((b) => b.gate === gate)) barUsed.push({ gate, id: l?.id, receipt: l?.receipt });
+    if (status === "pass" && judged.carried !== undefined) {
+      const { from, commit } = judged.carried;
+      input.out(`@carried\t${gate}\t${name}\t${from.id ?? "-"}\t${commit.slice(0, 12)}`);
+      if (!barUsed.some((b) => b.gate === gate && b.id === from.id)) barUsed.push({ gate, id: from.id, receipt: from.receipt });
+    }
   };
 
   for (const name of names) {

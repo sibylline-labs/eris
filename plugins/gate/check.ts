@@ -71,6 +71,7 @@ import {
   type GateReceipt,
   type GateReviewEffort,
   type GateReviewReport,
+  type GateReviewReportEvidence,
   type GatesEndpoint,
   gateMode,
   hasValidDoorSignoffStamp,
@@ -365,7 +366,7 @@ async function issueRoots(c: Checking): Promise<ReadonlyArray<string>> {
 }
 
 /** The first evidence item whose digest does not hold, and why, or null. A failure to read a digest is not a verdict: it stops the check. */
-async function badDigest(c: Checking, evidence: ReadonlyArray<GateEvidence>): Promise<string | null> {
+export async function badDigest(c: Checking, evidence: ReadonlyArray<GateEvidence>): Promise<string | null> {
   for (const [i, e] of evidence.entries()) {
     if (isGateReviewReportEvidence(e)) {
       if (reviewReportDigest(e.report, e.body) !== e.sha256) return `evidence[${i}] (review-report) does not match its sha256`;
@@ -434,11 +435,16 @@ export async function statusOf(c: Checking, latest: Latest | undefined, doctrine
   return gap === null ? judged : { status: "incomplete", why: gap };
 }
 
-async function judge(c: Checking, latest: Latest | undefined, doctrine: DoctrineRead | null): Promise<Judged> {
-  if (latest === undefined) return { status: "missing" };
+/** What judging a receipt's review reports found: why they do not pass, or the staleness a human accepted. */
+export type JudgedReports = { readonly failed: Judged } | { readonly accepted: readonly string[] };
+
+/**
+ * Judge `reports` (each on `latest`'s receipt) at `c.input.head`: the skill, reviewer binding, findings,
+ * classes, effort, head, diff and staleness checks. The receipt's own verdict is not read here, since one
+ * report's open finding makes the whole receipt `BLOCKING`.
+ */
+export async function judgeReports(c: Checking, latest: Latest, reports: ReadonlyArray<GateReviewReportEvidence>): Promise<JudgedReports> {
   const r = latest.receipt;
-  const bad = await badDigest(c, r.evidence);
-  if (bad !== null) return { status: "bad-digest", why: bad };
   const accepted: string[] = [];
   const reviewMandateEnforced = c.input.mandateActive === true || isAtOrAfterCutover(latest.at, c.input.proseCutoverAt);
   const humanGrantAllowed =
@@ -448,16 +454,15 @@ async function judge(c: Checking, latest: Latest | undefined, doctrine: Doctrine
           const at = c.input.receiptAt?.get(rcpt);
           return at !== undefined && !isAtOrAfterCutover(at, c.input.proseCutoverAt);
         };
-  for (const e of r.evidence) {
-    if (!isGateReviewReportEvidence(e)) continue;
+  for (const e of reports) {
     const reviews = c.input.reviews;
     if (reviews === undefined) {
-      return { status: "blocking", why: "review-report evidence is judged only by an eris build that registers review skills; this build reads it as blocking" };
+      return { failed: { status: "blocking", why: "review-report evidence is judged only by an eris build that registers review skills; this build reads it as blocking" } };
     }
     const skill = e.report.reviewer.skill.name;
     if (c.input.reviewSkills !== undefined && !c.input.reviewSkills.includes(skill)) {
       const listed = c.input.reviewSkills.length > 0 ? c.input.reviewSkills.join(", ") : "none";
-      return { status: "blocking", why: `review skill ${skill} is not a registered review skill (review_skills at the merge-base: ${listed}); a human registers it` };
+      return { failed: { status: "blocking", why: `review skill ${skill} is not a registered review skill (review_skills at the merge-base: ${listed}); a human registers it` } };
     }
     let registeredSkills: ReadonlyArray<string> | undefined;
     if (reviews.skills !== undefined) {
@@ -468,22 +473,22 @@ async function judge(c: Checking, latest: Latest | undefined, doctrine: Doctrine
       registeredSkills = slot.value;
       if (!registeredSkills.includes(skill)) {
         const listed = registeredSkills.length > 0 ? registeredSkills.join(", ") : "none";
-        return { status: "blocking", why: `review skill ${skill} is not a registered review skill (registered: ${listed}); a human registers it` };
+        return { failed: { status: "blocking", why: `review skill ${skill} is not a registered review skill (registered: ${listed}); a human registers it` } };
       }
     }
     const unbound = reviewReceiptBindingFailure(e.report, r);
-    if (unbound !== null) return { status: "blocking", why: unbound };
+    if (unbound !== null) return { failed: { status: "blocking", why: unbound } };
     if (!isValidTargetRepo(e.report.target.repo)) {
       const label = e.report.target.repo.replace(/\s+/g, " ").trim();
-      return { status: "blocking", why: `review-report target.repo ${label || "(blank)"} is not a valid <owner>/<repo> slug` };
+      return { failed: { status: "blocking", why: `review-report target.repo ${label || "(blank)"} is not a valid <owner>/<repo> slug` } };
     }
     if (c.input.head?.repo !== undefined) {
       if (!isValidTargetRepo(c.input.head.repo)) {
         const label = c.input.head.repo.replace(/\s+/g, " ").trim();
-        return { status: "blocking", why: `expected repo ${label || "(blank)"} is not a valid <owner>/<repo> slug` };
+        return { failed: { status: "blocking", why: `expected repo ${label || "(blank)"} is not a valid <owner>/<repo> slug` } };
       }
       if (e.report.target.repo.toLowerCase() !== c.input.head.repo.toLowerCase()) {
-        return { status: "blocking", why: `review-report target.repo ${e.report.target.repo} does not match expected repo ${c.input.head.repo}` };
+        return { failed: { status: "blocking", why: `review-report target.repo ${e.report.target.repo} does not match expected repo ${c.input.head.repo}` } };
       }
     }
     const resolved = await resolveTargetHead(c.input.g, c.input.cwd, e.report.target.repo, c.input.head?.base, c.input.head?.headSha, e.report.target.head_sha, e.report.target.pr);
@@ -522,7 +527,7 @@ async function judge(c: Checking, latest: Latest | undefined, doctrine: Doctrine
         humanGrantAllowed,
       }),
     });
-    if (!derived.pass) return { status: derived.status, why: derived.why };
+    if (!derived.pass) return { failed: { status: derived.status, why: derived.why } };
     if (headSha === undefined || diffSha256 === undefined) {
       const missing = [headSha === undefined ? "head_sha" : null, diffSha256 === undefined ? "diff_sha256" : null].filter((x): x is string => x !== null).join(" and ");
       const repoLabel = e.report.target.repo.replace(/\s+/g, " ").trim();
@@ -531,8 +536,10 @@ async function judge(c: Checking, latest: Latest | undefined, doctrine: Doctrine
           ? `no checkout of ${repoLabel} here or in the clone-root map`
           : `could not compute ${missing} in ${repoLabel}`;
       return {
-        status: "unresolved",
-        why: `cannot verify review-report target ${missing} (${detail}); run from a checkout of ${repoLabel} or pass --head-sha and --diff-sha256`,
+        failed: {
+          status: "unresolved",
+          why: `cannot verify review-report target ${missing} (${detail}); run from a checkout of ${repoLabel} or pass --head-sha and --diff-sha256`,
+        },
       };
     }
     // A stale or unverifiable skill/vocabulary falls back to human approval, never to a pass.
@@ -545,19 +552,34 @@ async function judge(c: Checking, latest: Latest | undefined, doctrine: Doctrine
         continue;
       }
       return {
-        status: "review-stale",
-        why: `${stale.join("; ")}; v3 mandate stamp does not cover direct-root door:signoff for review-stale:${r.gate} on ${c.input.issue}`,
+        failed: {
+          status: "review-stale",
+          why: `${stale.join("; ")}; v3 mandate stamp does not cover direct-root door:signoff for review-stale:${r.gate} on ${c.input.issue}`,
+        },
       };
     }
     if (reviewMandateEnforced) {
       return {
-        status: "review-stale",
-        why: `${stale.join("; ")}; prose approval is retired under Mandate (re-run the review on main or record with a direct-root door:signoff mandate stamp)`,
+        failed: {
+          status: "review-stale",
+          why: `${stale.join("; ")}; prose approval is retired under Mandate (re-run the review on main or record with a direct-root door:signoff mandate stamp)`,
+        },
       };
     }
-    if (!isHumanGrant(r.authorized)) return { status: "review-stale", why: `${stale.join("; ")}; needs human approval` };
+    if (!isHumanGrant(r.authorized)) return { failed: { status: "review-stale", why: `${stale.join("; ")}; needs human approval` } };
     accepted.push(...stale);
   }
+  return { accepted };
+}
+
+async function judge(c: Checking, latest: Latest | undefined, doctrine: DoctrineRead | null): Promise<Judged> {
+  if (latest === undefined) return { status: "missing" };
+  const r = latest.receipt;
+  const bad = await badDigest(c, r.evidence);
+  if (bad !== null) return { status: "bad-digest", why: bad };
+  const judgedReports = await judgeReports(c, latest, r.evidence.filter(isGateReviewReportEvidence));
+  if ("failed" in judgedReports) return judgedReports.failed;
+  const { accepted } = judgedReports;
   if (r.verdict === "BLOCKING") return { status: "blocking" };
   // A gateway-stamped mandate use is the skip's grant; a prose grant beside it is context and never a fallback for a mismatched stamp.
   if (r.verdict === "SKIPPED" && r.schema === GATE_RECEIPT_SCHEMA_V3 && r.mandate !== undefined) {

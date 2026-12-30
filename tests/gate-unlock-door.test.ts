@@ -13,7 +13,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, setDefaultTimeou
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { gzipSync } from "node:zlib";
-import { gatesEndpoint, readDoctrine, RUNGS, sha256Hex, validateSurfacesYaml } from "eris/gates-contract";
+import { type GateReviewReportEvidence, gatesEndpoint, readDoctrine, reviewReportDigest, RUNGS, sha256Hex, validateSurfacesYaml } from "eris/gates-contract";
 import { owedBy, targetChanges } from "../plugins/gate/burden";
 import { GateFailure } from "../plugins/gate/failure";
 import { gateHandler, type GateDeps } from "../plugins/gate/gate";
@@ -35,6 +35,7 @@ const NOW = new Date("2026-11-20T12:00:00.000Z");
 const REVIEW_DOC = "# review\nclean\n";
 const ISSUE = "ABC-1";
 const LEDGER = "ABC-9";
+const LEDGER2 = "ABC-10";
 const ASSET_HOST = ["uploads", "linear", "app"].join(".");
 const [HUMAN_BEFORE, HUMAN_AFTER, AUTO] = [RUNGS[0], RUNGS[1], RUNGS[2]];
 
@@ -225,6 +226,7 @@ async function unlock(
   opts: {
     issue?: Record<string, unknown>[];
     ledger?: Record<string, unknown>[];
+    ledger2?: Record<string, unknown>[];
     doctrineText?: string;
     doctrineNull?: boolean;
     doctrineRead?: ReturnType<typeof readDoctrine> | null;
@@ -242,6 +244,7 @@ async function unlock(
   store = {};
   for (const r of opts.issue ?? []) put(ISSUE, r);
   for (const r of opts.ledger ?? []) put(LEDGER, r);
+  for (const r of opts.ledger2 ?? []) put(LEDGER2, r);
   const ep = gatesEndpoint(`http://127.0.0.1:${server.port}`, LOGIN);
   if (!ep.ok) throw new Error(ep.failure.what);
   const headSha = opts.headSha ?? git(cwd, "rev-parse", "HEAD");
@@ -1633,6 +1636,124 @@ ${REVIEW_SKILLS}`;
       changeImpact: reachBilling,
     });
     expect({ rc: passed.rc, last: passed.stdout.split("\n").at(-2) }).toEqual({ rc: 0, last: "@unlock\tunlocked\tmerge" });
+  });
+});
+
+describe("checkUnlock merge: a re-review scoped to the surfaces that changed", () => {
+  const BILLING_DOOR = "srn:entrypoint:shop-api/bill";
+  const surfaceOf = (name: string, extra = "", bar = "adversarial-review") => `  ${name}:
+    paths:
+      - src/${name}/**
+    class_taxonomy: thoughts/vocabulary/${name}.md
+${extra}    one_way_unlock:
+      merge: [${bar}]
+    ledger: ${name === "auth" ? LEDGER : LEDGER2}
+`;
+  const registry = (billingExtra = "", bar?: string) => `surfaces:\n${surfaceOf("auth", "", bar)}${surfaceOf("billing", billingExtra, bar)}${REVIEW_SKILLS}`;
+
+  type Report = GateReviewReportEvidence;
+  const withFinding = (e: Report, file: string): Report => {
+    const report = { ...e.report, findings: [{ id: "open-1", severity: "blocking" as const, class: "S1", file, line: 1, status: "open" as const, evidence: "seen" }] };
+    return { ...e, report, sha256: reviewReportDigest(report, "") };
+  };
+
+  /** Round 1 at `c1` reviews both surfaces and blocks on auth; `fix` makes the next commit, reviewed for auth alone. */
+  function rounds(fix: (d: string) => void, reg = registry()) {
+    const { d, head: c1, base } = shop(reg, (dir) => {
+      write(dir, "src/auth/login.ts", "export const a = 2;\n");
+      write(dir, "src/billing/pay.ts", "export const p = 2;\n");
+    });
+    fix(d);
+    git(d, "add", "-A");
+    git(d, "commit", "-q", "-m", "fix");
+    const head = git(d, "rev-parse", "HEAD");
+    const on = (commit: string, surface: string): Report => reviewed({ actor: "op@example.com" }, { dir: d, base, head: commit, surface }).evidence[0]!;
+    const round = (commit: string, evidence: Report[], verdict = "PASS") => bound("adversarial-review", commit, ISSUE, { verdict, evidence });
+    const first = round(c1, [withFinding(on(c1, "auth"), "src/auth/login.ts"), on(c1, "billing")], "BLOCKING");
+    const second = round(head, [on(head, "auth")]);
+    const ledgerRows = (ledger: string, surface: string) => [
+      fileReceipt("audit-surfaces", ledger),
+      fileReceipt("unlocked-merge", ledger, { evidence: [line(["unlocked one-way: merge", `surface: ${surface}`, `issue: ${ISSUE} head: ${head}`].join("\n"))] }),
+    ];
+    const judge = (reviews: Record<string, unknown>[], changeImpact?: (req: ChangeImpactRequest) => Promise<ChangeImpact | null>) =>
+      unlock(d, {
+        doctrineText: POSTURE("{ one-way: human, two-way: self, unlock: on }"),
+        issue: [defineFuture(head, ["door: one-way (+0 -1 ~0)"], { authorized: "Pat asked: drop it" }), bound("posture-check", head), ...reviews],
+        ledger: ledgerRows(LEDGER, "auth"),
+        ledger2: ledgerRows(LEDGER2, "billing"),
+        ...(changeImpact !== undefined ? { changeImpact } : {}),
+      });
+    return { c1, head, on, round, first, second, judge };
+  }
+  const fixAuth = (d: string) => write(d, "src/auth/login.ts", "export const a = 3;\n");
+
+  // admits: integration: whether a surface changed since its review is git history read at runtime.
+  it("carries the untouched surface's earlier passing report, out of a BLOCKING round too, and names it", async () => {
+    /** When the earlier report is not read, every round re-reviews every surface; when it is read silently, no one can tell which review the merge rests on: observed on the exit and the @carried row. */
+    const r = rounds(fixAuth);
+    const out = await r.judge([r.first, r.second]);
+    expect({ rc: out.rc, last: out.stdout.split("\n").at(-2), err: out.stderr.includes("wrong-surface") }).toEqual({ rc: 0, last: "@unlock\tunlocked\tmerge", err: false });
+    expect(out.stdout.split("\n").filter((l) => l.startsWith("@carried"))).toEqual([expect.stringMatching(new RegExp(`^@carried\tadversarial-review\tbilling\tc-\\d+\t${r.c1.slice(0, 12)}$`))]);
+  });
+
+  // admits: integration: each of these is a different way a changed or unreviewed surface could pass on an old report.
+  it("fails closed when the surface, its vocabulary or the registry changed, or no earlier report stands for it", async () => {
+    /** When any of these carries, code no reviewer saw merges without a human: observed on the exit and the reason for billing. */
+    const refused = async (out: Awaited<ReturnType<ReturnType<typeof rounds>["judge"]>>, why: string) => {
+      expect({ why, rc: out.rc, carried: out.stdout.includes("@carried") }).toEqual({ why, rc: 3, carried: false });
+      expect(out.stderr).toContain("billing: adversarial-review: wrong-surface");
+      expect(out.stderr).toContain(why);
+    };
+    const touched = rounds((d) => (fixAuth(d), write(d, "src/billing/new.ts", "x\n")));
+    await refused(await touched.judge([touched.first, touched.second]), "1 path(s) of billing changed since it was reviewed");
+    const vocab = rounds((d) => (fixAuth(d), write(d, "thoughts/vocabulary/billing.md", "## S1: x\n")));
+    await refused(await vocab.judge([vocab.first, vocab.second]), "(thoughts/vocabulary/billing.md)");
+    const narrowed = rounds((d) => (fixAuth(d), write(d, ".claude/surfaces.yml", `${registry()}# edited\n`)));
+    await refused(await narrowed.judge([narrowed.first, narrowed.second]), "(.claude/surfaces.yml)");
+
+    const r = rounds(fixAuth);
+    await refused(await r.judge([r.second]), "no earlier review names billing");
+    const passed = r.round(r.c1, [r.on(r.c1, "auth"), r.on(r.c1, "billing")]);
+    const failed = r.round(r.c1, [withFinding(r.on(r.c1, "billing"), "src/billing/pay.ts")], "BLOCKING");
+    await refused(await r.judge([passed, failed, r.second]), "does not pass for billing");
+    const crossed = r.round(r.c1, [withFinding(r.on(r.c1, "auth"), "src/billing/pay.ts")], "BLOCKING");
+    await refused(await r.judge([passed, crossed, r.second]), "open finding on src/billing/pay.ts");
+    await refused(await r.judge([{ ...passed, verdict: "BLOCKING" }, r.second]), "no finding elsewhere to explain it");
+    await refused(await r.judge([r.round("f".repeat(40), [r.on(r.c1, "billing")]), r.second]), "not in the head's history");
+    const tampered = { ...r.on(r.c1, "billing"), sha256: "0".repeat(64) };
+    await refused(await r.judge([r.round(r.c1, [tampered]), r.second]), "does not match its sha256");
+  });
+
+  // admits: integration: the qualifier a surface owes must bind the report that answers for it.
+  it("holds the earlier report to the surface's effort and :clean", async () => {
+    /** When the qualifier is judged on the scoped receipt alone, a weaker old review meets a stricter bar: observed on the exit. */
+    const max = rounds(fixAuth, registry("", "adversarial-review:max"));
+    expect((await max.judge([max.first, max.second])).stderr).toContain("effort high is below required max");
+    const clean = rounds(fixAuth, registry("", "adversarial-review:clean"));
+    expect((await clean.judge([clean.first, clean.second])).stderr).toContain("is BLOCKING, not PASS");
+    const pass = clean.round(clean.c1, [clean.on(clean.c1, "auth"), clean.on(clean.c1, "billing")]);
+    expect((await clean.judge([pass, clean.second])).rc).toBe(0);
+  });
+
+  // admits: integration: a linked door is reached through code outside the surface's own globs.
+  it("does not carry a surface whose linked door the later commits reach", async () => {
+    /** When only globs are compared, a change behind the surface's door merges on a review that never saw it: observed on the exit per door fact, read from the reviewed commit. */
+    const r = rounds((d) => (fixAuth(d), write(d, "src/other.ts", "y\n")), registry(`    entrypoints: [${BILLING_DOOR}]\n`));
+    const since = (door: ChangeDoor | null) => async (req: ChangeImpactRequest): Promise<ChangeImpact> => ({
+      ingress: [],
+      refusals: [],
+      doors: req.base === r.c1 ? (door === null ? [] : [door]) : [{ id: BILLING_DOOR }],
+    });
+    expect((await r.judge([r.first, r.second], since({ id: BILLING_DOOR }))).rc).toBe(0);
+    for (const [door, why] of [
+      [{ id: BILLING_DOOR, reaches: "srn:service:shop (src/other.ts)" }, "was changed or reached since"],
+      [{ id: BILLING_DOOR, change: "changed" }, "was changed or reached since"],
+      [null, "could not be compared"],
+    ] as const) {
+      const out = await r.judge([r.first, r.second], since(door));
+      expect(out.rc).toBe(3);
+      expect(out.stderr).toContain(why);
+    }
   });
 });
 

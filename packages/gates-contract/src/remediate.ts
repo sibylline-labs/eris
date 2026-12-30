@@ -18,6 +18,8 @@ import {
   safeCommentId,
 } from "./receipt";
 import { isBlankActor, isNonReviewerActor, sameActorOrSession } from "./review-report";
+import { ADVERSARIAL_REVIEW_GATE } from "./routing-schema";
+import { UNLOCK_ACTIONS } from "./surfaces";
 
 export const REMEDIATE_GATE = "remediate";
 /** The name of the inline text evidence item a launch receipt carries its round in. */
@@ -71,6 +73,8 @@ export interface RemediationState {
   readonly rounds: readonly Round[];
   /** The active (or most recently cleared) `max_rounds` hand-off (a `remediate` BLOCKING), and the human-granted PASS that cleared it, if any. */
   readonly handOff?: { readonly comment: string; readonly cleared?: string | undefined } | undefined;
+  /** The `BLOCKING` `adversarial-review` receipts since the last human clear (`clearedBy`), oldest first, by sanitized comment id: what bounds a review launch. */
+  readonly reviews: { readonly blocking: readonly string[]; readonly clearedBy?: string | undefined };
   /** Whether any `remediate` receipt exists (a launch, hand-off or clear), or an unparseable timestamp was observed. */
   readonly any: boolean;
   /** Sanitized comment ids of records whose `createdAt` failed strict ISO-8601 parsing (fail closed in `remediateRow`). */
@@ -129,15 +133,24 @@ export interface RemediationStateOptions {
   readonly directRootOnly?: boolean | undefined;
 }
 
-/** Whether a `remediate` `PASS` clears a standing hand-off: direct-root v3 `door:signoff` (`door=remediate`), or pre-cutover prose human grant. A v3 receipt carrying a mismatched or delegated `mandate` stamp always fails closed and never falls back to prose. */
-function clearsHandOff(issue: string, r: GateReceipt, createdAt: string, opts?: RemediationStateOptions): boolean {
-  if (r.verdict !== "PASS" || r.issue !== issue) return false;
+/** Whether a `PASS` is a human's clear for one of `doors` (none: never): a direct-root v3 `door:signoff` stamp naming it, or a pre-cutover prose human grant. A v3 receipt carrying a mismatched or delegated `mandate` stamp always fails closed and never falls back to prose. */
+function humanClears(issue: string, r: GateReceipt, createdAt: string, doors: ReadonlyArray<string>, opts?: RemediationStateOptions): boolean {
+  if (doors.length === 0 || r.verdict !== "PASS" || r.issue !== issue) return false;
   if (r.schema === GATE_RECEIPT_SCHEMA_V3 && r.mandate !== undefined) {
-    return hasValidDoorSignoffStamp(r, REMEDIATE_GATE, issue, { directRootOnly: opts?.directRootOnly ?? true });
+    return doors.some((door) => hasValidDoorSignoffStamp(r, door, issue, { directRootOnly: opts?.directRootOnly ?? true }));
   }
   if (opts?.requireMandate === true || isAtOrAfterCutover(createdAt, opts?.proseCutoverAt)) return false;
   return isHumanGrant(r.authorized);
 }
+
+/** Whether a `remediate` `PASS` clears a standing hand-off. */
+const clearsHandOff = (issue: string, r: GateReceipt, createdAt: string, opts?: RemediationStateOptions): boolean => humanClears(issue, r, createdAt, [REMEDIATE_GATE], opts);
+
+/** The gates whose human-granted `PASS` restarts the review count, and the doors each may sign. */
+const REVIEW_CLEARS: ReadonlyMap<string, ReadonlyArray<string>> = new Map<string, ReadonlyArray<string>>([
+  [REMEDIATE_GATE, [REMEDIATE_GATE]],
+  ["door-signoff", UNLOCK_ACTIONS],
+]);
 
 /** Partitions an issue's receipt records (any order) into rounds, oldest first by UTC epoch ns (ties keep listing order); records with unparseable `createdAt` never fold and are flagged fail-closed. */
 export function stateOf(issue: string, records: ReadonlyArray<ListedReceipt>, opts?: RemediationStateOptions): RemediationState {
@@ -157,6 +170,8 @@ export function stateOf(issue: string, records: ReadonlyArray<ListedReceipt>, op
   const rounds: { n: number; launch?: Round["launch"]; reports: DatedReport[] }[] = [{ n: 0, reports: [] }];
   const invalidRounds: string[] = [];
   let handOff: { comment: string; cleared?: string } | undefined;
+  let blockingReviews: string[] = [];
+  let reviewsClearedBy: string | undefined;
   let any = invalidTimestamps.length > 0;
   for (const c of sorted) {
     const parsed = decodePayload(c.version, c.payload);
@@ -167,6 +182,11 @@ export function stateOf(issue: string, records: ReadonlyArray<ListedReceipt>, op
     }
     const receipt = parsed.receipt;
     if (receipt.issue !== issue) continue;
+    if (receipt.gate === ADVERSARIAL_REVIEW_GATE && receipt.verdict === "BLOCKING") blockingReviews.push(safeCommentId(c.id));
+    else if (humanClears(issue, receipt, c.createdAt, REVIEW_CLEARS.get(receipt.gate) ?? [], opts)) {
+      blockingReviews = [];
+      reviewsClearedBy = safeCommentId(c.id);
+    }
     if (receipt.gate === REMEDIATE_GATE) {
       any = true;
       const record = roundOf(receipt);
@@ -182,6 +202,7 @@ export function stateOf(issue: string, records: ReadonlyArray<ListedReceipt>, op
   return {
     rounds,
     handOff,
+    reviews: { blocking: blockingReviews, ...(reviewsClearedBy !== undefined ? { clearedBy: reviewsClearedBy } : {}) },
     any,
     ...(invalidTimestamps.length > 0 ? { invalidTimestamps } : {}),
     ...(invalidRounds.length > 0 ? { invalidRounds } : {}),

@@ -16,6 +16,8 @@
  *     is supplied; an external review gate (`EXTERNAL_REVIEW_GATES`, `linear-review`) carries no
  *     report: it binds to the head and pull request through its one `pr: <N> @ <sha>` evidence line
  *     (requiring `--pr <N>`), and takes only the `:clean` qualifier;
+ *     a passing review that names other surfaces only leaves this one to the newest earlier review that
+ *     speaks of it, which stands (`@carried`) while nothing of the surface changed since (`carriedReview`);
  *   the surface's ledger issue holds a passing `audit-surfaces` receipt younger than `audit_ttl`, fewer
  *     than `change_budget` `unlocked-<action>` receipts since it, and an announcement for this head
  *     (or `--announce` writes it now, re-reading the lock first);

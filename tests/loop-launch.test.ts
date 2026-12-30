@@ -12,6 +12,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, setDefaultTimeou
 import { spawnSync } from "node:child_process";
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { doorSignoffScope, GATE_RECEIPT_SCHEMA_V3, sha256Hex } from "eris/gates-contract";
 import { readClaim } from "../plugins/loop/claims";
 import { LOOP_DEFAULTS } from "../plugins/index";
 import type { LoopDefaults } from "../plugins/loop/index";
@@ -297,5 +298,116 @@ describe("eris loop launch --stack-on", () => {
     const r = await launch(["--stack-on", "41"], { env: { PATH: join(w.dir, "bin") } });
     expect([r.rc, slugOf(r.stderr)]).toEqual([2, "loop-stack-on-unresolved"]);
     expect(w.seen).toEqual([]);
+  });
+});
+
+describe("eris loop launch adversarial-review: the round cap", () => {
+  const ROOT = "01JZ8K3M4N5P6Q7R8S9T0V1W2X";
+  const CHILD = "01JZ8K3M4N5P6Q7R8S9T0V1W2Y";
+  const receipt = (gate: string, verdict: string, over: Record<string, unknown> = {}) => ({
+    schema: "gate-receipt@v2",
+    gate,
+    issue: "ABC-7",
+    verdict,
+    artifact: { _tag: "file", path: "/n/review.md", sha256: sha256Hex("review") },
+    actor: "session:reviewer",
+    evidence: [],
+    recorded_at: "2026-11-17T09:00:00.000Z",
+    ...over,
+  });
+  const blocked = () => receipt("adversarial-review", "BLOCKING");
+  const cleared = (gate: string, door: string, id = ROOT) =>
+    receipt(gate, "PASS", {
+      schema: GATE_RECEIPT_SCHEMA_V3,
+      authorized: "Pat asked: go on",
+      mandate: { id, use_id: "01JZ8K3M4N5P6Q7R8S9T0V1W01", root_id: ROOT, scope: doorSignoffScope(door, "ABC-7")!, chain_digest: "A".repeat(43), attestation: "aa.bb.cc" },
+    });
+  const listed = (rows: unknown[], over: Record<string, unknown> = {}) =>
+    w.refuse.set("GET /v1/gates/receipts", () =>
+      Response.json({
+        issue: "ABC-7",
+        receipts: rows.map((payload, i) => ({ comment_id: `c${i + 1}`, created_at: new Date(Date.UTC(2026, 10, 17, 9, i)).toISOString(), marker_version: "v2", payload })),
+        invalid: 0,
+        mandate_active: true,
+        contract_version: "gates-contract/v1",
+        ...over,
+      }),
+    );
+  const review = (extra: string[] = []) => loop(w, ["launch", "adversarial-review", "abc-7", "--cwd", w.repo, "--model", "sonnet", ...extra]);
+  const policy = (remediate?: { on: ["unlock-gate-fail"]; loop: "fixer"; max_rounds: number }) => {
+    const posture = BUNDLE.postures["business-as-usual"]!;
+    return w.setBundle({
+      ...BUNDLE,
+      postures: { "business-as-usual": { ...posture, policy: { ...posture.policy, ...(remediate !== undefined ? { remediate } : {}) } } },
+      loops: { ...BUNDLE.loops, "adversarial-review": "# Review\n\nReview it.\n" },
+    });
+  };
+
+  // admits: integration: the cap is read from hosted policy and hosted receipts at launch time; no type or lint can hold it.
+  it("refuses at max_rounds BLOCKING reviews with nothing claimed or spawned, whatever the flags", async () => {
+    /** When the cap is skipped, read late, or bypassed by --force or --unclaimed, reviews ping-pong with no human: observed on the slug, the exit, the gateway's writes and the claude calls. */
+    await policy({ on: ["unlock-gate-fail"], loop: "fixer", max_rounds: 3 });
+    listed([blocked(), blocked(), blocked()]);
+    for (const extra of [[], ["--force"], ["--unclaimed"]]) {
+      const r = await review(extra);
+      expect([extra, r.rc, slugOf(r.stderr), r.stdout]).toEqual([extra, 3, "gate-review-round-cap", ""]);
+      expect(r.stderr).toContain("ABC-7 holds 3 BLOCKING adversarial-review receipt(s), and max_rounds is 3");
+    }
+    expect(w.calls()).toEqual([]);
+    expect(w.seen.filter((s) => s.method !== "GET")).toEqual([]);
+
+    // One short of the cap launches, and another loop is never counted.
+    listed([blocked(), receipt("adversarial-review", "PASS"), blocked()]);
+    expect((await review(["--unclaimed"])).rc).toBe(0);
+    listed([blocked(), blocked(), blocked()]);
+    expect((await launch(["--unclaimed"])).rc).toBe(0);
+  });
+
+  // admits: integration: an absent policy block must bound the loop, never free it.
+  it("falls back to the default cap when the posture has no remediate block", async () => {
+    /** When a missing block reads as no cap, an org that never set one gets unbounded reviews: observed on the exit at the default of 2. */
+    await policy();
+    listed([blocked(), blocked()]);
+    const r = await review();
+    expect([r.rc, slugOf(r.stderr)]).toEqual([3, "gate-review-round-cap"]);
+    expect(r.stderr).toContain("max_rounds is 2");
+  });
+
+  // admits: algorithmic: which receipts reset the count is a fold over stamps and time.
+  it("restarts the count on a human clear only", async () => {
+    /** When a human clear does not reset the count, an approved issue stays stuck; when a prose, delegated or wrong-door receipt does, an agent resets its own cap: observed on the exit per clear. */
+    await policy({ on: ["unlock-gate-fail"], loop: "fixer", max_rounds: 2 });
+    for (const good of [cleared("remediate", "remediate"), cleared("door-signoff", "merge")]) {
+      listed([blocked(), blocked(), good, blocked()]);
+      expect((await review(["--unclaimed", "--force"])).rc).toBe(0);
+      listed([blocked(), blocked(), good, blocked(), blocked()]);
+      const again = await review(["--unclaimed", "--force"]);
+      expect([again.rc, slugOf(again.stderr)]).toEqual([3, "gate-review-round-cap"]);
+      expect(again.stderr).toContain("holds 2 BLOCKING adversarial-review receipt(s) since a human cleared it (c3)");
+    }
+    for (const bad of [
+      receipt("remediate", "PASS", { authorized: "Pat asked: go on" }),
+      cleared("remediate", "remediate", CHILD),
+      cleared("remediate", "merge"),
+      cleared("door-signoff", "remediate"),
+      { ...cleared("door-signoff", "merge"), verdict: "BLOCKING" },
+    ]) {
+      listed([blocked(), blocked(), bad]);
+      const r = await review(["--unclaimed", "--force"]);
+      expect([r.rc, slugOf(r.stderr)]).toEqual([3, "gate-review-round-cap"]);
+    }
+  });
+
+  // admits: integration: an unread round must refuse, not count as absent.
+  it("refuses when the receipts cannot be listed or decoded", async () => {
+    /** When a failed or partial listing reads as zero rounds, an outage lifts the cap: observed on the exit and the empty claude calls. */
+    await policy();
+    listed([blocked()], { invalid: 1 });
+    expect(slugOf((await review()).stderr)).toBe("gate-contract-mismatch");
+    listed([{ ...blocked(), verdict: "MAYBE" }]);
+    expect(slugOf((await review()).stderr)).toBe("gate-contract-mismatch");
+    w.refuse.set("GET /v1/gates/receipts", () => new Response("down", { status: 503 }));
+    expect((await review()).rc).not.toBe(0);
+    expect(w.calls()).toEqual([]);
   });
 });
