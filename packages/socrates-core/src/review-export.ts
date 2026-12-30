@@ -39,7 +39,10 @@ export interface ReviewCriterion {
 }
 
 export interface ReviewCompileOptions {
-  /** Omit entry hashes and deterministically scrub private links, tracker keys and internal labels for public repos. */
+  /**
+   * Public-repo mode: excludes org-wide Canon (compiling project Load-Bearing Decisions only),
+   * omits entry hashes and deterministically scrubs private links, tracker keys and internal labels.
+   */
   readonly public?: boolean;
 }
 
@@ -191,9 +194,10 @@ const GROUPS = [
 /** The block between the markers, markers included, ending in a newline; `omitted` counts entries past the cap. */
 export function compileReviewSection(sources: ReviewSources, options: ReviewCompileOptions = {}): { section: string; omitted: number } {
   const isPublic = options.public === true;
+  const groups = isPublic ? GROUPS.filter((g) => g.key !== "canon") : GROUPS;
   let omitted = 0;
   let used = 0;
-  const body = GROUPS.flatMap(({ key, heading }) => {
+  const body = groups.flatMap(({ key, heading }) => {
     const kept = prepareEntries(sources[key], isPublic).map(renderEntry).filter((text) => {
       // Once one entry is left out, every later one is too: the block is a prefix of the docs.
       if (omitted === 0 && used + text.length <= REVIEW_SECTION_MAX_CHARS - 1000) {
@@ -225,7 +229,8 @@ export function compileReviewSection(sources: ReviewSources, options: ReviewComp
 /** The same entries as named criteria, split between entries so none passes the instructions limit. */
 export function reviewCriteria(sources: ReviewSources, options: ReviewCompileOptions = {}): ReviewCriterion[] {
   const isPublic = options.public === true;
-  return GROUPS.flatMap(({ key, criterion }) => {
+  const groups = isPublic ? GROUPS.filter((g) => g.key !== "canon") : GROUPS;
+  return groups.flatMap(({ key, criterion }) => {
     const chunks: string[] = [];
     for (const text of prepareEntries(sources[key], isPublic).map(renderEntry)) {
       const last = chunks.at(-1);

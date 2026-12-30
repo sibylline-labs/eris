@@ -31,7 +31,10 @@ export interface ReviewCriterion {
     instructions: string;
 }
 export interface ReviewCompileOptions {
-    /** Omit entry hashes and deterministically scrub private links, tracker keys and internal labels for public repos. */
+    /**
+     * Public-repo mode: excludes org-wide Canon (compiling project Load-Bearing Decisions only),
+     * omits entry hashes and deterministically scrubs private links, tracker keys and internal labels.
+     */
     readonly public?: boolean;
 }
 /** Deterministically strip private links, tracker keys, register/requirements labels, internal paths and hashes from review prose. */

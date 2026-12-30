@@ -1352,7 +1352,8 @@ prints, which reads that run and starts no other.
 ### socrates-export-drifted
 
 `eris socrates export-review --check --out <path>` found the file out of step
-with Canon and the project's Load-Bearing Decisions: its `socrates-review`
+with Canon and the project's Load-Bearing Decisions (or with the project's
+public Load-Bearing Decisions when `--public` is passed): its `socrates-review`
 block differs from the one compiled now, the file has no block, or it is
 missing. Nothing was written. Fix: run the same command without `--check` and
 commit the file it writes.
@@ -1429,12 +1430,12 @@ because the endpoint said the org does not have it (HTTP 404, or 409 for a
 Canon doc nobody has chosen), and went on with the others. `eris socrates
 export-review` emits the same warning when the project's `lbd` doc returns HTTP
 404 `socrates_doc_not_found` (a stub-enrolled project with no Load-Bearing
-Decisions doc in Linear yet), and exports Canon alone with
-`### Load-bearing decisions` set to `(none)`. The line names the doc and the
-refusal, and the settings link when the endpoint sent one. Fix: open the link
-or create the doc in Linear; a brief that read nothing, or an `export-review`
-missing Canon or hitting any other refusal, fails with `socrates-refused`
-instead.
+Decisions doc in Linear yet), and exports Canon alone (or an empty
+project-decisions block under `--public`) with `### Load-bearing decisions` set
+to `(none)`. The line names the doc and the refusal, and the settings link when
+the endpoint sent one. Fix: open the link or create the doc in Linear; a brief
+that read nothing, or an `export-review` missing Canon in private mode or
+hitting any other refusal, fails with `socrates-refused` instead.
 
 ### socrates-canon-leg-unset
 
