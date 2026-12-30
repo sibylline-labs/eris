@@ -911,6 +911,7 @@ function run(options: StartBusOptions, paths: BusPaths, lock: DirLockHandle): Bu
     /** Detach a dropped session from the hub: now when the socket is open, and again on each open until it is confirmed. */
     const detachOnHub = (session: string): void => {
       detaching.add(session);
+      attached.delete(session);
       hub.send({ t: "session_detach", session });
     };
     /** Send `binding`'s attach on the live hub socket, stamped with its activity when the hub tracks it; false when no socket is open or its session is paused or away. */
