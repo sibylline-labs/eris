@@ -78,7 +78,7 @@ const SINGLE_LINE = /^[^\r\n\u2028\u2029]*$/;
 export const oneLine = (max: number) =>
   nonEmpty(max).check(Schema.isPattern(SINGLE_LINE, { expected: "must be a single line" })).check(Schema.makeFilter((s) => s.trim().length > 0, { expected: "must not be blank" }));
 
-export const Url = upTo(SOCRATES_SOURCE_MAX_LENGTH).check(Schema.isPattern(/^https?:\/\/[^\s\u0000-\u001f\u007f-\u009f\\`/?#]+[^\s\u0000-\u001f\u007f-\u009f\\`]*$/, { expected: "must be an absolute http(s) URL" }));
+export const Url = upTo(SOCRATES_SOURCE_MAX_LENGTH).check(Schema.isPattern(/^https?:\/\/[^\s\u0000-\u001f\u007f-\u009f\\`/?#]+[^\s\u0000-\u001f\u007f-\u009f\\`]*$/u, { expected: "must be an absolute http(s) URL" }));
 
 /** The version a team Canon write sends, so a server that predates team Canons refuses it instead of storing it as the org Canon. */
 export const SOCRATES_TEAM_CANON_VERSION = "1.1.0" as const;
@@ -90,7 +90,7 @@ export const SocratesEvidenceKind = Schema.Literals(["code", "doc", "session_utt
 export const SocratesCandidateState = Schema.Literals(["pending", "filed", "needs_input", "resolved", "rejected"]);
 export const SocratesEvidenceContent = nonBlank(SOCRATES_EVIDENCE_MAX_LENGTH);
 /** Where a fragment came from: an absolute http(s) URL, or `repo@sha:path#L<n>[-L<m>]`. */
-export const SocratesProvenance = upTo(SOCRATES_SOURCE_MAX_LENGTH).check(Schema.isPattern(/^(?:https?:\/\/[^\s\u0000-\u001f\u007f-\u009f\\`/?#]+[^\s\u0000-\u001f\u007f-\u009f\\`]*|[A-Za-z0-9._/-]+@[0-9a-f]{7,40}:[^\s\u0000-\u001f\u007f-\u009f\\`#]+#L[1-9][0-9]*(?:-L?[1-9][0-9]*)?)$/, { expected: "must be an http(s) URL or repo@sha:path#L<n>" }));
+export const SocratesProvenance = upTo(SOCRATES_SOURCE_MAX_LENGTH).check(Schema.isPattern(/^(?:https?:\/\/[^\s\u0000-\u001f\u007f-\u009f\\`/?#]+[^\s\u0000-\u001f\u007f-\u009f\\`]*|[A-Za-z0-9._/-]+@[0-9a-f]{7,40}:[^\s\u0000-\u001f\u007f-\u009f\\`#]+#L[1-9][0-9]*(?:-L?[1-9][0-9]*)?)$/u, { expected: "must be an http(s) URL or repo@sha:path#L<n>" }));
 
 export const SocratesCandidate = Schema.Struct({
   kind: SocratesCandidateKind,
