@@ -182,12 +182,13 @@ function signoffView(policy: DoctrinePolicy | null | undefined, other: DoctrineP
 
 /**
  * Each gate either side raises on a profile, at the mode it runs at there: `off` when nothing raises it.
- * A gate the profile does not require (it leaves it out, or forbids it) never runs there, so it is no effect.
+ * A gate the profile does not require (it leaves it out, or forbids it) never runs there, and a name no
+ * profile has raises nothing, so neither is an effect: the view is empty then, never the entries as written.
  */
 function profileGatesView(profiles: Readonly<Record<string, Profile>>, policy: DoctrinePolicy | null | undefined, other: DoctrinePolicy | null | undefined): Json | undefined {
   const sides = [policy?.profile_gates ?? {}, other?.profile_gates ?? {}];
+  if (sides.every((s) => Object.keys(s).length === 0)) return undefined;
   const raising = Object.keys(profiles).filter((name) => sides.some((s) => Object.hasOwn(s, name)));
-  if (raising.length === 0) return undefined;
   const gatesOf = (profile: string) => (profiles[profile]?.require ?? []).filter((gate) => sides.some((s) => Object.hasOwn(s[profile] ?? {}, gate)));
   return Object.fromEntries(raising.map((profile) => [profile, Object.fromEntries(gatesOf(profile).map((gate) => [gate, gateMode(policy, gate, profile)]))]));
 }

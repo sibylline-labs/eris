@@ -7,8 +7,8 @@
  *  - The crossing is the union of what the branch already changes (`--base`, else `origin/main`, to HEAD
  *    and to the working tree, untracked files included, so neither hides the other) and the registered names on a `surfaces:` evidence line,
  *    so a scope recorded before any code is still held to the surfaces it plans to touch.
- *  - The registry is read at the fork and in the working tree, so a branch that drops a surface from
- *    `.claude/surfaces.yml` still crosses it. A registry that does not validate refuses.
+ *  - The registry is read at the fork, the base's tip, HEAD and in the working tree, so no edit to
+ *    `.claude/surfaces.yml`, committed or not, hides a surface another side registers. A registry that does not validate refuses.
  *  - With no `--base` and no `origin/main` to measure from, only the declared names count, and `say` is told.
  *  - A name neither registry holds is never counted. A repo with no registry crosses nothing.
  */
@@ -76,7 +76,9 @@ export async function crossedSurfaces(input: SliceInput): Promise<string[]> {
   if (top === null) return [];
   const fork = await mergeBase(input.g, top, input.base ?? DEFAULT_BASE, "HEAD");
   if (fork === null && input.base !== undefined) usage(`--base ${input.base}: names no commit this branch shares history with`, "Name the branch this change forked from, fetched first in a shallow clone.");
-  const registries = [worktreeRegistry(top), fork === null ? null : await registryAt(input.g, top, fork, REGISTRY)].filter((r) => r !== null);
+  const revs = fork === null ? ["HEAD"] : [fork, input.base ?? DEFAULT_BASE, "HEAD"];
+  const committedRegistries = await Promise.all(revs.map((rev) => registryAt(input.g, top, rev, REGISTRY)));
+  const registries = [worktreeRegistry(top), ...committedRegistries].filter((r) => r !== null);
   if (registries.length === 0) return [];
   if (fork === null) input.say?.(`WARN gate record: ${DEFAULT_BASE} shares no commit with this branch, so only the surfaces a 'surfaces:' line names are counted; pass --base <ref>`);
   const [committed, tracked, untracked] =

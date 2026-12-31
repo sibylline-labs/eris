@@ -773,6 +773,46 @@ describe("understand-scope surface count", () => {
     expect(posts()).toHaveLength(3);
   });
 
+  // admits: integration: each side of git can register a surface the others lack; one left unread lets an edit to the registry hide a crossing. Observed at the named surfaces over real commits.
+  it("counts a surface registered on any one side: the base's tip, HEAD or the working tree", async () => {
+    /** When a side of the registry stops being read, an edit on another side hides the fourth surface; observed at the refusal. */
+    const three = registry(...FOUR.slice(0, 3));
+    const path = ".claude/surfaces.yml";
+    const start = () => {
+      const dir = checkout("o/r", { [path]: three, "README.md": "x\n" });
+      git(dir, "checkout", "-qb", "feat");
+      for (const name of FOUR) {
+        mkdirSync(join(dir, name), { recursive: true });
+        writeFileSync(join(dir, name, "a.ts"), "x\n");
+      }
+      git(dir, "add", ...FOUR);
+      git(dir, "commit", "-qm", "four paths, three registered");
+      return dir;
+    };
+    const commitRegistry = (dir: string) => {
+      writeFileSync(join(dir, path), registry(...FOUR));
+      git(dir, "commit", "-qm", "register the fourth", path);
+    };
+    const refused = "crosses 4 registered surfaces (auth, cors, secrets, webhooks)";
+    expect((await scope(start())).code).toBe(0);
+
+    const inTree = start();
+    writeFileSync(join(inTree, path), registry(...FOUR));
+    expect((await scope(inTree)).err).toContain(refused);
+
+    const atHead = start();
+    commitRegistry(atHead);
+    writeFileSync(join(atHead, path), three);
+    expect((await scope(atHead)).err).toContain(refused);
+
+    const onMain = start();
+    git(onMain, "checkout", "-q", "main");
+    commitRegistry(onMain);
+    git(onMain, "update-ref", "refs/remotes/origin/main", "main");
+    git(onMain, "checkout", "-q", "feat");
+    expect((await scope(onMain)).err).toContain(refused);
+  });
+
   // admits: algorithmic: a scope is recorded before any code exists, so the declared names are the only signal; counting unregistered or repeated names, or another gate's evidence, would refuse work that is small enough.
   it("counts the registered names a surfaces: line declares, once each, on a passing understand-scope only", async () => {
     /** When declared names are ignored, or unregistered and repeated ones count, the guard misses planned work or blocks small work; observed at the exit code. */

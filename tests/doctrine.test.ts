@@ -109,6 +109,8 @@ describe("eris doctrine: profile_gates", () => {
     const effect = async (after: object) => (await box().run(["doctrine", "effect"], { stdin: JSON.stringify({ contract: "policy", before: { gates: { "plan-review": "off" } }, after }) })).stdout;
     expect(await effect({ gates: { "plan-review": "off" }, profile_gates: { deep: { "plan-review": "on" } } })).toStartWith("profile_gates.deep.plan-review: off → on. Plans now get the full review");
     expect(await effect({ gates: { "plan-review": "off" }, profile_gates: { deep: { "premise-gate": "lite" } } })).toBe("");
+    // A profile that does not exist raises nothing, alone or beside one that does.
+    expect(await effect({ gates: { "plan-review": "off" }, profile_gates: { deeep: { "plan-review": "on" } } })).toBe("");
     // A gate the profile forbids or leaves out never runs there, whatever the entry says.
     const s = box();
     await Bun.write(join(s.dir, "p.yaml"), "spine: { require: [final-gates], forbid: [plan-review] }\ndeep: [plan-review, final-gates]\n");

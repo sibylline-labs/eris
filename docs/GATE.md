@@ -61,8 +61,8 @@ file, and appends one `gate-receipt@v2` record. stdout is the new comment's id, 
   Everything carried inline, `--authorized` and `--reason` pass the secret scan first: a match refuses the record
   ([`gate-secret-detected`](ERRORS.md#gate-secret-detected), exit 2) and names the rule, never the text.
 - A passing `understand-scope` may cross at most 3 surfaces registered in `.claude/surfaces.yml`. `record`
-  counts those the branch changes since `--base` (default `origin/main`; the registry is read at the fork and
-  in the working tree) and the registered names on a `surfaces: <name>, ...` evidence line, which is how a
+  counts those the branch changes since `--base` (default `origin/main`; the registry is read at the fork, the base's
+  tip, `HEAD` and in the working tree) and the registered names on a `surfaces: <name>, ...` evidence line, which is how a
   scope recorded before any code declares what it will touch. More is refused before anything is sent
   ([`gate-mega-slice-uncarved`](ERRORS.md#gate-mega-slice-uncarved), exit 3) unless a
   `carve-override: <why>` evidence line says why the work is not split.
