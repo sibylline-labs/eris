@@ -3,7 +3,7 @@
  * whether a bound receipt was judged against the bar the head is held to.
  *
  * A receipt is a judgement of a change under a bar. Merging the base moves neither exactly when every
- * input of that judgement is the same at both commits, so `carriedAcrossBase` proves each input and
+ * input of that judgement is the same at both commits, so `gateBoundToHead` proves each input and
  * refuses on the first it cannot prove:
  *
  *   history     the branch took only clean two-parent merges of commits on the target's own first-parent
@@ -89,7 +89,6 @@ async function carryGap(g: Git, top: string, lc: string, lh: string, at: Landing
   const tip = at.tip.toLowerCase();
   const [forkThen, forkNow] = await Promise.all([soleMergeBase(g, top, tip, lc), soleMergeBase(g, top, tip, lh)]);
   if (forkThen === null || forkNow === null) return "the branch and its target have no single merge-base";
-  if (forkThen === lc) return "that commit is already on the target";
   const landed = await firstParentsTo(g, top, tip, forkThen);
   if (landed === null) return "the merge-base is not on the target's own history (one of the branch's commits landed on its own)";
   const own = new Set([forkThen, ...landed.map(([sha]) => sha!)]);
@@ -135,29 +134,42 @@ export async function gateBoundToHead(g: Git, top: string, gate: string, commit:
     gap = e.failure.what;
   }
   if (gap === undefined) return strict;
-  return gap === null ? { bound: true } : { bound: false, why: `recorded at ${commit.slice(0, 12)}, before a merge of the base, and ${gap}` };
+  return gap === null ? { bound: true } : { ...strict, why: `recorded at ${commit.slice(0, 12)}, before a merge of the base, and ${gap}` };
 }
 
-/** What a change between two commits is held to: each surface it crosses with the class lists it may be judged by, and each governance file it sets. */
-async function crossings(g: Git, top: string, registry: string, from: string, to: string): Promise<{ readonly at: Map<string, Set<string>>; readonly base: SurfacesFile | null } | null> {
+/**
+ * What a change between two commits is held to, each with the class lists it may be judged by: every surface
+ * and the changed file that crosses it, every one of `doors` and the surface that links it at `from`, and every
+ * governance file it sets. Null when git failed.
+ */
+async function crossings(g: Git, top: string, registry: string, from: string, to: string, doors: readonly string[]): Promise<Map<string, Set<string>> | null> {
   const paths = await changedBetween(g, top, from, to);
   if (paths === null) return null;
   const at = new Map<string, Set<string>>();
-  const sides = [[from, await registryAt(g, top, from, registry)], [to, await registryAt(g, top, to, registry)]] as const;
-  for (const [rev, reg] of sides) {
+  const add = (key: string, value: string) => void at.set(key, (at.get(key) ?? new Set()).add(value));
+  const [base, head] = [await registryAt(g, top, from, registry), await registryAt(g, top, to, registry)];
+  for (const [rev, reg] of [[from, base], [to, head]] as const) {
     for (const s of reg === null ? [] : matchSurfaces(reg, paths)) {
-      const vocabulary = await recordAt(g, top, rev, s.class_taxonomy);
-      if (vocabulary === null) return null;
-      const key = `surface ${s.name}`;
-      at.set(key, (at.get(key) ?? new Set()).add(`${s.class_taxonomy}\0${vocabulary}`));
+      const list = await recordAt(g, top, rev, s.class_taxonomy);
+      if (list === null) return null;
+      for (const file of s.matched_files) add(`surface ${s.name} over ${file}`, `${s.class_taxonomy}\0${list}`);
     }
   }
-  for (const p of governancePaths(registry, sides.map(([, reg]) => reg), paths)) {
+  const linked = linkedDoors(base);
+  for (const id of doors) {
+    const name = linked.get(id);
+    if (name === undefined) continue;
+    const path = vocabularyPath(name, base!.surfaces[name]!);
+    const list = await recordAt(g, top, from, path);
+    if (list === null) return null;
+    add(`surface ${name} through ${id}`, `${path}\0${list}`);
+  }
+  for (const p of governancePaths(registry, [base, head], paths)) {
     const file = await recordAt(g, top, to, p);
     if (file === null) return null;
-    at.set(`governance file ${p}`, new Set([file]));
+    add(`governance file ${p}`, file);
   }
-  return { at, base: sides[0][1] };
+  return at;
 }
 
 /**
@@ -173,13 +185,12 @@ export async function unjudgedCrossing(
   at: { readonly tip: string; readonly fork: string; readonly registry: string; readonly doors: readonly string[] },
 ): Promise<string | null> {
   if ((await revParse(g, "HEAD", top)) === commit) return null;
-  const unread = `what it was judged against at ${commit.slice(0, 12)} could not be read`;
+  const again = "merge the base into the branch if it is behind, then record it again";
+  const unread = `what it was judged against at ${commit.slice(0, 12)} could not be read: ${again}`;
   const forkThen = await soleMergeBase(g, top, at.tip, commit);
   if (forkThen === null) return unread;
-  const [then, now] = [await crossings(g, top, at.registry, forkThen, commit), await crossings(g, top, at.registry, at.fork, "HEAD")];
+  const [then, now] = [await crossings(g, top, at.registry, forkThen, commit, at.doors), await crossings(g, top, at.registry, at.fork, "HEAD", at.doors)];
   if (then === null || now === null) return unread;
-  const gone = [...now.at].filter(([key, values]) => [...values].some((v) => then.at.get(key)?.has(v) !== true)).map(([key]) => key);
-  const [linkedThen, linkedNow] = [linkedDoors(then.base), linkedDoors(now.base)];
-  gone.push(...at.doors.filter((id) => linkedThen.get(id) !== linkedNow.get(id)).map((id) => `door ${id}`));
-  return gone.length === 0 ? null : `it was recorded at ${commit.slice(0, 12)}, before ${some(gone)} read as it does here: merge the base into the branch if it is behind, then record it again`;
+  const gone = [...now].filter(([key, values]) => [...values].some((v) => then.get(key)?.has(v) !== true)).map(([key]) => key);
+  return gone.length === 0 ? null : `it was recorded at ${commit.slice(0, 12)}, before ${some(gone)} read as it does here: ${again}`;
 }

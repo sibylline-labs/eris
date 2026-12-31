@@ -18,6 +18,8 @@ rules:
         - plugins/gate/unlock.ts
         # Whether a sign-off or review outlives a merge of the base, and the bar it was judged against
         - plugins/gate/landing.ts
+        # The git proofs that binding rests on: head binding, clean merges, net changes, merge history
+        - plugins/gate/git.ts
         # The other open pull requests a merge would carry, which keep it human-signed
         - plugins/gate/contained.ts
         # Hosted CI routing, allowlists, and posture evaluation

@@ -10,7 +10,7 @@
  *
  *   the posture sets `signoff.unlock: on`;
  *   every bar gate's latest receipt passes and is bound to the PR head: its `git` artifact's commit is
- *     the head, or an ancestor of it with only gate notes changed since (git.ts `commitBoundToHead`), or one
+ *     the head, or an ancestor of it with only gate notes changed and no merge since (git.ts `commitBoundToHead`), or one
  *     whose judgement a merge of the verified target left as it was (landing.ts `gateBoundToHead`), and it was
  *     made against all the change is held to here (landing.ts `unjudgedCrossing`);
  *     a review gate (`isReviewGate`) passes only on a review-report@1, qualified or not; a qualifier
@@ -513,7 +513,7 @@ export async function verifiedHeadSha(g: Git, top: string, headSha: string, chec
   );
 }
 
-/** Whether a receipt's artifact is bound to `head`: recorded at it, or at an ancestor with only gate notes since. */
+/** Whether a receipt's artifact is bound to `head`: recorded at it, or at an ancestor with only gate notes and no merge since. */
 function boundToHead(g: Git, top: string, artifact: GateArtifact, head: string): Promise<CommitBound> {
   if (artifact._tag !== "git" || artifact.commit === undefined) return Promise.resolve({ bound: false, why: "the receipt names no commit (a file artifact)" });
   return commitBoundToHead(g, top, artifact.commit, head);
@@ -881,6 +881,11 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
     const why = await gap;
     return why === null ? b : { bound: false, why };
   };
+  /** Whether the code has moved past a review. A blocking one is not outrun by a merge that leaves the code it blocked as it was. */
+  const movedPast = async (receipt: GateReceipt): Promise<boolean> => {
+    const b = await speaksFor(receipt);
+    return !b.bound && b.moved === true && !(receipt.verdict === "BLOCKING" && b.sameCode === true);
+  };
   const atHead: CheckInput["head"] = { headSha: head, headSource: "--head-sha", base: input.base, repo: expectedRepo, ...(landing !== undefined ? { landing } : {}) };
   const judgeOn = (
     issue: string,
@@ -1140,7 +1145,7 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
       // second review on the same code (no verdict shopping).
       const a = l?.receipt.artifact;
       const namedCommit = a?._tag === "git" && a.commit !== undefined;
-      const moved = l === undefined || (namedCommit && (await speaksFor(l.receipt)).moved === true);
+      const moved = l === undefined || (namedCommit && (await movedPast(l.receipt)));
       if (moved) dispatch = true;
       else if (l !== undefined && !namedCommit) reasons.push(`${name}: ${gate} names no commit, so it is not re-dispatched here: re-record it over the PR head (a git artifact)`);
       // `no-report` names its own fix (record the report at this head): there are no findings to build.

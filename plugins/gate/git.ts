@@ -199,7 +199,8 @@ export function cloneRoot(env: Env, slug: string): string | null {
 /** The directory gate notes are committed under: a commit that changes only these stays bound to its head. */
 export const NOTE_PREFIX = "thoughts/";
 
-export type CommitBound = { readonly bound: true } | { readonly bound: false; readonly why: string };
+/** `sameCode`: unbound by a merge alone, over a tree that is the same outside `NOTE_PREFIX`. */
+export type CommitBound = { readonly bound: true } | { readonly bound: false; readonly why: string; readonly sameCode?: true };
 
 export const FULL_SHA = /^[0-9a-f]{40}$/i;
 
@@ -225,7 +226,7 @@ export async function commitBoundToHead(g: Git, top: string, c: string, head: st
   const merges = await run(g, top, ["rev-list", "--min-parents=2", "--max-count=1", lh, `^${lc}`, "--"]);
   if (!ok(merges)) return { bound: false, why: `git could not list the commits ${lc.slice(0, 12)}..${lh.slice(0, 12)}` };
   const merge = captured(merges.stdout);
-  return merge === "" ? { bound: true } : { bound: false, why: `a merge (${merge.slice(0, 12)}) came after it was recorded at ${lc.slice(0, 12)}, and may have dropped the other side's work` };
+  return merge === "" ? { bound: true } : { bound: false, why: `a merge (${merge.slice(0, 12)}) came after it was recorded at ${lc.slice(0, 12)}, and may have dropped the other side's work`, sameCode: true };
 }
 
 /** What changed from commit `from` to `to`, as `path -> "<modes> <blobs> <status>"`, gate notes left out; null when git failed. A path is its raw bytes as latin1, so two names that are not UTF-8 stay two. */

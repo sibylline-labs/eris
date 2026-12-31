@@ -471,15 +471,19 @@ So does every other receipt: `define-future`, `surface-widen`, a `user_impact` c
 **The bar it was judged against.** Under `--unlock` and in the unlock leg of `gate ci`, a bound sign-off or
 bar receipt must also have been judged against everything the change is held to now. CI checks out a merge
 commit, so its registry can be newer than the branch's. The receipt reads `stale-head` when, since it was
-recorded, the change has come to cross a surface it did not, a class list it is judged by has changed, a file
-it edits has become a governance file, or a linked door that crosses a surface was linked. A new signature at
+recorded, a file of the change has come under a surface it was not under, a class list it is judged by has
+changed, a file it edits has become a governance file, or a linked door that crosses a surface was linked. A new signature at
 the same head does not help: merge the base into the branch, then record it again. Registry edits that do none of
 these leave the receipt alone.
 
-Not covered: with no merge since the receipt, a door that was already linked may reach the change only
-through code the target has added since; CI's `@reach` rows show it, but the sign-off still holds. A receipt
-does not name the branch the pull request targeted, so record it again after a retarget. A branch commit pushed
-onto the target by fast-forward cannot be told from the target's own history.
+Not covered:
+
+- With no merge since the receipt, the target may have edited a file the change also edits, taken part of the
+  change and reverted it, or added code through which an already linked door reaches the change. CI judges the
+  merged tree and prints the `@reach` rows, but the receipt still holds.
+- Across a merge, the target may have changed code that the change calls but does not edit. Tests judge that.
+- A receipt does not name the branch the pull request targeted, so record it again after a retarget.
+- A branch commit pushed onto the target by fast-forward cannot be told from the target's own history.
 
 ### Unlock (`--unlock`)
 
@@ -498,7 +502,7 @@ human, against `.claude/surfaces.yml` at the merge-base of `--base` (default `or
   both `door: <action>` and `hard-rule: <id>` evidence lines (printing `@hard-rule\toverridden\t<id>`).
 - Non-skipped `define-future`, `surface-widen`, and `user_impact` receipts must be bound to the PR head
   (a git artifact with a full 40-hex commit SHA at the head, or at an ancestor with only `thoughts/` gate
-  notes changed since): stale or unbound receipts fail closed to `one-way` / uncovered, while earlier
+  notes changed and no merge since): stale or unbound receipts fail closed to `one-way` / uncovered, while earlier
   `define-future` history and guarded `U2`/`U3` classes remain monotonic. An unreadable or invalid doctrine
   (or one with no active posture) fails closed on two-way surface crossings and governance diffs as well.
 - `--announce` records idempotent `unlocked-<action>` receipts on each crossed ledger (and on the
@@ -588,7 +592,7 @@ A bar gate may be an external review: `linear-review` (or `linear-review:clean`)
 ran, so it carries no `review-report@1` and is never judged as one. It passes when its latest
 receipt passes (`:clean` needs `PASS`; any other qualifier, such as `:max`, never passes) and is
 bound to the head and pull request through its one `pr: <N> @ <sha>` evidence line: the sha is the head,
-or an ancestor with only gate notes changed since, and `--pr <N>` must be supplied and match the receipt's
+or an ancestor with only gate notes changed and no merge since, and `--pr <N>` must be supplied and match the receipt's
 PR number. A receipt with no such line, two that differ, an omitted `--pr <N>`, or a different PR number
 reads `stale-head` (and a receipt for a different PR re-dispatches `linear-review` for `--pr <N>`).
 
@@ -824,7 +828,7 @@ With `--issue`, a wider diff passes only when all governance changes are committ
 uncommitted working-tree edits on governed files) and the issue's latest `surface-widen` receipt
 passes (its artifact has not drifted), carries an `--authorized` grant that is not `doctrine:` (the
 rule `door-signoff` uses for a human-only door), is bound to `HEAD` (a committed git artifact at
-`HEAD` or an ancestor with only `thoughts/` changed since, consistent with `eris gate ci` and
+`HEAD` or an ancestor with only `thoughts/` changed and no merge since, consistent with `eris gate ci` and
 `eris gate check --unlock`), and its artifact holds every current wider row verbatim. A later
 widening adds a row the artifact lacks, so one grant never covers it: a wider row over file content
 (a vocabulary, a checklist, a review skill file) names the head content (`head sha256:<12 hex>`,

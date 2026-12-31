@@ -3,7 +3,7 @@
  * whether a bound receipt was judged against the bar the head is held to.
  *
  * A receipt is a judgement of a change under a bar. Merging the base moves neither exactly when every
- * input of that judgement is the same at both commits, so `carriedAcrossBase` proves each input and
+ * input of that judgement is the same at both commits, so `gateBoundToHead` proves each input and
  * refuses on the first it cannot prove:
  *
  *   history     the branch took only clean two-parent merges of commits on the target's own first-parent

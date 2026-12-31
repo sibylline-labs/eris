@@ -10,7 +10,7 @@
  *
  *   the posture sets `signoff.unlock: on`;
  *   every bar gate's latest receipt passes and is bound to the PR head: its `git` artifact's commit is
- *     the head, or an ancestor of it with only gate notes changed since (git.ts `commitBoundToHead`), or one
+ *     the head, or an ancestor of it with only gate notes changed and no merge since (git.ts `commitBoundToHead`), or one
  *     whose judgement a merge of the verified target left as it was (landing.ts `gateBoundToHead`), and it was
  *     made against all the change is held to here (landing.ts `unjudgedCrossing`);
  *     a review gate (`isReviewGate`) passes only on a review-report@1, qualified or not; a qualifier

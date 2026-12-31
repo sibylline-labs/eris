@@ -18,7 +18,8 @@ import { owedBy, targetChanges } from "../plugins/gate/burden";
 import { GateFailure } from "../plugins/gate/failure";
 import { gateHandler, type GateDeps } from "../plugins/gate/gate";
 import type { ChangeDoor, ChangeImpact, ChangeImpactRequest } from "../plugins/gate/index";
-import { changedPaths, commitBoundToHead, liveGit, memoReads, mergeBase } from "../plugins/gate/git";
+import { changedPaths, commitBoundToHead, liveGit, memoReads, mergeBase, netEntries } from "../plugins/gate/git";
+import { gateBoundToHead } from "../plugins/gate/landing";
 import { DEFAULT_RUNGS, doorRung } from "../plugins/gate/ladder";
 import { changedBetween, isStrictlyTighterGovernance } from "../plugins/gate/monotone";
 import { checkUnlock, oneWayDoorLine, reviewDispatch, unlockBar } from "../plugins/gate/unlock";
@@ -1524,6 +1525,23 @@ describe("receipts recorded before a merge of the base", () => {
     expect((await commitBoundToHead(live(), b.d, b.at, commit(b.d, "note"))).bound).toBe(true);
   });
 
+  // admits: boundary-io: git paths are bytes; decoded as UTF-8, a file the target edits took the key of another, and one hidden in a merge took the key of a reviewed one.
+  it("tells apart two names that are not UTF-8", async () => {
+    const { d, at, base } = branch();
+    const main = git(d, "commit-tree", `${base}^{tree}`, "-p", base, "-m", "on main");
+    const tree = (...names: string[]) => {
+      const blob = git(d, "rev-parse", "HEAD:review.md");
+      const listing = Buffer.concat([Buffer.from(`${git(d, "ls-tree", "HEAD")}\n`.replaceAll("\n", "\0")), ...names.map((n) => Buffer.from(`100644 blob ${blob}\t${n}\0`, "latin1"))]);
+      return Bun.spawnSync(["git", "mktree", "-z"], { cwd: d, stdin: listing }).stdout.toString().trim();
+    };
+    const signedAt = git(d, "commit-tree", tree("x\xff"), "-p", at, "-m", "signed");
+    const renamed = git(d, "commit-tree", tree("x\xfe"), "-p", signedAt, "-m", "renamed");
+    const landing = { tip: main, registry: ".claude/surfaces.yml" };
+    const merged = (first: string, t: string) => git(d, "commit-tree", t, "-p", first, "-p", main, "-m", "merge");
+    expect((await gateBoundToHead(live(), d, "door-signoff", signedAt, merged(signedAt, tree("x\xff")), landing)).bound).toBe(true);
+    expect([...(await netEntries(live(), d, signedAt, renamed))!.keys()]).toHaveLength(2);
+  });
+
   /** Check out the merge commit CI builds of `head` onto origin/main. */
   const ciCheckout = (d: string, head: string) => {
     git(d, "checkout", "-q", "--detach", "main");
@@ -1540,6 +1558,9 @@ describe("receipts recorded before a merge of the base", () => {
     ["registers a surface over a signed file", { registry: REGISTRY() }, (d) => write(d, ".claude/surfaces.yml", TWO), {}],
     ["rewrites a crossed surface's class list", { seed: (d) => write(d, "docs/auth.md", "## A1: one\n"), registry: TWO.replace("    ledger: ABC-9\n", "    class_taxonomy: docs/auth.md\n    ledger: ABC-9\n") }, (d) => write(d, "docs/auth.md", "## A1: one\n\n## A2: two\n"), {}],
     ["makes a signed file a class list", { change: (d) => write(d, "docs/payments.md", "none\n") }, (d) => write(d, ".claude/surfaces.yml", REGISTRY(BILLING + PAYMENTS)), {}],
+    ["rewrites the class list of a surface only a door crosses", { registry: REGISTRY(BILLING + LINKED), seed: (d) => write(d, "thoughts/vocabulary/portal.md", "## P1: one\n") }, (d) => write(d, "thoughts/vocabulary/portal.md", "## P1: one\n\n## P2: two\n"), { changeImpact: REACHED }],
+    ["widens a crossed surface over another signed file", { registry: REGISTRY() }, (d) => write(d, ".claude/surfaces.yml", REGISTRY().replace("- src/auth/**", "- src/auth/**\n      - src/billing/**")), {}],
+    ["rewrites the class list of a surface only the change registers", { seed: (d) => write(d, "docs/payments.md", "## P1: one\n"), change: (d) => (write(d, ".claude/surfaces.yml", REGISTRY(BILLING + PAYMENTS)), write(d, "src/payments/a.ts", "p\n")) }, (d) => write(d, "docs/payments.md", "## P1: one\n\n## P2: two\n"), {}],
     ["links a door that reaches the change", {}, (d) => write(d, ".claude/surfaces.yml", REGISTRY(BILLING + LINKED)), { changeImpact: REACHED }],
   ])("in a CI merge checkout, receipts at the PR head do not answer for a base that since %s", async (_, opts, edit, extra) => {
     const b = branch(opts);
@@ -1564,6 +1585,26 @@ describe("receipts recorded before a merge of the base", () => {
     const got = await judge(b);
     expect({ rc: got.rc, signoff: got["door-signoff"] }).toEqual({ rc: 3, signoff: ["stale-head"] });
     expect((await unlock(b.d, { pr: 1, issue: [signed(head)] })).rc).toBe(0);
+  });
+
+  // admits: integration: with two merge-bases the older bar cannot be named; the refusal must hold, and say how to clear it, since signing the same head again does not.
+  it("in a CI merge checkout, a criss-cross history refuses a sign-off until the base is merged", async () => {
+    const b = branch();
+    onMain(b.d, unrelated);
+    mergeMain(b.d);
+    git(b.d, "checkout", "-q", "main");
+    git(b.d, "merge", "-q", "--no-ff", "--no-edit", b.at);
+    git(b.d, "update-ref", "refs/remotes/origin/main", "main");
+    git(b.d, "checkout", "-q", "feat");
+    write(b.d, "src/auth/guard.ts", "deny();\n");
+    const at = commit(b.d, "second");
+    ciCheckout(b.d, at);
+    const got = await unlock(b.d, { pr: 1, headSha: at, issue: [signed(at)] });
+    expect({ rc: got.rc, says: got.stderr.includes("could not be read: merge the base into the branch") }).toEqual({ rc: 3, says: true });
+    git(b.d, "checkout", "-q", "feat");
+    const head = mergeMain(b.d);
+    ciCheckout(b.d, head);
+    expect((await unlock(b.d, { pr: 1, headSha: head, issue: [signed(head)] })).rc).toBe(0);
   });
 
   // admits: integration: registry edits land daily; voiding a signature for one that does not touch what the change crosses costs a passkey per open pull request.
@@ -1613,6 +1654,7 @@ describe("receipts recorded before a merge of the base", () => {
     ["a base that edits the class list of a surface only the change registers", "changed what it is judged by (docs/payments.md)", { seed: (d) => write(d, "docs/payments.md", "## P1: one\n"), change: (d) => (write(d, ".claude/surfaces.yml", REGISTRY(BILLING + PAYMENTS)), write(d, "src/payments/a.ts", "p\n")) }, (d) => write(d, "docs/payments.md", "## P1: one\n\n## P2: two\n")],
     ["a base that edits a registered review skill", "changed what it is judged by (skills/", { seed: (d) => write(d, "skills/code-quality-review/SKILL.md", "# r\n") }, (d) => write(d, "skills/code-quality-review/SKILL.md", "# r2\n")],
     ["a base that edits the repo's gate policy", "changed what it is judged by (gates.yaml)", { seed: (d) => write(d, "gates.yaml", "a: 1\n") }, (d) => write(d, "gates.yaml", "a: 2\n")],
+    ["a base that edits the root manifest", "changed what it is judged by (eris.yaml)", { seed: (d) => write(d, "eris.yaml", "ratchets: []\n") }, (d) => write(d, "eris.yaml", "ratchets: [] # reviewed\n")],
     ["a linked door that newly reaches the change", "links external doors", { registry: REGISTRY(BILLING + LINKED) }, (d) => write(d, "src/api.ts", 'import "./auth/login";\n'), { changeImpact: REACHED }],
     ["a linked door, reaching or not, whose earlier reach is unknown", "links external doors", { registry: REGISTRY(BILLING + LINKED) }, unrelated, { changeImpact: facts() }],
   ])("%s voids every receipt recorded before the merge", async (...[, why, o, edit, extra]) => {
@@ -1697,10 +1739,10 @@ describe("receipts recorded before a merge of the base", () => {
   });
 
   // admits: integration: a blocking review read as moved past by a merge would buy a second verdict on the same code.
-  it("a blocking review is not dispatched again after a clean merge", async () => {
+  it.each<[string, string[]]>([["a clean merge", []], ["a merge that leaves the code it blocked as it was", ["-s", "ours"]]])("a blocking review is not dispatched again after %s", async (_, flags) => {
     const b = branch();
     onMain(b.d, unrelated);
-    const head = mergeMain(b.d);
+    const head = mergeMain(b.d, undefined, flags);
     const r = await unlock(b.d, { pr: 1, doctrineText: ON, issue: [review(b, { verdict: "BLOCKING" }), bound("posture-check", b.at)], ledgers: ledgersAt(head) });
     expect({ rc: r.rc, dispatched: r.stdout.includes("@dispatch\tadversarial-review") }).toEqual({ rc: 3, dispatched: false });
   });
