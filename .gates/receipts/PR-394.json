@@ -6,22 +6,22 @@
     "verdict": "PASS",
     "user_impact": "U1",
     "actor": "audit-surfaces:pr-394",
-    "recorded_at": "2026-12-30T23:43:38.000Z",
+    "recorded_at": "2026-12-31T07:36:42.000Z",
     "artifact": {
       "_tag": "file",
       "path": "audit-surfaces-PR-394.md",
-      "sha256": "70133b405160c3cf7b0fdc07ba1fb190b0b4d69f4bdd6ccd6e1583ee2f46b344",
+      "sha256": "7bf01c96b28f69ac4b3422ee570816e2746d49d9becbcb0bd43eb0f07a957e0d",
       "copy": {
         "encoding": "gzip+base64",
-        "content": "H4sIAAAAAAACE51Wy3LbNhTd6yswk0WSGUk19Za9UjJNm2kSZ5y6XYPApYkaJFgCjOwZf3zPBUg9XC+aLixLxNV9nQf0Suy6UArftYVUJGSnTRiLrzeT+XYxuq5JmFpTQ3ipg5B3/Lo3+IIURUu+FMrVgR7wFfedWhFKEvvSWRLaFAVCXCVIbwt1kcmsuKCpuHFdrb3IRHBiPh2NntIT8SR+Jcn//qBWGxXE0+hpMpkc/hCY4VQtVjS7oLzYXszw8cPu46dLHOTWqXtT343xvpJ/uXYsFqIytWs5j+BQvc62+XxLs9lii49fd9++XYq5qE3wMWaOh7TNlhut1XaRbQ4xWUo0RpY+ePTqlfiAvaCgH03Eh2N98WZ3m43F7nb+9lLIWjirsZVGei/20ouWR8QnbFLUtMfRu0/X73/7+OUXHH03tE+7rR0+Nq4NU5R5ID3lIrM0WKzQJwcsokh9xPSV8Z40AMBz7rSRSMYHMvfOdoEEvs9BDVmLtCfZ5/22huyxZ9KTiGpLikwTYqqa+Ik2d+TDRJWk7s8TLc4TMSGUbEQhrfUil+qegZ+lHvmw6bgVoZ0KrQHdCgPylCjUtC63VPmp2ClFTUAQniKuq0DCvtryWG1+qNa2hoPbYEDpvmsXBPo2BU7G2B0XdK0X1tToX7jaPor8MX2/lPUdWEwtuH+H5OfzrY4VVyfzHdCNlD8in6ZrnDXqUbwpOM3bq6gVK5uGgbOyq7FHLIes2x8SKuQgqaDMgEnEG/niEt5yT5+z5+ANpFAm8D/OiX4SH1wRA7DlCm1o6BuAcMRgATxKY/FOC7KegFRL/QaELALzISp2zrWvmYMsi9OyLRUdt9obRdlVPEytsXHivjGTsVbQA8qYGvQ8yOCKYfeEXXijiWmYGhkymwQlbxresbudsdYW/LLkl3WEdne7SfApSyhsUBv7fkxtT6N6d3EOntqyGuPJ6L2rKhMEFXKpt3K+Ws03qOQDKOBjbNyade6+A6Gx774rL/oN4lklcsdDs1H6XkRChjP3GYP9RpUjZTGqB3yJkcq1EFqI8Pqffr65ub75Nq1Avi+EPaLd5L4tTSLRQom0KrZ8FdUe0CpANJB5rOsx6p+tCQEIoeEzer/G0mH7PAPzlQ9i9te+dx6f9vRJHvD2o7Q0GUmNsL87Ltj7VhEpEXvqgdaJBjIYB4hP5ZTEL4evAtNes+Nki6P/duWku4pZyjKBtH7sNlngdKnX6/UyW+T5Wh38fjb4fcbEjnfDEocy18U2Lxa53Fw8vxti0ApPVzrLN6t8k+GaOgniPNGtcXdMkpRYL4NVRTxLV7uOt3MiFA9niotiSKKrYJpaMpfT7njFzCEofwFfOUrwAEJOYCUrKV5RvU+BahpnZzJkKwjJQsZI0wJbLl4/HsszwBii74krs3XSqQ9c8gMGMdFRSYiZydiGJKGKvAekMRkrmZ/Rg2Em65go4bcS0nonalmxfNgDoTwwgVrJiIfHJqlxKn4vudzDIAX0NYR5zJNYnHKuf4Qda5xm67mSapWt1GLzAuKHZtdgv4V3p1axXDx7QSOX/0YWG2Bh9857EF9SS0mw7OQsI3HgyjGWiuL4E2E8SCSuHZYXbUgbdhQWYLwnEq2Hm+TyeAk/Sw7E7n10uIq5kwqxuFN0Gidhz9Y1zNXyTz8gTHE6+4iuz8Kft45dhWDJn9A2UivaLK6pFzpLeL9kQGiZNCpy16GEp7SdpauXcqC+29fDqpMGAJ6PJsonw2LfnTi57+74Fw9zT973dyqqefxoUeyKfbth7/6H6/rXR9f9B1Dm9X+QCwAA",
-        "bytes": 2960
+        "content": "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",
+        "bytes": 3506
       }
     },
     "evidence": [
       {
         "kind": "text",
-        "content": "surface: auth; taxonomy: docs/dev/surfaces/auth.md (sha256 76956062d401348f3e1c522710c624d4dea01ce3f5fb0ef9953163dc00a99173)",
-        "sha256": "28d1ae22fdab07ebe1e2a0c63d581039be950849856c89d43170ba8f7d3837a0"
+        "content": "surface: auth; taxonomy: docs/dev/surfaces/auth.md (sha256 e15dea6e09d5f99fa15a950ec14f33c2b0d5a11ce816b29bf84abc4d9b9ff01f)",
+        "sha256": "f72821bdc4c48cdd02212811e04c8d570cd31e69dd92cf20f1440f4b41004ef1"
       },
       {
         "kind": "text",
@@ -30,13 +30,13 @@
       },
       {
         "kind": "text",
-        "content": "head: 173cac616c481e012a2a2db27a72ac9d8763a17f",
-        "sha256": "5c658addc3a17785373cdbb0d24003dea17a007604b2cc45d76c2259a80a1411"
+        "content": "head: ad5243b6f2ebbd305e15ae51f8c460bb4932aa37",
+        "sha256": "59fb06e2b0810c8a714c1527ea110de47be71a6aa5b2b50d33adadedf8aa873f"
       },
       {
         "kind": "text",
-        "content": "result: PASS (independent audit over the whole diff, 7 rounds; 0 blocking, 0 major, 3 minor accepted as documented, nits open)",
-        "sha256": "525eb5cad48a68e23e0cbea55686777ed1f41c0ff7c57c67a83b9c1b5c40cb7d"
+        "content": "result: PASS (independent audit over the whole diff, 8 rounds; 0 blocking, 0 major, 3 minor accepted as documented, nits open)",
+        "sha256": "ca9510fa3ba42939378e69e520a6c91ec22c6b0b203d179b2cd1049fff987ab5"
       }
     ]
   },
@@ -47,22 +47,22 @@
     "verdict": "PASS",
     "user_impact": "U1",
     "actor": "adversarial-review:pr-394",
-    "recorded_at": "2026-12-30T23:43:38.000Z",
+    "recorded_at": "2026-12-31T07:36:42.000Z",
     "artifact": {
       "_tag": "file",
       "path": "adversarial-review-PR-394.md",
-      "sha256": "9a2b23ce1220999928fbf7350289253d67b9c506acddf045afb47cb81549ab71",
+      "sha256": "ac0073b5a9c5f451fd2c335557bc138d9444eaf49dc3928be833df781fe20da7",
       "copy": {
         "encoding": "gzip+base64",
-        "content": "H4sIAAAAAAACE51WTXPbNhC961dgkkMukmpZsmTJJydN2kwT22N32mtAcimihggGgKJ4xj++bxegpLietOnBskSAi919H4uX6rL6Qj5ob7RVnr4Y2g3Vze1oupwNrltSpq2oI3y0Uek1f+5MbJRWtafQqNK1kb7GoXKIomJDatc4S6oydY0tbqOoWtblyURP6hMaq1u3baugJio6NR0PBo/piXpUv5Lmf3+Qr0wZ1ePgcTQa7f+wcYLVcjan0xMq6uXJKX6+u3z/YYWFwrry3rTrIb5v9F/OD9VMbUzLXyaqNRJO8RvVYrIspks6PZ0t8fPm8u5upab/3DvFIi0nZ+dVVS5nk/P93n7L4OVL9Q7NwalhMFKvcwYrdKbQgdSG/JrQEB1V5V0XpDe88iqgJQiBBmgVtr7WJakQjbWq1N4bqmSrs1WGY4xzvlK1UoVD4yXuiAMFpT0BgE2H/9UYSXzk0jmDlnZA4/WH6ze/vb/6JcdJyZRui8iti6pAenKakwP7VHY6qHBvug4x08kSOjWoTplUzvmgrGnv8b5r7YMqHiRI2eh2TRfpe65G+2gQOcqhYImp8fQCDFlTiAGvq06HQNVIKOSpJNPF0Mfo8ATEECrpltuCTZ2zpny4QKV3v72/uXn7c/9aIqenznmETnGFmkc13BP2oUiNffU2aMsdqxOUnA3/sHRUjqrIUkS/Q+yBDKR9CRWAuaVLVQByBzwyZv9yXN9sgYT7GHJPW6IqJAR72HQdUfIxrTj6lYlhjwenpKsvBhE7b6BINMx5tfOuXY/yWWjozqm1RgWmlTcqVwZI8OoIlh5HUfpKNQ7HA6kQvSm20bj2VUpUQGHB43/kfBsGCfwUE9Bt7h6V924bxyKWSymDn1sdovIs+8Ebt9lAC1Trs2qpp/P59Byh0Wd8yF6Bwjp3v+2kpIxT6FmLZ5skDEl5jznL7kjqQ9iSKZtBaR0L5+NkmLHzIE4M0oqf3t7eXt/ejTfg/RUZqSU5nqeRkDALiFO+UOi/AikisDSR0rnczj+9iZFahYS/EQU6p7ex4RqYy/su43nma+rTB819kvaEwWXGvttadufPWz4w86IW45Sc4M8gD1VCsagZqKBgAbDvNUiIhV1DrVBQXjWhV+cwcW3w32w+v494pEF/sO/HLHyG1bNqsVicTWZFsSi/58BnWNRFVS+Lelbo85MjB857T3lvkM1zrM6rSXE+L84nmBF5NrCcWZkAaCOyixp0QnnkNYskPnSJYmOJzduFoG5tSvb4US5troI20NmLxNeYnMImeD0dAgpdd2KxpYVHyAbOZPxC/Y6vLTcxMQico9BH0ZE1nX0+o7kRPjeudVsvNiv4MVPECNHjVvuHHlIxFwrsiTINFX3trDZt0vTB4ALFaPkh1WxXzOTn3M8KCzewzgp28WREIHDJHLCBwCuf/R5DAyS1RhjKatnBj7isaxCLoVrldnUuGCj8gVmFSQiyqgYG2bqkJ1eLttyuTYJIECx+hGcLrE4W01KX88m8nJ1/hzt7jBcQlLWOyQ2iEOf2nOyewMMda5Pv5e7s9ZwE2JDtR+xA7WfiYS/VwCHmSTvsVSeNgE2Ls1WGTYo1fTRWdFlisDBdRNrHA7eHSQeMFTZNGUzpoIM776UMgbAb9nV5vsFhzlBM7ETW32x/mnpmVHiWRsDymczGooXnPA0pU4UTOevYwKb81j65ThzOB0P6Vqf7E8ALPXf2jX19NBzCds2XDla+5ttaRoXHW8l8z+liUB7zNrB18D1LePJ5qy3PSgacrwBBfVo1Zt2sWPDtJ+F+UInPuUNczfHMP1ws2AJAH2aGd0HUy+7A/ltqa9MM5B7ka4fekNwlovzkoZsnG1t69Ft09cBEGXF86eoO96r/MaDCq8OA+hsD9cTyLwwAAA==",
-        "bytes": 3119
+        "content": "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",
+        "bytes": 3842
       }
     },
     "evidence": [
       {
         "kind": "text",
-        "content": "surface: auth; taxonomy: docs/dev/surfaces/auth.md (sha256 76956062d401348f3e1c522710c624d4dea01ce3f5fb0ef9953163dc00a99173)",
-        "sha256": "28d1ae22fdab07ebe1e2a0c63d581039be950849856c89d43170ba8f7d3837a0"
+        "content": "surface: auth; taxonomy: docs/dev/surfaces/auth.md (sha256 e15dea6e09d5f99fa15a950ec14f33c2b0d5a11ce816b29bf84abc4d9b9ff01f)",
+        "sha256": "f72821bdc4c48cdd02212811e04c8d570cd31e69dd92cf20f1440f4b41004ef1"
       },
       {
         "kind": "text",
@@ -71,13 +71,13 @@
       },
       {
         "kind": "text",
-        "content": "head: 173cac616c481e012a2a2db27a72ac9d8763a17f",
-        "sha256": "5c658addc3a17785373cdbb0d24003dea17a007604b2cc45d76c2259a80a1411"
+        "content": "head: ad5243b6f2ebbd305e15ae51f8c460bb4932aa37",
+        "sha256": "59fb06e2b0810c8a714c1527ea110de47be71a6aa5b2b50d33adadedf8aa873f"
       },
       {
         "kind": "text",
-        "content": "result: PASS (independent review over the whole diff, 7 rounds; 0 blocking, 0 major, 1 minor accepted as documented, nits open)",
-        "sha256": "ecb1746f01c27a49a8bfbcd1185950cfee8ec8c20abecf74c1db8c88ff37d241"
+        "content": "result: PASS (independent review over the whole diff, 8 rounds; 0 blocking, 0 major, 1 minor accepted as documented, nits open)",
+        "sha256": "97041b4816ca8a33eccb4078f5be21a5c25522d2606cdae36bf3c42b7cc68322"
       }
     ]
   }
